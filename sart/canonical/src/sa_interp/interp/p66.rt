@@ -1,0 +1,652 @@
+// sart round17 line5 regen: sa_interp::interp piece 66/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+pub static R11: std::sync::LazyLock<std::sync::Mutex<R11State>> =
+    std::sync::LazyLock::new(|| {
+        std::sync::Mutex::new(R11State {
+            chans: HashMap::new(),
+            chan_caps: HashMap::new(),
+            chan_closed: HashMap::new(),
+            mutexes: HashMap::new(),
+            rwlocks: HashMap::new(),
+            onces: HashMap::new(),
+            waitgroups: HashMap::new(),
+            tasks_done: HashMap::new(),
+            ptys: HashMap::new(),
+            pty_next: HashMap::new(),
+            tl_cells: HashMap::new(),
+            td_scalars: HashMap::new(),
+        })
+    });
+
+// days_from_civil (interp.ml 7330): Hinnant, floor division.
+pub fn r11_days_from_civil(y_in: i64, m_in: i64, d: i64) -> i64 {
+    let y = if m_in <= 2 { y_in - 1 } else { y_in };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m_in - 3).rem_euclid(12);
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+pub fn r11_clock_ns(clk: i32) -> i64 {
+    let mut ts: Vec<u8> = vec![0u8; 16];
+    let rc = unsafe { clock_gettime(clk, ts.as_mut_ptr()) };
+    if rc != 0 {
+        return 0;
+    }
+    rd_i64(&ts, 0) * 1000000000 + rd_i64(&ts, 8)
+}
+
+// glibc sigset_t is 128 bytes, bit (sig-1) little-endian.
+pub fn r11_sigset_bytes(bits: i64) -> Vec<u8> {
+    let mut s: Vec<u8> = vec![0u8; 128];
+    s[0..8].copy_from_slice(&bits.to_le_bytes());
+    s
+}
+
+pub fn r11_sigset_bits(s: &Vec<u8>) -> i64 {
+    rd_i64(s, 0)
+}
+
+impl Interp {
+    pub fn r11_next_handle(&mut self) -> i64 {
+        let h = self.next_handle;
+        self.next_handle += 1;
+        h
+    }
+
+    pub fn r11_ptr_add(v: &TValue, off: i64) -> TValue {
+        match v {
+            TValue::VPtr(b, o) => TValue::VPtr(*b, o + off),
+            _ => v.clone(),
+        }
+    }
+
+    // negative return is -errno, mirrored into last_errno
+    pub fn r11_errno_ret(&mut self, ret: i64) -> TValue {
+        if ret < 0 {
+            self.last_errno = -ret;
+        }
+        TValue::VInt(ret)
+    }
+
+    pub fn call_builtin_r11(&mut self, name: &str,
+                        args: &Vec<TValue>)
+        -> Option<Result<TValue, Flow>> {
+        match name {
+            sa_base::__INTERN_1696 | sa_base::__INTERN_1825 | sa_base::__INTERN_1826 | sa_base::__INTERN_1929
+            | sa_base::__INTERN_2013 | sa_base::__INTERN_1704 | sa_base::__INTERN_1777
+            | sa_base::__INTERN_1063 | sa_base::__INTERN_1301 | sa_base::__INTERN_1705
+            | sa_base::__INTERN_1153 | sa_base::__INTERN_1460 | sa_base::__INTERN_1107
+            | sa_base::__INTERN_179 | sa_base::__INTERN_1528
+            | sa_base::__INTERN_1243 | sa_base::__INTERN_1376
+            | sa_base::__INTERN_988 | sa_base::__INTERN_898
+            | sa_base::__INTERN_1079 | sa_base::__INTERN_1245
+            | sa_base::__INTERN_1168 | sa_base::__INTERN_902
+            | sa_base::__INTERN_583
+            | sa_base::__INTERN_484
+            | sa_base::__INTERN_723
+            | sa_base::__INTERN_442
+            | sa_base::__INTERN_391 | sa_base::__INTERN_1184
+            | sa_base::__INTERN_541 | sa_base::__INTERN_1739
+            | sa_base::__INTERN_1019 | sa_base::__INTERN_1090
+            | sa_base::__INTERN_1350 => {
+                Some(self.r11_small_arm(name, args))
+            }
+            sa_base::__INTERN_1097 | sa_base::__INTERN_866 | sa_base::__INTERN_682
+            | sa_base::__INTERN_1098 | sa_base::__INTERN_946 | sa_base::__INTERN_947
+            | sa_base::__INTERN_772 | sa_base::__INTERN_948
+            | sa_base::__INTERN_1148 | sa_base::__INTERN_954
+            | sa_base::__INTERN_752 | sa_base::__INTERN_719
+            | sa_base::__INTERN_854 | sa_base::__INTERN_538
+            | sa_base::__INTERN_292 | sa_base::__INTERN_362
+            | sa_base::__INTERN_720 | sa_base::__INTERN_619
+            | sa_base::__INTERN_420 | sa_base::__INTERN_482
+            | sa_base::__INTERN_363 | sa_base::__INTERN_293
+            | sa_base::__INTERN_329 | sa_base::__INTERN_648
+            | sa_base::__INTERN_581 | sa_base::__INTERN_649
+            | sa_base::__INTERN_582 | sa_base::__INTERN_721
+            | sa_base::__INTERN_184 | sa_base::__INTERN_798
+            | sa_base::__INTERN_483 | sa_base::__INTERN_722
+            | sa_base::__INTERN_620 | sa_base::__INTERN_885
+            | sa_base::__INTERN_230 | sa_base::__INTERN_539 => {
+                Some(self.r11_task_arm(name, args))
+            }
+            sa_base::__INTERN_984 | sa_base::__INTERN_1418 | sa_base::__INTERN_985
+            | sa_base::__INTERN_1535 | sa_base::__INTERN_1114 | sa_base::__INTERN_1419
+            | sa_base::__INTERN_1244 | sa_base::__INTERN_469 | sa_base::__INTERN_703
+            | sa_base::__INTERN_1165 | sa_base::__INTERN_1326 => {
+                Some(self.r11_pty_arm(name, args))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn r11_small_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        match name {
+            // interp.ml 20816-20851: bare stubs, no arg access
+            // except signal (identity).
+            sa_base::__INTERN_1825 => Ok(TValue::VInt(3)),
+            sa_base::__INTERN_1826 => Ok(TValue::VInt(3)),
+            sa_base::__INTERN_1696 => Ok(TValue::VInt(0)),
+            sa_base::__INTERN_1739 => {
+                Ok(TValue::VInt(self.nhc_ai(name, args, 0)?))
+            }
+            sa_base::__INTERN_1090 => Ok(TValue::VInt(0)),
+            sa_base::__INTERN_1350 => Ok(TValue::VInt(1)),
+            sa_base::__INTERN_1019 => Ok(TValue::VInt(0)),
+            sa_base::__INTERN_1153 => Ok(TValue::VInt(0)),
+            // interp.ml 20863-20920
+            sa_base::__INTERN_1301 => {
+                // /proc/meminfo MemTotal (kB) -> bytes;
+                // fallback 1 GiB (interp.ml 20863-20888)
+                let mut total_kb: i64 = 1048576;
+                if let Ok(data) = std::fs::read("/proc/meminfo") {
+                    let mut i: usize = 0;
+                    while i < data.len() {
+                        let mut j = i;
+                        while j < data.len() && data[j] != b'\n' {
+                            j += 1;
+                        }
+                        let line: Vec<u8> = data[i..j].to_vec();
+                        if line.starts_with(b"MemTotal:") {
+                            // second whitespace token is kB
+                            let mut k: usize = 9;
+                            while k < line.len()
+                                && (line[k] == b' '
+                                    || line[k] == b'\t')
+                            {
+                                k += 1;
+                            }
+                            let mut v: i64 = 0;
+                            let mut any = false;
+                            while k < line.len()
+                                && line[k] >= b'0'
+                                && line[k] <= b'9'
+                            {
+                                v = v * 10 + (line[k] - b'0') as i64;
+                                any = true;
+                                k += 1;
+                            }
+                            if any {
+                                total_kb = v;
+                            }
+                            break;
+                        }
+                        i = j + 1;
+                    }
+                }
+                Ok(TValue::VInt(total_kb * 1024))
+            }
+            sa_base::__INTERN_1063 => {
+                let mut n: i64 = 0;
+                if let Ok(data) = std::fs::read(sa_base::__INTERN_2127) {
+                    let mut i: usize = 0;
+                    while i < data.len() {
+                        let mut j = i;
+                        while j < data.len() && data[j] != b'\n' {
+                            j += 1;
+                        }
+                        if data[i..j].starts_with(b"processor") {
+                            n += 1;
+                        }
+                        i = j + 1;
+                    }
+                }
+                Ok(TValue::VInt(if n > 0 { n } else { 1 }))
+            }
+            sa_base::__INTERN_1929 | sa_base::__INTERN_1704 => {
+                let len = self.nhc_ai(name, args, 1)?;
+                if len <= 0 {
+                    return Ok(TValue::VInt(0));
+                }
+                let ptr = self.need(name, args, 0)?;
+                let s = self.bytes_of_ptr(&ptr, 1)?;
+                Ok(TValue::VInt(
+                    if s.len() == 1 && s[0] == b'/' { 1 } else { 0 }))
+            }
+            sa_base::__INTERN_2013 | sa_base::__INTERN_1777 => {
+                let alen = self.nhc_ai(name, args, 1)?;
+                let blen = self.nhc_ai(name, args, 3)?;
+                if alen != blen {
+                    return Ok(TValue::VInt(0));
+                }
+                let a = self.nhc_bytes(name, args, 0, 1)?;
+                let b = self.nhc_bytes(name, args, 2, 3)?;
+                Ok(TValue::VInt(if a == b { 1 } else { 0 }))
+            }
+            // interp.ml 22676-22693: record (name, value),
+            // newest first, cap 16; errors swallowed; void.
+            sa_base::__INTERN_902 => {
+                let got = (|| -> Result<(Vec<u8>, i64), Flow> {
+                    let nm = self.nhc_bytes(name, args, 0, 1)?;
+                    let v = self.nhc_ai(name, args, 2)?;
+                    Ok((nm, v))
+                })();
+                if let Ok((nm, v)) = got {
+                    let mut g = R11.lock();
+                    let mut list = match g.td_scalars
+                        .get(&self.nhc_id)
+                    {
+                        Some(l) => l.clone(),
+                        None => Vec::new(),
+                    };
+                    list.insert(0, (nm, v));
+                    list.truncate(16);
+                    g.td_scalars.insert(self.nhc_id, list);
+                }
+                Ok(TValue::VVoid)
+            }
+            // interp.ml 27151-27173 (+ overlay per 8B chunk)
+            sa_base::__INTERN_1107 | sa_base::__INTERN_179 => {
+                let dstv = self.need(name, args, 0)?;
+                let srcv = self.need(name, args, 1)?;
+                let count = self.nhc_ai(name, args, 2)?;
+                if count > 0 {
+                    let data = self.bytes_of_ptr(&srcv, count)?;
+                    self.bytes_to_ptr(&dstv, &data, count)?;
+                    let dec = (self.decode_ptr(&dstv),
+                               self.decode_ptr(&srcv));
+                    if let (Some((db, doff)), Some((sb, soff))) =
+                        dec
+                    {
+                        let mut off: i64 = 0;
+                        while off + 8 <= count {
+                            let hit = self.overlay
+                                .get(&(sb, soff + off)).cloned();
+                            if let Some(v) = hit {
+                                self.overlay
+                                    .insert((db, doff + off), v);
+                            }
+                            off += 8;
+                        }
+                    }
+                }
+                Ok(TValue::VVoid)
+            }
+            // No interp.ml arm (oracle loud-errors); ASM/C
+            // memset semantics: (dst, byte, count) -> void.
+            sa_base::__INTERN_1528 => {
+                let dstv = self.need(name, args, 0)?;
+                let byte = self.nhc_ai(name, args, 1)?;
+                let count = self.nhc_ai(name, args, 2)?;
+                if count > 0 {
+                    let data =
+                        vec![(byte & 0xFF) as u8; count as usize];
+                    self.bytes_to_ptr(&dstv, &data, count)?;
+                }
+                Ok(TValue::VVoid)
+            }
+            // interp.ml 27688-27740
+            sa_base::__INTERN_1243 => self.r11_pem_decode(name, args),
+            // interp.ml 26260-26277
+            sa_base::__INTERN_442 => {
+                if self.nhc_null(name, args, 0)? {
+                    Ok(TValue::VInt(-22))
+                } else {
+                    self.nhc_store(name, args, 0,
+                                   PrimType::U32, 1)?;
+                    Ok(TValue::VInt(0))
+                }
+            }
+            sa_base::__INTERN_723 => {
+                let key = self.nhc_ai(name, args, 0)?;
+                let hit = R11.lock().tl_cells
+                    .get(&(self.nhc_id, key)).cloned();
+                match hit {
+                    Some(v) => Ok(v),
+                    None => {
+                        let id = self.next_block;
+                        self.next_block += 1;
+                        // oracle Bytes.create 8 (uninit); zeroed
+                        // here for determinism.
+                        self.block_put(id, vec![0u8; 8])?;
+                        let v = TValue::VPtr(id, 0);
+                        R11.lock().tl_cells
+                            .insert((self.nhc_id, key), v.clone());
+                        Ok(v)
+                    }
+                }
+            }
+            // interp.ml 27278-27297; results table is R9's
+            // thr_results (pthread_spawn fills it).
+            sa_base::__INTERN_583
+            | sa_base::__INTERN_484 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                self.nhc_store(name, args, 1, PrimType::U64, h)?;
+                Ok(TValue::VInt(if h == 0 { 2 } else { 0 }))
+            }
+            sa_base::__INTERN_391 => {
+                let raw = self.nhc_ai(name, args, 0)?;
+                if args.len() >= 2 {
+                    self.nhc_store(name, args, 1,
+                                   PrimType::U32, 0)?;
+                }
+                if raw == 0 {
+                    return Ok(TValue::VInt(2));
+                }
+                let hit = R9.lock().thr_results
+                    .remove(&(self.nhc_id, raw));
+                match hit {
+                    None => Ok(TValue::VInt(2)),
+                    Some((result, _claimed)) => {
+                        if args.len() >= 2 {
+                            self.nhc_store(name, args, 1,
+                                           PrimType::U32, result)?;
+                        }
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            // interp.ml 27306-27308: CLOCK_PROCESS_CPUTIME_ID
+            sa_base::__INTERN_1184 => {
+                Ok(TValue::VInt(r11_clock_ns(2)))
+            }
+            // interp.ml 27366-27370 + time_set_field 7485-7525;
+            // unknown field returns ms unchanged (Not_found).
+            sa_base::__INTERN_541 => {
+                let ms = self.nhc_ai(name, args, 0)?;
+                let field = self.nhc_ai(name, args, 1)?;
+                let value = self.nhc_ai(name, args, 2)?;
+                Ok(TValue::VInt(
+                    self.r11_time_set_field(ms, field, value)))
+            }
+            // interp.ml 20550-20652 + unix_stubs.c
+            sa_base::__INTERN_1079 | sa_base::__INTERN_988
+            | sa_base::__INTERN_1376 => {
+                let sig = self.nhc_ai(name, args, 0)?;
+                let mode: i64 = if name == sa_base::__INTERN_1079 {
+                    0
+                } else if name == sa_base::__INTERN_988 {
+                    1
+                } else {
+                    2
+                };
+                let ret = self.r11_signal_install(sig, mode);
+                Ok(self.r11_errno_ret(ret))
+            }
+            sa_base::__INTERN_898 => {
+                let bits = R11_SIG_BITS.swap(
+                    0, std::sync::atomic::Ordering::Relaxed);
+                Ok(TValue::VInt(bits))
+            }
+            sa_base::__INTERN_1168 => {
+                let how = self.nhc_ai(name, args, 0)?;
+                let bits = self.nhc_ai(name, args, 1)?;
+                if how < 0 || how > 2 {
+                    return Ok(self.r11_errno_ret(-22));
+                }
+                // how: 0 SIG_BLOCK, 1 SIG_UNBLOCK, 2 SIG_SETMASK
+                // (Linux values 0/1/2 coincide).
+                let set = r11_sigset_bytes(bits);
+                let mut old: Vec<u8> = vec![0u8; 128];
+                let rc = unsafe {
+                    sigprocmask(how as i32, set.as_ptr(),
+                                old.as_mut_ptr())
+                };
+                if rc < 0 {
+                    return Ok(self.r11_errno_ret(
+                        -(host_errno() as i64)));
+                }
+                if !self.nhc_null(name, args, 2)? {
+                    let ob = r11_sigset_bits(&old);
+                    self.nhc_store(name, args, 2,
+                                   PrimType::U64, ob)?;
+                }
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_1245 => {
+                if self.nhc_null(name, args, 0)? {
+                    return Ok(self.r11_errno_ret(-14));
+                }
+                let mut set: Vec<u8> = vec![0u8; 128];
+                let rc = unsafe { sigpending(set.as_mut_ptr()) };
+                if rc < 0 {
+                    return Ok(self.r11_errno_ret(
+                        -(host_errno() as i64)));
+                }
+                let bits = r11_sigset_bits(&set);
+                self.nhc_store(name, args, 0,
+                               PrimType::U64, bits)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_1705 => {
+                let ms = self.nhc_ai(name, args, 0)?;
+                if ms < 0 || ms > 86400000 {
+                    self.last_errno = 22;
+                    return Ok(TValue::VInt(-22));
+                }
+                // itimerval: interval 0, value ms (unix_stubs.c
+                // sa_alarm_c, ITIMER_REAL=0)
+                let mut itv: Vec<u8> = vec![0u8; 32];
+                itv[16..24]
+                    .copy_from_slice(&(ms / 1000).to_le_bytes());
+                itv[24..32].copy_from_slice(
+                    &((ms % 1000) * 1000).to_le_bytes());
+                let rc = unsafe {
+                    setitimer(0, itv.as_ptr(),
+                              std::ptr::null_mut())
+                };
+                if rc < 0 {
+                    return Ok(self.r11_errno_ret(
+                        -(host_errno() as i64)));
+                }
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_1460 => self.r11_ioctl(name, args),
+            _ => Ok(TValue::VVoid),
+        }
+    }
+
+    pub fn r11_signal_install(&mut self, sig: i64, mode: i64) -> i64 {
+        // unix_stubs.c sa_signal_valid / sa_signal_install
+        if sig < 1 || sig > 64 || sig == 9 || sig == 19
+            || sig == 32 || sig == 33
+        {
+            return -22;
+        }
+        let handler: usize = if mode == 0 {
+            unsafe { std::mem::transmute(r11_sig_handler) }
+        } else if mode == 1 {
+            1 // SIG_IGN
+        } else {
+            0 // SIG_DFL
+        };
+        // glibc struct sigaction: handler, mask[128], flags,
+        // restorer. flags 0 (no SA_RESTART).
+        let mut act: Vec<u8> = vec![0u8; 152];
+        act[0..8].copy_from_slice(&handler.to_le_bytes());
+        let rc = unsafe {
+            sigaction(sig as i32, act.as_ptr(),
+                      std::ptr::null_mut())
+        };
+        if rc < 0 {
+            return -(host_errno() as i64);
+        }
+        if mode != 0 {
+            R11_SIG_BITS.fetch_and(
+                !(1i64 << (sig - 1)),
+                std::sync::atomic::Ordering::Relaxed);
+        }
+        0
+    }
+
+    pub fn r11_ioctl(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        // interp.ml 20627-20652: whitelisted terminal requests;
+        // buf is 64B kernel struct space, 36B copied in/out.
+        let fd = self.nhc_ai(name, args, 0)?;
+        let req = self.nhc_ai(name, args, 1)?;
+        let ptr_reqs: [i64; 10] = [0x5401, 0x5402, 0x5403,
+            0x5404, 0x5413, 0x5414, 0x541B, 0x540F, 0x5410,
+            0x5429];
+        let int_reqs: [i64; 4] = [0x5409, 0x540A, 0x540B, 0x540E];
+        let ret: i64 = if ptr_reqs.contains(&req) {
+            if self.nhc_null(name, args, 2)? {
+                -14
+            } else {
+                let ptr = self.need(name, args, 2)?;
+                let head = self.bytes_of_ptr(&ptr, 36)?;
+                let mut buf: Vec<u8> = vec![0u8; 64];
+                buf[0..36].copy_from_slice(&head);
+                let rc = unsafe {
+                    ioctl(fd as i32, req,
+                          buf.as_mut_ptr() as usize)
+                };
+                if rc < 0 {
+                    -(host_errno() as i64)
+                } else {
+                    let out: Vec<u8> = buf[0..36].to_vec();
+                    self.bytes_to_ptr(&ptr, &out, 36)?;
+                    rc as i64
+                }
+            }
+        } else if int_reqs.contains(&req) {
+            let arg = self.nhc_ai(name, args, 2)?;
+            let rc = unsafe {
+                ioctl(fd as i32, req, arg as usize)
+            };
+            if rc < 0 {
+                -(host_errno() as i64)
+            } else {
+                rc as i64
+            }
+        } else {
+            -22
+        };
+        Ok(self.r11_errno_ret(ret))
+    }
+
+    pub fn r11_pem_decode(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        if self.nhc_null(name, args, 6)? {
+            return Ok(TValue::VInt(1));
+        }
+        let cap = self.nhc_ai(name, args, 5)?;
+        let pem = match self.nhc_bytes(name, args, 0, 1) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let label = match self.nhc_bytes(name, args, 2, 3) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let mut begin: Vec<u8> = Vec::from(b"-----BEGIN ".as_slice());
+        begin.extend_from_slice(&label);
+        begin.extend_from_slice(b"-----");
+        let mut end: Vec<u8> = Vec::from(b"-----END ".as_slice());
+        end.extend_from_slice(&label);
+        end.extend_from_slice(b"-----");
+        let bpos = r9_find(&pem, &begin, 0);
+        if bpos < 0 {
+            return Ok(self.r11_pem_fail(name, args));
+        }
+        let body_start = bpos as usize + begin.len();
+        let epos = r9_find(&pem, &end, body_start);
+        if epos < 0 {
+            return Ok(self.r11_pem_fail(name, args));
+        }
+        let body: Vec<u8> =
+            pem[body_start..epos as usize].to_vec();
+        // lines: trim, skip empty and ':' header lines, concat
+        let mut b64: Vec<u8> = Vec::new();
+        let mut li: usize = 0;
+        while li <= body.len() {
+            let mut lj = li;
+            while lj < body.len() && body[lj] != b'\n' {
+                lj += 1;
+            }
+            let line: Vec<u8> = body[li..lj].to_vec();
+            li = lj + 1;
+            let t = r9_trim(&line);
+            if t.is_empty() || t.contains(&b':') {
+                continue;
+            }
+            b64.extend_from_slice(&t);
+        }
+        let decoded = match dsc_b64_decode_exn(&b64) {
+            Some(v) => v,
+            None => return Ok(TValue::VInt(1)),
+        };
+        if self.nhc_store(name, args, 6, PrimType::U64,
+                          decoded.len() as i64).is_err()
+        {
+            return Ok(TValue::VInt(1));
+        }
+        if decoded.len() as i64 > cap {
+            return Ok(TValue::VInt(9));
+        }
+        if self.nhc_null(name, args, 4)? {
+            return Ok(TValue::VInt(1));
+        }
+        match self.nhc_copyin(name, args, 4, &decoded) {
+            Ok(()) => Ok(TValue::VInt(0)),
+            Err(_) => Ok(TValue::VInt(1)),
+        }
+    }
+
+    pub fn r11_pem_fail(&mut self, name: &str, args: &Vec<TValue>)
+        -> TValue {
+        // marker missing: out_len = 0, code 3 (store error -> 1)
+        match self.nhc_store(name, args, 6, PrimType::U64, 0) {
+            Ok(()) => TValue::VInt(3),
+            Err(_) => TValue::VInt(1),
+        }
+    }
+
+    pub fn r11_time_set_field(&self, ms: i64, field: i64,
+                          value: i64) -> i64 {
+        let (y0, mo0, d0, hour, minute, second, milli, _days) =
+            r9_civil(ms);
+        let mut y = y0;
+        let mut mo = mo0;
+        let mut d = d0;
+        let mut tod = hour * 3600000 + minute * 60000
+            + second * 1000 + milli;
+        match field {
+            0 => y = value,
+            1 => {
+                let tm = y0 * 12 + value;
+                y = tm.div_euclid(12);
+                mo = tm.rem_euclid(12) + 1;
+            }
+            2 => d = value,
+            3 => {
+                tod = value * 3600000 + tod.rem_euclid(3600000);
+            }
+            4 => {
+                tod = tod - tod.rem_euclid(3600000)
+                    + value * 60000 + tod.rem_euclid(60000);
+            }
+            5 => {
+                tod = tod - tod.rem_euclid(60000)
+                    + value * 1000 + tod.rem_euclid(1000);
+            }
+            6 => {
+                tod = tod - tod.rem_euclid(1000) + value;
+            }
+            _ => return ms,
+        }
+        let tm = y * 12 + (mo - 1);
+        let y2 = tm.div_euclid(12);
+        let m2 = tm.rem_euclid(12) + 1;
+        let days = r11_days_from_civil(y2, m2, 1) + (d - 1);
+        let total_days = days + tod.div_euclid(86400000);
+        let tod_norm = tod - tod.div_euclid(86400000) * 86400000;
+        total_days * 86400 * 1000 + tod_norm
+    }
+}

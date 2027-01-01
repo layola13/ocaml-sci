@@ -1,0 +1,933 @@
+// sart round17 line5 regen: sa_interp::interp piece 42/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+// OCaml Printf "%.17g" rendering.
+pub fn dsc_g17(f: f64) -> Vec<u8> {
+    if f.is_nan() {
+        return b"nan".to_vec();
+    }
+    if f == f64::INFINITY {
+        return b"inf".to_vec();
+    }
+    if f == f64::NEG_INFINITY {
+        return b"-inf".to_vec();
+    }
+    if f == 0.0 {
+        return if f.is_sign_negative() {
+            b"-0".to_vec()
+        } else {
+            b"0".to_vec()
+        };
+    }
+    let s = format!("{:.16e}", f);
+    // s = [-]d.dddddddddddddddde[-]XX
+    let bytes = s.as_bytes();
+    let mut epos: usize = 0;
+    while epos < bytes.len() && bytes[epos] != b'e' {
+        epos += 1;
+    }
+    let mant = &s[..epos];
+    let exp: i64 = match s[epos + 1..].parse::<i64>() {
+        Ok(v) => v,
+        Err(_) => 0,
+    };
+    let neg = mant.starts_with('-');
+    let mut digits: Vec<u8> = Vec::new();
+    let mb = mant.as_bytes();
+    let mut i: usize = 0;
+    while i < mb.len() {
+        if mb[i] >= b'0' && mb[i] <= b'9' {
+            digits.push(mb[i]);
+        }
+        i += 1;
+    }
+    while digits.len() > 1 && digits[digits.len() - 1] == b'0' {
+        digits.pop();
+    }
+    let mut out: Vec<u8> = Vec::new();
+    if neg {
+        out.push(b'-');
+    }
+    if exp < -4 || exp >= 17 {
+        out.push(digits[0]);
+        if digits.len() > 1 {
+            out.push(b'.');
+            let mut j: usize = 1;
+            while j < digits.len() {
+                out.push(digits[j]);
+                j += 1;
+            }
+        }
+        out.push(b'e');
+        out.push(if exp < 0 { b'-' } else { b'+' });
+        let ae = if exp < 0 { -exp } else { exp };
+        if ae < 10 {
+            out.push(b'0');
+        }
+        let es = format!("{}", ae);
+        let eb = es.as_bytes();
+        let mut j: usize = 0;
+        while j < eb.len() {
+            out.push(eb[j]);
+            j += 1;
+        }
+        return out;
+    }
+    if exp >= 0 {
+        let intlen = (exp + 1) as usize;
+        let mut j: usize = 0;
+        while j < intlen {
+            out.push(if j < digits.len() { digits[j] } else { b'0' });
+            j += 1;
+        }
+        if digits.len() > intlen {
+            out.push(b'.');
+            while j < digits.len() {
+                out.push(digits[j]);
+                j += 1;
+            }
+        }
+    } else {
+        out.push(b'0');
+        out.push(b'.');
+        let mut j: i64 = 0;
+        while j < -exp - 1 {
+            out.push(b'0');
+            j += 1;
+        }
+        let mut k: usize = 0;
+        while k < digits.len() {
+            out.push(digits[k]);
+            k += 1;
+        }
+    }
+    out
+}
+
+pub fn dsc_parse_i64(a: &Vec<u8>) -> Option<i64> {
+    let t = dsc_trim(a);
+    if t.is_empty() {
+        return None;
+    }
+    let mut i: usize = 0;
+    let mut neg = false;
+    if t[0] == b'-' || t[0] == b'+' {
+        neg = t[0] == b'-';
+        i = 1;
+    }
+    if i >= t.len() {
+        return None;
+    }
+    // OCaml Int64.of_string accepts 0x/0o/0b prefixes
+    let mut base: i64 = 10;
+    if i + 1 < t.len() && t[i] == b'0'
+        && (t[i + 1] == b'x' || t[i + 1] == b'X') {
+        base = 16;
+        i += 2;
+    } else if i + 1 < t.len() && t[i] == b'0'
+        && (t[i + 1] == b'o' || t[i + 1] == b'O') {
+        base = 8;
+        i += 2;
+    } else if i + 1 < t.len() && t[i] == b'0'
+        && (t[i + 1] == b'b' || t[i + 1] == b'B') {
+        base = 2;
+        i += 2;
+    }
+    if i >= t.len() {
+        return None;
+    }
+    let mut v: i64 = 0;
+    let mut any = false;
+    while i < t.len() {
+        let c = t[i];
+        if c == b'_' {
+            i += 1;
+            continue;
+        }
+        let d: i64 = if c >= b'0' && c <= b'9' {
+            (c - b'0') as i64
+        } else if c >= b'a' && c <= b'f' {
+            (c - b'a') as i64 + 10
+        } else if c >= b'A' && c <= b'F' {
+            (c - b'A') as i64 + 10
+        } else {
+            return None;
+        };
+        if d >= base {
+            return None;
+        }
+        // accumulate negative to reach i64::MIN
+        v = match v.checked_mul(base) {
+            Some(x) => match x.checked_sub(d) {
+                Some(y) => y,
+                None => return None,
+            },
+            None => return None,
+        };
+        any = true;
+        i += 1;
+    }
+    if !any {
+        return None;
+    }
+    if neg {
+        Some(v)
+    } else if v == i64::MIN {
+        None
+    } else {
+        Some(-v)
+    }
+}
+
+pub fn dsc_parse_f64(a: &Vec<u8>) -> Option<f64> {
+    let t = dsc_trim(a);
+    match t.as_slice() {
+        b"Infinity" => return Some(f64::INFINITY),
+        b"-Infinity" => return Some(f64::NEG_INFINITY),
+        b"NaN" => return Some(f64::NAN),
+        _ => {}
+    }
+    let s = String::from_utf8_lossy(&t).into_owned();
+    match s.parse::<f64>() {
+        Ok(v) => Some(v),
+        Err(_) => None,
+    }
+}
+
+// ---------- field arithmetic (32-bit limbs, little endian) ----
+// Generic modulus version of interp.ml p256_*_m (6130-6156);
+// double-and-add mulmod. a, b must be < modulus for addmod.
+
+pub fn fe_zero(len: usize) -> Vec<u32> {
+    vec![0u32; len]
+}
+
+pub fn fe_one(len: usize) -> Vec<u32> {
+    let mut a = fe_zero(len);
+    if len > 0 {
+        a[0] = 1;
+    }
+    a
+}
+
+pub fn fe_from_hex(hex: &str) -> Vec<u32> {
+    let bytes = hex.as_bytes();
+    let len = bytes.len() / 8;
+    let mut a = fe_zero(len);
+    let mut i: usize = 0;
+    while i < len {
+        let start = bytes.len() - 8 * (i + 1);
+        let mut v: u32 = 0;
+        let mut j: usize = 0;
+        while j < 8 {
+            let c = bytes[start + j];
+            let d: u32 = if c >= b'0' && c <= b'9' {
+                (c - b'0') as u32
+            } else if c >= b'a' && c <= b'f' {
+                (c - b'a') as u32 + 10
+            } else {
+                (c - b'A') as u32 + 10
+            };
+            v = (v << 4) | d;
+            j += 1;
+        }
+        a[i] = v;
+        i += 1;
+    }
+    a
+}
+
+pub fn fe_from_be(data: &Vec<u8>, off: usize, len: usize) -> Vec<u32> {
+    let mut a = fe_zero(len);
+    let mut i: usize = 0;
+    while i < len {
+        let o = off + 4 * (len - 1 - i);
+        let mut v: u32 = 0;
+        let mut j: usize = 0;
+        while j < 4 {
+            v = (v << 8) | data[o + j] as u32;
+            j += 1;
+        }
+        a[i] = v;
+        i += 1;
+    }
+    a
+}
+
+pub fn fe_to_be(a: &Vec<u32>) -> Vec<u8> {
+    let len = a.len();
+    let mut out: Vec<u8> = vec![0u8; 4 * len];
+    let mut i: usize = 0;
+    while i < len {
+        let o = 4 * (len - 1 - i);
+        let mut j: usize = 0;
+        while j < 4 {
+            out[o + j] = (a[i] >> (8 * (3 - j))) as u8;
+            j += 1;
+        }
+        i += 1;
+    }
+    out
+}
+
+pub fn fe_from_le(data: &Vec<u8>, off: usize, len: usize) -> Vec<u32> {
+    let mut a = fe_zero(len);
+    let mut i: usize = 0;
+    while i < len {
+        let mut v: u32 = 0;
+        let mut j: usize = 0;
+        while j < 4 {
+            v |= (data[off + 4 * i + j] as u32) << (8 * j);
+            j += 1;
+        }
+        a[i] = v;
+        i += 1;
+    }
+    a
+}
+
+pub fn fe_to_le(a: &Vec<u32>) -> Vec<u8> {
+    let mut out: Vec<u8> = vec![0u8; 4 * a.len()];
+    let mut i: usize = 0;
+    while i < a.len() {
+        let mut j: usize = 0;
+        while j < 4 {
+            out[4 * i + j] = (a[i] >> (8 * j)) as u8;
+            j += 1;
+        }
+        i += 1;
+    }
+    out
+}
+
+pub fn fe_cmp(a: &Vec<u32>, b: &Vec<u32>) -> i64 {
+    let mut i: usize = a.len();
+    while i > 0 {
+        i -= 1;
+        if a[i] != b[i] {
+            return if a[i] > b[i] { 1 } else { -1 };
+        }
+    }
+    0
+}
+
+pub fn fe_is_zero(a: &Vec<u32>) -> bool {
+    let mut i: usize = 0;
+    while i < a.len() {
+        if a[i] != 0 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn fe_add_raw(a: &Vec<u32>, b: &Vec<u32>) -> (Vec<u32>, u64) {
+    let mut r = fe_zero(a.len());
+    let mut carry: u64 = 0;
+    let mut i: usize = 0;
+    while i < a.len() {
+        let v = a[i] as u64 + b[i] as u64 + carry;
+        r[i] = v as u32;
+        carry = v >> 32;
+        i += 1;
+    }
+    (r, carry)
+}
+
+pub fn fe_sub_raw(a: &Vec<u32>, b: &Vec<u32>) -> (Vec<u32>, u64) {
+    let mut r = fe_zero(a.len());
+    let mut borrow: i64 = 0;
+    let mut i: usize = 0;
+    while i < a.len() {
+        let v = a[i] as i64 - b[i] as i64 - borrow;
+        if v < 0 {
+            r[i] = (v + 4294967296) as u32;
+            borrow = 1;
+        } else {
+            r[i] = v as u32;
+            borrow = 0;
+        }
+        i += 1;
+    }
+    (r, borrow as u64)
+}
+
+pub fn fe_addmod(m: &Vec<u32>, a: &Vec<u32>, b: &Vec<u32>) -> Vec<u32> {
+    let (r, carry) = fe_add_raw(a, b);
+    if carry != 0 || fe_cmp(&r, m) >= 0 {
+        fe_sub_raw(&r, m).0
+    } else {
+        r
+    }
+}
+
+pub fn fe_submod(m: &Vec<u32>, a: &Vec<u32>, b: &Vec<u32>) -> Vec<u32> {
+    let (r, borrow) = fe_sub_raw(a, b);
+    if borrow != 0 {
+        fe_add_raw(&r, m).0
+    } else {
+        r
+    }
+}
+
+pub fn fe_bit(a: &Vec<u32>, i: usize) -> bool {
+    (a[i / 32] >> (i % 32)) & 1 == 1
+}
+
+pub fn fe_mulmod(m: &Vec<u32>, a: &Vec<u32>, b: &Vec<u32>) -> Vec<u32> {
+    let mut result = fe_zero(m.len());
+    let mut i: usize = m.len() * 32;
+    while i > 0 {
+        i -= 1;
+        result = fe_addmod(m, &result, &result);
+        if fe_bit(b, i) {
+            result = fe_addmod(m, &result, a);
+        }
+    }
+    result
+}
+
+pub fn fe_powmod(m: &Vec<u32>, base: &Vec<u32>, exp: &Vec<u32>)
+    -> Vec<u32> {
+    let mut result = fe_one(m.len());
+    let mut i: usize = m.len() * 32;
+    while i > 0 {
+        i -= 1;
+        result = fe_mulmod(m, &result, &result);
+        if fe_bit(exp, i) {
+            result = fe_mulmod(m, &result, base);
+        }
+    }
+    result
+}
+
+// Jacobian point (x, y, z), a = -3 curves (interp.ml 6157-6231
+// generic over modulus).
+pub fn ec_double(p: &Vec<u32>, pt: &(Vec<u32>, Vec<u32>, Vec<u32>))
+    -> (Vec<u32>, Vec<u32>, Vec<u32>) {
+    let (x, y, z) = pt;
+    if fe_is_zero(z) || fe_is_zero(y) {
+        return (fe_one(p.len()), fe_one(p.len()), fe_zero(p.len()));
+    }
+    let delta = fe_mulmod(p, z, z);
+    let gamma = fe_mulmod(p, y, y);
+    let beta = fe_mulmod(p, x, &gamma);
+    let t = fe_mulmod(p, &fe_submod(p, x, &delta),
+                      &fe_addmod(p, x, &delta));
+    let alpha = fe_addmod(p, &fe_addmod(p, &t, &t), &t);
+    let beta2 = fe_addmod(p, &beta, &beta);
+    let beta4 = fe_addmod(p, &beta2, &beta2);
+    let beta8 = fe_addmod(p, &beta4, &beta4);
+    let x3 = fe_submod(p, &fe_mulmod(p, &alpha, &alpha), &beta8);
+    let t2 = fe_addmod(p, y, z);
+    let z3 = fe_submod(p,
+                       &fe_submod(p, &fe_mulmod(p, &t2, &t2), &gamma),
+                       &delta);
+    let gamma2 = fe_mulmod(p, &gamma, &gamma);
+    let g2 = fe_addmod(p, &gamma2, &gamma2);
+    let g4 = fe_addmod(p, &g2, &g2);
+    let gamma8 = fe_addmod(p, &g4, &g4);
+    let y3 = fe_submod(p,
+                       &fe_mulmod(p, &alpha,
+                                  &fe_submod(p, &beta4, &x3)),
+                       &gamma8);
+    (x3, y3, z3)
+}
+
+pub fn ec_add(p: &Vec<u32>, a: &(Vec<u32>, Vec<u32>, Vec<u32>),
+          b: &(Vec<u32>, Vec<u32>, Vec<u32>))
+    -> (Vec<u32>, Vec<u32>, Vec<u32>) {
+    let (x1, y1, z1) = a;
+    let (x2, y2, z2) = b;
+    if fe_is_zero(z1) {
+        return b.clone();
+    }
+    if fe_is_zero(z2) {
+        return a.clone();
+    }
+    let z1z1 = fe_mulmod(p, z1, z1);
+    let z2z2 = fe_mulmod(p, z2, z2);
+    let u1 = fe_mulmod(p, x1, &z2z2);
+    let u2 = fe_mulmod(p, x2, &z1z1);
+    let s1 = fe_mulmod(p, &fe_mulmod(p, y1, z2), &z2z2);
+    let s2 = fe_mulmod(p, &fe_mulmod(p, y2, z1), &z1z1);
+    let h = fe_submod(p, &u2, &u1);
+    if fe_is_zero(&h) {
+        if fe_cmp(&s1, &s2) == 0 {
+            return ec_double(p, a);
+        }
+        return (fe_one(p.len()), fe_one(p.len()), fe_zero(p.len()));
+    }
+    let r0 = fe_submod(p, &s2, &s1);
+    let r = fe_addmod(p, &r0, &r0);
+    let h2 = fe_addmod(p, &h, &h);
+    let i_ = fe_mulmod(p, &h2, &h2);
+    let j = fe_mulmod(p, &h, &i_);
+    let v = fe_mulmod(p, &u1, &i_);
+    let x3 = fe_submod(p, &fe_submod(p, &fe_mulmod(p, &r, &r), &j),
+                       &fe_addmod(p, &v, &v));
+    let s1j = fe_mulmod(p, &s1, &j);
+    let y3 = fe_submod(p,
+                       &fe_mulmod(p, &r, &fe_submod(p, &v, &x3)),
+                       &fe_addmod(p, &s1j, &s1j));
+    let zsum = fe_addmod(p, z1, z2);
+    let z3 = fe_mulmod(p,
+                       &fe_submod(p,
+                                  &fe_submod(p,
+                                             &fe_mulmod(p, &zsum,
+                                                        &zsum),
+                                             &z1z1),
+                                  &z2z2),
+                       &h);
+    (x3, y3, z3)
+}
+
+pub fn ec_mul(p: &Vec<u32>, scalar: &Vec<u32>,
+          pt: &(Vec<u32>, Vec<u32>, Vec<u32>))
+    -> (Vec<u32>, Vec<u32>, Vec<u32>) {
+    let mut result = (fe_one(p.len()), fe_one(p.len()),
+                      fe_zero(p.len()));
+    let mut i: usize = p.len() * 32;
+    while i > 0 {
+        i -= 1;
+        result = ec_double(p, &result);
+        if fe_bit(scalar, i) {
+            result = ec_add(p, &result, pt);
+        }
+    }
+    result
+}
+
+// ---------- bignum (30-bit limbs) for RSA (interp.ml 5322-5728)
+
+pub fn bn_of_bytes(data: &Vec<u8>) -> Vec<u32> {
+    let n = data.len();
+    let mut limbs: Vec<u32> = vec![0u32; (n * 8 + 29) / 30 + 1];
+    let mut i: usize = 0;
+    while i < n {
+        let byte = data[n - 1 - i] as u32;
+        let bit = i * 8;
+        let limb = bit / 30;
+        let off = bit % 30;
+        limbs[limb] |= (byte << off) & 0x3fffffff;
+        if off > 22 {
+            limbs[limb + 1] |= byte >> (30 - off);
+        }
+        i += 1;
+    }
+    limbs
+}
+
+pub fn bn_to_bytes(limbs: &Vec<u32>, k: usize) -> Vec<u8> {
+    let mut out: Vec<u8> = vec![0u8; k];
+    let mut i: usize = 0;
+    while i < k {
+        let bit = i * 8;
+        let limb = bit / 30;
+        let off = bit % 30;
+        let lo: u32 = if limb < limbs.len() {
+            limbs[limb] >> off
+        } else {
+            0
+        };
+        let hi: u32 = if off > 0 && limb + 1 < limbs.len() {
+            limbs[limb + 1] << (30 - off)
+        } else {
+            0
+        };
+        out[k - 1 - i] = (lo | hi) as u8;
+        i += 1;
+    }
+    out
+}
+
+pub fn bn_cmp(a: &Vec<u32>, b: &Vec<u32>) -> i64 {
+    let mut i: usize = if a.len() > b.len() { a.len() } else { b.len() };
+    while i > 0 {
+        i -= 1;
+        let av = if i < a.len() { a[i] } else { 0 };
+        let bv = if i < b.len() { b[i] } else { 0 };
+        if av != bv {
+            return if av > bv { 1 } else { -1 };
+        }
+    }
+    0
+}
+
+pub fn bn_sub_inplace(a: &mut Vec<u32>, b: &Vec<u32>) {
+    let mut borrow: i64 = 0;
+    let mut i: usize = 0;
+    while i < a.len() {
+        let bv = if i < b.len() { b[i] as i64 } else { 0 };
+        let v = a[i] as i64 - bv - borrow;
+        if v < 0 {
+            a[i] = (v + 0x40000000) as u32;
+            borrow = 1;
+        } else {
+            a[i] = v as u32;
+            borrow = 0;
+        }
+        i += 1;
+    }
+}
+
+pub fn bn_mulmod(a: &Vec<u32>, b: &Vec<u32>, n: &Vec<u32>) -> Vec<u32> {
+    let l = n.len();
+    let mut prod: Vec<u32> = vec![0u32; 2 * l];
+    let mut i: usize = 0;
+    while i < l {
+        if a[i] != 0 {
+            let mut carry: u64 = 0;
+            let mut j: usize = 0;
+            while j < l {
+                let idx = i + j;
+                let cur = a[i] as u64 * b[j] as u64
+                    + prod[idx] as u64 + carry;
+                prod[idx] = (cur & 0x3fffffff) as u32;
+                carry = cur >> 30;
+                j += 1;
+            }
+            let idx = i + l;
+            let cur = prod[idx] as u64 + carry;
+            prod[idx] = (cur & 0x3fffffff) as u32;
+            if idx + 1 < 2 * l {
+                prod[idx + 1] += (cur >> 30) as u32;
+            }
+        }
+        i += 1;
+    }
+    let mut rem: Vec<u32> = vec![0u32; l + 1];
+    let total_bits = 2 * l * 30;
+    let mut bit: usize = total_bits;
+    while bit > 0 {
+        bit -= 1;
+        let mut carry: u32 = 0;
+        let mut i2: usize = 0;
+        while i2 <= l {
+            let v = (rem[i2] << 1) | carry;
+            rem[i2] = v & 0x3fffffff;
+            carry = v >> 30;
+            i2 += 1;
+        }
+        if (prod[bit / 30] >> (bit % 30)) & 1 == 1 {
+            rem[0] |= 1;
+        }
+        if bn_cmp(&rem, n) >= 0 {
+            bn_sub_inplace(&mut rem, n);
+        }
+    }
+    dsc_sub_u32(&rem, 0, l)
+}
+
+pub fn dsc_sub_u32(a: &Vec<u32>, start: usize, len: usize) -> Vec<u32> {
+    let mut out: Vec<u32> = Vec::new();
+    let mut i: usize = 0;
+    while i < len {
+        out.push(a[start + i]);
+        i += 1;
+    }
+    out
+}
+
+pub fn bn_modexp(base: &Vec<u32>, exp: &Vec<u8>, n: &Vec<u32>)
+    -> Vec<u32> {
+    let l = n.len();
+    let mut result: Vec<u32> = vec![0u32; l];
+    result[0] = 1;
+    let mut started = false;
+    let mut i: usize = 0;
+    while i < exp.len() {
+        let byte = exp[i];
+        let mut bit: usize = 8;
+        while bit > 0 {
+            bit -= 1;
+            if started {
+                result = bn_mulmod(&result, &result, n);
+            }
+            if (byte >> bit) & 1 == 1 {
+                started = true;
+                result = bn_mulmod(&result, base, n);
+            }
+        }
+        i += 1;
+    }
+    result
+}
+
+pub fn bn_resize(a: &Vec<u32>, l: usize) -> Vec<u32> {
+    let mut out: Vec<u32> = vec![0u32; l];
+    let mut i: usize = 0;
+    while i < l && i < a.len() {
+        out[i] = a[i];
+        i += 1;
+    }
+    out
+}
+
+pub fn bn_is_zero(a: &Vec<u32>) -> bool {
+    let mut i: usize = 0;
+    while i < a.len() {
+        if a[i] != 0 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn bn_of_int(v: u32, l: usize) -> Vec<u32> {
+    let mut out: Vec<u32> = vec![0u32; l];
+    out[0] = v & 0x3fffffff;
+    if l > 1 {
+        out[1] = (v >> 30) & 0x3fffffff;
+    }
+    out
+}
+
+pub fn bn_bitlen(a: &Vec<u32>) -> usize {
+    let mut i: usize = a.len() - 1;
+    while i > 0 && a[i] == 0 {
+        i -= 1;
+    }
+    if a[i] == 0 {
+        return 0;
+    }
+    let mut v = a[i];
+    let mut bits: usize = 0;
+    while v > 0 {
+        bits += 1;
+        v >>= 1;
+    }
+    i * 30 + bits
+}
+
+pub fn bn_to_bytes_trim(a: &Vec<u32>) -> Vec<u8> {
+    let bits = bn_bitlen(a);
+    let k = if (bits + 7) / 8 > 1 { (bits + 7) / 8 } else { 1 };
+    bn_to_bytes(a, k)
+}
+
+pub fn bn_add(a: &Vec<u32>, b: &Vec<u32>) -> Vec<u32> {
+    let l = (if a.len() > b.len() { a.len() } else { b.len() }) + 1;
+    let mut out: Vec<u32> = vec![0u32; l];
+    let mut carry: u32 = 0;
+    let mut i: usize = 0;
+    while i < l {
+        let av = if i < a.len() { a[i] } else { 0 };
+        let bv = if i < b.len() { b[i] } else { 0 };
+        let v = av + bv + carry;
+        out[i] = v & 0x3fffffff;
+        carry = v >> 30;
+        i += 1;
+    }
+    out
+}
+
+pub fn bn_sub(a: &Vec<u32>, b: &Vec<u32>) -> Vec<u32> {
+    let mut out = a.clone();
+    let bb = bn_resize(b, a.len());
+    bn_sub_inplace(&mut out, &bb);
+    out
+}
+
+pub fn bn_mul(a: &Vec<u32>, b: &Vec<u32>) -> Vec<u32> {
+    let la = a.len();
+    let lb = b.len();
+    let mut out: Vec<u32> = vec![0u32; la + lb];
+    let mut i: usize = 0;
+    while i < la {
+        if a[i] != 0 {
+            let mut carry: u64 = 0;
+            let mut j: usize = 0;
+            while j < lb {
+                let idx = i + j;
+                let cur = a[i] as u64 * b[j] as u64
+                    + out[idx] as u64 + carry;
+                out[idx] = (cur & 0x3fffffff) as u32;
+                carry = cur >> 30;
+                j += 1;
+            }
+            let idx = i + lb;
+            let cur = out[idx] as u64 + carry;
+            out[idx] = (cur & 0x3fffffff) as u32;
+            if idx + 1 < la + lb {
+                out[idx + 1] += (cur >> 30) as u32;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+pub fn bn_divmod(a: &Vec<u32>, b: &Vec<u32>) -> (Vec<u32>, Vec<u32>) {
+    let l = a.len();
+    let bb = bn_resize(b, l);
+    let mut quot: Vec<u32> = vec![0u32; l];
+    let mut rem: Vec<u32> = vec![0u32; l + 1];
+    let mut bit: usize = bn_bitlen(a);
+    while bit > 0 {
+        bit -= 1;
+        let mut carry: u32 = 0;
+        let mut i: usize = 0;
+        while i <= l {
+            let v = (rem[i] << 1) | carry;
+            rem[i] = v & 0x3fffffff;
+            carry = v >> 30;
+            i += 1;
+        }
+        if (a[bit / 30] >> (bit % 30)) & 1 == 1 {
+            rem[0] |= 1;
+        }
+        if bn_cmp(&rem, &bb) >= 0 {
+            bn_sub_inplace(&mut rem, &bb);
+            quot[bit / 30] |= 1u32 << (bit % 30);
+        }
+    }
+    (quot, dsc_sub_u32(&rem, 0, l))
+}
+
+pub fn bn_mod(a: &Vec<u32>, b: &Vec<u32>) -> Vec<u32> {
+    bn_divmod(a, b).1
+}
+
+pub fn bn_gcd(a: &Vec<u32>, b: &Vec<u32>) -> Vec<u32> {
+    let mut x = a.clone();
+    let mut y = b.clone();
+    while !bn_is_zero(&y) {
+        let r = bn_mod(&x, &y);
+        x = y;
+        y = r;
+    }
+    x
+}
+
+pub fn bn_mod_small(a: &Vec<u32>, m: u32) -> u32 {
+    let mut rem: u64 = 0;
+    let mut i: usize = a.len();
+    while i > 0 {
+        i -= 1;
+        rem = (rem * 0x40000000 + a[i] as u64) % m as u64;
+    }
+    rem as u32
+}
+
+pub fn bn_div_small(a: &Vec<u32>, m: u32) -> (Vec<u32>, u32) {
+    let mut out: Vec<u32> = vec![0u32; a.len()];
+    let mut rem: u64 = 0;
+    let mut i: usize = a.len();
+    while i > 0 {
+        i -= 1;
+        let cur = rem * 0x40000000 + a[i] as u64;
+        out[i] = (cur / m as u64) as u32;
+        rem = cur % m as u64;
+    }
+    (out, rem as u32)
+}
+
+pub fn bn_mul_small(a: &Vec<u32>, m: u32) -> Vec<u32> {
+    let mut out: Vec<u32> = vec![0u32; a.len() + 1];
+    let mut carry: u64 = 0;
+    let mut i: usize = 0;
+    while i < a.len() {
+        let cur = a[i] as u64 * m as u64 + carry;
+        out[i] = (cur & 0x3fffffff) as u32;
+        carry = cur >> 30;
+        i += 1;
+    }
+    out[a.len()] = carry as u32;
+    out
+}
+
+// ---------- DER / x509 (interp.ml 5155-5965) ----------
+
+#[derive(Clone, Drop)]
+pub struct DerElem {
+    pub tag: i64,
+    pub content: Vec<u8>,
+    pub full: Vec<u8>,
+}
+
+pub fn der_read(data: &Vec<u8>, pos: &mut usize) -> Option<DerElem> {
+    let n = data.len();
+    if *pos + 2 > n {
+        return None;
+    }
+    let start = *pos;
+    let tag = data[start] as i64;
+    let lb = data[start + 1] as i64;
+    let mut hdr = start + 2;
+    let mut len: i64 = -1;
+    if lb & 0x80 == 0 {
+        len = lb;
+    } else {
+        let cnt = (lb & 0x7f) as usize;
+        if cnt == 0 || cnt > 2 || hdr + cnt > n {
+            len = -1;
+        } else {
+            let mut v: i64 = 0;
+            let mut i: usize = 0;
+            while i < cnt {
+                v = (v << 8) | data[hdr + i] as i64;
+                i += 1;
+            }
+            hdr += cnt;
+            len = v;
+        }
+    }
+    if len < 0 || hdr + len as usize > n {
+        return None;
+    }
+    let len = len as usize;
+    *pos = hdr + len;
+    Some(DerElem {
+        tag: tag,
+        content: dsc_sub(data, hdr, len),
+        full: dsc_sub(data, start, hdr + len - start),
+    })
+}
+
+pub fn der_top(data: &Vec<u8>, tag: i64) -> Option<DerElem> {
+    let mut pos: usize = 0;
+    match der_read(data, &mut pos) {
+        Some(e) => {
+            if e.tag == tag && pos == data.len() {
+                Some(e)
+            } else {
+                None
+            }
+        }
+        None => None,
+    }
+}
+
+pub fn der_children(e: &DerElem) -> Option<Vec<DerElem>> {
+    if e.tag != 0x30 {
+        return None;
+    }
+    let mut pos: usize = 0;
+    let mut acc: Vec<DerElem> = Vec::new();
+    let mut ok = true;
+    while ok && pos < e.content.len() {
+        match der_read(&e.content, &mut pos) {
+            Some(c) => acc.push(c),
+            None => ok = false,
+        }
+    }
+    if ok {
+        Some(acc)
+    } else {
+        None
+    }
+}

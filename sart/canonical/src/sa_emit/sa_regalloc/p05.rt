@@ -1,0 +1,257 @@
+// sart round17 line5 regen: sa_emit::sa_regalloc piece 5/5
+use super::*;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+pub fn optimize(text: &str) -> String {
+    register_timing_exit();
+    if OPINFO_MEMO.lock().len() > 262144 {
+        REGS_MEMO.lock().clear();
+        SLOT_MEMO.lock().clear();
+        SLOT_EXACT_MEMO.lock().clear();
+        FULL64_MEMO.lock().clear();
+        OPINFO_MEMO.lock().clear();
+    }
+    let t_parse0 = if timing() { now_s() } else { 0.0 };
+    let trailing_nl = !text.is_empty()
+        && text.as_bytes()[text.len() - 1] == b'\n';
+    let mut a: Vec<Line> = Vec::new();
+    for l in text.split('\n') { a.push(parse_line(l)); }
+    if trailing_nl && !a.is_empty() { a.pop(); }
+    let t_rbp0 = if timing() { now_s() } else { 0.0 };
+    if timing() { t_record("parse-only", t_rbp0 - t_parse0); }
+    // bail on any frame-pointer use other than [rbp-N] operands
+    // and the standard prologue/epilogue
+    let mut rbp_all_ok = true;
+    let mut i: usize = 0;
+    while i < a.len() {
+        if !rbp_ok(&a[i]) { rbp_all_ok = false; }
+        i += 1;
+    }
+    if timing() { t_record("rbp+info", now_s() - t_rbp0); }
+    if !rbp_all_ok {
+        let a2 = pushimm_pass(false, &a);
+        return render_all(&a2, text.len(), trailing_nl);
+    }
+    let labels = label_index(&a);
+    let t0 = if timing() { now_s() } else { 0.0 };
+    let mut a = zero_pass(&labels, &mut a);
+    if timing() { t_record("zero", now_s() - t0); }
+    if cs_preserve_all() { a = dead_pass(&a); }
+    let t0 = if timing() { now_s() } else { 0.0 };
+    let mut cand = make_cand(&a);
+    if timing() { t_record("cand", now_s() - t0); }
+    let t0 = if timing() { now_s() } else { 0.0 };
+    let fwd = fwd_pass(&mut cand, &labels, &mut a);
+    if timing() { t_record("fwd", now_s() - t0); }
+    let t0 = if timing() { now_s() } else { 0.0 };
+    let mut a = dse_pass(&mut cand, &mut fwd.clone());
+    if timing() { t_record("dse", now_s() - t0); }
+    let mut iter: i64 = 0;
+    let mut changed = true;
+    while iter < 2 && changed {
+        iter += 1;
+        incr(&LOOP1_ITERS);
+        let before = a.clone();
+        let t0 = if timing() { now_s() } else { 0.0 };
+        a = reg_pass(&labels, &mut a);
+        if timing() { t_record("reg", now_s() - t0); }
+        let t0 = if timing() { now_s() } else { 0.0 };
+        let fwd = fwd_pass(&mut cand, &labels, &mut a);
+        if timing() { t_record("fwd", now_s() - t0); }
+        let t0 = if timing() { now_s() } else { 0.0 };
+        a = dse_pass(&mut cand, &mut fwd.clone());
+        if timing() { t_record("dse", now_s() - t0); }
+        let t0 = if timing() { now_s() } else { 0.0 };
+        a = retarget_pass(&mut a);
+        if timing() { t_record(sa_base::__INTERN_2370, now_s() - t0); }
+        changed = !same_lines(&before, &a);
+        if changed { incr(&LOOP1_CHANGED); }
+    }
+    {
+        let t0 = if timing() { now_s() } else { 0.0 };
+        a = promote_pass(&mut cand, &mut a);
+        if timing() { t_record("promote", now_s() - t0); }
+        incr(&PROMOTE_CALLS);
+    }
+    iter = 0;
+    changed = true;
+    while iter < 2 && changed {
+        iter += 1;
+        incr(&LOOP2_ITERS);
+        let before = a.clone();
+        let t0 = if timing() { now_s() } else { 0.0 };
+        a = reg_pass(&labels, &mut a);
+        if timing() { t_record("reg", now_s() - t0); }
+        let t0 = if timing() { now_s() } else { 0.0 };
+        a = retarget_pass(&mut a);
+        if timing() { t_record(sa_base::__INTERN_2370, now_s() - t0); }
+        changed = !same_lines(&before, &a);
+        if changed { incr(&LOOP2_CHANGED); }
+    }
+    if cs_preserve_all() {
+        a = remat_pass(&mut cand, &mut a);
+        let fwd = fwd_pass(&mut cand, &labels, &mut a);
+        a = dse_pass(&mut cand, &mut fwd.clone());
+        a = reg_pass(&labels, &mut a);
+        if !env_is(sa_base::__INTERN_2336, "0") { a = retarget_pass(&mut a); }
+        a = frame_pass(&a);
+        a = dead_pass(&a);
+        a = peep_pass(&mut a);
+        a = frame_sort_pass(&a);
+        a = noframe_pass(&a);
+        a = rsp_pass(&a);
+        a = lea_pass(&a);
+        a = dup_cond_pass(&a);
+        a = xchg_pass(&mut a);
+    }
+    a = pushimm_pass(true, &a);
+    let t_render0 = if timing() { now_s() } else { 0.0 };
+    let out = render_all(&a, text.len(), trailing_nl);
+    if timing() { t_record("render", now_s() - t_render0); }
+    out
+}
+pub fn rbp_ok(l: &Line) -> bool {
+    if l.tag != 1 { return true; }
+    if (l.op == sa_base::__INTERN_459 || l.op == sa_base::__INTERN_1142) && l.ops.len() == 1
+        && l.ops[0] == sa_base::__INTERN_1064 { return true; }
+    if l.op == sa_base::__INTERN_217 && l.ops.len() == 2 && l.ops[0] == sa_base::__INTERN_1064
+        && l.ops[1] == sa_base::__INTERN_1408 { return true; }
+    let info = info_of(l);
+    let mut ok = true;
+    let mut k: usize = 0;
+    while k < l.ops.len() {
+        let o = &l.ops[k];
+        let good = match find_sub(o, sa_base::__INTERN_2169) {
+            None => true,
+            Some(_) => {
+                let fast = match find_sub(o, sa_base::__INTERN_1503) {
+                    Some(i) => {
+                        let b = o.as_bytes();
+                        let mut j = i + 5;
+                        while j < b.len() && b[j] >= b'0'
+                            && b[j] <= b'9' { j += 1; }
+                        j < b.len() && b[j] == b']' && j > i + 5
+                            && find_sub(&sub(o, 0, i), sa_base::__INTERN_2169).is_none()
+                            && find_sub(&sub(o, j + 1, o.len()),
+                                        sa_base::__INTERN_2169).is_none()
+                    }
+                    None => false,
+                };
+                fast || (info[k].o_regs & bit(F_RBP) == 0
+                    || (info[k].o_slot >= 0 && {
+                        let i = match find_sub(o, sa_base::__INTERN_1503) {
+                            Some(v) => v, None => 0,
+                        };
+                        let j = match index_from(o, i, b']') {
+                            Some(v) => v, None => o.len() - 1,
+                        };
+                        regs_of(&sub(o, 0, i)) & bit(F_RBP) == 0
+                            && regs_of(&sub(o, j + 1, o.len()))
+                                & bit(F_RBP) == 0
+                    }))
+            }
+        };
+        if !good { ok = false; }
+        k += 1;
+    }
+    ok
+}
+pub fn render_all(a: &Vec<Line>, _cap: usize,
+              trailing_nl: bool) -> String {
+    let mut b = String::new();
+    let mut i: usize = 0;
+    while i < a.len() {
+        b.push_str(&render(&a[i]));
+        b.push('\n');
+        i += 1;
+    }
+    if !trailing_nl && !b.is_empty() { b.pop(); }
+    b
+}
+// timing at_exit print (93-96)
+pub static TIMING_REGISTERED: Mutex<bool> = Mutex::new(false);
+pub fn register_timing_exit() {
+    if !timing() { return; }
+    let mut reg = TIMING_REGISTERED.lock();
+    if *reg { return; }
+    *reg = true;
+    drop(reg);
+    unsafe { atexit(ra_timing_exit); }
+}
+unsafe extern "C" {
+    pub fn atexit(cb: extern "C" fn()) -> i32;
+}
+pub extern "C" fn ra_timing_exit() {
+    eprintln!("PSTATS ns={} ns2={} nsmax={} order={} assigned={}",
+              *P_NS.lock(), *P_NS2.lock(), *P_NSMAX.lock(),
+              *P_ORDER.lock(), *P_ASSIGNED.lock());
+    eprintln!("LOOPS loop1 iters={} changed={} loop2 iters={} \
+               changed={} promote_changed={}/{} \
+               retarget_cand={} done={} reg_dead={}",
+              *LOOP1_ITERS.lock(), *LOOP1_CHANGED.lock(),
+              *LOOP2_ITERS.lock(), *LOOP2_CHANGED.lock(),
+              *PROMOTE_CHANGED.lock(), *PROMOTE_CALLS.lock(),
+              *RETARGET_CAND.lock(), *RETARGET_DONE.lock(),
+              *REG_DEAD.lock());
+    // OCaml Hashtbl.iter order over t_acc (create 16, string
+    // keys): bucket = caml_hash_str & 15 ascending, chain head
+    // first; insertion order tracked in T_ACC.
+    let acc = T_ACC.lock().clone();
+    let calls = T_CALLS.lock().clone();
+    let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); 16];
+    let mut i: usize = 0;
+    while i < acc.len() {
+        let idx = (ocaml_hash_str_ra(&acc[i].0) as usize) & 15;
+        buckets[idx].insert(0, i);
+        i += 1;
+    }
+    let mut b: usize = 0;
+    while b < buckets.len() {
+        let mut ci: usize = 0;
+        while ci < buckets[b].len() {
+            let (name, v) = &acc[buckets[b][ci]];
+            let c = match calls.get(name) {
+                Some(v) => *v, None => 0,
+            };
+            eprintln!("TIMING {} {:.3}s calls={}", name, v, c);
+            ci += 1;
+        }
+        b += 1;
+    }
+}
+pub fn ocaml_hash_str_ra(s: &str) -> u32 {
+    fn mix(h0: u32, k0: u32) -> u32 {
+        let mut k = k0.wrapping_mul(0xcc9e2d51);
+        k = k.rotate_left(15);
+        k = k.wrapping_mul(0x1b873593);
+        let mut h = h0 ^ k;
+        h = h.rotate_left(13);
+        h = h.wrapping_mul(5).wrapping_add(0xe6546b64);
+        h
+    }
+    let b = s.as_bytes();
+    let mut h: u32 = 0;
+    let mut i: usize = 0;
+    while i + 4 <= b.len() {
+        let w = (b[i] as u32) | ((b[i + 1] as u32) << 8)
+            | ((b[i + 2] as u32) << 16) | ((b[i + 3] as u32) << 24);
+        h = mix(h, w);
+        i += 4;
+    }
+    if i < b.len() {
+        let mut w: u32 = 0;
+        let mut j: usize = 0;
+        while i + j < b.len() {
+            w |= (b[i + j] as u32) << (8 * (j as u32));
+            j += 1;
+        }
+        h = mix(h, w);
+    }
+    h ^= b.len() as u32;
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x85ebca6b);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0xc2b2ae35);
+    h ^= h >> 16;
+    h & 0x3fffffff
+}

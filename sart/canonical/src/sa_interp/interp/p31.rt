@@ -1,0 +1,933 @@
+// sart round17 line5 regen: sa_interp::interp piece 31/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+    pub fn nhc_http_server_new_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        if name == sa_base::__INTERN_639
+            && self.nhc_null(name, args, 0)?
+        {
+            return Ok(TValue::VInt(5));
+        }
+        let h = self.nhc_next_handle();
+        {
+            let mut g = NHC.lock();
+            g.servers.insert((self.nhc_id, h), NhcServer {
+                listener: None,
+                max_body: 2097152,
+                stopped: false,
+                pool: Vec::new(),
+            });
+        }
+        self.nhc_store(name, args, 0, PrimType::U64, h)?;
+        Ok(TValue::VInt(0))
+    }
+
+    pub fn nhc_http_server_start_arm(&mut self, name: &str,
+                                 args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let v2 = name.ends_with(sa_base::__INTERN_457);
+        let h = self.nhc_ai(name, args, 0)?;
+        let hlen = self.nhc_ai(name, args, 2)?;
+        if v2 && (hlen == 0 || self.nhc_null(name, args, 1)?) {
+            return Ok(TValue::VInt(5));
+        }
+        let exists = NHC.lock().servers
+            .contains_key(&(self.nhc_id, h));
+        if !exists {
+            return Ok(TValue::VInt(if v2 { 5 } else { 2 }));
+        }
+        let host = match self.nhc_bytes(name, args, 1, 2) {
+            Ok(v) => v,
+            Err(_) => {
+                return Ok(TValue::VInt(if v2 { 6 } else { 2 }));
+            }
+        };
+        let port = self.nhc_ai(name, args, 3)?;
+        let na = match nhc_resolve(&host, port) {
+            Some(a) => a,
+            None => {
+                return Ok(TValue::VInt(if v2 { 6 } else { 2 }));
+            }
+        };
+        let sa = match nhc_sockaddr(&na) {
+            Some(s) => s,
+            None => {
+                return Ok(TValue::VInt(if v2 { 6 } else { 2 }));
+            }
+        };
+        match TcpListener::bind(sa) {
+            Ok(l) => {
+                let mut g = NHC.lock();
+                match g.servers.get_mut(&(self.nhc_id, h)) {
+                    Some(srv) => {
+                        srv.listener = Some(l);
+                        Ok(TValue::VInt(0))
+                    }
+                    None => {
+                        Ok(TValue::VInt(if v2 { 5 } else { 2 }))
+                    }
+                }
+            }
+            Err(_) => Ok(TValue::VInt(if v2 { 6 } else { 2 })),
+        }
+    }
+
+    // accept one request; Ok(rh) / Err(code)
+    pub fn nhc_http_server_accept_arm(&mut self, name: &str,
+                                  args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let v2 = name != sa_base::__INTERN_638;
+        let h = self.nhc_ai(name, args, 0)?;
+        let timeout_ms = if v2 {
+            self.nhc_ai(name, args, 1)?
+        } else {
+            -1
+        };
+        let out_idx = if v2 { 2 } else { 1 };
+        if v2 && self.nhc_null(name, args, out_idx)? {
+            return Ok(TValue::VInt(5));
+        }
+        if name == sa_base::__INTERN_62
+            && timeout_ms == 0
+        {
+            return Ok(TValue::VInt(5));
+        }
+        if v2 {
+            self.nhc_store(name, args, out_idx, PrimType::U64,
+                           0)?;
+        }
+        // snapshot listener clone + pool
+        let listener = {
+            let g = NHC.lock();
+            match g.servers.get(&(self.nhc_id, h)) {
+                None => {
+                    return Ok(TValue::VInt(
+                        if v2 { 5 } else { 2 }));
+                }
+                Some(srv) => match &srv.listener {
+                    None => {
+                        return Ok(TValue::VInt(
+                            if v2 { 5 } else { 2 }));
+                    }
+                    Some(l) => match l.try_clone() {
+                        Ok(c) => c,
+                        Err(_) => {
+                            return Ok(TValue::VInt(
+                                if v2 { 6 } else { 2 }));
+                        }
+                    },
+                },
+            }
+        };
+        let deadline: Option<std::time::Instant> =
+            if !v2 || timeout_ms < 0 {
+                None
+            } else if name == sa_base::__INTERN_62 {
+                Some(std::time::Instant::now())
+            } else {
+                Some(std::time::Instant::now()
+                    + std::time::Duration::from_millis(
+                        timeout_ms as u64))
+            };
+        loop {
+            // pooled connection with buffered leftover first
+            let pooled = {
+                let mut g = NHC.lock();
+                match g.servers.get_mut(&(self.nhc_id, h)) {
+                    Some(srv) => {
+                        let mut found: Option<(i64, Vec<u8>)> =
+                            None;
+                        let mut i: usize = 0;
+                        while i < srv.pool.len() {
+                            if !srv.pool[i].1.is_empty() {
+                                found = Some(
+                                    srv.pool.remove(i));
+                                break;
+                            }
+                            i += 1;
+                        }
+                        found
+                    }
+                    None => None,
+                }
+            };
+            if let Some((conn, leftover)) = pooled {
+                match self.nhc_http_read_request(
+                    h, conn, &leftover)
+                {
+                    Ok(rh) => {
+                        self.nhc_store(name, args, out_idx,
+                                       PrimType::U64, rh)?;
+                        return Ok(TValue::VInt(0));
+                    }
+                    Err(_) => {
+                        // dead pooled conn: reap, retry
+                        continue;
+                    }
+                }
+            }
+            // try accept (nonblocking poll when deadline set,
+            // blocking otherwise)
+            let accepted = if deadline.is_some() {
+                let _ = listener.set_nonblocking(true);
+                let r = listener.accept();
+                let _ = listener.set_nonblocking(false);
+                match r {
+                    Ok(v) => Some(Ok(v)),
+                    Err(e) => {
+                        if e.kind()
+                            == std::io::ErrorKind::WouldBlock
+                        {
+                            None
+                        } else {
+                            Some(Err(e))
+                        }
+                    }
+                }
+            } else {
+                Some(listener.accept())
+            };
+            match accepted {
+                Some(Ok((stream, _peer))) => {
+                    let conn = {
+                        let mut g = NHC.lock();
+                        let c = g.next_conn;
+                        g.next_conn += 1;
+                        g.conns.insert(c, stream);
+                        c
+                    };
+                    match self.nhc_http_read_request(
+                        h, conn, &Vec::new())
+                    {
+                        Ok(rh) => {
+                            self.nhc_store(
+                                name, args, out_idx,
+                                PrimType::U64, rh)?;
+                            return Ok(TValue::VInt(0));
+                        }
+                        Err(_) => {
+                            return Ok(TValue::VInt(
+                                if v2 { 6 } else { 2 }));
+                        }
+                    }
+                }
+                Some(Err(_)) => {
+                    return Ok(TValue::VInt(
+                        if v2 { 6 } else { 2 }));
+                }
+                None => {
+                    // check pooled conns for readiness via peek
+                    let ready_conn = self.nhc_http_pool_ready(h);
+                    if let Some((conn, leftover)) = ready_conn {
+                        match self.nhc_http_read_request(
+                            h, conn, &leftover)
+                        {
+                            Ok(rh) => {
+                                self.nhc_store(
+                                    name, args, out_idx,
+                                    PrimType::U64, rh)?;
+                                return Ok(TValue::VInt(0));
+                            }
+                            Err(_) => continue,
+                        }
+                    }
+                    match deadline {
+                        Some(d) => {
+                            if std::time::Instant::now() >= d {
+                                return Ok(TValue::VInt(
+                                    if name
+                                        == sa_base::__INTERN_62
+                                        || timeout_ms == 0
+                                    {
+                                        1
+                                    } else {
+                                        3
+                                    }));
+                            }
+                            std::thread::sleep(
+                                std::time::Duration::from_millis(
+                                    2));
+                        }
+                        None => {
+                            // unreachable: blocking accept above
+                            return Ok(TValue::VInt(
+                                if v2 { 6 } else { 2 }));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn nhc_http_pool_ready(&mut self, srv_h: i64)
+        -> Option<(i64, Vec<u8>)> {
+        // find a pooled conn with data ready (peek), reap dead
+        let pool: Vec<(i64, Vec<u8>)> = {
+            let g = NHC.lock();
+            match g.servers.get(&(self.nhc_id, srv_h)) {
+                Some(srv) => srv.pool.clone(),
+                None => Vec::new(),
+            }
+        };
+        let mut i: usize = 0;
+        while i < pool.len() {
+            let (conn, leftover) = pool[i].clone();
+            let stream = {
+                let g = NHC.lock();
+                match g.conns.get(&conn) {
+                    Some(s) => match s.try_clone() {
+                        Ok(c) => Some(c),
+                        Err(_) => None,
+                    },
+                    None => None,
+                }
+            };
+            match stream {
+                None => {
+                    self.nhc_http_pool_remove(srv_h, conn);
+                }
+                Some(s) => {
+                    let _ = s.set_nonblocking(true);
+                    let mut b: Vec<u8> = vec![0u8; 1];
+                    let r = s.peek(&mut b);
+                    let _ = s.set_nonblocking(false);
+                    match r {
+                        Ok(0) => {
+                            self.nhc_http_pool_remove(
+                                srv_h, conn);
+                            let mut g = NHC.lock();
+                            g.conns.remove(&conn);
+                        }
+                        Ok(_) => {
+                            self.nhc_http_pool_remove(
+                                srv_h, conn);
+                            return Some((conn, leftover));
+                        }
+                        Err(e) => {
+                            if e.kind()
+                                != std::io::ErrorKind::WouldBlock
+                            {
+                                self.nhc_http_pool_remove(
+                                    srv_h, conn);
+                                let mut g =
+                                    NHC.lock();
+                                g.conns.remove(&conn);
+                            }
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        None
+    }
+
+    pub fn nhc_http_pool_remove(&self, srv_h: i64, conn: i64) {
+        let mut g = NHC.lock();
+        if let Some(srv) = g.servers.get_mut(&(self.nhc_id, srv_h))
+        {
+            srv.pool.retain(|(c, _)| *c != conn);
+        }
+    }
+
+    // read+parse one request on conn; Ok(req handle)
+    pub fn nhc_http_read_request(&mut self, srv_h: i64, conn: i64,
+                             initial: &Vec<u8>)
+        -> Result<i64, i64> {
+        let mut stream = {
+            let g = NHC.lock();
+            match g.conns.get(&conn) {
+                Some(s) => match s.try_clone() {
+                    Ok(c) => c,
+                    Err(_) => return Err(6),
+                },
+                None => return Err(6),
+            }
+        };
+        let (all, body_off) =
+            match nhc_read_until_headers(&mut stream, initial) {
+                Ok(v) => v,
+                Err(_) => {
+                    let mut g = NHC.lock();
+                    g.conns.remove(&conn);
+                    return Err(6);
+                }
+            };
+        let hdr_text: Vec<u8> = all[..body_off - 4].to_vec();
+        let lines = nhc_split(&hdr_text, b'\n');
+        let req_line: Vec<u8> = if lines.is_empty() {
+            Vec::new()
+        } else {
+            lines[0].clone()
+        };
+        let parts_raw = nhc_split(&nhc_trim(&req_line), b' ');
+        let mut parts: Vec<Vec<u8>> = Vec::new();
+        let mut i: usize = 0;
+        while i < parts_raw.len() {
+            if !parts_raw[i].is_empty() {
+                parts.push(parts_raw[i].clone());
+            }
+            i += 1;
+        }
+        let method: Vec<u8> = if parts.is_empty() {
+            Vec::new()
+        } else {
+            parts[0].clone()
+        };
+        let target: Vec<u8> = if parts.len() > 1 {
+            parts[1].clone()
+        } else {
+            b"/".to_vec()
+        };
+        let mut version: Vec<u8> = if parts.len() > 2 {
+            nhc_trim(&parts[2])
+        } else {
+            Vec::new()
+        };
+        if !version.is_empty()
+            && version[version.len() - 1] == b'\r'
+        {
+            version.truncate(version.len() - 1);
+        }
+        let path: Vec<u8> =
+            match target.iter().position(|c| *c == b'?') {
+                Some(qi) => target[..qi].to_vec(),
+                None => target.clone(),
+            };
+        let hdrs = nhc_header_list(&hdr_text);
+        let chunked = match nhc_lookup_header(
+            &hdrs, &b"transfer-encoding".to_vec()) {
+            Some(v) => nhc_lower(&v).contains(&b'c'),
+            None => false,
+        };
+        let clen: i64 = match nhc_lookup_header(
+            &hdrs, &b"content-length".to_vec()) {
+            Some(v) => {
+                let t = nhc_trim(&v);
+                let mut n: i64 = 0;
+                let mut ok = !t.is_empty();
+                let mut j: usize = 0;
+                while j < t.len() {
+                    if t[j] < b'0' || t[j] > b'9' {
+                        ok = false;
+                        break;
+                    }
+                    n = n * 10 + (t[j] - b'0') as i64;
+                    j += 1;
+                }
+                if ok { n } else { 0 }
+            }
+            None => 0,
+        };
+        let (body, leftover): (Vec<u8>, Vec<u8>) = if chunked {
+            match nhc_read_body(&mut stream, &all, body_off,
+                                0, true) {
+                Ok(b) => (b, Vec::new()),
+                Err(_) => {
+                    let mut g = NHC.lock();
+                    g.conns.remove(&conn);
+                    return Err(6);
+                }
+            }
+        } else if clen > 0 {
+            match nhc_read_body(&mut stream, &all, body_off,
+                                clen, false) {
+                Ok(b) => {
+                    let left = if all.len()
+                        >= body_off + clen as usize
+                    {
+                        all[body_off + clen as usize..].to_vec()
+                    } else {
+                        Vec::new()
+                    };
+                    (b, left)
+                }
+                Err(_) => {
+                    let mut g = NHC.lock();
+                    g.conns.remove(&conn);
+                    return Err(6);
+                }
+            }
+        } else {
+            (Vec::new(),
+             if all.len() > body_off {
+                 all[body_off..].to_vec()
+             } else {
+                 Vec::new()
+             })
+        };
+        let keep = nhc_keep_alive(&version, &hdrs, chunked);
+        let rh = self.nhc_next_handle();
+        {
+            let mut g = NHC.lock();
+            g.sreqs.insert((self.nhc_id, rh), NhcSReq {
+                conn: conn,
+                method: method,
+                path: path,
+                target: target,
+                headers: hdrs,
+                body: body,
+                keep: keep,
+                done: false,
+                leftover: leftover,
+                srv: srv_h,
+            });
+        }
+        Ok(rh)
+    }
+
+    pub fn nhc_http_get_sreq(&self, h: i64) -> Option<NhcSReq> {
+        let g = NHC.lock();
+        match g.sreqs.get(&(self.nhc_id, h)) {
+            Some(r) => Some(r.clone()),
+            None => None,
+        }
+    }
+
+    pub fn nhc_http_sreq_query_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        match self.nhc_http_get_sreq(h) {
+            None => Ok(TValue::VInt(2)),
+            Some(r) => {
+                let v = match name {
+                    sa_base::__INTERN_734 => r.method,
+                    sa_base::__INTERN_827 => r.path,
+                    _ => r.body,
+                };
+                let ptr = self.intern_text(&v)?;
+                let out = self.need(name, args, 1)?;
+                self.mem_store(&out, PrimType::Ptr, &ptr)?;
+                self.nhc_store(name, args, 2, PrimType::U64,
+                               v.len() as i64)?;
+                Ok(TValue::VInt(0))
+            }
+        }
+    }
+
+    pub fn nhc_http_sreq_target_arm(&mut self, name: &str,
+                                args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        if self.nhc_null(name, args, 1)?
+            || self.nhc_null(name, args, 2)?
+        {
+            return Ok(TValue::VInt(5));
+        }
+        self.nhc_store(name, args, 1, PrimType::U64, 0)?;
+        self.nhc_store(name, args, 2, PrimType::U64, 0)?;
+        match self.nhc_http_get_sreq(h) {
+            None => Ok(TValue::VInt(5)),
+            Some(r) => {
+                let v = if name
+                    == sa_base::__INTERN_219
+                {
+                    r.target.clone()
+                } else {
+                    match r.target.iter()
+                        .position(|c| *c == b'?')
+                    {
+                        Some(qi) => r.target[qi + 1..].to_vec(),
+                        None => Vec::new(),
+                    }
+                };
+                let ptr = self.intern_text(&v)?;
+                let out = self.need(name, args, 1)?;
+                self.mem_store(&out, PrimType::Ptr, &ptr)?;
+                self.nhc_store(name, args, 2, PrimType::U64,
+                               v.len() as i64)?;
+                Ok(TValue::VInt(0))
+            }
+        }
+    }
+
+    pub fn nhc_http_sreq_header_arm(&mut self, name: &str,
+                                args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let key = self.nhc_bytes(name, args, 1, 2)?;
+        match self.nhc_http_get_sreq(h) {
+            None => Ok(TValue::VInt(2)),
+            Some(r) => {
+                match nhc_lookup_header(&r.headers, &key) {
+                    None => Ok(TValue::VInt(2)),
+                    Some(v) => {
+                        let ptr = self.intern_text(&v)?;
+                        let out = self.need(name, args, 3)?;
+                        self.mem_store(&out, PrimType::Ptr,
+                                       &ptr)?;
+                        self.nhc_store(name, args, 4,
+                                       PrimType::U64,
+                                       v.len() as i64)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn nhc_http_sreq_free_arm(&mut self, name: &str,
+                              args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let req = {
+            let mut g = NHC.lock();
+            g.sreqs.remove(&(self.nhc_id, h))
+        };
+        match req {
+            None => Ok(TValue::VInt(
+                if name.ends_with(sa_base::__INTERN_457) { 5 } else { 2 })),
+            Some(q) => {
+                if q.done && q.keep {
+                    let mut g = NHC.lock();
+                    let mut pooled = false;
+                    if let Some(srv) =
+                        g.servers.get_mut(&(self.nhc_id, q.srv))
+                    {
+                        if srv.pool.len() < 16 {
+                            srv.pool.push(
+                                (q.conn, q.leftover.clone()));
+                            pooled = true;
+                        }
+                    }
+                    if !pooled {
+                        g.conns.remove(&q.conn);
+                    }
+                } else if !q.done {
+                    let mut g = NHC.lock();
+                    g.conns.remove(&q.conn);
+                }
+                Ok(TValue::VInt(0))
+            }
+        }
+    }
+
+    pub fn nhc_http_sresp_new_arm(&mut self, name: &str,
+                              args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let v2 = name.ends_with(sa_base::__INTERN_457);
+        let chunked = name.contains("stream");
+        let h = self.nhc_ai(name, args, 0)?;
+        let status = self.nhc_ai(name, args, 1)?;
+        if v2 && (status < 100 || status > 599
+            || self.nhc_null(name, args, 2)?)
+        {
+            return Ok(TValue::VInt(5));
+        }
+        if v2 {
+            self.nhc_store(name, args, 2, PrimType::U64, 0)?;
+        }
+        match self.nhc_http_get_sreq(h) {
+            None => Ok(TValue::VInt(if v2 { 5 } else { 2 })),
+            Some(r) => {
+                let rh = self.nhc_next_handle();
+                {
+                    let mut g = NHC.lock();
+                    g.sresps.insert((self.nhc_id, rh), NhcSResp {
+                        conn: r.conn,
+                        status: status,
+                        chunked: chunked,
+                        sent: false,
+                        buf: Vec::new(),
+                        ended: false,
+                        ct: None,
+                        headers: Vec::new(),
+                        req: h,
+                        keep: r.keep,
+                    });
+                }
+                self.nhc_store(name, args, 2, PrimType::U64, rh)?;
+                Ok(TValue::VInt(0))
+            }
+        }
+    }
+
+    pub fn nhc_http_get_sresp(&self, h: i64) -> Option<NhcSResp> {
+        let g = NHC.lock();
+        match g.sresps.get(&(self.nhc_id, h)) {
+            Some(r) => Some(r.clone()),
+            None => None,
+        }
+    }
+
+    pub fn nhc_http_sresp_header_arm(&mut self, name: &str,
+                                 args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let nlen = self.nhc_ai(name, args, 2)?;
+        let vlen = self.nhc_ai(name, args, 4)?;
+        if nlen == 0 || self.nhc_null(name, args, 1)?
+            || (vlen > 0 && self.nhc_null(name, args, 3)?)
+        {
+            return Ok(TValue::VInt(5));
+        }
+        let resp = match self.nhc_http_get_sresp(h) {
+            Some(r) => r,
+            None => return Ok(TValue::VInt(5)),
+        };
+        if resp.sent || resp.ended {
+            return Ok(TValue::VInt(2));
+        }
+        let hn = self.nhc_bytes(name, args, 1, 2)?;
+        let hv = if vlen > 0 {
+            self.nhc_bytes(name, args, 3, 4)?
+        } else {
+            Vec::new()
+        };
+        let mut token_ok = !hn.is_empty();
+        let mut i: usize = 0;
+        while i < hn.len() {
+            let c = hn[i];
+            let ok = (c >= b'a' && c <= b'z')
+                || (c >= b'A' && c <= b'Z')
+                || (c >= b'0' && c <= b'9')
+                || b"!#$%&'*+-.^_`|~".contains(&c);
+            if !ok {
+                token_ok = false;
+            }
+            i += 1;
+        }
+        let mut value_ok = true;
+        i = 0;
+        while i < hv.len() {
+            if hv[i] != b'\t' && (hv[i] < b' ' || hv[i] == 0x7f)
+            {
+                value_ok = false;
+            }
+            i += 1;
+        }
+        if !token_ok || !value_ok {
+            return Ok(TValue::VInt(5));
+        }
+        let lower = nhc_lower(&hn);
+        let mut g = NHC.lock();
+        match g.sresps.get_mut(&(self.nhc_id, h)) {
+            Some(r) => {
+                if lower == b"content-type".to_vec() {
+                    r.ct = Some(hv);
+                    Ok(TValue::VInt(0))
+                } else if lower == b"content-length".to_vec()
+                    || lower == b"connection".to_vec()
+                    || lower == b"transfer-encoding".to_vec()
+                {
+                    Ok(TValue::VInt(5))
+                } else {
+                    r.headers.push((hn, hv));
+                    Ok(TValue::VInt(0))
+                }
+            }
+            None => Ok(TValue::VInt(5)),
+        }
+    }
+
+    pub fn nhc_http_sresp_head_text(&self, r: &NhcSResp,
+                                extra: &str) -> Vec<u8> {
+        let mut ct_line: Vec<u8> = Vec::new();
+        if let Some(ct) = &r.ct {
+            let pre: Vec<u8> = b"Content-Type: ".to_vec();
+            let mut i: usize = 0;
+            while i < pre.len() {
+                ct_line.push(pre[i]);
+                i += 1;
+            }
+            i = 0;
+            while i < ct.len() {
+                ct_line.push(ct[i]);
+                i += 1;
+            }
+            ct_line.push(b'\r');
+            ct_line.push(b'\n');
+        }
+        let mut i: usize = 0;
+        while i < r.headers.len() {
+            let mut j: usize = 0;
+            while j < r.headers[i].0.len() {
+                ct_line.push(r.headers[i].0[j]);
+                j += 1;
+            }
+            ct_line.push(b':');
+            ct_line.push(b' ');
+            j = 0;
+            while j < r.headers[i].1.len() {
+                ct_line.push(r.headers[i].1[j]);
+                j += 1;
+            }
+            ct_line.push(b'\r');
+            ct_line.push(b'\n');
+            i += 1;
+        }
+        let conn = if r.keep {
+            "Connection: keep-alive\r\n"
+        } else {
+            "Connection: close\r\n"
+        };
+        let mut out: Vec<u8> = format!(
+            "HTTP/1.1 {} {}\r\n", r.status,
+            nhc_http_reason(r.status)).into_bytes();
+        i = 0;
+        while i < ct_line.len() {
+            out.push(ct_line[i]);
+            i += 1;
+        }
+        let eb: Vec<u8> = extra.as_bytes().to_vec();
+        i = 0;
+        while i < eb.len() {
+            out.push(eb[i]);
+            i += 1;
+        }
+        let cb: Vec<u8> = conn.as_bytes().to_vec();
+        i = 0;
+        while i < cb.len() {
+            out.push(cb[i]);
+            i += 1;
+        }
+        out.push(b'\r');
+        out.push(b'\n');
+        out
+    }
+
+    pub fn nhc_http_conn_stream(&self, conn: i64)
+        -> Option<TcpStream> {
+        let g = NHC.lock();
+        match g.conns.get(&conn) {
+            Some(s) => match s.try_clone() {
+                Ok(c) => Some(c),
+                Err(_) => None,
+            },
+            None => None,
+        }
+    }
+
+    pub fn nhc_http_sresp_finish(&self, h: i64) {
+        let mut g = NHC.lock();
+        let (conn, keep, req_h) =
+            match g.sresps.get_mut(&(self.nhc_id, h)) {
+                Some(r) => {
+                    r.ended = true;
+                    (r.conn, r.keep, r.req)
+                }
+                None => return,
+            };
+        if let Some(q) = g.sreqs.get_mut(&(self.nhc_id, req_h)) {
+            q.done = true;
+            if !keep {
+                q.keep = false;
+            }
+        }
+        if !keep {
+            if let Some(s) = g.conns.remove(&conn) {
+                let _ = s.shutdown(NhcShutdown::Both);
+            }
+        }
+    }
+
+    pub fn nhc_http_sresp_head_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let resp = match self.nhc_http_get_sresp(h) {
+            Some(r) => r,
+            None => return Ok(TValue::VInt(5)),
+        };
+        if resp.ended || resp.sent {
+            return Ok(TValue::VInt(2));
+        }
+        let clen = self.nhc_ai(name, args, 1)?;
+        let head = self.nhc_http_sresp_head_text(
+            &resp, &format!("Content-Length: {}\r\n", clen));
+        let mut stream = match self.nhc_http_conn_stream(resp.conn)
+        {
+            Some(s) => s,
+            None => return Ok(TValue::VInt(6)),
+        };
+        match stream.write_all(&head) {
+            Ok(()) => {
+                {
+                    let mut g = NHC.lock();
+                    if let Some(r) =
+                        g.sresps.get_mut(&(self.nhc_id, h))
+                    {
+                        r.sent = true;
+                    }
+                }
+                self.nhc_http_sresp_finish(h);
+                Ok(TValue::VInt(0))
+            }
+            Err(_) => Ok(TValue::VInt(6)),
+        }
+    }
+
+    pub fn nhc_http_sresp_ct_arm(&mut self, name: &str,
+                             args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let exists = NHC.lock().sresps
+            .contains_key(&(self.nhc_id, h));
+        if !exists {
+            return Ok(TValue::VInt(2));
+        }
+        let ct = self.nhc_bytes(name, args, 1, 2)?;
+        let mut g = NHC.lock();
+        match g.sresps.get_mut(&(self.nhc_id, h)) {
+            Some(r) => {
+                r.ct = Some(ct);
+                Ok(TValue::VInt(0))
+            }
+            None => Ok(TValue::VInt(2)),
+        }
+    }
+
+    pub fn nhc_http_sresp_write_arm(&mut self, name: &str,
+                                args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let v2 = name.ends_with(sa_base::__INTERN_457);
+        let h = self.nhc_ai(name, args, 0)?;
+        let blen = self.nhc_ai(name, args, 2)?;
+        if v2 && blen > 16777216 {
+            return Ok(TValue::VInt(4));
+        }
+        if v2 && blen > 0 && self.nhc_null(name, args, 1)? {
+            return Ok(TValue::VInt(5));
+        }
+        let resp = match self.nhc_http_get_sresp(h) {
+            Some(r) => r,
+            None => {
+                return Ok(TValue::VInt(if v2 { 5 } else { 2 }));
+            }
+        };
+        if resp.ended {
+            return Ok(TValue::VInt(2));
+        }
+        let data = if blen > 0 {
+            self.nhc_bytes(name, args, 1, 2)?
+        } else {
+            Vec::new()
+        };
+        let mut g = NHC.lock();
+        match g.sresps.get_mut(&(self.nhc_id, h)) {
+            Some(r) => {
+                let mut i: usize = 0;
+                while i < data.len() {
+                    r.buf.push(data[i]);
+                    i += 1;
+                }
+                Ok(TValue::VInt(0))
+            }
+            None => Ok(TValue::VInt(if v2 { 5 } else { 2 })),
+        }
+    }
+}

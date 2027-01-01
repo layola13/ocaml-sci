@@ -1,0 +1,776 @@
+// sart round17 line5 regen: sa_interp::interp piece 15/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+pub fn y_parse_double(cur: &mut YCursor) -> Result<Vec<u8>, YErr> {
+    y_bump(cur);
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        match y_peek(cur) {
+            None => return Err(YErr::Unterminated),
+            Some(34) => {
+                y_bump(cur);
+                return Ok(buf);
+            }
+            Some(10) => {
+                let n = y_consume_newline_run(cur);
+                let next = y_peek(cur);
+                if next.is_some() && next != Some(34) && !buf.is_empty() {
+                    y_append_folded(&mut buf, n);
+                }
+            }
+            Some(c) if (c == 32 || c == 9)
+                && y_spaces_before_newline(cur) => {
+                while y_peek(cur) == Some(32)
+                    || y_peek(cur) == Some(9) {
+                    y_bump(cur);
+                }
+            }
+            Some(92) => {
+                let esc_line = cur.line;
+                let esc_col = cur.col;
+                y_bump(cur);
+                match y_peek(cur) {
+                    None => return Err(YErr::Unterminated),
+                    Some(10) => {
+                        y_consume_newline_run(cur);
+                    }
+                    Some(e) => {
+                        y_bump(cur);
+                        match e {
+                            48 => buf.push(0),
+                            97 => buf.push(7),
+                            98 => buf.push(8),
+                            116 | 9 => buf.push(9),
+                            110 => buf.push(10),
+                            118 => buf.push(11),
+                            102 => buf.push(12),
+                            114 => buf.push(13),
+                            101 => buf.push(27),
+                            34 => buf.push(34),
+                            47 => buf.push(47),
+                            92 => buf.push(92),
+                            32 => buf.push(32),
+                            78 => y_append_codepoint(
+                                &mut buf, 0x85, esc_line, esc_col)?,
+                            95 => y_append_codepoint(
+                                &mut buf, 0xA0, esc_line, esc_col)?,
+                            76 => y_append_codepoint(
+                                &mut buf, 0x2028, esc_line, esc_col)?,
+                            80 => y_append_codepoint(
+                                &mut buf, 0x2029, esc_line, esc_col)?,
+                            120 | 117 | 85 => {
+                                let digits: i64 = if e == 120 {
+                                    2
+                                } else if e == 117 {
+                                    4
+                                } else {
+                                    8
+                                };
+                                let mut cp: i64 = 0;
+                                let mut k: i64 = 0;
+                                while k < digits {
+                                    match y_peek(cur) {
+                                        None => {
+                                            return Err(
+                                                YErr::Unterminated);
+                                        }
+                                        Some(h) => {
+                                            let d = hex_val_b(h);
+                                            if d < 0 {
+                                                return Err(YErr::Msg(
+                                                    y_fail_at(
+                                                        esc_line, esc_col,
+                                                        "invalid hex digit in escape sequence")));
+                                            }
+                                            cp = cp * 16 + d;
+                                            y_bump(cur);
+                                        }
+                                    }
+                                    k += 1;
+                                }
+                                y_append_codepoint(&mut buf, cp,
+                                                   esc_line, esc_col)?;
+                            }
+                            _ => {
+                                return Err(YErr::Msg(y_fail_at(
+                                    esc_line, esc_col,
+                                    "unknown escape character in double-quoted scalar")));
+                            }
+                        }
+                    }
+                }
+            }
+            Some(c) => {
+                buf.push(c);
+                y_bump(cur);
+            }
+        }
+    }
+}
+
+pub fn y_is_null(t: &Vec<u8>) -> bool {
+    t.is_empty() || *t == bs("~") || *t == bs(sa_base::__INTERN_593)
+        || *t == bs("Null") || *t == bs("NULL")
+}
+
+pub fn y_valid_digit_run(s: &Vec<u8>, base: i64) -> bool {
+    let n = s.len();
+    if n == 0 || s[0] == 95 || s[n - 1] == 95 { return false; }
+    let mut prev_us = false;
+    let mut ok = true;
+    let mut i: usize = 0;
+    while i < n {
+        let c = s[i];
+        if c == 95 {
+            if prev_us { ok = false; }
+            prev_us = true;
+        } else {
+            let d = hex_val_b(c);
+            if d < 0 || d >= base { ok = false; }
+            prev_us = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
+// (neg, base, digits)
+pub fn y_int_syntax(text: &Vec<u8>) -> Option<(bool, i64, Vec<u8>)> {
+    let n = text.len() as i64;
+    let mut neg = false;
+    let mut start: i64 = 0;
+    if n > 0 && (text[0] == 43 || text[0] == 45) {
+        neg = text[0] == 45;
+        start = 1;
+    }
+    let s = bsub(text, start, n);
+    let m = s.len() as i64;
+    if m == 0 {
+        None
+    } else if m > 2 && s[0] == 48 && (s[1] == 120 || s[1] == 88) {
+        let digits = bsub(&s, 2, m);
+        if y_valid_digit_run(&digits, 16) {
+            Some((neg, 16, digits))
+        } else {
+            None
+        }
+    } else if m > 2 && s[0] == 48 && (s[1] == 111 || s[1] == 79) {
+        let digits = bsub(&s, 2, m);
+        if y_valid_digit_run(&digits, 8) {
+            Some((neg, 8, digits))
+        } else {
+            None
+        }
+    } else if m > 2 && s[0] == 48 && (s[1] == 98 || s[1] == 66) {
+        let digits = bsub(&s, 2, m);
+        if y_valid_digit_run(&digits, 2) {
+            Some((neg, 2, digits))
+        } else {
+            None
+        }
+    } else if m > 1 && s[0] == 48 && y_valid_digit_run(&s, 8) {
+        Some((neg, 8, s))
+    } else if y_valid_digit_run(&s, 10) {
+        Some((neg, 10, s))
+    } else {
+        None
+    }
+}
+
+pub fn y_parse_int_exact(neg: bool, base: i64, digits: &Vec<u8>)
+    -> Option<i64> {
+    let mut mag: u64 = 0;
+    let mut overflow = false;
+    let mut i: usize = 0;
+    while i < digits.len() {
+        let c = digits[i];
+        if c != 95 && !overflow {
+            let d = hex_val_b(c) as u64;
+            let b = base as u64;
+            if mag > (u64::MAX - d) / b {
+                overflow = true;
+            } else {
+                mag = mag * b + d;
+            }
+        }
+        i += 1;
+    }
+    if overflow {
+        None
+    } else if neg {
+        if mag > 0x8000000000000000 {
+            None
+        } else if mag == 0x8000000000000000 {
+            Some(i64::MIN)
+        } else {
+            Some(-(mag as i64))
+        }
+    } else if mag > 0x7FFFFFFFFFFFFFFF {
+        None
+    } else {
+        Some(mag as i64)
+    }
+}
+
+pub fn y_float_from_int(neg: bool, base: i64, digits: &Vec<u8>) -> f64 {
+    let mut v: f64 = 0.0;
+    let mut i: usize = 0;
+    while i < digits.len() {
+        if digits[i] != 95 {
+            v = v * (base as f64) + (hex_val_b(digits[i]) as f64);
+        }
+        i += 1;
+    }
+    if neg { -v } else { v }
+}
+
+pub fn y_parse_float(text: &Vec<u8>) -> Option<f64> {
+    let n = text.len() as i64;
+    let mut neg = false;
+    let mut start: i64 = 0;
+    if n > 0 && (text[0] == 43 || text[0] == 45) {
+        neg = text[0] == 45;
+        start = 1;
+    }
+    let s = bsub(text, start, n);
+    if s == bs(".inf") || s == bs(".Inf") || s == bs(".INF") {
+        return Some(if neg { f64::NEG_INFINITY } else { f64::INFINITY });
+    }
+    if s == bs(sa_base::__INTERN_2328) || s == bs(".NaN") || s == bs(".NAN") {
+        return Some(f64::NAN);
+    }
+    let e1 = bfind(&s, &bs("e"), 0);
+    let e2 = bfind(&s, &bs("E"), 0);
+    let (mant, exp) = if e1 >= 0 && e2 >= 0 {
+        let ei = if e1 < e2 { e1 } else { e2 };
+        (bsub(&s, 0, ei), Some(bsub(&s, ei + 1, s.len() as i64)))
+    } else if e1 >= 0 {
+        (bsub(&s, 0, e1), Some(bsub(&s, e1 + 1, s.len() as i64)))
+    } else if e2 >= 0 {
+        (bsub(&s, 0, e2), Some(bsub(&s, e2 + 1, s.len() as i64)))
+    } else {
+        (s.clone(), None)
+    };
+    let exp_ok = match &exp {
+        None => true,
+        Some(e) => {
+            let ed = if !e.is_empty() && (e[0] == 43 || e[0] == 45) {
+                bsub(e, 1, e.len() as i64)
+            } else {
+                e.clone()
+            };
+            y_valid_digit_run(&ed, 10)
+        }
+    };
+    let di = bfind(&mant, &bs("."), 0);
+    let mant_ok = if di >= 0 {
+        let a = bsub(&mant, 0, di);
+        let b = bsub(&mant, di + 1, mant.len() as i64);
+        !(a.is_empty() && b.is_empty())
+            && (a.is_empty() || y_valid_digit_run(&a, 10))
+            && (b.is_empty() || y_valid_digit_run(&b, 10))
+    } else {
+        exp.is_some() && y_valid_digit_run(&mant, 10)
+    };
+    if !(exp_ok && mant_ok) { return None; }
+    let mut cleaned: Vec<u8> = Vec::new();
+    if neg { cleaned.push(45); }
+    let mut i: usize = 0;
+    while i < s.len() {
+        if s[i] != 95 { cleaned.push(s[i]); }
+        i += 1;
+    }
+    if cleaned.len() >= 128 { return None; }
+    let cdi = bfind(&cleaned, &bs("."), 0);
+    if cdi >= 0
+        && (cdi + 1 == cleaned.len() as i64
+            || cleaned[(cdi + 1) as usize] == 101
+            || cleaned[(cdi + 1) as usize] == 69) {
+        let mut fixed = bsub(&cleaned, 0, cdi + 1);
+        fixed.push(48);
+        bextend(&mut fixed,
+                &bsub(&cleaned, cdi + 1, cleaned.len() as i64));
+        cleaned = fixed;
+    }
+    parse_f64_text(&cleaned)
+}
+
+impl Interp {
+    pub fn y_string(&mut self, s: Vec<u8>) -> i64 {
+        let v = self.tnew(5);
+        self.tpool[v as usize].s = s;
+        v
+    }
+
+    pub fn y_resolve_plain(&mut self, text: &Vec<u8>) -> i64 {
+        if y_is_null(text) {
+            self.tnew(1)
+        } else if *text == bs(sa_base::__INTERN_120) || *text == bs("True")
+            || *text == bs("TRUE") {
+            let v = self.tnew(2);
+            self.tpool[v as usize].b = true;
+            v
+        } else if *text == bs(sa_base::__INTERN_87) || *text == bs("False")
+            || *text == bs("FALSE") {
+            self.tnew(2)
+        } else {
+            match y_int_syntax(text) {
+                Some((neg, base, digits)) => {
+                    match y_parse_int_exact(neg, base, &digits) {
+                        Some(iv) => {
+                            let v = self.tnew(3);
+                            self.tpool[v as usize].i = iv;
+                            v
+                        }
+                        None => {
+                            let v = self.tnew(4);
+                            self.tpool[v as usize].f =
+                                y_float_from_int(neg, base, &digits);
+                            v
+                        }
+                    }
+                }
+                None => match y_parse_float(text) {
+                    Some(f) => {
+                        let v = self.tnew(4);
+                        self.tpool[v as usize].f = f;
+                        v
+                    }
+                    None => self.y_string(text.clone()),
+                },
+            }
+        }
+    }
+}
+
+pub fn y_is_indicator(c: u8) -> bool {
+    match c {
+        33 | 38 | 42 | 91 | 93 | 123 | 125 | 44 | 35 | 124 | 62
+        | 64 | 37 | 96 => true,
+        _ => false,
+    }
+}
+
+// (key, colon index)
+pub fn y_scan_block_key(content: &Vec<u8>, line_no: i64)
+    -> Option<(Vec<u8>, i64)> {
+    let n = content.len() as i64;
+    if n == 0 { return None; }
+    let c0 = content[0];
+    if c0 == 39 || c0 == 34 {
+        let mut cur = YCursor {
+            buf: content.clone(), i: 0, line: line_no, col: 1,
+        };
+        let key = match if c0 == 39 {
+            y_parse_single(&mut cur)
+        } else {
+            y_parse_double(&mut cur)
+        } {
+            Ok(k) => k,
+            Err(_) => return None,
+        };
+        let mut j = cur.i;
+        while j < n && content[j as usize] == 32 { j += 1; }
+        if j < n && content[j as usize] == 58
+            && (j + 1 == n || content[(j + 1) as usize] == 32) {
+            Some((key, j))
+        } else {
+            None
+        }
+    } else if y_is_indicator(c0) {
+        None
+    } else {
+        let mut i: i64 = 0;
+        while i < n {
+            let c = content[i as usize];
+            if c == 58
+                && (i + 1 == n || content[(i + 1) as usize] == 32) {
+                let key = y_rtrim(&bsub(content, 0, i));
+                if !key.is_empty() {
+                    return Some((key, i));
+                }
+                return None;
+            } else if c == 35 && i > 0
+                && content[(i - 1) as usize] == 32 {
+                return None;
+            } else {
+                i += 1;
+            }
+        }
+        None
+    }
+}
+
+#[derive(Clone, Drop)]
+pub struct YLine {
+    pub no: i64,
+    pub raw: Vec<u8>,
+    pub col0: i64,
+}
+
+#[derive(Clone, Drop)]
+pub struct YView {
+    pub no: i64,
+    pub ind: i64,
+    pub content: Vec<u8>,
+    pub col: i64,
+    pub physical: bool,
+}
+
+#[derive(Clone, Drop)]
+pub struct YParser {
+    pub lines: Vec<YLine>,
+    pub end: i64,
+    pub pos: i64,
+    pub anchors: HashMap<Vec<u8>, i64>,
+    pub pending: Option<YView>,
+}
+
+// builder part: kind 0 entry(key,value) 1 merge(value)
+#[derive(Clone, Drop)]
+pub struct YPart {
+    pub kind: i64,
+    pub key: Vec<u8>,
+    pub value: i64,
+}
+
+pub fn y_marker_rest(raw: &Vec<u8>, marker: &Vec<u8>) -> Option<Vec<u8>> {
+    if !bstarts(raw, marker) {
+        None
+    } else if raw.len() == marker.len() {
+        Some(Vec::new())
+    } else {
+        let c = raw[marker.len()];
+        if c != 32 && c != 9 {
+            None
+        } else {
+            Some(bsub(raw, marker.len() as i64 + 1, raw.len() as i64))
+        }
+    }
+}
+
+pub fn y_split_documents(src: &Vec<u8>)
+    -> Result<(Vec<YLine>, Vec<(i64, i64)>), Vec<u8>> {
+    let mut lines: Vec<YLine> = Vec::new();
+    let mut ranges: Vec<(i64, i64)> = Vec::new();
+    let mut doc_open = false;
+    let mut after_end = false;
+    let mut cur_start: i64 = 0;
+    // split on '\n' keeping trailing empty piece
+    let mut phys: Vec<Vec<u8>> = Vec::new();
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while i <= src.len() {
+        if i == src.len() || src[i] == 10 {
+            phys.push(bsub(src, start as i64, i as i64));
+            start = i + 1;
+        }
+        i += 1;
+    }
+    let mut idx: usize = 0;
+    while idx < phys.len() {
+        let line_no = (idx + 1) as i64;
+        let raw0 = phys[idx].clone();
+        let raw = if !raw0.is_empty() && raw0[raw0.len() - 1] == 13 {
+            bsub(&raw0, 0, raw0.len() as i64 - 1)
+        } else {
+            raw0
+        };
+        let mut handled = false;
+        if !doc_open && !raw.is_empty() && raw[0] == 37 {
+            handled = true;
+            if bstarts(&raw, &bs("%YAML")) {
+                let rest = y_trim(&bsub(&raw, 5, raw.len() as i64));
+                let sp = bfind(&rest, &bs(" "), 0);
+                let tb = bfind(&rest, &bs("\t"), 0);
+                let tok_end = if sp >= 0 && tb >= 0 {
+                    if sp < tb { sp } else { tb }
+                } else if sp >= 0 {
+                    sp
+                } else if tb >= 0 {
+                    tb
+                } else {
+                    rest.len() as i64
+                };
+                let tok = bsub(&rest, 0, tok_end);
+                let dot = bfind(&tok, &bs("."), 0);
+                let ok = if dot >= 0 {
+                    let major = bsub(&tok, 0, dot);
+                    let minor = bsub(&tok, dot + 1, tok.len() as i64);
+                    let mut all = true;
+                    let mut k: usize = 0;
+                    while k < minor.len() {
+                        if !is_digit_b(minor[k]) { all = false; }
+                        k += 1;
+                    }
+                    major == bs("1") && !minor.is_empty() && all
+                } else {
+                    false
+                };
+                if !ok {
+                    return Err(y_fail_unsupported(
+                        line_no, 1,
+                        "only %YAML 1.x documents are supported"));
+                }
+            } else if bstarts(&raw, &bs("%TAG")) {
+                return Err(y_fail_unsupported(line_no, 1,
+                                              "%TAG directive"));
+            } else {
+                return Err(y_fail_unsupported(line_no, 1,
+                                              "unknown directive"));
+            }
+        }
+        if !handled {
+            match y_marker_rest(&raw, &bs("---")) {
+                Some(rest) => {
+                    handled = true;
+                    if doc_open {
+                        ranges.push((cur_start, lines.len() as i64));
+                    }
+                    doc_open = true;
+                    after_end = false;
+                    cur_start = lines.len() as i64;
+                    let trimmed = y_trim(&rest);
+                    if !trimmed.is_empty() && !y_is_comment(&rest) {
+                        let mut off: i64 = 0;
+                        while off < rest.len() as i64
+                            && (rest[off as usize] == 32
+                                || rest[off as usize] == 9) {
+                            off += 1;
+                        }
+                        lines.push(YLine {
+                            no: line_no,
+                            raw: bsub(&rest, off, rest.len() as i64),
+                            col0: 4 + off,
+                        });
+                    }
+                }
+                None => {}
+            }
+        }
+        if !handled {
+            match y_marker_rest(&raw, &bs(sa_base::__INTERN_1911)) {
+                Some(rest) => {
+                    handled = true;
+                    if !y_trim(&rest).is_empty() {
+                        return Err(y_fail_at(
+                            line_no, 5,
+                            "unexpected content after document end marker"));
+                    }
+                    if doc_open {
+                        ranges.push((cur_start, lines.len() as i64));
+                        doc_open = false;
+                    }
+                    after_end = true;
+                }
+                None => {}
+            }
+        }
+        if !handled {
+            let significant = !y_is_blank(&raw) && !y_is_comment(&raw);
+            if significant && after_end {
+                return Err(y_fail_at(
+                    line_no, 1,
+                    "did not find expected <document start>"));
+            }
+            if !doc_open {
+                if significant {
+                    doc_open = true;
+                    after_end = false;
+                    cur_start = lines.len() as i64;
+                    lines.push(YLine {
+                        no: line_no, raw: raw.clone(), col0: 0,
+                    });
+                }
+            } else {
+                lines.push(YLine {
+                    no: line_no, raw: raw.clone(), col0: 0,
+                });
+            }
+        }
+        idx += 1;
+    }
+    if doc_open {
+        ranges.push((cur_start, lines.len() as i64));
+    }
+    Ok((lines, ranges))
+}
+
+impl Interp {
+    pub fn y_builder_add(&self, parts: &mut Vec<YPart>, key: Vec<u8>,
+                     value: i64, line: i64, col: i64)
+        -> Result<(), Vec<u8>> {
+        let mut i: usize = 0;
+        while i < parts.len() {
+            if parts[i].kind == 0 && parts[i].key == key {
+                return Err(format!(
+                    "yaml: duplicate key ({}) at line {}, col {}",
+                    String::from_utf8_lossy(&key), line, col)
+                    .into_bytes());
+            }
+            i += 1;
+        }
+        parts.push(YPart { kind: 0, key: key, value: value });
+        Ok(())
+    }
+
+    pub fn y_builder_merge(&self, parts: &mut Vec<YPart>, value: i64,
+                       line: i64, col: i64) -> Result<(), Vec<u8>> {
+        let node = self.tpool[value as usize].clone();
+        if node.kind == 7 {
+            parts.push(YPart {
+                kind: 1, key: Vec::new(), value: value,
+            });
+            Ok(())
+        } else if node.kind == 6 {
+            let mut i: usize = 0;
+            while i < node.a.len() {
+                let item = node.a[i];
+                if self.tpool[item as usize].kind != 7 {
+                    return Err(y_fail_at(
+                        line, col,
+                        sa_base::__INTERN_728));
+                }
+                parts.push(YPart {
+                    kind: 1, key: Vec::new(), value: item,
+                });
+                i += 1;
+            }
+            Ok(())
+        } else {
+            Err(y_fail_at(
+                line, col,
+                sa_base::__INTERN_728))
+        }
+    }
+
+    pub fn y_builder_finish(&mut self, parts: &Vec<YPart>) -> i64 {
+        let table = self.tnew(7);
+        let mut i: usize = 0;
+        while i < parts.len() {
+            if parts[i].kind == 0 {
+                let k = parts[i].key.clone();
+                let v = parts[i].value;
+                self.tpool[table as usize].tab.push((k, v));
+            } else {
+                let m = self.tpool[parts[i].value as usize].clone();
+                let mut j: usize = 0;
+                while j < m.tab.len() {
+                    let k = m.tab[j].0.clone();
+                    let v = m.tab[j].1;
+                    let mut has_explicit = false;
+                    let mut q: usize = 0;
+                    while q < parts.len() {
+                        if parts[q].kind == 0 && parts[q].key == k {
+                            has_explicit = true;
+                        }
+                        q += 1;
+                    }
+                    if self.ttab_get(table, &k).is_none()
+                        && !has_explicit {
+                        self.tpool[table as usize].tab.push((k, v));
+                    }
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
+        table
+    }
+}
+
+pub fn y_line_indent(line: &YLine) -> Result<i64, Vec<u8>> {
+    let n = line.raw.len() as i64;
+    let mut i: i64 = 0;
+    let mut first_tab: i64 = -1;
+    while i < n && (line.raw[i as usize] == 32
+                    || line.raw[i as usize] == 9) {
+        if line.raw[i as usize] == 9 && first_tab < 0 {
+            first_tab = i;
+        }
+        i += 1;
+    }
+    if i >= n {
+        Ok(0)
+    } else {
+        if first_tab >= 0 {
+            return Err(y_fail_at(line.no, line.col0 + first_tab + 1,
+                                 "tab character used for indentation"));
+        }
+        Ok(i)
+    }
+}
+
+pub fn y_is_seq_start(content: &Vec<u8>) -> bool {
+    (content.len() == 1 && content[0] == 45)
+        || (content.len() > 1 && content[0] == 45 && content[1] == 32)
+}
+
+pub fn y_is_anchor_char(c: u8) -> bool {
+    (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || is_digit_b(c)
+        || c == 95 || c == 45
+}
+
+pub fn y_valid_anchor(name: &Vec<u8>) -> bool {
+    if name.is_empty() { return false; }
+    let mut i: usize = 0;
+    while i < name.len() {
+        if !y_is_anchor_char(name[i]) { return false; }
+        i += 1;
+    }
+    true
+}
+
+// (anchor, rest, col)
+pub fn y_strip_prefixes(text: &Vec<u8>, line_no: i64, col: i64,
+                    existing: Option<Vec<u8>>)
+    -> Result<(Option<Vec<u8>>, Vec<u8>, i64), Vec<u8>> {
+    let mut rest = text.clone();
+    let mut c = col;
+    let mut anchor = existing;
+    loop {
+        let mut k: i64 = 0;
+        while k < rest.len() as i64
+            && (rest[k as usize] == 32 || rest[k as usize] == 9) {
+            k += 1;
+        }
+        rest = bsub(&rest, k, rest.len() as i64);
+        c += k;
+        if rest.is_empty() {
+            break;
+        } else if rest[0] == 38 {
+            if anchor.is_some() {
+                return Err(y_fail_at(
+                    line_no, c, sa_base::__INTERN_1404));
+            }
+            let mut e: i64 = 1;
+            while e < rest.len() as i64
+                && y_is_anchor_char(rest[e as usize]) {
+                e += 1;
+            }
+            if e == 1 {
+                return Err(y_fail_at(line_no, c, sa_base::__INTERN_1959));
+            }
+            anchor = Some(bsub(&rest, 1, e));
+            rest = bsub(&rest, e, rest.len() as i64);
+            c += e;
+        } else if rest[0] == 33 {
+            return Err(y_fail_unsupported(
+                line_no, c, sa_base::__INTERN_1485));
+        } else {
+            break;
+        }
+    }
+    Ok((anchor, rest, c))
+}

@@ -1,0 +1,235 @@
+// sart round17 line5 regen: sa_front::flattener piece 7/7
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap::Trap;
+use sa_base::{trap, util};
+use std::collections::HashMap;
+
+pub fn find_byte_from(s: &str, from: i64, c: u8) -> Option<i64> {
+    let mut i = from;
+    while i < slen(s) {
+        if byte_at(s, i) == c { return Some(i); }
+        i += 1;
+    }
+    None
+}
+
+// Dependency closure for the build-asm content cache (see source
+// comment): deps sorted, INCLUDE contents ride along, root_lines
+// rides along. failwith sites -> panic! with the same messages.
+pub fn dependency_manifest(extra_paths: &Vec<String>, path: &str)
+    -> (Vec<(String, Option<String>)>, HashMap<String, String>,
+        Vec<Line>) {
+    let mut ctx0 = ctx_fresh(extra_paths, None);
+    let root_lines = collect_file(&mut ctx0, false, path);
+    let mut scanned: HashMap<String, bool> = HashMap::new();
+    let mut worklist: Vec<String> = Vec::new();
+    for (k, _v) in ctx0.seen.iter() {
+        worklist.push(k.clone());
+    }
+    while !worklist.is_empty() {
+        let file = match worklist.pop() {
+            Some(f) => f,
+            None => break,
+        };
+        if scanned.contains_key(&file) { continue; }
+        scanned.insert(file.clone(), true);
+        let content = match ctx0.contents.get(&file) {
+            Some(c) => c.clone(),
+            None => {
+                let c = match util::read_file_capped(&file) {
+                    Ok(c) => c,
+                    Err(e) => panic!("{}", e),
+                };
+                ctx0.contents.insert(file.clone(), c.clone());
+                c
+            }
+        };
+        let n = slen(&content);
+        // INCLUDE inside a [MACRO] body: static scan cannot key it
+        let mut macro_depth: i64 = 0;
+        let mut i: i64 = 0;
+        while i < n {
+            // single linear candidate pass (see source comment)
+            let mut next = i;
+            while next < n && byte_at(&content, next) != b'['
+                && byte_at(&content, next) != b'I' {
+                next += 1;
+            }
+            if next >= n { break; }
+            if byte_at(&content, next) == b'[' {
+                if has_prefix_at(&content, next, sa_base::__INTERN_1578) {
+                    macro_depth += 1;
+                    i = next + 7;
+                } else if has_prefix_at(&content, next, sa_base::__INTERN_1771) {
+                    if macro_depth > 0 { macro_depth -= 1; }
+                    i = next + 11;
+                } else {
+                    i = next + 1;
+                }
+            } else if has_prefix_at(&content, next, sa_base::__INTERN_2334) {
+                if macro_depth > 0 {
+                    panic!("dependency_closure: INCLUDE in macro body");
+                }
+                dependency_handle(&mut ctx0, &scanned, &mut worklist,
+                                  &file, &content, next, true);
+                i = next + 8;
+            } else if has_prefix_at(&content, next, sa_base::__INTERN_1686) {
+                if macro_depth > 0 {
+                    panic!("dependency_closure: INCLUDE_STR in macro body");
+                }
+                dependency_handle(&mut ctx0, &scanned, &mut worklist,
+                                  &file, &content, next, false);
+                i = next + 12;
+            } else if has_prefix_at(&content, next, sa_base::__INTERN_2093) {
+                if macro_depth > 0 {
+                    panic!("dependency_closure: INCLUDE_BYTES in macro body");
+                }
+                dependency_handle(&mut ctx0, &scanned, &mut worklist,
+                                  &file, &content, next, false);
+                i = next + 14;
+            } else {
+                i = next + 1;
+            }
+        }
+    }
+    let mut keys: Vec<String> = Vec::new();
+    for (k, _v) in ctx0.seen.iter() {
+        keys.push(k.clone());
+    }
+    keys.sort();
+    let mut deps: Vec<(String, Option<String>)> = Vec::new();
+    let mut i: usize = 0;
+    while i < keys.len() {
+        let c = match ctx0.contents.get(&keys[i]) {
+            Some(c) => Some(c.clone()),
+            None => None,
+        };
+        deps.push((keys[i].clone(), c));
+        i += 1;
+    }
+    (deps, ctx0.contents.clone(), root_lines)
+}
+
+pub fn has_prefix_at(s: &str, i: i64, pat: &str) -> bool {
+    let m = slen(pat);
+    if i + m > slen(s) { return false; }
+    let mut j: i64 = 0;
+    while j < m {
+        if byte_at(s, i + j) != byte_at(pat, j) { return false; }
+        j += 1;
+    }
+    true
+}
+
+pub fn dependency_handle(ctx0: &mut Ctx,
+                         scanned: &HashMap<String, bool>,
+                         worklist: &mut Vec<String>, file: &str,
+                         content: &str, i: i64, is_sa: bool) {
+    let q = match find_byte_from(content, i, b'"') {
+        None => panic!("dependency_closure: INCLUDE without quoted path"),
+        Some(q) => q,
+    };
+    let e = match find_byte_from(content, q + 1, b'"') {
+        None => panic!("dependency_closure: unterminated INCLUDE path"),
+        Some(e) => e,
+    };
+    let raw = sub(content, q + 1, e);
+    if util::contains(&raw, "%") || util::contains(&raw, "\\") {
+        panic!("dependency_closure: non-literal INCLUDE path");
+    }
+    // resolve_include: dirname of including file, up to 8 ancestors
+    let first = if util::starts_with(&raw, "/") {
+        raw.clone()
+    } else {
+        filename_concat(&dirname(file), &raw)
+    };
+    let resolved0 = if file_exists(&first) {
+        first.clone()
+    } else {
+        let mut dir = dirname(file);
+        let mut depth: i64 = 8;
+        loop {
+            let cand = filename_concat(&dir, &raw);
+            if file_exists(&cand) { break cand; }
+            if depth <= 0 { break first.clone(); }
+            let parent = dirname(&dir);
+            if parent == dir { break first.clone(); }
+            dir = parent;
+            depth -= 1;
+        }
+    };
+    let resolved = normalize_path(&resolved0);
+    if is_sa {
+        let before = ctx0.seen.len();
+        collect_file_canon(ctx0, false, &resolved);
+        if ctx0.seen.len() > before {
+            for (k, _v) in ctx0.seen.iter() {
+                if !scanned.contains_key(k) {
+                    worklist.push(k.clone());
+                }
+            }
+        }
+    } else {
+        ctx0.seen.insert(resolved, true);
+    }
+}
+
+pub fn dependency_closure(extra_paths: &Vec<String>,
+                          path: &str) -> Vec<String> {
+    let (deps, _contents, _root) =
+        dependency_manifest(extra_paths, path);
+    let mut v: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    while i < deps.len() {
+        v.push(deps[i].0.clone());
+        i += 1;
+    }
+    v
+}
+
+pub fn parse_string(filename: &str, extra_paths: &Vec<String>,
+                    source: &str) -> Module {
+    let raw_lines = util::split_on_char(b'\n', source);
+    let mut lines: Vec<Line> = Vec::new();
+    let mut i: usize = 0;
+    while i < raw_lines.len() {
+        let s0 = &raw_lines[i];
+        let s = if slen(s0) > 0
+            && byte_at(s0, slen(s0) - 1) == b'\r' {
+            sub(s0, 0, slen(s0) - 1)
+        } else { s0.clone() };
+        lines.push(Line {
+            text: s, file: String::from(filename),
+            lineno: i as i64 + 1 });
+        i += 1;
+    }
+    // @import inside a string resolves relative to the virtual file
+    let mut ctx0 = ctx_fresh(extra_paths, None);
+    let mut buf = line_buf_create();
+    let mut j: usize = 0;
+    while j < lines.len() {
+        let ln = lines[j].clone();
+        if is_import_line(&ln.text) {
+            let p = parse_import_path(&ln.text, &ln.file, ln.lineno);
+            let resolved = resolve_import(filename, extra_paths, &p);
+            let r2 = resolved.clone();
+            collect_file_into_canon(&mut ctx0, &mut buf, false, &r2,
+                                    &resolved);
+        } else {
+            line_buf_push(&mut buf, ln);
+        }
+        j += 1;
+    }
+    let expanded = line_buf_to_list(&mut buf);
+    flatten_lines(Some(std::mem::replace(&mut ctx0.contents,
+        HashMap::new())), extra_paths, expanded) // round9t6: move
+}
+
+// Shared with the SAB decoder: parse a rendered call argument list.
+pub fn parse_call_args_text(args_text: &str) -> Vec<CallArg> {
+    let ctx = ctx_fresh(&Vec::new(), None);
+    parse_call_args(&ctx, args_text, "<sab>", 0)
+}
+

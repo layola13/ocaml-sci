@@ -1,0 +1,859 @@
+// sart round17 line5 regen: sa_opt::inline_asm piece 2/2
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+
+    pub fn caller_prefixes(st: &mut ExpandState, m: &Module) {
+        match &st.prefixes {
+            Some(_) => return,
+            None => {}
+        }
+        let mut prefixes: Vec<i64> = Vec::new();
+        let mut i = st.caller_lo;
+        while i < st.caller_hi {
+            match &m.insts[i as usize].body {
+                Body::Label(l) => {
+                    let bytes = l.as_bytes();
+                    let n = bytes.len();
+                    if n > 4 && &l[..3] == "inl" {
+                        let mut j: usize = 3;
+                        while j < n && bytes[j] >= b'0' && bytes[j] <= b'9' {
+                            j += 1;
+                        }
+                        if j > 3 && j < n && bytes[j] == b'_' {
+                            // OCaml int_of_string_opt: overflow -> None
+                            match parse_ocaml_int(&l[3..j]) {
+                                Some(id) => {
+                                    if !prefixes.contains(&id) {
+                                        prefixes.push(id);
+                                    }
+                                }
+                                None => {}
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        st.prefixes = Some(prefixes);
+    }
+
+    pub fn memo_rename(tbl: &mut Vec<(String, String)>, prefix: &str,
+                   r: &str) -> String {
+        let mut i: usize = 0;
+        while i < tbl.len() {
+            if tbl[i].0 == r { return tbl[i].1.clone(); }
+            i += 1;
+        }
+        let v = format!("{}{}", prefix, r);
+        tbl.push((String::from(r), v.clone()));
+        v
+    }
+
+    pub fn rename_value(tbl: &mut Vec<(String, String)>, prefix: &str,
+                    v: &Value) -> Value {
+        match v {
+            Value::Reg(r) => Value::Reg(memo_rename(tbl, prefix, r)),
+            other => other.clone(),
+        }
+    }
+
+    pub fn rename_opt_value(tbl: &mut Vec<(String, String)>, prefix: &str,
+                        v: &Option<Value>) -> Option<Value> {
+        match v {
+            Some(x) => Some(rename_value(tbl, prefix, x)),
+            None => None,
+        }
+    }
+
+    pub fn rename_opt_reg(tbl: &mut Vec<(String, String)>, prefix: &str,
+                      v: &Option<String>) -> Option<String> {
+        match v {
+            Some(r) => Some(memo_rename(tbl, prefix, r)),
+            None => None,
+        }
+    }
+
+    pub fn callee_facts(plan: &mut Plan, m: &Module, callee: &FuncSig)
+        -> (Vec<String>, Vec<String>)
+    {
+        match plan.facts_idx.get(&callee.fname) {
+            Some(p) => return (plan.callee_facts[*p].1.clone(),
+                               plan.callee_facts[*p].2.clone()),
+            None => {}
+        }
+        let (clo, chi) = func_range(m, callee);
+        let mut labels: Vec<String> = Vec::new();
+        let mut fallible: Vec<String> = Vec::new();
+        let mut ii = clo;
+        while ii < chi {
+            match &m.insts[ii as usize].body {
+                Body::Label(l) => {
+                    if !labels.contains(l) { labels.push(l.clone()); }
+                }
+                Body::Call { dst: Some(d), func, .. } => {
+                    match find_sig_flags(m, func) {
+                        Some(fl) => {
+                            if fl.1 && !fallible.contains(d) {
+                                fallible.push(d.clone());
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                _ => {}
+            }
+            ii += 1;
+        }
+        plan.facts_idx.insert(callee.fname.clone(),
+                               plan.callee_facts.len());
+        plan.callee_facts.push((callee.fname.clone(), labels.clone(),
+                                fallible.clone()));
+        (labels, fallible)
+    }
+
+    pub fn fresh_lab(body_labels: &Vec<String>,
+                 lab_tbl: &mut Vec<(String, String)>, lab_prefix: &str,
+                 base: &str) -> String {
+        let mut k: i64 = 0;
+        loop {
+            let cand = if k == 0 {
+                String::from(base)
+            } else {
+                format!("{}_{}", base, k)
+            };
+            if body_labels.contains(&cand) {
+                k += 1;
+            } else {
+                return memo_rename(lab_tbl, lab_prefix, &cand);
+            }
+        }
+    }
+
+    pub fn status_name(r: &str) -> String {
+        format!("{}\u{0}status", r)
+    }
+
+    pub fn push_inst(st: &mut ExpandState, inst: Instruction) {
+        st.out.push(inst);
+        st.added += 1;
+    }
+
+    pub fn push_assign(st: &mut ExpandState, ci: &Instruction, dst: String,
+                   src: Value) {
+        let mut ni = ci.clone();
+        ni.body = Body::Assign { dst, src };
+        push_inst(st, ni);
+    }
+
+    pub fn push_body(st: &mut ExpandState, ci: &Instruction, body: Body) {
+        let mut ni = ci.clone();
+        ni.body = body;
+        push_inst(st, ni);
+    }
+
+    // Try error arm shared by Try_op/Try_bare (OCaml duplicates it):
+    // fallible F writes ret+status, non-fallible writes ret=status,
+    // dst None writes nothing.
+    pub fn try_error_assign(st: &mut ExpandState, ci: &Instruction,
+                        dst: &Option<String>, callee: &FuncSig,
+                        use_ret: bool, ret_reg: &str, src: &str,
+                        rn_src: &str, streg: &str) {
+        let _ = src;
+        match dst {
+            Some(d) => {
+                if callee.return_fallible {
+                    let tgt = if use_ret {
+                        String::from(ret_reg)
+                    } else {
+                        d.clone()
+                    };
+                    push_assign(st, ci, tgt.clone(),
+                                Value::Reg(String::from(rn_src)));
+                    push_assign(st, ci, status_name(&tgt),
+                                Value::Reg(String::from(streg)));
+                } else {
+                    push_assign(st, ci, String::from(ret_reg),
+                                Value::Reg(String::from(streg)));
+                }
+            }
+            None => {}
+        }
+    }
+
+    pub fn splice(st: &mut ExpandState, plan: &mut Plan, m: &Module,
+              depth: i64, chain: &Vec<String>, inst: &Instruction,
+              dst: &Option<String>, callee: &FuncSig,
+              args: &Vec<CallArg>, has_try: bool, added_cap: i64,
+              depth2_ok: bool) {
+        st.sites += 1;
+        // unique site id whose label prefix cannot collide
+        caller_prefixes(st, m);
+        let mut sid: i64;
+        loop {
+            st.site_id += 1;
+            sid = st.site_id;
+            if !st.prefixes.as_ref().unwrap().contains(&sid) {
+                break;
+            }
+        }
+        // historical renamed spelling exactly (callee name included)
+        let rn_prefix = format!("inl{}\u{0}{}\u{0}", sid, callee.fname);
+        let mut rn_tbl: Vec<(String, String)> = Vec::new();
+        let mut borrow_tbl: Option<Vec<(String, String)>> = None;
+        let lab_prefix = format!("inl{}_", sid);
+        let mut lab_tbl: Vec<(String, String)> = Vec::new();
+        let (body_labels, fallible_dsts) = callee_facts(plan, m, callee);
+        let end_lab = fresh_lab(&body_labels, &mut lab_tbl, &lab_prefix,
+                                "end");
+        let mut try_id: i64 = 0;
+        let use_ret = dst.is_some()
+            && (callee.return_fallible || has_try);
+        let ret_reg = memo_rename(&mut rn_tbl, &rn_prefix, "\u{0}ret");
+        if use_ret {
+            st.hints.push((ret_reg.clone(), callee.return_ty));
+        }
+        // params: Assign copies + type hints (zip; arity checked
+        // by caller, OCaml List.iter2 would raise on mismatch)
+        let mut pi: usize = 0;
+        while pi < callee.params.len() && pi < args.len() {
+            let p = &callee.params[pi];
+            let renamed = memo_rename(&mut rn_tbl, &rn_prefix, &p.pname);
+            st.hints.push((renamed.clone(), p.pty));
+            push_assign(st, inst, renamed, args[pi].aval.clone());
+            pi += 1;
+        }
+        let (clo, chi) = func_range(m, callee);
+        let mut i = clo;
+        while i < chi {
+            let ci = &m.insts[i as usize];
+            let mut body: Option<Body> = None;
+            match &ci.body {
+                Body::Op { dst: d, op, a, b, c, target_ty } => {
+                    body = Some(Body::Op {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        op: *op,
+                        a: rename_value(&mut rn_tbl, &rn_prefix, a),
+                        b: rename_opt_value(&mut rn_tbl, &rn_prefix, b),
+                        c: rename_opt_value(&mut rn_tbl, &rn_prefix, c),
+                        target_ty: *target_ty,
+                    });
+                }
+                Body::Assign { dst: d, src } => {
+                    body = Some(Body::Assign {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        src: rename_value(&mut rn_tbl, &rn_prefix, src),
+                    });
+                }
+                Body::Load { dst: d, base, offset, ty, is_take } => {
+                    body = Some(Body::Load {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        base: memo_rename(&mut rn_tbl, &rn_prefix, base),
+                        offset: *offset, ty: *ty, is_take: *is_take,
+                    });
+                }
+                Body::Store { base, offset, value, ty, move_ } => {
+                    body = Some(Body::Store {
+                        base: memo_rename(&mut rn_tbl, &rn_prefix, base),
+                        offset: *offset,
+                        value: rename_value(&mut rn_tbl, &rn_prefix, value),
+                        ty: *ty, move_: *move_,
+                    });
+                }
+                Body::Ptr_add { dst: d, base, off } => {
+                    body = Some(Body::Ptr_add {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        base: memo_rename(&mut rn_tbl, &rn_prefix, base),
+                        off: rename_value(&mut rn_tbl, &rn_prefix, off),
+                    });
+                }
+                Body::Borrow { dst: d, src, mut_ } => {
+                    // src naming a @const is not a register; separate
+                    // memo (a same-named register must still rename)
+                    if borrow_tbl.is_none() {
+                        borrow_tbl = Some(Vec::new());
+                    }
+                    let bt = borrow_tbl.as_mut().unwrap();
+                    let mut found: Option<String> = None;
+                    let mut bi: usize = 0;
+                    while bi < bt.len() {
+                        if bt[bi].0 == *src {
+                            found = Some(bt[bi].1.clone());
+                        }
+                        bi += 1;
+                    }
+                    let src2 = match found {
+                        Some(v) => v,
+                        None => {
+                            let v = if find_const(m, src).is_some() {
+                                src.clone()
+                            } else {
+                                memo_rename(&mut rn_tbl, &rn_prefix, src)
+                            };
+                            bt.push((src.clone(), v.clone()));
+                            v
+                        }
+                    };
+                    body = Some(Body::Borrow {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        src: src2, mut_: *mut_,
+                    });
+                }
+                Body::Move_inst(r) => {
+                    body = Some(Body::Move_inst(
+                        memo_rename(&mut rn_tbl, &rn_prefix, r)));
+                }
+                Body::Release(r) => {
+                    body = Some(Body::Release(
+                        memo_rename(&mut rn_tbl, &rn_prefix, r)));
+                }
+                Body::Jmp(l) => {
+                    body = Some(Body::Jmp(
+                        memo_rename(&mut lab_tbl, &lab_prefix, l)));
+                }
+                Body::Br { cond, then_label, else_label } => {
+                    body = Some(Body::Br {
+                        cond: memo_rename(&mut rn_tbl, &rn_prefix, cond),
+                        then_label: memo_rename(&mut lab_tbl, &lab_prefix,
+                                                then_label),
+                        else_label: memo_rename(&mut lab_tbl, &lab_prefix,
+                                                else_label),
+                    });
+                }
+                Body::Br_null { reg, null_label, notnull_label } => {
+                    body = Some(Body::Br_null {
+                        reg: memo_rename(&mut rn_tbl, &rn_prefix, reg),
+                        null_label: memo_rename(&mut lab_tbl, &lab_prefix,
+                                                null_label),
+                        notnull_label: memo_rename(&mut lab_tbl,
+                                                   &lab_prefix,
+                                                   notnull_label),
+                    });
+                }
+                Body::Label(l) => {
+                    body = Some(Body::Label(
+                        memo_rename(&mut lab_tbl, &lab_prefix, l)));
+                }
+                Body::Return(Some(v)) => {
+                    match dst {
+                        Some(d) => {
+                            let tgt = if use_ret {
+                                ret_reg.clone()
+                            } else {
+                                d.clone()
+                            };
+                            let rv = rename_value(&mut rn_tbl,
+                                                  &rn_prefix, v);
+                            push_assign(st, ci, tgt.clone(), rv);
+                            if callee.return_fallible {
+                                let sv = match v {
+                                    Value::Reg(r) => {
+                                        if fallible_dsts.contains(r) {
+                                            let rr = memo_rename(
+                                                &mut rn_tbl, &rn_prefix, r);
+                                            Value::Reg(status_name(&rr))
+                                        } else {
+                                            Value::Imm(0)
+                                        }
+                                    }
+                                    _ => Value::Imm(0),
+                                };
+                                push_assign(st, ci, status_name(&tgt),
+                                            sv);
+                            }
+                        }
+                        None => {}
+                    }
+                    body = Some(Body::Jmp(end_lab.clone()));
+                }
+                Body::Return(None) => {
+                    match dst {
+                        Some(d) => {
+                            if callee.return_fallible {
+                                let tgt = if use_ret {
+                                    ret_reg.clone()
+                                } else {
+                                    d.clone()
+                                };
+                                push_assign(st, ci, tgt.clone(),
+                                            Value::Imm(0));
+                                push_assign(st, ci, status_name(&tgt),
+                                            Value::Imm(0));
+                            }
+                        }
+                        None => {}
+                    }
+                    body = Some(Body::Jmp(end_lab.clone()));
+                }
+                Body::Try_op { dst: tdst, src } => {
+                    try_id += 1;
+                    let streg = memo_rename(
+                        &mut rn_tbl, &rn_prefix,
+                        &format!("{}\u{0}trystatus", src));
+                    let err_lab = fresh_lab(
+                        &body_labels, &mut lab_tbl, &lab_prefix,
+                        &format!("tryerr{}", try_id));
+                    let ok_lab = fresh_lab(
+                        &body_labels, &mut lab_tbl, &lab_prefix,
+                        &format!("tryok{}", try_id));
+                    let rn_src = memo_rename(&mut rn_tbl, &rn_prefix, src);
+                    push_body(st, ci, Body::Load {
+                        dst: streg.clone(), base: rn_src.clone(),
+                        offset: 0, ty: PrimType::I64, is_take: false,
+                    });
+                    push_body(st, ci, Body::Br {
+                        cond: streg.clone(), then_label: err_lab.clone(),
+                        else_label: ok_lab.clone(),
+                    });
+                    push_body(st, ci, Body::Label(err_lab));
+                    try_error_assign(st, &ci, dst, callee, use_ret,
+                                     &ret_reg, src, &rn_src, &streg);
+                    push_body(st, ci, Body::Jmp(end_lab.clone()));
+                    push_body(st, ci, Body::Label(ok_lab));
+                    let rn_tdst = memo_rename(&mut rn_tbl, &rn_prefix,
+                                              tdst);
+                    push_assign(st, ci, rn_tdst, Value::Reg(rn_src));
+                }
+                Body::Try_bare(src) => {
+                    try_id += 1;
+                    let streg = memo_rename(
+                        &mut rn_tbl, &rn_prefix,
+                        &format!("{}\u{0}trystatus", src));
+                    let err_lab = fresh_lab(
+                        &body_labels, &mut lab_tbl, &lab_prefix,
+                        &format!("tryerr{}", try_id));
+                    let ok_lab = fresh_lab(
+                        &body_labels, &mut lab_tbl, &lab_prefix,
+                        &format!("tryok{}", try_id));
+                    let rn_src = memo_rename(&mut rn_tbl, &rn_prefix, src);
+                    push_body(st, ci, Body::Load {
+                        dst: streg.clone(), base: rn_src.clone(),
+                        offset: 0, ty: PrimType::I64, is_take: false,
+                    });
+                    push_body(st, ci, Body::Br {
+                        cond: streg.clone(), then_label: err_lab.clone(),
+                        else_label: ok_lab.clone(),
+                    });
+                    push_body(st, ci, Body::Label(err_lab));
+                    try_error_assign(st, &ci, dst, callee, use_ret,
+                                     &ret_reg, src, &rn_src, &streg);
+                    push_body(st, ci, Body::Jmp(end_lab.clone()));
+                    push_body(st, ci, Body::Label(ok_lab));
+                }
+                Body::Raw_cast { dst: d, src } => {
+                    body = Some(Body::Raw_cast {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        src: memo_rename(&mut rn_tbl, &rn_prefix, src),
+                    });
+                }
+                Body::Assume_safe { dst: d, src } => {
+                    body = Some(Body::Assume_safe {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        src: memo_rename(&mut rn_tbl, &rn_prefix, src),
+                    });
+                }
+                Body::Assume_borrow { dst: d, src, mut_ } => {
+                    body = Some(Body::Assume_borrow {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        src: memo_rename(&mut rn_tbl, &rn_prefix, src),
+                        mut_: *mut_,
+                    });
+                }
+                Body::Assume_cap { .. } | Body::Assert_cap { .. }
+                | Body::Register_contract { .. }
+                | Body::Handle_fails { .. } => {
+                    body = Some(ci.body.clone());
+                }
+                Body::Assume_pred { reg, op, bound, source } => {
+                    body = Some(Body::Assume_pred {
+                        reg: memo_rename(&mut rn_tbl, &rn_prefix, reg),
+                        op: op.clone(),
+                        bound: rename_value(&mut rn_tbl, &rn_prefix, bound),
+                        source: source.clone(),
+                    });
+                }
+                Body::Assert_pred { reg, op, bound } => {
+                    body = Some(Body::Assert_pred {
+                        reg: memo_rename(&mut rn_tbl, &rn_prefix, reg),
+                        op: op.clone(),
+                        bound: rename_value(&mut rn_tbl, &rn_prefix, bound),
+                    });
+                }
+                Body::Transfer { container, value_reg } => {
+                    body = Some(Body::Transfer {
+                        container: memo_rename(&mut rn_tbl, &rn_prefix,
+                                               container),
+                        value_reg: memo_rename(&mut rn_tbl, &rn_prefix,
+                                               value_reg),
+                    });
+                }
+                Body::Alloc { dst: d, size, stack, arena, nozero } => {
+                    body = Some(Body::Alloc {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        size: rename_value(&mut rn_tbl, &rn_prefix, size),
+                        stack: *stack, arena: *arena, nozero: *nozero,
+                    });
+                }
+                Body::Call_indirect { dst: d, fn_, args: iargs,
+                                      carried_sig } => {
+                    let mut renamed: Vec<CallArg> = Vec::new();
+                    let mut ai: usize = 0;
+                    while ai < iargs.len() {
+                        renamed.push(CallArg {
+                            acap: iargs[ai].acap,
+                            aval: rename_value(&mut rn_tbl, &rn_prefix,
+                                               &iargs[ai].aval),
+                        });
+                        ai += 1;
+                    }
+                    body = Some(Body::Call_indirect {
+                        dst: rename_opt_reg(&mut rn_tbl, &rn_prefix, d),
+                        fn_: rename_value(&mut rn_tbl, &rn_prefix, fn_),
+                        args: renamed,
+                        carried_sig: carried_sig.clone(),
+                    });
+                }
+                Body::Call { dst: d, func, args: iargs } => {
+                    let mut renamed_args: Vec<CallArg> = Vec::new();
+                    let mut ai: usize = 0;
+                    while ai < iargs.len() {
+                        renamed_args.push(CallArg {
+                            acap: iargs[ai].acap,
+                            aval: rename_value(&mut rn_tbl, &rn_prefix,
+                                               &iargs[ai].aval),
+                        });
+                        ai += 1;
+                    }
+                    let keep = Body::Call {
+                        dst: rename_opt_reg(&mut rn_tbl, &rn_prefix, d),
+                        func: func.clone(),
+                        args: renamed_args.clone(),
+                    };
+                    if depth >= 2 || !depth2_ok {
+                        body = Some(keep);
+                    } else {
+                        let v = inlineable(plan, m, func);
+                        let mut spliced = false;
+                        match &v.callee {
+                            Some((gname, g_inners, g_try)) => {
+                                let g = &m.sigs[find_sig_pos(m, gname).unwrap()];
+                                let mut chain2: Vec<String> =
+                                    vec![callee.fname.clone()];
+                                let mut ci2: usize = 0;
+                                while ci2 < chain.len() {
+                                    chain2.push(chain[ci2].clone());
+                                    ci2 += 1;
+                                }
+                                let mut inners_clear = true;
+                                let mut gi: usize = 0;
+                                while gi < g_inners.len() {
+                                    if chain2.contains(&g_inners[gi]) {
+                                        inners_clear = false;
+                                    }
+                                    gi += 1;
+                                }
+                                if !chain2.contains(func)
+                                    && inners_clear
+                                    && iargs.len() == g.params.len()
+                                    && !(g.return_ty == PrimType::Void
+                                         && d.is_some())
+                                    && !(g.return_fallible && d.is_none())
+                                    && !(*g_try && !g.return_fallible
+                                         && d.is_some()
+                                         && (g.return_ty == PrimType::F32
+                                             || g.return_ty
+                                                 == PrimType::F64))
+                                    && st.sites < max_sites_per_caller
+                                    && st.added + est_cost(plan, m, g)
+                                        <= added_cap
+                                {
+                                    if plan.counting {
+                                        plan.d2_expanded += 1;
+                                    }
+                                    let inner_dst = rename_opt_reg(
+                                        &mut rn_tbl, &rn_prefix, d);
+                                    splice(st, plan, m, 2, &chain2, ci,
+                                           &inner_dst, g,
+                                           &renamed_args, *g_try,
+                                           added_cap, depth2_ok);
+                                    spliced = true;
+                                }
+                            }
+                            None => {}
+                        }
+                        if !spliced {
+                            count_reject(plan, "d2_keep");
+                            body = Some(keep);
+                        }
+                    }
+                }
+                Body::Fence(o) => {
+                    body = Some(Body::Fence(*o));
+                }
+                Body::Rdtsc(d) => {
+                    body = Some(Body::Rdtsc(
+                        memo_rename(&mut rn_tbl, &rn_prefix, d)));
+                }
+                Body::Panic(v) => {
+                    body = Some(Body::Panic(
+                        rename_value(&mut rn_tbl, &rn_prefix, v)));
+                }
+                Body::Panic_msg { code, msg, len } => {
+                    body = Some(Body::Panic_msg {
+                        code: rename_value(&mut rn_tbl, &rn_prefix, code),
+                        msg: rename_opt_value(&mut rn_tbl, &rn_prefix, msg),
+                        len: rename_opt_value(&mut rn_tbl, &rn_prefix, len),
+                    });
+                }
+                Body::Memcpy { dst: d, src, n } => {
+                    body = Some(Body::Memcpy {
+                        dst: rename_value(&mut rn_tbl, &rn_prefix, d),
+                        src: rename_value(&mut rn_tbl, &rn_prefix, src),
+                        n: rename_value(&mut rn_tbl, &rn_prefix, n),
+                    });
+                }
+                Body::Memmove { dst: d, src, n } => {
+                    body = Some(Body::Memmove {
+                        dst: rename_value(&mut rn_tbl, &rn_prefix, d),
+                        src: rename_value(&mut rn_tbl, &rn_prefix, src),
+                        n: rename_value(&mut rn_tbl, &rn_prefix, n),
+                    });
+                }
+                Body::Memset { dst: d, val_byte, n } => {
+                    body = Some(Body::Memset {
+                        dst: rename_value(&mut rn_tbl, &rn_prefix, d),
+                        val_byte: rename_value(&mut rn_tbl, &rn_prefix,
+                                               val_byte),
+                        n: rename_value(&mut rn_tbl, &rn_prefix, n),
+                    });
+                }
+                Body::Atomic_load { dst: d, base, offset, ty,
+                                    ordering } => {
+                    body = Some(Body::Atomic_load {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        base: memo_rename(&mut rn_tbl, &rn_prefix, base),
+                        offset: *offset, ty: *ty, ordering: *ordering,
+                    });
+                }
+                Body::Atomic_store { base, offset, value, ordering, ty,
+                                     move_ } => {
+                    body = Some(Body::Atomic_store {
+                        base: memo_rename(&mut rn_tbl, &rn_prefix, base),
+                        offset: *offset,
+                        value: rename_value(&mut rn_tbl, &rn_prefix, value),
+                        ordering: *ordering, ty: *ty, move_: *move_,
+                    });
+                }
+                Body::Cmpxchg { dst: d, ok, base, offset, expected,
+                                new_value, ty, succ_ordering,
+                                fail_ordering } => {
+                    body = Some(Body::Cmpxchg {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        ok: rename_opt_reg(&mut rn_tbl, &rn_prefix, ok),
+                        base: memo_rename(&mut rn_tbl, &rn_prefix, base),
+                        offset: *offset,
+                        expected: rename_value(&mut rn_tbl, &rn_prefix,
+                                               expected),
+                        new_value: rename_value(&mut rn_tbl, &rn_prefix,
+                                                new_value),
+                        ty: *ty, succ_ordering: *succ_ordering,
+                        fail_ordering: *fail_ordering,
+                    });
+                }
+                Body::Atomic_rmw { dst: d, base, offset, value, rmw_op,
+                                   ordering, ty } => {
+                    body = Some(Body::Atomic_rmw {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        base: memo_rename(&mut rn_tbl, &rn_prefix, base),
+                        offset: *offset,
+                        value: rename_value(&mut rn_tbl, &rn_prefix, value),
+                        rmw_op: *rmw_op, ordering: *ordering, ty: *ty,
+                    });
+                }
+                _ => {
+                    // unreachable: whitelist checked in check_inlineable
+                    body = None;
+                }
+            }
+            match body {
+                Some(b) => push_body(st, ci, b),
+                None => {}
+            }
+            i += 1;
+        }
+        push_body(st, inst, Body::Label(end_lab));
+        match dst {
+            Some(d) => {
+                if use_ret {
+                    push_assign(st, inst, d.clone(),
+                                Value::Reg(ret_reg.clone()));
+                    if callee.return_fallible {
+                        push_assign(st, inst, status_name(d),
+                                    Value::Reg(status_name(&ret_reg)));
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+
+    // Returns (materialised, lo, hi, hints, stats): materialised
+    // None = range view into m.insts [lo,hi) (sites=0, OCaml
+    // returns m.insts itself); Some = 0-based expanded array.
+    pub fn expand_function(plan: &mut Plan, m: &Module,
+                           caller: &FuncSig)
+        -> (Option<Vec<Instruction>>, i64, i64,
+            Vec<(String, PrimType)>, Stats)
+    {
+        let (lo, hi) = func_range(m, caller);
+        let mut st = ExpandState {
+            out: Vec::new(), hints: Vec::new(), sites: 0, added: 0,
+            site_id: 0, caller_lo: lo, caller_hi: hi, prefixes: None,
+        };
+        let caller_recursive = plan.recursive_set.contains_key(&caller.fname);
+        let added_cap = if caller_recursive {
+            if plan.max_added < 128 { plan.max_added } else { 128 }
+        } else {
+            plan.max_added
+        };
+        let depth2_ok = plan.depth2 && !caller_recursive;
+        let mut started = false;
+        let mut idx = lo;
+        while idx < hi {
+            let inst = &m.insts[idx as usize];
+            let mut expanded: Option<(Option<String>, usize,
+                                       Vec<CallArg>, bool)> = None;
+            match &inst.body {
+                Body::Call { dst, func, args } => {
+                    if plan.counting { plan.total_sites += 1; }
+                    if st.sites >= max_sites_per_caller
+                        || st.added >= added_cap
+                    {
+                        count_reject(plan, sa_base::__INTERN_1797);
+                    } else {
+                        let v = inlineable(plan, m, func);
+                        match &v.callee {
+                            Some((cname, inners, has_try)) => {
+                                let callee_pos =
+                                    find_sig_pos(m, cname).unwrap();
+                                let callee = &m.sigs[callee_pos];
+                                if *func == caller.fname
+                                    || inners.contains(&caller.fname)
+                                {
+                                    count_reject(plan, "site_self");
+                                } else if caller_recursive
+                                    && stack_bytes_of(plan, m, callee) > 0
+                                {
+                                    count_reject(plan,
+                                                 "site_stack_recursive");
+                                } else if args.len() != callee.params.len() {
+                                    count_reject(plan, "site_arity");
+                                } else if callee.return_ty
+                                        == PrimType::Void
+                                    && dst.is_some()
+                                {
+                                    count_reject(plan, "site_void");
+                                } else if callee.return_fallible
+                                    && dst.is_none()
+                                {
+                                    count_reject(plan,
+                                                 "site_fallible_void");
+                                } else if *has_try
+                                    && !callee.return_fallible
+                                    && dst.is_some()
+                                    && (callee.return_ty == PrimType::F32
+                                        || callee.return_ty
+                                            == PrimType::F64)
+                                {
+                                    count_reject(plan, "site_try_float");
+                                } else if st.added
+                                        + est_cost(plan, m, callee)
+                                        > added_cap
+                                    || est_cost(plan, m, callee)
+                                        + sum_est_cost(plan, m, inners)
+                                        > 384
+                                {
+                                    count_reject(plan, sa_base::__INTERN_1797);
+                                } else if depth2_ok
+                                    && inners.len() > 1
+                                    && inners_all_leaf(plan, m, inners)
+                                    && (st.sites + 1 + inners.len() as i64
+                                            > max_sites_per_caller
+                                        || st.added
+                                            + est_cost(plan, m, callee)
+                                            + sum_est_cost(plan, m, inners)
+                                            > added_cap)
+                                {
+                                    count_reject(plan, sa_base::__INTERN_1797);
+                                } else {
+                                    if plan.counting {
+                                        plan.expanded_sites += 1;
+                                    }
+                                    expanded = Some((dst.clone(),
+                                                     callee_pos,
+                                                     args.clone(),
+                                                     *has_try));
+                                }
+                            }
+                            None => {
+                                let reason = match &v.reason {
+                                    Some(r) => r.clone(),
+                                    None => String::from(sa_base::__INTERN_1837),
+                                };
+                                count_reject(plan, &reason);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            match expanded {
+                None => {
+                    if started { st.out.push(inst.clone()); }
+                }
+                Some((dst, callee_pos, args, has_try)) => {
+                    if !started {
+                        // first expansion: materialise untouched prefix
+                        let mut j = lo;
+                        while j < idx {
+                            st.out.push(m.insts[j as usize].clone());
+                            j += 1;
+                        }
+                        started = true;
+                    }
+                    let chain = vec![caller.fname.clone()];
+                    splice(&mut st, plan, m, 1, &chain, inst, &dst,
+                           &m.sigs[callee_pos], &args, has_try,
+                           added_cap, depth2_ok);
+                }
+            }
+            idx += 1;
+        }
+        if st.sites == 0 {
+            (None, lo, hi, Vec::new(),
+             Stats { sites: 0, expanded_insts: 0 })
+        } else {
+            let n = st.out.len() as i64;
+            let stats = Stats { sites: st.sites,
+                                expanded_insts: st.added };
+            (Some(st.out), 0, n, st.hints, stats)
+        }
+    }
+
+    pub fn inners_all_leaf(plan: &mut Plan, m: &Module,
+                       inners: &Vec<String>) -> bool {
+        let mut i: usize = 0;
+        while i < inners.len() {
+            let v = inlineable(plan, m, &inners[i]);
+            match &v.callee {
+                Some((_, sub_inners, _)) => {
+                    if !sub_inners.is_empty() { return false; }
+                }
+                None => return false,
+            }
+            i += 1;
+        }
+        true
+    }

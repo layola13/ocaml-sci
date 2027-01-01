@@ -1,0 +1,797 @@
+// sart round17 line5 regen: sa_emit::builtins piece 58/197
+use super::*;
+    pub const T3_0308: &str = r#"sa_std_net_udp_multicast_if_v6:
+    sub rsp, 24
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    test rdi, rdi
+    jz .Lmif6g_zero
+    mov eax, [rdi+48]
+    mov rcx, [rsp+8]
+    mov [rcx], eax
+    xor eax, eax
+    add rsp, 24
+    ret
+.Lmif6g_zero:
+    mov rcx, [rsp+8]
+    mov dword ptr [rcx], 0
+    xor eax, eax
+    add rsp, 24
+    ret"#;
+    pub const T3_0309: &str = r#"    sub rsp, 40
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    cmp rdi, 1100000"#;
+    pub const T3_0310: &str = r#"sa_std_net_tcp_stream_set_linger:
+    sub rsp, 64
+    mov [rsp], rdi
+    mov eax, esi
+    mov [rsp+8], rax
+    mov [rsp+16], rdx
+    test rdi, rdi
+    jz .Llinger_done
+    mov [rdi+40], rax
+    mov rax, [rsp+16]
+    mov [rdi+48], rax
+    call .Lsa_net_fd
+    mov rdi, rax
+    mov esi, 1
+    mov edx, 13
+    mov ecx, [rsp+8]
+    mov [rsp+32], ecx
+    mov rax, [rsp+16]
+    xor edx, edx
+    mov rcx, 1000000000
+    div rcx
+    mov [rsp+36], eax
+    mov rdi, [rsp]
+    call .Lsa_net_fd
+    mov rdi, rax
+    mov esi, 1
+    mov edx, 13
+    lea rcx, [rsp+32]
+    mov r8d, 8
+    mov r10, rcx
+    mov eax, 54
+    syscall
+.Llinger_done:
+    xor eax, eax
+    add rsp, 64
+    ret"#;
+    pub const T3_0311: &str = r#"sa_std_net_tcp_stream_linger:
+    test rdi, rdi
+    jz .Llinger_get_zero
+    mov rax, [rdi+40]
+    mov [rsi], rax
+    mov rax, [rdi+48]
+    mov [rdx], rax
+    xor eax, eax
+    ret
+.Llinger_get_zero:
+    mov qword ptr [rsi], 0
+    mov qword ptr [rdx], 0
+    xor eax, eax
+    ret"#;
+    pub const T3_0312: &str = r#"sa_std_net_tcp_stream_set_keepalive_params:
+    sub rsp, 56
+    mov [rsp], rdi
+    mov eax, esi
+    mov [rsp+8], rax
+    mov eax, edx
+    mov [rsp+16], rax
+    mov [rsp+24], rcx
+    test rdi, rdi
+    jz .Lkap_done
+    mov rax, [rsp+8]
+    mov [rdi+80], rax
+    mov rax, [rsp+16]
+    mov [rdi+88], rax
+    mov rax, [rsp+24]
+    mov [rdi+96], rax
+    call .Lsa_net_fd
+    mov [rsp+32], rax
+    mov rdi, [rsp+32]
+    mov esi, 6
+    mov edx, 4
+    mov rcx, [rsp+8]
+    call .Lsa_net_sockopt_int
+    mov rdi, [rsp+32]
+    mov esi, 6
+    mov edx, 5
+    mov rcx, [rsp+16]
+    call .Lsa_net_sockopt_int
+    mov rdi, [rsp+32]
+    mov esi, 6
+    mov edx, 6
+    mov rcx, [rsp+24]
+    call .Lsa_net_sockopt_int
+.Lkap_done:
+    xor eax, eax
+    add rsp, 56
+    ret"#;
+    pub const T3_0313: &str = r#"    sub rsp, 24
+    mov rax, rsi
+    mov qword ptr [rax], 0
+    xor eax, eax
+    add rsp, 24"#;
+    pub const T3_0314: &str = r#"sa_std_net_socket_setsockopt:
+    sub rsp, 48
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov [rsp+32], r8
+    call .Lsa_net_fd
+    mov rdi, rax
+    mov rsi, [rsp+8]
+    mov rdx, [rsp+16]
+    mov rcx, [rsp+24]
+    mov r8, [rsp+32]
+    mov r10, rcx
+    mov eax, 54
+    syscall
+    cmp rax, 0
+    jl .Lnss_o_map
+    xor eax, eax
+    add rsp, 48
+    ret
+.Lnss_o_map:
+    call .Lsa_net_map_err
+    add rsp, 48
+    ret"#;
+    pub const T3_0315: &str = r#"sa_std_net_socket_getsockopt:
+    sub rsp, 64
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov [rsp+32], r8
+    mov [rsp+40], r9
+    call .Lsa_net_fd
+    mov rdi, rax
+    mov rsi, [rsp+8]
+    mov rdx, [rsp+16]
+    mov rcx, [rsp+24]
+    mov r8, [rsp+32]
+    mov r9, [rsp+40]
+    mov rax, [rsp+32]
+    mov [r9], rax
+    mov r10, rcx
+    mov eax, 55
+    syscall
+    cmp rax, 0
+    jl .Lnsg_o_map
+    mov rcx, [rsp+40]
+    mov rax, [rsp+32]
+    mov [rcx], rax
+    xor eax, eax
+    add rsp, 64
+    ret
+.Lnsg_o_map:
+    call .Lsa_net_map_err
+    add rsp, 64
+    ret"#;
+    pub const T3_0316: &str = r#"sa_std_net_socket_setsockopt_int:
+    sub rsp, 48
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov eax, ecx
+    mov [rsp+24], rax
+    call .Lsa_net_fd
+    mov rdi, rax
+    mov rsi, [rsp+8]
+    mov rdx, [rsp+16]
+    lea rcx, [rsp+24]
+    mov r8d, 4
+    mov r10, rcx
+    mov eax, 54
+    syscall
+    cmp rax, 0
+    jl .Lnssi_map
+    xor eax, eax
+    add rsp, 48
+    ret
+.Lnssi_map:
+    call .Lsa_net_map_err
+    add rsp, 48
+    ret"#;
+    pub const T3_0317: &str = r#"sa_std_net_socket_getsockopt_int:
+    sub rsp, 64
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov rax, rcx
+    mov dword ptr [rax], 0
+    call .Lsa_net_fd
+    mov rdi, rax
+    mov rsi, [rsp+8]
+    mov rdx, [rsp+16]
+    lea rcx, [rsp+32]
+    lea r8, [rsp+40]
+    mov qword ptr [rsp+40], 4
+    mov r10, rcx
+    mov eax, 55
+    syscall
+    cmp rax, 0
+    jl .Lnsgi_map
+    mov rcx, [rsp+24]
+    mov eax, [rsp+32]
+    mov [rcx], eax
+    xor eax, eax
+    add rsp, 64
+    ret
+.Lnsgi_map:
+    call .Lsa_net_map_err
+    add rsp, 64
+    ret"#;
+    pub const T3_0318: &str = r#"sa_std_net_tcp_stream_send_file:
+    sub rsp, 80
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov [rsp+32], r8
+    mov [rsp+40], r9
+    test r8, r8
+    jz .Lnsf_bad1
+    mov qword ptr [r8], 0
+    test r9, r9
+    jz .Lnsf_nonext
+    mov rax, [rsp+16]
+    mov [r9], rax
+.Lnsf_nonext:
+    mov rax, [rsp+8]
+    cmp rax, 1100000
+    jb .Lnsf_fdec
+    cmp rax, 34000000
+    jae .Lnsf_fdec
+    mov rax, [rax]
+    jmp .Lnsf_fileok
+.Lnsf_fdec:
+    cmp rax, 1000000
+    jb .Lnsf_fileok
+    sub rax, 1000000
+.Lnsf_fileok:
+    mov [rsp+8], rax
+    mov rax, [rsp+16]
+    mov [rsp+48], rax
+    mov qword ptr [rsp+56], 0
+    mov rdi, [rsp]
+    call .Lsa_net_fd
+    cmp rax, 0
+    jl .Lnsf_bad2
+    mov [rsp+64], rax
+.Lnsf_loop:
+    mov rax, [rsp+24]
+    sub rax, [rsp+56]
+    cmp rax, 0
+    jbe .Lnsf_done
+    cmp rax, 2147479552
+    jbe .Lnsf_chunkok
+    mov eax, 2147479552
+.Lnsf_chunkok:
+    mov r10, rax
+    mov rdi, [rsp+64]
+    mov rsi, [rsp+8]
+    lea rdx, [rsp+48]
+    mov eax, 40
+    syscall
+    cmp rax, 0
+    jl .Lnsf_err
+    test rax, rax
+    jz .Lnsf_done
+    add [rsp+56], rax
+    jmp .Lnsf_loop
+.Lnsf_err:
+    mov [rsp+72], rax
+    mov rcx, [rsp+32]
+    mov rax, [rsp+56]
+    mov [rcx], rax
+    mov rcx, [rsp+40]
+    test rcx, rcx
+    jz .Lnsf_errmap
+    mov rax, [rsp+48]
+    mov [rcx], rax
+.Lnsf_errmap:
+    mov rax, [rsp+72]
+    call .Lsa_net_map_err
+    add rsp, 80
+    ret
+.Lnsf_done:
+    mov rcx, [rsp+32]
+    mov rax, [rsp+56]
+    mov [rcx], rax
+    mov rcx, [rsp+40]
+    test rcx, rcx
+    jz .Lnsf_ok
+    mov rax, [rsp+48]
+    mov [rcx], rax
+.Lnsf_ok:
+    xor eax, eax
+    add rsp, 80
+    ret
+.Lnsf_bad1:
+    mov eax, 1
+    add rsp, 80
+    ret
+.Lnsf_bad2:
+    mov eax, 2
+    add rsp, 80
+    ret"#;
+    pub const T3_0319: &str = r#".Lsa_net_udp_bind_impl:
+    sub rsp, 512
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov qword ptr [rsp+40], -1
+    cmp qword ptr [rsp+8], 0
+    je .Lnubi_any
+    cmp qword ptr [rsp+8], 9
+    jne .Lnubi_resolve
+    mov rcx, [rsp]
+    cmp dword ptr [rcx], 774909488
+    jne .Lnubi_resolve
+    cmp byte ptr [rcx+4], 48
+    jne .Lnubi_resolve
+.Lnubi_any:
+    mov dword ptr [rsp+120], 0
+    mov rdi, 2
+    mov rsi, [rsp+16]
+    lea rdx, [rsp+120]
+    xor ecx, ecx
+    mov r8, [rsp]
+    mov r9, [rsp+8]
+    call .Lsa_net_new_addr
+    jmp .Lnubi_have
+.Lnubi_resolve:
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    mov rdx, [rsp+16]
+    call .Lsa_net_resolve
+.Lnubi_have:
+    test rax, rax
+    jz .Lnubi_err6
+    mov [rsp+48], rax
+    mov rdi, rax
+    lea rsi, [rsp+128]
+    call .Lsa_net_build_sa
+    mov [rsp+56], rax
+    mov rax, [rsp+48]
+    cmp qword ptr [rax], 10
+    je .Lnubi_dom6
+    mov rdi, 2
+    jmp .Lnubi_dom
+.Lnubi_dom6:
+    mov rdi, 10
+.Lnubi_dom:
+    mov esi, 2
+    xor edx, edx
+    mov eax, 41
+    syscall
+    cmp rax, 0
+    jl .Lnubi_map
+    mov [rsp+40], rax
+    mov rdi, rax
+    lea rsi, [rsp+128]
+    mov rdx, [rsp+56]
+    mov eax, 49
+    syscall
+    cmp rax, 0
+    jl .Lnubi_mapclose
+    mov rdi, [rsp+40]
+    call .Lsa_net_new_sock
+    test rax, rax
+    jz .Lnubi_err6close
+    xor edx, edx
+    add rsp, 512
+    ret
+.Lnubi_map:
+    call .Lsa_net_map_err
+    mov rdx, rax
+    xor eax, eax
+    add rsp, 512
+    ret
+.Lnubi_mapclose:
+    call .Lsa_net_map_err
+    mov [rsp+64], rax
+    mov rdi, [rsp+40]
+    mov eax, 3
+    syscall
+    mov rdx, [rsp+64]
+    xor eax, eax
+    add rsp, 512
+    ret
+.Lnubi_err6close:
+    mov rdi, [rsp+40]
+    mov eax, 3
+    syscall
+    mov edx, 6
+    xor eax, eax
+    add rsp, 512
+    ret
+.Lnubi_err6:
+    mov edx, 6
+    xor eax, eax
+    add rsp, 512
+    ret"#;
+    pub const T3_0320: &str = r#"sa_std_net_udp_bind:
+    sub rsp, 48
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov rax, rcx
+    mov qword ptr [rax], 0
+    cmp rdx, 65535
+    ja .Lnub_err6
+    call .Lsa_net_udp_bind_impl
+    test rax, rax
+    jz .Lnub_err
+    mov rcx, [rsp+24]
+    mov [rcx], rax
+    xor eax, eax
+    add rsp, 48
+    ret
+.Lnub_err:
+    mov rax, rdx
+    add rsp, 48
+    ret
+.Lnub_err6:
+    mov eax, 6
+    add rsp, 48
+    ret"#;
+    pub const T3_0321: &str = r#"sa_net_udp_bind:
+    sub rsp, 24
+    mov [rsp+16], rdx
+    cmp rdx, 65535
+    ja .Lnubb_err6
+    call .Lsa_net_udp_bind_impl
+    test rax, rax
+    jz .Lnubb_err
+    mov eax, eax
+    add rsp, 24
+    ret
+.Lnubb_err:
+    mov rax, rdx
+    add rsp, 24
+    ret
+.Lnubb_err6:
+    mov eax, 6
+    add rsp, 24
+    ret"#;
+    pub const T3_0322: &str = r#"sa_std_net_udp_send_to:
+    mov rax, [rsp+8]
+    sub rsp, 512
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov [rsp+32], r8
+    mov [rsp+40], r9
+    mov [rsp+48], rax
+    mov rax, [rsp+48]
+    mov qword ptr [rax], 0
+    cmp qword ptr [rsp+40], 65535
+    ja .Lnust_err6
+    mov rdi, [rsp+24]
+    mov rsi, [rsp+32]
+    mov rdx, [rsp+40]
+    call .Lsa_net_resolve
+    test rax, rax
+    jz .Lnust_err6
+    mov rdi, rax
+    lea rsi, [rsp+128]
+    call .Lsa_net_build_sa
+    mov [rsp+56], rax
+    mov rdi, [rsp]
+    call .Lsa_net_fd
+    mov rdi, rax
+    mov rsi, [rsp+8]
+    mov rdx, [rsp+16]
+    xor ecx, ecx
+    lea r8, [rsp+128]
+    mov r9, [rsp+56]
+    mov r10, rcx
+    mov eax, 44
+    syscall
+    cmp rax, 0
+    jl .Lnust_map
+    mov rcx, [rsp+48]
+    mov [rcx], rax
+    xor eax, eax
+    add rsp, 512
+    ret
+.Lnust_map:
+    call .Lsa_net_map_err
+    add rsp, 512
+    ret
+.Lnust_err6:
+    mov eax, 6
+    add rsp, 512
+    ret"#;
+    pub const T3_0323: &str = r#"sa_std_net_udp_send_to_addr:
+    sub rsp, 512
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov [rsp+32], r8
+    mov rax, r8
+    mov qword ptr [rax], 0
+    test rcx, rcx
+    jz .Lnusta_bad
+    mov rdi, rcx
+    lea rsi, [rsp+128]
+    call .Lsa_net_build_sa
+    mov [rsp+40], rax
+    mov rdi, [rsp]
+    call .Lsa_net_fd
+    mov rdi, rax
+    mov rsi, [rsp+8]
+    mov rdx, [rsp+16]
+    xor ecx, ecx
+    lea r8, [rsp+128]
+    mov r9, [rsp+40]
+    mov r10, rcx
+    mov eax, 44
+    syscall
+    cmp rax, 0
+    jl .Lnusta_map
+    mov rcx, [rsp+32]
+    mov [rcx], rax
+    xor eax, eax
+    add rsp, 512
+    ret
+.Lnusta_map:
+    call .Lsa_net_map_err
+    add rsp, 512
+    ret
+.Lnusta_bad:
+    mov eax, 2
+    add rsp, 512
+    ret"#;
+    pub const T3_0324: &str = r#"    sub rsp, 512
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov [rsp+40], r8
+    mov rax, rcx
+    mov qword ptr [rax], 0
+    mov rax, r8
+    mov qword ptr [rax], 0
+    call .Lsa_net_fd
+    mov rdi, rax
+    mov rsi, [rsp+8]
+    mov rdx, [rsp+16]"#;
+    pub const T3_0325: &str = sa_base::__INTERN_91;
+    pub const T3_0326: &str = r#"    mov [rsp+32], rax
+    lea rdi, [rsp+128]
+    mov rsi, [rsp+120]
+    call .Lsa_net_sa_to_addr
+    mov rcx, [rsp+40]
+    mov [rcx], rax
+    mov rcx, [rsp+24]
+    mov rax, [rsp+32]
+    mov [rcx], rax
+    xor eax, eax
+    add rsp, 512
+    ret"#;
+    pub const T3_0327: &str = r#"sa_std_net_error_code_from_status:
+    cmp edi, 0
+    je .Lnec_sa_std_net_error_code_from_status_0
+    cmp edi, 1
+    je .Lnec_sa_std_net_error_code_from_status_1
+    cmp edi, 2
+    je .Lnec_sa_std_net_error_code_from_status_2
+    cmp edi, 3
+    je .Lnec_sa_std_net_error_code_from_status_3
+    cmp edi, 4
+    je .Lnec_sa_std_net_error_code_from_status_4
+    cmp edi, 5
+    je .Lnec_sa_std_net_error_code_from_status_5
+    cmp edi, 6
+    je .Lnec_sa_std_net_error_code_from_status_6
+    cmp edi, 7
+    je .Lnec_sa_std_net_error_code_from_status_7
+    cmp edi, 8
+    je .Lnec_sa_std_net_error_code_from_status_8
+    cmp edi, 9
+    je .Lnec_sa_std_net_error_code_from_status_9
+    mov eax, 1
+    ret
+.Lnec_sa_std_net_error_code_from_status_0:
+    mov eax, 0
+    ret
+.Lnec_sa_std_net_error_code_from_status_1:
+    mov eax, 10
+    ret
+.Lnec_sa_std_net_error_code_from_status_2:
+    mov eax, 11
+    ret
+.Lnec_sa_std_net_error_code_from_status_3:
+    mov eax, 12
+    ret
+.Lnec_sa_std_net_error_code_from_status_4:
+    mov eax, 8
+    ret
+.Lnec_sa_std_net_error_code_from_status_5:
+    mov eax, 13
+    ret
+.Lnec_sa_std_net_error_code_from_status_6:
+    mov eax, 14
+    ret
+.Lnec_sa_std_net_error_code_from_status_7:
+    mov eax, 15
+    ret
+.Lnec_sa_std_net_error_code_from_status_8:
+    mov eax, 9
+    ret
+.Lnec_sa_std_net_error_code_from_status_9:
+    mov eax, 14
+    ret"#;
+    pub const T3_0328: &str = r#"sa_std_net_error_code_from_posix_errno:
+    cmp edi, 0
+    je .Lnec_sa_std_net_error_code_from_posix_errno_0
+    cmp edi, 1
+    je .Lnec_sa_std_net_error_code_from_posix_errno_1
+    cmp edi, 13
+    je .Lnec_sa_std_net_error_code_from_posix_errno_13
+    cmp edi, 2
+    je .Lnec_sa_std_net_error_code_from_posix_errno_2
+    cmp edi, 20
+    je .Lnec_sa_std_net_error_code_from_posix_errno_20
+    cmp edi, 4
+    je .Lnec_sa_std_net_error_code_from_posix_errno_4
+    cmp edi, 9
+    je .Lnec_sa_std_net_error_code_from_posix_errno_9
+    cmp edi, 11
+    je .Lnec_sa_std_net_error_code_from_posix_errno_11
+    cmp edi, 12
+    je .Lnec_sa_std_net_error_code_from_posix_errno_12
+    cmp edi, 14
+    je .Lnec_sa_std_net_error_code_from_posix_errno_14
+    cmp edi, 22
+    je .Lnec_sa_std_net_error_code_from_posix_errno_22
+    cmp edi, 17
+    je .Lnec_sa_std_net_error_code_from_posix_errno_17
+    cmp edi, 32
+    je .Lnec_sa_std_net_error_code_from_posix_errno_32
+    cmp edi, 98
+    je .Lnec_sa_std_net_error_code_from_posix_errno_98
+    cmp edi, 99
+    je .Lnec_sa_std_net_error_code_from_posix_errno_99
+    cmp edi, 100
+    je .Lnec_sa_std_net_error_code_from_posix_errno_100
+    cmp edi, 101
+    je .Lnec_sa_std_net_error_code_from_posix_errno_101
+    cmp edi, 103
+    je .Lnec_sa_std_net_error_code_from_posix_errno_103
+    cmp edi, 104
+    je .Lnec_sa_std_net_error_code_from_posix_errno_104
+    cmp edi, 107
+    je .Lnec_sa_std_net_error_code_from_posix_errno_107
+    cmp edi, 110
+    je .Lnec_sa_std_net_error_code_from_posix_errno_110
+    cmp edi, 111
+    je .Lnec_sa_std_net_error_code_from_posix_errno_111
+    cmp edi, 113
+    je .Lnec_sa_std_net_error_code_from_posix_errno_113
+    cmp edi, -2
+    je .Lnec_sa_std_net_error_code_from_posix_errno_m2
+    cmp edi, -4
+    je .Lnec_sa_std_net_error_code_from_posix_errno_m4
+    cmp edi, -5
+    je .Lnec_sa_std_net_error_code_from_posix_errno_m5
+    cmp edi, -3
+    je .Lnec_sa_std_net_error_code_from_posix_errno_m3
+    cmp edi, -6
+    je .Lnec_sa_std_net_error_code_from_posix_errno_m6
+    cmp edi, -7
+    je .Lnec_sa_std_net_error_code_from_posix_errno_m7
+    cmp edi, -8
+    je .Lnec_sa_std_net_error_code_from_posix_errno_m8
+    cmp edi, -10
+    je .Lnec_sa_std_net_error_code_from_posix_errno_m10
+    cmp edi, -11
+    je .Lnec_sa_std_net_error_code_from_posix_errno_m11
+    mov eax, 1
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_0:
+    mov eax, 0
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_1:
+    mov eax, 8
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_13:
+    mov eax, 8
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_2:
+    mov eax, 12
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_20:
+    mov eax, 12
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_4:
+    mov eax, 24
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_9:
+    mov eax, 11
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_11:
+    mov eax, 6
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_12:
+    mov eax, 13
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_14:
+    mov eax, 10
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_22:
+    mov eax, 10
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_17:
+    mov eax, 23
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_32:
+    mov eax, 22
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_98:
+    mov eax, 16
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_99:
+    mov eax, 17
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_100:
+    mov eax, 27
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_101:
+    mov eax, 15
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_103:
+    mov eax, 19
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_104:
+    mov eax, 18
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_107:
+    mov eax, 20
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_110:
+    mov eax, 4
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_111:
+    mov eax, 3
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_113:
+    mov eax, 21
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_m2:
+    mov eax, 2
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_m4:
+    mov eax, 2
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_m5:
+    mov eax, 2
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_m3:
+    mov eax, 4
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_m6:
+    mov eax, 9
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_m7:
+    mov eax, 9
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_m8:
+    mov eax, 10
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_m10:
+    mov eax, 13
+    ret
+.Lnec_sa_std_net_error_code_from_posix_errno_m11:
+    mov eax, 14
+    ret"#;

@@ -1,0 +1,802 @@
+// sart round17 line5 regen: sa_emit::builtins piece 134/197
+use super::*;
+    pub const T6_0004_3: &str = r#"    add rax, 5
+    add [rbp+1976], rax
+    inc qword ptr [rbp+272]
+    jmp .Lsw_ac_chain_len_loop
+.Lsw_ac_cert_build:
+    mov rax, [rbp+1976]
+    add rax, 8
+    add rax, [rbp+48]
+    cmp rax, 262144
+    ja .Lsw_ac_err
+    mov rax, [rbp+40]
+    add rax, [rbp+48]
+    mov byte ptr [rax], 11
+    lea rdi, [rax+1]
+    mov rsi, [rbp+1976]
+    add rsi, 4
+    call .Lsw_put24
+    mov rax, [rbp+40]
+    add rax, [rbp+48]
+    mov byte ptr [rax+4], 0
+    lea rdi, [rax+5]
+    mov rsi, [rbp+1976]
+    call .Lsw_put24
+    add qword ptr [rbp+48], 8
+    mov rax, [rbp+48]
+    mov [rbp+1984], rax
+    mov qword ptr [rbp+272], 0
+.Lsw_ac_cert_loop:
+    mov rax, [rbp+272]
+    cmp rax, [rbp+1968]
+    jae .Lsw_ac_cert_done
+    shl rax, 4
+    mov rcx, [rbp]
+    mov rcx, [rcx+104]
+    lea rcx, [rcx+rax]
+    mov rax, [rcx]
+    mov [rbp+1992], rax
+    mov rax, [rcx+8]
+    mov [rbp+2000], rax
+    mov rax, [rbp+40]
+    add rax, [rbp+48]
+    lea rdi, [rax]
+    mov rsi, [rbp+2000]
+    call .Lsw_put24
+    add qword ptr [rbp+48], 3
+    mov rdi, [rbp+40]
+    add rdi, [rbp+48]
+    mov rsi, [rbp+1992]
+    mov rdx, [rbp+2000]
+    call .Lt_memcpy
+    mov rax, [rbp+2000]
+    add [rbp+48], rax
+    mov rax, [rbp+40]
+    add rax, [rbp+48]
+    mov word ptr [rax], 0
+    add qword ptr [rbp+48], 2
+    inc qword ptr [rbp+272]
+    jmp .Lsw_ac_cert_loop
+.Lsw_ac_cert_done:
+    mov rax, [rbp+48]
+    sub rax, [rbp+1936]
+    mov [rbp+1992], rax
+    mov rdi, [rbp+24]
+    add rdi, [rbp+32]
+    mov rsi, [rbp+40]
+    add rsi, [rbp+1936]
+    mov rdx, [rbp+1992]
+    call .Lt_memcpy
+    mov rax, [rbp+1992]
+    add [rbp+32], rax
+    cmp qword ptr [rbp+32], 262144
+    ja .Lsw_ac_err
+    # ---- CertificateVerify ----
+    mov rdi, [rbp+24]
+    mov rsi, [rbp+32]
+    lea rdx, [rbp+3712]
+    mov r10, [rbp+3304]
+    call .Lsw_thash
+    lea rdi, [rbp+960]
+    mov esi, 32
+    mov edx, 64
+    call .Lt_memset
+    lea rdi, [rbp+1024]
+    lea rsi, [rip + .Lsw_cv_context]
+    mov edx, 33
+    call .Lt_memcpy
+    mov byte ptr [rbp+1057], 0
+    lea rdi, [rbp+1058]
+    lea rsi, [rbp+3712]
+    mov rdx, [rbp+3304]
+    call .Lt_memcpy
+    mov rax, [rbp]
+    mov rax, [rax+72]
+    cmp rax, 3
+    je .Lsw_ac_sign_ec
+    cmp rax, 4
+    je .Lsw_ac_sign_ec384
+    cmp rax, 5
+    je .Lsw_ac_sign_ed
+    mov rdi, [rbp]
+    lea rsi, [rbp+960]
+    mov rdx, [rbp+3304]
+    add rdx, 98
+    lea rcx, [rbp+1120]
+    # hash_code from sigalg: 0804/0809->0 0805/080a->1 0806/080b->2
+    xor r8d, r8d
+    mov rax, [rbp+112]
+    cmp rax, 0x0805
+    je .Lsw_ac_pss_h1
+    cmp rax, 0x080a
+    je .Lsw_ac_pss_h1
+    cmp rax, 0x0806
+    je .Lsw_ac_pss_h2
+    cmp rax, 0x080b
+    jne .Lsw_ac_pss_call
+.Lsw_ac_pss_h2:
+    mov r8d, 2
+    jmp .Lsw_ac_pss_call
+.Lsw_ac_pss_h1:
+    mov r8d, 1
+.Lsw_ac_pss_call:
+    call .Lsw_rsa_pss
+    cmp rax, 0
+    jl .Lsw_ac_err
+    mov [rbp+280], rax
+    jmp .Lsw_ac_cv_build
+.Lsw_ac_sign_ec:
+    lea rdi, [rbp+1632]
+    xor esi, esi
+    mov edx, 32
+    call .Lt_memset
+    mov rax, [rbp]
+    mov rcx, [rax+280]
+    cmp rcx, 32
+    ja .Lsw_ac_err
+    test rcx, rcx
+    jz .Lsw_ac_err
+    lea rdi, [rbp+1664]
+    sub rdi, rcx
+    mov rsi, [rax+272]
+    mov rdx, rcx
+    call .Lt_memcpy
+    lea rdi, [rbp+1632]
+    lea rsi, [rbp+960]
+    mov rdx, [rbp+3304]
+    add rdx, 98
+    lea rcx, [rbp+1120]
+    call sa_ecdsa_p256_sign
+    test eax, eax
+    jnz .Lsw_ac_err
+    lea rdi, [rbp+1632]
+    lea rsi, [rbp+1120]
+    call .Lsw_der_int
+    mov [rbp+280], rax
+    lea rdi, [rbp+1632+rax]
+    lea rsi, [rbp+1152]
+    call .Lsw_der_int
+    add [rbp+280], rax
+    mov rax, [rbp+280]
+    add rax, 2
+    mov byte ptr [rbp+1120], 0x30
+    mov rcx, [rbp+280]
+    mov [rbp+1121], cl
+    lea rdi, [rbp+1122]
+    lea rsi, [rbp+1632]
+    mov rdx, [rbp+280]
+    call .Lt_memcpy
+    add qword ptr [rbp+280], 2
+    jmp .Lsw_ac_cv_build
+.Lsw_ac_sign_ec384:
+    lea rdi, [rbp+1632]
+    xor esi, esi
+    mov edx, 48
+    call .Lt_memset
+    mov rax, [rbp]
+    mov rcx, [rax+280]
+    cmp rcx, 48
+    ja .Lsw_ac_err
+    test rcx, rcx
+    jz .Lsw_ac_err
+    lea rdi, [rbp+1680]
+    sub rdi, rcx
+    mov rsi, [rax+272]
+    mov rdx, rcx
+    call .Lt_memcpy
+    lea rdi, [rbp+1632]
+    lea rsi, [rbp+960]
+    mov rdx, [rbp+3304]
+    add rdx, 98
+    lea rcx, [rbp+1120]
+    call .Lq_sign
+    test eax, eax
+    jnz .Lsw_ac_err
+    lea rdi, [rbp+1632]
+    lea rsi, [rbp+1120]
+    mov edx, 48
+    call .Lsw_der_int_n
+    mov [rbp+280], rax
+    lea rdi, [rbp+1632+rax]
+    lea rsi, [rbp+1168]
+    mov edx, 48
+    call .Lsw_der_int_n
+    add [rbp+280], rax
+    mov rax, [rbp+280]
+    add rax, 2
+    mov byte ptr [rbp+1120], 0x30
+    mov rcx, [rbp+280]
+    mov [rbp+1121], cl
+    lea rdi, [rbp+1122]
+    lea rsi, [rbp+1632]
+    mov rdx, [rbp+280]
+    call .Lt_memcpy
+    add qword ptr [rbp+280], 2
+    jmp .Lsw_ac_cv_build
+.Lsw_ac_sign_ed:
+    mov rax, [rbp]
+    mov rdi, [rax+240]
+    lea rsi, [rbp+960]
+    mov rdx, [rbp+3304]
+    add rdx, 98
+    lea rcx, [rbp+1120]
+    call sa_ed25519_sign
+    test eax, eax
+    jnz .Lsw_ac_err
+    mov qword ptr [rbp+280], 64
+.Lsw_ac_cv_build:
+    mov rax, [rbp+48]
+    mov [rbp+1936], rax
+    mov rax, [rbp+40]
+    add rax, [rbp+48]
+    mov byte ptr [rax], 15
+    lea rdi, [rax+1]
+    mov rsi, [rbp+280]
+    add rsi, 4
+    call .Lsw_put24
+    mov rax, [rbp+40]
+    add rax, [rbp+48]
+    lea rdi, [rax+4]
+    mov rsi, [rbp+112]
+    call .Lsw_put16
+    mov rax, [rbp+40]
+    add rax, [rbp+48]
+    lea rdi, [rax+6]
+    mov rsi, [rbp+280]
+    call .Lsw_put16
+    add qword ptr [rbp+48], 8
+    mov rdi, [rbp+40]
+    add rdi, [rbp+48]
+    lea rsi, [rbp+1120]
+    mov rdx, [rbp+280]
+    call .Lt_memcpy
+    mov rax, [rbp+280]
+    add [rbp+48], rax
+    mov rax, [rbp+48]
+    sub rax, [rbp+1936]
+    mov [rbp+1992], rax
+    mov rdi, [rbp+24]
+    add rdi, [rbp+32]
+    mov rsi, [rbp+40]
+    add rsi, [rbp+1936]
+    mov rdx, [rbp+1992]
+    call .Lt_memcpy
+    mov rax, [rbp+1992]
+    add [rbp+32], rax
+    # ---- server Finished ----
+    mov rdi, [rbp+24]
+    mov rsi, [rbp+32]
+    lea rdx, [rbp+3712]
+    mov r10, [rbp+3304]
+    call .Lsw_thash
+    lea rdi, [rbp+3568]
+    lea rsi, [rip + .Lsw_lbl_finished]
+    mov edx, 8
+    xor ecx, ecx
+    xor r8d, r8d
+    lea r9, [rbp+3760]
+    push qword ptr [rbp+3304]
+    mov r10, [rbp+3304]
+    call .Lsw_exp_g
+    add rsp, 8
+    lea rdi, [rbp+3760]
+    mov rsi, [rbp+3304]
+    lea rdx, [rbp+3712]
+    mov rcx, [rbp+3304]
+    lea r8, [rbp+960]
+    mov r10, [rbp+3304]
+    call .Lsw_hmac_g
+    mov rax, [rbp+48]
+    mov [rbp+1936], rax
+    mov rax, [rbp+40]
+    add rax, [rbp+48]
+    mov byte ptr [rax], 20
+    lea rdi, [rax+1]
+    mov rsi, [rbp+3304]
+    call .Lsw_put24
+    add qword ptr [rbp+48], 4
+    mov rdi, [rbp+40]
+    add rdi, [rbp+48]
+    lea rsi, [rbp+960]
+    mov rdx, [rbp+3304]
+    call .Lt_memcpy
+    mov rax, [rbp+3304]
+    add [rbp+48], rax
+    mov rax, [rbp+48]
+    sub rax, [rbp+1936]
+    mov rdi, [rbp+24]
+    add rdi, [rbp+32]
+    mov rsi, [rbp+40]
+    add rsi, [rbp+1936]
+    mov rdx, rax
+    mov [rbp+1992], rax
+    call .Lt_memcpy
+    mov rax, [rbp+1992]
+    add [rbp+32], rax
+    # send encrypted flight in 16384 chunks
+    mov qword ptr [rbp+248], 0
+    mov qword ptr [rbp+1928], 0
+.Lsw_ac_flight_loop:
+    mov rax, [rbp+248]
+    cmp rax, [rbp+48]
+    jae .Lsw_ac_app_keys
+    mov rcx, [rbp+48]
+    sub rcx, rax
+    cmp rcx, 16384
+    jbe .Lsw_ac_flight_chunk
+    mov ecx, 16384
+.Lsw_ac_flight_chunk:
+    mov [rbp+1992], rcx
+    mov rdi, [rbp+8]
+    lea rsi, [rbp+3664]
+    lea rdx, [rbp+3696]
+    mov rcx, [rbp+1928]
+    mov r8d, 22
+    mov r9, [rbp+40]
+    add r9, [rbp+248]
+    push qword ptr [rbp+1992]
+    mov r10, [rbp+3320]
+    call .Lt_rec_send_k
+    add rsp, 8
+    test eax, eax
+    jnz .Lsw_ac_err
+    inc qword ptr [rbp+1928]
+    mov rax, [rbp+1992]
+    add [rbp+248], rax
+    jmp .Lsw_ac_flight_loop
+.Lsw_ac_app_keys:
+    mov rdi, [rbp+24]
+    mov rsi, [rbp+32]
+    lea rdx, [rbp+3712]
+    mov r10, [rbp+3304]
+    call .Lsw_thash
+    lea rdi, [rbp+3472]
+    lea rsi, [rip + .Lsw_lbl_derived]
+    mov edx, 7
+    lea rcx, [rbp+3328]
+    mov r8, [rbp+3304]
+    lea r9, [rbp+3424]
+    push qword ptr [rbp+3304]
+    mov r10, [rbp+3304]
+    call .Lsw_exp_g
+    add rsp, 8
+    lea rdi, [rbp+928]
+    xor esi, esi
+    mov rdx, [rbp+3304]
+    call .Lt_memset
+    lea rdi, [rbp+3424]
+    lea rsi, [rbp+928]
+    mov rdx, [rbp+3304]
+    lea rcx, [rbp+3808]
+    mov r10, [rbp+3304]
+    call .Lsw_extract_g
+    lea rdi, [rbp+3808]
+    lea rsi, [rip + .Lsw_lbl_cap]
+    mov edx, 12
+    lea rcx, [rbp+3712]
+    mov r8, [rbp+3304]
+    lea r9, [rbp+3856]
+    push qword ptr [rbp+3304]
+    mov r10, [rbp+3304]
+    call .Lsw_exp_g
+    add rsp, 8
+    lea rdi, [rbp+3808]
+    lea rsi, [rip + .Lsw_lbl_sap]
+    mov edx, 12
+    lea rcx, [rbp+3712]
+    mov r8, [rbp+3304]
+    lea r9, [rbp+3904]
+    push qword ptr [rbp+3304]
+    mov r10, [rbp+3304]
+    call .Lsw_exp_g
+    add rsp, 8
+    lea rdi, [rbp+3856]
+    lea rsi, [rip + .Lsw_lbl_key]
+    mov edx, 3
+    xor ecx, ecx
+    xor r8d, r8d
+    lea r9, [rbp+3952]
+    push qword ptr [rbp+3312]
+    mov r10, [rbp+3304]
+    call .Lsw_exp_g
+    add rsp, 8
+    lea rdi, [rbp+3856]
+    lea rsi, [rip + .Lsw_lbl_iv]
+    mov edx, 2
+    xor ecx, ecx
+    xor r8d, r8d
+    lea r9, [rbp+3984]
+    push 12
+    mov r10, [rbp+3304]
+    call .Lsw_exp_g
+    add rsp, 8
+    lea rdi, [rbp+3904]
+    lea rsi, [rip + .Lsw_lbl_key]
+    mov edx, 3
+    xor ecx, ecx
+    xor r8d, r8d
+    lea r9, [rbp+4000]
+    push qword ptr [rbp+3312]
+    mov r10, [rbp+3304]
+    call .Lsw_exp_g
+    add rsp, 8
+    lea rdi, [rbp+3904]
+    lea rsi, [rip + .Lsw_lbl_iv]
+    mov edx, 2
+    xor ecx, ecx
+    xor r8d, r8d
+    lea r9, [rbp+4032]
+    push 12
+    mov r10, [rbp+3304]
+    call .Lsw_exp_g
+    add rsp, 8
+    # ---- client flight: shift leftover past ClientHello ----
+    mov rax, [rbp+72]
+    sub rax, [rbp+80]
+    mov [rbp+72], rax
+    test rax, rax
+    jz .Lsw_ac_cf_loop
+    mov rdi, [rbp+64]
+    mov rsi, rdi
+    add rsi, [rbp+80]
+    mov rdx, rax
+    call .Lt_memcpy
+.Lsw_ac_cf_loop:
+    cmp qword ptr [rbp+72], 4
+    jb .Lsw_ac_cf_read
+    mov rdi, [rbp+64]
+    inc rdi
+    call .Lsw_u24
+    lea rax, [rax+4]
+    mov [rbp+256], rax
+    cmp rax, 65536
+    ja .Lsw_ac_err
+    cmp [rbp+72], rax
+    ja .Lsw_ac_cf_have
+    je .Lsw_ac_cf_have
+    jmp .Lsw_ac_cf_read
+.Lsw_ac_cf_have:
+    mov rax, [rbp+64]
+    movzx eax, byte ptr [rax]
+    cmp eax, 20
+    je .Lsw_ac_cf_finished
+    cmp eax, 11
+    je .Lsx_ac_cf_cert
+    cmp eax, 15
+    je .Lsx_ac_cf_cv
+    jmp .Lsw_ac_err
+.Lsx_ac_cf_cert:
+    cmp qword ptr [rbp+256], 8
+    jb .Lsw_ac_err
+    mov rax, [rbp+64]
+    movzx eax, byte ptr [rax+4]
+    lea rax, [rax+5]
+    mov [rbp+3256], rax
+    add rax, 3
+    cmp rax, [rbp+256]
+    ja .Lsw_ac_err
+    mov rdi, [rbp+64]
+    add rdi, [rbp+3256]
+    call .Lsw_u24
+    mov [rbp+3264], rax
+    mov rax, [rbp+3256]
+    add rax, 3
+    add rax, [rbp+3264]
+    cmp rax, [rbp+256]
+    jne .Lsw_ac_err
+    mov rax, [rbp+3256]
+    add rax, 3
+    mov [rbp+3272], rax
+    mov qword ptr [rbp+3208], 0
+    cmp qword ptr [rbp+3200], 0
+    jne .Lsx_cf_cert_loop
+    mov edi, 128
+    call .Lsa_heap_alloc
+    test rax, rax
+    jz .Lsw_ac_err
+    mov [rbp+3200], rax
+.Lsx_cf_cert_loop:
+    mov rax, [rbp+3272]
+    cmp rax, [rbp+256]
+    jae .Lsw_ac_cf_transcript
+    add rax, 3
+    cmp rax, [rbp+256]
+    ja .Lsw_ac_err
+    mov rdi, [rbp+64]
+    add rdi, [rbp+3272]
+    call .Lsw_u24
+    mov [rbp+3280], rax
+    test rax, rax
+    jz .Lsw_ac_err
+    mov rax, [rbp+3272]
+    add rax, 3
+    add rax, [rbp+3280]
+    add rax, 2
+    cmp rax, [rbp+256]
+    ja .Lsw_ac_err
+    mov rdi, [rbp+64]
+    add rdi, [rbp+3272]
+    add rdi, 3
+    add rdi, [rbp+3280]
+    call .Lsw_u16
+    mov [rbp+3288], rax
+    mov rax, [rbp+3272]
+    add rax, 3
+    add rax, [rbp+3280]
+    add rax, 2
+    add rax, [rbp+3288]
+    cmp rax, [rbp+256]
+    ja .Lsw_ac_err
+    cmp qword ptr [rbp+3208], 8
+    jae .Lsw_ac_err
+    mov rdi, [rbp+64]
+    add rdi, [rbp+3272]
+    add rdi, 3
+    mov rsi, [rbp+3280]
+    call .Lpf_dup
+    test rax, rax
+    jz .Lsw_ac_err
+    mov rcx, [rbp+3208]
+    shl rcx, 4
+    add rcx, [rbp+3200]
+    mov [rcx], rax
+    mov rax, [rbp+3280]
+    mov [rcx+8], rax
+    inc qword ptr [rbp+3208]
+    mov rax, [rbp+3280]
+    add rax, [rbp+3288]
+    add rax, 5
+    add [rbp+3272], rax
+    jmp .Lsx_cf_cert_loop
+.Lsx_ac_cf_cv:
+    cmp qword ptr [rbp+256], 8
+    jb .Lsw_ac_err
+    mov rdi, [rbp+64]
+    add rdi, 4
+    call .Lsw_u16
+    mov [rbp+3216], rax
+    mov rdi, [rbp+64]
+    add rdi, 6
+    call .Lsw_u16
+    mov [rbp+3232], rax
+    add rax, 8
+    cmp rax, [rbp+256]
+    jne .Lsw_ac_err
+    mov rdi, [rbp+64]
+    add rdi, 8
+    mov rsi, [rbp+3232]
+    call .Lpf_dup
+    test rax, rax
+    jz .Lsw_ac_err
+    mov [rbp+3224], rax
+    jmp .Lsw_ac_cf_transcript
+.Lsw_ac_cf_transcript:
+    mov rax, [rbp+32]
+    add rax, [rbp+256]
+    cmp rax, 262144
+    ja .Lsw_ac_err
+    mov rdi, [rbp+24]
+    add rdi, [rbp+32]
+    mov rsi, [rbp+64]
+    mov rdx, [rbp+256]
+    call .Lt_memcpy
+    mov rax, [rbp+256]
+    add [rbp+32], rax
+    mov rax, [rbp+64]
+    cmp byte ptr [rax], 11
+    jne .Lsx_cf_no_cert_end
+    mov rax, [rbp+32]
+    mov [rbp+3240], rax
+.Lsx_cf_no_cert_end:
+    mov rax, [rbp+72]
+    sub rax, [rbp+256]
+    mov [rbp+72], rax
+    test rax, rax
+    jz .Lsw_ac_cf_loop
+    mov rdi, [rbp+64]
+    mov rsi, rdi
+    add rsi, [rbp+256]
+    mov rdx, rax
+    call .Lt_memcpy
+    jmp .Lsw_ac_cf_loop
+.Lsw_ac_cf_finished:
+    mov rax, [rbp+3304]
+    add rax, 4
+    cmp [rbp+256], rax
+    jne .Lsw_ac_err
+    mov rdi, [rbp+24]
+    mov rsi, [rbp+32]
+    lea rdx, [rbp+3712]
+    mov r10, [rbp+3304]
+    call .Lsw_thash
+    lea rdi, [rbp+3520]
+    lea rsi, [rip + .Lsw_lbl_finished]
+    mov edx, 8
+    xor ecx, ecx
+    xor r8d, r8d
+    lea r9, [rbp+3760]
+    push qword ptr [rbp+3304]
+    mov r10, [rbp+3304]
+    call .Lsw_exp_g
+    add rsp, 8
+    lea rdi, [rbp+3760]
+    mov rsi, [rbp+3304]
+    lea rdx, [rbp+3712]
+    mov rcx, [rbp+3304]
+    lea r8, [rbp+960]
+    mov r10, [rbp+3304]
+    call .Lsw_hmac_g
+    mov rdi, [rbp+64]
+    add rdi, 4
+    lea rsi, [rbp+960]
+    mov rdx, [rbp+3304]
+    call .Lsv_memeq
+    test eax, eax
+    jz .Lsw_ac_cf_bad_fin
+    mov rax, [rbp+72]
+    sub rax, [rbp+256]
+    mov [rbp+72], rax
+    test rax, rax
+    jz .Lsx_ac_gate
+    mov rdi, [rbp+64]
+    mov rsi, rdi
+    add rsi, [rbp+256]
+    mov rdx, rax
+    call .Lt_memcpy
+    jmp .Lsx_ac_gate
+.Lsw_ac_cf_bad_fin:
+    mov byte ptr [rbp+1888], 2
+    mov byte ptr [rbp+1889], 51
+    mov rdi, [rbp+8]
+    lea rsi, [rbp+4000]
+    lea rdx, [rbp+4032]
+    xor ecx, ecx
+    mov r8d, 21
+    lea r9, [rbp+1888]
+    push 2
+    mov r10, [rbp+3320]
+    call .Lt_rec_send_k
+    add rsp, 8
+    jmp .Lsw_ac_err
+.Lsw_ac_cf_read:
+    mov rdi, [rbp+8]
+    lea rsi, [rbp+1888]
+    mov edx, 5
+    call .Lt_read_exact
+    test eax, eax
+    jnz .Lsw_ac_err
+    movzx eax, byte ptr [rbp+1888]
+    mov [rbp+232], rax
+    lea rdi, [rbp+1891]
+    call .Lsw_u16
+    mov [rbp+240], rax
+    cmp rax, 18432
+    ja .Lsw_ac_err
+    test rax, rax
+    jz .Lsw_ac_cf_rec
+    mov rdi, [rbp+8]
+    mov rsi, [rbp+56]
+    mov rdx, [rbp+240]
+    call .Lt_read_exact
+    test eax, eax
+    jnz .Lsw_ac_err
+.Lsw_ac_cf_rec:
+    cmp qword ptr [rbp+232], 20
+    je .Lsw_ac_cf_loop
+    cmp qword ptr [rbp+232], 23
+    jne .Lsw_ac_err
+    lea rdi, [rbp+3616]
+    lea rsi, [rbp+3648]
+    mov rdx, [rbp+1920]
+    lea rcx, [rbp+1888]
+    mov r8, [rbp+56]
+    mov r9, [rbp+240]
+    push qword ptr [rbp+1904]
+    mov r10, [rbp+3320]
+    call .Lt_rec_decrypt_k
+    add rsp, 8
+    cmp eax, 22
+    jne .Lsw_ac_err
+    inc qword ptr [rbp+1920]
+    mov [rbp+1992], rdx
+    mov rax, [rbp+72]
+    add rax, rdx
+    cmp rax, 65536
+    ja .Lsw_ac_err
+    mov rdi, [rbp+64]
+    add rdi, [rbp+72]
+    mov rsi, [rbp+1904]
+    mov rdx, [rbp+1992]
+    call .Lt_memcpy
+    mov rax, [rbp+1992]
+    add [rbp+72], rax
+    jmp .Lsw_ac_cf_loop
+.Lsx_ac_gate:
+    mov rax, [rbp]
+    cmp qword ptr [rax+144], 0
+    je .Lsw_ac_session
+    cmp qword ptr [rbp+3208], 0
+    je .Lsx_gate_nocert
+    mov rax, [rbp]
+    mov rdi, [rax+376]
+    mov rsi, [rax+384]
+    mov rdx, [rbp+3200]
+    mov rcx, [rbp+3208]
+    call .Lsx_verify_chain
+    mov [rbp+3248], rax
+    test eax, eax
+    jnz .Lsx_gate_chain_bad
+    cmp qword ptr [rbp+3224], 0
+    je .Lsx_gate_cv_bad
+    mov rdi, [rbp+3200]
+    mov rsi, [rbp+3216]
+    mov rdx, [rbp+3224]
+    mov rcx, [rbp+3232]
+    mov r8, [rbp+24]
+    mov r9, [rbp+3240]
+    mov r10, [rbp+3304]
+    call .Lsx_verify_cv
+    test eax, eax
+    jz .Lsx_gate_cv_bad
+    jmp .Lsw_ac_session
+.Lsx_gate_nocert:
+    mov qword ptr [rbp+3256], 116
+    mov qword ptr [rbp+288], -100
+    jmp .Lsx_gate_alert
+.Lsx_gate_chain_bad:
+    mov qword ptr [rbp+3256], 42
+    cmp qword ptr [rbp+3248], 20
+    jne .Lsx_gate_chain_alert
+    mov qword ptr [rbp+3256], 48
+.Lsx_gate_chain_alert:
+    mov qword ptr [rbp+288], -100
+    jmp .Lsx_gate_alert
+.Lsx_gate_cv_bad:
+    mov qword ptr [rbp+3256], 51
+    mov qword ptr [rbp+288], -5
+.Lsx_gate_alert:
+    mov byte ptr [rbp+1888], 2
+    mov rax, [rbp+3256]
+    mov [rbp+1889], al
+    mov rdi, [rbp+8]
+    lea rsi, [rbp+4000]
+    lea rdx, [rbp+4032]
+    xor ecx, ecx
+    mov r8d, 21
+    lea r9, [rbp+1888]
+    push 2
+    mov r10, [rbp+3320]
+    call .Lt_rec_send_k
+    add rsp, 8
+    jmp .Lsw_ac_err
+.Lsw_ac_session:
+    mov edi, 512
+    call .Lsa_heap_alloc
+    test rax, rax
+    jz .Lsw_ac_err
+    mov [rbp+1912], rax
+    mov rdi, rax
+    xor esi, esi
+    mov edx, 512
+    call .Lt_memset
+    mov rax, [rbp+1912]
+    mov dword ptr [rax], 1448299605
+    mov rcx, [rbp+8]
+    mov [rax+8], rcx
+    lea rdi, [rax+32]
+    lea rsi, [rbp+3952]
+    mov rdx, [rbp+3312]
+    call .Lt_memcpy
+    mov rax, [rbp+1912]
+    lea rdi, [rax+64]
+    lea rsi, [rbp+3984]
+    mov edx, 12
+    call .Lt_memcpy
+    mov rax, [rbp+1912]
+    lea rdi, [rax+80]
+    lea rsi, [rbp+4000]
+    mov rdx, [rbp+3312]
+    call .Lt_memcpy
+    mov rax, [rbp+1912]
+    lea rdi, [rax+112]"#;

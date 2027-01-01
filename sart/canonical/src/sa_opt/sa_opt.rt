@@ -1,0 +1,27 @@
+// sart round17 line5 regen: crate sa_opt (multi-crate split of round16 line1 app.rt)
+pub mod dce {
+    pub mod p01;
+    pub use p01::*;
+}
+pub mod constprop_asm {
+    pub mod p01;
+    pub use p01::*;
+}
+pub mod inline_asm {
+    pub mod p01;
+    pub mod p02;
+    pub use p01::*;
+    pub use p02::*;
+}
+pub mod dataflow {
+    pub mod p01;
+    pub use p01::*;
+}
+pub mod dataflow2 {
+    pub mod p01;
+    pub mod p02;
+    pub mod p03;
+    pub use p01::*;
+    pub use p02::*;
+    pub use p03::*;
+}

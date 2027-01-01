@@ -1,0 +1,896 @@
+// sart round17 line5 regen: sa_interp::interp piece 18/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+pub fn rx_space_bitmap(neg: bool) -> Vec<u8> {
+    let mut bm = vec![0u8; 32];
+    let mut code: i64 = 0;
+    while code <= 255 {
+        let c = code as u8;
+        let is = c == 32 || c == 9 || c == 10 || c == 11
+            || c == 12 || c == 13;
+        if is != neg {
+            rx_bitmap_set(&mut bm, code);
+        }
+        code += 1;
+    }
+    bm
+}
+
+#[derive(Clone, Drop)]
+pub struct RxParser {
+    pub pat: Vec<u8>,
+    pub pos: i64,
+    pub ngroups: i64,
+    pub extended: bool,
+    pub newline: bool,
+    pub asts: Vec<RxAst>,
+}
+
+impl RxParser {
+    pub fn peek(&self) -> Option<u8> {
+        if self.pos < self.pat.len() as i64 {
+            Some(self.pat[self.pos as usize])
+        } else {
+            None
+        }
+    }
+
+    pub fn peek2(&self) -> Option<u8> {
+        if self.pos + 1 < self.pat.len() as i64 {
+            Some(self.pat[(self.pos + 1) as usize])
+        } else {
+            None
+        }
+    }
+
+    pub fn bump(&mut self) -> Option<u8> {
+        match self.peek() {
+            Some(c) => {
+                self.pos += 1;
+                Some(c)
+            }
+            None => None,
+        }
+    }
+
+    pub fn node(&mut self, kind: i64) -> i64 {
+        self.asts.push(RxAst {
+            kind: kind, ch: 0, flag: false, bm: Vec::new(),
+            x: 0, y: 0, lo: 0, hi: 0,
+        });
+        (self.asts.len() - 1) as i64
+    }
+
+    pub fn is_alt_sep(&self) -> bool {
+        match self.peek() {
+            Some(124) if self.extended => true,
+            Some(92) if !self.extended => self.peek2() == Some(124),
+            _ => false,
+        }
+    }
+
+    pub fn is_group_close(&self) -> bool {
+        match self.peek() {
+            Some(41) if self.extended => true,
+            Some(92) if !self.extended => self.peek2() == Some(41),
+            _ => false,
+        }
+    }
+
+    pub fn parse_alt(&mut self) -> Option<i64> {
+        let first = self.parse_concat()?;
+        if self.is_alt_sep() {
+            if self.extended {
+                self.pos += 1;
+            } else {
+                self.pos += 2;
+            }
+            let rest = self.parse_alt()?;
+            let n = self.node(8);
+            self.asts[n as usize].x = first;
+            self.asts[n as usize].y = rest;
+            Some(n)
+        } else {
+            Some(first)
+        }
+    }
+
+    pub fn parse_concat(&mut self) -> Option<i64> {
+        let mut acc_any = false;
+        let mut last = self.node(0);
+        loop {
+            if self.pos >= self.pat.len() as i64
+                || self.is_alt_sep() || self.is_group_close() {
+                return Some(last);
+            }
+            let item = self.parse_repeat(!acc_any)?;
+            acc_any = true;
+            if self.asts[last as usize].kind == 0 {
+                last = item;
+            } else {
+                let n = self.node(7);
+                self.asts[n as usize].x = last;
+                self.asts[n as usize].y = item;
+                last = n;
+            }
+        }
+    }
+
+    pub fn parse_repeat(&mut self, first_in_concat: bool) -> Option<i64> {
+        let mut node = self.parse_atom(first_in_concat)?;
+        loop {
+            let ahead = match self.peek() {
+                Some(42) => true,
+                Some(43) if self.extended => true,
+                Some(63) if self.extended => true,
+                Some(123) if self.extended => true,
+                Some(92) if !self.extended => {
+                    match self.peek2() {
+                        Some(43) | Some(63) | Some(123) => true,
+                        _ => false,
+                    }
+                }
+                _ => false,
+            };
+            if !ahead { return Some(node); }
+            node = match self.peek() {
+                Some(42) => {
+                    self.pos += 1;
+                    let n = self.node(9);
+                    self.asts[n as usize].x = node;
+                    self.asts[n as usize].lo = 0;
+                    self.asts[n as usize].hi = -1;
+                    n
+                }
+                Some(43) => {
+                    self.pos += 1;
+                    let n = self.node(9);
+                    self.asts[n as usize].x = node;
+                    self.asts[n as usize].lo = 1;
+                    self.asts[n as usize].hi = -1;
+                    n
+                }
+                Some(63) => {
+                    self.pos += 1;
+                    let n = self.node(9);
+                    self.asts[n as usize].x = node;
+                    self.asts[n as usize].lo = 0;
+                    self.asts[n as usize].hi = 1;
+                    n
+                }
+                Some(123) => {
+                    self.pos += 1;
+                    self.parse_interval(node)?
+                }
+                Some(92) => {
+                    self.pos += 1;
+                    match self.bump() {
+                        Some(43) => {
+                            let n = self.node(9);
+                            self.asts[n as usize].x = node;
+                            self.asts[n as usize].lo = 1;
+                            self.asts[n as usize].hi = -1;
+                            n
+                        }
+                        Some(63) => {
+                            let n = self.node(9);
+                            self.asts[n as usize].x = node;
+                            self.asts[n as usize].lo = 0;
+                            self.asts[n as usize].hi = 1;
+                            n
+                        }
+                        Some(123) => self.parse_interval(node)?,
+                        _ => return None,
+                    }
+                }
+                _ => node,
+            };
+        }
+    }
+
+    pub fn parse_interval(&mut self, node: i64) -> Option<i64> {
+        let lo = self.read_uint()?;
+        let hi = if self.peek() == Some(44) {
+            self.pos += 1;
+            match self.read_uint() {
+                Some(v) => v,
+                None => -1,
+            }
+        } else {
+            lo
+        };
+        let close_ok = if self.extended {
+            self.peek() == Some(125)
+        } else {
+            self.peek() == Some(92) && self.peek2() == Some(125)
+        };
+        if !close_ok { return None; }
+        if self.extended {
+            self.pos += 1;
+        } else {
+            self.pos += 2;
+        }
+        if lo > 255 || hi > 255 || (hi >= 0 && hi < lo) {
+            return None;
+        }
+        let n = self.node(9);
+        self.asts[n as usize].x = node;
+        self.asts[n as usize].lo = lo;
+        self.asts[n as usize].hi = hi;
+        Some(n)
+    }
+
+    pub fn read_uint(&mut self) -> Option<i64> {
+        let mut acc: i64 = 0;
+        let mut any = false;
+        while self.pos < self.pat.len() as i64
+            && is_digit_b(self.pat[self.pos as usize]) {
+            acc = acc * 10
+                + (self.pat[self.pos as usize] - 48) as i64;
+            any = true;
+            self.pos += 1;
+        }
+        if any { Some(acc) } else { None }
+    }
+
+    pub fn parse_escape_atom(&mut self) -> Option<i64> {
+        // backslash already consumed; both BRE/ERE share this table
+        // except BRE \( group which the caller handles first
+        match self.bump() {
+            None => None,
+            Some(c2) => {
+                if c2 >= 49 && c2 <= 57 {
+                    let g = (c2 - 48) as i64;
+                    if g > self.ngroups { return None; }
+                    let n = self.node(10);
+                    self.asts[n as usize].x = g;
+                    Some(n)
+                } else if c2 == 98 {
+                    let n = self.node(11);
+                    self.asts[n as usize].x = 0;
+                    Some(n)
+                } else if c2 == 66 {
+                    let n = self.node(11);
+                    self.asts[n as usize].x = 1;
+                    Some(n)
+                } else if c2 == 60 {
+                    let n = self.node(11);
+                    self.asts[n as usize].x = 2;
+                    Some(n)
+                } else if c2 == 62 {
+                    let n = self.node(11);
+                    self.asts[n as usize].x = 3;
+                    Some(n)
+                } else if c2 == 119 {
+                    let n = self.node(3);
+                    self.asts[n as usize].bm = rx_word_bitmap(false);
+                    Some(n)
+                } else if c2 == 87 {
+                    let n = self.node(3);
+                    self.asts[n as usize].bm = rx_word_bitmap(true);
+                    Some(n)
+                } else if c2 == 115 {
+                    let n = self.node(3);
+                    self.asts[n as usize].bm = rx_space_bitmap(false);
+                    Some(n)
+                } else if c2 == 83 {
+                    let n = self.node(3);
+                    self.asts[n as usize].bm = rx_space_bitmap(true);
+                    Some(n)
+                } else {
+                    let n = self.node(1);
+                    self.asts[n as usize].ch = c2;
+                    Some(n)
+                }
+            }
+        }
+    }
+
+    pub fn parse_atom(&mut self, first: bool) -> Option<i64> {
+        let c = match self.bump() {
+            None => return Some(self.node(0)),
+            Some(c) => c,
+        };
+        if c == 40 && self.extended {
+            self.ngroups += 1;
+            let slot = self.ngroups;
+            let body = self.parse_alt()?;
+            if self.is_group_close() {
+                self.pos += 1;
+                let n = self.node(6);
+                self.asts[n as usize].x = slot;
+                self.asts[n as usize].y = body;
+                Some(n)
+            } else {
+                None
+            }
+        } else if c == 92 && !self.extended {
+            match self.peek() {
+                Some(40) => {
+                    self.pos += 1;
+                    self.ngroups += 1;
+                    let slot = self.ngroups;
+                    let body = self.parse_alt()?;
+                    if self.is_group_close() {
+                        self.pos += 2;
+                        let n = self.node(6);
+                        self.asts[n as usize].x = slot;
+                        self.asts[n as usize].y = body;
+                        Some(n)
+                    } else {
+                        None
+                    }
+                }
+                _ => self.parse_escape_atom(),
+            }
+        } else if c == 92 {
+            self.parse_escape_atom()
+        } else if c == 46 {
+            let n = self.node(2);
+            self.asts[n as usize].flag = !self.newline;
+            Some(n)
+        } else if c == 91 {
+            let bm = self.parse_class()?;
+            let n = self.node(3);
+            self.asts[n as usize].bm = bm;
+            Some(n)
+        } else if c == 94 {
+            if self.extended || first {
+                Some(self.node(4))
+            } else {
+                let n = self.node(1);
+                self.asts[n as usize].ch = 94;
+                Some(n)
+            }
+        } else if c == 36 {
+            let at_end = self.pos >= self.pat.len() as i64
+                || self.is_alt_sep() || self.is_group_close();
+            if self.extended || at_end {
+                Some(self.node(5))
+            } else {
+                let n = self.node(1);
+                self.asts[n as usize].ch = 36;
+                Some(n)
+            }
+        } else if (c == 42 || c == 43 || c == 63) && self.extended {
+            None
+        } else {
+            let n = self.node(1);
+            self.asts[n as usize].ch = c;
+            Some(n)
+        }
+    }
+
+    pub fn parse_class(&mut self) -> Option<Vec<u8>> {
+        let mut bm = vec![0u8; 32];
+        let mut negate = false;
+        if self.peek() == Some(94) {
+            negate = true;
+            self.pos += 1;
+        }
+        let mut first = true;
+        loop {
+            match self.peek() {
+                None => return None,
+                Some(93) if !first => {
+                    self.pos += 1;
+                    break;
+                }
+                Some(_) => {
+                    first = false;
+                    self.parse_class_item(&mut bm)?;
+                }
+            }
+        }
+        if negate {
+            let mut i: usize = 0;
+            while i < 32 {
+                bm[i] = 255 - bm[i];
+                i += 1;
+            }
+            if self.newline {
+                let idx = 10 / 8;
+                bm[idx] = bm[idx] & (255 - ((1i64 << (10 & 7)) as u8));
+            }
+        }
+        Some(bm)
+    }
+
+    pub fn parse_class_item(&mut self, bm: &mut Vec<u8>) -> Option<()> {
+        let c1 = self.bump()?;
+        if c1 == 91 && self.peek() == Some(58) {
+            self.pos += 2;
+            let start = self.pos;
+            let n = self.pat.len() as i64;
+            let mut e = start;
+            loop {
+                if e + 1 >= n { return None; }
+                if self.pat[e as usize] == 58
+                    && self.pat[(e + 1) as usize] == 93 {
+                    break;
+                }
+                e += 1;
+            }
+            let name = bsub(&self.pat, start, e);
+            self.pos = e + 2;
+            let mut code: i64 = 0;
+            while code <= 255 {
+                match rx_class_char_pred(&name, code as u8) {
+                    Some(true) => rx_bitmap_set(bm, code),
+                    Some(false) => {}
+                    None => return None,
+                }
+                code += 1;
+            }
+            Some(())
+        } else if c1 == 91
+            && (self.peek() == Some(46) || self.peek() == Some(61)) {
+            self.pos += 1;
+            let x = self.bump()?;
+            rx_bitmap_set(bm, x as i64);
+            self.bump()?;
+            self.bump()?;
+            Some(())
+        } else {
+            if self.peek() == Some(45) {
+                self.pos += 1;
+                match self.peek() {
+                    Some(93) => {
+                        rx_bitmap_set(bm, c1 as i64);
+                        rx_bitmap_set(bm, 45);
+                        Some(())
+                    }
+                    Some(c2) => {
+                        self.pos += 1;
+                        let lo = c1 as i64;
+                        let hi = c2 as i64;
+                        if hi < lo { return None; }
+                        let mut code = lo;
+                        while code <= hi {
+                            rx_bitmap_set(bm, code);
+                            code += 1;
+                        }
+                        Some(())
+                    }
+                    None => None,
+                }
+            } else {
+                rx_bitmap_set(bm, c1 as i64);
+                Some(())
+            }
+        }
+    }
+}
+
+pub fn rx_compile_ast(asts: &Vec<RxAst>, root: i64, ngroups: i64,
+                  icase: bool, newline: bool) -> RxProg {
+    let mut prog: Vec<RxInst> = Vec::new();
+    prog.push(RxInst::Save(0));
+    rx_gen(asts, root, &mut prog);
+    prog.push(RxInst::Save(1));
+    prog.push(RxInst::Match);
+    RxProg {
+        insts: prog, ngroups: ngroups, icase: icase, newline: newline,
+    }
+}
+
+pub fn rx_gen(asts: &Vec<RxAst>, idx: i64, prog: &mut Vec<RxInst>) {
+    let node = asts[idx as usize].clone();
+    match node.kind {
+        0 => {}
+        1 => prog.push(RxInst::Char(node.ch)),
+        2 => prog.push(RxInst::Any(node.flag)),
+        3 => prog.push(RxInst::Class(node.bm.clone())),
+        4 => prog.push(RxInst::Bol),
+        5 => prog.push(RxInst::Eol),
+        6 => {
+            prog.push(RxInst::Save(node.x * 2));
+            rx_gen(asts, node.y, prog);
+            prog.push(RxInst::Save(node.x * 2 + 1));
+        }
+        7 => {
+            rx_gen(asts, node.x, prog);
+            rx_gen(asts, node.y, prog);
+        }
+        8 => {
+            let split_at = prog.len() as i64;
+            prog.push(RxInst::Split(0, 0));
+            let branch_a = prog.len() as i64;
+            rx_gen(asts, node.x, prog);
+            let jmp_at = prog.len() as i64;
+            prog.push(RxInst::Jmp(0));
+            let branch_b = prog.len() as i64;
+            prog[split_at as usize] = RxInst::Split(branch_a, branch_b);
+            rx_gen(asts, node.y, prog);
+            prog[jmp_at as usize] = RxInst::Jmp(prog.len() as i64);
+        }
+        9 => {
+            if node.hi < 0 {
+                if node.lo == 0 {
+                    let split_at = prog.len() as i64;
+                    prog.push(RxInst::Split(0, 0));
+                    let body_pc = prog.len() as i64;
+                    rx_gen(asts, node.x, prog);
+                    prog.push(RxInst::Jmp(split_at));
+                    prog[split_at as usize] =
+                        RxInst::Split(body_pc, prog.len() as i64);
+                } else {
+                    let mut k: i64 = 2;
+                    while k <= node.lo {
+                        rx_gen(asts, node.x, prog);
+                        k += 1;
+                    }
+                    let body_pc = prog.len() as i64;
+                    rx_gen(asts, node.x, prog);
+                    let split_at = prog.len() as i64;
+                    prog.push(RxInst::Split(body_pc, 0));
+                    prog[split_at as usize] =
+                        RxInst::Split(body_pc, prog.len() as i64);
+                }
+            } else {
+                let mut k: i64 = 1;
+                while k <= node.lo {
+                    rx_gen(asts, node.x, prog);
+                    k += 1;
+                }
+                let remaining = node.hi - node.lo;
+                let mut patches: Vec<i64> = Vec::new();
+                let mut r: i64 = 1;
+                while r <= remaining {
+                    let split_at = prog.len() as i64;
+                    prog.push(RxInst::Split(0, 0));
+                    patches.push(split_at);
+                    let body_pc = prog.len() as i64;
+                    prog[split_at as usize] =
+                        RxInst::Split(body_pc, 0);
+                    rx_gen(asts, node.x, prog);
+                    r += 1;
+                }
+                let after = prog.len() as i64;
+                let mut i: usize = 0;
+                while i < patches.len() {
+                    let p = patches[i];
+                    match prog[p as usize].clone() {
+                        RxInst::Split(a, _) => {
+                            prog[p as usize] = RxInst::Split(a, after);
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+            }
+        }
+        10 => prog.push(RxInst::Backref(node.x)),
+        _ => prog.push(RxInst::Wb(node.x)),
+    }
+}
+
+pub fn rx_compile_pattern(pat: &Vec<u8>, cflags: i64) -> Option<RxProg> {
+    let extended = cflags & 1 != 0;
+    let icase = cflags & 2 != 0;
+    let newline = cflags & 4 != 0;
+    let mut p = RxParser {
+        pat: pat.clone(), pos: 0, ngroups: 0,
+        extended: extended, newline: newline, asts: Vec::new(),
+    };
+    let ast = p.parse_alt()?;
+    if p.pos < p.pat.len() as i64 { return None; }
+    Some(rx_compile_ast(&p.asts, ast, p.ngroups, icase, newline))
+}
+
+pub fn rx_lower(c: u8) -> u8 {
+    if c >= 65 && c <= 90 { c + 32 } else { c }
+}
+
+pub fn rx_upper(c: u8) -> u8 {
+    if c >= 97 && c <= 122 { c - 32 } else { c }
+}
+
+pub fn rx_char_eq(icase: bool, a: u8, b: u8) -> bool {
+    if icase { rx_lower(a) == rx_lower(b) } else { a == b }
+}
+
+pub fn rx_class_match(bm: &Vec<u8>, icase: bool, c: u8) -> bool {
+    let test = |ch: u8| -> bool {
+        let code = ch as i64;
+        (bm[(code / 8) as usize] as i64) & (1i64 << (code & 7)) != 0
+    };
+    test(c) || (icase && (test(rx_upper(c)) || test(rx_lower(c))))
+}
+
+pub fn rx_is_word(c: u8) -> bool {
+    (c >= 97 && c <= 122) || (c >= 65 && c <= 90)
+        || is_digit_b(c) || c == 95
+}
+
+#[derive(Clone, Drop)]
+pub struct RxExec {
+    pub prog: RxProg,
+    pub text: Vec<u8>,
+    pub caps: Vec<i64>,
+    pub steps: i64,
+    pub range_start: i64,
+    pub range_end: i64,
+}
+
+impl RxExec {
+    pub fn run(&mut self, pc: i64, sp: i64) -> bool {
+        self.steps += 1;
+        if self.steps > 2000000 { return false; }
+        let ntext = self.text.len() as i64;
+        match self.prog.insts[pc as usize].clone() {
+            RxInst::Char(c) => {
+                sp < self.range_end
+                    && rx_char_eq(self.prog.icase,
+                                  self.text[sp as usize], c)
+                    && self.run(pc + 1, sp + 1)
+            }
+            RxInst::Any(incl) => {
+                sp < self.range_end
+                    && (incl || self.text[sp as usize] != 10)
+                    && self.run(pc + 1, sp + 1)
+            }
+            RxInst::Class(bm) => {
+                sp < self.range_end
+                    && rx_class_match(&bm, self.prog.icase,
+                                      self.text[sp as usize])
+                    && self.run(pc + 1, sp + 1)
+            }
+            RxInst::Bol => {
+                let ok = sp == self.range_start
+                    || (self.prog.newline && sp > 0 && sp <= ntext
+                        && self.text[(sp - 1) as usize] == 10);
+                ok && self.run(pc + 1, sp)
+            }
+            RxInst::Eol => {
+                let ok = sp == self.range_end
+                    || (self.prog.newline && sp < self.range_end
+                        && self.text[sp as usize] == 10);
+                ok && self.run(pc + 1, sp)
+            }
+            RxInst::Save(slot) => {
+                let old = self.caps[slot as usize];
+                self.caps[slot as usize] = sp;
+                if self.run(pc + 1, sp) {
+                    true
+                } else {
+                    self.caps[slot as usize] = old;
+                    false
+                }
+            }
+            RxInst::Split(a, b) => self.run(a, sp) || self.run(b, sp),
+            RxInst::Jmp(a) => self.run(a, sp),
+            RxInst::Match => true,
+            RxInst::Backref(g) => {
+                let gs = self.caps[(g * 2) as usize];
+                let ge = self.caps[(g * 2 + 1) as usize];
+                if gs < 0 || ge < 0 {
+                    false
+                } else {
+                    let len = ge - gs;
+                    if sp + len > self.range_end {
+                        false
+                    } else {
+                        let mut ok = true;
+                        let mut i: i64 = 0;
+                        while i < len {
+                            if !rx_char_eq(
+                                self.prog.icase,
+                                self.text[(sp + i) as usize],
+                                self.text[(gs + i) as usize]) {
+                                ok = false;
+                            }
+                            i += 1;
+                        }
+                        ok && self.run(pc + 1, sp + len)
+                    }
+                }
+            }
+            RxInst::Wb(kind) => {
+                let before = sp - 1 >= 0 && sp - 1 < ntext
+                    && rx_is_word(self.text[(sp - 1) as usize]);
+                let after = sp >= 0 && sp < ntext
+                    && rx_is_word(self.text[sp as usize]);
+                let ok = match kind {
+                    0 => before != after,
+                    1 => before == after,
+                    2 => !before && after,
+                    _ => before && !after,
+                };
+                ok && self.run(pc + 1, sp)
+            }
+        }
+    }
+}
+
+pub fn rx_exec(prog: &RxProg, text: &Vec<u8>, range_start: i64,
+           range_end: i64) -> Option<Vec<i64>> {
+    let mut ex = RxExec {
+        prog: prog.clone(),
+        text: text.clone(),
+        caps: vec![-1i64; (2 * (prog.ngroups + 1)) as usize],
+        steps: 0,
+        range_start: range_start,
+        range_end: range_end,
+    };
+    let mut start = range_start;
+    while start <= range_end {
+        let mut i: usize = 0;
+        while i < ex.caps.len() {
+            ex.caps[i] = -1;
+            i += 1;
+        }
+        ex.steps = 0;
+        if ex.run(0, start) {
+            return Some(ex.caps.clone());
+        }
+        start += 1;
+    }
+    None
+}
+
+pub fn rx_caps_to_groups(caps: &Vec<i64>, ngroups: i64)
+    -> Vec<Option<(i64, i64)>> {
+    let mut out: Vec<Option<(i64, i64)>> = Vec::new();
+    let mut i: i64 = 0;
+    while i <= ngroups {
+        let so = caps[(i * 2) as usize];
+        let eo = caps[(i * 2 + 1) as usize];
+        if so < 0 || eo < 0 {
+            out.push(None);
+        } else {
+            out.push(Some((so, eo)));
+        }
+        i += 1;
+    }
+    out
+}
+
+pub fn rx_collect_matches(prog: &RxProg, text: &Vec<u8>)
+    -> Vec<Vec<Option<(i64, i64)>>> {
+    let n = text.len() as i64;
+    let mut acc: Vec<Vec<Option<(i64, i64)>>> = Vec::new();
+    let mut pos: i64 = 0;
+    while pos <= n {
+        match rx_exec(prog, text, pos, n) {
+            None => break,
+            Some(caps) => {
+                let groups = rx_caps_to_groups(&caps, prog.ngroups);
+                let (ms, me) = match groups[0] {
+                    Some((a, b)) => (a, b),
+                    None => (pos, pos),
+                };
+                let next = if me == ms { me + 1 } else { me };
+                acc.push(groups);
+                pos = next;
+            }
+        }
+    }
+    acc
+}
+
+pub fn rx_expand_replacement(buf: &mut Vec<u8>, text: &Vec<u8>,
+                         groups: &Vec<Option<(i64, i64)>>,
+                         replacement: &Vec<u8>) {
+    let total = groups.len() as i64 - 1;
+    let n = replacement.len() as i64;
+    let mut i: i64 = 0;
+    while i < n {
+        let c = replacement[i as usize];
+        if c != 36 || i + 1 >= n {
+            buf.push(c);
+            i += 1;
+        } else {
+            let next = replacement[(i + 1) as usize];
+            if next == 36 {
+                buf.push(36);
+                i += 2;
+            } else if next == 38 {
+                rx_append_group(buf, text, groups, 0);
+                i += 2;
+            } else if next == 96 {
+                match groups[0] {
+                    Some((a, _)) => {
+                        bextend(buf, &bsub(text, 0, a));
+                    }
+                    None => {}
+                }
+                i += 2;
+            } else if next == 39 {
+                match groups[0] {
+                    Some((_, b)) => {
+                        bextend(buf,
+                                &bsub(text, b, text.len() as i64));
+                    }
+                    None => {}
+                }
+                i += 2;
+            } else if next >= 49 && next <= 57 {
+                let d1 = (next - 48) as i64;
+                let mut consumed: i64 = 0;
+                if i + 2 < n
+                    && is_digit_b(replacement[(i + 2) as usize]) {
+                    let nn = d1 * 10
+                        + (replacement[(i + 2) as usize] - 48) as i64;
+                    if nn >= 1 && nn <= total {
+                        rx_append_group(buf, text, groups, nn);
+                        consumed = 3;
+                    }
+                }
+                if consumed == 0 && d1 <= total {
+                    rx_append_group(buf, text, groups, d1);
+                    consumed = 2;
+                }
+                if consumed == 0 {
+                    buf.push(36);
+                    i += 1;
+                } else {
+                    i += consumed;
+                }
+            } else {
+                buf.push(36);
+                i += 1;
+            }
+        }
+    }
+}
+
+pub fn rx_append_group(buf: &mut Vec<u8>, text: &Vec<u8>,
+                   groups: &Vec<Option<(i64, i64)>>, idx: i64) {
+    if idx < groups.len() as i64 {
+        match groups[idx as usize] {
+            Some((a, b)) => bextend(buf, &bsub(text, a, b)),
+            None => {}
+        }
+    }
+}
+
+pub fn rx_build_replace(prog: &RxProg, text: &Vec<u8>,
+                    replacement: &Vec<u8>, global: bool) -> Vec<u8> {
+    let mut buf: Vec<u8> = Vec::new();
+    if !global {
+        match rx_exec(prog, text, 0, text.len() as i64) {
+            None => bextend(&mut buf, text),
+            Some(caps) => {
+                let groups = rx_caps_to_groups(&caps, prog.ngroups);
+                let (ms, me) = match groups[0] {
+                    Some(v) => v,
+                    None => (0, 0),
+                };
+                bextend(&mut buf, &bsub(text, 0, ms));
+                rx_expand_replacement(&mut buf, text, &groups,
+                                      replacement);
+                bextend(&mut buf,
+                        &bsub(text, me, text.len() as i64));
+            }
+        }
+    } else {
+        let matches = rx_collect_matches(prog, text);
+        let mut last: i64 = 0;
+        let mut i: usize = 0;
+        while i < matches.len() {
+            let groups = &matches[i];
+            let (ms, me) = match groups[0] {
+                Some(v) => v,
+                None => (last, last),
+            };
+            bextend(&mut buf, &bsub(text, last, ms));
+            rx_expand_replacement(&mut buf, text, groups, replacement);
+            last = me;
+            i += 1;
+        }
+        bextend(&mut buf, &bsub(text, last, text.len() as i64));
+    }
+    buf
+}

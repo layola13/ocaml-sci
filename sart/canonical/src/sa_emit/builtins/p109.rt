@@ -1,0 +1,439 @@
+// sart round17 line5 regen: sa_emit::builtins piece 109/197
+use super::*;
+    pub const T5_0131_4: &str = r#"    mov [rsp+80], rax
+    mov rdi, [rsp]
+    mov rsi, [rsp+48]
+    mov rdx, [rsp+16]
+    mov rcx, [rsp+64]
+    mov r8, [rsp+16]
+    mov r9, [rsp+80]
+    call .Lrx_exec
+    test eax, eax
+    jz .Lrrep_gtail
+    mov rax, [rsp+80]
+    mov r12, [rax]
+    mov r13, [rax + 8]
+    mov [rsp+88], r12
+    mov [rsp+96], r13
+    mov rdi, [rsp+56]
+    mov rax, [rsp+48]
+    mov rsi, [rsp+48]
+    add rsi, [rsp+72]
+    mov rdx, r12
+    sub rdx, [rsp+72]
+    call .Lrx_buf_append
+    mov rdi, [rsp+56]
+    mov rsi, [rsp+48]
+    mov rdx, [rsp+16]
+    mov rcx, [rsp+24]
+    mov r8, [rsp+32]
+    mov r9, [rsp+80]
+    mov rax, [rsp]
+    mov rax, [rax + 24]
+    inc rax
+    push rax
+    call .Lrx_expand
+    add rsp, 8
+    mov [rsp+72], r13
+    cmp r13, r12
+    jne .Lrrep_gadv
+    lea rax, [r13 + 1]
+    mov [rsp+64], rax
+    jmp .Lrrep_gloop
+.Lrrep_gadv:
+    mov [rsp+64], r13
+    jmp .Lrrep_gloop
+.Lrrep_gtail:
+    mov rdi, [rsp+56]
+    mov rax, [rsp+48]
+    mov rsi, [rsp+48]
+    add rsi, [rsp+72]
+    mov rdx, [rsp+16]
+    sub rdx, [rsp+72]
+    call .Lrx_buf_append
+.Lrrep_build:
+    mov rdi, 64
+    call .Lrx_alloc
+    test rax, rax
+    jz .Lrrep_zero
+    mov qword ptr [rax], 826427218
+    mov rcx, [rsp+56]
+    mov rdx, [rcx + 16]
+    mov [rax + 8], rdx
+    mov rcx, [rcx]
+    mov [rax + 16], rcx
+    jmp .Lrrep_done
+.Lrrep_zero:
+    xor eax, eax
+.Lrrep_done:
+    add rsp, 120
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    ret
+    # sa_regex_buffer_data(buffer) -> ptr
+sa_regex_buffer_data:
+    mov esi, 826427218
+    call .Lrx_valid_magic
+    test eax, eax
+    jnz .Lrbd_zero
+    mov rax, [rdi + 8]
+    ret
+.Lrbd_zero:
+    xor eax, eax
+    ret
+    # sa_regex_buffer_len(buffer) -> u64
+sa_regex_buffer_len:
+    mov esi, 826427218
+    call .Lrx_valid_magic
+    test eax, eax
+    jnz .Lrbl_zero
+    mov rax, [rdi + 16]
+    ret
+.Lrbl_zero:
+    xor eax, eax
+    ret
+    # sa_regex_buffer_free(^buffer) -> i32!
+sa_regex_buffer_free:
+    mov esi, 826427218
+    call .Lrx_valid_magic
+    test eax, eax
+    jnz .Lrbf_bad2
+    mov dword ptr [rdi], 0
+    xor eax, eax
+    ret
+.Lrbf_bad2:
+    mov eax, 2
+    ret
+    # .Lrx_piece_push: rdi=framebase rsi=so rdx=eo -> rax newcount
+    # frame slots: +40 arr +48 count +56 cap (pairs 16B)
+.Lrx_piece_push:
+    push r12
+    push r13
+    push r14
+    sub rsp, 8
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov rax, [r12 + 48]
+    cmp rax, [r12 + 56]
+    jb .Lrxpp_store
+    mov rax, [r12 + 56]
+    test rax, rax
+    jnz .Lrxpp_dbl
+    mov eax, 8
+    jmp .Lrxpp_grow
+.Lrxpp_dbl:
+    add rax, rax
+.Lrxpp_grow:
+    mov r8, rax
+    mov [rsp], r8
+    mov rax, r8
+    shl rax, 4
+    mov r11, rax
+    call .Lsa_net_alloc
+    test rax, rax
+    jz .Lrxpp_done
+    mov r9, rax
+    mov r8, [rsp]
+    cmp qword ptr [r12 + 48], 0
+    je .Lrxpp_store_new
+    mov rcx, [r12 + 48]
+    shl rcx, 4
+    mov rsi, [r12 + 40]
+    mov rdi, r9
+    cld
+    rep movsb
+.Lrxpp_store_new:
+    mov [r12 + 40], r9
+    mov [r12 + 56], r8
+.Lrxpp_store:
+    mov rax, [r12 + 48]
+    shl rax, 4
+    add rax, [r12 + 40]
+    mov [rax], r13
+    mov [rax + 8], r14
+    inc qword ptr [r12 + 48]
+.Lrxpp_done:
+    mov rax, [r12 + 48]
+    add rsp, 8
+    pop r14
+    pop r13
+    pop r12
+    ret
+    # sa_regex_split(regex,&text,len,limit) -> u64
+    # frame: [rsp]=regex [rsp+8]=text [rsp+16]=len [rsp+24]=limit [rsp+32]=textcopy
+    #        [rsp+40]=pieces [rsp+48]=count [rsp+56]=cap [rsp+64]=p [rsp+72]=q [rsp+80]=done
+    #        [rsp+88]=caps [rsp+96]=ms [rsp+104]=me [rsp+112]=limit_n [rsp+120]=gi
+sa_regex_split:
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 208
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov esi, 827869010
+    mov rdi, [rsp]
+    call .Lrx_valid_magic
+    test eax, eax
+    jnz .Lrsp_zero
+    cmp qword ptr [rsp+16], 0
+    je .Lrsp_textok
+    cmp qword ptr [rsp+8], 0
+    je .Lrsp_zero
+.Lrsp_textok:
+    xor ecx, ecx
+.Lrsp_nulscan:
+    cmp rcx, [rsp+16]
+    jae .Lrsp_dup
+    mov rax, [rsp+8]
+    movzx eax, byte ptr [rax + rcx]
+    test eax, eax
+    jz .Lrsp_zero
+    inc rcx
+    jmp .Lrsp_nulscan
+.Lrsp_dup:
+    mov rdi, [rsp+8]
+    mov rsi, [rsp+16]
+    call .Lrx_str_dup
+    test rax, rax
+    jz .Lrsp_zero
+    mov [rsp+32], rax
+    mov qword ptr [rsp+40], 0
+    mov qword ptr [rsp+48], 0
+    mov qword ptr [rsp+56], 0
+    cmp qword ptr [rsp+24], 0
+    jne .Lrsp_lim
+    mov rax, 9223372036854775807
+    jmp .Lrsp_limstore
+.Lrsp_lim:
+    mov rax, [rsp+24]
+.Lrsp_limstore:
+    mov [rsp+112], rax
+    cmp qword ptr [rsp+16], 0
+    jne .Lrsp_main
+    # empty text: exec(0,0); fail -> one empty piece; ok -> none
+    mov rax, [rsp]
+    mov rax, [rax + 24]
+    lea rax, [rax*2+2]
+    shl rax, 3
+    mov r11, rax
+    call .Lsa_net_alloc
+    test rax, rax
+    jz .Lrsp_zero
+    mov [rsp+88], rax
+    mov rdi, [rsp]
+    mov rsi, [rsp+32]
+    xor edx, edx
+    xor ecx, ecx
+    xor r8d, r8d
+    mov r9, [rsp+88]
+    call .Lrx_exec
+    test eax, eax
+    jnz .Lrsp_build
+    lea rdi, [rsp]
+    xor esi, esi
+    xor edx, edx
+    call .Lrx_piece_push
+    jmp .Lrsp_build
+.Lrsp_main:
+    mov qword ptr [rsp+64], 0
+    mov qword ptr [rsp+72], 0
+    mov qword ptr [rsp+80], 0
+.Lrsp_loop:
+    cmp qword ptr [rsp+80], 0
+    jne .Lrsp_after
+    mov rax, [rsp+72]
+    cmp rax, [rsp+16]
+    ja .Lrsp_after
+    mov rax, [rsp]
+    mov rax, [rax + 24]
+    lea rax, [rax*2+2]
+    shl rax, 3
+    mov r11, rax
+    call .Lsa_net_alloc
+    test rax, rax
+    jz .Lrsp_zero
+    mov [rsp+88], rax
+    mov rdi, [rsp]
+    mov rsi, [rsp+32]
+    mov rdx, [rsp+16]
+    mov rcx, [rsp+72]
+    mov r8, [rsp+16]
+    mov r9, [rsp+88]
+    call .Lrx_exec
+    test eax, eax
+    jz .Lrsp_after
+    mov rax, [rsp+88]
+    mov r12, [rax]
+    mov r13, [rax + 8]
+    mov [rsp+96], r12
+    mov [rsp+104], r13
+    cmp r13, [rsp+64]
+    je .Lrsp_skipempty
+    lea rdi, [rsp]
+    mov rsi, [rsp+64]
+    mov rdx, r12
+    call .Lrx_piece_push
+    mov rax, [rsp+48]
+    cmp rax, [rsp+112]
+    jb .Lrsp_groups
+    mov qword ptr [rsp+80], 1
+    jmp .Lrsp_after
+.Lrsp_groups:
+    mov qword ptr [rsp+120], 1
+.Lrsp_gloop:
+    mov rax, [rsp]
+    mov rax, [rax + 24]
+    inc rax
+    cmp [rsp+120], rax
+    jae .Lrsp_gdone
+    mov rcx, [rsp+120]
+    shl rcx, 4
+    mov rax, [rsp+88]
+    mov rsi, [rax + rcx]
+    mov rdx, [rax + rcx + 8]
+    lea rdi, [rsp]
+    call .Lrx_piece_push
+    mov rax, [rsp+48]
+    cmp rax, [rsp+112]
+    jb .Lrsp_gnext
+    mov qword ptr [rsp+80], 1
+    jmp .Lrsp_after
+.Lrsp_gnext:
+    inc qword ptr [rsp+120]
+    jmp .Lrsp_gloop
+.Lrsp_gdone:
+    mov rax, [rsp+104]
+    mov [rsp+64], rax
+    mov [rsp+72], rax
+    jmp .Lrsp_loop
+.Lrsp_skipempty:
+    lea rax, [r13 + 1]
+    mov [rsp+72], rax
+    jmp .Lrsp_loop
+.Lrsp_after:
+    cmp qword ptr [rsp+80], 0
+    jne .Lrsp_build
+    lea rdi, [rsp]
+    mov rsi, [rsp+64]
+    mov rdx, [rsp+16]
+    call .Lrx_piece_push
+.Lrsp_build:
+    mov rdi, 64
+    call .Lrx_alloc
+    test rax, rax
+    jz .Lrsp_zero
+    mov qword ptr [rax], 827541330
+    mov rcx, [rsp+32]
+    mov [rax + 8], rcx
+    mov rcx, [rsp+16]
+    mov [rax + 16], rcx
+    mov rcx, [rsp+40]
+    mov [rax + 24], rcx
+    mov rcx, [rsp+48]
+    mov [rax + 32], rcx
+    mov rcx, [rsp+56]
+    mov [rax + 40], rcx
+    jmp .Lrsp_done
+.Lrsp_zero:
+    xor eax, eax
+.Lrsp_done:
+    add rsp, 208
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    ret
+    # sa_regex_split_count(list) -> u64
+sa_regex_split_count:
+    mov esi, 827541330
+    call .Lrx_valid_magic
+    test eax, eax
+    jnz .Lrspc_zero
+    mov rax, [rdi + 32]
+    ret
+.Lrspc_zero:
+    xor eax, eax
+    ret
+    # sa_regex_split_ptr(list,index) -> ptr
+sa_regex_split_ptr:
+    push r12
+    sub rsp, 40
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov esi, 827541330
+    mov rdi, [rsp]
+    call .Lrx_valid_magic
+    test eax, eax
+    jnz .Lrspp_zero
+    mov rax, [rsp]
+    mov rcx, [rax + 32]
+    cmp [rsp+8], rcx
+    jae .Lrspp_zero
+    mov rax, [rsp]
+    mov rcx, [rax + 24]
+    mov rax, [rsp+8]
+    shl rax, 4
+    mov rdx, [rcx + rax]
+    cmp rdx, 0
+    jl .Lrspp_zero
+    mov rax, [rsp]
+    mov rax, [rax + 8]
+    add rax, rdx
+    jmp .Lrspp_done
+.Lrspp_zero:
+    xor eax, eax
+.Lrspp_done:
+    add rsp, 40
+    pop r12
+    ret
+    # sa_regex_split_len(list,index) -> u64
+sa_regex_split_len:
+    push r12
+    sub rsp, 40
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov esi, 827541330
+    mov rdi, [rsp]
+    call .Lrx_valid_magic
+    test eax, eax
+    jnz .Lrspl_zero
+    mov rax, [rsp]
+    mov rcx, [rax + 32]
+    cmp [rsp+8], rcx
+    jae .Lrspl_zero
+    mov rax, [rsp]
+    mov rcx, [rax + 24]
+    mov rax, [rsp+8]
+    shl rax, 4
+    mov rdx, [rcx + rax]
+    mov r8, [rcx + rax + 8]
+    cmp rdx, 0
+    jl .Lrspl_zero
+    cmp r8, 0
+    jl .Lrspl_zero
+    mov rax, r8
+    sub rax, rdx
+    jmp .Lrspl_done
+.Lrspl_zero:
+    xor eax, eax
+.Lrspl_done:
+    add rsp, 40
+    pop r12
+    ret
+    # sa_regex_split_free(^list) -> i32!
+sa_regex_split_free:
+    mov esi, 827541330
+    call .Lrx_valid_magic
+    test eax, eax
+    jnz .Lrsf_bad2
+    xor eax, eax
+    ret
+.Lrsf_bad2:
+    mov eax, 2
+    ret"#;

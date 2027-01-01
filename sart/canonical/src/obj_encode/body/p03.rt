@@ -1,0 +1,799 @@
+// sart round17 line5 regen: obj_encode piece 3/6
+use super::*;
+use obj_parse::{Reg, Mem, Operand, Directive, Item};
+use std::collections::HashMap;
+
+pub fn encode_inst(st: &mut State, mnem: &str, prefix: &Option<String>, ops: &Vec<Operand>) -> Result<(), String> {
+    // high-byte regs (ah/ch/dh/bh) cannot coexist with a REX
+    // prefix: index 4-7 would decode as spl/bpl/sil/dil.
+    let mut has_high: bool = false;
+    let mut rex_sibling: bool = false;
+    let mut i: usize = 0;
+    while i < ops.len() {
+        match &ops[i] {
+            Operand::Reg(r) => {
+                if is_high_byte(r) { has_high = true; }
+                if reg_needs_rex(r) || reg_index(r) >= 8 {
+                    rex_sibling = true;
+                }
+            }
+            Operand::Mem(m) => {
+                match &m.mbase {
+                    Some(r) => {
+                        if reg_index(r) >= 8 { rex_sibling = true; }
+                    }
+                    None => {}
+                }
+                match &m.mindex {
+                    Some((r, _)) => {
+                        if reg_index(r) >= 8 { rex_sibling = true; }
+                    }
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if has_high && rex_sibling {
+        return Err(String::from(
+            "high-byte register with REX-requiring operand"));
+    }
+    let legacy: i64 = match prefix {
+        None => 0,
+        Some(p) if p == "lock" => {
+            if !lockable(mnem) {
+                return Err(format!("lock prefix on {}", mnem));
+            }
+            // lock is only defined with a memory destination
+            let mem_dst: bool = if ops.is_empty() {
+                false
+            } else {
+                match &ops[0] {
+                    Operand::Mem(_) => true,
+                    _ => false,
+                }
+            };
+            if !mem_dst {
+                return Err(format!(
+                    "lock {} without memory destination", mnem));
+            }
+            pack1(0xf0)
+        }
+        Some(p) if p == "rep" => {
+            if string_op(mnem) != 0 && ops.is_empty() {
+                pack1(0xf3)
+            } else {
+                return Err(format!("rep prefix on {}", mnem));
+            }
+        }
+        Some(p) if p == "repe" || p == "repne" => {
+            match mnem {
+                "cmpsb" | "cmpsq" | "scasb" | "scasq" => {
+                    pack1(if p == "repe" { 0xf3 } else { 0xf2 })
+                }
+                _ => {
+                    return Err(format!(
+                        "{} prefix on {}", p, mnem));
+                }
+            }
+        }
+        Some(other) => {
+            return Err(format!("unsupported prefix {}", other));
+        }
+    };
+    if st.cur_no_inst {
+        return Err(format!("instruction in {} section", st.cur));
+    }
+    // hot arms first (src order); guard arms are disjoint from
+    // every literal above them, so order is semantics-preserving.
+    if mnem == "mov" {
+        return encode_mov(st, mnem, legacy, ops);
+    }
+    if mnem == "movabs" {
+        if ops.len() == 2 {
+            match (reg_of(&ops[0]), imm_of(&ops[1])) {
+                (Some(d), Some(v)) if d.rwidth == 64 => {
+                    let idx: i64 = reg_index(&d);
+                    return emit_packed_imm(
+                        st,
+                        append_packed(
+                            append_packed(
+                                legacy,
+                                pack1(0x48
+                                    | if idx >= 8 { 1 } else { 0 })),
+                            pack1(0xb8 + (idx & 7))),
+                        8, v);
+                }
+                _ => {}
+            }
+            match (&ops[0], &ops[1]) {
+                (Operand::Reg(_), Operand::Label(_)) => {
+                    return encode_mov(st, mnem, legacy, ops);
+                }
+                _ => {}
+            }
+        }
+        return Err(String::from("unsupported movabs shape"));
+    }
+    if mnem == "lea" {
+        if ops.len() == 2 {
+            match (reg_of(&ops[0]), &ops[1]) {
+                (Some(d), Operand::Mem(_)) if !is_xmm(&d) => {
+                    return emit_rm(
+                        st,
+                        append_packed(legacy,
+                                      width_packed(d.rwidth)),
+                        width_w(d.rwidth), reg_index(&d),
+                        pack1(0x8d), &ops[1], 0, 0,
+                        reg_needs_rex(&d));
+                }
+                _ => {}
+            }
+        }
+        return Err(String::from("unsupported lea shape"));
+    }
+    if mnem == "call" || mnem == "jmp" {
+        if legacy != 0 {
+            return Err(format!("prefix on {}", mnem));
+        }
+        return encode_branch(st, mnem, ops);
+    }
+    if mnem.len() > 1 && mnem.as_bytes()[0] == b'j'
+        && cc_code_at(mnem, 1) >= 0 {
+        if legacy != 0 {
+            return Err(format!("prefix on {}", mnem));
+        }
+        return encode_branch(st, mnem, ops);
+    }
+    if mnem == "loop" || mnem == "loope" || mnem == "loopz"
+        || mnem == "loopne" || mnem == "loopnz"
+        || mnem == "jrcxz" || mnem == "jecxz" || mnem == "jcxz" {
+        if legacy != 0 {
+            return Err(format!("prefix on {}", mnem));
+        }
+        return encode_branch_rel8(st, mnem, ops);
+    }
+    let alu_ext: i64 = match mnem {
+        "add" => 0, "or" => 1, "adc" => 2, "sbb" => 3,
+        "and" => 4, "sub" => 5, "xor" => 6, "cmp" => 7,
+        _ => -1,
+    };
+    if alu_ext >= 0 {
+        return encode_alu(st, alu_ext, mnem, legacy, ops);
+    }
+    if mnem == "test" {
+        if ops.len() == 2 && is_reg_mem(&ops[0]) {
+            match reg_of(&ops[1]) {
+                Some(s) => {
+                    let width: i64 = s.rwidth;
+                    if is_xmm(&s) {
+                        return Err(String::from("test xmm"));
+                    }
+                    check_src_mem_width(&ops[0], width)?;
+                    return emit_rm(
+                        st,
+                        append_packed(legacy, width_packed(width)),
+                        width_w(width), reg_index(&s),
+                        pack1(if width == 8 { 0x84 } else { 0x85 }),
+                        &ops[0], 0, 0, reg_needs_rex(&s));
+                }
+                None => {}
+            }
+            match imm_of(&ops[1]) {
+                Some(v) => {
+                    let width: i64 = operand_width(&ops[0]);
+                    if width == 0 {
+                        return Err(String::from(
+                            "test mem,imm without size qualifier"));
+                    }
+                    check_imm_sext(width, v)?;
+                    let imm_n: i64 = if 4 < width / 8 {
+                        4
+                    } else { width / 8 };
+                    return emit_rm(
+                        st,
+                        append_packed(legacy, width_packed(width)),
+                        width_w(width), 0,
+                        pack1(if width == 8 { 0xf6 } else { 0xf7 }),
+                        &ops[0], imm_n, v, false);
+                }
+                None => {}
+            }
+        }
+        return Err(String::from("unsupported test shape"));
+    }
+    if mnem == "shl" || mnem == "shr" || mnem == "sar"
+        || mnem == "rol" || mnem == "ror" || mnem == "rcl"
+        || mnem == "rcr" {
+        let ext: i64 = match mnem {
+            "rol" => 0, "ror" => 1, "rcl" => 2, "rcr" => 3,
+            "shl" => 4, "shr" => 5, _ => 7,
+        };
+        if ops.len() == 2 && is_reg_mem(&ops[0]) {
+            match imm_of(&ops[1]) {
+                Some(v) => {
+                    let width: i64 = operand_width(&ops[0]);
+                    if width == 0 {
+                        return Err(format!(
+                            "{} mem,imm without size qualifier",
+                            mnem));
+                    }
+                    if v == 1 {
+                        return emit_rm(
+                            st,
+                            append_packed(legacy,
+                                          width_packed(width)),
+                            width_w(width), ext,
+                            pack1(if width == 8 { 0xd0 }
+                                  else { 0xd1 }),
+                            &ops[0], 0, 0, false);
+                    }
+                    check_imm_width(8, v)?;
+                    return emit_rm(
+                        st,
+                        append_packed(legacy, width_packed(width)),
+                        width_w(width), ext,
+                        pack1(if width == 8 { 0xc0 } else { 0xc1 }),
+                        &ops[0], 1, v, false);
+                }
+                None => {}
+            }
+            match reg_of(&ops[1]) {
+                Some(c) => {
+                    if c.rname != "cl" {
+                        return Err(format!(
+                            "{} count register is not cl", mnem));
+                    }
+                    let width: i64 = operand_width(&ops[0]);
+                    if width == 0 {
+                        return Err(format!(
+                            "{} mem,cl without size qualifier",
+                            mnem));
+                    }
+                    return emit_rm(
+                        st,
+                        append_packed(legacy, width_packed(width)),
+                        width_w(width), ext,
+                        pack1(if width == 8 { 0xd2 } else { 0xd3 }),
+                        &ops[0], 0, 0, false);
+                }
+                None => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "imul" {
+        if ops.len() == 1 && is_reg_mem(&ops[0]) {
+            let width: i64 = operand_width(&ops[0]);
+            if width == 0 {
+                return Err(String::from(
+                    "imul mem without size qualifier"));
+            }
+            return emit_rm(
+                st, append_packed(legacy, width_packed(width)),
+                width_w(width), 5,
+                pack1(if width == 8 { 0xf6 } else { 0xf7 }),
+                &ops[0], 0, 0, false);
+        }
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if !is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    check_src_mem_width(&ops[1], d.rwidth)?;
+                    return emit_rm(
+                        st,
+                        append_packed(legacy,
+                                      width_packed(d.rwidth)),
+                        width_w(d.rwidth), reg_index(&d),
+                        pack2(0x0f, 0xaf), &ops[1], 0, 0,
+                        reg_needs_rex(&d));
+                }
+                Some(d) if !is_xmm(&d) => {
+                    match imm_of(&ops[1]) {
+                        Some(v) => {
+                            // two-operand imul r64, imm
+                            if fits_i8(v) {
+                                return emit_rm(
+                                    st,
+                                    append_packed(
+                                        legacy,
+                                        width_packed(d.rwidth)),
+                                    width_w(d.rwidth),
+                                    reg_index(&d), pack1(0x6b),
+                                    &ops[0], 1, v,
+                                    reg_needs_rex(&d));
+                            }
+                            check_imm_sext(d.rwidth, v)?;
+                            let imm_n: i64 =
+                                if 4 < d.rwidth / 8 { 4 }
+                                else { d.rwidth / 8 };
+                            return emit_rm(
+                                st,
+                                append_packed(
+                                    legacy, width_packed(d.rwidth)),
+                                width_w(d.rwidth), reg_index(&d),
+                                pack1(0x69), &ops[0], imm_n, v,
+                                reg_needs_rex(&d));
+                        }
+                        None => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        if ops.len() == 3 {
+            match (reg_of(&ops[0]), imm_of(&ops[2])) {
+                (Some(d), Some(v))
+                    if !is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    check_src_mem_width(&ops[1], d.rwidth)?;
+                    if fits_i8(v) {
+                        return emit_rm(
+                            st,
+                            append_packed(legacy,
+                                          width_packed(d.rwidth)),
+                            width_w(d.rwidth), reg_index(&d),
+                            pack1(0x6b), &ops[1], 1, v,
+                            reg_needs_rex(&d));
+                    }
+                    check_imm_sext(d.rwidth, v)?;
+                    let imm_n: i64 = if 4 < d.rwidth / 8 {
+                        4
+                    } else { d.rwidth / 8 };
+                    return emit_rm(
+                        st,
+                        append_packed(legacy,
+                                      width_packed(d.rwidth)),
+                        width_w(d.rwidth), reg_index(&d),
+                        pack1(0x69), &ops[1], imm_n, v,
+                        reg_needs_rex(&d));
+                }
+                _ => {}
+            }
+        }
+        return Err(String::from("unsupported imul shape"));
+    }
+    if mnem == "movzx" || mnem == "movsx" {
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if !is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    let sw: i64 = operand_width(&ops[1]);
+                    // movsx 32-bit source = movsxd encoding;
+                    // movzx 32-bit is rejected by as, falls back
+                    if mnem == "movsx" && sw == 32 {
+                        if d.rwidth != 64 && d.rwidth != 32 {
+                            return Err(format!(
+                                "movsx dest width {} for 32-bit \
+                                 source", d.rwidth));
+                        }
+                        return emit_rm(
+                            st, legacy, width_w(d.rwidth),
+                            reg_index(&d), pack1(0x63), &ops[1],
+                            0, 0, false);
+                    }
+                    if sw != 8 && sw != 16 {
+                        return Err(format!(
+                            "{} source width {}", mnem, sw));
+                    }
+                    if d.rwidth <= sw {
+                        return Err(format!(
+                            "{} dest not wider than source", mnem));
+                    }
+                    let opcode: i64 = match (mnem, sw) {
+                        ("movzx", 8) => 0xb6,
+                        ("movzx", _) => 0xb7,
+                        (_, 8) => 0xbe,
+                        _ => 0xbf,
+                    };
+                    return emit_rm(
+                        st,
+                        append_packed(legacy,
+                                      width_packed(d.rwidth)),
+                        width_w(d.rwidth), reg_index(&d),
+                        pack2(0x0f, opcode), &ops[1], 0, 0,
+                        reg_needs_rex(&d));
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "push" {
+        if ops.len() == 1 {
+            match reg_of(&ops[0]) {
+                Some(r) if r.rwidth == 64 => {
+                    let idx: i64 = reg_index(&r);
+                    let rex: i64 = if idx >= 8 {
+                        pack1(0x41)
+                    } else { 0 };
+                    return emit_packed(
+                        st,
+                        append_packed(
+                            append_packed(legacy, rex),
+                            pack1(0x50 + (idx & 7))));
+                }
+                _ => {}
+            }
+            match imm_of(&ops[0]) {
+                Some(v) => {
+                    if fits_i8(v) {
+                        return emit_packed_imm(
+                            st, append_packed(legacy, pack1(0x6a)),
+                            1, v);
+                    }
+                    if fits_i32(v) {
+                        return emit_packed_imm(
+                            st, append_packed(legacy, pack1(0x68)),
+                            4, v);
+                    }
+                    return Err(String::from(
+                        "push imm does not fit 32 bits"));
+                }
+                None => {}
+            }
+            match &ops[0] {
+                Operand::Mem(m) => {
+                    check_mem_width(m, 64)?;
+                    return emit_rm(st, legacy, false, 6,
+                                   pack1(0xff), &ops[0], 0, 0,
+                                   false);
+                }
+                _ => {}
+            }
+        }
+        return Err(String::from("unsupported push shape"));
+    }
+    if mnem == "pop" {
+        if ops.len() == 1 {
+            match reg_of(&ops[0]) {
+                Some(r) if r.rwidth == 64 => {
+                    let idx: i64 = reg_index(&r);
+                    let rex: i64 = if idx >= 8 {
+                        pack1(0x41)
+                    } else { 0 };
+                    return emit_packed(
+                        st,
+                        append_packed(
+                            append_packed(legacy, rex),
+                            pack1(0x58 + (idx & 7))));
+                }
+                _ => {}
+            }
+            match &ops[0] {
+                Operand::Mem(m) => {
+                    check_mem_width(m, 64)?;
+                    return emit_rm(st, legacy, false, 0,
+                                   pack1(0x8f), &ops[0], 0, 0,
+                                   false);
+                }
+                _ => {}
+            }
+        }
+        return Err(String::from("unsupported pop shape"));
+    }
+    if mnem == "ret" {
+        if ops.is_empty() {
+            return emit_packed(st,
+                               append_packed(legacy, pack1(0xc3)));
+        }
+        if ops.len() == 1 {
+            match imm_of(&ops[0]) {
+                Some(v) => {
+                    check_imm_width(16, v)?;
+                    return emit_packed_imm(
+                        st, append_packed(legacy, pack1(0xc2)), 2, v);
+                }
+                None => {}
+            }
+        }
+        return Err(String::from("unsupported ret shape"));
+    }
+    if mnem == "xchg" {
+        if ops.len() == 2 {
+            // [rm; Reg s] or [Reg s; Mem rm]
+            let pair: Option<(usize, Reg)> =
+                match reg_of(&ops[1]) {
+                    Some(s) if is_reg_mem(&ops[0]) => Some((0, s)),
+                    _ => match (reg_of(&ops[0]), &ops[1]) {
+                        (Some(s), Operand::Mem(_)) => Some((1, s)),
+                        _ => None,
+                    },
+                };
+            match pair {
+                Some((rm_i, s)) => {
+                    let width: i64 = s.rwidth;
+                    if is_xmm(&s) {
+                        return Err(String::from("xchg xmm"));
+                    }
+                    match &ops[rm_i] {
+                        Operand::Mem(m) => {
+                            check_mem_width(m, width)?;
+                        }
+                        Operand::Reg(d) => {
+                            if d.rwidth != width {
+                                return Err(String::from(
+                                    "xchg width mismatch"));
+                            }
+                        }
+                        _ => {}
+                    }
+                    return emit_rm(
+                        st,
+                        append_packed(legacy, width_packed(width)),
+                        width_w(width), reg_index(&s),
+                        pack1(if width == 8 { 0x86 } else { 0x87 }),
+                        &ops[rm_i], 0, 0, reg_needs_rex(&s));
+                }
+                None => {}
+            }
+        }
+        return Err(String::from("unsupported xchg shape"));
+    }
+    if mnem == "movsxd" {
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if (d.rwidth == 64 || d.rwidth == 32)
+                    && is_reg_mem(&ops[1])
+                    && operand_width(&ops[1]) == 32 => {
+                    return emit_rm(
+                        st, legacy, width_w(d.rwidth),
+                        reg_index(&d), pack1(0x63), &ops[1],
+                        0, 0, false);
+                }
+                _ => {}
+            }
+        }
+        return Err(String::from("unsupported movsxd shape"));
+    }
+    if mnem == "leave" {
+        if ops.is_empty() {
+            return emit_packed(st,
+                               append_packed(legacy, pack1(0xc9)));
+        }
+        return Err(String::from("leave with operands"));
+    }
+    if mnem == "nop" {
+        if ops.is_empty() {
+            return emit_packed(st,
+                               append_packed(legacy, pack1(0x90)));
+        }
+        if ops.len() == 1 && is_reg_mem(&ops[0]) {
+            return emit_rm(st, legacy, false, 0, pack2(0x0f, 0x1f),
+                           &ops[0], 0, 0, false);
+        }
+        return Err(String::from("unsupported nop shape"));
+    }
+    match mnem {
+        "pause" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack2(0xf3, 0x90)),
+        "mfence" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack3(0x0f, 0xae, 0xf0)),
+        "sfence" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack3(0x0f, 0xae, 0xf8)),
+        "lfence" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack3(0x0f, 0xae, 0xe8)),
+        "rdtsc" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack2(0x0f, 0x31)),
+        "syscall" => return emit_no_ops(st, mnem, legacy, ops,
+                                        pack2(0x0f, 0x05)),
+        "ud2" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack2(0x0f, 0x0b)),
+        "cld" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack1(0xfc)),
+        "std" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack1(0xfd)),
+        "hlt" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack1(0xf4)),
+        "clc" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack1(0xf8)),
+        "stc" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack1(0xf9)),
+        "cmc" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack1(0xf5)),
+        "cli" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack1(0xfa)),
+        "sti" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack1(0xfb)),
+        "cpuid" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack2(0x0f, 0xa2)),
+        "int3" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack1(0xcc)),
+        "cqo" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack2(0x48, 0x99)),
+        "cdq" | "cltd" => return emit_no_ops(st, mnem, legacy, ops,
+                                             pack1(0x99)),
+        "cwd" | "cwtd" => return emit_no_ops(st, mnem, legacy, ops,
+                                             pack2(0x66, 0x99)),
+        "cltq" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0x48, 0x98)),
+        "cbtw" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0x66, 0x98)),
+        _ => {}
+    }
+    if mnem == "int" {
+        if ops.len() == 1 {
+            match imm_of(&ops[0]) {
+                Some(v) => {
+                    check_imm_width(8, v)?;
+                    return emit_packed_imm(st, pack1(0xcd), 1, v);
+                }
+                None => {}
+            }
+        }
+        return Err(String::from("unsupported int shape"));
+    }
+    if mnem == "mul" || mnem == "div" || mnem == "idiv"
+        || mnem == "neg" || mnem == "not" {
+        let ext: i64 = match mnem {
+            "not" => 2, "neg" => 3, "mul" => 4, "div" => 6,
+            _ => 7,
+        };
+        if ops.len() == 1 && is_reg_mem(&ops[0]) {
+            let width: i64 = operand_width(&ops[0]);
+            if width == 0 {
+                return Err(format!(
+                    "{} mem without size qualifier", mnem));
+            }
+            return emit_rm(
+                st, append_packed(legacy, width_packed(width)),
+                width_w(width), ext,
+                pack1(if width == 8 { 0xf6 } else { 0xf7 }),
+                &ops[0], 0, 0, false);
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "inc" || mnem == "dec" {
+        let ext: i64 = if mnem == "inc" { 0 } else { 1 };
+        if ops.len() == 1 && is_reg_mem(&ops[0]) {
+            let width: i64 = operand_width(&ops[0]);
+            if width == 0 {
+                return Err(format!(
+                    "{} mem without size qualifier", mnem));
+            }
+            return emit_rm(
+                st, append_packed(legacy, width_packed(width)),
+                width_w(width), ext,
+                pack1(if width == 8 { 0xfe } else { 0xff }),
+                &ops[0], 0, 0, false);
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "bt" || mnem == "bts" || mnem == "btr"
+        || mnem == "btc" {
+        let ext: i64 = match mnem {
+            "bt" => 4, "bts" => 5, "btr" => 6, _ => 7,
+        };
+        let opcode: i64 = match mnem {
+            "bt" => 0xa3, "bts" => 0xab, "btr" => 0xb3, _ => 0xbb,
+        };
+        if ops.len() == 2 && is_reg_mem(&ops[0]) {
+            match reg_of(&ops[1]) {
+                Some(s) => {
+                    check_src_mem_width(&ops[0], s.rwidth)?;
+                    return emit_rm(
+                        st,
+                        append_packed(legacy,
+                                      width_packed(s.rwidth)),
+                        width_w(s.rwidth), reg_index(&s),
+                        pack2(0x0f, opcode), &ops[0], 0, 0,
+                        reg_needs_rex(&s));
+                }
+                None => {}
+            }
+            match imm_of(&ops[1]) {
+                Some(v) => {
+                    let width: i64 = operand_width(&ops[0]);
+                    if width == 0 {
+                        return Err(format!(
+                            "{} mem,imm without size qualifier",
+                            mnem));
+                    }
+                    check_imm_width(8, v)?;
+                    return emit_rm(
+                        st,
+                        append_packed(legacy, width_packed(width)),
+                        width_w(width), ext, pack2(0x0f, 0xba),
+                        &ops[0], 1, v, false);
+                }
+                None => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "cmpxchg" || mnem == "xadd" {
+        if ops.len() == 2 && is_reg_mem(&ops[0]) {
+            match reg_of(&ops[1]) {
+                Some(s) if !is_xmm(&s) => {
+                    check_src_mem_width(&ops[0], s.rwidth)?;
+                    let opcode: i64 = if mnem == "cmpxchg" {
+                        if s.rwidth == 8 { 0xb0 } else { 0xb1 }
+                    } else if s.rwidth == 8 { 0xc0 } else { 0xc1 };
+                    return emit_rm(
+                        st,
+                        append_packed(legacy,
+                                      width_packed(s.rwidth)),
+                        width_w(s.rwidth), reg_index(&s),
+                        pack2(0x0f, opcode), &ops[0], 0, 0,
+                        reg_needs_rex(&s));
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem.len() > 3 && mnem.as_bytes()[0] == b's'
+        && mnem.as_bytes()[1] == b'e' && mnem.as_bytes()[2] == b't'
+        && cc_code_at(mnem, 3) >= 0 {
+        if ops.len() == 1 && is_reg_mem(&ops[0]) {
+            let width: i64 = operand_width(&ops[0]);
+            if width != 0 && width != 8 {
+                return Err(format!("{} width {}", mnem, width));
+            }
+            return emit_rm(
+                st, legacy, false, 0,
+                pack2(0x0f, 0x90 + cc_code_at(mnem, 3)),
+                &ops[0], 0, 0, false);
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem.len() > 4 && mnem.as_bytes()[0] == b'c'
+        && mnem.as_bytes()[1] == b'm' && mnem.as_bytes()[2] == b'o'
+        && mnem.as_bytes()[3] == b'v' && cc_code_at(mnem, 4) >= 0 {
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if !is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    check_src_mem_width(&ops[1], d.rwidth)?;
+                    return emit_rm(
+                        st,
+                        append_packed(legacy,
+                                      width_packed(d.rwidth)),
+                        width_w(d.rwidth), reg_index(&d),
+                        pack2(0x0f, 0x40 + cc_code_at(mnem, 4)),
+                        &ops[1], 0, 0, reg_needs_rex(&d));
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if string_op(mnem) != 0 && ops.is_empty() {
+        // REX.W (0x48) is packed ahead of the opcode, after rep
+        return emit_packed(st,
+                           append_packed(legacy, string_op(mnem)));
+    }
+    if mnem == "movsd" || mnem == "movss" || mnem == "movaps"
+        || mnem == "movapd" || mnem == "movups" || mnem == "movupd"
+        || mnem == "movdqa" || mnem == "movdqu" {
+        let (pfx, load_op, store_op): (i64, i64, i64) = match mnem {
+            "movsd" => (pack1(0xf2), 0x10, 0x11),
+            "movss" => (pack1(0xf3), 0x10, 0x11),
+            "movaps" => (0, 0x28, 0x29),
+            "movups" => (0, 0x10, 0x11),
+            "movapd" => (pack1(0x66), 0x28, 0x29),
+            "movupd" => (pack1(0x66), 0x10, 0x11),
+            "movdqa" => (pack1(0x66), 0x6f, 0x7f),
+            _ => (pack1(0xf3), 0x6f, 0x7f),
+        };
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    return emit_rm(
+                        st, append_packed(legacy, pfx), false,
+                        reg_index(&d), pack2(0x0f, load_op),
+                        &ops[1], 0, 0, false);
+                }
+                _ => {}
+            }
+            match (&ops[0], reg_of(&ops[1])) {
+                (Operand::Mem(_), Some(s)) if is_xmm(&s) => {
+                    return emit_rm(
+                        st, append_packed(legacy, pfx), false,
+                        reg_index(&s), pack2(0x0f, store_op),
+                        &ops[0], 0, 0, false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    return encode_inst_part2(st, mnem, prefix, ops, i, legacy);
+}

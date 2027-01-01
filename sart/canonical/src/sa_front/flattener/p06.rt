@@ -1,0 +1,919 @@
+// sart round17 line5 regen: sa_front::flattener piece 6/7
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap::Trap;
+use sa_base::{trap, util};
+use std::collections::HashMap;
+
+pub fn target_marker_of(text: &str) -> Option<TargetMarker> {
+    // In-place slice probe equivalent to the source (see source
+    // comment): first-non-ws gate, optional // strip, trimmed end,
+    // starts_word boundary, split_ws variant token.
+    let n = slen(text);
+    let mut i: i64 = 0;
+    while i < n && (byte_at(text, i) == b' ' || byte_at(text, i) == b'\t'
+                    || byte_at(text, i) == b'\r'
+                    || byte_at(text, i) == b'\n') {
+        i += 1;
+    }
+    if i >= n || (byte_at(text, i) != b'@' && byte_at(text, i) != b'/') {
+        return None;
+    }
+    if byte_at(text, i) == b'/' && i + 1 < n
+        && byte_at(text, i + 1) == b'/' {
+        i += 2;
+        while i < n && (byte_at(text, i) == b' '
+                        || byte_at(text, i) == b'\t'
+                        || byte_at(text, i) == b'\r'
+                        || byte_at(text, i) == b'\n'
+                        || byte_at(text, i) == 0x0c) {
+            i += 1;
+        }
+    }
+    let mut e = n;
+    while e > i && (byte_at(text, e - 1) == b' '
+                    || byte_at(text, e - 1) == b'\t'
+                    || byte_at(text, e - 1) == b'\r'
+                    || byte_at(text, e - 1) == b'\n'
+                    || byte_at(text, e - 1) == 0x0c) {
+        e -= 1;
+    }
+    let a = i;
+    let has_prefix = |p: &str| -> bool {
+        let m = slen(p);
+        if e - a < m { return false; }
+        let mut j: i64 = 0;
+        while j < m {
+            if byte_at(text, a + j) != byte_at(p, j) { return false; }
+            j += 1;
+        }
+        e - a == m || byte_at(text, a + m) == b' '
+            || byte_at(text, a + m) == b'\t'
+    };
+    if has_prefix("@target-begin") {
+        Some(TargetMarker::Begin)
+    } else if has_prefix("@target-end") {
+        Some(TargetMarker::End)
+    } else if has_prefix("@target") {
+        let mut j = a + 7;
+        while j < e && (byte_at(text, j) == b' '
+                        || byte_at(text, j) == b'\t'
+                        || byte_at(text, j) == b'\r'
+                        || byte_at(text, j) == b'\n'
+                        || byte_at(text, j) == 0x0c) {
+            j += 1;
+        }
+        let mut k = j;
+        while k < e && byte_at(text, k) != b' '
+            && byte_at(text, k) != b'\t' && byte_at(text, k) != b'\r' {
+            k += 1;
+        }
+        Some(TargetMarker::Variant(sub(text, j, k)))
+    } else {
+        None
+    }
+}
+
+// One fused prescan (compile perf). [forbidden] (root only): also
+// return the first forbidden candidate instead of trapping.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Prescan {
+    pub has_target: bool,
+    pub has_macro: bool,
+    pub has_def: bool,
+}
+
+pub fn prescan_lines(forbidden: bool, lines: &Vec<Line>)
+                     -> (Prescan, Option<(Line, String)>) {
+    let mut ht = false;
+    let mut hm = false;
+    let mut hd = false;
+    let mut cand: Option<(Line, String)> = None;
+    let mut i: usize = 0;
+    while i < lines.len() {
+        let ln = &lines[i];
+        if forbidden && cand.is_none() {
+            match forbidden_token(ln) {
+                Some(tok) => cand = Some((ln.clone(), tok)),
+                None => {}
+            }
+        }
+        if !(ht && hm && hd) {
+            let c0 = first_non_ws(&ln.text);
+            if c0 == b'@' || c0 == b'/' {
+                if !ht && target_marker_of(&ln.text).is_some() {
+                    ht = true;
+                }
+            } else if c0 == b'[' {
+                if !hm && starts_word(&ln.text, sa_base::__INTERN_1578) { hm = true; }
+            } else if c0 == b'#' {
+                if !hd && starts_word(&ln.text, sa_base::__INTERN_2150) { hd = true; }
+            }
+        }
+        i += 1;
+    }
+    (Prescan { has_target: ht, has_macro: hm, has_def: hd }, cand)
+}
+
+pub fn materialize_target_native(known: Option<bool>,
+                                 lines: Vec<Line>) -> Vec<Line> {
+    if known == Some(false) { return lines; }
+    if known.is_none() {
+        let mut any = false;
+        let mut i: usize = 0;
+        while i < lines.len() {
+            if target_marker_of(&lines[i].text).is_some() { any = true; }
+            i += 1;
+        }
+        if !any { return lines; }
+    }
+    let mut out: Vec<Line> = Vec::new();
+    let mut depth: i64 = 0;
+    let mut current = false;
+    let mut saw_variant = false;
+    let mut selected = false;
+    let mut block_line: Option<Line> = None;
+    let mut i: usize = 0;
+    while i < lines.len() {
+        let ln = &lines[i];
+        match target_marker_of(&ln.text) {
+            Some(TargetMarker::Begin) => {
+                if depth == 0 {
+                    depth = 1;
+                    current = false;
+                    saw_variant = false;
+                    selected = false;
+                    block_line = Some(ln.clone());
+                } else {
+                    depth += 1;
+                }
+            }
+            Some(TargetMarker::End) => {
+                if depth > 0 {
+                    depth -= 1;
+                    if depth == 0 {
+                        if !saw_variant && !selected {
+                            match &block_line {
+                                Some(bl) => {
+                                    trap_msg(
+                                        Trap::Forbidden_syntax, &bl.file,
+                                        bl.lineno,
+                                        "@target block has no native variant");
+                                }
+                                None => {}
+                            }
+                        }
+                        current = false;
+                        saw_variant = false;
+                        selected = false;
+                        block_line = None;
+                    }
+                }
+            }
+            Some(TargetMarker::Variant(name)) => {
+                if depth == 1 {
+                    saw_variant = true;
+                    let is_native = name == "native";
+                    current = is_native && !selected;
+                    if is_native { selected = true; }
+                }
+            }
+            None => {
+                if depth == 0 || current { out.push(ln.clone()); }
+            }
+        }
+        i += 1;
+    }
+    if depth > 0 {
+        match &block_line {
+            Some(bl) => {
+                trap_msg(Trap::Forbidden_syntax, &bl.file, bl.lineno,
+                         "unterminated @target-begin block");
+            }
+            None => {}
+        }
+    }
+    out
+}
+
+pub fn now_secs() -> f64 {
+    match std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_secs() as f64
+            + (d.subsec_nanos() as f64) / 1000000000.0,
+        Err(_) => 0.0,
+    }
+}
+
+pub fn emit_synth(ctx: &mut Ctx, ln: &Line, text: String) {
+    let synth = Line {
+        text: text, file: ln.file.clone(), lineno: ln.lineno };
+    classify_line(ctx, &synth);
+}
+
+pub fn unquote_arg(ln: &Line, txt0: &str) -> String {
+    let txt = trim(txt0);
+    if util::starts_with(&txt, "\"") {
+        decode_string_literal(&ln.file, ln.lineno, &txt)
+    } else { txt }
+}
+
+pub fn add_hex_escape(b: &mut String, c: u8) {
+    let hex_digits = sa_base::__INTERN_1438;
+    b.push_str("\\x");
+    b.push(byte_at(hex_digits, (c >> 4) as i64) as char);
+    b.push(byte_at(hex_digits, (c & 15) as i64) as char);
+}
+
+pub fn escape_sa_string(content: &str) -> String {
+    let mut b = String::new();
+    let mut i: i64 = 0;
+    while i < slen(content) {
+        let c = byte_at(content, i);
+        if c == b'"' { b.push_str(sa_base::__INTERN_1918); }
+        else if c == b'\\' { b.push_str(sa_base::__INTERN_1919); }
+        else if c == b'\n' { b.push_str(sa_base::__INTERN_1998); }
+        else if c == b'\r' { b.push_str(sa_base::__INTERN_1999); }
+        else if c == b'\t' { b.push_str(sa_base::__INTERN_2000); }
+        else if c < 32 || c > 126 { add_hex_escape(&mut b, c); }
+        else { b.push(c as char); }
+        i += 1;
+    }
+    b
+}
+
+pub fn hex_escape_bytes(content: &str) -> String {
+    let mut b = String::new();
+    let mut i: i64 = 0;
+    while i < slen(content) {
+        add_hex_escape(&mut b, byte_at(content, i));
+        i += 1;
+    }
+    b
+}
+
+pub fn read_all_file(ctx: &mut Ctx, ln: &Line, path: &str) -> String {
+    let key = normalize_path(path);
+    match ctx.contents.get(&key) {
+        Some(c) => c.clone(),
+        None => match util::read_file_capped(path) {
+            Ok(content) => {
+                ctx.contents.insert(key, content.clone());
+                content
+            }
+            Err(msg) => trap_msg(
+                Trap::Import_resolution_failed, &ln.file, ln.lineno, &msg),
+        },
+    }
+}
+
+// ancestor search for INCLUDE paths (dirname, then up to 8 parents)
+pub fn resolve_include_ancestors(ln: &Line, raw: &str) -> String {
+    let resolved = if util::starts_with(raw, "/") {
+        String::from(raw)
+    } else {
+        filename_concat(&dirname(&ln.file), raw)
+    };
+    if file_exists(&resolved) { return resolved; }
+    let mut dir = dirname(&ln.file);
+    let mut depth: i64 = 8;
+    loop {
+        let cand = filename_concat(&dir, raw);
+        if file_exists(&cand) { return cand; }
+        if depth <= 0 { return resolved; }
+        let parent = dirname(&dir);
+        if parent == dir { return resolved; }
+        dir = parent;
+        depth -= 1;
+    }
+}
+
+pub fn slice_lines(arr: &Vec<Line>, start: i64, len: i64) -> Vec<Line> {
+    let mut v: Vec<Line> = Vec::new();
+    let mut i: i64 = 0;
+    while i < len {
+        v.push(arr[(start + i) as usize].clone());
+        i += 1;
+    }
+    v
+}
+
+pub fn emit_lines(ctx: &mut Ctx, depth: i64, lines: Vec<Line>) {
+    let prev_depth = ctx.macro_depth;
+    ctx.macro_depth = depth;
+    let arr = lines;
+    let n = arr.len() as i64;
+    ctx.expanded_lines += n;
+    if ctx.expanded_lines > 10000000 {
+        trap::raise_report(&trap::make(
+            Trap::Macro_recursion_limit,
+            "macro expansion budget exceeded 10000000 expanded lines"));
+    }
+    // source try/with restores macro_depth on exception; trap here
+    // is panic (uncatchable), so restore happens on normal exit only
+    if depth > 256 {
+        trap::raise_report(&trap::make(
+            Trap::Macro_recursion_limit,
+            "macro expansion depth exceeded 256"));
+    }
+    let mut i: i64 = 0;
+    while i < n {
+        let ln = &arr[i as usize]; // round9t6: borrow, was per-line clone
+        // only [REP/[IF/[ELSE]/... and EXPAND lines need trimmed text
+        let c0 = first_non_ws(&ln.text);
+        let t = if c0 == b'[' || c0 == b'E' {
+            util::strip_comment_trim(&ln.text)
+        } else {
+            String::new()
+        };
+        if starts_word(&t, "[REP") {
+            let rest0 = trim(&sub(&t, 4, slen(&t)));
+            let rest = if util::ends_with(&rest0, "]") {
+                trim(&sub(&rest0, 0, slen(&rest0) - 1))
+            } else { rest0 };
+            let count = match ctx.defs.get(&rest) {
+                Some(v) => *v,
+                None => match parse_int_token(&rest) {
+                    Some(v) => v,
+                    None => trap_msg(
+                        Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                        "[REP n] requires an integer or #def count"),
+                },
+            };
+            match find_block_end(&arr, i, "[REP", sa_base::__INTERN_2279) {
+                None => {
+                    trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                             "unterminated [REP] (missing [END_REP])");
+                }
+                Some(stop) => {
+                    let body_len = stop - i - 1;
+                    let body = slice_lines(&arr, i + 1, body_len);
+                    if count < 0
+                        || (body_len > 0 && count > 10000000 / body_len) {
+                        trap_msg(
+                            Trap::Macro_recursion_limit, &ln.file,
+                            ln.lineno,
+                            "[REP n] expansion exceeds 10000000 expanded-line budget");
+                    }
+                    // exclude templates are iteration-invariant
+                    let mut exclude_templates: Vec<String> = Vec::new();
+                    let mut bi: usize = 0;
+                    while bi < body.len() {
+                        let bt = util::strip_comment_trim(&body[bi].text);
+                        let names = raw_lhs_names(&bt);
+                        let mut ni: usize = 0;
+                        while ni < names.len() {
+                            exclude_templates.push(names[ni].clone());
+                            ni += 1;
+                        }
+                        bi += 1;
+                    }
+                    if count > 0 {
+                        ctx.rep_iters += count;
+                        ctx.rep_body_lines += count * body_len;
+                    }
+                    let mut iter: i64 = 0;
+                    while iter < count {
+                        let mut map: Vec<(String, String)> = Vec::new();
+                        map.push((String::from("i"),
+                                  format!("{}", iter)));
+                        let tbl = subst_table(&map);
+                        let mut subst_lines: Vec<Line> = Vec::new();
+                        let mut si: usize = 0;
+                        while si < body.len() {
+                            subst_lines.push(Line {
+                                text: subst_params_tbl(
+                                    &body[si].text, &tbl),
+                                file: body[si].file.clone(),
+                                lineno: body[si].lineno });
+                            si += 1;
+                        }
+                        let mut exclude: Vec<String> = Vec::new();
+                        let mut xi: usize = 0;
+                        while xi < exclude_templates.len() {
+                            let s = subst_params_tbl(
+                                &exclude_templates[xi], &tbl);
+                            if util::contains(&s, "%") {
+                                exclude.push(s);
+                            }
+                            xi += 1;
+                        }
+                        let mut texts: Vec<String> = Vec::new();
+                        let mut ti: usize = 0;
+                        while ti < subst_lines.len() {
+                            texts.push(subst_lines[ti].text.clone());
+                            ti += 1;
+                        }
+                        let renamed_texts =
+                            hygiene_rename(ctx, &exclude, &texts);
+                        let mut renamed_lines: Vec<Line> = Vec::new();
+                        let mut ri: usize = 0;
+                        while ri < subst_lines.len() {
+                            renamed_lines.push(Line {
+                                text: renamed_texts[ri].clone(),
+                                file: subst_lines[ri].file.clone(),
+                                lineno: subst_lines[ri].lineno });
+                            ri += 1;
+                        }
+                        emit_lines(ctx, depth + 1, renamed_lines);
+                        iter += 1;
+                    }
+                    i = stop + 1;
+                }
+            }
+        } else if starts_word(&t, "[IF") {
+            let rest0 = trim(&sub(&t, 3, slen(&t)));
+            let rest = if util::ends_with(&rest0, "]") {
+                trim(&sub(&rest0, 0, slen(&rest0) - 1))
+            } else { rest0 };
+            let cond = eval_if_cond(ctx, &rest, &ln.file, ln.lineno);
+            // locate ELSE / END_IF at this nesting level
+            let mut else_pos: Option<i64> = None;
+            let mut end_pos: Option<i64> = None;
+            let mut d: i64 = 1;
+            let mut j = i + 1;
+            while j < n && end_pos.is_none() {
+                let bt = util::strip_comment_trim(&arr[j as usize].text);
+                if starts_word(&bt, "[IF") {
+                    d += 1;
+                } else if bt == sa_base::__INTERN_2339 {
+                    d -= 1;
+                    if d == 0 { end_pos = Some(j); }
+                } else if bt == "[ELSE]" && d == 1 && else_pos.is_none() {
+                    else_pos = Some(j);
+                }
+                j += 1;
+            }
+            match end_pos {
+                None => {
+                    trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                             "unterminated [IF] (missing [END_IF])");
+                }
+                Some(stop) => {
+                    let (then_lines, else_lines) = match else_pos {
+                        Some(ep) => (
+                            slice_lines(&arr, i + 1, ep - i - 1),
+                            slice_lines(&arr, ep + 1, stop - ep - 1)),
+                        None => (
+                            slice_lines(&arr, i + 1, stop - i - 1),
+                            Vec::new()),
+                    };
+                    emit_lines(ctx, depth + 1,
+                               if cond { then_lines } else { else_lines });
+                    i = stop + 1;
+                }
+            }
+        } else if starts_word(&t, "EXPAND") {
+            let rest = trim(&sub(&t, 6, slen(&t)));
+            let toks = util::split_ws(&rest);
+            if toks.is_empty() {
+                trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                         "EXPAND requires a macro name");
+            }
+            let name = toks[0].clone();
+            let arg_text = trim(&sub(&rest, slen(&name), slen(&rest)));
+            let args = if arg_text.is_empty() {
+                Vec::new()
+            } else {
+                util::split_top_level_trimmed(&arg_text, b',')
+            };
+            let effective_name = if name == "CFG!" {
+                String::from("CFG")
+            } else { name.clone() };
+            let handled = expand_builtin(ctx, ln, &name, &args);
+            if handled {
+                ctx.expand_builtin += 1;
+                i += 1;
+            } else {
+                expand_macro(ctx, ln, depth, &name, &effective_name,
+                             &args);
+                i += 1;
+            }
+        } else if t == "[ELSE]" || t == sa_base::__INTERN_2339 || t == sa_base::__INTERN_2279
+            || t == sa_base::__INTERN_1771 {
+            trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                     &format!("unmatched '{}'", t));
+        } else {
+            classify_line(ctx, ln);
+            i += 1;
+        }
+    }
+    ctx.macro_depth = prev_depth;
+}
+
+// EXPAND builtin forms; false = not a builtin (macro lookup next)
+pub fn expand_builtin(ctx: &mut Ctx, ln: &Line, name: &str,
+                      args: &Vec<String>) -> bool {
+    if name == "LINE!" || name == "COLUMN!" {
+        if args.len() != 1 {
+            trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                     &format!("{} requires one register argument", name));
+        }
+        let out_reg = &args[0];
+        let col = match &ctx.pending_upstream {
+            Some(u) => u.ucol,
+            None => 1,
+        };
+        let value = if name == "LINE!" {
+            match &ctx.pending_upstream {
+                Some(u) => u.uline,
+                None => ln.lineno,
+            }
+        } else { col };
+        emit_synth(ctx, ln, format!("{} = add 0, {}", out_reg, value));
+        true
+    } else if name == sa_base::__INTERN_2245 || name == "MODULE_PATH!" {
+        if args.len() != 1 {
+            trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                     &format!("{} requires one register argument", name));
+        }
+        let out_reg = &args[0];
+        let cname = format!("__{}_{}_{}",
+            if name == sa_base::__INTERN_2245 { "SOURCE_FILE" } else { "MODULE_PATH" },
+            ln.lineno, ctx.const_count);
+        emit_synth(ctx, ln, format!("@const {} = utf8:\"{}\"", cname,
+                                    escape_sa_string(&ln.file)));
+        if name == sa_base::__INTERN_2245 {
+            emit_synth(ctx, ln, format!("{} = add 0, 0", out_reg));
+        }
+        emit_synth(ctx, ln, format!("{} = ^{}", out_reg, cname));
+        true
+    } else if name == sa_base::__INTERN_2333 || name == "OPTION_ENV!" {
+        if args.len() != 2 {
+            trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                     &format!("{} requires out_reg, \"KEY\"", name));
+        }
+        let out_reg = args[0].clone();
+        let key = unquote_arg(ln, &args[1]);
+        match std::env::var(&key) {
+            Err(_) => {
+                if name == sa_base::__INTERN_2333 {
+                    trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                             &format!("ENV! variable '{}' is not set", key));
+                }
+                emit_synth(ctx, ln, format!(
+                    "store {}+Option_tag, Option_NONE as u64", out_reg));
+                emit_synth(ctx, ln, format!(
+                    "store {}+Option_value, 0 as u64", out_reg));
+                true
+            }
+            Ok(value) => {
+                let cname = format!("__ENV_LIT_{}_{}", ln.lineno,
+                                    ctx.const_count);
+                emit_synth(ctx, ln, format!("@const {} = hex:{}",
+                    cname, hex_escape_bytes(&value)));
+                if name == sa_base::__INTERN_2333 {
+                    emit_synth(ctx, ln, format!(
+                        "store {}+Slice_ptr, &{} as ptr", out_reg, cname));
+                    emit_synth(ctx, ln, format!(
+                        "store {}+Slice_len, {} as u64", out_reg,
+                        slen(&value)));
+                } else {
+                    let slice_reg = format!("__ENV_SLICE_{}_{}",
+                        ln.lineno, ctx.const_count);
+                    emit_synth(ctx, ln, format!(
+                        "{} = stack_alloc Slice_SIZE", slice_reg));
+                    emit_synth(ctx, ln, format!(
+                        "store {}+Slice_ptr, &{} as ptr", slice_reg,
+                        cname));
+                    emit_synth(ctx, ln, format!(
+                        "store {}+Slice_len, {} as u64", slice_reg,
+                        slen(&value)));
+                    emit_synth(ctx, ln, format!(
+                        "store {}+Option_tag, Option_SOME as u64",
+                        out_reg));
+                    emit_synth(ctx, ln, format!(
+                        "store {}+Option_value, {} as ptr", out_reg,
+                        slice_reg));
+                }
+                true
+            }
+        }
+    } else if name == sa_base::__INTERN_2334 {
+        if args.len() != 1 {
+            trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                     "INCLUDE! requires one quoted path");
+        }
+        let raw = unquote_arg(ln, &args[0]);
+        let resolved = resolve_include_ancestors(ln, &raw);
+        let canon = normalize_path(&resolved);
+        let mut si: usize = 0;
+        while si < ctx.include_stack.len() {
+            if ctx.include_stack[si] == canon {
+                trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                         "include cycle");
+            }
+            si += 1;
+        }
+        ctx.include_stack.push(canon.clone());
+        // source try/with pops include_stack on exception; panic
+        // here is uncatchable, pop on normal exit only
+        let inc_lines = collect_file_canon(ctx, false, &canon);
+        let (pre, _cand) = prescan_lines(false, &inc_lines);
+        let inc_lines = materialize_target_native(
+            Some(pre.has_target), inc_lines);
+        let macro_known = if pre.has_target {
+            None
+        } else { Some(pre.has_macro) };
+        let def_known = if pre.has_target {
+            None
+        } else { Some(pre.has_def) };
+        let inc_lines = collect_macros(ctx, macro_known, inc_lines);
+        let inc_lines = collect_defs(ctx, def_known, inc_lines);
+        // depth is the caller's emit depth + 1; recover from ctx
+        let depth = ctx.macro_depth;
+        emit_lines(ctx, depth + 1, inc_lines);
+        ctx.include_stack.pop();
+        true
+    } else if name == sa_base::__INTERN_1686 || name == sa_base::__INTERN_2093 {
+        if args.len() != 1 {
+            trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                     "INCLUDE_STR!/BYTES! requires one quoted path");
+        }
+        let raw = unquote_arg(ln, &args[0]);
+        let resolved = if util::starts_with(&raw, "/") {
+            raw.clone()
+        } else {
+            filename_concat(&dirname(&ln.file), &raw)
+        };
+        let content = if file_exists(&resolved) {
+            read_all_file(ctx, ln, &resolved)
+        } else {
+            // ancestor search, falling back to resolved (traps there)
+            let cand = resolve_include_ancestors(ln, &raw);
+            read_all_file(ctx, ln, &cand)
+        };
+        let cname = format!("__INCLUDE_{}_{}", ln.lineno,
+                            ctx.const_count);
+        if name == sa_base::__INTERN_1686 {
+            emit_synth(ctx, ln, format!("@const {} = utf8:\"{}\"",
+                cname, escape_sa_string(&content)));
+        } else {
+            emit_synth(ctx, ln, format!("@const {} = hex:{}",
+                cname, hex_escape_bytes(&content)));
+        }
+        true
+    } else {
+        false
+    }
+}
+
+pub fn expand_macro(ctx: &mut Ctx, ln: &Line, depth: i64, name: &str,
+                    effective_name: &str, args: &Vec<String>) {
+    let mac = match ctx.macros.get(effective_name) {
+        None => {
+            trap_at(Trap::Undefined_macro, &ln.file, ln.lineno,
+                    &format!("undefined macro '{}'", name),
+                    Some("macros are defined with [MACRO] NAME %p ... [END_MACRO]"),
+                    None)
+        }
+        Some(m) => m.clone(),
+    };
+    ctx.expand_count += 1;
+    ctx.expand_body_lines += mac.mlen;
+    if ctx.expand_prof && !ctx.expand_seen.contains_key(effective_name) {
+        ctx.expand_seen.insert(String::from(effective_name), true);
+        ctx.expand_distinct += 1;
+        ctx.expand_distinct_body_lines += mac.mlen;
+    }
+    let tm_sub0 = if ctx.expand_prof { now_secs() } else { 0.0 };
+    // bind params: last param absorbs remaining args joined ", "
+    let mut bindings: Vec<(String, String)> = Vec::new();
+    {
+        let mut pi: usize = 0;
+        let mut ai: usize = 0;
+        while pi < mac.mparams.len() {
+            if pi == mac.mparams.len() - 1
+                && args.len() - ai > 1 {
+                let mut rest: Vec<String> = Vec::new();
+                while ai < args.len() {
+                    rest.push(args[ai].clone());
+                    ai += 1;
+                }
+                bindings.push((mac.mparams[pi].clone(),
+                               join(sa_base::__INTERN_85, &rest)));
+                pi += 1;
+            } else if ai < args.len() {
+                bindings.push((mac.mparams[pi].clone(),
+                               args[ai].clone()));
+                pi += 1;
+                ai += 1;
+            } else {
+                trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                         &format!("macro '{}' called with too few arguments",
+                                  name));
+            }
+        }
+    }
+    let subst_tbl = subst_table(&bindings);
+    let mut subst_texts: Vec<String> = Vec::new();
+    let mut bi: usize = 0;
+    while bi < mac.mbody.len() {
+        subst_texts.push(subst_params_tbl(&mac.mbody[bi], &subst_tbl));
+        bi += 1;
+    }
+    let mut exclude: Vec<String> = Vec::new();
+    let mut xi: usize = 0;
+    while xi < bindings.len() {
+        let v = trim(&bindings[xi].1);
+        if util::is_ident(&v) { exclude.push(v); }
+        xi += 1;
+    }
+    // names constructed from %parameters are caller-visible exports
+    let templates = match &mac.mpct_lhs {
+        Some(t) => t.clone(),
+        None => {
+            let mut t: Vec<String> = Vec::new();
+            let mut mi: usize = 0;
+            while mi < mac.mbody.len() {
+                let bt = util::strip_comment_trim(&mac.mbody[mi]);
+                let names = raw_lhs_names(&bt);
+                let mut ni: usize = 0;
+                while ni < names.len() {
+                    if util::contains(&names[ni], "%") {
+                        t.push(names[ni].clone());
+                    }
+                    ni += 1;
+                }
+                mi += 1;
+            }
+            match ctx.macros.get_mut(effective_name) {
+                Some(m) => { m.mpct_lhs = Some(t.clone()); }
+                None => {}
+            }
+            t
+        }
+    };
+    let mut ti: usize = 0;
+    while ti < templates.len() {
+        exclude.push(subst_params_tbl(&templates[ti], &subst_tbl));
+        ti += 1;
+    }
+    let tm_hyg0 = if ctx.expand_prof {
+        let t = now_secs();
+        ctx.tm_expand_subst += t - tm_sub0;
+        t
+    } else { 0.0 };
+    let renamed = hygiene_rename(ctx, &exclude, &subst_texts);
+    if ctx.expand_prof {
+        ctx.tm_expand_hygiene += now_secs() - tm_hyg0;
+    }
+    let mut new_lines: Vec<Line> = Vec::new();
+    let mut ni: usize = 0;
+    while ni < renamed.len() {
+        new_lines.push(Line {
+            text: renamed[ni].clone(), file: ln.file.clone(),
+            lineno: ln.lineno });
+        ni += 1;
+    }
+    emit_lines(ctx, depth + 1, new_lines);
+}
+
+// ---------------- public entry points ----------------
+
+pub fn profile_enabled() -> bool {
+    std::env::var_os(sa_base::__INTERN_675).is_some()
+}
+
+pub fn ctx_fresh(extra_paths: &Vec<String>,
+                 contents: Option<HashMap<String, String>>) -> Ctx {
+    let mut ctx = ctx_new(extra_paths.clone());
+    ctx.expand_prof = profile_enabled();
+    match contents {
+        Some(c) => { ctx.contents = c; }
+        None => {}
+    }
+    ctx
+}
+
+pub fn flatten_lines(contents: Option<HashMap<String, String>>,
+                     extra_paths: &Vec<String>,
+                     root_lines0: Vec<Line>) -> Module {
+    let prof = profile_enabled();
+    let t0 = if prof { now_secs() } else { 0.0 };
+    let mut ctx = ctx_fresh(extra_paths, contents);
+    // Profile segments report only themselves (see source comment).
+    let (pre, forbidden_cand) = prescan_lines(true, &root_lines0);
+    if prof {
+        eprintln!("[profile] prescan+forbidden {:.3}s lines={}",
+                  now_secs() - t0, root_lines0.len());
+    }
+    let tm0 = if prof { now_secs() } else { 0.0 };
+    let root_lines = materialize_target_native(
+        Some(pre.has_target), root_lines0);
+    if prof {
+        eprintln!("[profile] materialize {:.3}s lines={}",
+                  now_secs() - tm0, root_lines.len());
+    }
+    let tf0 = if prof { now_secs() } else { 0.0 };
+    if pre.has_target {
+        // candidate may sit in a filtered segment: rescan retained
+        let mut i: usize = 0;
+        while i < root_lines.len() {
+            check_forbidden(&root_lines[i]);
+            i += 1;
+        }
+        if prof {
+            eprintln!("[profile] forbidden-rescan {:.3}s lines={}",
+                      now_secs() - tf0, root_lines.len());
+        }
+    } else {
+        match &forbidden_cand {
+            Some((ln, tok)) => forbidden_bad(ln, tok),
+            None => {}
+        }
+    }
+    // @target filtering may have removed the only macro/#def
+    let macro_known = if pre.has_target {
+        None
+    } else { Some(pre.has_macro) };
+    let def_known = if pre.has_target {
+        None
+    } else { Some(pre.has_def) };
+    let tc0 = if prof { now_secs() } else { 0.0 };
+    let after_macros = collect_macros(&mut ctx, macro_known, root_lines);
+    if prof {
+        eprintln!("[profile] collect_macros {:.3}s lines={}",
+                  now_secs() - tc0, after_macros.len());
+    }
+    let td0 = if prof { now_secs() } else { 0.0 };
+    let after_defs = collect_defs(&mut ctx, def_known, after_macros);
+    if prof {
+        eprintln!("[profile] collect_defs {:.3}s lines={}",
+                  now_secs() - td0, after_defs.len());
+    }
+    let t1 = if prof { now_secs() } else { 0.0 };
+    emit_lines(&mut ctx, 0, after_defs);
+    if prof {
+        let elapsed = now_secs() - t1;
+        eprintln!("[profile] emit {:.3}s insts~{}", elapsed,
+                  ctx.inst_count);
+        let reuse_lines = if ctx.expand_distinct_body_lines > 0 {
+            ctx.expand_body_lines as f64
+                / ctx.expand_distinct_body_lines as f64
+        } else { 0.0 };
+        let sh_share = if elapsed > 0.0 {
+            (ctx.tm_expand_subst + ctx.tm_expand_hygiene) / elapsed
+                * 100.0
+        } else { 0.0 };
+        eprintln!("[profile] expand user={} builtin={} distinct={} body_lines={} distinct_body_lines={} reuse_lines={:.2} rep_iters={} rep_body_lines={} subst_exclude={:.3}s hygiene={:.3}s sh_share={:.1}% macros_defined={}",
+            ctx.expand_count, ctx.expand_builtin, ctx.expand_distinct,
+            ctx.expand_body_lines, ctx.expand_distinct_body_lines,
+            reuse_lines, ctx.rep_iters, ctx.rep_body_lines,
+            ctx.tm_expand_subst, ctx.tm_expand_hygiene, sh_share,
+            ctx.macros.len());
+        // top-12 fast-miss shapes by count desc (source sort is
+        // descending on (count, name) pairs)
+        let mut shapes: Vec<(i64, String)> = Vec::new();
+        for (k, v) in ctx.fast_miss_shapes.iter() {
+            shapes.push((*v, k.clone()));
+        }
+        shapes.sort();
+        shapes.reverse();
+        let mut shape_strs: Vec<String> = Vec::new();
+        let mut si: usize = 0;
+        while si < shapes.len() && si < 12 {
+            shape_strs.push(format!("{}:{}", shapes[si].1, shapes[si].0));
+            si += 1;
+        }
+        eprintln!("[profile] classify_fast hit={} miss={} miss_shapes={}",
+                  ctx.fast_hit, ctx.fast_miss, join(",", &shape_strs));
+    }
+    // sigs_rev/consts_rev are insertion-order Vecs here (front-half
+    // push discipline), so forward order == source List.rev order
+    // round9t6: move tables out (was clone of every sig/inst/const)
+    let mut sigs: Vec<FuncSig> = Vec::new();
+    let mut i: usize = 0;
+    while i < ctx.sigs_rev.len() {
+        match ctx.sig_tbl.remove(&ctx.sigs_rev[i]) {
+            Some(s) => sigs.push(s),
+            None => {}
+        }
+        i += 1;
+    }
+    Module {
+        sigs: sigs,
+        consts: std::mem::replace(&mut ctx.consts_rev, Vec::new()),
+        insts: std::mem::replace(&mut ctx.inst_buf, Vec::new()),
+    }
+}
+
+pub fn parse_file(extra_paths: &Vec<String>,
+                  contents: Option<HashMap<String, String>>,
+                  root_lines: Option<Vec<Line>>,
+                  path: &str) -> Module {
+    let mut ctx0 = ctx_fresh(extra_paths, contents);
+    let tc0 = if profile_enabled() { now_secs() } else { 0.0 };
+    // [root_lines] snapshot: exactly what collect_file would rebuild
+    let lines = match root_lines {
+        Some(lines) => lines,
+        None => collect_file(&mut ctx0, false, path),
+    };
+    if profile_enabled() {
+        eprintln!("[profile] collect_file {:.3}s lines={}",
+                  now_secs() - tc0, lines.len());
+    }
+    flatten_lines(Some(std::mem::replace(&mut ctx0.contents,
+        HashMap::new())), extra_paths, lines) // round9t6: move
+}

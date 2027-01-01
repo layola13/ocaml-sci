@@ -1,0 +1,918 @@
+// sart round17 line5 regen: obj_encode piece 4/6
+use super::*;
+use obj_parse::{Reg, Mem, Operand, Directive, Item};
+use std::collections::HashMap;
+pub fn encode_inst_part2(st: &mut State, mnem: &str, prefix: &Option<String>, ops: &Vec<Operand>, i: usize, legacy: i64) -> Result<(), String> {
+    if mnem == "movq" || mnem == "movd" {
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    match reg_of(&ops[1]) {
+                        Some(s) if is_xmm(&s) => {
+                            // movq/movd xmm, r/m: 66 [REX.W]
+                            // 0F 6E; xmm,xmm movq: F3 0F 7E
+                            if mnem != "movq" {
+                                return Err(String::from(
+                                    "movd xmm,xmm"));
+                            }
+                            return emit_rm(
+                                st,
+                                append_packed(legacy, pack1(0xf3)),
+                                false, reg_index(&d),
+                                pack2(0x0f, 0x7e), &ops[1], 0, 0,
+                                false);
+                        }
+                        _ => {
+                            let width: i64 =
+                                operand_width(&ops[1]);
+                            let want: i64 = if mnem == "movq" {
+                                64
+                            } else { 32 };
+                            if width != 0 && width != want {
+                                return Err(format!(
+                                    "{} xmm source width {}",
+                                    mnem, width));
+                            }
+                            return emit_rm(
+                                st,
+                                append_packed(legacy, pack1(0x66)),
+                                mnem == "movq", reg_index(&d),
+                                pack2(0x0f, 0x6e), &ops[1], 0, 0,
+                                false);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            match reg_of(&ops[1]) {
+                Some(s) if is_xmm(&s) && is_reg_mem(&ops[0]) => {
+                    let width: i64 = operand_width(&ops[0]);
+                    let want: i64 =
+                        if mnem == "movq" { 64 } else { 32 };
+                    if width != 0 && width != want {
+                        return Err(format!(
+                            "{} dest width {}", mnem, width));
+                    }
+                    return emit_rm(
+                        st, append_packed(legacy, pack1(0x66)),
+                        mnem == "movq", reg_index(&s),
+                        pack2(0x0f, 0x7e), &ops[0], 0, 0, false);
+                }
+                _ => {}
+            }
+        }
+        if mnem == "movq" {
+            // GAS intel movq between GP reg/mem is plain mov
+            return encode_mov(st, mnem, legacy, ops);
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if sse_binary(mnem) != 0 {
+        let v: i64 = sse_binary(mnem);
+        let opcode: i64 = v & 0xff;
+        let pfx: i64 = v >> 8;
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    return emit_rm(
+                        st, append_packed(legacy, pfx), false,
+                        reg_index(&d), pack2(0x0f, opcode),
+                        &ops[1], 0, 0, false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "cvtsi2sd" || mnem == "cvtsi2ss" {
+        let pfx: i64 = if mnem == "cvtsi2sd" {
+            pack1(0xf2)
+        } else { pack1(0xf3) };
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    let width: i64 = operand_width(&ops[1]);
+                    if width != 32 && width != 64 {
+                        return Err(format!(
+                            "{} source width {}", mnem, width));
+                    }
+                    return emit_rm(
+                        st, append_packed(legacy, pfx), width == 64,
+                        reg_index(&d), pack2(0x0f, 0x2a),
+                        &ops[1], 0, 0, false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "cvttsd2si" || mnem == "cvtsd2si"
+        || mnem == "cvttss2si" || mnem == "cvtss2si" {
+        let (pfx, opcode): (i64, i64) = match mnem {
+            "cvttsd2si" => (pack1(0xf2), 0x2c),
+            "cvtsd2si" => (pack1(0xf2), 0x2d),
+            "cvttss2si" => (pack1(0xf3), 0x2c),
+            _ => (pack1(0xf3), 0x2d),
+        };
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if (d.rwidth == 32 || d.rwidth == 64)
+                    && is_reg_mem(&ops[1]) => {
+                    return emit_rm(
+                        st, append_packed(legacy, pfx),
+                        d.rwidth == 64, reg_index(&d),
+                        pack2(0x0f, opcode), &ops[1], 0, 0, false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "cvtss2sd" || mnem == "cvtsd2ss"
+        || mnem == "sqrtsd" || mnem == "sqrtss" {
+        let (pfx, opcode): (i64, i64) = match mnem {
+            "cvtss2sd" => (pack1(0xf3), 0x5a),
+            "cvtsd2ss" => (pack1(0xf2), 0x5a),
+            "sqrtsd" => (pack1(0xf2), 0x51),
+            _ => (pack1(0xf3), 0x51),
+        };
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    return emit_rm(
+                        st, append_packed(legacy, pfx), false,
+                        reg_index(&d), pack2(0x0f, opcode),
+                        &ops[1], 0, 0, false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "roundsd" || mnem == "roundss" {
+        let opcode: i64 = if mnem == "roundsd" { 0x0b } else { 0x0a };
+        if ops.len() == 3 {
+            match (reg_of(&ops[0]), imm_of(&ops[2])) {
+                (Some(d), Some(v))
+                    if is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    check_imm_width(8, v)?;
+                    return emit_rm(
+                        st, append_packed(legacy, pack1(0x66)),
+                        false, reg_index(&d),
+                        pack3(0x0f, 0x3a, opcode), &ops[1], 1, v,
+                        false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "bsf" || mnem == "bsr" || mnem == "popcnt"
+        || mnem == "lzcnt" || mnem == "tzcnt" {
+        let (pfx, opcode): (i64, i64) = match mnem {
+            "bsf" => (0, 0xbc),
+            "bsr" => (0, 0xbd),
+            "popcnt" => (pack1(0xf3), 0xb8),
+            "lzcnt" => (pack1(0xf3), 0xbd),
+            _ => (pack1(0xf3), 0xbc),
+        };
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if !is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    check_src_mem_width(&ops[1], d.rwidth)?;
+                    return emit_rm(
+                        st,
+                        append_packed(
+                            append_packed(legacy, pfx),
+                            width_packed(d.rwidth)),
+                        width_w(d.rwidth), reg_index(&d),
+                        pack2(0x0f, opcode), &ops[1], 0, 0,
+                        reg_needs_rex(&d));
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "bswap" {
+        if ops.len() == 1 {
+            match reg_of(&ops[0]) {
+                Some(r) if r.rwidth == 32 || r.rwidth == 64 => {
+                    let idx: i64 = reg_index(&r);
+                    let rex: i64 =
+                        if r.rwidth == 64 || idx >= 8 {
+                            pack1(0x40
+                                | if r.rwidth == 64 { 8 } else { 0 }
+                                | if idx >= 8 { 1 } else { 0 })
+                        } else { 0 };
+                    return emit_packed(
+                        st,
+                        append_packed(
+                            append_packed(legacy, rex),
+                            pack2(0x0f, 0xc8 + (idx & 7))));
+                }
+                _ => {}
+            }
+        }
+        return Err(String::from("unsupported bswap shape"));
+    }
+    match mnem {
+        "fld1" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0xd9, 0xe8)),
+        "fldl2t" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xd9, 0xe9)),
+        "fldl2e" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xd9, 0xea)),
+        "fldpi" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack2(0xd9, 0xeb)),
+        "fldlg2" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xd9, 0xec)),
+        "fldln2" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xd9, 0xed)),
+        "fldz" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0xd9, 0xee)),
+        "fyl2x" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack2(0xd9, 0xf1)),
+        "fptan" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack2(0xd9, 0xf2)),
+        "fpatan" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xd9, 0xf3)),
+        "fsqrt" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack2(0xd9, 0xfa)),
+        // round7 x87 gap: emit_asm uses fchs/f2xm1/fscale/
+        // frndint/fsin/fcos/finit (batch4/5/7 templates);
+        // rest of the no-operand family for completeness.
+        // Encodings verified against GNU as (gate x87 corpus).
+        "fchs" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0xd9, 0xe0)),
+        "fabs" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0xd9, 0xe1)),
+        "ftst" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0xd9, 0xe4)),
+        "fxam" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0xd9, 0xe5)),
+        "fnop" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0xd9, 0xd0)),
+        "f2xm1" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack2(0xd9, 0xf0)),
+        "fxtract" => return emit_no_ops(st, mnem, legacy, ops,
+                                        pack2(0xd9, 0xf4)),
+        "fprem1" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xd9, 0xf5)),
+        "fdecstp" => return emit_no_ops(st, mnem, legacy, ops,
+                                        pack2(0xd9, 0xf6)),
+        "fincstp" => return emit_no_ops(st, mnem, legacy, ops,
+                                        pack2(0xd9, 0xf7)),
+        "fprem" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack2(0xd9, 0xf8)),
+        "fyl2xp1" => return emit_no_ops(st, mnem, legacy, ops,
+                                        pack2(0xd9, 0xf9)),
+        "fsincos" => return emit_no_ops(st, mnem, legacy, ops,
+                                        pack2(0xd9, 0xfb)),
+        "frndint" => return emit_no_ops(st, mnem, legacy, ops,
+                                        pack2(0xd9, 0xfc)),
+        "fscale" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xd9, 0xfd)),
+        "fsin" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0xd9, 0xfe)),
+        "fcos" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0xd9, 0xff)),
+        "fucompp" => return emit_no_ops(st, mnem, legacy, ops,
+                                        pack2(0xda, 0xe9)),
+        "fcompp" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xde, 0xd9)),
+        "fninit" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xdb, 0xe3)),
+        "fnclex" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xdb, 0xe2)),
+        "finit" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack3(0x9b, 0xdb, 0xe3)),
+        "fclex" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack3(0x9b, 0xdb, 0xe2)),
+        "fwait" | "wait" => return emit_no_ops(st, mnem, legacy,
+                                               ops, pack1(0x9b)),
+        _ => {}
+    }
+    if mnem == "fld" || mnem == "fst" || mnem == "fstp"
+        || mnem == "fild" || mnem == "fist" || mnem == "fistp" {
+        if ops.len() == 1 {
+            match reg_of(&ops[0]) {
+                Some(r) => {
+                    let i: i64 = st_idx(mnem, &r)?;
+                    let (esc, opcode): (i64, i64) = match mnem {
+                        "fld" => (0xd9, 0xc0),
+                        "fst" => (0xdd, 0xd0),
+                        "fstp" => (0xdd, 0xd8),
+                        _ => {
+                            return Err(format!(
+                                "{} st(i) unsupported", mnem));
+                        }
+                    };
+                    return emit_packed(st, pack2(esc, opcode + i));
+                }
+                None => {}
+            }
+            match &ops[0] {
+                Operand::Mem(m) => {
+                    let (opcode, ext): (i64, i64) =
+                        match (mnem, m.mwidth) {
+                            ("fld", 32) => (0xd9, 0),
+                            ("fld", 64) => (0xdd, 0),
+                            ("fst", 32) => (0xd9, 2),
+                            ("fst", 64) => (0xdd, 2),
+                            ("fstp", 32) => (0xd9, 3),
+                            ("fstp", 64) => (0xdd, 3),
+                            ("fld", 80) => (0xdb, 5),
+                            ("fstp", 80) => (0xdb, 7),
+                            ("fild", 16) => (0xdf, 0),
+                            ("fild", 32) => (0xdb, 0),
+                            ("fild", 64) => (0xdf, 5),
+                            ("fist", 16) => (0xdf, 2),
+                            ("fist", 32) => (0xdb, 2),
+                            ("fistp", 16) => (0xdf, 3),
+                            ("fistp", 32) => (0xdb, 3),
+                            ("fistp", 64) => (0xdf, 7),
+                            _ => {
+                                return Err(format!(
+                                    "{} mem width {}",
+                                    mnem, m.mwidth));
+                            }
+                        };
+                    return emit_rm(st, legacy, false, ext,
+                                   pack1(opcode), &ops[0], 0, 0,
+                                   false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "fadd" || mnem == "fmul" || mnem == "fsub"
+        || mnem == "fdiv" || mnem == "fsubr" || mnem == "fdivr"
+        || mnem == "faddp" || mnem == "fmulp"
+        || mnem == "fsubp" || mnem == "fdivp"
+        || mnem == "fsubrp" || mnem == "fdivrp" {
+        let pop_form: bool = mnem == "faddp" || mnem == "fmulp"
+            || mnem == "fsubp" || mnem == "fdivp"
+            || mnem == "fsubrp" || mnem == "fdivrp";
+        // st(0) op st(i) base (D8); pop form DE base (+8 for
+        // fsubp/fdivp: st(i) = st(i) - st(0); fsubrp/fdivrp
+        // reverse without the +8). Verified vs GNU as.
+        let base: i64 = match mnem {
+            "fadd" | "faddp" => 0xc0,
+            "fmul" | "fmulp" => 0xc8,
+            "fsub" | "fsubp" | "fsubrp" => 0xe0,
+            "fsubr" => 0xe8,
+            "fdivr" => 0xf8,
+            _ => 0xf0,
+        };
+        if ops.is_empty() && pop_form {
+            // bare pop = st(1),st(0) form. NOTE: pre-round7
+            // (and OCaml) emitted base+1, i.e. fsubp=DE E1 /
+            // fdivp=DE F1, which GNU as encodes as fsubrp/
+            // fdivrp; correct intel fsubp/fdivp are DE E9/F9.
+            let adj: i64 = if mnem == "fsubp" || mnem == "fdivp"
+                { 8 } else { 0 };
+            return emit_packed(st, pack2(0xde, base + adj + 1));
+        }
+        if ops.len() == 1 && !pop_form {
+            match reg_of(&ops[0]) {
+                Some(r) => {
+                    let i: i64 = st_idx(mnem, &r)?;
+                    return emit_packed(st, pack2(0xd8, base + i));
+                }
+                None => {}
+            }
+        }
+        if ops.len() == 2 {
+            match (reg_of(&ops[0]), reg_of(&ops[1])) {
+                (Some(a), Some(b)) => {
+                    let ia: i64 = st_idx(mnem, &a)?;
+                    let ib: i64 = st_idx(mnem, &b)?;
+                    if pop_form {
+                        // f<op>p st(i), st(0): DE base+i
+                        // (sub/div reversed +8)
+                        if ib != 0 {
+                            return Err(format!(
+                                "{} st(i),st(j) with j<>0", mnem));
+                        }
+                        let adj: i64 = if mnem == "fsubp"
+                            || mnem == "fdivp" { 8 } else { 0 };
+                        return emit_packed(
+                            st, pack2(0xde, base + adj + ia));
+                    }
+                    if ia != 0 {
+                        return Err(format!(
+                            "{} st(i),st(j) with i<>0", mnem));
+                    }
+                    return emit_packed(st, pack2(0xd8, base + ib));
+                }
+                _ => {}
+            }
+        }
+        if ops.len() == 1 && !pop_form {
+            match &ops[0] {
+                Operand::Mem(m) => {
+                    let ext: i64 = match mnem {
+                        "fadd" => 0, "fmul" => 1, "fsub" => 4,
+                        "fsubr" => 5, "fdiv" => 6, _ => 7,
+                    };
+                    let opcode: i64 = match m.mwidth {
+                        32 => 0xd8,
+                        64 => 0xdc,
+                        _ => {
+                            return Err(format!(
+                                "{} mem width {}", mnem, m.mwidth));
+                        }
+                    };
+                    return emit_rm(st, legacy, false, ext,
+                                   pack1(opcode), &ops[0], 0, 0,
+                                   false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    // round7 x87 st(i) families: fxch / fcom* / fucom* /
+    // ffree* (bare = st(1) for fxch/fcom/fcomp/fucom/fucomp,
+    // GNU as semantics), fcomi* (st(i) or st(0),st(i)),
+    // fcmov* (st(0),st(i) only, as GAS).
+    if mnem == "fxch" || mnem == "fcom" || mnem == "fcomp"
+        || mnem == "fucom" || mnem == "fucomp"
+        || mnem == "ffree" || mnem == "ffreep" {
+        let (esc, base): (i64, i64) = match mnem {
+            "fxch" => (0xd9, 0xc8),
+            "fcom" => (0xd8, 0xd0),
+            "fcomp" => (0xd8, 0xd8),
+            "fucom" => (0xdd, 0xe0),
+            "fucomp" => (0xdd, 0xe8),
+            "ffree" => (0xdd, 0xc0),
+            _ => (0xdf, 0xc0),
+        };
+        if ops.is_empty() && mnem != "ffree" && mnem != "ffreep" {
+            return emit_packed(st, pack2(esc, base + 1));
+        }
+        if ops.len() == 1 {
+            match reg_of(&ops[0]) {
+                Some(r) => {
+                    let i: i64 = st_idx(mnem, &r)?;
+                    return emit_packed(st, pack2(esc, base + i));
+                }
+                None => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "fcomi" || mnem == "fucomi" || mnem == "fcomip"
+        || mnem == "fucomip" || mnem == "fcmovb" || mnem == "fcmove"
+        || mnem == "fcmovbe" || mnem == "fcmovu"
+        || mnem == "fcmovnb" || mnem == "fcmovne"
+        || mnem == "fcmovnbe" || mnem == "fcmovnu" {
+        let (esc, base): (i64, i64) = match mnem {
+            "fcomi" => (0xdb, 0xf0),
+            "fucomi" => (0xdb, 0xe8),
+            "fcomip" => (0xdf, 0xf0),
+            "fucomip" => (0xdf, 0xe8),
+            "fcmovb" => (0xda, 0xc0),
+            "fcmove" => (0xda, 0xc8),
+            "fcmovbe" => (0xda, 0xd0),
+            "fcmovu" => (0xda, 0xd8),
+            "fcmovnb" => (0xdb, 0xc0),
+            "fcmovne" => (0xdb, 0xc8),
+            "fcmovnbe" => (0xdb, 0xd0),
+            _ => (0xdb, 0xd8),
+        };
+        let is_cmov: bool = mnem.len() >= 5
+            && &mnem[0..5] == "fcmov";
+        if ops.len() == 1 && !is_cmov {
+            match reg_of(&ops[0]) {
+                Some(r) => {
+                    let i: i64 = st_idx(mnem, &r)?;
+                    return emit_packed(st, pack2(esc, base + i));
+                }
+                None => {}
+            }
+        }
+        if ops.len() == 2 {
+            match (reg_of(&ops[0]), reg_of(&ops[1])) {
+                (Some(a), Some(b)) => {
+                    let ia: i64 = st_idx(mnem, &a)?;
+                    let ib: i64 = st_idx(mnem, &b)?;
+                    if ia != 0 {
+                        return Err(format!(
+                            "{} st(i),st(j) with i<>0", mnem));
+                    }
+                    return emit_packed(st, pack2(esc, base + ib));
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    // round7 x87 integer arithmetic mem forms fi* (16: DE,
+    // 32: DA, ext = op index).
+    if mnem == "fiadd" || mnem == "fimul" || mnem == "ficom"
+        || mnem == "ficomp" || mnem == "fisub" || mnem == "fisubr"
+        || mnem == "fidiv" || mnem == "fidivr" {
+        let ext: i64 = match mnem {
+            "fiadd" => 0, "fimul" => 1, "ficom" => 2,
+            "ficomp" => 3, "fisub" => 4, "fisubr" => 5,
+            "fidiv" => 6, _ => 7,
+        };
+        if ops.len() == 1 {
+            match &ops[0] {
+                Operand::Mem(m) => {
+                    let opcode: i64 = match m.mwidth {
+                        16 => 0xde,
+                        32 => 0xda,
+                        _ => {
+                            return Err(format!(
+                                "{} mem width {}", mnem, m.mwidth));
+                        }
+                    };
+                    return emit_rm(st, legacy, false, ext,
+                                   pack1(opcode), &ops[0], 0, 0,
+                                   false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    // round7 x87 control/environment mem forms. fstcw/fstsw/
+    // fstenv/fsave carry the 9B wait prefix, fn* forms do not.
+    if mnem == "fldcw" || mnem == "fnstcw" || mnem == "fstcw"
+        || mnem == "fnstsw" || mnem == "fstsw"
+        || mnem == "fldenv" || mnem == "fnstenv" || mnem == "fstenv"
+        || mnem == "frstor" || mnem == "fnsave" || mnem == "fsave"
+        || mnem == "fbld" || mnem == "fbstp" {
+        if (mnem == "fnstsw" || mnem == "fstsw") && ops.len() == 1 {
+            match reg_of(&ops[0]) {
+                Some(r) if r.rname == "ax" => {
+                    if mnem == "fstsw" {
+                        return emit_packed(
+                            st, pack3(0x9b, 0xdf, 0xe0));
+                    }
+                    return emit_packed(st, pack2(0xdf, 0xe0));
+                }
+                _ => {}
+            }
+        }
+        let (wait_pfx, opcode, ext): (bool, i64, i64) = match mnem {
+            "fldcw" => (false, 0xd9, 5),
+            "fnstcw" => (false, 0xd9, 7),
+            "fstcw" => (true, 0xd9, 7),
+            "fnstsw" => (false, 0xdd, 7),
+            "fstsw" => (true, 0xdd, 7),
+            "fldenv" => (false, 0xd9, 4),
+            "fnstenv" => (false, 0xd9, 6),
+            "fstenv" => (true, 0xd9, 6),
+            "frstor" => (false, 0xdd, 4),
+            "fnsave" => (false, 0xdd, 6),
+            "fsave" => (true, 0xdd, 6),
+            "fbld" => (false, 0xdf, 4),
+            _ => (false, 0xdf, 6),
+        };
+        if ops.len() == 1 {
+            match &ops[0] {
+                Operand::Mem(m) => {
+                    let width_ok: bool =
+                        if mnem == "fbld" || mnem == "fbstp" {
+                            m.mwidth == 80 || m.mwidth == 0
+                        } else if mnem == "fldcw" || mnem == "fnstcw"
+                            || mnem == "fstcw" || mnem == "fnstsw"
+                            || mnem == "fstsw" {
+                            m.mwidth == 16 || m.mwidth == 0
+                        } else {
+                            true
+                        };
+                    if !width_ok {
+                        return Err(format!(
+                            "{} mem width {}", mnem, m.mwidth));
+                    }
+                    let leg: i64 = if wait_pfx {
+                        append_packed(legacy, pack1(0x9b))
+                    } else { legacy };
+                    return emit_rm(st, leg, false, ext,
+                                   pack1(opcode), &ops[0], 0, 0,
+                                   false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    // round7 SSE2 shifts: reg form 66 0F F1/D1/... and imm
+    // form 66 0F 71/72/73 /ext ib (pslldq/psrldq imm only).
+    if mnem == "psllw" || mnem == "psrlw" || mnem == "psraw"
+        || mnem == "pslld" || mnem == "psrld" || mnem == "psrad"
+        || mnem == "psllq" || mnem == "psrlq"
+        || mnem == "pslldq" || mnem == "psrldq" {
+        let (reg_op, imm_op, ext): (i64, i64, i64) = match mnem {
+            "psllw" => (0xf1, 0x71, 6),
+            "psrlw" => (0xd1, 0x71, 2),
+            "psraw" => (0xe1, 0x71, 4),
+            "pslld" => (0xf2, 0x72, 6),
+            "psrld" => (0xd2, 0x72, 2),
+            "psrad" => (0xe2, 0x72, 4),
+            "psllq" => (0xf3, 0x73, 6),
+            "psrlq" => (0xd3, 0x73, 2),
+            "pslldq" => (0, 0x73, 7),
+            _ => (0, 0x73, 3),
+        };
+        if ops.len() == 2 {
+            match (reg_of(&ops[0]), imm_of(&ops[1])) {
+                (Some(d), Some(v)) if is_xmm(&d) => {
+                    check_imm_width(8, v)?;
+                    return emit_rm(
+                        st, append_packed(legacy, pack1(0x66)),
+                        false, ext, pack2(0x0f, imm_op),
+                        &ops[0], 1, v, false);
+                }
+                _ => {}
+            }
+            if reg_op != 0 {
+                match reg_of(&ops[0]) {
+                    Some(d) if is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                        return emit_rm(
+                            st, append_packed(legacy, pack1(0x66)),
+                            false, reg_index(&d),
+                            pack2(0x0f, reg_op), &ops[1], 0, 0,
+                            false);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    // round7 66 0F38 / 66 0F3A: aes*, pshufb, pmulld,
+    // pclmulqdq/aeskeygenassist (imm8).
+    if mnem == "aesenc" || mnem == "aesenclast" || mnem == "aesdec"
+        || mnem == "aesdeclast" || mnem == "aesimc"
+        || mnem == "pshufb" || mnem == "pmulld"
+        || mnem == "pclmulqdq" || mnem == "aeskeygenassist" {
+        let imm_form: bool = mnem == "pclmulqdq"
+            || mnem == "aeskeygenassist";
+        let opcode: i64 = match mnem {
+            "aesimc" => 0xdb,
+            "aesenc" => 0xdc,
+            "aesenclast" => 0xdd,
+            "aesdec" => 0xde,
+            "aesdeclast" => 0xdf,
+            "pshufb" => 0x00,
+            "pmulld" => 0x40,
+            "pclmulqdq" => 0x44,
+            _ => 0xdf,
+        };
+        let esc: i64 = if imm_form { 0x3a } else { 0x38 };
+        if imm_form && ops.len() == 3 {
+            match (reg_of(&ops[0]), imm_of(&ops[2])) {
+                (Some(d), Some(v))
+                    if is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    check_imm_width(8, v)?;
+                    return emit_rm(
+                        st, append_packed(legacy, pack1(0x66)),
+                        false, reg_index(&d),
+                        pack3(0x0f, esc, opcode), &ops[1], 1, v,
+                        false);
+                }
+                _ => {}
+            }
+        }
+        if !imm_form && ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    return emit_rm(
+                        st, append_packed(legacy, pack1(0x66)),
+                        false, reg_index(&d),
+                        pack3(0x0f, esc, opcode), &ops[1], 0, 0,
+                        false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    Err(format!("unsupported mnemonic {}", mnem))
+}
+
+pub fn st_idx(mnem: &str, r: &Reg) -> Result<i64, String> {
+    if r.rwidth == 80 {
+        Ok((r.rname.as_bytes()[2] as i64) - (b'0' as i64))
+    } else {
+        Err(format!("{} register operand is not st(i)", mnem))
+    }
+}
+
+// ---------- encode_item glue (src 1646-1671) + entry points ----------
+// Inst reject: reject_bucket = encode/<shape>, why carries
+// line/mnem/shape exactly as source. Entry points mirror
+// encode_classified/encode/encode_string_classified/encode_string
+// (src 2703-2785) minus streaming parse_fold fusion: obj_parse::
+// parse collects items first, so a parse reject anywhere beats an
+// earlier encode reject (source: first failure in text order).
+// encode_feed (sink route) is converted below (round8).
+
+pub fn encode_item(st: &mut State, item: Item)
+    -> Result<(), String> {
+    match item {
+        Item::Label_def(name) => define_label(st, &name),
+        Item::Directive(d) => encode_directive(st, d),
+        Item::Inst { mnem, prefix, ops, line } => {
+            match encode_inst(st, &mnem, &prefix, &ops) {
+                Ok(()) => Ok(()),
+                Err(why) => {
+                    let shape: String =
+                        obj_parse::shape_of_inst(&mnem, &prefix, &ops);
+                    st.reject_bucket =
+                        Some(format!("encode/{}", shape));
+                    Err(format!("line {}: {} ({} {})",
+                                line, why, mnem, shape))
+                }
+            }
+        }
+    }
+}
+
+pub fn encode_classified(items: Vec<Item>)
+    -> Result<Vec<u8>, Reject> {
+    let mut st: State = new_state(0);
+    match ensure_section(&mut st, ".text") {
+        Ok(()) => {}
+        Err(why) => return Err(encode_reject(&st, why)),
+    }
+    let mut i: usize = 0;
+    while i < items.len() {
+        // items are consumed one by one in source; clone is the
+        // Vec-index equivalent (Item is Clone+Drop)
+        match encode_item(&mut st, items[i].clone()) {
+            Ok(()) => {}
+            Err(why) => return Err(encode_reject(&st, why)),
+        }
+        i += 1;
+    }
+    finish_state(&mut st)
+}
+
+pub fn encode(items: Vec<Item>) -> Result<Vec<u8>, String> {
+    match encode_classified(items) {
+        Ok(bytes) => Ok(bytes),
+        Err(rj) => Err(rj.rj_why),
+    }
+}
+
+// src bucket_of_parse_why (2629-2661)
+pub fn bucket_of_parse_why(why: &str) -> String {
+    let strip = |p: &str| -> Option<String> {
+        if why.len() > p.len() && starts_with(why, p) {
+            Some(String::from(&why[p.len()..]))
+        } else {
+            None
+        }
+    };
+    let bounded = |tok: &str| -> bool {
+        if tok.len() > 24 { return false; }
+        let b = tok.as_bytes();
+        let mut i: usize = 0;
+        while i < b.len() {
+            let c: u8 = b[i];
+            let ok: bool = (c >= b'a' && c <= b'z')
+                || (c >= b'0' && c <= b'9')
+                || c == b'.' || c == b'_' || c == b'-';
+            if !ok { return false; }
+            i += 1;
+        }
+        true
+    };
+    match strip("unknown mnemonic ") {
+        Some(m) => {
+            if bounded(&m) {
+                format!("parse/unknown_mnemonic/{}", m)
+            } else {
+                String::from("parse/unknown_mnemonic/other")
+            }
+        }
+        None => match strip("unknown directive ") {
+            Some(d) => {
+                if bounded(&d) {
+                    format!("parse/unknown_directive/{}", d)
+                } else {
+                    String::from("parse/unknown_directive/other")
+                }
+            }
+            None => {
+                if strip("unknown operand").is_some() {
+                    String::from("parse/unknown_operand")
+                } else {
+                    let mut s: String = String::from("parse/");
+                    let b = why.as_bytes();
+                    let mut i: usize = 0;
+                    while i < b.len() {
+                        s.push(if b[i] == b' ' {
+                            '_'
+                        } else {
+                            b[i] as char
+                        });
+                        i += 1;
+                    }
+                    s
+                }
+            }
+        },
+    }
+}
+
+pub fn encode_string_classified(src: &str)
+    -> Result<Vec<u8>, Reject> {
+    let items: Vec<Item> = match obj_parse::parse(src) {
+        Ok(items) => items,
+        Err(fb) => {
+            let bucket: String =
+                if starts_with(&fb.fb_why, "internal:") {
+                    String::from("internal")
+                } else {
+                    bucket_of_parse_why(&fb.fb_why)
+                };
+            return Err(Reject {
+                rj_stage: if bucket == "internal" {
+                    String::from("internal")
+                } else {
+                    String::from("parse")
+                },
+                rj_bucket: bucket,
+                rj_why: format!(
+                    "parse fallback line {}: {} ({})",
+                    fb.fb_line, fb.fb_why, fb.fb_text),
+            });
+        }
+    };
+    let mut st: State = new_state(src.len() as i64);
+    match ensure_section(&mut st, ".text") {
+        Ok(()) => {}
+        Err(why) => return Err(encode_reject(&st, why)),
+    }
+    let mut i: usize = 0;
+    while i < items.len() {
+        match encode_item(&mut st, items[i].clone()) {
+            Ok(()) => {}
+            Err(why) => return Err(encode_reject(&st, why)),
+        }
+        i += 1;
+    }
+    finish_state(&mut st)
+}
+
+pub fn encode_string(src: &str) -> Result<Vec<u8>, String> {
+    match encode_string_classified(src) {
+        Ok(bytes) => Ok(bytes),
+        Err(rj) => Err(rj.rj_why),
+    }
+}
+
+// ---------- encode_feed sink route (src 2778-2811, round8) ----------
+// Structured emit route: fragments/chunks feed the obj_parse
+// line sink (numeric local labels rewritten streaming-side,
+// round8) and items are encoded as each line completes, so the
+// .s text is never materialised by the encoder and expand_equ's
+// whole-text pass never runs. Reject contract identical to
+// encode_string_classified (whole-unit, classified); why gains
+// the sink context / last global label suffix, as src.
+// Delta: src takes a feed closure; here the sink queues items
+// (sink_drain), so the two concrete feed shapes the emitter
+// uses are exposed instead -- one chunk, or a fragment list
+// drained after each fragment (order identical).
+
+pub fn feed_with_label(sk: &obj_parse::LineSink, why: String) -> String {
+    let stats = obj_parse::sink_stats(sk);
+    let where_: String = if !stats.sk_context.is_empty() {
+        stats.sk_context
+    } else {
+        stats.sk_last_label
+    };
+    if where_.is_empty() { why }
+    else { format!("{} (in {})", why, where_) }
+}
+
+pub fn feed_drain(st: &mut State, sk: &mut obj_parse::LineSink)
+    -> Result<(), String> {
+    let items: Vec<Item> = obj_parse::sink_drain(sk);
+    let mut i: usize = 0;
+    while i < items.len() {
+        encode_item(st, items[i].clone())?;
+        i += 1;
+    }
+    Ok(())
+}
+
+pub fn feed_reject_parse(sk: &obj_parse::LineSink,
+                     fb: obj_parse::Fallback) -> Reject {
+    Reject {
+        rj_stage: String::from("parse"),
+        rj_bucket: bucket_of_parse_why(&fb.fb_why),
+        rj_why: feed_with_label(sk, format!(
+            "parse fallback line {}: {} ({})",
+            fb.fb_line, fb.fb_why, fb.fb_text)),
+    }
+}

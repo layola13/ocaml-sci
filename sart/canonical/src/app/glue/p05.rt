@@ -1,0 +1,894 @@
+// sart round17 line5 regen: app::glue piece 5/46
+use super::*;
+use std::collections::HashMap;
+use sa_base::{capability, release_prov,
+              sa_types, syntax, trap, util};
+use sa_front::{cap_contract, flattener,
+               referee};
+use sa_opt::{constprop_asm, dataflow,
+             dataflow2, dce, inline_asm};
+use sa_emit::{builtins, emit_function,
+              sa_regalloc, ALLOC_OUTLINE_ASM,
+              BUILTIN_EXTERNS_RAW,
+              CLEAR_OUTLINE_ASM,
+              RUNTIME_ALIAS_ASM, TAIL_ASM,
+              USAGE_TEXT, VERSION_STRING};
+use sa_interp::interp;
+use crate::{emit_wasm, sla_front};
+pub fn elf_set_u16(b: &mut Vec<u8>, o: usize, v: i64) {
+    b[o] = (v & 0xff) as u8;
+    b[o + 1] = ((v >> 8) & 0xff) as u8;
+}
+pub fn elf_set_u32(b: &mut Vec<u8>, o: usize, v: i64) {
+    elf_set_u16(b, o, v & 0xffff);
+    elf_set_u16(b, o + 2, (v >> 16) & 0xffff);
+}
+pub fn elf_set_u64(b: &mut Vec<u8>, o: usize, v: i64) {
+    elf_set_u32(b, o, v & 0xffffffff);
+    elf_set_u32(b, o + 4, (v >> 32) & 0xffffffff);
+}
+// compact_elf (rattle_float.ml 104-232): move segments past the
+// 1MiB hole down, remap section headers, rewrite phdr offsets.
+pub fn compact_elf_bytes(src: &Vec<u8>) -> Vec<u8> {
+    let n = src.len();
+    let hole: i64 = 1 << 20;
+    if n < 64 || src[0] != 0x7f || src[1] != b'E' || src[2] != b'L'
+        || src[3] != b'F' || src[4] != 2 || src[5] != 1 {
+        return src.clone();
+    }
+    let e_phoff = elf_u64(src, 32) as usize;
+    let e_shoff = elf_u64(src, 40) as usize;
+    let e_phentsize = elf_u16(src, 54) as usize;
+    let e_phnum = elf_u16(src, 56) as usize;
+    let e_shentsize = elf_u16(src, 58) as usize;
+    let e_shnum = elf_u16(src, 60) as usize;
+    if e_phentsize < 56 || e_phoff + e_phnum * e_phentsize > n {
+        return src.clone();
+    }
+    // ph rows: (off, vaddr, filesz)
+    let mut ph: Vec<(i64, i64, i64)> = Vec::new();
+    let mut i: usize = 0;
+    while i < e_phnum {
+        let o = e_phoff + i * e_phentsize;
+        ph.push((elf_u64(src, o + 8), elf_u64(src, o + 16),
+                 elf_u64(src, o + 32)));
+        i += 1;
+    }
+    let mut moved: Vec<(i64, i64, i64)> = Vec::new();
+    i = 0;
+    while i < ph.len() {
+        if ph[i].0 > hole { moved.push(ph[i]); }
+        i += 1;
+    }
+    if moved.is_empty() { return src.clone(); }
+    let mut head_end: i64 = 64;
+    if (e_phoff as i64) <= hole {
+        let ph_end = (e_phoff + e_phnum * e_phentsize) as i64;
+        if ph_end > head_end { head_end = ph_end; }
+    }
+    i = 0;
+    while i < ph.len() {
+        if ph[i].0 <= hole && ph[i].0 + ph[i].2 > head_end {
+            head_end = ph[i].0 + ph[i].2;
+        }
+        i += 1;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    i = 0;
+    while (i as i64) < head_end && i < n {
+        out.push(src[i]);
+        i += 1;
+    }
+    while (out.len() as i64) < head_end { out.push(0); }
+    moved.sort();
+    let mut mapping: Vec<(i64, i64)> = Vec::new();
+    let mut deltas: Vec<(i64, i64, i64)> = Vec::new();
+    i = 0;
+    while i < moved.len() {
+        let (off, vaddr, filesz) = moved[i];
+        let mut known = false;
+        let mut j: usize = 0;
+        while j < mapping.len() {
+            if mapping[j].0 == off { known = true; }
+            j += 1;
+        }
+        if !known {
+            let cur = out.len() as i64;
+            let mut aligned = ((cur + 0xfff) / 0x1000 * 0x1000)
+                + (vaddr & 0xfff);
+            if aligned < cur { aligned += 0x1000; }
+            if aligned < off {
+                mapping.push((off, aligned));
+                deltas.push((off, filesz, aligned - off));
+                while (out.len() as i64) < aligned { out.push(0); }
+                let mut k: i64 = 0;
+                while k < filesz {
+                    let idx = (off + k) as usize;
+                    out.push(if idx < n { src[idx] } else { 0 });
+                    k += 1;
+                }
+            }
+        }
+        i += 1;
+    }
+    if mapping.is_empty() { return src.clone(); }
+    let mut new_shoff: i64 = 0;
+    if e_shoff > 0 && e_shentsize >= 64 && e_shnum > 0
+        && e_shoff + e_shnum * e_shentsize <= n {
+        let cur = out.len() as i64;
+        let aligned = (cur + 7) / 8 * 8;
+        while (out.len() as i64) < aligned { out.push(0); }
+        new_shoff = aligned;
+        i = 0;
+        while i < e_shnum {
+            let o = e_shoff + i * e_shentsize;
+            let mut sh: Vec<u8> = Vec::new();
+            let mut k: usize = 0;
+            while k < e_shentsize {
+                sh.push(src[o + k]);
+                k += 1;
+            }
+            let sh_type = elf_u32(src, o + 4);
+            let sh_off = elf_u64(src, o + 24);
+            if sh_type != 8 && sh_off > hole {
+                let mut delta: i64 = 0;
+                let mut j: usize = 0;
+                while j < deltas.len() {
+                    if sh_off >= deltas[j].0
+                        && sh_off < deltas[j].0 + deltas[j].1 {
+                        delta = deltas[j].2;
+                    }
+                    j += 1;
+                }
+                if delta != 0 {
+                    elf_set_u64(&mut sh, 24, sh_off + delta);
+                }
+            }
+            k = 0;
+            while k < sh.len() {
+                out.push(sh[k]);
+                k += 1;
+            }
+            i += 1;
+        }
+    }
+    let mut new_phoff = e_phoff as i64;
+    i = 0;
+    while i < mapping.len() {
+        if mapping[i].0 == e_phoff as i64 {
+            new_phoff = mapping[i].1;
+        }
+        i += 1;
+    }
+    i = 0;
+    while i < e_phnum {
+        let o = (new_phoff as usize) + i * e_phentsize;
+        let old_off = ph[i].0;
+        let mut j: usize = 0;
+        while j < mapping.len() {
+            if mapping[j].0 == old_off && o + 16 <= out.len() {
+                elf_set_u64(&mut out, o + 8, mapping[j].1);
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    elf_set_u64(&mut out, 32, new_phoff);
+    if new_shoff > 0 {
+        elf_set_u64(&mut out, 40, new_shoff);
+    } else {
+        elf_set_u64(&mut out, 40, 0);
+        elf_set_u16(&mut out, 60, 0);
+        elf_set_u16(&mut out, 62, 0);
+    }
+    out
+}
+// ---- sla help / init / lint ----
+pub const SLA_HELP: &str = "usage: sla <command> [options]\n       sa sla <command> [options]\n\nCommands:\n  init       [path]\n  skills     [--json]\n  stability  schema|verify ...\n  build      [file] [-p <package>] [--out <file>]\n  build-workspace [-p <package>] [--test-backend auto|sab|sa] [sa-build-exe args]\n  build-exe  [file] [-p <package>] [--test-backend auto|sab|sa] [sa-build-exe args]\n  build-wasm [file] [-p <package>] [--test-backend auto|sab|sa] [sa-build-wasm args]\n  build-js   [file] [-p <package>] [--test-backend auto|sab|sa] [sa-build-js args]\n  build-c    [file] [-p <package>] [--test-backend auto|sab|sa] [sa-build-c args]\n  sab build  [file] [-p <package>] [--out <file.sab>]\n  sab workspace [-p <package>] [--sab-out <file.sab>] [sa-build-exe args]\n  sab disasm <file.sab> [--out <file.sa>]\n  slab build|workspace|disasm ...    Short alias\n  check      [file] [-p <package>]\n  test       [file] [-p <package>] [--test-backend auto|sab|sa] [sa-test args]\n  lint       <file-or-dir>... [--strict] [--max-lines <N>]\n\nCaching:\n  Frontend output is reused from the host frontend cache and .sla-cache,\n  on by default. Set SLA_NO_FRESHNESS_CACHE=1 to bypass the freshness\n  gate, or delete .sla-cache (or run `sa cache clean --all`) for a cold run.\n  Pass --no-cache to any compiling sa sla command to bypass every cache\n  for one run; host builds also get --no-incremental.\n";
+pub const INIT_HELP: &str = "usage: sa sla init [path]\n\nCreate a new SLA binary project with sa.mod, src/main.sla, and .gitignore.\n\n  -h, --help              Show this help message\n";
+pub const LINT_HELP_BODY: &str = "Scan SLA source files (.sla/.sai/.sal) and each file's @import closure.\nEvery file is judged on its own by its physical line count; imports are\nnever merged and no macro expansion or compilation is performed.\n\n  --strict              Over-limit files are errors (non-zero rc); by default\n                        they are severe warnings and lint still succeeds.\n  --max-lines <N>       Per-file line limit, default 10000. Also accepts\n                        --max-lines=<N>. Custom values are recorded in the\n                        diagnostics.\n  -h, --help            Show this help message\n";
+pub fn mkdir_p(path: &str) {
+    if path == "" || path == "." { return; }
+    match std::fs::create_dir(path) {
+        Ok(_) => {}
+        Err(_) => {
+            let parent = dirname_of(path);
+            if parent != path && parent != "" {
+                mkdir_p(&parent);
+                let _ = std::fs::create_dir(path);
+            }
+        }
+    }
+}
+pub fn dirname_of(path: &str) -> String {
+    let mut i = path.len();
+    while i > 0 {
+        if path.as_bytes()[i - 1] == 47 {
+            if i == 1 { return String::from("/"); }
+            return String::from(&path[0..i - 1]);
+        }
+        i -= 1;
+    }
+    String::from(".")
+}
+pub fn join_path(a: &str, b: &str) -> String {
+    if a == "" { return String::from(b); }
+    if a.ends_with("/") { format!("{}{}", a, b) }
+    else { format!("{}/{}", a, b) }
+}
+pub fn do_init(args: &Vec<String>) -> i64 {
+    let mut root: Option<String> = None;
+    let mut i: usize = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if a == sa_base::__INTERN_2326 || a == sa_base::__INTERN_1685 {
+            eprint!("{}", INIT_HELP);
+            return 0;
+        }
+        if a.starts_with("-") && a.len() > 0 {
+            eprintln!("Unknown sla init option: {}", a);
+            eprint!("{}", INIT_HELP);
+            return 1;
+        }
+        match &root {
+            Some(_) => {
+                eprintln!("Unexpected sla init argument: {}", a);
+                eprint!("{}", INIT_HELP);
+                return 1;
+            }
+            None => root = Some(a.clone()),
+        }
+        i += 1;
+    }
+    let root = match root {
+        Some(r) => r,
+        None => String::from("."),
+    };
+    let package_name = if root == "." {
+        String::from("app")
+    } else {
+        let base = basename(&root);
+        if base == "" || base == "." {
+            String::from("app")
+        } else { base }
+    };
+    mkdir_p(&root);
+    mkdir_p(&join_path(&root, "src"));
+    let manifest_path = join_path(&root, sa_base::__INTERN_2197);
+    let main_path = join_path(&join_path(&root, "src"), sa_base::__INTERN_1698);
+    let gitignore_path = join_path(&root, ".gitignore");
+    let files: Vec<(String, String)> = vec![
+        (manifest_path,
+         format!("# generated by sla init\npackage \"{}\"\n",
+                 package_name)),
+        (main_path.clone(),
+         String::from("fn main() -> i32 {\n    return 0;\n};\n")),
+        (gitignore_path,
+         String::from(".sla-cache/\n.zig-cache/\n.sa_cache/\nzig-out/\n*.out\n*.sa.bc\n")),
+    ];
+    i = 0;
+    while i < files.len() {
+        let (path, content) = &files[i];
+        if std::path::Path::new(path).exists() {
+            eprintln!("File Error: failed to create {}: PathAlreadyExists",
+                      path);
+            return 1;
+        }
+        mkdir_p(&dirname_of(path));
+        match std::fs::write(path, content) {
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("File Error: failed to create {}: {}", path, e);
+                return 1;
+            }
+        }
+        i += 1;
+    }
+    println!("Initialized SLA binary project: {}", root);
+    println!("Entry: {}", main_path);
+    0
+}
+pub fn is_sla_source(path: &str) -> bool {
+    path.ends_with(sa_base::__INTERN_1576) || path.ends_with(sa_base::__INTERN_1994)
+        || path.ends_with(sa_base::__INTERN_1995)
+}
+pub fn count_lines(source: &str) -> i64 {
+    if source.is_empty() { return 0; }
+    let mut lines: i64 = 1;
+    for c in source.chars() {
+        if c == '\n' { lines += 1; }
+    }
+    if source.ends_with("\n") { lines -= 1; }
+    lines
+}
+pub fn canonical_key(path: &str) -> String {
+    let mut buf: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < 4096 { buf.push(0); i += 1; }
+    let path_c = cstr(path);
+    let r = unsafe {
+        realpath(path_c.as_ptr(), buf.as_mut_ptr())
+    };
+    if r.is_null() { return String::from(path); }
+    let mut out = String::from("");
+    i = 0;
+    while i < buf.len() && buf[i] != 0 {
+        out.push(buf[i] as char);
+        i += 1;
+    }
+    out
+}
+pub fn trim_ws(s: &str) -> String {
+    String::from(s.trim_matches(|c: char| {
+        c == ' ' || c == '\t' || c == '\r'
+    }))
+}
+pub fn import_path_from_line(raw: &str) -> Option<String> {
+    let line = trim_ws(raw);
+    if !line.starts_with("@import") { return None; }
+    let rest = trim_ws(&line[7..]);
+    if rest.is_empty() { return None; }
+    if !rest.starts_with("\"") {
+        let mut r = rest.clone();
+        match r.find("//") {
+            Some(idx) => r = String::from(&r[0..idx]),
+            None => {}
+        }
+        let mut end = r.len();
+        while end > 0 {
+            let c = r.as_bytes()[end - 1];
+            if c == 59 || c == 32 || c == 9 || c == 13 {
+                end -= 1;
+            } else { break; }
+        }
+        let r = trim_ws(&r[0..end]);
+        if r.is_empty() { None } else { Some(r) }
+    } else {
+        if rest.len() < 2 { return None; }
+        let body = &rest[1..];
+        let b = body.as_bytes();
+        let mut i: usize = 0;
+        while i < b.len() {
+            if b[i] == 92 { i += 2; continue; }
+            if b[i] == 34 {
+                return Some(String::from(&body[0..i]));
+            }
+            i += 1;
+        }
+        None
+    }
+}
+pub fn glob_match(pattern: &str, name: &str) -> bool {
+    let p = pattern.as_bytes();
+    let n = name.as_bytes();
+    glob_go(p, 0, n, 0)
+}
+pub fn glob_go(p: &[u8], mut pi: usize, n: &[u8], mut ni: usize) -> bool {
+    while pi < p.len() {
+        if p[pi] == 42 {
+            let mut k = ni;
+            loop {
+                if glob_go(p, pi + 1, n, k) { return true; }
+                if k >= n.len() { return false; }
+                k += 1;
+            }
+        }
+        if ni >= n.len() { return false; }
+        if p[pi] != 63 && p[pi] != n[ni] { return false; }
+        pi += 1;
+        ni += 1;
+    }
+    ni >= n.len()
+}
+pub fn lint_resolve(base_dir: &str, import_path: &str) -> Vec<String> {
+    let is_glob = import_path.contains("*")
+        || import_path.contains("?");
+    if is_glob {
+        let pattern_path = if import_path.starts_with("/") {
+            String::from(import_path)
+        } else { join_path(base_dir, import_path) };
+        let dir = dirname_of(&pattern_path);
+        let pattern = basename(&pattern_path);
+        let mut out: Vec<String> = Vec::new();
+        match std::fs::read_dir(&dir) {
+            Ok(rd) => {
+                for e in rd {
+                    match e {
+                        Ok(en) => match en.file_name().to_str() {
+                            Some(name) => {
+                                if glob_match(&pattern, name) {
+                                    let p = join_path(&dir, name);
+                                    if !std::path::Path::new(&p)
+                                        .is_dir() {
+                                        out.push(p);
+                                    }
+                                }
+                            }
+                            None => {}
+                        },
+                        Err(_) => {}
+                    }
+                }
+            }
+            Err(_) => {}
+        }
+        out.sort();
+        out
+    } else {
+        let candidates: Vec<String> =
+            if import_path.starts_with("/") {
+                vec![String::from(import_path)]
+            } else {
+                vec![join_path(base_dir, import_path),
+                     String::from(import_path)]
+            };
+        let mut i: usize = 0;
+        while i < candidates.len() {
+            let p = &candidates[i];
+            if std::path::Path::new(p).exists()
+                && !std::path::Path::new(p).is_dir() {
+                return vec![p.clone()];
+            }
+            i += 1;
+        }
+        Vec::new()
+    }
+}
+#[derive(Clone, Drop)]
+pub struct LintState {
+    pub max_lines: i64,
+    pub seen: Vec<String>,
+    pub scanned: i64,
+    pub over: i64,
+    pub unresolved: Vec<String>,
+    pub aborted: bool,
+}
+pub fn lint_walk(st: &mut LintState, path: &str, depth: i64) {
+    if st.aborted { return; }
+    let key = canonical_key(path);
+    if str_contains(&st.seen, &key) { return; }
+    st.seen.push(key.clone());
+    if depth > 64 {
+        eprintln!("SLA File Lint Warning: import depth cap reached at {}; deeper imports not scanned", key);
+        return;
+    }
+    let source = match std::fs::read_to_string(&key) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("SLA File Lint Error: cannot read {}: {}", key, e);
+            st.aborted = true;
+            return;
+        }
+    };
+    st.scanned += 1;
+    let lines = count_lines(&source);
+    if lines > st.max_lines {
+        st.over += 1;
+        eprintln!("SLA File Lint Severe Warning: {}: {} lines exceeds per-file limit {}",
+                  key, lines, st.max_lines);
+    }
+    let base_dir = dirname_of(&key);
+    for line in source.split('\n') {
+        match import_path_from_line(line) {
+            None => {}
+            Some(import_path) => {
+                let resolved = lint_resolve(&base_dir, &import_path);
+                if resolved.is_empty() {
+                    st.unresolved.push(format!(
+                        "{}: unresolved @import \"{}\"",
+                        key, import_path));
+                } else {
+                    let mut i: usize = 0;
+                    while i < resolved.len() {
+                        if is_sla_source(&resolved[i]) {
+                            lint_walk(st, &resolved[i], depth + 1);
+                        }
+                        i += 1;
+                    }
+                }
+            }
+        }
+    }
+}
+pub fn lint_collect_dir(dir: &str, files: &mut Vec<String>) -> bool {
+    let skipped = [".git", ".zig-cache", ".sla-cache", ".sa_cache",
+                   "zig-out", "__pycache__", "node_modules", ".cache"];
+    match std::fs::read_dir(dir) {
+        Ok(rd) => {
+            for e in rd {
+                match e {
+                    Ok(en) => match en.file_name().to_str() {
+                        Some(name) => {
+                            let child = join_path(dir, name);
+                            if std::path::Path::new(&child).is_dir() {
+                                let mut skip = false;
+                                for s in skipped {
+                                    if name == s { skip = true; }
+                                }
+                                if !skip {
+                                    if !lint_collect_dir(&child, files) {
+                                        return false;
+                                    }
+                                }
+                            } else if is_sla_source(name) {
+                                files.push(child);
+                            }
+                        }
+                        None => {}
+                    },
+                    Err(_) => {}
+                }
+            }
+            true
+        }
+        Err(e) => {
+            eprintln!("SLA File Lint Error: cannot scan directory {}: {}",
+                      dir, e);
+            false
+        }
+    }
+}
+pub fn do_lint(args: &Vec<String>) -> i64 {
+    let mut help = false;
+    let mut strict = false;
+    let mut max_lines: i64 = 10000;
+    let mut custom = false;
+    let mut targets: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if a == sa_base::__INTERN_2326 || a == sa_base::__INTERN_1685 {
+            help = true;
+            i += 1;
+            continue;
+        }
+        if a == "--strict" {
+            strict = true;
+            i += 1;
+            continue;
+        }
+        let mut max_val: Option<String> = None;
+        if a == "--max-lines" {
+            if i + 1 >= args.len() {
+                eprintln!("SLA File Lint Error: --max-lines requires a positive decimal integer value");
+                eprint!("{}", LINT_HELP_BODY);
+                return 1;
+            }
+            max_val = Some(args[i + 1].clone());
+            i += 2;
+        } else if a.starts_with("--max-lines=") && a.len() > 12 {
+            max_val = Some(String::from(&a[12..]));
+            i += 1;
+        }
+        match max_val {
+            Some(v) => {
+                match parse_ocaml_int(&v) {
+                    Some(n) if n > 0
+                        && format!("{}", n) == v => {
+                        max_lines = n;
+                        custom = true;
+                    }
+                    Some(0) => {
+                        eprintln!("SLA File Lint Error: invalid --max-lines value '{}' (must be greater than zero)", v);
+                        eprint!("{}", LINT_HELP_BODY);
+                        return 1;
+                    }
+                    _ => {
+                        eprintln!("SLA File Lint Error: invalid --max-lines value '{}' (expected a positive decimal integer)", v);
+                        eprint!("{}", LINT_HELP_BODY);
+                        return 1;
+                    }
+                }
+                continue;
+            }
+            None => {}
+        }
+        if a.starts_with("-") && a.len() > 0 {
+            eprintln!("SLA File Lint Error: unknown option '{}'", a);
+            eprint!("{}", LINT_HELP_BODY);
+            return 1;
+        }
+        targets.push(a.clone());
+        i += 1;
+    }
+    if help {
+        eprint!("usage: sa sla lint <file-or-dir>... [--strict] [--max-lines <N>]\n{}",
+                LINT_HELP_BODY);
+        return 0;
+    }
+    if targets.is_empty() {
+        eprintln!("SLA File Lint Error: missing lint target (pass a .sla/.sai/.sal file or a directory)");
+        eprint!("{}", LINT_HELP_BODY);
+        return 1;
+    }
+    if custom {
+        eprintln!("SLA File Lint: custom --max-lines={} in effect (default 10000)",
+                  max_lines);
+    }
+    let mut files: Vec<String> = Vec::new();
+    i = 0;
+    while i < targets.len() {
+        let target = &targets[i];
+        match std::fs::metadata(target) {
+            Err(_) => {
+                eprintln!("SLA File Lint Error: cannot stat {}: FileNotFound",
+                          target);
+                return 1;
+            }
+            Ok(md) => {
+                if md.is_dir() {
+                    if !lint_collect_dir(target, &mut files) {
+                        return 1;
+                    }
+                } else if is_sla_source(target) {
+                    files.push(target.clone());
+                } else {
+                    eprintln!("SLA File Lint Warning: skipping non-SLA source target {}",
+                              target);
+                }
+            }
+        }
+        i += 1;
+    }
+    files.sort();
+    let mut st = LintState {
+        max_lines: max_lines,
+        seen: Vec::new(),
+        scanned: 0,
+        over: 0,
+        unresolved: Vec::new(),
+        aborted: false,
+    };
+    i = 0;
+    while i < files.len() {
+        lint_walk(&mut st, &files[i], 0);
+        if st.aborted {
+            eprintln!("SLA File Lint Error: aborted on {}: LintReadFailed",
+                      files[i]);
+            return 1;
+        }
+        i += 1;
+    }
+    if !st.unresolved.is_empty() {
+        let shown = if st.unresolved.len() > 20 {
+            20 } else { st.unresolved.len() };
+        i = 0;
+        while i < shown {
+            eprintln!("SLA File Lint Note: {}", st.unresolved[i]);
+            i += 1;
+        }
+        if st.unresolved.len() > 20 {
+            eprintln!("SLA File Lint Note: ... and {} more unresolved imports",
+                      st.unresolved.len() - 20);
+        }
+    }
+    if strict && st.over != 0 {
+        eprintln!("SLA File Lint: {} over-limit file(s) of {} scanned; strict mode rejects",
+                  st.over, st.scanned);
+        return 1;
+    }
+    println!("SLA File Lint: scanned {} file(s); {} over-limit; {}",
+             st.scanned, st.over,
+             if strict { "strict mode" } else { "warning mode" });
+    0
+}
+// ---- build / build-sla / js / wasm / c / ll front surface ----
+pub fn sla_frontend_unspliced(cmd: &str) -> i64 {
+    eprintln!("error: {}: SLA frontend is not spliced in sart yet (lib/sla line)", cmd);
+    2
+}
+pub fn do_build_cmd(opts: &Vec<String>, flags: &Vec<String>,
+                pos: &Vec<String>) -> i64 {
+    if str_contains(flags, sa_base::__INTERN_1855) && str_contains(flags, "strip") {
+        eprintln!("error: build --debug and --strip are exclusive");
+        return 2;
+    }
+    match opt_value(opts, sa_base::__INTERN_1299) {
+        None => {}
+        Some(v) if v == sa_base::__INTERN_1020 => {}
+        Some(other) => {
+            eprintln!("error: build is static-only (--link={} unsupported)",
+                      other);
+            return 2;
+        }
+    }
+    if opt_value(opts, sa_base::__INTERN_811).is_some() {
+        eprintln!("error: build has no --cache-dir");
+        return 2;
+    }
+    match opt_value(opts, "emit") {
+        None => {}
+        Some(v) if v == "exe" || v == "obj" || v == "asm"
+            || v == sa_base::__INTERN_2196 => {}
+        Some(other) => {
+            eprintln!("error: build --emit expects exe|obj|asm|sa (got '{}')",
+                      other);
+            return 2;
+        }
+    }
+    if str_contains(flags, "cold") && str_contains(flags, sa_base::__INTERN_2347) {
+        eprintln!("error: --cold and --defcache are exclusive");
+        return 2;
+    }
+    if pos.is_empty() {
+        // project search upward from "." (main.ml build_find_project)
+        if find_project(".") {
+            return sla_frontend_unspliced(sa_base::__INTERN_1351);
+        }
+        eprintln!("error: build: no project found from . (looked upward for config.toml [sa.mod/sla.toml compat], and for src/main.sla)");
+        return 2;
+    }
+    if pos.len() == 1 {
+        let p = &pos[0];
+        if std::path::Path::new(p).is_dir() {
+            if find_project(p) {
+                return sla_frontend_unspliced(sa_base::__INTERN_1351);
+            }
+            eprintln!("error: build: no project found from {} (looked upward for config.toml [sa.mod/sla.toml compat], and for src/main.sla)", p);
+            return 2;
+        }
+        let base = basename(p);
+        if std::path::Path::new(p).exists()
+            && (base == sa_base::__INTERN_2224 || base == sa_base::__INTERN_2197
+                || base == sa_base::__INTERN_2372 || base == "sla.mod") {
+            return sla_frontend_unspliced(sa_base::__INTERN_1351);
+        }
+        if !p.ends_with(sa_base::__INTERN_1576)
+            && std::path::Path::new(&format!("{}.sla", p)).exists() {
+            return sla_frontend_unspliced(sa_base::__INTERN_1351);
+        }
+        if std::path::Path::new(p).exists() && p.ends_with(sa_base::__INTERN_1576) {
+            return sla_frontend_unspliced(sa_base::__INTERN_1351);
+        }
+        eprintln!("error: build: '{}' is not a .sla file or project directory", p);
+        return 2;
+    }
+    let mut i: usize = 0;
+    while i < pos.len() {
+        if !(std::path::Path::new(&pos[i]).exists()
+             && pos[i].ends_with(sa_base::__INTERN_1576)) {
+            eprintln!("error: build: multi-unit input must be .sla files: {}",
+                      pos[i]);
+            return 2;
+        }
+        i += 1;
+    }
+    sla_frontend_unspliced(sa_base::__INTERN_1351)
+}
+pub fn find_project(start: &str) -> bool {
+    let mut dir = if start == "." {
+        flattener::getcwd()
+    } else if start.starts_with("/") {
+        String::from(start)
+    } else {
+        join_path(&flattener::getcwd(), start)
+    };
+    loop {
+        for name in [sa_base::__INTERN_2224, sa_base::__INTERN_2197, sa_base::__INTERN_2372, "sla.mod"] {
+            if std::path::Path::new(&join_path(&dir, name)).exists() {
+                return true;
+            }
+        }
+        if std::path::Path::new(&join_path(&dir, sa_base::__INTERN_1740))
+            .exists()
+            || std::path::Path::new(&join_path(&dir, sa_base::__INTERN_1698))
+                .exists() {
+            return true;
+        }
+        let parent = dirname_of(&dir);
+        if parent == dir || parent == "" { return false; }
+        dir = parent;
+    }
+}
+pub fn do_build_sla_cmd(opts: &Vec<String>, flags: &Vec<String>,
+                    pos: &Vec<String>) -> i64 {
+    if opt_value(opts, sa_base::__INTERN_1854).is_some() && pos.len() > 1 {
+        eprintln!("error: --crate names one unit's namespace; batch units derive theirs from their paths");
+        return 2;
+    }
+    if str_contains(flags, sa_base::__INTERN_1587) {
+        eprintln!("error: build-sla has no --runtime (runtime units are .sa extern decls; use build-asm)");
+        return 2;
+    }
+    match opt_value(opts, sa_base::__INTERN_1299) {
+        None => {}
+        Some(v) if v == sa_base::__INTERN_1020 => {}
+        Some(other) => {
+            eprintln!("error: build-sla is static-only (--link={} unsupported)",
+                      other);
+            return 2;
+        }
+    }
+    if opt_value(opts, sa_base::__INTERN_811).is_some() {
+        eprintln!("error: build-sla has no --cache-dir (content cache is build-asm's; --cold is the cold path)");
+        return 2;
+    }
+    if str_contains(flags, "cold") && str_contains(flags, sa_base::__INTERN_2347) {
+        eprintln!("error: --cold and --defcache are exclusive");
+        return 2;
+    }
+    if pos.is_empty() {
+        let _ = file_arg(pos, sa_base::__INTERN_2284);
+        return 2;
+    }
+    if pos.len() > 1 || opt_value(opts, sa_base::__INTERN_1585).is_some() {
+        if opt_value(opts, "o").is_some() {
+            eprintln!("error: -o is single-file only; batch mode needs --out-dir");
+            return 2;
+        }
+        if opt_value(opts, sa_base::__INTERN_1355).is_none() {
+            eprintln!("error: build-sla batch requires --out-dir");
+            return 2;
+        }
+    }
+    if pos.len() == 1 && opt_value(opts, sa_base::__INTERN_1585).is_none() {
+        let (code, _, _, _) = do_build_sla_one(opts, flags, &pos[0]);
+        return code;
+    }
+    let out_dir = opt_value(opts, sa_base::__INTERN_1355).unwrap();
+    let _ = std::fs::create_dir(&out_dir);
+    // flat out-dir collision refusal (main.ml do_build_sla)
+    let mut seen: Vec<(String, String)> = Vec::new();
+    let mut ci: usize = 0;
+    while ci < pos.len() {
+        let base = basename(&replace_sla_ext(&pos[ci],
+            if str_contains(flags, sa_base::__INTERN_592) { sa_base::__INTERN_1993 }
+            else { sa_base::__INTERN_2090 }));
+        let mut sj: usize = 0;
+        while sj < seen.len() {
+            if seen[sj].0 == base {
+                eprintln!("error: build-sla output collision: {} and {} both write {}",
+                          seen[sj].1, pos[ci], base);
+                return 2;
+            }
+            sj += 1;
+        }
+        seen.push((base, pos[ci].clone()));
+        ci += 1;
+    }
+    let bt0 = now_s();
+    let mut failures: i64 = 0;
+    let mut sa_total: i64 = 0;
+    let mut asm_total: i64 = 0;
+    let mut out_total: i64 = 0;
+    let mut fi: usize = 0;
+    while fi < pos.len() {
+        let (code, sa_b, asm_b, out_b) =
+            do_build_sla_one(opts, flags, &pos[fi]);
+        if code != 0 { failures += 1; }
+        else {
+            sa_total += sa_b;
+            asm_total += asm_b;
+            out_total += out_b;
+        }
+        fi += 1;
+    }
+    eprintln!("[build-sla] files={} jobs=1 direct={} fallback=0 failures={} sa_bytes={} asm_bytes={} out_bytes={} total={:.3}s",
+              pos.len(),
+              if str_contains(flags, sa_base::__INTERN_592) {
+                  pos.len() as i64 - failures
+              } else { 0 },
+              failures, sa_total, asm_total, out_total,
+              now_s() - bt0);
+    if failures > 0 { 1 } else { 0 }
+}
+
+pub fn replace_sla_ext(path: &str, ext: &str) -> String {
+    if path.len() > 4 && path.ends_with(sa_base::__INTERN_1576) {
+        format!("{}{}", &path[0..path.len() - 4], ext)
+    } else {
+        format!("{}{}", path, ext)
+    }
+}
+
+pub fn sla_dirname(path: &str) -> String {
+    let mut i = path.len();
+    while i > 0 {
+        if path.as_bytes()[i - 1] == 47 {
+            if i == 1 { return String::from("/"); }
+            return String::from(&path[0..i - 1]);
+        }
+        i -= 1;
+    }
+    String::from(".")
+}

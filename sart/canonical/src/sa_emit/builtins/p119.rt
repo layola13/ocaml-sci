@@ -1,0 +1,426 @@
+// sart round17 line5 regen: sa_emit::builtins piece 119/197
+use super::*;
+    pub const TG_0037: &str = r#"    jmp .Lt_cc_flight
+.Lt_cc_hrr:
+    cmp qword ptr [rbp+408], 0
+    jne .Lt_cc_unsup_close
+    mov qword ptr [rbp+408], 1
+    mov qword ptr [rbp+416], 0
+    mov qword ptr [rbp+432], 0
+    movzx eax, byte ptr [rbx+38]
+    cmp eax, 32
+    ja .Lt_cc_io5_close
+    lea r12, [rbx+39+rax]
+    lea rax, [r12+3]
+    mov rcx, rbx
+    add rcx, [rbp+696]
+    cmp rax, rcx
+    ja .Lt_cc_io5_close
+    cmp byte ptr [r12], 0x13
+    jne .Lt_cc_unsup_close
+    cmp byte ptr [r12+1], 0x01
+    je .Lt_cc_hrr_s1301
+    cmp byte ptr [r12+1], 0x02
+    je .Lt_cc_hrr_s1302
+    cmp byte ptr [r12+1], 0x03
+    jne .Lt_cc_unsup_close
+    mov qword ptr [rbp+1152], 0x1303
+    mov qword ptr [rbp+1160], 32
+    mov qword ptr [rbp+1168], 32
+    jmp .Lt_cc_hrr_suite_done
+.Lt_cc_hrr_s1301:
+    mov qword ptr [rbp+1152], 0x1301
+    mov qword ptr [rbp+1160], 32
+    mov qword ptr [rbp+1168], 16
+    jmp .Lt_cc_hrr_suite_done
+.Lt_cc_hrr_s1302:
+    mov qword ptr [rbp+1152], 0x1302
+    mov qword ptr [rbp+1160], 48
+    mov qword ptr [rbp+1168], 32
+.Lt_cc_hrr_suite_done:
+    add r12, 3
+    movzx eax, byte ptr [r12]
+    shl eax, 8
+    movzx ecx, byte ptr [r12+1]
+    or eax, ecx
+    lea r13, [r12+2+rax]
+    mov rcx, rbx
+    add rcx, [rbp+696]
+    cmp r13, rcx
+    ja .Lt_cc_io5_close
+    lea rax, [r12+2]
+    cmp rax, rcx
+    ja .Lt_cc_io5_close
+    add r12, 2
+.Lt_cc_hrr_ext:
+    lea rax, [r12+4]
+    cmp rax, r13
+    ja .Lt_cc_hrr_ext_done
+    movzx eax, byte ptr [r12]
+    shl eax, 8
+    movzx ecx, byte ptr [r12+1]
+    or eax, ecx
+    movzx edx, byte ptr [r12+2]
+    shl edx, 8
+    movzx ecx, byte ptr [r12+3]
+    or edx, ecx
+    lea rcx, [r12+4+rdx]
+    cmp rcx, r13
+    ja .Lt_cc_io5_close
+    cmp eax, 51
+    je .Lt_cc_hrr_ks
+    cmp eax, 44
+    je .Lt_cc_hrr_cookie
+    jmp .Lt_cc_hrr_ext_next
+.Lt_cc_hrr_ks:
+    cmp edx, 2
+    jne .Lt_cc_io5_close
+    movzx eax, byte ptr [r12+4]
+    shl eax, 8
+    movzx ecx, byte ptr [r12+5]
+    or eax, ecx
+    mov [rbp+416], rax
+    jmp .Lt_cc_hrr_ext_next
+.Lt_cc_hrr_cookie:
+    cmp edx, 3
+    jb .Lt_cc_io5_close
+    cmp edx, 1026
+    ja .Lt_cc_io5_close
+    movzx eax, byte ptr [r12+4]
+    shl eax, 8
+    movzx ecx, byte ptr [r12+5]
+    or eax, ecx
+    lea rcx, [rdx-2]
+    cmp rax, rcx
+    jne .Lt_cc_io5_close
+    lea rax, [r12+6]
+    mov [rbp+424], rax
+    mov [rbp+432], rcx
+.Lt_cc_hrr_ext_next:
+    lea r12, [r12+4+rdx]
+    jmp .Lt_cc_hrr_ext
+.Lt_cc_hrr_ext_done:
+    cmp qword ptr [rbp+416], 0
+    jne .Lt_cc_hrr_group
+    cmp qword ptr [rbp+432], 0
+    je .Lt_cc_io5_close
+    jmp .Lt_cc_hrr_build
+.Lt_cc_hrr_group:"#;
+    pub const TG_0038: &str = r#"    mov rax, [rbp+1056]
+    test rax, rax
+    jnz .Lt_cc_hrr_grp_scan
+    cmp qword ptr [rbp+416], 29
+    jne .Lt_cc_io5_close
+    jmp .Lt_cc_hrr_gen
+.Lt_cc_hrr_grp_scan:
+    cmp qword ptr [rax+144], 0
+    je .Lt_cc_hrr_grp_x
+    xor ecx, ecx
+.Lt_cc_hrr_grp_loop:
+    cmp rcx, [rax+144]
+    jae .Lt_cc_io5_close
+    mov rdx, [rax+136]
+    movzx edx, word ptr [rdx+rcx*2]
+    cmp rdx, [rbp+416]
+    je .Lt_cc_hrr_gen
+    inc rcx
+    jmp .Lt_cc_hrr_grp_loop
+.Lt_cc_hrr_grp_x:
+    cmp qword ptr [rbp+416], 29
+    jne .Lt_cc_io5_close
+.Lt_cc_hrr_gen:
+    cmp qword ptr [rbp+416], 29
+    je .Lt_cc_hrr_build
+    cmp qword ptr [rbp+416], 4588
+    je .Lt_cc_hrr_mk
+    cmp qword ptr [rbp+416], 23
+    jne .Lt_cc_unsup_close"#;
+    pub const TG_0039: &str = r#".Lt_cc_hrr_ec_rand:
+    lea rdi, [rbp+440]
+    mov esi, 32
+    call .Lt_rand
+    mov rax, [rbp+440]
+    or rax, [rbp+448]
+    or rax, [rbp+456]
+    or rax, [rbp+464]
+    jz .Lt_cc_hrr_ec_rand
+    lea rdi, [rbp+544]
+    lea rsi, [rbp+440]
+    call .Lp_from_be
+    lea rdi, [rbp+544]
+    lea rsi, [rip+.Lp_n]
+    call .Lp_cmp
+    cmp eax, 0
+    jge .Lt_cc_hrr_ec_rand
+    lea rdi, [rbp+576]
+    lea rsi, [rbp+544]
+    lea rdx, [rip+.Lp_g]
+    call .Lp_mulpt
+    mov rax, [rbp+640]
+    or rax, [rbp+648]
+    or rax, [rbp+656]
+    or rax, [rbp+664]
+    jz .Lt_cc_io5_close
+    mov byte ptr [rbp+472], 4"#;
+    pub const TG_0040: &str = r#"    jmp .Lt_cc_hrr_build
+.Lt_cc_hrr_mk:
+    cmp qword ptr [rbp+1960], 0
+    je .Lt_cc_unsup_close
+.Lt_cc_hrr_build:"#;
+    pub const TG_0041: &str = r#"    mov rdi, [rbp+232]
+    mov rsi, [rbp+240]
+    lea rdx, [rbp+1560]
+    mov r10, [rbp+1160]
+    call .Lt_thash"#;
+    pub const TG_0042: &str = r#"    lea r12, [rbp+4096]
+    mov rdi, r12
+    lea rsi, [rbp+2048]
+    mov rdx, [rbp+392]
+    sub rdx, rsi
+    mov [rbp+544], rdx
+    call .Lt_memcpy
+    add r12, [rbp+544]
+    cmp qword ptr [rbp+416], 0
+    je .Lt_cc_hrr_ks_orig
+    cmp qword ptr [rbp+416], 29
+    je .Lt_cc_hrr_ks_x
+    cmp qword ptr [rbp+416], 4588
+    je .Lt_cc_hrr_ks_mk"#;
+    pub const TG_0043: &str = r#"    mov byte ptr [r12], 0
+    mov byte ptr [r12+1], 51
+    mov byte ptr [r12+2], 0
+    mov byte ptr [r12+3], 71
+    mov byte ptr [r12+4], 0
+    mov byte ptr [r12+5], 69
+    mov byte ptr [r12+6], 0
+    mov byte ptr [r12+7], 23
+    mov byte ptr [r12+8], 0
+    mov byte ptr [r12+9], 65
+    lea rdi, [r12+10]
+    lea rsi, [rbp+472]
+    mov edx, 65
+    call .Lt_memcpy
+    add r12, 75
+    jmp .Lt_cc_hrr_suffix
+.Lt_cc_hrr_ks_x:
+    mov byte ptr [r12], 0
+    mov byte ptr [r12+1], 51
+    mov byte ptr [r12+2], 0
+    mov byte ptr [r12+3], 38
+    mov byte ptr [r12+4], 0
+    mov byte ptr [r12+5], 36
+    mov byte ptr [r12+6], 0
+    mov byte ptr [r12+7], 29
+    mov byte ptr [r12+8], 0
+    mov byte ptr [r12+9], 32
+    lea rdi, [r12+10]
+    lea rsi, [rbp+120]
+    mov edx, 32
+    call .Lt_memcpy
+    add r12, 42
+    jmp .Lt_cc_hrr_suffix
+.Lt_cc_hrr_ks_mk:
+    mov byte ptr [r12], 0
+    mov byte ptr [r12+1], 51
+    mov byte ptr [r12+2], 0x04
+    mov byte ptr [r12+3], 0xc6
+    mov byte ptr [r12+4], 0x04
+    mov byte ptr [r12+5], 0xc4
+    mov byte ptr [r12+6], 0x11
+    mov byte ptr [r12+7], 0xec
+    mov byte ptr [r12+8], 0x04
+    mov byte ptr [r12+9], 0xc0
+    lea rdi, [r12+10]
+    lea rsi, [rbp+8256]
+    mov edx, 1184
+    call .Lt_memcpy
+    lea rdi, [r12+1194]
+    lea rsi, [rbp+2000]
+    mov edx, 32
+    call .Lt_memcpy
+    add r12, 1226
+    jmp .Lt_cc_hrr_suffix
+.Lt_cc_hrr_ks_orig:
+    mov rdi, r12
+    mov rsi, [rbp+392]
+    mov rdx, [rbp+400]
+    sub rdx, rsi
+    mov [rbp+544], rdx
+    call .Lt_memcpy
+    add r12, [rbp+544]
+.Lt_cc_hrr_suffix:
+    mov rdi, r12
+    mov rsi, [rbp+400]
+    lea rax, [rbp+2048]
+    add rax, [rbp+224]
+    sub rax, rsi
+    mov rdx, rax
+    mov [rbp+544], rdx
+    call .Lt_memcpy
+    add r12, [rbp+544]
+    cmp qword ptr [rbp+432], 0
+    je .Lt_cc_hrr_len_fix
+    lea rax, [r12+6]
+    add rax, [rbp+432]
+    lea rcx, [rbp+8192]
+    cmp rax, rcx
+    ja .Lt_cc_io5_close
+    mov byte ptr [r12], 0
+    mov byte ptr [r12+1], 44
+    mov rax, [rbp+432]
+    add rax, 2
+    mov rcx, rax
+    shr rcx, 8
+    mov byte ptr [r12+2], cl
+    mov byte ptr [r12+3], al
+    mov rax, [rbp+432]
+    mov rcx, rax
+    shr rcx, 8
+    mov byte ptr [r12+4], cl
+    mov byte ptr [r12+5], al
+    lea rdi, [r12+6]
+    mov rsi, [rbp+424]
+    mov rdx, [rbp+432]
+    call .Lt_memcpy
+    add r12, 6
+    add r12, [rbp+432]
+.Lt_cc_hrr_len_fix:
+    lea rax, [rbp+4096]
+    mov rcx, r12
+    sub rcx, rax
+    mov [rbp+552], rcx"#;
+    pub const TG_0044: &str = r#"    lea rax, [rcx-4]
+    mov byte ptr [rbp+4097], 0
+    mov rcx, rax
+    shr rcx, 8
+    mov byte ptr [rbp+4098], cl
+    mov byte ptr [rbp+4099], al"#;
+    pub const TG_0045: &str = r#"    mov rax, [rbp+1112]
+    lea rcx, [rbp+2048]
+    sub rax, rcx
+    lea rdi, [rbp+4096+rax]
+    mov rax, [rbp+1120]
+    sub rax, rcx
+    mov rcx, [rbp+552]
+    sub rcx, rax
+    mov rax, rcx
+    shr rax, 8
+    mov byte ptr [rdi], al
+    mov byte ptr [rdi+1], cl"#;
+    pub const TG_0046: &str = r#"    mov rdi, [rbp+232]
+    mov byte ptr [rdi], 0xfe
+    mov byte ptr [rdi+1], 0
+    mov rax, [rbp+1160]
+    mov rcx, rax
+    shr rcx, 8
+    mov byte ptr [rdi+2], cl
+    mov byte ptr [rdi+3], al
+    lea rdi, [rdi+4]
+    lea rsi, [rbp+1560]
+    mov rdx, [rbp+1160]
+    call .Lt_memcpy
+    mov rax, [rbp+1160]
+    add rax, 4
+    mov [rbp+240], rax
+    mov rdi, [rbp+232]
+    add rdi, [rbp+240]
+    mov rsi, [rbp+688]
+    mov rdx, [rbp+696]
+    call .Lt_memcpy
+    mov rax, [rbp+696]
+    add [rbp+240], rax
+    mov rdi, [rbp+232]
+    add rdi, [rbp+240]
+    lea rsi, [rbp+4096]
+    mov rdx, [rbp+552]
+    call .Lt_memcpy
+    mov rax, [rbp+552]
+    add [rbp+240], rax"#;
+    pub const TG_0047: &str = r#"    mov byte ptr [rbp+680], 0x16
+    mov byte ptr [rbp+681], 3
+    mov byte ptr [rbp+682], 1
+    mov rax, [rbp+552]
+    mov rcx, rax
+    shr rcx, 8
+    mov byte ptr [rbp+683], cl
+    mov byte ptr [rbp+684], al
+    mov rdi, [rbp+0]
+    lea rsi, [rbp+680]
+    mov edx, 5
+    call .Lh_send_all
+    test eax, eax
+    jnz .Lt_cc_io5_close
+    mov rdi, [rbp+0]
+    lea rsi, [rbp+4096]
+    mov rdx, [rbp+552]
+    call .Lh_send_all
+    test eax, eax
+    jnz .Lt_cc_io5_close
+    lea rax, [rbp+4096]
+    mov [rbp+216], rax
+    mov rax, [rbp+552]
+    mov [rbp+224], rax
+    jmp .Lt_cc_read_sh"#;
+    pub const TG_0048: &str = r#".Lt_cc_ec_secret:
+    mov rax, [rbp+1008]
+    cmp byte ptr [rax], 4
+    jne .Lt_cc_io5_close
+    lea rdi, [rbp+4096]
+    mov rsi, [rbp+1008]
+    inc rsi
+    call .Lp_from_be
+    lea rdi, [rbp+4128]
+    mov rsi, [rbp+1008]
+    add rsi, 33
+    call .Lp_from_be
+    lea rdi, [rbp+4160]
+    xor eax, eax
+    mov ecx, 32
+    cld
+    rep stosb
+    mov qword ptr [rbp+4160], 1"#;
+    pub const TG_0049: &str = r#"    lea rdi, [rbp+4192]
+    lea rsi, [rbp+4128]
+    lea rdx, [rbp+4128]
+    call .Lp_mulmod
+    lea rdi, [rbp+4224]
+    lea rsi, [rbp+4096]
+    lea rdx, [rbp+4096]
+    call .Lp_mulmod
+    lea rdi, [rbp+4256]
+    lea rsi, [rbp+4224]
+    lea rdx, [rbp+4096]
+    call .Lp_mulmod
+    lea rdi, [rbp+4288]
+    lea rsi, [rbp+4096]
+    lea rdx, [rbp+4096]
+    call .Lp_addmod
+    lea rdi, [rbp+4288]
+    lea rsi, [rbp+4288]
+    lea rdx, [rbp+4096]
+    call .Lp_addmod
+    lea rdi, [rbp+4256]
+    lea rsi, [rbp+4256]
+    lea rdx, [rbp+4288]
+    call .Lp_submod
+    lea rdi, [rbp+4256]
+    lea rsi, [rbp+4256]
+    lea rdx, [rip+.Lp_b]
+    call .Lp_addmod
+    lea rdi, [rbp+4192]
+    lea rsi, [rbp+4256]
+    call .Lp_cmp
+    test eax, eax
+    jnz .Lt_cc_io5_close
+    lea rdi, [rbp+544]
+    lea rsi, [rbp+440]
+    call .Lp_from_be
+    lea rdi, [rbp+4320]
+    lea rsi, [rbp+544]
+    lea rdx, [rbp+4096]
+    call .Lp_mulpt
+    mov rax, [rbp+4384]
+    or rax, [rbp+4392]
+    or rax, [rbp+4400]
+    or rax, [rbp+4408]
+    jz .Lt_cc_io5_close"#;

@@ -1,0 +1,34 @@
+// sart round17 line5 regen: crate sa_base (multi-crate split of round16 line1 app.rt)
+pub mod sa_types {
+    pub mod p01;
+    pub use p01::*;
+}
+pub mod util {
+    pub mod p01;
+    pub use p01::*;
+}
+pub mod trap {
+    pub mod p01;
+    pub use p01::*;
+}
+pub mod capability {
+    pub mod p01;
+    pub use p01::*;
+}
+pub mod syntax {
+    pub mod p01;
+    pub mod p02;
+    pub use p01::*;
+    pub use p02::*;
+}
+pub mod release_prov {
+    pub mod p01;
+    pub use p01::*;
+}
+pub mod intern {
+    pub mod p01;
+    pub mod p02;
+    pub use p01::*;
+    pub use p02::*;
+}
+pub use intern::*;

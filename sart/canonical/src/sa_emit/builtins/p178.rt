@@ -1,0 +1,425 @@
+// sart round17 line5 regen: sa_emit::builtins piece 178/197
+use super::*;
+    pub const T7_0064: &str = r#"# ---- RSA JWK <-> SPKI conversion (sci sa_crypto_asym.zig) ----
+.Lrsa_der_len:
+    cmp rax, 128
+    jb .Lrsa_dl1
+    cmp rax, 256
+    jb .Lrsa_dl2
+    mov byte ptr [rdi], 0x82
+    mov rcx, rax
+    shr rcx, 8
+    mov byte ptr [rdi+1], cl
+    mov byte ptr [rdi+2], al
+    mov eax, 3
+    ret
+.Lrsa_dl2:
+    mov byte ptr [rdi], 0x81
+    mov byte ptr [rdi+1], al
+    mov eax, 2
+    ret
+.Lrsa_dl1:
+    mov byte ptr [rdi], al
+    mov eax, 1
+    ret
+.Lrsa_tlv_hdr:
+    mov byte ptr [rdi], sil
+    inc rdi
+    mov rax, rdx
+    call .Lrsa_der_len
+    inc rax
+    ret
+.Lrsa_int_tlv:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+.Lrsa_int_strip:
+    cmp r13, 1
+    jbe .Lrsa_int_have
+    cmp byte ptr [r12], 0
+    jne .Lrsa_int_have
+    inc r12
+    dec r13
+    jmp .Lrsa_int_strip
+.Lrsa_int_have:
+    xor ecx, ecx
+    test r13, r13
+    jz .Lrsa_int_nopad
+    movzx eax, byte ptr [r12]
+    test al, 0x80
+    jz .Lrsa_int_nopad
+    mov ecx, 1
+.Lrsa_int_nopad:
+    lea rdx, [r13+rcx]
+    mov rdi, rbx
+    mov esi, 2
+    push rcx
+    call .Lrsa_tlv_hdr
+    pop rcx
+    lea rdi, [rbx+rax]
+    test ecx, ecx
+    jz .Lrsa_int_copy
+    mov byte ptr [rdi], 0
+    inc rdi
+.Lrsa_int_copy:
+    mov rsi, r12
+    mov rcx, r13
+    rep movsb
+    mov rax, rdi
+    sub rax, rbx
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_rsa_jwk_to_spki:
+    push rbx
+    sub rsp, 8192
+    mov qword ptr [rsp], rdi
+    mov qword ptr [rsp+8], rsi
+    mov qword ptr [rsp+16], rdx
+    mov qword ptr [rsp+24], rcx
+    mov qword ptr [rsp+32], r8
+    mov qword ptr [rsp+40], r9
+    mov rax, qword ptr [rsp+8208]
+    mov qword ptr [rsp+48], rax
+    cmp rsi, 1048576
+    ja .Lrsa_j_bad
+    cmp rcx, 1048576
+    ja .Lrsa_j_bad
+    test rsi, rsi
+    jz .Lrsa_j_bad
+    test rdi, rdi
+    jz .Lrsa_j_bad
+    test rcx, rcx
+    jz .Lrsa_j_bad
+    test rdx, rdx
+    jz .Lrsa_j_bad
+    xor ecx, ecx
+.Lrsa_j_scan_n:
+    cmp rcx, qword ptr [rsp+8]
+    jae .Lrsa_j_scan_e_init
+    mov rax, qword ptr [rsp]
+    cmp byte ptr [rax+rcx], 61
+    je .Lrsa_j_bad
+    inc rcx
+    jmp .Lrsa_j_scan_n
+.Lrsa_j_scan_e_init:
+    xor ecx, ecx
+.Lrsa_j_scan_e:
+    cmp rcx, qword ptr [rsp+24]
+    jae .Lrsa_j_dec_n
+    mov rax, qword ptr [rsp+16]
+    cmp byte ptr [rax+rcx], 61
+    je .Lrsa_j_bad
+    inc rcx
+    jmp .Lrsa_j_scan_e
+.Lrsa_j_dec_n:
+    mov rdi, qword ptr [rsp]
+    mov rsi, qword ptr [rsp+8]
+    lea rdx, [rsp+128]
+    mov ecx, 1024
+    lea r8, [rsp+56]
+    call sa_base64url_decode
+    test eax, eax
+    jnz .Lrsa_j_bad
+    cmp qword ptr [rsp+56], 0
+    je .Lrsa_j_bad
+    mov rdi, qword ptr [rsp+16]
+    mov rsi, qword ptr [rsp+24]
+    lea rdx, [rsp+1152]
+    mov ecx, 1024
+    lea r8, [rsp+64]
+    call sa_base64url_decode
+    test eax, eax
+    jnz .Lrsa_j_bad
+    cmp qword ptr [rsp+64], 0
+    je .Lrsa_j_bad
+    lea rdi, [rsp+2176]
+    lea rsi, [rsp+128]
+    mov rdx, qword ptr [rsp+56]
+    call .Lrsa_int_tlv
+    mov qword ptr [rsp+72], rax
+    lea rdi, [rsp+2176]
+    add rdi, rax
+    lea rsi, [rsp+1152]
+    mov rdx, qword ptr [rsp+64]
+    call .Lrsa_int_tlv
+    add rax, qword ptr [rsp+72]
+    mov qword ptr [rsp+72], rax
+    mov rax, qword ptr [rsp+72]
+    lea rdi, [rsp+80]
+    call .Lrsa_der_len
+    mov qword ptr [rsp+88], rax
+    mov rax, qword ptr [rsp+72]
+    add rax, qword ptr [rsp+88]
+    inc rax
+    mov qword ptr [rsp+96], rax
+    lea rax, [rax+1]
+    mov qword ptr [rsp+104], rax
+    lea rdi, [rsp+80]
+    call .Lrsa_der_len
+    mov qword ptr [rsp+112], rax
+    mov rax, qword ptr [rsp+104]
+    add rax, qword ptr [rsp+112]
+    inc rax
+    add rax, 15
+    mov qword ptr [rsp+120], rax
+    lea rdi, [rsp+80]
+    call .Lrsa_der_len
+    add rax, qword ptr [rsp+120]
+    inc rax
+    mov qword ptr [rsp+72+8], rax
+    lea rbx, [rsp+4376]
+    mov rdi, rbx
+    mov esi, 0x30
+    mov rdx, qword ptr [rsp+120]
+    call .Lrsa_tlv_hdr
+    add rbx, rax
+    lea rsi, [rip+.Lrsa_alg]
+    mov rdi, rbx
+    mov ecx, 15
+    rep movsb
+    mov rbx, rdi
+    mov rdi, rbx
+    mov esi, 3
+    mov rdx, qword ptr [rsp+104]
+    call .Lrsa_tlv_hdr
+    add rbx, rax
+    mov byte ptr [rbx], 0
+    inc rbx
+    mov rdi, rbx
+    mov esi, 0x30
+    mov rax, qword ptr [rsp+96]
+    dec rax
+    sub rax, qword ptr [rsp+88]
+    mov rdx, rax
+    call .Lrsa_tlv_hdr
+    add rbx, rax
+    lea rsi, [rsp+2176]
+    mov rdi, rbx
+    mov rcx, qword ptr [rsp+96]
+    dec rcx
+    sub rcx, qword ptr [rsp+88]
+    rep movsb
+    mov rax, qword ptr [rsp+48]
+    test rax, rax
+    jz .Lrsa_j_bad
+    mov rcx, qword ptr [rsp+80]
+    mov qword ptr [rax], rcx
+    cmp rcx, qword ptr [rsp+40]
+    ja .Lrsa_j_trunc
+    mov rdi, qword ptr [rsp+32]
+    test rdi, rdi
+    jz .Lrsa_j_bad
+    lea rsi, [rsp+4376]
+    rep movsb
+    xor eax, eax
+    add rsp, 8192
+    pop rbx
+    ret
+.Lrsa_j_trunc:
+    mov eax, 9
+    add rsp, 8192
+    pop rbx
+    ret
+.Lrsa_j_bad:
+    mov eax, 1
+    add rsp, 8192
+    pop rbx
+    ret
+.Lrsa_alg: .byte 0x30,0x0d,0x06,0x09,0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x01,0x01,0x05,0x00
+sa_rsa_spki_to_jwk:
+    push rbx
+    sub rsp, 8192
+    mov qword ptr [rsp], rdi
+    mov qword ptr [rsp+8], rsi
+    mov qword ptr [rsp+16], rdx
+    mov qword ptr [rsp+24], rcx
+    mov qword ptr [rsp+32], r8
+    cmp rsi, 1048576
+    ja .Lrsa_s_bad
+    test rsi, rsi
+    jz .Lrsa_s_bad
+    test rdi, rdi
+    jz .Lrsa_s_bad
+    lea rsi, [rdi+rsi]
+    mov qword ptr [rsp+40], rsi
+    call .Lx_read
+    cmp rax, 0x30
+    jne .Lrsa_s_bad
+    cmp r11, qword ptr [rsp+40]
+    jne .Lrsa_s_bad
+    mov qword ptr [rsp+48], rcx
+    lea rax, [rcx+r8]
+    mov qword ptr [rsp+56], rax
+    lea rdi, [rsp+48]
+    call .Lx_child
+    cmp rax, -1
+    je .Lrsa_s_bad
+    cmp rax, 0x30
+    je .Lrsa_s_spki
+    mov qword ptr [rsp+64], rax
+    mov qword ptr [rsp+72], rcx
+    mov qword ptr [rsp+80], r8
+    lea rdi, [rsp+48]
+    call .Lx_child
+    cmp rax, -1
+    je .Lrsa_s_bad
+    mov qword ptr [rsp+88], rax
+    mov qword ptr [rsp+96], rcx
+    mov qword ptr [rsp+104], r8
+    jmp .Lrsa_s_ints
+.Lrsa_s_spki:
+    mov qword ptr [rsp+112], rcx
+    lea rax, [rcx+r8]
+    mov qword ptr [rsp+120], rax
+    lea rdi, [rsp+112]
+    call .Lx_child
+    cmp rax, 6
+    jne .Lrsa_s_bad
+    mov rdi, rax
+    mov rsi, rcx
+    mov rdx, r8
+    lea rcx, [rip+.Lx_oid_rsa]
+    mov r8d, 9
+    call .Lx_oid_eq
+    test eax, eax
+    jz .Lrsa_s_bad
+    lea rdi, [rsp+48]
+    call .Lx_child
+    cmp rax, 3
+    jne .Lrsa_s_bad
+    test r8, r8
+    jz .Lrsa_s_bad
+    cmp byte ptr [rcx], 0
+    jne .Lrsa_s_bad
+    inc rcx
+    dec r8
+    mov rdi, rcx
+    lea rsi, [rcx+r8]
+    mov qword ptr [rsp+40], rsi
+    call .Lx_read
+    cmp rax, 0x30
+    jne .Lrsa_s_bad
+    cmp r11, qword ptr [rsp+40]
+    jne .Lrsa_s_bad
+    mov qword ptr [rsp+48], rcx
+    lea rax, [rcx+r8]
+    mov qword ptr [rsp+56], rax
+    lea rdi, [rsp+48]
+    call .Lx_child
+    cmp rax, -1
+    je .Lrsa_s_bad
+    mov qword ptr [rsp+64], rax
+    mov qword ptr [rsp+72], rcx
+    mov qword ptr [rsp+80], r8
+    lea rdi, [rsp+48]
+    call .Lx_child
+    cmp rax, -1
+    je .Lrsa_s_bad
+    mov qword ptr [rsp+88], rax
+    mov qword ptr [rsp+96], rcx
+    mov qword ptr [rsp+104], r8
+.Lrsa_s_ints:
+    cmp qword ptr [rsp+64], 2
+    jne .Lrsa_s_bad
+    cmp qword ptr [rsp+88], 2
+    jne .Lrsa_s_bad
+    cmp qword ptr [rsp+80], 0
+    je .Lrsa_s_bad
+    cmp qword ptr [rsp+104], 0
+    je .Lrsa_s_bad
+    mov rax, qword ptr [rsp+72]
+    test byte ptr [rax], 0x80
+    jnz .Lrsa_s_bad
+    mov rax, qword ptr [rsp+96]
+    test byte ptr [rax], 0x80
+    jnz .Lrsa_s_bad
+.Lrsa_s_strip_n:
+    cmp qword ptr [rsp+80], 1
+    jbe .Lrsa_s_strip_e
+    mov rax, qword ptr [rsp+72]
+    cmp byte ptr [rax], 0
+    jne .Lrsa_s_strip_e
+    inc qword ptr [rsp+72]
+    dec qword ptr [rsp+80]
+    jmp .Lrsa_s_strip_n
+.Lrsa_s_strip_e:
+    cmp qword ptr [rsp+104], 1
+    jbe .Lrsa_s_build
+    mov rax, qword ptr [rsp+96]
+    cmp byte ptr [rax], 0
+    jne .Lrsa_s_build
+    inc qword ptr [rsp+96]
+    dec qword ptr [rsp+104]
+    jmp .Lrsa_s_strip_e
+.Lrsa_s_build:
+    cmp qword ptr [rsp+80], 1024
+    ja .Lrsa_s_bad
+    cmp qword ptr [rsp+104], 1024
+    ja .Lrsa_s_bad
+    lea rbx, [rsp+1024]
+    lea rsi, [rip+.Lrsa_json_pre]
+    mov rdi, rbx
+    mov ecx, 18
+    rep movsb
+    mov rbx, rdi
+    mov rdi, qword ptr [rsp+72]
+    mov rsi, qword ptr [rsp+80]
+    mov rdx, rbx
+    mov ecx, 2048
+    lea r8, [rsp+128]
+    call sa_base64url_encode
+    test eax, eax
+    jnz .Lrsa_s_bad
+    add rbx, qword ptr [rsp+128]
+    lea rsi, [rip+.Lrsa_json_mid]
+    mov rdi, rbx
+    mov ecx, 7
+    rep movsb
+    mov rbx, rdi
+    mov rdi, qword ptr [rsp+96]
+    mov rsi, qword ptr [rsp+104]
+    mov rdx, rbx
+    mov ecx, 2048
+    lea r8, [rsp+128]
+    call sa_base64url_encode
+    test eax, eax
+    jnz .Lrsa_s_bad
+    add rbx, qword ptr [rsp+128]
+    mov byte ptr [rbx], 34
+    mov byte ptr [rbx+1], 125
+    add rbx, 2
+    lea rax, [rsp+1024]
+    sub rbx, rax
+    mov rax, qword ptr [rsp+32]
+    test rax, rax
+    jz .Lrsa_s_bad
+    mov qword ptr [rax], rbx
+    cmp rbx, qword ptr [rsp+24]
+    ja .Lrsa_s_trunc
+    mov rdi, qword ptr [rsp+16]
+    test rdi, rdi
+    jz .Lrsa_s_bad
+    lea rsi, [rsp+1024]
+    mov rcx, rbx
+    rep movsb
+    xor eax, eax
+    add rsp, 8192
+    pop rbx
+    ret
+.Lrsa_s_trunc:
+    mov eax, 9
+    add rsp, 8192
+    pop rbx
+    ret
+.Lrsa_s_bad:
+    mov eax, 1
+    add rsp, 8192
+    pop rbx
+    ret
+.Lrsa_json_pre: .ascii "{\"kty\":\"RSA\",\"n\":\""
+.Lrsa_json_mid: .ascii "\",\"e\":\"""#;

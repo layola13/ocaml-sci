@@ -1,0 +1,928 @@
+// sart round17 line5 regen: sa_interp::interp piece 17/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+    // (value, key_text)
+    pub fn y_flow_parse_node_full(&mut self, p: &mut YParser,
+                              cur: &mut YCursor)
+        -> Result<(i64, Option<Vec<u8>>), Vec<u8>> {
+        let mut anchor: Option<Vec<u8>> = None;
+        loop {
+            y_flow_skip_ws(cur);
+            match y_peek(cur) {
+                None => {
+                    return Err(y_fail_at(
+                        cur.line, cur.col,
+                        sa_base::__INTERN_1429));
+                }
+                Some(38) => {
+                    if anchor.is_some() {
+                        return Err(y_fail_at(
+                            cur.line, cur.col,
+                            sa_base::__INTERN_1404));
+                    }
+                    y_bump(cur);
+                    anchor = Some(y_flow_read_anchor(cur)?);
+                }
+                Some(33) => {
+                    return Err(y_fail_unsupported(
+                        cur.line, cur.col,
+                        sa_base::__INTERN_1485));
+                }
+                Some(_) => break,
+            }
+        }
+        let node = self.y_flow_parse_atom(p, cur)?;
+        self.y_register(p, &anchor, node.0);
+        Ok(node)
+    }
+
+    pub fn y_flow_parse_node(&mut self, p: &mut YParser,
+                         cur: &mut YCursor)
+        -> Result<i64, Vec<u8>> {
+        let (v, _) = self.y_flow_parse_node_full(p, cur)?;
+        Ok(v)
+    }
+
+    pub fn y_flow_parse_atom(&mut self, p: &mut YParser,
+                         cur: &mut YCursor)
+        -> Result<(i64, Option<Vec<u8>>), Vec<u8>> {
+        match y_peek(cur) {
+            None => Err(y_fail_at(cur.line, cur.col,
+                                  sa_base::__INTERN_1429)),
+            Some(91) => self.y_flow_parse_sequence(p, cur),
+            Some(123) => self.y_flow_parse_mapping(p, cur),
+            Some(124) | Some(62) => Err(y_fail_at(
+                cur.line, cur.col,
+                "block scalars are not allowed in flow collections")),
+            Some(39) | Some(34) => {
+                let c = match y_peek(cur) {
+                    Some(c) => c,
+                    None => 34,
+                };
+                let parsed = if c == 39 {
+                    y_parse_single(cur)
+                } else {
+                    y_parse_double(cur)
+                };
+                match parsed {
+                    Ok(text) => {
+                        let v = self.y_string(text.clone());
+                        Ok((v, Some(text)))
+                    }
+                    Err(YErr::Msg(m)) => Err(m),
+                    Err(YErr::Unterminated) => Err(y_fail_at(
+                        cur.line, cur.col, sa_base::__INTERN_1662)),
+                }
+            }
+            Some(42) => {
+                y_bump(cur);
+                let name = y_flow_read_anchor(cur)?;
+                match p.anchors.get(&name) {
+                    None => Err(format!(
+                        "yaml: unknown alias ({}) at line {}, col {}",
+                        String::from_utf8_lossy(&name),
+                        cur.line, cur.col).into_bytes()),
+                    Some(src) => {
+                        let src = *src;
+                        let v = self.tclone(src);
+                        let key = if self.tpool[v as usize].kind == 5 {
+                            Some(self.tpool[v as usize].s.clone())
+                        } else {
+                            None
+                        };
+                        Ok((v, key))
+                    }
+                }
+            }
+            Some(_) => self.y_flow_parse_plain(cur),
+        }
+    }
+
+    pub fn y_flow_parse_plain(&mut self, cur: &mut YCursor)
+        -> Result<(i64, Option<Vec<u8>>), Vec<u8>> {
+        let start_line = cur.line;
+        let start_col = cur.col;
+        let mut raw: Vec<u8> = Vec::new();
+        let mut prev: Option<u8> = None;
+        loop {
+            match y_peek(cur) {
+                None => break,
+                Some(c) => {
+                    if c == 44 || c == 91 || c == 93 || c == 123
+                        || c == 125 {
+                        break;
+                    } else if c == 58
+                        && (match y_peek_at(cur, 1) {
+                            None => true,
+                            Some(nx) => nx == 32 || nx == 9
+                                || nx == 10 || nx == 44 || nx == 93
+                                || nx == 125 || nx == 91 || nx == 123,
+                        }) {
+                        break;
+                    } else if c == 35
+                        && (prev.is_none() || prev == Some(32)
+                            || prev == Some(9) || prev == Some(10)) {
+                        break;
+                    } else {
+                        raw.push(c);
+                        prev = Some(c);
+                        y_bump(cur);
+                    }
+                }
+            }
+        }
+        let text = y_fold_flow_plain(&raw);
+        if text.is_empty() {
+            return Err(y_fail_at(start_line, start_col,
+                                 "expected a value"));
+        }
+        let v = self.y_resolve_plain(&text);
+        Ok((v, Some(text)))
+    }
+
+    pub fn y_flow_parse_pair_value(&mut self, p: &mut YParser,
+                               cur: &mut YCursor)
+        -> Result<i64, Vec<u8>> {
+        y_flow_skip_ws(cur);
+        match y_peek(cur) {
+            None | Some(44) | Some(125) | Some(93) => Ok(self.tnew(1)),
+            Some(_) => self.y_flow_parse_node(p, cur),
+        }
+    }
+
+    pub fn y_flow_parse_sequence(&mut self, p: &mut YParser,
+                             cur: &mut YCursor)
+        -> Result<(i64, Option<Vec<u8>>), Vec<u8>> {
+        y_bump(cur);
+        let mut items: Vec<i64> = Vec::new();
+        y_flow_skip_ws(cur);
+        if y_peek(cur) == Some(93) {
+            y_bump(cur);
+            return Ok((self.tnew(6), None));
+        }
+        loop {
+            let entry = self.y_flow_parse_entry(p, cur)?;
+            items.push(entry);
+            y_flow_skip_ws(cur);
+            match y_peek(cur) {
+                None => {
+                    return Err(y_fail_at(cur.line, cur.col,
+                                         "unterminated flow sequence"));
+                }
+                Some(44) => {
+                    y_bump(cur);
+                    y_flow_skip_ws(cur);
+                    if y_peek(cur) == Some(93) {
+                        y_bump(cur);
+                        break;
+                    }
+                }
+                Some(93) => {
+                    y_bump(cur);
+                    break;
+                }
+                Some(_) => {
+                    return Err(y_fail_at(
+                        cur.line, cur.col,
+                        "expected ',' or ']' in flow sequence"));
+                }
+            }
+        }
+        let v = self.tnew(6);
+        self.tpool[v as usize].a = items;
+        Ok((v, None))
+    }
+
+    pub fn y_flow_parse_entry(&mut self, p: &mut YParser,
+                          cur: &mut YCursor)
+        -> Result<i64, Vec<u8>> {
+        let (first_value, first_key) =
+            self.y_flow_parse_node_full(p, cur)?;
+        y_flow_skip_ws(cur);
+        if y_peek(cur) == Some(58) {
+            let key = match first_key {
+                Some(k) => k,
+                None => {
+                    return Err(y_fail_at(
+                        cur.line, cur.col,
+                        "mapping key in a flow sequence must be a scalar"));
+                }
+            };
+            let key_line = cur.line;
+            let key_col = cur.col;
+            y_bump(cur);
+            let mut parts: Vec<YPart> = Vec::new();
+            let value = self.y_flow_parse_pair_value(p, cur)?;
+            if key == bs(sa_base::__INTERN_2092) {
+                self.y_builder_merge(&mut parts, value,
+                                     key_line, key_col)?;
+            } else {
+                self.y_builder_add(&mut parts, key, value,
+                                   key_line, key_col)?;
+            }
+            Ok(self.y_builder_finish(&parts))
+        } else {
+            Ok(first_value)
+        }
+    }
+
+    pub fn y_flow_parse_mapping(&mut self, p: &mut YParser,
+                            cur: &mut YCursor)
+        -> Result<(i64, Option<Vec<u8>>), Vec<u8>> {
+        y_bump(cur);
+        let mut parts: Vec<YPart> = Vec::new();
+        y_flow_skip_ws(cur);
+        if y_peek(cur) == Some(125) {
+            y_bump(cur);
+            let v = self.y_builder_finish(&parts);
+            return Ok((v, None));
+        }
+        loop {
+            y_flow_skip_ws(cur);
+            if y_peek(cur) == Some(63) {
+                match y_peek_at(cur, 1) {
+                    None | Some(32) | Some(9) | Some(10)
+                    | Some(44) | Some(125) => {
+                        return Err(y_fail_unsupported(
+                            cur.line, cur.col,
+                            sa_base::__INTERN_1024));
+                    }
+                    Some(_) => {}
+                }
+            }
+            let key_line = cur.line;
+            let key_col = cur.col;
+            let (_kv, key_opt) = self.y_flow_parse_node_full(p, cur)?;
+            let key = match key_opt {
+                Some(k) => k,
+                None => {
+                    return Err(y_fail_at(
+                        key_line, key_col,
+                        "mapping key must be a scalar (complex keys are unsupported)"));
+                }
+            };
+            y_flow_skip_ws(cur);
+            let value = if y_peek(cur) == Some(58) {
+                y_bump(cur);
+                self.y_flow_parse_pair_value(p, cur)?
+            } else {
+                self.tnew(1)
+            };
+            if key == bs(sa_base::__INTERN_2092) {
+                self.y_builder_merge(&mut parts, value,
+                                     key_line, key_col)?;
+            } else {
+                self.y_builder_add(&mut parts, key, value,
+                                   key_line, key_col)?;
+            }
+            y_flow_skip_ws(cur);
+            match y_peek(cur) {
+                None => {
+                    return Err(y_fail_at(cur.line, cur.col,
+                                         "unterminated flow mapping"));
+                }
+                Some(44) => {
+                    y_bump(cur);
+                    y_flow_skip_ws(cur);
+                    if y_peek(cur) == Some(125) {
+                        y_bump(cur);
+                        break;
+                    }
+                }
+                Some(125) => {
+                    y_bump(cur);
+                    break;
+                }
+                Some(_) => {
+                    return Err(y_fail_at(
+                        cur.line, cur.col,
+                        "expected ',' or '}' in flow mapping"));
+                }
+            }
+        }
+        let v = self.y_builder_finish(&parts);
+        Ok((v, None))
+    }
+
+    pub fn y_parse_root(&mut self, p: &mut YParser)
+        -> Result<i64, Vec<u8>> {
+        self.y_skip_blank(p);
+        if p.pos >= p.end {
+            Ok(self.tnew(1))
+        } else {
+            let v = self.y_parse_block_node(p, 0, None, 0)?;
+            self.y_skip_blank(p);
+            if p.pos < p.end {
+                let line = p.lines[p.pos as usize].clone();
+                return Err(y_fail_at(
+                    line.no, 1,
+                    "unexpected content after the document's root node"));
+            }
+            Ok(v)
+        }
+    }
+
+    pub fn yaml_parse_document(&mut self, src: &Vec<u8>,
+                           index: Option<i64>)
+        -> Result<i64, Vec<u8>> {
+        let (lines, ranges) = y_split_documents(src)?;
+        match index {
+            Some(which) if which >= ranges.len() as i64 => {
+                return Err(format!(
+                    "yaml: document index {} out of range ({} document(s) in stream)",
+                    which, ranges.len()).into_bytes());
+            }
+            _ => {}
+        }
+        if ranges.is_empty() {
+            return Ok(self.tnew(1));
+        }
+        let which = match index {
+            Some(i) => i,
+            None => 0,
+        };
+        // negative index: original List.nth raises -> caught by
+        // dispatch try as status 0 with err cleared; mirror via
+        // out-of-range message only for >= len, else treat as error
+        if which < 0 {
+            return Err(format!(
+                "yaml: document index {} out of range ({} document(s) in stream)",
+                which, ranges.len()).into_bytes());
+        }
+        let (start, finish) = ranges[which as usize];
+        let mut p = YParser {
+            lines: lines,
+            end: finish,
+            pos: start,
+            anchors: HashMap::new(),
+            pending: None,
+        };
+        self.y_parse_root(&mut p)
+    }
+
+    pub fn yaml_resolve(&self, root: i64, path: &Vec<u8>) -> Option<i64> {
+        if path.is_empty() { return Some(root); }
+        let segs = split_dots(path);
+        let mut cursor: Option<i64> = Some(root);
+        let mut i: usize = 0;
+        while i < segs.len() {
+            match cursor {
+                None => {}
+                Some(v) => {
+                    let node = &self.tpool[v as usize];
+                    if node.kind == 7 {
+                        cursor = self.ttab_get(v, &segs[i]);
+                    } else if node.kind == 6 {
+                        match yaml_parse_index(&segs[i]) {
+                            Some(idx)
+                                if idx < node.a.len() as i64 => {
+                                cursor = Some(node.a[idx as usize]);
+                            }
+                            _ => cursor = None,
+                        }
+                    } else {
+                        cursor = None;
+                    }
+                }
+            }
+            i += 1;
+        }
+        cursor
+    }
+
+    // yaml write side (4822-5160)
+    pub fn yaml_walk_parent(&mut self, root: i64,
+                        segs: &Vec<Vec<u8>>)
+        -> Result<i64, i64> {
+        let mut cursor = root;
+        let mut i: usize = 0;
+        while i < segs.len() {
+            let seg = segs[i].clone();
+            let kind = self.tpool[cursor as usize].kind;
+            if kind == 7 {
+                match self.ttab_get(cursor, &seg) {
+                    Some(v) => cursor = v,
+                    None => {
+                        let t = self.tnew(7);
+                        self.tpool[cursor as usize].tab.push((seg, t));
+                        cursor = t;
+                    }
+                }
+            } else if kind == 6 {
+                match yaml_parse_index(&seg) {
+                    None => return Err(1),
+                    Some(idx) => {
+                        if idx >= self.tpool[cursor as usize].a.len()
+                            as i64 {
+                            return Err(3);
+                        }
+                        cursor = self.tpool[cursor as usize]
+                            .a[idx as usize];
+                    }
+                }
+            } else {
+                return Err(1);
+            }
+            i += 1;
+        }
+        if self.tpool[cursor as usize].kind != 7 {
+            Err(1)
+        } else {
+            Ok(cursor)
+        }
+    }
+
+    pub fn yaml_set_value(&mut self, root: i64, path: &Vec<u8>,
+                      value: i64) -> i64 {
+        if path.is_empty() { return 1; }
+        let segs = split_dots(path);
+        let parent_segs = bsub_segs(&segs, 0, segs.len() as i64 - 1);
+        match self.yaml_walk_parent(root, &parent_segs) {
+            Err(code) => code,
+            Ok(parent) => {
+                let key = segs[segs.len() - 1].clone();
+                self.ttab_set(parent, key, value);
+                0
+            }
+        }
+    }
+
+    pub fn yaml_push_value(&mut self, root: i64, path: &Vec<u8>,
+                       value: i64) -> i64 {
+        if path.is_empty() { return 1; }
+        let blocked = match self.yaml_resolve(root, path) {
+            Some(existing) => {
+                self.tpool[existing as usize].kind != 6
+            }
+            None => false,
+        };
+        if blocked { return 1; }
+        let segs = split_dots(path);
+        let parent_segs = bsub_segs(&segs, 0, segs.len() as i64 - 1);
+        match self.yaml_walk_parent(root, &parent_segs) {
+            Err(code) => code,
+            Ok(parent) => {
+                let key = segs[segs.len() - 1].clone();
+                match self.ttab_get(parent, &key) {
+                    Some(arr) => {
+                        self.tpool[arr as usize].a.push(value);
+                    }
+                    None => {
+                        let arr = self.tnew(6);
+                        self.tpool[arr as usize].a.push(value);
+                        self.tpool[parent as usize].tab.push((key, arr));
+                    }
+                }
+                0
+            }
+        }
+    }
+
+    pub fn yaml_remove_at(&mut self, root: i64, path: &Vec<u8>) -> i64 {
+        if path.is_empty() { return 1; }
+        let segs = split_dots(path);
+        let parent_segs = bsub_segs(&segs, 0, segs.len() as i64 - 1);
+        let mut cursor = root;
+        let mut i: usize = 0;
+        while i < parent_segs.len() {
+            let seg = parent_segs[i].clone();
+            let kind = self.tpool[cursor as usize].kind;
+            if kind == 7 {
+                match self.ttab_get(cursor, &seg) {
+                    Some(v) => cursor = v,
+                    None => return 3,
+                }
+            } else if kind == 6 {
+                match yaml_parse_index(&seg) {
+                    None => return 1,
+                    Some(idx) => {
+                        if idx >= self.tpool[cursor as usize].a.len()
+                            as i64 {
+                            return 3;
+                        }
+                        cursor = self.tpool[cursor as usize]
+                            .a[idx as usize];
+                    }
+                }
+            } else {
+                return 1;
+            }
+            i += 1;
+        }
+        let last = segs[segs.len() - 1].clone();
+        let kind = self.tpool[cursor as usize].kind;
+        if kind == 7 {
+            if self.ttab_remove(cursor, &last) { 0 } else { 3 }
+        } else if kind == 6 {
+            match yaml_parse_index(&last) {
+                None => 1,
+                Some(idx) => {
+                    if idx >= self.tpool[cursor as usize].a.len() as i64 {
+                        3
+                    } else {
+                        self.tpool[cursor as usize].a
+                            .remove(idx as usize);
+                        0
+                    }
+                }
+            }
+        } else {
+            1
+        }
+    }
+
+    pub fn yaml_write_scalar(&self, buf: &mut Vec<u8>, idx: i64) {
+        let node = self.tpool[idx as usize].clone();
+        match node.kind {
+            2 => bextend(buf,
+                         &bs(if node.b { sa_base::__INTERN_120 } else { sa_base::__INTERN_87 })),
+            3 => bextend(buf, &format!("{}", node.i).into_bytes()),
+            4 => yaml_write_float(buf, node.f),
+            5 => yaml_write_string(buf, &node.s, false),
+            6 => bextend(buf, &bs("[]")),
+            7 => bextend(buf, &bs("{}")),
+            _ => bextend(buf, &bs(sa_base::__INTERN_593)),
+        }
+    }
+
+    pub fn yaml_emit_mapping(&self, buf: &mut Vec<u8>, table: i64,
+                         indent: i64) {
+        let node = self.tpool[table as usize].clone();
+        let mut i: usize = 0;
+        while i < node.tab.len() {
+            let (k, v) = &node.tab[i];
+            let mut d: i64 = 0;
+            while d < indent {
+                buf.push(32);
+                d += 1;
+            }
+            yaml_write_string(buf, k, true);
+            buf.push(58);
+            let child = self.tpool[*v as usize].clone();
+            if child.kind == 7 {
+                if child.tab.is_empty() {
+                    bextend(buf, &bs(" {}\n"));
+                } else {
+                    buf.push(10);
+                    self.yaml_emit_mapping(buf, *v, indent + 2);
+                }
+            } else if child.kind == 6 {
+                if child.a.is_empty() {
+                    bextend(buf, &bs(" []\n"));
+                } else {
+                    buf.push(10);
+                    self.yaml_emit_sequence(buf, *v, indent + 2);
+                }
+            } else {
+                buf.push(32);
+                self.yaml_write_scalar(buf, *v);
+                buf.push(10);
+            }
+            i += 1;
+        }
+    }
+
+    pub fn yaml_emit_sequence(&self, buf: &mut Vec<u8>, arr: i64,
+                          indent: i64) {
+        let node = self.tpool[arr as usize].clone();
+        let mut i: usize = 0;
+        while i < node.a.len() {
+            let item = node.a[i];
+            let mut d: i64 = 0;
+            while d < indent {
+                buf.push(32);
+                d += 1;
+            }
+            let child = self.tpool[item as usize].clone();
+            if child.kind == 7 {
+                if child.tab.is_empty() {
+                    bextend(buf, &bs("- {}\n"));
+                } else {
+                    bextend(buf, &bs("-\n"));
+                    self.yaml_emit_mapping(buf, item, indent + 2);
+                }
+            } else if child.kind == 6 {
+                if child.a.is_empty() {
+                    bextend(buf, &bs("- []\n"));
+                } else {
+                    bextend(buf, &bs("-\n"));
+                    self.yaml_emit_sequence(buf, item, indent + 2);
+                }
+            } else {
+                bextend(buf, &bs("- "));
+                self.yaml_write_scalar(buf, item);
+                buf.push(10);
+            }
+            i += 1;
+        }
+    }
+
+    pub fn yaml_stringify_doc(&self, root: i64) -> Vec<u8> {
+        let mut buf: Vec<u8> = Vec::new();
+        let node = self.tpool[root as usize].clone();
+        if node.kind == 7 {
+            if node.tab.is_empty() {
+                bextend(&mut buf, &bs("{}\n"));
+            } else {
+                self.yaml_emit_mapping(&mut buf, root, 0);
+            }
+        } else if node.kind == 6 {
+            if node.a.is_empty() {
+                bextend(&mut buf, &bs("[]\n"));
+            } else {
+                self.yaml_emit_sequence(&mut buf, root, 0);
+            }
+        } else {
+            self.yaml_write_scalar(&mut buf, root);
+            buf.push(10);
+        }
+        buf
+    }
+
+    pub fn yaml_emit_json(&self, buf: &mut Vec<u8>, idx: i64) -> bool {
+        let node = self.tpool[idx as usize].clone();
+        match node.kind {
+            1 => { bextend(buf, &bs(sa_base::__INTERN_593)); true }
+            2 => {
+                bextend(buf, &bs(if node.b { sa_base::__INTERN_120 } else { sa_base::__INTERN_87 }));
+                true
+            }
+            3 => {
+                bextend(buf, &format!("{}", node.i).into_bytes());
+                true
+            }
+            4 => {
+                if node.f.is_nan() || node.f == f64::INFINITY
+                    || node.f == f64::NEG_INFINITY {
+                    false
+                } else {
+                    yaml_write_float(buf, node.f);
+                    true
+                }
+            }
+            5 => {
+                yaml_write_json_string(buf, &node.s);
+                true
+            }
+            6 => {
+                buf.push(91);
+                let mut ok = true;
+                let mut i: usize = 0;
+                while i < node.a.len() && ok {
+                    if i > 0 { buf.push(44); }
+                    if !self.yaml_emit_json(buf, node.a[i]) {
+                        ok = false;
+                    }
+                    i += 1;
+                }
+                buf.push(93);
+                ok
+            }
+            7 => {
+                buf.push(123);
+                let mut ok = true;
+                let mut i: usize = 0;
+                while i < node.tab.len() && ok {
+                    if i > 0 { buf.push(44); }
+                    yaml_write_json_string(buf, &node.tab[i].0);
+                    buf.push(58);
+                    if !self.yaml_emit_json(buf, node.tab[i].1) {
+                        ok = false;
+                    }
+                    i += 1;
+                }
+                buf.push(125);
+                ok
+            }
+            _ => false,
+        }
+    }
+
+    pub fn yaml_to_json_doc(&self, root: i64) -> Option<Vec<u8>> {
+        let mut buf: Vec<u8> = Vec::new();
+        if self.yaml_emit_json(&mut buf, root) {
+            Some(buf)
+        } else {
+            None
+        }
+    }
+}
+
+pub fn y_fold_flow_plain(raw: &Vec<u8>) -> Vec<u8> {
+    let mut buf: Vec<u8> = Vec::new();
+    let mut started = false;
+    let mut pending: i64 = 0;
+    let segs = {
+        let mut out: Vec<Vec<u8>> = Vec::new();
+        let mut start: usize = 0;
+        let mut i: usize = 0;
+        while i <= raw.len() {
+            if i == raw.len() || raw[i] == 10 {
+                out.push(bsub(raw, start as i64, i as i64));
+                start = i + 1;
+            }
+            i += 1;
+        }
+        out
+    };
+    let mut i: usize = 0;
+    while i < segs.len() {
+        let seg = y_trim(&segs[i]);
+        if !started {
+            if !seg.is_empty() {
+                bextend(&mut buf, &seg);
+                started = true;
+            }
+        } else if seg.is_empty() {
+            pending += 1;
+        } else {
+            y_append_folded(&mut buf, pending + 1);
+            bextend(&mut buf, &seg);
+            pending = 0;
+        }
+        i += 1;
+    }
+    buf
+}
+
+pub fn yaml_plain_safe(s: &Vec<u8>, is_key: bool) -> bool {
+    let n = s.len();
+    if n == 0 { return false; }
+    if y_is_null(s) { return false; }
+    if *s == bs(sa_base::__INTERN_120) || *s == bs("True") || *s == bs("TRUE")
+        || *s == bs(sa_base::__INTERN_87) || *s == bs("False")
+        || *s == bs("FALSE") {
+        return false;
+    }
+    if y_int_syntax(s).is_some() { return false; }
+    if y_parse_float(s).is_some() { return false; }
+    if is_key && *s == bs(sa_base::__INTERN_2092) { return false; }
+    let c0 = s[0];
+    if y_is_indicator(c0) || c0 == 39 || c0 == 34 { return false; }
+    if (c0 == 45 || c0 == 63) && (n == 1 || s[1] == 32) {
+        return false;
+    }
+    if c0 == 58 { return false; }
+    if s[0] == 32 || s[n - 1] == 32 || s[n - 1] == 58 {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < n {
+        let c = s[i];
+        if c < 0x20 || c == 0x7F || c == 9 { return false; }
+        i += 1;
+    }
+    let mut j: usize = 0;
+    while j + 1 < n {
+        if s[j] == 58 && s[j + 1] == 32 { return false; }
+        if s[j] == 32 && s[j + 1] == 35 { return false; }
+        j += 1;
+    }
+    if is_key && bcontains(s, 58) { return false; }
+    true
+}
+
+pub fn yaml_write_string(buf: &mut Vec<u8>, s: &Vec<u8>, is_key: bool) {
+    if yaml_plain_safe(s, is_key) {
+        bextend(buf, s);
+    } else {
+        buf.push(34);
+        let mut i: usize = 0;
+        while i < s.len() {
+            let c = s[i];
+            match c {
+                34 => bextend(buf, &bs(sa_base::__INTERN_1918)),
+                92 => bextend(buf, &bs(sa_base::__INTERN_1919)),
+                10 => bextend(buf, &bs(sa_base::__INTERN_1998)),
+                13 => bextend(buf, &bs(sa_base::__INTERN_1999)),
+                9 => bextend(buf, &bs(sa_base::__INTERN_2000)),
+                0 => bextend(buf, &bs("\\0")),
+                _ => {
+                    if c < 0x20 || c == 0x7F {
+                        bextend(buf,
+                                &format!("\\x{:02X}", c).into_bytes());
+                    } else {
+                        buf.push(c);
+                    }
+                }
+            }
+            i += 1;
+        }
+        buf.push(34);
+    }
+}
+
+pub fn yaml_write_float(buf: &mut Vec<u8>, v: f64) {
+    if v.is_nan() {
+        bextend(buf, &bs(sa_base::__INTERN_2328));
+    } else if v == f64::INFINITY {
+        bextend(buf, &bs(".inf"));
+    } else if v == f64::NEG_INFINITY {
+        bextend(buf, &bs("-.inf"));
+    } else {
+        match json_f64_text(v) {
+            Some(text) => {
+                let has_dot = bcontains(&text, 46)
+                    || bcontains(&text, 101) || bcontains(&text, 69);
+                bextend(buf, &text);
+                if !has_dot { bextend(buf, &bs(".0")); }
+            }
+            None => bextend(buf, &bs(sa_base::__INTERN_2328)),
+        }
+    }
+}
+
+pub fn yaml_write_json_string(buf: &mut Vec<u8>, s: &Vec<u8>) {
+    buf.push(34);
+    let mut i: usize = 0;
+    while i < s.len() {
+        let c = s[i];
+        match c {
+            34 => bextend(buf, &bs(sa_base::__INTERN_1918)),
+            92 => bextend(buf, &bs(sa_base::__INTERN_1919)),
+            10 => bextend(buf, &bs(sa_base::__INTERN_1998)),
+            13 => bextend(buf, &bs(sa_base::__INTERN_1999)),
+            9 => bextend(buf, &bs(sa_base::__INTERN_2000)),
+            8 => bextend(buf, &bs("\\b")),
+            12 => bextend(buf, &bs("\\f")),
+            _ => {
+                if c < 0x20 {
+                    bextend(buf,
+                            &format!("\\u{:04X}", c).into_bytes());
+                } else {
+                    buf.push(c);
+                }
+            }
+        }
+        i += 1;
+    }
+    buf.push(34);
+}
+
+// ---- regex engine (12911-13537) ----
+
+pub fn rx_class_char_pred(name: &Vec<u8>, c: u8) -> Option<bool> {
+    let n = c as i64;
+    let alpha = (c >= 97 && c <= 122) || (c >= 65 && c <= 90);
+    let digit = is_digit_b(c);
+    if *name == bs("alpha") {
+        Some(alpha)
+    } else if *name == bs("digit") {
+        Some(digit)
+    } else if *name == bs("alnum") {
+        Some(alpha || digit)
+    } else if *name == bs("upper") {
+        Some(c >= 65 && c <= 90)
+    } else if *name == bs("lower") {
+        Some(c >= 97 && c <= 122)
+    } else if *name == bs("space") {
+        Some(c == 32 || c == 9 || c == 10 || c == 12 || c == 13)
+    } else if *name == bs("blank") {
+        Some(c == 32 || c == 9)
+    } else if *name == bs("punct") {
+        Some((n >= 33 && n <= 47) || (n >= 58 && n <= 64)
+             || (n >= 91 && n <= 96) || (n >= 123 && n <= 126))
+    } else if *name == bs("cntrl") {
+        Some(n < 32 || n == 127)
+    } else if *name == bs("xdigit") {
+        Some(digit || (c >= 97 && c <= 102) || (c >= 65 && c <= 70))
+    } else if *name == bs("graph") {
+        Some(n >= 33 && n <= 126)
+    } else if *name == bs("print") {
+        Some(n >= 32 && n <= 126)
+    } else {
+        None
+    }
+}
+
+pub fn rx_bitmap_set(bm: &mut Vec<u8>, code: i64) {
+    let idx = (code / 8) as usize;
+    bm[idx] = bm[idx] | ((1i64 << (code & 7)) as u8);
+}
+
+pub fn rx_word_bitmap(neg: bool) -> Vec<u8> {
+    let mut bm = vec![0u8; 32];
+    let mut code: i64 = 0;
+    while code <= 255 {
+        let c = code as u8;
+        let is = (c >= 97 && c <= 122) || (c >= 65 && c <= 90)
+            || is_digit_b(c) || c == 95;
+        if is != neg {
+            rx_bitmap_set(&mut bm, code);
+        }
+        code += 1;
+    }
+    bm
+}

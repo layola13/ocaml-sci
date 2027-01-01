@@ -1,0 +1,914 @@
+// sart round17 line5 regen: sa_emit::builtins piece 163/197
+use super::*;
+    pub const TX0150: &str = r#"    test rax, rax
+    jg .Lh3_ws_have
+    test rax, rax
+    jns .Lh3_ws_blocked
+    mov [rbx+64], rax
+    jmp .Lh3_ws_blocked
+.Lh3_ws_have:
+    mov [rsp+96], rax
+    mov qword ptr [rsp+104], 1
+    cmp qword ptr [rsp+24], 1
+    jne .Lh3_ws_flags
+    or qword ptr [rsp+104], 2
+.Lh3_ws_flags:
+    mov qword ptr [rsp+88], 0
+    call .Lq_now_ns
+    push rax
+    push qword ptr [rsp+96+8]
+    lea rax, [rsp+32+16]
+    push rax
+    push qword ptr [rsp+16+24]
+    push qword ptr [rsp+104+32]
+    lea rax, [rsp+88+40]
+    push rax
+    mov rax, [rbx+8]
+    mov rdi, [rax]
+    mov rsi, r12
+    mov edx, 1
+    mov rcx, r13
+    mov r8, r14
+    mov r9, r15"#;
+    pub const TX0151: &str = r#"    add rsp, 48
+    cmp rax, -240
+    je .Lh3_ws_wb
+    test rax, rax
+    jns .Lh3_ws_nw
+    jmp .Lh3_ws_out
+.Lh3_ws_wb:
+    cmp qword ptr [rsp+88], 0
+    jle .Lh3_ws_next
+    mov rdi, [rbx]
+    mov rsi, [rsp+16]
+    mov rdx, [rsp+88]"#;
+    pub const TX0152: &str = r#".Lh3_ws_next:
+    inc qword ptr [rsp+8]
+    jmp .Lh3_ws_loop
+.Lh3_ws_nw:
+    mov [rsp+80], rax
+    cmp qword ptr [rsp+88], 0
+    jle .Lh3_ws_nw_check
+    mov rdi, [rbx]
+    mov rsi, [rsp+16]
+    mov rdx, [rsp+88]"#;
+    pub const TX0153: &str = r#".Lh3_ws_nw_check:
+    cmp qword ptr [rsp+80], 0
+    je .Lh3_ws_blocked
+    mov rax, [rsp]
+    mov rcx, [rsp+88]
+    mov [rax], rcx
+    mov rax, [rsp+80]
+    jmp .Lh3_ws_out
+.Lh3_ws_blocked:
+    mov rax, -2000000002
+.Lh3_ws_out:
+    add rsp, 112
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lh3_ws_bad:
+    mov rax, -1
+    ret"#;
+    pub const TX0154: &str = r#".Lh3_destroy:
+    push rbx
+    push r12
+    push r13
+    sub rsp, 16
+    mov rbx, rdi
+    cmp qword ptr [rbx+8], 0
+    je .Lh3_des_del
+    mov rax, [rbx+8]
+    cmp [rax+376], rbx
+    jne .Lh3_des_del
+    mov qword ptr [rax+376], 0
+.Lh3_des_del:
+    cmp qword ptr [rbx], 0
+    je .Lh3_des_streams
+    lea rax, [rip + sa_quic_syms]
+    cmp qword ptr [rax+416], 0
+    je .Lh3_des_streams
+    mov rdi, [rbx]"#;
+    pub const TX0155: &str = r#".Lh3_des_streams:
+    mov r12, [rbx+32]
+.Lh3_des_stream_loop:
+    test r12, r12
+    jz .Lh3_des_pending
+    mov r13, [r12+128]
+    mov rax, [r12+8]
+    mov [rsp], rax
+.Lh3_des_hdr_loop:
+    mov rax, [rsp]
+    test rax, rax
+    jz .Lh3_des_hdr_done
+    mov rcx, [rax+16]
+    mov [rsp], rcx
+    mov [rsp+8], rax
+    mov rdi, [rax]
+    call free@PLT
+    mov rax, [rsp+8]
+    mov rdi, [rax+8]
+    call free@PLT
+    mov rdi, [rsp+8]
+    call free@PLT
+    jmp .Lh3_des_hdr_loop
+.Lh3_des_hdr_done:
+    mov rdi, [r12+24]
+    call free@PLT
+    mov rdi, [r12+96]
+    call free@PLT
+    mov rdi, [r12+72]
+    call free@PLT
+    mov rdi, r12
+    call free@PLT
+    mov r12, r13
+    jmp .Lh3_des_stream_loop
+.Lh3_des_pending:
+    mov rdi, [rbx+40]
+    call free@PLT
+    lea rdi, [rip + sa_quic_state]
+    lea rdi, [rdi+1712]
+    mov rsi, [rbx+72]
+    mov edx, 3145728
+    call .Lq_reg_clear
+    mov rdi, rbx
+    call free@PLT
+    add rsp, 16
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const TX0156: &str = r#".Lh3_cb_acked:
+    xor eax, eax
+    ret"#;
+    pub const TX0157: &str = r#".Lh3_cb_close:
+    test rcx, rcx
+    jz .Lh3_cb_close_ret
+    push rbx
+    mov rdi, rcx
+    call .Lh3_get
+    test rax, rax
+    jz .Lh3_cb_close_out
+    mov qword ptr [rax+64], 1
+.Lh3_cb_close_out:
+    pop rbx
+.Lh3_cb_close_ret:
+    xor eax, eax
+    ret"#;
+    pub const TX0158: &str = r#".Lh3_cb_data:
+    test r8, r8
+    jz .Lh3_cb_data_ret
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, r8
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov rdi, rbx
+    mov rsi, r12
+    call .Lh3_ensure
+    test rax, rax
+    jz .Lh3_cb_data_fail
+    lea rdi, [rax+24]
+    mov rsi, r13
+    mov rdx, r14
+    call .Lq_buf_append
+    test eax, eax
+    jz .Lh3_cb_data_fail
+    xor eax, eax
+    jmp .Lh3_cb_data_out
+.Lh3_cb_data_fail:
+    mov rax, -1
+.Lh3_cb_data_out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lh3_cb_data_ret:
+    xor eax, eax
+    ret"#;
+    pub const TX0159: &str = r#".Lh3_cb_begin:
+    test rdx, rdx
+    jz .Lh3_cb_begin_ret
+    push rbx
+    push r12
+    push r13
+    mov rdi, rdx
+    call .Lh3_ensure
+    test rax, rax
+    jz .Lh3_cb_begin_fail
+    xor eax, eax
+    jmp .Lh3_cb_begin_out
+.Lh3_cb_begin_fail:
+    mov rax, -1
+.Lh3_cb_begin_out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lh3_cb_begin_ret:
+    xor eax, eax
+    ret"#;
+    pub const TX0160: &str = r#".Lh3_cb_header:
+    mov rax, [rsp+8]
+    test rax, rax
+    jz .Lh3_cb_hdr_ret0
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 48
+    mov rbx, rax
+    mov r12, rsi
+    mov r13, rcx
+    mov r14, r8
+    mov rdi, rbx
+    mov rsi, r12
+    call .Lh3_ensure
+    test rax, rax
+    jz .Lh3_cb_hdr_fail
+    mov r15, rax
+    mov rdi, r13"#;
+    pub const TX0161: &str = r##"    mov [rsp+16], rax
+    mov [rsp+24], rdx
+    cmp qword ptr [rsp+8], 0
+    je .Lh3_cb_hdr_nb_ok
+    cmp qword ptr [rsp], 0
+    je .Lh3_cb_hdr_fail
+.Lh3_cb_hdr_nb_ok:
+    cmp qword ptr [rsp+24], 0
+    je .Lh3_cb_hdr_vb_ok
+    cmp qword ptr [rsp+16], 0
+    je .Lh3_cb_hdr_fail
+.Lh3_cb_hdr_vb_ok:
+    mov edi, 1
+    mov esi, 24
+    call calloc@PLT
+    test rax, rax
+    jz .Lh3_cb_hdr_fail
+    mov [rsp+32], rax
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    call .Lq_dupz
+    mov rcx, [rsp+32]
+    mov [rcx], rax
+    mov rdi, [rsp+16]
+    mov rsi, [rsp+24]
+    call .Lq_dupz
+    mov rcx, [rsp+32]
+    mov [rcx+8], rax
+    cmp qword ptr [rcx], 0
+    je .Lh3_cb_hdr_oom
+    cmp qword ptr [rcx+8], 0
+    je .Lh3_cb_hdr_oom
+    lea rax, [r15+8]
+.Lh3_cb_hdr_tail:
+    cmp qword ptr [rax], 0
+    je .Lh3_cb_hdr_link
+    mov rax, [rax]
+    lea rax, [rax+16]
+    jmp .Lh3_cb_hdr_tail
+.Lh3_cb_hdr_link:
+    mov rcx, [rsp+32]
+    mov [rax], rcx
+    mov rdi, [rcx]
+    lea rsi, [rip + .Lh3_status_name]
+    call strcmp@PLT
+    test eax, eax
+    jnz .Lh3_cb_hdr_ok
+    mov rcx, [rsp+32]
+    mov rdi, [rcx+8]
+    xor esi, esi
+    mov edx, 10
+    call strtoul@PLT
+    mov [r15+16], rax
+.Lh3_cb_hdr_ok:
+    xor eax, eax
+    jmp .Lh3_cb_hdr_out
+.Lh3_cb_hdr_oom:
+    mov rax, [rsp+32]
+    mov rdi, [rax]
+    call free@PLT
+    mov rax, [rsp+32]
+    mov rdi, [rax+8]
+    call free@PLT
+    mov rdi, [rsp+32]
+    call free@PLT
+.Lh3_cb_hdr_fail:
+    mov rax, -1
+.Lh3_cb_hdr_out:
+    add rsp, 48
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lh3_cb_hdr_ret0:
+    xor eax, eax
+    ret
+.Lh3_status_name: .asciz ":status""##;
+    pub const TX0162: &str = r#".Lh3_cb_end_headers:
+    test rcx, rcx
+    jz .Lh3_cb_eh_ret
+    push rbx
+    push r12
+    push r13
+    mov rbx, rcx
+    mov r12, rsi
+    mov rdi, rbx
+    mov rsi, r12
+    call .Lh3_ensure
+    test rax, rax
+    jz .Lh3_cb_eh_fail
+    cmp qword ptr [rbx+16], 0
+    je .Lh3_cb_eh_ok
+    mov rax, [rbx+48]
+    cmp rax, [rbx+56]
+    jb .Lh3_cb_eh_store
+    mov r13, [rbx+56]
+    test r13, r13
+    jnz .Lh3_cb_eh_grow
+    mov r13, 8
+    jmp .Lh3_cb_eh_realloc
+.Lh3_cb_eh_grow:
+    shl r13, 1
+.Lh3_cb_eh_realloc:
+    mov rdi, [rbx+40]
+    lea rsi, [r13*8]
+    call realloc@PLT
+    test rax, rax
+    jz .Lh3_cb_eh_fail
+    mov [rbx+40], rax
+    mov [rbx+56], r13
+.Lh3_cb_eh_store:
+    mov rax, [rbx+40]
+    mov rcx, [rbx+48]
+    mov [rax+rcx*8], r12
+    inc qword ptr [rbx+48]
+.Lh3_cb_eh_ok:
+    xor eax, eax
+    jmp .Lh3_cb_eh_out
+.Lh3_cb_eh_fail:
+    mov rax, -1
+.Lh3_cb_eh_out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lh3_cb_eh_ret:
+    xor eax, eax
+    ret"#;
+    pub const TX0163: &str = r#".Lh3_cb_end_stream:
+    test rdx, rdx
+    jz .Lh3_cb_es_ret
+    push rbx
+    mov rdi, rdx
+    call .Lh3_get
+    test rax, rax
+    jz .Lh3_cb_es_out
+    mov qword ptr [rax+56], 1
+.Lh3_cb_es_out:
+    pop rbx
+.Lh3_cb_es_ret:
+    xor eax, eax
+    ret"#;
+    pub const TX0164: &str = r#".Lh3_cb_stop:
+    test rcx, rcx
+    jz .Lh3_cb_stop_ret
+    cmp qword ptr [rcx+8], 0
+    je .Lh3_cb_stop_fail
+    push rbx
+    push r12
+    push r13
+    mov rbx, rcx
+    mov r12, rsi
+    mov r13, rdx
+    mov rax, [rbx+8]
+    mov rdi, [rax]
+    mov rsi, r12
+    mov rdx, r13"#;
+    pub const TX0165: &str = r#"    xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lh3_cb_stop_fail:
+    mov rax, -1
+    ret
+.Lh3_cb_stop_ret:
+    xor eax, eax
+    ret"#;
+    pub const TX0166: &str = r#".Lh3_cb_reset:
+    test rcx, rcx
+    jz .Lh3_cb_reset_ret
+    cmp qword ptr [rcx+8], 0
+    je .Lh3_cb_reset_fail
+    push rbx
+    push r12
+    push r13
+    mov rbx, rcx
+    mov r12, rsi
+    mov r13, rdx
+    mov rax, [rbx+8]
+    mov rdi, [rax]
+    mov rsi, r12
+    mov rdx, r13"#;
+    pub const TX0167: &str = r#"    xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lh3_cb_reset_fail:
+    mov rax, -1
+    ret
+.Lh3_cb_reset_ret:
+    xor eax, eax
+    ret"#;
+    pub const TX0168: &str = r#".Lh3_read_data:
+    test r9, r9
+    jz .Lh3_rd_fail
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 16
+    mov rbx, r9
+    mov r12, rdx
+    mov r13, r8
+    mov [rsp], rcx
+    mov rdi, rbx
+    call .Lh3_get
+    test rax, rax
+    jnz .Lh3_rd_have
+    mov dword ptr [r13], 1
+    xor eax, eax
+    jmp .Lh3_rd_out
+.Lh3_rd_have:
+    cmp qword ptr [rsp], 0
+    je .Lh3_rd_zero
+    mov rcx, [rax+80]
+    sub rcx, [rax+88]
+    test rcx, rcx
+    jnz .Lh3_rd_vec
+    mov dword ptr [r13], 1
+.Lh3_rd_zero:
+    xor eax, eax
+    jmp .Lh3_rd_out
+.Lh3_rd_vec:
+    mov rdx, [rax+72]
+    add rdx, [rax+88]
+    mov [r12], rdx
+    mov [r12+8], rcx
+    add [rax+88], rcx
+    mov eax, 1
+.Lh3_rd_out:
+    add rsp, 16
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lh3_rd_fail:
+    mov rax, -1
+    ret"#;
+    pub const TX0169: &str = r#".Lh3_make_callbacks:
+    push rbx
+    mov rbx, rdi
+    xor esi, esi
+    mov edx, 112
+    call memset@PLT
+    lea rax, [rip + .Lh3_cb_acked]
+    mov [rbx], rax
+    lea rax, [rip + .Lh3_cb_close]
+    mov [rbx+8], rax
+    lea rax, [rip + .Lh3_cb_data]
+    mov [rbx+16], rax
+    lea rax, [rip + .Lh3_cb_begin]
+    mov [rbx+32], rax
+    lea rax, [rip + .Lh3_cb_header]
+    mov [rbx+40], rax
+    lea rax, [rip + .Lh3_cb_end_headers]
+    mov [rbx+48], rax
+    lea rax, [rip + .Lh3_cb_stop]
+    mov [rbx+80], rax
+    lea rax, [rip + .Lh3_cb_end_stream]
+    mov [rbx+88], rax
+    lea rax, [rip + .Lh3_cb_reset]
+    mov [rbx+96], rax
+    pop rbx
+    ret"#;
+    pub const TX0170: &str = r#"sa_std_http3_session_create:
+    test rdi, rdi
+    jz .Lq_bad22
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov qword ptr [rbx], 0
+    call .Lqdyn_ensure
+    test eax, eax
+    jz .Lh3_create_unsup
+    mov edi, 1
+    mov esi, 96
+    call calloc@PLT
+    test rax, rax
+    jz .Lh3_create_nomem
+    mov r12, rax
+    lea rdi, [rip + sa_quic_state]
+    lea rdi, [rdi+1712]
+    mov rsi, r12
+    mov edx, 3145728
+    call .Lq_reg_add
+    test rax, rax
+    jz .Lh3_create_reg_fail
+    mov [r12+72], rax
+    mov [rbx], rax
+    xor eax, eax
+    jmp .Lh3_create_out
+.Lh3_create_reg_fail:
+    mov rdi, r12
+    call free@PLT
+.Lh3_create_nomem:
+    mov rax, -12
+    jmp .Lh3_create_out
+.Lh3_create_unsup:
+    mov rax, -1
+.Lh3_create_out:
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const TX0171: &str = r#"sa_std_http3_session_bind:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 176
+    mov r12, rsi
+    call .Lh3_sess_of
+    mov rbx, rax
+    mov rdi, r12
+    call .Lq_conn_of
+    mov r13, rax
+    test rbx, rbx
+    jz .Lh3_bind_bad22
+    test r13, r13
+    jz .Lh3_bind_bad22
+    call .Lqdyn_ensure
+    test eax, eax
+    jz .Lh3_bind_unsup
+    cmp qword ptr [rbx], 0
+    jne .Lh3_bind_bad22
+    cmp qword ptr [r13+376], 0
+    jne .Lh3_bind_bad22
+    mov [rbx+8], r13
+    mov rax, [r13+56]
+    mov [rbx+16], rax
+    lea rdi, [rsp]
+    call .Lh3_make_callbacks
+    lea rdi, [rsp+112]
+    xor esi, esi
+    mov edx, 48
+    call memset@PLT
+    mov qword ptr [rsp+120], 4096
+    mov qword ptr [rsp+128], 4096
+    mov qword ptr [rsp+136], 100
+    mov qword ptr [rsp+160], 0
+    push 0
+    push rbx
+    lea rdi, [rsp+160+16]
+    mov esi, 1
+    lea rdx, [rsp+16]
+    mov ecx, 1
+    lea r8, [rsp+112+16]
+    xor r9d, r9d
+    cmp qword ptr [rbx+16], 0
+    je .Lh3_bind_client"#;
+    pub const TX0172: &str = r#".Lh3_bind_rc:
+    add rsp, 16
+    test eax, eax
+    jnz .Lh3_bind_io
+    mov rax, [rsp+160]
+    mov [rbx], rax
+    mov [r13+376], rbx
+    mov rdi, rbx
+    call .Lh3_maybe_bind
+    xor eax, eax
+    jmp .Lh3_bind_out
+.Lh3_bind_io:
+    mov qword ptr [rbx+8], 0
+    mov rax, -5
+    jmp .Lh3_bind_out
+.Lh3_bind_unsup:
+    mov rax, -1
+    jmp .Lh3_bind_out
+.Lh3_bind_bad22:
+    mov rax, -22
+.Lh3_bind_out:
+    add rsp, 176
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_std_http3_session_destroy:
+    test rdi, rdi
+    jz .Lq_ok0
+    push rbx
+    push r12
+    push r13
+    call .Lh3_sess_of
+    test rax, rax
+    jz .Lh3_destroy_bad22
+    mov rdi, rax
+    call .Lh3_destroy
+    xor eax, eax
+    jmp .Lh3_destroy_out
+.Lh3_destroy_bad22:
+    mov rax, -22
+.Lh3_destroy_out:
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const TX0173: &str = r#"sa_std_http3_submit_request:
+    mov rax, [rsp+32]
+    test rax, rax
+    jz .Lq_bad22
+    mov qword ptr [rax], -1
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 384
+    mov [rsp], rax
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov [rsp+32], r8
+    mov [rsp+40], r9
+    mov rax, [rsp+384+40+8]
+    mov [rsp+64], rax
+    mov rax, [rsp+384+40+16]
+    mov [rsp+48], rax
+    mov rax, [rsp+384+40+24]
+    mov [rsp+56], rax
+    call .Lh3_sess_of
+    mov rbx, rax
+    test rbx, rbx
+    jz .Lh3_req_bad22
+    cmp qword ptr [rbx+16], 0
+    jne .Lh3_req_bad22
+    call .Lqdyn_ensure
+    test eax, eax
+    jz .Lh3_req_unsup
+    cmp qword ptr [rbx+8], 0
+    je .Lh3_req_bad22
+    cmp qword ptr [rsp+16], 0
+    je .Lh3_req_bad22
+    cmp qword ptr [rsp+16], 16777216
+    ja .Lh3_req_bad22
+    cmp qword ptr [rsp+8], 0
+    je .Lh3_req_bad22
+    cmp qword ptr [rsp+32], 0
+    je .Lh3_req_bad22
+    cmp qword ptr [rsp+32], 16777216
+    ja .Lh3_req_bad22
+    cmp qword ptr [rsp+24], 0
+    je .Lh3_req_bad22
+    cmp qword ptr [rsp+64], 0
+    je .Lh3_req_bad22
+    cmp qword ptr [rsp+64], 16777216
+    ja .Lh3_req_bad22
+    cmp qword ptr [rsp+40], 0
+    je .Lh3_req_bad22
+    cmp qword ptr [rsp+56], 16777216
+    ja .Lh3_req_bad22
+    cmp qword ptr [rsp+56], 0
+    je .Lh3_req_args_ok
+    cmp qword ptr [rsp+48], 0
+    je .Lh3_req_bad22
+.Lh3_req_args_ok:
+    mov rdi, [rsp+8]
+    mov rsi, [rsp+16]
+    call .Lq_dupz
+    mov [rsp+72], rax
+    mov rdi, [rsp+24]
+    mov rsi, [rsp+32]
+    call .Lq_dupz
+    mov [rsp+80], rax
+    mov rdi, [rsp+40]
+    mov rsi, [rsp+64]
+    call .Lq_dupz
+    mov [rsp+88], rax
+    mov rdi, [rsp+56]
+    test rdi, rdi
+    jnz .Lh3_req_body_alloc
+    mov edi, 1
+.Lh3_req_body_alloc:
+    call malloc@PLT
+    mov [rsp+96], rax
+    cmp qword ptr [rsp+72], 0
+    je .Lh3_req_nomem
+    cmp qword ptr [rsp+80], 0
+    je .Lh3_req_nomem
+    cmp qword ptr [rsp+88], 0
+    je .Lh3_req_nomem
+    cmp qword ptr [rsp+96], 0
+    je .Lh3_req_nomem
+    cmp qword ptr [rsp+56], 0
+    je .Lh3_req_bound
+    mov rdi, [rsp+96]
+    mov rsi, [rsp+48]
+    mov rdx, [rsp+56]
+    call memcpy@PLT
+.Lh3_req_bound:
+    cmp qword ptr [rbx+24], 0
+    jne .Lh3_req_open
+    mov rdi, rbx
+    call .Lh3_maybe_bind
+.Lh3_req_open:
+    mov qword ptr [rsp+104], -1
+    mov rax, [rbx+8]
+    mov rdi, [rax]
+    lea rsi, [rsp+104]
+    xor edx, edx"#;
+    pub const TX0174: &str = r#"    test eax, eax
+    jnz .Lh3_req_io_free
+    mov rdi, rbx
+    mov rsi, [rsp+104]
+    call .Lh3_ensure
+    test rax, rax
+    jz .Lh3_req_nomem
+    mov r12, rax
+    mov rdi, [r12+72]
+    call free@PLT
+    mov rax, [rsp+96]
+    mov [r12+72], rax
+    mov qword ptr [rsp+96], 0
+    mov rax, [rsp+56]
+    mov [r12+80], rax
+    mov qword ptr [r12+88], 0
+    lea rdi, [rsp+112]
+    mov rsi, [rsp+56]
+    call .Lh3_fmt_u64
+    mov [rsp+136], rax
+    lea rdi, [rsp+144]
+    xor esi, esi
+    mov edx, 200
+    call memset@PLT
+    lea rax, [rip + .Lh3_nv_method]
+    mov [rsp+144], rax
+    mov rax, [rsp+72]
+    mov [rsp+152], rax
+    mov qword ptr [rsp+160], 7
+    mov rax, [rsp+16]
+    mov [rsp+168], rax
+    lea rax, [rip + .Lh3_nv_scheme]
+    mov [rsp+184], rax
+    lea rax, [rip + .Lh3_nv_https]
+    mov [rsp+192], rax
+    mov qword ptr [rsp+200], 7
+    mov qword ptr [rsp+208], 5
+    lea rax, [rip + .Lh3_nv_authority]
+    mov [rsp+224], rax
+    mov rax, [rsp+80]
+    mov [rsp+232], rax
+    mov qword ptr [rsp+240], 10
+    mov rax, [rsp+32]
+    mov [rsp+248], rax
+    lea rax, [rip + .Lh3_nv_path]
+    mov [rsp+264], rax
+    mov rax, [rsp+88]
+    mov [rsp+272], rax
+    mov qword ptr [rsp+280], 5
+    mov rax, [rsp+64]
+    mov [rsp+288], rax
+    lea rax, [rip + .Lh3_nv_clen]
+    mov [rsp+304], rax
+    lea rax, [rsp+112]
+    mov [rsp+312], rax
+    mov qword ptr [rsp+320], 14
+    mov rax, [rsp+136]
+    mov [rsp+328], rax
+    lea rax, [rip + .Lh3_read_data]
+    mov [rsp+344], rax
+    xor r8d, r8d
+    cmp qword ptr [rsp+56], 0
+    je .Lh3_req_submit
+    lea r8, [rsp+344]
+.Lh3_req_submit:
+    mov rdi, [rbx]
+    mov rsi, [rsp+104]
+    lea rdx, [rsp+144]
+    mov ecx, 5
+    xor r9d, r9d"#;
+    pub const TX0175: &str = r##"    mov r13d, eax
+    mov rdi, [rsp+72]
+    call free@PLT
+    mov rdi, [rsp+80]
+    call free@PLT
+    mov rdi, [rsp+88]
+    call free@PLT
+    test r13d, r13d
+    jnz .Lh3_req_io
+    mov rax, [rsp]
+    mov rcx, [rsp+104]
+    mov [rax], rcx
+    xor eax, eax
+    jmp .Lh3_req_out
+.Lh3_req_io_free:
+    mov rdi, [rsp+72]
+    call free@PLT
+    mov rdi, [rsp+80]
+    call free@PLT
+    mov rdi, [rsp+88]
+    call free@PLT
+    mov rdi, [rsp+96]
+    call free@PLT
+.Lh3_req_io:
+    mov rax, -5
+    jmp .Lh3_req_out
+.Lh3_req_nomem:
+    mov rdi, [rsp+72]
+    call free@PLT
+    mov rdi, [rsp+80]
+    call free@PLT
+    mov rdi, [rsp+88]
+    call free@PLT
+    mov rdi, [rsp+96]
+    call free@PLT
+    mov rax, -12
+    jmp .Lh3_req_out
+.Lh3_req_unsup:
+    mov rax, -1
+    jmp .Lh3_req_out
+.Lh3_req_bad22:
+    mov rax, -22
+.Lh3_req_out:
+    add rsp, 384
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lh3_nv_method: .asciz ":method"
+.Lh3_nv_scheme: .asciz ":scheme"
+.Lh3_nv_https: .asciz "https"
+.Lh3_nv_authority: .asciz ":authority"
+.Lh3_nv_path: .asciz ":path"
+.Lh3_nv_clen: .asciz "content-length""##;
+    pub const TX0176: &str = r#"sa_std_http3_server_next_request:
+    test rsi, rsi
+    jz .Lq_bad22
+    mov qword ptr [rsi], -1
+    push rbx
+    push r12
+    push r13
+    mov r12, rsi
+    call .Lh3_sess_of
+    mov rbx, rax
+    test rbx, rbx
+    jz .Lh3_next_bad22
+    cmp qword ptr [rbx+16], 0
+    je .Lh3_next_bad22
+    cmp qword ptr [rbx+48], 0
+    je .Lh3_next_again
+    mov rax, [rbx+40]
+    mov rax, [rax]
+    mov [r12], rax
+    mov rdi, [rbx+40]
+    lea rsi, [rdi+8]
+    mov rdx, [rbx+48]
+    dec rdx
+    shl rdx, 3
+    call memmove@PLT
+    dec qword ptr [rbx+48]
+    xor eax, eax
+    jmp .Lh3_next_out
+.Lh3_next_again:
+    mov rax, -11
+    jmp .Lh3_next_out
+.Lh3_next_bad22:
+    mov rax, -22
+.Lh3_next_out:
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;

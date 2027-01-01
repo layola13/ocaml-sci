@@ -1,0 +1,868 @@
+// sart round17 line5 regen: sa_interp::interp piece 25/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+    pub fn nhc_ai(&self, name: &str, args: &Vec<TValue>, i: usize)
+        -> Result<i64, Flow> {
+        Ok(to_int64(&self.need(name, args, i)?))
+    }
+
+    pub fn nhc_bytes(&mut self, name: &str, args: &Vec<TValue>,
+                 pi: usize, li: usize) -> Result<Vec<u8>, Flow> {
+        let ptr = self.need(name, args, pi)?;
+        let len = self.nhc_ai(name, args, li)?;
+        self.bytes_of_ptr(&ptr, len)
+    }
+
+    pub fn nhc_store(&mut self, name: &str, args: &Vec<TValue>,
+                 i: usize, ty: PrimType, v: i64)
+        -> Result<(), Flow> {
+        let ptr = self.need(name, args, i)?;
+        self.mem_store(&ptr, ty, &TValue::VInt(v))
+    }
+
+    pub fn nhc_copyin(&mut self, name: &str, args: &Vec<TValue>,
+                  i: usize, data: &Vec<u8>) -> Result<(), Flow> {
+        let ptr = self.need(name, args, i)?;
+        let n = data.len() as i64;
+        self.bytes_to_ptr(&ptr, data, n)
+    }
+
+    pub fn nhc_null(&self, name: &str, args: &Vec<TValue>, i: usize)
+        -> Result<bool, Flow> {
+        Ok(self.nhc_ai(name, args, i)? == 0)
+    }
+
+    pub fn nhc_fallible(&self, status: i64, v: i64) -> TValue {
+        TValue::VFallible(status, vec![TValue::VInt(v)])
+    }
+
+    pub fn nhc_alloc_addr(&mut self, na: NhcAddr) -> i64 {
+        let h = self.fs_next;
+        self.fs_next += 1;
+        let mut g = NHC.lock();
+        g.addrs.insert((self.nhc_id, h), na);
+        h
+    }
+
+    pub fn nhc_opt_set(&self, h: i64, key: &str, v: i64) {
+        let mut g = NHC.lock();
+        g.opts.insert((self.nhc_id, h, String::from(key)), v);
+    }
+
+    pub fn nhc_opt_get(&self, h: i64, key: &str) -> i64 {
+        let g = NHC.lock();
+        match g.opts.get(&(self.nhc_id, h, String::from(key))) {
+            Some(v) => *v,
+            None => 0,
+        }
+    }
+
+    pub fn nhc_stream_clone(&self, h: i64) -> Option<TcpStream> {
+        let g = NHC.lock();
+        match g.streams.get(&(self.nhc_id, h)) {
+            Some(s) => match s.try_clone() {
+                Ok(c) => Some(c),
+                Err(_) => None,
+            },
+            None => None,
+        }
+    }
+
+    pub fn nhc_listener_clone(&self, h: i64) -> Option<TcpListener> {
+        let g = NHC.lock();
+        match g.listeners.get(&(self.nhc_id, h)) {
+            Some(s) => match s.try_clone() {
+                Ok(c) => Some(c),
+                Err(_) => None,
+            },
+            None => None,
+        }
+    }
+
+    pub fn nhc_udp_clone(&self, h: i64) -> Option<UdpSocket> {
+        let g = NHC.lock();
+        match g.udps.get(&(self.nhc_id, h)) {
+            Some(s) => match s.try_clone() {
+                Ok(c) => Some(c),
+                Err(_) => None,
+            },
+            None => None,
+        }
+    }
+
+    pub fn nhc_has_stream(&self, h: i64) -> bool {
+        NHC.lock().streams.contains_key(&(self.nhc_id, h))
+    }
+
+    pub fn nhc_has_listener(&self, h: i64) -> bool {
+        NHC.lock().listeners
+            .contains_key(&(self.nhc_id, h))
+    }
+
+    pub fn nhc_has_udp(&self, h: i64) -> bool {
+        NHC.lock().udps.contains_key(&(self.nhc_id, h))
+    }
+
+    pub fn nhc_get_addr(&self, h: i64) -> Option<NhcAddr> {
+        let g = NHC.lock();
+        match g.addrs.get(&(self.nhc_id, h)) {
+            Some(a) => Some(a.clone()),
+            None => None,
+        }
+    }
+
+    // Returns None for names outside this subset (caller keeps
+    // the original unknown-extern fallback).
+    pub fn call_builtin_nhc(&mut self, name: &str, args: &Vec<TValue>)
+        -> Option<Result<TValue, Flow>> {
+        let r = self.call_builtin_nhc_inner(name, args);
+        match r {
+            NhcOut::Miss => None,
+            NhcOut::Hit(v) => Some(v),
+        }
+    }
+
+    pub fn call_builtin_nhc_inner(&mut self, name: &str,
+                              args: &Vec<TValue>) -> NhcOut {
+        match name {
+            // ---- crypto (interp.ml 26278-26460) ----
+            sa_base::__INTERN_1717 | sa_base::__INTERN_1599 | sa_base::__INTERN_1626 | sa_base::__INTERN_1330
+            | sa_base::__INTERN_1331 => {
+                return NhcOut::Hit(self.nhc_digest_arm(name, args));
+            }
+            sa_base::__INTERN_1707 | sa_base::__INTERN_1590 | sa_base::__INTERN_1591 => {
+                return NhcOut::Hit(self.nhc_hmac_arm(name, args));
+            }
+            sa_base::__INTERN_968 | sa_base::__INTERN_1318 => {
+                return NhcOut::Hit(self.nhc_hmac_hex_arm(name, args));
+            }
+            sa_base::__INTERN_642 => {
+                return NhcOut::Hit(self.nhc_pbkdf2_arm(name, args));
+            }
+            sa_base::__INTERN_1152 => {
+                return NhcOut::Hit(self.nhc_hkdf_arm(name, args));
+            }
+            sa_base::__INTERN_1100 => {
+                return NhcOut::Hit(self.nhc_random_arm(name, args));
+            }
+            sa_base::__INTERN_817 => {
+                return NhcOut::Hit(self.nhc_timing_arm(name, args));
+            }
+            sa_base::__INTERN_749 => {
+                return NhcOut::Hit(self.nhc_b64url_enc_arm(name, args));
+            }
+            sa_base::__INTERN_748 => {
+                return NhcOut::Hit(self.nhc_b64url_dec_arm(name, args));
+            }
+            // ---- net pure: hash/ws/url (22702-22992) ----
+            sa_base::__INTERN_1170 | sa_base::__INTERN_410
+            | sa_base::__INTERN_643 => {
+                return NhcOut::Hit(self.nhc_net_hash_arm(name, args));
+            }
+            sa_base::__INTERN_1220 => {
+                return NhcOut::Hit(self.nhc_ws_accept_arm(name, args));
+            }
+            sa_base::__INTERN_647 => {
+                return NhcOut::Hit(self.nhc_ws_parse_arm(name, args));
+            }
+            sa_base::__INTERN_1472 => {
+                return NhcOut::Hit(self.nhc_ws_unmask_arm(name, args));
+            }
+            sa_base::__INTERN_1178
+            | sa_base::__INTERN_1539 => {
+                return NhcOut::Hit(self.nhc_ws_build_arm(name, args));
+            }
+            sa_base::__INTERN_1002 => {
+                return NhcOut::Hit(self.nhc_url_parse_arm(name, args));
+            }
+            // ---- ip ascii (24631-24831) ----
+            sa_base::__INTERN_128 | sa_base::__INTERN_129
+            | sa_base::__INTERN_59
+            | sa_base::__INTERN_209 => {
+                return NhcOut::Hit(self.nhc_ip_parse_arm(name, args));
+            }
+            sa_base::__INTERN_223 | sa_base::__INTERN_224
+            | sa_base::__INTERN_92
+            | sa_base::__INTERN_188 => {
+                return NhcOut::Hit(self.nhc_ip_format_arm(name, args));
+            }
+            // ---- net error codes (26536-26558) ----
+            sa_base::__INTERN_568 => {
+                return NhcOut::Hit(self.nhc_err_code_arm(name, args, 0));
+            }
+            sa_base::__INTERN_409
+            | sa_base::__INTERN_383 => {
+                return NhcOut::Hit(self.nhc_err_code_arm(name, args, 1));
+            }
+            sa_base::__INTERN_471 => {
+                return NhcOut::Hit(self.nhc_err_code_arm(name, args, 2));
+            }
+            sa_base::__INTERN_923 => {
+                return NhcOut::Hit(Ok(TValue::VInt(1)));
+            }
+            sa_base::__INTERN_878 => {
+                return NhcOut::Hit(self.nhc_err_name_arm(name, args));
+            }
+            sa_base::__INTERN_1277 => {
+                return NhcOut::Hit(self.nhc_hostname_arm(name, args));
+            }
+            _ => {}
+        }
+        // net/http arms live in the second dispatch (same file)
+        self.call_builtin_nhc_net(name, args)
+    }
+
+    pub fn nhc_digest_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let dlen = self.nhc_ai(name, args, 1)?;
+        if self.nhc_null(name, args, 2)? {
+            return Ok(TValue::VInt(1));
+        }
+        if dlen > 0 && self.nhc_null(name, args, 0)? {
+            return Ok(TValue::VInt(1));
+        }
+        let ptr = self.need(name, args, 0)?;
+        match self.bytes_of_ptr(&ptr, dlen) {
+            Ok(data) => {
+                let digest = nhc_digest(name, &data);
+                match self.nhc_copyin(name, args, 2, &digest) {
+                    Ok(()) => Ok(TValue::VInt(0)),
+                    Err(_) => Ok(TValue::VInt(1)),
+                }
+            }
+            Err(_) => Ok(TValue::VInt(1)),
+        }
+    }
+
+    pub fn nhc_hmac_of(&self, name: &str, key: &Vec<u8>,
+                   msg: &Vec<u8>) -> Vec<u8> {
+        if name.contains("sha1") {
+            nhc_hmac(64, 1, key, msg)
+        } else if name.contains("sha512") {
+            nhc_hmac(128, 512, key, msg)
+        } else {
+            nhc_hmac(64, 256, key, msg)
+        }
+    }
+
+    pub fn nhc_hmac_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let klen = self.nhc_ai(name, args, 1)?;
+        let mlen = self.nhc_ai(name, args, 3)?;
+        if self.nhc_null(name, args, 4)? {
+            return Ok(TValue::VInt(1));
+        }
+        if (klen > 0 && self.nhc_null(name, args, 0)?)
+            || (mlen > 0 && self.nhc_null(name, args, 2)?)
+        {
+            return Ok(TValue::VInt(1));
+        }
+        let key = match self.nhc_bytes(name, args, 0, 1) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let msg = match self.nhc_bytes(name, args, 2, 3) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let digest = self.nhc_hmac_of(name, &key, &msg);
+        match self.nhc_copyin(name, args, 4, &digest) {
+            Ok(()) => Ok(TValue::VInt(0)),
+            Err(_) => Ok(TValue::VInt(1)),
+        }
+    }
+
+    pub fn nhc_hmac_hex_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let klen = self.nhc_ai(name, args, 1)?;
+        let mlen = self.nhc_ai(name, args, 3)?;
+        let cap = self.nhc_ai(name, args, 5)?;
+        let need_len: i64 = if name == sa_base::__INTERN_968 {
+            40
+        } else {
+            64
+        };
+        if self.nhc_null(name, args, 6)? {
+            return Ok(TValue::VInt(1));
+        }
+        self.nhc_store(name, args, 6, PrimType::U64, need_len)?;
+        if cap < need_len {
+            return Ok(TValue::VInt(9));
+        }
+        if (klen > 0 && self.nhc_null(name, args, 0)?)
+            || (mlen > 0 && self.nhc_null(name, args, 2)?)
+            || self.nhc_null(name, args, 4)?
+        {
+            return Ok(TValue::VInt(1));
+        }
+        let key = match self.nhc_bytes(name, args, 0, 1) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let msg = match self.nhc_bytes(name, args, 2, 3) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let hex = nhc_hex_lower(&self.nhc_hmac_of(name, &key, &msg));
+        match self.nhc_copyin(name, args, 4, &hex) {
+            Ok(()) => Ok(TValue::VInt(0)),
+            Err(_) => Ok(TValue::VInt(1)),
+        }
+    }
+
+    pub fn nhc_pbkdf2_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let pwlen = self.nhc_ai(name, args, 1)?;
+        let slen = self.nhc_ai(name, args, 3)?;
+        let iterations = self.nhc_ai(name, args, 4)?;
+        let out_len = self.nhc_ai(name, args, 6)?;
+        if iterations < 1 || out_len < 0 {
+            return Ok(TValue::VInt(1));
+        }
+        if out_len > 0 && self.nhc_null(name, args, 5)? {
+            return Ok(TValue::VInt(1));
+        }
+        if (pwlen > 0 && self.nhc_null(name, args, 0)?)
+            || (slen > 0 && self.nhc_null(name, args, 2)?)
+        {
+            return Ok(TValue::VInt(1));
+        }
+        let pw = match self.nhc_bytes(name, args, 0, 1) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let salt = match self.nhc_bytes(name, args, 2, 3) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        if out_len == 0 {
+            return Ok(TValue::VInt(0));
+        }
+        let mut out: Vec<u8> = Vec::new();
+        let mut block: i64 = 1;
+        while (out.len() as i64) < out_len {
+            let mut msg = salt.clone();
+            let mut j: usize = 0;
+            while j < 4 {
+                msg.push(((block >> (8 * (3 - j))) & 0xFF) as u8);
+                j += 1;
+            }
+            let mut u = nhc_hmac(64, 256, &pw, &msg);
+            let mut t = u.clone();
+            let mut it: i64 = 2;
+            while it <= iterations {
+                u = nhc_hmac(64, 256, &pw, &u);
+                let mut i: usize = 0;
+                while i < 32 {
+                    t[i] = t[i] ^ u[i];
+                    i += 1;
+                }
+                it += 1;
+            }
+            let mut i: usize = 0;
+            while i < t.len() {
+                out.push(t[i]);
+                i += 1;
+            }
+            block += 1;
+        }
+        out.truncate(out_len as usize);
+        match self.nhc_copyin(name, args, 5, &out) {
+            Ok(()) => Ok(TValue::VInt(0)),
+            Err(_) => Ok(TValue::VInt(1)),
+        }
+    }
+
+    pub fn nhc_hkdf_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let slen = self.nhc_ai(name, args, 1)?;
+        let ilen = self.nhc_ai(name, args, 3)?;
+        let flen = self.nhc_ai(name, args, 5)?;
+        let out_len = self.nhc_ai(name, args, 7)?;
+        if out_len < 0 || out_len > 255 * 32 {
+            return Ok(TValue::VInt(1));
+        }
+        if out_len > 0 && self.nhc_null(name, args, 6)? {
+            return Ok(TValue::VInt(1));
+        }
+        if (slen > 0 && self.nhc_null(name, args, 0)?)
+            || (ilen > 0 && self.nhc_null(name, args, 2)?)
+            || (flen > 0 && self.nhc_null(name, args, 4)?)
+        {
+            return Ok(TValue::VInt(1));
+        }
+        let salt0 = match self.nhc_bytes(name, args, 0, 1) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let ikm = match self.nhc_bytes(name, args, 2, 3) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let info = match self.nhc_bytes(name, args, 4, 5) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        if out_len == 0 {
+            return Ok(TValue::VInt(0));
+        }
+        let salt = if salt0.is_empty() {
+            vec![0u8; 32]
+        } else {
+            salt0
+        };
+        let prk = nhc_hmac(64, 256, &salt, &ikm);
+        let mut out: Vec<u8> = Vec::new();
+        let mut prev: Vec<u8> = Vec::new();
+        let mut counter: u8 = 1;
+        while (out.len() as i64) < out_len {
+            let mut msg = prev.clone();
+            let mut i: usize = 0;
+            while i < info.len() {
+                msg.push(info[i]);
+                i += 1;
+            }
+            msg.push(counter);
+            prev = nhc_hmac(64, 256, &prk, &msg);
+            i = 0;
+            while i < prev.len() {
+                out.push(prev[i]);
+                i += 1;
+            }
+            counter += 1;
+        }
+        out.truncate(out_len as usize);
+        match self.nhc_copyin(name, args, 6, &out) {
+            Ok(()) => Ok(TValue::VInt(0)),
+            Err(_) => Ok(TValue::VInt(1)),
+        }
+    }
+
+    pub fn nhc_random_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let len = self.nhc_ai(name, args, 1)?;
+        if len == 0 {
+            return Ok(TValue::VInt(0));
+        }
+        if self.nhc_null(name, args, 0)? {
+            return Ok(TValue::VInt(1));
+        }
+        if len < 0 {
+            return Ok(TValue::VInt(6));
+        }
+        let mut data: Vec<u8> = vec![0u8; len as usize];
+        let filled = match std::fs::File::open(sa_base::__INTERN_1296) {
+            Ok(mut f) => match f.read_exact(&mut data) {
+                Ok(()) => true,
+                Err(_) => false,
+            },
+            Err(_) => false,
+        };
+        if !filled {
+            return Ok(TValue::VInt(6));
+        }
+        match self.nhc_copyin(name, args, 0, &data) {
+            Ok(()) => Ok(TValue::VInt(0)),
+            Err(_) => Ok(TValue::VInt(6)),
+        }
+    }
+
+    pub fn nhc_timing_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        if self.nhc_null(name, args, 4)? {
+            return Ok(TValue::VInt(1));
+        }
+        self.nhc_store(name, args, 4, PrimType::U32, 0)?;
+        let a = match self.nhc_bytes(name, args, 0, 1) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let b = match self.nhc_bytes(name, args, 2, 3) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        if a == b {
+            self.nhc_store(name, args, 4, PrimType::U32, 1)?;
+        }
+        Ok(TValue::VInt(0))
+    }
+
+    pub fn nhc_b64url_enc_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let dlen = self.nhc_ai(name, args, 1)?;
+        if dlen < 0 || (dlen > 0 && self.nhc_null(name, args, 0)?) {
+            return Ok(TValue::VInt(1));
+        }
+        if self.nhc_null(name, args, 4)? {
+            return Ok(TValue::VInt(1));
+        }
+        let data = match self.nhc_bytes(name, args, 0, 1) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let enc = nhc_b64(&data, true);
+        self.nhc_store(name, args, 4, PrimType::U64,
+                       enc.len() as i64)?;
+        let cap = self.nhc_ai(name, args, 3)?;
+        if (enc.len() as u64) > (cap as u64) {
+            return Ok(TValue::VInt(9));
+        }
+        if self.nhc_null(name, args, 2)? {
+            return Ok(TValue::VInt(1));
+        }
+        match self.nhc_copyin(name, args, 2, &enc) {
+            Ok(()) => Ok(TValue::VInt(0)),
+            Err(_) => Ok(TValue::VInt(1)),
+        }
+    }
+
+    pub fn nhc_b64url_dec_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let dlen0 = self.nhc_ai(name, args, 1)?;
+        if dlen0 < 0 || (dlen0 > 0 && self.nhc_null(name, args, 0)?) {
+            return Ok(TValue::VInt(1));
+        }
+        let raw = match self.nhc_bytes(name, args, 0, 1) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let mut n = raw.len();
+        while n > 0 && raw[n - 1] == b'=' {
+            n -= 1;
+        }
+        let data: Vec<u8> = raw[..n].to_vec();
+        if self.nhc_null(name, args, 4)? {
+            return Ok(TValue::VInt(1));
+        }
+        if n % 4 == 1 {
+            return Ok(TValue::VInt(1));
+        }
+        let need_len = (n / 4) * 3
+            + match n % 4 { 2 => 1, 3 => 2, _ => 0 };
+        self.nhc_store(name, args, 4, PrimType::U64,
+                       need_len as i64)?;
+        let cap = self.nhc_ai(name, args, 3)?;
+        if (need_len as u64) > (cap as u64) {
+            return Ok(TValue::VInt(9));
+        }
+        if self.nhc_null(name, args, 2)? {
+            return Ok(TValue::VInt(1));
+        }
+        // group-wise: valid prefix is written before a bad group
+        let mut out: Vec<u8> = Vec::new();
+        let mut bad = false;
+        let mut i: usize = 0;
+        while i < n && !bad {
+            let take = if n - i < 4 { n - i } else { 4 };
+            match nhc_b64url_group(&data, i, take) {
+                Some(dec) => {
+                    let mut j: usize = 0;
+                    while j < dec.len() {
+                        out.push(dec[j]);
+                        j += 1;
+                    }
+                }
+                None => {
+                    bad = true;
+                }
+            }
+            i += take;
+        }
+        match self.nhc_copyin(name, args, 2, &out) {
+            Ok(()) => Ok(TValue::VInt(if bad { 1 } else { 0 })),
+            Err(_) => Ok(TValue::VInt(1)),
+        }
+    }
+
+    pub fn nhc_net_hash_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let cap = self.nhc_ai(name, args, 3)?;
+        self.nhc_store(name, args, 4, PrimType::U64, 0)?;
+        let (need_cap, hex_len): (i64, usize) = match name {
+            sa_base::__INTERN_410 => (32, 32),
+            sa_base::__INTERN_643 => (12, 12),
+            _ => (64, 64),
+        };
+        if cap < need_cap {
+            return Ok(TValue::VInt(9));
+        }
+        let input = match self.nhc_bytes(name, args, 0, 1) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(6)),
+        };
+        let digest = if name == sa_base::__INTERN_410 {
+            nhc_md5(&input)
+        } else {
+            nhc_sha256(&input)
+        };
+        let mut hex = nhc_hex_lower(&digest);
+        hex.truncate(hex_len);
+        match self.nhc_copyin(name, args, 2, &hex) {
+            Ok(()) => {
+                self.nhc_store(name, args, 4, PrimType::U64,
+                               hex_len as i64)?;
+                Ok(TValue::VInt(0))
+            }
+            Err(_) => Ok(TValue::VInt(6)),
+        }
+    }
+
+    pub fn nhc_ws_accept_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let cap = self.nhc_ai(name, args, 3)?;
+        self.nhc_store(name, args, 4, PrimType::U64, 0)?;
+        if cap < 28 {
+            return Ok(TValue::VInt(9));
+        }
+        let mut key = match self.nhc_bytes(name, args, 0, 1) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let guid: Vec<u8> =
+            b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11".to_vec();
+        let mut i: usize = 0;
+        while i < guid.len() {
+            key.push(guid[i]);
+            i += 1;
+        }
+        let accept = nhc_b64(&nhc_sha1(&key), false);
+        match self.nhc_copyin(name, args, 2, &accept) {
+            Ok(()) => {
+                self.nhc_store(name, args, 4, PrimType::U64,
+                               accept.len() as i64)?;
+                Ok(TValue::VInt(0))
+            }
+            Err(_) => Ok(TValue::VInt(1)),
+        }
+    }
+
+    pub fn nhc_ws_parse_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let data = match self.nhc_bytes(name, args, 0, 1) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(9)),
+        };
+        let n = data.len();
+        if n < 2 {
+            return Ok(TValue::VInt(9));
+        }
+        let b0 = data[0];
+        let b1 = data[1];
+        let fin = b0 & 0x80 != 0;
+        let opcode = b0 & 0x0F;
+        let masked = b1 & 0x80 != 0;
+        let plen0 = (b1 & 0x7F) as i64;
+        let (plen, idx): (i64, i64) = if plen0 < 126 {
+            (plen0, 2)
+        } else if plen0 == 126 {
+            if n < 4 {
+                (-1, -1)
+            } else {
+                (((data[2] as i64) << 8) | data[3] as i64, 4)
+            }
+        } else if n < 10 {
+            (-1, -1)
+        } else {
+            let mut raw: i64 = 0;
+            let mut i: usize = 0;
+            while i < 8 {
+                raw = (raw << 8) | data[2 + i] as i64;
+                i += 1;
+            }
+            if raw < 0 || raw > 100000000 {
+                (-1, -1)
+            } else {
+                (raw, 10)
+            }
+        };
+        if plen < 0 {
+            return Ok(TValue::VInt(9));
+        }
+        let mask: Vec<u8> = if masked {
+            if (n as i64) < idx + 4 {
+                return Ok(TValue::VInt(9));
+            }
+            data[idx as usize..(idx + 4) as usize].to_vec()
+        } else {
+            vec![0u8; 4]
+        };
+        let pstart = if masked { idx + 4 } else { idx };
+        if (n as i64) < pstart + plen {
+            return Ok(TValue::VInt(9));
+        }
+        let r = (|| -> Result<(), Flow> {
+            self.nhc_store(name, args, 2, PrimType::U8,
+                           if fin { 1 } else { 0 })?;
+            self.nhc_store(name, args, 3, PrimType::U8,
+                           opcode as i64)?;
+            self.nhc_store(name, args, 4, PrimType::U8,
+                           if masked { 1 } else { 0 })?;
+            self.nhc_store(name, args, 5, PrimType::U64, pstart)?;
+            self.nhc_store(name, args, 6, PrimType::U64, plen)?;
+            self.nhc_store(name, args, 7, PrimType::U64,
+                           pstart + plen)?;
+            self.nhc_copyin(name, args, 8, &mask)
+        })();
+        match r {
+            Ok(()) => Ok(TValue::VInt(0)),
+            Err(_) => Ok(TValue::VInt(9)),
+        }
+    }
+
+    pub fn nhc_ws_unmask_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let plen = self.nhc_ai(name, args, 1)?;
+        let payload = match self.nhc_bytes(name, args, 0, 1) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let mptr = self.need(name, args, 2)?;
+        let mask = match self.bytes_of_ptr(&mptr, 4) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        if plen < 0 || mask.len() < 4 {
+            return Ok(TValue::VInt(1));
+        }
+        let mut out: Vec<u8> = Vec::new();
+        let mut i: usize = 0;
+        while i < payload.len() {
+            out.push(payload[i] ^ mask[i % 4]);
+            i += 1;
+        }
+        match self.nhc_copyin(name, args, 0, &out) {
+            Ok(()) => Ok(TValue::VInt(0)),
+            Err(_) => Ok(TValue::VInt(1)),
+        }
+    }
+
+    pub fn nhc_ws_build_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let is_build = name == sa_base::__INTERN_1178;
+        let opcode = (self.nhc_ai(name, args, 0)? & 0x0F) as u8;
+        let fin = self.nhc_ai(name, args, 1)? != 0;
+        let plen = self.nhc_ai(name, args, 3)?;
+        let out_idx = if is_build { 5 } else { 4 };
+        let cap = self.nhc_ai(name, args, if is_build { 6 } else { 5 })?;
+        let outlen_idx = if is_build { 7 } else { 6 };
+        self.nhc_store(name, args, outlen_idx, PrimType::U64, 0)?;
+        let payload = match self.nhc_bytes(name, args, 2, 3) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        if plen < 0 {
+            return Ok(TValue::VInt(1));
+        }
+        let mask_opt: Option<Vec<u8>> = if is_build
+            && args.len() > 4
+        {
+            let mv = args[4].clone();
+            match self.decode_ptr(&mv) {
+                Some(_) => match self.bytes_of_ptr(&mv, 4) {
+                    Ok(v) => Some(v),
+                    Err(_) => return Ok(TValue::VInt(1)),
+                },
+                None => None,
+            }
+        } else {
+            None
+        };
+        let masked = is_build && mask_opt.is_some();
+        let header_len = 1
+            + if plen < 126 { 1 } else if plen <= 0xFFFF { 3 } else { 9 }
+            + if masked { 4 } else { 0 };
+        let total = header_len + plen;
+        if total > cap {
+            return Ok(TValue::VInt(9));
+        }
+        let mut buf: Vec<u8> = Vec::new();
+        buf.push((if fin { 0x80 } else { 0 }) | opcode);
+        let mbit: i64 = if masked { 0x80 } else { 0 };
+        if plen < 126 {
+            buf.push((mbit | plen) as u8);
+        } else if plen <= 0xFFFF {
+            buf.push((mbit | 126) as u8);
+            buf.push(((plen >> 8) & 0xFF) as u8);
+            buf.push((plen & 0xFF) as u8);
+        } else {
+            buf.push((mbit | 127) as u8);
+            let mut i: i64 = 0;
+            while i < 8 {
+                buf.push(((plen >> (8 * (7 - i))) & 0xFF) as u8);
+                i += 1;
+            }
+        }
+        match &mask_opt {
+            Some(mask) if masked => {
+                let mut i: usize = 0;
+                while i < 4 {
+                    buf.push(mask[i]);
+                    i += 1;
+                }
+                i = 0;
+                while i < payload.len() {
+                    buf.push(payload[i] ^ mask[i % 4]);
+                    i += 1;
+                }
+            }
+            _ => {
+                let mut i: usize = 0;
+                while i < payload.len() {
+                    buf.push(payload[i]);
+                    i += 1;
+                }
+            }
+        }
+        match self.nhc_copyin(name, args, out_idx, &buf) {
+            Ok(()) => {
+                self.nhc_store(name, args, outlen_idx,
+                               PrimType::U64, total)?;
+                Ok(TValue::VInt(0))
+            }
+            Err(_) => Ok(TValue::VInt(1)),
+        }
+    }
+
+    pub fn nhc_url_copy_out(&mut self, name: &str, args: &Vec<TValue>,
+                        src: &Vec<u8>, out_idx: usize,
+                        cap_idx: usize, len_idx: usize)
+        -> Result<bool, Flow> {
+        // sci copyOut: len cleared first, null out skips copy,
+        // cap is u64 (negative i64 = huge); false = truncated
+        let present = |it: &Interp, idx: usize| -> bool {
+            if idx >= args.len() {
+                false
+            } else {
+                !is_null(&args[idx])
+                    && it.decode_ptr(&args[idx]).is_some()
+            }
+        };
+        if present(self, len_idx) {
+            self.nhc_store(name, args, len_idx, PrimType::U64, 0)?;
+        }
+        if present(self, out_idx) {
+            let cap = self.nhc_ai(name, args, cap_idx)?;
+            if cap >= 0 && (src.len() as i64) > cap {
+                return Ok(false);
+            }
+            self.nhc_copyin(name, args, out_idx, src)?;
+        }
+        if present(self, len_idx) {
+            self.nhc_store(name, args, len_idx, PrimType::U64,
+                           src.len() as i64)?;
+        }
+        Ok(true)
+    }
+}

@@ -1,0 +1,791 @@
+// sart round17 line5 regen: sa_opt::dataflow2 piece 1/3
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
+pub fn imm_of(v: &Value) -> Option<i64> {
+    match v { Value::Imm(n) => Some(*n), Value::Imm_u(n) => Some(*n), _ => None }
+}
+
+// ---- inst_reads_writes (1891-1954), dependency, already round4 ----
+// OCaml builds reads/writes by cons, so both lists are in reverse
+// mention order; restored here (membership is all the passes use,
+// but callers elsewhere may observe order).
+pub fn inst_reads_writes(inst: &Instruction) -> (Vec<String>, Vec<String>) {
+    let mut reads: Vec<String> = Vec::new();
+    let mut writes: Vec<String> = Vec::new();
+    match &inst.body {
+        Body::Alloc { dst, size, .. } => { writes.push(dst.clone()); rv(&mut reads, size); }
+        Body::Load { dst, base, .. } => { writes.push(dst.clone()); reads.push(base.clone()); }
+        Body::Store { base, value, .. } => { reads.push(base.clone()); rv(&mut reads, value); }
+        Body::Atomic_load { dst, base, .. } => { writes.push(dst.clone()); reads.push(base.clone()); }
+        Body::Atomic_store { base, value, .. } => { reads.push(base.clone()); rv(&mut reads, value); }
+        Body::Cmpxchg { dst, ok, base, expected, new_value, .. } => {
+            writes.push(dst.clone());
+            match ok { Some(o) => writes.push(o.clone()), None => {} }
+            reads.push(base.clone()); rv(&mut reads, expected); rv(&mut reads, new_value);
+        }
+        Body::Atomic_rmw { dst, base, value, .. } => {
+            writes.push(dst.clone()); reads.push(base.clone()); rv(&mut reads, value);
+        }
+        Body::Borrow { dst, src, .. } => { writes.push(dst.clone()); reads.push(src.clone()); }
+        Body::Move_inst(x) => reads.push(x.clone()),
+        Body::Release(x) => reads.push(x.clone()),
+        Body::Assign { dst, src } => { writes.push(dst.clone()); rv(&mut reads, src); }
+        Body::Op { dst, a, b, c, .. } => {
+            writes.push(dst.clone()); rv(&mut reads, a);
+            rv_opt(&mut reads, b); rv_opt(&mut reads, c);
+        }
+        Body::Ptr_add { dst, base, off } => {
+            writes.push(dst.clone()); reads.push(base.clone()); rv(&mut reads, off);
+        }
+        Body::Br { cond, .. } => reads.push(cond.clone()),
+        Body::Br_null { reg, .. } => reads.push(reg.clone()),
+        Body::Call { dst, args, .. } => {
+            match dst { Some(d) => writes.push(d.clone()), None => {} }
+            let mut i: usize = 0;
+            while i < args.len() { rv(&mut reads, &args[i].aval); i += 1; }
+        }
+        Body::Call_indirect { dst, fn_, args, .. } => {
+            match dst { Some(d) => writes.push(d.clone()), None => {} }
+            rv(&mut reads, fn_);
+            let mut i: usize = 0;
+            while i < args.len() { rv(&mut reads, &args[i].aval); i += 1; }
+        }
+        Body::Try_op { dst, src } => { writes.push(dst.clone()); reads.push(src.clone()); }
+        Body::Try_bare(src) => reads.push(src.clone()),
+        Body::Return(Some(v)) => rv(&mut reads, v),
+        Body::Panic(v) => rv(&mut reads, v),
+        Body::Panic_msg { code, msg, len } => {
+            rv(&mut reads, code); rv_opt(&mut reads, msg); rv_opt(&mut reads, len);
+        }
+        Body::Raw_cast { dst, src } => { writes.push(dst.clone()); reads.push(src.clone()); }
+        Body::Assume_safe { dst, src } => { writes.push(dst.clone()); reads.push(src.clone()); }
+        Body::Assume_borrow { dst, src, .. } => { writes.push(dst.clone()); reads.push(src.clone()); }
+        Body::Transfer { container, value_reg } => {
+            reads.push(container.clone()); reads.push(value_reg.clone());
+        }
+        Body::Memcpy { dst, src, n } => { rv(&mut reads, dst); rv(&mut reads, src); rv(&mut reads, n); }
+        Body::Memmove { dst, src, n } => { rv(&mut reads, dst); rv(&mut reads, src); rv(&mut reads, n); }
+        Body::Memset { dst, val_byte, n } => { rv(&mut reads, dst); rv(&mut reads, val_byte); rv(&mut reads, n); }
+        Body::Rdtsc(dst) => writes.push(dst.clone()),
+        Body::Va_op { operands, .. } => {
+            let mut i: usize = 0;
+            while i < operands.len() { reads.push(operands[i].clone()); i += 1; }
+        }
+        Body::Assert_pred { reg, bound, .. } => { reads.push(reg.clone()); rv(&mut reads, bound); }
+        _ => {}
+    }
+    reads.reverse();
+    writes.reverse();
+    (reads, writes)
+}
+pub fn rv(reads: &mut Vec<String>, v: &Value) {
+    match v { Value::Reg(x) => reads.push(x.clone()), _ => {} }
+}
+pub fn rv_opt(reads: &mut Vec<String>, v: &Option<Value>) {
+    match v { Some(x) => rv(reads, x), None => {} }
+}
+pub fn str_mem(xs: &Vec<String>, x: &str) -> bool {
+    let mut i: usize = 0;
+    while i < xs.len() { if xs[i] == x { return true; } i += 1; }
+    false
+}
+
+// ---- mem2reg_on (2475), dependency, already round5 ----
+pub static MEM2REG_ON: LazyLock<bool> = LazyLock::new(|| {
+    match std::env::var(sa_base::__INTERN_1853) {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+});
+pub fn mem2reg_on() -> bool {
+    *MEM2REG_ON
+}
+
+// ---- cov_analysis (1955-2060) for stack-alloc zero elision ----
+// OCaml exception Cov_abort -> None return / abort flag.
+pub fn cov_store_width(t: PrimType) -> i64 {
+    match t {
+        PrimType::I1 | PrimType::I8 | PrimType::U8 => 1,
+        PrimType::I16 | PrimType::U16 => 2,
+        PrimType::I32 | PrimType::U32 | PrimType::F32 => 4,
+        _ => 8,
+    }
+}
+pub fn cov_labels(insts: &Vec<Instruction>, lo: i64, hi: i64)
+    -> Option<HashMap<String, i64>> {
+    let mut t: HashMap<String, i64> = HashMap::new();
+    let mut i = lo;
+    while i < hi {
+        match &insts[i as usize].body {
+            Body::Label(l) => {
+                if t.contains_key(l) { return None; }
+                t.insert(l.clone(), i);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    Some(t)
+}
+#[derive(Drop)]
+pub struct Cov {
+    pub res: Vec<u8>,
+    pub entry: HashMap<String, Vec<u8>>,
+    pub work: Vec<(i64, String)>,
+    pub steps: i64,
+    pub budget: i64,
+    pub cap: i64,
+    pub callee_mode: bool,
+    pub p: String,
+    pub labels: HashMap<String, i64>,
+    pub out_cov: HashMap<String, Vec<u8>>,
+    pub abort: bool,
+}
+pub fn cov_observe(cov: &mut Cov, s: &Vec<u8>) {
+    let mut b: i64 = 0;
+    while b < cov.cap {
+        if s[b as usize] == 0 { cov.res[b as usize] = 0; }
+        b += 1;
+    }
+}
+pub fn cov_cover(s: &mut Vec<u8>, cap: i64, off: i64, w: i64) {
+    let lo_b = if off > 0 { off } else { 0 };
+    let hi_b = if off + w < cap { off + w } else { cap };
+    let mut b = lo_b;
+    while b < hi_b { s[b as usize] = 1; b += 1; }
+}
+pub fn cov_covered(s: &Vec<u8>, cap: i64, off: i64, w: i64) -> bool {
+    if off < 0 || off + w > cap { return false; }
+    let mut ok = true;
+    let mut b = off;
+    while b < off + w { if s[b as usize] == 0 { ok = false; } b += 1; }
+    ok
+}
+pub fn cov_is_full(s: &Vec<u8>) -> bool {
+    let mut i: usize = 0;
+    while i < s.len() { if s[i] == 0 { return false; } i += 1; }
+    true
+}
+pub fn cov_merge(cov: &mut Cov, l: &str, s: &Vec<u8>) {
+    match cov.labels.get(l) {
+        None => { cov.abort = true; }
+        Some(idx) => {
+            let idx = *idx;
+            match cov.entry.get_mut(l) {
+                None => {
+                    cov.entry.insert(String::from(l), s.clone());
+                    cov.work.push((idx + 1, String::from(l)));
+                }
+                Some(old) => {
+                    let mut ch = false;
+                    let mut b: i64 = 0;
+                    while b < cov.cap {
+                        if old[b as usize] == 1 && s[b as usize] == 0 {
+                            old[b as usize] = 0; ch = true;
+                        }
+                        b += 1;
+                    }
+                    if ch { cov.work.push((idx + 1, String::from(l))); }
+                }
+            }
+        }
+    }
+}
+pub fn cov_is_p(cov: &Cov, v: &Value) -> bool {
+    match v { Value::Reg(r) => *r == cov.p, _ => false }
+}
+pub fn cov_run(cov: &mut Cov, insts: &Vec<Instruction>, hi: i64,
+           i: i64, s: &mut Vec<u8>) {
+    if cov.abort { return; }
+    cov.steps += 1;
+    if cov.steps > cov.budget { cov.abort = true; return; }
+    if cov_is_full(s) { return; }
+    if i >= hi {
+        if cov.callee_mode { let sc = s.clone(); cov_observe(cov, &sc); }
+        return;
+    }
+    let (reads, writes) = inst_reads_writes(&insts[i as usize]);
+    let mentions = str_mem(&reads, &cov.p);
+    let defines = str_mem(&writes, &cov.p);
+    match &insts[i as usize].body {
+        Body::Label(l) => { let l = l.clone(); let sc = s.clone(); cov_merge(cov, &l, &sc); }
+        Body::Native(_) => { cov.abort = true; }
+        Body::Va_op { .. } => { cov.abort = true; }
+        Body::Alloc { dst, .. } if *dst == cov.p => {
+            if cov.callee_mode { let sc = s.clone(); cov_observe(cov, &sc); }
+        }
+        Body::Store { base, offset, value, ty: Some(t), .. }
+            if *base == cov.p && !cov_is_p(cov, value) => {
+            let (off, w) = (*offset, cov_store_width(*t));
+            cov_cover(s, cov.cap, off, w);
+            cov_run(cov, insts, hi, i + 1, s);
+        }
+        Body::Load { dst, base, offset, ty, .. }
+            if *base == cov.p && *dst != cov.p => {
+            let (off, w) = (*offset, cov_store_width(*ty));
+            if !cov_covered(s, cov.cap, off, w) {
+                let sc = s.clone(); cov_observe(cov, &sc);
+            }
+            cov_run(cov, insts, hi, i + 1, s);
+        }
+        Body::Call { func, args, dst }
+            if args.len() > 0 && cov_is_p(cov, &args[0].aval)
+               && !cov_rest_is_p(cov, args)
+               && !cov_dst_is_p(cov, dst) => {
+            let func = func.clone();
+            match cov.out_cov.get(&func) {
+                Some(c) => {
+                    let c = c.clone();
+                    let mut s2 = s.clone();
+                    let lim = if cov.cap < c.len() as i64 { cov.cap } else { c.len() as i64 };
+                    let mut b: i64 = 0;
+                    while b < lim {
+                        if c[b as usize] == 1 { s2[b as usize] = 1; }
+                        b += 1;
+                    }
+                    let sc = s2.clone(); cov_observe(cov, &sc);
+                    cov_run(cov, insts, hi, i + 1, &mut s2);
+                }
+                None => { let sc = s.clone(); cov_observe(cov, &sc); }
+            }
+        }
+        Body::Memcpy { dst, src, n } if cov_memcpy_hit(cov, dst, src, n) => {
+            let k = match imm_of(n) { Some(k) => k, None => 0 };
+            cov_cover(s, cov.cap, 0, k);
+            cov_run(cov, insts, hi, i + 1, s);
+        }
+        Body::Memset { dst, val_byte, n } if cov_memcpy_hit(cov, dst, val_byte, n) => {
+            let k = match imm_of(n) { Some(k) => k, None => 0 };
+            cov_cover(s, cov.cap, 0, k);
+            cov_run(cov, insts, hi, i + 1, s);
+        }
+        Body::Jmp(l) => {
+            let l = l.clone();
+            if mentions { let sc = s.clone(); cov_observe(cov, &sc); }
+            let sc = s.clone(); cov_merge(cov, &l, &sc);
+        }
+        Body::Br { then_label, else_label, .. } => {
+            let (a, b) = (then_label.clone(), else_label.clone());
+            if mentions { let sc = s.clone(); cov_observe(cov, &sc); }
+            let sc = s.clone(); cov_merge(cov, &a, &sc);
+            let sc = s.clone(); cov_merge(cov, &b, &sc);
+        }
+        Body::Br_null { null_label, notnull_label, .. } => {
+            let (a, b) = (null_label.clone(), notnull_label.clone());
+            if mentions { let sc = s.clone(); cov_observe(cov, &sc); }
+            let sc = s.clone(); cov_merge(cov, &a, &sc);
+            let sc = s.clone(); cov_merge(cov, &b, &sc);
+        }
+        Body::Return(_) => {
+            if cov.callee_mode || mentions { let sc = s.clone(); cov_observe(cov, &sc); }
+        }
+        Body::Early_return => {
+            if cov.callee_mode { let sc = s.clone(); cov_observe(cov, &sc); }
+        }
+        Body::Try_op { .. } => {
+            if cov.callee_mode || mentions { let sc = s.clone(); cov_observe(cov, &sc); }
+            if !defines { cov_run(cov, insts, hi, i + 1, s); }
+        }
+        Body::Try_bare(_) => {
+            if cov.callee_mode || mentions { let sc = s.clone(); cov_observe(cov, &sc); }
+            if !defines { cov_run(cov, insts, hi, i + 1, s); }
+        }
+        Body::Panic(_) => {
+            if mentions { let sc = s.clone(); cov_observe(cov, &sc); }
+        }
+        Body::Panic_msg { .. } => {
+            if mentions { let sc = s.clone(); cov_observe(cov, &sc); }
+        }
+        _ => {
+            if mentions || defines { let sc = s.clone(); cov_observe(cov, &sc); }
+            else { cov_run(cov, insts, hi, i + 1, s); }
+        }
+    }
+}
+pub fn cov_rest_is_p(cov: &Cov, args: &Vec<CallArg>) -> bool {
+    let mut i: usize = 1;
+    while i < args.len() { if cov_is_p(cov, &args[i].aval) { return true; } i += 1; }
+    false
+}
+pub fn cov_dst_is_p(cov: &Cov, dst: &Option<String>) -> bool {
+    match dst { Some(d) => *d == cov.p, None => false }
+}
+pub fn cov_memcpy_hit(cov: &Cov, dst: &Value, src: &Value, n: &Value) -> bool {
+    cov_is_p(cov, dst) && !cov_is_p(cov, src)
+        && match imm_of(n) { Some(k) => k >= 0 && k <= 1048576, None => false }
+}
+pub fn cov_analysis(callee_mode: bool, labels: &HashMap<String, i64>,
+                    insts: &Vec<Instruction>, hi: i64, start: i64,
+                    p: &str, cap: i64, budget: i64,
+                    out_cov: &HashMap<String, Vec<u8>>) -> Option<Vec<u8>> {
+    let mut cov = Cov {
+        res: vec![1u8; cap as usize], entry: HashMap::new(),
+        work: Vec::new(), steps: 0, budget: budget, cap: cap,
+        callee_mode: callee_mode, p: String::from(p),
+        labels: labels.clone(), out_cov: out_cov.clone(), abort: false,
+    };
+    let mut s0 = vec![0u8; cap as usize];
+    cov_run(&mut cov, insts, hi, start, &mut s0);
+    while cov.work.len() > 0 && !cov.abort {
+        let (idx, l) = cov.work.remove(0);
+        let mut s = match cov.entry.get(&l) {
+            Some(e) => e.clone(), None => panic!("cov entry"),
+        };
+        cov_run(&mut cov, insts, hi, idx, &mut s);
+    }
+    if cov.abort { None } else { Some(cov.res) }
+}
+
+// ---- zero_elide_on / out_cov globals (1955/1958) + compute_out_cov
+// (2068-2112) ----
+// out_cov holds, per function whose first parameter is a pointer,
+// the bytes of *param0 written before observation (cap 512);
+// filled by a monotone fixpoint (<=6 rounds) before emission.
+pub fn env_is(name: &str, v: &str) -> bool {
+    match std::env::var(name) { Ok(x) => x == v, Err(_) => false }
+}
+pub static ZERO_ELIDE_ON: LazyLock<bool> = LazyLock::new(|| {
+    !env_is(sa_base::__INTERN_1233, "0")
+        && (env_is(sa_base::__INTERN_392, "1") || env_is(sa_base::__INTERN_1233, "1"))
+});
+pub fn zero_elide_on() -> bool {
+    *ZERO_ELIDE_ON
+}
+pub static OUT_COV: LazyLock<Mutex<HashMap<String, Vec<u8>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+pub fn out_cov_snapshot() -> HashMap<String, Vec<u8>> {
+    OUT_COV.lock().clone()
+}
+
+pub fn compute_out_cov(m: &Module) {
+    OUT_COV.lock().clear();
+    if zero_elide_on() {
+        let mut count: HashMap<String, i64> = HashMap::new();
+        let mut i: usize = 0;
+        while i < m.sigs.len() {
+            let nm = m.sigs[i].fname.clone();
+            let c = match count.get(&nm) { Some(v) => *v, None => 0 };
+            count.insert(nm, c + 1);
+            i += 1;
+        }
+        let mut cands: Vec<usize> = Vec::new();
+        let mut i: usize = 0;
+        while i < m.sigs.len() {
+            let fs = &m.sigs[i];
+            if has_body(fs)
+                && match count.get(&fs.fname) { Some(v) => *v == 1, None => false }
+                && !fs.is_variadic
+                && fs.params.len() > 0
+                && fs.params[0].pty == PrimType::Ptr
+            {
+                cands.push(i);
+            }
+            i += 1;
+        }
+        let mut changed = true;
+        let mut rounds: i64 = 0;
+        while changed && rounds < 6 {
+            changed = false;
+            rounds += 1;
+            let mut ci: usize = 0;
+            while ci < cands.len() {
+                let fs = &m.sigs[cands[ci]];
+                let (lo, hi) = func_range(m, fs);
+                let p = fs.params[0].pname.clone();
+                let cov = match cov_labels(&m.insts, lo, hi) {
+                    Some(labels) => cov_analysis(
+                        true, &labels, &m.insts, hi, lo, &p, 512, 20000,
+                        &out_cov_snapshot()),
+                    None => None,
+                };
+                match cov {
+                    Some(mut c) if c.contains(&1u8) => {
+                        let old = match OUT_COV.lock().get(&fs.fname) {
+                            Some(o) => Some(o.clone()), None => None,
+                        };
+                        let same = match &old {
+                            Some(o) => *o == c,
+                            None => false,
+                        };
+                        if !same {
+                            // monotone: rounds only grow coverage
+                            match &old {
+                                Some(o) => {
+                                    let mut b: usize = 0;
+                                    while b < 512 {
+                                        if o[b] == 1 { c[b] = 1; }
+                                        b += 1;
+                                    }
+                                }
+                                None => {}
+                            }
+                            let differs = match &old {
+                                Some(o) => *o != c,
+                                None => true,
+                            };
+                            if differs {
+                                OUT_COV.lock().insert(fs.fname.clone(), c);
+                                changed = true;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                ci += 1;
+            }
+        }
+    }
+}
+
+// ---- move_elide (2155-2474) ----
+// Destination passing for out-parameter temporaries: in
+//   t = stack_alloc N; ...writes into *t...; call __sla_move_N(d, t)
+// with t dead after the move, t becomes d itself (t = d, or
+// t = ptr_add b, k when d is that ptr_add of a base defined before
+// the alloc) and the move goes. Only when alloc..move is
+// straight-line, t and its ptr_add-derived names are single-def
+// and unmentioned outside, d is a never-redefined Ptr parameter or
+// rooted at a local stack_alloc defined before the alloc, every
+// pointer operand in between is t-derived or rooted at another
+// local stack_alloc, and cov_analysis proves all N bytes of *t
+// written before any read (SA_MOVE_ELIDE_ZFILL explicit zero words
+// for a bounded uncovered prefix set). Caller gates on
+// move_elide_on && SA_REGALLOC=1 (emit_function 3605); the pass
+// itself is ungated, as in the source. FW/DLOCAL/ZFILL env knobs
+// are read per candidate, as in the source.
+pub static MOVE_ELIDE_ON: LazyLock<bool> =
+    LazyLock::new(|| env_is("SA_MOVE_ELIDE", "1"));
+pub fn move_elide_on() -> bool {
+    *MOVE_ELIDE_ON
+}
+pub static ME_DBG: LazyLock<bool> =
+    LazyLock::new(|| env_is("SA_MOVE_ELIDE_DEBUG", "1"));
+pub fn me_dbg() -> bool {
+    *ME_DBG
+}
+pub static ME_STATS: LazyLock<Mutex<HashMap<String, i64>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+pub fn me_why(k: &str) {
+    if me_dbg() {
+        let mut g = ME_STATS.lock();
+        let c = match g.get(k) { Some(v) => *v, None => 0 };
+        g.insert(String::from(k), c + 1);
+    }
+}
+pub fn me_stats_snapshot() -> HashMap<String, i64> {
+    ME_STATS.lock().clone()
+}
+// OCaml registers this with at_exit when me_dbg; rattle has no
+// at_exit, so the assembling main calls it before exit (same
+// output lines; Hashtbl iteration order was already unspecified).
+pub fn me_stats_dump() {
+    if me_dbg() {
+        let g = ME_STATS.lock();
+        for (k, v) in g.iter() {
+            eprintln!("move_elide {} {}", k, v);
+        }
+    }
+}
+
+#[derive(Drop)]
+pub struct MeTab {
+    pub ndefs: HashMap<String, i64>,
+    pub defidx: HashMap<String, i64>,
+    pub defbody: HashMap<String, Body>,
+    pub pnames: HashMap<String, PrimType>,
+}
+pub fn me_single(t: &MeTab, r: &str) -> bool {
+    match t.ndefs.get(r) { Some(v) => *v == 1, None => false }
+}
+pub fn me_undef(t: &MeTab, r: &str) -> bool {
+    !t.ndefs.contains_key(r)
+}
+pub fn me_root_go(t: &MeTab, r: &str, depth: i64) -> String {
+    if depth > 64 {
+        return String::from(r);
+    }
+    if me_single(t, r) {
+        match t.defbody.get(r) {
+            Some(Body::Ptr_add { base, .. }) => {
+                let b = base.clone();
+                return me_root_go(t, &b, depth + 1);
+            }
+            Some(Body::Assign { src: Value::Reg(s), .. }) => {
+                let s = s.clone();
+                return me_root_go(t, &s, depth + 1);
+            }
+            _ => {}
+        }
+    }
+    String::from(r)
+}
+pub fn me_root(t: &MeTab, r: &str) -> String {
+    me_root_go(t, r, 0)
+}
+pub fn me_is_local_alloc(t: &MeTab, r: &str) -> bool {
+    if !me_single(t, r) {
+        return false;
+    }
+    match t.defbody.get(r) {
+        Some(Body::Alloc { stack, size, .. }) => {
+            *stack && imm_of(size).is_some()
+        }
+        _ => false,
+    }
+}
+#[derive(Clone, Drop)]
+pub enum MeClass {
+    Local(String),
+    Int,
+    Other,
+}
+// classify a read register: Local(root) | Int | Other
+pub fn me_classify(t: &MeTab, r: &str) -> MeClass {
+    let rt = me_root(t, r);
+    if me_is_local_alloc(t, &rt) {
+        return MeClass::Local(rt);
+    }
+    if me_undef(t, &rt) {
+        return match t.pnames.get(&rt) {
+            Some(PrimType::Ptr) => MeClass::Other,
+            Some(_) => MeClass::Int,
+            None => MeClass::Other,
+        };
+    }
+    if me_single(t, &rt) {
+        return match t.defbody.get(&rt) {
+            Some(Body::Load { ty, .. }) => {
+                if *ty == PrimType::Ptr { MeClass::Other } else { MeClass::Int }
+            }
+            Some(Body::Op { target_ty: Some(PrimType::Ptr), .. }) => MeClass::Other,
+            Some(Body::Op { .. }) => MeClass::Int,
+            // fresh heap block
+            Some(Body::Alloc { stack: false, .. }) => MeClass::Local(rt),
+            _ => MeClass::Other,
+        };
+    }
+    MeClass::Other
+}
+// constant byte offset of r from its root
+pub fn me_off_of_go(t: &MeTab, r: &str, depth: i64) -> Option<i64> {
+    if depth > 64 {
+        return None;
+    }
+    if me_single(t, r) {
+        match t.defbody.get(r) {
+            Some(Body::Ptr_add { base, off, .. }) => {
+                match imm_of(off) {
+                    Some(k) => {
+                        let b = base.clone();
+                        return match me_off_of_go(t, &b, depth + 1) {
+                            Some(o) => Some(o + k),
+                            None => None,
+                        };
+                    }
+                    None => return None,
+                }
+            }
+            Some(Body::Assign { src: Value::Reg(s), .. }) => {
+                let s = s.clone();
+                return me_off_of_go(t, &s, depth + 1);
+            }
+            _ => {}
+        }
+    }
+    Some(0)
+}
+pub fn me_off_of(t: &MeTab, r: &str) -> Option<i64> {
+    me_off_of_go(t, r, 0)
+}
+// OCaml int_of_string_opt spelling: optional sign, 0x/0o/0b radix,
+// single underscores between digits, overflow -> None.
+pub fn int_of_string_opt(s: &str) -> Option<i64> {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() { return None; }
+    let mut i: usize = 0;
+    let mut neg = false;
+    if bytes[0] == b'-' { neg = true; i = 1; }
+    else if bytes[0] == b'+' { i = 1; }
+    let mut radix: i64 = 10;
+    if i + 1 < bytes.len() && bytes[i] == b'0' {
+        let c = bytes[i + 1];
+        if c == b'x' || c == b'X' { radix = 16; i += 2; }
+        else if c == b'o' || c == b'O' { radix = 8; i += 2; }
+        else if c == b'b' || c == b'B' { radix = 2; i += 2; }
+    }
+    if i >= bytes.len() { return None; }
+    let mut acc: i64 = 0;
+    let mut digits: i64 = 0;
+    let mut prev_us = true;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b'_' {
+            if prev_us { return None; }
+            prev_us = true;
+            i += 1;
+            continue;
+        }
+        let d = if c >= b'0' && c <= b'9' {
+            (c - b'0') as i64
+        } else if c >= b'a' && c <= b'f' {
+            10 + (c - b'a') as i64
+        } else if c >= b'A' && c <= b'F' {
+            10 + (c - b'A') as i64
+        } else { return None; };
+        if d >= radix { return None; }
+        acc = match acc.checked_mul(radix) {
+            Some(v) => match v.checked_add(d) {
+                Some(v2) => v2,
+                None => return None,
+            },
+            None => return None,
+        };
+        digits += 1;
+        prev_us = false;
+        i += 1;
+    }
+    if digits == 0 || prev_us { return None; }
+    Some(if neg { -acc } else { acc })
+}
+pub fn me_move_n(func: &str) -> Option<i64> {
+    let pre = sa_base::__INTERN_1772;
+    if func.len() > pre.len() && &func[..pre.len()] == pre {
+        int_of_string_opt(&func[pre.len()..])
+    } else {
+        None
+    }
+}
+pub fn me_barrier(b: &Body) -> bool {
+    match b {
+        Body::Label(_) | Body::Jmp(_) | Body::Br { .. }
+        | Body::Br_null { .. } | Body::Try_op { .. } | Body::Try_bare(_)
+        | Body::Return(_) | Body::Early_return | Body::Panic(_)
+        | Body::Panic_msg { .. } | Body::Native(_) | Body::Va_op { .. } => true,
+        _ => false,
+    }
+}
+
+pub fn me_writes_t(tset: &HashMap<String, bool>, ins: &Instruction) -> bool {
+    match &ins.body {
+        Body::Store { base, .. } | Body::Atomic_store { base, .. }
+        | Body::Cmpxchg { base, .. } | Body::Atomic_rmw { base, .. } => {
+            tset.contains_key(base)
+        }
+        Body::Call { args, .. } | Body::Call_indirect { args, .. } => {
+            args.len() > 0 && match &args[0].aval {
+                Value::Reg(r) => tset.contains_key(r),
+                _ => false,
+            }
+        }
+        Body::Memcpy { dst, .. } | Body::Memset { dst, .. }
+        | Body::Memmove { dst, .. } => match dst {
+            Value::Reg(r) => tset.contains_key(r),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+pub fn me_disjoint(tab: &MeTab, ins: &Instruction, r: &str,
+               drange: &Option<(i64, i64)>) -> bool {
+    let (dlo, dhi) = match drange {
+        Some(v) => *v,
+        None => return false,
+    };
+    match &ins.body {
+        Body::Load { base, offset, ty, dst, .. }
+            if base == r && dst != r => {
+            match me_off_of(tab, r) {
+                Some(o) => {
+                    let lo = o + offset;
+                    lo + cov_store_width(*ty) <= dlo || lo >= dhi
+                }
+                None => false,
+            }
+        }
+        Body::Store { base, offset, ty: Some(t), value, .. }
+            if base == r && *value != Value::Reg(String::from(r)) => {
+            match me_off_of(tab, r) {
+                Some(o) => {
+                    let lo = o + offset;
+                    lo + cov_store_width(*t) <= dlo || lo >= dhi
+                }
+                None => false,
+            }
+        }
+        Body::Ptr_add { base, .. } if base == r => true,
+        _ => false,
+    }
+}
+// alias/d-write scan over [lo_,hi_); first failure logs its reason
+pub fn me_region(tab: &MeTab, arr: &Vec<Instruction>,
+             tset: &HashMap<String, bool>, rootd: &str, d: &str,
+             dskip: i64, drange: &Option<(i64, i64)>, dlocal_ok: bool,
+             lo_: i64, hi_: i64, good: &mut bool) {
+    let mut k = lo_;
+    while k < hi_ {
+        if *good && k != dskip {
+            let (rs, ws) = inst_reads_writes(&arr[k as usize]);
+            let mut ri: usize = 0;
+            while ri < rs.len() {
+                let r = rs[ri].clone();
+                if !tset.contains_key(&r) {
+                    match me_classify(tab, &r) {
+                        MeClass::Int => {}
+                        MeClass::Local(rt) => {
+                            if rt == rootd
+                                && !(dlocal_ok
+                                     && me_disjoint(tab, &arr[k as usize],
+                                                    &r, drange))
+                            {
+                                if *good { me_why("a_dlocal"); }
+                                *good = false;
+                            }
+                        }
+                        MeClass::Other => {
+                            if *good {
+                                let rr = me_root(tab, &r);
+                                if tab.pnames.contains_key(&rr) {
+                                    me_why("a_param");
+                                } else if me_single(tab, &rr) {
+                                    match tab.defbody.get(&rr) {
+                                        Some(Body::Load { .. }) => {
+                                            me_why("a_load");
+                                        }
+                                        Some(Body::Call { .. })
+                                        | Some(Body::Call_indirect { .. }) => {
+                                            me_why("a_call");
+                                        }
+                                        _ => me_why("a_otherdef"),
+                                    }
+                                } else {
+                                    me_why("a_multidef");
+                                }
+                            }
+                            *good = false;
+                        }
+                    }
+                }
+                ri += 1;
+            }
+            let addr_only = dlocal_ok && drange.is_some()
+                && match &arr[k as usize].body {
+                    Body::Ptr_add { .. } => true,
+                    _ => false,
+                };
+            let mut wi: usize = 0;
+            while wi < ws.len() {
+                let w = ws[wi].clone();
+                if w == d || (me_root(tab, &w) == rootd && !addr_only) {
+                    if *good { me_why("a_dwrite"); }
+                    *good = false;
+                }
+                wi += 1;
+            }
+        }
+        k += 1;
+    }
+}

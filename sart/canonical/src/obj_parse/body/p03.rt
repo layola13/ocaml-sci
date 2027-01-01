@@ -1,0 +1,903 @@
+// sart round17 line5 regen: obj_parse piece 3/3
+use super::*;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+
+// ---- numeric local labels (GAS 1: / 1f / 1b), round7 ----
+// OCaml obj_parse/obj_encode reject these (emit_asm templates
+// use `jz 1f` + `1:` in batch5 unix family), so direct .o fell
+// back to `as`. Rewrite before parsing: each `N:` definition
+// becomes a unique `.LnumN_<seq>:` and each `Nf`/`Nb` reference
+// resolves to the nearest following/preceding definition of
+// the same number (GAS semantics, by byte position). Quoted
+// spans and #-comments are copied verbatim; undefined refs are
+// left untouched so the parser still rejects them loudly.
+// No numeric definition -> input returned unchanged.
+pub fn rewrite_numeric_labels(src: &str) -> String {
+    let n = slen(src);
+    // collect definitions: (num, digit_start, colon_pos, seq)
+    let mut defs: Vec<(i64, i64, i64, i64)> = Vec::new();
+    let mut line_start: i64 = 0;
+    while line_start < n {
+        let stop = match index_from_opt(src, line_start, b'\n') {
+            Some(j) => j,
+            None => n,
+        };
+        let mut j = line_start;
+        while j < stop && (byte(src, j) == b' ' || byte(src, j) == b'\t') { j += 1; }
+        if j < stop && byte(src, j) >= b'0' && byte(src, j) <= b'9' {
+            let dstart = j;
+            let mut num: i64 = 0;
+            while j < stop && byte(src, j) >= b'0' && byte(src, j) <= b'9' {
+                num = num * 10 + (byte(src, j) - b'0') as i64;
+                j += 1;
+            }
+            if j < stop && byte(src, j) == b':' {
+                let seq = defs.len() as i64;
+                defs.push((num, dstart, j, seq));
+            }
+        }
+        line_start = stop + 1;
+    }
+    if defs.is_empty() { return String::from(src); }
+    let mut b = String::new();
+    let mut i: i64 = 0;
+    let mut chunk: i64 = 0;
+    while i < n {
+        let c = byte(src, i);
+        if c == b'"' {
+            i += 1;
+            while i < n && byte(src, i) != b'"' && byte(src, i) != b'\n' {
+                if byte(src, i) == b'\\' { i += 2; } else { i += 1; }
+            }
+            if i < n && byte(src, i) == b'"' { i += 1; }
+        } else if c == b'#' {
+            while i < n && byte(src, i) != b'\n' { i += 1; }
+        } else if c >= b'0' && c <= b'9' {
+            // definition at i?
+            let mut def_seq: i64 = -1;
+            let mut def_num: i64 = 0;
+            let mut def_colon: i64 = -1;
+            let mut di: usize = 0;
+            while di < defs.len() {
+                if defs[di].1 == i {
+                    def_num = defs[di].0;
+                    def_colon = defs[di].2;
+                    def_seq = defs[di].3;
+                }
+                di += 1;
+            }
+            if def_seq >= 0 {
+                if i > chunk { b.push_str(&src[chunk as usize..i as usize]); }
+                b.push_str(&format!(".Lnum{}_{}:", def_num, def_seq));
+                i = def_colon + 1;
+                chunk = i;
+            } else {
+                // reference Nf / Nb with token boundaries?
+                let prev_ok = i == 0 || {
+                    let p = byte(src, i - 1);
+                    p == b' ' || p == b'\t' || p == b'\n' || p == b','
+                        || p == b'[' || p == b'(' || p == b'+' || p == b'-'
+                        || p == b'*' || p == b':'
+                };
+                let mut j = i;
+                let mut num: i64 = 0;
+                while j < n && byte(src, j) >= b'0' && byte(src, j) <= b'9' {
+                    num = num * 10 + (byte(src, j) - b'0') as i64;
+                    j += 1;
+                }
+                let mut resolved: i64 = -1;
+                if prev_ok && j < n
+                    && (byte(src, j) == b'f' || byte(src, j) == b'b') {
+                    let next_ok = j + 1 >= n || {
+                        let q = byte(src, j + 1);
+                        q == b' ' || q == b'\t' || q == b'\n' || q == b','
+                            || q == b']' || q == b')' || q == b'+'
+                            || q == b'-' || q == b'#'
+                    };
+                    if next_ok {
+                        let fwd = byte(src, j) == b'f';
+                        let mut di2: usize = 0;
+                        while di2 < defs.len() {
+                            if defs[di2].0 == num {
+                                if fwd && defs[di2].1 > i && resolved < 0 {
+                                    resolved = defs[di2].3;
+                                }
+                                if !fwd && defs[di2].1 < i {
+                                    resolved = defs[di2].3;
+                                }
+                            }
+                            di2 += 1;
+                        }
+                    }
+                }
+                if resolved >= 0 {
+                    if i > chunk { b.push_str(&src[chunk as usize..i as usize]); }
+                    b.push_str(&format!(".Lnum{}_{}", num, resolved));
+                    i = j + 1;
+                    chunk = i;
+                } else {
+                    i = j;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    if n > chunk { b.push_str(&src[chunk as usize..n as usize]); }
+    b
+}
+
+// Streaming fold over a whole .s text: linear, no AST retained.
+// Returns Err(fallback) for the first out-of-subset line.
+pub fn parse_fold<A: Drop, F: FnMut(A, Item) -> A>(f: &mut F, init: A,
+                                             src_in: &str) -> Result<A, Fallback> {
+    let src = rewrite_numeric_labels(&expand_equ(src_in));
+    let n = slen(&src);
+    let mut acc = init;
+    let mut line_no: i64 = 0;
+    let mut start: i64 = 0;
+    loop {
+        if start > n { return Ok(acc); }
+        let stop = match index_from_opt(&src, start, b'\n') {
+            Some(i) => i,
+            None => n,
+        };
+        line_no += 1;
+        // fast path first (emit only on whole-line success);
+        // collect into a small vec so `acc` threading stays
+        // by-value without a capturing closure over acc.
+        let mut items: Vec<Item> = Vec::new();
+        let fast_ok = {
+            let mut collect = |item: Item| items.push(item);
+            fast_parse_line(&mut collect, &src, start, stop, line_no)
+        };
+        if !fast_ok {
+            items = parse_line(line_no, &sub(&src, start, stop))?;
+        }
+        let mut k: usize = 0;
+        while k < items.len() {
+            let item = items[k].clone();
+            acc = f(acc, item);
+            k += 1;
+        }
+        start = if stop == n { n + 1 } else { stop + 1 };
+    }
+}
+
+// Collecting parse for the encoder (U2).
+pub fn parse(src: &str) -> Result<Vec<Item>, Fallback> {
+    let mut f = |mut acc: Vec<Item>, item: Item| -> Vec<Item> {
+        acc.push(item);
+        acc
+    };
+    parse_fold(&mut f, Vec::new(), src)
+}
+
+// ---- structured line sink (compile-speed: kill text round-trip) ----
+//
+// The emitter feeds fragments straight into this sink instead of
+// materialising the whole .s text: each completed line is parsed
+// in place from a reusable byte buffer (fast slice parser, generic
+// parser as counted per-line fallback) and handed to the consumer
+// (the .o encoder) immediately.  This removes, versus
+// emit-to-string + parse_fold: the multi-MB Buffer.contents copy,
+// the line-boundary rescan, and expand_equ's whole-text copy with
+// a substring+hash probe per identifier token (measured 23ms of
+// the 80ms encode stage on big2000).
+//
+// .equ definitions are registered as they arrive and substituted
+// only into lines that mention the name (token scan outside
+// quotes/comments, +/-/*/ imm folding identical to expand_equ).
+// The emitter writes .equ before any use; a use before its
+// definition parses as a label and the unit falls back to as,
+// same as any other out-of-subset shape.  A malformed .equ or a
+// redefinition with a different value is a whole-unit Fallback.
+//
+// Closed-ADT contract: consumers only ever see Item values;
+// shapes outside the ADT are Fallback (parse) or are rejected
+// by the consumer, counted here per line (fast vs generic) with
+// the last global label for attribution.  The caller re-emits
+// text for the as fallback, so no text is retained here.
+//
+// rattle delta: source sk_emit was a stored closure; here items
+// queue in `out` and the consumer drains after each feed call
+// (sink_drain).  Order and last-label tracking are unchanged.
+// The line buffer is Vec<u8> with len == buf.len() (truncate(0)
+// per line, capacity retained); sink_line clones the line into a
+// String to parse while mutating sink state (source parsed the
+// Bytes in place via unsafe_to_string).
+
+#[derive(Clone, Drop, PartialEq, Eq)]
+pub struct SinkStats {
+    pub sk_lines: i64,
+    pub sk_fast: i64,
+    pub sk_generic: i64,
+    pub sk_equ: i64,
+    pub sk_bytes: i64,
+    pub sk_last_label: String,
+    pub sk_chunks: i64,
+    pub sk_context: String,
+}
+
+#[derive(Drop)]
+pub struct LineSink {
+    pub out: Vec<Item>,
+    pub buf: Vec<u8>,
+    pub line_no: i64,
+    pub equ_tbl: HashMap<String, i64>,
+    pub equ_names: Vec<String>,
+    pub fast_n: i64,
+    pub generic_n: i64,
+    pub equ_n: i64,
+    pub total: i64,
+    pub last: String,
+    pub chunks_n: i64,
+    pub ctx: String,
+    pub pos: Vec<i64>,
+    pub pos_i: i64,
+    // round8 numeric local labels (streaming): definitions seen
+    // per number, and unresolved forward refs (num, def index,
+    // line, line text) for the sink_finish reject.
+    pub num_defs: HashMap<i64, i64>,
+    pub num_pending: Vec<(i64, i64, i64, String)>,
+}
+
+pub fn sink_create() -> LineSink {
+    LineSink {
+        out: Vec::new(),
+        buf: Vec::with_capacity(512),
+        line_no: 0,
+        equ_tbl: HashMap::new(),
+        equ_names: Vec::new(),
+        fast_n: 0,
+        generic_n: 0,
+        equ_n: 0,
+        total: 0,
+        last: String::new(),
+        chunks_n: 0,
+        ctx: String::new(),
+        pos: Vec::new(),
+        pos_i: 0,
+        num_defs: HashMap::new(),
+        num_pending: Vec::new(),
+    }
+}
+
+pub fn sink_drain(sk: &mut LineSink) -> Vec<Item> {
+    std::mem::take(&mut sk.out)
+}
+
+pub fn sink_emit(sk: &mut LineSink, item: Item) {
+    // track the enclosing global label for reject attribution
+    // (per-function Unsupported counting)
+    match &item {
+        Item::Label_def(name) if !name.is_empty() && byte(name, 0) != b'.' => {
+            sk.last = name.clone();
+        }
+        _ => {}
+    }
+    sk.out.push(item);
+}
+
+pub fn sink_stats(sk: &LineSink) -> SinkStats {
+    SinkStats {
+        sk_lines: sk.line_no,
+        sk_fast: sk.fast_n,
+        sk_generic: sk.generic_n,
+        sk_equ: sk.equ_n,
+        sk_bytes: sk.total,
+        sk_last_label: sk.last.clone(),
+        sk_chunks: sk.chunks_n,
+        sk_context: sk.ctx.clone(),
+    }
+}
+
+pub fn sink_set_context(sk: &mut LineSink, name: &str) {
+    sk.ctx = String::from(name);
+}
+
+pub fn sink_ensure(sk: &mut LineSink, extra: i64) {
+    // Vec<u8> grows itself; reserve to mirror the source's
+    // doubling capacity policy for long lines.
+    let cap = sk.buf.capacity() as i64;
+    let len = sk.buf.len() as i64;
+    if len + extra > cap {
+        let want = if cap * 2 > len + extra { cap * 2 } else { len + extra };
+        sk.buf.reserve((want - len) as usize);
+    }
+}
+
+// substitute equ tokens in one line; None when no token replaced
+pub fn sink_substitute(sk: &LineSink, src: &str, len: i64) -> Option<String> {
+    // first-char gate: equ names are rare in lines
+    // (SA_HEAP_BYTES on 18 of 80k big2000 lines)
+    let mut mentions = false;
+    let mut ni: usize = 0;
+    while ni < sk.equ_names.len() {
+        let first = byte(&sk.equ_names[ni], 0);
+        match index_from_opt(src, 0, first) {
+            Some(i) if i < len => { mentions = true; }
+            _ => {}
+        }
+        ni += 1;
+    }
+    if !mentions { return None; }
+    substitute_range(&sk.equ_tbl, src, 0, len)
+}
+
+pub fn substitute_range(equ_tbl: &HashMap<String, i64>, src: &str,
+                    lo: i64, hi: i64) -> Option<String> {
+    let mut b = String::new();
+    let mut i = lo;
+    let mut chunk = lo;
+    let mut replaced = false;
+    while i < hi {
+        let c = byte(src, i);
+        if c == b'"' {
+            i += 1;
+            while i < hi && byte(src, i) != b'"' {
+                if byte(src, i) == b'\\' { i += 2; } else { i += 1; }
+            }
+            if i < hi { i += 1; }
+        } else if c == b'#' {
+            i = hi;
+        } else if is_ident_start(c) {
+            let mut j = i;
+            while j < hi && is_ident(byte(src, j)) { j += 1; }
+            match equ_value_at(equ_tbl, src, i, j, hi) {
+                None => { i = j; }
+                Some((value, k)) => {
+                    replaced = true;
+                    if i > chunk { b.push_str(&src[chunk as usize..i as usize]); }
+                    b.push_str(&format!("{}", value));
+                    i = k;
+                    chunk = i;
+                }
+            }
+        } else { i += 1; }
+    }
+    if !replaced { None }
+    else {
+        if hi > chunk { b.push_str(&src[chunk as usize..hi as usize]); }
+        Some(b)
+    }
+}
+
+// Numeric local labels on the sink route (round8): the text
+// route rewrites whole-text (rewrite_numeric_labels above);
+// the sink sees one line at a time, so definitions are counted
+// per number as they stream past. A definition `N:` (line
+// start, as the text route) becomes `.LnumN_<k>:` with k its
+// per-number index; `Nb` resolves to index count-1 (left
+// untouched when count is 0, so the parser rejects it exactly
+// as the text route); `Nf` resolves to index count -- the next
+// definition of N, not yet seen -- and is recorded pending:
+// the matching definition clears it, and sink_finish rejects a
+// still-pending ref with the text route's Fallback
+// (`unknown operand: Nf`, original line and text). Quoted
+// spans and #-comments are copied verbatim; token boundaries
+// mirror rewrite_numeric_labels. .L labels never enter the
+// symbol table, so per-number vs global-seq naming does not
+// change .o bytes. Returns None when the line has no numeric
+// definition or resolvable reference (no state mutated then,
+// except pending records for forward refs in a returned line).
+pub fn sink_rewrite_numeric(sk: &mut LineSink, src: &str,
+                        lo: i64, hi: i64) -> Option<String> {
+    // definition span at line start (after whitespace), if any
+    let mut def_start: i64 = -1;
+    let mut def_colon: i64 = -1;
+    let mut def_num: i64 = 0;
+    let mut j0 = lo;
+    while j0 < hi && (byte(src, j0) == b' ' || byte(src, j0) == b'\t') {
+        j0 += 1;
+    }
+    if j0 < hi && byte(src, j0) >= b'0' && byte(src, j0) <= b'9' {
+        let mut j = j0;
+        let mut num: i64 = 0;
+        while j < hi && byte(src, j) >= b'0' && byte(src, j) <= b'9' {
+            num = num * 10 + (byte(src, j) - b'0') as i64;
+            j += 1;
+        }
+        if j < hi && byte(src, j) == b':' {
+            def_start = j0;
+            def_colon = j;
+            def_num = num;
+        }
+    }
+    let mut b = String::new();
+    let mut i = lo;
+    let mut chunk = lo;
+    let mut replaced = false;
+    while i < hi {
+        let c = byte(src, i);
+        if c == b'"' {
+            i += 1;
+            while i < hi && byte(src, i) != b'"' {
+                if byte(src, i) == b'\\' { i += 2; } else { i += 1; }
+            }
+            if i < hi { i += 1; }
+        } else if c == b'#' {
+            i = hi;
+        } else if c >= b'0' && c <= b'9' {
+            if i == def_start {
+                let idx: i64 = match sk.num_defs.get(&def_num) {
+                    Some(&v) => v,
+                    None => 0,
+                };
+                sk.num_defs.insert(def_num, idx + 1);
+                // this definition resolves pending forward refs
+                let mut keep: Vec<(i64, i64, i64, String)> =
+                    Vec::new();
+                let mut pi: usize = 0;
+                while pi < sk.num_pending.len() {
+                    let p = sk.num_pending[pi].clone();
+                    if !(p.0 == def_num && p.1 == idx) {
+                        keep.push(p);
+                    }
+                    pi += 1;
+                }
+                sk.num_pending = keep;
+                if i > chunk {
+                    b.push_str(&src[chunk as usize..i as usize]);
+                }
+                b.push_str(&format!(".Lnum{}_{}:", def_num, idx));
+                i = def_colon + 1;
+                chunk = i;
+                replaced = true;
+            } else {
+                let prev_ok = i == lo || {
+                    let p = byte(src, i - 1);
+                    p == b' ' || p == b'\t' || p == b',' || p == b'['
+                        || p == b'(' || p == b'+' || p == b'-'
+                        || p == b'*' || p == b':'
+                };
+                let mut j = i;
+                let mut num: i64 = 0;
+                while j < hi && byte(src, j) >= b'0'
+                    && byte(src, j) <= b'9' {
+                    num = num * 10 + (byte(src, j) - b'0') as i64;
+                    j += 1;
+                }
+                let mut resolved: i64 = -1;
+                if prev_ok && j < hi
+                    && (byte(src, j) == b'f' || byte(src, j) == b'b') {
+                    let next_ok = j + 1 >= hi || {
+                        let q = byte(src, j + 1);
+                        q == b' ' || q == b'\t' || q == b',' || q == b']'
+                            || q == b')' || q == b'+' || q == b'-'
+                            || q == b'#'
+                    };
+                    if next_ok {
+                        let count: i64 = match sk.num_defs.get(&num) {
+                            Some(&v) => v,
+                            None => 0,
+                        };
+                        if byte(src, j) == b'f' {
+                            resolved = count;
+                            sk.num_pending.push((
+                                num, count, sk.line_no,
+                                sub(src, lo, hi)));
+                        } else if count > 0 {
+                            resolved = count - 1;
+                        }
+                    }
+                }
+                if resolved >= 0 {
+                    if i > chunk {
+                        b.push_str(&src[chunk as usize..i as usize]);
+                    }
+                    b.push_str(&format!(".Lnum{}_{}", num, resolved));
+                    i = j + 1;
+                    chunk = i;
+                    replaced = true;
+                } else {
+                    i = j;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    if !replaced {
+        None
+    } else {
+        if hi > chunk {
+            b.push_str(&src[chunk as usize..hi as usize]);
+        }
+        Some(b)
+    }
+}
+
+pub fn sink_line(sk: &mut LineSink) -> Result<(), Fallback> {
+    sk.line_no += 1;
+    let len = sk.buf.len() as i64;
+    sk.total += len + 1;
+    let src = String::from_utf8_lossy(&sk.buf).into_owned();
+    sk.buf.truncate(0);
+    let mut i: i64 = 0;
+    while i < len && (byte(&src, i) == b' ' || byte(&src, i) == b'\t') { i += 1; }
+    if i + 4 <= len && slice_eq(&src, i, i + 4, ".equ")
+        && (i + 4 == len || byte(&src, i + 4) == b' ' || byte(&src, i + 4) == b'\t') {
+        let rest = trim(&sub(&src, i + 4, len));
+        let parts = split_ops(&rest);
+        if parts.len() == 2 && is_label(&parts[0]) {
+            match parse_imm(&parts[1]) {
+                Some(value) => {
+                    match sk.equ_tbl.get(parts[0].as_str()) {
+                        Some(&old) if old != value => {
+                            return Err(Fallback {
+                                fb_line: sk.line_no,
+                                fb_text: sub(&src, 0, len),
+                                fb_why: String::from("bad .equ redefinition (structured)"),
+                            });
+                        }
+                        _ => {
+                            if !sk.equ_tbl.contains_key(parts[0].as_str()) {
+                                sk.equ_names.push(parts[0].clone());
+                            }
+                            sk.equ_tbl.insert(parts[0].clone(), value);
+                            sk.equ_n += 1;
+                        }
+                    }
+                }
+                None => {
+                    return Err(Fallback {
+                        fb_line: sk.line_no,
+                        fb_text: sub(&src, 0, len),
+                        fb_why: String::from("bad .equ value (structured)"),
+                    });
+                }
+            }
+        } else {
+            return Err(Fallback {
+                fb_line: sk.line_no,
+                fb_text: sub(&src, 0, len),
+                fb_why: String::from("bad .equ form (structured)"),
+            });
+        }
+    } else {
+        // .equ substitution first, then numeric labels (round8),
+        // mirroring parse_fold's expand_equ -> rewrite order
+        let substituted = if sk.equ_tbl.is_empty() { None }
+            else { sink_substitute(sk, &src, len) };
+        let base: String = match substituted {
+            Some(s) => s,
+            None => src,
+        };
+        let rewritten = sink_rewrite_numeric(sk, &base, 0, slen(&base));
+        let line: String = match rewritten {
+            Some(s) => s,
+            None => base,
+        };
+        let mut items: Vec<Item> = Vec::new();
+        let fast_ok = {
+            let mut collect = |item: Item| items.push(item);
+            fast_parse_line(&mut collect, &line, 0, slen(&line),
+                            sk.line_no)
+        };
+        if fast_ok {
+            sk.fast_n += 1;
+            let mut k: usize = 0;
+            while k < items.len() { sink_emit(sk, items[k].clone()); k += 1; }
+        } else {
+            sk.generic_n += 1;
+            let parsed = parse_line(sk.line_no, &line)?;
+            let mut k: usize = 0;
+            while k < parsed.len() { sink_emit(sk, parsed[k].clone()); k += 1; }
+        }
+    }
+    Ok(())
+}
+
+pub fn sink_add_substring(sk: &mut LineSink, s: &str, off: i64, n: i64)
+    -> Result<(), Fallback> {
+    // fast path: most fragments carry no newline
+    if n == 0 { return Ok(()); }
+    if off == 0 && n == slen(s) && index_opt(s, b'\n').is_none() {
+        sink_ensure(sk, n);
+        sk.buf.extend_from_slice(s.as_bytes());
+        return Ok(());
+    }
+    let stop = off + n;
+    let mut i = off;
+    while i < stop {
+        match index_from_opt(s, i, b'\n') {
+            Some(j) if j < stop => {
+                sink_ensure(sk, j - i);
+                sk.buf.extend_from_slice(&s.as_bytes()[i as usize..j as usize]);
+                sink_line(sk)?;
+                i = j + 1;
+            }
+            _ => {
+                sink_ensure(sk, stop - i);
+                sk.buf.extend_from_slice(&s.as_bytes()[i as usize..stop as usize]);
+                i = stop;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn sink_add_string(sk: &mut LineSink, s: &str) -> Result<(), Fallback> {
+    sink_add_substring(sk, s, 0, slen(s))
+}
+
+pub fn sink_add_char(sk: &mut LineSink, c: u8) -> Result<(), Fallback> {
+    if c == b'\n' { sink_line(sk) }
+    else {
+        sink_ensure(sk, 1);
+        sk.buf.push(c);
+        Ok(())
+    }
+}
+
+pub fn sink_add_subbytes(sk: &mut LineSink, b: &Vec<u8>, off: i64, n: i64) {
+    // digit scratch only: never contains a newline
+    sink_ensure(sk, n);
+    sk.buf.extend_from_slice(&b[off as usize..(off + n) as usize]);
+}
+
+pub fn sink_finish(sk: &mut LineSink) -> Result<(), Fallback> {
+    if !sk.buf.is_empty() { sink_line(sk)?; }
+    // round8: a forward numeric ref whose definition never
+    // arrived rejects as the text route's parse reject does
+    if !sk.num_pending.is_empty() {
+        let p = sk.num_pending[0].clone();
+        return Err(Fallback {
+            fb_line: p.2,
+            fb_text: p.3,
+            fb_why: format!("unknown operand: {}f", p.0),
+        });
+    }
+    Ok(())
+}
+
+// ---- shape statistics ----
+
+#[derive(Drop)]
+pub struct Stats {
+    pub st_lines: i64,
+    pub st_insts: i64,
+    pub st_shapes: HashMap<String, i64>,
+}
+
+pub fn shape_stats(src: &str) -> Result<Stats, Fallback> {
+    let mut count_lines: i64 = 0;
+    let mut t: i64 = 0;
+    while t < slen(src) { if byte(src, t) == b'\n' { count_lines += 1; } t += 1; }
+    let mut f = |acc: (i64, HashMap<String, i64>), item: Item|
+        -> (i64, HashMap<String, i64>) {
+        let (mut insts, mut shapes) = acc;
+        match item {
+            Item::Inst { mnem, prefix, ops, line: _ } => {
+                insts += 1;
+                let k = shape_of_inst(&mnem, &prefix, &ops);
+                let prev = match shapes.get(k.as_str()) {
+                    Some(&v) => v,
+                    None => 0,
+                };
+                shapes.insert(k, prev + 1);
+            }
+            Item::Label_def(_) | Item::Directive(_) => {}
+        }
+        (insts, shapes)
+    };
+    let (insts, shapes) = parse_fold(&mut f, (0, HashMap::new()), src)?;
+    Ok(Stats { st_lines: count_lines, st_insts: insts, st_shapes: shapes })
+}
+
+// Chunk feed (the emitter's structured route): one function-sized
+// text chunk at a time, parsed in place with the sink's .equ
+// table -- no expand_equ whole-text pass, no whole .s retained.
+// Per-line fast/generic counting and .equ registration/substitution
+// are identical to the fragment sink above; the emitter sets the
+// context (function name) before each chunk so an Unsupported
+// shape is attributed per function.
+pub fn chunk_mentions(src: &str, hi: i64, i: i64, first: u8) -> bool {
+    i < hi && (byte(src, i) == first || chunk_mentions(src, hi, i + 1, first))
+}
+
+pub fn sink_substitute_range(sk: &LineSink, src: &str, lo: i64, hi: i64) -> Option<String> {
+    let mut mentions = false;
+    let mut ni: usize = 0;
+    while ni < sk.equ_names.len() {
+        if chunk_mentions(src, hi, lo, byte(&sk.equ_names[ni], 0)) {
+            mentions = true;
+        }
+        ni += 1;
+    }
+    if !mentions { return None; }
+    substitute_range(&sk.equ_tbl, src, lo, hi)
+}
+
+pub fn skip_ws_range(src: &str, hi: i64, i: i64) -> i64 {
+    if i < hi && (byte(src, i) == b' ' || byte(src, i) == b'\t') {
+        skip_ws_range(src, hi, i + 1)
+    } else { i }
+}
+
+pub fn is_equ_line(src: &str, lo: i64, hi: i64) -> bool {
+    let i = skip_ws_range(src, hi, lo);
+    i + 4 <= hi && byte(src, i) == b'.' && byte(src, i + 1) == b'e'
+        && byte(src, i + 2) == b'q' && byte(src, i + 3) == b'u'
+        && (i + 4 == hi || byte(src, i + 4) == b' ' || byte(src, i + 4) == b'\t')
+}
+
+// Register a .equ definition line; returns true when the line
+// is one (bad forms are a whole-unit Fallback).
+pub fn sink_register_equ(sk: &mut LineSink, src: &str, lo: i64, hi: i64,
+                     line_no: i64) -> Result<bool, Fallback> {
+    if !is_equ_line(src, lo, hi) { return Ok(false); }
+    let i = skip_ws_range(src, hi, lo);
+    let rest = trim(&sub(src, i + 4, hi));
+    let parts = split_ops(&rest);
+    if parts.len() == 2 && is_label(&parts[0]) {
+        match parse_imm(&parts[1]) {
+            Some(value) => {
+                match sk.equ_tbl.get(parts[0].as_str()) {
+                    Some(&old) if old != value => {
+                        return Err(Fallback {
+                            fb_line: line_no,
+                            fb_text: sub(src, lo, hi),
+                            fb_why: String::from("bad .equ redefinition (structured)"),
+                        });
+                    }
+                    Some(_) => {}
+                    None => {
+                        sk.equ_names.push(parts[0].clone());
+                        sk.equ_tbl.insert(parts[0].clone(), value);
+                        sk.equ_n += 1;
+                    }
+                }
+            }
+            None => {
+                return Err(Fallback {
+                    fb_line: line_no,
+                    fb_text: sub(src, lo, hi),
+                    fb_why: String::from("bad .equ value (structured)"),
+                });
+            }
+        }
+    } else {
+        return Err(Fallback {
+            fb_line: line_no,
+            fb_text: sub(src, lo, hi),
+            fb_why: String::from("bad .equ form (structured)"),
+        });
+    }
+    Ok(true)
+}
+
+pub fn sink_chunk_line(sk: &mut LineSink, src: &str, lo: i64, hi: i64)
+    -> Result<(), Fallback> {
+    sk.line_no += 1;
+    sk.total += (hi - lo) + 1;
+    // .equ lines were registered in the chunk pre-pass
+    if is_equ_line(src, lo, hi) { return Ok(()); }
+    // equ-mention gate: precomputed first-char positions for
+    // this chunk, pointer advances with lines
+    while sk.pos_i < sk.pos.len() as i64 && sk.pos[sk.pos_i as usize] < lo {
+        sk.pos_i += 1;
+    }
+    let mentions = sk.pos_i < sk.pos.len() as i64
+        && sk.pos[sk.pos_i as usize] < hi;
+    let substituted = if mentions { sink_substitute_range(sk, src, lo, hi) }
+        else { None };
+    // numeric labels (round8) after .equ substitution, as in
+    // sink_line; the in-place fast parse is kept when neither
+    // rewrite fired for this line
+    let owned: Option<String> = match substituted {
+        Some(s) => {
+            let n = slen(&s);
+            match sink_rewrite_numeric(sk, &s, 0, n) {
+                Some(r) => Some(r),
+                None => Some(s),
+            }
+        }
+        None => sink_rewrite_numeric(sk, src, lo, hi),
+    };
+    match owned {
+        Some(s) => {
+            let mut items: Vec<Item> = Vec::new();
+            let fast_ok = {
+                let mut collect = |item: Item| items.push(item);
+                fast_parse_line(&mut collect, &s, 0, slen(&s), sk.line_no)
+            };
+            if fast_ok {
+                sk.fast_n += 1;
+                let mut k: usize = 0;
+                while k < items.len() { sink_emit(sk, items[k].clone()); k += 1; }
+            } else {
+                sk.generic_n += 1;
+                let parsed = parse_line(sk.line_no, &s)?;
+                let mut k: usize = 0;
+                while k < parsed.len() { sink_emit(sk, parsed[k].clone()); k += 1; }
+            }
+        }
+        None => {
+            let mut items: Vec<Item> = Vec::new();
+            let fast_ok = {
+                let mut collect = |item: Item| items.push(item);
+                fast_parse_line(&mut collect, src, lo, hi, sk.line_no)
+            };
+            if fast_ok {
+                sk.fast_n += 1;
+                let mut k: usize = 0;
+                while k < items.len() { sink_emit(sk, items[k].clone()); k += 1; }
+            } else {
+                sk.generic_n += 1;
+                let parsed = parse_line(sk.line_no, &sub(src, lo, hi))?;
+                let mut k: usize = 0;
+                while k < parsed.len() { sink_emit(sk, parsed[k].clone()); k += 1; }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn sink_add_chunk(sk: &mut LineSink, src: &str) -> Result<(), Fallback> {
+    sk.chunks_n += 1;
+    let n = slen(src);
+    // Pre-pass only when this chunk may define an .equ (the 'q'
+    // gate is near-free; definitions sit in the header
+    // chunk in practice): collect definitions first, matching
+    // expand_equ's collect-then-substitute semantics, so a use
+    // before its definition in the same chunk still substitutes.
+    let mut may_define = false;
+    let mut scan: i64 = 0;
+    loop {
+        match index_from_opt(src, scan, b'q') {
+            None => break,
+            Some(j) => {
+                if j >= 2 && j + 1 < n && byte(src, j - 2) == b'.'
+                    && byte(src, j - 1) == b'e' && byte(src, j + 1) == b'u' {
+                    may_define = true;
+                    break;
+                }
+                scan = j + 1;
+            }
+        }
+    }
+    if may_define {
+        let mut line_no: i64 = 0;
+        let mut start: i64 = 0;
+        while start < n {
+            let stop = match index_from_opt(src, start, b'\n') {
+                Some(i) => i,
+                None => n,
+            };
+            line_no += 1;
+            sink_register_equ(sk, src, start, stop, sk.line_no + line_no)?;
+            start = stop + 1;
+        }
+    }
+    // first-char positions of equ names in this chunk
+    let mut positions: Vec<i64> = Vec::new();
+    let mut ni: usize = 0;
+    while ni < sk.equ_names.len() {
+        let first = byte(&sk.equ_names[ni], 0);
+        let mut i: i64 = 0;
+        loop {
+            match index_from_opt(src, i, first) {
+                None => break,
+                Some(j) => { positions.push(j); i = j + 1; }
+            }
+        }
+        ni += 1;
+    }
+    positions.sort();
+    sk.pos = positions;
+    sk.pos_i = 0;
+    let mut start: i64 = 0;
+    while start < n {
+        let stop = match index_from_opt(src, start, b'\n') {
+            Some(i) => i,
+            None => n,
+        };
+        sink_chunk_line(sk, src, start, stop)?;
+        start = stop + 1;
+    }
+    Ok(())
+}

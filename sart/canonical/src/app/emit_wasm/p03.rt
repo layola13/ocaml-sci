@@ -1,0 +1,839 @@
+// sart round17 line5 regen: app::emit_wasm piece 3/4
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use std::collections::HashMap;
+
+    pub fn emit(m: &Module) -> Result<(Vec<u8>, String), String> {
+        let mut ctx = Ctx {
+            func_index: HashMap::new(), sig_index: HashMap::new(),
+            const_addr: HashMap::new(), text_addr: HashMap::new(),
+            statics: Vec::new(), heap_start: 1024,
+            imports: Vec::new(), defined: Vec::new(),
+            types: Vec::new(), func_type: Vec::new(),
+            indirect: HashMap::new(), table_size: 0,
+            err: String::new(),
+        };
+        if !prepare(&mut ctx, m) { return Err(ctx.err.clone()); }
+        // extern v128 cannot cross the JS host boundary
+        let mut vi: usize = 0;
+        while vi < ctx.imports.len() {
+            let si = ctx.sig_index[&ctx.imports[vi]];
+            let sg = &m.sigs[si as usize];
+            let mut bad = sg.return_ty == PrimType::V128;
+            let mut pi: usize = 0;
+            while pi < sg.params.len() {
+                if sg.params[pi].pty == PrimType::V128 {
+                    bad = true;
+                }
+                pi += 1;
+            }
+            if bad {
+                return Err(format!(
+                    "emit_wasm: extern @{} carries v128, not host-callable",
+                    sg.fname));
+            }
+            vi += 1;
+        }
+        // type indices: imports, defined, helpers
+        let mut i: usize = 0;
+        while i < ctx.imports.len() {
+            let si = ctx.sig_index[&ctx.imports[i]];
+            let (p, r) = sig_types(&m.sigs[si as usize]);
+            let id = type_id(&mut ctx, &p, &r);
+            ctx.func_type.push(id);
+            i += 1;
+        }
+        let mut d: usize = 0;
+        while d < ctx.defined.len() {
+            let (p, r) = sig_types(&m.sigs[ctx.defined[d] as usize]);
+            let id = type_id(&mut ctx, &p, &r);
+            ctx.func_type.push(id);
+            d += 1;
+        }
+        let alloc_ty = type_id(&mut ctx,
+            &vec![TY_I64, TY_I64], &vec![TY_I64]);
+        let void1_ty = type_id(&mut ctx, &vec![TY_I64], &Vec::new());
+        let helper_tys = [alloc_ty, void1_ty, void1_ty];
+        if !resolve_indirect(&mut ctx, m) {
+            return Err(ctx.err.clone());
+        }
+        // bodies first (errors before any output is written)
+        let mut bodies: Vec<Vec<u8>> = Vec::new();
+        let mut bd: usize = 0;
+        while bd < ctx.defined.len() {
+            match emit_func(&ctx, m, &m.sigs[ctx.defined[bd] as usize]) {
+                Ok(b) => bodies.push(b),
+                Err(e) => return Err(e),
+            }
+            bd += 1;
+        }
+        let mut out: Vec<u8> = Vec::new();
+        out.push(0x00); out.push(0x61); out.push(0x73); out.push(0x6d);
+        out.push(0x01); out.push(0x00); out.push(0x00); out.push(0x00);
+        // type section
+        let mut sec: Vec<u8> = Vec::new();
+        uleb(&mut sec, ctx.types.len() as u64);
+        let mut ti: usize = 0;
+        while ti < ctx.types.len() {
+            sec.push(0x60);
+            uleb(&mut sec, ctx.types[ti].0.len() as u64);
+            let mut k: usize = 0;
+            while k < ctx.types[ti].0.len() {
+                sec.push(ctx.types[ti].0[k]); k += 1;
+            }
+            uleb(&mut sec, ctx.types[ti].1.len() as u64);
+            let mut k2: usize = 0;
+            while k2 < ctx.types[ti].1.len() {
+                sec.push(ctx.types[ti].1[k2]); k2 += 1;
+            }
+            ti += 1;
+        }
+        section(&mut out, 1, &sec);
+        // import section
+        if !ctx.imports.is_empty() {
+            let mut sec2: Vec<u8> = Vec::new();
+            uleb(&mut sec2, ctx.imports.len() as u64);
+            let mut ii: usize = 0;
+            while ii < ctx.imports.len() {
+                let si = ctx.sig_index[&ctx.imports[ii]];
+                let module = cap_module_name(
+                    extern_cap_mask(&m.sigs[si as usize]));
+                wname(&mut sec2, &module);
+                wname(&mut sec2, &ctx.imports[ii]);
+                sec2.push(0x00);
+                uleb(&mut sec2, ctx.func_type[ii] as u64);
+                ii += 1;
+            }
+            section(&mut out, 2, &sec2);
+        }
+        // function section
+        let mut sec3: Vec<u8> = Vec::new();
+        uleb(&mut sec3, (ctx.defined.len() + 3) as u64);
+        let mut fi = ctx.imports.len();
+        while fi < ctx.func_type.len() {
+            uleb(&mut sec3, ctx.func_type[fi] as u64);
+            fi += 1;
+        }
+        let mut h: usize = 0;
+        while h < 3 { uleb(&mut sec3, helper_tys[h] as u64); h += 1; }
+        section(&mut out, 3, &sec3);
+        // table section: funcref, one entry per import +
+        // defined function (closure code_index space;
+        // helpers stay outside the table, oracle shape)
+        let mut sec4: Vec<u8> = Vec::new();
+        uleb(&mut sec4, 1);
+        sec4.push(0x70); sec4.push(0x00);
+        uleb(&mut sec4, ctx.table_size as u64);
+        section(&mut out, 4, &sec4);
+        // memory section: min pages cover statics, max 16384
+        let static_end = 1024 + ctx.statics.len() as i64;
+        let mut pages = (static_end + 65535) / 65536;
+        if pages < 1 { pages = 1; }
+        let mut sec5: Vec<u8> = Vec::new();
+        uleb(&mut sec5, 1);
+        sec5.push(0x01);
+        uleb(&mut sec5, pages as u64);
+        uleb(&mut sec5, 16384);
+        section(&mut out, 5, &sec5);
+        // global section
+        let mut sec6: Vec<u8> = Vec::new();
+        uleb(&mut sec6, 5);
+        sec6.push(TY_I32); sec6.push(0x01);
+        sec6.push(0x41); sleb(&mut sec6, ctx.heap_start);
+        sec6.push(0x0b);
+        let mut g: i64 = 0;
+        while g < 4 {
+            sec6.push(TY_I64); sec6.push(0x01);
+            sec6.push(0x42); sleb(&mut sec6, 0);
+            sec6.push(0x0b);
+            g += 1;
+        }
+        section(&mut out, 6, &sec6);
+        // export section
+        let mut sec7: Vec<u8> = Vec::new();
+        let mut exports: Vec<(String, u8, i64)> = Vec::new();
+        exports.push((String::from("memory"), 0x02, 0));
+        exports.push((String::from("sa_heap_ptr"), 0x03, 0));
+        exports.push((String::from("sa_exn_flag"), 0x03, 1));
+        exports.push((String::from("sa_exn_code"), 0x03, 2));
+        exports.push((String::from("sa_exn_msg_ptr"), 0x03, 3));
+        exports.push((String::from("sa_exn_msg_len"), 0x03, 4));
+        let mut ed: usize = 0;
+        while ed < ctx.defined.len() {
+            let s = &m.sigs[ctx.defined[ed] as usize];
+            if s.fname == sa_base::__INTERN_1446 || s.fkind == FuncKind::Exported {
+                exports.push((s.fname.clone(), 0x00,
+                              ctx.func_index[&s.fname]));
+            }
+            ed += 1;
+        }
+        let helper_base = (ctx.imports.len() + ctx.defined.len()) as i64;
+        exports.push((String::from(sa_base::__INTERN_1964), 0x00,
+                      helper_base));
+        exports.push((String::from(sa_base::__INTERN_2021), 0x00,
+                      helper_base + 1));
+        exports.push((String::from(sa_base::__INTERN_1676), 0x00,
+                      helper_base + 2));
+        uleb(&mut sec7, exports.len() as u64);
+        let mut ei: usize = 0;
+        while ei < exports.len() {
+            wname(&mut sec7, &exports[ei].0);
+            sec7.push(exports[ei].1);
+            uleb(&mut sec7, exports[ei].2 as u64);
+            ei += 1;
+        }
+        section(&mut out, 7, &sec7);
+        // element section: table[i] = func i
+        let mut sec9: Vec<u8> = Vec::new();
+        uleb(&mut sec9, 1);
+        uleb(&mut sec9, 0);
+        sec9.push(0x41); sleb(&mut sec9, 0); sec9.push(0x0b);
+        uleb(&mut sec9, ctx.table_size as u64);
+        let mut ei9: i64 = 0;
+        while ei9 < ctx.table_size {
+            uleb(&mut sec9, ei9 as u64);
+            ei9 += 1;
+        }
+        section(&mut out, 9, &sec9);
+        // code section
+        let mut sec10: Vec<u8> = Vec::new();
+        uleb(&mut sec10, (bodies.len() + 3) as u64);
+        let mut bi: usize = 0;
+        while bi < bodies.len() {
+            let mut k: usize = 0;
+            while k < bodies[bi].len() {
+                sec10.push(bodies[bi][k]); k += 1;
+            }
+            bi += 1;
+        }
+        let mut hh: i64 = 0;
+        while hh < 3 {
+            let hb = helper_body(hh);
+            let mut k: usize = 0;
+            while k < hb.len() { sec10.push(hb[k]); k += 1; }
+            hh += 1;
+        }
+        section(&mut out, 10, &sec10);
+        // data section
+        if !ctx.statics.is_empty() {
+            let mut sec11: Vec<u8> = Vec::new();
+            uleb(&mut sec11, 1);
+            uleb(&mut sec11, 0);
+            sec11.push(0x41); sleb(&mut sec11, 1024);
+            sec11.push(0x0b);
+            uleb(&mut sec11, ctx.statics.len() as u64);
+            let mut k: usize = 0;
+            while k < ctx.statics.len() {
+                sec11.push(ctx.statics[k]); k += 1;
+            }
+            section(&mut out, 11, &sec11);
+        }
+        // sa.capability custom section (oracle compact
+        // form; only when there are imports)
+        if !ctx.imports.is_empty() {
+            let mut payload: Vec<u8> = Vec::new();
+            wname(&mut payload, "sa.capability");
+            let mut ci: usize = 0;
+            while ci < ctx.imports.len() {
+                let si = ctx.sig_index[&ctx.imports[ci]];
+                let mask = extern_cap_mask(&m.sigs[si as usize]);
+                let line = format!("{} {} {}\n", ctx.imports[ci],
+                                   cap_mask_names(mask),
+                                   cap_module_name(mask));
+                let b = line.as_bytes();
+                let mut k: usize = 0;
+                while k < b.len() { payload.push(b[k]); k += 1; }
+                ci += 1;
+            }
+            let req = format!("required={}\n",
+                cap_mask_names(required_cap_mask(&ctx, m)));
+            let b = req.as_bytes();
+            let mut k: usize = 0;
+            while k < b.len() { payload.push(b[k]); k += 1; }
+            section(&mut out, 0, &payload);
+        }
+        // name custom section (function names)
+        let mut names: Vec<u8> = Vec::new();
+        wname(&mut names, sa_base::__INTERN_2189);
+        let mut sub: Vec<u8> = Vec::new();
+        let total = ctx.imports.len() + ctx.defined.len() + 3;
+        uleb(&mut sub, total as u64);
+        let mut ni: usize = 0;
+        while ni < ctx.imports.len() {
+            uleb(&mut sub, ni as u64);
+            wname(&mut sub, &ctx.imports[ni]);
+            ni += 1;
+        }
+        let mut nd: usize = 0;
+        while nd < ctx.defined.len() {
+            uleb(&mut sub, (ctx.imports.len() + nd) as u64);
+            wname(&mut sub, &m.sigs[ctx.defined[nd] as usize].fname);
+            nd += 1;
+        }
+        uleb(&mut sub, helper_base as u64);
+        wname(&mut sub, sa_base::__INTERN_1964);
+        uleb(&mut sub, (helper_base + 1) as u64);
+        wname(&mut sub, sa_base::__INTERN_2021);
+        uleb(&mut sub, (helper_base + 2) as u64);
+        wname(&mut sub, sa_base::__INTERN_1676);
+        names.push(0x01);
+        uleb(&mut names, sub.len() as u64);
+        let mut nk: usize = 0;
+        while nk < sub.len() { names.push(sub[nk]); nk += 1; }
+        section(&mut out, 0, &names);
+        Ok((out, emit_glue(&ctx, m)))
+    }
+
+// emit_wasm part 5: JS glue (oracle API shape, core subset).
+// Included inside pub mod emit_wasm by patch.py.
+    pub fn emit_glue(ctx: &Ctx, m: &Module) -> String {
+        let mut g = String::new();
+        g.push_str("// Generated by sa build-wasm: extern capability glue.\n");
+        g.push_str(&format!(
+            "export const requiredCapabilities = {};\n",
+            cap_names_json(required_cap_mask(ctx, m))));
+        g.push_str("export const externImports = [");
+        let mut i: usize = 0;
+        while i < ctx.imports.len() {
+            if i > 0 { g.push(','); }
+            let si = ctx.sig_index[&ctx.imports[i]];
+            let rt = m.sigs[si as usize].return_ty;
+            let rname = match rt {
+                PrimType::Void => sa_base::__INTERN_621,
+                PrimType::F64 | PrimType::F32 => sa_base::__INTERN_1620,
+                PrimType::I32 | PrimType::U32 => sa_base::__INTERN_1827,
+                PrimType::V128 => sa_base::__INTERN_2207,
+                _ => sa_base::__INTERN_812,
+            };
+            let mask = extern_cap_mask(&m.sigs[si as usize]);
+            g.push_str(&format!(
+                "{{name:\"{}\",module:\"{}\",capability:{},result:\"{}\"}}",
+                ctx.imports[i], cap_module_name(mask),
+                cap_names_json(mask), rname));
+            i += 1;
+        }
+        g.push_str("];\n");
+        g.push_str("export const closureTargets = {");
+        let mut first = true;
+        let mut ni: usize = 0;
+        while ni < ctx.imports.len() {
+            if !first { g.push(','); }
+            first = false;
+            g.push_str(&format!("\"{}\":{}", ctx.imports[ni], ni));
+            ni += 1;
+        }
+        let mut nd: usize = 0;
+        while nd < ctx.defined.len() {
+            if !first { g.push(','); }
+            first = false;
+            g.push_str(&format!("\"{}\":{}",
+                m.sigs[ctx.defined[nd] as usize].fname,
+                ctx.imports.len() + nd));
+            nd += 1;
+        }
+        g.push_str("};\n");
+        g.push_str(GLUE_BODY);
+        g
+    }
+
+    pub const GLUE_BODY: &str = r#"
+export function tagInt(v) { return BigInt(v) * 2n + 1n; }
+export function untagInt(v) { return (BigInt(v) - 1n) / 2n; }
+export const defaultHostExterns = [];
+async function saWasmSourceBytes(source) {
+  let src = source;
+  while (src && typeof src.then === "function") src = await src;
+  if (typeof src === "string" || src instanceof URL) {
+    if (typeof fetch !== "function")
+      throw new Error("sa-wasm: wasm source URL needs fetch");
+    src = await fetch(src);
+  }
+  if (src instanceof WebAssembly.Module) return src;
+  if (src && typeof src.arrayBuffer === "function")
+    return src.arrayBuffer();
+  if (src instanceof ArrayBuffer || ArrayBuffer.isView(src)) return src;
+  throw new Error("sa-wasm: unsupported wasm source " +
+    "(want bytes, WebAssembly.Module, Response, or URL)");
+}
+export async function compileSaWasmModule(source) {
+  const src = await saWasmSourceBytes(source);
+  if (src instanceof WebAssembly.Module) return src;
+  return WebAssembly.compile(src);
+}
+export async function instantiateSaWasm(source, host = {}, grants = [],
+    options = {}) {
+  for (const cap of requiredCapabilities) {
+    if (!grants.includes(cap))
+      throw new Error("sa-wasm: capability not granted: " + cap);
+  }
+  // round15 line5: sys runtime defaults (host overrides win;
+  // capability grants above still gate them). fs defaults load
+  // node:fs lazily; without it they throw like a missing host
+  // extern. instanceRef is set after instantiation, before any
+  // export (hence any import) can run.
+  let instanceRef = null;
+  let fsMod = null;
+  const needFs = externImports.some((e) =>
+    (e.name === "sys_write_file" || e.name === "sys_read_file")
+    && typeof host[e.name] !== "function");
+  if (needFs) {
+    try { fsMod = await import("node:fs"); } catch (e) { fsMod = null; }
+  }
+  const memBytes = (ptr, len) => new Uint8Array(
+    instanceRef.exports.memory.buffer, Number(ptr), Number(len));
+  const memPath = (ptr, len) =>
+    new TextDecoder("utf-8").decode(memBytes(ptr, len).slice());
+  const sysDefaults = {
+    sys_argc: () => 1n,
+    sys_write_file: (path, pathLen, buf, bufLen) => {
+      if (!fsMod)
+        throw new Error("sa-wasm: missing host extern: sys_write_file");
+      const data = memBytes(buf, bufLen).slice();
+      fsMod.writeFileSync(memPath(path, pathLen), data);
+      return BigInt(data.length);
+    },
+    sys_read_file: (path, pathLen, lenOut) => {
+      if (!fsMod)
+        throw new Error("sa-wasm: missing host extern: sys_read_file");
+      let data;
+      try { data = fsMod.readFileSync(memPath(path, pathLen)); }
+      catch (e) {
+        new DataView(instanceRef.exports.memory.buffer)
+          .setBigInt64(Number(lenOut), 0n, true);
+        return 0n;
+      }
+      const ptr = instanceRef.exports.sa_wasm_mem_alloc(
+        BigInt(Math.max(data.length, 1)), 1n);
+      memBytes(ptr, data.length).set(data);
+      new DataView(instanceRef.exports.memory.buffer)
+        .setBigInt64(Number(lenOut), BigInt(data.length), true);
+      return ptr;
+    },
+  };
+  const imports = {};
+  for (const ext of externImports) {
+    const fn = typeof host[ext.name] === "function"
+      ? host[ext.name] : sysDefaults[ext.name];
+    if (typeof fn !== "function")
+      throw new Error("sa-wasm: missing host extern: " + ext.name);
+    (imports[ext.module] ??= {})[ext.name] = (...args) => {
+      try { return fn(...args); }
+      catch (e) {
+        throw new Error("sa extern " + ext.name + " threw: " +
+          (e && e.message ? e.message : String(e)), { cause: e });
+      }
+    };
+  }
+  const src = await saWasmSourceBytes(source);
+  let module, instance;
+  if (src instanceof WebAssembly.Module) {
+    module = src;
+    instance = new WebAssembly.Instance(module, imports);
+  } else {
+    ({ module, instance } =
+      await WebAssembly.instantiate(src, imports));
+  }
+  instanceRef = instance;
+  const decoder = new TextDecoder("utf-8");
+  return {
+    instance,
+    module,
+    readString(ptr, len) {
+      const view = new Uint8Array(instance.exports.memory.buffer,
+        Number(ptr), Number(len));
+      return decoder.decode(view.slice());
+    },
+    tagInt, untagInt,
+    makeClosure(target, captures = []) {
+      const idx = typeof target === "string"
+        ? closureTargets[target] : target;
+      if (!Number.isInteger(idx) || idx < 0)
+        throw new Error("sa-wasm: unknown closure target: " + target);
+      const size = 16 + 8 * captures.length;
+      const ptr = Number(instance.exports.sa_wasm_mem_alloc(
+        BigInt(size), 1n));
+      const view = new DataView(instance.exports.memory.buffer);
+      view.setBigInt64(ptr, BigInt(idx), true);
+      view.setBigInt64(ptr + 8, BigInt(captures.length), true);
+      captures.forEach((c, i) =>
+        view.setBigInt64(ptr + 16 + 8 * i, BigInt(c), true));
+      return BigInt(ptr);
+    },
+    arenaCheckpoint() { return instance.exports.sa_heap_ptr.value; },
+    arenaRestore(ptr) {
+      instance.exports.sa_wasm_mem_arena_restore(BigInt(ptr));
+    },
+    memAlloc(size) {
+      const n = Number(size);
+      if (!Number.isInteger(n) || n < 0)
+        throw new Error("sa-wasm: memAlloc bad size: " + size);
+      return instance.exports.sa_wasm_mem_alloc(BigInt(n), 0n);
+    },
+    memFree(ptr) {
+      if (ptr) instance.exports.sa_wasm_mem_give(BigInt(ptr));
+    },
+    hostError() { return null; },
+    exitCode() { return null; },
+    memoryPages() {
+      return instance.exports.memory.buffer.byteLength / 65536;
+    },
+  };
+}
+"#;
+
+// emit_wasm part 6: pre-register every register name so
+// local declarations are complete before body emission
+// (a reg first touched inside emit_inst would otherwise get
+// an index past the declared locals). Included inside
+// pub mod emit_wasm by patch.py.
+    pub fn collect_value_reg(f: &mut Fctx, v: &Value) {
+        match v {
+            Value::Reg(n) => { add_local(f, n, reg_type(f, n)); }
+            _ => {}
+        }
+    }
+
+    pub fn collect_regs(f: &mut Fctx, b: &Body) {
+        match b {
+            Body::Alloc { size, .. } => collect_value_reg(f, size),
+            Body::Load { base, .. } => {
+                add_local(f, base, reg_type(f, base));
+            }
+            Body::Store { base, value, .. } => {
+                add_local(f, base, reg_type(f, base));
+                collect_value_reg(f, value);
+            }
+            Body::Atomic_load { base, .. } => {
+                add_local(f, base, reg_type(f, base));
+            }
+            Body::Atomic_store { base, value, .. } => {
+                add_local(f, base, reg_type(f, base));
+                collect_value_reg(f, value);
+            }
+            Body::Cmpxchg { base, expected, new_value, .. } => {
+                add_local(f, base, reg_type(f, base));
+                collect_value_reg(f, expected);
+                collect_value_reg(f, new_value);
+            }
+            Body::Atomic_rmw { base, value, .. } => {
+                add_local(f, base, reg_type(f, base));
+                collect_value_reg(f, value);
+            }
+            Body::Borrow { src, .. } => {
+                add_local(f, src, reg_type(f, src));
+            }
+            Body::Assign { src, .. } => collect_value_reg(f, src),
+            Body::Op { a, b: ob, c, .. } => {
+                collect_value_reg(f, a);
+                match ob { Some(v) => collect_value_reg(f, v), None => {} }
+                match c { Some(v) => collect_value_reg(f, v), None => {} }
+            }
+            Body::Ptr_add { base, off, .. } => {
+                add_local(f, base, reg_type(f, base));
+                collect_value_reg(f, off);
+            }
+            Body::Br { cond, .. } => {
+                add_local(f, cond, reg_type(f, cond));
+            }
+            Body::Br_null { reg, .. } => {
+                add_local(f, reg, reg_type(f, reg));
+            }
+            Body::Call { args, .. } => {
+                let mut i: usize = 0;
+                while i < args.len() {
+                    collect_value_reg(f, &args[i].aval);
+                    i += 1;
+                }
+            }
+            Body::Call_indirect { fn_, args, .. } => {
+                collect_value_reg(f, fn_);
+                let mut i: usize = 0;
+                while i < args.len() {
+                    collect_value_reg(f, &args[i].aval);
+                    i += 1;
+                }
+            }
+            Body::Try_op { src, .. } => {
+                add_local(f, src, reg_type(f, src));
+            }
+            Body::Try_bare(src) => {
+                add_local(f, src, reg_type(f, src));
+            }
+            Body::Panic(code) => collect_value_reg(f, code),
+            Body::Panic_msg { code, msg, len } => {
+                collect_value_reg(f, code);
+                match msg { Some(v) => collect_value_reg(f, v), None => {} }
+                match len { Some(v) => collect_value_reg(f, v), None => {} }
+            }
+            Body::Return(v) => match v {
+                Some(val) => collect_value_reg(f, val), None => {} },
+            Body::Raw_cast { src, .. }
+            | Body::Assume_safe { src, .. } => {
+                add_local(f, src, reg_type(f, src));
+            }
+            Body::Assume_borrow { src, .. } => {
+                add_local(f, src, reg_type(f, src));
+            }
+            Body::Assert_pred { reg, bound, .. } => {
+                add_local(f, reg, reg_type(f, reg));
+                collect_value_reg(f, bound);
+            }
+            Body::Memcpy { dst, src, n }
+            | Body::Memmove { dst, src, n } => {
+                collect_value_reg(f, dst);
+                collect_value_reg(f, src);
+                collect_value_reg(f, n);
+            }
+            Body::Memset { dst, val_byte, n } => {
+                collect_value_reg(f, dst);
+                collect_value_reg(f, val_byte);
+                collect_value_reg(f, n);
+            }
+            _ => {}
+        }
+    }
+
+// emit_wasm part 7 (round12): call_indirect signature
+// resolution + emission, try/fallible propagation.
+// Included inside pub mod emit_wasm by patch.py.
+//
+// Closure object {code_index, ncaptures, captures...};
+// call_indirect fn_ is a closure pointer (vtable slots
+// point at static closure objects, glue makeClosure
+// bump-allocates the same shape). Signature: carried_sig
+// narrows first and must match a same-arity candidate
+// when candidates exist; without it, same-arity
+// candidates narrow by address-taken (vtable targets),
+// arg type hints and dst shape; a unique surviving wasm
+// type wins, ambiguity fails loudly (oracle cluster 6/12
+// rules incl. vtable provenance: vt = &VT then
+// fn = load vt+8 as ptr pins the slot target).
+    pub fn carried_wty(tok: &str) -> u8 {
+        let mut t = String::from(tok.trim());
+        // name: ty -> ty
+        match t.rfind(':') {
+            Some(i) => { t = String::from(t[i + 1..].trim()); }
+            None => {}
+        }
+        if t.starts_with('&') || t.starts_with('^')
+            || t.starts_with('*') {
+            return TY_I64;
+        }
+        match t.as_str() {
+            sa_base::__INTERN_621 => 0,
+            sa_base::__INTERN_1827 | sa_base::__INTERN_1949 => TY_I32,
+            sa_base::__INTERN_1922 => TY_F32,
+            sa_base::__INTERN_1620 => TY_F64,
+            sa_base::__INTERN_2207 => TY_V128,
+            _ => TY_I64,
+        }
+    }
+
+    // Parse ": (ptr, i64) -> i64!" / "fn(ptr) -> void".
+    // Returns (params, results, fallible) in this backend's
+    // key shape: fallible = [status i64, value] with a
+    // void payload occupying an i64 slot (sig_types shape).
+    pub fn parse_carried(ctx: &mut Ctx, s: &str)
+        -> Option<(Vec<u8>, Vec<u8>, bool)> {
+        let mut t = String::from(s.trim());
+        if t.starts_with(':') {
+            t = String::from(t[1..].trim());
+        }
+        if t.starts_with(sa_base::__INTERN_2352) {
+            t = String::from(t[2..].trim());
+        }
+        let arrow = match t.find(sa_base::__INTERN_2325) {
+            Some(i) => i,
+            None => {
+                ctx.err = format!(
+                    "emit_wasm: call_indirect carried_sig lacks '->': {}",
+                    s);
+                return None;
+            }
+        };
+        let mut params_text = String::from(t[..arrow].trim());
+        let mut result_text = String::from(t[arrow + 2..].trim());
+        if params_text.starts_with('(') && params_text.ends_with(')') {
+            let inner = params_text[1..params_text.len() - 1].to_string();
+            params_text = String::from(inner.trim());
+        }
+        let mut params: Vec<u8> = Vec::new();
+        if !params_text.is_empty() {
+            let mut start: usize = 0;
+            let bytes = params_text.as_bytes();
+            let mut i: usize = 0;
+            while i <= bytes.len() {
+                if i == bytes.len() || bytes[i] == b',' {
+                    let tok = &params_text[start..i];
+                    if !tok.trim().is_empty() {
+                        params.push(carried_wty(tok));
+                    }
+                    start = i + 1;
+                }
+                i += 1;
+            }
+        }
+        let mut fallible = false;
+        if result_text.ends_with('!') {
+            fallible = true;
+            let inner = result_text[..result_text.len() - 1].to_string();
+            result_text = String::from(inner.trim());
+        }
+        let rt = if result_text.is_empty() { 0 }
+                 else { carried_wty(&result_text) };
+        let mut results: Vec<u8> = Vec::new();
+        if fallible {
+            results.push(TY_I64);
+            results.push(if rt == 0 { TY_I64 } else { rt });
+        } else if rt != 0 {
+            results.push(rt);
+        }
+        Some((params, results, fallible))
+    }
+
+    // Arg type hint: 0 = immediate (fits any int param),
+    // else the wasm type the arg register carries.
+    pub fn arg_hint(ctx: &Ctx, m: &Module, lo: i64, hi: i64,
+                    v: &Value) -> u8 {
+        match v {
+            Value::Imm(_) | Value::Imm_u(_) => 0,
+            Value::Float_lit(_) => TY_F64,
+            Value::Const_ref(_) | Value::Text_lit(_) => TY_I64,
+            Value::Reg(name) => {
+                // param of the containing function?
+                let mut si: usize = 0;
+                while si < m.sigs.len() {
+                    let (flo, fhi) = func_range(m, &m.sigs[si]);
+                    if flo <= lo && hi <= fhi && flo < fhi {
+                        let mut pi: usize = 0;
+                        while pi < m.sigs[si].params.len() {
+                            if &m.sigs[si].params[pi].pname == name {
+                                let t = wty(m.sigs[si].params[pi].pty);
+                                return if t == 0 { TY_I64 } else { t };
+                            }
+                            pi += 1;
+                        }
+                    }
+                    si += 1;
+                }
+                // defining instruction in the same function
+                let mut j = lo;
+                while j < hi {
+                    match &m.insts[j as usize].body {
+                        Body::Load { dst, ty, .. }
+                        | Body::Atomic_load { dst, ty, .. } => {
+                            if dst == name {
+                                return if *ty == PrimType::V128 {
+                                    TY_V128
+                                } else if *ty == PrimType::F64
+                                    || *ty == PrimType::F32 {
+                                    TY_F64 } else { TY_I64 };
+                            }
+                        }
+                        Body::Op { dst, op, .. } => {
+                            if dst == name {
+                                return match op {
+                                    OpKind::Op_fadd | OpKind::Op_fsub
+                                    | OpKind::Op_fmul | OpKind::Op_fdiv
+                                    | OpKind::Op_fneg
+                                    | OpKind::Op_sitofp
+                                    | OpKind::Op_uitofp
+                                    | OpKind::Op_fptrunc
+                                    | OpKind::Op_fpext => TY_F64,
+                                    OpKind::Op_add_v128
+                                    | OpKind::Op_sub_v128
+                                    | OpKind::Op_mul_v128
+                                    | OpKind::Op_shuffle_v128
+                                    | OpKind::Op_insert_lane =>
+                                        TY_V128,
+                                    _ => TY_I64,
+                                };
+                            }
+                        }
+                        Body::Call { dst, func, .. } => {
+                            match dst {
+                                Some(d) if d == name => {
+                                    match ctx.sig_index.get(func) {
+                                        Some(&ci) => {
+                                            let rt = wty(
+                                                m.sigs[ci as usize]
+                                                    .return_ty);
+                                            return if rt == TY_V128 {
+                                                TY_V128
+                                            } else if rt == TY_F64
+                                                || rt == TY_F32 {
+                                                TY_F64
+                                            } else if rt == TY_I32 {
+                                                TY_I32
+                                            } else { TY_I64 };
+                                        }
+                                        None => return TY_I64,
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        Body::Assign { dst, src } => {
+                            if dst == name {
+                                return match src {
+                                    Value::Float_lit(_) => TY_F64,
+                                    _ => TY_I64,
+                                };
+                            }
+                        }
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                TY_I64
+            }
+        }
+    }
+
+    pub fn hint_ok(hints: &Vec<u8>, params: &Vec<u8>) -> bool {
+        if hints.len() != params.len() { return false; }
+        let mut i: usize = 0;
+        while i < hints.len() {
+            let ok = match hints[i] {
+                0 => params[i] == TY_I32 || params[i] == TY_I64,
+                TY_F64 => params[i] == TY_F64 || params[i] == TY_F32,
+                TY_I32 => params[i] == TY_I32 || params[i] == TY_I64,
+                TY_V128 => params[i] == TY_V128,
+                _ => params[i] == TY_I64,
+            };
+            if !ok { return false; }
+            i += 1;
+        }
+        true
+    }
+
+    // Distinct keys among candidate sig indices passing a
+    // filter mode: 0 = hint+dst, 1 = dst only.
+    pub fn cand_keys(ctx: &Ctx, m: &Module, cands: &Vec<i64>,
+                     hints: &Vec<u8>, has_dst: bool, mode: i64)
+        -> Vec<(Vec<u8>, Vec<u8>)> {
+        let mut keys: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        let mut i: usize = 0;
+        while i < cands.len() {
+            let s = &m.sigs[cands[i] as usize];
+            let (p, r) = sig_types(s);
+            let dst_ok = !has_dst || s.return_ty != PrimType::Void
+                || s.return_fallible;
+            let pass = dst_ok
+                && (mode == 1 || hint_ok(hints, &p));
+            if pass {
+                let mut seen = false;
+                let mut k: usize = 0;
+                while k < keys.len() {
+                    if keys[k].0 == p && keys[k].1 == r {
+                        seen = true;
+                    }
+                    k += 1;
+                }
+                if !seen { keys.push((p, r)); }
+            }
+            i += 1;
+        }
+        keys
+    }

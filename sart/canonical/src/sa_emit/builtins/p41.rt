@@ -1,0 +1,802 @@
+// sart round17 line5 regen: sa_emit::builtins piece 41/197
+use super::*;
+    pub const T3_0009_2: &str = r#"    mov rdi, rbx
+    call .Lsv2_server_slot
+    test rax, rax
+    jz .Lsv2_serve_fail
+    cmp qword ptr [rax], 0
+    jl .Lsv2_serve_fail
+    mov qword ptr [rip + sa_hs_stopped], 0
+.Lsv2_serve_loop:
+    cmp qword ptr [rip + sa_hs_stopped], 0
+    jne .Lsv2_serve_ok
+    test r14, r14
+    jz .Lsv2_serve_accept
+    cmp r15, r14
+    jae .Lsv2_serve_ok
+.Lsv2_serve_accept:
+    mov rdi, rbx
+    lea rsi, [rsp]
+    call sa_http_server_accept
+    test eax, eax
+    jnz .Lsv2_serve_accept_fail
+    inc r15
+    mov rdi, qword ptr [rsp]
+    mov rsi, r13
+    call r12
+    jmp .Lsv2_serve_loop
+.Lsv2_serve_accept_fail:
+    cmp qword ptr [rip + sa_hs_stopped], 0
+    jne .Lsv2_serve_ok
+.Lsv2_serve_fail:
+    mov eax, 2
+    jmp .Lsv2_serve_out
+.Lsv2_serve_ok:
+    xor eax, eax
+.Lsv2_serve_out:
+    add rsp, 32
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_http_server_req_peer_addr_v2:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 256
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov r15, r8
+    mov qword ptr [rsp+232], rcx
+    test r14, r14
+    jz .Lsv2_peer_invalid
+    test r15, r15
+    jz .Lsv2_peer_invalid
+    mov qword ptr [r14], 0
+    mov dword ptr [r15], 0
+    test r13, r13
+    jz .Lsv2_peer_slot
+    test r12, r12
+    jz .Lsv2_peer_invalid
+.Lsv2_peer_slot:
+    mov rdi, rbx
+    call .Lsv2_req_slot
+    test rax, rax
+    jz .Lsv2_peer_invalid
+    mov rdi, qword ptr [rax]
+    lea rsi, [rsp+128]
+    lea rdx, [rsp+120]
+    mov qword ptr [rsp+120], 128
+    mov eax, 52
+    syscall
+    test rax, rax
+    jnz .Lsv2_peer_io
+    cmp word ptr [rsp+128], 2
+    jne .Lsv2_peer_invalid
+    movzx eax, byte ptr [rsp+130]
+    shl eax, 8
+    movzx ecx, byte ptr [rsp+131]
+    or eax, ecx
+    mov dword ptr [r15], eax
+    lea r15, [rsp]
+    xor r14, r14
+.Lsv2_peer_octet:
+    movzx eax, byte ptr [rsp+132+r14]
+    lea rdi, [rsp+64]
+    call .Lh_itoa
+    mov rcx, rax
+    lea rsi, [rsp+64]
+    mov rdi, r15
+    cld
+    rep movsb
+    mov r15, rdi
+    inc r14
+    cmp r14, 4
+    jae .Lsv2_peer_textdone
+    mov byte ptr [r15], 46
+    inc r15
+    jmp .Lsv2_peer_octet
+.Lsv2_peer_textdone:
+    mov rax, r15
+    sub rax, rsp
+    mov rcx, qword ptr [rsp+232]
+    mov qword ptr [rcx], rax
+    cmp r13, rax
+    jb .Lsv2_peer_toolarge
+    mov rcx, rax
+    lea rsi, [rsp]
+    mov rdi, r12
+    cld
+    rep movsb
+    xor eax, eax
+    jmp .Lsv2_peer_out
+.Lsv2_peer_toolarge:
+    mov eax, 4
+    jmp .Lsv2_peer_out
+.Lsv2_peer_io:
+    mov eax, 6
+    jmp .Lsv2_peer_out
+.Lsv2_peer_invalid:
+    mov eax, 5
+.Lsv2_peer_out:
+    add rsp, 256
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_http_server_resp_send_file_v2:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 48
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov r15, r9
+    test r15, r15
+    jz .Lsv2_file_invalid
+    mov qword ptr [r15], 0
+    cmp r12, 0
+    jl .Lsv2_file_invalid
+    cmp r12, 2147483647
+    ja .Lsv2_file_invalid
+    mov rdi, rbx
+    call .Lsv2_resp_slot
+    test rax, rax
+    jz .Lsv2_file_invalid
+    mov qword ptr [rsp], rax
+    cmp qword ptr [rax+40], 0
+    jne .Lsv2_file_closed
+    cmp qword ptr [rax+16], 0
+    jne .Lsv2_file_closed
+    mov rdi, rax
+    mov rsi, r14
+    call .Lh_resp_headers
+    test eax, eax
+    jnz .Lsv2_file_io
+    mov qword ptr [rsp+8], r13
+    mov qword ptr [rsp+16], 0
+.Lsv2_file_loop:
+    mov rax, r14
+    sub rax, qword ptr [rsp+16]
+    test rax, rax
+    jz .Lsv2_file_done
+    mov rcx, qword ptr [rsp]
+    mov rdi, qword ptr [rcx]
+    mov rsi, r12
+    lea rdx, [rsp+8]
+    mov r10, rax
+    mov eax, 40
+    syscall
+    test rax, rax
+    jle .Lsv2_file_done
+    add qword ptr [rsp+16], rax
+    jmp .Lsv2_file_loop
+.Lsv2_file_done:
+    mov rax, qword ptr [rsp+16]
+    mov qword ptr [r15], rax
+    mov rcx, qword ptr [rsp]
+    mov qword ptr [rcx+40], 1
+    mov rdi, qword ptr [rcx]
+    xor esi, esi
+    cmp qword ptr [rsp+16], r14
+    jne .Lsv2_file_fin
+    mov esi, 1
+.Lsv2_file_fin:
+    call .Lh_hka_finish
+    cmp qword ptr [rsp+16], r14
+    jne .Lsv2_file_io
+    xor eax, eax
+    jmp .Lsv2_file_out
+.Lsv2_file_io:
+    mov eax, 6
+    jmp .Lsv2_file_out
+.Lsv2_file_closed:
+    mov eax, 2
+    jmp .Lsv2_file_out
+.Lsv2_file_invalid:
+    mov eax, 5
+.Lsv2_file_out:
+    add rsp, 48
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lsv2_sws_slot:
+    test rdi, rdi
+    jz .Lsv2_slot_bad
+    mov rcx, rdi
+    dec rcx
+    and ecx, 31
+    shl rcx, 6
+    lea rax, [rip + sa_http_sws_slots]
+    add rax, rcx
+    cmp qword ptr [rax+32], 0
+    je .Lsv2_slot_bad
+    ret
+.Lsws_write_frame:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 16
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    lea r8, [rcx+10]
+    call .Lh_alloc_raw
+    test rax, rax
+    jz .Lsws_wf_fail
+    mov r15, rax
+    mov rax, r12
+    or eax, 128
+    mov byte ptr [r15], al
+    cmp r14, 126
+    jb .Lsws_wf_small
+    cmp r14, 65535
+    ja .Lsws_wf_big
+    mov byte ptr [r15+1], 126
+    mov rax, r14
+    shr rax, 8
+    mov byte ptr [r15+2], al
+    mov rax, r14
+    mov byte ptr [r15+3], al
+    mov qword ptr [rsp], 4
+    jmp .Lsws_wf_copy
+.Lsws_wf_small:
+    mov rax, r14
+    mov byte ptr [r15+1], al
+    mov qword ptr [rsp], 2
+    jmp .Lsws_wf_copy
+.Lsws_wf_big:
+    mov byte ptr [r15+1], 127
+    mov rax, r14
+    bswap rax
+    mov qword ptr [r15+2], rax
+    mov qword ptr [rsp], 10
+.Lsws_wf_copy:
+    test r14, r14
+    jz .Lsws_wf_send
+    mov rsi, r13
+    mov rcx, r14
+    mov rdi, r15
+    add rdi, qword ptr [rsp]
+    cld
+    rep movsb
+.Lsws_wf_send:
+    mov rdi, qword ptr [rbx]
+    mov rsi, r15
+    mov rdx, qword ptr [rsp]
+    add rdx, r14
+    call .Lh_send_all
+    test eax, eax
+    jnz .Lsws_wf_fail
+    xor eax, eax
+    jmp .Lsws_wf_out
+.Lsws_wf_fail:
+    mov eax, -1
+.Lsws_wf_out:
+    add rsp, 16
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_http_server_websocket_upgrade:
+    xor ecx, ecx
+    jmp .Lsws_upgrade_common
+sa_http_server_websocket_upgrade_v2:
+    mov ecx, 1
+.Lsws_upgrade_common:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 384
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rcx
+    test r12, r12
+    jz .Lsws_up_fail
+    cmp r13, 1
+    jne .Lsws_up_slot
+    mov qword ptr [r12], 0
+.Lsws_up_slot:
+    mov rdi, rbx
+    call .Lsv2_req_slot
+    test rax, rax
+    jz .Lsws_up_fail
+    mov r14, rax
+    mov rsi, qword ptr [r14+40]
+    mov rcx, qword ptr [r14+48]
+    lea rdx, [rip + sa_sws_upgrade_name]
+    mov r8d, 7
+    call .Lh_header_value
+    cmp rax, -1
+    je .Lsws_up_fail
+    mov rsi, rax
+    mov rdx, r9
+    lea rcx, [rip + sa_sws_websocket]
+    mov r8d, 9
+    call .Lsv2_name_eq
+    test eax, eax
+    jz .Lsws_up_fail
+    mov rsi, qword ptr [r14+40]
+    mov rcx, qword ptr [r14+48]
+    lea rdx, [rip + sa_sws_conn_name]
+    mov r8d, 10
+    call .Lh_header_value
+    cmp rax, -1
+    je .Lsws_up_fail
+    mov qword ptr [rsp+8], rax
+    mov qword ptr [rsp+16], r9
+    mov rsi, rax
+    mov rcx, r9
+    lea rdx, [rip + sa_sws_upgrade_name]
+    mov r8d, 7
+    call .Lh_find_sub
+    cmp rax, -1
+    jne .Lsws_up_conn_ok
+    mov rsi, qword ptr [rsp+8]
+    mov rcx, qword ptr [rsp+16]
+    lea rdx, [rip + sa_sws_upgrade_cap]
+    mov r8d, 7
+    call .Lh_find_sub
+    cmp rax, -1
+    je .Lsws_up_fail
+.Lsws_up_conn_ok:
+    mov rsi, qword ptr [r14+40]
+    mov rcx, qword ptr [r14+48]
+    lea rdx, [rip + sa_sws_ver_name]
+    mov r8d, 21
+    call .Lh_header_value
+    cmp rax, -1
+    je .Lsws_up_fail
+    cmp r9, 2
+    jne .Lsws_up_fail
+    cmp byte ptr [rax], 49
+    jne .Lsws_up_fail
+    cmp byte ptr [rax+1], 51
+    jne .Lsws_up_fail
+    mov rsi, qword ptr [r14+40]
+    mov rcx, qword ptr [r14+48]
+    lea rdx, [rip + sa_sws_key_name]
+    mov r8d, 17
+    call .Lh_header_value
+    cmp rax, -1
+    je .Lsws_up_fail
+    cmp r9, 24
+    jne .Lsws_up_fail
+    mov qword ptr [rsp], rax
+    lea rdi, [rsp+64]
+    mov rsi, rax
+    mov ecx, 24
+    cld
+    rep movsb
+    lea rsi, [rip + sa_ws_guid]
+    mov ecx, 36
+    cld
+    rep movsb
+    lea rdi, [rsp+64]
+    mov esi, 60
+    lea rdx, [rsp+160]
+    call .Lsa_sha1_digest
+    lea rsi, [rsp+160]
+    mov ecx, 20
+    lea rdi, [rsp+192]
+    call .Lws_b64
+    lea rdi, [rsp+256]
+    lea rsi, [rip + sa_sws_101pre]
+    mov ecx, 97
+    cld
+    rep movsb
+    lea rsi, [rsp+192]
+    mov ecx, 28
+    cld
+    rep movsb
+    lea rsi, [rip + sa_sws_101post]
+    mov ecx, 4
+    cld
+    rep movsb
+    mov rdi, qword ptr [r14]
+    lea rsi, [rsp+256]
+    mov edx, 129
+    call .Lh_send_all
+    test eax, eax
+    jnz .Lsws_up_io
+    mov qword ptr [r14+72], 0
+    mov rax, qword ptr [rip + sa_hsws_next]
+    inc rax
+    mov qword ptr [rip + sa_hsws_next], rax
+    mov rcx, rax
+    dec rcx
+    and ecx, 31
+    shl rcx, 6
+    lea rdx, [rip + sa_http_sws_slots]
+    add rdx, rcx
+    mov rcx, qword ptr [r14]
+    mov qword ptr [rdx], rcx
+    mov qword ptr [rdx+8], 0
+    mov qword ptr [rdx+16], 0
+    mov qword ptr [rdx+24], 0
+    mov qword ptr [rdx+32], 1
+    mov qword ptr [rdx+40], 0
+    mov qword ptr [r12], rax
+    xor eax, eax
+    jmp .Lsws_up_out
+.Lsws_up_io:
+    cmp r13, 1
+    je .Lsws_up_io6
+    mov eax, 2
+    jmp .Lsws_up_out
+.Lsws_up_io6:
+    mov eax, 6
+    jmp .Lsws_up_out
+.Lsws_up_fail:
+    cmp r13, 1
+    je .Lsws_up_fail5
+    mov eax, 2
+    jmp .Lsws_up_out
+.Lsws_up_fail5:
+    mov eax, 5
+.Lsws_up_out:
+    add rsp, 384
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_http_server_websocket_read:
+    xor r9d, r9d
+    jmp .Lsws_read_common
+sa_http_server_websocket_read_v2:
+    mov r9d, 1
+.Lsws_read_common:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 128
+    mov qword ptr [rsp+88], 0
+    mov qword ptr [rsp+96], 0
+    mov qword ptr [rsp+104], 0
+    mov qword ptr [rsp+112], 0
+    mov qword ptr [rsp], rsi
+    mov qword ptr [rsp+8], rdx
+    mov qword ptr [rsp+16], rcx
+    mov qword ptr [rsp+24], r8
+    mov qword ptr [rsp+80], r9
+    test rdx, rdx
+    jz .Lsws_r_invalid
+    test rcx, rcx
+    jz .Lsws_r_invalid
+    test r8, r8
+    jz .Lsws_r_invalid
+    cmp r9, 1
+    jne .Lsws_r_slot
+    mov byte ptr [rdx], 0
+    mov qword ptr [rcx], 0
+    mov qword ptr [r8], 0
+.Lsws_r_slot:
+    call .Lsv2_sws_slot
+    test rax, rax
+    jz .Lsws_r_invalid
+    mov rbx, rax
+    cmp qword ptr [rbx+40], 0
+    jne .Lsws_r_closed
+    cmp qword ptr [rsp], 16777216
+    jbe .Lsws_r_loop
+    mov qword ptr [rsp], 16777216
+.Lsws_r_loop:
+    mov rdi, rbx
+    lea rsi, [rsp+32]
+    mov edx, 2
+    call .Lws_read_exact
+    test eax, eax
+    jnz .Lsws_r_closed
+    movzx eax, byte ptr [rsp+32]
+    test eax, 112
+    jnz .Lsws_r_badframe
+    mov ecx, eax
+    shr ecx, 7
+    and ecx, 1
+    mov qword ptr [rsp+88], rcx
+    and eax, 15
+    mov qword ptr [rsp+40], rax
+    movzx eax, byte ptr [rsp+33]
+    test eax, 128
+    jz .Lsws_r_badframe
+    and eax, 127
+    cmp eax, 126
+    jb .Lsws_r_len_done
+    je .Lsws_r_len16
+    mov rdi, rbx
+    lea rsi, [rsp+48]
+    mov edx, 8
+    call .Lws_read_exact
+    test eax, eax
+    jnz .Lsws_r_closed
+    mov rax, qword ptr [rsp+48]
+    bswap rax
+    jmp .Lsws_r_len_store
+.Lsws_r_len16:
+    mov rdi, rbx
+    lea rsi, [rsp+48]
+    mov edx, 2
+    call .Lws_read_exact
+    test eax, eax
+    jnz .Lsws_r_closed
+    movzx eax, byte ptr [rsp+48]
+    shl eax, 8
+    movzx edx, byte ptr [rsp+49]
+    or eax, edx
+    jmp .Lsws_r_len_store
+.Lsws_r_len_done:
+.Lsws_r_len_store:
+    mov qword ptr [rsp+56], rax
+    cmp qword ptr [rsp+40], 8
+    jae .Lsws_r_ctrl_len
+    add rax, qword ptr [rsp+112]
+    cmp rax, qword ptr [rsp]
+    ja .Lsws_r_toolarge
+    jmp .Lsws_r_len_ok
+.Lsws_r_ctrl_len:
+    cmp qword ptr [rsp+88], 0
+    je .Lsws_r_badframe
+    cmp rax, 125
+    ja .Lsws_r_badframe
+.Lsws_r_len_ok:
+    mov rdi, rbx
+    lea rsi, [rsp+64]
+    mov edx, 4
+    call .Lws_read_exact
+    test eax, eax
+    jnz .Lsws_r_closed
+    mov rax, qword ptr [rsp+56]
+    lea r8, [rax+1]
+    call .Lh_alloc_raw
+    test rax, rax
+    jz .Lsws_r_closed
+    mov r12, rax
+    cmp qword ptr [rsp+56], 0
+    je .Lsws_r_unmask_done
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, qword ptr [rsp+56]
+    call .Lws_read_exact
+    test eax, eax
+    jnz .Lsws_r_closed
+    xor rcx, rcx
+.Lsws_r_unmask:
+    cmp rcx, qword ptr [rsp+56]
+    jae .Lsws_r_unmask_done
+    mov rax, rcx
+    and eax, 3
+    movzx edx, byte ptr [rsp+64+rax]
+    xor byte ptr [r12+rcx], dl
+    inc rcx
+    jmp .Lsws_r_unmask
+.Lsws_r_unmask_done:
+    cmp qword ptr [rsp+40], 9
+    je .Lsws_r_ping
+    cmp qword ptr [rsp+40], 10
+    je .Lsws_r_loop
+    cmp qword ptr [rsp+40], 8
+    je .Lsws_r_closeframe
+    cmp qword ptr [rsp+40], 1
+    je .Lsws_r_data
+    cmp qword ptr [rsp+40], 2
+    je .Lsws_r_data
+    cmp qword ptr [rsp+40], 0
+    je .Lsws_r_cont
+    jmp .Lsws_r_badframe
+.Lsws_r_data:
+    cmp qword ptr [rsp+96], 0
+    jne .Lsws_r_badframe
+    cmp qword ptr [rsp+88], 0
+    jne .Lsws_r_deliver
+    mov rax, qword ptr [rsp+40]
+    mov qword ptr [rsp+96], rax
+    mov qword ptr [rsp+104], r12
+    mov rax, qword ptr [rsp+56]
+    mov qword ptr [rsp+112], rax
+    jmp .Lsws_r_loop
+.Lsws_r_cont:
+    cmp qword ptr [rsp+96], 0
+    je .Lsws_r_badframe
+    mov rax, qword ptr [rsp+112]
+    add rax, qword ptr [rsp+56]
+    lea r8, [rax+1]
+    call .Lh_alloc_raw
+    test rax, rax
+    jz .Lsws_r_closed
+    mov r13, rax
+    mov rdi, rax
+    mov rsi, qword ptr [rsp+104]
+    mov rcx, qword ptr [rsp+112]
+    cld
+    rep movsb
+    mov rsi, r12
+    mov rcx, qword ptr [rsp+56]
+    rep movsb
+    mov qword ptr [rsp+104], r13
+    mov rax, qword ptr [rsp+56]
+    add qword ptr [rsp+112], rax
+    cmp qword ptr [rsp+88], 0
+    je .Lsws_r_loop
+    mov rax, qword ptr [rsp+96]
+    mov qword ptr [rsp+40], rax
+    mov rax, qword ptr [rsp+112]
+    mov qword ptr [rsp+56], rax
+    mov r12, r13
+    jmp .Lsws_r_deliver
+.Lsws_r_ping:
+    mov rdi, rbx
+    mov esi, 10
+    mov rdx, r12
+    mov rcx, qword ptr [rsp+56]
+    call .Lsws_write_frame
+    test eax, eax
+    jnz .Lsws_r_closed
+    jmp .Lsws_r_loop
+.Lsws_r_closeframe:
+    mov qword ptr [rbx+40], 1
+.Lsws_r_deliver:
+    mov rax, qword ptr [rsp+8]
+    mov rcx, qword ptr [rsp+40]
+    mov byte ptr [rax], cl
+    mov rax, qword ptr [rsp+16]
+    cmp qword ptr [rsp+56], 0
+    je .Lsws_r_empty
+    mov qword ptr [rax], r12
+    jmp .Lsws_r_len_out
+.Lsws_r_empty:
+    mov qword ptr [rax], 0
+.Lsws_r_len_out:
+    mov rax, qword ptr [rsp+24]
+    mov rcx, qword ptr [rsp+56]
+    mov qword ptr [rax], rcx
+    xor eax, eax
+    jmp .Lsws_r_out
+.Lsws_r_toolarge:
+    mov qword ptr [rbx+40], 1
+    cmp qword ptr [rsp+80], 1
+    je .Lsws_r_toolarge4
+    mov eax, 2
+    jmp .Lsws_r_out
+.Lsws_r_toolarge4:
+    mov eax, 4
+    jmp .Lsws_r_out
+.Lsws_r_badframe:
+    mov qword ptr [rbx+40], 1
+.Lsws_r_invalid:
+    cmp qword ptr [rsp+80], 1
+    je .Lsws_r_invalid5
+    mov eax, 2
+    jmp .Lsws_r_out
+.Lsws_r_invalid5:
+    mov eax, 5
+    jmp .Lsws_r_out
+.Lsws_r_closed:
+    mov qword ptr [rbx+40], 1
+    mov eax, 2
+.Lsws_r_out:
+    add rsp, 128
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_http_server_websocket_write:
+    xor r9d, r9d
+    jmp .Lsws_write_common
+sa_http_server_websocket_write_v2:
+    mov r9d, 1
+.Lsws_write_common:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 16
+    mov qword ptr [rsp], r9
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov r15, r8
+    cmp qword ptr [rsp], 1
+    jne .Lsws_w_slot
+    test r15, r15
+    jz .Lsws_w_invalid
+    mov qword ptr [r15], 0
+    cmp r14, 16777216
+    ja .Lsws_w_toolarge
+.Lsws_w_slot:
+    test r14, r14
+    jz .Lsws_w_go_slot
+    test r13, r13
+    jz .Lsws_w_invalid
+.Lsws_w_go_slot:
+    mov rdi, rbx
+    call .Lsv2_sws_slot
+    test rax, rax
+    jz .Lsws_w_invalid
+    cmp qword ptr [rax+40], 0
+    jne .Lsws_w_closed
+    mov rdi, rax
+    mov rsi, r12
+    and rsi, 15
+    mov rdx, r13
+    mov rcx, r14
+    call .Lsws_write_frame
+    test eax, eax
+    jnz .Lsws_w_io
+    cmp qword ptr [rsp], 1
+    jne .Lsws_w_ok
+    mov qword ptr [r15], r14
+.Lsws_w_ok:
+    xor eax, eax
+    jmp .Lsws_w_out
+.Lsws_w_toolarge:
+    mov eax, 4
+    jmp .Lsws_w_out
+.Lsws_w_closed:
+    mov eax, 2
+    jmp .Lsws_w_out
+.Lsws_w_io:
+    cmp qword ptr [rsp], 1
+    je .Lsws_w_io6
+    mov eax, 2
+    jmp .Lsws_w_out
+.Lsws_w_io6:
+    mov eax, 6
+    jmp .Lsws_w_out
+.Lsws_w_invalid:
+    cmp qword ptr [rsp], 1
+    je .Lsws_w_invalid5
+    mov eax, 2
+    jmp .Lsws_w_out
+.Lsws_w_invalid5:
+    mov eax, 5
+.Lsws_w_out:
+    add rsp, 16
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_http_server_websocket_poll_v2:
+    push rbx
+    push r12
+    push r13
+    push r14
+    sub rsp, 16
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    test r14, r14
+    jz .Lsws_poll_invalid
+    mov dword ptr [r14], 0"#;

@@ -1,0 +1,926 @@
+// sart round17 line5 regen: sa_interp::interp piece 20/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+// ---- dispatch ----
+
+impl Interp {
+
+    pub fn extern_json(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        match name {
+            sa_base::__INTERN_873 => {
+                let data = match self.arg_bytes(name, args, 0, 1) {
+                    Ok(d) => d,
+                    Err(_) => return Ok(TValue::VInt(0)),
+                };
+                match self.json_parse_document(&data) {
+                    None => Ok(TValue::VInt(0)),
+                    Some(v) => {
+                        let h = self.fs_handle();
+                        self.json_nodes.insert(h, v);
+                        Ok(TValue::VInt(h))
+                    }
+                }
+            }
+            sa_base::__INTERN_980 => {
+                let h = self.arg_i(name, args, 0)?;
+                match self.json_nodes.get(&h) {
+                    None => Ok(TValue::VInt(4294967295)),
+                    Some(v) => {
+                        Ok(TValue::VInt(self.jpool[*v as usize].kind))
+                    }
+                }
+            }
+            sa_base::__INTERN_269 | sa_base::__INTERN_527 => {
+                let is_obj = name == sa_base::__INTERN_269;
+                let out_i = if is_obj { 3 } else { 2 };
+                if self.arg_i(name, args, out_i)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                self.out_i64(name, args, out_i, 0)?;
+                let nh = self.arg_i(name, args, 0)?;
+                let root = match self.json_nodes.get(&nh) {
+                    None => return Ok(TValue::VInt(2)),
+                    Some(v) => *v,
+                };
+                if is_obj {
+                    if self.jpool[root as usize].kind != 7 {
+                        return Ok(TValue::VInt(2));
+                    }
+                    let klen = self.arg_i(name, args, 2)?;
+                    let key = match self.arg_bytes(name, args, 1, 2) {
+                        Ok(k) => k,
+                        Err(_) => return Ok(TValue::VInt(1)),
+                    };
+                    if klen == 0 {
+                        return Ok(TValue::VInt(1));
+                    }
+                    match self.jobj_get(root, &key) {
+                        None => Ok(TValue::VInt(3)),
+                        Some(child) => {
+                            let h = self.fs_handle();
+                            self.json_nodes.insert(h, child);
+                            self.out_i64(name, args, 3, h)?;
+                            Ok(TValue::VInt(0))
+                        }
+                    }
+                } else {
+                    if self.jpool[root as usize].kind != 6 {
+                        return Ok(TValue::VInt(2));
+                    }
+                    let idx = self.arg_i(name, args, 1)?;
+                    let arr = self.jpool[root as usize].a.clone();
+                    if idx < 0 || idx >= arr.len() as i64 {
+                        Ok(TValue::VInt(3))
+                    } else {
+                        let h = self.fs_handle();
+                        self.json_nodes.insert(h, arr[idx as usize]);
+                        self.out_i64(name, args, 2, h)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_640 => {
+                if self.arg_i(name, args, 2)? == 0
+                    || self.arg_i(name, args, 3)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let out_ptr = self.need(name, args, 2)?;
+                self.mem_store(&out_ptr, PrimType::Ptr, &null_ptr())?;
+                self.out_i64(name, args, 3, 0)?;
+                let nh = self.arg_i(name, args, 0)?;
+                let root = match self.json_nodes.get(&nh) {
+                    None => return Ok(TValue::VInt(2)),
+                    Some(v) => *v,
+                };
+                if self.jpool[root as usize].kind != 7 {
+                    return Ok(TValue::VInt(2));
+                }
+                let idx = self.arg_i(name, args, 1)?;
+                let obj = self.jpool[root as usize].o.clone();
+                if idx < 0 || idx >= obj.len() as i64 {
+                    Ok(TValue::VInt(3))
+                } else {
+                    let key = obj[idx as usize].0.clone();
+                    self.out_ptr_len(name, args, 2, 3, &key)?;
+                    Ok(TValue::VInt(0))
+                }
+            }
+            sa_base::__INTERN_199 => {
+                if self.arg_i(name, args, 3)? == 0
+                    || self.arg_i(name, args, 4)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let out_ptr = self.need(name, args, 3)?;
+                self.mem_store(&out_ptr, PrimType::Ptr, &null_ptr())?;
+                self.out_i64(name, args, 4, 0)?;
+                let nh = self.arg_i(name, args, 0)?;
+                let klen = self.arg_i(name, args, 2)?;
+                if klen == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let key = match self.arg_bytes(name, args, 1, 2) {
+                    Ok(k) => k,
+                    Err(_) => return Ok(TValue::VInt(1)),
+                };
+                let root = match self.json_nodes.get(&nh) {
+                    None => return Ok(TValue::VInt(2)),
+                    Some(v) => *v,
+                };
+                if self.jpool[root as usize].kind != 7 {
+                    return Ok(TValue::VInt(2));
+                }
+                match self.jobj_get(root, &key) {
+                    None => Ok(TValue::VInt(3)),
+                    Some(child) => {
+                        let node = self.jpool[child as usize].clone();
+                        if node.kind == 5 || node.kind == 4 {
+                            self.out_ptr_len(name, args, 3, 4, &node.s)?;
+                            Ok(TValue::VInt(0))
+                        } else {
+                            Ok(TValue::VInt(1))
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_64 | sa_base::__INTERN_437
+            | sa_base::__INTERN_99 | sa_base::__INTERN_780
+            | sa_base::__INTERN_98 | sa_base::__INTERN_779 => {
+                let is_obj = name == sa_base::__INTERN_64
+                    || name == sa_base::__INTERN_99
+                    || name == sa_base::__INTERN_98;
+                let out_i = if is_obj { 3 } else { 1 };
+                if self.arg_i(name, args, out_i)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let out_v = self.need(name, args, out_i)?;
+                if name == sa_base::__INTERN_64
+                    || name == sa_base::__INTERN_437 {
+                    self.mem_store(&out_v, PrimType::U8,
+                                   &TValue::VInt(0))?;
+                } else if name == sa_base::__INTERN_98
+                    || name == sa_base::__INTERN_779 {
+                    self.mem_store(&out_v, PrimType::F64,
+                                   &TValue::VFloat(0.0))?;
+                } else {
+                    self.mem_store(&out_v, PrimType::U64,
+                                   &TValue::VInt(0))?;
+                }
+                let nh = self.arg_i(name, args, 0)?;
+                let root = match self.json_nodes.get(&nh) {
+                    None => return Ok(TValue::VInt(2)),
+                    Some(v) => *v,
+                };
+                let child = if is_obj {
+                    if self.jpool[root as usize].kind != 7 {
+                        None
+                    } else {
+                        let klen = self.arg_i(name, args, 2)?;
+                        if klen <= 0 {
+                            None
+                        } else {
+                            match self.arg_bytes(name, args, 1, 2) {
+                                Ok(key) => self.jobj_get(root, &key),
+                                Err(_) => None,
+                            }
+                        }
+                    }
+                } else {
+                    Some(root)
+                };
+                let child = match child {
+                    None => {
+                        if is_obj
+                            && self.jpool[root as usize].kind == 7 {
+                            return Ok(TValue::VInt(3));
+                        }
+                        return Ok(TValue::VInt(2));
+                    }
+                    Some(c) => c,
+                };
+                let node = self.jpool[child as usize].clone();
+                if name == sa_base::__INTERN_64
+                    || name == sa_base::__INTERN_437 {
+                    if node.kind == 1 {
+                        let out_v = self.need(name, args, out_i)?;
+                        self.mem_store(
+                            &out_v, PrimType::U8,
+                            &TValue::VInt(if node.b { 1 } else { 0 }))?;
+                        Ok(TValue::VInt(0))
+                    } else {
+                        Ok(TValue::VInt(1))
+                    }
+                } else if name == sa_base::__INTERN_99
+                    || name == sa_base::__INTERN_780 {
+                    let conv = match node.kind {
+                        2 => Some(node.i),
+                        3 => {
+                            if node.f.is_nan()
+                                || node.f == f64::INFINITY
+                                || node.f == f64::NEG_INFINITY
+                                || node.f > 9223372036854775807.0
+                                || node.f < -9223372036854775808.0
+                                || (node.f as i64) as f64 != node.f {
+                                None
+                            } else {
+                                Some(node.f as i64)
+                            }
+                        }
+                        4 => parse_i64_text(&node.s),
+                        _ => None,
+                    };
+                    match conv {
+                        Some(iv) => {
+                            self.out_i64(name, args, out_i, iv)?;
+                            Ok(TValue::VInt(0))
+                        }
+                        None => Ok(TValue::VInt(1)),
+                    }
+                } else {
+                    let conv = match node.kind {
+                        2 => Some(node.i as f64),
+                        3 => {
+                            if node.f.is_nan()
+                                || node.f == f64::INFINITY
+                                || node.f == f64::NEG_INFINITY {
+                                None
+                            } else {
+                                Some(node.f)
+                            }
+                        }
+                        4 => match parse_f64_text(&node.s) {
+                            Some(f) => {
+                                if f.is_nan() || f == f64::INFINITY
+                                    || f == f64::NEG_INFINITY {
+                                    None
+                                } else {
+                                    Some(f)
+                                }
+                            }
+                            None => None,
+                        },
+                        _ => None,
+                    };
+                    match conv {
+                        Some(f) => {
+                            let out_v = self.need(name, args, out_i)?;
+                            self.mem_store(&out_v, PrimType::F64,
+                                           &TValue::VFloat(f))?;
+                            Ok(TValue::VInt(0))
+                        }
+                        None => Ok(TValue::VInt(1)),
+                    }
+                }
+            }
+            sa_base::__INTERN_200 | sa_base::__INTERN_288
+            | sa_base::__INTERN_287 | sa_base::__INTERN_255
+            | sa_base::__INTERN_257 | sa_base::__INTERN_256 => {
+                let nh = self.arg_i(name, args, 0)?;
+                let klen = self.arg_i(name, args, 2)?;
+                if klen == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let key = match self.arg_bytes(name, args, 1, 2) {
+                    Ok(k) => k,
+                    Err(_) => return Ok(TValue::VInt(1)),
+                };
+                let root = match self.json_nodes.get(&nh) {
+                    None => return Ok(TValue::VInt(2)),
+                    Some(v) => *v,
+                };
+                if self.jpool[root as usize].kind != 7 {
+                    return Ok(TValue::VInt(2));
+                }
+                let child = match self.json_make_child(name, args, 3) {
+                    Ok(c) => c,
+                    Err(code) => return Ok(TValue::VInt(code)),
+                };
+                self.jobj_set(root, key, child);
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_316 => {
+                let nh = self.arg_i(name, args, 0)?;
+                let klen = self.arg_i(name, args, 2)?;
+                if klen == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let key = match self.arg_bytes(name, args, 1, 2) {
+                    Ok(k) => k,
+                    Err(_) => return Ok(TValue::VInt(1)),
+                };
+                let root = match self.json_nodes.get(&nh) {
+                    None => return Ok(TValue::VInt(2)),
+                    Some(v) => *v,
+                };
+                if self.jpool[root as usize].kind != 7 {
+                    return Ok(TValue::VInt(2));
+                }
+                let mut i: usize = 0;
+                let mut found = false;
+                while i < self.jpool[root as usize].o.len() {
+                    if self.jpool[root as usize].o[i].0 == key {
+                        self.jpool[root as usize].o.remove(i);
+                        found = true;
+                        break;
+                    }
+                    i += 1;
+                }
+                Ok(TValue::VInt(if found { 0 } else { 3 }))
+            }
+            sa_base::__INTERN_198 | sa_base::__INTERN_286
+            | sa_base::__INTERN_285 | sa_base::__INTERN_252
+            | sa_base::__INTERN_254 | sa_base::__INTERN_253 => {
+                let nh = self.arg_i(name, args, 0)?;
+                let root = match self.json_nodes.get(&nh) {
+                    None => return Ok(TValue::VInt(2)),
+                    Some(v) => *v,
+                };
+                if self.jpool[root as usize].kind != 6 {
+                    return Ok(TValue::VInt(2));
+                }
+                let child = match self.json_make_child(name, args, 1) {
+                    Ok(c) => c,
+                    Err(code) => return Ok(TValue::VInt(code)),
+                };
+                self.jpool[root as usize].a.push(child);
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_465 => {
+                let nh = self.arg_i(name, args, 0)?;
+                match self.json_nodes.get(&nh) {
+                    Some(v) => {
+                        let node = self.jpool[*v as usize].clone();
+                        if node.kind == 5 || node.kind == 4 {
+                            self.intern_text(&node.s)
+                        } else {
+                            Ok(null_ptr())
+                        }
+                    }
+                    None => Ok(null_ptr()),
+                }
+            }
+            sa_base::__INTERN_464 => {
+                let nh = self.arg_i(name, args, 0)?;
+                match self.json_nodes.get(&nh) {
+                    Some(v) => {
+                        let node = &self.jpool[*v as usize];
+                        if node.kind == 5 || node.kind == 4 {
+                            Ok(TValue::VInt(node.s.len() as i64))
+                        } else {
+                            Ok(TValue::VInt(0))
+                        }
+                    }
+                    None => Ok(TValue::VInt(0)),
+                }
+            }
+            sa_base::__INTERN_402 => {
+                if self.arg_i(name, args, 1)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                self.out_i64(name, args, 1, 0)?;
+                let nh = self.arg_i(name, args, 0)?;
+                let root = match self.json_nodes.get(&nh) {
+                    None => return Ok(TValue::VInt(2)),
+                    Some(v) => *v,
+                };
+                let node = self.jpool[root as usize].clone();
+                if node.kind == 6 {
+                    self.out_i64(name, args, 1, node.a.len() as i64)?;
+                    Ok(TValue::VInt(0))
+                } else if node.kind == 7 {
+                    self.out_i64(name, args, 1, node.o.len() as i64)?;
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(1))
+                }
+            }
+            sa_base::__INTERN_979 => {
+                let nh = self.arg_i(name, args, 0)?;
+                if self.json_nodes.remove(&nh).is_some() {
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(2))
+                }
+            }
+            sa_base::__INTERN_528 => {
+                if self.arg_i(name, args, 1)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                self.out_i64(name, args, 1, 0)?;
+                let nh = self.arg_i(name, args, 0)?;
+                let root = match self.json_nodes.get(&nh) {
+                    None => return Ok(TValue::VInt(2)),
+                    Some(v) => *v,
+                };
+                let mut buf: Vec<u8> = Vec::new();
+                if self.json_stringify_to(&mut buf, false, root) {
+                    let h = self.fs_handle();
+                    self.json_buffers.insert(h, buf);
+                    self.out_i64(name, args, 1, h)?;
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(1))
+                }
+            }
+            sa_base::__INTERN_400 => {
+                let h = self.arg_i(name, args, 0)?;
+                match self.json_buffers.get(&h) {
+                    Some(r) => {
+                        let data = r.clone();
+                        self.intern_text(&data)
+                    }
+                    None => Ok(null_ptr()),
+                }
+            }
+            sa_base::__INTERN_463 => {
+                let h = self.arg_i(name, args, 0)?;
+                match self.json_buffers.get(&h) {
+                    Some(r) => Ok(TValue::VInt(r.len() as i64)),
+                    None => Ok(TValue::VInt(0)),
+                }
+            }
+            sa_base::__INTERN_401 => {
+                let h = self.arg_i(name, args, 0)?;
+                if self.json_buffers.remove(&h).is_some() {
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(2))
+                }
+            }
+            sa_base::__INTERN_466 => {
+                if self.arg_i(name, args, 5)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                self.out_i64(name, args, 5, 0)?;
+                let ws = self.arg_i(name, args, 0)?;
+                if ws < 0 || ws > 6 {
+                    return Ok(TValue::VInt(1));
+                }
+                let w = JWriter {
+                    buf: Vec::new(),
+                    ws: ws,
+                    esc_unicode: self.arg_i(name, args, 3)? != 0,
+                    nonportable: self.arg_i(name, args, 4)? != 0,
+                    str_arr: self.arg_i(name, args, 2)? != 0,
+                    stack: Vec::new(),
+                    counts: Vec::new(),
+                    started: false,
+                    complete: false,
+                    pending: false,
+                    result: 0,
+                };
+                let _ = self.arg_i(name, args, 1)?;
+                let h = self.fs_handle();
+                self.json_writers.insert(h, w);
+                self.out_i64(name, args, 5, h)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_63 | sa_base::__INTERN_103
+            | sa_base::__INTERN_203 | sa_base::__INTERN_222
+            | sa_base::__INTERN_82 | sa_base::__INTERN_161
+            | sa_base::__INTERN_204
+            | sa_base::__INTERN_117 => {
+                let wh = self.arg_i(name, args, 0)?;
+                let mut w = match self.json_writers.get(&wh) {
+                    Some(w) if w.result == 0 => w.clone(),
+                    _ => return Ok(TValue::VInt(2)),
+                };
+                if w.complete && w.stack.is_empty() {
+                    return Ok(TValue::VInt(1));
+                }
+                if name == sa_base::__INTERN_63
+                    || name == sa_base::__INTERN_103 {
+                    let is_obj = name == sa_base::__INTERN_63;
+                    let has_parent = !w.stack.is_empty();
+                    let consumed = jw_sep(&mut w);
+                    w.buf.push(if is_obj { 123 } else { 91 });
+                    w.stack.push(if is_obj { 7 } else { 6 });
+                    w.counts.push(0);
+                    w.started = true;
+                    w.complete = false;
+                    if has_parent && consumed && w.counts.len() >= 2 {
+                        let pc = w.counts.len() - 2;
+                        w.counts[pc] += 1;
+                    }
+                    self.json_writers.insert(wh, w);
+                    return Ok(TValue::VInt(0));
+                }
+                let text = self.jw_scalar_text(name, args, &w, 1)?;
+                match text {
+                    None => Ok(TValue::VInt(1)),
+                    Some(t) => {
+                        let consumed = jw_sep(&mut w);
+                        bextend(&mut w.buf, &t);
+                        jw_after_value(&mut w, consumed);
+                        self.json_writers.insert(wh, w);
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_116 | sa_base::__INTERN_220 => {
+                let wh = self.arg_i(name, args, 0)?;
+                let want = if name == sa_base::__INTERN_116 {
+                    7
+                } else {
+                    6
+                };
+                let mut w = match self.json_writers.get(&wh) {
+                    Some(w) if w.result == 0 => w.clone(),
+                    _ => return Ok(TValue::VInt(2)),
+                };
+                if w.stack.is_empty() {
+                    return Ok(TValue::VInt(1));
+                }
+                let top = w.stack[w.stack.len() - 1];
+                if top != want {
+                    return Ok(TValue::VInt(1));
+                }
+                let count = if w.counts.is_empty() {
+                    0
+                } else {
+                    w.counts[w.counts.len() - 1]
+                };
+                w.stack.pop();
+                if !w.counts.is_empty() {
+                    w.counts.pop();
+                }
+                if w.ws != 0 && count > 0 {
+                    w.buf.push(10);
+                    let depth = w.stack.len() as i64;
+                    let mut d: i64 = 0;
+                    while d < depth {
+                        let unit = json_indent_unit(w.ws);
+                        bextend(&mut w.buf, &unit);
+                        d += 1;
+                    }
+                }
+                w.buf.push(if want == 7 { 125 } else { 93 });
+                if w.stack.is_empty() {
+                    w.complete = true;
+                }
+                self.json_writers.insert(wh, w);
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_160 => {
+                let wh = self.arg_i(name, args, 0)?;
+                let mut w = match self.json_writers.get(&wh) {
+                    Some(w) if w.result == 0 => w.clone(),
+                    _ => return Ok(TValue::VInt(2)),
+                };
+                if w.complete && w.stack.is_empty() {
+                    return Ok(TValue::VInt(1));
+                }
+                let key = match self.arg_bytes(name, args, 1, 2) {
+                    Ok(k) => k,
+                    Err(_) => return Ok(TValue::VInt(1)),
+                };
+                if jw_object_field(&mut w, &key) {
+                    self.json_writers.insert(wh, w);
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(1))
+                }
+            }
+            sa_base::__INTERN_159 | sa_base::__INTERN_201
+            | sa_base::__INTERN_221 | sa_base::__INTERN_81
+            | sa_base::__INTERN_202
+            | sa_base::__INTERN_74 => {
+                let wh = self.arg_i(name, args, 0)?;
+                let mut w = match self.json_writers.get(&wh) {
+                    Some(w) if w.result == 0 => w.clone(),
+                    _ => return Ok(TValue::VInt(2)),
+                };
+                if w.complete && w.stack.is_empty() {
+                    return Ok(TValue::VInt(1));
+                }
+                let key = match self.arg_bytes(name, args, 1, 2) {
+                    Ok(k) => k,
+                    Err(_) => return Ok(TValue::VInt(1)),
+                };
+                let text = self.jw_scalar_text(name, args, &w, 3)?;
+                match text {
+                    None => Ok(TValue::VInt(1)),
+                    Some(t) => {
+                        if jw_object_field(&mut w, &key) {
+                            bextend(&mut w.buf, &t);
+                            w.pending = false;
+                            w.started = true;
+                            if w.stack.is_empty() {
+                                w.complete = true;
+                            }
+                            self.json_writers.insert(wh, w);
+                            Ok(TValue::VInt(0))
+                        } else {
+                            Ok(TValue::VInt(1))
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_317 => {
+                if self.arg_i(name, args, 1)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                self.out_i64(name, args, 1, 0)?;
+                let wh = self.arg_i(name, args, 0)?;
+                if !self.json_writers.contains_key(&wh) {
+                    return Ok(TValue::VInt(2));
+                }
+                match self.jw_finish(wh) {
+                    None => Ok(TValue::VInt(1)),
+                    Some(bh) => {
+                        self.out_i64(name, args, 1, bh)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_318 => {
+                let wh = self.arg_i(name, args, 0)?;
+                if !self.json_writers.contains_key(&wh) {
+                    return Ok(TValue::VInt(0));
+                }
+                match self.jw_finish(wh) {
+                    Some(bh) => Ok(TValue::VInt(bh)),
+                    None => Ok(TValue::VInt(0)),
+                }
+            }
+            sa_base::__INTERN_403 => {
+                let wh = self.arg_i(name, args, 0)?;
+                if self.json_writers.remove(&wh).is_some() {
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(2))
+                }
+            }
+            sa_base::__INTERN_1271 => {
+                if self.arg_i(name, args, 0)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                self.out_i64(name, args, 0, 0)?;
+                let h = self.fs_handle();
+                self.json_scanners.insert(h, JStream {
+                    text: Vec::new(), pos: 0, slice: None,
+                    ended: false,
+                });
+                self.out_i64(name, args, 0, h)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_1205 => {
+                let h = self.arg_i(name, args, 0)?;
+                let mut sc = match self.json_scanners.get(&h) {
+                    None => return Ok(TValue::VInt(2)),
+                    Some(s) => s.clone(),
+                };
+                if sc.ended {
+                    return Ok(TValue::VInt(1));
+                }
+                let len = self.arg_i(name, args, 2)?;
+                if len > 0 && self.arg_i(name, args, 1)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let data = match self.arg_bytes(name, args, 1, 2) {
+                    Ok(d) => d,
+                    Err(_) => return Ok(TValue::VInt(1)),
+                };
+                bextend(&mut sc.text, &data);
+                self.json_scanners.insert(h, sc);
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_916 => {
+                let h = self.arg_i(name, args, 0)?;
+                match self.json_scanners.get(&h) {
+                    None => Ok(TValue::VInt(2)),
+                    Some(s) => {
+                        let mut sc = s.clone();
+                        sc.ended = true;
+                        self.json_scanners.insert(h, sc);
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_1207 => {
+                if self.arg_i(name, args, 1)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let tok = self.need(name, args, 1)?;
+                let at = |off: i64| -> TValue {
+                    match tok.clone() {
+                        TValue::VPtr(b, o) => TValue::VPtr(b, o + off),
+                        _ => tok.clone(),
+                    }
+                };
+                self.mem_store(&at(0), PrimType::U32,
+                               &TValue::VInt(4294967295))?;
+                self.mem_store(&at(8), PrimType::Ptr, &null_ptr())?;
+                self.mem_store(&at(16), PrimType::U64,
+                               &TValue::VInt(0))?;
+                let h = self.arg_i(name, args, 0)?;
+                let mut sc = match self.json_scanners.get(&h) {
+                    None => return Ok(TValue::VInt(2)),
+                    Some(s) => s.clone(),
+                };
+                let (kind, slice, newpos, status) =
+                    json_scan_token(&sc.text, sc.pos, sc.ended);
+                if status == 1 {
+                    Ok(TValue::VInt(9))
+                } else if status == 2 {
+                    Ok(TValue::VInt(1))
+                } else {
+                    sc.pos = newpos;
+                    sc.slice = slice.clone();
+                    self.json_scanners.insert(h, sc);
+                    self.mem_store(&at(0), PrimType::U32,
+                                   &TValue::VInt(kind))?;
+                    match slice {
+                        None => {}
+                        Some(txt) => {
+                            let ptr_v = self.intern_text(&txt)?;
+                            self.mem_store(&at(8), PrimType::Ptr,
+                                           &ptr_v)?;
+                            self.mem_store(
+                                &at(16), PrimType::U64,
+                                &TValue::VInt(txt.len() as i64))?;
+                        }
+                    }
+                    Ok(TValue::VInt(0))
+                }
+            }
+            sa_base::__INTERN_1206 => {
+                let h = self.arg_i(name, args, 0)?;
+                if self.json_scanners.remove(&h).is_some() {
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(2))
+                }
+            }
+            sa_base::__INTERN_1321 => {
+                let len = self.arg_i(name, args, 1)?;
+                if len > 0 && self.arg_i(name, args, 0)? == 0 {
+                    return Ok(TValue::VInt(0));
+                }
+                let text = match self.arg_bytes(name, args, 0, 1) {
+                    Ok(t) => t,
+                    Err(_) => return Ok(TValue::VInt(0)),
+                };
+                let h = self.fs_handle();
+                self.json_streams.insert(h, JStream {
+                    text: text, pos: 0, slice: None, ended: true,
+                });
+                Ok(TValue::VInt(h))
+            }
+            sa_base::__INTERN_1273 => {
+                let h = self.arg_i(name, args, 0)?;
+                let mut sc = match self.json_streams.get(&h) {
+                    None => return Ok(TValue::VInt(4294967295)),
+                    Some(s) => s.clone(),
+                };
+                let (kind, slice, newpos, status) =
+                    json_scan_token(&sc.text, sc.pos, true);
+                if status != 0 {
+                    Ok(TValue::VInt(4294967295))
+                } else {
+                    sc.pos = newpos;
+                    sc.slice = slice;
+                    self.json_streams.insert(h, sc);
+                    Ok(TValue::VInt(kind))
+                }
+            }
+            sa_base::__INTERN_782 => {
+                let h = self.arg_i(name, args, 0)?;
+                match self.json_streams.get(&h) {
+                    Some(sc) => match &sc.slice {
+                        Some(s) => {
+                            let data = s.clone();
+                            self.intern_text(&data)
+                        }
+                        None => Ok(null_ptr()),
+                    },
+                    None => Ok(null_ptr()),
+                }
+            }
+            sa_base::__INTERN_781 => {
+                let h = self.arg_i(name, args, 0)?;
+                match self.json_streams.get(&h) {
+                    Some(sc) => match &sc.slice {
+                        Some(s) => Ok(TValue::VInt(s.len() as i64)),
+                        None => Ok(TValue::VInt(0)),
+                    },
+                    None => Ok(TValue::VInt(0)),
+                }
+            }
+            sa_base::__INTERN_1272 => {
+                let h = self.arg_i(name, args, 0)?;
+                if self.json_streams.remove(&h).is_some() {
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(2))
+                }
+            }
+            _ => Ok(TValue::VInt(1)),
+        }
+    }
+
+    // child value for set/push arms; value arg at base, string
+    // length at base+1. Err(status).
+    pub fn json_make_child(&mut self, name: &str, args: &Vec<TValue>,
+                       base: usize) -> Result<i64, i64> {
+        if ends_str(name, sa_base::__INTERN_1580) {
+            let data = match self.arg_bytes(name, args, base, base + 1) {
+                Ok(d) => d,
+                Err(_) => return Err(1),
+            };
+            let v = self.jnew(5);
+            self.jpool[v as usize].s = data;
+            Ok(v)
+        } else if ends_str(name, sa_base::__INTERN_2164) {
+            let iv = match self.arg_i(name, args, base) {
+                Ok(v) => v,
+                Err(_) => return Err(1),
+            };
+            let v = self.jnew(2);
+            self.jpool[v as usize].i = iv;
+            Ok(v)
+        } else if ends_str(name, sa_base::__INTERN_2163) {
+            let fv = match self.arg_f(name, args, base) {
+                Ok(v) => v,
+                Err(_) => return Err(1),
+            };
+            let v = self.jnew(3);
+            self.jpool[v as usize].f = fv;
+            Ok(v)
+        } else if ends_str(name, sa_base::__INTERN_2247) {
+            let bv = match self.arg_i(name, args, base) {
+                Ok(v) => v,
+                Err(_) => return Err(1),
+            };
+            let v = self.jnew(1);
+            self.jpool[v as usize].b = bv != 0;
+            Ok(v)
+        } else if ends_str(name, "_null") {
+            Ok(self.jnew(0))
+        } else {
+            let ch = match self.arg_i(name, args, base) {
+                Ok(v) => v,
+                Err(_) => return Err(1),
+            };
+            match self.json_nodes.get(&ch) {
+                None => Err(2),
+                Some(cv) => {
+                    let cv = *cv;
+                    Ok(self.jclone(cv))
+                }
+            }
+        }
+    }
+
+    // writer scalar text; value arg at base (string len base+1).
+    // Covers write_* (base 1) and field_* (base 3).
+    pub fn jw_scalar_text(&mut self, name: &str, args: &Vec<TValue>,
+                      w: &JWriter, base: usize)
+        -> Result<Option<Vec<u8>>, Flow> {
+        if ends_str(name, sa_base::__INTERN_2247) {
+            Ok(Some(bs(if self.arg_i(name, args, base)? != 0 {
+                sa_base::__INTERN_120
+            } else {
+                sa_base::__INTERN_87
+            })))
+        } else if ends_str(name, sa_base::__INTERN_2164) {
+            Ok(Some(format!("{}", self.arg_i(name, args, base)?)
+                .into_bytes()))
+        } else if ends_str(name, sa_base::__INTERN_2163) {
+            Ok(jw_f64_text(w, self.arg_f(name, args, base)?))
+        } else if ends_str(name, "_null") {
+            Ok(Some(bs(sa_base::__INTERN_593)))
+        } else if ends_str(name, sa_base::__INTERN_1580) {
+            match self.arg_bytes(name, args, base, base + 1) {
+                Ok(data) => Ok(jw_write_string_text(w, &data)),
+                Err(_) => Ok(None),
+            }
+        } else {
+            let nh = self.arg_i(name, args, base)?;
+            match self.json_nodes.get(&nh) {
+                None => Ok(None),
+                Some(v) => {
+                    let v = *v;
+                    let mut buf: Vec<u8> = Vec::new();
+                    let depth = w.stack.len() as i64;
+                    if self.json_stringify_pretty(w, &mut buf, v, depth) {
+                        Ok(Some(buf))
+                    } else {
+                        Ok(None)
+                    }
+                }
+            }
+        }
+    }
+}

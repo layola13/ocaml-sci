@@ -1,0 +1,880 @@
+// sart round17 line5 regen: sa_front::flattener piece 5/7
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap::Trap;
+use sa_base::{trap, util};
+use std::collections::HashMap;
+
+// OCaml int_of_string (try/with call sites): sign, 0x/0o/0b,
+// underscores between digits. None on failure.
+pub fn parse_ocaml_int(s: &str) -> Option<i64> {
+    let n = slen(s);
+    if n == 0 { return None; }
+    let mut i: i64 = 0;
+    let mut neg = false;
+    if byte_at(s, 0) == b'-' || byte_at(s, 0) == b'+' {
+        neg = byte_at(s, 0) == b'-';
+        i = 1;
+    }
+    let mut radix: i64 = 10;
+    if i + 1 < n && byte_at(s, i) == b'0' {
+        let c = byte_at(s, i + 1);
+        if c == b'x' || c == b'X' { radix = 16; i += 2; }
+        else if c == b'o' || c == b'O' { radix = 8; i += 2; }
+        else if c == b'b' || c == b'B' { radix = 2; i += 2; }
+    }
+    if i >= n { return None; }
+    let mut acc: i64 = 0;
+    let mut digits: i64 = 0;
+    let mut prev_us = true;
+    while i < n {
+        let c = byte_at(s, i);
+        if c == b'_' {
+            if prev_us { return None; }
+            prev_us = true;
+            i += 1;
+            continue;
+        }
+        let d = if c >= b'0' && c <= b'9' {
+            (c - b'0') as i64
+        } else if c >= b'a' && c <= b'f' {
+            10 + (c - b'a') as i64
+        } else if c >= b'A' && c <= b'F' {
+            10 + (c - b'A') as i64
+        } else { return None; };
+        if d >= radix { return None; }
+        acc = match acc.checked_mul(radix) {
+            Some(v) => match v.checked_add(d) {
+                Some(v2) => v2,
+                None => return None,
+            },
+            None => return None,
+        };
+        digits += 1;
+        prev_us = false;
+        i += 1;
+    }
+    if digits == 0 || prev_us { return None; }
+    Some(if neg { -acc } else { acc })
+}
+
+pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
+    let (fa, fb) = util::strip_comment_trim_bounds(&ln.text);
+    let fast_done = fa < fb
+        && (util::is_ident_start(byte_at(&ln.text, fa))
+            || byte_at(&ln.text, fa) == b'!'
+            || byte_at(&ln.text, fa) == b'^'
+            || byte_at(&ln.text, fa) == b'?')
+        && classify_fast(ctx, ln, &ln.text, fa, fb); // round9t6: no clone
+    if fast_done {
+        if ctx.expand_prof { ctx.fast_hit += 1; }
+        return;
+    }
+    let t = if fa == 0 && fb == slen(&ln.text) {
+        ln.text.clone()
+    } else {
+        sub(&ln.text, fa, fb)
+    };
+    if t.is_empty() {
+        return;
+    } else if byte_at(&t, 0) == b'#' && util::starts_with(&t, "#loc") {
+        let rest = trim(&sub(&t, 4, slen(&t)));
+        // form: "file":line:col
+        let mut c1: Option<i64> = None;
+        {
+            let mut i: i64 = 0;
+            let mut in_q = false;
+            let mut esc = false;
+            while i < slen(&rest) {
+                if esc {
+                    esc = false;
+                } else if byte_at(&rest, i) == b'\\' && in_q {
+                    esc = true;
+                } else if byte_at(&rest, i) == b'"' {
+                    in_q = !in_q;
+                } else if byte_at(&rest, i) == b':' && !in_q {
+                    c1 = Some(i);
+                    break;
+                }
+                i += 1;
+            }
+        }
+        match c1 {
+            None => {
+                trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                         sa_base::__INTERN_1554);
+            }
+            Some(c1) => {
+                let file_part = trim(&sub(&rest, 0, c1));
+                let rest2 = trim(&sub(&rest, c1 + 1, slen(&rest)));
+                match util::split_once_outside_quotes(&rest2, b':') {
+                    (ls, Some(cs)) => {
+                        let fname = if slen(&file_part) >= 2
+                            && byte_at(&file_part, 0) == b'"' {
+                            decode_string_literal(
+                                &ln.file, ln.lineno, &file_part)
+                        } else { file_part };
+                        let uline = match parse_ocaml_int(&trim(&ls)) {
+                            Some(v) => v,
+                            None => 0,
+                        };
+                        let ucol = match parse_ocaml_int(&trim(&cs)) {
+                            Some(v) => v,
+                            None => 0,
+                        };
+                        ctx.pending_upstream = Some(UpstreamLoc {
+                            ufile: fname, uline: uline, ucol: ucol });
+                    }
+                    _ => {
+                        trap_msg(Trap::Forbidden_syntax, &ln.file,
+                                 ln.lineno,
+                                 sa_base::__INTERN_1554);
+                    }
+                }
+            }
+        }
+    } else if byte_at(&t, 0) == b'@' && starts_word(&t, "@const") {
+        let rest = trim(&sub(&t, 6, slen(&t)));
+        let (nm0, lit0) = util::split_once_outside_quotes(&rest, b'=');
+        let lit_raw = match lit0 {
+            None => {
+                trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                         "@const requires NAME = literal")
+            }
+            Some(l) => l,
+        };
+        let nm = trim(&nm0);
+        let lit = trim(&lit_raw);
+        if !util::is_ident(&nm) {
+            trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                     &format!("invalid @const name '{}'", nm));
+        }
+        let duplicate_const = ctx.consts.contains_key(&nm);
+        let mut repeat_info: Option<(i64, i64)> = None;
+        let (ckind, bytes, vtable_slots) = if util::starts_with(&lit, "utf8:") {
+            (ConstKind::Utf8,
+             decode_string_literal(&ln.file, ln.lineno,
+                                   &trim(&sub(&lit, 5, slen(&lit)))),
+             Vec::new())
+        } else if util::starts_with(&lit, "hex:") {
+            (ConstKind::Hex,
+             decode_hex_literal(ln, &lit), Vec::new())
+        } else if util::starts_with(&lit, "repeat:") {
+            let body = trim(&sub(&lit, 7, slen(&lit)));
+            let (count_text, rest0) =
+                util::split_once_outside_quotes(&body, b' ');
+            let rest_raw = match rest0 {
+                None => trap_msg(Trap::Forbidden_syntax, &ln.file,
+                                 ln.lineno,
+                                 sa_base::__INTERN_1185),
+                Some(r) => r,
+            };
+            let rest = trim(&rest_raw);
+            if !util::starts_with(&rest, "of ")
+                && !util::starts_with(&rest, "of\t") {
+                trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                         sa_base::__INTERN_1185);
+            }
+            let byte_text = trim(&sub(&rest, 3, slen(&rest)));
+            let count = match parse_int_token(&trim(&count_text)) {
+                Some(v) => v,
+                None => trap_msg(Trap::Forbidden_syntax, &ln.file,
+                                 ln.lineno, "bad repeat count"),
+            };
+            let byte = if util::starts_with(&byte_text, "0x") {
+                match parse_ocaml_int(&byte_text) {
+                    Some(v) => v,
+                    None => trap_msg(Trap::Forbidden_syntax, &ln.file,
+                                     ln.lineno, sa_base::__INTERN_1506),
+                }
+            } else if util::starts_with(&byte_text, "\\x") {
+                let hex = sub(&byte_text, 2, slen(&byte_text));
+                match parse_ocaml_int(&concat2("0x", &hex)) {
+                    Some(v) => v,
+                    None => trap_msg(Trap::Forbidden_syntax, &ln.file,
+                                     ln.lineno, sa_base::__INTERN_1506),
+                }
+            } else if slen(&byte_text) == 3
+                && byte_at(&byte_text, 0) == b'\''
+                && byte_at(&byte_text, 2) == b'\'' {
+                byte_at(&byte_text, 1) as i64
+            } else {
+                match parse_int_token(&byte_text) {
+                    Some(v) => v,
+                    None => trap_msg(Trap::Forbidden_syntax, &ln.file,
+                                     ln.lineno, sa_base::__INTERN_1506),
+                }
+            };
+            repeat_info = Some((count, byte));
+            (ConstKind::Repeat, String::new(), Vec::new())
+        } else if util::starts_with(&lit, "vtable") {
+            let open_brace = match find_byte(&lit, b'{') {
+                Some(i) => i,
+                None => trap_msg(Trap::Forbidden_syntax, &ln.file,
+                                 ln.lineno,
+                                 "vtable literal requires { slot = @fn, ... }"),
+            };
+            let close_brace = match rfind_byte(&lit, b'}') {
+                Some(i) => i,
+                None => trap_msg(Trap::Forbidden_syntax, &ln.file,
+                                 ln.lineno, "unterminated vtable literal"),
+            };
+            let inner = sub(&lit, open_brace + 1, close_brace);
+            let mut slots: Vec<(String, String)> = Vec::new();
+            let parts = util::split_top_level(&inner, b',');
+            let mut pi: usize = 0;
+            while pi < parts.len() {
+                let part = trim(&parts[pi]);
+                if !part.is_empty() {
+                    match util::split_once_outside_quotes(&part, b'=') {
+                        (sname, Some(ftext0)) => {
+                            let sname = trim(&sname);
+                            let ftext = trim(&ftext0);
+                            let fname = if util::starts_with(&ftext, "@") {
+                                sub(&ftext, 1, slen(&ftext))
+                            } else { ftext };
+                            slots.push((sname, fname));
+                        }
+                        _ => {
+                            trap_msg(Trap::Forbidden_syntax, &ln.file,
+                                     ln.lineno,
+                                     "vtable slot requires name = @function");
+                        }
+                    }
+                }
+                pi += 1;
+            }
+            (ConstKind::VTable, String::new(), slots)
+        } else if util::starts_with(&lit, sa_base::__INTERN_1742) {
+            let open_brace = match find_byte(&lit, b'{') {
+                Some(i) => i,
+                None => trap_msg(
+                    Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                    "struct literal requires { name: size = literal, ... }"),
+            };
+            let close_brace = match rfind_byte(&lit, b'}') {
+                Some(i) => i,
+                None => trap_msg(Trap::Forbidden_syntax, &ln.file,
+                                 ln.lineno, "unterminated struct literal"),
+            };
+            let inner = sub(&lit, open_brace + 1, close_brace);
+            let mut ob = String::new();
+            let parts = util::split_top_level(&inner, b',');
+            let mut pi: usize = 0;
+            while pi < parts.len() {
+                let part = trim(&parts[pi]);
+                if !part.is_empty() {
+                    // name: size = literal
+                    let (lhs, lit_text) =
+                        match util::split_once_outside_quotes(&part, b'=') {
+                            (l, Some(rhs)) => (trim(&l), trim(&rhs)),
+                            _ => trap_msg(
+                                Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                                "struct field requires name: size = literal"),
+                        };
+                    let size =
+                        match util::split_once_outside_quotes(&lhs, b':') {
+                            (_, Some(sz)) => {
+                                match parse_int_token(&trim(&sz)) {
+                                    Some(v) => v,
+                                    None => trap_msg(
+                                        Trap::Forbidden_syntax, &ln.file,
+                                        ln.lineno, "bad struct field size"),
+                                }
+                            }
+                            _ => trap_msg(
+                                Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                                "struct field requires name: size"),
+                        };
+                    let field_bytes = if util::starts_with(&lit_text, "hex:") {
+                        decode_hex_literal(ln, &lit_text)
+                    } else if util::starts_with(&lit_text, "utf8:") {
+                        decode_string_literal(
+                            &ln.file, ln.lineno,
+                            &trim(&sub(&lit_text, 5, slen(&lit_text))))
+                    } else {
+                        trap_msg(Trap::Unsupported_type, &ln.file, ln.lineno,
+                                 &format!("unsupported struct field literal '{}'",
+                                          lit_text))
+                    };
+                    if slen(&field_bytes) != size {
+                        trap_msg(
+                            Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                            "struct field value length does not match declared size");
+                    }
+                    // source then pads/truncates to cur+size; length
+                    // already == size, so both are no-ops
+                    ob.push_str(&field_bytes);
+                }
+                pi += 1;
+            }
+            (ConstKind::Struct_, ob, Vec::new())
+        } else {
+            trap_msg(Trap::Unsupported_type, &ln.file, ln.lineno,
+                     &format!("unsupported @const literal '{}' (utf8:/hex:/vtable/struct supported)", lit))
+        };
+        let (rep_count, rep_byte) = match repeat_info {
+            Some((c, b)) => (Some(c), Some(b)),
+            None => (None, None),
+        };
+        let decl = ConstDecl {
+            cname: nm.clone(), literal_text: lit, ckind: ckind,
+            cbytes: bytes, crepeat_count: rep_count,
+            crepeat_byte: rep_byte, vtable_slots: vtable_slots,
+            const_source_line: ln.lineno,
+            const_expanded_line: ctx.expanded_counter + 1,
+        };
+        if duplicate_const {
+            match ctx.consts.get(&nm) {
+                Some(old) if old.ckind == decl.ckind
+                    && old.cbytes == decl.cbytes
+                    && old.vtable_slots == decl.vtable_slots => {}
+                _ => {
+                    trap_msg(Trap::Duplicate_def, &ln.file, ln.lineno,
+                             &format!("duplicate @const '{}'", nm));
+                }
+            }
+        } else {
+            ctx.consts.insert(nm, decl.clone());
+            ctx.consts_rev.push(decl);
+            ctx.const_count += 1;
+        }
+        ctx.expanded_counter += 1;
+    } else if byte_at(&t, 0) == b'#' && starts_word(&t, sa_base::__INTERN_2150) {
+        register_def(ctx, ln, &t);
+    } else if byte_at(&t, 0) == b'@'
+        && header_kind_of_prefix(&t).is_some() {
+        // entry is the index the next instruction will occupy
+        let next_idx = ctx.inst_count;
+        let fsig = parse_header(ctx, ln, next_idx);
+        // duplicate declarations: @externs may be redeclared and an
+        // @extern may later be satisfied by a definition; two bodies
+        // for one name trap
+        match ctx.sig_tbl.get(&fsig.fname).cloned() {
+            None => {
+                ctx.sigs_rev.push(fsig.fname.clone());
+                ctx.sig_tbl.insert(fsig.fname.clone(), fsig);
+            }
+            Some(old) => {
+                let bodiless = |k: FuncKind| {
+                    k == FuncKind::External || k == FuncKind::Exported_decl
+                };
+                if bodiless(old.fkind) && !bodiless(fsig.fkind) {
+                    ctx.sig_tbl.insert(fsig.fname.clone(), fsig);
+                } else if old.fkind == FuncKind::External
+                    && fsig.fkind == FuncKind::Exported_decl {
+                    // cross-unit marker is stronger than a bare @extern
+                    ctx.sig_tbl.insert(fsig.fname.clone(), fsig);
+                } else if bodiless(fsig.fkind) || bodiless(old.fkind) {
+                    // keep the first declaration
+                } else {
+                    trap_msg(Trap::Duplicate_def, &ln.file, ln.lineno,
+                             &format!("duplicate function definition '{}'",
+                                      fsig.fname));
+                }
+            }
+        }
+    } else if is_label_line(&t) {
+        let label = intern_slice(ctx, &t, 0, slen(&t) - 1);
+        append_inst(ctx, ln, Body::Label(label), &ln.text.clone());
+    } else if util::starts_with(&t, "$") {
+        if !(util::ends_with(&t, "$") && slen(&t) >= 2) {
+            trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                     "unterminated native escape ($ ... $)");
+        }
+        let inner = sub(&t, 1, slen(&t) - 1);
+        append_inst(ctx, ln, Body::Native(trim(&inner)),
+                    &ln.text.clone());
+    } else if starts_word(&t, sa_base::__INTERN_1505)
+        || starts_word(&t, sa_base::__INTERN_2250)
+        || starts_word(&t, sa_base::__INTERN_2221)
+        || starts_word(&t, sa_base::__INTERN_2220)
+        || util::starts_with(&t, "handle fails=")
+        || starts_word(&t, sa_base::__INTERN_1192) {
+        let raw_words = util::split_on_char(b' ', &trim(&t));
+        let mut words: Vec<String> = Vec::new();
+        let mut wi: usize = 0;
+        while wi < raw_words.len() {
+            let w = trim(&raw_words[wi]);
+            if !w.is_empty() { words.push(w); }
+            wi += 1;
+        }
+        classify_cap_line(ctx, ln, &words);
+    } else {
+        if ctx.expand_prof {
+            ctx.fast_miss += 1;
+            // head word: rhs head for assignments, else first word
+            let n = slen(&t);
+            let eq = match find_byte(&t, b'=') {
+                Some(v) => v,
+                None => -1,
+            };
+            let mut i = if eq >= 0 { eq + 1 } else { 0 };
+            while i < n && (byte_at(&t, i) == b' '
+                            || byte_at(&t, i) == b'\t') { i += 1; }
+            let mut j = i;
+            while j < n && util::is_ident_char(byte_at(&t, j)) { j += 1; }
+            let head = if j > i {
+                sub(&t, i, j)
+            } else if i < n {
+                sub(&t, i, i + 1)
+            } else {
+                String::from("?")
+            };
+            let c = match ctx.fast_miss_shapes.get(&head) {
+                Some(v) => *v,
+                None => 0,
+            };
+            ctx.fast_miss_shapes.insert(head, c + 1);
+        }
+        let folded = fold_defs(ctx, &t);
+        let folded_ln = Line {
+            text: folded.clone(), file: ln.file.clone(),
+            lineno: ln.lineno };
+        match find_assignment(&folded) {
+            Some((lhs, rhs)) => {
+                classify_assignment(ctx, &folded_ln, &lhs, &rhs);
+            }
+            None => classify_direct(ctx, &folded_ln, &folded),
+        }
+    }
+}
+
+// @const hex: helper (source-local decode_hex_literal, lifted)
+pub fn decode_hex_literal(ln: &Line, lit: &str) -> String {
+    let inner = trim(&sub(lit, 4, slen(lit)));
+    if util::starts_with(&inner, "\"") {
+        decode_string_literal(&ln.file, ln.lineno, &inner)
+    } else {
+        decode_escape_bytes(&ln.file, ln.lineno, &inner)
+    }
+}
+
+pub fn find_byte(s: &str, c: u8) -> Option<i64> {
+    let mut i: i64 = 0;
+    while i < slen(s) {
+        if byte_at(s, i) == c { return Some(i); }
+        i += 1;
+    }
+    None
+}
+
+pub fn rfind_byte(s: &str, c: u8) -> Option<i64> {
+    let mut i = slen(s) - 1;
+    while i >= 0 {
+        if byte_at(s, i) == c { return Some(i); }
+        i -= 1;
+    }
+    None
+}
+
+// assume_cap/assert_cap/assume_pred/assert_pred/handle/contract
+// word-pattern dispatch (source match on words, lifted)
+pub fn classify_cap_line(ctx: &mut Ctx, ln: &Line, words: &Vec<String>) {
+    let pred_op = |op: &str| {
+        op == sa_base::__INTERN_2113 || op == sa_base::__INTERN_1927 || op == sa_base::__INTERN_2112 || op == sa_base::__INTERN_2010
+            || op == sa_base::__INTERN_1695 || op == sa_base::__INTERN_1862
+    };
+    let nw = words.len();
+    if nw == 4 && words[0] == sa_base::__INTERN_1505 && words[2] == sa_base::__INTERN_1697 {
+        append_inst(ctx, ln, Body::Assume_cap {
+            cap: words[1].clone(), source: words[3].clone() },
+            &ln.text.clone());
+    } else if nw == 2 && words[0] == sa_base::__INTERN_2250 {
+        append_inst(ctx, ln, Body::Assert_cap { cap: words[1].clone() },
+                    &ln.text.clone());
+    } else if nw == 5 && words[0] == sa_base::__INTERN_1192 && words[3] == "line"
+        && util::is_ident(&words[1])
+        && (words[2] == sa_base::__INTERN_544 || words[2] == sa_base::__INTERN_394
+            || words[2] == "pred" || words[2] == sa_base::__INTERN_1510) {
+        match parse_int_token(&words[4]) {
+            Some(v) if v > 0 && v <= 100000000 => {
+                append_inst(ctx, ln, Body::Register_contract {
+                    id: words[1].clone(), kind: words[2].clone(),
+                    line: v }, &ln.text.clone());
+            }
+            _ => {
+                trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                         "contract <id> <cap_fs|cap_net|pred|fails> line <n>");
+            }
+        }
+    } else if nw == 6 && words[0] == sa_base::__INTERN_2221 && words[4] == sa_base::__INTERN_1697
+        && util::is_ident(&words[1]) && pred_op(&words[2]) {
+        let bound = pred_bound(ln, &words[3]);
+        append_inst(ctx, ln, Body::Assume_pred {
+            reg: words[1].clone(), op: words[2].clone(), bound: bound,
+            source: words[5].clone() }, &ln.text.clone());
+    } else if nw == 4 && words[0] == sa_base::__INTERN_2220
+        && util::is_ident(&words[1]) && pred_op(&words[2]) {
+        let bound = pred_bound(ln, &words[3]);
+        append_inst(ctx, ln, Body::Assert_pred {
+            reg: words[1].clone(), op: words[2].clone(), bound: bound },
+            &ln.text.clone());
+    } else if nw == 4 && words[0] == "handle" && words[2] == sa_base::__INTERN_1697
+        && util::starts_with(&words[1], "fails=") {
+        let mask = parse_fails_list(
+            &sub(&words[1], 6, slen(&words[1])), &ln.file, ln.lineno);
+        append_inst(ctx, ln, Body::Handle_fails {
+            mask: mask, source: words[3].clone() }, &ln.text.clone());
+    } else {
+        trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                 "assume_cap/assert_cap/assume_pred/assert_pred/handle/contract form");
+    }
+}
+
+pub fn pred_bound(ln: &Line, w: &str) -> Value {
+    match parse_int_token(w) {
+        Some(v) => Value::Imm(v),
+        None if util::is_ident(w) => Value::Reg(String::from(w)),
+        None => trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                         "predicate bound must be an integer or a register"),
+    }
+}
+
+pub fn find_assignment(t: &str) -> Option<(String, String)> {
+    let n = slen(t);
+    let mut in_q = false;
+    let mut esc = false;
+    let mut depth: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n {
+        let c = byte_at(t, i);
+        if esc {
+            esc = false;
+        } else if c == b'\\' && in_q {
+            esc = true;
+        } else if c == b'"' {
+            in_q = !in_q;
+        } else if !in_q && c == b'(' {
+            depth += 1;
+        } else if !in_q && c == b')' {
+            depth -= 1;
+        } else if !in_q && depth == 0 && c == b'=' {
+            // trimmed bounds, one substring each
+            let lhs = trim_sub(t, 0, i);
+            let rhs = trim_sub(t, i + 1, n);
+            let lhs_ok = util::is_ident(&lhs) || {
+                let parts = util::split_on_char(b',', &lhs);
+                parts.len() == 2
+                    && util::is_ident(&trim(&parts[0]))
+                    && util::is_ident(&trim(&parts[1]))
+            };
+            if !lhs.is_empty() && !rhs.is_empty() && lhs_ok {
+                return Some((lhs, rhs));
+            }
+            return None;
+        }
+        i += 1;
+    }
+    None
+}
+
+pub fn trim_sub(t: &str, a0: i64, b0: i64) -> String {
+    let mut a = a0;
+    let mut b = b0;
+    let is_ws = |c: u8| {
+        c == b' ' || c == b'\t' || c == b'\r' || c == b'\n' || c == 0x0c
+    };
+    while a < b && is_ws(byte_at(t, a)) { a += 1; }
+    while b > a && is_ws(byte_at(t, b - 1)) { b -= 1; }
+    sub(t, a, b)
+}
+
+// ---------------- macro expansion emission ----------------
+
+// Macro parameter substitution table: longest parameter-name
+// prefix wins; first binding wins (Hashtbl.mem guard in source).
+pub fn subst_table(map: &Vec<(String, String)>)
+                   -> (HashMap<String, String>, i64) {
+    let mut tbl: HashMap<String, String> = HashMap::new();
+    let mut maxlen: i64 = 0;
+    let mut i: usize = 0;
+    while i < map.len() {
+        let (pname, v) = &map[i];
+        if !tbl.contains_key(pname) {
+            tbl.insert(pname.clone(), v.clone());
+        }
+        if slen(pname) > maxlen { maxlen = slen(pname); }
+        i += 1;
+    }
+    (tbl, maxlen)
+}
+
+pub fn subst_params_tbl(text: &str,
+                        tbl_max: &(HashMap<String, String>, i64))
+                        -> String {
+    let tbl = &tbl_max.0;
+    let maxlen = tbl_max.1;
+    let n = slen(text);
+    // Lazy buffer: no substitution -> input returned as-is.
+    let mut b: Option<String> = None;
+    let mut seg: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n {
+        let c = byte_at(text, i);
+        if c == b'%' && i + 1 < n
+            && util::is_ident_start(byte_at(text, i + 1)) {
+            // probe prefix lengths longest to shortest
+            let mut hit: Option<(i64, String)> = None;
+            let mut k = maxlen;
+            while k > 0 {
+                if i + 1 + k <= n {
+                    match tbl.get(&sub(text, i + 1, i + 1 + k)) {
+                        Some(v) => { hit = Some((k, v.clone())); break; }
+                        None => {}
+                    }
+                }
+                k -= 1;
+            }
+            match hit {
+                Some((k, v)) => {
+                    if b.is_none() { b = Some(String::new()); }
+                    match &mut b {
+                        Some(buf) => {
+                            buf.push_str(&sub(text, seg, i));
+                            buf.push_str(&v);
+                        }
+                        None => {}
+                    }
+                    i = i + 1 + k;
+                    seg = i;
+                }
+                None => {
+                    let mut j = i + 1;
+                    while j < n && util::is_ident_char(byte_at(text, j)) {
+                        j += 1;
+                    }
+                    i = j;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    match b {
+        None => String::from(text),
+        Some(mut buf) => {
+            buf.push_str(&sub(text, seg, n));
+            buf
+        }
+    }
+}
+
+pub fn replace_word(text: &str, from_name: &str, to_name: &str) -> String {
+    let n = slen(text);
+    let m = slen(from_name);
+    let mut b: Vec<u8> = Vec::new();
+    let mut i: i64 = 0;
+    let mut in_q = false;
+    let mut esc = false;
+    while i < n {
+        let c = byte_at(text, i);
+        if esc {
+            b.push(c);
+            esc = false;
+            i += 1;
+        } else if c == b'\\' && in_q {
+            b.push(c);
+            esc = true;
+            i += 1;
+        } else if c == b'"' {
+            b.push(c);
+            in_q = !in_q;
+            i += 1;
+        } else if !in_q && m > 0 && c == byte_at(from_name, 0)
+            && i + m <= n && sub(text, i, i + m) == from_name
+            && (i == 0 || !util::is_ident_char(byte_at(text, i - 1)))
+            && (i + m >= n
+                || !util::is_ident_char(byte_at(text, i + m))) {
+            b.extend_from_slice(to_name.as_bytes());
+            i += m;
+        } else {
+            b.push(c);
+            i += 1;
+        }
+    }
+    byte_string(b)
+}
+
+// Raw LHS names of a (possibly unsubstituted) body line.
+pub fn raw_lhs_names(t: &str) -> Vec<String> {
+    if is_label_line(t) {
+        let mut v: Vec<String> = Vec::new();
+        v.push(sub(t, 0, slen(t) - 1));
+        v
+    } else {
+        match find_byte(t, b'=') {
+            Some(i) => {
+                let parts = util::split_on_char(b',', &sub(t, 0, i));
+                let mut v: Vec<String> = Vec::new();
+                let mut j: usize = 0;
+                while j < parts.len() {
+                    v.push(trim(&parts[j]));
+                    j += 1;
+                }
+                v
+            }
+            None => Vec::new(),
+        }
+    }
+}
+
+pub fn hygiene_rename(ctx: &mut Ctx, exclude: &Vec<String>,
+                      body_lines: &Vec<String>) -> Vec<String> {
+    ctx.macro_serial += 1;
+    let suffix = format!("__m{}", ctx.macro_serial);
+    let mut rename_map: HashMap<String, String> = HashMap::new();
+    let mut defined: HashMap<String, bool> = HashMap::new();
+    let mut exclude_set: HashMap<String, bool> = HashMap::new();
+    let mut ei: usize = 0;
+    while ei < exclude.len() {
+        exclude_set.insert(exclude[ei].clone(), true);
+        ei += 1;
+    }
+    // names arriving via %parameter substitution are caller-visible
+    // registers/labels by design and must not be renamed
+    let mut bi: usize = 0;
+    while bi < body_lines.len() {
+        let t = util::strip_comment_trim(&body_lines[bi]);
+        let mut names: Vec<String> = Vec::new();
+        if is_label_line(&t) {
+            names.push(sub(&t, 0, slen(&t) - 1));
+        } else {
+            match find_assignment(&t) {
+                Some((lhs, _)) => {
+                    let parts = util::split_on_char(b',', &lhs);
+                    let mut j: usize = 0;
+                    while j < parts.len() {
+                        names.push(trim(&parts[j]));
+                        j += 1;
+                    }
+                }
+                None => {}
+            }
+        }
+        let mut ni: usize = 0;
+        while ni < names.len() {
+            let nm = &names[ni];
+            if !defined.contains_key(nm)
+                && !exclude_set.contains_key(nm) {
+                defined.insert(nm.clone(), true);
+                rename_map.insert(nm.clone(), concat2(nm, &suffix));
+            }
+            ni += 1;
+        }
+        bi += 1;
+    }
+    if rename_map.is_empty() {
+        return body_lines.clone();
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut li: usize = 0;
+    while li < body_lines.len() {
+        let raw = &body_lines[li];
+        let n = slen(raw);
+        // Lazy buffer: a line with no renamed word is returned as-is.
+        let mut b: Option<String> = None;
+        let mut seg: i64 = 0;
+        let mut in_q = false;
+        let mut esc = false;
+        let mut i: i64 = 0;
+        while i < n {
+            let c = byte_at(raw, i);
+            if esc {
+                esc = false;
+                i += 1;
+            } else if c == b'\\' && in_q {
+                esc = true;
+                i += 1;
+            } else if c == b'"' {
+                in_q = !in_q;
+                i += 1;
+            } else if !in_q && util::is_ident_start(c)
+                && (i == 0 || !util::is_ident_char(byte_at(raw, i - 1))) {
+                let mut j = i;
+                while j < n && util::is_ident_char(byte_at(raw, j)) {
+                    j += 1;
+                }
+                let word = sub(raw, i, j);
+                match rename_map.get(&word) {
+                    Some(rep) => {
+                        if b.is_none() { b = Some(String::new()); }
+                        match &mut b {
+                            Some(buf) => {
+                                buf.push_str(&sub(raw, seg, i));
+                                buf.push_str(rep);
+                            }
+                            None => {}
+                        }
+                        seg = j;
+                    }
+                    None => {}
+                }
+                i = j;
+            } else {
+                i += 1;
+            }
+        }
+        match b {
+            None => out.push(raw.clone()),
+            Some(mut buf) => {
+                buf.push_str(&sub(raw, seg, n));
+                out.push(buf);
+            }
+        }
+        li += 1;
+    }
+    out
+}
+
+pub fn find_block_end(arr: &Vec<Line>, start: i64, opener: &str,
+                      closer: &str) -> Option<i64> {
+    let mut depth: i64 = 1;
+    let mut i = start + 1;
+    let mut found: Option<i64> = None;
+    while i < arr.len() as i64 && found.is_none() {
+        let t = util::strip_comment_trim(&arr[i as usize].text);
+        if starts_word(&t, opener) {
+            depth += 1;
+        } else if t == closer {
+            depth -= 1;
+            if depth == 0 { found = Some(i); }
+        }
+        i += 1;
+    }
+    found
+}
+
+pub fn eval_if_cond(ctx: &Ctx, tok0: &str, file: &str,
+                    lineno: i64) -> bool {
+    let tok = trim(tok0);
+    if tok == sa_base::__INTERN_120 {
+        true
+    } else if tok == sa_base::__INTERN_87 {
+        false
+    } else if util::starts_with(&tok, "defined(")
+        && util::ends_with(&tok, ")") {
+        let nm = trim(&sub(&tok, 8, slen(&tok) - 1));
+        ctx.defs.contains_key(&nm)
+    } else {
+        match ctx.defs.get(&tok) {
+            Some(v) => *v != 0,
+            None => match parse_int_token(&tok) {
+                Some(v) => v != 0,
+                None => trap_msg(
+                    Trap::Forbidden_syntax, file, lineno,
+                    &format!("cannot evaluate [IF {}]", tok)),
+            },
+        }
+    }
+}
+
+// [@target-begin] / [@target NAME] / [@target-end] markers:
+// Begin / End / Variant(name); only the native segment is kept.
+#[derive(Clone, PartialEq, Drop)]
+pub enum TargetMarker {
+    Begin,
+    End,
+    Variant(String),
+}

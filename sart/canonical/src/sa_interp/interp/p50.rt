@@ -1,0 +1,909 @@
+// sart round17 line5 regen: sa_interp::interp piece 50/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+// ---------- MySQL arms ----------
+
+impl Interp {
+    pub fn dsc_mysql_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let iid = self.nhc_id;
+        match name {
+            sa_base::__INTERN_1942 => {
+                if self.dsc_null(name, args, 0)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                self.dsc_store(name, args, 0, PrimType::U32, 1)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_1461 => {
+                if self.dsc_null(name, args, 9)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                self.dsc_store(name, args, 9, PrimType::U64, 0)?;
+                let port = self.dsc_ai(name, args, 2)?;
+                let host = self.dsc_slice(name, args, 0, 1)?;
+                let user = self.dsc_slice(name, args, 3, 4)?;
+                let password = self.dsc_slice(name, args, 5, 6)?;
+                let database = self.dsc_slice(name, args, 7, 8)?;
+                let (host, user, password, database) =
+                    match (host, user, password, database) {
+                        (Some(a), Some(b), Some(c), Some(d)) => {
+                            (a, b, c, d)
+                        }
+                        _ => return Ok(TValue::VInt(-22)),
+                    };
+                if host.is_empty() || user.is_empty()
+                    || dsc_has_nul(&host) || dsc_has_nul(&user)
+                    || dsc_has_nul(&database) || port <= 0
+                    || port > 65535 {
+                    return Ok(TValue::VInt(-22));
+                }
+                // Original allocates and publishes the handle before
+                // connecting; failed connects leave a dead conn.
+                let h = self.dsc_alloc_handle();
+                let conn = MyConn {
+                    dead: true,
+                    seq: 0,
+                    version: Vec::new(),
+                    conn_id: 0,
+                    status: 0,
+                    errno: 0,
+                    sqlstate: b"00000".to_vec(),
+                    errmsg: Vec::new(),
+                };
+                {
+                    let mut g = DSC.lock();
+                    g.my_conns.insert((iid, h), (conn, None));
+                }
+                self.dsc_store(name, args, 9, PrimType::U64, h)?;
+                let mut stream = match dsc_connect(&host, port) {
+                    Some(s) => s,
+                    None => return Ok(TValue::VInt(-5)),
+                };
+                let dur = std::time::Duration::from_secs(10);
+                let _ = stream.set_read_timeout(Some(dur));
+                let _ = stream.set_write_timeout(Some(dur));
+                let mut g = DSC.lock();
+                let (conn, slot) =
+                    g.my_conns.get_mut(&(iid, h)).unwrap();
+                conn.dead = false;
+                conn.seq = 0;
+                let hs = match my_read_packet(conn, &mut stream) {
+                    Ok(v) => v,
+                    Err(1) => {
+                        conn.dead = true;
+                        *slot = Some(stream);
+                        return Ok(TValue::VInt(-102));
+                    }
+                    Err(_) => {
+                        conn.dead = true;
+                        *slot = Some(stream);
+                        return Ok(TValue::VInt(-5));
+                    }
+                };
+                if !hs.is_empty() && hs[0] == 0xff {
+                    my_record_error(conn, &hs);
+                    conn.dead = true;
+                    *slot = Some(stream);
+                    return Ok(TValue::VInt(-101));
+                }
+                // Parse HandshakeV10.
+                let mut pos: usize = 1;
+                let mut ver_end: Option<usize> = None;
+                let mut i = pos;
+                while i < hs.len() {
+                    if hs[i] == 0 {
+                        ver_end = Some(i);
+                        break;
+                    }
+                    i += 1;
+                }
+                let ver_end = match ver_end {
+                    Some(v) => v,
+                    None => {
+                        conn.dead = true;
+                        *slot = Some(stream);
+                        return Ok(TValue::VInt(-102));
+                    }
+                };
+                conn.version = dsc_sub(&hs, pos, ver_end - pos);
+                pos = ver_end + 1;
+                if pos + 31 > hs.len() {
+                    conn.dead = true;
+                    *slot = Some(stream);
+                    return Ok(TValue::VInt(-102));
+                }
+                conn.conn_id = hs[pos] as i64
+                    | ((hs[pos + 1] as i64) << 8)
+                    | ((hs[pos + 2] as i64) << 16)
+                    | ((hs[pos + 3] as i64) << 24);
+                pos += 4;
+                let salt1 = dsc_sub(&hs, pos, 8);
+                pos += 9;
+                let cap_lo = hs[pos] as i64
+                    | ((hs[pos + 1] as i64) << 8);
+                pos += 2 + 1 + 2;
+                let cap_hi = hs[pos] as i64
+                    | ((hs[pos + 1] as i64) << 8);
+                pos += 2;
+                let caps = cap_lo | (cap_hi << 16);
+                let auth_data_len = hs[pos] as i64;
+                pos += 1 + 10;
+                let part2_len: usize = if caps & 0x8000 != 0 {
+                    let v = if auth_data_len > 8 {
+                        auth_data_len - 8
+                    } else {
+                        0
+                    };
+                    if v > 13 { v as usize } else { 13 }
+                } else {
+                    0
+                };
+                if pos + part2_len > hs.len() {
+                    conn.dead = true;
+                    *slot = Some(stream);
+                    return Ok(TValue::VInt(-102));
+                }
+                let copy2 = if part2_len > 12 {
+                    12
+                } else {
+                    part2_len
+                };
+                let eff2 = if copy2 > 0
+                    && hs[pos + copy2 - 1] == 0 {
+                    copy2 - 1
+                } else {
+                    copy2
+                };
+                let mut salt = dsc_cat(
+                    &salt1, &dsc_sub(&hs, pos, eff2));
+                pos += part2_len;
+                let mut plugin: Vec<u8> =
+                    b"mysql_native_password".to_vec();
+                if caps & 0x80000 != 0 && pos < hs.len() {
+                    let mut e = pos;
+                    while e < hs.len() && hs[e] != 0 {
+                        e += 1;
+                    }
+                    plugin = dsc_sub(&hs, pos, e - pos);
+                }
+                if plugin != b"mysql_native_password".to_vec()
+                    && plugin != b"caching_sha2_password".to_vec() {
+                    conn.dead = true;
+                    *slot = Some(stream);
+                    return Ok(TValue::VInt(-104));
+                }
+                let base_caps = (0x1 | 0x4 | 0x200 | 0x2000
+                                 | 0x8000 | 0x80000) & caps;
+                let out_caps = base_caps | 0x200 | 0x8000
+                    | 0x80000
+                    | if database.is_empty() { 0 } else { 0x8 };
+                let token = match my_auth_token(
+                    &plugin, &password, &salt) {
+                    Some(v) => v,
+                    None => Vec::new(),
+                };
+                let mut buf: Vec<u8> = Vec::new();
+                let mut i: i64 = 0;
+                while i < 4 {
+                    buf.push((out_caps >> (8 * i)) as u8);
+                    i += 1;
+                }
+                buf = dsc_cat(&buf, &vec![0u8; 4]);
+                buf.push(45);
+                buf = dsc_cat(&buf, &vec![0u8; 23]);
+                buf = dsc_cat(&buf, &user);
+                buf.push(0);
+                buf.push(token.len() as u8);
+                buf = dsc_cat(&buf, &token);
+                if !database.is_empty() {
+                    buf = dsc_cat(&buf, &database);
+                    buf.push(0);
+                }
+                buf = dsc_cat(&buf, &plugin);
+                buf.push(0);
+                if !my_write_packet(conn, &mut stream, &buf) {
+                    conn.dead = true;
+                    *slot = Some(stream);
+                    return Ok(TValue::VInt(-5));
+                }
+                let mut switched = false;
+                let mut fast_done = false;
+                let mut msgs: i64 = 0;
+                loop {
+                    msgs += 1;
+                    if msgs > 8 {
+                        conn.dead = true;
+                        *slot = Some(stream);
+                        return Ok(TValue::VInt(-102));
+                    }
+                    let resp =
+                        match my_read_packet(conn, &mut stream) {
+                            Ok(v) => v,
+                            Err(1) => {
+                                conn.dead = true;
+                                *slot = Some(stream);
+                                return Ok(TValue::VInt(-102));
+                            }
+                            Err(_) => {
+                                conn.dead = true;
+                                *slot = Some(stream);
+                                return Ok(TValue::VInt(-5));
+                            }
+                        };
+                    if resp.is_empty() {
+                        conn.dead = true;
+                        *slot = Some(stream);
+                        return Ok(TValue::VInt(-102));
+                    }
+                    match resp[0] {
+                        0x00 => {
+                            *slot = Some(stream);
+                            return Ok(TValue::VInt(0));
+                        }
+                        0xff => {
+                            my_record_error(conn, &resp);
+                            *slot = Some(stream);
+                            return Ok(TValue::VInt(-101));
+                        }
+                        0xfe => {
+                            if switched {
+                                conn.dead = true;
+                                *slot = Some(stream);
+                                return Ok(TValue::VInt(-102));
+                            }
+                            switched = true;
+                            let mut name_end: Option<usize> = None;
+                            let mut i: usize = 1;
+                            while i < resp.len() {
+                                if resp[i] == 0 {
+                                    name_end = Some(i);
+                                    break;
+                                }
+                                i += 1;
+                            }
+                            let name_end = match name_end {
+                                Some(v) => v,
+                                None => {
+                                    conn.dead = true;
+                                    *slot = Some(stream);
+                                    return Ok(TValue::VInt(-102));
+                                }
+                            };
+                            let new_plugin = dsc_sub(
+                                &resp, 1, name_end - 1);
+                            if new_plugin
+                                != b"mysql_native_password"
+                                    .to_vec()
+                                && new_plugin
+                                    != b"caching_sha2_password"
+                                        .to_vec() {
+                                conn.dead = true;
+                                *slot = Some(stream);
+                                return Ok(TValue::VInt(-104));
+                            }
+                            plugin = new_plugin;
+                            let mut ns = dsc_sub(
+                                &resp, name_end + 1,
+                                resp.len() - name_end - 1);
+                            if !ns.is_empty()
+                                && ns[ns.len() - 1] == 0 {
+                                ns = dsc_sub(&ns, 0, ns.len() - 1);
+                            }
+                            if ns.len() > 20 {
+                                conn.dead = true;
+                                *slot = Some(stream);
+                                return Ok(TValue::VInt(-102));
+                            }
+                            salt = ns;
+                            let token = match my_auth_token(
+                                &plugin, &password, &salt) {
+                                Some(v) => v,
+                                None => Vec::new(),
+                            };
+                            if !my_write_packet(
+                                conn, &mut stream, &token) {
+                                conn.dead = true;
+                                *slot = Some(stream);
+                                return Ok(TValue::VInt(-5));
+                            }
+                        }
+                        0x01 => {
+                            if plugin
+                                != b"caching_sha2_password"
+                                    .to_vec()
+                                || resp.len() < 2 {
+                                conn.dead = true;
+                                *slot = Some(stream);
+                                return Ok(TValue::VInt(-102));
+                            }
+                            match resp[1] {
+                                0x03 => {
+                                    if fast_done {
+                                        conn.dead = true;
+                                        *slot = Some(stream);
+                                        return Ok(
+                                            TValue::VInt(-102));
+                                    }
+                                    fast_done = true;
+                                }
+                                0x04 => {
+                                    conn.dead = true;
+                                    *slot = Some(stream);
+                                    return Ok(TValue::VInt(-103));
+                                }
+                                _ => {
+                                    conn.dead = true;
+                                    *slot = Some(stream);
+                                    return Ok(TValue::VInt(-102));
+                                }
+                            }
+                        }
+                        _ => {
+                            conn.dead = true;
+                            *slot = Some(stream);
+                            return Ok(TValue::VInt(-102));
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_2121 => {
+                let h = self.dsc_ai(name, args, 0)?;
+                let mut g = DSC.lock();
+                let removed = g.my_conns.remove(&(iid, h));
+                match removed {
+                    None => Ok(TValue::VInt(-22)),
+                    Some((mut conn, stream)) => {
+                        if !conn.dead {
+                            if let Some(mut s) = stream {
+                                conn.seq = 0;
+                                let _ = my_write_packet(
+                                    &mut conn, &mut s,
+                                    &vec![0x01]);
+                                drop(s);
+                            }
+                        }
+                        let mut doomed: Vec<i64> = Vec::new();
+                        for k in g.my_stmts.keys() {
+                            if k.0 == iid
+                                && g.my_stmts.get(k).unwrap().conn
+                                    == h {
+                                doomed.push(k.1);
+                            }
+                        }
+                        let mut i: usize = 0;
+                        while i < doomed.len() {
+                            g.my_stmts.remove(&(iid, doomed[i]));
+                            i += 1;
+                        }
+                        let mut doomed: Vec<i64> = Vec::new();
+                        for k in g.my_results.keys() {
+                            if k.0 == iid
+                                && g.my_results.get(k).unwrap()
+                                    .conn == h {
+                                doomed.push(k.1);
+                            }
+                        }
+                        let mut i: usize = 0;
+                        while i < doomed.len() {
+                            g.my_results
+                                .remove(&(iid, doomed[i]));
+                            i += 1;
+                        }
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_2142 => {
+                let h = self.dsc_ai(name, args, 0)?;
+                let mut g = DSC.lock();
+                let (conn, slot) =
+                    match g.my_conns.get_mut(&(iid, h)) {
+                        Some(v) => v,
+                        None => return Ok(TValue::VInt(-22)),
+                    };
+                if conn.dead {
+                    return Ok(TValue::VInt(-102));
+                }
+                my_clear_error(conn);
+                let stream = match slot {
+                    Some(s) => s,
+                    None => {
+                        conn.dead = true;
+                        return Ok(TValue::VInt(-5));
+                    }
+                };
+                conn.seq = 0;
+                if !my_write_packet(conn, stream, &vec![0x0e]) {
+                    conn.dead = true;
+                    return Ok(TValue::VInt(-5));
+                }
+                match my_read_packet(conn, stream) {
+                    Ok(pkt) => {
+                        if !pkt.is_empty() && pkt[0] == 0xff {
+                            my_record_error(conn, &pkt);
+                            Ok(TValue::VInt(-101))
+                        } else if pkt.is_empty() || pkt[0] != 0 {
+                            conn.dead = true;
+                            Ok(TValue::VInt(-102))
+                        } else {
+                            Ok(TValue::VInt(0))
+                        }
+                    }
+                    Err(1) => {
+                        conn.dead = true;
+                        Ok(TValue::VInt(-102))
+                    }
+                    Err(_) => {
+                        conn.dead = true;
+                        Ok(TValue::VInt(-5))
+                    }
+                }
+            }
+            sa_base::__INTERN_2122 => {
+                if self.dsc_null(name, args, 3)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                self.dsc_store(name, args, 3, PrimType::U64, 0)?;
+                let h = self.dsc_ai(name, args, 0)?;
+                let known_dead = {
+                    let g = DSC.lock();
+                    match g.my_conns.get(&(iid, h)) {
+                        Some((c, _)) => Some(c.dead),
+                        None => None,
+                    }
+                };
+                match known_dead {
+                    None => return Ok(TValue::VInt(-22)),
+                    Some(true) => return Ok(TValue::VInt(-102)),
+                    Some(false) => {}
+                }
+                let sql = match self.dsc_slice(name, args, 1, 2)? {
+                    Some(v) if !v.is_empty()
+                        && !dsc_has_nul(&v) => v,
+                    _ => return Ok(TValue::VInt(-22)),
+                };
+                let mut body: Vec<u8> = vec![0x03];
+                body = dsc_cat(&body, &sql);
+                let mut g = DSC.lock();
+                let (conn, slot) =
+                    g.my_conns.get_mut(&(iid, h)).unwrap();
+                let stream = match slot {
+                    Some(s) => s,
+                    None => {
+                        conn.dead = true;
+                        return Ok(TValue::VInt(-5));
+                    }
+                };
+                match my_run_command(conn, stream, &body, false) {
+                    Ok(mut result) => {
+                        result.conn = h;
+                        let rh = self.dsc_alloc_handle();
+                        g.my_results.insert((iid, rh), result);
+                        drop(g);
+                        self.dsc_store(name, args, 3,
+                                       PrimType::U64, rh)?;
+                        Ok(TValue::VInt(0))
+                    }
+                    Err(3) => Ok(TValue::VInt(-101)),
+                    Err(4) => Ok(TValue::VInt(-1)),
+                    Err(1) => {
+                        conn.dead = true;
+                        Ok(TValue::VInt(-102))
+                    }
+                    Err(_) => {
+                        conn.dead = true;
+                        Ok(TValue::VInt(-5))
+                    }
+                }
+            }
+            sa_base::__INTERN_2018 => {
+                if self.dsc_null(name, args, 3)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                self.dsc_store(name, args, 3, PrimType::U64, 0)?;
+                let h = self.dsc_ai(name, args, 0)?;
+                let known_dead = {
+                    let g = DSC.lock();
+                    match g.my_conns.get(&(iid, h)) {
+                        Some((c, _)) => Some(c.dead),
+                        None => None,
+                    }
+                };
+                match known_dead {
+                    None => return Ok(TValue::VInt(-22)),
+                    Some(true) => return Ok(TValue::VInt(-102)),
+                    Some(false) => {}
+                }
+                let sql = match self.dsc_slice(name, args, 1, 2)? {
+                    Some(v) if !v.is_empty() => v,
+                    _ => return Ok(TValue::VInt(-22)),
+                };
+                let mut body: Vec<u8> = vec![0x16];
+                body = dsc_cat(&body, &sql);
+                let mut g = DSC.lock();
+                let (conn, slot) =
+                    g.my_conns.get_mut(&(iid, h)).unwrap();
+                let stream = match slot {
+                    Some(s) => s,
+                    None => {
+                        conn.dead = true;
+                        return Ok(TValue::VInt(-5));
+                    }
+                };
+                my_clear_error(conn);
+                conn.seq = 0;
+                if !my_write_packet(conn, stream, &body) {
+                    conn.dead = true;
+                    return Ok(TValue::VInt(-5));
+                }
+                let first = match my_read_packet(conn, stream) {
+                    Ok(v) => v,
+                    Err(1) => {
+                        conn.dead = true;
+                        return Ok(TValue::VInt(-102));
+                    }
+                    Err(_) => {
+                        conn.dead = true;
+                        return Ok(TValue::VInt(-5));
+                    }
+                };
+                if first.is_empty() {
+                    conn.dead = true;
+                    return Ok(TValue::VInt(-102));
+                }
+                if first[0] == 0xff {
+                    my_record_error(conn, &first);
+                    return Ok(TValue::VInt(-101));
+                }
+                if first[0] != 0 || first.len() < 12 {
+                    conn.dead = true;
+                    return Ok(TValue::VInt(-102));
+                }
+                let stmt_id = first[1] as i64
+                    | ((first[2] as i64) << 8)
+                    | ((first[3] as i64) << 16)
+                    | ((first[4] as i64) << 24);
+                let num_columns = first[5] as i64
+                    | ((first[6] as i64) << 8);
+                let num_params = first[7] as i64
+                    | ((first[8] as i64) << 8);
+                let mut stage: i64 = 0;
+                while stage < 2 {
+                    let count = if stage == 0 {
+                        num_params
+                    } else {
+                        num_columns
+                    };
+                    let mut i: i64 = 0;
+                    while i < count {
+                        let pkt =
+                            match my_read_packet(conn, stream) {
+                                Ok(v) => v,
+                                Err(1) => {
+                                    conn.dead = true;
+                                    return Ok(
+                                        TValue::VInt(-102));
+                                }
+                                Err(_) => {
+                                    conn.dead = true;
+                                    return Ok(TValue::VInt(-5));
+                                }
+                            };
+                        if !pkt.is_empty() && pkt[0] == 0xff {
+                            my_record_error(conn, &pkt);
+                            return Ok(TValue::VInt(-101));
+                        }
+                        i += 1;
+                    }
+                    if count > 0 {
+                        let pkt =
+                            match my_read_packet(conn, stream) {
+                                Ok(v) => v,
+                                Err(1) => {
+                                    conn.dead = true;
+                                    return Ok(
+                                        TValue::VInt(-102));
+                                }
+                                Err(_) => {
+                                    conn.dead = true;
+                                    return Ok(TValue::VInt(-5));
+                                }
+                            };
+                        if !my_is_eof(&pkt) {
+                            conn.dead = true;
+                            return Ok(TValue::VInt(-102));
+                        }
+                    }
+                    stage += 1;
+                }
+                let mut binds: Vec<MyBind> = Vec::new();
+                let mut i: i64 = 0;
+                while i < num_params {
+                    binds.push(MyBind::Null);
+                    i += 1;
+                }
+                let sh = self.dsc_alloc_handle();
+                g.my_stmts.insert(
+                    (iid, sh),
+                    MyStmt { conn: h, stmt_id, binds });
+                drop(g);
+                self.dsc_store(name, args, 3, PrimType::U64,
+                               sh)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_1031
+            | sa_base::__INTERN_1111
+            | sa_base::__INTERN_1112
+            | sa_base::__INTERN_1110
+            | sa_base::__INTERN_1719 => {
+                let sh = self.dsc_ai(name, args, 0)?;
+                let idx = self.dsc_ai(name, args, 1)?;
+                let count = {
+                    let g = DSC.lock();
+                    match g.my_stmts.get(&(iid, sh)) {
+                        Some(st) => Some(st.binds.len() as i64),
+                        None => None,
+                    }
+                };
+                let count = match count {
+                    Some(v) => v,
+                    None => return Ok(TValue::VInt(-22)),
+                };
+                if idx < 0 || idx >= count {
+                    return Ok(TValue::VInt(-22));
+                }
+                let binding: Option<MyBind> = match name {
+                    sa_base::__INTERN_1031 => {
+                        Some(MyBind::Null)
+                    }
+                    sa_base::__INTERN_1111 => Some(MyBind::I64(
+                        self.dsc_ai(name, args, 2)?)),
+                    sa_base::__INTERN_1112 => Some(MyBind::U64(
+                        self.dsc_ai(name, args, 2)?)),
+                    sa_base::__INTERN_1110 => {
+                        let raw = self.need(name, args, 2)?;
+                        Some(MyBind::F64(to_float(&raw)))
+                    }
+                    _ => match self.dsc_slice(name, args, 2, 3)? {
+                        Some(v) => Some(MyBind::Bytes(v)),
+                        None => None,
+                    },
+                };
+                match binding {
+                    None => Ok(TValue::VInt(-22)),
+                    Some(b) => {
+                        let mut g = DSC.lock();
+                        match g.my_stmts.get_mut(&(iid, sh)) {
+                            Some(st) => {
+                                st.binds[idx as usize] = b;
+                                Ok(TValue::VInt(0))
+                            }
+                            None => Ok(TValue::VInt(-22)),
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_1667 => {
+                let sh = self.dsc_ai(name, args, 0)?;
+                let g = DSC.lock();
+                match g.my_stmts.get(&(iid, sh)) {
+                    Some(st) => {
+                        Ok(TValue::VInt(st.binds.len() as i64))
+                    }
+                    None => Ok(TValue::VInt(0)),
+                }
+            }
+            sa_base::__INTERN_1831 => {
+                if self.dsc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                self.dsc_store(name, args, 1, PrimType::U64, 0)?;
+                let sh = self.dsc_ai(name, args, 0)?;
+                let stmt = {
+                    let g = DSC.lock();
+                    match g.my_stmts.get(&(iid, sh)) {
+                        Some(st) => Some(st.clone()),
+                        None => None,
+                    }
+                };
+                let stmt = match stmt {
+                    Some(v) => v,
+                    None => return Ok(TValue::VInt(-22)),
+                };
+                let mut g = DSC.lock();
+                if !g.my_conns.contains_key(&(iid, stmt.conn)) {
+                    return Ok(TValue::VInt(-22));
+                }
+                let (conn, slot) =
+                    g.my_conns.get_mut(&(iid, stmt.conn)).unwrap();
+                if conn.dead {
+                    return Ok(TValue::VInt(-102));
+                }
+                let mut buf: Vec<u8> = vec![0x17];
+                let mut i: i64 = 0;
+                while i < 4 {
+                    buf.push((stmt.stmt_id >> (8 * i)) as u8);
+                    i += 1;
+                }
+                buf.push(0);
+                buf = dsc_cat(&buf, &vec![1, 0, 0, 0]);
+                let n = stmt.binds.len();
+                let mut bitmap: Vec<u8> =
+                    vec![0u8; (n + 7) / 8];
+                let mut i: usize = 0;
+                while i < n {
+                    match &stmt.binds[i] {
+                        MyBind::Null => {
+                            bitmap[i / 8] |= 1u8 << (i % 8);
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                buf = dsc_cat(&buf, &bitmap);
+                buf.push(1);
+                let mut i: usize = 0;
+                while i < n {
+                    let (t, unsigned): (u8, u8) =
+                        match &stmt.binds[i] {
+                            MyBind::Null => (6, 0),
+                            MyBind::I64(_) => (8, 0),
+                            MyBind::U64(_) => (8, 0x80),
+                            MyBind::F64(_) => (5, 0),
+                            MyBind::Bytes(_) => (253, 0),
+                        };
+                    buf.push(t);
+                    buf.push(unsigned);
+                    i += 1;
+                }
+                let mut i: usize = 0;
+                while i < n {
+                    match &stmt.binds[i] {
+                        MyBind::Null => {}
+                        MyBind::I64(v) | MyBind::U64(v) => {
+                            let mut j: i64 = 0;
+                            while j < 8 {
+                                buf.push(
+                                    (v >> (8 * j)) as u8);
+                                j += 1;
+                            }
+                        }
+                        MyBind::F64(f) => {
+                            let bits = f.to_bits() as i64;
+                            let mut j: i64 = 0;
+                            while j < 8 {
+                                buf.push(
+                                    (bits >> (8 * j)) as u8);
+                                j += 1;
+                            }
+                        }
+                        MyBind::Bytes(s) => {
+                            my_put_lenenc(
+                                &mut buf, s.len() as i64);
+                            buf = dsc_cat(&buf, s);
+                        }
+                    }
+                    i += 1;
+                }
+                let stream = match slot {
+                    Some(s) => s,
+                    None => {
+                        conn.dead = true;
+                        return Ok(TValue::VInt(-5));
+                    }
+                };
+                match my_run_command(conn, stream, &buf, true) {
+                    Ok(mut result) => {
+                        result.conn = stmt.conn;
+                        let rh = self.dsc_alloc_handle();
+                        g.my_results.insert((iid, rh), result);
+                        drop(g);
+                        self.dsc_store(name, args, 1,
+                                       PrimType::U64, rh)?;
+                        Ok(TValue::VInt(0))
+                    }
+                    Err(3) => Ok(TValue::VInt(-101)),
+                    Err(4) => Ok(TValue::VInt(-1)),
+                    Err(1) => {
+                        conn.dead = true;
+                        Ok(TValue::VInt(-102))
+                    }
+                    Err(_) => {
+                        conn.dead = true;
+                        Ok(TValue::VInt(-5))
+                    }
+                }
+            }
+            sa_base::__INTERN_1892 => {
+                let sh = self.dsc_ai(name, args, 0)?;
+                let mut g = DSC.lock();
+                let st = match g.my_stmts.remove(&(iid, sh)) {
+                    Some(v) => v,
+                    None => return Ok(TValue::VInt(-22)),
+                };
+                if let Some((conn, slot)) =
+                    g.my_conns.get_mut(&(iid, st.conn)) {
+                    if !conn.dead {
+                        if let Some(s) = slot {
+                            conn.seq = 0;
+                            let mut payload: Vec<u8> =
+                                vec![0x19];
+                            let mut i: i64 = 0;
+                            while i < 4 {
+                                payload.push(
+                                    (st.stmt_id >> (8 * i))
+                                        as u8);
+                                i += 1;
+                            }
+                            let _ = my_write_packet(
+                                conn, s, &payload);
+                        }
+                    }
+                }
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_1593 | sa_base::__INTERN_1784 => {
+                let h = self.dsc_ai(name, args, 0)?;
+                let g = DSC.lock();
+                match g.my_conns.get(&(iid, h)) {
+                    Some((c, _)) => Ok(TValue::VInt(
+                        if name == sa_base::__INTERN_1593 {
+                            c.errno
+                        } else {
+                            c.conn_id
+                        })),
+                    None => Ok(TValue::VInt(0)),
+                }
+            }
+            sa_base::__INTERN_1374 | sa_base::__INTERN_1109
+            | sa_base::__INTERN_1749 => {
+                let h = self.dsc_ai(name, args, 0)?;
+                let data = {
+                    let g = DSC.lock();
+                    match g.my_conns.get(&(iid, h)) {
+                        Some((c, _)) => Some(
+                            if name == sa_base::__INTERN_1374 {
+                                c.sqlstate.clone()
+                            } else if name
+                                == sa_base::__INTERN_1109 {
+                                c.errmsg.clone()
+                            } else {
+                                c.version.clone()
+                            }),
+                        None => None,
+                    }
+                };
+                match data {
+                    None => Ok(TValue::VInt(-22)),
+                    Some(v) => {
+                        let rc = self.dsc_my_out_str(
+                            name, args, &v, 1, 2)?;
+                        Ok(TValue::VInt(rc))
+                    }
+                }
+            }
+            sa_base::__INTERN_1873 => {
+                let rh = self.dsc_ai(name, args, 0)?;
+                let mut g = DSC.lock();
+                if g.my_results.remove(&(iid, rh)).is_some() {
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(-22))
+                }
+            }
+            _ => self.dsc_mysql_arm_part2(name, args),
+        }
+    }
+}

@@ -1,0 +1,803 @@
+// sart round17 line5 regen: sa_interp::interp piece 64/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+    // ws_connect_handle (10895): Ok(handle) / Err(code)
+    pub fn r10_ws_connect(&mut self, url: &Vec<u8>,
+                      headers: &Vec<(Vec<u8>, Vec<u8>)>,
+                      unix_path: Option<Vec<u8>>)
+        -> Result<i64, i64> {
+        let scheme_end =
+            nhc_find_sub(url, &b"://".to_vec(), 0);
+        if scheme_end < 0 {
+            return Err(-5);
+        }
+        let scheme: Vec<u8> =
+            url[..scheme_end as usize].to_vec();
+        if scheme != b"ws".to_vec()
+            && scheme != b"http".to_vec()
+            && scheme != b"wss".to_vec()
+            && scheme != b"https".to_vec()
+        {
+            return Err(-5);
+        }
+        let rest: Vec<u8> =
+            url[scheme_end as usize + 3..].to_vec();
+        let slash = match rest.iter().position(|c| *c == b'/')
+        {
+            Some(i) => i,
+            None => rest.len(),
+        };
+        let authority: Vec<u8> = rest[..slash].to_vec();
+        let path: Vec<u8> = if slash < rest.len() {
+            rest[slash..].to_vec()
+        } else {
+            b"/".to_vec()
+        };
+        let secure = scheme == b"wss".to_vec()
+            || scheme == b"https".to_vec();
+        let (host, port) =
+            match authority.iter().position(|c| *c == b':') {
+                Some(ci) => {
+                    let ps: Vec<u8> =
+                        authority[ci + 1..].to_vec();
+                    let p = match nhc_parse_port(&ps) {
+                        Some(v) => v,
+                        None => if secure { 443 } else { 80 },
+                    };
+                    (authority[..ci].to_vec(), p)
+                }
+                None => (authority.clone(),
+                         if secure { 443 } else { 80 }),
+            };
+        if host.is_empty() {
+            return Err(-5);
+        }
+        let stream: TcpStream = match &unix_path {
+            Some(sp) => {
+                let fd = unsafe { socket(1, 1, 0) };
+                if fd < 0 {
+                    return Err(-5);
+                }
+                let (sab, salen) =
+                    r10_unix_sockaddr(1, sp);
+                let rc = unsafe {
+                    connect(fd, sab.as_ptr(), salen)
+                };
+                if rc != 0 {
+                    unsafe { close(fd) };
+                    return Err(-5);
+                }
+                use std::os::unix::io::FromRawFd;
+                unsafe { TcpStream::from_raw_fd(fd) }
+            }
+            None => match r8_dial(&host, port, 15000) {
+                Ok(s) => s,
+                Err(c) => return Err(c),
+            },
+        };
+        let mut ws = R8Ws {
+            stream: Some(stream), ssl: 0, ctx: 0, fd: -1,
+            buf: Vec::new(),
+        };
+        if secure {
+            let fd = r8_stream_fd(
+                ws.stream.as_ref().unwrap());
+            let dup_fd = unsafe { dup(fd) };
+            if dup_fd < 0 {
+                return Err(-5);
+            }
+            let cfg = r8_eff_default(&host);
+            match r8_tls_handshake_client(dup_fd, &cfg) {
+                Ok(conn) => {
+                    ws.ssl = conn.ssl;
+                    ws.ctx = conn.ctx;
+                    ws.fd = conn.fd;
+                }
+                Err(code) => {
+                    unsafe { close(dup_fd) };
+                    return Err(code);
+                }
+            }
+        }
+        let key = nhc_b64(&r8_random_bytes(16), false);
+        let host_hdr: Vec<u8> = if port == 80 || port == 443 {
+            host.clone()
+        } else {
+            format!("{}:{}",
+                    String::from_utf8_lossy(&host), port)
+                .into_bytes()
+        };
+        let mut req: Vec<u8> = Vec::new();
+        req.extend_from_slice(b"GET ");
+        req.extend_from_slice(&path);
+        req.extend_from_slice(b" HTTP/1.1\r\nHost: ");
+        req.extend_from_slice(&host_hdr);
+        req.extend_from_slice(
+            b"\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: ");
+        req.extend_from_slice(&key);
+        req.extend_from_slice(b"\r\n");
+        let mut hi: usize = 0;
+        while hi < headers.len() {
+            req.extend_from_slice(&headers[hi].0);
+            req.extend_from_slice(b": ");
+            req.extend_from_slice(&headers[hi].1);
+            req.extend_from_slice(b"\r\n");
+            hi += 1;
+        }
+        req.extend_from_slice(b"\r\n");
+        if !r8_ws_write_raw(&mut ws, &req) {
+            r8_ws_close_raw(&mut ws);
+            return Err(-5);
+        }
+        let mut acc: Vec<u8> = Vec::new();
+        let head_end = loop {
+            let he = nhc_find_sub(
+                &acc, &b"\r\n\r\n".to_vec(), 0);
+            if he >= 0 {
+                break he as usize;
+            }
+            let chunk = r8_ws_read_raw(&mut ws);
+            if chunk.is_empty() {
+                r8_ws_close_raw(&mut ws);
+                return Err(-5);
+            }
+            acc.extend_from_slice(&chunk);
+            if acc.len() > 65536 {
+                r8_ws_close_raw(&mut ws);
+                return Err(-5);
+            }
+        };
+        let head: Vec<u8> = acc[..head_end].to_vec();
+        let leftover: Vec<u8> = acc[head_end + 4..].to_vec();
+        let lines = nhc_split(&head, 10);
+        let status_line: Vec<u8> = if lines.is_empty() {
+            Vec::new()
+        } else {
+            lines[0].clone()
+        };
+        let code: i64 = {
+            let parts = nhc_split(&status_line, b' ');
+            if parts.len() >= 2 {
+                String::from_utf8_lossy(&parts[1])
+                    .parse().unwrap_or(0)
+            } else {
+                0
+            }
+        };
+        let hdrs = nhc_header_list(&head);
+        let mut expect_src = key.clone();
+        expect_src.extend_from_slice(
+            b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+        let expected = nhc_b64(&nhc_sha1(&expect_src), false);
+        let upgrade_ok = match nhc_lookup_header(
+            &hdrs, &b"upgrade".to_vec())
+        {
+            Some(v) => nhc_lower(&nhc_trim(&v))
+                == b"websocket".to_vec(),
+            None => false,
+        };
+        let connection_ok = match nhc_lookup_header(
+            &hdrs, &b"connection".to_vec())
+        {
+            Some(v) => nhc_find_sub(
+                &nhc_lower(&v), &b"upgrade".to_vec(), 0) >= 0,
+            None => false,
+        };
+        let accept_ok = match nhc_lookup_header(
+            &hdrs, &b"sec-websocket-accept".to_vec())
+        {
+            Some(v) => nhc_trim(&v) == expected,
+            None => false,
+        };
+        if code != 101 || !upgrade_ok || !connection_ok
+            || !accept_ok
+        {
+            r8_ws_close_raw(&mut ws);
+            return Err(-5);
+        }
+        ws.buf = leftover;
+        let h = self.next_handle;
+        self.next_handle += 1;
+        R10.lock().ws.insert((self.nhc_id, h), ws);
+        Ok(h)
+    }
+
+    pub fn r10_http_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Option<Result<TValue, Flow>> {
+        let r = (|| -> Result<TValue, Flow> {
+            match name {
+                sa_base::__INTERN_246
+                | sa_base::__INTERN_300
+                | sa_base::__INTERN_444 => {
+                    let (proxy, out_idx): (Option<String>,
+                                           usize) =
+                        if name
+                            == sa_base::__INTERN_246
+                        {
+                            if self.nhc_null(name, args, 1)?
+                                || self.nhc_null(
+                                    name, args, 3)?
+                            {
+                                return Ok(TValue::VInt(2));
+                            }
+                            let profile = self.nhc_bytes(
+                                name, args, 1, 2)?;
+                            if profile.is_empty()
+                                || !r10_profile_ok(
+                                    self, &profile)
+                            {
+                                return Ok(TValue::VInt(2));
+                            }
+                            (None, 3)
+                        } else if name
+                            == sa_base::__INTERN_300
+                        {
+                            if self.nhc_null(name, args, 1)?
+                                || self.nhc_null(
+                                    name, args, 3)?
+                            {
+                                return Ok(TValue::VInt(2));
+                            }
+                            let purl = self.nhc_bytes(
+                                name, args, 1, 2)?;
+                            if purl.is_empty()
+                                || !r10_proxy_ok(&purl)
+                            {
+                                return Ok(TValue::VInt(2));
+                            }
+                            (Some(String::from_utf8_lossy(
+                                &purl).into_owned()), 3)
+                        } else {
+                            if self.nhc_null(name, args, 1)?
+                                || self.nhc_null(
+                                    name, args, 3)?
+                                || self.nhc_null(
+                                    name, args, 5)?
+                            {
+                                return Ok(TValue::VInt(2));
+                            }
+                            let profile = self.nhc_bytes(
+                                name, args, 1, 2)?;
+                            let purl = self.nhc_bytes(
+                                name, args, 3, 4)?;
+                            if profile.is_empty()
+                                || purl.is_empty()
+                                || !r10_profile_ok(
+                                    self, &profile)
+                                || !r10_proxy_ok(&purl)
+                            {
+                                return Ok(TValue::VInt(2));
+                            }
+                            (Some(String::from_utf8_lossy(
+                                &purl).into_owned()), 5)
+                        };
+                    let h = self.nhc_next_handle();
+                    NHC.lock().clients
+                        .insert((self.nhc_id, h), proxy);
+                    self.r10_out(name, args, out_idx, h, 0)
+                }
+                sa_base::__INTERN_301 => {
+                    self.r10_req_new_joined(name, args)
+                }
+                sa_base::__INTERN_218
+                | sa_base::__INTERN_58
+                | sa_base::__INTERN_68
+                | sa_base::__INTERN_70
+                | sa_base::__INTERN_96 => {
+                    self.r10_ws_connect_arm(name, args)
+                }
+                sa_base::__INTERN_1029
+                | sa_base::__INTERN_377 => {
+                    self.r10_ws_write_arm(name, args)
+                }
+                sa_base::__INTERN_1106
+                | sa_base::__INTERN_436 => {
+                    self.r10_ws_read_arm(name, args)
+                }
+                sa_base::__INTERN_435 => {
+                    self.r10_ws_poll_arm(name, args)
+                }
+                sa_base::__INTERN_376 => {
+                    self.r10_ws_close_arm(name, args)
+                }
+                sa_base::__INTERN_1105
+                | sa_base::__INTERN_434 => {
+                    let h = self.nhc_ai(name, args, 0)?;
+                    let ws = R10.lock().ws
+                        .remove(&(self.nhc_id, h));
+                    match ws {
+                        None => Ok(TValue::VInt(
+                            if name.ends_with(sa_base::__INTERN_457) {
+                                5
+                            } else {
+                                2
+                            })),
+                        Some(mut ws) => {
+                            r8_ws_close_raw(&mut ws);
+                            Ok(TValue::VInt(0))
+                        }
+                    }
+                }
+                _ => return Ok(TValue::VVoid),
+            }
+        })();
+        match r {
+            Ok(TValue::VVoid) => None,
+            other => Some(other),
+        }
+    }
+
+    pub fn r10_req_new_joined(&mut self, name: &str,
+                          args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let client = self.nhc_ai(name, args, 0)?;
+        let method = self.nhc_ai(name, args, 1)?;
+        let proxy = {
+            let g = NHC.lock();
+            match g.clients.get(&(self.nhc_id, client)) {
+                Some(p) => Some(p.clone()),
+                None => None,
+            }
+        };
+        if proxy.is_none() || method < 1 || method > 9
+            || self.nhc_null(name, args, 2)?
+            || self.nhc_null(name, args, 4)?
+            || self.nhc_null(name, args, 7)?
+        {
+            return Ok(TValue::VInt(2));
+        }
+        let target = self.nhc_bytes(name, args, 2, 3)?;
+        let path = self.nhc_bytes(name, args, 4, 5)?;
+        let preserve = self.nhc_ai(name, args, 6)? != 0;
+        let tlen = target.len();
+        let mut authority_start: usize = 0;
+        {
+            let mut i: usize = 0;
+            while i + 2 < tlen {
+                if target[i] == b':'
+                    && target[i + 1] == b'/'
+                    && target[i + 2] == b'/'
+                {
+                    authority_start = i + 3;
+                    break;
+                }
+                i += 1;
+            }
+        }
+        let mut origin_len = tlen;
+        {
+            let mut i = authority_start;
+            while i < tlen {
+                if target[i] == b'/' || target[i] == b'?'
+                    || target[i] == b'#'
+                {
+                    origin_len = i;
+                    break;
+                }
+                i += 1;
+            }
+        }
+        let origin: Vec<u8> = target[..origin_len].to_vec();
+        let url: Vec<u8> = if !preserve {
+            let mut u = origin.clone();
+            if !path.is_empty() && path[0] == b'/' {
+                u.extend_from_slice(&path);
+            } else {
+                u.push(b'/');
+                u.extend_from_slice(&path);
+            }
+            u
+        } else {
+            let base: Vec<u8> = if origin_len >= tlen
+                || target[origin_len] != b'/'
+            {
+                Vec::new()
+            } else {
+                let mut e = origin_len;
+                while e < tlen && target[e] != b'?'
+                    && target[e] != b'#'
+                {
+                    e += 1;
+                }
+                while e > origin_len
+                    && target[e - 1] == b'/'
+                {
+                    e -= 1;
+                }
+                if e <= origin_len {
+                    Vec::new()
+                } else {
+                    target[origin_len..e].to_vec()
+                }
+            };
+            let mut strip: usize = 0;
+            while strip < path.len() && path[strip] == b'/' {
+                strip += 1;
+            }
+            let mut rel: Vec<u8> = path[strip..].to_vec();
+            if base.len() >= 3
+                && &base[base.len() - 3..] == b"/v1"
+                && rel.len() >= 3
+                && &rel[..3] == b"v1/"
+            {
+                rel = rel[3..].to_vec();
+            }
+            let mut u = origin.clone();
+            u.extend_from_slice(&base);
+            if !rel.is_empty() {
+                u.push(b'/');
+                u.extend_from_slice(&rel);
+            }
+            u
+        };
+        let h = self.nhc_next_handle();
+        NHC.lock().creqs.insert((self.nhc_id, h), NhcCReq {
+            method: method,
+            url: url,
+            headers: Vec::new(),
+            body: Vec::new(),
+            proxy: proxy.unwrap(),
+            max: 16 * 1024 * 1024,
+            timeout_ms: 0,
+        });
+        self.r10_out(name, args, 7, h, 0)
+    }
+}
+
+impl Interp {
+    pub fn r10_ws_connect_arm(&mut self, name: &str,
+                          args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        // resolve (url, headers, unix_path, out_idx, fail)
+        let (url, headers, unix_path, out_idx, fail):
+            (Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>,
+             Option<Vec<u8>>, usize, i64) = match name {
+            sa_base::__INTERN_218 => {
+                let client = self.nhc_ai(name, args, 0)?;
+                let exists = NHC.lock().clients
+                    .contains_key(&(self.nhc_id, client));
+                if !exists || self.nhc_null(name, args, 1)?
+                    || self.nhc_null(name, args, 3)?
+                {
+                    return Ok(TValue::VInt(2));
+                }
+                self.nhc_store(name, args, 3,
+                               PrimType::U64, 0)?;
+                (self.nhc_bytes(name, args, 1, 2)?,
+                 Vec::new(), None, 3, 2)
+            }
+            sa_base::__INTERN_58 => {
+                if self.nhc_null(name, args, 4)? {
+                    return Ok(TValue::VInt(5));
+                }
+                self.nhc_store(name, args, 4,
+                               PrimType::U64, 0)?;
+                let client = self.nhc_ai(name, args, 0)?;
+                let exists = NHC.lock().clients
+                    .contains_key(&(self.nhc_id, client));
+                if !exists || self.nhc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(5));
+                }
+                (self.nhc_bytes(name, args, 1, 2)?,
+                 Vec::new(), None, 4, 6)
+            }
+            sa_base::__INTERN_68 => {
+                if self.nhc_null(name, args, 6)? {
+                    return Ok(TValue::VInt(5));
+                }
+                self.nhc_store(name, args, 6,
+                               PrimType::U64, 0)?;
+                let client = self.nhc_ai(name, args, 0)?;
+                let path_len = self.nhc_ai(name, args, 2)?;
+                let url_len = self.nhc_ai(name, args, 4)?;
+                let exists = NHC.lock().clients
+                    .contains_key(&(self.nhc_id, client));
+                if !exists || self.nhc_null(name, args, 1)?
+                    || path_len <= 0
+                    || self.nhc_null(name, args, 3)?
+                    || url_len <= 0
+                {
+                    return Ok(TValue::VInt(5));
+                }
+                let sp = self.nhc_bytes(name, args, 1, 2)?;
+                (self.nhc_bytes(name, args, 3, 4)?,
+                 Vec::new(), Some(sp), 6, 6)
+            }
+            sa_base::__INTERN_70 => {
+                if self.nhc_null(name, args, 2)? {
+                    return Ok(TValue::VInt(5));
+                }
+                self.nhc_store(name, args, 2,
+                               PrimType::U64, 0)?;
+                let h = self.nhc_ai(name, args, 0)?;
+                match self.nhc_http_get_req(h) {
+                    None => return Ok(TValue::VInt(5)),
+                    Some(req) => {
+                        // oracle List.rev headers (prepend
+                        // order in OCaml, append in sart --
+                        // sart headers already insertion
+                        // order; rev would flip, keep as-is)
+                        (req.url, req.headers, None, 2, 6)
+                    }
+                }
+            }
+            _ => {
+                // req_websocket_connect_unix_v2
+                if self.nhc_null(name, args, 4)? {
+                    return Ok(TValue::VInt(5));
+                }
+                self.nhc_store(name, args, 4,
+                               PrimType::U64, 0)?;
+                let h = self.nhc_ai(name, args, 0)?;
+                let path_len = self.nhc_ai(name, args, 2)?;
+                match self.nhc_http_get_req(h) {
+                    None => return Ok(TValue::VInt(5)),
+                    Some(req) => {
+                        if self.nhc_null(name, args, 1)?
+                            || path_len <= 0
+                        {
+                            return Ok(TValue::VInt(5));
+                        }
+                        let sp =
+                            self.nhc_bytes(name, args, 1, 2)?;
+                        (req.url, req.headers, Some(sp), 4, 6)
+                    }
+                }
+            }
+        };
+        match self.r10_ws_connect(&url, &headers, unix_path) {
+            Ok(h) => self.r10_out(name, args, out_idx, h, 0),
+            Err(_) => Ok(TValue::VInt(fail)),
+        }
+    }
+
+    pub fn r10_ws_write_arm(&mut self, name: &str,
+                        args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let v2 = name.ends_with(sa_base::__INTERN_457);
+        if v2 {
+            if self.nhc_null(name, args, 4)? {
+                return Ok(TValue::VInt(5));
+            }
+            self.nhc_store(name, args, 4, PrimType::U64, 0)?;
+        }
+        let h = self.nhc_ai(name, args, 0)?;
+        let exists = R10.lock().ws
+            .contains_key(&(self.nhc_id, h));
+        if !exists {
+            return Ok(TValue::VInt(if v2 { 5 } else { 2 }));
+        }
+        let opcode_raw = self.nhc_ai(name, args, 1)?;
+        let plen = self.nhc_ai(name, args, 3)?;
+        if v2 {
+            if opcode_raw != 1 && opcode_raw != 2
+                && opcode_raw != 9 && opcode_raw != 10
+            {
+                return Ok(TValue::VInt(5));
+            }
+            if (opcode_raw == 9 || opcode_raw == 10)
+                && plen > 125
+            {
+                return Ok(TValue::VInt(4));
+            }
+            if plen > 0 && self.nhc_null(name, args, 2)? {
+                return Ok(TValue::VInt(5));
+            }
+        }
+        let payload: Vec<u8> = if plen == 0 {
+            Vec::new()
+        } else {
+            match self.nhc_bytes(name, args, 2, 3) {
+                Ok(v) => v,
+                Err(_) => {
+                    return Ok(TValue::VInt(
+                        if v2 { 6 } else { 2 }));
+                }
+            }
+        };
+        let opcode = (opcode_raw & 0x0F) as u8;
+        let ok = {
+            let mut g = R10.lock();
+            match g.ws.get_mut(&(self.nhc_id, h)) {
+                Some(ws) => {
+                    r8_ws_send_frame(ws, opcode, &payload)
+                }
+                None => false,
+            }
+        };
+        if !ok {
+            return Ok(TValue::VInt(if v2 { 6 } else { 2 }));
+        }
+        if v2 {
+            self.nhc_store(name, args, 4, PrimType::U64,
+                           plen)?;
+        }
+        Ok(TValue::VInt(0))
+    }
+
+    pub fn r10_ws_read_arm(&mut self, name: &str,
+                       args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let v2 = name.ends_with(sa_base::__INTERN_457);
+        let h = self.nhc_ai(name, args, 0)?;
+        let exists = R10.lock().ws
+            .contains_key(&(self.nhc_id, h));
+        if !exists {
+            return Ok(TValue::VInt(if v2 { 5 } else { 2 }));
+        }
+        if self.nhc_null(name, args, 2)?
+            || self.nhc_null(name, args, 3)?
+            || self.nhc_null(name, args, 4)?
+        {
+            return Ok(TValue::VInt(if v2 { 5 } else { 2 }));
+        }
+        let max_len = self.nhc_ai(name, args, 1)?;
+        // oracle loop with max_len checks; r8_ws_recv has a
+        // 16MB cap and drops close payload -- reimplement
+        // checks here on top of read_exact.
+        let result = {
+            let mut g = R10.lock();
+            match g.ws.get_mut(&(self.nhc_id, h)) {
+                Some(ws) => {
+                    match r10_ws_recv_max(ws, max_len, true) {
+                        Ok(v) => Some(v),
+                        Err(_) => None,
+                    }
+                }
+                None => None,
+            }
+        };
+        match result {
+            None => Ok(TValue::VInt(if v2 { 6 } else { 2 })),
+            Some((op, data)) => {
+                self.nhc_store(name, args, 2, PrimType::U8,
+                               op)?;
+                if data.is_empty() {
+                    let out = self.need(name, args, 3)?;
+                    self.mem_store(&out, PrimType::Ptr,
+                                   &TValue::VInt(0))?;
+                    self.nhc_store(name, args, 4,
+                                   PrimType::U64, 0)?;
+                } else {
+                    let ptr = self.intern_text(&data)?;
+                    let out = self.need(name, args, 3)?;
+                    self.mem_store(&out, PrimType::Ptr,
+                                   &ptr)?;
+                    self.nhc_store(name, args, 4,
+                                   PrimType::U64,
+                                   data.len() as i64)?;
+                }
+                Ok(TValue::VInt(0))
+            }
+        }
+    }
+
+    pub fn r10_ws_poll_arm(&mut self, name: &str,
+                       args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        use std::os::unix::io::AsRawFd;
+        if self.nhc_null(name, args, 3)? {
+            return Ok(TValue::VInt(5));
+        }
+        self.nhc_store(name, args, 3, PrimType::U32, 0)?;
+        let h = self.nhc_ai(name, args, 0)?;
+        let (fd, buffered) = {
+            let g = R10.lock();
+            match g.ws.get(&(self.nhc_id, h)) {
+                Some(ws) => {
+                    let fd = if ws.ssl != 0 {
+                        ws.fd
+                    } else {
+                        match &ws.stream {
+                            Some(s) => s.as_raw_fd(),
+                            None => -1,
+                        }
+                    };
+                    (fd, !ws.buf.is_empty())
+                }
+                None => return Ok(TValue::VInt(5)),
+            }
+        };
+        let interests = self.nhc_ai(name, args, 1)?;
+        let timeout_ms = self.nhc_ai(name, args, 2)?;
+        let want_read = interests & 1 != 0;
+        let want_write = interests & 2 != 0;
+        // oracle: buffered read => timeout 0; wt_pending
+        // (TLS plaintext) not tracked, declared deviation
+        let tmo: i64 = if timeout_ms <= 0
+            || (want_read && buffered)
+        {
+            0
+        } else {
+            timeout_ms
+        };
+        let mut want: i64 = 0;
+        if want_read && !buffered {
+            want |= 1;
+        }
+        if want_write {
+            want |= 2;
+        }
+        let mask = if fd < 0 {
+            0
+        } else if want == 0 {
+            if tmo > 0 {
+                std::thread::sleep(
+                    std::time::Duration::from_millis(
+                        tmo as u64));
+            }
+            0
+        } else {
+            match r10_poll1(fd, want, tmo) {
+                Ok(m) => m,
+                Err(_) => return Ok(TValue::VInt(6)),
+            }
+        };
+        let events = (if want_read
+            && (buffered || mask & 1 != 0)
+        {
+            1
+        } else {
+            0
+        }) | (if want_write && mask & 2 != 0 { 2 } else { 0 });
+        self.nhc_store(name, args, 3, PrimType::U32, events)?;
+        Ok(TValue::VInt(
+            if events == 0 && timeout_ms > 0 { 3 } else { 0 }))
+    }
+
+    pub fn r10_ws_close_arm(&mut self, name: &str,
+                        args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let exists = R10.lock().ws
+            .contains_key(&(self.nhc_id, h));
+        if !exists {
+            return Ok(TValue::VInt(5));
+        }
+        let code = self.nhc_ai(name, args, 1)?;
+        let rlen = self.nhc_ai(name, args, 3)?;
+        if rlen > 123 {
+            return Ok(TValue::VInt(4));
+        }
+        let code_ok = (code >= 1000 && code <= 1014
+            && code != 1004 && code != 1005 && code != 1006)
+            || (code >= 3000 && code <= 4999);
+        if !code_ok {
+            return Ok(TValue::VInt(5));
+        }
+        if rlen > 0 && self.nhc_null(name, args, 2)? {
+            return Ok(TValue::VInt(5));
+        }
+        let reason: Vec<u8> = if rlen == 0 {
+            Vec::new()
+        } else {
+            match self.nhc_bytes(name, args, 2, 3) {
+                Ok(v) => v,
+                Err(_) => return Ok(TValue::VInt(6)),
+            }
+        };
+        let mut payload: Vec<u8> =
+            vec![(code >> 8) as u8, (code & 0xFF) as u8];
+        payload.extend_from_slice(&reason);
+        let ok = {
+            let mut g = R10.lock();
+            match g.ws.get_mut(&(self.nhc_id, h)) {
+                Some(ws) => r8_ws_send_frame(ws, 8, &payload),
+                None => false,
+            }
+        };
+        Ok(TValue::VInt(if ok { 0 } else { 6 }))
+    }
+}

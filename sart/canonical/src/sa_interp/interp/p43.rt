@@ -1,0 +1,895 @@
+// sart round17 line5 regen: sa_interp::interp piece 43/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+pub fn der_oid_is(e: &DerElem, oid: &Vec<u8>) -> bool {
+    e.tag == 0x06 && &e.content == oid
+}
+
+pub fn oid_rsa() -> Vec<u8> {
+    vec![0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01]
+}
+pub fn oid_ec() -> Vec<u8> {
+    vec![0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]
+}
+pub fn oid_ed() -> Vec<u8> {
+    vec![0x2b, 0x65, 0x70]
+}
+pub fn oid_pss() -> Vec<u8> {
+    vec![0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a]
+}
+pub fn oid_cn() -> Vec<u8> {
+    vec![0x55, 0x04, 0x03]
+}
+
+pub fn der_len_bytes(len: usize) -> Vec<u8> {
+    if len < 128 {
+        vec![len as u8]
+    } else if len < 256 {
+        vec![0x81, len as u8]
+    } else {
+        vec![0x82, (len >> 8) as u8, (len & 0xff) as u8]
+    }
+}
+
+pub fn der_tlv(tag: u8, content: &Vec<u8>) -> Vec<u8> {
+    let mut out: Vec<u8> = vec![tag];
+    out = dsc_cat(&out, &der_len_bytes(content.len()));
+    dsc_cat(&out, content)
+}
+
+pub fn der_int_content(mag: &Vec<u8>) -> Vec<u8> {
+    let n = mag.len();
+    let mut i: usize = 0;
+    while i + 1 < n && mag[i] == 0 {
+        i += 1;
+    }
+    let body = dsc_sub(mag, i, n - i);
+    if !body.is_empty() && body[0] & 0x80 != 0 {
+        dsc_cat(&vec![0u8], &body)
+    } else {
+        body
+    }
+}
+
+pub fn der_int_magnitude(e: &DerElem) -> Option<Vec<u8>> {
+    if e.tag != 0x02 || e.content.is_empty() {
+        return None;
+    }
+    if e.content[0] & 0x80 != 0 {
+        return None;
+    }
+    let n = e.content.len();
+    let mut i: usize = 0;
+    while i + 1 < n && e.content[i] == 0 {
+        i += 1;
+    }
+    Some(dsc_sub(&e.content, i, n - i))
+}
+
+pub fn rsa_parse_public(der: &Vec<u8>) -> Option<(Vec<u8>, Vec<u8>)> {
+    let outer = der_top(der, 0x30)?;
+    let kids = der_children(&outer)?;
+    if kids.is_empty() {
+        return None;
+    }
+    let first = &kids[0];
+    if first.tag == 0x30 {
+        if kids.len() < 2 {
+            return None;
+        }
+        let bits = &kids[1];
+        let alg_kids = der_children(first)?;
+        if alg_kids.is_empty() {
+            return None;
+        }
+        if der_oid_is(&alg_kids[0], &oid_rsa())
+            && bits.tag == 0x03 && !bits.content.is_empty()
+            && bits.content[0] == 0 {
+            let inner = dsc_sub(&bits.content, 1,
+                                bits.content.len() - 1);
+            return rsa_parse_public(&inner);
+        }
+        None
+    } else {
+        if kids.len() < 2 {
+            return None;
+        }
+        let n = der_int_magnitude(first)?;
+        let e = der_int_magnitude(&kids[1])?;
+        Some((n, e))
+    }
+}
+
+pub fn rsa_parse_private(der: &Vec<u8>) -> Option<(Vec<u8>, Vec<u8>)> {
+    let outer = der_top(der, 0x30)?;
+    let kids = der_children(&outer)?;
+    if kids.len() < 3 {
+        return None;
+    }
+    let second = &kids[1];
+    if second.tag == 0x30 {
+        let oct = &kids[2];
+        let alg_kids = der_children(second)?;
+        if alg_kids.is_empty() {
+            return None;
+        }
+        if der_oid_is(&alg_kids[0], &oid_rsa()) && oct.tag == 0x04 {
+            return rsa_parse_private(&oct.content);
+        }
+        None
+    } else {
+        if kids.len() < 4 {
+            return None;
+        }
+        let n = der_int_magnitude(second)?;
+        let d = der_int_magnitude(&kids[3])?;
+        Some((n, d))
+    }
+}
+
+pub fn bn_is_probable_prime(n: &Vec<u32>) -> bool {
+    let primes: Vec<u32> = vec![
+        3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53,
+        59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107, 109,
+        113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173,
+        179, 181, 191, 193, 197, 199, 211, 223, 227, 229, 233,
+        239, 241, 251];
+    let mut i: usize = 0;
+    while i < primes.len() {
+        if bn_mod_small(n, primes[i]) == 0 {
+            return false;
+        }
+        i += 1;
+    }
+    let l = n.len();
+    let one = bn_of_int(1, l);
+    let nm1 = bn_sub(n, &one);
+    let mut d = nm1.clone();
+    let mut s: usize = 0;
+    while d[0] & 1 == 0 {
+        let mut carry: u32 = 0;
+        let mut j: usize = l;
+        while j > 0 {
+            j -= 1;
+            let v = d[j];
+            d[j] = (v >> 1) | (carry << 29);
+            carry = v & 1;
+        }
+        s += 1;
+    }
+    let d_bytes = bn_to_bytes_trim(&d);
+    let bases: Vec<u32> = vec![2, 3, 5, 7, 11, 13, 17, 19, 23, 29,
+                                31, 37];
+    let mut bi: usize = 0;
+    while bi < bases.len() {
+        let mut x = bn_modexp(&bn_of_int(bases[bi], l), &d_bytes, n);
+        if bn_cmp(&x, &one) != 0 && bn_cmp(&x, &nm1) != 0 {
+            let mut passed = false;
+            let mut r: usize = 1;
+            while r < s && !passed {
+                x = bn_mulmod(&x, &x, n);
+                if bn_cmp(&x, &nm1) == 0 {
+                    passed = true;
+                }
+                r += 1;
+            }
+            if !passed {
+                return false;
+            }
+        }
+        bi += 1;
+    }
+    true
+}
+
+pub fn bn_gen_prime(half_bits: usize) -> Option<Vec<u32>> {
+    let nbytes = (half_bits + 7) / 8;
+    let excess = nbytes * 8 - half_bits;
+    let l = (half_bits + 29) / 30 + 1;
+    loop {
+        let mut buf = dsc_random(nbytes)?;
+        buf[0] = (buf[0] & (0xffu8 >> excess)) | (0xc0u8 >> excess);
+        buf[nbytes - 1] |= 1;
+        let cand = bn_resize(&bn_of_bytes(&buf), l);
+        if bn_is_probable_prime(&cand) {
+            return Some(cand);
+        }
+    }
+}
+
+pub fn rsa_generate_keypair(bits: usize) -> Option<(Vec<u8>, Vec<u8>)> {
+    let half = bits / 2;
+    loop {
+        let p = bn_gen_prime(half)?;
+        let q = bn_gen_prime(bits - half)?;
+        if bn_cmp(&p, &q) == 0 {
+            continue;
+        }
+        let n = bn_mul(&p, &q);
+        if bn_bitlen(&n) != bits {
+            continue;
+        }
+        let pm1 = bn_sub(&p, &bn_of_int(1, p.len()));
+        let qm1 = bn_sub(&q, &bn_of_int(1, q.len()));
+        let g = bn_gcd(&pm1, &qm1);
+        let lam = bn_mul(&bn_divmod(&pm1, &g).0, &qm1);
+        let lam_mod_e = bn_mod_small(&lam, 65537) as i64;
+        if lam_mod_e == 0 {
+            continue;
+        }
+        // egcd(lam_mod_e, 65537) iterative
+        let mut a: i64 = lam_mod_e;
+        let mut b: i64 = 65537;
+        let mut x0: i64 = 1;
+        let mut x1: i64 = 0;
+        while b != 0 {
+            let qq = a / b;
+            let t = a - qq * b;
+            a = b;
+            b = t;
+            let t2 = x0 - qq * x1;
+            x0 = x1;
+            x1 = t2;
+        }
+        let inv = ((x0 % 65537) + 65537) % 65537;
+        let kk = ((65537 - inv) % 65537) as u32;
+        let d = bn_div_small(
+            &bn_add(&bn_mul_small(&lam, kk),
+                    &bn_of_int(1, lam.len())),
+            65537).0;
+        let dp = bn_mod(&d, &pm1);
+        let dq = bn_mod(&d, &qm1);
+        let qinv = bn_modexp(
+            &bn_resize(&q, p.len()),
+            &bn_to_bytes_trim(&bn_sub(&p, &bn_of_int(2, p.len()))),
+            &p);
+        let int_tlv = |v: &Vec<u32>| -> Vec<u8> {
+            der_tlv(0x02, &der_int_content(&bn_to_bytes_trim(v)))
+        };
+        let e_tlv = der_tlv(0x02, &vec![0x01, 0x00, 0x01]);
+        let ver_tlv = der_tlv(0x02, &vec![0x00]);
+        let mut priv_body = ver_tlv.clone();
+        priv_body = dsc_cat(&priv_body, &int_tlv(&n));
+        priv_body = dsc_cat(&priv_body, &e_tlv);
+        priv_body = dsc_cat(&priv_body, &int_tlv(&d));
+        priv_body = dsc_cat(&priv_body, &int_tlv(&p));
+        priv_body = dsc_cat(&priv_body, &int_tlv(&q));
+        priv_body = dsc_cat(&priv_body, &int_tlv(&dp));
+        priv_body = dsc_cat(&priv_body, &int_tlv(&dq));
+        priv_body = dsc_cat(&priv_body, &int_tlv(&qinv));
+        let pkcs1_priv = der_tlv(0x30, &priv_body);
+        let alg = der_tlv(0x30,
+                          &dsc_cat(&der_tlv(0x06, &oid_rsa()),
+                                   &der_tlv(0x05, &Vec::new())));
+        let pkcs8 = der_tlv(0x30,
+                            &dsc_cat(&dsc_cat(&ver_tlv, &alg),
+                                     &der_tlv(0x04, &pkcs1_priv)));
+        let pkcs1_pub = der_tlv(0x30,
+                                &dsc_cat(&int_tlv(&n), &e_tlv));
+        let mut bits_content: Vec<u8> = vec![0u8];
+        bits_content = dsc_cat(&bits_content, &pkcs1_pub);
+        let spki = der_tlv(0x30,
+                           &dsc_cat(&alg,
+                                    &der_tlv(0x03, &bits_content)));
+        return Some((spki, pkcs8));
+    }
+}
+
+pub fn rsa_hash_alg(alg: i64) -> Option<(usize, Vec<u8>)> {
+    match alg {
+        0 => Some((32, vec![
+            0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48,
+            0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04,
+            0x20])),
+        1 => Some((48, vec![
+            0x30, 0x41, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48,
+            0x01, 0x65, 0x03, 0x04, 0x02, 0x02, 0x05, 0x00, 0x04,
+            0x30])),
+        2 => Some((64, vec![
+            0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48,
+            0x01, 0x65, 0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0x04,
+            0x40])),
+        _ => None,
+    }
+}
+
+pub fn rsa_emsa_encode(k: usize, prefix: &Vec<u8>, digest: &Vec<u8>)
+    -> Vec<u8> {
+    let t_len = prefix.len() + digest.len();
+    let mut em: Vec<u8> = vec![0xffu8; k];
+    em[0] = 0;
+    em[1] = 1;
+    em[k - t_len - 1] = 0;
+    let mut i: usize = 0;
+    while i < prefix.len() {
+        em[k - t_len + i] = prefix[i];
+        i += 1;
+    }
+    i = 0;
+    while i < digest.len() {
+        em[k - digest.len() + i] = digest[i];
+        i += 1;
+    }
+    em
+}
+
+pub fn x509_cert_parts(cert: &Vec<u8>)
+    -> Option<(DerElem, DerElem, DerElem)> {
+    let outer = der_top(cert, 0x30)?;
+    let kids = der_children(&outer)?;
+    if kids.is_empty() {
+        return None;
+    }
+    let tbs_kids = der_children(&kids[0])?;
+    let mut start: usize = 0;
+    if !tbs_kids.is_empty() && tbs_kids[0].tag == 0xa0 {
+        start = 1;
+    }
+    if tbs_kids.len() < start + 6 {
+        return None;
+    }
+    Some((tbs_kids[start + 4].clone(), tbs_kids[start + 5].clone(),
+          tbs_kids[start + 3].clone()))
+}
+
+// Some(Ok(cn)) / Some(Err) bad / None no CN (interp.ml 5799)
+pub fn x509_subject_cn(subject: &DerElem) -> Option<Result<Vec<u8>, ()>> {
+    let mut pos: usize = 0;
+    while pos < subject.content.len() {
+        let rdn = match der_read(&subject.content, &mut pos) {
+            Some(r) => r,
+            None => return Some(Err(())),
+        };
+        if rdn.tag != 0x31 {
+            return Some(Err(()));
+        }
+        let mut p2: usize = 0;
+        while p2 < rdn.content.len() {
+            let atv = match der_read(&rdn.content, &mut p2) {
+                Some(a) => a,
+                None => return Some(Err(())),
+            };
+            let kids = match der_children(&atv) {
+                Some(k) => k,
+                None => return Some(Err(())),
+            };
+            if kids.len() < 2 {
+                return Some(Err(()));
+            }
+            if der_oid_is(&kids[0], &oid_cn()) {
+                let v = &kids[1];
+                if v.tag == 0x0c || v.tag == 0x13 || v.tag == 0x16
+                    || v.tag == 0x14 {
+                    return Some(Ok(v.content.clone()));
+                }
+                return Some(Err(()));
+            }
+        }
+    }
+    None
+}
+
+pub fn x509_days_from_civil(y0: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y0 - 1 } else { y0 };
+    let era = if y >= 0 { y / 400 } else { -((-y + 399) / 400) };
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+pub fn x509_parse_uint(b: &Vec<u8>) -> Option<i64> {
+    if b.is_empty() {
+        return None;
+    }
+    let mut v: i64 = 0;
+    let mut i: usize = 0;
+    while i < b.len() {
+        if b[i] < b'0' || b[i] > b'9' {
+            return None;
+        }
+        v = v * 10 + (b[i] - b'0') as i64;
+        i += 1;
+    }
+    Some(v)
+}
+
+pub fn x509_parse_time(e: &DerElem) -> Option<i64> {
+    let b = &e.content;
+    let (year, rest): (i64, Vec<u8>) = if e.tag == 0x17 {
+        if b.len() != 13 || b[12] != b'Z' {
+            return None;
+        }
+        let yy = x509_parse_uint(&dsc_sub(b, 0, 2))?;
+        (if yy < 50 { 2000 + yy } else { 1900 + yy },
+         dsc_sub(b, 2, 10))
+    } else if e.tag == 0x18 {
+        if b.len() != 15 || b[14] != b'Z' {
+            return None;
+        }
+        let y = x509_parse_uint(&dsc_sub(b, 0, 4))?;
+        (y, dsc_sub(b, 4, 10))
+    } else {
+        return None;
+    };
+    let mo = x509_parse_uint(&dsc_sub(&rest, 0, 2))?;
+    let dy = x509_parse_uint(&dsc_sub(&rest, 2, 2))?;
+    let hh = x509_parse_uint(&dsc_sub(&rest, 4, 2))?;
+    let mi = x509_parse_uint(&dsc_sub(&rest, 6, 2))?;
+    let ss = x509_parse_uint(&dsc_sub(&rest, 8, 2))?;
+    if mo < 1 || mo > 12 || dy < 1 || dy > 31 || hh > 23
+        || mi > 59 || ss > 60 {
+        return None;
+    }
+    Some(x509_days_from_civil(year, mo, dy) * 86400
+         + hh * 3600 + mi * 60 + ss)
+}
+
+pub fn ecdsa_der_int(e: &DerElem) -> Option<Vec<u8>> {
+    if e.tag != 0x02 || e.content.is_empty() {
+        return None;
+    }
+    let b = &e.content;
+    if b[0] & 0x80 != 0 {
+        return None;
+    }
+    if b.len() > 1 && b[0] == 0 && b[1] & 0x80 == 0 {
+        return None;
+    }
+    let mag = if b[0] == 0 {
+        dsc_sub(b, 1, b.len() - 1)
+    } else {
+        b.clone()
+    };
+    if mag.len() > 32 {
+        return None;
+    }
+    let mut out: Vec<u8> = vec![0u8; 32 - mag.len()];
+    out = dsc_cat(&out, &mag);
+    Some(out)
+}
+
+pub fn ecdsa_der_to_raw(der: &Vec<u8>) -> Option<Vec<u8>> {
+    let outer = der_top(der, 0x30)?;
+    let kids = der_children(&outer)?;
+    if kids.len() != 2 {
+        return None;
+    }
+    let r = ecdsa_der_int(&kids[0])?;
+    let s = ecdsa_der_int(&kids[1])?;
+    Some(dsc_cat(&r, &s))
+}
+
+pub fn ecdsa_raw_to_der(raw: &Vec<u8>) -> Option<Vec<u8>> {
+    if raw.len() != 64 {
+        return None;
+    }
+    let comp = |off: usize| -> Option<Vec<u8>> {
+        let b = dsc_sub(raw, off, 32);
+        let mut start: usize = 0;
+        while start < 31 && b[start] == 0 {
+            start += 1;
+        }
+        let mag = dsc_sub(&b, start, 32 - start);
+        if mag.len() == 1 && mag[0] == 0 {
+            return None;
+        }
+        let body = if mag[0] & 0x80 != 0 {
+            dsc_cat(&vec![0u8], &mag)
+        } else {
+            mag
+        };
+        let mut out: Vec<u8> = vec![0x02, body.len() as u8];
+        out = dsc_cat(&out, &body);
+        Some(out)
+    };
+    let r = comp(0)?;
+    let s = comp(32)?;
+    let body = dsc_cat(&r, &s);
+    let mut out: Vec<u8> = vec![0x30, body.len() as u8];
+    out = dsc_cat(&out, &body);
+    Some(out)
+}
+
+pub fn dsc_b64url_decode(data: &Vec<u8>) -> Option<Vec<u8>> {
+    let n = data.len();
+    if n % 4 == 1 {
+        return None;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < n {
+        let rem = n - i;
+        if rem >= 4 {
+            let v0 = nhc_b64url_val(data[i]);
+            let v1 = nhc_b64url_val(data[i + 1]);
+            let v2 = nhc_b64url_val(data[i + 2]);
+            let v3 = nhc_b64url_val(data[i + 3]);
+            if v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0 {
+                return None;
+            }
+            out.push(((v0 << 2) | (v1 >> 4)) as u8);
+            out.push((((v1 & 15) << 4) | (v2 >> 2)) as u8);
+            out.push((((v2 & 3) << 6) | v3) as u8);
+            i += 4;
+        } else if rem == 3 {
+            let v0 = nhc_b64url_val(data[i]);
+            let v1 = nhc_b64url_val(data[i + 1]);
+            let v2 = nhc_b64url_val(data[i + 2]);
+            if v0 < 0 || v1 < 0 || v2 < 0 {
+                return None;
+            }
+            out.push(((v0 << 2) | (v1 >> 4)) as u8);
+            out.push((((v1 & 15) << 4) | (v2 >> 2)) as u8);
+            i = n;
+        } else if rem == 2 {
+            let v0 = nhc_b64url_val(data[i]);
+            let v1 = nhc_b64url_val(data[i + 1]);
+            if v0 < 0 || v1 < 0 {
+                return None;
+            }
+            out.push(((v0 << 2) | (v1 >> 4)) as u8);
+            i = n;
+        } else {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+pub fn dsc_b64_decode_exn(data: &Vec<u8>) -> Option<Vec<u8>> {
+    // interp.ml base64_decode_exn: groups of 4, '=' padding
+    let val = |c: u8| -> i64 {
+        if c >= b'A' && c <= b'Z' {
+            (c - b'A') as i64
+        } else if c >= b'a' && c <= b'z' {
+            (c - b'a') as i64 + 26
+        } else if c >= b'0' && c <= b'9' {
+            (c - b'0') as i64 + 52
+        } else if c == b'+' {
+            62
+        } else if c == b'/' {
+            63
+        } else {
+            -1
+        }
+    };
+    let n = data.len();
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < n {
+        if n - i < 4 {
+            return None;
+        }
+        let v0 = val(data[i]);
+        let v1 = val(data[i + 1]);
+        let v2 = if data[i + 2] == b'=' { 0 } else { val(data[i + 2]) };
+        let v3 = if data[i + 3] == b'=' { 0 } else { val(data[i + 3]) };
+        if v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0 {
+            return None;
+        }
+        out.push(((v0 << 2) | (v1 >> 4)) as u8);
+        if data[i + 2] != b'=' {
+            out.push((((v1 & 15) << 4) | (v2 >> 2)) as u8);
+        }
+        if data[i + 3] != b'=' {
+            out.push((((v2 & 3) << 6) | v3) as u8);
+        }
+        i += 4;
+    }
+    Some(out)
+}
+
+// ---------- AES-GCM (interp.ml 8341-8503) ----------
+
+pub fn aes_sbox() -> Vec<u8> {
+    vec![
+        99, 124, 119, 123, 242, 107, 111, 197, 48, 1, 103, 43, 254,
+        215, 171, 118, 202, 130, 201, 125, 250, 89, 71, 240, 173,
+        212, 162, 175, 156, 164, 114, 192, 183, 253, 147, 38, 54,
+        63, 247, 204, 52, 165, 229, 241, 113, 216, 49, 21, 4, 199,
+        35, 195, 24, 150, 5, 154, 7, 18, 128, 226, 235, 39, 178,
+        117, 9, 131, 44, 26, 27, 110, 90, 160, 82, 59, 214, 179,
+        41, 227, 47, 132, 83, 209, 0, 237, 32, 252, 177, 91, 106,
+        203, 190, 57, 74, 76, 88, 207, 208, 239, 170, 251, 67, 77,
+        51, 133, 69, 249, 2, 127, 80, 60, 159, 168, 81, 163, 64,
+        143, 146, 157, 56, 245, 188, 182, 218, 33, 16, 255, 243,
+        210, 205, 12, 19, 236, 95, 151, 68, 23, 196, 167, 126, 61,
+        100, 93, 25, 115, 96, 129, 79, 220, 34, 42, 144, 136, 70,
+        238, 184, 20, 222, 94, 11, 219, 224, 50, 58, 10, 73, 6,
+        36, 92, 194, 211, 172, 98, 145, 149, 228, 121, 231, 200,
+        55, 109, 141, 213, 78, 169, 108, 86, 244, 234, 101, 122,
+        174, 8, 186, 120, 37, 46, 28, 166, 180, 198, 232, 221,
+        116, 31, 75, 189, 139, 138, 112, 62, 181, 102, 72, 3, 246,
+        14, 97, 53, 87, 185, 134, 193, 29, 158, 225, 248, 152, 17,
+        105, 217, 142, 148, 155, 30, 135, 233, 206, 85, 40, 223,
+        140, 161, 137, 13, 191, 230, 66, 104, 65, 153, 45, 15,
+        176, 84, 187, 22]
+}
+
+pub fn aes_xtime(x: u8) -> u8 {
+    let x2 = (x as u16) << 1;
+    if x2 & 0x100 != 0 {
+        (x2 ^ 0x11b) as u8
+    } else {
+        x2 as u8
+    }
+}
+
+pub fn aes_expand_key(key: &Vec<u8>) -> (Vec<u8>, usize) {
+    let sbox = aes_sbox();
+    let nk = key.len() / 4;
+    let nr = nk + 6;
+    let mut w: Vec<u8> = vec![0u8; 16 * (nr + 1)];
+    let mut i: usize = 0;
+    while i < key.len() {
+        w[i] = key[i];
+        i += 1;
+    }
+    let mut rcon: u8 = 1;
+    let mut i2: usize = nk;
+    while i2 < 4 * (nr + 1) {
+        let mut t: Vec<u8> = vec![w[4 * (i2 - 1)], w[4 * (i2 - 1) + 1],
+                                   w[4 * (i2 - 1) + 2],
+                                   w[4 * (i2 - 1) + 3]];
+        if i2 % nk == 0 {
+            let t0 = t[0];
+            t[0] = sbox[t[1] as usize] ^ rcon;
+            t[1] = sbox[t[2] as usize];
+            t[2] = sbox[t[3] as usize];
+            t[3] = sbox[t0 as usize];
+            rcon = aes_xtime(rcon);
+        } else if nk > 6 && i2 % nk == 4 {
+            let mut j: usize = 0;
+            while j < 4 {
+                t[j] = sbox[t[j] as usize];
+                j += 1;
+            }
+        }
+        let mut j: usize = 0;
+        while j < 4 {
+            w[4 * i2 + j] = w[4 * (i2 - nk) + j] ^ t[j];
+            j += 1;
+        }
+        i2 += 1;
+    }
+    (w, nr)
+}
+
+pub fn aes_encrypt_block(w: &Vec<u8>, nr: usize, input: &Vec<u8>)
+    -> Vec<u8> {
+    let sbox = aes_sbox();
+    let mut s: Vec<u8> = dsc_sub(input, 0, 16);
+    let mut round: usize = 0;
+    while round <= nr {
+        if round > 0 {
+            let mut i: usize = 0;
+            while i < 16 {
+                s[i] = sbox[s[i] as usize];
+                i += 1;
+            }
+            let t = s.clone();
+            let mut r: usize = 0;
+            while r < 4 {
+                let mut c: usize = 0;
+                while c < 4 {
+                    s[4 * c + r] = t[4 * ((c + r) % 4) + r];
+                    c += 1;
+                }
+                r += 1;
+            }
+            if round < nr {
+                let mut c: usize = 0;
+                while c < 4 {
+                    let a0 = s[4 * c];
+                    let a1 = s[4 * c + 1];
+                    let a2 = s[4 * c + 2];
+                    let a3 = s[4 * c + 3];
+                    s[4 * c] = aes_xtime(a0)
+                        ^ (aes_xtime(a1) ^ a1) ^ a2 ^ a3;
+                    s[4 * c + 1] = a0 ^ aes_xtime(a1)
+                        ^ (aes_xtime(a2) ^ a2) ^ a3;
+                    s[4 * c + 2] = a0 ^ a1 ^ aes_xtime(a2)
+                        ^ (aes_xtime(a3) ^ a3);
+                    s[4 * c + 3] = (aes_xtime(a0) ^ a0) ^ a1 ^ a2
+                        ^ aes_xtime(a3);
+                    c += 1;
+                }
+            }
+        }
+        let mut i: usize = 0;
+        while i < 16 {
+            s[i] ^= w[16 * round + i];
+            i += 1;
+        }
+        round += 1;
+    }
+    s
+}
+
+pub fn ghash_mul(x: &Vec<u8>, h: &Vec<u8>) -> Vec<u8> {
+    let get64 = |s: &Vec<u8>, off: usize| -> u64 {
+        let mut r: u64 = 0;
+        let mut i: usize = 0;
+        while i < 8 {
+            r = (r << 8) | s[off + i] as u64;
+            i += 1;
+        }
+        r
+    };
+    let mut xhi = get64(x, 0);
+    let mut xlo = get64(x, 8);
+    let mut vhi = get64(h, 0);
+    let mut vlo = get64(h, 8);
+    let mut zhi: u64 = 0;
+    let mut zlo: u64 = 0;
+    let mut i: usize = 0;
+    while i < 128 {
+        if xhi >> 63 != 0 {
+            zhi ^= vhi;
+            zlo ^= vlo;
+        }
+        xhi = (xhi << 1) | (xlo >> 63);
+        xlo <<= 1;
+        let lsb = vlo & 1;
+        vlo = (vlo >> 1) | (vhi << 63);
+        vhi >>= 1;
+        if lsb != 0 {
+            vhi ^= 0xe100000000000000;
+        }
+        i += 1;
+    }
+    let mut out: Vec<u8> = vec![0u8; 16];
+    let mut j: usize = 0;
+    while j < 8 {
+        out[j] = (zhi >> (8 * (7 - j))) as u8;
+        out[8 + j] = (zlo >> (8 * (7 - j))) as u8;
+        j += 1;
+    }
+    out
+}
+
+pub fn ghash(h: &Vec<u8>, aad: &Vec<u8>, ct: &Vec<u8>) -> Vec<u8> {
+    let mut y: Vec<u8> = vec![0u8; 16];
+    let mut feed = |data: &Vec<u8>, y: &mut Vec<u8>| {
+        let blocks = (data.len() + 15) / 16;
+        let mut b: usize = 0;
+        while b < blocks {
+            let mut blk: Vec<u8> = vec![0u8; 16];
+            let n = if data.len() - 16 * b < 16 {
+                data.len() - 16 * b
+            } else {
+                16
+            };
+            let mut i: usize = 0;
+            while i < n {
+                blk[i] = data[16 * b + i];
+                i += 1;
+            }
+            let mut x: Vec<u8> = vec![0u8; 16];
+            i = 0;
+            while i < 16 {
+                x[i] = y[i] ^ blk[i];
+                i += 1;
+            }
+            *y = ghash_mul(&x, h);
+            b += 1;
+        }
+    };
+    feed(aad, &mut y);
+    feed(ct, &mut y);
+    let mut lens: Vec<u8> = vec![0u8; 16];
+    let mut j: usize = 0;
+    while j < 8 {
+        lens[j] = ((aad.len() * 8) >> (8 * (7 - j))) as u8;
+        lens[8 + j] = ((ct.len() * 8) >> (8 * (7 - j))) as u8;
+        j += 1;
+    }
+    let mut x: Vec<u8> = vec![0u8; 16];
+    j = 0;
+    while j < 16 {
+        x[j] = y[j] ^ lens[j];
+        j += 1;
+    }
+    ghash_mul(&x, h)
+}
+
+pub fn aes_gcm_crypt(key: &Vec<u8>, nonce: &Vec<u8>, aad: &Vec<u8>,
+                 data: &Vec<u8>, encrypt: bool)
+    -> (Vec<u8>, Vec<u8>) {
+    let (w, nr) = aes_expand_key(key);
+    let h = aes_encrypt_block(&w, nr, &vec![0u8; 16]);
+    let mut j0 = nonce.clone();
+    j0 = dsc_cat(&j0, &vec![0u8, 0, 0, 1]);
+    let mut ctr = j0.clone();
+    let mut out: Vec<u8> = vec![0u8; data.len()];
+    let blocks = (data.len() + 15) / 16;
+    let mut b: usize = 0;
+    while b < blocks {
+        let mut counter: u32 = 0;
+        let mut i: usize = 12;
+        while i < 16 {
+            counter = (counter << 8) | ctr[i] as u32;
+            i += 1;
+        }
+        counter = counter.wrapping_add(1);
+        i = 0;
+        while i < 4 {
+            ctr[15 - i] = (counter >> (8 * i)) as u8;
+            i += 1;
+        }
+        let ks = aes_encrypt_block(&w, nr, &ctr);
+        let n = if data.len() - 16 * b < 16 {
+            data.len() - 16 * b
+        } else {
+            16
+        };
+        i = 0;
+        while i < n {
+            out[16 * b + i] = data[16 * b + i] ^ ks[i];
+            i += 1;
+        }
+        b += 1;
+    }
+    let ct = if encrypt { out.clone() } else { data.clone() };
+    let s = ghash(&h, aad, &ct);
+    let ej0 = aes_encrypt_block(&w, nr, &j0);
+    let mut tag: Vec<u8> = vec![0u8; 16];
+    let mut i: usize = 0;
+    while i < 16 {
+        tag[i] = s[i] ^ ej0[i];
+        i += 1;
+    }
+    (out, tag)
+}
+
+// ---------- ECDSA / Ed25519 / X25519 ----------
+
+pub fn p256_p() -> Vec<u32> {
+    fe_from_hex("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff")
+}
+pub fn p256_b() -> Vec<u32> {
+    fe_from_hex("5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b")
+}
+pub fn p256_n() -> Vec<u32> {
+    fe_from_hex("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551")
+}
+pub fn p256_gx() -> Vec<u32> {
+    fe_from_hex("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296")
+}
+pub fn p256_gy() -> Vec<u32> {
+    fe_from_hex("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5")
+}
+pub fn p384_p() -> Vec<u32> {
+    fe_from_hex("fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff")
+}
+pub fn p384_b() -> Vec<u32> {
+    fe_from_hex("b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef")
+}
+pub fn p384_n() -> Vec<u32> {
+    fe_from_hex("ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973")
+}
+pub fn p384_gx() -> Vec<u32> {
+    fe_from_hex("aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7")
+}
+pub fn p384_gy() -> Vec<u32> {
+    fe_from_hex("3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f")
+}
+
+pub fn ec_rhs(p: &Vec<u32>, b: &Vec<u32>, x: &Vec<u32>) -> Vec<u32> {
+    let x3 = fe_mulmod(p, &fe_mulmod(p, x, x), x);
+    let three_x = fe_addmod(p, &fe_addmod(p, x, x), x);
+    fe_addmod(p, &fe_submod(p, &x3, &three_x), b)
+}

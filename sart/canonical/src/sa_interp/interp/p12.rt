@@ -1,0 +1,914 @@
+// sart round17 line5 regen: sa_interp::interp piece 12/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+pub fn json_escape_append(buf: &mut Vec<u8>, s: &Vec<u8>,
+                      escape_unicode: bool) -> bool {
+    let mut fail = false;
+    buf.push(34);
+    let n = s.len();
+    let mut i: usize = 0;
+    let hexd = bs(sa_base::__INTERN_1438);
+    while i < n && !fail {
+        let c = s[i] as i64;
+        if c == 34 { bextend(buf, &bs(sa_base::__INTERN_1918)); i += 1; }
+        else if c == 92 { bextend(buf, &bs(sa_base::__INTERN_1919)); i += 1; }
+        else if c == 10 { bextend(buf, &bs(sa_base::__INTERN_1998)); i += 1; }
+        else if c == 13 { bextend(buf, &bs(sa_base::__INTERN_1999)); i += 1; }
+        else if c == 9 { bextend(buf, &bs(sa_base::__INTERN_2000)); i += 1; }
+        else if c == 8 { bextend(buf, &bs("\\b")); i += 1; }
+        else if c == 12 { bextend(buf, &bs("\\f")); i += 1; }
+        else if c < 32 {
+            bextend(buf, &bs("\\u00"));
+            buf.push(hexd[((c >> 4) & 15) as usize]);
+            buf.push(hexd[(c & 15) as usize]);
+            i += 1;
+        } else if escape_unicode && c >= 128 {
+            let cont = |k: usize| -> bool {
+                i + k < n && (s[i + k] as i64 & 192) == 128
+            };
+            if c >= 240 && i + 3 < n && cont(1) && cont(2) && cont(3) {
+                let cp = ((c & 7) << 18)
+                    | (((s[i + 1] as i64) & 63) << 12)
+                    | (((s[i + 2] as i64) & 63) << 6)
+                    | ((s[i + 3] as i64) & 63);
+                if cp > 65535 {
+                    let v = cp - 65536;
+                    add_u_escape(buf, 55296 | (v >> 10));
+                    add_u_escape(buf, 56320 | (v & 1023));
+                } else {
+                    add_u_escape(buf, cp);
+                }
+                i += 4;
+            } else if c >= 224 && i + 2 < n && cont(1) && cont(2) {
+                add_u_escape(buf, ((c & 15) << 12)
+                    | (((s[i + 1] as i64) & 63) << 6)
+                    | ((s[i + 2] as i64) & 63));
+                i += 3;
+            } else if c >= 192 && i + 1 < n && cont(1) {
+                add_u_escape(buf, ((c & 31) << 6)
+                    | ((s[i + 1] as i64) & 63));
+                i += 2;
+            } else {
+                fail = true;
+            }
+        } else {
+            buf.push(s[i]);
+            i += 1;
+        }
+    }
+    buf.push(34);
+    !fail
+}
+
+pub fn add_u_escape(buf: &mut Vec<u8>, cp: i64) {
+    let hexd = bs(sa_base::__INTERN_1438);
+    bextend(buf, &bs("\\u"));
+    buf.push(hexd[((cp >> 12) & 15) as usize]);
+    buf.push(hexd[((cp >> 8) & 15) as usize]);
+    buf.push(hexd[((cp >> 4) & 15) as usize]);
+    buf.push(hexd[(cp & 15) as usize]);
+}
+
+impl Interp {
+    pub fn jnew(&mut self, kind: i64) -> i64 {
+        self.jpool.push(JNode {
+            kind: kind, b: false, i: 0, f: 0.0, s: Vec::new(),
+            a: Vec::new(), o: Vec::new(),
+        });
+        (self.jpool.len() - 1) as i64
+    }
+
+    pub fn jclone(&mut self, idx: i64) -> i64 {
+        let node = self.jpool[idx as usize].clone();
+        let out = self.jnew(node.kind);
+        self.jpool[out as usize].b = node.b;
+        self.jpool[out as usize].i = node.i;
+        self.jpool[out as usize].f = node.f;
+        self.jpool[out as usize].s = node.s.clone();
+        let mut i: usize = 0;
+        while i < node.a.len() {
+            let c = self.jclone(node.a[i]);
+            self.jpool[out as usize].a.push(c);
+            i += 1;
+        }
+        let mut j: usize = 0;
+        while j < node.o.len() {
+            let c = self.jclone(node.o[j].1);
+            let k = node.o[j].0.clone();
+            self.jpool[out as usize].o.push((k, c));
+            j += 1;
+        }
+        out
+    }
+
+    pub fn jobj_get(&self, idx: i64, key: &Vec<u8>) -> Option<i64> {
+        let node = &self.jpool[idx as usize];
+        let mut i: usize = 0;
+        while i < node.o.len() {
+            if &node.o[i].0 == key { return Some(node.o[i].1); }
+            i += 1;
+        }
+        None
+    }
+
+    pub fn jobj_set(&mut self, idx: i64, key: Vec<u8>, child: i64) {
+        let mut i: usize = 0;
+        while i < self.jpool[idx as usize].o.len() {
+            if self.jpool[idx as usize].o[i].0 == key {
+                self.jpool[idx as usize].o[i].1 = child;
+                return;
+            }
+            i += 1;
+        }
+        self.jpool[idx as usize].o.push((key, child));
+    }
+
+    pub fn json_stringify_to(&self, buf: &mut Vec<u8>, esc: bool,
+                         idx: i64) -> bool {
+        let node = self.jpool[idx as usize].clone();
+        match node.kind {
+            0 => { bextend(buf, &bs(sa_base::__INTERN_593)); true }
+            1 => {
+                bextend(buf, &bs(if node.b { sa_base::__INTERN_120 } else { sa_base::__INTERN_87 }));
+                true
+            }
+            2 => {
+                bextend(buf, &format!("{}", node.i).into_bytes());
+                true
+            }
+            3 => match json_f64_text(node.f) {
+                Some(t) => { bextend(buf, &t); true }
+                None => false,
+            },
+            4 => { bextend(buf, &node.s); true }
+            5 => json_escape_append(buf, &node.s, esc),
+            6 => {
+                buf.push(91);
+                let mut ok = true;
+                let mut i: usize = 0;
+                while i < node.a.len() && ok {
+                    if i > 0 { buf.push(44); }
+                    if !self.json_stringify_to(buf, esc, node.a[i]) {
+                        ok = false;
+                    }
+                    i += 1;
+                }
+                buf.push(93);
+                ok
+            }
+            7 => {
+                buf.push(123);
+                let mut ok = true;
+                let mut i: usize = 0;
+                while i < node.o.len() && ok {
+                    if i > 0 { buf.push(44); }
+                    if !json_escape_append(buf, &node.o[i].0, esc) {
+                        ok = false;
+                    } else {
+                        buf.push(58);
+                        if !self.json_stringify_to(buf, esc, node.o[i].1) {
+                            ok = false;
+                        }
+                    }
+                    i += 1;
+                }
+                buf.push(125);
+                ok
+            }
+            _ => false,
+        }
+    }
+
+    // json_parse_document (1592-1817)
+    pub fn json_parse_document(&mut self, s: &Vec<u8>) -> Option<i64> {
+        let mut pos: i64 = 0;
+        let v = self.json_parse_value(s, &mut pos, 0)?;
+        json_skip_ws(s, &mut pos);
+        if pos == s.len() as i64 { Some(v) } else { None }
+    }
+
+    pub fn json_parse_value(&mut self, s: &Vec<u8>, pos: &mut i64,
+                        depth: i64) -> Option<i64> {
+        if depth > 128 { return None; }
+        json_skip_ws(s, pos);
+        let n = s.len() as i64;
+        if *pos >= n { return None; }
+        let c = s[*pos as usize];
+        if c == 123 {
+            *pos += 1;
+            let v = self.jnew(7);
+            json_skip_ws(s, pos);
+            if *pos < n && s[*pos as usize] == 125 {
+                *pos += 1;
+                return Some(v);
+            }
+            loop {
+                json_skip_ws(s, pos);
+                let key = json_parse_string(s, pos)?;
+                json_skip_ws(s, pos);
+                if *pos >= n || s[*pos as usize] != 58 { return None; }
+                *pos += 1;
+                let el = self.json_parse_value(s, pos, depth + 1)?;
+                self.jobj_set(v, key, el);
+                json_skip_ws(s, pos);
+                if *pos < n && s[*pos as usize] == 44 {
+                    *pos += 1;
+                } else if *pos < n && s[*pos as usize] == 125 {
+                    *pos += 1;
+                    return Some(v);
+                } else {
+                    return None;
+                }
+            }
+        } else if c == 91 {
+            *pos += 1;
+            let v = self.jnew(6);
+            json_skip_ws(s, pos);
+            if *pos < n && s[*pos as usize] == 93 {
+                *pos += 1;
+                return Some(v);
+            }
+            loop {
+                let el = self.json_parse_value(s, pos, depth + 1)?;
+                self.jpool[v as usize].a.push(el);
+                json_skip_ws(s, pos);
+                if *pos < n && s[*pos as usize] == 44 {
+                    *pos += 1;
+                } else if *pos < n && s[*pos as usize] == 93 {
+                    *pos += 1;
+                    return Some(v);
+                } else {
+                    return None;
+                }
+            }
+        } else if c == 34 {
+            let txt = json_parse_string(s, pos)?;
+            let v = self.jnew(5);
+            self.jpool[v as usize].s = txt;
+            Some(v)
+        } else if c == 116 {
+            if *pos + 4 <= n && bsub(s, *pos, *pos + 4) == bs(sa_base::__INTERN_120) {
+                *pos += 4;
+                let v = self.jnew(1);
+                self.jpool[v as usize].b = true;
+                Some(v)
+            } else { None }
+        } else if c == 102 {
+            if *pos + 5 <= n && bsub(s, *pos, *pos + 5) == bs(sa_base::__INTERN_87) {
+                *pos += 5;
+                Some(self.jnew(1))
+            } else { None }
+        } else if c == 110 {
+            if *pos + 4 <= n && bsub(s, *pos, *pos + 4) == bs(sa_base::__INTERN_593) {
+                *pos += 4;
+                Some(self.jnew(0))
+            } else { None }
+        } else if c == 45 || is_digit_b(c) {
+            self.json_parse_number(s, pos)
+        } else {
+            None
+        }
+    }
+
+    pub fn json_parse_number(&mut self, s: &Vec<u8>,
+                         pos: &mut i64) -> Option<i64> {
+        let n = s.len() as i64;
+        let start = *pos;
+        if *pos < n && s[*pos as usize] == 45 { *pos += 1; }
+        if *pos >= n || !is_digit_b(s[*pos as usize]) { return None; }
+        if s[*pos as usize] == 48 {
+            *pos += 1;
+        } else {
+            while *pos < n && is_digit_b(s[*pos as usize]) { *pos += 1; }
+        }
+        let mut is_float = false;
+        if *pos < n && s[*pos as usize] == 46 {
+            is_float = true;
+            *pos += 1;
+            if *pos >= n || !is_digit_b(s[*pos as usize]) {
+                return None;
+            }
+            while *pos < n && is_digit_b(s[*pos as usize]) { *pos += 1; }
+        }
+        if *pos < n && (s[*pos as usize] == 101
+                        || s[*pos as usize] == 69) {
+            is_float = true;
+            *pos += 1;
+            if *pos < n && (s[*pos as usize] == 43
+                            || s[*pos as usize] == 45) {
+                *pos += 1;
+            }
+            if *pos >= n || !is_digit_b(s[*pos as usize]) {
+                return None;
+            }
+            while *pos < n && is_digit_b(s[*pos as usize]) { *pos += 1; }
+        }
+        let txt = bsub(s, start, *pos);
+        if is_float {
+            let f = parse_f64_text(&txt)?;
+            if f == f64::INFINITY || f == f64::NEG_INFINITY {
+                return None;
+            }
+            let v = self.jnew(3);
+            self.jpool[v as usize].f = f;
+            Some(v)
+        } else {
+            match parse_i64_text(&txt) {
+                Some(iv) => {
+                    let v = self.jnew(2);
+                    self.jpool[v as usize].i = iv;
+                    Some(v)
+                }
+                None => {
+                    let f = parse_f64_text(&txt)?;
+                    if f == f64::INFINITY || f == f64::NEG_INFINITY {
+                        return None;
+                    }
+                    let v = self.jnew(3);
+                    self.jpool[v as usize].f = f;
+                    Some(v)
+                }
+            }
+        }
+    }
+
+    pub fn json_stringify_pretty(&self, w: &JWriter, buf: &mut Vec<u8>,
+                             idx: i64, depth: i64) -> bool {
+        let node = self.jpool[idx as usize].clone();
+        match node.kind {
+            0 => { bextend(buf, &bs(sa_base::__INTERN_593)); true }
+            1 => {
+                bextend(buf, &bs(if node.b { sa_base::__INTERN_120 } else { sa_base::__INTERN_87 }));
+                true
+            }
+            2 => {
+                bextend(buf, &format!("{}", node.i).into_bytes());
+                true
+            }
+            3 => match jw_f64_text(w, node.f) {
+                Some(t) => { bextend(buf, &t); true }
+                None => false,
+            },
+            4 => { bextend(buf, &node.s); true }
+            5 => json_escape_append(buf, &node.s, w.esc_unicode),
+            6 => {
+                buf.push(91);
+                let mut ok = true;
+                let mut i: usize = 0;
+                while i < node.a.len() && ok {
+                    if w.ws != 0 {
+                        if i > 0 { buf.push(44); }
+                        buf.push(10);
+                        let mut d: i64 = 0;
+                        while d < depth + 1 {
+                            bextend(buf, &json_indent_unit(w.ws));
+                            d += 1;
+                        }
+                    } else if i > 0 {
+                        buf.push(44);
+                    }
+                    if !self.json_stringify_pretty(w, buf, node.a[i],
+                                                  depth + 1) {
+                        ok = false;
+                    }
+                    i += 1;
+                }
+                if w.ws != 0 && !node.a.is_empty() {
+                    buf.push(10);
+                    let mut d: i64 = 0;
+                    while d < depth {
+                        bextend(buf, &json_indent_unit(w.ws));
+                        d += 1;
+                    }
+                }
+                buf.push(93);
+                ok
+            }
+            7 => {
+                buf.push(123);
+                let mut ok = true;
+                let mut i: usize = 0;
+                while i < node.o.len() && ok {
+                    if w.ws != 0 {
+                        if i > 0 { buf.push(44); }
+                        buf.push(10);
+                        let mut d: i64 = 0;
+                        while d < depth + 1 {
+                            bextend(buf, &json_indent_unit(w.ws));
+                            d += 1;
+                        }
+                    } else if i > 0 {
+                        buf.push(44);
+                    }
+                    if !json_escape_append(buf, &node.o[i].0,
+                                           w.esc_unicode) {
+                        ok = false;
+                    } else {
+                        bextend(buf, &bs(if w.ws != 0 { ": " } else { ":" }));
+                        if !self.json_stringify_pretty(w, buf, node.o[i].1,
+                                                      depth + 1) {
+                            ok = false;
+                        }
+                    }
+                    i += 1;
+                }
+                if w.ws != 0 && !node.o.is_empty() {
+                    buf.push(10);
+                    let mut d: i64 = 0;
+                    while d < depth {
+                        bextend(buf, &json_indent_unit(w.ws));
+                        d += 1;
+                    }
+                }
+                buf.push(125);
+                ok
+            }
+            _ => false,
+        }
+    }
+}
+
+pub fn json_skip_ws(s: &Vec<u8>, pos: &mut i64) {
+    let n = s.len() as i64;
+    while *pos < n {
+        let c = s[*pos as usize];
+        if c == 32 || c == 9 || c == 10 || c == 13 {
+            *pos += 1;
+        } else {
+            break;
+        }
+    }
+}
+
+pub fn json_read_hex4(s: &Vec<u8>, pos: &mut i64) -> i64 {
+    let n = s.len() as i64;
+    if *pos + 4 > n { return -1; }
+    let mut v: i64 = 0;
+    let mut k: i64 = 0;
+    while k < 4 {
+        let h = hex_val_b(s[(*pos + k) as usize]);
+        if h < 0 { return -1; }
+        v = v * 16 + h;
+        k += 1;
+    }
+    *pos += 4;
+    v
+}
+
+pub fn json_parse_string(s: &Vec<u8>, pos: &mut i64) -> Option<Vec<u8>> {
+    let n = s.len() as i64;
+    if *pos >= n || s[*pos as usize] != 34 { return None; }
+    *pos += 1;
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        if *pos >= n { return None; }
+        let c = s[*pos as usize];
+        if c == 34 {
+            *pos += 1;
+            return Some(buf);
+        } else if c == 92 {
+            *pos += 1;
+            if *pos >= n { return None; }
+            let e = s[*pos as usize];
+            *pos += 1;
+            match e {
+                34 => buf.push(34),
+                92 => buf.push(92),
+                47 => buf.push(47),
+                98 => buf.push(8),
+                102 => buf.push(12),
+                110 => buf.push(10),
+                114 => buf.push(13),
+                116 => buf.push(9),
+                117 => {
+                    let cp = json_read_hex4(s, pos);
+                    if cp < 0 { return None; }
+                    if cp >= 55296 && cp <= 56319 {
+                        if *pos + 1 < n && s[*pos as usize] == 92
+                            && s[(*pos + 1) as usize] == 117 {
+                            *pos += 2;
+                            let lo = json_read_hex4(s, pos);
+                            if lo >= 56320 && lo <= 57343 {
+                                add_utf8(&mut buf,
+                                         65536 + ((cp - 55296) << 10)
+                                             + (lo - 56320));
+                            } else {
+                                return None;
+                            }
+                        } else {
+                            return None;
+                        }
+                    } else if cp >= 56320 && cp <= 57343 {
+                        return None;
+                    } else {
+                        add_utf8(&mut buf, cp);
+                    }
+                }
+                _ => return None,
+            }
+        } else if c < 32 {
+            return None;
+        } else {
+            buf.push(c);
+            *pos += 1;
+        }
+    }
+}
+
+pub fn json_indent_unit(ws: i64) -> Vec<u8> {
+    match ws {
+        1 => bs(" "),
+        2 => bs("  "),
+        3 => bs("   "),
+        4 => bs(sa_base::__INTERN_937),
+        5 => bs("        "),
+        6 => bs("\t"),
+        _ => Vec::new(),
+    }
+}
+
+pub fn jw_sep(w: &mut JWriter) -> bool {
+    if w.stack.is_empty() { return true; }
+    let top = w.stack[w.stack.len() - 1];
+    if top == 7 && w.pending {
+        w.pending = false;
+        false
+    } else {
+        let count = if w.counts.is_empty() {
+            0
+        } else {
+            w.counts[w.counts.len() - 1]
+        };
+        if count > 0 { w.buf.push(44); }
+        if w.ws != 0 {
+            w.buf.push(10);
+            let depth = w.stack.len() as i64;
+            let mut d: i64 = 0;
+            while d < depth {
+                let unit = json_indent_unit(w.ws);
+                bextend(&mut w.buf, &unit);
+                d += 1;
+            }
+        }
+        true
+    }
+}
+
+pub fn jw_after_value(w: &mut JWriter, consumed_pending: bool) {
+    w.started = true;
+    if w.stack.is_empty() {
+        w.complete = true;
+    } else if consumed_pending && !w.counts.is_empty() {
+        let last = w.counts.len() - 1;
+        w.counts[last] += 1;
+    }
+}
+
+pub fn jw_write_string_text(w: &JWriter, data: &Vec<u8>) -> Option<Vec<u8>> {
+    if w.str_arr {
+        let mut buf: Vec<u8> = Vec::new();
+        buf.push(91);
+        let mut i: usize = 0;
+        while i < data.len() {
+            if i > 0 { buf.push(44); }
+            bextend(&mut buf, &format!("{}", data[i]).into_bytes());
+            i += 1;
+        }
+        buf.push(93);
+        Some(buf)
+    } else {
+        let mut buf: Vec<u8> = Vec::new();
+        if json_escape_append(&mut buf, data, w.esc_unicode) {
+            Some(buf)
+        } else {
+            None
+        }
+    }
+}
+
+pub fn jw_f64_text(w: &JWriter, v: f64) -> Option<Vec<u8>> {
+    match json_f64_text(v) {
+        Some(t) => Some(t),
+        None => {
+            if w.nonportable {
+                let mut buf: Vec<u8> = Vec::new();
+                let word = if v.is_nan() {
+                    sa_base::__INTERN_1928
+                } else if v == f64::INFINITY {
+                    sa_base::__INTERN_2063
+                } else {
+                    sa_base::__INTERN_1992
+                };
+                json_escape_append(&mut buf, &bs(word), false);
+                Some(buf)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+pub fn jw_object_field(w: &mut JWriter, key: &Vec<u8>) -> bool {
+    if w.stack.is_empty() || w.stack[w.stack.len() - 1] != 7 {
+        return false;
+    }
+    let count = if w.counts.is_empty() {
+        0
+    } else {
+        w.counts[w.counts.len() - 1]
+    };
+    if count > 0 { w.buf.push(44); }
+    if w.ws != 0 {
+        w.buf.push(10);
+        let depth = w.stack.len() as i64;
+        let mut d: i64 = 0;
+        while d < depth {
+            let unit = json_indent_unit(w.ws);
+            bextend(&mut w.buf, &unit);
+            d += 1;
+        }
+    }
+    match jw_write_string_text(w, key) {
+        None => false,
+        Some(qt) => {
+            bextend(&mut w.buf, &qt);
+            let colon = bs(if w.ws != 0 { ": " } else { ":" });
+            bextend(&mut w.buf, &colon);
+            w.pending = true;
+            if !w.counts.is_empty() {
+                let last = w.counts.len() - 1;
+                w.counts[last] += 1;
+            }
+            true
+        }
+    }
+}
+
+// json_scan_token (13642-13693): (kind, slice, newpos, status)
+// status 0 ok, 1 partial, 2 invalid. String/number sub-scanners
+// return Err(1)=partial(EOF) Err(2)=invalid.
+pub fn json_scan_string_token(text: &Vec<u8>, start: i64)
+    -> Result<(Vec<u8>, i64), i64> {
+    let n = text.len() as i64;
+    let mut pos = start + 1;
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        if pos >= n { return Err(1); }
+        let c = text[pos as usize];
+        if c == 34 {
+            return Ok((buf, pos + 1));
+        } else if c == 92 {
+            pos += 1;
+            if pos >= n { return Err(1); }
+            let e = text[pos as usize];
+            pos += 1;
+            match e {
+                34 => buf.push(34),
+                92 => buf.push(92),
+                47 => buf.push(47),
+                98 => buf.push(8),
+                102 => buf.push(12),
+                110 => buf.push(10),
+                114 => buf.push(13),
+                116 => buf.push(9),
+                117 => {
+                    if pos + 4 > n { return Err(1); }
+                    let cp = json_read_hex4(text, &mut pos);
+                    if cp < 0 { return Err(2); }
+                    if cp >= 55296 && cp <= 56319 {
+                        if pos + 1 < n && text[pos as usize] == 92
+                            && text[(pos + 1) as usize] == 117 {
+                            pos += 2;
+                            if pos + 4 > n { return Err(1); }
+                            let lo = json_read_hex4(text, &mut pos);
+                            if lo >= 56320 && lo <= 57343 {
+                                add_utf8(&mut buf,
+                                         65536 + ((cp - 55296) << 10)
+                                             + (lo - 56320));
+                            } else {
+                                return Err(2);
+                            }
+                        } else {
+                            return Err(2);
+                        }
+                    } else if cp >= 56320 && cp <= 57343 {
+                        return Err(2);
+                    } else {
+                        add_utf8(&mut buf, cp);
+                    }
+                }
+                _ => return Err(2),
+            }
+        } else if c < 32 {
+            return Err(2);
+        } else {
+            buf.push(c);
+            pos += 1;
+        }
+    }
+}
+
+pub fn json_scan_number_token(text: &Vec<u8>, start: i64)
+    -> Result<i64, i64> {
+    let n = text.len() as i64;
+    let mut pos = start;
+    if pos < n && text[pos as usize] == 45 { pos += 1; }
+    if pos >= n { return Err(1); }
+    if !is_digit_b(text[pos as usize]) { return Err(2); }
+    if text[pos as usize] == 48 {
+        pos += 1;
+    } else {
+        while pos < n && is_digit_b(text[pos as usize]) { pos += 1; }
+    }
+    if pos < n && text[pos as usize] == 46 {
+        pos += 1;
+        if pos >= n { return Err(1); }
+        if !is_digit_b(text[pos as usize]) { return Err(2); }
+        while pos < n && is_digit_b(text[pos as usize]) { pos += 1; }
+    }
+    if pos < n && (text[pos as usize] == 101
+                   || text[pos as usize] == 69) {
+        pos += 1;
+        if pos < n && (text[pos as usize] == 43
+                       || text[pos as usize] == 45) {
+            pos += 1;
+        }
+        if pos >= n { return Err(1); }
+        if !is_digit_b(text[pos as usize]) { return Err(2); }
+        while pos < n && is_digit_b(text[pos as usize]) { pos += 1; }
+    }
+    Ok(pos)
+}
+
+pub fn json_scan_token(text: &Vec<u8>, start: i64, ended: bool)
+    -> (i64, Option<Vec<u8>>, i64, i64) {
+    let n = text.len() as i64;
+    let mut pos = start;
+    while pos < n {
+        let c = text[pos as usize];
+        if c == 32 || c == 9 || c == 10 || c == 13 || c == 44
+            || c == 58 {
+            pos += 1;
+        } else {
+            break;
+        }
+    }
+    if pos >= n {
+        if ended { return (15, None, n, 0); }
+        return (100, None, n, 1);
+    }
+    let c = text[pos as usize];
+    if c == 123 { return (0, None, pos + 1, 0); }
+    if c == 125 { return (1, None, pos + 1, 0); }
+    if c == 91 { return (2, None, pos + 1, 0); }
+    if c == 93 { return (3, None, pos + 1, 0); }
+    if c == 116 || c == 102 || c == 110 {
+        let (word, kind) = if c == 116 {
+            (bs(sa_base::__INTERN_120), 4)
+        } else if c == 102 {
+            (bs(sa_base::__INTERN_87), 5)
+        } else {
+            (bs(sa_base::__INTERN_593), 6)
+        };
+        let wl = word.len() as i64;
+        if pos + wl > n {
+            if ended { return (-1, None, pos, 2); }
+            return (100, None, pos, 1);
+        }
+        if bsub(text, pos, pos + wl) == word {
+            return (kind, None, pos + wl, 0);
+        }
+        return (-1, None, pos, 2);
+    }
+    if c == 34 {
+        match json_scan_string_token(text, pos) {
+            Ok((decoded, endpos)) => return (9, Some(decoded), endpos, 0),
+            Err(1) => {
+                if ended { return (-1, None, pos, 2); }
+                return (100, None, pos, 1);
+            }
+            Err(_) => return (-1, None, pos, 2),
+        }
+    }
+    if c == 45 || is_digit_b(c) {
+        match json_scan_number_token(text, pos) {
+            Ok(endpos) => {
+                if endpos >= n && !ended {
+                    return (100, None, endpos, 1);
+                }
+                return (7, Some(bsub(text, pos, endpos)), endpos, 0);
+            }
+            Err(1) => {
+                if ended { return (-1, None, pos, 2); }
+                return (100, None, pos, 1);
+            }
+            Err(_) => return (-1, None, pos, 2),
+        }
+    }
+    (-1, None, pos, 2)
+}
+
+// ---- toml/yaml shared DOM (tpool) ----
+
+impl Interp {
+    pub fn tnew(&mut self, kind: i64) -> i64 {
+        self.tpool.push(TNode {
+            kind: kind, b: false, i: 0, f: 0.0, s: Vec::new(),
+            a: Vec::new(), tab: Vec::new(), aot: false,
+            created: 0, header: false,
+        });
+        (self.tpool.len() - 1) as i64
+    }
+
+    pub fn tnew_table(&mut self, created: i64) -> i64 {
+        let v = self.tnew(7);
+        self.tpool[v as usize].created = created;
+        v
+    }
+
+    pub fn tclone(&mut self, idx: i64) -> i64 {
+        let node = self.tpool[idx as usize].clone();
+        let out = self.tnew(node.kind);
+        self.tpool[out as usize].b = node.b;
+        self.tpool[out as usize].i = node.i;
+        self.tpool[out as usize].f = node.f;
+        self.tpool[out as usize].s = node.s.clone();
+        self.tpool[out as usize].aot = node.aot;
+        self.tpool[out as usize].created = node.created;
+        self.tpool[out as usize].header = node.header;
+        let mut i: usize = 0;
+        while i < node.a.len() {
+            let c = self.tclone(node.a[i]);
+            self.tpool[out as usize].a.push(c);
+            i += 1;
+        }
+        let mut j: usize = 0;
+        while j < node.tab.len() {
+            let c = self.tclone(node.tab[j].1);
+            let k = node.tab[j].0.clone();
+            self.tpool[out as usize].tab.push((k, c));
+            j += 1;
+        }
+        out
+    }
+
+    pub fn ttab_get(&self, idx: i64, key: &Vec<u8>) -> Option<i64> {
+        let node = &self.tpool[idx as usize];
+        let mut i: usize = 0;
+        while i < node.tab.len() {
+            if &node.tab[i].0 == key { return Some(node.tab[i].1); }
+            i += 1;
+        }
+        None
+    }
+
+    pub fn ttab_set(&mut self, idx: i64, key: Vec<u8>, child: i64) {
+        let mut i: usize = 0;
+        while i < self.tpool[idx as usize].tab.len() {
+            if self.tpool[idx as usize].tab[i].0 == key {
+                self.tpool[idx as usize].tab[i].1 = child;
+                return;
+            }
+            i += 1;
+        }
+        self.tpool[idx as usize].tab.push((key, child));
+    }
+
+    pub fn ttab_remove(&mut self, idx: i64, key: &Vec<u8>) -> bool {
+        let mut i: usize = 0;
+        while i < self.tpool[idx as usize].tab.len() {
+            if &self.tpool[idx as usize].tab[i].0 == key {
+                self.tpool[idx as usize].tab.remove(i);
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+}
+
+pub fn split_dots(path: &Vec<u8>) -> Vec<Vec<u8>> {
+    // OCaml String.split_on_char '.'
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while i <= path.len() {
+        if i == path.len() || path[i] == 46 {
+            out.push(bsub(path, start as i64, i as i64));
+            start = i + 1;
+        }
+        i += 1;
+    }
+    out
+}

@@ -1,0 +1,595 @@
+// sart round17 line5 regen: sa_emit::builtins piece 73/197
+use super::*;
+    pub const T4_0023_11: &str = r#"    movzx eax, byte ptr [rcx+9]
+    and eax, 3
+    shl eax, 4
+    movzx edx, byte ptr [rcx+10]
+    shr edx, 4
+    or eax, edx
+    lea rcx, [rip + .Lb64tab]
+    movzx edx, byte ptr [rcx+rax]
+    mov rcx, [rsp+8]
+    mov byte ptr [rcx+13], dl
+    mov rcx, [rsp]
+    movzx eax, byte ptr [rcx+10]
+    and eax, 15
+    shl eax, 2
+    movzx edx, byte ptr [rcx+11]
+    shr edx, 6
+    or eax, edx
+    lea rcx, [rip + .Lb64tab]
+    movzx edx, byte ptr [rcx+rax]
+    mov rcx, [rsp+8]
+    mov byte ptr [rcx+14], dl
+    mov rcx, [rsp]
+    movzx eax, byte ptr [rcx+11]
+    and eax, 63
+    lea rcx, [rip + .Lb64tab]
+    movzx edx, byte ptr [rcx+rax]
+    mov rcx, [rsp+8]
+    mov byte ptr [rcx+15], dl
+    mov rcx, [rsp]
+    movzx eax, byte ptr [rcx+12]
+    mov edx, eax
+    shr edx, 2
+    lea rcx, [rip + .Lb64tab]
+    movzx edx, byte ptr [rcx+rdx]
+    mov rcx, [rsp+8]
+    mov byte ptr [rcx+16], dl
+    mov rcx, [rsp]
+    movzx eax, byte ptr [rcx+12]
+    and eax, 3
+    shl eax, 4
+    movzx edx, byte ptr [rcx+13]
+    shr edx, 4
+    or eax, edx
+    lea rcx, [rip + .Lb64tab]
+    movzx edx, byte ptr [rcx+rax]
+    mov rcx, [rsp+8]
+    mov byte ptr [rcx+17], dl
+    mov rcx, [rsp]
+    movzx eax, byte ptr [rcx+13]
+    and eax, 15
+    shl eax, 2
+    movzx edx, byte ptr [rcx+14]
+    shr edx, 6
+    or eax, edx
+    lea rcx, [rip + .Lb64tab]
+    movzx edx, byte ptr [rcx+rax]
+    mov rcx, [rsp+8]
+    mov byte ptr [rcx+18], dl
+    mov rcx, [rsp]
+    movzx eax, byte ptr [rcx+14]
+    and eax, 63
+    lea rcx, [rip + .Lb64tab]
+    movzx edx, byte ptr [rcx+rax]
+    mov rcx, [rsp+8]
+    mov byte ptr [rcx+19], dl
+    mov rcx, [rsp]
+    movzx eax, byte ptr [rcx+15]
+    mov edx, eax
+    shr edx, 2
+    lea rcx, [rip + .Lb64tab]
+    movzx edx, byte ptr [rcx+rdx]
+    mov rcx, [rsp+8]
+    mov byte ptr [rcx+20], dl
+    mov rcx, [rsp]
+    movzx eax, byte ptr [rcx+15]
+    and eax, 3
+    shl eax, 4
+    movzx edx, byte ptr [rcx+16]
+    shr edx, 4
+    or eax, edx
+    lea rcx, [rip + .Lb64tab]
+    movzx edx, byte ptr [rcx+rax]
+    mov rcx, [rsp+8]
+    mov byte ptr [rcx+21], dl
+    mov rcx, [rsp]
+    movzx eax, byte ptr [rcx+16]
+    and eax, 15
+    shl eax, 2
+    movzx edx, byte ptr [rcx+17]
+    shr edx, 6
+    or eax, edx
+    lea rcx, [rip + .Lb64tab]
+    movzx edx, byte ptr [rcx+rax]
+    mov rcx, [rsp+8]
+    mov byte ptr [rcx+22], dl
+    mov rcx, [rsp]
+    movzx eax, byte ptr [rcx+17]
+    and eax, 63
+    lea rcx, [rip + .Lb64tab]
+    movzx edx, byte ptr [rcx+rax]
+    mov rcx, [rsp+8]
+    mov byte ptr [rcx+23], dl
+    mov rcx, [rsp]
+    movzx eax, byte ptr [rcx+18]
+    mov edx, eax
+    shr edx, 2
+    lea rcx, [rip + .Lb64tab]
+    movzx edx, byte ptr [rcx+rdx]
+    mov rcx, [rsp+8]
+    mov byte ptr [rcx+24], dl
+    mov rcx, [rsp]
+    movzx eax, byte ptr [rcx+18]
+    and eax, 3
+    shl eax, 4
+    movzx edx, byte ptr [rcx+19]
+    shr edx, 4
+    or eax, edx
+    lea rcx, [rip + .Lb64tab]
+    movzx edx, byte ptr [rcx+rax]
+    mov rcx, [rsp+8]
+    mov byte ptr [rcx+25], dl
+    mov rcx, [rsp]
+    movzx eax, byte ptr [rcx+19]
+    and eax, 15
+    shl eax, 2
+    lea rcx, [rip + .Lb64tab]
+    movzx edx, byte ptr [rcx+rax]
+    mov rcx, [rsp+8]
+    mov byte ptr [rcx+26], dl
+    mov byte ptr [rcx+27], 61
+    add rsp, 32
+    ret
+.Lsha256_h0:
+    .long 0x6a09e667
+    .long 0xbb67ae85
+    .long 0x3c6ef372
+    .long 0xa54ff53a
+    .long 0x510e527f
+    .long 0x9b05688c
+    .long 0x1f83d9ab
+    .long 0x5be0cd19
+.Lsha256_k:
+    .long 0x428a2f98
+    .long 0x71374491
+    .long 0xb5c0fbcf
+    .long 0xe9b5dba5
+    .long 0x3956c25b
+    .long 0x59f111f1
+    .long 0x923f82a4
+    .long 0xab1c5ed5
+    .long 0xd807aa98
+    .long 0x12835b01
+    .long 0x243185be
+    .long 0x550c7dc3
+    .long 0x72be5d74
+    .long 0x80deb1fe
+    .long 0x9bdc06a7
+    .long 0xc19bf174
+    .long 0xe49b69c1
+    .long 0xefbe4786
+    .long 0x0fc19dc6
+    .long 0x240ca1cc
+    .long 0x2de92c6f
+    .long 0x4a7484aa
+    .long 0x5cb0a9dc
+    .long 0x76f988da
+    .long 0x983e5152
+    .long 0xa831c66d
+    .long 0xb00327c8
+    .long 0xbf597fc7
+    .long 0xc6e00bf3
+    .long 0xd5a79147
+    .long 0x06ca6351
+    .long 0x14292967
+    .long 0x27b70a85
+    .long 0x2e1b2138
+    .long 0x4d2c6dfc
+    .long 0x53380d13
+    .long 0x650a7354
+    .long 0x766a0abb
+    .long 0x81c2c92e
+    .long 0x92722c85
+    .long 0xa2bfe8a1
+    .long 0xa81a664b
+    .long 0xc24b8b70
+    .long 0xc76c51a3
+    .long 0xd192e819
+    .long 0xd6990624
+    .long 0xf40e3585
+    .long 0x106aa070
+    .long 0x19a4c116
+    .long 0x1e376c08
+    .long 0x2748774c
+    .long 0x34b0bcb5
+    .long 0x391c0cb3
+    .long 0x4ed8aa4a
+    .long 0x5b9cca4f
+    .long 0x682e6ff3
+    .long 0x748f82ee
+    .long 0x78a5636f
+    .long 0x84c87814
+    .long 0x8cc70208
+    .long 0x90befffa
+    .long 0xa4506ceb
+    .long 0xbef9a3f7
+    .long 0xc67178f2
+.Lmd5_k:
+    .long 0xd76aa478
+    .long 0xe8c7b756
+    .long 0x242070db
+    .long 0xc1bdceee
+    .long 0xf57c0faf
+    .long 0x4787c62a
+    .long 0xa8304613
+    .long 0xfd469501
+    .long 0x698098d8
+    .long 0x8b44f7af
+    .long 0xffff5bb1
+    .long 0x895cd7be
+    .long 0x6b901122
+    .long 0xfd987193
+    .long 0xa679438e
+    .long 0x49b40821
+    .long 0xf61e2562
+    .long 0xc040b340
+    .long 0x265e5a51
+    .long 0xe9b6c7aa
+    .long 0xd62f105d
+    .long 0x02441453
+    .long 0xd8a1e681
+    .long 0xe7d3fbc8
+    .long 0x21e1cde6
+    .long 0xc33707d6
+    .long 0xf4d50d87
+    .long 0x455a14ed
+    .long 0xa9e3e905
+    .long 0xfcefa3f8
+    .long 0x676f02d9
+    .long 0x8d2a4c8a
+    .long 0xfffa3942
+    .long 0x8771f681
+    .long 0x6d9d6122
+    .long 0xfde5380c
+    .long 0xa4beea44
+    .long 0x4bdecfa9
+    .long 0xf6bb4b60
+    .long 0xbebfbc70
+    .long 0x289b7ec6
+    .long 0xeaa127fa
+    .long 0xd4ef3085
+    .long 0x04881d05
+    .long 0xd9d4d039
+    .long 0xe6db99e5
+    .long 0x1fa27cf8
+    .long 0xc4ac5665
+    .long 0xf4292244
+    .long 0x432aff97
+    .long 0xab9423a7
+    .long 0xfc93a039
+    .long 0x655b59c3
+    .long 0x8f0ccc92
+    .long 0xffeff47d
+    .long 0x85845dd1
+    .long 0x6fa87e4f
+    .long 0xfe2ce6e0
+    .long 0xa3014314
+    .long 0x4e0811a1
+    .long 0xf7537e82
+    .long 0xbd3af235
+    .long 0x2ad7d2bb
+    .long 0xeb86d391
+.Lhexdigits: .ascii "0123456789abcdef"
+.Lb64tab: .ascii "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+.Lws_guid: .ascii "258EAFA5-E914-47DA-95CA-C5AB0DC85B11""#;
+    pub const T4_0024: &str = r#"sa_std_net_sha256_hex:
+    sub rsp, 96
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov [rsp+32], r8
+    test r8, r8
+    jz .Lhwrap_sha256_hex_bad1
+    mov qword ptr [r8], 0
+    cmp rcx, 64
+    jb .Lhwrap_sha256_hex_trunc
+    cmp qword ptr [rsp+8], 0
+    je .Lhwrap_sha256_hex_noinputcheck
+    cmp qword ptr [rsp], 0
+    je .Lhwrap_sha256_hex_bad1
+.Lhwrap_sha256_hex_noinputcheck:
+    cmp qword ptr [rsp+16], 0
+    je .Lhwrap_sha256_hex_bad1
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    lea rdx, [rsp+40]
+    call .Lsa_sha256_digest
+    mov rdi, rax
+    lea rdi, [rsp+40]
+    mov esi, 32
+    mov rdx, [rsp+16]
+    call .Lsa_hex_encode
+    mov rcx, [rsp+32]
+    mov qword ptr [rcx], 64
+    xor eax, eax
+    add rsp, 96
+    ret
+.Lhwrap_sha256_hex_trunc:
+    mov eax, 9
+    add rsp, 96
+    ret
+.Lhwrap_sha256_hex_bad1:
+    mov eax, 1
+    add rsp, 96
+    ret"#;
+    pub const T4_0025: &str = r#"sa_std_net_ja4_hash12:
+    sub rsp, 96
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov [rsp+32], r8
+    test r8, r8
+    jz .Lhwrap_ja4_hash12_bad1
+    mov qword ptr [r8], 0
+    cmp rcx, 12
+    jb .Lhwrap_ja4_hash12_trunc
+    cmp qword ptr [rsp+8], 0
+    je .Lhwrap_ja4_hash12_noinputcheck
+    cmp qword ptr [rsp], 0
+    je .Lhwrap_ja4_hash12_bad1
+.Lhwrap_ja4_hash12_noinputcheck:
+    cmp qword ptr [rsp+16], 0
+    je .Lhwrap_ja4_hash12_bad1
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    lea rdx, [rsp+40]
+    call .Lsa_sha256_digest
+    mov rdi, rax
+    lea rdi, [rsp+40]
+    mov esi, 6
+    mov rdx, [rsp+16]
+    call .Lsa_hex_encode
+    mov rcx, [rsp+32]
+    mov qword ptr [rcx], 12
+    xor eax, eax
+    add rsp, 96
+    ret
+.Lhwrap_ja4_hash12_trunc:
+    mov eax, 9
+    add rsp, 96
+    ret
+.Lhwrap_ja4_hash12_bad1:
+    mov eax, 1
+    add rsp, 96
+    ret"#;
+    pub const T4_0026: &str = r#"sa_std_net_ja3_hash:
+    sub rsp, 96
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov [rsp+32], r8
+    test r8, r8
+    jz .Lhwrap_ja3_hash_bad1
+    mov qword ptr [r8], 0
+    cmp rcx, 32
+    jb .Lhwrap_ja3_hash_trunc
+    cmp qword ptr [rsp+8], 0
+    je .Lhwrap_ja3_hash_noinputcheck
+    cmp qword ptr [rsp], 0
+    je .Lhwrap_ja3_hash_bad1
+.Lhwrap_ja3_hash_noinputcheck:
+    cmp qword ptr [rsp+16], 0
+    je .Lhwrap_ja3_hash_bad1
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    lea rdx, [rsp+40]
+    call .Lsa_md5_digest
+    mov rdi, rax
+    lea rdi, [rsp+40]
+    mov esi, 16
+    mov rdx, [rsp+16]
+    call .Lsa_hex_encode
+    mov rcx, [rsp+32]
+    mov qword ptr [rcx], 32
+    xor eax, eax
+    add rsp, 96
+    ret
+.Lhwrap_ja3_hash_trunc:
+    mov eax, 9
+    add rsp, 96
+    ret
+.Lhwrap_ja3_hash_bad1:
+    mov eax, 1
+    add rsp, 96
+    ret"#;
+    pub const T4_0027: &str = r#"sa_std_ws_accept_key:
+    sub rsp, 96
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov [rsp+32], r8
+    test r8, r8
+    jz .Lwsak_bad1
+    mov qword ptr [r8], 0
+    cmp qword ptr [rsp], 0
+    je .Lwsak_bad1
+    cmp qword ptr [rsp+16], 0
+    je .Lwsak_bad1
+    cmp rcx, 28
+    jb .Lwsak_trunc
+    mov rax, [rsp+8]
+    add rax, 36
+    mov r11, rax
+    call .Lsa_net_alloc
+    test rax, rax
+    jz .Lwsak_nomem
+    mov [rsp+40], rax
+    mov rsi, [rsp]
+    mov rdi, rax
+    mov rcx, [rsp+8]
+    cld
+    rep movsb
+    mov rax, [rsp+40]
+    mov rcx, [rsp+8]
+    lea rsi, [rip + .Lws_guid]
+    mov rdx, rcx
+    lea rdi, [rax+rcx]
+    mov ecx, 36
+    cld
+    rep movsb
+    mov rdi, [rsp+40]
+    mov rsi, [rsp+8]
+    add rsi, 36
+    lea rdx, [rsp+48]
+    call .Lsa_sha1_digest
+    lea rdi, [rsp+48]
+    mov rsi, [rsp+16]
+    call .Lsa_b64_20
+    mov rcx, [rsp+32]
+    mov qword ptr [rcx], 28
+    xor eax, eax
+    add rsp, 96
+    ret
+.Lwsak_trunc:
+    mov eax, 9
+    add rsp, 96
+    ret
+.Lwsak_nomem:
+    mov eax, 5
+    add rsp, 96
+    ret
+.Lwsak_bad1:
+    mov eax, 1
+    add rsp, 96
+    ret"#;
+    pub const T4_0028: &str = r#"sa_thread_local_supported:
+    test rdi, rdi
+    jz .Ltls_bad
+    mov dword ptr [rdi], 1
+    xor eax, eax
+    ret
+.Ltls_bad:
+    mov eax, -22
+    ret"#;
+    pub const T4_0029: &str = r#"sa_thread_local_slot:
+    sub rsp, 40
+    mov [rsp], rdi
+    mov rax, rdi
+    mov rcx, rax
+    shr rcx, 32
+    xor rax, rcx
+    and rax, 63
+    mov [rsp+8], rax
+    mov qword ptr [rsp+16], 0
+.Lts_loop:
+    mov rax, [rsp+8]
+    lea rcx, [rax+rax*2]
+    shl rcx, 3
+    lea rdx, [rip + sa_tl_table]
+    add rdx, rcx
+    cmp byte ptr [rdx+16], 0
+    jne .Lts_checkkey
+    mov rax, [rsp]
+    mov [rdx], rax
+    mov qword ptr [rdx+8], 0
+    mov byte ptr [rdx+16], 1
+    lea rax, [rdx+8]
+    add rsp, 40
+    ret
+.Lts_checkkey:
+    mov rax, [rdx]
+    cmp rax, [rsp]
+    je .Lts_found
+    mov rax, [rsp+8]
+    inc rax
+    and rax, 63
+    mov [rsp+8], rax
+    inc qword ptr [rsp+16]
+    cmp qword ptr [rsp+16], 64
+    jb .Lts_loop
+    lea rax, [rip + sa_tl_table + 8]
+    add rsp, 40
+    ret
+.Lts_found:
+    lea rax, [rdx+8]
+    add rsp, 40
+    ret"#;
+    pub const T4_0030: &str = r#"sa_crypto_random_bytes:
+    test rsi, rsi
+    jz .Lcr_ok0
+    test rdi, rdi
+    jz .Lcr_bad1
+    sub rsp, 32
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov qword ptr [rsp+16], 0
+.Lcr_loop:
+    mov rax, [rsp+16]
+    cmp rax, [rsp+8]
+    jae .Lcr_done
+    mov rdi, [rsp]
+    add rdi, rax
+    mov rsi, [rsp+8]
+    sub rsi, rax
+    xor edx, edx
+    mov eax, 318
+    syscall
+    cmp rax, 0
+    jle .Lcr_err6
+    add [rsp+16], rax
+    jmp .Lcr_loop
+.Lcr_done:
+    xor eax, eax
+    add rsp, 32
+    ret
+.Lcr_err6:
+    mov eax, 6
+    add rsp, 32
+    ret
+.Lcr_ok0:
+    xor eax, eax
+    ret
+.Lcr_bad1:
+    mov eax, 1
+    ret"#;
+    pub const T4_0031: &str = r#"sa_crypto_timing_safe_equal:
+    test r8, r8
+    jz .Ltse_bad1
+    sub rsp, 32
+    mov [rsp+24], r8
+    mov dword ptr [r8], 0
+    test rsi, rsi
+    jz .Ltse_achecked
+    test rdi, rdi
+    jz .Ltse_bad1b
+.Ltse_achecked:
+    test rcx, rcx
+    jz .Ltse_bchecked
+    test rdx, rdx
+    jz .Ltse_bad1b
+.Ltse_bchecked:
+    cmp rsi, rcx
+    jne .Ltse_done0
+    xor ecx, ecx
+    xor r9d, r9d
+.Ltse_loop:
+    cmp r9, rsi
+    jae .Ltse_fin
+    movzx eax, byte ptr [rdi+r9]
+    movzx r10d, byte ptr [rdx+r9]
+    xor eax, r10d
+    or ecx, eax
+    inc r9
+    jmp .Ltse_loop
+.Ltse_fin:
+    test ecx, ecx
+    jnz .Ltse_done0
+    mov rcx, [rsp+24]
+    mov dword ptr [rcx], 1
+.Ltse_done0:
+    xor eax, eax
+    add rsp, 32
+    ret
+.Ltse_bad1b:
+    mov eax, 1
+    add rsp, 32
+    ret
+.Ltse_bad1:
+    mov eax, 1
+    ret"#;

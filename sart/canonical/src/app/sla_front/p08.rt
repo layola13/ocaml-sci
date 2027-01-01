@@ -1,0 +1,825 @@
+// sart round17 line5 regen: app::sla_front piece 8/14
+use super::*;
+use std::collections::HashMap;
+    impl Lower {
+        // construct enum value from already-generated payload
+        // values; result is a zero-filled temp slot (tag word
+        // + payload words), owned=false, in live_temps
+        pub fn gen_enum_ctor(&mut self, nd: i64, etstr: &str,
+                             variant: &str,
+                             vals: Vec<Val>) -> Val {
+            self.ensure_type(etstr);
+            let info = match self.enum_info(etstr) {
+                Some(e) => e,
+                None => {
+                    self.fail(nd, format!(
+                        "type '{}' is not declared in this \
+                         program", etstr));
+                    let r = self.fresh();
+                    self.emit(&format!("{} = add 0, 0", r));
+                    return val(r, TY_I64);
+                }
+            };
+            let mut vidx: i64 = -1;
+            let mut payload: Vec<String> = Vec::new();
+            let mut i: usize = 0;
+            while i < info.variants.len() {
+                if info.variants[i].name == variant {
+                    vidx = i as i64;
+                    payload = info.variants[i].payload.clone();
+                }
+                i += 1;
+            }
+            if vidx < 0 {
+                self.fail(nd, format!(
+                    "enum '{}' has no variant '{}'",
+                    etstr, variant));
+                vidx = 0;
+            }
+            if vals.len() != payload.len() {
+                self.fail(nd, format!(
+                    "variant '{}::{}' expects {} arguments, \
+                     got {}", etstr, variant, payload.len(),
+                    vals.len()));
+            }
+            let words = self.enum_words(etstr);
+            let alloc_w = if words < 16 { 16 } else { words };
+            let slot = self.fresh();
+            self.emit(&format!("{} = stack_alloc {}", slot,
+                               alloc_w * 8));
+            self.live_temps.push(slot.clone());
+            let mut z: i64 = 0;
+            while z < alloc_w {
+                self.emit(&format!("store {}+{}, 0 as i64",
+                                   slot, z * 8));
+                z += 1;
+            }
+            self.emit(&format!("store {}+0, {} as i64", slot,
+                               vidx));
+            let mut off: i64 = 1;
+            let mut j: usize = 0;
+            while j < vals.len() && j < payload.len() {
+                let pt = payload[j].clone();
+                let pw = self.words_of(ty_of_tstr(&pt), &pt,
+                                       TY_UNKNOWN, 0);
+                let v = vals[j].clone();
+                self.store_val(nd, &slot, off, v,
+                               ty_of_tstr(&pt), &pt,
+                               TY_UNKNOWN, 0);
+                off += pw;
+                j += 1;
+            }
+            self.need_noop = true;
+            self.emit(sa_base::__INTERN_941);
+            let ty = self.resolve_ty(ty_of_tstr(etstr), etstr);
+            let mut o = val(slot, ty);
+            o.sname = String::from(etstr);
+            o.owned = false;
+            o
+        }
+        pub fn gen_path(&mut self, nd: i64, node: &Node) -> Val {
+            let pos = match node.s.find(sa_base::__INTERN_1647) {
+                Some(i) => i,
+                None => 0,
+            };
+            let head = String::from(&node.s[0..pos]);
+            let variant = String::from(&node.s[pos + 2..]);
+            if head == sa_base::__INTERN_1923 || head == sa_base::__INTERN_2206
+                || head == sa_base::__INTERN_2192 || head == sa_base::__INTERN_1444 {
+                return self.gen_async_path(nd, node, &head,
+                                           &variant);
+            }
+            if head == sa_base::__INTERN_2161 && variant == "new" {
+                return self.gen_vec_new(nd);
+            }
+            if head == sa_base::__INTERN_2161 {
+                self.fail(nd, format!(
+                    "Vec has no associated function '{}' (Vec::new() \
+                     is the constructor)", variant));
+                let r = self.fresh();
+                self.emit(&format!("{} = add 0, 0", r));
+                return val(r, TY_I64);
+            }
+            if let Some(v) = self.gen_assoc_path(nd, node,
+                                                 &head,
+                                                 &variant) {
+                return v;
+            }
+            let mut vals: Vec<Val> = Vec::new();
+            let mut i: usize = 0;
+            while i < node.kids.len() {
+                vals.push(self.gen_expr(node.kids[i]));
+                i += 1;
+            }
+            // generic enum template head: infer type args
+            // from payload argument types
+            let mut etstr = head.clone();
+            if tstr_args(&head).is_empty() {
+                if let Some(ti) = self.enum_idx.get(&head).cloned() {
+                    let tmpl = self.enums[ti as usize].clone();
+                    if !tmpl.tparams.is_empty() {
+                        let mut bindings: Vec<String> =
+                            vec![String::new();
+                                 tmpl.tparams.len()];
+                        let mut vi: usize = 0;
+                        while vi < tmpl.variants.len() {
+                            if tmpl.variants[vi].name == variant {
+                                let mut j: usize = 0;
+                                while j < vals.len()
+                                    && j < tmpl.variants[vi]
+                                        .payload.len() {
+                                    let at = tstr_of(
+                                        vals[j].ty, &vals[j].sname,
+                                        vals[j].elem, vals[j].len);
+                                    let pat = tmpl.variants[vi]
+                                        .payload[j].clone();
+                                    let _ = infer_tstr(
+                                        &pat, &at, &tmpl.tparams,
+                                        &mut bindings);
+                                    j += 1;
+                                }
+                            }
+                            vi += 1;
+                        }
+                        let mut bi: usize = 0;
+                        while bi < bindings.len() {
+                            if bindings[bi].is_empty() {
+                                bindings[bi] =
+                                    String::from(sa_base::__INTERN_812);
+                            }
+                            bi += 1;
+                        }
+                        etstr = format!("{}<{}>", head,
+                                        bindings.join(","));
+                    }
+                }
+            }
+            self.gen_enum_ctor(nd, &etstr, &variant, vals)
+        }
+        pub fn gen_match(&mut self, nd: i64,
+                         node: &Node) -> Val {
+            let scrut0 = self.gen_expr(node.a);
+            let scrut = if scrut0.ty == TY_REF {
+                let inner = elem_tstr(&scrut0.sname);
+                let mut o = val(scrut0.reg.clone(),
+                                ty_of_tstr(&inner));
+                o.sname = inner;
+                o.owned = false;
+                o
+            } else { scrut0 };
+            let etstr = scrut.sname.clone();
+            let info = match self.enum_info(&etstr) {
+                Some(e) => e,
+                None => {
+                    self.fail(nd, format!(
+                        "match scrutinee of type {} is outside \
+                         the sart build-sla subset (enum/Option/\
+                         Result only)",
+                        tstr_of(scrut.ty, &scrut.sname,
+                                scrut.elem, scrut.len)));
+                    let r = self.fresh();
+                    self.emit(&format!("{} = add 0, 0", r));
+                    return val(r, TY_I64);
+                }
+            };
+            let mut covered: Vec<bool> =
+                vec![false; info.variants.len()];
+            let mut has_wild = false;
+            let mut ai: usize = 0;
+            while ai < node.kids.len() {
+                let arm = self.nodes[node.kids[ai] as usize]
+                    .clone();
+                if arm.s == "_" {
+                    if arm.b < 0 { has_wild = true; }
+                } else if arm.b < 0 {
+                    let vname = match arm.s.find(sa_base::__INTERN_1647) {
+                        Some(i) => String::from(&arm.s[i + 2..]),
+                        None => arm.s.clone(),
+                    };
+                    let mut vi: usize = 0;
+                    while vi < info.variants.len() {
+                        if info.variants[vi].name == vname {
+                            covered[vi] = true;
+                        }
+                        vi += 1;
+                    }
+                }
+                ai += 1;
+            }
+            if !has_wild {
+                let mut missing = String::new();
+                let mut vi: usize = 0;
+                while vi < info.variants.len() {
+                    if !covered[vi] {
+                        if !missing.is_empty() {
+                            missing.push_str(sa_base::__INTERN_85);
+                        }
+                        missing.push_str(&info.variants[vi].name);
+                    }
+                    vi += 1;
+                }
+                if !missing.is_empty() {
+                    self.fail(nd, format!(
+                        "non-exhaustive match on enum '{}': \
+                         variant(s) {} not covered by an \
+                         unguarded arm (add arms or a _ arm)",
+                        etstr, missing));
+                }
+            }
+            let slot = self.fresh();
+            self.emit(&format!("{} = stack_alloc 256", slot));
+            let tag = self.load_word(&scrut.reg, 0, TY_I64);
+            let l_join = self.fresh_label("MATCH_JOIN");
+            let l_dead = self.fresh_label("MATCH_DEAD");
+            let mut rty = TY_VOID;
+            let mut rsname = String::new();
+            let mut relem = TY_UNKNOWN;
+            let mut rlen: i64 = 0;
+            let mut any_fall = false;
+            let mut i: usize = 0;
+            while i < node.kids.len() {
+                let arm = self.nodes[node.kids[i] as usize]
+                    .clone();
+                let last = i + 1 == node.kids.len();
+                let l_body = self.fresh_label("MATCH_ARM");
+                let l_next = if last { l_dead.clone() } else {
+                    self.fresh_label("MATCH_CHK")
+                };
+                let vname = match arm.s.find(sa_base::__INTERN_1647) {
+                    Some(x) => String::from(&arm.s[x + 2..]),
+                    None => arm.s.clone(),
+                };
+                let mut payload: Vec<String> = Vec::new();
+                let mut vidx: i64 = -1;
+                let mut vi: usize = 0;
+                while vi < info.variants.len() {
+                    if info.variants[vi].name == vname {
+                        vidx = vi as i64;
+                        payload = info.variants[vi].payload
+                            .clone();
+                    }
+                    vi += 1;
+                }
+                if arm.s == "_" {
+                    self.emit(&format!("jmp {}", l_body));
+                    self.emit_label(&l_body);
+                    self.gen_match_arm(nd, &arm, &scrut,
+                                       &payload, &slot,
+                                       &l_join, &l_next,
+                                       i == 0, &mut rty,
+                                       &mut rsname, &mut relem,
+                                       &mut rlen, &mut any_fall);
+                } else {
+                    if vidx < 0 {
+                        self.fail(nd, format!(
+                            "enum '{}' has no variant '{}'",
+                            etstr, vname));
+                        vidx = 0;
+                    }
+                    let cmp = self.fresh();
+                    self.emit(&format!("{} = eq {}, {}", cmp,
+                                       tag.reg, vidx));
+                    let l_cnext = self.fresh_label("MATCH_CN");
+                    self.emit(&format!("br {} -> {}, {}", cmp,
+                                       l_body, l_cnext));
+                    self.emit_label(&l_body);
+                    self.emit(&format!("!{}", cmp));
+                    self.gen_match_arm(nd, &arm, &scrut,
+                                       &payload, &slot,
+                                       &l_join, &l_next,
+                                       i == 0, &mut rty,
+                                       &mut rsname, &mut relem,
+                                       &mut rlen, &mut any_fall);
+                    self.emit_label(&l_cnext);
+                    self.emit(&format!("!{}", cmp));
+                    self.emit(&format!("jmp {}", l_next));
+                }
+                if !last {
+                    self.emit_label(&l_next);
+                }
+                i += 1;
+            }
+            self.emit_label(&l_dead);
+            self.emit(sa_base::__INTERN_1865);
+            self.terminated = true;
+            if !any_fall {
+                self.terminated = true;
+                let mut o = val(String::new(), rty);
+                o.sname = rsname;
+                o.owned = false;
+                return o;
+            }
+            self.emit_label(&l_join);
+            self.emit(&format!("!{}", tag.reg));
+            if is_agg(rty) {
+                let o = self.copy_agg_out(&slot, rty, &rsname,
+                                          relem, rlen);
+                self.emit(&format!("!{}", slot));
+                return o;
+            }
+            let o = self.load_val(&slot, 0, rty, &rsname,
+                                  relem, rlen);
+            self.emit(&format!("!{}", slot));
+            o
+        }
+        pub fn gen_match_arm(&mut self, nd: i64, arm: &Node,
+                             scrut: &Val,
+                             payload: &Vec<String>,
+                             slot: &str, l_join: &str,
+                             l_next: &str, first: bool,
+                             rty: &mut i64, rsname: &mut String,
+                             relem: &mut i64, rlen: &mut i64,
+                             any_fall: &mut bool) {
+            let tmark = self.live_temps.len();
+            let mark = self.vars.len();
+            let mut off: i64 = 1;
+            let mut bi: usize = 0;
+            while bi < arm.kids.len() {
+                let bnode = arm.kids[bi];
+                let bn = self.nodes[bnode as usize].clone();
+                let pt = if bi < payload.len() {
+                    payload[bi].clone()
+                } else { String::from(sa_base::__INTERN_812) };
+                let pw = self.words_of(ty_of_tstr(&pt), &pt,
+                                       TY_UNKNOWN, 0);
+                if bn.s != "_" {
+                    let si = match self.let_slot.get(&bnode) {
+                        Some(x) => *x,
+                        None => -1,
+                    };
+                    if si >= 0 {
+                        let sreg = self.slots[si as usize]
+                            .reg.clone();
+                        {
+                            let sl = &mut self.slots[si as usize];
+                            sl.ty = ty_of_tstr(&pt);
+                            sl.sname = pt.clone();
+                            sl.elem = TY_UNKNOWN;
+                            sl.len = 0;
+                        }
+                        let mut w: i64 = 0;
+                        while w < pw {
+                            let t = self.load_word(&scrut.reg,
+                                                   off + w,
+                                                   TY_I64);
+                            self.store_word(&sreg, w, &t);
+                            self.release_val(&t);
+                            w += 1;
+                        }
+                        self.vars.push((bn.s.clone(), si,
+                                        self.depth + 1));
+                    }
+                }
+                off += pw;
+                bi += 1;
+            }
+            if arm.b >= 0 {
+                let g = self.gen_expr(arm.b);
+                let g = self.coerce(nd, g, TY_BOOL, "");
+                let l_val = self.fresh_label("MATCH_VAL");
+                let l_gnext = self.fresh_label("MATCH_GN");
+                self.emit(&format!("br {} -> {}, {}", g.reg,
+                                   l_val, l_gnext));
+                self.emit_label(&l_gnext);
+                self.emit(&format!("!{}", g.reg));
+                self.emit(&format!("jmp {}", l_next));
+                self.emit_label(&l_val);
+                self.emit(&format!("!{}", g.reg));
+            }
+            let v = self.gen_block_value(arm.a);
+            self.vars.truncate(mark);
+            let term = self.terminated;
+            if first {
+                *rty = v.ty;
+                *rsname = v.sname.clone();
+                *relem = v.elem;
+                *rlen = v.len;
+            }
+            if !term {
+                *any_fall = true;
+                self.store_val(nd, slot, 0, v, *rty,
+                               &rsname.clone(), *relem, *rlen);
+                self.release_temps_from(tmark);
+                self.emit(&format!("jmp {}", l_join));
+                self.terminated = true;
+            } else {
+                self.live_temps.truncate(tmark);
+            }
+        }
+    }
+
+
+    // ---- round13: Vec / Option / Result methods, refs ----
+    // Vec value = 1 word pointer to heap header {buf,len,cap}
+    // (shared on copy, like oracle); elements are word-packed.
+    impl Lower {
+        pub fn gen_vec_new(&mut self, nd: i64) -> Val {
+            let _ = nd;
+            self.need_vec = true;
+            let r = self.fresh();
+            self.emit(&format!("{} = stack_alloc 24", r));
+            self.live_temps.push(r.clone());
+            self.emit(&format!("store {}+0, 0 as i64", r));
+            self.emit(&format!("store {}+8, 0 as i64", r));
+            self.emit(&format!("store {}+16, 0 as i64", r));
+            let mut o = val(r, TY_VEC);
+            o.sname = String::from(sa_base::__INTERN_2338);
+            o.owned = false;
+            o
+        }
+        pub fn vec_bounds(&mut self, hdr: &str, idx: &str) {
+            let len = self.load_word(hdr, 1, TY_I64);
+            let c = self.fresh();
+            self.emit(&format!("{} = ult {}, {}", c, idx,
+                               len.reg));
+            self.release_val(&len);
+            let l_ok = self.fresh_label("VEC_OK");
+            let l_bad = self.fresh_label("VEC_OOB");
+            self.emit(&format!("br {} -> {}, {}", c, l_ok,
+                               l_bad));
+            self.emit_label(&l_bad);
+            self.emit(&format!("!{}", c));
+            self.emit("panic(160)");
+            self.terminated = true;
+            self.emit_label(&l_ok);
+            self.emit(&format!("!{}", c));
+        }
+        // element address reg for vec header + index reg;
+        // caller releases returned reg
+        pub fn vec_elem_ptr(&mut self, hdr: &str, idx: &str,
+                            ew: i64) -> String {
+            let buf = self.load_word(hdr, 0, TY_PTR);
+            let off = self.fresh();
+            self.emit(&format!("{} = mul {}, {}", off, idx,
+                               ew * 8));
+            let p = self.fresh();
+            self.emit(&format!("{} = ptr_add {}, {}", p,
+                               buf.reg, off));
+            self.emit(&format!("!{}", off));
+            self.release_val(&buf);
+            p
+        }
+        pub fn gen_ref(&mut self, nd: i64, node: &Node) -> Val {
+            // &mut *r reborrows the pointer value directly
+            let inner = self.nodes[node.a as usize].clone();
+            if inner.kind == K_DEREF {
+                let v = self.gen_expr(inner.a);
+                if v.ty == TY_REF {
+                    let mut o = val(v.reg.clone(), TY_REF);
+                    o.sname = if node.n == 1 {
+                        format!("&mut {}",
+                                elem_tstr(&v.sname))
+                    } else { v.sname.clone() };
+                    o.owned = v.owned;
+                    return o;
+                }
+                self.release_val(&v);
+            }
+            let (base, off, ty, sname, elem, len, extra) =
+                self.gen_target(nd, node.a);
+            let addr = if off == 0 { base.clone() } else {
+                let p = self.fresh();
+                self.emit(&format!("{} = ptr_add {}, {}", p,
+                                   base, off * 8));
+                p
+            };
+            let mut i: usize = 0;
+            while i < extra.len() {
+                if extra[i] != addr {
+                    self.emit(&format!("!{}", extra[i]));
+                }
+                i += 1;
+            }
+            let inner_t = tstr_of(ty, &sname, elem, len);
+            let mut o = val(addr.clone(), TY_REF);
+            o.sname = if node.n == 1 {
+                format!("&mut {}", inner_t)
+            } else {
+                format!("&{}", inner_t)
+            };
+            // slot-base address is borrowed; computed ptr and
+            // target-temp ptr are owned temps
+            o.owned = off != 0 || extra.contains(&addr);
+            o
+        }
+        pub fn gen_deref(&mut self, nd: i64,
+                         node: &Node) -> Val {
+            let v = self.gen_expr(node.a);
+            if v.ty != TY_REF {
+                self.fail(nd, format!(
+                    "dereference of a non-reference value of \
+                     type {}", ty_name(v.ty)));
+                self.release_val(&v);
+                let r = self.fresh();
+                self.emit(&format!("{} = add 0, 0", r));
+                return val(r, TY_I64);
+            }
+            let inner = elem_tstr(&v.sname);
+            let ity = self.resolve_ty(ty_of_tstr(&inner),
+                                      &inner);
+            if is_agg(ity) || ity == TY_STR {
+                let mut o = val(v.reg.clone(), ity);
+                o.sname = inner;
+                o.owned = false;
+                return o;
+            }
+            let o = self.load_val(&v.reg, 0, ity, &inner,
+                                  TY_UNKNOWN, 0);
+            self.release_val(&v);
+            o
+        }
+        pub fn gen_method(&mut self, nd: i64,
+                          node: &Node) -> Val {
+            let recv0 = self.gen_expr(node.a);
+            let recv = if recv0.ty == TY_REF {
+                let inner = elem_tstr(&recv0.sname);
+                let ity = self.resolve_ty(ty_of_tstr(&inner),
+                                          &inner);
+                if is_agg(ity) {
+                    let mut o = val(recv0.reg.clone(), ity);
+                    o.sname = inner;
+                    o.owned = false;
+                    o
+                } else {
+                    let o = self.load_val(&recv0.reg, 0, ity,
+                                          &inner, TY_UNKNOWN, 0);
+                    self.release_val(&recv0);
+                    o
+                }
+            } else { recv0 };
+            match recv.ty {
+                TY_VEC => self.gen_vec_method(nd, node, recv),
+                TY_OPTION | TY_RESULT =>
+                    self.gen_opt_method(nd, node, recv),
+                TY_STRUCT | TY_ENUM =>
+                    self.gen_user_method(nd, node, recv),
+                TY_STR if node.s == "len" && node.kids.is_empty() => {
+                    let o = val(recv.reg2.clone(), TY_I64);
+                    self.emit(&format!("!{}", recv.reg));
+                    o
+                }
+                _ => {
+                    self.fail(nd, format!(
+                        "method call on a value of type {}; \
+                         methods exist only on struct/enum/\
+                         Vec/map/set types in sla unit 10",
+                        tstr_of(recv.ty, &recv.sname, recv.elem,
+                                recv.len)));
+                    self.release_val(&recv);
+                    let r = self.fresh();
+                    self.emit(&format!("{} = add 0, 0", r));
+                    val(r, TY_I64)
+                }
+            }
+        }
+        pub fn gen_vec_method(&mut self, nd: i64, node: &Node,
+                              recv: Val) -> Val {
+            self.need_vec = true;
+            let et = elem_tstr(&recv.sname);
+            let ety = self.resolve_ty(ty_of_tstr(&et), &et);
+            let ew = self.words_of(ety, &et, TY_UNKNOWN, 0);
+            let hdr = recv.reg.clone();
+            match node.s.as_str() {
+                "len" => {
+                    let o = self.load_word(&hdr, 1, TY_I64);
+                    self.release_val(&recv);
+                    o
+                }
+                sa_base::__INTERN_459 => {
+                    if node.kids.len() == 1 {
+                        let an = self.nodes[node.kids[0]
+                            as usize].clone();
+                        if an.kind == K_VAR && an.s == sa_base::__INTERN_1297 {
+                            self.fail(nd, String::from(
+                                "cannot infer the payload type \
+                                 of None (annotate the binding)"));
+                        }
+                    }
+                    if node.kids.len() != 1 {
+                        self.fail(nd, String::from(
+                            "Vec::push expects one argument"));
+                    }
+                    let v = self.gen_expr(node.kids[0]);
+                    if ew == 1 {
+                        // single-word element by value (a
+                        // mid-function stack_alloc spill slot
+                        // trips a backend slot miscompile when
+                        // several let slots coexist)
+                        let v2 = self.coerce(nd, v, ety, &et);
+                        let v2 = self.materialize(v2);
+                        self.emit(&format!(
+                            "call @sla_vec_push1({}, {})",
+                            hdr, v2.reg));
+                        self.release_val(&v2);
+                    } else {
+                        let v2 = self.coerce(nd, v, ety, &et);
+                        self.emit(&format!(
+                            "call @sla_vec_push({}, {}, {})",
+                            hdr, v2.reg, ew * 8));
+                    }
+                    self.release_val(&recv);
+                    let r = self.fresh();
+                    self.emit(&format!("{} = add 0, 0", r));
+                    val(r, TY_VOID)
+                }
+                sa_base::__INTERN_1142 => {
+                    let ot = format!("Option<{}>", et);
+                    let words = self.enum_words(&ot);
+                    let alloc_w = if words < 16 { 16 }
+                        else { words };
+                    let slot = self.fresh();
+                    self.emit(&format!("{} = stack_alloc {}",
+                                       slot, alloc_w * 8));
+                    self.live_temps.push(slot.clone());
+                    let mut z: i64 = 0;
+                    while z < alloc_w {
+                        self.emit(&format!(
+                            "store {}+{}, 0 as i64", slot, z * 8));
+                        z += 1;
+                    }
+                    let len = self.load_word(&hdr, 1, TY_I64);
+                    let c = self.fresh();
+                    self.emit(&format!("{} = eq {}, 0", c,
+                                       len.reg));
+                    let l_empty = self.fresh_label("POP_NONE");
+                    let l_full = self.fresh_label("POP_SOME");
+                    let l_join = self.fresh_label("POP_JOIN");
+                    self.emit(&format!("br {} -> {}, {}", c,
+                                       l_empty, l_full));
+                    self.emit_label(&l_empty);
+                    self.emit(&format!("!{}", c));
+                    self.release_val(&len);
+                    self.emit(&format!(
+                        "store {}+0, 1 as i64", slot));
+                    self.emit(&format!("jmp {}", l_join));
+                    self.emit_label(&l_full);
+                    self.emit(&format!("!{}", c));
+                    let nl = self.fresh();
+                    self.emit(&format!("{} = sub {}, 1", nl,
+                                       len.reg));
+                    self.release_val(&len);
+                    self.emit(&format!(
+                        "store {}+8, {} as i64", hdr, nl));
+                    let p = self.vec_elem_ptr(&hdr, &nl, ew);
+                    self.emit(&format!("!{}", nl));
+                    let mut w: i64 = 0;
+                    while w < ew {
+                        let t = self.load_word(&p, w, TY_I64);
+                        self.store_word(&slot, 1 + w, &t);
+                        self.release_val(&t);
+                        w += 1;
+                    }
+                    self.emit(&format!("jmp {}", l_join));
+                    self.emit_label(&l_join);
+                    self.release_val(&recv);
+                    let mut o = val(slot, TY_OPTION);
+                    o.sname = ot;
+                    o.owned = false;
+                    o
+                }
+                "remove" => {
+                    let idx = self.gen_expr(node.kids[0]);
+                    let idx = self.materialize(idx);
+                    self.vec_bounds(&hdr, &idx.reg);
+                    let slot = self.fresh();
+                    self.emit(&format!("{} = stack_alloc {}",
+                                       slot, ew * 8));
+                    self.live_temps.push(slot.clone());
+                    self.emit(&format!(
+                        "call @sla_vec_remove({}, {}, {}, {})",
+                        hdr, idx.reg, ew * 8, slot));
+                    self.release_val(&idx);
+                    self.release_val(&recv);
+                    self.load_val(&slot, 0, ety, &et,
+                                  TY_UNKNOWN, 0)
+                }
+                "clone" => {
+                    let r = self.fresh();
+                    self.emit(&format!("{} = stack_alloc 24", r));
+                    self.live_temps.push(r.clone());
+                    self.emit(&format!(
+                        "call @sla_vec_clone({}, {}, {})",
+                        r, hdr, ew * 8));
+                    self.release_val(&recv);
+                    let mut o = val(r, TY_VEC);
+                    o.sname = recv.sname.clone();
+                    o.owned = false;
+                    o
+                }
+                "iter" => {
+                    self.fail(nd, String::from(
+                        "Vec::iter is only supported as a for \
+                         loop iterable in the sart build-sla \
+                         subset"));
+                    self.release_val(&recv);
+                    let r = self.fresh();
+                    self.emit(&format!("{} = add 0, 0", r));
+                    val(r, TY_I64)
+                }
+                _ => {
+                    self.fail(nd, format!(
+                        "Vec has no method '{}' (the Vec method \
+                         surface is push, len, clone, remove, \
+                         iter and pop().unwrap())", node.s));
+                    self.release_val(&recv);
+                    let r = self.fresh();
+                    self.emit(&format!("{} = add 0, 0", r));
+                    val(r, TY_I64)
+                }
+            }
+        }
+        pub fn gen_opt_method(&mut self, nd: i64, node: &Node,
+                              recv: Val) -> Val {
+            let is_opt = recv.ty == TY_OPTION;
+            let args = tstr_args(&recv.sname);
+            let pt = if args.is_empty() {
+                String::from(sa_base::__INTERN_812)
+            } else { args[0].clone() };
+            let pty = self.resolve_ty(ty_of_tstr(&pt), &pt);
+            let tag = self.load_word(&recv.reg, 0, TY_I64);
+            match node.s.as_str() {
+                "is_some" | "is_ok" => {
+                    let r = self.fresh();
+                    self.emit(&format!("{} = eq {}, 0", r,
+                                       tag.reg));
+                    self.release_val(&tag);
+                    val(r, TY_BOOL)
+                }
+                "is_none" | "is_err" => {
+                    let r = self.fresh();
+                    self.emit(&format!("{} = ne {}, 0", r,
+                                       tag.reg));
+                    self.release_val(&tag);
+                    val(r, TY_BOOL)
+                }
+                "unwrap" => {
+                    let c = self.fresh();
+                    self.emit(&format!("{} = eq {}, 0", c,
+                                       tag.reg));
+                    self.release_val(&tag);
+                    let l_ok = self.fresh_label("UNWRAP_OK");
+                    let l_bad = self.fresh_label("UNWRAP_BAD");
+                    self.emit(&format!("br {} -> {}, {}", c,
+                                       l_ok, l_bad));
+                    self.emit_label(&l_bad);
+                    self.emit(&format!("!{}", c));
+                    self.emit(sa_base::__INTERN_1865);
+                    self.terminated = true;
+                    self.emit_label(&l_ok);
+                    self.emit(&format!("!{}", c));
+                    self.load_val(&recv.reg, 1, pty, &pt,
+                                  TY_UNKNOWN, 0)
+                }
+                "unwrap_or" => {
+                    let pw = self.words_of(pty, &pt,
+                                           TY_UNKNOWN, 0);
+                    let alloc_w = if pw < 16 { 16 } else { pw };
+                    let slot = self.fresh();
+                    self.emit(&format!("{} = stack_alloc {}",
+                                       slot, alloc_w * 8));
+                    self.live_temps.push(slot.clone());
+                    let c = self.fresh();
+                    self.emit(&format!("{} = eq {}, 0", c,
+                                       tag.reg));
+                    self.release_val(&tag);
+                    let l_some = self.fresh_label("UOR_SOME");
+                    let l_none = self.fresh_label("UOR_NONE");
+                    let l_join = self.fresh_label("UOR_JOIN");
+                    self.emit(&format!("br {} -> {}, {}", c,
+                                       l_some, l_none));
+                    self.emit_label(&l_some);
+                    self.emit(&format!("!{}", c));
+                    let mut w: i64 = 0;
+                    while w < pw {
+                        let t = self.load_word(&recv.reg, 1 + w,
+                                               TY_I64);
+                        self.store_word(&slot, w, &t);
+                        self.release_val(&t);
+                        w += 1;
+                    }
+                    self.emit(&format!("jmp {}", l_join));
+                    self.emit_label(&l_none);
+                    self.emit(&format!("!{}", c));
+                    let v = self.gen_expr(node.kids[0]);
+                    self.store_val(nd, &slot, 0, v, pty, &pt,
+                                   TY_UNKNOWN, 0);
+                    self.emit(&format!("jmp {}", l_join));
+                    self.emit_label(&l_join);
+                    let _ = is_opt;
+                    self.load_val(&slot, 0, pty, &pt,
+                                  TY_UNKNOWN, 0)
+                }
+                _ => {
+                    self.fail(nd, format!(
+                        "{} has no method '{}' in the sart \
+                         build-sla subset",
+                        if is_opt { sa_base::__INTERN_1687 } else { sa_base::__INTERN_1914 },
+                        node.s));
+                    self.release_val(&tag);
+                    let r = self.fresh();
+                    self.emit(&format!("{} = add 0, 0", r));
+                    val(r, TY_I64)
+                }
+            }
+        }
+    }

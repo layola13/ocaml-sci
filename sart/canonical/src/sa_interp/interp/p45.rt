@@ -1,0 +1,910 @@
+// sart round17 line5 regen: sa_interp::interp piece 45/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+pub fn keccak_sponge(rate: usize, suffix: u8, input: &Vec<u8>,
+                 out_len: usize) -> Vec<u8> {
+    let mut st: Vec<u64> = vec![0u64; 25];
+    let absorb = |st: &mut Vec<u64>, input: &Vec<u8>, off: usize,
+                  len: usize| {
+        let mut i: usize = 0;
+        while i < len {
+            st[i / 8] ^= (input[off + i] as u64) << (8 * (i % 8));
+            i += 1;
+        }
+    };
+    let n = input.len();
+    let mut pos: usize = 0;
+    while n - pos >= rate {
+        absorb(&mut st, input, pos, rate);
+        keccak_f1600(&mut st);
+        pos += rate;
+    }
+    let rem = n - pos;
+    absorb(&mut st, input, pos, rem);
+    st[rem / 8] ^= (suffix as u64) << (8 * (rem % 8));
+    let last = rate - 1;
+    st[last / 8] ^= 0x80u64 << (8 * (last % 8));
+    keccak_f1600(&mut st);
+    let mut out: Vec<u8> = vec![0u8; out_len];
+    let mut produced: usize = 0;
+    while produced < out_len {
+        let take = if rate < out_len - produced {
+            rate
+        } else {
+            out_len - produced
+        };
+        let mut i: usize = 0;
+        while i < take {
+            out[produced + i] = (st[i / 8] >> (8 * (i % 8))) as u8;
+            i += 1;
+        }
+        produced += take;
+        if produced < out_len {
+            keccak_f1600(&mut st);
+        }
+    }
+    out
+}
+
+pub fn sha3_256(data: &Vec<u8>) -> Vec<u8> {
+    keccak_sponge(136, 0x06, data, 32)
+}
+pub fn sha3_512(data: &Vec<u8>) -> Vec<u8> {
+    keccak_sponge(72, 0x06, data, 64)
+}
+pub fn shake128(data: &Vec<u8>, len: usize) -> Vec<u8> {
+    keccak_sponge(168, 0x1f, data, len)
+}
+pub fn shake256(data: &Vec<u8>, len: usize) -> Vec<u8> {
+    keccak_sponge(136, 0x1f, data, len)
+}
+
+pub fn mlk_modq(x: i64) -> i64 {
+    let r = x % 3329;
+    if r < 0 { r + 3329 } else { r }
+}
+
+pub fn mlk_bit_rev7(i: usize) -> usize {
+    let mut r: usize = 0;
+    let mut b: usize = 0;
+    while b < 7 {
+        if i & (1usize << b) != 0 {
+            r |= 1usize << (6 - b);
+        }
+        b += 1;
+    }
+    r
+}
+
+pub fn mlk_zeta_pow(i: usize) -> i64 {
+    let e = mlk_bit_rev7(i);
+    let mut acc: i64 = 1;
+    let mut j: usize = 0;
+    while j < e {
+        acc = (acc * 17) % 3329;
+        j += 1;
+    }
+    acc
+}
+
+pub fn mlk_ntt(f_in: &Vec<i64>) -> Vec<i64> {
+    let mut f = f_in.clone();
+    let mut len: usize = 128;
+    let mut kk: usize = 1;
+    while len >= 2 {
+        let mut start: usize = 0;
+        while start < 256 {
+            let zeta = mlk_zeta_pow(kk);
+            kk += 1;
+            let mut j: usize = start;
+            while j < start + len {
+                let t = (zeta * f[j + len]) % 3329;
+                f[j + len] = mlk_modq(f[j] - t);
+                f[j] = mlk_modq(f[j] + t);
+                j += 1;
+            }
+            start += 2 * len;
+        }
+        len /= 2;
+    }
+    f
+}
+
+pub fn mlk_ntt_inv(f_in: &Vec<i64>) -> Vec<i64> {
+    let mut f = f_in.clone();
+    let mut len: usize = 2;
+    let mut kk: usize = 127;
+    while len <= 128 {
+        let mut start: usize = 0;
+        while start < 256 {
+            let zeta = mlk_zeta_pow(kk);
+            kk -= 1;
+            let mut j: usize = start;
+            while j < start + len {
+                let t = f[j];
+                f[j] = mlk_modq(t + f[j + len]);
+                f[j + len] = (zeta * mlk_modq(f[j + len] - t)) % 3329;
+                j += 1;
+            }
+            start += 2 * len;
+        }
+        len *= 2;
+    }
+    let mut i: usize = 0;
+    while i < 256 {
+        f[i] = (f[i] * 3303) % 3329;
+        i += 1;
+    }
+    f
+}
+
+pub fn mlk_mul_ntt(a: &Vec<i64>, b: &Vec<i64>) -> Vec<i64> {
+    let mut c: Vec<i64> = vec![0i64; 256];
+    let mut i: usize = 0;
+    while i < 128 {
+        let e = 2 * mlk_bit_rev7(i) + 1;
+        let mut gamma: i64 = 1;
+        let mut j: usize = 0;
+        while j < e {
+            gamma = (gamma * 17) % 3329;
+            j += 1;
+        }
+        let a0 = a[2 * i];
+        let a1 = a[2 * i + 1];
+        let b0 = b[2 * i];
+        let b1 = b[2 * i + 1];
+        c[2 * i] = (a0 * b0 + (a1 * b1 % 3329) * gamma) % 3329;
+        c[2 * i + 1] = (a0 * b1 + a1 * b0) % 3329;
+        i += 1;
+    }
+    c
+}
+
+pub fn mlk_poly_add(a: &Vec<i64>, b: &Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = vec![0i64; 256];
+    let mut i: usize = 0;
+    while i < 256 {
+        out[i] = mlk_modq(a[i] + b[i]);
+        i += 1;
+    }
+    out
+}
+
+pub fn mlk_poly_sub(a: &Vec<i64>, b: &Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = vec![0i64; 256];
+    let mut i: usize = 0;
+    while i < 256 {
+        out[i] = mlk_modq(a[i] - b[i]);
+        i += 1;
+    }
+    out
+}
+
+pub fn mlk_sample_ntt(rho: &Vec<u8>, b1: u8, b2: u8) -> Vec<i64> {
+    let mut seed = rho.clone();
+    seed.push(b1);
+    seed.push(b2);
+    let mut out_len: usize = 1024;
+    loop {
+        let stream = shake128(&seed, out_len);
+        let mut f: Vec<i64> = vec![0i64; 256];
+        let mut j: usize = 0;
+        let mut pos: usize = 0;
+        while j < 256 && pos + 3 <= out_len {
+            let bb0 = stream[pos] as i64;
+            let bb1 = stream[pos + 1] as i64;
+            let bb2 = stream[pos + 2] as i64;
+            pos += 3;
+            let d1 = bb0 + 256 * (bb1 % 16);
+            let d2 = bb1 / 16 + 16 * bb2;
+            if d1 < 3329 && j < 256 {
+                f[j] = d1;
+                j += 1;
+            }
+            if d2 < 3329 && j < 256 {
+                f[j] = d2;
+                j += 1;
+            }
+        }
+        if j == 256 {
+            return f;
+        }
+        out_len *= 2;
+    }
+}
+
+pub fn mlk_sample_cbd(seed: &Vec<u8>, nonce: u8) -> Vec<i64> {
+    let mut input = seed.clone();
+    input.push(nonce);
+    let stream = shake256(&input, 128);
+    let mut out: Vec<i64> = vec![0i64; 256];
+    let mut i: usize = 0;
+    while i < 256 {
+        let bit = |idx: usize| -> i64 {
+            ((stream[idx / 8] >> (idx % 8)) & 1) as i64
+        };
+        let x = bit(4 * i) + bit(4 * i + 1);
+        let y = bit(4 * i + 2) + bit(4 * i + 3);
+        out[i] = mlk_modq(x - y);
+        i += 1;
+    }
+    out
+}
+
+pub fn mlk_compress(d: usize, x: i64) -> i64 {
+    let pow2d: i64 = 1i64 << d;
+    ((x * pow2d * 2 + 3329) / (2 * 3329)) % pow2d
+}
+
+pub fn mlk_decompress(d: usize, y: i64) -> i64 {
+    let pow2d: i64 = 1i64 << d;
+    (y * 3329 + pow2d / 2) / pow2d
+}
+
+pub fn mlk_byte_encode(d: usize, f: &Vec<i64>) -> Vec<u8> {
+    let mut out: Vec<u8> = vec![0u8; 32 * d];
+    let mut bitpos: usize = 0;
+    let mut i: usize = 0;
+    while i < 256 {
+        let v = if d == 12 {
+            f[i] % 3329
+        } else {
+            f[i] % (1i64 << d)
+        };
+        let mut b: usize = 0;
+        while b < d {
+            if (v >> b) & 1 != 0 {
+                let p = bitpos + b;
+                out[p / 8] |= 1u8 << (p % 8);
+            }
+            b += 1;
+        }
+        bitpos += d;
+        i += 1;
+    }
+    out
+}
+
+pub fn mlk_byte_decode(d: usize, s: &Vec<u8>, off: usize) -> Vec<i64> {
+    let mut out: Vec<i64> = vec![0i64; 256];
+    let mut i: usize = 0;
+    while i < 256 {
+        let mut v: i64 = 0;
+        let mut b: usize = 0;
+        while b < d {
+            let p = i * d + b;
+            let bit = (s[off + p / 8] >> (p % 8)) & 1;
+            v |= (bit as i64) << b;
+            b += 1;
+        }
+        out[i] = if d == 12 { v % 3329 } else { v };
+        i += 1;
+    }
+    out
+}
+
+pub fn mlk_encode_vec12(v: &Vec<Vec<i64>>) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < v.len() {
+        out = dsc_cat(&out, &mlk_byte_encode(12, &v[i]));
+        i += 1;
+    }
+    out
+}
+
+pub fn mlk_decode_vec12(s: &Vec<u8>, off: usize) -> Vec<Vec<i64>> {
+    let mut out: Vec<Vec<i64>> = Vec::new();
+    let mut i: usize = 0;
+    while i < 3 {
+        out.push(mlk_byte_decode(12, s, off + 384 * i));
+        i += 1;
+    }
+    out
+}
+
+pub fn mlk_matrix_a(rho: &Vec<u8>) -> Vec<Vec<Vec<i64>>> {
+    let mut out: Vec<Vec<Vec<i64>>> = Vec::new();
+    let mut i: usize = 0;
+    while i < 3 {
+        let mut row: Vec<Vec<i64>> = Vec::new();
+        let mut j: usize = 0;
+        while j < 3 {
+            row.push(mlk_sample_ntt(rho, j as u8, i as u8));
+            j += 1;
+        }
+        out.push(row);
+        i += 1;
+    }
+    out
+}
+
+pub fn mlk_kpke_keygen(rho: &Vec<u8>, sigma: &Vec<u8>)
+    -> (Vec<u8>, Vec<u8>) {
+    let a = mlk_matrix_a(rho);
+    let mut s_hat: Vec<Vec<i64>> = Vec::new();
+    let mut e_hat: Vec<Vec<i64>> = Vec::new();
+    let mut i: usize = 0;
+    while i < 3 {
+        s_hat.push(mlk_ntt(&mlk_sample_cbd(sigma, i as u8)));
+        e_hat.push(mlk_ntt(&mlk_sample_cbd(sigma, (3 + i) as u8)));
+        i += 1;
+    }
+    let mut t_hat: Vec<Vec<i64>> = Vec::new();
+    i = 0;
+    while i < 3 {
+        let mut acc = e_hat[i].clone();
+        let mut j: usize = 0;
+        while j < 3 {
+            acc = mlk_poly_add(&acc,
+                               &mlk_mul_ntt(&a[i][j], &s_hat[j]));
+            j += 1;
+        }
+        t_hat.push(acc);
+        i += 1;
+    }
+    (dsc_cat(&mlk_encode_vec12(&t_hat), rho),
+     mlk_encode_vec12(&s_hat))
+}
+
+pub fn mlk_map_poly(f: &Vec<i64>, d: usize, compress: bool)
+    -> Vec<i64> {
+    let mut out: Vec<i64> = vec![0i64; 256];
+    let mut i: usize = 0;
+    while i < 256 {
+        out[i] = if compress {
+            mlk_compress(d, f[i])
+        } else {
+            mlk_decompress(d, f[i])
+        };
+        i += 1;
+    }
+    out
+}
+
+pub fn mlk_kpke_encrypt(ek: &Vec<u8>, m: &Vec<u8>, coins: &Vec<u8>)
+    -> Vec<u8> {
+    let t_hat = mlk_decode_vec12(ek, 0);
+    let rho = dsc_sub(ek, 1152, 32);
+    let a = mlk_matrix_a(&rho);
+    let mut r_hat: Vec<Vec<i64>> = Vec::new();
+    let mut e1: Vec<Vec<i64>> = Vec::new();
+    let mut i: usize = 0;
+    while i < 3 {
+        r_hat.push(mlk_ntt(&mlk_sample_cbd(coins, i as u8)));
+        e1.push(mlk_sample_cbd(coins, (3 + i) as u8));
+        i += 1;
+    }
+    let e2 = mlk_sample_cbd(coins, 6);
+    let mut u: Vec<Vec<i64>> = Vec::new();
+    i = 0;
+    while i < 3 {
+        let mut acc: Vec<i64> = vec![0i64; 256];
+        let mut j: usize = 0;
+        while j < 3 {
+            acc = mlk_poly_add(&acc,
+                               &mlk_mul_ntt(&a[j][i], &r_hat[j]));
+            j += 1;
+        }
+        u.push(mlk_poly_add(&mlk_ntt_inv(&acc), &e1[i]));
+        i += 1;
+    }
+    let mu = mlk_map_poly(&mlk_byte_decode(1, m, 0), 1, false);
+    let mut acc: Vec<i64> = vec![0i64; 256];
+    let mut j: usize = 0;
+    while j < 3 {
+        acc = mlk_poly_add(&acc, &mlk_mul_ntt(&t_hat[j], &r_hat[j]));
+        j += 1;
+    }
+    let v = mlk_poly_add(&mlk_poly_add(&mlk_ntt_inv(&acc), &e2),
+                         &mu);
+    let mut c1: Vec<u8> = Vec::new();
+    i = 0;
+    while i < 3 {
+        c1 = dsc_cat(&c1, &mlk_byte_encode(
+            10, &mlk_map_poly(&u[i], 10, true)));
+        i += 1;
+    }
+    dsc_cat(&c1, &mlk_byte_encode(4, &mlk_map_poly(&v, 4, true)))
+}
+
+pub fn mlk_kpke_decrypt(dk_pke: &Vec<u8>, ct: &Vec<u8>) -> Vec<u8> {
+    let mut u: Vec<Vec<i64>> = Vec::new();
+    let mut i: usize = 0;
+    while i < 3 {
+        u.push(mlk_map_poly(&mlk_byte_decode(10, ct, 320 * i),
+                            10, false));
+        i += 1;
+    }
+    let v = mlk_map_poly(&mlk_byte_decode(4, ct, 960), 4, false);
+    let s_hat = mlk_decode_vec12(dk_pke, 0);
+    let mut acc: Vec<i64> = vec![0i64; 256];
+    let mut j: usize = 0;
+    while j < 3 {
+        acc = mlk_poly_add(&acc,
+                           &mlk_mul_ntt(&s_hat[j],
+                                        &mlk_ntt(&u[j])));
+        j += 1;
+    }
+    let w = mlk_poly_sub(&v, &mlk_ntt_inv(&acc));
+    mlk_byte_encode(1, &mlk_map_poly(&w, 1, true))
+}
+
+// None mirrors Mlkem invalid_arg (arm catches -> 1)
+pub fn mlkem_keygen(d: &Vec<u8>, z: &Vec<u8>)
+    -> Option<(Vec<u8>, Vec<u8>)> {
+    if d.len() != 32 || z.len() != 32 {
+        return None;
+    }
+    let mut input = d.clone();
+    input.push(3);
+    let g = sha3_512(&input);
+    let rho = dsc_sub(&g, 0, 32);
+    let sigma = dsc_sub(&g, 32, 32);
+    let (ek, dk_pke) = mlk_kpke_keygen(&rho, &sigma);
+    let mut dk = dk_pke;
+    dk = dsc_cat(&dk, &ek);
+    dk = dsc_cat(&dk, &sha3_256(&ek));
+    dk = dsc_cat(&dk, z);
+    Some((ek, dk))
+}
+
+pub fn mlkem_encaps(ek: &Vec<u8>, m: &Vec<u8>)
+    -> Option<(Vec<u8>, Vec<u8>)> {
+    if ek.len() != 1184 || m.len() != 32 {
+        return None;
+    }
+    if mlk_encode_vec12(&mlk_decode_vec12(ek, 0))
+        != dsc_sub(ek, 0, 1152) {
+        return None;
+    }
+    let g = sha3_512(&dsc_cat(m, &sha3_256(ek)));
+    let shared = dsc_sub(&g, 0, 32);
+    let coins = dsc_sub(&g, 32, 32);
+    Some((shared, mlk_kpke_encrypt(ek, m, &coins)))
+}
+
+pub fn mlkem_decaps(dk: &Vec<u8>, ct: &Vec<u8>) -> Option<Vec<u8>> {
+    if dk.len() != 2400 || ct.len() != 1088 {
+        return None;
+    }
+    let dk_pke = dsc_sub(dk, 0, 1152);
+    let ek = dsc_sub(dk, 1152, 1184);
+    let h = dsc_sub(dk, 2336, 32);
+    let z = dsc_sub(dk, 2368, 32);
+    if sha3_256(&ek) != h {
+        return None;
+    }
+    let m2 = mlk_kpke_decrypt(&dk_pke, ct);
+    let g = sha3_512(&dsc_cat(&m2, &h));
+    let shared2 = dsc_sub(&g, 0, 32);
+    let coins2 = dsc_sub(&g, 32, 32);
+    let kbar = shake256(&dsc_cat(&z, ct), 32);
+    let ct2 = mlk_kpke_encrypt(&ek, &m2, &coins2);
+    if ct2 == *ct {
+        Some(shared2)
+    } else {
+        Some(kbar)
+    }
+}
+
+// ---------- db/ssh state ----------
+
+#[derive(Clone, Drop)]
+pub struct PgConn {
+    pub dead: bool,
+    pub txn: u8,
+    pub version: Vec<u8>,
+    pub fields: Vec<(Vec<u8>, i64)>,
+    pub rows: Vec<Vec<Option<Vec<u8>>>>,
+    pub tag: Vec<u8>,
+    pub has_result: bool,
+    pub err: Option<(Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)>,
+    pub stmt_counter: i64,
+}
+
+#[derive(Clone, Drop)]
+pub struct PgStmt {
+    pub conn: i64,
+    pub sname: Vec<u8>,
+    pub binds: Vec<Option<Vec<u8>>>,
+}
+
+#[derive(Clone, Drop)]
+pub struct MyConn {
+    pub dead: bool,
+    pub seq: i64,
+    pub version: Vec<u8>,
+    pub conn_id: i64,
+    pub status: i64,
+    pub errno: i64,
+    pub sqlstate: Vec<u8>,
+    pub errmsg: Vec<u8>,
+}
+
+#[derive(Clone, Drop)]
+pub enum MyBind {
+    Null,
+    I64(i64),
+    U64(i64),
+    F64(f64),
+    Bytes(Vec<u8>),
+}
+
+#[derive(Clone, Drop)]
+pub struct MyStmt {
+    pub conn: i64,
+    pub stmt_id: i64,
+    pub binds: Vec<MyBind>,
+}
+
+#[derive(Clone, Drop)]
+pub struct MyResult {
+    pub conn: i64,
+    pub cols: Vec<(Vec<u8>, i64, i64)>,
+    pub rows: Vec<Vec<Option<Vec<u8>>>>,
+    pub cursor: usize,
+    pub has_set: bool,
+    pub affected: i64,
+    pub insert_id: i64,
+    pub warnings: i64,
+    pub status: i64,
+}
+
+pub struct DscState {
+    pub pg_conns: HashMap<(i64, i64), (PgConn, Option<TcpStream>)>,
+    pub pg_stmts: HashMap<(i64, i64), PgStmt>,
+    pub my_conns: HashMap<(i64, i64), (MyConn, Option<TcpStream>)>,
+    pub my_stmts: HashMap<(i64, i64), MyStmt>,
+    pub my_results: HashMap<(i64, i64), MyResult>,
+    pub ssh_binds: HashMap<(i64, i64), (TcpListener, Vec<u8>)>,
+    pub ssh_buffers: HashMap<(i64, i64), Vec<u8>>,
+    pub keyring_path: String,
+    pub keyring_ready: bool,
+    pub keyring_handle: usize,
+    pub keyring_store: usize,
+    pub keyring_lookup: usize,
+    pub keyring_clear: usize,
+    pub keyring_err_free: usize,
+    pub keyring_g_free: usize,
+}
+
+pub static DSC: std::sync::LazyLock<std::sync::Mutex<DscState>> =
+    std::sync::LazyLock::new(|| {
+        std::sync::Mutex::new(DscState {
+            pg_conns: HashMap::new(),
+            pg_stmts: HashMap::new(),
+            my_conns: HashMap::new(),
+            my_stmts: HashMap::new(),
+            my_results: HashMap::new(),
+            ssh_binds: HashMap::new(),
+            ssh_buffers: HashMap::new(),
+            keyring_path: String::new(),
+            keyring_ready: false,
+            keyring_handle: 0,
+            keyring_store: 0,
+            keyring_lookup: 0,
+            keyring_clear: 0,
+            keyring_err_free: 0,
+            keyring_g_free: 0,
+        })
+    });
+
+pub fn dsc_resolve(host: &Vec<u8>, port: i64)
+    -> Option<std::net::SocketAddr> {
+    let host_s = String::from_utf8_lossy(host).into_owned();
+    let addrs: Vec<std::net::SocketAddr> =
+        match (host_s.as_str(), port as u16).to_socket_addrs() {
+            Ok(it) => it.collect(),
+            Err(_) => return None,
+        };
+    let mut i: usize = 0;
+    while i < addrs.len() {
+        if addrs[i].is_ipv4() {
+            return Some(addrs[i]);
+        }
+        i += 1;
+    }
+    if addrs.is_empty() {
+        None
+    } else {
+        Some(addrs[0])
+    }
+}
+
+pub fn dsc_connect(host: &Vec<u8>, port: i64) -> Option<TcpStream> {
+    let addr = dsc_resolve(host, port)?;
+    match TcpStream::connect(addr) {
+        Ok(s) => Some(s),
+        Err(_) => None,
+    }
+}
+
+pub fn dsc_read_exact(stream: &mut TcpStream, n: usize)
+    -> Option<Vec<u8>> {
+    let mut buf: Vec<u8> = vec![0u8; n];
+    match stream.read_exact(&mut buf) {
+        Ok(()) => Some(buf),
+        Err(_) => None,
+    }
+}
+
+pub fn dsc_write_all(stream: &mut TcpStream, data: &Vec<u8>) -> bool {
+    match stream.write_all(data) {
+        Ok(()) => true,
+        Err(_) => false,
+    }
+}
+
+// ---------- PostgreSQL wire (interp.ml 14889-15260) ----------
+// PgErr: 1 proto, 2 io, 3 server (Pg_server)
+
+pub fn pg_put_u16(buf: &mut Vec<u8>, v: i64) {
+    buf.push((v >> 8) as u8);
+    buf.push(v as u8);
+}
+
+pub fn pg_put_u32(buf: &mut Vec<u8>, v: i64) {
+    buf.push((v >> 24) as u8);
+    buf.push((v >> 16) as u8);
+    buf.push((v >> 8) as u8);
+    buf.push(v as u8);
+}
+
+pub fn pg_send(stream: &mut TcpStream, kind: Option<u8>,
+           body: &Vec<u8>) -> bool {
+    let mut buf: Vec<u8> = Vec::new();
+    match kind {
+        Some(c) => buf.push(c),
+        None => {}
+    }
+    pg_put_u32(&mut buf, body.len() as i64 + 4);
+    buf = dsc_cat(&buf, body);
+    dsc_write_all(stream, &buf)
+}
+
+pub fn pg_read_msg(conn: &mut PgConn, stream: &mut TcpStream)
+    -> Result<(u8, Vec<u8>), i64> {
+    let head = match dsc_read_exact(stream, 5) {
+        Some(h) => h,
+        None => return Err(2),
+    };
+    let len = ((head[1] as i64) << 24) | ((head[2] as i64) << 16)
+        | ((head[3] as i64) << 8) | head[4] as i64;
+    // signed i32 length like Int32.to_int
+    let len = if len >= 2147483648 { len - 4294967296 } else { len };
+    if len < 4 || len > (1i64 << 30) {
+        conn.dead = true;
+        return Err(1);
+    }
+    match dsc_read_exact(stream, (len - 4) as usize) {
+        Some(body) => Ok((head[0], body)),
+        None => Err(2),
+    }
+}
+
+pub fn pg_cstr_at(s: &Vec<u8>, start: usize)
+    -> Option<(Vec<u8>, usize)> {
+    let mut i = start;
+    while i < s.len() {
+        if s[i] == 0 {
+            return Some((dsc_sub(s, start, i - start), i + 1));
+        }
+        i += 1;
+    }
+    None
+}
+
+pub fn pg_parse_error(body: &Vec<u8>)
+    -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
+    let mut sev: Vec<u8> = Vec::new();
+    let mut code: Vec<u8> = Vec::new();
+    let mut msg: Vec<u8> = Vec::new();
+    let mut det: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < body.len() && body[i] != 0 {
+        let kind = body[i];
+        match pg_cstr_at(body, i + 1) {
+            Some((v, ni)) => {
+                i = ni;
+                match kind {
+                    b'S' => {
+                        if sev.is_empty() {
+                            sev = v;
+                        }
+                    }
+                    b'V' => sev = v,
+                    b'C' => code = v,
+                    b'M' => msg = v,
+                    b'D' => det = v,
+                    _ => {}
+                }
+            }
+            None => break,
+        }
+    }
+    (sev, code, msg, det)
+}
+
+pub fn pg_param_status(conn: &mut PgConn, body: &Vec<u8>) {
+    if let Some((name, i)) = pg_cstr_at(body, 0) {
+        if let Some((value, _)) = pg_cstr_at(body, i) {
+            if name == b"server_version".to_vec() {
+                conn.version = value;
+            }
+        }
+    }
+}
+
+pub fn pg_u16(s: &Vec<u8>, i: usize) -> i64 {
+    ((s[i] as i64) << 8) | s[i + 1] as i64
+}
+
+pub fn pg_u32(s: &Vec<u8>, i: usize) -> i64 {
+    let v = ((s[i] as i64) << 24) | ((s[i + 1] as i64) << 16)
+        | ((s[i + 2] as i64) << 8) | s[i + 3] as i64;
+    if v >= 2147483648 { v - 4294967296 } else { v }
+}
+
+pub fn pg_drain(conn: &mut PgConn, stream: &mut TcpStream,
+            collect: bool) -> Result<i64, i64> {
+    let mut saw_error = false;
+    loop {
+        let (kind, body) = pg_read_msg(conn, stream)?;
+        match kind {
+            b'Z' => {
+                if body.len() == 1 {
+                    conn.txn = body[0];
+                }
+                return Ok(if saw_error { 12 } else { 0 });
+            }
+            b'T' => {
+                if collect {
+                    if body.len() < 2 {
+                        return Err(1);
+                    }
+                    let count = pg_u16(&body, 0) as usize;
+                    let mut i: usize = 2;
+                    let mut fields: Vec<(Vec<u8>, i64)> = Vec::new();
+                    let mut f: usize = 0;
+                    while f < count {
+                        let (name, ni) = match pg_cstr_at(&body, i) {
+                            Some(v) => v,
+                            None => return Err(1),
+                        };
+                        i = ni;
+                        if i + 18 > body.len() {
+                            return Err(1);
+                        }
+                        let oid = pg_u32(&body, i + 6);
+                        i += 18;
+                        fields.push((name, oid));
+                        f += 1;
+                    }
+                    conn.fields = fields;
+                    conn.rows = Vec::new();
+                    conn.tag = Vec::new();
+                    conn.has_result = true;
+                }
+            }
+            b'D' => {
+                if collect {
+                    if body.len() < 2 {
+                        return Err(1);
+                    }
+                    let count = pg_u16(&body, 0) as usize;
+                    let mut i: usize = 2;
+                    let mut row: Vec<Option<Vec<u8>>> = Vec::new();
+                    let mut f: usize = 0;
+                    while f < count {
+                        if i + 4 > body.len() {
+                            return Err(1);
+                        }
+                        let len = pg_u32(&body, i);
+                        i += 4;
+                        if len == -1 {
+                            row.push(None);
+                        } else if len < 0
+                            || i + len as usize > body.len() {
+                            return Err(1);
+                        } else {
+                            row.push(Some(dsc_sub(
+                                &body, i, len as usize)));
+                            i += len as usize;
+                        }
+                        f += 1;
+                    }
+                    conn.rows.push(row);
+                }
+            }
+            b'C' => {
+                if collect {
+                    let tag = if !body.is_empty()
+                        && body[body.len() - 1] == 0 {
+                        dsc_sub(&body, 0, body.len() - 1)
+                    } else {
+                        body.clone()
+                    };
+                    conn.tag = tag;
+                    conn.has_result = true;
+                }
+            }
+            b'E' => {
+                conn.err = Some(pg_parse_error(&body));
+                saw_error = true;
+            }
+            b'I' => {
+                if collect {
+                    conn.fields = Vec::new();
+                    conn.rows = Vec::new();
+                    conn.tag = Vec::new();
+                    conn.has_result = true;
+                }
+            }
+            b'n' | b't' | b'1' | b'2' | b's' | b'N' | b'A' | b'K'
+                => {}
+            b'S' => pg_param_status(conn, &body),
+            _ => {
+                conn.dead = true;
+                return Err(1);
+            }
+        }
+    }
+}
+
+pub fn pg_sasl_escape(s: &Vec<u8>) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < s.len() {
+        match s[i] {
+            b'=' => {
+                out = dsc_cat(&out, &b"=3D".to_vec());
+            }
+            b',' => {
+                out = dsc_cat(&out, &b"=2C".to_vec());
+            }
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    out
+}
+
+pub fn dsc_pbkdf2_sha256(pw: &Vec<u8>, salt: &Vec<u8>, iter: i64,
+                     out_len: usize) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut block: i64 = 1;
+    while out.len() < out_len {
+        let mut msg = salt.clone();
+        msg.push((block >> 24) as u8);
+        msg.push((block >> 16) as u8);
+        msg.push((block >> 8) as u8);
+        msg.push(block as u8);
+        let mut u = nhc_hmac(64, 256, pw, &msg);
+        let mut t = u.clone();
+        let mut i: i64 = 2;
+        while i <= iter {
+            u = nhc_hmac(64, 256, pw, &u);
+            let mut j: usize = 0;
+            while j < 32 {
+                t[j] ^= u[j];
+                j += 1;
+            }
+            i += 1;
+        }
+        out = dsc_cat(&out, &t);
+        block += 1;
+    }
+    dsc_sub(&out, 0, out_len)
+}

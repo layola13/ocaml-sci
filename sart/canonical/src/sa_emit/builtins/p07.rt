@@ -1,0 +1,914 @@
+// sart round17 line5 regen: sa_emit::builtins piece 7/197
+use super::*;
+    pub const T0054: &str = r#"sa_json_array_get:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    test rdx, rdx
+    jz .Lj_aget_1
+    mov qword ptr [r13], 0
+    mov rdi, rbx
+    call .Ljson_unwrap
+    test rax, rax
+    jz .Lj_aget_2
+    cmp qword ptr [rax], 6
+    jne .Lj_aget_2
+    cmp r12, [rax+40]
+    jae .Lj_aget_3
+    mov rcx, [rax+32]
+    mov rdi, [rcx+r12*8]
+    call .Ljson_wrap
+    mov [r13], rax
+    xor eax, eax
+    jmp .Lj_aget_done
+.Lj_aget_1:
+    mov eax, 1
+    jmp .Lj_aget_done
+.Lj_aget_2:
+    mov eax, 2
+    jmp .Lj_aget_done
+.Lj_aget_3:
+    mov eax, 3
+.Lj_aget_done:
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T0055: &str = r#"sa_json_object_key_at:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    test rdx, rdx
+    jz .Lj_keyat_1
+    test rcx, rcx
+    jz .Lj_keyat_1
+    mov qword ptr [r13], 0
+    mov qword ptr [r14], 0
+    mov rdi, rbx
+    call .Ljson_unwrap
+    test rax, rax
+    jz .Lj_keyat_2
+    cmp qword ptr [rax], 7
+    jne .Lj_keyat_2
+    cmp r12, [rax+40]
+    jae .Lj_keyat_3
+    mov rcx, [rax+32]
+    mov rcx, [rcx+r12*8]
+    mov rax, [rcx]
+    mov [r13], rax
+    mov rax, [rcx+8]
+    mov [r14], rax
+    xor eax, eax
+    jmp .Lj_keyat_done
+.Lj_keyat_1:
+    mov eax, 1
+    jmp .Lj_keyat_done
+.Lj_keyat_2:
+    mov eax, 2
+    jmp .Lj_keyat_done
+.Lj_keyat_3:
+    mov eax, 3
+.Lj_keyat_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T0056: &str = r#"sa_json_object_get_string:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov r15, r8
+    test rcx, rcx
+    jz .Lj_ogstr_1
+    test r8, r8
+    jz .Lj_ogstr_1
+    mov qword ptr [r14], 0
+    mov qword ptr [r15], 0
+    test r13, r13
+    jz .Lj_ogstr_1
+    mov rdi, rbx
+    call .Ljson_unwrap
+    test rax, rax
+    jz .Lj_ogstr_2
+    cmp qword ptr [rax], 7
+    jne .Lj_ogstr_2
+    mov rdi, rax
+    mov rsi, r12
+    mov rdx, r13
+    call .Ljson_obj_find
+    test rax, rax
+    jz .Lj_ogstr_3
+    mov rax, [rax+16]
+    cmp qword ptr [rax], 5
+    je .Lj_ogstr_ok
+    cmp qword ptr [rax], 4
+    jne .Lj_ogstr_1
+.Lj_ogstr_ok:
+    mov rcx, [rax+16]
+    mov [r14], rcx
+    mov rcx, [rax+24]
+    mov [r15], rcx
+    xor eax, eax
+    jmp .Lj_ogstr_done
+.Lj_ogstr_1:
+    mov eax, 1
+    jmp .Lj_ogstr_done
+.Lj_ogstr_2:
+    mov eax, 2
+    jmp .Lj_ogstr_done
+.Lj_ogstr_3:
+    mov eax, 3
+.Lj_ogstr_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T0057: &str = r#".Ljson_as_bool_node:
+    cmp qword ptr [rdi], 1
+    jne .Lj_asb_bad
+    mov rax, [rdi+8]
+    mov [rsi], al
+    xor eax, eax
+    ret
+.Lj_asb_bad:
+    mov eax, 1
+    ret"#;
+    pub const T0058: &str = r#"sa_json_as_bool:
+    test rsi, rsi
+    jz .Lj_asbool_1
+    mov byte ptr [rsi], 0
+    push rsi
+    call .Ljson_unwrap
+    pop rsi
+    test rax, rax
+    jz .Lj_asbool_2
+    mov rdi, rax
+    jmp .Ljson_as_bool_node
+.Lj_asbool_1:
+    mov eax, 1
+    ret
+.Lj_asbool_2:
+    mov eax, 2
+    ret"#;
+    pub const T0059: &str = r#"sa_json_object_get_bool:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    test rcx, rcx
+    jz .Lj_ogb_1
+    mov byte ptr [r14], 0
+    mov rdi, rbx
+    call .Ljson_unwrap
+    test rax, rax
+    jz .Lj_ogb_2
+    cmp qword ptr [rax], 7
+    jne .Lj_ogb_2
+    test r13, r13
+    jz .Lj_ogb_3
+    mov rdi, rax
+    mov rsi, r12
+    mov rdx, r13
+    call .Ljson_obj_find
+    test rax, rax
+    jz .Lj_ogb_3
+    mov rdi, [rax+16]
+    mov rsi, r14
+    call .Ljson_as_bool_node
+    jmp .Lj_ogb_done
+.Lj_ogb_1:
+    mov eax, 1
+    jmp .Lj_ogb_done
+.Lj_ogb_2:
+    mov eax, 2
+    jmp .Lj_ogb_done
+.Lj_ogb_3:
+    mov eax, 3
+.Lj_ogb_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T0060: &str = r#".Ljson_parse_i64_str:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    xor r13d, r13d
+    xor ecx, ecx
+    xor edx, edx
+    test r12, r12
+    jz .Lj_pi_bad
+    cmp byte ptr [rbx], 45
+    jne .Lj_pi_plus
+    mov r13d, 1
+    inc rcx
+    jmp .Lj_pi_loop
+.Lj_pi_plus:
+    cmp byte ptr [rbx], 43
+    jne .Lj_pi_loop
+    inc rcx
+.Lj_pi_loop:
+    cmp rcx, r12
+    jae .Lj_pi_done
+    movzx eax, byte ptr [rbx+rcx]
+    sub eax, 48
+    cmp eax, 9
+    ja .Lj_pi_bad
+    push rax
+    mov rax, 922337203685477580
+    cmp rdx, rax
+    pop rax
+    ja .Lj_pi_bad
+    jb .Lj_pi_add
+    cmp eax, 8
+    ja .Lj_pi_bad
+    cmp eax, 8
+    jne .Lj_pi_add
+    test r13d, r13d
+    jz .Lj_pi_bad
+.Lj_pi_add:
+    imul rdx, rdx, 10
+    add rdx, rax
+    inc rcx
+    jmp .Lj_pi_loop
+.Lj_pi_done:
+    test r13d, r13d
+    jz .Lj_pi_store
+    neg rdx
+.Lj_pi_store:
+    mov rax, rdx
+    mov edx, 1
+    jmp .Lj_pi_ret
+.Lj_pi_bad:
+    xor eax, eax
+    xor edx, edx
+.Lj_pi_ret:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Ljson_as_i64_node:
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    cmp qword ptr [rbx], 2
+    je .Lj_asi_int
+    cmp qword ptr [rbx], 3
+    je .Lj_asi_float
+    cmp qword ptr [rbx], 4
+    je .Lj_asi_raw
+    mov eax, 1
+    jmp .Lj_asi_done
+.Lj_asi_int:
+    mov rax, [rbx+8]
+    mov [r12], rax
+    xor eax, eax
+    jmp .Lj_asi_done
+.Lj_asi_float:
+    movq xmm0, [rbx+8]
+    mov rax, [rbx+8]
+    mov rcx, 0x7ff0000000000000
+    and rax, rcx
+    cmp rax, rcx
+    je .Lj_asi_bad
+    mov rax, 0x43e0000000000000
+    movq xmm1, rax
+    comisd xmm0, xmm1
+    jae .Lj_asi_bad
+    mov rax, 0xc3e0000000000000
+    movq xmm1, rax
+    comisd xmm0, xmm1
+    jb .Lj_asi_bad
+    cvttsd2si rax, xmm0
+    cvtsi2sd xmm1, rax
+    comisd xmm0, xmm1
+    jne .Lj_asi_bad
+    mov [r12], rax
+    xor eax, eax
+    jmp .Lj_asi_done
+.Lj_asi_raw:
+    mov rdi, [rbx+16]
+    mov rsi, [rbx+24]
+    call .Ljson_parse_i64_str
+    test rdx, rdx
+    jz .Lj_asi_bad
+    mov [r12], rax
+    xor eax, eax
+    jmp .Lj_asi_done
+.Lj_asi_bad:
+    mov eax, 1
+.Lj_asi_done:
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T0061: &str = r#"sa_json_as_i64:
+    test rsi, rsi
+    jz .Lj_asi64_1
+    mov qword ptr [rsi], 0
+    push rsi
+    call .Ljson_unwrap
+    pop rsi
+    test rax, rax
+    jz .Lj_asi64_2
+    mov rdi, rax
+    jmp .Ljson_as_i64_node
+.Lj_asi64_1:
+    mov eax, 1
+    ret
+.Lj_asi64_2:
+    mov eax, 2
+    ret"#;
+    pub const T0062: &str = r#"sa_json_object_get_i64:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    test rcx, rcx
+    jz .Lj_ogi_1
+    mov qword ptr [r14], 0
+    mov rdi, rbx
+    call .Ljson_unwrap
+    test rax, rax
+    jz .Lj_ogi_2
+    cmp qword ptr [rax], 7
+    jne .Lj_ogi_2
+    test r13, r13
+    jz .Lj_ogi_3
+    mov rdi, rax
+    mov rsi, r12
+    mov rdx, r13
+    call .Ljson_obj_find
+    test rax, rax
+    jz .Lj_ogi_3
+    mov rdi, [rax+16]
+    mov rsi, r14
+    call .Ljson_as_i64_node
+    jmp .Lj_ogi_done
+.Lj_ogi_1:
+    mov eax, 1
+    jmp .Lj_ogi_done
+.Lj_ogi_2:
+    mov eax, 2
+    jmp .Lj_ogi_done
+.Lj_ogi_3:
+    mov eax, 3
+.Lj_ogi_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T0063: &str = r#".Ljson_as_f64_node:
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    cmp qword ptr [rbx], 2
+    je .Lj_asf_int
+    cmp qword ptr [rbx], 3
+    je .Lj_asf_float
+    cmp qword ptr [rbx], 4
+    je .Lj_asf_raw
+    mov eax, 1
+    jmp .Lj_asf_done
+.Lj_asf_int:
+    mov rax, [rbx+8]
+    cvtsi2sd xmm0, rax
+    movq [r12], xmm0
+    xor eax, eax
+    jmp .Lj_asf_done
+.Lj_asf_float:
+    mov rax, [rbx+8]
+    mov rcx, 0x7ff0000000000000
+    and rax, rcx
+    cmp rax, rcx
+    je .Lj_asf_bad
+    mov rax, [rbx+8]
+    mov [r12], rax
+    xor eax, eax
+    jmp .Lj_asf_done
+.Lj_asf_raw:
+    mov rdi, [rbx+16]
+    mov rsi, [rbx+24]
+    call .Ljson_token_f64
+    test rax, rax
+    jz .Lj_asf_bad
+    movq rax, xmm0
+    mov rcx, 0x7ff0000000000000
+    and rax, rcx
+    cmp rax, rcx
+    je .Lj_asf_bad
+    movq [r12], xmm0
+    xor eax, eax
+    jmp .Lj_asf_done
+.Lj_asf_bad:
+    mov eax, 1
+.Lj_asf_done:
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T0064: &str = r#"sa_json_as_f64:
+    test rsi, rsi
+    jz .Lj_asf64_1
+    mov qword ptr [rsi], 0
+    push rsi
+    call .Ljson_unwrap
+    pop rsi
+    test rax, rax
+    jz .Lj_asf64_2
+    mov rdi, rax
+    jmp .Ljson_as_f64_node
+.Lj_asf64_1:
+    mov eax, 1
+    ret
+.Lj_asf64_2:
+    mov eax, 2
+    ret"#;
+    pub const T0065: &str = r#"sa_json_object_get_f64:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    test rcx, rcx
+    jz .Lj_ogf_1
+    mov qword ptr [r14], 0
+    mov rdi, rbx
+    call .Ljson_unwrap
+    test rax, rax
+    jz .Lj_ogf_2
+    cmp qword ptr [rax], 7
+    jne .Lj_ogf_2
+    test r13, r13
+    jz .Lj_ogf_3
+    mov rdi, rax
+    mov rsi, r12
+    mov rdx, r13
+    call .Ljson_obj_find
+    test rax, rax
+    jz .Lj_ogf_3
+    mov rdi, [rax+16]
+    mov rsi, r14
+    call .Ljson_as_f64_node
+    jmp .Lj_ogf_done
+.Lj_ogf_1:
+    mov eax, 1
+    jmp .Lj_ogf_done
+.Lj_ogf_2:
+    mov eax, 2
+    jmp .Lj_ogf_done
+.Lj_ogf_3:
+    mov eax, 3
+.Lj_ogf_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T0066: &str = r#".Ljson_set_common:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    test rdx, rdx
+    jz .Lj_setc_1
+    mov rdi, rbx
+    call .Ljson_unwrap
+    test rax, rax
+    jz .Lj_setc_2
+    cmp qword ptr [rax], 7
+    jne .Lj_setc_2
+    mov rdi, rax
+    mov rsi, r12
+    mov rdx, r13
+    mov rcx, r14
+    call .Ljson_obj_set
+    test rax, rax
+    jz .Lj_setc_1ret
+    xor eax, eax
+    jmp .Lj_setc_done
+.Lj_setc_1:
+    mov rdi, r14
+    call .Ljson_release
+.Lj_setc_1ret:
+    mov eax, 1
+    jmp .Lj_setc_done
+.Lj_setc_2:
+    mov rdi, r14
+    call .Ljson_release
+    mov eax, 2
+.Lj_setc_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T0067: &str = r#"sa_json_object_set_string:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov r15, r8
+    test rdx, rdx
+    jz .Lj_sets_1
+    mov edi, 5
+    call .Ljson_new_node
+    test rax, rax
+    jz .Lj_sets_1
+    push rax
+    mov rdi, r14
+    mov rsi, r15
+    call .Ljson_dup
+    pop rcx
+    mov [rcx+16], rax
+    mov [rcx+24], r15
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call .Ljson_set_common
+    jmp .Lj_sets_done
+.Lj_sets_1:
+    mov eax, 1
+.Lj_sets_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T0068: &str = r#"sa_json_object_set_i64:
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    mov edi, 2
+    call .Ljson_new_node
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    test rax, rax
+    jz .Lj_seti_1
+    mov [rax+8], rcx
+    mov rcx, rax
+    jmp .Ljson_set_common
+.Lj_seti_1:
+    mov eax, 1
+    ret"#;
+    pub const T0069: &str = r#"sa_json_object_set_f64:
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    mov edi, 3
+    call .Ljson_new_node
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    test rax, rax
+    jz .Lj_setf_1
+    mov [rax+8], rcx
+    mov rcx, rax
+    jmp .Ljson_set_common
+.Lj_setf_1:
+    mov eax, 1
+    ret"#;
+    pub const T0070: &str = r#"sa_json_object_set_bool:
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    mov edi, 1
+    call .Ljson_new_node
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    test rax, rax
+    jz .Lj_setb_1
+    test rcx, rcx
+    setne cl
+    movzx ecx, cl
+    mov [rax+8], rcx
+    mov rcx, rax
+    jmp .Ljson_set_common
+.Lj_setb_1:
+    mov eax, 1
+    ret"#;
+    pub const T0071: &str = r#"sa_json_object_set_null:
+    push rdx
+    push rsi
+    push rdi
+    xor edi, edi
+    call .Ljson_new_node
+    pop rdi
+    pop rsi
+    pop rdx
+    test rax, rax
+    jz .Lj_setn_1
+    mov rcx, rax
+    jmp .Ljson_set_common
+.Lj_setn_1:
+    mov eax, 1
+    ret"#;
+    pub const T0072: &str = r#"sa_json_object_set_node:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    test rdx, rdx
+    jz .Lj_setnode_1
+    mov rdi, rcx
+    call .Ljson_unwrap
+    test rax, rax
+    jz .Lj_setnode_2
+    mov rdi, rax
+    call .Ljson_clone
+    test rax, rax
+    jz .Lj_setnode_1
+    mov rcx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call .Ljson_set_common
+    jmp .Lj_setnode_done
+.Lj_setnode_1:
+    mov eax, 1
+    jmp .Lj_setnode_done
+.Lj_setnode_2:
+    mov eax, 2
+.Lj_setnode_done:
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T0073: &str = r#"sa_json_object_remove:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    test rdx, rdx
+    jz .Lj_rm_1
+    mov rdi, rbx
+    call .Ljson_unwrap
+    test rax, rax
+    jz .Lj_rm_2
+    cmp qword ptr [rax], 7
+    jne .Lj_rm_2
+    mov rbx, rax
+    xor r14d, r14d
+.Lj_rm_loop:
+    cmp r14, [rbx+40]
+    jae .Lj_rm_3
+    mov rax, [rbx+32]
+    mov rax, [rax+r14*8]
+    mov rdi, [rax]
+    mov rsi, r12
+    mov rdx, [rax+8]
+    mov rcx, r13
+    call .Ljson_key_eq
+    test rax, rax
+    jnz .Lj_rm_hit
+    inc r14
+    jmp .Lj_rm_loop
+.Lj_rm_hit:
+    mov rax, [rbx+32]
+    mov r15, [rax+r14*8]
+    lea rcx, [r14+1]
+.Lj_rm_shift:
+    cmp rcx, [rbx+40]
+    jae .Lj_rm_shrink
+    mov rax, [rbx+32]
+    mov rdx, [rax+rcx*8]
+    mov [rax+rcx*8-8], rdx
+    inc rcx
+    jmp .Lj_rm_shift
+.Lj_rm_shrink:
+    dec qword ptr [rbx+40]
+    mov rdi, [r15]
+    call .Lsa_heap_free
+    mov rdi, [r15+16]
+    call .Ljson_release
+    mov rdi, r15
+    call .Lsa_heap_free
+    xor eax, eax
+    jmp .Lj_rm_done
+.Lj_rm_1:
+    mov eax, 1
+    jmp .Lj_rm_done
+.Lj_rm_2:
+    mov eax, 2
+    jmp .Lj_rm_done
+.Lj_rm_3:
+    mov eax, 3
+.Lj_rm_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T0074: &str = r#".Ljson_push_common:
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    call .Ljson_unwrap
+    test rax, rax
+    jz .Lj_pushc_2
+    cmp qword ptr [rax], 6
+    jne .Lj_pushc_2
+    mov rdi, rax
+    mov rsi, r12
+    call .Ljson_append
+    test rax, rax
+    jz .Lj_pushc_1
+    xor eax, eax
+    jmp .Lj_pushc_done
+.Lj_pushc_1:
+    mov rdi, r12
+    call .Ljson_release
+    mov eax, 1
+    jmp .Lj_pushc_done
+.Lj_pushc_2:
+    mov rdi, r12
+    call .Ljson_release
+    mov eax, 2
+.Lj_pushc_done:
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T0075: &str = r#"sa_json_array_push_string:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov edi, 5
+    call .Ljson_new_node
+    test rax, rax
+    jz .Lj_pushs_1
+    push rax
+    mov rdi, r12
+    mov rsi, r13
+    call .Ljson_dup
+    pop rcx
+    mov [rcx+16], rax
+    mov [rcx+24], r13
+    mov rdi, rbx
+    mov rsi, rcx
+    call .Ljson_push_common
+    jmp .Lj_pushs_done
+.Lj_pushs_1:
+    mov eax, 1
+.Lj_pushs_done:
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T0076: &str = r#"sa_json_array_push_i64:
+    push rsi
+    push rdi
+    mov edi, 2
+    call .Ljson_new_node
+    pop rdi
+    pop rsi
+    test rax, rax
+    jz .Lj_pushi_1
+    mov [rax+8], rsi
+    mov rsi, rax
+    jmp .Ljson_push_common
+.Lj_pushi_1:
+    mov eax, 1
+    ret"#;
+    pub const T0077: &str = r#"sa_json_array_push_f64:
+    push rsi
+    push rdi
+    mov edi, 3
+    call .Ljson_new_node
+    pop rdi
+    pop rsi
+    test rax, rax
+    jz .Lj_pushf_1
+    mov [rax+8], rsi
+    mov rsi, rax
+    jmp .Ljson_push_common
+.Lj_pushf_1:
+    mov eax, 1
+    ret"#;
+    pub const T0078: &str = r#"sa_json_array_push_bool:
+    push rsi
+    push rdi
+    mov edi, 1
+    call .Ljson_new_node
+    pop rdi
+    pop rsi
+    test rax, rax
+    jz .Lj_pushb_1
+    test rsi, rsi
+    setne sil
+    movzx esi, sil
+    mov [rax+8], rsi
+    mov rsi, rax
+    jmp .Ljson_push_common
+.Lj_pushb_1:
+    mov eax, 1
+    ret"#;
+    pub const T0079: &str = r#"sa_json_array_push_null:
+    push rdi
+    xor edi, edi
+    call .Ljson_new_node
+    pop rdi
+    test rax, rax
+    jz .Lj_pushn_1
+    mov rsi, rax
+    jmp .Ljson_push_common
+.Lj_pushn_1:
+    mov eax, 1
+    ret"#;
+    pub const T0080: &str = r#"sa_json_array_push_node:
+    push rbx
+    mov rbx, rdi
+    mov rdi, rsi
+    call .Ljson_unwrap
+    test rax, rax
+    jz .Lj_pushnode_2
+    mov rdi, rax
+    call .Ljson_clone
+    test rax, rax
+    jz .Lj_pushnode_1
+    mov rsi, rax
+    mov rdi, rbx
+    call .Ljson_push_common
+    jmp .Lj_pushnode_done
+.Lj_pushnode_1:
+    mov eax, 1
+    jmp .Lj_pushnode_done
+.Lj_pushnode_2:
+    mov eax, 2
+.Lj_pushnode_done:
+    pop rbx
+    ret"#;
+    pub const T0081: &str = r#"sa_json_string_ptr:
+    call .Ljson_unwrap
+    test rax, rax
+    jz .Lj_sptr_bad
+    cmp qword ptr [rax], 5
+    je .Lj_sptr_ok
+    cmp qword ptr [rax], 4
+    jne .Lj_sptr_bad
+.Lj_sptr_ok:
+    mov rax, [rax+16]
+    ret
+.Lj_sptr_bad:
+    xor eax, eax
+    ret"#;

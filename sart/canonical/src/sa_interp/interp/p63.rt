@@ -1,0 +1,578 @@
+// sart round17 line5 regen: sa_interp::interp piece 63/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+    pub fn r10_netx_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Option<Result<TValue, Flow>> {
+        let r = (|| -> Result<TValue, Flow> {
+            match name {
+                sa_base::__INTERN_2200 => {
+                    let cap = self.nhc_ai(name, args, 0)?;
+                    let reactors =
+                        self.nhc_ai(name, args, 1)?;
+                    let already = {
+                        let g = R10.lock();
+                        match g.netx.get(&self.nhc_id) {
+                            Some(nx) => nx.initialized,
+                            None => false,
+                        }
+                    };
+                    if cap == 0 || reactors == 0 || already
+                        || cap > 4294967295 || cap < 0
+                    {
+                        return Ok(TValue::VInt(1));
+                    }
+                    let mut g = R10.lock();
+                    g.netx.insert(self.nhc_id, R10Netx {
+                        initialized: true,
+                        capacity: cap,
+                        reactors: reactors,
+                        listener: None,
+                        listened: false,
+                        slots: HashMap::new(),
+                        queue: Vec::new(),
+                        next_slot: 1,
+                    });
+                    Ok(TValue::VInt(0))
+                }
+                sa_base::__INTERN_2123 => {
+                    let (init, listened) = {
+                        let g = R10.lock();
+                        match g.netx.get(&self.nhc_id) {
+                            Some(nx) => {
+                                (nx.initialized, nx.listened)
+                            }
+                            None => (false, false),
+                        }
+                    };
+                    if !init {
+                        return Ok(TValue::VInt(2));
+                    }
+                    if listened {
+                        return Ok(TValue::VInt(1));
+                    }
+                    let hlen = self.nhc_ai(name, args, 1)?;
+                    let port = self.nhc_ai(name, args, 2)?
+                        & 0xFFFF;
+                    if hlen < 0
+                        || (hlen > 0
+                            && self.nhc_null(name, args, 0)?)
+                    {
+                        return Ok(TValue::VInt(1));
+                    }
+                    let host: Vec<u8> = if hlen == 0 {
+                        b"0.0.0.0".to_vec()
+                    } else {
+                        match self.nhc_bytes(name, args, 0, 1)
+                        {
+                            Ok(v) => v,
+                            Err(_) => {
+                                return Ok(TValue::VInt(7));
+                            }
+                        }
+                    };
+                    if host.contains(&0) {
+                        return Ok(TValue::VInt(1));
+                    }
+                    let na = match nhc_resolve(&host, port) {
+                        Some(a) => a,
+                        None => return Ok(TValue::VInt(7)),
+                    };
+                    let sa = match nhc_sockaddr(&na) {
+                        Some(s) => s,
+                        None => return Ok(TValue::VInt(7)),
+                    };
+                    // SO_REUSEADDR like oracle: bind via raw
+                    // socket then wrap
+                    let (sab, salen) =
+                        r10_sockaddr_bytes(&sa);
+                    let dom: i32 = if na.v6 { 10 } else { 2 };
+                    let fd = unsafe { socket(dom, 1, 0) };
+                    if fd < 0 {
+                        return Ok(TValue::VInt(7));
+                    }
+                    let one: i32 = 1;
+                    unsafe {
+                        setsockopt(fd, 1, 2,
+                                   &one as *const i32
+                                       as *const u8, 4);
+                    }
+                    let rc = unsafe {
+                        bind(fd, sab.as_ptr(), salen)
+                    };
+                    if rc != 0
+                        || unsafe { listen(fd, 128) } != 0
+                    {
+                        unsafe { close(fd) };
+                        return Ok(TValue::VInt(7));
+                    }
+                    use std::os::unix::io::FromRawFd;
+                    let listener =
+                        unsafe { TcpListener::from_raw_fd(fd) };
+                    let mut g = R10.lock();
+                    match g.netx.get_mut(&self.nhc_id) {
+                        Some(nx) => {
+                            nx.listener = Some(listener);
+                            nx.listened = true;
+                            Ok(TValue::VInt(0))
+                        }
+                        None => Ok(TValue::VInt(2)),
+                    }
+                }
+                sa_base::__INTERN_1893 => {
+                    self.r10_netx_recv(name, args)
+                }
+                sa_base::__INTERN_1161 | sa_base::__INTERN_1962 => {
+                    let reactor =
+                        self.nhc_ai(name, args, 0)?;
+                    let (init, reactors) = {
+                        let g = R10.lock();
+                        match g.netx.get(&self.nhc_id) {
+                            Some(nx) => {
+                                (nx.initialized, nx.reactors)
+                            }
+                            None => (false, 0),
+                        }
+                    };
+                    if !init || reactor < 0
+                        || reactor >= reactors
+                    {
+                        return Ok(TValue::VInt(2));
+                    }
+                    let (slots, msg_idx, mlen) = if name
+                        == sa_base::__INTERN_1161
+                    {
+                        (vec![self.nhc_ai(name, args, 1)?],
+                         2usize,
+                         self.nhc_ai(name, args, 3)?)
+                    } else {
+                        let n = self.nhc_ai(name, args, 2)?;
+                        let mut ids: Vec<i64> = Vec::new();
+                        if n > 0 {
+                            let ptr =
+                                self.need(name, args, 1)?;
+                            let raw = match self.bytes_of_ptr(
+                                &ptr, n * 4)
+                            {
+                                Ok(v) => v,
+                                Err(_) => {
+                                    return Ok(
+                                        TValue::VInt(2));
+                                }
+                            };
+                            let mut i: i64 = 0;
+                            while i < n {
+                                let o = (i * 4) as usize;
+                                let v = (raw[o] as i64)
+                                    | ((raw[o + 1] as i64)
+                                       << 8)
+                                    | ((raw[o + 2] as i64)
+                                       << 16)
+                                    | ((raw[o + 3] as i64)
+                                       << 24);
+                                // sign-extend i32 slot id
+                                ids.push(if v >= 2147483648 {
+                                    v - 4294967296
+                                } else {
+                                    v
+                                });
+                                i += 1;
+                            }
+                        }
+                        (ids, 3usize,
+                         self.nhc_ai(name, args, 4)?)
+                    };
+                    if mlen < 0
+                        || (mlen > 0
+                            && self.nhc_null(
+                                name, args, msg_idx)?)
+                    {
+                        return Ok(TValue::VInt(1));
+                    }
+                    let data: Vec<u8> = if mlen == 0 {
+                        Vec::new()
+                    } else {
+                        let ptr = self.need(name, args,
+                                            msg_idx)?;
+                        match self.bytes_of_ptr(&ptr, mlen) {
+                            Ok(v) => v,
+                            Err(_) => {
+                                return Ok(TValue::VInt(2));
+                            }
+                        }
+                    };
+                    let mut bad = false;
+                    let mut i: usize = 0;
+                    while i < slots.len() {
+                        let stream = {
+                            let g = R10.lock();
+                            match g.netx.get(&self.nhc_id) {
+                                Some(nx) => match nx.slots
+                                    .get(&slots[i])
+                                {
+                                    Some(s) => match s.stream
+                                        .try_clone()
+                                    {
+                                        Ok(c) => Some(c),
+                                        Err(_) => None,
+                                    },
+                                    None => None,
+                                },
+                                None => None,
+                            }
+                        };
+                        match stream {
+                            None => bad = true,
+                            Some(mut s) => {
+                                use std::io::Write as R10W;
+                                if s.write_all(&data).is_err()
+                                {
+                                    bad = true;
+                                }
+                            }
+                        }
+                        i += 1;
+                    }
+                    Ok(TValue::VInt(if bad { 2 } else { 0 }))
+                }
+                sa_base::__INTERN_1943 => {
+                    let slot = self.nhc_ai(name, args, 0)?;
+                    let mut g = R10.lock();
+                    match g.netx.get_mut(&self.nhc_id) {
+                        Some(nx) if nx.initialized => {
+                            match nx.slots.remove(&slot) {
+                                Some(_) => Ok(TValue::VInt(0)),
+                                None => Ok(TValue::VInt(2)),
+                            }
+                        }
+                        _ => Ok(TValue::VInt(2)),
+                    }
+                }
+                sa_base::__INTERN_2019 => {
+                    let mut g = R10.lock();
+                    match g.netx.get_mut(&self.nhc_id) {
+                        Some(nx) if nx.initialized => {
+                            nx.listener = None;
+                            nx.slots.clear();
+                            nx.queue.clear();
+                            nx.listened = false;
+                            nx.initialized = false;
+                            Ok(TValue::VInt(0))
+                        }
+                        _ => Ok(TValue::VInt(0)),
+                    }
+                }
+                _ => return Ok(TValue::VVoid),
+            }
+        })();
+        match r {
+            Ok(TValue::VVoid) => None,
+            other => Some(other),
+        }
+    }
+
+    pub fn r10_netx_recv(&mut self, name: &str,
+                     args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        use std::os::unix::io::AsRawFd;
+        let reactor = self.nhc_ai(name, args, 0)?;
+        if self.nhc_null(name, args, 1)? {
+            return Ok(TValue::VInt(1));
+        }
+        let (init, reactors) = {
+            let g = R10.lock();
+            match g.netx.get(&self.nhc_id) {
+                Some(nx) => (nx.initialized, nx.reactors),
+                None => (false, 0),
+            }
+        };
+        if !init || reactor < 0 || reactor >= reactors {
+            return Ok(TValue::VInt(2));
+        }
+        loop {
+            // pop queued ticket first
+            let ticket = {
+                let mut g = R10.lock();
+                match g.netx.get_mut(&self.nhc_id) {
+                    Some(nx) => {
+                        if nx.queue.is_empty() {
+                            None
+                        } else {
+                            Some(nx.queue.remove(0))
+                        }
+                    }
+                    None => None,
+                }
+            };
+            if let Some((slot, op, proto, flags, payload)) =
+                ticket
+            {
+                let out = self.need(name, args, 1)?;
+                let pid = self.next_block;
+                self.next_block += 1;
+                self.block_put(pid, payload.clone())?;
+                let store = |it: &mut Interp, off: i64,
+                             ty: PrimType, v: TValue|
+                 -> Result<(), Flow> {
+                    match &out {
+                        TValue::VPtr(b, o) => it.mem_store(
+                            &TValue::VPtr(*b, *o + off), ty, &v),
+                        _ => Ok(()),
+                    }
+                };
+                store(self, 0, PrimType::U32,
+                      TValue::VInt(slot))?;
+                store(self, 4, PrimType::U16,
+                      TValue::VInt(op))?;
+                store(self, 6, PrimType::U8,
+                      TValue::VInt(proto))?;
+                store(self, 7, PrimType::U8,
+                      TValue::VInt(flags))?;
+                store(self, 8, PrimType::U64,
+                      TValue::VPtr(pid, 0))?;
+                store(self, 16, PrimType::U32,
+                      TValue::VInt(payload.len() as i64))?;
+                store(self, 20, PrimType::U32,
+                      TValue::VInt(0))?;
+                return Ok(TValue::VInt(0));
+            }
+            // snapshot fds: (is_listener, slot, fd)
+            let (init2, listener, slot_fds) = {
+                let g = R10.lock();
+                match g.netx.get(&self.nhc_id) {
+                    Some(nx) => {
+                        let l = match &nx.listener {
+                            Some(l) => match l.try_clone() {
+                                Ok(c) => Some(c),
+                                Err(_) => None,
+                            },
+                            None => None,
+                        };
+                        let mut v: Vec<(i64, i32)> =
+                            Vec::new();
+                        for (slot, s) in nx.slots.iter() {
+                            v.push((*slot,
+                                    s.stream.as_raw_fd()));
+                        }
+                        (nx.initialized, l, v)
+                    }
+                    None => (false, None, Vec::new()),
+                }
+            };
+            if !init2 {
+                return Ok(TValue::VInt(3));
+            }
+            if listener.is_none() && slot_fds.is_empty() {
+                return Ok(TValue::VInt(3));
+            }
+            let mut pfds: Vec<u8> = Vec::new();
+            let mut owners: Vec<i64> = Vec::new();
+            if let Some(l) = &listener {
+                let mut e: Vec<u8> = vec![0u8; 8];
+                e[0..4].copy_from_slice(
+                    &l.as_raw_fd().to_le_bytes());
+                e[4] = 1;
+                pfds.extend_from_slice(&e);
+                owners.push(-1);
+            }
+            let mut i: usize = 0;
+            while i < slot_fds.len() {
+                let mut e: Vec<u8> = vec![0u8; 8];
+                e[0..4].copy_from_slice(
+                    &slot_fds[i].1.to_le_bytes());
+                e[4] = 1;
+                pfds.extend_from_slice(&e);
+                owners.push(slot_fds[i].0);
+                i += 1;
+            }
+            let rc = unsafe {
+                poll(pfds.as_mut_ptr(),
+                     owners.len() as u64, -1)
+            };
+            if rc < 0 {
+                continue;
+            }
+            let mut j: usize = 0;
+            while j < owners.len() {
+                let rev = i16::from_le_bytes(
+                    [pfds[j * 8 + 6], pfds[j * 8 + 7]]);
+                if rev & 1 != 0 || rev & 0x18 != 0 {
+                    if owners[j] == -1 {
+                        if let Some(l) = &listener {
+                            match l.accept() {
+                                Ok((stream, _)) => {
+                                    let mut g = R10.lock();
+                                    if let Some(nx) = g.netx
+                                        .get_mut(&self.nhc_id)
+                                    {
+                                        if nx.slots.len()
+                                            as i64
+                                            >= nx.capacity
+                                        {
+                                            drop(stream);
+                                        } else {
+                                            let slot =
+                                                nx.next_slot;
+                                            nx.next_slot += 1;
+                                            nx.slots.insert(
+                                                slot,
+                                                R10Slot {
+                                                    stream:
+                                                        stream,
+                                                    proto: 1,
+                                                    buf:
+                                                        Vec::new(),
+                                                });
+                                            nx.queue.push((
+                                                slot, 1, 1, 0,
+                                                Vec::new()));
+                                        }
+                                    }
+                                }
+                                Err(_) => {}
+                            }
+                        }
+                    } else {
+                        let slot = owners[j];
+                        let fd = slot_fds
+                            .iter()
+                            .find(|(s, _)| *s == slot)
+                            .map(|(_, f)| *f);
+                        if let Some(fd) = fd {
+                            let mut chunk: Vec<u8> =
+                                vec![0u8; 4096];
+                            let n = unsafe {
+                                recv(fd, chunk.as_mut_ptr(),
+                                     4096, 0)
+                            };
+                            let mut g = R10.lock();
+                            if let Some(nx) = g.netx
+                                .get_mut(&self.nhc_id)
+                            {
+                                if n <= 0 {
+                                    if let Some(s) =
+                                        nx.slots.remove(&slot)
+                                    {
+                                        let proto = s.proto;
+                                        nx.queue.push((
+                                            slot, 6, proto, 4,
+                                            Vec::new()));
+                                    }
+                                } else if let Some(s) =
+                                    nx.slots.get_mut(&slot)
+                                {
+                                    let mut data =
+                                        s.buf.clone();
+                                    data.extend_from_slice(
+                                        &chunk[..n as usize]);
+                                    let mut proto = s.proto;
+                                    let (p2, op, flags,
+                                         mut payload, rest) =
+                                        r10_netx_classify(
+                                            &mut proto,
+                                            &data);
+                                    s.proto = proto;
+                                    s.buf = rest;
+                                    if payload.len() > 4096 {
+                                        payload.truncate(4096);
+                                    }
+                                    nx.queue.push((
+                                        slot, op, p2, flags,
+                                        payload));
+                                }
+                            }
+                        }
+                    }
+                }
+                j += 1;
+            }
+        }
+    }
+}
+
+// sart round10 thread3: http client profile/proxy/joined +
+// websocket client (interp.ml 29751-29965, 30060-30230,
+// 30431-30510, 30946-31190; ws_connect_handle 10895).
+// Clients/reqs share NHC tables; ws handles in R10.ws using
+// R8Ws transport (plain + libssl wss, unix path supported).
+
+pub fn r10_profile_ok(it: &mut Interp, profile: &Vec<u8>) -> bool {
+    let known: Vec<&[u8]> = vec![
+        b"preset", b"alpn", b"ciphersuites", b"ciphers",
+        b"groups", b"sigalgs", b"min_version", b"max_version",
+        b"ca_file", b"ca_pem", b"sni", b"verify_host",
+        b"cert_file", b"key_file", b"insecure_skip_verify",
+        b"session", b"grease",
+    ];
+    match it.json_parse_document(profile) {
+        Some(idx) => {
+            if idx < 0 || idx as usize >= it.jpool.len() {
+                return false;
+            }
+            let node = it.jpool[idx as usize].clone();
+            if node.kind != 7 {
+                return false;
+            }
+            let mut i: usize = 0;
+            while i < node.o.len() {
+                let k = &node.o[i].0;
+                let mut ok = false;
+                let mut j: usize = 0;
+                while j < known.len() {
+                    if k.as_slice() == known[j] {
+                        ok = true;
+                    }
+                    j += 1;
+                }
+                if !ok {
+                    return false;
+                }
+                i += 1;
+            }
+            true
+        }
+        None => false,
+    }
+}
+
+pub fn r10_proxy_ok(purl: &Vec<u8>) -> bool {
+    let scheme_end = nhc_find_sub(purl, &b"://".to_vec(), 0);
+    let (scheme_ok, rest): (bool, Vec<u8>) = if scheme_end >= 0 {
+        let scheme = purl[..scheme_end as usize].to_vec();
+        (scheme == b"http".to_vec()
+             || scheme == b"https".to_vec(),
+         purl[scheme_end as usize + 3..].to_vec())
+    } else {
+        (true, purl.clone())
+    };
+    if !scheme_ok {
+        return false;
+    }
+    let slash = match rest.iter().position(|c| *c == b'/') {
+        Some(i) => i,
+        None => rest.len(),
+    };
+    let authority = rest[..slash].to_vec();
+    let hostport: Vec<u8> =
+        match authority.iter().rposition(|c| *c == b'@') {
+            Some(ai) => authority[ai + 1..].to_vec(),
+            None => authority,
+        };
+    let host: Vec<u8> =
+        match hostport.iter().position(|c| *c == b':') {
+            Some(ci) => hostport[..ci].to_vec(),
+            None => hostport,
+        };
+    !host.is_empty()
+}

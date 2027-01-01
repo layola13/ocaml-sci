@@ -1,0 +1,660 @@
+// sart round17 line5 regen: app::sla_front piece 7/14
+use super::*;
+use std::collections::HashMap;
+    pub const STR_EQ_SA: &str = "\
+@sla_str_eq(p1: ptr, l1: u64, p2: ptr, l2: u64) -> i64:
+L_ENTRY:
+    slot = stack_alloc 8
+    store slot+0, 0 as i64
+    c0 = eq l1, l2
+    br c0 -> L_LOOP, L_NO
+L_LOOP:
+    !c0
+    i = load slot+0 as i64
+    c = ult i, l1
+    br c -> L_BODY, L_YES
+L_BODY:
+    !c
+    a = ptr_add p1, i
+    av = load a+0 as u8
+    !a
+    b = ptr_add p2, i
+    bv = load b+0 as u8
+    !b
+    e = eq av, bv
+    !av
+    !bv
+    br e -> L_NEXT, L_NO2
+L_NEXT:
+    !e
+    i2 = add i, 1
+    !i
+    store slot+0, i2 as i64
+    !i2
+    jmp L_LOOP
+L_YES:
+    !c
+    !i
+    !slot
+    !p1
+    !l1
+    !p2
+    !l2
+    return 1
+L_NO2:
+    !e
+    !i
+    jmp L_NO1
+L_NO:
+    !c0
+    jmp L_NO1
+L_NO1:
+    !slot
+    !p1
+    !l1
+    !p2
+    !l2
+    return 0
+
+";
+    pub const STR_CONCAT_SA: &str = "\
+@sla_str_concat(p1: ptr, l1: u64, p2: ptr, l2: u64) -> ptr:
+L_ENTRY:
+    total = add l1, l2
+    cap = add total, 1
+    !total
+    buf = alloc cap
+    !cap
+    slot = stack_alloc 8
+    store slot+0, 0 as i64
+    jmp L_C1
+L_C1:
+    i = load slot+0 as i64
+    c = ult i, l1
+    br c -> L_B1, L_R2
+L_B1:
+    !c
+    a = ptr_add p1, i
+    av = load a+0 as u8
+    !a
+    d = ptr_add buf, i
+    store d+0, av as u8
+    !av
+    !d
+    i2 = add i, 1
+    !i
+    store slot+0, i2 as i64
+    !i2
+    jmp L_C1
+L_R2:
+    !c
+    !i
+    store slot+0, 0 as i64
+    jmp L_C2
+L_C2:
+    j = load slot+0 as i64
+    c2 = ult j, l2
+    br c2 -> L_B2, L_DONE
+L_B2:
+    !c2
+    a2 = ptr_add p2, j
+    av2 = load a2+0 as u8
+    !a2
+    off = add l1, j
+    d2 = ptr_add buf, off
+    !off
+    store d2+0, av2 as u8
+    !av2
+    !d2
+    j2 = add j, 1
+    !j
+    store slot+0, j2 as i64
+    !j2
+    jmp L_C2
+L_DONE:
+    !c2
+    !j
+    !slot
+    !p1
+    !l1
+    !p2
+    !l2
+    return buf
+
+";
+
+
+    // ---- round13: type strings + monomorphization ----
+    // Composite types ride as canonical type strings in the
+    // sname field: "Vec<i32>", "Option<Pair<i32>>",
+    // "Result<i32,bool>", "&mut Vec<i32>", "[i32;3]", plain
+    // struct/enum/param names. Scalars keep sname empty.
+    pub fn split_top(s: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut depth: i64 = 0;
+        let mut cur = String::new();
+        for ch in s.chars() {
+            match ch {
+                '<' | '[' => { depth += 1; cur.push(ch); }
+                '>' | ']' => { depth -= 1; cur.push(ch); }
+                ',' => {
+                    if depth == 0 {
+                        out.push(cur);
+                        cur = String::new();
+                    } else { cur.push(ch); }
+                }
+                _ => { cur.push(ch); }
+            }
+        }
+        if !cur.is_empty() { out.push(cur); }
+        out
+    }
+    pub fn tstr_head(s: &str) -> String {
+        match s.find('<') {
+            Some(i) => String::from(&s[0..i]),
+            None => String::from(s),
+        }
+    }
+    pub fn tstr_args(s: &str) -> Vec<String> {
+        if s.ends_with('>') {
+            if let Some(i) = s.find('<') {
+                return split_top(&s[i + 1..s.len() - 1]);
+            }
+        }
+        Vec::new()
+    }
+    pub fn ty_of_tstr(s: &str) -> i64 {
+        if s.starts_with('&') { return TY_REF; }
+        if s.starts_with('[') { return TY_ARRAY; }
+        match tstr_head(s).as_str() {
+            sa_base::__INTERN_2161 => TY_VEC,
+            sa_base::__INTERN_1687 => TY_OPTION,
+            sa_base::__INTERN_1914 => TY_RESULT,
+            sa_base::__INTERN_1923 => TY_FUTURE,
+            sa_base::__INTERN_2206 | "Task" => TY_TASK,
+            sa_base::__INTERN_2192 => TY_POLL,
+            sa_base::__INTERN_1444 => TY_EXECUTOR,
+            "pair" | "either" => TY_PTR,
+            "str" => TY_STR,
+            _ => {
+                let t = ty_of_name(s);
+                if t != TY_UNKNOWN { t } else { TY_STRUCT }
+            }
+        }
+    }
+    pub fn elem_tstr(s: &str) -> String {
+        if s.starts_with(sa_base::__INTERN_2048) {
+            return String::from(&s[5..]);
+        }
+        if s.starts_with('&') {
+            return String::from(&s[1..]);
+        }
+        if s.starts_with('[') {
+            // [T;N]
+            if let Some(i) = s.rfind(';') {
+                return String::from(&s[1..i]);
+            }
+            return String::new();
+        }
+        let args = tstr_args(s);
+        if args.is_empty() { String::new() }
+        else { args[0].clone() }
+    }
+    pub fn array_len_of(s: &str) -> i64 {
+        if let Some(i) = s.rfind(';') {
+            let n = &s[i + 1..s.len() - 1];
+            return parse_int_lit(n).unwrap_or(0);
+        }
+        0
+    }
+    pub fn subst_tstr(s: &str, names: &Vec<String>,
+                      vals: &Vec<String>) -> String {
+        let mut i: usize = 0;
+        while i < names.len() {
+            if s == names[i] { return vals[i].clone(); }
+            i += 1;
+        }
+        if s.starts_with(sa_base::__INTERN_2048) {
+            return format!("&mut {}",
+                           subst_tstr(&s[5..], names, vals));
+        }
+        if s.starts_with('&') {
+            return format!("&{}",
+                           subst_tstr(&s[1..], names, vals));
+        }
+        if s.starts_with('[') {
+            return format!("[{};{}]",
+                           subst_tstr(&elem_tstr(s), names, vals),
+                           array_len_of(s));
+        }
+        let args = tstr_args(s);
+        if args.is_empty() { return String::from(s); }
+        let mut out = tstr_head(s);
+        out.push('<');
+        let mut j: usize = 0;
+        while j < args.len() {
+            if j > 0 { out.push(','); }
+            out.push_str(&subst_tstr(&args[j], names, vals));
+            j += 1;
+        }
+        out.push('>');
+        out
+    }
+    // bind type params in pat from actual; bindings parallel
+    // to names, empty string = unbound
+    pub fn infer_tstr(pat: &str, actual: &str,
+                      names: &Vec<String>,
+                      bindings: &mut Vec<String>) -> bool {
+        let mut i: usize = 0;
+        while i < names.len() {
+            if pat == names[i] {
+                if bindings[i].is_empty() {
+                    bindings[i] = String::from(actual);
+                    return true;
+                }
+                return bindings[i] == actual;
+            }
+            i += 1;
+        }
+        if pat.starts_with('&') {
+            if !actual.starts_with('&') { return false; }
+            if pat.starts_with(sa_base::__INTERN_2048) && !actual.starts_with(sa_base::__INTERN_2048) {
+                return false;
+            }
+            return infer_tstr(&elem_tstr(pat), &elem_tstr(actual),
+                              names, bindings);
+        }
+        if pat.starts_with('[') {
+            return actual.starts_with('[')
+                && array_len_of(pat) == array_len_of(actual)
+                && infer_tstr(&elem_tstr(pat), &elem_tstr(actual),
+                              names, bindings);
+        }
+        if tstr_head(pat) != tstr_head(actual) { return false; }
+        let pa = tstr_args(pat);
+        let aa = tstr_args(actual);
+        if pa.len() != aa.len() { return false; }
+        let mut j: usize = 0;
+        while j < pa.len() {
+            if !infer_tstr(&pa[j], &aa[j], names, bindings) {
+                return false;
+            }
+            j += 1;
+        }
+        true
+    }
+    pub fn mangle(s: &str) -> String {
+        let mut out = String::new();
+        let mut h: u64 = 1469598103934665603;
+        for ch in s.chars() {
+            h = (h ^ (ch as u64)).wrapping_mul(1099511628211);
+            if ch.is_ascii_alphanumeric() || ch == '_' {
+                out.push(ch);
+            } else {
+                out.push('_');
+            }
+        }
+        format!("{}_{:x}", out, h & 0xffffffff)
+    }
+    pub fn tstr_of(ty: i64, sname: &str, elem: i64,
+                   len: i64) -> String {
+        if !sname.is_empty() { return String::from(sname); }
+        if ty == TY_ARRAY {
+            return format!("[{};{}]", ty_name(elem), len);
+        }
+        ty_name(ty)
+    }
+    pub fn is_agg(ty: i64) -> bool {
+        // Vec is a 3-word inline header {buf,len,cap} with
+        // by-value header semantics (oracle: let w = v
+        // snapshots len; push by value does not grow caller)
+        ty == TY_STRUCT || ty == TY_ENUM || ty == TY_OPTION
+            || ty == TY_RESULT || ty == TY_ARRAY || ty == TY_VEC
+    }
+
+    impl Lower {
+        pub fn resolve_ty(&self, ty: i64, sname: &str) -> i64 {
+            if ty == TY_STRUCT {
+                if self.enum_idx.contains_key(sname)
+                    || self.enum_idx.contains_key(&tstr_head(sname)) {
+                    return TY_ENUM;
+                }
+            }
+            ty
+        }
+        // instantiate generic struct/enum applications in tstr
+        pub fn ensure_type(&mut self, s: &str) {
+            if s.is_empty() { return; }
+            if s.starts_with('&') || s.starts_with('[') {
+                let e = elem_tstr(s);
+                self.ensure_type(&e);
+                return;
+            }
+            let args = tstr_args(s);
+            let mut i: usize = 0;
+            while i < args.len() {
+                let a = args[i].clone();
+                self.ensure_type(&a);
+                i += 1;
+            }
+            let head = tstr_head(s);
+            if !args.is_empty()
+                && !self.struct_idx.contains_key(s)
+                && !self.enum_idx.contains_key(s) {
+                if let Some(ti) = self.struct_idx.get(&head).cloned() {
+                    let tmpl = self.structs[ti as usize].clone();
+                    if !tmpl.tparams.is_empty()
+                        && tmpl.tparams.len() == args.len() {
+                        let mut fields: Vec<ParamInfo> = Vec::new();
+                        let mut j: usize = 0;
+                        while j < tmpl.fields.len() {
+                            let f = tmpl.fields[j].clone();
+                            let ft = subst_tstr(
+                                &tstr_of(f.ty, &f.sname, f.elem, f.len),
+                                &tmpl.tparams, &args);
+                            fields.push(ParamInfo {
+                                name: f.name, ty: ty_of_tstr(&ft),
+                                sname: ft, elem: TY_UNKNOWN, len: 0 });
+                            j += 1;
+                        }
+                        self.struct_idx.insert(
+                            String::from(s),
+                            self.structs.len() as i64);
+                        self.structs.push(StructInfo {
+                            name: String::from(s), fields: fields,
+                            tparams: Vec::new() });
+                    }
+                } else if let Some(ti) =
+                    self.enum_idx.get(&head).cloned() {
+                    let tmpl = self.enums[ti as usize].clone();
+                    if !tmpl.tparams.is_empty()
+                        && tmpl.tparams.len() == args.len() {
+                        let mut variants: Vec<VariantInfo> =
+                            Vec::new();
+                        let mut j: usize = 0;
+                        while j < tmpl.variants.len() {
+                            let v = tmpl.variants[j].clone();
+                            let mut payload: Vec<String> = Vec::new();
+                            let mut k: usize = 0;
+                            while k < v.payload.len() {
+                                payload.push(subst_tstr(
+                                    &v.payload[k],
+                                    &tmpl.tparams, &args));
+                                k += 1;
+                            }
+                            variants.push(VariantInfo {
+                                name: v.name, payload: payload });
+                            j += 1;
+                        }
+                        self.enum_idx.insert(
+                            String::from(s),
+                            self.enums.len() as i64);
+                        self.enums.push(EnumInfo {
+                            name: String::from(s),
+                            tparams: Vec::new(),
+                            variants: variants });
+                    }
+                }
+            }
+        }
+        pub fn enum_info(&mut self, sname: &str)
+            -> Option<EnumInfo> {
+            // builtin Option/Result synthesize on demand
+            let head = tstr_head(sname);
+            if head == sa_base::__INTERN_1687 || head == sa_base::__INTERN_1914 {
+                let args = tstr_args(sname);
+                let variants = if head == sa_base::__INTERN_1687 {
+                    vec![
+                        VariantInfo { name: String::from(sa_base::__INTERN_2337),
+                            payload: vec![args[0].clone()] },
+                        VariantInfo { name: String::from(sa_base::__INTERN_1297),
+                            payload: Vec::new() },
+                    ]
+                } else {
+                    vec![
+                        VariantInfo { name: String::from("Ok"),
+                            payload: vec![args[0].clone()] },
+                        VariantInfo { name: String::from("Err"),
+                            payload: vec![args[1].clone()] },
+                    ]
+                };
+                return Some(EnumInfo {
+                    name: String::from(sname), tparams: Vec::new(),
+                    variants: variants });
+            }
+            self.ensure_type(sname);
+            match self.enum_idx.get(sname) {
+                Some(i) => Some(self.enums[*i as usize].clone()),
+                None => None,
+            }
+        }
+        pub fn enum_words(&mut self, sname: &str) -> i64 {
+            match self.enum_info(sname) {
+                Some(e) => {
+                    let mut mx: i64 = 0;
+                    let mut i: usize = 0;
+                    while i < e.variants.len() {
+                        let mut w: i64 = 0;
+                        let mut j: usize = 0;
+                        while j < e.variants[i].payload.len() {
+                            let pt = e.variants[i].payload[j]
+                                .clone();
+                            w += self.words_of(ty_of_tstr(&pt), &pt,
+                                               TY_UNKNOWN, 0);
+                            j += 1;
+                        }
+                        if w > mx { mx = w; }
+                        i += 1;
+                    }
+                    1 + mx
+                }
+                None => 1,
+            }
+        }
+        // deep-clone AST subtree substituting type params.
+        // Node fields are overloaded per kind: c is a type
+        // node for param/let/cast/fn/call, else-branch for
+        // K_IF, body for K_FOR; a/b are elem/len codes for
+        // param/fn and elem for let/cast.
+        pub fn clone_subst(&mut self, nd: i64,
+                           names: &Vec<String>,
+                           vals: &Vec<String>) -> i64 {
+            if nd < 0 { return -1; }
+            let mut node = self.nodes[nd as usize].clone();
+            let type_c = matches!(node.kind,
+                K_PARAM | K_LET | K_CAST | K_FN | K_EXTERN
+                | K_CALL);
+            if type_c && node.c >= 0 {
+                let mut tn = self.nodes[node.c as usize].clone();
+                if node.kind == K_CALL {
+                    let parts = split_top(&tn.s);
+                    let mut out: Vec<String> = Vec::new();
+                    let mut i: usize = 0;
+                    while i < parts.len() {
+                        out.push(subst_tstr(&parts[i], names, vals));
+                        i += 1;
+                    }
+                    tn.s = out.join(",");
+                } else {
+                    tn.s = subst_tstr(&tn.s, names, vals);
+                    node.ty = ty_of_tstr(&tn.s);
+                }
+                self.nodes.push(tn);
+                node.c = (self.nodes.len() - 1) as i64;
+            }
+            if node.kind == K_STRUCTLIT {
+                node.s = subst_tstr(&node.s, names, vals);
+            }
+            if node.kind == K_PATH {
+                if let Some(i) = node.s.find(sa_base::__INTERN_1647) {
+                    let head = subst_tstr(&node.s[0..i], names, vals);
+                    node.s = format!("{}::{}", head, &node.s[i + 2..]);
+                }
+            }
+            if node.kind == K_STR && node.ty == -2 {
+                // variant payload type node
+                node.s = subst_tstr(&node.s, names, vals);
+            }
+            let kids = node.kids.clone();
+            let (oa, ob, oc) = (node.a, node.b, node.c);
+            node.kids = Vec::new();
+            let id = self.nodes.len() as i64;
+            self.nodes.push(node.clone());
+            let mut nk: Vec<i64> = Vec::new();
+            let mut i: usize = 0;
+            while i < kids.len() {
+                nk.push(self.clone_subst(kids[i], names, vals));
+                i += 1;
+            }
+            let rec_a = !matches!(node.kind, K_PARAM | K_FN
+                                  | K_EXTERN);
+            let rec_b = !matches!(node.kind, K_PARAM | K_FN
+                                  | K_EXTERN | K_LET | K_CAST
+                                  | K_SWARM);
+            let a = if rec_a {
+                self.clone_subst(oa, names, vals)
+            } else { oa };
+            let b = if rec_b {
+                self.clone_subst(ob, names, vals)
+            } else { ob };
+            let c = if type_c { oc }
+                else { self.clone_subst(oc, names, vals) };
+            let slot = &mut self.nodes[id as usize];
+            slot.kids = nk;
+            slot.a = a;
+            slot.b = b;
+            slot.c = c;
+            id
+        }
+        // concrete instance of a generic fn template; queues
+        // body generation, returns the concrete Sig
+        pub fn instantiate_fn(&mut self, tmpl: &Sig,
+                              args: &Vec<String>) -> Sig {
+            let mut key = tmpl.name.clone();
+            key.push('<');
+            key.push_str(&args.join(","));
+            key.push('>');
+            let iname = format!("sla_g_{}", mangle(&key));
+            if let Some(i) = self.sig_idx.get(&iname).cloned() {
+                return self.sigs[i as usize].clone();
+            }
+            let mut params: Vec<ParamInfo> = Vec::new();
+            let mut i: usize = 0;
+            while i < tmpl.params.len() {
+                let p = tmpl.params[i].clone();
+                let pt = subst_tstr(
+                    &tstr_of(p.ty, &p.sname, p.elem, p.len),
+                    &tmpl.tparams, args);
+                self.ensure_type(&pt);
+                params.push(ParamInfo {
+                    name: p.name, ty: ty_of_tstr(&pt),
+                    sname: pt, elem: TY_UNKNOWN, len: 0 });
+                i += 1;
+            }
+            let rt = subst_tstr(
+                &tstr_of(tmpl.ret, &tmpl.ret_name, tmpl.ret_elem,
+                         tmpl.ret_len),
+                &tmpl.tparams, args);
+            self.ensure_type(&rt);
+            // clone fn node: kids = params + body
+            let fnode = self.nodes[tmpl.node as usize].clone();
+            let body = fnode.kids[tmpl.params.len()];
+            let mut nk: Vec<i64> = Vec::new();
+            let mut j: usize = 0;
+            while j < tmpl.params.len() {
+                nk.push(self.clone_subst(fnode.kids[j],
+                                         &tmpl.tparams, args));
+                j += 1;
+            }
+            nk.push(self.clone_subst(body, &tmpl.tparams, args));
+            let mut nf = fnode.clone();
+            nf.kids = nk;
+            nf.s = iname.clone();
+            nf.ty = ty_of_tstr(&rt);
+            self.nodes.push(nf);
+            let nidx = (self.nodes.len() - 1) as i64;
+            let sig = Sig {
+                name: iname.clone(), params: params,
+                ret: ty_of_tstr(&rt), ret_name: rt,
+                ret_elem: TY_UNKNOWN, ret_len: 0,
+                is_extern: false, node: nidx,
+                is_async: tmpl.is_async,
+                tparams: Vec::new(),
+            };
+            self.sig_idx.insert(iname,
+                                self.sigs.len() as i64);
+            self.sigs.push(sig.clone());
+            self.pending.push(sig.clone());
+            sig
+        }
+    }
+
+
+    // ---- round13: enum/match/Vec/Option/Result/ref ----
+    impl Parser {
+        // match scrutinee { Pat(bind,..) [if guard] => {..},
+        // _ => {..} } ; arm node s=pattern, kids=bindings,
+        // a=body block, b=guard or -1
+        pub fn parse_match(&mut self) -> i64 {
+            let t = self.bump(); // match
+            let scrut = self.parse_expr_no_structlit();
+            self.expect("{");
+            let mut arms: Vec<i64> = Vec::new();
+            while !self.at("}") && self.peek().kind != 0
+                && self.err.is_empty() {
+                let at = self.peek().clone();
+                let mut pat = String::new();
+                let mut binds: Vec<i64> = Vec::new();
+                if self.eat("_") {
+                    pat = String::from("_");
+                } else if self.peek().kind == 1 {
+                    pat = self.bump().s;
+                    if self.eat(sa_base::__INTERN_1647) {
+                        let v = self.ident(sa_base::__INTERN_1139);
+                        pat = format!("{}::{}", pat, v);
+                    }
+                    if self.eat("(") {
+                        if !self.at(")") {
+                            loop {
+                                let bt = self.peek().clone();
+                                let bn = if self.eat("_") {
+                                    String::from("_")
+                                } else {
+                                    self.ident("a binding name")
+                                };
+                                let mut nd = node(K_LET, bt.line,
+                                                  bt.col);
+                                nd.s = bn;
+                                binds.push(self.add(nd));
+                                if self.eat(",") { continue; }
+                                break;
+                            }
+                        }
+                        self.expect(")");
+                    }
+                } else {
+                    self.fail(format!(
+                        "expected a match pattern (Enum::Variant                          or _), found '{}'", at.s));
+                    break;
+                }
+                let mut guard: i64 = -1;
+                if self.eat(sa_base::__INTERN_2258) {
+                    guard = self.parse_expr_no_structlit();
+                }
+                self.expect("=>");
+                let body = self.parse_block();
+                let mut nd = node(K_ARM, at.line, at.col);
+                nd.s = pat;
+                nd.kids = binds;
+                nd.a = body;
+                nd.b = guard;
+                arms.push(self.add(nd));
+                let _ = self.eat(",");
+            }
+            self.expect("}");
+            let mut nd = node(K_MATCH, t.line, t.col);
+            nd.a = scrut;
+            nd.kids = arms;
+            self.add(nd)
+        }
+    }

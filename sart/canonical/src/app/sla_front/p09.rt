@@ -1,0 +1,527 @@
+// sart round17 line5 regen: app::sla_front piece 9/14
+use super::*;
+use std::collections::HashMap;
+
+    pub const VEC_SA: &str = "\
+@sla_copy_words(dst: ptr, src: ptr, n: i64) -> void:
+L_ENTRY:
+    slot = stack_alloc 8
+    store slot+0, 0 as i64
+    jmp L_COND
+L_COND:
+    i = load slot+0 as i64
+    c = slt i, n
+    br c -> L_BODY, L_DONE
+L_BODY:
+    !c
+    off = mul i, 8
+    a = ptr_add src, off
+    v = load a+0 as i64
+    !a
+    d = ptr_add dst, off
+    !off
+    store d+0, v as i64
+    !v
+    !d
+    i2 = add i, 1
+    !i
+    store slot+0, i2 as i64
+    !i2
+    jmp L_COND
+L_DONE:
+    !c
+    !i
+    !slot
+    !n
+    return
+
+@sla_vec_push(hdr: ptr, src: ptr, eb: i64) -> void:
+L_ENTRY:
+    len = load hdr+8 as i64
+    cap = load hdr+16 as i64
+    c = eq len, cap
+    br c -> L_GROW, L_NOGROW
+L_NOGROW:
+    !c
+    jmp L_STORE
+L_GROW:
+    !c
+    slot = stack_alloc 8
+    c2 = eq cap, 0
+    br c2 -> L_CAP4, L_CAP2
+L_CAP4:
+    !c2
+    store slot+0, 4 as i64
+    jmp L_ALLOC
+L_CAP2:
+    !c2
+    nc = mul cap, 2
+    store slot+0, nc as i64
+    !nc
+    jmp L_ALLOC
+L_ALLOC:
+    ncap = load slot+0 as i64
+    bytes = mul ncap, eb
+    nbuf = alloc bytes
+    !bytes
+    obuf = load hdr+0 as ptr
+    ew = sdiv eb, 8
+    nw = mul len, ew
+    !ew
+    call @sla_copy_words(nbuf, obuf, nw)
+    !nw
+    store hdr+0, nbuf as i64
+    store hdr+16, ncap as i64
+    !ncap
+    !slot
+    jmp L_STORE
+L_STORE:
+    buf = load hdr+0 as ptr
+    off = mul len, eb
+    dst = ptr_add buf, off
+    !off
+    ew2 = sdiv eb, 8
+    call @sla_copy_words(dst, src, ew2)
+    !ew2
+    nl = add len, 1
+    store hdr+8, nl as i64
+    !nl
+    !len
+    !cap
+    !eb
+    return
+
+@sla_vec_push1(hdr: ptr, v: i64) -> void:
+L_ENTRY:
+    len = load hdr+8 as i64
+    cap = load hdr+16 as i64
+    c = eq len, cap
+    br c -> L_GROW, L_NOGROW
+L_NOGROW:
+    !c
+    jmp L_STORE
+L_GROW:
+    !c
+    slot = stack_alloc 8
+    c2 = eq cap, 0
+    br c2 -> L_CAP4, L_CAP2
+L_CAP4:
+    !c2
+    store slot+0, 4 as i64
+    jmp L_ALLOC
+L_CAP2:
+    !c2
+    nc = mul cap, 2
+    store slot+0, nc as i64
+    !nc
+    jmp L_ALLOC
+L_ALLOC:
+    ncap = load slot+0 as i64
+    bytes = mul ncap, 8
+    nbuf = alloc bytes
+    !bytes
+    obuf = load hdr+0 as ptr
+    call @sla_copy_words(nbuf, obuf, len)
+    store hdr+0, nbuf as i64
+    store hdr+16, ncap as i64
+    !ncap
+    !slot
+    jmp L_STORE
+L_STORE:
+    buf = load hdr+0 as ptr
+    off = mul len, 8
+    dst = ptr_add buf, off
+    !off
+    store dst+0, v as i64
+    nl = add len, 1
+    store hdr+8, nl as i64
+    !nl
+    !len
+    !cap
+    return
+
+@sla_vec_remove(hdr: ptr, idx: i64, eb: i64, out: ptr) -> void:
+L_ENTRY:
+    buf = load hdr+0 as ptr
+    len = load hdr+8 as i64
+    off = mul idx, eb
+    src = ptr_add buf, off
+    ew = sdiv eb, 8
+    call @sla_copy_words(out, src, ew)
+    i1 = add idx, 1
+    off2 = mul i1, eb
+    !i1
+    src2 = ptr_add buf, off2
+    !off2
+    rest = sub len, idx
+    rest2 = sub rest, 1
+    !rest
+    nw = mul rest2, ew
+    !rest2
+    !ew
+    call @sla_copy_words(src, src2, nw)
+    !nw
+    !off
+    nl = sub len, 1
+    store hdr+8, nl as i64
+    !nl
+    !len
+    !eb
+    return
+
+@sla_vec_clone(nhdr: ptr, hdr: ptr, eb: i64) -> void:
+L_ENTRY:
+    len = load hdr+8 as i64
+    cap = load hdr+16 as i64
+    bytes = mul cap, eb
+    nbuf = alloc bytes
+    !bytes
+    obuf = load hdr+0 as ptr
+    ew = sdiv eb, 8
+    nw = mul len, ew
+    !ew
+    call @sla_copy_words(nbuf, obuf, nw)
+    !nw
+    store nhdr+0, nbuf as i64
+    store nhdr+8, len as i64
+    store nhdr+16, cap as i64
+    !len
+    !cap
+    return
+
+";
+
+    // ---- round14: lambda / closures ----
+    // Closures are not first-class (oracle unit 12): a closure
+    // binding may only be called or plain-let aliased. Calls
+    // inline-expand the body at the call site, so captures are
+    // the enclosing variables themselves (later assignment is
+    // visible, assigning a captured scalar writes through).
+    impl Parser {
+        // |x: int, y| body / || body; body is an expression
+        pub fn parse_lambda(&mut self, is_move: bool) -> i64 {
+            let t = self.peek().clone();
+            let mut kids: Vec<i64> = Vec::new();
+            if self.eat(sa_base::__INTERN_2209) {
+                // zero parameters
+            } else {
+                self.expect("|");
+                if !self.at("|") {
+                    loop {
+                        let pt = self.peek().clone();
+                        let name = self.ident(
+                            "a closure parameter name");
+                        let mut ty = TY_UNKNOWN;
+                        let mut sname = String::new();
+                        let mut elem = TY_UNKNOWN;
+                        let mut len: i64 = 0;
+                        if self.eat(":") {
+                            let (a, b, c, d) =
+                                self.parse_type();
+                            ty = a; sname = b; elem = c; len = d;
+                        }
+                        let mut dup = false;
+                        let mut di: usize = 0;
+                        while di < kids.len() {
+                            if self.nodes[kids[di] as usize].s
+                                == name { dup = true; }
+                            di += 1;
+                        }
+                        if dup {
+                            self.fail(format!(
+                                "duplicate closure parameter \
+                                 '{}'", name));
+                        }
+                        let mut nd = node(K_PARAM, pt.line,
+                                          pt.col);
+                        nd.s = name; nd.ty = ty;
+                        nd.a = elem; nd.b = len;
+                        if sname != "" {
+                            let mut sn = node(K_STR, pt.line,
+                                              pt.col);
+                            sn.s = sname;
+                            nd.c = self.add(sn);
+                        }
+                        kids.push(self.add(nd));
+                        if self.eat(",") {
+                            if self.at("|") { break; }
+                            continue;
+                        }
+                        break;
+                    }
+                }
+                self.expect("|");
+            }
+            if self.at("{") {
+                self.fail(String::from(
+                    "closure block bodies are not in the \
+                     sla subset (the body is an expression)"));
+            }
+            let body = self.parse_expr();
+            let mut nd = node(K_LAMBDA, t.line, t.col);
+            nd.a = body;
+            nd.kids = kids;
+            nd.n = if is_move { 1 } else { 0 };
+            self.add(nd)
+        }
+    }
+    impl Lower {
+        pub fn lookup_closure(&self, name: &str) -> i64 {
+            let mut i = self.closures.len();
+            while i > 0 {
+                i -= 1;
+                if self.closures[i].0 == name
+                    && self.closures[i].2 <= self.depth {
+                    return self.closures[i].1;
+                }
+            }
+            -1
+        }
+        pub fn gen_apply(&mut self, nd: i64, node: &Node)
+            -> Val {
+            let inner = self.nodes[node.a as usize].clone();
+            if inner.kind == K_LAMBDA {
+                return self.gen_lambda_call(nd, node.a,
+                                            &node.kids);
+            }
+            if inner.kind == K_VAR {
+                let lam = self.lookup_closure(&inner.s);
+                if lam >= 0 {
+                    return self.gen_lambda_call(nd, lam,
+                                                &node.kids);
+                }
+            }
+            self.fail(nd, String::from(
+                "only a closure literal or closure binding \
+                 can be called this way"));
+            let r = self.fresh();
+            self.emit(&format!("{} = add 0, 0", r));
+            val(r, TY_I64)
+        }
+        pub fn gen_lambda_call(&mut self, nd: i64, lam_id: i64,
+                               arg_nodes: &Vec<i64>) -> Val {
+            if self.in_poll {
+                // oracle: closure bindings do not survive the
+                // async rewrite (call is undefined there)
+                self.fail(nd, String::from(
+                    "closure call inside an async fn is \
+                     outside the sart build-sla subset"));
+                let r = self.fresh();
+                self.emit(&format!("{} = add 0, 0", r));
+                return val(r, TY_I64);
+            }
+            let lam = self.nodes[lam_id as usize].clone();
+            if arg_nodes.len() != lam.kids.len() {
+                self.fail(nd, format!(
+                    "closure expects {} arguments, got {}",
+                    lam.kids.len(), arg_nodes.len()));
+            }
+            // evaluate all arguments before binding parameters
+            let mut vals: Vec<Val> = Vec::new();
+            let mut vi: usize = 0;
+            while vi < arg_nodes.len() {
+                vals.push(self.gen_expr(arg_nodes[vi]));
+                vi += 1;
+            }
+            let mark = self.vars.len();
+            let mut i: usize = 0;
+            while i < lam.kids.len() && i < vals.len() {
+                let pid = lam.kids[i];
+                let param = self.nodes[pid as usize].clone();
+                let si = match self.let_slot.get(&pid) {
+                    Some(x) => *x,
+                    None => -1,
+                };
+                if si < 0 {
+                    self.fail(nd, String::from(
+                        "internal: closure parameter slot"));
+                    i += 1;
+                    continue;
+                }
+                let psname = if param.c >= 0 {
+                    self.nodes[param.c as usize].s.clone()
+                } else { String::new() };
+                let pty = self.resolve_ty(param.ty, &psname);
+                if pty != TY_UNKNOWN
+                    && !ty_is_int(pty) && !ty_is_float(pty)
+                    && pty != TY_BOOL && pty != TY_STR {
+                    self.fail(nd, String::from(
+                        sa_base::__INTERN_545));
+                }
+                let v = vals[i].clone();
+                let (tty, tsname) = if pty == TY_UNKNOWN {
+                    (v.ty, v.sname.clone())
+                } else {
+                    (pty, psname.clone())
+                };
+                {
+                    let sl = &mut self.slots[si as usize];
+                    sl.ty = tty;
+                    sl.sname = tsname.clone();
+                    sl.elem = v.elem;
+                    sl.len = v.len;
+                }
+                let slot = self.slots[si as usize].clone();
+                self.store_val(nd, &slot.reg, 0, v, tty,
+                               &tsname, slot.elem, slot.len);
+                self.vars.push((param.s.clone(), si,
+                                self.depth));
+                i += 1;
+            }
+            // a closure cannot call itself (oracle: the
+            // binding is not in scope inside its own body)
+            let saved = self.closures.clone();
+            self.closures.retain(|c| c.1 != lam_id);
+            let result = self.gen_expr(lam.a);
+            self.closures = saved;
+            self.vars.truncate(mark);
+            if is_agg(result.ty) || result.ty == TY_VEC {
+                self.fail(nd, format!(
+                    "closure result of type {} is outside \
+                     the sla subset (integer/bool/float/\
+                     string/void only)",
+                    tstr_of(result.ty, &result.sname,
+                            result.elem, result.len)));
+            }
+            result
+        }
+        pub fn gen_len_call(&mut self, nd: i64,
+                              node: &Node) -> Val {
+            if node.kids.len() != 1 {
+                self.fail(nd, String::from(
+                    "len expects one argument"));
+            }
+            let v = self.gen_expr(node.kids[0]);
+            if v.ty == TY_STR {
+                self.release_val(&val(v.reg.clone(),
+                                      TY_I64));
+                return val(v.reg2.clone(), TY_I64);
+            }
+            if v.ty == TY_VEC {
+                return self.load_word(&v.reg, 1,
+                                      TY_I64);
+            }
+            if v.ty == TY_ARRAY {
+                let r = self.fresh();
+                self.emit(&format!("{} = add {}, 0", r,
+                                   v.len));
+                return val(r, TY_I64);
+            }
+            self.fail(nd, format!(
+                "len of a value of type {} is outside \
+                 the sart build-sla subset",
+                tstr_of(v.ty, &v.sname, v.elem, v.len)));
+            let r = self.fresh();
+            self.emit(&format!("{} = add 0, 0", r));
+            return val(r, TY_I64);
+        }
+
+
+        // array element assignment a[i] = v: the backend
+        // loses stores through a variable-offset ptr_add
+        // into a stack_alloc slot (verified: SA text is
+        // correct, run reads the old value), so store via
+        // a compare chain to direct slot offsets instead
+        pub fn gen_array_index_assign(&mut self, nd: i64,
+                                      node: &Node) -> bool {
+            let tgt = self.nodes[node.a as usize].clone();
+            if tgt.kind != K_INDEX { return false; }
+            let base_node = self.nodes[tgt.a as usize].clone();
+            if base_node.kind != K_VAR { return false; }
+            let si = self.lookup_var(&base_node.s);
+            if si < 0 { return false; }
+            let slot = self.slots[si as usize].clone();
+            if slot.ty != TY_ARRAY || slot.len <= 0
+                || slot.len > 64 {
+                return false;
+            }
+            let elem = slot.elem;
+            if is_agg(elem) || elem == TY_VEC {
+                return false;
+            }
+            let idx = self.gen_expr(tgt.b);
+            let idx = self.materialize(idx);
+            let v = if node.s == "=" {
+                let v0 = self.gen_expr(node.b);
+                let v0 = self.coerce(nd, v0, elem, "");
+                self.materialize(v0)
+            } else {
+                // compound: load current via ptr_add (loads
+                // are fine), compute, chain-store below
+                let off = self.fresh();
+                self.emit(&format!("{} = mul {}, 8", off,
+                                   idx.reg));
+                let p = self.fresh();
+                self.emit(&format!("{} = ptr_add {}, {}", p,
+                                   slot.reg, off));
+                self.emit(&format!("!{}", off));
+                let cur = self.load_word(&p, 0, elem);
+                let rhs = self.gen_expr(node.b);
+                let rhs = self.materialize(rhs);
+                let op = &node.s[0..1];
+                let sa_op = match op {
+                    "+" => sa_base::__INTERN_1140, "-" => sa_base::__INTERN_908, "*" => sa_base::__INTERN_2188,
+                    "/" => sa_base::__INTERN_2022, "%" => sa_base::__INTERN_2024,
+                    "&" => sa_base::__INTERN_1234, "|" => sa_base::__INTERN_1931, _ => sa_base::__INTERN_1550,
+                };
+                let r = self.fresh();
+                self.emit(&format!("{} = {} {}, {}", r,
+                                   sa_op, cur.reg, rhs.reg));
+                self.release_val(&cur);
+                self.release_val(&rhs);
+                self.wrap(val(r, TY_I64), elem)
+            };
+            let l_done = self.fresh_label("ARR_DONE");
+            let mut k: i64 = 0;
+            while k < slot.len {
+                let c = self.fresh();
+                self.emit(&format!("{} = eq {}, {}", c,
+                                   idx.reg, k));
+                let l_hit = self.fresh_label("ARR_HIT");
+                let l_next = self.fresh_label("ARR_NEXT");
+                self.emit(&format!("br {} -> {}, {}", c,
+                                   l_hit, l_next));
+                self.emit_label(&l_hit);
+                self.emit(&format!("!{}", c));
+                self.emit(&format!(
+                    "store {}+{}, {} as i64", slot.reg,
+                    k * 8, v.reg));
+                if v.ty == TY_STR {
+                    self.emit(&format!(
+                        "store {}+{}, {} as i64", slot.reg,
+                        k * 8 + 8, v.reg2));
+                }
+                self.emit(&format!("jmp {}", l_done));
+                self.emit_label(&l_next);
+                self.emit(&format!("!{}", c));
+                k += 1;
+            }
+            self.emit_label(&l_done);
+            self.release_val(&idx);
+            self.release_val(&v);
+            true
+        }
+        // closure parameter types are checked at the binding
+        // (oracle rejects aggregate params even if uncalled)
+        pub fn check_closure_params(&mut self, nd: i64,
+                                    lam_id: i64) {
+            let lam = self.nodes[lam_id as usize].clone();
+            let mut i: usize = 0;
+            while i < lam.kids.len() {
+                let param =
+                    self.nodes[lam.kids[i] as usize].clone();
+                let psname = if param.c >= 0 {
+                    self.nodes[param.c as usize].s.clone()
+                } else { String::new() };
+                let pty = self.resolve_ty(param.ty, &psname);
+                if pty != TY_UNKNOWN && !ty_is_int(pty)
+                    && !ty_is_float(pty) && pty != TY_BOOL
+                    && pty != TY_STR {
+                    self.fail(nd, String::from(
+                        sa_base::__INTERN_545));
+                }
+                i += 1;
+            }
+        }
+
+    }

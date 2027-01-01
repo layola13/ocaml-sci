@@ -1,0 +1,900 @@
+// sart round17 line5 regen: sa_interp::interp piece 7/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+    pub fn call_r7_inner(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        match name {
+            sa_base::__INTERN_280 => {
+                let h = self.ai(name, args, 0)?;
+                let cap = self.ai(name, args, 2)?;
+                if cap <= 0 || to_int64(&self.av(name, args, 1)?) == 0 {
+                    return Ok(vint(0));
+                }
+                let entries = match self.fs_entries.get(&h) {
+                    Some(e) => e.clone(),
+                    None => return Ok(vint(0)),
+                };
+                let n = if cap < entries.len() as i64 {
+                    cap
+                } else {
+                    entries.len() as i64
+                };
+                let mut i: i64 = 0;
+                while i < n {
+                    let (ename, kind, _ino) =
+                        entries[i as usize].clone();
+                    let str_id = self.next_block;
+                    self.next_block += 1;
+                    self.block_put(str_id, vec![0u8; 16])?;
+                    let name_ptr = self.intern_text(&ename)?;
+                    self.mem_store(&TValue::VPtr(str_id, 0),
+                                   PrimType::Ptr, &name_ptr)?;
+                    self.store_i(&TValue::VPtr(str_id, 8),
+                                 PrimType::U64, ename.len() as i64)?;
+                    let rec_id = self.next_block;
+                    self.next_block += 1;
+                    self.block_put(rec_id, vec![0u8; 24])?;
+                    self.mem_store(&TValue::VPtr(rec_id, 0),
+                                   PrimType::Ptr,
+                                   &TValue::VPtr(str_id, 0))?;
+                    self.store_i(&TValue::VPtr(rec_id, 8),
+                                 PrimType::U64,
+                                 if kind == 2 { 1 } else { 0 })?;
+                    self.store_i(&TValue::VPtr(rec_id, 16),
+                                 PrimType::I64, kind)?;
+                    let dst = self.av(name, args, 1)?;
+                    if let Some((b, off)) = self.decode_ptr(&dst) {
+                        self.mem_store(
+                            &TValue::VPtr(b, off + i * 8),
+                            PrimType::Ptr, &TValue::VPtr(rec_id, 0))?;
+                    }
+                    i += 1;
+                }
+                Ok(vint(n))
+            }
+            sa_base::__INTERN_689 => {
+                let flags = self.ai(name, args, 2)?;
+                match self.bytes_arg(name, args, 0, 1) {
+                    Err(_) => Ok(vint(6)),
+                    Ok(path) => match self.do_open(&path, flags, 0o666, 0) {
+                        Ok(h) => Ok(vint(h)),
+                        Err(e) => Ok(vint(self.fs_err(e))),
+                    },
+                }
+            }
+            sa_base::__INTERN_894 => {
+                match self.bytes_arg(name, args, 0, 1) {
+                    Err(_) => Ok(vint(6)),
+                    Ok(path) => {
+                        match self.open_simple(&path,
+                                               1 | 0o100 | 0o1000, 0o666) {
+                            Ok(fd) => {
+                                unsafe { close(fd) };
+                                Ok(vint(0))
+                            }
+                            Err(e) => Ok(vint(self.fs_err(e))),
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_595 => {
+                let h = self.ai(name, args, 0)?;
+                match self.fd_of_handle_exact(h) {
+                    None => Ok(vint(2)),
+                    Some(fd) => {
+                        self.fs_files.remove(&h);
+                        unsafe { close(fd) };
+                        Ok(vint(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_1069 => {
+                let h = self.ai(name, args, 0)?;
+                let cap = self.ai(name, args, 2)?;
+                match self.get_file(h) {
+                    None => Ok(vint(2)),
+                    Some((fd, _)) => {
+                        let bufv = self.av(name, args, 1)?;
+                        match self.read_into(fd, &bufv, cap) {
+                            Ok(_) => Ok(vint(0)),
+                            Err(RErr::E(e)) => Ok(vint(self.fs_err(e))),
+                            Err(RErr::F(_)) => Ok(vint(6)),
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_631 => {
+                let h = self.ai(name, args, 0)?;
+                let len = self.ai(name, args, 2)?;
+                match self.get_file(h) {
+                    None => Ok(vint(2)),
+                    Some((fd, _)) => {
+                        let bufv = self.av(name, args, 1)?;
+                        match read_exact_fd(fd, len) {
+                            Some(data) => {
+                                match self.mem_copy_in(&bufv, &data) {
+                                    Ok(()) => Ok(vint(0)),
+                                    Err(_) => Ok(vint(6)),
+                                }
+                            }
+                            None => Ok(vint(6)),
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_963 | sa_base::__INTERN_350 => {
+                let h = self.ai(name, args, 0)?;
+                match self.get_file(h) {
+                    None => Ok(vint(2)),
+                    Some((fd, _)) => {
+                        match self.bytes_arg(name, args, 1, 2) {
+                            Err(_) => Ok(vint(6)),
+                            Ok(data) => {
+                                match fs_write_all_fd(fd, &data) {
+                                    Some(_) => Ok(vint(0)),
+                                    None => Ok(vint(6)),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_962 => Ok(vint(0)),
+            sa_base::__INTERN_1071 | sa_base::__INTERN_690 => {
+                let h = self.ai(name, args, 0)?;
+                match self.get_file(h) {
+                    None => Ok(vint(2)),
+                    Some((fd, _)) => {
+                        // original: Unix.fsync for both arms
+                        if unsafe { fsync(fd) } < 0 {
+                            Ok(vint(6))
+                        } else {
+                            Ok(vint(0))
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_754 => {
+                let h = self.ai(name, args, 0)?;
+                let new_size = self.ai(name, args, 1)?;
+                match self.get_file(h) {
+                    None => Ok(vint(2)),
+                    Some((_, path)) => {
+                        if path.is_empty() {
+                            Ok(vint(6))
+                        } else {
+                            match path_cstr(&path) {
+                                Ok(c) => {
+                                    if unsafe {
+                                        truncate(c.as_ptr(), new_size)
+                                    } < 0 {
+                                        let e = host_errno();
+                                        Ok(vint(self.fs_err(e)))
+                                    } else {
+                                        Ok(vint(0))
+                                    }
+                                }
+                                Err(e) => Ok(vint(self.fs_err(e))),
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_1070 | sa_base::__INTERN_406 => {
+                let h = self.ai(name, args, 0)?;
+                let whence = self.ai(name, args, 1)?;
+                let offset = self.ai(name, args, 2)?;
+                match self.get_file(h) {
+                    None => Ok(vint(2)),
+                    Some((fd, _)) => {
+                        if whence < 0 || whence > 2 {
+                            Ok(vint(1))
+                        } else {
+                            let pos = unsafe {
+                                lseek(fd, offset, whence as i32)
+                            };
+                            if pos < 0 {
+                                let e = host_errno();
+                                Ok(vint(self.fs_err(e)))
+                            } else {
+                                if name == sa_base::__INTERN_406
+                                    && args.len() > 3 {
+                                    let outv = args[3].clone();
+                                    if self.store_i(&outv,
+                                                    PrimType::U64, pos)
+                                        .is_err() {
+                                        return Ok(vint(6));
+                                    }
+                                }
+                                Ok(vint(0))
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_151 => {
+                match self.bytes_arg(name, args, 0, 1) {
+                    Err(_) => Ok(vint(-1)),
+                    Ok(path) => {
+                        match self.bytes_arg(name, args, 2, 3) {
+                            Err(_) => Ok(vint(-1)),
+                            Ok(data) => {
+                                let dlen = data.len() as i64;
+                                match self.open_simple(
+                                    &path, 1 | 0o100 | 0o1000, 0o666) {
+                                    Err(_) => Ok(vint(-1)),
+                                    Ok(fd) => {
+                                        let ok =
+                                            fs_write_all_fd(fd, &data);
+                                        unsafe { close(fd) };
+                                        match ok {
+                                            Some(_) => Ok(vint(dlen)),
+                                            None => Ok(vint(-1)),
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_263 => {
+                let outv = self.av(name, args, 2)?;
+                self.store_i(&outv, PrimType::U64, 0)?;
+                match self.bytes_arg(name, args, 0, 1) {
+                    Err(_) => Ok(null_ptr()),
+                    Ok(path) => {
+                        match self.open_simple(&path, 0, 0) {
+                            Err(_) => Ok(null_ptr()),
+                            Ok(fd) => {
+                                let mut data: Vec<u8> = Vec::new();
+                                let mut failed = false;
+                                loop {
+                                    let mut chunk: Vec<u8> =
+                                        vec![0u8; 8192];
+                                    let n = unsafe {
+                                        read(fd, chunk.as_mut_ptr(),
+                                             8192)
+                                    };
+                                    if n > 0 {
+                                        data.extend_from_slice(
+                                            &chunk[0..n as usize]);
+                                    } else if n < 0 {
+                                        failed = true;
+                                        break;
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                unsafe { close(fd) };
+                                if failed {
+                                    return Ok(null_ptr());
+                                }
+                                let id = self.next_block;
+                                self.next_block += 1;
+                                let block = if data.is_empty() {
+                                    vec![0u8]
+                                } else {
+                                    data.clone()
+                                };
+                                match self.block_put(id, block) {
+                                    Ok(()) => {}
+                                    Err(_) => return Ok(null_ptr()),
+                                }
+                                match self.store_i(
+                                    &outv, PrimType::U64,
+                                    data.len() as i64) {
+                                    Ok(()) => Ok(TValue::VPtr(id, 0)),
+                                    Err(_) => Ok(null_ptr()),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_801 => {
+                let h = self.ai(name, args, 0)?;
+                let cap = self.ai(name, args, 2)?;
+                let outv = self.av(name, args, 3)?;
+                self.store_i(&outv, PrimType::U64, 0)?;
+                match self.get_file(h) {
+                    None => Ok(vint(2)),
+                    Some((fd, _)) => {
+                        let bufv = self.av(name, args, 1)?;
+                        match self.read_into(fd, &bufv, cap) {
+                            Ok(n) => {
+                                match self.store_i(&outv, PrimType::U64, n) {
+                                    Ok(()) => Ok(vint(0)),
+                                    Err(_) => Ok(vint(6)),
+                                }
+                            }
+                            Err(RErr::E(e)) => Ok(vint(self.fs_err(e))),
+                            Err(RErr::F(_)) => Ok(vint(6)),
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_1332 => {
+                let h = self.ai(name, args, 0)?;
+                match self.fs_files.get(&h) {
+                    Some((fd, _)) => {
+                        let fd = *fd;
+                        self.fs_files.remove(&h);
+                        unsafe { close(fd) };
+                        Ok(vint(0))
+                    }
+                    None => {
+                        if h >= 1 && h <= 3 {
+                            Ok(vint(0))
+                        } else {
+                            Ok(vint(2))
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_407 => {
+                let outv = self.av(name, args, 2)?;
+                self.store_i(&outv, PrimType::U64, 0)?;
+                match self.bytes_arg(name, args, 0, 1) {
+                    Err(_) => Ok(vint(6)),
+                    Ok(path) => match self.open_simple(&path, 0, 0) {
+                        Err(e) => Ok(vint(self.fs_err(e))),
+                        Ok(fd) => {
+                            let h = self.alloc_file(fd, path);
+                            match self.store_i(&outv, PrimType::U64, h) {
+                                Ok(()) => Ok(vint(0)),
+                                Err(_) => Ok(vint(6)),
+                            }
+                        }
+                    },
+                }
+            }
+            sa_base::__INTERN_357 => {
+                let trunc = self.ai(name, args, 2)? != 0;
+                let outv = self.av(name, args, 3)?;
+                self.store_i(&outv, PrimType::U64, 0)?;
+                match self.bytes_arg(name, args, 0, 1) {
+                    Err(_) => Ok(vint(6)),
+                    Ok(path) => {
+                        let mut fl: i32 = 2 | 0o100;
+                        if trunc {
+                            fl |= 0o1000;
+                        }
+                        match self.open_simple(&path, fl, 0o666) {
+                            Err(e) => Ok(vint(self.fs_err(e))),
+                            Ok(fd) => {
+                                let h = self.alloc_file(fd, path);
+                                match self.store_i(&outv, PrimType::U64, h) {
+                                    Ok(()) => Ok(vint(0)),
+                                    Err(_) => Ok(vint(6)),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_565 => {
+                let flags = self.ai(name, args, 2)?;
+                let cmode = self.ai(name, args, 3)?;
+                let custom = self.ai(name, args, 4)?;
+                let outv = self.av(name, args, 5)?;
+                self.store_i(&outv, PrimType::U64, 0)?;
+                match self.bytes_arg(name, args, 0, 1) {
+                    Err(_) => Ok(vint(6)),
+                    Ok(path) => {
+                        match self.do_open(&path, flags, cmode, custom) {
+                            Err(e) => Ok(vint(self.fs_err(e))),
+                            Ok(h) => {
+                                match self.store_i(&outv, PrimType::U64, h) {
+                                    Ok(()) => Ok(vint(0)),
+                                    Err(_) => Ok(vint(6)),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_380 => {
+                let outv = self.av(name, args, 2)?;
+                self.store_i(&outv, PrimType::U64, 0)?;
+                match self.bytes_arg(name, args, 0, 1) {
+                    Err(_) => Ok(vint(6)),
+                    Ok(path) => {
+                        match self.do_open(&path, 1 | 2 | 4, 0o666, 128) {
+                            Err(e) => Ok(vint(self.fs_err(e))),
+                            Ok(h) => {
+                                match self.store_i(&outv, PrimType::U64, h) {
+                                    Ok(()) => Ok(vint(0)),
+                                    Err(_) => Ok(vint(6)),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_379 => {
+                let fdnum = self.ai(name, args, 0)?;
+                let outv = self.av(name, args, 1)?;
+                self.store_i(&outv, PrimType::U64, 0)?;
+                if fdnum < 0 {
+                    Ok(vint(1))
+                } else {
+                    let h = self.alloc_file(fdnum as i32, Vec::new());
+                    self.store_i(&outv, PrimType::U64, h)?;
+                    Ok(vint(0))
+                }
+            }
+            sa_base::__INTERN_405 => {
+                let h = self.ai(name, args, 0)?;
+                let cap = self.ai(name, args, 2)?;
+                match self.get_file(h) {
+                    None => Ok(vint(2)),
+                    Some((fd, _)) => {
+                        let bufv = self.av(name, args, 1)?;
+                        match self.read_into(fd, &bufv, cap) {
+                            Ok(n) => {
+                                if args.len() > 3 {
+                                    let outv = args[3].clone();
+                                    if self.store_i(&outv, PrimType::U64, n)
+                                        .is_err() {
+                                        return Ok(vint(6));
+                                    }
+                                }
+                                Ok(vint(0))
+                            }
+                            Err(_) => Ok(vint(6)),
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_564 => {
+                let h = self.ai(name, args, 0)?;
+                let cap = self.ai(name, args, 2)?;
+                let offset = self.ai(name, args, 3)?;
+                match self.get_file(h) {
+                    None => Ok(vint(2)),
+                    Some((fd, _)) => {
+                        let bufv = self.av(name, args, 1)?;
+                        let cur = unsafe { lseek(fd, 0, 1) };
+                        if cur < 0
+                            || unsafe { lseek(fd, offset, 0) } < 0 {
+                            return Ok(vint(6));
+                        }
+                        match self.read_into(fd, &bufv, cap) {
+                            Ok(n) => {
+                                unsafe { lseek(fd, cur, 0) };
+                                if args.len() > 4 {
+                                    let outv = args[4].clone();
+                                    if self.store_i(&outv, PrimType::U64, n)
+                                        .is_err() {
+                                        return Ok(vint(6));
+                                    }
+                                }
+                                Ok(vint(0))
+                            }
+                            Err(_) => Ok(vint(6)),
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_322 => {
+                let h = self.ai(name, args, 0)?;
+                let len = self.ai(name, args, 2)?;
+                let offset = self.ai(name, args, 3)?;
+                match self.get_file(h) {
+                    None => Ok(vint(2)),
+                    Some((fd, _)) => {
+                        let bufv = self.av(name, args, 1)?;
+                        let cur = unsafe { lseek(fd, 0, 1) };
+                        if cur < 0
+                            || unsafe { lseek(fd, offset, 0) } < 0 {
+                            return Ok(vint(6));
+                        }
+                        match read_exact_fd(fd, len) {
+                            Some(data) => {
+                                unsafe { lseek(fd, cur, 0) };
+                                match self.mem_copy_in(&bufv, &data) {
+                                    Ok(()) => Ok(vint(0)),
+                                    Err(_) => Ok(vint(6)),
+                                }
+                            }
+                            None => Ok(vint(6)),
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_705 => {
+                let h = self.ai(name, args, 0)?;
+                match self.get_file(h) {
+                    None => Ok(vint(2)),
+                    Some((fd, _)) => {
+                        match self.bytes_arg(name, args, 1, 2) {
+                            Err(_) => Ok(vint(6)),
+                            Ok(data) => {
+                                let n = unsafe {
+                                    write(fd, data.as_ptr(), data.len())
+                                };
+                                if n < 0 {
+                                    Ok(vint(6))
+                                } else {
+                                    if args.len() > 3 {
+                                        let outv = args[3].clone();
+                                        if self.store_i(
+                                            &outv, PrimType::U64, n as i64)
+                                            .is_err() {
+                                            return Ok(vint(6));
+                                        }
+                                    }
+                                    Ok(vint(0))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_512 => {
+                let h = self.ai(name, args, 0)?;
+                let offset = self.ai(name, args, 3)?;
+                match self.get_file(h) {
+                    None => Ok(vint(2)),
+                    Some((fd, _)) => {
+                        match self.bytes_arg(name, args, 1, 2) {
+                            Err(_) => Ok(vint(6)),
+                            Ok(data) => {
+                                let cur = unsafe { lseek(fd, 0, 1) };
+                                if cur < 0
+                                    || unsafe { lseek(fd, offset, 0) } < 0 {
+                                    return Ok(vint(6));
+                                }
+                                let n = unsafe {
+                                    write(fd, data.as_ptr(), data.len())
+                                };
+                                if n < 0 {
+                                    Ok(vint(6))
+                                } else {
+                                    unsafe { lseek(fd, cur, 0) };
+                                    if args.len() > 4 {
+                                        let outv = args[4].clone();
+                                        if self.store_i(
+                                            &outv, PrimType::U64, n as i64)
+                                            .is_err() {
+                                            return Ok(vint(6));
+                                        }
+                                    }
+                                    Ok(vint(0))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_342 => {
+                let h = self.ai(name, args, 0)?;
+                let offset = self.ai(name, args, 3)?;
+                match self.get_file(h) {
+                    None => Ok(vint(2)),
+                    Some((fd, _)) => {
+                        match self.bytes_arg(name, args, 1, 2) {
+                            Err(_) => Ok(vint(6)),
+                            Ok(data) => {
+                                let cur = unsafe { lseek(fd, 0, 1) };
+                                if cur < 0
+                                    || unsafe { lseek(fd, offset, 0) } < 0 {
+                                    return Ok(vint(6));
+                                }
+                                match fs_write_all_fd(fd, &data) {
+                                    Some(_) => {
+                                        unsafe { lseek(fd, cur, 0) };
+                                        Ok(vint(0))
+                                    }
+                                    None => Ok(vint(6)),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_991 => {
+                match self.bytes_arg(name, args, 0, 1) {
+                    Err(_) => Ok(vint(6)),
+                    Ok(path) => match path_cstr(&path) {
+                        Err(e) => Ok(vint(self.fs_err(e))),
+                        Ok(c) => {
+                            if unsafe { unlink(c.as_ptr()) } < 0 {
+                                let e = host_errno();
+                                Ok(vint(self.fs_err(e)))
+                            } else {
+                                Ok(vint(0))
+                            }
+                        }
+                    },
+                }
+            }
+            sa_base::__INTERN_990 => {
+                match self.bytes_arg(name, args, 0, 1) {
+                    Err(_) => Ok(vint(3)),
+                    Ok(path) => match path_cstr(&path) {
+                        Err(_) => Ok(vint(3)),
+                        Ok(c) => {
+                            if unsafe { access(c.as_ptr(), 0) } < 0 {
+                                Ok(vint(3))
+                            } else {
+                                Ok(vint(0))
+                            }
+                        }
+                    },
+                }
+            }
+            sa_base::__INTERN_706 => {
+                let outv = self.av(name, args, 2)?;
+                let exists = match self.bytes_arg(name, args, 0, 1) {
+                    Err(_) => false,
+                    Ok(path) => match path_cstr(&path) {
+                        Err(_) => false,
+                        Ok(c) => (unsafe { access(c.as_ptr(), 0) } >= 0),
+                    },
+                };
+                // original stores inside both branches; a bad out
+                // ptr in the success branch propagates, in the
+                // failure branch the store is in the handler and
+                // also propagates. Same here.
+                self.store_i(&outv, PrimType::U64,
+                             if exists { 1 } else { 0 })?;
+                Ok(vint(0))
+            }
+            sa_base::__INTERN_1247 => {
+                match self.bytes_arg(name, args, 0, 1) {
+                    Err(_) => Ok(vint(6)),
+                    Ok(path) => match stat_path(&path, true) {
+                        Err(e) => Ok(vint(self.fs_err(e))),
+                        Ok(buf) => {
+                            let outv = self.av(name, args, 2)?;
+                            match self.store_i(&outv, PrimType::U64,
+                                               rd_i64(&buf, 48)) {
+                                Ok(()) => Ok(vint(0)),
+                                Err(_) => Ok(vint(6)),
+                            }
+                        }
+                    },
+                }
+            }
+            sa_base::__INTERN_763 | sa_base::__INTERN_225
+            | sa_base::__INTERN_180 => {
+                let maxb = self.ai(name, args, 2)?;
+                let outv = self.av(name, args, 3)?;
+                self.store_i(&outv, PrimType::U64, 0)?;
+                match self.read_file_capped(name, args, maxb) {
+                    Err(RErr::E(e)) => Ok(vint(self.fs_err(e))),
+                    Err(RErr::F(_)) => Ok(vint(6)),
+                    Ok(content) => {
+                        if name == sa_base::__INTERN_225
+                            && !utf8_validate_strict(&content) {
+                            Ok(vint(1))
+                        } else {
+                            let out_s =
+                                if name == sa_base::__INTERN_180 {
+                                    base64_encode(&content)
+                                } else {
+                                    content
+                                };
+                            let hv = self.fmt_new(out_s);
+                            match self.mem_store(&outv, PrimType::U64,
+                                                 &hv) {
+                                Ok(()) => Ok(vint(0)),
+                                Err(_) => Ok(vint(6)),
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_131 => {
+                let maxe = self.ai(name, args, 2)?;
+                let outv = self.av(name, args, 3)?;
+                self.store_i(&outv, PrimType::U64, 0)?;
+                match self.bytes_arg(name, args, 0, 1) {
+                    Err(_) => Ok(vint(6)),
+                    Ok(path) => match self.dir_json_of(&path, maxe) {
+                        Err(e) => Ok(vint(self.fs_err(e))),
+                        Ok(json) => {
+                            let hv = self.fmt_new(json);
+                            match self.mem_store(&outv, PrimType::U64,
+                                                 &hv) {
+                                Ok(()) => Ok(vint(0)),
+                                Err(_) => Ok(vint(6)),
+                            }
+                        }
+                    },
+                }
+            }
+            sa_base::__INTERN_381 => {
+                let maxe = self.ai(name, args, 2)?;
+                let outv = self.av(name, args, 3)?;
+                self.store_i(&outv, PrimType::U64, 0)?;
+                match self.bytes_arg(name, args, 0, 1) {
+                    Err(_) => Ok(vint(6)),
+                    Ok(path) => {
+                        match self.dir_entries_of(&path, maxe) {
+                            Err(e) => Ok(vint(self.fs_err(e))),
+                            Ok(entries) => {
+                                let h = self.fs_next;
+                                self.fs_next += 1;
+                                self.fs_entries.insert(h, entries);
+                                match self.store_i(&outv, PrimType::U64,
+                                                   h) {
+                                    Ok(()) => Ok(vint(0)),
+                                    Err(_) => Ok(vint(6)),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_438 => {
+                let eh = self.ai(name, args, 0)?;
+                let idx = self.ai(name, args, 1)?;
+                match self.fs_entries.get(&eh) {
+                    None => Ok(vint(2)),
+                    Some(entries) => {
+                        if idx >= 0 && idx < entries.len() as i64 {
+                            let entry = entries[idx as usize].clone();
+                            let h = self.fs_next;
+                            self.fs_next += 1;
+                            self.fs_entries.insert(h, vec![entry]);
+                            let outv = self.av(name, args, 2)?;
+                            self.store_i(&outv, PrimType::U64, h)?;
+                            Ok(vint(0))
+                        } else {
+                            Ok(vint(3))
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_130 => {
+                let outv = self.av(name, args, 2)?;
+                self.store_i(&outv, PrimType::U64, 0)?;
+                match self.bytes_arg(name, args, 0, 1) {
+                    Err(_) => Ok(vint(6)),
+                    Ok(path) => match stat_path(&path, false) {
+                        Err(e) => Ok(vint(self.fs_err(e))),
+                        Ok(buf) => {
+                            let m = meta_of_statbuf(&buf);
+                            let hv = self.fmt_new(metadata_json_ext(&m));
+                            match self.mem_store(&outv, PrimType::U64,
+                                                 &hv) {
+                                Ok(()) => Ok(vint(0)),
+                                Err(_) => Ok(vint(6)),
+                            }
+                        }
+                    },
+                }
+            }
+            sa_base::__INTERN_838 => {
+                let outv = self.av(name, args, 2)?;
+                self.store_i(&outv, PrimType::U64, 0)?;
+                match self.bytes_arg(name, args, 0, 1) {
+                    Err(_) => Ok(vint(6)),
+                    Ok(path) => match stat_path(&path, false) {
+                        Err(e) => Ok(vint(self.fs_err(e))),
+                        Ok(buf) => {
+                            let h = self.fs_next;
+                            self.fs_next += 1;
+                            self.fs_metas
+                                .insert(h, meta_of_statbuf(&buf));
+                            match self.store_i(&outv, PrimType::U64, h) {
+                                Ok(()) => Ok(vint(0)),
+                                Err(_) => Ok(vint(6)),
+                            }
+                        }
+                    },
+                }
+            }
+            sa_base::__INTERN_513 => {
+                let h = self.ai(name, args, 0)?;
+                self.fs_metas.remove(&h);
+                Ok(vint(0))
+            }
+            sa_base::__INTERN_101 => {
+                let outv = self.av(name, args, 2)?;
+                self.store_i(&outv, PrimType::U64, 0)?;
+                match self.bytes_arg(name, args, 0, 1) {
+                    Err(_) => Ok(vint(6)),
+                    Ok(path) => {
+                        let roots = fs_roots_env();
+                        match roots {
+                            None => {
+                                let canon = match realpath_of(&path) {
+                                    Ok(c) => c,
+                                    Err(_) => path.clone(),
+                                };
+                                let hv = self.fmt_new(canon);
+                                match self.mem_store(&outv,
+                                                     PrimType::U64, &hv) {
+                                    Ok(()) => Ok(vint(0)),
+                                    Err(_) => Ok(vint(6)),
+                                }
+                            }
+                            Some(roots) => {
+                                match realpath_of(&path) {
+                                    Err(e) => {
+                                        Ok(vint(self.fs_err(e)))
+                                    }
+                                    Ok(canon) => {
+                                        if fs_root_allowed(&canon,
+                                                           &roots) {
+                                            let hv =
+                                                self.fmt_new(canon);
+                                            match self.mem_store(
+                                                &outv, PrimType::U64,
+                                                &hv) {
+                                                Ok(()) => Ok(vint(0)),
+                                                Err(_) => Ok(vint(6)),
+                                            }
+                                        } else {
+                                            Ok(vint(4))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_764 => {
+                let outv = self.av(name, args, 2)?;
+                self.store_i(&outv, PrimType::U64, 0)?;
+                match self.bytes_arg(name, args, 0, 1) {
+                    Err(_) => Ok(vint(6)),
+                    Ok(path) => match readlink_of(&path) {
+                        Err(e) => Ok(vint(self.fs_err(e))),
+                        Ok(target) => {
+                            let hv = self.fmt_new(target);
+                            match self.mem_store(&outv, PrimType::U64,
+                                                 &hv) {
+                                Ok(()) => Ok(vint(0)),
+                                Err(_) => Ok(vint(6)),
+                            }
+                        }
+                    },
+                }
+            }
+            sa_base::__INTERN_1073 | sa_base::__INTERN_351
+            | sa_base::__INTERN_283 => {
+                let maxb = self.ai(name, args, 2)?;
+                match self.read_file_capped(name, args, maxb) {
+                    Err(RErr::E(e)) => {
+                        let c = self.fs_err(e);
+                        Ok(vfall(c))
+                    }
+                    Err(RErr::F(_)) => Ok(vfall(6)),
+                    Ok(content) => {
+                        if name == sa_base::__INTERN_351
+                            && !utf8_validate_strict(&content) {
+                            Ok(vfall(1))
+                        } else {
+                            let out_s =
+                                if name == sa_base::__INTERN_283 {
+                                    base64_encode(&content)
+                                } else {
+                                    content
+                                };
+                            Ok(self.fmt_new(out_s))
+                        }
+                    }
+                }
+            }
+            _ => self.call_r7_inner_part2(name, args),
+        }
+    }
+}

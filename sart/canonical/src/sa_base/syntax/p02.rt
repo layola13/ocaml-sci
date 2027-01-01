@@ -1,0 +1,122 @@
+// sart round17 line5 regen: sa_base::syntax piece 2/2
+use super::*;
+use crate::sa_types::*;
+
+pub fn range_from_entries(entries: &Vec<i64>, m: &Module,
+                      s: &FuncSig) -> (i64, i64) {
+    // First entry strictly greater than s.entry (upper bound).
+    let mut lo: i64 = 0;
+    let mut hi: i64 = entries.len() as i64;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if entries[mid as usize] <= s.entry {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    let next = if lo < entries.len() as i64 {
+        let e = entries[lo as usize];
+        let n = m.insts.len() as i64;
+        if e < n { e } else { n }
+    } else {
+        m.insts.len() as i64
+    };
+    (s.entry, next)
+}
+
+pub fn func_range(m: &Module, s: &FuncSig) -> (i64, i64) {
+    if !has_body(s) {
+        return (s.entry, s.entry);
+    }
+    // round13t6: single lock on the primed hit path.
+    {
+        let cache = sig_index_cache.lock();
+        match &*cache {
+            Some(idx) => {
+                if idx.key.0 == module_addr(m)
+                    && idx.key.1 == m.sigs.len() as i64
+                    && idx.key.2 == m.consts.len() as i64
+                    && idx.key.3 == m.insts.len() as i64
+                {
+                    return range_from_entries(&idx.entries, m, s);
+                }
+            }
+            None => {}
+        }
+    }
+    prime_module_indexes(m);
+    let cache = sig_index_cache.lock();
+    match &*cache {
+        Some(idx) => range_from_entries(&idx.entries, m, s),
+        None => (s.entry, s.entry),
+    }
+}
+
+// OCaml string_of_float: "1." for 1.0, "inf"/"-inf"/"nan", exponent
+// spelled e+NN. Rust Display gives "1"/"inf"/"NaN"/eNN; adjust.
+pub fn string_of_float(f: f64) -> String {
+    let s = format!("{}", f);
+    if s == "NaN" {
+        return String::from(crate::__INTERN_1928);
+    }
+    if s == crate::__INTERN_2063 || s == crate::__INTERN_1992 {
+        return s;
+    }
+    let bs = s.as_bytes();
+    let mut i: usize = 0;
+    let mut has_dot_or_exp = false;
+    let mut exp_at: i64 = -1;
+    while i < bs.len() {
+        if bs[i] == b'.' {
+            has_dot_or_exp = true;
+        }
+        if bs[i] == b'e' {
+            has_dot_or_exp = true;
+            exp_at = i as i64;
+        }
+        i += 1;
+    }
+    if exp_at >= 0 {
+        let e = exp_at as usize;
+        if e + 1 < bs.len() && bs[e + 1] != b'-' && bs[e + 1] != b'+' {
+            let mut out = String::from(&s[..e + 1]);
+            out.push('+');
+            out.push_str(&s[e + 1..]);
+            return out;
+        }
+        return s;
+    }
+    if has_dot_or_exp {
+        s
+    } else {
+        let mut out = s;
+        out.push('.');
+        out
+    }
+}
+
+pub fn value_text(v: &Value) -> String {
+    match v {
+        Value::Reg(r) => r.clone(),
+        Value::Const_ref(r) => {
+            let mut out = String::from("&");
+            out.push_str(r);
+            out
+        }
+        Value::Imm(n) => format!("{}", n),
+        Value::Imm_u(n) => format!("{}", n),
+        Value::Float_lit(f) => string_of_float(*f),
+        Value::Text_lit(t) => t.clone(),
+    }
+}
+
+pub fn is_terminator(b: &Body) -> bool {
+    match b {
+        Body::Jmp(_) | Body::Br { .. } | Body::Br_null { .. }
+        | Body::Return(_) | Body::Panic(_) | Body::Panic_msg { .. }
+        | Body::Early_return => true,
+        _ => false,
+    }
+}
+

@@ -1,0 +1,399 @@
+// sart round17 line5 regen: sa_emit::builtins piece 101/197
+use super::*;
+    pub const T5_0123_8: &str = r#".Ly_err_oor_post: .ascii " document(s) in stream)"
+.Ly_err_oor_post_end:
+.Ly_exp_data_skip:
+# common parse: rdi ptr, rsi len, rdx index, rcx has_index -> rax handle
+.Ly_parse_common:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov qword ptr [rip + sa_yaml_err_len], 0
+    mov qword ptr [rip + sa_yaml_failed], 0
+    test r12, r12
+    jz .Ly_pc_src
+    test rbx, rbx
+    jnz .Ly_pc_src
+    lea rsi, [rip + .Ly_err_null_bytes]
+    mov edx, .Ly_err_null_bytes_end - .Ly_err_null_bytes
+    call .Ly_err_cat
+    xor eax, eax
+    jmp .Ly_pc_ret
+.Ly_pc_src:
+    mov [rip + sa_yaml_src], rbx
+    mov [rip + sa_yaml_src_len], r12
+    call .Ly_split_documents
+    test rax, rax
+    jnz .Ly_pc_fail
+    cmp qword ptr [rip + sa_yaml_ranges_count], 0
+    jne .Ly_pc_range
+    test r14, r14
+    jnz .Ly_pc_oor
+    call .Ly_null_node
+    mov rdi, rax
+    call .Ly_new_doc
+    jmp .Ly_pc_ret
+.Ly_pc_range:
+    test r14, r14
+    jz .Ly_pc_first
+    cmp r13, [rip + sa_yaml_ranges_count]
+    jae .Ly_pc_oor
+    jmp .Ly_pc_pick
+.Ly_pc_first:
+    xor r13d, r13d
+.Ly_pc_pick:
+    mov rax, [rip + sa_yaml_ranges]
+    lea rax, [rax+r13*8]
+    lea rax, [rax+r13*8]
+    mov rcx, [rax]
+    mov [rip + sa_yaml_pos], rcx
+    mov rcx, [rax+8]
+    mov [rip + sa_yaml_end], rcx
+    mov qword ptr [rip + sa_yaml_anchors_count], 0
+    mov qword ptr [rip + sa_yaml_pend_flag], 0
+    call .Ly_parse_root
+    test rax, rax
+    jz .Ly_pc_fail
+    mov rdi, rax
+    call .Ly_new_doc
+    jmp .Ly_pc_ret
+.Ly_pc_oor:
+    mov qword ptr [rip + sa_yaml_err_len], 0
+    lea rsi, [rip + .Ly_err_oor_pre]
+    mov edx, .Ly_err_oor_pre_end - .Ly_err_oor_pre
+    call .Ly_err_cat
+    mov rdi, r13
+    call .Ly_err_u64
+    lea rsi, [rip + .Ly_err_oor_mid]
+    mov edx, .Ly_err_oor_mid_end - .Ly_err_oor_mid
+    call .Ly_err_cat
+    mov rdi, [rip + sa_yaml_ranges_count]
+    call .Ly_err_u64
+    lea rsi, [rip + .Ly_err_oor_post]
+    mov edx, .Ly_err_oor_post_end - .Ly_err_oor_post
+    call .Ly_err_cat
+.Ly_pc_fail:
+    xor eax, eax
+.Ly_pc_ret:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_yaml_parse:
+    xor edx, edx
+    xor ecx, ecx
+    jmp .Ly_parse_common
+sa_yaml_parse_at:
+    mov rcx, 1
+    jmp .Ly_parse_common
+sa_yaml_count_documents:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov qword ptr [rip + sa_yaml_err_len], 0
+    mov qword ptr [rip + sa_yaml_failed], 0
+    test r13, r13
+    jz .Ly_cd_invalid
+    mov qword ptr [r13], 0
+    test r12, r12
+    jz .Ly_cd_go
+    test rbx, rbx
+    jz .Ly_cd_invalid
+.Ly_cd_go:
+    mov [rip + sa_yaml_src], rbx
+    mov [rip + sa_yaml_src_len], r12
+    call .Ly_split_documents
+    test rax, rax
+    jnz .Ly_cd_invalid
+    mov rax, [rip + sa_yaml_ranges_count]
+    mov [r13], rax
+    xor eax, eax
+    jmp .Ly_cd_ret
+.Ly_cd_invalid:
+    mov eax, 1
+.Ly_cd_ret:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_yaml_free:
+    call .Ly_find_doc
+    test rax, rax
+    jz .Ly_free_bad
+    mov qword ptr [rax], 0
+    mov qword ptr [rax+8], 0
+    xor eax, eax
+    ret
+.Ly_free_bad:
+    mov eax, 2
+    ret
+sa_yaml_last_error:
+    test rdi, rdi
+    jz .Ly_le_invalid
+    test rsi, rsi
+    jz .Ly_le_invalid
+    cmp qword ptr [rip + sa_yaml_err_len], 0
+    je .Ly_le_none
+    lea rax, [rip + sa_yaml_err_buf]
+    mov [rdi], rax
+    mov rax, [rip + sa_yaml_err_len]
+    mov [rsi], rax
+    xor eax, eax
+    ret
+.Ly_le_none:
+    mov qword ptr [rdi], 0
+    mov qword ptr [rsi], 0
+    mov eax, 3
+    ret
+.Ly_le_invalid:
+    mov eax, 1
+    ret
+# accessor prelude: rdi handle, rsi path, rdx plen -> rax node or negative status in rax with rdx=1
+# returns rax node, rdx 0 ok; or rax status, rdx 1
+.Ly_accessor_node:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rsi
+    mov r12, rdx
+    call .Ly_find_doc
+    test rax, rax
+    jz .Ly_acn_bad_handle
+    mov r13, [rax+8]
+    test r12, r12
+    jz .Ly_acn_resolve
+    test rbx, rbx
+    jz .Ly_acn_invalid
+.Ly_acn_resolve:
+    mov rdi, r13
+    mov rsi, rbx
+    mov rdx, r12
+    call .Ly_resolve
+    test rax, rax
+    jz .Ly_acn_not_found
+    xor edx, edx
+    jmp .Ly_acn_ret
+.Ly_acn_bad_handle:
+    mov eax, 2
+    mov edx, 1
+    jmp .Ly_acn_ret
+.Ly_acn_invalid:
+    mov eax, 1
+    mov edx, 1
+    jmp .Ly_acn_ret
+.Ly_acn_not_found:
+    mov eax, 3
+    mov edx, 1
+.Ly_acn_ret:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_yaml_kind:
+    test rcx, rcx
+    jz .Ly_k_invalid
+    mov dword ptr [rcx], 0
+    push rcx
+    call .Ly_accessor_node
+    pop rcx
+    test rdx, rdx
+    jnz .Ly_k_ret
+    mov rax, [rax]
+    mov [rcx], eax
+    xor eax, eax
+    ret
+.Ly_k_ret:
+    ret
+.Ly_k_invalid:
+    mov eax, 1
+    ret
+sa_yaml_get_string:
+    test rcx, rcx
+    jz .Ly_k_invalid
+    test r8, r8
+    jz .Ly_k_invalid
+    mov qword ptr [rcx], 0
+    mov qword ptr [r8], 0
+    push rcx
+    push r8
+    call .Ly_accessor_node
+    pop r8
+    pop rcx
+    test rdx, rdx
+    jnz .Ly_k_ret
+    cmp qword ptr [rax], 5
+    jne .Ly_k_invalid
+    mov rdx, [rax+16]
+    mov [rcx], rdx
+    mov rdx, [rax+24]
+    mov [r8], rdx
+    xor eax, eax
+    ret
+sa_yaml_get_i64:
+    test rcx, rcx
+    jz .Ly_k_invalid
+    mov qword ptr [rcx], 0
+    push rcx
+    call .Ly_accessor_node
+    pop rcx
+    test rdx, rdx
+    jnz .Ly_k_ret
+    cmp qword ptr [rax], 3
+    jne .Ly_k_invalid
+    mov rax, [rax+8]
+    mov [rcx], rax
+    xor eax, eax
+    ret
+sa_yaml_get_f64:
+    test rcx, rcx
+    jz .Ly_k_invalid
+    mov qword ptr [rcx], 0
+    push rcx
+    call .Ly_accessor_node
+    pop rcx
+    test rdx, rdx
+    jnz .Ly_k_ret
+    cmp qword ptr [rax], 4
+    jne .Ly_k_invalid
+    mov rax, [rax+8]
+    mov [rcx], rax
+    xor eax, eax
+    ret
+sa_yaml_get_bool:
+    test rcx, rcx
+    jz .Ly_k_invalid
+    mov dword ptr [rcx], 0
+    push rcx
+    call .Ly_accessor_node
+    pop rcx
+    test rdx, rdx
+    jnz .Ly_k_ret
+    cmp qword ptr [rax], 2
+    jne .Ly_k_invalid
+    mov rax, [rax+8]
+    mov [rcx], eax
+    xor eax, eax
+    ret
+sa_yaml_array_len:
+    test rcx, rcx
+    jz .Ly_k_invalid
+    mov qword ptr [rcx], 0
+    push rcx
+    call .Ly_accessor_node
+    pop rcx
+    test rdx, rdx
+    jnz .Ly_k_ret
+    cmp qword ptr [rax], 6
+    jne .Ly_k_invalid
+    mov rax, [rax+40]
+    mov [rcx], rax
+    xor eax, eax
+    ret
+sa_yaml_table_len:
+    test rcx, rcx
+    jz .Ly_k_invalid
+    mov qword ptr [rcx], 0
+    push rcx
+    call .Ly_accessor_node
+    pop rcx
+    test rdx, rdx
+    jnz .Ly_k_ret
+    cmp qword ptr [rax], 7
+    jne .Ly_k_invalid
+    mov rax, [rax+40]
+    mov [rcx], rax
+    xor eax, eax
+    ret
+sa_yaml_array_get_string:
+    test r8, r8
+    jz .Ly_k_invalid
+    test r9, r9
+    jz .Ly_k_invalid
+    mov qword ptr [r8], 0
+    mov qword ptr [r9], 0
+    push rcx
+    push r8
+    push r9
+    call .Ly_accessor_node
+    pop r9
+    pop r8
+    pop rcx
+    test rdx, rdx
+    jnz .Ly_k_ret
+    cmp qword ptr [rax], 6
+    jne .Ly_k_invalid
+    cmp rcx, [rax+40]
+    jae .Ly_ags_not_found
+    mov rdx, [rax+32]
+    mov rax, [rdx+rcx*8]
+    cmp qword ptr [rax], 5
+    jne .Ly_k_invalid
+    mov rdx, [rax+16]
+    mov [r8], rdx
+    mov rdx, [rax+24]
+    mov [r9], rdx
+    xor eax, eax
+    ret
+.Ly_ags_not_found:
+    mov eax, 3
+    ret
+sa_yaml_array_get_i64:
+    test r8, r8
+    jz .Ly_k_invalid
+    mov qword ptr [r8], 0
+    push rcx
+    push r8
+    call .Ly_accessor_node
+    pop r8
+    pop rcx
+    test rdx, rdx
+    jnz .Ly_k_ret
+    cmp qword ptr [rax], 6
+    jne .Ly_k_invalid
+    cmp rcx, [rax+40]
+    jae .Ly_ags_not_found
+    mov rdx, [rax+32]
+    mov rax, [rdx+rcx*8]
+    cmp qword ptr [rax], 3
+    jne .Ly_k_invalid
+    mov rax, [rax+8]
+    mov [r8], rax
+    xor eax, eax
+    ret
+sa_yaml_table_key_at:
+    test r8, r8
+    jz .Ly_k_invalid
+    test r9, r9
+    jz .Ly_k_invalid
+    mov qword ptr [r8], 0
+    mov qword ptr [r9], 0
+    push rcx
+    push r8
+    push r9
+    call .Ly_accessor_node
+    pop r9
+    pop r8
+    pop rcx
+    test rdx, rdx
+    jnz .Ly_k_ret
+    cmp qword ptr [rax], 7
+    jne .Ly_k_invalid
+    cmp rcx, [rax+40]
+    jae .Ly_ags_not_found
+    mov rdx, [rax+32]
+    mov rax, [rdx+rcx*8]
+    mov rdx, [rax]
+    mov [r8], rdx
+    mov rdx, [rax+8]
+    mov [r9], rdx
+    xor eax, eax
+    ret"#;

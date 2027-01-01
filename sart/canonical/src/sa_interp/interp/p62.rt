@@ -1,0 +1,662 @@
+// sart round17 line5 regen: sa_interp::interp piece 62/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+// sart round10 thread3: sa_std_net_unix_* + sa_net_unix_addr_*
+// (interp.ml 23862-24345). Handles share NHC stream/listener/
+// udp tables (oracle net_streams/net_listeners/net_udps);
+// passcred/mark opts are in 37c opt arm; peer_cred is the
+// oracle's own pid/uid/gid model.
+
+impl Interp {
+    // socket+bind/listen or connect on a unix addr; typ 1
+    // stream, 2 dgram. Err(fs_err code) / Ok(fd).
+    pub fn r10_unix_socket(&mut self, typ: i32, kind: i64,
+                       bytes: &Vec<u8>, mode: i64)
+        -> Result<i32, i64> {
+        // mode 0 bind+listen, 1 connect, 2 bind only
+        let fd = unsafe { socket(1, typ, 0) };
+        if fd < 0 {
+            let e = host_errno();
+            return Err(self.fs_err(e));
+        }
+        let (sab, salen) = r10_unix_sockaddr(kind, bytes);
+        let rc = unsafe {
+            if mode == 1 {
+                connect(fd, sab.as_ptr(), salen)
+            } else {
+                bind(fd, sab.as_ptr(), salen)
+            }
+        };
+        if rc != 0 {
+            let e = host_errno();
+            unsafe { close(fd) };
+            return Err(self.fs_err(e));
+        }
+        if mode == 0 {
+            let rc2 = unsafe { listen(fd, 128) };
+            if rc2 != 0 {
+                let e = host_errno();
+                unsafe { close(fd) };
+                return Err(self.fs_err(e));
+            }
+        }
+        Ok(fd)
+    }
+
+    pub fn r10_unix_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Option<Result<TValue, Flow>> {
+        let r = (|| -> Result<TValue, Flow> {
+            match name {
+                sa_base::__INTERN_1117
+                | sa_base::__INTERN_1035
+                | sa_base::__INTERN_1561 => {
+                    self.nhc_store(name, args, 2,
+                                   PrimType::U64, 0)?;
+                    let path = match self.nhc_bytes(
+                        name, args, 0, 1)
+                    {
+                        Ok(v) => v,
+                        Err(_) => return Ok(TValue::VInt(6)),
+                    };
+                    let (typ, mode) = match name {
+                        sa_base::__INTERN_1117 => (1, 0),
+                        sa_base::__INTERN_1035 => (1, 1),
+                        _ => (2, 2),
+                    };
+                    match self.r10_unix_socket(
+                        typ, 1, &path, mode)
+                    {
+                        Ok(fd) => {
+                            let h = if mode == 0 {
+                                self.r10_put_listener(fd)
+                            } else if typ == 1 {
+                                self.r10_put_stream(fd)
+                            } else {
+                                self.r10_put_udp(fd)
+                            };
+                            self.r10_out(name, args, 2, h, 0)
+                        }
+                        Err(code) => Ok(TValue::VInt(code)),
+                    }
+                }
+                sa_base::__INTERN_842
+                | sa_base::__INTERN_791
+                | sa_base::__INTERN_1382 => {
+                    let ah = self.nhc_ai(name, args, 0)?;
+                    self.nhc_store(name, args, 1,
+                                   PrimType::U64, 0)?;
+                    let (kind, bytes) =
+                        match self.r10_unix_addr(ah) {
+                            Some(v) => v,
+                            None => {
+                                return Ok(TValue::VInt(2));
+                            }
+                        };
+                    let (typ, mode) = match name {
+                        sa_base::__INTERN_842 => {
+                            (1, 0)
+                        }
+                        sa_base::__INTERN_791 => {
+                            (1, 1)
+                        }
+                        _ => (2, 2),
+                    };
+                    match self.r10_unix_socket(
+                        typ, kind, &bytes, mode)
+                    {
+                        Ok(fd) => {
+                            let h = if mode == 0 {
+                                self.r10_put_listener(fd)
+                            } else if typ == 1 {
+                                self.r10_put_stream(fd)
+                            } else {
+                                self.r10_put_udp(fd)
+                            };
+                            self.r10_out(name, args, 1, h, 0)
+                        }
+                        Err(code) => Ok(TValue::VInt(code)),
+                    }
+                }
+                sa_base::__INTERN_1791
+                | sa_base::__INTERN_346 => {
+                    let lh = self.nhc_ai(name, args, 0)?;
+                    self.nhc_store(name, args, 1,
+                                   PrimType::U64, 0)?;
+                    if name == sa_base::__INTERN_346 {
+                        self.nhc_store(name, args, 2,
+                                       PrimType::U64, 0)?;
+                    }
+                    let lfd = match self.r10_listener_fd(lh) {
+                        Some(f) => f,
+                        None => return Ok(TValue::VInt(2)),
+                    };
+                    let mut sab: Vec<u8> = vec![0u8; 128];
+                    let mut salen: u32 = 128;
+                    let fd = unsafe {
+                        accept(lfd, sab.as_mut_ptr(),
+                               &mut salen)
+                    };
+                    if fd < 0 {
+                        let e = host_errno();
+                        return Ok(TValue::VInt(
+                            self.fs_err(e)));
+                    }
+                    let h = self.r10_put_stream(fd);
+                    self.nhc_store(name, args, 1,
+                                   PrimType::U64, h)?;
+                    if name == sa_base::__INTERN_346 {
+                        if salen > 128 {
+                            salen = 128;
+                        }
+                        let (kind, bytes) =
+                            r10_unix_of_sockaddr(&sab, salen);
+                        let ah = self.r10_unix_alloc_addr(
+                            kind, bytes);
+                        self.nhc_store(name, args, 2,
+                                       PrimType::U64, ah)?;
+                    }
+                    Ok(TValue::VInt(0))
+                }
+                sa_base::__INTERN_1215
+                | sa_base::__INTERN_1562 => {
+                    self.nhc_store(name, args, 0,
+                                   PrimType::U64, 0)?;
+                    self.nhc_store(name, args, 1,
+                                   PrimType::U64, 0)?;
+                    let typ = if name
+                        == sa_base::__INTERN_1215
+                    {
+                        1
+                    } else {
+                        2
+                    };
+                    let mut fds: [i32; 2] = [-1, -1];
+                    let rc = unsafe {
+                        socketpair(1, typ, 0, fds.as_mut_ptr())
+                    };
+                    if rc != 0 {
+                        return Ok(TValue::VInt(6));
+                    }
+                    let h1 = if typ == 1 {
+                        self.r10_put_stream(fds[0])
+                    } else {
+                        self.r10_put_udp(fds[0])
+                    };
+                    let h2 = if typ == 1 {
+                        self.r10_put_stream(fds[1])
+                    } else {
+                        self.r10_put_udp(fds[1])
+                    };
+                    self.nhc_store(name, args, 0,
+                                   PrimType::U64, h1)?;
+                    self.nhc_store(name, args, 1,
+                                   PrimType::U64, h2)?;
+                    Ok(TValue::VInt(0))
+                }
+                sa_base::__INTERN_385
+                | sa_base::__INTERN_1381 => {
+                    self.nhc_store(name, args, 2,
+                                   PrimType::U64, 0)?;
+                    let bytes = match self.nhc_bytes(
+                        name, args, 0, 1)
+                    {
+                        Ok(v) => v,
+                        Err(_) => return Ok(TValue::VInt(6)),
+                    };
+                    let kind = if name
+                        == sa_base::__INTERN_385
+                    {
+                        2
+                    } else if bytes.is_empty() {
+                        0
+                    } else {
+                        1
+                    };
+                    let h = self.r10_unix_alloc_addr(
+                        kind, bytes);
+                    self.r10_out(name, args, 2, h, 0)
+                }
+                sa_base::__INTERN_498
+                | sa_base::__INTERN_576
+                | sa_base::__INTERN_614
+                | sa_base::__INTERN_1363
+                | sa_base::__INTERN_1383 => {
+                    let h = self.nhc_ai(name, args, 0)?;
+                    self.nhc_store(name, args, 1,
+                                   PrimType::U64, 0)?;
+                    let fd = match name {
+                        sa_base::__INTERN_498 => {
+                            self.r10_listener_fd(h)
+                        }
+                        sa_base::__INTERN_576
+                        | sa_base::__INTERN_614 => {
+                            self.r10_stream_fd(h)
+                        }
+                        _ => self.r10_udp_fd(h),
+                    };
+                    let fd = match fd {
+                        Some(f) => f,
+                        None => return Ok(TValue::VInt(2)),
+                    };
+                    let peer = name.contains("peer_addr");
+                    match r10_sock_name(fd, peer) {
+                        Some((kind, bytes)) => {
+                            let ah = self.r10_unix_alloc_addr(
+                                kind, bytes);
+                            self.r10_out(name, args, 1, ah, 0)
+                        }
+                        None => Ok(TValue::VInt(6)),
+                    }
+                }
+                sa_base::__INTERN_191
+                | sa_base::__INTERN_228
+                | sa_base::__INTERN_1386 => {
+                    let h = self.nhc_ai(name, args, 0)?;
+                    self.nhc_store(name, args, 1,
+                                   PrimType::U64, 0)?;
+                    let fd = match name {
+                        sa_base::__INTERN_191 => {
+                            self.r10_listener_fd(h)
+                        }
+                        sa_base::__INTERN_228 => {
+                            self.r10_stream_fd(h)
+                        }
+                        _ => self.r10_udp_fd(h),
+                    };
+                    let fd = match fd {
+                        Some(f) => f,
+                        None => return Ok(TValue::VInt(2)),
+                    };
+                    let fd2 = unsafe { dup(fd) };
+                    if fd2 < 0 {
+                        return Ok(TValue::VInt(6));
+                    }
+                    let h2 = match name {
+                        sa_base::__INTERN_191 => {
+                            self.r10_put_listener(fd2)
+                        }
+                        sa_base::__INTERN_228 => {
+                            self.r10_put_stream(fd2)
+                        }
+                        _ => self.r10_put_udp(fd2),
+                    };
+                    self.r10_out(name, args, 1, h2, 0)
+                }
+                sa_base::__INTERN_473
+                | sa_base::__INTERN_534
+                | sa_base::__INTERN_1336 => {
+                    let fdnum = self.nhc_ai(name, args, 0)?;
+                    self.nhc_store(name, args, 1,
+                                   PrimType::U64, 0)?;
+                    if fdnum < 0 {
+                        return Ok(TValue::VInt(2));
+                    }
+                    let h = match name {
+                        sa_base::__INTERN_473 => {
+                            self.r10_put_listener(
+                                fdnum as i32)
+                        }
+                        sa_base::__INTERN_534 => {
+                            self.r10_put_stream(fdnum as i32)
+                        }
+                        _ => self.r10_put_udp(fdnum as i32),
+                    };
+                    self.r10_out(name, args, 1, h, 0)
+                }
+                sa_base::__INTERN_1471
+                | sa_base::__INTERN_1384 => {
+                    // oracle model: own pid/uid/gid
+                    let pid = unsafe { getpid() } as i64;
+                    let uid = unsafe { getuid() } as i64;
+                    let gid = unsafe { getgid() } as i64;
+                    self.nhc_store(name, args, 1,
+                                   PrimType::U64, pid)?;
+                    self.nhc_store(name, args, 2,
+                                   PrimType::U64, uid)?;
+                    self.nhc_store(name, args, 3,
+                                   PrimType::U64, gid)?;
+                    Ok(TValue::VInt(0))
+                }
+                sa_base::__INTERN_613 => {
+                    self.nhc_store(name, args, 0,
+                                   PrimType::U64, 0)?;
+                    let fd = unsafe { socket(1, 2, 0) };
+                    if fd < 0 {
+                        return Ok(TValue::VInt(6));
+                    }
+                    let h = self.r10_put_udp(fd);
+                    self.r10_out(name, args, 0, h, 0)
+                }
+                sa_base::__INTERN_226
+                | sa_base::__INTERN_445 => {
+                    let h = self.nhc_ai(name, args, 0)?;
+                    let fd = match self.r10_udp_fd(h) {
+                        Some(f) => f,
+                        None => return Ok(TValue::VInt(2)),
+                    };
+                    let (kind, bytes) = if name
+                        == sa_base::__INTERN_226
+                    {
+                        match self.nhc_bytes(name, args, 1, 2)
+                        {
+                            Ok(v) => (1, v),
+                            Err(_) => {
+                                return Ok(TValue::VInt(6));
+                            }
+                        }
+                    } else {
+                        let ah = self.nhc_ai(name, args, 1)?;
+                        match self.r10_unix_addr(ah) {
+                            Some(v) => v,
+                            None => {
+                                return Ok(TValue::VInt(2));
+                            }
+                        }
+                    };
+                    let (sab, salen) =
+                        r10_unix_sockaddr(kind, &bytes);
+                    let rc = unsafe {
+                        connect(fd, sab.as_ptr(), salen)
+                    };
+                    if rc != 0 {
+                        let e = host_errno();
+                        return Ok(TValue::VInt(
+                            self.fs_err(e)));
+                    }
+                    Ok(TValue::VInt(0))
+                }
+                sa_base::__INTERN_575 => {
+                    let h = self.nhc_ai(name, args, 0)?;
+                    let how = self.nhc_ai(name, args, 1)?;
+                    let fd = match self.r10_udp_fd(h) {
+                        Some(f) => f,
+                        None => return Ok(TValue::VInt(2)),
+                    };
+                    let sd: i32 = match how {
+                        0 => 0,
+                        1 => 1,
+                        _ => 2,
+                    };
+                    let rc = unsafe { shutdown(fd, sd) };
+                    Ok(TValue::VInt(if rc == 0 { 0 } else { 6 }))
+                }
+                sa_base::__INTERN_227
+                | sa_base::__INTERN_446 => {
+                    let h = self.nhc_ai(name, args, 0)?;
+                    let fd = match self.r10_udp_fd(h) {
+                        Some(f) => f,
+                        None => return Ok(TValue::VInt(2)),
+                    };
+                    let (kind, bytes, out_idx) = if name
+                        == sa_base::__INTERN_227
+                    {
+                        match self.nhc_bytes(name, args, 3, 4)
+                        {
+                            Ok(v) => (1, v, 5usize),
+                            Err(_) => {
+                                return Ok(TValue::VInt(6));
+                            }
+                        }
+                    } else {
+                        let ah = self.nhc_ai(name, args, 3)?;
+                        match self.r10_unix_addr(ah) {
+                            Some((k, b)) => (k, b, 4usize),
+                            None => {
+                                return Ok(TValue::VInt(2));
+                            }
+                        }
+                    };
+                    let data = match self.nhc_bytes(
+                        name, args, 1, 2)
+                    {
+                        Ok(v) => v,
+                        Err(_) => return Ok(TValue::VInt(6)),
+                    };
+                    let (sab, salen) =
+                        r10_unix_sockaddr(kind, &bytes);
+                    let n = unsafe {
+                        sendto(fd, data.as_ptr(), data.len(),
+                               0, sab.as_ptr(), salen)
+                    };
+                    if n < 0 {
+                        return Ok(TValue::VInt(6));
+                    }
+                    self.nhc_store(name, args, out_idx,
+                                   PrimType::U64, n as i64)?;
+                    Ok(TValue::VInt(0))
+                }
+                sa_base::__INTERN_1385
+                | sa_base::__INTERN_533 => {
+                    let h = self.nhc_ai(name, args, 0)?;
+                    let cap = self.nhc_ai(name, args, 2)?;
+                    let fd = match self.r10_udp_fd(h) {
+                        Some(f) => f,
+                        None => return Ok(TValue::VInt(2)),
+                    };
+                    if cap < 0 {
+                        return Ok(TValue::VInt(6));
+                    }
+                    let flags: i32 = if name
+                        == sa_base::__INTERN_533
+                    {
+                        2
+                    } else {
+                        0
+                    };
+                    let mut buf: Vec<u8> =
+                        vec![0u8; cap as usize];
+                    let mut sab: Vec<u8> = vec![0u8; 128];
+                    let mut salen: u32 = 128;
+                    let n = unsafe {
+                        recvfrom(fd, buf.as_mut_ptr(),
+                                 buf.len(), flags,
+                                 sab.as_mut_ptr(), &mut salen)
+                    };
+                    if n < 0 {
+                        return Ok(TValue::VInt(6));
+                    }
+                    if n > 0 {
+                        self.nhc_copyin(
+                            name, args, 1,
+                            &buf[..n as usize].to_vec())?;
+                    }
+                    self.nhc_store(name, args, 3,
+                                   PrimType::U64, n as i64)?;
+                    if salen > 128 {
+                        salen = 128;
+                    }
+                    let (kind, bytes) =
+                        r10_unix_of_sockaddr(&sab, salen);
+                    let ah = self.r10_unix_alloc_addr(
+                        kind, bytes);
+                    self.nhc_store(name, args, 4,
+                                   PrimType::U64, ah)?;
+                    Ok(TValue::VInt(0))
+                }
+                sa_base::__INTERN_1160 => {
+                    let ah = self.nhc_ai(name, args, 0)?;
+                    match self.r10_unix_addr(ah) {
+                        Some((kind, _)) => {
+                            Ok(TValue::VInt(kind))
+                        }
+                        None => Ok(TValue::VInt(0)),
+                    }
+                }
+                sa_base::__INTERN_833 => {
+                    let ah = self.nhc_ai(name, args, 0)?;
+                    match self.r10_unix_addr(ah) {
+                        Some((0, _)) => Ok(TValue::VInt(1)),
+                        Some(_) => Ok(TValue::VInt(0)),
+                        None => Ok(TValue::VInt(1)),
+                    }
+                }
+                sa_base::__INTERN_920
+                | sa_base::__INTERN_1558 => {
+                    let ah = self.nhc_ai(name, args, 0)?;
+                    let want: i64 = if name
+                        == sa_base::__INTERN_920
+                    {
+                        1
+                    } else {
+                        2
+                    };
+                    match self.r10_unix_addr(ah) {
+                        Some((kind, bytes)) if kind == want => {
+                            self.intern_text(&bytes)
+                        }
+                        _ => Ok(null_ptr()),
+                    }
+                }
+                sa_base::__INTERN_919
+                | sa_base::__INTERN_1557 => {
+                    let ah = self.nhc_ai(name, args, 0)?;
+                    let want: i64 = if name
+                        == sa_base::__INTERN_919
+                    {
+                        1
+                    } else {
+                        2
+                    };
+                    match self.r10_unix_addr(ah) {
+                        Some((kind, bytes)) if kind == want => {
+                            Ok(TValue::VInt(bytes.len() as i64))
+                        }
+                        _ => Ok(TValue::VInt(0)),
+                    }
+                }
+                sa_base::__INTERN_1159 => {
+                    let ah = self.nhc_ai(name, args, 0)?;
+                    let removed = R10.lock().unix_addrs
+                        .remove(&(self.nhc_id, ah));
+                    match removed {
+                        Some(_) => Ok(TValue::VFallible(
+                            0, vec![TValue::VInt(0)])),
+                        None => Ok(TValue::VFallible(
+                            2, vec![TValue::VInt(0)])),
+                    }
+                }
+                _ => return Ok(TValue::VVoid),
+            }
+        })();
+        match r {
+            Ok(TValue::VVoid) => None,
+            other => Some(other),
+        }
+    }
+}
+
+// sart round10 thread3: sa_netx_* reactor (interp.ml
+// 18361-18660). Blocking select model: poll over listener +
+// slot fds, classify http/websocket/raw, ticket queue.
+// Lock is never held across poll/accept/recv.
+
+pub fn r10_netx_classify(proto: &mut i64, buf: &Vec<u8>)
+    -> (i64, i64, i64, Vec<u8>, Vec<u8>) {
+    // returns (proto, op, flags, payload, rest)
+    if *proto == 2 {
+        if buf.len() >= 2 {
+            let b1 = buf[1] as i64;
+            let masked = b1 & 0x80 != 0;
+            let len0 = b1 & 0x7F;
+            let (plen, hdr): (i64, usize) = if len0 < 126 {
+                (len0, 2)
+            } else if len0 == 126 && buf.len() >= 4 {
+                (((buf[2] as i64) << 8) | buf[3] as i64, 4)
+            } else if buf.len() >= 10 {
+                let mut raw: i64 = 0;
+                let mut i: usize = 0;
+                while i < 8 {
+                    raw = (raw << 8) | buf[2 + i] as i64;
+                    i += 1;
+                }
+                if raw < 0 || raw > 16777216 {
+                    (-1, 10)
+                } else {
+                    (raw, 10)
+                }
+            } else {
+                (0, buf.len())
+            };
+            let hdr = if masked { hdr + 4 } else { hdr };
+            if plen < 0 {
+                return (2, 4, if masked { 8 } else { 0 },
+                        Vec::new(), Vec::new());
+            }
+            let avail = std::cmp::max(
+                0, std::cmp::min(
+                    plen, buf.len() as i64 - hdr as i64))
+                as usize;
+            let mut payload: Vec<u8> = Vec::new();
+            if hdr <= buf.len() {
+                payload = buf[hdr..hdr + avail].to_vec();
+            }
+            if masked && hdr >= 4 {
+                let mut i: usize = 0;
+                while i < avail {
+                    payload[i] ^=
+                        buf[hdr - 4 + (i % 4)];
+                    i += 1;
+                }
+            }
+            let rest: Vec<u8> =
+                if hdr + plen as usize <= buf.len()
+                    && plen >= 0
+                {
+                    buf[hdr + plen as usize..].to_vec()
+                } else {
+                    Vec::new()
+                };
+            // oracle rest only when hdr+plen < len
+            let rest = if hdr + plen as usize == buf.len() {
+                Vec::new()
+            } else {
+                rest
+            };
+            (2, 4, if masked { 8 } else { 0 }, payload, rest)
+        } else {
+            (2, 4, 0, buf.clone(), Vec::new())
+        }
+    } else {
+        let methods: Vec<&[u8]> = vec![
+            b"GET ", b"POST ", b"PUT ", b"DELETE ",
+            b"HEAD ", b"OPTIONS ", b"PATCH ",
+        ];
+        let mut is_http = false;
+        let mut i: usize = 0;
+        while i < methods.len() {
+            let m = methods[i];
+            if buf.len() >= m.len() && &buf[..m.len()] == m {
+                is_http = true;
+            }
+            i += 1;
+        }
+        if is_http {
+            let lower = nhc_lower(buf);
+            let upgrade = nhc_find_sub(
+                &lower, &b"upgrade: websocket".to_vec(), 0) >= 0
+                || nhc_find_sub(
+                    &lower, &b"upgrade:websocket".to_vec(), 0)
+                    >= 0;
+            if upgrade {
+                *proto = 2;
+                (2, 3, 2, buf.clone(), Vec::new())
+            } else {
+                (1, 2, 0, buf.clone(), Vec::new())
+            }
+        } else {
+            *proto = 3;
+            (3, 5, 0, buf.clone(), Vec::new())
+        }
+    }
+}

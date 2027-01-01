@@ -1,0 +1,881 @@
+// sart round17 line5 regen: sa_emit::builtins piece 2/197
+use super::*;
+    pub const T0005: &str = r#".Lsa_heap_alloc:
+    push 0
+    jmp .Lsa_heap_alloc_go
+.Lsa_heap_alloc_nozero:
+    push 1
+.Lsa_heap_alloc_go:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    cmp rbx, SA_HEAP_BYTES
+    ja .Lsa_ha_fail0
+    cmp rbx, 32
+    ja .Lsa_ha_class
+    mov r12, 32
+    xor r13d, r13d
+    jmp .Lsa_ha_locked
+.Lsa_ha_class:
+# BR size classes at 1.5x steps (32,48,64,96,128,...): pow2
+# classes wasted up to half of every descriptor/Vec block once
+# the bump families moved to the core allocator, exhausting the
+# arena earlier than the compact bump layout did.  idx: even =
+# 32<<k (pow2), odd = 48<<k.  Meta bytes 1+idx live / 65+idx
+# free still fit (idx<=44 for the 128 MiB freelist cap).
+    lea rax, [rbx-1]
+    bsr rcx, rax
+    inc rcx
+    mov r12, 1
+    shl r12, cl
+    lea r13, [rcx+rcx-10]
+    mov rax, r12
+    shr rax, 2
+    lea rax, [rax+rax*2]
+    cmp rbx, 256
+    jbe .Lsa_ha_locked
+    cmp rbx, rax
+    ja .Lsa_ha_locked
+    mov r12, rax
+    dec r13
+.Lsa_ha_locked:
+    cmp qword ptr [rip + sa_heap_mt], 0
+    je .Lsa_ha_lock_done
+.Lsa_ha_lock_try:
+    xor eax, eax
+    mov ecx, 1
+    lock cmpxchg [rip + sa_heap_lock], rcx
+    je .Lsa_ha_lock_done
+    pause
+    jmp .Lsa_ha_lock_try
+.Lsa_ha_lock_done:
+# BR deferred reuse (heap reclaim): SLA values can alias a heap
+# buffer through shallow home copies the frontend does not track
+# (the original Zig codegen suppresses such drops with taint
+# tracking this frontend lacks), so immediate freelist reuse after
+# an explicit drop free is a use-after-free on the alias.  Freed
+# blocks therefore quarantine: allocation bumps fresh arena until
+# 32 MiB of freed bytes accumulate (or the bump fails), only then
+# reuses the freelist, taking the exact class or the next larger
+# one (header/meta record the chosen class, so free returns the
+# block to that class).  An alias read inside the quarantine
+# window sees intact bytes and an alias double-drop is a
+# validated no-op; reuse under pressure is what keeps the
+# default 256 MiB arena (unchanged) from exhausting on
+# whole-harness churn.  r14d = reuse already tried.
+    xor r14d, r14d
+    mov r10, r12
+    mov r11, r13
+    cmp r12, 134217728
+    ja .Lsa_ha_bump
+    lea rdx, [rip + sa_heap_freelist]
+    cmp qword ptr [rdx+r13*8], 0
+    jne .Lsa_ha_reuse
+    cmp qword ptr [rip + sa_heap_free_bytes], 33554432
+    jb .Lsa_ha_bump
+    call .Lsa_ha_migrate_q
+    mov r12, r10
+    mov r13, r11
+    jmp .Lsa_ha_reuse
+.Lsa_ha_bump:
+    mov rcx, [rip + sa_heap_cursor]
+    add rcx, 15
+    and rcx, -16
+    lea rdx, [rcx+16]
+    add rdx, r12
+    cmp rdx, SA_HEAP_BYTES
+    ja .Lsa_ha_bump_fail
+    mov [rip + sa_heap_cursor], rdx
+    lea rax, [rip + sa_heap]
+    lea rax, [rax+rcx+16]
+    jmp .Lsa_ha_have
+.Lsa_ha_bump_fail:
+    test r14d, r14d
+    jnz .Lsa_ha_fail
+    call .Lsa_ha_migrate_q
+    mov r12, r10
+    mov r13, r11
+.Lsa_ha_reuse:
+    mov r14d, 1
+    cmp r12, 134217728
+    ja .Lsa_ha_reuse_done
+# Smallest-sufficient-class reuse: exact-class-only trapped free
+# bytes in larger classes while the bump cursor exhausted the
+# arena (size-class isolation, whole-harness rc235).  The header
+# and meta record the chosen class, so free returns the block to
+# that same larger class; occupancy is temporary, no conversion.
+.Lsa_ha_reuse_loop:
+    cmp r13, 44
+    ja .Lsa_ha_reuse_done
+    lea rdx, [rip + sa_heap_classes]
+    mov r12, [rdx+r13*8]
+    lea rdx, [rip + sa_heap_freelist]
+    mov rax, [rdx+r13*8]
+    test rax, rax
+    jnz .Lsa_ha_reuse_have
+    inc r13
+    jmp .Lsa_ha_reuse_loop
+.Lsa_ha_reuse_done:
+    mov r12, r10
+    mov r13, r11
+    jmp .Lsa_ha_bump
+.Lsa_ha_reuse_have:
+# validate popped node: alignment, range, end<=cursor, meta, header
+    test rax, 15
+    jnz .Lsa_ha_poison
+    lea rcx, [rip + sa_heap]
+    lea r8, [rcx+16]
+    cmp rax, r8
+    jb .Lsa_ha_poison
+    mov r8, [rip + sa_heap_cursor]
+    add r8, rcx
+    lea r9, [rax+r12]
+    cmp r9, r8
+    ja .Lsa_ha_poison
+    mov r8, rax
+    sub r8, rcx
+    shr r8, 4
+    lea r9, [rip + sa_heap_meta]
+    movzx r8d, byte ptr [r9+r8]
+    lea r9, [r13+65]
+    cmp r8, r9
+    jne .Lsa_ha_poison
+    mov r8, [rax-16]
+    mov r9, r8
+    shr r9, 32
+    cmp r9d, 0xFEEE0001
+    jne .Lsa_ha_poison
+    cmp r8d, r12d
+    jne .Lsa_ha_poison
+    mov rcx, [rax-8]
+    mov r8, rax
+    shr r8, 12
+    xor rcx, r8
+    mov [rdx+r13*8], rcx
+    sub [rip + sa_heap_free_bytes], r12
+    jmp .Lsa_ha_have
+.Lsa_ha_poison:
+    lea rdx, [rip + sa_heap_freelist]
+    mov qword ptr [rdx+r13*8], 0
+    jmp .Lsa_ha_reuse_done
+.Lsa_ha_have:
+    add [rip + sa_stat_core_live], r12
+    lea rcx, [rip + sa_heap]
+    mov r8, rax
+    sub r8, rcx
+    shr r8, 4
+    lea r9, [rip + sa_heap_meta]
+    lea rcx, [r13+1]
+    mov byte ptr [r9+r8], cl
+    mov rcx, r12
+    mov rdx, 0xA110C00100000000
+    or rcx, rdx
+    mov [rax-16], rcx
+    mov [rax-8], rbx
+    mov rbx, rax
+    cmp qword ptr [rip + sa_heap_mt], 0
+    je .Lsa_ha_unlocked
+    mov qword ptr [rip + sa_heap_lock], 0
+.Lsa_ha_unlocked:
+# zero outside the lock: block is marked live and exclusive
+    cmp qword ptr [rsp+32], 0
+    jne .Lsa_ha_zero_done
+    mov rdi, rbx
+    xor eax, eax
+    cmp r12, 48
+    je .Lsa_ha_zero48
+    cmp r12, 96
+    je .Lsa_ha_zero96
+    cmp r12, 64
+    ja .Lsa_ha_zero_big
+    test r12, 31
+    jnz .Lsa_ha_zero_rep
+    mov [rdi], rax
+    mov [rdi+8], rax
+    mov [rdi+16], rax
+    mov [rdi+24], rax
+    cmp r12, 32
+    je .Lsa_ha_zero_done
+    mov [rdi+32], rax
+    mov [rdi+40], rax
+    mov [rdi+48], rax
+    mov [rdi+56], rax
+    jmp .Lsa_ha_zero_done
+.Lsa_ha_zero_big:
+    cmp r12, 256
+    ja .Lsa_ha_zero_rep
+    test r12, 63
+    jnz .Lsa_ha_zero_rep
+    mov rcx, r12
+.Lsa_ha_zero64:
+    mov [rdi], rax
+    mov [rdi+8], rax
+    mov [rdi+16], rax
+    mov [rdi+24], rax
+    mov [rdi+32], rax
+    mov [rdi+40], rax
+    mov [rdi+48], rax
+    mov [rdi+56], rax
+    add rdi, 64
+    sub rcx, 64
+    jnz .Lsa_ha_zero64
+    jmp .Lsa_ha_zero_done
+.Lsa_ha_zero48:
+# 48/96 classes: unrolled stores beat rep stosq startup
+# (micro A/B 2026-12-29: 48B 0.347->0.033s, 96B 0.368->0.174s
+# per 20M; >=128B rep wins, stays rep/loop)
+    mov [rdi], rax
+    mov [rdi+8], rax
+    mov [rdi+16], rax
+    mov [rdi+24], rax
+    mov [rdi+32], rax
+    mov [rdi+40], rax
+    jmp .Lsa_ha_zero_done
+.Lsa_ha_zero96:
+    mov [rdi], rax
+    mov [rdi+8], rax
+    mov [rdi+16], rax
+    mov [rdi+24], rax
+    mov [rdi+32], rax
+    mov [rdi+40], rax
+    mov [rdi+48], rax
+    mov [rdi+56], rax
+    mov [rdi+64], rax
+    mov [rdi+72], rax
+    mov [rdi+80], rax
+    mov [rdi+88], rax
+    jmp .Lsa_ha_zero_done
+.Lsa_ha_zero_rep:
+# class is a multiple of 16 (1.5x classes), so qword count is exact
+    mov rcx, r12
+    shr rcx, 3
+    cld
+    rep stosq
+.Lsa_ha_zero_done:
+    mov rax, rbx
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rcx
+    ret
+.Lsa_ha_fail:
+    cmp qword ptr [rip + sa_heap_mt], 0
+    je .Lsa_ha_fail0
+    mov qword ptr [rip + sa_heap_lock], 0
+.Lsa_ha_fail0:
+    mov [rip + sa_oom_req], rbx
+    xor eax, eax
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rcx
+    ret
+# .Lsa_heap_free_root: rdi=ptr from a proven alloc root (Release
+# provenance: single-def heap Alloc or home slot storing alloc
+# roots/0).  Range/alignment/pow2/req checks are already proven,
+# so only null, live magic and meta are rechecked (double free
+# stays a no-op); scratch regs only, no push/pop, pins survive.
+.Lsa_heap_free_root:
+    test rdi, rdi
+    jz .Lsa_hfr_ret
+    cmp qword ptr [rip + sa_heap_mt], 0
+    je .Lsa_hfr_lock_done
+.Lsa_hfr_lock_try:
+    xor eax, eax
+    mov ecx, 1
+    lock cmpxchg [rip + sa_heap_lock], rcx
+    je .Lsa_hfr_lock_done
+    pause
+    jmp .Lsa_hfr_lock_try
+.Lsa_hfr_lock_done:
+    mov rax, [rdi-16]
+    mov rcx, rax
+    shr rcx, 32
+    cmp ecx, 0xA110C001
+    jne .Lsa_hfr_done
+    mov ecx, eax
+    bsr rax, rcx
+    lea rax, [rax+rax-10]
+    mov r9, 1
+    mov r8, rcx
+    bsr rcx, rcx
+    shl r9, cl
+    cmp r9, r8
+    je .Lsa_hfr_idx_ok
+    inc rax
+.Lsa_hfr_idx_ok:
+    mov rcx, r8
+# keep the class index in r10 (scratch; pins are callee-saved)
+# so the freelist push below needs no second bsr
+    mov r10, rax
+    lea rdx, [rip + sa_heap]
+    mov r8, rdi
+    sub r8, rdx
+    shr r8, 4
+    lea rdx, [rip + sa_heap_meta]
+    lea r9, [rax+1]
+    cmp byte ptr [rdx+r8], r9b
+    jne .Lsa_hfr_done
+    lea r9, [rax+65]
+    mov byte ptr [rdx+r8], r9b
+    mov rax, rcx
+    mov rdx, 0xFEEE000100000000
+    or rax, rdx
+    mov [rdi-16], rax
+    cmp rcx, 134217728
+    ja .Lsa_hfr_done
+    lea rdx, [rip + sa_heap_freelist]
+    mov rcx, [rdx+r10*8]
+    mov r8, rdi
+    shr r8, 12
+    xor rcx, r8
+    mov [rdi], rcx
+    mov [rdx+r10*8], rdi
+.Lsa_hfr_done:
+    cmp qword ptr [rip + sa_heap_mt], 0
+    je .Lsa_hfr_ret
+    mov qword ptr [rip + sa_heap_lock], 0
+.Lsa_hfr_ret:
+    ret
+# BR quarantine split: explicit free() recycles immediately
+# (allocator reuse semantics), while sa_mem_free drop frees and
+# descriptor buffer_frees quarantine (meta 129+idx, sa_heap_qlist)
+# because SLA shallow copies may alias the buffer.  Quarantined
+# blocks migrate to the freelist only under arena pressure
+# (bump failure), so alias reads see intact bytes meanwhile.
+.Lsa_heap_free:
+    push r14
+    xor r14d, r14d
+    call .Lsa_heap_free_entry
+    pop r14
+    ret
+.Lsa_heap_free_q:
+    push r14
+    mov r14d, 1
+    call .Lsa_heap_free_entry
+    pop r14
+    ret
+.Lsa_heap_free_entry:
+    test rdi, rdi
+    jz .Lsa_hf_ret
+    push rbx
+    mov rbx, rdi
+    call .Lsa_desc_free_try
+    test eax, eax
+    jnz .Lsa_hf_desc_done
+    mov rdi, rbx
+    pop rbx
+    jmp .Lsa_heap_free_core
+.Lsa_hf_desc_done:
+    pop rbx
+    ret
+.Lsa_heap_free_core:
+    push rbx
+    push r12
+    push r14
+    mov rbx, rdi
+    cmp qword ptr [rip + sa_heap_mt], 0
+    je .Lsa_hf_lock_done
+.Lsa_hf_lock_try:
+    xor eax, eax
+    mov ecx, 1
+    lock cmpxchg [rip + sa_heap_lock], rcx
+    je .Lsa_hf_lock_done
+    pause
+    jmp .Lsa_hf_lock_try
+.Lsa_hf_lock_done:
+    lea rax, [rip + sa_heap]
+    lea rcx, [rax+16]
+    cmp rbx, rcx
+    jb .Lsa_hf_done
+    mov rcx, [rip + sa_heap_cursor]
+    add rcx, rax
+    cmp rbx, rcx
+    jae .Lsa_hf_done
+    test rbx, 15
+    jnz .Lsa_hf_done
+    mov rax, [rbx-16]
+    mov rcx, rax
+    shr rcx, 32
+    cmp ecx, 0xA110C001
+    jne .Lsa_hf_done
+    mov ecx, eax
+    cmp rcx, 32
+    jb .Lsa_hf_done
+    cmp rcx, SA_HEAP_BYTES
+    ja .Lsa_hf_done
+    bsr rax, rcx
+    lea r12, [rax+rax-10]
+    mov rdx, 1
+    mov r8, rax
+    mov rcx, rax
+    shl rdx, cl
+    mov rcx, rdx
+    mov rax, r8
+    cmp ecx, dword ptr [rbx-16]
+    je .Lsa_hf_class_ok
+    shr rcx, 1
+    lea rcx, [rcx+rcx*2]
+    mov edx, dword ptr [rbx-16]
+    cmp rcx, rdx
+    jne .Lsa_hf_done
+    inc r12
+.Lsa_hf_class_ok:
+    mov ecx, dword ptr [rbx-16]
+    cmp [rbx-8], rcx
+    ja .Lsa_hf_done
+    lea rdx, [rbx+rcx]
+    lea rax, [rip + sa_heap]
+    add rax, SA_HEAP_BYTES
+    cmp rdx, rax
+    ja .Lsa_hf_done
+    lea rax, [rip + sa_heap]
+    mov rdx, rbx
+    sub rdx, rax
+    shr rdx, 4
+    lea rax, [rip + sa_heap_meta]
+    movzx r8d, byte ptr [rax+rdx]
+    lea rax, [r12+1]
+    cmp r8, rax
+    jne .Lsa_hf_done
+    lea rax, [rip + sa_heap_meta]
+    lea r8, [r12+65]
+    test r14d, r14d
+    jz .Lsa_hf_meta_set
+    lea r8, [r12+129]
+.Lsa_hf_meta_set:
+    sub [rip + sa_stat_core_live], rcx
+    mov byte ptr [rax+rdx], r8b
+    mov rax, rcx
+    mov rdx, 0xFEEE000100000000
+    or rax, rdx
+    mov [rbx-16], rax
+    cmp rcx, 134217728
+    ja .Lsa_hf_done
+    add [rip + sa_heap_free_bytes], rcx
+    lea rdx, [rip + sa_heap_freelist]
+    test r14d, r14d
+    jz .Lsa_hf_list_set
+    lea rdx, [rip + sa_heap_qlist]
+.Lsa_hf_list_set:
+    mov rcx, [rdx+r12*8]
+    mov rax, rbx
+    shr rax, 12
+    xor rcx, rax
+    mov [rbx-8], rcx
+    mov [rdx+r12*8], rbx
+.Lsa_hf_done:
+    cmp qword ptr [rip + sa_heap_mt], 0
+    je .Lsa_hf_unlocked
+    mov qword ptr [rip + sa_heap_lock], 0
+.Lsa_hf_unlocked:
+    pop r14
+    pop r12
+    pop rbx
+.Lsa_hf_ret:
+    ret
+# BR heap reclaim: descriptor families used to bump-allocate from
+# the arena cursor and never recycle (whole-harness rc235 debt).
+# They now allocate through the core allocator, preserving every
+# legacy handle layout byte-for-byte (handle = payload+8,
+# [handle]=len, data at handle+16, etc.), so validators that check
+# the +8 alignment/magic keep working.  .Lsa_alloc_preserve:
+# rdi=size -> rax=payload/0, preserves every register except rax
+# (the bump helpers clobbered only rax/rcx/rdx; callers keep live
+# state in the rest).  .Lsa_heap_free_desc: rdi=handle, frees the
+# core payload whether the family handle is the payload itself
+# (fmt_finish shape) or payload+8 (legacy descriptor shape);
+# heap_free validates, so the wrong arm, a double free, and
+# stack/const/bogus handles are all no-ops.  Default arena size
+# (SA_HEAP_BYTES) is unchanged.
+.Lsa_alloc_preserve:
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    call .Lsa_heap_alloc
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    ret
+# BR exact-fit descriptor allocator: descriptor blocks (string /
+# env / io / time / fs / net / proc / hash handles) are small and
+# numerous; size-class rounding plus the core header made their
+# footprint larger than the old compact bump layout, exhausting
+# the arena earlier despite recycling.  Blocks here are exact
+# align16(need+16) with a 16B header [total|magic<<32][fd] before
+# the payload, recycled through exact-size buckets (total<=8192;
+# larger requests fall back to the core allocator).  Payload is
+# zeroed and every legacy handle layout is preserved.  Reuse is
+# deferred behind the same 32 MiB quarantine as the core
+# allocator (alias handles may outlive a buffer_free).
+# .Lsa_desc_alloc: rdi=need -> rax=payload/0, preserves all but rax.
+.Lsa_desc_alloc:
+    push rbx
+    push r12
+    push r13
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    mov rbx, rdi
+    cmp rbx, SA_HEAP_BYTES
+    ja .Lsa_da_fail
+    lea r12, [rbx+31]
+    and r12, -16
+    cmp r12, 48
+    jae .Lsa_da_size_ok
+    mov r12, 48
+.Lsa_da_size_ok:
+    cmp r12, 8192
+    ja .Lsa_da_core
+    cmp qword ptr [rip + sa_heap_mt], 0
+    je .Lsa_da_locked
+.Lsa_da_lock_try:
+    xor eax, eax
+    mov ecx, 1
+    lock cmpxchg [rip + sa_heap_lock], rcx
+    je .Lsa_da_locked
+    pause
+    jmp .Lsa_da_lock_try
+.Lsa_da_locked:
+    xor r13d, r13d
+    cmp qword ptr [rip + sa_desc_free_bytes], 33554432
+    jae .Lsa_da_bucket
+.Lsa_da_bump:
+    mov rcx, [rip + sa_heap_cursor]
+    add rcx, 15
+    and rcx, -16
+    lea rdx, [rcx+r12]
+    cmp rdx, SA_HEAP_BYTES
+    ja .Lsa_da_bump_fail
+    mov [rip + sa_heap_cursor], rdx
+    lea rax, [rip + sa_heap]
+    add rax, rcx
+    jmp .Lsa_da_have
+.Lsa_da_bump_fail:
+    test r13d, r13d
+    jnz .Lsa_da_fail_locked
+.Lsa_da_bucket:
+# Smallest-sufficient bucket: exact-size-only trapped descriptor
+# free bytes in larger buckets at arena exhaustion (same
+# size-class isolation as the core allocator).  r12 becomes the
+# chosen block total, so the header keeps its true size and free
+# returns it to its own bucket.
+    mov r13d, 1
+    mov r9, r12
+    shr r9, 4
+.Lsa_da_bucket_loop:
+    cmp r9, 512
+    ja .Lsa_da_bucket_miss
+    lea rdx, [rip + sa_desc_buckets]
+    mov rax, [rdx+r9*8]
+    test rax, rax
+    jz .Lsa_da_bucket_next
+    mov rdx, [rax]
+    shr rdx, 32
+    cmp edx, 0xDE5C0002
+    jne .Lsa_da_bucket_poison
+    mov rdx, r9
+    shl rdx, 4
+    cmp dword ptr [rax], edx
+    jne .Lsa_da_bucket_poison
+    mov r12, rdx
+    mov rdx, [rax+8]
+    lea r8, [rip + sa_desc_buckets]
+    mov [r8+r9*8], rdx
+    sub [rip + sa_desc_free_bytes], r12
+    jmp .Lsa_da_have
+.Lsa_da_bucket_poison:
+    lea rdx, [rip + sa_desc_buckets]
+    mov qword ptr [rdx+r9*8], 0
+.Lsa_da_bucket_next:
+    inc r9
+    jmp .Lsa_da_bucket_loop
+.Lsa_da_bucket_miss:
+    cmp qword ptr [rip + sa_desc_free_bytes], 33554432
+    jae .Lsa_da_bump
+    jmp .Lsa_da_fail_locked
+.Lsa_da_have:
+    add [rip + sa_stat_desc_live], r12
+    mov rcx, r12
+    mov rdx, 0xDE5C000100000000
+    or rcx, rdx
+    mov [rax], rcx
+    mov qword ptr [rax+8], 0
+    lea rbx, [rax+16]
+    cmp qword ptr [rip + sa_heap_mt], 0
+    je .Lsa_da_unlocked
+    mov qword ptr [rip + sa_heap_lock], 0
+.Lsa_da_unlocked:
+    mov rdi, rbx
+    mov rcx, r12
+    sub rcx, 16
+    xor eax, eax
+    cld
+    rep stosb
+    mov rax, rbx
+    jmp .Lsa_da_out
+.Lsa_da_fail_locked:
+    cmp qword ptr [rip + sa_heap_mt], 0
+    je .Lsa_da_fail
+    mov qword ptr [rip + sa_heap_lock], 0
+.Lsa_da_fail:
+    mov [rip + sa_oom_req], rbx
+    xor eax, eax
+    jmp .Lsa_da_out
+.Lsa_da_core:
+    mov rdi, rbx
+    call .Lsa_heap_alloc
+.Lsa_da_out:
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop r13
+    pop r12
+    pop rbx
+    ret
+# .Lsa_desc_free_try: rdi=payload or handle(payload+8) -> eax=1 if
+# a live descriptor block was bucketed, else 0 (no state change).
+.Lsa_desc_free_try:
+    push rbx
+    push r12
+    mov rax, rdi
+    and eax, 15
+    cmp eax, 0
+    je .Lsa_dft_payload
+    cmp eax, 8
+    jne .Lsa_dft_no
+    lea rbx, [rdi-24]
+    jmp .Lsa_dft_check
+.Lsa_dft_payload:
+    lea rbx, [rdi-16]
+.Lsa_dft_check:
+    lea rax, [rip + sa_heap]
+    cmp rbx, rax
+    jb .Lsa_dft_no
+    mov rcx, [rip + sa_heap_cursor]
+    add rcx, rax
+    cmp rbx, rcx
+    jae .Lsa_dft_no
+    mov rax, [rbx]
+    mov rcx, rax
+    shr rcx, 32
+    cmp ecx, 0xDE5C0001
+    jne .Lsa_dft_no
+    mov r12d, eax
+    cmp r12, 48
+    jb .Lsa_dft_no
+    cmp r12, 8192
+    ja .Lsa_dft_no
+    test r12, 15
+    jnz .Lsa_dft_no
+    lea rax, [rbx+r12]
+    lea rcx, [rip + sa_heap]
+    add rcx, SA_HEAP_BYTES
+    cmp rax, rcx
+    ja .Lsa_dft_no
+    cmp qword ptr [rip + sa_heap_mt], 0
+    je .Lsa_dft_locked
+.Lsa_dft_lock_try:
+    xor eax, eax
+    mov ecx, 1
+    lock cmpxchg [rip + sa_heap_lock], rcx
+    je .Lsa_dft_locked
+    pause
+    jmp .Lsa_dft_lock_try
+.Lsa_dft_locked:
+    mov rax, [rbx]
+    mov rcx, rax
+    shr rcx, 32
+    cmp ecx, 0xDE5C0001
+    jne .Lsa_dft_no_locked
+    mov rcx, r12
+    mov rdx, 0xDE5C000200000000
+    or rcx, rdx
+    mov [rbx], rcx
+    mov rcx, r12
+    shr rcx, 4
+    lea rdx, [rip + sa_desc_buckets]
+    mov rax, [rdx+rcx*8]
+    mov [rbx+8], rax
+    mov [rdx+rcx*8], rbx
+    add [rip + sa_desc_free_bytes], r12
+    sub [rip + sa_stat_desc_live], r12
+    cmp qword ptr [rip + sa_heap_mt], 0
+    je .Lsa_dft_yes
+    mov qword ptr [rip + sa_heap_lock], 0
+.Lsa_dft_yes:
+    mov eax, 1
+    pop r12
+    pop rbx
+    ret
+.Lsa_dft_no_locked:
+    cmp qword ptr [rip + sa_heap_mt], 0
+    je .Lsa_dft_no
+    mov qword ptr [rip + sa_heap_lock], 0
+.Lsa_dft_no:
+    xor eax, eax
+    pop r12
+    pop rbx
+    ret
+.Lsa_heap_free_desc:
+    push rbx
+    mov rbx, rdi
+    call .Lsa_desc_free_try
+    test eax, eax
+    jnz .Lsa_hfd_done
+    mov rdi, rbx
+    call .Lsa_heap_free_q
+    lea rdi, [rbx-8]
+    call .Lsa_heap_free_q
+.Lsa_hfd_done:
+    pop rbx
+    ret"#;
+    pub const T0006: &str = r#"    xor ebp, ebp
+    mov r9, rdx
+    pop rsi
+    mov rdx, rsp
+    and rsp, -16
+    push rax
+    push rsp
+    xor r8d, r8d
+    xor ecx, ecx
+    lea rdi, [rip + .Lsa_dyn_main]
+    call __libc_start_main@PLT
+    hlt
+.Lsa_dyn_main:
+    push rbp
+    mov rbp, rsp
+    mov [rip + sa_argc], rdi
+    mov [rip + sa_argv], rsi
+    mov [rip + sa_envp], rdx"#;
+    pub const T0007: &str = r#"    mov rax, [rsp]
+    mov [rip + sa_argc], rax
+    lea rax, [rsp + 8]
+    mov [rip + sa_argv], rax
+    mov rcx, [rip + sa_argc]
+    lea rax, [rax+rcx*8+8]
+    mov [rip + sa_envp], rax"#;
+    pub const T0008: &str = r#"    lea rax, [rip + sa_thr_main_tcb]
+    mov [rax+96], rax
+    mov rsi, rax
+    mov edi, 0x1002
+    mov eax, 158
+    syscall
+    mov eax, 186
+    syscall
+    lea rcx, [rip + sa_thr_main_tcb]
+    mov [rcx], eax
+    mov [rcx+80], rax"#;
+    pub const T0009: &str = r#"    test eax, eax
+    jnz .Lsa_main_exit
+    mov eax, edx
+.Lsa_main_exit:"#;
+    pub const T0010: &str = r#"sa_print_bytes:
+    mov rdx, rsi
+    mov rsi, rdi
+    mov edi, 1
+    mov eax, 1
+    syscall"#;
+    pub const T0011: &str = r#"sys_print:
+    mov rdx, rsi
+    mov rsi, rdi
+    mov edi, 1
+    mov eax, 1
+    syscall"#;
+    pub const T0012: &str = r#"sys_exit:
+    mov edi, edi
+    mov eax, 231
+    syscall"#;
+    pub const T0013: &str = r#"sys_argv:
+    cmp rdi, [rip + sa_argc]
+    jae .Lsa_argv_null
+    mov rax, [rip + sa_argv]
+    mov rax, [rax + rdi*8]
+    ret
+.Lsa_argv_null:
+    xor eax, eax
+    ret"#;
+    pub const T0014: &str = r#".Lsa_realloc_impl:
+    mov r9, rsi
+    test rdi, rdi
+    jz .Lsa_realloc_alloc
+# validate old ptr as a live core block before reading req:
+# alignment, heap range, live header, pow2 class, req<=class,
+# end<=cursor, meta live byte.  Invalid: alloc-only, no copy,
+# and the trailing heap_free is a validated no-op.
+    test rdi, 15
+    jnz .Lsa_realloc_alloc
+    lea rcx, [rip + sa_heap]
+    lea rdx, [rcx+16]
+    cmp rdi, rdx
+    jb .Lsa_realloc_alloc
+    mov rdx, [rip + sa_heap_cursor]
+    add rdx, rcx
+    cmp rdi, rdx
+    jae .Lsa_realloc_alloc
+    mov rax, [rdi-16]
+    mov rcx, rax
+    shr rcx, 32
+    cmp ecx, 0xA110C001
+    jne .Lsa_realloc_alloc
+    mov ecx, eax
+    cmp rcx, 32
+    jb .Lsa_realloc_alloc
+    cmp rcx, SA_HEAP_BYTES
+    ja .Lsa_realloc_alloc
+    bsr rdx, rcx
+    lea rdx, [rdx+rdx-10]
+    mov r8, 1
+    bsr rcx, rcx
+    mov r11, rcx
+    shl r8, cl
+    mov ecx, dword ptr [rdi-16]
+    cmp r8, rcx
+    je .Lsa_realloc_class_ok
+    shr r8, 1
+    lea r8, [r8+r8*2]
+    cmp r8, rcx
+    jne .Lsa_realloc_alloc
+    inc rdx
+.Lsa_realloc_class_ok:
+    cmp [rdi-8], rcx
+    ja .Lsa_realloc_alloc
+    lea r8, [rdi+rcx]
+    mov rax, [rip + sa_heap_cursor]
+    lea r10, [rip + sa_heap]
+    add rax, r10
+    cmp r8, rax
+    ja .Lsa_realloc_alloc
+    mov rax, rdi
+    sub rax, r10
+    shr rax, 4
+    lea r11, [rip + sa_heap_meta]
+    movzx eax, byte ptr [r11+rax]
+    lea r11, [rdx+1]
+    cmp rax, r11
+    jne .Lsa_realloc_alloc
+    mov r8, [rdi-8]"#;

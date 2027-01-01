@@ -1,0 +1,697 @@
+// sart round17 line5 regen: app::emit_wasm piece 2/4
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use std::collections::HashMap;
+
+    pub fn emit_inst(ctx: &Ctx, m: &Module, f: &mut Fctx,
+                     out: &mut Vec<u8>, b: &Body,
+                     block_i: i64, nblocks: i64, inst_idx: i64) {
+        let loop_depth = nblocks - 1 - block_i;
+        let exit_depth = nblocks - block_i;
+        match b {
+            Body::Label(_) => {}
+            Body::Alloc { dst, size, nozero, .. } => {
+                emit_alloc(ctx, f, out, dst, size, *nozero);
+            }
+            Body::Load { dst, base, offset, ty, .. } => {
+                emit_load(ctx, f, out, dst, base, *offset, *ty);
+            }
+            Body::Store { base, offset, value, ty, .. } => {
+                emit_store(ctx, f, out, base, *offset, value, *ty);
+            }
+            Body::Atomic_load { dst, base, offset, ty, .. } => {
+                emit_load(ctx, f, out, dst, base, *offset, *ty);
+            }
+            Body::Atomic_store { base, offset, value, ty, .. } => {
+                emit_store(ctx, f, out, base, *offset, value, *ty);
+            }
+            Body::Fence(_) => {}
+            Body::Borrow { dst, src, .. } => copy_reg(ctx, f, out, dst, src),
+            Body::Move_inst(_) | Body::Release(_) => {}
+            Body::Assign { dst, src } => {
+                let want = match src {
+                    Value::Reg(n) => reg_type(f, n),
+                    Value::Float_lit(_) => TY_F64,
+                    _ => TY_I64,
+                };
+                emit_value(ctx, f, out, src, want);
+                set_dst(f, out, dst, want);
+            }
+            Body::Op { dst, op, a, b: ob, c, target_ty } => {
+                emit_op(ctx, f, out, dst, *op, a, ob, c, *target_ty);
+            }
+            Body::Ptr_add { dst, base, off } => {
+                let bidx = add_local(f, base, TY_I64);
+                out.push(0x20); uleb(out, bidx as u64);
+                convert(out, reg_type(f, base), TY_I64);
+                emit_value(ctx, f, out, off, TY_I64);
+                out.push(0x7c);
+                set_dst(f, out, dst, TY_I64);
+            }
+            Body::Jmp(label) => {
+                let idx = label_index(f, label);
+                goto_pc(f, out, idx, loop_depth);
+            }
+            Body::Br { cond, then_label, else_label } => {
+                let ti = label_index(f, then_label);
+                let ei = label_index(f, else_label);
+                out.push(0x41); sleb(out, ti);
+                out.push(0x41); sleb(out, ei);
+                let cidx = add_local(f, cond, TY_I64);
+                out.push(0x20); uleb(out, cidx as u64);
+                convert(out, reg_type(f, cond), TY_I64);
+                out.push(0x50); out.push(0x45);
+                out.push(0x1c); uleb(out, 1); out.push(TY_I32);
+                out.push(0x21); uleb(out, f.pc as u64);
+                out.push(0x0c); uleb(out, loop_depth as u64);
+            }
+            Body::Br_null { reg, null_label, notnull_label } => {
+                let ni = label_index(f, null_label);
+                let ti = label_index(f, notnull_label);
+                out.push(0x41); sleb(out, ni);
+                out.push(0x41); sleb(out, ti);
+                let ridx = add_local(f, reg, TY_I64);
+                out.push(0x20); uleb(out, ridx as u64);
+                convert(out, reg_type(f, reg), TY_I64);
+                out.push(0x50);
+                out.push(0x1c); uleb(out, 1); out.push(TY_I32);
+                out.push(0x21); uleb(out, f.pc as u64);
+                out.push(0x0c); uleb(out, loop_depth as u64);
+            }
+            Body::Call { dst, func, args } => {
+                emit_call(ctx, m, f, out, dst, func, args);
+            }
+            Body::Return(v) => {
+                if f.fallible {
+                    out.push(0x42); sleb(out, 0);
+                    out.push(0x21);
+                    uleb(out, f.status_local as u64);
+                }
+                match v {
+                    Some(val) => {
+                        if f.ret_ty != 0 {
+                            emit_value(ctx, f, out, val, f.ret_ty);
+                            out.push(0x21);
+                            uleb(out, f.ret_local as u64);
+                        }
+                    }
+                    None => {}
+                }
+                out.push(0x0c); uleb(out, exit_depth as u64);
+            }
+            Body::Early_return => {
+                // interp: fallible frame -> (1, void);
+                // non-fallible frame -> status 1 as value
+                if f.fallible {
+                    out.push(0x42); sleb(out, 1);
+                    out.push(0x21);
+                    uleb(out, f.status_local as u64);
+                    out.push(0x42); sleb(out, 0);
+                    convert(out, TY_I64,
+                            if f.ret_ty == 0 { TY_I64 }
+                            else { f.ret_ty });
+                    out.push(0x21);
+                    uleb(out, f.ret_local as u64);
+                } else if f.ret_ty != 0 {
+                    out.push(0x42); sleb(out, 1);
+                    convert(out, TY_I64, f.ret_ty);
+                    out.push(0x21);
+                    uleb(out, f.ret_local as u64);
+                }
+                out.push(0x0c); uleb(out, exit_depth as u64);
+            }
+            Body::Panic(code) => {
+                emit_panic(ctx, f, out, code, &None, &None);
+            }
+            Body::Panic_msg { code, msg, len } => {
+                emit_panic(ctx, f, out, code, msg, len);
+            }
+            Body::Raw_cast { dst, src } => copy_reg(ctx, f, out, dst, src),
+            Body::Assume_safe { dst, src } => copy_reg(ctx, f, out, dst, src),
+            Body::Assume_borrow { dst, src, .. } => {
+                copy_reg(ctx, f, out, dst, src);
+            }
+            Body::Assume_cap { .. } | Body::Assert_cap { .. }
+            | Body::Register_contract { .. }
+            | Body::Assume_pred { .. } | Body::Handle_fails { .. }
+            | Body::Transfer { .. } => {}
+            Body::Assert_pred { reg, op, bound } => {
+                let ridx = add_local(f, reg, TY_I64);
+                out.push(0x20); uleb(out, ridx as u64);
+                convert(out, reg_type(f, reg), TY_I64);
+                emit_value(ctx, f, out, bound, TY_I64);
+                let cmp: u8 = match op.as_str() {
+                    sa_base::__INTERN_1695 => 0x51, sa_base::__INTERN_1862 => 0x52, sa_base::__INTERN_2205 => 0x53,
+                    sa_base::__INTERN_2313 => 0x54, sa_base::__INTERN_2308 => 0x55, "ugt" => 0x56,
+                    sa_base::__INTERN_2309 => 0x57, "ule" => 0x58, sa_base::__INTERN_2307 => 0x59,
+                    "uge" => 0x5a, _ => 0x51,
+                };
+                out.push(cmp);
+                out.push(0x45); // i32.eqz: predicate false
+                out.push(0x04); out.push(0x40);
+                let code = Value::Imm(191);
+                emit_panic(ctx, f, out, &code, &None, &None);
+                out.push(0x0b);
+            }
+            Body::Memcpy { dst, src, n } => {
+                emit_value(ctx, f, out, dst, TY_I64); out.push(0xa7);
+                emit_value(ctx, f, out, src, TY_I64); out.push(0xa7);
+                emit_value(ctx, f, out, n, TY_I64); out.push(0xa7);
+                out.push(0xfc); uleb(out, 10);
+                out.push(0x00); out.push(0x00);
+            }
+            Body::Memmove { dst, src, n } => {
+                emit_value(ctx, f, out, dst, TY_I64); out.push(0xa7);
+                emit_value(ctx, f, out, src, TY_I64); out.push(0xa7);
+                emit_value(ctx, f, out, n, TY_I64); out.push(0xa7);
+                out.push(0xfc); uleb(out, 10);
+                out.push(0x00); out.push(0x00);
+            }
+            Body::Memset { dst, val_byte, n } => {
+                emit_value(ctx, f, out, dst, TY_I64); out.push(0xa7);
+                emit_value(ctx, f, out, val_byte, TY_I64); out.push(0xa7);
+                emit_value(ctx, f, out, n, TY_I64); out.push(0xa7);
+                out.push(0xfc); uleb(out, 11); out.push(0x00);
+            }
+            Body::Atomic_rmw { dst, base, offset, value, rmw_op,
+                               ty, .. } => {
+                // plain lowering (non-shared memory, oracle
+                // parity): load, normalise operand to the
+                // atomic width (mask + sign-extend signed
+                // narrow, interp/ASM), combine, store old
+                // is the result. min/max/umin/umax select
+                // on signed/unsigned compare of the
+                // normalised operand.
+                let t = match ty { Some(v) => *v, None => PrimType::I64 };
+                emit_load(ctx, f, out, sa_base::__INTERN_676, base, *offset, t);
+                emit_value(ctx, f, out, value, TY_I64);
+                normalize_atomic(out, t);
+                set_dst(f, out, sa_base::__INTERN_393, TY_I64);
+                let tidx = add_local(f, sa_base::__INTERN_676, TY_I64);
+                let nidx = add_local(f, sa_base::__INTERN_393, TY_I64);
+                match rmw_op {
+                    AtomicRmwOp::Rmw_xchg => {}
+                    AtomicRmwOp::Rmw_add | AtomicRmwOp::Rmw_sub
+                    | AtomicRmwOp::Rmw_and | AtomicRmwOp::Rmw_or
+                    | AtomicRmwOp::Rmw_xor => {
+                        out.push(0x20); uleb(out, tidx as u64);
+                        out.push(0x20); uleb(out, nidx as u64);
+                        out.push(match rmw_op {
+                            AtomicRmwOp::Rmw_add => 0x7c,
+                            AtomicRmwOp::Rmw_sub => 0x7d,
+                            AtomicRmwOp::Rmw_and => 0x83,
+                            AtomicRmwOp::Rmw_or => 0x84,
+                            _ => 0x85,
+                        });
+                        set_dst(f, out, sa_base::__INTERN_393, TY_I64);
+                    }
+                    AtomicRmwOp::Rmw_min | AtomicRmwOp::Rmw_max
+                    | AtomicRmwOp::Rmw_umin
+                    | AtomicRmwOp::Rmw_umax => {
+                        out.push(0x20); uleb(out, tidx as u64);
+                        out.push(0x20); uleb(out, nidx as u64);
+                        out.push(0x20); uleb(out, tidx as u64);
+                        out.push(0x20); uleb(out, nidx as u64);
+                        out.push(match rmw_op {
+                            AtomicRmwOp::Rmw_min => 0x53,
+                            AtomicRmwOp::Rmw_max => 0x55,
+                            AtomicRmwOp::Rmw_umin => 0x54,
+                            _ => 0x56,
+                        });
+                        out.push(0x1c); uleb(out, 1);
+                        out.push(TY_I64);
+                        set_dst(f, out, sa_base::__INTERN_393, TY_I64);
+                    }
+                }
+                let nv = Value::Reg(String::from(sa_base::__INTERN_393));
+                emit_store(ctx, f, out, base, *offset, &nv, *ty);
+                copy_reg(ctx, f, out, dst, sa_base::__INTERN_676);
+            }
+            Body::Cmpxchg { dst, ok, base, offset, expected,
+                            new_value, ty, .. } => {
+                let t = match ty { Some(v) => *v, None => PrimType::I64 };
+                emit_load(ctx, f, out, sa_base::__INTERN_676, base, *offset, t);
+                // expected normalised to atomic width
+                // before compare (oracle masks both sides)
+                emit_value(ctx, f, out, expected, TY_I64);
+                normalize_atomic(out, t);
+                set_dst(f, out, sa_base::__INTERN_393, TY_I64);
+                let tidx = add_local(f, sa_base::__INTERN_676, TY_I64);
+                let nidx = add_local(f, sa_base::__INTERN_393, TY_I64);
+                out.push(0x20); uleb(out, tidx as u64);
+                out.push(0x20); uleb(out, nidx as u64);
+                out.push(0x51);
+                out.push(0x04); out.push(0x40);
+                emit_store(ctx, f, out, base, *offset, new_value, *ty);
+                out.push(0x0b);
+                match ok {
+                    Some(okname) => {
+                        out.push(0x20); uleb(out, tidx as u64);
+                        out.push(0x20); uleb(out, nidx as u64);
+                        out.push(0x51); out.push(0xad);
+                        set_dst(f, out, okname, TY_I64);
+                    }
+                    None => {}
+                }
+                copy_reg(ctx, f, out, dst, sa_base::__INTERN_676);
+            }
+            Body::Call_indirect { dst, fn_, args, .. } => {
+                emit_call_indirect(ctx, f, out, dst, fn_, args,
+                                   inst_idx);
+            }
+            Body::Try_op { dst, src } => {
+                emit_try(ctx, f, out, &Some(dst.clone()), src,
+                         exit_depth);
+            }
+            Body::Try_bare(src) => {
+                emit_try(ctx, f, out, &None, src, exit_depth);
+            }
+            Body::Native(text) => {
+                // empty asm template = no-op (oracle/
+                // interp/ASM); non-empty stays loud
+                if !native_is_empty(text) {
+                    f.err = format!(
+                        "emit_wasm: native inline asm outside wasm cluster 12 in {}",
+                        f.fname);
+                }
+            }
+            Body::Va_op { what, .. } => {
+                f.err = format!(
+                    "emit_wasm: instruction {} outside wasm cluster 1 in {}",
+                    what, f.fname);
+            }
+            Body::Rdtsc(_) => {
+                f.err = format!(
+                    "emit_wasm: instruction native outside wasm cluster 1 in {}",
+                    f.fname);
+            }
+        }
+    }
+
+    pub fn emit_call(ctx: &Ctx, m: &Module, f: &mut Fctx,
+                     out: &mut Vec<u8>, dst: &Option<String>,
+                     func: &str, args: &Vec<CallArg>) {
+        let callee = match ctx.sig_index.get(func) {
+            Some(&si) => &m.sigs[si as usize],
+            None => {
+                f.err = format!("emit_wasm: call to unknown function @{}",
+                                func);
+                return;
+            }
+        };
+        let mut i: usize = 0;
+        while i < callee.params.len() {
+            let want = wty(callee.params[i].pty);
+            if i < args.len() {
+                emit_value(ctx, f, out, &args[i].aval,
+                           if want == 0 { TY_I64 } else { want });
+            } else {
+                out.push(0x42); sleb(out, 0);
+                convert(out, TY_I64, want);
+            }
+            i += 1;
+        }
+        match ctx.func_index.get(func) {
+            Some(&idx) => { out.push(0x10); uleb(out, idx as u64); }
+            None => {
+                f.err = format!("emit_wasm: @{} not in function index",
+                                func);
+                return;
+            }
+        }
+        let rt = wty(callee.return_ty);
+        match dst {
+            Some(d) => {
+                if rt == 0 && !callee.return_fallible {
+                    f.err = format!(
+                        "emit_wasm: call @{} is void but has dst", func);
+                    out.push(0x42); sleb(out, 0);
+                    set_dst(f, out, d, TY_I64);
+                } else {
+                    let dty = if rt == TY_F32 || rt == TY_I32 { TY_I64 }
+                              else if rt == 0 { TY_I64 } else { rt };
+                    if rt == TY_F32 { out.push(0xbb); }
+                    if rt == TY_I32 { out.push(0xad); }
+                    set_dst(f, out, d, dty);
+                    if callee.return_fallible {
+                        // status under the value: keep it in
+                        // the $status shadow for a later try
+                        let shadow = format!("{}$status", d);
+                        set_dst(f, out, &shadow, TY_I64);
+                    }
+                }
+            }
+            None => {
+                if rt != 0 { out.push(0x1a); }
+                if callee.return_fallible { out.push(0x1a); }
+            }
+        }
+    }
+
+// emit_wasm part 4: function/module assembly + glue.
+// Included inside pub mod emit_wasm by patch.py.
+    pub fn emit_func(ctx: &Ctx, m: &Module, s: &FuncSig)
+        -> Result<Vec<u8>, String> {
+        let (lo, hi) = func_range(m, s);
+        let mut f = Fctx {
+            locals: HashMap::new(), local_tys: Vec::new(),
+            reg_ty: HashMap::new(), labels: Vec::new(),
+            ret_ty: wty(s.return_ty), fallible: s.return_fallible,
+            pc: 0, ret_local: 0, status_local: 0,
+            tmp: 0, tmp2: 0, tmpf: 0,
+            fname: s.fname.clone(), err: String::new(),
+        };
+        let mut i: usize = 0;
+        while i < s.params.len() {
+            let t = wty(s.params[i].pty);
+            add_local(&mut f, &s.params[i].pname,
+                      if t == 0 { TY_I64 } else { t });
+            i += 1;
+        }
+        // blocks: label starts a block; pre-label insts = block 0
+        let mut blocks: Vec<Vec<i64>> = Vec::new();
+        blocks.push(Vec::new());
+        f.labels.push(String::new());
+        let mut j = lo;
+        while j < hi {
+            match &m.insts[j as usize].body {
+                Body::Label(name) => {
+                    if blocks.len() == 1 && blocks[0].is_empty()
+                        && f.labels[0].is_empty() {
+                        f.labels[0] = name.clone();
+                    } else {
+                        f.labels.push(name.clone());
+                        blocks.push(Vec::new());
+                    }
+                }
+                _ => {
+                    let last = blocks.len() - 1;
+                    blocks[last].push(j);
+                }
+            }
+            j += 1;
+        }
+        // pre-register dst locals so local decls are complete
+        // before body bytes are emitted (types from first def)
+        let mut k = lo;
+        while k < hi {
+            preregister(ctx, m, &mut f, &m.insts[k as usize].body, k);
+            k += 1;
+        }
+        let mut k2 = lo;
+        while k2 < hi {
+            collect_regs(&mut f, &m.insts[k2 as usize].body);
+            k2 += 1;
+        }
+        f.pc = add_local(&mut f, "__wasm_pc", TY_I32);
+        let ret_local_ty = if f.ret_ty == 0 { TY_I64 } else { f.ret_ty };
+        f.ret_local = add_local(&mut f, "__wasm_ret", ret_local_ty);
+        f.status_local = add_local(&mut f, "__wasm_status", TY_I64);
+        f.tmp = add_local(&mut f, sa_base::__INTERN_676, TY_I64);
+        f.tmp2 = add_local(&mut f, sa_base::__INTERN_393, TY_I64);
+        f.tmpf = add_local(&mut f, "__wasm_tmpf", TY_F64);
+        let nparams = s.params.len() as i64;
+        let mut code: Vec<u8> = Vec::new();
+        // local declarations (runs of equal type, params excluded)
+        let mut decls: Vec<u8> = Vec::new();
+        let mut runs: i64 = 0;
+        let mut d = nparams;
+        while d < f.local_tys.len() as i64 {
+            let t = f.local_tys[d as usize];
+            let mut n: i64 = 0;
+            while d < f.local_tys.len() as i64
+                && f.local_tys[d as usize] == t {
+                n += 1; d += 1;
+            }
+            uleb(&mut decls, n as u64);
+            decls.push(t);
+            runs += 1;
+        }
+        uleb(&mut code, runs as u64);
+        let mut di: usize = 0;
+        while di < decls.len() { code.push(decls[di]); di += 1; }
+        let nblocks = blocks.len() as i64;
+        code.push(0x02); code.push(0x40); // block $exit
+        code.push(0x03); code.push(0x40); // loop $loop
+        let mut b = nblocks - 1;
+        while b >= 1 {
+            code.push(0x02); code.push(0x40); // block $b_b
+            b -= 1;
+        }
+        code.push(0x02); code.push(0x40); // block $b_0
+        code.push(0x20); uleb(&mut code, f.pc as u64);
+        code.push(0x0e); // br_table
+        uleb(&mut code, nblocks as u64);
+        let mut t: i64 = 0;
+        while t < nblocks {
+            uleb(&mut code, t as u64);
+            t += 1;
+        }
+        uleb(&mut code, (nblocks + 1) as u64); // default -> $exit
+        code.push(0x0b); // end $b_0
+        let mut bi: i64 = 0;
+        while bi < nblocks {
+            // body_i sits outside block $b_i (br_table depth i
+            // exits $b_i and lands here); $b_0 closed above
+            if bi >= 1 { code.push(0x0b); }
+            let mut ii: usize = 0;
+            while ii < blocks[bi as usize].len() {
+                let idx = blocks[bi as usize][ii];
+                emit_inst(ctx, m, &mut f, &mut code,
+                          &m.insts[idx as usize].body, bi, nblocks,
+                          idx);
+                if !f.err.is_empty() { return Err(f.err.clone()); }
+                ii += 1;
+            }
+            // fallthrough to next block (or exit after last);
+            // unreachable after a terminator, still valid
+            if bi + 1 < nblocks {
+                goto_pc(&mut f, &mut code, bi + 1, nblocks - 1 - bi);
+            } else {
+                code.push(0x0c);
+                uleb(&mut code, (nblocks - bi) as u64);
+            }
+            bi += 1;
+        }
+        code.push(0x0b); // end loop
+        code.push(0x0b); // end exit
+        if f.fallible {
+            code.push(0x20); uleb(&mut code, f.status_local as u64);
+        }
+        if f.ret_ty != 0 || f.fallible {
+            code.push(0x20); uleb(&mut code, f.ret_local as u64);
+            if f.ret_ty == 0 { /* fallible void: i64 slot */ }
+        }
+        code.push(0x0b); // end func
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut ci: usize = 0;
+        while ci < code.len() { out.push(code[ci]); ci += 1; }
+        Ok(out)
+    }
+
+    pub fn preregister(ctx: &Ctx, m: &Module, f: &mut Fctx,
+                       b: &Body, inst_idx: i64) {
+        match b {
+            Body::Alloc { dst, .. } => { add_local(f, dst, TY_I64); }
+            Body::Load { dst, ty, .. } => {
+                let t = if *ty == PrimType::V128 { TY_V128 }
+                    else if *ty == PrimType::F64
+                        || *ty == PrimType::F32 { TY_F64 }
+                    else { TY_I64 };
+                add_local(f, dst, t);
+            }
+            Body::Atomic_load { dst, ty, .. } => {
+                let t = if *ty == PrimType::V128 { TY_V128 }
+                    else if *ty == PrimType::F64
+                        || *ty == PrimType::F32 { TY_F64 }
+                    else { TY_I64 };
+                add_local(f, dst, t);
+            }
+            Body::Borrow { dst, src, .. } => {
+                let t = reg_type(f, src); add_local(f, dst, t);
+            }
+            Body::Assign { dst, src } => {
+                let t = match src {
+                    Value::Reg(n) => reg_type(f, n),
+                    Value::Float_lit(_) => TY_F64,
+                    _ => TY_I64,
+                };
+                add_local(f, dst, t);
+            }
+            Body::Op { dst, op, a, target_ty, .. } => {
+                let t = match op {
+                    OpKind::Op_add_v128 | OpKind::Op_sub_v128
+                    | OpKind::Op_mul_v128
+                    | OpKind::Op_shuffle_v128
+                    | OpKind::Op_insert_lane => TY_V128,
+                    OpKind::Op_extract_lane => match target_ty {
+                        Some(PrimType::F32)
+                        | Some(PrimType::F64) => TY_F64,
+                        _ => TY_I64,
+                    },
+                    OpKind::Op_fadd | OpKind::Op_fsub | OpKind::Op_fmul
+                    | OpKind::Op_fdiv | OpKind::Op_fneg
+                    | OpKind::Op_sitofp | OpKind::Op_uitofp
+                    | OpKind::Op_fptrunc | OpKind::Op_fpext => TY_F64,
+                    OpKind::Op_bitcast => match a {
+                        Value::Reg(n) => {
+                            if reg_type(f, n) == TY_F64 { TY_I64 }
+                            else { TY_F64 } }
+                        Value::Float_lit(_) => TY_I64,
+                        _ => TY_F64,
+                    },
+                    _ => TY_I64,
+                };
+                add_local(f, dst, t);
+            }
+            Body::Ptr_add { dst, .. } => { add_local(f, dst, TY_I64); }
+            Body::Call { dst, func, .. } => {
+                match dst {
+                    Some(d) => {
+                        let mut t = TY_I64;
+                        let mut fall = false;
+                        match ctx.sig_index.get(func) {
+                            Some(&si) => {
+                                let rt = wty(m.sigs[si as usize].return_ty);
+                                if rt == TY_F64 || rt == TY_F32 {
+                                    t = TY_F64;
+                                } else if rt == TY_V128 {
+                                    t = TY_V128;
+                                }
+                                fall = m.sigs[si as usize]
+                                    .return_fallible;
+                            }
+                            None => {}
+                        }
+                        add_local(f, d, t);
+                        if fall {
+                            let shadow = format!("{}$status", d);
+                            add_local(f, &shadow, TY_I64);
+                        }
+                    }
+                    None => {}
+                }
+            }
+            Body::Call_indirect { dst, .. } => {
+                match dst {
+                    Some(d) => {
+                        let mut t = TY_I64;
+                        let mut fall = false;
+                        match ctx.indirect.get(&inst_idx) {
+                            Some(ind) => {
+                                if ind.ret_ty == TY_F64
+                                    || ind.ret_ty == TY_F32 {
+                                    t = TY_F64;
+                                } else if ind.ret_ty == TY_V128 {
+                                    t = TY_V128;
+                                }
+                                fall = ind.fallible;
+                            }
+                            None => {}
+                        }
+                        add_local(f, d, t);
+                        if fall {
+                            let shadow = format!("{}$status", d);
+                            add_local(f, &shadow, TY_I64);
+                        }
+                    }
+                    None => {}
+                }
+            }
+            Body::Try_op { dst, src } => {
+                let t = reg_type(f, src);
+                add_local(f, dst, t);
+                let shadow = format!("{}$status", src);
+                add_local(f, &shadow, TY_I64);
+            }
+            Body::Try_bare(src) => {
+                let shadow = format!("{}$status", src);
+                add_local(f, &shadow, TY_I64);
+            }
+            Body::Raw_cast { dst, src }
+            | Body::Assume_safe { dst, src } => {
+                let t = reg_type(f, src); add_local(f, dst, t);
+            }
+            Body::Assume_borrow { dst, src, .. } => {
+                let t = reg_type(f, src); add_local(f, dst, t);
+            }
+            Body::Atomic_rmw { dst, .. } => { add_local(f, dst, TY_I64); }
+            Body::Cmpxchg { dst, ok, .. } => {
+                add_local(f, dst, TY_I64);
+                match ok {
+                    Some(n) => { add_local(f, n, TY_I64); }
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn helper_body(kind: i64) -> Vec<u8> {
+        // 0 = sa_wasm_mem_alloc(size i64, kind i64) -> i64
+        // 1 = sa_wasm_mem_give(ptr i64) -> void (no reuse yet)
+        // 2 = sa_wasm_mem_arena_restore(ptr i64) -> void
+        let mut code: Vec<u8> = Vec::new();
+        if kind == 0 {
+            uleb(&mut code, 1); uleb(&mut code, 2); code.push(TY_I64);
+            // local2 = align8(max(size,16))
+            code.push(0x20); uleb(&mut code, 0);
+            code.push(0x42); sleb(&mut code, 7); code.push(0x7c);
+            code.push(0x42); sleb(&mut code, -8); code.push(0x83);
+            code.push(0x21); uleb(&mut code, 2);
+            code.push(0x20); uleb(&mut code, 2);
+            code.push(0x42); sleb(&mut code, 16);
+            code.push(0x20); uleb(&mut code, 2);
+            code.push(0x42); sleb(&mut code, 16); code.push(0x53);
+            code.push(0x1c); uleb(&mut code, 1); code.push(TY_I64);
+            code.push(0x21); uleb(&mut code, 2);
+            // local3 = heap
+            code.push(0x23); uleb(&mut code, 0); code.push(0xad);
+            code.push(0x21); uleb(&mut code, 3);
+            // grow if needed
+            code.push(0x20); uleb(&mut code, 3);
+            code.push(0x20); uleb(&mut code, 2); code.push(0x7c);
+            code.push(0x3f); code.push(0x00); code.push(0xad);
+            code.push(0x42); sleb(&mut code, 16); code.push(0x86);
+            code.push(0x54);
+            code.push(0x04); code.push(0x40);
+            code.push(0x20); uleb(&mut code, 3);
+            code.push(0x20); uleb(&mut code, 2); code.push(0x7c);
+            code.push(0x3f); code.push(0x00); code.push(0xad);
+            code.push(0x42); sleb(&mut code, 16); code.push(0x86);
+            code.push(0x7d);
+            code.push(0x42); sleb(&mut code, 65535); code.push(0x7c);
+            code.push(0x42); sleb(&mut code, 16); code.push(0x88);
+            code.push(0xa7);
+            code.push(0x40); code.push(0x00);
+            code.push(0x41); sleb(&mut code, -1); code.push(0x46);
+            code.push(0x04); code.push(0x40);
+            code.push(0x00);
+            code.push(0x0b);
+            code.push(0x0b);
+            // zero fill, bump heap, return ptr
+            code.push(0x20); uleb(&mut code, 3); code.push(0xa7);
+            code.push(0x41); sleb(&mut code, 0);
+            code.push(0x20); uleb(&mut code, 2); code.push(0xa7);
+            code.push(0xfc); uleb(&mut code, 11); code.push(0x00);
+            code.push(0x20); uleb(&mut code, 3);
+            code.push(0x20); uleb(&mut code, 2); code.push(0x7c);
+            code.push(0xa7);
+            code.push(0x24); uleb(&mut code, 0);
+            code.push(0x20); uleb(&mut code, 3);
+        } else if kind == 2 {
+            uleb(&mut code, 0);
+            code.push(0x20); uleb(&mut code, 0); code.push(0xa7);
+            code.push(0x24); uleb(&mut code, 0);
+        } else {
+            uleb(&mut code, 0);
+        }
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }

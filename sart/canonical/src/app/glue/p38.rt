@@ -1,0 +1,172 @@
+// sart round17 line5 regen: app::glue piece 38/46
+use super::*;
+use std::collections::HashMap;
+use sa_base::{capability, release_prov,
+              sa_types, syntax, trap, util};
+use sa_front::{cap_contract, flattener,
+               referee};
+use sa_opt::{constprop_asm, dataflow,
+             dataflow2, dce, inline_asm};
+use sa_emit::{builtins, emit_function,
+              sa_regalloc, ALLOC_OUTLINE_ASM,
+              BUILTIN_EXTERNS_RAW,
+              CLEAR_OUTLINE_ASM,
+              RUNTIME_ALIAS_ASM, TAIL_ASM,
+              USAGE_TEXT, VERSION_STRING};
+use sa_interp::interp;
+use crate::{emit_wasm, sla_front};
+pub const EJ_EXTERN_RUNTIME_G_2: &str = r#"sa_x_def(["sa_chan_select"], (a) => {
+  const count = sa_x_n(a[3]);
+  const hasDefault = sa_x_n(a[4]) !== 0;
+  const timeout = SA_S64(a[5]);
+  for (let i = 0; i < count; i++) {
+    const ch = sa_ld(a[0] + BigInt(i * 8), 8, false);
+    const op = Number(BigInt.asIntN(32,
+      sa_ld(a[1] + BigInt(i * 4), 4, false)));
+    const e = sa_x_handle(ch, "chan");
+    if (!e) continue;
+    if (op === 0 && e.queue.length) {
+      const v = e.queue.shift();
+      const slot = a[2] + BigInt(i * 16);
+      sa_x_out(slot, v[0]); sa_x_out(slot + 8n, v[1]);
+      if (a[6] !== 0n) sa_x_out(a[6], BigInt(i));
+      if (a[7] !== 0n) sa_x_out(a[7], 0n);
+      return 0n;
+    }
+    if (op === 0 && e.closed) {
+      if (a[6] !== 0n) sa_x_out(a[6], BigInt(i));
+      if (a[7] !== 0n) sa_x_out(a[7], 1n);
+      return 0n;
+    }
+    if (op !== 0 && !e.closed &&
+        (e.cap <= 0 || e.queue.length < e.cap)) {
+      const slot = a[2] + BigInt(i * 16);
+      e.queue.push([sa_ld(slot, 8, false),
+        sa_ld(slot + 8n, 8, false)]);
+      if (a[6] !== 0n) sa_x_out(a[6], BigInt(i));
+      if (a[7] !== 0n) sa_x_out(a[7], 0n);
+      return 0n;
+    }
+  }
+  if (hasDefault) {
+    if (a[6] !== 0n) sa_x_out(a[6], SA_MASK);
+    if (a[7] !== 0n) sa_x_out(a[7], 0n);
+    return 0n;
+  }
+  if (timeout < 0n) {
+    sa_x_sleep_ms(1);
+    if (a[6] !== 0n) sa_x_out(a[6], SA_MASK - 1n);
+    if (a[7] !== 0n) sa_x_out(a[7], 0n);
+    return 1073741824n;
+  }
+  if (timeout > 0n)
+    sa_x_sleep_ms(Math.min(5000, Number(timeout / 1000000n)));
+  if (a[6] !== 0n) sa_x_out(a[6], SA_MASK - 1n);
+  if (a[7] !== 0n) sa_x_out(a[7], 0n);
+  return 0n;
+});
+// io_writev_pairs(handle, base, base_len, pairs(off,end)[], n)
+sa_x_def(["sa_io_writev_pairs"], (a) => {
+  const handle = sa_x_n(a[0]);
+  if (handle < 1 || handle > 3) return 6n;
+  const baseLen = sa_x_n(a[2]);
+  const n = sa_x_n(a[4]);
+  const fs = sa_x_mod("fs");
+  for (let i = 0; i < n; i++) {
+    const off = sa_x_n(sa_ld(a[3] + BigInt(i * 16), 8, false));
+    const end = sa_x_n(sa_ld(a[3] + BigInt(i * 16 + 8), 8,
+      false));
+    const lo = Math.max(0, off), hi = Math.min(baseLen, end);
+    if (lo >= hi) continue;
+    const b = sa_x_bytes(a[1] + BigInt(lo), BigInt(hi - lo));
+    try {
+      if (handle === 2) fs.writeSync(1, b);
+      else if (handle === 3) fs.writeSync(2, b);
+    } catch (e) {}
+  }
+  return 0n;
+});
+// sys_read_file(path,len,&len_out) -> buf ptr; sa_std_read
+sa_x_def(["sys_read_file"], (a) => {
+  const fs = sa_x_mod("fs");
+  try {
+    const data = fs.readFileSync(sa_x_str(a[0], a[1]));
+    if (a.length > 2 && a[2] !== 0n)
+      sa_x_out(a[2], BigInt(data.length));
+    return sa_x_alloc_bytes(data);
+  } catch (e) {
+    sa_x_set_errno(e);
+    if (a.length > 2 && a[2] !== 0n) sa_x_out(a[2], 0n);
+    return 0n;
+  }
+});
+sa_x_def(["sa_std_read"], (a) => {
+  const e = sa_x_handle(a[0], "file");
+  if (!e) return { sa_status: 2n, sa_value: 0n };
+  const cap = sa_x_n(a[2]);
+  const buf = Buffer.alloc(Math.max(0, cap));
+  try {
+    const n = sa_x_mod("fs").readSync(e.fd, buf, 0, cap, null);
+    if (n > 0) sa_mem.set(buf.subarray(0, n), sa_chk(a[1], n));
+    if (a[3] !== 0n) sa_x_out(a[3], BigInt(n));
+    return { sa_status: 0n, sa_value: BigInt(n) };
+  } catch (err) {
+    return { sa_status: BigInt(sa_x_fs_err(err)),
+      sa_value: 0n };
+  }
+});
+// growvec extend: slice struct {ptr,len}, elem_size
+sa_x_def(["sa_growvec_extend_from_slice"], (a) => {
+  const e = sa_x_handle(a[0], "growvec");
+  if (!e) return 2n;
+  const ptr = sa_ld(a[1], 8, false);
+  const len = sa_x_n(sa_ld(a[1] + 8n, 8, false));
+  const b = sa_x_bytes(ptr, BigInt(Math.max(0, len)));
+  for (const c of b) e.items.push(BigInt(c));
+  return a[0] & SA_MASK;
+});
+// fs_file_open failure sets errno
+{
+  const orig = SA_X_FNS["sa_fs_file_open"];
+  if (orig) sa_x_def(["sa_fs_file_open"], (a) => {
+    const r = orig(a);
+    if (r < 1000000n)
+      sa_x_errno = [0n, 22n, 9n, 2n, 13n, 12n, 5n]
+        [Number(r)] || 5n;
+    return r;
+  });
+}
+// itimer state (us truncation, value counts down)
+const sa_x_itimers = [{ i: 0n, v: 0n, at: 0 },
+  { i: 0n, v: 0n, at: 0 }, { i: 0n, v: 0n, at: 0 }];
+function sa_x_itimer_now(e) {
+  if (e.v === 0n) return 0n;
+  const el = BigInt(Math.floor(
+    (Date.now() - e.at) * 1000000));
+  return e.v > el ? e.v - el : 0n;
+}
+sa_x_def(["sa_setitimer"], (a) => {
+  const which = SA_S64(a[0]);
+  if (which < 0n || which > 2n) return -22n & SA_MASK;
+  const iv = SA_S64(a[1]), vv = SA_S64(a[2]);
+  if (iv < 0n || vv < 0n) return -22n & SA_MASK;
+  const e = sa_x_itimers[Number(which)];
+  if (a[3] !== 0n) sa_x_out(a[3], e.i & SA_MASK);
+  if (a[4] !== 0n)
+    sa_x_out(a[4], sa_x_itimer_now(e) & SA_MASK);
+  e.i = iv - (iv % 1000n);
+  e.v = vv - (vv % 1000n);
+  e.at = Date.now();
+  return 0n;
+});
+sa_x_def(["sa_getitimer"], (a) => {
+  const which = SA_S64(a[0]);
+  if (which < 0n || which > 2n) return -22n & SA_MASK;
+  if (a[1] === 0n || a[2] === 0n) return -14n & SA_MASK;
+  const e = sa_x_itimers[Number(which)];
+  sa_x_out(a[1], e.i & SA_MASK);
+  sa_x_out(a[2], sa_x_itimer_now(e) & SA_MASK);
+  return 0n;
+});
+
+"#;

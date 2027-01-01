@@ -1,0 +1,877 @@
+// sart round17 line5 regen: sa_emit::sa_regalloc piece 3/5
+use super::*;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
+// part D: promote_pass (source 1142-1457). Slots live across
+// calls go to free callee-saved regs (gain-gated), others to
+// free caller-saved pool regs; greedy by uses desc, conflict
+// bitmask rows. Slot iteration order reproduces OCaml Hashtbl
+// fold (ocaml_fold_order, part B) since sort ties keep it.
+pub fn promote_pass(cand: &mut Cand, a: &mut Vec<Line>) -> Vec<Line> {
+    if timing() { *P_T0.lock() = now_s(); }
+    if env_is("SA_REGALLOC_PROMOTE", "0") { return a.clone(); }
+    let labels = label_index(a);
+    let n = a.len();
+    let mut mentioned: i64 = 0;
+    let mut unknown_jump = false;
+    let mut i: usize = 0;
+    while i < n {
+        if a[i].tag == 1 {
+            let info = info_of(&a[i]);
+            let mut k: usize = 0;
+            while k < info.len() { mentioned |= info[k].o_regs; k += 1; }
+            if !a[i].op.is_empty() && a[i].op.as_bytes()[0] == b'j'
+                && !(a[i].ops.len() == 1
+                     && labels.contains_key(&a[i].ops[0]))
+                && !is_pk_jmp(&a[i].op, &a[i].ops) {
+                unknown_jump = true;
+            }
+        }
+        i += 1;
+    }
+    let pool: Vec<i64> = vec![3, 4, 5, 6, 7, 8, 9];
+    let free: Vec<i64> = pool.iter().cloned()
+        .filter(|f| mentioned & bit(*f) == 0).collect();
+    let free_cs: Vec<i64> =
+        if cs_preserve_all() && !env_is("SA_CS_PROMOTE", "0")
+            && frame_info(a).is_some() {
+            cs_order().iter().cloned()
+                .filter(|f| mentioned & bit(*f) == 0).collect()
+        } else { Vec::new() };
+    if (free.is_empty() && free_cs.is_empty()) || unknown_jump {
+        return a.clone();
+    }
+    let mut kinds: Vec<Kind> = Vec::new();
+    i = 0;
+    while i < n { kinds.push(reg_rw(&labels, &mut a[i]).2); i += 1; }
+    let mut ok: HashMap<i64, bool> = HashMap::new();
+    let mut ok_insertion: Vec<i64> = Vec::new();
+    let mut uses: HashMap<i64, i64> = HashMap::new();
+    let mut accesses: Vec<Vec<(i64, i64)>> = vec![Vec::new(); n];
+    i = 0;
+    while i < n {
+        if a[i].tag == 1 {
+            let info = info_of(&a[i]);
+            let op = a[i].op.clone();
+            let mut k: usize = 0;
+            while k < a[i].ops.len() {
+                let s = info[k].o_slot;
+                if s >= 0 && cand_test(cand, s) {
+                    if !ok.contains_key(&s) {
+                        ok.insert(s, true);
+                        ok_insertion.push(s);
+                    }
+                    let u = match uses.get(&s) {
+                        Some(v) => *v, None => 0,
+                    };
+                    uses.insert(s, u + 1);
+                    let modelled = kinds[i] == Kind::KOk
+                        && (str_mem(&vec![
+                            sa_base::__INTERN_217, sa_base::__INTERN_1861, sa_base::__INTERN_2259, sa_base::__INTERN_2187, sa_base::__INTERN_1508,
+                            sa_base::__INTERN_800, sa_base::__INTERN_1140, sa_base::__INTERN_908, sa_base::__INTERN_1234, sa_base::__INTERN_1931, sa_base::__INTERN_1550,
+                            "adc", "sbb", sa_base::__INTERN_2011, sa_base::__INTERN_2296, sa_base::__INTERN_2298, "inc",
+                            "dec", sa_base::__INTERN_2071, sa_base::__INTERN_2072, sa_base::__INTERN_2202, "rol", "ror"],
+                            &op)
+                            || starts(sa_base::__INTERN_2343, &op)
+                            || starts("set", &op))
+                        && (if info[k].o_size == 0
+                                || info[k].o_size == -2 {
+                                info[k].o_slot_exact >= 0
+                            } else { info[k].o_slot_tail >= 0 });
+                    let sz: Option<i64> = if info[k].o_size == -1 {
+                        None
+                    } else if info[k].o_size >= 0 {
+                        Some(info[k].o_size)
+                    } else {
+                        let mut other: Option<i64> = None;
+                        let mut k2: usize = 0;
+                        while k2 < info.len() {
+                            if k2 != k && info[k2].o_fam >= 0
+                                && info[k2].o_sz < 4 {
+                                other = Some(info[k2].o_sz);
+                            }
+                            k2 += 1;
+                        }
+                        other
+                    };
+                    let writes = k == 0 && op != sa_base::__INTERN_1508 && op != sa_base::__INTERN_800;
+                    let cls = if k == 0 && op == sa_base::__INTERN_217
+                        && a[i].ops.len() == 2
+                        && (full64_info(&info[1]) || info[k].o_qword) {
+                        0
+                    } else if writes { 2 } else { 1 };
+                    accesses[i].insert(0, (s, cls));
+                    if !modelled || sz.is_none()
+                        || (writes && sz == Some(1)) {
+                        ok.insert(s, false);
+                    }
+                }
+                k += 1;
+            }
+        }
+        i += 1;
+    }
+    p_mark("p-scan");
+    // slots = fold cons: reverse of Hashtbl iteration order
+    let iter_order = ocaml_fold_order(&ok_insertion, 32);
+    let mut slots: Vec<i64> = Vec::new();
+    let mut oi = iter_order.len();
+    while oi > 0 {
+        oi -= 1;
+        let s = iter_order[oi];
+        if ok.get(&s) == Some(&true) { slots.push(s); }
+    }
+    if slots.is_empty() { return a.clone(); }
+    let mut ids: HashMap<i64, i64> = HashMap::new();
+    i = 0;
+    while i < slots.len() { ids.insert(slots[i], i as i64); i += 1; }
+    let ns = slots.len() as i64;
+    let mut rd: Vec<Vec<i64>> = vec![Vec::new(); n];
+    let mut wr: Vec<Vec<i64>> = vec![Vec::new(); n];
+    i = 0;
+    while i < n {
+        let mut ai: usize = 0;
+        while ai < accesses[i].len() {
+            let (s, cls) = accesses[i][ai];
+            match ids.get(&s) {
+                None => {}
+                Some(id) => {
+                    if cls == 0 { wr[i].insert(0, *id); }
+                    else {
+                        rd[i].insert(0, *id);
+                        if cls == 2 { wr[i].insert(0, *id); }
+                    }
+                }
+            }
+            ai += 1;
+        }
+        i += 1;
+    }
+    let nw = words_of(ns);
+    let mut live_in: Vec<i64> = vec![0; n * nw];
+    let mut scratch: Vec<i64> = vec![0; nw];
+    let preds = preds_of(&labels, &kinds, n);
+    let mut inq: Vec<bool> = vec![true; n];
+    let mut stack: Vec<usize> = Vec::new();
+    i = 0;
+    while i < n { stack.push(i); i += 1; }
+    while !stack.is_empty() {
+        let i = match stack.pop() { Some(v) => v, None => 0 };
+        inq[i] = false;
+        let mut k: usize = 0;
+        while k < nw { scratch[k] = 0; k += 1; }
+        let succ = succs(&labels, &kinds, i, n);
+        let mut si: usize = 0;
+        while si < succ.len() {
+            let base = succ[si] * nw;
+            k = 0;
+            while k < nw { scratch[k] |= live_in[base + k]; k += 1; }
+            si += 1;
+        }
+        let mut wi: usize = 0;
+        while wi < wr[i].len() {
+            if !rd[i].contains(&wr[i][wi]) {
+                bit_clr(&mut scratch, 0, wr[i][wi]);
+            }
+            wi += 1;
+        }
+        let mut ri: usize = 0;
+        while ri < rd[i].len() {
+            bit_set(&mut scratch, 0, rd[i][ri]);
+            ri += 1;
+        }
+        let base = i * nw;
+        let mut diff = false;
+        k = 0;
+        while k < nw {
+            if scratch[k] != live_in[base + k] { diff = true; }
+            k += 1;
+        }
+        if diff {
+            k = 0;
+            while k < nw { live_in[base + k] = scratch[k]; k += 1; }
+            let mut pi: usize = 0;
+            while pi < preds[i].len() {
+                let pr = preds[i][pi];
+                if !inq[pr] { inq[pr] = true; stack.push(pr); }
+                pi += 1;
+            }
+        }
+    }
+    let mut outs: Vec<i64> = vec![0; n * nw];
+    i = 0;
+    while i < n {
+        let succ = succs(&labels, &kinds, i, n);
+        let mut si: usize = 0;
+        while si < succ.len() {
+            let base = succ[si] * nw;
+            let obase = i * nw;
+            let mut k: usize = 0;
+            while k < nw {
+                outs[obase + k] |= live_in[base + k];
+                k += 1;
+            }
+            si += 1;
+        }
+        i += 1;
+    }
+    let mut excluded: Vec<bool> = vec![false; ns as usize];
+    let mut excl_unk: Vec<bool> = vec![false; ns as usize];
+    i = 0;
+    while i < n {
+        if kinds[i] == Kind::KCall || kinds[i] == Kind::KUnk {
+            let mut k: usize = 0;
+            while k < nw {
+                let bits = iter_set_bits(outs[i * nw + k]);
+                let mut bi: usize = 0;
+                while bi < bits.len() {
+                    let id = (k as i64) * 62 + bits[bi];
+                    if id < ns {
+                        excluded[id as usize] = true;
+                        if kinds[i] == Kind::KUnk {
+                            excl_unk[id as usize] = true;
+                        }
+                    }
+                    bi += 1;
+                }
+                k += 1;
+            }
+        }
+        i += 1;
+    }
+    p_mark("p-live");
+    let mut order: Vec<i64> = slots.clone();
+    order.sort_by(|x, y| uses[y].cmp(&uses[x]));
+    order.retain(|s| !excluded[ids[s] as usize]);
+    // interference bitmask rows
+    let mut conflict: Vec<i64> = vec![0; (ns as usize) * nw];
+    let mut seen: Vec<i64> = vec![-1; ns as usize];
+    let mut occ_mask: Vec<i64> = vec![0; nw];
+    i = 0;
+    while i < n {
+        let mut occ: Vec<i64> = Vec::new();
+        let mut k: usize = 0;
+        while k < nw {
+            let bits = iter_set_bits(live_in[i * nw + k]
+                                     | outs[i * nw + k]);
+            let mut bi: usize = 0;
+            while bi < bits.len() {
+                let id = (k as i64) * 62 + bits[bi];
+                if id < ns && seen[id as usize] != i as i64 {
+                    seen[id as usize] = i as i64;
+                    occ.insert(0, id);
+                    bit_set(&mut occ_mask, 0, id);
+                }
+                bi += 1;
+            }
+            k += 1;
+        }
+        let mut wi: usize = 0;
+        while wi < wr[i].len() {
+            let id = wr[i][wi];
+            if id < ns && seen[id as usize] != i as i64 {
+                seen[id as usize] = i as i64;
+                occ.insert(0, id);
+                bit_set(&mut occ_mask, 0, id);
+            }
+            wi += 1;
+        }
+        let mut oi2: usize = 0;
+        while oi2 < occ.len() {
+            let x = occ[oi2];
+            let base = (x as usize) * nw;
+            k = 0;
+            while k < nw {
+                conflict[base + k] |= occ_mask[k];
+                k += 1;
+            }
+            bit_clr(&mut conflict, base, x);
+            oi2 += 1;
+        }
+        k = 0;
+        while k < nw { occ_mask[k] = 0; k += 1; }
+        i += 1;
+    }
+    p_mark("p-conflict");
+    p_mark("p-empty");
+    let mut assign: HashMap<i64, i64> = HashMap::new();
+    let mut blocked: Vec<i64> = vec![0; (NFAM as usize) * nw];
+    greedy_assign(&order, &free, &ids, &conflict, nw,
+                  &mut blocked, &mut assign);
+    if cs_preserve_all() && !free_cs.is_empty() {
+        let mut order_cs: Vec<i64> = slots.clone();
+        order_cs.sort_by(|x, y| uses[y].cmp(&uses[x]));
+        order_cs.retain(|s| !excl_unk[ids[s] as usize]
+                        && !assign.contains_key(s));
+        let mut cs_assign: HashMap<i64, i64> = HashMap::new();
+        greedy_assign(&order_cs, &free_cs, &ids, &conflict, nw,
+                      &mut blocked, &mut cs_assign);
+        let mut gain: HashMap<i64, i64> = HashMap::new();
+        for (s, f) in cs_assign.iter() {
+            let per = if *s <= 128 { 1 } else { 4 };
+            let g = match gain.get(f) { Some(v) => *v, None => 0 };
+            gain.insert(*f, g + per * uses[s]);
+        }
+        let min_gain = match env_opt("SA_CS_MIN_GAIN") {
+            Some(v) => match parse_ocaml_int(&v) {
+                Some(x) => x, None => 6,
+            },
+            None => 6,
+        };
+        for (s, f) in cs_assign.iter() {
+            let cost = (if *f == 1 { 2 } else { 4 }) + min_gain;
+            if gain[f] > cost { assign.insert(*s, *f); }
+        }
+    }
+    *P_NS.lock() += ns;
+    *P_NS2.lock() += ns * ns;
+    if ns > *P_NSMAX.lock() { *P_NSMAX.lock() = ns; }
+    *P_ORDER.lock() += order.len() as i64;
+    *P_ASSIGNED.lock() += assign.len() as i64;
+    p_mark("p-assign");
+    if assign.is_empty() { return a.clone(); }
+    // in-place rewrite (uid preserved, see part A header)
+    let mut any_changed = false;
+    i = 0;
+    while i < n {
+        if !accesses[i].is_empty() && a[i].tag == 1 {
+            let info = info_of(&a[i]);
+            let mut changed = false;
+            let mut k: usize = 0;
+            while k < a[i].ops.len() {
+                let s = info[k].o_slot;
+                if s >= 0 {
+                    match assign.get(&s) {
+                        None => {}
+                        Some(f) => {
+                            let z = if info[k].o_size >= 0 {
+                                info[k].o_size
+                            } else {
+                                let mut other: i64 = 0;
+                                let mut k2: usize = 0;
+                                while k2 < info.len() {
+                                    if k2 != k && info[k2].o_fam >= 0
+                                        && info[k2].o_sz < 4 {
+                                        other = info[k2].o_sz;
+                                    }
+                                    k2 += 1;
+                                }
+                                other
+                            };
+                            a[i].ops[k] = fam_name(*f, z);
+                            changed = true;
+                        }
+                    }
+                }
+                k += 1;
+            }
+            if changed {
+                a[i].raw = None;
+                a[i].rw_cache = None;
+                any_changed = true;
+            }
+        }
+        i += 1;
+    }
+    if any_changed { incr(&PROMOTE_CHANGED); }
+    p_mark("p-rewrite");
+    a.clone()
+}
+pub fn greedy_assign(order: &Vec<i64>, free: &Vec<i64>,
+                 ids: &HashMap<i64, i64>, conflict: &Vec<i64>,
+                 nw: usize, blocked: &mut Vec<i64>,
+                 assign: &mut HashMap<i64, i64>) {
+    let mut oi: usize = 0;
+    while oi < order.len() {
+        let s = order[oi];
+        let id = ids[&s];
+        let w = (id / 62) as usize;
+        let b = 1i64 << (id % 62);
+        let mut chosen: Option<i64> = None;
+        let mut fi: usize = 0;
+        while fi < free.len() {
+            let f = free[fi];
+            if blocked[(f as usize) * nw + w] & b == 0 {
+                chosen = Some(f);
+                break;
+            }
+            fi += 1;
+        }
+        match chosen {
+            Some(f) => {
+                assign.insert(s, f);
+                let base = (f as usize) * nw;
+                let row = (id as usize) * nw;
+                let mut k: usize = 0;
+                while k < nw {
+                    blocked[base + k] |= conflict[row + k];
+                    k += 1;
+                }
+                blocked[base + w] |= b;
+            }
+            None => {}
+        }
+        oi += 1;
+    }
+}
+
+// part E: flags_dead, dead_pass, remat_pass (source 1458-1675).
+pub fn flags_dead(labels: &HashMap<String, i64>, a: &Vec<Line>,
+              i: usize) -> bool {
+    let n = a.len();
+    let mut j = i + 1;
+    let mut steps: i64 = 0;
+    loop {
+        if steps > 40 || j >= n { return false; }
+        if a[j].tag != 1 {
+            j += 1;
+            continue;
+        }
+        let op = a[j].op.as_str();
+        if op == sa_base::__INTERN_1511 {
+            if a[j].ops.len() == 1
+                && labels.contains_key(&a[j].ops[0]) {
+                j = labels[&a[j].ops[0]] as usize;
+                steps += 1;
+                continue;
+            }
+            return false;
+        }
+        if (!op.is_empty() && op.as_bytes()[0] == b'j')
+            || starts("set", op) || starts(sa_base::__INTERN_2343, op)
+            || str_mem(&vec!["adc", "sbb", sa_base::__INTERN_2261, sa_base::__INTERN_2193,
+                             "lahf", "syscall", "rcl", "rcr"], op) {
+            return false;
+        }
+        if op == sa_base::__INTERN_1094 && a[j].ops.len() == 1
+            && (starts(sa_base::__INTERN_1912, &a[j].ops[0])
+                || starts(sa_base::__INTERN_2016, &a[j].ops[0])) {
+            // clear helper preserves flags: keep scanning
+            // (source rescans from i+1, sic)
+            j = i + 1;
+            steps += 1;
+            continue;
+        }
+        if op == sa_base::__INTERN_1094 || op == sa_base::__INTERN_1515 || op == "ud2" { return true; }
+        if str_mem(&vec![sa_base::__INTERN_1508, sa_base::__INTERN_800, sa_base::__INTERN_1140, sa_base::__INTERN_908, sa_base::__INTERN_1234, sa_base::__INTERN_1931,
+                         sa_base::__INTERN_1550, sa_base::__INTERN_2296, sa_base::__INTERN_2011], op) {
+            return true;
+        }
+        if str_mem(&vec![sa_base::__INTERN_217, sa_base::__INTERN_1861, sa_base::__INTERN_2259, sa_base::__INTERN_2187, sa_base::__INTERN_1406,
+                         sa_base::__INTERN_459, sa_base::__INTERN_1142, sa_base::__INTERN_1062, sa_base::__INTERN_2076, sa_base::__INTERN_1702,
+                         sa_base::__INTERN_1860, sa_base::__INTERN_2364, sa_base::__INTERN_2298, "nop"], op) {
+            j += 1;
+            steps += 1;
+            continue;
+        }
+        return false;
+    }
+}
+pub fn dead_pass(a: &Vec<Line>) -> Vec<Line> {
+    if env_is("SA_DEAD", "0") { return a.clone(); }
+    let mut refd: HashMap<String, bool> = HashMap::new();
+    let mut i: usize = 0;
+    while i < a.len() {
+        if a[i].tag == 1 {
+            let mut oi: usize = 0;
+            while oi < a[i].ops.len() {
+                scan_ids(&a[i].ops[oi], &mut refd);
+                oi += 1;
+            }
+        } else if a[i].tag == 2 {
+            scan_ids(&a[i].raw_line.clone(), &mut refd);
+        }
+        i += 1;
+    }
+    let mut live = true;
+    let mut out: Vec<Line> = Vec::new();
+    i = 0;
+    while i < a.len() {
+        if a[i].tag == 0 {
+            if !starts(sa_base::__INTERN_2327, &a[i].name)
+                || refd.contains_key(&a[i].name) {
+                live = true;
+                out.push(a[i].clone());
+            } else if live {
+                out.push(a[i].clone());
+            }
+        } else if a[i].tag == 2 {
+            out.push(a[i].clone());
+        } else if live {
+            out.push(a[i].clone());
+            if a[i].op == sa_base::__INTERN_1511 || a[i].op == sa_base::__INTERN_1515
+                || a[i].op == "ud2" {
+                live = false;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+pub fn scan_ids(s: &str, refd: &mut HashMap<String, bool>) {
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut i: usize = 0;
+    while i + 1 < n {
+        if b[i] == b'.' && b[i + 1] == b'L'
+            && (i == 0 || !(is_ident(b[i - 1]) || b[i - 1] == b'_')) {
+            let mut j = i + 2;
+            while j < n && (is_ident(b[j]) || b[j] == b'_'
+                            || (b[j] >= b'A' && b[j] <= b'Z')
+                            || b[j] == b'.' || b[j] == b'$') {
+                j += 1;
+            }
+            refd.insert(sub(s, i, j), true);
+            i = j;
+        } else { i += 1; }
+    }
+}
+
+// remat refs per slot: (lea stores, kill stores, loads, reads, bad)
+#[derive(Drop)]
+pub struct RematRefs {
+    pub st: Vec<(i64, i64)>, pub kl: Vec<i64>, pub ld: Vec<i64>,
+    pub rd: Vec<i64>, pub bad: bool,
+}
+pub fn remat_pass(cand: &mut Cand, a: &mut Vec<Line>) -> Vec<Line> {
+    if env_is(sa_base::__INTERN_2336, "0") { return a.clone(); }
+    let n = a.len();
+    let mut fsz: Option<i64> = None;
+    {
+        let lim = if n - 1 < 12 { n - 1 } else { 12 };
+        let mut i: usize = 0;
+        while i <= lim && n > 0 {
+            if a[i].tag == 1 && a[i].op == sa_base::__INTERN_908
+                && a[i].ops.len() == 2 && a[i].ops[0] == sa_base::__INTERN_1408 {
+                fsz = parse_ocaml_int(&a[i].ops[1]);
+                break;
+            }
+            i += 1;
+        }
+    }
+    let enc = |off: i64| -> i64 {
+        if off <= 128 { 4 }
+        else {
+            match fsz {
+                Some(f) if f - off >= 0 && f - off <= 127 => 5,
+                _ => 7,
+            }
+        }
+    };
+    let mut refs: HashMap<i64, RematRefs> = HashMap::new();
+    let mut refs_insertion: Vec<i64> = Vec::new();
+    let mut all_offs: HashMap<i64, bool> = HashMap::new();
+    let mut skind: Vec<i64> = vec![0; n];
+    let mut sslot: Vec<i64> = vec![-1; n];
+    let mut sval: Vec<i64> = vec![-1; n];
+    let mut i: usize = 0;
+    while i < n {
+        if a[i].tag == 1 {
+            let op = a[i].op.clone();
+            let nops = a[i].ops.len();
+            let mut k: usize = 0;
+            while k < nops {
+                let o = a[i].ops[k].clone();
+                match slot_in(&o) {
+                    None => {}
+                    Some(s) => {
+                        all_offs.insert(s, true);
+                        if !refs.contains_key(&s) {
+                            refs.insert(s, RematRefs {
+                                st: Vec::new(), kl: Vec::new(),
+                                ld: Vec::new(), rd: Vec::new(),
+                                bad: false,
+                            });
+                            refs_insertion.push(s);
+                        }
+                        if op == sa_base::__INTERN_217 && nops == 2 && k == 0
+                            && slot_exact(&o) == Some(s)
+                            && (is_full64(&a[i].ops[1])
+                                || (starts(sa_base::__INTERN_1622, &o)
+                                    && parse_ocaml_int(&a[i].ops[1])
+                                        .is_some())) {
+                            let mut lea_src: Option<i64> = None;
+                            if i > 0 && is_full64(&a[i].ops[1])
+                                && a[i - 1].tag == 1
+                                && a[i - 1].op == sa_base::__INTERN_1406
+                                && a[i - 1].ops.len() == 2
+                                && a[i - 1].ops[0] == a[i].ops[1] {
+                                let src = a[i - 1].ops[1].clone();
+                                if starts(sa_base::__INTERN_1503, &src)
+                                    && src.as_bytes()[src.len() - 1]
+                                        == b']' {
+                                    match slot_in(&src) {
+                                        Some(ar) if ar != s =>
+                                            lea_src = Some(ar),
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            sslot[i] = s;
+                            match lea_src {
+                                Some(ar) => {
+                                    refs.get_mut(&s).unwrap()
+                                        .st.insert(0, (i as i64, ar));
+                                    skind[i] = 1;
+                                    sval[i] = ar;
+                                }
+                                None => {
+                                    refs.get_mut(&s).unwrap()
+                                        .kl.insert(0, i as i64);
+                                    skind[i] = 2;
+                                }
+                            }
+                        } else if op == sa_base::__INTERN_217 && nops == 2 && k == 1
+                            && slot_exact(&o) == Some(s)
+                            && is_full64(&a[i].ops[0]) {
+                            refs.get_mut(&s).unwrap()
+                                .ld.insert(0, i as i64);
+                        } else if (k == nops - 1 && nops == 2
+                                   && (op == sa_base::__INTERN_1508 || op == sa_base::__INTERN_800))
+                            || (op == sa_base::__INTERN_217 && nops == 2 && k == 1)
+                            || (op == sa_base::__INTERN_459 && nops == 1) {
+                            refs.get_mut(&s).unwrap()
+                                .rd.insert(0, i as i64);
+                        } else if op == sa_base::__INTERN_1508 && nops == 2 && k == 0 {
+                            refs.get_mut(&s).unwrap()
+                                .rd.insert(0, i as i64);
+                        } else {
+                            refs.get_mut(&s).unwrap().bad = true;
+                        }
+                    }
+                }
+                k += 1;
+            }
+        }
+        i += 1;
+    }
+    // slots = fold cons over refs (create 64)
+    let iter_order = ocaml_fold_order(&refs_insertion, 64);
+    let mut slots: Vec<i64> = Vec::new();
+    let mut oi = iter_order.len();
+    while oi > 0 {
+        oi -= 1;
+        let s = iter_order[oi];
+        let r = &refs[&s];
+        let mut overlap = false;
+        for (s2, _) in all_offs.iter() {
+            if *s2 != s && *s2 > s - 8 && *s2 < s + 8 {
+                overlap = true;
+            }
+        }
+        if !r.st.is_empty() && !r.ld.is_empty() && !r.bad
+            && cand_test(cand, s) && r.st.len() <= 60 && !overlap {
+            slots.push(s);
+        }
+    }
+    if slots.is_empty()
+        || (n as i64) * (slots.len() as i64) > 4000000 {
+        return a.clone();
+    }
+    let labels = label_index(a);
+    let mut kinds: Vec<Kind> = Vec::new();
+    i = 0;
+    while i < n { kinds.push(reg_rw(&labels, &mut a[i]).2); i += 1; }
+    let mut ok_cfg = true;
+    i = 0;
+    while i < n {
+        match &kinds[i] {
+            Kind::KJmp(l) | Kind::KJcc(l) => {
+                if !labels.contains_key(l) { ok_cfg = false; }
+            }
+            _ => {}
+        }
+        if a[i].tag == 1 && !a[i].op.is_empty()
+            && a[i].op.as_bytes()[0] == b'j'
+            && a[i].ops.len() == 1
+            && !labels.contains_key(&a[i].ops[0])
+            && !is_pk_jmp(&a[i].op, &a[i].ops) {
+            ok_cfg = false;
+        }
+        i += 1;
+    }
+    if !ok_cfg { return a.clone(); }
+    let mut del: HashMap<i64, bool> = HashMap::new();
+    let mut rew: HashMap<i64, i64> = HashMap::new();
+    let mut inv: Vec<i64> = vec![-1; n];
+    let mut inm: Vec<i64> = vec![0; n];
+    let mut si: usize = 0;
+    while si < slots.len() {
+        let s = slots[si];
+        let (st, ld, rd) = {
+            let r = &refs[&s];
+            (r.st.clone(), r.ld.clone(), r.rd.clone())
+        };
+        let mut ids: HashMap<i64, i64> = HashMap::new();
+        let mut k: usize = 0;
+        while k < st.len() { ids.insert(st[k].0, k as i64); k += 1; }
+        i = 0;
+        while i < n { inv[i] = -1; inm[i] = 0; i += 1; }
+        let mut changed = true;
+        while changed {
+            changed = false;
+            i = 0;
+            while i < n {
+                let (ov, om) = if sslot[i] == s {
+                    if skind[i] == 1 {
+                        (sval[i], 1i64 << ids[&(i as i64)])
+                    } else { (-2, 0) }
+                } else { (inv[i], inm[i]) };
+                let succ = succs(&labels, &kinds, i, n);
+                let mut sj: usize = 0;
+                while sj < succ.len() {
+                    let j = succ[sj];
+                    let v = meet(inv[j], ov);
+                    let m = inm[j] | om;
+                    if v != inv[j] || m != inm[j] {
+                        inv[j] = v;
+                        inm[j] = m;
+                        changed = true;
+                    }
+                    sj += 1;
+                }
+                i += 1;
+            }
+        }
+        let good: Vec<i64> = ld.iter().cloned()
+            .filter(|li| inv[*li as usize] >= 0).collect();
+        let mut needed: i64 = 0;
+        let mut li2: usize = 0;
+        while li2 < ld.len() {
+            if inv[ld[li2] as usize] < 0 {
+                needed |= inm[ld[li2] as usize];
+            }
+            li2 += 1;
+        }
+        let mut ri: usize = 0;
+        while ri < rd.len() {
+            needed |= inm[rd[ri] as usize];
+            ri += 1;
+        }
+        let dels: Vec<(i64, i64)> = st.iter().cloned()
+            .filter(|(sidx, _)| {
+                needed & (1i64 << ids[sidx]) == 0
+            }).collect();
+        let mut delta: i64 = 0;
+        let mut gi: usize = 0;
+        while gi < good.len() {
+            delta += enc(inv[good[gi] as usize]) - enc(s);
+            gi += 1;
+        }
+        delta -= (dels.len() as i64) * enc(s);
+        if delta < 0 {
+            let mut di: usize = 0;
+            while di < dels.len() {
+                del.insert(dels[di].0, true);
+                di += 1;
+            }
+            gi = 0;
+            while gi < good.len() {
+                rew.insert(good[gi], inv[good[gi] as usize]);
+                gi += 1;
+            }
+        }
+        si += 1;
+    }
+    if rew.is_empty() && del.is_empty() { return a.clone(); }
+    let mut out: Vec<Line> = Vec::new();
+    i = 0;
+    while i < n {
+        if del.contains_key(&(i as i64)) {
+            // dropped
+        } else {
+            match rew.get(&(i as i64)) {
+                Some(ar) if a[i].tag == 1 && !a[i].ops.is_empty() => {
+                    out.push(mk(sa_base::__INTERN_1406,
+                        vec![a[i].ops[0].clone(),
+                             format!("[rbp-{}]", ar)]));
+                }
+                _ => out.push(a[i].clone()),
+            }
+        }
+        i += 1;
+    }
+    out
+}
+pub fn meet(x: i64, y: i64) -> i64 {
+    if x == -1 { y } else if y == -1 { x }
+    else if x == y { x } else { -2 }
+}
+
+// part F: noframe_pass, rsp_pass, frame_sort_pass
+// (source 1676-1993). OCaml Bail exception -> Option None.
+pub fn noframe_pass(a: &Vec<Line>) -> Vec<Line> {
+    if env_is("SA_NOFRAME", "0") { return a.clone(); }
+    let n = a.len();
+    let mut mov_i: i64 = -1;
+    let mut sub_i: i64 = -1;
+    let mut ok = true;
+    let mut seen_push = false;
+    let mut i: usize = 0;
+    while i < n {
+        if a[i].tag == 1 && a[i].op == sa_base::__INTERN_459 && a[i].ops.len() == 1
+            && a[i].ops[0] == sa_base::__INTERN_1064 {
+            if seen_push { ok = false; } else { seen_push = true; }
+        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_217
+            && a[i].ops.len() == 2 && a[i].ops[0] == sa_base::__INTERN_1064
+            && a[i].ops[1] == sa_base::__INTERN_1408 {
+            if mov_i >= 0 { ok = false; } else { mov_i = i as i64; }
+        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_908
+            && a[i].ops.len() == 2 && a[i].ops[0] == sa_base::__INTERN_1408
+            && mov_i >= 0 && sub_i < 0
+            && (i as i64) == mov_i + 1
+            && parse_ocaml_int(&a[i].ops[1]).is_some() {
+            sub_i = i as i64;
+        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_1062
+            && a[i].ops.is_empty() {
+            // ok
+        } else if a[i].tag == 1
+            && (a[i].op == sa_base::__INTERN_459 || a[i].op == sa_base::__INTERN_1142)
+            && a[i].ops.len() == 1 && a[i].ops[0] != sa_base::__INTERN_1064
+            && a[i].ops[0] != sa_base::__INTERN_1408 && !a[i].ops[0].contains('[') {
+            // ok
+        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_1142
+            && a[i].ops.len() == 1 && a[i].ops[0] == sa_base::__INTERN_1064 {
+            ok = false;
+        } else if a[i].tag == 1 {
+            let op = a[i].op.as_str();
+            let mut bad = op == "enter" || op == sa_base::__INTERN_2261
+                || op == "popf" || op == sa_base::__INTERN_2193 || op == "popfq"
+                || op == sa_base::__INTERN_459 || op == sa_base::__INTERN_1142;
+            let mut oi: usize = 0;
+            while oi < a[i].ops.len() {
+                if regs_of(&a[i].ops[oi])
+                    & (bit(F_RBP) | bit(F_RSP)) != 0 {
+                    bad = true;
+                }
+                oi += 1;
+            }
+            if bad { ok = false; }
+        } else if a[i].tag == 2 {
+            let t = trim(&a[i].raw_line);
+            if !t.is_empty() && t.as_bytes()[0] != b'.'
+                && t.as_bytes()[0] != b'#' {
+                ok = false;
+            }
+        }
+        i += 1;
+    }
+    if !ok || mov_i < 0 || !seen_push || n == 0 {
+        return a.clone();
+    }
+    let mut out: Vec<Line> = Vec::new();
+    i = 0;
+    while i < n {
+        if (i as i64) == mov_i || (i as i64) == sub_i {
+            // dropped
+        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_1062
+            && a[i].ops.is_empty() {
+            out.push(mk(sa_base::__INTERN_1142, vec![String::from(sa_base::__INTERN_1064)]));
+        } else {
+            out.push(a[i].clone());
+        }
+        i += 1;
+    }
+    out
+}

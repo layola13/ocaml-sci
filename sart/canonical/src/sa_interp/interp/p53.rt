@@ -1,0 +1,101 @@
+// sart round17 line5 regen: sa_interp::interp piece 53/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+    pub fn r9_arm_part2(&mut self, name: &str, args: &Vec<TValue>)
+        -> Option<Result<TValue, Flow>> {
+        match name {
+            "sa_esc_html" => {
+                let ilen = self.nhc_ai(name, args, 1).unwrap_or(0);
+                if ilen > 0 && (self.nhc_null(name, args, 0).unwrap_or(true)
+                    || self.nhc_null(name, args, 2).unwrap_or(true)) {
+                    return Some(Ok(TValue::VInt(0)));
+                }
+                let data = self.nhc_bytes(name, args, 0, 1)
+                    .unwrap_or_default();
+                let mut out: Vec<u8> = Vec::new();
+                let mut i: usize = 0;
+                while i < data.len() {
+                    match data[i] {
+                        b'<' => out.extend_from_slice(b"&lt;"),
+                        b'>' => out.extend_from_slice(b"&gt;"),
+                        b'&' => out.extend_from_slice(b"&amp;"),
+                        b'"' => out.extend_from_slice(b"&quot;"),
+                        39 => out.extend_from_slice(b"&#39;"),
+                        c => out.push(c),
+                    }
+                    i += 1;
+                }
+                if !out.is_empty() {
+                    let p = self.need(name, args, 2).unwrap_or(TValue::VInt(0));
+                    let _ = self.bytes_to_ptr(&p, &out, out.len() as i64);
+                }
+                Some(Ok(TValue::VInt(out.len() as i64)))
+            }
+            sa_base::__INTERN_1445 => {
+                let h = self.r9_next_handle();
+                R9.lock().buffers.insert((self.nhc_id, h), Vec::new());
+                Some(Ok(TValue::VInt(h)))
+            }
+            sa_base::__INTERN_1405 => {
+                let self_h = self.nhc_ai(name, args, 0).unwrap_or(0);
+                let data = self.nhc_bytes(name, args, 1, 2)
+                    .unwrap_or_default();
+                let cur = R9.lock().buffers
+                    .get(&(self.nhc_id, self_h)).cloned()
+                    .unwrap_or_default();
+                let mut v = cur;
+                v.extend_from_slice(&data);
+                let h = self.r9_next_handle();
+                R9.lock().buffers.insert((self.nhc_id, h), v);
+                Some(Ok(TValue::VInt(h)))
+            }
+            sa_base::__INTERN_1095 => {
+                let h = self.r9_next_handle();
+                R9.lock().buffers.insert(
+                    (self.nhc_id, h), vec![0u8; 32]);
+                Some(Ok(TValue::VInt(h)))
+            }
+            sa_base::__INTERN_1190 => {
+                let self_h = self.nhc_ai(name, args, 0).unwrap_or(0);
+                let g = R9.lock();
+                Some(Ok(TValue::VInt(
+                    match g.buffers.get(&(self.nhc_id, self_h)) {
+                        Some(d) => d.len() as i64,
+                        None => 0,
+                    })))
+            }
+            sa_base::__INTERN_900 => {
+                let p = self.need(name, args, 1).unwrap_or(TValue::VInt(0));
+                if self.decode_ptr(&p).is_none() {
+                    return Some(Ok(TValue::VInt(1)));
+                }
+                let _ = self.nhc_store(name, args, 1, PrimType::U64, 0);
+                let target = self.nhc_ai(name, args, 0).unwrap_or(0);
+                if target < 0 || target >= 1024 {
+                    Some(Ok(TValue::VInt(2)))
+                } else {
+                    // ENOTTY in harness (interp.ml)
+                    Some(Ok(TValue::VInt(8)))
+                }
+            }
+            sa_base::__INTERN_901 => Some(Ok(TValue::VInt(2))),
+            sa_base::__INTERN_1049
+            | sa_base::__INTERN_1658 => {
+                Some(Ok(TValue::VInt(0)))
+            }
+            _ => None,
+        }
+    }
+}

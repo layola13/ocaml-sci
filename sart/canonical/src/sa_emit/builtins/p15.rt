@@ -1,0 +1,837 @@
+// sart round17 line5 regen: sa_emit::builtins piece 15/197
+use super::*;
+    pub const T0180: &str = r#"sa_thr_create:
+    mov qword ptr [rip + sa_heap_mt], 1
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r14, rdi
+    mov r15, rsi
+    mov rbx, rcx
+    test rdi, rdi
+    jz .Lthr_create_einval
+    test rcx, rcx
+    jz .Lthr_create_einval_noout
+    mov r12, rdx
+    test r12, r12
+    jnz .Lthr_stack_sz
+    mov r12, 8388608
+.Lthr_stack_sz:
+    cmp r12, 262144
+    jae .Lthr_stack_cap
+    mov r12, 262144
+.Lthr_stack_cap:
+    cmp r12, 1073741824
+    ja .Lthr_create_einval
+    add r12, 4095
+    and r12, -4096
+    lea r13, [r12+8192]
+    xor edi, edi
+    mov rsi, r13
+    mov edx, 3
+    mov r10d, 34
+    mov r8, -1
+    xor r9d, r9d
+    mov eax, 9
+    syscall
+    test rax, rax
+    js .Lthr_create_fail
+    mov r10, rax
+    lea rax, [rax+r12+4096]
+    mov [rax+24], r14
+    mov [rax+32], r15
+    mov [rax+48], r10
+    mov [rax+56], r13
+    mov [rax+96], rax
+    mov r14, rax
+    mov rdi, r10
+    mov esi, 4096
+    xor edx, edx
+    mov eax, 10
+    syscall
+    mov edi, 0x3D0F00
+    mov rsi, r14
+    mov rdx, r14
+    mov r10, r14
+    mov r8, r14
+    mov eax, 56
+    syscall
+    test rax, rax
+    jz .Lthr_child
+    js .Lthr_create_clone_fail
+    mov [rbx], r14
+    xor eax, eax
+    jmp .Lthr_create_ret
+.Lthr_create_clone_fail:
+    mov r12, rax
+    mov rdi, [r14+48]
+    mov rsi, [r14+56]
+    mov eax, 11
+    syscall
+    mov qword ptr [rbx], 0
+    mov rax, r12
+    jmp .Lthr_create_ret
+.Lthr_create_fail:
+    mov qword ptr [rbx], 0
+    jmp .Lthr_create_ret
+.Lthr_create_einval:
+    test rbx, rbx
+    jz .Lthr_create_einval_noout
+    mov qword ptr [rbx], 0
+.Lthr_create_einval_noout:
+    mov rax, -22
+.Lthr_create_ret:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lthr_child:
+    mov rbx, r14
+    and rsp, -16
+    mov eax, 186
+    syscall
+    mov [rbx+80], rax
+    mov rdi, [rbx+32]
+    call qword ptr [rbx+24]
+    jmp .Lsa_thr_finish"#;
+    pub const T0181: &str = r#".Lsa_thr_finish:
+    mov [rbx+40], rax
+    xor eax, eax
+    mov ecx, 3
+    lock cmpxchg [rbx+64], rcx
+    je .Lthr_exit_plain
+    cmp rax, 2
+    jne .Lthr_exit_plain
+    xor eax, eax
+    mov ecx, 1
+    lock cmpxchg [rbx+72], rcx
+    jne .Lthr_exit_plain
+    xor edi, edi
+    mov eax, 218
+    syscall
+    mov rdi, [rbx+48]
+    mov rsi, [rbx+56]
+    sub rsi, 4096
+    mov eax, 11
+    syscall
+.Lthr_exit_plain:
+    xor edi, edi
+    mov eax, 60
+    syscall
+    ud2"#;
+    pub const T0182: &str = r#"sa_thr_exit:
+    mov rax, rdi
+    mov rbx, qword ptr fs:[96]
+    lea rcx, [rip + sa_thr_main_tcb]
+    cmp rbx, rcx
+    je .Lthr_exit_group
+    test rbx, rbx
+    jz .Lthr_exit_group
+    jmp .Lsa_thr_finish
+.Lthr_exit_group:
+    mov edi, eax
+    mov eax, 231
+    syscall
+    ud2"#;
+    pub const T0183: &str = r#"sa_thr_join:
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    test rdi, rdi
+    jz .Lthr_join_einval
+.Lthr_join_claim:
+    mov rax, [rbx+64]
+    cmp rax, 1
+    je .Lthr_join_einval
+    cmp rax, 2
+    je .Lthr_join_einval
+    mov rcx, 1
+    lock cmpxchg [rbx+64], rcx
+    jne .Lthr_join_claim
+.Lthr_join_wait:
+    mov eax, [rbx]
+    test eax, eax
+    jz .Lthr_join_done
+    mov rdi, rbx
+    xor esi, esi
+    mov edx, eax
+    xor r10d, r10d
+    mov eax, 202
+    syscall
+    jmp .Lthr_join_wait
+.Lthr_join_done:
+    test r12, r12
+    jz .Lthr_join_reclaim
+    mov rax, [rbx+40]
+    mov [r12], rax
+.Lthr_join_reclaim:
+    xor eax, eax
+    mov ecx, 1
+    lock cmpxchg [rbx+72], rcx
+    jne .Lthr_join_ok
+    mov rdi, [rbx+48]
+    mov rsi, [rbx+56]
+    sub rsi, 4096
+    mov eax, 11
+    syscall
+.Lthr_join_ok:
+    xor eax, eax
+    pop r12
+    pop rbx
+    ret
+.Lthr_join_einval:
+    mov rax, -22
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T0184: &str = r#"sa_thr_detach:
+    push rbx
+    mov rbx, rdi
+    test rdi, rdi
+    jz .Lthr_detach_einval
+.Lthr_detach_claim:
+    mov rax, [rbx+64]
+    cmp rax, 1
+    je .Lthr_detach_einval
+    cmp rax, 2
+    je .Lthr_detach_einval
+    mov rcx, 2
+    lock cmpxchg [rbx+64], rcx
+    jne .Lthr_detach_claim
+    cmp dword ptr [rbx], 0
+    jne .Lthr_detach_ok
+    xor eax, eax
+    mov ecx, 1
+    lock cmpxchg [rbx+72], rcx
+    jne .Lthr_detach_ok
+    mov rdi, [rbx+48]
+    mov rsi, [rbx+56]
+    sub rsi, 4096
+    mov eax, 11
+    syscall
+.Lthr_detach_ok:
+    xor eax, eax
+    pop rbx
+    ret
+.Lthr_detach_einval:
+    mov rax, -22
+    pop rbx
+    ret"#;
+    pub const T0185: &str = r#"sa_thr_after_fork_child:
+    mov qword ptr [rip + sa_heap_lock], 0
+    mov qword ptr [rip + sa_heap_mt], 0
+    mov qword ptr [rip + sa_thread_entry], 0
+    mov qword ptr [rip + sa_thread_arg], 0
+    mov qword ptr [rip + sa_thread_tid], 0
+    mov qword ptr [rip + sa_cb_head], 0
+    mov qword ptr [rip + sa_cb_tail], 0
+    mov qword ptr [rip + sa_last_errno_state], 0
+    mov qword ptr [rip + sa_std_last_error_state], 0
+    lea rdi, [rip + sa_rand_state]
+    mov esi, 8
+    xor edx, edx
+    mov eax, 318
+    syscall
+    lea rax, [rip + sa_thr_main_tcb]
+    mov [rax+96], rax
+    mov qword ptr [rax+8], 0
+    mov qword ptr [rax+16], 0
+    mov qword ptr [rax+64], 0
+    mov rsi, rax
+    mov edi, 0x1002
+    mov eax, 158
+    syscall
+    mov eax, 186
+    syscall
+    lea rcx, [rip + sa_thr_main_tcb]
+    mov [rcx], eax
+    mov [rcx+80], rax
+    xor eax, eax
+    ret"#;
+    pub const T0186: &str = r#".Lsa_thr_mutex_lock_inner:
+    push rbx
+    mov rbx, rdi
+    xor eax, eax
+    mov ecx, 1
+    lock cmpxchg [rbx], ecx
+    je .Lthr_mlock_owned
+    cmp eax, 2
+    je .Lthr_mlock_wait
+    mov eax, 2
+    xchg [rbx], eax
+    test eax, eax
+    jz .Lthr_mlock_owned
+.Lthr_mlock_wait:
+    mov rdi, rbx
+    xor esi, esi
+    mov edx, 2
+    xor r10d, r10d
+    mov eax, 202
+    syscall
+    mov eax, 2
+    xchg [rbx], eax
+    test eax, eax
+    jnz .Lthr_mlock_wait
+.Lthr_mlock_owned:"#;
+    pub const T0187: &str = r#"    mov [rbx+8], rax
+    xor eax, eax
+    pop rbx
+    ret
+.Lsa_thr_mutex_unlock_inner:
+    mov qword ptr [rdi+8], 0
+    xor eax, eax
+    xchg [rdi], eax
+    cmp eax, 2
+    jne .Lthr_munlock_done
+    mov esi, 1
+    mov edx, 1
+    xor r10d, r10d
+    mov eax, 202
+    syscall
+.Lthr_munlock_done:
+    xor eax, eax
+    ret"#;
+    pub const T0188: &str = r#"sa_thr_mutex_init:
+    test rdi, rdi
+    jz .Lthr_minval
+    mov qword ptr [rdi], 0
+    mov qword ptr [rdi+8], 0
+    mov qword ptr [rdi+16], 0
+    mov qword ptr [rdi+24], 0
+    xor eax, eax
+    ret
+.Lthr_minval:
+    mov rax, -22
+    ret"#;
+    pub const T0189: &str = r#"sa_thr_cond_init:
+    test rdi, rdi
+    jz .Lthr_cinval
+    mov qword ptr [rdi], 0
+    mov qword ptr [rdi+8], 0
+    mov qword ptr [rdi+16], 0
+    mov qword ptr [rdi+24], 0
+    xor eax, eax
+    ret
+.Lthr_cinval:
+    mov rax, -22
+    ret"#;
+    pub const T0190: &str = r#"sa_thr_mutex_lock:
+    test rdi, rdi
+    jz .Lthr_mlock_inval
+    jmp .Lsa_thr_mutex_lock_inner
+.Lthr_mlock_inval:
+    mov rax, -22"#;
+    pub const T0191: &str = r#"sa_thr_mutex_try_lock:
+    test rdi, rdi
+    jz .Lthr_mtry_inval
+    push rbx
+    mov rbx, rdi
+    xor eax, eax
+    mov ecx, 1
+    lock cmpxchg [rbx], ecx
+    jne .Lthr_mtry_busy"#;
+    pub const T0192: &str = r#"    mov [rbx+8], rax
+    xor eax, eax
+    pop rbx
+    ret
+.Lthr_mtry_busy:
+    mov rax, -16
+    pop rbx
+    ret
+.Lthr_mtry_inval:
+    mov rax, -22
+    ret"#;
+    pub const T0193: &str = r#"sa_thr_mutex_unlock:
+    test rdi, rdi
+    jz .Lthr_munlock_inval
+    jmp .Lsa_thr_mutex_unlock_inner
+.Lthr_munlock_inval:
+    mov rax, -22"#;
+    pub const T0194: &str = r#"sa_thr_mutex_owner:
+    test rdi, rdi
+    jz .Lthr_mowner_zero
+    cmp dword ptr [rdi], 0
+    je .Lthr_mowner_zero
+    mov rax, [rdi+8]
+    ret
+.Lthr_mowner_zero:
+    xor eax, eax
+    ret"#;
+    pub const T0195: &str = r#"sa_thr_cond_wait:
+    test rdi, rdi
+    jz .Lthr_cwait_inval
+    test rsi, rsi
+    jz .Lthr_cwait_inval
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    lock inc dword ptr [rbx+8]
+    mov r8d, [rbx]
+    mov rdi, r12
+    call .Lsa_thr_mutex_unlock_inner
+    cmp r13, 0
+    jl .Lthr_cwait_forever
+    je .Lthr_cwait_timeout
+    sub rsp, 16
+    mov rax, r13
+    xor edx, edx
+    mov rcx, 1000
+    div rcx
+    mov [rsp], rax
+    imul rdx, rdx, 1000000
+    mov [rsp+8], rdx
+    mov rdi, rbx
+    xor esi, esi
+    mov edx, r8d
+    mov r10, rsp
+    mov eax, 202
+    syscall
+    add rsp, 16
+    cmp rax, -110
+    je .Lthr_cwait_timeout
+    jmp .Lthr_cwait_relock_ok
+.Lthr_cwait_forever:
+    mov rdi, rbx
+    xor esi, esi
+    mov edx, r8d
+    xor r10d, r10d
+    mov eax, 202
+    syscall
+.Lthr_cwait_relock_ok:
+    lock dec dword ptr [rbx+8]
+    mov rdi, r12
+    call .Lsa_thr_mutex_lock_inner
+    xor eax, eax
+    jmp .Lthr_cwait_ret
+.Lthr_cwait_timeout:
+    lock dec dword ptr [rbx+8]
+    mov rdi, r12
+    call .Lsa_thr_mutex_lock_inner
+    mov rax, -110
+.Lthr_cwait_ret:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lthr_cwait_inval:
+    mov rax, -22
+    ret"#;
+    pub const T0196: &str = r#"sa_thr_cond_signal:
+    test rdi, rdi
+    jz .Lthr_csig_inval
+    lock inc dword ptr [rdi]
+    cmp dword ptr [rdi+8], 0
+    je .Lthr_csig_done
+    mov esi, 1
+    mov edx, 1
+    xor r10d, r10d
+    mov eax, 202
+    syscall
+.Lthr_csig_done:
+    xor eax, eax
+    ret
+.Lthr_csig_inval:
+    mov rax, -22
+    ret"#;
+    pub const T0197: &str = r#"sa_thr_cond_broadcast:
+    test rdi, rdi
+    jz .Lthr_cbcast_inval
+    lock inc dword ptr [rdi]
+    cmp dword ptr [rdi+8], 0
+    je .Lthr_cbcast_done
+    mov esi, 1
+    mov edx, 2147483647
+    xor r10d, r10d
+    mov eax, 202
+    syscall
+.Lthr_cbcast_done:
+    xor eax, eax
+    ret
+.Lthr_cbcast_inval:
+    mov rax, -22
+    ret"#;
+    pub const T0198: &str = r#"sa_thread_as_pthread_t:
+    test rdi, rdi
+    jnz .Lthread_at_valid
+    mov qword ptr [rsi], 0
+    mov eax, 2
+    ret
+.Lthread_at_valid:
+    mov rax, rdi
+    mov [rsi], rax
+    xor eax, eax
+    ret"#;
+    pub const T0199: &str = r#"sa_thread_into_pthread_t:
+    test rdi, rdi
+    jnz .Lthread_it_valid
+    mov qword ptr [rsi], 0
+    mov eax, 2
+    ret
+.Lthread_it_valid:
+    mov rax, rdi
+    mov [rsi], rax
+    xor eax, eax
+    ret"#;
+    pub const T0200: &str = r#"sa_thread_raw_pthread_join:
+    test rsi, rsi
+    jz .Lthread_rpj_null
+    mov dword ptr [rsi], 0
+    test rdi, rdi
+    jz .Lthread_rpj_bad
+    xor eax, eax
+    ret
+.Lthread_rpj_bad:
+    mov eax, 2
+    ret
+.Lthread_rpj_null:
+    mov eax, 1
+    ret"#;
+    pub const T0201: &str = r#"sa_task_spawn:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdx
+    mov r12, rdi
+    mov r13, rsi"#;
+    pub const T0202: &str = r#"    lea rax, [rip + sa_text_begin]
+    cmp r12, rax
+    jb .Lsa_task_spawn_bad
+    lea rax, [rip + sa_text_end]
+    cmp r12, rax"#;
+    pub const T0203: &str = r#"    mov rax, [rip + sa_task_next]
+    inc rax
+    mov [rip + sa_task_next], rax
+    mov r14, rax
+    mov [rbx], rax
+    mov rcx, rax
+    dec rcx
+    and ecx, 63
+    lea rdx, [rip + sa_task_state]
+    mov qword ptr [rdx+rcx*8], 1
+    mov rdi, r13
+    call r12
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    xor eax, eax
+    ret
+.Lsa_task_spawn_bad:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    mov eax, 2
+    ret"#;
+    pub const T0204: &str = r#"sa_task_yield:
+    sub rsp, 16
+    mov qword ptr [rsp], 0
+    mov qword ptr [rsp+8], 100000
+    lea rdi, [rsp]
+    xor esi, esi
+    mov eax, 35
+    syscall
+    add rsp, 16
+    xor eax, eax
+    ret"#;
+    pub const T0205: &str = r#"sa_task_sleep_ms:
+    mov rax, 18446744073709
+    cmp rdi, rax
+    jbe .Ltask_sleep_go
+    mov eax, 1
+    ret
+.Ltask_sleep_go:
+    sub rsp, 16
+    mov rax, rdi
+    xor edx, edx
+    mov ecx, 1000
+    div rcx
+    mov [rsp], rax
+    imul rdx, rdx, 1000000
+    mov [rsp+8], rdx
+    lea rdi, [rsp]
+    xor esi, esi
+    mov eax, 35
+    syscall
+    add rsp, 16
+    xor eax, eax
+    ret"#;
+    pub const T0206: &str = r#"sa_sys_exit:
+    mov edi, edi
+    mov eax, 231
+    syscall
+    ud2"#;
+    pub const T0207: &str = r#"sa_std_println:
+    push rbx
+    mov rdx, rsi
+    mov rsi, rdi
+    mov edi, 1
+    mov eax, 1
+    syscall
+    sub rsp, 16
+    mov byte ptr [rsp], 10
+    lea rsi, [rsp]
+    mov edx, 1
+    mov edi, 1
+    mov eax, 1
+    syscall
+    add rsp, 16
+    pop rbx
+    xor eax, eax
+    xor edx, edx
+    ret"#;
+    pub const T0208: &str = r#"sa_modstate_get_u64:
+    mov rax, rdi
+    movabs rcx, 0x9E3779B97F4A7C15
+    imul rax, rcx
+    shr rax, 56
+    mov rcx, rax
+    lea rdx, [rip + sa_modstate_tab]
+    lea r8, [rip + sa_modstate_occ]
+    mov r10d, 256
+.Lmod_get_loop:
+    cmp byte ptr [r8+rcx], 0
+    je .Lmod_get_miss
+    mov rax, rcx
+    shl rax, 4
+    cmp [rdx+rax], rdi
+    je .Lmod_get_hit
+    inc rcx
+    and ecx, 255
+    dec r10d
+    jnz .Lmod_get_loop
+.Lmod_get_miss:
+    xor eax, eax
+    ret
+.Lmod_get_hit:
+    mov rax, [rdx+rax+8]
+    ret"#;
+    pub const T0209: &str = r#"sa_modstate_set_u64:
+    mov rax, rdi
+    movabs rcx, 0x9E3779B97F4A7C15
+    imul rax, rcx
+    shr rax, 56
+    mov rcx, rax
+    lea rdx, [rip + sa_modstate_tab]
+    lea r8, [rip + sa_modstate_occ]
+    mov r10d, 256
+.Lmod_set_loop:
+    cmp byte ptr [r8+rcx], 0
+    je .Lmod_set_new
+    mov rax, rcx
+    shl rax, 4
+    cmp [rdx+rax], rdi
+    je .Lmod_set_hit
+    inc rcx
+    and ecx, 255
+    dec r10d
+    jnz .Lmod_set_loop
+    jmp .Lmod_set_full
+.Lmod_set_hit:
+    mov [rdx+rax+8], rsi
+    xor eax, eax
+    ret
+.Lmod_set_new:
+    cmp qword ptr [rip + sa_modstate_count], 64
+    jae .Lmod_set_full
+    mov rax, rcx
+    shl rax, 4
+    mov [rdx+rax], rdi
+    mov [rdx+rax+8], rsi
+    mov byte ptr [r8+rcx], 1
+    inc qword ptr [rip + sa_modstate_count]
+    xor eax, eax
+    ret
+.Lmod_set_full:
+    mov eax, 5
+    ret"#;
+    pub const T0210: &str = r#"sa_modstate_slot:
+    mov rax, rdi
+    movabs rcx, 0x9E3779B97F4A7C15
+    imul rax, rcx
+    shr rax, 56
+    mov rcx, rax
+    lea rdx, [rip + sa_modstate_tab]
+    lea r8, [rip + sa_modstate_occ]
+    mov r10d, 256
+.Lmod_slot_loop:
+    cmp byte ptr [r8+rcx], 0
+    je .Lmod_slot_new
+    mov rax, rcx
+    shl rax, 4
+    cmp [rdx+rax], rdi
+    je .Lmod_slot_hit
+    inc rcx
+    and ecx, 255
+    dec r10d
+    jnz .Lmod_slot_loop
+    jmp .Lmod_slot_full
+.Lmod_slot_hit:
+    lea rax, [rdx+rax+8]
+    ret
+.Lmod_slot_new:
+    cmp qword ptr [rip + sa_modstate_count], 64
+    jae .Lmod_slot_full
+    mov rax, rcx
+    shl rax, 4
+    mov [rdx+rax], rdi
+    mov qword ptr [rdx+rax+8], 0
+    mov byte ptr [r8+rcx], 1
+    inc qword ptr [rip + sa_modstate_count]
+    lea rax, [rdx+rax+8]
+    ret
+.Lmod_slot_full:
+    xor eax, eax
+    ret"#;
+    pub const T0211: &str = r##".Lb64_val:
+    movzx eax, al
+    cmp eax, 65
+    jb .Lb64_val_digit
+    cmp eax, 90
+    ja .Lb64_val_lower
+    sub eax, 65
+    ret
+.Lb64_val_lower:
+    cmp eax, 97
+    jb .Lb64_val_bad
+    cmp eax, 122
+    ja .Lb64_val_bad
+    sub eax, 71
+    ret
+.Lb64_val_digit:
+    cmp eax, 48
+    jb .Lb64_val_sym
+    cmp eax, 57
+    ja .Lb64_val_bad
+    add eax, 4
+    ret
+.Lb64_val_sym:
+    cmp eax, 43
+    je .Lb64_val_plus
+    cmp eax, 47
+    je .Lb64_val_slash
+.Lb64_val_bad:
+    mov eax, -1
+    ret
+.Lb64_val_plus:
+    mov eax, 62
+    ret
+.Lb64_val_slash:
+    mov eax, 63
+    ret
+.Lb64stdtab:
+    .ascii "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/""##;
+    pub const T0212: &str = r#"sa_deno_btoa:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 32
+    mov rbx, rdi
+    mov r12, rsi
+    mov rax, r12
+    add rax, 2
+    xor edx, edx
+    mov rcx, 3
+    div rcx
+    shl rax, 2
+    mov r13, rax
+    cmp r12, SA_HEAP_BYTES
+    ja .Lbtoa_fail
+    lea rdi, [r13+17]
+    call .Lsa_heap_alloc
+    test rax, rax
+    jz .Lbtoa_fail
+    mov [rax], r13
+    mov [rax+8], r13
+    mov byte ptr [rax+r13+16], 0
+
+    mov [rsp+24], rax
+    lea r14, [rax+16]
+    mov qword ptr [rsp], 0
+    mov qword ptr [rsp+8], 0
+.Lbtoa_loop:
+    mov rax, [rsp]
+    cmp rax, r12
+    jae .Lbtoa_done
+    mov rcx, rax
+    movzx r8d, byte ptr [rbx+rcx]
+    xor r9d, r9d
+    xor r10d, r10d
+    lea rax, [rcx+1]
+    cmp rax, r12
+    jae .Lbtoa_have
+    movzx r9d, byte ptr [rbx+rcx+1]
+    lea rax, [rcx+2]
+    cmp rax, r12
+    jae .Lbtoa_have
+    movzx r10d, byte ptr [rbx+rcx+2]
+.Lbtoa_have:
+    mov r15, [rsp+8]
+    lea r11, [rip + .Lb64stdtab]
+    mov eax, r8d
+    shr eax, 2
+    movzx eax, byte ptr [r11+rax]
+    mov [r14+r15], al
+    mov eax, r8d
+    and eax, 3
+    shl eax, 4
+    mov edx, r9d
+    shr edx, 4
+    or eax, edx
+    movzx eax, byte ptr [r11+rax]
+    mov [r14+r15+1], al
+    mov rax, [rsp]
+    inc rax
+    cmp rax, r12
+    jae .Lbtoa_pad2
+    mov eax, r9d
+    and eax, 15
+    shl eax, 2
+    mov edx, r10d
+    shr edx, 6
+    or eax, edx
+    movzx eax, byte ptr [r11+rax]
+    mov [r14+r15+2], al
+    jmp .Lbtoa_c4
+.Lbtoa_pad2:
+    mov byte ptr [r14+r15+2], 61
+.Lbtoa_c4:
+    mov rax, [rsp]
+    add rax, 2
+    cmp rax, r12
+    jae .Lbtoa_pad3
+    mov eax, r10d
+    and eax, 63
+    movzx eax, byte ptr [r11+rax]
+    mov [r14+r15+3], al
+    jmp .Lbtoa_next
+.Lbtoa_pad3:
+    mov byte ptr [r14+r15+3], 61
+.Lbtoa_next:
+    add qword ptr [rsp], 3
+    add qword ptr [rsp+8], 4
+    jmp .Lbtoa_loop
+.Lbtoa_done:
+    mov rax, [rsp+24]
+    jmp .Lbtoa_ret
+.Lbtoa_fail:
+    xor eax, eax
+.Lbtoa_ret:
+    add rsp, 32
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;

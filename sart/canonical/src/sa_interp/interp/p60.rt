@@ -1,0 +1,609 @@
+// sart round17 line5 regen: sa_interp::interp piece 60/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+// sart round10 thread3: sa_std_net_* remainder + legacy
+// aliases (interp.ml 22148 ifaddrs, 22993 multicast-if,
+// 23850 listener opts, 24445 vectored, 24543 multicast,
+// 24576 sockopt, 25352 raw-fd, 26559 recv_msg/multi,
+// 26647 poll_wait, 26702 raw_socket, 26722 send_file,
+// 26778 reverse_lookup, 26898 udp raw-fd). Opt getters/setters
+// are the oracle's net_stream_opt model (stored, not applied),
+// except where the oracle itself only stores.
+
+impl Interp {
+    pub fn r10_opt_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Option<Result<TValue, Flow>> {
+        // (key, is_set) -- oracle net_stream_opt_set/get arms
+        let spec: Option<(&str, bool)> = match name {
+            sa_base::__INTERN_1286 => {
+                Some(("reuseaddr", true))
+            }
+            sa_base::__INTERN_1287 => {
+                Some(("reuseport", true))
+            }
+            sa_base::__INTERN_1357 => {
+                Some((sa_base::__INTERN_1930, true))
+            }
+            sa_base::__INTERN_1490 => {
+                Some((sa_base::__INTERN_1930, false))
+            }
+            sa_base::__INTERN_1334
+            | sa_base::__INTERN_606 => {
+                Some(("mloop4", true))
+            }
+            sa_base::__INTERN_612 => {
+                Some(("mloop4", false))
+            }
+            sa_base::__INTERN_1360
+            | sa_base::__INTERN_656 => {
+                Some(("mttl4", true))
+            }
+            sa_base::__INTERN_660 => {
+                Some(("mttl4", false))
+            }
+            sa_base::__INTERN_1335 => {
+                Some(("mloop6", true))
+            }
+            sa_base::__INTERN_1469 => {
+                Some(("mloop6", false))
+            }
+            sa_base::__INTERN_1333 => {
+                Some(("mhops6", true))
+            }
+            sa_base::__INTERN_1468 => {
+                Some(("mhops6", false))
+            }
+            sa_base::__INTERN_1655 => {
+                Some((sa_base::__INTERN_1930, true))
+            }
+            sa_base::__INTERN_1789 => Some((sa_base::__INTERN_1930, false)),
+            sa_base::__INTERN_532 => {
+                Some(("mif6", true))
+            }
+            sa_base::__INTERN_124 => {
+                Some(("mif6", false))
+            }
+            sa_base::__INTERN_1364
+            | sa_base::__INTERN_1290 => {
+                Some((sa_base::__INTERN_2365, true))
+            }
+            sa_base::__INTERN_1495
+            | sa_base::__INTERN_1424 => {
+                Some((sa_base::__INTERN_2365, false))
+            }
+            sa_base::__INTERN_1496
+            | sa_base::__INTERN_1425 => {
+                Some(("mark", true))
+            }
+            // legacy aliases of std_ timeout getters (no oracle
+            // arm; emit_asm tuple names, same opt keys)
+            sa_base::__INTERN_1529 => {
+                Some((sa_base::__INTERN_1869, false))
+            }
+            sa_base::__INTERN_1489 => {
+                Some((sa_base::__INTERN_1879, false))
+            }
+            _ => None,
+        };
+        let (key, is_set) = match spec {
+            Some(v) => v,
+            None => return None,
+        };
+        let r = (|| -> Result<TValue, Flow> {
+            let h = self.nhc_ai(name, args, 0)?;
+            if is_set {
+                let v = self.nhc_ai(name, args, 1)?;
+                self.nhc_opt_set(h, key, v);
+                Ok(TValue::VInt(0))
+            } else if name
+                == sa_base::__INTERN_124
+            {
+                // oracle stores U32 here (23015)
+                let v = self.nhc_opt_get(h, key);
+                self.nhc_store(name, args, 1, PrimType::U32, v)?;
+                Ok(TValue::VInt(0))
+            } else {
+                let v = self.nhc_opt_get(h, key);
+                self.nhc_store(name, args, 1, PrimType::U64, v)?;
+                Ok(TValue::VInt(0))
+            }
+        })();
+        Some(r)
+    }
+
+    pub fn r10_iovecs(&mut self, name: &str, args: &Vec<TValue>,
+                  count: i64)
+        -> Result<Vec<(TValue, i64)>, Flow> {
+        let iovs = self.need(name, args, 1)?;
+        let mut out: Vec<(TValue, i64)> = Vec::new();
+        let mut i: i64 = 0;
+        while i < count {
+            let base = self.nhc_ptr_add(&iovs, i * 16);
+            let bufv = self.mem_load(&base, PrimType::Ptr)?;
+            let lenv = self.nhc_ptr_add(&base, 8);
+            let blen = to_int64(
+                &self.mem_load(&lenv, PrimType::U64)?);
+            out.push((bufv, blen));
+            i += 1;
+        }
+        Ok(out)
+    }
+
+    pub fn r10_net_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Option<Result<TValue, Flow>> {
+        match self.r10_opt_arm(name, args) {
+            Some(r) => return Some(r),
+            None => {}
+        }
+        let r = (|| -> Result<TValue, Flow> {
+            match name {
+                sa_base::__INTERN_1466
+                | sa_base::__INTERN_1422
+                | sa_base::__INTERN_1467
+                | sa_base::__INTERN_1423 => {
+                    Ok(TValue::VInt(0))
+                }
+                sa_base::__INTERN_531 => {
+                    let h = self.nhc_ai(name, args, 0)?;
+                    // oracle: bytes_of_ptr need1 len 4
+                    let ptr = self.need(name, args, 1)?;
+                    match self.bytes_of_ptr(&ptr, 4) {
+                        Ok(b) => {
+                            let mut packed: i64 = 0;
+                            let mut i: usize = 0;
+                            while i < 4 {
+                                packed |= (b[i] as i64)
+                                    << (8 * i);
+                                i += 1;
+                            }
+                            self.nhc_opt_set(h, "mif4", packed);
+                            Ok(TValue::VInt(0))
+                        }
+                        Err(_) => Ok(TValue::VInt(6)),
+                    }
+                }
+                sa_base::__INTERN_710 => {
+                    let h = self.nhc_ai(name, args, 0)?;
+                    let packed = self.nhc_opt_get(h, "mif4");
+                    let mut b: Vec<u8> = Vec::new();
+                    let mut i: usize = 0;
+                    while i < 4 {
+                        b.push(((packed >> (8 * i)) & 0xFF)
+                               as u8);
+                        i += 1;
+                    }
+                    self.nhc_copyin(name, args, 1, &b)?;
+                    Ok(TValue::VInt(0))
+                }
+                sa_base::__INTERN_124 => {
+                    // handled in r10_opt_arm (U32 store)
+                    Ok(TValue::VInt(0))
+                }
+                sa_base::__INTERN_787 => {
+                    let h = self.nhc_ai(name, args, 0)?;
+                    let level = self.nhc_ai(name, args, 1)?;
+                    let opt = self.nhc_ai(name, args, 2)?;
+                    match self.nhc_bytes(name, args, 3, 4) {
+                        Ok(data) => {
+                            let key = format!("{}:{}", level,
+                                              opt);
+                            self.nhc_opt_set(h, &key, 0);
+                            R10.lock().sockopts.insert(
+                                (self.nhc_id, h, level, opt),
+                                data);
+                            Ok(TValue::VInt(0))
+                        }
+                        Err(_) => Ok(TValue::VInt(6)),
+                    }
+                }
+                sa_base::__INTERN_786 => {
+                    let h = self.nhc_ai(name, args, 0)?;
+                    let level = self.nhc_ai(name, args, 1)?;
+                    let opt = self.nhc_ai(name, args, 2)?;
+                    let cap = self.nhc_ai(name, args, 4)?;
+                    let data: Vec<u8> = {
+                        let g = R10.lock();
+                        match g.sockopts.get(
+                            &(self.nhc_id, h, level, opt))
+                        {
+                            Some(d) => d.clone(),
+                            None => Vec::new(),
+                        }
+                    };
+                    let n = std::cmp::min(
+                        cap, data.len() as i64);
+                    if n > 0 {
+                        self.nhc_copyin(
+                            name, args, 3,
+                            &data[..n as usize].to_vec())?;
+                    }
+                    self.nhc_store(name, args, 5, PrimType::U64,
+                                   data.len() as i64)?;
+                    Ok(TValue::VInt(0))
+                }
+                sa_base::__INTERN_608 => {
+                    let h = self.nhc_ai(name, args, 0)?;
+                    let level = self.nhc_ai(name, args, 1)?;
+                    let opt = self.nhc_ai(name, args, 2)?;
+                    let v = self.nhc_ai(name, args, 3)?;
+                    let mut b: Vec<u8> = Vec::new();
+                    let mut i: usize = 0;
+                    while i < 4 {
+                        b.push(((v >> (8 * i)) & 0xFF) as u8);
+                        i += 1;
+                    }
+                    R10.lock().sockopts.insert(
+                        (self.nhc_id, h, level, opt), b);
+                    Ok(TValue::VInt(0))
+                }
+                sa_base::__INTERN_607 => {
+                    let h = self.nhc_ai(name, args, 0)?;
+                    let level = self.nhc_ai(name, args, 1)?;
+                    let opt = self.nhc_ai(name, args, 2)?;
+                    let v: i64 = {
+                        let g = R10.lock();
+                        match g.sockopts.get(
+                            &(self.nhc_id, h, level, opt))
+                        {
+                            Some(d) if d.len() >= 4 => {
+                                (d[0] as i64)
+                                    | ((d[1] as i64) << 8)
+                                    | ((d[2] as i64) << 16)
+                                    | ((d[3] as i64) << 24)
+                            }
+                            _ => 0,
+                        }
+                    };
+                    self.nhc_store(name, args, 3, PrimType::I32,
+                                   v)?;
+                    Ok(TValue::VInt(0))
+                }
+                sa_base::__INTERN_571
+                | sa_base::__INTERN_497
+                | sa_base::__INTERN_880 => {
+                    let fdnum = self.nhc_ai(name, args, 0)?;
+                    self.nhc_store(name, args, 1,
+                                   PrimType::U64, 0)?;
+                    if fdnum < 0 {
+                        return Ok(TValue::VInt(2));
+                    }
+                    let h = if name
+                        == sa_base::__INTERN_571
+                    {
+                        self.r10_put_stream(fdnum as i32)
+                    } else if name
+                        == sa_base::__INTERN_497
+                    {
+                        self.r10_put_listener(fdnum as i32)
+                    } else {
+                        self.r10_put_udp(fdnum as i32)
+                    };
+                    self.r10_out(name, args, 1, h, 0)
+                }
+                sa_base::__INTERN_789 => {
+                    let h = self.nhc_ai(name, args, 0)?;
+                    let count = self.nhc_ai(name, args, 2)?;
+                    if count == 0 {
+                        if args.len() > 3 {
+                            self.nhc_store(
+                                name, args, 3, PrimType::U64,
+                                0)?;
+                        }
+                        return Ok(TValue::VInt(1));
+                    }
+                    let fd = match self.r10_udp_fd(h) {
+                        Some(f) => f,
+                        None => return Ok(TValue::VInt(2)),
+                    };
+                    let iovs = match self.r10_iovecs(
+                        name, args, count)
+                    {
+                        Ok(v) => v,
+                        Err(_) => return Ok(TValue::VInt(6)),
+                    };
+                    let mut total: i64 = 0;
+                    let mut i: usize = 0;
+                    while i < iovs.len() {
+                        let (bufv, blen) = iovs[i].clone();
+                        let data = match self.bytes_of_ptr(
+                            &bufv, blen)
+                        {
+                            Ok(d) => d,
+                            Err(_) => {
+                                return Ok(TValue::VInt(6));
+                            }
+                        };
+                        // fs_write_all_fd per iovec (oracle)
+                        let mut off: usize = 0;
+                        while off < data.len() {
+                            let n = unsafe {
+                                write(fd,
+                                      data[off..].as_ptr(),
+                                      data.len() - off)
+                            };
+                            if n <= 0 {
+                                return Ok(TValue::VInt(6));
+                            }
+                            off += n as usize;
+                            total += n as i64;
+                        }
+                        i += 1;
+                    }
+                    self.nhc_store(name, args, 3, PrimType::U64,
+                                   total)?;
+                    Ok(TValue::VInt(0))
+                }
+                sa_base::__INTERN_661 => {
+                    let h = self.nhc_ai(name, args, 0)?;
+                    let count = self.nhc_ai(name, args, 2)?;
+                    if count == 0 {
+                        if args.len() > 6 {
+                            self.nhc_store(
+                                name, args, 6, PrimType::U64,
+                                0)?;
+                        }
+                        return Ok(TValue::VInt(1));
+                    }
+                    let fd = match self.r10_udp_fd(h) {
+                        Some(f) => f,
+                        None => return Ok(TValue::VInt(2)),
+                    };
+                    let host = match self.nhc_bytes(
+                        name, args, 3, 4)
+                    {
+                        Ok(v) => v,
+                        Err(_) => return Ok(TValue::VInt(6)),
+                    };
+                    let port = self.nhc_ai(name, args, 5)?;
+                    let na = match nhc_resolve(&host, port) {
+                        Some(a) => a,
+                        None => return Ok(TValue::VInt(6)),
+                    };
+                    let sa = match nhc_sockaddr(&na) {
+                        Some(s) => s,
+                        None => return Ok(TValue::VInt(6)),
+                    };
+                    let (sab, salen) = r10_sockaddr_bytes(&sa);
+                    let iovs = match self.r10_iovecs(
+                        name, args, count)
+                    {
+                        Ok(v) => v,
+                        Err(_) => return Ok(TValue::VInt(6)),
+                    };
+                    let mut total: i64 = 0;
+                    let mut i: usize = 0;
+                    while i < iovs.len() {
+                        let (bufv, blen) = iovs[i].clone();
+                        let data = match self.bytes_of_ptr(
+                            &bufv, blen)
+                        {
+                            Ok(d) => d,
+                            Err(_) => {
+                                return Ok(TValue::VInt(6));
+                            }
+                        };
+                        let n = unsafe {
+                            sendto(fd, data.as_ptr(),
+                                   data.len(), 0,
+                                   sab.as_ptr(), salen)
+                        };
+                        if n < 0 {
+                            return Ok(TValue::VInt(6));
+                        }
+                        total += n as i64;
+                        i += 1;
+                    }
+                    self.nhc_store(name, args, 6, PrimType::U64,
+                                   total)?;
+                    Ok(TValue::VInt(0))
+                }
+                sa_base::__INTERN_574 => {
+                    let h = self.nhc_ai(name, args, 0)?;
+                    let count = self.nhc_ai(name, args, 2)?;
+                    if count == 0 {
+                        if args.len() > 3 {
+                            self.nhc_store(
+                                name, args, 3, PrimType::U64,
+                                0)?;
+                        }
+                        return Ok(TValue::VInt(1));
+                    }
+                    let fd = match self.r10_udp_fd(h) {
+                        Some(f) => f,
+                        None => return Ok(TValue::VInt(2)),
+                    };
+                    let iovs = match self.r10_iovecs(
+                        name, args, count)
+                    {
+                        Ok(v) => v,
+                        Err(_) => return Ok(TValue::VInt(6)),
+                    };
+                    let mut total: i64 = 0;
+                    let mut peer: Option<NhcAddr> = None;
+                    let mut i: usize = 0;
+                    while i < iovs.len() {
+                        let (bufv, blen) = iovs[i].clone();
+                        if blen < 0 {
+                            return Ok(TValue::VInt(6));
+                        }
+                        let mut buf: Vec<u8> =
+                            vec![0u8; blen as usize];
+                        let mut sab: Vec<u8> = vec![0u8; 128];
+                        let mut salen: u32 = 128;
+                        let n = unsafe {
+                            recvfrom(fd, buf.as_mut_ptr(),
+                                     buf.len(), 0,
+                                     sab.as_mut_ptr(),
+                                     &mut salen)
+                        };
+                        if n < 0 {
+                            return Ok(TValue::VInt(6));
+                        }
+                        if n > 0 {
+                            self.bytes_to_ptr(
+                                &bufv,
+                                &buf[..n as usize].to_vec(),
+                                n as i64)?;
+                        }
+                        peer = r10_addr_of_sockaddr_bytes(
+                            &sab, salen);
+                        total += n as i64;
+                        if n < blen as isize {
+                            break;
+                        }
+                        i += 1;
+                    }
+                    self.nhc_store(name, args, 3, PrimType::U64,
+                                   total)?;
+                    if let Some(na) = peer {
+                        let ah = self.nhc_alloc_addr(na);
+                        self.nhc_store(name, args, 4,
+                                       PrimType::U64, ah)?;
+                    }
+                    Ok(TValue::VInt(0))
+                }
+                sa_base::__INTERN_1034 => {
+                    self.r10_udp_recv_msg(name, args)
+                }
+                sa_base::__INTERN_925 => {
+                    self.r10_udp_recv_multi(name, args)
+                }
+                sa_base::__INTERN_1214 => {
+                    self.r10_poll_wait(name, args)
+                }
+                sa_base::__INTERN_1169 => {
+                    let dom = self.nhc_ai(name, args, 0)?;
+                    let typ = self.nhc_ai(name, args, 1)?;
+                    let proto = self.nhc_ai(name, args, 2)?;
+                    self.nhc_store(name, args, 3,
+                                   PrimType::U64, 0)?;
+                    if dom != 2 && dom != 10 {
+                        return Ok(TValue::VInt(1));
+                    }
+                    if typ != 3 && typ != 2 {
+                        return Ok(TValue::VInt(1));
+                    }
+                    if proto < 0 || proto > 255 {
+                        return Ok(TValue::VInt(1));
+                    }
+                    // SOCK_RAW=3, SOCK_DGRAM=2, cloexec
+                    let fd = unsafe {
+                        socket(dom as i32,
+                               (typ as i32) | 0o2000000,
+                               proto as i32)
+                    };
+                    if fd < 0 {
+                        let e = host_errno();
+                        return Ok(TValue::VInt(
+                            self.fs_err(e)));
+                    }
+                    let h = self.r10_put_udp(fd);
+                    self.r10_out(name, args, 3, h, 0)
+                }
+                sa_base::__INTERN_658 => {
+                    self.r10_send_file(name, args)
+                }
+                sa_base::__INTERN_708 => {
+                    self.r10_reverse_lookup(name, args)
+                }
+                sa_base::__INTERN_174 => {
+                    if self.nhc_null(name, args, 0)? {
+                        return Ok(TValue::VInt(1));
+                    }
+                    self.nhc_store(name, args, 0,
+                                   PrimType::U64, 0)?;
+                    let json = r10_ifaddrs_json();
+                    if json.is_empty() {
+                        return Ok(TValue::VInt(6));
+                    }
+                    let hv = self.fmt_new(json);
+                    let out = self.need(name, args, 0)?;
+                    self.mem_store(&out, PrimType::U64, &hv)?;
+                    Ok(TValue::VInt(0))
+                }
+                _ => return Ok(TValue::VVoid),
+            }
+        })();
+        match r {
+            Ok(TValue::VVoid) => None,
+            other => Some(other),
+        }
+    }
+}
+
+// sockaddr_in/in6 bytes for sendto
+pub fn r10_sockaddr_bytes(sa: &SocketAddr) -> (Vec<u8>, u32) {
+    let mut buf: Vec<u8> = vec![0u8; 28];
+    match sa {
+        SocketAddr::V4(a) => {
+            buf[0] = 2;
+            let p = a.port();
+            buf[2] = (p >> 8) as u8;
+            buf[3] = (p & 0xFF) as u8;
+            buf[4..8].copy_from_slice(&a.ip().octets());
+            (buf, 16)
+        }
+        SocketAddr::V6(a) => {
+            buf[0] = 10;
+            let p = a.port();
+            buf[2] = (p >> 8) as u8;
+            buf[3] = (p & 0xFF) as u8;
+            buf[8..24].copy_from_slice(&a.ip().octets());
+            let scope = a.scope_id();
+            buf[24..28].copy_from_slice(
+                &scope.to_le_bytes());
+            (buf, 28)
+        }
+    }
+}
+
+pub fn r10_addr_of_sockaddr_bytes(buf: &Vec<u8>, alen: u32)
+    -> Option<NhcAddr> {
+    if alen < 8 {
+        return None;
+    }
+    let fam = buf[0] as i64 | ((buf[1] as i64) << 8);
+    let port = ((buf[2] as i64) << 8) | buf[3] as i64;
+    if fam == 2 {
+        Some(NhcAddr {
+            ip: buf[4..8].to_vec(),
+            port: port,
+            v6: false,
+            scope: 0,
+            host: String::new(),
+        })
+    } else if fam == 10 && alen >= 28 {
+        // nhc v6 ip layout: segment little-endian pairs
+        let mut ip: Vec<u8> = Vec::new();
+        let mut i: usize = 0;
+        while i < 8 {
+            ip.push(buf[8 + 2 * i + 1]);
+            ip.push(buf[8 + 2 * i]);
+            i += 1;
+        }
+        let scope = (buf[24] as i64)
+            | ((buf[25] as i64) << 8)
+            | ((buf[26] as i64) << 16)
+            | ((buf[27] as i64) << 24);
+        Some(NhcAddr {
+            ip: ip,
+            port: port,
+            v6: true,
+            scope: scope,
+            host: String::new(),
+        })
+    } else {
+        None
+    }
+}

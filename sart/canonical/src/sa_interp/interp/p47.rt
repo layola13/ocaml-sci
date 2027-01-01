@@ -1,0 +1,909 @@
+// sart round17 line5 regen: sa_interp::interp piece 47/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+// SecretSchema layout from keyring_stubs.c, built as bytes to avoid
+// depending on repr(C) struct layout in rattle: name ptr, flags i32,
+// 32 {name ptr, type i32} attrs, reserved i32, seven null ptrs.
+pub fn dsc_keyring_schema() -> Vec<u8> {
+    let name: Vec<u8> = b"org.sa.std.Keyring\0".to_vec();
+    let key: Vec<u8> = b"key\0".to_vec();
+    // Leak the two static strings for process lifetime.
+    let name_ptr = name.as_ptr() as usize;
+    let key_ptr = key.as_ptr() as usize;
+    std::mem::forget(name);
+    std::mem::forget(key);
+    let mut buf: Vec<u8> = vec![0u8; 8 + 4 + 4 + 32 * 16 + 4 + 4 + 7 * 8];
+    let mut put_ptr = |buf: &mut Vec<u8>, off: usize, v: usize| {
+        let mut i: usize = 0;
+        while i < 8 {
+            buf[off + i] = (v >> (8 * i)) as u8;
+            i += 1;
+        }
+    };
+    put_ptr(&mut buf, 0, name_ptr);
+    buf[8] = 2; // SECRET_SCHEMA_DONT_MATCH_NAME
+    put_ptr(&mut buf, 16, key_ptr);
+    // attr[0].type = 0 already; reserved and pointers already zero.
+    buf
+}
+
+pub fn dsc_keyring_ensure(st: &mut DscState) -> bool {
+    let path = match std::env::var("SA_KEYRING_LIB") {
+        Ok(v) => {
+            if v.is_empty() {
+                String::from(sa_base::__INTERN_2012)
+            } else {
+                v
+            }
+        }
+        Err(_) => String::from(sa_base::__INTERN_2012),
+    };
+    if st.keyring_path == path && st.keyring_handle != 0 {
+        return st.keyring_ready;
+    }
+    if st.keyring_handle != 0 {
+        unsafe {
+            dlclose(st.keyring_handle as *mut u8);
+        }
+    }
+    st.keyring_path = path.clone();
+    st.keyring_ready = false;
+    st.keyring_handle = 0;
+    st.keyring_store = 0;
+    st.keyring_lookup = 0;
+    st.keyring_clear = 0;
+    st.keyring_err_free = 0;
+    st.keyring_g_free = 0;
+    let path_c = dsc_cstr(&path.into_bytes());
+    let handle = unsafe { dlopen(path_c.as_ptr(), 2) }; // RTLD_NOW|LOCAL=2
+    if handle.is_null() {
+        return false;
+    }
+    let sym = |name: &str| -> usize {
+        let n = dsc_cstr(&name.as_bytes().to_vec());
+        unsafe { dlsym(handle, n.as_ptr()) as usize }
+    };
+    st.keyring_store = sym("secret_password_store_sync");
+    st.keyring_lookup = sym("secret_password_lookup_sync");
+    st.keyring_clear = sym("secret_password_clear_sync");
+    st.keyring_err_free = sym("g_error_free");
+    st.keyring_g_free = sym("g_free");
+    if st.keyring_err_free == 0 || st.keyring_g_free == 0 {
+        let glib_name = dsc_cstr(&b"libglib-2.0.so.0".to_vec());
+        let glib = unsafe { dlopen(glib_name.as_ptr(), 2) };
+        if !glib.is_null() {
+            if st.keyring_err_free == 0 {
+                let n = dsc_cstr(&b"g_error_free".to_vec());
+                st.keyring_err_free =
+                    unsafe { dlsym(glib, n.as_ptr()) as usize };
+            }
+            if st.keyring_g_free == 0 {
+                let n = dsc_cstr(&b"g_free".to_vec());
+                st.keyring_g_free =
+                    unsafe { dlsym(glib, n.as_ptr()) as usize };
+            }
+        }
+    }
+    if st.keyring_store == 0 || st.keyring_lookup == 0
+        || st.keyring_clear == 0 || st.keyring_err_free == 0
+        || st.keyring_g_free == 0 {
+        unsafe {
+            dlclose(handle);
+        }
+        return false;
+    }
+    st.keyring_handle = handle as usize;
+    st.keyring_ready = true;
+    true
+}
+
+pub fn dsc_keyring_available() -> i64 {
+    let mut g = DSC.lock();
+    if dsc_keyring_ensure(&mut g) { 1 } else { 0 }
+}
+
+pub fn dsc_keyring_set(collection: &Vec<u8>, key: &Vec<u8>,
+                   secret: &Vec<u8>) -> i64 {
+    let mut g = DSC.lock();
+    if !dsc_keyring_ensure(&mut g) {
+        return 8;
+    }
+    let schema = dsc_keyring_schema();
+    let coll_c = dsc_cstr(collection);
+    let key_c = dsc_cstr(key);
+    let secret_c = dsc_cstr(secret);
+    let attr_c = dsc_cstr(&b"key".to_vec());
+    let mut err: usize = 0;
+    let f: unsafe extern "C" fn(
+        *const u8, *const u8, *const u8, *const u8, usize,
+        *mut usize, *const u8, *const u8, usize) -> i32 =
+        unsafe { std::mem::transmute(g.keyring_store) };
+    let ok = unsafe {
+        f(schema.as_ptr(), coll_c.as_ptr(), key_c.as_ptr(),
+          secret_c.as_ptr(), 0, &mut err, attr_c.as_ptr(),
+          key_c.as_ptr(), 0)
+    };
+    if err != 0 {
+        let ef: unsafe extern "C" fn(usize) =
+            unsafe { std::mem::transmute(g.keyring_err_free) };
+        unsafe { ef(err) };
+        return 6;
+    }
+    if ok != 0 { 0 } else { 6 }
+}
+
+pub fn dsc_keyring_get(key: &Vec<u8>) -> (i64, Vec<u8>) {
+    let mut g = DSC.lock();
+    if !dsc_keyring_ensure(&mut g) {
+        return (8, Vec::new());
+    }
+    let schema = dsc_keyring_schema();
+    let key_c = dsc_cstr(key);
+    let attr_c = dsc_cstr(&b"key".to_vec());
+    let mut err: usize = 0;
+    let f: unsafe extern "C" fn(
+        *const u8, usize, *mut usize, *const u8, *const u8,
+        usize) -> *const u8 =
+        unsafe { std::mem::transmute(g.keyring_lookup) };
+    let found = unsafe {
+        f(schema.as_ptr(), 0, &mut err, attr_c.as_ptr(),
+          key_c.as_ptr(), 0)
+    };
+    if err != 0 {
+        let ef: unsafe extern "C" fn(usize) =
+            unsafe { std::mem::transmute(g.keyring_err_free) };
+        unsafe { ef(err) };
+        return (6, Vec::new());
+    }
+    if found.is_null() {
+        return (3, Vec::new());
+    }
+    let secret = dsc_read_cstr(found);
+    let gf: unsafe extern "C" fn(usize) =
+        unsafe { std::mem::transmute(g.keyring_g_free) };
+    unsafe { gf(found as usize) };
+    (0, secret)
+}
+
+pub fn dsc_keyring_remove(key: &Vec<u8>) -> i64 {
+    let mut g = DSC.lock();
+    if !dsc_keyring_ensure(&mut g) {
+        return 8;
+    }
+    let schema = dsc_keyring_schema();
+    let key_c = dsc_cstr(key);
+    let attr_c = dsc_cstr(&b"key".to_vec());
+    let mut err: usize = 0;
+    let f: unsafe extern "C" fn(
+        *const u8, usize, *mut usize, *const u8, *const u8,
+        usize) -> i32 =
+        unsafe { std::mem::transmute(g.keyring_clear) };
+    let ok = unsafe {
+        f(schema.as_ptr(), 0, &mut err, attr_c.as_ptr(),
+          key_c.as_ptr(), 0)
+    };
+    if err != 0 {
+        let ef: unsafe extern "C" fn(usize) =
+            unsafe { std::mem::transmute(g.keyring_err_free) };
+        unsafe { ef(err) };
+        return 6;
+    }
+    if ok != 0 { 0 } else { 3 }
+}
+
+// ---------- SSH hostkey parsing (ssh_transport.ml subset) ----------
+
+pub fn ssh_pem_body(text: &Vec<u8>) -> Option<Vec<u8>> {
+    let lines = nhc_split(text, b'\n');
+    let mut collecting = false;
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < lines.len() {
+        let line = dsc_trim(&lines[i]);
+        if !collecting {
+            if line.len() >= 10
+                && dsc_sub(&line, 0, 10) == b"-----BEGIN".to_vec() {
+                collecting = true;
+            }
+        } else if line.len() >= 8
+            && dsc_sub(&line, 0, 5) == b"-----".to_vec()
+            && dsc_sub(&line, 5, 3) == b"END".to_vec() {
+            return Some(out);
+        } else {
+            out = dsc_cat(&out, &line);
+        }
+        i += 1;
+    }
+    None
+}
+
+pub fn ssh_u32_at(data: &Vec<u8>, pos: usize) -> Option<i64> {
+    if pos + 4 > data.len() {
+        return None;
+    }
+    Some(((data[pos] as i64) << 24) | ((data[pos + 1] as i64) << 16)
+         | ((data[pos + 2] as i64) << 8) | data[pos + 3] as i64)
+}
+
+pub fn ssh_string_at(data: &Vec<u8>, pos: &mut usize)
+    -> Option<Vec<u8>> {
+    let len = ssh_u32_at(data, *pos)?;
+    if len < 0 || *pos + 4 + len as usize > data.len() {
+        return None;
+    }
+    let out = dsc_sub(data, *pos + 4, len as usize);
+    *pos += 4 + len as usize;
+    Some(out)
+}
+
+pub fn ssh_parse_openssh_seed(der: &Vec<u8>) -> Option<Vec<u8>> {
+    if der.len() < 15
+        || dsc_sub(der, 0, 15) != b"openssh-key-v1\0".to_vec() {
+        return None;
+    }
+    let mut pos: usize = 15;
+    let cipher = ssh_string_at(der, &mut pos)?;
+    let kdf = ssh_string_at(der, &mut pos)?;
+    let _kdfopts = ssh_string_at(der, &mut pos)?;
+    if cipher != b"none".to_vec() || kdf != b"none".to_vec() {
+        return None;
+    }
+    let nkeys = ssh_u32_at(der, pos)?;
+    pos += 4;
+    if nkeys != 1 {
+        return None;
+    }
+    let _pub = ssh_string_at(der, &mut pos)?;
+    let block = ssh_string_at(der, &mut pos)?;
+    let mut p: usize = 0;
+    let check1 = ssh_u32_at(&block, p)?;
+    p += 4;
+    let check2 = ssh_u32_at(&block, p)?;
+    p += 4;
+    if check1 != check2 {
+        return None;
+    }
+    let keytype = ssh_string_at(&block, &mut p)?;
+    if keytype != b"ssh-ed25519".to_vec() {
+        return None;
+    }
+    let _pub2 = ssh_string_at(&block, &mut p)?;
+    let privkey = ssh_string_at(&block, &mut p)?;
+    if privkey.len() != 64 {
+        return None;
+    }
+    Some(dsc_sub(&privkey, 0, 32))
+}
+
+pub fn ssh_parse_pkcs8_seed(der: &Vec<u8>) -> Option<Vec<u8>> {
+    let outer = der_top(der, 0x30)?;
+    let children = der_children(&outer)?;
+    if children.len() < 3 {
+        return None;
+    }
+    let alg_children = der_children(&children[1])?;
+    if alg_children.is_empty()
+        || !der_oid_is(&alg_children[0], &oid_ed()) {
+        return None;
+    }
+    if children[2].tag != 0x04 {
+        return None;
+    }
+    let inner = der_top(&children[2].content, 0x04)?;
+    if inner.content.len() != 32 {
+        return None;
+    }
+    Some(inner.content.clone())
+}
+
+pub fn ssh_parse_hostkey_text(text: &Vec<u8>) -> Option<Vec<u8>> {
+    let b64 = ssh_pem_body(text)?;
+    if b64.len() % 4 != 0 {
+        return None;
+    }
+    let der = dsc_b64_decode_exn(&b64)?;
+    if der.len() >= 15
+        && dsc_sub(&der, 0, 14) == b"openssh-key-v1".to_vec() {
+        ssh_parse_openssh_seed(&der)
+    } else {
+        ssh_parse_pkcs8_seed(&der)
+    }
+}
+
+pub fn ssh_read_banner(stream: &mut TcpStream) -> bool {
+    // Read one CRLF/LF-terminated line, cap 255 bytes (RFC4253).
+    let mut line: Vec<u8> = Vec::new();
+    loop {
+        let mut one: Vec<u8> = vec![0u8; 1];
+        match stream.read_exact(&mut one) {
+            Ok(()) => {}
+            Err(_) => return false,
+        }
+        if one[0] == b'\n' {
+            break;
+        }
+        line.push(one[0]);
+        if line.len() > 255 {
+            return false;
+        }
+    }
+    if !line.is_empty() && line[line.len() - 1] == b'\r' {
+        line = dsc_sub(&line, 0, line.len() - 1);
+    }
+    line.len() >= 4 && dsc_sub(&line, 0, 4) == b"SSH-".to_vec()
+}
+
+impl Interp {
+    pub fn dsc_ai(&self, name: &str, args: &Vec<TValue>, i: usize)
+        -> Result<i64, Flow> {
+        Ok(to_int64(&self.need(name, args, i)?))
+    }
+
+    pub fn dsc_null(&self, name: &str, args: &Vec<TValue>, i: usize)
+        -> Result<bool, Flow> {
+        Ok(self.dsc_ai(name, args, i)? == 0)
+    }
+
+    pub fn dsc_slice(&mut self, name: &str, args: &Vec<TValue>,
+                 pi: usize, li: usize)
+        -> Result<Option<Vec<u8>>, Flow> {
+        let len = self.dsc_ai(name, args, li)?;
+        if len < 0 || (len > 0 && self.dsc_null(name, args, pi)?) {
+            return Ok(None);
+        }
+        let ptr = self.need(name, args, pi)?;
+        match self.bytes_of_ptr(&ptr, len) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn dsc_fixed(&mut self, name: &str, args: &Vec<TValue>,
+                 i: usize, n: i64) -> Result<Vec<u8>, Flow> {
+        let ptr = self.need(name, args, i)?;
+        self.bytes_of_ptr(&ptr, n)
+    }
+
+    pub fn dsc_store(&mut self, name: &str, args: &Vec<TValue>,
+                 i: usize, ty: PrimType, v: i64)
+        -> Result<(), Flow> {
+        let ptr = self.need(name, args, i)?;
+        self.mem_store(&ptr, ty, &TValue::VInt(v))
+    }
+
+    pub fn dsc_store_f64(&mut self, name: &str, args: &Vec<TValue>,
+                     i: usize, v: f64) -> Result<(), Flow> {
+        let ptr = self.need(name, args, i)?;
+        self.mem_store(&ptr, PrimType::F64, &TValue::VFloat(v))
+    }
+
+    pub fn dsc_copy(&mut self, name: &str, args: &Vec<TValue>,
+                i: usize, data: &Vec<u8>) -> Result<(), Flow> {
+        let ptr = self.need(name, args, i)?;
+        let n = data.len() as i64;
+        self.bytes_to_ptr(&ptr, data, n)
+    }
+
+    // x509_write_out: out_len null -> 1; store len; cap -> 9;
+    // out null -> 1; else copy, 0.
+    pub fn dsc_write_out(&mut self, name: &str, args: &Vec<TValue>,
+                     out_i: usize, cap_i: usize, len_i: usize,
+                     data: &Vec<u8>) -> Result<i64, Flow> {
+        if self.dsc_null(name, args, len_i)? {
+            return Ok(1);
+        }
+        self.dsc_store(name, args, len_i, PrimType::U64,
+                       data.len() as i64)?;
+        if data.len() as i64 > self.dsc_ai(name, args, cap_i)? {
+            return Ok(9);
+        }
+        if self.dsc_null(name, args, out_i)? {
+            return Ok(1);
+        }
+        self.dsc_copy(name, args, out_i, data)?;
+        Ok(0)
+    }
+
+    // pg_copy_out: len stored if ptr non-null; len > cap -> 9;
+    // empty -> 0 even if out null; out null -> 1; else copy, 0.
+    pub fn dsc_pg_copy_out(&mut self, name: &str, args: &Vec<TValue>,
+                       data: &Vec<u8>, out_i: usize, cap_i: usize,
+                       len_i: usize) -> Result<i64, Flow> {
+        if !self.dsc_null(name, args, len_i)? {
+            self.dsc_store(name, args, len_i, PrimType::U64,
+                           data.len() as i64)?;
+        }
+        if data.len() as i64 > self.dsc_ai(name, args, cap_i)? {
+            return Ok(9);
+        }
+        if data.is_empty() {
+            return Ok(0);
+        }
+        if self.dsc_null(name, args, out_i)? {
+            return Ok(1);
+        }
+        self.dsc_copy(name, args, out_i, data)?;
+        Ok(0)
+    }
+
+    // my_out_str: either out ptr null -> -22; else interned ptr+len.
+    pub fn dsc_my_out_str(&mut self, name: &str, args: &Vec<TValue>,
+                      data: &Vec<u8>, ptr_i: usize, len_i: usize)
+        -> Result<i64, Flow> {
+        if self.dsc_null(name, args, ptr_i)?
+            || self.dsc_null(name, args, len_i)? {
+            return Ok(-22);
+        }
+        let text = self.intern_text(data)?;
+        let ptr = self.need(name, args, ptr_i)?;
+        self.mem_store(&ptr, PrimType::Ptr, &text)?;
+        self.dsc_store(name, args, len_i, PrimType::U64,
+                       data.len() as i64)?;
+        Ok(0)
+    }
+
+    pub fn dsc_alloc_handle(&mut self) -> i64 {
+        let h = self.next_handle;
+        self.next_handle += 1;
+        h
+    }
+}
+
+// ---------- crypto / bcrypt / keyring arms ----------
+
+impl Interp {
+    pub fn dsc_ecdsa_verify_arm(&mut self, name: &str,
+                            args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let prehashed = name == sa_base::__INTERN_73
+            || name == sa_base::__INTERN_41;
+        let p384 = name == sa_base::__INTERN_123
+            || name == sa_base::__INTERN_41;
+        let out_i: usize = if prehashed { 3 } else { 4 };
+        let sig_i: usize = if prehashed { 2 } else { 3 };
+        let size: usize = if p384 { 48 } else { 32 };
+        if self.dsc_null(name, args, out_i)? {
+            return Ok(TValue::VInt(1));
+        }
+        self.dsc_store(name, args, out_i, PrimType::U32, 0)?;
+        let mlen = if prehashed {
+            size as i64
+        } else {
+            self.dsc_ai(name, args, 2)?
+        };
+        if self.dsc_null(name, args, 0)?
+            || self.dsc_null(name, args, sig_i)? || mlen < 0
+            || (mlen > 0 && self.dsc_null(name, args, 1)?) {
+            return Ok(TValue::VInt(1));
+        }
+        let pk = match self.dsc_fixed(name, args, 0,
+                                      (size * 2) as i64) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let msg = match self.dsc_fixed(name, args, 1, mlen) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let sig = match self.dsc_fixed(name, args, sig_i,
+                                       (size * 2) as i64) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let digest = if prehashed {
+            msg
+        } else if p384 {
+            nhc_sha384(&msg)
+        } else {
+            nhc_sha256(&msg)
+        };
+        let valid = if p384 {
+            ecdsa_verify(&p384_p(), &p384_b(), &p384_n(),
+                         &p384_gx(), &p384_gy(), &pk, &digest,
+                         &sig, size)
+        } else {
+            ecdsa_verify(&p256_p(), &p256_b(), &p256_n(),
+                         &p256_gx(), &p256_gy(), &pk, &digest,
+                         &sig, size)
+        };
+        match valid {
+            None => Ok(TValue::VInt(1)),
+            Some(v) => {
+                if v {
+                    self.dsc_store(name, args, out_i,
+                                   PrimType::U32, 1)?;
+                }
+                Ok(TValue::VInt(0))
+            }
+        }
+    }
+
+    pub fn dsc_ecdsa_sign_arm(&mut self, name: &str,
+                          args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let mlen = self.dsc_ai(name, args, 2)?;
+        if self.dsc_null(name, args, 0)?
+            || self.dsc_null(name, args, 3)? || mlen < 0
+            || (mlen > 0 && self.dsc_null(name, args, 1)?) {
+            return Ok(TValue::VInt(1));
+        }
+        let priv_bytes = match self.dsc_fixed(name, args, 0, 32) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let msg = match self.dsc_fixed(name, args, 1, mlen) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let n = p256_n();
+        let priv_key = fe_from_be(&priv_bytes, 0, 8);
+        if fe_is_zero(&priv_key) || fe_cmp(&priv_key, &n) >= 0 {
+            return Ok(TValue::VInt(1));
+        }
+        let digest = nhc_sha256(&msg);
+        let e0 = fe_from_be(&digest, 0, 8);
+        let e = if fe_cmp(&e0, &n) >= 0 {
+            fe_sub_raw(&e0, &n).0
+        } else {
+            e0
+        };
+        let h1 = fe_to_be(&e);
+        let mut v: Vec<u8> = vec![1u8; 32];
+        let mut k: Vec<u8> = vec![0u8; 32];
+        let mut seed = v.clone();
+        seed.push(0);
+        seed = dsc_cat(&seed, &priv_bytes);
+        seed = dsc_cat(&seed, &h1);
+        k = nhc_hmac(64, 256, &k, &seed);
+        v = nhc_hmac(64, 256, &k, &v);
+        let mut seed2 = v.clone();
+        seed2.push(1);
+        seed2 = dsc_cat(&seed2, &priv_bytes);
+        seed2 = dsc_cat(&seed2, &h1);
+        k = nhc_hmac(64, 256, &k, &seed2);
+        v = nhc_hmac(64, 256, &k, &v);
+        let two = fe_from_hex(
+            "0000000000000000000000000000000000000000000000000000000000000002");
+        loop {
+            v = nhc_hmac(64, 256, &k, &v);
+            let nonce = fe_from_be(&v, 0, 8);
+            let mut retry = fe_is_zero(&nonce)
+                || fe_cmp(&nonce, &n) >= 0;
+            if !retry {
+                let pt = ec_mul(&p256_p(), &nonce,
+                                &(p256_gx(), p256_gy(),
+                                  fe_one(8)));
+                if fe_is_zero(&pt.2) {
+                    retry = true;
+                } else {
+                    let p_minus_2 =
+                        fe_sub_raw(&p256_p(), &two).0;
+                    let zinv = fe_powmod(&p256_p(), &pt.2,
+                                         &p_minus_2);
+                    let x_aff = fe_mulmod(
+                        &p256_p(), &pt.0,
+                        &fe_mulmod(&p256_p(), &zinv, &zinv));
+                    let r = if fe_cmp(&x_aff, &n) >= 0 {
+                        fe_sub_raw(&x_aff, &n).0
+                    } else {
+                        x_aff
+                    };
+                    if fe_is_zero(&r) {
+                        retry = true;
+                    } else {
+                        let n_minus_2 =
+                            fe_sub_raw(&n, &two).0;
+                        let kinv = fe_powmod(&n, &nonce,
+                                             &n_minus_2);
+                        let s = fe_mulmod(
+                            &n, &kinv,
+                            &fe_addmod(&n, &e,
+                                       &fe_mulmod(&n, &r,
+                                                  &priv_key)));
+                        if fe_is_zero(&s) {
+                            retry = true;
+                        } else {
+                            let sig = dsc_cat(&fe_to_be(&r),
+                                              &fe_to_be(&s));
+                            match self.dsc_copy(name, args, 3,
+                                                &sig) {
+                                Ok(()) => {
+                                    return Ok(TValue::VInt(0));
+                                }
+                                Err(_) => {
+                                    return Ok(TValue::VInt(1));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if retry {
+                let mut upd = v.clone();
+                upd.push(0);
+                k = nhc_hmac(64, 256, &k, &upd);
+                v = nhc_hmac(64, 256, &k, &v);
+            }
+        }
+    }
+
+    pub fn dsc_aes_gcm_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let encrypt = name == sa_base::__INTERN_814;
+        let klen = self.dsc_ai(name, args, 1)?;
+        let alen = self.dsc_ai(name, args, 4)?;
+        let dlen = self.dsc_ai(name, args, 6)?;
+        let cap = self.dsc_ai(name, args, 8)?;
+        if (klen > 0 && self.dsc_null(name, args, 0)?)
+            || self.dsc_null(name, args, 2)? || alen < 0
+            || (alen > 0 && self.dsc_null(name, args, 3)?)
+            || dlen < 0
+            || (dlen > 0 && self.dsc_null(name, args, 5)?)
+            || self.dsc_null(name, args, 9)? {
+            return Ok(TValue::VInt(1));
+        }
+        if !encrypt && dlen < 16 {
+            return Ok(TValue::VInt(1));
+        }
+        let out_len = if encrypt { dlen + 16 } else { dlen - 16 };
+        self.dsc_store(name, args, 9, PrimType::U64, out_len)?;
+        if out_len > cap {
+            return Ok(TValue::VInt(9));
+        }
+        if self.dsc_null(name, args, 7)? {
+            return Ok(TValue::VInt(1));
+        }
+        if klen != 16 && klen != 32 {
+            return Ok(TValue::VInt(1));
+        }
+        let key = match self.dsc_fixed(name, args, 0, klen) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let nonce = match self.dsc_fixed(name, args, 2, 12) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let aad = match self.dsc_fixed(name, args, 3, alen) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let data = match self.dsc_fixed(name, args, 5, dlen) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        if encrypt {
+            let (ct, tag) =
+                aes_gcm_crypt(&key, &nonce, &aad, &data, true);
+            let out = dsc_cat(&ct, &tag);
+            match self.dsc_copy(name, args, 7, &out) {
+                Ok(()) => Ok(TValue::VInt(0)),
+                Err(_) => Ok(TValue::VInt(1)),
+            }
+        } else {
+            let body = dsc_sub(&data, 0, (dlen - 16) as usize);
+            let want = dsc_sub(&data, (dlen - 16) as usize, 16);
+            let (pt, tag) =
+                aes_gcm_crypt(&key, &nonce, &aad, &body, false);
+            if tag != want {
+                return Ok(TValue::VInt(4));
+            }
+            match self.dsc_copy(name, args, 7, &pt) {
+                Ok(()) => Ok(TValue::VInt(0)),
+                Err(_) => Ok(TValue::VInt(1)),
+            }
+        }
+    }
+
+    pub fn dsc_rsa_verify_arm(&mut self, name: &str,
+                          args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        if self.dsc_null(name, args, 7)? {
+            return Ok(TValue::VInt(1));
+        }
+        self.dsc_store(name, args, 7, PrimType::U32, 0)?;
+        let klen = self.dsc_ai(name, args, 1)?;
+        let dlen = self.dsc_ai(name, args, 4)?;
+        let slen = self.dsc_ai(name, args, 6)?;
+        if klen < 0 || dlen < 0 || slen < 0
+            || (klen > 0 && self.dsc_null(name, args, 0)?)
+            || (dlen > 0 && self.dsc_null(name, args, 3)?)
+            || (slen > 0 && self.dsc_null(name, args, 5)?) {
+            return Ok(TValue::VInt(1));
+        }
+        let (want_dlen, prefix) =
+            match rsa_hash_alg(self.dsc_ai(name, args, 2)?) {
+                Some(v) => v,
+                None => return Ok(TValue::VInt(1)),
+            };
+        if dlen != want_dlen as i64 {
+            return Ok(TValue::VInt(1));
+        }
+        let key = match self.dsc_fixed(name, args, 0, klen) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let (n_bytes, e_bytes) = match rsa_parse_public(&key) {
+            Some(v) => v,
+            None => return Ok(TValue::VInt(1)),
+        };
+        let k = n_bytes.len();
+        if k < prefix.len() + want_dlen + 11 || k > 512 {
+            return Ok(TValue::VInt(1));
+        }
+        if slen != k as i64 {
+            return Ok(TValue::VInt(0));
+        }
+        let sig = match self.dsc_fixed(name, args, 5, slen) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let digest = match self.dsc_fixed(name, args, 3, dlen) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let n = bn_of_bytes(&n_bytes);
+        let s = bn_resize(&bn_of_bytes(&sig), n.len());
+        if bn_cmp(&s, &n) >= 0 {
+            return Ok(TValue::VInt(0));
+        }
+        let m = bn_modexp(&s, &e_bytes, &n);
+        let em = bn_to_bytes(&m, k);
+        let expect = rsa_emsa_encode(k, &prefix, &digest);
+        if em == expect {
+            self.dsc_store(name, args, 7, PrimType::U32, 1)?;
+        }
+        Ok(TValue::VInt(0))
+    }
+
+    pub fn dsc_rsa_sign_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let klen = self.dsc_ai(name, args, 1)?;
+        let dlen = self.dsc_ai(name, args, 4)?;
+        let cap = self.dsc_ai(name, args, 6)?;
+        if klen < 0 || dlen < 0
+            || (klen > 0 && self.dsc_null(name, args, 0)?)
+            || (dlen > 0 && self.dsc_null(name, args, 3)?)
+            || self.dsc_null(name, args, 7)? {
+            return Ok(TValue::VInt(1));
+        }
+        let (want_dlen, prefix) =
+            match rsa_hash_alg(self.dsc_ai(name, args, 2)?) {
+                Some(v) => v,
+                None => return Ok(TValue::VInt(1)),
+            };
+        if dlen != want_dlen as i64 {
+            return Ok(TValue::VInt(1));
+        }
+        let key = match self.dsc_fixed(name, args, 0, klen) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let (n_bytes, d_bytes) = match rsa_parse_private(&key) {
+            Some(v) => v,
+            None => return Ok(TValue::VInt(1)),
+        };
+        let k = n_bytes.len();
+        if k < prefix.len() + want_dlen + 11 || k > 512 {
+            return Ok(TValue::VInt(1));
+        }
+        let digest = match self.dsc_fixed(name, args, 3, dlen) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let em = rsa_emsa_encode(k, &prefix, &digest);
+        let n = bn_of_bytes(&n_bytes);
+        let m = bn_resize(&bn_of_bytes(&em), n.len());
+        let s = bn_modexp(&m, &d_bytes, &n);
+        let sig = bn_to_bytes(&s, k);
+        self.dsc_store(name, args, 7, PrimType::U64, k as i64)?;
+        if k as i64 > cap {
+            return Ok(TValue::VInt(9));
+        }
+        if self.dsc_null(name, args, 5)? {
+            return Ok(TValue::VInt(1));
+        }
+        match self.dsc_copy(name, args, 5, &sig) {
+            Ok(()) => Ok(TValue::VInt(0)),
+            Err(_) => Ok(TValue::VInt(1)),
+        }
+    }
+
+    pub fn dsc_rsa_oaep_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        if self.dsc_null(name, args, 8)? {
+            return Ok(TValue::VInt(1));
+        }
+        self.dsc_store(name, args, 8, PrimType::U64, 0)?;
+        let klen = self.dsc_ai(name, args, 1)?;
+        let llen = self.dsc_ai(name, args, 3)?;
+        let clen = self.dsc_ai(name, args, 5)?;
+        let cap = self.dsc_ai(name, args, 7)?;
+        if klen < 0 || llen < 0 || clen < 0
+            || (klen > 0 && self.dsc_null(name, args, 0)?)
+            || (llen > 0 && self.dsc_null(name, args, 2)?)
+            || (clen > 0 && self.dsc_null(name, args, 4)?) {
+            return Ok(TValue::VInt(1));
+        }
+        let key = match self.dsc_fixed(name, args, 0, klen) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let (n_bytes, d_bytes) = match rsa_parse_private(&key) {
+            Some(v) => v,
+            None => return Ok(TValue::VInt(1)),
+        };
+        let k = n_bytes.len();
+        if clen != k as i64 || k < 66 || k > 512 {
+            return Ok(TValue::VInt(4));
+        }
+        let label = match self.dsc_fixed(name, args, 2, llen) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let ct = match self.dsc_fixed(name, args, 4, clen) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let n = bn_of_bytes(&n_bytes);
+        let c = bn_resize(&bn_of_bytes(&ct), n.len());
+        if bn_cmp(&c, &n) >= 0 {
+            return Ok(TValue::VInt(4));
+        }
+        let m = bn_modexp(&c, &d_bytes, &n);
+        let em = bn_to_bytes(&m, k);
+        if em[0] != 0 {
+            return Ok(TValue::VInt(4));
+        }
+        let masked_seed = dsc_sub(&em, 1, 32);
+        let masked_db = dsc_sub(&em, 33, k - 33);
+        let seed = dsc_xor(&masked_seed,
+                           &dsc_mgf1_sha256(&masked_db, 32));
+        let db = dsc_xor(&masked_db,
+                         &dsc_mgf1_sha256(&seed, k - 33));
+        if dsc_sub(&db, 0, 32) != nhc_sha256(&label) {
+            return Ok(TValue::VInt(4));
+        }
+        let mut sep: i64 = -1;
+        let mut bad = false;
+        let mut i: usize = 32;
+        while i < db.len() {
+            if sep < 0 {
+                if db[i] == 1 {
+                    sep = i as i64;
+                } else if db[i] != 0 {
+                    bad = true;
+                }
+            }
+            i += 1;
+        }
+        if bad || sep < 0 {
+            return Ok(TValue::VInt(4));
+        }
+        let msg = dsc_sub(&db, (sep + 1) as usize,
+                          db.len() - (sep + 1) as usize);
+        self.dsc_store(name, args, 8, PrimType::U64,
+                       msg.len() as i64)?;
+        if msg.len() as i64 > cap {
+            return Ok(TValue::VInt(9));
+        }
+        if self.dsc_null(name, args, 6)? {
+            return Ok(TValue::VInt(1));
+        }
+        match self.dsc_copy(name, args, 6, &msg) {
+            Ok(()) => Ok(TValue::VInt(0)),
+            Err(_) => Ok(TValue::VInt(1)),
+        }
+    }
+}

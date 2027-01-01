@@ -1,0 +1,802 @@
+// sart round17 line5 regen: sa_emit::builtins piece 88/197
+use super::*;
+    pub const T4_0085_6: &str = r#"    cmp rdx, 1
+    je .Lt_puv_invalid
+    mov rdi, [rbx+8]
+    mov rsi, r12
+    lea rdx, [r13-1]
+    mov ecx, 1
+    call .Lt_walk_parent
+    test rax, rax
+    jz .Lt_puv_invalid
+    mov [rsp+16], rax
+    mov rcx, r13
+    dec rcx
+    shl rcx, 4
+    mov [rsp+24], rcx
+    mov rdi, rax
+    mov rsi, [r12+rcx]
+    mov rdx, [r12+rcx+8]
+    call .Lt_find_entry
+    test rax, rax
+    jz .Lt_puv_create
+    mov rdi, [rax+16]
+    mov rsi, r14
+    call .Lt_append
+    jmp .Lt_puv_done
+.Lt_puv_create:
+    mov edi, 6
+    call .Lt_new_node
+    test rax, rax
+    jz .Lt_puv_invalid
+    test r15, r15
+    jz .Lt_puv_arr_ready
+    or qword ptr [rax+56], 1
+.Lt_puv_arr_ready:
+    mov rdi, rax
+    mov rsi, r14
+    push rax
+    call .Lt_append
+    pop rcx
+    mov rax, [rsp+24]
+    mov rdi, [rsp+16]
+    mov rsi, [r12+rax]
+    mov rdx, [r12+rax+8]
+    call .Lt_insert_value
+.Lt_puv_done:
+    mov rdi, rbx
+    call .Lt_touch
+    xor eax, eax
+    jmp .Lt_puv_ret
+.Lt_puv_invalid:
+    mov eax, 1
+.Lt_puv_ret:
+    add rsp, 32
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+# rdi slot, rsi path, rdx pathlen -> rax status (set_table)
+.Lt_set_table_at:
+    push rbx
+    push r12
+    push r13
+    push r14
+    sub rsp, 8
+    mov rbx, rdi
+    mov rdi, rsi
+    mov rsi, rdx
+    call .Lt_split_path
+    test rdx, rdx
+    jz .Lt_sta_invalid
+    mov r12, rax
+    mov r13, rdx
+    mov rdi, [rbx+8]
+    mov rsi, r12
+    lea rdx, [r13-1]
+    xor ecx, ecx
+    call .Lt_walk_parent
+    cmp rdx, 1
+    je .Lt_sta_invalid
+    mov rdi, [rbx+8]
+    mov rsi, r12
+    lea rdx, [r13-1]
+    mov ecx, 1
+    call .Lt_walk_parent
+    test rax, rax
+    jz .Lt_sta_invalid
+    mov r14, rax
+    mov rcx, r13
+    dec rcx
+    shl rcx, 4
+    mov [rsp], rcx
+    mov rdi, r14
+    mov rsi, [r12+rcx]
+    mov rdx, [r12+rcx+8]
+    call .Lt_find_entry
+    test rax, rax
+    jz .Lt_sta_create
+    cmp qword ptr [rax+16], 0
+    je .Lt_sta_invalid
+    mov rax, [rax+16]
+    cmp qword ptr [rax], 7
+    jne .Lt_sta_invalid
+    jmp .Lt_sta_done
+.Lt_sta_create:
+    mov edi, 1
+    call .Lt_new_table
+    test rax, rax
+    jz .Lt_sta_invalid
+    mov rcx, [rsp]
+    mov rdi, r14
+    mov rsi, [r12+rcx]
+    mov rdx, [r12+rcx+8]
+    mov rcx, rax
+    call .Lt_insert_value
+.Lt_sta_done:
+    mov rdi, rbx
+    call .Lt_touch
+    xor eax, eax
+    jmp .Lt_sta_ret
+.Lt_sta_invalid:
+    mov eax, 1
+.Lt_sta_ret:
+    add rsp, 8
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+# rdi slot, rsi path, rdx pathlen -> rax status (remove)
+.Lt_remove_at:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 16
+    mov rbx, rdi
+    mov rdi, rsi
+    mov rsi, rdx
+    call .Lt_split_path
+    test rdx, rdx
+    jz .Lt_rm_invalid
+    mov r12, rax
+    mov r13, rdx
+    mov r14, [rbx+8]
+    mov qword ptr [rsp], 0
+.Lt_rm_loop:
+    mov rax, [rsp]
+    inc rax
+    cmp rax, r13
+    jae .Lt_rm_final
+    mov rcx, [rsp]
+    shl rcx, 4
+    mov rdi, r14
+    mov rsi, [r12+rcx]
+    mov rdx, [r12+rcx+8]
+    call .Lt_find_entry
+    test rax, rax
+    jz .Lt_rm_notfound
+    mov r15, [rax+16]
+    cmp qword ptr [r15], 7
+    je .Lt_rm_table
+    cmp qword ptr [r15], 6
+    jne .Lt_rm_notfound
+    mov rax, [rsp]
+    inc rax
+    shl rax, 4
+    mov rdi, [r12+rax]
+    mov rsi, [r12+rax+8]
+    call .Lt_parse_index
+    test rdx, rdx
+    jz .Lt_rm_notfound
+    cmp rax, [r15+40]
+    jae .Lt_rm_notfound
+    mov [rsp+8], rax
+    mov rcx, [rsp]
+    add rcx, 2
+    cmp rcx, r13
+    je .Lt_rm_array_elem
+    mov rcx, [r15+32]
+    mov rax, [rcx+rax*8]
+    cmp qword ptr [rax], 7
+    jne .Lt_rm_notfound
+    mov r14, rax
+    add qword ptr [rsp], 2
+    jmp .Lt_rm_loop
+.Lt_rm_table:
+    mov r14, r15
+    inc qword ptr [rsp]
+    jmp .Lt_rm_loop
+.Lt_rm_array_elem:
+    mov rdi, r15
+    mov rsi, [rsp+8]
+    call .Lt_remove_child
+    jmp .Lt_rm_done
+.Lt_rm_final:
+    mov rcx, r13
+    dec rcx
+    shl rcx, 4
+    mov rdi, r14
+    mov rsi, [r12+rcx]
+    mov rdx, [r12+rcx+8]
+    call .Lt_find_entry_idx
+    test rax, rax
+    jz .Lt_rm_notfound
+    mov rdi, r14
+    mov rsi, rdx
+    call .Lt_remove_child
+.Lt_rm_done:
+    mov rdi, rbx
+    call .Lt_touch
+    xor eax, eax
+    jmp .Lt_rm_ret
+.Lt_rm_invalid:
+    mov eax, 1
+    jmp .Lt_rm_ret
+.Lt_rm_notfound:
+    mov eax, 3
+.Lt_rm_ret:
+    add rsp, 16
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+# rdi node, rsi index: shift children left, decrement count
+.Lt_remove_child:
+    mov rcx, [rdi+32]
+    mov rax, rsi
+.Lt_rc_loop:
+    lea rdx, [rax+1]
+    cmp rdx, [rdi+40]
+    jae .Lt_rc_done
+    mov rdx, [rcx+rdx*8]
+    mov [rcx+rax*8], rdx
+    inc rax
+    jmp .Lt_rc_loop
+.Lt_rc_done:
+    dec qword ptr [rdi+40]
+    ret
+    jmp .Lt_ser_data_skip
+.Lt_ser_true: .byte 4
+    .ascii "true"
+.Lt_ser_false: .byte 5
+    .ascii "false"
+.Lt_ser_nan: .byte 3
+    .ascii "nan"
+.Lt_ser_inf: .byte 3
+    .ascii "inf"
+.Lt_ser_ninf: .byte 4
+    .ascii "-inf"
+.Lt_ser_eq: .byte 3
+    .ascii " = "
+.Lt_ser_comma: .byte 2
+    .ascii ", "
+.Lt_ser_data_skip:
+# rdi len-prefixed static string -> append to builder
+.Lt_ser_static:
+    movzx esi, byte ptr [rdi]
+    inc rdi
+    jmp .Lt_bld_bytes
+# rdi ptr, rsi len -> rax 1 if bare key
+.Lt_is_bare_key:
+    test rsi, rsi
+    jz .Lt_bk_no
+    xor ecx, ecx
+.Lt_bk_loop:
+    cmp rcx, rsi
+    jae .Lt_bk_yes
+    movzx eax, byte ptr [rdi+rcx]
+    cmp eax, 65
+    jb .Lt_bk_digit
+    cmp eax, 90
+    jbe .Lt_bk_next
+    cmp eax, 97
+    jb .Lt_bk_us
+    cmp eax, 122
+    jbe .Lt_bk_next
+    jmp .Lt_bk_no
+.Lt_bk_digit:
+    cmp eax, 48
+    jb .Lt_bk_dash
+    cmp eax, 57
+    jbe .Lt_bk_next
+    jmp .Lt_bk_no
+.Lt_bk_us:
+    cmp eax, 95
+    je .Lt_bk_next
+    jmp .Lt_bk_no
+.Lt_bk_dash:
+    cmp eax, 45
+    jne .Lt_bk_no
+.Lt_bk_next:
+    inc rcx
+    jmp .Lt_bk_loop
+.Lt_bk_yes:
+    mov eax, 1
+    ret
+.Lt_bk_no:
+    xor eax, eax
+    ret
+# escaped length of one byte in eax -> rax
+.Lt_escape_len_byte:
+    cmp eax, 34
+    je .Lt_elb_2
+    cmp eax, 92
+    je .Lt_elb_2
+    cmp eax, 8
+    je .Lt_elb_2
+    cmp eax, 9
+    je .Lt_elb_2
+    cmp eax, 10
+    je .Lt_elb_2
+    cmp eax, 12
+    je .Lt_elb_2
+    cmp eax, 13
+    je .Lt_elb_2
+    cmp eax, 32
+    jb .Lt_elb_6
+    cmp eax, 127
+    je .Lt_elb_6
+    mov eax, 1
+    ret
+.Lt_elb_2:
+    mov eax, 2
+    ret
+.Lt_elb_6:
+    mov eax, 6
+    ret
+# rdi ptr, rsi len -> rax escaped length
+.Lt_escape_len:
+    xor ecx, ecx
+    xor r8d, r8d
+.Lt_el_loop:
+    cmp rcx, rsi
+    jae .Lt_el_done
+    movzx eax, byte ptr [rdi+rcx]
+    push rcx
+    push rsi
+    push rdi
+    call .Lt_escape_len_byte
+    pop rdi
+    pop rsi
+    pop rcx
+    add r8, rax
+    inc rcx
+    jmp .Lt_el_loop
+.Lt_el_done:
+    mov rax, r8
+    ret
+# append escaped byte (edi) to builder
+.Lt_ser_escape_byte:
+    push rbx
+    mov rbx, rdi
+    cmp ebx, 34
+    je .Lt_seb_quote
+    cmp ebx, 92
+    je .Lt_seb_back
+    cmp ebx, 8
+    je .Lt_seb_b
+    cmp ebx, 9
+    je .Lt_seb_t
+    cmp ebx, 10
+    je .Lt_seb_n
+    cmp ebx, 12
+    je .Lt_seb_f
+    cmp ebx, 13
+    je .Lt_seb_r
+    cmp ebx, 32
+    jb .Lt_seb_u
+    cmp ebx, 127
+    je .Lt_seb_u
+    mov rdi, rbx
+    call .Lt_bld_char
+    jmp .Lt_seb_done
+.Lt_seb_quote:
+    mov edi, 92
+    call .Lt_bld_char
+    mov edi, 34
+    call .Lt_bld_char
+    jmp .Lt_seb_done
+.Lt_seb_back:
+    mov edi, 92
+    call .Lt_bld_char
+    mov edi, 92
+    call .Lt_bld_char
+    jmp .Lt_seb_done
+.Lt_seb_b:
+    mov edi, 92
+    call .Lt_bld_char
+    mov edi, 98
+    call .Lt_bld_char
+    jmp .Lt_seb_done
+.Lt_seb_t:
+    mov edi, 92
+    call .Lt_bld_char
+    mov edi, 116
+    call .Lt_bld_char
+    jmp .Lt_seb_done
+.Lt_seb_n:
+    mov edi, 92
+    call .Lt_bld_char
+    mov edi, 110
+    call .Lt_bld_char
+    jmp .Lt_seb_done
+.Lt_seb_f:
+    mov edi, 92
+    call .Lt_bld_char
+    mov edi, 102
+    call .Lt_bld_char
+    jmp .Lt_seb_done
+.Lt_seb_r:
+    mov edi, 92
+    call .Lt_bld_char
+    mov edi, 114
+    call .Lt_bld_char
+    jmp .Lt_seb_done
+.Lt_seb_u:
+    mov edi, 92
+    call .Lt_bld_char
+    mov edi, 117
+    call .Lt_bld_char
+    mov edi, 48
+    call .Lt_bld_char
+    call .Lt_bld_char
+    mov rdi, rbx
+    shr rdi, 4
+    and rdi, 15
+    cmp rdi, 9
+    jbe .Lt_seb_hi_digit
+    add rdi, 55
+    jmp .Lt_seb_hi
+.Lt_seb_hi_digit:
+    add rdi, 48
+.Lt_seb_hi:
+    call .Lt_bld_char
+    mov rdi, rbx
+    and rdi, 15
+    cmp rdi, 9
+    jbe .Lt_seb_lo_digit
+    add rdi, 55
+    jmp .Lt_seb_lo
+.Lt_seb_lo_digit:
+    add rdi, 48
+.Lt_seb_lo:
+    call .Lt_bld_char
+.Lt_seb_done:
+    pop rbx
+    ret
+# rdi ptr, rsi len: append escaped to builder
+.Lt_ser_escape:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    xor r13d, r13d
+.Lt_se_loop:
+    cmp r13, r12
+    jae .Lt_se_done
+    movzx edi, byte ptr [rbx+r13]
+    call .Lt_ser_escape_byte
+    inc r13
+    jmp .Lt_se_loop
+.Lt_se_done:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+# rdi key, rsi len: append key text to builder
+.Lt_ser_key:
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    call .Lt_is_bare_key
+    test rax, rax
+    jz .Lt_sk_quoted
+    mov rdi, rbx
+    mov rsi, r12
+    call .Lt_bld_bytes
+    jmp .Lt_sk_done
+.Lt_sk_quoted:
+    mov edi, 34
+    call .Lt_bld_char
+    mov rdi, rbx
+    mov rsi, r12
+    call .Lt_ser_escape
+    mov edi, 34
+    call .Lt_bld_char
+.Lt_sk_done:
+    pop r12
+    pop rbx
+    ret
+# rdi key, rsi len -> rax key text length
+.Lt_key_text_len:
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    call .Lt_is_bare_key
+    test rax, rax
+    jnz .Lt_ktl_bare
+    mov rdi, rbx
+    mov rsi, r12
+    call .Lt_escape_len
+    add rax, 2
+    jmp .Lt_ktl_done
+.Lt_ktl_bare:
+    mov rax, r12
+.Lt_ktl_done:
+    pop r12
+    pop rbx
+    ret
+# rdi dst, rsi key, rdx len -> rax written
+# (writes via a scratch builder swap: save/restore builder state)
+.Lt_key_text_write:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 24
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov rax, [rip + sa_toml_bld_ptr]
+    mov [rsp], rax
+    mov rax, [rip + sa_toml_bld_len]
+    mov [rsp+8], rax
+    mov rax, [rip + sa_toml_bld_cap]
+    mov [rsp+16], rax
+    mov [rip + sa_toml_bld_ptr], rbx
+    mov qword ptr [rip + sa_toml_bld_len], 0
+    mov rax, 0x4000000000000000
+    mov [rip + sa_toml_bld_cap], rax
+    mov rdi, r12
+    mov rsi, r13
+    call .Lt_ser_key
+    mov r14, [rip + sa_toml_bld_len]
+    mov rax, [rsp]
+    mov [rip + sa_toml_bld_ptr], rax
+    mov rax, [rsp+8]
+    mov [rip + sa_toml_bld_len], rax
+    mov rax, [rsp+16]
+    mov [rip + sa_toml_bld_cap], rax
+    mov rax, r14
+    add rsp, 24
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+# rdi prefix, rsi plen, rdx key, rcx klen -> rax ptr, rdx len
+.Lt_prefix_join:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 16
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov rdi, rdx
+    mov rsi, rcx
+    call .Lt_key_text_len
+    mov r15, rax
+    lea rdi, [r12+r15+2]
+    call .Lt_alloc
+    test rax, rax
+    jz .Lt_pj_fail
+    mov [rsp], rax
+    xor ecx, ecx
+.Lt_pj_copy:
+    cmp rcx, r12
+    jae .Lt_pj_dot
+    movzx edx, byte ptr [rbx+rcx]
+    mov [rax+rcx], dl
+    inc rcx
+    jmp .Lt_pj_copy
+.Lt_pj_dot:
+    test r12, r12
+    jz .Lt_pj_key
+    mov byte ptr [rax+rcx], 46
+    inc rcx
+.Lt_pj_key:
+    mov [rsp+8], rcx
+    lea rdi, [rax+rcx]
+    mov rsi, r13
+    mov rdx, r14
+    call .Lt_key_text_write
+    mov rdx, [rsp+8]
+    add rdx, rax
+    mov rax, [rsp]
+    jmp .Lt_pj_ret
+.Lt_pj_fail:
+    xor eax, eax
+    xor edx, edx
+.Lt_pj_ret:
+    add rsp, 16
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+# rdi i64 value: append decimal to builder
+.Lt_ser_i64:
+    push rbx
+    sub rsp, 48
+    mov rbx, rdi
+    test rbx, rbx
+    jns .Lt_si_pos
+    mov edi, 45
+    call .Lt_bld_char
+    neg rbx
+.Lt_si_pos:
+    mov rdi, rbx
+    lea rsi, [rsp+8]
+    call .Lt_write_u64
+    lea rdi, [rsp+8]
+    mov rsi, rax
+    call .Lt_bld_bytes
+    add rsp, 48
+    pop rbx
+    ret
+# rdi f64 bits: append TOML float text to builder
+.Lt_ser_f64:
+    push rbx
+    sub rsp, 160
+    mov rbx, rdi
+    mov rax, rbx
+    mov rcx, 0x7FF0000000000000
+    and rax, rcx
+    cmp rax, rcx
+    jne .Lt_sf_finite
+    mov rax, rbx
+    mov rcx, 0x000FFFFFFFFFFFFF
+    and rax, rcx
+    test rax, rax
+    jnz .Lt_sf_nan
+    test rbx, rbx
+    js .Lt_sf_ninf
+    lea rdi, [rip + .Lt_ser_inf]
+    call .Lt_ser_static
+    jmp .Lt_sf_done
+.Lt_sf_ninf:
+    lea rdi, [rip + .Lt_ser_ninf]
+    call .Lt_ser_static
+    jmp .Lt_sf_done
+.Lt_sf_nan:
+    lea rdi, [rip + .Lt_ser_nan]
+    call .Lt_ser_static
+    jmp .Lt_sf_done
+.Lt_sf_finite:
+    mov rdi, rbx
+    lea r10, [rsp+8]
+    call .Lsa_f64_shortest_core
+    mov rdi, r10
+    mov rsi, r11
+    call .Lt_bld_bytes
+.Lt_sf_done:
+    add rsp, 160
+    pop rbx
+    ret
+# rdi node: append value form to builder
+.Lt_ser_value:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov rax, [rbx]
+    cmp rax, 1
+    je .Lt_serv_string
+    cmp rax, 5
+    je .Lt_serv_datetime
+    cmp rax, 2
+    je .Lt_serv_int
+    cmp rax, 3
+    je .Lt_serv_float
+    cmp rax, 4
+    je .Lt_serv_bool
+    cmp rax, 6
+    je .Lt_serv_array
+    cmp rax, 7
+    je .Lt_serv_table
+    jmp .Lt_serv_done
+.Lt_serv_string:
+    mov edi, 34
+    call .Lt_bld_char
+    mov rdi, [rbx+16]
+    mov rsi, [rbx+24]
+    call .Lt_ser_escape
+    mov edi, 34
+    call .Lt_bld_char
+    jmp .Lt_serv_done
+.Lt_serv_datetime:
+    mov rdi, [rbx+16]
+    mov rsi, [rbx+24]
+    call .Lt_bld_bytes
+    jmp .Lt_serv_done
+.Lt_serv_int:
+    mov rdi, [rbx+8]
+    call .Lt_ser_i64
+    jmp .Lt_serv_done
+.Lt_serv_float:
+    mov rdi, [rbx+8]
+    call .Lt_ser_f64
+    jmp .Lt_serv_done
+.Lt_serv_bool:
+    cmp qword ptr [rbx+8], 0
+    je .Lt_serv_false
+    lea rdi, [rip + .Lt_ser_true]
+    call .Lt_ser_static
+    jmp .Lt_serv_done
+.Lt_serv_false:
+    lea rdi, [rip + .Lt_ser_false]
+    call .Lt_ser_static
+    jmp .Lt_serv_done
+.Lt_serv_array:
+    mov edi, 91
+    call .Lt_bld_char
+    xor r12d, r12d
+.Lt_serv_array_loop:
+    cmp r12, [rbx+40]
+    jae .Lt_serv_array_end
+    test r12, r12
+    jz .Lt_serv_array_elem
+    lea rdi, [rip + .Lt_ser_comma]
+    call .Lt_ser_static
+.Lt_serv_array_elem:
+    mov rax, [rbx+32]
+    mov rdi, [rax+r12*8]
+    call .Lt_ser_value
+    inc r12
+    jmp .Lt_serv_array_loop
+.Lt_serv_array_end:
+    mov edi, 93
+    call .Lt_bld_char
+    jmp .Lt_serv_done
+.Lt_serv_table:
+    mov edi, 123
+    call .Lt_bld_char
+    xor r12d, r12d
+.Lt_serv_table_loop:
+    cmp r12, [rbx+40]
+    jae .Lt_serv_table_end
+    test r12, r12
+    jz .Lt_serv_table_elem
+    mov edi, 44
+    call .Lt_bld_char
+.Lt_serv_table_elem:
+    mov edi, 32
+    call .Lt_bld_char
+    mov rax, [rbx+32]
+    mov r13, [rax+r12*8]
+    mov rdi, [r13]
+    mov rsi, [r13+8]
+    call .Lt_ser_key
+    lea rdi, [rip + .Lt_ser_eq]
+    call .Lt_ser_static
+    mov rdi, [r13+16]
+    call .Lt_ser_value
+    inc r12
+    jmp .Lt_serv_table_loop
+.Lt_serv_table_end:
+    cmp qword ptr [rbx+40], 0
+    je .Lt_serv_table_close
+    mov edi, 32
+    call .Lt_bld_char
+.Lt_serv_table_close:
+    mov edi, 125
+    call .Lt_bld_char
+.Lt_serv_done:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+# rdi table, rsi prefix, rdx plen: append section form to builder
+.Lt_ser_table:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 32
+    mov rbx, rdi
+    mov [rsp], rsi
+    mov [rsp+8], rdx
+    xor r12d, r12d
+.Lt_sert_plain:
+    cmp r12, [rbx+40]
+    jae .Lt_sert_tables_init
+    mov rax, [rbx+32]
+    mov r13, [rax+r12*8]"#;

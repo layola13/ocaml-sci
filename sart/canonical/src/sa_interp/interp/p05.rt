@@ -1,0 +1,658 @@
+// sart round17 line5 regen: sa_interp::interp piece 5/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+#[derive(Clone, Drop)]
+pub enum RErr {
+    E(i32),
+    F(Flow),
+}
+
+unsafe extern "C" {
+    pub fn __errno_location() -> *mut i32;
+    pub fn dlsym(handle: *mut u8, name: *const u8) -> *mut u8;
+    pub fn open(path: *const u8, flags: i32, mode: i32) -> i32;
+    pub fn close(fd: i32) -> i32;
+    pub fn read(fd: i32, buf: *mut u8, n: usize) -> isize;
+    pub fn write(fd: i32, buf: *const u8, n: usize) -> isize;
+    pub fn lseek(fd: i32, off: i64, whence: i32) -> i64;
+    pub fn fsync(fd: i32) -> i32;
+    pub fn fdatasync(fd: i32) -> i32;
+    pub fn ftruncate(fd: i32, len: i64) -> i32;
+    pub fn truncate(path: *const u8, len: i64) -> i32;
+    pub fn unlink(path: *const u8) -> i32;
+    pub fn rename(a: *const u8, b: *const u8) -> i32;
+    pub fn mkdir(path: *const u8, mode: i32) -> i32;
+    pub fn rmdir(path: *const u8) -> i32;
+    pub fn chmod(path: *const u8, mode: i32) -> i32;
+    pub fn fchmod(fd: i32, mode: i32) -> i32;
+    pub fn chown(path: *const u8, uid: i32, gid: i32) -> i32;
+    pub fn fchown(fd: i32, uid: i32, gid: i32) -> i32;
+    pub fn chroot(path: *const u8) -> i32;
+    pub fn mkfifo(path: *const u8, mode: i32) -> i32;
+    pub fn link(a: *const u8, b: *const u8) -> i32;
+    pub fn symlink(a: *const u8, b: *const u8) -> i32;
+    pub fn readlink(path: *const u8, buf: *mut u8, n: usize) -> isize;
+    pub fn realpath(path: *const u8, buf: *mut u8) -> *mut u8;
+    pub fn access(path: *const u8, mode: i32) -> i32;
+    pub fn faccessat(dirfd: i32, path: *const u8, mode: i32,
+                 flags: i32) -> i32;
+    pub fn fchmodat(dirfd: i32, path: *const u8, mode: i32,
+                flags: i32) -> i32;
+    pub fn stat(path: *const u8, buf: *mut u8) -> i32;
+    pub fn lstat(path: *const u8, buf: *mut u8) -> i32;
+    pub fn fstat(fd: i32, buf: *mut u8) -> i32;
+    pub fn utimensat(dirfd: i32, path: *const u8, times: *const i64,
+                 flags: i32) -> i32;
+    pub fn opendir(path: *const u8) -> *mut u8;
+    pub fn readdir(dir: *mut u8) -> *mut u8;
+    pub fn closedir(dir: *mut u8) -> i32;
+    pub fn dup(fd: i32) -> i32;
+    pub fn dup2(a: i32, b: i32) -> i32;
+    pub fn dup3(a: i32, b: i32, flags: i32) -> i32;
+    pub fn fcntl(fd: i32, cmd: i32, arg: i64) -> i32;
+    pub fn pipe(fds: *mut i32) -> i32;
+    pub fn pipe2(fds: *mut i32, flags: i32) -> i32;
+    pub fn isatty(fd: i32) -> i32;
+    pub fn umask(mode: i32) -> i32;
+    pub fn chdir(path: *const u8) -> i32;
+    pub fn getcwd(buf: *mut u8, n: usize) -> *mut u8;
+    pub fn fork() -> i32;
+    pub fn execve(path: *const u8, argv: *const *const u8,
+              envp: *const *const u8) -> i32;
+    pub fn execvpe(file: *const u8, argv: *const *const u8,
+               envp: *const *const u8) -> i32;
+    pub fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+    pub fn kill(pid: i32, sig: i32) -> i32;
+    pub fn setsid() -> i32;
+    pub fn setpgid(pid: i32, pgid: i32) -> i32;
+    pub fn getpgid(pid: i32) -> i32;
+    pub fn getsid(pid: i32) -> i32;
+    pub fn getpid() -> i32;
+    pub fn getppid() -> i32;
+    pub fn getuid() -> i32;
+    pub fn getgid() -> i32;
+    pub fn setuid(uid: i32) -> i32;
+    pub fn setgid(gid: i32) -> i32;
+    pub fn setgroups(n: usize, groups: *const i32) -> i32;
+    pub fn signal(sig: i32, handler: usize) -> usize;
+    pub fn lockf(fd: i32, cmd: i32, len: i64) -> i32;
+    pub fn _exit(code: i32) -> !;
+    pub fn sysconf(name: i32) -> i64;
+}
+
+pub fn host_errno() -> i32 {
+    unsafe { *__errno_location() }
+}
+
+pub fn set_host_errno(e: i32) {
+    unsafe { *__errno_location() = e; }
+}
+
+pub fn cstr(data: &Vec<u8>) -> Vec<u8> {
+    let mut v = data.clone();
+    v.push(0);
+    v
+}
+
+// A path containing an interior NUL fails in OCaml's Unix layer
+// with EINVAL (the C stub rejects it); mirror that instead of
+// silently truncating at the NUL.
+pub fn path_cstr(path: &Vec<u8>) -> Result<Vec<u8>, i32> {
+    let mut i: usize = 0;
+    while i < path.len() {
+        if path[i] == 0 {
+            return Err(22);
+        }
+        i += 1;
+    }
+    Ok(cstr(path))
+}
+
+pub fn rd_u32(buf: &Vec<u8>, off: usize) -> i64 {
+    (buf[off] as i64) | ((buf[off + 1] as i64) << 8)
+        | ((buf[off + 2] as i64) << 16) | ((buf[off + 3] as i64) << 24)
+}
+
+pub fn rd_i64(buf: &Vec<u8>, off: usize) -> i64 {
+    let mut acc: i64 = 0;
+    let mut i: usize = 8;
+    while i > 0 {
+        i -= 1;
+        acc = (acc << 8) | (buf[off + i] as i64);
+    }
+    acc
+}
+
+// fs_meta_of_stat (7961-7983): perm only, rdev 0, blksize/blocks
+// from the same stat (the original shells out to stat -c '%o %b',
+// which reads the same two fields of the link itself).
+pub fn meta_of_statbuf(buf: &Vec<u8>) -> FsMeta {
+    let mode = rd_u32(buf, 24);
+    let kind = mode & 0o170000;
+    FsMeta {
+        size: rd_i64(buf, 48),
+        perm: mode & 0o7777,
+        uid: rd_u32(buf, 28),
+        gid: rd_u32(buf, 32),
+        ino: rd_i64(buf, 8),
+        nlink: rd_i64(buf, 16),
+        dev: rd_i64(buf, 0),
+        rdev: 0,
+        atime: (rd_i64(buf, 72) as f64)
+            + (rd_i64(buf, 80) as f64) / 1000000000.0,
+        mtime: (rd_i64(buf, 88) as f64)
+            + (rd_i64(buf, 96) as f64) / 1000000000.0,
+        ctime: (rd_i64(buf, 104) as f64)
+            + (rd_i64(buf, 112) as f64) / 1000000000.0,
+        is_file: kind == 0o100000,
+        is_dir: kind == 0o040000,
+        is_symlink: kind == 0o120000,
+        is_fifo: kind == 0o010000,
+        is_socket: kind == 0o140000,
+        is_block: kind == 0o060000,
+        is_char: kind == 0o020000,
+        blksize: rd_i64(buf, 56),
+        blocks: rd_i64(buf, 64),
+    }
+}
+
+pub fn kind_code_of_mode(mode: i64) -> i64 {
+    match mode & 0o170000 {
+        0o100000 => 1,
+        0o040000 => 2,
+        0o120000 => 3,
+        _ => 255,
+    }
+}
+
+pub fn stat_path(path: &Vec<u8>, follow: bool) -> Result<Vec<u8>, i32> {
+    let c = path_cstr(path)?;
+    let mut buf: Vec<u8> = vec![0u8; 144];
+    let rc = if follow {
+        unsafe { stat(c.as_ptr(), buf.as_mut_ptr()) }
+    } else {
+        unsafe { lstat(c.as_ptr(), buf.as_mut_ptr()) }
+    };
+    if rc < 0 {
+        Err(host_errno())
+    } else {
+        Ok(buf)
+    }
+}
+
+pub fn json_escape_bytes(s: &Vec<u8>, out: &mut Vec<u8>) {
+    out.push(34);
+    let mut i: usize = 0;
+    while i < s.len() {
+        let c = s[i];
+        if c == 34 {
+            out.push(92);
+            out.push(34);
+        } else if c == 92 {
+            out.push(92);
+            out.push(92);
+        } else if c == 10 {
+            out.push(92);
+            out.push(110);
+        } else if c == 13 {
+            out.push(92);
+            out.push(114);
+        } else if c == 9 {
+            out.push(92);
+            out.push(116);
+        } else if c < 0x20 {
+            let hex = b"0123456789abcdef";
+            out.push(92);
+            out.push(117);
+            out.push(48);
+            out.push(48);
+            out.push(hex[(c >> 4) as usize]);
+            out.push(hex[(c & 15) as usize]);
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    out.push(34);
+}
+
+pub fn json_string_array(parts: &Vec<Vec<u8>>) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    out.push(91);
+    let mut i: usize = 0;
+    while i < parts.len() {
+        if i > 0 {
+            out.push(44);
+        }
+        json_escape_bytes(&parts[i], &mut out);
+        i += 1;
+    }
+    out.push(93);
+    out
+}
+
+pub fn split_keep_empty(s: &Vec<u8>, sep: u8) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while i < s.len() {
+        if s[i] == sep {
+            out.push(s[start..i].to_vec());
+            start = i + 1;
+        }
+        i += 1;
+    }
+    out.push(s[start..s.len()].to_vec());
+    out
+}
+
+// parse_json_string_array (7141-7260), byte form.
+pub fn parse_json_string_array(s: &Vec<u8>) -> Option<Vec<Vec<u8>>> {
+    let n = s.len();
+    let mut pos: usize = 0;
+    while pos < n && (s[pos] == 32 || s[pos] == 9 || s[pos] == 10
+                      || s[pos] == 13) {
+        pos += 1;
+    }
+    if pos >= n || s[pos] != 91 {
+        return None;
+    }
+    pos += 1;
+    while pos < n && (s[pos] == 32 || s[pos] == 9 || s[pos] == 10
+                      || s[pos] == 13) {
+        pos += 1;
+    }
+    let mut acc: Vec<Vec<u8>> = Vec::new();
+    loop {
+        if pos < n && s[pos] == 93 {
+            pos += 1;
+            break;
+        }
+        // parse_string
+        if pos >= n || s[pos] != 34 {
+            return None;
+        }
+        pos += 1;
+        let mut buf: Vec<u8> = Vec::new();
+        let mut ok = true;
+        let mut closed = false;
+        while ok && !closed && pos < n {
+            let c = s[pos];
+            if c == 34 {
+                pos += 1;
+                closed = true;
+            } else if c == 92 {
+                pos += 1;
+                if pos >= n {
+                    ok = false;
+                } else {
+                    match s[pos] {
+                        34 => buf.push(34),
+                        92 => buf.push(92),
+                        47 => buf.push(47),
+                        98 => buf.push(8),
+                        102 => buf.push(12),
+                        110 => buf.push(10),
+                        114 => buf.push(13),
+                        116 => buf.push(9),
+                        117 => {
+                            if pos + 4 >= n {
+                                ok = false;
+                            } else {
+                                let hex = &s[pos + 1..pos + 5];
+                                match parse_hex4(hex) {
+                                    None => ok = false,
+                                    Some(cp0) => {
+                                        pos += 4;
+                                        let mut cp = cp0;
+                                        if cp0 >= 0xD800
+                                            && cp0 <= 0xDBFF
+                                            && pos + 6 < n
+                                            && s[pos + 1] == 92
+                                            && s[pos + 2] == 117
+                                        {
+                                            match parse_hex4(
+                                                &s[pos + 3..pos + 7]) {
+                                                Some(cp1)
+                                                    if cp1 >= 0xDC00
+                                                        && cp1 <= 0xDFFF => {
+                                                    pos += 6;
+                                                    cp = 0x10000
+                                                        + ((cp0 - 0xD800)
+                                                           << 10)
+                                                        + (cp1 - 0xDC00);
+                                                }
+                                                _ => {}
+                                            }
+                                        }
+                                        push_utf8(&mut buf, cp);
+                                    }
+                                }
+                            }
+                        }
+                        _ => ok = false,
+                    }
+                    pos += 1;
+                }
+            } else {
+                buf.push(c);
+                pos += 1;
+            }
+        }
+        if !ok || !closed {
+            return None;
+        }
+        while pos < n && (s[pos] == 32 || s[pos] == 9 || s[pos] == 10
+                          || s[pos] == 13) {
+            pos += 1;
+        }
+        if pos < n && s[pos] == 44 {
+            pos += 1;
+            while pos < n && (s[pos] == 32 || s[pos] == 9
+                              || s[pos] == 10 || s[pos] == 13) {
+                pos += 1;
+            }
+            acc.push(buf);
+        } else if pos < n && s[pos] == 93 {
+            pos += 1;
+            acc.push(buf);
+            break;
+        } else {
+            return None;
+        }
+    }
+    // original returns after ']' without checking trailing bytes
+    let _ = pos;
+    Some(acc)
+}
+
+pub fn parse_hex4(hex: &[u8]) -> Option<i64> {
+    // int_of_string ("0x" ^ hex): also accepts a leading sign in
+    // OCaml ("0x-1" is invalid, but "0x+1"? no). Keep digits only,
+    // plus OCaml's underscore separators are rejected here; the
+    // original would accept "0x1_2" -- noted deviation, unreachable
+    // for well-formed JSON.
+    let mut v: i64 = 0;
+    let mut i: usize = 0;
+    while i < hex.len() {
+        let c = hex[i];
+        let d = if c >= 48 && c <= 57 {
+            (c - 48) as i64
+        } else if c >= 97 && c <= 102 {
+            (c - 87) as i64
+        } else if c >= 65 && c <= 70 {
+            (c - 55) as i64
+        } else {
+            return None;
+        };
+        v = v * 16 + d;
+        i += 1;
+    }
+    Some(v)
+}
+
+pub fn push_utf8(buf: &mut Vec<u8>, cp: i64) {
+    if cp < 0x80 {
+        buf.push(cp as u8);
+    } else if cp < 0x800 {
+        buf.push((0xC0 | (cp >> 6)) as u8);
+        buf.push((0x80 | (cp & 0x3F)) as u8);
+    } else if cp < 0x10000 {
+        buf.push((0xE0 | (cp >> 12)) as u8);
+        buf.push((0x80 | ((cp >> 6) & 0x3F)) as u8);
+        buf.push((0x80 | (cp & 0x3F)) as u8);
+    } else {
+        buf.push((0xF0 | (cp >> 18)) as u8);
+        buf.push((0x80 | ((cp >> 12) & 0x3F)) as u8);
+        buf.push((0x80 | ((cp >> 6) & 0x3F)) as u8);
+        buf.push((0x80 | (cp & 0x3F)) as u8);
+    }
+}
+
+// utf8_validate_strict via utf8_scalar_at (7578-7630).
+pub fn utf8_validate_strict(s: &Vec<u8>) -> bool {
+    let n = s.len();
+    let mut i: usize = 0;
+    while i < n {
+        let b0 = s[i];
+        if b0 < 0x80 {
+            i += 1;
+            continue;
+        }
+        let width: usize = if b0 >= 0xC2 && b0 <= 0xDF {
+            2
+        } else if b0 >= 0xE0 && b0 <= 0xEF {
+            3
+        } else if b0 >= 0xF0 && b0 <= 0xF4 {
+            4
+        } else {
+            0
+        };
+        if width == 0 || i + width > n {
+            return false;
+        }
+        let b1 = s[i + 1];
+        if b1 < 0x80 || b1 > 0xBF {
+            return false;
+        }
+        if width == 3 {
+            let b2 = s[i + 2];
+            if b2 < 0x80 || b2 > 0xBF {
+                return false;
+            }
+            if (b0 == 0xE0 && b1 < 0xA0) || (b0 == 0xED && b1 >= 0xA0) {
+                return false;
+            }
+        } else if width == 4 {
+            let b2 = s[i + 2];
+            let b3 = s[i + 3];
+            if b2 < 0x80 || b2 > 0xBF || b3 < 0x80 || b3 > 0xBF {
+                return false;
+            }
+            if (b0 == 0xF0 && b1 < 0x90) || (b0 == 0xF4 && b1 >= 0x90) {
+                return false;
+            }
+        }
+        i += width;
+    }
+    true
+}
+
+pub fn base64_encode(s: &Vec<u8>) -> Vec<u8> {
+    let table =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let n = s.len();
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < n {
+        let b0 = s[i] as usize;
+        let b1 = if i + 1 < n { s[i + 1] as usize } else { 0 };
+        let b2 = if i + 2 < n { s[i + 2] as usize } else { 0 };
+        out.push(table[b0 >> 2]);
+        out.push(table[((b0 & 3) << 4) | (b1 >> 4)]);
+        out.push(if i + 1 < n {
+            table[((b1 & 15) << 2) | (b2 >> 6)]
+        } else {
+            61
+        });
+        out.push(if i + 2 < n { table[b2 & 63] } else { 61 });
+        i += 3;
+    }
+    out
+}
+
+pub fn base64_decode(s: &Vec<u8>) -> Option<Vec<u8>> {
+    fn val_of(c: u8) -> Option<i64> {
+        if c >= 65 && c <= 90 {
+            Some((c - 65) as i64)
+        } else if c >= 97 && c <= 122 {
+            Some((c - 71) as i64)
+        } else if c >= 48 && c <= 57 {
+            Some((c + 4) as i64)
+        } else if c == 43 {
+            Some(62)
+        } else if c == 47 {
+            Some(63)
+        } else {
+            None
+        }
+    }
+    let n = s.len();
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < n {
+        if n - i < 4 {
+            return None;
+        }
+        let c2 = s[i + 2];
+        let c3 = s[i + 3];
+        let v0 = val_of(s[i])?;
+        let v1 = val_of(s[i + 1])?;
+        let v2 = if c2 == 61 { 0 } else { val_of(c2)? };
+        let v3 = if c3 == 61 { 0 } else { val_of(c3)? };
+        out.push(((v0 << 2) | (v1 >> 4)) as u8);
+        if c2 != 61 {
+            out.push((((v1 & 15) << 4) | (v2 >> 2)) as u8);
+        }
+        if c3 != 61 {
+            out.push((((v2 & 3) << 6) | v3) as u8);
+        }
+        i += 4;
+    }
+    Some(out)
+}
+
+// Host environ (Unix.environment order), via dlsym("environ")
+// since extern statics are not supported yet.
+pub fn host_environ() -> Vec<Vec<u8>> {
+    let name = cstr(&Vec::from(b"environ".as_slice()));
+    let addr = unsafe { dlsym(std::ptr::null_mut(), name.as_ptr()) };
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    if addr.is_null() {
+        return out;
+    }
+    let environ = unsafe { *(addr as *const *mut *mut u8) };
+    let mut i: usize = 0;
+    loop {
+        let ep = unsafe {
+            *((environ as usize + i * 8) as *const *mut u8)
+        };
+        if ep.is_null() {
+            break;
+        }
+        let mut s: Vec<u8> = Vec::new();
+        let mut j: usize = 0;
+        loop {
+            let c = unsafe { *((ep as usize + j) as *const u8) };
+            if c == 0 {
+                break;
+            }
+            s.push(c);
+            j += 1;
+        }
+        out.push(s);
+        i += 1;
+    }
+    out
+}
+
+// proc_self_args (7089-7112): /proc/self/cmdline split on NUL,
+// only the final separator's empty tail dropped.
+pub fn proc_self_args() -> Vec<Vec<u8>> {
+    let raw = read_whole_file(&Vec::from(b"/proc/self/cmdline".as_slice()));
+    let raw = match raw {
+        Some(r) => r,
+        None => Vec::new(),
+    };
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    let mut parts = split_keep_empty(&raw, 0);
+    if raw[raw.len() - 1] == 0 {
+        parts.pop();
+    }
+    parts
+}
+
+pub fn read_whole_file(path: &Vec<u8>) -> Option<Vec<u8>> {
+    let c = path_cstr(path).ok()?;
+    let fd = unsafe { open(c.as_ptr(), 0, 0) };
+    if fd < 0 {
+        return None;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    loop {
+        let mut chunk: Vec<u8> = vec![0u8; 4096];
+        let n = unsafe { read(fd, chunk.as_mut_ptr(), 4096) };
+        if n > 0 {
+            let mut i: usize = 0;
+            while i < n as usize {
+                out.push(chunk[i]);
+                i += 1;
+            }
+        } else {
+            break;
+        }
+    }
+    unsafe { close(fd) };
+    Some(out)
+}
+
+// fs_read_all_fd (7994-8009): reads at most max_bytes total.
+pub fn fs_read_all_fd(fd: i32, max_bytes: i64) -> Result<Vec<u8>, i32> {
+    let mut out: Vec<u8> = Vec::new();
+    loop {
+        if out.len() as i64 >= max_bytes {
+            return Ok(out);
+        }
+        let room = max_bytes - out.len() as i64;
+        let want = if room < 8192 { room } else { 8192 };
+        let mut chunk: Vec<u8> = vec![0u8; want as usize];
+        let n = unsafe { read(fd, chunk.as_mut_ptr(), want as usize) };
+        if n < 0 {
+            return Err(host_errno());
+        }
+        if n == 0 {
+            return Ok(out);
+        }
+        let mut i: usize = 0;
+        while i < n as usize {
+            out.push(chunk[i]);
+            i += 1;
+        }
+    }
+}
+
+// fs_write_all_fd (8011-8022): None on any short/failed write.
+pub fn fs_write_all_fd(fd: i32, data: &Vec<u8>) -> Option<i64> {
+    let mut sent: usize = 0;
+    while sent < data.len() {
+        let n = unsafe {
+            write(fd, data[sent..].as_ptr(), data.len() - sent)
+        };
+        if n <= 0 {
+            return None;
+        }
+        sent += n as usize;
+    }
+    Some(sent as i64)
+}
+
+pub fn vint(v: i64) -> TValue {
+    TValue::VInt(v)
+}
+
+pub fn vfall(code: i64) -> TValue {
+    TValue::VFallible(code, vec![TValue::VInt(0)])
+}

@@ -1,0 +1,628 @@
+// sart round17 line5 regen: sa_opt::dataflow2 piece 3/3
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+pub fn is_m2r(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut i: usize = 0;
+    while i + 4 <= bytes.len() {
+        if &s[i..i + 4] == sa_base::__INTERN_2320 {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+// dst -> src available at instruction i, if any (last pair wins)
+pub fn mirror_avail(copies: &Vec<(i64, String, String, bool)>,
+                in_mask: &Vec<i64>, lo: i64, i: i64, dst: &str)
+    -> Option<String> {
+    let m = in_mask[(i - lo) as usize];
+    let mut found: Option<String> = None;
+    let mut k: usize = 0;
+    while k < copies.len() {
+        if copies[k].1 == dst && m & (1i64 << (k as i64)) != 0 {
+            found = Some(copies[k].2.clone());
+        }
+        k += 1;
+    }
+    found
+}
+pub fn mirror_sub_val(copies: &Vec<(i64, String, String, bool)>,
+                  in_mask: &Vec<i64>, lo: i64, i: i64, v: &Value,
+                  changed: &mut bool) -> Value {
+    match v {
+        Value::Reg(r) => match mirror_avail(copies, in_mask, lo, i, r) {
+            Some(s) => {
+                *changed = true;
+                Value::Reg(s)
+            }
+            None => Value::Reg(r.clone()),
+        },
+        _ => v.clone(),
+    }
+}
+pub fn mirror_sub_name(copies: &Vec<(i64, String, String, bool)>,
+                   in_mask: &Vec<i64>, lo: i64, i: i64, r: &str,
+                   changed: &mut bool) -> String {
+    match mirror_avail(copies, in_mask, lo, i, r) {
+        Some(s) => {
+            *changed = true;
+            s
+        }
+        None => String::from(r),
+    }
+}
+pub fn mirror_sub_args(copies: &Vec<(i64, String, String, bool)>,
+                   in_mask: &Vec<i64>, lo: i64, i: i64,
+                   args: &Vec<CallArg>, changed: &mut bool)
+    -> Vec<CallArg> {
+    let mut out: Vec<CallArg> = Vec::new();
+    let mut x: usize = 0;
+    while x < args.len() {
+        out.push(CallArg {
+            acap: args[x].acap,
+            aval: mirror_sub_val(copies, in_mask, lo, i, &args[x].aval,
+                                 changed),
+        });
+        x += 1;
+    }
+    out
+}
+
+pub fn mirror_copy(fsig: &FuncSig, insts: &Vec<Instruction>,
+                   lo: i64, hi: i64)
+    -> Option<(Vec<Instruction>, i64, i64)> {
+    if !mem2reg_on() || hi - lo < 8 {
+        return None;
+    }
+    let n = hi - lo;
+    let mut params: Vec<String> = Vec::new();
+    let mut pi: usize = 0;
+    while pi < fsig.params.len() {
+        params.push(fsig.params[pi].pname.clone());
+        pi += 1;
+    }
+    let mut bail = false;
+    // (index, dst, src, deletable)
+    let mut copies: Vec<(i64, String, String, bool)> = Vec::new();
+    let mut i = lo;
+    while i < hi {
+        match &insts[i as usize].body {
+            Body::Native(_) | Body::Va_op { .. } => bail = true,
+            Body::Assign { dst, src: Value::Reg(src) }
+                if dst != src
+                    && (is_m2r(src) || str_mem(&params, src))
+                    && !is_m2r(dst)
+                    && !str_mem(&params, dst)
+                    && !ends_with_str(dst, sa_base::__INTERN_1798) => {
+                copies.push((i, dst.clone(), src.clone(), true));
+            }
+            Body::Assign { dst, src: Value::Reg(src) }
+                if dst != src && is_m2r(dst) && !is_m2r(src)
+                    && !ends_with_str(src, sa_base::__INTERN_1798) => {
+                // store copy x#m2r = src: later src reads may use
+                // x#m2r (the assign itself is the loop-carried
+                // update and is never deleted)
+                copies.push((i, src.clone(), dst.clone(), false));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if bail || copies.is_empty() || copies.len() > 62 {
+        return None;
+    }
+    let npairs = copies.len() as i64;
+    let mut copy_bit: HashMap<i64, i64> = HashMap::new();
+    let mut x: usize = 0;
+    while x < copies.len() {
+        copy_bit.insert(copies[x].0, x as i64);
+        x += 1;
+    }
+    let label_idx = cfg_label_idx(insts, lo, hi);
+    let mut succ_arr: Vec<Vec<i64>> = Vec::new();
+    let mut k: i64 = 0;
+    while k < n {
+        succ_arr.push(cfg_succs(insts, hi, &label_idx, lo + k));
+        k += 1;
+    }
+    let all_ones = if npairs == 64 { -1 } else { (1i64 << npairs) - 1 };
+    let mut in_mask: Vec<i64> = vec![all_ones; n as usize];
+    in_mask[0] = 0;
+    let mut in_queue: Vec<bool> = vec![true; n as usize];
+    let mut queue: Vec<i64> = Vec::new();
+    let mut k: i64 = 0;
+    while k < n {
+        queue.push(lo + k);
+        k += 1;
+    }
+    while !queue.is_empty() {
+        let i = queue.remove(0);
+        in_queue[(i - lo) as usize] = false;
+        let (_, ws) = inst_reads_writes(&insts[i as usize]);
+        let mut kill: i64 = 0;
+        let mut k: usize = 0;
+        while k < copies.len() {
+            if str_mem(&ws, &copies[k].1) || str_mem(&ws, &copies[k].2) {
+                kill |= 1i64 << (k as i64);
+            }
+            k += 1;
+        }
+        let mut out = in_mask[(i - lo) as usize] & !kill;
+        match copy_bit.get(&i) {
+            Some(k) => out |= 1i64 << k,
+            None => {}
+        }
+        let succs = succ_arr[(i - lo) as usize].clone();
+        let mut x: usize = 0;
+        while x < succs.len() {
+            let j = succs[x];
+            let merged = in_mask[(j - lo) as usize] & out;
+            if merged != in_mask[(j - lo) as usize] {
+                in_mask[(j - lo) as usize] = merged;
+                if !in_queue[(j - lo) as usize] {
+                    in_queue[(j - lo) as usize] = true;
+                    queue.insert(0, j);
+                }
+            }
+            x += 1;
+        }
+    }
+    let mut out: Vec<Instruction> = Vec::new();
+    let mut i = lo;
+    while i < hi {
+        out.push(insts[i as usize].clone());
+        i += 1;
+    }
+    let mut changed = false;
+    let mut i = lo;
+    while i < hi {
+        let old_body = out[(i - lo) as usize].body.clone();
+        let body = match &old_body {
+            Body::Op { dst, op, a, b, c, target_ty } => Body::Op {
+                dst: dst.clone(), op: *op,
+                a: mirror_sub_val(&copies, &in_mask, lo, i, a, &mut changed),
+                b: match b {
+                    Some(v) => Some(mirror_sub_val(
+                        &copies, &in_mask, lo, i, v, &mut changed)),
+                    None => None,
+                },
+                c: match c {
+                    Some(v) => Some(mirror_sub_val(
+                        &copies, &in_mask, lo, i, v, &mut changed)),
+                    None => None,
+                },
+                target_ty: *target_ty,
+            },
+            Body::Assign { dst, src }
+                if !copy_bit.contains_key(&i) => Body::Assign {
+                dst: dst.clone(),
+                src: mirror_sub_val(&copies, &in_mask, lo, i, src,
+                                    &mut changed),
+            },
+            Body::Br { cond, then_label, else_label } => Body::Br {
+                cond: mirror_sub_name(&copies, &in_mask, lo, i, cond,
+                                      &mut changed),
+                then_label: then_label.clone(),
+                else_label: else_label.clone(),
+            },
+            Body::Br_null { reg, null_label, notnull_label } => {
+                Body::Br_null {
+                    reg: mirror_sub_name(&copies, &in_mask, lo, i, reg,
+                                         &mut changed),
+                    null_label: null_label.clone(),
+                    notnull_label: notnull_label.clone(),
+                }
+            }
+            Body::Call { dst, func, args } => Body::Call {
+                dst: dst.clone(), func: func.clone(),
+                args: mirror_sub_args(&copies, &in_mask, lo, i, args,
+                                      &mut changed),
+            },
+            Body::Call_indirect { dst, fn_, args, carried_sig } => {
+                Body::Call_indirect {
+                    dst: dst.clone(), fn_: fn_.clone(),
+                    args: mirror_sub_args(&copies, &in_mask, lo, i, args,
+                                          &mut changed),
+                    carried_sig: carried_sig.clone(),
+                }
+            }
+            Body::Store { base, offset, value, ty, move_: false } => {
+                Body::Store {
+                    base: mirror_sub_name(&copies, &in_mask, lo, i, base,
+                                          &mut changed),
+                    offset: *offset,
+                    value: mirror_sub_val(&copies, &in_mask, lo, i, value,
+                                          &mut changed),
+                    ty: *ty, move_: false,
+                }
+            }
+            Body::Atomic_store { base, offset, value, ordering, ty,
+                                 move_: false } => Body::Atomic_store {
+                base: mirror_sub_name(&copies, &in_mask, lo, i, base,
+                                      &mut changed),
+                offset: *offset,
+                value: mirror_sub_val(&copies, &in_mask, lo, i, value,
+                                      &mut changed),
+                ordering: *ordering, ty: *ty, move_: false,
+            },
+            Body::Cmpxchg { dst, ok, base, offset, expected, new_value,
+                            ty, succ_ordering, fail_ordering } => {
+                Body::Cmpxchg {
+                    dst: dst.clone(), ok: ok.clone(),
+                    base: mirror_sub_name(&copies, &in_mask, lo, i, base,
+                                          &mut changed),
+                    offset: *offset,
+                    expected: mirror_sub_val(&copies, &in_mask, lo, i,
+                                             expected, &mut changed),
+                    new_value: mirror_sub_val(&copies, &in_mask, lo, i,
+                                              new_value, &mut changed),
+                    ty: *ty, succ_ordering: *succ_ordering,
+                    fail_ordering: *fail_ordering,
+                }
+            }
+            Body::Atomic_rmw { dst, base, offset, value, rmw_op,
+                               ordering, ty } => Body::Atomic_rmw {
+                dst: dst.clone(),
+                base: mirror_sub_name(&copies, &in_mask, lo, i, base,
+                                      &mut changed),
+                offset: *offset,
+                value: mirror_sub_val(&copies, &in_mask, lo, i, value,
+                                      &mut changed),
+                rmw_op: *rmw_op, ordering: *ordering, ty: *ty,
+            },
+            Body::Ptr_add { dst, base, off } => Body::Ptr_add {
+                dst: dst.clone(),
+                base: mirror_sub_name(&copies, &in_mask, lo, i, base,
+                                      &mut changed),
+                off: mirror_sub_val(&copies, &in_mask, lo, i, off,
+                                    &mut changed),
+            },
+            Body::Load { dst, base, offset, ty, is_take } => Body::Load {
+                dst: dst.clone(),
+                base: mirror_sub_name(&copies, &in_mask, lo, i, base,
+                                      &mut changed),
+                offset: *offset, ty: *ty, is_take: *is_take,
+            },
+            Body::Store { base, offset, value, ty, move_: true } => {
+                Body::Store {
+                    base: mirror_sub_name(&copies, &in_mask, lo, i, base,
+                                          &mut changed),
+                    offset: *offset, value: value.clone(), ty: *ty,
+                    move_: true,
+                }
+            }
+            Body::Atomic_load { dst, base, offset, ty, ordering } => {
+                Body::Atomic_load {
+                    dst: dst.clone(),
+                    base: mirror_sub_name(&copies, &in_mask, lo, i, base,
+                                          &mut changed),
+                    offset: *offset, ty: *ty, ordering: *ordering,
+                }
+            }
+            Body::Atomic_store { base, offset, value, ordering, ty,
+                                 move_: true } => Body::Atomic_store {
+                base: mirror_sub_name(&copies, &in_mask, lo, i, base,
+                                      &mut changed),
+                offset: *offset, value: value.clone(),
+                ordering: *ordering, ty: *ty, move_: true,
+            },
+            Body::Alloc { dst, size, stack, arena, nozero } => {
+                Body::Alloc {
+                    dst: dst.clone(),
+                    size: mirror_sub_val(&copies, &in_mask, lo, i, size,
+                                         &mut changed),
+                    stack: *stack, arena: *arena, nozero: *nozero,
+                }
+            }
+            Body::Return(Some(v)) => Body::Return(Some(mirror_sub_val(
+                &copies, &in_mask, lo, i, v, &mut changed))),
+            Body::Panic(v) => Body::Panic(mirror_sub_val(
+                &copies, &in_mask, lo, i, v, &mut changed)),
+            Body::Panic_msg { code, msg, len } => Body::Panic_msg {
+                code: mirror_sub_val(&copies, &in_mask, lo, i, code,
+                                     &mut changed),
+                msg: match msg {
+                    Some(v) => Some(mirror_sub_val(
+                        &copies, &in_mask, lo, i, v, &mut changed)),
+                    None => None,
+                },
+                len: match len {
+                    Some(v) => Some(mirror_sub_val(
+                        &copies, &in_mask, lo, i, v, &mut changed)),
+                    None => None,
+                },
+            },
+            Body::Memcpy { dst, src, n } => Body::Memcpy {
+                dst: dst.clone(), src: src.clone(),
+                n: mirror_sub_val(&copies, &in_mask, lo, i, n,
+                                  &mut changed),
+            },
+            Body::Memmove { dst, src, n } => Body::Memmove {
+                dst: dst.clone(), src: src.clone(),
+                n: mirror_sub_val(&copies, &in_mask, lo, i, n,
+                                  &mut changed),
+            },
+            Body::Memset { dst, val_byte, n } => Body::Memset {
+                dst: dst.clone(),
+                val_byte: mirror_sub_val(&copies, &in_mask, lo, i,
+                                         val_byte, &mut changed),
+                n: mirror_sub_val(&copies, &in_mask, lo, i, n,
+                                  &mut changed),
+            },
+            Body::Assert_pred { reg, op, bound } => Body::Assert_pred {
+                reg: reg.clone(), op: op.clone(),
+                bound: mirror_sub_val(&copies, &in_mask, lo, i, bound,
+                                      &mut changed),
+            },
+            b => b.clone(),
+        };
+        if body != old_body {
+            out[(i - lo) as usize].body = body;
+        }
+        i += 1;
+    }
+    // delete a copy assign only if no unrewritten value read of
+    // dst is reachable from it before dst is redefined
+    let mut ci: usize = 0;
+    while ci < copies.len() {
+        let (cidx, dst, _src, deletable) = copies[ci].clone();
+        if deletable {
+            let mut seen: Vec<bool> = vec![false; n as usize];
+            let mut stack = succ_arr[(cidx - lo) as usize].clone();
+            let mut blocked = false;
+            while !stack.is_empty() && !blocked {
+                let i = stack.remove(0);
+                if !seen[(i - lo) as usize] {
+                    seen[(i - lo) as usize] = true;
+                    // reads in the rewritten body that still name
+                    // dst, excluding Release/Move bookkeeping
+                    let (rs, _) = inst_reads_writes(&out[(i - lo) as usize]);
+                    let value_reads = str_mem(&rs, &dst)
+                        && match &out[(i - lo) as usize].body {
+                            Body::Release(_) | Body::Move_inst(_) => false,
+                            _ => true,
+                        };
+                    if value_reads {
+                        blocked = true;
+                    } else {
+                        let (_, ws) =
+                            inst_reads_writes(&insts[i as usize]);
+                        if !str_mem(&ws, &dst) {
+                            let succs = succ_arr[(i - lo) as usize].clone();
+                            let mut nb = succs;
+                            let mut x: usize = 0;
+                            while x < stack.len() {
+                                nb.push(stack[x]);
+                                x += 1;
+                            }
+                            stack = nb;
+                        }
+                    }
+                }
+            }
+            if !blocked {
+                changed = true;
+                out[(cidx - lo) as usize].body = Body::Assign {
+                    dst: dst.clone(), src: Value::Reg(dst),
+                };
+            }
+        }
+        ci += 1;
+    }
+    if changed {
+        Some((out, 0, n))
+    } else {
+        None
+    }
+}
+
+// ---- index_disp (3451-3564) ----
+// Index displacement folding: the shape
+//   idx = add/sub src, imm; off = mul/shl idx, scale;
+//   p = ptr_add base, off; t = load p+disp / store p+disp
+// with idx value-dead after the access becomes
+//   off = mul/shl src, scale; p = ptr_add base, off;
+//   access at disp +- imm*scale
+// so index fusion emits [base+src*scale+disp'] and the idx lea
+// disappears. Straight four-instruction segment; idx liveness is
+// bounded CFG reachability (Try/Panic/Return exits, Native
+// blocks, >2048 visited gives up). Gates: mem2reg_on, size >= 8.
+pub fn index_dead_after(insts: &Vec<Instruction>, hi: i64,
+                    label_idx: &HashMap<String, i64>, idx: i64,
+                    name: &str) -> bool {
+    let mut seen: HashMap<i64, bool> = HashMap::new();
+    let mut stack = cfg_succs(insts, hi, label_idx, idx);
+    let mut visited: i64 = 0;
+    let mut dead = true;
+    while !stack.is_empty() && dead {
+        let i = stack.remove(0);
+        if !seen.contains_key(&i) {
+            seen.insert(i, true);
+            visited += 1;
+            if visited > 2048 {
+                dead = false;
+            } else {
+                match &insts[i as usize].body {
+                    Body::Native(_) => dead = false,
+                    Body::Release(_) | Body::Move_inst(_) => {
+                        let succs = cfg_succs(insts, hi, label_idx, i);
+                        let mut nb = succs;
+                        let mut x: usize = 0;
+                        while x < stack.len() {
+                            nb.push(stack[x]);
+                            x += 1;
+                        }
+                        stack = nb;
+                    }
+                    _ => {
+                        let (rs, ws) =
+                            inst_reads_writes(&insts[i as usize]);
+                        if str_mem(&rs, name) {
+                            dead = false;
+                        } else if !str_mem(&ws, name) {
+                            let succs = cfg_succs(insts, hi, label_idx, i);
+                            let mut nb = succs;
+                            let mut x: usize = 0;
+                            while x < stack.len() {
+                                nb.push(stack[x]);
+                                x += 1;
+                            }
+                            stack = nb;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    dead
+}
+
+pub fn index_disp(insts: &Vec<Instruction>, lo: i64, hi: i64)
+    -> Option<(Vec<Instruction>, i64, i64)> {
+    if !mem2reg_on() || hi - lo < 8 {
+        return None;
+    }
+    let n = hi - lo;
+    let label_idx = cfg_label_idx(insts, lo, hi);
+    let mut edits: Vec<(i64, Body)> = Vec::new();
+    let mut changed = false;
+    let mut i = lo;
+    while i <= hi - 4 {
+        // idx = add/sub src, imm
+        let first = match &insts[i as usize].body {
+            Body::Op { dst, op, a: Value::Reg(src), b: Some(bv),
+                       c: None, target_ty: None }
+                if (*op == OpKind::Op_add || *op == OpKind::Op_sub)
+                    && imm_of(bv).is_some() => {
+                Some((dst.clone(), *op, src.clone(),
+                      match imm_of(bv) { Some(v) => v, None => 0 }))
+            }
+            _ => None,
+        };
+        // off = mul/shl idx, bv
+        let second = match &insts[(i + 1) as usize].body {
+            Body::Op { dst, op, a: Value::Reg(idx2), b: Some(bv),
+                       c: None, target_ty: None } => {
+                Some((dst.clone(), *op, idx2.clone(), bv.clone()))
+            }
+            _ => None,
+        };
+        // ptr = ptr_add base, off
+        let third = match &insts[(i + 2) as usize].body {
+            Body::Ptr_add { dst, base, off: Value::Reg(off2) } => {
+                Some((dst.clone(), base.clone(), off2.clone()))
+            }
+            _ => None,
+        };
+        // load/store ptr+disp
+        let fourth = match &insts[(i + 3) as usize].body {
+            Body::Load { base, offset, ty: PrimType::I64,
+                         is_take: false, .. } => {
+                Some((base.clone(), *offset, true))
+            }
+            Body::Store { base, offset, ty, move_: false, .. }
+                if match ty {
+                    None => true,
+                    Some(PrimType::I64) => true,
+                    _ => false,
+                } => {
+                Some((base.clone(), *offset, false))
+            }
+            _ => None,
+        };
+        match (first, second, third, fourth) {
+            (Some((idx, aop, src, imm)),
+             Some((off, mop, idx2, bv)),
+             Some((ptr, base, off2)),
+             Some((ptr2, disp, _is_load)))
+                if idx == idx2 && off == off2 && ptr == ptr2
+                    && idx != src && idx != off && idx != ptr
+                    && src != off && src != ptr && base != off
+                    && (if imm < 0 { -imm } else { imm }) <= 268435456 => {
+                let scale = match (mop, imm_of(&bv)) {
+                    (OpKind::Op_mul, Some(1)) => Some(1),
+                    (OpKind::Op_mul, Some(2)) => Some(2),
+                    (OpKind::Op_mul, Some(4)) => Some(4),
+                    (OpKind::Op_mul, Some(8)) => Some(8),
+                    (OpKind::Op_shl, Some(0)) => Some(1),
+                    (OpKind::Op_shl, Some(1)) => Some(2),
+                    (OpKind::Op_shl, Some(2)) => Some(4),
+                    (OpKind::Op_shl, Some(3)) => Some(8),
+                    _ => None,
+                };
+                match scale {
+                    Some(scale)
+                        if index_dead_after(insts, hi, &label_idx,
+                                            i + 3, &idx) => {
+                        let delta = if aop == OpKind::Op_add {
+                            imm * scale
+                        } else {
+                            -(imm * scale)
+                        };
+                        let disp2 = disp + delta;
+                        if (if disp2 < 0 { -disp2 } else { disp2 }) < 1073741824 {
+                            changed = true;
+                            edits.push((i - lo, Body::Assign {
+                                dst: idx.clone(),
+                                src: Value::Reg(idx.clone()),
+                            }));
+                            edits.push((i + 1 - lo, Body::Op {
+                                dst: off.clone(), op: mop,
+                                a: Value::Reg(src.clone()),
+                                b: Some(bv.clone()), c: None,
+                                target_ty: None,
+                            }));
+                            match &insts[(i + 3) as usize].body {
+                                Body::Load { dst, base, ty, is_take,
+                                             .. } => {
+                                    edits.push((i + 3 - lo,
+                                        Body::Load {
+                                            dst: dst.clone(),
+                                            base: base.clone(),
+                                            offset: disp2, ty: *ty,
+                                            is_take: *is_take,
+                                        }));
+                                }
+                                Body::Store { base, value, ty, .. } => {
+                                    edits.push((i + 3 - lo,
+                                        Body::Store {
+                                            base: base.clone(),
+                                            offset: disp2,
+                                            value: value.clone(),
+                                            ty: *ty, move_: false,
+                                        }));
+                                }
+                                _ => panic!("index_disp access"),
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if changed {
+        let mut out: Vec<Instruction> = Vec::new();
+        let mut i = lo;
+        while i < hi {
+            out.push(insts[i as usize].clone());
+            i += 1;
+        }
+        let mut e: usize = 0;
+        while e < edits.len() {
+            let (pos, body) = edits[e].clone();
+            out[pos as usize].body = body;
+            e += 1;
+        }
+        Some((out, 0, n))
+    } else {
+        None
+    }
+}
+

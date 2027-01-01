@@ -1,0 +1,815 @@
+// sart round17 line5 regen: app::glue piece 3/46
+use super::*;
+use std::collections::HashMap;
+use sa_base::{capability, release_prov,
+              sa_types, syntax, trap, util};
+use sa_front::{cap_contract, flattener,
+               referee};
+use sa_opt::{constprop_asm, dataflow,
+             dataflow2, dce, inline_asm};
+use sa_emit::{builtins, emit_function,
+              sa_regalloc, ALLOC_OUTLINE_ASM,
+              BUILTIN_EXTERNS_RAW,
+              CLEAR_OUTLINE_ASM,
+              RUNTIME_ALIAS_ASM, TAIL_ASM,
+              USAGE_TEXT, VERSION_STRING};
+use sa_interp::interp;
+use crate::{emit_wasm, sla_front};
+
+pub fn build_asm_one(opts: &Vec<String>, flags: &Vec<String>,
+                 path: &str) -> i64 {
+    let tt0 = now_s();
+    let m = load_only(path);
+    let tt1 = now_s();
+    let _gas = referee::verify(&m);
+    let tt2 = now_s();
+    let emit_obj = str_contains(flags, sa_base::__INTERN_592);
+    let out = match (opt_value(opts, "o"), opt_value(opts, sa_base::__INTERN_1355)) {
+        (Some(o), _) => o,
+        (None, Some(dir)) => format!("{}/{}", dir,
+            basename(&replace_extension(path,
+                if emit_obj { sa_base::__INTERN_1993 } else { sa_base::__INTERN_2090 }))),
+        (None, None) => replace_extension(path,
+            if emit_obj { sa_base::__INTERN_1993 } else { sa_base::__INTERN_2090 }),
+    };
+    let dynamic = match opt_value(opts, sa_base::__INTERN_1299) {
+        None => false,
+        Some(v) if v == sa_base::__INTERN_1020 => false,
+        Some(v) if v == sa_base::__INTERN_2110 => true,
+        Some(other) => {
+            eprintln!("error: unknown --link '{}' (static|dynamic)",
+                      other);
+            return 2;
+        }
+    };
+    let mode = match (str_contains(flags, sa_base::__INTERN_1513),
+                      str_contains(flags, sa_base::__INTERN_1587)) {
+        (true, true) => {
+            eprintln!("error: --object and --runtime are exclusive");
+            return 2;
+        }
+        (true, false) => 1,
+        (false, true) => 2,
+        (false, false) => 0,
+    };
+    if mode == 1 && dynamic {
+        eprintln!("error: build-asm: --object is static-only (link unit objects with one runtime object)");
+        return 1;
+    }
+    let crate_ns = match opt_value(opts, sa_base::__INTERN_1854) {
+        None => None,
+        Some(ns) => {
+            if mode != 1 {
+                eprintln!("error: --crate requires --object");
+                return 2;
+            }
+            if !valid_crate_namespace(&ns) {
+                eprintln!(
+                    "error: invalid --crate '{}' (expected [A-Za-z_][A-Za-z0-9_]*)",
+                    ns);
+                return 2;
+            }
+            Some(ns)
+        }
+    };
+    if emit_obj && mode == 2 {
+        eprintln!(
+            "error: --emit-obj is whole/object-only (runtime units use as)");
+        return 2;
+    }
+    let dce_explicit = match flag_value(flags, "dce") {
+        None => None,
+        Some(v) => match dce::mode_of_string(&v) {
+            Some(d) => Some(d),
+            None => err2(format!(
+                "--dce expects full|std|no|off (got '{}')", v)),
+        },
+    };
+    let src = emit_asm_mode(&m, dynamic, mode, &crate_ns, dce_explicit);
+    match emit_function::take_emit_error() {
+        Some(msg) => {
+            if *BATCH_PARALLEL.lock() { return 1; }
+            eprintln!("error: build-asm: {}", msg);
+            std::process::exit(1);
+        }
+        None => {}
+    }
+    let tt3 = now_s();
+    let code = if emit_obj {
+        // round8: sink route (encode_feed_chunk) is the default
+        // emit-obj path -- relax_text + streaming numeric labels
+        // included; reject why carries sink attribution
+        match obj_encode::encode_feed_chunk(&src) {
+            Ok((bytes, _stats)) => {
+                match std::fs::write(&out, &bytes) {
+                    Ok(_) => 0,
+                    Err(e) => {
+                        eprintln!("error: write {}: {}", out, e); 1 }
+                }
+            }
+            Err(rj) => assemble_fallback(&src, &out, &rj.rj_why),
+        }
+    } else {
+        write_out(&out, &src)
+    };
+    if timing_on() {
+        let tt4 = now_s();
+        let out_bytes = match std::fs::metadata(&out) {
+            Ok(md) => md.len() as i64,
+            Err(_) => 0,
+        };
+        eprintln!("[timing] build-asm load_parse={:.3}s verify={:.3}s emit_asm={:.3}s write={:.3}s total={:.3}s insts={} funcs={} out_bytes={} fallback=0 encode={:.3}s structured={}",
+                  tt1 - tt0, tt2 - tt1, tt3 - tt2, tt4 - tt3,
+                  tt4 - tt0, m.insts.len(), m.sigs.len(), out_bytes,
+                  if emit_obj { tt4 - tt3 } else { 0.0 },
+                  if emit_obj { 1 } else { 0 });
+    }
+    code
+}
+
+pub fn do_build_asm(opts: &Vec<String>, flags: &Vec<String>,
+                pos: &Vec<String>) -> i64 {
+    // float offload gates (main.ml 1144-1179 text; =on not spliced)
+    let rf = flag_value(flags, sa_base::__INTERN_2195);
+    let cf = flag_value(flags, sa_base::__INTERN_2108);
+    // main.ml 1022-1042/1086-1106: off|on only, loud rc2, rattle
+    // validated before c (tuple evaluation order in do_build_asm).
+    match &rf {
+        Some(v) if v != sa_base::__INTERN_2064 && v != sa_base::__INTERN_2260 => err2(format!(
+            "--rattle-float expects off|on (got '{}')", v)),
+        _ => {}
+    }
+    match &cf {
+        Some(v) if v != sa_base::__INTERN_2064 && v != sa_base::__INTERN_2260 => err2(format!(
+            "--c-float expects off|on (got '{}')", v)),
+        _ => {}
+    }
+    if rf.as_deref() == Some(sa_base::__INTERN_2260) && cf.as_deref() == Some(sa_base::__INTERN_2260) {
+        err2(String::from(
+            "--rattle-float=on and --c-float=on are mutually exclusive"));
+    }
+    if cf.as_deref() == Some(sa_base::__INTERN_2260) {
+        if pos.len() == 1 && opt_value(opts, sa_base::__INTERN_1585).is_none()
+            && opt_value(opts, sa_base::__INTERN_811).is_none() {
+            return do_c_float(opts, flags, &pos[0]);
+        }
+        err2(String::from(
+            "--c-float=on is single-file only (no batch/cache/jobs)"));
+    }
+    if rf.as_deref() == Some(sa_base::__INTERN_2260) {
+        if pos.len() == 1 && opt_value(opts, sa_base::__INTERN_1585).is_none()
+            && opt_value(opts, sa_base::__INTERN_811).is_none() {
+            return do_rattle_float(opts, flags, &pos[0]);
+        }
+        err2(String::from(
+            "--rattle-float=on is single-file only (no batch/cache/jobs)"));
+    }
+    match flag_value(flags, "dce") {
+        None => {}
+        Some(v) if v == "no" || v == sa_base::__INTERN_2064 || v == sa_base::__INTERN_2354
+            || v == "std" => {}
+        Some(v) => err2(format!(
+            "--dce expects full|std|no|off (got '{}')", v)),
+    }
+    if opt_value(opts, sa_base::__INTERN_1854).is_some() && pos.len() > 1 {
+        err2(String::from(
+            "--crate names one unit's namespace; batch units each need their own"));
+    }
+    if str_contains(flags, sa_base::__INTERN_592) {
+        if str_contains(flags, sa_base::__INTERN_1587) {
+            err2(String::from(
+                "--emit-obj is whole/object-only (runtime units use as)"));
+        }
+        match opt_value(opts, sa_base::__INTERN_1299) {
+            None => {}
+            Some(v) if v == sa_base::__INTERN_1020 => {}
+            Some(v) if v == sa_base::__INTERN_2110 => err2(String::from(
+                "--emit-obj is static-only (--link=dynamic unsupported)")),
+            Some(other) => err2(format!(
+                "unknown --link '{}' (static|dynamic)", other)),
+        }
+    }
+    if pos.is_empty() {
+        let _ = file_arg(pos, sa_base::__INTERN_2283);
+        return 2;
+    }
+    if pos.len() == 1 && opt_value(opts, sa_base::__INTERN_1585).is_none()
+        && opt_value(opts, sa_base::__INTERN_811).is_none() {
+        return build_asm_one(opts, flags, &pos[0]);
+    }
+    *sa_base::trap::BATCH_MODE.lock() = true;
+    if opt_value(opts, "o").is_some() {
+        err2(String::from(
+            "-o is single-file only; batch/cache mode writes <unit>.s or --out-dir"));
+    }
+    // batch_jobs (main.ml 340-348): positive int or loud rc2
+    match opt_value(opts, sa_base::__INTERN_1585) {
+        None => {}
+        Some(v) => match parse_ocaml_int(&v) {
+            Some(n) if n >= 1 => {}
+            _ => {
+                eprintln!("error: --jobs expects positive int");
+                std::process::exit(2);
+            }
+        },
+    }
+    *BATCH_PARALLEL.lock() = match opt_value(opts, sa_base::__INTERN_1585) {
+        None => pos.len() > 1,
+        Some(v) => match parse_ocaml_int(&v) {
+            Some(n) => n > 1,
+            None => false,
+        },
+    };
+    // batch: serial (fork pool not spliced); largest-first unless
+    // --no-sort; -o single-file check above (main.ml 1205-1210)
+    match opt_value(opts, sa_base::__INTERN_1355) {
+        Some(dir) => { let _ = std::fs::create_dir(&dir); }
+        None => {}
+    }
+    match opt_value(opts, sa_base::__INTERN_811) {
+        Some(dir) => { let _ = std::fs::create_dir(&dir); }
+        None => {}
+    }
+    let batch_t0 = now_s();
+    let mut cache_hits: i64 = 0;
+    let mut cache_misses: i64 = 0;
+    let mut failures: i64 = 0;
+    let mut files = pos.clone();
+    if !str_contains(flags, "no-sort") {
+        // largest-first by source size (stable enough for serial)
+        let mut i: usize = 1;
+        while i < files.len() {
+            let mut j = i;
+            while j > 0 {
+                let a = file_size(&files[j - 1]);
+                let b = file_size(&files[j]);
+                if b > a {
+                    let t = files[j - 1].clone();
+                    files[j - 1] = files[j].clone();
+                    files[j] = t;
+                    j -= 1;
+                } else { break; }
+            }
+            i += 1;
+        }
+    }
+    let mut code: i64 = 0;
+    let mut i: usize = 0;
+    while i < files.len() {
+        let key = cache_key(opts, flags, &files[i]);
+        let mut c: i64 = 0;
+        let mut hit = false;
+        match &key {
+            Some(k) => {
+                match std::fs::read(k) {
+                    Ok(bytes) => {
+                        let out = out_path_for(opts, flags, &files[i]);
+                        match std::fs::write(&out, &bytes) {
+                            Ok(_) => { hit = true; }
+                            Err(e) => {
+                                eprintln!("error: write {}: {}", out, e);
+                                c = 1;
+                            }
+                        }
+                    }
+                    Err(_) => {}
+                }
+            }
+            None => {}
+        }
+        if hit {
+            cache_hits += 1;
+        } else {
+            if key.is_some() { cache_misses += 1; }
+            c = build_asm_one(opts, flags, &files[i]);
+            if c == 0 {
+                match &key {
+                    Some(k) => {
+                        let out = out_path_for(opts, flags, &files[i]);
+                        match std::fs::read(&out) {
+                            Ok(bytes) => {
+                                let _ = std::fs::write(k, &bytes);
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+        // fork-pool parent: any unit failure -> overall rc1
+        if c != 0 { code = 1; failures += 1; }
+        i += 1;
+    }
+    if timing_on() {
+        let jobs = match opt_value(opts, sa_base::__INTERN_1585) {
+            Some(v) => parse_ocaml_int(&v).unwrap_or(1),
+            None => {
+                let mut cores: i64 = 0;
+                match std::fs::read_to_string(sa_base::__INTERN_2127) {
+                    Ok(text) => {
+                        for line in text.split('\n') {
+                            if line.starts_with("processor") {
+                                cores += 1;
+                            }
+                        }
+                    }
+                    Err(_) => {}
+                }
+                if cores <= 0 { 1 }
+                else {
+                    let cap = if cores < 4 { cores } else { 4 };
+                    let n = files.len() as i64;
+                    if cap < n { cap } else { n }
+                }
+            }
+        };
+        eprintln!("[timing] build-asm batch files={} jobs={} cache_hits={} misses={} failures={} total={:.3}s",
+                  files.len(), jobs, cache_hits, cache_misses,
+                  failures, now_s() - batch_t0);
+    }
+    code
+}
+pub fn file_size(path: &str) -> i64 {
+    match std::fs::metadata(path) {
+        Ok(md) => md.len() as i64,
+        Err(_) => 0,
+    }
+}
+
+// elf_undef_defined: round3 thread8 port of main.ml 1579-1655, verbatim
+pub fn elf_bad(path: &str, why: &str) -> ! {
+    eprintln!("error: emit-runtime: {}: {}", path, why);
+    std::process::exit(2)
+}
+pub fn elf_undef_defined(path: &str) -> (Vec<String>, Vec<String>) {
+    let data = match std::fs::read(path) {
+        Ok(d) => d,
+        Err(e) => {
+            cannot_open_exit(&path, &e) } };
+    let n = data.len();
+    if n < 64 || data[0] != 0x7f || data[1] != b'E'
+        || data[2] != b'L' || data[3] != b'F' {
+        elf_bad(path, "not an ELF file"); }
+    if data[4] != 2 { elf_bad(path, "not ELF64"); }
+    if data[5] != 1 { elf_bad(path, "not little-endian"); }
+    let u16le = |off: usize| -> i64 {
+        if off + 2 > n { elf_bad(path, sa_base::__INTERN_1661); }
+        (data[off] as i64) | ((data[off + 1] as i64) << 8) };
+    let u32le = |off: usize| -> i64 {
+        if off + 4 > n { elf_bad(path, sa_base::__INTERN_1661); }
+        (data[off] as i64) | ((data[off + 1] as i64) << 8)
+            | ((data[off + 2] as i64) << 16)
+            | ((data[off + 3] as i64) << 24) };
+    let u64le = |off: usize| -> i64 {
+        if off + 8 > n { elf_bad(path, sa_base::__INTERN_1661); }
+        u32le(off) | (u32le(off + 4) << 32) };
+    let shoff = u64le(0x28) as usize;
+    let shentsize = u16le(0x3a) as usize;
+    let shnum = u16le(0x3c) as usize;
+    if shoff == 0 || shentsize < 64 {
+        elf_bad(path, "no section headers"); }
+    // section(i) = (type, offset, size, link, entsize)
+    let section = |i: usize| -> (i64, usize, usize, usize, usize) {
+        let off = shoff + i * shentsize;
+        (u32le(off + 4), u64le(off + 24) as usize,
+         u64le(off + 32) as usize, u32le(off + 40) as usize,
+         u64le(off + 56) as usize) };
+    let mut undef: Vec<String> = Vec::new();
+    let mut defined: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    while i < shnum {
+        let (shtype, sh_offset, sh_size, sh_link, sh_entsize) =
+            section(i);
+        if shtype == 2 {
+            if sh_entsize < 24 {
+                elf_bad(path, "bad symtab entry size"); }
+            let (_t, str_off, str_size, _l, _e) = section(sh_link);
+            let count = sh_size / sh_entsize;
+            let mut j: usize = 0;
+            while j < count {
+                let off = sh_offset + j * sh_entsize;
+                if off + 24 > n { elf_bad(path, "truncated symtab"); }
+                let noff = u32le(off) as usize;
+                let name = if noff == 0 { String::new() } else {
+                    let start = str_off + noff;
+                    if start >= str_off + str_size || start >= n {
+                        elf_bad(path, "symbol name out of range"); }
+                    let mut stop = start;
+                    while stop < n && data[stop] != 0 { stop += 1; }
+                    if stop >= n {
+                        elf_bad(path, "unterminated symbol name"); }
+                    String::from_utf8_lossy(&data[start..stop])
+                        .to_string() };
+                let bind = (data[off + 4] >> 4) as i64;
+                let shndx = u16le(off + 6);
+                if name != "" && (bind == 1 || bind == 2) {
+                    if shndx == 0 {
+                        if !str_contains(&undef, &name) {
+                            undef.push(name); }
+                    } else if !str_contains(&defined, &name) {
+                        defined.push(name); } }
+                j += 1; } }
+        i += 1; }
+    (undef, defined)
+}
+
+
+
+pub fn do_emit_runtime(opts: &Vec<String>, pos: &Vec<String>) -> i64 {
+    if pos.is_empty() {
+        eprintln!("error: emit-runtime needs at least one unit .o");
+        return 2;
+    }
+    let mut undef: Vec<String> = Vec::new();
+    let mut defined: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    while i < pos.len() {
+        let (u, d) = elf_undef_defined(&pos[i]);
+        let mut j: usize = 0;
+        while j < u.len() {
+            if !str_contains(&undef, &u[j]) { undef.push(u[j].clone()); }
+            j += 1;
+        }
+        let mut k: usize = 0;
+        while k < d.len() {
+            if !str_contains(&defined, &d[k]) {
+                defined.push(d[k].clone());
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    let builtins = builtin_extern_set();
+    let mut wanted: Vec<String> = Vec::new();
+    let mut other: Vec<String> = Vec::new();
+    let mut i2: usize = 0;
+    while i2 < undef.len() {
+        let name = &undef[i2];
+        if name != sa_base::__INTERN_2303 && !str_contains(&defined, name) {
+            if str_contains(&builtins, name)
+                || name == "sa_heap_alloc" || name == "sa_heap_free"
+                || name == "sa_oom_die" {
+                wanted.push(name.clone());
+            } else {
+                other.push(name.clone());
+            }
+        }
+        i2 += 1;
+    }
+    wanted.sort();
+    other.sort();
+    let mut src = String::from("");
+    let mut wi: usize = 0;
+    while wi < wanted.len() {
+        if wanted[wi] == sa_base::__INTERN_1700 {
+            src.push_str("@extern mmap(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i64\n");
+        } else {
+            src.push_str(&format!("@extern {}(x: i64) -> i64\n", wanted[wi]));
+        }
+        wi += 1;
+    }
+    let dynamic = parse_link(opts);
+    // load_source equivalent: synthesized externs via a temp .sa
+    let tmp = format!("{}/sa_emit_runtime_{}.sa",
+        match std::env::var(sa_base::__INTERN_1917) {
+            Ok(v) => v, Err(_) => String::from(sa_base::__INTERN_2329) },
+        std::process::id());
+    if write_out(&tmp, &src) != 0 { return 1; }
+    let (m, _gas) = load_and_verify(&tmp);
+    let _ = std::fs::remove_file(&tmp);
+    let asm = emit_asm_mode(&m, dynamic, 2, &None, None);
+    let code = match opt_value(opts, "o") {
+        Some(out) => write_out(&out, &asm),
+        None => { print!("{}", asm); 0 }
+    };
+    eprintln!("[emit-runtime] units={} builtins={} unresolved_nonbuiltin={}",
+              pos.len(), wanted.len(), other.len());
+    let mut oi: usize = 0;
+    while oi < other.len() {
+        eprintln!("[emit-runtime] unresolved (not a builtin, left for ld): {}",
+                  other[oi]);
+        oi += 1;
+    }
+    code
+}
+
+pub fn layout_align(ty: sa_types::PrimType, target_bits: i64) -> i64 {
+    match ty {
+        sa_types::PrimType::I1 | sa_types::PrimType::I8
+        | sa_types::PrimType::U8 => 1,
+        sa_types::PrimType::I16 | sa_types::PrimType::U16 => 2,
+        sa_types::PrimType::I32 | sa_types::PrimType::U32
+        | sa_types::PrimType::F32 => 4,
+        sa_types::PrimType::I64 | sa_types::PrimType::U64
+        | sa_types::PrimType::F64 | sa_types::PrimType::Blob_handle => 8,
+        sa_types::PrimType::Ptr => if target_bits == 32 { 4 } else { 8 },
+        sa_types::PrimType::V128 => 16,
+        sa_types::PrimType::Void => 1,
+    }
+}
+pub fn do_layout(opts: &Vec<String>) -> i64 {
+    let name = match opt_value(opts, sa_base::__INTERN_2189) {
+        Some(n) => n,
+        None => err2(String::from("layout requires --name <TypeName>")),
+    };
+    let fields_text = match opt_value(opts, "fields") {
+        Some(f) => f,
+        None => err2(String::from(
+            "layout requires --fields <name:ty,...>")),
+    };
+    let target_bits = match opt_value(opts, "target") {
+        Some(v) if v == "32" => 32,
+        _ => 64,
+    };
+    // layout.ml parse_fields + layout + render_text/json
+    let mut names: Vec<String> = Vec::new();
+    let mut tys: Vec<sa_types::PrimType> = Vec::new();
+    let trimmed = fields_text.trim();
+    if trimmed != "" {
+        for part in trimmed.split(',') {
+            let part = part.trim();
+            match part.find(':') {
+                Some(c) => {
+                    let nm = part[0..c].trim();
+                    let ty = part[c + 1..].trim();
+                    match sa_types::parse_nominal_type(ty) {
+                        Ok((t, _)) => {
+                            names.push(String::from(nm));
+                            tys.push(t);
+                        }
+                        Err(_) => trap::raise_report(&trap::make(
+                            trap::Trap::Unsupported_type,
+                            &format!("unknown layout field type '{}'", ty))),
+                    }
+                }
+                None => trap::raise_report(&trap::make(
+                    trap::Trap::Unsupported_type,
+                    &format!("layout field must be name:type, got '{}'", part))),
+            }
+        }
+    }
+    let mut offset: i64 = 0;
+    let mut max_align: i64 = 1;
+    let mut offs: Vec<i64> = Vec::new();
+    let mut i: usize = 0;
+    while i < names.len() {
+        let al = layout_align(tys[i], target_bits);
+        if al > max_align { max_align = al; }
+        offset = ((offset + al - 1) / al) * al;
+        offs.push(offset);
+        offset += sa_types::prim_type_bytes(tys[i]);
+        i += 1;
+    }
+    let total = ((offset + max_align - 1) / max_align) * max_align;
+    match opt_value(opts, sa_base::__INTERN_2183) {
+        Some(v) if v == sa_base::__INTERN_2185 => {
+            let mut fj = String::from("");
+            let mut j: usize = 0;
+            while j < names.len() {
+                if j > 0 { fj.push_str(sa_base::__INTERN_85); }
+                fj.push_str(&format!(
+                    "{{\"name\":\"{}\",\"offset\":{},\"size\":{},\"align\":{}}}",
+                    names[j], offs[j],
+                    sa_types::prim_type_bytes(tys[j]),
+                    layout_align(tys[j], target_bits)));
+                j += 1;
+            }
+            println!("{{\"name\":\"{}\",\"size\":{},\"align\":{},\"target_bits\":{},\"fields\":[{}]}}",
+                     name, total, max_align, target_bits, fj);
+        }
+        _ => {
+            print!("#def {}_SIZE = {}\n", name, total);
+            let mut j: usize = 0;
+            while j < names.len() {
+                print!("#def {}_{} = +{}\n", name, names[j], offs[j]);
+                j += 1;
+            }
+        }
+    }
+    0
+}
+
+pub fn do_explain(pos: &Vec<String>) -> i64 {
+    if pos.is_empty() {
+        eprintln!("usage: sa explain <trap-code-or-name>");
+        return 2;
+    }
+    let arg = &pos[0];
+    let found = match arg.parse::<i64>() {
+        Ok(code) => {
+            let mut hit: Option<trap::Trap> = None;
+            for t in trap::all() {
+                if trap::code(t) == code { hit = Some(t); }
+            }
+            hit
+        }
+        Err(_) => trap::of_name(arg),
+    };
+    match found {
+        Some(t) => { println!("{}", trap::explain(t)); 0 }
+        None => {
+            eprintln!("error: unknown trap code or name '{}'", arg);
+            1
+        }
+    }
+}
+
+pub fn display_test_name(fname: &str) -> String {
+    let b = fname.as_bytes();
+    if b.len() >= 2 && b[0] == 34 && b[b.len() - 1] == 34 {
+        String::from(&fname[1..fname.len() - 1])
+    } else {
+        String::from(fname)
+    }
+}
+pub fn do_test(opts: &Vec<String>, flags: &Vec<String>,
+           pos: &Vec<String>) -> i64 {
+    let path = file_arg(pos, sa_base::__INTERN_800);
+    let (m, _gas) = load_and_verify(&path);
+    let filter = opt_value(opts, "filter");
+    let mut tests: Vec<syntax::FuncSig> = Vec::new();
+    let mut i: usize = 0;
+    while i < m.sigs.len() {
+        let s = &m.sigs[i];
+        if s.fkind == sa_types::FuncKind::Test_func
+            && syntax::has_body(s) {
+            let keep = match &filter {
+                None => true,
+                Some(sub) => display_test_name(&s.fname).contains(sub),
+            };
+            if keep { tests.push(s.clone()); }
+        }
+        i += 1;
+    }
+    if str_contains(flags, "list") {
+        let mut j: usize = 0;
+        while j < tests.len() {
+            println!("{}", display_test_name(&tests[j].fname));
+            j += 1;
+        }
+        return 0;
+    }
+    // do_test execution (main.ml 3484-3525): ignored skipped,
+    // void tests pass unless panic/runtime, non-void VInt!=0 or
+    // VFallible status!=0 fails, should_panic inverts panic only.
+    // Trap (gas) is not caught by the original do_test: it aborts
+    // the whole run via the top-level trap handler, rc1.
+    let mut passed: i64 = 0;
+    let mut failed: i64 = 0;
+    let mut skipped: i64 = 0;
+    let mut j: usize = 0;
+    while j < tests.len() {
+        let s = tests[j].clone();
+        if s.ignored {
+            skipped += 1;
+        } else {
+            let name = display_test_name(&s.fname);
+            // outcome: 0=Pass 1=Fail 2=Panic
+            let outcome = match interp::call_named(&m, &s.fname) {
+                Ok(rv) => {
+                    if s.return_ty == sa_types::PrimType::Void {
+                        0
+                    } else {
+                        match &rv {
+                            interp::TValue::VInt(n) if *n != 0 => 1,
+                            interp::TValue::VFallible(st, _)
+                                if *st != 0 => 1,
+                            _ => 0,
+                        }
+                    }
+                }
+                Err(interp::Flow::Panic(_, _))
+                | Err(interp::Flow::Runtime(_))
+                | Err(interp::Flow::Exit(_)) => 2,
+                Err(interp::Flow::Trap(msg, _json)) => {
+                    eprintln!("{}", msg);
+                    return 1;
+                }
+            };
+            let ok = (outcome == 0 && !s.should_panic)
+                || (outcome == 2 && s.should_panic);
+            if ok {
+                passed += 1;
+                println!("test {} ... ok", name);
+            } else {
+                failed += 1;
+                println!("test {} ... FAILED", name);
+            }
+        }
+        j += 1;
+    }
+    println!("{} passed; {} failed; {} skipped",
+             passed, failed, skipped);
+    if failed == 0 { 0 } else { 1 }
+}
+
+// do_run (main.ml 409-422): load+verify, argv = path :: prog_args,
+// --gas limit; Runtime_error -> error[Runtime] rc1 and trap ->
+// trap_human rc1 (main.ml top-level handlers 3676-3682); Panic and
+// Exit are mapped inside interp::run_module like the original.
+pub fn do_run(opts: &Vec<String>, pos: &Vec<String>, json: bool) -> i64 {
+    let path = file_arg(pos, "run");
+    let mut argv: Vec<String> = Vec::new();
+    argv.push(path.clone());
+    let mut i: usize = 1;
+    while i < pos.len() {
+        argv.push(pos[i].clone());
+        i += 1;
+    }
+    let gas_limit = match opt_value(opts, "gas") {
+        // main.ml 414 int_of_string: ocaml surface, uncaught
+        // Failure wording rc2 on a bad value (probed vs oracle).
+        Some(n) => match parse_ocaml_int(&n) {
+            Some(v) => Some(v),
+            None => {
+                eprintln!("Fatal error: exception Failure(\"int_of_string\")");
+                return 2;
+            }
+        },
+        None => None,
+    };
+    let (_m, _gas) = load_and_verify(&path);
+    let m = _m;
+    match interp::run_module(&m, argv, gas_limit) {
+        Ok(code) => code,
+        Err(interp::Flow::Runtime(msg)) => {
+            eprintln!("error[Runtime]: {}", msg);
+            1
+        }
+        Err(interp::Flow::Trap(msg, json_msg)) => {
+            eprintln!("{}", if json { json_msg } else { msg });
+            1
+        }
+        Err(interp::Flow::Panic(code, msg)) => {
+            eprintln!("PANIC: code={} {}", code, msg);
+            128 + (code & 0x7F)
+        }
+        Err(interp::Flow::Exit(code)) => code,
+    }
+}
+
+// strip_fn_size_flag (main.ml 3601-3635, round8 thread7 wiring):
+// --fn-size-warn/--fn-size-error anywhere in argv, space or = form,
+// stripped before dispatch and written into referee thresholds.
+// Positive integers only (0 does not disable), warn < error; bad
+// values are loud rc2 with the original text. int_of_string_opt
+// surface kept: optional sign, 0x/0o/0b prefixes, '_' separators.
+pub fn strip_fn_size_flag(argv: &Vec<String>) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    while i < argv.len() {
+        let a = &argv[i];
+        if a == sa_base::__INTERN_1575 || a == "--fn-size-error" {
+            if i + 1 >= argv.len() {
+                return Err(format!(
+                    "{} expects a positive integer threshold", a));
+            }
+            let v = &argv[i + 1];
+            match parse_ocaml_int(v) {
+                Some(n) if n > 0 => {
+                    if a == sa_base::__INTERN_1575 {
+                        *referee::FN_SIZE_WARN.lock() = n;
+                    } else {
+                        *referee::FN_SIZE_LIMIT.lock() = n;
+                    }
+                }
+                _ => return Err(format!(
+                    "{} expects a positive integer threshold (got '{}'); the fn-size guard cannot be disabled",
+                    a, v)),
+            }
+            i += 2;
+            continue;
+        }
+        if a.starts_with("--fn-size-warn=")
+            || a.starts_with("--fn-size-error=") {
+            let eq = a.find('=').unwrap();
+            let flag = &a[0..eq];
+            let v = &a[eq + 1..];
+            match parse_ocaml_int(v) {
+                Some(n) if n > 0 => {
+                    if flag == sa_base::__INTERN_1575 {
+                        *referee::FN_SIZE_WARN.lock() = n;
+                    } else {
+                        *referee::FN_SIZE_LIMIT.lock() = n;
+                    }
+                }
+                _ => return Err(format!(
+                    "{} expects a positive integer threshold (got '{}'); the fn-size guard cannot be disabled",
+                    flag, v)),
+            }
+            i += 1;
+            continue;
+        }
+        out.push(a.clone());
+        i += 1;
+    }
+    let warn = *referee::FN_SIZE_WARN.lock();
+    let limit = *referee::FN_SIZE_LIMIT.lock();
+    if warn >= limit {
+        return Err(format!(
+            "fn-size thresholds must satisfy warn < error (got warn={} error={})",
+            warn, limit));
+    }
+    Ok(out)
+}

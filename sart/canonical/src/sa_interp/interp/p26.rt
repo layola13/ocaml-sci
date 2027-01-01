@@ -1,0 +1,376 @@
+// sart round17 line5 regen: sa_interp::interp piece 26/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+
+    pub fn nhc_url_parse_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let url = match self.nhc_bytes(name, args, 0, 1) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        // find "://" (original scan quirks preserved loosely:
+        // first ':' followed by "//", scheme nonempty)
+        let mut spi: i64 = -1;
+        let mut i: usize = 0;
+        while i + 2 < url.len() {
+            if url[i] == b':' && url[i + 1] == b'/'
+                && url[i + 2] == b'/'
+            {
+                spi = i as i64;
+                break;
+            }
+            i += 1;
+        }
+        if spi <= 0 {
+            return Ok(TValue::VInt(1));
+        }
+        let sp = spi as usize;
+        let scheme: Vec<u8> = url[..sp].to_vec();
+        let rest0: Vec<u8> = url[sp + 3..].to_vec();
+        let (path, rest1): (Vec<u8>, Vec<u8>) =
+            match rest0.iter().position(|c| *c == b'/') {
+                Some(sl) => (rest0[sl..].to_vec(),
+                             rest0[..sl].to_vec()),
+                None => (b"/".to_vec(), rest0.clone()),
+            };
+        let rest2: Vec<u8> =
+            match rest1.iter().position(|c| *c == b'@') {
+                Some(at) => rest1[at + 1..].to_vec(),
+                None => rest1,
+            };
+        let scheme_s = String::from_utf8_lossy(&scheme).into_owned();
+        let default_port: i64 = if scheme_s == sa_base::__INTERN_2256
+            || scheme_s == "wss"
+        {
+            443
+        } else {
+            80
+        };
+        let parse_port = |s: &Vec<u8>| -> Option<i64> {
+            // sci parseInt u16: optional '+', '_' ignored
+            let mut idx: usize =
+                if !s.is_empty() && s[0] == b'+' { 1 } else { 0 };
+            let mut v: i64 = 0;
+            let mut digits: i64 = 0;
+            while idx < s.len() {
+                let ch = s[idx];
+                if ch == b'_' {
+                    idx += 1;
+                } else if ch < b'0' || ch > b'9' {
+                    return None;
+                } else {
+                    digits += 1;
+                    v = v * 10 + (ch - b'0') as i64;
+                    if v > 65535 {
+                        return None;
+                    }
+                    idx += 1;
+                }
+            }
+            if digits > 0 {
+                Some(v)
+            } else {
+                None
+            }
+        };
+        let (host, port, valid): (Vec<u8>, i64, bool) =
+            if !rest2.is_empty() && rest2[0] == b'[' {
+                match rest2.iter().position(|c| *c == b']') {
+                    Some(ci) => {
+                        let h: Vec<u8> = rest2[1..ci].to_vec();
+                        let after: Vec<u8> = rest2[ci + 1..].to_vec();
+                        if after.is_empty() {
+                            (h, default_port, true)
+                        } else if after[0] == b':' {
+                            match parse_port(&after[1..].to_vec()) {
+                                Some(p) => (h, p, true),
+                                None => (h, default_port, false),
+                            }
+                        } else {
+                            (h, default_port, true)
+                        }
+                    }
+                    None => (Vec::new(), default_port, false),
+                }
+            } else {
+                match rest2.iter().rposition(|c| *c == b':') {
+                    Some(ci) => {
+                        match parse_port(&rest2[ci + 1..].to_vec()) {
+                            Some(p) => {
+                                (rest2[..ci].to_vec(), p, true)
+                            }
+                            None => (rest2[..ci].to_vec(),
+                                     default_port, false),
+                        }
+                    }
+                    None => (rest2.clone(), default_port, true),
+                }
+            };
+        if !valid || host.is_empty() {
+            return Ok(TValue::VInt(1));
+        }
+        if !self.nhc_url_copy_out(name, args, &scheme, 2, 3, 4)? {
+            return Ok(TValue::VInt(9));
+        }
+        if !self.nhc_url_copy_out(name, args, &host, 5, 6, 7)? {
+            return Ok(TValue::VInt(9));
+        }
+        if !self.nhc_url_copy_out(name, args, &path, 8, 9, 10)? {
+            return Ok(TValue::VInt(9));
+        }
+        if args.len() > 11 && !is_null(&args[11]) {
+            self.nhc_store(name, args, 11, PrimType::U32, port)?;
+        }
+        Ok(TValue::VInt(0))
+    }
+
+    pub fn nhc_ip_parse_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        if self.nhc_null(name, args, 2)? {
+            return Ok(TValue::VInt(0));
+        }
+        let out_len: usize = match name {
+            sa_base::__INTERN_128 => 4,
+            sa_base::__INTERN_129 => 16,
+            sa_base::__INTERN_59 => 8,
+            _ => 32,
+        };
+        let zeros: Vec<u8> = vec![0u8; out_len];
+        match self.nhc_copyin(name, args, 2, &zeros) {
+            Ok(()) => {}
+            Err(_) => return Ok(TValue::VInt(0)),
+        }
+        let text = match self.nhc_bytes(name, args, 0, 1) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(0)),
+        };
+        let parsed: Option<Vec<u8>> = match name {
+            sa_base::__INTERN_128 => nhc_parse_ipv4(&text),
+            sa_base::__INTERN_129 => {
+                match nhc_parse_ipv6_scoped(&text) {
+                    Some((b, _)) => Some(b),
+                    None => None,
+                }
+            }
+            sa_base::__INTERN_59 => {
+                match text.iter().rposition(|c| *c == b':') {
+                    None => None,
+                    Some(ci) => {
+                        let ip_s: Vec<u8> = text[..ci].to_vec();
+                        let port_s: Vec<u8> = text[ci + 1..].to_vec();
+                        match (nhc_parse_ipv4(&ip_s),
+                               nhc_parse_port(&port_s)) {
+                            (Some(b4), Some(port)) => {
+                                let mut b = b4;
+                                b.push((port & 0xFF) as u8);
+                                b.push(((port >> 8) & 0xFF) as u8);
+                                b.push(0);
+                                b.push(0);
+                                Some(b)
+                            }
+                            _ => None,
+                        }
+                    }
+                }
+            }
+            _ => {
+                // [v6%scope]:port -> 16 + port LE + 2 + 4 + scope LE
+                if text.len() < 4 || text[0] != b'[' {
+                    None
+                } else {
+                    match text.iter().rposition(|c| *c == b']') {
+                        None => None,
+                        Some(close) => {
+                            if close == 0
+                                || close + 1 >= text.len()
+                                || text[close + 1] != b':'
+                            {
+                                None
+                            } else {
+                                let ip_full: Vec<u8> =
+                                    text[1..close].to_vec();
+                                let port_s: Vec<u8> =
+                                    text[close + 2..].to_vec();
+                                if ip_full.is_empty() {
+                                    None
+                                } else {
+                                    match (nhc_parse_ipv6_scoped(
+                                               &ip_full),
+                                           nhc_parse_port(&port_s))
+                                    {
+                                        (Some((b16, scope)),
+                                         Some(port)) => {
+                                            let mut b = b16;
+                                            b.push((port & 0xFF)
+                                                as u8);
+                                            b.push(((port >> 8)
+                                                & 0xFF) as u8);
+                                            b.push(0);
+                                            b.push(0);
+                                            let mut j: usize = 0;
+                                            while j < 4 {
+                                                b.push(0);
+                                                j += 1;
+                                            }
+                                            j = 0;
+                                            while j < 4 {
+                                                b.push(((scope
+                                                    >> (8 * j))
+                                                    & 0xFF) as u8);
+                                                j += 1;
+                                            }
+                                            Some(b)
+                                        }
+                                        _ => None,
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        match parsed {
+            Some(bytes) => {
+                match self.nhc_copyin(name, args, 2, &bytes) {
+                    Ok(()) => Ok(TValue::VInt(1)),
+                    Err(_) => Ok(TValue::VInt(0)),
+                }
+            }
+            None => Ok(TValue::VInt(0)),
+        }
+    }
+
+    pub fn nhc_ip_format_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        if self.nhc_null(name, args, 3)? {
+            return Ok(TValue::VInt(0));
+        }
+        self.nhc_store(name, args, 3, PrimType::U64, 0)?;
+        if self.nhc_null(name, args, 0)?
+            || self.nhc_null(name, args, 1)?
+        {
+            return Ok(TValue::VInt(0));
+        }
+        let cap64 = self.nhc_ai(name, args, 2)?;
+        let cap: i64 = if cap64 < 0 { i64::MAX } else { cap64 };
+        let text: String = match name {
+            sa_base::__INTERN_223 => {
+                let a = self.bytes_of_ptr(
+                    &self.need(name, args, 0)?, 4)?;
+                format!("{}.{}.{}.{}", a[0], a[1], a[2], a[3])
+            }
+            sa_base::__INTERN_224 => {
+                let a = self.bytes_of_ptr(
+                    &self.need(name, args, 0)?, 16)?;
+                nhc_format_ipv6(&a)
+            }
+            sa_base::__INTERN_92 => {
+                let a = self.bytes_of_ptr(
+                    &self.need(name, args, 0)?, 6)?;
+                let port = a[4] as i64 | ((a[5] as i64) << 8);
+                format!("{}.{}.{}.{}:{}",
+                        a[0], a[1], a[2], a[3], port)
+            }
+            _ => {
+                let base = self.need(name, args, 0)?;
+                let a = self.bytes_of_ptr(&base, 28)?;
+                let port = a[16] as i64 | ((a[17] as i64) << 8);
+                let scope = a[24] as i64
+                    | ((a[25] as i64) << 8)
+                    | ((a[26] as i64) << 16)
+                    | ((a[27] as i64) << 24);
+                let ip = nhc_format_ipv6(&a[..16].to_vec());
+                if scope != 0 {
+                    format!("[{}%{}]:{}", ip, scope, port)
+                } else {
+                    format!("[{}]:{}", ip, port)
+                }
+            }
+        };
+        let bytes: Vec<u8> = text.into_bytes();
+        if (bytes.len() as i64) > cap {
+            let part: Vec<u8> =
+                bytes[..cap.max(0) as usize].to_vec();
+            self.nhc_copyin(name, args, 1, &part)?;
+            Ok(TValue::VInt(0))
+        } else {
+            self.nhc_copyin(name, args, 1, &bytes)?;
+            self.nhc_store(name, args, 3, PrimType::U64,
+                           bytes.len() as i64)?;
+            Ok(TValue::VInt(1))
+        }
+    }
+
+    pub fn nhc_err_code_arm(&mut self, name: &str, args: &Vec<TValue>,
+                        which: i64) -> Result<TValue, Flow> {
+        let c = self.nhc_ai(name, args, 0)?;
+        Ok(TValue::VInt(match which {
+            0 => nhc_net_error_from_status(c),
+            2 => nhc_net_error_from_wsa(c),
+            _ => nhc_net_error_from_posix(c),
+        }))
+    }
+
+    pub fn nhc_err_name_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let code = self.nhc_ai(name, args, 0)?;
+        let cap = self.nhc_ai(name, args, 2)?;
+        let text: Vec<u8> =
+            nhc_net_error_name(code).as_bytes().to_vec();
+        if !self.nhc_null(name, args, 3)? {
+            self.nhc_store(name, args, 3, PrimType::U64,
+                           text.len() as i64)?;
+        }
+        if cap == 0 {
+            return Ok(TValue::VInt(0));
+        }
+        if self.nhc_null(name, args, 1)? {
+            return Ok(TValue::VInt(1));
+        }
+        let cl = if cap < text.len() as i64 {
+            cap.max(0) as usize
+        } else {
+            text.len()
+        };
+        self.nhc_copyin(name, args, 1, &text[..cl].to_vec())?;
+        Ok(TValue::VInt(if cl != text.len() { 9 } else { 0 }))
+    }
+
+    pub fn nhc_hostname_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let cap = self.nhc_ai(name, args, 1)?;
+        self.nhc_store(name, args, 2, PrimType::U64, 0)?;
+        // Unix.gethostname; no std equivalent, /etc/hostname is
+        // the same source on Linux (noted deviation risk)
+        let host = match std::fs::read_to_string("/etc/hostname") {
+            Ok(s) => s.trim().to_string(),
+            Err(_) => String::new(),
+        };
+        let bytes: Vec<u8> = host.into_bytes();
+        if (bytes.len() as i64) > cap {
+            return Ok(TValue::VInt(9));
+        }
+        self.nhc_copyin(name, args, 0, &bytes)?;
+        self.nhc_store(name, args, 2, PrimType::U64,
+                       bytes.len() as i64)?;
+        Ok(TValue::VInt(0))
+    }
+}
+
+pub enum NhcOut {
+    Miss,
+    Hit(Result<TValue, Flow>),
+}

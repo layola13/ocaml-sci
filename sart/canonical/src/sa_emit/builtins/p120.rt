@@ -1,0 +1,747 @@
+// sart round17 line5 regen: sa_emit::builtins piece 120/197
+use super::*;
+    pub const TG_0050: &str = r#"    mov qword ptr [rbp+2032], 32
+    jmp .Lt_cc_secret_done
+.Lt_cc_flight:
+    cmp qword ptr [rbp+896], 0
+    jne .Lt_cc_flight_done
+    mov rdi, [rbp+0]
+    lea rsi, [rbp+680]
+    mov edx, 5
+    call .Lt_read_exact
+    test eax, eax
+    jnz .Lt_cc_io5_close
+    movzx eax, byte ptr [rbp+683]
+    shl eax, 8
+    movzx ecx, byte ptr [rbp+684]
+    or eax, ecx
+    cmp eax, 18432
+    ja .Lt_cc_io5_close
+    mov [rbp+696], rax
+    mov rdi, [rbp+0]
+    mov rsi, [rbp+688]
+    mov rdx, rax
+    call .Lt_read_exact
+    test eax, eax
+    jnz .Lt_cc_io5_close
+    cmp byte ptr [rbp+680], 20
+    je .Lt_cc_flight_ccs
+    cmp byte ptr [rbp+680], 23
+    jne .Lt_cc_io5_close
+    mov rax, [rbp+256]
+    add rax, [rbp+696]
+    cmp rax, 262161
+    ja .Lt_cc_io5_close
+    lea rdi, [rbp+1752]
+    lea rsi, [rbp+280]
+    mov rdx, [rbp+320]
+    lea rcx, [rbp+680]
+    mov r8, [rbp+688]
+    mov r9, [rbp+696]
+    mov rax, [rbp+248]
+    add rax, [rbp+256]
+    push rax
+    mov r10, [rbp+1168]
+    cmp qword ptr [rbp+1152], 0x1303
+    jne .Lt_cc_rd_kl
+    mov r10d, 288
+.Lt_cc_rd_kl:
+    call .Lt_rec_decrypt_k
+    add rsp, 8
+    inc qword ptr [rbp+320]
+    cmp eax, 22
+    jne .Lt_cc_flight_check
+    add [rbp+256], rdx
+    cmp qword ptr [rbp+256], 262144
+    ja .Lt_cc_io5_close
+    jmp .Lt_cc_parse_msgs
+.Lt_cc_flight_ccs:
+    inc qword ptr [rbp+1008]
+    cmp qword ptr [rbp+1008], 4
+    ja .Lt_cc_io5_close
+    jmp .Lt_cc_flight
+.Lt_cc_flight_check:
+    cmp eax, -1
+    je .Lt_cc_io5_close
+    jmp .Lt_cc_flight_ccs
+.Lt_cc_parse_msgs:
+    mov rbx, [rbp+248]
+    add rbx, [rbp+1032]
+    mov rax, [rbp+256]
+    sub rax, [rbp+1032]
+    cmp rax, 4
+    jb .Lt_cc_flight
+    movzx ecx, byte ptr [rbx+1]
+    shl ecx, 16
+    movzx edx, byte ptr [rbx+2]
+    shl edx, 8
+    or ecx, edx
+    movzx edx, byte ptr [rbx+3]
+    or ecx, edx
+    lea rdx, [rcx+4]
+    cmp rdx, rax
+    ja .Lt_cc_flight
+    mov [rbp+1040], rcx
+    mov [rbp+1048], rdx
+    movzx eax, byte ptr [rbx]
+    cmp eax, 8
+    je .Lt_cc_msg_ee
+    cmp eax, 11
+    je .Lt_cc_msg_cert
+    cmp eax, 13
+    je .Lt_cc_msg_cr
+    cmp eax, 15
+    je .Lt_cc_msg_cv
+    cmp eax, 20
+    je .Lt_cc_msg_fin
+    jmp .Lt_cc_msg_done
+.Lt_cc_msg_ee:
+    # EncryptedExtensions: ext list, capture ALPN (type 16)
+    lea r12, [rbx+4]
+    lea r13, [rbx+4]
+    add r13, [rbp+1040]
+    cmp qword ptr [rbp+1040], 2
+    jb .Lt_cc_msg_done
+    movzx eax, byte ptr [r12]
+    shl eax, 8
+    movzx ecx, byte ptr [r12+1]
+    or eax, ecx
+    lea rax, [r12+2+rax]
+    cmp rax, r13
+    jae .Lt_cc_ee_end_ok
+    mov r13, rax
+.Lt_cc_ee_end_ok:
+    add r12, 2
+.Lt_cc_ee_loop:
+    lea rax, [r12+4]
+    cmp rax, r13
+    ja .Lt_cc_msg_done
+    movzx eax, byte ptr [r12]
+    shl eax, 8
+    movzx ecx, byte ptr [r12+1]
+    or eax, ecx
+    movzx edx, byte ptr [r12+2]
+    shl edx, 8
+    movzx ecx, byte ptr [r12+3]
+    or edx, ecx
+    cmp eax, 16
+    jne .Lt_cc_ee_next
+    cmp edx, 3
+    jb .Lt_cc_ee_next
+    movzx ecx, byte ptr [r12+6]
+    lea rax, [rcx+3]
+    cmp rax, rdx
+    ja .Lt_cc_ee_next
+    mov [rbp+1088], rcx
+    mov rdi, rcx
+    test rcx, rcx
+    jz .Lt_cc_msg_done
+    call .Lsa_heap_alloc
+    mov [rbp+1080], rax
+    test rax, rax
+    jz .Lt_cc_msg_done
+    mov rdi, rax
+    lea rsi, [r12+7]
+    mov rdx, [rbp+1088]
+    call .Lt_memcpy
+    jmp .Lt_cc_msg_done
+.Lt_cc_ee_next:
+    lea r12, [r12+4+rdx]
+    jmp .Lt_cc_ee_loop
+.Lt_cc_msg_cr:
+    # CertificateRequest: ctx vec8, ext vec16, sigalgs ext 13
+    cmp qword ptr [rbp+1040], 3
+    jb .Lt_cc_io5_close
+    lea r12, [rbx+4]
+    movzx eax, byte ptr [r12]
+    mov [rbp+880], rax
+    lea rax, [r12+1]
+    mov [rbp+872], rax
+    mov rax, [rbp+880]
+    lea r12, [r12+1+rax]
+    lea r13, [rbx+4]
+    add r13, [rbp+1040]
+    lea rax, [r12+2]
+    cmp rax, r13
+    ja .Lt_cc_io5_close
+    movzx eax, byte ptr [r12]
+    shl eax, 8
+    movzx ecx, byte ptr [r12+1]
+    or eax, ecx
+    add r12, 2
+    lea rax, [r12+rax]
+    cmp rax, r13
+    ja .Lt_cc_io5_close
+    mov r13, rax
+    mov qword ptr [rbp+928], 1
+.Lt_cc_cr_loop:
+    lea rax, [r12+4]
+    cmp rax, r13
+    ja .Lt_cc_msg_done
+    movzx eax, byte ptr [r12]
+    shl eax, 8
+    movzx ecx, byte ptr [r12+1]
+    or eax, ecx
+    movzx edx, byte ptr [r12+2]
+    shl edx, 8
+    movzx ecx, byte ptr [r12+3]
+    or edx, ecx
+    lea rcx, [r12+4+rdx]
+    cmp rcx, r13
+    ja .Lt_cc_io5_close
+    cmp eax, 13
+    jne .Lt_cc_cr_next
+    cmp edx, 2
+    jb .Lt_cc_io5_close
+    movzx eax, byte ptr [r12+4]
+    shl eax, 8
+    movzx ecx, byte ptr [r12+5]
+    or eax, ecx
+    lea rcx, [rax+2]
+    cmp rcx, rdx
+    ja .Lt_cc_io5_close
+    test eax, 1
+    jnz .Lt_cc_io5_close
+    lea rcx, [r12+6]
+    mov [rbp+888], rcx
+    shr rax, 1
+    mov [rbp+992], rax
+.Lt_cc_cr_next:
+    lea r12, [r12+4+rdx]
+    jmp .Lt_cc_cr_loop
+.Lt_cc_msg_cert:
+    # body: ctx(1) list(3) entries
+    lea r12, [rbx+4]
+    movzx eax, byte ptr [r12]
+    lea r12, [r12+1+rax+3]
+    lea r13, [rbx+4]
+    add r13, [rbp+1040]
+.Lt_cc_cert_loop:
+    lea rax, [r12+3]
+    cmp rax, r13
+    ja .Lt_cc_msg_done
+    movzx ecx, byte ptr [r12]
+    shl ecx, 16
+    movzx edx, byte ptr [r12+1]
+    shl edx, 8
+    or ecx, edx
+    movzx edx, byte ptr [r12+2]
+    or ecx, edx
+    cmp qword ptr [rbp+704], 8
+    jae .Lt_cc_cert_skip
+    mov rax, [rbp+704]
+    lea rdx, [r12+3]
+    mov [rbp+712+rax*8], rdx
+    mov [rbp+776+rax*8], rcx
+    inc qword ptr [rbp+704]
+.Lt_cc_cert_skip:
+    lea r12, [r12+3+rcx]
+    movzx eax, byte ptr [r12]
+    shl eax, 8
+    movzx ecx, byte ptr [r12+1]
+    or eax, ecx
+    lea r12, [r12+2+rax]
+    jmp .Lt_cc_cert_loop
+.Lt_cc_msg_cv:
+    mov rdi, [rbp+232]
+    mov rsi, [rbp+240]
+    lea rdx, [rbp+1656]
+    mov r10, [rbp+1160]
+    call .Lt_thash
+    movzx eax, byte ptr [rbx+4]
+    shl eax, 8
+    movzx ecx, byte ptr [rbx+5]
+    or eax, ecx
+    mov [rbp+840], rax
+    movzx eax, byte ptr [rbx+6]
+    shl eax, 8
+    movzx ecx, byte ptr [rbx+7]
+    or eax, ecx
+    mov [rbp+856], rax
+    lea rax, [rbx+8]
+    mov [rbp+848], rax
+    jmp .Lt_cc_msg_done
+.Lt_cc_msg_fin:
+    lea rax, [rbx+4]
+    mov [rbp+896], rax
+    mov rax, [rbp+1040]
+    mov [rbp+904], rax
+.Lt_cc_msg_done:
+    # transcript += msg (except record th before cv handled above)
+    mov rax, [rbp+240]
+    add rax, [rbp+1048]
+    cmp rax, 327680
+    ja .Lt_cc_io5_close
+    mov rdi, [rbp+232]
+    add rdi, [rbp+240]
+    mov rsi, rbx
+    mov rdx, [rbp+1048]
+    call .Lt_memcpy
+    mov rax, [rbp+1048]
+    add [rbp+240], rax
+    add [rbp+1032], rax
+    jmp .Lt_cc_parse_msgs
+.Lt_cc_flight_done:
+    # verify Finished: th without finished = sha256(tr[0..tr_l-fin_msg_l])
+    mov rdi, [rbp+232]
+    mov rsi, [rbp+240]
+    sub rsi, [rbp+904]
+    sub rsi, 4
+    lea rdx, [rbp+1560]
+    mov r10, [rbp+1160]
+    call .Lt_thash
+    lea rbx, [rbp+936]
+    lea rax, [rbp+1368]
+    mov [rbx], rax
+    lea rax, [rip + .Lt_lbl_finished]
+    mov [rbx+8], rax
+    mov qword ptr [rbx+16], 8
+    mov qword ptr [rbx+32], 0
+    lea rax, [rbp+1608]
+    mov [rbx+40], rax
+    mov rax, [rbp+1160]
+    mov [rbx+48], rax
+    mov rdi, rbx
+    mov r10, [rbp+1160]
+    call .Lt_exp_g
+    lea rdi, [rbp+1608]
+    mov rsi, [rbp+1160]
+    lea rdx, [rbp+1560]
+    mov rcx, [rbp+1160]
+    lea r8, [rbp+1864]
+    mov r10, [rbp+1160]
+    call .Lt_hmac_g
+    mov rax, [rbp+1160]
+    cmp [rbp+904], rax
+    jne .Lt_cc_io5_close
+    mov rsi, [rbp+896]
+    lea rdi, [rbp+1864]
+    mov rcx, [rbp+1160]
+    cld
+    repe cmpsb
+    jne .Lt_cc_io5_close
+    # certificate verification (stage 2 hook)
+    cmp qword ptr [rbp+72], 0
+    jne .Lt_cc_verified
+    call .Lt_verify_certs
+    test eax, eax
+    jnz .Lt_cc_fail_code
+.Lt_cc_verified:
+    # master + app secrets
+    lea rbx, [rbp+936]
+    lea rax, [rbp+1272]
+    mov [rbx], rax
+    lea rax, [rip + .Lt_lbl_derived]
+    mov [rbx+8], rax
+    mov qword ptr [rbx+16], 7
+    lea rdi, [rbp+1864]
+    xor esi, esi
+    lea rdx, [rbp+1608]
+    mov r10, [rbp+1160]
+    call .Lt_thash
+    lea rax, [rbp+1608]
+    mov [rbx+24], rax
+    mov rax, [rbp+1160]
+    mov [rbx+32], rax
+    lea rax, [rbp+1224]
+    mov [rbx+40], rax
+    mov rax, [rbp+1160]
+    mov [rbx+48], rax
+    mov rdi, rbx
+    mov r10, [rbp+1160]
+    call .Lt_exp_g
+    lea rdi, [rbp+1912]
+    xor esi, esi
+    mov rdx, [rbp+1160]
+    call .Lt_memset
+    lea rdi, [rbp+1224]
+    lea rsi, [rbp+1912]
+    mov rdx, [rbp+1160]
+    lea rcx, [rbp+1416]
+    mov r10, [rbp+1160]
+    call .Lt_extract_g
+    mov rdi, [rbp+232]
+    mov rsi, [rbp+240]
+    lea rdx, [rbp+1560]
+    mov r10, [rbp+1160]
+    call .Lt_thash
+    lea rax, [rbp+1416]
+    mov [rbx], rax
+    lea rax, [rip + .Lt_lbl_cap]
+    mov [rbx+8], rax
+    mov qword ptr [rbx+16], 12
+    lea rax, [rbp+1560]
+    mov [rbx+24], rax
+    mov rax, [rbp+1160]
+    mov [rbx+32], rax
+    lea rax, [rbp+1464]
+    mov [rbx+40], rax
+    mov rdi, rbx
+    mov r10, [rbp+1160]
+    call .Lt_exp_g
+    lea rax, [rip + .Lt_lbl_sap]
+    mov [rbx+8], rax
+    lea rax, [rbp+1512]
+    mov [rbx+40], rax
+    mov rdi, rbx
+    mov r10, [rbp+1160]
+    call .Lt_exp_g
+    # client Certificate/CV flight if CertificateRequest seen
+    cmp qword ptr [rbp+928], 0
+    je .Lt_cc_cflight_done
+    mov qword ptr [rbp+440], 0
+    cmp qword ptr [rbp+864], 0
+    je .Lt_cc_cf_alloc
+    mov rax, [rbp+864]
+    mov rax, [rax+72]
+    cmp rax, 3
+    je .Lt_cc_cf_try_ec256
+    cmp rax, 4
+    je .Lt_cc_cf_try_ec384
+    cmp rax, 5
+    je .Lt_cc_cf_try_ed
+    cmp rax, 2
+    je .Lt_cc_cf_try_pss
+    mov edi, 2052
+    call .Lt_cc_cr_has
+    test eax, eax
+    jnz .Lt_cc_cf_pick_804
+    mov edi, 2053
+    call .Lt_cc_cr_has
+    test eax, eax
+    jnz .Lt_cc_cf_pick_805
+    mov edi, 2054
+    call .Lt_cc_cr_has
+    test eax, eax
+    jnz .Lt_cc_cf_pick_806
+    jmp .Lt_cc_cf_alloc
+.Lt_cc_cf_pick_804:
+    mov qword ptr [rbp+440], 2052
+    jmp .Lt_cc_cf_alloc
+.Lt_cc_cf_pick_805:
+    mov qword ptr [rbp+440], 2053
+    jmp .Lt_cc_cf_alloc
+.Lt_cc_cf_pick_806:
+    mov qword ptr [rbp+440], 2054
+    jmp .Lt_cc_cf_alloc
+.Lt_cc_cf_try_pss:
+    mov edi, 2057
+    call .Lt_cc_cr_has
+    test eax, eax
+    jnz .Lt_cc_cf_pick_809
+    mov edi, 2058
+    call .Lt_cc_cr_has
+    test eax, eax
+    jnz .Lt_cc_cf_pick_80a
+    mov edi, 2059
+    call .Lt_cc_cr_has
+    test eax, eax
+    jnz .Lt_cc_cf_pick_80b
+    jmp .Lt_cc_cf_alloc
+.Lt_cc_cf_pick_809:
+    mov qword ptr [rbp+440], 2057
+    jmp .Lt_cc_cf_alloc
+.Lt_cc_cf_pick_80a:
+    mov qword ptr [rbp+440], 2058
+    jmp .Lt_cc_cf_alloc
+.Lt_cc_cf_pick_80b:
+    mov qword ptr [rbp+440], 2059
+    jmp .Lt_cc_cf_alloc
+.Lt_cc_cf_try_ec256:
+    mov edi, 1027
+    call .Lt_cc_cr_has
+    test eax, eax
+    jz .Lt_cc_cf_alloc
+    mov qword ptr [rbp+440], 1027
+    jmp .Lt_cc_cf_alloc
+.Lt_cc_cf_try_ec384:
+    mov edi, 1283
+    call .Lt_cc_cr_has
+    test eax, eax
+    jz .Lt_cc_cf_alloc
+    mov qword ptr [rbp+440], 1283
+    jmp .Lt_cc_cf_alloc
+.Lt_cc_cf_try_ed:
+    mov edi, 2055
+    call .Lt_cc_cr_has
+    test eax, eax
+    jz .Lt_cc_cf_alloc
+    mov qword ptr [rbp+440], 2055
+.Lt_cc_cf_alloc:
+    mov r8, 16384
+    cmp qword ptr [rbp+440], 0
+    je .Lt_cc_cf_alloc_go
+    mov qword ptr [rbp+408], 0
+.Lt_cc_cf_sum:
+    mov rax, [rbp+408]
+    cmp rax, 16
+    jae .Lt_cc_cf_alloc_go
+    mov rcx, [rbp+864]
+    cmp rax, [rcx+96]
+    jae .Lt_cc_cf_alloc_go
+    shl rax, 4
+    mov rcx, [rcx+104]
+    add r8, [rcx+rax+8]
+    add r8, 5
+    inc qword ptr [rbp+408]
+    jmp .Lt_cc_cf_sum
+.Lt_cc_cf_alloc_go:
+    mov rdi, r8
+    call .Lsa_heap_alloc
+    test rax, rax
+    jz .Lt_cc_io5_close
+    mov [rbp+1016], rax
+    mov byte ptr [rax], 11
+    mov rcx, [rbp+880]
+    mov byte ptr [rax+4], cl
+    lea rdi, [rax+5]
+    mov rsi, [rbp+872]
+    mov rdx, [rbp+880]
+    call .Lt_memcpy
+    mov rax, [rbp+880]
+    add rax, 5
+    mov [rbp+1024], rax
+    add qword ptr [rbp+1024], 3
+    cmp qword ptr [rbp+440], 0
+    je .Lt_cc_cf_cert_done
+    mov qword ptr [rbp+408], 0
+.Lt_cc_cf_chain:
+    mov rax, [rbp+408]
+    cmp rax, 16
+    jae .Lt_cc_cf_cert_done
+    mov rcx, [rbp+864]
+    cmp rax, [rcx+96]
+    jae .Lt_cc_cf_cert_done
+    shl rax, 4
+    mov rcx, [rcx+104]
+    lea rcx, [rcx+rax]
+    mov rax, [rcx]
+    mov [rbp+416], rax
+    mov rax, [rcx+8]
+    mov [rbp+424], rax
+    mov rdi, [rbp+1016]
+    add rdi, [rbp+1024]
+    mov rsi, [rbp+424]
+    call .Lt_cc_put24
+    add qword ptr [rbp+1024], 3
+    mov rdi, [rbp+1016]
+    add rdi, [rbp+1024]
+    mov rsi, [rbp+416]
+    mov rdx, [rbp+424]
+    call .Lt_memcpy
+    mov rax, [rbp+424]
+    add [rbp+1024], rax
+    mov rax, [rbp+1016]
+    add rax, [rbp+1024]
+    mov word ptr [rax], 0
+    add qword ptr [rbp+1024], 2
+    inc qword ptr [rbp+408]
+    jmp .Lt_cc_cf_chain
+.Lt_cc_cf_cert_done:
+    mov rdi, [rbp+1016]
+    inc rdi
+    mov rsi, [rbp+1024]
+    sub rsi, 4
+    call .Lt_cc_put24
+    mov rdi, [rbp+1016]
+    add rdi, 5
+    add rdi, [rbp+880]
+    mov rsi, [rbp+1024]
+    sub rsi, 8
+    sub rsi, [rbp+880]
+    call .Lt_cc_put24
+    mov rax, [rbp+240]
+    add rax, [rbp+1024]
+    cmp rax, 327680
+    ja .Lt_cc_io5_close
+    mov rdi, [rbp+232]
+    add rdi, [rbp+240]
+    mov rsi, [rbp+1016]
+    mov rdx, [rbp+1024]
+    call .Lt_memcpy
+    mov rax, [rbp+1024]
+    add [rbp+240], rax
+    cmp qword ptr [rbp+440], 0
+    je .Lt_cc_cf_fin_th"#;
+    pub const TG_0051: &str = r#"    mov rdi, [rbp+232]
+    mov rsi, [rbp+240]
+    lea rdx, [rbp+1656]
+    mov r10, [rbp+1160]
+    call .Lt_thash
+    mov edi, 256
+    call .Lsa_heap_alloc
+    test rax, rax
+    jz .Lt_cc_io5_close
+    mov [rbp+408], rax
+    mov rdi, rax
+    mov esi, 32
+    mov edx, 64
+    call .Lt_memset
+    mov rdi, [rbp+408]
+    add rdi, 64
+    lea rsi, [rip + .Lt_cc_cv_context]
+    mov edx, 33
+    call .Lt_memcpy
+    mov rax, [rbp+408]
+    mov byte ptr [rax+97], 0
+    lea rdi, [rax+98]
+    lea rsi, [rbp+1656]
+    mov rdx, [rbp+1160]
+    call .Lt_memcpy
+    mov edi, 8192
+    call .Lsa_heap_alloc
+    test rax, rax
+    jz .Lt_cc_io5_close
+    mov [rbp+416], rax
+    mov rax, [rbp+864]
+    mov rax, [rax+72]
+    cmp rax, 3
+    je .Lt_cc_cf_sign_ec
+    cmp rax, 4
+    je .Lt_cc_cf_sign_ec384
+    cmp rax, 5
+    je .Lt_cc_cf_sign_ed
+    mov rdi, [rbp+864]
+    mov rsi, [rbp+408]
+    mov rdx, [rbp+1160]
+    add rdx, 98
+    mov rcx, [rbp+416]
+    xor r8d, r8d
+    cmp qword ptr [rbp+440], 0x0805
+    je .Lt_cc_cf_pss_h1
+    cmp qword ptr [rbp+440], 0x080a
+    je .Lt_cc_cf_pss_h1
+    cmp qword ptr [rbp+440], 0x0806
+    je .Lt_cc_cf_pss_h2
+    cmp qword ptr [rbp+440], 0x080b
+    jne .Lt_cc_cf_pss_call
+.Lt_cc_cf_pss_h2:
+    mov r8d, 2
+    jmp .Lt_cc_cf_pss_call
+.Lt_cc_cf_pss_h1:
+    mov r8d, 1
+.Lt_cc_cf_pss_call:
+    call .Lsw_rsa_pss
+    cmp rax, 0
+    jl .Lt_cc_io5_close
+    mov [rbp+424], rax
+    jmp .Lt_cc_cf_cv_build
+.Lt_cc_cf_sign_ec:
+    mov edi, 512
+    call .Lsa_heap_alloc
+    test rax, rax
+    jz .Lt_cc_io5_close
+    mov [rbp+432], rax
+    mov rdi, rax
+    xor esi, esi
+    mov edx, 32
+    call .Lt_memset
+    mov rax, [rbp+864]
+    mov rcx, [rax+280]
+    cmp rcx, 32
+    ja .Lt_cc_io5_close
+    test rcx, rcx
+    jz .Lt_cc_io5_close
+    mov rdi, [rbp+432]
+    add rdi, 32
+    sub rdi, rcx
+    mov rsi, [rax+272]
+    mov rdx, rcx
+    call .Lt_memcpy
+    mov rdi, [rbp+432]
+    mov rsi, [rbp+408]
+    mov rdx, [rbp+1160]
+    add rdx, 98
+    mov rcx, [rbp+416]
+    call sa_ecdsa_p256_sign
+    test eax, eax
+    jnz .Lt_cc_io5_close
+    mov rdi, [rbp+432]
+    add rdi, 64
+    mov rsi, [rbp+416]
+    call .Lsw_der_int
+    mov [rbp+424], rax
+    mov rdi, [rbp+432]
+    add rdi, 64
+    add rdi, rax
+    mov rsi, [rbp+416]
+    add rsi, 32
+    call .Lsw_der_int
+    add [rbp+424], rax
+    mov rax, [rbp+416]
+    mov byte ptr [rax], 0x30
+    mov rcx, [rbp+424]
+    mov [rax+1], cl
+    lea rdi, [rax+2]
+    mov rsi, [rbp+432]
+    add rsi, 64
+    mov rdx, [rbp+424]
+    call .Lt_memcpy
+    add qword ptr [rbp+424], 2
+    jmp .Lt_cc_cf_cv_build
+.Lt_cc_cf_sign_ec384:
+    mov edi, 512
+    call .Lsa_heap_alloc
+    test rax, rax
+    jz .Lt_cc_io5_close
+    mov [rbp+432], rax
+    mov rdi, rax
+    xor esi, esi
+    mov edx, 48
+    call .Lt_memset
+    mov rax, [rbp+864]
+    mov rcx, [rax+280]
+    cmp rcx, 48
+    ja .Lt_cc_io5_close
+    test rcx, rcx
+    jz .Lt_cc_io5_close
+    mov rdi, [rbp+432]
+    add rdi, 48
+    sub rdi, rcx
+    mov rsi, [rax+272]
+    mov rdx, rcx
+    call .Lt_memcpy
+    mov rdi, [rbp+432]
+    mov rsi, [rbp+408]
+    mov rdx, [rbp+1160]
+    add rdx, 98
+    mov rcx, [rbp+416]
+    call .Lq_sign
+    test eax, eax
+    jnz .Lt_cc_io5_close
+    mov rdi, [rbp+432]
+    add rdi, 64
+    mov rsi, [rbp+416]
+    mov edx, 48
+    call .Lsw_der_int_n
+    mov [rbp+424], rax
+    mov rdi, [rbp+432]
+    add rdi, 64
+    add rdi, rax
+    mov rsi, [rbp+416]
+    add rsi, 48
+    mov edx, 48
+    call .Lsw_der_int_n
+    add [rbp+424], rax
+    mov rax, [rbp+416]
+    mov byte ptr [rax], 0x30
+    mov rcx, [rbp+424]
+    mov [rax+1], cl
+    lea rdi, [rax+2]
+    mov rsi, [rbp+432]
+    add rsi, 64
+    mov rdx, [rbp+424]
+    call .Lt_memcpy
+    add qword ptr [rbp+424], 2
+    jmp .Lt_cc_cf_cv_build
+.Lt_cc_cf_sign_ed:
+    mov rax, [rbp+864]
+    mov rdi, [rax+240]
+    mov rsi, [rbp+408]
+    mov rdx, [rbp+1160]
+    add rdx, 98
+    mov rcx, [rbp+416]
+    call sa_ed25519_sign
+    test eax, eax
+    jnz .Lt_cc_io5_close
+    mov qword ptr [rbp+424], 64"#;

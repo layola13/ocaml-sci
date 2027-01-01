@@ -1,0 +1,739 @@
+// sart round17 line5 regen: sa_interp::interp piece 16/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+    pub fn y_skip_blank(&self, p: &mut YParser) {
+        while p.pos < p.end {
+            let raw = &p.lines[p.pos as usize].raw;
+            if y_is_blank(raw) || y_is_comment(raw) {
+                p.pos += 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    pub fn y_peek_view(&self, p: &YParser) -> Result<YView, Vec<u8>> {
+        let line = p.lines[p.pos as usize].clone();
+        let ind = y_line_indent(&line)?;
+        Ok(YView {
+            no: line.no,
+            ind: ind,
+            content: bsub(&line.raw, ind, line.raw.len() as i64),
+            col: line.col0 + ind + 1,
+            physical: true,
+        })
+    }
+
+    pub fn y_register(&self, p: &mut YParser, anchor: &Option<Vec<u8>>,
+                  value: i64) {
+        match anchor {
+            Some(a) => {
+                p.anchors.insert(a.clone(), value);
+            }
+            None => {}
+        }
+    }
+
+    pub fn y_parse_block_node(&mut self, p: &mut YParser,
+                          min_indent: i64,
+                          anchor: Option<Vec<u8>>,
+                          parent_indent: i64)
+        -> Result<i64, Vec<u8>> {
+        let first = match p.pending.clone() {
+            Some(v) => {
+                p.pending = None;
+                Some(v)
+            }
+            None => {
+                self.y_skip_blank(p);
+                if p.pos >= p.end {
+                    None
+                } else {
+                    let v = self.y_peek_view(p)?;
+                    if v.ind < min_indent { None } else { Some(v) }
+                }
+            }
+        };
+        let first = match first {
+            None => return Ok(self.tnew(1)),
+            Some(f) => f,
+        };
+        let content = y_strip_comment(&first.content);
+        let (pfx_anchor, rest, pfx_col) =
+            y_strip_prefixes(&content, first.no, first.col, anchor)?;
+        if rest.is_empty() {
+            if first.physical { p.pos += 1; }
+            self.y_skip_blank(p);
+            if p.pos >= p.end {
+                let v = self.tnew(1);
+                self.y_register(p, &pfx_anchor, v);
+                Ok(self.tnew(1))
+            } else {
+                let nv = self.y_peek_view(p)?;
+                if nv.ind < first.ind {
+                    let v = self.tnew(1);
+                    self.y_register(p, &pfx_anchor, v);
+                    Ok(self.tnew(1))
+                } else {
+                    self.y_parse_block_node(p, first.ind, pfx_anchor,
+                                            parent_indent)
+                }
+            }
+        } else if y_is_seq_start(&rest) {
+            let mut v = first.clone();
+            v.content = rest;
+            v.col = pfx_col;
+            self.y_parse_block_sequence(p, first.ind, pfx_anchor, v)
+        } else if y_scan_block_key(&rest, first.no).is_some() {
+            let mut v = first.clone();
+            v.content = rest;
+            v.col = pfx_col;
+            self.y_parse_block_mapping(p, first.ind, pfx_anchor, v)
+        } else {
+            if first.physical { p.pos += 1; }
+            self.y_parse_inline_node(p, &rest, first.no, pfx_col,
+                                     parent_indent, pfx_anchor)
+        }
+    }
+
+    pub fn y_parse_nested_value(&mut self, p: &mut YParser,
+                            key_indent: i64,
+                            anchor: Option<Vec<u8>>,
+                            allow_same_seq: bool)
+        -> Result<i64, Vec<u8>> {
+        self.y_skip_blank(p);
+        if p.pos >= p.end {
+            let v = self.tnew(1);
+            self.y_register(p, &anchor, v);
+            return Ok(self.tnew(1));
+        }
+        let nv = self.y_peek_view(p)?;
+        if nv.ind > key_indent {
+            self.y_parse_block_node(p, key_indent + 1, anchor,
+                                    key_indent)
+        } else if allow_same_seq && nv.ind == key_indent {
+            let content = y_strip_comment(&nv.content);
+            let (pfx_anchor, rest, pfx_col) =
+                y_strip_prefixes(&content, nv.no, nv.col, anchor.clone())?;
+            if y_is_seq_start(&rest) {
+                let mut v = nv.clone();
+                v.content = rest;
+                v.col = pfx_col;
+                self.y_parse_block_sequence(p, key_indent, pfx_anchor, v)
+            } else {
+                let v = self.tnew(1);
+                self.y_register(p, &anchor, v);
+                Ok(self.tnew(1))
+            }
+        } else {
+            let v = self.tnew(1);
+            self.y_register(p, &anchor, v);
+            Ok(self.tnew(1))
+        }
+    }
+
+    pub fn y_parse_value_after_key(&mut self, p: &mut YParser,
+                               rest_raw: &Vec<u8>, line_no: i64,
+                               rest_col: i64, key_indent: i64)
+        -> Result<i64, Vec<u8>> {
+        let (anchor, rest, col) =
+            y_strip_prefixes(rest_raw, line_no, rest_col, None)?;
+        if rest.is_empty() {
+            self.y_parse_nested_value(p, key_indent, anchor, true)
+        } else {
+            self.y_parse_inline_node(p, &rest, line_no, col,
+                                     key_indent, anchor)
+        }
+    }
+
+    pub fn y_parse_block_mapping(&mut self, p: &mut YParser,
+                             indent: i64,
+                             anchor: Option<Vec<u8>>,
+                             first: YView)
+        -> Result<i64, Vec<u8>> {
+        let mut parts: Vec<YPart> = Vec::new();
+        let mut first_pending: Option<YView> = Some(first);
+        loop {
+            let v = match first_pending.clone() {
+                Some(f) => {
+                    first_pending = None;
+                    Some(f)
+                }
+                None => {
+                    self.y_skip_blank(p);
+                    if p.pos >= p.end {
+                        None
+                    } else {
+                        let pv = self.y_peek_view(p)?;
+                        if pv.ind != indent { None } else { Some(pv) }
+                    }
+                }
+            };
+            let v = match v {
+                None => break,
+                Some(v) => v,
+            };
+            let content = y_strip_comment(&v.content);
+            if content.is_empty() {
+                if v.physical { p.pos += 1; }
+            } else if y_is_seq_start(&content) {
+                if !v.physical {
+                    return Err(y_fail_at(
+                        v.no, v.col,
+                        "unexpected sequence entry inside a mapping"));
+                }
+                break;
+            } else {
+                if content.len() >= 2 && content[0] == 63
+                    && content[1] == 32 {
+                    return Err(y_fail_unsupported(
+                        v.no, v.col, sa_base::__INTERN_1024));
+                }
+                match y_scan_block_key(&content, v.no) {
+                    None => {
+                        return Err(y_fail_at(
+                            v.no, v.col,
+                            "could not find expected ':'"));
+                    }
+                    Some((key, colon)) => {
+                        if v.physical { p.pos += 1; }
+                        let rest = bsub(&content, colon + 1,
+                                        content.len() as i64);
+                        let value = self.y_parse_value_after_key(
+                            p, &rest, v.no, v.col + colon + 1, indent)?;
+                        if key == bs(sa_base::__INTERN_2092) {
+                            self.y_builder_merge(&mut parts, value,
+                                                 v.no, v.col)?;
+                        } else {
+                            self.y_builder_add(&mut parts, key, value,
+                                               v.no, v.col)?;
+                        }
+                    }
+                }
+            }
+        }
+        let result = self.y_builder_finish(&parts);
+        self.y_register(p, &anchor, result);
+        Ok(result)
+    }
+
+    pub fn y_parse_block_sequence(&mut self, p: &mut YParser,
+                              indent: i64,
+                              anchor: Option<Vec<u8>>,
+                              first: YView)
+        -> Result<i64, Vec<u8>> {
+        let mut items: Vec<i64> = Vec::new();
+        let mut first_pending: Option<YView> = Some(first);
+        loop {
+            let v = match first_pending.clone() {
+                Some(f) => {
+                    first_pending = None;
+                    Some(f)
+                }
+                None => {
+                    self.y_skip_blank(p);
+                    if p.pos >= p.end {
+                        None
+                    } else {
+                        let pv = self.y_peek_view(p)?;
+                        if pv.ind != indent { None } else { Some(pv) }
+                    }
+                }
+            };
+            let v = match v {
+                None => break,
+                Some(v) => v,
+            };
+            let content = y_strip_comment(&v.content);
+            if !y_is_seq_start(&content) {
+                if !v.physical {
+                    return Err(y_fail_at(v.no, v.col,
+                                         "expected a sequence entry"));
+                }
+                break;
+            }
+            if v.physical { p.pos += 1; }
+            let mut idx: i64 = 1;
+            while idx < content.len() as i64
+                && content[idx as usize] == 32 {
+                idx += 1;
+            }
+            let rest = bsub(&content, idx, content.len() as i64);
+            let item = if rest.is_empty() {
+                self.y_parse_nested_value(p, indent, None, false)?
+            } else {
+                p.pending = Some(YView {
+                    no: v.no,
+                    ind: indent + idx,
+                    content: rest,
+                    col: v.col + idx,
+                    physical: false,
+                });
+                self.y_parse_block_node(p, indent + idx, None, indent)?
+            };
+            items.push(item);
+        }
+        let result = self.tnew(6);
+        self.tpool[result as usize].a = items;
+        self.y_register(p, &anchor, result);
+        Ok(result)
+    }
+}
+
+impl Interp {
+    pub fn y_parse_inline_node(&mut self, p: &mut YParser,
+                           text: &Vec<u8>, line_no: i64, col: i64,
+                           parent_indent: i64,
+                           anchor: Option<Vec<u8>>)
+        -> Result<i64, Vec<u8>> {
+        let c0 = text[0];
+        let value = if c0 == 124 || c0 == 62 {
+            self.y_parse_block_scalar(p, text, line_no, col,
+                                      parent_indent)?
+        } else if c0 == 91 || c0 == 123 {
+            let buf = self.y_gather_flow(p, text, line_no)?;
+            let mut cur = YCursor {
+                buf: buf.clone(), i: 0, line: line_no, col: col,
+            };
+            let v = self.y_flow_parse_node(p, &mut cur)?;
+            y_flow_skip_ws(&mut cur);
+            if cur.i != buf.len() as i64 {
+                return Err(y_fail_at(
+                    cur.line, cur.col,
+                    "unexpected content after flow collection"));
+            }
+            v
+        } else if c0 == 39 || c0 == 34 {
+            let s = self.y_parse_quoted_gathered(p, text, line_no, col,
+                                                 c0)?;
+            self.y_string(s)
+        } else if c0 == 42 {
+            let name = y_trim(&bsub(text, 1, text.len() as i64));
+            if !y_valid_anchor(&name) {
+                return Err(y_fail_at(line_no, col, "invalid alias name"));
+            }
+            match p.anchors.get(&name) {
+                None => {
+                    return Err(format!(
+                        "yaml: unknown alias ({}) at line {}, col {}",
+                        String::from_utf8_lossy(&name), line_no, col + 1)
+                        .into_bytes());
+                }
+                Some(src) => {
+                    let src = *src;
+                    self.tclone(src)
+                }
+            }
+        } else {
+            self.y_parse_plain_block(p, text, line_no, col,
+                                     parent_indent)?
+        };
+        self.y_register(p, &anchor, value);
+        Ok(value)
+    }
+
+    pub fn y_parse_quoted_gathered(&mut self, p: &mut YParser,
+                               first_text: &Vec<u8>, line_no: i64,
+                               col: i64, quote: u8)
+        -> Result<Vec<u8>, Vec<u8>> {
+        let mut buf = first_text.clone();
+        loop {
+            let mut cur = YCursor {
+                buf: buf.clone(), i: 0, line: line_no, col: col,
+            };
+            let parsed = if quote == 39 {
+                y_parse_single(&mut cur)
+            } else {
+                y_parse_double(&mut cur)
+            };
+            match parsed {
+                Ok(text) => {
+                    let rest = bsub(&buf, cur.i, buf.len() as i64);
+                    let nl = bfind(&rest, &bs("\n"), 0);
+                    let rest = if nl >= 0 {
+                        bsub(&rest, 0, nl)
+                    } else {
+                        rest
+                    };
+                    if !y_trim(&y_strip_comment(&rest)).is_empty() {
+                        return Err(y_fail_at(
+                            cur.line, cur.col,
+                            "unexpected content after quoted scalar"));
+                    }
+                    return Ok(text);
+                }
+                Err(YErr::Msg(m)) => return Err(m),
+                Err(YErr::Unterminated) => {
+                    if p.pos >= p.end {
+                        return Err(y_fail_at(
+                            line_no, col, sa_base::__INTERN_1662));
+                    }
+                    buf.push(10);
+                    let raw = p.lines[p.pos as usize].raw.clone();
+                    bextend(&mut buf, &raw);
+                    p.pos += 1;
+                }
+            }
+        }
+    }
+
+    pub fn y_parse_plain_block(&mut self, p: &mut YParser,
+                           first_text: &Vec<u8>, line_no: i64,
+                           col: i64, parent_indent: i64)
+        -> Result<i64, Vec<u8>> {
+        if first_text.len() > 1 && first_text[0] == 45
+            && first_text[1] == 32 {
+            return Err(y_fail_at(
+                line_no, col,
+                sa_base::__INTERN_810));
+        }
+        if first_text.len() > 1 && first_text[0] == 63
+            && first_text[1] == 32 {
+            return Err(y_fail_unsupported(
+                line_no, col, sa_base::__INTERN_1024));
+        }
+        let mut has_colon_space = false;
+        let mut i: usize = 0;
+        while i + 1 < first_text.len() {
+            if first_text[i] == 58 && first_text[i + 1] == 32 {
+                has_colon_space = true;
+            }
+            i += 1;
+        }
+        if has_colon_space {
+            return Err(y_fail_at(line_no, col,
+                                 sa_base::__INTERN_1353));
+        }
+        let mut parts: Vec<(Vec<u8>, i64)> =
+            vec![(y_rtrim(first_text), 0)];
+        let mut scan = p.pos;
+        let mut consumed = p.pos;
+        let mut pending_blanks: i64 = 0;
+        while scan < p.end {
+            let line = p.lines[scan as usize].clone();
+            if y_is_blank(&line.raw) || y_is_comment(&line.raw) {
+                pending_blanks += 1;
+                scan += 1;
+            } else {
+                let ind = y_line_indent(&line)?;
+                if ind <= parent_indent {
+                    break;
+                }
+                let content = y_strip_comment(
+                    &bsub(&line.raw, ind, line.raw.len() as i64));
+                if content.is_empty() {
+                    pending_blanks += 1;
+                    scan += 1;
+                } else if y_is_seq_start(&content) {
+                    return Err(y_fail_at(
+                        line.no, line.col0 + ind + 1,
+                        sa_base::__INTERN_810));
+                } else if y_scan_block_key(&content, line.no).is_some() {
+                    return Err(y_fail_at(
+                        line.no, line.col0 + ind + 1,
+                        sa_base::__INTERN_1353));
+                } else {
+                    parts.push((content, pending_blanks + 1));
+                    pending_blanks = 0;
+                    scan += 1;
+                    consumed = scan;
+                }
+            }
+        }
+        p.pos = consumed;
+        let mut buf: Vec<u8> = Vec::new();
+        let mut idx: usize = 0;
+        while idx < parts.len() {
+            if idx > 0 {
+                y_append_folded(&mut buf, parts[idx].1);
+            }
+            bextend(&mut buf, &parts[idx].0.clone());
+            idx += 1;
+        }
+        Ok(self.y_resolve_plain(&buf))
+    }
+
+    pub fn y_parse_block_scalar(&mut self, p: &mut YParser,
+                            header: &Vec<u8>, line_no: i64,
+                            col: i64, parent_indent: i64)
+        -> Result<i64, Vec<u8>> {
+        let folded = header[0] == 62;
+        let mut chomp: i64 = 0; // 0 clip 1 strip 2 keep
+        let mut indicator: Option<i64> = None;
+        let mut seen_chomp = false;
+        let mut seen_ind = false;
+        let mut i: i64 = 1;
+        while i < header.len() as i64 {
+            let c = header[i as usize];
+            if c == 43 || c == 45 {
+                if seen_chomp {
+                    return Err(y_fail_at(
+                        line_no, col + i,
+                        "duplicate chomping indicator in block scalar header"));
+                }
+                seen_chomp = true;
+                chomp = if c == 43 { 2 } else { 1 };
+                i += 1;
+            } else if c >= 49 && c <= 57 {
+                if seen_ind {
+                    return Err(y_fail_at(
+                        line_no, col + i,
+                        "duplicate indent indicator in block scalar header"));
+                }
+                seen_ind = true;
+                indicator = Some((c - 48) as i64);
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        if !y_trim(&bsub(header, i, header.len() as i64)).is_empty() {
+            return Err(y_fail_at(line_no, col + i,
+                                 "invalid block scalar header"));
+        }
+        let count_spaces = |s: &Vec<u8>| -> i64 {
+            let mut k: i64 = 0;
+            while k < s.len() as i64 && s[k as usize] == 32 {
+                k += 1;
+            }
+            k
+        };
+        let content_indent = match indicator {
+            Some(d) => Some(parent_indent + d),
+            None => {
+                let mut detected: Option<i64> = None;
+                let mut j = p.pos;
+                while detected.is_none() && j < p.end {
+                    let line = &p.lines[j as usize];
+                    if !y_is_blank(&line.raw) {
+                        detected = Some(count_spaces(&line.raw));
+                    }
+                    j += 1;
+                }
+                match detected {
+                    None => None,
+                    Some(d) => {
+                        if d <= parent_indent { None } else { Some(d) }
+                    }
+                }
+            }
+        };
+        let content_indent = match content_indent {
+            None => return Ok(self.y_string(Vec::new())),
+            Some(d) => d,
+        };
+        let mut collected: Vec<Vec<u8>> = Vec::new();
+        let mut j = p.pos;
+        while j < p.end {
+            let line = p.lines[j as usize].clone();
+            if y_is_blank(&line.raw) {
+                collected.push(Vec::new());
+                j += 1;
+            } else if count_spaces(&line.raw) < content_indent {
+                break;
+            } else {
+                collected.push(bsub(&line.raw, content_indent,
+                                    line.raw.len() as i64));
+                j += 1;
+            }
+        }
+        p.pos = j;
+        let mut trailing: i64 = 0;
+        let mut body = collected;
+        while !body.is_empty() && body[body.len() - 1].is_empty() {
+            trailing += 1;
+            body.pop();
+        }
+        let mut buf: Vec<u8> = Vec::new();
+        if !folded {
+            let mut idx: usize = 0;
+            while idx < body.len() {
+                if idx > 0 { buf.push(10); }
+                bextend(&mut buf, &body[idx].clone());
+                idx += 1;
+            }
+        } else {
+            let mut idx: usize = 0;
+            while idx < body.len() && body[idx].is_empty() {
+                buf.push(10);
+                idx += 1;
+            }
+            let mut have_prev = false;
+            let mut prev: Vec<u8> = Vec::new();
+            let mut gap: i64 = 0;
+            while idx < body.len() {
+                let l = body[idx].clone();
+                if have_prev {
+                    if gap == 1 {
+                        if (!prev.is_empty() && prev[0] == 32)
+                            || (!l.is_empty() && l[0] == 32) {
+                            buf.push(10);
+                        } else {
+                            buf.push(32);
+                        }
+                    } else {
+                        let mut k: i64 = 1;
+                        while k < gap {
+                            buf.push(10);
+                            k += 1;
+                        }
+                    }
+                }
+                bextend(&mut buf, &l);
+                prev = l;
+                have_prev = true;
+                let mut blanks: i64 = 0;
+                let mut nxt = idx + 1;
+                while nxt < body.len() && body[nxt].is_empty() {
+                    blanks += 1;
+                    nxt += 1;
+                }
+                gap = blanks + 1;
+                idx = nxt;
+            }
+        }
+        if !body.is_empty() {
+            let mut k: i64 = 0;
+            while k <= trailing {
+                buf.push(10);
+                k += 1;
+            }
+        } else {
+            let mut k: i64 = 1;
+            while k <= trailing {
+                buf.push(10);
+                k += 1;
+            }
+        }
+        let text = if chomp == 1 {
+            y_strip_newlines(&buf)
+        } else if chomp == 0 {
+            let s = y_strip_newlines(&buf);
+            if s.is_empty() {
+                s
+            } else {
+                let mut out = s;
+                out.push(10);
+                out
+            }
+        } else {
+            buf
+        };
+        Ok(self.y_string(text))
+    }
+
+    pub fn y_gather_flow(&mut self, p: &mut YParser,
+                     first_text: &Vec<u8>, line_no: i64)
+        -> Result<Vec<u8>, Vec<u8>> {
+        let mut buf = first_text.clone();
+        while !y_flow_balanced(&buf) {
+            if p.pos >= p.end {
+                return Err(y_fail_at(line_no, 1,
+                                     "unterminated flow collection"));
+            }
+            buf.push(10);
+            let raw = p.lines[p.pos as usize].raw.clone();
+            bextend(&mut buf, &raw);
+            p.pos += 1;
+        }
+        Ok(buf)
+    }
+}
+
+pub fn y_strip_newlines(s: &Vec<u8>) -> Vec<u8> {
+    let mut e = s.len() as i64;
+    while e > 0 && s[(e - 1) as usize] == 10 {
+        e -= 1;
+    }
+    bsub(s, 0, e)
+}
+
+pub fn y_flow_balanced(buf: &Vec<u8>) -> bool {
+    let mut depth: i64 = 0;
+    let mut quote: u8 = 0;
+    let mut comment = false;
+    let mut i: i64 = 0;
+    let n = buf.len() as i64;
+    while i < n {
+        let c = buf[i as usize];
+        if comment {
+            if c == 10 { comment = false; }
+            i += 1;
+        } else if quote == 39 {
+            if c == 39 {
+                if i + 1 < n && buf[(i + 1) as usize] == 39 {
+                    i += 2;
+                } else {
+                    quote = 0;
+                    i += 1;
+                }
+            } else {
+                i += 1;
+            }
+        } else if quote == 34 {
+            if c == 92 {
+                i += 2;
+            } else {
+                if c == 34 { quote = 0; }
+                i += 1;
+            }
+        } else if c == 35
+            && (i == 0 || buf[(i - 1) as usize] == 32
+                || buf[(i - 1) as usize] == 9
+                || buf[(i - 1) as usize] == 10) {
+            comment = true;
+            i += 1;
+        } else {
+            if c == 39 || c == 34 { quote = c; }
+            if c == 91 || c == 123 { depth += 1; }
+            if c == 93 || c == 125 { depth -= 1; }
+            i += 1;
+        }
+    }
+    depth <= 0
+}
+
+pub fn y_flow_skip_ws(cur: &mut YCursor) {
+    loop {
+        match y_peek(cur) {
+            Some(32) | Some(9) | Some(10) | Some(13) => {
+                y_bump(cur);
+            }
+            Some(35) => {
+                while y_peek(cur).is_some()
+                    && y_peek(cur) != Some(10) {
+                    y_bump(cur);
+                }
+            }
+            _ => break,
+        }
+    }
+}
+
+pub fn y_flow_read_anchor(cur: &mut YCursor) -> Result<Vec<u8>, Vec<u8>> {
+    let start = cur.i;
+    loop {
+        match y_peek(cur) {
+            Some(c) if y_is_anchor_char(c) => {
+                y_bump(cur);
+            }
+            _ => break,
+        }
+    }
+    if cur.i == start {
+        return Err(y_fail_at(cur.line, cur.col, sa_base::__INTERN_1959));
+    }
+    Ok(bsub(&cur.buf, start, cur.i))
+}

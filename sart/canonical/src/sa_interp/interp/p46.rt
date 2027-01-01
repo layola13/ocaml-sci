@@ -1,0 +1,930 @@
+// sart round17 line5 regen: sa_interp::interp piece 46/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+// Returns Ok(0/8/12) or Err(PgErr)
+pub fn pg_authenticate(conn: &mut PgConn, stream: &mut TcpStream,
+                   user: &Vec<u8>, password: &Vec<u8>)
+    -> Result<i64, i64> {
+    let mut method: i64 = 0; // 0 none 1 clear 2 md5 3 sasl
+    let mut scram_bare: Vec<u8> = Vec::new();
+    let mut scram_nonce: Vec<u8> = Vec::new();
+    let mut expected_sig: Option<Vec<u8>> = None;
+    let mut verified = false;
+    let mut n: i64 = 0;
+    loop {
+        if n > 32 {
+            return Err(1);
+        }
+        let (kind, body) = pg_read_msg(conn, stream)?;
+        match kind {
+            b'R' => {
+                if body.len() < 4 {
+                    return Err(1);
+                }
+                let code = pg_u32(&body, 0);
+                match code {
+                    0 => {
+                        if expected_sig.is_some() && !verified {
+                            return Err(1);
+                        }
+                        return Ok(0);
+                    }
+                    3 => {
+                        if method != 0 {
+                            return Err(1);
+                        }
+                        method = 1;
+                        let mut msg = password.clone();
+                        msg.push(0);
+                        if !pg_send(stream, Some(b'p'), &msg) {
+                            return Err(2);
+                        }
+                    }
+                    5 => {
+                        if method != 0 || body.len() < 8 {
+                            return Err(1);
+                        }
+                        method = 2;
+                        let salt = dsc_sub(&body, 4, 4);
+                        let inner = nhc_hex_lower(&nhc_md5(
+                            &dsc_cat(password, user)));
+                        let mut resp: Vec<u8> = b"md5".to_vec();
+                        resp = dsc_cat(&resp, &nhc_hex_lower(
+                            &nhc_md5(&dsc_cat(&inner, &salt))));
+                        resp.push(0);
+                        if !pg_send(stream, Some(b'p'), &resp) {
+                            return Err(2);
+                        }
+                    }
+                    10 => {
+                        if method != 0 {
+                            return Err(1);
+                        }
+                        let mechs = dsc_sub(&body, 4, body.len() - 4);
+                        let parts = nhc_split(&mechs, 0);
+                        let mut offered = false;
+                        let mut i: usize = 0;
+                        while i < parts.len() {
+                            if parts[i]
+                                == b"SCRAM-SHA-256".to_vec() {
+                                offered = true;
+                            }
+                            i += 1;
+                        }
+                        if !offered {
+                            return Ok(8);
+                        }
+                        method = 3;
+                        let raw = match dsc_random(18) {
+                            Some(r) => r,
+                            None => return Err(1),
+                        };
+                        let nonce = nhc_b64(&raw, false);
+                        scram_nonce = nonce.clone();
+                        let mut bare: Vec<u8> = b"n=".to_vec();
+                        bare = dsc_cat(&bare,
+                                       &pg_sasl_escape(user));
+                        bare = dsc_cat(&bare, &b",r=".to_vec());
+                        bare = dsc_cat(&bare, &nonce);
+                        scram_bare = bare.clone();
+                        let first = dsc_cat(&b"n,,".to_vec(), &bare);
+                        let mut buf: Vec<u8> =
+                            b"SCRAM-SHA-256".to_vec();
+                        buf.push(0);
+                        pg_put_u32(&mut buf, first.len() as i64);
+                        buf = dsc_cat(&buf, &first);
+                        if !pg_send(stream, Some(b'p'), &buf) {
+                            return Err(2);
+                        }
+                    }
+                    11 => {
+                        if method != 3 {
+                            return Err(1);
+                        }
+                        let server_first =
+                            dsc_sub(&body, 4, body.len() - 4);
+                        let mut server_nonce: Vec<u8> = Vec::new();
+                        let mut salt_b64: Vec<u8> = Vec::new();
+                        let mut iterations: i64 = 0;
+                        let parts = nhc_split(&server_first, b',');
+                        let mut i: usize = 0;
+                        while i < parts.len() {
+                            let part = &parts[i];
+                            if part.len() < 2 || part[1] != b'=' {
+                                return Err(1);
+                            }
+                            let v = dsc_sub(part, 2, part.len() - 2);
+                            match part[0] {
+                                b'r' => server_nonce = v,
+                                b's' => salt_b64 = v,
+                                b'i' => {
+                                    iterations = match dsc_parse_i64(
+                                        &v) {
+                                        Some(x) => x,
+                                        None => return Err(1),
+                                    };
+                                }
+                                b'e' => return Err(3),
+                                _ => return Err(1),
+                            }
+                            i += 1;
+                        }
+                        if server_nonce.is_empty()
+                            || salt_b64.is_empty()
+                            || iterations == 0
+                            || iterations > 1000000
+                            || server_nonce.len() < scram_nonce.len()
+                            || dsc_sub(&server_nonce, 0,
+                                       scram_nonce.len())
+                                != scram_nonce {
+                            return Err(1);
+                        }
+                        let salt = match dsc_b64_decode_exn(
+                            &salt_b64) {
+                            Some(s) => s,
+                            None => return Err(1),
+                        };
+                        if salt.len() > 64 {
+                            return Err(1);
+                        }
+                        let salted = dsc_pbkdf2_sha256(
+                            password, &salt, iterations, 32);
+                        let client_key = nhc_hmac(
+                            64, 256, &salted,
+                            &b"Client Key".to_vec());
+                        let stored_key = nhc_sha256(&client_key);
+                        let without_proof = dsc_cat(
+                            &b"c=biws,r=".to_vec(), &server_nonce);
+                        let auth_msg = dsc_cat(
+                            &dsc_cat(&dsc_cat(&scram_bare,
+                                              &b",".to_vec()),
+                                     &server_first),
+                            &dsc_cat(&b",".to_vec(),
+                                     &without_proof));
+                        let client_sig = nhc_hmac(
+                            64, 256, &stored_key, &auth_msg);
+                        let mut proof: Vec<u8> = vec![0u8; 32];
+                        let mut j: usize = 0;
+                        while j < 32 {
+                            proof[j] = client_key[j] ^ client_sig[j];
+                            j += 1;
+                        }
+                        let server_key = nhc_hmac(
+                            64, 256, &salted,
+                            &b"Server Key".to_vec());
+                        expected_sig = Some(nhc_hmac(
+                            64, 256, &server_key, &auth_msg));
+                        let msg = dsc_cat(
+                            &dsc_cat(&without_proof,
+                                     &b",p=".to_vec()),
+                            &nhc_b64(&proof, false));
+                        if !pg_send(stream, Some(b'p'), &msg) {
+                            return Err(2);
+                        }
+                    }
+                    12 => {
+                        if method != 3 {
+                            return Err(1);
+                        }
+                        let server_final =
+                            dsc_sub(&body, 4, body.len() - 4);
+                        if server_final.len() < 2
+                            || server_final[1] != b'='
+                            || dsc_has_byte(&server_final, b',') {
+                            return Err(1);
+                        }
+                        match server_final[0] {
+                            b'v' => {
+                                let got = match dsc_b64_decode_exn(
+                                    &dsc_sub(&server_final, 2,
+                                             server_final.len()
+                                                 - 2)) {
+                                    Some(g) => g,
+                                    None => return Err(1),
+                                };
+                                match &expected_sig {
+                                    Some(exp) => {
+                                        if got == *exp {
+                                            verified = true;
+                                        } else {
+                                            return Err(1);
+                                        }
+                                    }
+                                    None => return Err(1),
+                                }
+                            }
+                            b'e' => return Err(3),
+                            _ => return Err(1),
+                        }
+                    }
+                    _ => return Ok(8),
+                }
+            }
+            b'E' => {
+                conn.err = Some(pg_parse_error(&body));
+                return Ok(12);
+            }
+            b'S' => pg_param_status(conn, &body),
+            b'N' => {}
+            _ => return Err(1),
+        }
+        n += 1;
+    }
+}
+
+pub fn dsc_has_byte(a: &Vec<u8>, c: u8) -> bool {
+    let mut i: usize = 0;
+    while i < a.len() {
+        if a[i] == c {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+// ---------- MySQL wire (interp.ml 14418-14888) ----------
+// MyErr: 1 proto(-102), 2 io(-5), 3 server(-101), 4 unsupported
+
+pub fn my_clear_error(conn: &mut MyConn) {
+    conn.errno = 0;
+    conn.sqlstate = b"00000".to_vec();
+    conn.errmsg = Vec::new();
+}
+
+pub fn my_record_error(conn: &mut MyConn, body: &Vec<u8>) {
+    if body.len() >= 3 {
+        conn.errno = body[1] as i64 | ((body[2] as i64) << 8);
+    }
+    if body.len() >= 9 && body[3] == b'#' {
+        let state = dsc_sub(body, 4, 5);
+        let mut ok = true;
+        let mut i: usize = 0;
+        while i < 5 {
+            let c = state[i];
+            if !(c.is_ascii_digit() || c.is_ascii_uppercase()) {
+                ok = false;
+            }
+            i += 1;
+        }
+        if ok && state != b"00000".to_vec() {
+            conn.sqlstate = state;
+            conn.errmsg = dsc_sub(body, 9, body.len() - 9);
+            return;
+        }
+    }
+    conn.sqlstate = b"HY000".to_vec();
+    if body.len() >= 9 && body[3] == b'#' {
+        conn.errmsg = dsc_sub(body, 9, body.len() - 9);
+    } else if body.len() >= 3 {
+        conn.errmsg = dsc_sub(body, 3, body.len() - 3);
+    } else {
+        conn.errmsg = Vec::new();
+    }
+}
+
+pub fn my_write_packet(conn: &mut MyConn, stream: &mut TcpStream,
+                   body: &Vec<u8>) -> bool {
+    let mut off: usize = 0;
+    loop {
+        let remaining = body.len() - off;
+        let chunk = if remaining > 0xffffff {
+            0xffffff
+        } else {
+            remaining
+        };
+        let mut head: Vec<u8> = vec![
+            (chunk & 0xff) as u8,
+            ((chunk >> 8) & 0xff) as u8,
+            ((chunk >> 16) & 0xff) as u8,
+            (conn.seq & 0xff) as u8,
+        ];
+        conn.seq += 1;
+        head = dsc_cat(&head, &dsc_sub(body, off, chunk));
+        if !dsc_write_all(stream, &head) {
+            return false;
+        }
+        off += chunk;
+        if chunk < 0xffffff {
+            return true;
+        }
+    }
+}
+
+pub fn my_read_packet(conn: &mut MyConn, stream: &mut TcpStream)
+    -> Result<Vec<u8>, i64> {
+    let mut acc: Vec<u8> = Vec::new();
+    loop {
+        let head = match dsc_read_exact(stream, 4) {
+            Some(h) => h,
+            None => return Err(2),
+        };
+        let len = head[0] as usize | ((head[1] as usize) << 8)
+            | ((head[2] as usize) << 16);
+        let seq = head[3] as i64;
+        if seq != conn.seq & 0xff {
+            return Err(1);
+        }
+        conn.seq += 1;
+        let chunk = match dsc_read_exact(stream, len) {
+            Some(c) => c,
+            None => return Err(2),
+        };
+        acc = dsc_cat(&acc, &chunk);
+        if len < 0xffffff {
+            return Ok(acc);
+        }
+    }
+}
+
+pub fn my_lenenc_at(s: &Vec<u8>, i: usize) -> Option<(i64, usize)> {
+    if i >= s.len() {
+        return None;
+    }
+    match s[i] {
+        0xfb => None,
+        0xfc => {
+            if i + 3 > s.len() {
+                None
+            } else {
+                Some((s[i + 1] as i64 | ((s[i + 2] as i64) << 8),
+                      i + 3))
+            }
+        }
+        0xfd => {
+            if i + 4 > s.len() {
+                None
+            } else {
+                Some((s[i + 1] as i64
+                          | ((s[i + 2] as i64) << 8)
+                          | ((s[i + 3] as i64) << 16),
+                      i + 4))
+            }
+        }
+        0xfe => {
+            if i + 9 > s.len() {
+                None
+            } else {
+                let mut v: i64 = 0;
+                let mut j: usize = 0;
+                while j < 8 {
+                    v |= (s[i + 1 + j] as i64) << (8 * j);
+                    j += 1;
+                }
+                Some((v, i + 9))
+            }
+        }
+        b => Some((b as i64, i + 1)),
+    }
+}
+
+pub fn my_lenenc_bytes_at(s: &Vec<u8>, i: usize)
+    -> Option<(Vec<u8>, usize)> {
+    let (len, ni) = my_lenenc_at(s, i)?;
+    if len < 0 || ni + len as usize > s.len() {
+        return None;
+    }
+    Some((dsc_sub(s, ni, len as usize), ni + len as usize))
+}
+
+pub fn my_put_lenenc(buf: &mut Vec<u8>, v: i64) {
+    if v < 251 {
+        buf.push(v as u8);
+    } else if v < 65536 {
+        buf.push(0xfc);
+        buf.push(v as u8);
+        buf.push((v >> 8) as u8);
+    } else if v < 16777216 {
+        buf.push(0xfd);
+        buf.push(v as u8);
+        buf.push((v >> 8) as u8);
+        buf.push((v >> 16) as u8);
+    } else {
+        buf.push(0xfe);
+        let mut j: i64 = 0;
+        while j < 8 {
+            buf.push((v >> (8 * j)) as u8);
+            j += 1;
+        }
+    }
+}
+
+pub fn my_parse_ok(conn: &mut MyConn, body: &Vec<u8>)
+    -> Result<(i64, i64, i64), i64> {
+    let (affected, i) = match my_lenenc_at(body, 1) {
+        Some(v) => v,
+        None => return Err(1),
+    };
+    let (insert_id, i) = match my_lenenc_at(body, i) {
+        Some(v) => v,
+        None => return Err(1),
+    };
+    if i + 4 > body.len() {
+        return Err(1);
+    }
+    let status = body[i] as i64 | ((body[i + 1] as i64) << 8);
+    let warnings = body[i + 2] as i64 | ((body[i + 3] as i64) << 8);
+    conn.status = status;
+    Ok((affected, insert_id, warnings))
+}
+
+pub fn my_parse_column(body: &Vec<u8>)
+    -> Result<(Vec<u8>, i64, i64), i64> {
+    let mut i: usize = 0;
+    let mut name: Vec<u8> = Vec::new();
+    let mut f: usize = 0;
+    while f < 6 {
+        let (v, ni) = match my_lenenc_bytes_at(body, i) {
+            Some(v) => v,
+            None => return Err(1),
+        };
+        if f == 4 {
+            name = v;
+        }
+        i = ni;
+        f += 1;
+    }
+    let (_fixed_len, ni) = match my_lenenc_at(body, i) {
+        Some(v) => v,
+        None => return Err(1),
+    };
+    i = ni;
+    if i + 12 > body.len() {
+        return Err(1);
+    }
+    let col_type = body[i + 6] as i64;
+    let flags = body[i + 7] as i64 | ((body[i + 8] as i64) << 8);
+    Ok((name, col_type, flags))
+}
+
+pub fn my_sign_extend(v: i64, bits: i64, unsigned: bool) -> i64 {
+    if unsigned || v & (1i64 << (bits - 1)) == 0 {
+        v
+    } else {
+        v - (1i64 << bits)
+    }
+}
+
+pub fn my_le_int(body: &Vec<u8>, i: usize, n: usize) -> i64 {
+    let mut v: i64 = 0;
+    let mut j: usize = 0;
+    while j < n {
+        v |= (body[i + j] as i64) << (8 * j);
+        j += 1;
+    }
+    v
+}
+
+pub fn my_fmt2(v: i64) -> Vec<u8> {
+    let s = format!("{:02}", v);
+    s.as_bytes().to_vec()
+}
+
+pub fn my_binary_value(body: &Vec<u8>, i_in: usize, col_type: i64,
+                   flags: i64) -> Result<(Vec<u8>, usize), i64> {
+    let unsigned = flags & 0x20 != 0;
+    let mut i = i_in;
+    let text: Vec<u8>;
+    match col_type {
+        1 => {
+            if i + 1 > body.len() {
+                return Err(1);
+            }
+            let v = my_sign_extend(body[i] as i64, 8, unsigned);
+            i += 1;
+            text = format!("{}", v).as_bytes().to_vec();
+        }
+        2 | 13 => {
+            if i + 2 > body.len() {
+                return Err(1);
+            }
+            let v = my_sign_extend(my_le_int(body, i, 2), 16,
+                                   unsigned);
+            i += 2;
+            text = format!("{}", v).as_bytes().to_vec();
+        }
+        9 => {
+            if i + 3 > body.len() {
+                return Err(1);
+            }
+            let v = my_sign_extend(my_le_int(body, i, 3), 24,
+                                   unsigned);
+            i += 3;
+            text = format!("{}", v).as_bytes().to_vec();
+        }
+        3 => {
+            if i + 4 > body.len() {
+                return Err(1);
+            }
+            let v = my_sign_extend(my_le_int(body, i, 4), 32,
+                                   unsigned);
+            i += 4;
+            text = format!("{}", v).as_bytes().to_vec();
+        }
+        8 => {
+            if i + 8 > body.len() {
+                return Err(1);
+            }
+            let v = my_le_int(body, i, 8);
+            i += 8;
+            text = if unsigned {
+                format!("{}", v as u64).as_bytes().to_vec()
+            } else {
+                format!("{}", v).as_bytes().to_vec()
+            };
+        }
+        4 => {
+            if i + 4 > body.len() {
+                return Err(1);
+            }
+            let bits = my_le_int(body, i, 4) as u32;
+            i += 4;
+            text = dsc_g17(f32::from_bits(bits) as f64);
+        }
+        5 => {
+            if i + 8 > body.len() {
+                return Err(1);
+            }
+            let bits = my_le_int(body, i, 8) as u64;
+            i += 8;
+            text = dsc_g17(f64::from_bits(bits));
+        }
+        10 | 11 | 12 | 7 => {
+            let (raw, ni) = match my_lenenc_bytes_at(body, i) {
+                Some(v) => v,
+                None => return Err(1),
+            };
+            i = ni;
+            if raw.len() == 0 {
+                text = if col_type == 11 {
+                    b"00:00:00".to_vec()
+                } else if col_type == 10 {
+                    b"0000-00-00".to_vec()
+                } else {
+                    b"0000-00-00 00:00:00".to_vec()
+                };
+            } else if col_type == 10 {
+                if raw.len() < 4 {
+                    return Err(1);
+                }
+                let year = my_le_int(&raw, 0, 2);
+                text = dsc_cat(
+                    &dsc_cat(&format!("{:04}", year)
+                                 .as_bytes().to_vec(),
+                             &b"-".to_vec()),
+                    &dsc_cat(&dsc_cat(&my_fmt2(raw[2] as i64),
+                                      &b"-".to_vec()),
+                             &my_fmt2(raw[3] as i64)));
+            } else if col_type == 11 {
+                if raw.len() < 8 {
+                    return Err(1);
+                }
+                let days = my_le_int(&raw, 1, 4);
+                let hours = raw[5] as i64 + days * 24;
+                let mut t = dsc_cat(
+                    &dsc_cat(&format!("{:02}", hours)
+                                 .as_bytes().to_vec(),
+                             &b":".to_vec()),
+                    &dsc_cat(&dsc_cat(&my_fmt2(raw[6] as i64),
+                                      &b":".to_vec()),
+                             &my_fmt2(raw[7] as i64)));
+                if raw.len() >= 12 {
+                    let micros = my_le_int(&raw, 8, 4);
+                    if micros != 0 {
+                        t = dsc_cat(&t, &b".".to_vec());
+                        let frac = format!("{:06}", micros)
+                            .as_bytes().to_vec();
+                        t = dsc_cat(&t, &dsc_trim_right_zero(&frac));
+                    }
+                }
+                text = if raw[0] != 0 {
+                    dsc_cat(&b"-".to_vec(), &t)
+                } else {
+                    t
+                };
+            } else {
+                if raw.len() < 4 {
+                    return Err(1);
+                }
+                let year = my_le_int(&raw, 0, 2);
+                let mut t = dsc_cat(
+                    &dsc_cat(&format!("{:04}", year)
+                                 .as_bytes().to_vec(),
+                             &b"-".to_vec()),
+                    &dsc_cat(&dsc_cat(&my_fmt2(raw[2] as i64),
+                                      &b"-".to_vec()),
+                             &my_fmt2(raw[3] as i64)));
+                let (hh, mm, ss, micros) = if raw.len() >= 7 {
+                    let micros = if raw.len() >= 11 {
+                        my_le_int(&raw, 7, 4)
+                    } else {
+                        0
+                    };
+                    (raw[4] as i64, raw[5] as i64, raw[6] as i64,
+                     micros)
+                } else {
+                    (0, 0, 0, 0)
+                };
+                t = dsc_cat(&t, &b" ".to_vec());
+                t = dsc_cat(&t, &dsc_cat(
+                    &dsc_cat(&my_fmt2(hh), &b":".to_vec()),
+                    &dsc_cat(&dsc_cat(&my_fmt2(mm), &b":".to_vec()),
+                             &my_fmt2(ss))));
+                if micros != 0 {
+                    t = dsc_cat(&t, &b".".to_vec());
+                    let frac = format!("{:06}", micros)
+                        .as_bytes().to_vec();
+                    t = dsc_cat(&t, &dsc_trim_right_zero(&frac));
+                }
+                text = t;
+            }
+        }
+        _ => {
+            let (v, ni) = match my_lenenc_bytes_at(body, i) {
+                Some(v) => v,
+                None => return Err(1),
+            };
+            i = ni;
+            text = v;
+        }
+    }
+    Ok((text, i))
+}
+
+pub fn dsc_trim_right_zero(a: &Vec<u8>) -> Vec<u8> {
+    let mut n = a.len();
+    while n > 0 && a[n - 1] == b'0' {
+        n -= 1;
+    }
+    dsc_sub(a, 0, n)
+}
+
+pub fn my_is_eof(body: &Vec<u8>) -> bool {
+    !body.is_empty() && body[0] == 0xfe && body.len() < 9
+}
+
+pub fn my_read_result(conn: &mut MyConn, stream: &mut TcpStream,
+                  binary: bool) -> Result<MyResult, i64> {
+    let first = my_read_packet(conn, stream)?;
+    if first.is_empty() {
+        return Err(1);
+    }
+    match first[0] {
+        0xff => {
+            my_record_error(conn, &first);
+            Err(3)
+        }
+        0x00 => {
+            let (affected, insert_id, warnings) =
+                my_parse_ok(conn, &first)?;
+            Ok(MyResult {
+                conn: 0,
+                cols: Vec::new(),
+                rows: Vec::new(),
+                cursor: 0,
+                has_set: false,
+                affected,
+                insert_id,
+                warnings,
+                status: conn.status,
+            })
+        }
+        0xfb => {
+            conn.dead = true;
+            Err(4)
+        }
+        _ => {
+            let (count, ni) = match my_lenenc_at(&first, 0) {
+                Some(v) => v,
+                None => return Err(1),
+            };
+            if ni != first.len() || count < 0 || count > 4096 {
+                return Err(1);
+            }
+            let count = count as usize;
+            let mut cols: Vec<(Vec<u8>, i64, i64)> = Vec::new();
+            let mut i: usize = 0;
+            while i < count {
+                let packet = my_read_packet(conn, stream)?;
+                cols.push(my_parse_column(&packet)?);
+                i += 1;
+            }
+            let eof = my_read_packet(conn, stream)?;
+            if !my_is_eof(&eof) {
+                return Err(1);
+            }
+            let mut rows: Vec<Vec<Option<Vec<u8>>>> = Vec::new();
+            let mut warnings: i64 = 0;
+            loop {
+                let packet = my_read_packet(conn, stream)?;
+                if my_is_eof(&packet) {
+                    if packet.len() >= 5 {
+                        warnings = packet[1] as i64
+                            | ((packet[2] as i64) << 8);
+                        conn.status = packet[3] as i64
+                            | ((packet[4] as i64) << 8);
+                    }
+                    break;
+                }
+                if !packet.is_empty() && packet[0] == 0xff {
+                    my_record_error(conn, &packet);
+                    return Err(3);
+                }
+                let mut row: Vec<Option<Vec<u8>>> = Vec::new();
+                if binary {
+                    if packet.is_empty() || packet[0] != 0 {
+                        return Err(1);
+                    }
+                    let bitmap_len = (count + 7 + 2) / 8;
+                    if 1 + bitmap_len > packet.len() {
+                        return Err(1);
+                    }
+                    let mut pos = 1 + bitmap_len;
+                    let mut c: usize = 0;
+                    while c < count {
+                        let bit = c + 2;
+                        if packet[1 + bit / 8] & (1u8 << (bit % 8))
+                            != 0 {
+                            row.push(None);
+                        } else {
+                            let (v, ni) = my_binary_value(
+                                &packet, pos, cols[c].1, cols[c].2)?;
+                            pos = ni;
+                            row.push(Some(v));
+                        }
+                        c += 1;
+                    }
+                    if pos != packet.len() {
+                        return Err(1);
+                    }
+                } else {
+                    let mut pos: usize = 0;
+                    let mut c: usize = 0;
+                    while c < count {
+                        if pos < packet.len()
+                            && packet[pos] == 0xfb {
+                            pos += 1;
+                            row.push(None);
+                        } else {
+                            let (v, ni) = match my_lenenc_bytes_at(
+                                &packet, pos) {
+                                Some(v) => v,
+                                None => return Err(1),
+                            };
+                            pos = ni;
+                            row.push(Some(v));
+                        }
+                        c += 1;
+                    }
+                    if pos != packet.len() {
+                        return Err(1);
+                    }
+                }
+                rows.push(row);
+            }
+            Ok(MyResult {
+                conn: 0,
+                cols,
+                rows,
+                cursor: 0,
+                has_set: true,
+                affected: 0,
+                insert_id: 0,
+                warnings,
+                status: conn.status,
+            })
+        }
+    }
+}
+
+pub fn my_run_command(conn: &mut MyConn, stream: &mut TcpStream,
+                  body: &Vec<u8>, binary: bool)
+    -> Result<MyResult, i64> {
+    my_clear_error(conn);
+    conn.seq = 0;
+    if !my_write_packet(conn, stream, body) {
+        conn.dead = true;
+        return Err(2);
+    }
+    let mut result = match my_read_result(conn, stream, binary) {
+        Ok(r) => r,
+        Err(e) => {
+            if e == 1 || e == 4 {
+                conn.dead = true;
+            }
+            return Err(e);
+        }
+    };
+    while conn.status & 0x0008 != 0 {
+        let extra = match my_read_result(conn, stream, binary) {
+            Ok(r) => r,
+            Err(e) => {
+                if e == 1 || e == 4 {
+                    conn.dead = true;
+                }
+                return Err(e);
+            }
+        };
+        result.status = conn.status;
+        drop(extra);
+    }
+    result.status = conn.status;
+    Ok(result)
+}
+
+pub fn my_auth_token(plugin: &Vec<u8>, password: &Vec<u8>,
+                 salt: &Vec<u8>) -> Option<Vec<u8>> {
+    if password.is_empty() {
+        return Some(Vec::new());
+    }
+    if plugin == &b"mysql_native_password".to_vec() {
+        let stage1 = nhc_sha1(password);
+        let stage2 = nhc_sha1(&stage1);
+        let stage3 = nhc_sha1(&dsc_cat(salt, &stage2));
+        let mut out: Vec<u8> = vec![0u8; 20];
+        let mut i: usize = 0;
+        while i < 20 {
+            out[i] = stage1[i] ^ stage3[i];
+            i += 1;
+        }
+        Some(out)
+    } else if plugin == &b"caching_sha2_password".to_vec() {
+        let stage1 = nhc_sha256(password);
+        let stage2 = nhc_sha256(&stage1);
+        let stage3 = nhc_sha256(&dsc_cat(&stage2, salt));
+        let mut out: Vec<u8> = vec![0u8; 32];
+        let mut i: usize = 0;
+        while i < 32 {
+            out[i] = stage1[i] ^ stage3[i];
+            i += 1;
+        }
+        Some(out)
+    } else {
+        None
+    }
+}
+
+// ---------- round8 arms: common helpers ----------
+
+pub fn dsc_i64_text(v: i64) -> Vec<u8> {
+    format!("{}", v).into_bytes()
+}
+
+pub fn dsc_xor(a: &Vec<u8>, b: &Vec<u8>) -> Vec<u8> {
+    let mut out: Vec<u8> = vec![0u8; a.len()];
+    let mut i: usize = 0;
+    while i < a.len() {
+        out[i] = a[i] ^ b[i];
+        i += 1;
+    }
+    out
+}
+
+pub fn dsc_mgf1_sha256(seed: &Vec<u8>, out_len: usize) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut counter: i64 = 0;
+    while out.len() < out_len {
+        let mut msg = seed.clone();
+        msg.push((counter >> 24) as u8);
+        msg.push((counter >> 16) as u8);
+        msg.push((counter >> 8) as u8);
+        msg.push(counter as u8);
+        out = dsc_cat(&out, &nhc_sha256(&msg));
+        counter += 1;
+    }
+    dsc_sub(&out, 0, out_len)
+}
+
+pub fn dsc_cstr(data: &Vec<u8>) -> Vec<u8> {
+    let mut out = data.clone();
+    out.push(0);
+    out
+}
+
+pub fn dsc_read_cstr(ptr: *const u8) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    if ptr.is_null() {
+        return out;
+    }
+    let mut i: usize = 0;
+    loop {
+        let b = unsafe { *ptr.add(i) };
+        if b == 0 {
+            break;
+        }
+        out.push(b);
+        i += 1;
+    }
+    out
+}

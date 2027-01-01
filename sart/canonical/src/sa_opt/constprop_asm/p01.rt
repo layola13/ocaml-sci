@@ -1,0 +1,797 @@
+// sart round17 line5 regen: sa_opt::constprop_asm piece 1/1
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub struct Stats { pub folded: i64, pub replaced: i64, pub branches: i64 }
+
+    #[derive(Clone, PartialEq, Drop)]
+    pub struct CpResult {
+        pub insts: Option<Vec<Instruction>>,
+        pub lo: i64,
+        pub hi: i64,
+        pub stats: Stats,
+        pub removed_uses: Vec<String>,
+        pub removed_br_uses: Vec<String>,
+    }
+
+    pub fn enabled() -> bool {
+        match std::env::var("SA_NO_CONSTPROP") {
+            Ok(v) => v != "1",
+            Err(_) => true,
+        }
+    }
+
+    pub fn mask_of_bits(bits: i64) -> i64 {
+        if bits >= 64 { -1 } else { (1i64 << bits) - 1 }
+    }
+
+    pub fn mask_target(target_ty: Option<PrimType>, v: i64) -> i64 {
+        match target_ty {
+            Some(t) => {
+                if prim_type_bits(t) < 64 {
+                    v & mask_of_bits(prim_type_bits(t))
+                } else { v }
+            }
+            None => v,
+        }
+    }
+
+    pub fn sign_extend(bits: i64, v: i64) -> i64 {
+        if bits >= 64 { v } else {
+            let s = 64 - bits;
+            (v << s) >> s
+        }
+    }
+
+    pub fn is_unsigned(t: PrimType) -> bool {
+        match t {
+            PrimType::U8 | PrimType::U16 | PrimType::U32 | PrimType::U64 => true,
+            _ => false,
+        }
+    }
+
+    // Evaluate a fully-constant integer Op exactly as emit_op would
+    // leave the destination slot. None = do not fold.
+    pub fn eval_op(lhs_ty: PrimType, op: OpKind, a: i64,
+                   b: Option<i64>, c: Option<i64>,
+                   target_ty: Option<PrimType>) -> Option<i64> {
+        match op {
+            OpKind::Op_add => match b {
+                Some(y) => Some(mask_target(target_ty, a.wrapping_add(y))),
+                None => None,
+            },
+            OpKind::Op_sub => match b {
+                Some(y) => Some(mask_target(target_ty, a.wrapping_sub(y))),
+                None => None,
+            },
+            OpKind::Op_mul => match b {
+                Some(y) => Some(mask_target(target_ty, a.wrapping_mul(y))),
+                None => None,
+            },
+            OpKind::Op_and => match b {
+                Some(y) => Some(mask_target(target_ty, a & y)),
+                None => None,
+            },
+            OpKind::Op_or => match b {
+                Some(y) => Some(mask_target(target_ty, a | y)),
+                None => None,
+            },
+            OpKind::Op_xor => match b {
+                Some(y) => Some(mask_target(target_ty, a ^ y)),
+                None => None,
+            },
+            OpKind::Op_neg =>
+                Some(mask_target(target_ty, a.wrapping_neg())),
+            OpKind::Op_not => Some(mask_target(target_ty, !a)),
+            OpKind::Op_shl => match b {
+                Some(y) => Some(mask_target(
+                    target_ty, a << ((y & 63) as u32))),
+                None => None,
+            },
+            OpKind::Op_lshr | OpKind::Op_ashr | OpKind::Op_shr => {
+                match b {
+                    None => None,
+                    Some(y) => {
+                        let k = (y & 63) as u32;
+                        let logical = op == OpKind::Op_lshr
+                            || (op == OpKind::Op_shr && is_unsigned(lhs_ty));
+                        let x = if logical && prim_type_bits(lhs_ty) < 64 {
+                            a & mask_of_bits(prim_type_bits(lhs_ty))
+                        } else { a };
+                        let r = if logical {
+                            ((x as u64) >> k) as i64
+                        } else { x >> k };
+                        Some(mask_target(target_ty, r))
+                    }
+                }
+            }
+            OpKind::Op_sdiv | OpKind::Op_div | OpKind::Op_udiv
+            | OpKind::Op_srem | OpKind::Op_rem | OpKind::Op_urem => {
+                match b {
+                    None => None,
+                    Some(0) => None, // keep the runtime trap
+                    Some(y) => {
+                        let unsigned = op == OpKind::Op_udiv
+                            || op == OpKind::Op_urem
+                            || ((op == OpKind::Op_div
+                                 || op == OpKind::Op_rem)
+                                && is_unsigned(lhs_ty));
+                        let is_rem = match op {
+                            OpKind::Op_srem | OpKind::Op_rem
+                            | OpKind::Op_urem => true,
+                            _ => false,
+                        };
+                        // SA wrap: INT64_MIN / -1 = INT64_MIN, % = 0
+                        let r = if !unsigned && a == i64::MIN && y == -1 {
+                            if is_rem { 0 } else { i64::MIN }
+                        } else if unsigned {
+                            if is_rem {
+                                ((a as u64) % (y as u64)) as i64
+                            } else {
+                                ((a as u64) / (y as u64)) as i64
+                            }
+                        } else if is_rem {
+                            a.wrapping_rem(y)
+                        } else {
+                            a.wrapping_div(y)
+                        };
+                        Some(mask_target(target_ty, r))
+                    }
+                }
+            }
+            OpKind::Op_eq | OpKind::Op_ne | OpKind::Op_slt
+            | OpKind::Op_sle | OpKind::Op_sgt | OpKind::Op_sge
+            | OpKind::Op_ult | OpKind::Op_ule | OpKind::Op_ugt
+            | OpKind::Op_uge | OpKind::Op_gt | OpKind::Op_lt => {
+                match b {
+                    None => None,
+                    Some(y) => {
+                        let unsigned = match op {
+                            OpKind::Op_ult | OpKind::Op_ule
+                            | OpKind::Op_ugt | OpKind::Op_uge => true,
+                            OpKind::Op_gt | OpKind::Op_lt =>
+                                is_unsigned(lhs_ty),
+                            _ => false,
+                        };
+                        let cmp: i64 = if unsigned {
+                            if (a as u64) < (y as u64) { -1 }
+                            else if (a as u64) > (y as u64) { 1 } else { 0 }
+                        } else if a < y { -1 } else if a > y { 1 } else { 0 };
+                        let r = match op {
+                            OpKind::Op_eq => cmp == 0,
+                            OpKind::Op_ne => cmp != 0,
+                            OpKind::Op_slt | OpKind::Op_ult
+                            | OpKind::Op_lt => cmp < 0,
+                            OpKind::Op_sle | OpKind::Op_ule => cmp <= 0,
+                            OpKind::Op_sgt | OpKind::Op_ugt
+                            | OpKind::Op_gt => cmp > 0,
+                            _ => cmp >= 0,
+                        };
+                        Some(if r { 1 } else { 0 })
+                    }
+                }
+            }
+            OpKind::Op_trunc => {
+                match target_ty {
+                    Some(t) => match t {
+                        PrimType::I1 | PrimType::I8 | PrimType::I16
+                        | PrimType::I32 => {
+                            let bits = prim_type_bits(t);
+                            Some(sign_extend(
+                                bits, mask_target(Some(t), a)))
+                        }
+                        _ => Some(mask_target(target_ty, a)),
+                    },
+                    None => Some(mask_target(target_ty, a)),
+                }
+            }
+            OpKind::Op_zext => {
+                let bits = prim_type_bits(lhs_ty);
+                Some(if bits < 64 { a & mask_of_bits(bits) } else { a })
+            }
+            OpKind::Op_sext => {
+                match target_ty {
+                    Some(t) => {
+                        if prim_type_bits(t) < 64 {
+                            Some(sign_extend(prim_type_bits(t), a))
+                        } else { Some(a) }
+                    }
+                    None => Some(a),
+                }
+            }
+            OpKind::Op_bitcast => {
+                // integer-to-integer only (see OCaml comment)
+                match target_ty {
+                    Some(t) => {
+                        if is_integer(lhs_ty) && is_integer(t) {
+                            match t {
+                                PrimType::I1 | PrimType::I8 | PrimType::I16
+                                | PrimType::I32 => Some(sign_extend(
+                                    prim_type_bits(t),
+                                    mask_target(Some(t), a))),
+                                _ => Some(mask_target(target_ty, a)),
+                            }
+                        } else { None }
+                    }
+                    None => {
+                        if is_integer(lhs_ty) { Some(a) } else { None }
+                    }
+                }
+            }
+            OpKind::Op_ctsel => {
+                match (b, c) {
+                    (Some(y), Some(z)) =>
+                        Some(if a != 0 { y } else { z }),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    pub fn def_of_body(b: &Body) -> Vec<String> {
+        match b {
+            Body::Alloc { dst, .. } | Body::Load { dst, .. }
+            | Body::Atomic_load { dst, .. }
+            | Body::Atomic_rmw { dst, .. } | Body::Borrow { dst, .. }
+            | Body::Assign { dst, .. } | Body::Op { dst, .. }
+            | Body::Ptr_add { dst, .. } | Body::Try_op { dst, .. }
+            | Body::Raw_cast { dst, .. }
+            | Body::Assume_safe { dst, .. }
+            | Body::Assume_borrow { dst, .. } => vec![dst.clone()],
+            Body::Rdtsc(dst) => vec![dst.clone()],
+            Body::Cmpxchg { dst, ok, .. } => {
+                let mut v = vec![dst.clone()];
+                match ok {
+                    Some(o) => v.push(o.clone()),
+                    None => {}
+                }
+                v
+            }
+            Body::Call { dst: Some(d), .. }
+            | Body::Call_indirect { dst: Some(d), .. } => vec![d.clone()],
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn ty_lookup(ty_map: &Vec<(String, PrimType)>, r: &str) -> PrimType {
+        let mut i: usize = 0;
+        while i < ty_map.len() {
+            if ty_map[i].0 == r { return ty_map[i].1; }
+            i += 1;
+        }
+        PrimType::I64
+    }
+
+    pub fn const_lookup(consts: &Vec<(String, i64)>, r: &str) -> Option<i64> {
+        let mut i: usize = 0;
+        while i < consts.len() {
+            if consts[i].0 == r { return Some(consts[i].1); }
+            i += 1;
+        }
+        None
+    }
+
+    // subst: Some(Imm k) + bookkeeping iff Reg with known const.
+    pub fn subst(consts: &Vec<(String, i64)>, replaced: &mut i64,
+             removed_uses: &mut Vec<String>, v: &Value) -> Option<Value> {
+        match v {
+            Value::Reg(r) => match const_lookup(consts, r) {
+                Some(k) => {
+                    *replaced += 1;
+                    removed_uses.push(r.clone());
+                    Some(Value::Imm(k))
+                }
+                None => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub fn lookup(consts: &Vec<(String, i64)>, v: &Value) -> Option<i64> {
+        match v {
+            Value::Imm(x) | Value::Imm_u(x) => Some(*x),
+            Value::Reg(r) => const_lookup(consts, r),
+            _ => None,
+        }
+    }
+
+    pub fn has_seed(insts: &Vec<Instruction>, lo: i64, hi: i64)
+        -> bool
+    {
+        let mut i = lo;
+        while i < hi {
+            match &insts[i as usize].body {
+                Body::Assign { src, .. } => match src {
+                    Value::Imm(_) | Value::Imm_u(_) => return true,
+                    _ => {}
+                },
+                Body::Op { a, .. } => match a {
+                    Value::Imm(_) | Value::Imm_u(_) => return true,
+                    _ => {}
+                },
+                _ => {}
+            }
+            i += 1;
+        }
+        false
+    }
+
+    pub fn transform(params: &Vec<Param>, return_fallible: bool,
+                     ty_map: &Vec<(String, PrimType)>,
+                     single_in: Option<&Vec<String>>,
+                     targets_in: Option<&Vec<String>>,
+                     enabled_flag: bool,
+                     insts: &Vec<Instruction>, lo: i64, hi: i64)
+        -> CpResult
+    {
+        if !enabled_flag {
+            return CpResult {
+                insts: None, lo, hi,
+                stats: Stats { folded: 0, replaced: 0, branches: 0 },
+                removed_uses: Vec::new(), removed_br_uses: Vec::new(),
+            };
+        }
+        let n = hi - lo;
+        // single-def set + jump targets (caller-supplied or prescan)
+        let mut single_regs: Vec<String> = Vec::new();
+        let mut targets: Vec<String> = Vec::new();
+        match (single_in, targets_in) {
+            (Some(_), Some(_)) => {}
+            _ => {
+                let mut defs: Vec<(String, i64)> = Vec::new();
+                let mut pi: usize = 0;
+                while pi < params.len() {
+                    bump_def(&mut defs, &params[pi].pname);
+                    pi += 1;
+                }
+                let mut i = lo;
+                while i < hi {
+                    let inst = &insts[i as usize];
+                    let ds = def_of_body(&inst.body);
+                    let mut di: usize = 0;
+                    while di < ds.len() {
+                        bump_def(&mut defs, &ds[di]);
+                        di += 1;
+                    }
+                    match &inst.body {
+                        Body::Jmp(l) => {
+                            if !targets.contains(l) {
+                                targets.push(l.clone());
+                            }
+                        }
+                        Body::Br { then_label, else_label, .. } => {
+                            if !targets.contains(then_label) {
+                                targets.push(then_label.clone());
+                            }
+                            if !targets.contains(else_label) {
+                                targets.push(else_label.clone());
+                            }
+                        }
+                        Body::Br_null { null_label, notnull_label, .. } => {
+                            if !targets.contains(null_label) {
+                                targets.push(null_label.clone());
+                            }
+                            if !targets.contains(notnull_label) {
+                                targets.push(notnull_label.clone());
+                            }
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                let mut di: usize = 0;
+                while di < defs.len() {
+                    if defs[di].1 == 1 {
+                        single_regs.push(defs[di].0.clone());
+                    }
+                    di += 1;
+                }
+            }
+        }
+        let single_regs: &Vec<String> = match (single_in, targets_in) {
+            (Some(s), Some(_)) => s,
+            _ => &single_regs,
+        };
+        let targets: &Vec<String> = match (single_in, targets_in) {
+            (Some(_), Some(t)) => t,
+            _ => &targets,
+        };
+        let mut removed_uses: Vec<String> = Vec::new();
+        let mut removed_br_uses: Vec<String> = Vec::new();
+        let mut consts: Vec<(String, i64)> = Vec::new();
+        let mut non_entry: Vec<String> = Vec::new();
+        let mut in_entry = true;
+        let mut folded: i64 = 0;
+        let mut replaced: i64 = 0;
+        let mut branches: i64 = 0;
+        let mut out: Option<Vec<Instruction>> = None;
+        let mut i = lo;
+        while i < hi {
+            let inst = &insts[i as usize];
+            match &inst.body {
+                Body::Jmp(_) | Body::Br { .. } | Body::Br_null { .. }
+                | Body::Return(_) | Body::Panic(_)
+                | Body::Panic_msg { .. } | Body::Early_return => {
+                    in_entry = false;
+                }
+                _ => {}
+            }
+            let mut new_body: Option<Body> = None;
+            match &inst.body {
+                Body::Label(l) => {
+                    if targets.contains(l) {
+                        // remove exactly non-entry consts
+                        let mut kept: Vec<(String, i64)> = Vec::new();
+                        let mut ci: usize = 0;
+                        while ci < consts.len() {
+                            if !non_entry.contains(&consts[ci].0) {
+                                kept.push(consts[ci].clone());
+                            }
+                            ci += 1;
+                        }
+                        consts = kept;
+                        non_entry = Vec::new();
+                    }
+                }
+                Body::Assign { dst, src } => {
+                    let s = subst(&consts, &mut replaced,
+                                  &mut removed_uses, src);
+                    let src_eff = match &s {
+                        Some(v) => v.clone(),
+                        None => src.clone(),
+                    };
+                    match lookup(&consts, &src_eff) {
+                        Some(v) => {
+                            record(single_regs, &mut consts,
+                                   &mut non_entry, in_entry, dst, v);
+                        }
+                        None => {}
+                    }
+                    match s {
+                        Some(v) => {
+                            new_body = Some(Body::Assign {
+                                dst: dst.clone(), src: v });
+                        }
+                        None => {}
+                    }
+                }
+                Body::Op { dst, op, a, b, c, target_ty } => {
+                    let lhs_ty = match a {
+                        Value::Reg(r) => ty_lookup(ty_map, r),
+                        _ => PrimType::I64,
+                    };
+                    let av = lookup(&consts, a);
+                    let bo = match b {
+                        Some(v) => Some(lookup(&consts, v)),
+                        None => None,
+                    };
+                    let co = match c {
+                        Some(v) => Some(lookup(&consts, v)),
+                        None => None,
+                    };
+                    let b_ok = match bo { Some(None) => false, _ => true };
+                    let c_ok = match co { Some(None) => false, _ => true };
+                    let mut done = false;
+                    if av.is_some() && b_ok && c_ok {
+                        let bv = match bo {
+                            Some(Some(v)) => Some(v), _ => None,
+                        };
+                        let cv = match co {
+                            Some(Some(v)) => Some(v), _ => None,
+                        };
+                        let need_b = !op_is_unary(*op)
+                            && *op != OpKind::Op_ctsel
+                            && !op_is_conversion(*op);
+                        if !(need_b && bv.is_none()) {
+                            match eval_op(lhs_ty, *op, av.unwrap(), bv, cv,
+                                          *target_ty) {
+                                Some(v) => {
+                                    folded += 1;
+                                    match a {
+                                        Value::Reg(r) =>
+                                            removed_uses.push(r.clone()),
+                                        _ => {}
+                                    }
+                                    match b {
+                                        Some(Value::Reg(r)) =>
+                                            removed_uses.push(r.clone()),
+                                        _ => {}
+                                    }
+                                    match c {
+                                        Some(Value::Reg(r)) =>
+                                            removed_uses.push(r.clone()),
+                                        _ => {}
+                                    }
+                                    record(single_regs, &mut consts,
+                                           &mut non_entry, in_entry,
+                                           dst, v);
+                                    new_body = Some(Body::Assign {
+                                        dst: dst.clone(),
+                                        src: Value::Imm(v) });
+                                    done = true;
+                                }
+                                None => {}
+                            }
+                        }
+                    }
+                    if !done {
+                        let sa = subst(&consts, &mut replaced,
+                                       &mut removed_uses, a);
+                        let sb = match b {
+                            Some(v) => subst(&consts, &mut replaced,
+                                             &mut removed_uses, v),
+                            None => None,
+                        };
+                        let sc = match c {
+                            Some(v) => subst(&consts, &mut replaced,
+                                             &mut removed_uses, v),
+                            None => None,
+                        };
+                        if sa.is_some() || sb.is_some() || sc.is_some() {
+                            new_body = Some(Body::Op {
+                                dst: dst.clone(), op: *op,
+                                a: match sa { Some(v) => v,
+                                              None => a.clone() },
+                                b: match (b, sb) {
+                                    (Some(_), Some(v)) => Some(v),
+                                    (Some(v), None) => Some(v.clone()),
+                                    _ => None,
+                                },
+                                c: match (c, sc) {
+                                    (Some(_), Some(v)) => Some(v),
+                                    (Some(v), None) => Some(v.clone()),
+                                    _ => None,
+                                },
+                                target_ty: *target_ty,
+                            });
+                        }
+                    }
+                }
+                Body::Br { cond, then_label, else_label } => {
+                    match const_lookup(&consts, cond) {
+                        Some(v) => {
+                            branches += 1;
+                            removed_br_uses.push(cond.clone());
+                            new_body = Some(Body::Jmp(
+                                if v != 0 { then_label.clone() }
+                                else { else_label.clone() }));
+                        }
+                        None => {}
+                    }
+                }
+                Body::Br_null { reg, null_label, notnull_label } => {
+                    match const_lookup(&consts, reg) {
+                        Some(v) => {
+                            branches += 1;
+                            removed_uses.push(reg.clone());
+                            new_body = Some(Body::Jmp(
+                                if v == 0 { null_label.clone() }
+                                else { notnull_label.clone() }));
+                        }
+                        None => {}
+                    }
+                }
+                Body::Store { base, offset, value, ty, move_ } => {
+                    match subst(&consts, &mut replaced,
+                                &mut removed_uses, value) {
+                        Some(v) => new_body = Some(Body::Store {
+                            base: base.clone(), offset: *offset, value: v,
+                            ty: *ty, move_: *move_ }),
+                        None => {}
+                    }
+                }
+                Body::Atomic_store { base, offset, value, ordering, ty,
+                                     move_ } => {
+                    match subst(&consts, &mut replaced,
+                                &mut removed_uses, value) {
+                        Some(v) => new_body = Some(Body::Atomic_store {
+                            base: base.clone(), offset: *offset, value: v,
+                            ordering: *ordering, ty: *ty, move_: *move_ }),
+                        None => {}
+                    }
+                }
+                Body::Cmpxchg { dst, ok, base, offset, expected,
+                                new_value, ty, succ_ordering,
+                                fail_ordering } => {
+                    let se = subst(&consts, &mut replaced,
+                                   &mut removed_uses, expected);
+                    let sn = subst(&consts, &mut replaced,
+                                   &mut removed_uses, new_value);
+                    if se.is_some() || sn.is_some() {
+                        new_body = Some(Body::Cmpxchg {
+                            dst: dst.clone(), ok: ok.clone(),
+                            base: base.clone(), offset: *offset,
+                            expected: match se { Some(v) => v,
+                                                 None => expected.clone() },
+                            new_value: match sn { Some(v) => v,
+                                                  None => new_value.clone() },
+                            ty: *ty, succ_ordering: *succ_ordering,
+                            fail_ordering: *fail_ordering,
+                        });
+                    }
+                }
+                Body::Atomic_rmw { dst, base, offset, value, rmw_op,
+                                   ordering, ty } => {
+                    match subst(&consts, &mut replaced,
+                                &mut removed_uses, value) {
+                        Some(v) => new_body = Some(Body::Atomic_rmw {
+                            dst: dst.clone(), base: base.clone(),
+                            offset: *offset, value: v, rmw_op: *rmw_op,
+                            ordering: *ordering, ty: *ty }),
+                        None => {}
+                    }
+                }
+                Body::Ptr_add { dst, base, off } => {
+                    match subst(&consts, &mut replaced,
+                                &mut removed_uses, off) {
+                        Some(v) => new_body = Some(Body::Ptr_add {
+                            dst: dst.clone(), base: base.clone(), off: v }),
+                        None => {}
+                    }
+                }
+                Body::Alloc { dst, size, stack, arena, nozero } => {
+                    match subst(&consts, &mut replaced,
+                                &mut removed_uses, size) {
+                        Some(v) => new_body = Some(Body::Alloc {
+                            dst: dst.clone(), size: v, stack: *stack,
+                            arena: *arena, nozero: *nozero }),
+                        None => {}
+                    }
+                }
+                Body::Call { dst, func, args } => {
+                    // scan first (OCaml allocation note); subst only
+                    // in rebuild so counts stay exact
+                    let mut any = false;
+                    let mut ai: usize = 0;
+                    while ai < args.len() {
+                        match &args[ai].aval {
+                            Value::Reg(r) => {
+                                if const_lookup(&consts, r).is_some() {
+                                    any = true;
+                                }
+                            }
+                            _ => {}
+                        }
+                        ai += 1;
+                    }
+                    if any {
+                        let mut new_args: Vec<CallArg> = Vec::new();
+                        ai = 0;
+                        while ai < args.len() {
+                            let a = &args[ai];
+                            match subst(&consts, &mut replaced,
+                                        &mut removed_uses, &a.aval) {
+                                Some(v) => new_args.push(CallArg {
+                                    acap: a.acap, aval: v }),
+                                None => new_args.push(a.clone()),
+                            }
+                            ai += 1;
+                        }
+                        new_body = Some(Body::Call {
+                            dst: dst.clone(), func: func.clone(),
+                            args: new_args });
+                    }
+                }
+                Body::Return(Some(v)) => {
+                    if !return_fallible {
+                        match subst(&consts, &mut replaced,
+                                    &mut removed_uses, v) {
+                            Some(nv) => new_body =
+                                Some(Body::Return(Some(nv))),
+                            None => {}
+                        }
+                    }
+                }
+                Body::Panic(v) => {
+                    match subst(&consts, &mut replaced,
+                                &mut removed_uses, v) {
+                        Some(nv) => new_body = Some(Body::Panic(nv)),
+                        None => {}
+                    }
+                }
+                Body::Memcpy { dst, src, n: nn } => {
+                    match subst(&consts, &mut replaced,
+                                &mut removed_uses, nn) {
+                        Some(v) => new_body = Some(Body::Memcpy {
+                            dst: dst.clone(), src: src.clone(), n: v }),
+                        None => {}
+                    }
+                }
+                Body::Memset { dst, val_byte, n: nn } => {
+                    let sv = subst(&consts, &mut replaced,
+                                   &mut removed_uses, val_byte);
+                    let sn = subst(&consts, &mut replaced,
+                                   &mut removed_uses, nn);
+                    if sv.is_some() || sn.is_some() {
+                        new_body = Some(Body::Memset {
+                            dst: dst.clone(),
+                            val_byte: match sv { Some(v) => v,
+                                                 None => val_byte.clone() },
+                            n: match sn { Some(v) => v,
+                                          None => nn.clone() },
+                        });
+                    }
+                }
+                Body::Memmove { dst, src, n: nn } => {
+                    match subst(&consts, &mut replaced,
+                                &mut removed_uses, nn) {
+                        Some(v) => new_body = Some(Body::Memmove {
+                            dst: dst.clone(), src: src.clone(), n: v }),
+                        None => {}
+                    }
+                }
+                _ => {}
+            }
+            match new_body {
+                Some(b) => {
+                    if out.is_none() {
+                        let mut a: Vec<Instruction> = Vec::new();
+                        let mut j = lo;
+                        while j < hi {
+                            a.push(insts[j as usize].clone());
+                            j += 1;
+                        }
+                        out = Some(a);
+                    }
+                    match &mut out {
+                        Some(a) => {
+                            let mut ni = insts[i as usize].clone();
+                            ni.body = b;
+                            a[(i - lo) as usize] = ni;
+                        }
+                        None => {}
+                    }
+                }
+                None => {}
+            }
+            i += 1;
+        }
+        let stats = Stats { folded, replaced, branches };
+        match out {
+            Some(a) => CpResult {
+                insts: Some(a), lo: 0, hi: n, stats,
+                removed_uses, removed_br_uses,
+            },
+            None => CpResult {
+                insts: None, lo, hi, stats, removed_uses, removed_br_uses,
+            },
+        }
+    }
+
+    pub fn bump_def(defs: &mut Vec<(String, i64)>, r: &str) {
+        let mut i: usize = 0;
+        while i < defs.len() {
+            if defs[i].0 == r {
+                defs[i].1 += 1;
+                return;
+            }
+            i += 1;
+        }
+        defs.push((String::from(r), 1));
+    }
+
+    pub fn record(single_regs: &Vec<String>, consts: &mut Vec<(String, i64)>,
+              non_entry: &mut Vec<String>, in_entry: bool,
+              dst: &str, v: i64) {
+        if single_regs.iter().any(|r| r == dst) {
+            // Hashtbl.replace: update in place or insert
+            let mut i: usize = 0;
+            let mut found = false;
+            while i < consts.len() {
+                if consts[i].0 == dst {
+                    consts[i].1 = v;
+                    found = true;
+                }
+                i += 1;
+            }
+            if !found {
+                consts.push((String::from(dst), v));
+            }
+            if !in_entry {
+                non_entry.push(String::from(dst));
+            }
+        }
+    }

@@ -1,0 +1,785 @@
+// sart round17 line5 regen: obj_encode piece 6/6
+use super::*;
+use obj_parse::{Reg, Mem, Operand, Directive, Item};
+use std::collections::HashMap;
+
+pub fn build_elf(st: &mut State) -> Result<Vec<u8>, String> {
+    let mut resolve_memo: HashMap<String, Option<(String, i64)>> =
+        HashMap::new();
+    // alias sanity: no label+alias, no alias to undefined
+    let mut ai: usize = 0;
+    while ai < st.alias_order.len() {
+        let name: String = st.alias_order[ai].clone();
+        if st.labels.contains_key(&name) {
+            return Err(format!(".set alias {} also defined as label", name));
+        }
+        if resolve_alias(st, &mut resolve_memo, &name)?.is_none() {
+            return Err(format!("alias to undefined symbol {}", name));
+        }
+        ai += 1;
+    }
+    // type-only symbols (HashMap scan order, as Hashtbl.iter)
+    for (name, _) in st.types.iter() {
+        if !st.labels.contains_key(name)
+            && !st.aliases.contains_key(name)
+            && !has(&st.globals, name)
+            && !has(&st.referenced, name) {
+            return Err(format!("type-only symbol {}", name));
+        }
+    }
+    ensure_section(st, ".text")?;
+    ensure_section(st, ".data")?;
+    ensure_section(st, ".bss")?;
+    relax_text(st, &mut resolve_memo)?;
+    // relaxation remapped label offsets; memoized resolutions
+    // from before it hold pre-relax offsets (src 2067-2070)
+    resolve_memo.clear();
+    // Branch fixups -> direct patch or relocation (emission order)
+    let mut fixup_relocs: Vec<Reloc> = Vec::new();
+    let mut patches: Vec<(String, i64, i64, i64)> = Vec::new();
+    let mut fi: usize = 0;
+    while fi < st.fixups.len() {
+        let fx: Fixup = st.fixups[fi].clone();
+        let target = resolve_alias(st, &mut resolve_memo, &fx.flabel)?;
+        let direct: bool = match &target {
+            Some((tsec, _)) => {
+                *tsec == fx.fsec && (!fx.fplt || is_local_label(&fx.flabel))
+            }
+            None => false,
+        };
+        if direct {
+            let toff: i64 = match &target {
+                Some((_, o)) => *o,
+                None => 0,
+            };
+            let width: i64 = if fx.fshort { 1 } else { 4 };
+            let rel: i64 = toff - (fx.foff + width);
+            if fx.fshort && (rel < -128 || rel > 127) {
+                return Err(format!("internal: rel8 out of range {}", rel));
+            }
+            patches.push((fx.fsec.clone(), fx.foff, rel, width));
+        } else {
+            if fx.fkind >= 100 {
+                return Err(format!(
+                    "rel8 branch to external/undefined label {}",
+                    fx.flabel));
+            }
+            if is_local_label(&fx.flabel) && target.is_none() {
+                return Err(format!("undefined local label {}", fx.flabel));
+            }
+            reference(st, &fx.flabel);
+            fixup_relocs.push(Reloc {
+                rsec: fx.fsec.clone(),
+                roff: fx.foff,
+                rtype: if fx.fplt { 4 } else { 2 }, // PLT32 / PC32
+                rlabel: fx.flabel.clone(),
+                radd: -4,
+            });
+        }
+        fi += 1;
+    }
+    // content sections in as-like order, then extras in
+    // creation order (src: List.rev sec_order)
+    let preferred: Vec<String> = vec![
+        String::from(".text"), String::from(".data"),
+        String::from(".bss"), String::from(".rodata"),
+        String::from(".data.rel.ro"), String::from(".note.GNU-stack"),
+    ];
+    let mut content_names: Vec<String> = Vec::new();
+    let mut pi: usize = 0;
+    while pi < preferred.len() {
+        let name: &String = &preferred[pi];
+        let keep: bool = match st.sections.get(name) {
+            Some(s) => s.spresent || name == ".text"
+                || name == ".data" || name == ".bss",
+            None => name == ".text" || name == ".data" || name == ".bss",
+        };
+        if keep { content_names.push(name.clone()); }
+        pi += 1;
+    }
+    let mut ei: usize = 0;
+    while ei < st.sec_order.len() {
+        let name: String = st.sec_order[ei].clone();
+        if !contains_str(&preferred, &name) {
+            let present: bool = match st.sections.get(&name) {
+                Some(s) => s.spresent,
+                None => false,
+            };
+            if present { content_names.push(name); }
+        }
+        ei += 1;
+    }
+    // COMDAT groups present in content: sig -> member sections
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    let mut gi: usize = 0;
+    while gi < st.group_order.len() {
+        let sig: String = st.group_order[gi].clone();
+        let mut members: Vec<String> = Vec::new();
+        let mut ci: usize = 0;
+        while ci < content_names.len() {
+            let name: &String = &content_names[ci];
+            let member: bool = match st.sec_group.get(name) {
+                Some(s) => *s == sig,
+                None => false,
+            };
+            if member { members.push(name.clone()); }
+            ci += 1;
+        }
+        if !members.is_empty() { groups.push((sig, members)); }
+        gi += 1;
+    }
+    let mut ci2: usize = 0;
+    while ci2 < content_names.len() {
+        let name: String = content_names[ci2].clone();
+        ensure_section(st, &name)?;
+        ci2 += 1;
+    }
+    // Relocation target classification. Scan order is observable
+    // only through needed_section_syms: src scans fixup relocs
+    // (emission) then direct relocs in reverse emission, consing
+    // first-seen section syms, so the symtab order is reverse
+    // first-seen in that scan. Reproduced exactly; buckets
+    // themselves are built ascending afterwards.
+    let mut needed_first_seen: Vec<String> = Vec::new();
+    let mut target_memo: HashMap<String, (i64, String)> = HashMap::new();
+    let mut key_index: HashMap<String, i64> = HashMap::new();
+    // classify one label -> (delta, key); registers key + section
+    let mut classify = |st: &State,
+                        memo: &mut HashMap<String, Option<(String, i64)>>,
+                        label: &str,
+                        needed: &mut Vec<String>,
+                        tmemo: &mut HashMap<String, (i64, String)>,
+                        kidx: &mut HashMap<String, i64>|
+        -> Result<(i64, String), String> {
+        match tmemo.get(label) {
+            Some(v) => Ok(v.clone()),
+            None => {
+                let loc = resolve_alias(st, memo, label)?;
+                let v: (i64, String) = match loc {
+                    Some((tsec, toff))
+                        if !has(&st.globals, label)
+                            && !has(&st.weaks, label)
+                            && !st.aliases.contains_key(label) => {
+                        if !contains_str(needed, &tsec) {
+                            needed.push(tsec.clone());
+                        }
+                        let mut key: String = String::from("\u{0}sec:");
+                        key.push_str(&tsec);
+                        (toff, key)
+                    }
+                    _ => (0, String::from(label)),
+                };
+                if !kidx.contains_key(&v.1) {
+                    kidx.insert(v.1.clone(), -1);
+                }
+                tmemo.insert(String::from(label), v.clone());
+                Ok(v)
+            }
+        }
+    };
+    let mut fixup_resolved: Vec<ResolvedReloc> = Vec::new();
+    let mut fri: usize = 0;
+    while fri < fixup_relocs.len() {
+        let r: Reloc = fixup_relocs[fri].clone();
+        let (delta, key) = classify(
+            st, &mut resolve_memo, &r.rlabel,
+            &mut needed_first_seen, &mut target_memo, &mut key_index)?;
+        fixup_resolved.push(ResolvedReloc {
+            rsec: r.rsec, roff: r.roff, rtype: r.rtype,
+            add: r.radd + delta, key,
+        });
+        fri += 1;
+    }
+    // direct relocs: classify in reverse emission (scan order),
+    // store aligned with emission order for bucketing
+    let n_direct: usize = st.relocs.len();
+    let mut direct_resolved: Vec<ResolvedReloc> = Vec::new();
+    let mut di: usize = 0;
+    while di < n_direct {
+        direct_resolved.push(ResolvedReloc {
+            rsec: String::new(), roff: 0, rtype: 0, add: 0,
+            key: String::new(),
+        });
+        di += 1;
+    }
+    let mut dri: usize = n_direct;
+    while dri > 0 {
+        dri -= 1;
+        let r: Reloc = st.relocs[dri].clone();
+        let (delta, key) = classify(
+            st, &mut resolve_memo, &r.rlabel,
+            &mut needed_first_seen, &mut target_memo, &mut key_index)?;
+        direct_resolved[dri] = ResolvedReloc {
+            rsec: r.rsec, roff: r.roff, rtype: r.rtype,
+            add: r.radd + delta, key,
+        };
+    }
+    // section syms in symtab: reverse first-seen (src cons order)
+    let mut needed_section_syms: Vec<String> = Vec::new();
+    let mut ni: usize = needed_first_seen.len();
+    while ni > 0 {
+        ni -= 1;
+        needed_section_syms.push(needed_first_seen[ni].clone());
+    }
+    // buckets per section: (fixup ascending, direct ascending)
+    let mut buckets: HashMap<String, (Vec<ResolvedReloc>, Vec<ResolvedReloc>)> =
+        HashMap::new();
+    let mut reloc_counts: HashMap<String, i64> = HashMap::new();
+    let mut bi: usize = 0;
+    while bi < fixup_resolved.len() {
+        let e: ResolvedReloc = fixup_resolved[bi].clone();
+        let sec: String = e.rsec.clone();
+        match buckets.get_mut(&sec) {
+            Some(b) => b.0.push(e),
+            None => { buckets.insert(sec.clone(), (vec![e], Vec::new())); }
+        }
+        let c: i64 = match reloc_counts.get(&sec) {
+            Some(n) => *n + 1, None => 1,
+        };
+        reloc_counts.insert(sec, c);
+        bi += 1;
+    }
+    let mut bj: usize = 0;
+    while bj < direct_resolved.len() {
+        let e: ResolvedReloc = direct_resolved[bj].clone();
+        let sec: String = e.rsec.clone();
+        match buckets.get_mut(&sec) {
+            Some(b) => b.1.push(e),
+            None => { buckets.insert(sec.clone(), (Vec::new(), vec![e])); }
+        }
+        let c: i64 = match reloc_counts.get(&sec) {
+            Some(n) => *n + 1, None => 1,
+        };
+        reloc_counts.insert(sec, c);
+        bj += 1;
+    }
+    let reloc_count = |counts: &HashMap<String, i64>, name: &str| -> i64 {
+        match counts.get(name) { Some(n) => *n, None => 0 }
+    };
+    // final section list: content + its .rela, groups, sym/str/shstr
+    let mut final_names: Vec<String> = Vec::new();
+    let mut fni: usize = 0;
+    while fni < content_names.len() {
+        let name: String = content_names[fni].clone();
+        final_names.push(name.clone());
+        if reloc_count(&reloc_counts, &name) > 0 {
+            let mut rn: String = String::from(".rela");
+            rn.push_str(&name);
+            final_names.push(rn);
+        }
+        fni += 1;
+    }
+    let mut gni: usize = 0;
+    while gni < groups.len() {
+        let mut gn: String = String::from(".group.");
+        gn.push_str(&groups[gni].0);
+        final_names.push(gn);
+        gni += 1;
+    }
+    final_names.push(String::from(".symtab"));
+    final_names.push(String::from(".strtab"));
+    final_names.push(String::from(".shstrtab"));
+    let mut sec_index_tbl: HashMap<String, i64> = HashMap::new();
+    let mut sii: usize = 0;
+    while sii < final_names.len() {
+        sec_index_tbl.insert(final_names[sii].clone(), sii as i64 + 1);
+        sii += 1;
+    }
+    let sec_index = |tbl: &HashMap<String, i64>, name: &str|
+        -> Result<i64, String> {
+        match tbl.get(name) {
+            Some(i) => Ok(*i),
+            None => Err(format!("internal: unknown section {}", name)),
+        }
+    };
+    // symbol names: locals first, then globals/undefined;
+    // sources in src all_names order, dedup first-wins
+    let is_global = |st: &State, name: &str| -> bool {
+        has(&st.globals, name) || has(&st.weaks, name)
+            || (!st.labels.contains_key(name)
+                && !st.aliases.contains_key(name)
+                && has(&st.referenced, name))
+    };
+    let mut seen: HashMap<String, ()> = HashMap::new();
+    let mut local_names: Vec<String> = Vec::new();
+    let mut global_names: Vec<String> = Vec::new();
+    let mut add_name = |st: &State, name: &str,
+                        seen: &mut HashMap<String, ()>,
+                        locals: &mut Vec<String>,
+                        globals: &mut Vec<String>| {
+        if !seen.contains_key(name) {
+            seen.insert(String::from(name), ());
+            if is_global(st, name) {
+                globals.push(String::from(name));
+            } else {
+                locals.push(String::from(name));
+            }
+        }
+    };
+    let mut li: usize = 0;
+    while li < st.label_order.len() {
+        let n: String = st.label_order[li].clone();
+        if !is_local_label(&n) {
+            add_name(st, &n, &mut seen, &mut local_names, &mut global_names);
+        }
+        li += 1;
+    }
+    let mut ali: usize = 0;
+    while ali < st.alias_order.len() {
+        let n: String = st.alias_order[ali].clone();
+        add_name(st, &n, &mut seen, &mut local_names, &mut global_names);
+        ali += 1;
+    }
+    let mut rfi: usize = 0;
+    while rfi < st.ref_order.len() {
+        let n: String = st.ref_order[rfi].clone();
+        if !st.labels.contains_key(&n) && !st.aliases.contains_key(&n) {
+            add_name(st, &n, &mut seen, &mut local_names, &mut global_names);
+        }
+        rfi += 1;
+    }
+    // globals/weaks fold tail: iteration order unspecified in
+    // both OCaml Hashtbl.fold and HashMap::iter (annotated)
+    let mut tail: Vec<String> = Vec::new();
+    for (n, _) in st.globals.iter() { tail.push(n.clone()); }
+    for (n, _) in st.weaks.iter() { tail.push(n.clone()); }
+    let mut ti: usize = 0;
+    while ti < tail.len() {
+        let n: String = tail[ti].clone();
+        add_name(st, &n, &mut seen, &mut local_names, &mut global_names);
+        ti += 1;
+    }
+    let mut gsi: usize = 0;
+    while gsi < groups.len() {
+        let n: String = groups[gsi].0.clone();
+        add_name(st, &n, &mut seen, &mut local_names, &mut global_names);
+        gsi += 1;
+    }
+    // mk_symbol + symbol table assembly
+    let mut symbols: Vec<Symbol> = vec![Symbol {
+        sym_name: String::new(), sym_name_off: 0, sym_info: 0,
+        sym_other: 0, sym_shndx: 0, sym_value: 0,
+    }];
+    let mut mk = |st: &State,
+                  memo: &mut HashMap<String, Option<(String, i64)>>,
+                  tbl: &HashMap<String, i64>,
+                  bind: i64, name: &str|
+        -> Result<Symbol, String> {
+        let mut ty: i64 = type_code(st, name)?;
+        if ty == 0 {
+            match st.aliases.get(name) {
+                Some(target) => { ty = type_code(st, target)?; }
+                None => {}
+            }
+        }
+        let other: i64 = if has(&st.hiddens, name) { 2 } else { 0 };
+        match resolve_alias(st, memo, name)? {
+            Some((sec, off)) => Ok(Symbol {
+                sym_name: String::from(name), sym_name_off: 0,
+                sym_info: (bind << 4) | ty, sym_other: other,
+                sym_shndx: sec_index(tbl, &sec)?, sym_value: off,
+            }),
+            None => Ok(Symbol {
+                sym_name: String::from(name), sym_name_off: 0,
+                sym_info: (bind << 4) | ty, sym_other: other,
+                sym_shndx: 0, sym_value: 0,
+            }),
+        }
+    };
+    let mut lsi: usize = 0;
+    while lsi < local_names.len() {
+        let n: String = local_names[lsi].clone();
+        symbols.push(mk(st, &mut resolve_memo, &sec_index_tbl, 0, &n)?);
+        lsi += 1;
+    }
+    let n_local: i64 = local_names.len() as i64;
+    let mut ssi: usize = 0;
+    while ssi < needed_section_syms.len() {
+        let sec: String = needed_section_syms[ssi].clone();
+        symbols.push(Symbol {
+            sym_name: sec.clone(), sym_name_off: 0,
+            sym_info: 3, // LOCAL SECTION
+            sym_other: 0,
+            sym_shndx: sec_index(&sec_index_tbl, &sec)?,
+            sym_value: 0,
+        });
+        ssi += 1;
+    }
+    let n_section_syms: i64 = needed_section_syms.len() as i64;
+    let mut gbi: usize = 0;
+    while gbi < global_names.len() {
+        let n: String = global_names[gbi].clone();
+        let bind: i64 = if has(&st.weaks, &n) { 2 } else { 1 };
+        symbols.push(mk(st, &mut resolve_memo, &sec_index_tbl, bind, &n)?);
+        gbi += 1;
+    }
+    let n_symbols: i64 = symbols.len() as i64;
+    let first_global: i64 = 1 + n_local + n_section_syms;
+    // backfill relocation symbol indices (src shared ref cells)
+    let mut kbi: usize = 0;
+    while kbi < symbols.len() {
+        let s: &Symbol = &symbols[kbi];
+        let key: String = if s.sym_info == 3 {
+            let mut k: String = String::from("\u{0}sec:");
+            k.push_str(&s.sym_name);
+            k
+        } else { s.sym_name.clone() };
+        match key_index.get(&key) {
+            Some(v) => {
+                if *v < 0 { key_index.insert(key, kbi as i64); }
+            }
+            None => {}
+        }
+        kbi += 1;
+    }
+    for (key, v) in key_index.iter() {
+        if *v < 0 {
+            return Err(format!(
+                "internal: relocation symbol {} missing", key));
+        }
+    }
+    // string tables
+    let mut sym_names: Vec<String> = Vec::new();
+    let mut sni: usize = 0;
+    while sni < symbols.len() {
+        sym_names.push(symbols[sni].sym_name.clone());
+        sni += 1;
+    }
+    let (strtab, str_offsets) = build_strtab(&sym_names);
+    let mut soi: usize = 0;
+    while soi < symbols.len() {
+        let off: i64 = str_off(&str_offsets, &symbols[soi].sym_name);
+        symbols[soi].sym_name_off = off;
+        soi += 1;
+    }
+    let mut sh_names: Vec<String> = vec![String::new()];
+    let mut shni: usize = 0;
+    while shni < final_names.len() {
+        sh_names.push(final_names[shni].clone());
+        shni += 1;
+    }
+    let (shstrtab, shstr_offsets) = build_strtab(&sh_names);
+    let n_final: i64 = final_names.len() as i64;
+    // layout helpers
+    let group_members = |groups: &Vec<(String, Vec<String>)>, name: &str|
+        -> Option<Vec<String>> {
+        let mut i: usize = 0;
+        while i < groups.len() {
+            let mut gn: String = String::from(".group.");
+            gn.push_str(&groups[i].0);
+            if gn == name { return Some(groups[i].1.clone()); }
+            i += 1;
+        }
+        None
+    };
+    let align_of = |st: &State, groups: &Vec<(String, Vec<String>)>,
+                    name: &str| -> i64 {
+        if group_members(groups, name).is_some() { 4 }
+        else if name == ".symtab" || is_rela_name(name) { 8 }
+        else if name == ".strtab" || name == ".shstrtab" { 1 }
+        else {
+            match st.sections.get(name) {
+                Some(s) => s.salign,
+                None => 1,
+            }
+        }
+    };
+    let type_of = |groups: &Vec<(String, Vec<String>)>, name: &str|
+        -> Result<i64, String> {
+        if group_members(groups, name).is_some() { Ok(17) } // SHT_GROUP
+        else if name == ".symtab" { Ok(2) }
+        else if name == ".strtab" || name == ".shstrtab" { Ok(3) }
+        else if is_rela_name(name) { Ok(4) }
+        else { Ok(section_props(name)?.0) }
+    };
+    let size_of = |st: &State, groups: &Vec<(String, Vec<String>)>,
+                   counts: &HashMap<String, i64>, name: &str| -> i64 {
+        match group_members(groups, name) {
+            Some(members) => 4 * (1 + members.len() as i64),
+            None => {
+                if name == ".symtab" { 24 * n_symbols }
+                else if name == ".strtab" { strtab.len() as i64 }
+                else if name == ".shstrtab" { shstrtab.len() as i64 }
+                else if is_rela_name(name) {
+                    24 * reloc_count(counts, &rela_target(name))
+                } else {
+                    match st.sections.get(name) {
+                        Some(s) => s.slen,
+                        None => 0,
+                    }
+                }
+            }
+        }
+    };
+    let mut sec_offsets: HashMap<String, i64> = HashMap::new();
+    let mut end_off: i64 = 64;
+    let mut loi: usize = 0;
+    while loi < final_names.len() {
+        let name: String = final_names[loi].clone();
+        let off: i64 = align_up(end_off, align_of(st, &groups, &name));
+        sec_offsets.insert(name.clone(), off);
+        end_off = if type_of(&groups, &name)? == 8 {
+            off // NOBITS occupies no file bytes
+        } else {
+            off + size_of(st, &groups, &reloc_counts, &name)
+        };
+        loi += 1;
+    }
+    let shoff: i64 = align_up(end_off, 8);
+    let total: i64 = shoff + 64 * (1 + n_final);
+    // zero-filled output + cursor (src Bytes.make + cur ref)
+    let mut out: Vec<u8> = vec![0u8; total as usize];
+    let mut cur: i64 = 0;
+    // ELF header, final values
+    let magic: Vec<u8> = vec![0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0];
+    out[0..8].copy_from_slice(&magic);
+    cur += 16; // magic + 8 zero pad (EI_OSABI..EI_PAD)
+    put_at(&mut out, cur, 2, 1); cur += 2;   // ET_REL
+    put_at(&mut out, cur, 2, 62); cur += 2;  // EM_X86_64
+    put_at(&mut out, cur, 4, 1); cur += 4;   // EV_CURRENT
+    put_at(&mut out, cur, 8, 0); cur += 8;   // entry
+    put_at(&mut out, cur, 8, 0); cur += 8;   // phoff
+    put_at(&mut out, cur, 8, shoff); cur += 8;
+    put_at(&mut out, cur, 4, 0); cur += 4;   // flags
+    put_at(&mut out, cur, 2, 64); cur += 2;  // ehsize
+    put_at(&mut out, cur, 2, 0); cur += 2;   // phentsize
+    put_at(&mut out, cur, 2, 0); cur += 2;   // phnum
+    put_at(&mut out, cur, 2, 64); cur += 2;  // shentsize
+    put_at(&mut out, cur, 2, 1 + n_final); cur += 2;
+    put_at(&mut out, cur, 2, sec_index(&sec_index_tbl, ".shstrtab")?);
+    cur += 2;
+    // payloads in final_names order
+    let mut pai: usize = 0;
+    while pai < final_names.len() {
+        let name: String = final_names[pai].clone();
+        cur = align_up(cur, align_of(st, &groups, &name));
+        if name == ".symtab" {
+            let mut i: usize = 0;
+            while i < symbols.len() {
+                let s: &Symbol = &symbols[i];
+                put_at(&mut out, cur, 4, s.sym_name_off);
+                put_at(&mut out, cur + 4, 4,
+                       s.sym_info | (s.sym_other << 8) | (s.sym_shndx << 16));
+                put_at(&mut out, cur + 8, 8, s.sym_value);
+                // st_size rides the zero fill
+                cur += 24;
+                i += 1;
+            }
+        } else if group_members(&groups, &name).is_some() {
+            let members: Vec<String> =
+                match group_members(&groups, &name) {
+                    Some(m) => m,
+                    None => Vec::new(),
+                };
+            put_at(&mut out, cur, 4, 1); // GRP_COMDAT
+            cur += 4;
+            let mut i: usize = 0;
+            while i < members.len() {
+                put_at(&mut out, cur, 4,
+                       sec_index(&sec_index_tbl, &members[i])?);
+                cur += 4;
+                i += 1;
+            }
+        } else if name == ".strtab" {
+            out[cur as usize..(cur + strtab.len() as i64) as usize]
+                .copy_from_slice(&strtab);
+            cur += strtab.len() as i64;
+        } else if name == ".shstrtab" {
+            out[cur as usize..(cur + shstrtab.len() as i64) as usize]
+                .copy_from_slice(&shstrtab);
+            cur += shstrtab.len() as i64;
+        } else if is_rela_name(&name) {
+            let target: String = rela_target(&name);
+            match buckets.get(&target) {
+                None => {}
+                Some(bucket) => {
+                    // merge fixup/direct ascending, fixup wins ties
+                    let mut i: usize = 0;
+                    let mut j: usize = 0;
+                    while i < bucket.0.len() || j < bucket.1.len() {
+                        let take_fixup: bool =
+                            if j >= bucket.1.len() { true }
+                            else if i >= bucket.0.len() { false }
+                            else { bucket.0[i].roff <= bucket.1[j].roff };
+                        let e: &ResolvedReloc = if take_fixup {
+                            let e = &bucket.0[i];
+                            i += 1;
+                            e
+                        } else {
+                            let e = &bucket.1[j];
+                            j += 1;
+                            e
+                        };
+                        let sym_idx: i64 = match key_index.get(&e.key) {
+                            Some(v) => *v,
+                            None => -1,
+                        };
+                        put_at(&mut out, cur, 4, e.roff);
+                        put_at(&mut out, cur + 8, 4, e.rtype);
+                        put_at(&mut out, cur + 12, 4, sym_idx);
+                        put_at(&mut out, cur + 16, 8, e.add);
+                        cur += 24;
+                    }
+                }
+            }
+        } else if type_of(&groups, &name)? != 8 {
+            match st.sections.get(&name) {
+                Some(sec) => {
+                    let n: i64 = sec.slen;
+                    let m: i64 = if (sec.sbytes.len() as i64) < n {
+                        sec.sbytes.len() as i64
+                    } else { n };
+                    if m > 0 {
+                        out[cur as usize..(cur + m) as usize]
+                            .copy_from_slice(&sec.sbytes[0..m as usize]);
+                    }
+                    cur += n;
+                }
+                None => {}
+            }
+        }
+        pai += 1;
+    }
+    // recorded branch patches, in place
+    let mut pti: usize = 0;
+    while pti < patches.len() {
+        let (fsec, foff, rel, width) = patches[pti].clone();
+        match sec_offsets.get(&fsec) {
+            Some(off) => {
+                if section_props(&fsec)?.0 != 8 {
+                    put_at(&mut out, *off + foff, width, rel);
+                }
+            }
+            None => {}
+        }
+        pti += 1;
+    }
+    cur = align_up(cur, 8);
+    // section headers: null first, then final_names
+    let mut write_shdr = |out: &mut Vec<u8>, cur: &mut i64,
+                          name_off: i64, ty: i64, flags: i64,
+                          off: i64, size: i64, link: i64, info: i64,
+                          align: i64, entsize: i64| {
+        put_at(out, *cur, 4, name_off);
+        put_at(out, *cur + 4, 4, ty);
+        put_at(out, *cur + 8, 8, flags);
+        put_at(out, *cur + 16, 8, 0); // addr
+        put_at(out, *cur + 24, 8, off);
+        put_at(out, *cur + 32, 8, size);
+        put_at(out, *cur + 40, 4, link);
+        put_at(out, *cur + 44, 4, info);
+        put_at(out, *cur + 48, 8, align);
+        put_at(out, *cur + 56, 8, entsize);
+        *cur += 64;
+    };
+    write_shdr(&mut out, &mut cur, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    let mut shi: usize = 0;
+    while shi < final_names.len() {
+        let name: String = final_names[shi].clone();
+        let off: i64 = match sec_offsets.get(&name) {
+            Some(o) => *o,
+            None => 0,
+        };
+        let name_off: i64 = str_off(&shstr_offsets, &name);
+        let size: i64 = size_of(st, &groups, &reloc_counts, &name);
+        if name == ".symtab" {
+            write_shdr(&mut out, &mut cur, name_off, 2, 0, off, size,
+                       sec_index(&sec_index_tbl, ".strtab")?,
+                       first_global, 8, 24);
+        } else if name == ".strtab" || name == ".shstrtab" {
+            write_shdr(&mut out, &mut cur, name_off, 3, 0, off, size,
+                       0, 0, 1, 0);
+        } else if is_rela_name(&name) {
+            write_shdr(&mut out, &mut cur, name_off, 4, 0x40, off, size,
+                       sec_index(&sec_index_tbl, ".symtab")?,
+                       sec_index(&sec_index_tbl, &rela_target(&name))?,
+                       8, 24);
+        } else if group_members(&groups, &name).is_some() {
+            let sig: String = String::from(&name[7..]);
+            let mut sig_idx: i64 = -1;
+            let mut i: usize = 0;
+            while i < symbols.len() {
+                if symbols[i].sym_name == sig
+                    && symbols[i].sym_info != 3 {
+                    sig_idx = i as i64;
+                    i = symbols.len();
+                } else {
+                    i += 1;
+                }
+            }
+            if sig_idx < 0 {
+                return Err(format!(
+                    "internal: group signature {} missing", sig));
+            }
+            write_shdr(&mut out, &mut cur, name_off, 17, 0, off, size,
+                       sec_index(&sec_index_tbl, ".symtab")?,
+                       sig_idx, 4, 4);
+        } else {
+            let (ty, mut flags) = section_props(&name)?;
+            if st.sec_group.contains_key(&name) { flags |= 0x200; }
+            write_shdr(&mut out, &mut cur, name_off, ty, flags, off,
+                       size, 0, 0, align_of(st, &groups, &name), 0);
+        }
+        shi += 1;
+    }
+    if cur != total {
+        return Err(String::from("internal: elf cursor mismatch"));
+    }
+    Ok(out)
+}
+
+// ---------- reject buckets / finish (src 2606-2701) ----------
+
+#[derive(Clone, Drop)]
+pub struct Reject {
+    pub rj_stage: String,
+    pub rj_bucket: String,
+    pub rj_why: String,
+}
+
+pub fn bucket_of_encode_why(why: &str) -> String {
+    if starts_with(why, "internal:") {
+        String::from("internal")
+    } else if starts_with(why, "alias to undefined") {
+        String::from("encode/alias_undefined")
+    } else if starts_with(why, "type-only symbol") {
+        String::from("encode/type_only_symbol")
+    } else if starts_with(why, "duplicate label") {
+        String::from("encode/duplicate_label")
+    } else if starts_with(why, "unsupported section") {
+        String::from("encode/unsupported_section")
+    } else if starts_with(why, "unsupported .type") {
+        String::from("encode/unsupported_type")
+    } else if starts_with(why, "undefined local label") {
+        String::from("encode/undefined_local_label")
+    } else if starts_with(why, "cyclic .set") {
+        String::from("encode/cyclic_set_alias")
+    } else if starts_with(why, "duplicate .set") {
+        String::from("encode/duplicate_set_alias")
+    } else {
+        String::from("encode/other")
+    }
+}
+
+pub fn encode_reject(st: &State, why: String) -> Reject {
+    let bucket: String = match &st.reject_bucket {
+        Some(b) => b.clone(),
+        None => bucket_of_encode_why(&why),
+    };
+    Reject {
+        rj_stage: if bucket == "internal" {
+            String::from("internal")
+        } else {
+            String::from("encode")
+        },
+        rj_bucket: bucket,
+        rj_why: why,
+    }
+}
+
+pub fn finish_state(st: &mut State) -> Result<Vec<u8>, Reject> {
+    match build_elf(st) {
+        Ok(bytes) => Ok(bytes),
+        Err(why) => Err(encode_reject(st, why)),
+    }
+}

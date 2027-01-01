@@ -1,0 +1,721 @@
+// sart round17 line5 regen: sa_emit::builtins piece 137/197
+use super::*;
+    pub const T6_0004_6: &str = r#"    cmp qword ptr [rsp+40], 32
+    jb .Lsx_ev_hex
+    mov rax, [rsp+16]
+    add rax, [rsp+24]
+    mov rcx, [rsp+40]
+    mov [rax], cl
+    inc qword ptr [rsp+24]
+    jmp .Lsx_ev_next
+.Lsx_ev_bs:
+    mov rax, [rsp+16]
+    add rax, [rsp+24]
+    mov byte ptr [rax], 92
+    mov rcx, [rsp+40]
+    mov [rax+1], cl
+    add qword ptr [rsp+24], 2
+    jmp .Lsx_ev_next
+.Lsx_ev_hex:
+    mov rax, [rsp+16]
+    add rax, [rsp+24]
+    mov byte ptr [rax], 92
+    mov rcx, [rsp+40]
+    shr rcx, 4
+    lea r8, [rip + .Lsx_HEX]
+    mov cl, [r8+rcx]
+    mov [rax+1], cl
+    mov rcx, [rsp+40]
+    and ecx, 15
+    mov cl, [r8+rcx]
+    mov [rax+2], cl
+    add qword ptr [rsp+24], 3
+.Lsx_ev_next:
+    inc qword ptr [rsp+32]
+    jmp .Lsx_ev_loop
+.Lsx_ev_done:
+    mov rax, [rsp+16]
+    mov rcx, [rsp+24]
+    add rsp, 56
+    pop rbx
+    ret
+.Lsx_ev_fail:
+    xor eax, eax
+    xor ecx, ecx
+    add rsp, 56
+    pop rbx
+    ret
+    # .Lsx_oid_name rdi=state rsi=oid rdx=len
+.Lsx_oid_name:
+    push rbx
+    push r12
+    push r13
+    push r14
+    sub rsp, 40
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    lea r14, [rip + .Lsx_oid_table]
+.Lsx_on_scan:
+    movzx eax, byte ptr [r14]
+    test eax, eax
+    jz .Lsx_on_dotted
+    cmp rax, r13
+    jne .Lsx_on_skip
+    lea rdi, [r14+2]
+    mov rsi, r12
+    mov rdx, r13
+    call .Lt_memcmp
+    test eax, eax
+    jz .Lsx_on_hit
+.Lsx_on_skip:
+    movzx eax, byte ptr [r14]
+    movzx ecx, byte ptr [r14+1]
+    lea r14, [r14+rax+2]
+    add r14, rcx
+    jmp .Lsx_on_scan
+.Lsx_on_hit:
+    movzx eax, byte ptr [r14]
+    lea rsi, [r14+rax+2]
+    movzx edx, byte ptr [r14+1]
+    mov rdi, rbx
+    call .Lsx_jput
+    jmp .Lsx_on_out
+.Lsx_on_dotted:
+    test r13, r13
+    jz .Lsx_on_out
+    movzx eax, byte ptr [r12]
+    cmp eax, 40
+    jae .Lsx_on_a1
+    mov qword ptr [rsp], 0
+    mov [rsp+8], rax
+    jmp .Lsx_on_first
+.Lsx_on_a1:
+    cmp eax, 80
+    jae .Lsx_on_a2
+    mov qword ptr [rsp], 1
+    sub eax, 40
+    mov [rsp+8], rax
+    jmp .Lsx_on_first
+.Lsx_on_a2:
+    mov qword ptr [rsp], 2
+    sub eax, 80
+    mov [rsp+8], rax
+.Lsx_on_first:
+    mov rdi, rbx
+    mov rsi, [rsp]
+    call .Lsx_jdec
+    lea rsi, [rip + .Lsx_j_dot]
+    mov edx, 1
+    mov rdi, rbx
+    call .Lsx_jput
+    mov rdi, rbx
+    mov rsi, [rsp+8]
+    call .Lsx_jdec
+    mov qword ptr [rsp+16], 1
+    mov qword ptr [rsp+24], 0
+.Lsx_on_arc:
+    mov rax, [rsp+16]
+    cmp rax, r13
+    jae .Lsx_on_out
+    movzx eax, byte ptr [r12+rax]
+    mov rcx, [rsp+24]
+    shl rcx, 7
+    mov edx, eax
+    and edx, 127
+    or rcx, rdx
+    mov [rsp+24], rcx
+    inc qword ptr [rsp+16]
+    test eax, 128
+    jnz .Lsx_on_arc
+    lea rsi, [rip + .Lsx_j_dot]
+    mov edx, 1
+    mov rdi, rbx
+    call .Lsx_jput
+    mov rdi, rbx
+    mov rsi, [rsp+24]
+    call .Lsx_jdec
+    mov qword ptr [rsp+24], 0
+    jmp .Lsx_on_arc
+.Lsx_on_out:
+    add rsp, 40
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+    # .Lsx_jname rdi=state rsi=name_raw rdx=len
+.Lsx_jname:
+    push rbx
+    sub rsp, 120
+    mov rbx, rdi
+    mov [rsp], rsi
+    lea rax, [rsi+rdx]
+    mov [rsp+8], rax
+    mov rdi, rsi
+    mov rsi, rax
+    call .Lt_der
+    cmp rax, 48
+    jne .Lsx_jn_out
+    mov [rsp+16], rdx
+    lea rax, [rdx+rcx]
+    mov [rsp+24], rax
+    mov qword ptr [rsp+32], 0
+.Lsx_jn_rdn:
+    mov rdi, [rsp+16]
+    mov rsi, [rsp+24]
+    mov rdx, [rsp+32]
+    call .Lt_der_child
+    cmp rax, 0
+    jl .Lsx_jn_out
+    mov [rsp+40], rdx
+    lea rax, [rdx+rcx]
+    mov [rsp+48], rax
+    cmp qword ptr [rsp+32], 0
+    je .Lsx_jn_rdn_first
+    lea rsi, [rip + .Lsx_j_comma_sp]
+    mov edx, 2
+    mov rdi, rbx
+    call .Lsx_jput
+.Lsx_jn_rdn_first:
+    mov qword ptr [rsp+56], 0
+.Lsx_jn_atv:
+    mov rdi, [rsp+40]
+    mov rsi, [rsp+48]
+    mov rdx, [rsp+56]
+    call .Lt_der_child
+    cmp rax, 0
+    jl .Lsx_jn_rdn_next
+    mov [rsp+64], rdx
+    lea rax, [rdx+rcx]
+    mov [rsp+72], rax
+    cmp qword ptr [rsp+56], 0
+    je .Lsx_jn_atv_first
+    lea rsi, [rip + .Lsx_j_plus]
+    mov edx, 3
+    mov rdi, rbx
+    call .Lsx_jput
+.Lsx_jn_atv_first:
+    mov rdi, [rsp+64]
+    mov rsi, [rsp+72]
+    xor edx, edx
+    call .Lt_der_child
+    cmp rax, 6
+    jne .Lsx_jn_atv_next
+    mov [rsp+80], rdx
+    mov [rsp+88], rcx
+    mov rdi, [rsp+64]
+    mov rsi, [rsp+72]
+    mov edx, 1
+    call .Lt_der_child
+    cmp rax, 0
+    jl .Lsx_jn_atv_next
+    mov [rsp+96], rax
+    mov [rsp+104], rdx
+    mov [rsp+112], rcx
+    mov rdi, rbx
+    mov rsi, [rsp+80]
+    mov rdx, [rsp+88]
+    call .Lsx_oid_name
+    lea rsi, [rip + .Lsx_j_eq]
+    mov edx, 3
+    mov rdi, rbx
+    call .Lsx_jput
+    mov rdi, [rsp+96]
+    mov rsi, [rsp+104]
+    mov rdx, [rsp+112]
+    call .Lsx_dirstr
+    test rax, rax
+    jz .Lsx_jn_atv_next
+    mov rdi, rax
+    mov rsi, rcx
+    call .Lsx_escval
+    test rax, rax
+    jz .Lsx_jn_atv_next
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, rcx
+    call .Lsx_jesc
+.Lsx_jn_atv_next:
+    inc qword ptr [rsp+56]
+    jmp .Lsx_jn_atv
+.Lsx_jn_rdn_next:
+    inc qword ptr [rsp+32]
+    jmp .Lsx_jn_rdn
+.Lsx_jn_out:
+    add rsp, 120
+    pop rbx
+    ret
+    # .Lsx_jcn rdi=state rsi=name_raw rdx=len (first CN, json-escaped)
+.Lsx_jcn:
+    push rbx
+    sub rsp, 120
+    mov rbx, rdi
+    mov [rsp], rsi
+    lea rax, [rsi+rdx]
+    mov [rsp+8], rax
+    mov rdi, rsi
+    mov rsi, rax
+    call .Lt_der
+    cmp rax, 48
+    jne .Lsx_jc_out
+    mov [rsp+16], rdx
+    lea rax, [rdx+rcx]
+    mov [rsp+24], rax
+    mov qword ptr [rsp+32], 0
+.Lsx_jc_rdn:
+    mov rdi, [rsp+16]
+    mov rsi, [rsp+24]
+    mov rdx, [rsp+32]
+    call .Lt_der_child
+    cmp rax, 0
+    jl .Lsx_jc_out
+    mov [rsp+40], rdx
+    lea rax, [rdx+rcx]
+    mov [rsp+48], rax
+    mov qword ptr [rsp+56], 0
+.Lsx_jc_atv:
+    mov rdi, [rsp+40]
+    mov rsi, [rsp+48]
+    mov rdx, [rsp+56]
+    call .Lt_der_child
+    cmp rax, 0
+    jl .Lsx_jc_rdn_next
+    mov [rsp+64], rdx
+    lea rax, [rdx+rcx]
+    mov [rsp+72], rax
+    mov rdi, [rsp+64]
+    mov rsi, [rsp+72]
+    xor edx, edx
+    call .Lt_der_child
+    cmp rax, 6
+    jne .Lsx_jc_atv_next
+    cmp rcx, 3
+    jne .Lsx_jc_atv_next
+    cmp byte ptr [rdx], 85
+    jne .Lsx_jc_atv_next
+    cmp byte ptr [rdx+1], 4
+    jne .Lsx_jc_atv_next
+    cmp byte ptr [rdx+2], 3
+    jne .Lsx_jc_atv_next
+    mov rdi, [rsp+64]
+    mov rsi, [rsp+72]
+    mov edx, 1
+    call .Lt_der_child
+    cmp rax, 0
+    jl .Lsx_jc_out
+    mov rdi, rax
+    mov rsi, rdx
+    mov rdx, rcx
+    call .Lsx_dirstr
+    test rax, rax
+    jz .Lsx_jc_out
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, rcx
+    call .Lsx_jesc
+    jmp .Lsx_jc_out
+.Lsx_jc_atv_next:
+    inc qword ptr [rsp+56]
+    jmp .Lsx_jc_atv
+.Lsx_jc_rdn_next:
+    inc qword ptr [rsp+32]
+    jmp .Lsx_jc_rdn
+.Lsx_jc_out:
+    add rsp, 120
+    pop rbx
+    ret
+    # .Lsx_jsan rdi=state rsi=exts rdx=len rcx=tag
+.Lsx_jsan:
+    push rbx
+    sub rsp, 136
+    mov rbx, rdi
+    mov [rsp], rsi
+    lea rax, [rsi+rdx]
+    mov [rsp+8], rax
+    mov [rsp+16], rcx
+    mov qword ptr [rsp+24], 0
+    mov qword ptr [rsp+32], 0
+    cmp qword ptr [rsp], 0
+    je .Lsx_js_out
+.Lsx_js_ext:
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    mov rdx, [rsp+32]
+    call .Lt_der_child
+    cmp rax, 0
+    jl .Lsx_js_out
+    mov [rsp+40], rdx
+    lea rax, [rdx+rcx]
+    mov [rsp+48], rax
+    mov rdi, [rsp+40]
+    mov rsi, [rsp+48]
+    xor edx, edx
+    call .Lt_der_child
+    cmp rax, 6
+    jne .Lsx_js_ext_next
+    cmp rcx, 3
+    jne .Lsx_js_ext_next
+    cmp byte ptr [rdx], 85
+    jne .Lsx_js_ext_next
+    cmp byte ptr [rdx+1], 29
+    jne .Lsx_js_ext_next
+    cmp byte ptr [rdx+2], 17
+    jne .Lsx_js_ext_next
+    mov qword ptr [rsp+56], 1
+.Lsx_js_val:
+    mov rdi, [rsp+40]
+    mov rsi, [rsp+48]
+    mov rdx, [rsp+56]
+    call .Lt_der_child
+    cmp rax, 0
+    jl .Lsx_js_ext_next
+    cmp rax, 4
+    je .Lsx_js_have_val
+    inc qword ptr [rsp+56]
+    jmp .Lsx_js_val
+.Lsx_js_have_val:
+    mov [rsp+64], rdx
+    lea rax, [rdx+rcx]
+    mov [rsp+72], rax
+    mov rdi, rdx
+    mov rsi, rax
+    call .Lt_der
+    cmp rax, 48
+    jne .Lsx_js_ext_next
+    mov [rsp+80], rdx
+    lea rax, [rdx+rcx]
+    mov [rsp+88], rax
+    mov qword ptr [rsp+96], 0
+.Lsx_js_name:
+    mov rdi, [rsp+80]
+    mov rsi, [rsp+88]
+    mov rdx, [rsp+96]
+    call .Lt_der_child
+    cmp rax, 0
+    jl .Lsx_js_ext_next
+    cmp rax, [rsp+16]
+    jne .Lsx_js_name_next
+    mov [rsp+104], rdx
+    mov [rsp+112], rcx
+    cmp qword ptr [rsp+24], 0
+    je .Lsx_js_first
+    lea rsi, [rip + .Lsx_j_comma]
+    mov edx, 1
+    mov rdi, rbx
+    call .Lsx_jput
+.Lsx_js_first:
+    inc qword ptr [rsp+24]
+    lea rsi, [rip + .Lsx_j_quote]
+    mov edx, 1
+    mov rdi, rbx
+    call .Lsx_jput
+    cmp qword ptr [rsp+16], 130
+    je .Lsx_js_dns
+    cmp qword ptr [rsp+112], 4
+    jne .Lsx_js_iphex
+    mov qword ptr [rsp+120], 0
+.Lsx_js_ipv4:
+    cmp qword ptr [rsp+120], 4
+    jae .Lsx_js_closeq
+    cmp qword ptr [rsp+120], 0
+    je .Lsx_js_ipv4_first
+    lea rsi, [rip + .Lsx_j_dot]
+    mov edx, 1
+    mov rdi, rbx
+    call .Lsx_jput
+.Lsx_js_ipv4_first:
+    mov rax, [rsp+104]
+    add rax, [rsp+120]
+    movzx esi, byte ptr [rax]
+    mov rdi, rbx
+    call .Lsx_jdec
+    inc qword ptr [rsp+120]
+    jmp .Lsx_js_ipv4
+.Lsx_js_iphex:
+    mov rdi, rbx
+    mov rsi, [rsp+104]
+    mov rdx, [rsp+112]
+    mov ecx, 1
+    call .Lsx_jhex
+    jmp .Lsx_js_closeq
+.Lsx_js_dns:
+    mov rdi, rbx
+    mov rsi, [rsp+104]
+    mov rdx, [rsp+112]
+    call .Lsx_jesc
+.Lsx_js_closeq:
+    lea rsi, [rip + .Lsx_j_quote]
+    mov edx, 1
+    mov rdi, rbx
+    call .Lsx_jput
+.Lsx_js_name_next:
+    inc qword ptr [rsp+96]
+    jmp .Lsx_js_name
+.Lsx_js_ext_next:
+    inc qword ptr [rsp+32]
+    jmp .Lsx_js_ext
+.Lsx_js_out:
+    add rsp, 136
+    pop rbx
+    ret
+sa_std_tls_server_peer_cert_chain_json:
+    push rbx
+    push r12
+    push r13
+    sub rsp, 512
+    mov rbx, rsp
+    mov qword ptr [rsp+248], 1448299604
+    mov qword ptr [rsp+240], 296
+    mov qword ptr [rbx], 0
+    mov [rsp+256], rdi
+    mov [rsp+264], rsi
+    test rsi, rsi
+    jz .Lsx_pc_bad22
+    mov qword ptr [rsi], 0
+    call .Lsw_sess_valid
+    test eax, eax
+    jnz .Lsx_pc_bad22
+.Lsx_pc_render:
+    mov edi, 262144
+    call .Lsa_heap_alloc
+    test rax, rax
+    jz .Lsx_pc_bad12
+    mov [rbx], rax
+    mov qword ptr [rbx+8], 0
+    mov qword ptr [rbx+16], 262144
+    mov qword ptr [rbx+24], 0
+    lea rsi, [rip + .Lsx_j_open]
+    mov edx, 17
+    mov rdi, rbx
+    call .Lsx_jput
+    mov qword ptr [rsp+272], 0
+.Lsx_pc_loop:
+    mov rax, [rsp+256]
+    mov rcx, [rsp+272]
+    mov rdx, [rsp+240]
+    cmp rcx, [rax+rdx+8]
+    jae .Lsx_pc_close
+    test rcx, rcx
+    jz .Lsx_pc_first
+    lea rsi, [rip + .Lsx_j_comma]
+    mov edx, 1
+    mov rdi, rbx
+    call .Lsx_jput
+.Lsx_pc_first:
+    mov rax, [rsp+256]
+    mov rdx, [rsp+240]
+    mov rax, [rax+rdx]
+    mov rcx, [rsp+272]
+    shl rcx, 4
+    add rax, rcx
+    mov rcx, [rax]
+    mov [rsp+280], rcx
+    mov rcx, [rax+8]
+    mov [rsp+288], rcx
+    mov rdi, [rsp+280]
+    mov rsi, [rsp+288]
+    lea rdx, [rsp+64]
+    call .Lt_cert_parse
+    test eax, eax
+    jnz .Lsx_pc_degraded
+    lea rsi, [rip + .Lsx_j_subject]
+    mov edx, 12
+    mov rdi, rbx
+    call .Lsx_jput
+    mov rdi, rbx
+    mov rsi, [rsp+64+16]
+    mov rdx, [rsp+64+24]
+    call .Lsx_jname
+    lea rsi, [rip + .Lsx_j_issuer]
+    mov edx, 12
+    mov rdi, rbx
+    call .Lsx_jput
+    mov rdi, rbx
+    mov rsi, [rsp+64+32]
+    mov rdx, [rsp+64+40]
+    call .Lsx_jname
+    lea rsi, [rip + .Lsx_j_fp]
+    mov edx, 24
+    mov rdi, rbx
+    call .Lsx_jput
+    mov rdi, [rsp+280]
+    mov rsi, [rsp+288]
+    lea rdx, [rsp+296]
+    call .Lsa_sha256_digest
+    mov rdi, rbx
+    lea rsi, [rsp+296]
+    mov edx, 32
+    mov ecx, 1
+    call .Lsx_jhex
+    lea rsi, [rip + .Lsx_j_cn]
+    mov edx, 17
+    mov rdi, rbx
+    call .Lsx_jput
+    mov rdi, rbx
+    mov rsi, [rsp+64+16]
+    mov rdx, [rsp+64+24]
+    call .Lsx_jcn
+    lea rsi, [rip + .Lsx_j_sandns]
+    mov edx, 13
+    mov rdi, rbx
+    call .Lsx_jput
+    mov rdi, rbx
+    mov rsi, [rsp+64+128]
+    mov rdx, [rsp+64+136]
+    mov ecx, 130
+    call .Lsx_jsan
+    lea rsi, [rip + .Lsx_j_sanip]
+    mov edx, 12
+    mov rdi, rbx
+    call .Lsx_jput
+    mov rdi, rbx
+    mov rsi, [rsp+64+128]
+    mov rdx, [rsp+64+136]
+    mov ecx, 135
+    call .Lsx_jsan
+    lea rsi, [rip + .Lsx_j_nb]
+    mov edx, 15
+    mov rdi, rbx
+    call .Lsx_jput
+    mov rdi, rbx
+    mov rsi, [rsp+64+112]
+    call .Lsx_jdec
+    lea rsi, [rip + .Lsx_j_na]
+    mov edx, 13
+    mov rdi, rbx
+    call .Lsx_jput
+    mov rdi, rbx
+    mov rsi, [rsp+64+120]
+    call .Lsx_jdec
+    lea rsi, [rip + .Lsx_j_serial]
+    mov edx, 15
+    mov rdi, rbx
+    call .Lsx_jput
+    mov rdi, [rsp+64]
+    mov rax, [rsp+72]
+    lea rsi, [rdi+rax]
+    call .Lt_der
+    mov [rsp+328], rdx
+    lea rax, [rdx+rcx]
+    mov [rsp+336], rax
+    mov rdi, [rsp+328]
+    mov rsi, [rsp+336]
+    xor edx, edx
+    call .Lt_der_child
+    xor edx, edx
+    cmp rax, 160
+    jne .Lsx_pc_serial_idx
+    mov edx, 1
+.Lsx_pc_serial_idx:
+    inc rdx
+    mov rdi, [rsp+328]
+    mov rsi, [rsp+336]
+    call .Lt_der_child
+    cmp rax, 0
+    jl .Lsx_pc_serial_done
+    mov rdi, rbx
+    mov rsi, rdx
+    mov rdx, rcx
+    xor ecx, ecx
+    call .Lsx_jhex
+.Lsx_pc_serial_done:
+    lea rsi, [rip + .Lsx_j_cert_end]
+    mov edx, 2
+    mov rdi, rbx
+    call .Lsx_jput
+    jmp .Lsx_pc_next
+.Lsx_pc_degraded:
+    lea rsi, [rip + .Lsx_j_deg]
+    mov edx, 48
+    mov rdi, rbx
+    call .Lsx_jput
+    mov rdi, [rsp+280]
+    mov rsi, [rsp+288]
+    lea rdx, [rsp+296]
+    call .Lsa_sha256_digest
+    mov rdi, rbx
+    lea rsi, [rsp+296]
+    mov edx, 32
+    mov ecx, 1
+    call .Lsx_jhex
+    lea rsi, [rip + .Lsx_j_deg_end]
+    mov edx, 24
+    mov rdi, rbx
+    call .Lsx_jput
+.Lsx_pc_next:
+    inc qword ptr [rsp+272]
+    jmp .Lsx_pc_loop
+.Lsx_pc_close:
+    lea rsi, [rip + .Lsx_j_close]
+    mov edx, 2
+    mov rdi, rbx
+    call .Lsx_jput
+    cmp qword ptr [rbx+24], 0
+    jne .Lsx_pc_bad12
+    mov rdi, [rsp+264]
+    mov esi, [rsp+248]
+    mov rdx, [rbx]
+    mov rcx, [rbx+8]
+    call .Lpf_make_json
+    jmp .Lsx_pc_out
+.Lsx_pc_bad22:
+    mov eax, -22
+    jmp .Lsx_pc_out
+.Lsx_pc_bad12:
+    mov eax, -12
+.Lsx_pc_out:
+    mov r12d, eax
+    mov rdi, [rbx]
+    call .Lsa_heap_free
+    mov eax, r12d
+    movsxd rax, eax
+    add rsp, 512
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lsx_HEX: .ascii "0123456789ABCDEF"
+.Lsx_j_dot: .ascii "."
+.Lsx_j_comma: .ascii ","
+.Lsx_j_comma_sp: .ascii ", "
+.Lsx_j_plus: .ascii " + "
+.Lsx_j_eq: .ascii " = "
+.Lsx_j_quote: .ascii "\""
+.Lsx_j_open: .ascii "{\"certificates\":["
+.Lsx_j_subject: .ascii "{\"subject\":\""
+.Lsx_j_issuer: .ascii "\",\"issuer\":\""
+.Lsx_j_fp: .ascii "\",\"sha256_fingerprint\":\""
+.Lsx_j_cn: .ascii "\",\"common_name\":\""
+.Lsx_j_sandns: .ascii "\",\"san_dns\":["
+.Lsx_j_sanip: .ascii "],\"san_ip\":["
+.Lsx_j_nb: .ascii "],\"not_before\":"
+.Lsx_j_na: .ascii ",\"not_after\":"
+.Lsx_j_serial: .ascii ",\"serial_hex\":\""
+.Lsx_j_cert_end: .ascii "\"}"
+.Lsx_j_deg: .ascii "{\"subject\":\"\",\"issuer\":\"\",\"sha256_fingerprint\":\""
+.Lsx_j_deg_end: .ascii "\",\"fields_parsed\":false}"
+.Lsx_j_close: .ascii "]}"
+.Lsx_oid_table: .byte 3,2,85,4,3,67,78,3,2,85,4,4,83,78,3,12,85,4,5,115,101,114,105,97,108,78,117,109,98,101,114,3,1,85,4,6,67,3,1,85,4,7,76,3,2,85,4,8,83,84,3,6,85,4,9,115,116,114,101,101,116,3,1,85,4,10,79,3,2,85,4,11,79,85,3,5,85,4,12,116,105,116,108,101,3,10,85,4,17,112,111,115,116,97,108,67,111,100,101,3,2,85,4,42,71,78,3,22,85,4,97,111,114,103,97,110,105,122,97,116,105,111,110,73,100,101,110,116,105,102,105,101,114,9,12,42,134,72,134,247,13,1,9,1,101,109,97,105,108,65,100,100,114,101,115,115,10,2,9,146,38,137,147,242,44,100,1,25,68,67,10,3,9,146,38,137,147,242,44,100,1,1,85,73,68,0
+.Lsw_lbl_derived: .ascii "derived"
+.Lsw_lbl_chs: .ascii "c hs traffic"
+.Lsw_lbl_shs: .ascii "s hs traffic"
+.Lsw_lbl_cap: .ascii "c ap traffic"
+.Lsw_lbl_sap: .ascii "s ap traffic"
+.Lsw_lbl_key: .ascii "key"
+.Lsw_lbl_iv: .ascii "iv"
+.Lsw_lbl_finished: .ascii "finished"
+.Lsw_lbl_tupd: .ascii "traffic upd"
+.Lsw_cv_context: .ascii "TLS 1.3, server CertificateVerify"
+.Lsw_nj_prefix: .ascii "{\"version\":\"TLSv1.3\",\"cipher\":\"TLS_AES_128_GCM_SHA256\",\"alpn\":\""
+.Lsw_nj_prefix384: .ascii "{\"version\":\"TLSv1.3\",\"cipher\":\"TLS_AES_256_GCM_SHA384\",\"alpn\":\""
+.Lsw_nj_prefix_cc: .ascii "{\"version\":\"TLSv1.3\",\"cipher\":\"TLS_CHACHA20_POLY1305_SHA256\",\"alpn\":\""
+.Lsw_hex: .ascii "0123456789abcdef"
+.Lsx_cert_req: .byte 13,0,0,27,0,0,24,0,13,0,20,0,18,8,4,8,5,8,6,8,9,8,10,8,11,4,3,5,3,8,7
+.Lsx_cv_context: .ascii "TLS 1.3, client CertificateVerify"
+.Lsx_pss_params512: .byte 0x30,0x1c,0xa0,0x1a,0x30,0x18,0x06,0x09,0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x03,0x05,0x00,0xa1,0x09,0x30,0x07,0x06,0x05,0x2b,0x0e,0x03,0x02,0x1a
+.Lsx_ca0: .ascii "/etc/ssl/certs/ca-certificates.crt"
+.Lsx_ca1: .ascii "/etc/pki/tls/certs/ca-bundle.crt"
+.Lsx_ca2: .ascii "/etc/ssl/cert.pem"
+.Lsx_ca3: .ascii "/etc/pki/tls/cert.pem"
+.Lsw_data_skip:"#;

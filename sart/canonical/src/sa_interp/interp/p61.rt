@@ -1,0 +1,563 @@
+// sart round17 line5 regen: sa_interp::interp piece 61/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+// sart round10 thread3: net recv_msg/recv_multi/poll_wait/
+// send_file/reverse_lookup/interface_addresses (interp.ml
+// 26559-26898, pty_stubs.c sa_ifaddrs_json).
+
+impl Interp {
+    pub fn r10_udp_recv_msg(&mut self, name: &str,
+                        args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let cap = self.nhc_ai(name, args, 2)?;
+        if self.nhc_null(name, args, 3)? {
+            return Ok(TValue::VInt(1));
+        }
+        self.nhc_store(name, args, 3, PrimType::U64, 0)?;
+        if !self.nhc_null(name, args, 6)? {
+            self.nhc_store(name, args, 6, PrimType::U32, 0)?;
+        }
+        if !self.nhc_null(name, args, 7)? {
+            self.nhc_store(name, args, 7, PrimType::U64, 0)?;
+        }
+        if !self.nhc_null(name, args, 8)? {
+            self.nhc_store(name, args, 8, PrimType::U32, 0)?;
+        }
+        let fd = match self.r10_udp_fd(h) {
+            Some(f) => f,
+            None => return Ok(TValue::VInt(2)),
+        };
+        if cap < 0 {
+            return Ok(TValue::VInt(6));
+        }
+        // peek whole datagram for truncation flag (oracle)
+        let mut big: Vec<u8> = vec![0u8; 70000];
+        let mut sab: Vec<u8> = vec![0u8; 128];
+        let mut salen: u32 = 128;
+        let pn = unsafe {
+            recvfrom(fd, big.as_mut_ptr(), big.len(), 2,
+                     sab.as_mut_ptr(), &mut salen)
+        };
+        if pn < 0 {
+            return Ok(TValue::VInt(6));
+        }
+        let flags: i64 = if pn as i64 > cap { 8 } else { 0 };
+        let peer = r10_addr_of_sockaddr_bytes(&sab, salen);
+        let mut buf: Vec<u8> = vec![0u8; cap as usize];
+        let n: isize = if cap == 0 {
+            0
+        } else {
+            let mut sab2: Vec<u8> = vec![0u8; 128];
+            let mut salen2: u32 = 128;
+            unsafe {
+                recvfrom(fd, buf.as_mut_ptr(), buf.len(), 0,
+                         sab2.as_mut_ptr(), &mut salen2)
+            }
+        };
+        if n < 0 {
+            return Ok(TValue::VInt(6));
+        }
+        if n > 0 {
+            self.nhc_copyin(name, args, 1,
+                            &buf[..n as usize].to_vec())?;
+        }
+        self.nhc_store(name, args, 3, PrimType::U64, n as i64)?;
+        if !self.nhc_null(name, args, 4)? {
+            if let Some(na) = peer {
+                let ah = self.nhc_alloc_addr(na);
+                self.nhc_store(name, args, 4, PrimType::U64,
+                               ah)?;
+            }
+        }
+        if !self.nhc_null(name, args, 5)? {
+            let mut sab3: Vec<u8> = vec![0u8; 128];
+            let mut salen3: u32 = 128;
+            let rc = unsafe {
+                getsockname(fd, sab3.as_mut_ptr(),
+                            &mut salen3)
+            };
+            if rc == 0 {
+                if let Some(na) =
+                    r10_addr_of_sockaddr_bytes(&sab3, salen3)
+                {
+                    let ah = self.nhc_alloc_addr(na);
+                    self.nhc_store(name, args, 5,
+                                   PrimType::U64, ah)?;
+                }
+            }
+        }
+        if !self.nhc_null(name, args, 8)? {
+            self.nhc_store(name, args, 8, PrimType::U32,
+                           flags)?;
+        }
+        Ok(TValue::VInt(0))
+    }
+
+    pub fn r10_udp_recv_multi(&mut self, name: &str,
+                          args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let buf_cap = self.nhc_ai(name, args, 2)?;
+        let slot = self.nhc_ai(name, args, 3)?;
+        let max_msgs = self.nhc_ai(name, args, 4)?;
+        if self.nhc_null(name, args, 5)? {
+            return Ok(TValue::VInt(1));
+        }
+        self.nhc_store(name, args, 5, PrimType::U64, 0)?;
+        if self.nhc_null(name, args, 6)? {
+            return Ok(TValue::VInt(1));
+        }
+        if max_msgs <= 0 || max_msgs > 64 {
+            return Ok(TValue::VInt(1));
+        }
+        if slot <= 0 {
+            return Ok(TValue::VInt(1));
+        }
+        if buf_cap < slot * max_msgs {
+            return Ok(TValue::VInt(1));
+        }
+        let fd = match self.r10_udp_fd(h) {
+            Some(f) => f,
+            None => return Ok(TValue::VInt(2)),
+        };
+        let buf_ptr = self.need(name, args, 1)?;
+        let lens_ptr = self.need(name, args, 6)?;
+        let addrs_ptr = self.need(name, args, 7)?;
+        let mut count: i64 = 0;
+        let mut stop = false;
+        while count < max_msgs && !stop {
+            let ready = if count == 0 {
+                true
+            } else {
+                match r10_poll1(fd, 1, 0) {
+                    Ok(m) => m & 1 != 0,
+                    Err(_) => false,
+                }
+            };
+            if !ready {
+                stop = true;
+                break;
+            }
+            let mut buf: Vec<u8> = vec![0u8; slot as usize];
+            let mut sab: Vec<u8> = vec![0u8; 128];
+            let mut salen: u32 = 128;
+            let n = unsafe {
+                recvfrom(fd, buf.as_mut_ptr(), buf.len(), 0,
+                         sab.as_mut_ptr(), &mut salen)
+            };
+            if n < 0 {
+                return Ok(TValue::VInt(6));
+            }
+            if n > 0 {
+                let dst = self.nhc_ptr_add(
+                    &buf_ptr, count * slot);
+                self.bytes_to_ptr(
+                    &dst, &buf[..n as usize].to_vec(),
+                    n as i64)?;
+            }
+            let lp = self.nhc_ptr_add(&lens_ptr, count * 8);
+            self.mem_store(&lp, PrimType::U64,
+                           &TValue::VInt(n as i64))?;
+            if to_int64(&addrs_ptr) != 0 {
+                if let Some(na) =
+                    r10_addr_of_sockaddr_bytes(&sab, salen)
+                {
+                    let ah = self.nhc_alloc_addr(na);
+                    let ap = self.nhc_ptr_add(
+                        &addrs_ptr, count * 8);
+                    self.mem_store(&ap, PrimType::U64,
+                                   &TValue::VInt(ah))?;
+                }
+            }
+            count += 1;
+        }
+        self.nhc_store(name, args, 5, PrimType::U64, count)?;
+        Ok(TValue::VInt(0))
+    }
+
+    pub fn r10_poll_wait(&mut self, name: &str,
+                     args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let count = self.nhc_ai(name, args, 2)?;
+        let timeout_ms = self.nhc_ai(name, args, 3)?;
+        if self.nhc_null(name, args, 5)? {
+            return Ok(TValue::VInt(1));
+        }
+        self.nhc_store(name, args, 5, PrimType::U64, 0)?;
+        if count < 0 || count > 4096 {
+            return Ok(TValue::VInt(1));
+        }
+        if count == 0 {
+            // oracle select [] [] [] timeout (sleep)
+            if timeout_ms > 0 {
+                std::thread::sleep(
+                    std::time::Duration::from_millis(
+                        timeout_ms as u64));
+            } else if timeout_ms < 0 {
+                loop {
+                    std::thread::sleep(
+                        std::time::Duration::from_secs(3600));
+                }
+            }
+            return Ok(TValue::VInt(0));
+        }
+        if self.nhc_null(name, args, 0)?
+            || self.nhc_null(name, args, 1)?
+            || self.nhc_null(name, args, 4)?
+        {
+            return Ok(TValue::VInt(1));
+        }
+        let handles_ptr = self.need(name, args, 0)?;
+        let interests_ptr = self.need(name, args, 1)?;
+        let out_ptr = self.need(name, args, 4)?;
+        let mut fds: Vec<(i32, i64)> = Vec::new();
+        let mut i: i64 = 0;
+        while i < count {
+            let hp = self.nhc_ptr_add(&handles_ptr, i * 8);
+            let hv = to_int64(
+                &self.mem_load(&hp, PrimType::U64)?);
+            let ip = self.nhc_ptr_add(&interests_ptr, i * 4);
+            let iv = to_int64(
+                &self.mem_load(&ip, PrimType::U32)?);
+            match self.r10_fd_of_handle(hv) {
+                Some(fd) => fds.push((fd, iv)),
+                None => return Ok(TValue::VInt(2)),
+            }
+            i += 1;
+        }
+        // one poll(2) over all fds (oracle select semantics)
+        let mut pfds: Vec<u8> = vec![0u8; 8 * fds.len()];
+        let mut j: usize = 0;
+        while j < fds.len() {
+            let (fd, iv) = fds[j];
+            pfds[j * 8..j * 8 + 4]
+                .copy_from_slice(&fd.to_le_bytes());
+            let ev: i16 = (if iv & 1 != 0 { 1 } else { 0 })
+                | (if iv & 2 != 0 { 4 } else { 0 });
+            pfds[j * 8 + 4..j * 8 + 6]
+                .copy_from_slice(&ev.to_le_bytes());
+            j += 1;
+        }
+        let tmo: i32 = if timeout_ms < 0 {
+            -1
+        } else if timeout_ms > 2147483647 {
+            2147483647
+        } else {
+            timeout_ms as i32
+        };
+        loop {
+            let rc = unsafe {
+                poll(pfds.as_mut_ptr(), fds.len() as u64, tmo)
+            };
+            if rc >= 0 {
+                break;
+            }
+            if host_errno() != 4 {
+                return Ok(TValue::VInt(6));
+            }
+        }
+        let mut ready_total: i64 = 0;
+        let mut k: usize = 0;
+        while k < fds.len() {
+            let rev = i16::from_le_bytes(
+                [pfds[k * 8 + 6], pfds[k * 8 + 7]]) as i64;
+            let mut mask: i64 = 0;
+            if rev & 1 != 0 {
+                mask |= 1;
+            }
+            if rev & 4 != 0 {
+                mask |= 2;
+            }
+            if mask != 0 {
+                ready_total += 1;
+            }
+            let op = self.nhc_ptr_add(
+                &out_ptr, (k as i64) * 4);
+            self.mem_store(&op, PrimType::U32,
+                           &TValue::VInt(mask))?;
+            k += 1;
+        }
+        self.nhc_store(name, args, 5, PrimType::U64,
+                       ready_total)?;
+        Ok(TValue::VInt(0))
+    }
+
+    pub fn r10_send_file(&mut self, name: &str,
+                     args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let stream_h = self.nhc_ai(name, args, 0)?;
+        let file_h = self.nhc_ai(name, args, 1)?;
+        let offset = self.nhc_ai(name, args, 2)?;
+        let count = self.nhc_ai(name, args, 3)?;
+        if self.nhc_null(name, args, 4)? {
+            return Ok(TValue::VInt(1));
+        }
+        self.nhc_store(name, args, 4, PrimType::U64, 0)?;
+        if !self.nhc_null(name, args, 5)? {
+            self.nhc_store(name, args, 5, PrimType::U64,
+                           offset)?;
+        }
+        let out_fd = self.r10_stream_fd(stream_h);
+        let in_fd = match self.fs_files.get(&file_h) {
+            Some((fd, _)) => Some(*fd),
+            None => None,
+        };
+        let (ofd, ifd) = match (out_fd, in_fd) {
+            (Some(a), Some(b)) => (a, b),
+            _ => return Ok(TValue::VInt(2)),
+        };
+        let orig = unsafe { lseek(ifd, 0, 1) };
+        if orig < 0 {
+            self.nhc_store(name, args, 4, PrimType::U64, 0)?;
+            if !self.nhc_null(name, args, 5)? {
+                self.nhc_store(name, args, 5, PrimType::U64,
+                               offset)?;
+            }
+            return Ok(TValue::VInt(6));
+        }
+        let mut sent: i64 = 0;
+        let mut code: i64 = 0;
+        unsafe { lseek(ifd, offset, 0) };
+        let mut eof = false;
+        while sent < count && !eof && code == 0 {
+            let want0 = count - sent;
+            let want: usize = if want0 > 8192 {
+                8192
+            } else {
+                want0 as usize
+            };
+            let mut buf: Vec<u8> = vec![0u8; want];
+            let n = unsafe {
+                read(ifd, buf.as_mut_ptr(), want)
+            };
+            if n < 0 {
+                let e = host_errno();
+                code = self.fs_err(e);
+            } else if n == 0 {
+                eof = true;
+            } else {
+                let mut wpos: usize = 0;
+                while wpos < n as usize && code == 0 {
+                    let w = unsafe {
+                        write(ofd, buf[wpos..].as_ptr(),
+                              n as usize - wpos)
+                    };
+                    if w <= 0 {
+                        let e = host_errno();
+                        code = self.fs_err(e);
+                    } else {
+                        wpos += w as usize;
+                    }
+                }
+                if code == 0 {
+                    sent += n as i64;
+                }
+            }
+        }
+        unsafe { lseek(ifd, orig, 0) };
+        self.nhc_store(name, args, 4, PrimType::U64, sent)?;
+        if !self.nhc_null(name, args, 5)? {
+            self.nhc_store(name, args, 5, PrimType::U64,
+                           offset + sent)?;
+        }
+        Ok(TValue::VInt(code))
+    }
+
+    pub fn r10_reverse_lookup(&mut self, name: &str,
+                          args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let ah = self.nhc_ai(name, args, 0)?;
+        let cap = self.nhc_ai(name, args, 2)?;
+        if self.nhc_null(name, args, 3)? {
+            return Ok(self.finish_std(1));
+        }
+        let na = match self.nhc_get_addr(ah) {
+            Some(a) => a,
+            None => return Ok(self.finish_std(2)),
+        };
+        // oracle: gethostbyaddr(inet_addr_of_string iptext);
+        // v6 text goes through inet_addr_of_string (v4 only)
+        // so v6 raises => finish 6.
+        if na.v6 || na.ip.len() != 4 {
+            return Ok(self.finish_std(6));
+        }
+        let he = unsafe {
+            gethostbyaddr(na.ip.as_ptr(), 4, 2)
+        };
+        if he.is_null() {
+            return Ok(self.finish_std(6));
+        }
+        let name_ptr = unsafe {
+            *((he as usize) as *const *const u8)
+        };
+        if name_ptr.is_null() {
+            return Ok(self.finish_std(6));
+        }
+        let mut text: Vec<u8> = Vec::new();
+        let mut i: usize = 0;
+        unsafe {
+            while *((name_ptr as usize + i) as *const u8) != 0
+                && i < 4096
+            {
+                text.push(
+                    *((name_ptr as usize + i) as *const u8));
+                i += 1;
+            }
+        }
+        self.nhc_store(name, args, 3, PrimType::U64,
+                       text.len() as i64)?;
+        if text.len() as i64 > cap {
+            return Ok(self.finish_std(9));
+        }
+        self.nhc_copyin(name, args, 1, &text)?;
+        Ok(self.finish_std(0))
+    }
+}
+
+// sa_ifaddrs_json (pty_stubs.c 118): getifaddrs snapshot JSON,
+// 16KB buffer, entries that would overflow are dropped.
+pub fn r10_ifaddrs_json() -> Vec<u8> {
+    let mut list: *mut u8 = std::ptr::null_mut();
+    let rc = unsafe { getifaddrs(&mut list) };
+    if rc != 0 || list.is_null() {
+        return Vec::new();
+    }
+    let mut out: Vec<u8> = b"[".to_vec();
+    let mut first = true;
+    let mut cur = list;
+    while !cur.is_null() {
+        // struct ifaddrs: next, name, flags(u32)+pad, addr,
+        // netmask, broadaddr, data -- 8-byte slots
+        let rd_ptr = |off: usize| -> *mut u8 {
+            unsafe {
+                *((cur as usize + off) as *const *mut u8)
+            }
+        };
+        let next = rd_ptr(0);
+        let name_ptr = rd_ptr(8);
+        let flags = unsafe {
+            *((cur as usize + 16) as *const u32)
+        };
+        let addr = rd_ptr(24);
+        let netmask = rd_ptr(32);
+        let broad = rd_ptr(40);
+        cur = next;
+        if addr.is_null() {
+            continue;
+        }
+        let fam = unsafe {
+            *((addr as usize) as *const u16)
+        } as i32;
+        if fam != 2 && fam != 10 {
+            continue;
+        }
+        let ntop = |sa: *mut u8| -> Vec<u8> {
+            if sa.is_null() {
+                return Vec::new();
+            }
+            let src_off = if fam == 2 { 4 } else { 8 };
+            let mut dst: Vec<u8> = vec![0u8; 64];
+            let r = unsafe {
+                inet_ntop(fam,
+                          (sa as usize + src_off)
+                              as *const u8,
+                          dst.as_mut_ptr(), 64)
+            };
+            if r.is_null() {
+                return Vec::new();
+            }
+            let mut s: Vec<u8> = Vec::new();
+            let mut i: usize = 0;
+            while i < 64 && dst[i] != 0 {
+                s.push(dst[i]);
+                i += 1;
+            }
+            s
+        };
+        let addr_s = ntop(addr);
+        let mask_s = ntop(netmask);
+        let mut bcast_s: Vec<u8> = Vec::new();
+        if fam == 2 && flags & 2 != 0 && !broad.is_null() {
+            bcast_s = ntop(broad);
+        }
+        let mut prefix: i64 = 0;
+        if !netmask.is_null() {
+            let (off, mlen) = if fam == 2 {
+                (4usize, 4usize)
+            } else {
+                (8usize, 16usize)
+            };
+            let mut i: usize = 0;
+            while i < mlen {
+                let mut c = unsafe {
+                    *((netmask as usize + off + i)
+                      as *const u8)
+                };
+                while c != 0 {
+                    prefix += (c & 1) as i64;
+                    c >>= 1;
+                }
+                i += 1;
+            }
+        }
+        let scope: u32 = if fam == 10 {
+            unsafe { *((addr as usize + 24) as *const u32) }
+        } else {
+            0
+        };
+        let mut ifname: Vec<u8> = Vec::new();
+        if !name_ptr.is_null() {
+            let mut i: usize = 0;
+            unsafe {
+                while *((name_ptr as usize + i)
+                        as *const u8) != 0 && i < 256
+                {
+                    ifname.push(
+                        *((name_ptr as usize + i)
+                          as *const u8));
+                    i += 1;
+                }
+            }
+        }
+        if out.len() + 512 >= 16384 {
+            break;
+        }
+        let entry = format!(
+            "{}{{\"name\":\"{}\",\"family\":{},\
+             \"address\":\"{}\",\"netmask\":\"{}\",\
+             \"prefix_len\":{},\"broadcast\":{},\
+             \"scope_id\":{}}}",
+            if first { "" } else { "," },
+            String::from_utf8_lossy(&ifname),
+            fam,
+            String::from_utf8_lossy(&addr_s),
+            String::from_utf8_lossy(&mask_s),
+            prefix,
+            if bcast_s.is_empty() {
+                String::from(sa_base::__INTERN_593)
+            } else {
+                format!("\"{}\"",
+                        String::from_utf8_lossy(&bcast_s))
+            },
+            scope);
+        out.extend_from_slice(entry.as_bytes());
+        first = false;
+    }
+    unsafe { freeifaddrs(list) };
+    if out.len() + 2 < 16384 {
+        out.push(b']');
+    }
+    out
+}

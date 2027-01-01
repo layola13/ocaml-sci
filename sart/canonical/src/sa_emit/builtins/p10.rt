@@ -1,0 +1,657 @@
+// sart round17 line5 regen: sa_emit::builtins piece 10/197
+use super::*;
+    pub const T0089_2: &str = r#"    pop rax
+    mov rsi, [rax+16]
+    mov rdi, rbx
+    lea rdx, [r13+1]
+    call .Ljw_pretty
+    inc r14
+    jmp .Ljw_pr_obj_loop
+.Ljw_pr_obj_end:
+    cmp qword ptr [rbx+8], 0
+    je .Ljw_pr_obj_close
+    test r14, r14
+    jz .Ljw_pr_obj_close
+    mov rdi, rbx
+    mov esi, 10
+    call .Ljw_char
+    mov rdi, rbx
+    mov rsi, r13
+    call .Ljw_indent
+.Ljw_pr_obj_close:
+    mov rdi, rbx
+    mov esi, 125
+    call .Ljw_char
+.Ljw_pr_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Ljw_scalar:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    cmp r12, 0
+    je .Ljw_sc_bool
+    cmp r12, 1
+    je .Ljw_sc_i64
+    cmp r12, 2
+    je .Ljw_sc_f64
+    cmp r12, 3
+    je .Ljw_sc_null
+    cmp r12, 4
+    je .Ljw_sc_string
+    cmp r12, 5
+    je .Ljw_sc_node
+    mov qword ptr [rip + sa_json_out_err], 1
+    jmp .Ljw_sc_done
+.Ljw_sc_bool:
+    sub rsp, 16
+    test r13, r13
+    jz .Ljw_sc_false
+    mov dword ptr [rsp], 0x65757274
+    mov rdi, rbx
+    mov rsi, rsp
+    mov edx, 4
+    call .Ljw_bytes
+    add rsp, 16
+    jmp .Ljw_sc_done
+.Ljw_sc_false:
+    mov dword ptr [rsp], 0x736c6166
+    mov byte ptr [rsp+4], 101
+    mov rdi, rbx
+    mov rsi, rsp
+    mov edx, 5
+    call .Ljw_bytes
+    add rsp, 16
+    jmp .Ljw_sc_done
+.Ljw_sc_i64:
+    mov rdi, rbx
+    mov rsi, r13
+    call .Ljw_i64
+    jmp .Ljw_sc_done
+.Ljw_sc_f64:
+    mov rdi, rbx
+    mov rsi, r13
+    call .Ljw_f64
+    jmp .Ljw_sc_done
+.Ljw_sc_null:
+    sub rsp, 16
+    mov dword ptr [rsp], 0x6c6c756e
+    mov rdi, rbx
+    mov rsi, rsp
+    mov edx, 4
+    call .Ljw_bytes
+    add rsp, 16
+    jmp .Ljw_sc_done
+.Ljw_sc_string:
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, r14
+    call .Ljw_string_text
+    jmp .Ljw_sc_done
+.Ljw_sc_node:
+    mov rdi, r13
+    call .Ljson_unwrap
+    test rax, rax
+    jz .Ljw_sc_bad
+    mov rsi, rax
+    mov rdi, rbx
+    mov rdx, [rbx+48]
+    call .Ljw_pretty
+    jmp .Ljw_sc_done
+.Ljw_sc_bad:
+    mov qword ptr [rip + sa_json_out_err], 1
+.Ljw_sc_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Ljw_write_common:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    call .Ljw_unwrap
+    test rax, rax
+    jz .Ljw_wc_2
+    cmp qword ptr [rbx+72], 0
+    je .Ljw_wc_go
+    cmp qword ptr [rbx+48], 0
+    je .Ljw_wc_1
+.Ljw_wc_go:
+    mov r15, [rbx+104]
+    push qword ptr [rbx+80]
+    mov qword ptr [rip + sa_json_out_err], 0
+    mov rdi, rbx
+    call .Ljw_sep
+    push rax
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    mov rcx, r14
+    call .Ljw_scalar
+    pop rsi
+    pop rax
+    cmp qword ptr [rip + sa_json_out_err], 0
+    jne .Ljw_wc_rollback
+    mov rdi, rbx
+    call .Ljw_after
+    xor eax, eax
+    jmp .Ljw_wc_done
+.Ljw_wc_rollback:
+    mov [rbx+104], r15
+    mov [rbx+80], rax
+    mov eax, 1
+    jmp .Ljw_wc_done
+.Ljw_wc_1:
+    mov eax, 1
+    jmp .Ljw_wc_done
+.Ljw_wc_2:
+    mov eax, 2
+.Ljw_wc_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Ljw_field:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    cmp qword ptr [rbx+48], 0
+    je .Ljw_field_bad
+    mov rax, [rbx+48]
+    dec rax
+    mov rcx, [rbx+40]
+    cmp qword ptr [rcx+rax*8], 7
+    jne .Ljw_field_bad
+    mov rcx, [rbx+56]
+    cmp qword ptr [rcx+rax*8], 0
+    je .Ljw_field_ws
+    mov rdi, rbx
+    mov esi, 44
+    call .Ljw_char
+.Ljw_field_ws:
+    cmp qword ptr [rbx+8], 0
+    je .Ljw_field_key
+    mov rdi, rbx
+    mov esi, 10
+    call .Ljw_char
+    mov rdi, rbx
+    mov rsi, [rbx+48]
+    call .Ljw_indent
+.Ljw_field_key:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call .Ljw_string_text
+    cmp qword ptr [rip + sa_json_out_err], 0
+    jne .Ljw_field_bad
+    mov rdi, rbx
+    mov esi, 58
+    call .Ljw_char
+    cmp qword ptr [rbx+8], 0
+    je .Ljw_field_pending
+    mov rdi, rbx
+    mov esi, 32
+    call .Ljw_char
+.Ljw_field_pending:
+    mov qword ptr [rbx+80], 1
+    mov rax, [rbx+48]
+    dec rax
+    mov rcx, [rbx+56]
+    inc qword ptr [rcx+rax*8]
+    mov eax, 1
+    jmp .Ljw_field_done
+.Ljw_field_bad:
+    xor eax, eax
+.Ljw_field_done:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Ljw_field_common:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 16
+    mov rbx, rdi
+    mov [rsp], rsi
+    mov [rsp+8], rdx
+    mov r12, rcx
+    mov r13, r8
+    mov r14, r9
+    call .Ljw_unwrap
+    test rax, rax
+    jz .Ljw_fc_2
+    cmp qword ptr [rbx+72], 0
+    je .Ljw_fc_go
+    cmp qword ptr [rbx+48], 0
+    je .Ljw_fc_1
+.Ljw_fc_go:
+    mov r15, [rbx+104]
+    mov qword ptr [rip + sa_json_out_err], 0
+    mov rdi, rbx
+    mov rsi, [rsp]
+    mov rdx, [rsp+8]
+    call .Ljw_field
+    test rax, rax
+    jz .Ljw_fc_rollback
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    mov rcx, r14
+    call .Ljw_scalar
+    cmp qword ptr [rip + sa_json_out_err], 0
+    jne .Ljw_fc_rollback
+    mov qword ptr [rbx+80], 0
+    mov qword ptr [rbx+64], 1
+    cmp qword ptr [rbx+48], 0
+    jne .Ljw_fc_ok
+    mov qword ptr [rbx+72], 1
+.Ljw_fc_ok:
+    xor eax, eax
+    jmp .Ljw_fc_done
+.Ljw_fc_rollback:
+    mov [rbx+104], r15
+    mov eax, 1
+    jmp .Ljw_fc_done
+.Ljw_fc_1:
+    mov eax, 1
+    jmp .Ljw_fc_done
+.Ljw_fc_2:
+    mov eax, 2
+.Ljw_fc_done:
+    add rsp, 16
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Ljw_begin_common:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    call .Ljw_unwrap
+    test rax, rax
+    jz .Ljw_bc_2
+    cmp qword ptr [rbx+72], 0
+    je .Ljw_bc_go
+    cmp qword ptr [rbx+48], 0
+    je .Ljw_bc_1
+.Ljw_bc_go:
+    cmp qword ptr [rbx+48], 256
+    jae .Ljw_bc_1
+    xor r13d, r13d
+    cmp qword ptr [rbx+48], 0
+    je .Ljw_bc_sep
+    mov r13d, 1
+.Ljw_bc_sep:
+    mov qword ptr [rip + sa_json_out_err], 0
+    mov rdi, rbx
+    call .Ljw_sep
+    push rax
+    mov rdi, rbx
+    mov esi, 123
+    cmp r12, 7
+    je .Ljw_bc_open
+    mov esi, 91
+.Ljw_bc_open:
+    call .Ljw_char
+    mov rax, [rbx+48]
+    mov rcx, [rbx+40]
+    mov [rcx+rax*8], r12
+    mov rcx, [rbx+56]
+    mov qword ptr [rcx+rax*8], 0
+    inc qword ptr [rbx+48]
+    mov qword ptr [rbx+64], 1
+    mov qword ptr [rbx+72], 0
+    pop rax
+    test r13d, r13d
+    jz .Ljw_bc_ok
+    test rax, rax
+    jz .Ljw_bc_ok
+    mov rax, [rbx+48]
+    sub rax, 2
+    mov rcx, [rbx+56]
+    inc qword ptr [rcx+rax*8]
+.Ljw_bc_ok:
+    xor eax, eax
+    jmp .Ljw_bc_done
+.Ljw_bc_1:
+    mov eax, 1
+    jmp .Ljw_bc_done
+.Ljw_bc_2:
+    mov eax, 2
+.Ljw_bc_done:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Ljw_end_common:
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    call .Ljw_unwrap
+    test rax, rax
+    jz .Ljw_ec_2
+    cmp qword ptr [rbx+48], 0
+    je .Ljw_ec_1
+    mov rax, [rbx+48]
+    dec rax
+    mov rcx, [rbx+40]
+    cmp [rcx+rax*8], r12
+    jne .Ljw_ec_1
+    mov rcx, [rbx+56]
+    mov rcx, [rcx+rax*8]
+    push rcx
+    dec qword ptr [rbx+48]
+    cmp qword ptr [rbx+8], 0
+    je .Ljw_ec_close
+    pop rcx
+    push rcx
+    test rcx, rcx
+    jz .Ljw_ec_close
+    mov rdi, rbx
+    mov esi, 10
+    call .Ljw_char
+    mov rdi, rbx
+    mov rsi, [rbx+48]
+    call .Ljw_indent
+.Ljw_ec_close:
+    pop rcx
+    mov rdi, rbx
+    mov esi, 125
+    cmp r12, 7
+    je .Ljw_ec_put
+    mov esi, 93
+.Ljw_ec_put:
+    call .Ljw_char
+    cmp qword ptr [rbx+48], 0
+    jne .Ljw_ec_ok
+    mov qword ptr [rbx+72], 1
+.Ljw_ec_ok:
+    xor eax, eax
+    jmp .Ljw_ec_done
+.Ljw_ec_1:
+    mov eax, 1
+    jmp .Ljw_ec_done
+.Ljw_ec_2:
+    mov eax, 2
+.Ljw_ec_done:
+    pop r12
+    pop rbx
+    ret
+.Ljw_finish_internal:
+    push rbx
+    mov rbx, rdi
+    test rdi, rdi
+    jz .Ljw_fin_bad
+    mov rax, 0x4a534f4e57524954
+    cmp [rdi], rax
+    jne .Ljw_fin_bad
+    cmp qword ptr [rbx+88], 0
+    je .Ljw_fin_check
+    mov rax, [rbx+88]
+    jmp .Ljw_fin_done
+.Ljw_fin_check:
+    cmp qword ptr [rbx+64], 0
+    je .Ljw_fin_bad
+    cmp qword ptr [rbx+72], 0
+    je .Ljw_fin_bad
+    cmp qword ptr [rbx+48], 0
+    jne .Ljw_fin_bad
+    mov rdi, [rbx+96]
+    mov rsi, [rbx+104]
+    call .Ljson_make_buffer
+    mov [rbx+88], rax
+    jmp .Ljw_fin_done
+.Ljw_fin_bad:
+    xor eax, eax
+.Ljw_fin_done:
+    pop rbx
+    ret"#;
+    pub const T0090: &str = r#"sa_json_writer_new:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, rdi
+    mov r12, rdx
+    mov r13, rcx
+    mov r14, r8
+    mov r15, r9
+    test r9, r9
+    jz .Ljw_new_1
+    mov qword ptr [r15], 0
+    cmp rbx, 6
+    ja .Ljw_new_1
+    mov edi, 128
+    call .Ljson_alloc
+    test rax, rax
+    jz .Ljw_new_1
+    push rax
+    mov rcx, 0x4a534f4e57524954
+    mov [rax], rcx
+    mov [rax+8], rbx
+    test r13, r13
+    setne cl
+    movzx ecx, cl
+    mov [rax+16], rcx
+    test r14, r14
+    setne cl
+    movzx ecx, cl
+    mov [rax+24], rcx
+    test r12, r12
+    setne cl
+    movzx ecx, cl
+    mov [rax+32], rcx
+    mov edi, 2048
+    call .Ljson_alloc
+    test rax, rax
+    jz .Ljw_new_oom1
+    mov rcx, [rsp]
+    mov [rcx+40], rax
+    mov edi, 2048
+    call .Ljson_alloc
+    test rax, rax
+    jz .Ljw_new_oom2
+    mov rcx, [rsp]
+    mov [rcx+56], rax
+    mov edi, 128
+    call .Ljson_alloc
+    test rax, rax
+    jz .Ljw_new_oom3
+    pop rcx
+    mov [rcx+96], rax
+    mov qword ptr [rcx+112], 128
+    mov [r15], rcx
+    xor eax, eax
+    jmp .Ljw_new_done
+.Ljw_new_oom3:
+    mov rcx, [rsp]
+    mov rdi, [rcx+56]
+    call .Lsa_heap_free
+.Ljw_new_oom2:
+    mov rcx, [rsp]
+    mov rdi, [rcx+40]
+    call .Lsa_heap_free
+.Ljw_new_oom1:
+    pop rdi
+    call .Lsa_heap_free
+.Ljw_new_1:
+    mov eax, 1
+.Ljw_new_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T0091: &str = r#"sa_json_writer_write_bool:
+    mov rdx, rsi
+    xor esi, esi
+    xor ecx, ecx
+    jmp .Ljw_write_common"#;
+    pub const T0092: &str = r#"sa_json_writer_write_i64:
+    mov rdx, rsi
+    mov esi, 1
+    xor ecx, ecx
+    jmp .Ljw_write_common"#;
+    pub const T0093: &str = r#"sa_json_writer_write_f64:
+    mov rdx, rsi
+    mov esi, 2
+    xor ecx, ecx
+    jmp .Ljw_write_common"#;
+    pub const T0094: &str = r#"sa_json_writer_write_string:
+    mov rcx, rdx
+    mov rdx, rsi
+    mov esi, 4
+    jmp .Ljw_write_common"#;
+    pub const T0095: &str = r#"sa_json_writer_write_null:
+    mov esi, 3
+    xor edx, edx
+    xor ecx, ecx
+    jmp .Ljw_write_common"#;
+    pub const T0096: &str = r#"sa_json_writer_write_node:
+    mov rdx, rsi
+    mov esi, 5
+    xor ecx, ecx
+    jmp .Ljw_write_common"#;
+    pub const T0097: &str = r#"sa_json_writer_object_field:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    call .Ljw_unwrap
+    test rax, rax
+    jz .Ljw_of_2
+    cmp qword ptr [rbx+72], 0
+    je .Ljw_of_go
+    cmp qword ptr [rbx+48], 0
+    je .Ljw_of_1
+.Ljw_of_go:
+    mov qword ptr [rip + sa_json_out_err], 0
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call .Ljw_field
+    test rax, rax
+    jz .Ljw_of_1
+    xor eax, eax
+    jmp .Ljw_of_done
+.Ljw_of_1:
+    mov eax, 1
+    jmp .Ljw_of_done
+.Ljw_of_2:
+    mov eax, 2
+.Ljw_of_done:
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T0098: &str = r#"sa_json_writer_field_string:
+    mov r9, r8
+    mov r8, rcx
+    mov ecx, 4
+    jmp .Ljw_field_common"#;
+    pub const T0099: &str = r#"sa_json_writer_field_bool:
+    mov r8, rcx
+    xor r9d, r9d
+    xor ecx, ecx
+    jmp .Ljw_field_common"#;
+    pub const T0100: &str = r#"sa_json_writer_field_i64:
+    mov r8, rcx
+    xor r9d, r9d
+    mov ecx, 1
+    jmp .Ljw_field_common"#;
+    pub const T0101: &str = r#"sa_json_writer_field_f64:
+    mov r8, rcx
+    xor r9d, r9d
+    mov ecx, 2
+    jmp .Ljw_field_common"#;
+    pub const T0102: &str = r#"sa_json_writer_field_null:
+    xor r8d, r8d
+    xor r9d, r9d
+    mov ecx, 3
+    jmp .Ljw_field_common"#;
+    pub const T0103: &str = r#"sa_json_writer_field_node:
+    mov r8, rcx
+    xor r9d, r9d
+    mov ecx, 5
+    jmp .Ljw_field_common"#;
+    pub const T0104: &str = r#"sa_json_writer_finish:
+    test rsi, rsi
+    jz .Ljw_finish_1
+    mov qword ptr [rsi], 0
+    push rsi
+    call .Ljw_finish_internal
+    pop rsi
+    test rax, rax
+    jz .Ljw_finish_check
+    mov [rsi], rax
+    xor eax, eax
+    ret
+.Ljw_finish_check:
+    test rdi, rdi
+    jz .Ljw_finish_2
+    mov rax, 0x4a534f4e57524954
+    cmp [rdi], rax
+    jne .Ljw_finish_2
+    mov eax, 1
+    ret
+.Ljw_finish_1:
+    mov eax, 1
+    ret
+.Ljw_finish_2:
+    mov eax, 2
+    ret"#;
+    pub const T0105: &str = r#"sa_json_writer_free:
+    test rdi, rdi
+    jz .Ljw_free_2
+    mov rax, 0x4a534f4e57524954
+    cmp [rdi], rax
+    jne .Ljw_free_2
+    push rbx
+    mov rbx, rdi
+    mov qword ptr [rbx], 0
+    mov rdi, [rbx+40]
+    call .Lsa_heap_free
+    mov rdi, [rbx+56]
+    call .Lsa_heap_free
+    mov rdi, [rbx+96]
+    call .Lsa_heap_free
+    mov rdi, rbx
+    call .Lsa_heap_free
+    pop rbx
+    xor eax, eax
+    ret
+.Ljw_free_2:
+    mov eax, 2
+    ret"#;

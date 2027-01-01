@@ -1,0 +1,537 @@
+// sart round17 line5 regen: sa_emit::builtins piece 103/197
+use super::*;
+    pub const T5_0124_2: &str = r#"    lea rcx, [rip + .Lyw_lit_hex]
+    movzx edi, byte ptr [rcx+rax]
+    call .Lyw_out_char
+    movzx eax, byte ptr [rbx+r14]
+    and eax, 15
+    lea rcx, [rip + .Lyw_lit_hex]
+    movzx edi, byte ptr [rcx+rax]
+    call .Lyw_out_char
+.Lyw_oq_next:
+    inc r14
+    jmp .Lyw_oq_loop
+.Lyw_oq_done:
+    mov edi, 34
+    call .Lyw_out_char
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+# rdi ptr, rsi len, rdx is_key -> yaml string
+.Lyw_out_yaml_string:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    call .Lyw_plain_safe
+    test rax, rax
+    jz .Lyw_oys_quoted
+    mov rdi, rbx
+    mov rsi, r12
+    call .Lyw_out_slice
+    jmp .Lyw_oys_ret
+.Lyw_oys_quoted:
+    mov rdi, rbx
+    mov rsi, r12
+    xor edx, edx
+    call .Lyw_out_quoted
+.Lyw_oys_ret:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+# rdi node -> yaml scalar
+.Lyw_emit_scalar:
+    push rbx
+    mov rbx, rdi
+    mov rax, [rbx]
+    cmp rax, 2
+    je .Lyw_es_bool
+    cmp rax, 3
+    je .Lyw_es_int
+    cmp rax, 4
+    je .Lyw_es_float
+    cmp rax, 5
+    je .Lyw_es_string
+    cmp rax, 6
+    je .Lyw_es_arr
+    cmp rax, 7
+    je .Lyw_es_tab
+    lea rdi, [rip + .Lyw_lit_null]
+    mov esi, .Lyw_lit_null_end - .Lyw_lit_null
+    call .Lyw_out_slice
+    jmp .Lyw_es_ret
+.Lyw_es_bool:
+    cmp qword ptr [rbx+8], 0
+    je .Lyw_es_false
+    lea rdi, [rip + .Lyw_lit_true]
+    mov esi, .Lyw_lit_true_end - .Lyw_lit_true
+    call .Lyw_out_slice
+    jmp .Lyw_es_ret
+.Lyw_es_false:
+    lea rdi, [rip + .Lyw_lit_false]
+    mov esi, .Lyw_lit_false_end - .Lyw_lit_false
+    call .Lyw_out_slice
+    jmp .Lyw_es_ret
+.Lyw_es_int:
+    mov rdi, [rbx+8]
+    call .Lyw_out_i64
+    jmp .Lyw_es_ret
+.Lyw_es_float:
+    mov rdi, [rbx+8]
+    call .Lyw_out_f64
+    jmp .Lyw_es_ret
+.Lyw_es_string:
+    mov rdi, [rbx+16]
+    mov rsi, [rbx+24]
+    xor edx, edx
+    call .Lyw_out_yaml_string
+    jmp .Lyw_es_ret
+.Lyw_es_arr:
+    lea rdi, [rip + .Lyw_lit_empty_arr]
+    mov esi, .Lyw_lit_empty_arr_end - .Lyw_lit_empty_arr
+    call .Lyw_out_slice
+    jmp .Lyw_es_ret
+.Lyw_es_tab:
+    lea rdi, [rip + .Lyw_lit_empty_tab]
+    mov esi, .Lyw_lit_empty_tab_end - .Lyw_lit_empty_tab
+    call .Lyw_out_slice
+.Lyw_es_ret:
+    pop rbx
+    ret
+# rdi table, rsi indent
+.Lyw_emit_mapping:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    mov r12, rsi
+    xor r13d, r13d
+.Lyw_em_loop:
+    cmp r13, [rbx+40]
+    jae .Lyw_em_done
+    mov rax, [rbx+32]
+    mov r14, [rax+r13*8]
+    mov rdi, r12
+    call .Lyw_out_indent
+    mov rdi, [r14]
+    mov rsi, [r14+8]
+    mov edx, 1
+    call .Lyw_out_yaml_string
+    mov edi, 58
+    call .Lyw_out_char
+    mov rax, [r14+16]
+    cmp qword ptr [rax], 7
+    je .Lyw_em_table
+    cmp qword ptr [rax], 6
+    je .Lyw_em_array
+    mov edi, 32
+    call .Lyw_out_char
+    mov rdi, [r14+16]
+    call .Lyw_emit_scalar
+    mov edi, 10
+    call .Lyw_out_char
+    jmp .Lyw_em_next
+.Lyw_em_table:
+    mov rax, [r14+16]
+    cmp qword ptr [rax+40], 0
+    jne .Lyw_em_table_full
+    mov edi, 32
+    call .Lyw_out_char
+    lea rdi, [rip + .Lyw_lit_empty_tab]
+    mov esi, .Lyw_lit_empty_tab_end - .Lyw_lit_empty_tab
+    call .Lyw_out_slice
+    mov edi, 10
+    call .Lyw_out_char
+    jmp .Lyw_em_next
+.Lyw_em_table_full:
+    mov edi, 10
+    call .Lyw_out_char
+    mov rdi, [r14+16]
+    lea rsi, [r12+2]
+    call .Lyw_emit_mapping
+    jmp .Lyw_em_next
+.Lyw_em_array:
+    mov rax, [r14+16]
+    cmp qword ptr [rax+40], 0
+    jne .Lyw_em_array_full
+    mov edi, 32
+    call .Lyw_out_char
+    lea rdi, [rip + .Lyw_lit_empty_arr]
+    mov esi, .Lyw_lit_empty_arr_end - .Lyw_lit_empty_arr
+    call .Lyw_out_slice
+    mov edi, 10
+    call .Lyw_out_char
+    jmp .Lyw_em_next
+.Lyw_em_array_full:
+    mov edi, 10
+    call .Lyw_out_char
+    mov rdi, [r14+16]
+    lea rsi, [r12+2]
+    call .Lyw_emit_sequence
+.Lyw_em_next:
+    inc r13
+    jmp .Lyw_em_loop
+.Lyw_em_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+# rdi array, rsi indent
+.Lyw_emit_sequence:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    mov r12, rsi
+    xor r13d, r13d
+.Lyw_eq_loop:
+    cmp r13, [rbx+40]
+    jae .Lyw_eq_done
+    mov rax, [rbx+32]
+    mov r14, [rax+r13*8]
+    mov rdi, r12
+    call .Lyw_out_indent
+    cmp qword ptr [r14], 7
+    je .Lyw_eq_table
+    cmp qword ptr [r14], 6
+    je .Lyw_eq_array
+    mov edi, 45
+    call .Lyw_out_char
+    mov edi, 32
+    call .Lyw_out_char
+    mov rdi, r14
+    call .Lyw_emit_scalar
+    mov edi, 10
+    call .Lyw_out_char
+    jmp .Lyw_eq_next
+.Lyw_eq_table:
+    cmp qword ptr [r14+40], 0
+    jne .Lyw_eq_table_full
+    mov edi, 45
+    call .Lyw_out_char
+    mov edi, 32
+    call .Lyw_out_char
+    lea rdi, [rip + .Lyw_lit_empty_tab]
+    mov esi, .Lyw_lit_empty_tab_end - .Lyw_lit_empty_tab
+    call .Lyw_out_slice
+    mov edi, 10
+    call .Lyw_out_char
+    jmp .Lyw_eq_next
+.Lyw_eq_table_full:
+    mov edi, 45
+    call .Lyw_out_char
+    mov edi, 10
+    call .Lyw_out_char
+    mov rdi, r14
+    lea rsi, [r12+2]
+    call .Lyw_emit_mapping
+    jmp .Lyw_eq_next
+.Lyw_eq_array:
+    cmp qword ptr [r14+40], 0
+    jne .Lyw_eq_array_full
+    mov edi, 45
+    call .Lyw_out_char
+    mov edi, 32
+    call .Lyw_out_char
+    lea rdi, [rip + .Lyw_lit_empty_arr]
+    mov esi, .Lyw_lit_empty_arr_end - .Lyw_lit_empty_arr
+    call .Lyw_out_slice
+    mov edi, 10
+    call .Lyw_out_char
+    jmp .Lyw_eq_next
+.Lyw_eq_array_full:
+    mov edi, 45
+    call .Lyw_out_char
+    mov edi, 10
+    call .Lyw_out_char
+    mov rdi, r14
+    lea rsi, [r12+2]
+    call .Lyw_emit_sequence
+.Lyw_eq_next:
+    inc r13
+    jmp .Lyw_eq_loop
+.Lyw_eq_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+# rdi node -> rax 0 ok / 1 nonfinite
+.Lyw_emit_json:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov rax, [rbx]
+    cmp rax, 1
+    je .Lyw_ej_null
+    cmp rax, 2
+    je .Lyw_ej_bool
+    cmp rax, 3
+    je .Lyw_ej_int
+    cmp rax, 4
+    je .Lyw_ej_float
+    cmp rax, 5
+    je .Lyw_ej_string
+    cmp rax, 6
+    je .Lyw_ej_array
+    cmp rax, 7
+    je .Lyw_ej_table
+    mov eax, 1
+    jmp .Lyw_ej_ret
+.Lyw_ej_null:
+    lea rdi, [rip + .Lyw_lit_null]
+    mov esi, .Lyw_lit_null_end - .Lyw_lit_null
+    call .Lyw_out_slice
+    xor eax, eax
+    jmp .Lyw_ej_ret
+.Lyw_ej_bool:
+    cmp qword ptr [rbx+8], 0
+    je .Lyw_ej_false
+    lea rdi, [rip + .Lyw_lit_true]
+    mov esi, .Lyw_lit_true_end - .Lyw_lit_true
+    call .Lyw_out_slice
+    xor eax, eax
+    jmp .Lyw_ej_ret
+.Lyw_ej_false:
+    lea rdi, [rip + .Lyw_lit_false]
+    mov esi, .Lyw_lit_false_end - .Lyw_lit_false
+    call .Lyw_out_slice
+    xor eax, eax
+    jmp .Lyw_ej_ret
+.Lyw_ej_int:
+    mov rdi, [rbx+8]
+    call .Lyw_out_i64
+    xor eax, eax
+    jmp .Lyw_ej_ret
+.Lyw_ej_float:
+    mov rax, [rbx+8]
+    shr rax, 52
+    and rax, 0x7ff
+    cmp rax, 0x7ff
+    je .Lyw_ej_nonfinite
+    mov rdi, [rbx+8]
+    call .Lyw_out_f64
+    xor eax, eax
+    jmp .Lyw_ej_ret
+.Lyw_ej_nonfinite:
+    mov eax, 1
+    jmp .Lyw_ej_ret
+.Lyw_ej_string:
+    mov rdi, [rbx+16]
+    mov rsi, [rbx+24]
+    mov edx, 1
+    call .Lyw_out_quoted
+    xor eax, eax
+    jmp .Lyw_ej_ret
+.Lyw_ej_array:
+    mov edi, 91
+    call .Lyw_out_char
+    xor r12d, r12d
+.Lyw_ej_arr_loop:
+    cmp r12, [rbx+40]
+    jae .Lyw_ej_arr_done
+    test r12, r12
+    jz .Lyw_ej_arr_item
+    mov edi, 44
+    call .Lyw_out_char
+.Lyw_ej_arr_item:
+    mov rax, [rbx+32]
+    mov rdi, [rax+r12*8]
+    call .Lyw_emit_json
+    test rax, rax
+    jnz .Lyw_ej_ret
+    inc r12
+    jmp .Lyw_ej_arr_loop
+.Lyw_ej_arr_done:
+    mov edi, 93
+    call .Lyw_out_char
+    xor eax, eax
+    jmp .Lyw_ej_ret
+.Lyw_ej_table:
+    mov edi, 123
+    call .Lyw_out_char
+    xor r12d, r12d
+.Lyw_ej_tab_loop:
+    cmp r12, [rbx+40]
+    jae .Lyw_ej_tab_done
+    test r12, r12
+    jz .Lyw_ej_tab_item
+    mov edi, 44
+    call .Lyw_out_char
+.Lyw_ej_tab_item:
+    mov rax, [rbx+32]
+    mov r13, [rax+r12*8]
+    mov rdi, [r13]
+    mov rsi, [r13+8]
+    mov edx, 1
+    call .Lyw_out_quoted
+    mov edi, 58
+    call .Lyw_out_char
+    mov rdi, [r13+16]
+    call .Lyw_emit_json
+    test rax, rax
+    jnz .Lyw_ej_ret
+    inc r12
+    jmp .Lyw_ej_tab_loop
+.Lyw_ej_tab_done:
+    mov edi, 125
+    call .Lyw_out_char
+    xor eax, eax
+.Lyw_ej_ret:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_yaml_new:
+    mov qword ptr [rip + sa_yaml_err_len], 0
+    mov edi, 7
+    call .Ly_new_node
+    mov rdi, rax
+    jmp .Ly_new_doc
+sa_yaml_remove:
+    xor ecx, ecx
+    mov r8d, 2
+    jmp .Lyw_do
+# rdi handle, rsi out_ptr, rdx out_len, rcx mode 0 yaml 1 json
+.Lyw_emit_doc:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rsi
+    mov r12, rdx
+    mov r13, rcx
+    test rbx, rbx
+    jz .Lyw_ed_invalid
+    test r12, r12
+    jz .Lyw_ed_invalid
+    mov qword ptr [rbx], 0
+    mov qword ptr [r12], 0
+    call .Ly_find_doc
+    test rax, rax
+    jz .Lyw_ed_handle
+    mov r14, [rax+8]
+    mov edi, 2
+    call .Ly_bld_reset
+    cmp r13, 1
+    je .Lyw_ed_json
+    cmp qword ptr [r14], 7
+    je .Lyw_ed_yaml_table
+    cmp qword ptr [r14], 6
+    je .Lyw_ed_yaml_array
+    mov rdi, r14
+    call .Lyw_emit_scalar
+    mov edi, 10
+    call .Lyw_out_char
+    jmp .Lyw_ed_out
+.Lyw_ed_yaml_table:
+    cmp qword ptr [r14+40], 0
+    jne .Lyw_ed_yaml_table_full
+    lea rdi, [rip + .Lyw_lit_empty_tab]
+    mov esi, .Lyw_lit_empty_tab_end - .Lyw_lit_empty_tab
+    call .Lyw_out_slice
+    mov edi, 10
+    call .Lyw_out_char
+    jmp .Lyw_ed_out
+.Lyw_ed_yaml_table_full:
+    mov rdi, r14
+    xor esi, esi
+    call .Lyw_emit_mapping
+    jmp .Lyw_ed_out
+.Lyw_ed_yaml_array:
+    cmp qword ptr [r14+40], 0
+    jne .Lyw_ed_yaml_array_full
+    lea rdi, [rip + .Lyw_lit_empty_arr]
+    mov esi, .Lyw_lit_empty_arr_end - .Lyw_lit_empty_arr
+    call .Lyw_out_slice
+    mov edi, 10
+    call .Lyw_out_char
+    jmp .Lyw_ed_out
+.Lyw_ed_yaml_array_full:
+    mov rdi, r14
+    xor esi, esi
+    call .Lyw_emit_sequence
+    jmp .Lyw_ed_out
+.Lyw_ed_json:
+    mov rdi, r14
+    call .Lyw_emit_json
+    test rax, rax
+    jnz .Lyw_ed_nonfinite
+.Lyw_ed_out:
+    mov edi, 2
+    call .Ly_bld_base
+    mov rcx, [rax]
+    mov [rbx], rcx
+    mov rcx, [rax+8]
+    mov [r12], rcx
+    xor eax, eax
+    jmp .Lyw_ed_ret
+.Lyw_ed_nonfinite:
+    mov qword ptr [rip + sa_yaml_err_len], 0
+    lea rsi, [rip + .Lyw_lit_nonfinite]
+    mov edx, .Lyw_lit_nonfinite_end - .Lyw_lit_nonfinite
+    call .Ly_err_cat
+    mov eax, 1
+    jmp .Lyw_ed_ret
+.Lyw_ed_invalid:
+    mov eax, 1
+    jmp .Lyw_ed_ret
+.Lyw_ed_handle:
+    mov eax, 2
+.Lyw_ed_ret:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_yaml_stringify:
+    xor ecx, ecx
+    jmp .Lyw_emit_doc
+sa_yaml_to_json:
+    mov ecx, 1
+    jmp .Lyw_emit_doc"#;
+    pub const T5_0125: &str = r#"    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov r15, r8
+    call .Lyw_check
+    test rax, rax"#;
+    pub const T5_0126: &str = r#"    mov [rax+24], r15
+    push rax
+    mov rdi, r14
+    mov rsi, r15
+    call .Ly_dup
+    pop rcx
+    mov [rcx+16], rax
+    mov rax, rcx"#;
+    pub const T5_0127: &str = r#"    mov rcx, r14
+    and ecx, 0xffffffff
+    cmp rcx, 0
+    setne cl
+    movzx ecx, cl"#;
+    pub const T5_0128: &str = r#"    mov rcx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13"#;
+    pub const T5_0129: &str = r#"    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx"#;

@@ -1,0 +1,299 @@
+// sart round17 line5 regen: sa_emit::builtins piece 186/197
+use super::*;
+    pub const T7_0081: &str = r#".Lpgd_hosts_lookup:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 4224
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    lea rdi, [rip + .Lpgd_hosts_path]
+    xor esi, esi
+    xor edx, edx
+    mov eax, 2
+    syscall
+    cmp rax, 0
+    jl .Lpgd_hl_fail
+    mov rbx, rax
+    mov qword ptr [rsp+24], 0
+.Lpgd_hl_read:
+    mov rax, [rsp+24]
+    cmp rax, 4096
+    jae .Lpgd_hl_read_done
+    mov rdi, rbx
+    lea rsi, [rsp+128]
+    add rsi, rax
+    mov rdx, 4096
+    sub rdx, rax
+    xor eax, eax
+    syscall
+    cmp rax, 0
+    jl .Lpgd_hl_read_err
+    je .Lpgd_hl_read_done
+    add [rsp+24], rax
+    jmp .Lpgd_hl_read
+.Lpgd_hl_read_err:
+    mov rdi, rbx
+    mov eax, 3
+    syscall
+    jmp .Lpgd_hl_fail
+.Lpgd_hl_read_done:
+    mov rdi, rbx
+    mov eax, 3
+    syscall
+    mov qword ptr [rsp+32], 0
+.Lpgd_hl_line:
+    mov rax, [rsp+32]
+    cmp rax, [rsp+24]
+    jae .Lpgd_hl_fail
+    mov [rsp+48], rax
+.Lpgd_hl_lscan:
+    mov rax, [rsp+48]
+    cmp rax, [rsp+24]
+    jae .Lpgd_hl_lineend
+    lea rcx, [rsp+128]
+    cmp byte ptr [rcx+rax], 10
+    je .Lpgd_hl_lineend
+    inc qword ptr [rsp+48]
+    jmp .Lpgd_hl_lscan
+.Lpgd_hl_lineend:
+    mov rax, [rsp+48]
+    mov [rsp+40], rax
+    mov rax, [rsp+32]
+    mov [rsp+48], rax
+.Lpgd_hl_skip0:
+    mov rax, [rsp+48]
+    cmp rax, [rsp+40]
+    jae .Lpgd_hl_next
+    lea rcx, [rsp+128]
+    movzx eax, byte ptr [rcx+rax]
+    cmp eax, 32
+    je .Lpgd_hl_skip0inc
+    cmp eax, 9
+    je .Lpgd_hl_skip0inc
+    cmp eax, 13
+    je .Lpgd_hl_skip0inc
+    cmp eax, 35
+    je .Lpgd_hl_next
+    jmp .Lpgd_hl_tok0
+.Lpgd_hl_skip0inc:
+    inc qword ptr [rsp+48]
+    jmp .Lpgd_hl_skip0
+.Lpgd_hl_tok0:
+    mov rax, [rsp+48]
+    mov [rsp+64], rax
+    mov [rsp+56], rax
+.Lpgd_hl_tok0scan:
+    mov rax, [rsp+56]
+    cmp rax, [rsp+40]
+    jae .Lpgd_hl_tok0done
+    lea rcx, [rsp+128]
+    movzx eax, byte ptr [rcx+rax]
+    cmp eax, 32
+    je .Lpgd_hl_tok0done
+    cmp eax, 9
+    je .Lpgd_hl_tok0done
+    cmp eax, 13
+    je .Lpgd_hl_tok0done
+    cmp eax, 35
+    je .Lpgd_hl_tok0done
+    inc qword ptr [rsp+56]
+    jmp .Lpgd_hl_tok0scan
+.Lpgd_hl_tok0done:
+    mov rax, [rsp+56]
+    mov [rsp+72], rax
+    cmp rax, [rsp+64]
+    je .Lpgd_hl_next
+.Lpgd_hl_names:
+    mov rax, [rsp+56]
+    mov [rsp+48], rax
+.Lpgd_hl_skip:
+    mov rax, [rsp+48]
+    cmp rax, [rsp+40]
+    jae .Lpgd_hl_next
+    lea rcx, [rsp+128]
+    movzx eax, byte ptr [rcx+rax]
+    cmp eax, 32
+    je .Lpgd_hl_skipinc
+    cmp eax, 9
+    je .Lpgd_hl_skipinc
+    cmp eax, 13
+    je .Lpgd_hl_skipinc
+    cmp eax, 35
+    je .Lpgd_hl_next
+    jmp .Lpgd_hl_tok
+.Lpgd_hl_skipinc:
+    inc qword ptr [rsp+48]
+    jmp .Lpgd_hl_skip
+.Lpgd_hl_tok:
+    mov rax, [rsp+48]
+    mov [rsp+56], rax
+.Lpgd_hl_tokscan:
+    mov rax, [rsp+56]
+    cmp rax, [rsp+40]
+    jae .Lpgd_hl_tokdone
+    lea rcx, [rsp+128]
+    movzx eax, byte ptr [rcx+rax]
+    cmp eax, 32
+    je .Lpgd_hl_tokdone
+    cmp eax, 9
+    je .Lpgd_hl_tokdone
+    cmp eax, 13
+    je .Lpgd_hl_tokdone
+    cmp eax, 35
+    je .Lpgd_hl_tokdone
+    inc qword ptr [rsp+56]
+    jmp .Lpgd_hl_tokscan
+.Lpgd_hl_tokdone:
+    mov rax, [rsp+56]
+    sub rax, [rsp+48]
+    cmp rax, [rsp+8]
+    jne .Lpgd_hl_names
+    xor r12, r12
+.Lpgd_hl_cmp:
+    cmp r12, [rsp+8]
+    jae .Lpgd_hl_found
+    lea rcx, [rsp+128]
+    add rcx, [rsp+48]
+    movzx eax, byte ptr [rcx+r12]
+    mov rcx, [rsp]
+    movzx edx, byte ptr [rcx+r12]
+    cmp eax, 65
+    jb .Lpgd_hl_c1
+    cmp eax, 90
+    ja .Lpgd_hl_c1
+    add eax, 32
+.Lpgd_hl_c1:
+    cmp edx, 65
+    jb .Lpgd_hl_c2
+    cmp edx, 90
+    ja .Lpgd_hl_c2
+    add edx, 32
+.Lpgd_hl_c2:
+    cmp eax, edx
+    jne .Lpgd_hl_names
+    inc r12
+    jmp .Lpgd_hl_cmp
+.Lpgd_hl_found:
+    lea rdi, [rsp+128]
+    add rdi, [rsp+64]
+    mov rsi, [rsp+72]
+    sub rsi, [rsp+64]
+    mov rdx, [rsp+16]
+    call .Lpgd_parse4
+    test eax, eax
+    jnz .Lpgd_hl_next
+    xor eax, eax
+    jmp .Lpgd_hl_out
+.Lpgd_hl_next:
+    mov rax, [rsp+40]
+    inc rax
+    mov [rsp+32], rax
+    jmp .Lpgd_hl_line
+.Lpgd_hl_fail:
+    mov eax, 1
+.Lpgd_hl_out:
+    add rsp, 4224
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lpgd_name_decode:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 16
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    xor r15, r15
+    mov qword ptr [rsp], 0
+.Lpgd_nd_loop:
+    cmp r13, r12
+    jae .Lpgd_nd_fail
+    movzx eax, byte ptr [rbx+r13]
+    test al, al
+    jz .Lpgd_nd_zero
+    cmp al, 192
+    jae .Lpgd_nd_ptr
+    cmp al, 63
+    ja .Lpgd_nd_fail
+    movzx rcx, al
+    lea rax, [r13+rcx+1]
+    cmp rax, r12
+    ja .Lpgd_nd_fail
+    lea rax, [r15+rcx+1]
+    cmp rax, 255
+    ja .Lpgd_nd_fail
+    mov [rsp+8], rcx
+    lea rsi, [rbx+r13]
+    lea rdi, [r14+r15]
+    lea rcx, [rcx+1]
+    cld
+    rep movsb
+    mov rcx, [rsp+8]
+    lea r15, [r15+rcx+1]
+    lea r13, [r13+rcx+1]
+    jmp .Lpgd_nd_loop
+.Lpgd_nd_zero:
+    mov byte ptr [r14+r15], 0
+    lea rax, [r15+1]
+    jmp .Lpgd_nd_out
+.Lpgd_nd_ptr:
+    lea rax, [r13+2]
+    cmp rax, r12
+    ja .Lpgd_nd_fail
+    inc qword ptr [rsp]
+    cmp qword ptr [rsp], 16
+    ja .Lpgd_nd_fail
+    movzx eax, byte ptr [rbx+r13]
+    and eax, 63
+    shl eax, 8
+    movzx ecx, byte ptr [rbx+r13+1]
+    or eax, ecx
+    mov r13, rax
+    jmp .Lpgd_nd_loop
+.Lpgd_nd_fail:
+    mov rax, -1
+.Lpgd_nd_out:
+    add rsp, 16
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lpgd_skip_name:
+.Lpgd_sn_loop:
+    cmp rdx, rsi
+    jae .Lpgd_sn_fail
+    movzx ecx, byte ptr [rdi+rdx]
+    test cl, cl
+    jz .Lpgd_sn_zero
+    cmp cl, 192
+    jae .Lpgd_sn_ptr
+    cmp cl, 63
+    ja .Lpgd_sn_fail
+    lea rdx, [rdx+rcx+1]
+    cmp rdx, rsi
+    ja .Lpgd_sn_fail
+    jmp .Lpgd_sn_loop
+.Lpgd_sn_zero:
+    lea rax, [rdx+1]
+    ret
+.Lpgd_sn_ptr:
+    lea rax, [rdx+2]
+    cmp rax, rsi
+    ja .Lpgd_sn_fail
+    ret
+.Lpgd_sn_fail:
+    mov rax, -1
+    ret"#;

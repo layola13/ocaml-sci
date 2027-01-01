@@ -1,0 +1,806 @@
+// sart round17 line5 regen: sa_emit::builtins piece 127/197
+use super::*;
+    // ---- emit_dtls_server_asm src 6968..9640 ----
+    pub fn emit_dtls_server_asm(buf: &mut String) {
+  // let l s = e s in (l/f mapped to e/format! below)
+  // let f fmt = Printf.ksprintf e fmt in (l/f mapped to e/format! below)
+  // accept workspace offsets (rbp = base)
+  let w_ctx: i64 = 0;
+  let w_fd: i64 = 8;
+  let w_out: i64 = 16;
+  let w_seq0: i64 = 24;
+  let w_attempts: i64 = 32;
+  let w_recv_len: i64 = 40;
+  let w_peer: i64 = 48;
+  let w_peer_len: i64 = 64;
+  let w_connected: i64 = 72;
+  let w_secret: i64 = 80;
+  let w_crandom: i64 = 112;
+  let w_srandom: i64 = 144;
+  let w_cipher: i64 = 176;
+  let w_key_len: i64 = 184;
+  let w_sigalg: i64 = 192;
+  let w_ch_len: i64 = 200;
+  let w_tlen: i64 = 208;
+  let w_flen: i64 = 216;
+  let w_cke_len: i64 = 224;
+  let w_ccs: i64 = 232;
+  let w_fin_len: i64 = 240;
+  let w_fin_seq: i64 = 248;
+  let w_master: i64 = 256;
+  let w_keyblk: i64 = 304;
+  let w_eph_priv: i64 = 376;
+  let w_eph_pub: i64 = 408;
+  let w_premaster: i64 = 480;
+  let w_cookie_off: i64 = 512;
+  let w_cookie_len: i64 = 520;
+  let w_ciphers_off: i64 = 528;
+  let w_ciphers_len: i64 = 536;
+  let w_sig_off: i64 = 544;
+  let w_sig_len: i64 = 552;
+  let w_grp_off: i64 = 560;
+  let w_hash_len: i64 = 624;
+  let w_grp_len: i64 = 568;
+  let w_ch_ok: i64 = 576;
+  let w_sess: i64 = 584;
+  let w_recv: i64 = 1024;
+  let w_ch: i64 = 17408;
+  let w_seen_ch: i64 = 21504;
+  let w_seen_cke: i64 = 25600;
+  let w_trans: i64 = 26112;
+  let w_flight: i64 = 58880;
+  let w_scratch: i64 = 91648;
+  let w_final: i64 = 107008;
+  // fragment reassembly state: +0 active +8 seq +16 total +24 count
+  let w_frag_ch: i64 = 672;
+  let w_frag_cke: i64 = 704;
+  let sc_sign: i64 = w_scratch;
+  let sc_sig: i64 = w_scratch + 256;
+  let sc_ske: i64 = w_scratch + 1280;
+  let sc_cert: i64 = w_scratch + 3328;
+  let sc_tmp: i64 = w_scratch + 11520;
+  // session layout
+  let s_fd: i64 = 8;
+  let s_peer: i64 = 16;
+  let s_connected: i64 = 32;
+  let s_dead: i64 = 40;
+  let s_key_r: i64 = 48;
+  let s_iv_r: i64 = 80;
+  let s_key_w: i64 = 88;
+  let s_iv_w: i64 = 120;
+  let s_key_len: i64 = 128;
+  let s_seq_w: i64 = 136;
+  let s_seq_r: i64 = 144;
+  let s_plain_len: i64 = 152;
+  let s_plain_off: i64 = 160;
+  let s_final_len: i64 = 168;
+  let s_final: i64 = 176;
+  let s_plain: i64 = 512;
+  let sess_magic: i64 = 1480807493;
+  // ---- helpers ----
+  e(buf, TD_0001); // src 7001..7007
+  e(buf, &format!("    cmp dword ptr [rdi], {}", sess_magic));
+  e(buf, TD_0002); // src 7009..7014
+  // append to flight (r8=0) or transcript (r8=1): rdi=ws rsi=src rdx=len
+  e(buf, TD_0003); // src 7016..7023
+  e(buf, &format!("    lea rax, [rbx+{}]", w_flight));
+  e(buf, &format!("    lea rcx, [rbx+{}]", w_flen));
+  e(buf, "    test r8, r8");
+  e(buf, "    jz .Ldtp_have");
+  e(buf, &format!("    lea rax, [rbx+{}]", w_trans));
+  e(buf, &format!("    lea rcx, [rbx+{}]", w_tlen));
+  e(buf, TD_0004); // src 7030..7049
+  // record header to flight: rdi=ws esi=type edx=epoch rcx=seq r8=fraglen
+  e(buf, TD_0005); // src 7051..7087
+  // handshake header: rdi=ws esi=type edx=msgseq rcx=bodylen r8=dest
+  e(buf, TD_0006); // src 7089..7123
+  // send datagram: rdi=ws rsi=buf rdx=len -> eax 0/-5 (connect once)
+  e(buf, TD_0007); // src 7125..7131
+  e(buf, &format!("    cmp qword ptr [rbx+{}], 0", w_connected));
+  e(buf, "    jne .Ldtsw_send");
+  e(buf, &format!("    mov rdi, [rbx+{}]", w_fd));
+  e(buf, &format!("    lea rsi, [rbx+{}]", w_peer));
+  e(buf, &format!("    mov rdx, [rbx+{}]", w_peer_len));
+  e(buf, TD_0008); // src 7137..7140
+  e(buf, &format!("    mov qword ptr [rbx+{}], 1", w_connected));
+  e(buf, ".Ldtsw_send:");
+  e(buf, &format!("    mov rdi, [rbx+{}]", w_fd));
+  e(buf, TD_0009); // src 7144..7161
+  // recv datagram: rdi=ws esi=timeout_ms -> rax len/0 timeout/-5
+  e(buf, TD_0010); // src 7163..7168
+  e(buf, &format!("    mov rax, [rbx+{}]", w_fd));
+  e(buf, TD_0011); // src 7170..7180
+  e(buf, &format!("    mov qword ptr [rbx+{}], 16", w_peer_len));
+  e(buf, &format!("    mov rdi, [rbx+{}]", w_fd));
+  e(buf, &format!("    lea rsi, [rbx+{}]", w_recv));
+  e(buf, "    mov edx, 16384");
+  e(buf, "    xor r10d, r10d");
+  e(buf, &format!("    lea r8, [rbx+{}]", w_peer));
+  e(buf, &format!("    lea r9, [rbx+{}]", w_peer_len));
+  e(buf, TD_0012); // src 7188..7191
+  e(buf, &format!("    mov [rbx+{}], rax", w_recv_len));
+  e(buf, TD_0013); // src 7193..7203
+  // HMAC-SHA384: rdi=key rsi=klen(<=128) rdx=msg rcx=mlen r8=out48
+  e(buf, TD_0014); // src 7205..7273
+  // HMAC dispatch: same args as .Lt_hmac plus r9=hashlen 32/48
+  e(buf, TD_0015); // src 7275..7278
+  // PRF: rdi=secret rsi=slen rdx=seed(label||seed) rcx=seedlen
+  // r8=out r9=outlen r10=hashlen 32 (SHA256) / 48 (SHA384)
+  e(buf, TD_0016); // src 7281..7295
+  // A1 = HMAC(secret, seed) at rsp
+  e(buf, TD_0017); // src 7297..7307
+  // msg = A || seed at rsp+64
+  e(buf, TD_0018); // src 7309..7339
+  // A = HMAC(secret, A)
+  e(buf, TD_0019); // src 7341..7360
+  // affine: rdi=jac96 rsi=out65 -> eax 0/-1
+  e(buf, TD_0020); // src 7362..7372
+  // zinv rsp, zinv2 rsp+32, zinv3 rsp+64, x rsp+96, y rsp+128
+  e(buf, TD_0021); // src 7374..7409
+  // session send: rdi=sess rsi=buf rdx=len -> eax 0/-5
+  e(buf, TD_0022); // src 7411..7417
+  e(buf, &format!("    cmp qword ptr [rbx+{}], 0", s_connected));
+  e(buf, "    jne .Ldtss_send");
+  e(buf, &format!("    mov rdi, [rbx+{}]", s_fd));
+  e(buf, &format!("    lea rsi, [rbx+{}]", s_peer));
+  e(buf, TD_0023); // src 7422..7426
+  e(buf, &format!("    mov qword ptr [rbx+{}], 1", s_connected));
+  e(buf, ".Ldtss_send:");
+  e(buf, &format!("    mov rdi, [rbx+{}]", s_fd));
+  e(buf, TD_0024); // src 7430..7447
+  // encrypt epoch1 record: rdi=sess esi=type rdx=plain rcx=len r8=out
+  // -> rax record len. out cap len+64.
+  e(buf, TD_0025); // src 7450..7461
+  // header
+  e(buf, TD_0026); // src 7463..7467
+  e(buf, &format!("    mov rax, [rbx+{}]", s_seq_w));
+  e(buf, "    mov [rsp+128], rax");
+  e(buf, &format!("    inc qword ptr [rbx+{}]", s_seq_w));
+  e(buf, TD_0027); // src 7471..7485
+  // explicit nonce = epoch||seq at out+13; nonce salt||explicit rsp+64
+  e(buf, sa_base::__INTERN_1807);
+  e(buf, &format!("    lea rsi, [rbx+{}]", s_iv_w));
+  e(buf, TD_0028); // src 7489..7498
+  // aad rsp+80: epoch||seq type fefd plainlen
+  e(buf, TD_0029); // src 7500..7510
+  // argstruct rsp
+  e(buf, &format!("    lea rax, [rbx+{}]", s_key_w));
+  e(buf, sa_base::__INTERN_807);
+  e(buf, &format!("    mov rax, [rbx+{}]", s_key_len));
+  e(buf, TD_0030); // src 7515..7541
+  // decrypt epoch1 fragment: rdi=sess esi=type rdx=seq rcx=frag r8=fraglen
+  // r9=out -> rax plain len / -1. frag = explicit8 || ct || tag16
+  e(buf, TD_0031); // src 7544..7558
+  // nonce rsp+64 = iv_r || explicit
+  e(buf, sa_base::__INTERN_1807);
+  e(buf, &format!("    lea rsi, [rbx+{}]", s_iv_r));
+  e(buf, TD_0032); // src 7562..7567
+  // aad rsp+80
+  e(buf, TD_0033); // src 7569..7590
+  e(buf, &format!("    lea rax, [rbx+{}]", s_key_r));
+  e(buf, sa_base::__INTERN_807);
+  e(buf, &format!("    mov rax, [rbx+{}]", s_key_len));
+  e(buf, TD_0034); // src 7594..7628
+  // .Ldt_frag_add: rdi=body rsi=seen rdx=state rcx=hs r8=cap
+  // -> eax 1 complete / 0 incomplete-or-bad / -1 total over cap.
+  // Identity is (msg_seq,total); bad fragment leaves slot intact.
+  e(buf, TD_0035); // src 7632..7739
+  // ---- accept ----
+  e(buf, TD_0036); // src 7741..7760
+  e(buf, &format!("    mov [rbp+{}], rdi", w_ctx));
+  e(buf, &format!("    mov [rbp+{}], rdx", w_out));
+  e(buf, TD_0037); // src 7763..7766
+  e(buf, &format!("    mov [rbp+{}], rax", w_fd));
+  e(buf, &format!("    mov rax, [rbp+{}]", w_ctx));
+  e(buf, "    cmp qword ptr [rax+136], 0");
+  e(buf, sa_base::__INTERN_1903);
+  // zero scalars
+  e(buf, &format!("    lea rdi, [rbp+{}]", w_seq0));
+  e(buf, sa_base::__INTERN_142);
+  e(buf, "    mov edx, 600");
+  e(buf, sa_base::__INTERN_232);
+  e(buf, &format!("    lea rdi, [rbp+{}]", w_frag_ch));
+  e(buf, sa_base::__INTERN_142);
+  e(buf, "    mov edx, 64");
+  e(buf, sa_base::__INTERN_232);
+  e(buf, &format!("    lea rdi, [rbp+{}]", w_secret));
+  e(buf, sa_base::__INTERN_670);
+  e(buf, sa_base::__INTERN_1952);
+  // phase 1: cookie exchange
+  e(buf, ".Ldtac_p1:");
+  e(buf, &format!("    cmp qword ptr [rbp+{}], 0", w_ch_ok));
+  e(buf, "    jne .Ldtac_flight");
+  e(buf, &format!("    inc qword ptr [rbp+{}]", w_attempts));
+  e(buf, &format!("    cmp qword ptr [rbp+{}], 60", w_attempts));
+  e(buf, TD_0038); // src 7789..7795
+  // iterate records: r12=off
+  e(buf, "    xor r12d, r12d");
+  e(buf, ".Ldtac_p1_rec:");
+  e(buf, &format!("    mov rax, [rbp+{}]", w_recv_len));
+  e(buf, sa_base::__INTERN_1806);
+  e(buf, sa_base::__INTERN_1975);
+  e(buf, "    ja .Ldtac_p1");
+  e(buf, &format!("    lea rbx, [rbp+{}]", w_recv));
+  e(buf, TD_0039); // src 7804..7819
+  e(buf, &format!("    cmp rcx, [rbp+{}]", w_recv_len));
+  e(buf, TD_0040); // src 7821..7830
+  // handshake messages in fragment: r13=off in fragment
+  e(buf, TD_0041); // src 7832..7842
+  // fragment reassembly (epoch0 CH, any fragmentation)
+  e(buf, TD_0042); // src 7844..7854
+  e(buf, &format!("    lea rdi, [rbp+{}]", w_ch));
+  e(buf, &format!("    lea rsi, [rbp+{}]", w_seen_ch));
+  e(buf, &format!("    lea rdx, [rbp+{}]", w_frag_ch));
+  e(buf, TD_0043); // src 7858..7863
+  e(buf, &format!("    mov rax, [rbp+{}]", (w_frag_ch + 16)));
+  e(buf, &format!("    mov [rbp+{}], rax", w_ch_len));
+  e(buf, TD_0044); // src 7866..7880
+  // parse CH in w_ch, len w_ch_len; r14=pos
+  e(buf, ".Ldtac_parse_ch:");
+  e(buf, &format!("    cmp qword ptr [rbp+{}], 34", w_ch_len));
+  e(buf, "    jb .Ldtac_fail");
+  e(buf, &format!("    lea rbx, [rbp+{}]", w_ch));
+  e(buf, TD_0045); // src 7886..7893
+  e(buf, &format!("    lea rdi, [rbp+{}]", w_crandom));
+  e(buf, TD_0046); // src 7895..7898
+  // session id vec8
+  e(buf, sa_base::__INTERN_1840);
+  // cookie vec8: record off/len
+  e(buf, "    lea rax, [r14+1]");
+  e(buf, &format!("    mov [rbp+{}], rax", w_cookie_off));
+  e(buf, "    call .Ldtac_vec8_len");
+  e(buf, &format!("    mov [rbp+{}], rax", w_cookie_len));
+  // ciphers vec16
+  e(buf, "    lea rax, [r14+2]");
+  e(buf, &format!("    mov [rbp+{}], rax", w_ciphers_off));
+  e(buf, "    call .Ldtac_vec16_len");
+  e(buf, &format!("    mov [rbp+{}], rax", w_ciphers_len));
+  e(buf, "    test rax, 1");
+  e(buf, sa_base::__INTERN_133);
+  // compression vec8
+  e(buf, sa_base::__INTERN_1840);
+  e(buf, &format!("    mov qword ptr [rbp+{}], 0", w_sig_len));
+  e(buf, &format!("    mov qword ptr [rbp+{}], 0", w_grp_len));
+  // extensions optional
+  e(buf, &format!("    mov rax, [rbp+{}]", w_ch_len));
+  e(buf, TD_0047); // src 7919..7924
+  e(buf, &format!("    cmp r15, [rbp+{}]", w_ch_len));
+  e(buf, "    jbe .Ldtac_ext");
+  e(buf, &format!("    mov r15, [rbp+{}]", w_ch_len));
+  e(buf, TD_0048); // src 7928..7949
+  e(buf, &format!("    mov [rbp+{}], r14", w_sig_off));
+  e(buf, sa_base::__INTERN_1093);
+  e(buf, &format!("    mov [rbp+{}], rax", w_sig_len));
+  e(buf, "    jmp .Ldtac_ext_next");
+  e(buf, ".Ldtac_ext_grp:");
+  e(buf, &format!("    mov [rbp+{}], r14", w_grp_off));
+  e(buf, sa_base::__INTERN_1093);
+  e(buf, &format!("    mov [rbp+{}], rax", w_grp_len));
+  e(buf, ".Ldtac_ext_next:");
+  e(buf, "    add r14, [rbp+600]");
+  e(buf, "    jmp .Ldtac_ext_loop");
+  // cookie verify
+  e(buf, ".Ldtac_cookie:");
+  e(buf, &format!("    cmp qword ptr [rbp+{}], 32", w_cookie_len));
+  e(buf, "    jne .Ldtac_hvr");
+  // msg = peer16 || 0 || crandom32 at sc_tmp
+  e(buf, &format!("    lea rdi, [rbp+{}]", sc_tmp));
+  e(buf, &format!("    lea rsi, [rbp+{}]", w_peer));
+  e(buf, sa_base::__INTERN_1054);
+  e(buf, sa_base::__INTERN_10);
+  e(buf, &format!("    mov byte ptr [rbp+{}], 0", (sc_tmp + 16)));
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 17)));
+  e(buf, &format!("    lea rsi, [rbp+{}]", w_crandom));
+  e(buf, sa_base::__INTERN_56);
+  e(buf, sa_base::__INTERN_10);
+  e(buf, &format!("    lea rdi, [rbp+{}]", w_secret));
+  e(buf, sa_base::__INTERN_670);
+  e(buf, &format!("    lea rdx, [rbp+{}]", sc_tmp));
+  e(buf, sa_base::__INTERN_2034);
+  e(buf, &format!("    lea r8, [rbp+{}]", (sc_tmp + 64)));
+  e(buf, sa_base::__INTERN_1951);
+  e(buf, &format!("    lea rsi, [rbp+{}]", w_ch));
+  e(buf, &format!("    add rsi, [rbp+{}]", w_cookie_off));
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 64)));
+  e(buf, TD_0049); // src 7984..7987
+  e(buf, &format!("    mov qword ptr [rbp+{}], 1", w_ch_ok));
+  e(buf, "    jmp .Ldtac_p1");
+  // HelloVerifyRequest
+  e(buf, ".Ldtac_hvr:");
+  e(buf, &format!("    lea rdi, [rbp+{}]", sc_tmp));
+  e(buf, &format!("    lea rsi, [rbp+{}]", w_peer));
+  e(buf, sa_base::__INTERN_1054);
+  e(buf, sa_base::__INTERN_10);
+  e(buf, &format!("    mov byte ptr [rbp+{}], 0", (sc_tmp + 16)));
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 17)));
+  e(buf, &format!("    lea rsi, [rbp+{}]", w_crandom));
+  e(buf, sa_base::__INTERN_56);
+  e(buf, sa_base::__INTERN_10);
+  e(buf, &format!("    lea rdi, [rbp+{}]", w_secret));
+  e(buf, sa_base::__INTERN_670);
+  e(buf, &format!("    lea rdx, [rbp+{}]", sc_tmp));
+  e(buf, sa_base::__INTERN_2034);
+  e(buf, &format!("    lea r8, [rbp+{}]", (sc_tmp + 128)));
+  e(buf, sa_base::__INTERN_1951);
+  // record at sc_tmp+256: 22 feff epoch0 seq, hs type3 seq0, body fe fd 32 cookie
+  e(buf, &format!("    lea rbx, [rbp+{}]", (sc_tmp + 256)));
+  e(buf, TD_0050); // src 8009..8013
+  e(buf, &format!("    mov rax, [rbp+{}]", w_seq0));
+  e(buf, &format!("    inc qword ptr [rbp+{}]", w_seq0));
+  e(buf, TD_0051); // src 8016..8044
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 128)));
+  e(buf, sa_base::__INTERN_56);
+  e(buf, sa_base::__INTERN_10);
+  e(buf, sa_base::__INTERN_67);
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 256)));
+  e(buf, TD_0052); // src 8050..8054
+  // parse helpers: r14=pos in w_ch; fail jumps .Ldtac_fail (rbp frame)
+  e(buf, TD_0053); // src 8056..8059
+  e(buf, &format!("    cmp r14, [rbp+{}]", w_ch_len));
+  e(buf, "    jae .Ldtac_fail");
+  e(buf, &format!("    lea rax, [rbp+{}]", w_ch));
+  e(buf, sa_base::__INTERN_1397);
+  e(buf, "    lea rcx, [r14+1]");
+  e(buf, "    add rcx, rax");
+  e(buf, &format!("    cmp rcx, [rbp+{}]", w_ch_len));
+  e(buf, TD_0054); // src 8067..8070
+  e(buf, &format!("    mov rax, [rbp+{}]", w_ch_len));
+  e(buf, TD_0055); // src 8072..8077
+  e(buf, &format!("    cmp rcx, [rbp+{}]", w_ch_len));
+  e(buf, TD_0056); // src 8079..8082
+  e(buf, &format!("    lea rax, [rbp+{}]", w_ch));
+  e(buf, sa_base::__INTERN_1397);
+  e(buf, "    shl eax, 8");
+  e(buf, &format!("    lea rcx, [rbp+{}]", w_ch));
+  e(buf, "    movzx ecx, byte ptr [rcx+r14+1]");
+  e(buf, "    or eax, ecx");
+  e(buf, sa_base::__INTERN_3);
+  // ---- server flight ----
+  e(buf, ".Ldtac_flight:");
+  // groups check
+  e(buf, &format!("    cmp qword ptr [rbp+{}], 0", w_grp_len));
+  e(buf, "    je .Ldtac_grp_ok");
+  e(buf, &format!("    mov r14, [rbp+{}]", w_grp_off));
+  e(buf, &format!("    mov r15, [rbp+{}]", w_grp_len));
+  e(buf, TD_0057); // src 8097..8107
+  e(buf, &format!("    mov rax, [rbp+{}]", w_grp_off));
+  e(buf, TD_0058); // src 8109..8123
+  // cipher + sigalg by key kind; sigalg fallbacks at rbp+632/640
+  // (server preference base > alt1 > alt2, interp parity)
+  e(buf, "    mov qword ptr [rbp+632], 0");
+  e(buf, "    mov qword ptr [rbp+640], 0");
+  e(buf, &format!("    mov rax, [rbp+{}]", w_ctx));
+  e(buf, TD_0059); // src 8129..8143
+  e(buf, &format!("    mov qword ptr [rbp+{}], 0x0401", w_sigalg));
+  e(buf, TD_0060); // src 8145..8150
+  e(buf, &format!("    mov qword ptr [rbp+{}], 0x0809", w_sigalg));
+  e(buf, TD_0061); // src 8152..8157
+  e(buf, &format!("    mov qword ptr [rbp+{}], 0x0403", w_sigalg));
+  e(buf, TD_0062); // src 8159..8162
+  e(buf, &format!("    mov qword ptr [rbp+{}], 0x0503", w_sigalg));
+  e(buf, TD_0063); // src 8164..8167
+  e(buf, &format!("    mov qword ptr [rbp+{}], 0x0807", w_sigalg));
+  e(buf, ".Ldtac_cipher:");
+  // scan ciphers preferring AES-128/SHA256 suite (interp parity);
+  // AES-256 suites select SHA384 PRF below
+  e(buf, &format!("    mov qword ptr [rbp+{}], 0", w_cipher));
+  e(buf, "    mov qword ptr [rbp+616], 0");
+  e(buf, ".Ldtac_ciph_pass:");
+  e(buf, &format!("    mov r14, [rbp+{}]", w_ciphers_off));
+  e(buf, &format!("    mov rax, [rbp+{}]", w_ciphers_len));
+  e(buf, TD_0064); // src 8177..8192
+  e(buf, &format!("    cmp qword ptr [rbp+{}], 0", w_cipher));
+  e(buf, sa_base::__INTERN_1680);
+  e(buf, "    mov rax, [rbp+592]");
+  e(buf, &format!("    mov [rbp+{}], rax", w_cipher));
+  e(buf, &format!("    mov qword ptr [rbp+{}], 16", w_key_len));
+  e(buf, &format!("    mov qword ptr [rbp+{}], 32", w_hash_len));
+  e(buf, "    jmp .Ldtac_ciph_next");
+  e(buf, ".Ldtac_ciph_256:");
+  e(buf, &format!("    cmp qword ptr [rbp+{}], 0", w_cipher));
+  e(buf, sa_base::__INTERN_1680);
+  e(buf, sa_base::__INTERN_1093);
+  e(buf, &format!("    mov [rbp+{}], rax", w_cipher));
+  e(buf, &format!("    mov qword ptr [rbp+{}], 32", w_key_len));
+  e(buf, &format!("    mov qword ptr [rbp+{}], 48", w_hash_len));
+  e(buf, TD_0065); // src 8207..8210
+  e(buf, &format!("    cmp qword ptr [rbp+{}], 0", w_cipher));
+  e(buf, TD_0066); // src 8212..8217
+  // sigalgs check if present: base hit r12, alt hits rbp+648/656
+  e(buf, "    mov qword ptr [rbp+648], 0");
+  e(buf, "    mov qword ptr [rbp+656], 0");
+  e(buf, &format!("    cmp qword ptr [rbp+{}], 0", w_sig_len));
+  e(buf, "    je .Ldtac_sig_ok");
+  e(buf, &format!("    mov r14, [rbp+{}]", w_sig_off));
+  e(buf, &format!("    mov r15, [rbp+{}]", w_sig_len));
+  e(buf, TD_0067); // src 8225..8235
+  e(buf, &format!("    mov rax, [rbp+{}]", w_sig_off));
+  e(buf, TD_0068); // src 8237..8241
+  e(buf, &format!("    cmp rax, [rbp+{}]", w_sigalg));
+  e(buf, TD_0069); // src 8243..8265
+  e(buf, &format!("    mov [rbp+{}], rax", w_sigalg));
+  e(buf, TD_0070); // src 8267..8273
+  e(buf, &format!("    mov [rbp+{}], rax", w_sigalg));
+  e(buf, ".Ldtac_sig_ok:");
+  // server random + ephemeral
+  e(buf, &format!("    lea rdi, [rbp+{}]", w_srandom));
+  e(buf, TD_0071); // src 8278..8281
+  e(buf, &format!("    lea rdi, [rbp+{}]", w_eph_priv));
+  e(buf, sa_base::__INTERN_670);
+  e(buf, sa_base::__INTERN_1952);
+  e(buf, &format!("    lea rdi, [rbp+{}]", sc_tmp));
+  e(buf, &format!("    lea rsi, [rbp+{}]", w_eph_priv));
+  e(buf, sa_base::__INTERN_667);
+  e(buf, &format!("    mov rax, [rbp+{}]", sc_tmp));
+  e(buf, &format!("    or rax, [rbp+{}]", (sc_tmp + 8)));
+  e(buf, &format!("    or rax, [rbp+{}]", (sc_tmp + 16)));
+  e(buf, &format!("    or rax, [rbp+{}]", (sc_tmp + 24)));
+  e(buf, "    jz .Ldtac_eph_retry");
+  e(buf, &format!("    lea rdi, [rbp+{}]", sc_tmp));
+  e(buf, TD_0072); // src 8294..8303
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 64)));
+  e(buf, &format!("    lea rsi, [rbp+{}]", sc_tmp));
+  e(buf, "    lea rdx, [rip+.Lp_g]");
+  e(buf, sa_base::__INTERN_1900);
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 64)));
+  e(buf, &format!("    lea rsi, [rbp+{}]", w_eph_pub));
+  e(buf, sa_base::__INTERN_1839);
+  e(buf, sa_base::__INTERN_52);
+  e(buf, sa_base::__INTERN_133);
+  // transcript: CH seq1
+  e(buf, sa_base::__INTERN_67);
+  e(buf, sa_base::__INTERN_1137);
+  e(buf, "    mov edx, 1");
+  e(buf, &format!("    mov rcx, [rbp+{}]", w_ch_len));
+  e(buf, TD_0073); // src 8318..8322
+  e(buf, &format!("    lea rsi, [rbp+{}]", w_ch));
+  e(buf, &format!("    mov rdx, [rbp+{}]", w_ch_len));
+  e(buf, TD_0074); // src 8325..8328
+  // SH body at sc_tmp+256, len 49
+  e(buf, &format!("    lea rbx, [rbp+{}]", (sc_tmp + 256)));
+  e(buf, "    mov byte ptr [rbx], 0xfe");
+  e(buf, "    mov byte ptr [rbx+1], 0xfd");
+  e(buf, "    lea rdi, [rbx+2]");
+  e(buf, &format!("    lea rsi, [rbp+{}]", w_srandom));
+  e(buf, sa_base::__INTERN_56);
+  e(buf, sa_base::__INTERN_10);
+  e(buf, "    mov byte ptr [rbx+34], 0");
+  e(buf, &format!("    mov rax, [rbp+{}]", w_cipher));
+  e(buf, TD_0075); // src 8339..8355
+  // append SH record seq1 + transcript
+  e(buf, sa_base::__INTERN_67);
+  e(buf, sa_base::__INTERN_425);
+  e(buf, sa_base::__INTERN_106);
+  e(buf, &format!("    mov rcx, [rbp+{}]", w_seq0));
+  e(buf, &format!("    inc qword ptr [rbp+{}]", w_seq0));
+  e(buf, TD_0076); // src 8362..8372
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 256)));
+  e(buf, TD_0077); // src 8374..8383
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 256)));
+  e(buf, "    mov edx, 51");
+  e(buf, sa_base::__INTERN_862);
+  e(buf, sa_base::__INTERN_889);
+  // cert body at sc_cert: u24 total, entries u24+der (full chain)
+  e(buf, &format!("    mov rax, [rbp+{}]", w_ctx));
+  e(buf, TD_0078); // src 8390..8403
+  e(buf, &format!("    mov rcx, [rbp+{}]", w_ctx));
+  e(buf, TD_0079); // src 8405..8414
+  e(buf, &format!("    lea rbx, [rbp+{}]", sc_cert));
+  e(buf, TD_0080); // src 8416..8432
+  e(buf, &format!("    lea rbx, [rbp+{}]", sc_cert));
+  e(buf, TD_0081); // src 8434..8440
+  // append cert record seq2
+  e(buf, sa_base::__INTERN_67);
+  e(buf, sa_base::__INTERN_425);
+  e(buf, sa_base::__INTERN_106);
+  e(buf, &format!("    mov rcx, [rbp+{}]", w_seq0));
+  e(buf, &format!("    inc qword ptr [rbp+{}]", w_seq0));
+  e(buf, TD_0082); // src 8447..8456
+  e(buf, &format!("    lea rsi, [rbp+{}]", sc_cert));
+  e(buf, TD_0083); // src 8458..8469
+  e(buf, &format!("    lea rsi, [rbp+{}]", sc_cert));
+  e(buf, TD_0084); // src 8471..8475
+  // SKE params at sc_ske: 03 0017 41 pub65 (69B)
+  e(buf, &format!("    lea rbx, [rbp+{}]", sc_ske));
+  e(buf, TD_0085); // src 8478..8482
+  e(buf, &format!("    lea rsi, [rbp+{}]", w_eph_pub));
+  e(buf, "    mov edx, 65");
+  e(buf, sa_base::__INTERN_10);
+  // sign content cr||sr||params at sc_sign (133B)
+  e(buf, &format!("    lea rdi, [rbp+{}]", sc_sign));
+  e(buf, &format!("    lea rsi, [rbp+{}]", w_crandom));
+  e(buf, sa_base::__INTERN_56);
+  e(buf, sa_base::__INTERN_10);
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_sign + 32)));
+  e(buf, &format!("    lea rsi, [rbp+{}]", w_srandom));
+  e(buf, sa_base::__INTERN_56);
+  e(buf, sa_base::__INTERN_10);
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_sign + 64)));
+  e(buf, &format!("    lea rsi, [rbp+{}]", sc_ske));
+  e(buf, "    mov edx, 69");
+  e(buf, sa_base::__INTERN_10);
+  e(buf, &format!("    mov rax, [rbp+{}]", w_ctx));
+  e(buf, TD_0086); // src 8500..8507
+  // ECDSA P-256 sign
+  e(buf, &format!("    lea rdi, [rbp+{}]", sc_tmp));
+  e(buf, sa_base::__INTERN_142);
+  e(buf, sa_base::__INTERN_56);
+  e(buf, sa_base::__INTERN_232);
+  e(buf, &format!("    mov rax, [rbp+{}]", w_ctx));
+  e(buf, TD_0087); // src 8514..8518
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 32)));
+  e(buf, TD_0088); // src 8520..8523
+  e(buf, &format!("    lea rdi, [rbp+{}]", sc_tmp));
+  e(buf, &format!("    lea rsi, [rbp+{}]", sc_sign));
+  e(buf, sa_base::__INTERN_589);
+  e(buf, &format!("    lea rcx, [rbp+{}]", (sc_tmp + 64)));
+  e(buf, "    call sa_ecdsa_p256_sign");
+  e(buf, sa_base::__INTERN_52);
+  e(buf, sa_base::__INTERN_133);
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 128)));
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 64)));
+  e(buf, sa_base::__INTERN_1799);
+  e(buf, sa_base::__INTERN_542);
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 128)));
+  e(buf, sa_base::__INTERN_1967);
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 96)));
+  e(buf, sa_base::__INTERN_1799);
+  e(buf, sa_base::__INTERN_1758);
+  e(buf, &format!("    lea rbx, [rbp+{}]", sc_sig));
+  e(buf, TD_0089); // src 8541..8544
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 128)));
+  e(buf, TD_0090); // src 8546..8551
+  // ECDSA P-384 sign: .Lq_sign hashes SHA384 (0503), DER r/s 48B
+  e(buf, ".Ldtac_sign_ec384:");
+  e(buf, &format!("    lea rdi, [rbp+{}]", sc_tmp));
+  e(buf, sa_base::__INTERN_142);
+  e(buf, sa_base::__INTERN_669);
+  e(buf, sa_base::__INTERN_232);
+  e(buf, &format!("    mov rax, [rbp+{}]", w_ctx));
+  e(buf, TD_0091); // src 8559..8563
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 48)));
+  e(buf, TD_0092); // src 8565..8568
+  e(buf, &format!("    lea rdi, [rbp+{}]", sc_tmp));
+  e(buf, &format!("    lea rsi, [rbp+{}]", sc_sign));
+  e(buf, sa_base::__INTERN_589);
+  e(buf, &format!("    lea rcx, [rbp+{}]", (sc_tmp + 64)));
+  e(buf, "    call .Lq_sign");
+  e(buf, sa_base::__INTERN_52);
+  e(buf, sa_base::__INTERN_133);
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 192)));
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 64)));
+  e(buf, sa_base::__INTERN_669);
+  e(buf, sa_base::__INTERN_1743);
+  e(buf, sa_base::__INTERN_542);
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 192)));
+  e(buf, sa_base::__INTERN_1967);
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 112)));
+  e(buf, sa_base::__INTERN_669);
+  e(buf, sa_base::__INTERN_1743);
+  e(buf, sa_base::__INTERN_1758);
+  e(buf, &format!("    lea rbx, [rbp+{}]", sc_sig));
+  e(buf, TD_0093); // src 8588..8591
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 192)));
+  e(buf, TD_0094); // src 8593..8598
+  // Ed25519 sign: seed at ctx+240, raw 133B content, sig 64B
+  e(buf, ".Ldtac_sign_ed:");
+  e(buf, &format!("    mov rax, [rbp+{}]", w_ctx));
+  e(buf, "    mov rdi, [rax+240]");
+  e(buf, sa_base::__INTERN_46);
+  e(buf, "    jz .Ldtac_fail");
+  e(buf, &format!("    lea rsi, [rbp+{}]", sc_sign));
+  e(buf, sa_base::__INTERN_589);
+  e(buf, &format!("    lea rcx, [rbp+{}]", sc_sig));
+  e(buf, TD_0095); // src 8608..8612
+  // RSA-PSS sign: .Lsw_rsa_pss ctx/content/len/out/hash_code
+  e(buf, ".Ldtac_sign_pss:");
+  e(buf, &format!("    mov rdi, [rbp+{}]", w_ctx));
+  e(buf, &format!("    lea rsi, [rbp+{}]", sc_sign));
+  e(buf, sa_base::__INTERN_589);
+  e(buf, &format!("    lea rcx, [rbp+{}]", sc_sig));
+  e(buf, sa_base::__INTERN_938);
+  e(buf, &format!("    mov rax, [rbp+{}]", w_sigalg));
+  e(buf, TD_0096); // src 8621..8634
+  // RSA PKCS1 v1.5, hash by sigalg 0401/0501/0601
+  e(buf, ".Ldtac_sign_rsa:");
+  e(buf, sa_base::__INTERN_1988);
+  e(buf, "    mov qword ptr [rbp+664], 32");
+  e(buf, &format!("    mov rax, [rbp+{}]", w_sigalg));
+  e(buf, TD_0097); // src 8640..8650
+  e(buf, &format!("    lea rsi, [rbp+{}]", sc_sign));
+  e(buf, sa_base::__INTERN_589);
+  e(buf, &format!("    lea rcx, [rbp+{}]", sc_tmp));
+  e(buf, sa_base::__INTERN_1255);
+  e(buf, &format!("    mov rax, [rbp+{}]", w_ctx));
+  e(buf, TD_0098); // src 8656..8662
+  // EM at sc_tmp+64, len k; T = DigestInfo19 || digest hlen
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 64)));
+  e(buf, "    mov esi, 0xff");
+  e(buf, sa_base::__INTERN_1985);
+  e(buf, sa_base::__INTERN_232);
+  e(buf, &format!("    lea rbx, [rbp+{}]", (sc_tmp + 64)));
+  e(buf, TD_0099); // src 8669..8676
+  e(buf, &format!("    cmp qword ptr [rbp+{}], 0x0501", w_sigalg));
+  e(buf, "    je .Ldtac_rsa_di384");
+  e(buf, &format!("    cmp qword ptr [rbp+{}], 0x0601", w_sigalg));
+  e(buf, TD_0100); // src 8680..8689
+  e(buf, &format!("    lea rsi, [rbp+{}]", sc_tmp));
+  e(buf, "    mov rdx, [rbp+664]");
+  e(buf, sa_base::__INTERN_10);
+  // limbs n sc_tmp+640, em +1152, out +1664 (512 each)
+  e(buf, "    lea rax, [r12+7]");
+  e(buf, "    shr rax, 3");
+  e(buf, sa_base::__INTERN_542);
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 640)));
+  e(buf, &format!("    mov rax, [rbp+{}]", w_ctx));
+  e(buf, TD_0101); // src 8699..8703
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 1152)));
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 64)));
+  e(buf, TD_0102); // src 8706..8709
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 1664)));
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 1152)));
+  e(buf, &format!("    mov rax, [rbp+{}]", w_ctx));
+  e(buf, "    mov rdx, [rax+272]");
+  e(buf, "    mov rcx, [rax+280]");
+  e(buf, &format!("    lea r8, [rbp+{}]", (sc_tmp + 640)));
+  e(buf, "    mov r9, [rbp+592]");
+  e(buf, "    call .Lrsa_bn_modexp");
+  e(buf, &format!("    lea rdi, [rbp+{}]", sc_sig));
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 1664)));
+  e(buf, TD_0103); // src 8720..8723
+  // ske body = params69 || sigalg2 || siglen2 || sig
+  e(buf, &format!("    lea rbx, [rbp+{}]", sc_ske));
+  e(buf, &format!("    mov rax, [rbp+{}]", w_sigalg));
+  e(buf, TD_0104); // src 8727..8734
+  e(buf, &format!("    lea rsi, [rbp+{}]", sc_sig));
+  e(buf, TD_0105); // src 8736..8740
+  // append SKE seq3
+  e(buf, sa_base::__INTERN_67);
+  e(buf, sa_base::__INTERN_425);
+  e(buf, sa_base::__INTERN_106);
+  e(buf, &format!("    mov rcx, [rbp+{}]", w_seq0));
+  e(buf, &format!("    inc qword ptr [rbp+{}]", w_seq0));
+  e(buf, TD_0106); // src 8747..8756
+  e(buf, &format!("    lea rsi, [rbp+{}]", sc_ske));
+  e(buf, TD_0107); // src 8758..8769
+  e(buf, &format!("    lea rsi, [rbp+{}]", sc_ske));
+  e(buf, "    mov rdx, [rbp+608]");
+  e(buf, sa_base::__INTERN_862);
+  e(buf, sa_base::__INTERN_889);
+  // SHD seq4 empty
+  e(buf, sa_base::__INTERN_67);
+  e(buf, sa_base::__INTERN_425);
+  e(buf, sa_base::__INTERN_106);
+  e(buf, &format!("    mov rcx, [rbp+{}]", w_seq0));
+  e(buf, &format!("    inc qword ptr [rbp+{}]", w_seq0));
+  e(buf, TD_0108); // src 8780..8793
+  // send flight
+  e(buf, sa_base::__INTERN_67);
+  e(buf, &format!("    lea rsi, [rbp+{}]", w_flight));
+  e(buf, &format!("    mov rdx, [rbp+{}]", w_flen));
+  e(buf, "    call .Ldt_send_ws");
+  e(buf, sa_base::__INTERN_52);
+  e(buf, sa_base::__INTERN_133);
+  // phase 3
+  e(buf, &format!("    mov qword ptr [rbp+{}], 0", w_attempts));
+  e(buf, ".Ldtac_p3:");
+  e(buf, &format!("    cmp qword ptr [rbp+{}], 0", w_fin_len));
+  e(buf, "    je .Ldtac_p3_wait");
+  e(buf, &format!("    cmp qword ptr [rbp+{}], 0", w_cke_len));
+  e(buf, "    jne .Ldtac_derive");
+  e(buf, ".Ldtac_p3_wait:");
+  e(buf, &format!("    inc qword ptr [rbp+{}]", w_attempts));
+  e(buf, &format!("    cmp qword ptr [rbp+{}], 60", w_attempts));
+  e(buf, TD_0109); // src 8811..8817
+  e(buf, &format!("    lea rsi, [rbp+{}]", w_flight));
+  e(buf, &format!("    mov rdx, [rbp+{}]", w_flen));
+  e(buf, TD_0110); // src 8820..8827
+  e(buf, &format!("    mov rax, [rbp+{}]", w_recv_len));
+  e(buf, sa_base::__INTERN_1806);
+  e(buf, sa_base::__INTERN_1975);
+  e(buf, sa_base::__INTERN_1978);
+  e(buf, &format!("    lea rbx, [rbp+{}]", w_recv));
+  e(buf, TD_0111); // src 8833..8842
+  e(buf, &format!("    cmp rcx, [rbp+{}]", w_recv_len));
+  e(buf, sa_base::__INTERN_1978);
+  // epoch
+  e(buf, TD_0112); // src 8846..8860
+  e(buf, &format!("    mov qword ptr [rbp+{}], 1", w_ccs));
+  e(buf, TD_0113); // src 8862..8869
+  // epoch0 handshake messages
+  e(buf, TD_0114); // src 8871..8876
+  e(buf, &format!("    lea rbx, [rbp+{}]", w_recv));
+  e(buf, TD_0115); // src 8878..8895
+  e(buf, &format!("    lea rdi, [rbp+{}]", w_ch));
+  e(buf, &format!("    lea rsi, [rbp+{}]", w_seen_ch));
+  e(buf, &format!("    lea rdx, [rbp+{}]", w_frag_ch));
+  e(buf, TD_0116); // src 8899..8904
+  // retransmitted CH complete: resend flight
+  e(buf, sa_base::__INTERN_67);
+  e(buf, &format!("    lea rsi, [rbp+{}]", w_flight));
+  e(buf, &format!("    mov rdx, [rbp+{}]", w_flen));
+  e(buf, TD_0117); // src 8909..8913
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 256)));
+  e(buf, &format!("    lea rsi, [rbp+{}]", w_seen_cke));
+  e(buf, &format!("    lea rdx, [rbp+{}]", w_frag_cke));
+  e(buf, TD_0118); // src 8917..8922
+  e(buf, &format!("    mov rax, [rbp+{}]", (w_frag_cke + 16)));
+  e(buf, &format!("    mov [rbp+{}], rax", w_cke_len));
+  e(buf, TD_0119); // src 8925..8932
+  e(buf, &format!("    mov [rbp+{}], rax", w_fin_len));
+  // seq48
+  e(buf, TD_0120); // src 8935..8953
+  e(buf, &format!("    mov [rbp+{}], rax", w_fin_seq));
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 512)));
+  e(buf, TD_0121); // src 8956..8962
+  // derive keys
+  e(buf, ".Ldtac_derive:");
+  e(buf, &format!("    cmp qword ptr [rbp+{}], 0", w_ccs));
+  e(buf, sa_base::__INTERN_1903);
+  e(buf, &format!("    cmp qword ptr [rbp+{}], 66", w_cke_len));
+  e(buf, sa_base::__INTERN_395);
+  e(buf, &format!("    cmp byte ptr [rbp+{}], 65", (sc_tmp + 256)));
+  e(buf, sa_base::__INTERN_395);
+  e(buf, &format!("    cmp byte ptr [rbp+{}], 4", (sc_tmp + 257)));
+  e(buf, sa_base::__INTERN_395);
+  // client point jac at sc_tmp+1024, validate on curve
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 1024)));
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 258)));
+  e(buf, sa_base::__INTERN_667);
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 1056)));
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 290)));
+  e(buf, sa_base::__INTERN_667);
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 1088)));
+  e(buf, sa_base::__INTERN_142);
+  e(buf, sa_base::__INTERN_56);
+  e(buf, sa_base::__INTERN_232);
+  e(buf, &format!("    mov qword ptr [rbp+{}], 1", (sc_tmp + 1088)));
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 1024)));
+  e(buf, TD_0122); // src 8986..8989
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 1056)));
+  e(buf, TD_0123); // src 8991..8994
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 1120)));
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 1024)));
+  e(buf, "    call .Lp_rhs");
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 1152)));
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 1056)));
+  e(buf, &format!("    lea rdx, [rbp+{}]", (sc_tmp + 1056)));
+  e(buf, "    call .Lp_mulmod");
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 1120)));
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 1152)));
+  e(buf, "    call .Lp_cmp");
+  e(buf, sa_base::__INTERN_12);
+  e(buf, sa_base::__INTERN_133);
+  // shared = eph_priv * client point
+  e(buf, &format!("    lea rdi, [rbp+{}]", sc_tmp));
+  e(buf, &format!("    lea rsi, [rbp+{}]", w_eph_priv));
+  e(buf, sa_base::__INTERN_667);
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 1184)));
+  e(buf, &format!("    lea rsi, [rbp+{}]", sc_tmp));
+  e(buf, &format!("    lea rdx, [rbp+{}]", (sc_tmp + 1024)));
+  e(buf, sa_base::__INTERN_1900);
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 1184)));
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 1280)));
+  e(buf, sa_base::__INTERN_1839);
+  e(buf, sa_base::__INTERN_52);
+  e(buf, sa_base::__INTERN_133);
+  e(buf, &format!("    lea rdi, [rbp+{}]", w_premaster));
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 1281)));
+  e(buf, sa_base::__INTERN_56);
+  e(buf, sa_base::__INTERN_10);
+  // transcript += CKE seq2
+  e(buf, sa_base::__INTERN_67);
+  e(buf, "    mov esi, 16");
+  e(buf, "    mov edx, 2");
+  e(buf, &format!("    mov rcx, [rbp+{}]", w_cke_len));
+  e(buf, sa_base::__INTERN_862);
+  e(buf, "    call .Ldt_hs_hdr");
+  e(buf, sa_base::__INTERN_67);
+  e(buf, &format!("    lea rsi, [rbp+{}]", (sc_tmp + 256)));
+  e(buf, &format!("    mov rdx, [rbp+{}]", w_cke_len));
+  e(buf, sa_base::__INTERN_862);
+  e(buf, sa_base::__INTERN_889);
+  // master secret PRF seed at sc_tmp+1408
+  e(buf, &format!("    lea rdi, [rbp+{}]", (sc_tmp + 1408)));
+        emit_dtls_server_asm_part2(buf, w_fd, w_out, w_seq0, w_peer, w_connected, w_crandom, w_srandom, w_key_len, w_tlen, w_fin_len, w_fin_seq, w_master, w_keyblk, w_premaster, w_hash_len, w_sess, w_trans, w_final, sc_tmp, s_fd, s_peer, s_connected, s_dead, s_key_r, s_iv_r, s_key_w, s_iv_w, s_key_len, s_seq_w, s_seq_r, s_plain_len, s_plain_off, s_final_len, s_final, s_plain, sess_magic);
+    }

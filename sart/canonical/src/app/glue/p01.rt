@@ -1,0 +1,389 @@
+// sart round17 line5 regen: app::glue piece 1/46
+use super::*;
+use std::collections::HashMap;
+use sa_base::{capability, release_prov,
+              sa_types, syntax, trap, util};
+use sa_front::{cap_contract, flattener,
+               referee};
+use sa_opt::{constprop_asm, dataflow,
+             dataflow2, dce, inline_asm};
+use sa_emit::{builtins, emit_function,
+              sa_regalloc, ALLOC_OUTLINE_ASM,
+              BUILTIN_EXTERNS_RAW,
+              CLEAR_OUTLINE_ASM,
+              RUNTIME_ALIAS_ASM, TAIL_ASM,
+              USAGE_TEXT, VERSION_STRING};
+use sa_interp::interp;
+use crate::{emit_wasm, sla_front};
+
+// Parallel-batch flag (round10 thread2 via round11 thread1): true
+// when the oracle would fork workers (--jobs > 1, or >1 file with
+// default jobs); emit errors there are silent rc1 per unit, other
+// units build. Serial (single file / --jobs 1) prints and aborts.
+pub static BATCH_PARALLEL: std::sync::Mutex<bool> =
+    std::sync::Mutex::new(false);
+
+// sart round11 (2027-01-01) thread6/8: sa_regalloc conversion,
+// part A of 4. Source (read-only): sart-wt/lib/sa_regalloc.ml
+// (2466 lines) lines 1-868: env gates/globals, registers, line
+// parse/render, slot/opinfo memos, reg_rw effects, CFG helpers,
+// register liveness, zero_pass, make_cand, fwd_pass, dse_pass.
+// --strip density tier: post-emission pass over one function's
+// Intel-syntax text (slot forwarding, dead slot stores, register
+// copy propagation, promotion, frame/peep passes in parts B-D).
+// Type mapping: OCaml int -> i64, string array -> Vec<String>,
+// line array -> Vec<Line>, Hashtbl -> HashMap, ref globals ->
+// Mutex statics. Line carries a uid so optimize's physical-
+// equality change check (==) is reproduced exactly: clones keep
+// the uid, mk/parse mint a fresh one, promote's in-place rewrite
+// keeps it. Per-line info cache is dropped: info_of recomputes
+// from the global opinfo memo, and a promoted operand (plain
+// register name) recomputes to exactly the prebuilt reg_opinfo
+// entry the OCaml patches in (source 1379-1382 comment).
+// Default immutable; let mut only where OCaml has ref/mutable.
+
+pub fn env_is(name: &str, val: &str) -> bool {
+    match std::env::var(name) { Ok(v) => v == val, Err(_) => false }
+}
+pub fn env_set(name: &str) -> bool {
+    match std::env::var(name) { Ok(v) => v != "" && v != "0", Err(_) => false }
+}
+pub fn now_s() -> f64 {
+    match std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_secs_f64(),
+        Err(_) => 0.0,
+    }
+}
+pub fn heap_bytes() -> i64 {
+    match std::env::var(sa_base::__INTERN_2246) {
+        Ok(v) if v != "" => {
+            match parse_ocaml_int(&v) {
+                Some(mb) if mb >= 4 && mb <= 8192 => mb * 1048576,
+                _ => emit_error_exit(format!(
+                    "SA_HEAP_MB must be an integer in 4..8192, got {}", v)),
+            }
+        }
+        _ => 268435456,
+    }
+}
+pub fn str_contains(v: &Vec<String>, s: &str) -> bool {
+    let mut i: usize = 0;
+    while i < v.len() { if v[i] == s { return true; } i += 1; }
+    false
+}
+pub fn cannot_open_exit(path: &str, e: &std::io::Error) -> ! {
+    // OCaml Sys_error msg form: "<path>: <strerror>" (probed).
+    match std::fs::metadata(path) {
+        Err(_) => eprintln!(
+            "error: cannot open '{}': {}: No such file or directory",
+            path, path),
+        Ok(md) if md.is_dir() => eprintln!(
+            "error: cannot open '{}': {}: Is a directory", path, path),
+        _ => eprintln!("error: cannot open '{}': {}", path, e),
+    }
+    std::process::exit(1)
+}
+pub fn err2(msg: String) -> ! {
+    eprintln!("error: {}", msg);
+    std::process::exit(2)
+}
+pub fn emit_error_exit(msg: String) -> ! {
+    if !*sa_base::trap::BATCH_MODE.lock() {
+        eprintln!("error: build-asm: {}", msg);
+    }
+    std::process::exit(1)
+}
+pub fn parse_ocaml_int(v: &str) -> Option<i64> {
+    let b = v.as_bytes();
+    if b.is_empty() { return None; }
+    let mut i: usize = 0;
+    let mut neg = false;
+    if b[0] == 43 { i = 1; }
+    else if b[0] == 45 { neg = true; i = 1; }
+    if i >= b.len() { return None; }
+    let mut radix: i64 = 10;
+    if i + 1 < b.len() && b[i] == 48
+        && (b[i + 1] == 120 || b[i + 1] == 88) { radix = 16; i += 2; }
+    else if i + 1 < b.len() && b[i] == 48
+        && (b[i + 1] == 111 || b[i + 1] == 79) { radix = 8; i += 2; }
+    else if i + 1 < b.len() && b[i] == 48
+        && (b[i + 1] == 98 || b[i + 1] == 66) { radix = 2; i += 2; }
+    if i >= b.len() { return None; }
+    let mut acc: i64 = 0;
+    let mut any = false;
+    while i < b.len() {
+        let c = b[i];
+        if c == 95 { i += 1; continue; }
+        let d: i64 = if c >= 48 && c <= 57 { (c - 48) as i64 }
+            else if c >= 97 && c <= 102 { (c - 87) as i64 }
+            else if c >= 65 && c <= 70 { (c - 55) as i64 }
+            else { return None; };
+        if d >= radix { return None; }
+        any = true;
+        acc = match acc.checked_mul(radix) {
+            Some(x) => match x.checked_add(d) {
+                Some(y) => y, None => return None },
+            None => return None,
+        };
+        i += 1;
+    }
+    if !any { return None; }
+    Some(if neg { -acc } else { acc })
+}
+
+pub fn pure_callees(m: &syntax::Module) -> HashMap<String, bool> {
+    let mut impure: HashMap<String, bool> = HashMap::new();
+    let mut callers: HashMap<String, Vec<String>> = HashMap::new();
+    let mut si: usize = 0;
+    while si < m.sigs.len() {
+        let fsig = &m.sigs[si];
+        let candidate = syntax::has_body(fsig)
+            && (fsig.fkind == sa_types::FuncKind::Normal
+                || fsig.fkind == sa_types::FuncKind::Exported);
+        if !candidate {
+            impure.insert(fsig.fname.clone(), true);
+        } else {
+            let (lo, hi) = syntax::func_range(m, fsig);
+            let mut i = lo;
+            while i < hi {
+                match &m.insts[i as usize].body {
+                    syntax::Body::Call_indirect { .. }
+                    | syntax::Body::Native(_) => {
+                        impure.insert(fsig.fname.clone(), true);
+                    }
+                    syntax::Body::Call { func, .. } => {
+                        let ok = match syntax::find_sig_pos(m, func) {
+                            Some(p) => {
+                                let cs = &m.sigs[p];
+                                syntax::has_body(cs)
+                                && (cs.fkind == sa_types::FuncKind::Normal
+                                    || cs.fkind == sa_types::FuncKind::Exported)
+                            }
+                            None => false,
+                        };
+                        if ok {
+                            match callers.get_mut(func) {
+                                Some(v) => v.push(fsig.fname.clone()),
+                                None => {
+                                    callers.insert(func.clone(),
+                                        vec![fsig.fname.clone()]);
+                                }
+                            }
+                        } else {
+                            impure.insert(fsig.fname.clone(), true);
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+        }
+        si += 1;
+    }
+    let mut queue: Vec<String> = Vec::new();
+    for (k, _) in impure.iter() { queue.push(k.clone()); }
+    while queue.len() > 0 {
+        let n = queue.pop().unwrap();
+        let cs = match callers.get(&n) {
+            Some(v) => v.clone(),
+            None => Vec::new(),
+        };
+        let mut i: usize = 0;
+        while i < cs.len() {
+            if !impure.contains_key(&cs[i]) {
+                impure.insert(cs[i].clone(), true);
+                queue.push(cs[i].clone());
+            }
+            i += 1;
+        }
+    }
+    let mut pure: HashMap<String, bool> = HashMap::new();
+    let mut si2: usize = 0;
+    while si2 < m.sigs.len() {
+        let fsig = &m.sigs[si2];
+        let candidate = syntax::has_body(fsig)
+            && (fsig.fkind == sa_types::FuncKind::Normal
+                || fsig.fkind == sa_types::FuncKind::Exported);
+        if candidate && !impure.contains_key(&fsig.fname) {
+            pure.insert(fsig.fname.clone(), true);
+        }
+        si2 += 1;
+    }
+    pure
+}
+
+
+// mode: 0=Whole 1=Object 2=Runtime; link dynamic bool.
+pub fn shipping_opts(m: &syntax::Module, dynamic: bool, object_mode: bool,
+                 crate_ns: &Option<String>) -> emit_function::EmitOpts {
+    let mut o = emit_function::emit_opts_default();
+    o.dynamic = dynamic;
+    o.object_mode = object_mode;
+    o.crate_namespace = crate_ns.clone();
+    o.alloc_inline = !env_set("SA_NO_ALLOC_INLINE");
+    o.flush_elide = !env_set("SA_NO_FLUSH_ELIDE");
+    o.modify_inline = !env_set("SA_NO_MODIFY_INLINE");
+    o.tick_dec_mem = !env_is("SA_TICK_DEC_MEM", "0");
+    o.word_copy = !env_is("SA_WORD_COPY", "0");
+    o.exn_check = !env_is("SA_EXN_CHECK", "0");
+    o.bool_tag = !env_is("SA_BOOL_TAG", "0");
+    o.alloc_st_mode = if env_set("SA_NO_ALLOC_ST_INLINE") {
+        emit_function::AllocStMode::Off
+    } else if env_is(sa_base::__INTERN_456, "all")
+        || env_is(sa_base::__INTERN_456, "1") {
+        emit_function::AllocStMode::All
+    } else if env_is(sa_base::__INTERN_456, "loop") {
+        emit_function::AllocStMode::Loop
+    } else if env_is(sa_base::__INTERN_456, sa_base::__INTERN_2064)
+        || env_is(sa_base::__INTERN_456, "0") {
+        emit_function::AllocStMode::Off
+    } else { emit_function::AllocStMode::Hot };
+    emit_function::set_alloc_st_census_on(env_set("SA_ALLOC_ST_CENSUS"));
+    emit_function::alloc_st_census_reset();
+    o.alloc_die_on = env_is(sa_base::__INTERN_2159, "1");
+    o.zero_elide_on = !env_is(sa_base::__INTERN_1233, "0")
+        && (env_is(sa_base::__INTERN_392, "1") || env_is(sa_base::__INTERN_1233, "1"));
+    o.constprop = constprop_asm::enabled();
+    o.mem2reg_on = !env_is(sa_base::__INTERN_1853, "0");
+    o.index_fusion_on = !env_is("SA_INDEX_FUSION", "0");
+    o.heap_bytes = if object_mode { 268435456 } else { heap_bytes() };
+    o.imm32_mov_on = env_is(sa_base::__INTERN_1688, "1");
+    o.memcpy_call_on = env_is(sa_base::__INTERN_2096, "1");
+    o.slot_share = env_is(sa_base::__INTERN_2128, "1");
+    o.cs_preserve_all = sa_regalloc::cs_preserve_all()
+        && (env_is(sa_base::__INTERN_392, "1")
+            || env_is(sa_base::__INTERN_2095, "1"));
+    o.pure_callees = if object_mode || dynamic || true {
+        pure_callees(m) } else { HashMap::new() };
+    o
+}
+
+pub fn valid_crate_namespace(ns: &str) -> bool {
+    let b = ns.as_bytes();
+    if b.len() == 0 { return false; }
+    let c0 = b[0];
+    if !((c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122) || c0 == 95) {
+        return false;
+    }
+    let mut i: usize = 1;
+    while i < b.len() {
+        let c = b[i];
+        if !((c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+             || (c >= 48 && c <= 57) || c == 95) { return false; }
+        i += 1;
+    }
+    true
+}
+
+// data/bss tail for whole/runtime: TAIL_ASM is whole/static;
+// dynamic flips sa_heap_mt, adds __dso_handle (before gnu-stack)
+// and the five dyn state skips after sa_str_intern, exactly the
+// conditional lines in emit_asm_to 146434-146720. TAIL_ASM
+// carries the tui slots (146577: only if tui_needed); strip them
+// when batch7 reported no tui. (round7: all builtins spliced)
+pub fn tail_asm(dynamic: bool, tui_needed: bool) -> String {
+    let mut out = String::from("");
+    for line in TAIL_ASM.split('\n') {
+        if line.is_empty() { continue; }
+        if !tui_needed && (line.starts_with("sa_tui_slots:")
+                           || line.starts_with("sa_tui_next:")) {
+            continue;
+        }
+        if !dynamic {
+            out.push_str(line);
+            out.push_str("\n");
+            continue;
+        }
+        if line == "    .section .note.GNU-stack,\"\",@progbits" {
+            out.push_str(sa_base::__INTERN_1637);
+            out.push_str("    .globl __dso_handle\n");
+            out.push_str("    .hidden __dso_handle\n");
+            out.push_str("__dso_handle: .quad __dso_handle\n");
+            out.push_str(line);
+            out.push_str("\n");
+        } else if line == "sa_heap_mt: .quad 0" {
+            out.push_str("sa_heap_mt: .quad 1\n");
+        } else {
+            out.push_str(line);
+            out.push_str("\n");
+            if line.starts_with("sa_str_intern:") {
+                out.push_str("sa_kr_state: .skip 64\n");
+                out.push_str("sa_quic_state: .skip 1736\n");
+                out.push_str("sa_quic_syms: .skip 488\n");
+                out.push_str("sa_ts_state: .skip 384\n");
+                out.push_str("sa_dlcodec_state: .skip 128\n");
+            }
+        }
+    }
+    out
+}
+
+// Shared word-copy helpers (emit_asm_to 145696-145793): emitted
+// once per unit only when a >=12-pair Load/Store run exists in
+// the module (pre-scan approximate, crosses function boundaries).
+pub fn word_copy_run(m: &syntax::Module, j0: usize) -> i64 {
+    let a = &m.insts;
+    let na = a.len();
+    let mut j = j0;
+    let mut n: i64 = 0;
+    let mut src = String::from("");
+    let mut dst = String::from("");
+    let mut step: i64 = 0;
+    let mut delta: i64 = 0;
+    loop {
+        if j + 1 >= na { return n; }
+        let pair = match (&a[j].body, &a[j + 1].body) {
+            (syntax::Body::Load { dst: t, base: s2, offset: o,
+                                  ty, is_take },
+             syntax::Body::Store { base: d2, offset: o2, value,
+                                   ty: sty, .. })
+                if *ty == sa_types::PrimType::I64 && !*is_take
+                   && *sty == Some(sa_types::PrimType::I64)
+                   && match value {
+                       syntax::Value::Reg(t2) => t2 == t,
+                       _ => false,
+                   }
+                   && (n == 0 || (*s2 == src && *d2 == dst
+                                  && *o2 - *o == delta)) =>
+                Some((s2.clone(), d2.clone(), *o, *o2)),
+            _ => None,
+        };
+        match pair {
+            None => return n,
+            Some((s2, d2, o, o2)) => {
+                if n == 0 {
+                    src = s2; dst = d2; delta = o2 - o;
+                    j += 2; n = 1;
+                } else if n == 1 {
+                    let po = match &a[j - 2].body {
+                        syntax::Body::Load { offset, .. } => *offset,
+                        _ => o,
+                    };
+                    let st = o - po;
+                    if st == 8 || st == -8 {
+                        step = st; j += 2; n = 2;
+                    } else { return n; }
+                } else {
+                    let po = match &a[j - 2].body {
+                        syntax::Body::Load { offset, .. } => *offset,
+                        _ => o,
+                    };
+                    if o - po == step { j += 2; n += 1; }
+                    else { return n; }
+                }
+            }
+        }
+    }
+}
+
+pub fn word_copy_needed(m: &syntax::Module) -> bool {
+    let mut j: usize = 0;
+    while j < m.insts.len() {
+        if word_copy_run(m, j) >= 12 { return true; }
+        j += 1;
+    }
+    false
+}
+
+pub const WORD_COPY_ASM: &str = ".Lsa_word_copy_fwd:\n    cmp edx, 4\n    jb .Lsa_wc_fwd_tail\n.Lsa_wc_fwd4:\n    mov r8, [rax]\n    mov [rcx], r8\n    mov r8, [rax + 8]\n    mov [rcx + 8], r8\n    mov r8, [rax + 16]\n    mov [rcx + 16], r8\n    mov r8, [rax + 24]\n    mov [rcx + 24], r8\n    add rax, 32\n    add rcx, 32\n    sub edx, 4\n    cmp edx, 4\n    jae .Lsa_wc_fwd4\n.Lsa_wc_fwd_tail:\n    test edx, edx\n    je .Lsa_wc_ret\n.Lsa_wc_fwd1:\n    mov r8, [rax]\n    mov [rcx], r8\n    add rax, 8\n    add rcx, 8\n    dec edx\n    jne .Lsa_wc_fwd1\n.Lsa_wc_ret:\n    ret\n.Lsa_word_copy_rev:\n    cmp edx, 4\n    jb .Lsa_wc_rev_tail\n.Lsa_wc_rev4:\n    mov r8, [rax]\n    mov [rcx], r8\n    mov r8, [rax - 8]\n    mov [rcx - 8], r8\n    mov r8, [rax - 16]\n    mov [rcx - 16], r8\n    mov r8, [rax - 24]\n    mov [rcx - 24], r8\n    sub rax, 32\n    sub rcx, 32\n    sub edx, 4\n    cmp edx, 4\n    jae .Lsa_wc_rev4\n.Lsa_wc_rev_tail:\n    test edx, edx\n    je .Lsa_wc_ret\n.Lsa_wc_rev1:\n    mov r8, [rax]\n    mov [rcx], r8\n    sub rax, 8\n    sub rcx, 8\n    dec edx\n    jne .Lsa_wc_rev1\n    ret\n";

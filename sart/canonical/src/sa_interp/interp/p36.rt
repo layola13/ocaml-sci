@@ -1,0 +1,741 @@
+// sart round17 line5 regen: sa_interp::interp piece 36/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+pub fn r8_conn_snapshot(ssl: *mut u8, ctx: *mut u8, fd: i32,
+                    hello: Vec<u8>) -> R8TlsConn {
+    unsafe {
+        let version = r8_cstr_read(SSL_get_version(ssl));
+        let cipher_ptr = SSL_get_current_cipher(ssl);
+        let cipher = if cipher_ptr.is_null() {
+            String::new()
+        } else {
+            r8_cstr_read(SSL_CIPHER_get_name(cipher_ptr))
+        };
+        let mut alpn_data: *const u8 = std::ptr::null();
+        let mut alpn_len: u32 = 0;
+        SSL_get0_alpn_selected(ssl, &mut alpn_data, &mut alpn_len);
+        let mut alpn_v: Vec<u8> = Vec::new();
+        if !alpn_data.is_null() {
+            let mut i: usize = 0;
+            while i < alpn_len as usize {
+                alpn_v.push(
+                    *((alpn_data as usize + i) as *const u8));
+                i += 1;
+            }
+        }
+        R8TlsConn {
+            ssl: ssl as i64,
+            ctx: ctx as i64,
+            fd: fd,
+            dead: false,
+            version: version,
+            cipher: cipher,
+            alpn: String::from_utf8_lossy(&alpn_v).into_owned(),
+            hello: hello,
+            peer_ders: r8_peer_ders(ssl),
+            verify_result: SSL_get_verify_result(ssl),
+        }
+    }
+}
+
+pub fn r8_tls_close_conn(conn: &R8TlsConn) {
+    unsafe {
+        if conn.ssl != 0 {
+            if !conn.dead {
+                SSL_shutdown(conn.ssl as *mut u8);
+            }
+            SSL_free(conn.ssl as *mut u8);
+        }
+        if conn.ctx != 0 {
+            SSL_CTX_free(conn.ctx as *mut u8);
+        }
+        if conn.fd >= 0 {
+            close(conn.fd);
+        }
+    }
+}
+
+pub fn r8_tls_read_conn(conn: &R8TlsConn, cap: usize)
+    -> Result<Vec<u8>, i64> {
+    let mut buf: Vec<u8> = vec![0u8; cap];
+    let n = unsafe {
+        SSL_read(conn.ssl as *mut u8, buf.as_mut_ptr(),
+                 cap as i32)
+    };
+    if n > 0 {
+        buf.truncate(n as usize);
+        Ok(buf)
+    } else if n == 0 {
+        Ok(Vec::new())
+    } else {
+        Err(-5)
+    }
+}
+
+pub fn r8_tls_write_conn(conn: &R8TlsConn, data: &Vec<u8>)
+    -> Result<i64, i64> {
+    let mut sent: usize = 0;
+    while sent < data.len() {
+        let n = unsafe {
+            SSL_write(conn.ssl as *mut u8,
+                      data[sent..].as_ptr(),
+                      (data.len() - sent) as i32)
+        };
+        if n <= 0 {
+            return Err(-5);
+        }
+        sent += n as usize;
+    }
+    Ok(sent as i64)
+}
+
+// shaped profile (lib/shaped_profile.ml resolve subset)
+pub fn r8_shaped_cfg(host: &Vec<u8>, profile: &Vec<u8>)
+    -> Result<R8EffCfg, i64> {
+    let mut eff = r8_eff_default(host);
+    if profile.is_empty() {
+        return Ok(eff);
+    }
+    let doc = match r8_json_parse(profile) {
+        Some(v @ R8Json::Obj(_)) => v,
+        _ => return Err(-22),
+    };
+    let known: Vec<&str> = vec!["preset", "alpn", sa_base::__INTERN_2171,
+        "ciphers", sa_base::__INTERN_1141, "sigalgs", sa_base::__INTERN_2231,
+        sa_base::__INTERN_2230, "ca_file", "ca_pem", "sni", sa_base::__INTERN_2238,
+        sa_base::__INTERN_2286, sa_base::__INTERN_2359, sa_base::__INTERN_1859,
+        "session", "grease", sa_base::__INTERN_2269];
+    if let R8Json::Obj(m) = &doc {
+        for (k, _) in m.iter() {
+            let ks = String::from_utf8_lossy(k).into_owned();
+            if !known.contains(&ks.as_str()) {
+                return Err(-22);
+            }
+        }
+    }
+    let mut bad = false;
+    let mut str_opt = |key: &str, bad: &mut bool|
+        -> Option<Vec<u8>> {
+        match r8_json_get(&doc, key) {
+            None | Some(R8Json::Null) => None,
+            Some(R8Json::Str(v)) => Some(v.clone()),
+            Some(_) => {
+                *bad = true;
+                None
+            }
+        }
+    };
+    let preset = str_opt("preset", &mut bad);
+    let ciphersuites = str_opt(sa_base::__INTERN_2171, &mut bad);
+    let _ciphers = str_opt("ciphers", &mut bad);
+    let groups = str_opt(sa_base::__INTERN_1141, &mut bad);
+    let sigalgs = str_opt("sigalgs", &mut bad);
+    let min_version = str_opt(sa_base::__INTERN_2231, &mut bad);
+    let max_version = str_opt(sa_base::__INTERN_2230, &mut bad);
+    let ca_file = str_opt("ca_file", &mut bad);
+    let ca_pem = str_opt("ca_pem", &mut bad);
+    let sni = str_opt("sni", &mut bad);
+    let verify_host = str_opt(sa_base::__INTERN_2238, &mut bad);
+    let cert_file = str_opt(sa_base::__INTERN_2286, &mut bad);
+    let key_file = str_opt(sa_base::__INTERN_2359, &mut bad);
+    let session = str_opt("session", &mut bad);
+    let bool_req = |key: &str, bad: &mut bool| -> bool {
+        match r8_json_get(&doc, key) {
+            None => false,
+            Some(R8Json::Bool(b)) => *b,
+            Some(_) => {
+                *bad = true;
+                false
+            }
+        }
+    };
+    let insecure = bool_req(sa_base::__INTERN_1859, &mut bad);
+    let grease = bool_req("grease", &mut bad);
+    let alpn: Option<Vec<Vec<u8>>> =
+        match r8_json_get(&doc, "alpn") {
+            None | Some(R8Json::Null) => None,
+            Some(R8Json::Arr(elems)) => {
+                let mut out: Vec<Vec<u8>> = Vec::new();
+                for e in elems.iter() {
+                    match e {
+                        R8Json::Str(v) => out.push(v.clone()),
+                        _ => {
+                            bad = true;
+                            out.push(Vec::new());
+                        }
+                    }
+                }
+                Some(out)
+            }
+            Some(_) => {
+                bad = true;
+                None
+            }
+        };
+    let timeout_ms: Option<i64> =
+        match r8_json_get(&doc, sa_base::__INTERN_2269) {
+            None | Some(R8Json::Null) => None,
+            Some(R8Json::Num(iv, _f, true))
+                if *iv >= 0 && *iv <= 600000 => Some(*iv),
+            Some(_) => {
+                bad = true;
+                None
+            }
+        };
+    if bad {
+        return Err(-22);
+    }
+    if grease {
+        return Err(-1);
+    }
+    // presets (alpn only; suites/groups/sigalgs validated below)
+    let mut preset_alpn: Option<Vec<Vec<u8>>> = None;
+    let mut preset_suites: Option<Vec<u8>> = None;
+    let mut preset_groups: Option<Vec<u8>> = None;
+    let mut preset_sigalgs: Option<Vec<u8>> = None;
+    if let Some(name) = &preset {
+        let suites = b"TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256".to_vec();
+        let browser_sig = b"ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256:rsa_pkcs1_sha256:ecdsa_secp384r1_sha384:rsa_pss_rsae_sha384:rsa_pkcs1_sha384:rsa_pss_rsae_sha512:rsa_pkcs1_sha512".to_vec();
+        match name.as_slice() {
+            b"chrome" => {
+                preset_alpn = Some(vec![b"h2".to_vec(),
+                                        b"http/1.1".to_vec()]);
+                preset_suites = Some(suites);
+                preset_groups =
+                    Some(b"X25519:P-256:P-384".to_vec());
+                preset_sigalgs = Some(browser_sig);
+            }
+            b"firefox" => {
+                preset_alpn = Some(vec![b"h2".to_vec(),
+                                        b"http/1.1".to_vec()]);
+                preset_suites = Some(suites);
+                preset_groups = Some(
+                    b"X25519:P-256:P-384:P-521:ffdhe2048:ffdhe3072"
+                        .to_vec());
+                preset_sigalgs = Some(browser_sig);
+            }
+            b"safari" => {
+                preset_alpn = Some(vec![b"h2".to_vec(),
+                                        b"http/1.1".to_vec()]);
+                preset_suites = Some(suites);
+                preset_groups =
+                    Some(b"X25519:P-256:P-384:P-521".to_vec());
+                preset_sigalgs = Some(browser_sig);
+            }
+            b"go" => {
+                preset_alpn = Some(Vec::new());
+                preset_suites = Some(suites);
+                preset_groups =
+                    Some(b"X25519:P-256:P-384:P-521".to_vec());
+                preset_sigalgs = Some(b"ecdsa_secp256r1_sha256:ecdsa_secp384r1_sha384:ecdsa_secp521r1_sha512:rsa_pss_rsae_sha256:rsa_pss_rsae_sha384:rsa_pss_rsae_sha512:rsa_pkcs1_sha256:rsa_pkcs1_sha384:rsa_pkcs1_sha512".to_vec());
+            }
+            b"bun" => {
+                preset_alpn = Some(vec![b"http/1.1".to_vec()]);
+                preset_suites = Some(suites);
+                preset_groups = Some(
+                    b"X25519MLKEM768:X25519:P-256:P-384".to_vec());
+                preset_sigalgs = Some(b"ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256:rsa_pkcs1_sha256:ecdsa_secp384r1_sha384:rsa_pss_rsae_sha384:rsa_pkcs1_sha384:rsa_pss_rsae_sha512:rsa_pkcs1_sha512:ed25519:ecdsa_secp521r1_sha512:rsa_pkcs1_sha1".to_vec());
+            }
+            b"default" => {}
+            _ => return Err(-22),
+        }
+    }
+    eff.alpn = match alpn {
+        Some(v) => v,
+        None => preset_alpn.unwrap_or_default(),
+    };
+    // validate alpn wire (validate_alpn_wire)
+    let total: usize =
+        eff.alpn.iter().map(|p| 1 + p.len()).sum();
+    if eff.alpn.iter().any(|p| p.is_empty() || p.len() > 255)
+        || total > 512
+    {
+        return Err(-22);
+    }
+    let version_const = |v: &Vec<u8>| -> Option<i64> {
+        match v.as_slice() {
+            b"1.0" => Some(0x0301),
+            b"1.1" => Some(0x0302),
+            b"1.2" => Some(0x0303),
+            b"1.3" => Some(0x0304),
+            _ => None,
+        }
+    };
+    if let Some(v) = &min_version {
+        match version_const(v) {
+            Some(c) => eff.min_v = c,
+            None => return Err(-22),
+        }
+    }
+    if let Some(v) = &max_version {
+        match version_const(v) {
+            Some(c) => eff.max_v = c,
+            None => return Err(-22),
+        }
+    }
+    if eff.min_v != 0 && eff.max_v != 0 && eff.min_v > eff.max_v {
+        return Err(-22);
+    }
+    if eff.max_v != 0 && eff.max_v < 0x0304 {
+        return Err(-1);
+    }
+    if ca_file.is_some() && ca_pem.is_some() {
+        return Err(-22);
+    }
+    if sni.as_ref().map(|v| v.is_empty()).unwrap_or(false)
+        || verify_host.as_ref().map(|v| v.is_empty())
+            .unwrap_or(false)
+    {
+        return Err(-22);
+    }
+    if cert_file.is_none() != key_file.is_none() {
+        return Err(-22);
+    }
+    if let Some(s) = &session {
+        // decode_session: base64, then resumption unsupported -1
+        let kept: Vec<u8> = s.iter()
+            .filter(|c| **c != b' ' && **c != 9 && **c != 13
+                    && **c != 10)
+            .cloned().collect();
+        if kept.is_empty() || kept.len() % 4 != 0
+            || r8_b64_decode(&kept).is_none()
+        {
+            return Err(-22);
+        }
+        return Err(-1);
+    }
+    // suites/groups/sigalgs name validation (tls_shaped_cfg)
+    let suites_src = ciphersuites.clone().or(preset_suites);
+    if let Some(s) = &suites_src {
+        let names: Vec<Vec<u8>> = r8_split(s, b':')
+            .into_iter().filter(|x| !x.is_empty()).collect();
+        if names.is_empty() {
+            return Err(-22);
+        }
+        for n in names.iter() {
+            match n.as_slice() {
+                b"TLS_AES_128_GCM_SHA256"
+                | b"TLS_AES_256_GCM_SHA384"
+                | b"TLS_CHACHA20_POLY1305_SHA256" => {}
+                _ => return Err(-22),
+            }
+        }
+        eff.ciphersuites = Some(s.clone());
+    }
+    let groups_src = groups.clone().or(preset_groups);
+    if let Some(s) = &groups_src {
+        let names: Vec<Vec<u8>> = r8_split(s, b':')
+            .into_iter().filter(|x| !x.is_empty()).collect();
+        if names.is_empty() {
+            return Err(-22);
+        }
+        for n in names.iter() {
+            match n.as_slice() {
+                b"X25519MLKEM768" | b"x25519" | b"X25519"
+                | b"secp256r1" | b"P-256" | b"prime256v1"
+                | b"secp384r1" | b"P-384" | b"secp521r1"
+                | b"P-521" | b"x448" | b"X448" | b"ffdhe2048"
+                | b"ffdhe3072" | b"ffdhe4096" | b"ffdhe6144"
+                | b"ffdhe8192" => {}
+                _ => return Err(-22),
+            }
+        }
+        eff.groups = Some(s.clone());
+    }
+    let sigalgs_src = sigalgs.clone().or(preset_sigalgs);
+    if let Some(s) = &sigalgs_src {
+        let names: Vec<Vec<u8>> = r8_split(s, b':')
+            .into_iter().filter(|x| !x.is_empty()).collect();
+        if names.is_empty() {
+            return Err(-22);
+        }
+        for n in names.iter() {
+            match n.as_slice() {
+                b"ecdsa_secp256r1_sha256" | b"ecdsa_secp384r1_sha384"
+                | b"ecdsa_secp521r1_sha512"
+                | b"rsa_pss_rsae_sha256" | b"rsa_pss_rsae_sha384"
+                | b"rsa_pss_rsae_sha512" | b"ed25519" | b"ed448"
+                | b"rsa_pss_pss_sha256" | b"rsa_pss_pss_sha384"
+                | b"rsa_pss_pss_sha512" | b"rsa_pkcs1_sha256"
+                | b"rsa_pkcs1_sha384" | b"rsa_pkcs1_sha512"
+                | b"ecdsa_sha1" | b"rsa_pkcs1_sha1" => {}
+                _ => return Err(-22),
+            }
+        }
+        eff.sigalgs = Some(s.clone());
+    }
+    eff.insecure = insecure;
+    if let Some(v) = timeout_ms {
+        if v > 0 {
+            eff.timeout_ms = v;
+        }
+    }
+    eff.cert_file = cert_file;
+    eff.key_file = key_file;
+    if let Some(n) = sni {
+        eff.server_name = n;
+    }
+    eff.verify_host = match verify_host {
+        Some(v) => v,
+        None => eff.server_name.clone(),
+    };
+    // client cert/key validated eagerly (create_memory in
+    // original tls_shaped_cfg), before CA anchors.
+    if let (Some(cp), Some(kp)) = (&eff.cert_file, &eff.key_file) {
+        let cert_pem = match r8_read_file(cp) {
+            Some(v) => v,
+            None => return Err(-5),
+        };
+        let key_pem = match r8_read_file(kp) {
+            Some(v) => v,
+            None => return Err(-5),
+        };
+        if !r8_pem_validate(&cert_pem)
+            || !r8_key_pem_present(&key_pem)
+            || !r8_validate_cert_key(&cert_pem, &key_pem,
+                                     true, true)
+        {
+            return Err(-5);
+        }
+    }
+    // CA anchors: shaped path validates readability eagerly;
+    // specified ca_file/ca_pem replaces system+global anchors,
+    // otherwise global files are still read eagerly even when
+    // insecure (original evaluates anchors before clearing).
+    if ca_file.is_some() || ca_pem.is_some() {
+        eff.include_global_ca = false;
+        eff.include_system_ca = false;
+    } else {
+        let global_ca: Vec<Vec<u8>> = {
+            let g = R8.lock();
+            g.global_ca_files.clone()
+        };
+        for path in global_ca.iter() {
+            match r8_read_file(path) {
+                None => return Err(-5),
+                Some(pem) => {
+                    if r8_pem_certs(&pem).is_empty() {
+                        return Err(-5);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(path) = &ca_file {
+        match r8_read_file(path) {
+            None => return Err(-5),
+            Some(pem) => {
+                if r8_pem_certs(&pem).is_empty() {
+                    return Err(-5);
+                }
+                eff.ca_files = vec![path.clone()];
+            }
+        }
+    } else if let Some(pem) = &ca_pem {
+        if r8_pem_certs(pem).is_empty() {
+            return Err(-22);
+        }
+        eff.ca_pem = vec![pem.clone()];
+    }
+    Ok(eff)
+}
+
+// ---------- dispatch + arms ----------
+
+impl Interp {
+    pub fn r8_probe_register(&mut self, fam: &str, text: Vec<u8>)
+        -> i64 {
+        let h = self.fs_next;
+        self.fs_next += 1;
+        let mut g = R8.lock();
+        g.probes.insert(
+            (self.nhc_id, h), (String::from(fam), text));
+        h
+    }
+
+    pub fn r8_cookie_register(&mut self, c: R8Cookie) -> i64 {
+        let h = self.next_handle;
+        self.next_handle += 1;
+        let mut g = R8.lock();
+        g.cookies.insert((self.nhc_id, h), c);
+        h
+    }
+
+    pub fn r8_out_string(&mut self, name: &str, args: &Vec<TValue>,
+                     pi: usize, li: usize,
+                     v: Option<Vec<u8>>)
+        -> Result<TValue, Flow> {
+        if self.nhc_null(name, args, pi)?
+            || self.nhc_null(name, args, li)?
+        {
+            return Ok(TValue::VInt(1));
+        }
+        let ptr = self.need(name, args, pi)?;
+        self.mem_store(&ptr, PrimType::Ptr, &null_ptr())?;
+        self.nhc_store(name, args, li, PrimType::U64, 0)?;
+        match v {
+            None => Ok(TValue::VInt(3)),
+            Some(s) => {
+                if !s.is_empty() {
+                    let iv = self.intern_text(&s)?;
+                    self.mem_store(&ptr, PrimType::Ptr, &iv)?;
+                }
+                self.nhc_store(name, args, li, PrimType::U64,
+                               s.len() as i64)?;
+                Ok(TValue::VInt(0))
+            }
+        }
+    }
+
+    pub fn call_builtin_r8(&mut self, name: &str,
+                       args: &Vec<TValue>)
+        -> Option<Result<TValue, Flow>> {
+        let r = self.call_builtin_r8_inner(name, args);
+        match r {
+            NhcOut::Miss => None,
+            NhcOut::Hit(v) => Some(v),
+        }
+    }
+
+    pub fn call_builtin_r8_inner(&mut self, name: &str,
+                             args: &Vec<TValue>) -> NhcOut {
+        match name {
+            // cookie (interp.ml 27741-28185)
+            sa_base::__INTERN_1200 | sa_base::__INTERN_867
+            | sa_base::__INTERN_1648 | sa_base::__INTERN_1588
+            | sa_base::__INTERN_1146 | sa_base::__INTERN_1065
+            | sa_base::__INTERN_950 | sa_base::__INTERN_1147
+            | sa_base::__INTERN_751 | sa_base::__INTERN_953
+            | sa_base::__INTERN_892 | sa_base::__INTERN_1369
+            | sa_base::__INTERN_1516 | sa_base::__INTERN_750
+            | sa_base::__INTERN_1099 | sa_base::__INTERN_683
+            | sa_base::__INTERN_1307 | sa_base::__INTERN_625
+            | sa_base::__INTERN_626 | sa_base::__INTERN_279
+            | sa_base::__INTERN_684 | sa_base::__INTERN_501
+            | sa_base::__INTERN_911
+            | sa_base::__INTERN_502 | sa_base::__INTERN_1197
+            | sa_base::__INTERN_546 | sa_base::__INTERN_1201
+            | sa_base::__INTERN_815
+            | sa_base::__INTERN_951 | sa_base::__INTERN_1368
+            | sa_base::__INTERN_1304 | sa_base::__INTERN_952
+            | sa_base::__INTERN_1199 | sa_base::__INTERN_1263
+            | sa_base::__INTERN_1198 | sa_base::__INTERN_1262
+            | sa_base::__INTERN_1449 | sa_base::__INTERN_1261
+            | sa_base::__INTERN_816 | sa_base::__INTERN_1306
+            | sa_base::__INTERN_1305
+            | sa_base::__INTERN_773
+            | sa_base::__INTERN_774 => {
+                return NhcOut::Hit(self.r8_cookie_arm(name, args));
+            }
+            // probe buffers + status/supported
+            sa_base::__INTERN_1632
+            | "sa_std_http2_supported"
+            | sa_base::__INTERN_1631
+            | sa_base::__INTERN_1633
+            | sa_base::__INTERN_1657
+            | sa_base::__INTERN_745
+            | sa_base::__INTERN_992
+            | sa_base::__INTERN_744
+            | sa_base::__INTERN_839
+            | sa_base::__INTERN_408
+            | sa_base::__INTERN_707
+            | sa_base::__INTERN_1609
+            | sa_base::__INTERN_566
+            | sa_base::__INTERN_1565
+            | sa_base::__INTERN_1723
+            | sa_base::__INTERN_1607
+            | sa_base::__INTERN_1563
+            | sa_base::__INTERN_1567
+            | sa_base::__INTERN_1605
+            | sa_base::__INTERN_1754
+            | sa_base::__INTERN_1634
+            | sa_base::__INTERN_1604
+            | sa_base::__INTERN_1606
+            | sa_base::__INTERN_1566
+            | sa_base::__INTERN_1724
+            | sa_base::__INTERN_1608
+            | sa_base::__INTERN_1564
+            | sa_base::__INTERN_1568 => {
+                return NhcOut::Hit(self.r8_probe_arm(name, args));
+            }
+            // http2
+            sa_base::__INTERN_30
+            | sa_base::__INTERN_15
+            | sa_base::__INTERN_20
+            | sa_base::__INTERN_21
+            | sa_base::__INTERN_16 => {
+                return NhcOut::Hit(self.r8_http2_arm(name, args));
+            }
+            // ws client
+            sa_base::__INTERN_83
+            | sa_base::__INTERN_797
+            | sa_base::__INTERN_183
+            | sa_base::__INTERN_150
+            | sa_base::__INTERN_327 | sa_base::__INTERN_646
+            | sa_base::__INTERN_580 => {
+                return NhcOut::Hit(self.r8_ws_arm(name, args));
+            }
+            // sse
+            sa_base::__INTERN_45 | sa_base::__INTERN_510
+            | sa_base::__INTERN_509
+            | sa_base::__INTERN_433
+            | sa_base::__INTERN_508
+            | sa_base::__INTERN_18
+            | sa_base::__INTERN_13
+            | sa_base::__INTERN_143
+            | sa_base::__INTERN_109 => {
+                return NhcOut::Hit(self.r8_sse_arm(name, args));
+            }
+            // tls
+            sa_base::__INTERN_206
+            | sa_base::__INTERN_617
+            | sa_base::__INTERN_850
+            | sa_base::__INTERN_168
+            | sa_base::__INTERN_207
+            | sa_base::__INTERN_796
+            | sa_base::__INTERN_499
+            | sa_base::__INTERN_1001
+            | sa_base::__INTERN_1123 | sa_base::__INTERN_1043
+            | sa_base::__INTERN_1125 | sa_base::__INTERN_1047
+            | sa_base::__INTERN_1124 | sa_base::__INTERN_1045
+            | sa_base::__INTERN_1042 | sa_base::__INTERN_1046
+            | sa_base::__INTERN_884
+            | sa_base::__INTERN_1044
+            | sa_base::__INTERN_742
+            | sa_base::__INTERN_717
+            | sa_base::__INTERN_331
+            | sa_base::__INTERN_360
+            | sa_base::__INTERN_578
+            | sa_base::__INTERN_417
+            | sa_base::__INTERN_579
+            | sa_base::__INTERN_418
+            | sa_base::__INTERN_718
+            | sa_base::__INTERN_390
+            | sa_base::__INTERN_851
+            | sa_base::__INTERN_536
+            | sa_base::__INTERN_852
+            | sa_base::__INTERN_795
+            | sa_base::__INTERN_743
+            | sa_base::__INTERN_359
+            | sa_base::__INTERN_479
+            | sa_base::__INTERN_416
+            | sa_base::__INTERN_172
+            | sa_base::__INTERN_242
+            | sa_base::__INTERN_618 => {
+                return NhcOut::Hit(self.r8_tls_arm(name, args));
+            }
+            _ => NhcOut::Miss,
+        }
+    }
+
+    pub fn r8_probe_fam(name: &str) -> &'static str {
+        if name.contains(sa_base::__INTERN_1227) {
+            sa_base::__INTERN_1227
+        } else if name.contains(sa_base::__INTERN_1547) {
+            sa_base::__INTERN_1547
+        } else if name.contains(sa_base::__INTERN_1878) {
+            sa_base::__INTERN_1878
+        } else if name.contains(sa_base::__INTERN_679) {
+            sa_base::__INTERN_679
+        } else {
+            sa_base::__INTERN_1950
+        }
+    }
+
+    pub fn r8_probe_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        // supported (interp.ml 15495/15501/19427/34120/34132)
+        if name.ends_with("_supported") {
+            if self.nhc_null(name, args, 0)? {
+                return Ok(TValue::VInt(-22));
+            }
+            self.nhc_store(name, args, 0, PrimType::U32, 1)?;
+            return Ok(TValue::VInt(0));
+        }
+        if name == sa_base::__INTERN_566 {
+            if self.nhc_null(name, args, 0)? {
+                return Ok(TValue::VInt(-22));
+            }
+            self.nhc_store(name, args, 0, PrimType::U64, 0)?;
+            return Ok(TValue::VInt(-22));
+        }
+        if name.ends_with("_status_json")
+            || name.ends_with("_constants_json")
+            || name.ends_with("_get_default_settings_json")
+            || name.ends_with("_sensitive_headers")
+        {
+            if self.nhc_null(name, args, 0)? {
+                return Ok(TValue::VInt(-22));
+            }
+            self.nhc_store(name, args, 0, PrimType::U64, 0)?;
+            let (fam, text): (&str, Vec<u8>) = match name {
+                sa_base::__INTERN_744 => (sa_base::__INTERN_1878,
+                    b"{\"module\":\"tls_client\",\"backend\":\"std.crypto.tls\",\"supported\":true,\"protocolMachine\":true}".to_vec()),
+                sa_base::__INTERN_745 => (sa_base::__INTERN_1227,
+                    b"{\"module\":\"tls_server\",\"backend\":\"native-ocaml\",\"supported\":true,\"protocolMachine\":true}".to_vec()),
+                sa_base::__INTERN_992 => (sa_base::__INTERN_679,
+                    b"{\"module\":\"http2\",\"backend\":\"libnghttp2\",\"supported\":true,\"protocolMachine\":true,\"exports\":[\"client_request\",\"supported\",\"status\",\"version\",\"getDefaultSettings\",\"getPackedSettings\",\"getUnpackedSettings\",\"performServerHandshake\",\"constants\",\"sensitiveHeaders\"]}".to_vec()),
+                sa_base::__INTERN_839 => (sa_base::__INTERN_679,
+                    b"{\"NGHTTP2_NV_FLAG_NONE\":0,\"NGHTTP2_NV_FLAG_NO_INDEX\":1,\"NGHTTP2_NV_FLAG_NO_EMIT_NAME\":2,\"NGHTTP2_NV_FLAG_NO_EMIT_VALUE\":4,\"NGHTTP2_NV_FLAG_NO_NEVER_INDEX\":8,\"FRAME_SETTINGS\":4,\"FRAME_HEADERS\":1,\"FRAME_DATA\":0,\"FRAME_PING\":6,\"FRAME_GOAWAY\":7,\"FRAME_WINDOW_UPDATE\":8,\"FRAME_PRIORITY\":2,\"FRAME_RST_STREAM\":3,\"FLAG_ACK\":1,\"FLAG_END_STREAM\":1,\"FLAG_END_HEADERS\":4,\"DEFAULT_HEADER_TABLE_SIZE\":4096,\"DEFAULT_MAX_CONCURRENT_STREAMS\":4294967295,\"DEFAULT_INITIAL_WINDOW_SIZE\":65535,\"DEFAULT_MAX_FRAME_SIZE\":16384,\"NGHTTP2_SETTINGS_ENABLE_PUSH\":2,\"NGHTTP2_SETTINGS_INITIAL_WINDOW_SIZE\":4,\"HTTP_STATUS_OK\":200,\"HTTP2_HEADER_PATH\":\":path\",\"HTTP2_METHOD_GET\":\"GET\"}".to_vec()),
+                sa_base::__INTERN_408 => (sa_base::__INTERN_679,
+                    b"{\"headerTableSize\":4096,\"enablePush\":true,\"initialWindowSize\":65535,\"maxFrameSize\":16384,\"maxConcurrentStreams\":4294967295,\"maxHeaderListSize\":65535,\"maxHeaderSize\":65535,\"enableConnectProtocol\":false}".to_vec()),
+                sa_base::__INTERN_707 => (sa_base::__INTERN_679,
+                    b"[\"authorization\",\"proxy-authorization\",\"cookie\",\"set-cookie\",\"x-api-key\",\"x-auth-token\"]".to_vec()),
+                _ => (sa_base::__INTERN_1950,
+                    b"{\"module\":\"ws_client\",\"backend\":\"pure-zig-rfc6455\",\"supported\":true,\"wss\":true}".to_vec()),
+            };
+            let h = self.r8_probe_register(fam, text);
+            self.nhc_store(name, args, 0, PrimType::U64, h)?;
+            return Ok(TValue::VInt(0));
+        }
+        let fam = Self::r8_probe_fam(name);
+        let h64 = self.nhc_ai(name, args, 0)?;
+        let h = if h64 < 0 { -1 } else { h64 };
+        if name.ends_with(sa_base::__INTERN_1690) {
+            let text: Option<Vec<u8>> = {
+                let g = R8.lock();
+                match g.probes.get(&(self.nhc_id, h)) {
+                    Some((f, t)) if f == fam => Some(t.clone()),
+                    _ => None,
+                }
+            };
+            return match text {
+                Some(t) => Ok(self.intern_text(&t)?),
+                None => Ok(null_ptr()),
+            };
+        }
+        if name.ends_with(sa_base::__INTERN_1773) {
+            let len: i64 = {
+                let g = R8.lock();
+                match g.probes.get(&(self.nhc_id, h)) {
+                    Some((f, t)) if f == fam => t.len() as i64,
+                    _ => 0,
+                }
+            };
+            return Ok(TValue::VInt(len));
+        }
+        // buffer_free
+        if h64 == 0 {
+            return Ok(TValue::VInt(0));
+        }
+        let mut g = R8.lock();
+        match g.probes.get(&(self.nhc_id, h)) {
+            Some((f, _)) if f == fam => {
+                g.probes.remove(&(self.nhc_id, h));
+                Ok(TValue::VInt(0))
+            }
+            _ => Ok(TValue::VInt(-22)),
+        }
+    }
+}

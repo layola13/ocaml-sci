@@ -1,0 +1,806 @@
+// sart round17 line5 regen: sa_emit::builtins piece 19/197
+use super::*;
+    pub const T0289: &str = r#"sa_growvec_push:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov rax, [rbx+8]
+    cmp rax, [rbx+16]
+    jae .Lgv_push_full
+    imul rax, r13
+    mov r14, [rbx]
+    add r14, rax
+    cmp r13, 1
+    je .Lgv_push_w1
+    cmp r13, 2
+    je .Lgv_push_w2
+    cmp r13, 4
+    je .Lgv_push_w4
+    mov [r14], r12
+    jmp .Lgv_push_done
+.Lgv_push_w1:
+    mov byte ptr [r14], r12b
+    jmp .Lgv_push_done
+.Lgv_push_w2:
+    mov word ptr [r14], r12w
+    jmp .Lgv_push_done
+.Lgv_push_w4:
+    mov dword ptr [r14], r12d
+.Lgv_push_done:
+    inc qword ptr [rbx+8]
+    mov rax, rbx
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lgv_push_full:
+    mov edi, 1215
+    mov eax, 231
+    syscall
+    ud2"#;
+    pub const T0290: &str = r#"sa_growvec_extend_from_slice:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, [r12+8]
+    test r14, r14
+    jz .Lgv_ext_done
+    mov rax, [rbx+8]
+    add rax, r14
+    jc .Lgv_ext_overflow
+    cmp rax, [rbx+16]
+    ja .Lgv_ext_full
+    mov r15, rax
+    mov rax, [rbx+8]
+    imul rax, r13
+    mov rdi, [rbx]
+    add rdi, rax
+    mov rsi, [r12]
+    mov rcx, r14
+    imul rcx, rcx, r13
+    cld
+    rep movsb
+    mov [rbx+8], r15
+.Lgv_ext_done:
+    mov rax, rbx
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lgv_ext_overflow:
+    mov edi, 1216
+    mov eax, 231
+    syscall
+    ud2
+.Lgv_ext_full:
+    mov edi, 1215
+    mov eax, 231
+    syscall
+    ud2"#;
+    pub const T0291: &str = r#".Ltime_div_floor:
+    mov rax, rdi
+    cqo
+    idiv rsi
+    test rdx, rdx
+    jz .Ltime_df_done
+    mov rcx, rdx
+    xor rcx, rsi
+    jns .Ltime_df_done
+    dec rax
+    add rdx, rsi
+.Ltime_df_done:
+    ret
+.Ltime_civil:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 64
+    mov r12, rsi
+    mov r13, rdi
+    mov rdi, r13
+    mov rsi, 86400000
+    call .Ltime_div_floor
+    mov r14, rax
+    mov [rsp+56], rax
+    mov r15, rdx
+    mov rbx, r14
+    add rbx, 719468
+    mov rdi, rbx
+    mov rsi, 146097
+    call .Ltime_div_floor
+    mov [rsp], rax
+    mov rax, [rsp]
+    imul rax, rax, 146097
+    sub rbx, rax
+    mov r8, rbx
+    mov rdi, rbx
+    mov rsi, 1460
+    call .Ltime_div_floor
+    sub r8, rax
+    mov rdi, rbx
+    mov rsi, 36524
+    call .Ltime_div_floor
+    add r8, rax
+    mov rdi, rbx
+    mov rsi, 146096
+    call .Ltime_div_floor
+    sub r8, rax
+    mov rdi, r8
+    mov rsi, 365
+    call .Ltime_div_floor
+    mov [rsp+8], rax
+    mov rax, [rsp]
+    imul rax, rax, 400
+    add rax, [rsp+8]
+    mov [rsp+16], rax
+    mov rax, [rsp+8]
+    imul rax, rax, 365
+    mov r8, rax
+    mov rdi, [rsp+8]
+    mov rsi, 4
+    call .Ltime_div_floor
+    add r8, rax
+    mov rdi, [rsp+8]
+    mov rsi, 100
+    call .Ltime_div_floor
+    sub r8, rax
+    mov rdi, [rsp+8]
+    mov rsi, 400
+    call .Ltime_div_floor
+    add r8, rax
+    mov rax, rbx
+    sub rax, r8
+    mov [rsp+24], rax
+    mov rdi, rax
+    imul rdi, rdi, 5
+    add rdi, 2
+    mov rsi, 153
+    call .Ltime_div_floor
+    mov [rsp+32], rax
+    mov rdi, [rsp+32]
+    imul rdi, rdi, 153
+    add rdi, 2
+    mov rsi, 5
+    call .Ltime_div_floor
+    mov r8, rax
+    mov rax, [rsp+24]
+    sub rax, r8
+    inc rax
+    mov [rsp+40], rax
+    mov rax, [rsp+32]
+    cmp rax, 10
+    jae .Ltime_civ_m9
+    add rax, 3
+    jmp .Ltime_civ_mdone
+.Ltime_civ_m9:
+    sub rax, 9
+.Ltime_civ_mdone:
+    mov [rsp+48], rax
+    mov rax, [rsp+16]
+    cmp qword ptr [rsp+48], 2
+    ja .Ltime_civ_ydone
+    inc rax
+.Ltime_civ_ydone:
+    mov [r12], rax
+    mov rax, [rsp+48]
+    mov [r12+8], rax
+    mov rax, [rsp+40]
+    mov [r12+16], rax
+    mov rdi, r15
+    mov rsi, 3600000
+    call .Ltime_div_floor
+    mov [r12+24], rax
+    mov rdi, rdx
+    mov rsi, 60000
+    call .Ltime_div_floor
+    mov [r12+32], rax
+    mov rdi, rdx
+    mov rsi, 1000
+    call .Ltime_div_floor
+    mov [r12+40], rax
+    mov [r12+48], rdx
+    mov rax, [rsp+56]
+    mov [r12+56], rax
+    add rsp, 64
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Ltime_days_from_civil:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 48
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov rax, rsi
+    cmp rax, 2
+    ja .Ltime_dfc_y
+    dec r12
+.Ltime_dfc_y:
+    mov rdi, r12
+    mov rsi, 400
+    call .Ltime_div_floor
+    mov [rsp], rax
+    mov rax, [rsp]
+    imul rax, rax, 400
+    mov rbx, r12
+    sub rbx, rax
+    mov rdi, r13
+    sub rdi, 3
+    mov rsi, 12
+    call .Ltime_div_floor
+    mov [rsp+8], rdx
+    mov rdi, [rsp+8]
+    imul rdi, rdi, 153
+    add rdi, 2
+    mov rsi, 5
+    call .Ltime_div_floor
+    add rax, r14
+    dec rax
+    mov [rsp+16], rax
+    mov rax, [rsp]
+    imul rax, rax, 146097
+    mov [rsp+24], rax
+    mov rax, rbx
+    imul rax, rax, 365
+    mov r8, rax
+    mov rdi, rbx
+    mov rsi, 4
+    call .Ltime_div_floor
+    add r8, rax
+    mov rdi, rbx
+    mov rsi, 100
+    call .Ltime_div_floor
+    sub r8, rax
+    add r8, [rsp+16]
+    mov rax, [rsp+24]
+    add rax, r8
+    sub rax, 719468
+    add rsp, 48
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Ltime_alloc_raw:
+    cmp r8, SA_HEAP_BYTES
+    ja .Ltime_alloc_raw_fail
+    push rdi
+    lea rdi, [r8+24]
+    call .Lsa_desc_alloc
+    pop rdi
+    test rax, rax
+    jz 1f
+    mov byte ptr [rax+r8], 0
+1:
+    ret
+.Ltime_alloc_raw_fail:
+    xor eax, eax
+    ret
+.Ltime_append_four:
+    test rdi, rdi
+    jns .Ltime_af_pos
+    push r12
+    push r13
+    sub rsp, 40
+    mov r13, rdi
+    neg r13
+    xor r8d, r8d
+    lea r9, [rsp+40]
+    mov rax, r13
+    mov rcx, 10
+.Ltime_af_dig:
+    xor edx, edx
+    div rcx
+    add edx, 48
+    dec r9
+    mov [r9], dl
+    inc r8
+    test rax, rax
+    jnz .Ltime_af_dig
+    mov rcx, 3
+    sub rcx, r8
+    jle .Ltime_af_sign
+.Ltime_af_pad:
+    mov byte ptr [rbx], 48
+    inc rbx
+    dec rcx
+    jnz .Ltime_af_pad
+.Ltime_af_sign:
+    mov byte ptr [rbx], 45
+    inc rbx
+    mov rsi, r9
+    mov rcx, r8
+    mov rdi, rbx
+    cld
+    rep movsb
+    mov rbx, rdi
+    add rsp, 40
+    pop r13
+    pop r12
+    ret
+.Ltime_af_pos:
+    mov rsi, 4
+    jmp .Ltime_append_num
+.Ltime_append_num:
+    push r12
+    push r13
+    sub rsp, 40
+    mov r12, rsi
+    mov r13, rdi
+    xor r8d, r8d
+    test r13, r13
+    jns .Ltime_an_pos
+    mov byte ptr [rbx], 45
+    inc rbx
+    neg r13
+    dec r12
+.Ltime_an_pos:
+    lea r9, [rsp+40]
+    mov rax, r13
+    mov rcx, 10
+.Ltime_an_dig:
+    xor edx, edx
+    div rcx
+    add edx, 48
+    dec r9
+    mov [r9], dl
+    inc r8
+    test rax, rax
+    jnz .Ltime_an_dig
+    mov rcx, r12
+    sub rcx, r8
+    jle .Ltime_an_outnum
+.Ltime_an_pad:
+    mov byte ptr [rbx], 48
+    inc rbx
+    dec rcx
+    jnz .Ltime_an_pad
+.Ltime_an_outnum:
+    mov rsi, r9
+    mov rcx, r8
+    mov rdi, rbx
+    cld
+    rep movsb
+    mov rbx, rdi
+    add rsp, 40
+    pop r13
+    pop r12
+    ret
+.Ltime_append_str:
+    mov rdi, rbx
+    cld
+    rep movsb
+    mov rbx, rdi
+    ret"#;
+    pub const T0292: &str = r#"sa_time_weekdays:
+    .quad sa_time_wd0
+    .quad sa_time_wd1
+    .quad sa_time_wd2
+    .quad sa_time_wd3
+    .quad sa_time_wd4
+    .quad sa_time_wd5
+    .quad sa_time_wd6
+sa_time_months:
+    .quad sa_time_mo0
+    .quad sa_time_mo1
+    .quad sa_time_mo2
+    .quad sa_time_mo3
+    .quad sa_time_mo4
+    .quad sa_time_mo5
+    .quad sa_time_mo6
+    .quad sa_time_mo7
+    .quad sa_time_mo8
+    .quad sa_time_mo9
+    .quad sa_time_mo10
+    .quad sa_time_mo11"#;
+    pub const T0293: &str = r#"sa_time_wd0:
+    .byte 83,117,110
+sa_time_wd1:
+    .byte 77,111,110
+sa_time_wd2:
+    .byte 84,117,101
+sa_time_wd3:
+    .byte 87,101,100
+sa_time_wd4:
+    .byte 84,104,117
+sa_time_wd5:
+    .byte 70,114,105
+sa_time_wd6:
+    .byte 83,97,116
+sa_time_mo0:
+    .byte 74,97,110
+sa_time_mo1:
+    .byte 70,101,98
+sa_time_mo2:
+    .byte 77,97,114
+sa_time_mo3:
+    .byte 65,112,114
+sa_time_mo4:
+    .byte 77,97,121
+sa_time_mo5:
+    .byte 74,117,110
+sa_time_mo6:
+    .byte 74,117,108
+sa_time_mo7:
+    .byte 65,117,103
+sa_time_mo8:
+    .byte 83,101,112
+sa_time_mo9:
+    .byte 79,99,116
+sa_time_mo10:
+    .byte 78,111,118
+sa_time_mo11:
+    .byte 68,101,99
+sa_time_gmt0:
+    .byte 32,71,77,84,43,48,48,48,48,32,40,67,111,111,114,100
+    .byte 105,110,97,116,101,100,32,85,110,105,118,101,114,115,97,108
+    .byte 32,84,105,109,101,41
+sa_time_gmt3:
+    .byte 32,71,77,84
+sa_time_comma_sp:
+    .byte 44,32"#;
+    pub const T0294: &str = r#"sa_heap_mark:
+    mov rax, qword ptr [rip + sa_heap_cursor]
+    ret
+sa_heap_release:
+    mov rax, qword ptr [rip + sa_heap_cursor]
+    cmp rdi, rax
+    ja .Lsa_heap_release_done
+    mov qword ptr [rip + sa_heap_cursor], rdi
+    lea rdx, [rip + sa_heap_freelist]
+    xor eax, eax
+    mov ecx, 23
+.Lsa_heap_release_fl:
+    mov qword ptr [rdx], rax
+    add rdx, 8
+    dec ecx
+    jnz .Lsa_heap_release_fl
+.Lsa_heap_release_done:
+    ret"#;
+    pub const T0295: &str = r#"sa_time_instant_ns:
+    sub rsp, 16
+    mov edi, 1
+    mov rsi, rsp
+    mov eax, 228
+    syscall
+    mov rax, [rsp]
+    imul rax, rax, 1000000000
+    add rax, [rsp+8]
+    add rsp, 16
+    ret
+sa_time_cpu_ns:
+    sub rsp, 16
+    mov edi, 2
+    mov rsi, rsp
+    mov eax, 228
+    syscall
+    mov rax, [rsp]
+    imul rax, rax, 1000000000
+    add rax, [rsp+8]
+    add rsp, 16
+    ret
+sa_time_unix_s:
+    sub rsp, 16
+    xor edi, edi
+    mov rsi, rsp
+    mov eax, 228
+    syscall
+    mov rax, [rsp]
+    add rsp, 16
+    ret
+sa_time_unix_ms:
+    sub rsp, 16
+    xor edi, edi
+    mov rsi, rsp
+    mov eax, 228
+    syscall
+    mov rax, [rsp]
+    imul rax, rax, 1000
+    mov r10, rax
+    mov rax, [rsp+8]
+    xor edx, edx
+    mov rcx, 1000000
+    div rcx
+    add rax, r10
+    add rsp, 16
+    ret
+sa_time_unix_ns:
+    sub rsp, 16
+    xor edi, edi
+    mov rsi, rsp
+    mov eax, 228
+    syscall
+    mov rax, [rsp]
+    imul rax, rax, 1000000000
+    add rax, [rsp+8]
+    add rsp, 16
+    ret
+sa_time_sleep_ns:
+    sub rsp, 32
+    mov rax, rdi
+    mov rcx, 1000000000
+    xor edx, edx
+    div rcx
+    mov [rsp], rax
+    mov [rsp+8], rdx
+.Ltime_sleep_loop:
+    lea rdi, [rsp]
+    xor esi, esi
+    mov eax, 35
+    syscall
+    cmp rax, -4
+    je .Ltime_sleep_loop
+    test rax, rax
+    js .Ltime_sleep_err
+    add rsp, 32
+    mov qword ptr [rip + sa_std_last_error_state], 0
+    xor eax, eax
+    ret
+.Ltime_sleep_err:
+    add rsp, 32
+    mov qword ptr [rip + sa_std_last_error_state], 6
+    mov eax, 6
+    ret
+sa_time_sleep_ms:
+    mov rax, rdi
+    mov rcx, 1000000
+    mul rcx
+    test rdx, rdx
+    jnz .Ltime_sleep_inv
+    mov rdi, rax
+    jmp sa_time_sleep_ns
+.Ltime_sleep_inv:
+    mov qword ptr [rip + sa_std_last_error_state], 1
+    mov eax, 1
+    ret"#;
+    pub const T0296: &str = r#"sa_time_get_full_year:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 64
+    lea rsi, [rsp]
+    call .Ltime_civil
+    mov rax, [rsp+0]
+    add rsp, 64
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_time_get_month:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 64
+    lea rsi, [rsp]
+    call .Ltime_civil
+    mov rax, [rsp+8]
+    dec rax
+    add rsp, 64
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_time_get_date:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 64
+    lea rsi, [rsp]
+    call .Ltime_civil
+    mov rax, [rsp+16]
+    add rsp, 64
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_time_get_hours:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 64
+    lea rsi, [rsp]
+    call .Ltime_civil
+    mov rax, [rsp+24]
+    add rsp, 64
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_time_get_minutes:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 64
+    lea rsi, [rsp]
+    call .Ltime_civil
+    mov rax, [rsp+32]
+    add rsp, 64
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_time_get_seconds:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 64
+    lea rsi, [rsp]
+    call .Ltime_civil
+    mov rax, [rsp+40]
+    add rsp, 64
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_time_get_milliseconds:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 64
+    lea rsi, [rsp]
+    call .Ltime_civil
+    mov rax, [rsp+48]
+    add rsp, 64
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+sa_time_get_day:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 64
+    lea rsi, [rsp]
+    call .Ltime_civil
+    mov rdi, [rsp+56]
+    add rdi, 4
+    mov rsi, 7
+    call .Ltime_div_floor
+    mov rax, rdx
+    add rsp, 64
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T0297: &str = r#"sa_time_iso_from_unix_ms:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 80
+    mov r12, rdi
+    mov rdi, r12
+    lea rsi, [rsp]
+    call .Ltime_civil
+    mov r8, 64
+    call .Ltime_alloc_raw
+    test rax, rax
+    jz .Ltime_iso_zero
+    mov rbx, rax
+    lea r15, [rbx+24]
+    mov r14, r15
+    mov rdi, [rsp]
+    mov rsi, 4
+    mov rbx, r15
+    call .Ltime_append_num
+    mov r15, rbx
+    mov byte ptr [r15], 45
+    inc r15
+    mov rdi, [rsp+8]
+    mov rsi, 2
+    mov rbx, r15
+    call .Ltime_append_num
+    mov r15, rbx
+    mov byte ptr [r15], 45
+    inc r15
+    mov rdi, [rsp+16]
+    mov rsi, 2
+    mov rbx, r15
+    call .Ltime_append_num
+    mov r15, rbx
+    mov byte ptr [r15], 84
+    inc r15
+    mov rdi, [rsp+24]
+    mov rsi, 2
+    mov rbx, r15
+    call .Ltime_append_num
+    mov r15, rbx
+    mov byte ptr [r15], 58
+    inc r15
+    mov rdi, [rsp+32]
+    mov rsi, 2
+    mov rbx, r15
+    call .Ltime_append_num
+    mov r15, rbx
+    mov byte ptr [r15], 58
+    inc r15
+    mov rdi, [rsp+40]
+    mov rsi, 2
+    mov rbx, r15
+    call .Ltime_append_num
+    mov r15, rbx
+    mov byte ptr [r15], 46
+    inc r15
+    mov rdi, [rsp+48]
+    mov rsi, 3
+    mov rbx, r15
+    call .Ltime_append_num
+    mov r15, rbx
+    mov byte ptr [r15], 90
+    inc r15
+    lea rax, [r14-16]
+    mov rcx, r15
+    sub rcx, r14
+    mov [rax], rcx
+    mov qword ptr [rax+8], 1179992660
+    add rsp, 80
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Ltime_iso_zero:
+    xor eax, eax
+    add rsp, 80
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;

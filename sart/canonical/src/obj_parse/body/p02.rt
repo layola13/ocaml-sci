@@ -1,0 +1,902 @@
+// sart round17 line5 regen: obj_parse piece 2/3
+use super::*;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+// ---- strict slice fast path ----
+// The generic line parser above allocates several substrings and
+// ref cells per line; on a large object unit that dominated the
+// direct-.o write stage (parse ~1.9s vs encode ~0.4s on an
+// 818k-line unit, 156M words allocated).  This path parses a line
+// in place over the source slice, recursively with no ref cells
+// or bound tuples: mnemonic/register lookup is by slice hash
+// against interned tables (no substring), immediates and
+// displacements accumulate from the slice, and only label names
+// (which the ADT must own) are copied.  Anything outside the
+// strict shape returns Bail and the caller re-runs the generic
+// parser on that line, so error text, fallback line numbers and
+// acceptance are exactly the generic parser's; the fast path
+// must never accept a line the generic parser would reject or
+// parse differently.  Lines containing '#' or '"' (comments /
+// .ascii) always take the generic path.
+
+// Loop helpers are top-level with explicit parameters: a
+// capturing local [go] allocates a closure on every call, and
+// these run per instruction/operand on the direct-.o path.
+pub fn slice_hash_go(src: &str, hi: i64, i: i64, h: i64) -> i64 {
+    if i >= hi { h }
+    else { slice_hash_go(src, hi, i + 1, h.wrapping_mul(33) ^ (byte(src, i) as i64)) }
+}
+
+pub fn slice_hash(src: &str, lo: i64, hi: i64) -> i64 { slice_hash_go(src, hi, lo, 5381) }
+
+pub fn slice_eq_go(src: &str, lo: i64, s: &str, n: i64, i: i64) -> bool {
+    i >= n || (byte(src, lo + i) == byte(s, i) && slice_eq_go(src, lo, s, n, i + 1))
+}
+
+pub fn slice_eq(src: &str, lo: i64, hi: i64, s: &str) -> bool {
+    let n = slen(s);
+    hi - lo == n && slice_eq_go(src, lo, s, n, 0)
+}
+
+pub fn make_slice_table<V: Clone>(entries: &Vec<(&'static str, V)>) -> Vec<Vec<(&'static str, V)>> {
+    let mut buckets: Vec<Vec<(&'static str, V)>> = Vec::new();
+    let mut b: i64 = 0;
+    while b < 512 { buckets.push(Vec::new()); b += 1; }
+    let mut i: usize = 0;
+    while i < entries.len() {
+        let (name, v) = &entries[i];
+        let bucket = (slice_hash(name, 0, slen(name)) & 511) as usize;
+        buckets[bucket].push((*name, v.clone()));
+        i += 1;
+    }
+    buckets
+}
+
+// Source used a sentinel return instead of option to avoid a
+// Some box per lookup; rattle Option<Reg> (Copy) / Option<Operand>
+// clone is the equivalent here, miss = None.
+pub fn slice_table_find<V: Clone>(buckets: &Vec<Vec<(&'static str, V)>>,
+                              src: &str, lo: i64, hi: i64) -> Option<V> {
+    let bucket = &buckets[(slice_hash(src, lo, hi) & 511) as usize];
+    let mut i: usize = 0;
+    while i < bucket.len() {
+        if slice_eq(src, lo, hi, bucket[i].0) { return Some(bucket[i].1.clone()); }
+        i += 1;
+    }
+    None
+}
+
+pub static REG_SLICE_TABLE: OnceLock<Vec<Vec<(&'static str, Reg)>>> = OnceLock::new();
+pub static REG_OPERAND_SLICE_TABLE: OnceLock<Vec<Vec<(&'static str, Operand)>>> = OnceLock::new();
+pub static MNEM_SLICE_TABLE: OnceLock<Vec<Vec<(&'static str, &'static str)>>> = OnceLock::new();
+
+pub fn reg_slice_table() -> &'static Vec<Vec<(&'static str, Reg)>> {
+    REG_SLICE_TABLE.get_or_init(|| {
+        let mut entries: Vec<(&'static str, Reg)> = Vec::new();
+        for (name, r) in reg_table().iter() { entries.push((*name, *r)); }
+        make_slice_table(&entries)
+    })
+}
+
+pub fn reg_operand_slice_table() -> &'static Vec<Vec<(&'static str, Operand)>> {
+    REG_OPERAND_SLICE_TABLE.get_or_init(|| {
+        let mut entries: Vec<(&'static str, Operand)> = Vec::new();
+        for (name, op) in reg_operand_table().iter() { entries.push((*name, op.clone())); }
+        make_slice_table(&entries)
+    })
+}
+
+pub fn mnem_slice_table() -> &'static Vec<Vec<(&'static str, &'static str)>> {
+    MNEM_SLICE_TABLE.get_or_init(|| {
+        let mut entries: Vec<(&'static str, &'static str)> = Vec::new();
+        for (name, _) in known_mnem().iter() { entries.push((*name, *name)); }
+        make_slice_table(&entries)
+    })
+}
+
+// Hot slice dispatch (AR encode): mnemonic/register lookup by
+// slice hash walks every character plus a bucket chain, several
+// times per instruction.  The corpus surface is concentrated
+// (mov alone ~80% of insts; rbp/rax bases dominate mem ops),
+// so pack a short slice into one int (length in bits 48+, bytes
+// LE) and switch on it; misses fall through to the slice tables
+// unchanged, so acceptance is identical.  Packed literals are
+// generated from the names in the trailing comments.
+pub fn pack_slice(src: &str, lo: i64, hi: i64) -> i64 {
+    match hi - lo {
+        2 => (2 << 48) | (byte(src, lo) as i64)
+            | ((byte(src, lo + 1) as i64) << 8),
+        3 => (3 << 48) | (byte(src, lo) as i64)
+            | ((byte(src, lo + 1) as i64) << 8)
+            | ((byte(src, lo + 2) as i64) << 16),
+        4 => (4 << 48) | (byte(src, lo) as i64)
+            | ((byte(src, lo + 1) as i64) << 8)
+            | ((byte(src, lo + 2) as i64) << 16)
+            | ((byte(src, lo + 3) as i64) << 24),
+        5 => (5 << 48) | (byte(src, lo) as i64)
+            | ((byte(src, lo + 1) as i64) << 8)
+            | ((byte(src, lo + 2) as i64) << 16)
+            | ((byte(src, lo + 3) as i64) << 24)
+            | ((byte(src, lo + 4) as i64) << 32),
+        6 => (6 << 48) | (byte(src, lo) as i64)
+            | ((byte(src, lo + 1) as i64) << 8)
+            | ((byte(src, lo + 2) as i64) << 16)
+            | ((byte(src, lo + 3) as i64) << 24)
+            | ((byte(src, lo + 4) as i64) << 32)
+            | ((byte(src, lo + 5) as i64) << 40),
+        _ => 0,
+    }
+}
+
+pub fn hot_mnem_packed(p: i64) -> &'static str {
+    match p {
+        844424937893741 => "mov",
+        844424936514924 => "lea",
+        1125901725884771 => "call",
+        844424936711265 => "add",
+        844424937500003 => "cmp",
+        844424937500010 => "jmp",
+        844424937236595 => "shl",
+        1125901860562292 => "test",
+        1125901726477673 => "imul",
+        1407892334210925 => "movzx",
+        1125901659239792 => "push",
+        844424937500528 => "pop",
+        844424937760114 => "ret",
+        844424936584563 => "sub",
+        844424936713825 => "and",
+        844424937631608 => "xor",
+        1125901810429805 => "movq",
+        1815716239404909 => "movabs",
+        _ => "",
+    }
+}
+
+pub fn reg64(name: &'static str, index: i64) -> Reg {
+    Reg { rname: name, rwidth: 64, rindex: index }
+}
+
+pub fn hot_reg_packed(p: i64) -> Option<Reg> {
+    match p {
+        844424938021234 => Some(reg64("rax", 0)),
+        844424938021746 => Some(reg64("rcx", 1)),
+        844424938022002 => Some(reg64("rdx", 2)),
+        844424938021490 => Some(reg64("rbx", 3)),
+        844424937501554 => Some(reg64("rsp", 4)),
+        844424937497202 => Some(reg64("rbp", 5)),
+        844424937042802 => Some(reg64("rsi", 6)),
+        844424937038962 => Some(reg64("rdi", 7)),
+        562949953435762 => Some(reg64("r8", 8)),
+        562949953436018 => Some(reg64("r9", 9)),
+        844424933290354 => Some(reg64("r10", 10)),
+        844424933355890 => Some(reg64("r11", 11)),
+        844424933421426 => Some(reg64("r12", 12)),
+        844424933486962 => Some(reg64("r13", 13)),
+        844424933552498 => Some(reg64("r14", 14)),
+        844424933618034 => Some(reg64("r15", 15)),
+        _ => None,
+    }
+}
+
+pub fn hot_reg_operand_packed(p: i64) -> Option<Operand> {
+    match hot_reg_packed(p) {
+        Some(r) => Some(Operand::Reg(r)),
+        None => match p {
+            844424938021221 => Some(Operand::Reg(Reg { rname: "eax", rwidth: 32, rindex: 0 })),
+            844424938021733 => Some(Operand::Reg(Reg { rname: "ecx", rwidth: 32, rindex: 1 })),
+            844424938021989 => Some(Operand::Reg(Reg { rname: "edx", rwidth: 32, rindex: 2 })),
+            844424938021477 => Some(Operand::Reg(Reg { rname: "ebx", rwidth: 32, rindex: 3 })),
+            844424937501541 => Some(Operand::Reg(Reg { rname: "esp", rwidth: 32, rindex: 4 })),
+            844424937497189 => Some(Operand::Reg(Reg { rname: "ebp", rwidth: 32, rindex: 5 })),
+            844424937042789 => Some(Operand::Reg(Reg { rname: "esi", rwidth: 32, rindex: 6 })),
+            844424937038949 => Some(Operand::Reg(Reg { rname: "edi", rwidth: 32, rindex: 7 })),
+            562949953449057 => Some(Operand::Reg(Reg { rname: "al", rwidth: 8, rindex: 0 })),
+            562949953449059 => Some(Operand::Reg(Reg { rname: "cl", rwidth: 8, rindex: 1 })),
+            562949953449060 => Some(Operand::Reg(Reg { rname: "dl", rwidth: 8, rindex: 2 })),
+            562949953449058 => Some(Operand::Reg(Reg { rname: "bl", rwidth: 8, rindex: 3 })),
+            844424937236851 => Some(Operand::Reg(Reg { rname: "sil", rwidth: 8, rindex: 6 })),
+            844424937236836 => Some(Operand::Reg(Reg { rname: "dil", rwidth: 8, rindex: 7 })),
+            _ => None,
+        },
+    }
+}
+
+pub fn is_ws(c: u8) -> bool { c == b' ' || c == b'\t' || c == b'\r' }
+
+pub fn skip_ws_fwd(src: &str, i: i64, hi: i64) -> i64 {
+    if i < hi && is_ws(byte(src, i)) { skip_ws_fwd(src, i + 1, hi) } else { i }
+}
+
+pub fn skip_ws_bwd(src: &str, lo: i64, i: i64) -> i64 {
+    if i > lo && is_ws(byte(src, i - 1)) { skip_ws_bwd(src, lo, i - 1) } else { i }
+}
+
+pub fn hex_digit(c: u8) -> i64 {
+    if c >= b'0' && c <= b'9' { (c - b'0') as i64 }
+    else if c >= b'a' && c <= b'f' { (c - b'a') as i64 + 10 }
+    else if c >= b'A' && c <= b'F' { (c - b'A') as i64 + 10 }
+    else { -1 }
+}
+
+pub fn parse_hex_go(src: &str, hi: i64, k: i64, acc: i64) -> PResult<i64> {
+    // source: native-int accumulation, past max_int/16 finish in
+    // Int64 modulo 2^64.  i64 wrapping accumulation is the same
+    // final value; the two-stage form only avoided boxing.
+    if k >= hi { Ok(acc) }
+    else {
+        let d = hex_digit(byte(src, k));
+        if d < 0 { Err(ParseErr::Bail) }
+        else { parse_hex_go(src, hi, k + 1, acc.wrapping_mul(16).wrapping_add(d)) }
+    }
+}
+
+pub fn parse_dec_go(src: &str, hi: i64, k: i64, acc: i64) -> PResult<i64> {
+    if k >= hi { Ok(acc) }
+    else {
+        let c = byte(src, k);
+        if c < b'0' || c > b'9' { Err(ParseErr::Bail) }
+        else {
+            parse_dec_go(src, hi, k + 1,
+                acc.wrapping_mul(10).wrapping_add((c - b'0') as i64))
+        }
+    }
+}
+
+// Direct int64, Bail on any deviation: callers only reach
+// here for digit/sign-led slices (labels are ident-led, disjoint),
+// and both callers turned None into Bail anyway, so the
+// Some box per immediate was pure waste.
+pub fn parse_imm_body(src: &str, hi: i64, i: i64, neg: bool) -> PResult<i64> {
+    if i >= hi { Err(ParseErr::Bail) }
+    else if i + 1 < hi && byte(src, i) == b'0'
+        && (byte(src, i + 1) == b'x' || byte(src, i + 1) == b'X') {
+        // generic path uses Int64.of_string_opt, whose overflow
+        // behaviour we do not mirror: bail on long hex
+        if hi - (i + 2) == 0 || hi - (i + 2) > 15 { return Err(ParseErr::Bail); }
+        let v = parse_hex_go(src, hi, i + 2, 0)?;
+        Ok(if neg { v.wrapping_neg() } else { v })
+    } else {
+        let v = parse_dec_go(src, hi, i, 0)?;
+        Ok(if neg { v.wrapping_neg() } else { v })
+    }
+}
+
+pub fn parse_imm_slice(src: &str, lo: i64, hi: i64) -> PResult<i64> {
+    if lo >= hi { Err(ParseErr::Bail) }
+    else if byte(src, lo) == b'-' { parse_imm_body(src, hi, lo + 1, true) }
+    else if byte(src, lo) == b'+' { parse_imm_body(src, hi, lo + 1, false) }
+    else { parse_imm_body(src, hi, lo, false) }
+}
+
+// Native-int immediate (AR encode): immediates/displacements on
+// the hot path are small, and the int64 form boxed twice per
+// occurrence (parse result + disp accumulation) only to be
+// discarded by the imm/mem caches.  Magnitude is capped well
+// inside int range; anything larger bails to the generic
+// parser, whose int64 modulo-2^64 result is exact, so
+// acceptance and values are unchanged.
+pub const IMM_INT_CAP: i64 = 1 << 40;
+
+pub fn parse_dec_int_go(src: &str, hi: i64, k: i64, acc: i64) -> PResult<i64> {
+    if k >= hi { Ok(acc) }
+    else {
+        let c = byte(src, k);
+        if c < b'0' || c > b'9' { Err(ParseErr::Bail) }
+        else if acc > IMM_INT_CAP / 10 { Err(ParseErr::Bail) }
+        else { parse_dec_int_go(src, hi, k + 1, acc * 10 + (c - b'0') as i64) }
+    }
+}
+
+pub fn parse_hex_int_go(src: &str, hi: i64, k: i64, acc: i64) -> PResult<i64> {
+    if k >= hi { Ok(acc) }
+    else {
+        let d = hex_digit(byte(src, k));
+        if d < 0 { Err(ParseErr::Bail) }
+        else if acc > IMM_INT_CAP / 16 { Err(ParseErr::Bail) }
+        else { parse_hex_int_go(src, hi, k + 1, acc * 16 + d) }
+    }
+}
+
+pub fn parse_imm_slice_int(src: &str, lo: i64, hi: i64) -> PResult<i64> {
+    if lo >= hi { return Err(ParseErr::Bail); }
+    let (neg, i) = if byte(src, lo) == b'-' { (true, lo + 1) }
+        else if byte(src, lo) == b'+' { (false, lo + 1) }
+        else { (false, lo) };
+    if i >= hi { return Err(ParseErr::Bail); }
+    let v = if i + 1 < hi && byte(src, i) == b'0'
+        && (byte(src, i + 1) == b'x' || byte(src, i + 1) == b'X') {
+        if hi - (i + 2) == 0 { return Err(ParseErr::Bail); }
+        parse_hex_int_go(src, hi, i + 2, 0)?
+    } else { parse_dec_int_go(src, hi, i, 0)? };
+    Ok(if neg { -v } else { v })
+}
+
+pub fn scan_ident(src: &str, i: i64, hi: i64) -> i64 {
+    if i < hi && is_ident(byte(src, i)) { scan_ident(src, i + 1, hi) } else { i }
+}
+
+pub fn scan_digits(src: &str, i: i64, hi: i64) -> i64 {
+    if i < hi && byte(src, i) >= b'0' && byte(src, i) <= b'9' {
+        scan_digits(src, i + 1, hi)
+    } else { i }
+}
+
+// cold15: mem-term scans fused with their consumers.  The ident
+// scan packs bytes as it goes (packed form identical to
+// pack_slice, 0 outside length 2..6) so the rip test and
+// hot_reg need no reread; the digit scan accumulates the value
+// with parse_dec_int_go's exact cap/Bail behaviour, so a
+// displacement is read once instead of scan_digits +
+// parse_imm_slice_int rescanning it.
+pub fn scan_ident_pack(src: &str, hi: i64, i: i64, shift: i64, acc: i64) -> (i64, i64) {
+    if i < hi {
+        let c = byte(src, i);
+        if is_ident(c) {
+            scan_ident_pack(src, hi, i + 1, shift + 8,
+                if shift < 48 { acc | ((c as i64) << shift) } else { acc })
+        } else {
+            (i, if shift <= 48 && shift >= 16 { acc | ((shift / 8) << 48) } else { 0 })
+        }
+    } else {
+        (i, if shift <= 48 && shift >= 16 { acc | ((shift / 8) << 48) } else { 0 })
+    }
+}
+
+pub fn scan_digits_value(src: &str, hi: i64, i: i64, acc: i64) -> PResult<(i64, i64)> {
+    if i < hi {
+        let c = byte(src, i);
+        if c >= b'0' && c <= b'9' {
+            if acc > IMM_INT_CAP / 10 { return Err(ParseErr::Bail); }
+            scan_digits_value(src, hi, i + 1, acc * 10 + (c - b'0') as i64)
+        } else { Ok((i, acc)) }
+    } else { Ok((i, acc)) }
+}
+
+pub fn skip_sp_slice(src: &str, hi: i64, i: i64) -> i64 {
+    if i < hi && (byte(src, i) == b' ' || byte(src, i) == b'\t') {
+        skip_sp_slice(src, hi, i + 1)
+    } else { i }
+}
+
+pub fn scale_value_go(src: &str, de: i64, k: i64, acc: i64) -> i64 {
+    if k >= de { acc }
+    else { scale_value_go(src, de, k + 1, acc * 10 + (byte(src, k) - b'0') as i64) }
+}
+
+pub fn parse_mem_terms(src: &str, hi: i64, width: i64, i_in: i64, sign_in: i64,
+                   first: bool, base: Option<Reg>, index: Option<(Reg, i64)>,
+                   disp: i64, rip_label: Option<String>,
+                   label: Option<String>) -> PResult<Operand> {
+    if i_in >= hi {
+        if opt_is(&rip_label, "") { return Err(ParseErr::Bail); }
+        return Ok(mem_operand(width, base, index, disp, rip_label, label));
+    }
+    let (i, sign) = if first { (i_in, sign_in) } else {
+        let j = skip_sp_slice(src, hi, i_in);
+        if j >= hi { return Err(ParseErr::Bail); }
+        match byte(src, j) {
+            b'+' => (skip_sp_slice(src, hi, j + 1), 1),
+            b'-' => (skip_sp_slice(src, hi, j + 1), -1),
+            _ => return Err(ParseErr::Bail),
+        }
+    };
+    if i >= hi { return Err(ParseErr::Bail); }
+    if is_ident_start(byte(src, i)) {
+        let (name_hi, name_packed) = scan_ident_pack(src, hi, i, 0, 0);
+        let j0 = skip_sp_slice(src, hi, name_hi);
+        let (scale, j) = if j0 < hi && byte(src, j0) == b'*' {
+            let ds = skip_sp_slice(src, hi, j0 + 1);
+            let de = scan_digits(src, ds, hi);
+            if ds == de { return Err(ParseErr::Bail); }
+            (scale_value_go(src, de, ds, 0), de)
+        } else { (1, j0) };
+        if name_packed == 844424937498994 {
+            // rip
+            if scale != 1 || sign != 1 { return Err(ParseErr::Bail); }
+            parse_mem_terms(src, hi, width, j, sign, false, base, index, disp,
+                Some(String::new()), label)
+        } else {
+            let r = match hot_reg_packed(name_packed) {
+                Some(r) => Some(r),
+                None => slice_table_find(reg_slice_table(), src, i, name_hi),
+            };
+            match r {
+                Some(r) => {
+                    if scale == 1 && sign == 1 && base.is_none() {
+                        parse_mem_terms(src, hi, width, j, sign, false, Some(r), index,
+                            disp, rip_label, label)
+                    } else if index.is_none() && sign == 1
+                        && (scale == 1 || scale == 2 || scale == 4 || scale == 8) {
+                        parse_mem_terms(src, hi, width, j, sign, false, base,
+                            Some((r, scale)), disp, rip_label, label)
+                    } else { Err(ParseErr::Bail) }
+                }
+                None => {
+                    if scale != 1 { return Err(ParseErr::Bail); }
+                    if sign != 1 { return Err(ParseErr::Bail); }
+                    let name = sub(src, i, name_hi);
+                    if opt_is(&rip_label, "") {
+                        parse_mem_terms(src, hi, width, j, sign, false, base, index,
+                            disp, Some(name), label)
+                    } else if label.is_none() {
+                        parse_mem_terms(src, hi, width, j, sign, false, base, index,
+                            disp, rip_label, Some(name))
+                    } else { Err(ParseErr::Bail) }
+                }
+            }
+        }
+    } else {
+        let (de, v) = scan_digits_value(src, hi, i, 0)?;
+        if de == i { return Err(ParseErr::Bail); }
+        let disp2 = if sign == 1 { disp + v } else { disp - v };
+        if disp2 > IMM_INT_CAP || disp2 < -IMM_INT_CAP { return Err(ParseErr::Bail); }
+        parse_mem_terms(src, hi, width, de, sign, false, base, index,
+            disp2, rip_label, label)
+    }
+}
+
+pub fn parse_mem_slice(src: &str, lo: i64, hi: i64, width: i64) -> PResult<Operand> {
+    // inner slice (brackets stripped by caller), same term grammar
+    // and acceptance as parse_mem; any deviation is Bail
+    let i = skip_sp_slice(src, hi, lo);
+    if i < hi && byte(src, i) == b'-' {
+        parse_mem_terms(src, hi, width, skip_sp_slice(src, hi, i + 1), -1, true,
+            None, None, 0, None, None)
+    } else {
+        parse_mem_terms(src, hi, width, i, 1, true, None, None, 0, None, None)
+    }
+}
+
+pub fn starts_with_slice(src: &str, lo: i64, hi: i64, p: &str) -> bool {
+    let n = slen(p);
+    hi - lo >= n && slice_eq(src, lo, lo + n, p)
+}
+
+pub fn parse_operand_slice(src: &str, lo0: i64, hi0: i64) -> PResult<Operand> {
+    let lo = skip_ws_fwd(src, lo0, hi0);
+    let hi = skip_ws_bwd(src, lo, hi0);
+    if lo >= hi { return Err(ParseErr::Bail); }
+    // cold16: first-char dispatch for the operand classes that
+    // are disjoint from every later test.  '[' cannot carry a
+    // width prefix (those are letter-led) and lo is already
+    // ws-trimmed, so the width match + skip_ws_fwd + st check
+    // were pure overhead per mem operand.  Digit/sign-led
+    // slices cannot be width/reg/label forms (all ident-led),
+    // so they go straight to the immediate parse instead of
+    // pack_slice + slice-table hash miss first.  '.'/'_'/'$'-led
+    // slices cannot be registers (letter-led) or width forms,
+    // so they skip the hot pack and the slice-table hash scan
+    // over the whole label name; a non-ident tail Bails exactly
+    // where the old label-then-imm fallthrough Bailed.  Every
+    // other first char takes the original path unchanged.
+    match byte(src, lo) {
+        b'[' => {
+            if hi - lo < 2 || byte(src, hi - 1) != b']' { return Err(ParseErr::Bail); }
+            return parse_mem_slice(src, lo + 1, hi - 1, 0);
+        }
+        b'0'..=b'9' | b'-' | b'+' => {
+            return Ok(imm_operand_int(parse_imm_slice_int(src, lo, hi)?));
+        }
+        b'.' | b'_' | b'$' => {
+            if scan_ident(src, lo, hi) == hi { return Ok(Operand::Label(sub(src, lo, hi))); }
+            return Err(ParseErr::Bail);
+        }
+        _ => {}
+    }
+    let (width, rlo0) = match byte(src, lo) {
+        b'b' if starts_with_slice(src, lo, hi, "byte ptr ") => (8, lo + 9),
+        b'w' if starts_with_slice(src, lo, hi, "word ptr ") => (16, lo + 9),
+        b'd' if starts_with_slice(src, lo, hi, "dword ptr ") => (32, lo + 10),
+        b'q' if starts_with_slice(src, lo, hi, "qword ptr ") => (64, lo + 10),
+        b't' if starts_with_slice(src, lo, hi, "tbyte ptr ") => (80, lo + 10),
+        _ => (0, lo),
+    };
+    let rlo = skip_ws_fwd(src, rlo0, hi);
+    if rlo < hi && byte(src, rlo) == b'[' {
+        if hi - rlo < 2 || byte(src, hi - 1) != b']' { return Err(ParseErr::Bail); }
+        parse_mem_slice(src, rlo + 1, hi - 1, width)
+    } else if width != 0 {
+        Err(ParseErr::Bail)
+    } else if hi - lo == 2 && byte(src, lo) == b's' && byte(src, lo + 1) == b't' {
+        Ok(st_operand(0))
+    } else if hi - lo == 5 && byte(src, lo) == b's' && byte(src, lo + 1) == b't'
+        && byte(src, lo + 2) == b'(' && byte(src, lo + 3) >= b'0'
+        && byte(src, lo + 3) <= b'7' && byte(src, lo + 4) == b')' {
+        Ok(st_operand((byte(src, lo + 3) - b'0') as i64))
+    } else {
+        let op = match hot_reg_operand_packed(pack_slice(src, lo, hi)) {
+            Some(op) => Some(op),
+            None => slice_table_find(reg_operand_slice_table(), src, lo, hi),
+        };
+        match op {
+            Some(op) => Ok(op),
+            None => {
+                if is_ident_start(byte(src, lo)) && scan_ident(src, lo, hi) == hi {
+                    Ok(Operand::Label(sub(src, lo, hi)))
+                } else {
+                    Ok(imm_operand_int(parse_imm_slice_int(src, lo, hi)?))
+                }
+            }
+        }
+    }
+}
+
+// Callback form: emit only after the whole line parses, so a
+// Bail leaves zero side effects for the slow-path reparse.
+// No separate # / quote prescan: a # or quote in the mnemonic
+// zone misses the mnemonic table, in the operand zone the
+// split loop bails, and label names cannot contain either.
+// Two-pass labels: pass one only scans (no tuple/cons/substring
+// per line, the common no-label line allocates nothing here);
+// pass two emits after the whole line parses, preserving the
+// zero-side-effect Bail contract.  Bail past 8 labels so the
+// slow path takes pathological lines.
+pub fn fast_labels_end(src: &str, hi: i64, r: i64, n: i64) -> PResult<i64> {
+    if n > 8 { Err(ParseErr::Bail) }
+    else if r < hi && is_ident_start(byte(src, r)) {
+        let i = scan_ident(src, r, hi);
+        if i < hi && byte(src, i) == b':' {
+            fast_labels_end(src, hi, skip_ws_fwd(src, i + 1, hi), n + 1)
+        } else { Ok(r) }
+    } else { Ok(r) }
+}
+
+pub fn fast_labels_emit<F: FnMut(Item)>(emit: &mut F, src: &str, hi: i64, r: i64) {
+    if r < hi && is_ident_start(byte(src, r)) {
+        let i = scan_ident(src, r, hi);
+        if i < hi && byte(src, i) == b':' {
+            emit(Item::Label_def(sub(src, r, i)));
+            fast_labels_emit(emit, src, hi, skip_ws_fwd(src, i + 1, hi));
+        }
+    }
+}
+
+pub fn scan_word_go(src: &str, hi: i64, i: i64) -> i64 {
+    if i < hi && byte(src, i) != b' ' && byte(src, i) != b'\t' {
+        scan_word_go(src, hi, i + 1)
+    } else { i }
+}
+
+// cold11: pack mnemonic bytes while scanning the word, so
+// hot_mnem need not reread them via pack_slice.  Packed form
+// identical to pack_slice; words longer than 6 pack to 0.
+pub fn scan_word_pack(src: &str, hi: i64, i: i64, shift: i64, acc: i64) -> (i64, i64) {
+    if i < hi {
+        let c = byte(src, i);
+        if c != b' ' && c != b'\t' {
+            scan_word_pack(src, hi, i + 1, shift + 8,
+                if shift < 48 { acc | ((c as i64) << shift) } else { acc })
+        } else {
+            (i, if shift <= 48 && shift >= 16 { acc | ((shift / 8) << 48) } else { 0 })
+        }
+    } else {
+        (i, if shift <= 48 && shift >= 16 { acc | ((shift / 8) << 48) } else { 0 })
+    }
+}
+
+// cold13: first-word ident scan fused with mnemonic pack.
+// Caller guarantees ident_start at entry; stops at first
+// non-ident char.  Packed form identical to scan_word_pack.
+pub fn scan_first_pack(src: &str, hi: i64, i: i64, shift: i64, acc: i64) -> (i64, i64) {
+    if i < hi {
+        let c = byte(src, i);
+        if is_ident(c) {
+            scan_first_pack(src, hi, i + 1, shift + 8,
+                if shift < 48 { acc | ((c as i64) << shift) } else { acc })
+        } else {
+            (i, if shift <= 48 && shift >= 16 { acc | ((shift / 8) << 48) } else { 0 })
+        }
+    } else {
+        (i, if shift <= 48 && shift >= 16 { acc | ((shift / 8) << 48) } else { 0 })
+    }
+}
+
+// cold14: pack the current operand segment while split-scanning
+// it (leading ws not packed, mirroring parse_operand_slice's
+// trim; any trailing/internal ws or length > 6 makes the pack
+// miss every hot register).  A packed hot-register hit is
+// exactly what parse_operand_slice would return for that
+// segment, so it skips the rescan (trim + width dispatch +
+// pack_slice reread); every other segment falls through to
+// parse_operand_slice unchanged.  # / quote still Bail during
+// the scan, before any packed hit is consumed.
+pub fn packed_operand(src: &str, start: i64, k: i64, shift: i64, acc: i64) -> PResult<Operand> {
+    if shift >= 16 && shift <= 48 {
+        match hot_reg_operand_packed(acc | ((shift / 8) << 48)) {
+            Some(op) => Ok(op),
+            None => parse_operand_slice(src, start, k),
+        }
+    } else { parse_operand_slice(src, start, k) }
+}
+
+pub fn split_ops_slice(src: &str, hi: i64, start: i64, k: i64, depth: i64,
+                   n: i64, shift: i64, acc: i64,
+                   out: &mut Vec<Operand>) -> PResult<()> {
+    // source built a cons list recursively (Bail past 8 ops);
+    // here operands append into `out` in order, same Bail bound.
+    // On Bail the caller discards `out` unemitted.
+    if n > 8 { return Err(ParseErr::Bail); }
+    if k >= hi {
+        out.push(packed_operand(src, start, hi, shift, acc)?);
+        return Ok(());
+    }
+    let c = byte(src, k);
+    match c {
+        b'#' | b'"' => Err(ParseErr::Bail),
+        b',' if depth == 0 => {
+            let op = packed_operand(src, start, k, shift, acc)?;
+            out.push(op);
+            split_ops_slice(src, hi, k + 1, k + 1, depth, n + 1, 0, 0, out)
+        }
+        b' ' | b'\t' | b'\r' if shift == 0 => {
+            split_ops_slice(src, hi, start, k + 1, depth, n, shift, acc, out)
+        }
+        b'[' => split_ops_slice(src, hi, start, k + 1, depth + 1, n,
+            shift + 8, if shift < 48 { acc | ((c as i64) << shift) } else { acc }, out),
+        b']' => split_ops_slice(src, hi, start, k + 1, depth - 1, n,
+            shift + 8, if shift < 48 { acc | ((c as i64) << shift) } else { acc }, out),
+        _ => split_ops_slice(src, hi, start, k + 1, depth, n,
+            shift + 8, if shift < 48 { acc | ((c as i64) << shift) } else { acc }, out),
+    }
+}
+
+// Fast directive slice parse: .globl/.type alone are ~4.4k of
+// big2000's 80k lines and previously always took the generic
+// parser (several substrings + split_ops per line).  Strict
+// shapes only; anything else is Bail and the generic parser
+// decides acceptance/errors exactly as before.
+pub fn fast_directive(src: &str, r: i64, hi: i64) -> PResult<Directive> {
+    let i = scan_ident(src, r + 1, hi);
+    let alo = skip_ws_fwd(src, i, hi);
+    let label_slice = |lo: i64, hi2: i64| -> PResult<String> {
+        if lo < hi2 && is_ident_start(byte(src, lo)) && scan_ident(src, lo, hi2) == hi2 {
+            Ok(sub(src, lo, hi2))
+        } else { Err(ParseErr::Bail) }
+    };
+    if slice_eq(src, r, i, ".text") {
+        if alo >= hi { Ok(Directive::D_text) } else { Err(ParseErr::Bail) }
+    } else if slice_eq(src, r, i, ".popsection") {
+        if alo >= hi { Ok(Directive::D_popsection) } else { Err(ParseErr::Bail) }
+    } else if slice_eq(src, r, i, ".intel_syntax") {
+        if slice_eq(src, alo, hi, "noprefix") { Ok(Directive::D_intel_syntax) }
+        else { Err(ParseErr::Bail) }
+    } else if slice_eq(src, r, i, ".globl") {
+        Ok(Directive::D_globl(label_slice(alo, hi)?))
+    } else if slice_eq(src, r, i, ".weak") {
+        Ok(Directive::D_weak(label_slice(alo, hi)?))
+    } else if slice_eq(src, r, i, ".hidden") {
+        Ok(Directive::D_hidden(label_slice(alo, hi)?))
+    } else if slice_eq(src, r, i, ".type") {
+        // find ',' in [alo, hi)
+        let mut c: i64 = alo;
+        let mut found = false;
+        while c < hi { if byte(src, c) == b',' { found = true; break; } c += 1; }
+        if !found { return Err(ParseErr::Bail); }
+        let a = label_slice(alo, skip_ws_bwd(src, alo, c))?;
+        let blo = skip_ws_fwd(src, c + 1, hi);
+        // generic split_ops would trim b and accept any text;
+        // fast path only for a single @word / word token
+        let bend = scan_ident(src,
+            if blo < hi && byte(src, blo) == b'@' { blo + 1 } else { blo }, hi);
+        if bend == hi && bend > blo {
+            Ok(Directive::D_type(a, sub(src, blo, hi)))
+        } else { Err(ParseErr::Bail) }
+    } else if slice_eq(src, r, i, ".p2align") {
+        let v = parse_imm_slice_int(src, alo, hi)?;
+        if v >= 0 && v <= 16 { Ok(Directive::D_p2align(v)) } else { Err(ParseErr::Bail) }
+    } else { Err(ParseErr::Bail) }
+}
+
+pub fn fast_parse_line<F: FnMut(Item)>(emit: &mut F, src: &str,
+                                       lo0: i64, hi0: i64, line: i64) -> bool {
+    match fast_parse_line_inner(emit, src, lo0, hi0, line) {
+        Ok(()) => true,
+        Err(_) => false,
+    }
+}
+
+pub fn fast_parse_line_inner<F: FnMut(Item)>(emit: &mut F, src: &str,
+                                         lo0: i64, hi0: i64, line: i64) -> PResult<()> {
+    let lo = skip_ws_fwd(src, lo0, hi0);
+    let hi = skip_ws_bwd(src, lo, hi0);
+    if lo >= hi { return Ok(()); }
+    let fallback = |src: &str, hi: i64, lo: i64| -> PResult<(i64, i64, i64)> {
+        let r = fast_labels_end(src, hi, lo, 0)?;
+        if r >= hi { Ok((r, r, 0)) }
+        else {
+            let (i, p) = scan_word_pack(src, hi, r, 0, 0);
+            Ok((r, i, p))
+        }
+    };
+    let (r, i, packed) = if is_ident_start(byte(src, lo)) {
+        let (i0, p0) = scan_first_pack(src, hi, lo, 0, 0);
+        if i0 >= hi || byte(src, i0) == b' ' || byte(src, i0) == b'\t' {
+            (lo, i0, p0)
+        } else if byte(src, i0) == b':' {
+            let r = fast_labels_end(src, hi, skip_ws_fwd(src, i0 + 1, hi), 1)?;
+            if r >= hi { (r, r, 0) }
+            else {
+                let (i, p) = scan_word_pack(src, hi, r, 0, 0);
+                (r, i, p)
+            }
+        } else { fallback(src, hi, lo)? }
+    } else { fallback(src, hi, lo)? };
+    if r >= hi {
+        fast_labels_emit(emit, src, hi, lo);
+        return Ok(());
+    }
+    if byte(src, r) == b'.' {
+        let d = fast_directive(src, r, hi)?;
+        if r > lo { fast_labels_emit(emit, src, hi, lo); }
+        emit(Item::Directive(d));
+        return Ok(());
+    }
+    let mnem = {
+        let hot = hot_mnem_packed(packed);
+        if !hot.is_empty() { hot }
+        else {
+            match slice_table_find(mnem_slice_table(), src, r, i) {
+                Some(m) => m,
+                None => return Err(ParseErr::Bail),
+            }
+        }
+    };
+    let olo = skip_ws_fwd(src, i, hi);
+    let mut ops: Vec<Operand> = Vec::new();
+    if olo < hi {
+        split_ops_slice(src, hi, olo, olo, 0, 0, 0, 0, &mut ops)?;
+    }
+    if r > lo { fast_labels_emit(emit, src, hi, lo); }
+    emit(Item::Inst { mnem: String::from(mnem), prefix: None, ops, line });
+    Ok(())
+}
+
+// .equ NAME, imm (whole-program units only: SA_HEAP_BYTES):
+// expand equ names to their numeric value, evaluating a
+// trailing +/- imm, and blank the definition line (line
+// numbers preserved).  Tokens inside quotes or after a '#'
+// comment are data, never substituted.  Any .equ form outside
+// this shape, or a redefinition with a different value,
+// leaves the text untouched so the generic parser falls back
+// to as exactly as before.  Runs only when ".equ" occurs, so
+// object units pay one substring scan.
+pub fn index_from_opt(s: &str, from: i64, c: u8) -> Option<i64> {
+    let mut i = from;
+    while i < slen(s) { if byte(s, i) == c { return Some(i); } i += 1; }
+    None
+}
+
+pub fn equ_value_at(defs: &HashMap<String, i64>, src: &str, i: i64, j: i64,
+                limit: i64) -> Option<(i64, i64)> {
+    // token src[i..j] in defs?  returns (value, end) with a
+    // trailing +,-,*,/ imm folded when present (shared by
+    // expand_equ and both sink substitutes; source had three
+    // copies of this block with identical semantics).
+    let name = sub(src, i, j);
+    match defs.get(name.as_str()) {
+        None => None,
+        Some(&value0) => {
+            let mut k = j;
+            let mut value = value0;
+            if k < limit && (byte(src, k) == b'+' || byte(src, k) == b'-'
+                || byte(src, k) == b'*' || byte(src, k) == b'/') {
+                let op = byte(src, k);
+                let d0 = k + 1;
+                let mut d = d0;
+                while d < limit && byte(src, d) >= b'0' && byte(src, d) <= b'9' { d += 1; }
+                if d > d0 {
+                    // source Int64.of_string on the digit slice
+                    let mut rhs: i64 = 0;
+                    let mut t = d0;
+                    while t < d {
+                        rhs = rhs.wrapping_mul(10).wrapping_add((byte(src, t) - b'0') as i64);
+                        t += 1;
+                    }
+                    if !(op == b'/' && rhs == 0) {
+                        k = d;
+                        value = match op {
+                            b'+' => value.wrapping_add(rhs),
+                            b'-' => value.wrapping_sub(rhs),
+                            b'*' => value.wrapping_mul(rhs),
+                            _ => value.wrapping_div(rhs),
+                        };
+                    }
+                }
+            }
+            Some((value, k))
+        }
+    }
+}
+
+pub fn expand_equ(src: &str) -> String {
+    let n = slen(src);
+    let mut has_equ = false;
+    let mut scan: i64 = 0;
+    loop {
+        match index_from_opt(src, scan, b'.') {
+            None => break,
+            Some(i) => {
+                if i + 4 <= n && &src[i as usize..(i + 4) as usize] == ".equ" {
+                    has_equ = true;
+                    break;
+                }
+                scan = i + 1;
+            }
+        }
+    }
+    if !has_equ { return String::from(src); }
+    // collect definitions first: lines whose trimmed form starts
+    // with .equ ; record their byte ranges to blank
+    let mut defs: HashMap<String, i64> = HashMap::new();
+    let mut def_ranges: Vec<(i64, i64)> = Vec::new();
+    let mut bad = false;
+    let mut line_start: i64 = 0;
+    while line_start < n {
+        let stop = match index_from_opt(src, line_start, b'\n') {
+            Some(j) => j,
+            None => n,
+        };
+        let mut j = line_start;
+        while j < stop && (byte(src, j) == b' ' || byte(src, j) == b'\t') { j += 1; }
+        if j + 4 <= stop && &src[j as usize..(j + 4) as usize] == ".equ" {
+            let rest = trim(&sub(src, j + 4, stop));
+            let parts = split_ops(&rest);
+            if parts.len() == 2 && is_label(&parts[0]) {
+                match parse_imm(&parts[1]) {
+                    Some(value) => {
+                        match defs.get(parts[0].as_str()) {
+                            Some(&old) if old != value => { bad = true; }
+                            _ => { defs.insert(parts[0].clone(), value); }
+                        }
+                    }
+                    None => { bad = true; }
+                }
+            } else { bad = true; }
+            def_ranges.push((line_start, stop));
+        }
+        line_start = stop + 1;
+    }
+    if bad || defs.is_empty() { return String::from(src); }
+    // single pass: copy verbatim chunks, substitute equ tokens
+    // outside quotes/comments, blank definition ranges
+    let nr = def_ranges.len() as i64;
+    let mut b = String::new();
+    let mut i: i64 = 0;
+    let mut chunk: i64 = 0;
+    let mut ri: i64 = 0;
+    while i < n {
+        if ri < nr && i == def_ranges[ri as usize].0 {
+            if i > chunk { b.push_str(&src[chunk as usize..i as usize]); }
+            i = def_ranges[ri as usize].1;
+            chunk = i;
+            ri += 1;
+        } else {
+            let c = byte(src, i);
+            if c == b'"' {
+                // skip quoted span verbatim
+                i += 1;
+                while i < n && byte(src, i) != b'"' && byte(src, i) != b'\n' {
+                    if byte(src, i) == b'\\' { i += 2; } else { i += 1; }
+                }
+                if i < n && byte(src, i) == b'"' { i += 1; }
+            } else if c == b'#' {
+                while i < n && byte(src, i) != b'\n' { i += 1; }
+            } else if is_ident_start(c) {
+                let mut j = i;
+                while j < n && is_ident(byte(src, j)) { j += 1; }
+                match equ_value_at(&defs, src, i, j, n) {
+                    None => { i = j; }
+                    Some((value, k)) => {
+                        if i > chunk { b.push_str(&src[chunk as usize..i as usize]); }
+                        b.push_str(&format!("{}", value));
+                        i = k;
+                        chunk = i;
+                    }
+                }
+            } else { i += 1; }
+        }
+    }
+    if n > chunk { b.push_str(&src[chunk as usize..n as usize]); }
+    b
+}

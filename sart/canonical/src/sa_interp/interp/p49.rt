@@ -1,0 +1,838 @@
+// sart round17 line5 regen: sa_interp::interp piece 49/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+// ---------- PostgreSQL arms ----------
+
+impl Interp {
+    pub fn dsc_pg_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let iid = self.nhc_id;
+        match name {
+            sa_base::__INTERN_1652 => {
+                if self.dsc_null(name, args, 11)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.dsc_store(name, args, 11, PrimType::U64, 0)?;
+                let port = self.dsc_ai(name, args, 2)?;
+                let ssl_mode = self.dsc_ai(name, args, 10)?;
+                if ssl_mode != 0 {
+                    return Ok(TValue::VInt(8));
+                }
+                let host = self.dsc_slice(name, args, 0, 1)?;
+                let user = self.dsc_slice(name, args, 3, 4)?;
+                let password = self.dsc_slice(name, args, 5, 6)?;
+                let database = self.dsc_slice(name, args, 7, 8)?;
+                let (host, user, password, database) =
+                    match (host, user, password, database) {
+                        (Some(a), Some(b), Some(c), Some(d)) => {
+                            (a, b, c, d)
+                        }
+                        _ => return Ok(TValue::VInt(1)),
+                    };
+                if host.is_empty() || user.is_empty()
+                    || database.is_empty() || dsc_has_nul(&host)
+                    || dsc_has_nul(&user) || dsc_has_nul(&password)
+                    || dsc_has_nul(&database) || port < 0
+                    || port > 65535 {
+                    return Ok(TValue::VInt(1));
+                }
+                let eff_port = if port == 0 { 5432 } else { port };
+                let timeout_raw = self.dsc_ai(name, args, 9)?;
+                let timeout_ms = if timeout_raw == 0 {
+                    10000
+                } else {
+                    timeout_raw
+                };
+                if timeout_ms < 0 {
+                    return Ok(TValue::VInt(7));
+                }
+                let mut stream = match dsc_connect(&host, eff_port) {
+                    Some(s) => s,
+                    None => return Ok(TValue::VInt(7)),
+                };
+                let dur = std::time::Duration::from_millis(
+                    timeout_ms as u64);
+                let _ = stream.set_read_timeout(Some(dur));
+                let _ = stream.set_write_timeout(Some(dur));
+                let mut conn = PgConn {
+                    dead: false,
+                    txn: b'I',
+                    version: Vec::new(),
+                    fields: Vec::new(),
+                    rows: Vec::new(),
+                    tag: Vec::new(),
+                    has_result: false,
+                    err: None,
+                    stmt_counter: 0,
+                };
+                let mut buf: Vec<u8> = Vec::new();
+                pg_put_u32(&mut buf, 196608);
+                let kv = |buf: &mut Vec<u8>, k: &Vec<u8>,
+                          v: &Vec<u8>| {
+                    *buf = dsc_cat(buf, k);
+                    buf.push(0);
+                    *buf = dsc_cat(buf, v);
+                    buf.push(0);
+                };
+                kv(&mut buf, &b"user".to_vec(), &user);
+                kv(&mut buf, &b"database".to_vec(), &database);
+                kv(&mut buf, &b"client_encoding".to_vec(),
+                   &b"UTF8".to_vec());
+                kv(&mut buf, &b"application_name".to_vec(),
+                   &b"sa_std_pg".to_vec());
+                buf.push(0);
+                if !pg_send(&mut stream, None, &buf) {
+                    return Ok(TValue::VInt(7));
+                }
+                let auth_rc =
+                    match pg_authenticate(&mut conn, &mut stream,
+                                          &user, &password) {
+                        Ok(rc) => rc,
+                        Err(3) => 12,
+                        Err(_) => return Ok(TValue::VInt(7)),
+                    };
+                if auth_rc != 0 {
+                    return Ok(TValue::VInt(auth_rc));
+                }
+                loop {
+                    let (kind, body) =
+                        match pg_read_msg(&mut conn, &mut stream) {
+                            Ok(v) => v,
+                            Err(_) => {
+                                return Ok(TValue::VInt(7));
+                            }
+                        };
+                    match kind {
+                        b'Z' => {
+                            if body.len() == 1 {
+                                conn.txn = body[0];
+                            }
+                            break;
+                        }
+                        b'S' => pg_param_status(&mut conn, &body),
+                        b'E' => {
+                            conn.err =
+                                Some(pg_parse_error(&body));
+                            return Ok(TValue::VInt(12));
+                        }
+                        b'N' | b'K' => {}
+                        _ => return Ok(TValue::VInt(7)),
+                    }
+                }
+                let h = self.dsc_alloc_handle();
+                {
+                    let mut g = DSC.lock();
+                    g.pg_conns.insert((iid, h),
+                                      (conn, Some(stream)));
+                }
+                self.dsc_store(name, args, 11, PrimType::U64, h)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_2235 => {
+                let h = self.dsc_ai(name, args, 0)?;
+                let removed = {
+                    let mut g = DSC.lock();
+                    let removed = g.pg_conns.remove(&(iid, h));
+                    if removed.is_some() {
+                        let mut doomed: Vec<i64> = Vec::new();
+                        for k in g.pg_stmts.keys() {
+                            if k.0 == iid {
+                                let st = g.pg_stmts.get(k).unwrap();
+                                if st.conn == h {
+                                    doomed.push(k.1);
+                                }
+                            }
+                        }
+                        let mut i: usize = 0;
+                        while i < doomed.len() {
+                            g.pg_stmts.remove(&(iid, doomed[i]));
+                            i += 1;
+                        }
+                    }
+                    removed
+                };
+                match removed {
+                    None => Ok(TValue::VInt(2)),
+                    Some((conn, stream)) => {
+                        if !conn.dead {
+                            if let Some(mut s) = stream {
+                                let _ = pg_send(
+                                    &mut s, Some(b'X'),
+                                    &Vec::new());
+                                drop(s);
+                            }
+                        }
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_1875 => {
+                let h = self.dsc_ai(name, args, 0)?;
+                let version = {
+                    let g = DSC.lock();
+                    match g.pg_conns.get(&(iid, h)) {
+                        Some((c, _)) => Some(c.version.clone()),
+                        None => None,
+                    }
+                };
+                match version {
+                    None => Ok(TValue::VInt(2)),
+                    Some(v) => {
+                        let rc = self.dsc_pg_copy_out(
+                            name, args, &v, 1, 2, 3)?;
+                        Ok(TValue::VInt(rc))
+                    }
+                }
+            }
+            sa_base::__INTERN_2020 => {
+                let h = self.dsc_ai(name, args, 0)?;
+                let txn = {
+                    let g = DSC.lock();
+                    match g.pg_conns.get(&(iid, h)) {
+                        Some((c, _)) => Some(c.txn),
+                        None => None,
+                    }
+                };
+                match txn {
+                    None => Ok(TValue::VInt(2)),
+                    Some(t) => {
+                        if self.dsc_null(name, args, 1)? {
+                            return Ok(TValue::VInt(1));
+                        }
+                        let v: i64 = match t {
+                            b'I' => 0,
+                            b'T' => 1,
+                            b'E' => 2,
+                            _ => 3,
+                        };
+                        self.dsc_store(name, args, 1,
+                                       PrimType::U32, v)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_1894 => {
+                let h = self.dsc_ai(name, args, 0)?;
+                let state = {
+                    let g = DSC.lock();
+                    match g.pg_conns.get(&(iid, h)) {
+                        Some((c, _)) => Some(c.err.clone()),
+                        None => None,
+                    }
+                };
+                match state {
+                    None => Ok(TValue::VInt(2)),
+                    Some(None) => Ok(TValue::VInt(3)),
+                    Some(Some((_, code, _, _))) => {
+                        if self.dsc_null(name, args, 1)? {
+                            return Ok(TValue::VInt(1));
+                        }
+                        let s = if code.len() == 5 {
+                            code
+                        } else {
+                            b"00000".to_vec()
+                        };
+                        self.dsc_copy(name, args, 1, &s)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_1462 | sa_base::__INTERN_1750 => {
+                let h = self.dsc_ai(name, args, 0)?;
+                let state = {
+                    let g = DSC.lock();
+                    match g.pg_conns.get(&(iid, h)) {
+                        Some((c, _)) => Some(c.err.clone()),
+                        None => None,
+                    }
+                };
+                match state {
+                    None => Ok(TValue::VInt(2)),
+                    Some(None) => Ok(TValue::VInt(3)),
+                    Some(Some((_, _, msg, det))) => {
+                        let data = if name == sa_base::__INTERN_1462 {
+                            msg
+                        } else {
+                            det
+                        };
+                        let rc = self.dsc_pg_copy_out(
+                            name, args, &data, 1, 2, 3)?;
+                        Ok(TValue::VInt(rc))
+                    }
+                }
+            }
+            sa_base::__INTERN_2264 => {
+                let h = self.dsc_ai(name, args, 0)?;
+                let known = {
+                    let g = DSC.lock();
+                    g.pg_conns.contains_key(&(iid, h))
+                };
+                if !known {
+                    return Ok(TValue::VInt(2));
+                }
+                let dead = {
+                    let g = DSC.lock();
+                    g.pg_conns.get(&(iid, h)).unwrap().0.dead
+                };
+                if dead {
+                    return Ok(TValue::VInt(7));
+                }
+                let sql = match self.dsc_slice(name, args, 1, 2)? {
+                    Some(v) => v,
+                    None => return Ok(TValue::VInt(1)),
+                };
+                if sql.is_empty() || dsc_has_nul(&sql) {
+                    return Ok(TValue::VInt(1));
+                }
+                let mut msg = sql.clone();
+                msg.push(0);
+                let mut g = DSC.lock();
+                let (conn, stream) =
+                    g.pg_conns.get_mut(&(iid, h)).unwrap();
+                conn.err = None;
+                conn.fields = Vec::new();
+                conn.rows = Vec::new();
+                conn.tag = Vec::new();
+                conn.has_result = false;
+                let stream = match stream {
+                    Some(s) => s,
+                    None => {
+                        conn.dead = true;
+                        return Ok(TValue::VInt(6));
+                    }
+                };
+                if !pg_send(stream, Some(b'Q'), &msg) {
+                    conn.dead = true;
+                    return Ok(TValue::VInt(6));
+                }
+                match pg_drain(conn, stream, true) {
+                    Ok(rc) => Ok(TValue::VInt(rc)),
+                    Err(1) => {
+                        conn.dead = true;
+                        Ok(TValue::VInt(7))
+                    }
+                    Err(_) => {
+                        conn.dead = true;
+                        Ok(TValue::VInt(6))
+                    }
+                }
+            }
+            sa_base::__INTERN_2144 => {
+                if self.dsc_null(name, args, 3)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.dsc_store(name, args, 3, PrimType::U64, 0)?;
+                let h = self.dsc_ai(name, args, 0)?;
+                let known_dead = {
+                    let g = DSC.lock();
+                    match g.pg_conns.get(&(iid, h)) {
+                        Some((c, _)) => Some(c.dead),
+                        None => None,
+                    }
+                };
+                match known_dead {
+                    None => return Ok(TValue::VInt(2)),
+                    Some(true) => return Ok(TValue::VInt(7)),
+                    Some(false) => {}
+                }
+                let sql = match self.dsc_slice(name, args, 1, 2)? {
+                    Some(v) => v,
+                    None => return Ok(TValue::VInt(1)),
+                };
+                if sql.is_empty() || dsc_has_nul(&sql) {
+                    return Ok(TValue::VInt(1));
+                }
+                let mut g = DSC.lock();
+                let (conn, stream) =
+                    g.pg_conns.get_mut(&(iid, h)).unwrap();
+                conn.err = None;
+                conn.stmt_counter += 1;
+                let sname = dsc_cat(
+                    &b"sa_pg_".to_vec(),
+                    &dsc_i64_text(conn.stmt_counter));
+                let stream = match stream {
+                    Some(s) => s,
+                    None => {
+                        conn.dead = true;
+                        return Ok(TValue::VInt(7));
+                    }
+                };
+                let mut pbody = sname.clone();
+                pbody.push(0);
+                pbody = dsc_cat(&pbody, &sql);
+                pbody.push(0);
+                pbody.push(0);
+                pbody.push(0);
+                let mut dbody: Vec<u8> = vec![b'S'];
+                dbody = dsc_cat(&dbody, &sname);
+                dbody.push(0);
+                if !pg_send(stream, Some(b'P'), &pbody)
+                    || !pg_send(stream, Some(b'D'), &dbody)
+                    || !pg_send(stream, Some(b'S'), &Vec::new()) {
+                    conn.dead = true;
+                    return Ok(TValue::VInt(7));
+                }
+                let mut params: i64 = 0;
+                let mut saw_error = false;
+                loop {
+                    let (kind, body) =
+                        match pg_read_msg(conn, stream) {
+                            Ok(v) => v,
+                            Err(_) => {
+                                conn.dead = true;
+                                return Ok(TValue::VInt(7));
+                            }
+                        };
+                    match kind {
+                        b'Z' => {
+                            if body.len() == 1 {
+                                conn.txn = body[0];
+                            }
+                            break;
+                        }
+                        b't' => {
+                            if body.len() < 2 {
+                                conn.dead = true;
+                                return Ok(TValue::VInt(7));
+                            }
+                            params = pg_u16(&body, 0);
+                        }
+                        b'E' => {
+                            conn.err =
+                                Some(pg_parse_error(&body));
+                            saw_error = true;
+                        }
+                        b'T' | b'n' | b'1' | b'S' | b'N' | b'A'
+                        | b'K' => {
+                            if kind == b'S' {
+                                pg_param_status(conn, &body);
+                            }
+                        }
+                        _ => {
+                            conn.dead = true;
+                            return Ok(TValue::VInt(7));
+                        }
+                    }
+                }
+                if saw_error {
+                    return Ok(TValue::VInt(12));
+                }
+                let sid = self.dsc_alloc_handle();
+                let mut binds: Vec<Option<Vec<u8>>> = Vec::new();
+                let mut i: i64 = 0;
+                while i < params {
+                    binds.push(None);
+                    i += 1;
+                }
+                g.pg_stmts.insert(
+                    (iid, sid),
+                    PgStmt { conn: h, sname, binds });
+                drop(g);
+                self.dsc_store(name, args, 3, PrimType::U64,
+                               sid)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_1785 => {
+                let sid = self.dsc_ai(name, args, 0)?;
+                let count = {
+                    let g = DSC.lock();
+                    match g.pg_stmts.get(&(iid, sid)) {
+                        Some(st) => Some(st.binds.len() as i64),
+                        None => None,
+                    }
+                };
+                match count {
+                    None => Ok(TValue::VInt(2)),
+                    Some(n) => {
+                        if self.dsc_null(name, args, 1)? {
+                            return Ok(TValue::VInt(1));
+                        }
+                        self.dsc_store(name, args, 1,
+                                       PrimType::U64, n)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_2070 => {
+                let sid = self.dsc_ai(name, args, 0)?;
+                let mut g = DSC.lock();
+                let st = match g.pg_stmts.remove(&(iid, sid)) {
+                    Some(v) => v,
+                    None => return Ok(TValue::VInt(2)),
+                };
+                let conn_h = st.conn;
+                if let Some((conn, stream)) =
+                    g.pg_conns.get_mut(&(iid, conn_h)) {
+                    if !conn.dead {
+                        if let Some(s) = stream {
+                            let mut body: Vec<u8> = vec![b'S'];
+                            body = dsc_cat(&body, &st.sname);
+                            body.push(0);
+                            let ok = pg_send(s, Some(b'C'), &body)
+                                && pg_send(s, Some(b'S'),
+                                           &Vec::new());
+                            if ok {
+                                match pg_drain(conn, s, false) {
+                                    Ok(_) => {}
+                                    Err(_) => {
+                                        conn.dead = true;
+                                    }
+                                }
+                            } else {
+                                conn.dead = true;
+                            }
+                        }
+                    }
+                }
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_1532 | sa_base::__INTERN_1533
+            | sa_base::__INTERN_1594 | sa_base::__INTERN_1163
+            | sa_base::__INTERN_2068 => {
+                let sid = self.dsc_ai(name, args, 0)?;
+                let index = self.dsc_ai(name, args, 1)?;
+                let count = {
+                    let g = DSC.lock();
+                    match g.pg_stmts.get(&(iid, sid)) {
+                        Some(st) => Some(st.binds.len() as i64),
+                        None => None,
+                    }
+                };
+                let count = match count {
+                    Some(v) => v,
+                    None => return Ok(TValue::VInt(2)),
+                };
+                if index < 1 || index > count {
+                    return Ok(TValue::VInt(1));
+                }
+                let value: Option<Option<Vec<u8>>> =
+                    match name {
+                        sa_base::__INTERN_1532 => Some(None),
+                        sa_base::__INTERN_1533 => {
+                            match self.dsc_slice(name, args, 2, 3)? {
+                                Some(v) => Some(Some(v)),
+                                None => None,
+                            }
+                        }
+                        sa_base::__INTERN_1594 => Some(Some(
+                            dsc_i64_text(
+                                self.dsc_ai(name, args, 2)?))),
+                        sa_base::__INTERN_1163 => {
+                            let raw = self.need(name, args, 2)?;
+                            Some(Some(dsc_g17(to_float(&raw))))
+                        }
+                        _ => Some(Some(
+                            if self.dsc_ai(name, args, 2)? != 0 {
+                                b"t".to_vec()
+                            } else {
+                                b"f".to_vec()
+                            })),
+                    };
+                match value {
+                    None => Ok(TValue::VInt(1)),
+                    Some(v) => {
+                        let mut g = DSC.lock();
+                        match g.pg_stmts.get_mut(&(iid, sid)) {
+                            Some(st) => {
+                                st.binds[(index - 1) as usize] = v;
+                                Ok(TValue::VInt(0))
+                            }
+                            None => Ok(TValue::VInt(2)),
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_2143 => {
+                let h = self.dsc_ai(name, args, 0)?;
+                let sid = self.dsc_ai(name, args, 1)?;
+                let stmt = {
+                    let g = DSC.lock();
+                    if !g.pg_conns.contains_key(&(iid, h)) {
+                        return Ok(TValue::VInt(2));
+                    }
+                    match g.pg_stmts.get(&(iid, sid)) {
+                        Some(st) => Some(st.clone()),
+                        None => None,
+                    }
+                };
+                let stmt = match stmt {
+                    Some(v) => v,
+                    None => return Ok(TValue::VInt(2)),
+                };
+                if stmt.conn != h {
+                    return Ok(TValue::VInt(1));
+                }
+                let mut g = DSC.lock();
+                let (conn, stream) =
+                    g.pg_conns.get_mut(&(iid, h)).unwrap();
+                if conn.dead {
+                    return Ok(TValue::VInt(7));
+                }
+                conn.err = None;
+                conn.fields = Vec::new();
+                conn.rows = Vec::new();
+                conn.tag = Vec::new();
+                conn.has_result = false;
+                let stream = match stream {
+                    Some(s) => s,
+                    None => {
+                        conn.dead = true;
+                        return Ok(TValue::VInt(6));
+                    }
+                };
+                let mut buf: Vec<u8> = vec![0u8];
+                buf = dsc_cat(&buf, &stmt.sname);
+                buf.push(0);
+                pg_put_u16(&mut buf, 0);
+                pg_put_u16(&mut buf, stmt.binds.len() as i64);
+                let mut i: usize = 0;
+                while i < stmt.binds.len() {
+                    match &stmt.binds[i] {
+                        None => pg_put_u32(&mut buf, -1),
+                        Some(v) => {
+                            pg_put_u32(&mut buf, v.len() as i64);
+                            buf = dsc_cat(&buf, v);
+                        }
+                    }
+                    i += 1;
+                }
+                pg_put_u16(&mut buf, 0);
+                let mut ebuf: Vec<u8> = vec![0u8];
+                pg_put_u32(&mut ebuf, 0);
+                if !pg_send(stream, Some(b'B'), &buf)
+                    || !pg_send(stream, Some(b'D'),
+                                &vec![b'P', 0])
+                    || !pg_send(stream, Some(b'E'), &ebuf)
+                    || !pg_send(stream, Some(b'S'), &Vec::new()) {
+                    conn.dead = true;
+                    return Ok(TValue::VInt(6));
+                }
+                match pg_drain(conn, stream, true) {
+                    Ok(rc) => Ok(TValue::VInt(rc)),
+                    Err(1) => {
+                        conn.dead = true;
+                        Ok(TValue::VInt(7))
+                    }
+                    Err(_) => {
+                        conn.dead = true;
+                        Ok(TValue::VInt(6))
+                    }
+                }
+            }
+            sa_base::__INTERN_1375 | sa_base::__INTERN_1963 => {
+                let h = self.dsc_ai(name, args, 0)?;
+                let count = {
+                    let g = DSC.lock();
+                    match g.pg_conns.get(&(iid, h)) {
+                        Some((c, _)) if c.has_result => {
+                            if name == sa_base::__INTERN_1375 {
+                                Some(c.rows.len() as i64)
+                            } else {
+                                Some(c.fields.len() as i64)
+                            }
+                        }
+                        _ => None,
+                    }
+                };
+                match count {
+                    None => Ok(TValue::VInt(3)),
+                    Some(n) => {
+                        if self.dsc_null(name, args, 1)? {
+                            return Ok(TValue::VInt(1));
+                        }
+                        self.dsc_store(name, args, 1,
+                                       PrimType::U64, n)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_1597 | sa_base::__INTERN_1944 => {
+                let h = self.dsc_ai(name, args, 0)?;
+                let col = self.dsc_ai(name, args, 1)?;
+                let field = {
+                    let g = DSC.lock();
+                    match g.pg_conns.get(&(iid, h)) {
+                        Some((c, _)) if c.has_result => {
+                            if col < 0
+                                || col as usize >= c.fields.len() {
+                                Some(None)
+                            } else {
+                                Some(Some(
+                                    c.fields[col as usize]
+                                        .clone()))
+                            }
+                        }
+                        _ => None,
+                    }
+                };
+                match field {
+                    None => Ok(TValue::VInt(3)),
+                    Some(None) => Ok(TValue::VInt(1)),
+                    Some(Some((col_name, oid))) => {
+                        if name == sa_base::__INTERN_1597 {
+                            let rc = self.dsc_pg_copy_out(
+                                name, args, &col_name, 2, 3, 4)?;
+                            Ok(TValue::VInt(rc))
+                        } else {
+                            if self.dsc_null(name, args, 2)? {
+                                return Ok(TValue::VInt(1));
+                            }
+                            self.dsc_store(name, args, 2,
+                                           PrimType::U32, oid)?;
+                            Ok(TValue::VInt(0))
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_834 | sa_base::__INTERN_1596
+            | sa_base::__INTERN_1534 | sa_base::__INTERN_1595
+            | sa_base::__INTERN_1164 | sa_base::__INTERN_2069 => {
+                let h = self.dsc_ai(name, args, 0)?;
+                let row = self.dsc_ai(name, args, 1)?;
+                let col = self.dsc_ai(name, args, 2)?;
+                let cell = {
+                    let g = DSC.lock();
+                    match g.pg_conns.get(&(iid, h)) {
+                        Some((c, _)) if c.has_result => {
+                            if row < 0 || col < 0
+                                || row as usize >= c.rows.len()
+                                || col as usize
+                                    >= c.rows[row as usize].len() {
+                                Some(None)
+                            } else {
+                                Some(Some(
+                                    c.rows[row as usize]
+                                        [col as usize].clone()))
+                            }
+                        }
+                        _ => None,
+                    }
+                };
+                let cell = match cell {
+                    None => return Ok(TValue::VInt(3)),
+                    Some(None) => return Ok(TValue::VInt(1)),
+                    Some(Some(v)) => v,
+                };
+                if name == sa_base::__INTERN_834
+                    || name == sa_base::__INTERN_1596 {
+                    if self.dsc_null(name, args, 3)? {
+                        return Ok(TValue::VInt(1));
+                    }
+                    if name == sa_base::__INTERN_834 {
+                        self.dsc_store(
+                            name, args, 3, PrimType::U32,
+                            if cell.is_none() { 1 } else { 0 })?;
+                    } else {
+                        let n = match &cell {
+                            None => 0,
+                            Some(s) => s.len() as i64,
+                        };
+                        self.dsc_store(name, args, 3,
+                                       PrimType::U64, n)?;
+                    }
+                    return Ok(TValue::VInt(0));
+                }
+                let data = match cell {
+                    None => return Ok(TValue::VInt(3)),
+                    Some(v) => v,
+                };
+                if name == sa_base::__INTERN_1534 {
+                    let rc = self.dsc_pg_copy_out(
+                        name, args, &data, 3, 4, 5)?;
+                    return Ok(TValue::VInt(rc));
+                }
+                if self.dsc_null(name, args, 3)? {
+                    return Ok(TValue::VInt(1));
+                }
+                let text = dsc_trim(&data);
+                if name == sa_base::__INTERN_1595 {
+                    match dsc_parse_i64(&text) {
+                        Some(v) => {
+                            self.dsc_store(name, args, 3,
+                                           PrimType::I64, v)?;
+                            Ok(TValue::VInt(0))
+                        }
+                        None => Ok(TValue::VInt(1)),
+                    }
+                } else if name == sa_base::__INTERN_1164 {
+                    let v = if text == b"Infinity".to_vec() {
+                        Some(f64::INFINITY)
+                    } else if text == b"-Infinity".to_vec() {
+                        Some(f64::NEG_INFINITY)
+                    } else if text == b"NaN".to_vec() {
+                        Some(f64::NAN)
+                    } else {
+                        dsc_parse_f64(&text)
+                    };
+                    match v {
+                        Some(f) => {
+                            self.dsc_store_f64(name, args, 3, f)?;
+                            Ok(TValue::VInt(0))
+                        }
+                        None => Ok(TValue::VInt(1)),
+                    }
+                } else if text == b"t".to_vec() {
+                    self.dsc_store(name, args, 3, PrimType::U32,
+                                   1)?;
+                    Ok(TValue::VInt(0))
+                } else if text == b"f".to_vec() {
+                    self.dsc_store(name, args, 3, PrimType::U32,
+                                   0)?;
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(1))
+                }
+            }
+            sa_base::__INTERN_1895 => {
+                let h = self.dsc_ai(name, args, 0)?;
+                let tag = {
+                    let g = DSC.lock();
+                    match g.pg_conns.get(&(iid, h)) {
+                        Some((c, _)) if c.has_result => {
+                            Some(c.tag.clone())
+                        }
+                        _ => None,
+                    }
+                };
+                let tag = match tag {
+                    Some(v) => v,
+                    None => return Ok(TValue::VInt(3)),
+                };
+                if self.dsc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(1));
+                }
+                let tag = dsc_trim(&tag);
+                let n = tag.len();
+                let mut i = n;
+                while i > 0 && tag[i - 1] >= b'0'
+                    && tag[i - 1] <= b'9' {
+                    i -= 1;
+                }
+                if i == n || (i > 0 && tag[i - 1] != b' ') {
+                    return Ok(TValue::VInt(3));
+                }
+                let digits = dsc_sub(&tag, i, n - i);
+                match dsc_parse_i64(&digits) {
+                    Some(v) => {
+                        self.dsc_store(name, args, 1,
+                                       PrimType::U64, v)?;
+                        Ok(TValue::VInt(0))
+                    }
+                    None => Ok(TValue::VInt(3)),
+                }
+            }
+            _ => Ok(TValue::VInt(1)),
+        }
+    }
+}

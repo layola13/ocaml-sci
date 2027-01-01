@@ -1,0 +1,773 @@
+// sart round17 line5 regen: app::glue piece 36/46
+use super::*;
+use std::collections::HashMap;
+use sa_base::{capability, release_prov,
+              sa_types, syntax, trap, util};
+use sa_front::{cap_contract, flattener,
+               referee};
+use sa_opt::{constprop_asm, dataflow,
+             dataflow2, dce, inline_asm};
+use sa_emit::{builtins, emit_function,
+              sa_regalloc, ALLOC_OUTLINE_ASM,
+              BUILTIN_EXTERNS_RAW,
+              CLEAR_OUTLINE_ASM,
+              RUNTIME_ALIAS_ASM, TAIL_ASM,
+              USAGE_TEXT, VERSION_STRING};
+use sa_interp::interp;
+use crate::{emit_wasm, sla_front};
+pub const EJ_EXTERN_RUNTIME_E_2: &str = r#"  return s > 9223372036854775807n ||
+    s < -9223372036854775808n ? 1n : 0n;
+});
+sa_x_def(["sa_parse_float"], (a) => {
+  const v = Number(sa_x_str(a[0], a[1]));
+  if (a.length > 2 && a[2] !== 0n) sa_x_out(a[2], sa_bits(v));
+  return Number.isNaN(v) ? 1n : 0n;
+});
+sa_x_def(["sa_hexdec"], (a) => {
+  const s = sa_x_str(a[0], a[1]);
+  if (!/^[0-9a-fA-F]*$/.test(s) || s.length % 2) return 0n;
+  const b = new Uint8Array(s.length / 2);
+  for (let i = 0; i < b.length; i++)
+    b[i] = parseInt(s.slice(i * 2, i * 2 + 2), 16);
+  if (a[2] !== 0n && b.length) sa_mem.set(b, sa_chk(a[2], b.length));
+  return BigInt(b.length);
+});
+sa_x_def(["sa_base64url_decode"], (a) => {
+  try {
+    const bin = atob(sa_x_str(a[0], a[1]).replace(/-/g, "+")
+      .replace(/_/g, "/"));
+    const b = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+    const cap = a.length > 3 ? sa_x_n(a[3]) : b.length;
+    const n = Math.min(b.length, Math.max(0, cap));
+    if (a[2] !== 0n && n > 0) sa_mem.set(b.subarray(0, n),
+      sa_chk(a[2], n));
+    if (a.length > 4 && a[4] !== 0n) sa_x_out(a[4],
+      BigInt(b.length));
+    return a.length > 4 ? 0n : BigInt(b.length);
+  } catch (e) { return a.length > 4 ? 1n : 0n; }
+});
+sa_x_def(["sa_sha384"], (a) => sa_x_hash("sha384", a));
+sa_x_def(["sa_str_is_ascii"], (a) => {
+  const b = sa_x_bytes(a[0], a[1]);
+  for (const c of b) if (c > 127) return 0n;
+  return 1n;
+});
+sa_x_def(["sa_fmt_buffer_write_to"], (a) => {
+  const e = sa_x_buf(a[0]);
+  if (!e) return 2n;
+  const cap = sa_x_n(a[2]);
+  const n = Math.min(e.bytes.length, Math.max(0, cap));
+  if (a[1] !== 0n && n > 0) sa_mem.set(e.bytes.subarray(0, n),
+    sa_chk(a[1], n));
+  if (a.length > 3 && a[3] !== 0n) sa_x_out(a[3],
+    BigInt(e.bytes.length));
+  return 0n;
+});
+sa_x_def(["sa_growvec_extend_from_slice"], (a) => {
+  const e = sa_x_handle(a[0], "growvec");
+  if (!e) return 2n;
+  const n = sa_x_n(a[2]);
+  for (let i = 0; i < n; i++)
+    e.items.push(sa_ld(a[1] + BigInt(i * 8), 8, false));
+  return 0n;
+});
+sa_x_def(["sa_io_writev_pairs"], (a) => {
+  const n = sa_x_n(a[1]);
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    const p = sa_ld(a[0] + BigInt(i * 16), 8, false);
+    const l = sa_ld(a[0] + BigInt(i * 16 + 8), 8, false);
+    sa_print_bytes(p, l);
+    total += sa_x_n(l);
+  }
+  return BigInt(total);
+});
+sa_x_def(["sa_regex_group_count"], (a) => {
+  const e = sa_x_handle(a[0], "regex");
+  if (!e) return 0n;
+  const m = new RegExp(e.re.source + "|").exec("");
+  return BigInt(m ? m.length - 1 : 0);
+});
+sa_x_def(["sa_std_net_interface_addresses_json"], (a) => {
+  const os = sa_x_mod("os");
+  const s = JSON.stringify(os ? os.networkInterfaces() : {});
+  if (a[0] !== 0n) {
+    sa_x_out(a[0], sa_x_buf_new(new TextEncoder().encode(s),
+      "buf"));
+    return 0n;
+  }
+  return sa_x_buf_new(new TextEncoder().encode(s), "buf");
+});
+sa_x_def(["sa_net_socket_addr_v4_parse_ascii",
+    "sa_net_socket_addr_v6_format_ascii"], (a) => {
+  if (a.length > 2 && a[2] !== 0n) sa_x_out(a[2], 0n);
+  return 1n;
+});
+sa_x_def(["sa_net_udp_join_multicast_v4",
+    "sa_net_udp_leave_multicast_v4"], () => 0n);
+// ---- tui guard ----
+sa_x_def(["sa_std_tui_create"], (a) => {
+  if (a[2] === 0n) return 2n;
+  sa_x_out(a[2], sa_x_handle_new({ kind: "tui",
+    cols: sa_x_n(a[0]), rows: sa_x_n(a[1]) }));
+  return 0n;
+});
+sa_x_def(["sa_std_tui_destroy", "sa_std_tui_enter",
+    "sa_std_tui_leave", "sa_std_tui_flush"], (a) =>
+  sa_x_handle(a[0], "tui") ? 0n : 2n);
+sa_x_def(["sa_std_tui_write_text"], (a) => {
+  if (!sa_x_handle(a[0], "tui")) return 2n;
+  if (a[8] !== 0n) sa_x_out(a[8], a[4]);
+  return 0n;
+});
+sa_x_def(["sa_std_tui_poll_event"], (a) => {
+  if (a[2] !== 0n) sa_x_out(a[2], 0n);
+  return 0n;
+});
+sa_x_def(["sa_term_epoll_create"], (a) => {
+  if (a[1] === 0n) return 2n;
+  sa_x_out(a[1], sa_x_handle_new({ kind: "epoll" }));
+  return 0n;
+});
+sa_x_def(["sa_term_epoll_ctl", "sa_term_epoll_close"], () => 0n);
+sa_x_def(["sa_term_epoll_wait"], (a) => {
+  if (a[4] !== 0n) sa_x_out(a[4], 0n);
+  return 0n;
+});
+// ---- crypto guards (node crypto where shape is clear) ----
+sa_x_def(["sa_bcrypt_hash", "sa_bcrypt_verify"], () => 2n);
+sa_x_def(["sa_aes_gcm_encrypt", "sa_aes_gcm_decrypt",
+    "sa_mlkem768_keygen", "sa_x509_spki",
+    "sa_ed25519_public_key_from_spki",
+    "sa_ecdsa_p256_public_key_from_spki",
+    "sa_ecdsa_p256_verify", "sa_ecdsa_p256_sign",
+    "sa_ecdsa_p384_verify", "sa_ed25519_public_key",
+    "sa_rsa_jwk_to_spki", "sa_rsa_pkcs1_verify",
+    "sa_rsa_pkcs1_sign", "sa_rsa_oaep_sha256_decrypt",
+    "sa_rsa_generate_keypair"], () => 2n);
+sa_x_def(["sa_std_multipart_parse"], (a) => {
+  const body = sa_x_str(a[0], a[1]);
+  const ct = sa_x_str(a[2], a[3]);
+  const m = ct.match(/boundary=([^;]+)/);
+  if (!m || a[4] === 0n) return 2n;
+  const boundary = m[1].replace(/^"|"$/g, "");
+  const parts = [];
+  for (const seg of body.split("--" + boundary)) {
+    const idx = seg.indexOf("\r\n\r\n");
+    if (idx < 0) continue;
+    let data = seg.slice(idx + 4);
+    if (data.endsWith("\r\n")) data = data.slice(0, -2);
+    if (data === "--" || data === "") continue;
+    parts.push(new TextEncoder().encode(data));
+  }
+  sa_x_out(a[4], sa_x_handle_new({ kind: "multipart",
+    parts: parts }));
+  return 0n;
+});
+sa_x_def(["sa_std_multipart_count"], (a) => {
+  const e = sa_x_handle(a[0], "multipart");
+  return e ? BigInt(e.parts.length) : 0n;
+});
+sa_x_def(["sa_std_multipart_part_body"], (a) => {
+  const e = sa_x_handle(a[0], "multipart");
+  const i = sa_x_n(a[1]);
+  if (!e || i < 0 || i >= e.parts.length) return 2n;
+  if (a[2] !== 0n) sa_x_out(a[2],
+    sa_x_alloc_bytes(e.parts[i]));
+  if (a[3] !== 0n) sa_x_out(a[3], BigInt(e.parts[i].length));
+  return 0n;
+});
+sa_x_def(["sa_std_multipart_free"], (a) => {
+  const e = sa_x_handle(a[0], "multipart");
+  if (!e) return 2n;
+  e.live = false;
+  return 0n;
+});
+"#;
+
+// emit_js extern shard 6: toml/yaml setters + pthread.
+
+pub const EJ_EXTERN_RUNTIME_F: &str = r#"
+for (const fam of ["toml", "yaml"]) {
+  const doc_set = (a, value) => {
+    const e = sa_x_handle(a[0], "doc");
+    if (!e) return 2n;
+    const path = sa_x_str(a[1], a[2]).split(".");
+    let cur = e.doc;
+    for (let i = 0; i + 1 < path.length; i++) {
+      if (typeof cur[path[i]] !== "object" ||
+          cur[path[i]] === null) cur[path[i]] = {};
+      cur = cur[path[i]];
+    }
+    cur[path[path.length - 1]] = value;
+    return 0n;
+  };
+  SA_X_FNS["sa_" + fam + "_set_string"] = (a) =>
+    doc_set(a, sa_x_str(a[3], a[4]));
+  SA_X_FNS["sa_" + fam + "_set_datetime"] = (a) =>
+    doc_set(a, sa_x_str(a[3], a[4]));
+  SA_X_FNS["sa_" + fam + "_set_i64"] = (a) =>
+    doc_set(a, Number(SA_S64(a[3])));
+  SA_X_FNS["sa_" + fam + "_set_f64"] = (a) =>
+    doc_set(a, sa_f64(a[3]));
+  SA_X_FNS["sa_" + fam + "_set_bool"] = (a) =>
+    doc_set(a, a[3] !== 0n);
+  SA_X_FNS["sa_" + fam + "_set_table"] = (a) => doc_set(a, {});
+  SA_X_FNS["sa_" + fam + "_remove"] = (a) => {
+    const e = sa_x_handle(a[0], "doc");
+    if (!e) return 2n;
+    const path = sa_x_str(a[1], a[2]).split(".");
+    let cur = e.doc;
+    for (let i = 0; i + 1 < path.length; i++) {
+      cur = cur[path[i]];
+      if (typeof cur !== "object" || cur === null) return 2n;
+    }
+    delete cur[path[path.length - 1]];
+    return 0n;
+  };
+  SA_X_FNS["sa_" + fam + "_array_push_string"] = (a) => {
+    const e = sa_x_handle(a[0], "doc");
+    if (!e) return 2n;
+    let v = sa_x_doc_lookup(e.doc, sa_x_str(a[1], a[2]));
+    if (!Array.isArray(v)) return 2n;
+    v.push(sa_x_str(a[3], a[4]));
+    return 0n;
+  };
+  SA_X_FNS["sa_" + fam + "_array_push_i64"] = (a) => {
+    const e = sa_x_handle(a[0], "doc");
+    if (!e) return 2n;
+    let v = sa_x_doc_lookup(e.doc, sa_x_str(a[1], a[2]));
+    if (!Array.isArray(v)) return 2n;
+    v.push(Number(SA_S64(a[3])));
+    return 0n;
+  };
+  SA_X_FNS["sa_" + fam + "_table_key_at"] = (a) => {
+    const e = sa_x_handle(a[0], "doc");
+    if (!e) return 2n;
+    const v = sa_x_doc_lookup(e.doc, sa_x_str(a[1], a[2]));
+    if (typeof v !== "object" || v === null) return 2n;
+    const keys = Object.keys(v);
+    const i = sa_x_n(a[3]);
+    if (i < 0 || i >= keys.length) return 2n;
+    if (a[4] !== 0n) sa_x_out(a[4], sa_x_alloc_str(keys[i]));
+    if (a[5] !== 0n) sa_x_out(a[5], BigInt(keys[i].length));
+    return 0n;
+  };
+  SA_X_FNS["sa_" + fam + "_get_datetime"] = (a) => {
+    const e = sa_x_handle(a[0], "doc");
+    if (!e) return 2n;
+    const v = sa_x_doc_lookup(e.doc, sa_x_str(a[1], a[2]));
+    if (typeof v !== "string") return 2n;
+    if (a[3] !== 0n) sa_x_out(a[3], sa_x_alloc_str(v));
+    if (a[4] !== 0n) sa_x_out(a[4], BigInt(v.length));
+    return 0n;
+  };
+}
+sa_x_def(["sa_pthread_join", "pthread_join"], () => 0n);
+sa_x_def(["sa_pthread_create"], () => 2n);
+
+// ---- round13 fixes from subset chunk diffs ----
+sa_x_def(["sa_num_add_checked"], (a) =>
+  (SA_S64(a[0]) + SA_S64(a[1])) & SA_MASK);
+sa_x_def(["sa_num_sub_checked"], (a) =>
+  (SA_S64(a[0]) - SA_S64(a[1])) & SA_MASK);
+sa_x_def(["sa_num_mul_checked"], (a) =>
+  (SA_S64(a[0]) * SA_S64(a[1])) & SA_MASK);
+sa_x_def(["sa_global_u64_set_once"], (a) => {
+  const k = sa_x_str(a[0], a[1]);
+  if (sa_x_global.has(k)) {
+    if (a[3] !== 0n) sa_x_out(a[3], 1n);
+    return sa_x_finish(0);
+  }
+  sa_x_global.set(k, a[2] & SA_MASK);
+  if (a[3] !== 0n) sa_x_out(a[3], 0n);
+  return sa_x_finish(0);
+});
+sa_x_def(["sa_global_bytes_get"], (a) => {
+  const v = sa_x_global.get("b:" + sa_x_str(a[0], a[1]));
+  if (!v) { sa_x_out(a[4], 0n); return sa_x_finish(3); }
+  const cap = sa_x_n(a[3]);
+  const n = Math.min(v.length, Math.max(0, cap));
+  if (a[2] !== 0n && n > 0) sa_mem.set(v.subarray(0, n),
+    sa_chk(a[2], n));
+  sa_x_out(a[4], BigInt(v.length));
+  return sa_x_finish(v.length <= cap ? 0 : 9);
+});
+sa_x_def(["sa_deno_atob"], (a) => {
+  const s = sa_x_str(a[0], a[1]);
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(s) || s.length % 4 === 1)
+    return 0n;
+  try {
+    const bin = atob(s);
+    const b = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+    return sa_x_buf_new(b, "fmt");
+  } catch (e) { return 0n; }
+});
+function sa_x_b64_lenient(s) {
+  const clean = s.replace(/[^A-Za-z0-9+/]/g, "");
+  const usable = clean.slice(0, clean.length - (clean.length % 4));
+  if (!usable) return new Uint8Array(0);
+  const bin = atob(usable);
+  const b = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+  return b;
+}
+sa_x_def(["sa_b64dec", "sa_b64dec_simd"], (a) => {
+  const b = sa_x_b64_lenient(sa_x_str(a[0], a[1]));
+  if (a[2] !== 0n && b.length > 0)
+    sa_mem.set(b, sa_chk(a[2], b.length));
+  return BigInt(b.length);
+});
+sa_x_def(["sa_json_stream_next"], (a) => {
+  const e = sa_x_handle(a[0], "json_stream");
+  if (!e) return 4294967295n;
+  if (e.pos >= e.toks.length) return 0n;
+  e.cur = e.toks[e.pos++];
+  const c = e.cur[0];
+  return BigInt(c === "{" ? 1 : c === "}" ? 2 : c === "[" ? 3
+    : c === "]" ? 4 : c === "\"" ? 5 : c === ":" ? 6
+    : c === "," ? 7 : 8);
+});
+sa_x_def(["sa_parse_float"], (a) =>
+  sa_bits(Number(sa_x_str(a[0], a[1]))));
+let sa_x_netx = null;
+sa_x_def(["sa_netx_init"], (a) => {
+  if (sa_x_n(a[0]) <= 0 || sa_x_n(a[1]) <= 0) return 1n;
+  sa_x_netx = { cap: sa_x_n(a[0]), reactors: sa_x_n(a[1]) };
+  return 0n;
+});
+sa_x_def(["sa_netx_shutdown"], () => { sa_x_netx = null; return 0n; });
+sa_x_def(["sa_netx_listen", "sa_netx_recv_ticket",
+    "sa_netx_push_outbound", "sa_netx_broadcast",
+    "sa_netx_close_slot"], () => 2n);
+sa_x_def(["sa_chan_close"], (a) => {
+  if (a[0] === 0n) return 1n;
+  const e = sa_x_handle(a[0], "chan");
+  if (!e) return 3n;
+  e.closed = true;
+  return 0n;
+});
+sa_x_def(["sa_chan_len"], (a) => {
+  const e = sa_x_handle(a[0], "chan");
+  return e ? BigInt(e.queue.length) : 0n;
+});
+sa_x_def(["sa_io_writev_pairs"], (a) => {
+  const fd = sa_x_n(a[0]);
+  if (fd !== 1 && fd !== 2) return 6n;
+  const base = a[1], n = sa_x_n(a[4]);
+  for (let i = 0; i < n; i++) {
+    const off = sa_ld(a[3] + BigInt(i * 16), 8, false);
+    const len = sa_ld(a[3] + BigInt(i * 16 + 8), 8, false);
+    sa_print_bytes(base + off, len);
+  }
+  return 0n;
+});
+sa_x_def(["sa_deno_random_uuid"], () => {
+  const crypto = sa_x_mod("crypto");
+  const s = crypto && crypto.randomUUID ? crypto.randomUUID()
+    : "00000000-0000-4000-8000-000000000000";
+  return sa_x_buf_new(new TextEncoder().encode(s), "fmt");
+});
+sa_x_def(["sa_pem_decode"], (a) => {
+  const pem = sa_x_str(a[0], a[1]);
+  const label = sa_x_str(a[2], a[3]);
+  const begin = "-----BEGIN " + label + "-----";
+  const end = "-----END " + label + "-----";
+  const bi = pem.indexOf(begin), ei = pem.indexOf(end);
+  if (bi < 0 || ei < 0) return 2n;
+  const body = pem.slice(bi + begin.length, ei)
+    .replace(/[ \t\r\n]/g, "");
+  let der;
+  try {
+    const bin = atob(body);
+    der = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) der[i] = bin.charCodeAt(i);
+  } catch (e) { return 2n; }
+  if (a[6] !== 0n) sa_x_out(a[6], BigInt(der.length));
+  const cap = sa_x_n(a[5]);
+  if (der.length > cap) return 9n;
+  if (a[4] !== 0n && der.length > 0)
+    sa_mem.set(der, sa_chk(a[4], der.length));
+  return 0n;
+});
+sa_x_def(["sa_term_epoll_ctl"], (a) => {
+  const e = sa_x_handle(a[0], "epoll");
+  if (!e) return 2n;
+  e.event_data = a[4];
+  e.event_events = a[3];
+  return 0n;
+});
+sa_x_def(["sa_term_epoll_wait"], (a) => {
+  const e = sa_x_handle(a[0], "epoll");
+  if (!e) return 2n;
+  if (e.event_data !== undefined) {
+    if (a[1] !== 0n) {
+      sa_st(a[1], 8, e.event_events || 0n);
+      sa_st(a[1] + 8n, 8, e.event_data);
+    }
+    if (a[4] !== 0n) sa_x_out(a[4], 1n);
+  } else if (a[4] !== 0n) sa_x_out(a[4], 0n);
+  return 0n;
+});
+sa_x_def(["sa_term_epoll_close"], (a) => {
+  const e = sa_x_handle(a[0], "epoll");
+  if (!e) return 2n;
+  e.live = false;
+  return 0n;
+});
+sa_x_def(["sa_term_winsize"], (a) => {
+  if (a[1] !== 0n) {
+    sa_st(a[1], 8, 80n);
+    sa_st(a[1] + 8n, 8, 24n);
+  }
+  return 0n;
+});
+sa_x_def(["sa_std_tui_size"], (a) => {
+  const e = sa_x_handle(a[0], "tui");
+  if (a[1] !== 0n) sa_x_out(a[1], BigInt(e ? e.cols : 80));
+  if (a[2] !== 0n) sa_x_out(a[2], BigInt(e ? e.rows : 24));
+  return 0n;
+});
+sa_x_def(["sa_regex_group_len"], () => 0n);
+sa_x_def(["sa_std_multipart_part_name"], (a) => {
+  if (a[3] !== 0n) sa_x_out(a[3], 0n);
+  return 0n;
+});
+sa_x_def(["sa_net_ipv6_format_ascii"], (a) => {
+  const b = sa_x_bytes(a[0], 16n);
+  const parts = [];
+  for (let i = 0; i < 16; i += 2)
+    parts.push(((b[i] << 8) | b[i + 1]).toString(16));
+  const s = parts.join(":");
+  const enc = new TextEncoder().encode(s);
+  if (a[3] !== 0n) sa_x_out(a[3], BigInt(enc.length));
+  const cap = sa_x_n(a[2]);
+  const n = Math.min(enc.length, Math.max(0, cap));
+  if (a[1] !== 0n && n > 0) sa_mem.set(enc.subarray(0, n),
+    sa_chk(a[1], n));
+  return enc.length <= cap ? 0n : 1n;
+});
+sa_x_def(["sa_hexdec_simd"], (a) => SA_X_FNS["sa_hexdec"](a));
+sa_x_def(["sa_fs_dir_entries_bulk"], () => 0n);
+sa_x_def(["sa_json_object_get_bool"], (a) => {
+  const e = sa_x_handle(a[0], "json");
+  if (!e || typeof e.v !== "object" || e.v === null) return 2n;
+  const v = e.v[sa_x_str(a[1], a[2])];
+  if (typeof v !== "boolean") return 2n;
+  if (a[3] !== 0n) sa_x_out(a[3], v ? 1n : 0n);
+  return 0n;
+});
+sa_x_def(["sa_idmap_set_u64"], (a) => {
+  const e = sa_x_handle(a[0], "idmap");
+  if (!e) return 2n;
+  e.map.set((a[1] & SA_MASK).toString(), a[2]);
+  return 0n;
+});
+sa_x_def(["sa_task_yield"], () => 0n);
+sa_x_def(["sa_task_trap_info"], () => 0n);
+function sa_x_hmac(name, a) {
+  const crypto = sa_x_mod("crypto");
+  if (!crypto) return 2n;
+  const d = crypto.createHmac(name,
+    Buffer.from(sa_x_bytes(a[0], a[1])))
+    .update(Buffer.from(sa_x_bytes(a[2], a[3]))).digest();
+  if (a[4] !== 0n) sa_mem.set(d, sa_chk(a[4], d.length));
+  return 0n;
+}
+sa_x_def(["sa_hmac_sha1"], (a) => sa_x_hmac("sha1", a));
+sa_x_def(["sa_hmac_sha256"], (a) => sa_x_hmac("sha256", a));
+sa_x_def(["sa_hmac_sha512"], (a) => sa_x_hmac("sha512", a));
+sa_x_def(["sa_cookie_expires"], (a) => {
+  if (a[1] !== 0n) sa_x_out(a[1], 0n);
+  return 0n;
+});
+sa_x_def(["sa_cookie_jar_policy"], (a) => {
+  if (a[1] !== 0n) sa_x_out(a[1], 0n);
+  return 0n;
+});
+sa_x_def(["sa_cookie_jar_set_policy", "sa_cookie_jar_clear",
+    "sa_cookie_jar_free"], () => 0n);
+sa_x_def(["sa_cookie_jar_count"], (a) => {
+  if (a[1] !== 0n) sa_x_out(a[1], 0n);
+  return 0n;
+});
+sa_x_def(["sa_x25519"], () => 2n);
+sa_x_def(["sa_http_client_req_add_openai_auth"], (a) => {
+  const e = sa_x_handle(a[0], "http_req");
+  return e ? 0n : 5n;
+});
+sa_x_def(["sa_http_client_req_send_async",
+    "sa_http_client_req_send_async_v2"], (a) => {
+  const e = sa_x_handle(a[0], "http_req");
+  if (!e) return 5n;
+  const out = a[a.length - 1];
+  const r = sa_x_http_fetch(e.method, e.url, e.headers, e.body,
+    e.timeout);
+  if (!r) return 5n;
+  if (out !== 0n) sa_x_out(out, sa_x_handle_new({
+    kind: "http_resp", status: r.status, headers: r.headers,
+    body: r.body_bytes, body_ptr: sa_x_alloc_bytes(r.body_bytes),
+    header_ptrs: r.headers.map(([k, v]) =>
+      [sa_x_alloc_str(k), k.length, sa_x_alloc_str(v),
+       v.length]) }));
+  return 0n;
+});
+
+sa_x_def(["sa_pty_write"], (a) => {
+  if (a[3] !== 0n) sa_x_out(a[3], a[2]);
+  return 0n;
+});
+sa_x_def(["sa_std_read"], (a) => {
+  if (a[3] !== 0n) sa_x_out(a[3], 0n);
+  return { sa_status: 0n, sa_value: 0n };
+});
+sa_x_def(["sa_fs_metadata_free"], () => ({ sa_status: 0n,
+  sa_value: 0n }));
+sa_x_def(["sa_signal_pending_peek"], (a) => {
+  const set = sa_x_signals.get(sa_x_n(a[0]));
+  return set && set.length ? 1n : 0n;
+});
+sa_x_def(["sa_unix_getpgid"], () =>
+  BigInt(typeof process !== "undefined" ? process.pid : 1));
+sa_x_def(["sa_unix_setsid"], () =>
+  BigInt(typeof process !== "undefined" ? process.pid : 1));
+sa_x_def(["sa_unix_execve"], () => SA_MASK); // -1, no child exec
+sa_x_def(["sa_std_process_exec_command_ext"], (a) => {
+  const argv = sa_x_argv_pairs(a[0], a[1]);
+  if (!argv.length) return SA_MASK;
+  const cp = sa_x_mod("child_process");
+  if (!cp) return SA_MASK;
+  const cwd = a[4] !== 0n ? sa_x_str(a[2], a[3]) : undefined;
+  const r = cp.spawnSync(argv[0], argv.slice(1),
+    { stdio: "inherit", cwd });
+  if (r.error) return SA_MASK;
+  if (r.signal) {
+    const n = { SIGPIPE: 13, SIGTERM: 15, SIGKILL: 9,
+      SIGINT: 2, SIGABRT: 6, SIGSEGV: 11 }[r.signal] || 1;
+    return BigInt(128 + n);
+  }
+  return BigInt(r.status === null ? 1 : r.status);
+});
+try {
+  if (typeof process !== "undefined" && process.on)
+    process.on("SIGUSR1", () => {});
+} catch (e) {}
+
+sa_x_def(["sa_unix_kill"], (a) => {
+  const pid = sa_x_n(a[0]);
+  if (pid <= 1 || (typeof process !== "undefined" &&
+      pid === process.pid)) return SA_MASK;
+  try {
+    process.kill(pid, sa_x_n(a[1]));
+    return 0n;
+  } catch (e) { return SA_MASK; }
+});
+sa_x_def(["sa_fcntl"], () => 0n);
+sa_x_def(["sa_signal_ignore"], () => 0n);
+sa_x_def(["sa_getitimer"], (a) => {
+  if (a[1] !== 0n) {
+    sa_st(a[1], 8, 0n);
+    sa_st(a[1] + 8n, 8, 0n);
+  }
+  return 0n;
+});
+
+sa_x_def(["sa_last_errno"], () => 0n);
+sa_x_def(["pthread_drop"], () => 0n);
+sa_x_def(["sa_json_object_remove"], (a) => {
+  const e = sa_x_handle(a[0], "json");
+  if (!e || typeof e.v !== "object" || e.v === null) return 2n;
+  delete e.v[sa_x_str(a[1], a[2])];
+  return 0n;
+});
+sa_x_def(["sa_json_object_get_string"], (a) => {
+  const e = sa_x_handle(a[0], "json");
+  if (!e || typeof e.v !== "object" || e.v === null) return 2n;
+  const v = e.v[sa_x_str(a[1], a[2])];
+  if (typeof v !== "string") return 2n;
+  if (a[3] !== 0n) sa_x_out(a[3], sa_x_alloc_str(v));
+  if (a[4] !== 0n) sa_x_out(a[4], BigInt(v.length));
+  return 0n;
+});
+for (const fam of ["toml", "yaml"]) {
+  SA_X_FNS["sa_" + fam + "_array_push_f64"] = (a) => {
+    const e = sa_x_handle(a[0], "doc");
+    if (!e) return 2n;
+    const v = sa_x_doc_lookup(e.doc, sa_x_str(a[1], a[2]));
+    if (!Array.isArray(v)) return 2n;
+    v.push(sa_f64(a[3]));
+    return 0n;
+  };
+  SA_X_FNS["sa_" + fam + "_set_null"] = (a) => {
+    const e = sa_x_handle(a[0], "doc");
+    if (!e) return 2n;
+    const path = sa_x_str(a[1], a[2]).split(".");
+    let cur = e.doc;
+    for (let i = 0; i + 1 < path.length; i++) {
+      if (typeof cur[path[i]] !== "object" ||
+          cur[path[i]] === null) cur[path[i]] = {};
+      cur = cur[path[i]];
+    }
+    cur[path[path.length - 1]] = null;
+    return 0n;
+  };
+}
+sa_x_def(["sa_yaml_count_documents"], (a) => {
+  const s = sa_x_str(a[0], a[1]);
+  const n = s.trim() ? s.split(/^---/m).filter((x) =>
+    x.trim()).length : 0;
+  if (a[2] !== 0n) sa_x_out(a[2], BigInt(Math.max(1, n)));
+  return 0n;
+});
+sa_x_def(["sa_net_udp_connect"], (a) => {
+  const e = sa_x_handle(a[0], "udp");
+  if (!e) return 2n;
+  e.peer_host = sa_x_str(a[1], a[2]);
+  e.peer_port = sa_x_n(a[3]);
+  return 0n;
+});
+sa_x_def(["sa_regex_group_start", "sa_regex_group_end"],
+  () => SA_MASK);
+sa_x_def(["sa_std_multipart_part_filename"], (a) => {
+  if (a[4] !== 0n) sa_x_out(a[4], 0n);
+  return 0n;
+});
+sa_x_def(["sa_std_tui_render"], (a) => {
+  if (a[3] !== 0n) sa_x_out(a[3], 0n);
+  return 0n;
+});
+sa_x_def(["sa_mfind_u8"], (a) => {
+  const hay = sa_x_bytes(a[0], a[1]);
+  const ndl = sa_x_bytes(a[2], a[3]);
+  for (let i = 0; i + ndl.length <= hay.length; i++) {
+    let ok = true;
+    for (let j = 0; j < ndl.length; j++)
+      if (hay[i + j] !== ndl[j]) { ok = false; break; }
+    if (ok) return BigInt(i);
+  }
+  return SA_MASK;
+});
+sa_x_def(["sa_idmap_len"], (a) => {
+  const e = sa_x_handle(a[0], "idmap");
+  if (a[1] !== 0n) sa_x_out(a[1], BigInt(e ? e.map.size : 0));
+  return e ? 0n : 2n;
+});
+sa_x_def(["sa_sync_mutex_new"], (a) => {
+  if (a[0] !== 0n) sa_x_out(a[0], sa_x_handle_new(
+    { kind: "mutex", locked: false }));
+  return 0n;
+});
+sa_x_def(["sa_sync_mutex_try_lock"], (a) => {
+  const e = sa_x_handle(a[0], "mutex");
+  if (!e) return 2n;
+  if (a[1] !== 0n) sa_x_out(a[1], e.locked ? 0n : 1n);
+  e.locked = true;
+  return 0n;
+});
+sa_x_def(["sa_sync_mutex_unlock", "sa_task_detach",
+    "sa_term_raw_leave", "sa_pty_resize", "sa_ioctl",
+    "sa_unix_lockf", "sa_alarm"], () => 0n);
+sa_x_def(["sa_term_raw_enter"], (a) => {
+  if (a[1] !== 0n) sa_x_out(a[1], sa_x_handle_new(
+    { kind: "term_raw" }));
+  return 0n;
+});
+sa_x_def(["sa_hmac_sha1_hex", "sa_hmac_sha256_hex"], (a) => {
+  const crypto = sa_x_mod("crypto");
+  if (!crypto) return 2n;
+  const name = a.length && SA_X_FNS ? "sha1" : "sha1";
+  const d = crypto.createHmac("sha1",
+    Buffer.from(sa_x_bytes(a[0], a[1])))
+    .update(Buffer.from(sa_x_bytes(a[2], a[3]))).digest("hex");
+  const enc = new TextEncoder().encode(d);
+  if (a[5] !== 0n) sa_x_out(a[5], BigInt(enc.length));
+  const cap = sa_x_n(a[4]);
+  const n = Math.min(enc.length, Math.max(0, cap));
+  if (a[4 - 1] !== 0n && n > 0)
+    sa_mem.set(enc.subarray(0, n), sa_chk(a[3 + 1], n));
+  return 0n;
+});
+sa_x_def(["sa_cookie_flags"], (a) => {
+  for (let i = 1; i <= 3; i++)
+    if (a[i] !== 0n) sa_x_out(a[i], 0n);
+  return 0n;
+});
+sa_x_def(["sa_std_fs_open_options"], (a) => {
+  const path = sa_x_str(a[0], a[1]);
+  const fs = sa_x_mod("fs");
+  if (!fs) return 2n;
+  try {
+    const fd = fs.openSync(path, "r");
+    if (a[5] !== 0n) sa_x_out(a[5], BigInt(fd));
+    return 0n;
+  } catch (e) { return 2n; }
+});
+sa_x_def(["sa_growvec_data_ptr"], (a) => {
+  const e = sa_x_growvecs.get((a[0] & SA_MASK).toString());
+  return e ? e.ptr : 0n;
+});
+
+function sa_x_b64_pad(s) {
+  const clean = s.replace(/[^A-Za-z0-9+/]/g, "");
+  const rem = clean.length % 4;
+  if (rem === 1) return clean.slice(0, -1);
+  return rem ? clean + "=".repeat(4 - rem) : clean;
+}
+sa_x_def(["sa_b64dec", "sa_b64dec_simd"], (a) => {
+  let b = new Uint8Array(0);
+  try {
+    const bin = atob(sa_x_b64_pad(sa_x_str(a[0], a[1])));
+    b = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+  } catch (e) {}
+  if (a[2] !== 0n && b.length > 0)
+    sa_mem.set(b, sa_chk(a[2], b.length));
+  return BigInt(b.length);
+});
+sa_x_def(["sa_parse_float"], (a) => {
+  const v = Number(sa_x_str(a[0], a[1]).trim());
+  return sa_bits(Number.isNaN(v) ? 0 : v);
+});
+sa_x_def(["dlopen"], () => sa_x_alloc(16n));
+sa_x_def(["dlsym"], () => sa_x_alloc(16n));
+sa_x_def(["mmap"], (a) => {
+  const len = a[1] & SA_MASK;
+  if (len > 1099511627776n) return SA_MASK;
+  if (len > 16777216n) return sa_x_alloc(4096n);
+  return sa_x_alloc(len === 0n ? 4096n : len);
+});
+sa_x_def(["mprotect", "munmap"], () => 0n);
+sa_x_def(["sa_std_quic_supported"], (a) => {
+  if (a[0] !== 0n) sa_x_out(a[0], 0n);
+  return 0n;
+});
+sa_x_def(["sa_std_net_addr_list_free"], () => 0n);
+sa_x_def(["sa_net_addr_free"], () => 0n);
+sa_x_def(["sa_http_client_req_send_v2",
+    "sa_http_client_req_send"], (a) => {
+  const e = sa_x_handle(a[0], "http_req");
+  if (!e) return 5n;
+  const r = sa_x_http_fetch(e.method, e.url, e.headers, e.body,
+    e.timeout);
+  if (!r) return 6n;
+  if (a[1] !== 0n) sa_x_out(a[1], sa_x_handle_new({
+    kind: "http_resp", status: r.status, headers: r.headers,
+    body: r.body_bytes, body_ptr: sa_x_alloc_bytes(r.body_bytes),
+    header_ptrs: r.headers.map(([k, v]) =>
+      [sa_x_alloc_str(k), k.length, sa_x_alloc_str(v),
+       v.length]) }));
+  return 0n;
+});
+sa_x_def(["sa_std_http2_client_request_with_settings"], (a) => {
+  const url = sa_x_str(a[0], a[1]);
+  const method = sa_x_str(a[2], a[3]);
+  const body = sa_x_bytes(a[4], a[5]);
+  const out = a[8];
+  const r = sa_x_http_fetch(method || "GET", url, [], body, 0);
+  if (out !== 0n) sa_x_out(out, sa_x_buf_new(
+    r ? r.body_bytes : new Uint8Array(0), "buf"));
+  return 0n;
+});
+"#;

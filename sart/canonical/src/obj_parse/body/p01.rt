@@ -1,0 +1,907 @@
+// sart round17 line5 regen: obj_parse piece 1/3
+use super::*;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Reg {
+    pub rname: &'static str,
+    pub rwidth: i64, // bits; 128 = xmm
+    pub rindex: i64, // architectural index 0..15; st(i) = i
+}
+
+#[derive(Clone, Drop, PartialEq, Eq)]
+pub struct Mem {
+    pub mwidth: i64, // operand size bits from ptr qualifier, 0 = none
+    pub mbase: Option<Reg>,
+    pub mindex: Option<(Reg, i64)>, // index reg, scale 1/2/4/8
+    pub mdisp: i64,
+    pub mrip_label: Option<String>,
+    pub mlabel: Option<String>, // absolute label inside brackets
+}
+
+#[derive(Clone, Drop, PartialEq, Eq)]
+pub enum Operand {
+    Reg(Reg),
+    Imm(i64),
+    Label(String),
+    Mem(Mem),
+}
+
+#[derive(Clone, Drop, PartialEq, Eq)]
+pub enum Directive {
+    D_intel_syntax,
+    D_text,
+    D_section(String, Option<String>), // name, COMDAT group signature
+    D_pushsection(String, Option<String>),
+    D_popsection,
+    D_hidden(String),
+    D_globl(String),
+    D_weak(String),
+    D_type(String, String),
+    D_set(String, String),
+    D_p2align(i64),
+    D_ascii(Vec<u8>), // decoded bytes
+    D_byte(i64),
+    D_quad_imm(i64),
+    D_quad_label(String),
+    D_fill(i64, i64, i64),   // count, size, value
+    D_data(i64, Vec<i64>),   // element size bytes, values (.long/.word)
+    D_zero(i64),
+    D_align(i64), // byte alignment (.align)
+}
+
+#[derive(Clone, Drop, PartialEq, Eq)]
+pub enum Item {
+    Label_def(String),
+    Inst { mnem: String, prefix: Option<String>, ops: Vec<Operand>, line: i64 },
+    Directive(Directive),
+}
+
+#[derive(Clone, Drop, PartialEq, Eq)]
+pub struct Fallback {
+    pub fb_line: i64,
+    pub fb_text: String,
+    pub fb_why: String,
+}
+
+// Internal error channel: Fallback = whole-unit rejection carrying
+// line+text (source exception Fallback); Bail = fast slice path
+// declines, caller re-runs the generic parser (source exception Bail).
+#[derive(Clone, Drop, PartialEq, Eq)]
+pub enum ParseErr {
+    Fallback(Fallback),
+    Bail,
+}
+
+pub type PResult<T> = Result<T, ParseErr>;
+
+pub fn fb(line: i64, text: &str, why: String) -> ParseErr {
+    ParseErr::Fallback(Fallback {
+        fb_line: line,
+        fb_text: String::from(text),
+        fb_why: why,
+    })
+}
+
+pub fn to_fallback<T>(r: PResult<T>) -> Result<T, Fallback> {
+    match r {
+        Ok(v) => Ok(v),
+        Err(ParseErr::Fallback(f)) => Err(f),
+        // Bail only escapes the fast path, which reports it as
+        // `false`; the generic parser never raises it.
+        Err(ParseErr::Bail) => panic!("obj_parse: Bail escaped generic path"),
+    }
+}
+
+// ---- byte-string helpers over &str (source indexed bytes) ----
+
+pub fn byte(s: &str, i: i64) -> u8 { s.as_bytes()[i as usize] }
+pub fn slen(s: &str) -> i64 { s.len() as i64 }
+pub fn sub(s: &str, a: i64, b: i64) -> String { String::from(&s[a as usize..b as usize]) }
+pub fn opt_is(o: &Option<String>, v: &str) -> bool {
+    match o { Some(x) => x == v, None => false }
+}
+
+// ---- registers ----
+
+pub static REG_TABLE: OnceLock<HashMap<&'static str, Reg>> = OnceLock::new();
+
+pub fn reg_table() -> &'static HashMap<&'static str, Reg> {
+    REG_TABLE.get_or_init(|| {
+        let mut t: HashMap<&'static str, Reg> = HashMap::new();
+        // each width list is in architectural index order
+        let widths: [(i64, [&'static str; 16]); 5] = [
+            (64, ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
+                  "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]),
+            (32, ["eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi",
+                  "r8d", "r9d", "r10d", "r11d", "r12d", "r13d", "r14d", "r15d"]),
+            (16, ["ax", "cx", "dx", "bx", "sp", "bp", "si", "di",
+                  "r8w", "r9w", "r10w", "r11w", "r12w", "r13w", "r14w", "r15w"]),
+            (8, ["al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil",
+                 "r8b", "r9b", "r10b", "r11b", "r12b", "r13b", "r14b", "r15b"]),
+            (128, ["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+                   "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15"]),
+        ];
+        let mut w: usize = 0;
+        while w < widths.len() {
+            let (width, names) = widths[w];
+            let mut i: usize = 0;
+            while i < names.len() {
+                t.insert(names[i], Reg { rname: names[i], rwidth: width, rindex: i as i64 });
+                i += 1;
+            }
+            w += 1;
+        }
+        // high-byte regs share indices 4-7 with spl/bpl/sil/dil and
+        // are only encodable without a REX prefix; obj_encode
+        // rejects any REX-requiring combination (fallback to as)
+        let hi: [(&'static str, i64); 4] = [("ah", 4), ("ch", 5), ("dh", 6), ("bh", 7)];
+        let mut i: usize = 0;
+        while i < hi.len() {
+            t.insert(hi[i].0, Reg { rname: hi[i].0, rwidth: 8, rindex: hi[i].1 });
+            i += 1;
+        }
+        t
+    })
+}
+
+pub fn find_reg(s: &str) -> Option<Reg> {
+    match reg_table().get(s) { Some(r) => Some(*r), None => None }
+}
+
+// ADT scratch: interned operand values.  Reg operands and small
+// immediates repeat millions of times in a corpus unit; sharing
+// the immutable variant box removes one allocation per operand
+// occurrence.  Mem/Label operands stay per-occurrence (their
+// payload differs), as do ops lists and Inst records.
+// (rattle: table values are cloned out; Reg is Copy, the clone is
+// the enum box only.)
+pub static REG_OPERAND_TABLE: OnceLock<HashMap<&'static str, Operand>> = OnceLock::new();
+
+pub fn reg_operand_table() -> &'static HashMap<&'static str, Operand> {
+    REG_OPERAND_TABLE.get_or_init(|| {
+        let mut t: HashMap<&'static str, Operand> = HashMap::new();
+        for (name, r) in reg_table().iter() {
+            t.insert(*name, Operand::Reg(*r));
+        }
+        t
+    })
+}
+
+pub static ST_OPERANDS: OnceLock<Vec<Operand>> = OnceLock::new();
+
+pub fn st_operand(i: i64) -> Operand {
+    let v = ST_OPERANDS.get_or_init(|| {
+        let names: [&'static str; 8] =
+            ["st0", "st1", "st2", "st3", "st4", "st5", "st6", "st7"];
+        let mut out: Vec<Operand> = Vec::new();
+        let mut k: usize = 0;
+        while k < 8 {
+            out.push(Operand::Reg(Reg { rname: names[k], rwidth: 80, rindex: k as i64 }));
+            k += 1;
+        }
+        out
+    });
+    v[i as usize].clone()
+}
+
+pub static IMM_CACHE: OnceLock<Vec<Operand>> = OnceLock::new();
+
+pub fn imm_cache() -> &'static Vec<Operand> {
+    IMM_CACHE.get_or_init(|| {
+        let mut out: Vec<Operand> = Vec::new();
+        let mut i: i64 = 0;
+        while i < 513 { out.push(Operand::Imm(i - 256)); i += 1; }
+        out
+    })
+}
+
+pub fn imm_operand(v: i64) -> Operand {
+    if v >= -256 && v <= 256 { imm_cache()[(v + 256) as usize].clone() }
+    else { Operand::Imm(v) }
+}
+
+pub fn imm_operand_int(v: i64) -> Operand { imm_operand(v) }
+
+// Mem construction shared by generic/fast paths.  Note: an
+// intern cache for base+disp operands was tried on this line
+// and removed: it cut minor allocation ~25% but cost ~30%
+// CPU in A/B (random probes into a 16k-slot table + scattered
+// major-heap records vs sequential minor-heap allocation).
+// Allocation is not the encode bottleneck; do not re-add
+// without a cache-local design.
+pub fn mem_operand(width: i64, base: Option<Reg>, index: Option<(Reg, i64)>,
+                   disp: i64, rip_label: Option<String>,
+                   label: Option<String>) -> Operand {
+    Operand::Mem(Mem {
+        mwidth: width, mbase: base, mindex: index, mdisp: disp,
+        mrip_label: rip_label, mlabel: label,
+    })
+}
+
+// ---- small string helpers (allocation-light) ----
+
+pub fn trim(s: &str) -> String {
+    let n = slen(s);
+    let mut i: i64 = 0;
+    let mut j: i64 = n - 1;
+    while i < n && (byte(s, i) == b' ' || byte(s, i) == b'\t' || byte(s, i) == b'\r') { i += 1; }
+    while j >= i && (byte(s, j) == b' ' || byte(s, j) == b'\t' || byte(s, j) == b'\r') { j -= 1; }
+    if j < i { String::new() } else { sub(s, i, j + 1) }
+}
+
+pub fn starts_with(s: &str, p: &str) -> bool {
+    slen(s) >= slen(p) && &s[..p.len()] == p
+}
+
+pub fn is_ident_start(c: u8) -> bool {
+    (c >= b'A' && c <= b'Z') || (c >= b'a' && c <= b'z') || c == b'_' || c == b'.'
+        || c == b'$'
+}
+
+pub fn is_ident(c: u8) -> bool { is_ident_start(c) || (c >= b'0' && c <= b'9') }
+
+pub fn is_label(s: &str) -> bool {
+    let n = slen(s);
+    if n == 0 || !is_ident_start(byte(s, 0)) { return false; }
+    let mut i: i64 = 0;
+    while i < n { if !is_ident(byte(s, i)) { return false; } i += 1; }
+    true
+}
+
+pub fn parse_imm(s: &str) -> Option<i64> {
+    // decimal / 0x hex, optional sign; None if not a plain immediate
+    let n = slen(s);
+    if n == 0 { return None; }
+    let (neg, i) = if byte(s, 0) == b'-' { (true, 1) }
+        else if byte(s, 0) == b'+' { (false, 1) } else { (false, 0) };
+    if i >= n { return None; }
+    if i + 1 < n && byte(s, i) == b'0' && (byte(s, i + 1) == b'x' || byte(s, i + 1) == b'X') {
+        // source: Int64.of_string_opt on the 0x.. slice.
+        // Differential vs the OCaml original (diff/ line 84)
+        // showed it accepts the full unsigned range:
+        // 0xffffffffffffffff = -1; overflow past 2^64-1 or a
+        // non-hex digit -> None.  Mirror that bound.
+        let mut acc: u64 = 0;
+        let mut k = i + 2;
+        if k >= n { return None; }
+        while k < n {
+            let c = byte(s, k);
+            let d = if c >= b'0' && c <= b'9' { (c - b'0') as u64 }
+                else if c >= b'a' && c <= b'f' { (c - b'a' + 10) as u64 }
+                else if c >= b'A' && c <= b'F' { (c - b'A' + 10) as u64 }
+                else { return None; };
+            if acc > (u64::MAX - d) / 16 { return None; }
+            acc = acc * 16 + d;
+            k += 1;
+        }
+        let v = acc as i64;
+        return Some(if neg { v.wrapping_neg() } else { v });
+    }
+    let mut k = i;
+    while k < n {
+        if byte(s, k) < b'0' || byte(s, k) > b'9' { return None; }
+        k += 1;
+    }
+    // accumulate modulo 2^64 so -9223372036854775808 and unsigned
+    // bit patterns above max_int round-trip exactly
+    let mut acc: i64 = 0;
+    let mut k2 = i;
+    while k2 < n {
+        acc = acc.wrapping_mul(10).wrapping_add((byte(s, k2) - b'0') as i64);
+        k2 += 1;
+    }
+    Some(if neg { acc.wrapping_neg() } else { acc })
+}
+
+// split on top-level commas (not inside [] or quotes)
+pub fn split_ops(s: &str) -> Vec<String> {
+    let mut has_comma = false;
+    let mut t: i64 = 0;
+    while t < slen(s) { if byte(s, t) == b',' { has_comma = true; } t += 1; }
+    if !has_comma {
+        let mut out: Vec<String> = Vec::new();
+        out.push(trim(s));
+        return out;
+    }
+    let n = slen(s);
+    let mut parts: Vec<String> = Vec::new();
+    let mut depth: i64 = 0;
+    let mut inq = false;
+    let mut start: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n {
+        let c = byte(s, i);
+        if inq {
+            // backslash escapes the next char inside quotes: an
+            // escaped quote does not end the string (relay 66463)
+            if c == b'\\' { i += 2; }
+            else {
+                if c == b'"' { inq = false; }
+                i += 1;
+            }
+        } else if c == b'"' { inq = true; i += 1; }
+        else if c == b'[' { depth += 1; i += 1; }
+        else if c == b']' { depth -= 1; i += 1; }
+        else if c == b',' && depth == 0 {
+            parts.push(trim(&sub(s, start, i)));
+            start = i + 1;
+            i += 1;
+        } else { i += 1; }
+    }
+    parts.push(trim(&sub(s, start, n)));
+    parts
+}
+
+// ---- operand parsing ----
+
+pub fn parse_mem(line: i64, text: &str, width: i64, inner: &str) -> PResult<Operand> {
+    // inner: terms joined by + / -, e.g. "rbp-8", "rip + sa_const_X",
+    // "rax + rax*8", "rax + 16", "rbx + rcx*4 - 32"
+    let n = slen(inner);
+    let mut base: Option<Reg> = None;
+    let mut index: Option<(Reg, i64)> = None;
+    let mut disp: i64 = 0;
+    let mut rip_label: Option<String> = None;
+    let mut label: Option<String> = None;
+    let mut i: i64 = 0;
+    let mut sign: i64 = 1;
+    let mut first = true;
+    while i < n && (byte(inner, i) == b' ' || byte(inner, i) == b'\t') { i += 1; }
+    if i < n && byte(inner, i) == b'-' {
+        sign = -1; i += 1;
+        while i < n && (byte(inner, i) == b' ' || byte(inner, i) == b'\t') { i += 1; }
+    }
+    while i < n {
+        if !first {
+            while i < n && (byte(inner, i) == b' ' || byte(inner, i) == b'\t') { i += 1; }
+            if i >= n { return Err(fb(line, text, String::from("trailing operator in mem operand"))); }
+            match byte(inner, i) {
+                b'+' => { sign = 1; i += 1; }
+                b'-' => { sign = -1; i += 1; }
+                _ => return Err(fb(line, text, String::from("expected + or - in mem operand"))),
+            }
+            while i < n && (byte(inner, i) == b' ' || byte(inner, i) == b'\t') { i += 1; }
+        }
+        first = false;
+        if i >= n { return Err(fb(line, text, String::from("empty term in mem operand"))); }
+        // one term: ident [* scale] | imm
+        let start = i;
+        if is_ident_start(byte(inner, i)) {
+            while i < n && is_ident(byte(inner, i)) { i += 1; }
+            let name = sub(inner, start, i);
+            while i < n && (byte(inner, i) == b' ' || byte(inner, i) == b'\t') { i += 1; }
+            let scale = if i < n && byte(inner, i) == b'*' {
+                i += 1;
+                while i < n && (byte(inner, i) == b' ' || byte(inner, i) == b'\t') { i += 1; }
+                let ds = i;
+                while i < n && byte(inner, i) >= b'0' && byte(inner, i) <= b'9' { i += 1; }
+                if ds == i { return Err(fb(line, text, String::from("missing scale in mem operand"))); }
+                // source int_of_string on the digit slice
+                let mut v: i64 = 0;
+                let mut k = ds;
+                while k < i { v = v.wrapping_mul(10).wrapping_add((byte(inner, k) - b'0') as i64); k += 1; }
+                v
+            } else { 1 };
+            if name == "rip" {
+                if scale != 1 || sign != 1 {
+                    return Err(fb(line, text, String::from("rip with scale/sign in mem operand")));
+                }
+                // mark rip-relative; label term follows
+                rip_label = Some(String::new());
+            } else {
+                match find_reg(&name) {
+                    Some(r) => {
+                        if scale == 1 && sign == 1 && base.is_none() { base = Some(r); }
+                        else if index.is_none() && sign == 1
+                            && (scale == 1 || scale == 2 || scale == 4 || scale == 8) {
+                            index = Some((r, scale));
+                        } else {
+                            return Err(fb(line, text, String::from("unsupported reg term in mem operand")));
+                        }
+                    }
+                    None => {
+                        if scale != 1 { return Err(fb(line, text, String::from("label with scale in mem operand"))); }
+                        if sign != 1 { return Err(fb(line, text, String::from("negated label in mem operand"))); }
+                        if opt_is(&rip_label, "") { rip_label = Some(name); }
+                        else if label.is_none() { label = Some(name); }
+                        else { return Err(fb(line, text, String::from("two labels in mem operand"))); }
+                    }
+                }
+            }
+        } else {
+            while i < n && byte(inner, i) >= b'0' && byte(inner, i) <= b'9' { i += 1; }
+            if start == i { return Err(fb(line, text, String::from("bad term in mem operand"))); }
+            let digits = sub(inner, start, i);
+            match parse_imm(&digits) {
+                Some(v) => disp = disp.wrapping_add(sign.wrapping_mul(v)),
+                None => return Err(fb(line, text, String::from("bad disp in mem operand"))),
+            }
+        }
+    }
+    if opt_is(&rip_label, "") {
+        return Err(fb(line, text, String::from("rip without label in mem operand")));
+    }
+    Ok(mem_operand(width, base, index, disp, rip_label, label))
+}
+
+pub fn parse_operand(line: i64, text: &str, s_in: &str) -> PResult<Operand> {
+    let s = trim(s_in);
+    if s.is_empty() { return Err(fb(line, text, String::from("empty operand"))); }
+    // size qualifier: byte/word/dword/qword ptr [...]
+    let (width, rest) = match byte(&s, 0) {
+        b'b' if starts_with(&s, "byte ptr ") => (8, trim(&sub(&s, 9, slen(&s)))),
+        b'w' if starts_with(&s, "word ptr ") => (16, trim(&sub(&s, 9, slen(&s)))),
+        b'd' if starts_with(&s, "dword ptr ") => (32, trim(&sub(&s, 10, slen(&s)))),
+        b'q' if starts_with(&s, "qword ptr ") => (64, trim(&sub(&s, 10, slen(&s)))),
+        b't' if starts_with(&s, "tbyte ptr ") => (80, trim(&sub(&s, 10, slen(&s)))),
+        _ => (0, s.clone()),
+    };
+    if !rest.is_empty() && byte(&rest, 0) == b'[' {
+        let n = slen(&rest);
+        if n < 2 || byte(&rest, n - 1) != b']' {
+            return Err(fb(line, text, String::from("unterminated mem operand")));
+        }
+        parse_mem(line, text, width, &sub(&rest, 1, n - 1))
+    } else if width != 0 {
+        Err(fb(line, text, String::from("ptr qualifier on non-mem operand")))
+    } else if s == "st" {
+        Ok(st_operand(0))
+    } else if slen(&s) == 5 && &s[0..3] == "st("
+        && byte(&s, 3) >= b'0' && byte(&s, 3) <= b'7' && byte(&s, 4) == b')' {
+        Ok(st_operand((byte(&s, 3) - b'0') as i64))
+    } else {
+        match reg_operand_table().get(s.as_str()) {
+            Some(op) => Ok(op.clone()),
+            None => match parse_imm(&s) {
+                Some(v) => Ok(imm_operand(v)),
+                None => {
+                    if is_label(&s) { Ok(Operand::Label(s)) }
+                    else { Err(fb(line, text, format!("unknown operand: {}", s))) }
+                }
+            },
+        }
+    }
+}
+
+// ---- shape classification ----
+
+pub fn reg_kind(r: &Reg) -> String {
+    if r.rwidth == 128 { String::from("xmm") } else { format!("r{}", r.rwidth) }
+}
+
+pub fn operand_kind(op: &Operand) -> String {
+    match op {
+        Operand::Reg(r) => reg_kind(r),
+        Operand::Imm(_) => String::from("imm"),
+        Operand::Label(_) => String::from("label"),
+        Operand::Mem(m) => {
+            let w = if m.mwidth == 0 { String::from("m") }
+                else { format!("m{}", m.mwidth) };
+            let inner = if m.mrip_label.is_some() { "rip+label" }
+                else if m.mlabel.is_some() && m.mbase.is_none() && m.mindex.is_none() { "label" }
+                else if m.mbase.is_some() && m.mindex.is_none() {
+                    match &m.mbase {
+                        Some(b) if b.rname == "rbp" => "rbp+disp",
+                        Some(b) if b.rname == "rsp" => "rsp+disp",
+                        _ => "reg+disp",
+                    }
+                } else if m.mbase.is_some() && m.mindex.is_some() { "reg+reg*scale" }
+                else if m.mbase.is_none() && m.mindex.is_some() { "reg*scale+disp" }
+                else { "disp" };
+            format!("{}[{}]", w, inner)
+        }
+    }
+}
+
+pub fn shape_of_inst(mnem: &str, prefix: &Option<String>, ops: &Vec<Operand>) -> String {
+    let p = match prefix { Some(p) => format!("{} ", p), None => String::new() };
+    let mut kinds: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    while i < ops.len() { kinds.push(operand_kind(&ops[i])); i += 1; }
+    format!("{}{}:{}", p, mnem, kinds.join(","))
+}
+
+// ---- directives ----
+
+pub fn decode_ascii(line: i64, text: &str, s: &str) -> PResult<Vec<u8>> {
+    // s includes the surrounding quotes; quote/backslash/octal escapes
+    let n = slen(s);
+    if n < 2 || byte(s, 0) != b'"' || byte(s, n - 1) != b'"' {
+        return Err(fb(line, text, String::from("bad .ascii string")));
+    }
+    let mut b: Vec<u8> = Vec::new();
+    let mut i: i64 = 1;
+    while i < n - 1 {
+        let c = byte(s, i);
+        if c == b'\\' {
+            if i + 1 >= n - 1 { return Err(fb(line, text, String::from("bad escape in .ascii"))); }
+            let e = byte(s, i + 1);
+            if e == b'"' { b.push(b'"'); i += 2; }
+            else if e == b'\\' { b.push(b'\\'); i += 2; }
+            else if e == b'n' { b.push(b'\n'); i += 2; }
+            else if e == b't' { b.push(b'\t'); i += 2; }
+            else if e == b'r' { b.push(b'\r'); i += 2; }
+            else if e >= b'0' && e <= b'7' {
+                // GAS octal escape: 1-3 digits
+                let mut v: i64 = (e - b'0') as i64;
+                let mut k: i64 = 2;
+                while k <= 3 && i + k < n - 1
+                    && byte(s, i + k) >= b'0' && byte(s, i + k) <= b'7' {
+                    v = v * 8 + (byte(s, i + k) - b'0') as i64;
+                    k += 1;
+                }
+                b.push((v & 0xff) as u8);
+                i += k;
+            } else { return Err(fb(line, text, String::from("unknown escape in .ascii"))); }
+        } else {
+            b.push(c);
+            i += 1;
+        }
+    }
+    Ok(b)
+}
+
+pub fn index_opt(s: &str, c: u8) -> Option<i64> {
+    let mut i: i64 = 0;
+    while i < slen(s) { if byte(s, i) == c { return Some(i); } i += 1; }
+    None
+}
+
+pub fn contains_byte(s: &str, c: u8) -> bool { index_opt(s, c).is_some() }
+
+pub fn parse_directive(line: i64, text: &str, s: &str) -> PResult<Directive> {
+    // s starts with '.'
+    let sp = match index_opt(s, b' ') {
+        Some(i) => i,
+        None => match index_opt(s, b'\t') { Some(i) => i, None => slen(s) },
+    };
+    let name = sub(s, 0, sp);
+    let arg = trim(&sub(s, sp, slen(s)));
+    match name.as_str() {
+        ".intel_syntax" => {
+            if arg == "noprefix" { Ok(Directive::D_intel_syntax) }
+            else { Err(fb(line, text, String::from("unsupported .intel_syntax form"))) }
+        }
+        ".text" => {
+            if arg.is_empty() { Ok(Directive::D_text) }
+            else { Err(fb(line, text, String::from(".text with args"))) }
+        }
+        ".section" | ".pushsection" => {
+            // .section NAME
+            // .section .note.GNU-stack,"",@progbits
+            // .section .rodata.sa_k_X,"aG",@progbits,sa_k_X,comdat
+            // .pushsection .text.NAME,"axG",@progbits,NAME,comdat
+            // .pushsection .text.NAME,"ax",@progbits
+            // (komodo v0.1.88: --strip separate emit-obj rejected
+            // .pushsection outright, so density units fell back to
+            // as; COMDAT group signature is carried to obj_encode,
+            // which emits a real SHT_GROUP)
+            let raw_parts = split_ops(&arg);
+            let mut parts: Vec<String> = Vec::new();
+            let mut pi: usize = 0;
+            while pi < raw_parts.len() { parts.push(trim(&raw_parts[pi])); pi += 1; }
+            let sec = if parts.is_empty() { String::new() } else { parts[0].clone() };
+            let mut sec_ok = !sec.is_empty() && byte(&sec, 0) == b'.';
+            if sec_ok {
+                let mut i: i64 = 0;
+                while i < slen(&sec) {
+                    let c = byte(&sec, i);
+                    if !(is_ident(c) || c == b'-') { sec_ok = false; }
+                    i += 1;
+                }
+            }
+            // flags must match the section properties obj_encode
+            // assigns by name, else fall back rather than silently
+            // using fixed properties (e.g. .rodata,"aw")
+            let flags_ok = |f: &str| -> bool {
+                let mut base = String::new();
+                let mut i: i64 = 0;
+                while i < slen(f) {
+                    if byte(f, i) != b'G' { base.push(byte(f, i) as char); }
+                    i += 1;
+                }
+                if sec == ".note.GNU-stack" { f.is_empty() }
+                else if starts_with(&sec, ".text") { base == "ax" }
+                else if starts_with(&sec, ".rodata") { base == "a" }
+                else if starts_with(&sec, ".data") { base == "aw" }
+                else { false }
+            };
+            let unquote = |x: &str| -> Option<String> {
+                let n = slen(x);
+                if n >= 2 && byte(x, 0) == b'"' && byte(x, n - 1) == b'"' {
+                    Some(sub(x, 1, n - 1))
+                } else { None }
+            };
+            // group: None = reject; Some(None) = no group;
+            // Some(Some(sig)) = COMDAT group
+            let mut group: Option<Option<String>> = None;
+            if parts.len() == 1 {
+                group = Some(None);
+            } else if parts.len() == 3 && parts[2] == "@progbits" {
+                match unquote(&parts[1]) {
+                    Some(f) if !contains_byte(&f, b'G') && flags_ok(&f) => { group = Some(None); }
+                    _ => {}
+                }
+            } else if parts.len() == 5 && parts[2] == "@progbits" && parts[4] == "comdat" {
+                match unquote(&parts[1]) {
+                    Some(f) if contains_byte(&f, b'G') && flags_ok(&f)
+                        && is_label(&parts[3]) => {
+                        group = Some(Some(parts[3].clone()));
+                    }
+                    _ => {}
+                }
+            }
+            match group {
+                Some(g) if sec_ok => {
+                    if name == ".section" { Ok(Directive::D_section(sec, g)) }
+                    else { Ok(Directive::D_pushsection(sec, g)) }
+                }
+                _ => Err(fb(line, text, format!("bad {}", name))),
+            }
+        }
+        ".popsection" => {
+            if arg.is_empty() { Ok(Directive::D_popsection) }
+            else { Err(fb(line, text, String::from("bad .popsection"))) }
+        }
+        ".hidden" => {
+            if is_label(&arg) { Ok(Directive::D_hidden(arg)) }
+            else { Err(fb(line, text, String::from("bad .hidden"))) }
+        }
+        ".globl" => {
+            if is_label(&arg) { Ok(Directive::D_globl(arg)) }
+            else { Err(fb(line, text, String::from("bad .globl"))) }
+        }
+        ".weak" => {
+            if is_label(&arg) { Ok(Directive::D_weak(arg)) }
+            else { Err(fb(line, text, String::from("bad .weak"))) }
+        }
+        ".type" => {
+            let parts = split_ops(&arg);
+            if parts.len() == 2 && is_label(&parts[0]) {
+                Ok(Directive::D_type(parts[0].clone(), parts[1].clone()))
+            } else { Err(fb(line, text, String::from("bad .type"))) }
+        }
+        ".set" => {
+            let parts = split_ops(&arg);
+            if parts.len() == 2 && is_label(&parts[0]) && is_label(&parts[1]) {
+                Ok(Directive::D_set(parts[0].clone(), parts[1].clone()))
+            } else { Err(fb(line, text, String::from("bad .set"))) }
+        }
+        ".p2align" => match parse_imm(&arg) {
+            Some(v) if v >= 0 && v <= 16 => Ok(Directive::D_p2align(v)),
+            _ => Err(fb(line, text, String::from("bad .p2align"))),
+        },
+        ".ascii" => Ok(Directive::D_ascii(decode_ascii(line, text, &arg)?)),
+        ".byte" => {
+            let parts = split_ops(&arg);
+            let mut vals: Vec<i64> = Vec::new();
+            let mut i: usize = 0;
+            while i < parts.len() {
+                match parse_imm(&parts[i]) {
+                    Some(v) if v >= -128 && v <= 255 => vals.push(v),
+                    _ => return Err(fb(line, text, String::from("bad .byte"))),
+                }
+                i += 1;
+            }
+            if vals.len() == 1 { Ok(Directive::D_byte(vals[0] & 0xff)) }
+            else { Ok(Directive::D_data(1, vals)) }
+        }
+        ".quad" => {
+            let parts = split_ops(&arg);
+            if parts.len() == 1 {
+                match parse_imm(&parts[0]) {
+                    Some(v) => Ok(Directive::D_quad_imm(v)),
+                    None => {
+                        if is_label(&parts[0]) { Ok(Directive::D_quad_label(parts[0].clone())) }
+                        else { Err(fb(line, text, String::from("bad .quad"))) }
+                    }
+                }
+            } else {
+                let mut vals: Vec<i64> = Vec::new();
+                let mut i: usize = 0;
+                while i < parts.len() {
+                    match parse_imm(&parts[i]) {
+                        Some(v) => vals.push(v),
+                        None => return Err(fb(line, text, String::from("bad .quad"))),
+                    }
+                    i += 1;
+                }
+                Ok(Directive::D_data(8, vals))
+            }
+        }
+        ".long" | ".int" | ".word" | ".short" | ".value" => {
+            let size = if name == ".long" || name == ".int" { 4 } else { 2 };
+            let parts = split_ops(&arg);
+            let mut vals: Vec<i64> = Vec::new();
+            let mut i: usize = 0;
+            while i < parts.len() {
+                match parse_imm(&parts[i]) {
+                    Some(v) => vals.push(v),
+                    None => return Err(fb(line, text, format!("bad {}", name))),
+                }
+                i += 1;
+            }
+            Ok(Directive::D_data(size, vals))
+        }
+        ".zero" | ".space" | ".skip" => match parse_imm(&arg) {
+            Some(v) if v >= 0 && v <= 1073741824 => Ok(Directive::D_zero(v)),
+            _ => Err(fb(line, text, String::from("bad .zero"))),
+        },
+        ".align" => match parse_imm(&arg) {
+            Some(v) if v >= 1 && v <= 65536 => Ok(Directive::D_align(v)),
+            _ => Err(fb(line, text, String::from("bad .align"))),
+        },
+        ".fill" => {
+            let parts = split_ops(&arg);
+            if parts.len() == 3 {
+                match (parse_imm(&parts[0]), parse_imm(&parts[1]), parse_imm(&parts[2])) {
+                    (Some(x), Some(y), Some(z))
+                        if x >= 0 && x <= 16777216 && y >= 1 && y <= 8 => {
+                        Ok(Directive::D_fill(x, y, z))
+                    }
+                    _ => Err(fb(line, text, String::from("bad .fill"))),
+                }
+            } else { Err(fb(line, text, String::from("bad .fill"))) }
+        }
+        _ => Err(fb(line, text, format!("unknown directive {}", name))),
+    }
+}
+pub static GENERATED_CC_MNEM: [&'static str; 90] = [
+    "je", "sete", "cmove", "jne", "setne", "cmovne", "jz", "setz", "cmovz", "jnz", "setnz", 
+    "cmovnz", "jl", "setl", "cmovl", "jle", "setle", "cmovle", "jg", "setg", "cmovg", "jge", 
+    "setge", "cmovge", "jb", "setb", "cmovb", "jbe", "setbe", "cmovbe", "ja", "seta", "cmova", 
+    "jae", "setae", "cmovae", "js", "sets", "cmovs", "jns", "setns", "cmovns", "jo", "seto", 
+    "cmovo", "jno", "setno", "cmovno", "jp", "setp", "cmovp", "jnp", "setnp", "cmovnp", "jc", 
+    "setc", "cmovc", "jnc", "setnc", "cmovnc", "jnae", "setnae", "cmovnae", "jnb", "setnb", 
+    "cmovnb", "jna", "setna", "cmovna", "jnbe", "setnbe", "cmovnbe", "jpe", "setpe", "cmovpe", 
+    "jpo", "setpo", "cmovpo", "jnge", "setnge", "cmovnge", "jnl", "setnl", "cmovnl", "jng", 
+    "setng", "cmovng", "jnle", "setnle", "cmovnle", 
+];
+
+// ---- instruction mnemonics in the object subset ----
+
+pub static KNOWN_MNEM: OnceLock<HashMap<&'static str, ()>> = OnceLock::new();
+
+pub fn known_mnem() -> &'static HashMap<&'static str, ()> {
+    KNOWN_MNEM.get_or_init(|| {
+        let mut t: HashMap<&'static str, ()> = HashMap::new();
+        let base: [&'static str; 295] = [
+    "mov", "movabs", "movzx", "movsx", "movsxd", "lea", "push", "pop", "call", "ret", "leave", 
+    "jmp", "nop", "pause", "hlt", "int", "int3", "add", "adc", "sub", "sbb", "imul", "mul", "idiv", 
+    "div", "neg", "not", "inc", "dec", "and", "or", "xor", "shl", "shr", "sar", "rol", "ror", 
+    "rcl", "rcr", "cmp", "test", "xchg", "cmpxchg", "xadd", "bt", "bts", "btr", "btc", "bsf", 
+    "bsr", "popcnt", "lzcnt", "tzcnt", "bswap", "cqo", "cdq", "cwd", "cltq", "cbtw", "syscall", 
+    "ud2", "rdtsc", "mfence", "sfence", "lfence", "cld", "std", "movq", "movd", "movsd", "movss", 
+    "xorps", "xorpd", "movaps", "movapd", "movups", "movupd", "movdqa", "movdqu", "addsd", "subsd", 
+    "mulsd", "divsd", "minsd", "maxsd", "addss", "subss", "mulss", "divss", "minss", "maxss", 
+    "addps", "addpd", "mulps", "mulpd", "subps", "subpd", "andps", "andpd", "orps", "orpd", 
+    "ucomisd", "comisd", "ucomiss", "comiss", "cvtsi2sd", "cvtsi2ss", "cvttsd2si", "cvtsd2si", 
+    "cvttss2si", "cvtss2si", "cvtss2sd", "cvtsd2ss", "sqrtsd", "sqrtss", "roundsd", "roundss", 
+    "movsb", "movsw", "movsl", "movsq", "stosb", "stosw", "stosl", "stosq", "lodsb", "lodsw", 
+    "lodsl", "lodsq", "scasb", "scasq", "cmpsb", "cmpsq", "fld", "fstp", "fst", "fild", "fistp", 
+    "fld1", "fldz", "fldln2", "fldlg2", "fldl2e", "fldl2t", "fldpi", "fyl2x", "fpatan", "fptan", 
+    "fsqrt", "fmul", "faddp", "fsubp", "fmulp", "fdivp", "fadd", "fsub", "fdiv",
+    // round7: x87 gap + template census gaps (aes/sse2-int/loop/clc/cpuid)
+    "fchs", "fabs", "ftst", "fxam", "fnop", "f2xm1", "fxtract", "fprem1",
+    "fdecstp", "fincstp", "fprem", "fyl2xp1", "fsincos", "frndint", "fscale",
+    "fsin", "fcos", "fucompp", "fcompp", "fninit", "fnclex", "finit", "fclex",
+    "fwait", "wait", "fxch", "fcom", "fcomp", "fucom", "fucomp", "ffree",
+    "ffreep", "fcomi", "fucomi", "fcomip", "fucomip", "fcmovb", "fcmove",
+    "fcmovbe", "fcmovu", "fcmovnb", "fcmovne", "fcmovnbe", "fcmovnu",
+    "fist", "fsubr", "fdivr", "fsubrp", "fdivrp", "fiadd", "fimul", "ficom",
+    "ficomp", "fisub", "fisubr", "fidiv", "fidivr", "fldcw", "fnstcw",
+    "fstcw", "fnstsw", "fstsw", "fldenv", "fnstenv", "fstenv", "frstor",
+    "fnsave", "fsave", "fbld", "fbstp", "clc", "stc", "cmc", "cli", "sti",
+    "cpuid", "loop", "loope", "loopne", "loopz", "loopnz", "jrcxz", "jecxz",
+    "jcxz", "aesenc", "aesenclast", "aesdec", "aesdeclast", "aesimc",
+    "aeskeygenassist", "pshufb", "pclmulqdq", "pand", "pandn", "por", "pxor",
+    "paddb", "paddw", "paddd", "paddq", "psubb", "psubw", "psubd", "psubq",
+    "pmullw", "pmulhw", "pmulld", "pcmpeqb", "pcmpeqw", "pcmpeqd",
+    "pcmpgtb", "pcmpgtw", "pcmpgtd", "packsswb", "packssdw", "packuswb",
+    "punpcklbw", "punpcklwd", "punpckldq", "punpckhbw", "punpckhwd",
+    "punpckhdq", "psllw", "psrlw", "psraw", "pslld", "psrld", "psrad",
+    "psllq", "psrlq", "pslldq", "psrldq",
+    "stosd", "lodsd", "scasd", "cmpsd", "scasw", "cmpsw",
+        ];
+        let mut i: usize = 0;
+        while i < base.len() { t.insert(base[i], ()); i += 1; }
+        // cc families: j<cc>, set<cc>, cmov<cc> for cc in
+        // e ne z nz l le g ge b be a ae s ns o no p np c nc nae nb
+        // na nbe pe po nge nl ng nle (30) -- pre-generated into
+        // GENERATED_CC_MNEM so keys stay &'static str.
+        let mut g: usize = 0;
+        while g < GENERATED_CC_MNEM.len() { t.insert(GENERATED_CC_MNEM[g], ()); g += 1; }
+        t
+    })
+}
+
+// ---- line parser ----
+
+// Strip a trailing # comment (not inside quotes).
+pub fn strip_comment(s: &str) -> String {
+    if !contains_byte(s, b'#') { return String::from(s); }
+    let n = slen(s);
+    let mut inq = false;
+    let mut cut: i64 = n;
+    let mut i: i64 = 0;
+    while i < n && cut == n {
+        let c = byte(s, i);
+        if inq {
+            // backslash escapes the next char inside quotes: in
+            // .ascii "a\"#b" the escaped quote does not end the
+            // string, so the # is data, not a comment (relay 66463)
+            if c == b'\\' { i += 2; }
+            else {
+                if c == b'"' { inq = false; }
+                i += 1;
+            }
+        } else if c == b'"' { inq = true; i += 1; }
+        else if c == b'#' { cut = i; }
+        else { i += 1; }
+    }
+    if cut == n { String::from(s) } else { sub(s, 0, cut) }
+}
+
+// Parse one source line into 0..n items (label + rest on one line).
+// Err(Fallback) on anything outside the subset.
+pub fn parse_line(line: i64, raw: &str) -> Result<Vec<Item>, Fallback> {
+    to_fallback(parse_line_inner(line, raw))
+}
+
+pub fn parse_line_inner(line: i64, raw: &str) -> PResult<Vec<Item>> {
+    let s = trim(&strip_comment(raw));
+    if s.is_empty() { return Ok(Vec::new()); }
+    // optional leading label(s): ident ':'
+    let mut items: Vec<Item> = Vec::new();
+    let mut rest = s;
+    loop {
+        let n = slen(&rest);
+        if n > 0 && is_ident_start(byte(&rest, 0)) {
+            let mut i: i64 = 0;
+            while i < n && is_ident(byte(&rest, i)) { i += 1; }
+            if i < n && byte(&rest, i) == b':' {
+                items.push(Item::Label_def(sub(&rest, 0, i)));
+                rest = trim(&sub(&rest, i + 1, n));
+                continue;
+            }
+        }
+        break;
+    }
+    let r = rest;
+    if r.is_empty() { return Ok(items); }
+    if byte(&r, 0) == b'.' {
+        items.push(Item::Directive(parse_directive(line, raw, &r)?));
+        return Ok(items);
+    }
+    // instruction: [prefix] mnem [operands]
+    let n = slen(&r);
+    let mut i: i64 = 0;
+    while i < n && byte(&r, i) != b' ' && byte(&r, i) != b'\t' { i += 1; }
+    let w1 = sub(&r, 0, i);
+    let (prefix, mnem, ops_str) =
+        if w1 == "lock" || w1 == "rep" || w1 == "repne" || w1 == "repe" {
+            let rest1 = trim(&sub(&r, i, n));
+            let m = slen(&rest1);
+            let mut j: i64 = 0;
+            while j < m && byte(&rest1, j) != b' ' && byte(&rest1, j) != b'\t' { j += 1; }
+            (Some(w1), sub(&rest1, 0, j), trim(&sub(&rest1, j, m)))
+        } else {
+            (None, w1, trim(&sub(&r, i, n)))
+        };
+    if !known_mnem().contains_key(mnem.as_str()) {
+        return Err(fb(line, raw, format!("unknown mnemonic {}", mnem)));
+    }
+    let mut ops: Vec<Operand> = Vec::new();
+    if !ops_str.is_empty() {
+        let parts = split_ops(&ops_str);
+        let mut k: usize = 0;
+        while k < parts.len() {
+            ops.push(parse_operand(line, raw, &parts[k])?);
+            k += 1;
+        }
+    }
+    items.push(Item::Inst { mnem, prefix, ops, line });
+    Ok(items)
+}

@@ -1,0 +1,918 @@
+// sart round17 line5 regen: sa_emit::builtins piece 44/197
+use super::*;
+    pub const T3_0034: &str = r#"sa_std_multipart_builder_content_type:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 32
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov r15, r8
+    mov rcx, rbx
+    dec rcx
+    and ecx, 255
+    lea rdx, [rip + sa_mp_bld_gen]
+    cmp [rdx+rcx*8], rbx
+    jne .Lmp_bnd_bad_sa_std_multipart_builder_content_type
+    lea rdi, [rip + sa_mp_scratch2]
+    lea rsi, [rip + sa_mp_ct_prefix]
+    mov rcx, 30
+    cld
+    rep movsb
+    mov rcx, rbx
+    dec rcx
+    and ecx, 255
+    mov rax, rcx
+    shl rax, 6
+    lea rsi, [rip + sa_mp_bnd_buf]
+    add rsi, rax
+    lea rdx, [rip + sa_mp_bnd_len]
+    mov rcx, [rdx+rcx*8]
+    mov r10, rcx
+    lea rdi, [rip + sa_mp_scratch2]
+    add rdi, 30
+    cld
+    rep movsb
+    lea rsi, [rip + sa_mp_scratch2]
+    mov rcx, r10
+    add rcx, 30
+    mov rdx, r12
+    mov r8, r13
+    mov r9, r14
+    call .Lmp_write_out
+    add rsp, 32
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lmp_bnd_bad_sa_std_multipart_builder_content_type:
+    mov eax, 2
+    add rsp, 32
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T3_0035: &str = r#"sa_std_multipart_builder_finish:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 32
+    mov rbx, rdi
+    mov r12, rsi
+    mov qword ptr [rsi], 0
+    mov rcx, rbx
+    dec rcx
+    and ecx, 255
+    mov [rsp+16], rcx"#;
+    pub const T3_0036: &str = r#"    mov rax, [rdx+rcx*8]
+    test rax, rax
+    jnz .Lmp_fin_fail1
+    lea rdx, [rip + sa_mp_bld_body]
+    mov rax, [rsp+16]
+    lea rax, [rdx+rax*8]
+    mov [rsp], rax
+    lea rsi, [rip + sa_mp_dd]
+    mov rdi, [rsp]
+    mov rsi, rsi
+    mov rcx, 2
+    call .Lmp_append
+    mov rax, [rsp+16]
+    shl rax, 6
+    lea rsi, [rip + sa_mp_bnd_buf]
+    add rsi, rax
+    lea rdx, [rip + sa_mp_bnd_len]
+    mov rax, [rsp+16]
+    mov rcx, [rdx+rax*8]
+    mov rdi, [rsp]
+    mov rsi, rsi
+    mov rcx, rcx
+    call .Lmp_append
+    lea rsi, [rip + sa_mp_enddash]
+    mov rdi, [rsp]
+    mov rsi, rsi
+    mov rcx, 4
+    call .Lmp_append
+    lea rdx, [rip + sa_mp_bld_finished]
+    mov rax, [rsp+16]
+    mov qword ptr [rdx+rax*8], 1
+    lea rdx, [rip + sa_mp_bld_body]
+    mov rax, [rsp+16]
+    mov rax, [rdx+rax*8]
+    mov [r12], rax
+    xor eax, eax
+    add rsp, 32
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T3_0037: &str = sa_base::__INTERN_48;
+    pub const T3_0038: &str = sa_base::__INTERN_47;
+    pub const T3_0039: &str = r#".Lsa_comp_alloc:
+    cmp r8, SA_HEAP_BYTES-17
+    ja .Lsa_comp_alloc_fail
+    push r8
+    lea rdi, [r8+17]
+    call .Lsa_heap_alloc
+    pop r8
+    test rax, rax
+    jz .Lsa_comp_alloc_fail
+    mov [rax], r8
+    mov [rax+8], r8
+    mov byte ptr [rax+r8+16], 0
+    ret
+.Lsa_comp_alloc_fail:
+    xor eax, eax
+    ret
+.Lsa_crc32:
+    mov r8d, 0xFFFFFFFF
+.Lsa_crc32_loop:
+    test rcx, rcx
+    jz .Lsa_crc32_done
+    movzx r9d, byte ptr [rsi]
+    inc rsi
+    dec rcx
+    xor r8d, r9d
+    mov r9d, 8
+.Lsa_crc32_bit:
+    mov eax, r8d
+    and eax, 1
+    neg eax
+    movsxd rax, eax
+    and eax, 0xEDB88320
+    shr r8d, 1
+    xor r8d, eax
+    dec r9d
+    jnz .Lsa_crc32_bit
+    jmp .Lsa_crc32_loop
+.Lsa_crc32_done:
+    xor r8d, 0xFFFFFFFF
+    mov eax, r8d
+    ret
+.Lsa_adler32:
+    mov r8d, 1
+    xor r9d, r9d
+.Lsa_adler32_loop:
+    test rcx, rcx
+    jz .Lsa_adler32_done
+    movzx eax, byte ptr [rsi]
+    inc rsi
+    dec rcx
+    add r8d, eax
+    mov eax, r8d
+    xor edx, edx
+    mov r10d, 65521
+    div r10d
+    mov r8d, edx
+    add r9d, r8d
+    mov eax, r9d
+    xor edx, edx
+    div r10d
+    mov r9d, edx
+    jmp .Lsa_adler32_loop
+.Lsa_adler32_done:
+    shl r9d, 16
+    mov eax, r9d
+    or eax, r8d
+    ret"#;
+    pub const T3_0040: &str = r#"sa_std_compress_encode:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 16
+    mov r12d, edi
+    mov r13, rsi
+    mov r14, rdx
+    mov r15, rcx
+    mov [rsp], rsi
+    mov [rsp+8], rdx
+    cmp r12d, 4
+    je .Lenc_unsup
+    cmp r12d, 1
+    jb .Lenc_inv
+    cmp r12d, 3
+    ja .Lenc_inv
+    mov rax, r14
+    test rax, rax
+    jnz .Lenc_nb
+    mov eax, 1
+    jmp .Lenc_nbdone
+.Lenc_nb:
+    add rax, 65534
+    xor edx, edx
+    mov ecx, 65535
+    div rcx
+.Lenc_nbdone:
+    mov r9, rax
+    shl r9, 2
+    add r9, rax
+    mov r8, r14
+    add r8, r9
+    cmp r12d, 1
+    jne .Lenc_zchk
+    add r8, 18
+    jmp .Lenc_alloc
+.Lenc_zchk:
+    cmp r12d, 2
+    jne .Lenc_alloc
+    add r8, 6
+.Lenc_alloc:
+    call .Lsa_comp_alloc
+    test rax, rax
+    jz .Lenc_nomem
+    mov [r15], rax
+    lea rbx, [rax+16]
+    cmp r12d, 1
+    jne .Lenc_nohead1
+    mov qword ptr [rbx], 0x0000000000088b1f
+    mov word ptr [rbx+8], 0xFF00
+    add rbx, 10
+    jmp .Lenc_blocks
+.Lenc_nohead1:
+    cmp r12d, 2
+    jne .Lenc_blocks
+    mov word ptr [rbx], 0x0178
+    add rbx, 2
+.Lenc_blocks:
+.Lenc_blk:
+    mov rax, r14
+    cmp rax, 65535
+    jbe .Lenc_chunk_ok
+    mov eax, 65535
+.Lenc_chunk_ok:
+    mov r9d, 1
+    cmp r14, rax
+    je .Lenc_final_set
+    xor r9d, r9d
+.Lenc_final_set:
+    mov byte ptr [rbx], r9b
+    mov word ptr [rbx+1], ax
+    mov r9, rax
+    not r9
+    mov word ptr [rbx+3], r9w
+    mov rsi, r13
+    lea rdi, [rbx+5]
+    mov rcx, rax
+    cld
+    rep movsb
+    mov rbx, rdi
+    add r13, rax
+    sub r14, rax
+    test r14, r14
+    jnz .Lenc_blk
+    cmp r12d, 1
+    jne .Lenc_tz
+    mov rsi, [rsp]
+    mov rcx, [rsp+8]
+    call .Lsa_crc32
+    mov [rbx], eax
+    mov r10, [rsp+8]
+    mov [rbx+4], r10d
+    add rbx, 8
+    jmp .Lenc_ok
+.Lenc_tz:
+    cmp r12d, 2
+    jne .Lenc_ok
+    mov rsi, [rsp]
+    mov rcx, [rsp+8]
+    call .Lsa_adler32
+    bswap eax
+    mov [rbx], eax
+    add rbx, 4
+.Lenc_ok:
+    xor eax, eax
+    jmp .Lenc_cleanup
+.Lenc_inv:
+    mov eax, 1
+    jmp .Lenc_cleanup
+.Lenc_nomem:
+    mov eax, 5
+    jmp .Lenc_cleanup
+.Lenc_unsup:
+    mov eax, 8
+.Lenc_cleanup:
+    add rsp, 16
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T3_0041: &str = r#"sa_std_compress_decode:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 32
+    mov r12d, edi
+    mov r13, rsi
+    mov r14, rdx
+    mov r15, rcx
+    cmp r12d, 4
+    je .Ldec_unsup
+    cmp r12d, 1
+    jb .Ldec_inv
+    cmp r12d, 3
+    ja .Ldec_inv
+    mov rbx, r13
+    cmp r12d, 1
+    jne .Ldec_zchk
+    cmp byte ptr [r13], 31
+    jne .Ldec_inv
+    cmp byte ptr [r13+1], 139
+    jne .Ldec_inv
+    cmp byte ptr [r13+2], 8
+    jne .Ldec_inv
+    add rbx, 10
+    movzx eax, byte ptr [r13+3]
+    mov r8d, eax
+    test al, 4
+    jz .Ldec_gz_name
+    movzx ecx, word ptr [rbx]
+    lea rbx, [rbx+rcx+2]
+.Ldec_gz_name:
+    test r8b, 8
+    jz .Ldec_gz_comment
+.Ldec_gz_skip1:
+    cmp byte ptr [rbx], 0
+    je .Ldec_gz_skip1_done
+    inc rbx
+    jmp .Ldec_gz_skip1
+.Ldec_gz_skip1_done:
+    inc rbx
+.Ldec_gz_comment:
+    test r8b, 16
+    jz .Ldec_gz_done
+.Ldec_gz_skip2:
+    cmp byte ptr [rbx], 0
+    je .Ldec_gz_skip2_done
+    inc rbx
+    jmp .Ldec_gz_skip2
+.Ldec_gz_skip2_done:
+    inc rbx
+.Ldec_gz_done:
+    test r8b, 2
+    jz .Ldec_hdr_done
+    add rbx, 2
+    jmp .Ldec_hdr_done
+.Ldec_zchk:
+    cmp r12d, 2
+    jne .Ldec_hdr_done
+    add rbx, 2
+.Ldec_hdr_done:
+    mov [rsp+24], rbx
+    lea rax, [r13+r14]
+    mov [rsp+16], rax
+    xor r9, r9
+.Ldec_p1:
+    lea rcx, [rbx+5]
+    cmp rcx, [rsp+16]
+    ja .Ldec_inv
+    movzx r8d, byte ptr [rbx]
+    mov eax, r8d
+    shr eax, 1
+    and eax, 3
+    jnz .Ldec_inv
+    movzx eax, word ptr [rbx+1]
+    add r9, rax
+    movzx rcx, word ptr [rbx+1]
+    lea rbx, [rbx+rcx+5]
+    test r8b, 1
+    jz .Ldec_p1
+    mov r8, r9
+    call .Lsa_comp_alloc
+    test rax, rax
+    jz .Ldec_nomem
+    mov [r15], rax
+    lea rbx, [rax+16]
+    mov r12, [rsp+24]
+.Ldec_p2:
+    movzx r9d, byte ptr [r12]
+    movzx ecx, word ptr [r12+1]
+    lea rsi, [r12+5]
+    mov rdi, rbx
+    cld
+    rep movsb
+    mov rbx, rdi
+    mov r12, rsi
+    test r9b, 1
+    jz .Ldec_p2
+    xor eax, eax
+    jmp .Ldec_cleanup
+.Ldec_inv:
+    mov eax, 1
+    jmp .Ldec_cleanup
+.Ldec_nomem:
+    mov eax, 5
+    jmp .Ldec_cleanup
+.Ldec_unsup:
+    mov eax, 8
+.Ldec_cleanup:
+    add rsp, 32
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;
+    pub const T3_0042: &str = r#"sa_std_compress_buffer_data:
+    test rdi, rdi
+    jz .Lcomp_bdata_zero
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lcomp_bdata_zero
+    cmp qword ptr [rdi+8], -1
+    je .Lcomp_bdata_zero
+    lea rax, [rdi+16]
+    ret
+.Lcomp_bdata_zero:
+    xor eax, eax
+    ret"#;
+    pub const T3_0043: &str = r#"sa_std_compress_buffer_free:
+    test rdi, rdi
+    jnz .Lcomp_buf_free_go
+    mov eax, 2
+    ret
+.Lcomp_buf_free_go:
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lcomp_buf_free_bad
+    cmp qword ptr [rdi+8], -1
+    jne .Lcomp_buf_free_mark
+.Lcomp_buf_free_bad:
+    mov eax, 2
+    ret
+.Lcomp_buf_free_mark:
+    mov qword ptr [rdi+8], -1
+    call .Lsa_heap_free
+    xor eax, eax"#;
+    pub const T3_0044: &str = r#".Lsa_fmt_f64_core:
+    sub rsp, 64
+    movq xmm0, rdi
+    mov rax, rdi
+    shr rax, 63
+    mov [rsp+0], rax
+    mov [rsp+8], rsi
+    mov rax, 0x7fffffffffffffff
+    movq xmm1, rax
+    andps xmm0, xmm1
+    mov rcx, [rsp+8]
+    mov rax, 0x3fe0000000000000
+    movq xmm1, rax
+    mov rax, 0x4024000000000000
+    movq xmm2, rax
+.Lfmt64_round_loop:
+    test rcx, rcx
+    jz .Lfmt64_round_done
+    divsd xmm1, xmm2
+    dec rcx
+    jmp .Lfmt64_round_loop
+.Lfmt64_round_done:
+    addsd xmm0, xmm1
+    cvttsd2si r8, xmm0
+    mov [rsp+16], r8
+    mov r9d, [rsp+0]
+    mov r12, r10
+    mov esi, 10
+    call .Lsa_fmt_core
+    mov rcx, [rsp+8]
+    test rcx, rcx
+    jz .Lfmt64_done
+    mov byte ptr [r12], 46
+    inc r12
+    mov r8, [rsp+16]
+    cvtsi2sd xmm1, r8
+    subsd xmm0, xmm1
+.Lfmt64_frac_loop:
+    mov rax, 0x4024000000000000
+    movq xmm1, rax
+    mulsd xmm0, xmm1
+    cvttsd2si rax, xmm0
+    mov r8, rax
+    add eax, 48
+    mov [r12], al
+    inc r12
+    cvtsi2sd xmm1, r8
+    subsd xmm0, xmm1
+    dec rcx
+    jnz .Lfmt64_frac_loop
+.Lfmt64_done:
+    mov r11, r12
+    sub r11, r10
+    add rsp, 64
+    ret"#;
+    pub const T3_0045: &str = r#"sa_fmt_f64:
+    sub rsp, 128
+    lea r10, [rsp+120]
+    call .Lsa_fmt_f64_core
+    call .Lsa_fmt_finish
+    add rsp, 128"#;
+    pub const T3_0046: &str = r#"sa_fmt_f64_into:
+    sub rsp, 128
+    push rdx
+    push rcx
+    push r8
+    lea r10, [rsp+120]
+    call .Lsa_fmt_f64_core
+    pop r8
+    pop rcx
+    pop rdx
+    mov [r8], r11
+    cmp rcx, r11
+    cmovae rcx, r11
+    mov rsi, r10
+    mov rdi, rdx
+    cld
+    rep movsb
+    xor eax, eax
+    add rsp, 128
+    ret"#;
+    pub const T3_0047: &str = r#".Lsa_f64_shortest_core:
+    sub rsp, 64
+    mov [rsp], rdi
+    mov [rsp+40], r10
+    mov qword ptr [rsp+8], 0
+.Lsa_short_loop:
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    mov r10, [rsp+40]
+    call .Lsa_fmt_f64_core
+    mov [rsp+16], r11
+    mov [rsp+48], r10
+    mov rsi, [rsp+48]
+    mov rcx, [rsp+16]
+    fldz
+    xor r8, r8
+    mov r9d, 1
+    mov qword ptr [rsp+24], 0
+    mov qword ptr [rsp+32], 0
+    test rcx, rcx
+    jz .Lsa_short_apply
+    movzx eax, byte ptr [rsi]
+    cmp al, 45
+    jne .Lsa_short_parse
+    mov qword ptr [rsp+24], 1
+    inc rsi
+    dec rcx
+.Lsa_short_parse:
+    test rcx, rcx
+    jz .Lsa_short_apply
+    movzx eax, byte ptr [rsi]
+    cmp al, 46
+    je .Lsa_short_dot
+    cmp al, 101
+    je .Lsa_short_exp
+    cmp al, 69
+    je .Lsa_short_exp
+    mov rdx, rax
+    sub rdx, 48
+    sub rsp, 8
+    mov qword ptr [rsp], 10
+    fild qword ptr [rsp]
+    add rsp, 8
+    fmulp
+    sub rsp, 8
+    mov [rsp], rdx
+    fild qword ptr [rsp]
+    add rsp, 8
+    faddp
+    test r9d, r9d
+    jnz .Lsa_short_next
+    inc r8
+.Lsa_short_next:
+    inc rsi
+    dec rcx
+    jmp .Lsa_short_parse
+.Lsa_short_dot:
+    xor r9d, r9d
+    inc rsi
+    dec rcx
+    jmp .Lsa_short_parse
+.Lsa_short_exp:
+    inc rsi
+    dec rcx
+    xor r9d, r9d
+    xor edx, edx
+    test rcx, rcx
+    jz .Lsa_short_exp_apply
+    movzx eax, byte ptr [rsi]
+    cmp al, 45
+    jne .Lsa_short_exp_loop
+    mov r9d, 1
+    inc rsi
+    dec rcx
+.Lsa_short_exp_loop:
+    test rcx, rcx
+    jz .Lsa_short_exp_apply
+    movzx eax, byte ptr [rsi]
+    sub eax, 48
+    imul rdx, rdx, 10
+    add rdx, rax
+    inc rsi
+    dec rcx
+    jmp .Lsa_short_exp_loop
+.Lsa_short_exp_apply:
+    mov rax, rdx
+    test r9d, r9d
+    jz .Lsa_short_exp_pos
+    neg rax
+.Lsa_short_exp_pos:
+    mov [rsp+32], rax
+.Lsa_short_apply:
+    mov rax, [rsp+32]
+    sub rax, r8
+    test rax, rax
+    jz .Lsa_short_sign
+    js .Lsa_short_scale_down
+.Lsa_short_scale_up:
+    test rax, rax
+    jz .Lsa_short_sign
+    sub rsp, 8
+    mov qword ptr [rsp], 10
+    fild qword ptr [rsp]
+    add rsp, 8
+    fmulp
+    dec rax
+    jmp .Lsa_short_scale_up
+.Lsa_short_scale_down:
+    test rax, rax
+    jns .Lsa_short_sign
+    sub rsp, 8
+    mov qword ptr [rsp], 10
+    fild qword ptr [rsp]
+    add rsp, 8
+    fdivp
+    inc rax
+    jmp .Lsa_short_scale_down
+.Lsa_short_sign:
+    cmp qword ptr [rsp+24], 0
+    je .Lsa_short_bits
+    fchs
+.Lsa_short_bits:
+    sub rsp, 8
+    fstp qword ptr [rsp]
+    mov rax, [rsp]
+    add rsp, 8
+    cmp rax, [rsp]
+    je .Lsa_short_found
+    inc qword ptr [rsp+8]
+    cmp qword ptr [rsp+8], 17
+    jbe .Lsa_short_loop
+.Lsa_short_found:
+    mov r11, [rsp+16]
+    mov r10, [rsp+48]
+    xor ecx, ecx
+.Lsa_short_scan:
+    cmp rcx, r11
+    jae .Lsa_short_adddot
+    cmp byte ptr [r10+rcx], 46
+    je .Lsa_short_finish
+    inc rcx
+    jmp .Lsa_short_scan
+.Lsa_short_adddot:
+    mov byte ptr [r10+r11], 46
+    mov byte ptr [r10+r11+1], 48
+    add r11, 2
+.Lsa_short_finish:
+    add rsp, 64
+    ret"#;
+    pub const T3_0048: &str = r#"sa_fmt_f64_shortest:
+    sub rsp, 176
+    lea r10, [rsp+120]
+    call .Lsa_f64_shortest_core
+    call .Lsa_fmt_finish
+    add rsp, 176"#;
+    pub const T3_0049: &str = r#"sa_fmt_f64_shortest_into:
+    sub rsp, 176
+    push rsi
+    push rdx
+    push rcx
+    lea r10, [rsp+144]
+    call .Lsa_f64_shortest_core
+    pop rcx
+    pop rdx
+    pop rsi
+    mov [rcx], r11
+    cmp rdx, r11
+    cmovae rdx, r11
+    mov rdi, rsi
+    mov rsi, r10
+    mov rcx, rdx
+    cld
+    rep movsb
+    xor eax, eax
+    add rsp, 176
+    ret"#;
+    pub const T3_0050: &str = r#".Lsa_str_alloc:
+    cmp r11, SA_HEAP_BYTES
+    ja .Lsa_str_alloc_fail
+    push rdi
+    lea rdi, [r11+40]
+    call .Lsa_desc_alloc
+    pop rdi
+    test rax, rax
+    jz .Lsa_str_alloc_fail
+    mov [rax], r11
+    mov rcx, 4294967296
+    or [rax], rcx
+    mov [rax+8], r11
+    mov [rax+16], r11
+    mov byte ptr [rax+r11+24], 0
+    add rax, 8
+    ret
+.Lsa_str_alloc_fail:
+    mov edi, 235
+    call .Lsa_oom_die
+    ud2"#;
+    pub const T3_0051: &str = r#".Lsa_str_finish:
+    call .Lsa_str_alloc
+    test rax, rax
+    jz .Lsf_ret
+    mov rcx, r11
+    mov rsi, r10
+    lea rdi, [rax+16]
+    cld
+    rep movsb
+    mov byte ptr [rdi], 0
+.Lsf_ret:
+    ret"#;
+    pub const T3_0052: &str = r#".Lsa_str_decode:
+    cmp rdx, rsi
+    jae .Lsd_fail
+    movzx r10d, byte ptr [rdi+rdx]
+    cmp r10d, 128
+    jb .Lsd_ascii
+    xor r11d, r11d
+    cmp r10d, 194
+    jb .Lsd_fail
+    cmp r10d, 223
+    jbe .Lsd_w2sel
+    cmp r10d, 224
+    jb .Lsd_fail
+    cmp r10d, 239
+    jbe .Lsd_w3sel
+    cmp r10d, 240
+    jb .Lsd_fail
+    cmp r10d, 244
+    ja .Lsd_fail
+    mov r11d, 4
+    jmp .Lsd_havew
+.Lsd_w2sel:
+    mov r11d, 2
+    jmp .Lsd_havew
+.Lsd_w3sel:
+    mov r11d, 3
+.Lsd_havew:
+    mov rax, rdx
+    add rax, r11
+    cmp rax, rsi
+    ja .Lsd_fail
+    movzx esi, byte ptr [rdi+rdx+1]
+    cmp esi, 128
+    jb .Lsd_fail
+    cmp esi, 191
+    ja .Lsd_fail
+    cmp r11d, 2
+    je .Lsd_w2
+    movzx ecx, byte ptr [rdi+rdx+2]
+    cmp ecx, 128
+    jb .Lsd_fail
+    cmp ecx, 191
+    ja .Lsd_fail
+    cmp r11d, 3
+    je .Lsd_w3
+    movzx r9d, byte ptr [rdi+rdx+3]
+    cmp r9d, 128
+    jb .Lsd_fail
+    cmp r9d, 191
+    ja .Lsd_fail
+    cmp r10d, 240
+    jne .Lsd_w4_n1
+    cmp esi, 144
+    jb .Lsd_fail
+.Lsd_w4_n1:
+    cmp r10d, 244
+    jne .Lsd_w4_cp
+    cmp esi, 144
+    jae .Lsd_fail
+.Lsd_w4_cp:
+    mov r8d, r10d
+    and r8d, 7
+    shl r8d, 18
+    mov eax, esi
+    and eax, 63
+    shl eax, 12
+    or r8d, eax
+    mov eax, ecx
+    and eax, 63
+    shl eax, 6
+    or r8d, eax
+    mov eax, r9d
+    and eax, 63
+    or r8d, eax
+    mov r9, r11
+    mov eax, 1
+    ret
+.Lsd_w3:
+    cmp r10d, 224
+    jne .Lsd_w3_n1
+    cmp esi, 160
+    jb .Lsd_fail
+.Lsd_w3_n1:
+    cmp r10d, 237
+    jne .Lsd_w3_cp
+    cmp esi, 160
+    jae .Lsd_fail
+.Lsd_w3_cp:
+    mov r8d, r10d
+    and r8d, 15
+    shl r8d, 12
+    mov eax, esi
+    and eax, 63
+    shl eax, 6
+    or r8d, eax
+    mov eax, ecx
+    and eax, 63
+    or r8d, eax
+    mov r9, r11
+    mov eax, 1
+    ret
+.Lsd_w2:
+    mov r8d, r10d
+    and r8d, 31
+    shl r8d, 6
+    mov eax, esi
+    and eax, 63
+    or r8d, eax
+    mov r9, r11
+    mov eax, 1
+    ret
+.Lsd_ascii:
+    mov r8d, r10d
+    mov r9d, 1
+    mov eax, 1
+    ret
+.Lsd_fail:
+    xor eax, eax
+    ret"#;
+    pub const T3_0053: &str = r#".Lsa_str_lossyw:
+    movzx r10d, byte ptr [rdi+rdx]
+    xor r11d, r11d
+    cmp r10d, 194
+    jb .Llw_exp1
+    cmp r10d, 223
+    jbe .Llw_exp2
+    cmp r10d, 224
+    jb .Llw_exp1
+    cmp r10d, 239
+    jbe .Llw_exp3
+    cmp r10d, 240
+    jb .Llw_exp1
+    cmp r10d, 244
+    ja .Llw_exp1
+    mov r11d, 4
+    jmp .Llw_init
+.Llw_exp2:
+    mov r11d, 2
+    jmp .Llw_init
+.Llw_exp3:
+    mov r11d, 3
+    jmp .Llw_init
+.Llw_exp1:
+    mov r11d, 1
+.Llw_init:
+    mov eax, 1
+.Llw_loop:
+    cmp rax, r11
+    jae .Llw_done
+    mov rcx, rdx
+    add rcx, rax
+    cmp rcx, rsi
+    jae .Llw_done
+    movzx r8d, byte ptr [rdi+rcx]
+    cmp r8d, 128
+    jb .Llw_done
+    cmp r8d, 191
+    ja .Llw_done
+    inc rax
+    jmp .Llw_loop
+.Llw_done:
+    ret"#;

@@ -1,0 +1,519 @@
+// sart round17 line5 regen: sa_interp::interp piece 67/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+// sart round11 thread2: task/chan/sync/coop externs
+// (interp.ml 32619-32939, 33562-33572). Synchronous model
+// mirrors the oracle: spawn/once/coop entry runs to completion
+// now, writes through the shared arg block are visible before
+// join. Handles come from next_handle (100000), same counter
+// and order as the oracle. Default immutable; let mut for state.
+
+impl Interp {
+    pub fn r11_chan_of(&self, h: i64) {
+        // chan_of (interp.ml 14300): absent handle creates an
+        // empty queue (send/recv/select on a fresh handle work).
+        let mut g = R11.lock();
+        if !g.chans.contains_key(&(self.nhc_id, h)) {
+            g.chans.insert((self.nhc_id, h), Vec::new());
+        }
+    }
+
+    pub fn r11_spawn(&mut self, name: &str, args: &Vec<TValue>,
+                 out_idx: usize) -> Result<TValue, Flow> {
+        let entry = self.need(name, args, 0)?;
+        let arg = self.need(name, args, 1)?;
+        match &entry {
+            TValue::VFn(fname) => {
+                let fname = fname.clone();
+                let h = self.r11_next_handle();
+                self.nhc_store(name, args, out_idx,
+                               PrimType::U64, h)?;
+                self.call_by_name(&fname, &vec![arg])?;
+                R11.lock().tasks_done
+                    .insert((self.nhc_id, h), true);
+                Ok(TValue::VInt(0))
+            }
+            _ => Ok(TValue::VInt(2)),
+        }
+    }
+
+    pub fn r11_task_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        match name {
+            sa_base::__INTERN_885 => self.r11_spawn(name, args, 2),
+            sa_base::__INTERN_230 => {
+                // sink/sink_ctx (args 2/3) ignored, as oracle
+                self.r11_spawn(name, args, 4)
+            }
+            sa_base::__INTERN_798 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let hit = R11.lock().tasks_done
+                    .remove(&(self.nhc_id, h));
+                Ok(TValue::VInt(if hit.is_some() { 0 } else { 2 }))
+            }
+            sa_base::__INTERN_721 | sa_base::__INTERN_483 => {
+                self.nhc_store(name, args, 0, PrimType::U64, 0)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_184 => Ok(TValue::VInt(0)),
+            sa_base::__INTERN_539 => Ok(TValue::VInt(2)),
+            sa_base::__INTERN_722 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let done = R11.lock().tasks_done
+                    .contains_key(&(self.nhc_id, h));
+                if done {
+                    let ch = self.r11_next_handle();
+                    {
+                        let mut g = R11.lock();
+                        g.chans.insert((self.nhc_id, ch),
+                                       vec![(h, 0)]);
+                        g.chan_caps.insert((self.nhc_id, ch), 1);
+                        g.chan_closed.remove(&(self.nhc_id, ch));
+                    }
+                    self.nhc_store(name, args, 1,
+                                   PrimType::U64, ch)?;
+                    Ok(TValue::VInt(0))
+                } else {
+                    self.nhc_store(name, args, 1,
+                                   PrimType::U64, 0)?;
+                    Ok(TValue::VInt(2))
+                }
+            }
+            sa_base::__INTERN_620 => {
+                let interest = self.nhc_ai(name, args, 1)?;
+                self.nhc_store(name, args, 3, PrimType::U32, 0)?;
+                if interest == 0 || interest & !7 != 0 {
+                    Ok(TValue::VInt(1))
+                } else {
+                    Ok(TValue::VInt(2))
+                }
+            }
+            sa_base::__INTERN_946 => {
+                let cap = self.nhc_ai(name, args, 0)?;
+                let h = self.r11_next_handle();
+                {
+                    let mut g = R11.lock();
+                    g.chans.insert((self.nhc_id, h), Vec::new());
+                    g.chan_closed.remove(&(self.nhc_id, h));
+                    g.chan_caps.insert((self.nhc_id, h), cap);
+                }
+                self.nhc_store(name, args, 1, PrimType::U64, h)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_948 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                if R11.lock().chan_closed
+                    .contains_key(&(self.nhc_id, h))
+                {
+                    return Err(Flow::Panic(
+                        109,
+                        String::from(
+                            "sa_task: send on closed channel")));
+                }
+                let vp = self.need(name, args, 1)?;
+                let v = to_int64(
+                    &self.mem_load(&vp, PrimType::U64)?);
+                let second = to_int64(&self.mem_load(
+                    &Self::r11_ptr_add(&vp, 8), PrimType::U64)?);
+                self.r11_chan_of(h);
+                R11.lock().chans
+                    .get_mut(&(self.nhc_id, h)).unwrap()
+                    .push((v, second));
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_947 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let outv = self.need(name, args, 1)?;
+                self.r11_chan_of(h);
+                let item = {
+                    let mut g = R11.lock();
+                    let q = g.chans
+                        .get_mut(&(self.nhc_id, h)).unwrap();
+                    if q.is_empty() {
+                        None
+                    } else {
+                        Some(q.remove(0))
+                    }
+                };
+                match item {
+                    None => {
+                        self.mem_store(&outv, PrimType::U64,
+                                       &TValue::VInt(0))?;
+                        self.mem_store(
+                            &Self::r11_ptr_add(&outv, 8),
+                            PrimType::U64, &TValue::VInt(0))?;
+                        self.nhc_store(name, args, 2,
+                                       PrimType::U64, 1)?;
+                        Ok(TValue::VInt(0))
+                    }
+                    Some((v, second)) => {
+                        self.mem_store(&outv, PrimType::U64,
+                                       &TValue::VInt(v))?;
+                        self.mem_store(
+                            &Self::r11_ptr_add(&outv, 8),
+                            PrimType::U64, &TValue::VInt(second))?;
+                        self.nhc_store(name, args, 2,
+                                       PrimType::U64, 0)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_1098 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let hit = R11.lock().chans
+                    .get(&(self.nhc_id, h))
+                    .map(|q| q.len() as i64);
+                match hit {
+                    Some(n) => {
+                        self.nhc_store(name, args, 1,
+                                       PrimType::U64, n)?;
+                        Ok(TValue::VInt(0))
+                    }
+                    None => Ok(TValue::VInt(3)),
+                }
+            }
+            sa_base::__INTERN_1097 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let hit = R11.lock().chan_caps
+                    .get(&(self.nhc_id, h)).cloned();
+                match hit {
+                    Some(cap) => {
+                        self.nhc_store(name, args, 1,
+                                       PrimType::U64, cap)?;
+                        Ok(TValue::VInt(0))
+                    }
+                    None => Ok(TValue::VInt(3)),
+                }
+            }
+            sa_base::__INTERN_682 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                if h == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let mut g = R11.lock();
+                if g.chans.contains_key(&(self.nhc_id, h)) {
+                    g.chans.remove(&(self.nhc_id, h));
+                    g.chan_caps.remove(&(self.nhc_id, h));
+                    g.chan_closed.remove(&(self.nhc_id, h));
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(3))
+                }
+            }
+            sa_base::__INTERN_866 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                if h == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let mut g = R11.lock();
+                if g.chans.contains_key(&(self.nhc_id, h)) {
+                    g.chan_closed.insert((self.nhc_id, h), true);
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(3))
+                }
+            }
+            sa_base::__INTERN_772 => self.r11_chan_select(name, args),
+            sa_base::__INTERN_538 => {
+                let h = self.r11_next_handle();
+                R11.lock().mutexes.insert((self.nhc_id, h), false);
+                self.nhc_store(name, args, 0, PrimType::U64, h)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_854 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                R11.lock().mutexes.insert((self.nhc_id, h), true);
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_362 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                R11.lock().mutexes.insert((self.nhc_id, h), false);
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_292 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let locked = R11.lock().mutexes
+                    .get(&(self.nhc_id, h)).cloned()
+                    .unwrap_or(false);
+                if locked {
+                    self.nhc_store(name, args, 1,
+                                   PrimType::U32, 0)?;
+                } else {
+                    R11.lock().mutexes
+                        .insert((self.nhc_id, h), true);
+                    self.nhc_store(name, args, 1,
+                                   PrimType::U32, 1)?;
+                }
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_649 => {
+                let h = self.r11_next_handle();
+                R11.lock().waitgroups.insert((self.nhc_id, h), 0);
+                self.nhc_store(name, args, 0, PrimType::U64, h)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_648 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let delta = self.nhc_ai(name, args, 1)?;
+                let mut g = R11.lock();
+                let cur = g.waitgroups
+                    .get(&(self.nhc_id, h)).cloned();
+                let nv = match cur {
+                    Some(c) => {
+                        if c + delta > 0 { c + delta } else { 0 }
+                    }
+                    None => if delta > 0 { delta } else { 0 },
+                };
+                g.waitgroups.insert((self.nhc_id, h), nv);
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_581 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let mut g = R11.lock();
+                if let Some(c) = g.waitgroups
+                    .get(&(self.nhc_id, h)).cloned()
+                {
+                    g.waitgroups.insert(
+                        (self.nhc_id, h),
+                        if c - 1 > 0 { c - 1 } else { 0 });
+                }
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_582 => Ok(TValue::VInt(0)),
+            sa_base::__INTERN_482 => {
+                let h = self.r11_next_handle();
+                R11.lock().rwlocks.insert((self.nhc_id, h), 0);
+                self.nhc_store(name, args, 0, PrimType::U64, h)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_363 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let mut g = R11.lock();
+                match g.rwlocks.get(&(self.nhc_id, h)).cloned() {
+                    Some(c) => {
+                        if c >= 0 {
+                            g.rwlocks.insert((self.nhc_id, h),
+                                             c + 1);
+                        }
+                        Ok(TValue::VInt(0))
+                    }
+                    None => Ok(TValue::VInt(3)),
+                }
+            }
+            sa_base::__INTERN_293 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let mut g = R11.lock();
+                match g.rwlocks.get(&(self.nhc_id, h)).cloned() {
+                    Some(c) => {
+                        if c > 0 {
+                            g.rwlocks.insert((self.nhc_id, h),
+                                             c - 1);
+                        }
+                        Ok(TValue::VInt(0))
+                    }
+                    None => Ok(TValue::VInt(3)),
+                }
+            }
+            sa_base::__INTERN_420 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let mut g = R11.lock();
+                if g.rwlocks.contains_key(&(self.nhc_id, h)) {
+                    g.rwlocks.insert((self.nhc_id, h), -1);
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(3))
+                }
+            }
+            sa_base::__INTERN_329 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let mut g = R11.lock();
+                if g.rwlocks.contains_key(&(self.nhc_id, h)) {
+                    g.rwlocks.insert((self.nhc_id, h), 0);
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(3))
+                }
+            }
+            sa_base::__INTERN_619 => {
+                let h = self.r11_next_handle();
+                R11.lock().onces.insert((self.nhc_id, h), false);
+                self.nhc_store(name, args, 0, PrimType::U64, h)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_720 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let hit = R11.lock().onces
+                    .get(&(self.nhc_id, h)).cloned();
+                match hit {
+                    None => Ok(TValue::VInt(3)),
+                    Some(true) => Ok(TValue::VInt(0)),
+                    Some(false) => {
+                        // done is set before the entry runs;
+                        // a non-fn entry still consumes the once
+                        R11.lock().onces
+                            .insert((self.nhc_id, h), true);
+                        let entry = self.need(name, args, 1)?;
+                        let arg = self.need(name, args, 2)?;
+                        match &entry {
+                            TValue::VFn(fname) => {
+                                let fname = fname.clone();
+                                self.call_by_name(
+                                    &fname, &vec![arg])?;
+                                Ok(TValue::VInt(0))
+                            }
+                            _ => Ok(TValue::VInt(2)),
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_719 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                if h == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let mut g = R11.lock();
+                let key = (self.nhc_id, h);
+                if g.mutexes.contains_key(&key)
+                    || g.rwlocks.contains_key(&key)
+                    || g.onces.contains_key(&key)
+                    || g.waitgroups.contains_key(&key)
+                {
+                    g.mutexes.remove(&key);
+                    g.rwlocks.remove(&key);
+                    g.onces.remove(&key);
+                    g.waitgroups.remove(&key);
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(3))
+                }
+            }
+            // interp.ml 33562-33572
+            sa_base::__INTERN_752 => {
+                self.nhc_store(name, args, 0, PrimType::I32, 0)?;
+                Ok(TValue::VInt(1))
+            }
+            sa_base::__INTERN_1148 => Ok(TValue::VInt(0)),
+            sa_base::__INTERN_954 => {
+                let entry = self.need(name, args, 0)?;
+                let arg = self.need(name, args, 1)?;
+                if let TValue::VFn(fname) = &entry {
+                    let fname = fname.clone();
+                    self.call_by_name(&fname, &vec![arg])?;
+                }
+                Ok(TValue::VInt(0))
+            }
+            _ => Ok(TValue::VVoid),
+        }
+    }
+
+    pub fn r11_chan_select(&mut self, name: &str,
+                       args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        // interp.ml 32765-32840. Timeout: has_default wins and
+        // returns -1 at once; timeout=0 returns -2 at once;
+        // timeout>0 polls at 1ms until deadline then -2;
+        // timeout<0 sleeps 1ms then BLOCKED (1073741824).
+        let cases = self.need(name, args, 0)?;
+        let ops = self.need(name, args, 1)?;
+        let slots = self.need(name, args, 2)?;
+        let count = self.nhc_ai(name, args, 3)?;
+        let has_default = self.nhc_ai(name, args, 4)? != 0;
+        let timeout_ns = self.nhc_ai(name, args, 5)?;
+        self.nhc_store(name, args, 7, PrimType::U64, 0)?;
+        let deadline = if timeout_ns > 0 {
+            r11_clock_ns(1) + timeout_ns
+        } else {
+            0
+        };
+        loop {
+            let mut chosen: i64 = -1;
+            let mut i: i64 = 0;
+            while chosen < 0 && i < count {
+                let ch = to_int64(&self.mem_load(
+                    &Self::r11_ptr_add(&cases, i * 8),
+                    PrimType::U64)?);
+                let op = to_int64(&self.mem_load(
+                    &Self::r11_ptr_add(&ops, i * 4),
+                    PrimType::U32)?);
+                self.r11_chan_of(ch);
+                if op == 0 {
+                    let item = {
+                        let mut g = R11.lock();
+                        let q = g.chans
+                            .get_mut(&(self.nhc_id, ch)).unwrap();
+                        if q.is_empty() {
+                            None
+                        } else {
+                            Some(q.remove(0))
+                        }
+                    };
+                    if let Some((v, second)) = item {
+                        self.mem_store(
+                            &Self::r11_ptr_add(&slots, i * 16),
+                            PrimType::U64, &TValue::VInt(v))?;
+                        self.mem_store(
+                            &Self::r11_ptr_add(&slots, i * 16 + 8),
+                            PrimType::U64,
+                            &TValue::VInt(second))?;
+                        chosen = i;
+                    }
+                } else {
+                    // send case: closed channels are not
+                    // checked here (oracle select pushes).
+                    let v = to_int64(&self.mem_load(
+                        &Self::r11_ptr_add(&slots, i * 16),
+                        PrimType::U64)?);
+                    let second = to_int64(&self.mem_load(
+                        &Self::r11_ptr_add(&slots, i * 16 + 8),
+                        PrimType::U64)?);
+                    R11.lock().chans
+                        .get_mut(&(self.nhc_id, ch)).unwrap()
+                        .push((v, second));
+                    chosen = i;
+                }
+                i += 1;
+            }
+            if chosen >= 0 {
+                self.nhc_store(name, args, 6, PrimType::I64,
+                               chosen)?;
+                return Ok(TValue::VInt(0));
+            }
+            if has_default {
+                self.nhc_store(name, args, 6, PrimType::I64, -1)?;
+                return Ok(TValue::VInt(0));
+            }
+            if timeout_ns == 0 {
+                self.nhc_store(name, args, 6, PrimType::I64, -2)?;
+                return Ok(TValue::VInt(0));
+            }
+            if timeout_ns < 0 {
+                std::thread::sleep(
+                    std::time::Duration::from_millis(1));
+                return Ok(TValue::VInt(1073741824));
+            }
+            let remaining = deadline - r11_clock_ns(1);
+            if remaining <= 0 {
+                self.nhc_store(name, args, 6, PrimType::I64, -2)?;
+                return Ok(TValue::VInt(0));
+            }
+            let nap = if remaining < 1000000 {
+                remaining
+            } else {
+                1000000
+            };
+            std::thread::sleep(
+                std::time::Duration::from_nanos(nap as u64));
+        }
+    }
+}

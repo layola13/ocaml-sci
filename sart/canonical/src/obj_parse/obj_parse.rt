@@ -1,0 +1,10 @@
+// sart round17 line5 regen: crate obj_parse (multi-crate split of round16 line1 app.rt)
+pub mod body {
+    pub mod p01;
+    pub mod p02;
+    pub mod p03;
+    pub use p01::*;
+    pub use p02::*;
+    pub use p03::*;
+}
+pub use body::*;

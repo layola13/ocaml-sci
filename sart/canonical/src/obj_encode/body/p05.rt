@@ -1,0 +1,669 @@
+// sart round17 line5 regen: obj_encode piece 5/6
+use super::*;
+use obj_parse::{Reg, Mem, Operand, Directive, Item};
+use std::collections::HashMap;
+
+pub fn encode_feed_chunk(src: &str)
+    -> Result<(Vec<u8>, obj_parse::SinkStats), Reject> {
+    let mut st: State = new_state(src.len() as i64);
+    match ensure_section(&mut st, ".text") {
+        Ok(()) => {}
+        Err(why) => return Err(encode_reject(&st, why)),
+    }
+    let mut sk: obj_parse::LineSink = obj_parse::sink_create();
+    match obj_parse::sink_add_chunk(&mut sk, src) {
+        Ok(()) => {}
+        Err(fb) => return Err(feed_reject_parse(&sk, fb)),
+    }
+    match feed_drain(&mut st, &mut sk) {
+        Ok(()) => {}
+        Err(why) => {
+            let why = feed_with_label(&sk, why);
+            return Err(encode_reject(&st, why));
+        }
+    }
+    match obj_parse::sink_finish(&mut sk) {
+        Ok(()) => {}
+        Err(fb) => return Err(feed_reject_parse(&sk, fb)),
+    }
+    match feed_drain(&mut st, &mut sk) {
+        Ok(()) => {}
+        Err(why) => {
+            let why = feed_with_label(&sk, why);
+            return Err(encode_reject(&st, why));
+        }
+    }
+    match finish_state(&mut st) {
+        Ok(bytes) => Ok((bytes, obj_parse::sink_stats(&sk))),
+        Err(rj) => Err(Reject {
+            rj_stage: rj.rj_stage,
+            rj_bucket: rj.rj_bucket,
+            rj_why: feed_with_label(&sk, rj.rj_why),
+        }),
+    }
+}
+
+pub fn encode_feed_fragments(frags: &Vec<String>)
+    -> Result<(Vec<u8>, obj_parse::SinkStats), Reject> {
+    let mut hint: i64 = 0;
+    let mut fi: usize = 0;
+    while fi < frags.len() {
+        hint += frags[fi].len() as i64;
+        fi += 1;
+    }
+    let mut st: State = new_state(hint);
+    match ensure_section(&mut st, ".text") {
+        Ok(()) => {}
+        Err(why) => return Err(encode_reject(&st, why)),
+    }
+    let mut sk: obj_parse::LineSink = obj_parse::sink_create();
+    fi = 0;
+    while fi < frags.len() {
+        match obj_parse::sink_add_string(&mut sk, &frags[fi]) {
+            Ok(()) => {}
+            Err(fb) => return Err(feed_reject_parse(&sk, fb)),
+        }
+        match feed_drain(&mut st, &mut sk) {
+            Ok(()) => {}
+            Err(why) => {
+                let why = feed_with_label(&sk, why);
+                return Err(encode_reject(&st, why));
+            }
+        }
+        fi += 1;
+    }
+    match obj_parse::sink_finish(&mut sk) {
+        Ok(()) => {}
+        Err(fb) => return Err(feed_reject_parse(&sk, fb)),
+    }
+    match feed_drain(&mut st, &mut sk) {
+        Ok(()) => {}
+        Err(why) => {
+            let why = feed_with_label(&sk, why);
+            return Err(encode_reject(&st, why));
+        }
+    }
+    match finish_state(&mut st) {
+        Ok(bytes) => Ok((bytes, obj_parse::sink_stats(&sk))),
+        Err(rj) => Err(Reject {
+            rj_stage: rj.rj_stage,
+            rj_bucket: rj.rj_bucket,
+            rj_why: feed_with_label(&sk, rj.rj_why),
+        }),
+    }
+}
+
+// ---------- ELF64 writer: symbols (src 1674-1702) ----------
+
+#[derive(Clone, Drop)]
+pub struct Symbol {
+    pub sym_name: String,
+    pub sym_name_off: i64, // strtab offset, backfilled
+    pub sym_info: i64,     // bind << 4 | type
+    pub sym_other: i64,    // visibility: 0 default, 2 hidden
+    pub sym_shndx: i64,
+    pub sym_value: i64,
+}
+
+pub fn type_code(st: &State, name: &str) -> Result<i64, String> {
+    match st.types.get(name) {
+        None => Ok(0),
+        Some(t) => match t.as_str() {
+            "@function" | "function" => Ok(2),
+            "@object" | "object" => Ok(1),
+            "@notype" | "notype" => Ok(0),
+            other => Err(format!(
+                "unsupported .type {} for {}", other, name)),
+        },
+    }
+}
+
+// ---------- rel8 relaxation (src 1691-2017) ----------
+// Round8: grafted into the whole chain from round6 thread6
+// (round3 thread6 conversion); see graft.py.
+// Shrink same-section jmp (.L only; named jmp keeps PLT32 for
+// interposition) and jcc to rel8 in .text, compacting the
+// section and recomputing alignment padding. A branch whose
+// interval to its target contains an alignment point never
+// shrinks: padding regrowth there could push the target away,
+// while without one, shrinking other branches only moves
+// branch and target closer (forward rel8 = old disp - shrink
+// between them; backward rel8 = old disp + save + shrink
+// between them), so decisions are monotone and a bounded
+// number of rounds captures the first- and second-order wins.
+// Anything unexpected fails into the whole-unit as fallback,
+// never a partial encode.
+// Deltas: Array -> Vec<T> (sort_by, same comparators; keys are
+// unique where the source sort was not stable), Bytes out ->
+// Vec<u8> push/resize, resolve_alias closure -> (st, memo)
+// parameters, fail -> Err with identical text.
+pub fn relax_text(
+    st: &mut State,
+    memo: &mut HashMap<String, Option<(String, i64)>>,
+) -> Result<(), String> {
+    if std::env::var("SA_NO_REL8").map(|v| v == "1").unwrap_or(false) {
+        return Ok(());
+    }
+    if !st.sections.contains_key(".text") {
+        return Ok(());
+    }
+    // aligns in .text, sorted by (astart, aseq); st.aligns is
+    // emission order (source List.rev of consed list, same set)
+    let mut aligns: Vec<AlignRec> = Vec::new();
+    let mut ai: usize = 0;
+    while ai < st.aligns.len() {
+        if st.aligns[ai].asec == ".text" {
+            aligns.push(st.aligns[ai].clone());
+        }
+        ai += 1;
+    }
+    aligns.sort_by(|a, b| {
+        if a.astart != b.astart { a.astart.cmp(&b.astart) }
+        else { a.aseq.cmp(&b.aseq) }
+    });
+    // first index with aligns[i].astart >= x
+    let align_lb = |aligns: &Vec<AlignRec>, x: i64| -> i64 {
+        let mut lo: i64 = 0;
+        let mut hi: i64 = aligns.len() as i64;
+        while lo < hi {
+            let mid: i64 = (lo + hi) / 2;
+            if aligns[mid as usize].astart < x { lo = mid + 1; }
+            else { hi = mid; }
+        }
+        lo
+    };
+    let zero_align_at = |aligns: &Vec<AlignRec>, x: i64| -> bool {
+        let mut i: i64 = align_lb(aligns, x);
+        loop {
+            if i >= aligns.len() as i64
+                || aligns[i as usize].astart != x {
+                return false;
+            }
+            if aligns[i as usize].apad == 0 { return true; }
+            i += 1;
+        }
+    };
+    // an alignment pad overlapping (lo, hi), or a zero-pad
+    // alignment exactly at an endpoint (inserted padding would
+    // move only one side)
+    let align_between = |aligns: &Vec<AlignRec>, lo: i64, hi: i64| -> bool {
+        if zero_align_at(aligns, lo) || zero_align_at(aligns, hi) {
+            return true;
+        }
+        // pads are disjoint and ordered, so ends increase; the
+        // first pad ending after lo is the only candidate that
+        // can overlap, later pads start even later
+        let i: i64 = align_lb(aligns, lo + 1);
+        let cand: Option<AlignRec> =
+            if i > 0
+                && aligns[(i - 1) as usize].astart
+                    + aligns[(i - 1) as usize].apad > lo {
+                Some(aligns[(i - 1) as usize].clone())
+            } else if i < aligns.len() as i64 {
+                Some(aligns[i as usize].clone())
+            } else {
+                None
+            };
+        match cand {
+            Some(a) => a.astart < hi && a.astart + a.apad > lo,
+            None => false,
+        }
+    };
+    // candidates: (fixup index, target offset, save bytes)
+    let mut cands: Vec<(i64, i64, i64)> = Vec::new();
+    let mut fi: usize = 0;
+    while fi < st.fixups.len() {
+        let fx: Fixup = st.fixups[fi].clone();
+        // round8: fkind<=17 excludes round7 rel8-only loop/
+        // jrcxz fixups (kind 100, already fshort); OCaml src
+        // gate is fkind>=1 (it has no kind 100).
+        if fx.fsec == ".text" && fx.fkind >= 1 && fx.fkind <= 17
+            && (fx.fkind >= 2 || is_local_label(&fx.flabel)) {
+            if let Some((tsec, target)) =
+                resolve_alias(st, memo, &fx.flabel)? {
+                if tsec == ".text" {
+                    let old_len: i64 = if fx.fkind == 1 { 5 } else { 6 };
+                    if target >= fx.fstart + old_len
+                        || target <= fx.fstart {
+                        cands.push((fi as i64, target, old_len - 2));
+                    }
+                }
+            }
+        }
+        fi += 1;
+    }
+    // source sorts by fstart; starts are unique per instruction
+    let fix_starts: Vec<i64> = {
+        let mut v: Vec<i64> = Vec::new();
+        let mut i: usize = 0;
+        while i < st.fixups.len() {
+            v.push(st.fixups[i].fstart);
+            i += 1;
+        }
+        v
+    };
+    cands.sort_by(|a, b| {
+        fix_starts[a.0 as usize].cmp(&fix_starts[b.0 as usize])
+    });
+    let nb: i64 = cands.len() as i64;
+    if nb == 0 {
+        return Ok(());
+    }
+    let mut starts: Vec<i64> = Vec::new();
+    let mut ci: usize = 0;
+    while ci < cands.len() {
+        starts.push(fix_starts[cands[ci].0 as usize]);
+        ci += 1;
+    }
+    let start_lb = |starts: &Vec<i64>, x: i64| -> i64 {
+        let mut lo: i64 = 0;
+        let mut hi: i64 = starts.len() as i64;
+        while lo < hi {
+            let mid: i64 = (lo + hi) / 2;
+            if starts[mid as usize] < x { lo = mid + 1; }
+            else { hi = mid; }
+        }
+        lo
+    };
+    let mut blocked: Vec<bool> = Vec::new();
+    let mut bi: usize = 0;
+    while bi < cands.len() {
+        let fstart: i64 = starts[bi];
+        let target: i64 = cands[bi].1;
+        let lo: i64 = if fstart < target { fstart } else { target };
+        let hi: i64 = if fstart < target { target } else { fstart };
+        blocked.push(align_between(&aligns, lo, hi));
+        bi += 1;
+    }
+    // Per-candidate prefix indices and displacement are
+    // invariant across rounds (starts/targets never move until
+    // compaction), so resolve the two start_lb binary searches
+    // once here instead of per round (src comment, muse 80384).
+    let mut cand_lo: Vec<i64> = vec![0i64; nb as usize];
+    let mut cand_hi: Vec<i64> = vec![0i64; nb as usize];
+    let mut cand_fwd: Vec<bool> = vec![false; nb as usize];
+    let mut cand_disp: Vec<i64> = vec![0i64; nb as usize];
+    let mut i: i64 = 0;
+    while i < nb {
+        let target: i64 = cands[i as usize].1;
+        let save: i64 = cands[i as usize].2;
+        let fstart: i64 = starts[i as usize];
+        let old_len: i64 = save + 2;
+        cand_disp[i as usize] = target - (fstart + old_len);
+        if target >= fstart + old_len {
+            cand_fwd[i as usize] = true;
+            cand_lo[i as usize] = start_lb(&starts, fstart + 1);
+            cand_hi[i as usize] = start_lb(&starts, target);
+        } else {
+            cand_lo[i as usize] = start_lb(&starts, target);
+            cand_hi[i as usize] = start_lb(&starts, fstart);
+        }
+        i += 1;
+    }
+    let mut short: Vec<bool> = vec![false; nb as usize];
+    let mut prefix: Vec<i64> = vec![0i64; (nb + 1) as usize];
+    let mut left: i64 = 4;
+    while left > 0 {
+        let mut i: i64 = 0;
+        while i < nb {
+            let save: i64 = cands[i as usize].2;
+            prefix[(i + 1) as usize] = prefix[i as usize]
+                + if short[i as usize] { save } else { 0 };
+            i += 1;
+        }
+        let mut changed: bool = false;
+        let mut i: i64 = 0;
+        while i < nb {
+            if !short[i as usize] && !blocked[i as usize] {
+                let save: i64 = cands[i as usize].2;
+                let between: i64 = prefix[cand_hi[i as usize] as usize]
+                    - prefix[cand_lo[i as usize] as usize];
+                let rel8: i64 = if cand_fwd[i as usize] {
+                    cand_disp[i as usize] - between
+                } else {
+                    cand_disp[i as usize] + save + between
+                };
+                if rel8 >= -128 && rel8 <= 127 {
+                    short[i as usize] = true;
+                    changed = true;
+                }
+            }
+            i += 1;
+        }
+        if !changed { break; }
+        left -= 1;
+    }
+    let mut nshort: i64 = 0;
+    let mut i: i64 = 0;
+    while i < nb {
+        if short[i as usize] { nshort += 1; }
+        i += 1;
+    }
+    if nshort == 0 {
+        return Ok(());
+    }
+    let mut i: i64 = 0;
+    while i < nb {
+        if short[i as usize] {
+            let fx_idx: usize = cands[i as usize].0 as usize;
+            st.fixups[fx_idx].fshort = true;
+        }
+        i += 1;
+    }
+    // compaction events: shrunk branches and alignment pads, in
+    // offset order (align before branch at the same offset,
+    // aligns in emission order): (start, len, kind, arg, seq)
+    // kind 0 = align (arg = alignment), 1 = branch (arg = opcode)
+    let mut events: Vec<(i64, i64, i64, i64, i64)> = Vec::new();
+    let mut ai: usize = 0;
+    while ai < aligns.len() {
+        let a: &AlignRec = &aligns[ai];
+        events.push((a.astart, a.apad, 0, a.aalign, a.aseq));
+        ai += 1;
+    }
+    let mut i: i64 = 0;
+    while i < nb {
+        if short[i as usize] {
+            let fx_idx: usize = cands[i as usize].0 as usize;
+            let fkind: i64 = st.fixups[fx_idx].fkind;
+            let opcode: i64 =
+                if fkind == 1 { 0xeb } else { 0x70 + (fkind - 2) };
+            events.push((starts[i as usize], cands[i as usize].2 + 2,
+                         1, opcode, 0));
+        }
+        i += 1;
+    }
+    events.sort_by(|a, b| {
+        if a.0 != b.0 { a.0.cmp(&b.0) }
+        else if a.2 != b.2 { a.2.cmp(&b.2) }
+        else { a.4.cmp(&b.4) }
+    });
+    let ne: i64 = events.len() as i64;
+    let old: Vec<u8> = {
+        let sec = match st.sections.get(".text") {
+            Some(s) => s,
+            None => return Ok(()),
+        };
+        let mut v: Vec<u8> = sec.sbytes.clone();
+        if (v.len() as i64) < sec.slen {
+            v.resize(sec.slen as usize, 0u8);
+        }
+        v.truncate(sec.slen as usize);
+        v
+    };
+    let old_len: i64 = old.len() as i64;
+    // Compaction into one preallocated buffer (src: Bytes.create
+    // old_len + align_slack; Vec capacity only, same bytes).
+    let mut align_slack: i64 = 0;
+    let mut ai: usize = 0;
+    while ai < aligns.len() {
+        align_slack += aligns[ai].aalign;
+        ai += 1;
+    }
+    let mut out: Vec<u8> =
+        Vec::with_capacity((old_len + align_slack) as usize);
+    let mut enew_start: Vec<i64> = vec![0i64; ne as usize];
+    let mut enew_len: Vec<i64> = vec![0i64; ne as usize];
+    let mut pos: i64 = 0;
+    let mut i: i64 = 0;
+    while i < ne {
+        let (start, len, kind, arg, _) = events[i as usize];
+        if start < pos || start + len > old_len {
+            return Err(String::from("internal: rel8 event overlap"));
+        }
+        out.extend_from_slice(&old[pos as usize..start as usize]);
+        enew_start[i as usize] = out.len() as i64;
+        if kind == 1 {
+            out.push(arg as u8);
+            out.push(0u8);
+            enew_len[i as usize] = 2;
+        } else {
+            if arg <= 0 {
+                return Err(String::from("internal: rel8 bad align"));
+            }
+            let cur_len: i64 = out.len() as i64;
+            let pad: i64 = (arg - (cur_len % arg)) % arg;
+            out.resize((cur_len + pad) as usize, 0x90u8);
+            enew_len[i as usize] = pad;
+        }
+        pos = start + len;
+        i += 1;
+    }
+    out.extend_from_slice(&old[pos as usize..old_len as usize]);
+    let out_len: i64 = out.len() as i64;
+    // offset remap: delta from events ending at or before x;
+    // inside a shrunk branch the rel field lands at
+    // new_start+1; a label at a zero-pad alignment point sits
+    // before or after the inserted pad by seq
+    let mut edelta_prefix: Vec<i64> = vec![0i64; (ne + 1) as usize];
+    let mut i: i64 = 0;
+    while i < ne {
+        edelta_prefix[(i + 1) as usize] = edelta_prefix[i as usize]
+            + (enew_len[i as usize] - events[i as usize].1);
+        i += 1;
+    }
+    let mut estarts: Vec<i64> = Vec::new();
+    let mut i: i64 = 0;
+    while i < ne {
+        estarts.push(events[i as usize].0);
+        i += 1;
+    }
+    let map_offset = |events: &Vec<(i64, i64, i64, i64, i64)>,
+                      enew_start: &Vec<i64>, enew_len: &Vec<i64>,
+                      edelta_prefix: &Vec<i64>, estarts: &Vec<i64>,
+                      label_seq: Option<i64>, x: i64| -> i64 {
+        // last event with start <= x
+        let mut lo: i64 = 0;
+        let mut hi: i64 = estarts.len() as i64;
+        while lo < hi {
+            let mid: i64 = (lo + hi) / 2;
+            if estarts[mid as usize] <= x { lo = mid + 1; }
+            else { hi = mid; }
+        }
+        let i: i64 = lo - 1;
+        if i < 0 {
+            return x;
+        }
+        let (s, len, kind, _, _) = events[i as usize];
+        if x > s && x < s + len {
+            if kind == 1 {
+                enew_start[i as usize] + 1
+            } else {
+                let d: i64 = x - s;
+                let m: i64 =
+                    if d < enew_len[i as usize] { d }
+                    else { enew_len[i as usize] };
+                enew_start[i as usize] + m
+            }
+        } else if x == s && len > 0 {
+            match label_seq {
+                None => enew_start[i as usize],
+                Some(lseq) => {
+                    let mut adj: i64 = 0;
+                    let mut j: i64 = i - 1;
+                    while j >= 0 && events[j as usize].0 == x {
+                        let (_, jlen, jkind, _, q) = events[j as usize];
+                        if jkind == 0 && jlen == 0 && q > lseq {
+                            adj += enew_len[j as usize];
+                        }
+                        j -= 1;
+                    }
+                    enew_start[i as usize] - adj
+                }
+            }
+        } else {
+            // events up to i end at or before x, except a
+            // zero-pad align starting at x counts only for
+            // labels defined after it
+            let r: i64 = x + edelta_prefix[(i + 1) as usize];
+            match label_seq {
+                None => r,
+                Some(lseq) => {
+                    let mut adj: i64 = 0;
+                    let mut j: i64 = i;
+                    while j >= 0 && events[j as usize].0 == x {
+                        let (_, jlen, jkind, _, q) = events[j as usize];
+                        if jkind == 0 && jlen == 0 && q > lseq {
+                            adj += enew_len[j as usize];
+                        }
+                        j -= 1;
+                    }
+                    r - adj
+                }
+            }
+        }
+    };
+    let mut text_labels: Vec<(String, i64)> = Vec::new();
+    for (name, loc) in st.labels.iter() {
+        if loc.0 == ".text" {
+            text_labels.push((name.clone(), loc.1));
+        }
+    }
+    let mut li: usize = 0;
+    while li < text_labels.len() {
+        let (name, off) = text_labels[li].clone();
+        let lseq: i64 = match st.label_seq.get(&name) {
+            Some(q) => *q,
+            None => i64::MAX,
+        };
+        let new_off: i64 = map_offset(
+            &events, &enew_start, &enew_len, &edelta_prefix,
+            &estarts, Some(lseq), off);
+        st.labels.insert(name, (String::from(".text"), new_off));
+        li += 1;
+    }
+    let mut ri: usize = 0;
+    while ri < st.relocs.len() {
+        if st.relocs[ri].rsec == ".text" {
+            let roff: i64 = st.relocs[ri].roff;
+            st.relocs[ri].roff = map_offset(
+                &events, &enew_start, &enew_len, &edelta_prefix,
+                &estarts, None, roff);
+        }
+        ri += 1;
+    }
+    let mut fi: usize = 0;
+    while fi < st.fixups.len() {
+        if st.fixups[fi].fsec == ".text" {
+            let foff: i64 = st.fixups[fi].foff;
+            let fstart: i64 = st.fixups[fi].fstart;
+            st.fixups[fi].foff = map_offset(
+                &events, &enew_start, &enew_len, &edelta_prefix,
+                &estarts, None, foff);
+            st.fixups[fi].fstart = map_offset(
+                &events, &enew_start, &enew_len, &edelta_prefix,
+                &estarts, None, fstart);
+        }
+        fi += 1;
+    }
+    // src: sec.slen <- 0; sec_add_subbytes sec out 0 out_len
+    match st.sections.get_mut(".text") {
+        Some(sec) => {
+            sec.sbytes = out;
+            sec.slen = out_len;
+        }
+        None => {}
+    }
+    Ok(())
+}
+
+// ---------- ELF64 writer: build_elf (src 2018-2605) ----------
+// Round8: relax_text called below with memo clear (src
+// 2066-2070), so emit-obj matches the OCaml default caliber.
+
+#[derive(Clone, Drop)]
+pub struct ResolvedReloc {
+    pub rsec: String,
+    pub roff: i64,
+    pub rtype: i64,
+    pub add: i64,
+    pub key: String, // symbol name, or "\0sec:<section>"
+}
+
+pub fn resolve_alias(st: &State,
+                 memo: &mut HashMap<String, Option<(String, i64)>>,
+                 name: &str)
+    -> Result<Option<(String, i64)>, String> {
+    match memo.get(name) {
+        Some(loc) => Ok(loc.clone()),
+        None => {
+            let mut seen: Vec<String> = Vec::new();
+            let mut cur: String = String::from(name);
+            let loc: Option<(String, i64)> = loop {
+                let mut cyc: bool = false;
+                let mut i: usize = 0;
+                while i < seen.len() {
+                    if seen[i] == cur { cyc = true; }
+                    i += 1;
+                }
+                if cyc {
+                    return Err(format!("cyclic .set alias {}", cur));
+                }
+                match st.labels.get(&cur) {
+                    Some(l) => break Some(l.clone()),
+                    None => match st.aliases.get(&cur) {
+                        Some(target) => {
+                            seen.push(cur.clone());
+                            cur = target.clone();
+                        }
+                        None => break None,
+                    },
+                }
+            };
+            memo.insert(String::from(name), loc.clone());
+            Ok(loc)
+        }
+    }
+}
+
+pub fn contains_str(xs: &Vec<String>, x: &str) -> bool {
+    let mut i: usize = 0;
+    while i < xs.len() {
+        if xs[i] == x { return true; }
+        i += 1;
+    }
+    false
+}
+
+pub fn build_strtab(names: &Vec<String>) -> (Vec<u8>, HashMap<String, i64>) {
+    let mut buf: Vec<u8> = vec![0u8];
+    let mut offsets: HashMap<String, i64> = HashMap::new();
+    let mut i: usize = 0;
+    while i < names.len() {
+        let n: &String = &names[i];
+        if !n.is_empty() && !offsets.contains_key(n) {
+            offsets.insert(n.clone(), buf.len() as i64);
+            buf.extend_from_slice(n.as_bytes());
+            buf.push(0u8);
+        }
+        i += 1;
+    }
+    (buf, offsets)
+}
+
+pub fn str_off(offsets: &HashMap<String, i64>, n: &str) -> i64 {
+    if n.is_empty() { 0 }
+    else {
+        match offsets.get(n) { Some(o) => *o, None => 0 }
+    }
+}
+
+pub fn align_up(len: i64, align: i64) -> i64 {
+    len + ((align - (len % align)) % align)
+}
+
+pub fn is_rela_name(name: &str) -> bool {
+    name.len() > 6 && starts_with(name, ".rela.")
+}
+
+pub fn rela_target(name: &str) -> String {
+    String::from(&name[5..])
+}
+
+pub fn put_at(out: &mut Vec<u8>, off: i64, n: i64, v: i64) {
+    let mut i: i64 = 0;
+    while i < n {
+        out[(off + i) as usize] = ((v >> (8 * i)) & 0xff) as u8;
+        i += 1;
+    }
+}

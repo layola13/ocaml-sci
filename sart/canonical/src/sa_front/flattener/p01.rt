@@ -1,0 +1,861 @@
+// sart round17 line5 regen: sa_front::flattener piece 1/7
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap::Trap;
+use sa_base::{trap, util};
+use std::collections::HashMap;
+
+#[derive(Clone, PartialEq, Drop)]
+pub struct Line { pub text: String, pub file: String, pub lineno: i64 }
+
+#[derive(Clone, PartialEq, Drop)]
+pub struct MacroDef {
+    pub mparams: Vec<String>,
+    pub mbody: Vec<String>,
+    pub mlen: i64,
+    // lazily cached raw LHS names containing [%] (mutable in OCaml;
+    // mutated through &mut MacroDef / get_mut here)
+    pub mpct_lhs: Option<Vec<String>>,
+}
+
+#[derive(Drop)]
+pub struct Ctx {
+    pub seen: HashMap<String, bool>,
+    pub visiting: HashMap<String, bool>,
+    pub defs: HashMap<String, i64>,
+    pub macros: HashMap<String, MacroDef>,
+    pub consts: HashMap<String, ConstDecl>,
+    pub extra_paths: Vec<String>,
+    pub sigs_rev: Vec<String>,
+    pub sig_tbl: HashMap<String, FuncSig>,
+    pub consts_rev: Vec<ConstDecl>,
+    pub const_count: i64,
+    pub inst_buf: Vec<Instruction>,
+    pub inst_count: i64,
+    pub expanded_counter: i64,
+    pub pending_upstream: Option<UpstreamLoc>,
+    pub macro_serial: i64,
+    pub sig_counter: i64,
+    pub include_stack: Vec<String>,
+    pub macro_depth: i64,
+    pub expanded_lines: i64,
+    pub expand_count: i64,
+    pub expand_builtin: i64,
+    pub expand_body_lines: i64,
+    pub expand_distinct: i64,
+    pub expand_distinct_body_lines: i64,
+    pub expand_seen: HashMap<String, bool>,
+    pub rep_iters: i64,
+    pub rep_body_lines: i64,
+    pub tm_expand_subst: f64,
+    pub tm_expand_hygiene: f64,
+    pub expand_prof: bool,
+    pub contents: HashMap<String, String>,
+    pub sidecar_validated: HashMap<String, bool>,
+    pub intern_buckets: Vec<Vec<String>>,
+    pub intern_count: i64,
+    pub fast_hit: i64,
+    pub fast_miss: i64,
+    pub fast_miss_shapes: HashMap<String, i64>,
+}
+
+pub fn intern_buckets_new() -> Vec<Vec<String>> {
+    let mut v: Vec<Vec<String>> = Vec::new();
+    let mut i: i64 = 0;
+    while i < 1024 { v.push(Vec::new()); i += 1; }
+    v
+}
+
+pub fn ctx_new(extra_paths: Vec<String>) -> Ctx {
+    Ctx {
+        seen: HashMap::new(), visiting: HashMap::new(), defs: HashMap::new(),
+        macros: HashMap::new(), consts: HashMap::new(),
+        extra_paths: extra_paths, sigs_rev: Vec::new(),
+        sig_tbl: HashMap::new(), consts_rev: Vec::new(), const_count: 0,
+        inst_buf: Vec::new(), inst_count: 0, expanded_counter: 0,
+        pending_upstream: None, macro_serial: 0, sig_counter: 0,
+        include_stack: Vec::new(), macro_depth: 0, expanded_lines: 0,
+        expand_count: 0, expand_builtin: 0, expand_body_lines: 0,
+        expand_distinct: 0, expand_distinct_body_lines: 0,
+        expand_seen: HashMap::new(), rep_iters: 0, rep_body_lines: 0,
+        tm_expand_subst: 0.0, tm_expand_hygiene: 0.0, expand_prof: false,
+        contents: HashMap::new(), sidecar_validated: HashMap::new(),
+        intern_buckets: intern_buckets_new(), intern_count: 0,
+        fast_hit: 0, fast_miss: 0, fast_miss_shapes: HashMap::new(),
+    }
+}
+
+// ---- small string helpers (OCaml String.sub/trim/concat shapes) ----
+pub fn sub(s: &str, a: i64, b: i64) -> String {
+    String::from(&s[a as usize..b as usize])
+}
+pub fn slen(s: &str) -> i64 { s.len() as i64 }
+pub fn byte_at(s: &str, i: i64) -> u8 { s.as_bytes()[i as usize] }
+pub fn trim(s: &str) -> String { String::from(s.trim()) }
+pub fn join(sep: &str, xs: &Vec<String>) -> String { xs.join(sep) }
+pub fn concat2(a: &str, b: &str) -> String {
+    let mut s = String::from(a);
+    s.push_str(b);
+    s
+}
+
+pub fn trap_at(t: Trap, file: &str, lineno: i64, msg: &str,
+               hint: Option<&str>, reg: Option<&str>) -> ! {
+    let mut r = trap::make(t, msg);
+    r.file = Some(String::from(file));
+    r.line = lineno;
+    r.source_line = lineno;
+    r.hint = match hint { Some(h) => Some(String::from(h)), None => None };
+    r.register = match reg { Some(x) => Some(String::from(x)), None => None };
+    trap::raise_report(&r)
+}
+pub fn trap_msg(t: Trap, file: &str, lineno: i64, msg: &str) -> ! {
+    trap_at(t, file, lineno, msg, None, None)
+}
+
+pub fn read_file_content(path: &str) -> String {
+    match util::read_file_capped(path) {
+        Ok(s) => s,
+        Err(e) => {
+            // flattener.ml 95-115: open failure vs source-cap
+            // Sys_error are distinct messages/hints; util's cap
+            // error is the "'<path>' is N bytes, over..." form.
+            let cap_err = util::starts_with(&e,
+                &format!("'{}' is ", path));
+            let msg = if cap_err { e.clone() }
+                else { format!("cannot open '{}'", path) };
+            let mut r = trap::make(
+                Trap::Import_resolution_failed, &msg);
+            r.file = Some(String::from(path));
+            r.hint = Some(String::from(if cap_err {
+                "split the file or raise SA_MAX_SOURCE_BYTES"
+            } else { "check the @import path or SA_PATH" }));
+            trap::raise_report(&r)
+        }
+    }
+}
+
+// Visit each line incl. final segment after trailing newline, CRLF stripped.
+pub fn iter_content_lines<F: FnMut(&str, i64)>(content: &str, f: &mut F) {
+    let n = slen(content);
+    let mut start: i64 = 0;
+    let mut lineno: i64 = 1;
+    let mut i: i64 = 0;
+    while i < n {
+        if byte_at(content, i) == b'\n' {
+            let mut len = i - start;
+            if len > 0 && byte_at(content, i - 1) == b'\r' { len -= 1; }
+            f(&sub(content, start, start + len), lineno);
+            lineno += 1;
+            start = i + 1;
+        }
+        i += 1;
+    }
+    let mut len = n - start;
+    if len > 0 && byte_at(content, n - 1) == b'\r' { len -= 1; }
+    f(&sub(content, start, start + len), lineno);
+}
+
+pub fn read_file_lines(path: &str) -> Vec<Line> {
+    let content = read_file_content(path);
+    let mut acc: Vec<Line> = Vec::new();
+    iter_content_lines(&content, &mut |text: &str, lineno: i64| {
+        acc.push(Line { text: String::from(text),
+                        file: String::from(path), lineno: lineno });
+    });
+    acc
+}
+
+pub fn filename_concat(a: &str, b: &str) -> String {
+    if util::starts_with(b, "/") { return String::from(b); }
+    if a.is_empty() { return String::from(b); }
+    if util::ends_with(a, "/") { concat2(a, b) }
+    else { format!("{}/{}", a, b) }
+}
+pub fn filename_basename(p: &str) -> String {
+    let n = slen(p);
+    let mut i = n - 1;
+    while i >= 0 {
+        if byte_at(p, i) == b'/' { return sub(p, i + 1, n); }
+        i -= 1;
+    }
+    String::from(p)
+}
+pub fn getcwd() -> String {
+    match std::env::current_dir() {
+        Ok(p) => match p.to_str() { Some(s) => String::from(s), None => String::from(".") },
+        Err(_) => String::from("."),
+    }
+}
+pub fn file_exists(p: &str) -> bool { std::path::Path::new(p).exists() }
+pub fn is_directory(p: &str) -> bool { std::path::Path::new(p).is_dir() }
+
+// Lexical normalization: absolute against cwd, fold "." / "..".
+pub fn normalize_path(path: &str) -> String {
+    let absolute = if util::starts_with(path, "/") {
+        String::from(path)
+    } else {
+        filename_concat(&getcwd(), path)
+    };
+    let parts = util::split_on_char(b'/', &absolute);
+    let mut stack: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    while i < parts.len() {
+        let p = &parts[i];
+        if p.is_empty() || p == "." {
+        } else if p == ".." {
+            if !stack.is_empty() { stack.pop(); }
+        } else {
+            stack.push(p.clone());
+        }
+        i += 1;
+    }
+    concat2("/", &join("/", &stack))
+}
+
+pub fn dirname(path: &str) -> String {
+    let n = slen(path);
+    let mut i = n - 1;
+    while i >= 0 {
+        if byte_at(path, i) == b'/' {
+            if i == 0 { return String::from("/"); }
+            return sub(path, 0, i);
+        }
+        i -= 1;
+    }
+    String::from(".")
+}
+
+pub fn env_list(name: &str) -> Vec<String> {
+    match std::env::var(name) {
+        Err(_) => Vec::new(),
+        Ok(v) => util::filter(&|s: &String| !s.is_empty(),
+                               &util::split_on_char(b':', &v)),
+    }
+}
+
+// Success-only memo for resolve_import (Mutex global, was Hashtbl).
+pub static RESOLVE_CACHE: std::sync::Mutex<Option<HashMap<String, String>>> =
+    std::sync::Mutex::new(None);
+
+pub fn dedup(xs: &Vec<String>) -> Vec<String> {
+    let mut seen: HashMap<String, bool> = HashMap::new();
+    let mut out: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    while i < xs.len() {
+        if !seen.contains_key(&xs[i]) {
+            seen.insert(xs[i].clone(), true);
+            out.push(xs[i].clone());
+        }
+        i += 1;
+    }
+    out
+}
+pub fn append_vec(a: &Vec<String>, b: &Vec<String>) -> Vec<String> {
+    let mut out = a.clone();
+    let mut i: usize = 0;
+    while i < b.len() { out.push(b[i].clone()); i += 1; }
+    out
+}
+pub fn cons_vec(x: &str, xs: &Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    out.push(String::from(x));
+    append_vec(&out, xs)
+}
+
+pub fn has_known_ext(p: &str) -> bool {
+    util::ends_with(p, sa_base::__INTERN_1617) || util::ends_with(p, sa_base::__INTERN_1995)
+        || util::ends_with(p, sa_base::__INTERN_1994) || util::ends_with(p, sa_base::__INTERN_1576)
+}
+pub fn probe_ext(cand: &str) -> String {
+    if has_known_ext(cand) { return String::from(cand); }
+    if file_exists(&concat2(cand, sa_base::__INTERN_1617)) { return concat2(cand, sa_base::__INTERN_1617); }
+    if file_exists(&concat2(cand, sa_base::__INTERN_1995)) { return concat2(cand, sa_base::__INTERN_1995); }
+    if file_exists(&concat2(cand, sa_base::__INTERN_1994)) { return concat2(cand, sa_base::__INTERN_1994); }
+    String::from(cand)
+}
+pub fn find_with_stripping(base: &str, initial: &str) -> Option<String> {
+    let mut cur = String::from(initial);
+    loop {
+        let cand = if util::starts_with(&cur, "/") {
+            cur.clone()
+        } else {
+            filename_concat(base, &cur)
+        };
+        let cand = probe_ext(&cand);
+        if file_exists(&cand) { return Some(cand); }
+        match find_char(&cur, b'/') {
+            Some(i) => { cur = sub(&cur, i + 1, slen(&cur)); }
+            None => return None,
+        }
+    }
+}
+
+pub fn resolve_import_uncached(from_file: &str, extra_paths: &Vec<String>,
+                               path: &str) -> String {
+    let sa_path = env_list(sa_base::__INTERN_2097);
+    let sa_std = env_list(sa_base::__INTERN_1770);
+    let cwd = getcwd();
+    let bases = dedup(&cons_vec(&dirname(from_file),
+                        &cons_vec(&cwd, &append_vec(extra_paths,
+                            &append_vec(&sa_path, &sa_std)))));
+    let std_bases = dedup(&cons_vec(&cwd, &append_vec(&sa_std, extra_paths)));
+    let stripped: Option<String> = if util::starts_with(path, "sa_std/") {
+        Some(sub(path, 7, slen(path)))
+    } else { None };
+    // attempt order exactly as OCaml: bases, std_bases(+sa_std strip),
+    // sibling scan under std roots' parents.
+    let mut attempt: Option<String> = None;
+    let mut i: usize = 0;
+    while i < bases.len() && attempt.is_none() {
+        attempt = find_with_stripping(&bases[i], path);
+        i += 1;
+    }
+    if attempt.is_none() {
+        let mut j: usize = 0;
+        while j < std_bases.len() && attempt.is_none() {
+            attempt = find_with_stripping(&std_bases[j], path);
+            if attempt.is_none() {
+                match &stripped {
+                    Some(r) => {
+                        attempt = find_with_stripping(
+                            &filename_concat(&std_bases[j], "sa_std"), r);
+                    }
+                    None => {}
+                }
+            }
+            j += 1;
+        }
+    }
+    if attempt.is_none() {
+        let roots = dedup(&append_vec(&sa_std,
+                            &append_vec(extra_paths, &sa_path)));
+        let mut k: usize = 0;
+        while k < roots.len() && attempt.is_none() {
+            let parent = dirname(&roots[k]);
+            attempt = find_with_stripping(&parent, path);
+            if attempt.is_none() {
+                let names = match std::fs::read_dir(&parent) {
+                    Ok(rd) => {
+                        let mut v: Vec<String> = Vec::new();
+                        for e in rd {
+                            match e {
+                                Ok(en) => {
+                                    match en.file_name().to_str() {
+                                        Some(s) => v.push(String::from(s)),
+                                        None => {}
+                                    }
+                                }
+                                Err(_) => {}
+                            }
+                        }
+                        v
+                    }
+                    Err(_) => Vec::new(),
+                };
+                let mut m: usize = 0;
+                while m < names.len() && attempt.is_none() {
+                    let d = filename_concat(&parent, &names[m]);
+                    if is_directory(&d) {
+                        attempt = find_with_stripping(&d, path);
+                    }
+                    m += 1;
+                }
+            }
+            k += 1;
+        }
+    }
+    match attempt {
+        Some(c) => normalize_path(&c),
+        None => {
+            let mut r = trap::make(
+                Trap::Import_resolution_failed,
+                &format!("cannot resolve import \"{}\"", path));
+            r.file = Some(String::from(from_file));
+            r.hint = Some(String::from(
+                "searched relative to the importing file (with segment stripping), SA_PATH and sa_std"));
+            trap::raise_report(&r)
+        }
+    }
+}
+
+pub fn resolve_import(from_file: &str, extra_paths: &Vec<String>,
+                      path: &str) -> String {
+    let mut key_parts: Vec<String> = Vec::new();
+    key_parts.push(dirname(from_file));
+    key_parts.push(String::from(path));
+    key_parts.push(getcwd());
+    key_parts.push(match std::env::var(sa_base::__INTERN_2097) {
+        Ok(v) => v, Err(_) => String::new() });
+    key_parts.push(match std::env::var(sa_base::__INTERN_1770) {
+        Ok(v) => v, Err(_) => String::new() });
+    let key_parts = append_vec(&key_parts, extra_paths);
+    let key = join("\u{0}", &key_parts);
+    {
+        let g = RESOLVE_CACHE.lock();
+        match &*g {
+            Some(t) => match t.get(&key) {
+                Some(hit) => return hit.clone(),
+                None => {}
+            },
+            None => {}
+        }
+    }
+    let resolved = resolve_import_uncached(from_file, extra_paths, path);
+    {
+        let mut g = RESOLVE_CACHE.lock();
+        match &mut *g {
+            Some(t) => { t.insert(key, resolved.clone()); }
+            None => {
+                let mut t: HashMap<String, String> = HashMap::new();
+                t.insert(key, resolved.clone());
+                *g = Some(t);
+            }
+        }
+    }
+    resolved
+}
+
+pub fn first_non_ws(text: &str) -> u8 {
+    let n = slen(text);
+    let mut i: i64 = 0;
+    while i < n && (byte_at(text, i) == b' ' || byte_at(text, i) == b'\t'
+                    || byte_at(text, i) == b'\r' || byte_at(text, i) == b'\n') {
+        i += 1;
+    }
+    if i < n { byte_at(text, i) } else { 0 }
+}
+
+pub fn is_import_line(text: &str) -> bool {
+    let n = slen(text);
+    let mut i: i64 = 0;
+    while i < n && (byte_at(text, i) == b' ' || byte_at(text, i) == b'\t'
+                    || byte_at(text, i) == b'\r' || byte_at(text, i) == b'\n') {
+        i += 1;
+    }
+    n - i >= 7
+        && byte_at(text, i) == b'@' && byte_at(text, i + 1) == b'i'
+        && byte_at(text, i + 2) == b'm' && byte_at(text, i + 3) == b'p'
+        && byte_at(text, i + 4) == b'o' && byte_at(text, i + 5) == b'r'
+        && byte_at(text, i + 6) == b't'
+        && (n - i == 7
+            || (byte_at(text, i + 7) == b' ' || byte_at(text, i + 7) == b'\t'
+                || byte_at(text, i + 7) == b'"' || byte_at(text, i + 7) == b'\r'
+                || byte_at(text, i + 7) == b'\n'))
+}
+
+pub fn parse_import_path(text: &str, file: &str, lineno: i64) -> String {
+    let t = util::strip_comment_trim(text);
+    let rest = trim(&sub(&t, 7, slen(&t)));
+    if rest.is_empty() || byte_at(&rest, 0) != b'"' {
+        trap_at(Trap::Forbidden_syntax, file, lineno,
+                "@import requires a quoted path",
+                Some("@import \"path/file.sa\""), None);
+    }
+    let mut endq: Option<i64> = None;
+    let mut i: i64 = 1;
+    let mut esc = false;
+    while i < slen(&rest) && endq.is_none() {
+        if esc { esc = false; }
+        else if byte_at(&rest, i) == b'\\' { esc = true; }
+        else if byte_at(&rest, i) == b'"' && i > 0 { endq = Some(i); }
+        i += 1;
+    }
+    match endq {
+        None => trap_msg(Trap::Forbidden_syntax, file, lineno,
+                         "unterminated @import path"),
+        Some(i) => {
+            let trailing = trim(&sub(&rest, i + 1, slen(&rest)));
+            if !trailing.is_empty() && !util::starts_with(&trailing, "//") {
+                trap_msg(Trap::Forbidden_syntax, file, lineno,
+                         "unexpected text after @import path");
+            }
+            sub(&rest, 1, i)
+        }
+    }
+}
+
+// Sidecar snapshot tables (Mutex globals, were Hashtbls).
+pub static SIDECAR_DIR_SETS: std::sync::Mutex<
+    Option<HashMap<String, Option<(HashMap<String, bool>, f64)>>>> =
+    std::sync::Mutex::new(None);
+pub static SIDECAR_PROBE_COUNTS: std::sync::Mutex<
+    Option<HashMap<String, i64>>> = std::sync::Mutex::new(None);
+
+pub fn dir_mtime(dir: &str) -> f64 {
+    match std::fs::metadata(dir) {
+        Ok(m) => match m.modified() {
+            Ok(t) => match t.duration_since(std::time::UNIX_EPOCH) {
+                Ok(d) => d.as_secs() as f64,
+                Err(_) => -1.0,
+            },
+            Err(_) => -1.0,
+        },
+        Err(_) => -1.0,
+    }
+}
+
+pub fn sidecar_exists(ctx: &mut Ctx, sib: &str) -> bool {
+    let dir = dirname(sib);
+    // snapshot hit?
+    let mut snapshot: Option<HashMap<String, bool>> = None;
+    {
+        let mut g = SIDECAR_DIR_SETS.lock();
+        if g.is_none() { *g = Some(HashMap::new()); }
+        match &mut *g {
+            Some(t) => match t.get(&dir) {
+                Some(Some((names, mtime))) => {
+                    if ctx.sidecar_validated.contains_key(&dir) {
+                        snapshot = Some(names.clone());
+                    } else {
+                        ctx.sidecar_validated.insert(dir.clone(), true);
+                        if dir_mtime(&dir) == *mtime {
+                            snapshot = Some(names.clone());
+                        } else {
+                            t.remove(&dir);
+                            let mut g2 = SIDECAR_PROBE_COUNTS.lock();
+                            match &mut *g2 {
+                                Some(c) => { c.remove(&dir); }
+                                None => {}
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            },
+            None => {}
+        }
+    }
+    match snapshot {
+        Some(names) => return names.contains_key(&filename_basename(sib)),
+        None => {}
+    }
+    // disabled (Some None) -> direct probe
+    {
+        let g = SIDECAR_DIR_SETS.lock();
+        match &*g {
+            Some(t) => match t.get(&dir) {
+                Some(None) => return file_exists(sib),
+                _ => {}
+            },
+            None => {}
+        }
+    }
+    let n: i64 = {
+        let mut g = SIDECAR_PROBE_COUNTS.lock();
+        if g.is_none() { *g = Some(HashMap::new()); }
+        match &mut *g {
+            Some(c) => {
+                let n = match c.get(&dir) { Some(v) => *v, None => 0 };
+                if n < 32 { c.insert(dir.clone(), n + 1); }
+                n
+            }
+            None => 0,
+        }
+    };
+    if n < 32 {
+        return file_exists(sib);
+    }
+    let mtime = dir_mtime(&dir);
+    let names: Option<(HashMap<String, bool>, f64)> =
+        match std::fs::read_dir(&dir) {
+            Ok(rd) => {
+                let mut t: HashMap<String, bool> = HashMap::new();
+                for e in rd {
+                    match e {
+                        Ok(en) => match en.file_name().to_str() {
+                            Some(s) => { t.insert(String::from(s), true); }
+                            None => {}
+                        },
+                        Err(_) => {}
+                    }
+                }
+                Some((t, mtime))
+            }
+            Err(_) => None,
+        };
+    ctx.sidecar_validated.insert(dir.clone(), true);
+    let verdict = match &names {
+        Some((t, _)) => t.contains_key(&filename_basename(sib)),
+        None => file_exists(sib),
+    };
+    {
+        let mut g = SIDECAR_DIR_SETS.lock();
+        if g.is_none() { *g = Some(HashMap::new()); }
+        match &mut *g {
+            Some(t) => { t.insert(dir, names); }
+            None => {}
+        }
+    }
+    verdict
+}
+
+pub fn stem_of(path: &str) -> String {
+    let n = slen(path);
+    if n > 3 && sub(path, n - 3, n) == sa_base::__INTERN_1617 {
+        sub(path, 0, n - 3)
+    } else {
+        String::from(path)
+    }
+}
+
+#[derive(Clone, PartialEq, Drop)]
+pub struct LineBuf { pub arr: Vec<Line>, pub len: i64 }
+pub fn line_buf_create() -> LineBuf {
+    LineBuf { arr: Vec::new(), len: 0 }
+}
+pub fn line_buf_push(buf: &mut LineBuf, ln: Line) {
+    buf.arr.push(ln);
+    buf.len += 1;
+}
+pub fn line_buf_to_list(buf: &mut LineBuf) -> Vec<Line> {
+    // round9t6: move out (was Vec<Line> clone of every line)
+    buf.len = 0;
+    std::mem::replace(&mut buf.arr, Vec::new())
+}
+
+pub fn collect_file_into_canon(ctx: &mut Ctx, buf: &mut LineBuf,
+                               sidecar: bool, orig: &str, canon: &str) {
+    if ctx.seen.contains_key(canon) {
+        return;
+    }
+    if ctx.visiting.contains_key(canon) {
+        let mut r = trap::make(Trap::Forbidden_syntax,
+            &format!("import cycle involving '{}'", orig));
+        r.file = Some(String::from(orig));
+        r.hint = Some(String::from("remove the cyclic @import"));
+        trap::raise_report(&r);
+    }
+    ctx.visiting.insert(String::from(canon), true);
+    if !sidecar && util::ends_with(orig, sa_base::__INTERN_1617) {
+        let exts = [sa_base::__INTERN_1994, sa_base::__INTERN_1995];
+        let mut ei: usize = 0;
+        while ei < 2 {
+            let sib = concat2(&stem_of(canon), exts[ei]);
+            if sidecar_exists(ctx, &sib) {
+                let sib2 = sib.clone();
+                collect_file_into_canon(ctx, buf, true, &sib2, &sib);
+            }
+            ei += 1;
+        }
+    }
+    // round9t6: take content out, reinsert after scan (was 2 clones
+    // of the whole file; visiting-guard bars reentry for this canon)
+    let content = match ctx.contents.remove(canon) {
+        Some(c) => c,
+        None => read_file_content(canon),
+    };
+    // fused scan (iter_content_lines inlined: closure would need &mut ctx)
+    let n = slen(&content);
+    let mut start: i64 = 0;
+    let mut lineno: i64 = 1;
+    let mut i: i64 = 0;
+    while i <= n {
+        let at_end = i == n;
+        if at_end || byte_at(&content, i) == b'\n' {
+            let mut len = i - start;
+            if len > 0 && byte_at(&content, i - 1) == b'\r' { len -= 1; }
+            let text = sub(&content, start, start + len);
+            if is_import_line(&text) {
+                let p = parse_import_path(&text, canon, lineno);
+                let resolved = resolve_import(canon, &ctx.extra_paths.clone(), &p);
+                let r2 = resolved.clone();
+                collect_file_into_canon(ctx, buf, false, &r2, &resolved);
+            } else {
+                line_buf_push(buf, Line { text: text,
+                    file: String::from(canon), lineno: lineno });
+            }
+            lineno += 1;
+            start = i + 1;
+            if at_end { break; }
+        }
+        i += 1;
+    }
+    ctx.contents.insert(String::from(canon), content);
+    ctx.visiting.remove(canon);
+    ctx.seen.insert(String::from(canon), true);
+}
+
+pub fn collect_file_into(ctx: &mut Ctx, buf: &mut LineBuf,
+                         sidecar: bool, path: &str) {
+    let canon = normalize_path(path);
+    collect_file_into_canon(ctx, buf, sidecar, path, &canon);
+}
+pub fn collect_file(ctx: &mut Ctx, sidecar: bool, path: &str) -> Vec<Line> {
+    let mut buf = line_buf_create();
+    collect_file_into(ctx, &mut buf, sidecar, path);
+    line_buf_to_list(&mut buf)
+}
+pub fn collect_file_canon(ctx: &mut Ctx, sidecar: bool,
+                          canon: &str) -> Vec<Line> {
+    let mut buf = line_buf_create();
+    collect_file_into_canon(ctx, &mut buf, sidecar, canon, canon);
+    line_buf_to_list(&mut buf)
+}
+
+// ---------------- forbidden syntax ----------------
+pub fn is_ident_char_b(c: u8) -> bool { util::is_ident_char(c) }
+
+pub fn find_word_masked(masked: &str, word: &str) -> Option<i64> {
+    let wl = slen(word);
+    let n = slen(masked);
+    let mut i: i64 = 0;
+    while i + wl <= n {
+        if sub(masked, i, i + wl) == word {
+            let before_ok = i == 0 || !is_ident_char_b(byte_at(masked, i - 1));
+            let after = i + wl;
+            let after_ok = after >= n || !is_ident_char_b(byte_at(masked, after));
+            if before_ok && after_ok { return Some(i); }
+        }
+        i += 1;
+    }
+    None
+}
+
+pub fn find_property_chain(masked: &str) -> Option<i64> {
+    let n = slen(masked);
+    let mut i: i64 = 0;
+    while i < n {
+        if util::is_ident_start(byte_at(masked, i)) {
+            let j = ident_end_from(masked, n, i);
+            if j < n && byte_at(masked, j) == b'.' && j + 1 < n
+                && util::is_ident_start(byte_at(masked, j + 1)) {
+                let k = ident_end_from(masked, n, j + 1);
+                if k < n && byte_at(masked, k) == b'.' && k + 1 < n
+                    && util::is_ident_start(byte_at(masked, k + 1)) {
+                    return Some(i);
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+// ident tables: OCaml 256-byte strings; here predicate fns (same verdicts).
+pub fn is_ident_start_fast(c: u8) -> bool { util::is_ident_start(c) }
+pub fn ident_end_from(raw: &str, n: i64, j0: i64) -> i64 {
+    let mut j = j0;
+    while j < n && util::is_ident_char(byte_at(raw, j)) { j += 1; }
+    j
+}
+
+pub fn forbidden_bad(line: &Line, tok: &str) -> ! {
+    trap_at(Trap::Forbidden_syntax, &line.file, line.lineno,
+            &format!("forbidden syntax '{}' in SA text", tok),
+            Some("SA is flat: use labels + jmp/br and #def offsets, no blocks or keywords"),
+            None)
+}
+
+pub fn forbidden_token(line: &Line) -> Option<String> {
+    let raw = &line.text;
+    let n = slen(raw);
+    let mut i0: i64 = 0;
+    while i0 < n && (byte_at(raw, i0) == b' ' || byte_at(raw, i0) == b'\t') {
+        i0 += 1;
+    }
+    let skip = i0 >= n || byte_at(raw, i0) == b'$'
+        || (i0 + 6 <= n && byte_at(raw, i0) == b'@'
+            && byte_at(raw, i0 + 1) == b'c' && byte_at(raw, i0 + 2) == b'o'
+            && byte_at(raw, i0 + 3) == b'n' && byte_at(raw, i0 + 4) == b's'
+            && byte_at(raw, i0 + 5) == b't');
+    if skip { return None; }
+    let mut kw: Option<String> = None;
+    let mut chain = false;
+    let mut bad: Option<String> = None;
+    let mut i: i64 = 0;
+    while i < n {
+        let c = byte_at(raw, i);
+        if c == b'"' {
+            i += 1;
+            let mut esc = false;
+            while i < n && (esc || byte_at(raw, i) != b'"') {
+                esc = !esc && byte_at(raw, i) == b'\\';
+                i += 1;
+            }
+            if i < n { i += 1; }
+        } else if c == b'/' && i + 1 < n && byte_at(raw, i + 1) == b'/' {
+            i = n;
+        } else if c == b'{' || c == b'}' {
+            bad = Some(String::from(if c == b'{' { "{" } else { "}" }));
+            i = n;
+        } else if is_ident_start_fast(c) {
+            let a = i;
+            let j = ident_end_from(raw, n, a);
+            if kw.is_none() {
+                match j - a {
+                    2 => if byte_at(raw, a) == b'i' && byte_at(raw, a + 1) == b'f' {
+                        kw = Some(String::from(sa_base::__INTERN_2258)); },
+                    3 => if byte_at(raw, a) == b'f' && byte_at(raw, a + 1) == b'o'
+                        && byte_at(raw, a + 2) == b'r' {
+                        kw = Some(String::from(sa_base::__INTERN_2182)); },
+                    4 => if byte_at(raw, a) == b'e' && byte_at(raw, a + 1) == b'l'
+                        && byte_at(raw, a + 2) == b's' && byte_at(raw, a + 3) == b'e' {
+                        kw = Some(String::from(sa_base::__INTERN_2007)); },
+                    5 => if byte_at(raw, a) == b'w' && byte_at(raw, a + 1) == b'h'
+                        && byte_at(raw, a + 2) == b'i' && byte_at(raw, a + 3) == b'l'
+                        && byte_at(raw, a + 4) == b'e' {
+                        kw = Some(String::from(sa_base::__INTERN_2075)); },
+                    _ => {}
+                }
+                if !chain && j < n && byte_at(raw, j) == b'.' && j + 1 < n
+                    && is_ident_start_fast(byte_at(raw, j + 1)) {
+                    let k = ident_end_from(raw, n, j + 1);
+                    if k < n && byte_at(raw, k) == b'.' && k + 1 < n
+                        && is_ident_start_fast(byte_at(raw, k + 1)) {
+                        chain = true;
+                    }
+                }
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    match bad {
+        Some(b) => Some(b),
+        None => match kw {
+            Some(w) => Some(w),
+            None => if chain { Some(String::from("a.b.c")) } else { None },
+        },
+    }
+}
+
+pub fn check_forbidden(line: &Line) {
+    match forbidden_token(line) {
+        Some(tok) => forbidden_bad(line, &tok),
+        None => {}
+    }
+}
+
+// ---------------- macros ----------------
+pub fn starts_word(text: &str, word: &str) -> bool {
+    let len = slen(text);
+    let mut i: i64 = 0;
+    while i < len && (byte_at(text, i) == b' ' || byte_at(text, i) == b'\t'
+                      || byte_at(text, i) == b'\r' || byte_at(text, i) == b'\n') {
+        i += 1;
+    }
+    let n = slen(word);
+    if len - i < n { return false; }
+    let mut j: i64 = 0;
+    while j < n {
+        if byte_at(text, i + j) != byte_at(word, j) { return false; }
+        j += 1;
+    }
+    len - i == n || byte_at(text, i + n) == b' ' || byte_at(text, i + n) == b'\t'
+}
+
+pub fn strip_macro_param(tok0: &str) -> String {
+    let tok = trim(tok0);
+    let tok = if util::starts_with(&tok, "%") {
+        sub(&tok, 1, slen(&tok))
+    } else { tok };
+    let mut n = slen(&tok);
+    while n > 0 && (byte_at(&tok, n - 1) == b',' || byte_at(&tok, n - 1) == b' '
+                    || byte_at(&tok, n - 1) == b'\t') {
+        n -= 1;
+    }
+    sub(&tok, 0, n)
+}

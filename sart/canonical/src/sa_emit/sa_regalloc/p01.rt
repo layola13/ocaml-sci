@@ -1,0 +1,844 @@
+// sart round17 line5 regen: sa_emit::sa_regalloc piece 1/5
+use super::*;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
+// ---- env gates (34-67); rattle env is a startup snapshot, so
+// reading per call equals OCaml's module-init read ----
+pub fn env_opt(name: &str) -> Option<String> {
+    match std::env::var(name) { Ok(v) => Some(v), Err(_) => None }
+}
+pub fn env_is(name: &str, v: &str) -> bool {
+    match std::env::var(name) { Ok(x) => x == v, Err(_) => false }
+}
+pub fn enabled() -> bool { env_is(sa_base::__INTERN_392, "1") }
+pub fn cs_preserve_all() -> bool {
+    match env_opt(sa_base::__INTERN_2095) {
+        Some(v) if v == "0" => false,
+        Some(v) if v == "1" => true,
+        _ => env_is(sa_base::__INTERN_392, "1"),
+    }
+}
+pub fn xmm15_zero() -> bool { env_is(sa_base::__INTERN_1232, "1") }
+pub fn timing() -> bool { env_is("SA_REGALLOC_TIMING", "1") }
+
+// ---- per-function globals set by the emitter (48, 98-103) ----
+pub static RET_VOID: Mutex<bool> = Mutex::new(false);
+pub fn set_ret_void(b: bool) { *RET_VOID.lock() = b; }
+pub fn ret_void() -> bool { *RET_VOID.lock() }
+pub static AREAS: LazyLock<Mutex<Vec<(i64, i64)>>> =
+    LazyLock::new(|| Mutex::new(Vec::new()));
+pub fn set_areas(v: Vec<(i64, i64)>) { *AREAS.lock() = v; }
+pub fn areas() -> Vec<(i64, i64)> { AREAS.lock().clone() }
+pub static PRO_STUBS: LazyLock<Mutex<HashMap<String, Vec<String>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+pub static EPI_STUBS: LazyLock<Mutex<HashMap<String, Vec<String>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+// Emit_asm stub emission (146327-146355): sorted by key, reset.
+pub fn take_stubs() -> (Vec<(String, Vec<String>)>,
+                        Vec<(String, Vec<String>)>) {
+    let mut pro: Vec<(String, Vec<String>)> = Vec::new();
+    { let mut t = PRO_STUBS.lock();
+      for (k, v) in t.iter() { pro.push((k.clone(), v.clone())); }
+      t.clear(); }
+    let mut epi: Vec<(String, Vec<String>)> = Vec::new();
+    { let mut t = EPI_STUBS.lock();
+      for (k, v) in t.iter() { epi.push((k.clone(), v.clone())); }
+      t.clear(); }
+    pro.sort(); epi.sort();
+    (pro, epi)
+}
+
+// ---- timing counters (68-96); atexit print in part D ----
+pub static T_ACC: LazyLock<Mutex<Vec<(String, f64)>>> =
+    LazyLock::new(|| Mutex::new(Vec::new()));
+pub static T_CALLS: LazyLock<Mutex<HashMap<String, i64>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+pub static P_T0: Mutex<f64> = Mutex::new(0.0);
+pub static LOOP1_ITERS: Mutex<i64> = Mutex::new(0);
+pub static LOOP1_CHANGED: Mutex<i64> = Mutex::new(0);
+pub static LOOP2_ITERS: Mutex<i64> = Mutex::new(0);
+pub static LOOP2_CHANGED: Mutex<i64> = Mutex::new(0);
+pub static P_NS: Mutex<i64> = Mutex::new(0);
+pub static P_NS2: Mutex<i64> = Mutex::new(0);
+pub static P_NSMAX: Mutex<i64> = Mutex::new(0);
+pub static P_ORDER: Mutex<i64> = Mutex::new(0);
+pub static P_ASSIGNED: Mutex<i64> = Mutex::new(0);
+pub static PROMOTE_CHANGED: Mutex<i64> = Mutex::new(0);
+pub static PROMOTE_CALLS: Mutex<i64> = Mutex::new(0);
+pub static RETARGET_CAND: Mutex<i64> = Mutex::new(0);
+pub static RETARGET_DONE: Mutex<i64> = Mutex::new(0);
+pub static REG_DEAD: Mutex<i64> = Mutex::new(0);
+pub fn now_s() -> f64 {
+    match std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_secs_f64(), Err(_) => 0.0,
+    }
+}
+pub fn t_record(name: &str, dt: f64) {
+    { let mut acc = T_ACC.lock();
+      let mut found = false;
+      let mut i: usize = 0;
+      while i < acc.len() {
+          if acc[i].0 == name { acc[i].1 += dt; found = true; }
+          i += 1;
+      }
+      if !found { acc.push((String::from(name), dt)); } }
+    let mut calls = T_CALLS.lock();
+    let c = match calls.get(name) { Some(v) => *v, None => 0 };
+    calls.insert(String::from(name), c + 1);
+}
+pub fn p_mark(name: &str) {
+    if timing() {
+        let now = now_s();
+        let dt = now - *P_T0.lock();
+        t_record(name, dt);
+        *P_T0.lock() = now;
+    }
+}
+pub fn incr(c: &Mutex<i64>) { *c.lock() += 1; }
+
+// ---- registers (107-141) ----
+pub fn fam_names() -> Vec<Vec<String>> {
+    let raw: Vec<Vec<&str>> = vec![
+        vec![sa_base::__INTERN_17, sa_base::__INTERN_2288, "ax", "al"], vec![sa_base::__INTERN_1934, "ebx", "bx", "bl"],
+        vec![sa_base::__INTERN_69, sa_base::__INTERN_2174, "cx", "cl"], vec![sa_base::__INTERN_680, sa_base::__INTERN_2289, "dx", "dl"],
+        vec![sa_base::__INTERN_1407, "esi", "si", "sil"], vec![sa_base::__INTERN_891, "edi", "di", "dil"],
+        vec![sa_base::__INTERN_1867, "r8d", "r8w", "r8b"], vec![sa_base::__INTERN_1933, "r9d", "r9w", "r9b"],
+        vec![sa_base::__INTERN_2066, sa_base::__INTERN_2368, "r10w", "r10b"],
+        vec![sa_base::__INTERN_2194, sa_base::__INTERN_2369, "r11w", "r11b"],
+        vec![sa_base::__INTERN_2299, "r12d", "r12w", "r12b"],
+        vec![sa_base::__INTERN_2300, "r13d", "r13w", "r13b"],
+        vec![sa_base::__INTERN_2301, "r14d", "r14w", "r14b"],
+        vec![sa_base::__INTERN_2302, "r15d", "r15w", "r15b"],
+    ];
+    let mut out: Vec<Vec<String>> = Vec::new();
+    let mut i: usize = 0;
+    while i < raw.len() {
+        let mut row: Vec<String> = Vec::new();
+        let mut j: usize = 0;
+        while j < raw[i].len() { row.push(String::from(raw[i][j])); j += 1; }
+        out.push(row); i += 1;
+    }
+    out
+}
+pub fn fam_name(f: i64, z: i64) -> String {
+    fam_names()[f as usize][z as usize].clone()
+}
+pub const F_RBP: i64 = 14;
+pub const F_RSP: i64 = 15;
+pub const NFAM: i64 = 16;
+pub const ALL_REGS: i64 = (1 << NFAM) - 1;
+pub fn bit(f: i64) -> i64 { 1i64 << f }
+pub fn reg_of(s: &str) -> Option<(i64, i64)> {
+    let fams = fam_names();
+    let mut f: usize = 0;
+    while f < fams.len() {
+        let mut k: usize = 0;
+        while k < fams[f].len() {
+            if fams[f][k] == s { return Some((f as i64, k as i64)); }
+            k += 1;
+        }
+        f += 1;
+    }
+    match s {
+        sa_base::__INTERN_1064 | "ebp" | sa_base::__INTERN_2169 | "bpl" => Some((F_RBP, 4)),
+        sa_base::__INTERN_1408 | "esp" | "sp" | "spl" => Some((F_RSP, 4)),
+        "ah" => Some((0, 4)), "bh" => Some((1, 4)),
+        "ch" => Some((2, 4)), "dh" => Some((3, 4)),
+        _ => None,
+    }
+}
+pub static FULL64_MEMO: LazyLock<Mutex<HashMap<String, bool>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+pub fn is_full64(s: &str) -> bool {
+    let hit = { FULL64_MEMO.lock().get(s).cloned() };
+    match hit {
+        Some(b) => b,
+        None => {
+            let b = match reg_of(s) {
+                Some((f, 0)) => f < 14, _ => false,
+            };
+            FULL64_MEMO.lock().insert(String::from(s), b);
+            b
+        }
+    }
+}
+pub fn is_ident_start(c: u8) -> bool { c >= b'a' && c <= b'z' }
+pub fn is_ident(c: u8) -> bool {
+    (c >= b'a' && c <= b'z') || (c >= b'0' && c <= b'9')
+}
+pub fn sub(s: &str, a: usize, b: usize) -> String {
+    String::from_utf8_lossy(&s.as_bytes()[a..b]).into_owned()
+}
+
+// ---- operand memos (148-167, 300-321, 363-374) ----
+pub static REGS_MEMO: LazyLock<Mutex<HashMap<String, i64>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+pub static SLOT_MEMO: LazyLock<Mutex<HashMap<String, Option<i64>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+pub static SLOT_EXACT_MEMO: LazyLock<Mutex<HashMap<String, Option<i64>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+pub fn regs_of_uncached(o: &str) -> i64 {
+    let b = o.as_bytes();
+    let mut m: i64 = 0;
+    let mut i: usize = 0;
+    while i < b.len() {
+        if is_ident_start(b[i]) && (i == 0 || !is_ident(b[i - 1])) {
+            let mut j = i;
+            while j < b.len() && is_ident(b[j]) { j += 1; }
+            match reg_of(&sub(o, i, j)) {
+                Some((f, _)) => m |= bit(f), None => {}
+            }
+            i = j;
+        } else { i += 1; }
+    }
+    m
+}
+pub fn regs_of(o: &str) -> i64 {
+    let hit = { REGS_MEMO.lock().get(o).cloned() };
+    match hit {
+        Some(m) => m,
+        None => {
+            let m = regs_of_uncached(o);
+            REGS_MEMO.lock().insert(String::from(o), m);
+            m
+        }
+    }
+}
+
+// ---- lines (179-279) ----
+#[derive(Clone, Copy)]
+pub struct Opinfo {
+    pub o_regs: i64, pub o_slot: i64, pub o_slot_exact: i64,
+    pub o_slot_tail: i64, pub o_fam: i64, pub o_sz: i64,
+    pub o_mem: bool, pub o_size: i64, pub o_qword: bool,
+    pub o_zero_off: i64,
+}
+#[derive(Clone, PartialEq, Drop)]
+pub enum Kind {
+    KOk, KCall, KEnd, KJmp(String), KJcc(String), KUnk, KLab, KRaw,
+}
+#[derive(Clone, Drop)]
+pub struct Line {
+    pub uid: i64,
+    pub tag: i64, // 0 Lab, 1 Ins, 2 Raw
+    pub name: String, // Lab name
+    pub raw_line: String, // Lab/Raw original text
+    pub op: String,
+    pub ops: Vec<String>,
+    pub raw: Option<String>,
+    pub rw_cache: Option<(i64, i64, Kind)>,
+}
+pub static UID: Mutex<i64> = Mutex::new(0);
+pub fn fresh_uid() -> i64 { let mut u = UID.lock(); *u += 1; *u }
+pub fn lab_line(name: String, raw: String) -> Line {
+    Line { uid: fresh_uid(), tag: 0, name, raw_line: raw,
+           op: String::new(), ops: Vec::new(), raw: None,
+           rw_cache: None }
+}
+pub fn raw_line(raw: String) -> Line {
+    Line { uid: fresh_uid(), tag: 2, name: String::new(),
+           raw_line: raw, op: String::new(), ops: Vec::new(),
+           raw: None, rw_cache: None }
+}
+pub fn ins_line(op: String, ops: Vec<String>, raw: Option<String>) -> Line {
+    Line { uid: fresh_uid(), tag: 1, name: String::new(),
+           raw_line: String::new(), op, ops, raw, rw_cache: None }
+}
+pub fn mk(op: &str, ops: Vec<String>) -> Line {
+    ins_line(String::from(op), ops, None)
+}
+pub fn is_lab(l: &Line) -> bool { l.tag == 0 }
+pub fn is_ins(l: &Line) -> bool { l.tag == 1 }
+pub fn is_raw(l: &Line) -> bool { l.tag == 2 }
+pub fn ops2(a: &str, b: &str) -> Vec<String> {
+    vec![String::from(a), String::from(b)]
+}
+pub fn rename_regs(o: &str, x: &Opinfo, suba: &Vec<i64>,
+               sub_mask: i64) -> Option<String> {
+    if x.o_fam >= 0 {
+        if x.o_sz < 4 && suba[x.o_fam as usize] >= 0 {
+            return Some(fam_name(suba[x.o_fam as usize], x.o_sz));
+        }
+        return None;
+    }
+    if x.o_regs & sub_mask == 0 { return None; }
+    let b = o.as_bytes();
+    let mut out = String::new();
+    let mut i: usize = 0;
+    let mut changed = false;
+    while i < b.len() {
+        if is_ident_start(b[i]) && (i == 0 || !is_ident(b[i - 1])) {
+            let mut j = i;
+            while j < b.len() && is_ident(b[j]) { j += 1; }
+            let w = sub(o, i, j);
+            match reg_of(&w) {
+                Some((f, k)) if k < 4 && suba[f as usize] >= 0 => {
+                    out.push_str(&fam_name(suba[f as usize], k));
+                    changed = true;
+                }
+                _ => out.push_str(&w),
+            }
+            i = j;
+        } else {
+            out.push(b[i] as char);
+            i += 1;
+        }
+    }
+    if changed { Some(out) } else { None }
+}
+pub fn trim(s: &str) -> String { String::from(s.trim()) }
+pub fn split_ops(s: &str) -> Vec<String> {
+    let b = s.as_bytes();
+    let mut acc: Vec<String> = Vec::new();
+    let mut depth: i64 = 0;
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while i <= b.len() {
+        if i == b.len() || (b[i] == b',' && depth == 0) {
+            let mut lo = start;
+            let mut hi = i;
+            while lo < hi && (b[lo] == b' ' || b[lo] == b'\t') { lo += 1; }
+            while hi > lo && (b[hi - 1] == b' ' || b[hi - 1] == b'\t') {
+                hi -= 1;
+            }
+            if hi > lo { acc.push(sub(s, lo, hi)); }
+            start = i + 1;
+        } else if b[i] == b'[' { depth += 1; }
+        else if b[i] == b']' { depth -= 1; }
+        i += 1;
+    }
+    acc
+}
+pub fn index_from(s: &str, from: usize, c: u8) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut i = from;
+    while i < b.len() {
+        if b[i] == c { return Some(i); }
+        i += 1;
+    }
+    None
+}
+pub fn parse_line(l: &str) -> Line {
+    let b = l.as_bytes();
+    let mut i0: usize = 0;
+    let mut i1: usize = b.len();
+    while i0 < i1 && (b[i0] == b' ' || b[i0] == b'\t' || b[i0] == b'\n') {
+        i0 += 1;
+    }
+    while i1 > i0 && (b[i1 - 1] == b' ' || b[i1 - 1] == b'\t'
+                      || b[i1 - 1] == b'\n') { i1 -= 1; }
+    let n = i1 - i0;
+    if n == 0 || b[i0] == b'#' { return raw_line(String::from(l)); }
+    if b[i1 - 1] == b':'
+        && (match index_from(l, i0, b' ') {
+            Some(i) => i >= i1, None => true,
+        }) {
+        return lab_line(sub(l, i0, i1 - 1), String::from(l));
+    }
+    if b[i0] == b'.' { return raw_line(String::from(l)); }
+    if match index_from(l, i0, b'"') {
+        Some(i) => i < i1, None => false,
+    } { return raw_line(String::from(l)); }
+    let mut stop = match index_from(l, i0, b'#') {
+        Some(i) if i < i1 => i, _ => i1,
+    };
+    while stop > i0 && b[stop - 1] == b' ' { stop -= 1; }
+    match index_from(l, i0, b' ') {
+        Some(i) if i < stop => {
+            let op = sub(l, i0, i);
+            let rest = sub(l, i + 1, stop);
+            ins_line(op, split_ops(&rest), Some(String::from(l)))
+        }
+        _ => ins_line(sub(l, i0, stop), Vec::new(),
+                      Some(String::from(l))),
+    }
+}
+pub fn render(l: &Line) -> String {
+    if l.tag != 1 { return l.raw_line.clone(); }
+    match &l.raw {
+        Some(r) => r.clone(),
+        None => {
+            if l.ops.is_empty() { format!("    {}", l.op) }
+            else { format!("    {} {}", l.op, l.ops.join(sa_base::__INTERN_85)) }
+        }
+    }
+}
+
+// ---- slots (283-321) ----
+pub fn find_sub(s: &str, p: &str) -> Option<usize> {
+    let (sb, pb) = (s.as_bytes(), p.as_bytes());
+    if pb.len() > sb.len() { return None; }
+    let mut i: usize = 0;
+    while i + pb.len() <= sb.len() {
+        let mut k: usize = 0;
+        while k < pb.len() && sb[i + k] == pb[k] { k += 1; }
+        if k >= pb.len() { return Some(i); }
+        i += 1;
+    }
+    None
+}
+// OCaml int_of_string / _opt: optional sign, 0x/0o/0b, underscores
+// between digits (and after prefix), 63-bit range.
+pub fn parse_ocaml_int(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.is_empty() { return None; }
+    let mut i: usize = 0;
+    let mut neg = false;
+    if b[0] == b'-' { neg = true; i = 1; }
+    else if b[0] == b'+' { i = 1; }
+    if i >= b.len() { return None; }
+    let mut radix: i64 = 10;
+    if i + 1 < b.len() && b[i] == b'0'
+        && (b[i + 1] == b'x' || b[i + 1] == b'X') {
+        radix = 16; i += 2;
+    } else if i + 1 < b.len() && b[i] == b'0'
+        && (b[i + 1] == b'o' || b[i + 1] == b'O') {
+        radix = 8; i += 2;
+    } else if i + 1 < b.len() && b[i] == b'0'
+        && (b[i + 1] == b'b' || b[i + 1] == b'B') {
+        radix = 2; i += 2;
+    }
+    if i < b.len() && b[i] == b'_' { i += 1; }
+    if i >= b.len() { return None; }
+    let mut v: i64 = 0;
+    let mut any = false;
+    let mut prev_us = false;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'_' {
+            if !any || prev_us { return None; }
+            prev_us = true; i += 1; continue;
+        }
+        let d = if c >= b'0' && c <= b'9' { (c - b'0') as i64 }
+            else if c >= b'a' && c <= b'f' { (c - b'a') as i64 + 10 }
+            else if c >= b'A' && c <= b'F' { (c - b'A') as i64 + 10 }
+            else { return None; };
+        if d >= radix { return None; }
+        // 63-bit OCaml int bound
+        if v > ((1i64 << 62) - 1 - d) / radix { return None; }
+        v = v * radix + d;
+        any = true; prev_us = false; i += 1;
+    }
+    if !any || prev_us { return None; }
+    Some(if neg { -v } else { v })
+}
+pub fn slot_in_uncached(o: &str) -> Option<i64> {
+    match find_sub(o, sa_base::__INTERN_1503) {
+        None => None,
+        Some(i) => {
+            let b = o.as_bytes();
+            let mut j = i + 5;
+            while j < b.len() && b[j] >= b'0' && b[j] <= b'9' { j += 1; }
+            if j < b.len() && b[j] == b']' && j > i + 5 {
+                parse_ocaml_int(&sub(o, i + 5, j))
+            } else { None }
+        }
+    }
+}
+pub fn slot_in(o: &str) -> Option<i64> {
+    let hit = { SLOT_MEMO.lock().get(o).cloned() };
+    match hit {
+        Some(v) => v,
+        None => {
+            let v = slot_in_uncached(o);
+            SLOT_MEMO.lock().insert(String::from(o), v);
+            v
+        }
+    }
+}
+pub fn slot_exact_uncached(o: &str) -> Option<i64> {
+    let pre = sa_base::__INTERN_2262;
+    let o2 = if o.len() > pre.len() && &o[0..pre.len()] == pre {
+        sub(o, pre.len(), o.len())
+    } else { String::from(o) };
+    if o2.len() > 6 && &o2[0..5] == sa_base::__INTERN_1503
+        && o2.as_bytes()[o2.len() - 1] == b']' {
+        slot_in(&o2)
+    } else { None }
+}
+pub fn slot_exact(o: &str) -> Option<i64> {
+    let hit = { SLOT_EXACT_MEMO.lock().get(o).cloned() };
+    match hit {
+        Some(v) => v,
+        None => {
+            let v = slot_exact_uncached(o);
+            SLOT_EXACT_MEMO.lock().insert(String::from(o), v);
+            v
+        }
+    }
+}
+pub fn starts(p: &str, s: &str) -> bool {
+    s.len() >= p.len() && &s.as_bytes()[0..p.len()] == p.as_bytes()
+}
+
+// ---- opinfo (328-391) ----
+pub fn compute_opinfo(o: &str) -> Opinfo {
+    let b = o.as_bytes();
+    let n = b.len();
+    let slot_tail = match index_from(o, 0, b'[') {
+        Some(i) if n >= i + 7 && b[n - 1] == b']'
+            && b[i + 1] == b'r' && b[i + 2] == b'b'
+            && b[i + 3] == b'p' && b[i + 4] == b'-' => {
+            let mut j = i + 5;
+            while j < n - 1 && b[j] >= b'0' && b[j] <= b'9' { j += 1; }
+            if j == n - 1 && j > i + 5 {
+                match parse_ocaml_int(&sub(o, i + 5, j)) {
+                    Some(v) => v, None => -1,
+                }
+            } else { -1 }
+        }
+        _ => -1,
+    };
+    let (fam, sz) = match reg_of(o) {
+        Some((f, k)) => (f, k), None => (-1, -1),
+    };
+    Opinfo {
+        o_regs: regs_of(o),
+        o_slot: match slot_in(o) { Some(v) => v, None => -1 },
+        o_slot_exact: match slot_exact(o) { Some(v) => v, None => -1 },
+        o_slot_tail: slot_tail,
+        o_fam: fam, o_sz: sz,
+        o_mem: o.contains('['),
+        o_size: if starts(sa_base::__INTERN_2262, o) { 0 }
+            else if starts("dword ptr ", o) { 1 }
+            else if starts(sa_base::__INTERN_2314, o) { 2 }
+            else if starts(sa_base::__INTERN_2285, o) { 3 }
+            else if starts("[", o) { -2 } else { -1 },
+        o_qword: starts(sa_base::__INTERN_1622, o),
+        o_zero_off: if o == "qword ptr [rax]" { 0 }
+            else if starts("qword ptr [rax+", o) && n > 0
+                && b[n - 1] == b']' {
+                match parse_ocaml_int(&sub(o, 15, n - 1)) {
+                    Some(k) => k, None => -1,
+                }
+            } else { -1 },
+    }
+}
+pub static OPINFO_MEMO: LazyLock<Mutex<HashMap<String, Opinfo>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+pub fn opinfo_of(o: &str) -> Opinfo {
+    let hit = { OPINFO_MEMO.lock().get(o).cloned() };
+    match hit {
+        Some(v) => v,
+        None => {
+            let v = compute_opinfo(o);
+            OPINFO_MEMO.lock().insert(String::from(o), v);
+            v
+        }
+    }
+}
+pub fn info_of(l: &Line) -> Vec<Opinfo> {
+    let mut out: Vec<Opinfo> = Vec::new();
+    let mut i: usize = 0;
+    while i < l.ops.len() { out.push(opinfo_of(&l.ops[i])); i += 1; }
+    out
+}
+pub fn full64_info(x: &Opinfo) -> bool {
+    x.o_sz == 0 && x.o_fam >= 0 && x.o_fam < 14
+}
+
+// ---- register effects (393-518) ----
+pub fn is_pk_jmp(op: &str, ops: &Vec<String>) -> bool {
+    op == sa_base::__INTERN_1511 && ops.len() == 1 && starts("sa_pk_", &ops[0])
+}
+pub fn arg_regs() -> i64 {
+    bit(0) | bit(2) | bit(3) | bit(4) | bit(5) | bit(6) | bit(7)
+        | bit(F_RSP)
+}
+pub fn caller_saved() -> i64 {
+    bit(0) | bit(2) | bit(3) | bit(4) | bit(5) | bit(6) | bit(7)
+        | bit(8) | bit(9)
+}
+pub fn cs_fams() -> i64 { bit(1) | bit(10) | bit(11) | bit(12) | bit(13) }
+pub fn str_mem(xs: &Vec<&str>, x: &str) -> bool {
+    let mut i: usize = 0;
+    while i < xs.len() { if xs[i] == x { return true; } i += 1; }
+    false
+}
+pub fn is_mov_op(op: &str) -> bool {
+    str_mem(&vec![sa_base::__INTERN_217, sa_base::__INTERN_1861, sa_base::__INTERN_2259, sa_base::__INTERN_2187, sa_base::__INTERN_1406], op)
+}
+pub fn reg_rw_uncached(labels: &HashMap<String, i64>,
+                   l: &Line) -> (i64, i64, Kind) {
+    if l.tag == 0 { return (0, 0, Kind::KLab); }
+    if l.tag == 2 { return (0, 0, Kind::KRaw); }
+    let op = l.op.as_str();
+    let ops = &l.ops;
+    let info = info_of(l);
+    let nops = ops.len();
+    let cs = cs_preserve_all();
+    if op == sa_base::__INTERN_2076 && nops == 2 && ops[0] == sa_base::__INTERN_933
+        && ops[1] == sa_base::__INTERN_933 { return (0, 0, Kind::KOk); }
+    if (op == sa_base::__INTERN_1702 || op == sa_base::__INTERN_1860) && nops == 2
+        && ops[1] == sa_base::__INTERN_933 && info[0].o_mem {
+        return (info[0].o_regs, 0, Kind::KOk);
+    }
+    if op == sa_base::__INTERN_1094 && nops == 1
+        && (starts(sa_base::__INTERN_1912, &ops[0])
+            || starts(sa_base::__INTERN_2016, &ops[0])) {
+        return (bit(0) | bit(9), 0, Kind::KOk);
+    }
+    if op == sa_base::__INTERN_1094 {
+        if cs && nops == 1 && !starts(sa_base::__INTERN_2327, &ops[0]) {
+            return ((arg_regs() & !bit(0)) | regs_of(&ops[0]),
+                    caller_saved(), Kind::KCall);
+        }
+        return (arg_regs(), caller_saved(), Kind::KCall);
+    }
+    if cs && op == "rep" && nops == 1
+        && (ops[0] == "movsb" || ops[0] == "movsq"
+            || ops[0] == "stosb" || ops[0] == "stosq") {
+        let st = ops[0] == "stosb" || ops[0] == "stosq";
+        return (bit(5) | bit(4) | bit(2) | (if st { bit(0) } else { 0 }),
+                bit(5) | bit(4) | bit(2), Kind::KOk);
+    }
+    if cs && (op == sa_base::__INTERN_1860 || op == sa_base::__INTERN_2364) && nops == 2
+        && !info[0].o_mem && !ops[1].contains('[') {
+        match (reg_of(&ops[0]), reg_of(&ops[1])) {
+            (Some((f, k)), None) if (k == 0 || k == 1) && f < 14 =>
+                return (0, bit(f), Kind::KOk),
+            (None, Some((f, k))) if (k == 0 || k == 1) && f < 14 =>
+                return (bit(f), 0, Kind::KOk),
+            _ => return (ALL_REGS, 0, Kind::KUnk),
+        }
+    }
+    if cs && op == sa_base::__INTERN_1062 && nops == 0 {
+        return (bit(F_RBP), bit(F_RBP) | bit(F_RSP), Kind::KOk);
+    }
+    if cs && (op == sa_base::__INTERN_459 || op == sa_base::__INTERN_1142) && nops == 1
+        && (match reg_of(&ops[0]) { Some((_, 0)) => true, _ => false }) {
+        let (f, _) = match reg_of(&ops[0]) {
+            Some(v) => v, None => (0, 0),
+        };
+        if op == sa_base::__INTERN_459 {
+            return (bit(f) | bit(F_RSP), bit(F_RSP), Kind::KOk);
+        }
+        return (bit(F_RSP), bit(f) | bit(F_RSP), Kind::KOk);
+    }
+    if cs && op == sa_base::__INTERN_1515 && nops == 0 {
+        return ((if ret_void() { 0 } else { bit(0) | bit(3) })
+                | cs_fams() | bit(F_RBP) | bit(F_RSP), 0, Kind::KEnd);
+    }
+    if op == "syscall" {
+        return (bit(0) | bit(5) | bit(4) | bit(3) | bit(8) | bit(6)
+                | bit(7), bit(0) | bit(2) | bit(9), Kind::KCall);
+    }
+    if op == sa_base::__INTERN_1515 || op == "ud2" { return (ALL_REGS, 0, Kind::KEnd); }
+    if op == sa_base::__INTERN_1511 && nops == 1 && starts("sa_pk_", &ops[0]) {
+        return (0, 0, Kind::KEnd);
+    }
+    if !op.is_empty() && op.as_bytes()[0] == b'j' {
+        if nops == 1 && labels.contains_key(&ops[0]) {
+            if op == sa_base::__INTERN_1511 { return (0, 0, Kind::KJmp(ops[0].clone())); }
+            return (0, 0, Kind::KJcc(ops[0].clone()));
+        }
+        return (ALL_REGS, 0, Kind::KEnd);
+    }
+    if nops == 0 { return (ALL_REGS, 0, Kind::KUnk); }
+    let mut r: i64 = 0;
+    let mut k: usize = 1;
+    while k < nops { r |= info[k].o_regs; k += 1; }
+    let dmem = info[0].o_mem;
+    if dmem { r |= info[0].o_regs; }
+    let dreg: Option<(i64, i64)> = if info[0].o_fam >= 0 {
+        Some((info[0].o_fam, info[0].o_sz))
+    } else { None };
+    if is_mov_op(op) && nops == 2 {
+        if dmem { return (r, 0, Kind::KOk); }
+        match dreg {
+            Some((f, kk)) if kk < 4 => {
+                let r2 = if kk >= 2 { r | bit(f) } else { r };
+                return (r2, bit(f), Kind::KOk);
+            }
+            _ => return (ALL_REGS, 0, Kind::KUnk),
+        }
+    }
+    if (op == sa_base::__INTERN_1508 || op == sa_base::__INTERN_800) && nops == 2 {
+        return (r | info[0].o_regs, 0, Kind::KOk);
+    }
+    let alu2 = vec![sa_base::__INTERN_1140, sa_base::__INTERN_908, sa_base::__INTERN_1234, sa_base::__INTERN_1931, sa_base::__INTERN_1550, "adc", "sbb",
+                    sa_base::__INTERN_2071, sa_base::__INTERN_2072, sa_base::__INTERN_2202, "rol", "ror"];
+    let un1 = vec![sa_base::__INTERN_2296, sa_base::__INTERN_2298, "inc", "dec"];
+    if (str_mem(&alu2, op) && nops == 2)
+        || (str_mem(&un1, op) && nops == 1)
+        || (op == sa_base::__INTERN_2011 && nops == 2)
+        || (starts(sa_base::__INTERN_2343, op) && nops == 2) {
+        if dmem { return (r, 0, Kind::KOk); }
+        match dreg {
+            Some((f, kk)) if kk < 4 =>
+                return (r | bit(f), bit(f), Kind::KOk),
+            _ => return (ALL_REGS, 0, Kind::KUnk),
+        }
+    }
+    if op == sa_base::__INTERN_2011 && nops == 3 && !dmem {
+        match dreg {
+            Some((f, kk)) if kk < 2 => return (r, bit(f), Kind::KOk),
+            _ => return (ALL_REGS, 0, Kind::KUnk),
+        }
+    }
+    if starts("set", op) && nops == 1 {
+        if dmem { return (r, 0, Kind::KOk); }
+        match dreg {
+            Some((f, kk)) if kk < 4 =>
+                return (bit(f), bit(f), Kind::KOk),
+            _ => return (ALL_REGS, 0, Kind::KUnk),
+        }
+    }
+    (ALL_REGS, 0, Kind::KUnk)
+}
+pub fn reg_rw(labels: &HashMap<String, i64>,
+          l: &mut Line) -> (i64, i64, Kind) {
+    if l.tag != 1 {
+        if l.tag == 0 { return (0, 0, Kind::KLab); }
+        return (0, 0, Kind::KRaw);
+    }
+    match &l.rw_cache {
+        Some(v) => v.clone(),
+        None => {
+            let v = reg_rw_uncached(labels, l);
+            l.rw_cache = Some(v.clone());
+            v
+        }
+    }
+}
+pub fn label_index(a: &Vec<Line>) -> HashMap<String, i64> {
+    let mut t: HashMap<String, i64> = HashMap::new();
+    let mut i: usize = 0;
+    while i < a.len() {
+        if a[i].tag == 0 { t.insert(a[i].name.clone(), i as i64); }
+        i += 1;
+    }
+    t
+}
+pub fn succs(labels: &HashMap<String, i64>, kinds: &Vec<Kind>,
+         i: usize, n: usize) -> Vec<usize> {
+    match &kinds[i] {
+        Kind::KJmp(l) => vec![labels[l] as usize],
+        Kind::KEnd => Vec::new(),
+        Kind::KJcc(l) => vec![labels[l] as usize, i + 1],
+        _ => if i + 1 < n { vec![i + 1] } else { Vec::new() },
+    }
+}
+pub fn preds_of(labels: &HashMap<String, i64>, kinds: &Vec<Kind>,
+            n: usize) -> Vec<Vec<usize>> {
+    let mut preds: Vec<Vec<usize>> = Vec::new();
+    let mut i: usize = 0;
+    while i < n { preds.push(Vec::new()); i += 1; }
+    i = 0;
+    while i < n {
+        match &kinds[i] {
+            Kind::KJmp(l) => {
+                let s = labels[l] as usize;
+                preds[s].insert(0, i);
+            }
+            Kind::KEnd => {}
+            Kind::KJcc(l) => {
+                let s = labels[l] as usize;
+                preds[s].insert(0, i);
+                if i + 1 < n { preds[i + 1].insert(0, i); }
+            }
+            _ => if i + 1 < n { preds[i + 1].insert(0, i); },
+        }
+        i += 1;
+    }
+    preds
+}
+
+
+// ---- slot bitsets (553-569) ----
+pub fn words_of(nbits: i64) -> usize { ((nbits + 61) / 62) as usize }
+pub fn bit_set(a: &mut Vec<i64>, base: usize, i: i64) {
+    let idx = base + (i / 62) as usize;
+    a[idx] |= 1i64 << (i % 62);
+}
+pub fn bit_clr(a: &mut Vec<i64>, base: usize, i: i64) {
+    let idx = base + (i / 62) as usize;
+    a[idx] &= !(1i64 << (i % 62));
+}
+pub fn bit_mem(a: &Vec<i64>, base: usize, i: i64) -> bool {
+    a[base + (i / 62) as usize] & (1i64 << (i % 62)) != 0
+}
+pub fn iter_set_bits(w0: i64) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec::new();
+    let mut w = w0;
+    while w != 0 {
+        let lb = w & (-w);
+        // lowbit index (557-559 table)
+        let mut k: i64 = 0;
+        while k <= 61 && (1i64 << k) != lb { k += 1; }
+        out.push(k);
+        w ^= lb;
+    }
+    out
+}
+
+// ---- register liveness (571-606) ----
+// Returns (rw, kinds, live_in); live_out via live_out_of.
+pub fn reg_live(a: &mut Vec<Line>, labels: &HashMap<String, i64>)
+    -> (Vec<(i64, i64, Kind)>, Vec<Kind>, Vec<i64>) {
+    let t0 = if timing() { now_s() } else { 0.0 };
+    let n = a.len();
+    let mut rw: Vec<(i64, i64, Kind)> = Vec::new();
+    let mut kinds: Vec<Kind> = Vec::new();
+    let mut i: usize = 0;
+    while i < n {
+        let v = reg_rw(labels, &mut a[i]);
+        kinds.push(v.2.clone());
+        rw.push(v);
+        i += 1;
+    }
+    let mut live: Vec<i64> = vec![0; n];
+    let preds = preds_of(labels, &kinds, n);
+    let mut inq: Vec<bool> = vec![true; n];
+    let mut stack: Vec<usize> = Vec::new();
+    i = 0;
+    while i < n { stack.push(n - 1 - i); i += 1; }
+    // stack head = last pushed in OCaml list terms: List.init
+    // gives [n-1; n-2; ...; 0], hd first. Vec push order above
+    // is [n-1, n-2, ..., 0]; pop from front via index cursor
+    // would be O(n^2); reverse so pop() takes hd first, and
+    // cons pushes append. Equivalent worklist order.
+    stack.reverse();
+    while !stack.is_empty() {
+        let i = match stack.pop() { Some(v) => v, None => 0 };
+        inq[i] = false;
+        let (r, w, _) = rw[i].clone();
+        let lo = live_out_of(labels, &kinds, &live, i, n);
+        let li = (lo & !w) | r;
+        if li != live[i] {
+            live[i] = li;
+            let mut pi: usize = 0;
+            while pi < preds[i].len() {
+                let pr = preds[i][pi];
+                if !inq[pr] { inq[pr] = true; stack.push(pr); }
+                pi += 1;
+            }
+        }
+    }
+    if timing() { t_record("reg_live", now_s() - t0); }
+    (rw, kinds, live)
+}
+pub fn live_out_of(labels: &HashMap<String, i64>, kinds: &Vec<Kind>,
+               live: &Vec<i64>, i: usize, n: usize) -> i64 {
+    match &kinds[i] {
+        Kind::KJmp(l) => live[labels[l] as usize],
+        Kind::KEnd => 0,
+        Kind::KJcc(l) => {
+            if i + 1 >= n { ALL_REGS }
+            else { live[labels[l] as usize] | live[i + 1] }
+        }
+        _ => if i + 1 >= n { ALL_REGS } else { live[i + 1] },
+    }
+}
+
+// ---- zero_pass (610-688) ----
+pub fn zero_off(l: &Line) -> Option<i64> {
+    if l.tag == 1 && l.op == sa_base::__INTERN_217 && l.ops.len() == 2
+        && l.ops[1] == "0" {
+        let k = info_of(l)[0].o_zero_off;
+        if k >= 0 { return Some(k); }
+    }
+    None
+}

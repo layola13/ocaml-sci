@@ -1,0 +1,906 @@
+// sart round17 line5 regen: sa_interp::interp piece 41/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+    pub fn r8_tls_register_conn(&mut self, conn: R8TlsConn) -> i64 {
+        let h = self.fs_next;
+        self.fs_next += 1;
+        let mut g = R8.lock();
+        g.tls_conns.insert((self.nhc_id, h), conn);
+        h
+    }
+
+    pub fn r8_tls_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let iid = self.nhc_id;
+        match name {
+            // ---- config ----
+            sa_base::__INTERN_795 => {
+                if self.nhc_null(name, args, 0)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                self.nhc_store(name, args, 0, PrimType::U64, 0)?;
+                let h = self.fs_next;
+                self.fs_next += 1;
+                let mut g = R8.lock();
+                g.tls_cfgs.insert((iid, h), R8TlsCfg {
+                    server_name: None,
+                    ca_files: Vec::new(),
+                    ca_pem: Vec::new(),
+                    insecure: false,
+                    verify_ss: false,
+                });
+                drop(g);
+                self.nhc_store(name, args, 0, PrimType::U64, h)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_743 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                if h != 0 {
+                    let mut g = R8.lock();
+                    g.tls_cfgs.remove(&(iid, h));
+                }
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_359 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let len = self.nhc_ai(name, args, 2)?;
+                let exists = {
+                    let g = R8.lock();
+                    g.tls_cfgs.contains_key(&(iid, h))
+                };
+                if !exists {
+                    return Ok(TValue::VInt(-22));
+                }
+                if len == 0 {
+                    let mut g = R8.lock();
+                    if let Some(c) =
+                        g.tls_cfgs.get_mut(&(iid, h))
+                    {
+                        c.server_name = None;
+                    }
+                    return Ok(TValue::VInt(0));
+                }
+                if self.nhc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                let v = match self.nhc_bytes(name, args, 1, 2) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(-22)),
+                };
+                let mut g = R8.lock();
+                if let Some(c) = g.tls_cfgs.get_mut(&(iid, h)) {
+                    c.server_name = Some(v);
+                }
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_479 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let len = self.nhc_ai(name, args, 2)?;
+                let exists = {
+                    let g = R8.lock();
+                    g.tls_cfgs.contains_key(&(iid, h))
+                };
+                if !exists || len == 0
+                    || self.nhc_null(name, args, 1)?
+                {
+                    return Ok(TValue::VInt(-22));
+                }
+                let path = match self.nhc_bytes(name, args, 1, 2) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(-22)),
+                };
+                if path.is_empty() || path[0] != b'/' {
+                    return Ok(TValue::VInt(-22));
+                }
+                let mut g = R8.lock();
+                if let Some(c) = g.tls_cfgs.get_mut(&(iid, h)) {
+                    c.ca_files.push(path);
+                }
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_416 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let len = self.nhc_ai(name, args, 2)?;
+                let exists = {
+                    let g = R8.lock();
+                    g.tls_cfgs.contains_key(&(iid, h))
+                };
+                if !exists || len == 0
+                    || self.nhc_null(name, args, 1)?
+                {
+                    return Ok(TValue::VInt(-22));
+                }
+                let pem = match self.nhc_bytes(name, args, 1, 2) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(-22)),
+                };
+                if !r8_pem_validate(&pem) {
+                    return Ok(TValue::VInt(-22));
+                }
+                let mut g = R8.lock();
+                if let Some(c) = g.tls_cfgs.get_mut(&(iid, h)) {
+                    c.ca_pem.push(pem);
+                }
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_172
+            | sa_base::__INTERN_242 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let v = self.nhc_ai(name, args, 1)? != 0;
+                let mut g = R8.lock();
+                match g.tls_cfgs.get_mut(&(iid, h)) {
+                    None => Ok(TValue::VInt(-22)),
+                    Some(c) => {
+                        if name.contains("insecure") {
+                            c.insecure = v;
+                        } else {
+                            c.verify_ss = v;
+                        }
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_618 => {
+                if self.nhc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                self.nhc_store(name, args, 1, PrimType::U64, 0)?;
+                let h = self.nhc_ai(name, args, 0)?;
+                if h == 0 {
+                    Ok(TValue::VInt(-22))
+                } else {
+                    Ok(TValue::VInt(-1))
+                }
+            }
+            sa_base::__INTERN_742 => {
+                let len = self.nhc_ai(name, args, 1)?;
+                if len <= 0 || self.nhc_null(name, args, 0)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                let path = match self.nhc_bytes(name, args, 0, 1) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(-22)),
+                };
+                if path.is_empty() || path[0] != b'/' {
+                    return Ok(TValue::VInt(-22));
+                }
+                match r8_read_file(&path) {
+                    None => Ok(TValue::VInt(-5)),
+                    Some(pem) => {
+                        if r8_pem_certs(&pem).is_empty() {
+                            Ok(TValue::VInt(-5))
+                        } else {
+                            let mut g = R8.lock();
+                            g.global_ca_files.push(path);
+                            Ok(TValue::VInt(0))
+                        }
+                    }
+                }
+            }
+            // ---- client connect family ----
+            sa_base::__INTERN_206
+            | sa_base::__INTERN_617
+            | sa_base::__INTERN_850
+            | sa_base::__INTERN_207
+            | sa_base::__INTERN_168 => {
+                let shaped = name.contains("shaped");
+                let start = name.ends_with("start_tls");
+                let out_i: usize = if shaped {
+                    5
+                } else if name == sa_base::__INTERN_206 {
+                    3
+                } else {
+                    4
+                };
+                if self.nhc_null(name, args, out_i)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                self.nhc_store(name, args, out_i, PrimType::U64,
+                               0)?;
+                let host_i: usize = if start { 1 } else { 0 };
+                let host_len = self.nhc_ai(name, args, host_i + 1)?;
+                if host_len <= 0
+                    || self.nhc_null(name, args, host_i)?
+                {
+                    return Ok(TValue::VInt(-22));
+                }
+                let host = match self.nhc_bytes(
+                    name, args, host_i, host_i + 1)
+                {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(-22)),
+                };
+                let eff: R8EffCfg = if shaped {
+                    let plen = self.nhc_ai(name, args, 4)?;
+                    if plen < 0
+                        || (plen > 0
+                            && self.nhc_null(name, args, 3)?)
+                    {
+                        return Ok(TValue::VInt(-22));
+                    }
+                    let profile: Vec<u8> = if plen == 0 {
+                        Vec::new()
+                    } else {
+                        match self.nhc_bytes(name, args, 3, 4) {
+                            Ok(v) => v,
+                            Err(_) => {
+                                return Ok(TValue::VInt(-22));
+                            }
+                        }
+                    };
+                    match r8_shaped_cfg(&host, &profile) {
+                        Ok(e) => e,
+                        Err(code) => return Ok(TValue::VInt(code)),
+                    }
+                } else if name == sa_base::__INTERN_206 {
+                    match r8_eff_from_config(
+                        &host,
+                        &R8TlsCfg {
+                            server_name: None,
+                            ca_files: Vec::new(),
+                            ca_pem: Vec::new(),
+                            insecure: false,
+                            verify_ss: false,
+                        })
+                    {
+                        Ok(e) => e,
+                        Err(code) => return Ok(TValue::VInt(code)),
+                    }
+                } else {
+                    let ch = self.nhc_ai(name, args, 3)?;
+                    if ch == 0 {
+                        match r8_eff_from_config(
+                            &host,
+                            &R8TlsCfg {
+                                server_name: None,
+                                ca_files: Vec::new(),
+                                ca_pem: Vec::new(),
+                                insecure: false,
+                                verify_ss: false,
+                            })
+                        {
+                            Ok(e) => e,
+                            Err(code) => {
+                                return Ok(TValue::VInt(code));
+                            }
+                        }
+                    } else {
+                        let cfg: Option<R8TlsCfg> = {
+                            let g = R8.lock();
+                            g.tls_cfgs.get(&(iid, ch)).cloned()
+                        };
+                        match cfg {
+                            None => return Ok(TValue::VInt(-22)),
+                            Some(c) => {
+                                match r8_eff_from_config(&host, &c)
+                                {
+                                    Ok(e) => e,
+                                    Err(code) => {
+                                        return Ok(
+                                            TValue::VInt(code));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                let fd: i32 = if start {
+                    let raw = self.nhc_ai(name, args, 0)?;
+                    if raw < 0 {
+                        return Ok(TValue::VInt(-22));
+                    }
+                    if !r8_set_sock_timeout(raw as i32,
+                                             eff.timeout_ms)
+                    {
+                        return Ok(TValue::VInt(-22));
+                    }
+                    raw as i32
+                } else {
+                    let port = self.nhc_ai(name, args, 2)?;
+                    if port <= 0 || port > 65535 {
+                        return Ok(TValue::VInt(-22));
+                    }
+                    match r8_dial(&host, port, eff.timeout_ms) {
+                        Err(code) => return Ok(TValue::VInt(code)),
+                        Ok(stream) => {
+                            let f = r8_stream_fd(&stream);
+                            let d = unsafe { dup(f) };
+                            drop(stream);
+                            if d < 0 {
+                                return Ok(TValue::VInt(-5));
+                            }
+                            d
+                        }
+                    }
+                };
+                match r8_tls_handshake_client(fd, &eff) {
+                    Err(code) => {
+                        unsafe { close(fd) };
+                        Ok(TValue::VInt(code))
+                    }
+                    Ok(conn) => {
+                        let h = self.r8_tls_register_conn(conn);
+                        self.nhc_store(name, args, out_i,
+                                       PrimType::U64, h)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            // ---- server ctx ----
+            sa_base::__INTERN_796
+            | sa_base::__INTERN_499 => {
+                let memory = name.ends_with("create_memory");
+                if self.nhc_null(name, args, 4)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                self.nhc_store(name, args, 4, PrimType::U64, 0)?;
+                let clen = self.nhc_ai(name, args, 1)?;
+                let klen = self.nhc_ai(name, args, 3)?;
+                if self.nhc_null(name, args, 0)?
+                    || self.nhc_null(name, args, 2)?
+                    || clen < 0 || klen < 0
+                {
+                    return Ok(TValue::VInt(-22));
+                }
+                let cert_in = match self.nhc_bytes(name, args, 0, 1)
+                {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(-22)),
+                };
+                let key_in = match self.nhc_bytes(name, args, 2, 3)
+                {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(-22)),
+                };
+                let (cert_pem, key_pem): (Vec<u8>, Vec<u8>) =
+                    if memory {
+                        if cert_in.is_empty() || key_in.is_empty()
+                            || !r8_pem_validate(&cert_in)
+                            || !r8_key_pem_present(&key_in)
+                        {
+                            return Ok(TValue::VInt(-22));
+                        }
+                        (cert_in, key_in)
+                    } else {
+                        if clen >= 4096 || klen >= 4096 {
+                            return Ok(TValue::VInt(-22));
+                        }
+                        let cp = match r8_read_file(&cert_in) {
+                            Some(v) => v,
+                            None => return Ok(TValue::VInt(-5)),
+                        };
+                        let kp = match r8_read_file(&key_in) {
+                            Some(v) => v,
+                            None => return Ok(TValue::VInt(-5)),
+                        };
+                        if !r8_pem_validate(&cp)
+                            || !r8_key_pem_present(&kp)
+                        {
+                            return Ok(TValue::VInt(-5));
+                        }
+                        (cp, kp)
+                    };
+                let chain = memory;
+                let check_key = memory;
+                if !r8_validate_cert_key(&cert_pem, &key_pem,
+                                         chain, check_key)
+                {
+                    return Ok(TValue::VInt(-5));
+                }
+                let h = self.fs_next;
+                self.fs_next += 1;
+                let mut g = R8.lock();
+                g.srv_ctxs.insert((iid, h), R8SrvCtx {
+                    cert_pem: cert_pem,
+                    key_pem: key_pem,
+                    alpn: Vec::new(),
+                    require_client: false,
+                    client_ca_pem: None,
+                    chain: chain,
+                    check_key: check_key,
+                    min_v: 0,
+                    max_v: 0,
+                });
+                drop(g);
+                self.nhc_store(name, args, 4, PrimType::U64, h)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_884 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                if h == 0 {
+                    return Ok(TValue::VInt(0));
+                }
+                let key = if h < 0 { -1 } else { h };
+                let mut g = R8.lock();
+                match g.srv_ctxs.remove(&(iid, key)) {
+                    Some(_) => Ok(TValue::VInt(0)),
+                    None => Ok(TValue::VInt(-22)),
+                }
+            }
+            sa_base::__INTERN_717 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let len = self.nhc_ai(name, args, 2)?;
+                let exists = {
+                    let g = R8.lock();
+                    g.srv_ctxs.contains_key(&(iid, h))
+                };
+                if !exists || len < 0
+                    || self.nhc_null(name, args, 1)?
+                {
+                    return Ok(TValue::VInt(-22));
+                }
+                let csv: Vec<u8> = if len == 0 {
+                    Vec::new()
+                } else {
+                    match self.nhc_bytes(name, args, 1, 2) {
+                        Ok(v) => v,
+                        Err(_) => return Ok(TValue::VInt(-22)),
+                    }
+                };
+                let mut list: Vec<Vec<u8>> = Vec::new();
+                if !csv.is_empty() {
+                    for part in r8_split(&csv, b',').iter() {
+                        let t = r8_trim_ows(part);
+                        if t.is_empty() || t.len() > 255 {
+                            return Ok(TValue::VInt(-22));
+                        }
+                        list.push(t);
+                    }
+                }
+                let mut g = R8.lock();
+                if let Some(c) = g.srv_ctxs.get_mut(&(iid, h)) {
+                    c.alpn = list;
+                }
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_331 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let len = self.nhc_ai(name, args, 2)?;
+                let exists = {
+                    let g = R8.lock();
+                    g.srv_ctxs.contains_key(&(iid, h))
+                };
+                if !exists || len < 0 {
+                    return Ok(TValue::VInt(-22));
+                }
+                let pem: Vec<u8> = if len == 0 {
+                    let defaults: Vec<Vec<u8>> = vec![
+                        b"/etc/ssl/certs/ca-certificates.crt"
+                            .to_vec(),
+                        b"/etc/pki/tls/certs/ca-bundle.crt"
+                            .to_vec(),
+                        b"/etc/ssl/cert.pem".to_vec(),
+                        b"/etc/pki/tls/cert.pem".to_vec()];
+                    let mut found: Option<Vec<u8>> = None;
+                    for d in defaults.iter() {
+                        if let Some(v) = r8_read_file(d) {
+                            if !r8_pem_certs(&v).is_empty() {
+                                found = Some(v);
+                                break;
+                            }
+                        }
+                    }
+                    match found {
+                        Some(v) => v,
+                        None => return Ok(TValue::VInt(-5)),
+                    }
+                } else {
+                    if self.nhc_null(name, args, 1)? || len >= 4096
+                    {
+                        return Ok(TValue::VInt(-22));
+                    }
+                    let path = match self.nhc_bytes(name, args, 1, 2)
+                    {
+                        Ok(v) => v,
+                        Err(_) => return Ok(TValue::VInt(-22)),
+                    };
+                    match r8_read_file(&path) {
+                        None => return Ok(TValue::VInt(-5)),
+                        Some(v) => {
+                            if r8_pem_certs(&v).is_empty() {
+                                return Ok(TValue::VInt(-5));
+                            }
+                            v
+                        }
+                    }
+                };
+                let mut g = R8.lock();
+                if let Some(c) = g.srv_ctxs.get_mut(&(iid, h)) {
+                    c.require_client = true;
+                    c.client_ca_pem = Some(pem);
+                }
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_360 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let min_v = self.nhc_ai(name, args, 1)?;
+                let max_v = self.nhc_ai(name, args, 2)?;
+                let mut g = R8.lock();
+                match g.srv_ctxs.get_mut(&(iid, h)) {
+                    None => Ok(TValue::VInt(-22)),
+                    Some(c) => {
+                        if min_v != 0 && min_v != 2 && min_v != 3 {
+                            return Ok(TValue::VInt(-22));
+                        }
+                        c.min_v = min_v;
+                        if max_v != 0 && max_v != 2 && max_v != 3 {
+                            // original quirk: min already applied
+                            return Ok(TValue::VInt(-22));
+                        }
+                        c.max_v = max_v;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_1001 => {
+                if self.nhc_null(name, args, 2)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                self.nhc_store(name, args, 2, PrimType::U64, 0)?;
+                let ch = self.nhc_ai(name, args, 0)?;
+                let sctx: Option<R8SrvCtx> = {
+                    let g = R8.lock();
+                    g.srv_ctxs.get(&(iid, ch)).cloned()
+                };
+                let sctx = match sctx {
+                    None => return Ok(TValue::VInt(-22)),
+                    Some(c) => c,
+                };
+                let given = self.nhc_ai(name, args, 1)?;
+                if given < 0 {
+                    return Ok(TValue::VInt(-22));
+                }
+                // net stream handle takeover, else raw fd
+                let stream: Option<TcpStream> = {
+                    let mut g = NHC.lock();
+                    g.streams.remove(&(iid, given))
+                };
+                let fd: i32 = match stream {
+                    Some(s) => {
+                        let f = r8_stream_fd(&s);
+                        let d = unsafe { dup(f) };
+                        drop(s);
+                        if d < 0 {
+                            return Ok(TValue::VInt(-5));
+                        }
+                        d
+                    }
+                    None => given as i32,
+                };
+                match r8_tls_accept_conn(fd, &sctx) {
+                    Err(code) => Ok(TValue::VInt(code)),
+                    Ok(conn) => {
+                        let h = self.fs_next;
+                        self.fs_next += 1;
+                        let mut g = R8.lock();
+                        g.srv_sessions.insert((iid, h), conn);
+                        drop(g);
+                        self.nhc_store(name, args, 2,
+                                       PrimType::U64, h)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            // ---- read/write ----
+            sa_base::__INTERN_1123 | sa_base::__INTERN_1125
+            | sa_base::__INTERN_1124
+            | sa_base::__INTERN_1043
+            | sa_base::__INTERN_1047
+            | sa_base::__INTERN_1045 => {
+                let server = name.contains(sa_base::__INTERN_1738);
+                let write = name.ends_with("write");
+                if self.nhc_null(name, args, 3)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                self.nhc_store(name, args, 3, PrimType::U64, 0)?;
+                let h = self.nhc_ai(name, args, 0)?;
+                let n = self.nhc_ai(name, args, 2)?;
+                let conn: Option<R8TlsConn> = {
+                    let g = R8.lock();
+                    if server {
+                        g.srv_sessions.get(&(iid, h)).cloned()
+                    } else {
+                        g.tls_conns.get(&(iid, h)).cloned()
+                    }
+                };
+                let conn = match conn {
+                    None => return Ok(TValue::VInt(-22)),
+                    Some(c) => c,
+                };
+                if self.nhc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                if !server && conn.dead {
+                    return Ok(TValue::VInt(0));
+                }
+                if n < 0 {
+                    return Ok(TValue::VInt(-22));
+                }
+                if server && (n == 0 || conn.dead) {
+                    return Ok(TValue::VInt(-5));
+                }
+                if !write {
+                    if n == 0 {
+                        return Ok(TValue::VInt(0));
+                    }
+                    match r8_tls_read_conn(&conn, n as usize) {
+                        Ok(data) => {
+                            if !data.is_empty() {
+                                self.nhc_copyin(name, args, 1,
+                                                &data)?;
+                            }
+                            self.nhc_store(name, args, 3,
+                                           PrimType::U64,
+                                           data.len() as i64)?;
+                            Ok(TValue::VInt(0))
+                        }
+                        Err(code) => {
+                            let mut g = R8.lock();
+                            if server {
+                                if let Some(c) = g.srv_sessions
+                                    .get_mut(&(iid, h))
+                                {
+                                    c.dead = true;
+                                }
+                            } else if let Some(c) =
+                                g.tls_conns.get_mut(&(iid, h))
+                            {
+                                c.dead = true;
+                            }
+                            Ok(TValue::VInt(code))
+                        }
+                    }
+                } else {
+                    let data: Vec<u8> = if n == 0 {
+                        Vec::new()
+                    } else {
+                        match self.nhc_bytes(name, args, 1, 2) {
+                            Ok(v) => v,
+                            Err(_) => {
+                                return Ok(TValue::VInt(
+                                    if server { -22 } else { -5 }));
+                            }
+                        }
+                    };
+                    match r8_tls_write_conn(&conn, &data) {
+                        Ok(written) => {
+                            self.nhc_store(name, args, 3,
+                                           PrimType::U64,
+                                           written)?;
+                            Ok(TValue::VInt(0))
+                        }
+                        Err(code) => {
+                            let mut g = R8.lock();
+                            if server {
+                                if let Some(c) = g.srv_sessions
+                                    .get_mut(&(iid, h))
+                                {
+                                    c.dead = true;
+                                }
+                            } else if let Some(c) =
+                                g.tls_conns.get_mut(&(iid, h))
+                            {
+                                c.dead = true;
+                            }
+                            Ok(TValue::VInt(code))
+                        }
+                    }
+                }
+            }
+            // ---- close ----
+            sa_base::__INTERN_1042 | sa_base::__INTERN_1046
+            | sa_base::__INTERN_1044 => {
+                let server = name.contains(sa_base::__INTERN_1738);
+                let h = self.nhc_ai(name, args, 0)?;
+                if h == 0 {
+                    return Ok(TValue::VInt(0));
+                }
+                let key = if h < 0 { -1 } else { h };
+                let conn: Option<R8TlsConn> = {
+                    let mut g = R8.lock();
+                    if server {
+                        g.srv_sessions.remove(&(iid, key))
+                    } else {
+                        g.tls_conns.remove(&(iid, key))
+                    }
+                };
+                match conn {
+                    None => Ok(TValue::VInt(-22)),
+                    Some(c) => {
+                        r8_tls_close_conn(&c);
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            // ---- negotiated / peer / session ----
+            sa_base::__INTERN_578
+            | sa_base::__INTERN_417
+            | sa_base::__INTERN_579
+            | sa_base::__INTERN_418
+            | sa_base::__INTERN_718 => {
+                if self.nhc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                self.nhc_store(name, args, 1, PrimType::U64, 0)?;
+                let h = self.nhc_ai(name, args, 0)?;
+                let server = name.contains(sa_base::__INTERN_1738);
+                let conn: Option<R8TlsConn> = {
+                    let g = R8.lock();
+                    if server {
+                        g.srv_sessions.get(&(iid, h)).cloned()
+                    } else {
+                        g.tls_conns.get(&(iid, h)).cloned()
+                    }
+                };
+                let conn = match conn {
+                    None => return Ok(TValue::VInt(-22)),
+                    Some(c) => c,
+                };
+                if name.ends_with("session_blob") {
+                    return Ok(TValue::VInt(-1));
+                }
+                let (fam, text): (&str, Vec<u8>) =
+                    if name.contains("peer") {
+                        (if server { sa_base::__INTERN_1227 }
+                         else { sa_base::__INTERN_1547 },
+                         r8_peer_chain_json(&conn.peer_ders))
+                    } else {
+                        (if server { sa_base::__INTERN_1227 }
+                         else { sa_base::__INTERN_1547 },
+                         r8_negotiated_json(&conn, !server))
+                    };
+                let bh = self.r8_probe_register(fam, text);
+                self.nhc_store(name, args, 1, PrimType::U64, bh)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_390 => {
+                if self.nhc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                self.nhc_store(name, args, 1, PrimType::U32, 0)?;
+                let h = self.nhc_ai(name, args, 0)?;
+                let v: Option<i64> = {
+                    let g = R8.lock();
+                    g.srv_sessions.get(&(iid, h))
+                        .map(|c| c.verify_result)
+                };
+                match v {
+                    None => Ok(TValue::VInt(-22)),
+                    Some(x) => {
+                        self.nhc_store(name, args, 1,
+                                       PrimType::U32, x)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_851
+            | sa_base::__INTERN_536
+            | sa_base::__INTERN_852 => {
+                if self.nhc_null(name, args, 3)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                let h = self.nhc_ai(name, args, 0)?;
+                let hello: Option<Vec<u8>> = {
+                    let g = R8.lock();
+                    g.tls_conns.get(&(iid, h))
+                        .map(|c| c.hello.clone())
+                };
+                let hello = match hello {
+                    None => return Ok(TValue::VInt(-22)),
+                    Some(v) => v,
+                };
+                if hello.is_empty() {
+                    return Ok(TValue::VInt(-22));
+                }
+                let info = match r8_parse_hello(&hello) {
+                    None => return Ok(TValue::VInt(-22)),
+                    Some(v) => v,
+                };
+                let text: Vec<u8> =
+                    if name.ends_with("ja3_string") {
+                        r8_ja3_string(&info).into_bytes()
+                    } else if name.ends_with("ja4") {
+                        r8_ja4(&info).into_bytes()
+                    } else {
+                        let s = r8_ja3_string(&info).into_bytes();
+                        nhc_hex_lower(&nhc_md5(&s))
+                    };
+                let cap = self.nhc_ai(name, args, 2)?;
+                if cap < 0 {
+                    return Ok(TValue::VInt(-22));
+                }
+                if cap > 0 && self.nhc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                self.nhc_store(name, args, 3, PrimType::U64,
+                               text.len() as i64)?;
+                if cap == 0 {
+                    return Ok(TValue::VInt(0));
+                }
+                if (cap as usize) < text.len() {
+                    let prefix = text[..cap as usize].to_vec();
+                    self.nhc_copyin(name, args, 1, &prefix)?;
+                    return Ok(TValue::VInt(9));
+                }
+                self.nhc_copyin(name, args, 1, &text)?;
+                Ok(TValue::VInt(0))
+            }
+            _ => Ok(TValue::VInt(-22)),
+        }
+    }
+}
+
+unsafe extern "C" {
+    pub fn dlopen(path: *const u8, flags: i32) -> *mut u8;
+    pub fn dlclose(handle: *mut u8) -> i32;
+}
+
+// ---------- small byte helpers ----------
+
+pub fn dsc_cat(a: &Vec<u8>, b: &Vec<u8>) -> Vec<u8> {
+    let mut out = a.clone();
+    let mut i: usize = 0;
+    while i < b.len() {
+        out.push(b[i]);
+        i += 1;
+    }
+    out
+}
+
+pub fn dsc_sub(a: &Vec<u8>, start: usize, len: usize) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < len && start + i < a.len() {
+        out.push(a[start + i]);
+        i += 1;
+    }
+    out
+}
+
+pub fn dsc_has_nul(a: &Vec<u8>) -> bool {
+    let mut i: usize = 0;
+    while i < a.len() {
+        if a[i] == 0 {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+pub fn dsc_trim(a: &Vec<u8>) -> Vec<u8> {
+    let mut lo: usize = 0;
+    let mut hi: usize = a.len();
+    while lo < hi && (a[lo] == b' ' || a[lo] == b'\t'
+                      || a[lo] == b'\n' || a[lo] == b'\r') {
+        lo += 1;
+    }
+    while hi > lo && (a[hi - 1] == b' ' || a[hi - 1] == b'\t'
+                      || a[hi - 1] == b'\n' || a[hi - 1] == b'\r') {
+        hi -= 1;
+    }
+    dsc_sub(a, lo, hi - lo)
+}
+
+pub fn dsc_random(n: usize) -> Option<Vec<u8>> {
+    let mut data: Vec<u8> = vec![0u8; n];
+    match std::fs::File::open(sa_base::__INTERN_1296) {
+        Ok(mut f) => match f.read_exact(&mut data) {
+            Ok(()) => Some(data),
+            Err(_) => None,
+        },
+        Err(_) => None,
+    }
+}

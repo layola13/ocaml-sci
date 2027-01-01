@@ -1,0 +1,906 @@
+// sart round17 line5 regen: sa_interp::interp piece 29/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+
+    pub fn nhc_udp_connect_legacy_arm(&mut self, name: &str,
+                                  args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        // same shape as std connect (host at 1,2 port 3)
+        self.nhc_udp_connect_arm(sa_base::__INTERN_573, args)
+    }
+
+    pub fn nhc_udp_local_legacy_arm(&mut self, name: &str,
+                                args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        let udp = match self.nhc_udp_clone(sh) {
+            Some(u) => u,
+            None => return Ok(TValue::VInt(2)),
+        };
+        match udp.local_addr() {
+            Ok(a) => {
+                let host = format!("{}", a.ip());
+                let na = nhc_addr_of_sockaddr(&a, &host);
+                let ah = self.nhc_alloc_addr(na);
+                Ok(TValue::VInt(ah))
+            }
+            Err(_) => Ok(TValue::VInt(6)),
+        }
+    }
+
+    pub fn nhc_udp_send_legacy_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        let udp = match self.nhc_udp_clone(sh) {
+            Some(u) => u,
+            None => return Ok(TValue::VInt(-2)),
+        };
+        let data = match self.nhc_bytes(name, args, 1, 2) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(-6)),
+        };
+        match udp.send(&data) {
+            Ok(n) => Ok(TValue::VInt(n as i64)),
+            Err(_) => Ok(TValue::VInt(-6)),
+        }
+    }
+
+    pub fn nhc_udp_recv_legacy_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        let cap = self.nhc_ai(name, args, 2)?;
+        let udp = match self.nhc_udp_clone(sh) {
+            Some(u) => u,
+            None => return Ok(TValue::VInt(-2)),
+        };
+        if cap < 0 || cap > 67108864 {
+            return Ok(TValue::VInt(-6));
+        }
+        let mut buf: Vec<u8> = vec![0u8; cap as usize];
+        let got = if name == sa_base::__INTERN_1077 {
+            udp.peek(&mut buf)
+        } else {
+            udp.recv(&mut buf)
+        };
+        match got {
+            Ok(n) => {
+                if n > 0 {
+                    self.nhc_copyin(
+                        name, args, 1, &buf[..n].to_vec())?;
+                }
+                Ok(TValue::VInt(n as i64))
+            }
+            Err(_) => Ok(TValue::VInt(-6)),
+        }
+    }
+
+    pub fn nhc_udp_send_to_legacy_arm(&mut self, name: &str,
+                                  args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        let udp = match self.nhc_udp_clone(sh) {
+            Some(u) => u,
+            None => return Ok(TValue::VInt(-2)),
+        };
+        let host = match self.nhc_bytes(name, args, 3, 4) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(-6)),
+        };
+        let port = self.nhc_ai(name, args, 5)?;
+        let na = match nhc_resolve(&host, port) {
+            Some(a) => a,
+            None => return Ok(TValue::VInt(-6)),
+        };
+        let sa = match nhc_sockaddr(&na) {
+            Some(s) => s,
+            None => return Ok(TValue::VInt(-6)),
+        };
+        let data = match self.nhc_bytes(name, args, 1, 2) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(-6)),
+        };
+        match udp.send_to(&data, sa) {
+            Ok(n) => Ok(TValue::VInt(n as i64)),
+            Err(_) => Ok(TValue::VInt(-6)),
+        }
+    }
+
+    pub fn nhc_udp_recv_from_legacy_arm(&mut self, name: &str,
+                                    args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        let cap = self.nhc_ai(name, args, 2)?;
+        let udp = match self.nhc_udp_clone(sh) {
+            Some(u) => u,
+            None => return Ok(TValue::VInt(-2)),
+        };
+        if cap < 0 || cap > 67108864 {
+            return Ok(TValue::VInt(-6));
+        }
+        let mut buf: Vec<u8> = vec![0u8; cap as usize];
+        let got = if name == sa_base::__INTERN_702 {
+            udp.peek_from(&mut buf)
+        } else {
+            udp.recv_from(&mut buf)
+        };
+        match got {
+            Ok((n, peer)) => {
+                if n > 0 {
+                    self.nhc_copyin(
+                        name, args, 1, &buf[..n].to_vec())?;
+                }
+                if args.len() > 3 && to_int64(&args[3]) != 0 {
+                    let host = format!("{}", peer.ip());
+                    let na = nhc_addr_of_sockaddr(&peer, &host);
+                    let ah = self.nhc_alloc_addr(na);
+                    self.nhc_store(name, args, 3, PrimType::U64,
+                                   ah)?;
+                }
+                Ok(TValue::VInt(n as i64))
+            }
+            Err(_) => Ok(TValue::VInt(-6)),
+        }
+    }
+
+    pub fn nhc_udp_multicast_arm(&mut self, name: &str,
+                             args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        // original: existence check only (no real join)
+        Ok(TValue::VInt(if self.nhc_has_udp(sh) { 0 } else { 2 }))
+    }
+
+    pub fn nhc_udp_close_arm(&mut self, name: &str,
+                         args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        let mut g = NHC.lock();
+        if g.udps.remove(&(self.nhc_id, sh)).is_some() {
+            Ok(TValue::VInt(0))
+        } else {
+            Ok(TValue::VInt(2))
+        }
+    }
+}
+
+// ---------- http helpers (interp.ml 6391-7060) ----
+
+pub fn nhc_trim(s: &Vec<u8>) -> Vec<u8> {
+    let mut lo: usize = 0;
+    let mut hi: usize = s.len();
+    while lo < hi && (s[lo] == b' ' || s[lo] == b'\t') {
+        lo += 1;
+    }
+    while hi > lo && (s[hi - 1] == b' ' || s[hi - 1] == b'\t') {
+        hi -= 1;
+    }
+    s[lo..hi].to_vec()
+}
+
+pub fn nhc_lower(s: &Vec<u8>) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < s.len() {
+        let c = s[i];
+        out.push(if c >= b'A' && c <= b'Z' { c + 32 } else { c });
+        i += 1;
+    }
+    out
+}
+
+pub fn nhc_find_sub(hay: &Vec<u8>, needle: &Vec<u8>,
+                from: usize) -> i64 {
+    if needle.is_empty() || hay.len() < needle.len() {
+        return -1;
+    }
+    let mut i = from;
+    while i + needle.len() <= hay.len() {
+        let mut j: usize = 0;
+        let mut ok = true;
+        while j < needle.len() {
+            if hay[i + j] != needle[j] {
+                ok = false;
+                break;
+            }
+            j += 1;
+        }
+        if ok {
+            return i as i64;
+        }
+        i += 1;
+    }
+    -1
+}
+
+pub fn nhc_header_list(hdr: &Vec<u8>) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let lines = nhc_split(hdr, b'\n');
+    let mut i: usize = 0;
+    while i < lines.len() {
+        let mut line = lines[i].clone();
+        if !line.is_empty() && line[line.len() - 1] == b'\r' {
+            line.truncate(line.len() - 1);
+        }
+        match line.iter().position(|c| *c == b':') {
+            Some(ci) => {
+                out.push((nhc_trim(&line[..ci].to_vec()),
+                          nhc_trim(&line[ci + 1..].to_vec())));
+            }
+            None => {}
+        }
+        i += 1;
+    }
+    out
+}
+
+pub fn nhc_lookup_header(headers: &Vec<(Vec<u8>, Vec<u8>)>,
+                     name: &Vec<u8>) -> Option<Vec<u8>> {
+    let lname = nhc_lower(name);
+    let mut i: usize = 0;
+    while i < headers.len() {
+        if nhc_lower(&headers[i].0) == lname {
+            return Some(headers[i].1.clone());
+        }
+        i += 1;
+    }
+    None
+}
+
+pub fn nhc_keep_alive(version: &Vec<u8>,
+                  headers: &Vec<(Vec<u8>, Vec<u8>)>,
+                  chunked: bool) -> bool {
+    if chunked {
+        return false;
+    }
+    let mut toks: Vec<Vec<u8>> = Vec::new();
+    match nhc_lookup_header(headers, &b"connection".to_vec()) {
+        Some(v) => {
+            let parts = nhc_split(&v, b',');
+            let mut i: usize = 0;
+            while i < parts.len() {
+                toks.push(nhc_lower(&nhc_trim(&parts[i])));
+                i += 1;
+            }
+        }
+        None => {}
+    }
+    if toks.contains(&b"close".to_vec()) {
+        return false;
+    }
+    if version == &b"HTTP/1.1".to_vec() {
+        return true;
+    }
+    if version == &b"HTTP/1.0".to_vec() {
+        return toks.contains(&b"keep-alive".to_vec());
+    }
+    false
+}
+
+pub fn nhc_http_reason(status: i64) -> &'static str {
+    match status {
+        200 => "OK",
+        201 => "Created",
+        204 => "No Content",
+        301 => "Moved Permanently",
+        302 => "Found",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        404 => "Not Found",
+        500 => "Internal Server Error",
+        _ => "",
+    }
+}
+
+pub fn nhc_http_method_name(m: i64) -> &'static str {
+    match m {
+        1 => sa_base::__INTERN_2276, 2 => sa_base::__INTERN_2335, 3 => "PUT", 4 => "DELETE",
+        5 => "HEAD", 6 => "PATCH", 7 => "OPTIONS", 8 => "TRACE",
+        9 => "CONNECT", _ => sa_base::__INTERN_2276,
+    }
+}
+
+// chunked decode; Err(1)=incomplete (need more), Err(2)=bad
+pub fn nhc_chunked_decode(s: &Vec<u8>, start: usize)
+    -> Result<Vec<u8>, i64> {
+    let n = s.len();
+    let mut out: Vec<u8> = Vec::new();
+    let mut pos = start;
+    loop {
+        let line_end = nhc_find_sub(s, &b"\r\n".to_vec(), pos);
+        if line_end < 0 {
+            return Err(1);
+        }
+        let le = line_end as usize;
+        let t = nhc_trim(&s[pos..le].to_vec());
+        let size_txt: Vec<u8> =
+            match t.iter().position(|c| *c == b';') {
+                Some(i) => t[..i].to_vec(),
+                None => t,
+            };
+        if size_txt.is_empty() {
+            return Err(2);
+        }
+        let mut size: i64 = 0;
+        let mut i: usize = 0;
+        while i < size_txt.len() {
+            let c = size_txt[i];
+            let d = if c >= b'0' && c <= b'9' {
+                (c - b'0') as i64
+            } else if c >= b'a' && c <= b'f' {
+                (c - b'a') as i64 + 10
+            } else if c >= b'A' && c <= b'F' {
+                (c - b'A') as i64 + 10
+            } else {
+                return Err(2);
+            };
+            size = size * 16 + d;
+            if size > 268435456 {
+                return Err(2);
+            }
+            i += 1;
+        }
+        pos = le + 2;
+        if size == 0 {
+            // trailer part ending in an empty line
+            let mut p = pos;
+            loop {
+                if p + 2 <= n && s[p] == b'\r' && s[p + 1] == b'\n' {
+                    return Ok(out);
+                }
+                let e = nhc_find_sub(s, &b"\r\n".to_vec(), p);
+                if e < 0 {
+                    return Err(1);
+                }
+                if e as usize == p {
+                    return Ok(out);
+                }
+                p = e as usize + 2;
+            }
+        }
+        if pos + size as usize + 2 > n {
+            return Err(1);
+        }
+        if s[pos + size as usize] != b'\r'
+            || s[pos + size as usize + 1] != b'\n'
+        {
+            return Err(2);
+        }
+        let mut j: usize = 0;
+        while j < size as usize {
+            out.push(s[pos + j]);
+            j += 1;
+        }
+        pos += size as usize + 2;
+    }
+}
+
+pub fn nhc_recv_chunk(stream: &mut TcpStream) -> Vec<u8> {
+    let mut buf: Vec<u8> = vec![0u8; 8192];
+    match stream.read(&mut buf) {
+        Ok(n) => buf[..n].to_vec(),
+        Err(_) => Vec::new(),
+    }
+}
+
+// Ok((all, body_off)); Err(kind) 1=eof/io 3=timeout
+pub fn nhc_read_until_headers(stream: &mut TcpStream,
+                          initial: &Vec<u8>)
+    -> Result<(Vec<u8>, usize), i64> {
+    let mut acc = initial.clone();
+    loop {
+        let e = nhc_find_sub(&acc, &b"\r\n\r\n".to_vec(), 0);
+        if e >= 0 {
+            return Ok((acc, e as usize + 4));
+        }
+        let mut buf: Vec<u8> = vec![0u8; 8192];
+        match stream.read(&mut buf) {
+            Ok(0) => return Err(1),
+            Ok(n) => {
+                let mut i: usize = 0;
+                while i < n {
+                    acc.push(buf[i]);
+                    i += 1;
+                }
+            }
+            Err(e) => {
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut
+                {
+                    return Err(3);
+                }
+                return Err(1);
+            }
+        }
+    }
+}
+
+pub fn nhc_read_body(stream: &mut TcpStream, initial: &Vec<u8>,
+                 body_start: usize, clen: i64, chunked: bool)
+    -> Result<Vec<u8>, i64> {
+    let mut acc = initial.clone();
+    loop {
+        if chunked {
+            match nhc_chunked_decode(&acc, body_start) {
+                Ok(body) => return Ok(body),
+                Err(2) => return Err(2),
+                Err(_) => {}
+            }
+        } else if (acc.len() as i64 - body_start as i64) >= clen {
+            return Ok(acc[body_start
+                ..body_start + clen as usize].to_vec());
+        }
+        let mut buf: Vec<u8> = vec![0u8; 8192];
+        match stream.read(&mut buf) {
+            Ok(0) => return Err(1),
+            Ok(n) => {
+                let mut i: usize = 0;
+                while i < n {
+                    acc.push(buf[i]);
+                    i += 1;
+                }
+            }
+            Err(e) => {
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut
+                {
+                    return Err(3);
+                }
+                return Err(1);
+            }
+        }
+    }
+}
+
+pub fn nhc_http_parse_url(url: &Vec<u8>)
+    -> Option<(Vec<u8>, i64, Vec<u8>)> {
+    let se = nhc_find_sub(url, &b"://".to_vec(), 0);
+    if se < 0 {
+        return None;
+    }
+    let scheme: Vec<u8> = url[..se as usize].to_vec();
+    if scheme != b"http".to_vec() {
+        return None;
+    }
+    let rest: Vec<u8> = url[se as usize + 3..].to_vec();
+    let slash = match rest.iter().position(|c| *c == b'/') {
+        Some(i) => i,
+        None => rest.len(),
+    };
+    let authority: Vec<u8> = rest[..slash].to_vec();
+    let path: Vec<u8> = if slash < rest.len() {
+        rest[slash..].to_vec()
+    } else {
+        b"/".to_vec()
+    };
+    let (host, port) =
+        match authority.iter().position(|c| *c == b':') {
+            Some(ci) => {
+                let ps: Vec<u8> = authority[ci + 1..].to_vec();
+                let p = match nhc_parse_port(&ps) {
+                    Some(v) => v,
+                    None => 80,
+                };
+                (authority[..ci].to_vec(), p)
+            }
+            None => (authority, 80),
+        };
+    if host.is_empty() {
+        None
+    } else {
+        Some((host, port, path))
+    }
+}
+
+// Err((kind, bad_upstream)); kind 3=timeout else 6-class
+pub fn nhc_http_do_once(req: &NhcCReq)
+    -> Result<NhcCResp, (i64, bool)> {
+    let (host, port, path) = match nhc_http_parse_url(&req.url) {
+        Some(v) => v,
+        None => return Err((6, false)),
+    };
+    // proxy (http only, as original)
+    let mut proxy: Option<(Vec<u8>, i64, Option<Vec<u8>>)> = None;
+    if let Some(purl) = &req.proxy {
+        let pb: Vec<u8> = purl.as_bytes().to_vec();
+        let se = nhc_find_sub(&pb, &b"://".to_vec(), 0);
+        let rest: Vec<u8> = if se >= 0 {
+            pb[se as usize + 3..].to_vec()
+        } else {
+            pb
+        };
+        let slash = match rest.iter().position(|c| *c == b'/') {
+            Some(i) => i,
+            None => rest.len(),
+        };
+        let authority: Vec<u8> = rest[..slash].to_vec();
+        let (userinfo, hostport): (Option<Vec<u8>>, Vec<u8>) =
+            match authority.iter().rposition(|c| *c == b'@') {
+                Some(ai) => (Some(authority[..ai].to_vec()),
+                             authority[ai + 1..].to_vec()),
+                None => (None, authority),
+            };
+        let (phost, pport) =
+            match hostport.iter().position(|c| *c == b':') {
+                Some(ci) => {
+                    let ps: Vec<u8> = hostport[ci + 1..].to_vec();
+                    (hostport[..ci].to_vec(),
+                     match nhc_parse_port(&ps) {
+                         Some(v) => v,
+                         None => 80,
+                     })
+                }
+                None => (hostport, 80),
+            };
+        if !phost.is_empty() {
+            proxy = Some((phost, pport, userinfo));
+        }
+    }
+    let (connect_host, connect_port, target) = match &proxy {
+        Some((ph, pp, _)) => (ph.clone(), *pp, req.url.clone()),
+        None => (host.clone(), port, path),
+    };
+    let na = match nhc_resolve(&connect_host, connect_port) {
+        Some(a) => a,
+        None => return Err((6, false)),
+    };
+    let sa = match nhc_sockaddr(&na) {
+        Some(s) => s,
+        None => return Err((6, false)),
+    };
+    let mut stream = match TcpStream::connect(sa) {
+        Ok(s) => s,
+        Err(_) => return Err((6, false)),
+    };
+    if req.timeout_ms > 0 {
+        let dur = std::time::Duration::from_millis(
+            req.timeout_ms as u64);
+        let _ = stream.set_read_timeout(Some(dur));
+        let _ = stream.set_write_timeout(Some(dur));
+    }
+    // headers: stored newest-first, sent oldest-first
+    let mut headers: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut i = req.headers.len();
+    while i > 0 {
+        i -= 1;
+        headers.push(req.headers[i].clone());
+    }
+    if let Some((_, _, Some(ui))) = &proxy {
+        let mut v: Vec<u8> = b"Basic ".to_vec();
+        let enc = nhc_b64(ui, false);
+        let mut j: usize = 0;
+        while j < enc.len() {
+            v.push(enc[j]);
+            j += 1;
+        }
+        headers.push((b"Proxy-Authorization".to_vec(), v));
+    }
+    let host_s = String::from_utf8_lossy(&host).into_owned();
+    let host_hdr = if port == 80 {
+        host_s
+    } else {
+        format!("{}:{}", host_s, port)
+    };
+    let mut txt: Vec<u8> = format!(
+        "{} {} HTTP/1.1\r\nHost: {}\r\n",
+        nhc_http_method_name(req.method),
+        String::from_utf8_lossy(&target), host_hdr).into_bytes();
+    i = 0;
+    while i < headers.len() {
+        let mut j: usize = 0;
+        while j < headers[i].0.len() {
+            txt.push(headers[i].0[j]);
+            j += 1;
+        }
+        txt.push(b':');
+        txt.push(b' ');
+        j = 0;
+        while j < headers[i].1.len() {
+            txt.push(headers[i].1[j]);
+            j += 1;
+        }
+        txt.push(b'\r');
+        txt.push(b'\n');
+        i += 1;
+    }
+    let tail = format!(
+        "Content-Length: {}\r\nConnection: close\r\n\r\n",
+        req.body.len());
+    let tb: Vec<u8> = tail.into_bytes();
+    i = 0;
+    while i < tb.len() {
+        txt.push(tb[i]);
+        i += 1;
+    }
+    i = 0;
+    while i < req.body.len() {
+        txt.push(req.body[i]);
+        i += 1;
+    }
+    match stream.write_all(&txt) {
+        Ok(()) => {}
+        Err(e) => {
+            if e.kind() == std::io::ErrorKind::WouldBlock
+                || e.kind() == std::io::ErrorKind::TimedOut
+            {
+                return Err((3, false));
+            }
+            return Err((6, false));
+        }
+    }
+    // read response, skipping interim 1xx (except 101)
+    let mut pending: Vec<u8> = Vec::new();
+    loop {
+        let (all, body_off) =
+            match nhc_read_until_headers(&mut stream, &pending) {
+                Ok(v) => v,
+                Err(3) => return Err((3, false)),
+                Err(_) => return Err((6, false)),
+            };
+        let hdr_text: Vec<u8> = all[..body_off - 4].to_vec();
+        let lines = nhc_split(&hdr_text, b'\n');
+        let status_line: Vec<u8> = if lines.is_empty() {
+            Vec::new()
+        } else {
+            lines[0].clone()
+        };
+        let status = match nhc_validate_status_line(&status_line) {
+            Some(s) => s,
+            None => return Err((6, true)),
+        };
+        if !nhc_validate_headers(&hdr_text) {
+            return Err((6, true));
+        }
+        let hdrs = nhc_header_list(&hdr_text);
+        if status >= 100 && status < 200 && status != 101 {
+            pending = all[body_off..].to_vec();
+            continue;
+        }
+        let chunked = match nhc_lookup_header(
+            &hdrs, &b"transfer-encoding".to_vec()) {
+            Some(v) => nhc_lower(&v).contains(&b'c'),
+            None => false,
+        };
+        // strict-ish content-length: all values must agree
+        let mut clen: Option<i64> = None;
+        let mut bad_cl = false;
+        i = 0;
+        while i < hdrs.len() {
+            if nhc_lower(&hdrs[i].0)
+                == b"content-length".to_vec()
+            {
+                let v = nhc_trim(&hdrs[i].1);
+                match nhc_parse_port(&v) {
+                    Some(n) => match clen {
+                        Some(prev) if prev != n => {
+                            bad_cl = true;
+                        }
+                        _ => {
+                            clen = Some(n);
+                        }
+                    },
+                    None => {
+                        // allow large lengths beyond port range
+                        let mut n: i64 = 0;
+                        let mut ok = !v.is_empty();
+                        let mut j: usize = 0;
+                        while j < v.len() {
+                            if v[j] < b'0' || v[j] > b'9' {
+                                ok = false;
+                                break;
+                            }
+                            n = n * 10 + (v[j] - b'0') as i64;
+                            j += 1;
+                        }
+                        if ok {
+                            match clen {
+                                Some(prev) if prev != n => {
+                                    bad_cl = true;
+                                }
+                                _ => {
+                                    clen = Some(n);
+                                }
+                            }
+                        } else {
+                            bad_cl = true;
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        if bad_cl {
+            return Err((6, true));
+        }
+        let no_body = req.method == 5 || status == 204
+            || status == 304;
+        let body: Vec<u8> = if no_body {
+            Vec::new()
+        } else if chunked {
+            match nhc_read_body(&mut stream, &all, body_off,
+                                0, true) {
+                Ok(b) => b,
+                Err(3) => return Err((3, false)),
+                Err(2) => return Err((6, true)),
+                Err(_) => return Err((6, false)),
+            }
+        } else {
+            match clen {
+                Some(0) => Vec::new(),
+                Some(n) => {
+                    match nhc_read_body(&mut stream, &all,
+                                        body_off, n, false) {
+                        Ok(b) => b,
+                        Err(3) => return Err((3, false)),
+                        Err(_) => return Err((6, false)),
+                    }
+                }
+                None => {
+                    // connection-close delimited
+                    let mut acc = all.clone();
+                    loop {
+                        let chunk = nhc_recv_chunk(&mut stream);
+                        if chunk.is_empty() {
+                            break;
+                        }
+                        let mut j: usize = 0;
+                        while j < chunk.len() {
+                            acc.push(chunk[j]);
+                            j += 1;
+                        }
+                    }
+                    acc[body_off..].to_vec()
+                }
+            }
+        };
+        return Ok(NhcCResp {
+            status: status, body: body, headers: hdrs,
+        });
+    }
+}
+
+pub fn nhc_validate_status_line(line0: &Vec<u8>) -> Option<i64> {
+    let mut line = line0.clone();
+    if !line.is_empty() && line[line.len() - 1] == b'\r' {
+        line.truncate(line.len() - 1);
+    }
+    if line.len() < 12 {
+        return None;
+    }
+    let version: Vec<u8> = line[..8].to_vec();
+    if version != b"HTTP/1.0".to_vec()
+        && version != b"HTTP/1.1".to_vec()
+    {
+        return None;
+    }
+    if line[8] != b' ' {
+        return None;
+    }
+    let mut code: i64 = 0;
+    let mut i: usize = 9;
+    while i < 12 {
+        if line[i] < b'0' || line[i] > b'9' {
+            return None;
+        }
+        code = code * 10 + (line[i] - b'0') as i64;
+        i += 1;
+    }
+    if code < 100 || code > 599 {
+        return None;
+    }
+    if line.len() > 12 && line[12] != b' ' && line[12] != b'\t' {
+        return None;
+    }
+    Some(code)
+}
+
+pub fn nhc_validate_headers(hdr: &Vec<u8>) -> bool {
+    // every line after the status line must be Name: value
+    // (original also rejects obs-fold / control chars; kept to
+    // the colon + token shape here)
+    let lines = nhc_split(hdr, b'\n');
+    let mut i: usize = 1;
+    while i < lines.len() {
+        let mut line = lines[i].clone();
+        if !line.is_empty() && line[line.len() - 1] == b'\r' {
+            line.truncate(line.len() - 1);
+        }
+        if line.is_empty() {
+            i += 1;
+            continue;
+        }
+        match line.iter().position(|c| *c == b':') {
+            None => return false,
+            Some(0) => return false,
+            Some(ci) => {
+                let mut j: usize = 0;
+                while j < ci {
+                    let c = line[j];
+                    if c <= 32 || c >= 127 {
+                        return false;
+                    }
+                    j += 1;
+                }
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
+// retry wrapper (interp.ml 7028): 429/5xx + transient, backoff
+// 1/2/4/8/16s, Retry-After capped 300; non-idempotent only
+// 429/503. Bad-upstream and bad URL are not retried.
+pub fn nhc_http_do(req: &NhcCReq) -> Result<NhcCResp, (i64, bool)> {
+    if nhc_http_parse_url(&req.url).is_none() {
+        return nhc_http_do_once(req);
+    }
+    let idempotent = !(req.method == 2 || req.method == 6
+        || req.method == 9);
+    let mut n: i64 = 0;
+    loop {
+        match nhc_http_do_once(req) {
+            Err((k, true)) => return Err((k, true)),
+            Err(e) => {
+                if idempotent && n < 5 {
+                    std::thread::sleep(
+                        std::time::Duration::from_secs(
+                            1u64 << (n.min(4) as u64)));
+                    n += 1;
+                } else {
+                    return Err(e);
+                }
+            }
+            Ok(resp) => {
+                let retryable = resp.status == 429
+                    || resp.status == 503
+                    || (idempotent && resp.status >= 500
+                        && resp.status < 600);
+                if retryable && n < 5 {
+                    let mut wait: i64 = 1 << n.min(4);
+                    match nhc_lookup_header(
+                        &resp.headers, &b"retry-after".to_vec()) {
+                        Some(v) => {
+                            let t = nhc_trim(&v);
+                            let mut secs: i64 = 0;
+                            let mut ok = !t.is_empty();
+                            let mut j: usize = 0;
+                            while j < t.len() {
+                                if t[j] < b'0' || t[j] > b'9' {
+                                    ok = false;
+                                    break;
+                                }
+                                secs = secs * 10
+                                    + (t[j] - b'0') as i64;
+                                j += 1;
+                            }
+                            if ok && secs > wait {
+                                wait = secs.min(300);
+                            }
+                        }
+                        None => {}
+                    }
+                    std::thread::sleep(
+                        std::time::Duration::from_secs(
+                            wait.max(0) as u64));
+                    n += 1;
+                } else {
+                    return Ok(resp);
+                }
+            }
+        }
+    }
+}

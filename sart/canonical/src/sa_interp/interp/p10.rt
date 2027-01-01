@@ -1,0 +1,853 @@
+// sart round17 line5 regen: sa_interp::interp piece 10/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+    pub fn call_r7_inner_part4(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        match name {
+            sa_base::__INTERN_994 => {
+                Ok(vint(unsafe { getppid() } as i64))
+            }
+            sa_base::__INTERN_1118 => {
+                Ok(vint(unsafe { getuid() } as i64))
+            }
+            sa_base::__INTERN_1036 => {
+                Ok(vint(unsafe { getgid() } as i64))
+            }
+            sa_base::__INTERN_1343 => {
+                flush_host_stdio();
+                let pid = unsafe { fork() };
+                if pid < 0 {
+                    let e = host_errno();
+                    self.last_errno = e as i64;
+                    Ok(vint(-(e as i64)))
+                } else if pid == 0 {
+                    self.fork_child = true;
+                    self.last_errno = 0;
+                    Ok(vint(0))
+                } else {
+                    Ok(vint(pid as i64))
+                }
+            }
+            sa_base::__INTERN_500 => {
+                let path = self.bytes_arg(name, args, 0, 1)?;
+                let argv_len = self.ai(name, args, 3)?;
+                let envp_len = self.ai(name, args, 5)?;
+                if path.is_empty() || argv_len <= 0 {
+                    self.last_errno = 22;
+                    return Ok(vint(-22));
+                }
+                let argv_v = self.av(name, args, 2)?;
+                let argv = self.parse_argv(&argv_v, argv_len)?;
+                let envp_v = self.av(name, args, 4)?;
+                let envp = if to_int64(&envp_v) == 0 {
+                    host_environ()
+                } else {
+                    self.parse_argv(&envp_v, envp_len)?
+                };
+                let mut total = path.len() as i64 + 1;
+                let mut i: usize = 0;
+                while i < argv.len() {
+                    total += argv[i].len() as i64 + 1;
+                    i += 1;
+                }
+                let mut j: usize = 0;
+                while j < envp.len() {
+                    total += envp[j].len() as i64 + 1;
+                    j += 1;
+                }
+                if total > 1048576 {
+                    self.last_errno = 7;
+                    return Ok(vint(-7));
+                }
+                flush_host_stdio();
+                let pc = cstr(&path);
+                let (_ac, argv_ptrs) = cstr_array(&argv);
+                let (_ec, env_ptrs) = cstr_array(&envp);
+                unsafe {
+                    execve(pc.as_ptr(), argv_ptrs.as_ptr(),
+                           env_ptrs.as_ptr())
+                };
+                let e = host_errno();
+                self.last_errno = e as i64;
+                Ok(vint(-(e as i64)))
+            }
+            sa_base::__INTERN_588 => self.unix_spawn_arm(name, args),
+            sa_base::__INTERN_1085 => {
+                let pid = self.ai(name, args, 0)?;
+                let options = self.ai(name, args, 2)?;
+                if options & !11 != 0 {
+                    self.last_errno = 22;
+                    return Ok(vint(-22));
+                }
+                let mut status: i32 = 0;
+                let rc = unsafe {
+                    waitpid(pid as i32, &mut status, options as i32)
+                };
+                if rc < 0 {
+                    let e = host_errno();
+                    self.last_errno = e as i64;
+                    Ok(vint(-(e as i64)))
+                } else {
+                    if rc > 0 {
+                        let outv = self.av(name, args, 1)?;
+                        if to_int64(&outv) != 0 {
+                            self.store_i(&outv, PrimType::I32,
+                                         status as i64)?;
+                        }
+                    }
+                    Ok(vint(rc as i64))
+                }
+            }
+            sa_base::__INTERN_1735 => {
+                let pid = self.ai(name, args, 0)?;
+                let sig = self.ai(name, args, 1)?;
+                if unsafe { kill(pid as i32, sig as i32) } < 0 {
+                    let e = host_errno();
+                    self.last_errno = e as i64;
+                    Ok(vint(-(e as i64)))
+                } else {
+                    Ok(vint(0))
+                }
+            }
+            sa_base::__INTERN_1613 => {
+                let rc = unsafe { setsid() };
+                if rc < 0 {
+                    let e = host_errno();
+                    self.last_errno = e as i64;
+                    Ok(vint(-(e as i64)))
+                } else {
+                    Ok(vint(rc as i64))
+                }
+            }
+            sa_base::__INTERN_1545 => {
+                let pid = self.ai(name, args, 0)?;
+                let pgid = self.ai(name, args, 1)?;
+                if unsafe { setpgid(pid as i32, pgid as i32) } < 0 {
+                    let e = host_errno();
+                    self.last_errno = e as i64;
+                    Ok(vint(-(e as i64)))
+                } else {
+                    Ok(vint(0))
+                }
+            }
+            sa_base::__INTERN_1544 => {
+                let pid = self.ai(name, args, 0)?;
+                let rc = unsafe { getpgid(pid as i32) };
+                if rc < 0 {
+                    let e = host_errno();
+                    self.last_errno = e as i64;
+                    Ok(vint(-(e as i64)))
+                } else {
+                    Ok(vint(rc as i64))
+                }
+            }
+            sa_base::__INTERN_1612 => {
+                let pid = self.ai(name, args, 0)?;
+                let rc = unsafe { getsid(pid as i32) };
+                if rc < 0 {
+                    let e = host_errno();
+                    self.last_errno = e as i64;
+                    Ok(vint(-(e as i64)))
+                } else {
+                    Ok(vint(rc as i64))
+                }
+            }
+            sa_base::__INTERN_1254 => {
+                let fd = self.ai(name, args, 0)?;
+                let cmd = self.ai(name, args, 1)?;
+                let len = self.ai(name, args, 2)?;
+                // cmd order mirrors OCaml Unix.lock_command:
+                // 0 F_ULOCK 1 F_LOCK 2 F_TLOCK 3 F_TEST
+                // 4 F_RLOCK 5 F_TRLOCK (lockf(3) values)
+                let cmds: Vec<i32> = vec![0, 1, 2, 3, 4, 5];
+                if cmd < 0 || cmd > 5 {
+                    self.last_errno = 22;
+                    return Ok(vint(-22));
+                }
+                let rc = if cmd >= 4 {
+                    // F_RLOCK/F_TRLOCK: read record lock via
+                    // fcntl F_SETLKW/F_SETLK, struct flock
+                    // {i16 type=0 F_RDLCK, i16 whence=1 SEEK_CUR,
+                    // i64 start=0, i64 len, i32 pid=0}
+                    let mut fl: Vec<u8> = vec![0u8; 32];
+                    fl[2] = 1;
+                    let mut i: usize = 0;
+                    while i < 8 {
+                        fl[16 + i] = ((len >> (8 * i)) & 0xFF) as u8;
+                        i += 1;
+                    }
+                    unsafe {
+                        fcntl(fd as i32,
+                              if cmd == 4 { 7 } else { 6 },
+                              fl.as_ptr() as i64)
+                    }
+                } else {
+                    unsafe { lockf(fd as i32, cmds[cmd as usize], len) }
+                };
+                if rc < 0 {
+                    let e = host_errno();
+                    self.last_errno = e as i64;
+                    Ok(vint(-(e as i64)))
+                } else {
+                    Ok(vint(0))
+                }
+            }
+            sa_base::__INTERN_1598 => {
+                let outv = self.av(name, args, 0)?;
+                let flags = self.ai(name, args, 1)?;
+                let ret: i64 = if to_int64(&outv) == 0 {
+                    -14
+                } else {
+                    let ff: Vec<u8> = vec![255u8; 8];
+                    match self.bytes_to_ptr(&outv, &ff, 8) {
+                        Err(_) => -14,
+                        Ok(()) => {
+                            if flags & !(2048 | 524288) != 0 {
+                                -22
+                            } else {
+                                let mut fds: Vec<i32> = vec![-1, -1];
+                                if unsafe {
+                                    pipe2(fds.as_mut_ptr(),
+                                          flags as i32)
+                                } < 0 {
+                                    -(host_errno() as i64)
+                                } else {
+                                    let mut buf: Vec<u8> =
+                                        vec![0u8; 8];
+                                    let mut i: usize = 0;
+                                    while i < 4 {
+                                        buf[i] = ((fds[0] >> (8 * i))
+                                                  & 0xFF) as u8;
+                                        buf[4 + i] =
+                                            ((fds[1] >> (8 * i))
+                                             & 0xFF) as u8;
+                                        i += 1;
+                                    }
+                                    match self.bytes_to_ptr(
+                                        &outv, &buf, 8) {
+                                        Ok(()) => 0,
+                                        Err(_) => -14,
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                if ret < 0 {
+                    self.last_errno = -ret;
+                }
+                Ok(vint(ret))
+            }
+            _ => Err(Flow::Runtime(format!(
+                "unknown extern '{}' (not implemented by the ocaml-sci interpreter)",
+                name))),
+        }
+    }
+}
+
+pub fn read_exact_fd(fd: i32, len: i64) -> Option<Vec<u8>> {
+    if len < 0 {
+        return None;
+    }
+    let mut buf: Vec<u8> = vec![0u8; len as usize];
+    let mut got: usize = 0;
+    while got < len as usize {
+        let n = unsafe {
+            read(fd, buf[got..].as_mut_ptr(), len as usize - got)
+        };
+        if n <= 0 {
+            return None;
+        }
+        got += n as usize;
+    }
+    Some(buf)
+}
+
+pub fn read_all_pipe(fd: i32) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    if fd < 0 {
+        return out;
+    }
+    loop {
+        let mut chunk: Vec<u8> = vec![0u8; 4096];
+        let n = unsafe { read(fd, chunk.as_mut_ptr(), 4096) };
+        if n > 0 {
+            out.extend_from_slice(&chunk[0..n as usize]);
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+pub fn realpath_of(path: &Vec<u8>) -> Result<Vec<u8>, i32> {
+    let c = path_cstr(path)?;
+    let mut buf: Vec<u8> = vec![0u8; 4096];
+    let rc = unsafe { realpath(c.as_ptr(), buf.as_mut_ptr()) };
+    if rc.is_null() {
+        return Err(host_errno());
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < buf.len() && buf[i] != 0 {
+        out.push(buf[i]);
+        i += 1;
+    }
+    Ok(out)
+}
+
+pub fn readlink_of(path: &Vec<u8>) -> Result<Vec<u8>, i32> {
+    let c = path_cstr(path)?;
+    let mut cap: usize = 4096;
+    loop {
+        let mut buf: Vec<u8> = vec![0u8; cap];
+        let n = unsafe { readlink(c.as_ptr(), buf.as_mut_ptr(), cap) };
+        if n < 0 {
+            return Err(host_errno());
+        }
+        if (n as usize) < cap {
+            return Ok(buf[0..n as usize].to_vec());
+        }
+        cap *= 2;
+        if cap > 1048576 {
+            return Ok(buf[0..n as usize].to_vec());
+        }
+    }
+}
+
+// fs_roots (7897-7901): SA_FS_ROOT host env, colon-separated.
+pub fn fs_roots_env() -> Option<Vec<Vec<u8>>> {
+    match std::env::var("SA_FS_ROOT") {
+        Err(_) => None,
+        Ok(s) => {
+            if s.is_empty() {
+                None
+            } else {
+                let parts = split_keep_empty(&s.into_bytes(), 58);
+                let mut out: Vec<Vec<u8>> = Vec::new();
+                let mut i: usize = 0;
+                while i < parts.len() {
+                    if !parts[i].is_empty() {
+                        out.push(parts[i].clone());
+                    }
+                    i += 1;
+                }
+                Some(out)
+            }
+        }
+    }
+}
+
+pub fn fs_root_allowed(canon: &Vec<u8>, roots: &Vec<Vec<u8>>) -> bool {
+    let mut i: usize = 0;
+    while i < roots.len() {
+        if let Ok(r) = realpath_of(&roots[i]) {
+            if canon == &r {
+                return true;
+            }
+            if r.as_slice() == b"/"
+                && !canon.is_empty() && canon[0] == 47 {
+                return true;
+            }
+            let mut prefix = r.clone();
+            prefix.push(47);
+            if canon.len() >= prefix.len()
+                && &canon[0..prefix.len()] == prefix.as_slice() {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+impl Interp {
+    pub fn path_op(&mut self, name: &str, args: &Vec<TValue>, kind: i64)
+        -> Result<TValue, Flow> {
+        match self.bytes_arg(name, args, 0, 1) {
+            Err(_) => Ok(vint(6)),
+            Ok(path) => match path_cstr(&path) {
+                Err(e) => Ok(vint(self.fs_err(e))),
+                Ok(c) => {
+                    let rc = match kind {
+                        0 => unsafe { unlink(c.as_ptr()) },
+                        1 => unsafe { rmdir(c.as_ptr()) },
+                        _ => unsafe { chroot(c.as_ptr()) },
+                    };
+                    if rc < 0 {
+                        let e = host_errno();
+                        Ok(vint(self.fs_err(e)))
+                    } else {
+                        Ok(vint(0))
+                    }
+                }
+            },
+        }
+    }
+
+    pub fn path2_op(&mut self, name: &str, args: &Vec<TValue>, kind: i64)
+        -> Result<TValue, Flow> {
+        match self.bytes_arg(name, args, 0, 1) {
+            Err(_) => Ok(vint(6)),
+            Ok(a) => match self.bytes_arg(name, args, 2, 3) {
+                Err(_) => Ok(vint(6)),
+                Ok(b) => {
+                    match (path_cstr(&a), path_cstr(&b)) {
+                        (Ok(ca), Ok(cb)) => {
+                            let rc = match kind {
+                                0 => unsafe {
+                                    rename(ca.as_ptr(), cb.as_ptr())
+                                },
+                                1 => unsafe {
+                                    link(ca.as_ptr(), cb.as_ptr())
+                                },
+                                _ => unsafe {
+                                    symlink(ca.as_ptr(), cb.as_ptr())
+                                },
+                            };
+                            if rc < 0 {
+                                let e = host_errno();
+                                Ok(vint(self.fs_err(e)))
+                            } else {
+                                Ok(vint(0))
+                            }
+                        }
+                        (Err(e), _) => Ok(vint(self.fs_err(e))),
+                        (_, Err(e)) => Ok(vint(self.fs_err(e))),
+                    }
+                }
+            },
+        }
+    }
+
+    // open + fs_read_all_fd + close, shared read_file shape.
+    pub fn read_file_capped(&mut self, name: &str, args: &Vec<TValue>,
+                        maxb: i64) -> Result<Vec<u8>, RErr> {
+        let path = match self.bytes_arg(name, args, 0, 1) {
+            Ok(p) => p,
+            Err(f) => return Err(RErr::F(f)),
+        };
+        let fd = match self.open_simple(&path, 0, 0) {
+            Ok(fd) => fd,
+            Err(e) => return Err(RErr::E(e)),
+        };
+        let content = fs_read_all_fd(fd, maxb);
+        unsafe { close(fd) };
+        match content {
+            Ok(c) => Ok(c),
+            Err(e) => Err(RErr::E(e)),
+        }
+    }
+
+    pub fn load_u64_at(&mut self, v: &TValue, off: i64)
+        -> Result<i64, Flow> {
+        let p = self.ptr_add_r7(v, off)?;
+        Ok(to_int64(&self.mem_load(&p, PrimType::U64)?))
+    }
+
+    pub fn load_ptr_at(&mut self, v: &TValue, off: i64)
+        -> Result<TValue, Flow> {
+        let p = self.ptr_add_r7(v, off)?;
+        self.mem_load(&p, PrimType::Ptr)
+    }
+
+    pub fn ptr_add_r7(&self, v: &TValue, off: i64)
+        -> Result<TValue, Flow> {
+        match self.decode_ptr(v) {
+            Some((b, o)) => Ok(TValue::VPtr(b, o + off)),
+            None => Err(Flow::Runtime(String::from(
+                "bad pointer argument"))),
+        }
+    }
+
+    pub fn env_pick(&self, key: &str) -> Option<Vec<u8>> {
+        match self.env_lookup_bytes(&Vec::from(key.as_bytes())) {
+            Some(v) => {
+                if v.is_empty() { None } else { Some(v) }
+            }
+            None => None,
+        }
+    }
+
+    pub fn env_xdg_home(&mut self, key: &str, subdir: &str)
+        -> Result<TValue, Flow> {
+        match self.env_pick(key) {
+            Some(v) => self.env_descriptor_bytes(&v),
+            None => {
+                match self.env_lookup_bytes(
+                    &Vec::from(b"HOME".as_slice())) {
+                    None => Ok(vint(0)),
+                    Some(home) => {
+                        let home = if home.is_empty() {
+                            Vec::from(b"/".as_slice())
+                        } else {
+                            home
+                        };
+                        let mut joined = home.clone();
+                        if joined[joined.len() - 1] != 47 {
+                            joined.push(47);
+                        }
+                        joined.extend_from_slice(subdir.as_bytes());
+                        self.env_descriptor_bytes(&joined)
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn env_xdg_dirs(&mut self, key: &str, default: &str)
+        -> Result<TValue, Flow> {
+        match self.env_pick(key) {
+            Some(v) => self.env_descriptor_bytes(&v),
+            None => {
+                self.env_descriptor_bytes(
+                    &Vec::from(default.as_bytes()))
+            }
+        }
+    }
+
+    // command_ext option block starting at cwd ptr index 2:
+    // cwd(2,3,4) arg0(5,6,7) pgid(8,9) setsid(10), then variant
+    // tails. uid_gid/groups/chroot/pidfd flags select the tail;
+    // exec_command_ext passes all three tails in sequence.
+    pub fn command_ext_opts(&mut self, name: &str, args: &Vec<TValue>,
+                        variant: i64)
+        -> Result<ProcOpts, Flow> {
+        // variant: 0 plain, 1 pidfd, 2 uid_gid, 3 groups,
+        // 4 chroot, 5 exec (uid+gid+groups+chroot)
+        let mut opts = proc_opts_empty();
+        if self.ai(name, args, 4)? != 0 {
+            opts.cwd = Some(self.bytes_arg(name, args, 2, 3)?);
+        }
+        if self.ai(name, args, 7)? != 0 {
+            opts.arg0 = Some(self.bytes_arg(name, args, 5, 6)?);
+        }
+        if self.ai(name, args, 9)? != 0 {
+            opts.pgid = Some(self.ai(name, args, 8)?);
+        }
+        opts.setsid = self.ai(name, args, 10)? != 0;
+        if variant == 1 {
+            opts.pidfd = self.ai(name, args, 11)? != 0;
+        } else if variant == 2 || variant == 5 {
+            if self.ai(name, args, 12)? != 0 {
+                opts.uid = Some(self.ai(name, args, 11)?);
+            }
+            if self.ai(name, args, 14)? != 0 {
+                opts.gid = Some(self.ai(name, args, 13)?);
+            }
+            if variant == 5 {
+                if self.ai(name, args, 17)? != 0 {
+                    let gv = self.av(name, args, 15)?;
+                    let count = self.ai(name, args, 16)?;
+                    opts.groups = Some(self.groups_of(&gv, count)?);
+                }
+                if self.ai(name, args, 20)? != 0 {
+                    opts.chroot =
+                        Some(self.bytes_arg(name, args, 18, 19)?);
+                }
+            }
+        } else if variant == 3 {
+            if self.ai(name, args, 13)? != 0 {
+                let gv = self.av(name, args, 11)?;
+                let count = self.ai(name, args, 12)?;
+                opts.groups = Some(self.groups_of(&gv, count)?);
+            }
+        } else if variant == 4 {
+            if self.ai(name, args, 13)? != 0 {
+                opts.chroot =
+                    Some(self.bytes_arg(name, args, 11, 12)?);
+            }
+        }
+        Ok(opts)
+    }
+
+    pub fn command_ext_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let variant: i64 = if name.ends_with("_pidfd") {
+            1
+        } else if name.ends_with("_uid_gid") {
+            2
+        } else if name.ends_with("_groups") {
+            3
+        } else if name.ends_with("_chroot") {
+            4
+        } else {
+            0
+        };
+        let stream = name.contains("spawn_stream");
+        let is_run = name.contains("_run_");
+        let out_i: usize = match variant {
+            1 => 12,
+            2 => 15,
+            3 => 14,
+            4 => 14,
+            _ => 11,
+        };
+        let alen = self.ai(name, args, 1)?;
+        let outv = self.av(name, args, out_i)?;
+        self.store_i(&outv, PrimType::U64, 0)?;
+        let mut outov = null_ptr();
+        let mut outev = null_ptr();
+        if stream {
+            outov = self.av(name, args, out_i + 1)?;
+            outev = self.av(name, args, out_i + 2)?;
+            self.store_i(&outov, PrimType::U64, 0)?;
+            self.store_i(&outev, PrimType::U64, 0)?;
+        }
+        let argv_v = self.av(name, args, 0)?;
+        let argv = match self.parse_argv(&argv_v, alen) {
+            Ok(a) => a,
+            Err(_) => return Ok(vint(6)),
+        };
+        if argv.is_empty() {
+            return Ok(vint(1));
+        }
+        let opts = match self.command_ext_opts(name, args, variant) {
+            Ok(o) => o,
+            Err(_) => return Ok(vint(6)),
+        };
+        let mode = if is_run || stream { 1 } else { 0 };
+        match self.proc_spawn_common(&argv, &opts, mode) {
+            Err(e) => Ok(vint(self.fs_err(e))),
+            Ok(h) => {
+                if is_run {
+                    match self.proc_do_wait(h) {
+                        Ok(_) => {}
+                        Err(e) => return Ok(vint(self.fs_err(e))),
+                    }
+                }
+                if self.store_i(&outv, PrimType::U64, h).is_err() {
+                    return Ok(vint(6));
+                }
+                if stream {
+                    let st = self.proc_procs.get(&h).unwrap().clone();
+                    if st.pout >= 0 {
+                        let fh = self.alloc_file(st.pout, Vec::new());
+                        if self.store_i(&outov, PrimType::U64, fh)
+                            .is_err() {
+                            return Ok(vint(6));
+                        }
+                    }
+                    if st.perr >= 0 {
+                        let fh = self.alloc_file(st.perr, Vec::new());
+                        if self.store_i(&outev, PrimType::U64, fh)
+                            .is_err() {
+                            return Ok(vint(6));
+                        }
+                    }
+                }
+                Ok(vint(0))
+            }
+        }
+    }
+}
+
+impl Interp {
+    pub fn cfg_load(&mut self, cfg_v: &TValue, ty: PrimType, off: i64)
+        -> Result<i64, Flow> {
+        match self.decode_ptr(cfg_v) {
+            Some((b, o)) => Ok(to_int64(
+                &self.mem_load(&TValue::VPtr(b, o + off), ty)?)),
+            None => Ok(0),
+        }
+    }
+
+    pub fn cfg_ptr_load(&mut self, cfg_v: &TValue, off: i64)
+        -> Result<TValue, Flow> {
+        match self.decode_ptr(cfg_v) {
+            Some((b, o)) => {
+                self.mem_load(&TValue::VPtr(b, o + off), PrimType::Ptr)
+            }
+            None => Ok(null_ptr()),
+        }
+    }
+
+    // sa_unix_spawn (20240-20506).
+    pub fn unix_spawn_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let path = self.bytes_arg(name, args, 0, 1)?;
+        let argv_len = self.ai(name, args, 3)?;
+        let envp_len = self.ai(name, args, 5)?;
+        let cfg_v = self.av(name, args, 6)?;
+        let has_cfg = to_int64(&cfg_v) != 0;
+        let mut stdio: Vec<i64> = vec![-1, -1, -1];
+        if has_cfg {
+            stdio[0] = self.cfg_load(&cfg_v, PrimType::I32, 0)?;
+            stdio[1] = self.cfg_load(&cfg_v, PrimType::I32, 4)?;
+            stdio[2] = self.cfg_load(&cfg_v, PrimType::I32, 8)?;
+        }
+        let flags = if has_cfg { self.cfg_load(&cfg_v, PrimType::U32, 12)? } else { 0 };
+        let cwd_ptr_v = if has_cfg {
+            self.cfg_ptr_load(&cfg_v, 16)?
+        } else {
+            null_ptr()
+        };
+        let cwd_len = if has_cfg { self.cfg_load(&cfg_v, PrimType::U64, 24)? } else { 0 };
+        let cwd: Option<Vec<u8>> =
+            if has_cfg && to_int64(&cwd_ptr_v) != 0 {
+                Some(self.bytes_of_ptr(&cwd_ptr_v, cwd_len)?)
+            } else {
+                None
+            };
+        let pgid = if has_cfg { self.cfg_load(&cfg_v, PrimType::I32, 32)? } else { 0 };
+        let reserved_bad = has_cfg
+            && (self.cfg_load(&cfg_v, PrimType::U32, 36)? != 0 || self.cfg_load(&cfg_v, PrimType::U64, 56)? != 0);
+        let close_len = if has_cfg { self.cfg_load(&cfg_v, PrimType::U64, 48)? } else { 0 };
+        let close_ptr_v = if has_cfg {
+            self.cfg_ptr_load(&cfg_v, 40)?
+        } else {
+            null_ptr()
+        };
+        let mut close_fds: Vec<i64> = Vec::new();
+        if close_len > 0 && close_len <= 65536
+            && to_int64(&close_ptr_v) != 0 {
+            let mut i: i64 = 0;
+            while i < close_len {
+                let v = match self.decode_ptr(&close_ptr_v) {
+                    Some((b, o)) => to_int64(&self.mem_load(
+                        &TValue::VPtr(b, o + i * 4), PrimType::I32)?),
+                    None => -1,
+                };
+                close_fds.push(v);
+                i += 1;
+            }
+        }
+        let bad_stdio = stdio[0] < -3 || stdio[1] < -3 || stdio[2] < -3;
+        if path.is_empty() || argv_len <= 0 || bad_stdio
+            || flags & !31 != 0 || reserved_bad
+            || close_len < 0 || close_len > 65536
+            || (close_len > 0 && to_int64(&close_ptr_v) == 0)
+            || (flags & 8 != 0 && path.len() > 1024)
+            || (flags & 1 != 0 && pgid != 0)
+            || (has_cfg && to_int64(&cwd_ptr_v) == 0 && cwd_len != 0)
+        {
+            self.last_errno = 22;
+            return Ok(vint(-22));
+        }
+        let argv_v = self.av(name, args, 2)?;
+        let argv = self.parse_argv(&argv_v, argv_len)?;
+        let envp_v = self.av(name, args, 4)?;
+        let envp_given = to_int64(&envp_v) != 0;
+        let envp = if envp_given {
+            self.parse_argv(&envp_v, envp_len)?
+        } else {
+            host_environ()
+        };
+        let mut candidates: Vec<Vec<u8>> = Vec::new();
+        if flags & 8 == 0 || path.contains(&47) {
+            candidates.push(path.clone());
+        } else {
+            let mut path_env: Option<Vec<u8>> = None;
+            let mut i: usize = 0;
+            while i < envp.len() {
+                let e = &envp[i];
+                if e.len() >= 5 && &e[0..5] == b"PATH=" {
+                    path_env = Some(e[5..e.len()].to_vec());
+                    break;
+                }
+                i += 1;
+            }
+            let dirs = split_keep_empty(
+                &match path_env {
+                    Some(v) => v,
+                    None => Vec::from(b"/bin:/usr/bin".as_slice()),
+                },
+                58);
+            let mut j: usize = 0;
+            while j < dirs.len() {
+                if dirs[j].len() <= 4000 {
+                    if dirs[j].is_empty() {
+                        let mut c = Vec::from(b"./".as_slice());
+                        c.extend_from_slice(&path);
+                        candidates.push(c);
+                    } else {
+                        let mut c = dirs[j].clone();
+                        c.push(47);
+                        c.extend_from_slice(&path);
+                        candidates.push(c);
+                    }
+                }
+                j += 1;
+            }
+        }
+        let mut total = path.len() as i64
+            + match &cwd {
+                Some(c) => c.len() as i64,
+                None => 0,
+            };
+        let mut i: usize = 0;
+        while i < argv.len() {
+            total += argv[i].len() as i64;
+            i += 1;
+        }
+        if envp_given {
+            let mut j: usize = 0;
+            while j < envp.len() {
+                total += envp[j].len() as i64;
+                j += 1;
+            }
+        }
+        if total > 1048576 {
+            self.last_errno = 7;
+            return Ok(vint(-7));
+        }
+        let (xerr_r, xerr_w) = match make_pipe() {
+            Ok(p) => p,
+            Err(e) => {
+                self.last_errno = e as i64;
+                return Ok(vint(-(e as i64)));
+            }
+        };
+        flush_host_stdio();
+        let pid = unsafe { fork() };
+        if pid < 0 {
+            let e = host_errno();
+            unsafe { close(xerr_r) };
+            unsafe { close(xerr_w) };
+            self.last_errno = e as i64;
+            return Ok(vint(-(e as i64)));
+        }
+        if pid == 0 {
+            unix_spawn_child(&candidates, &argv, &envp, &stdio,
+                             flags, &cwd, pgid, &close_fds,
+                             xerr_r, xerr_w);
+        }
+        unsafe { close(xerr_w) };
+        let mut buf: Vec<u8> = vec![0u8; 4];
+        let mut got: usize = 0;
+        while got < 4 {
+            let n = unsafe {
+                read(xerr_r, buf[got..].as_mut_ptr(), 4 - got)
+            };
+            if n > 0 {
+                got += n as usize;
+            } else if n < 0 && host_errno() == 4 {
+                continue;
+            } else {
+                break;
+            }
+        }
+        unsafe { close(xerr_r) };
+        if got >= 4 {
+            let e = rd_u32(&buf, 0);
+            let mut raw: i32 = 0;
+            unsafe { waitpid(pid, &mut raw, 0) };
+            self.last_errno = e;
+            Ok(vint(-e))
+        } else {
+            Ok(vint(pid as i64))
+        }
+    }
+}

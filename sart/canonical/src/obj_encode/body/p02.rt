@@ -1,0 +1,471 @@
+// sart round17 line5 regen: obj_encode piece 2/6
+use super::*;
+use obj_parse::{Reg, Mem, Operand, Directive, Item};
+use std::collections::HashMap;
+
+// ---------- instruction encoding (src 629-1509) ----------
+
+// r/m, imm group 80/81/83 with /ext
+pub fn emit_rm_imm(st: &mut State, ext: i64, width: i64,
+                   rm: &Operand, v: i64, legacy_extra: i64)
+    -> Result<(), String> {
+    let legacy: i64 = append_packed(legacy_extra, width_packed(width));
+    if width == 8 {
+        check_imm_width(8, v)?;
+        emit_rm(st, legacy, false, ext, pack1(0x80), rm, 1, v, false)
+    } else if fits_i8(v) {
+        emit_rm(st, legacy, width_w(width), ext, pack1(0x83), rm,
+                1, v, false)
+    } else {
+        check_imm_sext(width, v)?;
+        let imm_n: i64 = if 4 < width / 8 { 4 } else { width / 8 };
+        emit_rm(st, legacy, width_w(width), ext, pack1(0x81), rm,
+                imm_n, v, false)
+    }
+}
+
+pub fn encode_alu(st: &mut State, ext: i64, mnem: &str, legacy: i64,
+                  ops: &Vec<Operand>) -> Result<(), String> {
+    let base: i64 = ext * 8;
+    if ops.len() == 2 {
+        match (&ops[0], &ops[1]) {
+            (Operand::Reg(d), Operand::Reg(s)) => {
+                if d.rwidth != s.rwidth || is_xmm(d) {
+                    return Err(format!(
+                        "{} reg,reg width mismatch", mnem));
+                }
+                return emit_rm(
+                    st, append_packed(legacy, width_packed(d.rwidth)),
+                    width_w(d.rwidth), reg_index(s),
+                    pack1(base + if d.rwidth == 8 { 0 } else { 1 }),
+                    &ops[0], 0, 0, reg_needs_rex(s));
+            }
+            (Operand::Reg(d), Operand::Mem(m)) => {
+                check_mem_width(m, d.rwidth)?;
+                return emit_rm(
+                    st, append_packed(legacy, width_packed(d.rwidth)),
+                    width_w(d.rwidth), reg_index(d),
+                    pack1(base + if d.rwidth == 8 { 2 } else { 3 }),
+                    &ops[1], 0, 0, reg_needs_rex(d));
+            }
+            (Operand::Mem(m), Operand::Reg(s)) => {
+                check_mem_width(m, s.rwidth)?;
+                return emit_rm(
+                    st, append_packed(legacy, width_packed(s.rwidth)),
+                    width_w(s.rwidth), reg_index(s),
+                    pack1(base + if s.rwidth == 8 { 0 } else { 1 }),
+                    &ops[0], 0, 0, reg_needs_rex(s));
+            }
+            (Operand::Reg(d), Operand::Imm(v)) => {
+                if is_xmm(d) {
+                    return Err(format!("{} xmm,imm", mnem));
+                }
+                return emit_rm_imm(st, ext, d.rwidth, &ops[0], *v,
+                                   legacy);
+            }
+            (Operand::Mem(m), Operand::Imm(v)) => {
+                if m.mwidth == 0 {
+                    return Err(format!(
+                        "{} mem,imm without size qualifier", mnem));
+                }
+                return emit_rm_imm(st, ext, m.mwidth, &ops[0], *v,
+                                   legacy);
+            }
+            _ => {}
+        }
+    }
+    Err(format!("unsupported {} shape", mnem))
+}
+
+pub fn encode_mov(st: &mut State, mnem: &str, legacy: i64,
+                  ops: &Vec<Operand>) -> Result<(), String> {
+    let _ = mnem;
+    if ops.len() == 2 {
+        match (&ops[0], &ops[1]) {
+            (Operand::Reg(d), Operand::Reg(s))
+                if !is_xmm(d) && !is_xmm(s) => {
+                if d.rwidth != s.rwidth {
+                    return Err(String::from(
+                        "mov reg,reg width mismatch"));
+                }
+                return emit_rm(
+                    st, append_packed(legacy, width_packed(d.rwidth)),
+                    width_w(d.rwidth), reg_index(s),
+                    pack1(if d.rwidth == 8 { 0x88 } else { 0x89 }),
+                    &ops[0], 0, 0, reg_needs_rex(s));
+            }
+            (Operand::Reg(d), Operand::Mem(m)) if !is_xmm(d) => {
+                check_mem_width(m, d.rwidth)?;
+                return emit_rm(
+                    st, append_packed(legacy, width_packed(d.rwidth)),
+                    width_w(d.rwidth), reg_index(d),
+                    pack1(if d.rwidth == 8 { 0x8a } else { 0x8b }),
+                    &ops[1], 0, 0, reg_needs_rex(d));
+            }
+            (Operand::Mem(m), Operand::Reg(s)) if !is_xmm(s) => {
+                check_mem_width(m, s.rwidth)?;
+                return emit_rm(
+                    st, append_packed(legacy, width_packed(s.rwidth)),
+                    width_w(s.rwidth), reg_index(s),
+                    pack1(if s.rwidth == 8 { 0x88 } else { 0x89 }),
+                    &ops[0], 0, 0, reg_needs_rex(s));
+            }
+            (Operand::Reg(d), Operand::Imm(v)) if !is_xmm(d) => {
+                let idx: i64 = reg_index(d);
+                let v: i64 = *v;
+                match d.rwidth {
+                    8 => {
+                        check_imm_width(8, v)?;
+                        let rex: i64 =
+                            if reg_needs_rex(d) || idx >= 8 {
+                                pack1(0x40
+                                    | if idx >= 8 { 1 } else { 0 })
+                            } else { 0 };
+                        return emit_packed_imm(
+                            st,
+                            append_packed(
+                                append_packed(legacy, rex),
+                                pack1(0xb0 + (idx & 7))),
+                            1, v);
+                    }
+                    16 => {
+                        check_imm_width(16, v)?;
+                        let rex: i64 = if idx >= 8 {
+                            pack1(0x41)
+                        } else { 0 };
+                        return emit_packed_imm(
+                            st,
+                            append_packed(
+                                append_packed(
+                                    append_packed(legacy,
+                                                  pack1(0x66)),
+                                    rex),
+                                pack1(0xb8 + (idx & 7))),
+                            2, v);
+                    }
+                    32 => {
+                        check_imm_width(32, v)?;
+                        let rex: i64 = if idx >= 8 {
+                            pack1(0x41)
+                        } else { 0 };
+                        return emit_packed_imm(
+                            st,
+                            append_packed(
+                                append_packed(legacy, rex),
+                                pack1(0xb8 + (idx & 7))),
+                            4, v);
+                    }
+                    64 => {
+                        if fits_i32(v) {
+                            // mov r64, imm32 sign-extended
+                            return emit_rm(st, legacy, true, 0,
+                                           pack1(0xc7), &ops[0],
+                                           4, v, false);
+                        } else if fits_u32(v) {
+                            // mov r32, imm32 zero-extends
+                            let rex: i64 = if idx >= 8 {
+                                pack1(0x41)
+                            } else { 0 };
+                            return emit_packed_imm(
+                                st,
+                                append_packed(
+                                    append_packed(legacy, rex),
+                                    pack1(0xb8 + (idx & 7))),
+                                4, v);
+                        } else {
+                            return emit_packed_imm(
+                                st,
+                                append_packed(
+                                    append_packed(
+                                        legacy,
+                                        pack1(0x48
+                                            | if idx >= 8 { 1 }
+                                              else { 0 })),
+                                    pack1(0xb8 + (idx & 7))),
+                                8, v);
+                        }
+                    }
+                    _ => {
+                        return Err(format!(
+                            "mov reg width {}", d.rwidth));
+                    }
+                }
+            }
+            (Operand::Mem(m), Operand::Imm(v)) => {
+                if m.mwidth == 0 {
+                    return Err(String::from(
+                        "mov mem,imm without size qualifier"));
+                }
+                if m.mwidth == 64 && !fits_i32(*v) {
+                    return Err(String::from(
+                        "mov qword mem, imm does not fit \
+                         sign-extended 32 bits"));
+                }
+                check_imm_width(m.mwidth, *v)?;
+                let imm_n: i64 =
+                    if 4 < m.mwidth / 8 { 4 } else { m.mwidth / 8 };
+                return emit_rm(
+                    st, append_packed(legacy, width_packed(m.mwidth)),
+                    width_w(m.mwidth), 0,
+                    pack1(if m.mwidth == 8 { 0xc6 } else { 0xc7 }),
+                    &ops[0], imm_n, *v, false);
+            }
+            (Operand::Reg(d), Operand::Label(label))
+                if !is_xmm(d) => {
+                // mov reg, symbol: imm64/imm32 absolute reloc
+                reference(st, label);
+                let idx: i64 = reg_index(d);
+                let cur: String = st.cur.clone();
+                let label: String = label.clone();
+                match d.rwidth {
+                    64 => {
+                        let p: i64 = append_packed(
+                            append_packed(
+                                legacy,
+                                pack1(0x48
+                                    | if idx >= 8 { 1 } else { 0 })),
+                            pack1(0xb8 + (idx & 7)));
+                        let off: i64 = cur_len(st)? + (p >> 32);
+                        emit_packed_imm(st, p, 8, 0)?;
+                        st.relocs.push(Reloc {
+                            rsec: cur, roff: off, rtype: 1,
+                            rlabel: label, radd: 0,
+                        });
+                        return Ok(());
+                    }
+                    32 => {
+                        let rex: i64 = if idx >= 8 {
+                            pack1(0x41)
+                        } else { 0 };
+                        let p: i64 = append_packed(
+                            append_packed(legacy, rex),
+                            pack1(0xb8 + (idx & 7)));
+                        let off: i64 = cur_len(st)? + (p >> 32);
+                        emit_packed_imm(st, p, 4, 0)?;
+                        st.relocs.push(Reloc {
+                            rsec: cur, roff: off, rtype: 10,
+                            rlabel: label, radd: 0,
+                        });
+                        return Ok(());
+                    }
+                    _ => {
+                        return Err(format!(
+                            "mov reg,label width {}", d.rwidth));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Err(String::from("unsupported mov shape"))
+}
+
+pub fn encode_branch(st: &mut State, mnem: &str,
+                     ops: &Vec<Operand>) -> Result<(), String> {
+    if ops.len() == 1 {
+        match &ops[0] {
+            Operand::Label(label) => {
+                let label: String = label.clone();
+                let mut kind: i64 = 0; // let mut: src ref cell
+                let p: i64 = if mnem == "call" {
+                    pack1(0xe8)
+                } else if mnem == "jmp" {
+                    kind = 1;
+                    pack1(0xe9)
+                } else if mnem.len() > 1
+                    && mnem.as_bytes()[0] == b'j' {
+                    let code: i64 = cc_code_at(mnem, 1);
+                    if code >= 0 {
+                        kind = 2 + code;
+                        pack2(0x0f, 0x80 + code)
+                    } else {
+                        return Err(format!(
+                            "unknown condition code {}",
+                            &mnem[1..]));
+                    }
+                } else {
+                    return Err(format!(
+                        "unsupported branch {}", mnem));
+                };
+                let off: i64 = cur_len(st)? + (p >> 32);
+                emit_packed_imm(st, p, 4, 0)?;
+                if !is_local_label(&label) {
+                    reference(st, &label);
+                }
+                let fstart: i64 = cur_len(st)? - (p >> 32) - 4;
+                let cur: String = st.cur.clone();
+                st.fixups.push(Fixup {
+                    fsec: cur, foff: off, fstart,
+                    fkind: kind, fshort: false, flabel: label,
+                    fplt: mnem == "call" || mnem == "jmp",
+                });
+                return Ok(());
+            }
+            Operand::Reg(_) | Operand::Mem(_) => {
+                if mnem == "call" || mnem == "jmp" {
+                    let width: i64 = operand_width(&ops[0]);
+                    if width != 0 && width != 64 {
+                        return Err(format!(
+                            "{} indirect width {}", mnem, width));
+                    }
+                    return emit_rm(
+                        st, 0, false,
+                        if mnem == "call" { 2 } else { 4 },
+                        pack1(0xff), &ops[0], 0, 0, false);
+                }
+            }
+            _ => {}
+        }
+    }
+    Err(format!("unsupported {} shape", mnem))
+}
+
+// rel8-only branches (loop/loope/loopne/jrcxz): fixup kind
+// 100, fshort=true so build_elf patches one byte and range
+// checks; external targets are rejected there (no rel8 reloc).
+pub fn encode_branch_rel8(st: &mut State, mnem: &str,
+                          ops: &Vec<Operand>)
+    -> Result<(), String> {
+    if ops.len() == 1 {
+        match &ops[0] {
+            Operand::Label(label) => {
+                let label: String = label.clone();
+                let opcode: i64 = match mnem {
+                    "loop" => 0xe2,
+                    "loope" | "loopz" => 0xe1,
+                    "loopne" | "loopnz" => 0xe0,
+                    _ => 0xe3,
+                };
+                let off: i64 = cur_len(st)? + 1;
+                emit_packed_imm(st, pack1(opcode), 1, 0)?;
+                if !is_local_label(&label) {
+                    reference(st, &label);
+                }
+                let cur: String = st.cur.clone();
+                st.fixups.push(Fixup {
+                    fsec: cur, foff: off, fstart: off - 1,
+                    fkind: 100, fshort: true, flabel: label,
+                    fplt: false,
+                });
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+    Err(format!("unsupported {} shape", mnem))
+}
+
+pub fn lockable(mnem: &str) -> bool {
+    match mnem {
+        "add" | "adc" | "and" | "btc" | "btr" | "bts"
+        | "cmpxchg" | "dec" | "inc" | "neg" | "not" | "or"
+        | "sbb" | "sub" | "xor" | "xadd" | "xchg" => true,
+        _ => false,
+    }
+}
+
+// packed extra+opcode bytes; 0 = not a string op
+pub fn string_op(mnem: &str) -> i64 {
+    match mnem {
+        "movsb" => pack1(0xa4), "movsw" => pack2(0x66, 0xa5),
+        "movsl" => pack1(0xa5), "movsq" => pack2(0x48, 0xa5),
+        "stosb" => pack1(0xaa), "stosw" => pack2(0x66, 0xab),
+        "stosl" => pack1(0xab), "stosq" => pack2(0x48, 0xab),
+        "lodsb" => pack1(0xac), "lodsw" => pack2(0x66, 0xad),
+        "lodsl" => pack1(0xad), "lodsq" => pack2(0x48, 0xad),
+        "scasb" => pack1(0xae), "scasw" => pack2(0x66, 0xaf),
+        "scasd" => pack1(0xaf), "scasq" => pack2(0x48, 0xaf),
+        "cmpsb" => pack1(0xa6), "cmpsw" => pack2(0x66, 0xa7),
+        "cmpsd" => pack1(0xa7), "cmpsq" => pack2(0x48, 0xa7),
+        // d forms; movsd string vs SSE disambiguated by operands
+        "movsd" => pack1(0xa5), "stosd" => pack1(0xab),
+        "lodsd" => pack1(0xad),
+        _ => 0,
+    }
+}
+
+// SSE binary xmm, r/m with mandatory prefix
+pub fn sse_binary(mnem: &str) -> i64 {
+    match mnem {
+        "addsd" => 0x58 | (pack1(0xf2) << 8),
+        "mulsd" => 0x59 | (pack1(0xf2) << 8),
+        "subsd" => 0x5c | (pack1(0xf2) << 8),
+        "divsd" => 0x5e | (pack1(0xf2) << 8),
+        "minsd" => 0x5d | (pack1(0xf2) << 8),
+        "maxsd" => 0x5f | (pack1(0xf2) << 8),
+        "addss" => 0x58 | (pack1(0xf3) << 8),
+        "mulss" => 0x59 | (pack1(0xf3) << 8),
+        "subss" => 0x5c | (pack1(0xf3) << 8),
+        "divss" => 0x5e | (pack1(0xf3) << 8),
+        "minss" => 0x5d | (pack1(0xf3) << 8),
+        "maxss" => 0x5f | (pack1(0xf3) << 8),
+        "xorps" => 0x57, "xorpd" => 0x57 | (pack1(0x66) << 8),
+        "andps" => 0x54, "andpd" => 0x54 | (pack1(0x66) << 8),
+        "orps" => 0x56, "orpd" => 0x56 | (pack1(0x66) << 8),
+        "addps" => 0x58, "addpd" => 0x58 | (pack1(0x66) << 8),
+        "mulps" => 0x59, "mulpd" => 0x59 | (pack1(0x66) << 8),
+        "subps" => 0x5c, "subpd" => 0x5c | (pack1(0x66) << 8),
+        "ucomisd" => 0x2e | (pack1(0x66) << 8),
+        "comisd" => 0x2f | (pack1(0x66) << 8),
+        "ucomiss" => 0x2e, "comiss" => 0x2f,
+        // round7 template census: SSE2 integer (66 0F xx)
+        "pand" => 0xdb | (pack1(0x66) << 8),
+        "pandn" => 0xdf | (pack1(0x66) << 8),
+        "por" => 0xeb | (pack1(0x66) << 8),
+        "pxor" => 0xef | (pack1(0x66) << 8),
+        "paddb" => 0xfc | (pack1(0x66) << 8),
+        "paddw" => 0xfd | (pack1(0x66) << 8),
+        "paddd" => 0xfe | (pack1(0x66) << 8),
+        "paddq" => 0xd4 | (pack1(0x66) << 8),
+        "psubb" => 0xf8 | (pack1(0x66) << 8),
+        "psubw" => 0xf9 | (pack1(0x66) << 8),
+        "psubd" => 0xfa | (pack1(0x66) << 8),
+        "psubq" => 0xfb | (pack1(0x66) << 8),
+        "pmullw" => 0xd5 | (pack1(0x66) << 8),
+        "pmulhw" => 0xe5 | (pack1(0x66) << 8),
+        "pcmpeqb" => 0x74 | (pack1(0x66) << 8),
+        "pcmpeqw" => 0x75 | (pack1(0x66) << 8),
+        "pcmpeqd" => 0x76 | (pack1(0x66) << 8),
+        "pcmpgtb" => 0x64 | (pack1(0x66) << 8),
+        "pcmpgtw" => 0x65 | (pack1(0x66) << 8),
+        "pcmpgtd" => 0x66 | (pack1(0x66) << 8),
+        "packsswb" => 0x63 | (pack1(0x66) << 8),
+        "packssdw" => 0x6b | (pack1(0x66) << 8),
+        "packuswb" => 0x67 | (pack1(0x66) << 8),
+        "punpcklbw" => 0x60 | (pack1(0x66) << 8),
+        "punpcklwd" => 0x61 | (pack1(0x66) << 8),
+        "punpckldq" => 0x62 | (pack1(0x66) << 8),
+        "punpckhbw" => 0x68 | (pack1(0x66) << 8),
+        "punpckhwd" => 0x69 | (pack1(0x66) << 8),
+        "punpckhdq" => 0x6a | (pack1(0x66) << 8),
+        _ => 0,
+    }
+}
+
+pub fn reg_of(op: &Operand) -> Option<Reg> {
+    match op { Operand::Reg(r) => Some(*r), _ => None }
+}
+pub fn imm_of(op: &Operand) -> Option<i64> {
+    match op { Operand::Imm(v) => Some(*v), _ => None }
+}
+pub fn is_reg_mem(op: &Operand) -> bool {
+    match op {
+        Operand::Reg(_) | Operand::Mem(_) => true,
+        _ => false,
+    }
+}
+pub fn check_src_mem_width(op: &Operand, width: i64)
+    -> Result<(), String> {
+    match op {
+        Operand::Mem(m) => check_mem_width(m, width),
+        _ => Ok(()),
+    }
+}
+// no-operand / no-prefix family (pause, fences, x87 constants...)
+pub fn emit_no_ops(st: &mut State, mnem: &str, legacy: i64,
+               ops: &Vec<Operand>, p: i64) -> Result<(), String> {
+    if !ops.is_empty() || legacy != 0 {
+        return Err(format!("{} with operands/prefix", mnem));
+    }
+    emit_packed(st, p)
+}

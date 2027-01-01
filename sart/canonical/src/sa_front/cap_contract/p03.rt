@@ -1,0 +1,75 @@
+// sart round17 line5 regen: sa_front::cap_contract piece 3/3
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap::Trap;
+use std::collections::HashMap;
+
+    pub fn json_strs(xs: &Vec<String>) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        let mut i: usize = 0;
+        while i < xs.len() {
+            parts.push(json_q(&xs[i]));
+            i += 1;
+        }
+        format!("[{}]", parts.join(","))
+    }
+
+    pub fn json_sources(xs: &Vec<(String, Vec<String>)>) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        let mut i: usize = 0;
+        while i < xs.len() {
+            let (k, chain) = &xs[i];
+            parts.push(format!("{}:{}", json_q(k), json_strs(chain)));
+            i += 1;
+        }
+        parts.join(",")
+    }
+
+    pub fn dump_json(rows: &Vec<DumpRow>) -> String {
+        let mut row_parts: Vec<String> = Vec::new();
+        let mut entry_count: i64 = 0;
+        let mut uncovered: i64 = 0;
+        let mut ri: usize = 0;
+        while ri < rows.len() {
+            let r = &rows[ri];
+            if r.d_entry { entry_count += 1; }
+            if r.d_verdict == sa_base::__INTERN_1636 { uncovered += 1; }
+            row_parts.push(format!(
+                "{{\"name\":{},\"annotated\":{},\"entry\":{},\"declared\":{},\"renounced\":{},\"grant\":{},\"direct\":{},\"required\":{},\"used\":{},\"missing\":{},\"verdict\":{},\"entry_coverage\":{},\"callees\":{},\"sources\":{{{}}},\"invalid_assumes\":{},\"fails_declared\":{},\"fails_direct\":{},\"fails_required\":{},\"fails_handled\":{},\"fails_accepted\":{},\"fails_unhandled\":{},\"fails_verdict\":{},\"fails_sources\":{{{}}}}}",
+                json_q(&r.d_name),
+                if r.d_annotated { sa_base::__INTERN_120 } else { sa_base::__INTERN_87 },
+                if r.d_entry { sa_base::__INTERN_120 } else { sa_base::__INTERN_87 },
+                json_strs(&cap_list(r.d_declared)),
+                json_strs(&cap_list(r.d_renounced)),
+                json_strs(&cap_list(r.d_grant)),
+                json_strs(&cap_list(r.d_direct)),
+                json_strs(&cap_list(r.d_required)),
+                json_strs(&cap_list(r.d_used)),
+                json_strs(&cap_list(r.d_missing)),
+                json_q(&r.d_verdict),
+                match r.d_entry_coverage {
+                    Some(true) => sa_base::__INTERN_120,
+                    Some(false) => sa_base::__INTERN_87,
+                    None => sa_base::__INTERN_593,
+                },
+                json_strs(&r.d_callees),
+                json_sources(&r.d_sources),
+                json_strs(&r.d_invalid_assumes),
+                match r.d_fails_declared {
+                    Some(mask) => json_strs(&fails_list(mask)),
+                    None => String::from(sa_base::__INTERN_593),
+                },
+                json_strs(&fails_list(r.d_fails_direct)),
+                json_strs(&fails_list(r.d_fails_required)),
+                json_strs(&fails_list(r.d_fails_handled)),
+                json_strs(&fails_list(r.d_fails_accepted)),
+                json_strs(&fails_list(r.d_fails_unhandled)),
+                json_q(&r.d_fails_verdict),
+                json_sources(&r.d_fails_sources)));
+            ri += 1;
+        }
+        format!(
+            "{{\"schema\":\"sa.cap-dump/1\",\"functions\":[{}],\"summary\":{{\"functions\":{},\"entry\":{},\"uncovered\":{}}}}}\n",
+            row_parts.join(","), rows.len(), entry_count, uncovered)
+    }

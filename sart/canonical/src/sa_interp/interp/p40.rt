@@ -1,0 +1,918 @@
+// sart round17 line5 regen: sa_interp::interp piece 40/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+// ---------- sse (interp.ml 30512-30945) ----------
+
+impl Interp {
+    pub fn r8_sse_request(&mut self, name: &str, args: &Vec<TValue>)
+        -> Option<NhcCReq> {
+        let url = match self.nhc_bytes(name, args, 0, 1) {
+            Ok(v) => v,
+            Err(_) => return None,
+        };
+        let body_len = self.nhc_ai(name, args, 3).unwrap_or(0);
+        let body: Vec<u8> = if body_len == 0
+            || self.nhc_null(name, args, 2).unwrap_or(true)
+        {
+            Vec::new()
+        } else {
+            match self.nhc_bytes(name, args, 2, 3) {
+                Ok(v) => v,
+                Err(_) => return None,
+            }
+        };
+        let mut headers: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        if !self.nhc_null(name, args, 4).unwrap_or(true) {
+            let key = match self.nhc_bytes(name, args, 4, 5) {
+                Ok(v) => v,
+                Err(_) => return None,
+            };
+            let mut auth = b"Bearer ".to_vec();
+            auth.extend_from_slice(&key);
+            headers.push((b"Authorization".to_vec(), auth));
+        }
+        headers.push((b"Accept".to_vec(),
+                      b"text/event-stream".to_vec()));
+        headers.push((b"Content-Type".to_vec(),
+                      b"application/json".to_vec()));
+        // original header list order: Accept, Content-Type,
+        // Authorization (ref prepend); wire order in nhc is
+        // list order, original http_do reverses? keep as built
+        // by original ref: [Accept; Content-Type; Authorization]
+        let mut ordered: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        ordered.push((b"Accept".to_vec(),
+                      b"text/event-stream".to_vec()));
+        ordered.push((b"Content-Type".to_vec(),
+                      b"application/json".to_vec()));
+        if headers.len() > 2 {
+            ordered.push(headers[0].clone());
+        }
+        Some(NhcCReq {
+            method: 2,
+            url: url,
+            headers: ordered,
+            body: body,
+            proxy: None,
+            max: 16 * 1024 * 1024,
+            timeout_ms: 0,
+        })
+    }
+
+    pub fn r8_sse_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let iid = self.nhc_id;
+        match name {
+            sa_base::__INTERN_143
+            | sa_base::__INTERN_109 => {
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_45 => {
+                if self.nhc_null(name, args, 6)?
+                    || self.nhc_null(name, args, 0)?
+                {
+                    return Ok(TValue::VInt(1));
+                }
+                let req = match self.r8_sse_request(name, args) {
+                    Some(r) => r,
+                    None => return Ok(TValue::VInt(1)),
+                };
+                let (status, resp_body, failed) =
+                    match nhc_http_do_once(&req) {
+                        Ok(resp) => (resp.status, resp.body, false),
+                        Err(_) => (0, Vec::new(), true),
+                    };
+                let h = self.next_handle;
+                self.next_handle += 1;
+                {
+                    let mut g = R8.lock();
+                    g.sse.insert(
+                        (iid, h), (status, resp_body, 0, failed));
+                }
+                self.nhc_store(name, args, 6, PrimType::U64, h)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_510 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let entry = {
+                    let g = R8.lock();
+                    g.sse.get(&(iid, h)).cloned()
+                };
+                match entry {
+                    None => Ok(TValue::VInt(1)),
+                    Some((_status, body, offset, _failed)) => {
+                        if self.nhc_null(name, args, 1)?
+                            || self.nhc_null(name, args, 3)?
+                        {
+                            return Ok(TValue::VInt(1));
+                        }
+                        self.nhc_store(
+                            name, args, 3, PrimType::U64, 0)?;
+                        let cap = self.nhc_ai(name, args, 2)?;
+                        if cap <= 0 {
+                            return Ok(TValue::VInt(0));
+                        }
+                        let avail =
+                            body.len() as i64 - offset;
+                        let n = cap.min(avail.max(0));
+                        if n > 0 {
+                            let chunk: Vec<u8> = body
+                                [offset as usize
+                                 ..(offset + n) as usize]
+                                .to_vec();
+                            self.nhc_copyin(
+                                name, args, 1, &chunk)?;
+                            let mut g = R8.lock();
+                            if let Some(e) =
+                                g.sse.get_mut(&(iid, h))
+                            {
+                                e.2 = offset + n;
+                            }
+                        }
+                        self.nhc_store(
+                            name, args, 3, PrimType::U64, n)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_509 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let entry = {
+                    let g = R8.lock();
+                    g.sse.get(&(iid, h)).cloned()
+                };
+                match entry {
+                    None => Ok(TValue::VInt(1)),
+                    Some((_, _, _, failed)) => {
+                        if self.nhc_null(name, args, 1)? {
+                            return Ok(TValue::VInt(1));
+                        }
+                        self.nhc_store(
+                            name, args, 1, PrimType::U8,
+                            if failed { 2 } else { 1 })?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_433 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let g = R8.lock();
+                match g.sse.get(&(iid, h)) {
+                    None => Ok(TValue::VInt(0)),
+                    Some((status, _, _, _)) => {
+                        Ok(TValue::VInt(*status))
+                    }
+                }
+            }
+            sa_base::__INTERN_508 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let mut g = R8.lock();
+                if g.sse.remove(&(iid, h)).is_some() {
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(1))
+                }
+            }
+            _ => self.r8_sse_turn(name, args),
+        }
+    }
+
+    pub fn r8_sse_turn(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let ex = name == sa_base::__INTERN_13;
+        if self.nhc_null(name, args, 7)?
+            || self.nhc_null(name, args, 8)?
+            || self.nhc_null(name, args, 9)?
+            || self.nhc_null(name, args, 10)?
+        {
+            return Ok(TValue::VInt(2));
+        }
+        for i in [7usize, 8, 9, 10] {
+            self.nhc_store(name, args, i, PrimType::U64, 0)?;
+        }
+        if ex && !self.nhc_null(name, args, 11)?
+            && !self.nhc_null(name, args, 12)?
+        {
+            self.nhc_store(name, args, 11, PrimType::U64, 0)?;
+            self.nhc_store(name, args, 12, PrimType::U64, 0)?;
+        }
+        if ex && !self.nhc_null(name, args, 13)?
+            && !self.nhc_null(name, args, 14)?
+        {
+            self.nhc_store(name, args, 13, PrimType::U64, 0)?;
+            self.nhc_store(name, args, 14, PrimType::U64, 0)?;
+        }
+        if self.nhc_null(name, args, 0)? {
+            return Ok(TValue::VInt(2));
+        }
+        let req = match self.r8_sse_request(name, args) {
+            Some(r) => r,
+            None => return Ok(TValue::VInt(2)),
+        };
+        let api_mode = self.nhc_ai(name, args, 6)?;
+        let resp = match nhc_http_do(&req) {
+            Ok(r) => r,
+            Err(_) => return Ok(TValue::VInt(2)),
+        };
+        if resp.status != 200 {
+            return Ok(TValue::VInt(2));
+        }
+        let mut text: Vec<u8> = Vec::new();
+        let mut reasoning: Vec<u8> = Vec::new();
+        let mut usage: Vec<u8> = Vec::new();
+        let mut calls: Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> =
+            Vec::new();
+        // active: (key, call_id, name, args)
+        let mut active: Vec<(Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)> =
+            Vec::new();
+        let mut stream_done = false;
+        let body_text = resp.body.clone();
+        let mut rest: Vec<u8> = body_text;
+        loop {
+            if stream_done {
+                break;
+            }
+            // find event delimiter
+            let mut delim: Option<(usize, usize)> = None;
+            let mut i: usize = 0;
+            while i + 1 < rest.len() {
+                if rest[i] == 10 && rest[i + 1] == 10 {
+                    delim = Some((i, 2));
+                    break;
+                }
+                if i + 3 < rest.len() && rest[i] == 13
+                    && rest[i + 1] == 10 && rest[i + 2] == 13
+                    && rest[i + 3] == 10
+                {
+                    delim = Some((i, 4));
+                    break;
+                }
+                i += 1;
+            }
+            let (ev, next) = match delim {
+                Some((pos, dlen)) => (
+                    rest[..pos].to_vec(),
+                    rest[pos + dlen..].to_vec()),
+                None => {
+                    if rest.is_empty() {
+                        break;
+                    }
+                    (rest.clone(), Vec::new())
+                }
+            };
+            rest = next;
+            // process_event
+            let mut parts: Vec<Vec<u8>> = Vec::new();
+            let mut is_done = false;
+            for line in r8_split(&ev, 10).iter() {
+                let trimmed = nhc_trim(line);
+                if trimmed.starts_with(b"data:") {
+                    let d = nhc_trim(
+                        &trimmed[5..].to_vec());
+                    if d == b"[DONE]".to_vec() {
+                        is_done = true;
+                    } else {
+                        parts.push(d);
+                    }
+                }
+            }
+            if is_done {
+                stream_done = true;
+                break;
+            }
+            if parts.is_empty() {
+                if rest.is_empty() {
+                    break;
+                }
+                continue;
+            }
+            let mut payload: Vec<u8> = Vec::new();
+            let mut k: usize = 0;
+            while k < parts.len() {
+                if k > 0 {
+                    payload.push(10);
+                }
+                payload.extend_from_slice(&parts[k]);
+                k += 1;
+            }
+            // capture_usage
+            r8_capture_usage(&payload, &mut usage);
+            let root = match r8_json_parse(&payload) {
+                Some(v) => v,
+                None => {
+                    if rest.is_empty() {
+                        break;
+                    }
+                    continue;
+                }
+            };
+            if api_mode == 0 {
+                let ty = r8_jstr(r8_json_get(&root, sa_base::__INTERN_2376));
+                match ty.as_deref() {
+                    Some(b"response.output_text.delta") => {
+                        if let Some(ds) =
+                            r8_jstr(r8_json_get(&root, sa_base::__INTERN_2060))
+                        {
+                            self.out_bytes(&ds, false);
+                            text.extend_from_slice(&ds);
+                        }
+                    }
+                    Some(b"response.reasoning_summary_text.delta")
+                    | Some(b"response.reasoning_text.delta") => {
+                        if let Some(ds) =
+                            r8_jstr(r8_json_get(&root, sa_base::__INTERN_2060))
+                        {
+                            reasoning.extend_from_slice(&ds);
+                        }
+                    }
+                    Some(b"response.output_item.added") => {
+                        if let Some(item) =
+                            r8_json_get(&root, "item")
+                        {
+                            if r8_jstr(r8_json_get(item, sa_base::__INTERN_2376))
+                                .as_deref()
+                                == Some(b"function_call".as_slice())
+                            {
+                                let cid = r8_jstr(
+                                    r8_json_get(item, "call_id"))
+                                    .unwrap_or_default();
+                                let nm = r8_jstr(
+                                    r8_json_get(item, sa_base::__INTERN_2189))
+                                    .unwrap_or_default();
+                                r8_finalize_key(
+                                    &mut active, &mut calls, &cid);
+                                active.push((
+                                    cid.clone(), cid, nm,
+                                    Vec::new()));
+                            }
+                        }
+                    }
+                    Some(
+                        b"response.function_call_arguments.delta") => {
+                        let target_key =
+                            r8_jstr(r8_json_get(&root, "item_id"));
+                        let mut idx: Option<usize> = None;
+                        if let Some(tk) = &target_key {
+                            let mut j: usize = 0;
+                            while j < active.len() {
+                                if active[j].0 == *tk {
+                                    idx = Some(j);
+                                    break;
+                                }
+                                j += 1;
+                            }
+                        }
+                        if idx.is_none() && !active.is_empty() {
+                            idx = Some(active.len() - 1);
+                        }
+                        if let (Some(j), Some(ds)) = (
+                            idx,
+                            r8_jstr(r8_json_get(&root, sa_base::__INTERN_2060)))
+                        {
+                            let mut a = active[j].3.clone();
+                            a.extend_from_slice(&ds);
+                            active[j].3 = a;
+                        }
+                    }
+                    Some(b"response.completed") => {
+                        stream_done = true;
+                    }
+                    _ => {}
+                }
+            } else {
+                if let Some(R8Json::Arr(choices)) =
+                    r8_json_get(&root, "choices")
+                {
+                    if !choices.is_empty() {
+                        let choice = choices[0].clone();
+                        if let Some(delta) =
+                            r8_json_get(&choice, sa_base::__INTERN_2060).cloned()
+                        {
+                            if let Some(cs) = r8_jstr(
+                                r8_json_get(&delta, "content"))
+                            {
+                                self.out_bytes(&cs, false);
+                                text.extend_from_slice(&cs);
+                            }
+                            if let Some(rs) = r8_jstr(
+                                r8_json_get(&delta, "reasoning"))
+                            {
+                                reasoning.extend_from_slice(&rs);
+                            }
+                            if let Some(rs) = r8_jstr(r8_json_get(
+                                &delta, "reasoning_content"))
+                            {
+                                reasoning.extend_from_slice(&rs);
+                            }
+                            if let Some(R8Json::Arr(tcs)) =
+                                r8_json_get(&delta, "tool_calls")
+                                    .cloned()
+                            {
+                                for tc in tcs.iter() {
+                                    let idx = match r8_json_get(
+                                        tc, "index")
+                                    {
+                                        Some(R8Json::Num(
+                                            iv, _, true)) => {
+                                            format!("{}", iv)
+                                                .into_bytes()
+                                        }
+                                        _ => b"0".to_vec(),
+                                    };
+                                    match r8_jstr(
+                                        r8_json_get(tc, "id"))
+                                    {
+                                        Some(ids) => {
+                                            r8_finalize_key(
+                                                &mut active,
+                                                &mut calls, &idx);
+                                            let func =
+                                                r8_json_get(
+                                                    tc, sa_base::__INTERN_2009)
+                                                    .cloned();
+                                            let nm = match &func {
+                                                Some(f) => r8_jstr(
+                                                    r8_json_get(
+                                                        f, sa_base::__INTERN_2189))
+                                                    .unwrap_or_default(),
+                                                None => Vec::new(),
+                                            };
+                                            let ag = match &func {
+                                                Some(f) => r8_jstr(
+                                                    r8_json_get(
+                                                        f, sa_base::__INTERN_2282))
+                                                    .unwrap_or_default(),
+                                                None => Vec::new(),
+                                            };
+                                            active.push((
+                                                idx, ids, nm, ag));
+                                        }
+                                        None => {
+                                            let mut j: usize = 0;
+                                            let mut found:
+                                                Option<usize> = None;
+                                            while j < active.len() {
+                                                if active[j].0 == idx {
+                                                    found = Some(j);
+                                                    break;
+                                                }
+                                                j += 1;
+                                            }
+                                            if let (Some(j), Some(f)) =
+                                                (found, r8_json_get(
+                                                    tc, sa_base::__INTERN_2009))
+                                            {
+                                                if let Some(ds) =
+                                                    r8_jstr(r8_json_get(
+                                                        f, sa_base::__INTERN_2282))
+                                                {
+                                                    let mut a =
+                                                        active[j].3
+                                                            .clone();
+                                                    a.extend_from_slice(
+                                                        &ds);
+                                                    active[j].3 = a;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if rest.is_empty() {
+                break;
+            }
+        }
+        for entry in active.iter() {
+            if !entry.2.is_empty() {
+                calls.push((entry.1.clone(), entry.2.clone(),
+                            entry.3.clone()));
+            }
+        }
+        self.out_bytes(&vec![10], false);
+        let escape = |s: &Vec<u8>| -> Vec<u8> {
+            let mut out: Vec<u8> = Vec::new();
+            for c in s.iter() {
+                match c {
+                    b'"' => out.extend_from_slice(b"\\\""),
+                    b'\\' => out.extend_from_slice(b"\\\\"),
+                    10 => out.extend_from_slice(b"\\n"),
+                    13 => out.extend_from_slice(b"\\r"),
+                    9 => out.extend_from_slice(b"\\t"),
+                    _ => out.push(*c),
+                }
+            }
+            out
+        };
+        let mut calls_json: Vec<u8> = b"[".to_vec();
+        let mut k: usize = 0;
+        while k < calls.len() {
+            if k > 0 {
+                calls_json.push(b',');
+            }
+            calls_json.extend_from_slice(b"{\"call_id\":\"");
+            calls_json.extend_from_slice(&escape(&calls[k].0));
+            calls_json.extend_from_slice(b"\",\"name\":\"");
+            calls_json.extend_from_slice(&escape(&calls[k].1));
+            calls_json.extend_from_slice(b"\",\"args\":\"");
+            calls_json.extend_from_slice(&escape(&calls[k].2));
+            calls_json.extend_from_slice(b"\"}");
+            k += 1;
+        }
+        calls_json.push(b']');
+        let ptr = self.need(name, args, 7)?;
+        let iv = self.intern_text(&text)?;
+        self.mem_store(&ptr, PrimType::Ptr, &iv)?;
+        self.nhc_store(name, args, 8, PrimType::U64,
+                       text.len() as i64)?;
+        let ptr = self.need(name, args, 9)?;
+        let iv = self.intern_text(&calls_json)?;
+        self.mem_store(&ptr, PrimType::Ptr, &iv)?;
+        self.nhc_store(name, args, 10, PrimType::U64,
+                       calls_json.len() as i64)?;
+        if ex && !self.nhc_null(name, args, 11)?
+            && !self.nhc_null(name, args, 12)?
+        {
+            let ptr = self.need(name, args, 11)?;
+            let iv = self.intern_text(&usage)?;
+            self.mem_store(&ptr, PrimType::Ptr, &iv)?;
+            self.nhc_store(name, args, 12, PrimType::U64,
+                           usage.len() as i64)?;
+        }
+        if ex && !self.nhc_null(name, args, 13)?
+            && !self.nhc_null(name, args, 14)?
+        {
+            let ptr = self.need(name, args, 13)?;
+            let iv = self.intern_text(&reasoning)?;
+            self.mem_store(&ptr, PrimType::Ptr, &iv)?;
+            self.nhc_store(name, args, 14, PrimType::U64,
+                           reasoning.len() as i64)?;
+        }
+        Ok(TValue::VInt(if calls.is_empty() { 0 } else { 1 }))
+    }
+}
+
+pub fn r8_jstr(v: Option<&R8Json>) -> Option<Vec<u8>> {
+    match v {
+        Some(R8Json::Str(s)) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+pub fn r8_finalize_key(
+    active: &mut Vec<(Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)>,
+    calls: &mut Vec<(Vec<u8>, Vec<u8>, Vec<u8>)>,
+    key: &Vec<u8>) {
+    let mut idx: Option<usize> = None;
+    let mut j: usize = 0;
+    while j < active.len() {
+        if active[j].0 == *key {
+            idx = Some(j);
+            break;
+        }
+        j += 1;
+    }
+    if let Some(j) = idx {
+        let entry = active.remove(j);
+        if !entry.2.is_empty() {
+            calls.push((entry.1, entry.2, entry.3));
+        }
+    }
+}
+
+pub fn r8_capture_usage(payload: &Vec<u8>, usage: &mut Vec<u8>) {
+    let key = b"\"usage\"".to_vec();
+    let n = payload.len();
+    let mut i: usize = 0;
+    while i + key.len() <= n {
+        if payload[i..i + key.len()].to_vec() == key {
+            let mut j = i + key.len();
+            while j < n && (payload[j] == b' ' || payload[j] == 9) {
+                j += 1;
+            }
+            if j < n && payload[j] == b':' {
+                j += 1;
+                while j < n
+                    && (payload[j] == b' ' || payload[j] == 9)
+                {
+                    j += 1;
+                }
+                if j < n && payload[j] == b'{' {
+                    let mut depth: i64 = 0;
+                    let mut in_str = false;
+                    let mut esc = false;
+                    let mut k = j;
+                    let mut found = false;
+                    while k < n && !found {
+                        let c = payload[k];
+                        if in_str {
+                            if esc {
+                                esc = false;
+                            } else if c == b'\\' {
+                                esc = true;
+                            } else if c == b'"' {
+                                in_str = false;
+                            }
+                        } else if c == b'"' {
+                            in_str = true;
+                        } else if c == b'{' {
+                            depth += 1;
+                        } else if c == b'}' {
+                            depth -= 1;
+                            if depth == 0 {
+                                *usage =
+                                    payload[j..k + 1].to_vec();
+                                found = true;
+                            }
+                        }
+                        k += 1;
+                    }
+                    return;
+                }
+                i += key.len();
+                continue;
+            }
+            i += key.len();
+            continue;
+        }
+        i += 1;
+    }
+}
+
+// ---------- tls arms (interp.ml 15495-16480, 34041-34139) ----
+
+pub fn r8_key_pem_present(pem: &Vec<u8>) -> bool {
+    // create_gen key labels, in original priority order.
+    let labels: Vec<Vec<u8>> = vec![
+        b"-----BEGIN PRIVATE KEY-----".to_vec(),
+        b"-----BEGIN RSA PRIVATE KEY-----".to_vec(),
+        b"-----BEGIN EC PRIVATE KEY-----".to_vec()];
+    for lab in labels.iter() {
+        if r8_find_sub(pem, lab, 0) >= 0 {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn r8_load_cert_key(ctx: *mut u8, cert_pem: &Vec<u8>,
+                    key_pem: &Vec<u8>, chain: bool,
+                    check_key: bool) -> bool {
+    unsafe {
+        ERR_clear_error();
+        let bio = BIO_new_mem_buf(cert_pem.as_ptr(),
+                                  cert_pem.len() as i32);
+        if bio.is_null() {
+            return false;
+        }
+        let mut certs: Vec<i64> = Vec::new();
+        loop {
+            let x = PEM_read_bio_X509(
+                bio, std::ptr::null_mut(), std::ptr::null_mut(),
+                std::ptr::null_mut());
+            if x.is_null() {
+                break;
+            }
+            certs.push(x as i64);
+        }
+        BIO_free(bio);
+        ERR_clear_error();
+        if certs.is_empty() {
+            return false;
+        }
+        let mut ok = SSL_CTX_use_certificate(
+            ctx, certs[0] as *mut u8) == 1;
+        let mut i: usize = 1;
+        while i < certs.len() {
+            if chain && ok {
+                // add_extra_chain_cert takes ownership.
+                // SSL_CTX_add_extra_chain_cert is a macro for
+                // SSL_CTX_ctrl(ctx, SSL_CTRL_EXTRA_CHAIN_CERT=14,
+                // 0, cert); takes ownership on success.
+                if SSL_CTX_ctrl(ctx, 14, 0,
+                                certs[i] as *mut u8) != 1
+                {
+                    ok = false;
+                }
+            } else {
+                X509_free(certs[i] as *mut u8);
+            }
+            i += 1;
+        }
+        X509_free(certs[0] as *mut u8);
+        if !ok {
+            return false;
+        }
+        let kbio = BIO_new_mem_buf(key_pem.as_ptr(),
+                                   key_pem.len() as i32);
+        if kbio.is_null() {
+            return false;
+        }
+        let key = PEM_read_bio_PrivateKey(
+            kbio, std::ptr::null_mut(), std::ptr::null_mut(),
+            std::ptr::null_mut());
+        BIO_free(kbio);
+        ERR_clear_error();
+        if key.is_null() {
+            return false;
+        }
+        ok = SSL_CTX_use_PrivateKey(ctx, key) == 1;
+        EVP_PKEY_free(key);
+        if !ok {
+            return false;
+        }
+        if check_key && SSL_CTX_check_private_key(ctx) != 1 {
+            return false;
+        }
+        true
+    }
+}
+
+pub fn r8_validate_cert_key(cert_pem: &Vec<u8>, key_pem: &Vec<u8>,
+                        chain: bool, check_key: bool) -> bool {
+    unsafe {
+        let ctx = SSL_CTX_new(TLS_server_method());
+        if ctx.is_null() {
+            return false;
+        }
+        let ok = r8_load_cert_key(ctx, cert_pem, key_pem,
+                                  chain, check_key);
+        SSL_CTX_free(ctx);
+        ok
+    }
+}
+
+pub fn r8_tls_accept_conn(fd: i32, sctx: &R8SrvCtx)
+    -> Result<R8TlsConn, i64> {
+    if sctx.max_v == 2 {
+        // native stack is TLS1.3-only: protocol_version alert
+        // + status_unsupported; closing gives the peer EOF.
+        unsafe { close(fd) };
+        return Err(-1);
+    }
+    unsafe {
+        ERR_clear_error();
+        let ctx = SSL_CTX_new(TLS_server_method());
+        if ctx.is_null() {
+            close(fd);
+            return Err(-5);
+        }
+        if sctx.min_v == 3 {
+            SSL_CTX_ctrl(ctx, 123, 0x0304, std::ptr::null_mut());
+        } else if sctx.min_v == 2 {
+            SSL_CTX_ctrl(ctx, 123, 0x0303, std::ptr::null_mut());
+        }
+        if sctx.max_v == 3 {
+            SSL_CTX_ctrl(ctx, 124, 0x0304, std::ptr::null_mut());
+        }
+        // SSL_OP_CIPHER_SERVER_PREFERENCE = SSL_OP_BIT(22)
+        SSL_CTX_set_options(ctx, 1 << 22);
+        let suites = r8_cstr(
+            &b"TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:\
+TLS_CHACHA20_POLY1305_SHA256".to_vec());
+        SSL_CTX_set_ciphersuites(ctx, suites.as_ptr());
+        if !r8_load_cert_key(ctx, &sctx.cert_pem, &sctx.key_pem,
+                             sctx.chain, true)
+        {
+            SSL_CTX_free(ctx);
+            close(fd);
+            return Err(-5);
+        }
+        if !sctx.alpn.is_empty() {
+            let mut wire: Vec<u8> = Vec::new();
+            for p in sctx.alpn.iter() {
+                wire.push(p.len() as u8);
+                wire.extend_from_slice(p);
+            }
+            wire.push(0);
+            SSL_CTX_set_alpn_select_cb(
+                ctx, r8_alpn_select_cb, wire.as_ptr() as *mut u8);
+            // callback arg must outlive ctx; leak the wire.
+            std::mem::forget(wire);
+        }
+        if sctx.require_client {
+            SSL_CTX_set_verify(ctx, 3, std::ptr::null_mut());
+            if let Some(pem) = &sctx.client_ca_pem {
+                let store = SSL_CTX_get_cert_store(ctx);
+                let bio = BIO_new_mem_buf(pem.as_ptr(),
+                                          pem.len() as i32);
+                if !bio.is_null() {
+                    loop {
+                        let x = PEM_read_bio_X509(
+                            bio, std::ptr::null_mut(),
+                            std::ptr::null_mut(),
+                            std::ptr::null_mut());
+                        if x.is_null() {
+                            break;
+                        }
+                        X509_STORE_add_cert(store, x);
+                        SSL_CTX_add_client_CA(ctx, x);
+                        X509_free(x);
+                    }
+                    BIO_free(bio);
+                    ERR_clear_error();
+                }
+            }
+        }
+        let ssl = SSL_new(ctx);
+        if ssl.is_null() {
+            SSL_CTX_free(ctx);
+            close(fd);
+            return Err(-5);
+        }
+        if SSL_set_fd(ssl, fd) != 1 {
+            SSL_free(ssl);
+            SSL_CTX_free(ctx);
+            close(fd);
+            return Err(-5);
+        }
+        if SSL_accept(ssl) != 1 {
+            let verify = SSL_get_verify_result(ssl);
+            SSL_free(ssl);
+            SSL_CTX_free(ctx);
+            close(fd);
+            return Err(if verify != 0 { -100 } else { -5 });
+        }
+        let mut conn = r8_conn_snapshot(ssl, ctx, fd, Vec::new());
+        if sctx.require_client {
+            conn.verify_result = 0;
+        }
+        Ok(conn)
+    }
+}
+
+pub fn r8_eff_from_config(host: &Vec<u8>, cfg: &R8TlsCfg)
+    -> Result<R8EffCfg, i64> {
+    // tls_effective_cfg
+    if cfg.verify_ss
+        && (cfg.insecure || !cfg.ca_files.is_empty()
+            || !cfg.ca_pem.is_empty())
+    {
+        return Err(-22);
+    }
+    let mut eff = r8_eff_default(host);
+    if let Some(sn) = &cfg.server_name {
+        eff.server_name = sn.clone();
+        eff.verify_host = sn.clone();
+    }
+    eff.insecure = cfg.insecure;
+    eff.verify_ss = cfg.verify_ss;
+    if !cfg.insecure && !cfg.verify_ss {
+        // anchors read eagerly, before dial; unreadable CA -5.
+        let global_ca: Vec<Vec<u8>> = {
+            let g = R8.lock();
+            g.global_ca_files.clone()
+        };
+        for path in global_ca.iter().chain(cfg.ca_files.iter()) {
+            match r8_read_file(path) {
+                None => return Err(-5),
+                Some(pem) => {
+                    if r8_pem_certs(&pem).is_empty() {
+                        return Err(-5);
+                    }
+                }
+            }
+        }
+        eff.ca_files = cfg.ca_files.clone();
+        eff.ca_pem = cfg.ca_pem.clone();
+    }
+    Ok(eff)
+}
+
+pub fn r8_negotiated_json(conn: &R8TlsConn, shaped: bool) -> Vec<u8> {
+    // original negotiated_json_of: version fixed TLSv1.3, cipher
+    // mapped from suite id (1302/1303/else 1301).
+    let cipher: &str =
+        if conn.cipher.contains("256_GCM") {
+            "TLS_AES_256_GCM_SHA384"
+        } else if conn.cipher.contains("CHACHA20") {
+            "TLS_CHACHA20_POLY1305_SHA256"
+        } else {
+            "TLS_AES_128_GCM_SHA256"
+        };
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(b"{\"version\":\"TLSv1.3\",\"cipher\":");
+    out.extend_from_slice(&r8_json_escape(
+        &cipher.as_bytes().to_vec()));
+    out.extend_from_slice(b",\"alpn\":");
+    out.extend_from_slice(&r8_json_escape(
+        &conn.alpn.as_bytes().to_vec()));
+    if shaped {
+        out.extend_from_slice(b",\"session_reused\":false");
+    }
+    out.push(b'}');
+    out
+}

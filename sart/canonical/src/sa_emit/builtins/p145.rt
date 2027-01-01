@@ -1,0 +1,802 @@
+// sart round17 line5 regen: sa_emit::builtins piece 145/197
+use super::*;
+    pub const T6_0008_4: &str = r#"mov rdi, rbx
+mov rsi, [rbx+520]
+add rsi, 8192
+mov edx, 4096
+call .Lssh_recv_packet
+cmp rax, 1
+jl .Lssh_sh_fail
+mov rax, [rbx+520]
+cmp byte ptr [rax+8192], 30
+jne .Lssh_sh_fail
+.Lssh_sh_ecdh:
+lea rdi, [rbx+1216]
+mov esi, 32
+xor edx, edx
+mov eax, 318
+syscall
+cmp rax, 32
+jne .Lssh_sh_fail
+mov byte ptr [rsp+300], 9
+lea rdi, [rsp+301]
+xor eax, eax
+mov ecx, 31
+cld
+rep stosb
+lea rdi, [rbx+1216]
+lea rsi, [rsp+300]
+lea rdx, [rbx+1248]
+call .Lt_x25519
+lea rsi, [rbx+1248]
+xor eax, eax
+xor ecx, ecx
+.Lssh_sh_qz:
+cmp rcx, 32
+jae .Lssh_sh_qz_done
+or al, byte ptr [rsi+rcx]
+inc rcx
+jmp .Lssh_sh_qz
+.Lssh_sh_qz_done:
+test al, al
+jz .Lssh_sh_fail
+mov r15, [rbx+520]
+add r15, 8192
+mov rdi, rbx
+mov rsi, r15
+mov edx, 8192
+call .Lssh_recv_packet
+cmp rax, 1
+jl .Lssh_sh_fail
+mov [rsp+184], rax
+cmp byte ptr [r15], 30
+jne .Lssh_sh_fail
+mov qword ptr [rsp+8], 1
+mov rdi, r15
+mov rsi, [rsp+184]
+lea rdx, [rsp+8]
+call .Lssh_rd_str
+test rax, rax
+jz .Lssh_sh_fail
+cmp rcx, 32
+jne .Lssh_sh_fail
+lea rdi, [rbx+1280]
+mov rsi, rax
+mov ecx, 32
+cld
+rep movsb
+mov rax, [rsp+8]
+cmp rax, [rsp+184]
+jne .Lssh_sh_fail
+lea rdi, [rbx+1216]
+lea rsi, [rbx+1280]
+lea rdx, [rbx+1312]
+call .Lt_x25519
+lea rsi, [rbx+1312]
+xor eax, eax
+xor ecx, ecx
+.Lssh_sh_kz:
+cmp rcx, 32
+jae .Lssh_sh_kz_done
+or al, byte ptr [rsi+rcx]
+inc rcx
+jmp .Lssh_sh_kz
+.Lssh_sh_kz_done:
+test al, al
+jz .Lssh_sh_fail
+mov rax, [rsp]
+mov rcx, [rax+80]
+mov [rbx+1136], rcx
+mov r8, rcx
+call .Lssh_alloc_raw
+test rax, rax
+jz .Lssh_sh_fail
+mov [rbx+1144], rax
+mov rdi, rax
+mov rax, [rsp]
+lea rsi, [rax+88]
+mov rcx, [rbx+1136]
+cld
+rep movsb
+mov r8, 16384
+call .Lssh_alloc_raw
+test rax, rax
+jz .Lssh_sh_fail
+mov r14, rax
+mov r12, rax
+mov rdi, r12
+lea rsi, [rbx+136]
+mov rdx, [rbx+128]
+call .Lssh_put_nl
+mov r12, rax
+mov rdi, r12
+lea rsi, [rip + .Lssh_vc]
+mov edx, 17
+call .Lssh_put_nl
+mov r12, rax
+mov rdi, r12
+mov rsi, [rbx+1208]
+mov rdx, [rbx+1200]
+call .Lssh_put_nl
+mov r12, rax
+mov rdi, r12
+mov rsi, [rbx+1192]
+mov rdx, [rbx+1184]
+call .Lssh_put_nl
+mov r12, rax
+mov rdi, r12
+mov rsi, [rbx+1144]
+mov rdx, [rbx+1136]
+call .Lssh_put_nl
+mov r12, rax
+mov rdi, r12
+lea rsi, [rbx+1280]
+mov edx, 32
+call .Lssh_put_nl
+mov r12, rax
+mov rdi, r12
+lea rsi, [rbx+1248]
+mov edx, 32
+call .Lssh_put_nl
+mov rdi, rax
+lea rsi, [rbx+1312]
+call .Lssh_mpint_write
+mov rsi, rax
+sub rsi, r14
+mov rdi, r14
+lea rdx, [rsp+512]
+call .Lsa_sha256_digest
+lea rsi, [rbx+1024]
+lea rdi, [rsp+640]
+mov ecx, 336
+cld
+rep movsb
+mov rax, [rsp]
+lea rdi, [rax+16]
+lea rsi, [rsp+512]
+mov edx, 32
+lea rcx, [rsp+544]
+call sa_ed25519_sign
+mov [rsp+608], rax
+lea rsi, [rsp+640]
+lea rdi, [rbx+1024]
+mov ecx, 336
+cld
+rep movsb
+cmp qword ptr [rsp+608], 0
+jne .Lssh_sh_fail
+lea rsi, [rsp+512]
+lea rdi, [rbx+1152]
+mov ecx, 32
+cld
+rep movsb
+lea rax, [rsp+384]
+mov rdi, rax
+lea rsi, [rip + .Lssh_alg_host]
+mov edx, 11
+call .Lssh_put_nl
+mov rdi, rax
+lea rsi, [rsp+544]
+mov edx, 64
+call .Lssh_put_nl
+lea rcx, [rsp+384]
+sub rax, rcx
+mov [rsp+616], rax
+mov r15, [rbx+512]
+add r15, 8192
+mov byte ptr [r15], 31
+lea rdi, [r15+1]
+mov rsi, [rbx+1144]
+mov rdx, [rbx+1136]
+call .Lssh_put_nl
+mov rdi, rax
+lea rsi, [rbx+1248]
+mov edx, 32
+call .Lssh_put_nl
+mov rdi, rax
+lea rsi, [rsp+384]
+mov rdx, [rsp+616]
+call .Lssh_put_nl
+mov rdx, rax
+sub rdx, r15
+mov rdi, rbx
+mov rsi, r15
+call .Lssh_send_packet
+test eax, eax
+jnz .Lssh_sh_fail
+mov rdi, rbx
+mov esi, 65
+lea rdx, [rbx+1112]
+mov ecx, 12
+call .Lssh_derive
+mov rdi, rbx
+mov esi, 66
+lea rdx, [rbx+1056]
+mov ecx, 12
+call .Lssh_derive
+mov rdi, rbx
+mov esi, 67
+lea rdx, [rbx+1080]
+mov rcx, [rsp+356]
+call .Lssh_derive
+mov rdi, rbx
+mov esi, 68
+lea rdx, [rbx+1024]
+mov rcx, [rsp+364]
+call .Lssh_derive
+mov qword ptr [rbx+1072], 0
+mov qword ptr [rbx+1128], 0
+mov rax, [rsp+364]
+mov [rbx+1472], rax
+mov rax, [rsp+356]
+mov [rbx+1480], rax
+mov r15, [rbx+512]
+add r15, 8192
+mov byte ptr [r15], 21
+mov rdi, rbx
+mov rsi, r15
+mov edx, 1
+call .Lssh_send_packet
+test eax, eax
+jnz .Lssh_sh_fail
+cmp qword ptr [rbx+1744], 0
+je .Lssh_sh_seq_send_done
+mov qword ptr [rbx+48], 0
+.Lssh_sh_seq_send_done:
+mov qword ptr [rbx+64], 1
+mov r15, [rbx+520]
+add r15, 8192
+mov rdi, rbx
+mov rsi, r15
+mov edx, 64
+call .Lssh_recv_packet
+cmp rax, 1
+jne .Lssh_sh_fail
+cmp byte ptr [r15], 21
+jne .Lssh_sh_fail
+cmp qword ptr [rbx+1744], 0
+je .Lssh_sh_seq_recv_done
+mov qword ptr [rbx+56], 0
+.Lssh_sh_seq_recv_done:
+mov qword ptr [rbx+72], 1
+mov qword ptr [rbx+1504], 1
+xor eax, eax
+jmp .Lssh_sh_out
+.Lssh_sh_fail:
+mov eax, 7
+.Lssh_sh_out:
+add rsp, 1024
+pop r15
+pop r14
+pop r13
+pop r12
+pop rbx
+ret
+sa_std_ssh_server_accept:
+push rbx
+push r12
+push r13
+push r14
+push r15
+sub rsp, 64
+mov r12, rdi
+mov r13, rsi
+test r13, r13
+jz .Lssh_sac_inv
+mov qword ptr [r13], 0
+test r12, r12
+jz .Lssh_sac_handle
+mov rax, r12
+lea rcx, [rip + sa_heap]
+sub rax, rcx
+cmp rax, SA_HEAP_BYTES-8192
+ja .Lssh_sac_handle
+cmp qword ptr [r12], 1397969748
+jne .Lssh_sac_handle
+mov rdi, [r12+8]
+xor esi, esi
+xor edx, edx
+mov eax, 43
+syscall
+test rax, rax
+js .Lssh_sac_net
+mov [rsp], rax
+mov r8, 8192
+call .Lssh_alloc_raw
+test rax, rax
+jz .Lssh_sac_io_close
+mov rbx, rax
+mov rdi, rbx
+xor eax, eax
+mov ecx, 8192
+cld
+rep stosb
+mov qword ptr [rbx], 1397969747
+mov rdi, rbx
+call .Lssh_deadline_init
+mov rax, [rsp]
+mov [rbx+8], rax
+mov r8, 65536
+call .Lssh_alloc_raw
+test rax, rax
+jz .Lssh_sac_io_close
+mov [rbx+24], rax
+mov r8, 40960
+call .Lssh_alloc_raw
+test rax, rax
+jz .Lssh_sac_io_close
+mov [rbx+512], rax
+mov r8, 40960
+call .Lssh_alloc_raw
+test rax, rax
+jz .Lssh_sac_io_close
+mov [rbx+520], rax
+mov qword ptr [rsp+16], 20
+mov qword ptr [rsp+24], 0
+mov rdi, [rbx+8]
+mov esi, 1
+mov edx, 20
+lea r10, [rsp+16]
+mov r8, 16
+mov eax, 54
+syscall
+mov rdi, [rbx+8]
+mov esi, 1
+mov edx, 21
+lea r10, [rsp+16]
+mov r8, 16
+mov eax, 54
+syscall
+mov rdi, rbx
+mov rsi, r12
+call .Lssh_srv_handshake
+test eax, eax
+jnz .Lssh_sac_net_close
+mov [r13], rbx
+xor eax, eax
+jmp .Lssh_sac_out
+.Lssh_sac_io_close:
+mov rdi, [rsp]
+mov eax, 3
+syscall
+mov eax, 6
+jmp .Lssh_sac_out
+.Lssh_sac_net_close:
+mov rdi, [rbx+8]
+mov eax, 3
+syscall
+mov qword ptr [rbx], 0
+.Lssh_sac_net:
+mov eax, 7
+jmp .Lssh_sac_out
+.Lssh_sac_handle:
+mov eax, 2
+jmp .Lssh_sac_out
+.Lssh_sac_inv:
+mov eax, 1
+.Lssh_sac_out:
+add rsp, 64
+pop r15
+pop r14
+pop r13
+pop r12
+pop rbx
+ret
+# ---- ssh S4c: ASM server channel (flags flip 3) ----
+.Lssh_chan_valid:
+call .Lssh_srv_valid
+test eax, eax
+jnz .Lssh_cv_bad
+cmp qword ptr [rdi+1608], 0
+je .Lssh_cv_bad
+cmp qword ptr [rdi+1696], 0
+jne .Lssh_cv_bad
+xor eax, eax
+ret
+.Lssh_cv_bad:
+mov eax, 2
+ret
+.Lssh_chan_append:
+push r12
+push r13
+push r14
+mov r12, rsi
+mov r13, rdx
+cmp r13, [rbx+1736]
+ja .Lssh_ca_fail
+sub [rbx+1736], r13
+mov rax, [rbx+1680]
+add rax, r13
+cmp rax, [rbx+1688]
+jbe .Lssh_ca_copy
+mov r14, rax
+add r14, r14
+cmp r14, 65536
+jae .Lssh_ca_alloc
+mov r14, 65536
+.Lssh_ca_alloc:
+mov r8, r14
+call .Lssh_alloc_raw
+test rax, rax
+jz .Lssh_ca_fail
+mov rdi, rax
+mov rsi, [rbx+1672]
+mov rcx, [rbx+1680]
+test rsi, rsi
+jz .Lssh_ca_new
+cld
+rep movsb
+.Lssh_ca_new:
+push rax
+mov rdi, [rbx+1672]
+call .Lsa_heap_free
+pop rax
+mov [rbx+1672], rax
+mov [rbx+1688], r14
+.Lssh_ca_copy:
+mov rdi, [rbx+1672]
+add rdi, [rbx+1680]
+mov rsi, r12
+mov rcx, r13
+cld
+rep movsb
+add [rbx+1680], r13
+xor eax, eax
+jmp .Lssh_ca_out
+.Lssh_ca_fail:
+mov eax, -1
+.Lssh_ca_out:
+pop r14
+pop r13
+pop r12
+ret
+.Lssh_chan_send1:
+mov rax, [rbx+512]
+add rax, 8192
+mov byte ptr [rax], sil
+lea rdi, [rax+1]
+mov esi, edx
+call .Lssh_put_u32
+mov rdi, rbx
+mov rsi, [rbx+512]
+add rsi, 8192
+mov edx, 5
+jmp .Lssh_send_packet
+.Lssh_chan_handle:
+push r12
+push r13
+sub rsp, 40
+mov r12, rsi
+mov r13, rdx
+movzx eax, byte ptr [r12]
+cmp eax, 93
+je .Lssh_ch_win
+cmp eax, 94
+je .Lssh_ch_data
+cmp eax, 95
+je .Lssh_ch_ext
+cmp eax, 96
+je .Lssh_ch_eof
+cmp eax, 97
+je .Lssh_ch_close
+cmp eax, 98
+je .Lssh_ch_req
+cmp eax, 90
+je .Lssh_ch_open
+mov rsi, r12
+mov rdx, r13
+call .Lssh_srv_global
+cmp eax, 1
+je .Lssh_ch_ok
+cmp eax, -2
+je .Lssh_ch_inv
+cmp eax, -1
+je .Lssh_ch_io
+mov eax, -7
+jmp .Lssh_ch_out
+.Lssh_ch_win:
+cmp r13, 9
+jb .Lssh_ch_inv
+mov eax, dword ptr [r12+5]
+bswap eax
+add [rbx+1632], rax
+mov rax, 4294967295
+cmp [rbx+1632], rax
+jbe .Lssh_ch_ok
+mov [rbx+1632], rax
+jmp .Lssh_ch_ok
+.Lssh_ch_data:
+mov qword ptr [rsp], 5
+jmp .Lssh_ch_data2
+.Lssh_ch_ext:
+mov qword ptr [rsp], 9
+.Lssh_ch_data2:
+mov rdi, r12
+mov rsi, r13
+lea rdx, [rsp]
+call .Lssh_rd_str
+test rax, rax
+jz .Lssh_ch_inv
+mov rsi, rax
+mov rdx, rcx
+call .Lssh_chan_append
+test eax, eax
+jnz .Lssh_ch_io
+jmp .Lssh_ch_ok
+.Lssh_ch_eof:
+mov qword ptr [rbx+1648], 1
+jmp .Lssh_ch_ok
+.Lssh_ch_close:
+mov qword ptr [rbx+1656], 1
+mov eax, 1
+jmp .Lssh_ch_out
+.Lssh_ch_req:
+mov qword ptr [rsp], 5
+mov rdi, r12
+mov rsi, r13
+lea rdx, [rsp]
+call .Lssh_rd_str
+test rax, rax
+jz .Lssh_ch_inv
+mov rax, [rsp]
+cmp rax, r13
+jae .Lssh_ch_inv
+cmp byte ptr [r12+rax], 0
+je .Lssh_ch_ok
+mov esi, 100
+mov edx, dword ptr [rbx+1616]
+call .Lssh_chan_send1
+test eax, eax
+jnz .Lssh_ch_io
+jmp .Lssh_ch_ok
+.Lssh_ch_open:
+mov qword ptr [rsp], 1
+mov rdi, r12
+mov rsi, r13
+lea rdx, [rsp]
+call .Lssh_rd_str
+test rax, rax
+jz .Lssh_ch_inv
+mov rax, [rsp]
+lea rcx, [rax+4]
+cmp rcx, r13
+ja .Lssh_ch_inv
+mov eax, dword ptr [r12+rax]
+bswap eax
+mov [rsp+8], rax
+mov rax, [rbx+512]
+add rax, 8192
+mov byte ptr [rax], 92
+lea rdi, [rax+1]
+mov esi, dword ptr [rsp+8]
+call .Lssh_put_u32
+mov rdi, rax
+mov esi, 3
+call .Lssh_put_u32
+mov rdi, rax
+lea rsi, [rip + .Lssh_one_chan]
+mov edx, 24
+call .Lssh_put_nl
+mov rdi, rax
+lea rsi, [rip + .Lssh_none]
+xor edx, edx
+call .Lssh_put_nl
+mov rdx, rax
+mov rcx, [rbx+512]
+add rcx, 8192
+sub rdx, rcx
+mov rdi, rbx
+mov rsi, rcx
+call .Lssh_send_packet
+test eax, eax
+jnz .Lssh_ch_io
+.Lssh_ch_ok:
+xor eax, eax
+jmp .Lssh_ch_out
+.Lssh_ch_inv:
+mov eax, -1
+jmp .Lssh_ch_out
+.Lssh_ch_io:
+mov eax, -6
+.Lssh_ch_out:
+add rsp, 40
+pop r13
+pop r12
+ret
+.Lssh_chan_pump:
+call .Lssh_srv_recv
+test rax, rax
+js .Lssh_cp_out
+mov rsi, [rbx+520]
+add rsi, 8192
+mov rdx, rax
+jmp .Lssh_chan_handle
+.Lssh_cp_out:
+ret
+sa_std_ssh_server_channel_accept:
+push rbx
+push r12
+push r13
+sub rsp, 64
+mov rbx, rdi
+mov r13, rsi
+test r13, r13
+jz .Lssh_ca2_inv
+mov qword ptr [r13], 0
+mov rdi, rbx
+call .Lssh_srv_valid
+test eax, eax
+jnz .Lssh_ca2_handle
+cmp qword ptr [rbx+1520], 0
+je .Lssh_ca2_io
+mov r12, [rbx+520]
+add r12, 8192
+.Lssh_ca2_loop:
+call .Lssh_srv_recv
+test rax, rax
+js .Lssh_ca2_io
+mov [rsp], rax
+cmp byte ptr [r12], 90
+je .Lssh_ca2_open
+mov rsi, r12
+mov rdx, rax
+call .Lssh_srv_global
+cmp eax, 1
+je .Lssh_ca2_loop
+jmp .Lssh_ca2_io
+.Lssh_ca2_open:
+mov qword ptr [rsp+8], 1
+mov rdi, r12
+mov rsi, [rsp]
+lea rdx, [rsp+8]
+call .Lssh_rd_str
+test rax, rax
+jz .Lssh_ca2_io
+mov [rsp+16], rax
+mov [rsp+24], rcx
+mov rax, [rsp+8]
+lea rcx, [rax+12]
+cmp rcx, [rsp]
+ja .Lssh_ca2_io
+mov ecx, dword ptr [r12+rax]
+bswap ecx
+mov [rsp+32], rcx
+mov ecx, dword ptr [r12+rax+4]
+bswap ecx
+mov [rsp+40], rcx
+mov ecx, dword ptr [r12+rax+8]
+bswap ecx
+mov [rsp+48], rcx
+mov rdi, [rsp+16]
+mov rsi, [rsp+24]
+lea rdx, [rip + .Lssh_chan_session]
+mov ecx, 7
+call .Lssh_str_eq
+test eax, eax
+jnz .Lssh_ca2_confirm
+mov rax, [rbx+512]
+add rax, 8192
+mov byte ptr [rax], 92
+lea rdi, [rax+1]
+mov esi, dword ptr [rsp+32]
+call .Lssh_put_u32
+mov rdi, rax
+mov esi, 3
+call .Lssh_put_u32
+mov rdi, rax
+lea rsi, [rip + .Lssh_only_session]
+mov edx, 21
+call .Lssh_put_nl
+mov rdi, rax
+lea rsi, [rip + .Lssh_none]
+xor edx, edx
+call .Lssh_put_nl
+mov rdx, rax
+mov rcx, [rbx+512]
+add rcx, 8192
+sub rdx, rcx
+mov rdi, rbx
+mov rsi, rcx
+call .Lssh_send_packet
+test eax, eax
+jnz .Lssh_ca2_io
+jmp .Lssh_ca2_loop
+.Lssh_ca2_confirm:
+mov rax, [rbx+512]
+add rax, 8192
+mov byte ptr [rax], 91
+lea rdi, [rax+1]
+mov esi, dword ptr [rsp+32]
+call .Lssh_put_u32
+mov rdi, rax
+xor esi, esi
+call .Lssh_put_u32
+mov rdi, rax
+mov esi, 2097152
+call .Lssh_put_u32
+mov rdi, rax
+mov esi, 32768
+call .Lssh_put_u32
+mov rdi, rbx
+mov rsi, [rbx+512]
+add rsi, 8192
+mov edx, 17
+call .Lssh_send_packet
+test eax, eax
+jnz .Lssh_ca2_io
+mov qword ptr [rbx+1608], 1
+mov rax, [rsp+32]
+mov [rbx+1616], rax
+mov qword ptr [rbx+1624], 0
+mov rax, [rsp+40]
+mov [rbx+1632], rax
+mov rax, [rsp+48]
+mov [rbx+1640], rax
+mov qword ptr [rbx+1648], 0
+mov qword ptr [rbx+1656], 0
+mov qword ptr [rbx+1664], 0
+mov qword ptr [rbx+1680], 0
+mov qword ptr [rbx+1696], 0
+mov qword ptr [rbx+1736], 2097152
+mov [r13], rbx
+xor eax, eax
+jmp .Lssh_ca2_out
+.Lssh_ca2_io:
+mov eax, 6
+jmp .Lssh_ca2_out
+.Lssh_ca2_inv:
+mov eax, 1
+jmp .Lssh_ca2_out
+.Lssh_ca2_handle:
+mov eax, 2
+.Lssh_ca2_out:
+add rsp, 64
+pop r13
+pop r12
+pop rbx
+ret
+sa_std_ssh_server_channel_exec:
+push rbx
+push r12
+push r13
+push r14
+sub rsp, 96
+mov rbx, rdi
+mov [rsp], rsi
+mov [rsp+8], rdx
+call .Lssh_srv_valid
+test eax, eax
+jnz .Lssh_ce_handle
+cmp qword ptr [rsp], 0
+je .Lssh_ce_inv
+cmp qword ptr [rsp+8], 0
+je .Lssh_ce_inv
+mov rax, [rsp+8]
+mov qword ptr [rax], 0
+cmp qword ptr [rbx+1608], 0
+je .Lssh_ce_inv
+mov r12, [rbx+520]
+add r12, 8192
+.Lssh_ce_loop:
+call .Lssh_srv_recv
+test rax, rax
+js .Lssh_ce_recv_err
+mov [rsp+16], rax
+cmp byte ptr [r12], 98
+je .Lssh_ce_req
+cmp byte ptr [r12], 97
+je .Lssh_ce_io
+mov rsi, r12
+mov rdx, rax
+call .Lssh_chan_handle
+test eax, eax
+jz .Lssh_ce_loop
+cmp eax, 1
+je .Lssh_ce_io
+neg eax
+jmp .Lssh_ce_out
+.Lssh_ce_req:
+mov qword ptr [rsp+24], 5
+mov rdi, r12
+mov rsi, [rsp+16]
+lea rdx, [rsp+24]"#;

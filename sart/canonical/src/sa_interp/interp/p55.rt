@@ -1,0 +1,920 @@
+// sart round17 line5 regen: sa_interp::interp piece 55/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+
+    pub fn r9_compress(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let fmt = self.nhc_ai(name, args, 0)?;
+        let data = self.nhc_bytes(name, args, 1, 2)?;
+        if fmt == 4 {
+            return Ok(TValue::VInt(8));
+        }
+        if fmt < 1 || fmt > 3 {
+            return Ok(TValue::VInt(1));
+        }
+        let out: Option<Vec<u8>> = if name == sa_base::__INTERN_100 {
+            Some(match fmt {
+                1 => {
+                    let mut v = vec![0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 255];
+                    v.extend_from_slice(&r9_deflate_stored(&data));
+                    let crc = r9_crc32(&data);
+                    let mut i = 0;
+                    while i < 4 {
+                        v.push(((crc >> (8 * i)) & 255) as u8);
+                        i += 1;
+                    }
+                    let sz = data.len() as u32;
+                    let mut j = 0;
+                    while j < 4 {
+                        v.push(((sz >> (8 * j)) & 255) as u8);
+                        j += 1;
+                    }
+                    v
+                }
+                2 => {
+                    let mut v = vec![0x78, 0x01];
+                    v.extend_from_slice(&r9_deflate_stored(&data));
+                    let ad = r9_adler32(&data);
+                    let mut i = 3;
+                    while i >= 0 {
+                        v.push(((ad >> (8 * i)) & 255) as u8);
+                        i -= 1;
+                    }
+                    v
+                }
+                _ => r9_deflate_stored(&data),
+            })
+        } else {
+            match fmt {
+                1 => {
+                    if data.len() < 18 || data[0] != 0x1F
+                        || data[1] != 0x8B || data[2] != 8 {
+                        None
+                    } else {
+                        let flg = data[3];
+                        let mut pos: usize = 10;
+                        let mut bad = false;
+                        if flg & 4 != 0 {
+                            if pos + 2 > data.len() {
+                                bad = true;
+                            } else {
+                                let xlen = (data[pos] as usize)
+                                    | ((data[pos + 1] as usize) << 8);
+                                pos += 2 + xlen;
+                            }
+                        }
+                        if flg & 8 != 0 {
+                            while pos < data.len() && data[pos] != 0 {
+                                pos += 1;
+                            }
+                            pos += 1;
+                        }
+                        if flg & 16 != 0 {
+                            while pos < data.len() && data[pos] != 0 {
+                                pos += 1;
+                            }
+                            pos += 1;
+                        }
+                        if flg & 2 != 0 {
+                            pos += 2;
+                        }
+                        if bad || pos > data.len() {
+                            None
+                        } else {
+                            r9_inflate_stored(&data, pos)
+                        }
+                    }
+                }
+                2 => {
+                    if data.len() < 2 {
+                        None
+                    } else {
+                        r9_inflate_stored(&data, 2)
+                    }
+                }
+                _ => r9_inflate_stored(&data, 0),
+            }
+        };
+        match out {
+            None => Ok(TValue::VInt(1)),
+            Some(v) => {
+                let h = self.r9_next_handle();
+                R9.lock().buffers.insert((self.nhc_id, h), v);
+                self.nhc_store(name, args, 3, PrimType::U64, h)?;
+                Ok(TValue::VInt(0))
+            }
+        }
+    }
+
+    pub fn r9_epoll(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        match name {
+            sa_base::__INTERN_364 => {
+                let p = self.need(name, args, 1)?;
+                if self.decode_ptr(&p).is_none() {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 1, PrimType::U64, 0)?;
+                let flags = self.nhc_ai(name, args, 0)?;
+                if flags & !524288 != 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let h = self.r9_next_handle();
+                R9.lock().epolls.insert((self.nhc_id, h), HashMap::new());
+                self.nhc_store(name, args, 1, PrimType::U64, h)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_421 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                if R9.lock().epolls.remove(&(self.nhc_id, h)).is_some() {
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(2))
+                }
+            }
+            sa_base::__INTERN_308 => {
+                let ep = self.nhc_ai(name, args, 0)?;
+                let op = self.nhc_ai(name, args, 1)?;
+                let target = self.nhc_ai(name, args, 2)?;
+                let events = self.nhc_ai(name, args, 3)?;
+                let data = self.nhc_ai(name, args, 4)?;
+                if op < 1 || op > 3 {
+                    return Ok(TValue::VInt(1));
+                }
+                if op != 2 && events == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                // term fd: raw small fd or fs handle
+                let fd = if target >= 0 && target < 1024 {
+                    Some(target)
+                } else {
+                    self.fs_files.get(&target).map(|x| x.0 as i64)
+                };
+                let mut g = R9.lock();
+                match g.epolls.get_mut(&(self.nhc_id, ep)) {
+                    None => Ok(TValue::VInt(2)),
+                    Some(tbl) => match fd {
+                        None => Ok(TValue::VInt(2)),
+                        Some(fd) => {
+                            if op == 1 {
+                                if tbl.contains_key(&target) {
+                                    Ok(TValue::VInt(11))
+                                } else {
+                                    tbl.insert(target, (fd, events, data));
+                                    Ok(TValue::VInt(0))
+                                }
+                            } else if op == 3 {
+                                if tbl.contains_key(&target) {
+                                    tbl.insert(target, (fd, events, data));
+                                    Ok(TValue::VInt(0))
+                                } else {
+                                    Ok(TValue::VInt(3))
+                                }
+                            } else if tbl.remove(&target).is_some() {
+                                Ok(TValue::VInt(0))
+                            } else {
+                                Ok(TValue::VInt(3))
+                            }
+                        }
+                    },
+                }
+            }
+            _ => {
+                // wait
+                let ep = self.nhc_ai(name, args, 0)?;
+                let max_events = self.nhc_ai(name, args, 2)?;
+                let timeout_ms = self.nhc_ai(name, args, 3)?;
+                let evp = self.need(name, args, 1)?;
+                let outp = self.need(name, args, 4)?;
+                if self.decode_ptr(&evp).is_none()
+                    || self.decode_ptr(&outp).is_none() {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 4, PrimType::U64, 0)?;
+                if max_events <= 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let entries: Vec<(i64, i64, i64)> = {
+                    let g = R9.lock();
+                    match g.epolls.get(&(self.nhc_id, ep)) {
+                        None => return Ok(TValue::VInt(2)),
+                        Some(tbl) => tbl.values().cloned().collect(),
+                    }
+                };
+                let mut pfds: Vec<u8> = Vec::new();
+                let mut i: usize = 0;
+                while i < entries.len() {
+                    let fd = entries[i].0 as i32;
+                    let ev = entries[i].1;
+                    let mut poll_ev: i16 = 0;
+                    if ev & 1 != 0 {
+                        poll_ev |= 1;
+                    }
+                    if ev & 4 != 0 {
+                        poll_ev |= 4;
+                    }
+                    pfds.extend_from_slice(&fd.to_le_bytes());
+                    pfds.extend_from_slice(&poll_ev.to_le_bytes());
+                    pfds.extend_from_slice(&0i16.to_le_bytes());
+                    i += 1;
+                }
+                let timeout = if timeout_ms < 0 {
+                    -1
+                } else {
+                    timeout_ms as i32
+                };
+                let r = unsafe {
+                    poll(pfds.as_mut_ptr(), entries.len() as u64, timeout)
+                };
+                if r < 0 {
+                    self.last_errno = 4;
+                    return Ok(TValue::VInt(4));
+                }
+                let mut ready: Vec<(i64, i64)> = Vec::new();
+                let mut j: usize = 0;
+                while j < entries.len()
+                    && (ready.len() as i64) < max_events {
+                    let revents = i16::from_le_bytes(
+                        [pfds[j * 8 + 6], pfds[j * 8 + 7]]);
+                    let ev = entries[j].1;
+                    let mut got: i64 = 0;
+                    if ev & 1 != 0 && revents & 1 != 0 {
+                        got |= 1;
+                    }
+                    if ev & 4 != 0 && revents & 4 != 0 {
+                        got |= 4;
+                    }
+                    if got != 0 {
+                        ready.push((got, entries[j].2));
+                    }
+                    j += 1;
+                }
+                let (b, off) = self.decode_ptr(&evp).unwrap();
+                let mut k: usize = 0;
+                while k < ready.len() {
+                    let base = off + 16 * k as i64;
+                    self.mem_store(&TValue::VPtr(b, base), PrimType::U32,
+                                   &TValue::VInt(ready[k].0))?;
+                    self.mem_store(&TValue::VPtr(b, base + 4),
+                                   PrimType::U32, &TValue::VInt(0))?;
+                    self.mem_store(&TValue::VPtr(b, base + 8),
+                                   PrimType::U64,
+                                   &TValue::VInt(ready[k].1))?;
+                    k += 1;
+                }
+                self.nhc_store(name, args, 4, PrimType::U64,
+                               ready.len() as i64)?;
+                Ok(TValue::VInt(0))
+            }
+        }
+    }
+
+    pub fn r9_tui(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        if name == sa_base::__INTERN_192 {
+            let p = self.need(name, args, 2)?;
+            if self.decode_ptr(&p).is_none() {
+                return Ok(TValue::VInt(1));
+            }
+            self.nhc_store(name, args, 2, PrimType::U64, 0)?;
+            let cols = self.nhc_ai(name, args, 0)?;
+            let rows = self.nhc_ai(name, args, 1)?;
+            if cols < 1 || cols > 1000 || rows < 1 || rows > 1000 {
+                return Ok(TValue::VInt(1));
+            }
+            let count = {
+                let g = R9.lock();
+                g.tuis.keys().filter(|k| k.0 == self.nhc_id).count()
+            };
+            if count >= 16 {
+                return Ok(TValue::VInt(5));
+            }
+            let h = self.r9_next_handle();
+            R9.lock().tuis.insert((self.nhc_id, h), R9Tui {
+                cols: cols,
+                rows: rows,
+                cells: vec![(32, 0, 0, 0); (cols * rows) as usize],
+                cx: 0,
+                cy: 0,
+                cursor_on: true,
+                entered: false,
+                dirty: true,
+                events: Vec::new(),
+            });
+            self.nhc_store(name, args, 2, PrimType::U64, h)?;
+            return Ok(TValue::VInt(0));
+        }
+        let h = self.nhc_ai(name, args, 0)?;
+        let mut g = R9.lock();
+        if name == sa_base::__INTERN_113 {
+            return Ok(TValue::VInt(
+                if g.tuis.remove(&(self.nhc_id, h)).is_some() {
+                    0
+                } else {
+                    2
+                }));
+        }
+        let s = match g.tuis.get_mut(&(self.nhc_id, h)) {
+            None => return Ok(TValue::VInt(2)),
+            Some(s) => s,
+        };
+        match name {
+            sa_base::__INTERN_147 => {
+                s.entered = true;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_149 => {
+                s.entered = false;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_194 => {
+                let cols = self.nhc_ai(name, args, 1)?;
+                let rows = self.nhc_ai(name, args, 2)?;
+                if cols < 1 || cols > 1000 || rows < 1 || rows > 1000 {
+                    Ok(TValue::VInt(1))
+                } else {
+                    s.cols = cols;
+                    s.rows = rows;
+                    s.cells = vec![(32, 0, 0, 0); (cols * rows) as usize];
+                    s.dirty = true;
+                    Ok(TValue::VInt(0))
+                }
+            }
+            sa_base::__INTERN_275 => {
+                let (cols, rows) = (s.cols, s.rows);
+                drop(g);
+                let p1 = self.need(name, args, 1)?;
+                let p2 = self.need(name, args, 2)?;
+                if self.decode_ptr(&p1).is_none()
+                    || self.decode_ptr(&p2).is_none() {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 1, PrimType::U64, cols)?;
+                self.nhc_store(name, args, 2, PrimType::U64, rows)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_229 => {
+                let mut i: usize = 0;
+                while i < s.cells.len() {
+                    s.cells[i] = (32, 0, 0, 0);
+                    i += 1;
+                }
+                s.dirty = true;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_114 => {
+                s.dirty = true;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_136 => {
+                let x = self.nhc_ai(name, args, 1)?;
+                let y = self.nhc_ai(name, args, 2)?;
+                if x < 0 || x >= s.cols || y < 0 || y >= s.rows {
+                    return Ok(TValue::VInt(3));
+                }
+                let cp = (self.nhc_ai(name, args, 3)? & 0xFFFFFFFF) as u32;
+                let fg = (self.nhc_ai(name, args, 4)? & 0xFFFFFFFF) as u32;
+                let bg = (self.nhc_ai(name, args, 5)? & 0xFFFFFFFF) as u32;
+                let at = (self.nhc_ai(name, args, 6)? & 0xFFFFFFFF) as u32;
+                s.cells[(y * s.cols + x) as usize] = (cp, fg, bg, at);
+                s.dirty = true;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_78 => {
+                let x = self.nhc_ai(name, args, 1)?;
+                let y = self.nhc_ai(name, args, 2)?;
+                let len = self.nhc_ai(name, args, 4)?;
+                let (cols, rows) = (s.cols, s.rows);
+                drop(g);
+                let p8 = self.need(name, args, 8)?;
+                if self.decode_ptr(&p8).is_none() {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 8, PrimType::U64, 0)?;
+                if x < 0 || x >= cols || y < 0 || y >= rows {
+                    return Ok(TValue::VInt(3));
+                }
+                if len < 0 || len > 1048576 {
+                    return Ok(TValue::VInt(1));
+                }
+                let text = self.nhc_bytes(name, args, 3, 4)?;
+                let fg = (self.nhc_ai(name, args, 5)? & 0xFFFFFFFF) as u32;
+                let bg = (self.nhc_ai(name, args, 6)? & 0xFFFFFFFF) as u32;
+                let at = (self.nhc_ai(name, args, 7)? & 0xFFFFFFFF) as u32;
+                let mut g2 = R9.lock();
+                let s2 = match g2.tuis.get_mut(&(self.nhc_id, h)) {
+                    None => return Ok(TValue::VInt(2)),
+                    Some(s2) => s2,
+                };
+                let mut written: i64 = 0;
+                let mut cx = x;
+                let mut i: usize = 0;
+                while i < text.len() && cx < cols {
+                    s2.cells[(y * cols + cx) as usize] =
+                        (text[i] as u32, fg, bg, at);
+                    cx += 1;
+                    written += 1;
+                    i += 1;
+                }
+                s2.dirty = true;
+                drop(g2);
+                self.nhc_store(name, args, 8, PrimType::U64, written)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_193 => {
+                let out = r9_tui_render(s);
+                s.dirty = false;
+                drop(g);
+                let p3 = self.need(name, args, 3)?;
+                if self.decode_ptr(&p3).is_none() {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 3, PrimType::U64,
+                               out.len() as i64)?;
+                let cap = self.nhc_ai(name, args, 2)?;
+                if cap < 0 || cap < out.len() as i64 {
+                    return Ok(TValue::VInt(9));
+                }
+                if !out.is_empty() {
+                    let p1 = self.need(name, args, 1)?;
+                    if self.decode_ptr(&p1).is_none() {
+                        return Ok(TValue::VInt(1));
+                    }
+                    self.bytes_to_ptr(&p1, &out, out.len() as i64)?;
+                }
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_148 => {
+                let out = r9_tui_render(s);
+                s.dirty = false;
+                drop(g);
+                self.out_bytes(&out, false);
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_176 => {
+                let len = self.nhc_ai(name, args, 2)?;
+                drop(g);
+                if len < 0 || len > 1048576 {
+                    return Ok(TValue::VInt(1));
+                }
+                let _data = self.nhc_bytes(name, args, 1, 2)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_77 => {
+                let ev = if s.events.is_empty() {
+                    (0, 0, 0, 0, 0, 0)
+                } else {
+                    s.events.remove(0)
+                };
+                drop(g);
+                let p2 = self.need(name, args, 2)?;
+                let (b, off) = match self.decode_ptr(&p2) {
+                    None => return Ok(TValue::VInt(1)),
+                    Some(x) => x,
+                };
+                let vals = [ev.0, ev.1, ev.2, ev.3, ev.4, ev.5, 0, 0];
+                let mut i: usize = 0;
+                while i < 8 {
+                    self.mem_store(&TValue::VPtr(b, off + 4 * i as i64),
+                                   PrimType::U32,
+                                   &TValue::VInt(vals[i]))?;
+                    i += 1;
+                }
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_115 => {
+                let x = self.nhc_ai(name, args, 1)?;
+                let y = self.nhc_ai(name, args, 2)?;
+                if x < 0 || x >= s.cols || y < 0 || y >= s.rows {
+                    Ok(TValue::VInt(3))
+                } else {
+                    s.cx = x;
+                    s.cy = y;
+                    s.cursor_on = self.nhc_ai(name, args, 3)? != 0;
+                    Ok(TValue::VInt(0))
+                }
+            }
+            _ => Ok(TValue::VInt(2)),
+        }
+    }
+
+    pub fn r9_idmap(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        if name == sa_base::__INTERN_973 {
+            let h = self.r9_next_handle();
+            R9.lock().idmaps.insert((self.nhc_id, h), HashMap::new());
+            self.nhc_store(name, args, 0, PrimType::U64, h)?;
+            return Ok(TValue::VInt(0));
+        }
+        let h = self.nhc_ai(name, args, 0)?;
+        if h == 0 {
+            return Ok(TValue::VInt(1));
+        }
+        match name {
+            sa_base::__INTERN_871 => {
+                if R9.lock().idmaps.remove(&(self.nhc_id, h)).is_some() {
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(3))
+                }
+            }
+            sa_base::__INTERN_974 | sa_base::__INTERN_353 => {
+                let key = self.nhc_ai(name, args, 1)?;
+                let v = if name == sa_base::__INTERN_353 {
+                    let n = self.nhc_ai(name, args, 2)?;
+                    let mut b = vec![0u8; 8];
+                    let mut i = 0;
+                    while i < 8 {
+                        b[i] = ((n >> (8 * i)) & 255) as u8;
+                        i += 1;
+                    }
+                    b
+                } else {
+                    self.nhc_bytes(name, args, 2, 3)?
+                };
+                let mut g = R9.lock();
+                match g.idmaps.get_mut(&(self.nhc_id, h)) {
+                    None => Ok(TValue::VInt(3)),
+                    Some(m) => {
+                        m.insert(key, v);
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_970 => {
+                let key = self.nhc_ai(name, args, 1)?;
+                let val: Option<Vec<u8>> = {
+                    let g = R9.lock();
+                    match g.idmaps.get(&(self.nhc_id, h)) {
+                        None => return Ok(TValue::VInt(3)),
+                        Some(m) => m.get(&key).cloned(),
+                    }
+                };
+                match val {
+                    None => {
+                        self.nhc_store(name, args, 4, PrimType::U64, 0)?;
+                        Ok(TValue::VInt(3))
+                    }
+                    Some(v) => {
+                        let cap = self.nhc_ai(name, args, 3)?;
+                        self.nhc_store(name, args, 4, PrimType::U64,
+                                       v.len() as i64)?;
+                        let n = std::cmp::min(cap, v.len() as i64);
+                        if n > 0 {
+                            let p = self.need(name, args, 2)?;
+                            self.bytes_to_ptr(&p, &v, n)?;
+                        }
+                        Ok(TValue::VInt(if cap < v.len() as i64 {
+                            9
+                        } else {
+                            0
+                        }))
+                    }
+                }
+            }
+            sa_base::__INTERN_602 => {
+                let key = self.nhc_ai(name, args, 1)?;
+                let val: Option<Vec<u8>> = {
+                    let g = R9.lock();
+                    match g.idmaps.get(&(self.nhc_id, h)) {
+                        None => return Ok(TValue::VInt(3)),
+                        Some(m) => m.get(&key).cloned(),
+                    }
+                };
+                match val {
+                    None => Ok(TValue::VInt(3)),
+                    Some(v) => {
+                        if v.len() != 8 {
+                            Ok(TValue::VInt(1))
+                        } else {
+                            let mut n: i64 = 0;
+                            let mut i = 0;
+                            while i < 8 {
+                                n |= (v[i] as i64) << (8 * i);
+                                i += 1;
+                            }
+                            self.nhc_store(name, args, 2, PrimType::U64, n)?;
+                            Ok(TValue::VInt(0))
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_971 => {
+                let key = self.nhc_ai(name, args, 1)?;
+                let g = R9.lock();
+                match g.idmaps.get(&(self.nhc_id, h)) {
+                    None => Ok(TValue::VInt(3)),
+                    Some(m) => {
+                        let has = if m.contains_key(&key) { 1 } else { 0 };
+                        drop(g);
+                        self.nhc_store(name, args, 2, PrimType::U64, has)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_696 => {
+                let key = self.nhc_ai(name, args, 1)?;
+                let mut g = R9.lock();
+                match g.idmaps.get_mut(&(self.nhc_id, h)) {
+                    None => Ok(TValue::VInt(3)),
+                    Some(m) => {
+                        if m.remove(&key).is_some() {
+                            Ok(TValue::VInt(0))
+                        } else {
+                            Ok(TValue::VInt(3))
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_972 => {
+                let g = R9.lock();
+                match g.idmaps.get(&(self.nhc_id, h)) {
+                    None => Ok(TValue::VInt(3)),
+                    Some(m) => {
+                        let n = m.len() as i64;
+                        drop(g);
+                        self.nhc_store(name, args, 1, PrimType::U64, n)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            _ => {
+                let mut g = R9.lock();
+                match g.idmaps.get_mut(&(self.nhc_id, h)) {
+                    None => Ok(TValue::VInt(3)),
+                    Some(m) => {
+                        m.clear();
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn r9_idset(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        if name == sa_base::__INTERN_978 {
+            let h = self.r9_next_handle();
+            R9.lock().idsets.insert((self.nhc_id, h), HashMap::new());
+            self.nhc_store(name, args, 0, PrimType::U64, h)?;
+            return Ok(TValue::VInt(0));
+        }
+        let h = self.nhc_ai(name, args, 0)?;
+        if h == 0 {
+            return Ok(TValue::VInt(1));
+        }
+        let mut g = R9.lock();
+        if name == sa_base::__INTERN_872 {
+            return Ok(TValue::VInt(
+                if g.idsets.remove(&(self.nhc_id, h)).is_some() {
+                    0
+                } else {
+                    3
+                }));
+        }
+        match g.idsets.get_mut(&(self.nhc_id, h)) {
+            None => Ok(TValue::VInt(3)),
+            Some(m) => match name {
+                sa_base::__INTERN_975 => {
+                    let k = self.nhc_ai(name, args, 1)?;
+                    m.insert(k, true);
+                    Ok(TValue::VInt(0))
+                }
+                sa_base::__INTERN_976 => {
+                    let k = self.nhc_ai(name, args, 1)?;
+                    let has = if m.contains_key(&k) { 1 } else { 0 };
+                    drop(g);
+                    self.nhc_store(name, args, 2, PrimType::U64, has)?;
+                    Ok(TValue::VInt(0))
+                }
+                sa_base::__INTERN_697 => {
+                    let k = self.nhc_ai(name, args, 1)?;
+                    if m.remove(&k).is_some() {
+                        Ok(TValue::VInt(0))
+                    } else {
+                        Ok(TValue::VInt(3))
+                    }
+                }
+                sa_base::__INTERN_977 => {
+                    let n = m.len() as i64;
+                    drop(g);
+                    self.nhc_store(name, args, 1, PrimType::U64, n)?;
+                    Ok(TValue::VInt(0))
+                }
+                _ => {
+                    m.clear();
+                    Ok(TValue::VInt(0))
+                }
+            },
+        }
+    }
+
+    pub fn r9_global(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let key = self.nhc_bytes(name, args, 0, 1)?;
+        match name {
+            sa_base::__INTERN_307 => {
+                let v = *R9.lock().globals_u64
+                    .get(&(self.nhc_id, key)).unwrap_or(&0);
+                self.nhc_store(name, args, 2, PrimType::U64, v)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_524 => {
+                let v = self.nhc_ai(name, args, 2)?;
+                R9.lock().globals_u64.insert((self.nhc_id, key), v);
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_896 => {
+                let delta = self.nhc_ai(name, args, 2)?;
+                let nv = {
+                    let mut g = R9.lock();
+                    let cur = *g.globals_u64
+                        .get(&(self.nhc_id, key.clone())).unwrap_or(&0);
+                    let nv = cur.wrapping_add(delta);
+                    g.globals_u64.insert((self.nhc_id, key), nv);
+                    nv
+                };
+                self.nhc_store(name, args, 3, PrimType::U64, nv)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_284 => {
+                let v = self.nhc_ai(name, args, 2)?;
+                let already = {
+                    let mut g = R9.lock();
+                    let has = g.globals_u64
+                        .contains_key(&(self.nhc_id, key.clone()));
+                    if !has {
+                        g.globals_u64.insert((self.nhc_id, key), v);
+                    }
+                    has
+                };
+                self.nhc_store(name, args, 3, PrimType::U64,
+                               if already { 1 } else { 0 })?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_399 => {
+                let v = self.nhc_bytes(name, args, 2, 3)?;
+                R9.lock().globals_bytes.insert((self.nhc_id, key), v);
+                Ok(TValue::VInt(0))
+            }
+            _ => {
+                let val = R9.lock().globals_bytes
+                    .get(&(self.nhc_id, key)).cloned();
+                match val {
+                    None => {
+                        self.nhc_store(name, args, 4, PrimType::U64, 0)?;
+                        Ok(TValue::VInt(3))
+                    }
+                    Some(v) => {
+                        let cap = self.nhc_ai(name, args, 3)?;
+                        self.nhc_store(name, args, 4, PrimType::U64,
+                                       v.len() as i64)?;
+                        let n = std::cmp::min(cap, v.len() as i64);
+                        if n > 0 {
+                            let p = self.need(name, args, 2)?;
+                            self.bytes_to_ptr(&p, &v, n)?;
+                        }
+                        Ok(TValue::VInt(if cap < v.len() as i64 {
+                            9
+                        } else {
+                            0
+                        }))
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn r9_mp_escape(data: &Vec<u8>) -> Vec<u8> {
+    let mut o: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < data.len() {
+        if data[i] == b'"' || data[i] == b'\\' {
+            o.push(b'\\');
+        }
+        o.push(data[i]);
+        i += 1;
+    }
+    o
+}
+
+pub fn r9_mp_boundary(ct: &Vec<u8>) -> Option<Vec<u8>> {
+    let lower = r9_lower(ct);
+    let pos = r9_find(&lower, &b"boundary=".to_vec(), 0);
+    if pos < 0 {
+        return None;
+    }
+    let mut i = pos as usize + 9;
+    let mut quoted = false;
+    if i < ct.len() && ct[i] == b'"' {
+        quoted = true;
+        i += 1;
+    }
+    let start = i;
+    while i < ct.len() {
+        let c = ct[i];
+        if quoted && c == b'"' {
+            break;
+        }
+        if !quoted && (c == b';' || c == b' ' || c == b'\t'
+                       || c == b'\r' || c == b'\n') {
+            break;
+        }
+        i += 1;
+    }
+    Some(ct[start..i].to_vec())
+}
+
+pub fn r9_mp_parse(body: &Vec<u8>, boundary: &Vec<u8>) -> Option<Vec<R9Part>> {
+    let mut delim = b"--".to_vec();
+    delim.extend_from_slice(boundary);
+    let mut parts: Vec<R9Part> = Vec::new();
+    let mut pos = r9_find(body, &delim, 0);
+    if pos < 0 {
+        return None;
+    }
+    loop {
+        let mut i = pos as usize + delim.len();
+        if i + 1 < body.len() && &body[i..i + 2] == b"--" {
+            return Some(parts);
+        }
+        if i + 1 < body.len() && &body[i..i + 2] == b"\r\n" {
+            i += 2;
+        } else if i < body.len() && body[i] == b'\n' {
+            i += 1;
+        } else {
+            return None;
+        }
+        let hdr_end = r9_find(body, &b"\r\n\r\n".to_vec(), i);
+        let (hdr, body_start) = if hdr_end >= 0 {
+            (body[i..hdr_end as usize].to_vec(), hdr_end as usize + 4)
+        } else {
+            let e2 = r9_find(body, &b"\n\n".to_vec(), i);
+            if e2 < 0 {
+                return None;
+            }
+            (body[i..e2 as usize].to_vec(), e2 as usize + 2)
+        };
+        let mut next_delim = b"\r\n".to_vec();
+        next_delim.extend_from_slice(&delim);
+        let next = r9_find(body, &next_delim, body_start);
+        if next < 0 {
+            return None;
+        }
+        let part_body = body[body_start..next as usize].to_vec();
+        let mut part = R9Part {
+            name: Vec::new(),
+            filename: None,
+            ct: None,
+            headers: Vec::new(),
+            body: part_body,
+        };
+        let mut lines: Vec<Vec<u8>> = Vec::new();
+        let mut cur: Vec<u8> = Vec::new();
+        let mut j: usize = 0;
+        while j < hdr.len() {
+            if hdr[j] == b'\n' {
+                lines.push(r9_trim(&cur));
+                cur = Vec::new();
+            } else {
+                cur.push(hdr[j]);
+            }
+            j += 1;
+        }
+        lines.push(r9_trim(&cur));
+        let mut k: usize = 0;
+        while k < lines.len() {
+            let line = &lines[k];
+            if let Some(colon) = line.iter().position(|c| *c == b':') {
+                let hn = r9_trim(&line[..colon].to_vec());
+                let hv = r9_trim(&line[colon + 1..].to_vec());
+                let lhn = r9_lower(&hn);
+                if lhn == b"content-type" {
+                    part.ct = Some(hv.clone());
+                }
+                if lhn == b"content-disposition" {
+                    part.name = r9_mp_param(&hv, b"name")
+                        .unwrap_or_default();
+                    part.filename = r9_mp_param(&hv, b"filename");
+                }
+                part.headers.push((hn, hv));
+            }
+            k += 1;
+        }
+        parts.push(part);
+        pos = next + 2;
+    }
+}

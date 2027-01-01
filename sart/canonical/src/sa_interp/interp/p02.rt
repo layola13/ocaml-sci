@@ -1,0 +1,481 @@
+// sart round17 line5 regen: sa_interp::interp piece 2/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+// eval_op (interp.ml 1206-1380). a/b/c already evaluated.
+pub fn eval_op(op: OpKind, a: &TValue, b: &Option<TValue>,
+           c: &Option<TValue>, target_ty: Option<PrimType>,
+           lhs_ty: PrimType) -> Result<TValue, Flow> {
+    let unsigned_lhs = match lhs_ty {
+        PrimType::U8 | PrimType::U16 | PrimType::U32 | PrimType::U64 => true,
+        _ => false,
+    };
+    let width = match target_ty {
+        Some(t) => prim_type_bits(t),
+        None => 64,
+    };
+    let bv = match b {
+        Some(v) => v.clone(),
+        None => TValue::VVoid,
+    };
+    let iv_a = to_int64(a);
+    let iv_b = to_int64(&bv);
+    let truth = |x: bool| TValue::VInt(if x { 1 } else { 0 });
+    let trunc = |v: i64| mask_for_bits(width, v);
+    match op {
+        OpKind::Op_add => match a {
+            TValue::VPtr(blk, off) => {
+                Ok(TValue::VPtr(*blk, off.wrapping_add(iv_b)))
+            }
+            _ => Ok(TValue::VInt(trunc(iv_a.wrapping_add(iv_b)))),
+        },
+        OpKind::Op_sub => match a {
+            TValue::VPtr(blk, off) => {
+                Ok(TValue::VPtr(*blk, off.wrapping_sub(iv_b)))
+            }
+            _ => Ok(TValue::VInt(trunc(iv_a.wrapping_sub(iv_b)))),
+        },
+        OpKind::Op_mul => Ok(TValue::VInt(trunc(iv_a.wrapping_mul(iv_b)))),
+        OpKind::Op_sdiv | OpKind::Op_div => {
+            if iv_b == 0 {
+                return Err(Flow::Panic(100,
+                    String::from(sa_base::__INTERN_942)));
+            }
+            if op == OpKind::Op_div && unsigned_lhs {
+                Ok(TValue::VInt(trunc(
+                    ((iv_a as u64) / (iv_b as u64)) as i64)))
+            } else {
+                Ok(TValue::VInt(trunc(iv_a.wrapping_div(iv_b))))
+            }
+        }
+        OpKind::Op_udiv => {
+            if iv_b == 0 {
+                return Err(Flow::Panic(100,
+                    String::from(sa_base::__INTERN_942)));
+            }
+            Ok(TValue::VInt(trunc(((iv_a as u64) / (iv_b as u64)) as i64)))
+        }
+        OpKind::Op_srem | OpKind::Op_rem => {
+            if iv_b == 0 {
+                return Err(Flow::Panic(100,
+                    String::from(sa_base::__INTERN_942)));
+            }
+            if op == OpKind::Op_rem && unsigned_lhs {
+                Ok(TValue::VInt(trunc(
+                    ((iv_a as u64) % (iv_b as u64)) as i64)))
+            } else {
+                Ok(TValue::VInt(trunc(iv_a.wrapping_rem(iv_b))))
+            }
+        }
+        OpKind::Op_urem => {
+            if iv_b == 0 {
+                return Err(Flow::Panic(100,
+                    String::from(sa_base::__INTERN_942)));
+            }
+            Ok(TValue::VInt(trunc(((iv_a as u64) % (iv_b as u64)) as i64)))
+        }
+        OpKind::Op_neg => Ok(TValue::VInt(trunc(iv_a.wrapping_neg()))),
+        OpKind::Op_and => Ok(TValue::VInt(trunc(iv_a & iv_b))),
+        OpKind::Op_or => Ok(TValue::VInt(trunc(iv_a | iv_b))),
+        OpKind::Op_xor => Ok(TValue::VInt(trunc(iv_a ^ iv_b))),
+        OpKind::Op_shl => {
+            let s = (iv_b & 63) as u32;
+            Ok(TValue::VInt(trunc(iv_a << s)))
+        }
+        OpKind::Op_lshr => {
+            let s = (iv_b & 63) as u32;
+            let masked = mask_for_bits(prim_type_bits(lhs_ty), iv_a);
+            Ok(TValue::VInt(((masked as u64) >> s) as i64))
+        }
+        OpKind::Op_ashr | OpKind::Op_shr => {
+            let s = (iv_b & 63) as u32;
+            if op == OpKind::Op_shr && unsigned_lhs {
+                let masked = mask_for_bits(prim_type_bits(lhs_ty), iv_a);
+                Ok(TValue::VInt(((masked as u64) >> s) as i64))
+            } else {
+                Ok(TValue::VInt(trunc(iv_a >> s)))
+            }
+        }
+        OpKind::Op_not => Ok(TValue::VInt(trunc(!iv_a))),
+        OpKind::Op_eq => Ok(truth(iv_a == iv_b)),
+        OpKind::Op_ne => Ok(truth(iv_a != iv_b)),
+        OpKind::Op_slt | OpKind::Op_lt => {
+            if op == OpKind::Op_lt && unsigned_lhs {
+                Ok(truth((iv_a as u64) < (iv_b as u64)))
+            } else {
+                Ok(truth(iv_a < iv_b))
+            }
+        }
+        OpKind::Op_sle => Ok(truth(iv_a <= iv_b)),
+        OpKind::Op_sgt | OpKind::Op_gt => {
+            if op == OpKind::Op_gt && unsigned_lhs {
+                Ok(truth((iv_a as u64) > (iv_b as u64)))
+            } else {
+                Ok(truth(iv_a > iv_b))
+            }
+        }
+        OpKind::Op_sge => Ok(truth(iv_a >= iv_b)),
+        OpKind::Op_ult => Ok(truth((iv_a as u64) < (iv_b as u64))),
+        OpKind::Op_ule => Ok(truth((iv_a as u64) <= (iv_b as u64))),
+        OpKind::Op_ugt => Ok(truth((iv_a as u64) > (iv_b as u64))),
+        OpKind::Op_uge => Ok(truth((iv_a as u64) >= (iv_b as u64))),
+        OpKind::Op_fadd => Ok(TValue::VFloat(to_float(a) + to_float(&bv))),
+        OpKind::Op_fsub => Ok(TValue::VFloat(to_float(a) - to_float(&bv))),
+        OpKind::Op_fmul => Ok(TValue::VFloat(to_float(a) * to_float(&bv))),
+        OpKind::Op_fdiv => Ok(TValue::VFloat(to_float(a) / to_float(&bv))),
+        OpKind::Op_fneg => Ok(TValue::VFloat(-to_float(a))),
+        OpKind::Op_fcmp_eq => Ok(truth(to_float(a) == to_float(&bv))),
+        OpKind::Op_fcmp_ne => Ok(truth(to_float(a) != to_float(&bv))),
+        OpKind::Op_fcmp_lt => Ok(truth(to_float(a) < to_float(&bv))),
+        OpKind::Op_fcmp_le => Ok(truth(to_float(a) <= to_float(&bv))),
+        OpKind::Op_fcmp_gt => Ok(truth(to_float(a) > to_float(&bv))),
+        OpKind::Op_fcmp_ge => Ok(truth(to_float(a) >= to_float(&bv))),
+        OpKind::Op_trunc => {
+            let v = mask_for_bits(width, iv_a);
+            let signed_target = match target_ty {
+                Some(PrimType::I1) | Some(PrimType::I8)
+                | Some(PrimType::I16) | Some(PrimType::I32)
+                | Some(PrimType::I64) => true,
+                _ => false,
+            };
+            Ok(TValue::VInt(if signed_target {
+                sign_extend(width, v)
+            } else {
+                v
+            }))
+        }
+        OpKind::Op_zext => Ok(TValue::VInt(
+            mask_for_bits(prim_type_bits(lhs_ty), iv_a))),
+        OpKind::Op_sext => Ok(TValue::VInt(sign_extend(width, iv_a))),
+        OpKind::Op_fptosi => {
+            let f = to_float(a);
+            if target_ty == Some(PrimType::U64)
+                && f >= 9223372036854775808.0
+                && f < 18446744073709551616.0 {
+                Ok(TValue::VInt(
+                    ((f - 9223372036854775808.0) as i64) | i64::MIN))
+            } else {
+                Ok(TValue::VInt(trunc(f as i64)))
+            }
+        }
+        OpKind::Op_sitofp => {
+            if target_ty == Some(PrimType::F32) {
+                Ok(TValue::VFloat(f32_of_i64(iv_a)))
+            } else {
+                Ok(TValue::VFloat(iv_a as f64))
+            }
+        }
+        OpKind::Op_uitofp => {
+            if target_ty == Some(PrimType::F32) {
+                if iv_a >= 0 {
+                    Ok(TValue::VFloat(f32_of_u64(iv_a)))
+                } else {
+                    let x = iv_a ^ i64::MIN;
+                    let r = (f32_of_u64(x) + 9223372036854775808.0) as f32;
+                    Ok(TValue::VFloat(r as f64))
+                }
+            } else if iv_a >= 0 {
+                Ok(TValue::VFloat(iv_a as f64))
+            } else {
+                Ok(TValue::VFloat(18446744073709551616.0 + iv_a as f64))
+            }
+        }
+        OpKind::Op_fptrunc => {
+            let f = to_float(a);
+            if target_ty == Some(PrimType::F32) {
+                Ok(TValue::VFloat((f as f32) as f64))
+            } else {
+                Ok(TValue::VFloat(f))
+            }
+        }
+        OpKind::Op_fpext => Ok(TValue::VFloat(to_float(a))),
+        OpKind::Op_bitcast => {
+            let mut done: Option<TValue> = None;
+            match target_ty {
+                Some(t) if is_integer(t) && is_float(lhs_ty) => {
+                    let f = to_float(a);
+                    let bits = if lhs_ty == PrimType::F32 {
+                        ((f as f32).to_bits() as i64) & 0xFFFFFFFF
+                    } else {
+                        f.to_bits() as i64
+                    };
+                    let masked = mask_for_bits(prim_type_bits(t), bits);
+                    let signed_target = match t {
+                        PrimType::I1 | PrimType::I8 | PrimType::I16
+                        | PrimType::I32 | PrimType::I64 => true,
+                        _ => false,
+                    };
+                    done = Some(TValue::VInt(if signed_target {
+                        sign_extend(prim_type_bits(t), masked)
+                    } else {
+                        masked
+                    }));
+                }
+                Some(t) if is_float(t) => {
+                    match a {
+                        TValue::VInt(n) => {
+                            done = Some(if t == PrimType::F32 {
+                                TValue::VFloat(
+                                    f32::from_bits(*n as u32) as f64)
+                            } else {
+                                TValue::VFloat(f64::from_bits(*n as u64))
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+                Some(t) if is_integer(t) => {
+                    match a {
+                        TValue::VInt(n) => {
+                            let masked =
+                                mask_for_bits(prim_type_bits(t), *n);
+                            let signed_target = match t {
+                                PrimType::I1 | PrimType::I8 | PrimType::I16
+                                | PrimType::I32 | PrimType::I64 => true,
+                                _ => false,
+                            };
+                            done = Some(TValue::VInt(if signed_target {
+                                sign_extend(prim_type_bits(t), masked)
+                            } else {
+                                masked
+                            }));
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            match done {
+                Some(v) => Ok(v),
+                None => Ok(a.clone()),
+            }
+        }
+        OpKind::Op_ctsel => {
+            if iv_a != 0 {
+                match c {
+                    Some(cv) => Ok(TValue::VInt(to_int64(cv))),
+                    None => Ok(TValue::VInt(0)),
+                }
+            } else {
+                match b {
+                    Some(bvv) => Ok(TValue::VInt(to_int64(bvv))),
+                    None => Ok(TValue::VInt(0)),
+                }
+            }
+        }
+        OpKind::Op_ctsel_mask => {
+            let mask = if iv_a != 0 { -1 } else { 0 };
+            let cv = match c {
+                Some(x) => to_int64(x),
+                None => 0,
+            };
+            Ok(TValue::VInt((cv & mask) | (iv_b & !mask)))
+        }
+        _ => Err(Flow::Runtime(format!(
+            "unsupported op '{}' in interpreter", op_kind_name(op)))),
+    }
+}
+
+pub fn infer_store_ty(v: &TValue) -> PrimType {
+    match v {
+        TValue::VFloat(_) => PrimType::F64,
+        TValue::VPtr(_, _) | TValue::VFn(_) => PrimType::Ptr,
+        TValue::VInt(_) => PrimType::U64,
+        TValue::VFallible(_, inner) => {
+            if inner.is_empty() {
+                PrimType::U64
+            } else {
+                infer_store_ty(&inner[0])
+            }
+        }
+        TValue::VVoid => PrimType::U64,
+    }
+}
+
+impl Interp {
+    pub fn exec(&mut self, fsig: &FuncSig, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        self.depth += 1;
+        if self.depth > 1024 {
+            self.depth -= 1;
+            return Err(Flow::Panic(108,
+                String::from("call stack overflow")));
+        }
+        let r = self.exec_body(fsig, args);
+        self.depth -= 1;
+        r
+    }
+
+    pub fn exec_body(&mut self, fsig: &FuncSig, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let (lo, hi) = func_range(&self.m, fsig);
+        let mut frame: HashMap<String, TValue> = HashMap::new();
+        let mut frame_ty: HashMap<String, PrimType> = HashMap::new();
+        let mut fallible_payload: HashMap<String, PrimType> =
+            HashMap::new();
+        let mut stack_blocks: HashMap<String, i64> = HashMap::new();
+        let mut pi: usize = 0;
+        while pi < fsig.params.len() {
+            let p = &fsig.params[pi];
+            let v = if pi < args.len() {
+                args[pi].clone()
+            } else {
+                TValue::VInt(0)
+            };
+            frame.insert(p.pname.clone(), v);
+            frame_ty.insert(p.pname.clone(), p.pty);
+            pi += 1;
+        }
+        let labels: HashMap<String, i64> =
+            match self.labels.get(&fsig.fname) {
+                Some(t) => t.clone(),
+                None => HashMap::new(),
+            };
+        // alloc roots: single-def heap Alloc plus Release_prov
+        // home-slot extension (round8 thread5)
+        let mut defs: HashMap<String, i64> = HashMap::new();
+        let mut qi: usize = 0;
+        while qi < fsig.params.len() {
+            let n = fsig.params[qi].pname.clone();
+            let cur = match defs.get(&n) { Some(x) => *x, None => 0 };
+            defs.insert(n, cur + 1);
+            qi += 1;
+        }
+        let mut i = lo;
+        while i < hi {
+            let mut bump: Vec<String> = Vec::new();
+            match &self.m.insts[i as usize].body {
+                Body::Alloc { dst, .. } | Body::Load { dst, .. }
+                | Body::Atomic_load { dst, .. }
+                | Body::Atomic_rmw { dst, .. }
+                | Body::Borrow { dst, .. }
+                | Body::Assign { dst, .. }
+                | Body::Op { dst, .. }
+                | Body::Ptr_add { dst, .. }
+                | Body::Try_op { dst, .. }
+                | Body::Raw_cast { dst, .. }
+                | Body::Assume_safe { dst, .. }
+                | Body::Assume_borrow { dst, .. }
+                | Body::Rdtsc(dst) => bump.push(dst.clone()),
+                Body::Cmpxchg { dst, ok, .. } => {
+                    bump.push(dst.clone());
+                    match ok {
+                        Some(o) => bump.push(o.clone()),
+                        None => {}
+                    }
+                }
+                Body::Call { dst: Some(d), .. }
+                | Body::Call_indirect { dst: Some(d), .. } => {
+                    bump.push(d.clone());
+                }
+                _ => {}
+            }
+            let mut bi: usize = 0;
+            while bi < bump.len() {
+                let n = bump[bi].clone();
+                let cur = match defs.get(&n) {
+                    Some(x) => *x,
+                    None => 0,
+                };
+                defs.insert(n, cur + 1);
+                bi += 1;
+            }
+            i += 1;
+        }
+        let mut alloc_roots: HashMap<String, bool> = HashMap::new();
+        let mut i2 = lo;
+        while i2 < hi {
+            match &self.m.insts[i2 as usize].body {
+                Body::Alloc { dst, stack, arena, .. }
+                    if !*stack && !*arena => {
+                    if defs.get(dst) == Some(&1) {
+                        alloc_roots.insert(dst.clone(), true);
+                    }
+                }
+                _ => {}
+            }
+            i2 += 1;
+        }
+        {
+            let mut single: HashMap<String, bool> = HashMap::new();
+            for (name, n) in defs.iter() {
+                single.insert(name.clone(), *n == 1);
+            }
+            sa_base::release_prov::extend(&self.m.insts, lo, hi,
+                                        &single, &mut alloc_roots);
+        }
+        // round11 thread7: clone inst range once per call,
+        // not the Instruction on every step.
+        let mut insts: Vec<Instruction> = Vec::new();
+        {
+            let mut ii = lo;
+            while ii < hi {
+                insts.push(self.m.insts[ii as usize].clone());
+                ii += 1;
+            }
+        }
+        let trace = std::env::var("SA_TRACE").is_ok();
+        let mut pc = lo;
+        let mut finished: Option<TValue> = None;
+        let mut result: Result<(), Flow> = Ok(());
+        while finished.is_none() && pc < hi {
+            match self.step_gas() {
+                Ok(_) => {}
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
+            }
+            let inst = &insts[(pc - lo) as usize];
+            if trace {
+                eprintln!("[trace] {}: {}: {}",
+                          fsig.fname, pc, inst.raw_text);
+            }
+            match self.exec_inst(fsig, &inst.body, &mut frame,
+                                 &mut frame_ty, &mut fallible_payload,
+                                 &mut stack_blocks, &labels,
+                                 &alloc_roots) {
+                Ok(Step::Next) => pc += 1,
+                Ok(Step::Jump(target)) => pc = target,
+                Ok(Step::Done(v)) => finished = Some(v),
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
+            }
+        }
+        // drop_stack_blocks on every exit path
+        let mut sids: Vec<i64> = Vec::new();
+        for id in stack_blocks.values() { sids.push(*id); }
+        let mut si: usize = 0;
+        while si < sids.len() {
+            self.block_remove(sids[si]);
+            si += 1;
+        }
+        match result {
+            Err(e) => Err(e),
+            Ok(_) => match finished {
+                Some(v) => Ok(v),
+                None => Err(Flow::Runtime(String::from(
+                    "control fell off the end of a function"))),
+            },
+        }
+    }
+}
+
+#[derive(Clone, Drop)]
+pub enum Step {
+    Next,
+    Jump(i64),
+    Done(TValue),
+}

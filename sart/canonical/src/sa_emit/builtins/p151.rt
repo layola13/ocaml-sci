@@ -1,0 +1,613 @@
+// sart round17 line5 regen: sa_emit::builtins piece 151/197
+use super::*;
+    pub const T6_0013_2: &str = r#"cmp r14, r13
+jae .Lssh_cw_done
+cmp qword ptr [rbx+1632], 0
+jg .Lssh_cw_send
+call .Lssh_chan_pump
+test eax, eax
+jnz .Lssh_cw_io
+jmp .Lssh_cw_loop
+.Lssh_cw_send:
+mov rax, r13
+sub rax, r14
+cmp rax, [rsp+16]
+jbe .Lssh_cw_n1
+mov rax, [rsp+16]
+.Lssh_cw_n1:
+cmp rax, [rbx+1632]
+jbe .Lssh_cw_n2
+mov rax, [rbx+1632]
+.Lssh_cw_n2:
+mov [rsp+24], rax
+mov rax, [rbx+512]
+add rax, 8192
+cmp qword ptr [rsp], 1
+je .Lssh_cw_ext
+mov byte ptr [rax], 94
+lea rdi, [rax+1]
+mov esi, dword ptr [rbx+1616]
+call .Lssh_put_u32
+jmp .Lssh_cw_data
+.Lssh_cw_ext:
+mov byte ptr [rax], 95
+lea rdi, [rax+1]
+mov esi, dword ptr [rbx+1616]
+call .Lssh_put_u32
+mov rdi, rax
+mov esi, 1
+call .Lssh_put_u32
+.Lssh_cw_data:
+mov rdi, rax
+lea rsi, [r12+r14]
+mov rdx, [rsp+24]
+call .Lssh_put_nl
+mov rdx, rax
+mov rcx, [rbx+512]
+add rcx, 8192
+sub rdx, rcx
+mov rdi, rbx
+mov rsi, rcx
+call .Lssh_send_packet
+test eax, eax
+jnz .Lssh_cw_io
+mov rax, [rsp+24]
+sub [rbx+1632], rax
+add r14, rax
+jmp .Lssh_cw_loop
+.Lssh_cw_done:
+mov rax, [rsp+8]
+mov [rax], r13
+xor eax, eax
+jmp .Lssh_cw_out
+.Lssh_cw_io:
+mov eax, 6
+jmp .Lssh_cw_out
+.Lssh_cw_inv:
+mov eax, 1
+jmp .Lssh_cw_out
+.Lssh_cw_handle:
+mov eax, 2
+.Lssh_cw_out:
+add rsp, 48
+pop r15
+pop r14
+pop r13
+pop r12
+pop rbx
+ret
+sa_std_ssh_channel_read:
+push rbx
+push r12
+push r13
+sub rsp, 32
+mov rbx, rdi
+mov r12, rdx
+mov r13, rcx
+mov [rsp], r8
+call .Lssh_chan_valid
+test eax, eax
+jnz .Lssh_cr_handle
+test r12, r12
+jz .Lssh_cr_inv
+cmp qword ptr [rsp], 0
+je .Lssh_cr_inv
+cmp r13, 67108864
+ja .Lssh_cr_inv
+test r13, r13
+jz .Lssh_cr_zero
+.Lssh_cr_loop:
+cmp qword ptr [rbx+1680], 0
+jne .Lssh_cr_take
+cmp qword ptr [rbx+1648], 0
+jne .Lssh_cr_zero
+cmp qword ptr [rbx+1656], 0
+jne .Lssh_cr_zero
+call .Lssh_chan_pump
+test eax, eax
+jz .Lssh_cr_loop
+cmp eax, 1
+je .Lssh_cr_loop
+jmp .Lssh_cr_io
+.Lssh_cr_take:
+mov rax, [rbx+1680]
+cmp rax, r13
+jbe .Lssh_cr_n
+mov rax, r13
+.Lssh_cr_n:
+mov [rsp+8], rax
+mov rdi, r12
+mov rsi, [rbx+1672]
+mov rcx, rax
+cld
+rep movsb
+mov rax, [rbx+1680]
+sub rax, [rsp+8]
+mov [rbx+1680], rax
+test rax, rax
+jz .Lssh_cr_adj
+mov rdi, [rbx+1672]
+mov rsi, rdi
+add rsi, [rsp+8]
+mov rcx, rax
+cld
+rep movsb
+.Lssh_cr_adj:
+mov rax, [rsp+8]
+add [rbx+1664], rax
+cmp qword ptr [rbx+1664], 524288
+jb .Lssh_cr_done
+mov rax, [rbx+512]
+add rax, 8192
+mov byte ptr [rax], 93
+lea rdi, [rax+1]
+mov esi, dword ptr [rbx+1616]
+call .Lssh_put_u32
+mov rdi, rax
+mov esi, dword ptr [rbx+1664]
+call .Lssh_put_u32
+mov rax, [rbx+1664]
+add [rbx+1736], rax
+mov qword ptr [rbx+1664], 0
+mov rdi, rbx
+mov rsi, [rbx+512]
+add rsi, 8192
+mov edx, 9
+call .Lssh_send_packet
+test eax, eax
+jnz .Lssh_cr_io
+.Lssh_cr_done:
+mov rax, [rsp]
+mov rcx, [rsp+8]
+mov [rax], rcx
+xor eax, eax
+jmp .Lssh_cr_out
+.Lssh_cr_zero:
+mov rax, [rsp]
+mov qword ptr [rax], 0
+xor eax, eax
+jmp .Lssh_cr_out
+.Lssh_cr_io:
+mov eax, 6
+jmp .Lssh_cr_out
+.Lssh_cr_inv:
+mov eax, 1
+jmp .Lssh_cr_out
+.Lssh_cr_handle:
+mov eax, 2
+.Lssh_cr_out:
+add rsp, 32
+pop r13
+pop r12
+pop rbx
+ret
+sa_std_ssh_channel_send_exit:
+push rbx
+sub rsp, 16
+mov rbx, rdi
+mov [rsp], rsi
+call .Lssh_chan_valid
+test eax, eax
+jnz .Lssh_cse_handle
+mov rax, [rbx+512]
+add rax, 8192
+mov byte ptr [rax], 98
+lea rdi, [rax+1]
+mov esi, dword ptr [rbx+1616]
+call .Lssh_put_u32
+mov rdi, rax
+lea rsi, [rip + .Lssh_exit_status]
+mov edx, 11
+call .Lssh_put_nl
+mov byte ptr [rax], 0
+inc rax
+mov rdi, rax
+mov esi, dword ptr [rsp]
+call .Lssh_put_u32
+mov rdx, rax
+mov rcx, [rbx+512]
+add rcx, 8192
+sub rdx, rcx
+mov rdi, rbx
+mov rsi, rcx
+call .Lssh_send_packet
+test eax, eax
+jnz .Lssh_cse_io
+xor eax, eax
+jmp .Lssh_cse_out
+.Lssh_cse_io:
+mov eax, 6
+jmp .Lssh_cse_out
+.Lssh_cse_handle:
+mov eax, 2
+.Lssh_cse_out:
+add rsp, 16
+pop rbx
+ret
+sa_std_ssh_channel_close:
+push rbx
+push r12
+mov rbx, rdi
+call .Lssh_chan_valid
+test eax, eax
+jnz .Lssh_cc2_handle
+mov qword ptr [rbx+1696], 1
+cmp qword ptr [rbx+1656], 0
+jne .Lssh_cc2_done
+mov qword ptr [rbx+1656], 1
+mov esi, 96
+mov edx, dword ptr [rbx+1616]
+call .Lssh_chan_send1
+mov esi, 97
+mov edx, dword ptr [rbx+1616]
+call .Lssh_chan_send1
+mov r12, 16
+.Lssh_cc2_drain:
+test r12, r12
+jz .Lssh_cc2_done
+dec r12
+call .Lssh_chan_pump
+test eax, eax
+jz .Lssh_cc2_drain
+.Lssh_cc2_done:
+xor eax, eax
+jmp .Lssh_cc2_out
+.Lssh_cc2_handle:
+mov eax, 2
+.Lssh_cc2_out:
+pop r12
+pop rbx
+ret
+sa_std_ssh_server_session_close:
+    test rdi, rdi
+    jz .Lssh_handle
+    mov rax, rdi
+    lea rcx, [rip + sa_heap]
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-8192
+    ja .Lssh_handle
+    cmp qword ptr [rdi], 1397969747
+    jne .Lssh_handle
+    cmp qword ptr [rdi+1504], 1
+    jne .Lssh_handle
+    push rbx
+    mov rbx, rdi
+    mov qword ptr [rbx], 0
+    cmp qword ptr [rbx+8], 0
+    jl .Lssh_ssc_done
+    mov rax, [rbx+512]
+    add rax, 8192
+    mov byte ptr [rax], 1
+    lea rdi, [rax+1]
+    mov esi, 11
+    call .Lssh_put_u32
+    mov rdi, rax
+    lea rsi, [rip + .Lssh_bye]
+    mov edx, 3
+    call .Lssh_put_nl
+    mov rdi, rax
+    lea rsi, [rip + .Lssh_none]
+    xor edx, edx
+    call .Lssh_put_nl
+    mov rdx, rax
+    mov rcx, [rbx+512]
+    add rcx, 8192
+    sub rdx, rcx
+    mov rdi, rbx
+    mov rsi, rcx
+    call .Lssh_send_packet
+    mov rdi, qword ptr [rbx+8]
+    mov eax, 3
+    syscall
+    mov qword ptr [rbx+8], -1
+.Lssh_ssc_done:
+    mov rdi, rbx
+    call .Lssh_free_sess
+    xor eax, eax
+    pop rbx
+    ret
+sa_std_ssh_buffer_data:
+    mov esi, 1935769704
+    jmp .Lpf_buf_data
+sa_std_ssh_buffer_len:
+    mov esi, 1935769704
+    jmp .Lpf_buf_len
+sa_std_ssh_buffer_free:
+    mov esi, 1935769704
+    call .Lpf_valid
+    test eax, eax
+    jnz .Lssh_handle
+    mov esi, 1935769704
+    jmp .Lpf_buf_free"#;
+    pub const T6_0014: &str = r#"sa_ts_available:
+    xor eax, eax
+    ret
+.Lts_inv:
+    mov eax, 1
+    ret
+.Lts_handle:
+    mov eax, 2
+    ret
+.Lts_unsup:
+    mov eax, 8
+    ret
+# lang charset [a-z0-9_]: rdi=ptr rsi=len -> eax 0 ok / 1 bad
+.Lts_lang_ok:
+    xor ecx, ecx
+.Lts_lang_loop:
+    cmp rcx, rsi
+    jae .Lts_lang_good
+    movzx eax, byte ptr [rdi+rcx]
+    cmp eax, 95
+    je .Lts_lang_next
+    cmp eax, 97
+    jb .Lts_lang_digit
+    cmp eax, 122
+    jbe .Lts_lang_next
+    jmp .Lts_lang_bad
+.Lts_lang_digit:
+    cmp eax, 48
+    jb .Lts_lang_bad
+    cmp eax, 57
+    ja .Lts_lang_bad
+.Lts_lang_next:
+    inc rcx
+    jmp .Lts_lang_loop
+.Lts_lang_good:
+    xor eax, eax
+    ret
+.Lts_lang_bad:
+    mov eax, 1
+    ret
+sa_ts_parser_new:
+sa_ts_query_cursor_new:
+    test rdi, rdi
+    jz .Lts_inv
+    mov qword ptr [rdi], 0
+    jmp .Lts_unsup
+sa_ts_query_new:
+    test r8, r8
+    jz .Lts_inv
+    mov qword ptr [r8], 0
+    test r9, r9
+    jz .Lts_qn_kind
+    mov dword ptr [r9], 0
+.Lts_qn_kind:
+    mov rax, [rsp+8]
+    test rax, rax
+    jz .Lts_qn_check
+    mov dword ptr [rax], 0
+.Lts_qn_check:
+    test rdi, rdi
+    jz .Lts_inv
+    test rsi, rsi
+    jz .Lts_inv
+    cmp rsi, 64
+    ja .Lts_inv
+    test rdx, rdx
+    jz .Lts_inv
+    mov rax, 4294967295
+    cmp rcx, rax
+    ja .Lts_inv
+    call .Lts_lang_ok
+    test eax, eax
+    jnz .Lts_inv
+    jmp .Lts_unsup
+sa_ts_parser_set_language:
+    test rsi, rsi
+    jz .Lts_inv
+    test rdx, rdx
+    jz .Lts_inv
+    cmp rdx, 64
+    ja .Lts_inv
+    mov rdi, rsi
+    mov rsi, rdx
+    call .Lts_lang_ok
+    test eax, eax
+    jnz .Lts_inv
+    jmp .Lts_unsup
+sa_ts_parse:
+    test rcx, rcx
+    jz .Lts_inv
+    mov qword ptr [rcx], 0
+    test rsi, rsi
+    jz .Lts_inv
+    mov rax, 4294967295
+    cmp rdx, rax
+    ja .Lts_inv
+    jmp .Lts_unsup
+sa_ts_parse_incremental:
+    test rsi, rsi
+    jz .Lts_inv
+    test r8, r8
+    jz .Lts_inv
+    mov qword ptr [r8], 0
+    test rdx, rdx
+    jz .Lts_inv
+    mov rax, 4294967295
+    cmp rcx, rax
+    ja .Lts_inv
+    jmp .Lts_unsup
+sa_ts_parser_free:
+    jmp .Lts_handle
+sa_ts_tree_free:
+    jmp .Lts_handle
+sa_ts_tree_root:
+    test rsi, rsi
+    jz .Lts_inv
+    mov qword ptr [rsi], 0
+    jmp .Lts_handle
+sa_ts_tree_sexp:
+    jmp .Lts_handle
+sa_ts_node_free:
+    jmp .Lts_handle
+sa_ts_node_type:
+    jmp .Lts_handle
+sa_ts_node_text:
+    jmp .Lts_handle
+sa_ts_node_byte_range:
+    test rsi, rsi
+    jz .Lts_inv
+    test rdx, rdx
+    jz .Lts_inv
+    mov dword ptr [rsi], 0
+    mov dword ptr [rdx], 0
+    jmp .Lts_handle
+sa_ts_node_child_count:
+    test rsi, rsi
+    jz .Lts_inv
+    mov dword ptr [rsi], 0
+    jmp .Lts_handle
+sa_ts_node_named_child_count:
+    test rsi, rsi
+    jz .Lts_inv
+    mov dword ptr [rsi], 0
+    jmp .Lts_handle
+sa_ts_node_child:
+    test rcx, rcx
+    jz .Lts_inv
+    mov qword ptr [rcx], 0
+    jmp .Lts_handle
+sa_ts_node_child_by_field:
+    test rcx, rcx
+    jz .Lts_inv
+    mov qword ptr [rcx], 0
+    test rsi, rsi
+    jz .Lts_inv
+    test rdx, rdx
+    jz .Lts_inv
+    cmp rdx, 64
+    ja .Lts_inv
+    jmp .Lts_handle
+sa_ts_node_parent:
+    test rsi, rsi
+    jz .Lts_inv
+    mov qword ptr [rsi], 0
+    jmp .Lts_handle
+sa_ts_node_is_named:
+    test rsi, rsi
+    jz .Lts_inv
+    mov dword ptr [rsi], 0
+    jmp .Lts_handle
+sa_ts_node_is_missing:
+    test rsi, rsi
+    jz .Lts_inv
+    mov dword ptr [rsi], 0
+    jmp .Lts_handle
+sa_ts_node_has_error:
+    test rsi, rsi
+    jz .Lts_inv
+    mov dword ptr [rsi], 0
+    jmp .Lts_handle
+sa_ts_node_start_point:
+    test rsi, rsi
+    jz .Lts_inv
+    test rdx, rdx
+    jz .Lts_inv
+    mov dword ptr [rsi], 0
+    mov dword ptr [rdx], 0
+    jmp .Lts_handle
+sa_ts_node_end_point:
+    test rsi, rsi
+    jz .Lts_inv
+    test rdx, rdx
+    jz .Lts_inv
+    mov dword ptr [rsi], 0
+    mov dword ptr [rdx], 0
+    jmp .Lts_handle
+sa_ts_query_free:
+    jmp .Lts_handle
+sa_ts_query_pattern_count:
+    test rsi, rsi
+    jz .Lts_inv
+    mov dword ptr [rsi], 0
+    jmp .Lts_handle
+sa_ts_query_capture_count:
+    test rsi, rsi
+    jz .Lts_inv
+    mov dword ptr [rsi], 0
+    jmp .Lts_handle
+sa_ts_query_capture_name:
+    jmp .Lts_handle
+sa_ts_query_cursor_free:
+    jmp .Lts_handle
+sa_ts_query_exec:
+    jmp .Lts_handle
+sa_ts_query_next_match:
+    test rsi, rsi
+    jz .Lts_inv
+    test rdx, rdx
+    jz .Lts_inv
+    test rcx, rcx
+    jz .Lts_inv
+    mov dword ptr [rsi], 0
+    mov dword ptr [rdx], 0
+    mov dword ptr [rcx], 0
+    jmp .Lts_handle
+sa_ts_query_match_capture:
+    test rdx, rdx
+    jz .Lts_inv
+    test rcx, rcx
+    jz .Lts_inv
+    mov qword ptr [rdx], 0
+    mov dword ptr [rcx], 0
+    jmp .Lts_handle
+sa_ts_tree_edit:
+    jmp .Lts_handle"#;
+    pub const T6_0015: &str = r#"sa_std_quic_capabilities_json:
+    mov esi, 1128879441
+    lea rdx, [rip + .Lpf_quic_caps]
+    mov ecx, 248"#;
+    pub const T6_0016: &str = r#"sa_std_quic_constants_json:
+    mov esi, 1128879441
+    lea rdx, [rip + .Lpf_quic_consts]
+    mov ecx, 298
+    jmp .Lpf_make_json
+sa_std_http3_constants_json:
+    mov esi, 1128879441
+    lea rdx, [rip + .Lpf_h3_consts]
+    mov ecx, 108
+    jmp .Lpf_make_json
+sa_std_dtls_status_json:
+    mov esi, 1397511236
+    lea rdx, [rip + .Lpf_dtls_status]
+    mov ecx, 82
+    jmp .Lpf_make_json
+sa_std_tls_server_status_json:
+    mov esi, 1448299604
+    lea rdx, [rip + .Lpf_tlsv_status]
+    mov ecx, 88
+    jmp .Lpf_make_json
+sa_std_http2_status_json:
+    test rdi, rdi
+    jz .Lpf_bad22
+    mov esi, 1178743368
+    lea rdx, [rip + .Lpf_h2_status]
+    mov ecx, 260
+    jmp .Lpf_make_json
+sa_std_http2_constants_json:
+    mov esi, 1178743368
+    lea rdx, [rip + .Lpf_h2_consts]
+    mov ecx, 651
+    jmp .Lpf_make_json
+sa_std_http2_get_default_settings_json:
+    mov esi, 1178743368
+    lea rdx, [rip + .Lpf_h2_settings]
+    mov ecx, 201
+    jmp .Lpf_make_json
+sa_std_http2_sensitive_headers:
+    mov esi, 1178743368
+    lea rdx, [rip + .Lpf_h2_sensitive]
+    mov ecx, 88
+    jmp .Lpf_make_json
+sa_std_ws_client_status_json:
+    mov esi, 1279480663
+    lea rdx, [rip + .Lpf_ws_status]
+    mov ecx, 79
+    jmp .Lpf_make_json
+sa_std_http2_nghttp2_version_json:
+    test rdi, rdi
+    jz .Lpf_bad22
+    mov qword ptr [rdi], 0
+    mov rax, -22
+    ret"#;

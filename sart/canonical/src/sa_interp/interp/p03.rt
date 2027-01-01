@@ -1,0 +1,692 @@
+// sart round17 line5 regen: sa_interp::interp piece 3/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+    pub fn jump_target(&self, labels: &HashMap<String, i64>, name: &str)
+        -> Result<i64, Flow> {
+        match labels.get(name) {
+            Some(i) => Ok(*i),
+            None => Err(Flow::Runtime(format!(
+                "unknown label '{}'", name))),
+        }
+    }
+
+    pub fn exec_inst(&mut self, fsig: &FuncSig, body: &Body,
+                 frame: &mut HashMap<String, TValue>,
+                 frame_ty: &mut HashMap<String, PrimType>,
+                 fallible_payload: &mut HashMap<String, PrimType>,
+                 stack_blocks: &mut HashMap<String, i64>,
+                 labels: &HashMap<String, i64>,
+                 alloc_roots: &HashMap<String, bool>)
+        -> Result<Step, Flow> {
+        match body {
+            Body::Alloc { dst, size, stack, arena: _, nozero } => {
+                let n64 = to_int64(&self.eval_value(frame, size)?);
+                if n64 < 0 || n64 > 0x40000000 {
+                    return Err(Flow::Panic(107,
+                        String::from(sa_base::__INTERN_1581)));
+                }
+                let n = n64 as usize;
+                let existing = if *stack {
+                    match stack_blocks.get(dst) {
+                        Some(id) => Some(*id),
+                        None => None,
+                    }
+                } else {
+                    None
+                };
+                let id = match existing {
+                    Some(id) => {
+                        let cur_len = match self.blocks.get(&id) {
+                            Some(b) => Some(b.len()),
+                            None => None,
+                        };
+                        match cur_len {
+                            Some(l) if l >= n => {
+                                self.clear_overlay_range(id, 0, l as i64);
+                                let bytes =
+                                    self.blocks.get_mut(&id).unwrap();
+                                let mut i: usize = 0;
+                                while i < bytes.len() {
+                                    bytes[i] = 0;
+                                    i += 1;
+                                }
+                                id
+                            }
+                            _ => {
+                                self.block_put(id, vec![0u8; n])?;
+                                id
+                            }
+                        }
+                    }
+                    None => {
+                        let id = self.next_block;
+                        self.next_block += 1;
+                        let fill = if *nozero && !*stack { 165u8 } else { 0u8 };
+                        self.block_put(id, vec![fill; n])?;
+                        if *stack {
+                            stack_blocks.insert(dst.clone(), id);
+                        }
+                        id
+                    }
+                };
+                if !*stack {
+                    self.heap_blocks.insert(id, true);
+                }
+                frame_set(frame, dst, TValue::VPtr(id, 0));
+                frame_ty_set(frame_ty, dst, PrimType::Ptr);
+                Ok(Step::Next)
+            }
+            Body::Load { dst, base, offset, ty, is_take } => {
+                let bv = self.eval_reg(frame, base)?;
+                match &bv {
+                    TValue::VFallible(st, inner) => {
+                        let v = if *offset == 0 {
+                            TValue::VInt(*st)
+                        } else if *offset == 8 {
+                            if inner.is_empty() {
+                                TValue::VVoid
+                            } else {
+                                inner[0].clone()
+                            }
+                        } else {
+                            TValue::VInt(0)
+                        };
+                        frame_set(frame, dst, v);
+                        frame_ty_set(frame_ty, dst, *ty);
+                        Ok(Step::Next)
+                    }
+                    _ => match self.decode_ptr(&bv) {
+                        Some((b, o)) => {
+                            let ptr = TValue::VPtr(b, o + offset);
+                            let v = self.mem_load(&ptr, *ty)?;
+                            if *is_take {
+                                self.mem_store(&ptr, *ty,
+                                               &TValue::VInt(0))?;
+                            }
+                            frame_set(frame, dst, v);
+                            frame_ty_set(frame_ty, dst, *ty);
+                            Ok(Step::Next)
+                        }
+                        None => Err(Flow::Runtime(String::from(
+                            "load base is not a pointer"))),
+                    },
+                }
+            }
+            Body::Store { base, offset, value, ty, move_: _ } => {
+                let bv = self.eval_reg(frame, base)?;
+                let ptr = match self.decode_ptr(&bv) {
+                    Some((b, o)) => TValue::VPtr(b, o + offset),
+                    None => return Err(Flow::Runtime(String::from(
+                        "store base is not a pointer"))),
+                };
+                let v = self.eval_value(frame, value)?;
+                let sty = match ty {
+                    Some(t) => *t,
+                    None => infer_store_ty(&v),
+                };
+                self.mem_store(&ptr, sty, &v)?;
+                Ok(Step::Next)
+            }
+            Body::Atomic_load { dst, base, offset, ty, ordering: _ } => {
+                let bv = self.eval_reg(frame, base)?;
+                match self.decode_ptr(&bv) {
+                    Some((b, o)) => {
+                        let v = self.mem_load(
+                            &TValue::VPtr(b, o + offset), *ty)?;
+                        frame_set(frame, dst, v);
+                        frame_ty_set(frame_ty, dst, *ty);
+                        Ok(Step::Next)
+                    }
+                    None => Err(Flow::Runtime(String::from(
+                        "atomic_load base is not a pointer"))),
+                }
+            }
+            Body::Atomic_store { base, offset, value, ordering: _,
+                                 ty, move_: _ } => {
+                let bv = self.eval_reg(frame, base)?;
+                match self.decode_ptr(&bv) {
+                    Some((b, o)) => {
+                        let v = self.eval_value(frame, value)?;
+                        let sty = match ty {
+                            Some(t) => *t,
+                            None => infer_store_ty(&v),
+                        };
+                        self.mem_store(&TValue::VPtr(b, o + offset),
+                                       sty, &v)?;
+                        Ok(Step::Next)
+                    }
+                    None => Err(Flow::Runtime(String::from(
+                        "atomic_store base is not a pointer"))),
+                }
+            }
+            Body::Cmpxchg { dst, ok, base, offset, expected,
+                            new_value, ty, succ_ordering: _,
+                            fail_ordering: _ } => {
+                let bv = self.eval_reg(frame, base)?;
+                match self.decode_ptr(&bv) {
+                    Some((b, o)) => {
+                        let ptr = TValue::VPtr(b, o + offset);
+                        let cty = match ty {
+                            Some(t) => *t,
+                            None => PrimType::U64,
+                        };
+                        let cur = self.mem_load(&ptr, cty)?;
+                        let exp = self.eval_value(frame, expected)?;
+                        let is_eq = (to_int64(&cur) & width_mask(cty))
+                            == (to_int64(&exp) & width_mask(cty));
+                        if is_eq {
+                            let nv = self.eval_value(frame, new_value)?;
+                            self.mem_store(&ptr, cty, &nv)?;
+                        }
+                        frame_set(frame, dst, cur);
+                        frame_ty_set(frame_ty, dst, cty);
+                        match ok {
+                            Some(o2) => {
+                                frame_set(frame, o2, TValue::VInt(
+                                    if is_eq { 1 } else { 0 }));
+                                frame_ty_set(frame_ty, o2, PrimType::I1);
+                            }
+                            None => {}
+                        }
+                        Ok(Step::Next)
+                    }
+                    None => Err(Flow::Runtime(String::from(
+                        "cmpxchg base is not a pointer"))),
+                }
+            }
+            Body::Atomic_rmw { dst, base, offset, value, rmw_op,
+                               ordering: _, ty } => {
+                let bv = self.eval_reg(frame, base)?;
+                match self.decode_ptr(&bv) {
+                    Some((b, o)) => {
+                        let ptr = TValue::VPtr(b, o + offset);
+                        let cty = match ty {
+                            Some(t) => *t,
+                            None => PrimType::U64,
+                        };
+                        let cur = self.mem_load(&ptr, cty)?;
+                        let operand = self.eval_value(frame, value)?;
+                        let norm = |v: i64| -> i64 {
+                            let m = v & width_mask(cty);
+                            match cty {
+                                PrimType::I8 => sign_extend(8, m),
+                                PrimType::I16 => sign_extend(16, m),
+                                PrimType::I32 => sign_extend(32, m),
+                                _ => m,
+                            }
+                        };
+                        let x = to_int64(&cur);
+                        let y = norm(to_int64(&operand));
+                        let nv = match rmw_op {
+                            AtomicRmwOp::Rmw_add => x.wrapping_add(y),
+                            AtomicRmwOp::Rmw_sub => x.wrapping_sub(y),
+                            AtomicRmwOp::Rmw_and => x & y,
+                            AtomicRmwOp::Rmw_or => x | y,
+                            AtomicRmwOp::Rmw_xor => x ^ y,
+                            AtomicRmwOp::Rmw_xchg => y,
+                            AtomicRmwOp::Rmw_min => {
+                                if x < y { x } else { y }
+                            }
+                            AtomicRmwOp::Rmw_max => {
+                                if x > y { x } else { y }
+                            }
+                            AtomicRmwOp::Rmw_umin => {
+                                if (x as u64) < (y as u64) { x } else { y }
+                            }
+                            AtomicRmwOp::Rmw_umax => {
+                                if (x as u64) > (y as u64) { x } else { y }
+                            }
+                        };
+                        self.mem_store(&ptr, cty, &TValue::VInt(nv))?;
+                        frame_set(frame, dst, cur);
+                        frame_ty_set(frame_ty, dst, cty);
+                        Ok(Step::Next)
+                    }
+                    None => Err(Flow::Runtime(String::from(
+                        "atomic_rmw base is not a pointer"))),
+                }
+            }
+            Body::Fence(_) => Ok(Step::Next),
+            Body::Borrow { dst, src, mut_: _ } => {
+                let v = match frame.get(src) {
+                    Some(x) => x.clone(),
+                    None => match self.const_ids.get(src) {
+                        Some(id) => TValue::VPtr(*id, 0),
+                        None => return Err(Flow::Runtime(format!(
+                            "borrow of unbound '{}'", src))),
+                    },
+                };
+                let ty = if self.const_ids.contains_key(src) {
+                    PrimType::Ptr
+                } else {
+                    match frame_ty.get(src) {
+                        Some(t) => *t,
+                        None => PrimType::I64,
+                    }
+                };
+                frame_set(frame, dst, v);
+                frame_ty_set(frame_ty, dst, ty);
+                Ok(Step::Next)
+            }
+            Body::Move_inst(_) => Ok(Step::Next),
+            Body::Release(r) => {
+                if !alloc_roots.is_empty()
+                    && alloc_roots.contains_key(r) {
+                    match frame.get(r) {
+                        Some(v) => {
+                            let v = v.clone();
+                            match self.decode_ptr(&v) {
+                                Some((b, 0)) if b > 0 => {
+                                    self.block_remove(b);
+                                }
+                                _ => {}
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                Ok(Step::Next)
+            }
+            Body::Assign { dst, src } => {
+                let v = self.eval_value(frame, src)?;
+                let ty = value_ty(frame_ty, src);
+                frame_set(frame, dst, v);
+                frame_ty_set(frame_ty, dst, ty);
+                Ok(Step::Next)
+            }
+            Body::Op { dst, op, a, b, c, target_ty } => {
+                let av = self.eval_value(frame, a)?;
+                let bv = match b {
+                    Some(x) => Some(self.eval_value(frame, x)?),
+                    None => None,
+                };
+                let cv = match c {
+                    Some(x) => Some(self.eval_value(frame, x)?),
+                    None => None,
+                };
+                let lhs_ty = value_ty(frame_ty, a);
+                let dst_ty = if op_is_float(*op)
+                    && !op_is_compare(*op) {
+                    match op {
+                        OpKind::Op_fptrunc => PrimType::F32,
+                        OpKind::Op_fpext => PrimType::F64,
+                        OpKind::Op_sitofp | OpKind::Op_uitofp => {
+                            match target_ty {
+                                Some(t) => *t,
+                                None => PrimType::F64,
+                            }
+                        }
+                        OpKind::Op_fptosi => PrimType::I64,
+                        OpKind::Op_bitcast => match target_ty {
+                            Some(t) => *t,
+                            None => lhs_ty,
+                        },
+                        _ => PrimType::F64,
+                    }
+                } else if op_is_compare(*op) {
+                    PrimType::I1
+                } else if op_is_conversion(*op) {
+                    match target_ty {
+                        Some(t) => *t,
+                        None => lhs_ty,
+                    }
+                } else {
+                    match lhs_ty {
+                        PrimType::U8 | PrimType::U16 | PrimType::U32
+                        | PrimType::U64 => PrimType::U64,
+                        _ => PrimType::I64,
+                    }
+                };
+                let v = eval_op(*op, &av, &bv, &cv, *target_ty, lhs_ty)?;
+                frame_set(frame, dst, v);
+                frame_ty_set(frame_ty, dst, dst_ty);
+                Ok(Step::Next)
+            }
+            Body::Ptr_add { dst, base, off } => {
+                let bv = self.eval_reg(frame, base)?;
+                let delta = to_int64(&self.eval_value(frame, off)?);
+                match self.decode_ptr(&bv) {
+                    Some((b, o)) => {
+                        frame_set(frame, dst,
+                                     TValue::VPtr(b, o.wrapping_add(delta)));
+                        frame_ty_set(frame_ty, dst, PrimType::Ptr);
+                        Ok(Step::Next)
+                    }
+                    None => match bv {
+                        TValue::VInt(n) => {
+                            frame_set(frame, dst,
+                                TValue::VInt(n.wrapping_add(delta)));
+                            Ok(Step::Next)
+                        }
+                        _ => Err(Flow::Runtime(String::from(
+                            "ptr_add base is not a pointer"))),
+                    },
+                }
+            }
+            Body::Jmp(l) => {
+                Ok(Step::Jump(self.jump_target(labels, l)?))
+            }
+            Body::Br { cond, then_label, else_label } => {
+                let cv = self.eval_reg(frame, cond)?;
+                let target = if is_null(&cv) || to_int64(&cv) == 0 {
+                    else_label
+                } else {
+                    then_label
+                };
+                Ok(Step::Jump(self.jump_target(labels, target)?))
+            }
+            Body::Br_null { reg, null_label, notnull_label } => {
+                let rv = self.eval_reg(frame, reg)?;
+                let target = if is_null(&rv) {
+                    null_label
+                } else {
+                    notnull_label
+                };
+                Ok(Step::Jump(self.jump_target(labels, target)?))
+            }
+            Body::Call { dst, func, args } => {
+                let mut argvals: Vec<TValue> = Vec::new();
+                let mut ai: usize = 0;
+                while ai < args.len() {
+                    let v = self.eval_value(frame, &args[ai].aval)?;
+                    argvals.push(v);
+                    ai += 1;
+                }
+                let rv = self.call_by_name(func, &argvals)?;
+                match dst {
+                    Some(d) => {
+                        frame_set(frame, d, rv);
+                        match find_sig_flags(&self.m, func) {
+                            Some((_, fallible, rty)) => {
+                                frame_ty_set(frame_ty, d, rty);
+                                if fallible {
+                                    fallible_payload.insert(
+                                        d.clone(), rty);
+                                }
+                            }
+                            None => {
+                                frame_ty_set(frame_ty, d, PrimType::I64);
+                            }
+                        }
+                    }
+                    None => {}
+                }
+                Ok(Step::Next)
+            }
+            Body::Call_indirect { dst, fn_, args, carried_sig: _ } => {
+                let fv = self.eval_value(frame, fn_)?;
+                let mut argvals: Vec<TValue> = Vec::new();
+                let mut ai: usize = 0;
+                while ai < args.len() {
+                    let v = self.eval_value(frame, &args[ai].aval)?;
+                    argvals.push(v);
+                    ai += 1;
+                }
+                let rv = match &fv {
+                    TValue::VFn(name) => {
+                        let name = name.clone();
+                        self.call_by_name(&name, &argvals)?
+                    }
+                    _ => return Err(Flow::Runtime(String::from(
+                        "call_indirect target is not a function pointer"))),
+                };
+                match dst {
+                    Some(d) => {
+                        frame_set(frame, d, rv);
+                        frame_ty_set(frame_ty, d, PrimType::I64);
+                    }
+                    None => {}
+                }
+                Ok(Step::Next)
+            }
+            Body::Try_bare(src) => {
+                let sv = self.eval_reg(frame, src)?;
+                match &sv {
+                    TValue::VFallible(st, _) => {
+                        if *st != 0 {
+                            Ok(Step::Done(sv.clone()))
+                        } else {
+                            Ok(Step::Next)
+                        }
+                    }
+                    _ => Err(Flow::Runtime(String::from(
+                        sa_base::__INTERN_1257))),
+                }
+            }
+            Body::Try_op { dst, src } => {
+                let sv = self.eval_reg(frame, src)?;
+                match &sv {
+                    TValue::VFallible(st, inner) => {
+                        if *st != 0 {
+                            Ok(Step::Done(sv.clone()))
+                        } else {
+                            let v = if inner.is_empty() {
+                                TValue::VVoid
+                            } else {
+                                inner[0].clone()
+                            };
+                            frame_set(frame, dst, v);
+                            let ty = match fallible_payload.get(src) {
+                                Some(t) => *t,
+                                None => PrimType::I64,
+                            };
+                            frame_ty_set(frame_ty, dst, ty);
+                            Ok(Step::Next)
+                        }
+                    }
+                    _ => Err(Flow::Runtime(String::from(
+                        sa_base::__INTERN_1257))),
+                }
+            }
+            Body::Early_return => Ok(Step::Done(
+                TValue::VFallible(1, vec![TValue::VVoid]))),
+            Body::Panic(code) => {
+                let c = to_int64(&self.eval_value(frame, code)?);
+                Err(Flow::Panic(c, String::from(sa_base::__INTERN_1864)))
+            }
+            Body::Panic_msg { code, msg, len } => {
+                let c = to_int64(&self.eval_value(frame, code)?);
+                let text = match (msg, len) {
+                    (Some(mv), Some(lv)) => {
+                        let mp = self.eval_value(frame, mv)?;
+                        let ln = to_int64(&self.eval_value(frame, lv)?);
+                        match self.bytes_of_ptr(&mp, ln) {
+                            Ok(data) => {
+                                String::from_utf8_lossy(&data).into_owned()
+                            }
+                            Err(_) => String::new(),
+                        }
+                    }
+                    _ => String::new(),
+                };
+                Err(Flow::Panic(c, text))
+            }
+            Body::Return(v) => {
+                let rv = match v {
+                    None => TValue::VVoid,
+                    Some(vv) => self.eval_value(frame, vv)?,
+                };
+                let wrapped = if fsig.return_fallible {
+                    match &rv {
+                        TValue::VFallible(_, _) => rv,
+                        _ => TValue::VFallible(0, vec![rv]),
+                    }
+                } else {
+                    rv
+                };
+                Ok(Step::Done(wrapped))
+            }
+            Body::Raw_cast { dst, src }
+            | Body::Assume_safe { dst, src } => {
+                let v = self.eval_reg(frame, src)?;
+                frame_set(frame, dst, v);
+                frame_ty_set(frame_ty, dst, PrimType::Ptr);
+                Ok(Step::Next)
+            }
+            Body::Assume_borrow { dst, src, mut_: _ } => {
+                let v = self.eval_reg(frame, src)?;
+                frame_set(frame, dst, v);
+                frame_ty_set(frame_ty, dst, PrimType::Ptr);
+                Ok(Step::Next)
+            }
+            Body::Transfer { .. } | Body::Assume_cap { .. }
+            | Body::Assert_cap { .. }
+            | Body::Register_contract { .. }
+            | Body::Assume_pred { .. }
+            | Body::Handle_fails { .. } => Ok(Step::Next),
+            Body::Assert_pred { reg, op, bound } => {
+                let x = to_int64(&self.eval_reg(frame, reg)?);
+                let y = to_int64(&self.eval_value(frame, bound)?);
+                let ok = match op.as_str() {
+                    sa_base::__INTERN_2113 => x < y,
+                    sa_base::__INTERN_1927 => x <= y,
+                    sa_base::__INTERN_2112 => x > y,
+                    sa_base::__INTERN_2010 => x >= y,
+                    sa_base::__INTERN_1695 => x == y,
+                    _ => x != y,
+                };
+                if !ok {
+                    return Err(Flow::Panic(63, format!(
+                        "assert_pred {} {} failed", reg, op)));
+                }
+                Ok(Step::Next)
+            }
+            Body::Memcpy { dst, src, n }
+            | Body::Memmove { dst, src, n } => {
+                let dv = self.eval_value(frame, dst)?;
+                let sv = self.eval_value(frame, src)?;
+                let nv = to_int64(&self.eval_value(frame, n)?);
+                match (self.decode_ptr(&dv), self.decode_ptr(&sv)) {
+                    (Some((db, doff)), Some((sb, soff))) => {
+                        self.check_bounds(db, doff, nv)?;
+                        self.check_bounds(sb, soff, nv)?;
+                        let tmp = self.bytes_of_ptr(
+                            &TValue::VPtr(sb, soff), nv)?;
+                        let mut entries: Vec<(i64, TValue)> = Vec::new();
+                        for (k, v) in self.overlay.iter() {
+                            if k.0 == sb && k.1 >= soff
+                                && k.1 < soff + nv {
+                                entries.push((k.1 - soff, v.clone()));
+                            }
+                        }
+                        self.bytes_to_ptr(
+                            &TValue::VPtr(db, doff), &tmp, nv)?;
+                        let mut ei: usize = 0;
+                        while ei < entries.len() {
+                            self.overlay.insert(
+                                (db, doff + entries[ei].0),
+                                entries[ei].1.clone());
+                            ei += 1;
+                        }
+                        Ok(Step::Next)
+                    }
+                    _ => Err(Flow::Runtime(String::from(
+                        sa_base::__INTERN_1447))),
+                }
+            }
+            Body::Memset { dst, val_byte, n } => {
+                let dv = self.eval_value(frame, dst)?;
+                let byte = (to_int64(
+                    &self.eval_value(frame, val_byte)?) & 0xFF) as u8;
+                let nv = to_int64(&self.eval_value(frame, n)?);
+                match self.decode_ptr(&dv) {
+                    Some((db, doff)) => {
+                        self.check_bounds(db, doff, nv)?;
+                        let data: Vec<u8> = vec![byte; nv as usize];
+                        self.bytes_to_ptr(
+                            &TValue::VPtr(db, doff), &data, nv)?;
+                        Ok(Step::Next)
+                    }
+                    None => Err(Flow::Runtime(String::from(
+                        sa_base::__INTERN_1300))),
+                }
+            }
+            Body::Rdtsc(dst) => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH);
+                let us = match now {
+                    Ok(d) => (d.as_micros()) as i64,
+                    Err(_) => 0,
+                };
+                frame_set(frame, dst, TValue::VInt(us));
+                frame_ty_set(frame_ty, dst, PrimType::U64);
+                Ok(Step::Next)
+            }
+            Body::Va_op { .. } => Err(Flow::Runtime(String::from(
+                "variadic va_* not supported by the interpreter"))),
+            Body::Label(_) => Ok(Step::Next),
+            Body::Native(text) => {
+                let trimmed = text.trim();
+                let empty_template = trimmed.is_empty() || {
+                    match trimmed.find('"') {
+                        Some(i) => {
+                            let rest = &trimmed[i + 1..];
+                            match rest.find('"') {
+                                Some(j) => j == 0,
+                                None => false,
+                            }
+                        }
+                        None => false,
+                    }
+                };
+                if empty_template {
+                    Ok(Step::Next)
+                } else {
+                    Err(Flow::Panic(102, String::from(
+                        "native escape ($) unsupported in interpreter")))
+                }
+            }
+        }
+    }
+
+    pub fn call_by_name(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        match find_sig_flags(&self.m, name) {
+            Some((true, _, _)) => {
+                let fsig = find_sig(&self.m, name).unwrap();
+                self.exec(&fsig, args)
+            }
+            _ => self.call_builtin(name, args),
+        }
+    }
+}
+
+pub fn frame_set(frame: &mut HashMap<String, TValue>,
+             dst: &String, v: TValue) {
+    match frame.get_mut(dst) {
+        Some(slot) => { *slot = v; }
+        None => { frame.insert(dst.clone(), v); }
+    }
+}
+
+pub fn frame_ty_set(frame_ty: &mut HashMap<String, PrimType>,
+                dst: &String, v: PrimType) {
+    match frame_ty.get_mut(dst) {
+        Some(slot) => { *slot = v; }
+        None => { frame_ty.insert(dst.clone(), v); }
+    }
+}
+
+pub fn value_ty(frame_ty: &HashMap<String, PrimType>, v: &Value) -> PrimType {
+    match v {
+        Value::Reg(r) => match frame_ty.get(r) {
+            Some(t) => *t,
+            None => PrimType::I64,
+        },
+        Value::Const_ref(_) | Value::Text_lit(_) => PrimType::Ptr,
+        Value::Float_lit(_) => PrimType::F64,
+        Value::Imm(_) | Value::Imm_u(_) => PrimType::I64,
+    }
+}

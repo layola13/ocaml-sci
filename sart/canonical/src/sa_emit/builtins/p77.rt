@@ -1,0 +1,802 @@
+// sart round17 line5 regen: sa_emit::builtins piece 77/197
+use super::*;
+    pub const T4_0050_2: &str = r##"    cmp qword ptr [rsp+48], 59
+    ja .Lck_pd_fail
+    mov rdi, [rsp+72]
+    mov rsi, [rsp+64]
+    mov rdx, [rsp+56]
+    call .Lck_days_civil
+    imul rax, rax, 86400
+    mov rcx, [rsp+32]
+    imul rcx, rcx, 3600
+    add rax, rcx
+    mov rcx, [rsp+40]
+    imul rcx, rcx, 60
+    add rax, rcx
+    add rax, [rsp+48]
+    mov edx, 1
+    jmp .Lck_pd_ret
+.Lck_pd_fail:
+    xor eax, eax
+    xor edx, edx
+.Lck_pd_ret:
+    add rsp, 128
+    pop rbx
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    ret
+.Lck_is_delim:
+    cmp eax, 9
+    je .Lck_id_yes
+    cmp eax, 32
+    jb .Lck_id_no
+    cmp eax, 47
+    jbe .Lck_id_yes
+    cmp eax, 59
+    jb .Lck_id_no
+    cmp eax, 64
+    jbe .Lck_id_yes
+    cmp eax, 91
+    jb .Lck_id_no
+    cmp eax, 96
+    jbe .Lck_id_yes
+    cmp eax, 123
+    jb .Lck_id_no
+    cmp eax, 126
+    ja .Lck_id_no
+.Lck_id_yes:
+    mov eax, 1
+    ret
+.Lck_id_no:
+    xor eax, eax
+    ret
+.Lck_months_lower: .ascii "janfebmaraprmayjunjulaugsepoctnovdec"
+.Lck_append:
+    mov rax, rdi
+    add rax, rdx
+    mov rcx, rdx
+    cld
+    rep movsb
+    ret
+.Lck_append_i64:
+    push r12
+    push r13
+    sub rsp, 40
+    mov r12, rdi
+    mov rax, rsi
+    test rax, rax
+    jns .Lck_ai_digits
+    mov byte ptr [r12], 45
+    inc r12
+    neg rax
+.Lck_ai_digits:
+    lea r13, [rsp+40]
+    mov ecx, 10
+.Lck_ai_loop:
+    xor edx, edx
+    div rcx
+    add edx, 48
+    dec r13
+    mov [r13], dl
+    test rax, rax
+    jnz .Lck_ai_loop
+    lea rdx, [rsp+40]
+    sub rdx, r13
+    mov rdi, r12
+    mov rsi, r13
+    call .Lck_append
+    add rsp, 40
+    pop r13
+    pop r12
+    ret
+.Lck_pad2:
+    mov rax, rsi
+    xor edx, edx
+    mov ecx, 10
+    div rcx
+    add eax, 48
+    mov [rdi], al
+    lea eax, [rdx+48]
+    mov [rdi+1], al
+    lea rax, [rdi+2]
+    ret
+.Lck_pad4:
+    push r12
+    mov r12, rdi
+    mov rax, rsi
+    xor edx, edx
+    mov ecx, 100
+    div rcx
+    mov rdi, r12
+    mov rsi, rax
+    push rdx
+    call .Lck_pad2
+    pop rsi
+    mov rdi, rax
+    call .Lck_pad2
+    pop r12
+    ret
+# format_imf: rdi ts, rsi buf (>=48) -> rax len
+.Lck_format_imf:
+    push r12
+    push r13
+    push r14
+    push r15
+    push rbx
+    sub rsp, 64
+    mov [rsp], rsi
+    mov rbx, rsi
+    mov esi, 86400
+    call .Lck_floordiv
+    mov [rsp+8], rax
+    mov [rsp+16], rdx
+    mov rdi, rax
+    call .Lck_civil_days
+    mov [rsp+24], rax
+    mov [rsp+32], rdx
+    mov [rsp+40], rcx
+    mov rdi, [rsp+8]
+    add rdi, 4
+    mov esi, 7
+    call .Lck_floordiv
+    lea rsi, [rip + .Lck_weekdays]
+    lea rsi, [rsi+rdx*2]
+    add rsi, rdx
+    mov rdi, rbx
+    mov edx, 3
+    call .Lck_append
+    mov rbx, rax
+    lea rsi, [rip + .Lck_str_comma]
+    mov rdi, rbx
+    mov edx, 2
+    call .Lck_append
+    mov rbx, rax
+    mov rdi, rbx
+    mov rsi, [rsp+40]
+    call .Lck_pad2
+    mov rbx, rax
+    mov byte ptr [rbx], 32
+    inc rbx
+    mov rax, [rsp+32]
+    dec rax
+    lea rsi, [rip + .Lck_months_full]
+    lea rsi, [rsi+rax*2]
+    add rsi, rax
+    mov rdi, rbx
+    mov edx, 3
+    call .Lck_append
+    mov rbx, rax
+    mov byte ptr [rbx], 32
+    inc rbx
+    mov rax, [rsp+24]
+    test rax, rax
+    js .Lck_fi_year_plain
+    cmp rax, 9999
+    ja .Lck_fi_year_plain
+    mov rdi, rbx
+    mov rsi, rax
+    call .Lck_pad4
+    mov rbx, rax
+    jmp .Lck_fi_time
+.Lck_fi_year_plain:
+    mov rdi, rbx
+    mov rsi, [rsp+24]
+    call .Lck_append_i64
+    mov rbx, rax
+.Lck_fi_time:
+    mov byte ptr [rbx], 32
+    inc rbx
+    mov rax, [rsp+16]
+    xor edx, edx
+    mov ecx, 3600
+    div rcx
+    mov [rsp+16], rdx
+    mov rdi, rbx
+    mov rsi, rax
+    call .Lck_pad2
+    mov rbx, rax
+    mov byte ptr [rbx], 58
+    inc rbx
+    mov rax, [rsp+16]
+    xor edx, edx
+    mov ecx, 60
+    div rcx
+    mov [rsp+16], rdx
+    mov rdi, rbx
+    mov rsi, rax
+    call .Lck_pad2
+    mov rbx, rax
+    mov byte ptr [rbx], 58
+    inc rbx
+    mov rdi, rbx
+    mov rsi, [rsp+16]
+    call .Lck_pad2
+    mov rbx, rax
+    lea rsi, [rip + .Lck_str_gmt]
+    mov rdi, rbx
+    mov edx, 4
+    call .Lck_append
+    sub rax, [rsp]
+    add rsp, 64
+    pop rbx
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    ret
+.Lck_weekdays: .ascii "SunMonTueWedThuFriSat"
+.Lck_months_full: .ascii "JanFebMarAprMayJunJulAugSepOctNovDec"
+.Lck_str_comma: .ascii ", "
+.Lck_str_gmt: .ascii " GMT"
+# parse_maxage: rdi ptr, rsi len -> rax value, rdx 1 ok / 0 fail
+.Lck_parse_maxage:
+    test rsi, rsi
+    jz .Lck_pm_no
+    xor ecx, ecx
+    xor r8d, r8d
+    cmp byte ptr [rdi], 45
+    jne .Lck_pm_digits
+    mov r8d, 1
+    mov ecx, 1
+    cmp rcx, rsi
+    jae .Lck_pm_no
+.Lck_pm_digits:
+    xor eax, eax
+    mov r9, 4611686018427387904
+.Lck_pm_loop:
+    cmp rcx, rsi
+    jae .Lck_pm_ok
+    movzx edx, byte ptr [rdi+rcx]
+    cmp edx, 48
+    jb .Lck_pm_no
+    cmp edx, 57
+    ja .Lck_pm_no
+    sub edx, 48
+    mov r10, r9
+    sub r10, 9
+    push rax
+    push rcx
+    push rdx
+    mov rax, r10
+    xor edx, edx
+    mov r11d, 10
+    div r11
+    mov r10, rax
+    pop rdx
+    pop rcx
+    pop rax
+    cmp rax, r10
+    jae .Lck_pm_cap
+    imul rax, rax, 10
+    add rax, rdx
+    jmp .Lck_pm_next
+.Lck_pm_cap:
+    mov rax, r9
+.Lck_pm_next:
+    inc rcx
+    jmp .Lck_pm_loop
+.Lck_pm_ok:
+    test r8d, r8d
+    jz .Lck_pm_pos
+    neg rax
+.Lck_pm_pos:
+    mov edx, 1
+    ret
+.Lck_pm_no:
+    xor eax, eax
+    xor edx, edx
+    ret
+# host_is_ip: rdi ptr, rsi len -> eax
+.Lck_host_is_ip:
+    test rsi, rsi
+    jz .Lck_ip_no
+    xor ecx, ecx
+    xor r8d, r8d
+    xor r9d, r9d
+.Lck_ip_loop:
+    cmp rcx, rsi
+    jae .Lck_ip_end
+    movzx eax, byte ptr [rdi+rcx]
+    cmp eax, 58
+    je .Lck_ip_yes
+    cmp eax, 46
+    je .Lck_ip_dot
+    cmp eax, 48
+    jb .Lck_ip_no
+    cmp eax, 57
+    ja .Lck_ip_no
+    inc r9
+    cmp r9, 3
+    ja .Lck_ip_no
+    jmp .Lck_ip_next
+.Lck_ip_dot:
+    test r9, r9
+    jz .Lck_ip_no
+    xor r9d, r9d
+    inc r8
+.Lck_ip_next:
+    inc rcx
+    jmp .Lck_ip_loop
+.Lck_ip_end:
+    test r9, r9
+    jz .Lck_ip_no
+    cmp r8, 3
+    jne .Lck_ip_no
+.Lck_ip_yes:
+    mov eax, 1
+    ret
+.Lck_ip_no:
+    xor eax, eax
+    ret
+# domain_match: rdi dom, rsi dlen, rdx host, rcx hlen -> eax
+.Lck_domain_match:
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov r15, rcx
+    test r13, r13
+    jz .Lck_dm_no
+    test r15, r15
+    jz .Lck_dm_no
+    mov rdi, r12
+    mov rsi, r13
+    mov rdx, r14
+    mov rcx, r15
+    call .Lck_eqfold
+    test eax, eax
+    jnz .Lck_dm_yes
+    mov rdi, r14
+    mov rsi, r15
+    call .Lck_host_is_ip
+    test eax, eax
+    jnz .Lck_dm_no
+    cmp r15, r13
+    jbe .Lck_dm_no
+    mov rax, r15
+    sub rax, r13
+    cmp byte ptr [r14+rax-1], 46
+    jne .Lck_dm_no
+    lea rdi, [r14+rax]
+    mov rsi, r13
+    mov rdx, r12
+    mov rcx, r13
+    call .Lck_eqfold
+    jmp .Lck_dm_ret
+.Lck_dm_yes:
+    mov eax, 1
+    jmp .Lck_dm_ret
+.Lck_dm_no:
+    xor eax, eax
+.Lck_dm_ret:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    ret
+# path_match: rdi cookie_path, rsi clen, rdx req_path, rcx rlen -> eax
+.Lck_path_match:
+    test rsi, rsi
+    jz .Lck_pathm_no
+    test rcx, rcx
+    jnz .Lck_pathm_go
+    lea rdx, [rip + .Lck_str_slash]
+    mov ecx, 1
+.Lck_pathm_go:
+    cmp rsi, rcx
+    je .Lck_pathm_eq
+    cmp rcx, rsi
+    jbe .Lck_pathm_no
+    xor r8d, r8d
+.Lck_pathm_prefix:
+    cmp r8, rsi
+    jae .Lck_pathm_boundary
+    movzx eax, byte ptr [rdi+r8]
+    cmp al, byte ptr [rdx+r8]
+    jne .Lck_pathm_no
+    inc r8
+    jmp .Lck_pathm_prefix
+.Lck_pathm_boundary:
+    cmp byte ptr [rdi+rsi-1], 47
+    je .Lck_pathm_yes
+    cmp byte ptr [rdx+rsi], 47
+    je .Lck_pathm_yes
+    jmp .Lck_pathm_no
+.Lck_pathm_eq:
+    xor r8d, r8d
+.Lck_pathm_eq_loop:
+    cmp r8, rsi
+    jae .Lck_pathm_yes
+    movzx eax, byte ptr [rdi+r8]
+    cmp al, byte ptr [rdx+r8]
+    jne .Lck_pathm_no
+    inc r8
+    jmp .Lck_pathm_eq_loop
+.Lck_pathm_yes:
+    mov eax, 1
+    ret
+.Lck_pathm_no:
+    xor eax, eax
+    ret
+.Lck_str_slash: .ascii "/"
+# serialize: rdi slot, rsi pair_only -> rax ptr, rdx len (0/0 fail)
+.Lck_serialize:
+    push r12
+    push r13
+    push r14
+    push rbx
+    sub rsp, 64
+    mov r12, rdi
+    mov r13, rsi
+    cmp qword ptr [r12+16], 1048576
+    ja .Lck_ser_fail
+    cmp qword ptr [r12+32], 1048576
+    ja .Lck_ser_fail
+    cmp qword ptr [r12+48], 1048576
+    ja .Lck_ser_fail
+    cmp qword ptr [r12+72], 1048576
+    ja .Lck_ser_fail
+    mov rdi, [r12+16]
+    add rdi, [r12+32]
+    add rdi, [r12+48]
+    add rdi, [r12+72]
+    add rdi, 256
+    call .Lck_alloc
+    test rax, rax
+    jz .Lck_ser_fail
+    mov r14, rax
+    mov rbx, rax
+    mov rdi, rbx
+    mov rsi, [r12+8]
+    mov rdx, [r12+16]
+    call .Lck_append
+    mov rbx, rax
+    mov byte ptr [rbx], 61
+    inc rbx
+    mov rdi, rbx
+    mov rsi, [r12+24]
+    mov rdx, [r12+32]
+    call .Lck_append
+    mov rbx, rax
+    test r13, r13
+    jnz .Lck_ser_done
+    cmp qword ptr [r12+56], 0
+    je .Lck_ser_path
+    lea rsi, [rip + .Lck_str_domain]
+    mov rdi, rbx
+    mov edx, 9
+    call .Lck_append
+    mov rdi, rax
+    mov rsi, [r12+40]
+    mov rdx, [r12+48]
+    call .Lck_append
+    mov rbx, rax
+.Lck_ser_path:
+    cmp qword ptr [r12+80], 0
+    je .Lck_ser_expires
+    lea rsi, [rip + .Lck_str_path]
+    mov rdi, rbx
+    mov edx, 7
+    call .Lck_append
+    mov rdi, rax
+    mov rsi, [r12+64]
+    mov rdx, [r12+72]
+    call .Lck_append
+    mov rbx, rax
+.Lck_ser_expires:
+    cmp qword ptr [r12+96], 0
+    je .Lck_ser_maxage
+    lea rsi, [rip + .Lck_str_expires]
+    mov rdi, rbx
+    mov edx, 10
+    call .Lck_append
+    mov rbx, rax
+    mov rdi, [r12+88]
+    mov rsi, rsp
+    call .Lck_format_imf
+    mov rdi, rbx
+    mov rsi, rsp
+    mov rdx, rax
+    call .Lck_append
+    mov rbx, rax
+.Lck_ser_maxage:
+    cmp qword ptr [r12+112], 0
+    je .Lck_ser_secure
+    lea rsi, [rip + .Lck_str_maxage]
+    mov rdi, rbx
+    mov edx, 10
+    call .Lck_append
+    mov rdi, rax
+    mov rsi, [r12+104]
+    call .Lck_append_i64
+    mov rbx, rax
+.Lck_ser_secure:
+    test qword ptr [r12+120], 1
+    jz .Lck_ser_httponly
+    lea rsi, [rip + .Lck_str_secure]
+    mov rdi, rbx
+    mov edx, 8
+    call .Lck_append
+    mov rbx, rax
+.Lck_ser_httponly:
+    test qword ptr [r12+120], 2
+    jz .Lck_ser_samesite
+    lea rsi, [rip + .Lck_str_httponly]
+    mov rdi, rbx
+    mov edx, 10
+    call .Lck_append
+    mov rbx, rax
+.Lck_ser_samesite:
+    mov rax, [r12+120]
+    shr rax, 8
+    and eax, 255
+    cmp eax, 1
+    je .Lck_ser_ss_lax
+    cmp eax, 2
+    je .Lck_ser_ss_strict
+    cmp eax, 3
+    je .Lck_ser_ss_none
+    jmp .Lck_ser_partitioned
+.Lck_ser_ss_lax:
+    lea rsi, [rip + .Lck_str_ss_lax]
+    mov edx, 14
+    jmp .Lck_ser_ss_go
+.Lck_ser_ss_strict:
+    lea rsi, [rip + .Lck_str_ss_strict]
+    mov edx, 17
+    jmp .Lck_ser_ss_go
+.Lck_ser_ss_none:
+    lea rsi, [rip + .Lck_str_ss_none]
+    mov edx, 15
+.Lck_ser_ss_go:
+    mov rdi, rbx
+    call .Lck_append
+    mov rbx, rax
+.Lck_ser_partitioned:
+    test qword ptr [r12+120], 4
+    jz .Lck_ser_done
+    lea rsi, [rip + .Lck_str_partitioned]
+    mov rdi, rbx
+    mov edx, 13
+    call .Lck_append
+    mov rbx, rax
+.Lck_ser_done:
+    mov byte ptr [rbx], 0
+    mov rax, r14
+    mov rdx, rbx
+    sub rdx, r14
+    jmp .Lck_ser_ret
+.Lck_ser_fail:
+    xor eax, eax
+    xor edx, edx
+.Lck_ser_ret:
+    add rsp, 64
+    pop rbx
+    pop r14
+    pop r13
+    pop r12
+    ret
+.Lck_str_domain: .ascii "; Domain="
+.Lck_str_path: .ascii "; Path="
+.Lck_str_expires: .ascii "; Expires="
+.Lck_str_maxage: .ascii "; Max-Age="
+.Lck_str_secure: .ascii "; Secure"
+.Lck_str_httponly: .ascii "; HttpOnly"
+.Lck_str_ss_lax: .ascii "; SameSite=Lax"
+.Lck_str_ss_strict: .ascii "; SameSite=Strict"
+.Lck_str_ss_none: .ascii "; SameSite=None"
+.Lck_str_partitioned: .ascii "; Partitioned"
+.Lck_err_null: .ascii "cookie: null bytes with nonzero length"
+.Lck_err_setcookie: .ascii "cookie: invalid Set-Cookie value"
+.Lck_err_name: .ascii "cookie: invalid cookie name"
+.Lck_err_value: .ascii "cookie: invalid cookie value"
+.Lck_err_pair: .ascii "cookie: invalid Cookie header pair"
+sa_cookie_parse_set_cookie:
+    push r12
+    push r13
+    push r14
+    push r15
+    push rbx
+    sub rsp, 64
+    mov qword ptr [rip + sa_cookie_err_len], 0
+    mov r12, rdi
+    mov r13, rsi
+    cmp r13, 1048576
+    ja .Lck_psc_badlen
+    test r13, r13
+    jz .Lck_psc_pair
+    test r12, r12
+    jnz .Lck_psc_pair
+    lea rax, [rip + .Lck_err_null]
+    mov [rip + sa_cookie_err_ptr], rax
+    mov qword ptr [rip + sa_cookie_err_len], 38
+    xor eax, eax
+    jmp .Lck_psc_ret
+.Lck_psc_pair:
+    xor ecx, ecx
+.Lck_psc_semi:
+    cmp rcx, r13
+    jae .Lck_psc_semi_done
+    cmp byte ptr [r12+rcx], 59
+    je .Lck_psc_semi_done
+    inc rcx
+    jmp .Lck_psc_semi
+.Lck_psc_semi_done:
+    mov r15, rcx
+    mov rdi, r12
+    mov rsi, rcx
+    call .Lck_trim
+    mov rdi, rax
+    mov rsi, rdx
+    call .Lck_pair
+    test rax, rax
+    jnz .Lck_psc_slot
+.Lck_psc_badlen:
+    lea rax, [rip + .Lck_err_setcookie]
+    mov [rip + sa_cookie_err_ptr], rax
+    mov qword ptr [rip + sa_cookie_err_len], 32
+    xor eax, eax
+    jmp .Lck_psc_ret
+.Lck_psc_slot:
+    mov r14, rax
+    cmp r15, r13
+    jae .Lck_psc_done
+    lea rax, [r15+1]
+    mov [rsp+48], rax
+.Lck_psc_seg:
+    mov rcx, [rsp+48]
+.Lck_psc_seg_scan:
+    cmp rcx, r13
+    jae .Lck_psc_seg_got
+    cmp byte ptr [r12+rcx], 59
+    je .Lck_psc_seg_got
+    inc rcx
+    jmp .Lck_psc_seg_scan
+.Lck_psc_seg_got:
+    mov rbx, rcx
+    lea rax, [rcx+1]
+    mov [rsp+56], rax
+    mov rdi, r12
+    add rdi, [rsp+48]
+    mov rsi, rbx
+    sub rsi, [rsp+48]
+    call .Lck_trim
+    mov [rsp+32], rax
+    mov [rsp+40], rdx
+    test rdx, rdx
+    jz .Lck_psc_next
+    xor ecx, ecx
+.Lck_psc_eq:
+    cmp rcx, [rsp+40]
+    jae .Lck_psc_noeq
+    mov rax, [rsp+32]
+    cmp byte ptr [rax+rcx], 61
+    je .Lck_psc_eq_found
+    inc rcx
+    jmp .Lck_psc_eq
+.Lck_psc_noeq:
+    mov rax, [rsp+32]
+    mov [rsp], rax
+    mov rax, [rsp+40]
+    mov [rsp+8], rax
+    mov rax, [rsp+32]
+    add rax, [rsp+40]
+    mov [rsp+16], rax
+    mov qword ptr [rsp+24], 0
+    jmp .Lck_psc_dispatch
+.Lck_psc_eq_found:
+    mov [rsp+56], rcx
+    mov rdi, [rsp+32]
+    mov rsi, rcx
+    call .Lck_trim
+    mov [rsp], rax
+    mov [rsp+8], rdx
+    mov rdi, [rsp+32]
+    add rdi, [rsp+56]
+    inc rdi
+    mov rsi, [rsp+40]
+    sub rsi, [rsp+56]
+    dec rsi
+    call .Lck_trim
+    mov [rsp+16], rax
+    mov [rsp+24], rdx
+    lea rax, [rbx+1]
+    mov [rsp+56], rax
+.Lck_psc_dispatch:
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    lea rdx, [rip + .Lck_an_expires]
+    mov ecx, 7
+    call .Lck_eqfold
+    test eax, eax
+    jz .Lck_psc_a_maxage
+    mov rdi, [rsp+16]
+    mov rsi, [rsp+24]
+    call .Lck_parse_date
+    test rdx, rdx
+    jz .Lck_psc_next
+    mov [r14+88], rax
+    mov qword ptr [r14+96], 1
+    jmp .Lck_psc_next
+.Lck_psc_a_maxage:
+    lea rdx, [rip + .Lck_an_maxage]
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    mov ecx, 7
+    call .Lck_eqfold
+    test eax, eax
+    jz .Lck_psc_a_domain
+    mov rdi, [rsp+16]
+    mov rsi, [rsp+24]
+    call .Lck_parse_maxage
+    test rdx, rdx
+    jz .Lck_psc_next
+    mov [r14+104], rax
+    mov qword ptr [r14+112], 1
+    jmp .Lck_psc_next
+.Lck_psc_a_domain:
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    lea rdx, [rip + .Lck_an_domain]
+    mov ecx, 6
+    call .Lck_eqfold
+    test eax, eax
+    jz .Lck_psc_a_path
+    mov rax, [rsp+16]
+    mov rcx, [rsp+24]
+    test rcx, rcx
+    jz .Lck_psc_dom_check
+    cmp byte ptr [rax], 46
+    jne .Lck_psc_dom_check
+    inc rax
+    dec rcx
+.Lck_psc_dom_check:
+    mov [rsp+16], rax
+    mov [rsp+24], rcx
+    mov rdi, rax
+    mov rsi, rcx
+    call .Lck_valid_domain
+    test eax, eax
+    jz .Lck_psc_next
+    mov rdi, [rsp+16]
+    mov rsi, [rsp+24]
+    call .Lck_dup_lower
+    test rax, rax
+    jz .Lck_psc_next
+    mov [r14+40], rax
+    mov rax, [rsp+24]
+    mov [r14+48], rax
+    mov qword ptr [r14+56], 1
+    and qword ptr [r14+120], -9
+    jmp .Lck_psc_next
+.Lck_psc_a_path:
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    lea rdx, [rip + .Lck_an_path]
+    mov ecx, 4
+    call .Lck_eqfold
+    test eax, eax
+    jz .Lck_psc_a_secure
+    cmp qword ptr [rsp+24], 0
+    je .Lck_psc_next
+    mov rax, [rsp+16]
+    cmp byte ptr [rax], 47
+    jne .Lck_psc_next
+    xor ecx, ecx
+.Lck_psc_path_ctl:
+    cmp rcx, [rsp+24]
+    jae .Lck_psc_path_ok
+    mov rax, [rsp+16]
+    movzx eax, byte ptr [rax+rcx]
+    cmp eax, 32
+    jb .Lck_psc_next
+    cmp eax, 127
+    je .Lck_psc_next
+    inc rcx
+    jmp .Lck_psc_path_ctl
+.Lck_psc_path_ok:"##;

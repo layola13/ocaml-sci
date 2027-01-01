@@ -1,0 +1,806 @@
+// sart round17 line5 regen: sa_emit::builtins piece 35/197
+use super::*;
+    // ---- emit_builtins batch2 body src 15468..36154 ----
+    pub fn emit_batch2(buf: &mut String, env: &Env) {
+  if exists_declared(env, "sa_json_writer_new sa_json_writer_begin_object\nsa_json_writer_begin_array sa_json_writer_end_object\nsa_json_writer_end_array sa_json_writer_object_field\nsa_json_writer_field_string sa_json_writer_field_bool\nsa_json_writer_field_i64 sa_json_writer_field_f64\nsa_json_writer_field_null sa_json_writer_field_node\nsa_json_writer_write_bool sa_json_writer_write_i64\nsa_json_writer_write_f64 sa_json_writer_write_string\nsa_json_writer_write_null sa_json_writer_write_node\nsa_json_writer_finish sa_json_writer_finish_buffer sa_json_writer_free") {
+    e(buf, T0089_1);
+    e(buf, T0089_2); // src 15478..16711
+    if declared(env, sa_base::__INTERN_466) && !(defined(env, sa_base::__INTERN_466)) {
+    e(buf, T0090); // src 16713..16790
+    }
+    if declared(env, sa_base::__INTERN_63) && !(defined(env, sa_base::__INTERN_63)) {
+    e(buf, "sa_json_writer_begin_object:");
+    e(buf, sa_base::__INTERN_2084);
+    e(buf, sa_base::__INTERN_1663);
+    }
+    if declared(env, sa_base::__INTERN_103) && !(defined(env, sa_base::__INTERN_103)) {
+    e(buf, "sa_json_writer_begin_array:");
+    e(buf, sa_base::__INTERN_2083);
+    e(buf, sa_base::__INTERN_1663);
+    }
+    if declared(env, sa_base::__INTERN_116) && !(defined(env, sa_base::__INTERN_116)) {
+    e(buf, "sa_json_writer_end_object:");
+    e(buf, sa_base::__INTERN_2084);
+    e(buf, sa_base::__INTERN_1745);
+    }
+    if declared(env, sa_base::__INTERN_220) && !(defined(env, sa_base::__INTERN_220)) {
+    e(buf, "sa_json_writer_end_array:");
+    e(buf, sa_base::__INTERN_2083);
+    e(buf, sa_base::__INTERN_1745);
+    }
+    if declared(env, sa_base::__INTERN_203) && !(defined(env, sa_base::__INTERN_203)) {
+    e(buf, T0091); // src 16813..16817
+    }
+    if declared(env, sa_base::__INTERN_222) && !(defined(env, sa_base::__INTERN_222)) {
+    e(buf, T0092); // src 16820..16824
+    }
+    if declared(env, sa_base::__INTERN_82) && !(defined(env, sa_base::__INTERN_82)) {
+    e(buf, T0093); // src 16827..16831
+    }
+    if declared(env, sa_base::__INTERN_161) && !(defined(env, sa_base::__INTERN_161)) {
+    e(buf, T0094); // src 16834..16838
+    }
+    if declared(env, sa_base::__INTERN_204) && !(defined(env, sa_base::__INTERN_204)) {
+    e(buf, T0095); // src 16841..16845
+    }
+    if declared(env, sa_base::__INTERN_117) && !(defined(env, sa_base::__INTERN_117)) {
+    e(buf, T0096); // src 16848..16852
+    }
+    if declared(env, sa_base::__INTERN_160) && !(defined(env, sa_base::__INTERN_160)) {
+    e(buf, T0097); // src 16855..16888
+    }
+    if declared(env, sa_base::__INTERN_159) && !(defined(env, sa_base::__INTERN_159)) {
+    e(buf, T0098); // src 16891..16895
+    }
+    if declared(env, sa_base::__INTERN_201) && !(defined(env, sa_base::__INTERN_201)) {
+    e(buf, T0099); // src 16898..16902
+    }
+    if declared(env, sa_base::__INTERN_221) && !(defined(env, sa_base::__INTERN_221)) {
+    e(buf, T0100); // src 16905..16909
+    }
+    if declared(env, sa_base::__INTERN_81) && !(defined(env, sa_base::__INTERN_81)) {
+    e(buf, T0101); // src 16912..16916
+    }
+    if declared(env, sa_base::__INTERN_202) && !(defined(env, sa_base::__INTERN_202)) {
+    e(buf, T0102); // src 16919..16923
+    }
+    if declared(env, sa_base::__INTERN_74) && !(defined(env, sa_base::__INTERN_74)) {
+    e(buf, T0103); // src 16926..16930
+    }
+    if declared(env, sa_base::__INTERN_317) && !(defined(env, sa_base::__INTERN_317)) {
+    e(buf, T0104); // src 16933..16958
+    }
+    if declared(env, sa_base::__INTERN_318) && !(defined(env, sa_base::__INTERN_318)) {
+    e(buf, "sa_json_writer_finish_buffer:");
+    e(buf, "    jmp .Ljw_finish_internal");
+    }
+    if declared(env, sa_base::__INTERN_403) && !(defined(env, sa_base::__INTERN_403)) {
+    e(buf, T0105); // src 16965..16987
+    }
+  }
+  if exists_undef(env, "sa_json_scanner_new sa_json_scanner_feed sa_json_scanner_end_input\nsa_json_scanner_next sa_json_scanner_free sa_json_stream_new\nsa_json_stream_next sa_json_stream_get_slice_ptr\nsa_json_stream_get_slice_len sa_json_stream_free") {
+    e(buf, T0106_1);
+    e(buf, T0106_2); // src 16994..18371
+  }
+  if declared(env, sa_base::__INTERN_1592) && !(defined(env, sa_base::__INTERN_1592)) {
+    e(buf, T0107); // src 18374..18383
+  }
+  // ---- sa_fmt_* buffer trio (descriptor: [len][cap][bytes]) ----
+  // Unproduced handles must not segfault (muse 80817, ruili
+  // residual8: len(2^32+3) rc139 vs interp/emit_c 0).  Every real
+  // producer (fmt_finish/btoa/atob core allocator, random_uuid and
+  // env bump) places the descriptor in the sa_heap arena below the
+  // bump cursor, 8-aligned (core payloads 16-aligned, bump handles
+  // at +8), with [len] fitting the arena.  Validate that shape
+  // before dereferencing; anything else is an unproduced handle:
+  // len 0, data null, write_to 2, matching the interpreter.
+  // .Lsa_fmt_buf_valid: rdi=handle -> eax=0 valid / 1 invalid,
+  // preserves rdi, clobbers rax/rcx.
+  if (declared(env, sa_base::__INTERN_267) && !(defined(env, sa_base::__INTERN_267))) || (declared(env, sa_base::__INTERN_305) && !(defined(env, sa_base::__INTERN_305))) || (declared(env, sa_base::__INTERN_152) && !(defined(env, sa_base::__INTERN_152))) {
+    e(buf, T0108); // src 18401..18429
+  }
+  if declared(env, sa_base::__INTERN_267) && !(defined(env, sa_base::__INTERN_267)) {
+    e(buf, T0109); // src 18432..18440
+  }
+  if declared(env, sa_base::__INTERN_305) && !(defined(env, sa_base::__INTERN_305)) {
+    e(buf, T0110); // src 18443..18451
+  }
+  if declared(env, sa_base::__INTERN_818) && !(defined(env, sa_base::__INTERN_818)) {
+    // core-allocator descriptors (fmt_finish/btoa/atob) are really
+    // released; heap_free validates, so double/bogus/legacy bump
+    // handles (e.g. random_uuid, still bump) are a safe no-op.
+    e(buf, T0111); // src 18457..18470
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_1441) && !(defined(env, sa_base::__INTERN_1441)) {
+    // Heap refcount batch: Str descriptor refcount lives in the
+    // high 32 bits of the base word [handle-8] (low 32 = len,
+    // sign bit = interned/shared, never counted).  Creation
+    // (sa_string_*/fs/proc alloc) starts at 1; every aggregate
+    // copy of a Str (let/field/element/param/return) retains,
+    // every release decrements and only the last decref frees.
+    // Strict shape validation -- data alignment 8 mod 16, arena
+    // range, [handle]=[handle+8]=len, base low32=len -- so
+    // view/interior/const/fmt Str values are no-ops both ways
+    // and nothing is poisoned on a mismatch.
+    e(buf, T0112); // src 18485..18517
+  }
+  if declared(env, sa_base::__INTERN_1579) && !(defined(env, sa_base::__INTERN_1579)) {
+    e(buf, T0113); // src 18521..18555
+  }
+  // shared core needs at least one fmt entry declared
+  if exists_undef(env, "sa_mysql_connect sa_pg_connect sa_pg_close sa_pg_server_version sa_pg_txn_status sa_pg_last_sqlstate sa_pg_last_error sa_pg_last_error_detail sa_pg_exec sa_pg_result_rows sa_pg_result_cols sa_pg_col_name sa_pg_col_type_oid sa_pg_cell_is_null sa_pg_cell_len sa_pg_cell_copy sa_pg_cell_i64 sa_pg_cell_bool sa_pg_cell_f64 sa_pg_rows_affected sa_pg_prepare sa_pg_stmt_param_count sa_pg_stmt_free sa_pg_bind_null sa_pg_bind_text sa_pg_bind_i64 sa_pg_bind_bool sa_pg_bind_f64 sa_pg_execute sa_fmt_i64 sa_fmt_u64 sa_fmt_bool\nsa_fmt_bytes sa_fmt_i64_into sa_fmt_u64_into sa_fmt_bool_into\nsa_fmt_bytes_into sa_fmt_f64 sa_fmt_f64_into sa_fmt_f64_shortest\nsa_fmt_f64_shortest_into fd_open fd_read fd_close signal sqlite3_prepare\nsqlite3_step sqlite3_finalize dlopen dlsym dlclose npm_totalmem\nnpm_parallelism npm_isabs npm_ns_isabs npm_iseq npm_ns_iseq ee_new\nee_max_listeners ee_on ee_emit sa_js_make_callback sa_js_callback_poll\nsa_js_value_release os_user_info ui_username hash_new hash_update\nhash_digest buf_length pthread_spawn sa_pthread_join pthread_drop\nsa_json_parse sa_json_kind sa_json_object_get sa_json_array_get\nsa_json_object_key_at sa_json_object_get_string sa_json_object_get_bool\nsa_json_as_bool sa_json_object_get_i64 sa_json_as_i64\nsa_json_object_get_f64 sa_json_as_f64 sa_json_object_set_string\nsa_json_object_set_i64 sa_json_object_set_f64 sa_json_object_set_bool\nsa_json_object_set_null sa_json_object_set_node sa_json_object_remove\nsa_json_array_push_string sa_json_array_push_i64 sa_json_array_push_f64\nsa_json_array_push_bool sa_json_array_push_null sa_json_array_push_node\nsa_json_string_ptr sa_json_string_len sa_json_value_count sa_json_free\nsa_json_stringify sa_json_buffer_data sa_json_buffer_len\nsa_json_buffer_free sa_json_writer_new sa_json_writer_begin_object\nsa_json_writer_begin_array sa_json_writer_end_object\nsa_json_writer_end_array sa_json_writer_object_field\nsa_json_writer_field_string sa_json_writer_field_bool\nsa_json_writer_field_i64 sa_json_writer_field_f64\nsa_json_writer_field_null sa_json_writer_field_node\nsa_json_writer_write_bool sa_json_writer_write_i64\nsa_json_writer_write_f64 sa_json_writer_write_string\nsa_json_writer_write_null sa_json_writer_write_node\nsa_json_writer_finish sa_json_writer_finish_buffer sa_json_writer_free\nsa_toml_parse sa_toml_free sa_toml_last_error sa_toml_kind\nsa_toml_get_string sa_toml_get_datetime sa_toml_get_i64 sa_toml_get_f64\nsa_toml_get_bool sa_toml_array_len sa_toml_table_len\nsa_toml_array_get_string sa_toml_array_get_i64 sa_toml_new\nsa_toml_table_key_at sa_toml_set_string sa_toml_set_datetime\nsa_toml_set_i64 sa_toml_set_f64 sa_toml_set_bool sa_toml_set_table\nsa_toml_remove sa_toml_array_push_string sa_toml_array_push_datetime\nsa_toml_array_push_i64 sa_toml_array_push_f64 sa_toml_array_push_bool\nsa_toml_array_push_table sa_toml_stringify sa_yaml_stringify\nsa_yaml_to_json sa_json_writer_write_f64 sa_json_writer_field_f64\nsa_json_writer_write_node sa_json_writer_field_node\nsa_http_client_sse_turn sa_http_client_sse_turn_ex\nsa_std_http2_get_packed_settings sa_std_http2_client_request\nsa_std_http2_client_request_with_settings\nsa_std_http2_perform_server_handshake") {
+    // descriptor via core allocator: handle is the payload itself
+    // ([len][len][bytes]), so buffer_free/sa_mem_free release it.
+    // In: r10=src, r11=len.
+    e(buf, T0114); // src 18606..18674
+  }
+  if declared(env, sa_base::__INTERN_1519) && !(defined(env, sa_base::__INTERN_1519)) {
+    e(buf, T0115); // src 18677..18691
+  }
+  if declared(env, sa_base::__INTERN_1520) && !(defined(env, sa_base::__INTERN_1520)) {
+    e(buf, T0116); // src 18694..18702
+  }
+  if declared(env, sa_base::__INTERN_1410) && !(defined(env, sa_base::__INTERN_1410)) {
+    e(buf, T0117); // src 18705..18714
+  }
+  if declared(env, sa_base::__INTERN_1312) && !(defined(env, sa_base::__INTERN_1312)) {
+    e(buf, "sa_fmt_bytes:");
+    e(buf, "    mov r10, rdi");
+    e(buf, "    mov r11, rsi");
+    e(buf, "    jmp .Lsa_fmt_finish");
+  }
+  // _into variants: (value, base, out, out_cap, &out_len) -> i32 status
+  if declared(env, sa_base::__INTERN_1067) && !(defined(env, sa_base::__INTERN_1067)) {
+    e(buf, T0118); // src 18724..18745
+  }
+  if declared(env, sa_base::__INTERN_1066) && !(defined(env, sa_base::__INTERN_1066)) {
+    e(buf, T0119); // src 18748..18775
+  }
+  if declared(env, sa_base::__INTERN_594) && !(defined(env, sa_base::__INTERN_594)) {
+    e(buf, T0120); // src 18778..18796
+  }
+  if declared(env, sa_base::__INTERN_893) && !(defined(env, sa_base::__INTERN_893)) {
+    e(buf, T0121); // src 18799..18810
+  }
+  // ---- canned compat externs (mirroring sci runtime values) ----
+  if declared(env, sa_base::__INTERN_1825) && !(defined(env, sa_base::__INTERN_1825)) { e(buf, "fd_open:"); e(buf, sa_base::__INTERN_769); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_1826) && !(defined(env, sa_base::__INTERN_1826)) { e(buf, "fd_read:"); e(buf, sa_base::__INTERN_769); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_1696) && !(defined(env, sa_base::__INTERN_1696)) { e(buf, "fd_close:"); e(buf, sa_base::__INTERN_6); e(buf, sa_base::__INTERN_3); }
+  // Bare-fd IO + raw errno: byte count >= 0 (0 = EOF on read),
+  // close 0, error -1 with raw errno in sa_last_errno.  Single
+  // syscall, short counts are the caller's.
+  if declared(env, sa_base::__INTERN_874) && !(defined(env, sa_base::__INTERN_874)) {
+    e(buf, "sa_last_errno:");
+    if env.thr_mode && !env.dynamic { e(buf, "    mov eax, dword ptr fs:[16]"); } else { e(buf, "    mov eax, [rip + sa_last_errno_state]"); }
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_685) && !(defined(env, sa_base::__INTERN_685)) {
+    e(buf, T0122); // src 18826..18833
+  }
+  if declared(env, sa_base::__INTERN_548) && !(defined(env, sa_base::__INTERN_548)) {
+    e(buf, T0123); // src 18836..18843
+  }
+  if declared(env, sa_base::__INTERN_547) && !(defined(env, sa_base::__INTERN_547)) {
+    e(buf, T0124); // src 18846..18851
+    e(buf, sa_base::__INTERN_3);
+  }
+  if (declared(env, sa_base::__INTERN_685) && !(defined(env, sa_base::__INTERN_685))) || (declared(env, sa_base::__INTERN_548) && !(defined(env, sa_base::__INTERN_548))) || (declared(env, sa_base::__INTERN_547) && !(defined(env, sa_base::__INTERN_547))) {
+    e(buf, ".Lsfd_einval:");
+    if env.thr_mode && !env.dynamic { e(buf, "    mov qword ptr fs:[16], 22"); } else { e(buf, "    mov qword ptr [rip + sa_last_errno_state], 22"); }
+    e(buf, T0125); // src 18860..18863
+    if env.thr_mode && !env.dynamic { e(buf, "    mov qword ptr fs:[16], rax"); } else { e(buf, "    mov [rip + sa_last_errno_state], rax"); }
+    e(buf, "    mov rax, -1");
+    e(buf, sa_base::__INTERN_3);
+  }
+
+  // ---- sa_unix_* process exits (komodo Unix order): negative
+  // errno returns, also written to sa_last_errno slot.  fork child
+  // gets the after-fork reset inline; execve does not reset
+  // SIGPIPE (POSIX/Unix.execve semantics, unlike spawn). ----
+  let unix_names = "sa_unix_fork sa_unix_execve sa_unix_spawn sa_unix_waitpid sa_unix_kill\nsa_unix_setsid sa_unix_setpgid sa_unix_getpgid sa_unix_getsid\nsa_unix_exit sa_unix_lockf sa_pipe sa_dup2 sa_fcntl sa_umask sa_stat\nsa_lstat sa_fstat sa_access sa_chmod sa_fchmod sa_signal_watch\nsa_signal_pending sa_signal_pending_peek sa_signal_ignore\nsa_signal_default sa_sigprocmask sa_sigpending sa_alarm sa_ioctl\nsa_setitimer sa_getitimer";
+  if exists_undef(env, unix_names) {
+    // errno_write hoisted above (src 18884..18889)
+    e(buf, ".Lunix_err:");
+    e(buf, sa_base::__INTERN_214);
+    e(buf, sa_base::__INTERN_2212);
+    errno_write(buf, env, sa_base::__INTERN_69);
+    e(buf, sa_base::__INTERN_3);
+    if declared(env, sa_base::__INTERN_1343) && !(defined(env, sa_base::__INTERN_1343)) {
+      // atfork prepare for the backend heap (komodo relay 67830):
+      // acquire the heap lock before fork so no other thread is
+      // mid-alloc/free with torn heap metadata in the child's
+      // snapshot.  Parent unlocks on every return path below;
+      // the child's after-fork reset (sa_heap_lock := 0) is its
+      // unlock.  The lock is only ever held for short alloc/free
+      // critical sections, so this cannot wait on user code.
+      e(buf, "sa_unix_fork:");
+      e(buf, "    call .Lsa_heap_lock_acq");
+      if env.dynamic {
+        e(buf, "    call fork@PLT");
+        e(buf, sa_base::__INTERN_52);
+        e(buf, sa_base::__INTERN_1641);
+      } else {
+        e(buf, "    mov eax, 57");
+        e(buf, sa_base::__INTERN_26);
+        e(buf, sa_base::__INTERN_12);
+        e(buf, sa_base::__INTERN_1641);
+      }
+      // child: after-fork reset; single-threaded again, so the
+      // heap lock goes back to opt-in (dynamic keeps mt=1, libc
+      // may spawn threads outside our clone sites)
+      e(buf, "    mov qword ptr [rip + sa_heap_lock], 0");
+      if !env.dynamic { e(buf, "    mov qword ptr [rip + sa_heap_mt], 0"); }
+      e(buf, T0126); // src 18921..18933
+      if !env.dynamic {
+        e(buf, T0127); // src 18935..18948
+      }
+      e(buf, sa_base::__INTERN_6);
+      e(buf, sa_base::__INTERN_3);
+      e(buf, ".Lunix_fork_parent:");
+      // atfork parent: release the heap lock taken above; the
+      // unlock helper clobbers no registers, so rax/eax (pid or
+      // -errno) survives into the checks below.
+      e(buf, "    call .Lsa_heap_unlock");
+      if env.dynamic {
+        e(buf, T0128); // src 18958..18965
+      } else {
+        e(buf, sa_base::__INTERN_53);
+        e(buf, sa_base::__INTERN_1953);
+        e(buf, sa_base::__INTERN_3);
+      }
+    }
+    if declared(env, sa_base::__INTERN_1085) && !(defined(env, sa_base::__INTERN_1085)) {
+      e(buf, T0129); // src 18973..18997
+    }
+    e(buf, T0130); // src 18999..19010
+    // simple hoisted above (src 19011..19021)
+    simple(buf, env, sa_base::__INTERN_1735, 62, &[sa_base::__INTERN_396, sa_base::__INTERN_1884]);
+    simple(buf, env, sa_base::__INTERN_1613, 112, &[]);
+    simple(buf, env, sa_base::__INTERN_1545, 109, &[sa_base::__INTERN_396, sa_base::__INTERN_1884]);
+    simple(buf, env, sa_base::__INTERN_1544, 121, &[sa_base::__INTERN_396]);
+    simple(buf, env, sa_base::__INTERN_1612, 124, &[sa_base::__INTERN_396]);
+    if declared(env, sa_base::__INTERN_1734) && !(defined(env, sa_base::__INTERN_1734)) {
+      e(buf, "sa_unix_exit:");
+      e(buf, sa_base::__INTERN_139);
+      e(buf, sa_base::__INTERN_26);
+      e(buf, sa_base::__INTERN_935);
+    }
+    // sa_signal_*: pending-bit delivery, no SA_RESTART
+    if exists_undef(env, "sa_signal_watch sa_signal_ignore sa_signal_default") {
+      e(buf, T0131); // src 19036..19050
+      // .Lsignal_install: edi=signum esi=mode(0 watch 1 ign 2 dfl)
+      e(buf, T0132); // src 19052..19117
+      // install hoisted above (src 19118..19124)
+      install(buf, env, sa_base::__INTERN_1079, 0);
+      install(buf, env, sa_base::__INTERN_988, 1);
+      install(buf, env, sa_base::__INTERN_1376, 2);
+    }
+    if declared(env, sa_base::__INTERN_898) && !(defined(env, sa_base::__INTERN_898)) {
+      e(buf, "sa_signal_pending:");
+      e(buf, sa_base::__INTERN_6);
+      e(buf, "    xchg rax, [rip + sa_signal_pending_state]");
+      e(buf, sa_base::__INTERN_3);
+    }
+    if declared(env, sa_base::__INTERN_1786) && !(defined(env, sa_base::__INTERN_1786)) {
+      // plain load, no clear: hot poll path avoids locked xchg
+      e(buf, "sa_signal_pending_peek:");
+      e(buf, "    mov rax, [rip + sa_signal_pending_state]");
+      e(buf, sa_base::__INTERN_3);
+    }
+    if declared(env, sa_base::__INTERN_1168) && !(defined(env, sa_base::__INTERN_1168)) {
+      e(buf, T0133); // src 19142..19167
+    }
+    if declared(env, sa_base::__INTERN_1245) && !(defined(env, sa_base::__INTERN_1245)) {
+      e(buf, T0134); // src 19170..19191
+    }
+    if declared(env, sa_base::__INTERN_1705) && !(defined(env, sa_base::__INTERN_1705)) {
+      e(buf, T0135); // src 19194..19219
+    }
+    if (declared(env, sa_base::__INTERN_704) && !(defined(env, sa_base::__INTERN_704))) || (declared(env, sa_base::__INTERN_693) && !(defined(env, sa_base::__INTERN_693))) {
+      // itimer exits (komodo 63514): times are i64 nanoseconds,
+      // which 0=REAL 1=VIRTUAL 2=PROF, 0 success / -errno.
+      // Kernel itimerval is interval timeval then value timeval;
+      // sub-microsecond remainder truncates, old/current values
+      // saturate at INT64_MAX ns.
+      e(buf, ".Litimer_store:");
+      // rax=ns (>=0) rdi=&timeval; clobbers rax rdx r9
+      e(buf, T0136); // src 19230..19240
+      // rdi=&timeval -> rax=ns saturated; clobbers rcx
+      e(buf, T0137); // src 19242..19258
+      if declared(env, sa_base::__INTERN_704) && !(defined(env, sa_base::__INTERN_704)) {
+        e(buf, T0138); // src 19260..19314
+      }
+      if declared(env, sa_base::__INTERN_693) && !(defined(env, sa_base::__INTERN_693)) {
+        e(buf, T0139); // src 19317..19349
+      }
+    }
+    if declared(env, sa_base::__INTERN_1460) && !(defined(env, sa_base::__INTERN_1460)) {
+      // sa_ioctl(fd, request, buf): whitelisted terminal requests.
+      // Ptr requests need buf != 0 (36B struct space); int-arg
+      // requests carry the value in the buf slot.
+      e(buf, "sa_ioctl:");
+      e(buf, sa_base::__INTERN_396);
+      { let items: &[i64] = &[0x5401, 0x5402, 0x5403, 0x5404, 0x5413, 0x5414, 0x541B, 0x540F, 0x5410, 0x5429]; let mut kk: usize = 0; while kk < items.len() { let req = items[kk];
+           e(buf, &format!("    cmp rsi, {}", req));
+          e(buf, "    je .Lioctl_ptr");
+          kk += 1; } }
+      { let items: &[i64] = &[0x5409, 0x540A, 0x540B, 0x540E]; let mut kk: usize = 0; while kk < items.len() { let req = items[kk];
+           e(buf, &format!("    cmp rsi, {}", req));
+          e(buf, "    je .Lioctl_go");
+          kk += 1; } }
+      e(buf, T0140); // src 19369..19380
+    }
+    if declared(env, sa_base::__INTERN_500) && !(defined(env, sa_base::__INTERN_500)) {
+      e(buf, T0141); // src 19383..19421
+      // sum argv then envp entry lengths
+      e(buf, T0142); // src 19423..19455
+      // copy path
+      e(buf, T0143); // src 19457..19464
+      // argv pointers + strings
+      e(buf, T0144); // src 19466..19504
+      errno_write(buf, env, sa_base::__INTERN_69);
+      e(buf, T0145); // src 19506..19511
+      e(buf, sa_base::__INTERN_3);
+    }
+    if (declared(env, sa_base::__INTERN_500) && !(defined(env, sa_base::__INTERN_500))) || (declared(env, sa_base::__INTERN_588) && !(defined(env, sa_base::__INTERN_588))) {
+      // sum: rdi=vec rsi=count, uses [rsp+8] total of caller frame
+      // (return addr at [rsp], caller locals at [rsp+8..]);
+      // returns 0 or -errno in rax
+      e(buf, T0146); // src 19520..19550
+      // fill: rdi=vec rsi=count rdx=ptr array; cursor at caller
+      // [rsp+32] i.e. [rsp+40] here
+      e(buf, T0147); // src 19553..19580
+    }
+    if declared(env, sa_base::__INTERN_1254) && !(defined(env, sa_base::__INTERN_1254)) {
+      // sa_unix_lockf(fd, cmd, len): POSIX fcntl record lock,
+      // cmd in OCaml Unix.lock_command order 0 F_ULOCK 1 F_LOCK
+      // 2 F_TLOCK 3 F_TEST 4 F_RLOCK 5 F_TRLOCK.  Region starts
+      // at current offset (SEEK_CUR), len 0 = to EOF.
+      e(buf, T0148); // src 19587..19660
+    }
+    if declared(env, sa_base::__INTERN_1598) && !(defined(env, sa_base::__INTERN_1598)) {
+      e(buf, T0149); // src 19663..19676
+    }
+    if declared(env, sa_base::__INTERN_1589) && !(defined(env, sa_base::__INTERN_1589)) {
+      e(buf, T0150); // src 19679..19725
+    }
+    if declared(env, sa_base::__INTERN_1451) && !(defined(env, sa_base::__INTERN_1451)) {
+      e(buf, T0151); // src 19728..19740
+    }
+    if declared(env, sa_base::__INTERN_1733) && !(defined(env, sa_base::__INTERN_1733)) {
+      e(buf, T0152); // src 19743..19746
+      e(buf, sa_base::__INTERN_3);
+    }
+    if (declared(env, sa_base::__INTERN_936) && !(defined(env, sa_base::__INTERN_936))) || (declared(env, sa_base::__INTERN_981) && !(defined(env, sa_base::__INTERN_981))) {
+      // shared: rdi path rsi len rdx out, flags in r8d set by entry
+      e(buf, T0153); // src 19752..19785
+      if declared(env, sa_base::__INTERN_936) && !(defined(env, sa_base::__INTERN_936)) {
+        e(buf, "sa_stat:");
+        e(buf, sa_base::__INTERN_938);
+        e(buf, sa_base::__INTERN_1678);
+      }
+      if declared(env, sa_base::__INTERN_981) && !(defined(env, sa_base::__INTERN_981)) {
+        e(buf, "sa_lstat:");
+        e(buf, "    mov r8d, 256");
+        e(buf, sa_base::__INTERN_1678);
+      }
+    }
+    if declared(env, sa_base::__INTERN_1452) && !(defined(env, sa_base::__INTERN_1452)) {
+      e(buf, T0154); // src 19798..19807
+    }
+    if (declared(env, sa_base::__INTERN_624) && !(defined(env, sa_base::__INTERN_624))) || (declared(env, sa_base::__INTERN_949) && !(defined(env, sa_base::__INTERN_949))) {
+      // shared: rdi path rsi len edx mode, syscall num in r8d;
+      // faccessat/fchmodat(AT_FDCWD, path, mode, 0)
+      e(buf, T0155); // src 19813..19844
+      if declared(env, sa_base::__INTERN_624) && !(defined(env, sa_base::__INTERN_624)) {
+        e(buf, "sa_access:");
+        e(buf, "    mov r8d, 269");
+        e(buf, sa_base::__INTERN_1640);
+      }
+      if declared(env, sa_base::__INTERN_949) && !(defined(env, sa_base::__INTERN_949)) {
+        e(buf, "sa_chmod:");
+        e(buf, "    mov r8d, 268");
+        e(buf, sa_base::__INTERN_1640);
+      }
+    }
+    if declared(env, sa_base::__INTERN_1311) && !(defined(env, sa_base::__INTERN_1311)) {
+      e(buf, T0156); // src 19857..19865
+    }
+    if declared(env, sa_base::__INTERN_588) && !(defined(env, sa_base::__INTERN_588)) {
+      // sa_unix_spawn(path,path_len,argv,argv_len,envp,envp_len,cfg)
+      // -> pid or -errno.  cfg layout/semantics in docs/SA_UNIX.md.
+      // Frame locals keep total at [rsp+8] and cursor at [rsp+32]
+      // so .Lunix_exec_sum/.Lunix_exec_fill are shared with execve.
+      // 0 envp_len 8 total 16 base 24 mmap_len 32 cursor
+      // 40 env_count 48 path_ptr 56 cfg 64 pid 72 flags
+      // 80 pgid 88 cwd_ptr 96 cwd_len 104 devnull_ptr
+      // 112 stdin 120 stdout 128 stderr 136 xerr_errno
+      // 144 pipe fds (2 x i32) 152 read_got 160 env_ptr
+      // 168 cand_buf 176 path_cursor 184 best_errno
+      // 192 elem_end 200 argv_ptr 208 stdio temps[3] 232 close_ptr 240 close_len. flags: 4 close_fds,
+      // 8 PATH search (execvpe-style, PATH from envp).
+      e(buf, T0157); // src 19880..20087
+      // candidate buffer for PATH search + default PATH value
+      e(buf, T0158); // src 20089..20130
+      if env.dynamic {
+        e(buf, T0159); // src 20132..20142
+      } else {
+        e(buf, T0160); // src 20144..20149
+        e(buf, "    jmp .Lspawn_parent");
+      }
+      // child: any failure writes errno i32 to xerr_w, exits 127
+      e(buf, T0161); // src 20153..20163
+      // pre-dup all stdio sources to >= 10 so swaps work
+      e(buf, T0162); // src 20165..20292
+      // close_range(3, xerr_w-1) + close_range(xerr_w+1, ~0);
+      // xerr_w is CLOEXEC so exec closes it.  Loop fallback
+      // on ENOSYS.
+      e(buf, T0163); // src 20296..20356
+      // PATH search only when path has no slash
+      e(buf, T0164); // src 20358..20373
+      // find PATH= in env_ptr; default staged at cand_buf
+      e(buf, T0165); // src 20375..20393
+      // one PATH element: [rsp+176] cursor, build candidate
+      // at cand_buf+64, cap 4032
+      e(buf, T0166); // src 20396..20437
+      // failed: rax = -errno; priority EACCES > ENOEXEC
+      e(buf, T0167); // src 20439..20534
+      // parent
+      e(buf, T0168); // src 20536..20611
+      errno_write(buf, env, sa_base::__INTERN_69);
+      e(buf, T0169); // src 20613..20620
+    }
+  }
+
+  if !env.dynamic && declared(env, sa_base::__INTERN_1739) && !(defined(env, sa_base::__INTERN_1739)) { e(buf, "signal:"); e(buf, sa_base::__INTERN_50); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_1090) && !(defined(env, sa_base::__INTERN_1090)) { e(buf, "sqlite3_prepare:"); e(buf, sa_base::__INTERN_6); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_1350) && !(defined(env, sa_base::__INTERN_1350)) { e(buf, "sqlite3_step:"); e(buf, sa_base::__INTERN_86); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_1019) && !(defined(env, sa_base::__INTERN_1019)) { e(buf, "sqlite3_finalize:"); e(buf, sa_base::__INTERN_6); e(buf, sa_base::__INTERN_3); }
+  if !env.dynamic && declared(env, sa_base::__INTERN_1509) && !(defined(env, sa_base::__INTERN_1509)) { e(buf, "dlopen:"); e(buf, "    lea rax, [rip + sa_dlopen_cookie]"); e(buf, sa_base::__INTERN_3); }
+  if !env.dynamic && declared(env, sa_base::__INTERN_1666) && !(defined(env, sa_base::__INTERN_1666)) { e(buf, "dlsym:"); e(buf, "    lea rax, [rip + sa_dlsym_cookie]"); e(buf, sa_base::__INTERN_3); }
+  if !env.dynamic && declared(env, sa_base::__INTERN_1352) && !(defined(env, sa_base::__INTERN_1352)) { e(buf, "dlclose:"); e(buf, sa_base::__INTERN_6); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_1301) && !(defined(env, sa_base::__INTERN_1301)) {
+    e(buf, T0170); // src 20632..20639
+  }
+  if declared(env, sa_base::__INTERN_1063) && !(defined(env, sa_base::__INTERN_1063)) {
+    e(buf, T0171); // src 20642..20662
+  }
+  { let items: &[&str] = &[sa_base::__INTERN_1929, sa_base::__INTERN_1704]; let mut kk: usize = 0; while kk < items.len() { let nm = items[kk];
+       if declared(env, nm) && !(defined(env, nm)) {
+         e(buf, &format!("{}:", nm));
+         e(buf, sa_base::__INTERN_890);
+         e(buf, &format!("    jz .L{}_no", nm));
+         e(buf, "    cmp byte ptr [rdi], 47");
+         e(buf, &format!("    jne .L{}_no", nm));
+         e(buf, sa_base::__INTERN_86);
+         e(buf, sa_base::__INTERN_3);
+         e(buf, &format!(".L{}_no:", nm));
+         e(buf, sa_base::__INTERN_6);
+         e(buf, sa_base::__INTERN_3);
+      }
+      kk += 1; } }
+  { let items: &[&str] = &[sa_base::__INTERN_2013, sa_base::__INTERN_1777]; let mut kk: usize = 0; while kk < items.len() { let nm = items[kk];
+       if declared(env, nm) && !(defined(env, nm)) {
+         e(buf, &format!("{}:", nm));
+         e(buf, sa_base::__INTERN_1977);
+         e(buf, &format!("    jne .L{}_no", nm));
+         e(buf, "    xor ecx, ecx");
+         e(buf, &format!(".L{}_top:", nm));
+         e(buf, "    cmp rcx, rsi");
+         e(buf, &format!("    jae .L{}_yes", nm));
+         e(buf, "    movzx eax, byte ptr [rdi+rcx]");
+         e(buf, "    movzx r8d, byte ptr [rdx+rcx]");
+         e(buf, "    cmp rax, r8");
+         e(buf, &format!("    jne .L{}_no", nm));
+         e(buf, "    inc rcx");
+         e(buf, &format!("    jmp .L{}_top", nm));
+         e(buf, &format!(".L{}_yes:", nm));
+         e(buf, sa_base::__INTERN_86);
+         e(buf, sa_base::__INTERN_3);
+         e(buf, &format!(".L{}_no:", nm));
+         e(buf, sa_base::__INTERN_6);
+         e(buf, sa_base::__INTERN_3);
+      }
+      kk += 1; } }
+  // handle fakes (ee/os/hash) allocate via the core allocator so
+  // sa_mem_free really releases them; no bump helper remains.
+  if declared(env, sa_base::__INTERN_1694) && !(defined(env, sa_base::__INTERN_1694)) {
+    e(buf, T0172); // src 20706..20713
+  }
+  if declared(env, sa_base::__INTERN_591) && !(defined(env, sa_base::__INTERN_591)) { e(buf, "ee_max_listeners:"); e(buf, sa_base::__INTERN_2032); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_2061) && !(defined(env, sa_base::__INTERN_2061)) {
+    e(buf, "ee_on:");
+    e(buf, "    mov [rdi+8], rcx");
+    e(buf, sa_base::__INTERN_50);
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_1823) && !(defined(env, sa_base::__INTERN_1823)) {
+    e(buf, T0173); // src 20723..20740
+  }
+  if declared(env, sa_base::__INTERN_1269) && !(defined(env, sa_base::__INTERN_1269)) {
+    e(buf, "sa_js_make_callback:");
+    e(buf, sa_base::__INTERN_50);
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_1268) && !(defined(env, sa_base::__INTERN_1268)) {
+    e(buf, T0174); // src 20748..20768
+  }
+  if declared(env, sa_base::__INTERN_1270) && !(defined(env, sa_base::__INTERN_1270)) { e(buf, "sa_js_value_release:"); e(buf, sa_base::__INTERN_6); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_944) && !(defined(env, sa_base::__INTERN_944)) {
+    e(buf, T0175); // src 20772..20784
+  }
+  if declared(env, sa_base::__INTERN_1131) && !(defined(env, sa_base::__INTERN_1131)) {
+    e(buf, T0176); // src 20787..20803
+  }
+  if declared(env, sa_base::__INTERN_1445) && !(defined(env, sa_base::__INTERN_1445)) {
+    e(buf, "hash_new:");
+    e(buf, "    mov edi, 1024");
+    e(buf, sa_base::__INTERN_1746);
+  }
+  if declared(env, sa_base::__INTERN_1405) && !(defined(env, sa_base::__INTERN_1405)) {
+    e(buf, "hash_update:");
+    e(buf, sa_base::__INTERN_50);
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_1095) && !(defined(env, sa_base::__INTERN_1095)) {
+    e(buf, T0177); // src 20816..20823
+  }
+  if declared(env, sa_base::__INTERN_1190) && !(defined(env, sa_base::__INTERN_1190)) {
+    e(buf, "buf_length:");
+    e(buf, sa_base::__INTERN_454);
+    e(buf, sa_base::__INTERN_3);
+  }
+  if (declared(env, sa_base::__INTERN_1236) || declared(env, sa_base::__INTERN_277)) && !(defined(env, sa_base::__INTERN_1236)) {
+    e(buf, T0178); // src 20831..20864
+  }
+  if declared(env, sa_base::__INTERN_1078) && !(defined(env, sa_base::__INTERN_1078)) {
+    e(buf, T0179); // src 20867..20881
+  }
+  if declared(env, sa_base::__INTERN_1302) && !(defined(env, sa_base::__INTERN_1302)) {
+    e(buf, "pthread_drop:");
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_277) && !(defined(env, sa_base::__INTERN_277)) {
+    e(buf, "pthread_spawn_detached:");
+    e(buf, "    jmp pthread_spawn");
+  }
+  // ---- sa_thr_* S1 (komodo relay 62292定版): clone+futex threads,
+  // FS TCB (tid+0 cleartid futex, tls+8, errno+16, entry+24, arg+32,
+  // result+40, map_base+48, map_size+56, claim+64, reclaim+72,
+  // self_tid+80, self_ptr+96).  Mapping = guard page + stack + TCB
+  // page; handle = TCB ptr.  Negative errno returns, out_handle=0 on
+  // create failure, join/detach claim exactly once (-EINVAL after).
+  // Dynamic mode: FS belongs to libc, create/join/detach/yield/
+  // tls_set/after_fork return -ENOSYS, tls_get/self_id return 0. ----
+  if env.thr_mode {
+    // thr_stub hoisted above (src 20900..20906)
+    if env.dynamic {
+      thr_stub(buf, env, sa_base::__INTERN_887, -38);
+      thr_stub(buf, env, sa_base::__INTERN_1427, -38);
+      thr_stub(buf, env, sa_base::__INTERN_1253, -38);
+      thr_stub(buf, env, sa_base::__INTERN_1008, -38);
+      thr_stub(buf, env, sa_base::__INTERN_1183, -38);
+      thr_stub(buf, env, sa_base::__INTERN_516, -38);
+      thr_stub(buf, env, sa_base::__INTERN_1182, 0);
+      thr_stub(buf, env, sa_base::__INTERN_1181, 0);
+      if declared(env, sa_base::__INTERN_1426) && !(defined(env, sa_base::__INTERN_1426)) {
+        e(buf, "sa_thr_exit:");
+        e(buf, sa_base::__INTERN_139);
+        e(buf, sa_base::__INTERN_26);
+        e(buf, sa_base::__INTERN_935);
+      }
+    } else {
+    if declared(env, sa_base::__INTERN_887) && !(defined(env, sa_base::__INTERN_887)) {
+      e(buf, T0180); // src 20924..21021
+    }
+    // finish: rax=result, rbx=TCB; never returns
+    e(buf, T0181); // src 21024..21048
+    if declared(env, sa_base::__INTERN_1426) && !(defined(env, sa_base::__INTERN_1426)) {
+      e(buf, T0182); // src 21050..21063
+    }
+    if declared(env, sa_base::__INTERN_1427) && !(defined(env, sa_base::__INTERN_1427)) {
+      e(buf, T0183); // src 21066..21117
+    }
+    if declared(env, sa_base::__INTERN_1253) && !(defined(env, sa_base::__INTERN_1253)) {
+      e(buf, T0184); // src 21120..21152
+    }
+    if declared(env, sa_base::__INTERN_1181) && !(defined(env, sa_base::__INTERN_1181)) {
+      e(buf, "sa_thr_self_id:");
+      e(buf, sa_base::__INTERN_265);
+      e(buf, sa_base::__INTERN_3);
+    }
+    if declared(env, sa_base::__INTERN_1008) && !(defined(env, sa_base::__INTERN_1008)) {
+      e(buf, "sa_thr_yield:");
+      e(buf, sa_base::__INTERN_2033);
+      e(buf, sa_base::__INTERN_26);
+      e(buf, sa_base::__INTERN_3);
+    }
+    if declared(env, sa_base::__INTERN_1182) && !(defined(env, sa_base::__INTERN_1182)) {
+      e(buf, "sa_thr_tls_get:");
+      e(buf, "    mov rax, qword ptr fs:[8]");
+      e(buf, sa_base::__INTERN_3);
+    }
+    if declared(env, sa_base::__INTERN_1183) && !(defined(env, sa_base::__INTERN_1183)) {
+      e(buf, "sa_thr_tls_set:");
+      e(buf, "    mov qword ptr fs:[8], rdi");
+      e(buf, sa_base::__INTERN_6);
+      e(buf, sa_base::__INTERN_3);
+    }
+    if declared(env, sa_base::__INTERN_516) && !(defined(env, sa_base::__INTERN_516)) {
+      e(buf, T0185); // src 21177..21207
+    }
+    }
+  }
+  // ---- sa_thr S2 mutex/cond: 32B caller blocks, zero-init.
+  // mutex state+0 futex int 0/1/2, owner+8 tid.  cond seq+0 futex
+  // int, waiters+8 dword count: wait lock-inc before seq snapshot,
+  // signal/broadcast lock-inc seq then skip futex WAKE when count
+  // is 0 (Dekker ordering, no lost wakeup).  Works in dynamic too
+  // (gettid syscall, no FS). ----
+  if env.thr_mode {
+    e(buf, T0186); // src 21218..21242
+    if !env.dynamic { e(buf, sa_base::__INTERN_265); } else { e(buf, sa_base::__INTERN_1434); e(buf, sa_base::__INTERN_26); }
+    e(buf, T0187); // src 21245..21262
+    if declared(env, sa_base::__INTERN_1389) && !(defined(env, sa_base::__INTERN_1389)) {
+      e(buf, T0188); // src 21264..21275
+    }
+    if declared(env, sa_base::__INTERN_1475) && !(defined(env, sa_base::__INTERN_1475)) {
+      e(buf, T0189); // src 21278..21289
+    }
+    if declared(env, sa_base::__INTERN_1390) && !(defined(env, sa_base::__INTERN_1390)) {
+      e(buf, T0190); // src 21292..21297
+      e(buf, sa_base::__INTERN_3);
+    }
+    if declared(env, sa_base::__INTERN_1180) && !(defined(env, sa_base::__INTERN_1180)) {
+      e(buf, T0191); // src 21301..21309
+      if !env.dynamic { e(buf, sa_base::__INTERN_265); } else { e(buf, sa_base::__INTERN_1434); e(buf, sa_base::__INTERN_26); }
+      e(buf, T0192); // src 21312..21322
+    }
+    if declared(env, sa_base::__INTERN_1283) && !(defined(env, sa_base::__INTERN_1283)) {
+      e(buf, T0193); // src 21325..21330
+      e(buf, sa_base::__INTERN_3);
+    }
+    if declared(env, sa_base::__INTERN_1340) && !(defined(env, sa_base::__INTERN_1340)) {
+      e(buf, T0194); // src 21334..21343
+    }
+    if declared(env, sa_base::__INTERN_1476) && !(defined(env, sa_base::__INTERN_1476)) {
+      e(buf, T0195); // src 21346..21407
+    }
+    if declared(env, sa_base::__INTERN_1339) && !(defined(env, sa_base::__INTERN_1339)) {
+      e(buf, T0196); // src 21410..21426
+    }
+    if declared(env, sa_base::__INTERN_1179) && !(defined(env, sa_base::__INTERN_1179)) {
+      e(buf, T0197); // src 21429..21445
+    }
+  }
+  if declared(env, sa_base::__INTERN_1224) && !(defined(env, sa_base::__INTERN_1224)) {
+    e(buf, "sa_thread_current_id:");
+    if env.thr_mode && !env.dynamic { e(buf, sa_base::__INTERN_265); } else { e(buf, sa_base::__INTERN_1434); e(buf, sa_base::__INTERN_26); }
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_1284) && !(defined(env, sa_base::__INTERN_1284)) {
+    e(buf, "sa_thread_yield_now:");
+    e(buf, sa_base::__INTERN_2033);
+    e(buf, sa_base::__INTERN_26);
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_583) && !(defined(env, sa_base::__INTERN_583)) {
+    e(buf, T0198); // src 21461..21471
+  }
+  if declared(env, sa_base::__INTERN_484) && !(defined(env, sa_base::__INTERN_484)) {
+    e(buf, T0199); // src 21474..21484
+  }
+  if declared(env, sa_base::__INTERN_391) && !(defined(env, sa_base::__INTERN_391)) {
+    e(buf, T0200); // src 21487..21500
+  }
+  // ---- task / chan / sync / coop / global externs ----
+  // Synchronous model mirroring the interpreter: sa_task_spawn runs
+  // the entry to completion inline (its writes through the shared
+  // arg block are visible at join); channels are bounded ring
+  // buffers whose send never blocks in this model, which preserves
+  // the observable output of the blocking demos.
+  if declared(env, sa_base::__INTERN_885) && !(defined(env, sa_base::__INTERN_885)) {
+    e(buf, T0201); // src 21509..21516
+    // runtime mode: entry may live in a separately compiled
+    // unit outside this object's text; no bounds check
+    // (komodo 63146 point 4)
+    if !env.runtime_mode {
+      e(buf, T0202); // src 21521..21525
+      e(buf, "    jae .Lsa_task_spawn_bad");
+    } else {
+      e(buf, sa_base::__INTERN_1958);
+      e(buf, "    jz .Lsa_task_spawn_bad");
+    }
+    e(buf, T0203); // src 21531..21555
+  }
+  if declared(env, sa_base::__INTERN_1338) && !(defined(env, sa_base::__INTERN_1338)) { e(buf, "sa_task_join:"); e(buf, sa_base::__INTERN_6); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_1252) && !(defined(env, sa_base::__INTERN_1252)) {
+    // Real 100us nanosleep, not a spin: yield-retry idle loops
+    // (TUI frame wait) otherwise burn a full core.
+    e(buf, T0204); // src 21561..21571
+  }
+  if declared(env, sa_base::__INTERN_1006) && !(defined(env, sa_base::__INTERN_1006)) {
+    e(buf, T0205); // src 21574..21595
+  }
+  if declared(env, sa_base::__INTERN_294) && !(defined(env, sa_base::__INTERN_294)) {
+    e(buf, T0206); // src 21598..21602
+  }
+  if declared(env, sa_base::__INTERN_1175) && !(defined(env, sa_base::__INTERN_1175)) {
+    e(buf, T0207); // src 21605..21623
+  }
+  if declared(env, sa_base::__INTERN_760) && !(defined(env, sa_base::__INTERN_760)) {
+    // 256-slot open addressing, Fibonacci hash, linear probe.
+    // Occupancy is a separate byte table so key 0 is legal;
+    // no rehash/move, so slot pointers stay stable.  Distinct
+    // key cap stays 64, miss returns 0.
+    e(buf, T0208); // src 21630..21655
+  }
+  if declared(env, sa_base::__INTERN_761) && !(defined(env, sa_base::__INTERN_761)) {
+    e(buf, T0209); // src 21658..21696
+  }
+  if declared(env, sa_base::__INTERN_603) && !(defined(env, sa_base::__INTERN_603)) {
+    // returns pointer to the value cell: stable for process life
+    // (static table, append-only), new cell is 0, full (64) -> 0.
+    // Caller caches the pointer and load/stores directly.
+    e(buf, T0210); // src 21702..21739
+  }
+  if (declared(env, sa_base::__INTERN_956) || declared(env, sa_base::__INTERN_955) || declared(env, sa_base::__INTERN_771)) {
+    e(buf, T0211); // src 21742..21779
+  }
+  if declared(env, sa_base::__INTERN_956) && !(defined(env, sa_base::__INTERN_956)) {
+    e(buf, T0212); // src 21782..21886
+  }
+  if declared(env, sa_base::__INTERN_955) && !(defined(env, sa_base::__INTERN_955)) {
+    e(buf, T0213); // src 21889..22034
+  }
+  if declared(env, sa_base::__INTERN_230) && !(defined(env, sa_base::__INTERN_230)) {
+    e(buf, T0214); // src 22037..22043
+    // runtime mode: entry may live in a separately compiled
+    // unit outside this object's text; no bounds check
+    // (komodo 63146 point 4)
+    if !env.runtime_mode {
+      e(buf, T0215); // src 22048..22052
+      e(buf, "    jae .Lsa_sup_bad");
+    } else {
+      e(buf, sa_base::__INTERN_1958);
+      e(buf, "    jz .Lsa_sup_bad");
+    }
+    e(buf, T0216); // src 22058..22079
+  }
+  if declared(env, sa_base::__INTERN_798) && !(defined(env, sa_base::__INTERN_798)) {
+    e(buf, T0217); // src 22082..22098
+  }
+  if declared(env, sa_base::__INTERN_721) && !(defined(env, sa_base::__INTERN_721)) {
+    e(buf, T0218); // src 22101..22104
+  }
+  if declared(env, sa_base::__INTERN_483) && !(defined(env, sa_base::__INTERN_483)) {
+    e(buf, T0219); // src 22107..22110
+  }
+  if declared(env, sa_base::__INTERN_184) && !(defined(env, sa_base::__INTERN_184)) {
+    e(buf, "sa_task_deadlock_guard_arm:");
+    e(buf, sa_base::__INTERN_6);
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_539) && !(defined(env, sa_base::__INTERN_539)) {
+    e(buf, "sa_task_trap_info:");
+    e(buf, sa_base::__INTERN_31);
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_722) && !(defined(env, sa_base::__INTERN_722)) {
+    e(buf, T0220); // src 22123..22168
+  }
+  if declared(env, sa_base::__INTERN_620) && !(defined(env, sa_base::__INTERN_620)) {
+    e(buf, T0221); // src 22171..22182
+  }
+  if declared(env, sa_base::__INTERN_1007) && !(defined(env, sa_base::__INTERN_1007)) {
+    e(buf, T0222); // src 22185..22199
+  }
+  if declared(env, sa_base::__INTERN_946) && !(defined(env, sa_base::__INTERN_946)) {
+    e(buf, T0223); // src 22202..22221
+  }
+  if declared(env, sa_base::__INTERN_948) && !(defined(env, sa_base::__INTERN_948)) {
+    e(buf, T0224); // src 22224..22257
+  }
+        emit_batch2_part2(buf, env);
+    }

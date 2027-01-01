@@ -1,0 +1,926 @@
+// sart round17 line5 regen: sa_interp::interp piece 23/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+pub fn nhc_sha256(data: &Vec<u8>) -> Vec<u8> {
+    let k: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5,
+        0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+        0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc,
+        0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+        0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3,
+        0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5,
+        0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+        0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+    let msg = nhc_pad(data, 64, 8, false);
+    let mut off: usize = 0;
+    while off < msg.len() {
+        let mut w: [u32; 64] = [0; 64];
+        let mut i: usize = 0;
+        while i < 16 {
+            w[i] = ((msg[off + 4 * i] as u32) << 24)
+                | ((msg[off + 4 * i + 1] as u32) << 16)
+                | ((msg[off + 4 * i + 2] as u32) << 8)
+                | (msg[off + 4 * i + 3] as u32);
+            i += 1;
+        }
+        while i < 64 {
+            let s0 = w[i - 15].rotate_right(7)
+                ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17)
+                ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16].wrapping_add(s0)
+                .wrapping_add(w[i - 7]).wrapping_add(s1);
+            i += 1;
+        }
+        let mut a = h[0];
+        let mut b = h[1];
+        let mut c = h[2];
+        let mut d = h[3];
+        let mut e = h[4];
+        let mut f = h[5];
+        let mut g = h[6];
+        let mut hh = h[7];
+        i = 0;
+        while i < 64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11)
+                ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh.wrapping_add(s1).wrapping_add(ch)
+                .wrapping_add(k[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13)
+                ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+            i += 1;
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+        off += 64;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < 8 {
+        out.push((h[i] >> 24) as u8);
+        out.push((h[i] >> 16) as u8);
+        out.push((h[i] >> 8) as u8);
+        out.push(h[i] as u8);
+        i += 1;
+    }
+    out
+}
+
+pub fn nhc_sha512_gen(data: &Vec<u8>, h0: [u64; 8],
+                  out_words: usize) -> Vec<u8> {
+    let k: [u64; 80] = [
+        0x428a2f98d728ae22, 0x7137449123ef65cd,
+        0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc,
+        0x3956c25bf348b538, 0x59f111f1b605d019,
+        0x923f82a4af194f9b, 0xab1c5ed5da6d8118,
+        0xd807aa98a3030242, 0x12835b0145706fbe,
+        0x243185be4ee4b28c, 0x550c7dc3d5ffb4e2,
+        0x72be5d74f27b896f, 0x80deb1fe3b1696b1,
+        0x9bdc06a725c71235, 0xc19bf174cf692694,
+        0xe49b69c19ef14ad2, 0xefbe4786384f25e3,
+        0x0fc19dc68b8cd5b5, 0x240ca1cc77ac9c65,
+        0x2de92c6f592b0275, 0x4a7484aa6ea6e483,
+        0x5cb0a9dcbd41fbd4, 0x76f988da831153b5,
+        0x983e5152ee66dfab, 0xa831c66d2db43210,
+        0xb00327c898fb213f, 0xbf597fc7beef0ee4,
+        0xc6e00bf33da88fc2, 0xd5a79147930aa725,
+        0x06ca6351e003826f, 0x142929670a0e6e70,
+        0x27b70a8546d22ffc, 0x2e1b21385c26c926,
+        0x4d2c6dfc5ac42aed, 0x53380d139d95b3df,
+        0x650a73548baf63de, 0x766a0abb3c77b2a8,
+        0x81c2c92e47edaee6, 0x92722c851482353b,
+        0xa2bfe8a14cf10364, 0xa81a664bbc423001,
+        0xc24b8b70d0f89791, 0xc76c51a30654be30,
+        0xd192e819d6ef5218, 0xd69906245565a910,
+        0xf40e35855771202a, 0x106aa07032bbd1b8,
+        0x19a4c116b8d2d0c8, 0x1e376c085141ab53,
+        0x2748774cdf8eeb99, 0x34b0bcb5e19b48a8,
+        0x391c0cb3c5c95a63, 0x4ed8aa4ae3418acb,
+        0x5b9cca4f7763e373, 0x682e6ff3d6b2b8a3,
+        0x748f82ee5defb2fc, 0x78a5636f43172f60,
+        0x84c87814a1f0ab72, 0x8cc702081a6439ec,
+        0x90befffa23631e28, 0xa4506cebde82bde9,
+        0xbef9a3f7b2c67915, 0xc67178f2e372532b,
+        0xca273eceea26619c, 0xd186b8c721c0c207,
+        0xeada7dd6cde0eb1e, 0xf57d4f7fee6ed178,
+        0x06f067aa72176fba, 0x0a637dc5a2c898a6,
+        0x113f9804bef90dae, 0x1b710b35131c471b,
+        0x28db77f523047d84, 0x32caab7b40c72493,
+        0x3c9ebe0a15c9bebc, 0x431d67c49c100d4c,
+        0x4cc5d4becb3e42b6, 0x597f299cfc657e2a,
+        0x5fcb6fab3ad6faec, 0x6c44198c4a475817,
+    ];
+    let mut h = h0;
+    let msg = nhc_pad(data, 128, 16, false);
+    let mut off: usize = 0;
+    while off < msg.len() {
+        let mut w: [u64; 80] = [0; 80];
+        let mut i: usize = 0;
+        while i < 16 {
+            let mut v: u64 = 0;
+            let mut j: usize = 0;
+            while j < 8 {
+                v = (v << 8) | (msg[off + 8 * i + j] as u64);
+                j += 1;
+            }
+            w[i] = v;
+            i += 1;
+        }
+        while i < 80 {
+            let s0 = w[i - 15].rotate_right(1)
+                ^ w[i - 15].rotate_right(8) ^ (w[i - 15] >> 7);
+            let s1 = w[i - 2].rotate_right(19)
+                ^ w[i - 2].rotate_right(61) ^ (w[i - 2] >> 6);
+            w[i] = w[i - 16].wrapping_add(s0)
+                .wrapping_add(w[i - 7]).wrapping_add(s1);
+            i += 1;
+        }
+        let mut a = h[0];
+        let mut b = h[1];
+        let mut c = h[2];
+        let mut d = h[3];
+        let mut e = h[4];
+        let mut f = h[5];
+        let mut g = h[6];
+        let mut hh = h[7];
+        i = 0;
+        while i < 80 {
+            let s1 = e.rotate_right(14) ^ e.rotate_right(18)
+                ^ e.rotate_right(41);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh.wrapping_add(s1).wrapping_add(ch)
+                .wrapping_add(k[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(28) ^ a.rotate_right(34)
+                ^ a.rotate_right(39);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+            i += 1;
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+        off += 128;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < out_words {
+        let mut j: usize = 0;
+        while j < 8 {
+            out.push((h[i] >> (8 * (7 - j))) as u8);
+            j += 1;
+        }
+        i += 1;
+    }
+    out
+}
+
+pub fn nhc_sha512(data: &Vec<u8>) -> Vec<u8> {
+    nhc_sha512_gen(data, [
+        0x6a09e667f3bcc908, 0xbb67ae8584caa73b,
+        0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
+        0x510e527fade682d1, 0x9b05688c2b3e6c1f,
+        0x1f83d9abfb41bd6b, 0x5be0cd19137e2179,
+    ], 8)
+}
+
+pub fn nhc_sha384(data: &Vec<u8>) -> Vec<u8> {
+    nhc_sha512_gen(data, [
+        0xcbbb9d5dc1059ed8, 0x629a292a367cd507,
+        0x9159015a3070dd17, 0x152fecd8f70e5939,
+        0x67332667ffc00b31, 0x8eb44a8768581511,
+        0xdb0c2e0d64f98fa7, 0x47b5481dbefa4fa4,
+    ], 6)
+}
+
+pub fn nhc_sha1(data: &Vec<u8>) -> Vec<u8> {
+    let mut h: [u32; 5] = [
+        0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0,
+    ];
+    let msg = nhc_pad(data, 64, 8, false);
+    let mut off: usize = 0;
+    while off < msg.len() {
+        let mut w: [u32; 80] = [0; 80];
+        let mut i: usize = 0;
+        while i < 16 {
+            w[i] = ((msg[off + 4 * i] as u32) << 24)
+                | ((msg[off + 4 * i + 1] as u32) << 16)
+                | ((msg[off + 4 * i + 2] as u32) << 8)
+                | (msg[off + 4 * i + 3] as u32);
+            i += 1;
+        }
+        while i < 80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16])
+                .rotate_left(1);
+            i += 1;
+        }
+        let mut a = h[0];
+        let mut b = h[1];
+        let mut c = h[2];
+        let mut d = h[3];
+        let mut e = h[4];
+        i = 0;
+        while i < 80 {
+            let (f, kk) = if i < 20 {
+                ((b & c) | ((!b) & d), 0x5a827999u32)
+            } else if i < 40 {
+                (b ^ c ^ d, 0x6ed9eba1u32)
+            } else if i < 60 {
+                ((b & c) | (b & d) | (c & d), 0x8f1bbcdcu32)
+            } else {
+                (b ^ c ^ d, 0xca62c1d6u32)
+            };
+            let tmp = a.rotate_left(5).wrapping_add(f)
+                .wrapping_add(e).wrapping_add(kk).wrapping_add(w[i]);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = tmp;
+            i += 1;
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        off += 64;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < 5 {
+        out.push((h[i] >> 24) as u8);
+        out.push((h[i] >> 16) as u8);
+        out.push((h[i] >> 8) as u8);
+        out.push(h[i] as u8);
+        i += 1;
+    }
+    out
+}
+
+pub fn nhc_md5(data: &Vec<u8>) -> Vec<u8> {
+    let s: [u32; 64] = [
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+        5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+        4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+        6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    ];
+    let k: [u32; 64] = [
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee,
+        0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+        0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be,
+        0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+        0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa,
+        0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+        0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed,
+        0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+        0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c,
+        0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+        0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05,
+        0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+        0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039,
+        0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1,
+        0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+    ];
+    let mut a0: u32 = 0x67452301;
+    let mut b0: u32 = 0xefcdab89;
+    let mut c0: u32 = 0x98badcfe;
+    let mut d0: u32 = 0x10325476;
+    let msg = nhc_pad(data, 64, 8, true);
+    let mut off: usize = 0;
+    while off < msg.len() {
+        let mut m: [u32; 16] = [0; 16];
+        let mut i: usize = 0;
+        while i < 16 {
+            m[i] = (msg[off + 4 * i] as u32)
+                | ((msg[off + 4 * i + 1] as u32) << 8)
+                | ((msg[off + 4 * i + 2] as u32) << 16)
+                | ((msg[off + 4 * i + 3] as u32) << 24);
+            i += 1;
+        }
+        let mut a = a0;
+        let mut b = b0;
+        let mut c = c0;
+        let mut d = d0;
+        i = 0;
+        while i < 64 {
+            let (f, g) = if i < 16 {
+                ((b & c) | ((!b) & d), i)
+            } else if i < 32 {
+                ((d & b) | ((!d) & c), (5 * i + 1) % 16)
+            } else if i < 48 {
+                (b ^ c ^ d, (3 * i + 5) % 16)
+            } else {
+                (c ^ (b | !d), (7 * i) % 16)
+            };
+            let tmp = d;
+            d = c;
+            c = b;
+            b = b.wrapping_add(
+                a.wrapping_add(f).wrapping_add(k[i])
+                    .wrapping_add(m[g]).rotate_left(s[i]));
+            a = tmp;
+            i += 1;
+        }
+        a0 = a0.wrapping_add(a);
+        b0 = b0.wrapping_add(b);
+        c0 = c0.wrapping_add(c);
+        d0 = d0.wrapping_add(d);
+        off += 64;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let words: [u32; 4] = [a0, b0, c0, d0];
+    let mut i: usize = 0;
+    while i < 4 {
+        out.push(words[i] as u8);
+        out.push((words[i] >> 8) as u8);
+        out.push((words[i] >> 16) as u8);
+        out.push((words[i] >> 24) as u8);
+        i += 1;
+    }
+    out
+}
+
+pub fn nhc_digest(name: &str, data: &Vec<u8>) -> Vec<u8> {
+    match name {
+        sa_base::__INTERN_1717 => nhc_md5(data),
+        sa_base::__INTERN_1599 => nhc_sha1(data),
+        sa_base::__INTERN_1330 => nhc_sha384(data),
+        sa_base::__INTERN_1331 => nhc_sha512(data),
+        _ => nhc_sha256(data),
+    }
+}
+
+pub fn nhc_hmac(block: usize, which: i64, key: &Vec<u8>,
+            msg: &Vec<u8>) -> Vec<u8> {
+    let digest = |d: &Vec<u8>| -> Vec<u8> {
+        match which {
+            1 => nhc_sha1(d),
+            512 => nhc_sha512(d),
+            _ => nhc_sha256(d),
+        }
+    };
+    let mut k = if key.len() > block { digest(key) } else { key.clone() };
+    while k.len() < block {
+        k.push(0);
+    }
+    let mut inner: Vec<u8> = Vec::new();
+    let mut outer: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < block {
+        inner.push(k[i] ^ 0x36);
+        outer.push(k[i] ^ 0x5c);
+        i += 1;
+    }
+    i = 0;
+    while i < msg.len() {
+        inner.push(msg[i]);
+        i += 1;
+    }
+    let ih = digest(&inner);
+    i = 0;
+    while i < ih.len() {
+        outer.push(ih[i]);
+        i += 1;
+    }
+    digest(&outer)
+}
+
+pub fn nhc_b64(data: &Vec<u8>, url: bool) -> Vec<u8> {
+    let tbl: Vec<u8> = if url {
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+            .to_vec()
+    } else {
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+            .to_vec()
+    };
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i + 3 <= data.len() {
+        let b0 = data[i] as usize;
+        let b1 = data[i + 1] as usize;
+        let b2 = data[i + 2] as usize;
+        out.push(tbl[b0 >> 2]);
+        out.push(tbl[((b0 & 3) << 4) | (b1 >> 4)]);
+        out.push(tbl[((b1 & 15) << 2) | (b2 >> 6)]);
+        out.push(tbl[b2 & 63]);
+        i += 3;
+    }
+    let rem = data.len() - i;
+    if rem == 1 {
+        let b0 = data[i] as usize;
+        out.push(tbl[b0 >> 2]);
+        out.push(tbl[(b0 & 3) << 4]);
+        if !url {
+            out.push(b'=');
+            out.push(b'=');
+        }
+    } else if rem == 2 {
+        let b0 = data[i] as usize;
+        let b1 = data[i + 1] as usize;
+        out.push(tbl[b0 >> 2]);
+        out.push(tbl[((b0 & 3) << 4) | (b1 >> 4)]);
+        out.push(tbl[(b1 & 15) << 2]);
+        if !url {
+            out.push(b'=');
+        }
+    }
+    out
+}
+
+pub fn nhc_b64url_val(c: u8) -> i64 {
+    if c >= b'A' && c <= b'Z' {
+        (c - b'A') as i64
+    } else if c >= b'a' && c <= b'z' {
+        (c - b'a') as i64 + 26
+    } else if c >= b'0' && c <= b'9' {
+        (c - b'0') as i64 + 52
+    } else if c == b'-' {
+        62
+    } else if c == b'_' {
+        63
+    } else {
+        -1
+    }
+}
+
+// one group (2..4 chars) of base64url_decode (interp.ml 8786)
+pub fn nhc_b64url_group(data: &Vec<u8>, start: usize,
+                    take: usize) -> Option<Vec<u8>> {
+    if take < 2 || take > 4 {
+        return None;
+    }
+    let mut v: [i64; 4] = [0; 4];
+    let mut i: usize = 0;
+    while i < take {
+        v[i] = nhc_b64url_val(data[start + i]);
+        if v[i] < 0 {
+            return None;
+        }
+        i += 1;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    out.push(((v[0] << 2) | (v[1] >> 4)) as u8);
+    if take >= 3 {
+        out.push((((v[1] & 15) << 4) | (v[2] >> 2)) as u8);
+    }
+    if take == 4 {
+        out.push((((v[2] & 3) << 6) | v[3]) as u8);
+    }
+    Some(out)
+}
+
+// ---------- ip / url / ws pure helpers (interp.ml 11142-11437,
+// 22702-22992, 8718-8753) ----
+
+pub fn nhc_parse_ipv4(s: &Vec<u8>) -> Option<Vec<u8>> {
+    let parts: Vec<Vec<u8>> = nhc_split(s, b'.');
+    if parts.len() != 4 {
+        return None;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < 4 {
+        let p = &parts[i];
+        if p.is_empty() {
+            return None;
+        }
+        let mut v: i64 = 0;
+        let mut j: usize = 0;
+        while j < p.len() {
+            if p[j] < b'0' || p[j] > b'9' {
+                return None;
+            }
+            v = v * 10 + (p[j] - b'0') as i64;
+            if v > 256 {
+                v = 256;
+            }
+            j += 1;
+        }
+        if v > 255 {
+            return None;
+        }
+        out.push(v as u8);
+        i += 1;
+    }
+    Some(out)
+}
+
+pub fn nhc_split(s: &Vec<u8>, sep: u8) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut cur: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < s.len() {
+        if s[i] == sep {
+            out.push(cur);
+            cur = Vec::new();
+        } else {
+            cur.push(s[i]);
+        }
+        i += 1;
+    }
+    out.push(cur);
+    out
+}
+
+pub fn nhc_hex_group(p: &Vec<u8>) -> Option<i64> {
+    if p.is_empty() || p.len() > 4 {
+        return None;
+    }
+    let mut v: i64 = 0;
+    let mut i: usize = 0;
+    while i < p.len() {
+        let c = p[i];
+        let d = if c >= b'0' && c <= b'9' {
+            (c - b'0') as i64
+        } else if c >= b'a' && c <= b'f' {
+            (c - b'a') as i64 + 10
+        } else if c >= b'A' && c <= b'F' {
+            (c - b'A') as i64 + 10
+        } else {
+            return None;
+        };
+        v = v * 16 + d;
+        i += 1;
+    }
+    Some(v)
+}
+
+// expand one side; last part may be dotted ipv4 when allow_v4
+pub fn nhc_ipv6_side(parts: &Vec<Vec<u8>>,
+                 allow_v4: bool) -> Option<Vec<i64>> {
+    let mut groups: Vec<i64> = Vec::new();
+    if parts.is_empty() {
+        return Some(groups);
+    }
+    let last = &parts[parts.len() - 1];
+    let has_dot = last.contains(&b'.');
+    let upto = if allow_v4 && has_dot {
+        parts.len() - 1
+    } else {
+        parts.len()
+    };
+    let mut i: usize = 0;
+    while i < upto {
+        match nhc_hex_group(&parts[i]) {
+            Some(v) => groups.push(v),
+            None => return None,
+        }
+        i += 1;
+    }
+    if allow_v4 && has_dot {
+        match nhc_parse_ipv4(last) {
+            Some(ip4) => {
+                groups.push(((ip4[0] as i64) << 8) | ip4[1] as i64);
+                groups.push(((ip4[2] as i64) << 8) | ip4[3] as i64);
+            }
+            None => return None,
+        }
+    }
+    Some(groups)
+}
+
+// stored form: segments as little-endian u16 (sci quirk, 11142+)
+pub fn nhc_ipv6_finish(groups: &Vec<i64>) -> Option<Vec<u8>> {
+    if groups.len() != 8 {
+        return None;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < 8 {
+        out.push((groups[i] & 0xFF) as u8);
+        out.push(((groups[i] >> 8) & 0xFF) as u8);
+        i += 1;
+    }
+    Some(out)
+}
+
+pub fn nhc_parse_ipv6(s: &Vec<u8>) -> Option<Vec<u8>> {
+    let n = s.len();
+    let find_dbl = |from: usize| -> i64 {
+        let mut i = from;
+        while i + 1 < n {
+            if s[i] == b':' && s[i + 1] == b':' {
+                return i as i64;
+            }
+            i += 1;
+        }
+        -1
+    };
+    let dbl = find_dbl(0);
+    if dbl >= 0 && find_dbl((dbl + 2) as usize) >= 0 {
+        return None;
+    }
+    if dbl >= 0 {
+        let d = dbl as usize;
+        let left: Vec<Vec<u8>> = if d == 0 {
+            Vec::new()
+        } else {
+            nhc_split(&s[..d].to_vec(), b':')
+        };
+        let right_str: Vec<u8> = s[d + 2..].to_vec();
+        let right: Vec<Vec<u8>> = if right_str.is_empty() {
+            Vec::new()
+        } else {
+            nhc_split(&right_str, b':')
+        };
+        let lg = nhc_ipv6_side(&left, false)?;
+        let rg = nhc_ipv6_side(&right, true)?;
+        let total = lg.len() + rg.len();
+        if total > 7 {
+            return None;
+        }
+        let mut groups = lg;
+        let mut i: usize = 0;
+        while i < 8 - total {
+            groups.push(0);
+            i += 1;
+        }
+        i = 0;
+        while i < rg.len() {
+            groups.push(rg[i]);
+            i += 1;
+        }
+        nhc_ipv6_finish(&groups)
+    } else {
+        let parts = nhc_split(s, b':');
+        let groups = nhc_ipv6_side(&parts, true)?;
+        nhc_ipv6_finish(&groups)
+    }
+}
+
+pub fn nhc_parse_scope(zone: &Vec<u8>) -> Option<i64> {
+    // numeric zone only; named zone needs if_nametoindex (C stub
+    // in the original) -- not spliced, so named zones reject.
+    if zone.is_empty() {
+        return None;
+    }
+    let mut v: i64 = 0;
+    let mut i: usize = 0;
+    while i < zone.len() {
+        if zone[i] < b'0' || zone[i] > b'9' {
+            return None;
+        }
+        v = v * 10 + (zone[i] - b'0') as i64;
+        if v > 4294967295 {
+            return None;
+        }
+        i += 1;
+    }
+    Some(v)
+}
+
+pub fn nhc_parse_ipv6_scoped(s: &Vec<u8>) -> Option<(Vec<u8>, i64)> {
+    match s.iter().position(|c| *c == b'%') {
+        None => match nhc_parse_ipv6(s) {
+            Some(b) => Some((b, 0)),
+            None => None,
+        },
+        Some(si) => {
+            let ip: Vec<u8> = s[..si].to_vec();
+            let zone: Vec<u8> = s[si + 1..].to_vec();
+            match (nhc_parse_ipv6(&ip), nhc_parse_scope(&zone)) {
+                (Some(b), Some(scope)) => Some((b, scope)),
+                _ => None,
+            }
+        }
+    }
+}
+
+pub fn nhc_parse_port(s: &Vec<u8>) -> Option<i64> {
+    if s.is_empty() {
+        return None;
+    }
+    let mut v: i64 = 0;
+    let mut i: usize = 0;
+    while i < s.len() {
+        if s[i] < b'0' || s[i] > b'9' {
+            return None;
+        }
+        v = v * 10 + (s[i] - b'0') as i64;
+        if v > 65536 {
+            v = 65536;
+        }
+        i += 1;
+    }
+    if v <= 65535 {
+        Some(v)
+    } else {
+        None
+    }
+}
+
+pub fn nhc_ipv6_segs(bytes16: &Vec<u8>) -> Vec<i64> {
+    let mut segs: Vec<i64> = Vec::new();
+    let mut i: usize = 0;
+    while i < 8 {
+        segs.push(((bytes16[2 * i + 1] as i64) << 8)
+            | bytes16[2 * i] as i64);
+        i += 1;
+    }
+    segs
+}
+
+pub fn nhc_format_ipv6(bytes16: &Vec<u8>) -> String {
+    let segs = nhc_ipv6_segs(bytes16);
+    let mut best_start: i64 = -1;
+    let mut best_len: i64 = 0;
+    let mut cur_start: i64 = -1;
+    let mut cur_len: i64 = 0;
+    let mut i: usize = 0;
+    while i < 8 {
+        if segs[i] == 0 {
+            if cur_start < 0 {
+                cur_start = i as i64;
+                cur_len = 1;
+            } else {
+                cur_len += 1;
+            }
+            if cur_len > best_len {
+                best_len = cur_len;
+                best_start = cur_start;
+            }
+        } else {
+            cur_start = -1;
+            cur_len = 0;
+        }
+        i += 1;
+    }
+    if best_len < 2 {
+        let mut parts: Vec<String> = Vec::new();
+        i = 0;
+        while i < 8 {
+            parts.push(format!("{:x}", segs[i]));
+            i += 1;
+        }
+        parts.join(":")
+    } else {
+        let mut left: Vec<String> = Vec::new();
+        i = 0;
+        while (i as i64) < best_start {
+            left.push(format!("{:x}", segs[i]));
+            i += 1;
+        }
+        let mut right: Vec<String> = Vec::new();
+        i = (best_start + best_len) as usize;
+        while i < 8 {
+            right.push(format!("{:x}", segs[i]));
+            i += 1;
+        }
+        format!("{}::{}", left.join(":"), right.join(":"))
+    }
+}
+
+pub fn nhc_format_ipv6_expanded(bytes16: &Vec<u8>) -> String {
+    let segs = nhc_ipv6_segs(bytes16);
+    let mut parts: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    while i < 8 {
+        parts.push(format!("{:x}", segs[i]));
+        i += 1;
+    }
+    parts.join(":")
+}
+
+pub fn nhc_net_error_from_status(c: i64) -> i64 {
+    match c {
+        0 => 0, 1 => 10, 2 => 11, 3 => 12, 4 => 8, 5 => 13,
+        6 => 14, 7 => 15, 8 => 9, 9 => 14, _ => 1,
+    }
+}
+
+pub fn nhc_net_error_from_posix(c: i64) -> i64 {
+    match c {
+        0 => 0, 1 | 13 => 8, 2 | 20 => 12, 4 => 24, 9 => 11,
+        11 => 6, 12 => 13, 14 | 22 => 10, 17 => 23, 32 => 22,
+        98 => 16, 99 => 17, 100 => 27, 101 => 15, 103 => 19,
+        104 => 18, 107 => 20, 110 => 4, 111 => 3, 113 => 21,
+        -2 | -4 | -5 => 2, -3 => 4, -6 | -7 => 9, -8 => 10,
+        -10 => 13, -11 => 14, _ => 1,
+    }
+}
+
+pub fn nhc_net_error_from_wsa(c: i64) -> i64 {
+    match c {
+        0 => 0, 10004 => 24, 10013 => 8, 10022 => 10,
+        10024 | 10055 => 13, 10035 | 10036 | 10037 => 6,
+        10038 => 11, 10040 => 26,
+        10041 | 10042 | 10043 | 10044 | 10045 | 10046
+        | 10047 => 9,
+        10048 => 16, 10049 => 17, 10050 | 10052 => 27,
+        10051 => 15, 10053 => 19, 10054 => 18,
+        10057 | 10058 => 20, 10060 => 4, 10061 => 3,
+        10064 | 10065 => 21, 11001 | 11003 | 11004 => 2,
+        11002 => 4, _ => 1,
+    }
+}
+
+pub fn nhc_net_error_name(c: i64) -> &'static str {
+    match c {
+        0 => "ok", 2 => "dns", 3 => "connection_refused",
+        4 => "timed_out", 5 => "connection_closed",
+        6 => "would_block", 7 => "invalid_address",
+        8 => "permission_denied", 9 => "unsupported",
+        10 => "invalid_input", 11 => "invalid_handle",
+        12 => "not_found", 13 => "out_of_memory", 14 => "io",
+        15 => "network_unreachable", 16 => "addr_in_use",
+        17 => "addr_not_available", 18 => "connection_reset",
+        19 => "connection_aborted", 20 => "not_connected",
+        21 => "host_unreachable", 22 => "broken_pipe",
+        23 => "already_exists", 24 => "interrupted",
+        25 => "unexpected_eof", 26 => "invalid_data",
+        27 => "network_down", 28 => "write_zero",
+        _ => sa_base::__INTERN_1837,
+    }
+}
+
+// ---------- shared state ----
+
+#[derive(Clone, Drop)]
+pub struct NhcAddr {
+    pub ip: Vec<u8>,
+    pub port: i64,
+    pub v6: bool,
+    pub scope: i64,
+    pub host: String,
+}
+
+#[derive(Clone, Drop)]
+pub struct NhcCReq {
+    pub method: i64,
+    pub url: Vec<u8>,
+    pub headers: Vec<(Vec<u8>, Vec<u8>)>,
+    pub body: Vec<u8>,
+    pub proxy: Option<String>,
+    pub max: i64,
+    pub timeout_ms: i64,
+}
+
+#[derive(Clone, Drop)]
+pub struct NhcCResp {
+    pub status: i64,
+    pub body: Vec<u8>,
+    pub headers: Vec<(Vec<u8>, Vec<u8>)>,
+}
+
+#[derive(Drop)]
+pub struct NhcServer {
+    pub listener: Option<TcpListener>,
+    pub max_body: i64,
+    pub stopped: bool,
+    pub pool: Vec<(i64, Vec<u8>)>,
+}

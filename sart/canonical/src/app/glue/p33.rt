@@ -1,0 +1,731 @@
+// sart round17 line5 regen: app::glue piece 33/46
+use super::*;
+use std::collections::HashMap;
+use sa_base::{capability, release_prov,
+              sa_types, syntax, trap, util};
+use sa_front::{cap_contract, flattener,
+               referee};
+use sa_opt::{constprop_asm, dataflow,
+             dataflow2, dce, inline_asm};
+use sa_emit::{builtins, emit_function,
+              sa_regalloc, ALLOC_OUTLINE_ASM,
+              BUILTIN_EXTERNS_RAW,
+              CLEAR_OUTLINE_ASM,
+              RUNTIME_ALIAS_ASM, TAIL_ASM,
+              USAGE_TEXT, VERSION_STRING};
+use sa_interp::interp;
+use crate::{emit_wasm, sla_front};
+
+// emit_js extern shard 3: net (sync socket bridge via a node
+// helper subprocess owning real sockets; main thread blocks
+// on pipe reads, so listen/connect/accept/read/write keep
+// blocking semantics), http client v2 plain subset (sync
+// fetch subprocess), json writer/DOM, guard families.
+
+pub const EJ_EXTERN_RUNTIME_C: &str = r#"
+// ---- net bridge ----
+let sa_x_net_worker = null;
+let sa_x_net_sab = null;
+const SA_X_NET_HELPER = `
+const net = require("net"), dgram = require("dgram");
+const { parentPort, workerData } = require("worker_threads");
+const flag = new Int32Array(workerData.sab, 0, 2);
+const bytes = new Uint8Array(workerData.sab, 8);
+const socks = new Map(); let next = 1;
+function send(o) {
+  const b = Buffer.from(JSON.stringify(o));
+  bytes.set(b.subarray(0, bytes.length));
+  Atomics.store(flag, 1, Math.min(b.length, bytes.length));
+  Atomics.store(flag, 0, 1);
+  Atomics.notify(flag, 0);
+}
+function errCode(e) {
+  const c = e && e.code;
+  if (c === "ENOENT" || c === "ENOTDIR") return 3;
+  if (c === "EACCES" || c === "EPERM") return 4;
+  if (c === "EINVAL") return 1;
+  if (c === "EBADF") return 2;
+  return 6;
+}
+function reg(kind, obj) {
+  const h = next++;
+  socks.set(h, { kind: kind, obj: obj, queue: [], waiters: [],
+    data: [], ended: false });
+  return h;
+}
+parentPort.on("message", (m) => handle(m));
+function handle(m) {
+  try {
+    if (m.op === "listen") {
+      const srv = net.createServer((s) => {
+        const e = socks.get(m.h);
+        const ch = reg("tcp", s); wire(ch);
+        if (e.waiters.length) e.waiters.shift()(ch);
+        else e.queue.push(ch);
+      });
+      const h = reg("listen", srv); m.h = h;
+      srv.on("error", (e) => send({ err: errCode(e) }));
+      srv.listen(m.port, m.host || undefined, () =>
+        send({ h: h, port: srv.address().port }));
+    } else if (m.op === "connect") {
+      const s = net.createConnection(m.port, m.host);
+      const h = reg("tcp", s); wire(h);
+      s.on("connect", () => send({ h: h }));
+      s.on("error", (e) => send({ err: errCode(e) }));
+    } else if (m.op === "accept") {
+      const e = socks.get(m.h);
+      if (!e || e.kind !== "listen") return send({ err: 2 });
+      if (e.queue.length) send({ h: e.queue.shift() });
+      else e.waiters.push((h) => send({ h: h }));
+    } else if (m.op === "read") {
+      const e = socks.get(m.h);
+      if (!e) return send({ err: 2 });
+      const give = () => {
+        const chunks = e.data.splice(0);
+        const all = Buffer.concat(chunks);
+        const take = all.subarray(0, m.cap);
+        if (all.length > m.cap) e.data.unshift(all.subarray(m.cap));
+        send({ data: take.toString("base64") });
+      };
+      if (e.data.length || e.ended) give();
+      else e.waiters.push(give);
+    } else if (m.op === "write") {
+      const e = socks.get(m.h);
+      if (!e || e.kind !== "tcp") return send({ err: 2 });
+      const b = Buffer.from(m.data, "base64");
+      e.obj.write(b, (err) =>
+        send(err ? { err: errCode(err) } : { n: b.length }));
+    } else if (m.op === "udp_bind") {
+      const s = dgram.createSocket(
+        m.host && m.host.includes(":") ? "udp6" : "udp4");
+      const h = reg("udp", s);
+      s.on("message", (msg, rinfo) => {
+        const e = socks.get(h);
+        e.data.push({ msg: msg, host: rinfo.address,
+          port: rinfo.port });
+        if (e.waiters.length) e.waiters.shift()();
+      });
+      s.on("error", (e) => send({ err: errCode(e) }));
+      s.bind(m.port, m.host || undefined, () =>
+        send({ h: h, port: s.address().port }));
+    } else if (m.op === "udp_send") {
+      const e = socks.get(m.h);
+      if (!e || e.kind !== "udp") return send({ err: 2 });
+      const b = Buffer.from(m.data, "base64");
+      const done = (err) =>
+        send(err ? { err: errCode(err) } : { n: b.length });
+      if (m.host) e.obj.send(b, m.port, m.host, done);
+      else if (e.peer) e.obj.send(b, e.peer.port, e.peer.host, done);
+      else send({ err: 1 });
+    } else if (m.op === "udp_recv") {
+      const e = socks.get(m.h);
+      if (!e || e.kind !== "udp") return send({ err: 2 });
+      const give = () => {
+        const d = e.data.shift();
+        send({ data: d.msg.subarray(0, m.cap).toString("base64"),
+          host: d.host, port: d.port });
+      };
+      if (e.data.length) give(); else e.waiters.push(give);
+    } else if (m.op === "udp_connect") {
+      const e = socks.get(m.h);
+      if (!e || e.kind !== "udp") return send({ err: 2 });
+      e.peer = { host: m.host, port: m.port };
+      send({ ok: 1 });
+    } else if (m.op === "addr") {
+      const e = socks.get(m.h);
+      if (!e) return send({ err: 2 });
+      const a = m.which === "peer" && e.obj.remoteAddress
+        ? { host: e.obj.remoteAddress, port: e.obj.remotePort }
+        : e.obj.address();
+      if (!a) return send({ err: 2 });
+      send({ host: a.address || a.host, port: a.port });
+    } else if (m.op === "close") {
+      const e = socks.get(m.h);
+      if (e) {
+        try { e.obj.close ? e.obj.close() : e.obj.destroy(); }
+        catch (err) {}
+        socks.delete(m.h);
+      }
+      send({ ok: 1 });
+    } else if (m.op === "shutdown") {
+      const e = socks.get(m.h);
+      if (e && e.obj.end) e.obj.end();
+      send({ ok: 1 });
+    } else send({ err: 1 });
+  } catch (e) { send({ err: errCode(e) }); }
+}
+function wire(h) {
+  const e = socks.get(h);
+  e.obj.on("data", (d) => {
+    e.data.push(d);
+    if (e.waiters.length) e.waiters.shift()();
+  });
+  e.obj.on("end", () => {
+    e.ended = true;
+    if (e.waiters.length) e.waiters.shift()();
+  });
+  e.obj.on("error", () => { e.ended = true; });
+}
+`;
+function sa_x_net_call(msg) {
+  const wt = sa_x_mod("worker_threads");
+  if (!wt) return { err: 6 };
+  if (!sa_x_net_worker) {
+    sa_x_net_sab = new SharedArrayBuffer(1048576);
+    sa_x_net_worker = new wt.Worker(SA_X_NET_HELPER,
+      { eval: true, workerData: { sab: sa_x_net_sab } });
+    sa_x_net_worker.unref();
+  }
+  const flag = new Int32Array(sa_x_net_sab, 0, 2);
+  Atomics.store(flag, 0, 0);
+  sa_x_net_worker.postMessage(msg);
+  Atomics.wait(flag, 0, 0);
+  const len = Atomics.load(flag, 1);
+  const bytes = new Uint8Array(sa_x_net_sab, 8, len);
+  return JSON.parse(new TextDecoder().decode(bytes.slice()));
+}
+function sa_x_net_handle(kind, helper_h) {
+  return sa_x_handle_new({ kind: kind, hh: helper_h });
+}
+function sa_x_resolve(host) {
+  // IP literal / localhost fast path; else getent via spawnSync.
+  if (!host) return host;
+  if (/^[0-9.]+$/.test(host) || host.includes(":")) return host;
+  if (host === "localhost") return "::1";
+  const cp = sa_x_mod("child_process");
+  if (cp) {
+    try {
+      const r = cp.spawnSync("getent", ["hosts", host],
+        { encoding: "utf8", timeout: 3000 });
+      if (r.status === 0 && r.stdout) {
+        const ip = r.stdout.trim().split(/\s+/)[0];
+        if (ip) return ip;
+      }
+    } catch (e) {}
+  }
+  return null;
+}
+sa_x_def(["sa_std_net_tcp_listen"], (a) => {
+  if (a[3] === 0n) return 6n;
+  sa_x_out(a[3], 0n);
+  if (a[4] !== 0n) sa_x_out32(a[4], 0);
+  let host = sa_x_str(a[0], a[1]);
+  if (host === "0.0.0.0") host = "";
+  const ip = host === "" ? "" : sa_x_resolve(host);
+  if (ip === null) return 6n;
+  const r = sa_x_net_call({ op: "listen", host: ip,
+    port: sa_x_n(a[2]) });
+  if (r.err) return BigInt(r.err);
+  sa_x_out(a[3], sa_x_net_handle("listen", r.h));
+  if (a[4] !== 0n) sa_x_out32(a[4], r.port);
+  return 0n;
+});
+sa_x_def(["sa_std_net_tcp_accept"], (a) => {
+  if (a[1] === 0n) return 6n;
+  sa_x_out(a[1], 0n);
+  const e = sa_x_handle(a[0], "listen");
+  if (!e) return 2n;
+  const r = sa_x_net_call({ op: "accept", h: e.hh });
+  if (r.err) return BigInt(r.err);
+  sa_x_out(a[1], sa_x_net_handle("tcp", r.h));
+  return 0n;
+});
+sa_x_def(["sa_std_net_tcp_connect",
+    "sa_std_net_tcp_connect_timeout"], (a) => {
+  const out = a.length > 4 ? a[4] : a[3];
+  if (out === 0n) return 6n;
+  sa_x_out(out, 0n);
+  const ip = sa_x_resolve(sa_x_str(a[0], a[1]));
+  if (ip === null) return 6n;
+  const r = sa_x_net_call({ op: "connect", host: ip,
+    port: sa_x_n(a[2]) });
+  if (r.err) return BigInt(r.err);
+  sa_x_out(out, sa_x_net_handle("tcp", r.h));
+  return 0n;
+});
+sa_x_def(["sa_std_fd_into_raw", "sa_std_fd_as_raw"], (a) => {
+  const e = sa_x_handle(a[0]);
+  if (!e) return 2n;
+  if (a[1] !== 0n) sa_x_out(a[1], a[0]);
+  return 0n;
+});
+sa_x_def(["sa_net_tcp_stream_peer_addr",
+    "sa_net_tcp_stream_local_addr", "sa_net_udp_local_addr"], (a) => {
+  const e = sa_x_handle(a[0]);
+  if (!e || e.hh === undefined) return 2n;
+  const r = sa_x_net_call({ op: "addr", h: e.hh,
+    which: "peer" });
+  if (r.err) return BigInt(r.err);
+  return sa_x_addr_new(r.host, r.port);
+});
+sa_x_def(["sa_net_udp_bind"], (a) => {
+  let host = sa_x_str(a[0], a[1]);
+  if (host === "0.0.0.0") host = "";
+  const ip = host === "" ? "" : sa_x_resolve(host);
+  if (ip === null) return -6n & SA_MASK;
+  const r = sa_x_net_call({ op: "udp_bind", host: ip,
+    port: sa_x_n(a[2]) });
+  if (r.err) return BigInt(-r.err) & SA_MASK;
+  return sa_x_net_handle("udp", r.h);
+});
+sa_x_def(["sa_net_tcp_connect"], (a) => {
+  const ip = sa_x_resolve(sa_x_str(a[0], a[1]));
+  if (ip === null) return -6n & SA_MASK;
+  const r = sa_x_net_call({ op: "connect", host: ip,
+    port: sa_x_n(a[2]) });
+  if (r.err) return BigInt(-r.err) & SA_MASK;
+  return sa_x_net_handle("tcp", r.h);
+});
+sa_x_def(["sa_netx_shutdown", "sa_std_net_shutdown"], (a) => {
+  const e = sa_x_handle(a[0]);
+  if (!e || e.hh === undefined) return 2n;
+  sa_x_net_call({ op: "shutdown", h: e.hh });
+  return 0n;
+});
+sa_x_def(["sa_std_net_udp_bind"], (a) => {
+  if (a[3] === 0n) return 6n;
+  sa_x_out(a[3], 0n);
+  let host = sa_x_str(a[0], a[1]);
+  if (host === "0.0.0.0") host = "";
+  const ip = host === "" ? "" : sa_x_resolve(host);
+  if (ip === null) return 6n;
+  const r = sa_x_net_call({ op: "udp_bind", host: ip,
+    port: sa_x_n(a[2]) });
+  if (r.err) return BigInt(r.err);
+  sa_x_out(a[3], sa_x_net_handle("udp", r.h));
+  return 0n;
+});
+function sa_x_addr_new(host, port) {
+  const display = host === "::1" ? "0:0:0:0:0:0:0:1" : host;
+  return sa_x_handle_new({ kind: "addr", host: display,
+    ip: host, port: port, host_ptr: sa_x_alloc_str(display) });
+}
+sa_x_def(["sa_std_net_to_socket_addr_first",
+    "sa_std_net_to_socket_addr_list"], (a) => {
+  if (a[3] === 0n) return 6n;
+  sa_x_out(a[3], 0n);
+  const host = sa_x_str(a[0], a[1]);
+  const ip = sa_x_resolve(host);
+  if (ip === null) return 6n;
+  const h = sa_x_addr_new(ip, sa_x_n(a[2]));
+  sa_x_out(a[3], h);
+  return 0n;
+});
+sa_x_def(["sa_std_net_addr_list_next"], (a) => {
+  const e = sa_x_handle(a[0], "addr");
+  if (!e) return 2n;
+  if (!e.consumed) {
+    e.consumed = true;
+    if (a[1] !== 0n) sa_x_out(a[1], 1n);
+    if (a[2] !== 0n) sa_x_out(a[2],
+      sa_x_addr_new(e.ip || e.host, e.port));
+  } else {
+    if (a[1] !== 0n) sa_x_out(a[1], 0n);
+    if (a[2] !== 0n) sa_x_out(a[2], 0n);
+  }
+  return 0n;
+});
+sa_x_def(["sa_std_net_addr_list_free", "sa_net_addr_free"], (a) => {
+  const e = sa_x_handle(a[0], "addr");
+  if (!e) return 2n;
+  e.live = false;
+  return 0n;
+});
+sa_x_def(["sa_net_addr_port"], (a) => {
+  const e = sa_x_handle(a[0], "addr");
+  return e ? BigInt(e.port) : 0n;
+});
+sa_x_def(["sa_net_addr_host"], (a) => {
+  const e = sa_x_handle(a[0], "addr");
+  return e ? e.host_ptr : 0n;
+});
+sa_x_def(["sa_net_addr_host_len"], (a) => {
+  const e = sa_x_handle(a[0], "addr");
+  return e ? BigInt(e.host.length) : 0n;
+});
+sa_x_def(["sa_net_addr_scope_id"], () => 0n);
+sa_x_def(["sa_std_net_addr_format"], (a) => {
+  const e = sa_x_handle(a[0], "addr");
+  if (!e) return 2n;
+  const s = e.host.includes(":")
+    ? "[" + e.host + "]:" + e.port : e.host + ":" + e.port;
+  const enc = new TextEncoder().encode(s);
+  if (a[3] !== 0n) sa_x_out(a[3], BigInt(enc.length));
+  const cap = sa_x_n(a[2]);
+  const n = Math.min(enc.length, Math.max(0, cap));
+  if (a[1] !== 0n && n > 0) sa_mem.set(enc.subarray(0, n),
+    sa_chk(a[1], n));
+  return enc.length <= cap ? 0n : 1n;
+});
+function sa_x_ip_parse(a, v6) {
+  const s = sa_x_str(a[0], a[1]);
+  const out = a[2];
+  if (out === 0n) return 1n;
+  if (!v6) {
+    const parts = s.split(".");
+    if (parts.length !== 4) return 1n;
+    const b = new Uint8Array(4);
+    for (let i = 0; i < 4; i++) {
+      if (!/^[0-9]+$/.test(parts[i])) return 1n;
+      const v = Number(parts[i]);
+      if (v > 255) return 1n;
+      b[i] = v;
+    }
+    sa_mem.set(b, sa_chk(out, 4));
+    return 0n;
+  }
+  const ip = sa_x_resolve(s.split("%")[0]);
+  if (ip === null || !ip.includes(":")) return 1n;
+  sa_x_out(out, sa_x_addr_new(ip, 0));
+  return 0n;
+}
+sa_x_def(["sa_net_ipv4_parse_ascii"], (a) => sa_x_ip_parse(a, false));
+sa_x_def(["sa_net_ipv6_parse_ascii",
+    "sa_net_socket_addr_v6_parse_ascii"], (a) => sa_x_ip_parse(a, true));
+sa_x_def(["sa_net_ipv4_format_ascii"], (a) => {
+  const b = sa_x_bytes(a[0], 4n);
+  const s = b.join(".");
+  const enc = new TextEncoder().encode(s);
+  if (a[3] !== 0n) sa_x_out(a[3], BigInt(enc.length));
+  const cap = sa_x_n(a[2]);
+  const n = Math.min(enc.length, Math.max(0, cap));
+  if (a[1] !== 0n && n > 0) sa_mem.set(enc.subarray(0, n),
+    sa_chk(a[1], n));
+  return enc.length <= cap ? 0n : 1n;
+});
+// ---- http client v2 (plain + https via sync fetch subprocess)
+function sa_x_http_fetch(method, url, headers, body, timeout_ms) {
+  const cp = sa_x_mod("child_process");
+  if (!cp || typeof process === "undefined") return null;
+  const script = `
+let inp = "";
+process.stdin.on("data", (d) => inp += d);
+process.stdin.on("end", () => {
+  const m = JSON.parse(inp);
+  const u = new URL(m.url);
+  const lib = u.protocol === "https:" ? require("https")
+    : require("http");
+  const body = m.body ? Buffer.from(m.body, "base64") : null;
+  const headers = Object.assign({}, m.headers);
+  if (body && !Object.keys(headers).some(
+      (k) => k.toLowerCase() === "content-length"))
+    headers["content-length"] = String(body.length);
+  const req = lib.request(u, { method: m.method,
+      headers: headers, timeout: m.timeout || 10000 },
+    (res) => {
+      const chunks = [];
+      res.on("data", (d) => chunks.push(d));
+      res.on("end", () => {
+        const hs = [];
+        for (let i = 0; i + 1 < res.rawHeaders.length; i += 2)
+          hs.push([res.rawHeaders[i], res.rawHeaders[i + 1]]);
+        process.stdout.write(JSON.stringify({
+          status: res.statusCode, headers: hs,
+          body: Buffer.concat(chunks).toString("base64") }));
+      });
+    });
+  req.on("timeout", () => req.destroy(new Error("timeout")));
+  req.on("error", (e) => process.stdout.write(
+    JSON.stringify({ err: String(e) })));
+  if (body) req.write(body);
+  req.end();
+});`;
+  try {
+    const r = cp.spawnSync(process.execPath, ["-e", script], {
+      input: JSON.stringify({ method: method, url: url,
+        headers: headers,
+        body: body && body.length
+          ? Buffer.from(body).toString("base64") : null,
+        timeout: timeout_ms || 10000 }),
+      encoding: "utf8", timeout: (timeout_ms || 10000) + 5000,
+      maxBuffer: 67108864 });
+    if (!r.stdout) return null;
+    const o = JSON.parse(r.stdout);
+    if (o.err) return null;
+    o.body_bytes = new Uint8Array(Buffer.from(o.body, "base64"));
+    return o;
+  } catch (e) { return null; }
+}
+const SA_X_HTTP_METHODS = ["GET", "POST", "PUT", "DELETE",
+  "PATCH", "HEAD", "OPTIONS"];
+sa_x_def(["sa_http_client_new_v2"], (a) => {
+  if (a[3] === 0n) return 5n;
+  const h = sa_x_handle_new({ kind: "http_client",
+    tls: a[0] !== 0n });
+  sa_x_out(a[3], h);
+  return 0n;
+});
+sa_x_def(["sa_http_client_new"], (a) => {
+  if (a[1] === 0n) return 5n;
+  sa_x_out(a[1], sa_x_handle_new({ kind: "http_client",
+    tls: a[0] !== 0n }));
+  return 0n;
+});
+sa_x_def(["sa_http_client_req_new_v2"], (a) => {
+  if (!sa_x_handle(a[0], "http_client") || a[4] === 0n) return 5n;
+  const h = sa_x_handle_new({ kind: "http_req",
+    method: SA_X_HTTP_METHODS[sa_x_n(a[1])] || "GET",
+    url: sa_x_str(a[2], a[3]), headers: {}, body: null,
+    timeout: 10000, max_bytes: 0 });
+  sa_x_out(a[4], h);
+  return 0n;
+});
+sa_x_def(["sa_http_client_req_set_timeout_v2"], (a) => {
+  const e = sa_x_handle(a[0], "http_req");
+  if (!e) return 5n;
+  e.timeout = sa_x_n(a[1]);
+  return 0n;
+});
+sa_x_def(["sa_http_client_req_set_max_response_bytes_v2"], (a) => {
+  const e = sa_x_handle(a[0], "http_req");
+  if (!e) return 5n;
+  e.max_bytes = sa_x_n(a[1]);
+  return 0n;
+});
+sa_x_def(["sa_http_client_req_add_header_v2"], (a) => {
+  const e = sa_x_handle(a[0], "http_req");
+  if (!e) return 5n;
+  e.headers[sa_x_str(a[1], a[2])] = sa_x_str(a[3], a[4]);
+  return 0n;
+});
+sa_x_def(["sa_http_client_req_set_body_v2"], (a) => {
+  const e = sa_x_handle(a[0], "http_req");
+  if (!e) return 5n;
+  e.body = sa_x_bytes(a[1], a[2]);
+  return 0n;
+});
+sa_x_def(["sa_http_client_req_send_v2"], (a) => {
+  const e = sa_x_handle(a[0], "http_req");
+  if (!e || a[1] === 0n) return 5n;
+  const r = sa_x_http_fetch(e.method, e.url, e.headers, e.body,
+    e.timeout);
+  if (!r) return 5n;
+  let body = r.body_bytes;
+  if (e.max_bytes > 0 && body.length > e.max_bytes)
+    body = body.subarray(0, e.max_bytes);
+  const h = sa_x_handle_new({ kind: "http_resp",
+    status: r.status, headers: r.headers, body: body,
+    body_ptr: sa_x_alloc_bytes(body),
+    header_ptrs: r.headers.map(([k, v]) =>
+      [sa_x_alloc_str(k), k.length, sa_x_alloc_str(v), v.length]) });
+  sa_x_out(a[1], h);
+  return 0n;
+});
+sa_x_def(["sa_http_client_resp_status"], (a) => {
+  const e = sa_x_handle(a[0], "http_resp");
+  return e ? BigInt(e.status) : 0n;
+});
+sa_x_def(["sa_http_client_resp_body_len"], (a) => {
+  const e = sa_x_handle(a[0], "http_resp");
+  return e ? BigInt(e.body.length) : 0n;
+});
+sa_x_def(["sa_http_client_resp_body_slice"], (a) => {
+  const e = sa_x_handle(a[0], "http_resp");
+  if (a[1] === 0n || a[2] === 0n) return 5n;
+  sa_x_out(a[1], e ? e.body_ptr : 0n);
+  sa_x_out(a[2], e ? BigInt(e.body.length) : 0n);
+  return e ? 0n : 5n;
+});
+sa_x_def(["sa_http_client_resp_header_count"], (a) => {
+  const e = sa_x_handle(a[0], "http_resp");
+  return e ? BigInt(e.headers.length) : 0n;
+});
+sa_x_def(["sa_http_client_resp_header_at"], (a) => {
+  const e = sa_x_handle(a[0], "http_resp");
+  const i = sa_x_n(a[1]);
+  if (!e || i < 0 || i >= e.headers.length) return 5n;
+  const hp = e.header_ptrs[i];
+  if (a[2] !== 0n) sa_x_out(a[2], hp[0]);
+  if (a[3] !== 0n) sa_x_out(a[3], BigInt(hp[1]));
+  if (a[4] !== 0n) sa_x_out(a[4], hp[2]);
+  if (a[5] !== 0n) sa_x_out(a[5], BigInt(hp[3]));
+  return 0n;
+});
+sa_x_def(["sa_http_fetch_bytes"], (a) => {
+  const r = sa_x_http_fetch("GET", sa_x_str(a[0], a[1]), {},
+    null, 10000);
+  if (!r) return 5n;
+  const cap = sa_x_n(a[3]);
+  const n = Math.min(r.body_bytes.length, Math.max(0, cap));
+  if (a[2] !== 0n && n > 0) sa_mem.set(
+    r.body_bytes.subarray(0, n), sa_chk(a[2], n));
+  if (a[4] !== 0n) sa_x_out(a[4], BigInt(r.body_bytes.length));
+  return r.body_bytes.length <= cap ? 0n : 1n;
+});
+// ---- json writer + DOM ----
+function sa_x_json_escape(s) {
+  return JSON.stringify(s);
+}
+sa_x_def(["sa_json_writer_new"], (a) => {
+  if (a[5] === 0n) return 2n;
+  const h = sa_x_handle_new({ kind: "json_writer", out: "",
+    stack: [], pending_key: false, indent: sa_x_n(a[0]) });
+  sa_x_out(a[5], h);
+  return 0n;
+});
+function sa_x_jw_sep(e) {
+  if (!e.stack.length) return;
+  const top = e.stack[e.stack.length - 1];
+  if (top.count > 0) e.out += ",";
+  if (e.indent > 0)
+    e.out += "\n" + " ".repeat(e.indent * e.stack.length);
+  top.count++;
+}
+function sa_x_jw_value(e, text) {
+  if (e.pending_key) { e.pending_key = false; }
+  else sa_x_jw_sep(e);
+  e.out += text;
+}
+sa_x_def(["sa_json_writer_begin_object"], (a) => {
+  const e = sa_x_handle(a[0], "json_writer");
+  if (!e) return 2n;
+  sa_x_jw_value(e, "{");
+  e.stack.push({ obj: true, count: 0 });
+  return 0n;
+});
+sa_x_def(["sa_json_writer_begin_array"], (a) => {
+  const e = sa_x_handle(a[0], "json_writer");
+  if (!e) return 2n;
+  sa_x_jw_value(e, "[");
+  e.stack.push({ obj: false, count: 0 });
+  return 0n;
+});
+sa_x_def(["sa_json_writer_end_object",
+    "sa_json_writer_end_array"], (a) => {
+  const e = sa_x_handle(a[0], "json_writer");
+  if (!e || !e.stack.length) return 2n;
+  const top = e.stack.pop();
+  if (e.indent > 0 && top.count > 0)
+    e.out += "\n" + " ".repeat(e.indent * e.stack.length);
+  e.out += top.obj ? "}" : "]";
+  return 0n;
+});
+sa_x_def(["sa_json_writer_object_field"], (a) => {
+  const e = sa_x_handle(a[0], "json_writer");
+  if (!e) return 2n;
+  sa_x_jw_sep(e);
+  e.out += sa_x_json_escape(sa_x_str(a[1], a[2])) +
+    (e.indent > 0 ? ": " : ":");
+  e.pending_key = true;
+  return 0n;
+});
+function sa_x_jw_field(a, text) {
+  const e = sa_x_handle(a[0], "json_writer");
+  if (!e) return 2n;
+  sa_x_jw_sep(e);
+  e.out += sa_x_json_escape(sa_x_str(a[1], a[2])) +
+    (e.indent > 0 ? ": " : ":") + text;
+  return 0n;
+}
+sa_x_def(["sa_json_writer_field_string"], (a) =>
+  sa_x_jw_field(a, sa_x_json_escape(sa_x_str(a[3], a[4]))));
+sa_x_def(["sa_json_writer_field_i64"], (a) =>
+  sa_x_jw_field(a, SA_S64(a[3]).toString()));
+sa_x_def(["sa_json_writer_field_f64"], (a) =>
+  sa_x_jw_field(a, String(sa_f64(a[3]))));
+sa_x_def(["sa_json_writer_field_bool"], (a) =>
+  sa_x_jw_field(a, a[3] !== 0n ? "true" : "false"));
+sa_x_def(["sa_json_writer_field_null"], (a) =>
+  sa_x_jw_field(a, "null"));
+sa_x_def(["sa_json_writer_write_string"], (a) => {
+  const e = sa_x_handle(a[0], "json_writer");
+  if (!e) return 2n;
+  sa_x_jw_value(e, sa_x_json_escape(sa_x_str(a[1], a[2])));
+  return 0n;
+});
+sa_x_def(["sa_json_writer_write_i64"], (a) => {
+  const e = sa_x_handle(a[0], "json_writer");
+  if (!e) return 2n;
+  sa_x_jw_value(e, SA_S64(a[1]).toString());
+  return 0n;
+});
+sa_x_def(["sa_json_writer_write_f64"], (a) => {
+  const e = sa_x_handle(a[0], "json_writer");
+  if (!e) return 2n;
+  sa_x_jw_value(e, String(sa_f64(a[1])));
+  return 0n;
+});
+sa_x_def(["sa_json_writer_write_bool"], (a) => {
+  const e = sa_x_handle(a[0], "json_writer");
+  if (!e) return 2n;
+  sa_x_jw_value(e, a[1] !== 0n ? "true" : "false");
+  return 0n;
+});
+sa_x_def(["sa_json_writer_write_null"], (a) => {
+  const e = sa_x_handle(a[0], "json_writer");
+  if (!e) return 2n;
+  sa_x_jw_value(e, "null");
+  return 0n;
+});
+sa_x_def(["sa_json_writer_finish"], (a) => {
+  const e = sa_x_handle(a[0], "json_writer");
+  if (!e || a[1] === 0n) return 2n;
+  sa_x_out(a[1], sa_x_buf_new(
+    new TextEncoder().encode(e.out), "buf"));
+  return 0n;
+});
+sa_x_def(["sa_json_writer_free"], (a) => {
+  const e = sa_x_handle(a[0], "json_writer");
+  if (!e) return 2n;
+  e.live = false;
+  return 0n;
+});
+function sa_x_json_node(v) {
+  return sa_x_handle_new({ kind: "json", v: v });
+}
+sa_x_def(["sa_json_parse"], (a) => {
+  try {
+    return sa_x_json_node(JSON.parse(sa_x_str(a[0], a[1])));
+  } catch (e) { return 0n; }
+});
+sa_x_def(["sa_json_kind"], (a) => {
+  const e = sa_x_handle(a[0], "json");
+  if (!e) return 0n;
+  const v = e.v;
+  return BigInt(v === null ? 0 : Array.isArray(v) ? 5
+    : typeof v === "object" ? 6 : typeof v === "string" ? 4
+    : typeof v === "boolean" ? 1
+    : Number.isInteger(v) ? 2 : 3);
+});
+sa_x_def(["sa_json_object_get"], (a) => {
+  const e = sa_x_handle(a[0], "json");
+  if (!e || typeof e.v !== "object" || e.v === null) return 2n;
+  const k = sa_x_str(a[1], a[2]);
+  if (!(k in e.v)) return 2n;
+  if (a[3] !== 0n) sa_x_out(a[3], sa_x_json_node(e.v[k]));
+  return 0n;
+});
+sa_x_def(["sa_json_object_get_i64"], (a) => {
+  const e = sa_x_handle(a[0], "json");
+  if (!e || typeof e.v !== "object" || e.v === null) return 2n;
+  const v = e.v[sa_x_str(a[1], a[2])];
+  if (typeof v !== "number") return 2n;
+  if (a[3] !== 0n) sa_x_out(a[3], BigInt(Math.trunc(v)) & SA_MASK);
+  return 0n;
+});
+sa_x_def(["sa_json_object_set_i64"], (a) => {
+  const e = sa_x_handle(a[0], "json");
+  if (!e || typeof e.v !== "object" || e.v === null) return 2n;
+  e.v[sa_x_str(a[1], a[2])] = Number(SA_S64(a[3]));
+  return 0n;
+});
+sa_x_def(["sa_json_array_push_i64"], (a) => {
+  const e = sa_x_handle(a[0], "json");
+  if (!e || !Array.isArray(e.v)) return 2n;
+  e.v.push(Number(SA_S64(a[1])));
+  return 0n;
+});
+sa_x_def(["sa_json_stringify"], (a) => {
+  const e = sa_x_handle(a[0], "json");
+  if (!e || a[1] === 0n) return 2n;
+  sa_x_out(a[1], sa_x_buf_new(new TextEncoder().encode(
+    JSON.stringify(e.v)), "buf"));
+  return 0n;
+});
+sa_x_def(["sa_json_free"], (a) => {
+  const e = sa_x_handle(a[0], "json");
+  if (!e) return 2n;
+  e.live = false;
+  return 0n;
+});
+"#;

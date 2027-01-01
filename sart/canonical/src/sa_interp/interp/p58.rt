@@ -1,0 +1,925 @@
+// sart round17 line5 regen: sa_interp::interp piece 58/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+pub fn r10_parse_iso_ms(b: &Vec<u8>) -> Option<i64> {
+    // interp.ml parse_iso_ms: YYYY-MM-DD, optional [Tt ]HH:MM:SS
+    // (.fff 1..3 digits)?, optional Z/z or +/-HH:MM (oh<=23,om<=59);
+    // Z/offset may follow the date directly.
+    let n = b.len();
+    let mut pos: usize = 0;
+    let take = |b: &Vec<u8>, pos: &mut usize, k: usize| -> Option<i64> {
+        if *pos + k > b.len() {
+            return None;
+        }
+        let mut v: i64 = 0;
+        let mut i = 0;
+        while i < k {
+            let c = b[*pos + i];
+            if c < b'0' || c > b'9' {
+                return None;
+            }
+            v = v * 10 + (c - b'0') as i64;
+            i += 1;
+        }
+        *pos += k;
+        Some(v)
+    };
+    let year = take(b, &mut pos, 4)?;
+    if pos >= n || b[pos] != b'-' {
+        return None;
+    }
+    pos += 1;
+    let month = take(b, &mut pos, 2)?;
+    if pos >= n || b[pos] != b'-' {
+        return None;
+    }
+    pos += 1;
+    let day = take(b, &mut pos, 2)?;
+    let mut hour: i64 = 0;
+    let mut minute: i64 = 0;
+    let mut second: i64 = 0;
+    let mut milli: i64 = 0;
+    let mut offset_min: i64 = 0;
+    if pos < n && b[pos] != b'Z' && b[pos] != b'z'
+        && b[pos] != b'+' && b[pos] != b'-' {
+        if b[pos] != b'T' && b[pos] != b't' && b[pos] != b' ' {
+            return None;
+        }
+        pos += 1;
+        hour = take(b, &mut pos, 2)?;
+        if pos >= n || b[pos] != b':' {
+            return None;
+        }
+        pos += 1;
+        minute = take(b, &mut pos, 2)?;
+        if pos >= n || b[pos] != b':' {
+            return None;
+        }
+        pos += 1;
+        second = take(b, &mut pos, 2)?;
+        if pos < n && b[pos] == b'.' {
+            pos += 1;
+            let start = pos;
+            while pos < n && b[pos] >= b'0' && b[pos] <= b'9' {
+                pos += 1;
+            }
+            let flen = pos - start;
+            if flen == 0 || flen > 3 {
+                return None;
+            }
+            let mut f: i64 = 0;
+            let mut i = start;
+            while i < pos {
+                f = f * 10 + (b[i] - b'0') as i64;
+                i += 1;
+            }
+            milli = if flen == 1 {
+                f * 100
+            } else if flen == 2 {
+                f * 10
+            } else {
+                f
+            };
+        }
+    }
+    if pos < n {
+        if b[pos] == b'Z' || b[pos] == b'z' {
+            pos += 1;
+        } else if b[pos] == b'+' || b[pos] == b'-' {
+            let neg = b[pos] == b'-';
+            pos += 1;
+            let oh = take(b, &mut pos, 2)?;
+            if pos >= n || b[pos] != b':' {
+                return None;
+            }
+            pos += 1;
+            let om = take(b, &mut pos, 2)?;
+            if oh > 23 || om > 59 {
+                return None;
+            }
+            offset_min = oh * 60 + om;
+            if neg {
+                offset_min = -offset_min;
+            }
+        } else {
+            return None;
+        }
+    }
+    if pos != n || month < 1 || month > 12 {
+        return None;
+    }
+    let leap = year.rem_euclid(4) == 0
+        && (year.rem_euclid(100) != 0 || year.rem_euclid(400) == 0);
+    let dim = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ => if leap { 29 } else { 28 },
+    };
+    if day < 1 || day > dim || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let days = r10_days_from_civil(year, month, day);
+    Some(((days * 86400 + hour * 3600 + minute * 60 + second) * 1000
+        + milli) - offset_min * 60000)
+}
+
+pub fn r10_mp_boundary(ct: &Vec<u8>) -> Option<Vec<u8>> {
+    // interp.ml mp_extract_boundary: boundary=... or bare token
+    // (trimmed, no '/' or ';' anywhere in the content-type)
+    let pos = r9_find(ct, &b"boundary=".to_vec(), 0);
+    if pos < 0 {
+        if ct.contains(&b'/') || ct.contains(&b';') {
+            return None;
+        }
+        let mut lo: usize = 0;
+        let mut hi: usize = ct.len();
+        while lo < hi && (ct[lo] == b' ' || ct[lo] == b'\t'
+                          || ct[lo] == b'\r' || ct[lo] == b'\n') {
+            lo += 1;
+        }
+        while hi > lo && (ct[hi - 1] == b' ' || ct[hi - 1] == b'\t'
+                          || ct[hi - 1] == b'\r'
+                          || ct[hi - 1] == b'\n') {
+            hi -= 1;
+        }
+        let t = ct[lo..hi].to_vec();
+        if t.is_empty() {
+            None
+        } else {
+            Some(t)
+        }
+    } else {
+        let rest = r9_trim(&ct[pos as usize + 9..].to_vec());
+        if !rest.is_empty() && rest[0] == b'"' {
+            let mut i: usize = 1;
+            while i < rest.len() && rest[i] != b'"' {
+                i += 1;
+            }
+            if i >= rest.len() {
+                None
+            } else {
+                Some(rest[1..i].to_vec())
+            }
+        } else {
+            let mut i: usize = 0;
+            while i < rest.len() && rest[i] != b';' && rest[i] != b' '
+                && rest[i] != b'\t' && rest[i] != b'\r'
+                && rest[i] != b'\n' {
+                i += 1;
+            }
+            Some(rest[..i].to_vec())
+        }
+    }
+}
+
+pub fn r10_utf8_valid(b: &Vec<u8>) -> bool {
+    let mut i: usize = 0;
+    while i < b.len() {
+        let c = b[i];
+        let w = if c < 0x80 {
+            1
+        } else if c & 0xE0 == 0xC0 {
+            2
+        } else if c & 0xF0 == 0xE0 {
+            3
+        } else if c & 0xF8 == 0xF0 {
+            4
+        } else {
+            return false;
+        };
+        if i + w > b.len() {
+            return false;
+        }
+        let mut j = 1;
+        while j < w {
+            if b[i + j] & 0xC0 != 0x80 {
+                return false;
+            }
+            j += 1;
+        }
+        i += w;
+    }
+    true
+}
+
+
+// sart round10 thread4: sa_std_tui per sart-wt lib/tui.ml
+// (diff render with prev-frame, truecolor SGR, key/mouse/paste/
+// resize event parsing, feed queue). Part 36 model rendered the
+// full grid every time, never queued fed bytes, allowed
+// 1000x1000 and surrogate codepoints (seq 5/283). Status codes:
+// 0 ok, 1 invalid, 2 bad handle, 3 range, 5 capacity, 8 not a
+// tty, 9 buffer too small (out_len still written, no commit).
+// Declared: enter/leave do not switch termios raw mode (harness
+// stdin is not a tty -> enter is 8, as oracle); SIGWINCH resize
+// events not synthesized. Default immutable; let mut for state.
+
+#[derive(Clone, Drop)]
+pub struct R10STui {
+    pub cols: i64,
+    pub rows: i64,
+    pub cur: Vec<(u32, u32, u32, u32)>,
+    pub prev: Vec<(u32, u32, u32, u32)>,
+    pub entered: bool,
+    pub queue: Vec<u8>,
+    pub cursor: Option<(i64, i64, bool)>,
+}
+
+pub fn r10_tui_default() -> (u32, u32, u32, u32) {
+    (32, 0xFFFFFFFF, 0xFFFFFFFF, 0)
+}
+
+pub fn r10_tui_invalid() -> (u32, u32, u32, u32) {
+    (0xFFFFFFFF, 0, 0, 0)
+}
+
+pub fn r10_utf8_decode(b: &Vec<u8>, i: usize) -> (u32, usize) {
+    let n = b.len();
+    let cont = |j: usize| j < n && b[j] & 0xC0 == 0x80;
+    let b0 = b[i] as u32;
+    if b0 < 0x80 {
+        (b0, 1)
+    } else if b0 & 0xE0 == 0xC0 && cont(i + 1) {
+        (((b0 & 0x1F) << 6) | (b[i + 1] as u32 & 0x3F), 2)
+    } else if b0 & 0xF0 == 0xE0 && cont(i + 1) && cont(i + 2) {
+        (((b0 & 0x0F) << 12) | ((b[i + 1] as u32 & 0x3F) << 6)
+            | (b[i + 2] as u32 & 0x3F), 3)
+    } else if b0 & 0xF8 == 0xF0 && cont(i + 1) && cont(i + 2)
+        && cont(i + 3) {
+        (((b0 & 0x07) << 18) | ((b[i + 1] as u32 & 0x3F) << 12)
+            | ((b[i + 2] as u32 & 0x3F) << 6)
+            | (b[i + 3] as u32 & 0x3F), 4)
+    } else {
+        (b0, 1)
+    }
+}
+
+pub fn r10_tui_render(s: &R10STui) -> Vec<u8> {
+    // tui.ml render_into: changed cells only, CUP unless the
+    // previous emitted cell is the immediate left neighbour,
+    // SGR unless style unchanged, final reset if any, cursor.
+    let mut o: Vec<u8> = Vec::new();
+    let mut any = false;
+    let mut expect: i64 = -1;
+    let mut last_style: Option<(u32, u32, u32)> = None;
+    let mut y: i64 = 0;
+    while y < s.rows {
+        let mut x: i64 = 0;
+        while x < s.cols {
+            let i = (y * s.cols + x) as usize;
+            let c = s.cur[i];
+            if c != s.prev[i] {
+                any = true;
+                if expect != i as i64 {
+                    o.extend_from_slice(
+                        format!("\x1b[{};{}H", y + 1, x + 1).as_bytes());
+                }
+                expect = if x + 1 < s.cols { i as i64 + 1 } else { -1 };
+                let style = (c.1, c.2, c.3);
+                if last_style != Some(style) {
+                    last_style = Some(style);
+                    o.extend_from_slice(b"\x1b[0");
+                    let attrs = [(1u32, "1"), (2, "2"), (4, "3"),
+                                 (8, "4"), (16, "5"), (32, "7"),
+                                 (64, "9")];
+                    let mut ai: usize = 0;
+                    while ai < attrs.len() {
+                        if c.3 & attrs[ai].0 != 0 {
+                            o.push(b';');
+                            o.extend_from_slice(attrs[ai].1.as_bytes());
+                        }
+                        ai += 1;
+                    }
+                    if c.1 != 0xFFFFFFFF {
+                        o.extend_from_slice(format!(
+                            ";38;2;{};{};{}", (c.1 >> 16) & 255,
+                            (c.1 >> 8) & 255, c.1 & 255).as_bytes());
+                    }
+                    if c.2 != 0xFFFFFFFF {
+                        o.extend_from_slice(format!(
+                            ";48;2;{};{};{}", (c.2 >> 16) & 255,
+                            (c.2 >> 8) & 255, c.2 & 255).as_bytes());
+                    }
+                    o.push(b'm');
+                }
+                let cp = if c.0 == 0 { 32 } else { c.0 };
+                if cp < 128 {
+                    o.push(cp as u8);
+                } else if let Some(ch) = char::from_u32(cp) {
+                    let mut buf = [0u8; 4];
+                    o.extend_from_slice(
+                        ch.encode_utf8(&mut buf).as_bytes());
+                } else {
+                    o.push(b'?');
+                }
+            }
+            x += 1;
+        }
+        y += 1;
+    }
+    if any {
+        o.extend_from_slice(b"\x1b[0m");
+    }
+    if let Some((cx, cy, vis)) = s.cursor {
+        o.extend_from_slice(
+            format!("\x1b[{};{}H", cy + 1, cx + 1).as_bytes());
+        o.extend_from_slice(
+            if vis { b"\x1b[?25h" as &[u8] } else { b"\x1b[?25l" });
+    }
+    o
+}
+
+// event tuple: (kind, code, x, y, mods, button)
+pub fn r10_tui_parse(s: &mut R10STui) -> Option<(i64, i64, i64, i64, i64, i64)> {
+    let q = s.queue.clone();
+    let n = q.len();
+    if n == 0 {
+        return None;
+    }
+    if q[0] != 0x1B {
+        let (cp, w) = r10_utf8_decode(&q, 0);
+        if w == 1 && q[0] >= 0xC0 && n < 4 {
+            let need = if q[0] & 0xE0 == 0xC0 {
+                2
+            } else if q[0] & 0xF0 == 0xE0 {
+                3
+            } else if q[0] & 0xF8 == 0xF0 {
+                4
+            } else {
+                1
+            };
+            if n < need {
+                return None;
+            }
+        }
+        s.queue = q[w..].to_vec();
+        let mods = if cp >= 1 && cp <= 26 && cp != 9 && cp != 13 {
+            4
+        } else {
+            0
+        };
+        return Some((1, cp as i64, 0, 0, mods, 0));
+    }
+    if n == 1 {
+        s.queue = Vec::new();
+        return Some((1, 27, 0, 0, 0, 0));
+    }
+    if q[1] == b'[' {
+        let mut i: usize = 2;
+        while i < n && q[i] >= 0x30 && q[i] <= 0x3F {
+            i += 1;
+        }
+        let p_end = i;
+        while i < n && q[i] >= 0x20 && q[i] <= 0x2F {
+            i += 1;
+        }
+        if i >= n {
+            return None;
+        }
+        let final_b = q[i];
+        let params = q[2..p_end].to_vec();
+        s.queue = q[i + 1..].to_vec();
+        let mouse = !params.is_empty() && params[0] == b'<';
+        let pstr = if mouse { params[1..].to_vec() } else { params };
+        let mut nums: Vec<i64> = Vec::new();
+        if !pstr.is_empty() {
+            let mut cur: i64 = 0;
+            let mut have = false;
+            let mut j: usize = 0;
+            while j <= pstr.len() {
+                if j == pstr.len() || pstr[j] == b';' {
+                    nums.push(if have { cur } else { 0 });
+                    cur = 0;
+                    have = false;
+                } else if pstr[j] >= b'0' && pstr[j] <= b'9' {
+                    cur = cur * 10 + (pstr[j] - b'0') as i64;
+                    have = true;
+                }
+                j += 1;
+            }
+        }
+        let nth = |k: usize, d: i64| -> i64 {
+            if k < nums.len() { nums[k] } else { d }
+        };
+        if mouse && (final_b == b'M' || final_b == b'm') {
+            let b = nth(0, 0);
+            let mods = (if b & 4 != 0 { 1 } else { 0 })
+                | (if b & 8 != 0 { 2 } else { 0 })
+                | (if b & 16 != 0 { 4 } else { 0 });
+            let button = if b & 64 != 0 { 64 + (b & 1) } else { b & 3 };
+            let code = if final_b == b'm' {
+                0
+            } else if b & 32 != 0 {
+                2
+            } else {
+                1
+            };
+            return Some((2, code, std::cmp::max(0, nth(1, 1) - 1),
+                         std::cmp::max(0, nth(2, 1) - 1), mods, button));
+        }
+        let m1 = nth(1, 1);
+        let mods = if m1 <= 1 { 0 } else { (m1 - 1) & 7 };
+        if final_b == b't' && nth(0, 0) == 8 {
+            if nth(1, 0) <= 0 || nth(2, 0) <= 0 {
+                return Some((0, 0, 0, 0, 0, 0));
+            }
+            return Some((3, 0, std::cmp::min(512, nth(2, 0)),
+                         std::cmp::min(256, nth(1, 0)), 0, 0));
+        }
+        let code = match final_b {
+            b'A' => 1001,
+            b'B' => 1002,
+            b'C' => 1003,
+            b'D' => 1004,
+            b'H' => 1005,
+            b'F' => 1006,
+            b'Z' => 1023,
+            b'~' => match nth(0, 0) {
+                1 | 7 => 1005,
+                2 => 1009,
+                3 => 1010,
+                4 | 8 => 1006,
+                5 => 1007,
+                6 => 1008,
+                11 => 1011,
+                12 => 1012,
+                13 => 1013,
+                14 => 1014,
+                15 => 1015,
+                17 => 1016,
+                18 => 1017,
+                19 => 1018,
+                20 => 1019,
+                21 => 1020,
+                23 => 1021,
+                24 => 1022,
+                200 => -5,
+                201 => -6,
+                _ => 0,
+            },
+            _ => 0,
+        };
+        if code == 0 {
+            Some((0, 0, 0, 0, 0, 0))
+        } else if code < 0 {
+            Some((-code, 0, 0, 0, 0, 0))
+        } else {
+            Some((1, code, 0, 0,
+                  if final_b == b'Z' { mods | 1 } else { mods }, 0))
+        }
+    } else if q[1] == b'O' {
+        if n < 3 {
+            return None;
+        }
+        let code = match q[2] {
+            b'A' => 1001,
+            b'B' => 1002,
+            b'C' => 1003,
+            b'D' => 1004,
+            b'H' => 1005,
+            b'F' => 1006,
+            b'P' => 1011,
+            b'Q' => 1012,
+            b'R' => 1013,
+            b'S' => 1014,
+            _ => 0,
+        };
+        s.queue = q[3..].to_vec();
+        if code == 0 {
+            Some((0, 0, 0, 0, 0, 0))
+        } else {
+            Some((1, code, 0, 0, 0, 0))
+        }
+    } else {
+        let (cp, w) = r10_utf8_decode(&q, 1);
+        s.queue = q[1 + w..].to_vec();
+        Some((1, cp as i64, 0, 0, 2, 0))
+    }
+}
+
+impl Interp {
+    pub fn r10_tui_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Option<Result<TValue, Flow>> {
+        match name {
+            sa_base::__INTERN_361 => {
+                let p = self.need(name, args, 0)
+                    .unwrap_or(TValue::VInt(0));
+                if self.decode_ptr(&p).is_none() {
+                    Some(Ok(TValue::VInt(1)))
+                } else {
+                    let _ = self.nhc_store(name, args, 0,
+                                           PrimType::U32, 191);
+                    Some(Ok(TValue::VInt(0)))
+                }
+            }
+            sa_base::__INTERN_192 => {
+                let p = self.need(name, args, 2)
+                    .unwrap_or(TValue::VInt(0));
+                if self.decode_ptr(&p).is_none() {
+                    return Some(Ok(TValue::VInt(1)));
+                }
+                let _ = self.nhc_store(name, args, 2, PrimType::U64, 0);
+                let cols = self.nhc_ai(name, args, 0).unwrap_or(0);
+                let rows = self.nhc_ai(name, args, 1).unwrap_or(0);
+                if cols < 1 || cols > 512 || rows < 1 || rows > 256 {
+                    return Some(Ok(TValue::VInt(1)));
+                }
+                let count = {
+                    let g = R10S.lock();
+                    g.tuis.keys().filter(|k| k.0 == self.nhc_id).count()
+                };
+                if count >= 16 {
+                    return Some(Ok(TValue::VInt(5)));
+                }
+                let h = self.r9_next_handle();
+                R10S.lock().tuis.insert((self.nhc_id, h), R10STui {
+                    cols: cols,
+                    rows: rows,
+                    cur: vec![r10_tui_default();
+                              (cols * rows) as usize],
+                    prev: vec![r10_tui_invalid();
+                               (cols * rows) as usize],
+                    entered: false,
+                    queue: Vec::new(),
+                    cursor: None,
+                });
+                let _ = self.nhc_store(name, args, 2, PrimType::U64, h);
+                Some(Ok(TValue::VInt(0)))
+            }
+            sa_base::__INTERN_113 | sa_base::__INTERN_147
+            | sa_base::__INTERN_149 | sa_base::__INTERN_194
+            | sa_base::__INTERN_275 | sa_base::__INTERN_229
+            | sa_base::__INTERN_114 | sa_base::__INTERN_136
+            | sa_base::__INTERN_78 | sa_base::__INTERN_193
+            | sa_base::__INTERN_148 | sa_base::__INTERN_176
+            | sa_base::__INTERN_77 | sa_base::__INTERN_115 => {
+                Some(self.r10_tui(name, args))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn r10_tui(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        if name == sa_base::__INTERN_113 {
+            let old = R10S.lock().tuis.remove(&(self.nhc_id, h));
+            return Ok(TValue::VInt(match old {
+                None => 2,
+                Some(s) => {
+                    if s.entered {
+                        self.out_bytes(
+                            &b"\x1b[?25h\x1b[?2004l\x1b[?1006l\x1b[?1000l\x1b[?1049l".to_vec(),
+                            false);
+                    }
+                    0
+                }
+            }));
+        }
+        if name == sa_base::__INTERN_78
+            || name == sa_base::__INTERN_176 {
+            return self.r10_tui_text(name, args, h);
+        }
+        if name == sa_base::__INTERN_77 {
+            return self.r10_tui_poll(name, args, h);
+        }
+        let mut g = R10S.lock();
+        let s = match g.tuis.get_mut(&(self.nhc_id, h)) {
+            None => return Ok(TValue::VInt(2)),
+            Some(s) => s,
+        };
+        match name {
+            sa_base::__INTERN_147 => {
+                if s.entered {
+                    Ok(TValue::VInt(0))
+                } else if unsafe { isatty(0) } == 0 {
+                    Ok(TValue::VInt(8))
+                } else {
+                    s.entered = true;
+                    let n = s.prev.len();
+                    s.prev = vec![r10_tui_invalid(); n];
+                    drop(g);
+                    self.out_bytes(
+                        &b"\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[?25l\x1b[2J\x1b[H".to_vec(),
+                        false);
+                    Ok(TValue::VInt(0))
+                }
+            }
+            sa_base::__INTERN_149 => {
+                if !s.entered {
+                    Ok(TValue::VInt(0))
+                } else {
+                    s.entered = false;
+                    drop(g);
+                    self.out_bytes(
+                        &b"\x1b[?25h\x1b[?2004l\x1b[?1006l\x1b[?1000l\x1b[?1049l".to_vec(),
+                        false);
+                    Ok(TValue::VInt(0))
+                }
+            }
+            sa_base::__INTERN_194 => {
+                let cols = self.nhc_ai(name, args, 1)?;
+                let rows = self.nhc_ai(name, args, 2)?;
+                if cols < 1 || cols > 512 || rows < 1 || rows > 256 {
+                    Ok(TValue::VInt(1))
+                } else {
+                    let mut cur = vec![r10_tui_default();
+                                       (cols * rows) as usize];
+                    let w = std::cmp::min(cols, s.cols);
+                    let hh = std::cmp::min(rows, s.rows);
+                    let mut y: i64 = 0;
+                    while y < hh {
+                        let mut x: i64 = 0;
+                        while x < w {
+                            cur[(y * cols + x) as usize] =
+                                s.cur[(y * s.cols + x) as usize];
+                            x += 1;
+                        }
+                        y += 1;
+                    }
+                    s.cols = cols;
+                    s.rows = rows;
+                    s.cur = cur;
+                    s.prev = vec![r10_tui_invalid();
+                                  (cols * rows) as usize];
+                    Ok(TValue::VInt(0))
+                }
+            }
+            sa_base::__INTERN_275 => {
+                let (cols, rows) = (s.cols, s.rows);
+                drop(g);
+                let p1 = self.need(name, args, 1)?;
+                let p2 = self.need(name, args, 2)?;
+                if self.decode_ptr(&p1).is_none()
+                    || self.decode_ptr(&p2).is_none() {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 1, PrimType::U64, cols)?;
+                self.nhc_store(name, args, 2, PrimType::U64, rows)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_229 => {
+                let n = s.cur.len();
+                s.cur = vec![r10_tui_default(); n];
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_114 => {
+                let n = s.prev.len();
+                s.prev = vec![r10_tui_invalid(); n];
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_136 => {
+                let x = self.nhc_ai(name, args, 1)?;
+                let y = self.nhc_ai(name, args, 2)?;
+                if x < 0 || x >= s.cols || y < 0 || y >= s.rows {
+                    return Ok(TValue::VInt(3));
+                }
+                let cp = (self.nhc_ai(name, args, 3)?
+                    & 0xFFFFFFFF) as u32;
+                if cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) {
+                    return Ok(TValue::VInt(1));
+                }
+                let fg = (self.nhc_ai(name, args, 4)?
+                    & 0xFFFFFFFF) as u32;
+                let bg = (self.nhc_ai(name, args, 5)?
+                    & 0xFFFFFFFF) as u32;
+                let at = (self.nhc_ai(name, args, 6)?
+                    & 0xFFFFFFFF) as u32 & 0x7F;
+                s.cur[(y * s.cols + x) as usize] =
+                    (if cp == 0 { 32 } else { cp }, fg, bg, at);
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_193 => {
+                let out = r10_tui_render(s);
+                drop(g);
+                let p3 = self.need(name, args, 3)?;
+                if self.decode_ptr(&p3).is_none() {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 3, PrimType::U64,
+                               out.len() as i64)?;
+                let cap = self.nhc_ai(name, args, 2)?;
+                if cap < 0 || cap < out.len() as i64 {
+                    return Ok(TValue::VInt(9));
+                }
+                if !out.is_empty() {
+                    let p1 = self.need(name, args, 1)?;
+                    if self.decode_ptr(&p1).is_none() {
+                        return Ok(TValue::VInt(1));
+                    }
+                    self.bytes_to_ptr(&p1, &out, out.len() as i64)?;
+                }
+                let mut g2 = R10S.lock();
+                if let Some(s2) = g2.tuis.get_mut(&(self.nhc_id, h)) {
+                    s2.prev = s2.cur.clone();
+                }
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_148 => {
+                let out = r10_tui_render(s);
+                s.prev = s.cur.clone();
+                drop(g);
+                self.out_bytes(&out, false);
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_115 => {
+                let x = self.nhc_ai(name, args, 1)?;
+                let y = self.nhc_ai(name, args, 2)?;
+                if x < 0 || x >= s.cols || y < 0 || y >= s.rows {
+                    Ok(TValue::VInt(3))
+                } else {
+                    s.cursor = Some((
+                        x, y, self.nhc_ai(name, args, 3)? != 0));
+                    Ok(TValue::VInt(0))
+                }
+            }
+            _ => Ok(TValue::VInt(2)),
+        }
+    }
+
+    pub fn r10_tui_text(&mut self, name: &str, args: &Vec<TValue>,
+                    h: i64) -> Result<TValue, Flow> {
+        let (cols, rows) = {
+            let g = R10S.lock();
+            match g.tuis.get(&(self.nhc_id, h)) {
+                None => return Ok(TValue::VInt(2)),
+                Some(s) => (s.cols, s.rows),
+            }
+        };
+        if name == sa_base::__INTERN_176 {
+            let len = self.nhc_ai(name, args, 2)?;
+            if len < 0 || len > 1048576 {
+                return Ok(TValue::VInt(1));
+            }
+            if len > 0
+                && self.decode_ptr(&self.need(name, args, 1)?).is_none() {
+                return Ok(TValue::VInt(1));
+            }
+            let data = self.nhc_bytes(name, args, 1, 2)?;
+            let mut g = R10S.lock();
+            let s = match g.tuis.get_mut(&(self.nhc_id, h)) {
+                None => return Ok(TValue::VInt(2)),
+                Some(s) => s,
+            };
+            if s.queue.len() + data.len() > 4096 {
+                return Ok(TValue::VInt(5));
+            }
+            s.queue.extend_from_slice(&data);
+            return Ok(TValue::VInt(0));
+        }
+        // write_text
+        let p8 = self.need(name, args, 8)?;
+        if self.decode_ptr(&p8).is_none() {
+            return Ok(TValue::VInt(1));
+        }
+        self.nhc_store(name, args, 8, PrimType::U64, 0)?;
+        let x = self.nhc_ai(name, args, 1)?;
+        let y = self.nhc_ai(name, args, 2)?;
+        let len = self.nhc_ai(name, args, 4)?;
+        if x < 0 || x >= cols || y < 0 || y >= rows {
+            return Ok(TValue::VInt(3));
+        }
+        if len < 0 || len > 1048576 {
+            return Ok(TValue::VInt(1));
+        }
+        if len > 0
+            && self.decode_ptr(&self.need(name, args, 3)?).is_none() {
+            return Ok(TValue::VInt(1));
+        }
+        let text = self.nhc_bytes(name, args, 3, 4)?;
+        let fg = (self.nhc_ai(name, args, 5)? & 0xFFFFFFFF) as u32;
+        let bg = (self.nhc_ai(name, args, 6)? & 0xFFFFFFFF) as u32;
+        let at = (self.nhc_ai(name, args, 7)? & 0xFFFFFFFF) as u32
+            & 0x7F;
+        let mut g = R10S.lock();
+        let s = match g.tuis.get_mut(&(self.nhc_id, h)) {
+            None => return Ok(TValue::VInt(2)),
+            Some(s) => s,
+        };
+        let mut cx = x;
+        let mut cy = y;
+        let mut written: i64 = 0;
+        let mut i: usize = 0;
+        let mut stop = false;
+        while i < text.len() && !stop {
+            let (cp, w) = r10_utf8_decode(&text, i);
+            i += w;
+            if cp == 10 {
+                cx = x;
+                cy += 1;
+                if cy >= rows {
+                    stop = true;
+                }
+            } else if cp == 13 {
+                cx = x;
+            } else if cp < 32 || cp == 127 {
+                // skip
+            } else if cx >= cols {
+                stop = true;
+            } else {
+                s.cur[(cy * cols + cx) as usize] = (cp, fg, bg, at);
+                cx += 1;
+                written += 1;
+            }
+        }
+        drop(g);
+        self.nhc_store(name, args, 8, PrimType::U64, written)?;
+        Ok(TValue::VInt(0))
+    }
+
+    pub fn r10_tui_poll(&mut self, name: &str, args: &Vec<TValue>,
+                    h: i64) -> Result<TValue, Flow> {
+        {
+            let g = R10S.lock();
+            if !g.tuis.contains_key(&(self.nhc_id, h)) {
+                return Ok(TValue::VInt(2));
+            }
+        }
+        let p2 = self.need(name, args, 2)?;
+        let (b, off) = match self.decode_ptr(&p2) {
+            None => return Ok(TValue::VInt(1)),
+            Some(x) => x,
+        };
+        let timeout = self.nhc_ai(name, args, 1)?;
+        let deadline = if timeout < 0 {
+            None
+        } else {
+            Some(std::time::Instant::now()
+                + std::time::Duration::from_millis(timeout as u64))
+        };
+        let ev = loop {
+            {
+                let mut g = R10S.lock();
+                let s = match g.tuis.get_mut(&(self.nhc_id, h)) {
+                    None => return Ok(TValue::VInt(2)),
+                    Some(s) => s,
+                };
+                if let Some(ev) = r10_tui_parse(s) {
+                    break ev;
+                }
+            }
+            let wait_ms: i32 = match deadline {
+                None => -1,
+                Some(d) => {
+                    let now = std::time::Instant::now();
+                    if now >= d {
+                        // deadline: lone ESC in queue is Esc key
+                        let mut g = R10S.lock();
+                        let s = match g.tuis.get_mut(&(self.nhc_id, h)) {
+                            None => return Ok(TValue::VInt(2)),
+                            Some(s) => s,
+                        };
+                        if !s.queue.is_empty() && s.queue[0] == 0x1B {
+                            s.queue = s.queue[1..].to_vec();
+                            break (1, 27, 0, 0, 0, 0);
+                        }
+                        break (0, 0, 0, 0, 0, 0);
+                    }
+                    (d - now).as_millis() as i32
+                }
+            };
+            let mut pfd = vec![0u8; 8];
+            pfd[4] = 1; // POLLIN
+            let r = unsafe { poll(pfd.as_mut_ptr(), 1, wait_ms) };
+            if r < 0 {
+                continue;
+            }
+            if r == 0 {
+                continue;
+            }
+            let mut buf = vec![0u8; 1024];
+            let got = unsafe { read(0, buf.as_mut_ptr(), 1024) };
+            if got == 0 {
+                break (4, 0, 0, 0, 0, 0);
+            }
+            if got < 0 {
+                return Ok(TValue::VInt(6));
+            }
+            let mut g = R10S.lock();
+            let s = match g.tuis.get_mut(&(self.nhc_id, h)) {
+                None => return Ok(TValue::VInt(2)),
+                Some(s) => s,
+            };
+            s.queue.extend_from_slice(&buf[..got as usize]);
+        };
+        let vals = [ev.0, ev.1, ev.2, ev.3, ev.4, ev.5, 0, 0];
+        let mut i: usize = 0;
+        while i < 8 {
+            self.mem_store(&TValue::VPtr(b, off + 4 * i as i64),
+                           PrimType::U32, &TValue::VInt(vals[i]))?;
+            i += 1;
+        }
+        Ok(TValue::VInt(0))
+    }
+}

@@ -1,0 +1,912 @@
+// sart round17 line5 regen: sa_interp::interp piece 9/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+    pub fn call_r7_inner_part3(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        match name {
+            sa_base::__INTERN_624 | sa_base::__INTERN_949 => {
+                let plen = self.ai(name, args, 1)?;
+                let mode = self.ai(name, args, 2)?;
+                let ptrv = self.av(name, args, 0)?;
+                let ret: i64 = if plen > 4095 {
+                    -36
+                } else if plen <= 0 {
+                    -2
+                } else if to_int64(&ptrv) == 0 {
+                    -14
+                } else {
+                    match self.bytes_arg(name, args, 0, 1) {
+                        Err(_) => -14,
+                        Ok(path) => match path_cstr(&path) {
+                            Err(e) => -(e as i64),
+                            Ok(c) => {
+                                let rc = if name == sa_base::__INTERN_624 {
+                                    unsafe {
+                                        faccessat(-100, c.as_ptr(),
+                                                  mode as i32, 0)
+                                    }
+                                } else {
+                                    unsafe {
+                                        fchmodat(-100, c.as_ptr(),
+                                                 mode as i32, 0)
+                                    }
+                                };
+                                if rc < 0 {
+                                    -(host_errno() as i64)
+                                } else {
+                                    0
+                                }
+                            }
+                        },
+                    }
+                };
+                if ret < 0 {
+                    self.last_errno = -ret;
+                }
+                Ok(vint(ret))
+            }
+            sa_base::__INTERN_1311 => {
+                let fd = self.ai(name, args, 0)?;
+                let mode = self.ai(name, args, 1)?;
+                let ret: i64 =
+                    if unsafe { fchmod(fd as i32, mode as i32) } < 0 {
+                        -(host_errno() as i64)
+                    } else {
+                        0
+                    };
+                if ret < 0 {
+                    self.last_errno = -ret;
+                }
+                Ok(vint(ret))
+            }
+            sa_base::__INTERN_1428 => {
+                match self.bytes_arg(name, args, 0, 1) {
+                    Ok(key) => {
+                        if !key.is_empty()
+                            && !key.contains(&0)
+                            && !key.contains(&61) {
+                            let ks = String::from_utf8_lossy(&key)
+                                .into_owned();
+                            self.env_overrides.insert(ks, None);
+                        }
+                    }
+                    Err(_) => {}
+                }
+                Ok(vint(0))
+            }
+            sa_base::__INTERN_1102 => {
+                let path = self.bytes_arg(name, args, 0, 1)?;
+                match path_cstr(&path) {
+                    Ok(c) => {
+                        if unsafe { chdir(c.as_ptr()) } < 0 {
+                            Ok(vint(3))
+                        } else {
+                            Ok(vint(0))
+                        }
+                    }
+                    Err(_) => Ok(vint(3)),
+                }
+            }
+            sa_base::__INTERN_1518 => {
+                let v = match self.env_pick(sa_base::__INTERN_1917) {
+                    Some(v) => v,
+                    None => match self.env_pick("TMP") {
+                        Some(v) => v,
+                        None => match self.env_pick("TEMP") {
+                            Some(v) => v,
+                            None => Vec::from(b"/tmp".as_slice()),
+                        },
+                    },
+                };
+                self.env_descriptor_bytes(&v)
+            }
+            sa_base::__INTERN_1310 => {
+                let v = match readlink_of(
+                    &Vec::from(b"/proc/self/exe".as_slice())) {
+                    Ok(t) => t,
+                    Err(_) => Vec::new(),
+                };
+                self.env_descriptor_bytes(&v)
+            }
+            sa_base::__INTERN_957 => {
+                let parts = proc_self_args();
+                self.env_descriptor_bytes(&json_string_array(&parts))
+            }
+            sa_base::__INTERN_1409 => {
+                Ok(vint(proc_self_args().len() as i64))
+            }
+            sa_base::__INTERN_1450 => {
+                let env = host_environ();
+                let mut base: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+                let mut i: usize = 0;
+                while i < env.len() {
+                    let e = &env[i];
+                    let mut eq: usize = 0;
+                    while eq < e.len() && e[eq] != 61 {
+                        eq += 1;
+                    }
+                    if eq > 0 && eq < e.len() {
+                        let k = e[0..eq].to_vec();
+                        let ks = String::from_utf8_lossy(&k)
+                            .into_owned();
+                        match self.env_overrides.get(&ks) {
+                            Some(Some(v)) => {
+                                base.push((k, v.clone().into_bytes()));
+                            }
+                            Some(None) => {}
+                            None => {
+                                base.push(
+                                    (k, e[eq + 1..e.len()].to_vec()));
+                            }
+                        }
+                    }
+                    i += 1;
+                }
+                // extra overrides not in base; original folds a
+                // Hashtbl (order unspecified) -- HashMap order here
+                // is likewise unspecified.
+                let mut extra: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+                for (k, vo) in self.env_overrides.iter() {
+                    if let Some(v) = vo {
+                        let kb = k.clone().into_bytes();
+                        let mut found = false;
+                        let mut j: usize = 0;
+                        while j < base.len() {
+                            if base[j].0 == kb {
+                                found = true;
+                                break;
+                            }
+                            j += 1;
+                        }
+                        if !found {
+                            extra.push((kb, v.clone().into_bytes()));
+                        }
+                    }
+                }
+                let mut all = base;
+                all.extend(extra);
+                let mut out: Vec<u8> = Vec::new();
+                out.push(91);
+                let mut i2: usize = 0;
+                while i2 < all.len() {
+                    if i2 > 0 {
+                        out.push(44);
+                    }
+                    out.extend_from_slice(b"{\"key\":");
+                    json_escape_bytes(&all[i2].0, &mut out);
+                    out.extend_from_slice(b",\"value\":");
+                    json_escape_bytes(&all[i2].1, &mut out);
+                    out.push(125);
+                    i2 += 1;
+                }
+                out.push(93);
+                self.env_descriptor_bytes(&out)
+            }
+            sa_base::__INTERN_1025 => {
+                let input = self.bytes_arg(name, args, 0, 1)?;
+                let parts = split_keep_empty(&input, 58);
+                self.env_descriptor_bytes(&json_string_array(&parts))
+            }
+            sa_base::__INTERN_1101 => {
+                let input = self.bytes_arg(name, args, 0, 1)?;
+                match parse_json_string_array(&input) {
+                    None => Ok(vint(0)),
+                    Some(parts) => {
+                        let mut bad = false;
+                        let mut i: usize = 0;
+                        while i < parts.len() {
+                            if parts[i].contains(&0) {
+                                bad = true;
+                            }
+                            i += 1;
+                        }
+                        if bad {
+                            Ok(vint(0))
+                        } else {
+                            let mut joined: Vec<u8> = Vec::new();
+                            let mut j: usize = 0;
+                            while j < parts.len() {
+                                if j > 0 {
+                                    joined.push(58);
+                                }
+                                joined.extend_from_slice(&parts[j]);
+                                j += 1;
+                            }
+                            self.env_descriptor_bytes(&joined)
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_958 => {
+                self.env_xdg_home("XDG_DATA_HOME", ".local/share")
+            }
+            sa_base::__INTERN_869 => {
+                self.env_xdg_home("XDG_CONFIG_HOME", ".config")
+            }
+            sa_base::__INTERN_913 => {
+                self.env_xdg_home("XDG_STATE_HOME", ".local/state")
+            }
+            sa_base::__INTERN_912 => {
+                self.env_xdg_home("XDG_CACHE_HOME", ".cache")
+            }
+            sa_base::__INTERN_1202 => {
+                self.env_xdg_dirs("XDG_DATA_DIRS",
+                                  "/usr/local/share/:/usr/share/")
+            }
+            sa_base::__INTERN_1103 => {
+                self.env_xdg_dirs("XDG_CONFIG_DIRS", "/etc/xdg")
+            }
+            sa_base::__INTERN_1872 => {
+                let h = self.ai(name, args, 0)?;
+                let cap = self.ai(name, args, 2)?;
+                if h != 1 {
+                    Ok(vint(2))
+                } else if cap < 0 {
+                    // original Bytes.create raises Invalid_argument
+                    Err(Flow::Runtime(String::from(
+                        "sa_io_read: negative capacity")))
+                } else {
+                    let bufv = self.av(name, args, 1)?;
+                    let mut buf: Vec<u8> = vec![0u8; cap as usize];
+                    let n = if cap == 0 {
+                        0
+                    } else {
+                        let r = unsafe {
+                            read(0, buf.as_mut_ptr(), cap as usize)
+                        };
+                        if r < 0 { 0 } else { r }
+                    };
+                    if n > 0 {
+                        let data = buf[0..n as usize].to_vec();
+                        self.mem_copy_in(&bufv, &data)?;
+                    }
+                    if args.len() > 3 {
+                        let outv = args[3].clone();
+                        self.store_i(&outv, PrimType::U64, n as i64)?;
+                    }
+                    Ok(vint(0))
+                }
+            }
+            sa_base::__INTERN_1458 => {
+                let h = self.ai(name, args, 0)?;
+                let len = self.ai(name, args, 2)?;
+                if h != 1 {
+                    Ok(vint(2))
+                } else if len < 0 {
+                    Err(Flow::Runtime(String::from(
+                        "sa_io_read_exact: negative length")))
+                } else {
+                    match read_exact_fd(0, len) {
+                        Some(data) => {
+                            let bufv = self.av(name, args, 1)?;
+                            self.mem_copy_in(&bufv, &data)?;
+                            Ok(vint(0))
+                        }
+                        None => Ok(vint(6)),
+                    }
+                }
+            }
+            sa_base::__INTERN_1075 => {
+                let h = self.ai(name, args, 0)?;
+                let maxb = self.ai(name, args, 1)?;
+                if h != 1 {
+                    Ok(vint(2))
+                } else {
+                    let mut buf: Vec<u8> = Vec::new();
+                    let mut done = false;
+                    while !done && (buf.len() as i64) < maxb {
+                        let mut one: Vec<u8> = vec![0u8];
+                        let n = unsafe {
+                            read(0, one.as_mut_ptr(), 1)
+                        };
+                        if n <= 0 {
+                            done = true;
+                        } else {
+                            buf.push(one[0]);
+                            if one[0] == 10 {
+                                done = true;
+                            }
+                        }
+                    }
+                    let hv = self.fmt_new(buf);
+                    let outv = self.av(name, args, 2)?;
+                    self.mem_store(&outv, PrimType::U64, &hv)?;
+                    Ok(vint(0))
+                }
+            }
+            sa_base::__INTERN_1372 => {
+                let h = self.ai(name, args, 0)?;
+                match self.fmt_buffers.get(&h) {
+                    Some(s) => {
+                        let s = s.clone();
+                        self.intern_text(&s)
+                    }
+                    None => Ok(null_ptr()),
+                }
+            }
+            sa_base::__INTERN_1457 => {
+                let h = self.ai(name, args, 0)?;
+                match self.fmt_buffers.get(&h) {
+                    Some(s) => Ok(vint(s.len() as i64)),
+                    None => Ok(vint(0)),
+                }
+            }
+            sa_base::__INTERN_1373 => {
+                let h = self.ai(name, args, 0)?;
+                self.fmt_buffers.remove(&h);
+                Ok(vint(0))
+            }
+            sa_base::__INTERN_1780 => {
+                let h = self.ai(name, args, 0)?;
+                if h >= 1 && h <= 3 {
+                    Ok(vint(0))
+                } else {
+                    Ok(vint(2))
+                }
+            }
+            sa_base::__INTERN_1781 => Ok(vint(0)),
+            sa_base::__INTERN_1459 => {
+                let h = self.ai(name, args, 0)?;
+                let count = self.ai(name, args, 2)?;
+                let stride = self.ai(name, args, 3)?;
+                if h < 1 || h > 3 || stride < 16 {
+                    Ok(vint(2))
+                } else {
+                    let base = self.av(name, args, 1)?;
+                    let mut i: i64 = 0;
+                    while i < count {
+                        let off = i * stride;
+                        let len2 = self.load_u64_at(&base, off + 8)?;
+                        let pv = self.load_ptr_at(&base, off)?;
+                        let data = self.bytes_of_ptr(&pv, len2)?;
+                        if h == 2 {
+                            self.out_bytes(&data, false);
+                        } else if h == 3 {
+                            self.out_bytes(&data, true);
+                        }
+                        // h == 1: original writes nowhere
+                        i += 1;
+                    }
+                    Ok(vint(0))
+                }
+            }
+            sa_base::__INTERN_829 => {
+                let h = self.ai(name, args, 0)?;
+                let base_len = self.ai(name, args, 2)?;
+                let count = self.ai(name, args, 4)?;
+                if h < 1 || h > 3 {
+                    Ok(vint(6))
+                } else {
+                    match self.bytes_arg(name, args, 1, 2) {
+                        Err(_) => Ok(vint(6)),
+                        Ok(base) => {
+                            let pairs = self.av(name, args, 3)?;
+                            let mut i: i64 = 0;
+                            let mut failed = false;
+                            while i < count && !failed {
+                                let lo_r =
+                                    self.load_u64_at(&pairs, i * 16);
+                                let hi_r = self.load_u64_at(
+                                    &pairs, i * 16 + 8);
+                                match (lo_r, hi_r) {
+                                    (Ok(lo0), Ok(hi0)) => {
+                                        let lo =
+                                            if lo0 < 0 { 0 } else { lo0 };
+                                        let hi = if hi0 > base_len {
+                                            base_len
+                                        } else {
+                                            hi0
+                                        };
+                                        if lo < hi {
+                                            let data = base
+                                                [lo as usize
+                                                 ..hi as usize]
+                                                .to_vec();
+                                            if h == 2 {
+                                                self.out_bytes(
+                                                    &data, false);
+                                            } else if h == 3 {
+                                                self.out_bytes(
+                                                    &data, true);
+                                            }
+                                        }
+                                    }
+                                    _ => failed = true,
+                                }
+                                i += 1;
+                            }
+                            if failed {
+                                Ok(vint(6))
+                            } else {
+                                Ok(vint(0))
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_844 | sa_base::__INTERN_714
+            | sa_base::__INTERN_291 | sa_base::__INTERN_477 => {
+                let has_cwd = name == sa_base::__INTERN_291
+                    || name == sa_base::__INTERN_477;
+                let is_run = name == sa_base::__INTERN_844
+                    || name == sa_base::__INTERN_291;
+                let alen = self.ai(name, args, 1)?;
+                let out_i = if has_cwd { 4 } else { 2 };
+                let outv = self.av(name, args, out_i)?;
+                self.store_i(&outv, PrimType::U64, 0)?;
+                let argv_v = self.av(name, args, 0)?;
+                match self.parse_argv(&argv_v, alen) {
+                    Err(_) => Ok(vint(6)),
+                    Ok(argv) => {
+                        if argv.is_empty() {
+                            return Ok(vint(1));
+                        }
+                        let mut opts = proc_opts_empty();
+                        if has_cwd {
+                            match self.bytes_arg(name, args, 2, 3) {
+                                Ok(c) => opts.cwd = Some(c),
+                                Err(_) => return Ok(vint(6)),
+                            }
+                        }
+                        let mode = if is_run { 1 } else { 0 };
+                        match self.proc_spawn_common(&argv, &opts, mode) {
+                            Err(e) => Ok(vint(self.fs_err(e))),
+                            Ok(h) => {
+                                if is_run {
+                                    match self.proc_do_wait(h) {
+                                        Ok(_) => {}
+                                        Err(e) => {
+                                            return Ok(
+                                                vint(self.fs_err(e)));
+                                        }
+                                    }
+                                }
+                                match self.store_i(&outv, PrimType::U64,
+                                                   h) {
+                                    Ok(()) => Ok(vint(0)),
+                                    Err(_) => Ok(vint(6)),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_845
+            | sa_base::__INTERN_664
+            | sa_base::__INTERN_441
+            | sa_base::__INTERN_740 => {
+                let has_cwd = name.ends_with("_cwd");
+                let bidi = name.contains("bidi");
+                let alen = self.ai(name, args, 1)?;
+                let base_i = if has_cwd { 4 } else { 2 };
+                let n_out = if bidi { 4 } else { 3 };
+                let mut k: usize = 0;
+                while k < n_out {
+                    let ov = self.av(name, args, base_i + k)?;
+                    self.store_i(&ov, PrimType::U64, 0)?;
+                    k += 1;
+                }
+                let argv_v = self.av(name, args, 0)?;
+                match self.parse_argv(&argv_v, alen) {
+                    Err(_) => Ok(vint(6)),
+                    Ok(argv) => {
+                        if argv.is_empty() {
+                            return Ok(vint(1));
+                        }
+                        let mut opts = proc_opts_empty();
+                        if has_cwd {
+                            match self.bytes_arg(name, args, 2, 3) {
+                                Ok(c) => opts.cwd = Some(c),
+                                Err(_) => return Ok(vint(6)),
+                            }
+                        }
+                        let mode = if bidi { 2 } else { 1 };
+                        match self.proc_spawn_common(&argv, &opts, mode) {
+                            Err(e) => Ok(vint(self.fs_err(e))),
+                            Ok(h) => {
+                                let st = self.proc_procs.get(&h)
+                                    .unwrap().clone();
+                                let ov = self.av(name, args, base_i)?;
+                                if self.store_i(&ov, PrimType::U64, h)
+                                    .is_err() {
+                                    return Ok(vint(6));
+                                }
+                                let mut idx = base_i + 1;
+                                if bidi {
+                                    if st.pin >= 0 {
+                                        let fh = self.alloc_file(
+                                            st.pin, Vec::new());
+                                        let ov =
+                                            self.av(name, args, idx)?;
+                                        if self.store_i(
+                                            &ov, PrimType::U64, fh)
+                                            .is_err() {
+                                            return Ok(vint(6));
+                                        }
+                                    }
+                                    idx += 1;
+                                }
+                                if st.pout >= 0 {
+                                    let fh = self.alloc_file(
+                                        st.pout, Vec::new());
+                                    let ov = self.av(name, args, idx)?;
+                                    if self.store_i(&ov, PrimType::U64,
+                                                    fh).is_err() {
+                                        return Ok(vint(6));
+                                    }
+                                }
+                                idx += 1;
+                                if st.perr >= 0 {
+                                    let fh = self.alloc_file(
+                                        st.perr, Vec::new());
+                                    let ov = self.av(name, args, idx)?;
+                                    if self.store_i(&ov, PrimType::U64,
+                                                    fh).is_err() {
+                                        return Ok(vint(6));
+                                    }
+                                }
+                                Ok(vint(0))
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_514 => {
+                let h = self.ai(name, args, 0)?;
+                let outv = self.av(name, args, 1)?;
+                self.store_i(&outv, PrimType::U32, 0)?;
+                match self.proc_procs.get(&h) {
+                    None => Ok(vint(2)),
+                    Some(st) => {
+                        let pid = st.pid;
+                        self.store_i(&outv, PrimType::U32, pid)?;
+                        Ok(vint(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_415 | sa_base::__INTERN_1038
+            | sa_base::__INTERN_1387 | sa_base::__INTERN_1174 => {
+                let h0 = self.ai(name, args, 0)?;
+                let raw_mode = name.ends_with("_raw");
+                let h = if name.contains(sa_base::__INTERN_1356) {
+                    match self.proc_pidfds.get(&h0) {
+                        Some(h) => *h,
+                        None => return Ok(vint(2)),
+                    }
+                } else {
+                    h0
+                };
+                if !self.proc_procs.contains_key(&h) {
+                    return Ok(vint(2));
+                }
+                let outv = self.av(name, args, 1)?;
+                self.proc_wait_common(h, raw_mode, &outv)
+            }
+            sa_base::__INTERN_1037 | sa_base::__INTERN_846
+            | sa_base::__INTERN_1173 | sa_base::__INTERN_926 => {
+                let h0 = self.ai(name, args, 0)?;
+                let raw_mode = name.ends_with("_raw");
+                let h = if name.contains(sa_base::__INTERN_1356) {
+                    match self.proc_pidfds.get(&h0) {
+                        Some(h) => *h,
+                        None => return Ok(vint(2)),
+                    }
+                } else {
+                    h0
+                };
+                if !self.proc_procs.contains_key(&h) {
+                    return Ok(vint(2));
+                }
+                let readyv = self.av(name, args, 1)?;
+                let outv = self.av(name, args, 2)?;
+                self.proc_try_wait_common(h, raw_mode, &readyv, &outv)
+            }
+            sa_base::__INTERN_1281 | sa_base::__INTERN_210
+            | sa_base::__INTERN_535 => {
+                let h0 = self.ai(name, args, 0)?;
+                let h = if name == sa_base::__INTERN_535 {
+                    match self.proc_pidfds.get(&h0) {
+                        Some(h) => *h,
+                        None => return Ok(vint(2)),
+                    }
+                } else {
+                    h0
+                };
+                let st = match self.proc_procs.get(&h) {
+                    Some(s) => s.clone(),
+                    None => return Ok(vint(2)),
+                };
+                if name == sa_base::__INTERN_210 {
+                    if st.pgid < 0 {
+                        return Ok(vint(2));
+                    }
+                    let rc = unsafe { kill(-(st.pgid as i32), 9) };
+                    if rc < 0 && host_errno() != 3 {
+                        let e = host_errno();
+                        return Ok(vint(self.fs_err(e)));
+                    }
+                    let _ = self.proc_do_wait(h);
+                    Ok(vint(0))
+                } else if name == sa_base::__INTERN_535 {
+                    // original: no ESRCH tolerance, no wait
+                    if unsafe { kill(st.pid as i32, 9) } < 0 {
+                        let e = host_errno();
+                        Ok(vint(self.fs_err(e)))
+                    } else {
+                        Ok(vint(0))
+                    }
+                } else {
+                    let rc = unsafe { kill(st.pid as i32, 9) };
+                    if rc < 0 && host_errno() != 3 {
+                        let e = host_errno();
+                        return Ok(vint(self.fs_err(e)));
+                    }
+                    let _ = self.proc_do_wait(h);
+                    Ok(vint(0))
+                }
+            }
+            sa_base::__INTERN_882
+            | sa_base::__INTERN_125
+            | sa_base::__INTERN_474 => {
+                let h0 = self.ai(name, args, 0)?;
+                let signum = self.ai(name, args, 1)?;
+                let h = if name == sa_base::__INTERN_474 {
+                    match self.proc_pidfds.get(&h0) {
+                        Some(h) => *h,
+                        None => return Ok(vint(2)),
+                    }
+                } else {
+                    h0
+                };
+                let st = match self.proc_procs.get(&h) {
+                    Some(s) => s.clone(),
+                    None => return Ok(vint(2)),
+                };
+                let target = if name
+                    == sa_base::__INTERN_125 {
+                    if st.pgid < 0 {
+                        return Ok(vint(2));
+                    }
+                    -(st.pgid as i32)
+                } else {
+                    st.pid as i32
+                };
+                if unsafe { kill(target, signum as i32) } < 0 {
+                    let e = host_errno();
+                    Ok(vint(self.fs_err(e)))
+                } else {
+                    Ok(vint(0))
+                }
+            }
+            sa_base::__INTERN_1216 | sa_base::__INTERN_440 => {
+                let h = self.ai(name, args, 0)?;
+                let outv = self.av(name, args, 1)?;
+                self.store_i(&outv, PrimType::U64, 0)?;
+                let st = match self.proc_procs.get(&h) {
+                    Some(s) => s.clone(),
+                    None => return Ok(vint(2)),
+                };
+                let pf = if st.pidfd >= 0 {
+                    st.pidfd
+                } else {
+                    let pf = self.fs_next;
+                    self.fs_next += 1;
+                    self.proc_pidfds.insert(pf, h);
+                    if let Some(s) = self.proc_procs.get_mut(&h) {
+                        s.pidfd = pf;
+                    }
+                    pf
+                };
+                if name == sa_base::__INTERN_440 {
+                    if let Some(s) = self.proc_procs.get_mut(&h) {
+                        s.pidfd = -1;
+                    }
+                }
+                self.store_i(&outv, PrimType::U64, pf)?;
+                Ok(vint(0))
+            }
+            sa_base::__INTERN_663 => {
+                let raw = self.ai(name, args, 0)?;
+                Ok(vint(proc_exit_code_of_raw(raw)))
+            }
+            sa_base::__INTERN_577 => {
+                let raw = self.ai(name, args, 0)?;
+                Ok(vint(proc_signal_of_raw(raw)))
+            }
+            sa_base::__INTERN_412 => {
+                let raw = self.ai(name, args, 0)?;
+                let lo = raw & 0x7F;
+                Ok(vint(if lo != 0 && lo != 0x7F && raw & 0x80 != 0 {
+                    1
+                } else {
+                    0
+                }))
+            }
+            sa_base::__INTERN_330 => {
+                let raw = self.ai(name, args, 0)?;
+                Ok(vint(proc_stopped_of_raw(raw)))
+            }
+            sa_base::__INTERN_475 => {
+                let raw = self.ai(name, args, 0)?;
+                Ok(vint(if raw == 0xFFFF { 1 } else { 0 }))
+            }
+            sa_base::__INTERN_386
+            | sa_base::__INTERN_881 => {
+                let h = self.ai(name, args, 0)?;
+                let cap = self.ai(name, args, 2)?;
+                if !self.proc_procs.contains_key(&h) {
+                    return Ok(vint(2));
+                }
+                let bufv = self.av(name, args, 1)?;
+                let outv = self.av(name, args, 3)?;
+                let which =
+                    if name == sa_base::__INTERN_386 {
+                        0
+                    } else {
+                        1
+                    };
+                self.proc_read_pipe(h, which, &bufv, cap, &outv)
+            }
+            sa_base::__INTERN_843
+            | sa_base::__INTERN_247 => {
+                let has_cwd =
+                    name == sa_base::__INTERN_247;
+                let alen = self.ai(name, args, 1)?;
+                let code_i = if has_cwd { 4 } else { 2 };
+                let codev = self.av(name, args, code_i)?;
+                let outov = self.av(name, args, code_i + 1)?;
+                let outev = self.av(name, args, code_i + 2)?;
+                self.store_i(&codev, PrimType::I32, 0)?;
+                self.store_i(&outov, PrimType::U64, 0)?;
+                self.store_i(&outev, PrimType::U64, 0)?;
+                let argv_v = self.av(name, args, 0)?;
+                match self.parse_argv(&argv_v, alen) {
+                    Err(_) => Ok(vint(6)),
+                    Ok(argv) => {
+                        if argv.is_empty() {
+                            return Ok(vint(1));
+                        }
+                        let mut opts = proc_opts_empty();
+                        if has_cwd {
+                            match self.bytes_arg(name, args, 2, 3) {
+                                Ok(c) => opts.cwd = Some(c),
+                                Err(_) => return Ok(vint(6)),
+                            }
+                        }
+                        match self.proc_spawn_common(&argv, &opts, 1) {
+                            Err(e) => Ok(vint(self.fs_err(e))),
+                            Ok(h) => {
+                                let st = self.proc_procs.get(&h)
+                                    .unwrap().clone();
+                                // original reads stdout to EOF,
+                                // then stderr (deadlock shape kept)
+                                let out_s = read_all_pipe(st.pout);
+                                let err_s = read_all_pipe(st.perr);
+                                match self.proc_do_wait(h) {
+                                    Err(e) => {
+                                        Ok(vint(self.fs_err(e)))
+                                    }
+                                    Ok(raw) => {
+                                        let r = self.store_i(
+                                            &codev, PrimType::I32, raw);
+                                        if r.is_err() {
+                                            return Ok(vint(6));
+                                        }
+                                        let ho = self.fmt_new(out_s);
+                                        if self.mem_store(
+                                            &outov, PrimType::U64, &ho)
+                                            .is_err() {
+                                            return Ok(vint(6));
+                                        }
+                                        let he = self.fmt_new(err_s);
+                                        if self.mem_store(
+                                            &outev, PrimType::U64, &he)
+                                            .is_err() {
+                                            return Ok(vint(6));
+                                        }
+                                        self.proc_procs.remove(&h);
+                                        Ok(vint(0))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_248 => {
+                let alen = self.ai(name, args, 1)?;
+                let argv_v = self.av(name, args, 0)?;
+                match self.parse_argv(&argv_v, alen) {
+                    Err(_) => Ok(vint(6)),
+                    Ok(argv) => {
+                        if argv.is_empty() {
+                            return Ok(vint(1));
+                        }
+                        let opts = match self.command_ext_opts(name, args, 5) {
+                            Ok(o) => o,
+                            Err(_) => return Ok(vint(6)),
+                        };
+                        match self.proc_spawn_common(&argv, &opts, 0) {
+                            Err(e) => Ok(vint(self.fs_err(e))),
+                            Ok(h) => {
+                                match self.proc_do_wait(h) {
+                                    Err(e) => {
+                                        Ok(vint(self.fs_err(e)))
+                                    }
+                                    Ok(raw) => {
+                                        self.proc_procs.remove(&h);
+                                        Ok(vint(
+                                            proc_exit_code_of_raw(raw)))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_712 => {
+                let h = self.ai(name, args, 0)?;
+                if self.proc_pidfds.contains_key(&h) {
+                    self.proc_pidfds.remove(&h);
+                    return Ok(vint(0));
+                }
+                match self.proc_procs.get(&h) {
+                    None => Ok(vint(2)),
+                    Some(st) => {
+                        let st = st.clone();
+                        if st.pin >= 0 {
+                            unsafe { close(st.pin) };
+                        }
+                        if st.pout >= 0 {
+                            unsafe { close(st.pout) };
+                        }
+                        if st.perr >= 0 {
+                            unsafe { close(st.perr) };
+                        }
+                        if st.pidfd >= 0 {
+                            self.proc_pidfds.remove(&st.pidfd);
+                        }
+                        self.proc_procs.remove(&h);
+                        Ok(vint(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_711 => {
+                Err(Flow::Panic(134, String::from("abort")))
+            }
+            sa_base::__INTERN_713
+            | sa_base::__INTERN_615
+            | sa_base::__INTERN_389
+            | sa_base::__INTERN_476
+            | sa_base::__INTERN_414
+            | sa_base::__INTERN_274
+            | sa_base::__INTERN_413
+            | sa_base::__INTERN_358
+            | sa_base::__INTERN_241
+            | sa_base::__INTERN_448
+            | sa_base::__INTERN_388
+            | sa_base::__INTERN_259
+            | sa_base::__INTERN_447
+            | sa_base::__INTERN_387
+            | sa_base::__INTERN_258 => {
+                self.command_ext_arm(name, args)
+            }
+            sa_base::__INTERN_899 => {
+                Ok(vint(unsafe { getpid() } as i64))
+            }
+            _ => self.call_r7_inner_part4(name, args),
+        }
+    }
+}

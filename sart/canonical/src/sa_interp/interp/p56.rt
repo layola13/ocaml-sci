@@ -1,0 +1,217 @@
+// sart round17 line5 regen: sa_interp::interp piece 56/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+pub fn r9_mp_param(hv: &Vec<u8>, key: &[u8]) -> Option<Vec<u8>> {
+    let mut pat = key.to_vec();
+    pat.extend_from_slice(b"=\"");
+    let pos = r9_find(hv, &pat, 0);
+    if pos < 0 {
+        return None;
+    }
+    let start = pos as usize + pat.len();
+    let mut i = start;
+    let mut o: Vec<u8> = Vec::new();
+    while i < hv.len() && hv[i] != b'"' {
+        if hv[i] == b'\\' && i + 1 < hv.len() {
+            i += 1;
+        }
+        o.push(hv[i]);
+        i += 1;
+    }
+    Some(o)
+}
+
+pub fn r9_tui_render(s: &R9Tui) -> Vec<u8> {
+    let mut o: Vec<u8> = Vec::new();
+    let mut y: i64 = 0;
+    while y < s.rows {
+        o.extend_from_slice(
+            format!("\x1b[{};1H", y + 1).as_bytes());
+        let mut x: i64 = 0;
+        let mut cur_fg: u32 = 0;
+        let mut cur_at: u32 = 0;
+        while x < s.cols {
+            let (cp, fg, _bg, at) = s.cells[(y * s.cols + x) as usize];
+            if fg != cur_fg || at != cur_at {
+                if fg == 0 && at == 0 {
+                    o.extend_from_slice(b"\x1b[0m");
+                } else {
+                    let mut seq = String::from("\x1b[0");
+                    if at & 1 != 0 {
+                        seq.push_str(";1");
+                    }
+                    if fg != 0 {
+                        seq.push_str(&format!(";38;2;{};{};{}",
+                            (fg >> 16) & 255, (fg >> 8) & 255, fg & 255));
+                    }
+                    seq.push('m');
+                    o.extend_from_slice(seq.as_bytes());
+                }
+                cur_fg = fg;
+                cur_at = at;
+            }
+            if cp < 128 {
+                o.push(cp as u8);
+            } else if let Some(ch) = char::from_u32(cp) {
+                let mut buf = [0u8; 4];
+                o.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+            } else {
+                o.push(b'?');
+            }
+            x += 1;
+        }
+        if cur_fg != 0 || cur_at != 0 {
+            o.extend_from_slice(b"\x1b[0m");
+        }
+        y += 1;
+    }
+    o
+}
+
+pub fn r9_parse_iso_ms(text: &Vec<u8>) -> Option<i64> {
+    // YYYY-MM-DD[T ]HH:MM:SS(.fff)?(Z|+HH:MM|-HH:MM)?
+    let s = String::from_utf8_lossy(text).to_string();
+    let b = s.as_bytes();
+    if b.len() < 19 {
+        return None;
+    }
+    let num = |a: usize, n: usize| -> Option<i64> {
+        let mut v: i64 = 0;
+        let mut i = 0;
+        while i < n {
+            let c = b[a + i];
+            if c < b'0' || c > b'9' {
+                return None;
+            }
+            v = v * 10 + (c - b'0') as i64;
+            i += 1;
+        }
+        Some(v)
+    };
+    let y = num(0, 4)?;
+    if b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+    let mo = num(5, 2)?;
+    let d = num(8, 2)?;
+    if b[10] != b'T' && b[10] != b' ' {
+        return None;
+    }
+    let h = num(11, 2)?;
+    if b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let mi = num(14, 2)?;
+    let sec = num(17, 2)?;
+    let mut idx: usize = 19;
+    let mut milli: i64 = 0;
+    if idx < b.len() && b[idx] == b'.' {
+        idx += 1;
+        let start = idx;
+        while idx < b.len() && b[idx] >= b'0' && b[idx] <= b'9' {
+            idx += 1;
+        }
+        let digits = idx - start;
+        if digits == 0 {
+            return None;
+        }
+        let mut v: i64 = 0;
+        let mut i = 0;
+        while i < std::cmp::min(digits, 3) {
+            v = v * 10 + (b[start + i] - b'0') as i64;
+            i += 1;
+        }
+        while i < 3 {
+            v *= 10;
+            i += 1;
+        }
+        milli = v;
+    }
+    let mut offset_ms: i64 = 0;
+    if idx < b.len() {
+        if b[idx] == b'Z' {
+            idx += 1;
+        } else if b[idx] == b'+' || b[idx] == b'-' {
+            let sign = if b[idx] == b'-' { -1 } else { 1 };
+            if idx + 6 > b.len() {
+                return None;
+            }
+            let oh = num(idx + 1, 2)?;
+            if b[idx + 3] != b':' {
+                return None;
+            }
+            let om = num(idx + 4, 2)?;
+            offset_ms = sign * (oh * 3600000 + om * 60000);
+            idx += 6;
+        } else {
+            return None;
+        }
+    }
+    if idx != b.len() {
+        return None;
+    }
+    // days from civil (Hinnant)
+    let yy = if mo <= 2 { y - 1 } else { y };
+    let era = yy.div_euclid(400);
+    let yoe = yy - era * 400;
+    let mp = if mo > 2 { mo - 3 } else { mo + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    Some(days * 86400000 + h * 3600000 + mi * 60000 + sec * 1000
+         + milli - offset_ms)
+}
+
+// sart round10 thread4: run-remainder semantic fixes, dispatched
+// before round9 part 36 (call_builtin_r10s in 22_interp). Each arm
+// mirrors sart-wt lib/interp.ml (+ quic_stubs.c / unix_stubs.c /
+// tui.ml via 38_tui_r10) where part 36 diverged:
+//  b64dec wrote a fmt handle instead of out bytes+len (285/304);
+//  dtls ctx bad cert files -5 not -22 (258); quic/http3 assumed
+//  missing libs: with libs present constructors succeed, bogus
+//  handles -22, capabilities reason always present (258/287/718/
+//  719); multipart bare-boundary content-type (270); time
+//  parse_iso date-only + offset range, format_utc fmt 0..3,
+//  iso pad_num sign, sa_time_utc_now missing (273/278);
+//  global_u64_get missing key 3 (307); term handles 1/2/3 =
+//  stdin/out/err, bogus 999 -> 2 (308); setitimer negative -22
+//  (461); uuid read /dev/urandom to EOF hang (640); growvec /
+//  num_checked / unicode panics are Panic_exn (rc 128+code&127,
+//  bare "PANIC: code=..") not Runtime (702).
+// Declared approximations: quic conn/session are registry models
+// (no wire protocol; listen validates cert files, no UDP bind;
+// stream/h3 data plane returns -11/no-data shapes), unicode
+// normalize identity after UTF-8 validation (UAX#15 tables not
+// ported, as in part 36). Default immutable; let mut for state.
+
+#[derive(Clone, Drop)]
+pub struct R10SState {
+    pub quic: HashMap<(i64, i64), i64>,
+    pub tuis: HashMap<(i64, i64), R10STui>,
+    pub term_sessions: HashMap<(i64, i64), i64>,
+}
+
+pub static R10S: std::sync::LazyLock<std::sync::Mutex<R10SState>> =
+    std::sync::LazyLock::new(|| {
+        std::sync::Mutex::new(R10SState {
+            quic: HashMap::new(),
+            tuis: HashMap::new(),
+            term_sessions: HashMap::new(),
+        })
+    });
+
+pub fn r10_quic_sup() -> bool {
+    let (ng, nh, g, _r) = r9_quic_probe();
+    ng && nh && g
+}

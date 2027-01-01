@@ -1,0 +1,622 @@
+// sart round17 line5 regen: sa_interp::interp piece 13/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+pub fn toml_split_path(path: &Vec<u8>) -> Vec<Vec<u8>> {
+    let n = path.len() as i64;
+    let mut segs: Vec<Vec<u8>> = Vec::new();
+    let mut i: i64 = 0;
+    while i < n {
+        let c = path[i as usize];
+        if c == 46 {
+            i += 1;
+        } else if c == 34 || c == 39 {
+            let quote = c;
+            let start = i + 1;
+            let mut j = start;
+            while j < n && path[j as usize] != quote { j += 1; }
+            segs.push(bsub(path, start, j));
+            i = if j < n { j + 1 } else { j };
+        } else {
+            let start = i;
+            while i < n && path[i as usize] != 46 { i += 1; }
+            segs.push(bsub(path, start, i));
+        }
+    }
+    segs
+}
+
+pub fn toml_parse_index(seg: &Vec<u8>) -> Option<i64> {
+    let n = seg.len();
+    let mut i: usize = 0;
+    if n > 0 && seg[0] == 43 { i = 1; }
+    if i >= n { return None; }
+    let mut acc: i64 = 0;
+    while i < n {
+        let c = seg[i];
+        if !is_digit_b(c) { return None; }
+        let d = (c - 48) as i64;
+        if acc > (i64::MAX - d) / 10 { return None; }
+        acc = acc * 10 + d;
+        i += 1;
+    }
+    Some(acc)
+}
+
+pub fn yaml_parse_index(seg: &Vec<u8>) -> Option<i64> {
+    if seg.is_empty() { return None; }
+    let mut i: usize = 0;
+    while i < seg.len() {
+        if !is_digit_b(seg[i]) { return None; }
+        i += 1;
+    }
+    parse_i64_text(seg)
+}
+
+// ---- toml parser (2010-2716) ----
+
+#[derive(Clone, Drop)]
+pub struct TomlParser {
+    pub src: Vec<u8>,
+    pub pos: i64,
+}
+
+impl Interp {
+    pub fn toml_fail(&self, p: &TomlParser, dup: bool, msg: &Vec<u8>)
+        -> Vec<u8> {
+        let n = p.src.len() as i64;
+        let upto = if p.pos < n { p.pos } else { n };
+        let mut line: i64 = 1;
+        let mut col: i64 = 1;
+        let mut i: i64 = 0;
+        while i < upto {
+            if p.src[i as usize] == 10 {
+                line += 1;
+                col = 1;
+            } else {
+                col += 1;
+            }
+            i += 1;
+        }
+        let kind = if dup { "duplicate key" } else { "syntax error" };
+        format!("toml: {} ({}) at line {}, col {}",
+                kind, String::from_utf8_lossy(msg), line, col)
+            .into_bytes()
+    }
+
+    pub fn toml_peek(&self, p: &TomlParser) -> Option<u8> {
+        if p.pos < p.src.len() as i64 {
+            Some(p.src[p.pos as usize])
+        } else {
+            None
+        }
+    }
+
+    pub fn toml_skip_inline_ws(&self, p: &mut TomlParser) {
+        while p.pos < p.src.len() as i64 {
+            let c = p.src[p.pos as usize];
+            if c == 32 || c == 9 { p.pos += 1; } else { break; }
+        }
+    }
+
+    pub fn toml_skip_comment(&self, p: &mut TomlParser) {
+        if self.toml_peek(p) == Some(35) {
+            while p.pos < p.src.len() as i64
+                && p.src[p.pos as usize] != 10 {
+                p.pos += 1;
+            }
+        }
+    }
+
+    pub fn toml_skip_trivia(&self, p: &mut TomlParser) {
+        loop {
+            if p.pos >= p.src.len() as i64 { break; }
+            let c = p.src[p.pos as usize];
+            if c == 32 || c == 9 || c == 10 || c == 13 {
+                p.pos += 1;
+            } else if c == 35 {
+                self.toml_skip_comment(p);
+            } else {
+                break;
+            }
+        }
+    }
+
+    pub fn toml_expect_eol(&self, p: &mut TomlParser)
+        -> Result<(), Vec<u8>> {
+        self.toml_skip_inline_ws(p);
+        self.toml_skip_comment(p);
+        if p.pos < p.src.len() as i64 {
+            if p.src[p.pos as usize] == 13 { p.pos += 1; }
+            if p.pos < p.src.len() as i64
+                && p.src[p.pos as usize] == 10 {
+                p.pos += 1;
+            } else {
+                return Err(self.toml_fail(p, false,
+                                          &bs("expected end of line")));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn toml_parse_escape(&self, p: &mut TomlParser,
+                         buf: &mut Vec<u8>) -> Result<(), Vec<u8>> {
+        let c = match self.toml_peek(p) {
+            None => return Err(self.toml_fail(p, false,
+                                              &bs("dangling escape"))),
+            Some(c) => c,
+        };
+        p.pos += 1;
+        match c {
+            98 => buf.push(8),
+            116 => buf.push(9),
+            110 => buf.push(10),
+            102 => buf.push(12),
+            114 => buf.push(13),
+            34 => buf.push(34),
+            92 => buf.push(92),
+            101 => buf.push(27),
+            117 | 85 => {
+                let digits: i64 = if c == 117 { 4 } else { 8 };
+                if p.pos + digits > p.src.len() as i64 {
+                    return Err(self.toml_fail(
+                        p, false, &bs("short unicode escape")));
+                }
+                let hex = bsub(&p.src, p.pos, p.pos + digits);
+                let mut cp: i64 = 0;
+                let mut i: usize = 0;
+                let mut bad = false;
+                while i < hex.len() {
+                    let h = hex_val_b(hex[i]);
+                    if h < 0 { bad = true; } else { cp = cp * 16 + h; }
+                    i += 1;
+                }
+                if bad {
+                    return Err(self.toml_fail(
+                        p, false, &bs("bad unicode escape")));
+                }
+                p.pos += digits;
+                if cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) {
+                    return Err(self.toml_fail(
+                        p, false, &bs("invalid unicode scalar")));
+                }
+                add_utf8(buf, cp);
+            }
+            _ => return Err(self.toml_fail(p, false,
+                                           &bs("unknown escape"))),
+        }
+        Ok(())
+    }
+
+    pub fn toml_starts_with(&self, p: &TomlParser, s: &Vec<u8>) -> bool {
+        let m = s.len() as i64;
+        p.pos + m <= p.src.len() as i64
+            && bsub(&p.src, p.pos, p.pos + m) == *s
+    }
+
+    pub fn toml_parse_basic_string(&self, p: &mut TomlParser,
+                               multiline: bool)
+        -> Result<Vec<u8>, Vec<u8>> {
+        let mut buf: Vec<u8> = Vec::new();
+        if multiline {
+            if self.toml_peek(p) == Some(13) { p.pos += 1; }
+            if self.toml_peek(p) == Some(10) { p.pos += 1; }
+        }
+        loop {
+            let c = match self.toml_peek(p) {
+                None => return Err(self.toml_fail(
+                    p, false, &bs("unterminated string"))),
+                Some(c) => c,
+            };
+            if multiline && self.toml_starts_with(p, &bs("\"\"\"")) {
+                p.pos += 3;
+                let mut extra = 0;
+                while extra < 2 && self.toml_peek(p) == Some(34) {
+                    buf.push(34);
+                    p.pos += 1;
+                    extra += 1;
+                }
+                return Ok(buf);
+            } else if !multiline && c == 34 {
+                p.pos += 1;
+                return Ok(buf);
+            } else if !multiline && c == 10 {
+                return Err(self.toml_fail(p, false,
+                                          &bs("newline in string")));
+            } else if c == 92 {
+                p.pos += 1;
+                let mut trimmed = false;
+                if multiline {
+                    let mut q = p.pos;
+                    let mut saw_ws = false;
+                    while q < p.src.len() as i64 {
+                        let w = p.src[q as usize];
+                        if w == 32 || w == 9 || w == 10 || w == 13 {
+                            saw_ws = true;
+                            q += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if saw_ws {
+                        p.pos = q;
+                        trimmed = true;
+                    }
+                }
+                if !trimmed {
+                    self.toml_parse_escape(p, &mut buf)?;
+                }
+            } else {
+                buf.push(c);
+                p.pos += 1;
+            }
+        }
+    }
+
+    pub fn toml_parse_literal_string(&self, p: &mut TomlParser,
+                                 multiline: bool)
+        -> Result<Vec<u8>, Vec<u8>> {
+        let mut buf: Vec<u8> = Vec::new();
+        if multiline {
+            if self.toml_peek(p) == Some(13) { p.pos += 1; }
+            if self.toml_peek(p) == Some(10) { p.pos += 1; }
+        }
+        loop {
+            let c = match self.toml_peek(p) {
+                None => return Err(self.toml_fail(
+                    p, false, &bs("unterminated literal string"))),
+                Some(c) => c,
+            };
+            if multiline && self.toml_starts_with(p, &bs("'''")) {
+                p.pos += 3;
+                let mut extra = 0;
+                while extra < 2 && self.toml_peek(p) == Some(39) {
+                    buf.push(39);
+                    p.pos += 1;
+                    extra += 1;
+                }
+                return Ok(buf);
+            } else if !multiline && c == 39 {
+                p.pos += 1;
+                return Ok(buf);
+            } else if !multiline && c == 10 {
+                return Err(self.toml_fail(
+                    p, false, &bs("newline in literal string")));
+            } else {
+                buf.push(c);
+                p.pos += 1;
+            }
+        }
+    }
+
+    pub fn toml_parse_key_segment(&self, p: &mut TomlParser)
+        -> Result<Vec<u8>, Vec<u8>> {
+        self.toml_skip_inline_ws(p);
+        match self.toml_peek(p) {
+            None => Err(self.toml_fail(p, false, &bs(sa_base::__INTERN_2176))),
+            Some(34) => {
+                p.pos += 1;
+                self.toml_parse_basic_string(p, false)
+            }
+            Some(39) => {
+                p.pos += 1;
+                self.toml_parse_literal_string(p, false)
+            }
+            Some(_) => {
+                let start = p.pos;
+                while p.pos < p.src.len() as i64 {
+                    let c = p.src[p.pos as usize];
+                    if (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+                        || is_digit_b(c) || c == 95 || c == 45 {
+                        p.pos += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if p.pos == start {
+                    return Err(self.toml_fail(p, false,
+                                              &bs(sa_base::__INTERN_2176)));
+                }
+                Ok(bsub(&p.src, start, p.pos))
+            }
+        }
+    }
+
+    pub fn toml_parse_dotted_key(&self, p: &mut TomlParser)
+        -> Result<Vec<Vec<u8>>, Vec<u8>> {
+        let mut segs: Vec<Vec<u8>> = Vec::new();
+        loop {
+            let seg = self.toml_parse_key_segment(p)?;
+            segs.push(seg);
+            self.toml_skip_inline_ws(p);
+            if self.toml_peek(p) == Some(46) {
+                p.pos += 1;
+            } else {
+                break;
+            }
+        }
+        Ok(segs)
+    }
+
+    pub fn toml_descend(&self, p: &TomlParser, v: i64)
+        -> Result<i64, Vec<u8>> {
+        let node = self.tpool[v as usize].clone();
+        if node.kind == 7 {
+            if node.created == 3 {
+                return Err(self.toml_fail(
+                    p, false, &bs("cannot extend an inline table")));
+            }
+            Ok(v)
+        } else if node.kind == 6 && node.aot {
+            if node.a.is_empty() {
+                return Err(self.toml_fail(
+                    p, false, &bs(sa_base::__INTERN_1824)));
+            }
+            let last = node.a[node.a.len() - 1];
+            if self.tpool[last as usize].kind == 7 {
+                Ok(last)
+            } else {
+                Err(self.toml_fail(p, false,
+                                   &bs(sa_base::__INTERN_1824)))
+            }
+        } else {
+            Err(self.toml_fail(
+                p, false, &bs("key conflicts with an existing value")))
+        }
+    }
+
+    pub fn toml_navigate(&mut self, p: &TomlParser, root: i64,
+                     segs: &Vec<Vec<u8>>, flavor: i64)
+        -> Result<i64, Vec<u8>> {
+        let mut current = root;
+        let mut i: usize = 0;
+        while i < segs.len() {
+            match self.ttab_get(current, &segs[i]) {
+                Some(entry) => {
+                    current = self.toml_descend(p, entry)?;
+                }
+                None => {
+                    let t = self.tnew_table(flavor);
+                    self.tpool[current as usize].tab
+                        .push((segs[i].clone(), t));
+                    current = t;
+                }
+            }
+            i += 1;
+        }
+        Ok(current)
+    }
+
+    pub fn toml_insert_value(&mut self, p: &TomlParser, table: i64,
+                         key: &Vec<u8>, value: i64)
+        -> Result<(), Vec<u8>> {
+        if self.ttab_get(table, key).is_some() {
+            return Err(self.toml_fail(p, true, key));
+        }
+        self.tpool[table as usize].tab.push((key.clone(), value));
+        Ok(())
+    }
+
+    pub fn toml_parse_bare_token(&self, p: &mut TomlParser) -> Vec<u8> {
+        let start = p.pos;
+        while p.pos < p.src.len() as i64 {
+            let c = p.src[p.pos as usize];
+            if c != 32 && c != 9 && c != 10 && c != 13 && c != 44
+                && c != 93 && c != 125 && c != 35 {
+                p.pos += 1;
+            } else {
+                break;
+            }
+        }
+        bsub(&p.src, start, p.pos)
+    }
+}
+
+// toml scalar validation (2354-2548): categories 1 int 2 float
+// 3 datetime 4 inf/nan 0 invalid.
+pub fn toml_digits_us(token: &Vec<u8>, start: i64, base: i64) -> (i64, i64) {
+    let m = token.len() as i64;
+    let mut j = start;
+    let mut count: i64 = 0;
+    let mut prev_dig = false;
+    loop {
+        if j < m && hex_val_b(token[j as usize]) >= 0
+            && hex_val_b(token[j as usize]) < base {
+            count += 1;
+            prev_dig = true;
+            j += 1;
+        } else if j < m && token[j as usize] == 95 && prev_dig
+            && j + 1 < m
+            && hex_val_b(token[(j + 1) as usize]) >= 0
+            && hex_val_b(token[(j + 1) as usize]) < base {
+            prev_dig = false;
+            j += 1;
+        } else {
+            break;
+        }
+    }
+    (count, j)
+}
+
+pub fn toml_num_at(token: &Vec<u8>, i: i64, len: i64) -> Option<i64> {
+    let m = token.len() as i64;
+    if i + len > m { return None; }
+    let mut acc: i64 = 0;
+    let mut j = i;
+    while j < i + len {
+        let c = token[j as usize];
+        if !is_digit_b(c) { return None; }
+        acc = acc * 10 + (c - 48) as i64;
+        j += 1;
+    }
+    Some(acc)
+}
+
+pub fn toml_valid_date(token: &Vec<u8>, i: i64) -> Option<i64> {
+    let m = token.len() as i64;
+    let y = toml_num_at(token, i, 4)?;
+    let mo = toml_num_at(token, i + 5, 2)?;
+    let d = toml_num_at(token, i + 8, 2)?;
+    if i + 10 > m || token[(i + 4) as usize] != 45
+        || token[(i + 7) as usize] != 45 || mo < 1 || mo > 12 {
+        return None;
+    }
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let dim = match mo {
+        2 => if leap { 29 } else { 28 },
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if d >= 1 && d <= dim { Some(i + 10) } else { None }
+}
+
+pub fn toml_valid_time(token: &Vec<u8>, i: i64) -> Option<i64> {
+    let m = token.len() as i64;
+    let h = toml_num_at(token, i, 2)?;
+    let mi = toml_num_at(token, i + 3, 2)?;
+    let sec = toml_num_at(token, i + 6, 2)?;
+    if i + 8 > m || token[(i + 2) as usize] != 58
+        || token[(i + 5) as usize] != 58
+        || h > 23 || mi > 59 || sec > 59 {
+        return None;
+    }
+    let j = i + 8;
+    if j < m && token[j as usize] == 46 {
+        let mut k = j + 1;
+        while k < m && is_digit_b(token[k as usize]) { k += 1; }
+        if k == j + 1 { None } else { Some(k) }
+    } else {
+        Some(j)
+    }
+}
+
+pub fn toml_validate_scalar(token: &Vec<u8>) -> i64 {
+    let m = token.len() as i64;
+    let digit_at = |i: i64| -> bool {
+        i < m && is_digit_b(token[i as usize])
+    };
+    let mut datetime_cat: i64 = -1;
+    if m >= 10 && digit_at(0) && !digit_at(4)
+        && token[4] == 45 {
+        match toml_valid_date(token, 0) {
+            None => datetime_cat = 0,
+            Some(j) => {
+                if j == m {
+                    datetime_cat = 3;
+                } else if token[j as usize] == 84
+                    || token[j as usize] == 116 {
+                    match toml_valid_time(token, j + 1) {
+                        None => datetime_cat = 0,
+                        Some(k) => {
+                            if k == m {
+                                datetime_cat = 3;
+                            } else if (token[k as usize] == 90
+                                       || token[k as usize] == 122)
+                                && k + 1 == m {
+                                datetime_cat = 3;
+                            } else if token[k as usize] == 43
+                                || token[k as usize] == 45 {
+                                match (toml_num_at(token, k + 1, 2),
+                                       toml_num_at(token, k + 4, 2)) {
+                                    (Some(oh), Some(om))
+                                        if k + 6 == m
+                                            && token[(k + 3) as usize] == 58
+                                            && oh <= 23 && om <= 59 => {
+                                        datetime_cat = 3;
+                                    }
+                                    _ => datetime_cat = 0,
+                                }
+                            } else {
+                                datetime_cat = 0;
+                            }
+                        }
+                    }
+                } else {
+                    datetime_cat = 0;
+                }
+            }
+        }
+    } else if m >= 8 && digit_at(0) && digit_at(1) && token[2] == 58 {
+        match toml_valid_time(token, 0) {
+            Some(k) if k == m => datetime_cat = 3,
+            _ => datetime_cat = 0,
+        }
+    }
+    if datetime_cat >= 0 { return datetime_cat; }
+    let mut i: i64 = 0;
+    let mut signed = false;
+    if m > 0 && (token[0] == 43 || token[0] == 45) {
+        signed = true;
+        i = 1;
+    }
+    let rest = bsub(token, i, m);
+    if rest == bs(sa_base::__INTERN_2063) || rest == bs(sa_base::__INTERN_1928) { return 4; }
+    if !signed && m >= 2 && token[0] == 48
+        && (token[1] == 120 || token[1] == 111 || token[1] == 98) {
+        let base = match token[1] {
+            120 => 16,
+            111 => 8,
+            _ => 2,
+        };
+        let (count, j) = toml_digits_us(token, 2, base);
+        if count > 0 && j == m { return 1; }
+        return 0;
+    }
+    if !digit_at(i) { return 0; }
+    let (int_ok, mut j) = if token[i as usize] == 48 {
+        (!digit_at(i + 1)
+             && !(i + 1 < m && token[(i + 1) as usize] == 95), i + 1)
+    } else {
+        let (count, j2) = toml_digits_us(token, i, 10);
+        (count > 0, j2)
+    };
+    if !int_ok { return 0; }
+    let mut is_float = false;
+    let mut ok = true;
+    if j < m && token[j as usize] == 46 {
+        is_float = true;
+        let (count, k) = toml_digits_us(token, j + 1, 10);
+        if count == 0 { ok = false; }
+        j = k;
+    }
+    if ok && j < m && (token[j as usize] == 101
+                       || token[j as usize] == 69) {
+        is_float = true;
+        let mut k = j + 1;
+        if k < m && (token[k as usize] == 43
+                    || token[k as usize] == 45) {
+            k += 1;
+        }
+        let (count, k2) = toml_digits_us(token, k, 10);
+        if count == 0 { ok = false; }
+        j = k2;
+    }
+    if !ok || j != m {
+        0
+    } else if is_float {
+        2
+    } else {
+        1
+    }
+}
+
+pub fn toml_parse_int_token(cleaned: &Vec<u8>) -> Option<i64> {
+    // sign + optional 0x/0o/0b (validate_scalar already gated forms;
+    // signed radix reaches here only via cleaned inf/nan paths in
+    // the original, keep the same permissive reader)
+    parse_i64_text(cleaned)
+}
+
+pub fn toml_parse_float_token(cleaned: &Vec<u8>) -> Option<f64> {
+    parse_f64_text(cleaned)
+}

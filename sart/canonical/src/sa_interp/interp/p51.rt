@@ -1,0 +1,885 @@
+// sart round17 line5 regen: sa_interp::interp piece 51/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+// ---------- MySQL arms ----------
+
+impl Interp {
+    pub fn dsc_mysql_arm_part2(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let iid = self.nhc_id;
+        match name {
+            sa_base::__INTERN_699
+            | sa_base::__INTERN_783
+            | sa_base::__INTERN_917
+            | sa_base::__INTERN_1108
+            | sa_base::__INTERN_1030
+            | sa_base::__INTERN_1718 => {
+                let rh = self.dsc_ai(name, args, 0)?;
+                let g = DSC.lock();
+                match g.my_results.get(&(iid, rh)) {
+                    Some(r) => Ok(TValue::VInt(match name {
+                        sa_base::__INTERN_699 => {
+                            if r.has_set { 1 } else { 0 }
+                        }
+                        sa_base::__INTERN_783 => {
+                            r.cols.len() as i64
+                        }
+                        sa_base::__INTERN_917 => {
+                            r.rows.len() as i64
+                        }
+                        sa_base::__INTERN_1108 => r.affected,
+                        sa_base::__INTERN_1030 => r.insert_id,
+                        _ => r.warnings,
+                    })),
+                    None => Ok(TValue::VInt(0)),
+                }
+            }
+            sa_base::__INTERN_1625
+            | sa_base::__INTERN_337 => {
+                let rh = self.dsc_ai(name, args, 0)?;
+                let idx = self.dsc_ai(name, args, 1)?;
+                let col = {
+                    let g = DSC.lock();
+                    match g.my_results.get(&(iid, rh)) {
+                        Some(r) => {
+                            if idx < 0
+                                || idx as usize >= r.cols.len() {
+                                Some(None)
+                            } else {
+                                Some(Some(
+                                    r.cols[idx as usize]
+                                        .clone()))
+                            }
+                        }
+                        None => None,
+                    }
+                };
+                match col {
+                    None | Some(None) => {
+                        if name
+                            == sa_base::__INTERN_337 {
+                            Ok(TValue::VInt(0xFFFFFFFFi64))
+                        } else {
+                            Ok(TValue::VInt(-22))
+                        }
+                    }
+                    Some(Some((col_name, col_type, _))) => {
+                        if name
+                            == sa_base::__INTERN_337 {
+                            Ok(TValue::VInt(col_type))
+                        } else {
+                            let rc = self.dsc_my_out_str(
+                                name, args, &col_name, 2, 3)?;
+                            Ok(TValue::VInt(rc))
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_1874 => {
+                let rh = self.dsc_ai(name, args, 0)?;
+                let mut g = DSC.lock();
+                let r = match g.my_results.get_mut(&(iid, rh)) {
+                    Some(v) => v,
+                    None => return Ok(TValue::VInt(-22)),
+                };
+                if self.dsc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                if r.cursor >= r.rows.len() {
+                    return Ok(TValue::VInt(0));
+                }
+                let cursor = r.cursor as i64;
+                r.cursor += 1;
+                drop(g);
+                self.dsc_store(name, args, 1, PrimType::U64,
+                               cursor)?;
+                Ok(TValue::VInt(1))
+            }
+            sa_base::__INTERN_1830 => {
+                let rh = self.dsc_ai(name, args, 0)?;
+                let row = self.dsc_ai(name, args, 1)?;
+                let col = self.dsc_ai(name, args, 2)?;
+                let cell = {
+                    let g = DSC.lock();
+                    match g.my_results.get(&(iid, rh)) {
+                        Some(r) => {
+                            if row < 0 || col < 0
+                                || row as usize >= r.rows.len()
+                                || col as usize
+                                    >= r.rows[row as usize].len() {
+                                Some(None)
+                            } else {
+                                Some(Some(
+                                    r.rows[row as usize]
+                                        [col as usize].clone()))
+                            }
+                        }
+                        None => None,
+                    }
+                };
+                let cell = match cell {
+                    None => return Ok(TValue::VInt(-22)),
+                    Some(None) => {
+                        // Original checks out ptrs before row/col;
+                        // both yield -22, order unobservable here.
+                        return Ok(TValue::VInt(-22));
+                    }
+                    Some(Some(v)) => v,
+                };
+                if self.dsc_null(name, args, 3)?
+                    || self.dsc_null(name, args, 4)?
+                    || self.dsc_null(name, args, 5)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                let (data, is_null) = match cell {
+                    None => (Vec::new(), 1),
+                    Some(v) => (v, 0),
+                };
+                let text = self.intern_text(&data)?;
+                let ptr = self.need(name, args, 3)?;
+                self.mem_store(&ptr, PrimType::Ptr, &text)?;
+                self.dsc_store(name, args, 4, PrimType::U64,
+                               data.len() as i64)?;
+                self.dsc_store(name, args, 5, PrimType::U32,
+                               is_null)?;
+                Ok(TValue::VInt(0))
+            }
+            _ => Ok(TValue::VInt(-22)),
+        }
+    }
+}
+
+// ---------- SSH arms (subset; see header) ----------
+
+impl Interp {
+    pub fn dsc_ssh_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let iid = self.nhc_id;
+        match name {
+            sa_base::__INTERN_1120 => {
+                let h64 = self.dsc_ai(name, args, 0)?;
+                let h = if h64 < 0 { -1 } else { h64 };
+                let data = {
+                    let g = DSC.lock();
+                    match g.ssh_buffers.get(&(iid, h)) {
+                        Some(v) => Some(v.clone()),
+                        None => None,
+                    }
+                };
+                match data {
+                    Some(v) => self.intern_text(&v),
+                    None => Ok(TValue::VPtr(0, 0)),
+                }
+            }
+            sa_base::__INTERN_1176 => {
+                let h64 = self.dsc_ai(name, args, 0)?;
+                let h = if h64 < 0 { -1 } else { h64 };
+                let g = DSC.lock();
+                match g.ssh_buffers.get(&(iid, h)) {
+                    Some(v) => {
+                        Ok(TValue::VInt(v.len() as i64))
+                    }
+                    None => Ok(TValue::VInt(0)),
+                }
+            }
+            sa_base::__INTERN_1121 => {
+                let h64 = self.dsc_ai(name, args, 0)?;
+                let h = if h64 < 0 { -1 } else { h64 };
+                let mut g = DSC.lock();
+                if g.ssh_buffers.remove(&(iid, h)).is_some() {
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(2))
+                }
+            }
+            sa_base::__INTERN_1219 => {
+                if self.dsc_null(name, args, 0)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.dsc_store(name, args, 0, PrimType::U32, 3)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_927 => {
+                if self.dsc_null(name, args, 3)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.dsc_store(name, args, 3, PrimType::U64, 0)?;
+                let host_len = self.dsc_ai(name, args, 1)?;
+                let port = self.dsc_ai(name, args, 2)?;
+                if self.dsc_null(name, args, 0)?
+                    || (host_len as u64) > 65536
+                    || port < 1 || port > 65535 {
+                    return Ok(TValue::VInt(1));
+                }
+                let host = match self.dsc_fixed(
+                    name, args, 0, host_len) {
+                    Ok(v) => v,
+                    Err(e) => return Err(e),
+                };
+                let mut stream = match dsc_connect(&host, port) {
+                    Some(s) => s,
+                    None => return Ok(TValue::VInt(7)),
+                };
+                let dur = std::time::Duration::from_secs(10);
+                let _ = stream.set_read_timeout(Some(dur));
+                let _ = stream.set_write_timeout(Some(dur));
+                // Full SSH transport success path not translated:
+                // banner check, then Net 7 either way.
+                let _banner_ok = ssh_read_banner(&mut stream);
+                drop(stream);
+                Ok(TValue::VInt(7))
+            }
+            sa_base::__INTERN_999 => {
+                if self.dsc_null(name, args, 5)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.dsc_store(name, args, 5, PrimType::U64, 0)?;
+                let addr_len = self.dsc_ai(name, args, 1)?;
+                let hk_len = self.dsc_ai(name, args, 4)?;
+                let port = self.dsc_ai(name, args, 2)?;
+                if self.dsc_null(name, args, 3)?
+                    || (addr_len as u64) > 65536
+                    || (hk_len as u64) > 65536
+                    || port < 0 || port > 65535
+                    || (addr_len > 0
+                        && self.dsc_null(name, args, 0)?) {
+                    return Ok(TValue::VInt(1));
+                }
+                let addr = if addr_len == 0 {
+                    Vec::new()
+                } else {
+                    self.dsc_fixed(name, args, 0, addr_len)?
+                };
+                let hostkey_path =
+                    self.dsc_fixed(name, args, 3, hk_len)?;
+                let path_s =
+                    String::from_utf8_lossy(&hostkey_path)
+                        .into_owned();
+                let text = match std::fs::read(&path_s) {
+                    Ok(v) => {
+                        if v.len() > 1024 * 1024 {
+                            return Ok(TValue::VInt(6));
+                        }
+                        v
+                    }
+                    Err(_) => return Ok(TValue::VInt(6)),
+                };
+                let seed = match ssh_parse_hostkey_text(&text) {
+                    Some(v) => v,
+                    None => return Ok(TValue::VInt(6)),
+                };
+                let bind_addr = if addr.is_empty() {
+                    b"0.0.0.0".to_vec()
+                } else {
+                    addr
+                };
+                let sock = match dsc_resolve(&bind_addr, port) {
+                    Some(v) => v,
+                    None => return Ok(TValue::VInt(6)),
+                };
+                let listener = match TcpListener::bind(sock) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(6)),
+                };
+                let h = self.dsc_alloc_handle();
+                {
+                    let mut g = DSC.lock();
+                    g.ssh_binds.insert((iid, h), (listener, seed));
+                }
+                self.dsc_store(name, args, 5, PrimType::U64, h)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_998 => {
+                if self.dsc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.dsc_store(name, args, 1, PrimType::U64, 0)?;
+                let h = self.dsc_ai(name, args, 0)?;
+                // Clone the listener via try_clone under lock, then
+                // accept without holding the global lock.
+                let listener = {
+                    let g = DSC.lock();
+                    match g.ssh_binds.get(&(iid, h)) {
+                        Some((l, _)) => match l.try_clone() {
+                            Ok(v) => Some(v),
+                            Err(_) => None,
+                        },
+                        None => {
+                            return Ok(TValue::VInt(2));
+                        }
+                    }
+                };
+                let listener = match listener {
+                    Some(v) => v,
+                    None => return Ok(TValue::VInt(7)),
+                };
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let dur =
+                            std::time::Duration::from_secs(10);
+                        let _ = stream
+                            .set_read_timeout(Some(dur));
+                        let _ = stream
+                            .set_write_timeout(Some(dur));
+                        // Handshake success path not translated.
+                        let _banner_ok =
+                            ssh_read_banner(&mut stream);
+                        drop(stream);
+                        Ok(TValue::VInt(7))
+                    }
+                    Err(_) => Ok(TValue::VInt(7)),
+                }
+            }
+            sa_base::__INTERN_616 => {
+                if self.dsc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.dsc_store(name, args, 1, PrimType::U64, 0)?;
+                // No server session can exist in this subset.
+                Ok(TValue::VInt(2))
+            }
+            sa_base::__INTERN_794 => {
+                let h = self.dsc_ai(name, args, 0)?;
+                let mut g = DSC.lock();
+                if g.ssh_binds.remove(&(iid, h)).is_some() {
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(2))
+                }
+            }
+            // Session/channel surface: no session can exist in
+            // this subset, so every handle is bad (2), matching
+            // the original guard order (handle lookup first).
+            sa_base::__INTERN_715
+            | sa_base::__INTERN_995
+            | sa_base::__INTERN_260
+            | sa_base::__INTERN_1538
+            | sa_base::__INTERN_1217
+            | sa_base::__INTERN_1177
+            | sa_base::__INTERN_1218
+            | sa_base::__INTERN_1000
+            | sa_base::__INTERN_849
+            | sa_base::__INTERN_741
+            | sa_base::__INTERN_848
+            | sa_base::__INTERN_716
+            | sa_base::__INTERN_665
+            | sa_base::__INTERN_997
+            | sa_base::__INTERN_1041
+            | sa_base::__INTERN_793
+            | sa_base::__INTERN_996 => {
+                let _h = self.dsc_ai(name, args, 0)?;
+                Ok(TValue::VInt(2))
+            }
+            _ => Ok(TValue::VInt(2)),
+        }
+    }
+
+    // Returns None for names outside this subset (caller keeps
+    // the original unknown-extern fallback).
+    pub fn call_builtin_dsc(&mut self, name: &str,
+                        args: &Vec<TValue>)
+        -> Option<Result<TValue, Flow>> {
+        let r = match name {
+            sa_base::__INTERN_1652 | sa_base::__INTERN_2235
+            | sa_base::__INTERN_1875 | sa_base::__INTERN_2020
+            | sa_base::__INTERN_1894 | sa_base::__INTERN_1462
+            | sa_base::__INTERN_1750 | sa_base::__INTERN_2264
+            | sa_base::__INTERN_2144 | sa_base::__INTERN_1785
+            | sa_base::__INTERN_2070 | sa_base::__INTERN_1532
+            | sa_base::__INTERN_1533 | sa_base::__INTERN_1594
+            | sa_base::__INTERN_1163 | sa_base::__INTERN_2068
+            | sa_base::__INTERN_2143 | sa_base::__INTERN_1375
+            | sa_base::__INTERN_1963 | sa_base::__INTERN_1597
+            | sa_base::__INTERN_1944 | sa_base::__INTERN_834
+            | sa_base::__INTERN_1596 | sa_base::__INTERN_1534
+            | sa_base::__INTERN_1595 | sa_base::__INTERN_1164
+            | sa_base::__INTERN_2069 | sa_base::__INTERN_1895 => {
+                self.dsc_pg_arm(name, args)
+            }
+            sa_base::__INTERN_1942 | sa_base::__INTERN_1461
+            | sa_base::__INTERN_2121 | sa_base::__INTERN_2142
+            | sa_base::__INTERN_2122 | sa_base::__INTERN_2018
+            | sa_base::__INTERN_1031
+            | sa_base::__INTERN_1111
+            | sa_base::__INTERN_1112
+            | sa_base::__INTERN_1110
+            | sa_base::__INTERN_1719
+            | sa_base::__INTERN_1667
+            | sa_base::__INTERN_1831
+            | sa_base::__INTERN_1892 | sa_base::__INTERN_1593
+            | sa_base::__INTERN_1374 | sa_base::__INTERN_1109
+            | sa_base::__INTERN_1749
+            | sa_base::__INTERN_1784
+            | sa_base::__INTERN_1873
+            | sa_base::__INTERN_699
+            | sa_base::__INTERN_783
+            | sa_base::__INTERN_1625
+            | sa_base::__INTERN_337
+            | sa_base::__INTERN_917
+            | sa_base::__INTERN_1874
+            | sa_base::__INTERN_1830
+            | sa_base::__INTERN_1108
+            | sa_base::__INTERN_1030
+            | sa_base::__INTERN_1718 => {
+                self.dsc_mysql_arm(name, args)
+            }
+            sa_base::__INTERN_1120 | sa_base::__INTERN_1176
+            | sa_base::__INTERN_1121 | sa_base::__INTERN_1219
+            | sa_base::__INTERN_927
+            | sa_base::__INTERN_999
+            | sa_base::__INTERN_998
+            | sa_base::__INTERN_616
+            | sa_base::__INTERN_794
+            | sa_base::__INTERN_715
+            | sa_base::__INTERN_995
+            | sa_base::__INTERN_260 | sa_base::__INTERN_1538
+            | sa_base::__INTERN_1217 | sa_base::__INTERN_1177
+            | sa_base::__INTERN_1218
+            | sa_base::__INTERN_1000
+            | sa_base::__INTERN_849
+            | sa_base::__INTERN_741
+            | sa_base::__INTERN_848
+            | sa_base::__INTERN_716
+            | sa_base::__INTERN_665
+            | sa_base::__INTERN_997
+            | sa_base::__INTERN_1041
+            | sa_base::__INTERN_793
+            | sa_base::__INTERN_996 => {
+                self.dsc_ssh_arm(name, args)
+            }
+            sa_base::__INTERN_814 | sa_base::__INTERN_1303
+            | sa_base::__INTERN_349
+            | sa_base::__INTERN_73
+            | sa_base::__INTERN_123
+            | sa_base::__INTERN_41
+            | sa_base::__INTERN_157
+            | sa_base::__INTERN_522
+            | sa_base::__INTERN_729
+            | sa_base::__INTERN_730
+            | sa_base::__INTERN_1149 | sa_base::__INTERN_1517
+            | sa_base::__INTERN_1370
+            | sa_base::__INTERN_653
+            | sa_base::__INTERN_868
+            | sa_base::__INTERN_404 | sa_base::__INTERN_189
+            | sa_base::__INTERN_54
+            | sa_base::__INTERN_89
+            | sa_base::__INTERN_166 | sa_base::__INTERN_167
+            | sa_base::__INTERN_1635 | sa_base::__INTERN_1345 | sa_base::__INTERN_1086
+            | sa_base::__INTERN_1346 | sa_base::__INTERN_1344
+            | sa_base::__INTERN_1478 | sa_base::__INTERN_1144
+            | sa_base::__INTERN_945 | sa_base::__INTERN_1940
+            | sa_base::__INTERN_1939 | sa_base::__INTERN_1938
+            | sa_base::__INTERN_698 | sa_base::__INTERN_1157
+            | sa_base::__INTERN_1156 | sa_base::__INTERN_897 => {
+                self.dsc_crypto_arm(name, args)
+            }
+            _ => return None,
+        };
+        Some(r)
+    }
+}
+
+// sart round9 thread8: unknown-extern remainder families
+// (dtls/quic/http3/ts probe+missing-lib, deno/b64, math_frexp,
+// pthread/thr sync model, mutex/cond, ee, dlopen stubs,
+// setitimer, string, unicode_normalize, fmt_buffer_write_to,
+// std_last_error, growvec, time civil/format, multipart,
+// compress stored-deflate, term epoll, tui, idmap/idset,
+// global_u64/bytes, num checked). Semantics mirror sart-wt
+// lib/interp.ml arms; quic/ts probe real dlopen presence like
+// quic_stubs.c/ts_stubs.c (missing lib => supported 0,
+// constructors -1 / ERR_UNSUPPORTED). DTLS ctx validates cert
+// files via libssl; accept/read/write data plane not ported
+// (unknown session => -22, valid ctx accept => -1 declared).
+// TUI is a cell-grid model; render escape shape approximate.
+// Default immutable; let mut only for accumulators/state.
+
+unsafe extern "C" {
+    pub fn DTLS_server_method() -> *mut u8;
+    pub fn setitimer(which: i32, newv: *const u8, oldv: *mut u8) -> i32;
+    pub fn getitimer(which: i32, curr: *mut u8) -> i32;
+    pub fn poll(fds: *mut u8, nfds: u64, timeout: i32) -> i32;
+}
+
+#[derive(Clone, Drop)]
+pub struct R9Part {
+    pub name: Vec<u8>,
+    pub filename: Option<Vec<u8>>,
+    pub ct: Option<Vec<u8>>,
+    pub headers: Vec<(Vec<u8>, Vec<u8>)>,
+    pub body: Vec<u8>,
+}
+
+#[derive(Clone, Drop)]
+pub struct R9Builder {
+    pub boundary: Vec<u8>,
+    pub body: Vec<u8>,
+    pub finished: bool,
+}
+
+#[derive(Clone, Drop)]
+pub struct R9Tui {
+    pub cols: i64,
+    pub rows: i64,
+    pub cells: Vec<(u32, u32, u32, u32)>,
+    pub cx: i64,
+    pub cy: i64,
+    pub cursor_on: bool,
+    pub entered: bool,
+    pub dirty: bool,
+    pub events: Vec<(i64, i64, i64, i64, i64, i64)>,
+}
+
+#[derive(Clone, Drop)]
+pub struct R9State {
+    pub probes: HashMap<(i64, i64), (String, Vec<u8>)>,
+    pub dtls_ctxs: HashMap<(i64, i64), i64>,
+    pub buffers: HashMap<(i64, i64), Vec<u8>>,
+    pub mp_parsed: HashMap<(i64, i64), Vec<R9Part>>,
+    pub mp_builders: HashMap<(i64, i64), R9Builder>,
+    pub mp_counter: HashMap<i64, i64>,
+    pub ee: HashMap<(i64, i64), Vec<(Vec<u8>, i64)>>,
+    pub cb_handles: HashMap<(i64, i64), TValue>,
+    pub cb_queue: HashMap<i64, Vec<(TValue, f64)>>,
+    pub thr_results: HashMap<(i64, i64), (i64, bool)>,
+    pub thr_tls: HashMap<i64, i64>,
+    pub thr_tid: HashMap<i64, i64>,
+    pub thr_next_tid: HashMap<i64, i64>,
+    pub epolls: HashMap<(i64, i64), HashMap<i64, (i64, i64, i64)>>,
+    pub tuis: HashMap<(i64, i64), R9Tui>,
+    pub idmaps: HashMap<(i64, i64), HashMap<i64, Vec<u8>>>,
+    pub idsets: HashMap<(i64, i64), HashMap<i64, bool>>,
+    pub globals_u64: HashMap<(i64, Vec<u8>), i64>,
+    pub globals_bytes: HashMap<(i64, Vec<u8>), Vec<u8>>,
+}
+
+pub static R9: std::sync::LazyLock<std::sync::Mutex<R9State>> =
+    std::sync::LazyLock::new(|| {
+        std::sync::Mutex::new(R9State {
+            probes: HashMap::new(),
+            dtls_ctxs: HashMap::new(),
+            buffers: HashMap::new(),
+            mp_parsed: HashMap::new(),
+            mp_builders: HashMap::new(),
+            mp_counter: HashMap::new(),
+            ee: HashMap::new(),
+            cb_handles: HashMap::new(),
+            cb_queue: HashMap::new(),
+            thr_results: HashMap::new(),
+            thr_tls: HashMap::new(),
+            thr_tid: HashMap::new(),
+            thr_next_tid: HashMap::new(),
+            epolls: HashMap::new(),
+            tuis: HashMap::new(),
+            idmaps: HashMap::new(),
+            idsets: HashMap::new(),
+            globals_u64: HashMap::new(),
+            globals_bytes: HashMap::new(),
+        })
+    });
+
+pub fn r9_dl_present(names: &Vec<&str>) -> bool {
+    let mut i: usize = 0;
+    while i < names.len() {
+        let mut c = names[i].as_bytes().to_vec();
+        c.push(0);
+        let h = unsafe { dlopen(c.as_ptr(), 2) };
+        if !h.is_null() {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+pub fn r9_quic_probe() -> (bool, bool, bool, Vec<u8>) {
+    let ngtcp2 = r9_dl_present(&vec!["libngtcp2.so.9"]);
+    let crypto = r9_dl_present(&vec!["libngtcp2_crypto_gnutls.so.2"]);
+    let gnutls = r9_dl_present(&vec!["libgnutls.so.30"]);
+    let nghttp3 = r9_dl_present(&vec!["libnghttp3.so.3"]);
+    let reason: Vec<u8> = if !ngtcp2 {
+        b"missing libngtcp2.so.9 (apt install libngtcp2-9)".to_vec()
+    } else if !crypto {
+        b"missing libngtcp2_crypto_gnutls.so.2 (apt install libngtcp2-crypto-gnutls2)".to_vec()
+    } else if !gnutls {
+        b"missing libgnutls.so.30 (apt install libgnutls30t64)".to_vec()
+    } else if !nghttp3 {
+        b"missing libnghttp3.so.3 (apt install libnghttp3-3)".to_vec()
+    } else {
+        Vec::new()
+    };
+    (ngtcp2 && crypto, nghttp3, gnutls, reason)
+}
+
+pub fn r9_ts_available() -> i64 {
+    let env = std::env::var("SA_TREE_SITTER_DIR").unwrap_or_default();
+    if !env.is_empty() {
+        let p = format!("{}/libtree-sitter.so", env);
+        if r9_dl_present(&vec![&p]) {
+            return 1;
+        }
+        return 0;
+    }
+    if r9_dl_present(&vec!["libtree-sitter.so", "libtree-sitter.so.0"]) {
+        1
+    } else {
+        0
+    }
+}
+
+pub fn r9_b64_encode(data: &Vec<u8>) -> Vec<u8> {
+    let tab = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < data.len() {
+        let b0 = data[i] as u32;
+        let b1 = if i + 1 < data.len() { data[i + 1] as u32 } else { 0 };
+        let b2 = if i + 2 < data.len() { data[i + 2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(tab[(n >> 18) as usize & 63]);
+        out.push(tab[(n >> 12) as usize & 63]);
+        out.push(if i + 1 < data.len() { tab[(n >> 6) as usize & 63] } else { b'=' });
+        out.push(if i + 2 < data.len() { tab[n as usize & 63] } else { b'=' });
+        i += 3;
+    }
+    out
+}
+
+pub fn r9_b64_val(c: u8) -> i64 {
+    if c >= b'A' && c <= b'Z' {
+        (c - b'A') as i64
+    } else if c >= b'a' && c <= b'z' {
+        (c - b'a') as i64 + 26
+    } else if c >= b'0' && c <= b'9' {
+        (c - b'0') as i64 + 52
+    } else if c == b'+' {
+        62
+    } else if c == b'/' {
+        63
+    } else {
+        -1
+    }
+}
+
+pub fn r9_b64_decode_lenient(data: &Vec<u8>) -> Vec<u8> {
+    // interp.ml sa_b64dec: stop at first non-alphabet byte
+    let mut out: Vec<u8> = Vec::new();
+    let mut acc: i64 = 0;
+    let mut nch: i64 = 0;
+    let mut i: usize = 0;
+    let mut stopped = false;
+    while !stopped && i < data.len() {
+        let v = r9_b64_val(data[i]);
+        if v < 0 {
+            stopped = true;
+        } else {
+            acc = (acc << 6) | v;
+            nch += 1;
+            if nch == 4 {
+                out.push(((acc >> 16) & 255) as u8);
+                out.push(((acc >> 8) & 255) as u8);
+                out.push((acc & 255) as u8);
+                acc = 0;
+                nch = 0;
+            }
+        }
+        i += 1;
+    }
+    if nch == 2 {
+        out.push(((acc >> 4) & 255) as u8);
+    } else if nch == 3 {
+        out.push(((acc >> 10) & 255) as u8);
+        out.push(((acc >> 2) & 255) as u8);
+    }
+    out
+}
+
+pub fn r9_crc32(data: &Vec<u8>) -> u32 {
+    let mut crc: u32 = 0xFFFFFFFF;
+    let mut i: usize = 0;
+    while i < data.len() {
+        crc ^= data[i] as u32;
+        let mut k = 0;
+        while k < 8 {
+            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB88320 } else { crc >> 1 };
+            k += 1;
+        }
+        i += 1;
+    }
+    crc ^ 0xFFFFFFFF
+}
+
+pub fn r9_adler32(data: &Vec<u8>) -> u32 {
+    let mut a: u32 = 1;
+    let mut b: u32 = 0;
+    let mut i: usize = 0;
+    while i < data.len() {
+        a = (a + data[i] as u32) % 65521;
+        b = (b + a) % 65521;
+        i += 1;
+    }
+    (b << 16) | a
+}
+
+pub fn r9_deflate_stored(data: &Vec<u8>) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut pos: usize = 0;
+    let mut more = true;
+    while more {
+        let chunk = std::cmp::min(data.len() - pos, 65535);
+        let last = pos + chunk >= data.len();
+        out.push(if last { 1 } else { 0 });
+        out.push((chunk & 255) as u8);
+        out.push(((chunk >> 8) & 255) as u8);
+        let nc = !chunk;
+        out.push((nc & 255) as u8);
+        out.push(((nc >> 8) & 255) as u8);
+        out.extend_from_slice(&data[pos..pos + chunk]);
+        pos += chunk;
+        more = !last;
+    }
+    out
+}
+
+pub fn r9_inflate_stored(data: &Vec<u8>, start: usize) -> Option<Vec<u8>> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut pos = start;
+    loop {
+        if pos + 5 > data.len() {
+            return None;
+        }
+        let hdr = data[pos];
+        if hdr > 1 {
+            return None;
+        }
+        let len = (data[pos + 1] as usize) | ((data[pos + 2] as usize) << 8);
+        let nlen = (data[pos + 3] as usize) | ((data[pos + 4] as usize) << 8);
+        if len ^ nlen != 0xFFFF {
+            return None;
+        }
+        pos += 5;
+        if pos + len > data.len() {
+            return None;
+        }
+        out.extend_from_slice(&data[pos..pos + len]);
+        pos += len;
+        if hdr == 1 {
+            return Some(out);
+        }
+    }
+}
+
+pub fn r9_civil(ms: i64) -> (i64, i64, i64, i64, i64, i64, i64, i64) {
+    let days0 = ms.div_euclid(86400000);
+    let day_ms = ms.rem_euclid(86400000);
+    let z = days0 + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let mut y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    if m <= 2 {
+        y += 1;
+    }
+    (y, m, d, day_ms / 3600000, (day_ms / 60000) % 60,
+     (day_ms / 1000) % 60, day_ms % 1000, days0)
+}
+
+pub fn r9_pad(v: i64, w: usize) -> Vec<u8> {
+    let s = format!("{}", v);
+    if s.len() >= w {
+        s.as_bytes().to_vec()
+    } else {
+        let mut o = vec![b'0'; w - s.len()];
+        o.extend_from_slice(s.as_bytes());
+        o
+    }
+}
+
+pub fn r9_lower(data: &Vec<u8>) -> Vec<u8> {
+    let mut o = data.clone();
+    let mut i: usize = 0;
+    while i < o.len() {
+        if o[i] >= b'A' && o[i] <= b'Z' {
+            o[i] += 32;
+        }
+        i += 1;
+    }
+    o
+}
+
+pub fn r9_trim(data: &Vec<u8>) -> Vec<u8> {
+    let mut a: usize = 0;
+    let mut b: usize = data.len();
+    while a < b && (data[a] == b' ' || data[a] == b'\t') {
+        a += 1;
+    }
+    while b > a && (data[b - 1] == b' ' || data[b - 1] == b'\t'
+                    || data[b - 1] == b'\r' || data[b - 1] == b'\n') {
+        b -= 1;
+    }
+    data[a..b].to_vec()
+}
+
+pub fn r9_find(hay: &Vec<u8>, ndl: &Vec<u8>, from: usize) -> i64 {
+    if ndl.is_empty() {
+        return std::cmp::min(from, hay.len()) as i64;
+    }
+    if hay.len() < ndl.len() || from > hay.len() - ndl.len() {
+        return -1;
+    }
+    let mut i = from;
+    while i + ndl.len() <= hay.len() {
+        if &hay[i..i + ndl.len()] == ndl.as_slice() {
+            return i as i64;
+        }
+        i += 1;
+    }
+    -1
+}
+
+impl Interp {
+    pub fn r9_next_handle(&mut self) -> i64 {
+        let h = self.next_handle;
+        self.next_handle += 1;
+        h
+    }
+
+    pub fn r9_probe_register(&mut self, fam: &str, text: Vec<u8>) -> i64 {
+        let h = self.fs_next;
+        self.fs_next += 1;
+        R9.lock().probes.insert(
+            (self.nhc_id, h), (String::from(fam), text));
+        h
+    }
+
+    pub fn r9_ptr_add(v: &TValue, off: i64) -> TValue {
+        match v {
+            TValue::VPtr(b, o) => TValue::VPtr(*b, o + off),
+            _ => v.clone(),
+        }
+    }
+
+    pub fn call_builtin_r9(&mut self, name: &str, args: &Vec<TValue>)
+        -> Option<Result<TValue, Flow>> {
+        let r = self.r9_arm(name, args);
+        match r {
+            Some(x) => Some(x),
+            None => None,
+        }
+    }
+}

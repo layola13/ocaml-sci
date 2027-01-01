@@ -1,0 +1,903 @@
+// sart round17 line5 regen: sa_front::referee piece 2/4
+use super::*;
+use sa_base::capability as cap;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap::Trap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+    pub fn do_call(st: &mut State, fctx: &Fctx<'_>, inst: &Instruction,
+                   dst: &Option<String>, func: &str, args: &Vec<CallArg>,
+                   callee_info: &Option<(FuncSig, i64)>) {
+        let (callee, nparams, prechecked) = match callee_info {
+            Some((s, np)) => (s.clone(), *np, true),
+            None => match sa_base::syntax::find_sig_cached(func) {
+                Some(s) => {
+                    let np = s.params.len() as i64;
+                    (s, np, false)
+                }
+                None => {
+                    if sa_base::util::starts_with(func, "sys_") {
+                        let (s, np) = synth_sys_sig(func, args);
+                        (s, np, false)
+                    } else {
+                        fail(fctx, inst, Trap::Capability_mismatch,
+                             format!("call to unknown function '@{}'", func),
+                             None,
+                             Some("declare it with @extern, define it, or import its .sai"),
+                             None, None)
+                    }
+                }
+            },
+        };
+        let nargs = args.len() as i64;
+        if !prechecked && !callee.is_variadic && nargs != nparams {
+            fail(fctx, inst, Trap::Capability_mismatch,
+                 format!("call to '@{}' has {} arguments, signature declares {}",
+                         func, nargs, nparams),
+                 None, None, None, None);
+        }
+        let boundary = is_extern(&callee) || is_export_decl(&callee)
+            || is_ffi_wrapper(&callee);
+        let mut idx: i64 = 0;
+        while (idx as usize) < args.len() {
+            let arg = &args[idx as usize];
+            if (idx as usize) >= callee.params.len() {
+                check_value_read(st, fctx, inst, &arg.aval);
+            } else {
+                let p = &callee.params[idx as usize];
+                let const_arg_ok = match &arg.aval {
+                    Value::Const_ref(_) => {
+                        (arg.acap == Cap::Borrow || arg.acap == Cap::By_value)
+                            && (p.pcap == Cap::Borrow || p.pcap == Cap::By_value)
+                            && p.pty == PrimType::Ptr
+                    }
+                    _ => arg.acap == Cap::Borrow && p.pcap == Cap::By_value
+                        && p.pty == PrimType::Ptr,
+                };
+                if !prechecked && arg.acap != p.pcap && !const_arg_ok {
+                    fail(fctx, inst, Trap::Capability_mismatch,
+                         format!("argument {} of '@{}': prefix '{}' does not match parameter '{}' ({})",
+                                 idx + 1, func, cap_text(arg.acap), p.pname,
+                                 cap_text(p.pcap)),
+                         Some(&p.pname.clone()),
+                         Some("call-site prefixes must match the signature exactly: & borrow, ^ move, * raw"),
+                         None, None);
+                }
+                if arg.acap != Cap::Borrow && boundary {
+                    match &arg.aval {
+                        Value::Reg(rname) => {
+                            match fctx.reg_id.get(rname) {
+                                Some(rid0) => {
+                                    let rid0 = *rid0;
+                                    let r0 = row_or_zero(st, rid0);
+                                    if r0.mask & cap::MASK_INTERIOR_PTR != 0 {
+                                        fn walk(st: &State, cur: i64, r: Row,
+                                                depth: i64) -> bool {
+                                            if depth > 32 || cur < 0 {
+                                                false
+                                            } else if r.mask & cap::MASK_BORROW_VIEW != 0 {
+                                                true
+                                            } else if r.okind == O_PARAM {
+                                                true
+                                            } else {
+                                                let nxt = r.iparent;
+                                                walk(st, nxt, row_or_zero(st, nxt),
+                                                     depth + 1)
+                                            }
+                                        }
+                                        if walk(st, rid0, r0, 0) {
+                                            fail(fctx, inst, Trap::Interior_ptr_escape,
+                                                 format!("interior pointer '{}' cannot cross the {} boundary",
+                                                         rname,
+                                                         if is_ffi_wrapper(&callee) {
+                                                             "ffi_wrapper"
+                                                         } else { sa_base::__INTERN_2179 }),
+                                                 Some(rname), None, None, None);
+                                        }
+                                    }
+                                }
+                                None => {}
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                match arg.acap {
+                    Cap::Borrow => match &arg.aval {
+                        Value::Reg(rname) => {
+                            let id = rid(fctx, inst, rname);
+                            let ir = read_check_row(st, fctx, inst, id);
+                            if ir.mask & cap::MASK_LOCKED_MUT != 0
+                                && ir.mask & cap::MASK_BORROW_VIEW == 0
+                            {
+                                fail(fctx, inst, Trap::Borrow_conflict,
+                                     format!("cannot borrow '{}' for call while mutably borrowed", rname),
+                                     Some(rname), None, None, None);
+                            }
+                            if ir.mask & cap::MASK_BORROW_VIEW == 0
+                                && ir.mask & cap::MASK_INTERIOR_PTR == 0
+                                && ir.flags & F_ALLOC_ROOT != 0
+                            {
+                                let mut nr = ir;
+                                nr.mask = cap::MASK_UNTRACKED;
+                                st.rows.insert(id, nr);
+                            }
+                        }
+                        Value::Const_ref(_) => {}
+                        Value::Imm(_) | Value::Imm_u(_) => {}
+                        _ => {
+                            fail(fctx, inst, Trap::Capability_mismatch,
+                                 format!("borrow argument {} of '@{}' must be a register or @const",
+                                         idx + 1, func),
+                                 None, None, None, None);
+                        }
+                    },
+                    Cap::Move => match &arg.aval {
+                        Value::Reg(rname) => {
+                            let id = rid(fctx, inst, rname);
+                            move_check(st, fctx, inst, id, true);
+                        }
+                        Value::Const_ref(c) => {
+                            fail(fctx, inst, Trap::Const_mutation,
+                                 format!("cannot move @const '{}'", c),
+                                 Some(c), None, None, None);
+                        }
+                        _ => {
+                            fail(fctx, inst, Trap::Capability_mismatch,
+                                 format!("move argument {} of '@{}' must be a register",
+                                         idx + 1, func),
+                                 None, None, None, None);
+                        }
+                    },
+                    Cap::Raw => match &arg.aval {
+                        Value::Reg(rname) => {
+                            let id = rid(fctx, inst, rname);
+                            read_check(st, fctx, inst, id);
+                        }
+                        _ => {}
+                    },
+                    Cap::By_value => match &arg.aval {
+                        Value::Reg(rname) => {
+                            match fctx.reg_id.get(rname) {
+                                Some(id) => {
+                                    let id = *id;
+                                    let ir = read_check_row(st, fctx, inst, id);
+                                    if ir.mask & cap::MASK_ACTIVE != 0
+                                        && ir.mask & cap::MASK_BORROW_VIEW == 0
+                                    {
+                                        let mut nr = ir;
+                                        nr.mask = cap::MASK_UNTRACKED;
+                                        st.rows.insert(id, nr);
+                                    }
+                                }
+                                None => {}
+                            }
+                        }
+                        v => check_value_read(st, fctx, inst, v),
+                    },
+                }
+            }
+            idx += 1;
+        }
+        match dst {
+            Some(dname) => {
+                let did = rid(fctx, inst, dname);
+                if callee.return_ty == PrimType::Void
+                    && callee.return_cap.is_none()
+                {
+                    fail(fctx, inst, Trap::Capability_mismatch,
+                         format!("'@{}' returns void but a destination register was given", func),
+                         None, None, None, None);
+                }
+                let fallible_bit = if callee.return_fallible {
+                    cap::MASK_FALLIBLE
+                } else { 0 };
+                let mask = if is_extern(&callee) || is_export_decl(&callee) {
+                    let base = match callee.return_cap {
+                        Some(Cap::Move) => cap::MASK_ACTIVE,
+                        Some(Cap::Borrow) => {
+                            cap::MASK_ACTIVE | cap::MASK_BORROW_VIEW
+                        }
+                        _ => {
+                            if callee.return_ty == PrimType::Ptr
+                                || callee.return_ty == PrimType::Blob_handle
+                            {
+                                cap::MASK_UNTRACKED
+                            } else {
+                                cap::MASK_ACTIVE
+                            }
+                        }
+                    };
+                    base | fallible_bit
+                } else if callee.return_ty == PrimType::Ptr
+                    && callee.return_cap != Some(Cap::Move)
+                {
+                    (cap::MASK_ACTIVE | cap::MASK_INTERIOR_PTR) | fallible_bit
+                } else {
+                    cap::MASK_ACTIVE | fallible_bit
+                };
+                let mut o = bind_opts();
+                o.ephemeral = (is_scalar(callee.return_ty)
+                    && !callee.return_fallible)
+                    || (callee.return_ty == PrimType::Ptr
+                        && callee.return_cap != Some(Cap::Move));
+                o.alloc_root = callee.return_cap == Some(Cap::Move)
+                    && callee.return_ty == PrimType::Ptr;
+                o.fallible_ty = if callee.return_fallible {
+                    Some(callee.return_ty)
+                } else { None };
+                let _ = bind(st, fctx, inst, did, mask, &o);
+            }
+            None => {
+                if callee.return_fallible {
+                    fail(fctx, inst, Trap::Fallible_contract_mismatch,
+                         format!("fallible result of '@{}' discarded without '?'", func),
+                         None,
+                         Some("bind the result and propagate it with ? or handle the status"),
+                         None, None);
+                }
+            }
+        }
+    }
+
+    pub fn early_leak_check(st: &State, fctx: &Fctx<'_>, inst: &Instruction,
+                            src_id: i64) {
+        if fctx.sig_.return_fallible && fctx.sig_.fkind != FuncKind::Test_func {
+            let mut roots: Vec<String> = Vec::new();
+            for id in st.roots.iter() {
+                let id = *id;
+                if id != src_id && !fctx.released_anywhere[id as usize] {
+                    match row_opt(st, id) {
+                        Some(row) if row.flags & F_ALLOC_ROOT != 0
+                            && is_live_mask(row.mask) => {
+                            roots.push(fctx.reg_names[id as usize].clone());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if !roots.is_empty() {
+                let first = roots[roots.len() - 1].clone(); // OCaml List.hd of consed list
+                fail(fctx, inst, Trap::Early_return_leak,
+                     format!("heap register(s) would leak on the '?' early-return path: {}",
+                             roots.join(sa_base::__INTERN_85)),
+                     Some(&first),
+                     Some("release heap allocations before using ?, or handle the error manually"),
+                     None, None);
+            }
+        }
+    }
+
+
+    // process_inst (source lines 915-1380)
+    pub fn bind_simple(st: &mut State, fctx: &Fctx<'_>, inst: &Instruction,
+                   id: i64, mask: i64) {
+        let o = bind_opts();
+        let _ = bind(st, fctx, inst, id, mask, &o);
+    }
+
+    pub fn bind_eph(st: &mut State, fctx: &Fctx<'_>, inst: &Instruction,
+                id: i64, mask: i64, ephemeral: bool, replace_alloc: bool) {
+        let mut o = bind_opts();
+        o.ephemeral = ephemeral;
+        o.replace_alloc = replace_alloc;
+        let _ = bind(st, fctx, inst, id, mask, &o);
+    }
+
+    // Store/Atomic_store shared value handling (identical in source).
+    pub fn store_value(st: &mut State, fctx: &Fctx<'_>, inst: &Instruction,
+                   value: &Value, move_: bool,
+                   value_row: Option<(i64, Row)>) {
+        match value {
+            Value::Reg(rname) if move_ => {
+                if is_const_name(fctx, rname) {
+                    fail(fctx, inst, Trap::Const_mutation,
+                         format!("cannot move @const '{}'", rname),
+                         Some(rname), None, None, None);
+                }
+                let id = rid(fctx, inst, rname);
+                move_check(st, fctx, inst, id, true);
+            }
+            Value::Reg(_) => {
+                match value_row {
+                    Some((vid, vr)) => {
+                        if vr.mask & cap::MASK_ACTIVE != 0
+                            && (vr.mask & cap::MASK_BORROW_VIEW == 0
+                                || vr.okind == O_NONE)
+                        {
+                            let mut nr = vr;
+                            nr.mask = cap::MASK_UNTRACKED;
+                            st.rows.insert(vid, nr);
+                        }
+                    }
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn process_inst(st: &mut State, fctx: &Fctx<'_>, idx: i64) {
+        let inst = &fctx.insts[(idx - fctx.lo) as usize];
+        match &inst.body {
+            Body::Alloc { dst, stack, arena, .. } => {
+                let mut o = bind_opts();
+                o.stack = *stack;
+                o.arena = *arena;
+                o.alloc_root = !*stack && !*arena && !inst.from_macro;
+                o.ephemeral = inst.from_macro;
+                let id = rid(fctx, inst, dst);
+                let _ = bind(st, fctx, inst, id, cap::MASK_ACTIVE, &o);
+            }
+            Body::Load { dst, base, offset, ty, is_take } => {
+                if *is_take && is_const_name(fctx, base) {
+                    fail(fctx, inst, Trap::Const_mutation,
+                         format!("cannot take from @const '{}'", base),
+                         Some(base), None, None, None);
+                }
+                let bid = rid(fctx, inst, base);
+                let br = read_check_row(st, fctx, inst, bid);
+                let tkey = (canon_of_row(bid, br), *offset);
+                if st.taken.contains_key(&tkey) {
+                    fail(fctx, inst, Trap::Use_after_move,
+                         format!("slot '{}+{}' was already taken; the moved-out value cannot be read again",
+                                 base, offset),
+                         Some(base),
+                         Some("store a fresh value into the slot before taking/loading it again"),
+                         None, None);
+                }
+                if *is_take {
+                    ensure_owned(st);
+                    st.taken.insert(tkey, ());
+                }
+                let interior = *ty == PrimType::Ptr;
+                let parent = if br.mask & cap::MASK_BORROW_VIEW != 0 {
+                    bid
+                } else if br.iparent >= 0 {
+                    br.iparent
+                } else {
+                    bid
+                };
+                let mask = if *ty == PrimType::Ptr
+                    && br.mask == cap::MASK_UNTRACKED
+                {
+                    cap::MASK_UNTRACKED
+                } else if interior {
+                    cap::MASK_ACTIVE | cap::MASK_INTERIOR_PTR
+                } else {
+                    cap::MASK_ACTIVE
+                };
+                let mut o = bind_opts();
+                o.iparent = if interior { parent } else { -1 };
+                o.ephemeral = (is_scalar(*ty) && !interior)
+                    || (interior && br.flags & F_EPHEMERAL != 0)
+                    || *ty == PrimType::Ptr;
+                let id = rid(fctx, inst, dst);
+                let _ = bind(st, fctx, inst, id, mask, &o);
+            }
+            Body::Store { base, offset, value, move_, .. } => {
+                if is_const_name(fctx, base) {
+                    fail(fctx, inst, Trap::Const_mutation,
+                         format!("cannot store into @const '{}'", base),
+                         Some(base), Some(sa_base::__INTERN_334),
+                         None, None);
+                }
+                let bid = rid(fctx, inst, base);
+                let br = write_check_row(st, fctx, inst, bid);
+                let tkey = (canon_of_row(bid, br), *offset);
+                if st.taken.contains_key(&tkey) {
+                    ensure_owned(st);
+                    st.taken.remove(&tkey);
+                }
+                if br.mask & cap::MASK_BORROW_VIEW != 0 && br.okind != O_CONST {
+                    upgrade_view_to_mut(Some(br), st, fctx, inst, bid);
+                }
+                let value_row = check_value_read_row(st, fctx, inst, value);
+                store_value(st, fctx, inst, value, *move_, value_row);
+            }
+            Body::Atomic_load { dst, base, ty, .. } => {
+                let bid = rid(fctx, inst, base);
+                read_check(st, fctx, inst, bid);
+                let id = rid(fctx, inst, dst);
+                bind_eph(st, fctx, inst, id, cap::MASK_ACTIVE,
+                         is_scalar(*ty), false);
+            }
+            Body::Atomic_store { base, offset, value, move_, .. } => {
+                let bid = rid(fctx, inst, base);
+                let br = write_check_row(st, fctx, inst, bid);
+                let tkey = (canon_of_row(bid, br), *offset);
+                if st.taken.contains_key(&tkey) {
+                    ensure_owned(st);
+                    st.taken.remove(&tkey);
+                }
+                let value_row = check_value_read_row(st, fctx, inst, value);
+                store_value(st, fctx, inst, value, *move_, value_row);
+            }
+            Body::Cmpxchg { dst, ok, base, expected, new_value, .. } => {
+                let bid = rid(fctx, inst, base);
+                write_check(st, fctx, inst, bid);
+                check_value_read(st, fctx, inst, expected);
+                check_value_read(st, fctx, inst, new_value);
+                let id = rid(fctx, inst, dst);
+                bind_eph(st, fctx, inst, id, cap::MASK_ACTIVE, true, true);
+                match ok {
+                    Some(o) => {
+                        let oid2 = rid(fctx, inst, o);
+                        bind_eph(st, fctx, inst, oid2, cap::MASK_ACTIVE,
+                                 true, false);
+                    }
+                    None => {}
+                }
+            }
+            Body::Atomic_rmw { dst, base, offset, value, ordering, .. } => {
+                let bid = rid(fctx, inst, base);
+                write_check(st, fctx, inst, bid);
+                check_value_read(st, fctx, inst, value);
+                let key = (bid, *offset);
+                match st.atomics.get(&key) {
+                    Some(prev) if *prev != *ordering
+                        && *prev != AtomicOrdering::Seq_cst
+                        && *ordering != AtomicOrdering::Seq_cst => {
+                        let prev = *prev;
+                        fail(fctx, inst, Trap::Atomic_ordering_mismatch,
+                             format!("conflicting atomic orderings on the same address ({} vs {})",
+                                     ordering_name(prev),
+                                     ordering_name(*ordering)),
+                             Some(base), None, None, None);
+                    }
+                    _ => {
+                        ensure_owned(st);
+                        st.atomics.insert(key, *ordering);
+                    }
+                }
+                let id = rid(fctx, inst, dst);
+                bind_eph(st, fctx, inst, id, cap::MASK_ACTIVE, true, false);
+            }
+            Body::Fence(_) => {}
+            Body::Borrow { dst, src, mut_ } => {
+                let id = rid(fctx, inst, dst);
+                do_borrow(st, fctx, inst, id, src, *mut_);
+            }
+            Body::Move_inst(rname) => {
+                if is_const_name(fctx, rname) {
+                    fail(fctx, inst, Trap::Const_mutation,
+                         format!("cannot move @const '{}'", rname),
+                         Some(rname), None, None, None);
+                }
+                let id = rid(fctx, inst, rname);
+                move_check(st, fctx, inst, id, true);
+            }
+            Body::Release(rname) => {
+                if is_const_name(fctx, rname) {
+                    fail(fctx, inst, Trap::Const_mutation,
+                         format!("cannot release @const '{}'", rname),
+                         Some(rname), Some(sa_base::__INTERN_334),
+                         None, None);
+                }
+                let id = rid(fctx, inst, rname);
+                do_release(st, fctx, inst, id);
+            }
+            Body::Assign { dst, src } => {
+                let did = rid(fctx, inst, dst);
+                match src {
+                    Value::Reg(rname) => {
+                        let sid = rid(fctx, inst, rname);
+                        let sr = row_or_zero(st, sid);
+                        unknown_or_moved_row(fctx, inst, sid, sr.mask);
+                        let mut o = bind_opts();
+                        o.okind = sr.okind;
+                        o.oid = sr.oid;
+                        o.stack = sr.flags & F_STACK != 0;
+                        o.mut_ = sr.flags & F_VIEW_MUT != 0;
+                        o.iparent = sr.iparent;
+                        o.ephemeral = sr.flags & F_EPHEMERAL != 0;
+                        o.fallible_ty = if sr.fty >= 0 {
+                            prim_type_of_tag(sr.fty)
+                        } else { None };
+                        o.alloc_root = sr.flags & F_ALLOC_ROOT != 0;
+                        o.arena = sr.flags & F_ARENA != 0;
+                        o.moved_in = true;
+                        o.replace_alloc = true;
+                        if sr.mask & cap::MASK_BORROW_VIEW != 0 {
+                            let _ = bind(st, fctx, inst, did, sr.mask, &o);
+                            if did != sid {
+                                ensure_owned(st);
+                                let kids = match st.children.get(&sid) {
+                                    Some(k) => Some(k.clone()),
+                                    None => None,
+                                };
+                                match kids {
+                                    Some(kids) => {
+                                        st.children.remove(&sid);
+                                        let mut cur =
+                                            match st.children.get(&did) {
+                                                Some(l) => l.clone(),
+                                                None => Vec::new(),
+                                            };
+                                        let mut merged = kids.clone();
+                                        merged.append(&mut cur);
+                                        st.children.insert(did, merged);
+                                        let mut i: usize = 0;
+                                        while i < kids.len() {
+                                            let kid = kids[i];
+                                            let kr = row_or_zero(st, kid);
+                                            if kr.iparent == sid {
+                                                update_row(st, kid,
+                                                    &|mut r: Row| {
+                                                        r.iparent = did;
+                                                        r
+                                                    });
+                                            }
+                                            i += 1;
+                                        }
+                                    }
+                                    None => {}
+                                }
+                                if !st.taken.is_empty() {
+                                    let mut moved: Vec<i64> = Vec::new();
+                                    for k in st.taken.keys() {
+                                        if k.0 == sid { moved.push(k.1); }
+                                    }
+                                    let mut i: usize = 0;
+                                    while i < moved.len() {
+                                        st.taken.remove(&(sid, moved[i]));
+                                        st.taken.insert((did, moved[i]), ());
+                                        i += 1;
+                                    }
+                                }
+                                set_mask(st, sid, cap::MASK_CONSUMED);
+                            }
+                        } else {
+                            move_check(st, fctx, inst, sid, false);
+                            let dmask = if sr.mask == cap::MASK_UNTRACKED {
+                                cap::MASK_UNTRACKED
+                            } else if sr.mask & cap::MASK_LOCKED_MUT != 0 {
+                                cap::MASK_LOCKED_MUT
+                            } else if sr.mask & cap::MASK_LOCKED_READ != 0 {
+                                cap::MASK_LOCKED_READ
+                            } else {
+                                cap::MASK_ACTIVE
+                                    | (sr.mask & cap::MASK_INTERIOR_PTR)
+                                    | (sr.mask & cap::MASK_IMMUTABLE)
+                            };
+                            let _ = bind(st, fctx, inst, did, dmask, &o);
+                        }
+                    }
+                    Value::Const_ref(_) => {
+                        bind_eph(st, fctx, inst, did,
+                                 cap::MASK_ACTIVE | cap::MASK_IMMUTABLE,
+                                 false, true);
+                    }
+                    v => {
+                        check_value_read(st, fctx, inst, v);
+                        bind_eph(st, fctx, inst, did, cap::MASK_ACTIVE,
+                                 true, true);
+                    }
+                }
+            }
+            Body::Op { dst, a, b, c, .. } => {
+                check_value_read(st, fctx, inst, a);
+                match b {
+                    Some(v) => check_value_read(st, fctx, inst, v),
+                    None => {}
+                }
+                match c {
+                    Some(v) => check_value_read(st, fctx, inst, v),
+                    None => {}
+                }
+                let id = rid(fctx, inst, dst);
+                bind_eph(st, fctx, inst, id, cap::MASK_ACTIVE, true, true);
+            }
+            Body::Ptr_add { dst, base, off } => {
+                let bid = rid(fctx, inst, base);
+                read_check(st, fctx, inst, bid);
+                check_value_read(st, fctx, inst, off);
+                let br = row_or_zero(st, bid);
+                let parent = if br.mask & cap::MASK_BORROW_VIEW != 0 {
+                    bid
+                } else {
+                    br.iparent
+                };
+                let mut o = bind_opts();
+                o.iparent = parent;
+                o.stack = br.flags & F_STACK != 0;
+                o.arena = br.flags & F_ARENA != 0;
+                o.ephemeral = br.flags & (F_EPHEMERAL | F_STACK | F_ARENA) != 0;
+                let mask = if br.mask == cap::MASK_UNTRACKED {
+                    cap::MASK_UNTRACKED
+                } else {
+                    cap::MASK_ACTIVE | cap::MASK_INTERIOR_PTR
+                };
+                let id = rid(fctx, inst, dst);
+                let _ = bind(st, fctx, inst, id, mask, &o);
+            }
+            Body::Jmp(_) | Body::Br { .. } | Body::Br_null { .. }
+            | Body::Label(_) => {}
+            Body::Call { dst, func, args } => {
+                let callee_info = fctx.callees[(idx - fctx.lo) as usize].clone();
+                do_call(st, fctx, inst, dst, func, args, &callee_info);
+            }
+            Body::Call_indirect { dst, fn_, args, .. } => {
+                check_value_read(st, fctx, inst, fn_);
+                let mut i: usize = 0;
+                while i < args.len() {
+                    let arg = &args[i];
+                    match arg.acap {
+                        Cap::Borrow => match &arg.aval {
+                            Value::Reg(rname) => {
+                                let id = rid(fctx, inst, rname);
+                                read_check(st, fctx, inst, id);
+                            }
+                            _ => {}
+                        },
+                        Cap::Move => match &arg.aval {
+                            Value::Reg(rname) => {
+                                let id = rid(fctx, inst, rname);
+                                move_check(st, fctx, inst, id, true);
+                            }
+                            _ => {}
+                        },
+                        Cap::Raw => match &arg.aval {
+                            Value::Reg(rname) => {
+                                if !is_ffi_wrapper(fctx.sig_) {
+                                    fail(fctx, inst,
+                                         Trap::Illegal_unsafe_context,
+                                         format!("raw argument '{}' outside @ffi_wrapper", rname),
+                                         Some(rname), None, None, None);
+                                }
+                                let id = rid(fctx, inst, rname);
+                                read_check(st, fctx, inst, id);
+                            }
+                            _ => {}
+                        },
+                        Cap::By_value => {
+                            check_value_read(st, fctx, inst, &arg.aval);
+                            match &arg.aval {
+                                Value::Reg(rname) => {
+                                    match fctx.reg_id.get(rname) {
+                                        Some(vid) => {
+                                            let vid = *vid;
+                                            let vr = row_or_zero(st, vid);
+                                            if vr.mask & cap::MASK_ACTIVE != 0
+                                                && vr.mask
+                                                    & cap::MASK_BORROW_VIEW == 0
+                                            {
+                                                set_mask(st, vid,
+                                                         cap::MASK_UNTRACKED);
+                                            }
+                                        }
+                                        None => {}
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    i += 1;
+                }
+                match dst {
+                    Some(d) => {
+                        let id = rid(fctx, inst, d);
+                        bind_simple(st, fctx, inst, id, cap::MASK_ACTIVE);
+                    }
+                    None => {}
+                }
+            }
+            Body::Try_op { dst, src } => {
+                let sid = rid(fctx, inst, src);
+                let tag = fty_of(st, sid);
+                let payload_ty = if tag >= 0 {
+                    prim_type_of_tag(tag)
+                } else { None };
+                let m = mask_of(st, sid);
+                if m & cap::MASK_FALLIBLE == 0 {
+                    fail(fctx, inst, Trap::Fallible_contract_mismatch,
+                         format!("'?' applied to non-fallible register '{}'", src),
+                         Some(src),
+                         Some("? is only for results of fallible (T!) functions"),
+                         Some(cap::MASK_FALLIBLE), Some(m));
+                }
+                early_leak_check(st, fctx, inst, sid);
+                let scalar = match payload_ty {
+                    Some(t) => is_scalar(t),
+                    None => false,
+                };
+                if scalar {
+                    set_mask_flag(st, sid, m & !cap::MASK_FALLIBLE, F_EPHEMERAL);
+                } else {
+                    set_mask(st, sid, m & !cap::MASK_FALLIBLE);
+                }
+                let id = rid(fctx, inst, dst);
+                bind_eph(st, fctx, inst, id, cap::MASK_ACTIVE, scalar, false);
+            }
+            Body::Try_bare(src) => {
+                let sid = rid(fctx, inst, src);
+                let m = mask_of(st, sid);
+                if m & cap::MASK_FALLIBLE == 0 {
+                    fail(fctx, inst, Trap::Fallible_contract_mismatch,
+                         format!("'?' applied to non-fallible register '{}'", src),
+                         Some(src), None,
+                         Some(cap::MASK_FALLIBLE), Some(m));
+                }
+                early_leak_check(st, fctx, inst, sid);
+                set_mask_clear_flag(st, sid, m & !cap::MASK_FALLIBLE, F_EPHEMERAL);
+            }
+            Body::Early_return => {
+                leak_check(st, fctx, inst, Trap::Early_return_leak, None);
+            }
+            Body::Panic(_) => {}
+            Body::Panic_msg { .. } => {}
+            Body::Return(v) => {
+                match v {
+                    Some(Value::Reg(rname)) => {
+                        match fctx.reg_id.get(rname) {
+                            Some(rid0) if has_flag(st, *rid0, F_STACK) => {
+                                fail(fctx, inst, Trap::Stack_escape,
+                                     format!("stack allocation '{}' cannot be returned", rname),
+                                     Some(rname),
+                                     Some("copy the value out or heap-allocate (alloc ^ptr)"),
+                                     None, None);
+                            }
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }
+                let returned_id = match v {
+                    Some(Value::Reg(rname)) => match fctx.reg_id.get(rname) {
+                        Some(id) => Some(*id),
+                        None => None,
+                    },
+                    _ => None,
+                };
+                match v {
+                    None => {}
+                    Some(Value::Reg(rname)) => {
+                        let id = rid(fctx, inst, rname);
+                        if fctx.sig_.return_cap == Some(Cap::Move) {
+                            move_check(st, fctx, inst, id, true);
+                        } else {
+                            read_check(st, fctx, inst, id);
+                        }
+                    }
+                    Some(Value::Const_ref(_)) => {}
+                    Some(_) => {}
+                }
+                leak_check(st, fctx, inst, Trap::Memory_leak, returned_id);
+            }
+            Body::Raw_cast { dst, src } => {
+                if !is_ffi_wrapper(fctx.sig_) {
+                    fail(fctx, inst, Trap::Illegal_unsafe_context,
+                         format!("raw cast '*{}' outside @ffi_wrapper", src),
+                         Some(src),
+                         Some("move unsafe pointer work into an @ffi_wrapper (airlock) function"),
+                         None, None);
+                }
+                let sid = rid(fctx, inst, src);
+                if mask_of(st, sid) == 0 {
+                    fail(fctx, inst, Trap::Unknown_register,
+                         format!("unknown register '{}'", src),
+                         Some(src), None, None, None);
+                }
+                let id = rid(fctx, inst, dst);
+                bind_simple(st, fctx, inst, id, cap::MASK_UNTRACKED);
+            }
+            Body::Assume_safe { dst, src } => {
+                if !is_ffi_wrapper(fctx.sig_) {
+                    fail(fctx, inst, Trap::Illegal_unsafe_context,
+                         String::from("assume_safe outside @ffi_wrapper"),
+                         Some(src), Some(sa_base::__INTERN_1692),
+                         None, None);
+                }
+                let sid = rid(fctx, inst, src);
+                if mask_of(st, sid) == 0 {
+                    fail(fctx, inst, Trap::Unknown_register,
+                         format!("unknown register '{}'", src),
+                         Some(src), None, None, None);
+                }
+                let eph = has_flag(st, sid, F_EPHEMERAL);
+                let id = rid(fctx, inst, dst);
+                bind_eph(st, fctx, inst, id, cap::MASK_ACTIVE, eph, false);
+            }
+            Body::Assume_borrow { dst, src, mut_ } => {
+                if !is_ffi_wrapper(fctx.sig_) {
+                    fail(fctx, inst, Trap::Illegal_unsafe_context,
+                         String::from("assume_borrow outside @ffi_wrapper"),
+                         Some(src), Some(sa_base::__INTERN_1692),
+                         None, None);
+                }
+                let sid = rid(fctx, inst, src);
+                if mask_of(st, sid) == 0 {
+                    fail(fctx, inst, Trap::Unknown_register,
+                         format!("unknown register '{}'", src),
+                         Some(src), None, None, None);
+                }
+                let mask = cap::MASK_ACTIVE | cap::MASK_BORROW_VIEW
+                    | cap::MASK_FFI_BORROW
+                    | (if *mut_ { cap::MASK_LOCKED_MUT }
+                       else { cap::MASK_LOCKED_READ });
+                let mut o = bind_opts();
+                o.okind = O_REG;
+                o.oid = sid;
+                o.mut_ = *mut_;
+                let id = rid(fctx, inst, dst);
+                let _ = bind(st, fctx, inst, id, mask, &o);
+                ensure_owned(st);
+                let n = match st.locks.get(&sid) { Some(n) => *n, None => 0 };
+                st.locks.insert(sid, n + 1);
+            }
+            Body::Transfer { container, value_reg } => {
+                let cid = rid(fctx, inst, container);
+                let cm = mask_of(st, cid);
+                if cm & cap::MASK_BORROW_VIEW != 0
+                    || cm & cap::MASK_INTERIOR_PTR != 0
+                {
+                    fail(fctx, inst, Trap::Transfer_into_borrow,
+                         format!("transfer target '{}' is not a live owned container", container),
+                         Some(container), None,
+                         Some(cap::MASK_ACTIVE), Some(cm));
+                }
+                if cm & cap::MASK_IMMUTABLE != 0 {
+                    fail(fctx, inst, Trap::Transfer_into_immutable,
+                         format!("transfer target '{}' is immutable", container),
+                         Some(container), None,
+                         Some(cap::MASK_ACTIVE), Some(cm));
+                }
+                if cm & (cap::MASK_LOCKED_READ | cap::MASK_LOCKED_MUT) != 0 {
+                    fail(fctx, inst, Trap::Borrow_conflict,
+                         format!("transfer target '{}' is borrowed", container),
+                         Some(container), None, None, None);
+                }
+                let vid = rid(fctx, inst, value_reg);
+                move_check(st, fctx, inst, vid, true);
+                set_mask(st, cid, cm | cap::MASK_OWNS_CHILDREN);
+            }
+            Body::Memcpy { dst, src, n } | Body::Memmove { dst, src, n } => {
+                check_value_read(st, fctx, inst, dst);
+                check_value_read(st, fctx, inst, src);
+                check_value_read(st, fctx, inst, n);
+                match dst {
+                    Value::Reg(rname) => {
+                        match fctx.reg_id.get(rname) {
+                            Some(id) if is_const_origin(st, *id) => {
+                                fail(fctx, inst, Trap::Const_mutation,
+                                     format!("memcpy into @const borrow '{}'", rname),
+                                     Some(rname), None, None, None);
+                            }
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Body::Memset { dst, val_byte, n } => {
+                check_value_read(st, fctx, inst, dst);
+                check_value_read(st, fctx, inst, val_byte);
+                check_value_read(st, fctx, inst, n);
+            }
+            Body::Va_op { .. } => {}
+            Body::Rdtsc(dst) => {
+                let id = rid(fctx, inst, dst);
+                bind_eph(st, fctx, inst, id, cap::MASK_ACTIVE, true, false);
+            }
+            Body::Native(_) => {}
+            Body::Assume_cap { .. } | Body::Assert_cap { .. }
+            | Body::Register_contract { .. } | Body::Assume_pred { .. }
+            | Body::Assert_pred { .. } | Body::Handle_fails { .. } => {}
+        }
+    }
+
+
+    // join_states / successors / fail_at_label / collect_setup
+    // (source lines 1381-1680)
+    #[derive(Clone, Drop)]
+    pub enum JoinResult {
+        Join_ok(State, bool),
+        Join_conflict(i64, i64, i64),
+    }
+
+    pub fn row_eq(x: &Row, y: &Row) -> bool {
+        x.mask == y.mask && x.flags == y.flags && x.okind == y.okind
+            && x.oid == y.oid && x.iparent == y.iparent && x.fty == y.fty
+    }

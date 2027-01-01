@@ -1,0 +1,863 @@
+// sart round17 line5 regen: sa_interp::interp piece 1/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+#[derive(Clone, Drop)]
+pub enum TValue {
+    VInt(i64),
+    VFloat(f64),
+    VPtr(i64, i64),
+    VFn(String),
+    VFallible(i64, Vec<TValue>),
+    VVoid,
+}
+
+#[derive(Clone, Drop)]
+pub enum Flow {
+    Panic(i64, String),
+    Runtime(String),
+    Exit(i64),
+    // pre-rendered print_trap forms (gas): (human, json); CLI
+    // prints per --json and returns 1 (main.ml 126-139)
+    Trap(String, String),
+}
+
+pub fn null_ptr() -> TValue { TValue::VPtr(0, 0) }
+
+pub fn to_int64(v: &TValue) -> i64 {
+    match v {
+        TValue::VInt(n) => *n,
+        TValue::VFloat(f) => f.to_bits() as i64,
+        TValue::VPtr(b, o) => o.wrapping_add((*b) << 40),
+        TValue::VFn(_) => 0,
+        TValue::VFallible(_, inner) => {
+            if inner.is_empty() { 0 } else { to_int64(&inner[0]) }
+        }
+        TValue::VVoid => 0,
+    }
+}
+
+pub fn to_float(v: &TValue) -> f64 {
+    match v {
+        TValue::VFloat(f) => *f,
+        TValue::VInt(n) => f64::from_bits(*n as u64),
+        _ => f64::from_bits(to_int64(v) as u64),
+    }
+}
+
+pub fn is_null(v: &TValue) -> bool {
+    match v {
+        TValue::VInt(n) => *n == 0,
+        TValue::VPtr(0, _) => true,
+        TValue::VPtr(_, _) => false,
+        TValue::VFloat(f) => f.to_bits() == 0,
+        TValue::VVoid => true,
+        TValue::VFn(_) => false,
+        TValue::VFallible(_, inner) => {
+            if inner.is_empty() { true } else { is_null(&inner[0]) }
+        }
+    }
+}
+
+pub fn mask_for_bits(bits: i64, v: i64) -> i64 {
+    if bits >= 64 { v }
+    else if bits <= 0 { 0 }
+    else { v & ((1i64 << bits) - 1) }
+}
+
+pub fn width_mask(ty: PrimType) -> i64 {
+    match ty {
+        PrimType::I1 => 1,
+        PrimType::I8 | PrimType::U8 => 0xFF,
+        PrimType::I16 | PrimType::U16 => 0xFFFF,
+        PrimType::I32 | PrimType::U32 | PrimType::F32 => 0xFFFFFFFF,
+        _ => -1,
+    }
+}
+
+pub fn sign_extend(bits: i64, v: i64) -> i64 {
+    if bits >= 64 || bits <= 0 { v }
+    else {
+        let shift = 64 - bits;
+        (v << shift) >> shift
+    }
+}
+
+// interp.ml 806-833: single-rounding integer -> f32 in f64 carrier.
+pub fn f32_of_u64(v0: i64) -> f64 {
+    let v = v0 as u64;
+    if v == 0 { return 0.0; }
+    let mut e: i64 = 63;
+    while v & (1u64 << e) == 0 { e -= 1; }
+    if e <= 23 { return v as f64; }
+    let shift = e - 23;
+    let mut mant: u64 = v >> shift;
+    let rem: u64 = v & ((1u64 << shift) - 1);
+    let half: u64 = 1u64 << (shift - 1);
+    if rem > half || (rem == half && mant & 1 == 1) { mant += 1; }
+    if mant == 16777216 { mant >>= 1; e += 1; }
+    let bits: u32 = (((e + 127) as u32) << 23) | ((mant & 0x7FFFFF) as u32);
+    f32::from_bits(bits) as f64
+}
+
+pub fn f32_of_i64(v: i64) -> f64 {
+    if v >= 0 { f32_of_u64(v) } else { -f32_of_u64(v.wrapping_neg()) }
+}
+
+pub static INTERP_MAX_BYTES: std::sync::LazyLock<i64> =
+    std::sync::LazyLock::new(|| {
+    match std::env::var("SA_INTERP_MAX_BYTES") {
+        Ok(v) => match v.parse::<i64>() {
+            Ok(n) => if n < 4096 { 4096 } else { n },
+            Err(_) => 268435456,
+        },
+        Err(_) => match std::env::var(sa_base::__INTERN_2246) {
+            Ok(v) => match v.parse::<i64>() {
+                Ok(mb) if mb >= 4 && mb <= 8192 => mb * 1048576,
+                _ => 268435456,
+            },
+            Err(_) => 268435456,
+        },
+    }});
+pub fn interp_max_bytes() -> i64 { *INTERP_MAX_BYTES }
+
+pub static MAX_BLOCK_BYTES: std::sync::LazyLock<i64> =
+    std::sync::LazyLock::new(|| {
+    match std::env::var("SA_MAX_BLOCK_BYTES") {
+        Ok(v) => match v.parse::<i64>() {
+            Ok(n) => if n < 4096 { 4096 } else { n },
+            Err(_) => 0x40000000,
+        },
+        Err(_) => 0x40000000,
+    }});
+pub fn max_block_bytes() -> i64 { *MAX_BLOCK_BYTES }
+
+pub fn alloc_size_checked(code: i64, n: i64) -> Result<i64, Flow> {
+    if n < 0 || n > 0x40000000 {
+        Err(Flow::Panic(code, String::from(sa_base::__INTERN_1581)))
+    } else {
+        Ok(n)
+    }
+}
+
+// Printf "%.*f" for the precisions fmt callers use; rattle format
+// has no dynamic precision, so dispatch on literal precisions.
+pub fn fmt_f64_prec(v: f64, prec: i64) -> String {
+    match prec {
+        0 => format!("{:.0}", v),
+        1 => format!("{:.1}", v),
+        2 => format!("{:.2}", v),
+        3 => format!("{:.3}", v),
+        4 => format!("{:.4}", v),
+        5 => format!("{:.5}", v),
+        6 => format!("{:.6}", v),
+        7 => format!("{:.7}", v),
+        8 => format!("{:.8}", v),
+        9 => format!("{:.9}", v),
+        10 => format!("{:.10}", v),
+        12 => format!("{:.12}", v),
+        15 => format!("{:.15}", v),
+        17 => format!("{:.17}", v),
+        _ => format!("{:.6}", v),
+    }
+}
+
+pub fn u64_text(v: i64) -> String { format!("{}", v as u64) }
+
+// f64_shortest_text (interp.ml 1382-1440) subset: shortest
+// round-trip via Rust Display, with OCaml nan/inf spelling and
+// trailing ".0" for integral values. Exponent form may differ
+// from the original for very large/small magnitudes.
+pub fn f64_shortest_text(v: f64) -> String {
+    if v.is_nan() { return String::from(sa_base::__INTERN_1928); }
+    if v == f64::INFINITY { return String::from(sa_base::__INTERN_2063); }
+    if v == f64::NEG_INFINITY { return String::from(sa_base::__INTERN_1992); }
+    let s = format!("{}", v);
+    if s.contains('.') || s.contains('e') { s }
+    else { format!("{}.0", s) }
+}
+
+#[derive(Clone, Drop)]
+pub struct Interp {
+    pub m: Module,
+    pub blocks: HashMap<i64, Vec<u8>>,
+    pub heap_blocks: HashMap<i64, bool>,
+    pub block_reserve: HashMap<i64, i64>,
+    pub live_block_bytes: i64,
+    pub overlay: HashMap<(i64, i64), TValue>,
+    pub const_ids: HashMap<String, i64>,
+    pub fmt_buffers: HashMap<i64, Vec<u8>>,
+    pub bytes_buffers: HashMap<i64, Vec<u8>>,
+    pub modstate: HashMap<i64, i64>,
+    pub env_overrides: HashMap<String, Option<String>>,
+    pub text_cache: Vec<(Vec<u8>, TValue)>,
+    pub labels: HashMap<String, HashMap<String, i64>>,
+    pub argv: Vec<String>,
+    pub quiet: bool,
+    pub gas: i64,
+    pub gas_limit: Option<i64>,
+    pub depth: i64,
+    pub next_block: i64,
+    pub next_fmt: i64,
+    pub fs_next: i64,
+    pub last_errno: i64,
+    pub std_last_error: i64,
+    pub rand_state: u64,
+    // round8: extern family state (r7t3 fs/proc, r7t4 json/toml/
+    // yaml/regex, r7t5 net/http/crypto; next_handle shared)
+    pub fs_files: HashMap<i64, (i32, Vec<u8>)>,
+    pub fs_metas: HashMap<i64, FsMeta>,
+    pub fs_entries: HashMap<i64, Vec<(Vec<u8>, i64, i64)>>,
+    pub proc_procs: HashMap<i64, ProcSt>,
+    pub proc_pidfds: HashMap<i64, i64>,
+    pub fork_child: bool,
+    pub next_handle: i64,
+    pub jpool: Vec<JNode>,
+    pub json_nodes: HashMap<i64, i64>,
+    pub json_buffers: HashMap<i64, Vec<u8>>,
+    pub json_writers: HashMap<i64, JWriter>,
+    pub json_streams: HashMap<i64, JStream>,
+    pub json_scanners: HashMap<i64, JStream>,
+    pub tpool: Vec<TNode>,
+    pub toml_docs: HashMap<i64, i64>,
+    pub yaml_docs: HashMap<i64, i64>,
+    pub toml_err: Vec<u8>,
+    pub yaml_err: Vec<u8>,
+    pub regexes: HashMap<i64, RxProg>,
+    pub regex_matches: HashMap<i64, RxMatch>,
+    pub regex_lists: HashMap<i64, RxList>,
+    pub regex_splits: HashMap<i64, RxSplit>,
+    pub regex_buffers: HashMap<i64, Vec<u8>>,
+    pub nhc_id: i64,
+}
+
+impl Interp {
+    pub fn create(m: &Module, argv: Vec<String>, gas_limit: Option<i64>,
+                  quiet: bool) -> Result<Interp, Flow> {
+        let mut it = Interp {
+            m: m.clone(),
+            blocks: HashMap::new(),
+            heap_blocks: HashMap::new(),
+            block_reserve: HashMap::new(),
+            live_block_bytes: 0,
+            overlay: HashMap::new(),
+            const_ids: HashMap::new(),
+            fmt_buffers: HashMap::new(),
+            bytes_buffers: HashMap::new(),
+            modstate: HashMap::new(),
+            env_overrides: HashMap::new(),
+            text_cache: Vec::new(),
+            labels: HashMap::new(),
+            argv: argv,
+            quiet: quiet,
+            gas: 0,
+            gas_limit: gas_limit,
+            depth: 0,
+            next_block: 1,
+            next_fmt: 1,
+            fs_next: 4000000,
+            last_errno: 0,
+            std_last_error: 0,
+            rand_state: 0x2545F4914F6CDD1D,
+            fs_files: HashMap::new(),
+            fs_metas: HashMap::new(),
+            fs_entries: HashMap::new(),
+            proc_procs: HashMap::new(),
+            proc_pidfds: HashMap::new(),
+            fork_child: false,
+            next_handle: 100000,
+            jpool: Vec::new(),
+            json_nodes: HashMap::new(),
+            json_buffers: HashMap::new(),
+            json_writers: HashMap::new(),
+            json_streams: HashMap::new(),
+            json_scanners: HashMap::new(),
+            tpool: Vec::new(),
+            toml_docs: HashMap::new(),
+            yaml_docs: HashMap::new(),
+            toml_err: Vec::new(),
+            yaml_err: Vec::new(),
+            regexes: HashMap::new(),
+            regex_matches: HashMap::new(),
+            regex_lists: HashMap::new(),
+            regex_splits: HashMap::new(),
+            regex_buffers: HashMap::new(),
+            nhc_id: nhc_next_iid(),
+        };
+        // materialize @const blocks (interp.ml 748-773)
+        let consts = it.m.consts.clone();
+        let mut ci: usize = 0;
+        while ci < consts.len() {
+            let c = &consts[ci];
+            let id = it.next_block;
+            it.next_block += 1;
+            if c.ckind == ConstKind::VTable {
+                let nslots = c.vtable_slots.len();
+                it.block_put(id, vec![0u8; 8 * nslots])?;
+                let mut idx: usize = 0;
+                while idx < nslots {
+                    let fname = c.vtable_slots[idx].1.clone();
+                    it.overlay.insert((id, (8 * idx) as i64),
+                                      TValue::VFn(fname));
+                    idx += 1;
+                }
+            } else {
+                let mut bytes: Vec<u8> = c.cbytes.clone().into_bytes();
+                match c.crepeat_count {
+                    Some(n) => {
+                        let rb = match c.crepeat_byte {
+                            Some(b) => (b & 0xFF) as u8,
+                            None => 0,
+                        };
+                        let total = bytes.len() as i64 + n;
+                        let mut out: Vec<u8> = vec![rb; total as usize];
+                        let mut i: usize = 0;
+                        while i < bytes.len() {
+                            out[i] = bytes[i];
+                            i += 1;
+                        }
+                        bytes = out;
+                    }
+                    None => {}
+                }
+                it.block_put(id, bytes)?;
+            }
+            it.const_ids.insert(c.cname.clone(), id);
+            ci += 1;
+        }
+        // label tables per function
+        let sigs = it.m.sigs.clone();
+        let mut si: usize = 0;
+        while si < sigs.len() {
+            let fsig = &sigs[si];
+            if has_body(fsig) {
+                let (lo, hi) = func_range(&it.m, fsig);
+                let mut tbl: HashMap<String, i64> = HashMap::new();
+                let mut i = lo;
+                while i < hi {
+                    match &it.m.insts[i as usize].body {
+                        Body::Label(name) => {
+                            tbl.insert(name.clone(), i);
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                it.labels.insert(fsig.fname.clone(), tbl);
+            }
+            si += 1;
+        }
+        Ok(it)
+    }
+
+    pub fn block_put(&mut self, id: i64, bytes: Vec<u8>) -> Result<(), Flow> {
+        let old = match self.blocks.get(&id) {
+            Some(b) => b.len() as i64,
+            None => 0,
+        };
+        let total = self.live_block_bytes - old + bytes.len() as i64;
+        if total > interp_max_bytes() {
+            return Err(Flow::Panic(107,
+                String::from(sa_base::__INTERN_1584)));
+        }
+        self.live_block_bytes = total;
+        self.blocks.insert(id, bytes);
+        Ok(())
+    }
+
+    pub fn block_remove(&mut self, id: i64) {
+        match self.blocks.get(&id) {
+            Some(b) => {
+                self.live_block_bytes -= b.len() as i64;
+                let mut dead: Vec<(i64, i64)> = Vec::new();
+                if !self.overlay.is_empty() {
+                for k in self.overlay.keys() {
+                    if k.0 == id { dead.push(*k); }
+                }
+                }
+                let mut i: usize = 0;
+                while i < dead.len() {
+                    self.overlay.remove(&dead[i]);
+                    i += 1;
+                }
+            }
+            None => {}
+        }
+        self.block_reserve.remove(&id);
+        self.blocks.remove(&id);
+    }
+
+    pub fn step_gas(&mut self) -> Result<(), Flow> {
+        self.gas += 1;
+        match self.gas_limit {
+            Some(lim) if self.gas > lim => {
+                let msg = format!("gas limit {} exceeded", lim);
+                let r = trap::make(trap::Trap::Gas_exceeded, &msg);
+                Err(Flow::Trap(
+                    format!("error[{}]: {}", trap::name(r.trap), msg),
+                    trap::trap_json(&r)))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub fn decode_ptr(&self, v: &TValue) -> Option<(i64, i64)> {
+        match v {
+            TValue::VPtr(b, o) => Some((*b, *o)),
+            TValue::VInt(n) => {
+                // OCaml: shift_right_logical n 40 then to_int
+                let bb = ((*n as u64) >> 40) as i64;
+                let o = n & ((1i64 << 40) - 1);
+                if bb > 0 && self.blocks.contains_key(&bb) {
+                    Some((bb, o))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    // check_bounds (interp.ml 953-1002): slack growth zero-filled,
+    // null/negative/past-limit traps 101, materialisation past the
+    // total cap traps 107.
+    pub fn check_bounds(&mut self, b: i64, off: i64, width: i64)
+        -> Result<(), Flow> {
+        let cur_len = match self.blocks.get(&b) {
+            Some(bytes) => bytes.len() as i64,
+            None => return Err(Flow::Panic(105,
+                String::from(sa_base::__INTERN_1354))),
+        };
+        if b != 0 && off >= 0 && width >= 0
+            && off <= cur_len - width
+            && off <= max_block_bytes() - width {
+            return Ok(());
+        }
+        let limit = match self.block_reserve.get(&b) {
+            Some(reserve) => {
+                let mb = max_block_bytes();
+                if *reserve > mb { *reserve } else { mb }
+            }
+            None => max_block_bytes(),
+        };
+        if b == 0 || off < 0 || width < 0 || off > limit
+            || off.wrapping_add(width) > limit {
+            return Err(Flow::Panic(101, format!(
+                "memory access out of bounds (block {} @ {} + {})",
+                b, off, width)));
+        }
+        let need = off + width;
+        if need > cur_len {
+            let room = interp_max_bytes()
+                - (self.live_block_bytes - cur_len);
+            if need > room {
+                return Err(Flow::Panic(107,
+                    String::from(sa_base::__INTERN_1584)));
+            }
+            let doubled = cur_len * 2 + 4096;
+            let grown_len = if need > doubled.min(room) {
+                need
+            } else {
+                doubled.min(room)
+            };
+            let old = self.blocks.get(&b).unwrap().clone();
+            let mut grown: Vec<u8> = vec![0u8; grown_len as usize];
+            let mut i: usize = 0;
+            while i < old.len() {
+                grown[i] = old[i];
+                i += 1;
+            }
+            self.block_put(b, grown)?;
+        }
+        Ok(())
+    }
+
+    pub fn read_le(&self, b: i64, off: i64, width: i64) -> i64 {
+        let bytes = self.blocks.get(&b).unwrap();
+        let o = off as usize;
+        if width == 8 {
+            return (bytes[o] as i64)
+                | ((bytes[o + 1] as i64) << 8)
+                | ((bytes[o + 2] as i64) << 16)
+                | ((bytes[o + 3] as i64) << 24)
+                | ((bytes[o + 4] as i64) << 32)
+                | ((bytes[o + 5] as i64) << 40)
+                | ((bytes[o + 6] as i64) << 48)
+                | ((bytes[o + 7] as i64) << 56);
+        }
+        if width == 4 {
+            return (bytes[o] as i64)
+                | ((bytes[o + 1] as i64) << 8)
+                | ((bytes[o + 2] as i64) << 16)
+                | ((bytes[o + 3] as i64) << 24);
+        }
+        if width == 1 {
+            return bytes[o] as i64;
+        }
+        let mut acc: i64 = 0;
+        let mut i = width - 1;
+        while i >= 0 {
+            acc = (acc << 8) | (bytes[(off + i) as usize] as i64);
+            i -= 1;
+        }
+        acc
+    }
+
+    pub fn write_le(&mut self, b: i64, off: i64, width: i64, v: i64) {
+        let bytes = self.blocks.get_mut(&b).unwrap();
+        let o = off as usize;
+        if width == 8 {
+            bytes[o] = (v & 0xFF) as u8;
+            bytes[o + 1] = ((v >> 8) & 0xFF) as u8;
+            bytes[o + 2] = ((v >> 16) & 0xFF) as u8;
+            bytes[o + 3] = ((v >> 24) & 0xFF) as u8;
+            bytes[o + 4] = ((v >> 32) & 0xFF) as u8;
+            bytes[o + 5] = ((v >> 40) & 0xFF) as u8;
+            bytes[o + 6] = ((v >> 48) & 0xFF) as u8;
+            bytes[o + 7] = ((v >> 56) & 0xFF) as u8;
+            return;
+        }
+        if width == 4 {
+            bytes[o] = (v & 0xFF) as u8;
+            bytes[o + 1] = ((v >> 8) & 0xFF) as u8;
+            bytes[o + 2] = ((v >> 16) & 0xFF) as u8;
+            bytes[o + 3] = ((v >> 24) & 0xFF) as u8;
+            return;
+        }
+        if width == 1 {
+            bytes[o] = (v & 0xFF) as u8;
+            return;
+        }
+        let mut i: i64 = 0;
+        while i < width {
+            bytes[(off + i) as usize] =
+                ((v >> (8 * i)) & 0xFF) as u8;
+            i += 1;
+        }
+    }
+
+    pub fn clear_overlay_range(&mut self, b: i64, off: i64, width: i64) {
+        if self.overlay.is_empty() { return; }
+        let mut dead: Vec<(i64, i64)> = Vec::new();
+        for k in self.overlay.keys() {
+            if k.0 == b && k.1 >= off && k.1 < off + width {
+                dead.push(*k);
+            }
+        }
+        let mut i: usize = 0;
+        while i < dead.len() {
+            self.overlay.remove(&dead[i]);
+            i += 1;
+        }
+    }
+
+    pub fn mem_load(&mut self, ptr: &TValue, ty: PrimType)
+        -> Result<TValue, Flow> {
+        let (b, off) = match self.decode_ptr(ptr) {
+            Some(p) => p,
+            None => return Err(Flow::Runtime(
+                String::from("load from non-pointer"))),
+        };
+        let width = prim_type_bytes(ty);
+        self.check_bounds(b, off, width)?;
+        match if self.overlay.is_empty() { None }
+            else { self.overlay.get(&(b, off)) } {
+            Some(v) => {
+                let compatible = match v {
+                    TValue::VFloat(_) => {
+                        ty == PrimType::F32 || ty == PrimType::F64
+                    }
+                    _ => true,
+                };
+                if compatible {
+                    return Ok(v.clone());
+                }
+            }
+            None => {}
+        }
+        let raw = self.read_le(b, off, width);
+        Ok(match ty {
+            PrimType::F32 => TValue::VFloat(
+                f32::from_bits(raw as u32) as f64),
+            PrimType::F64 => TValue::VFloat(f64::from_bits(raw as u64)),
+            PrimType::Ptr | PrimType::Blob_handle => {
+                if raw == 0 { null_ptr() } else { TValue::VInt(raw) }
+            }
+            PrimType::I8 | PrimType::I16 | PrimType::I32
+            | PrimType::I64 => TValue::VInt(
+                sign_extend(prim_type_bits(ty), raw)),
+            _ => TValue::VInt(raw),
+        })
+    }
+
+    pub fn mem_store(&mut self, ptr: &TValue, ty: PrimType, value: &TValue)
+        -> Result<(), Flow> {
+        let (b, off) = match self.decode_ptr(ptr) {
+            Some(p) => p,
+            None => return Err(Flow::Runtime(
+                String::from("store to non-pointer"))),
+        };
+        let width = prim_type_bytes(ty);
+        self.check_bounds(b, off, width)?;
+        self.clear_overlay_range(b, off, width);
+        match value {
+            TValue::VPtr(_, _) | TValue::VFn(_)
+                if ty != PrimType::F32 && ty != PrimType::F64 => {
+                let raw = to_int64(value);
+                self.write_le(b, off, width, raw);
+                self.overlay.insert((b, off), value.clone());
+            }
+            _ if ty == PrimType::F32 => {
+                let bits = (to_float(value) as f32).to_bits() as i64;
+                self.write_le(b, off, 4, bits);
+            }
+            _ if ty == PrimType::F64 => {
+                let bits = to_float(value).to_bits() as i64;
+                self.write_le(b, off, 8, bits);
+            }
+            TValue::VFloat(f) => {
+                let bits = f.to_bits() as i64;
+                self.write_le(b, off, width, bits);
+            }
+            _ => {
+                let raw = to_int64(value);
+                self.write_le(b, off, width, raw);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn bytes_of_ptr(&mut self, ptr: &TValue, len: i64)
+        -> Result<Vec<u8>, Flow> {
+        if len <= 0 { return Ok(Vec::new()); }
+        let (b, off) = match self.decode_ptr(ptr) {
+            Some(p) => p,
+            None => return Err(Flow::Runtime(
+                String::from(sa_base::__INTERN_2008))),
+        };
+        self.check_bounds(b, off, len)?;
+        let bytes = self.blocks.get(&b).unwrap();
+        Ok(bytes[off as usize..(off + len) as usize].to_vec())
+    }
+
+    pub fn bytes_to_ptr(&mut self, ptr: &TValue, data: &Vec<u8>, len: i64)
+        -> Result<(), Flow> {
+        if len <= 0 { return Ok(()); }
+        let (b, off) = match self.decode_ptr(ptr) {
+            Some(p) => p,
+            None => return Err(Flow::Runtime(
+                String::from(sa_base::__INTERN_2008))),
+        };
+        self.check_bounds(b, off, len)?;
+        self.clear_overlay_range(b, off, len);
+        let bytes = self.blocks.get_mut(&b).unwrap();
+        let mut i: i64 = 0;
+        while i < len {
+            bytes[(off + i) as usize] = data[i as usize];
+            i += 1;
+        }
+        Ok(())
+    }
+
+    pub fn intern_text(&mut self, data: &Vec<u8>) -> Result<TValue, Flow> {
+        let mut i: usize = 0;
+        while i < self.text_cache.len() {
+            if &self.text_cache[i].0 == data {
+                return Ok(self.text_cache[i].1.clone());
+            }
+            i += 1;
+        }
+        let id = self.next_block;
+        self.next_block += 1;
+        self.block_put(id, data.clone())?;
+        let v = TValue::VPtr(id, 0);
+        self.text_cache.push((data.clone(), v.clone()));
+        Ok(v)
+    }
+
+    pub fn env_descriptor(&mut self, s: &str) -> Result<TValue, Flow> {
+        let data = s.as_bytes();
+        let len = data.len();
+        let id = self.next_block;
+        self.next_block += 1;
+        let mut bytes: Vec<u8> = vec![0u8; 16 + len];
+        let mut i: usize = 0;
+        while i < 8 {
+            bytes[i] = ((len as i64 >> (8 * i)) & 0xFF) as u8;
+            i += 1;
+        }
+        let mut j: usize = 0;
+        while j < len {
+            bytes[16 + j] = data[j];
+            j += 1;
+        }
+        self.block_put(id, bytes)?;
+        Ok(TValue::VPtr(id, 0))
+    }
+
+    pub fn descriptor_ptr(&self, v: &TValue) -> Option<(i64, i64)> {
+        match self.decode_ptr(v) {
+            Some((b, off)) if b > 0 => Some((b, off)),
+            _ => None,
+        }
+    }
+
+    pub fn buffer_data_value(&mut self, v: &TValue) -> Result<TValue, Flow> {
+        match self.descriptor_ptr(v) {
+            Some((b, off)) => Ok(TValue::VPtr(b, off + 16)),
+            None => {
+                let h = to_int64(v);
+                match self.fmt_buffers.get(&h) {
+                    Some(s) => {
+                        let data = s.clone();
+                        self.intern_text(&data)
+                    }
+                    None => Ok(null_ptr()),
+                }
+            }
+        }
+    }
+
+    pub fn buffer_len_value(&mut self, v: &TValue) -> Result<TValue, Flow> {
+        match self.descriptor_ptr(v) {
+            Some((b, off)) => {
+                self.mem_load(&TValue::VPtr(b, off), PrimType::U64)
+            }
+            None => {
+                let h = to_int64(v);
+                match self.fmt_buffers.get(&h) {
+                    Some(s) => Ok(TValue::VInt(s.len() as i64)),
+                    None => Ok(TValue::VInt(0)),
+                }
+            }
+        }
+    }
+
+    pub fn buffer_free_value(&mut self, v: &TValue) {
+        match self.descriptor_ptr(v) {
+            Some((b, 0)) => self.block_remove(b),
+            Some(_) => {}
+            None => {
+                let h = to_int64(v);
+                self.fmt_buffers.remove(&h);
+            }
+        }
+    }
+
+    pub fn buffer_text_value(&mut self, v: &TValue)
+        -> Result<Option<Vec<u8>>, Flow> {
+        match self.descriptor_ptr(v) {
+            Some((b, off)) => {
+                let len_v = self.mem_load(
+                    &TValue::VPtr(b, off), PrimType::U64)?;
+                let len = to_int64(&len_v);
+                if len < 0 {
+                    Ok(None)
+                } else {
+                    let data = self.bytes_of_ptr(
+                        &TValue::VPtr(b, off + 16), len)?;
+                    Ok(Some(data))
+                }
+            }
+            None => {
+                let h = to_int64(v);
+                Ok(match self.fmt_buffers.get(&h) {
+                    Some(s) => Some(s.clone()),
+                    None => None,
+                })
+            }
+        }
+    }
+
+    pub fn eval_reg(&self, frame: &HashMap<String, TValue>,
+                name: &String) -> Result<TValue, Flow> {
+        match frame.get(name) {
+            Some(x) => Ok(x.clone()),
+            None => match self.const_ids.get(name) {
+                Some(id) => Ok(TValue::VPtr(*id, 0)),
+                None => {
+                    if name == sa_base::__INTERN_593 {
+                        Ok(null_ptr())
+                    } else {
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            },
+        }
+    }
+
+    pub fn eval_value(&mut self, frame: &HashMap<String, TValue>,
+                  v: &Value) -> Result<TValue, Flow> {
+        match v {
+            Value::Reg(name) => {
+                match frame.get(name) {
+                    Some(x) => Ok(x.clone()),
+                    None => match self.const_ids.get(name) {
+                        Some(id) => Ok(TValue::VPtr(*id, 0)),
+                        None => {
+                            if name == sa_base::__INTERN_593 {
+                                Ok(null_ptr())
+                            } else {
+                                Ok(TValue::VInt(0))
+                            }
+                        }
+                    },
+                }
+            }
+            Value::Const_ref(name) => {
+                match self.const_ids.get(name) {
+                    Some(id) => Ok(TValue::VPtr(*id, 0)),
+                    None => Err(Flow::Runtime(format!(
+                        "unknown @const '{}'", name))),
+                }
+            }
+            Value::Imm(n) => Ok(TValue::VInt(*n)),
+            Value::Imm_u(n) => Ok(TValue::VInt(*n)),
+            Value::Float_lit(f) => Ok(TValue::VFloat(*f)),
+            Value::Text_lit(s) => {
+                let data = s.clone().into_bytes();
+                self.intern_text(&data)
+            }
+        }
+    }
+
+    pub fn out_bytes(&self, data: &Vec<u8>, is_err: bool) {
+        if self.quiet { return; }
+        if is_err {
+            let mut e = std::io::stderr();
+            let _ = e.write_all(data);
+            let _ = e.flush();
+        } else {
+            let mut o = std::io::stdout();
+            let _ = o.write_all(data);
+            let _ = o.flush();
+        }
+    }
+
+    pub fn fmt_new(&mut self, data: Vec<u8>) -> TValue {
+        let h = self.next_fmt;
+        self.next_fmt += 1;
+        self.fmt_buffers.insert(h, data);
+        TValue::VInt(h)
+    }
+
+    pub fn env_lookup(&self, key: &str) -> Option<String> {
+        match self.env_overrides.get(key) {
+            Some(v) => v.clone(),
+            None => match std::env::var(key) {
+                Ok(v) => Some(v),
+                Err(_) => None,
+            },
+        }
+    }
+}

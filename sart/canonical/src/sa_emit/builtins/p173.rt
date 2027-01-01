@@ -1,0 +1,891 @@
+// sart round17 line5 regen: sa_emit::builtins piece 173/197
+use super::*;
+    pub const T7_0014_2: &str = r#"    mov r10, rdx
+    mov rax, qword ptr [r8+16]
+    mul qword ptr [r9+16]
+    add rax, qword ptr [rsp+240]
+    adc rdx, 0
+    add rax, r10
+    adc rdx, 0
+    mov qword ptr [rsp+240], rax
+    mov r10, rdx
+    mov qword ptr [rsp+248], r10
+    mov rax, qword ptr [rsp+128]
+    add rax, qword ptr [rsp+208]
+    mov qword ptr [rsp+128], rax
+    mov rax, qword ptr [rsp+136]
+    adc rax, qword ptr [rsp+216]
+    mov qword ptr [rsp+136], rax
+    mov rax, qword ptr [rsp+144]
+    adc rax, qword ptr [rsp+224]
+    mov qword ptr [rsp+144], rax
+    mov rax, qword ptr [rsp+152]
+    adc rax, qword ptr [rsp+232]
+    mov qword ptr [rsp+152], rax
+    mov rax, qword ptr [rsp+160]
+    adc rax, qword ptr [rsp+240]
+    mov qword ptr [rsp+160], rax
+    mov rax, qword ptr [rsp+168]
+    adc rax, qword ptr [rsp+248]
+    mov qword ptr [rsp+168], rax
+    setc cl
+    movzx r11d, cl
+    mov r9, qword ptr [rsp+112]
+    mov rax, qword ptr [rsp+128]
+    sub rax, qword ptr [r9+0]
+    mov qword ptr [rsp+256], rax
+    mov rax, qword ptr [rsp+136]
+    sbb rax, qword ptr [r9+8]
+    mov qword ptr [rsp+264], rax
+    mov rax, qword ptr [rsp+144]
+    sbb rax, qword ptr [r9+16]
+    mov qword ptr [rsp+272], rax
+    mov rax, qword ptr [rsp+152]
+    sbb rax, qword ptr [r9+24]
+    mov qword ptr [rsp+280], rax
+    mov rax, qword ptr [rsp+160]
+    sbb rax, qword ptr [r9+32]
+    mov qword ptr [rsp+288], rax
+    mov rax, qword ptr [rsp+168]
+    sbb rax, qword ptr [r9+40]
+    mov qword ptr [rsp+296], rax
+    setc cl
+    movzx eax, cl
+    xor eax, 1
+    or eax, r11d
+    neg rax
+    mov rdi, qword ptr [rsp+96]
+    mov rcx, qword ptr [rsp+128]
+    mov rdx, qword ptr [rsp+256]
+    xor rdx, rcx
+    and rdx, rax
+    xor rcx, rdx
+    mov qword ptr [rdi+0], rcx
+    mov rcx, qword ptr [rsp+136]
+    mov rdx, qword ptr [rsp+264]
+    xor rdx, rcx
+    and rdx, rax
+    xor rcx, rdx
+    mov qword ptr [rdi+8], rcx
+    mov rcx, qword ptr [rsp+144]
+    mov rdx, qword ptr [rsp+272]
+    xor rdx, rcx
+    and rdx, rax
+    xor rcx, rdx
+    mov qword ptr [rdi+16], rcx
+    mov rcx, qword ptr [rsp+152]
+    mov rdx, qword ptr [rsp+280]
+    xor rdx, rcx
+    and rdx, rax
+    xor rcx, rdx
+    mov qword ptr [rdi+24], rcx
+    mov rcx, qword ptr [rsp+160]
+    mov rdx, qword ptr [rsp+288]
+    xor rdx, rcx
+    and rdx, rax
+    xor rcx, rdx
+    mov qword ptr [rdi+32], rcx
+    mov rcx, qword ptr [rsp+168]
+    mov rdx, qword ptr [rsp+296]
+    xor rdx, rcx
+    and rdx, rax
+    xor rcx, rdx
+    mov qword ptr [rdi+40], rcx
+    add rsp, 320
+    ret
+.Lq_powmod_p:
+    sub rsp, 192
+    mov qword ptr [rsp+96], rdi
+    mov qword ptr [rsp+104], rdx
+    mov rax, qword ptr [rsi+0]
+    mov qword ptr [rsp+48], rax
+    mov rax, qword ptr [rsi+8]
+    mov qword ptr [rsp+56], rax
+    mov rax, qword ptr [rsi+16]
+    mov qword ptr [rsp+64], rax
+    mov rax, qword ptr [rsi+24]
+    mov qword ptr [rsp+72], rax
+    mov rax, qword ptr [rsi+32]
+    mov qword ptr [rsp+80], rax
+    mov rax, qword ptr [rsi+40]
+    mov qword ptr [rsp+88], rax
+    xor eax, eax
+    mov qword ptr [rsp], 1
+    mov qword ptr [rsp+8], rax
+    mov qword ptr [rsp+16], rax
+    mov qword ptr [rsp+24], rax
+    mov qword ptr [rsp+32], rax
+    mov qword ptr [rsp+40], rax
+    mov qword ptr [rsp+112], 383
+.Lq_pow_loop_p:
+    lea rdi, [rsp]
+    lea rsi, [rsp]
+    lea rdx, [rsp]
+    call .Lq_mulmod_p
+    mov rax, qword ptr [rsp+112]
+    mov rcx, rax
+    shr rax, 6
+    mov rdx, qword ptr [rsp+104]
+    mov rdx, qword ptr [rdx+rax*8]
+    and ecx, 63
+    bt rdx, rcx
+    jnc .Lq_pow_next_p
+    lea rdi, [rsp]
+    lea rsi, [rsp]
+    lea rdx, [rsp+48]
+    call .Lq_mulmod_p
+.Lq_pow_next_p:
+    dec qword ptr [rsp+112]
+    jns .Lq_pow_loop_p
+    mov rdi, qword ptr [rsp+96]
+    mov rax, qword ptr [rsp+0]
+    mov qword ptr [rdi+0], rax
+    mov rax, qword ptr [rsp+8]
+    mov qword ptr [rdi+8], rax
+    mov rax, qword ptr [rsp+16]
+    mov qword ptr [rdi+16], rax
+    mov rax, qword ptr [rsp+24]
+    mov qword ptr [rdi+24], rax
+    mov rax, qword ptr [rsp+32]
+    mov qword ptr [rdi+32], rax
+    mov rax, qword ptr [rsp+40]
+    mov qword ptr [rdi+40], rax
+    add rsp, 192
+    ret
+.Lq_addmod_n:
+    sub rsp, 96
+    mov qword ptr [rsp+48], rdi
+    mov rax, qword ptr [rsi]
+    add rax, qword ptr [rdx]
+    mov qword ptr [rsp], rax
+    mov rax, qword ptr [rsi+8]
+    adc rax, qword ptr [rdx+8]
+    mov qword ptr [rsp+8], rax
+    mov rax, qword ptr [rsi+16]
+    adc rax, qword ptr [rdx+16]
+    mov qword ptr [rsp+16], rax
+    mov rax, qword ptr [rsi+24]
+    adc rax, qword ptr [rdx+24]
+    mov qword ptr [rsp+24], rax
+    mov rax, qword ptr [rsi+32]
+    adc rax, qword ptr [rdx+32]
+    mov qword ptr [rsp+32], rax
+    mov rax, qword ptr [rsi+40]
+    adc rax, qword ptr [rdx+40]
+    mov qword ptr [rsp+40], rax
+    jc .Lq_add_sub_n
+    lea rdi, [rsp]
+    lea rsi, [rip+.Lq_n]
+    call .Lq_cmp
+    test rax, rax
+    js .Lq_add_copy_n
+.Lq_add_sub_n:
+    mov rax, qword ptr [rsp]
+    sub rax, qword ptr [rip+.Lq_n]
+    mov qword ptr [rsp], rax
+    mov rax, qword ptr [rsp+8]
+    sbb rax, qword ptr [rip+.Lq_n+8]
+    mov qword ptr [rsp+8], rax
+    mov rax, qword ptr [rsp+16]
+    sbb rax, qword ptr [rip+.Lq_n+16]
+    mov qword ptr [rsp+16], rax
+    mov rax, qword ptr [rsp+24]
+    sbb rax, qword ptr [rip+.Lq_n+24]
+    mov qword ptr [rsp+24], rax
+    mov rax, qword ptr [rsp+32]
+    sbb rax, qword ptr [rip+.Lq_n+32]
+    mov qword ptr [rsp+32], rax
+    mov rax, qword ptr [rsp+40]
+    sbb rax, qword ptr [rip+.Lq_n+40]
+    mov qword ptr [rsp+40], rax
+.Lq_add_copy_n:
+    mov rdi, qword ptr [rsp+48]
+    mov rax, qword ptr [rsp+0]
+    mov qword ptr [rdi+0], rax
+    mov rax, qword ptr [rsp+8]
+    mov qword ptr [rdi+8], rax
+    mov rax, qword ptr [rsp+16]
+    mov qword ptr [rdi+16], rax
+    mov rax, qword ptr [rsp+24]
+    mov qword ptr [rdi+24], rax
+    mov rax, qword ptr [rsp+32]
+    mov qword ptr [rdi+32], rax
+    mov rax, qword ptr [rsp+40]
+    mov qword ptr [rdi+40], rax
+    add rsp, 96
+    ret
+.Lq_submod_n:
+    sub rsp, 96
+    mov qword ptr [rsp+48], rdi
+    mov rax, qword ptr [rsi]
+    sub rax, qword ptr [rdx]
+    mov qword ptr [rsp], rax
+    mov rax, qword ptr [rsi+8]
+    sbb rax, qword ptr [rdx+8]
+    mov qword ptr [rsp+8], rax
+    mov rax, qword ptr [rsi+16]
+    sbb rax, qword ptr [rdx+16]
+    mov qword ptr [rsp+16], rax
+    mov rax, qword ptr [rsi+24]
+    sbb rax, qword ptr [rdx+24]
+    mov qword ptr [rsp+24], rax
+    mov rax, qword ptr [rsi+32]
+    sbb rax, qword ptr [rdx+32]
+    mov qword ptr [rsp+32], rax
+    mov rax, qword ptr [rsi+40]
+    sbb rax, qword ptr [rdx+40]
+    mov qword ptr [rsp+40], rax
+    jnc .Lq_sub_copy_n
+    mov rax, qword ptr [rsp]
+    add rax, qword ptr [rip+.Lq_n]
+    mov qword ptr [rsp], rax
+    mov rax, qword ptr [rsp+8]
+    adc rax, qword ptr [rip+.Lq_n+8]
+    mov qword ptr [rsp+8], rax
+    mov rax, qword ptr [rsp+16]
+    adc rax, qword ptr [rip+.Lq_n+16]
+    mov qword ptr [rsp+16], rax
+    mov rax, qword ptr [rsp+24]
+    adc rax, qword ptr [rip+.Lq_n+24]
+    mov qword ptr [rsp+24], rax
+    mov rax, qword ptr [rsp+32]
+    adc rax, qword ptr [rip+.Lq_n+32]
+    mov qword ptr [rsp+32], rax
+    mov rax, qword ptr [rsp+40]
+    adc rax, qword ptr [rip+.Lq_n+40]
+    mov qword ptr [rsp+40], rax
+.Lq_sub_copy_n:
+    mov rdi, qword ptr [rsp+48]
+    mov rax, qword ptr [rsp+0]
+    mov qword ptr [rdi+0], rax
+    mov rax, qword ptr [rsp+8]
+    mov qword ptr [rdi+8], rax
+    mov rax, qword ptr [rsp+16]
+    mov qword ptr [rdi+16], rax
+    mov rax, qword ptr [rsp+24]
+    mov qword ptr [rdi+24], rax
+    mov rax, qword ptr [rsp+32]
+    mov qword ptr [rdi+32], rax
+    mov rax, qword ptr [rsp+40]
+    mov qword ptr [rdi+40], rax
+    add rsp, 96
+    ret
+
+.Lq_powmod_n:
+    sub rsp, 192
+    mov qword ptr [rsp+96], rdi
+    mov qword ptr [rsp+104], rdx
+    mov rax, qword ptr [rsi+0]
+    mov qword ptr [rsp+48], rax
+    mov rax, qword ptr [rsi+8]
+    mov qword ptr [rsp+56], rax
+    mov rax, qword ptr [rsi+16]
+    mov qword ptr [rsp+64], rax
+    mov rax, qword ptr [rsi+24]
+    mov qword ptr [rsp+72], rax
+    mov rax, qword ptr [rsi+32]
+    mov qword ptr [rsp+80], rax
+    mov rax, qword ptr [rsi+40]
+    mov qword ptr [rsp+88], rax
+    xor eax, eax
+    mov qword ptr [rsp], 1
+    mov qword ptr [rsp+8], rax
+    mov qword ptr [rsp+16], rax
+    mov qword ptr [rsp+24], rax
+    mov qword ptr [rsp+32], rax
+    mov qword ptr [rsp+40], rax
+    mov qword ptr [rsp+112], 383
+.Lq_pow_loop_n:
+    lea rdi, [rsp]
+    lea rsi, [rsp]
+    lea rdx, [rsp]
+    call .Lq_mulmod_n
+    mov rax, qword ptr [rsp+112]
+    mov rcx, rax
+    shr rax, 6
+    mov rdx, qword ptr [rsp+104]
+    mov rdx, qword ptr [rdx+rax*8]
+    and ecx, 63
+    bt rdx, rcx
+    jnc .Lq_pow_next_n
+    lea rdi, [rsp]
+    lea rsi, [rsp]
+    lea rdx, [rsp+48]
+    call .Lq_mulmod_n
+.Lq_pow_next_n:
+    dec qword ptr [rsp+112]
+    jns .Lq_pow_loop_n
+    mov rdi, qword ptr [rsp+96]
+    mov rax, qword ptr [rsp+0]
+    mov qword ptr [rdi+0], rax
+    mov rax, qword ptr [rsp+8]
+    mov qword ptr [rdi+8], rax
+    mov rax, qword ptr [rsp+16]
+    mov qword ptr [rdi+16], rax
+    mov rax, qword ptr [rsp+24]
+    mov qword ptr [rdi+24], rax
+    mov rax, qword ptr [rsp+32]
+    mov qword ptr [rdi+32], rax
+    mov rax, qword ptr [rsp+40]
+    mov qword ptr [rdi+40], rax
+    add rsp, 192
+    ret
+.Lq_double:
+    sub rsp, 1024
+    mov qword ptr [rsp], rdi
+    mov qword ptr [rsp+8], rsi
+    mov rsi, qword ptr [rsp+8]
+    lea rdi, [rsp+32]
+    mov ecx, 144
+    cld
+    rep movsb"#;
+    pub const T7_0015: &str = r#"    mov rdi, qword ptr [rsp]
+    lea rsi, [rsp+416]
+    mov ecx, 48
+    cld
+    rep movsb
+    mov rdi, qword ptr [rsp]
+    add rdi, 48
+    lea rsi, [rsp+656]
+    mov ecx, 48
+    cld
+    rep movsb
+    mov rdi, qword ptr [rsp]
+    add rdi, 96
+    lea rsi, [rsp+464]
+    mov ecx, 48
+    cld
+    rep movsb
+    add rsp, 1024
+    ret
+.Lq_dbl_inf:
+    mov rdi, qword ptr [rsp]
+    xor eax, eax
+    mov ecx, 144
+    cld
+    rep stosb
+    mov rdi, qword ptr [rsp]
+    mov qword ptr [rdi], 1
+    mov qword ptr [rdi+48], 1
+    add rsp, 1024
+    ret
+.Lq_addpt:
+    sub rsp, 1536
+    mov qword ptr [rsp], rdi
+    mov qword ptr [rsp+8], rsi
+    mov qword ptr [rsp+16], rdx
+    mov rsi, qword ptr [rsp+8]
+    lea rdi, [rsp+32]
+    mov ecx, 144
+    cld
+    rep movsb
+    mov rsi, qword ptr [rsp+16]
+    lea rdi, [rsp+176]
+    mov ecx, 144
+    cld
+    rep movsb"#;
+    pub const T7_0016: &str = r#"    mov rdi, qword ptr [rsp]
+    lea rsi, [rsp+848]
+    mov ecx, 48
+    cld
+    rep movsb
+    mov rdi, qword ptr [rsp]
+    add rdi, 48
+    lea rsi, [rsp+896]
+    mov ecx, 48
+    cld
+    rep movsb
+    mov rdi, qword ptr [rsp]
+    add rdi, 96
+    lea rsi, [rsp+944]
+    mov ecx, 48
+    cld
+    rep movsb
+    add rsp, 1536
+    ret
+.Lq_add_copy2:
+    mov rdi, qword ptr [rsp]
+    lea rsi, [rsp+176]
+    mov ecx, 144
+    cld
+    rep movsb
+    add rsp, 1536
+    ret
+.Lq_add_copy1:
+    mov rdi, qword ptr [rsp]
+    lea rsi, [rsp+32]
+    mov ecx, 144
+    cld
+    rep movsb
+    add rsp, 1536
+    ret
+.Lq_add_hzero:
+    lea rdi, [rsp+512]
+    lea rsi, [rsp+560]
+    call .Lq_cmp
+    test rax, rax
+    jnz .Lq_add_inf
+    mov rdi, qword ptr [rsp]
+    lea rsi, [rsp+32]
+    call .Lq_double
+    add rsp, 1536
+    ret
+.Lq_add_inf:
+    mov rdi, qword ptr [rsp]
+    xor eax, eax
+    mov ecx, 144
+    cld
+    rep stosb
+    mov rdi, qword ptr [rsp]
+    mov qword ptr [rdi], 1
+    mov qword ptr [rdi+48], 1
+    add rsp, 1536
+    ret
+.Lq_mulpt:
+    sub rsp, 512
+    mov qword ptr [rsp], rdi
+    mov qword ptr [rsp+8], rsi
+    mov qword ptr [rsp+16], rdx"#;
+    pub const T7_0017: &str = r#"    mov qword ptr [rsp+32], 1
+    mov qword ptr [rsp+80], 1
+    mov qword ptr [rsp+224], 383
+.Lq_mulpt_loop:
+    lea rdi, [rsp+32]
+    lea rsi, [rsp+32]
+    call .Lq_double
+    mov rax, qword ptr [rsp+224]
+    mov rcx, rax
+    shr rax, 6
+    mov rdx, qword ptr [rsp+8]
+    mov rdx, qword ptr [rdx+rax*8]
+    and ecx, 63
+    bt rdx, rcx
+    jnc .Lq_mulpt_next
+    lea rdi, [rsp+32]
+    lea rsi, [rsp+32]
+    mov rdx, qword ptr [rsp+16]
+    call .Lq_addpt
+.Lq_mulpt_next:
+    dec qword ptr [rsp+224]
+    jns .Lq_mulpt_loop
+    mov rdi, qword ptr [rsp]
+    lea rsi, [rsp+32]
+    mov ecx, 144
+    cld
+    rep movsb
+    add rsp, 512
+    ret
+.Lq_sign:
+    sub rsp, 2048
+    mov qword ptr [rsp], rdi
+    mov qword ptr [rsp+8], rsi
+    mov qword ptr [rsp+16], rdx
+    mov qword ptr [rsp+24], rcx
+    test rdi, rdi
+    jz .Lq_s_bad
+    test rcx, rcx
+    jz .Lq_s_bad
+    test rdx, rdx
+    jz .Lq_s_priv
+    test rsi, rsi
+    jz .Lq_s_bad
+.Lq_s_priv:
+    lea rdi, [rsp+32]
+    mov rsi, qword ptr [rsp]
+    call .Lq_from_be"#;
+    pub const T7_0018: &str = r#"    jnz .Lq_s_bad
+    lea rdi, [rsp+32]
+    lea rsi, [rip+.Lq_n]
+    call .Lq_cmp
+    test rax, rax
+    jns .Lq_s_bad
+    mov rdi, qword ptr [rsp+8]
+    mov rsi, qword ptr [rsp+16]
+    lea rdx, [rsp+128]
+    lea rcx, [rip + .Lsha384_h0]
+    mov r8d, 6
+    call .Lsa_sha512_digest_gen
+    lea rdi, [rsp+80]
+    lea rsi, [rsp+128]
+    call .Lq_from_be
+    lea rdi, [rsp+80]
+    lea rsi, [rip+.Lq_n]
+    call .Lq_cmp
+    test rax, rax
+    js .Lq_s_eok"#;
+    pub const T7_0019: &str = r#".Lq_s_eok:
+    lea rdi, [rsp+128]
+    lea rsi, [rsp+80]
+    call .Lq_to_be"#;
+    pub const T7_0020: &str = r#"    lea rdi, [rsp+176]
+    mov eax, 1
+    mov ecx, 48
+    cld
+    rep stosb"#;
+    pub const T7_0021: &str = r#"    mov byte ptr [rsp+1072], 0
+    lea rdi, [rsp+1073]
+    mov rsi, qword ptr [rsp]
+    mov ecx, 48
+    cld
+    rep movsb"#;
+    pub const T7_0022: &str = r#"    lea rdi, [rsp+224]
+    mov esi, 48
+    lea rdx, [rsp+1024]
+    mov ecx, 145
+    lea r8, [rsp+224]
+    mov r9d, 3
+    call .Lsa_hmac_gen
+    lea rdi, [rsp+224]
+    mov esi, 48
+    lea rdx, [rsp+176]
+    mov ecx, 48
+    lea r8, [rsp+176]
+    mov r9d, 3
+    call .Lsa_hmac_gen"#;
+    pub const T7_0023: &str = r#"    mov byte ptr [rsp+1072], 1
+    lea rdi, [rsp+1073]
+    mov rsi, qword ptr [rsp]
+    mov ecx, 48
+    cld
+    rep movsb"#;
+    pub const T7_0024: &str = r#"    lea rdi, [rsp+224]
+    mov esi, 48
+    lea rdx, [rsp+1024]
+    mov ecx, 145
+    lea r8, [rsp+224]
+    mov r9d, 3
+    call .Lsa_hmac_gen
+    lea rdi, [rsp+224]
+    mov esi, 48
+    lea rdx, [rsp+176]
+    mov ecx, 48
+    lea r8, [rsp+176]
+    mov r9d, 3
+    call .Lsa_hmac_gen
+.Lq_s_loop:
+    lea rdi, [rsp+224]
+    mov esi, 48
+    lea rdx, [rsp+176]
+    mov ecx, 48
+    lea r8, [rsp+176]
+    mov r9d, 3
+    call .Lsa_hmac_gen
+    lea rdi, [rsp+272]
+    lea rsi, [rsp+176]
+    call .Lq_from_be"#;
+    pub const T7_0025: &str = r#"    jnz .Lq_s_retry
+    lea rdi, [rsp+272]
+    lea rsi, [rip+.Lq_n]
+    call .Lq_cmp
+    test rax, rax
+    jns .Lq_s_retry
+    lea rdi, [rsp+320]
+    lea rsi, [rsp+272]
+    lea rdx, [rip+.Lq_g]
+    call .Lq_mulpt"#;
+    pub const T7_0026: &str = r#"    lea rdi, [rsp+464]
+    lea rsi, [rip+.Lq_n]
+    call .Lq_cmp
+    test rax, rax
+    js .Lq_s_rok"#;
+    pub const T7_0027: &str = r#"    jnz .Lq_s_retry
+    mov rdi, qword ptr [rsp+24]
+    lea rsi, [rsp+464]
+    call .Lq_to_be
+    mov rdi, qword ptr [rsp+24]
+    add rdi, 48
+    lea rsi, [rsp+512]
+    call .Lq_to_be
+    xor eax, eax
+    add rsp, 2048
+    ret
+.Lq_s_retry:"#;
+    pub const T7_0028: &str = r#"    mov byte ptr [rsp+1072], 0
+    lea rdi, [rsp+224]
+    mov esi, 48
+    lea rdx, [rsp+1024]
+    mov ecx, 49
+    lea r8, [rsp+224]
+    mov r9d, 3
+    call .Lsa_hmac_gen
+    lea rdi, [rsp+224]
+    mov esi, 48
+    lea rdx, [rsp+176]
+    mov ecx, 48
+    lea r8, [rsp+176]
+    mov r9d, 3
+    call .Lsa_hmac_gen
+    jmp .Lq_s_loop
+.Lq_s_bad:
+    mov eax, 1
+    add rsp, 2048
+    ret"#;
+    pub const T7_0029: &str = r#".Lq_rhs:
+    sub rsp, 256
+    mov qword ptr [rsp+192], rdi
+    mov qword ptr [rsp+200], rsi
+    mov rsi, qword ptr [rsp+200]
+    lea rdi, [rsp]
+    mov ecx, 48
+    cld
+    rep movsb"#;
+    pub const T7_0030: &str = r#"    mov rdi, qword ptr [rsp+192]
+    lea rsi, [rsp+48]
+    mov ecx, 48
+    cld
+    rep movsb
+    add rsp, 256
+    ret"#;
+    pub const T7_0031: &str = r#".Lq_verify_core:
+    sub rsp, 2048
+    mov qword ptr [rsp], rdi
+    mov qword ptr [rsp+8], rsi
+    mov qword ptr [rsp+16], rdx
+    lea rdi, [rsp+32]
+    mov rsi, qword ptr [rsp]
+    call .Lq_from_be
+    lea rdi, [rsp+80]
+    mov rsi, qword ptr [rsp]
+    add rsi, 48
+    call .Lq_from_be
+    lea rdi, [rsp+32]
+    lea rsi, [rip+.Lq_p]
+    call .Lq_cmp
+    test rax, rax
+    jns .Lq_vc_badpk
+    lea rdi, [rsp+80]
+    lea rsi, [rip+.Lq_p]
+    call .Lq_cmp
+    test rax, rax
+    jns .Lq_vc_badpk
+    lea rdi, [rsp+992]
+    lea rsi, [rsp+32]
+    call .Lq_rhs"#;
+    pub const T7_0032: &str = r#"    lea rdi, [rsp+992]
+    lea rsi, [rsp+1040]
+    call .Lq_cmp
+    test rax, rax
+    jnz .Lq_vc_badpk
+    lea rdi, [rsp+128]
+    mov rsi, qword ptr [rsp+16]
+    call .Lq_from_be
+    lea rdi, [rsp+176]
+    mov rsi, qword ptr [rsp+16]
+    add rsi, 48
+    call .Lq_from_be"#;
+    pub const T7_0033: &str = r#"    jnz .Lq_vc_badsig
+    lea rdi, [rsp+128]
+    lea rsi, [rip+.Lq_n]
+    call .Lq_cmp
+    test rax, rax
+    jns .Lq_vc_badsig
+    lea rdi, [rsp+176]
+    lea rsi, [rip+.Lq_n]
+    call .Lq_cmp
+    test rax, rax
+    jns .Lq_vc_badsig
+    lea rdi, [rsp+224]
+    mov rsi, qword ptr [rsp+8]
+    call .Lq_from_be
+    lea rdi, [rsp+224]
+    lea rsi, [rip+.Lq_n]
+    call .Lq_cmp
+    test rax, rax
+    js .Lq_vc_eok"#;
+    pub const T7_0034: &str = r#"    lea rdi, [rsp+416]
+    lea rsi, [rsp+320]
+    lea rdx, [rip+.Lq_g]
+    call .Lq_mulpt"#;
+    pub const T7_0035: &str = r#"    mov qword ptr [rsp+656], 1
+    lea rdi, [rsp+704]
+    lea rsi, [rsp+368]
+    lea rdx, [rsp+560]
+    call .Lq_mulpt
+    lea rdi, [rsp+848]
+    lea rsi, [rsp+416]
+    lea rdx, [rsp+704]
+    call .Lq_addpt"#;
+    pub const T7_0036: &str = r#"    lea rdi, [rsp+1040]
+    lea rsi, [rip+.Lq_n]
+    call .Lq_cmp
+    test rax, rax
+    js .Lq_vc_vok"#;
+    pub const T7_0037: &str = r#".Lq_vc_vok:
+    lea rdi, [rsp+1040]
+    lea rsi, [rsp+128]
+    call .Lq_cmp
+    test rax, rax
+    jnz .Lq_vc_badsig
+    xor eax, eax
+    add rsp, 2048
+    ret
+.Lq_vc_badpk:
+    mov eax, 1
+    add rsp, 2048
+    ret
+.Lq_vc_badsig:
+    mov eax, 2
+    add rsp, 2048
+    ret"#;
+    pub const T7_0038: &str = r#".Lp_verify_core:
+    sub rsp, 2048
+    mov qword ptr [rsp], rdi
+    mov qword ptr [rsp+8], rsi
+    mov qword ptr [rsp+16], rdx
+    lea rdi, [rsp+32]
+    mov rsi, qword ptr [rsp]
+    call .Lp_from_be
+    lea rdi, [rsp+64]
+    mov rsi, qword ptr [rsp]
+    add rsi, 32
+    call .Lp_from_be
+    lea rdi, [rsp+32]
+    lea rsi, [rip+.Lp_p]
+    call .Lp_cmp
+    test rax, rax
+    jns .Lp_vc_badpk
+    lea rdi, [rsp+64]
+    lea rsi, [rip+.Lp_p]
+    call .Lp_cmp
+    test rax, rax
+    jns .Lp_vc_badpk
+    lea rdi, [rsp+576]
+    lea rsi, [rsp+32]
+    call .Lp_rhs"#;
+    pub const T7_0039: &str = r#"    lea rdi, [rsp+576]
+    lea rsi, [rsp+608]
+    call .Lp_cmp
+    test rax, rax
+    jnz .Lp_vc_badpk
+    lea rdi, [rsp+96]
+    mov rsi, qword ptr [rsp+16]
+    call .Lp_from_be
+    lea rdi, [rsp+128]
+    mov rsi, qword ptr [rsp+16]
+    add rsi, 32
+    call .Lp_from_be"#;
+    pub const T7_0040: &str = r#"    jnz .Lp_vc_badsig
+    lea rdi, [rsp+96]
+    lea rsi, [rip+.Lp_n]
+    call .Lp_cmp
+    test rax, rax
+    jns .Lp_vc_badsig
+    lea rdi, [rsp+128]
+    lea rsi, [rip+.Lp_n]
+    call .Lp_cmp
+    test rax, rax
+    jns .Lp_vc_badsig
+    lea rdi, [rsp+160]
+    mov rsi, qword ptr [rsp+8]
+    call .Lp_from_be
+    lea rdi, [rsp+160]
+    lea rsi, [rip+.Lp_n]
+    call .Lp_cmp
+    test rax, rax
+    js .Lp_vc_eok"#;
+    pub const T7_0041: &str = r#"    lea rdi, [rsp+288]
+    lea rsi, [rsp+224]
+    lea rdx, [rip+.Lp_g]
+    call .Lp_mulpt"#;
+    pub const T7_0042: &str = r#"    mov qword ptr [rsp+736], 1
+    lea rdi, [rsp+384]
+    lea rsi, [rsp+256]
+    lea rdx, [rsp+672]
+    call .Lp_mulpt
+    lea rdi, [rsp+480]
+    lea rsi, [rsp+288]
+    lea rdx, [rsp+384]
+    call .Lp_addpt"#;
+    pub const T7_0043: &str = r#"    lea rdi, [rsp+608]
+    lea rsi, [rip+.Lp_n]
+    call .Lp_cmp
+    test rax, rax
+    js .Lp_vc_vok"#;
+    pub const T7_0044: &str = r#".Lp_vc_vok:
+    lea rdi, [rsp+608]
+    lea rsi, [rsp+96]
+    call .Lp_cmp
+    test rax, rax
+    jnz .Lp_vc_badsig
+    xor eax, eax
+    add rsp, 2048
+    ret
+.Lp_vc_badpk:
+    mov eax, 1
+    add rsp, 2048
+    ret
+.Lp_vc_badsig:
+    mov eax, 2
+    add rsp, 2048
+    ret"#;
+    pub const T7_0045: &str = r#"sa_ecdsa_p256_verify:
+    sub rsp, 128
+    mov qword ptr [rsp], rdi
+    mov qword ptr [rsp+8], rsi
+    mov qword ptr [rsp+16], rdx
+    mov qword ptr [rsp+24], rcx
+    mov qword ptr [rsp+32], r8
+    test r8, r8
+    jz .Lp_v_bad
+    mov dword ptr [r8], 0
+    test rdi, rdi
+    jz .Lp_v_bad
+    test rcx, rcx
+    jz .Lp_v_bad
+    test rdx, rdx
+    jz .Lp_v_hash
+    test rsi, rsi
+    jz .Lp_v_bad
+.Lp_v_hash:
+    mov rdi, qword ptr [rsp+8]
+    mov rsi, qword ptr [rsp+16]
+    lea rdx, [rsp+48]
+    call .Lsa_sha256_digest
+    mov rdi, qword ptr [rsp]
+    lea rsi, [rsp+48]
+    mov rdx, qword ptr [rsp+24]
+    call .Lp_verify_core
+    cmp eax, 1
+    je .Lp_v_bad
+    test eax, eax
+    jnz .Lp_v_done
+    mov rax, qword ptr [rsp+32]
+    mov dword ptr [rax], 1
+.Lp_v_done:
+    xor eax, eax
+    add rsp, 128
+    ret
+.Lp_v_bad:
+    mov eax, 1
+    add rsp, 128
+    ret"#;
+    pub const T7_0046: &str = r#"sa_ecdsa_p256_verify_prehashed:
+    sub rsp, 128
+    mov qword ptr [rsp], rdi
+    mov qword ptr [rsp+8], rsi
+    mov qword ptr [rsp+16], rdx
+    mov qword ptr [rsp+24], rcx
+    test rcx, rcx
+    jz .Lp_vp_bad
+    mov dword ptr [rcx], 0
+    test rdi, rdi
+    jz .Lp_vp_bad
+    test rsi, rsi
+    jz .Lp_vp_bad
+    test rdx, rdx
+    jz .Lp_vp_bad
+    call .Lp_verify_core
+    cmp eax, 1
+    je .Lp_vp_bad
+    test eax, eax
+    jnz .Lp_vp_done
+    mov rax, qword ptr [rsp+24]
+    mov dword ptr [rax], 1
+.Lp_vp_done:
+    xor eax, eax
+    add rsp, 128
+    ret
+.Lp_vp_bad:
+    mov eax, 1
+    add rsp, 128
+    ret"#;

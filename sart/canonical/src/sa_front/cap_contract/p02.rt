@@ -1,0 +1,922 @@
+// sart round17 line5 regen: sa_front::cap_contract piece 2/3
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap::Trap;
+use std::collections::HashMap;
+
+    // Per-function scan of check (OCaml inline List.iter closure
+    // over infos_list, extracted; same order and trap priority).
+    pub fn scan_func(m: &Module, index: &HashMap<String, usize>,
+                 registry: &HashMap<String, (String, i64)>,
+                 extern_fails_declared: &HashMap<String, i64>,
+                 infos: &mut Vec<Finfo<'_>>,
+                 callers_of: &mut Vec<Vec<usize>>, fi: usize) {
+        let s = infos[fi].sig_.clone();
+        let (lo, hi) = func_range(m, &s);
+        let mut token_params: Vec<String> = Vec::new();
+        let mut pi: usize = 0;
+        while pi < s.params.len() {
+            match cap_of_nominal(&s.params[pi].pnominal) {
+                Some((_, true)) => {
+                    token_params.push(s.params[pi].pname.clone());
+                }
+                _ => {}
+            }
+            pi += 1;
+        }
+        let mut token_uses: HashMap<String, i64> = HashMap::new();
+        let mut defined: HashMap<String, ()> = HashMap::new();
+        let mut pi2: usize = 0;
+        while pi2 < s.params.len() {
+            defined.insert(s.params[pi2].pname.clone(), ());
+            pi2 += 1;
+        }
+        let mut i: i64 = lo;
+        while i < hi {
+            match dst_of(&m.insts[i as usize].body) {
+                Some(d) => { defined.insert(d, ()); }
+                None => {}
+            }
+            i += 1;
+        }
+        let mut grant: i64 = 0;
+        let mut handled: i64 = 0;
+        let mut pred: Vec<(String, String, i64)> = Vec::new();
+        let mut i2: i64 = lo;
+        while i2 < hi {
+            let inst = m.insts[i2 as usize].clone();
+            match &inst.body {
+                Body::Call { func, args, .. } => {
+                    let held = infos[fi].declared | grant;
+                    infos[fi].call_sites.push(
+                        (inst.clone(), func.clone(), held));
+                    let mut ai: usize = 0;
+                    while ai < args.len() {
+                        match &args[ai].aval {
+                            Value::Reg(r) => {
+                                note_token_use(&s, &inst, &token_params,
+                                               &mut token_uses, r);
+                            }
+                            _ => {}
+                        }
+                        ai += 1;
+                    }
+                    match index.get(func) {
+                        Some(&cj) => {
+                            infos[fi].callees.push(func.clone());
+                            infos[fi].fails_edges.push(
+                                (inst.clone(), func.clone(), handled));
+                            callers_of[cj].push(fi);
+                        }
+                        None => {
+                            infos[fi].required = infos[fi].required
+                                | extern_cap_mask(func);
+                            let fmask =
+                                match extern_fails_declared.get(func) {
+                                    Some(mask) => *mask,
+                                    None => extern_fails_mask(func),
+                                };
+                            infos[fi].fails_sites.push(
+                                (inst.clone(), fmask, handled,
+                                 func.clone()));
+                            infos[fi].fails_base = infos[fi].fails_base
+                                | (fmask & !handled);
+                        }
+                    }
+                }
+                Body::Call_indirect { .. } => {
+                    infos[fi].fails_sites.push(
+                        (inst.clone(), fails_unknown_bit, handled,
+                         String::from(sa_base::__INTERN_2139)));
+                    infos[fi].fails_base = infos[fi].fails_base
+                        | (fails_unknown_bit & !handled);
+                    if infos[fi].annotated
+                        && infos[fi].declared | grant != cap_all {
+                        fail_at(&s, &inst, format!(
+                            "cap-contract: annotated function '{}' holds {} but makes an indirect call whose FS/NET requirement cannot be proven",
+                            s.fname,
+                            mask_names(infos[fi].declared | grant)));
+                    }
+                }
+                Body::Assume_cap { cap, source } => {
+                    let bit = cap_bit_of_name(&s, &inst, cap);
+                    if inst.from_macro {
+                        fail_at(&s, &inst, format!(
+                            "cap-contract: macro-generated assume_cap {} in function '{}' is forbidden (user macros cannot mint capability assumes)",
+                            cap, s.fname));
+                    } else if source == sa_base::__INTERN_678 && is_root(&s) {
+                        grant = grant | bit;
+                        infos[fi].entry_grant =
+                            infos[fi].entry_grant | bit;
+                    } else if contract_source_ok(registry, source, cap) {
+                        grant = grant | bit;
+                    } else {
+                        fail_at(&s, &inst, format!(
+                            "cap-contract: forged assume_cap {} from '{}' in function '{}': source does not trace to entry policy or a registered contract",
+                            cap, source, s.fname));
+                    }
+                }
+                Body::Assert_cap { cap } => {
+                    let bit = cap_bit_of_name(&s, &inst, cap);
+                    if infos[fi].annotated {
+                        if (infos[fi].declared | grant) & bit == 0 {
+                            fail_at(&s, &inst, format!(
+                                "cap-contract: assert_cap {} in function '{}' which holds {}",
+                                cap, s.fname,
+                                mask_names(infos[fi].declared)));
+                        }
+                    } else {
+                        infos[fi].required = infos[fi].required | bit;
+                    }
+                }
+                Body::Handle_fails { mask, source } => {
+                    if inst.from_macro {
+                        fail_at(&s, &inst, format!(
+                            "cap-contract: macro-generated handle fails={} in function '{}' is forbidden (user macros cannot mint failure handles)",
+                            fails_mask_csv(*mask), s.fname));
+                    } else if !((source == sa_base::__INTERN_678 && is_root(&s))
+                        || contract_source_ok(registry, source, sa_base::__INTERN_1510)) {
+                        fail_at(&s, &inst, format!(
+                            "cap-contract: forged handle fails={} from '{}' in function '{}': source does not trace to entry policy or a registered fails contract",
+                            fails_mask_csv(*mask), source, s.fname));
+                    } else {
+                        handled = handled | *mask;
+                    }
+                }
+                Body::Assume_pred { reg, op, bound, source } => {
+                    if !defined.contains_key(reg) {
+                        fail_at(&s, &inst, format!(
+                            "cap-contract: assume_pred on undefined register '{}' in function '{}'",
+                            reg, s.fname));
+                    } else if str_in(&token_params, reg) {
+                        fail_at(&s, &inst, format!(
+                            "cap-contract: assume_pred on capability token '{}' in function '{}'",
+                            reg, s.fname));
+                    } else if inst.from_macro {
+                        fail_at(&s, &inst, format!(
+                            "cap-contract: macro-generated assume_pred in function '{}' is forbidden (user macros cannot mint predicate assumes)",
+                            s.fname));
+                    } else if !((source == sa_base::__INTERN_678 && is_root(&s))
+                        || contract_source_ok(registry, source, "pred")) {
+                        fail_at(&s, &inst, format!(
+                            "cap-contract: forged assume_pred from '{}' in function '{}': source does not trace to entry policy or a registered pred contract",
+                            source, s.fname));
+                    } else {
+                        match pred_edges(reg, op, bound) {
+                            None => {
+                                fail_at(&s, &inst, format!(
+                                    "cap-contract: assume_pred {} {} in function '{}' is not a linear constraint (ne cannot be assumed)",
+                                    reg, op, s.fname));
+                            }
+                            Some(edges) => {
+                                let mut all = pred.clone();
+                                let mut k: usize = 0;
+                                while k < edges.len() {
+                                    all.push(edges[k].clone());
+                                    k += 1;
+                                }
+                                if !pred_consistent(&all) {
+                                    fail_at(&s, &inst, format!(
+                                        "cap-contract: assume_pred {} {} in function '{}' contradicts earlier assumed predicates",
+                                        reg, op, s.fname));
+                                } else {
+                                    pred = all;
+                                }
+                            }
+                        }
+                    }
+                }
+                Body::Assert_pred { reg, op, bound } => {
+                    if !defined.contains_key(reg) {
+                        fail_at(&s, &inst, format!(
+                            "cap-contract: assert_pred on undefined register '{}' in function '{}'",
+                            reg, s.fname));
+                    } else if str_in(&token_params, reg) {
+                        fail_at(&s, &inst, format!(
+                            "cap-contract: assert_pred on capability token '{}' in function '{}'",
+                            reg, s.fname));
+                    } else if pred_contradicts(&pred, reg, op, bound) {
+                        fail_at(&s, &inst, format!(
+                            "cap-contract: assert_pred {} {} in function '{}' contradicts the assumed predicates",
+                            reg, op, s.fname));
+                    }
+                    // otherwise: runtime check, proven or not
+                }
+                Body::Assign { src, .. } => {
+                    forbid_token_copy(&s, &inst, &token_params, src);
+                }
+                Body::Op { a, b, c, .. } => {
+                    forbid_token_copy(&s, &inst, &token_params, a);
+                    match b {
+                        Some(v) => {
+                            forbid_token_copy(&s, &inst, &token_params, v);
+                        }
+                        None => {}
+                    }
+                    match c {
+                        Some(v) => {
+                            forbid_token_copy(&s, &inst, &token_params, v);
+                        }
+                        None => {}
+                    }
+                }
+                Body::Store { value, .. } => {
+                    forbid_token_copy(&s, &inst, &token_params, value);
+                }
+                Body::Return(Some(v)) => {
+                    forbid_token_copy(&s, &inst, &token_params, v);
+                }
+                _ => {}
+            }
+            // writing a register drops predicate facts about it
+            match dst_of(&inst.body) {
+                Some(d) if !pred.is_empty() => {
+                    let mut kept: Vec<(String, String, i64)> = Vec::new();
+                    let mut k: usize = 0;
+                    while k < pred.len() {
+                        let (u, v, w) = &pred[k];
+                        if u != &d && v != &d {
+                            kept.push((u.clone(), v.clone(), *w));
+                        }
+                        k += 1;
+                    }
+                    pred = kept;
+                }
+                _ => {}
+            }
+            i2 += 1;
+        }
+        // annotated functions require exactly their declared set
+        // from callers; legacy functions require what they use
+        if infos[fi].annotated {
+            infos[fi].required =
+                infos[fi].declared & !infos[fi].entry_grant;
+        }
+    }
+
+    pub fn note_token_use(s: &FuncSig, inst: &Instruction,
+                      token_params: &Vec<String>,
+                      token_uses: &mut HashMap<String, i64>,
+                      name: &str) {
+        if str_in(token_params, name) {
+            let n = match token_uses.get(name) {
+                Some(v) => *v,
+                None => 0,
+            };
+            if n >= 1 {
+                fail_at(s, inst, format!(
+                    "cap-contract: capability token '{}' in function '{}' used more than once (tokens are linear, move-only)",
+                    name, s.fname));
+            }
+            token_uses.insert(String::from(name), n + 1);
+        }
+    }
+
+    pub fn forbid_token_copy(s: &FuncSig, inst: &Instruction,
+                         token_params: &Vec<String>, v: &Value) {
+        match v {
+            Value::Reg(r) if str_in(token_params, r) => {
+                fail_at(s, inst, format!(
+                    "cap-contract: capability token '{}' in function '{}' may not be copied (tokens are linear, move-only)",
+                    r, s.fname));
+            }
+            _ => {}
+        }
+    }
+
+    // dump-cap: capability statistics. Dump is an analysis, not
+    // the gate: it mirrors check's masks but reports an uncovered
+    // annotated function as verdict=uncovered instead of trapping.
+    // Forged/macro assumes are not grants, listed in
+    // invalid_assumes. check in referee::verify remains enforcement.
+    #[derive(Clone, Drop)]
+    pub struct DumpRow {
+        pub d_name: String,
+        pub d_annotated: bool,
+        pub d_entry: bool,
+        pub d_declared: i64,
+        pub d_renounced: i64,
+        pub d_grant: i64,
+        pub d_direct: i64,
+        pub d_required: i64,
+        pub d_used: i64,
+        pub d_missing: i64,
+        pub d_verdict: String,
+        pub d_entry_coverage: Option<bool>,
+        pub d_callees: Vec<String>,
+        pub d_sources: Vec<(String, Vec<String>)>,
+        pub d_invalid_assumes: Vec<String>,
+        pub d_fails_declared: Option<i64>,
+        pub d_fails_direct: i64,
+        pub d_fails_required: i64,
+        pub d_fails_handled: i64,
+        pub d_fails_accepted: i64,
+        pub d_fails_unhandled: i64,
+        pub d_fails_verdict: String,
+        pub d_fails_sources: Vec<(String, Vec<String>)>,
+    }
+
+    pub fn fails_list(mask: i64) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut i: usize = 0;
+        while i < fails_kind_bits.len() {
+            let (kind, bit) = fails_kind_bits[i];
+            if mask & bit != 0 { out.push(String::from(kind)); }
+            i += 1;
+        }
+        out
+    }
+
+    pub fn cap_list(mask: i64) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        if mask & cap_fs_bit != 0 { out.push(String::from(sa_base::__INTERN_544)); }
+        if mask & cap_net_bit != 0 { out.push(String::from(sa_base::__INTERN_394)); }
+        out
+    }
+
+    #[derive(Clone, Drop)]
+    pub struct DumpInfo {
+        pub di_sig: FuncSig,
+        pub di_annotated: bool,
+        pub di_declared: i64,
+        pub di_renounced: i64,
+        pub di_grant: i64,
+        pub di_entry_grant: i64,
+        pub di_direct: i64,
+        pub di_asserted: i64,
+        pub di_required: i64,
+        pub di_callees: Vec<String>,
+        pub di_direct_sources: Vec<(i64, String)>,
+        pub di_invalid: Vec<String>,
+        pub di_fails_direct: i64,
+        pub di_fails_handled: i64,
+        pub di_fails_required: i64,
+        pub di_fails_sites: Vec<(i64, i64, String)>,
+        pub di_fails_edges: Vec<(String, i64)>,
+    }
+
+    pub fn dump_rows(m: &Module) -> Vec<DumpRow> {
+        let mut infos: Vec<DumpInfo> = Vec::new();
+        let mut index: HashMap<String, usize> = HashMap::new();
+        let mut si: usize = 0;
+        while si < m.sigs.len() {
+            let s = &m.sigs[si];
+            if has_body(s) && !index.contains_key(&s.fname) {
+                let (annotated, declared, renounced) = declared_caps(s);
+                index.insert(s.fname.clone(), infos.len());
+                infos.push(DumpInfo {
+                    di_sig: s.clone(),
+                    di_annotated: annotated,
+                    di_declared: declared,
+                    di_renounced: renounced,
+                    di_grant: 0,
+                    di_entry_grant: 0,
+                    di_direct: 0,
+                    di_asserted: 0,
+                    di_required: 0,
+                    di_callees: Vec::new(),
+                    di_direct_sources: Vec::new(),
+                    di_invalid: Vec::new(),
+                    di_fails_direct: 0,
+                    di_fails_handled: 0,
+                    di_fails_required: 0,
+                    di_fails_sites: Vec::new(),
+                    di_fails_edges: Vec::new(),
+                });
+            }
+            si += 1;
+        }
+        let mut registry: HashMap<String, (String, i64)> = HashMap::new();
+        let mut body_ranges: Vec<(i64, i64)> = Vec::new();
+        let mut bi: usize = 0;
+        while bi < infos.len() {
+            body_ranges.push(func_range(m, &infos[bi].di_sig));
+            bi += 1;
+        }
+        let mut ii: usize = 0;
+        while ii < m.insts.len() {
+            let inst = &m.insts[ii];
+            match &inst.body {
+                Body::Register_contract { id, kind, line }
+                    if !inst.from_macro
+                        && !in_body_ranges(&body_ranges, ii as i64)
+                        && !registry.contains_key(id) => {
+                    registry.insert(id.clone(), (kind.clone(), *line));
+                }
+                _ => {}
+            }
+            ii += 1;
+        }
+        let mut extern_fails_declared: HashMap<String, i64> = HashMap::new();
+        let mut ei: usize = 0;
+        while ei < m.sigs.len() {
+            let s = &m.sigs[ei];
+            match s.fails_declared {
+                Some(mask) if !has_body(s) => {
+                    if !extern_fails_declared.contains_key(&s.fname) {
+                        extern_fails_declared.insert(s.fname.clone(), mask);
+                    }
+                }
+                _ => {}
+            }
+            ei += 1;
+        }
+        let mut fi: usize = 0;
+        while fi < infos.len() {
+            dump_scan_func(m, &index, &registry, &extern_fails_declared,
+                           &mut infos, fi);
+            fi += 1;
+        }
+        // fixpoint, same charging rule as check
+        let mut changed = true;
+        while changed {
+            changed = false;
+            let mut k: usize = 0;
+            while k < infos.len() {
+                let want = if infos[k].di_annotated {
+                    infos[k].di_declared & !infos[k].di_entry_grant
+                } else {
+                    let callees = infos[k].di_callees.clone();
+                    let mut acc = infos[k].di_direct | infos[k].di_asserted;
+                    let mut j: usize = 0;
+                    while j < callees.len() {
+                        match index.get(&callees[j]) {
+                            Some(&cj) => {
+                                acc = acc | infos[cj].di_required;
+                            }
+                            None => {}
+                        }
+                        j += 1;
+                    }
+                    acc
+                };
+                if want != infos[k].di_required {
+                    infos[k].di_required = want;
+                    changed = true;
+                }
+                k += 1;
+            }
+        }
+        // fails fixpoint
+        let mut fchanged = true;
+        while fchanged {
+            fchanged = false;
+            let mut k: usize = 0;
+            while k < infos.len() {
+                let sites = infos[k].di_fails_sites.clone();
+                let mut want: i64 = 0;
+                let mut j: usize = 0;
+                while j < sites.len() {
+                    let (mask, handled_at, _) = &sites[j];
+                    want = want | (mask & !*handled_at);
+                    j += 1;
+                }
+                let edges = infos[k].di_fails_edges.clone();
+                let mut j2: usize = 0;
+                while j2 < edges.len() {
+                    let (callee, handled_at) = &edges[j2];
+                    match index.get(callee) {
+                        Some(&cj) => {
+                            want = want | (infos[cj].di_fails_required
+                                           & !*handled_at);
+                        }
+                        None => {}
+                    }
+                    j2 += 1;
+                }
+                if want != infos[k].di_fails_required {
+                    infos[k].di_fails_required = want;
+                    fchanged = true;
+                }
+                k += 1;
+            }
+        }
+        let mut rows: Vec<DumpRow> = Vec::new();
+        let mut ri: usize = 0;
+        while ri < infos.len() {
+            rows.push(dump_row_of(&infos, &index, ri));
+            ri += 1;
+        }
+        rows
+    }
+
+    pub fn dump_scan_func(m: &Module, index: &HashMap<String, usize>,
+                      registry: &HashMap<String, (String, i64)>,
+                      extern_fails_declared: &HashMap<String, i64>,
+                      infos: &mut Vec<DumpInfo>, fi: usize) {
+        let s = infos[fi].di_sig.clone();
+        let (lo, hi) = func_range(m, &s);
+        let mut handled: i64 = 0;
+        let mut i: i64 = lo;
+        while i < hi {
+            let inst = m.insts[i as usize].clone();
+            match &inst.body {
+                Body::Call { func, .. } => {
+                    match index.get(func) {
+                        Some(_) => {
+                            infos[fi].di_fails_edges.push(
+                                (func.clone(), handled));
+                            if !str_in(&infos[fi].di_callees, func) {
+                                infos[fi].di_callees.push(func.clone());
+                            }
+                        }
+                        None => {
+                            let fmask =
+                                match extern_fails_declared.get(func) {
+                                    Some(mask) => *mask,
+                                    None => extern_fails_mask(func),
+                                };
+                            infos[fi].di_fails_direct =
+                                infos[fi].di_fails_direct | fmask;
+                            infos[fi].di_fails_sites.push(
+                                (fmask, handled, func.clone()));
+                            let mask = extern_cap_mask(func);
+                            infos[fi].di_direct =
+                                infos[fi].di_direct | mask;
+                            let bits: Vec<i64> =
+                                vec![cap_fs_bit, cap_net_bit];
+                            let mut k: usize = 0;
+                            while k < bits.len() {
+                                if mask & bits[k] != 0 {
+                                    infos[fi].di_direct_sources.push(
+                                        (bits[k], func.clone()));
+                                }
+                                k += 1;
+                            }
+                        }
+                    }
+                }
+                Body::Call_indirect { .. } => {
+                    infos[fi].di_fails_direct =
+                        infos[fi].di_fails_direct | fails_unknown_bit;
+                    infos[fi].di_fails_sites.push(
+                        (fails_unknown_bit, handled,
+                         String::from(sa_base::__INTERN_2139)));
+                }
+                Body::Handle_fails { mask, source } => {
+                    if inst.from_macro {
+                        infos[fi].di_invalid.push(format!(
+                            "handle fails={} from {}",
+                            fails_mask_csv(*mask), source));
+                    } else if source == sa_base::__INTERN_678 && is_root(&s) {
+                        handled = handled | *mask;
+                        infos[fi].di_fails_handled =
+                            infos[fi].di_fails_handled | *mask;
+                    } else if contract_source_ok(registry, source, sa_base::__INTERN_1510) {
+                        handled = handled | *mask;
+                        infos[fi].di_fails_handled =
+                            infos[fi].di_fails_handled | *mask;
+                    } else {
+                        infos[fi].di_invalid.push(format!(
+                            "handle fails={} from {}",
+                            fails_mask_csv(*mask), source));
+                    }
+                }
+                Body::Assume_cap { cap, source } => {
+                    let bit = if cap == sa_base::__INTERN_544 {
+                        cap_fs_bit
+                    } else if cap == sa_base::__INTERN_394 {
+                        cap_net_bit
+                    } else {
+                        0
+                    };
+                    if bit == 0 || inst.from_macro {
+                        infos[fi].di_invalid.push(format!(
+                            "assume_cap {} from {}", cap, source));
+                    } else if source == sa_base::__INTERN_678 && is_root(&s) {
+                        infos[fi].di_grant = infos[fi].di_grant | bit;
+                        infos[fi].di_entry_grant =
+                            infos[fi].di_entry_grant | bit;
+                    } else if contract_source_ok(registry, source, cap) {
+                        infos[fi].di_grant = infos[fi].di_grant | bit;
+                    } else {
+                        infos[fi].di_invalid.push(format!(
+                            "assume_cap {} from {}", cap, source));
+                    }
+                }
+                Body::Assert_cap { cap } => {
+                    let bit = if cap == sa_base::__INTERN_544 {
+                        cap_fs_bit
+                    } else if cap == sa_base::__INTERN_394 {
+                        cap_net_bit
+                    } else {
+                        0
+                    };
+                    if bit != 0 && !infos[fi].di_annotated {
+                        infos[fi].di_asserted =
+                            infos[fi].di_asserted | bit;
+                        infos[fi].di_direct_sources.push(
+                            (bit, format!("assert_cap {}", cap)));
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+
+    pub fn dump_fails_source_chain(infos: &Vec<DumpInfo>,
+                               index: &HashMap<String, usize>,
+                               start: usize, bit: i64)
+        -> Option<Vec<String>> {
+        let mut queue: Vec<(usize, Vec<String>)> = Vec::new();
+        let mut seen: Vec<String> = vec![infos[start].di_sig.fname.clone()];
+        queue.push((start, vec![infos[start].di_sig.fname.clone()]));
+        let mut head: usize = 0;
+        while head < queue.len() {
+            let (cur, path) = queue[head].clone();
+            head += 1;
+            let sites = &infos[cur].di_fails_sites;
+            let mut direct: Option<String> = None;
+            let mut k: usize = 0;
+            while k < sites.len() && direct.is_none() {
+                let (mask, handled_at, src) = &sites[k];
+                if mask & bit != 0 && handled_at & bit == 0 {
+                    direct = Some(src.clone());
+                }
+                k += 1;
+            }
+            match direct {
+                Some(src) => {
+                    let mut chain = path.clone();
+                    chain.push(src);
+                    return Some(chain);
+                }
+                None => {
+                    let edges = infos[cur].di_fails_edges.clone();
+                    let mut k2: usize = 0;
+                    while k2 < edges.len() {
+                        let (callee, handled_at) = &edges[k2];
+                        match index.get(callee) {
+                            Some(&cj)
+                                if !str_in(&seen, callee)
+                                    && handled_at & bit == 0
+                                    && infos[cj].di_fails_required & bit
+                                        != 0 => {
+                                seen.push(callee.clone());
+                                let mut p2 = path.clone();
+                                p2.push(callee.clone());
+                                queue.push((cj, p2));
+                            }
+                            _ => {}
+                        }
+                        k2 += 1;
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub fn dump_used_of(infos: &Vec<DumpInfo>,
+                    index: &HashMap<String, usize>, fi: usize) -> i64 {
+        let mut acc = infos[fi].di_direct | infos[fi].di_asserted;
+        let callees = infos[fi].di_callees.clone();
+        let mut k: usize = 0;
+        while k < callees.len() {
+            match index.get(&callees[k]) {
+                Some(&cj) => { acc = acc | infos[cj].di_required; }
+                None => {}
+            }
+            k += 1;
+        }
+        acc
+    }
+
+    pub fn dump_source_chain(infos: &Vec<DumpInfo>,
+                         index: &HashMap<String, usize>,
+                         start: usize, bit: i64) -> Option<Vec<String>> {
+        let mut queue: Vec<(usize, Vec<String>)> = Vec::new();
+        let mut seen: Vec<String> = vec![infos[start].di_sig.fname.clone()];
+        queue.push((start, vec![infos[start].di_sig.fname.clone()]));
+        let mut head: usize = 0;
+        while head < queue.len() {
+            let (cur, path) = queue[head].clone();
+            head += 1;
+            let sources = &infos[cur].di_direct_sources;
+            let mut direct: Option<String> = None;
+            let mut k: usize = 0;
+            while k < sources.len() && direct.is_none() {
+                let (b, src) = &sources[k];
+                if *b == bit { direct = Some(src.clone()); }
+                k += 1;
+            }
+            match direct {
+                Some(src) => {
+                    let mut chain = path.clone();
+                    chain.push(src);
+                    return Some(chain);
+                }
+                None => {
+                    if cur != start && infos[cur].di_annotated
+                        && infos[cur].di_required & bit != 0 {
+                        let mut chain = path.clone();
+                        chain.push(format!("{} token parameter",
+                                           cap_name(bit)));
+                        return Some(chain);
+                    }
+                    let callees = infos[cur].di_callees.clone();
+                    let mut k2: usize = 0;
+                    while k2 < callees.len() {
+                        match index.get(&callees[k2]) {
+                            Some(&cj) if !str_in(&seen, &callees[k2]) => {
+                                seen.push(callees[k2].clone());
+                                let mut p2 = path.clone();
+                                p2.push(callees[k2].clone());
+                                queue.push((cj, p2));
+                            }
+                            _ => {}
+                        }
+                        k2 += 1;
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub fn dump_row_of(infos: &Vec<DumpInfo>,
+                   index: &HashMap<String, usize>, fi: usize) -> DumpRow {
+        let info = &infos[fi];
+        let used = dump_used_of(infos, index, fi);
+        let entry = is_root(&info.di_sig);
+        let available = if info.di_annotated {
+            info.di_declared | info.di_grant
+        } else if entry {
+            cap_all
+        } else {
+            used
+        };
+        let missing = used & !available;
+        let verdict = if missing != 0 {
+            sa_base::__INTERN_1636
+        } else if info.di_annotated {
+            "covered"
+        } else if entry {
+            "covered_entry_policy"
+        } else {
+            "propagated_to_caller"
+        };
+        let mut sources: Vec<(String, Vec<String>)> = Vec::new();
+        let bits: Vec<i64> = vec![cap_fs_bit, cap_net_bit];
+        let mut k: usize = 0;
+        while k < bits.len() {
+            let bit = bits[k];
+            if info.di_required & bit != 0 || used & bit != 0 {
+                let chain = match dump_source_chain(infos, index, fi, bit) {
+                    Some(chain) => chain,
+                    None => vec![info.di_sig.fname.clone()],
+                };
+                sources.push((String::from(cap_name(bit)), chain));
+            }
+            k += 1;
+        }
+        let fails_declared = info.di_sig.fails_declared;
+        let fails_accepted = match fails_declared {
+            Some(mask) => mask,
+            None => if entry { fails_all } else { 0 },
+        };
+        let fails_unhandled =
+            if fails_declared.is_some() || entry {
+                info.di_fails_required & !fails_accepted
+            } else {
+                0
+            };
+        let fails_verdict = if fails_unhandled != 0 {
+            "fails_unhandled"
+        } else if fails_declared.is_some() {
+            "fails_covered"
+        } else if entry {
+            "fails_covered_entry_policy"
+        } else {
+            "fails_propagated_to_caller"
+        };
+        let mut fails_sources: Vec<(String, Vec<String>)> = Vec::new();
+        let mut k2: usize = 0;
+        while k2 < fails_kind_bits.len() {
+            let (kind, bit) = fails_kind_bits[k2];
+            if info.di_fails_required & bit != 0 {
+                let chain =
+                    match dump_fails_source_chain(infos, index, fi, bit) {
+                        Some(chain) => chain,
+                        None => vec![info.di_sig.fname.clone()],
+                    };
+                fails_sources.push((String::from(kind), chain));
+            }
+            k2 += 1;
+        }
+        DumpRow {
+            d_name: info.di_sig.fname.clone(),
+            d_annotated: info.di_annotated,
+            d_entry: entry,
+            d_declared: info.di_declared,
+            d_renounced: info.di_renounced,
+            d_grant: info.di_grant,
+            d_direct: info.di_direct,
+            d_required: info.di_required,
+            d_used: used,
+            d_missing: missing,
+            d_verdict: String::from(verdict),
+            d_entry_coverage: if entry { Some(missing == 0) } else { None },
+            d_callees: info.di_callees.clone(),
+            d_sources: sources,
+            d_invalid_assumes: info.di_invalid.clone(),
+            d_fails_declared: fails_declared,
+            d_fails_direct: info.di_fails_direct,
+            d_fails_required: info.di_fails_required,
+            d_fails_handled: info.di_fails_handled,
+            d_fails_accepted: fails_accepted,
+            d_fails_unhandled: fails_unhandled,
+            d_fails_verdict: String::from(fails_verdict),
+            d_fails_sources: fails_sources,
+        }
+    }
+
+    pub fn dump_has_uncovered(rows: &Vec<DumpRow>) -> bool {
+        let mut i: usize = 0;
+        while i < rows.len() {
+            if rows[i].d_missing != 0
+                || !rows[i].d_invalid_assumes.is_empty()
+                || rows[i].d_fails_unhandled != 0 {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    pub fn dump_text(rows: &Vec<DumpRow>) -> String {
+        let mut buf = String::new();
+        let mut uncovered: i64 = 0;
+        let mut entry_count: i64 = 0;
+        let mut i: usize = 0;
+        while i < rows.len() {
+            if rows[i].d_verdict == sa_base::__INTERN_1636 { uncovered += 1; }
+            if rows[i].d_entry { entry_count += 1; }
+            i += 1;
+        }
+        buf.push_str(&format!(
+            "cap-dump: {} functions, {} entry, {} uncovered\n",
+            rows.len(), entry_count, uncovered));
+        let mut ri: usize = 0;
+        while ri < rows.len() {
+            let r = &rows[ri];
+            buf.push_str(&format!(
+                "{}{}{} declared={} renounced={} grant={} direct={} required={} used={} missing={} verdict={} entry_coverage={}\n",
+                r.d_name,
+                if r.d_annotated { " annotated" } else { " legacy" },
+                if r.d_entry { " entry" } else { "" },
+                mask_names(r.d_declared), mask_names(r.d_renounced),
+                mask_names(r.d_grant), mask_names(r.d_direct),
+                mask_names(r.d_required), mask_names(r.d_used),
+                mask_names(r.d_missing), r.d_verdict,
+                match r.d_entry_coverage {
+                    Some(true) => "covered",
+                    Some(false) => sa_base::__INTERN_1636,
+                    None => "-",
+                }));
+            if !r.d_callees.is_empty() {
+                buf.push_str(&format!("  callees: {}\n",
+                                      r.d_callees.join(sa_base::__INTERN_85)));
+            }
+            let mut k: usize = 0;
+            while k < r.d_sources.len() {
+                let (cap, chain) = &r.d_sources[k];
+                buf.push_str(&format!("  {} source: {}\n", cap,
+                                      chain.join(sa_base::__INTERN_2148)));
+                k += 1;
+            }
+            buf.push_str(&format!(
+                "  fails_declared={} fails_direct={} fails_required={} fails_handled={} fails_accepted={} fails_unhandled={} fails_verdict={}\n",
+                match r.d_fails_declared {
+                    Some(mask) => fails_mask_names(mask),
+                    None => String::from("-"),
+                },
+                fails_mask_names(r.d_fails_direct),
+                fails_mask_names(r.d_fails_required),
+                fails_mask_names(r.d_fails_handled),
+                fails_mask_names(r.d_fails_accepted),
+                fails_mask_names(r.d_fails_unhandled),
+                r.d_fails_verdict));
+            let mut k2: usize = 0;
+            while k2 < r.d_fails_sources.len() {
+                let (kind, chain) = &r.d_fails_sources[k2];
+                buf.push_str(&format!("  fails {} source: {}\n", kind,
+                                      chain.join(sa_base::__INTERN_2148)));
+                k2 += 1;
+            }
+            let mut k3: usize = 0;
+            while k3 < r.d_invalid_assumes.len() {
+                buf.push_str(&format!("  invalid_assume: {}\n",
+                                      r.d_invalid_assumes[k3]));
+                k3 += 1;
+            }
+            ri += 1;
+        }
+        buf
+    }
+
+    pub fn json_q(s: &str) -> String {
+        format!("\"{}\"", sa_base::trap::json_escape(s))
+    }

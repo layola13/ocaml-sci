@@ -1,0 +1,802 @@
+// sart round17 line5 regen: sa_emit::builtins piece 104/197
+use super::*;
+    pub const T5_0130_1: &str = r#"    # === regex block (transcribe) ===
+    # AST node 64B: [0]kind [8]a [16]b [24]child [32]next [40]aux
+    # kinds: 0 empty 1 char(a) 2 any(a=incl) 3 class(aux=bitmap) 4 bol 5 eol
+    #   6 group(a=slot,child) 7 concat(child,next) 8 alt(child,next) 9 repeat(child,a=min,b=max)
+    #   10 backref(a=g) 11 wb(a=kind)
+    # prog instr 40B: [0]op [8]a [16]b [24]bitmap [32]res
+    # ops: 0 char 1 any_incl 2 any_excl 3 class 4 bol 5 eol 6 save 7 split 8 jmp 9 match 10 backref 11 wb
+    # parse state: [0]pat [8]len [16]pos [24]ngroups [32]extended [40]newline [48]err
+    # .Lrx_alloc: rdi=size -> rax|0
+.Lrx_alloc:
+    mov r11, rdi
+    jmp .Lsa_net_alloc
+    # .Lrx_str_dup: rdi=ptr rsi=len -> rax copy|0
+.Lrx_str_dup:
+    push r12
+    push r13
+    sub rsp, 8
+    mov r12, rsi
+    mov r13, rdi
+    mov rax, r12
+    add rax, 16
+    mov r11, rax
+    call .Lsa_net_alloc
+    test rax, rax
+    jz .Lrxsd_done
+    test r12, r12
+    jz .Lrxsd_done
+    test r13, r13
+    jz .Lrxsd_null
+    mov rsi, r13
+    mov rdi, rax
+    mov rcx, r12
+    cld
+    rep movsb
+    jmp .Lrxsd_done
+.Lrxsd_null:
+    xor eax, eax
+.Lrxsd_done:
+    add rsp, 8
+    pop r13
+    pop r12
+    ret
+    # .Lrx_node_new: rdi=kind -> rax node (zeroed 64B)
+.Lrx_node_new:
+    push r12
+    sub rsp, 8
+    mov r12, rdi
+    mov rdi, 64
+    call .Lrx_alloc
+    test rax, rax
+    jz .Lrnn_done
+    mov qword ptr [rax], 0
+    mov qword ptr [rax + 8], 0
+    mov qword ptr [rax + 16], 0
+    mov qword ptr [rax + 24], 0
+    mov qword ptr [rax + 32], 0
+    mov qword ptr [rax + 40], 0
+    mov [rax], r12
+.Lrnn_done:
+    add rsp, 8
+    pop r12
+    ret
+    # .Lrx_peek: rdi=state -> eax byte or -1
+.Lrx_peek:
+    mov rax, [rdi + 16]
+    cmp rax, [rdi + 8]
+    jae .Lrpk_none
+    mov rcx, [rdi]
+    movzx eax, byte ptr [rcx + rax]
+    ret
+.Lrpk_none:
+    mov eax, -1
+    ret
+    # .Lrx_peek2: rdi=state -> eax byte at pos+1 or -1
+.Lrx_peek2:
+    mov rax, [rdi + 16]
+    inc rax
+    cmp rax, [rdi + 8]
+    jae .Lrpk2_none
+    mov rcx, [rdi]
+    movzx eax, byte ptr [rcx + rax]
+    ret
+.Lrpk2_none:
+    mov eax, -1
+    ret
+    # .Lrx_bump: rdi=state -> eax byte or -1 (advances)
+.Lrx_bump:
+    mov rax, [rdi + 16]
+    cmp rax, [rdi + 8]
+    jae .Lrb_none
+    mov rcx, [rdi]
+    movzx eax, byte ptr [rcx + rax]
+    inc qword ptr [rdi + 16]
+    ret
+.Lrb_none:
+    mov eax, -1
+    ret
+    # .Lrx_is_alt_sep: rdi=state -> eax 1/0
+.Lrx_is_alt_sep:
+    push r12
+    sub rsp, 8
+    mov r12, rdi
+    cmp qword ptr [r12 + 32], 0
+    jne .Lras_ext
+    call .Lrx_peek
+    cmp eax, 92
+    jne .Lras_no
+    mov rdi, r12
+    call .Lrx_peek2
+    cmp eax, 124
+    sete al
+    movzx eax, al
+    jmp .Lras_done
+.Lras_ext:
+    call .Lrx_peek
+    cmp eax, 124
+    sete al
+    movzx eax, al
+    jmp .Lras_done
+.Lras_no:
+    xor eax, eax
+.Lras_done:
+    add rsp, 8
+    pop r12
+    ret
+    # .Lrx_is_close: rdi=state -> eax 1/0
+.Lrx_is_close:
+    push r12
+    sub rsp, 8
+    mov r12, rdi
+    cmp qword ptr [r12 + 32], 0
+    jne .Lrc_ext
+    call .Lrx_peek
+    cmp eax, 92
+    jne .Lrc_no
+    mov rdi, r12
+    call .Lrx_peek2
+    cmp eax, 41
+    sete al
+    movzx eax, al
+    jmp .Lrc_done
+.Lrc_ext:
+    call .Lrx_peek
+    cmp eax, 41
+    sete al
+    movzx eax, al
+    jmp .Lrc_done
+.Lrc_no:
+    xor eax, eax
+.Lrc_done:
+    add rsp, 8
+    pop r12
+    ret
+    # .Lrx_err_node: rdi=state -> rax 0 (sets err)
+.Lrx_err_node:
+    mov qword ptr [rdi + 48], 1
+    xor eax, eax
+    ret
+    # .Lrx_parse_alt: rdi=state -> rax node|0
+.Lrx_parse_alt:
+    push r12
+    push r13
+    sub rsp, 8
+    mov r12, rdi
+    call .Lrx_parse_concat
+    test rax, rax
+    jz .Lrxpa_done
+    mov r13, rax
+    mov rdi, r12
+    call .Lrx_is_alt_sep
+    test eax, eax
+    jz .Lrxpa_ret
+    cmp qword ptr [r12 + 32], 0
+    jne .Lrxpa_ext
+    add qword ptr [r12 + 16], 2
+    jmp .Lrxpa_rest
+.Lrxpa_ext:
+    inc qword ptr [r12 + 16]
+.Lrxpa_rest:
+    mov rdi, r12
+    call .Lrx_parse_alt
+    test rax, rax
+    jz .Lrxpa_fail
+    mov [rsp], rax
+    mov rdi, 8
+    call .Lrx_node_new
+    test rax, rax
+    jz .Lrxpa_fail
+    mov [rax + 24], r13
+    mov rcx, [rsp]
+    mov [rax + 32], rcx
+    jmp .Lrxpa_done
+.Lrxpa_ret:
+    mov rax, r13
+    jmp .Lrxpa_done
+.Lrxpa_fail:
+    mov rdi, r12
+    call .Lrx_err_node
+.Lrxpa_done:
+    add rsp, 8
+    pop r13
+    pop r12
+    ret
+    # .Lrx_parse_concat: rdi=state -> rax node|0
+    # frame: [rsp]=state [rsp+8]=last [rsp+16]=item
+.Lrx_parse_concat:
+    push r12
+    push r13
+    sub rsp, 24
+    mov [rsp], rdi
+    mov qword ptr [rsp+8], 0
+.Lpc_loop:
+    mov rdi, [rsp]
+    call .Lrx_is_alt_sep
+    test eax, eax
+    jnz .Lpc_done
+    mov rdi, [rsp]
+    call .Lrx_is_close
+    test eax, eax
+    jnz .Lpc_done
+    mov rax, [rsp]
+    mov rax, [rax + 16]
+    mov rcx, [rsp]
+    cmp rax, [rcx + 8]
+    jae .Lpc_done
+    cmp qword ptr [rsp+8], 0
+    sete al
+    movzx eax, al
+    mov rdi, [rsp]
+    mov rsi, rax
+    call .Lrx_parse_repeat
+    test rax, rax
+    jz .Lpc_fail
+    mov [rsp+16], rax
+    cmp qword ptr [rsp+8], 0
+    jne .Lpc_concat
+    mov rax, [rsp+16]
+    mov [rsp+8], rax
+    jmp .Lpc_loop
+.Lpc_concat:
+    mov rdi, 7
+    call .Lrx_node_new
+    test rax, rax
+    jz .Lpc_fail
+    mov rcx, [rsp+8]
+    mov [rax + 24], rcx
+    mov rcx, [rsp+16]
+    mov [rax + 32], rcx
+    mov [rsp+8], rax
+    jmp .Lpc_loop
+.Lpc_done:
+    mov rax, [rsp+8]
+    test rax, rax
+    jnz .Lpc_out
+    mov rdi, 0
+    call .Lrx_node_new
+.Lpc_out:
+    add rsp, 24
+    pop r13
+    pop r12
+    ret
+.Lpc_fail:
+    mov rdi, [rsp]
+    call .Lrx_err_node
+    add rsp, 24
+    pop r13
+    pop r12
+    ret
+    # .Lrx_quant_ahead: rdi=state -> eax 1 if quantifier at pos
+.Lrx_quant_ahead:
+    push r12
+    sub rsp, 8
+    mov r12, rdi
+    call .Lrx_peek
+    cmp eax, 42
+    je .Lrqa_yes
+    cmp qword ptr [r12 + 32], 0
+    je .Lrqa_bre
+    cmp eax, 43
+    je .Lrqa_yes
+    cmp eax, 63
+    je .Lrqa_yes
+    cmp eax, 123
+    je .Lrqa_yes
+    jmp .Lrqa_no
+.Lrqa_bre:
+    cmp eax, 92
+    jne .Lrqa_no
+    mov rdi, r12
+    call .Lrx_peek2
+    cmp eax, 43
+    je .Lrqa_yes
+    cmp eax, 63
+    je .Lrqa_yes
+    cmp eax, 123
+    je .Lrqa_yes
+.Lrqa_no:
+    xor eax, eax
+    jmp .Lrqa_done
+.Lrqa_yes:
+    mov eax, 1
+.Lrqa_done:
+    add rsp, 8
+    pop r12
+    ret
+    # .Lrx_read_uint: rdi=state -> eax ok, rax=value
+.Lrx_read_uint:
+    push r12
+    sub rsp, 8
+    mov r12, rdi
+    xor r8d, r8d
+    xor r9d, r9d
+.Lru_loop:
+    mov rax, [r12 + 16]
+    cmp rax, [r12 + 8]
+    jae .Lru_done
+    mov rcx, [r12]
+    movzx eax, byte ptr [rcx + rax]
+    cmp eax, 48
+    jb .Lru_done
+    cmp eax, 57
+    ja .Lru_done
+    sub eax, 48
+    imul r8d, r8d, 10
+    add r8d, eax
+    mov r9d, 1
+    inc qword ptr [r12 + 16]
+    jmp .Lru_loop
+.Lru_done:
+    test r9d, r9d
+    jz .Lru_fail
+    mov rax, r8
+    mov eax, 1
+    mov rax, r8
+    jmp .Lru_out
+.Lru_fail:
+    xor eax, eax
+.Lru_out:
+    add rsp, 8
+    pop r12
+    ret
+    # .Lrx_parse_interval: rdi=state(pos past '{') rsi=node -> rax repeat|0
+    # frame: [rsp]=state [rsp+8]=node [rsp+16]=lo [rsp+24]=hi
+.Lrx_parse_interval:
+    push r12
+    push r13
+    sub rsp, 32
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    call .Lrx_read_uint
+    test eax, eax
+    jz .Lpi_fail
+    mov [rsp+16], rax
+    mov rdi, [rsp]
+    call .Lrx_peek
+    cmp eax, 44
+    jne .Lpi_no_comma
+    mov rax, [rsp]
+    inc qword ptr [rax + 16]
+    mov rdi, [rsp]
+    call .Lrx_read_uint
+    test eax, eax
+    jz .Lpi_hi_inf
+    mov [rsp+24], rax
+    jmp .Lpi_close
+.Lpi_hi_inf:
+    mov qword ptr [rsp+24], -1
+    jmp .Lpi_close
+.Lpi_no_comma:
+    mov rax, [rsp+16]
+    mov [rsp+24], rax
+.Lpi_close:
+    mov rax, [rsp]
+    cmp qword ptr [rax + 32], 0
+    jne .Lpi_close_bre
+    mov rdi, [rsp]
+    call .Lrx_peek
+    cmp eax, 125
+    jne .Lpi_fail
+    mov rax, [rsp]
+    inc qword ptr [rax + 16]
+    jmp .Lpi_bounds
+.Lpi_close_bre:
+    mov rdi, [rsp]
+    call .Lrx_peek
+    cmp eax, 92
+    jne .Lpi_fail
+    mov rdi, [rsp]
+    call .Lrx_peek2
+    cmp eax, 125
+    jne .Lpi_fail
+    mov rax, [rsp]
+    add qword ptr [rax + 16], 2
+.Lpi_bounds:
+    cmp qword ptr [rsp+16], 255
+    ja .Lpi_fail
+    cmp qword ptr [rsp+24], 255
+    ja .Lpi_fail
+    mov rax, [rsp+24]
+    cmp rax, 0
+    jl .Lpi_make
+    cmp rax, [rsp+16]
+    jb .Lpi_fail
+.Lpi_make:
+    mov r13, [rsp+8]
+    mov r14, [rsp+16]
+    mov r15, [rsp+24]
+    mov rdi, 9
+    call .Lrx_node_new
+    test rax, rax
+    jz .Lpi_fail2
+    mov [rax + 24], r13
+    mov [rax + 8], r14
+    mov [rax + 16], r15
+    jmp .Lpi_done
+.Lpi_fail2:
+    xor eax, eax
+    jmp .Lpi_done
+.Lpi_fail:
+    mov rdi, [rsp]
+    call .Lrx_err_node
+.Lpi_done:
+    add rsp, 32
+    pop r13
+    pop r12
+    ret
+    # .Lrx_bitmap_word: rdi=neg -> rax bitmap32
+.Lrx_bitmap_word:
+    push r12
+    sub rsp, 24
+    mov [rsp], rdi
+    mov rdi, 32
+    call .Lrx_alloc
+    test rax, rax
+    jz .Lrbw_done
+    mov r12, rax
+    xor ecx, ecx
+.Lrbw_loop:
+    cmp rcx, 256
+    jae .Lrbw_finish
+    lea rax, [rip + .Lrx_word_table]
+    movzx eax, byte ptr [rax + rcx]
+    cmp qword ptr [rsp], 0
+    je .Lrbw_check
+    lea rax, [rip + .Lrx_word_table]
+    movzx eax, byte ptr [rax + rcx]
+    test eax, eax
+    jnz .Lrbw_next
+    mov eax, 1
+    jmp .Lrbw_set
+.Lrbw_check:
+    test eax, eax
+    jz .Lrbw_next
+.Lrbw_set:
+    mov rax, rcx
+    shr rax, 3
+    mov edx, ecx
+    and edx, 7
+    mov ecx, edx
+    mov r8d, 1
+    shl r8d, cl
+    movzx edx, byte ptr [r12 + rax]
+    or edx, r8d
+    mov byte ptr [r12 + rax], dl
+.Lrbw_next:
+    inc rcx
+    jmp .Lrbw_loop
+.Lrbw_finish:
+    mov rax, r12
+.Lrbw_done:
+    add rsp, 24
+    pop r12
+    ret
+    # .Lrx_bitmap_space: rdi=neg -> rax bitmap32
+.Lrx_bitmap_space:
+    push r12
+    sub rsp, 24
+    mov [rsp], rdi
+    mov rdi, 32
+    call .Lrx_alloc
+    test rax, rax
+    jz .Lrbs_done
+    mov r12, rax
+    mov rcx, 32
+    xor edx, edx
+    mov [r12], rdx
+    mov byte ptr [r12 + 1], 62
+    mov byte ptr [r12 + 4], 1
+    cmp qword ptr [rsp], 0
+    je .Lrbs_ret
+    xor ecx, ecx
+.Lrbs_loop:
+    cmp rcx, 32
+    jae .Lrbs_ret
+    movzx eax, byte ptr [r12 + rcx]
+    not eax
+    mov byte ptr [r12 + rcx], al
+    inc rcx
+    jmp .Lrbs_loop
+.Lrbs_ret:
+    mov rax, r12
+.Lrbs_done:
+    add rsp, 24
+    pop r12
+    ret
+    # .Lrx_class_pred: rdi=nameidx esi=code -> eax bool
+.Lrx_class_pred:
+    cmp edi, 0
+    je .Lcp_alpha
+    cmp edi, 1
+    je .Lcp_digit
+    cmp edi, 2
+    je .Lcp_alnum
+    cmp edi, 3
+    je .Lcp_upper
+    cmp edi, 4
+    je .Lcp_lower
+    cmp edi, 5
+    je .Lcp_space
+    cmp edi, 6
+    je .Lcp_blank
+    cmp edi, 7
+    je .Lcp_punct
+    cmp edi, 8
+    je .Lcp_cntrl
+    cmp edi, 9
+    je .Lcp_xdigit
+    cmp edi, 10
+    je .Lcp_graph
+    mov eax, esi
+    cmp eax, 32
+    jb .Lcp_no
+    cmp eax, 126
+    ja .Lcp_no
+    mov eax, 1
+    ret
+.Lcp_alpha:
+    cmp esi, 97
+    jb .Lcp_alpha_up
+    cmp esi, 122
+    ja .Lcp_no
+    mov eax, 1
+    ret
+.Lcp_alpha_up:
+    cmp esi, 65
+    jb .Lcp_no
+    cmp esi, 90
+    ja .Lcp_no
+    mov eax, 1
+    ret
+.Lcp_digit:
+    cmp esi, 48
+    jb .Lcp_no
+    cmp esi, 57
+    ja .Lcp_no
+    mov eax, 1
+    ret
+.Lcp_alnum:
+    cmp esi, 48
+    jb .Lcp_no
+    cmp esi, 57
+    jbe .Lcp_yes
+    cmp esi, 65
+    jb .Lcp_no
+    cmp esi, 90
+    jbe .Lcp_yes
+    cmp esi, 97
+    jb .Lcp_no
+    cmp esi, 122
+    ja .Lcp_no
+.Lcp_yes:
+    mov eax, 1
+    ret
+.Lcp_upper:
+    cmp esi, 65
+    jb .Lcp_no
+    cmp esi, 90
+    ja .Lcp_no
+    mov eax, 1
+    ret
+.Lcp_lower:
+    cmp esi, 97
+    jb .Lcp_no
+    cmp esi, 122
+    ja .Lcp_no
+    mov eax, 1
+    ret
+.Lcp_space:
+    cmp esi, 32
+    je .Lcp_yes
+    cmp esi, 9
+    je .Lcp_yes
+    cmp esi, 10
+    je .Lcp_yes
+    cmp esi, 12
+    je .Lcp_yes
+    cmp esi, 13
+    je .Lcp_yes
+    jmp .Lcp_no
+.Lcp_blank:
+    cmp esi, 32
+    je .Lcp_yes
+    cmp esi, 9
+    je .Lcp_yes
+    jmp .Lcp_no
+.Lcp_punct:
+    cmp esi, 33
+    jb .Lcp_no
+    cmp esi, 47
+    jbe .Lcp_yes
+    cmp esi, 58
+    jb .Lcp_no
+    cmp esi, 64
+    jbe .Lcp_yes
+    cmp esi, 91
+    jb .Lcp_no
+    cmp esi, 96
+    jbe .Lcp_yes
+    cmp esi, 123
+    jb .Lcp_no
+    cmp esi, 126
+    ja .Lcp_no
+    mov eax, 1
+    ret
+.Lcp_cntrl:
+    cmp esi, 32
+    jb .Lcp_yes
+    cmp esi, 127
+    je .Lcp_yes
+.Lcp_no:
+    xor eax, eax
+    ret
+.Lcp_xdigit:
+    cmp esi, 48
+    jb .Lcp_no
+    cmp esi, 57
+    jbe .Lcp_yes
+    cmp esi, 65
+    jb .Lcp_no
+    cmp esi, 70
+    jbe .Lcp_yes
+    cmp esi, 97
+    jb .Lcp_no
+    cmp esi, 102
+    ja .Lcp_no
+    mov eax, 1
+    ret
+.Lcp_graph:
+    cmp esi, 33
+    jb .Lcp_no
+    cmp esi, 126
+    ja .Lcp_no
+    mov eax, 1
+    ret
+.Lrx_word_table:
+    .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+    .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0
+    .byte 0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,1
+    .byte 0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0
+    .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+    .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+    .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+    .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+    # .Lrx_parse_class: rdi=state -> rax bitmap|0
+    # frame: [rsp]=state [rsp+8]=bitmap [rsp+16]=neg [rsp+24]=first
+    #        [rsp+32]=i(pos temp) [rsp+40]=name_start [rsp+48]=found_end [rsp+56]=code
+.Lrx_parse_class:
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 72
+    mov [rsp], rdi
+    mov rdi, 32
+    call .Lrx_alloc
+    test rax, rax
+    jz .Lrpcl_fail
+    mov [rsp+8], rax
+    xor ecx, ecx
+.Lrpcl_zero:
+    cmp rcx, 32
+    jae .Lrpcl_start
+    mov byte ptr [rax + rcx], 0
+    inc rcx
+    jmp .Lrpcl_zero
+.Lrpcl_start:
+    mov qword ptr [rsp+16], 0
+    mov qword ptr [rsp+24], 1
+    mov rdi, [rsp]
+    call .Lrx_peek
+    cmp eax, 94
+    jne .Lrpcl_loop
+    mov qword ptr [rsp+16], 1
+    mov rax, [rsp]
+    inc qword ptr [rax + 16]
+.Lrpcl_loop:
+    mov rdi, [rsp]
+    call .Lrx_peek
+    cmp eax, -1
+    je .Lrpcl_fail
+    cmp eax, 93
+    jne .Lrpcl_item
+    cmp qword ptr [rsp+24], 0
+    je .Lrpcl_close
+.Lrpcl_item:
+    mov qword ptr [rsp+24], 0
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    call .Lrx_parse_class_item
+    test eax, eax
+    jz .Lrpcl_fail
+    jmp .Lrpcl_loop
+.Lrpcl_close:
+    mov rax, [rsp]
+    inc qword ptr [rax + 16]
+    cmp qword ptr [rsp+16], 0
+    je .Lrpcl_ret
+    xor ecx, ecx
+.Lrpcl_neg:
+    cmp rcx, 32
+    jae .Lrpcl_newline
+    mov rax, [rsp+8]
+    movzx eax, byte ptr [rax + rcx]
+    not eax
+    mov rax, [rsp+8]
+    mov byte ptr [rax + rcx], al
+    inc rcx
+    jmp .Lrpcl_neg
+.Lrpcl_newline:
+    mov rax, [rsp]
+    cmp qword ptr [rax + 40], 0
+    je .Lrpcl_ret
+    mov rax, [rsp+8]
+    movzx eax, byte ptr [rax + 1]
+    and eax, 251
+    mov rcx, [rsp+8]
+    mov byte ptr [rcx + 1], al
+.Lrpcl_ret:
+    mov rax, [rsp+8]
+    jmp .Lrpcl_done
+.Lrpcl_fail:
+    mov rdi, [rsp]
+    call .Lrx_err_node
+    xor eax, eax
+.Lrpcl_done:
+    add rsp, 72
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    ret
+    # .Lrx_set_bit: rdi=bitmap esi=code
+.Lrx_set_bit:
+    mov eax, esi
+    shr eax, 3
+    mov ecx, esi
+    and ecx, 7
+    mov r8d, 1
+    shl r8d, cl
+    movzx ecx, byte ptr [rdi + rax]
+    or ecx, r8d
+    mov byte ptr [rdi + rax], cl
+    ret
+    # .Lrx_parse_class_item: rdi=state -> eax 1 ok 0 err ; bitmap ptr in [rsp+64]?? -> use global-ish: bitmap passed via stack arg? 
+    # Convention: bitmap ptr at [rsp+72+8] of caller frame is fragile; instead rsi=bitmap.
+.Lrx_parse_class_item:
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 40
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    call .Lrx_bump
+    cmp eax, -1
+    je .Lrpci_fail
+    mov r12d, eax
+    cmp r12d, 91
+    jne .Lrpci_range
+    mov rdi, [rsp]
+    call .Lrx_peek
+    cmp eax, 58
+    je .Lrpci_posix
+    cmp eax, 46
+    je .Lrpci_collate
+    cmp eax, 61
+    je .Lrpci_collate
+    jmp .Lrpci_range
+.Lrpci_posix:
+    mov rax, [rsp]
+    inc qword ptr [rax + 16]
+    mov rax, [rsp]
+    mov rax, [rax + 16]
+    mov [rsp+16], rax
+    mov r13, rax
+.Lrpci_find:
+    mov rax, [rsp]
+    mov rcx, [rax + 8]
+    cmp r13, rcx
+    jae .Lrpci_fail"#;

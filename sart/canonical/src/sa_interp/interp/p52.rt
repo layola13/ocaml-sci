@@ -1,0 +1,908 @@
+// sart round17 line5 regen: sa_interp::interp piece 52/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+    pub fn r9_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Option<Result<TValue, Flow>> {
+        match name {
+            // ---- dtls / quic / http3 probe + missing-lib ----
+            "sa_std_dtls_supported" => Some(self.r9_supported(args, 1)),
+            sa_base::__INTERN_1834 | sa_base::__INTERN_1788 => {
+                let (ng, nh, _g, _r) = r9_quic_probe();
+                Some(self.r9_supported(args, if ng && nh { 1 } else { 0 }))
+            }
+            sa_base::__INTERN_304
+            | sa_base::__INTERN_883
+            | sa_base::__INTERN_840
+            | sa_base::__INTERN_1753 => {
+                Some(self.r9_probe_json(name, args))
+            }
+            sa_base::__INTERN_1755 | sa_base::__INTERN_1751
+            | sa_base::__INTERN_1792 | sa_base::__INTERN_1787
+            | sa_base::__INTERN_1756 | sa_base::__INTERN_1752 => {
+                Some(self.r9_probe_buffer(name, args))
+            }
+            sa_base::__INTERN_739 => {
+                Some(self.r9_dtls_ctx_create(args))
+            }
+            "sa_std_dtls_server_ctx_free" => {
+                let h = self.nhc_ai(name, args, 0).unwrap_or(0);
+                if h == 0 {
+                    return Some(Ok(TValue::VInt(0)));
+                }
+                let mut g = R9.lock();
+                if g.dtls_ctxs.remove(&(self.nhc_id, h)).is_some() {
+                    Some(Ok(TValue::VInt(0)))
+                } else {
+                    Some(Ok(TValue::VInt(-22)))
+                }
+            }
+            "sa_std_dtls_server_accept" => {
+                if self.nhc_null(name, args, 2).unwrap_or(true) {
+                    return Some(Ok(TValue::VInt(-22)));
+                }
+                let _ = self.nhc_store(name, args, 2, PrimType::U64, 0);
+                let h = self.nhc_ai(name, args, 0).unwrap_or(0);
+                let known = R9.lock().dtls_ctxs.contains_key(&(self.nhc_id, h));
+                if !known || self.nhc_ai(name, args, 1).unwrap_or(-1) < 0 {
+                    Some(Ok(TValue::VInt(-22)))
+                } else {
+                    // data plane not ported (declared)
+                    Some(Ok(TValue::VInt(-1)))
+                }
+            }
+            "sa_std_dtls_server_read" | "sa_std_dtls_server_write" => {
+                if self.nhc_null(name, args, 3).unwrap_or(true) {
+                    return Some(Ok(TValue::VInt(-22)));
+                }
+                let _ = self.nhc_store(name, args, 3, PrimType::U64, 0);
+                Some(Ok(TValue::VInt(-22)))
+            }
+            "sa_std_dtls_server_close" => {
+                let h = self.nhc_ai(name, args, 0).unwrap_or(0);
+                if h == 0 {
+                    Some(Ok(TValue::VInt(0)))
+                } else {
+                    Some(Ok(TValue::VInt(-22)))
+                }
+            }
+            sa_base::__INTERN_847
+            | sa_base::__INTERN_1627 => {
+                Some(self.r9_quic_ctor(args, 0))
+            }
+            sa_base::__INTERN_792 | sa_base::__INTERN_1119
+            | sa_base::__INTERN_1601
+            | sa_base::__INTERN_1669 => {
+                Some(Ok(TValue::VInt(-1)))
+            }
+            sa_base::__INTERN_1656 => {
+                Some(self.r9_quic_ctor(args, 10))
+            }
+            sa_base::__INTERN_1673 => {
+                // (endpoint, port, cert, key...) missing lib => -1,
+                // bad port => -22 (interp.ml)
+                let port = self.nhc_ai(name, args, 1).unwrap_or(0);
+                if port <= 0 || port > 65535 {
+                    Some(Ok(TValue::VInt(-22)))
+                } else {
+                    Some(Ok(TValue::VInt(-1)))
+                }
+            }
+            sa_base::__INTERN_1757 | sa_base::__INTERN_1833 => {
+                Some(Ok(TValue::VInt(-1)))
+            }
+            sa_base::__INTERN_1672 => {
+                Some(self.r9_quic_ctor(args, 1))
+            }
+            sa_base::__INTERN_1337 => {
+                if self.nhc_null(name, args, 1).unwrap_or(true) {
+                    Some(Ok(TValue::VInt(-22)))
+                } else {
+                    Some(Ok(TValue::VInt(-1)))
+                }
+            }
+            sa_base::__INTERN_1039
+            | sa_base::__INTERN_1465 => {
+                Some(self.r9_quic_sid(args, 1))
+            }
+            sa_base::__INTERN_1628 => {
+                Some(self.r9_quic_sid(args, 9))
+            }
+            sa_base::__INTERN_1730 => {
+                if self.nhc_null(name, args, 5).unwrap_or(true) {
+                    return Some(Ok(TValue::VInt(-22)));
+                }
+                let _ = self.nhc_store(name, args, 5, PrimType::U64, 0);
+                Some(Ok(TValue::VInt(-1)))
+            }
+            sa_base::__INTERN_1040 | sa_base::__INTERN_1725 => {
+                if self.nhc_null(name, args, 4).unwrap_or(true) {
+                    return Some(Ok(TValue::VInt(-22)));
+                }
+                let _ = self.nhc_store(name, args, 4, PrimType::U64, 0);
+                if args.len() > 5 && !self.nhc_null(name, args, 5).unwrap_or(true) {
+                    let _ = self.nhc_store(name, args, 5, PrimType::U32, 0);
+                }
+                Some(Ok(TValue::VInt(-1)))
+            }
+            sa_base::__INTERN_1654 => {
+                if self.nhc_null(name, args, 6).unwrap_or(true) {
+                    Some(Ok(TValue::VInt(-22)))
+                } else {
+                    Some(Ok(TValue::VInt(-1)))
+                }
+            }
+            sa_base::__INTERN_1602
+            | sa_base::__INTERN_1600 => {
+                Some(Ok(TValue::VInt(-1)))
+            }
+            // ---- tree-sitter ----
+            "sa_ts_available" => Some(Ok(TValue::VInt(r9_ts_available()))),
+            "sa_ts_parser_new" | "sa_ts_query_cursor_new" => {
+                if self.nhc_null(name, args, 0).unwrap_or(true) {
+                    return Some(Ok(TValue::VInt(1)));
+                }
+                let _ = self.nhc_store(name, args, 0, PrimType::U64, 0);
+                // absent lib => ERR_UNSUPPORTED 8 (ts_stubs.c)
+                Some(Ok(TValue::VInt(if r9_ts_available() == 1 { 8 } else { 8 })))
+            }
+            // ---- deno / b64 / math ----
+            sa_base::__INTERN_956 => {
+                let data = match self.nhc_bytes(name, args, 0, 1) {
+                    Ok(d) => d,
+                    Err(e) => return Some(Err(e)),
+                };
+                Some(Ok(self.fmt_new(r9_b64_encode(&data))))
+            }
+            sa_base::__INTERN_955 => {
+                let data = match self.nhc_bytes(name, args, 0, 1) {
+                    Ok(d) => d,
+                    Err(e) => return Some(Err(e)),
+                };
+                let clean: Vec<u8> = data.iter().cloned()
+                    .filter(|c| *c != b'=').collect();
+                let bad = clean.iter().any(|c| r9_b64_val(*c) < 0);
+                if bad {
+                    Some(Ok(TValue::VInt(0)))
+                } else {
+                    Some(Ok(self.fmt_new(r9_b64_decode_lenient(&clean))))
+                }
+            }
+            sa_base::__INTERN_1935 | sa_base::__INTERN_771 => {
+                let data = match self.nhc_bytes(name, args, 0, 1) {
+                    Ok(d) => d,
+                    Err(e) => return Some(Err(e)),
+                };
+                Some(Ok(self.fmt_new(r9_b64_decode_lenient(&data))))
+            }
+            sa_base::__INTERN_1241 => {
+                let x = to_float(&self.need(name, args, 0).unwrap_or(TValue::VInt(0)));
+                let (mant, exp) = if x == 0.0 || !x.is_finite() {
+                    (x, 0)
+                } else {
+                    let bits = x.to_bits();
+                    let e = ((bits >> 52) & 0x7FF) as i64;
+                    if e == 0 {
+                        // subnormal: scale up
+                        let y = x * 18446744073709551616.0;
+                        let b2 = y.to_bits();
+                        let e2 = ((b2 >> 52) & 0x7FF) as i64;
+                        let m = f64::from_bits(
+                            (b2 & !(0x7FFu64 << 52)) | (1022u64 << 52));
+                        (m, e2 - 1022 - 64)
+                    } else {
+                        let m = f64::from_bits(
+                            (bits & !(0x7FFu64 << 52)) | (1022u64 << 52));
+                        (m, e - 1022)
+                    }
+                };
+                let _ = self.nhc_store(name, args, 1, PrimType::I32, exp);
+                Some(Ok(TValue::VFloat(mant)))
+            }
+            // ---- pthread / thr sync model ----
+            sa_base::__INTERN_1236 | sa_base::__INTERN_277 => {
+                let entry = self.need(name, args, 0).unwrap_or(TValue::VInt(0));
+                let arg = self.need(name, args, 1).unwrap_or(TValue::VInt(0));
+                let result = match &entry {
+                    TValue::VFn(fname) => {
+                        match self.call_by_name(fname, &vec![arg]) {
+                            Ok(v) => to_int64(&v),
+                            Err(e) => return Some(Err(e)),
+                        }
+                    }
+                    _ => 0,
+                };
+                if name == sa_base::__INTERN_277 {
+                    return Some(Ok(TValue::VInt(0)));
+                }
+                let h = self.r9_next_handle();
+                R9.lock().thr_results.insert((self.nhc_id, h), (result, false));
+                Some(Ok(TValue::VInt(h)))
+            }
+            sa_base::__INTERN_1078 => Some(Ok(TValue::VInt(0))),
+            sa_base::__INTERN_1302 => Some(Ok(TValue::VVoid)),
+            sa_base::__INTERN_887 => Some(self.r9_thr_create(name, args)),
+            sa_base::__INTERN_1427 => {
+                let h = self.nhc_ai(name, args, 0).unwrap_or(0);
+                let mut g = R9.lock();
+                match g.thr_results.get_mut(&(self.nhc_id, h)) {
+                    Some((result, claimed)) if !*claimed => {
+                        *claimed = true;
+                        let r = *result;
+                        drop(g);
+                        if !self.nhc_null(name, args, 1).unwrap_or(true) {
+                            let _ = self.nhc_store(name, args, 1, PrimType::I64, r);
+                        }
+                        Some(Ok(TValue::VInt(0)))
+                    }
+                    _ => Some(Ok(TValue::VInt(-22))),
+                }
+            }
+            sa_base::__INTERN_1253 => {
+                let h = self.nhc_ai(name, args, 0).unwrap_or(0);
+                let mut g = R9.lock();
+                match g.thr_results.get_mut(&(self.nhc_id, h)) {
+                    Some((_, claimed)) if !*claimed => {
+                        *claimed = true;
+                        Some(Ok(TValue::VInt(0)))
+                    }
+                    _ => Some(Ok(TValue::VInt(-22))),
+                }
+            }
+            sa_base::__INTERN_1181 => {
+                let tid = *R9.lock().thr_tid.get(&self.nhc_id)
+                    .unwrap_or(&0);
+                Some(Ok(TValue::VInt(if tid == 0 {
+                    unsafe { getpid() as i64 }
+                } else {
+                    tid
+                })))
+            }
+            sa_base::__INTERN_1008 | sa_base::__INTERN_1284 => {
+                Some(Ok(TValue::VInt(0)))
+            }
+            sa_base::__INTERN_1182 => {
+                let v = *R9.lock().thr_tls.get(&self.nhc_id).unwrap_or(&0);
+                Some(Ok(TValue::VInt(v)))
+            }
+            sa_base::__INTERN_1183 => {
+                let v = self.nhc_ai(name, args, 0).unwrap_or(0);
+                R9.lock().thr_tls.insert(self.nhc_id, v);
+                Some(Ok(TValue::VInt(0)))
+            }
+            sa_base::__INTERN_516 => {
+                let mut g = R9.lock();
+                g.thr_tls.insert(self.nhc_id, 0);
+                g.thr_tid.insert(self.nhc_id, unsafe { getpid() as i64 });
+                Some(Ok(TValue::VInt(0)))
+            }
+            sa_base::__INTERN_1224 => {
+                Some(Ok(TValue::VInt(unsafe { getpid() as i64 })))
+            }
+            // ---- mutex / cond (sync model, interp.ml) ----
+            sa_base::__INTERN_1389 | sa_base::__INTERN_1475 => {
+                let p = self.need(name, args, 0).unwrap_or(TValue::VInt(0));
+                match self.mem_store(&p, PrimType::I64, &TValue::VInt(0)) {
+                    Ok(()) => {
+                        let p8 = Self::r9_ptr_add(&p, 8);
+                        let _ = self.mem_store(&p8, PrimType::I64, &TValue::VInt(0));
+                        Some(Ok(TValue::VInt(0)))
+                    }
+                    Err(_) => Some(Ok(TValue::VInt(-22))),
+                }
+            }
+            sa_base::__INTERN_1390 | sa_base::__INTERN_1180 => {
+                let p = self.need(name, args, 0).unwrap_or(TValue::VInt(0));
+                let state = match self.mem_load(&p, PrimType::I64) {
+                    Ok(v) => to_int64(&v),
+                    Err(e) => return Some(Err(e)),
+                };
+                if state != 0 {
+                    Some(Ok(TValue::VInt(-16)))
+                } else {
+                    let _ = self.mem_store(&p, PrimType::I64, &TValue::VInt(1));
+                    let tid = *R9.lock().thr_tid.get(&self.nhc_id)
+                        .unwrap_or(&0);
+                    let tid = if tid == 0 {
+                        unsafe { getpid() as i64 }
+                    } else {
+                        tid
+                    };
+                    let p8 = Self::r9_ptr_add(&p, 8);
+                    let _ = self.mem_store(&p8, PrimType::I64, &TValue::VInt(tid));
+                    Some(Ok(TValue::VInt(0)))
+                }
+            }
+            sa_base::__INTERN_1283 => {
+                let p = self.need(name, args, 0).unwrap_or(TValue::VInt(0));
+                let _ = self.mem_store(&p, PrimType::I64, &TValue::VInt(0));
+                let p8 = Self::r9_ptr_add(&p, 8);
+                let _ = self.mem_store(&p8, PrimType::I64, &TValue::VInt(0));
+                Some(Ok(TValue::VInt(0)))
+            }
+            sa_base::__INTERN_1340 => {
+                let p = self.need(name, args, 0).unwrap_or(TValue::VInt(0));
+                let state = match self.mem_load(&p, PrimType::I64) {
+                    Ok(v) => to_int64(&v),
+                    Err(e) => return Some(Err(e)),
+                };
+                if state == 0 {
+                    Some(Ok(TValue::VInt(0)))
+                } else {
+                    let p8 = Self::r9_ptr_add(&p, 8);
+                    match self.mem_load(&p8, PrimType::I64) {
+                        Ok(v) => Some(Ok(v)),
+                        Err(e) => Some(Err(e)),
+                    }
+                }
+            }
+            sa_base::__INTERN_1476 => {
+                let timeout = self.nhc_ai(name, args, 2).unwrap_or(0);
+                let p = self.need(name, args, 1).unwrap_or(TValue::VInt(0));
+                let _ = self.mem_store(&p, PrimType::I64, &TValue::VInt(1));
+                Some(Ok(TValue::VInt(if timeout >= 0 { -110 } else { 0 })))
+            }
+            sa_base::__INTERN_1339 | sa_base::__INTERN_1179 => {
+                let p = self.need(name, args, 0).unwrap_or(TValue::VInt(0));
+                let seq = match self.mem_load(&p, PrimType::I64) {
+                    Ok(v) => to_int64(&v),
+                    Err(e) => return Some(Err(e)),
+                };
+                let _ = self.mem_store(&p, PrimType::I64, &TValue::VInt(seq + 1));
+                Some(Ok(TValue::VInt(0)))
+            }
+            // ---- ee / js callback ----
+            sa_base::__INTERN_1694 => {
+                let h = self.r9_next_handle();
+                R9.lock().ee.insert((self.nhc_id, h), Vec::new());
+                Some(Ok(TValue::VInt(h)))
+            }
+            sa_base::__INTERN_591 => Some(Ok(TValue::VInt(10))),
+            sa_base::__INTERN_2061 => {
+                let self_h = self.nhc_ai(name, args, 0).unwrap_or(0);
+                let ev = self.nhc_bytes(name, args, 1, 2).unwrap_or_default();
+                let cb = self.nhc_ai(name, args, 3).unwrap_or(0);
+                let mut g = R9.lock();
+                let cur = g.ee.entry((self.nhc_id, self_h))
+                    .or_insert_with(Vec::new);
+                cur.insert(0, (ev, cb));
+                Some(Ok(TValue::VInt(self_h)))
+            }
+            sa_base::__INTERN_1823 => {
+                let self_h = self.nhc_ai(name, args, 0).unwrap_or(0);
+                let ev = self.nhc_bytes(name, args, 1, 2).unwrap_or_default();
+                let arg = to_float(&self.need(name, args, 3)
+                    .unwrap_or(TValue::VInt(0)));
+                let mut g = R9.lock();
+                let listeners = g.ee.get(&(self.nhc_id, self_h))
+                    .cloned().unwrap_or_default();
+                let mut fired: i64 = 0;
+                let mut i: usize = 0;
+                while i < listeners.len() {
+                    if listeners[i].0 == ev {
+                        if let Some(fnv) = g.cb_handles
+                            .get(&(self.nhc_id, listeners[i].1)).cloned() {
+                            g.cb_queue.entry(self.nhc_id)
+                                .or_insert_with(Vec::new).push((fnv, arg));
+                            fired += 1;
+                        }
+                    }
+                    i += 1;
+                }
+                Some(Ok(TValue::VInt(fired)))
+            }
+            sa_base::__INTERN_1269 => {
+                let h = self.r9_next_handle();
+                let v = self.need(name, args, 0).unwrap_or(TValue::VInt(0));
+                R9.lock().cb_handles.insert((self.nhc_id, h), v);
+                Some(Ok(TValue::VInt(h)))
+            }
+            sa_base::__INTERN_1268 => {
+                let mut g = R9.lock();
+                let q = g.cb_queue.entry(self.nhc_id)
+                    .or_insert_with(Vec::new);
+                if q.is_empty() {
+                    Some(Ok(TValue::VInt(0)))
+                } else {
+                    let (fnv, arg) = q.remove(0);
+                    drop(g);
+                    let p0 = self.need(name, args, 0).unwrap_or(TValue::VInt(0));
+                    let _ = self.mem_store(&p0, PrimType::Ptr, &fnv);
+                    let _ = self.nhc_store(name, args, 1, PrimType::U64, 1);
+                    let p2 = self.need(name, args, 2).unwrap_or(TValue::VInt(0));
+                    let _ = self.mem_store(&p2, PrimType::F64, &TValue::VFloat(arg));
+                    Some(Ok(TValue::VInt(1)))
+                }
+            }
+            sa_base::__INTERN_1270 => {
+                let h = self.nhc_ai(name, args, 0).unwrap_or(0);
+                let mut g = R9.lock();
+                g.ee.remove(&(self.nhc_id, h));
+                g.cb_handles.remove(&(self.nhc_id, h));
+                Some(Ok(TValue::VInt(0)))
+            }
+            // ---- dlopen stubs / setitimer ----
+            sa_base::__INTERN_1509 | sa_base::__INTERN_1666 => {
+                let id = self.next_block;
+                self.next_block += 1;
+                match self.block_put(id, vec![0u8; 8]) {
+                    Ok(()) => Some(Ok(TValue::VPtr(id, 0))),
+                    Err(e) => Some(Err(e)),
+                }
+            }
+            sa_base::__INTERN_1352 => Some(Ok(TValue::VInt(0))),
+            sa_base::__INTERN_704 | sa_base::__INTERN_693 => {
+                Some(self.r9_itimer(name, args))
+            }
+            // ---- string / unicode ----
+            sa_base::__INTERN_480 | sa_base::__INTERN_132
+            | sa_base::__INTERN_515 | sa_base::__INTERN_328
+            | sa_base::__INTERN_419 | sa_base::__INTERN_237
+            | sa_base::__INTERN_766 | sa_base::__INTERN_208 => {
+                Some(self.r9_string_search(name, args))
+            }
+            sa_base::__INTERN_365 => Some(self.r9_unicode(name, args)),
+            // ---- fmt / last error ----
+            sa_base::__INTERN_152 => Some(self.r9_fmt_write_to(name, args)),
+            sa_base::__INTERN_530 => Some(Ok(TValue::VInt(self.std_last_error))),
+            sa_base::__INTERN_874 => Some(Ok(TValue::VInt(self.last_errno))),
+            // ---- growvec ----
+            sa_base::__INTERN_777 => Some(self.r9_growvec_new(name, args)),
+            sa_base::__INTERN_1151 | sa_base::__INTERN_1267
+            | sa_base::__INTERN_1265 | sa_base::__INTERN_1266
+            | sa_base::__INTERN_759 | sa_base::__INTERN_432
+            | sa_base::__INTERN_88 | sa_base::__INTERN_1521 => {
+                Some(self.r9_growvec(name, args))
+            }
+            // ---- time ----
+            sa_base::__INTERN_650 | sa_base::__INTERN_904
+            | sa_base::__INTERN_1009 | sa_base::__INTERN_903
+            | sa_base::__INTERN_767 | sa_base::__INTERN_768
+            | sa_base::__INTERN_486 | sa_base::__INTERN_1540 => {
+                let ms = self.nhc_ai(name, args, 0).unwrap_or(0);
+                let (y, mo, d, h, mi, s, milli, days) = r9_civil(ms);
+                let v = match name {
+                    sa_base::__INTERN_650 => y,
+                    sa_base::__INTERN_904 => mo - 1,
+                    sa_base::__INTERN_1009 => d,
+                    sa_base::__INTERN_903 => h,
+                    sa_base::__INTERN_767 => mi,
+                    sa_base::__INTERN_768 => s,
+                    sa_base::__INTERN_486 => milli,
+                    _ => (days + 4).rem_euclid(7),
+                };
+                Some(Ok(TValue::VInt(v)))
+            }
+            sa_base::__INTERN_485 => {
+                let ms = self.nhc_ai(name, args, 0).unwrap_or(0);
+                let fmt_id = self.nhc_ai(name, args, 1).unwrap_or(0);
+                Some(Ok(self.fmt_new(self.r9_time_format(ms, fmt_id))))
+            }
+            // ---- multipart / compress ----
+            sa_base::__INTERN_154 | sa_base::__INTERN_325
+            | sa_base::__INTERN_290 | sa_base::__INTERN_104
+            | sa_base::__INTERN_75
+            | sa_base::__INTERN_95
+            | sa_base::__INTERN_146
+            | sa_base::__INTERN_181
+            | sa_base::__INTERN_145
+            | sa_base::__INTERN_126
+            | sa_base::__INTERN_94
+            | sa_base::__INTERN_60
+            | sa_base::__INTERN_61
+            | sa_base::__INTERN_76
+            | sa_base::__INTERN_118
+            | sa_base::__INTERN_323
+            | sa_base::__INTERN_343
+            | sa_base::__INTERN_324 => {
+                Some(self.r9_multipart(name, args))
+            }
+            sa_base::__INTERN_922 => {
+                let _ = self.nhc_store(name, args, 0, PrimType::U32, 1);
+                Some(Ok(TValue::VInt(0)))
+            }
+            sa_base::__INTERN_100 | sa_base::__INTERN_153 => {
+                Some(self.r9_compress(name, args))
+            }
+            sa_base::__INTERN_340 | sa_base::__INTERN_378
+            | sa_base::__INTERN_341 => {
+                Some(self.r9_buffer_trio(name, args))
+            }
+            // ---- epoll / tui ----
+            sa_base::__INTERN_364 | sa_base::__INTERN_308
+            | sa_base::__INTERN_855 | sa_base::__INTERN_421 => {
+                Some(self.r9_epoll(name, args))
+            }
+            sa_base::__INTERN_361 => {
+                let p = self.need(name, args, 0).unwrap_or(TValue::VInt(0));
+                if self.decode_ptr(&p).is_none() {
+                    Some(Ok(TValue::VInt(1)))
+                } else {
+                    let _ = self.nhc_store(name, args, 0, PrimType::U32, 191);
+                    Some(Ok(TValue::VInt(0)))
+                }
+            }
+            sa_base::__INTERN_192 | sa_base::__INTERN_113
+            | sa_base::__INTERN_147 | sa_base::__INTERN_149
+            | sa_base::__INTERN_194 | sa_base::__INTERN_275
+            | sa_base::__INTERN_229 | sa_base::__INTERN_114
+            | sa_base::__INTERN_136 | sa_base::__INTERN_78
+            | sa_base::__INTERN_193 | sa_base::__INTERN_148
+            | sa_base::__INTERN_176 | sa_base::__INTERN_77
+            | sa_base::__INTERN_115 => {
+                Some(self.r9_tui(name, args))
+            }
+            // ---- idmap / idset / global / num ----
+            sa_base::__INTERN_973 | sa_base::__INTERN_871 | sa_base::__INTERN_974
+            | sa_base::__INTERN_353 | sa_base::__INTERN_970 | sa_base::__INTERN_602
+            | sa_base::__INTERN_971 | sa_base::__INTERN_696 | sa_base::__INTERN_972
+            | sa_base::__INTERN_1154 => {
+                Some(self.r9_idmap(name, args))
+            }
+            sa_base::__INTERN_978 | sa_base::__INTERN_872 | sa_base::__INTERN_975
+            | sa_base::__INTERN_976 | sa_base::__INTERN_697 | sa_base::__INTERN_977
+            | sa_base::__INTERN_1155 => {
+                Some(self.r9_idset(name, args))
+            }
+            sa_base::__INTERN_307 | sa_base::__INTERN_524
+            | sa_base::__INTERN_896 | sa_base::__INTERN_284
+            | sa_base::__INTERN_399 | sa_base::__INTERN_758 => {
+                Some(self.r9_global(name, args))
+            }
+            sa_base::__INTERN_163 | sa_base::__INTERN_164
+            | sa_base::__INTERN_468 => {
+                let a = self.nhc_ai(name, args, 0).unwrap_or(0);
+                let b = self.nhc_ai(name, args, 1).unwrap_or(0);
+                let (r, ovf) = match name {
+                    sa_base::__INTERN_163 => match a.checked_add(b) {
+                        Some(v) => (v, false),
+                        None => (a.wrapping_add(b), true),
+                    },
+                    sa_base::__INTERN_164 => match a.checked_sub(b) {
+                        Some(v) => (v, false),
+                        None => (a.wrapping_sub(b), true),
+                    },
+                    _ => match a.checked_mul(b) {
+                        Some(v) => (v, false),
+                        None => (a.wrapping_mul(b), true),
+                    },
+                };
+                if ovf {
+                    return Some(Err(Flow::Runtime(String::from(
+                        "PANIC: code=9001 arithmetic overflow"))));
+                }
+                Some(Ok(TValue::VInt(r)))
+            }
+            "sa_ts_query_new" => {
+                if self.nhc_null(name, args, 4).unwrap_or(true) {
+                    return Some(Ok(TValue::VInt(1)));
+                }
+                let _ = self.nhc_store(name, args, 4, PrimType::U64, 0);
+                if args.len() > 5 && !self.nhc_null(name, args, 5).unwrap_or(true) {
+                    let _ = self.nhc_store(name, args, 5, PrimType::U32, 0);
+                }
+                if args.len() > 6 && !self.nhc_null(name, args, 6).unwrap_or(true) {
+                    let _ = self.nhc_store(name, args, 6, PrimType::U32, 0);
+                }
+                Some(Ok(TValue::VInt(8)))
+            }
+            "sa_ts_parser_set_language" => {
+                let nlen = self.nhc_ai(name, args, 2).unwrap_or(0);
+                if self.nhc_null(name, args, 1).unwrap_or(true)
+                    || nlen == 0 || nlen > 64 {
+                    Some(Ok(TValue::VInt(1)))
+                } else {
+                    Some(Ok(TValue::VInt(8)))
+                }
+            }
+            "sa_ts_parse" => {
+                if self.nhc_null(name, args, 3).unwrap_or(true) {
+                    return Some(Ok(TValue::VInt(1)));
+                }
+                let _ = self.nhc_store(name, args, 3, PrimType::U64, 0);
+                Some(Ok(TValue::VInt(8)))
+            }
+            "sa_ts_parse_incremental" => {
+                if self.nhc_null(name, args, 1).unwrap_or(true)
+                    || self.nhc_null(name, args, 4).unwrap_or(true) {
+                    return Some(Ok(TValue::VInt(1)));
+                }
+                let _ = self.nhc_store(name, args, 4, PrimType::U64, 0);
+                Some(Ok(TValue::VInt(8)))
+            }
+            "sa_ts_tree_root" | "sa_ts_node_parent"
+            | "sa_ts_node_child" | "sa_ts_node_child_by_field"
+            | "sa_ts_query_next_match" | "sa_ts_query_match_capture" => {
+                Some(Ok(TValue::VInt(8)))
+            }
+            sa_base::__INTERN_1794 | sa_base::__INTERN_1611
+            | sa_base::__INTERN_1898 | sa_base::__INTERN_1836
+            | sa_base::__INTERN_1877 | sa_base::__INTERN_1675
+            | sa_base::__INTERN_1674 | sa_base::__INTERN_1835
+            | sa_base::__INTERN_1795 | sa_base::__INTERN_1876
+            | "sa_ts_tree_sexp" | "sa_ts_node_type" | "sa_ts_node_text"
+            | "sa_ts_query_capture_name" | "sa_ts_parser_free"
+            | "sa_ts_tree_free" | "sa_ts_node_free" | "sa_ts_query_free"
+            | "sa_ts_query_cursor_free" | "sa_ts_query_exec"
+            | "sa_ts_tree_edit" => {
+                Some(Ok(TValue::VInt(8)))
+            }
+            sa_base::__INTERN_540 => Some(self.r9_parse_iso(name, args)),
+            sa_base::__INTERN_137 | sa_base::__INTERN_169
+            | sa_base::__INTERN_239 => {
+                let h = self.nhc_ai(name, args, 0).unwrap_or(0);
+                if name == sa_base::__INTERN_137 {
+                    match self.fmt_buffers.get(&h).cloned() {
+                        Some(d) => Some(Ok(self.intern_text(&d).unwrap_or(null_ptr()))),
+                        None => Some(Ok(null_ptr())),
+                    }
+                } else if name == sa_base::__INTERN_169 {
+                    Some(Ok(TValue::VInt(match self.fmt_buffers.get(&h) {
+                        Some(d) => d.len() as i64,
+                        None => 0,
+                    })))
+                } else if self.fmt_buffers.remove(&h).is_some() {
+                    Some(Ok(self.finish_std(0)))
+                } else {
+                    Some(Ok(self.finish_std(2)))
+                }
+            }
+            sa_base::__INTERN_1006 => {
+                let ms = self.nhc_ai(name, args, 0).unwrap_or(0);
+                if ms < 0 || ms > 18446744073709 {
+                    Some(Ok(TValue::VInt(1)))
+                } else {
+                    std::thread::sleep(
+                        std::time::Duration::from_millis(ms as u64));
+                    Some(Ok(TValue::VInt(0)))
+                }
+            }
+            sa_base::__INTERN_1007 => {
+                let ns = self.nhc_ai(name, args, 0).unwrap_or(0);
+                if ns > 0 {
+                    std::thread::sleep(
+                        std::time::Duration::from_nanos(ns as u64));
+                }
+                Some(Ok(TValue::VInt(0)))
+            }
+            sa_base::__INTERN_1252 => {
+                std::thread::sleep(std::time::Duration::from_micros(100));
+                Some(Ok(TValue::VInt(0)))
+            }
+            sa_base::__INTERN_1338 => Some(Ok(TValue::VInt(0))),
+            sa_base::__INTERN_1081 => {
+                let p = self.need(name, args, 1).unwrap_or(TValue::VInt(0));
+                match self.decode_ptr(&p) {
+                    None => Some(Ok(TValue::VInt(1))),
+                    Some((b, off)) => {
+                        let _ = self.mem_store(&TValue::VPtr(b, off),
+                            PrimType::U64, &TValue::VInt(0));
+                        let target = self.nhc_ai(name, args, 0).unwrap_or(0);
+                        if target < 0 || target >= 1024 {
+                            Some(Ok(TValue::VInt(2)))
+                        } else {
+                            // non-tty in harness => 8 (interp.ml)
+                            Some(Ok(TValue::VInt(8)))
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_944 => {
+                let h = self.r9_next_handle();
+                let uname = std::env::var("USER")
+                    .unwrap_or_else(|_| String::from("user"));
+                R9.lock().buffers.insert(
+                    (self.nhc_id, h), uname.into_bytes());
+                Some(Ok(TValue::VInt(h)))
+            }
+            sa_base::__INTERN_1131 => {
+                let self_h = self.nhc_ai(name, args, 0).unwrap_or(0);
+                let uname = R9.lock().buffers
+                    .get(&(self.nhc_id, self_h)).cloned()
+                    .unwrap_or_else(|| b"user".to_vec());
+                let cap = self.nhc_ai(name, args, 2).unwrap_or(0);
+                let _ = self.nhc_store(name, args, 3, PrimType::U64,
+                                       uname.len() as i64);
+                if cap < uname.len() as i64 {
+                    Some(Ok(TValue::VInt(1)))
+                } else {
+                    let p = self.need(name, args, 1).unwrap_or(TValue::VInt(0));
+                    let _ = self.bytes_to_ptr(&p, &uname, uname.len() as i64);
+                    Some(Ok(TValue::VInt(0)))
+                }
+            }
+            sa_base::__INTERN_753 => {
+                let raw = std::fs::read(sa_base::__INTERN_1296)
+                    .unwrap_or_default();
+                if raw.len() < 16 {
+                    return Some(Ok(TValue::VInt(0)));
+                }
+                let mut b = raw[..16].to_vec();
+                b[6] = (b[6] & 0x0F) | 0x40;
+                b[8] = (b[8] & 0x3F) | 0x80;
+                let mut hex: Vec<u8> = Vec::new();
+                let tab = b"0123456789abcdef";
+                let mut i: usize = 0;
+                while i < 16 {
+                    hex.push(tab[(b[i] >> 4) as usize]);
+                    hex.push(tab[(b[i] & 15) as usize]);
+                    i += 1;
+                }
+                let mut uuid: Vec<u8> = Vec::new();
+                uuid.extend_from_slice(&hex[0..8]);
+                uuid.push(b'-');
+                uuid.extend_from_slice(&hex[8..12]);
+                uuid.push(b'-');
+                uuid.extend_from_slice(&hex[12..16]);
+                uuid.push(b'-');
+                uuid.extend_from_slice(&hex[16..20]);
+                uuid.push(b'-');
+                uuid.extend_from_slice(&hex[20..32]);
+                Some(Ok(self.fmt_new(uuid)))
+            }
+            sa_base::__INTERN_1080 => {
+                let data = self.nhc_bytes(name, args, 0, 1)
+                    .unwrap_or_default();
+                Some(Ok(TValue::VInt(
+                    if data.iter().all(|c| *c <= 0x7F) { 1 } else { 0 })))
+            }
+            "sa_hexdec" | "sa_hexdec_simd" => {
+                let ilen = self.nhc_ai(name, args, 1).unwrap_or(0);
+                if ilen > 0 && (self.nhc_null(name, args, 0).unwrap_or(true)
+                    || self.nhc_null(name, args, 2).unwrap_or(true)) {
+                    return Some(Ok(TValue::VInt(0)));
+                }
+                let data = self.nhc_bytes(name, args, 0, 1)
+                    .unwrap_or_default();
+                let nib = |c: u8| -> i64 {
+                    if c >= b'0' && c <= b'9' {
+                        (c - b'0') as i64
+                    } else if c >= b'a' && c <= b'f' {
+                        (c - b'a') as i64 + 10
+                    } else if c >= b'A' && c <= b'F' {
+                        (c - b'A') as i64 + 10
+                    } else {
+                        -1
+                    }
+                };
+                let mut out: Vec<u8> = Vec::new();
+                let mut i: usize = 0;
+                while i + 2 <= data.len() {
+                    let hi = nib(data[i]);
+                    let lo = nib(data[i + 1]);
+                    if hi < 0 || lo < 0 {
+                        break;
+                    }
+                    out.push(((hi << 4) | lo) as u8);
+                    i += 2;
+                }
+                if !out.is_empty() {
+                    let p = self.need(name, args, 2).unwrap_or(TValue::VInt(0));
+                    let _ = self.bytes_to_ptr(&p, &out, out.len() as i64);
+                }
+                Some(Ok(TValue::VInt(out.len() as i64)))
+            }
+            sa_base::__INTERN_231 => {
+                let ms = self.nhc_ai(name, args, 0).unwrap_or(0);
+                let (y, mo, d, h, mi, sec, milli, _days) = r9_civil(ms);
+                let mut o: Vec<u8> = Vec::new();
+                o.extend_from_slice(&r9_pad(y, 4));
+                o.push(b'-');
+                o.extend_from_slice(&r9_pad(mo, 2));
+                o.push(b'-');
+                o.extend_from_slice(&r9_pad(d, 2));
+                o.push(b'T');
+                o.extend_from_slice(&r9_pad(h, 2));
+                o.push(b':');
+                o.extend_from_slice(&r9_pad(mi, 2));
+                o.push(b':');
+                o.extend_from_slice(&r9_pad(sec, 2));
+                o.push(b'.');
+                o.extend_from_slice(&r9_pad(milli, 3));
+                o.push(b'Z');
+                Some(Ok(self.fmt_new(o)))
+            }
+            sa_base::__INTERN_1162 => {
+                let data = self.nhc_bytes(name, args, 0, 1)
+                    .unwrap_or_default();
+                let text = String::from_utf8_lossy(&data).trim().to_string();
+                Some(Ok(TValue::VFloat(text.parse::<f64>().unwrap_or(0.0))))
+            }
+            "sa_mfind_u8" => {
+                let hay = self.nhc_bytes(name, args, 0, 1)
+                    .unwrap_or_default();
+                let ndl = self.nhc_bytes(name, args, 2, 3)
+                    .unwrap_or_default();
+                if ndl.is_empty() {
+                    Some(Ok(TValue::VInt(0)))
+                } else if ndl.len() > hay.len() {
+                    Some(Ok(TValue::VInt(hay.len() as i64)))
+                } else {
+                    let idx = r9_find(&hay, &ndl, 0);
+                    Some(Ok(TValue::VInt(
+                        if idx < 0 { hay.len() as i64 } else { idx })))
+                }
+            }
+            "sa_mfind_u32" => {
+                let cnt = self.nhc_ai(name, args, 1).unwrap_or(0);
+                let needle = self.nhc_ai(name, args, 2).unwrap_or(0)
+                    & 0xFFFFFFFF;
+                if cnt > 0 && self.nhc_null(name, args, 0).unwrap_or(true) {
+                    return Some(Ok(TValue::VInt(cnt)));
+                }
+                let p = self.need(name, args, 0).unwrap_or(TValue::VInt(0));
+                let data = self.bytes_of_ptr(&p, cnt * 4)
+                    .unwrap_or_default();
+                let mut found: i64 = -1;
+                let mut i: i64 = 0;
+                while i < cnt && found < 0 {
+                    let o = (i * 4) as usize;
+                    if o + 4 <= data.len() {
+                        let w = (data[o] as i64)
+                            | ((data[o + 1] as i64) << 8)
+                            | ((data[o + 2] as i64) << 16)
+                            | ((data[o + 3] as i64) << 24);
+                        if w == needle {
+                            found = i;
+                        }
+                    }
+                    i += 1;
+                }
+                Some(Ok(TValue::VInt(if found < 0 { cnt } else { found })))
+            }
+            "sa_mchr_u8" => {
+                let len = self.nhc_ai(name, args, 1).unwrap_or(0);
+                if len <= 0 || self.nhc_null(name, args, 0).unwrap_or(true) {
+                    return Some(Ok(TValue::VInt(std::cmp::max(len, 0))));
+                }
+                let data = self.nhc_bytes(name, args, 0, 1)
+                    .unwrap_or_default();
+                let byte = (self.nhc_ai(name, args, 2).unwrap_or(0)
+                    & 255) as u8;
+                let mut idx = len;
+                let mut i: usize = 0;
+                while i < data.len() && idx == len {
+                    if data[i] == byte {
+                        idx = i as i64;
+                    }
+                    i += 1;
+                }
+                Some(Ok(TValue::VInt(idx)))
+            }
+            "sa_mscan_u8" => {
+                let len = self.nhc_ai(name, args, 1).unwrap_or(0);
+                let slen = self.nhc_ai(name, args, 3).unwrap_or(0);
+                if len <= 0 || slen <= 0
+                    || self.nhc_null(name, args, 0).unwrap_or(true)
+                    || self.nhc_null(name, args, 2).unwrap_or(true) {
+                    return Some(Ok(TValue::VInt(std::cmp::max(len, 0))));
+                }
+                let data = self.nhc_bytes(name, args, 0, 1)
+                    .unwrap_or_default();
+                let set = self.nhc_bytes(name, args, 2, 3)
+                    .unwrap_or_default();
+                let mut idx = len;
+                let mut i: usize = 0;
+                while i < data.len() && idx == len {
+                    if set.contains(&data[i]) {
+                        idx = i as i64;
+                    }
+                    i += 1;
+                }
+                Some(Ok(TValue::VInt(idx)))
+            }
+            _ => self.r9_arm_part2(name, args),
+        }
+    }
+}

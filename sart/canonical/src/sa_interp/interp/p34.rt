@@ -1,0 +1,908 @@
+// sart round17 line5 regen: sa_interp::interp piece 34/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+pub fn ck_parse_netscape(data: &Vec<u8>)
+    -> Result<Vec<R8Cookie>, Vec<u8>> {
+    let mut pending: Vec<R8Cookie> = Vec::new();
+    let lines = r8_split(data, 10);
+    let mut line_no: i64 = 0;
+    for raw_line in lines.iter() {
+        line_no += 1;
+        let mut line = raw_line.clone();
+        if !line.is_empty() && line[line.len() - 1] == 13 {
+            line = line[..line.len() - 1].to_vec();
+        }
+        if line.is_empty() {
+            continue;
+        }
+        let (http_only, line, skip) =
+            if line.len() >= 10
+                && line[..10].to_vec() == b"#HttpOnly_".to_vec()
+            {
+                (true, line[10..].to_vec(), false)
+            } else if line[0] == b'#' {
+                (false, line.clone(), true)
+            } else {
+                (false, line.clone(), false)
+            };
+        if skip {
+            continue;
+        }
+        let fields = r8_split(&line, 9);
+        let nf = fields.len();
+        if nf > 7 {
+            return Err(format!(
+                "cookie: netscape line {} has too many fields",
+                line_no).into_bytes());
+        }
+        if nf != 7 {
+            return Err(format!(
+                "cookie: netscape line {} has {} fields, want 7",
+                line_no, nf).into_bytes());
+        }
+        let flag_all = match ck_parse_bool_word(&fields[1]) {
+            Some(v) => v,
+            None => return Err(format!(
+                "cookie: netscape line {} has a bad domain flag",
+                line_no).into_bytes()),
+        };
+        let secure = match ck_parse_bool_word(&fields[3]) {
+            Some(v) => v,
+            None => return Err(format!(
+                "cookie: netscape line {} has a bad secure flag",
+                line_no).into_bytes()),
+        };
+        let expires_raw = match ck_parse_i64_strict(&fields[4]) {
+            Some(v) => v,
+            None => return Err(format!(
+                "cookie: netscape line {} has a bad expiry",
+                line_no).into_bytes()),
+        };
+        let domain_raw = &fields[0];
+        let domain: Vec<u8> = if !domain_raw.is_empty()
+            && domain_raw[0] == b'.'
+        {
+            domain_raw[1..].to_vec()
+        } else {
+            domain_raw.clone()
+        };
+        if !ck_valid_domain(&domain) {
+            return Err(format!(
+                "cookie: netscape line {} has a bad domain",
+                line_no).into_bytes());
+        }
+        if !ck_valid_name(&fields[5]) {
+            return Err(format!(
+                "cookie: netscape line {} has a bad name",
+                line_no).into_bytes());
+        }
+        if !ck_valid_value(&fields[6]) {
+            return Err(format!(
+                "cookie: netscape line {} has a bad value",
+                line_no).into_bytes());
+        }
+        if fields[2].is_empty() || fields[2][0] != b'/' {
+            return Err(format!(
+                "cookie: netscape line {} has a bad path",
+                line_no).into_bytes());
+        }
+        let mut entry =
+            ck_new_cookie(fields[5].clone(), fields[6].clone());
+        entry.domain = Some(r8_lower(&domain));
+        entry.host_only = !flag_all;
+        entry.path = Some(fields[2].clone());
+        entry.expires = if expires_raw == 0 {
+            None
+        } else {
+            Some(expires_raw)
+        };
+        entry.secure = secure;
+        entry.http_only = http_only;
+        pending.push(entry);
+    }
+    Ok(pending)
+}
+// HPACK Huffman table (RFC 7541 App B, via lib/hpack.ml)
+pub fn r8_huff_codes() -> Vec<(i64, i64)> {
+    vec![
+        (0x1ff8, 13), (0x7fffd8, 23), (0xfffffe2, 28), (0xfffffe3, 28), 
+        (0xfffffe4, 28), (0xfffffe5, 28), (0xfffffe6, 28), (0xfffffe7, 28), 
+        (0xfffffe8, 28), (0xffffea, 24), (0x3ffffffc, 30), (0xfffffe9, 28), 
+        (0xfffffea, 28), (0x3ffffffd, 30), (0xfffffeb, 28), (0xfffffec, 28), 
+        (0xfffffed, 28), (0xfffffee, 28), (0xfffffef, 28), (0xffffff0, 28), 
+        (0xffffff1, 28), (0xffffff2, 28), (0x3ffffffe, 30), (0xffffff3, 28), 
+        (0xffffff4, 28), (0xffffff5, 28), (0xffffff6, 28), (0xffffff7, 28), 
+        (0xffffff8, 28), (0xffffff9, 28), (0xffffffa, 28), (0xffffffb, 28), 
+        (0x14, 6), (0x3f8, 10), (0x3f9, 10), (0xffa, 12), 
+        (0x1ff9, 13), (0x15, 6), (0xf8, 8), (0x7fa, 11), 
+        (0x3fa, 10), (0x3fb, 10), (0xf9, 8), (0x7fb, 11), 
+        (0xfa, 8), (0x16, 6), (0x17, 6), (0x18, 6), 
+        (0x0, 5), (0x1, 5), (0x2, 5), (0x19, 6), 
+        (0x1a, 6), (0x1b, 6), (0x1c, 6), (0x1d, 6), 
+        (0x1e, 6), (0x1f, 6), (0x5c, 7), (0xfb, 8), 
+        (0x7ffc, 15), (0x20, 6), (0xffb, 12), (0x3fc, 10), 
+        (0x1ffa, 13), (0x21, 6), (0x5d, 7), (0x5e, 7), 
+        (0x5f, 7), (0x60, 7), (0x61, 7), (0x62, 7), 
+        (0x63, 7), (0x64, 7), (0x65, 7), (0x66, 7), 
+        (0x67, 7), (0x68, 7), (0x69, 7), (0x6a, 7), 
+        (0x6b, 7), (0x6c, 7), (0x6d, 7), (0x6e, 7), 
+        (0x6f, 7), (0x70, 7), (0x71, 7), (0x72, 7), 
+        (0xfc, 8), (0x73, 7), (0xfd, 8), (0x1ffb, 13), 
+        (0x7fff0, 19), (0x1ffc, 13), (0x3ffc, 14), (0x22, 6), 
+        (0x7ffd, 15), (0x3, 5), (0x23, 6), (0x4, 5), 
+        (0x24, 6), (0x5, 5), (0x25, 6), (0x26, 6), 
+        (0x27, 6), (0x6, 5), (0x74, 7), (0x75, 7), 
+        (0x28, 6), (0x29, 6), (0x2a, 6), (0x7, 5), 
+        (0x2b, 6), (0x76, 7), (0x2c, 6), (0x8, 5), 
+        (0x9, 5), (0x2d, 6), (0x77, 7), (0x78, 7), 
+        (0x79, 7), (0x7a, 7), (0x7b, 7), (0x7ffe, 15), 
+        (0x7fc, 11), (0x3ffd, 14), (0x1ffd, 13), (0xffffffc, 28), 
+        (0xfffe6, 20), (0x3fffd2, 22), (0xfffe7, 20), (0xfffe8, 20), 
+        (0x3fffd3, 22), (0x3fffd4, 22), (0x3fffd5, 22), (0x7fffd9, 23), 
+        (0x3fffd6, 22), (0x7fffda, 23), (0x7fffdb, 23), (0x7fffdc, 23), 
+        (0x7fffdd, 23), (0x7fffde, 23), (0xffffeb, 24), (0x7fffdf, 23), 
+        (0xffffec, 24), (0xffffed, 24), (0x3fffd7, 22), (0x7fffe0, 23), 
+        (0xffffee, 24), (0x7fffe1, 23), (0x7fffe2, 23), (0x7fffe3, 23), 
+        (0x7fffe4, 23), (0x1fffdc, 21), (0x3fffd8, 22), (0x7fffe5, 23), 
+        (0x3fffd9, 22), (0x7fffe6, 23), (0x7fffe7, 23), (0xffffef, 24), 
+        (0x3fffda, 22), (0x1fffdd, 21), (0xfffe9, 20), (0x3fffdb, 22), 
+        (0x3fffdc, 22), (0x7fffe8, 23), (0x7fffe9, 23), (0x1fffde, 21), 
+        (0x7fffea, 23), (0x3fffdd, 22), (0x3fffde, 22), (0xfffff0, 24), 
+        (0x1fffdf, 21), (0x3fffdf, 22), (0x7fffeb, 23), (0x7fffec, 23), 
+        (0x1fffe0, 21), (0x1fffe1, 21), (0x3fffe0, 22), (0x1fffe2, 21), 
+        (0x7fffed, 23), (0x3fffe1, 22), (0x7fffee, 23), (0x7fffef, 23), 
+        (0xfffea, 20), (0x3fffe2, 22), (0x3fffe3, 22), (0x3fffe4, 22), 
+        (0x7ffff0, 23), (0x3fffe5, 22), (0x3fffe6, 22), (0x7ffff1, 23), 
+        (0x3ffffe0, 26), (0x3ffffe1, 26), (0xfffeb, 20), (0x7fff1, 19), 
+        (0x3fffe7, 22), (0x7ffff2, 23), (0x3fffe8, 22), (0x1ffffec, 25), 
+        (0x3ffffe2, 26), (0x3ffffe3, 26), (0x3ffffe4, 26), (0x7ffffde, 27), 
+        (0x7ffffdf, 27), (0x3ffffe5, 26), (0xfffff1, 24), (0x1ffffed, 25), 
+        (0x7fff2, 19), (0x1fffe3, 21), (0x3ffffe6, 26), (0x7ffffe0, 27), 
+        (0x7ffffe1, 27), (0x3ffffe7, 26), (0x7ffffe2, 27), (0xfffff2, 24), 
+        (0x1fffe4, 21), (0x1fffe5, 21), (0x3ffffe8, 26), (0x3ffffe9, 26), 
+        (0xffffffd, 28), (0x7ffffe3, 27), (0x7ffffe4, 27), (0x7ffffe5, 27), 
+        (0xfffec, 20), (0xfffff3, 24), (0xfffed, 20), (0x1fffe6, 21), 
+        (0x3fffe9, 22), (0x1fffe7, 21), (0x1fffe8, 21), (0x7ffff3, 23), 
+        (0x3fffea, 22), (0x3fffeb, 22), (0x1ffffee, 25), (0x1ffffef, 25), 
+        (0xfffff4, 24), (0xfffff5, 24), (0x3ffffea, 26), (0x7ffff4, 23), 
+        (0x3ffffeb, 26), (0x7ffffe6, 27), (0x3ffffec, 26), (0x3ffffed, 26), 
+        (0x7ffffe7, 27), (0x7ffffe8, 27), (0x7ffffe9, 27), (0x7ffffea, 27), 
+        (0x7ffffeb, 27), (0xffffffe, 28), (0x7ffffec, 27), (0x7ffffed, 27), 
+        (0x7ffffee, 27), (0x7ffffef, 27), (0x7fffff0, 27), (0x3ffffee, 26), 
+        (0x3fffffff, 30), 
+    ]
+}
+
+pub fn r8_hpack_static() -> Vec<(Vec<u8>, Vec<u8>)> {
+    let rows: Vec<(&str, &str)> = vec![
+        (sa_base::__INTERN_2244, ""), (sa_base::__INTERN_1819, sa_base::__INTERN_2276),
+        (sa_base::__INTERN_1819, sa_base::__INTERN_2335), (sa_base::__INTERN_2050, "/"),
+        (sa_base::__INTERN_2050, sa_base::__INTERN_2217), (sa_base::__INTERN_1820, "http"),
+        (sa_base::__INTERN_1820, sa_base::__INTERN_2256), (sa_base::__INTERN_262, "200"),
+        (sa_base::__INTERN_262, "204"), (sa_base::__INTERN_262, "206"),
+        (sa_base::__INTERN_262, "304"), (sa_base::__INTERN_262, "400"),
+        (sa_base::__INTERN_262, "404"), (sa_base::__INTERN_262, "500"),
+        (sa_base::__INTERN_2104, ""),
+        (sa_base::__INTERN_2056, sa_base::__INTERN_2137),
+        (sa_base::__INTERN_2057, ""), (sa_base::__INTERN_2130, ""),
+        ("accept", ""), (sa_base::__INTERN_1618, ""),
+        ("age", ""), ("allow", ""), (sa_base::__INTERN_2132, ""),
+        (sa_base::__INTERN_2133, ""), (sa_base::__INTERN_1885, ""),
+        (sa_base::__INTERN_2003, ""), (sa_base::__INTERN_2004, ""),
+        (sa_base::__INTERN_2109, ""), (sa_base::__INTERN_2005, ""),
+        (sa_base::__INTERN_2134, ""), (sa_base::__INTERN_2172, ""),
+        ("cookie", ""), ("date", ""), ("etag", ""),
+        ("expect", ""), ("expires", ""), (sa_base::__INTERN_1697, ""),
+        ("host", ""), (sa_base::__INTERN_2355, ""),
+        (sa_base::__INTERN_1960, ""), (sa_base::__INTERN_2138, ""),
+        (sa_base::__INTERN_2356, ""), (sa_base::__INTERN_1887, ""),
+        (sa_base::__INTERN_2141, ""), (sa_base::__INTERN_1299, ""), (sa_base::__INTERN_2362, ""),
+        (sa_base::__INTERN_2186, ""), (sa_base::__INTERN_1932, ""),
+        (sa_base::__INTERN_1888, ""), ("range", ""),
+        ("referer", ""), ("refresh", ""), (sa_base::__INTERN_2232, ""),
+        (sa_base::__INTERN_1738, ""), (sa_base::__INTERN_2267, ""),
+        (sa_base::__INTERN_1677, ""),
+        (sa_base::__INTERN_1965, ""), (sa_base::__INTERN_2272, ""),
+        ("vary", ""), ("via", ""), (sa_base::__INTERN_2028, ""),
+    ];
+    let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    for (n, v) in rows.iter() {
+        out.push((n.as_bytes().to_vec(), v.as_bytes().to_vec()));
+    }
+    out
+}
+
+#[derive(Clone, Drop)]
+pub struct R8HpackDec {
+    pub dyn_table: Vec<(Vec<u8>, Vec<u8>)>,
+    pub dyn_size: i64,
+    pub max_size: i64,
+}
+
+pub fn r8_hpack_entry_size(e: &(Vec<u8>, Vec<u8>)) -> i64 {
+    (e.0.len() + e.1.len() + 32) as i64
+}
+
+pub fn r8_hpack_evict(d: &mut R8HpackDec) {
+    let mut kept: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut size: i64 = 0;
+    for e in d.dyn_table.iter() {
+        let sz = r8_hpack_entry_size(e);
+        if size + sz <= d.max_size {
+            kept.push(e.clone());
+            size += sz;
+        } else {
+            break;
+        }
+    }
+    d.dyn_table = kept;
+    d.dyn_size = size;
+}
+
+pub fn r8_hpack_lookup(d: &R8HpackDec, idx: i64)
+    -> Option<(Vec<u8>, Vec<u8>)> {
+    if idx <= 0 {
+        return None;
+    }
+    let st = r8_hpack_static();
+    if idx <= st.len() as i64 {
+        return Some(st[(idx - 1) as usize].clone());
+    }
+    let j = (idx - st.len() as i64 - 1) as usize;
+    if j < d.dyn_table.len() {
+        Some(d.dyn_table[j].clone())
+    } else {
+        None
+    }
+}
+
+pub fn r8_huff_decode(data: &Vec<u8>) -> Option<Vec<u8>> {
+    let codes = r8_huff_codes();
+    let mut out: Vec<u8> = Vec::new();
+    let mut code: i64 = 0;
+    let mut nbits: i64 = 0;
+    let total_bits = data.len() * 8;
+    let mut pos: usize = 0;
+    while pos < total_bits {
+        let byte = data[pos / 8];
+        let bit = ((byte >> (7 - (pos % 8))) & 1) as i64;
+        pos += 1;
+        code = (code << 1) | bit;
+        nbits += 1;
+        if nbits > 30 {
+            return None;
+        }
+        let mut sym: i64 = -1;
+        let mut i: usize = 0;
+        while i < codes.len() {
+            if codes[i].1 == nbits && codes[i].0 == code {
+                sym = i as i64;
+            }
+            i += 1;
+        }
+        if sym >= 0 {
+            if sym == 256 {
+                return None;
+            }
+            out.push(sym as u8);
+            code = 0;
+            nbits = 0;
+        }
+    }
+    if nbits >= 8 {
+        return None;
+    }
+    if code != (1i64 << nbits) - 1 {
+        return None;
+    }
+    Some(out)
+}
+
+pub fn r8_hpack_read_int(block: &Vec<u8>, pos: &mut usize,
+                     prefix: i64, first: u8) -> Option<i64> {
+    let mask: i64 = (1i64 << prefix) - 1;
+    let mut v: i64 = (first as i64) & mask;
+    if v == mask {
+        let mut shift: i64 = 0;
+        loop {
+            if *pos >= block.len() {
+                return None;
+            }
+            let b = block[*pos];
+            *pos += 1;
+            if shift > 28 {
+                return None;
+            }
+            v += ((b & 0x7F) as i64) << shift;
+            shift += 7;
+            if b & 0x80 == 0 {
+                break;
+            }
+        }
+    }
+    Some(v)
+}
+
+pub fn r8_hpack_read_string(block: &Vec<u8>, pos: &mut usize)
+    -> Option<Vec<u8>> {
+    if *pos >= block.len() {
+        return None;
+    }
+    let first = block[*pos];
+    *pos += 1;
+    let huff = first & 0x80 != 0;
+    let slen = r8_hpack_read_int(block, pos, 7, first)?;
+    if slen < 0 || *pos + slen as usize > block.len() {
+        return None;
+    }
+    let raw: Vec<u8> =
+        block[*pos..*pos + slen as usize].to_vec();
+    *pos += slen as usize;
+    if huff {
+        r8_huff_decode(&raw)
+    } else {
+        Some(raw)
+    }
+}
+
+pub fn r8_hpack_decode(d: &mut R8HpackDec, block: &Vec<u8>)
+    -> Option<Vec<(Vec<u8>, Vec<u8>)>> {
+    let mut pos: usize = 0;
+    let mut fields: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut list_size: i64 = 0;
+    while pos < block.len() {
+        let first = block[pos];
+        pos += 1;
+        if first & 0x80 != 0 {
+            let idx = r8_hpack_read_int(block, &mut pos, 7, first)?;
+            let e = r8_hpack_lookup(d, idx)?;
+            list_size += r8_hpack_entry_size(&e);
+            fields.push(e);
+        } else if first & 0xC0 == 0x40 {
+            let idx = r8_hpack_read_int(block, &mut pos, 6, first)?;
+            let name = if idx == 0 {
+                r8_hpack_read_string(block, &mut pos)?
+            } else {
+                r8_hpack_lookup(d, idx)?.0
+            };
+            let value = r8_hpack_read_string(block, &mut pos)?;
+            let e = (name, value);
+            list_size += r8_hpack_entry_size(&e);
+            d.dyn_table.insert(0, e.clone());
+            d.dyn_size += r8_hpack_entry_size(&e);
+            r8_hpack_evict(d);
+            fields.push(e);
+        } else if first & 0xE0 == 0x20 {
+            let new_max =
+                r8_hpack_read_int(block, &mut pos, 5, first)?;
+            if new_max > 4096 {
+                return None;
+            }
+            d.max_size = new_max;
+            r8_hpack_evict(d);
+        } else {
+            let idx = r8_hpack_read_int(block, &mut pos, 4, first)?;
+            let name = if idx == 0 {
+                r8_hpack_read_string(block, &mut pos)?
+            } else {
+                r8_hpack_lookup(d, idx)?.0
+            };
+            let value = r8_hpack_read_string(block, &mut pos)?;
+            let e = (name, value);
+            list_size += r8_hpack_entry_size(&e);
+            fields.push(e);
+        }
+        if fields.len() > 1024 || list_size > 65535 {
+            return None;
+        }
+    }
+    Some(fields)
+}
+
+pub fn r8_hpack_encode_int(out: &mut Vec<u8>, prefix_bits: i64,
+                       prefix_value: u8, value: i64) {
+    let mask: i64 = (1i64 << prefix_bits) - 1;
+    if value < mask {
+        out.push(prefix_value | value as u8);
+    } else {
+        out.push(prefix_value | mask as u8);
+        let mut v = value - mask;
+        while v >= 128 {
+            out.push(((v & 0x7F) | 0x80) as u8);
+            v >>= 7;
+        }
+        out.push(v as u8);
+    }
+}
+
+pub fn r8_hpack_encode_literal(out: &mut Vec<u8>, name: &Vec<u8>,
+                           value: &Vec<u8>) {
+    out.push(0);
+    r8_hpack_encode_int(out, 7, 0, name.len() as i64);
+    out.extend_from_slice(name);
+    r8_hpack_encode_int(out, 7, 0, value.len() as i64);
+    out.extend_from_slice(value);
+}
+
+// http2 settings JSON -> packed (interp.ml packed_settings)
+pub fn r8_http2_packed_settings(json: &Vec<u8>) -> Option<Vec<u8>> {
+    let v = r8_json_parse(json)?;
+    let obj = match &v {
+        R8Json::Obj(m) => m.clone(),
+        _ => return None,
+    };
+    let get = |key: &str| -> Option<R8Json> {
+        let mut i: usize = 0;
+        while i < obj.len() {
+            if obj[i].0 == key.as_bytes().to_vec() {
+                return Some(obj[i].1.clone());
+            }
+            i += 1;
+        }
+        None
+    };
+    let json_number = |val: &R8Json| -> Option<i64> {
+        match val {
+            R8Json::Num(iv, _f, true) => {
+                if *iv >= 0 && *iv <= 4294967295 {
+                    Some(*iv)
+                } else {
+                    None
+                }
+            }
+            R8Json::Num(_iv, f, false) => {
+                if *f >= 0.0 && *f <= 4294967295.0
+                    && f.floor() == *f
+                {
+                    Some(*f as i64)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    };
+    let mut out: Vec<u8> = Vec::new();
+    let mut bad = false;
+    let mut append = |out: &mut Vec<u8>, id: i64, value: i64| {
+        out.push(((id >> 8) & 0xFF) as u8);
+        out.push((id & 0xFF) as u8);
+        out.push(((value >> 24) & 0xFF) as u8);
+        out.push(((value >> 16) & 0xFF) as u8);
+        out.push(((value >> 8) & 0xFF) as u8);
+        out.push((value & 0xFF) as u8);
+    };
+    if let Some(cv) = get("customSettings") {
+        match cv {
+            R8Json::Obj(entries) => {
+                if entries.len() > 10 {
+                    bad = true;
+                }
+                for (k, value) in entries.iter() {
+                    let ks =
+                        String::from_utf8_lossy(k).into_owned();
+                    let id: Option<i64> = ks.parse().ok();
+                    match (id, json_number(value)) {
+                        (Some(id), Some(n))
+                            if id > 0 && id <= 65535 => {
+                            if ![1, 2, 3, 4, 5, 6, 8].contains(&id) {
+                                append(&mut out, id, n);
+                            }
+                        }
+                        _ => bad = true,
+                    }
+                }
+            }
+            _ => bad = true,
+        }
+    }
+    let numeric = |key: &str, id: i64, min_v: i64, max_v: i64,
+                   out: &mut Vec<u8>, bad: &mut bool| {
+        if let Some(value) = get(key) {
+            match json_number(&value) {
+                Some(n) if n >= min_v && n <= max_v => {
+                    out.push(((id >> 8) & 0xFF) as u8);
+                    out.push((id & 0xFF) as u8);
+                    out.push(((n >> 24) & 0xFF) as u8);
+                    out.push(((n >> 16) & 0xFF) as u8);
+                    out.push(((n >> 8) & 0xFF) as u8);
+                    out.push((n & 0xFF) as u8);
+                }
+                _ => *bad = true,
+            }
+        }
+    };
+    numeric("headerTableSize", 1, 0, 4294967295,
+            &mut out, &mut bad);
+    numeric("maxConcurrentStreams", 3, 0, 4294967295,
+            &mut out, &mut bad);
+    numeric("initialWindowSize", 4, 0, 2147483647,
+            &mut out, &mut bad);
+    numeric("maxFrameSize", 5, 16384, 16777215,
+            &mut out, &mut bad);
+    match (get("maxHeaderSize"), get("maxHeaderListSize")) {
+        (None, None) => {}
+        (Some(value), _) | (None, Some(value)) => {
+            match json_number(&value) {
+                Some(n) => append(&mut out, 6, n),
+                None => bad = true,
+            }
+        }
+    }
+    let boolean = |key: &str, id: i64,
+                   out: &mut Vec<u8>, bad: &mut bool| {
+        if let Some(value) = get(key) {
+            match value {
+                R8Json::Bool(b) => {
+                    let n: i64 = if b { 1 } else { 0 };
+                    out.push(((id >> 8) & 0xFF) as u8);
+                    out.push((id & 0xFF) as u8);
+                    out.push(0);
+                    out.push(0);
+                    out.push(0);
+                    out.push(n as u8);
+                }
+                _ => *bad = true,
+            }
+        }
+    };
+    boolean("enablePush", 2, &mut out, &mut bad);
+    boolean("enableConnectProtocol", 8, &mut out, &mut bad);
+    if bad {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+pub fn r8_http2_unpacked_json(buf: &Vec<u8>) -> Vec<u8> {
+    let mut fields: Vec<String> = Vec::new();
+    let mut custom: Vec<(i64, i64)> = Vec::new();
+    let mut i: usize = 0;
+    while i + 6 <= buf.len() {
+        let id = ((buf[i] as i64) << 8) | buf[i + 1] as i64;
+        let value = ((buf[i + 2] as i64) << 24)
+            | ((buf[i + 3] as i64) << 16)
+            | ((buf[i + 4] as i64) << 8) | buf[i + 5] as i64;
+        match id {
+            1 => fields.push(
+                format!("\"headerTableSize\":{}", value)),
+            2 => fields.push(format!(
+                "\"enablePush\":{}",
+                if value != 0 { sa_base::__INTERN_120 } else { sa_base::__INTERN_87 })),
+            3 => fields.push(
+                format!("\"maxConcurrentStreams\":{}", value)),
+            4 => fields.push(
+                format!("\"initialWindowSize\":{}", value)),
+            5 => fields.push(
+                format!("\"maxFrameSize\":{}", value)),
+            6 => {
+                fields.push(
+                    format!("\"maxHeaderSize\":{}", value));
+                fields.push(
+                    format!("\"maxHeaderListSize\":{}", value));
+            }
+            8 => fields.push(format!(
+                "\"enableConnectProtocol\":{}",
+                if value != 0 { sa_base::__INTERN_120 } else { sa_base::__INTERN_87 })),
+            _ => custom.push((id, value)),
+        }
+        i += 6;
+    }
+    if !custom.is_empty() {
+        let mut parts: Vec<String> = Vec::new();
+        for (id, value) in custom.iter() {
+            parts.push(format!("\"{}\":{}", id, value));
+        }
+        fields.push(format!(
+            "\"customSettings\":{{{}}}", parts.join(",")));
+    }
+    format!("{{{}}}", fields.join(",")).into_bytes()
+}
+
+// ---------- JA3/JA4 (lib/ja3ja4.ml) ----------
+
+#[derive(Clone, Drop)]
+pub struct R8HelloInfo {
+    pub legacy_version: i64,
+    pub ciphers: Vec<i64>,
+    pub extensions: Vec<i64>,
+    pub curves: Vec<i64>,
+    pub point_formats: Vec<i64>,
+    pub supported_versions: Vec<i64>,
+    pub sigalgs: Vec<i64>,
+    pub has_sni: bool,
+    pub alpn_first: u8,
+    pub alpn_last: u8,
+}
+
+pub fn r8_is_grease(v: i64) -> bool {
+    (v & 0xFF) == (v >> 8) && (v & 0x0F) == 0x0A
+}
+
+pub fn r8_collect_u16(grease: bool, cap: usize, bytes: &Vec<u8>)
+    -> Vec<i64> {
+    let mut acc: Vec<i64> = Vec::new();
+    let mut i: usize = 0;
+    while i + 2 <= bytes.len() {
+        let v = ((bytes[i] as i64) << 8) | bytes[i + 1] as i64;
+        i += 2;
+        if (!grease || !r8_is_grease(v)) && acc.len() < cap {
+            acc.push(v);
+        }
+    }
+    acc
+}
+
+pub fn r8_parse_hello(msg: &Vec<u8>) -> Option<R8HelloInfo> {
+    let mut i: usize = 0;
+    let u8v = |msg: &Vec<u8>, i: &mut usize| -> Option<i64> {
+        if *i >= msg.len() {
+            None
+        } else {
+            let v = msg[*i] as i64;
+            *i += 1;
+            Some(v)
+        }
+    };
+    let u16v = |msg: &Vec<u8>, i: &mut usize| -> Option<i64> {
+        if *i + 2 > msg.len() {
+            None
+        } else {
+            let v = ((msg[*i] as i64) << 8) | msg[*i + 1] as i64;
+            *i += 2;
+            Some(v)
+        }
+    };
+    if u8v(msg, &mut i)? != 1 {
+        return None;
+    }
+    u8v(msg, &mut i)?;
+    u8v(msg, &mut i)?;
+    u8v(msg, &mut i)?;
+    let legacy_version = u16v(msg, &mut i)?;
+    if i + 32 > msg.len() {
+        return None;
+    }
+    i += 32;
+    let sid_len = u8v(msg, &mut i)? as usize;
+    if i + sid_len > msg.len() {
+        return None;
+    }
+    i += sid_len;
+    let cipher_len = u16v(msg, &mut i)? as usize;
+    if i + cipher_len > msg.len() {
+        return None;
+    }
+    let cipher_bytes: Vec<u8> = msg[i..i + cipher_len].to_vec();
+    i += cipher_len;
+    let ciphers = r8_collect_u16(true, 128, &cipher_bytes);
+    let comp_len = u8v(msg, &mut i)? as usize;
+    if i + comp_len > msg.len() {
+        return None;
+    }
+    i += comp_len;
+    let mut info = R8HelloInfo {
+        legacy_version: legacy_version,
+        ciphers: ciphers,
+        extensions: Vec::new(),
+        curves: Vec::new(),
+        point_formats: Vec::new(),
+        supported_versions: Vec::new(),
+        sigalgs: Vec::new(),
+        has_sni: false,
+        alpn_first: 0,
+        alpn_last: 0,
+    };
+    if i >= msg.len() {
+        return Some(info);
+    }
+    let ext_total = u16v(msg, &mut i)? as usize;
+    if i + ext_total > msg.len() {
+        return None;
+    }
+    let ext_bytes: Vec<u8> = msg[i..i + ext_total].to_vec();
+    let mut er: usize = 0;
+    while ext_bytes.len() - er >= 4 {
+        let etype = match u16v(&ext_bytes, &mut er) {
+            Some(v) => v,
+            None => break,
+        };
+        let elen = match u16v(&ext_bytes, &mut er) {
+            Some(v) => v as usize,
+            None => break,
+        };
+        if er + elen > ext_bytes.len() {
+            break;
+        }
+        let edata: Vec<u8> = ext_bytes[er..er + elen].to_vec();
+        er += elen;
+        if !r8_is_grease(etype) && info.extensions.len() < 128 {
+            info.extensions.push(etype);
+        }
+        match etype {
+            0 => info.has_sni = true,
+            10 => {
+                let mut gr: usize = 0;
+                if let Some(glen) = u16v(&edata, &mut gr) {
+                    let glen = glen as usize;
+                    if gr + glen <= edata.len() {
+                        let gbytes: Vec<u8> =
+                            edata[gr..gr + glen].to_vec();
+                        for v in r8_collect_u16(true, 64, &gbytes)
+                            .iter()
+                        {
+                            if info.curves.len() < 64 {
+                                info.curves.push(*v);
+                            }
+                        }
+                    }
+                }
+            }
+            11 => {
+                if !edata.is_empty() {
+                    let n = edata[0] as usize;
+                    let m = n.min(edata.len() - 1);
+                    let mut k: usize = 0;
+                    while k < m {
+                        if info.point_formats.len() < 32 {
+                            info.point_formats
+                                .push(edata[1 + k] as i64);
+                        }
+                        k += 1;
+                    }
+                }
+            }
+            13 => {
+                let mut sr: usize = 0;
+                if let Some(slen) = u16v(&edata, &mut sr) {
+                    let slen = slen as usize;
+                    if sr + slen <= edata.len() {
+                        let sbytes: Vec<u8> =
+                            edata[sr..sr + slen].to_vec();
+                        for v in r8_collect_u16(false, 64, &sbytes)
+                            .iter()
+                        {
+                            if info.sigalgs.len() < 64 {
+                                info.sigalgs.push(*v);
+                            }
+                        }
+                    }
+                }
+            }
+            16 => {
+                let mut ar: usize = 0;
+                if let Some(alen) = u16v(&edata, &mut ar) {
+                    let alen = alen as usize;
+                    if ar + alen <= edata.len() {
+                        let abytes: Vec<u8> =
+                            edata[ar..ar + alen].to_vec();
+                        let mut ai: usize = 0;
+                        let mut first = true;
+                        while ai < abytes.len() {
+                            let plen = abytes[ai] as usize;
+                            ai += 1;
+                            if ai + plen > abytes.len() {
+                                break;
+                            }
+                            if plen > 0 {
+                                if first {
+                                    info.alpn_first = abytes[ai];
+                                    first = false;
+                                }
+                                info.alpn_last =
+                                    abytes[ai + plen - 1];
+                            }
+                            ai += plen;
+                        }
+                    }
+                }
+            }
+            43 => {
+                if !edata.is_empty() {
+                    let n = edata[0] as usize;
+                    let m = n.min(edata.len() - 1);
+                    let vbytes: Vec<u8> =
+                        edata[1..1 + m].to_vec();
+                    for v in r8_collect_u16(true, 16, &vbytes)
+                        .iter()
+                    {
+                        if info.supported_versions.len() < 16 {
+                            info.supported_versions.push(*v);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(info)
+}
+
+pub fn r8_join_dec(vals: &Vec<i64>) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for v in vals.iter() {
+        parts.push(format!("{}", v));
+    }
+    parts.join("-")
+}
+
+pub fn r8_ja3_string(info: &R8HelloInfo) -> String {
+    format!("{},{},{},{},{}", info.legacy_version,
+            r8_join_dec(&info.ciphers),
+            r8_join_dec(&info.extensions),
+            r8_join_dec(&info.curves),
+            r8_join_dec(&info.point_formats))
+}
+
+pub fn r8_ja4(info: &R8HelloInfo) -> String {
+    let mut ver = info.legacy_version;
+    for v in info.supported_versions.iter() {
+        if *v > ver {
+            ver = *v;
+        }
+    }
+    let ver_code = match ver {
+        0x0304 => "13",
+        0x0303 => "12",
+        0x0302 => "11",
+        0x0301 => "10",
+        _ => "00",
+    };
+    let hex4 = |vals: &Vec<i64>| -> String {
+        let mut parts: Vec<String> = Vec::new();
+        for v in vals.iter() {
+            parts.push(format!("{:04x}", v));
+        }
+        parts.join(",")
+    };
+    let cipher_part = if info.ciphers.is_empty() {
+        String::from(sa_base::__INTERN_2155)
+    } else {
+        let mut sorted = info.ciphers.clone();
+        sorted.sort();
+        let h = nhc_hex_lower(&nhc_sha256(
+            &hex4(&sorted).into_bytes()));
+        String::from_utf8_lossy(&h[..12].to_vec()).into_owned()
+    };
+    let exts: Vec<i64> = info.extensions.iter()
+        .filter(|e| **e != 0 && **e != 16).cloned().collect();
+    let ext_part = if exts.is_empty() && info.sigalgs.is_empty() {
+        String::from(sa_base::__INTERN_2155)
+    } else {
+        let mut sorted = exts.clone();
+        sorted.sort();
+        let mut input = hex4(&sorted);
+        if !info.sigalgs.is_empty() {
+            input = format!("{}_{}", input, hex4(&info.sigalgs));
+        }
+        let h = nhc_hex_lower(&nhc_sha256(&input.into_bytes()));
+        String::from_utf8_lossy(&h[..12].to_vec()).into_owned()
+    };
+    let cc = info.ciphers.len().min(99);
+    let ec = info.extensions.len().min(99);
+    let a = if info.alpn_first != 0 {
+        info.alpn_first as char
+    } else {
+        '0'
+    };
+    let l = if info.alpn_last != 0 {
+        info.alpn_last as char
+    } else {
+        '0'
+    };
+    format!("t{}{}{:02}{:02}{}{}_{}_{}", ver_code,
+            if info.has_sni { "d" } else { "i" },
+            cc, ec, a, l, cipher_part, ext_part)
+}

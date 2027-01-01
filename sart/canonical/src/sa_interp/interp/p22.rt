@@ -1,0 +1,922 @@
+// sart round17 line5 regen: sa_interp::interp piece 22/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+    // shared toml/yaml read prologue pieces; docs are root indices
+    pub fn extern_toml(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        match name {
+            sa_base::__INTERN_1659 => {
+                self.toml_err = Vec::new();
+                let len = self.arg_i(name, args, 1)?;
+                if (len > 0 && self.arg_i(name, args, 0)? == 0)
+                    || len < 0 {
+                    self.toml_err =
+                        bs("toml: invalid argument (null bytes)");
+                    return Ok(TValue::VInt(0));
+                }
+                let data = match self.arg_bytes(name, args, 0, 1) {
+                    Ok(d) => d,
+                    Err(_) => return Ok(TValue::VInt(0)),
+                };
+                match self.toml_parse_document(&data) {
+                    Err(msg) => {
+                        self.toml_err = msg;
+                        Ok(TValue::VInt(0))
+                    }
+                    Ok(root) => {
+                        let h = self.doc_handle();
+                        self.toml_docs.insert(h, root);
+                        Ok(TValue::VInt(h))
+                    }
+                }
+            }
+            sa_base::__INTERN_1793 => {
+                let root = self.tnew_table(2);
+                self.tpool[root as usize].header = true;
+                let h = self.doc_handle();
+                self.toml_docs.insert(h, root);
+                Ok(TValue::VInt(h))
+            }
+            sa_base::__INTERN_1731 => {
+                let h = self.arg_i(name, args, 0)?;
+                if self.toml_docs.remove(&h).is_some() {
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(2))
+                }
+            }
+            sa_base::__INTERN_1341 => {
+                if self.arg_i(name, args, 0)? == 0
+                    || self.arg_i(name, args, 1)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                if self.toml_err.is_empty() {
+                    let out_ptr = self.need(name, args, 0)?;
+                    self.mem_store(&out_ptr, PrimType::Ptr,
+                                   &null_ptr())?;
+                    self.out_i64(name, args, 1, 0)?;
+                    Ok(TValue::VInt(3))
+                } else {
+                    let msg = self.toml_err.clone();
+                    self.out_ptr_len(name, args, 0, 1, &msg)?;
+                    Ok(TValue::VInt(0))
+                }
+            }
+            sa_base::__INTERN_1732 => {
+                if self.arg_i(name, args, 3)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let out_v = self.need(name, args, 3)?;
+                self.mem_store(&out_v, PrimType::U32,
+                               &TValue::VInt(0))?;
+                let root = match self.toml_doc(name, args)? {
+                    Some(r) => r,
+                    None => return Ok(TValue::VInt(2)),
+                };
+                let path = match self.toml_path_arg(name, args)? {
+                    Some(p) => p,
+                    None => return Ok(TValue::VInt(1)),
+                };
+                if path.is_empty() {
+                    let out_v = self.need(name, args, 3)?;
+                    self.mem_store(&out_v, PrimType::U32,
+                                   &TValue::VInt(7))?;
+                    return Ok(TValue::VInt(0));
+                }
+                match self.toml_resolve(root, &path) {
+                    None => Ok(TValue::VInt(3)),
+                    Some(v) => {
+                        let out_v = self.need(name, args, 3)?;
+                        self.mem_store(
+                            &out_v, PrimType::U32,
+                            &TValue::VInt(
+                                self.tpool[v as usize].kind))?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_858 | sa_base::__INTERN_1225 => {
+                let want = if name == sa_base::__INTERN_858 {
+                    1
+                } else {
+                    5
+                };
+                if self.arg_i(name, args, 3)? == 0
+                    || self.arg_i(name, args, 4)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let out_ptr = self.need(name, args, 3)?;
+                self.mem_store(&out_ptr, PrimType::Ptr, &null_ptr())?;
+                self.out_i64(name, args, 4, 0)?;
+                let root = match self.toml_doc(name, args)? {
+                    Some(r) => r,
+                    None => return Ok(TValue::VInt(2)),
+                };
+                let path = match self.toml_path_arg(name, args)? {
+                    Some(p) => p,
+                    None => return Ok(TValue::VInt(1)),
+                };
+                match self.toml_resolve(root, &path) {
+                    None => Ok(TValue::VInt(3)),
+                    Some(v) => {
+                        let node = self.tpool[v as usize].clone();
+                        if node.kind != want {
+                            Ok(TValue::VInt(1))
+                        } else {
+                            self.out_ptr_len(name, args, 3, 4,
+                                             &node.s)?;
+                            Ok(TValue::VInt(0))
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_1541 | sa_base::__INTERN_1084 | sa_base::__INTERN_1013
+            | sa_base::__INTERN_1391 | sa_base::__INTERN_906 => {
+                if self.arg_i(name, args, 3)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let out_v = self.need(name, args, 3)?;
+                if name == sa_base::__INTERN_1084 {
+                    self.mem_store(&out_v, PrimType::F64,
+                                   &TValue::VFloat(0.0))?;
+                } else if name == sa_base::__INTERN_1013 {
+                    self.mem_store(&out_v, PrimType::U32,
+                                   &TValue::VInt(0))?;
+                } else {
+                    self.mem_store(&out_v, PrimType::U64,
+                                   &TValue::VInt(0))?;
+                }
+                let root = match self.toml_doc(name, args)? {
+                    Some(r) => r,
+                    None => return Ok(TValue::VInt(2)),
+                };
+                let path = match self.toml_path_arg(name, args)? {
+                    Some(p) => p,
+                    None => return Ok(TValue::VInt(1)),
+                };
+                if name == sa_base::__INTERN_906 && path.is_empty() {
+                    let n = self.tpool[root as usize].tab.len() as i64;
+                    self.out_i64(name, args, 3, n)?;
+                    return Ok(TValue::VInt(0));
+                }
+                match self.toml_resolve(root, &path) {
+                    None => Ok(TValue::VInt(3)),
+                    Some(v) => {
+                        let node = self.tpool[v as usize].clone();
+                        self.toml_scalar_out(name, args, &node,
+                                             2, 3, 4, 6, 7)
+                    }
+                }
+            }
+            sa_base::__INTERN_1012 | sa_base::__INTERN_651
+            | sa_base::__INTERN_725 => {
+                let is_str = name != sa_base::__INTERN_651;
+                if is_str {
+                    if self.arg_i(name, args, 4)? == 0
+                        || self.arg_i(name, args, 5)? == 0 {
+                        return Ok(TValue::VInt(1));
+                    }
+                    let out_ptr = self.need(name, args, 4)?;
+                    self.mem_store(&out_ptr, PrimType::Ptr,
+                                   &null_ptr())?;
+                    self.out_i64(name, args, 5, 0)?;
+                } else {
+                    if self.arg_i(name, args, 4)? == 0 {
+                        return Ok(TValue::VInt(1));
+                    }
+                    let out_v = self.need(name, args, 4)?;
+                    self.mem_store(&out_v, PrimType::I64,
+                                   &TValue::VInt(0))?;
+                }
+                let root = match self.toml_doc(name, args)? {
+                    Some(r) => r,
+                    None => return Ok(TValue::VInt(2)),
+                };
+                let path = match self.toml_path_arg(name, args)? {
+                    Some(p) => p,
+                    None => return Ok(TValue::VInt(1)),
+                };
+                if name == sa_base::__INTERN_725 {
+                    let table = if path.is_empty() {
+                        Some(root)
+                    } else {
+                        match self.toml_resolve(root, &path) {
+                            Some(v)
+                                if self.tpool[v as usize].kind
+                                    == 7 => Some(v),
+                            _ => None,
+                        }
+                    };
+                    let table = match table {
+                        None => {
+                            if !path.is_empty()
+                                && self.toml_resolve(root, &path)
+                                    .is_some() {
+                                return Ok(TValue::VInt(1));
+                            }
+                            return Ok(TValue::VInt(3));
+                        }
+                        Some(t) => t,
+                    };
+                    let idx = self.arg_i(name, args, 3)?;
+                    let tab = self.tpool[table as usize].tab.clone();
+                    if idx < 0 || idx >= tab.len() as i64 {
+                        return Ok(TValue::VInt(3));
+                    }
+                    let key = tab[idx as usize].0.clone();
+                    self.out_ptr_len(name, args, 4, 5, &key)?;
+                    return Ok(TValue::VInt(0));
+                }
+                match self.toml_resolve(root, &path) {
+                    None => Ok(TValue::VInt(3)),
+                    Some(v) => {
+                        let node = self.tpool[v as usize].clone();
+                        if node.kind != 6 {
+                            return Ok(TValue::VInt(1));
+                        }
+                        let idx = self.arg_i(name, args, 3)?;
+                        if idx < 0 || idx >= node.a.len() as i64 {
+                            return Ok(TValue::VInt(3));
+                        }
+                        let item =
+                            self.tpool[node.a[idx as usize] as usize]
+                                .clone();
+                        if is_str {
+                            if item.kind != 1 {
+                                Ok(TValue::VInt(1))
+                            } else {
+                                self.out_ptr_len(name, args, 4, 5,
+                                                 &item.s)?;
+                                Ok(TValue::VInt(0))
+                            }
+                        } else if item.kind != 2 {
+                            Ok(TValue::VInt(1))
+                        } else {
+                            let out_v = self.need(name, args, 4)?;
+                            self.mem_store(&out_v, PrimType::I64,
+                                           &TValue::VInt(item.i))?;
+                            Ok(TValue::VInt(0))
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_1342 | sa_base::__INTERN_1226
+            | sa_base::__INTERN_932
+            | sa_base::__INTERN_857
+            | sa_base::__INTERN_1543 | sa_base::__INTERN_1542
+            | sa_base::__INTERN_1477 | sa_base::__INTERN_1129
+            | sa_base::__INTERN_1128 | sa_base::__INTERN_1050
+            | sa_base::__INTERN_905 | sa_base::__INTERN_487 => {
+                let root = match self.toml_doc(name, args)? {
+                    Some(r) => r,
+                    None => return Ok(TValue::VInt(2)),
+                };
+                let path = match self.toml_path_arg(name, args)? {
+                    Some(p) => p,
+                    None => return Ok(TValue::VInt(1)),
+                };
+                let is_set = ends_str(name, sa_base::__INTERN_2218)
+                    || ends_str(name, "_set_datetime")
+                    || ends_str(name, sa_base::__INTERN_2341)
+                    || ends_str(name, sa_base::__INTERN_2340)
+                    || ends_str(name, sa_base::__INTERN_2280);
+                if name == sa_base::__INTERN_905 {
+                    let segs = toml_split_path(&path);
+                    if segs.is_empty() {
+                        return Ok(TValue::VInt(1));
+                    }
+                    let parent_segs =
+                        bsub_segs(&segs, 0, segs.len() as i64 - 1);
+                    let (st, _) =
+                        self.toml_walk_parent(root, &parent_segs, false);
+                    if st == 2 {
+                        return Ok(TValue::VInt(1));
+                    }
+                    let (st2, parent) =
+                        self.toml_walk_parent(root, &parent_segs, true);
+                    if st2 != 0 {
+                        return Ok(TValue::VInt(1));
+                    }
+                    let key = segs[segs.len() - 1].clone();
+                    match self.ttab_get(parent, &key) {
+                        Some(existing) => {
+                            if self.tpool[existing as usize].kind != 7 {
+                                Ok(TValue::VInt(1))
+                            } else {
+                                Ok(TValue::VInt(0))
+                            }
+                        }
+                        None => {
+                            let t = self.tnew_table(1);
+                            self.tpool[parent as usize].tab
+                                .push((key, t));
+                            Ok(TValue::VInt(0))
+                        }
+                    }
+                } else if name == sa_base::__INTERN_487 {
+                    let t = self.tnew_table(2);
+                    self.tpool[t as usize].header = true;
+                    Ok(TValue::VInt(
+                        self.toml_push_value(root, &path, t, true)))
+                } else {
+                    let v = match self.toml_make_value(name, args) {
+                        Ok(v) => v,
+                        Err(code) => return Ok(TValue::VInt(code)),
+                    };
+                    if is_set {
+                        Ok(TValue::VInt(
+                            self.toml_set_value(root, &path, v)))
+                    } else {
+                        Ok(TValue::VInt(self.toml_push_value(
+                            root, &path, v, false)))
+                    }
+                }
+            }
+            sa_base::__INTERN_1610 => {
+                let root = match self.toml_doc(name, args)? {
+                    Some(r) => r,
+                    None => return Ok(TValue::VInt(2)),
+                };
+                let path = match self.toml_path_arg(name, args)? {
+                    Some(p) => p,
+                    None => return Ok(TValue::VInt(1)),
+                };
+                Ok(TValue::VInt(self.toml_remove_at(root, &path)))
+            }
+            sa_base::__INTERN_1392 => {
+                if self.arg_i(name, args, 1)? == 0
+                    || self.arg_i(name, args, 2)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let out_ptr = self.need(name, args, 1)?;
+                self.mem_store(&out_ptr, PrimType::Ptr, &null_ptr())?;
+                self.out_i64(name, args, 2, 0)?;
+                let root = match self.toml_doc(name, args)? {
+                    Some(r) => r,
+                    None => return Ok(TValue::VInt(2)),
+                };
+                let text = self.toml_stringify_doc(root);
+                self.out_ptr_len(name, args, 1, 2, &text)?;
+                Ok(TValue::VInt(0))
+            }
+            _ => Ok(TValue::VInt(1)),
+        }
+    }
+
+    pub fn toml_doc(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<Option<i64>, Flow> {
+        let h = self.arg_i(name, args, 0)?;
+        Ok(match self.toml_docs.get(&h) {
+            Some(r) => Some(*r),
+            None => None,
+        })
+    }
+
+    // path arg at (1,2); None = invalid (status 1). Original toml
+    // arms only reject plen>0 with null ptr; negative plen reaches
+    // bytes_of_ptr which yields empty in this interp (len<=0).
+    pub fn toml_path_arg(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<Option<Vec<u8>>, Flow> {
+        let plen = self.arg_i(name, args, 2)?;
+        if plen > 0 && self.arg_i(name, args, 1)? == 0 {
+            return Ok(None);
+        }
+        match self.arg_bytes(name, args, 1, 2) {
+            Ok(p) => Ok(Some(p)),
+            Err(_) => Ok(None),
+        }
+    }
+
+    pub fn toml_make_value(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<i64, i64> {
+        if ends_str(name, sa_base::__INTERN_1580) || ends_str(name, "_datetime") {
+            let vlen = match self.arg_i(name, args, 4) {
+                Ok(v) => v,
+                Err(_) => return Err(1),
+            };
+            if vlen > 0 {
+                match self.arg_i(name, args, 3) {
+                    Ok(0) => return Err(1),
+                    Ok(_) => {}
+                    Err(_) => return Err(1),
+                }
+            }
+            let raw = match self.arg_bytes(name, args, 3, 4) {
+                Ok(r) => r,
+                Err(_) => return Err(1),
+            };
+            let kind = if ends_str(name, sa_base::__INTERN_1580) { 1 } else { 5 };
+            let v = self.tnew(kind);
+            self.tpool[v as usize].s = raw;
+            Ok(v)
+        } else if ends_str(name, sa_base::__INTERN_2164) {
+            let iv = match self.arg_i(name, args, 3) {
+                Ok(v) => v,
+                Err(_) => return Err(1),
+            };
+            let v = self.tnew(2);
+            self.tpool[v as usize].i = iv;
+            Ok(v)
+        } else if ends_str(name, sa_base::__INTERN_2163) {
+            let fv = match self.arg_f(name, args, 3) {
+                Ok(v) => v,
+                Err(_) => return Err(1),
+            };
+            let v = self.tnew(3);
+            self.tpool[v as usize].f = fv;
+            Ok(v)
+        } else {
+            let bv = match self.arg_i(name, args, 3) {
+                Ok(v) => v,
+                Err(_) => return Err(1),
+            };
+            let v = self.tnew(4);
+            self.tpool[v as usize].b = (bv & 0xFFFFFFFF) != 0;
+            Ok(v)
+        }
+    }
+
+    // scalar get out at arg 3; kind numbers differ toml vs yaml
+    pub fn toml_scalar_out(&mut self, name: &str, args: &Vec<TValue>,
+                       node: &TNode, k_int: i64, k_float: i64,
+                       k_bool: i64, k_arr: i64, k_tab: i64)
+        -> Result<TValue, Flow> {
+        if ends_str(name, "_get_i64") {
+            if node.kind != k_int {
+                Ok(TValue::VInt(1))
+            } else {
+                let out_v = self.need(name, args, 3)?;
+                self.mem_store(&out_v, PrimType::I64,
+                               &TValue::VInt(node.i))?;
+                Ok(TValue::VInt(0))
+            }
+        } else if ends_str(name, "_get_f64") {
+            if node.kind != k_float {
+                Ok(TValue::VInt(1))
+            } else {
+                let out_v = self.need(name, args, 3)?;
+                self.mem_store(&out_v, PrimType::F64,
+                               &TValue::VFloat(node.f))?;
+                Ok(TValue::VInt(0))
+            }
+        } else if ends_str(name, "_get_bool") {
+            if node.kind != k_bool {
+                Ok(TValue::VInt(1))
+            } else {
+                let out_v = self.need(name, args, 3)?;
+                self.mem_store(
+                    &out_v, PrimType::U32,
+                    &TValue::VInt(if node.b { 1 } else { 0 }))?;
+                Ok(TValue::VInt(0))
+            }
+        } else if ends_str(name, "_array_len") {
+            if node.kind != k_arr {
+                Ok(TValue::VInt(1))
+            } else {
+                self.out_i64(name, args, 3, node.a.len() as i64)?;
+                Ok(TValue::VInt(0))
+            }
+        } else if node.kind != k_tab {
+            Ok(TValue::VInt(1))
+        } else {
+            self.out_i64(name, args, 3, node.tab.len() as i64)?;
+            Ok(TValue::VInt(0))
+        }
+    }
+
+    pub fn extern_yaml(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        match name {
+            sa_base::__INTERN_1660 | sa_base::__INTERN_1016 => {
+                self.yaml_err = Vec::new();
+                let len = self.arg_i(name, args, 1)?;
+                if len < 0
+                    || (len > 0 && self.arg_i(name, args, 0)? == 0) {
+                    self.yaml_err =
+                        bs("yaml: invalid argument (null bytes)");
+                    return Ok(TValue::VInt(0));
+                }
+                let data = match self.arg_bytes(name, args, 0, 1) {
+                    Ok(d) => d,
+                    Err(_) => return Ok(TValue::VInt(0)),
+                };
+                let index = if name == sa_base::__INTERN_1016 {
+                    Some(self.arg_i(name, args, 2)?)
+                } else {
+                    None
+                };
+                match self.yaml_parse_document(&data, index) {
+                    Err(msg) => {
+                        self.yaml_err = msg;
+                        Ok(TValue::VInt(0))
+                    }
+                    Ok(root) => {
+                        let h = self.doc_handle();
+                        self.yaml_docs.insert(h, root);
+                        Ok(TValue::VInt(h))
+                    }
+                }
+            }
+            sa_base::__INTERN_1051 => {
+                self.yaml_err = Vec::new();
+                if self.arg_i(name, args, 2)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                self.out_i64(name, args, 2, 0)?;
+                let len = self.arg_i(name, args, 1)?;
+                if len < 0
+                    || (len > 0 && self.arg_i(name, args, 0)? == 0) {
+                    return Ok(TValue::VInt(1));
+                }
+                let data = match self.arg_bytes(name, args, 0, 1) {
+                    Ok(d) => d,
+                    Err(_) => return Ok(TValue::VInt(1)),
+                };
+                match y_split_documents(&data) {
+                    Err(msg) => {
+                        self.yaml_err = msg;
+                        Ok(TValue::VInt(1))
+                    }
+                    Ok((_, ranges)) => {
+                        self.out_i64(name, args, 2,
+                                     ranges.len() as i64)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_1736 => {
+                let h = self.arg_i(name, args, 0)?;
+                if self.yaml_docs.remove(&h).is_some() {
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(2))
+                }
+            }
+            sa_base::__INTERN_1348 => {
+                if self.arg_i(name, args, 0)? == 0
+                    || self.arg_i(name, args, 1)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                if self.yaml_err.is_empty() {
+                    let out_ptr = self.need(name, args, 0)?;
+                    self.mem_store(&out_ptr, PrimType::Ptr,
+                                   &null_ptr())?;
+                    self.out_i64(name, args, 1, 0)?;
+                    Ok(TValue::VInt(3))
+                } else {
+                    let msg = self.yaml_err.clone();
+                    self.out_ptr_len(name, args, 0, 1, &msg)?;
+                    Ok(TValue::VInt(0))
+                }
+            }
+            sa_base::__INTERN_1737 => {
+                if self.arg_i(name, args, 3)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let out_v = self.need(name, args, 3)?;
+                self.mem_store(&out_v, PrimType::U32,
+                               &TValue::VInt(0))?;
+                let root = match self.yaml_doc(name, args)? {
+                    Some(r) => r,
+                    None => return Ok(TValue::VInt(2)),
+                };
+                let path = match self.yaml_path_arg(name, args)? {
+                    Some(p) => p,
+                    None => return Ok(TValue::VInt(1)),
+                };
+                match self.yaml_resolve(root, &path) {
+                    None => Ok(TValue::VInt(3)),
+                    Some(v) => {
+                        let out_v = self.need(name, args, 3)?;
+                        self.mem_store(
+                            &out_v, PrimType::U32,
+                            &TValue::VInt(
+                                self.tpool[v as usize].kind))?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_1347 => {
+                if self.arg_i(name, args, 3)? == 0
+                    || self.arg_i(name, args, 4)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let out_ptr = self.need(name, args, 3)?;
+                self.mem_store(&out_ptr, PrimType::Ptr, &null_ptr())?;
+                self.out_i64(name, args, 4, 0)?;
+                let root = match self.yaml_doc(name, args)? {
+                    Some(r) => r,
+                    None => return Ok(TValue::VInt(2)),
+                };
+                let path = match self.yaml_path_arg(name, args)? {
+                    Some(p) => p,
+                    None => return Ok(TValue::VInt(1)),
+                };
+                match self.yaml_resolve(root, &path) {
+                    None => Ok(TValue::VInt(3)),
+                    Some(v) => {
+                        let node = self.tpool[v as usize].clone();
+                        if node.kind != 5 {
+                            Ok(TValue::VInt(1))
+                        } else {
+                            self.out_ptr_len(name, args, 3, 4,
+                                             &node.s)?;
+                            Ok(TValue::VInt(0))
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_1546 | sa_base::__INTERN_1087 | sa_base::__INTERN_1015
+            | sa_base::__INTERN_1393 | sa_base::__INTERN_1394 => {
+                if self.arg_i(name, args, 3)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let out_v = self.need(name, args, 3)?;
+                if name == sa_base::__INTERN_1087 {
+                    self.mem_store(&out_v, PrimType::F64,
+                                   &TValue::VFloat(0.0))?;
+                } else if name == sa_base::__INTERN_1015 {
+                    self.mem_store(&out_v, PrimType::U32,
+                                   &TValue::VInt(0))?;
+                } else {
+                    self.mem_store(&out_v, PrimType::U64,
+                                   &TValue::VInt(0))?;
+                }
+                let root = match self.yaml_doc(name, args)? {
+                    Some(r) => r,
+                    None => return Ok(TValue::VInt(2)),
+                };
+                let path = match self.yaml_path_arg(name, args)? {
+                    Some(p) => p,
+                    None => return Ok(TValue::VInt(1)),
+                };
+                match self.yaml_resolve(root, &path) {
+                    None => Ok(TValue::VInt(3)),
+                    Some(v) => {
+                        let node = self.tpool[v as usize].clone();
+                        self.toml_scalar_out(name, args, &node,
+                                             3, 4, 2, 6, 7)
+                    }
+                }
+            }
+            sa_base::__INTERN_1014 | sa_base::__INTERN_726
+            | sa_base::__INTERN_652 => {
+                let is_str = name != sa_base::__INTERN_652;
+                if is_str {
+                    if self.arg_i(name, args, 4)? == 0
+                        || self.arg_i(name, args, 5)? == 0 {
+                        return Ok(TValue::VInt(1));
+                    }
+                    let out_ptr = self.need(name, args, 4)?;
+                    self.mem_store(&out_ptr, PrimType::Ptr,
+                                   &null_ptr())?;
+                    self.out_i64(name, args, 5, 0)?;
+                } else {
+                    if self.arg_i(name, args, 4)? == 0 {
+                        return Ok(TValue::VInt(1));
+                    }
+                    let out_v = self.need(name, args, 4)?;
+                    self.mem_store(&out_v, PrimType::I64,
+                                   &TValue::VInt(0))?;
+                }
+                let root = match self.yaml_doc(name, args)? {
+                    Some(r) => r,
+                    None => return Ok(TValue::VInt(2)),
+                };
+                let path = match self.yaml_path_arg(name, args)? {
+                    Some(p) => p,
+                    None => return Ok(TValue::VInt(1)),
+                };
+                match self.yaml_resolve(root, &path) {
+                    None => Ok(TValue::VInt(3)),
+                    Some(v) => {
+                        let node = self.tpool[v as usize].clone();
+                        let idx = self.arg_i(name, args, 3)?;
+                        if name == sa_base::__INTERN_726 {
+                            if node.kind != 7 {
+                                return Ok(TValue::VInt(1));
+                            }
+                            if idx < 0
+                                || idx >= node.tab.len() as i64 {
+                                return Ok(TValue::VInt(3));
+                            }
+                            let key = node.tab[idx as usize].0.clone();
+                            self.out_ptr_len(name, args, 4, 5, &key)?;
+                            Ok(TValue::VInt(0))
+                        } else if node.kind != 6 {
+                            Ok(TValue::VInt(1))
+                        } else if idx < 0
+                            || idx >= node.a.len() as i64 {
+                            Ok(TValue::VInt(3))
+                        } else {
+                            let item = self.tpool
+                                [node.a[idx as usize] as usize].clone();
+                            if is_str {
+                                if item.kind != 5 {
+                                    Ok(TValue::VInt(1))
+                                } else {
+                                    self.out_ptr_len(name, args, 4, 5,
+                                                     &item.s)?;
+                                    Ok(TValue::VInt(0))
+                                }
+                            } else if item.kind != 3 {
+                                Ok(TValue::VInt(1))
+                            } else {
+                                let out_v = self.need(name, args, 4)?;
+                                self.mem_store(&out_v, PrimType::I64,
+                                               &TValue::VInt(item.i))?;
+                                Ok(TValue::VInt(0))
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_1796 => {
+                self.yaml_err = Vec::new();
+                let root = self.tnew(7);
+                let h = self.doc_handle();
+                self.yaml_docs.insert(h, root);
+                Ok(TValue::VInt(h))
+            }
+            sa_base::__INTERN_859 | sa_base::__INTERN_443
+            | sa_base::__INTERN_1089 | sa_base::__INTERN_1088
+            | sa_base::__INTERN_1017 | sa_base::__INTERN_585
+            | sa_base::__INTERN_584 | sa_base::__INTERN_517
+            | sa_base::__INTERN_1018 | sa_base::__INTERN_907
+            | sa_base::__INTERN_518
+            | sa_base::__INTERN_488 => {
+                let root = match self.yaml_doc(name, args)? {
+                    Some(r) => r,
+                    None => return Ok(TValue::VInt(2)),
+                };
+                let path = match self.yaml_path_arg(name, args)? {
+                    Some(p) => p,
+                    None => return Ok(TValue::VInt(1)),
+                };
+                let is_set = ends_str(name, sa_base::__INTERN_2218)
+                    || ends_str(name, sa_base::__INTERN_2341)
+                    || ends_str(name, sa_base::__INTERN_2340)
+                    || ends_str(name, sa_base::__INTERN_2280)
+                    || ends_str(name, "_set_null")
+                    || ends_str(name, "_set_table");
+                let v = if ends_str(name, sa_base::__INTERN_1580) {
+                    let vlen = self.arg_i(name, args, 4)?;
+                    if vlen < 0
+                        || (vlen > 0
+                            && self.arg_i(name, args, 3)? == 0) {
+                        return Ok(TValue::VInt(1));
+                    }
+                    let raw = match self.arg_bytes(name, args, 3, 4) {
+                        Ok(r) => r,
+                        Err(_) => return Ok(TValue::VInt(1)),
+                    };
+                    let v = self.tnew(5);
+                    self.tpool[v as usize].s = raw;
+                    v
+                } else if ends_str(name, sa_base::__INTERN_2164) {
+                    let iv = self.arg_i(name, args, 3)?;
+                    let v = self.tnew(3);
+                    self.tpool[v as usize].i = iv;
+                    v
+                } else if ends_str(name, sa_base::__INTERN_2163) {
+                    let fv = self.arg_f(name, args, 3)?;
+                    let v = self.tnew(4);
+                    self.tpool[v as usize].f = fv;
+                    v
+                } else if ends_str(name, sa_base::__INTERN_2247) {
+                    let bv = self.arg_i(name, args, 3)?;
+                    let v = self.tnew(2);
+                    self.tpool[v as usize].b = (bv & 0xFFFFFFFF) != 0;
+                    v
+                } else if ends_str(name, "_table") {
+                    self.tnew(7)
+                } else {
+                    self.tnew(1)
+                };
+                if is_set {
+                    Ok(TValue::VInt(
+                        self.yaml_set_value(root, &path, v)))
+                } else {
+                    Ok(TValue::VInt(
+                        self.yaml_push_value(root, &path, v)))
+                }
+            }
+            sa_base::__INTERN_1614 => {
+                let root = match self.yaml_doc(name, args)? {
+                    Some(r) => r,
+                    None => return Ok(TValue::VInt(2)),
+                };
+                let path = match self.yaml_path_arg(name, args)? {
+                    Some(p) => p,
+                    None => return Ok(TValue::VInt(1)),
+                };
+                Ok(TValue::VInt(self.yaml_remove_at(root, &path)))
+            }
+            sa_base::__INTERN_309 | sa_base::__INTERN_727 => {
+                if self.arg_i(name, args, 1)? == 0
+                    || self.arg_i(name, args, 2)? == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let out_ptr = self.need(name, args, 1)?;
+                self.mem_store(&out_ptr, PrimType::Ptr, &null_ptr())?;
+                self.out_i64(name, args, 2, 0)?;
+                let root = match self.yaml_doc(name, args)? {
+                    Some(r) => r,
+                    None => return Ok(TValue::VInt(2)),
+                };
+                if name == sa_base::__INTERN_309 {
+                    let text = self.yaml_stringify_doc(root);
+                    self.out_ptr_len(name, args, 1, 2, &text)?;
+                    Ok(TValue::VInt(0))
+                } else {
+                    match self.yaml_to_json_doc(root) {
+                        Some(text) => {
+                            self.out_ptr_len(name, args, 1, 2,
+                                             &text)?;
+                            Ok(TValue::VInt(0))
+                        }
+                        None => {
+                            self.yaml_err = bs(
+                                "yaml: non-finite number cannot be represented in JSON");
+                            Ok(TValue::VInt(1))
+                        }
+                    }
+                }
+            }
+            _ => Ok(TValue::VInt(1)),
+        }
+    }
+
+    pub fn yaml_doc(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<Option<i64>, Flow> {
+        let h = self.arg_i(name, args, 0)?;
+        Ok(match self.yaml_docs.get(&h) {
+            Some(r) => Some(*r),
+            None => None,
+        })
+    }
+
+    // yaml path arg at (1,2): negative plen is invalid here
+    pub fn yaml_path_arg(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<Option<Vec<u8>>, Flow> {
+        let plen = self.arg_i(name, args, 2)?;
+        if plen < 0 || (plen > 0 && self.arg_i(name, args, 1)? == 0) {
+            return Ok(None);
+        }
+        match self.arg_bytes(name, args, 1, 2) {
+            Ok(p) => Ok(Some(p)),
+            Err(_) => Ok(None),
+        }
+    }
+}
+
+// ---------- crypto primitives (interp.ml 8067-8870 helpers) ----
+
+pub fn nhc_hex_lower(data: &Vec<u8>) -> Vec<u8> {
+    let tbl: Vec<u8> = b"0123456789abcdef".to_vec();
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < data.len() {
+        out.push(tbl[(data[i] >> 4) as usize]);
+        out.push(tbl[(data[i] & 15) as usize]);
+        i += 1;
+    }
+    out
+}
+
+pub fn nhc_pad(data: &Vec<u8>, block: usize, len_bytes: usize,
+           little_len: bool) -> Vec<u8> {
+    let mut msg = data.clone();
+    let bitlen = (data.len() as u64).wrapping_mul(8);
+    msg.push(0x80);
+    while (msg.len() % block) != (block - len_bytes) {
+        msg.push(0);
+    }
+    let mut i: usize = 0;
+    while i < len_bytes {
+        let shift = if little_len {
+            8 * i
+        } else {
+            8 * (len_bytes - 1 - i)
+        };
+        msg.push(if shift >= 64 {
+            0
+        } else {
+            ((bitlen >> shift) & 0xFF) as u8
+        });
+        i += 1;
+    }
+    msg
+}

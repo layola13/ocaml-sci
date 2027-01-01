@@ -1,0 +1,139 @@
+// sart round17 line5 regen: sa_emit::builtins piece 8/197
+use super::*;
+    pub const T0082: &str = r#"sa_json_string_len:
+    call .Ljson_unwrap
+    test rax, rax
+    jz .Lj_slen_bad
+    cmp qword ptr [rax], 5
+    je .Lj_slen_ok
+    cmp qword ptr [rax], 4
+    jne .Lj_slen_bad
+.Lj_slen_ok:
+    mov rax, [rax+24]
+    ret
+.Lj_slen_bad:
+    xor eax, eax
+    ret"#;
+    pub const T0083: &str = r#"sa_json_value_count:
+    test rsi, rsi
+    jz .Lj_vcount_1
+    mov qword ptr [rsi], 0
+    push rsi
+    call .Ljson_unwrap
+    pop rsi
+    test rax, rax
+    jz .Lj_vcount_2
+    cmp qword ptr [rax], 6
+    je .Lj_vcount_ok
+    cmp qword ptr [rax], 7
+    jne .Lj_vcount_1
+.Lj_vcount_ok:
+    mov rax, [rax+40]
+    mov [rsi], rax
+    xor eax, eax
+    ret
+.Lj_vcount_1:
+    mov eax, 1
+    ret
+.Lj_vcount_2:
+    mov eax, 2
+    ret"#;
+    pub const T0084: &str = r#"sa_json_free:
+    test rdi, rdi
+    jz .Lj_free_2
+    mov rax, 0x4a534f4e48414e44
+    cmp [rdi], rax
+    jne .Lj_free_2
+    mov rax, [rdi+8]
+    mov qword ptr [rdi], 0
+    mov qword ptr [rdi+8], 0
+    push rax
+    call .Lsa_heap_free
+    pop rdi
+    call .Ljson_release
+    xor eax, eax
+    ret
+.Lj_free_2:
+    mov eax, 2
+    ret"#;
+    pub const T0085: &str = r#"sa_json_stringify:
+    push rbx
+    mov rbx, rsi
+    test rsi, rsi
+    jz .Lj_stringify_1
+    mov qword ptr [rbx], 0
+    call .Ljson_unwrap
+    test rax, rax
+    jz .Lj_stringify_2
+    mov qword ptr [rip + sa_json_out_len], 0
+    mov qword ptr [rip + sa_json_out_err], 0
+    mov rdi, rax
+    call .Ljson_stringify_node
+    cmp qword ptr [rip + sa_json_out_err], 0
+    jne .Lj_stringify_1
+    mov rdi, [rip + sa_json_out_ptr]
+    mov rsi, [rip + sa_json_out_len]
+    call .Ljson_make_buffer
+    test rax, rax
+    jz .Lj_stringify_1
+    mov [rbx], rax
+    xor eax, eax
+    jmp .Lj_stringify_done
+.Lj_stringify_1:
+    mov eax, 1
+    jmp .Lj_stringify_done
+.Lj_stringify_2:
+    mov eax, 2
+.Lj_stringify_done:
+    pop rbx
+    ret"#;
+    pub const T0086: &str = r#"sa_json_buffer_data:
+    test rdi, rdi
+    jz .Lj_bdata_bad
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lj_bdata_bad
+    mov rax, 0x4a534f4e42554646
+    cmp [rdi+8], rax
+    jne .Lj_bdata_bad
+    lea rax, [rdi+16]
+    ret
+.Lj_bdata_bad:
+    xor eax, eax
+    ret"#;
+    pub const T0087: &str = r#"sa_json_buffer_len:
+    test rdi, rdi
+    jz .Lj_blen_bad
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lj_blen_bad
+    mov rax, 0x4a534f4e42554646
+    cmp [rdi+8], rax
+    jne .Lj_blen_bad
+    mov rax, [rdi]
+    ret
+.Lj_blen_bad:
+    xor eax, eax
+    ret"#;
+    pub const T0088: &str = r#"sa_json_buffer_free:
+    test rdi, rdi
+    jz .Lj_bfree_2
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lj_bfree_2
+    mov rax, 0x4a534f4e42554646
+    cmp [rdi+8], rax
+    jne .Lj_bfree_2
+    mov qword ptr [rdi+8], 0
+    call .Lsa_heap_free
+    xor eax, eax
+    ret
+.Lj_bfree_2:
+    mov eax, 2
+    ret"#;

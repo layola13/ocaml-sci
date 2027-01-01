@@ -1,0 +1,802 @@
+// sart round17 line5 regen: sa_emit::builtins piece 84/197
+use super::*;
+    pub const T4_0085_2: &str = r#"    mov edi, 34
+    call .Lt_starts3
+    test rax, rax
+    jz .Lt_bs_char
+    add qword ptr [rip + sa_toml_pos], 3
+    xor r12d, r12d
+.Lt_bs_extra:
+    cmp r12, 2
+    jae .Lt_bs_finish
+    call .Lt_peek
+    cmp rax, 34
+    jne .Lt_bs_finish
+    mov edi, 34
+    call .Lt_bld_char
+    inc qword ptr [rip + sa_toml_pos]
+    inc r12
+    jmp .Lt_bs_extra
+.Lt_bs_single:
+    cmp r12, 34
+    je .Lt_bs_close
+    cmp r12, 10
+    je .Lt_bs_nlerr
+.Lt_bs_char:
+    cmp r12, 92
+    je .Lt_bs_escape
+    mov rdi, r12
+    call .Lt_bld_char
+    inc qword ptr [rip + sa_toml_pos]
+    jmp .Lt_bs_loop
+.Lt_bs_close:
+    inc qword ptr [rip + sa_toml_pos]
+.Lt_bs_finish:
+    call .Lt_bld_finish
+    pop r12
+    pop rbx
+    ret
+.Lt_bs_escape:
+    inc qword ptr [rip + sa_toml_pos]
+    test rbx, rbx
+    jz .Lt_bs_esc_go
+    mov rcx, [rip + sa_toml_pos]
+    mov rax, [rip + sa_toml_src]
+    xor edx, edx
+.Lt_bs_ws_scan:
+    cmp rcx, [rip + sa_toml_len]
+    jae .Lt_bs_ws_done
+    movzx esi, byte ptr [rax+rcx]
+    cmp esi, 32
+    je .Lt_bs_ws_next
+    cmp esi, 9
+    je .Lt_bs_ws_next
+    cmp esi, 10
+    je .Lt_bs_ws_next
+    cmp esi, 13
+    je .Lt_bs_ws_next
+    jmp .Lt_bs_ws_done
+.Lt_bs_ws_next:
+    mov edx, 1
+    inc rcx
+    jmp .Lt_bs_ws_scan
+.Lt_bs_ws_done:
+    test edx, edx
+    jz .Lt_bs_esc_go
+    mov [rip + sa_toml_pos], rcx
+    jmp .Lt_bs_loop
+.Lt_bs_esc_go:
+    call .Lt_escape
+    test rax, rax
+    jnz .Lt_bs_fail
+    jmp .Lt_bs_loop
+.Lt_bs_unterm:
+    lea rdi, [rip + .Lt_msg_unterm]
+    movzx esi, byte ptr [rdi]
+    inc rdi
+    mov edx, 0
+    call .Lt_fail
+    jmp .Lt_bs_fail
+.Lt_bs_nlerr:
+    lea rdi, [rip + .Lt_msg_nlstr]
+    movzx esi, byte ptr [rdi]
+    inc rdi
+    mov edx, 0
+    call .Lt_fail
+    jmp .Lt_bs_fail
+.Lt_bs_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    ret
+.Lt_literal_string:
+    push rbx
+    push r12
+    mov rbx, rdi
+    call .Lt_bld_reset
+    test rbx, rbx
+    jz .Lt_ls_loop
+    call .Lt_peek
+    cmp rax, 13
+    jne .Lt_ls_nl
+    inc qword ptr [rip + sa_toml_pos]
+.Lt_ls_nl:
+    call .Lt_peek
+    cmp rax, 10
+    jne .Lt_ls_loop
+    inc qword ptr [rip + sa_toml_pos]
+.Lt_ls_loop:
+    call .Lt_peek
+    cmp rax, -1
+    je .Lt_ls_unterm
+    mov r12, rax
+    test rbx, rbx
+    jz .Lt_ls_single
+    mov edi, 39
+    call .Lt_starts3
+    test rax, rax
+    jz .Lt_ls_char
+    add qword ptr [rip + sa_toml_pos], 3
+    xor r12d, r12d
+.Lt_ls_extra:
+    cmp r12, 2
+    jae .Lt_ls_finish
+    call .Lt_peek
+    cmp rax, 39
+    jne .Lt_ls_finish
+    mov edi, 39
+    call .Lt_bld_char
+    inc qword ptr [rip + sa_toml_pos]
+    inc r12
+    jmp .Lt_ls_extra
+.Lt_ls_single:
+    cmp r12, 39
+    je .Lt_ls_close
+    cmp r12, 10
+    je .Lt_ls_nlerr
+.Lt_ls_char:
+    mov rdi, r12
+    call .Lt_bld_char
+    inc qword ptr [rip + sa_toml_pos]
+    jmp .Lt_ls_loop
+.Lt_ls_close:
+    inc qword ptr [rip + sa_toml_pos]
+.Lt_ls_finish:
+    call .Lt_bld_finish
+    pop r12
+    pop rbx
+    ret
+.Lt_ls_unterm:
+    lea rdi, [rip + .Lt_msg_unterml]
+    movzx esi, byte ptr [rdi]
+    inc rdi
+    mov edx, 0
+    call .Lt_fail
+    jmp .Lt_ls_fail
+.Lt_ls_nlerr:
+    lea rdi, [rip + .Lt_msg_nllit]
+    movzx esi, byte ptr [rdi]
+    inc rdi
+    mov edx, 0
+    call .Lt_fail
+    jmp .Lt_ls_fail
+.Lt_ls_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    ret
+# -> rax ptr, rdx len (0 fail)
+.Lt_key_segment:
+    push rbx
+    call .Lt_skip_inline
+    call .Lt_peek
+    cmp rax, -1
+    je .Lt_ks_keyerr
+    cmp rax, 34
+    je .Lt_ks_basic
+    cmp rax, 39
+    je .Lt_ks_literal
+    mov rbx, [rip + sa_toml_pos]
+    mov rcx, rbx
+    mov rax, [rip + sa_toml_src]
+.Lt_ks_bare:
+    cmp rcx, [rip + sa_toml_len]
+    jae .Lt_ks_bare_done
+    movzx edx, byte ptr [rax+rcx]
+    cmp edx, 65
+    jb .Lt_ks_bare_digit
+    cmp edx, 90
+    jbe .Lt_ks_bare_next
+    cmp edx, 97
+    jb .Lt_ks_bare_us
+    cmp edx, 122
+    jbe .Lt_ks_bare_next
+    jmp .Lt_ks_bare_done
+.Lt_ks_bare_digit:
+    cmp edx, 48
+    jb .Lt_ks_bare_dash
+    cmp edx, 57
+    jbe .Lt_ks_bare_next
+    jmp .Lt_ks_bare_done
+.Lt_ks_bare_us:
+    cmp edx, 95
+    je .Lt_ks_bare_next
+    jmp .Lt_ks_bare_done
+.Lt_ks_bare_dash:
+    cmp edx, 45
+    jne .Lt_ks_bare_done
+.Lt_ks_bare_next:
+    inc rcx
+    jmp .Lt_ks_bare
+.Lt_ks_bare_done:
+    cmp rcx, rbx
+    je .Lt_ks_keyerr
+    mov [rip + sa_toml_pos], rcx
+    mov rdi, [rip + sa_toml_src]
+    add rdi, rbx
+    mov rsi, rcx
+    sub rsi, rbx
+    push rsi
+    call .Lt_dup
+    pop rdx
+    pop rbx
+    ret
+.Lt_ks_basic:
+    inc qword ptr [rip + sa_toml_pos]
+    xor edi, edi
+    call .Lt_basic_string
+    pop rbx
+    ret
+.Lt_ks_literal:
+    inc qword ptr [rip + sa_toml_pos]
+    xor edi, edi
+    call .Lt_literal_string
+    pop rbx
+    ret
+.Lt_ks_keyerr:
+    lea rdi, [rip + .Lt_msg_key]
+    movzx esi, byte ptr [rdi]
+    inc rdi
+    mov edx, 0
+    call .Lt_fail
+    xor eax, eax
+    pop rbx
+    ret
+# -> rax segs array (16B each), rdx count (0 fail)
+.Lt_dotted_key:
+    push rbx
+    push r12
+    push r13
+    mov edi, 4096
+    call .Lt_alloc
+    test rax, rax
+    jz .Lt_dk_fail
+    mov rbx, rax
+    xor r12d, r12d
+.Lt_dk_loop:
+    cmp r12, 256
+    jae .Lt_dk_deep
+    call .Lt_key_segment
+    test rax, rax
+    jz .Lt_dk_fail
+    mov rcx, r12
+    shl rcx, 4
+    mov [rbx+rcx], rax
+    mov [rbx+rcx+8], rdx
+    inc r12
+    call .Lt_skip_inline
+    call .Lt_peek
+    cmp rax, 46
+    jne .Lt_dk_done
+    inc qword ptr [rip + sa_toml_pos]
+    jmp .Lt_dk_loop
+.Lt_dk_done:
+    mov rax, rbx
+    mov rdx, r12
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lt_dk_deep:
+    lea rdi, [rip + .Lt_msg_deep]
+    movzx esi, byte ptr [rdi]
+    inc rdi
+    mov edx, 0
+    call .Lt_fail
+    jmp .Lt_dk_fail
+.Lt_dk_fail:
+    xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
+    ret
+# rdi value -> rax table or 0 (fail set)
+.Lt_descend:
+    cmp qword ptr [rdi], 7
+    je .Lt_desc_table
+    cmp qword ptr [rdi], 6
+    jne .Lt_desc_conflict
+    test qword ptr [rdi+56], 1
+    jz .Lt_desc_conflict
+    mov rax, [rdi+40]
+    test rax, rax
+    jz .Lt_desc_empty
+    dec rax
+    mov rcx, [rdi+32]
+    mov rax, [rcx+rax*8]
+    cmp qword ptr [rax], 7
+    jne .Lt_desc_conflict
+    ret
+.Lt_desc_table:
+    mov rax, [rdi+56]
+    shr rax, 8
+    and rax, 255
+    cmp rax, 3
+    je .Lt_desc_inline
+    mov rax, rdi
+    ret
+.Lt_desc_inline:
+    lea rdi, [rip + .Lt_msg_inline]
+    movzx esi, byte ptr [rdi]
+    inc rdi
+    mov edx, 0
+    call .Lt_fail
+    ret
+.Lt_desc_empty:
+    lea rdi, [rip + .Lt_msg_emptyaot]
+    movzx esi, byte ptr [rdi]
+    inc rdi
+    mov edx, 0
+    call .Lt_fail
+    ret
+.Lt_desc_conflict:
+    lea rdi, [rip + .Lt_msg_conflict]
+    movzx esi, byte ptr [rdi]
+    inc rdi
+    mov edx, 0
+    call .Lt_fail
+    ret
+# rdi root, rsi segs, rdx count, rcx flavor -> rax table or 0
+.Lt_navigate:
+    push rbx
+    push r12
+    push r13
+    push r14
+    sub rsp, 8
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov qword ptr [rsp], 0
+.Lt_nav_loop:
+    mov rcx, [rsp]
+    cmp rcx, r13
+    jae .Lt_nav_done
+    shl rcx, 4
+    mov rdi, rbx
+    mov rsi, [r12+rcx]
+    mov rdx, [r12+rcx+8]
+    call .Lt_find_entry
+    test rax, rax
+    jz .Lt_nav_create
+    mov rdi, [rax+16]
+    call .Lt_descend
+    test rax, rax
+    jz .Lt_nav_fail
+    mov rbx, rax
+    jmp .Lt_nav_next
+.Lt_nav_create:
+    mov rdi, r14
+    call .Lt_new_table
+    test rax, rax
+    jz .Lt_nav_fail
+    mov rcx, [rsp]
+    shl rcx, 4
+    mov rdi, rbx
+    mov rsi, [r12+rcx]
+    mov rdx, [r12+rcx+8]
+    mov rcx, rax
+    push rax
+    call .Lt_insert_value
+    pop rbx
+    test rax, rax
+    jnz .Lt_nav_fail
+.Lt_nav_next:
+    inc qword ptr [rsp]
+    jmp .Lt_nav_loop
+.Lt_nav_done:
+    mov rax, rbx
+    add rsp, 8
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lt_nav_fail:
+    xor eax, eax
+    add rsp, 8
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+# rdi table, rsi key, rdx keylen, rcx value -> rax 0 ok / -1 fail
+.Lt_insert_value:
+    push rbx
+    push r12
+    push r13
+    push r14
+    sub rsp, 8
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    call .Lt_find_entry
+    test rax, rax
+    jnz .Lt_ins_dup
+    mov edi, 32
+    call .Lt_alloc
+    test rax, rax
+    jz .Lt_ins_fail
+    mov [rsp], rax
+    mov rdi, r12
+    mov rsi, r13
+    call .Lt_dup
+    mov rcx, [rsp]
+    mov [rcx], rax
+    mov [rcx+8], r13
+    mov [rcx+16], r14
+    mov rdi, rbx
+    mov rsi, rcx
+    call .Lt_append
+    xor eax, eax
+    add rsp, 8
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lt_ins_dup:
+    mov rdi, r12
+    mov rsi, r13
+    mov edx, 1
+    call .Lt_fail
+.Lt_ins_fail:
+    mov rax, -1
+    add rsp, 8
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+# rdi ptr, rsi len, rdx cstr ptr, rcx cstr len -> rax 1/0
+.Lt_token_eq:
+    cmp rsi, rcx
+    jne .Lt_te_no
+    xor r8d, r8d
+.Lt_te_loop:
+    cmp r8, rsi
+    jae .Lt_te_yes
+    movzx eax, byte ptr [rdi+r8]
+    movzx r9d, byte ptr [rdx+r8]
+    cmp rax, r9
+    jne .Lt_te_no
+    inc r8
+    jmp .Lt_te_loop
+.Lt_te_yes:
+    mov eax, 1
+    ret
+.Lt_te_no:
+    xor eax, eax
+    ret
+    jmp .Lt_scalar_data_skip
+.Lt_str_true: .ascii "true"
+.Lt_str_false: .ascii "false"
+.Lt_str_inf: .ascii "inf"
+.Lt_str_nan: .ascii "nan"
+.Lt_scalar_data_skip:
+# rdi token, rsi len -> rax 1 if looks like datetime
+.Lt_looks_datetime:
+    cmp rsi, 5
+    jb .Lt_ld_no
+    movzx eax, byte ptr [rdi]
+    sub eax, 48
+    cmp eax, 9
+    ja .Lt_ld_no
+    movzx eax, byte ptr [rdi+1]
+    sub eax, 48
+    cmp eax, 9
+    ja .Lt_ld_no
+    cmp byte ptr [rdi+2], 58
+    je .Lt_ld_yes
+    movzx eax, byte ptr [rdi+2]
+    sub eax, 48
+    cmp eax, 9
+    ja .Lt_ld_no
+    movzx eax, byte ptr [rdi+3]
+    sub eax, 48
+    cmp eax, 9
+    ja .Lt_ld_no
+    cmp byte ptr [rdi+4], 45
+    je .Lt_ld_yes
+.Lt_ld_no:
+    xor eax, eax
+    ret
+.Lt_ld_yes:
+    mov eax, 1
+    ret
+# parse cleaned int: rdi ptr, rsi len -> rax value, rdx 1 ok / 0 fail
+.Lt_parse_int:
+    push rbx
+    push r12
+    push r13
+    push r14
+    sub rsp, 8
+    mov rbx, rdi
+    mov r12, rsi
+    xor r13d, r13d
+    xor r14d, r14d
+    test r12, r12
+    jz .Lt_pi_fail
+    movzx eax, byte ptr [rbx]
+    cmp eax, 43
+    je .Lt_pi_sign
+    cmp eax, 45
+    jne .Lt_pi_base
+    mov r14d, 1
+.Lt_pi_sign:
+    mov r13, 1
+.Lt_pi_base:
+    mov qword ptr [rsp], 10
+    lea rax, [r13+1]
+    cmp rax, r12
+    jae .Lt_pi_digits
+    cmp byte ptr [rbx+r13], 48
+    jne .Lt_pi_digits
+    movzx eax, byte ptr [rbx+r13+1]
+    cmp eax, 120
+    je .Lt_pi_hex
+    cmp eax, 111
+    je .Lt_pi_oct
+    cmp eax, 98
+    je .Lt_pi_bin
+    jmp .Lt_pi_digits
+.Lt_pi_hex:
+    mov qword ptr [rsp], 16
+    add r13, 2
+    jmp .Lt_pi_digits
+.Lt_pi_oct:
+    mov qword ptr [rsp], 8
+    add r13, 2
+    jmp .Lt_pi_digits
+.Lt_pi_bin:
+    mov qword ptr [rsp], 2
+    add r13, 2
+.Lt_pi_digits:
+    cmp r13, r12
+    jae .Lt_pi_fail
+    mov rcx, 0x7FFFFFFFFFFFFFFF
+    test r14, r14
+    jz .Lt_pi_limit
+    mov rcx, 0x8000000000000000
+.Lt_pi_limit:
+    xor r8d, r8d
+.Lt_pi_loop:
+    cmp r13, r12
+    jae .Lt_pi_done
+    movzx eax, byte ptr [rbx+r13]
+    cmp eax, 48
+    jb .Lt_pi_fail
+    cmp eax, 57
+    jbe .Lt_pi_digit
+    cmp eax, 97
+    jb .Lt_pi_upper
+    cmp eax, 102
+    ja .Lt_pi_fail
+    sub eax, 87
+    jmp .Lt_pi_check
+.Lt_pi_upper:
+    cmp eax, 65
+    jb .Lt_pi_fail
+    cmp eax, 70
+    ja .Lt_pi_fail
+    sub eax, 55
+    jmp .Lt_pi_check
+.Lt_pi_digit:
+    sub eax, 48
+.Lt_pi_check:
+    cmp rax, [rsp]
+    jae .Lt_pi_fail
+    mov rdx, rcx
+    sub rdx, rax
+    mov rax, rdx
+    xor edx, edx
+    div qword ptr [rsp]
+    cmp r8, rax
+    ja .Lt_pi_fail
+    movzx eax, byte ptr [rbx+r13]
+    cmp eax, 57
+    jbe .Lt_pi_dval
+    cmp eax, 97
+    jb .Lt_pi_dupper
+    sub eax, 87
+    jmp .Lt_pi_acc
+.Lt_pi_dupper:
+    sub eax, 55
+    jmp .Lt_pi_acc
+.Lt_pi_dval:
+    sub eax, 48
+.Lt_pi_acc:
+    imul r8, [rsp]
+    add r8, rax
+    inc r13
+    jmp .Lt_pi_loop
+.Lt_pi_done:
+    mov rax, r8
+    test r14, r14
+    jz .Lt_pi_ok
+    neg rax
+.Lt_pi_ok:
+    mov edx, 1
+    add rsp, 8
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lt_pi_fail:
+    xor eax, eax
+    xor edx, edx
+    add rsp, 8
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+# parse cleaned float: rdi ptr, rsi len -> rax bits, rdx 1 ok / 0 fail
+.Lt_parse_float:
+    push rbx
+    push r12
+    push r13
+    push r14
+    sub rsp, 24
+    mov rbx, rdi
+    mov r12, rsi
+    xor r13d, r13d
+    mov qword ptr [rsp], 0
+    mov qword ptr [rsp+8], 0
+    test r12, r12
+    jz .Lt_pf_fail
+    movzx eax, byte ptr [rbx]
+    cmp eax, 43
+    je .Lt_pf_sign
+    cmp eax, 45
+    jne .Lt_pf_body
+    mov qword ptr [rsp], 1
+.Lt_pf_sign:
+    mov r13, 1
+.Lt_pf_body:
+    lea rdi, [rbx+r13]
+    mov rsi, r12
+    sub rsi, r13
+    lea rdx, [rip + .Lt_str_inf]
+    mov ecx, 3
+    call .Lt_token_eq
+    test rax, rax
+    jnz .Lt_pf_inf
+    lea rdi, [rbx+r13]
+    mov rsi, r12
+    sub rsi, r13
+    lea rdx, [rip + .Lt_str_nan]
+    mov ecx, 3
+    call .Lt_token_eq
+    test rax, rax
+    jnz .Lt_pf_nan
+    xorpd xmm0, xmm0
+    mov rax, 0x4024000000000000
+    movq xmm2, rax
+    xor r14d, r14d
+.Lt_pf_int:
+    cmp r13, r12
+    jae .Lt_pf_frac_check
+    movzx eax, byte ptr [rbx+r13]
+    sub eax, 48
+    cmp eax, 9
+    ja .Lt_pf_frac_check
+    mulsd xmm0, xmm2
+    cvtsi2sd xmm1, rax
+    addsd xmm0, xmm1
+    inc r13
+    inc r14
+    jmp .Lt_pf_int
+.Lt_pf_frac_check:
+    mov qword ptr [rsp+16], 0
+    cmp r13, r12
+    jae .Lt_pf_exp_check
+    cmp byte ptr [rbx+r13], 46
+    jne .Lt_pf_exp_check
+    inc r13
+.Lt_pf_frac:
+    cmp r13, r12
+    jae .Lt_pf_exp_check
+    movzx eax, byte ptr [rbx+r13]
+    sub eax, 48
+    cmp eax, 9
+    ja .Lt_pf_exp_check
+    mulsd xmm0, xmm2
+    cvtsi2sd xmm1, rax
+    addsd xmm0, xmm1
+    dec qword ptr [rsp+8]
+    inc qword ptr [rsp+16]
+    inc r13
+    jmp .Lt_pf_frac
+.Lt_pf_exp_check:
+    test r14, r14
+    jnz .Lt_pf_exp_go
+    cmp qword ptr [rsp+16], 0
+    je .Lt_pf_fail
+.Lt_pf_exp_go:
+    cmp r13, r12
+    jae .Lt_pf_apply
+    movzx eax, byte ptr [rbx+r13]
+    cmp eax, 101
+    je .Lt_pf_exp
+    cmp eax, 69
+    jne .Lt_pf_fail
+.Lt_pf_exp:
+    inc r13
+    xor r14d, r14d
+    cmp r13, r12
+    jae .Lt_pf_fail
+    movzx eax, byte ptr [rbx+r13]
+    cmp eax, 43
+    je .Lt_pf_exp_sign
+    cmp eax, 45
+    jne .Lt_pf_exp_digits
+    mov r14d, 1
+.Lt_pf_exp_sign:
+    inc r13
+.Lt_pf_exp_digits:
+    xor ecx, ecx
+    xor edx, edx
+.Lt_pf_exp_loop:
+    cmp r13, r12
+    jae .Lt_pf_exp_done
+    movzx eax, byte ptr [rbx+r13]
+    sub eax, 48
+    cmp eax, 9
+    ja .Lt_pf_fail
+    imul rcx, rcx, 10
+    add rcx, rax
+    cmp rcx, 10000
+    jbe .Lt_pf_exp_next
+    mov rcx, 10000
+.Lt_pf_exp_next:
+    inc r13
+    inc rdx
+    jmp .Lt_pf_exp_loop
+.Lt_pf_exp_done:
+    test rdx, rdx
+    jz .Lt_pf_fail
+    test r14, r14
+    jnz .Lt_pf_exp_neg
+    add [rsp+8], rcx
+    jmp .Lt_pf_apply
+.Lt_pf_exp_neg:
+    sub [rsp+8], rcx
+.Lt_pf_apply:
+    cmp r13, r12
+    jne .Lt_pf_fail
+    mov rcx, [rsp+8]
+    cmp rcx, 400
+    jle .Lt_pf_apply_lo
+    mov rcx, 400
+.Lt_pf_apply_lo:
+    cmp rcx, -400
+    jge .Lt_pf_apply_loop
+    mov rcx, -400
+.Lt_pf_apply_loop:
+    test rcx, rcx
+    jz .Lt_pf_sign_apply
+    jns .Lt_pf_mul
+    divsd xmm0, xmm2
+    inc rcx
+    jmp .Lt_pf_apply_loop
+.Lt_pf_mul:
+    mulsd xmm0, xmm2
+    dec rcx
+    jmp .Lt_pf_apply_loop
+.Lt_pf_sign_apply:
+    cmp qword ptr [rsp], 0
+    je .Lt_pf_bits
+    mov rax, 0x8000000000000000
+    movq xmm1, rax
+    xorpd xmm0, xmm1
+.Lt_pf_bits:
+    movq rax, xmm0
+    mov edx, 1
+    add rsp, 24
+    pop r14
+    pop r13
+    pop r12
+    pop rbx"#;

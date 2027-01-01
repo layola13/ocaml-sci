@@ -1,0 +1,922 @@
+// sart round17 line5 regen: sa_front::flattener piece 2/7
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap::Trap;
+use sa_base::{trap, util};
+use std::collections::HashMap;
+
+// known: None unknown / Some(true) present / Some(false) absent.
+pub fn collect_macros(ctx: &mut Ctx, known: Option<bool>,
+                      lines: Vec<Line>) -> Vec<Line> {
+    if known == Some(false) { return lines; }
+    if known.is_none() {
+        let mut any = false;
+        let mut i: usize = 0;
+        while i < lines.len() {
+            if starts_word(&lines[i].text, sa_base::__INTERN_1578) { any = true; }
+            i += 1;
+        }
+        if !any { return lines; }
+    }
+    let mut out: Vec<Line> = Vec::new();
+    let n = lines.len() as i64;
+    let mut i: i64 = 0;
+    while i < n {
+        let ln = lines[i as usize].clone();
+        if starts_word(&ln.text, sa_base::__INTERN_1578) {
+            let t = trim(&ln.text);
+            let rest0 = trim(&sub(&t, 7, slen(&t)));
+            let mut rest = String::new();
+            let mut ci: i64 = 0;
+            while ci < slen(&rest0) {
+                let c = byte_at(&rest0, ci);
+                rest.push(if c == b',' { ' ' } else { c as char });
+                ci += 1;
+            }
+            let toks = util::split_ws(&rest);
+            if toks.is_empty() {
+                trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                         "[MACRO] requires a name");
+            }
+            let name = toks[0].clone();
+            let params_raw = util::drop(1, &toks);
+            let params = util::map(&|p: &String| strip_macro_param(p),
+                                   &params_raw);
+            let mut body: Vec<String> = Vec::new();
+            let mut closed = false;
+            i += 1;
+            while i < n && !closed {
+                let bl = lines[i as usize].clone();
+                let bt = trim(&bl.text);
+                if bt == sa_base::__INTERN_1771 {
+                    closed = true;
+                } else if starts_word(&bt, sa_base::__INTERN_1578) {
+                    trap_msg(Trap::Forbidden_syntax, &bl.file, bl.lineno,
+                             "nested [MACRO] definition");
+                } else {
+                    body.push(bl.text.clone());
+                }
+                i += 1;
+            }
+            if !closed {
+                trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                         "unterminated [MACRO] (missing [END_MACRO])");
+            }
+            let new_mac = MacroDef {
+                mparams: params, mlen: body.len() as i64,
+                mbody: body, mpct_lhs: None,
+            };
+            match ctx.macros.get(&name) {
+                Some(old) => {
+                    if old.mparams != new_mac.mparams
+                        || old.mbody != new_mac.mbody {
+                        trap_msg(Trap::Duplicate_def, &ln.file, ln.lineno,
+                                 &format!("duplicate macro '{}'", name));
+                    }
+                }
+                None => { ctx.macros.insert(name, new_mac); }
+            }
+        } else {
+            out.push(ln);
+            i += 1;
+        }
+    }
+    out
+}
+
+// ---------------- #def dictionary ----------------
+pub fn parse_int_digit(hex: bool, c: u8) -> i64 {
+    if c >= b'0' && c <= b'9' { (c - b'0') as i64 }
+    else if hex && c >= b'a' && c <= b'f' { 10 + (c - b'a') as i64 }
+    else if hex && c >= b'A' && c <= b'F' { 10 + (c - b'A') as i64 }
+    else { -1 }
+}
+pub fn parse_int_go64(s: &str, i0: i64, n: i64, hex: bool,
+                      acc0: i64) -> Option<i64> {
+    let mut i = i0;
+    let mut acc = acc0;
+    while i < n {
+        let c = byte_at(s, i);
+        if c == b'_' {
+            i += 1;
+        } else {
+            let d = parse_int_digit(hex, c);
+            if d < 0 { return None; }
+            acc = acc.wrapping_mul(if hex { 16 } else { 10 }).wrapping_add(d);
+            i += 1;
+        }
+    }
+    Some(acc)
+}
+pub fn parse_int_go(s: &str, i0: i64, n: i64, hex: bool,
+                    limit: i64, acc0: i64) -> Option<i64> {
+    let mut i = i0;
+    let mut acc = acc0;
+    while i < n {
+        let c = byte_at(s, i);
+        if c == b'_' {
+            i += 1;
+        } else {
+            let d = parse_int_digit(hex, c);
+            if d < 0 { return None; }
+            if acc > limit {
+                return parse_int_go64(s, i, n, hex, acc);
+            }
+            acc = acc * (if hex { 16 } else { 10 }) + d;
+            i += 1;
+        }
+    }
+    Some(acc)
+}
+pub fn parse_int_slice_exact(s: &str, lo: i64, hi: i64) -> Option<i64> {
+    if lo >= hi { return None; }
+    let (neg, start) = if byte_at(s, lo) == b'-' {
+        (true, lo + 1)
+    } else if byte_at(s, lo) == b'+' {
+        (false, lo + 1)
+    } else { (false, lo) };
+    let hex = start + 1 < hi && byte_at(s, start) == b'0'
+        && (byte_at(s, start + 1) == b'x' || byte_at(s, start + 1) == b'X');
+    let i0 = if hex { start + 2 } else { start };
+    if i0 >= hi || parse_int_digit(hex, byte_at(s, i0)) < 0 { return None; }
+    // OCaml max_int is 63-bit; wrapping i64 result identical either way.
+    let limit = (i64::MAX - 15) / (if hex { 16 } else { 10 });
+    match parse_int_go(s, i0, hi, hex, limit, 0) {
+        Some(v) => Some(if neg { v.wrapping_neg() } else { v }),
+        None => None,
+    }
+}
+pub fn parse_int_slice(s: &str, lo0: i64, hi0: i64) -> Option<i64> {
+    let mut lo = lo0;
+    let mut hi = hi0;
+    while lo < hi && is_trim_ws(byte_at(s, lo)) { lo += 1; }
+    while hi > lo0 && is_trim_ws(byte_at(s, hi - 1)) { hi -= 1; }
+    parse_int_slice_exact(s, lo, hi)
+}
+pub fn is_trim_ws(c: u8) -> bool {
+    c == b' ' || c == b'\t' || c == b'\n' || c == b'\r' || c == 0x0c
+}
+pub fn parse_int_token(s: &str) -> Option<i64> {
+    parse_int_slice(s, 0, slen(s))
+}
+
+// eval_def_expr: recursive descent; pos threaded as &mut i64 (was ref).
+pub fn def_fail(file: &str, lineno: i64, msg: &str) -> ! {
+    trap_msg(Trap::Forbidden_syntax, file, lineno,
+             &format!("#def evaluation: {}", msg))
+}
+pub fn def_skip_ws(s: &str, pos: &mut i64) {
+    let n = slen(s);
+    while *pos < n && (byte_at(s, *pos) == b' ' || byte_at(s, *pos) == b'\t') {
+        *pos += 1;
+    }
+}
+pub fn def_peek(s: &str, pos: &mut i64) -> Option<u8> {
+    def_skip_ws(s, pos);
+    if *pos < slen(s) { Some(byte_at(s, *pos)) } else { None }
+}
+pub fn def_parse_expr(file: &str, lineno: i64, defs: &HashMap<String, i64>,
+                  s: &str, pos: &mut i64, depth: i64) -> i64 {
+    if depth > 32 { def_fail(file, lineno, "expression too deep"); }
+    let mut acc = def_parse_term(file, lineno, defs, s, pos, depth);
+    loop {
+        match def_peek(s, pos) {
+            Some(b'+') => {
+                *pos += 1;
+                acc = acc.wrapping_add(
+                    def_parse_term(file, lineno, defs, s, pos, depth));
+            }
+            Some(b'-') => {
+                *pos += 1;
+                acc = acc.wrapping_sub(
+                    def_parse_term(file, lineno, defs, s, pos, depth));
+            }
+            _ => return acc,
+        }
+    }
+}
+pub fn def_parse_term(file: &str, lineno: i64, defs: &HashMap<String, i64>,
+                  s: &str, pos: &mut i64, depth: i64) -> i64 {
+    let mut acc = def_parse_factor(file, lineno, defs, s, pos, depth);
+    loop {
+        match def_peek(s, pos) {
+            Some(b'*') => {
+                *pos += 1;
+                acc = acc.wrapping_mul(
+                    def_parse_factor(file, lineno, defs, s, pos, depth));
+            }
+            _ => return acc,
+        }
+    }
+}
+pub fn def_parse_factor(file: &str, lineno: i64, defs: &HashMap<String, i64>,
+                    s: &str, pos: &mut i64, depth: i64) -> i64 {
+    let n = slen(s);
+    match def_peek(s, pos) {
+        Some(b'-') => {
+            *pos += 1;
+            def_parse_factor(file, lineno, defs, s, pos, depth + 1)
+                .wrapping_neg()
+        }
+        Some(b'+') => {
+            *pos += 1;
+            def_parse_factor(file, lineno, defs, s, pos, depth + 1)
+        }
+        Some(b'(') => {
+            *pos += 1;
+            let v = def_parse_expr(file, lineno, defs, s, pos, depth + 1);
+            match def_peek(s, pos) {
+                Some(b')') => { *pos += 1; v }
+                _ => def_fail(file, lineno, "missing ) in #def expression"),
+            }
+        }
+        Some(c) if util::is_ident_start(c) => {
+            let start = *pos;
+            while *pos < n && util::is_ident_char(byte_at(s, *pos)) {
+                *pos += 1;
+            }
+            let name = sub(s, start, *pos);
+            match defs.get(&name) {
+                Some(v) => *v,
+                None => def_fail(file, lineno,
+                                 &format!("undefined name '{}'", name)),
+            }
+        }
+        Some(_) => {
+            let start = *pos;
+            while *pos < n && util::is_ident_char(byte_at(s, *pos)) {
+                *pos += 1;
+            }
+            let tok = sub(s, start, *pos);
+            match parse_int_token(&tok) {
+                Some(v) => v,
+                None => def_fail(file, lineno,
+                                 &format!("bad literal '{}'", tok)),
+            }
+        }
+        None => def_fail(file, lineno, "unexpected end of #def expression"),
+    }
+}
+pub fn eval_def_expr(file: &str, lineno: i64,
+                     defs: &HashMap<String, i64>, s: &str) -> i64 {
+    let mut pos: i64 = 0;
+    let v = def_parse_expr(file, lineno, defs, s, &mut pos, 0);
+    match def_peek(s, &mut pos) {
+        None => v,
+        Some(c) => def_fail(file, lineno,
+                            &format!("unexpected character '{}'", c as char)),
+    }
+}
+
+pub fn register_def(ctx: &mut Ctx, ln: &Line, t: &str) {
+    let rest = trim(&sub(t, 4, slen(t)));
+    let (name0, expr_opt) = util::split_once_outside_quotes(&rest, b'=');
+    match expr_opt {
+        Some(expr) => {
+            let name = trim(&name0);
+            if !util::is_ident(&name) {
+                trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                         &format!("invalid #def name '{}'", name));
+            }
+            let v = eval_def_expr(&ln.file, ln.lineno, &ctx.defs, &trim(&expr));
+            match ctx.defs.get(&name) {
+                Some(old) if *old != v => {
+                    trap_msg(Trap::Duplicate_def, &ln.file, ln.lineno,
+                             &format!("#def {} redefined with a different value", name));
+                }
+                _ => { ctx.defs.insert(name, v); }
+            }
+        }
+        None => {
+            trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                     "#def requires NAME = expression");
+        }
+    }
+}
+
+pub fn collect_defs(ctx: &mut Ctx, known: Option<bool>,
+                    lines: Vec<Line>) -> Vec<Line> {
+    if known == Some(false) { return lines; }
+    if known.is_none() {
+        let mut any = false;
+        let mut i: usize = 0;
+        while i < lines.len() {
+            if starts_word(&lines[i].text, sa_base::__INTERN_2150) { any = true; }
+            i += 1;
+        }
+        if !any { return lines; }
+    }
+    let mut out = line_buf_create();
+    let mut i: usize = 0;
+    while i < lines.len() {
+        let ln = lines[i].clone();
+        if first_non_ws(&ln.text) == b'#' && starts_word(&ln.text, sa_base::__INTERN_2150) {
+            register_def(ctx, &ln, &trim(&ln.text));
+        } else {
+            line_buf_push(&mut out, ln);
+        }
+        i += 1;
+    }
+    line_buf_to_list(&mut out)
+}
+
+// (first-char, length) gate; recomputed (cache dropped, see header).
+pub fn def_gate(ctx: &Ctx) -> Vec<u8> {
+    let mut gate: Vec<u8> = Vec::new();
+    let mut i: i64 = 0;
+    while i < 256 * 128 { gate.push(0); i += 1; }
+    for (name, _) in ctx.defs.iter() {
+        let n = slen(name);
+        if n > 0 {
+            let idx = (byte_at(name, 0) as i64) * 128
+                + (if n < 127 { n } else { 127 });
+            gate[idx as usize] = 1;
+        }
+    }
+    gate
+}
+pub fn def_gate_hit(gate: &Vec<u8>, text: &str, start: i64, len: i64) -> bool {
+    len > 0
+        && gate[((byte_at(text, start) as i64) * 128
+                 + (if len < 127 { len } else { 127 })) as usize] == 1
+}
+
+pub fn fold_defs(ctx: &Ctx, text: &str) -> String {
+    if ctx.defs.is_empty() { return String::from(text); }
+    let gate = def_gate(ctx);
+    let n = slen(text);
+    let mut b: Option<Vec<u8>> = None;
+    let mut in_q = false;
+    let mut esc = false;
+    let mut i: i64 = 0;
+    while i < n {
+        let c = byte_at(text, i);
+        if esc {
+            match &mut b { Some(buf) => buf.push(c), None => {} }
+            esc = false;
+            i += 1;
+        } else if c == b'\\' && in_q {
+            match &mut b { Some(buf) => buf.push(c), None => {} }
+            esc = true;
+            i += 1;
+        } else if c == b'"' {
+            match &mut b { Some(buf) => buf.push(c), None => {} }
+            in_q = !in_q;
+            i += 1;
+        } else if !in_q && util::is_ident_start(c) {
+            let start = i;
+            let mut j = i;
+            while j < n && (util::is_ident_char(byte_at(text, j))
+                            || byte_at(text, j) == b'.') {
+                j += 1;
+            }
+            let mut endpos = j;
+            while endpos > start && byte_at(text, endpos - 1) == b'.' {
+                endpos -= 1;
+            }
+            let tok_len = endpos - start;
+            let found: Option<i64> = if def_gate_hit(&gate, text, start, tok_len) {
+                match ctx.defs.get(&sub(text, start, endpos)) {
+                    Some(v) => Some(*v),
+                    None => None,
+                }
+            } else { None };
+            let sep = if endpos < n { byte_at(text, endpos) } else { b' ' };
+            match found {
+                Some(v) => {
+                    if b.is_none() { b = Some(Vec::new()); }
+                    match &mut b {
+                        Some(buf) => {
+                            if buf.is_empty() && start > 0 {
+                                buf.extend_from_slice(sub(text, 0, start).as_bytes());
+                            }
+                            buf.extend_from_slice(format!("{}", v).as_bytes());
+                            buf.push(sep);
+                        }
+                        None => {}
+                    }
+                }
+                None => {
+                    match &mut b {
+                        Some(buf) => {
+                            buf.extend_from_slice(sub(text, start, endpos).as_bytes());
+                            buf.push(sep);
+                        }
+                        None => {}
+                    }
+                }
+            }
+            i = endpos + 1;
+            if endpos >= n { i = n; }
+        } else {
+            match &mut b { Some(buf) => buf.push(c), None => {} }
+            i += 1;
+        }
+    }
+    match b { Some(buf) => byte_string(buf),
+              None => String::from(text) }
+}
+
+// ---------------- value / operand parsing ----------------
+pub fn hex2_val(s: &str, i: i64) -> Option<u8> {
+    // OCaml int_of_string ("0x"^hex) then Char.chr: rejects >255 / bad digit.
+    let d1 = parse_int_digit(true, byte_at(s, i));
+    let d2 = parse_int_digit(true, byte_at(s, i + 1));
+    if d1 < 0 || d2 < 0 { None } else { Some((d1 * 16 + d2) as u8) }
+}
+// Raw-byte String construction (round8 thread5 hex fix): OCaml
+// strings are byte strings; rattle push(char) UTF-8 encodes, which
+// double-encoded every byte >= 128 from hex:/utf8: literals.
+pub fn byte_string(v: Vec<u8>) -> String {
+    unsafe { String::from_utf8_unchecked(v) }
+}
+
+pub fn decode_string_literal(file: &str, lineno: i64, s: &str) -> String {
+    let n = slen(s);
+    if n < 2 || byte_at(s, 0) != b'"' || byte_at(s, n - 1) != b'"' {
+        trap_msg(Trap::Forbidden_syntax, file, lineno,
+                 "expected a quoted string literal");
+    }
+    let mut b: Vec<u8> = Vec::new();
+    let mut i: i64 = 1;
+    while i < n - 1 {
+        let c = byte_at(s, i);
+        if c == b'\\' && i + 1 < n - 1 {
+            let e = byte_at(s, i + 1);
+            match e {
+                b'n' => { b.push(b'\n'); i += 2; }
+                b't' => { b.push(b'\t'); i += 2; }
+                b'r' => { b.push(b'\r'); i += 2; }
+                b'0' => { b.push(0); i += 2; }
+                b'\\' => { b.push(b'\\'); i += 2; }
+                b'"' => { b.push(b'"'); i += 2; }
+                b'x' if i + 3 < n => {
+                    match hex2_val(s, i + 2) {
+                        Some(v) => b.push(v),
+                        None => b.push(e),
+                    }
+                    i += 4;
+                }
+                _ => { b.push(e); i += 2; }
+            }
+        } else {
+            b.push(c);
+            i += 1;
+        }
+    }
+    byte_string(b)
+}
+pub fn decode_escape_bytes(file: &str, lineno: i64, s: &str) -> String {
+    let n = slen(s);
+    let mut b: Vec<u8> = Vec::new();
+    let mut i: i64 = 0;
+    while i < n {
+        let c = byte_at(s, i);
+        if c == b'\\' && i + 1 < n {
+            let e = byte_at(s, i + 1);
+            match e {
+                b'n' => { b.push(b'\n'); i += 2; }
+                b't' => { b.push(b'\t'); i += 2; }
+                b'r' => { b.push(b'\r'); i += 2; }
+                b'0' => { b.push(0); i += 2; }
+                b'\\' => { b.push(b'\\'); i += 2; }
+                b'x' if i + 3 < n => {
+                    match hex2_val(s, i + 2) {
+                        Some(v) => b.push(v),
+                        None => {
+                            trap_msg(Trap::Forbidden_syntax, file, lineno,
+                                     "invalid \\x escape in hex literal");
+                        }
+                    }
+                    i += 4;
+                }
+                _ => { b.push(e); i += 2; }
+            }
+        } else {
+            b.push(c);
+            i += 1;
+        }
+    }
+    byte_string(b)
+}
+
+pub fn is_int_pattern(s0: &str) -> bool {
+    let s = trim(s0);
+    let n = slen(&s);
+    if n == 0 { return false; }
+    let start = if byte_at(&s, 0) == b'-' || byte_at(&s, 0) == b'+' {
+        1
+    } else { 0 };
+    if start >= n { return false; }
+    let hex = start + 1 < n && byte_at(&s, start) == b'0'
+        && (byte_at(&s, start + 1) == b'x' || byte_at(&s, start + 1) == b'X');
+    let i0 = if hex { start + 2 } else { start };
+    if i0 >= n { return false; }
+    let mut ok = true;
+    let mut any_digit = false;
+    let mut i = i0;
+    while i < n {
+        let c = byte_at(&s, i);
+        if c >= b'0' && c <= b'9' { any_digit = true; }
+        else if hex && ((c >= b'a' && c <= b'f') || (c >= b'A' && c <= b'F')) {
+            any_digit = true;
+        }
+        else if c == b'_' {}
+        else { ok = false; }
+        i += 1;
+    }
+    ok && any_digit
+}
+
+pub fn parse_value(ctx: &Ctx, tok0: &str, file: &str, lineno: i64) -> Value {
+    let tok = util::trim_fast(tok0);
+    if tok.is_empty() {
+        trap_msg(Trap::Forbidden_syntax, file, lineno, "empty operand");
+    }
+    if byte_at(&tok, 0) == b'"' {
+        return Value::Text_lit(decode_string_literal(file, lineno, &tok));
+    }
+    if (util::starts_with(&tok, "&") || util::starts_with(&tok, "*"))
+        && util::is_ident(&trim(&sub(&tok, 1, slen(&tok)))) {
+        let nm = trim(&sub(&tok, 1, slen(&tok)));
+        if ctx.consts.contains_key(&nm) {
+            return Value::Const_ref(nm);
+        }
+        return Value::Reg(nm);
+    }
+    let mut has_ws = false;
+    let mut i: i64 = 0;
+    while i < slen(&tok) {
+        if byte_at(&tok, i) == b' ' || byte_at(&tok, i) == b'\t' {
+            has_ws = true;
+        }
+        i += 1;
+    }
+    let tok2 = if !has_ws {
+        tok.clone()
+    } else {
+        let toks = util::split_ws(&tok);
+        if toks.len() == 3 && (toks[1] == sa_base::__INTERN_1920 || toks[1] == "to") {
+            toks[0].clone()
+        } else {
+            tok.clone()
+        }
+    };
+    parse_value_atom(ctx, &tok2, file, lineno)
+}
+pub fn parse_value_atom(ctx: &Ctx, tok: &str, file: &str,
+                        lineno: i64) -> Value {
+    if byte_at(tok, 0) == b'"' {
+        return Value::Text_lit(decode_string_literal(file, lineno, tok));
+    }
+    if util::is_ident(tok) {
+        if ctx.consts.contains_key(tok) {
+            return Value::Const_ref(String::from(tok));
+        }
+        return Value::Reg(String::from(tok));
+    }
+    if is_int_pattern(tok) {
+        match parse_int_token(tok) {
+            Some(v) => return Value::Imm(v),
+            None => {
+                trap_msg(Trap::Forbidden_syntax, file, lineno,
+                         &format!("bad integer literal '{}'", tok));
+            }
+        }
+    }
+    // OCaml float_of_string; Rust parse is close (no hex-float/underscore).
+    match tok.parse::<f64>() {
+        Ok(f) => Value::Float_lit(f),
+        Err(_) => Value::Text_lit(String::from(tok)),
+    }
+}
+
+pub fn parse_base_offset(tok0: &str, file: &str,
+                         lineno: i64) -> (String, i64) {
+    let tok = trim(tok0);
+    let n = slen(&tok);
+    let mut base_end: i64 = 0;
+    while base_end < n && util::is_ident_char(byte_at(&tok, base_end)) {
+        base_end += 1;
+    }
+    if base_end == 0 || !util::is_ident_start(byte_at(&tok, 0)) {
+        trap_msg(Trap::Forbidden_syntax, file, lineno,
+                 &format!("invalid base operand '{}'", tok));
+    }
+    let base = sub(&tok, 0, base_end);
+    let mut idx = base_end;
+    while idx < n && (byte_at(&tok, idx) == b' ' || byte_at(&tok, idx) == b'\t') {
+        idx += 1;
+    }
+    if idx >= n { return (base, 0); }
+    let c = byte_at(&tok, idx);
+    if c != b'+' && c != b'-' {
+        trap_msg(Trap::Forbidden_syntax, file, lineno,
+                 &format!("invalid base+offset '{}'", tok));
+    }
+    let offs = trim(&sub(&tok, idx + 1, n));
+    let signed = if c == b'-' { concat2("-", &offs) } else { offs.clone() };
+    match parse_int_token(&signed) {
+        Some(v) => (base, v),
+        None => trap_msg(Trap::Forbidden_syntax, file, lineno,
+            &format!("offset '{}' is not a constant (#def or integer expected; use ptr_add for register offsets)", offs)),
+    }
+}
+
+pub fn dummy_inst() -> Instruction {
+    Instruction { body: Body::Early_return, source_line: 0,
+                  expanded_line: 0, upstream: None,
+                  origin_file: String::new(), raw_text: String::new(),
+                  from_macro: false }
+}
+
+pub fn append_inst(ctx: &mut Ctx, ln: &Line, body: Body, raw: &str) {
+    ctx.expanded_counter += 1;
+    let inst = Instruction {
+        body: body,
+        source_line: ln.lineno,
+        expanded_line: ctx.expanded_counter,
+        upstream: ctx.pending_upstream.clone(),
+        origin_file: ln.file.clone(),
+        raw_text: String::from(raw), // r10: DCE reads it
+        from_macro: ctx.macro_depth > 0,
+    };
+    ctx.pending_upstream = None;
+    ctx.inst_buf.push(inst);
+    ctx.inst_count += 1;
+}
+
+pub fn parse_ty(tok: &str, file: &str, lineno: i64) -> PrimType {
+    match parse_nominal_type(tok) {
+        Ok((ty, _)) => ty,
+        Err(_) => trap_msg(Trap::Unsupported_type, file, lineno,
+                           &format!("unsupported type '{}'", trim(tok))),
+    }
+}
+pub fn check_atomic_ty(ty: PrimType, file: &str, lineno: i64) -> PrimType {
+    match ty {
+        PrimType::I1 | PrimType::I8 | PrimType::I16 | PrimType::I32
+        | PrimType::I64 | PrimType::U8 | PrimType::U16 | PrimType::U32
+        | PrimType::U64 | PrimType::Ptr => ty,
+        PrimType::Void | PrimType::F32 | PrimType::F64
+        | PrimType::Blob_handle | PrimType::V128 => {
+            trap_msg(Trap::Unsupported_type, file, lineno,
+                &format!("atomic value type '{}' is not supported (integer or ptr only)",
+                         prim_type_name(ty)))
+        }
+    }
+}
+pub fn parse_atomic_ty(tok: &str, file: &str, lineno: i64) -> PrimType {
+    check_atomic_ty(parse_ty(tok, file, lineno), file, lineno)
+}
+
+pub fn split_as_type(toks: &Vec<String>) -> (Vec<String>, Option<String>) {
+    // OCaml find_rev: first [as|to, ty] suffix scanning from head of
+    // tails == the LAST as/to that is second-from-end; only exact
+    // trailing pair matches, so this is just a trailing-pair check.
+    let n = toks.len();
+    if n >= 2 && (toks[n - 2] == sa_base::__INTERN_1920 || toks[n - 2] == "to") {
+        (util::take((n - 2) as i64, toks), Some(toks[n - 1].clone()))
+    } else {
+        (toks.clone(), None)
+    }
+}
+pub fn split_ordering_suffix(toks: &Vec<String>)
+    -> (Vec<String>, Vec<String>) {
+    let mut acc: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    while i < toks.len() {
+        if parse_ordering(&toks[i]).is_some() {
+            return (acc, util::drop(i as i64, toks));
+        }
+        acc.push(toks[i].clone());
+        i += 1;
+    }
+    (acc, Vec::new())
+}
+
+pub fn parse_call_args(ctx: &Ctx, args_text0: &str, file: &str,
+                       lineno: i64) -> Vec<CallArg> {
+    let args_text = trim(args_text0);
+    if args_text.is_empty() { return Vec::new(); }
+    let raws = util::split_top_level(&args_text, b',');
+    let mut out: Vec<CallArg> = Vec::new();
+    let mut i: usize = 0;
+    while i < raws.len() {
+        let raw = trim(&raws[i]);
+        let mut_borrow = starts_word(&raw, "&mut");
+        let (acap, rest) = if mut_borrow {
+            (Cap::Borrow, trim(&sub(&raw, 4, slen(&raw))))
+        } else if util::starts_with(&raw, "&") {
+            (Cap::Borrow, trim(&sub(&raw, 1, slen(&raw))))
+        } else if util::starts_with(&raw, "^") {
+            (Cap::Move, trim(&sub(&raw, 1, slen(&raw))))
+        } else if util::starts_with(&raw, "*") {
+            (Cap::Raw, trim(&sub(&raw, 1, slen(&raw))))
+        } else {
+            (Cap::By_value, raw.clone())
+        };
+        let aval = if acap == Cap::Borrow && util::is_ident(&rest)
+            && ctx.consts.contains_key(&rest) {
+            Value::Const_ref(rest.clone())
+        } else {
+            parse_value(ctx, &rest, file, lineno)
+        };
+        out.push(CallArg { acap: acap, aval: aval });
+        i += 1;
+    }
+    out
+}
+
+pub fn find_matching_paren(s: &str, open_idx: i64) -> Option<i64> {
+    let n = slen(s);
+    let mut depth: i64 = 0;
+    let mut in_q = false;
+    let mut esc = false;
+    let mut i = open_idx;
+    while i < n {
+        let c = byte_at(s, i);
+        if esc {
+            esc = false;
+        } else if c == b'\\' && in_q {
+            esc = true;
+        } else if c == b'"' {
+            in_q = !in_q;
+        } else if !in_q && c == b'(' {
+            depth += 1;
+        } else if !in_q && c == b')' {
+            depth -= 1;
+            if depth == 0 { return Some(i); }
+        }
+        i += 1;
+    }
+    None
+}
+
+pub fn parse_call_rhs(ctx: &Ctx, rhs0: &str, file: &str, lineno: i64)
+    -> (Value, Vec<CallArg>, Option<String>) {
+    let rhs = trim(rhs0);
+    let indirect = util::starts_with(&rhs, sa_base::__INTERN_371);
+    let kw = if indirect { sa_base::__INTERN_371 } else { sa_base::__INTERN_1094 };
+    if !starts_word(&rhs, kw) {
+        trap_msg(Trap::Forbidden_syntax, file, lineno,
+                 &format!("expected '{} ...'", kw));
+    }
+    let rest = trim(&sub(&rhs, slen(kw), slen(&rhs)));
+    // NOTE: OCaml starts this scan with esc=true (go 0 false true):
+    // first char is treated as escaped. Preserved verbatim.
+    let mut open_idx: Option<i64> = None;
+    {
+        let n = slen(&rest);
+        let mut in_q = false;
+        let mut esc = true;
+        let mut i: i64 = 0;
+        while i < n && open_idx.is_none() {
+            let c = byte_at(&rest, i);
+            if esc { esc = false; }
+            else if c == b'\\' && in_q { esc = true; }
+            else if c == b'"' { in_q = !in_q; }
+            else if c == b'(' && !in_q { open_idx = Some(i); }
+            i += 1;
+        }
+    }
+    let oi = match open_idx {
+        Some(v) => v,
+        None => trap_msg(Trap::Forbidden_syntax, file, lineno,
+                         "call requires an argument list"),
+    };
+    let close = match find_matching_paren(&rest, oi) {
+        Some(c) => c,
+        None => trap_msg(Trap::Forbidden_syntax, file, lineno,
+                         "unbalanced parentheses in call"),
+    };
+    let callee_text = trim(&sub(&rest, 0, oi));
+    let args_text = sub(&rest, oi + 1, close);
+    let tail = trim(&sub(&rest, close + 1, slen(&rest)));
+    let carried_sig: Option<String> = if indirect && !tail.is_empty() {
+        let t = if util::starts_with(&tail, ":") {
+            trim(&sub(&tail, 1, slen(&tail)))
+        } else { tail.clone() };
+        let t = if slen(&t) >= 2 && byte_at(&t, 0) == b'('
+            && byte_at(&t, slen(&t) - 1) == b')' {
+            sub(&t, 1, slen(&t) - 1)
+        } else { t };
+        Some(trim(&t))
+    } else { None };
+    let args = parse_call_args(ctx, &args_text, file, lineno);
+    if indirect {
+        let fnv = if util::is_ident(&callee_text) {
+            if ctx.consts.contains_key(&callee_text) {
+                Value::Const_ref(callee_text.clone())
+            } else {
+                Value::Reg(callee_text.clone())
+            }
+        } else {
+            parse_value(ctx, &callee_text, file, lineno)
+        };
+        (fnv, args, carried_sig)
+    } else {
+        let fname = if util::starts_with(&callee_text, "@") {
+            sub(&callee_text, 1, slen(&callee_text))
+        } else { callee_text.clone() };
+        if !util::is_ident(&fname) && !util::starts_with(&fname, "\"") {
+            trap_msg(Trap::Forbidden_syntax, file, lineno,
+                     &format!("invalid callee '{}'", callee_text));
+        }
+        (Value::Reg(fname), args, carried_sig)
+    }
+}
+
+pub fn value_of_text(ctx: &Ctx, tok: &str, file: &str, lineno: i64) -> Value {
+    parse_value(ctx, tok, file, lineno)
+}
+
+// ---------------- function headers ----------------
+pub fn parse_param(frag0: &str, file: &str, lineno: i64) -> Param {
+    let frag = trim(frag0);
+    if frag.is_empty() {
+        trap_msg(Trap::Forbidden_syntax, file, lineno, "empty parameter");
+    }
+    let (pcap, rest) = parse_cap_prefix(&frag);
+    let (nm0, ty_opt) = util::split_once_outside_quotes(&rest, b':');
+    match ty_opt {
+        None => trap_msg(Trap::Forbidden_syntax, file, lineno,
+                         "parameter requires ': type'"),
+        Some(ty_text0) => {
+            let nm = trim(&nm0);
+            if !util::is_ident(&nm) {
+                trap_msg(Trap::Forbidden_syntax, file, lineno,
+                         &format!("invalid parameter name '{}'", nm));
+            }
+            let ty_text = trim(&ty_text0);
+            match parse_nominal_type(&ty_text) {
+                Ok((ty, nominal)) => Param { pname: nm, pty: ty,
+                                             pcap: pcap, pnominal: nominal },
+                Err(_) => trap_msg(Trap::Unsupported_type, file, lineno,
+                    &format!("unsupported parameter type '{}'", ty_text)),
+            }
+        }
+    }
+}
+
+pub fn header_kind_of_prefix(t: &str) -> Option<(FuncKind, &'static str)> {
+    if starts_word(t, sa_base::__INTERN_2156) {
+        Some((FuncKind::Ffi_wrapper, sa_base::__INTERN_2156))
+    } else if starts_word(t, "@extern") {
+        Some((FuncKind::External, "@extern"))
+    } else if starts_word(t, "@export") {
+        Some((FuncKind::Exported, "@export"))
+    } else if starts_word(t, "@test") {
+        Some((FuncKind::Test_func, "@test"))
+    } else if starts_word(t, "@gpu") {
+        Some((FuncKind::Gpu, "@gpu"))
+    } else if util::starts_with(t, "@") && !starts_word(t, "@const") {
+        Some((FuncKind::Normal, "@"))
+    } else { None }
+}
+
+pub fn contract_fails_kinds_ok(s: &str) -> bool {
+    if s == sa_base::__INTERN_1863 { return true; }
+    if s.is_empty() { return false; }
+    let parts = util::split_on_char(b',', s);
+    let mut i: usize = 0;
+    while i < parts.len() {
+        let k = &parts[i];
+        if !(k == "io" || k == "net" || k == "oom" || k == "parse"
+             || k == "arith" || k == sa_base::__INTERN_1837) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+pub fn contract_ref_ok(s: &str) -> bool {
+    let parts = util::split_on_char(b':', s);
+    if parts.len() != 3 || parts[0] != sa_base::__INTERN_1192 { return false; }
+    if !util::is_ident(&parts[1]) { return false; }
+    let n = &parts[2];
+    if n.is_empty() { return false; }
+    let mut i: i64 = 0;
+    while i < slen(n) {
+        let c = byte_at(n, i);
+        if c < b'0' || c > b'9' { return false; }
+        i += 1;
+    }
+    true
+}
+pub fn contract_line_ok(t: &str) -> bool {
+    let toks = util::split_ws(t);
+    toks.len() == 5 && toks[0] == sa_base::__INTERN_1192 && util::is_ident(&toks[1])
+        && (toks[2] == sa_base::__INTERN_544 || toks[2] == sa_base::__INTERN_394 || toks[2] == sa_base::__INTERN_1510)
+        && toks[3] == "line"
+        && contract_ref_ok(&format!("contract:{}:{}", toks[1], toks[4]))
+}
+pub fn handle_line_ok(t: &str) -> bool {
+    let toks = util::split_ws(t);
+    toks.len() == 4 && toks[0] == "handle"
+        && util::starts_with(&toks[1], "fails=")
+        && contract_fails_kinds_ok(&sub(&toks[1], 6, slen(&toks[1])))
+        && toks[2] == sa_base::__INTERN_1697
+        && (toks[3] == sa_base::__INTERN_678 || contract_ref_ok(&toks[3]))
+}

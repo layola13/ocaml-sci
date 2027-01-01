@@ -1,0 +1,819 @@
+// sart round17 line5 regen: app::glue piece 43/46
+use super::*;
+use std::collections::HashMap;
+use sa_base::{capability, release_prov,
+              sa_types, syntax, trap, util};
+use sa_front::{cap_contract, flattener,
+               referee};
+use sa_opt::{constprop_asm, dataflow,
+             dataflow2, dce, inline_asm};
+use sa_emit::{builtins, emit_function,
+              sa_regalloc, ALLOC_OUTLINE_ASM,
+              BUILTIN_EXTERNS_RAW,
+              CLEAR_OUTLINE_ASM,
+              RUNTIME_ALIAS_ASM, TAIL_ASM,
+              USAGE_TEXT, VERSION_STRING};
+use sa_interp::interp;
+use crate::{emit_wasm, sla_front};
+
+// emit_js extern shard (round14 line4)
+pub const EJ_EXTERN_RUNTIME_J_1: &str = r#"
+// round14 line4 shard J
+// ---- TOML typed parser (interp mirror) ----
+let sa_x_toml_err = "";
+function sa_x_toml_table(created) {
+  return { k: 7, map: new Map(), created: created || "implicit",
+    header: false };
+}
+function sa_x_toml_parse2(src) {
+  let pos = 0;
+  const n = src.length;
+  const fail = (dup, msg) => {
+    let line = 1, col = 1;
+    for (let i = 0; i < Math.min(pos, n); i++) {
+      if (src[i] === "\n") { line++; col = 1; } else col++;
+    }
+    throw { toml: "toml: " + (dup ? "duplicate key" :
+      "syntax error") + " (" + msg + ") at line " + line +
+      ", col " + col };
+  };
+  const peek = () => pos < n ? src[pos] : "";
+  const skipWs = () => {
+    while (pos < n && (src[pos] === " " || src[pos] === "\t"))
+      pos++;
+  };
+  const skipComment = () => {
+    if (peek() === '#')
+      while (pos < n && src[pos] !== "\n") pos++;
+  };
+  const skipTrivia = () => {
+    for (;;) {
+      if (pos < n && " \t\n\r".includes(src[pos])) pos++;
+      else if (peek() === '#') skipComment();
+      else break;
+    }
+  };
+  const expectEol = () => {
+    skipWs(); skipComment();
+    if (pos < n) {
+      if (src[pos] === "\r") pos++;
+      if (pos < n && src[pos] === "\n") pos++;
+      else fail(false, "expected end of line");
+    }
+  };
+  function parseBasicString() {
+    pos++;
+    let out = "";
+    for (;;) {
+      if (pos >= n || src[pos] === "\n")
+        fail(false, "unterminated string");
+      const c = src[pos++];
+      if (c === "\"") break;
+      if (c === "\\") {
+        if (pos >= n) fail(false, "unterminated string");
+        const e = src[pos++];
+        const map = { b: "\b", t: "\t", n: "\n", f: "\f",
+          r: "\r", "\"": "\"", "\\": "\\" };
+        if (map[e] !== undefined) out += map[e];
+        else if (e === "u" || e === "U") {
+          const len = e === "u" ? 4 : 8;
+          const hex = src.slice(pos, pos + len);
+          if (!new RegExp("^[0-9a-fA-F]{" + len + "}$")
+              .test(hex)) fail(false, "bad escape");
+          pos += len;
+          out += String.fromCodePoint(parseInt(hex, 16));
+        } else fail(false, "bad escape");
+      } else out += c;
+    }
+    return out;
+  }
+  function parseLiteralString() {
+    pos++;
+    const start = pos;
+    while (pos < n && src[pos] !== "'" && src[pos] !== "\n")
+      pos++;
+    if (pos >= n || src[pos] !== "'")
+      fail(false, "unterminated string");
+    const s = src.slice(start, pos);
+    pos++;
+    return s;
+  }
+  function parseKeyPart() {
+    skipWs();
+    if (peek() === "\"") return parseBasicString();
+    if (peek() === "'") return parseLiteralString();
+    const m = /^[A-Za-z0-9_-]+/.exec(src.slice(pos));
+    if (!m) fail(false, "expected key");
+    pos += m[0].length;
+    return m[0];
+  }
+  function parseKey() {
+    const parts = [parseKeyPart()];
+    for (;;) {
+      skipWs();
+      if (peek() !== ".") break;
+      pos++;
+      parts.push(parseKeyPart());
+    }
+    return parts;
+  }
+  function validDate(y, mo, d) {
+    if (mo < 1 || mo > 12 || d < 1) return false;
+    const dim = [31, (y % 4 === 0 && y % 100 !== 0) ||
+      y % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30,
+      31, 30, 31][mo - 1];
+    return d <= dim;
+  }
+  function parseScalarToken(tok) {
+    if (tok.length > 128) fail(false, "token too long");
+    if (tok === "true") return { k: 4, v: true };
+    if (tok === "false") return { k: 4, v: false };
+    let m;
+    if ((m = /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ](\d{2}):(\d{2}):(\d{2})(\.\d+)?([Zz]|[+-]\d{2}:\d{2})?)?$/
+        .exec(tok))) {
+      if (!validDate(+m[1], +m[2], +m[3]))
+        fail(false, "invalid date");
+      if (m[4] !== undefined &&
+          (+m[4] > 23 || +m[5] > 59 || +m[6] > 59))
+        fail(false, "invalid time");
+      return { k: 5, v: tok.replace(" ", "T") };
+    }
+    if ((m = /^(\d{2}):(\d{2}):(\d{2})(\.\d+)?$/.exec(tok))) {
+      if (+m[1] > 23 || +m[2] > 59 || +m[3] > 59)
+        fail(false, "invalid time");
+      return { k: 5, v: tok };
+    }
+    if (/^0x[0-9a-fA-F](_?[0-9a-fA-F])*$/.test(tok))
+      return { k: 2, v: BigInt("0x" +
+        tok.slice(2).replace(/_/g, "")) };
+    if (/^0o[0-7](_?[0-7])*$/.test(tok))
+      return { k: 2, v: BigInt("0o" +
+        tok.slice(2).replace(/_/g, "")) };
+    if (/^0b[01](_?[01])*$/.test(tok))
+      return { k: 2, v: BigInt("0b" +
+        tok.slice(2).replace(/_/g, "")) };
+    if (/^[+-]?(inf|nan)$/.test(tok))
+      return { k: 3, v: tok.includes("nan") ? NaN :
+        (tok.startsWith("-") ? -Infinity : Infinity) };
+    if (/^[+-]?(0|[1-9](_?\d)*)$/.test(tok)) {
+      const v = BigInt(tok.replace(/_/g, ""));
+      if (v > 9223372036854775807n ||
+          v < -9223372036854775808n)
+        fail(false, "integer overflow");
+      return { k: 2, v: v };
+    }
+    if (/^[+-]?(0|[1-9](_?\d)*)(\.\d(_?\d)*)?([eE][+-]?\d(_?\d)*)?$/
+        .test(tok) && /[.eE]/.test(tok))
+      return { k: 3, v: Number(tok.replace(/_/g, "")) };
+    fail(false, "invalid value");
+  }
+  function parseValue() {
+    skipWs();
+    const c = peek();
+    if (c === "\"") {
+      if (src.startsWith("\"\"\"", pos)) {
+        const end = src.indexOf("\"\"\"", pos + 3);
+        if (end < 0) fail(false, "unterminated string");
+        const s = src.slice(pos + 3, end);
+        pos = end + 3;
+        return { k: 1, v: s.replace(/^\n/, "") };
+      }
+      return { k: 1, v: parseBasicString() };
+    }
+    if (c === "'") {
+      const triple = "'" + "'" + "'";
+      if (src.startsWith(triple, pos)) {
+        const end = src.indexOf(triple, pos + 3);
+        if (end < 0) fail(false, "unterminated string");
+        const s = src.slice(pos + 3, end);
+        pos = end + 3;
+        return { k: 1, v: s.replace(/^\n/, "") };
+      }
+      return { k: 1, v: parseLiteralString() };
+    }
+    if (c === "[") {
+      pos++;
+      const arr = [];
+      for (;;) {
+        skipTrivia();
+        if (peek() === "]") { pos++; break; }
+        if (pos >= n) fail(false, "unterminated array");
+        arr.push(parseValue());
+        skipTrivia();
+        if (peek() === ",") { pos++; continue; }
+        if (peek() === "]") { pos++; break; }
+        fail(false, "expected , or ]");
+      }
+      return { k: 6, v: arr };
+    }
+    if (c === "{") {
+      pos++;
+      const tab = sa_x_toml_table("inline");
+      skipWs();
+      if (peek() === "}") { pos++; return tab; }
+      for (;;) {
+        const key = parseKey();
+        skipWs();
+        if (peek() !== "=") fail(false, "expected =");
+        pos++;
+        const val = parseValue();
+        insert(tab, key, val, "inline");
+        skipWs();
+        if (peek() === ",") { pos++; continue; }
+        if (peek() === "}") { pos++; break; }
+        fail(false, "expected , or }");
+      }
+      return tab;
+    }
+    const rest = src.slice(pos);
+    const dtm = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})?/
+      .exec(rest);
+    let tok;
+    if (dtm) { tok = dtm[0]; pos += tok.length; }
+    else {
+      const m = /^[^\s,\]}#]+/.exec(rest);
+      if (!m) fail(false, "invalid value");
+      tok = m[0];
+      pos += tok.length;
+    }
+    return parseScalarToken(tok);
+  }
+  function descend(tab, key, created) {
+    let cur = tab;
+    for (const part of key) {
+      const existing = cur.map.get(part);
+      if (existing === undefined) {
+        const nt = sa_x_toml_table(created);
+        cur.map.set(part, nt);
+        cur = nt;
+      } else if (existing.k === 7) {
+        if (existing.created === "inline")
+          fail(true, part);
+        cur = existing;
+      } else if (existing.k === 6 && existing.aot &&
+          existing.v.length &&
+          existing.v[existing.v.length - 1].k === 7) {
+        cur = existing.v[existing.v.length - 1];
+      } else fail(true, part);
+    }
+    return cur;
+  }
+  function insert(tab, key, val, created) {
+    const parent = descend(tab, key.slice(0, -1),
+      created || "dotted");
+    const last = key[key.length - 1];
+    if (parent.map.has(last)) fail(true, last);
+    parent.map.set(last, val);
+  }
+  const root = sa_x_toml_table("implicit");
+  let cur = root;
+  for (;;) {
+    skipTrivia();
+    if (pos >= n) break;
+    if (peek() === "[") {
+      const aot = src.startsWith("[[", pos);
+      pos += aot ? 2 : 1;
+      const key = parseKey();
+      skipWs();
+      if (aot) {
+        if (!src.startsWith("]]", pos)) fail(false, "expected ]]");
+        pos += 2;
+      } else {
+        if (peek() !== "]") fail(false, "expected ]");
+        pos++;
+      }
+      expectEol();
+      if (aot) {
+        const parent = descend(root, key.slice(0, -1),
+          "implicit");
+        const last = key[key.length - 1];
+        let arr = parent.map.get(last);
+        if (arr === undefined) {
+          arr = { k: 6, v: [], aot: true };
+          parent.map.set(last, arr);
+        }
+        if (arr.k !== 6 || !arr.aot) fail(true, last);
+        cur = sa_x_toml_table("aot");
+        arr.v.push(cur);
+      } else {
+        const parent = descend(root, key.slice(0, -1),
+          "implicit");
+        const last = key[key.length - 1];
+        const existing = parent.map.get(last);
+        if (existing === undefined) {
+          cur = sa_x_toml_table("header");
+          cur.header = true;
+          parent.map.set(last, cur);
+        } else if (existing.k === 7 && !existing.header &&
+            existing.created === "implicit") {
+          existing.header = true;
+          existing.created = "header";
+          cur = existing;
+        } else fail(true, last);
+      }
+    } else {
+      const key = parseKey();
+      skipWs();
+      if (peek() !== "=") fail(false, "expected =");
+      pos++;
+      const val = parseValue();
+      insert(cur, key, val, "dotted");
+      expectEol();
+    }
+  }
+  return root;
+}
+function sa_x_toml_resolve(root, path) {
+  if (!path) return root;
+  let cur = root;
+  for (const part of path.split(".")) {
+    if (cur.k === 7) {
+      if (!cur.map.has(part)) return undefined;
+      cur = cur.map.get(part);
+    } else if (cur.k === 6) {
+      if (!/^[0-9]+$/.test(part)) return undefined;
+      const i = Number(part);
+      if (i >= cur.v.length) return undefined;
+      cur = cur.v[i];
+    } else return undefined;
+  }
+  return cur;
+}
+function sa_x_doc_typed(v) {
+  if (v === null || v === undefined) return { k: 0, v: null };
+  if (Array.isArray(v))
+    return { k: 6, v: v.map(sa_x_doc_typed) };
+  if (typeof v === "object") {
+    const t = sa_x_toml_table("implicit");
+    for (const [k, x] of Object.entries(v))
+      t.map.set(k, sa_x_doc_typed(x));
+    return t;
+  }
+  if (typeof v === "string") return { k: 1, v: v };
+  if (typeof v === "boolean") return { k: 4, v: v };
+  if (typeof v === "number")
+    return Number.isInteger(v) ? { k: 2, v: BigInt(v) }
+      : { k: 3, v: v };
+  return { k: 0, v: null };
+}
+function sa_x_yaml_valid(text) {
+  if (/^%YAML\s+(?!1\.)/m.test(text)) return false;
+  const lines = text.split("\n");
+  let prevSeq = false;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#') || line === "---" ||
+        line.startsWith("%")) continue;
+    let depth = 0, inS = false, inD = false;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (inD) { if (c === "\\") i++; else if (c === "\"") inD = false; }
+      else if (inS) { if (c === "'") inS = false; }
+      else if (c === "\"") inD = true;
+      else if (c === "'") inS = true;
+      else if (c === "[" || c === "{") depth++;
+      else if (c === "]" || c === "}") depth--;
+      if (depth < 0) return false;
+    }
+    if (depth !== 0 || inS || inD) return false;
+    if (/,\s*,/.test(line)) return false;
+    const indent = raw.length - raw.trimStart().length;
+    const isSeq = line.startsWith("- ") || line === "-";
+    if (prevSeq && !isSeq && indent === 1 &&
+        /^[^:\s]+:/.test(line)) return false;
+    if (indent === 0) prevSeq = isSeq;
+  }
+  return true;
+}
+let sa_x_yaml_err = "";
+for (const fam of ["toml", "yaml"]) {
+  SA_X_FNS["sa_" + fam + "_parse"] = (a) => {
+    const text = sa_x_str(a[0], a[1]);
+    if (fam === "toml") {
+      try {
+        const root = sa_x_toml_parse2(text);
+        sa_x_toml_err = "";
+        return sa_x_handle_new({ kind: "doc2", root: root });
+      } catch (e) {
+        sa_x_toml_err = e && e.toml ? e.toml :
+          "toml: syntax error (invalid) at line 1, col 1";
+        return 0n;
+      }
+    }
+    if (!sa_x_yaml_valid(text)) {
+      sa_x_yaml_err = "yaml: syntax error";
+      return 0n;
+    }
+    sa_x_yaml_err = "";
+    return sa_x_handle_new({ kind: "doc2",
+      root: sa_x_doc_typed(sa_x_yaml_parse(text)) });
+  };
+  SA_X_FNS["sa_" + fam + "_new"] = () =>
+    sa_x_handle_new({ kind: "doc2",
+      root: sa_x_toml_table("implicit") });
+  SA_X_FNS["sa_" + fam + "_free"] = (a) => {
+    const e = sa_x_handle(a[0], "doc2") ||
+      sa_x_handle(a[0], "doc");
+    if (!e) return 2n;
+    e.live = false;
+    return 0n;
+  };
+  SA_X_FNS["sa_" + fam + "_last_error"] = (a) => {
+    if (a[0] === 0n || a[1] === 0n) return 1n;
+    const msg = fam === "toml" ? sa_x_toml_err : sa_x_yaml_err;
+    if (!msg) {
+      sa_x_out(a[0], 0n);
+      sa_x_out(a[1], 0n);
+      return 3n;
+    }
+    sa_x_out(a[0], sa_x_alloc_str(msg));
+    sa_x_out(a[1], BigInt(new TextEncoder().encode(msg).length));
+    return 0n;
+  };
+  const lookup = (a) => {
+    const e = sa_x_handle(a[0], "doc2");
+    if (!e) return { code: 2n };
+    const v = sa_x_toml_resolve(e.root, sa_x_str(a[1], a[2]));
+    if (v === undefined) return { code: 3n };
+    return { v: v };
+  };
+  SA_X_FNS["sa_" + fam + "_kind"] = (a) => {
+    if (a[3] !== 0n) sa_x_out32(a[3], 0);
+    const r = lookup(a);
+    if (r.code !== undefined) return r.code;
+    if (a[3] !== 0n) sa_x_out32(a[3], r.v.k);
+    return 0n;
+  };
+  SA_X_FNS["sa_" + fam + "_get_string"] = (a) => {
+    const r = lookup(a);
+    if (r.code !== undefined) return r.code;
+    if (r.v.k !== 1) return 1n;
+    if (a[3] !== 0n) sa_x_out(a[3], sa_x_alloc_str(r.v.v));
+    if (a[4] !== 0n) sa_x_out(a[4],
+      BigInt(new TextEncoder().encode(r.v.v).length));
+    return 0n;
+  };
+  SA_X_FNS["sa_" + fam + "_get_datetime"] = (a) => {
+    const r = lookup(a);
+    if (r.code !== undefined) return r.code;
+    if (r.v.k !== 5) return 1n;
+    if (a[3] !== 0n) sa_x_out(a[3], sa_x_alloc_str(r.v.v));
+    if (a[4] !== 0n) sa_x_out(a[4], BigInt(r.v.v.length));
+    return 0n;
+  };
+  SA_X_FNS["sa_" + fam + "_get_i64"] = (a) => {
+    const r = lookup(a);
+    if (r.code !== undefined) return r.code;
+    if (r.v.k !== 2) return 1n;
+    if (a[3] !== 0n) sa_x_out(a[3], r.v.v & SA_MASK);
+    return 0n;
+  };
+  SA_X_FNS["sa_" + fam + "_get_f64"] = (a) => {
+    const r = lookup(a);
+    if (r.code !== undefined) return r.code;
+    if (r.v.k !== 3 && r.v.k !== 2) return 1n;
+    if (a[3] !== 0n) sa_x_out(a[3],
+      sa_bits(r.v.k === 2 ? Number(r.v.v) : r.v.v));
+    return 0n;
+  };
+  SA_X_FNS["sa_" + fam + "_get_bool"] = (a) => {
+    const r = lookup(a);
+    if (r.code !== undefined) return r.code;
+    if (r.v.k !== 4) return 1n;
+    if (a[3] !== 0n) sa_x_out(a[3], r.v.v ? 1n : 0n);
+    return 0n;
+  };
+  SA_X_FNS["sa_" + fam + "_array_len"] = (a) => {
+    const r = lookup(a);
+    if (r.code !== undefined) return r.code;
+    if (r.v.k !== 6) return 1n;
+    if (a[3] !== 0n) sa_x_out(a[3], BigInt(r.v.v.length));
+    return 0n;
+  };
+  SA_X_FNS["sa_" + fam + "_table_len"] = (a) => {
+    const r = lookup(a);
+    if (r.code !== undefined) return r.code;
+    if (r.v.k !== 7) return 1n;
+    if (a[3] !== 0n) sa_x_out(a[3], BigInt(r.v.map.size));
+    return 0n;
+  };
+  SA_X_FNS["sa_" + fam + "_array_get_string"] = (a) => {
+    const r = lookup(a);
+    if (r.code !== undefined) return r.code;
+    if (r.v.k !== 6) return 1n;
+    const i = sa_x_n(a[3]);
+    if (i < 0 || i >= r.v.v.length) return 3n;
+    const el = r.v.v[i];
+    if (el.k !== 1) return 1n;
+    if (a[4] !== 0n) sa_x_out(a[4], sa_x_alloc_str(el.v));
+    if (a[5] !== 0n) sa_x_out(a[5],
+      BigInt(new TextEncoder().encode(el.v).length));
+    return 0n;
+  };
+  SA_X_FNS["sa_" + fam + "_array_get_i64"] = (a) => {
+    const r = lookup(a);
+    if (r.code !== undefined) return r.code;
+    if (r.v.k !== 6) return 1n;
+    const i = sa_x_n(a[3]);
+    if (i < 0 || i >= r.v.v.length) return 3n;
+    const el = r.v.v[i];
+    if (el.k !== 2) return 1n;
+    if (a[4] !== 0n) sa_x_out(a[4], el.v & SA_MASK);
+    return 0n;
+  };
+  SA_X_FNS["sa_" + fam + "_table_key_at"] = (a) => {
+    const r = lookup(a);
+    if (r.code !== undefined) return r.code;
+    if (r.v.k !== 7) return 1n;
+    const keys = Array.from(r.v.map.keys());
+    const i = sa_x_n(a[3]);
+    if (i < 0 || i >= keys.length) return 3n;
+    if (a[4] !== 0n) sa_x_out(a[4], sa_x_alloc_str(keys[i]));
+    if (a[5] !== 0n) sa_x_out(a[5], BigInt(keys[i].length));
+    return 0n;
+  };
+}
+// cookie validation
+sa_x_def(["sa_cookie_parse_set_cookie"], (a) => {
+  const bytes = sa_x_bytes(a[0], a[1]);
+  const s = new TextDecoder().decode(bytes);
+  if (!s) return 0n;
+  for (const b of bytes)
+    if (b < 0x20 || b === 0x7f) return 0n;
+  const parts = s.split(";").map((x) => x.trim());
+  const eq = (parts[0] || "").indexOf("=");
+  if (eq <= 0) return 0n;
+  const name = parts[0].slice(0, eq).trim();
+  let value = parts[0].slice(eq + 1).trim();
+  if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name))
+    return 0n;
+  if (value.startsWith("\"")) {
+    if (value.length < 2 || !value.endsWith("\"")) return 0n;
+    value = value.slice(1, -1);
+  }
+  const cookie = { kind: "cookie", name: name, value: value,
+    domain: "", path: "", max_age: -1, host_only: 1 };
+  for (const p of parts.slice(1)) {
+    const i = p.indexOf("=");
+    const k = (i >= 0 ? p.slice(0, i) : p).trim().toLowerCase();
+    const v = i >= 0 ? p.slice(i + 1).trim() : "";
+    if (k === "domain") { cookie.domain = v; cookie.host_only = 0; }
+    else if (k === "path") cookie.path = v;
+    else if (k === "max-age") cookie.max_age = Number(v);
+  }
+  return sa_x_handle_new(cookie);
+});
+// json stream/scanner (interp token kinds)
+function sa_x_json_scan(text, start, ended) {
+  const n = text.length;
+  let i = start;
+  while (i < n && " \t\n\r,:".includes(text[i])) i++;
+  if (i >= n)
+    return ended ? { kind: 15, slice: null, pos: n, st: 0 }
+      : { kind: 100, slice: null, pos: n, st: 1 };
+  const c = text[i];
+  const lit = (word, kind) => {
+    if (i + word.length > n)
+      return ended ? { kind: -1, st: 2 } : { kind: 100, st: 1 };
+    if (text.slice(i, i + word.length) === word)
+      return { kind: kind, slice: null,
+        pos: i + word.length, st: 0 };
+    return { kind: -1, st: 2 };
+  };
+  if (c === "{") return { kind: 0, slice: null, pos: i + 1, st: 0 };
+  if (c === "}") return { kind: 1, slice: null, pos: i + 1, st: 0 };
+  if (c === "[") return { kind: 2, slice: null, pos: i + 1, st: 0 };
+  if (c === "]") return { kind: 3, slice: null, pos: i + 1, st: 0 };
+  if (c === "t") return lit("true", 4);
+  if (c === "f") return lit("false", 5);
+  if (c === "n") return lit("null", 6);
+  if (c === "\"") {
+    let j = i + 1;
+    for (;;) {
+      if (j >= n)
+        return ended ? { kind: -1, st: 2 }
+          : { kind: 100, st: 1 };
+      if (text[j] === "\\") { j += 2; continue; }
+      if (text[j] === "\"") break;
+      if (text[j] < " ") return { kind: -1, st: 2 };
+      j++;
+    }
+    let decoded;
+    try { decoded = JSON.parse(text.slice(i, j + 1)); }
+    catch (e) { return { kind: -1, st: 2 }; }
+    return { kind: 9, slice: decoded, pos: j + 1, st: 0 };
+  }
+  if (c === "-" || (c >= "0" && c <= "9")) {
+    const m = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?/
+      .exec(text.slice(i));
+    if (!m) {
+      const tail = text.slice(i);
+      if (!ended && /^-?\d*\.?\d*[eE][+-]?$/.test(tail))
+        return { kind: 100, st: 1 };
+      return { kind: -1, st: 2 };
+    }
+    const end = i + m[0].length;
+    if (end < n && /[0-9.eE+-]/.test(text[end])) {
+      if (!ended && end >= n - 1) return { kind: 100, st: 1 };
+      return { kind: -1, st: 2 };
+    }
+    if (end >= n && !ended) return { kind: 100, st: 1 };
+    return { kind: 7, slice: m[0], pos: end, st: 0 };
+  }
+  return { kind: -1, st: 2 };
+}
+sa_x_def(["sa_json_stream_new"], (a) => {
+  if (a[0] === 0n && sa_x_n(a[1]) > 0) return 0n;
+  return sa_x_handle_new({ kind: "json_stream2",
+    text: sa_x_str(a[0], a[1]), pos: 0, slice: null });
+});
+sa_x_def(["sa_json_stream_next"], (a) => {
+  const e = sa_x_handle(a[0], "json_stream2");
+  if (!e) return 4294967295n;
+  const r = sa_x_json_scan(e.text, e.pos, true);
+  if (r.st !== 0) return 4294967295n;
+  e.pos = r.pos;
+  e.slice = r.slice;
+  return BigInt(r.kind);
+});
+sa_x_def(["sa_json_stream_get_slice_len"], (a) => {
+  const e = sa_x_handle(a[0], "json_stream2");
+  return e && e.slice !== null
+    ? BigInt(new TextEncoder().encode(e.slice).length) : 0n;
+});
+sa_x_def(["sa_json_stream_get_slice",
+    "sa_json_stream_get_slice_ptr"], (a) => {
+  const e = sa_x_handle(a[0], "json_stream2");
+  return e && e.slice !== null ? sa_x_alloc_str(e.slice) : 0n;
+});
+sa_x_def(["sa_json_stream_free"], (a) => {
+  const e = sa_x_handle(a[0], "json_stream2") ||
+    sa_x_handle(a[0], "json_stream");
+  if (!e) return 2n;
+  e.live = false;
+  return 0n;
+});
+sa_x_def(["sa_json_scanner_new"], (a) => {
+  if (a[0] === 0n) return 1n;
+  sa_x_out(a[0], 0n);
+  sa_x_out(a[0], sa_x_handle_new({ kind: "json_scanner2",
+    text: "", pos: 0, slice: null, ended: false }));
+  return 0n;
+});
+sa_x_def(["sa_json_scanner_feed"], (a) => {
+  const e = sa_x_handle(a[0], "json_scanner2");
+  if (!e) return 2n;
+  if (e.ended) return 1n;
+  if (sa_x_n(a[2]) > 0 && a[1] === 0n) return 1n;
+  e.text += sa_x_str(a[1], a[2]);
+  return 0n;
+});
+sa_x_def(["sa_json_scanner_end_input"], (a) => {
+  const e = sa_x_handle(a[0], "json_scanner2");
+  if (!e) return 2n;
+  e.ended = true;
+  return 0n;
+});
+sa_x_def(["sa_json_scanner_next"], (a) => {
+  if (a[1] === 0n) return 1n;
+  sa_x_out32(a[1], 4294967295);
+  sa_x_out(a[1] + 8n, 0n);
+  sa_x_out(a[1] + 16n, 0n);
+  const e = sa_x_handle(a[0], "json_scanner2");
+  if (!e) return 2n;
+  const r = sa_x_json_scan(e.text, e.pos, e.ended);
+  if (r.st === 1) return 9n;
+  if (r.st === 2) return 1n;
+  e.pos = r.pos;
+  e.slice = r.slice;
+  sa_x_out32(a[1], r.kind);
+  if (r.slice !== null) {
+    sa_x_out(a[1] + 8n, sa_x_alloc_str(r.slice));
+    sa_x_out(a[1] + 16n,
+      BigInt(new TextEncoder().encode(r.slice).length));
+  }
+  return 0n;
+});
+sa_x_def(["sa_json_scanner_free"], (a) => {
+  const e = sa_x_handle(a[0], "json_scanner2") ||
+    sa_x_handle(a[0], "json_scanner");
+  if (!e) return 2n;
+  e.live = false;
+  return 0n;
+});
+
+// ---- ML-KEM-768 (FIPS 203) ----
+const SA_MLK_Q = 3329;
+function sa_x_mlk_hash(algo, parts, outLen) {
+  const crypto = sa_x_mod("crypto");
+  const h = outLen ? crypto.createHash(algo,
+    { outputLength: outLen }) : crypto.createHash(algo);
+  for (const p of parts) h.update(Buffer.from(p));
+  return new Uint8Array(h.digest());
+}
+function sa_x_mlk_bitrev7(i) {
+  let r = 0;
+  for (let j = 0; j < 7; j++) r = (r << 1) | ((i >> j) & 1);
+  return r;
+}
+const SA_MLK_ZETAS = [];
+for (let i = 0; i < 128; i++) {
+  let z = 1;
+  for (let j = 0; j < sa_x_mlk_bitrev7(i); j++)
+    z = z * 17 % SA_MLK_Q;
+  SA_MLK_ZETAS.push(z);
+}
+function sa_x_mlk_ntt(f) {
+  const a = Array.from(f);
+  let k = 1;
+  for (let len = 128; len >= 2; len >>= 1) {
+    for (let start = 0; start < 256; start += 2 * len) {
+      const zeta = SA_MLK_ZETAS[k++];
+      for (let j = start; j < start + len; j++) {
+        const t = zeta * a[j + len] % SA_MLK_Q;
+        a[j + len] = (a[j] - t) % SA_MLK_Q;
+        if (a[j + len] < 0) a[j + len] += SA_MLK_Q;
+        a[j] = (a[j] + t) % SA_MLK_Q;
+      }
+    }
+  }
+  return a;
+}
+function sa_x_mlk_intt(f) {
+  const a = Array.from(f);
+  let k = 127;
+  for (let len = 2; len <= 128; len <<= 1) {
+    for (let start = 0; start < 256; start += 2 * len) {
+      const zeta = SA_MLK_ZETAS[k--];
+      for (let j = start; j < start + len; j++) {
+        const t = a[j];
+        a[j] = (t + a[j + len]) % SA_MLK_Q;
+        a[j + len] = zeta * ((a[j + len] - t) % SA_MLK_Q) %
+          SA_MLK_Q;
+        if (a[j + len] < 0) a[j + len] += SA_MLK_Q;
+      }
+    }
+  }
+  const inv128 = 3303; // 128^-1 mod 3329
+  return a.map((x) => x * inv128 % SA_MLK_Q);
+}
+function sa_x_mlk_mul_ntt(f, g) {
+  const h = new Array(256);
+  for (let i = 0; i < 128; i++) {
+    let zeta = 1;
+    for (let e = 0; e < 2 * sa_x_mlk_bitrev7(i) + 1; e++)
+      zeta = zeta * 17 % SA_MLK_Q;
+    const a0 = f[2 * i], a1 = f[2 * i + 1];
+    const b0 = g[2 * i], b1 = g[2 * i + 1];
+    h[2 * i] = (a0 * b0 + a1 * b1 % SA_MLK_Q * zeta) % SA_MLK_Q;
+    h[2 * i + 1] = (a0 * b1 + a1 * b0) % SA_MLK_Q;
+  }
+  return h;
+}
+function sa_x_mlk_add(a, b) {
+  return a.map((x, i) => (x + b[i]) % SA_MLK_Q);
+}
+function sa_x_mlk_sub(a, b) {
+  return a.map((x, i) => (x - b[i] + SA_MLK_Q) % SA_MLK_Q);
+}
+function sa_x_mlk_sample_ntt(rho, i, j) {
+  const crypto = sa_x_mod("crypto");
+  const h = crypto.createHash("shake128",
+    { outputLength: 1008 });
+  h.update(Buffer.from(rho));
+  h.update(Buffer.from([j, i]));
+  const buf = h.digest();
+  const a = [];
+  let pos = 0;
+  while (a.length < 256 && pos + 3 <= buf.length) {
+    const d1 = buf[pos] + 256 * (buf[pos + 1] & 0x0f);
+    const d2 = (buf[pos + 1] >> 4) + 16 * buf[pos + 2];
+    pos += 3;
+    if (d1 < SA_MLK_Q) a.push(d1);
+    if (d2 < SA_MLK_Q && a.length < 256) a.push(d2);
+  }
+  return a;
+}
+function sa_x_mlk_cbd(eta, seed, nonce) {
+  const bytes = sa_x_mlk_hash("shake256",
+    [seed, new Uint8Array([nonce])], 64 * eta);
+  const a = new Array(256);
+  const bit = (idx) => (bytes[idx >> 3] >> (idx & 7)) & 1;
+  for (let i = 0; i < 256; i++) {
+    let x = 0, y = 0;
+    for (let j = 0; j < eta; j++) {
+      x += bit(2 * i * eta + j);
+      y += bit(2 * i * eta + eta + j);
+    }
+    a[i] = (x - y + SA_MLK_Q) % SA_MLK_Q;
+  }
+  return a;
+}
+function sa_x_mlk_encode(polys, d) {
+  const out = [];
+  for (const f of polys) {
+    let acc = 0, bits = 0;
+    for (let i = 0; i < 256; i++) {
+      acc += (f[i] % (1 << d)) << bits;
+      bits += d;
+      while (bits >= 8) {"#;

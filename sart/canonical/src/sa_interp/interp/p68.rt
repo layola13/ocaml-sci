@@ -1,0 +1,507 @@
+// sart round17 line5 regen: sa_interp::interp piece 68/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+// sart round11 thread2: sa_pty_* externs (interp.ml
+// 32940-33130 + pty_spawn 11923-12036 + lib/pty_stubs.c).
+// Status codes: 0 ok, 1 invalid argument, 2 invalid handle,
+// 6 io. Handles start at 1 per interp and are never reused
+// (oracle pty_next), separate from next_handle.
+// Default immutable; let mut only for accumulators/state.
+
+impl Interp {
+    pub fn r11_pty_of(&self, h: i64) -> Option<(i32, i32)> {
+        R11.lock().ptys.get(&(self.nhc_id, h)).cloned()
+    }
+
+    pub fn r11_winsize_set(fd: i32, cols: i64, rows: i64) -> i32 {
+        // TIOCSWINSZ, zero pixel dimensions (pty_stubs.c)
+        let mut ws: Vec<u8> = vec![0u8; 8];
+        // struct winsize { ws_row, ws_col, ws_xpixel, ws_ypixel }
+        ws[0..2].copy_from_slice(
+            &((rows & 0xFFFF) as u16).to_le_bytes());
+        ws[2..4].copy_from_slice(
+            &((cols & 0xFFFF) as u16).to_le_bytes());
+        unsafe { ioctl(fd, 0x5414, ws.as_mut_ptr() as usize) }
+    }
+
+    pub fn r11_pty_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        match name {
+            sa_base::__INTERN_469 => self.r11_pty_spawn(name, args),
+            sa_base::__INTERN_1419 => {
+                if self.nhc_null(name, args, 3)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 3, PrimType::U64, 0)?;
+                if self.nhc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(1));
+                }
+                let h = self.nhc_ai(name, args, 0)?;
+                match self.r11_pty_of(h) {
+                    None => Ok(TValue::VInt(2)),
+                    Some((master, _pid)) => {
+                        let cap = self.nhc_ai(name, args, 2)?;
+                        if cap <= 0 {
+                            return Ok(TValue::VInt(0));
+                        }
+                        // single short read, staging capped
+                        let want =
+                            if cap > 65536 { 65536 } else { cap };
+                        let mut staging: Vec<u8> =
+                            vec![0u8; want as usize];
+                        let n = unsafe {
+                            read(master, staging.as_mut_ptr(),
+                                 want as usize)
+                        };
+                        if n < 0 {
+                            let e = host_errno();
+                            // EIO (slave vanished) and EINTR
+                            // are EOF-shaped: ok, zero read
+                            if e == 5 || e == 4 {
+                                Ok(TValue::VInt(0))
+                            } else {
+                                Ok(TValue::VInt(6))
+                            }
+                        } else {
+                            staging.truncate(n as usize);
+                            let buf = self.need(name, args, 1)?;
+                            match self.bytes_to_ptr(
+                                &buf, &staging, n as i64)
+                            {
+                                Ok(()) => {
+                                    self.nhc_store(
+                                        name, args, 3,
+                                        PrimType::U64, n as i64)?;
+                                    Ok(TValue::VInt(0))
+                                }
+                                Err(_) => Ok(TValue::VInt(6)),
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_1326 => {
+                if self.nhc_null(name, args, 3)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 3, PrimType::U64, 0)?;
+                if self.nhc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(1));
+                }
+                let h = self.nhc_ai(name, args, 0)?;
+                match self.r11_pty_of(h) {
+                    None => Ok(TValue::VInt(2)),
+                    Some((master, _pid)) => {
+                        let len = self.nhc_ai(name, args, 2)?;
+                        if len < 0 {
+                            return Ok(TValue::VInt(6));
+                        }
+                        if len == 0 {
+                            return Ok(TValue::VInt(0));
+                        }
+                        let data = match self.nhc_bytes(
+                            name, args, 1, 2)
+                        {
+                            Ok(v) => v,
+                            Err(_) => {
+                                return Ok(TValue::VInt(6));
+                            }
+                        };
+                        let mut written: i64 = 0;
+                        let mut failed = false;
+                        while written < len && !failed {
+                            let n = unsafe {
+                                write(
+                                    master,
+                                    data.as_ptr().add(
+                                        written as usize),
+                                    (len - written) as usize)
+                            };
+                            if n < 0 {
+                                if host_errno() == 4 {
+                                    // EINTR retry
+                                } else {
+                                    failed = true;
+                                }
+                            } else if n == 0 {
+                                failed = true;
+                            } else {
+                                written += n as i64;
+                            }
+                        }
+                        self.nhc_store(name, args, 3,
+                                       PrimType::U64, written)?;
+                        Ok(TValue::VInt(if failed { 6 } else { 0 }))
+                    }
+                }
+            }
+            sa_base::__INTERN_1114 => {
+                if self.nhc_null(name, args, 2)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 2, PrimType::U32, 0)?;
+                let h = self.nhc_ai(name, args, 0)?;
+                match self.r11_pty_of(h) {
+                    None => Ok(TValue::VInt(2)),
+                    Some((master, _pid)) => {
+                        let raw = self.nhc_ai(name, args, 1)?;
+                        let timeout_ms =
+                            sign_extend(32, raw & 0xFFFFFFFF);
+                        // poll(2) POLLIN; events 1 readable,
+                        // 2 hangup/error (pty_stubs.c sa_pty_poll)
+                        let mut pfd: Vec<u8> = vec![0u8; 8];
+                        pfd[0..4].copy_from_slice(
+                            &master.to_le_bytes());
+                        pfd[4..6].copy_from_slice(
+                            &1i16.to_le_bytes());
+                        let rc = unsafe {
+                            poll(pfd.as_mut_ptr(), 1,
+                                 timeout_ms as i32)
+                        };
+                        if rc < 0 {
+                            if host_errno() == 4 {
+                                Ok(TValue::VInt(0))
+                            } else {
+                                Ok(TValue::VInt(6))
+                            }
+                        } else {
+                            let rev = i16::from_le_bytes(
+                                [pfd[6], pfd[7]]) as i64;
+                            let mut events: i64 = 0;
+                            if rev & 1 != 0 {
+                                events |= 1;
+                            }
+                            if rev & (16 | 8) != 0 {
+                                events |= 2;
+                            }
+                            self.nhc_store(name, args, 2,
+                                           PrimType::U32, events)?;
+                            Ok(TValue::VInt(0))
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_1244 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                match self.r11_pty_of(h) {
+                    None => Ok(TValue::VInt(2)),
+                    Some((master, _pid)) => {
+                        let cols =
+                            self.nhc_ai(name, args, 1)? & 0xFFFF;
+                        let rows =
+                            self.nhc_ai(name, args, 2)? & 0xFFFF;
+                        if Self::r11_winsize_set(master, cols,
+                                                 rows) == 0
+                        {
+                            Ok(TValue::VInt(0))
+                        } else {
+                            Ok(TValue::VInt(6))
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_1165 => {
+                // both outs validated before the handle,
+                // and not zeroed (oracle comment)
+                if self.nhc_null(name, args, 1)?
+                    || self.nhc_null(name, args, 2)?
+                {
+                    return Ok(TValue::VInt(1));
+                }
+                let h = self.nhc_ai(name, args, 0)?;
+                match self.r11_pty_of(h) {
+                    None => Ok(TValue::VInt(2)),
+                    Some((master, _pid)) => {
+                        let mut ws: Vec<u8> = vec![0u8; 8];
+                        let rc = unsafe {
+                            ioctl(master, 0x5413,
+                                  ws.as_mut_ptr() as usize)
+                        };
+                        if rc < 0 {
+                            Ok(TValue::VInt(6))
+                        } else {
+                            let rows = u16::from_le_bytes(
+                                [ws[0], ws[1]]) as i64;
+                            let cols = u16::from_le_bytes(
+                                [ws[2], ws[3]]) as i64;
+                            self.nhc_store(name, args, 1,
+                                           PrimType::U16, cols)?;
+                            self.nhc_store(name, args, 2,
+                                           PrimType::U16, rows)?;
+                            Ok(TValue::VInt(0))
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_1535 => {
+                if self.nhc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 1, PrimType::I32, 0)?;
+                let h = self.nhc_ai(name, args, 0)?;
+                match self.r11_pty_of(h) {
+                    None => Ok(TValue::VInt(2)),
+                    Some((_master, pid)) => {
+                        self.nhc_store(name, args, 1,
+                                       PrimType::I32, pid as i64)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_985 => {
+                if self.nhc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 1, PrimType::I32, -1)?;
+                let h = self.nhc_ai(name, args, 0)?;
+                match self.r11_pty_of(h) {
+                    None => Ok(TValue::VInt(2)),
+                    Some((master, _pid)) => {
+                        self.nhc_store(name, args, 1,
+                                       PrimType::I32,
+                                       master as i64)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_1418 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                match self.r11_pty_of(h) {
+                    None => Ok(TValue::VInt(2)),
+                    Some((_master, pid)) => {
+                        let sig = self.nhc_ai(name, args, 1)?
+                            & 0xFFFFFFFF;
+                        let rc = unsafe {
+                            kill(pid, sig as i32)
+                        };
+                        Ok(TValue::VInt(if rc == 0 { 0 } else { 6 }))
+                    }
+                }
+            }
+            sa_base::__INTERN_703 => {
+                if self.nhc_null(name, args, 1)?
+                    || self.nhc_null(name, args, 2)?
+                {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 1, PrimType::U32, 0)?;
+                self.nhc_store(name, args, 2, PrimType::I32, 0)?;
+                let h = self.nhc_ai(name, args, 0)?;
+                match self.r11_pty_of(h) {
+                    None => Ok(TValue::VInt(2)),
+                    Some((_master, pid)) => {
+                        let mut status: i32 = 0;
+                        let rc = unsafe {
+                            waitpid(pid, &mut status, 1)
+                        };
+                        if rc == 0 {
+                            Ok(TValue::VInt(0))
+                        } else if rc < 0 {
+                            Ok(TValue::VInt(6))
+                        } else {
+                            let lo = status & 0x7F;
+                            let code: i64 = if lo == 0 {
+                                ((status >> 8) & 0xFF) as i64
+                            } else if lo == 0x7F {
+                                // WSTOPPED raw form
+                                (0x7F | (((status >> 8) & 0xFF)
+                                         << 8)) as i64
+                            } else {
+                                128 + lo as i64
+                            };
+                            self.nhc_store(name, args, 1,
+                                           PrimType::U32, 1)?;
+                            self.nhc_store(name, args, 2,
+                                           PrimType::I32, code)?;
+                            Ok(TValue::VInt(0))
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_984 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let hit = R11.lock().ptys
+                    .remove(&(self.nhc_id, h));
+                match hit {
+                    None => Ok(TValue::VInt(2)),
+                    Some((master, _pid)) => {
+                        unsafe { close(master) };
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            _ => Ok(TValue::VVoid),
+        }
+    }
+
+    pub fn r11_pty_spawn(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        // pty_spawn (interp.ml 11923-12036), cwd-less form.
+        if self.nhc_null(name, args, 6)? {
+            return Ok(TValue::VInt(1));
+        }
+        self.nhc_store(name, args, 6, PrimType::U64, 0)?;
+        let file_len = self.nhc_ai(name, args, 1)?;
+        let argv_len = self.nhc_ai(name, args, 3)?;
+        if self.nhc_null(name, args, 0)? || file_len <= 0
+            || self.nhc_null(name, args, 2)? || argv_len <= 0
+        {
+            return Ok(TValue::VInt(1));
+        }
+        // validate every argv entry pointer before opening
+        // anything, in oracle order
+        let argv_v = self.need(name, args, 2)?;
+        let mut entries: Vec<(TValue, i64)> = Vec::new();
+        let mut valid = true;
+        let mut i: i64 = 0;
+        while valid && i < argv_len {
+            let base = match self.decode_ptr(&argv_v) {
+                Some((b, o)) => TValue::VPtr(b, o + i * 16),
+                None => null_ptr(),
+            };
+            let sp = match self.mem_load(&base, PrimType::Ptr) {
+                Ok(v) => v,
+                Err(_) => {
+                    valid = false;
+                    null_ptr()
+                }
+            };
+            let base2 = match self.decode_ptr(&argv_v) {
+                Some((b, o)) => TValue::VPtr(b, o + i * 16 + 8),
+                None => null_ptr(),
+            };
+            let slen = match self.mem_load(&base2, PrimType::U64)
+            {
+                Ok(v) => to_int64(&v),
+                Err(_) => {
+                    valid = false;
+                    -1
+                }
+            };
+            if to_int64(&sp) == 0 || slen < 0 {
+                valid = false;
+            } else {
+                entries.push((sp, slen));
+            }
+            i += 1;
+        }
+        if !valid {
+            return Ok(TValue::VInt(1));
+        }
+        let cols = self.nhc_ai(name, args, 4)? & 0xFFFF;
+        let rows = self.nhc_ai(name, args, 5)? & 0xFFFF;
+        // materialise strings; failures are io (6), as oracle
+        let file = match self.nhc_bytes(name, args, 0, 1) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(6)),
+        };
+        let mut argv: Vec<Vec<u8>> = Vec::new();
+        for (sp, slen) in entries.iter() {
+            match self.bytes_of_ptr(sp, *slen) {
+                Ok(v) => argv.push(v),
+                Err(_) => return Ok(TValue::VInt(6)),
+            }
+        }
+        // interior NUL: oracle exec fails in child as 127
+        let mut has_nul = file.contains(&0);
+        for a in argv.iter() {
+            if a.contains(&0) {
+                has_nul = true;
+            }
+        }
+        let ptmx = cstr(&Vec::from(b"/dev/ptmx".as_slice()));
+        // O_RDWR | O_NOCTTY = 2 | 256
+        let master = unsafe { open(ptmx.as_ptr(), 258, 0) };
+        if master < 0 {
+            return Ok(TValue::VInt(6));
+        }
+        // TIOCGPTN then TIOCSPTLCK unlock (pty_stubs.c)
+        let mut ptsn: u32 = 0;
+        let rc = unsafe {
+            ioctl(master, 0x80045430,
+                  &mut ptsn as *mut u32 as usize)
+        };
+        if rc < 0 {
+            unsafe { close(master) };
+            return Ok(TValue::VInt(6));
+        }
+        let mut unlock: i32 = 0;
+        let rc = unsafe {
+            ioctl(master, 0x40045431,
+                  &mut unlock as *mut i32 as usize)
+        };
+        if rc < 0 {
+            unsafe { close(master) };
+            return Ok(TValue::VInt(6));
+        }
+        let slave_path = cstr(
+            &Vec::from(format!("/dev/pts/{}", ptsn).as_bytes()));
+        let slave = unsafe { open(slave_path.as_ptr(), 258, 0) };
+        if slave < 0 {
+            unsafe { close(master) };
+            return Ok(TValue::VInt(6));
+        }
+        if Self::r11_winsize_set(master, cols, rows) != 0 {
+            unsafe { close(slave) };
+            unsafe { close(master) };
+            return Ok(TValue::VInt(6));
+        }
+        // build exec arrays before fork; backing vecs outlive it
+        let prog_c = cstr(&file);
+        let (_ac, argv_ptrs) = cstr_array(&argv);
+        let env = host_environ();
+        let (_ec, env_ptrs) = cstr_array(&env);
+        flush_host_stdio();
+        let pid = unsafe { fork() };
+        if pid == 0 {
+            // child: new session, slave as controlling
+            // terminal on 0/1/2, then execvp; any failure
+            // surfaces as exit 127, as oracle.
+            unsafe { close(master) };
+            unsafe { setsid() };
+            unsafe { dup2(slave, 0) };
+            unsafe { dup2(slave, 1) };
+            unsafe { dup2(slave, 2) };
+            if slave > 2 {
+                unsafe { close(slave) };
+            }
+            // TIOCSCTTY arg 0: do not steal (ignored)
+            unsafe { ioctl(0, 0x540E, 0) };
+            unsafe { signal(13, 0) };
+            if !has_nul {
+                unsafe {
+                    execvpe(prog_c.as_ptr(), argv_ptrs.as_ptr(),
+                            env_ptrs.as_ptr())
+                };
+            }
+            unsafe { _exit(127) };
+        }
+        if pid < 0 {
+            unsafe { close(slave) };
+            unsafe { close(master) };
+            return Ok(TValue::VInt(6));
+        }
+        unsafe { close(slave) };
+        let h = {
+            let mut g = R11.lock();
+            let next = g.pty_next.get(&self.nhc_id)
+                .cloned().unwrap_or(1);
+            g.pty_next.insert(self.nhc_id, next + 1);
+            g.ptys.insert((self.nhc_id, next), (master, pid));
+            next
+        };
+        self.nhc_store(name, args, 6, PrimType::U64, h)?;
+        Ok(TValue::VInt(0))
+    }
+}

@@ -1,0 +1,894 @@
+// sart round17 line5 regen: sa_emit::builtins piece 45/197
+use super::*;
+    pub const T3_0054: &str = r#".Lsa_str_indexof:
+    sub rsp, 80
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov [rsp+40], r9
+    mov rax, r8
+    cmp rax, rsi
+    jbe .Lio_start_ok
+    mov rax, rsi
+.Lio_start_ok:
+    mov [rsp+32], rax
+    test rcx, rcx
+    jz .Lio_ret_start
+    cmp rcx, rsi
+    ja .Lio_ret_m1
+    mov rax, rsi
+    sub rax, rcx
+    cmp [rsp+32], rax
+    ja .Lio_ret_m1
+    mov rax, [rsp+32]
+    mov [rsp+48], rax
+    mov rcx, [rsp+8]
+    sub rcx, [rsp+24]
+    mov [rsp+72], rcx
+    mov rcx, [rsp+16]
+    movzx eax, byte ptr [rcx]
+    mov rcx, rax
+    shl rcx, 8
+    or rax, rcx
+    mov rcx, rax
+    shl rcx, 16
+    or rax, rcx
+    mov rcx, rax
+    shl rcx, 32
+    or rax, rcx
+    mov [rsp+64], rax
+.Lio_loop:
+    mov rax, [rsp+48]
+    cmp rax, [rsp+72]
+    ja .Lio_ret_m1
+    cmp qword ptr [rsp+40], 0
+    jne .Lio_byte
+    lea rcx, [rax+8]
+    cmp rcx, [rsp+72]
+    ja .Lio_verify
+.Lio_skip:
+    mov rcx, [rsp]
+    mov rax, qword ptr [rcx+rax]
+    xor rax, [rsp+64]
+    mov rcx, rax
+    movabs r10, 0x0101010101010101
+    sub rcx, r10
+    not rax
+    and rcx, rax
+    movabs r10, 0x8080808080808080
+    test rcx, r10
+    jnz .Lio_skip_found
+    add qword ptr [rsp+48], 8
+    mov rax, [rsp+48]
+    lea rcx, [rax+8]
+    cmp rcx, [rsp+72]
+    jbe .Lio_skip
+    cmp rax, [rsp+72]
+    ja .Lio_ret_m1
+    jmp .Lio_verify
+.Lio_skip_found:
+    and rcx, r10
+    bsf rcx, rcx
+    shr rcx, 3
+    add [rsp+48], rcx
+.Lio_verify:
+    cmp qword ptr [rsp+24], 8
+    jb .Lio_byte
+    xor r10, r10
+    mov r11, [rsp+24]
+    sub r11, 8
+.Lio_wide:
+    cmp r10, r11
+    jae .Lio_wide_tail
+    mov rcx, [rsp]
+    add rcx, [rsp+48]
+    mov rax, qword ptr [rcx+r10]
+    mov rcx, [rsp+16]
+    cmp rax, qword ptr [rcx+r10]
+    jne .Lio_nomatch
+    add r10, 8
+    jmp .Lio_wide
+.Lio_wide_tail:
+    mov rcx, [rsp]
+    add rcx, [rsp+48]
+    mov rax, qword ptr [rcx+r11]
+    mov rcx, [rsp+16]
+    cmp rax, qword ptr [rcx+r11]
+    jne .Lio_nomatch
+    jmp .Lio_match
+.Lio_byte:
+    mov qword ptr [rsp+56], 0
+.Lio_cmp:
+    mov r10, [rsp+56]
+    cmp r10, [rsp+24]
+    jae .Lio_match
+    mov rcx, [rsp]
+    add rcx, [rsp+48]
+    movzx eax, byte ptr [rcx+r10]
+    mov rcx, [rsp+16]
+    movzx r11d, byte ptr [rcx+r10]
+    cmp qword ptr [rsp+40], 0
+    je .Lio_cmpdo
+    cmp eax, 65
+    jb .Lio_fa_done
+    cmp eax, 90
+    ja .Lio_fa_done
+    add eax, 32
+.Lio_fa_done:
+    cmp r11d, 65
+    jb .Lio_cmpdo
+    cmp r11d, 90
+    ja .Lio_cmpdo
+    add r11d, 32
+.Lio_cmpdo:
+    cmp eax, r11d
+    jne .Lio_nomatch
+    inc qword ptr [rsp+56]
+    jmp .Lio_cmp
+.Lio_nomatch:
+    inc qword ptr [rsp+48]
+    jmp .Lio_loop
+.Lio_match:
+    mov rax, [rsp+48]
+    add rsp, 80
+    ret
+.Lio_ret_start:
+    mov rax, [rsp+32]
+    add rsp, 80
+    ret
+.Lio_ret_m1:
+    mov rax, -1
+    add rsp, 80
+    ret
+    ret"#;
+    pub const T3_0055: &str = r#"sa_str_is_ascii:
+    cmp rsi, 8
+    jb .Lsascii_byte
+    lea r8, [rsi-8]
+    xor ecx, ecx
+    movabs r9, 0x8080808080808080
+.Lsascii_wide:
+    cmp rcx, r8
+    jae .Lsascii_tail
+    mov rax, qword ptr [rdi+rcx]
+    test rax, r9
+    jnz .Lsascii_false
+    add rcx, 8
+    jmp .Lsascii_wide
+.Lsascii_tail:
+    mov rax, qword ptr [rdi+r8]
+    test rax, r9
+    jnz .Lsascii_false
+    jmp .Lsascii_true
+.Lsascii_byte:
+    xor ecx, ecx
+.Lsascii_loop:
+    cmp rcx, rsi
+    jae .Lsascii_true
+    movzx eax, byte ptr [rdi+rcx]
+    cmp eax, 127
+    ja .Lsascii_false
+    inc rcx
+    jmp .Lsascii_loop
+.Lsascii_true:
+    mov eax, 1
+    ret
+.Lsascii_false:
+    xor eax, eax
+    ret"#;
+    pub const T3_0056: &str = r#"sa_str_eq_ignore_ascii_case:
+    cmp rsi, rcx
+    jne .Lseq_false
+    xor r8, r8
+.Lseq_loop:
+    cmp r8, rsi
+    jae .Lseq_true
+    movzx eax, byte ptr [rdi+r8]
+    movzx r9d, byte ptr [rdx+r8]
+    cmp eax, 65
+    jb .Lseq_a_done
+    cmp eax, 90
+    ja .Lseq_a_done
+    add eax, 32
+.Lseq_a_done:
+    cmp r9d, 65
+    jb .Lseq_b_done
+    cmp r9d, 90
+    ja .Lseq_b_done
+    add r9d, 32
+.Lseq_b_done:
+    cmp eax, r9d
+    jne .Lseq_false
+    inc r8
+    jmp .Lseq_loop
+.Lseq_true:
+    mov eax, 1
+    ret
+.Lseq_false:
+    xor eax, eax
+    ret"#;
+    pub const T3_0057: &str = r#"sa_str_utf8_validate:
+    sub rsp, 40
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov qword ptr [rsp+16], 0
+.Lsvalidate_loop:
+    mov rax, [rsp+16]
+    cmp rax, [rsp+8]
+    jae .Lsvalidate_ok
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    mov rdx, [rsp+16]
+    call .Lsa_str_decode
+    test eax, eax
+    jz .Lsvalidate_bad
+    add [rsp+16], r9
+    jmp .Lsvalidate_loop
+.Lsvalidate_ok:
+    xor eax, eax
+    add rsp, 40
+    ret
+.Lsvalidate_bad:
+    mov eax, 1
+    add rsp, 40
+    ret"#;
+    pub const T3_0058: &str = r#"sa_str_utf8_char_count:
+    sub rsp, 40
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov qword ptr [rsp+16], 0
+    mov qword ptr [rsp+24], 0
+.Lscount_loop:
+    mov rax, [rsp+16]
+    cmp rax, [rsp+8]
+    jae .Lscount_ok
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    mov rdx, [rsp+16]
+    call .Lsa_str_decode
+    test eax, eax
+    jz .Lscount_bad
+    add [rsp+16], r9
+    inc qword ptr [rsp+24]
+    jmp .Lscount_loop
+.Lscount_ok:
+    mov rax, [rsp+24]
+    add rsp, 40
+    ret
+.Lscount_bad:
+    xor eax, eax
+    add rsp, 40
+    ret"#;
+    pub const T3_0059: &str = r#"sa_str_utf8_char_at:
+    sub rsp, 56
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov rax, [rsp+24]
+    mov qword ptr [rax], 0
+    mov qword ptr [rsp+32], 0
+    mov qword ptr [rsp+40], 0
+.Lscat_loop:
+    mov rax, [rsp+32]
+    cmp rax, [rsp+8]
+    jae .Lscat_fail
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    mov rdx, [rsp+32]
+    call .Lsa_str_decode
+    test eax, eax
+    jz .Lscat_fail
+    mov rax, [rsp+40]
+    cmp rax, [rsp+16]
+    je .Lscat_found
+    add [rsp+32], r9
+    inc qword ptr [rsp+40]
+    jmp .Lscat_loop
+.Lscat_found:
+    mov rax, [rsp+24]
+    mov [rax], r8
+    xor eax, eax
+    add rsp, 56
+    ret
+.Lscat_fail:
+    mov eax, 3
+    add rsp, 56
+    ret"#;
+    pub const T3_0060: &str = r#"sa_str_utf8_char_at_byte:
+    sub rsp, 48
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov [rsp+32], r8
+    mov rax, rcx
+    mov qword ptr [rax], 0
+    mov rax, r8
+    mov qword ptr [rax], 0
+    mov rax, [rsp+16]
+    cmp rax, [rsp+8]
+    jae .Lscab_fail3
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    mov rdx, [rsp+16]
+    call .Lsa_str_decode
+    test eax, eax
+    jz .Lscab_fail1
+    mov rax, [rsp+24]
+    mov [rax], r8
+    mov rax, [rsp+32]
+    mov [rax], r9
+    xor eax, eax
+    add rsp, 48
+    ret
+.Lscab_fail3:
+    mov eax, 3
+    add rsp, 48
+    ret
+.Lscab_fail1:
+    mov eax, 1
+    add rsp, 48
+    ret"#;
+    pub const T3_0061: &str = r#"sa_str_utf8_lossy_next:
+    sub rsp, 48
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov [rsp+32], r8
+    mov rax, rcx
+    mov qword ptr [rax], 0
+    mov rax, r8
+    mov qword ptr [rax], 0
+    mov rax, [rsp+16]
+    cmp rax, [rsp+8]
+    jae .Lslossy_fail1
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    mov rdx, [rsp+16]
+    call .Lsa_str_decode
+    test eax, eax
+    jnz .Lslossy_valid
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    mov rdx, [rsp+16]
+    call .Lsa_str_lossyw
+    mov rcx, [rsp+32]
+    mov [rcx], rax
+    mov rcx, [rsp+24]
+    mov qword ptr [rcx], 65533
+    xor eax, eax
+    add rsp, 48
+    ret
+.Lslossy_valid:
+    mov rax, [rsp+24]
+    mov [rax], r8
+    mov rax, [rsp+32]
+    mov [rax], r9
+    xor eax, eax
+    add rsp, 48
+    ret
+.Lslossy_fail1:
+    mov eax, 1
+    add rsp, 48
+    ret"#;
+    pub const T3_0062: &str = r#"sa_str_utf8_char_range_at:
+    sub rsp, 56
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov [rsp+32], r8
+    mov rax, rcx
+    mov qword ptr [rax], 0
+    mov rax, r8
+    mov qword ptr [rax], 0
+    mov qword ptr [rsp+40], 0
+    mov qword ptr [rsp+48], 0
+.Lscrange_loop:
+    mov rax, [rsp+40]
+    cmp rax, [rsp+8]
+    jae .Lscrange_fail
+    mov rdi, [rsp]
+    mov rsi, [rsp+8]
+    mov rdx, [rsp+40]
+    call .Lsa_str_decode
+    test eax, eax
+    jz .Lscrange_fail
+    mov rax, [rsp+48]
+    cmp rax, [rsp+16]
+    je .Lscrange_found
+    add [rsp+40], r9
+    inc qword ptr [rsp+48]
+    jmp .Lscrange_loop
+.Lscrange_found:
+    mov rax, [rsp+24]
+    mov rcx, [rsp+40]
+    mov [rax], rcx
+    mov rax, [rsp+32]
+    mov [rax], r9
+    xor eax, eax
+    add rsp, 56
+    ret
+.Lscrange_fail:
+    mov eax, 3
+    add rsp, 56
+    ret"#;
+    pub const T3_0063: &str = r#"sa_str_trim_ascii_start_index:
+    xor ecx, ecx
+.Ltrim_s_loop:
+    cmp rcx, rsi
+    jae .Ltrim_s_done
+    movzx eax, byte ptr [rdi+rcx]
+    cmp eax, 32
+    je .Ltrim_s_inc
+    cmp eax, 9
+    je .Ltrim_s_inc
+    cmp eax, 10
+    je .Ltrim_s_inc
+    cmp eax, 13
+    je .Ltrim_s_inc
+    cmp eax, 11
+    je .Ltrim_s_inc
+    cmp eax, 12
+    je .Ltrim_s_inc
+    jmp .Ltrim_s_done
+.Ltrim_s_inc:
+    inc rcx
+    jmp .Ltrim_s_loop
+.Ltrim_s_done:
+    mov rax, rcx
+    ret"#;
+    pub const T3_0064: &str = r#"sa_str_trim_ascii_end_len:
+    mov rcx, rsi
+.Ltrim_e_loop:
+    test rcx, rcx
+    jz .Ltrim_e_done
+    mov rax, rcx
+    dec rax
+    movzx eax, byte ptr [rdi+rax]
+    cmp eax, 32
+    je .Ltrim_e_dec
+    cmp eax, 9
+    je .Ltrim_e_dec
+    cmp eax, 10
+    je .Ltrim_e_dec
+    cmp eax, 13
+    je .Ltrim_e_dec
+    cmp eax, 11
+    je .Ltrim_e_dec
+    cmp eax, 12
+    je .Ltrim_e_dec
+    jmp .Ltrim_e_done
+.Ltrim_e_dec:
+    dec rcx
+    jmp .Ltrim_e_loop
+.Ltrim_e_done:
+    mov rax, rcx
+    ret"#;
+    pub const T3_0065: &str = r#"sa_string_index_rel:
+    sub rsp, 16
+    mov [rsp], rdi
+    mov [rsp+8], r8
+    cmp r8, rsi
+    ja .Lirel_m1
+    call .Lsa_str_indexof
+    cmp rax, 0
+    jl .Lirel_done
+    sub rax, [rsp+8]
+.Lirel_done:
+    add rsp, 16
+    ret
+.Lirel_m1:
+    mov rax, -1
+    add rsp, 16
+    ret"#;
+    pub const T3_0066: &str = r#"sa_string_last_index_of:
+    sub rsp, 64
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov rax, r8
+    cmp rax, rsi
+    jbe .Llio_start
+    mov rax, rsi
+.Llio_start:
+    mov [rsp+32], rax
+    test rcx, rcx
+    jz .Llio_ret_start
+    cmp rcx, rsi
+    ja .Llio_ret_m1
+    mov rax, rsi
+    sub rax, rcx
+    cmp [rsp+32], rax
+    jbe .Llio_maxok
+    mov rax, rax
+    jmp .Llio_seti
+.Llio_maxok:
+    mov rax, [rsp+32]
+.Llio_seti:
+    mov [rsp+40], rax
+.Llio_loop:
+    cmp qword ptr [rsp+40], -1
+    je .Llio_ret_m1
+    mov qword ptr [rsp+48], 0
+.Llio_cmp:
+    mov r8, [rsp+48]
+    cmp r8, [rsp+24]
+    jae .Llio_match
+    mov rcx, [rsp]
+    add rcx, [rsp+40]
+    movzx eax, byte ptr [rcx+r8]
+    mov rcx, [rsp+16]
+    movzx r10d, byte ptr [rcx+r8]
+    cmp eax, r10d
+    jne .Llio_nomatch
+    inc qword ptr [rsp+48]
+    jmp .Llio_cmp
+.Llio_match:
+    mov rax, [rsp+40]
+    add rsp, 64
+    ret
+.Llio_nomatch:
+    dec qword ptr [rsp+40]
+    jmp .Llio_loop
+.Llio_ret_start:
+    mov rax, [rsp+32]
+    add rsp, 64
+    ret
+.Llio_ret_m1:
+    mov rax, -1
+    add rsp, 64
+    ret"#;
+    pub const T3_0067: &str = r#"sa_string_last_byte:
+    and ecx, 255
+    mov rax, rdx
+    cmp rax, rsi
+    jbe .Llb_endpos
+    mov rax, rsi
+.Llb_endpos:
+    mov r8, rax
+    dec r8
+.Llb_loop:
+    cmp r8, -1
+    je .Llb_m1
+    movzx eax, byte ptr [rdi+r8]
+    cmp eax, ecx
+    je .Llb_found
+    dec r8
+    jmp .Llb_loop
+.Llb_found:
+    mov rax, r8
+    ret
+.Llb_m1:
+    mov rax, -1
+    ret"#;
+    pub const T3_0068: &str = r#"sa_string_index_byte:
+    and ecx, 255
+    cmp rdx, rsi
+    ja .Fib_m1
+    mov r8, rdx
+    mov rax, 0x0101010101010101
+    imul rcx, rax
+.Fib_wide:
+    mov rax, rsi
+    sub rax, r8
+    cmp rax, 8
+    jb .Fib_loop
+    mov rax, [rdi+r8]
+    xor rax, rcx
+    mov r9, rax
+    mov r10, 0x0101010101010101
+    sub r9, r10
+    not rax
+    and rax, r9
+    mov r10, 0x8080808080808080
+    and rax, r10
+    jnz .Fib_loop
+    add r8, 8
+    jmp .Fib_wide
+.Fib_loop:
+    cmp r8, rsi
+    jae .Fib_m1
+    movzx eax, byte ptr [rdi+r8]
+    cmp al, cl
+    je .Fib_found
+    inc r8
+    jmp .Fib_loop
+.Fib_found:
+    mov rax, r8
+    sub rax, rdx
+    ret
+.Fib_m1:
+    mov rax, -1
+    ret"#;
+    pub const T3_0069: &str = r#"sa_string_starts_with:
+    cmp rcx, rsi
+    ja .Lsw_false
+    cmp rcx, 8
+    jb .Lsw_byte
+    lea r9, [rcx-8]
+    xor r8, r8
+.Lsw_wide:
+    cmp r8, r9
+    jae .Lsw_tail
+    mov rax, qword ptr [rdi+r8]
+    cmp rax, qword ptr [rdx+r8]
+    jne .Lsw_false
+    add r8, 8
+    jmp .Lsw_wide
+.Lsw_tail:
+    mov rax, qword ptr [rdi+r9]
+    cmp rax, qword ptr [rdx+r9]
+    jne .Lsw_false
+    jmp .Lsw_true
+.Lsw_byte:
+    xor r8, r8
+.Lsw_loop:
+    cmp r8, rcx
+    jae .Lsw_true
+    movzx eax, byte ptr [rdi+r8]
+    movzx r9d, byte ptr [rdx+r8]
+    cmp eax, r9d
+    jne .Lsw_false
+    inc r8
+    jmp .Lsw_loop
+.Lsw_true:
+    mov eax, 1
+    ret
+.Lsw_false:
+    xor eax, eax
+    ret"#;
+    pub const T3_0070: &str = r#"sa_string_ends_with:
+    cmp rcx, rsi
+    ja .Lew_false
+    mov r8, rsi
+    sub r8, rcx
+    lea rdi, [rdi+r8]
+    cmp rcx, 8
+    jb .Lew_byte
+    lea r9, [rcx-8]
+    xor r8, r8
+.Lew_wide:
+    cmp r8, r9
+    jae .Lew_tail
+    mov rax, qword ptr [rdi+r8]
+    cmp rax, qword ptr [rdx+r8]
+    jne .Lew_false
+    add r8, 8
+    jmp .Lew_wide
+.Lew_tail:
+    mov rax, qword ptr [rdi+r9]
+    cmp rax, qword ptr [rdx+r9]
+    jne .Lew_false
+    jmp .Lew_true
+.Lew_byte:
+    xor r9, r9
+.Lew_loop:
+    cmp r9, rcx
+    jae .Lew_true
+    movzx eax, byte ptr [rdi+r9]
+    movzx r10d, byte ptr [rdx+r9]
+    cmp eax, r10d
+    jne .Lew_false
+    inc r9
+    jmp .Lew_loop
+.Lew_true:
+    mov eax, 1
+    ret
+.Lew_false:
+    xor eax, eax
+    ret"#;
+    pub const T3_0071: &str = r#"sa_string_code_point_at:
+    cmp rdx, rsi
+    jae .Lcpa_m1
+    movzx eax, byte ptr [rdi+rdx]
+    ret
+.Lcpa_m1:
+    mov eax, -1
+    ret"#;
+    pub const T3_0072: &str = r#"sa_string_from_bytes:
+    cmp rsi, 4096
+    ja .Lsfb_normal
+    lea rcx, [rip + sa_heap]
+    mov rax, rcx
+    sub rax, rdi
+    cmp rax, 67108864
+    ja .Lsfb_normal
+    test rax, rax
+    jz .Lsfb_normal
+    push rbx
+    push r12
+    push r13
+    mov r12, rdi
+    mov r13, rsi
+    mov rax, rdi
+    xor rax, rsi
+    mov rcx, rax
+    shr rcx, 13
+    xor rax, rcx
+    and eax, 8191
+    lea rbx, [rax+rax*2]
+    shl rbx, 3
+    lea rcx, [rip + sa_str_intern]
+    add rbx, rcx
+    cmp qword ptr [rbx], r12
+    jne .Lsfb_miss
+    cmp qword ptr [rbx+8], r13
+    jne .Lsfb_miss
+    mov rax, [rbx+16]
+    test rax, rax
+    jz .Lsfb_miss
+    cmp qword ptr [rax+8], -1
+    je .Lsfb_miss
+    cmp qword ptr [rax], r13
+    jne .Lsfb_miss
+    lea rdi, [rax+16]
+    mov rsi, r12
+    mov rcx, r13
+    cld
+    repe cmpsb
+    jne .Lsfb_miss
+    mov rax, [rbx+16]
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lsfb_miss:
+    mov r10, r12
+    mov r11, r13
+    call .Lsa_str_finish
+    test rax, rax
+    jz .Lsfb_done
+    mov rcx, -9223372036854775808
+    or qword ptr [rax-8], rcx
+    mov [rbx], r12
+    mov [rbx+8], r13
+    mov [rbx+16], rax
+.Lsfb_done:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lsfb_normal:
+    mov r10, rdi
+    mov r11, rsi
+    jmp .Lsa_str_finish"#;
+    pub const T3_0073: &str = r#"sa_string_concat:
+    sub rsp, 48
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov r11, rsi
+    add r11, rcx
+    call .Lsa_str_alloc
+    test rax, rax
+    jz .Lconcat_done
+    mov [rsp+32], rax
+    mov rcx, [rsp+8]
+    mov rsi, [rsp]
+    lea rdi, [rax+16]
+    cld
+    rep movsb
+    mov rcx, [rsp+24]
+    mov rsi, [rsp+16]
+    rep movsb
+    mov rax, [rsp+32]
+.Lconcat_done:
+    add rsp, 48
+    ret"#;
+    pub const T3_0074: &str = r#"sa_string_from_char_code:
+    sub rsp, 16
+    mov [rsp], rdi
+    mov r11, 1
+    call .Lsa_str_alloc
+    test rax, rax
+    jz .Lfcc_done
+    mov rcx, [rsp]
+    mov [rax+16], cl
+.Lfcc_done:
+    add rsp, 16
+    ret"#;
+    pub const T3_0075: &str = r#"sa_string_to_lower_ascii:
+    sub rsp, 40
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov r11, rsi
+    call .Lsa_str_alloc
+    test rax, rax
+    jz .Llower_done
+    mov [rsp+16], rax
+    xor r8, r8
+.Llower_loop:
+    cmp r8, [rsp+8]
+    jae .Llower_ret
+    mov rcx, [rsp]
+    movzx eax, byte ptr [rcx+r8]
+    cmp eax, 65
+    jb .Llower_store
+    cmp eax, 90
+    ja .Llower_store
+    add eax, 32
+.Llower_store:
+    mov rcx, [rsp+16]
+    mov [rcx+r8+16], al
+    inc r8
+    jmp .Llower_loop
+.Llower_ret:
+    mov rax, [rsp+16]
+.Llower_done:
+    add rsp, 40
+    ret"#;
+    pub const T3_0076: &str = r#"sa_string_to_upper_ascii:
+    sub rsp, 40
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov r11, rsi
+    call .Lsa_str_alloc
+    test rax, rax
+    jz .Lupper_done
+    mov [rsp+16], rax
+    xor r8, r8
+.Lupper_loop:
+    cmp r8, [rsp+8]
+    jae .Lupper_ret
+    mov rcx, [rsp]
+    movzx eax, byte ptr [rcx+r8]
+    cmp eax, 97
+    jb .Lupper_store
+    cmp eax, 122
+    ja .Lupper_store
+    sub eax, 32
+.Lupper_store:
+    mov rcx, [rsp+16]
+    mov [rcx+r8+16], al
+    inc r8
+    jmp .Lupper_loop
+.Lupper_ret:
+    mov rax, [rsp+16]
+.Lupper_done:
+    add rsp, 40
+    ret"#;
+    pub const T3_0077: &str = r#"sa_string_repeat:
+    sub rsp, 56
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov qword ptr [rsp+48], 0
+    test rdx, rdx
+    jz .Lrepeat_alloc
+    test rsi, rsi
+    jz .Lrepeat_alloc
+    mov rax, rsi
+    imul rax, rdx
+    mov [rsp+48], rax
+.Lrepeat_alloc:
+    mov r11, [rsp+48]
+    call .Lsa_str_alloc
+    test rax, rax
+    jz .Lrepeat_done
+    mov [rsp+24], rax
+    lea rcx, [rax+16]
+    mov [rsp+32], rcx
+    mov qword ptr [rsp+40], 0
+.Lrepeat_loop:
+    mov rax, [rsp+40]
+    cmp rax, [rsp+16]
+    jae .Lrepeat_ret
+    mov rcx, [rsp+8]
+    mov rsi, [rsp]
+    mov rdi, [rsp+32]
+    cld
+    rep movsb
+    mov [rsp+32], rdi
+    inc qword ptr [rsp+40]
+    jmp .Lrepeat_loop
+.Lrepeat_ret:
+    mov rax, [rsp+24]
+.Lrepeat_done:
+    add rsp, 56
+    ret"#;

@@ -1,0 +1,644 @@
+// sart round17 line5 regen: sa_emit::emit_function piece 5/8
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
+// ---- fused peepholes (4818-5354); Some(next) if any fired ----
+pub fn try_fused(ctx: &mut FnCtx, opts: &EmitOpts,
+                 roots: &HashMap<String, bool>,
+                 insts: &Vec<Instruction>, lo: i64, hi: i64, idx0: i64,
+                 pending: &mut PendingIdx,
+                 cmp_cache: &mut Option<HashMap<String, i64>>) -> Option<i64> {
+    let imm32 = opts.imm32_mov_on;
+    let mut idx = idx0;
+    // pending_fused (4818-4879)
+    let mut pending_fused = false;
+    {
+        let hit: Option<(String, i64)> = match &insts[idx as usize].body {
+            Body::Load { base, offset, ty, is_take, .. }
+                if *ty == PrimType::I64 && !*is_take
+                   && pending.contains_key(base) && i64_abs(*offset) < 1073741824 =>
+                Some((base.clone(), *offset)),
+            Body::Store { base, offset, ty, move_, .. }
+                if ty_i64_or_none(ty) && !*move_
+                   && pending.contains_key(base) && i64_abs(*offset) < 1073741824 =>
+                Some((base.clone(), *offset)),
+            _ => None,
+        };
+        match hit {
+            Some((ptr, disp)) => {
+                let e = match pending.get(&ptr) {
+                    Some(e) => e.clone(), None => panic!("pending find"),
+                };
+                pending.remove(&ptr);
+                let (_rs, ws) = inst_reads_writes(&insts[idx as usize]);
+                invalidate_pending(ctx, pending, &ws, imm32);
+                let (base_reg, idx_reg) =
+                    resolve_pending_regs(ctx, &e.0, &e.1, &e.2, &e.4, imm32);
+                let mem = mem_disp(&base_reg, &idx_reg, e.3, disp);
+                emit_indexed_access(ctx, insts, idx, &mem, imm32, false);
+                idx += 1;
+                pending_fused = true;
+            }
+            None => {
+                let (_rs, ws) = inst_reads_writes(&insts[idx as usize]);
+                invalidate_pending(ctx, pending, &ws, imm32);
+            }
+        }
+    }
+    // word_copy_fused (4901-4995)
+    let mut word_copy_fused = false;
+    if ctx.word_copy && !pending_fused {
+        let head: Option<(String, String, i64)> = match &insts[idx as usize].body {
+            Body::Load { dst, base, offset, ty, is_take }
+                if *ty == PrimType::I64 && !*is_take =>
+                Some((dst.clone(), base.clone(), *offset)),
+            _ => None,
+        };
+        match head {
+            Some((t0, src, o0)) => {
+                let dst0 = if idx + 1 < hi {
+                    match &insts[(idx + 1) as usize].body {
+                        Body::Store { base, .. } => base.clone(),
+                        _ => String::from(""),
+                    }
+                } else { String::from("") };
+                let step_opt: Option<i64> = if idx + 3 < hi {
+                    match &insts[(idx + 2) as usize].body {
+                        Body::Load { offset, .. } => {
+                            let d = *offset - o0;
+                            if d == 8 || d == -8 { Some(d) } else { None }
+                        }
+                        _ => None,
+                    }
+                } else { None };
+                match step_opt {
+                    Some(step) => {
+                        let dst_ok = if idx + 1 < hi {
+                            match &insts[(idx + 1) as usize].body {
+                                Body::Store { base, .. } => *base != t0,
+                                _ => false,
+                            }
+                        } else { false };
+                        if dst_ok {
+                            // scan (recursive in OCaml; loop here)
+                            let mut temps: HashMap<String, i64> = HashMap::new();
+                            let mut j = idx;
+                            let mut n: i64 = 0;
+                            let mut delta: Option<i64> = None;
+                            let mut scanning = true;
+                            while scanning && j + 1 < hi {
+                                let pair: Option<(String, i64, i64)> =
+                                    match (&insts[j as usize].body,
+                                           &insts[(j + 1) as usize].body) {
+                                        (Body::Load { dst, base, offset, ty, is_take },
+                                         Body::Store { base: d2, offset: o2, value, ty: sty, .. })
+                                            if *ty == PrimType::I64 && !*is_take
+                                               && *sty == Some(PrimType::I64)
+                                               && *base == src && *d2 == dst0
+                                               && reg_of(value) == Some(dst.clone())
+                                               && *dst != src && *dst != dst0
+                                               && *offset == o0 + n * step
+                                               && match delta {
+                                                   None => true,
+                                                   Some(dl) => *o2 - *offset == dl,
+                                               } =>
+                                            Some((dst.clone(), *offset, *o2)),
+                                        _ => None,
+                                    };
+                                match pair {
+                                    Some((t, o, o2)) => {
+                                        let dl = match delta {
+                                            None => o2 - o, Some(d) => d,
+                                        };
+                                        delta = Some(dl);
+                                        let prev = match temps.get(&t) {
+                                            Some(v) => *v, None => 0,
+                                        };
+                                        temps.insert(t, prev + 1);
+                                        j += 2; n += 1;
+                                    }
+                                    None => { scanning = false; }
+                                }
+                            }
+                            let delta_v = match delta { Some(d) => d, None => 0 };
+                            let mut temps_ok = true;
+                            for (t, occ) in temps.iter() {
+                                let ok = match ctx.reg_info.get(t) {
+                                    Some(info) => info.defs == *occ
+                                        && info.uses == *occ && info.br_uses == 0,
+                                    None => false,
+                                };
+                                if !ok { temps_ok = false; }
+                            }
+                            if n >= 12 && !temps.contains_key(&src)
+                                && !temps.contains_key(&dst0)
+                                && !ctx.fallible_regs.contains_key(&src)
+                                && !ctx.fallible_regs.contains_key(&dst0)
+                                && i64_abs(o0) < 1073741824
+                                && i64_abs(o0 + delta_v) < 1073741824
+                                && temps_ok {
+                                let v = Value::Reg(src.clone());
+                                load_op(ctx, sa_base::__INTERN_17, &v, imm32);
+                                let v = Value::Reg(dst0.clone());
+                                load_op(ctx, sa_base::__INTERN_69, &v, imm32);
+                                if o0 != 0 { emit_imm(ctx, sa_base::__INTERN_2125, o0); }
+                                let doff = o0 + delta_v;
+                                if doff != 0 { emit_imm(ctx, "    add rcx, ", doff); }
+                                emit_imm(ctx, "    mov edx, ", n);
+                                emit(ctx, if step > 0 {
+                                    "    call .Lsa_word_copy_fwd"
+                                } else { "    call .Lsa_word_copy_rev" });
+                                ctx.rax_cache = None;
+                                idx = j;
+                                word_copy_fused = true;
+                            }
+                        }
+                    }
+                    None => {}
+                }
+            }
+            None => {}
+        }
+    }
+    // exn_fused (4996-5021)
+    let mut exn_fused = false;
+    if ctx.exn_check && !pending_fused && idx + 2 < hi {
+        let hit: Option<(String, String, String, String, String)> =
+            match (&insts[idx as usize].body, &insts[(idx + 1) as usize].body,
+                   &insts[(idx + 2) as usize].body) {
+                (Body::Load { dst, base, offset, ty, is_take },
+                 Body::Br { cond, then_label, else_label },
+                 Body::Label(lnext))
+                    if *offset == 24 && *ty == PrimType::I64 && !*is_take
+                       && *cond == *dst
+                       && (*lnext == *then_label || *lnext == *else_label)
+                       && *then_label != *else_label && *base != *dst
+                       && !ctx.fallible_regs.contains_key(base)
+                       && info_is(ctx, dst, 1, 0, 1) =>
+                    Some((dst.clone(), base.clone(), then_label.clone(),
+                          else_label.clone(), lnext.clone())),
+                _ => None,
+            };
+        match hit {
+            Some((_flag, base, lex, lok, _lnext)) => {
+                branch_merge_pins(ctx);
+                let v = Value::Reg(base);
+                load_op(ctx, sa_base::__INTERN_17, &v, imm32);
+                emit(ctx, "    cmp qword ptr [rax + 24], 0");
+                emit_cond_jump(ctx, insts, hi, "e", &lok, &lex, idx + 2);
+                ctx.rax_cache = None;
+                idx += 2;
+                exn_fused = true;
+            }
+            None => {}
+        }
+    }
+    // bool_tag_fused (5022-5056)
+    let mut bool_tag_fused = false;
+    if ctx.bool_tag && !pending_fused && idx + 2 < hi {
+        let hit: Option<(String, String, String, String)> =
+            match (&insts[idx as usize].body, &insts[(idx + 1) as usize].body,
+                   &insts[(idx + 2) as usize].body) {
+                (Body::Op { dst: a, op: o1, a: va, b: b1, target_ty: t1, .. },
+                 Body::Op { dst: b, op: o2, a: va2, b: b2, target_ty: t2, .. },
+                 Body::Op { dst: c, op: o3, a: vb2, b: b3, target_ty: t3, .. })
+                    if *o1 == OpKind::Op_shl && *o2 == OpKind::Op_add
+                       && *o3 == OpKind::Op_ashr
+                       && imm_is(b1, 1) && imm_is(b2, 1) && imm_is(b3, 1)
+                       && ty_i64_or_none(t1) && ty_i64_or_none(t2)
+                       && ty_i64_or_none(t3) =>
+                    match (reg_of(va), reg_of(va2), reg_of(vb2)) {
+                        (Some(x), Some(a2), Some(b2r))
+                            if *a == a2 && *b == b2r && *a != *b && *a != x
+                               && *b != x
+                               && !ctx.fallible_regs.contains_key(&x)
+                               && info_ty_is(ctx, a, 1, 1, 0)
+                               && info_ty_is(ctx, b, 1, 1, 0) =>
+                            Some((a.clone(), b.clone(), c.clone(), x)),
+                        _ => None,
+                    },
+                _ => None,
+            };
+        match hit {
+            Some((_a, _b, c, x)) => {
+                let v = Value::Reg(x);
+                load_op(ctx, sa_base::__INTERN_17, &v, imm32);
+                emit(ctx, "    shl rax, 1");
+                emit(ctx, "    sar rax, 1");
+                store_op(ctx, sa_base::__INTERN_17, &c);
+                idx += 3;
+                bool_tag_fused = true;
+            }
+            None => {}
+        }
+    }
+    // tick_fused (5057-5139): sle shape, then widened br-on-value
+    let mut tick_fused = false;
+    if ctx.tick_dec_mem && !pending_fused && idx + 5 < hi {
+        let hit: Option<(String, String, String)> =
+            match (&insts[idx as usize].body, &insts[(idx + 1) as usize].body,
+                   &insts[(idx + 2) as usize].body, &insts[(idx + 3) as usize].body,
+                   &insts[(idx + 4) as usize].body, &insts[(idx + 5) as usize].body) {
+                (Body::Load { dst: b, base, offset, ty, is_take },
+                 Body::Op { dst: b2, op: o1, a: va, b: bv, .. },
+                 Body::Store { base: base2, offset: off2, value, ty: sty, .. },
+                 Body::Op { dst: z, op: o2, a: va2, b: bv2, .. },
+                 Body::Br { cond, then_label, else_label },
+                 Body::Label(lnext))
+                    if *offset == 16568 && *ty == PrimType::I64 && !*is_take
+                       && *o1 == OpKind::Op_sub && imm_is(bv, 1)
+                       && *off2 == 16568 && ty_i64_or_none(sty)
+                       && *o2 == OpKind::Op_sle && imm_is(bv2, 0)
+                       && *cond == *z
+                       && (*lnext == *then_label || *lnext == *else_label)
+                       && *then_label != *else_label
+                       && *base == *base2 && *base != *b && *base != *z
+                       && *b != *z
+                       && !ctx.fallible_regs.contains_key(base)
+                       && info_is(ctx, b, 2, 3, 0)
+                       && info_is(ctx, z, 1, 0, 1) =>
+                    match (reg_of(va), reg_of(value), reg_of(va2)) {
+                        (Some(b3), Some(b4), Some(b5))
+                            if *b == *b2 && *b == b3 && *b == b4 && *b == b5 =>
+                            Some((base.clone(), then_label.clone(),
+                                  else_label.clone())),
+                        _ => None,
+                    },
+                _ => None,
+            };
+        match hit {
+            Some((base, lt, lok)) => {
+                branch_merge_pins(ctx);
+                let v = Value::Reg(base);
+                load_op(ctx, sa_base::__INTERN_17, &v, imm32);
+                emit(ctx, sa_base::__INTERN_1482);
+                emit_cond_jump(ctx, insts, hi, sa_base::__INTERN_1927, &lt, &lok, idx + 5);
+                idx += 5;
+                tick_fused = true;
+            }
+            None => {}
+        }
+    }
+    if !tick_fused && ctx.tick_dec_mem && idx + 4 < hi {
+        // NOTE source: second shape has no not-pending_fused guard
+        // (it is the || RHS of tick_fused let; pending already
+        // implies idx advanced, guards then see the new inst).
+        let hit: Option<(String, String, String)> =
+            match (&insts[idx as usize].body, &insts[(idx + 1) as usize].body,
+                   &insts[(idx + 2) as usize].body, &insts[(idx + 3) as usize].body,
+                   &insts[(idx + 4) as usize].body) {
+                (Body::Load { dst: b, base, offset, ty, is_take },
+                 Body::Op { dst: b2, op: o1, a: va, b: bv, .. },
+                 Body::Store { base: base2, offset: off2, value, ty: sty, .. },
+                 Body::Br { cond, then_label, else_label },
+                 Body::Label(lnext))
+                    if *offset == 16568 && *ty == PrimType::I64 && !*is_take
+                       && *o1 == OpKind::Op_sub && imm_is(bv, 1)
+                       && *off2 == 16568 && ty_i64_or_none(sty)
+                       && *cond == *b && *base == *base2 && *base != *b
+                       && (*lnext == *then_label || *lnext == *else_label)
+                       && *then_label != *else_label
+                       && !ctx.fallible_regs.contains_key(base)
+                       && info_is(ctx, b, 2, 2, 1) =>
+                    match (reg_of(va), reg_of(value)) {
+                        (Some(b3), Some(b4))
+                            if *b == *b2 && *b == b3 && *b == b4 =>
+                            Some((base.clone(), then_label.clone(),
+                                  else_label.clone())),
+                        _ => None,
+                    },
+                _ => None,
+            };
+        match hit {
+            Some((base, l1, l2)) => {
+                branch_merge_pins(ctx);
+                let v = Value::Reg(base);
+                load_op(ctx, sa_base::__INTERN_17, &v, imm32);
+                emit(ctx, sa_base::__INTERN_1482);
+                emit_cond_jump(ctx, insts, hi, "e", &l2, &l1, idx + 4);
+                ctx.rax_cache = None;
+                idx += 4;
+                tick_fused = true;
+            }
+            None => {}
+        }
+    }
+    // index_fused (5140-5307)
+    let mut index_fused = false;
+    if !pending_fused && opts.mem2reg_on && opts.index_fusion_on && idx + 2 < hi {
+        index_fused = try_index_fused(ctx, insts, hi, &mut idx, pending, imm32);
+    }
+    if pending_fused || index_fused || word_copy_fused || exn_fused
+        || bool_tag_fused || tick_fused {
+        return Some(idx);
+    }
+    // cmp-br fusion (5308-5354), original inst body
+    let hit: Option<(String, OpKind, Value, Value)> =
+        match &insts[idx0 as usize].body {
+            Body::Op { dst, op, a, b: Some(bv), .. }
+                if is_int_compare(*op) =>
+                Some((dst.clone(), *op, a.clone(), bv.clone())),
+            _ => None,
+        };
+    match hit {
+        Some((dst, op, a, bv)) => {
+            let mut scan: Option<(i64, String, String)> = None;
+            let mut j = idx + 1;
+            let mut scanning = true;
+            while scanning && j < hi {
+                match &insts[j as usize].body {
+                    Body::Release(r) if !roots.contains_key(r) => { j += 1; }
+                    Body::Move_inst(_) => { j += 1; }
+                    Body::Br { cond, then_label, else_label }
+                        if *cond == dst => {
+                        scan = Some((j, then_label.clone(), else_label.clone()));
+                        scanning = false;
+                    }
+                    _ => { scanning = false; }
+                }
+            }
+            match scan {
+                Some((j, then_label, else_label)) => {
+                    if cmp_dead_after(cmp_cache, insts, lo, hi, j, &dst) {
+                        let lhs_ty = match &a {
+                            Value::Reg(r) => match ctx.reg_info.get(r) {
+                                Some(info) => info.ty, None => PrimType::I64,
+                            },
+                            Value::Float_lit(_) => PrimType::F64,
+                            Value::Const_ref(_) => PrimType::Ptr,
+                            Value::Text_lit(_) => PrimType::Ptr,
+                            Value::Imm(_) => PrimType::I64,
+                            Value::Imm_u(_) => PrimType::I64,
+                        };
+                        let unsigned = match lhs_ty {
+                            PrimType::U8 | PrimType::U16 | PrimType::U32
+                            | PrimType::U64 => true,
+                            _ => false,
+                        };
+                        load_op(ctx, sa_base::__INTERN_17, &a, imm32);
+                        match imm32_opt(&bv) {
+                            Some(n) => emit_imm64(ctx, sa_base::__INTERN_1230, n),
+                            None => {
+                                match &bv {
+                                    Value::Reg(r) => {
+                                        let opnd = pin_operand(ctx, r);
+                                        emit3(ctx, sa_base::__INTERN_1230, &opnd, "");
+                                    }
+                                    _ => {
+                                        load_op(ctx, sa_base::__INTERN_69, &bv, imm32);
+                                        emit(ctx, sa_base::__INTERN_212);
+                                    }
+                                }
+                            }
+                        }
+                        branch_merge_pins(ctx);
+                        emit_cond_jump(ctx, insts, hi,
+                                       compare_cc(op, unsigned),
+                                       &then_label, &else_label, j + 1);
+                        return Some(j + 1);
+                    }
+                }
+                None => {}
+            }
+        }
+        None => {}
+    }
+    None
+}
+pub fn imm_is(b: &Option<Value>, n: i64) -> bool {
+    match b {
+        Some(Value::Imm(m)) => *m == n,
+        Some(Value::Imm_u(m)) => *m == n,
+        _ => false,
+    }
+}
+pub fn info_ty_is(ctx: &FnCtx, name: &str, defs: i64, uses: i64, br: i64) -> bool {
+    match ctx.reg_info.get(name) {
+        Some(info) => info.ty == PrimType::I64 && info.defs == defs
+            && info.uses == uses && info.br_uses == br,
+        None => false,
+    }
+}
+
+// index_fused body (5145-5307); idx advanced by 3 on success.
+pub fn dead_from(insts: &Vec<Instruction>, hi: i64, i0: i64,
+             start: i64, name: &str) -> bool {
+    let mut k = start;
+    loop {
+        if k >= hi || k - i0 > 512 { return k - i0 <= 512; }
+        let (rs, ws) = inst_reads_writes(&insts[k as usize]);
+        if str_mem(&ws, name) { return true; }
+        if str_mem(&rs, name) {
+            match &insts[k as usize].body {
+                Body::Release(_) => { k += 1; }
+                Body::Move_inst(_) => { k += 1; }
+                _ => return false,
+            }
+        } else { k += 1; }
+    }
+}
+pub fn try_index_fused(ctx: &mut FnCtx, insts: &Vec<Instruction>, hi: i64,
+                   idx: &mut i64, pending: &mut PendingIdx,
+                   imm32: bool) -> bool {
+    let i0 = *idx;
+    // (off, idx_reg_name, base, ptr, disp, scale, access_dst)
+    let hit: Option<(String, String, String, String, i64, i64, Option<String>)> =
+        match (&insts[i0 as usize].body, &insts[(i0 + 1) as usize].body) {
+            (Body::Op { dst: off, op, a, b: Some(bv), .. },
+             Body::Ptr_add { dst: ptr, base, off: offv }) => {
+                let access: Option<(String, i64, Option<String>)> =
+                    match &insts[(i0 + 2) as usize].body {
+                        Body::Load { dst, base: p2, offset, ty, is_take }
+                            if *ty == PrimType::I64 && !*is_take =>
+                            Some((p2.clone(), *offset, Some(dst.clone()))),
+                        Body::Store { base: p2, offset, ty, move_, .. }
+                            if ty_i64_or_none(ty) && !*move_ =>
+                            Some((p2.clone(), *offset, None)),
+                        _ => None,
+                    };
+                match (reg_of(a), reg_of(offv), access) {
+                    (Some(idxr), Some(off2), Some((ptr2, disp, adst)))
+                        if *off == off2 && *ptr == ptr2 && *off != *ptr
+                           && idxr != *off && idxr != *ptr
+                           && *base != *off && *base != *ptr
+                           && i64_abs(disp) < 1073741824 => {
+                        let scale: Option<i64> = match (*op, imm_of(bv)) {
+                            (OpKind::Op_mul, Some(1)) => Some(1),
+                            (OpKind::Op_mul, Some(2)) => Some(2),
+                            (OpKind::Op_mul, Some(4)) => Some(4),
+                            (OpKind::Op_mul, Some(8)) => Some(8),
+                            (OpKind::Op_shl, Some(0)) => Some(1),
+                            (OpKind::Op_shl, Some(1)) => Some(2),
+                            (OpKind::Op_shl, Some(2)) => Some(4),
+                            (OpKind::Op_shl, Some(3)) => Some(8),
+                            _ => None,
+                        };
+                        match scale {
+                            Some(sc) => Some((off.clone(), idxr, base.clone(),
+                                              ptr.clone(), disp, sc, adst)),
+                            None => None,
+                        }
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+    match hit {
+        None => false,
+        Some((off, idxr, base, ptr, disp, scale, adst)) => {
+            let dead_off = dead_from(insts, hi, i0, i0 + 3, &off);
+            let dead_ptr = dead_from(insts, hi, i0, i0 + 3, &ptr);
+            // later_use (5207-5259)
+            let mut later_use = false;
+            if !dead_ptr
+                && !(pin_of(ctx, &base).is_none() && pin_of(ctx, &idxr).is_none())
+                && !match &adst {
+                    Some(dst) => *dst == base || *dst == idxr
+                        || *dst == ptr || *dst == off,
+                    None => false,
+                } {
+                let mut ok = false;
+                let mut accesses: i64 = 0;
+                let mut k = i0 + 3;
+                while !ok && k < hi && k - i0 <= 34 {
+                    let (rs, ws) = inst_reads_writes(&insts[k as usize]);
+                    let mut stop = false;
+                    match &insts[k as usize].body {
+                        Body::Label(_) | Body::Jmp(_) | Body::Br { .. }
+                        | Body::Br_null { .. } | Body::Call { .. }
+                        | Body::Call_indirect { .. } | Body::Return(_)
+                        | Body::Early_return | Body::Try_op { .. }
+                        | Body::Try_bare(_) | Body::Panic(_)
+                        | Body::Panic_msg { .. } | Body::Native(_)
+                        | Body::Va_op { .. } => { stop = true; }
+                        Body::Load { .. } | Body::Store { .. }
+                        | Body::Atomic_load { .. } | Body::Atomic_store { .. }
+                        | Body::Cmpxchg { .. } | Body::Atomic_rmw { .. } => {
+                            accesses += 1;
+                            if accesses > 4 { stop = true; }
+                            else if str_mem(&rs, &ptr) {
+                                let acc_ok = match &insts[k as usize].body {
+                                    Body::Load { base: p2, offset: d2, ty, is_take, .. }
+                                        if *ty == PrimType::I64 && !*is_take
+                                           && *p2 == ptr
+                                           && i64_abs(*d2) < 1073741824 => true,
+                                    Body::Store { base: p2, offset: d2, ty, move_, .. }
+                                        if ty_i64_or_none(ty) && !*move_
+                                           && *p2 == ptr
+                                           && i64_abs(*d2) < 1073741824 => true,
+                                    _ => false,
+                                };
+                                if acc_ok {
+                                    if dead_from(insts, hi, i0, k + 1, &ptr) {
+                                        ok = true;
+                                    } else { stop = true; }
+                                } else { stop = true; }
+                            }
+                        }
+                        _ => {
+                            if str_mem(&rs, &ptr) { stop = true; }
+                        }
+                    }
+                    if stop { k = hi; }
+                    else if !ok && k < hi {
+                        if str_mem(&ws, &base) || str_mem(&ws, &idxr)
+                            || str_mem(&ws, &ptr) || str_mem(&ws, &off) {
+                            k = hi;
+                        } else { k += 1; }
+                    }
+                }
+                later_use = ok;
+            }
+            if !(dead_off && (dead_ptr || later_use)) { return false; }
+            let mut ws: Vec<String> = vec![off.clone(), ptr.clone()];
+            match &adst { Some(dst) => ws.push(dst.clone()), None => {} }
+            invalidate_pending(ctx, pending, &ws, imm32);
+            let base_reg = match pin_of(ctx, &base) {
+                Some(pin) => { pin_operand(ctx, &base); pin }
+                None => {
+                    let v = Value::Reg(base.clone());
+                    load_op(ctx, sa_base::__INTERN_17, &v, imm32);
+                    String::from(sa_base::__INTERN_17)
+                }
+            };
+            let idx_reg = match pin_of(ctx, &idxr) {
+                Some(pin) => { pin_operand(ctx, &idxr); pin }
+                None => {
+                    let v = Value::Reg(idxr.clone());
+                    load_op(ctx, sa_base::__INTERN_69, &v, imm32);
+                    String::from(sa_base::__INTERN_69)
+                }
+            };
+            let mem = mem_disp(&base_reg, &idx_reg, scale, disp);
+            emit_indexed_access(ctx, insts, i0 + 2, &mem, imm32, true);
+            if base_reg == sa_base::__INTERN_17 || idx_reg == sa_base::__INTERN_69 { ctx.rax_cache = None; }
+            if later_use {
+                pending.insert(ptr.clone(), (base.clone(), idxr.clone(),
+                    if base_reg == sa_base::__INTERN_17 { String::from("") } else { base_reg },
+                    scale,
+                    if idx_reg == sa_base::__INTERN_69 { String::from("") } else { idx_reg }));
+            }
+            *idx = i0 + 3;
+            true
+        }
+    }
+}
+
+// ---- Alloc arms (5355-5787) ----
+pub fn alloc_zero_fixed(ctx: &mut FnCtx, opts: &EmitOpts,
+                    loop_bonus: &Vec<i64>, lo: i64, n_insts: i64,
+                    idx: i64, nozero: bool, cls: i64) {
+    if !nozero {
+        if clear_outline_this(opts, loop_bonus, lo, n_insts, idx) {
+            let s = clear_call(ctx, &cls.to_string());
+            emit(ctx, &s);
+        } else {
+            emit(ctx, sa_base::__INTERN_1849);
+            let mut k: i64 = 0;
+            while k < cls / 16 {
+                if k == 0 { emit(ctx, sa_base::__INTERN_1763); }
+                else { emit_imm_sfx(ctx, "    movaps [rax+", k * 16, "], xmm0"); }
+                k += 1;
+            }
+        }
+    }
+}
+pub fn alloc_zero_dyn(ctx: &mut FnCtx, opts: &EmitOpts,
+                  loop_bonus: &Vec<i64>, lo: i64, n_insts: i64,
+                  idx: i64, nozero: bool) {
+    if !nozero {
+        if clear_outline_this(opts, loop_bonus, lo, n_insts, idx) {
+            let s = clear_call(ctx, "_dyn");
+            emit(ctx, &s);
+        } else {
+            let l_zero = fresh_id(ctx);
+            let l_zero64 = fresh_id(ctx);
+            emit(ctx, sa_base::__INTERN_1849);
+            emit(ctx, sa_base::__INTERN_1763);
+            emit(ctx, "    movaps [rax+16], xmm0");
+            emit(ctx, "    cmp r11, 32");
+            emit_fresh(ctx, sa_base::__INTERN_622, sa_base::__INTERN_2249, l_zero, "");
+            emit(ctx, "    movaps [rax+32], xmm0");
+            emit(ctx, "    movaps [rax+48], xmm0");
+            emit(ctx, "    cmp r11, 64");
+            emit_fresh(ctx, sa_base::__INTERN_622, sa_base::__INTERN_2166, l_zero64, "");
+            emit(ctx, "    movaps [rax+64], xmm0");
+            emit(ctx, "    movaps [rax+80], xmm0");
+            emit(ctx, "    movaps [rax+96], xmm0");
+            emit(ctx, "    movaps [rax+112], xmm0");
+            emit_fresh(ctx, "", sa_base::__INTERN_2166, l_zero64, ":");
+            emit_fresh(ctx, "", sa_base::__INTERN_2249, l_zero, ":");
+        }
+    }
+}
+pub fn alloc_heap_cmp(ctx: &mut FnCtx, opts: &EmitOpts) {
+    if ctx.object_mode {
+        emit_imm(ctx, "    cmp rdx, ", opts.heap_bytes);
+    } else {
+        emit(ctx, "    cmp rdx, SA_HEAP_BYTES");
+    }
+}

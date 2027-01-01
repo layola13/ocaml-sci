@@ -1,0 +1,922 @@
+// sart round17 line5 regen: sa_interp::interp piece 32/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+
+    pub fn nhc_http_sresp_flush_arm(&mut self, name: &str,
+                                args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let v2 = name.ends_with(sa_base::__INTERN_457);
+        let h = self.nhc_ai(name, args, 0)?;
+        let mut resp = match self.nhc_http_get_sresp(h) {
+            Some(r) => r,
+            None => {
+                return Ok(TValue::VInt(if v2 { 5 } else { 2 }));
+            }
+        };
+        if resp.ended {
+            return Ok(TValue::VInt(2));
+        }
+        let mut stream =
+            match self.nhc_http_conn_stream(resp.conn) {
+                Some(s) => s,
+                None => return Ok(TValue::VInt(2)),
+            };
+        if !resp.sent {
+            let extra = if resp.chunked {
+                String::from(sa_base::__INTERN_1577)
+            } else {
+                String::new()
+            };
+            if !resp.chunked {
+                resp.keep = false;
+            }
+            let head =
+                self.nhc_http_sresp_head_text(&resp, &extra);
+            match stream.write_all(&head) {
+                Ok(()) => {}
+                Err(_) => return Ok(TValue::VInt(2)),
+            }
+            resp.sent = true;
+        }
+        let mut sent_buf = false;
+        if resp.chunked && !resp.buf.is_empty() {
+            let mut chunk: Vec<u8> =
+                format!("{:x}\r\n", resp.buf.len()).into_bytes();
+            let mut i: usize = 0;
+            while i < resp.buf.len() {
+                chunk.push(resp.buf[i]);
+                i += 1;
+            }
+            chunk.push(b'\r');
+            chunk.push(b'\n');
+            match stream.write_all(&chunk) {
+                Ok(()) => {
+                    sent_buf = true;
+                }
+                Err(_) => return Ok(TValue::VInt(2)),
+            }
+        }
+        {
+            let mut g = NHC.lock();
+            if let Some(r) = g.sresps.get_mut(&(self.nhc_id, h)) {
+                r.sent = resp.sent;
+                r.keep = resp.keep;
+                if sent_buf {
+                    r.buf = Vec::new();
+                }
+            }
+        }
+        Ok(TValue::VInt(0))
+    }
+
+    pub fn nhc_http_sresp_end_arm(&mut self, name: &str,
+                              args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let v2 = name.ends_with(sa_base::__INTERN_457);
+        let h = self.nhc_ai(name, args, 0)?;
+        let resp = match self.nhc_http_get_sresp(h) {
+            Some(r) => r,
+            None => {
+                return Ok(TValue::VInt(if v2 { 5 } else { 2 }));
+            }
+        };
+        if resp.ended {
+            return Ok(TValue::VInt(2));
+        }
+        let mut stream =
+            match self.nhc_http_conn_stream(resp.conn) {
+                Some(s) => s,
+                None => return Ok(TValue::VInt(2)),
+            };
+        let mut out: Vec<u8> = Vec::new();
+        if !resp.sent {
+            let extra = if resp.chunked {
+                String::from(sa_base::__INTERN_1577)
+            } else {
+                format!("Content-Length: {}\r\n", resp.buf.len())
+            };
+            out = self.nhc_http_sresp_head_text(&resp, &extra);
+        }
+        if resp.chunked {
+            if !resp.buf.is_empty() {
+                let ch: Vec<u8> =
+                    format!("{:x}\r\n", resp.buf.len())
+                        .into_bytes();
+                let mut i: usize = 0;
+                while i < ch.len() {
+                    out.push(ch[i]);
+                    i += 1;
+                }
+                i = 0;
+                while i < resp.buf.len() {
+                    out.push(resp.buf[i]);
+                    i += 1;
+                }
+                out.push(b'\r');
+                out.push(b'\n');
+            }
+            let term: Vec<u8> = b"0\r\n\r\n".to_vec();
+            let mut i: usize = 0;
+            while i < term.len() {
+                out.push(term[i]);
+                i += 1;
+            }
+        } else {
+            let mut i: usize = 0;
+            while i < resp.buf.len() {
+                out.push(resp.buf[i]);
+                i += 1;
+            }
+        }
+        match stream.write_all(&out) {
+            Ok(()) => {
+                {
+                    let mut g = NHC.lock();
+                    if let Some(r) =
+                        g.sresps.get_mut(&(self.nhc_id, h))
+                    {
+                        r.sent = true;
+                    }
+                }
+                self.nhc_http_sresp_finish(h);
+                Ok(TValue::VInt(0))
+            }
+            Err(_) => Ok(TValue::VInt(2)),
+        }
+    }
+
+    pub fn nhc_http_sresp_abort_arm(&mut self, name: &str,
+                                args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let v2 = name.ends_with(sa_base::__INTERN_457);
+        let h = self.nhc_ai(name, args, 0)?;
+        let resp = match self.nhc_http_get_sresp(h) {
+            Some(r) => r,
+            None => {
+                return Ok(TValue::VInt(if v2 { 5 } else { 2 }));
+            }
+        };
+        if resp.ended {
+            return Ok(TValue::VInt(2));
+        }
+        {
+            let mut g = NHC.lock();
+            if let Some(r) = g.sresps.get_mut(&(self.nhc_id, h)) {
+                r.buf = Vec::new();
+                r.keep = false;
+            }
+        }
+        self.nhc_http_sresp_finish(h);
+        Ok(TValue::VInt(0))
+    }
+
+    pub fn nhc_http_sresp_send_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let v2 = name.ends_with(sa_base::__INTERN_457);
+        let h = self.nhc_ai(name, args, 0)?;
+        let resp = match self.nhc_http_get_sresp(h) {
+            Some(r) => r,
+            None => {
+                return Ok(TValue::VInt(if v2 { 5 } else { 2 }));
+            }
+        };
+        if resp.ended {
+            return Ok(TValue::VInt(2));
+        }
+        let blen = self.nhc_ai(name, args, 2)?;
+        let body = if blen > 0 {
+            self.nhc_bytes(name, args, 1, 2)?
+        } else {
+            Vec::new()
+        };
+        let mut out = self.nhc_http_sresp_head_text(
+            &resp,
+            &format!("Content-Length: {}\r\n", body.len()));
+        let mut i: usize = 0;
+        while i < body.len() {
+            out.push(body[i]);
+            i += 1;
+        }
+        let mut stream =
+            match self.nhc_http_conn_stream(resp.conn) {
+                Some(s) => s,
+                None => return Ok(TValue::VInt(2)),
+            };
+        match stream.write_all(&out) {
+            Ok(()) => {
+                self.nhc_http_sresp_finish(h);
+                Ok(TValue::VInt(0))
+            }
+            Err(_) => Ok(TValue::VInt(2)),
+        }
+    }
+
+    pub fn nhc_http_sresp_free_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let mut g = NHC.lock();
+        if g.sresps.remove(&(self.nhc_id, h)).is_some() {
+            Ok(TValue::VInt(0))
+        } else {
+            Ok(TValue::VInt(
+                if name.ends_with(sa_base::__INTERN_457) { 5 } else { 2 }))
+        }
+    }
+
+    pub fn nhc_http_server_hist_reset_arm(&mut self, name: &str,
+                                      args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let exists = NHC.lock().servers
+            .contains_key(&(self.nhc_id, h));
+        Ok(TValue::VInt(if exists { 0 } else { 5 }))
+    }
+
+    pub fn nhc_http_server_free_arm(&mut self, name: &str,
+                                args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let srv = {
+            let mut g = NHC.lock();
+            g.servers.remove(&(self.nhc_id, h))
+        };
+        match srv {
+            None => Ok(TValue::VInt(
+                if name.ends_with(sa_base::__INTERN_457) { 5 } else { 2 })),
+            Some(s) => {
+                let mut g = NHC.lock();
+                let mut i: usize = 0;
+                while i < s.pool.len() {
+                    g.conns.remove(&s.pool[i].0);
+                    i += 1;
+                }
+                Ok(TValue::VInt(0))
+            }
+        }
+    }
+
+    pub fn nhc_http_server_max_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let maxb = self.nhc_ai(name, args, 1)?;
+        let mut g = NHC.lock();
+        match g.servers.get_mut(&(self.nhc_id, h)) {
+            None => Ok(TValue::VInt(2)),
+            Some(srv) => {
+                if maxb <= 0 || maxb > 1073741824 {
+                    Ok(TValue::VInt(2))
+                } else {
+                    srv.max_body = maxb;
+                    Ok(TValue::VInt(0))
+                }
+            }
+        }
+    }
+
+    pub fn nhc_http_server_stop_arm(&mut self, name: &str,
+                                args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let mut g = NHC.lock();
+        match g.servers.get_mut(&(self.nhc_id, h)) {
+            None => Ok(TValue::VInt(2)),
+            Some(srv) => {
+                srv.stopped = true;
+                // dropping the listener closes it (original
+                // shutdowns the fd; accept then fails either way)
+                srv.listener = None;
+                Ok(TValue::VInt(0))
+            }
+        }
+    }
+}
+
+unsafe extern "C" {
+    pub fn TLS_client_method() -> *mut u8;
+    pub fn TLS_server_method() -> *mut u8;
+    pub fn SSL_CTX_new(m: *mut u8) -> *mut u8;
+    pub fn SSL_CTX_free(ctx: *mut u8);
+    pub fn SSL_new(ctx: *mut u8) -> *mut u8;
+    pub fn SSL_free(ssl: *mut u8);
+    pub fn SSL_set_fd(ssl: *mut u8, fd: i32) -> i32;
+    pub fn SSL_connect(ssl: *mut u8) -> i32;
+    pub fn SSL_accept(ssl: *mut u8) -> i32;
+    pub fn SSL_read(ssl: *mut u8, buf: *mut u8, n: i32) -> i32;
+    pub fn SSL_write(ssl: *mut u8, buf: *const u8, n: i32) -> i32;
+    pub fn SSL_shutdown(ssl: *mut u8) -> i32;
+    pub fn SSL_ctrl(ssl: *mut u8, cmd: i32, larg: i64,
+                parg: *mut u8) -> i64;
+    pub fn SSL_CTX_ctrl(ctx: *mut u8, cmd: i32, larg: i64,
+                    parg: *mut u8) -> i64;
+    pub fn SSL_set1_host(ssl: *mut u8, name: *const u8) -> i32;
+    pub fn SSL_set_alpn_protos(ssl: *mut u8, protos: *const u8,
+                           len: u32) -> i32;
+    pub fn SSL_CTX_set_alpn_select_cb(
+        ctx: *mut u8,
+        cb: extern "C" fn(*mut u8, *mut *const u8, *mut u8,
+                          *const u8, u32, *mut u8) -> i32,
+        arg: *mut u8);
+    pub fn SSL_CTX_set_msg_callback(
+        ctx: *mut u8,
+        cb: extern "C" fn(i32, i32, i32, *const u8, usize,
+                          *mut u8, *mut u8));
+    pub fn SSL_CTX_load_verify_locations(ctx: *mut u8,
+                                     cafile: *const u8,
+                                     capath: *const u8) -> i32;
+    pub fn SSL_CTX_set_default_verify_paths(ctx: *mut u8) -> i32;
+    pub fn SSL_CTX_set_verify(ctx: *mut u8, mode: i32,
+                          cb: *mut u8);
+    pub fn SSL_get_verify_result(ssl: *mut u8) -> i64;
+    pub fn SSL_CTX_use_certificate_chain_file(ctx: *mut u8,
+                                          file: *const u8) -> i32;
+    pub fn SSL_CTX_use_PrivateKey_file(ctx: *mut u8,
+                                   file: *const u8,
+                                   ty: i32) -> i32;
+    pub fn SSL_CTX_use_certificate(ctx: *mut u8, x: *mut u8) -> i32;
+    pub fn SSL_CTX_use_PrivateKey(ctx: *mut u8, pkey: *mut u8) -> i32;
+    pub fn SSL_CTX_check_private_key(ctx: *mut u8) -> i32;
+    pub fn SSL_CTX_get_cert_store(ctx: *mut u8) -> *mut u8;
+    pub fn SSL_CTX_add_client_CA(ctx: *mut u8, x: *mut u8) -> i32;
+    pub fn X509_STORE_add_cert(store: *mut u8, x: *mut u8) -> i32;
+    pub fn BIO_new_mem_buf(buf: *const u8, len: i32) -> *mut u8;
+    pub fn BIO_free(bio: *mut u8) -> i32;
+    pub fn PEM_read_bio_X509(bio: *mut u8, x: *mut *mut u8,
+                         cb: *mut u8, u: *mut u8) -> *mut u8;
+    pub fn PEM_read_bio_PrivateKey(bio: *mut u8,
+                               k: *mut *mut u8, cb: *mut u8,
+                               u: *mut u8) -> *mut u8;
+    pub fn X509_free(x: *mut u8);
+    pub fn EVP_PKEY_free(k: *mut u8);
+    pub fn SSL_get_version(ssl: *mut u8) -> *const u8;
+    pub fn SSL_get_current_cipher(ssl: *mut u8) -> *mut u8;
+    pub fn SSL_CIPHER_get_name(c: *mut u8) -> *const u8;
+    pub fn SSL_get0_alpn_selected(ssl: *mut u8,
+                              data: *mut *const u8,
+                              len: *mut u32);
+    pub fn SSL_get_peer_cert_chain(ssl: *mut u8) -> *mut u8;
+    pub fn SSL_get1_peer_certificate(ssl: *mut u8) -> *mut u8;
+    pub fn SSL_CTX_set_ciphersuites(ctx: *mut u8,
+                                str: *const u8) -> i32;
+    pub fn SSL_CTX_set_options(ctx: *mut u8, op: i64) -> i64;
+    pub fn OPENSSL_sk_num(stack: *mut u8) -> i32;
+    pub fn OPENSSL_sk_value(stack: *mut u8, i: i32) -> *mut u8;
+    pub fn i2d_X509(x: *mut u8, out: *mut *mut u8) -> i32;
+    pub fn CRYPTO_free(p: *mut u8, file: *const u8, line: i32);
+    pub fn ERR_clear_error();
+    pub fn setsockopt(fd: i32, level: i32, name: i32,
+                  val: *const u8, len: u32) -> i32;
+}
+
+// ALPN select: server preference order (tls_server select_alpn),
+// wire list passed via arg (length-prefixed, leaked per ctx).
+pub extern "C" fn r8_alpn_select_cb(
+    _ssl: *mut u8, out: *mut *const u8, outlen: *mut u8,
+    inp: *const u8, inlen: u32, arg: *mut u8) -> i32 {
+    unsafe {
+        if arg.is_null() || inp.is_null() {
+            return 3; // SSL_TLSEXT_ERR_NOACK
+        }
+        let mut sp: usize = 0;
+        loop {
+            let slen = *((arg as usize + sp) as *const u8) as usize;
+            if slen == 0 {
+                return 3;
+            }
+            let mut cp: usize = 0;
+            while cp < inlen as usize {
+                let clen =
+                    *((inp as usize + cp) as *const u8) as usize;
+                if clen == 0 {
+                    break;
+                }
+                if clen == slen {
+                    let mut same = true;
+                    let mut k: usize = 0;
+                    while k < slen {
+                        if *((arg as usize + sp + 1 + k)
+                             as *const u8)
+                            != *((inp as usize + cp + 1 + k)
+                                 as *const u8)
+                        {
+                            same = false;
+                            break;
+                        }
+                        k += 1;
+                    }
+                    if same {
+                        *out = (inp as usize + cp + 1) as *const u8;
+                        *outlen = clen as u8;
+                        return 0; // SSL_TLSEXT_ERR_OK
+                    }
+                }
+                cp += 1 + clen;
+            }
+            sp += 1 + slen;
+        }
+    }
+}
+
+// ClientHello capture for JA3/JA4 (first handshake write, type 1).
+pub static R8_HELLO: std::sync::LazyLock<
+    std::sync::Mutex<Vec<u8>>> =
+    std::sync::LazyLock::new(|| {
+        std::sync::Mutex::new(Vec::new())
+    });
+
+pub extern "C" fn r8_msg_cb(write_p: i32, _version: i32,
+                        content_type: i32, buf: *const u8,
+                        len: usize, _ssl: *mut u8,
+                        _arg: *mut u8) {
+    if write_p == 1 && content_type == 22 && len > 0
+        && !buf.is_null()
+    {
+        unsafe {
+            if *buf == 1 {
+                let mut g = R8_HELLO.lock();
+                if g.is_empty() {
+                    let mut v: Vec<u8> = Vec::new();
+                    let mut i: usize = 0;
+                    while i < len {
+                        v.push(*((buf as usize + i) as *const u8));
+                        i += 1;
+                    }
+                    *g = v;
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Drop)]
+pub struct R8Cookie {
+    pub name: Vec<u8>,
+    pub value: Vec<u8>,
+    pub domain: Option<Vec<u8>>,
+    pub path: Option<Vec<u8>>,
+    pub expires: Option<i64>,
+    pub max_age: Option<i64>,
+    pub secure: bool,
+    pub http_only: bool,
+    pub partitioned: bool,
+    pub same_site: i64,
+    pub host_only: bool,
+}
+
+#[derive(Clone, Drop)]
+pub struct R8Jar {
+    pub policy: i64,
+    pub entries: Vec<(R8Cookie, i64)>,
+    pub next_seq: i64,
+}
+
+#[derive(Clone, Drop)]
+pub struct R8TlsCfg {
+    pub server_name: Option<Vec<u8>>,
+    pub ca_files: Vec<Vec<u8>>,
+    pub ca_pem: Vec<Vec<u8>>,
+    pub insecure: bool,
+    pub verify_ss: bool,
+}
+
+#[derive(Clone, Drop)]
+pub struct R8TlsConn {
+    pub ssl: i64,
+    pub ctx: i64,
+    pub fd: i32,
+    pub dead: bool,
+    pub version: String,
+    pub cipher: String,
+    pub alpn: String,
+    pub hello: Vec<u8>,
+    pub peer_ders: Vec<Vec<u8>>,
+    pub verify_result: i64,
+}
+
+#[derive(Clone, Drop)]
+pub struct R8SrvCtx {
+    pub cert_pem: Vec<u8>,
+    pub key_pem: Vec<u8>,
+    pub alpn: Vec<Vec<u8>>,
+    pub require_client: bool,
+    pub client_ca_pem: Option<Vec<u8>>,
+    pub chain: bool,
+    pub check_key: bool,
+    pub min_v: i64,
+    pub max_v: i64,
+}
+
+#[derive(Drop)]
+pub struct R8Ws {
+    pub stream: Option<TcpStream>,
+    pub ssl: i64,
+    pub ctx: i64,
+    pub fd: i32,
+    pub buf: Vec<u8>,
+}
+
+pub struct R8State {
+    pub cookies: HashMap<(i64, i64), R8Cookie>,
+    pub jars: HashMap<(i64, i64), R8Jar>,
+    pub cookie_err: HashMap<i64, Vec<u8>>,
+    pub probes: HashMap<(i64, i64), (String, Vec<u8>)>,
+    pub tls_cfgs: HashMap<(i64, i64), R8TlsCfg>,
+    pub tls_conns: HashMap<(i64, i64), R8TlsConn>,
+    pub srv_ctxs: HashMap<(i64, i64), R8SrvCtx>,
+    pub srv_sessions: HashMap<(i64, i64), R8TlsConn>,
+    pub ws: HashMap<(i64, i64), R8Ws>,
+    pub sse: HashMap<(i64, i64), (i64, Vec<u8>, i64, bool)>,
+    pub global_ca_files: Vec<Vec<u8>>,
+}
+
+pub static R8: std::sync::LazyLock<std::sync::Mutex<R8State>> =
+    std::sync::LazyLock::new(|| {
+        std::sync::Mutex::new(R8State {
+            cookies: HashMap::new(),
+            jars: HashMap::new(),
+            cookie_err: HashMap::new(),
+            probes: HashMap::new(),
+            tls_cfgs: HashMap::new(),
+            tls_conns: HashMap::new(),
+            srv_ctxs: HashMap::new(),
+            srv_sessions: HashMap::new(),
+            ws: HashMap::new(),
+            sse: HashMap::new(),
+            global_ca_files: Vec::new(),
+        })
+    });
+
+// ---------- small helpers ----------
+
+pub fn r8_lower(s: &Vec<u8>) -> Vec<u8> {
+    nhc_lower(s)
+}
+
+pub fn r8_eq_fold(a: &Vec<u8>, b: &Vec<u8>) -> bool {
+    a.len() == b.len() && r8_lower(a) == r8_lower(b)
+}
+
+pub fn r8_trim_ows(s: &Vec<u8>) -> Vec<u8> {
+    let mut i: usize = 0;
+    let mut j: usize = s.len();
+    while i < j && (s[i] == b' ' || s[i] == 9) {
+        i += 1;
+    }
+    while j > i && (s[j - 1] == b' ' || s[j - 1] == 9) {
+        j -= 1;
+    }
+    s[i..j].to_vec()
+}
+
+pub fn r8_split(s: &Vec<u8>, sep: u8) -> Vec<Vec<u8>> {
+    nhc_split(s, sep)
+}
+
+pub fn r8_find_sub(hay: &Vec<u8>, needle: &Vec<u8>, start: usize)
+    -> i64 {
+    nhc_find_sub(hay, needle, start)
+}
+
+pub fn r8_cstr(s: &Vec<u8>) -> Vec<u8> {
+    let mut v = s.clone();
+    v.push(0);
+    v
+}
+
+pub fn r8_cstr_read(p: *const u8) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    let mut v: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    unsafe {
+        while *((p as usize + i) as *const u8) != 0 && i < 4096 {
+            v.push(*((p as usize + i) as *const u8));
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&v).into_owned()
+}
+
+pub fn r8_json_escape(s: &Vec<u8>) -> Vec<u8> {
+    let mut out: Vec<u8> = vec![b'"'];
+    let mut i: usize = 0;
+    while i < s.len() {
+        let c = s[i];
+        match c {
+            b'"' => out.extend_from_slice(b"\\\""),
+            b'\\' => out.extend_from_slice(b"\\\\"),
+            10 => out.extend_from_slice(b"\\n"),
+            13 => out.extend_from_slice(b"\\r"),
+            9 => out.extend_from_slice(b"\\t"),
+            _ if c < 0x20 => {
+                out.extend_from_slice(
+                    format!("\\u{:04x}", c).as_bytes());
+            }
+            _ => out.push(c),
+        }
+        i += 1;
+    }
+    out.push(b'"');
+    out
+}
+
+pub fn r8_now_s() -> i64 {
+    match std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+    {
+        Ok(d) => d.as_secs() as i64,
+        Err(_) => 0,
+    }
+}
+
+// ---------- mini JSON (settings + sse turn + shaped profile) --
+
+#[derive(Clone, Drop)]
+pub enum R8Json {
+    Null,
+    Bool(bool),
+    Num(i64, f64, bool),
+    Str(Vec<u8>),
+    Arr(Vec<R8Json>),
+    Obj(Vec<(Vec<u8>, R8Json)>),
+}
+
+pub fn r8_json_get<'a>(v: &'a R8Json, key: &str)
+    -> Option<&'a R8Json> {
+    match v {
+        R8Json::Obj(m) => {
+            let mut i: usize = 0;
+            while i < m.len() {
+                if m[i].0 == key.as_bytes().to_vec() {
+                    return Some(&m[i].1);
+                }
+                i += 1;
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+pub fn r8_json_parse(s: &Vec<u8>) -> Option<R8Json> {
+    let mut pos: usize = 0;
+    let v = r8_json_value(s, &mut pos, 0)?;
+    r8_json_ws(s, &mut pos);
+    if pos == s.len() {
+        Some(v)
+    } else {
+        None
+    }
+}
+
+pub fn r8_json_ws(s: &Vec<u8>, pos: &mut usize) {
+    while *pos < s.len()
+        && (s[*pos] == b' ' || s[*pos] == 9 || s[*pos] == 10
+            || s[*pos] == 13)
+    {
+        *pos += 1;
+    }
+}
+
+pub fn r8_json_value(s: &Vec<u8>, pos: &mut usize, depth: i64)
+    -> Option<R8Json> {
+    if depth > 200 {
+        return None;
+    }
+    r8_json_ws(s, pos);
+    if *pos >= s.len() {
+        return None;
+    }
+    match s[*pos] {
+        b'{' => {
+            *pos += 1;
+            let mut members: Vec<(Vec<u8>, R8Json)> = Vec::new();
+            r8_json_ws(s, pos);
+            if *pos < s.len() && s[*pos] == b'}' {
+                *pos += 1;
+                return Some(R8Json::Obj(members));
+            }
+            loop {
+                r8_json_ws(s, pos);
+                let k = match r8_json_value(s, pos, depth + 1)? {
+                    R8Json::Str(v) => v,
+                    _ => return None,
+                };
+                r8_json_ws(s, pos);
+                if *pos >= s.len() || s[*pos] != b':' {
+                    return None;
+                }
+                *pos += 1;
+                let v = r8_json_value(s, pos, depth + 1)?;
+                members.push((k, v));
+                r8_json_ws(s, pos);
+                if *pos < s.len() && s[*pos] == b',' {
+                    *pos += 1;
+                } else if *pos < s.len() && s[*pos] == b'}' {
+                    *pos += 1;
+                    return Some(R8Json::Obj(members));
+                } else {
+                    return None;
+                }
+            }
+        }
+        b'[' => {
+            *pos += 1;
+            let mut elems: Vec<R8Json> = Vec::new();
+            r8_json_ws(s, pos);
+            if *pos < s.len() && s[*pos] == b']' {
+                *pos += 1;
+                return Some(R8Json::Arr(elems));
+            }
+            loop {
+                let v = r8_json_value(s, pos, depth + 1)?;
+                elems.push(v);
+                r8_json_ws(s, pos);
+                if *pos < s.len() && s[*pos] == b',' {
+                    *pos += 1;
+                } else if *pos < s.len() && s[*pos] == b']' {
+                    *pos += 1;
+                    return Some(R8Json::Arr(elems));
+                } else {
+                    return None;
+                }
+            }
+        }
+        b'"' => {
+            let v = r8_json_string(s, pos)?;
+            Some(R8Json::Str(v))
+        }
+        b't' => {
+            if s[*pos..].starts_with(b"true") {
+                *pos += 4;
+                Some(R8Json::Bool(true))
+            } else {
+                None
+            }
+        }
+        b'f' => {
+            if s[*pos..].starts_with(b"false") {
+                *pos += 5;
+                Some(R8Json::Bool(false))
+            } else {
+                None
+            }
+        }
+        b'n' => {
+            if s[*pos..].starts_with(b"null") {
+                *pos += 4;
+                Some(R8Json::Null)
+            } else {
+                None
+            }
+        }
+        _ => {
+            let start = *pos;
+            if *pos < s.len() && s[*pos] == b'-' {
+                *pos += 1;
+            }
+            let mut is_int = true;
+            let mut digits = false;
+            while *pos < s.len()
+                && s[*pos] >= b'0' && s[*pos] <= b'9'
+            {
+                digits = true;
+                *pos += 1;
+            }
+            if !digits {
+                return None;
+            }
+            if *pos < s.len() && s[*pos] == b'.' {
+                is_int = false;
+                *pos += 1;
+                let mut fd = false;
+                while *pos < s.len()
+                    && s[*pos] >= b'0' && s[*pos] <= b'9'
+                {
+                    fd = true;
+                    *pos += 1;
+                }
+                if !fd {
+                    return None;
+                }
+            }
+            if *pos < s.len()
+                && (s[*pos] == b'e' || s[*pos] == b'E')
+            {
+                is_int = false;
+                *pos += 1;
+                if *pos < s.len()
+                    && (s[*pos] == b'+' || s[*pos] == b'-')
+                {
+                    *pos += 1;
+                }
+                let mut ed = false;
+                while *pos < s.len()
+                    && s[*pos] >= b'0' && s[*pos] <= b'9'
+                {
+                    ed = true;
+                    *pos += 1;
+                }
+                if !ed {
+                    return None;
+                }
+            }
+            let text = String::from_utf8_lossy(
+                &s[start..*pos].to_vec()).into_owned();
+            let f: f64 = match text.parse() {
+                Ok(v) => v,
+                Err(_) => return None,
+            };
+            let iv: i64 = if is_int {
+                match text.parse() {
+                    Ok(v) => v,
+                    Err(_) => {
+                        return Some(R8Json::Num(0, f, false));
+                    }
+                }
+            } else {
+                0
+            };
+            Some(R8Json::Num(iv, f, is_int))
+        }
+    }
+}
+
+pub fn r8_json_string(s: &Vec<u8>, pos: &mut usize)
+    -> Option<Vec<u8>> {
+    if *pos >= s.len() || s[*pos] != b'"' {
+        return None;
+    }
+    *pos += 1;
+    let mut out: Vec<u8> = Vec::new();
+    loop {
+        if *pos >= s.len() {
+            return None;
+        }
+        let c = s[*pos];
+        *pos += 1;
+        match c {
+            b'"' => return Some(out),
+            b'\\' => {
+                if *pos >= s.len() {
+                    return None;
+                }
+                let e = s[*pos];
+                *pos += 1;
+                match e {
+                    b'"' => out.push(b'"'),
+                    b'\\' => out.push(b'\\'),
+                    b'/' => out.push(b'/'),
+                    b'b' => out.push(8),
+                    b'f' => out.push(12),
+                    b'n' => out.push(10),
+                    b'r' => out.push(13),
+                    b't' => out.push(9),
+                    b'u' => {
+                        let cp = r8_json_hex4(s, pos)?;
+                        let cp = if cp >= 0xD800 && cp <= 0xDBFF {
+                            if *pos + 1 < s.len()
+                                && s[*pos] == b'\\'
+                                && s[*pos + 1] == b'u'
+                            {
+                                *pos += 2;
+                                let lo = r8_json_hex4(s, pos)?;
+                                if lo >= 0xDC00 && lo <= 0xDFFF {
+                                    0x10000 + ((cp - 0xD800) << 10)
+                                        + (lo - 0xDC00)
+                                } else {
+                                    return None;
+                                }
+                            } else {
+                                return None;
+                            }
+                        } else if cp >= 0xDC00 && cp <= 0xDFFF {
+                            return None;
+                        } else {
+                            cp
+                        };
+                        r8_push_utf8(&mut out, cp);
+                    }
+                    _ => return None,
+                }
+            }
+            _ if c < 0x20 => return None,
+            _ => out.push(c),
+        }
+    }
+}

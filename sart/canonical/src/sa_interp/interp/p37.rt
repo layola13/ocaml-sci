@@ -1,0 +1,853 @@
+// sart round17 line5 regen: sa_interp::interp piece 37/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+// ---------- dispatch + arms ----------
+
+impl Interp {
+
+    pub fn r8_cookie_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let iid = self.nhc_id;
+        match name {
+            sa_base::__INTERN_1200 => {
+                if self.nhc_null(name, args, 0)?
+                    || self.nhc_null(name, args, 1)?
+                {
+                    return Ok(TValue::VInt(1));
+                }
+                let err: Vec<u8> = {
+                    let g = R8.lock();
+                    g.cookie_err.get(&iid).cloned()
+                        .unwrap_or_default()
+                };
+                if err.is_empty() {
+                    let ptr = self.need(name, args, 0)?;
+                    self.mem_store(
+                        &ptr, PrimType::Ptr, &null_ptr())?;
+                    self.nhc_store(
+                        name, args, 1, PrimType::U64, 0)?;
+                    Ok(TValue::VInt(3))
+                } else {
+                    let ptr = self.need(name, args, 0)?;
+                    let iv = self.intern_text(&err)?;
+                    self.mem_store(&ptr, PrimType::Ptr, &iv)?;
+                    self.nhc_store(name, args, 1, PrimType::U64,
+                                   err.len() as i64)?;
+                    Ok(TValue::VInt(0))
+                }
+            }
+            sa_base::__INTERN_867 => {
+                {
+                    let mut g = R8.lock();
+                    g.cookie_err.insert(iid, Vec::new());
+                }
+                let len = self.nhc_ai(name, args, 1)?;
+                if len > 0 && self.nhc_null(name, args, 0)? {
+                    let mut g = R8.lock();
+                    g.cookie_err.insert(iid,
+                        b"cookie: null bytes with nonzero length"
+                            .to_vec());
+                    return Ok(TValue::VInt(0));
+                }
+                let raw = match self.nhc_bytes(name, args, 0, 1) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        let mut g = R8.lock();
+                        g.cookie_err.insert(iid,
+                            b"cookie: invalid Set-Cookie value"
+                                .to_vec());
+                        return Ok(TValue::VInt(0));
+                    }
+                };
+                match ck_parse_set_cookie(&raw) {
+                    None => {
+                        let mut g = R8.lock();
+                        g.cookie_err.insert(iid,
+                            b"cookie: invalid Set-Cookie value"
+                                .to_vec());
+                        Ok(TValue::VInt(0))
+                    }
+                    Some(c) => {
+                        let h = self.r8_cookie_register(c);
+                        Ok(TValue::VInt(h))
+                    }
+                }
+            }
+            sa_base::__INTERN_1648 => {
+                {
+                    let mut g = R8.lock();
+                    g.cookie_err.insert(iid, Vec::new());
+                }
+                let nlen = self.nhc_ai(name, args, 1)?;
+                let vlen = self.nhc_ai(name, args, 3)?;
+                if (nlen > 0 && self.nhc_null(name, args, 0)?)
+                    || (vlen > 0 && self.nhc_null(name, args, 2)?)
+                {
+                    return Ok(TValue::VInt(0));
+                }
+                let cname = match self.nhc_bytes(name, args, 0, 1) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(0)),
+                };
+                let value = match self.nhc_bytes(name, args, 2, 3) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(0)),
+                };
+                if !ck_valid_name(&cname) {
+                    let mut g = R8.lock();
+                    g.cookie_err.insert(iid,
+                        b"cookie: invalid cookie name".to_vec());
+                    return Ok(TValue::VInt(0));
+                }
+                if !ck_valid_value(&value) {
+                    let mut g = R8.lock();
+                    g.cookie_err.insert(iid,
+                        b"cookie: invalid cookie value".to_vec());
+                    return Ok(TValue::VInt(0));
+                }
+                let h = self.r8_cookie_register(
+                    ck_new_cookie(cname, value));
+                Ok(TValue::VInt(h))
+            }
+            sa_base::__INTERN_1588 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let mut g = R8.lock();
+                if g.cookies.remove(&(iid, h)).is_some() {
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(2))
+                }
+            }
+            sa_base::__INTERN_1146 | sa_base::__INTERN_1065
+            | sa_base::__INTERN_950 | sa_base::__INTERN_1147
+            | sa_base::__INTERN_751 | sa_base::__INTERN_953 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let c: Option<R8Cookie> = {
+                    let g = R8.lock();
+                    g.cookies.get(&(iid, h)).cloned()
+                };
+                match c {
+                    None => Ok(TValue::VInt(2)),
+                    Some(c) => {
+                        let v: Option<Vec<u8>> = match name {
+                            sa_base::__INTERN_1146 => Some(c.name.clone()),
+                            sa_base::__INTERN_1065 => {
+                                Some(c.value.clone())
+                            }
+                            sa_base::__INTERN_950 => c.domain.clone(),
+                            sa_base::__INTERN_1147 => c.path.clone(),
+                            sa_base::__INTERN_751 => {
+                                Some(ck_serialize(&c, false))
+                            }
+                            _ => Some(ck_serialize(&c, true)),
+                        };
+                        self.r8_out_string(name, args, 1, 2, v)
+                    }
+                }
+            }
+            sa_base::__INTERN_892 | sa_base::__INTERN_1369 => {
+                if self.nhc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 1, PrimType::I64, 0)?;
+                let h = self.nhc_ai(name, args, 0)?;
+                let c: Option<R8Cookie> = {
+                    let g = R8.lock();
+                    g.cookies.get(&(iid, h)).cloned()
+                };
+                match c {
+                    None => Ok(TValue::VInt(2)),
+                    Some(c) => {
+                        let v = if name == sa_base::__INTERN_892 {
+                            c.expires
+                        } else {
+                            c.max_age
+                        };
+                        match v {
+                            None => Ok(TValue::VInt(3)),
+                            Some(ts) => {
+                                self.nhc_store(
+                                    name, args, 1,
+                                    PrimType::I64, ts)?;
+                                Ok(TValue::VInt(0))
+                            }
+                        }
+                    }
+                }
+            }
+            sa_base::__INTERN_1516 => {
+                if self.nhc_null(name, args, 1)?
+                    || self.nhc_null(name, args, 2)?
+                    || self.nhc_null(name, args, 3)?
+                {
+                    return Ok(TValue::VInt(1));
+                }
+                let h = self.nhc_ai(name, args, 0)?;
+                let c: Option<R8Cookie> = {
+                    let g = R8.lock();
+                    g.cookies.get(&(iid, h)).cloned()
+                };
+                match c {
+                    None => Ok(TValue::VInt(2)),
+                    Some(c) => {
+                        self.nhc_store(name, args, 1, PrimType::I32,
+                            if c.secure { 1 } else { 0 })?;
+                        self.nhc_store(name, args, 2, PrimType::I32,
+                            if c.http_only { 1 } else { 0 })?;
+                        self.nhc_store(name, args, 3, PrimType::I32,
+                            if c.partitioned { 1 } else { 0 })?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_750 | sa_base::__INTERN_1099 => {
+                if self.nhc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 1, PrimType::I32, 0)?;
+                let h = self.nhc_ai(name, args, 0)?;
+                let c: Option<R8Cookie> = {
+                    let g = R8.lock();
+                    g.cookies.get(&(iid, h)).cloned()
+                };
+                match c {
+                    None => Ok(TValue::VInt(2)),
+                    Some(c) => {
+                        let v = if name == sa_base::__INTERN_750 {
+                            c.same_site
+                        } else if c.host_only {
+                            1
+                        } else {
+                            0
+                        };
+                        self.nhc_store(
+                            name, args, 1, PrimType::I32, v)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_683 | sa_base::__INTERN_1307 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let exists = {
+                    let g = R8.lock();
+                    g.cookies.contains_key(&(iid, h))
+                };
+                if !exists {
+                    return Ok(TValue::VInt(2));
+                }
+                let len = self.nhc_ai(name, args, 2)?;
+                if len > 0 && self.nhc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(1));
+                }
+                let raw = match self.nhc_bytes(name, args, 1, 2) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(1)),
+                };
+                if name == sa_base::__INTERN_683 {
+                    match ck_normalize_domain(&raw) {
+                        None => Ok(TValue::VInt(1)),
+                        Some(d) => {
+                            let mut g = R8.lock();
+                            if let Some(c) =
+                                g.cookies.get_mut(&(iid, h))
+                            {
+                                c.domain = Some(d);
+                                c.host_only = false;
+                            }
+                            Ok(TValue::VInt(0))
+                        }
+                    }
+                } else {
+                    if raw.is_empty() || raw[0] != b'/'
+                        || raw.iter().any(|c| ck_is_ctl(*c))
+                    {
+                        Ok(TValue::VInt(1))
+                    } else {
+                        let mut g = R8.lock();
+                        if let Some(c) = g.cookies.get_mut(&(iid, h)) {
+                            c.path = Some(raw);
+                        }
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_625 | sa_base::__INTERN_626
+            | sa_base::__INTERN_279 | sa_base::__INTERN_684
+            | sa_base::__INTERN_501
+            | sa_base::__INTERN_911
+            | sa_base::__INTERN_502 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let exists = {
+                    let g = R8.lock();
+                    g.cookies.contains_key(&(iid, h))
+                };
+                if !exists {
+                    return Ok(TValue::VInt(2));
+                }
+                if name == sa_base::__INTERN_502 {
+                    let mode =
+                        self.nhc_ai(name, args, 1)? & 0xFFFFFFFF;
+                    if mode > 3 {
+                        return Ok(TValue::VInt(1));
+                    }
+                    let mut g = R8.lock();
+                    if let Some(c) = g.cookies.get_mut(&(iid, h)) {
+                        c.same_site = mode;
+                    }
+                    return Ok(TValue::VInt(0));
+                }
+                let v = if name == sa_base::__INTERN_279 {
+                    0
+                } else {
+                    self.nhc_ai(name, args, 1)?
+                };
+                let mut g = R8.lock();
+                if let Some(c) = g.cookies.get_mut(&(iid, h)) {
+                    match name {
+                        sa_base::__INTERN_625 => {
+                            c.expires = Some(v)
+                        }
+                        sa_base::__INTERN_626 => {
+                            c.max_age = Some(v)
+                        }
+                        sa_base::__INTERN_279 => {
+                            c.expires = None;
+                            c.max_age = None;
+                        }
+                        sa_base::__INTERN_684 => {
+                            c.secure = v != 0
+                        }
+                        sa_base::__INTERN_501 => {
+                            c.http_only = v != 0
+                        }
+                        _ => c.partitioned = v != 0,
+                    }
+                }
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_1197 => {
+                if self.nhc_null(name, args, 2)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 2, PrimType::I32, 0)?;
+                let h = self.nhc_ai(name, args, 0)?;
+                let now = self.nhc_ai(name, args, 1)?;
+                let c: Option<R8Cookie> = {
+                    let g = R8.lock();
+                    g.cookies.get(&(iid, h)).cloned()
+                };
+                match c {
+                    None => Ok(TValue::VInt(2)),
+                    Some(c) => {
+                        if let Some(ts) = c.expires {
+                            if ts <= now {
+                                self.nhc_store(
+                                    name, args, 2,
+                                    PrimType::I32, 1)?;
+                            }
+                        }
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_546 | sa_base::__INTERN_1201 => {
+                if self.nhc_null(name, args, 4)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 4, PrimType::I32, 0)?;
+                let alen = self.nhc_ai(name, args, 1)?;
+                let blen = self.nhc_ai(name, args, 3)?;
+                if (alen > 0 && self.nhc_null(name, args, 0)?)
+                    || (blen > 0 && self.nhc_null(name, args, 2)?)
+                {
+                    return Ok(TValue::VInt(1));
+                }
+                let a = match self.nhc_bytes(name, args, 0, 1) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(1)),
+                };
+                let b = match self.nhc_bytes(name, args, 2, 3) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(1)),
+                };
+                let flag = if name == sa_base::__INTERN_546 {
+                    let d: Vec<u8> = if !a.is_empty()
+                        && a[0] == b'.'
+                    {
+                        a[1..].to_vec()
+                    } else {
+                        a.clone()
+                    };
+                    ck_domain_match(&d, &b)
+                } else {
+                    ck_path_match(&a, &b)
+                };
+                self.nhc_store(name, args, 4, PrimType::I32,
+                               if flag { 1 } else { 0 })?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_815 => {
+                if self.nhc_null(name, args, 2)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 2, PrimType::U64, 0)?;
+                let len = self.nhc_ai(name, args, 1)?;
+                if len > 0 && self.nhc_null(name, args, 0)? {
+                    return Ok(TValue::VInt(1));
+                }
+                let raw = match self.nhc_bytes(name, args, 0, 1) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(1)),
+                };
+                let mut count: i64 = 0;
+                let mut bad = false;
+                for segment in r8_split(&raw, b';').iter() {
+                    let seg = r8_trim_ows(segment);
+                    if !seg.is_empty() && !bad {
+                        match ck_parse_pair(&seg) {
+                            Some(_) => count += 1,
+                            None => bad = true,
+                        }
+                    }
+                }
+                if bad {
+                    Ok(TValue::VInt(1))
+                } else {
+                    self.nhc_store(
+                        name, args, 2, PrimType::U64, count)?;
+                    Ok(TValue::VInt(0))
+                }
+            }
+            sa_base::__INTERN_951 => {
+                {
+                    let mut g = R8.lock();
+                    g.cookie_err.insert(iid, Vec::new());
+                }
+                let len = self.nhc_ai(name, args, 1)?;
+                if len > 0 && self.nhc_null(name, args, 0)? {
+                    return Ok(TValue::VInt(0));
+                }
+                let raw = match self.nhc_bytes(name, args, 0, 1) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(0)),
+                };
+                let want = self.nhc_ai(name, args, 2)?;
+                let mut idx: i64 = 0;
+                for segment in r8_split(&raw, b';').iter() {
+                    let seg = r8_trim_ows(segment);
+                    if seg.is_empty() {
+                        continue;
+                    }
+                    if idx == want {
+                        match ck_parse_pair(&seg) {
+                            Some(c) => {
+                                let h = self.r8_cookie_register(c);
+                                return Ok(TValue::VInt(h));
+                            }
+                            None => {
+                                let mut g = R8.lock();
+                                g.cookie_err.insert(iid,
+                                    b"cookie: invalid Cookie header pair"
+                                        .to_vec());
+                                return Ok(TValue::VInt(0));
+                            }
+                        }
+                    }
+                    idx += 1;
+                }
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_1368 => {
+                let h = self.next_handle;
+                self.next_handle += 1;
+                let mut g = R8.lock();
+                g.jars.insert((iid, h), R8Jar {
+                    policy: 0, entries: Vec::new(), next_seq: 1,
+                });
+                Ok(TValue::VInt(h))
+            }
+            sa_base::__INTERN_1304 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let mut g = R8.lock();
+                if g.jars.remove(&(iid, h)).is_some() {
+                    Ok(TValue::VInt(0))
+                } else {
+                    Ok(TValue::VInt(2))
+                }
+            }
+            sa_base::__INTERN_952 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let exists = {
+                    let g = R8.lock();
+                    g.jars.contains_key(&(iid, h))
+                };
+                if !exists {
+                    return Ok(TValue::VInt(2));
+                }
+                let policy =
+                    self.nhc_ai(name, args, 1)? & 0xFFFFFFFF;
+                if policy > 2 {
+                    return Ok(TValue::VInt(1));
+                }
+                let mut g = R8.lock();
+                if let Some(j) = g.jars.get_mut(&(iid, h)) {
+                    j.policy = policy;
+                }
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_1199 => {
+                if self.nhc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 1, PrimType::I32, 0)?;
+                let h = self.nhc_ai(name, args, 0)?;
+                let pol: Option<i64> = {
+                    let g = R8.lock();
+                    g.jars.get(&(iid, h)).map(|j| j.policy)
+                };
+                match pol {
+                    None => Ok(TValue::VInt(2)),
+                    Some(p) => {
+                        self.nhc_store(
+                            name, args, 1, PrimType::I32, p)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_1263 => {
+                let now = self.nhc_ai(name, args, 5)?;
+                self.r8_jar_store_at(name, args, now, 6)
+            }
+            sa_base::__INTERN_774 => {
+                // outcome discarded; scratch out slot like original
+                let scratch = self.next_block;
+                self.next_block += 1;
+                self.block_put(scratch, vec![0u8; 8])?;
+                let now = r8_now_s();
+                let h = self.nhc_ai(name, args, 0)?;
+                let exists = {
+                    let g = R8.lock();
+                    g.jars.contains_key(&(iid, h))
+                };
+                if !exists {
+                    return Ok(TValue::VInt(2));
+                }
+                let ulen = self.nhc_ai(name, args, 2)?;
+                let sclen = self.nhc_ai(name, args, 4)?;
+                if (ulen > 0 && self.nhc_null(name, args, 1)?)
+                    || (sclen > 0 && self.nhc_null(name, args, 3)?)
+                {
+                    return Ok(TValue::VInt(1));
+                }
+                let url_raw =
+                    match self.nhc_bytes(name, args, 1, 2) {
+                        Ok(v) => v,
+                        Err(_) => return Ok(TValue::VInt(1)),
+                    };
+                let sc_raw =
+                    match self.nhc_bytes(name, args, 3, 4) {
+                        Ok(v) => v,
+                        Err(_) => return Ok(TValue::VInt(1)),
+                    };
+                let url = match ck_split_url(&url_raw) {
+                    Some(u) => u,
+                    None => return Ok(TValue::VInt(1)),
+                };
+                let parsed = match ck_parse_set_cookie(&sc_raw) {
+                    Some(p) => p,
+                    None => return Ok(TValue::VInt(1)),
+                };
+                let result = {
+                    let mut g = R8.lock();
+                    match g.jars.get_mut(&(iid, h)) {
+                        Some(jar) => ck_jar_store_parsed(
+                            jar, &url, &parsed, now),
+                        None => return Ok(TValue::VInt(2)),
+                    }
+                };
+                let ptr = TValue::VPtr(scratch, 0);
+                self.mem_store(&ptr, PrimType::I32,
+                               &TValue::VInt(result))?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_1198 => {
+                let now = self.nhc_ai(name, args, 3)?;
+                self.r8_jar_header_at(name, args, now, 4, 5)
+            }
+            sa_base::__INTERN_773 => {
+                let now = r8_now_s();
+                self.r8_jar_header_at(name, args, now, 3, 4)
+            }
+            sa_base::__INTERN_1262 => {
+                if self.nhc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 1, PrimType::U64, 0)?;
+                let h = self.nhc_ai(name, args, 0)?;
+                let n: Option<i64> = {
+                    let g = R8.lock();
+                    g.jars.get(&(iid, h))
+                        .map(|j| j.entries.len() as i64)
+                };
+                match n {
+                    None => Ok(TValue::VInt(2)),
+                    Some(n) => {
+                        self.nhc_store(
+                            name, args, 1, PrimType::U64, n)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_1449 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let index = self.nhc_ai(name, args, 1)?;
+                let entry: Option<R8Cookie> = {
+                    let g = R8.lock();
+                    match g.jars.get(&(iid, h)) {
+                        None => None,
+                        Some(jar) => {
+                            if index < 0
+                                || index >= jar.entries.len() as i64
+                            {
+                                None
+                            } else {
+                                Some(jar.entries[index as usize]
+                                     .0.clone())
+                            }
+                        }
+                    }
+                };
+                match entry {
+                    None => Ok(TValue::VInt(0)),
+                    Some(mut c) => {
+                        c.max_age = None;
+                        let h2 = self.r8_cookie_register(c);
+                        Ok(TValue::VInt(h2))
+                    }
+                }
+            }
+            sa_base::__INTERN_1261 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let mut g = R8.lock();
+                match g.jars.get_mut(&(iid, h)) {
+                    None => Ok(TValue::VInt(2)),
+                    Some(jar) => {
+                        jar.entries.clear();
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_816 => {
+                if self.nhc_null(name, args, 2)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 2, PrimType::U64, 0)?;
+                let h = self.nhc_ai(name, args, 0)?;
+                let now = self.nhc_ai(name, args, 1)?;
+                let removed: Option<i64> = {
+                    let mut g = R8.lock();
+                    g.jars.get_mut(&(iid, h))
+                        .map(|jar| ck_jar_evict_expired(jar, now))
+                };
+                match removed {
+                    None => Ok(TValue::VInt(2)),
+                    Some(n) => {
+                        self.nhc_store(
+                            name, args, 2, PrimType::U64, n)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_1306 => {
+                let h = self.nhc_ai(name, args, 0)?;
+                let jar: Option<R8Jar> = {
+                    let g = R8.lock();
+                    g.jars.get(&(iid, h)).cloned()
+                };
+                let jar = match jar {
+                    None => return Ok(TValue::VInt(2)),
+                    Some(j) => j,
+                };
+                let plen = self.nhc_ai(name, args, 2)?;
+                if plen > 0 && self.nhc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(1));
+                }
+                if plen == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let path = match self.nhc_bytes(name, args, 1, 2) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(6)),
+                };
+                let ps = String::from_utf8_lossy(&path).into_owned();
+                match std::fs::write(&ps, ck_jar_save_text(&jar)) {
+                    Ok(()) => Ok(TValue::VInt(0)),
+                    Err(_) => Ok(TValue::VInt(6)),
+                }
+            }
+            sa_base::__INTERN_1305 => {
+                if self.nhc_null(name, args, 3)? {
+                    return Ok(TValue::VInt(1));
+                }
+                self.nhc_store(name, args, 3, PrimType::U64, 0)?;
+                let h = self.nhc_ai(name, args, 0)?;
+                let exists = {
+                    let g = R8.lock();
+                    g.jars.contains_key(&(iid, h))
+                };
+                if !exists {
+                    return Ok(TValue::VInt(2));
+                }
+                let plen = self.nhc_ai(name, args, 2)?;
+                if plen > 0 && self.nhc_null(name, args, 1)? {
+                    return Ok(TValue::VInt(1));
+                }
+                if plen == 0 {
+                    return Ok(TValue::VInt(1));
+                }
+                let path = match self.nhc_bytes(name, args, 1, 2) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(6)),
+                };
+                let data = match r8_read_file(&path) {
+                    Some(v) if v.len() <= 16 * 1024 * 1024 => v,
+                    _ => return Ok(TValue::VInt(6)),
+                };
+                match ck_parse_netscape(&data) {
+                    Err(msg) => {
+                        let mut g = R8.lock();
+                        g.cookie_err.insert(iid, msg);
+                        Ok(TValue::VInt(1))
+                    }
+                    Ok(pending) => {
+                        let n = pending.len() as i64;
+                        {
+                            let mut g = R8.lock();
+                            if let Some(jar) =
+                                g.jars.get_mut(&(iid, h))
+                            {
+                                for entry in pending {
+                                    ck_jar_insert(jar, entry);
+                                }
+                            }
+                        }
+                        self.nhc_store(
+                            name, args, 3, PrimType::U64, n)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            _ => Ok(TValue::VInt(2)),
+        }
+    }
+
+    pub fn r8_jar_store_at(&mut self, name: &str,
+                       args: &Vec<TValue>, now: i64,
+                       out_idx: usize)
+        -> Result<TValue, Flow> {
+        if self.nhc_null(name, args, out_idx)? {
+            return Ok(TValue::VInt(1));
+        }
+        let iid = self.nhc_id;
+        let h = self.nhc_ai(name, args, 0)?;
+        let exists = {
+            let g = R8.lock();
+            g.jars.contains_key(&(iid, h))
+        };
+        if !exists {
+            return Ok(TValue::VInt(2));
+        }
+        let ulen = self.nhc_ai(name, args, 2)?;
+        let sclen = self.nhc_ai(name, args, 4)?;
+        if (ulen > 0 && self.nhc_null(name, args, 1)?)
+            || (sclen > 0 && self.nhc_null(name, args, 3)?)
+        {
+            return Ok(TValue::VInt(1));
+        }
+        let url_raw = match self.nhc_bytes(name, args, 1, 2) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let sc_raw = match self.nhc_bytes(name, args, 3, 4) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let url = match ck_split_url(&url_raw) {
+            Some(u) => u,
+            None => return Ok(TValue::VInt(1)),
+        };
+        let parsed = match ck_parse_set_cookie(&sc_raw) {
+            Some(p) => p,
+            None => return Ok(TValue::VInt(1)),
+        };
+        let result = {
+            let mut g = R8.lock();
+            match g.jars.get_mut(&(iid, h)) {
+                Some(jar) => {
+                    ck_jar_store_parsed(jar, &url, &parsed, now)
+                }
+                None => return Ok(TValue::VInt(2)),
+            }
+        };
+        self.nhc_store(name, args, out_idx, PrimType::I32, result)?;
+        Ok(TValue::VInt(0))
+    }
+
+    pub fn r8_jar_header_at(&mut self, name: &str,
+                        args: &Vec<TValue>, now: i64,
+                        pi: usize, li: usize)
+        -> Result<TValue, Flow> {
+        if self.nhc_null(name, args, pi)?
+            || self.nhc_null(name, args, li)?
+        {
+            return Ok(TValue::VInt(1));
+        }
+        let ptr = self.need(name, args, pi)?;
+        self.mem_store(&ptr, PrimType::Ptr, &null_ptr())?;
+        self.nhc_store(name, args, li, PrimType::U64, 0)?;
+        let iid = self.nhc_id;
+        let h = self.nhc_ai(name, args, 0)?;
+        let exists = {
+            let g = R8.lock();
+            g.jars.contains_key(&(iid, h))
+        };
+        if !exists {
+            return Ok(TValue::VInt(2));
+        }
+        let ulen = self.nhc_ai(name, args, 2)?;
+        if ulen > 0 && self.nhc_null(name, args, 1)? {
+            return Ok(TValue::VInt(1));
+        }
+        let url_raw = match self.nhc_bytes(name, args, 1, 2) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(1)),
+        };
+        let url = match ck_split_url(&url_raw) {
+            Some(u) => u,
+            None => return Ok(TValue::VInt(1)),
+        };
+        let header: Option<Vec<u8>> = {
+            let mut g = R8.lock();
+            match g.jars.get_mut(&(iid, h)) {
+                Some(jar) => ck_jar_header_value(jar, &url, now),
+                None => return Ok(TValue::VInt(2)),
+            }
+        };
+        match header {
+            None => Ok(TValue::VInt(3)),
+            Some(hdr) => self.r8_out_string(
+                name, args, pi, li, Some(hdr)),
+        }
+    }
+}

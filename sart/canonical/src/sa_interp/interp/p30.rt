@@ -1,0 +1,884 @@
+// sart round17 line5 regen: sa_interp::interp piece 30/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+    pub fn nhc_next_handle(&mut self) -> i64 {
+        let h = self.next_handle;
+        self.next_handle += 1;
+        h
+    }
+
+    pub fn call_builtin_nhc_http(&mut self, name: &str,
+                             args: &Vec<TValue>) -> NhcOut {
+        match name {
+            sa_base::__INTERN_1319 | sa_base::__INTERN_51 => {
+                return NhcOut::Hit(
+                    self.nhc_http_client_new_arm(name, args));
+            }
+            sa_base::__INTERN_557
+            | sa_base::__INTERN_39 => {
+                return NhcOut::Hit(
+                    self.nhc_http_req_new_arm(name, args));
+            }
+            sa_base::__INTERN_1555
+            | sa_base::__INTERN_34 => {
+                return NhcOut::Hit(
+                    self.nhc_http_req_header_arm(name, args));
+            }
+            sa_base::__INTERN_187 => {
+                return NhcOut::Hit(
+                    self.nhc_http_req_openai_arm(name, args));
+            }
+            sa_base::__INTERN_1623
+            | sa_base::__INTERN_37 => {
+                return NhcOut::Hit(
+                    self.nhc_http_req_body_arm(name, args));
+            }
+            sa_base::__INTERN_33 => {
+                return NhcOut::Hit(
+                    self.nhc_http_req_timeout_arm(name, args));
+            }
+            sa_base::__INTERN_19 => {
+                return NhcOut::Hit(
+                    self.nhc_http_req_max_arm(name, args));
+            }
+            sa_base::__INTERN_1027
+            | sa_base::__INTERN_43 => {
+                return NhcOut::Hit(
+                    self.nhc_http_req_send_arm(name, args));
+            }
+            sa_base::__INTERN_302
+            | sa_base::__INTERN_35 => {
+                return NhcOut::Hit(
+                    self.nhc_http_req_send_async_arm(name, args));
+            }
+            sa_base::__INTERN_915
+            | sa_base::__INTERN_40 => {
+                return NhcOut::Hit(
+                    self.nhc_http_async_poll_arm(name, args));
+            }
+            sa_base::__INTERN_525
+            | sa_base::__INTERN_27 => {
+                return NhcOut::Hit(
+                    self.nhc_http_async_take_arm(name, args));
+            }
+            sa_base::__INTERN_42 => {
+                return NhcOut::Hit(
+                    self.nhc_http_async_cancel_arm(name, args));
+            }
+            sa_base::__INTERN_914
+            | sa_base::__INTERN_49 => {
+                return NhcOut::Hit(
+                    self.nhc_http_async_free_arm(name, args));
+            }
+            sa_base::__INTERN_374
+            | sa_base::__INTERN_315
+            | sa_base::__INTERN_314
+            | sa_base::__INTERN_596 => {
+                return NhcOut::Hit(
+                    self.nhc_http_resp_query_arm(name, args));
+            }
+            sa_base::__INTERN_1486 => {
+                return NhcOut::Hit(
+                    self.nhc_http_resp_reader_arm(name, args));
+            }
+            sa_base::__INTERN_1524 => {
+                return NhcOut::Hit(
+                    self.nhc_http_resp_chunk_arm(name, args));
+            }
+            sa_base::__INTERN_1523 => {
+                return NhcOut::Hit(
+                    self.nhc_http_resp_header_arm(name, args));
+            }
+            sa_base::__INTERN_733 => {
+                return NhcOut::Hit(
+                    self.nhc_http_resp_header_at_arm(name, args));
+            }
+            sa_base::__INTERN_694 => {
+                return NhcOut::Hit(
+                    self.nhc_http_resp_slice_arm(name, args));
+            }
+            sa_base::__INTERN_135 => {
+                return NhcOut::Hit(
+                    self.nhc_http_fetch_arm(name, args));
+            }
+            sa_base::__INTERN_969
+            | sa_base::__INTERN_654
+            | sa_base::__INTERN_1026
+            | sa_base::__INTERN_1890 => {
+                return NhcOut::Hit(
+                    self.nhc_http_free_arm(name, args));
+            }
+            // ---- server ----
+            sa_base::__INTERN_1937 | sa_base::__INTERN_639 => {
+                return NhcOut::Hit(
+                    self.nhc_http_server_new_arm(name, args));
+            }
+            sa_base::__INTERN_1871 | sa_base::__INTERN_1028 => {
+                return NhcOut::Hit(
+                    self.nhc_http_server_start_arm(name, args));
+            }
+            sa_base::__INTERN_638
+            | sa_base::__INTERN_462
+            | sa_base::__INTERN_62 => {
+                return NhcOut::Hit(
+                    self.nhc_http_server_accept_arm(name, args));
+            }
+            sa_base::__INTERN_734
+            | sa_base::__INTERN_827
+            | sa_base::__INTERN_1624 => {
+                return NhcOut::Hit(
+                    self.nhc_http_sreq_query_arm(name, args));
+            }
+            sa_base::__INTERN_219
+            | sa_base::__INTERN_655 => {
+                return NhcOut::Hit(
+                    self.nhc_http_sreq_target_arm(name, args));
+            }
+            sa_base::__INTERN_1556 => {
+                return NhcOut::Hit(
+                    self.nhc_http_sreq_header_arm(name, args));
+            }
+            sa_base::__INTERN_1747
+            | sa_base::__INTERN_870 => {
+                return NhcOut::Hit(
+                    self.nhc_http_sreq_free_arm(name, args));
+            }
+            sa_base::__INTERN_1748
+            | sa_base::__INTERN_375
+            | sa_base::__INTERN_1526
+            | sa_base::__INTERN_560 => {
+                return NhcOut::Hit(
+                    self.nhc_http_sresp_new_arm(name, args));
+            }
+            sa_base::__INTERN_558
+            | sa_base::__INTERN_352 => {
+                return NhcOut::Hit(
+                    self.nhc_http_sresp_header_arm(name, args));
+            }
+            sa_base::__INTERN_597 => {
+                return NhcOut::Hit(
+                    self.nhc_http_sresp_head_arm(name, args));
+            }
+            sa_base::__INTERN_1320 => {
+                return NhcOut::Hit(
+                    self.nhc_http_sresp_ct_arm(name, args));
+            }
+            sa_base::__INTERN_1456
+            | sa_base::__INTERN_494 => {
+                return NhcOut::Hit(
+                    self.nhc_http_sresp_write_arm(name, args));
+            }
+            sa_base::__INTERN_1455
+            | sa_base::__INTERN_493 => {
+                return NhcOut::Hit(
+                    self.nhc_http_sresp_flush_arm(name, args));
+            }
+            sa_base::__INTERN_1525
+            | sa_base::__INTERN_559 => {
+                return NhcOut::Hit(
+                    self.nhc_http_sresp_end_arm(name, args));
+            }
+            sa_base::__INTERN_1454
+            | sa_base::__INTERN_492 => {
+                return NhcOut::Hit(
+                    self.nhc_http_sresp_abort_arm(name, args));
+            }
+            sa_base::__INTERN_1709
+            | sa_base::__INTERN_828 => {
+                return NhcOut::Hit(
+                    self.nhc_http_sresp_send_arm(name, args));
+            }
+            sa_base::__INTERN_1488
+            | sa_base::__INTERN_526
+            | sa_base::__INTERN_1708
+            | sa_base::__INTERN_336 => {
+                return NhcOut::Hit(
+                    self.nhc_http_sresp_free_arm(name, args));
+            }
+            sa_base::__INTERN_1779 => {
+                return NhcOut::Hit(Ok(TValue::VInt(0)));
+            }
+            sa_base::__INTERN_778 => {
+                return NhcOut::Hit(
+                    self.nhc_http_server_hist_reset_arm(
+                        name, args));
+            }
+            sa_base::__INTERN_1891 | sa_base::__INTERN_1104 => {
+                return NhcOut::Hit(
+                    self.nhc_http_server_free_arm(name, args));
+            }
+            sa_base::__INTERN_97 => {
+                return NhcOut::Hit(
+                    self.nhc_http_server_max_arm(name, args));
+            }
+            sa_base::__INTERN_158 => {
+                return NhcOut::Hit(
+                    self.nhc_http_server_stop_arm(name, args));
+            }
+            _ => NhcOut::Miss,
+        }
+    }
+
+    pub fn nhc_http_client_new_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        if name == sa_base::__INTERN_51 {
+            if self.nhc_null(name, args, 3)? {
+                return Ok(TValue::VInt(5));
+            }
+            self.nhc_store(name, args, 3, PrimType::U64, 0)?;
+            let ca_len = self.nhc_ai(name, args, 2)?;
+            if ca_len > 0 && self.nhc_null(name, args, 1)? {
+                return Ok(TValue::VInt(5));
+            }
+            if ca_len > 0 {
+                let path = self.nhc_bytes(name, args, 1, 2)?;
+                let path_s =
+                    String::from_utf8_lossy(&path).into_owned();
+                if !std::path::Path::new(&path_s).exists() {
+                    return Ok(TValue::VInt(6));
+                }
+            }
+            let h = self.nhc_next_handle();
+            {
+                let mut g = NHC.lock();
+                g.clients.insert((self.nhc_id, h), None);
+            }
+            self.nhc_store(name, args, 3, PrimType::U64, h)?;
+            Ok(TValue::VInt(0))
+        } else {
+            if self.nhc_null(name, args, 1)? {
+                return Ok(TValue::VInt(2));
+            }
+            let h = self.nhc_next_handle();
+            {
+                let mut g = NHC.lock();
+                g.clients.insert((self.nhc_id, h), None);
+            }
+            self.nhc_store(name, args, 1, PrimType::U64, h)?;
+            Ok(TValue::VInt(0))
+        }
+    }
+
+    pub fn nhc_http_req_new_arm(&mut self, name: &str,
+                            args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let v2 = name == sa_base::__INTERN_39;
+        if v2 {
+            if self.nhc_null(name, args, 4)? {
+                return Ok(TValue::VInt(5));
+            }
+            self.nhc_store(name, args, 4, PrimType::U64, 0)?;
+        }
+        let client = self.nhc_ai(name, args, 0)?;
+        let method = self.nhc_ai(name, args, 1)?;
+        let ulen = self.nhc_ai(name, args, 3)?;
+        let proxy = {
+            let g = NHC.lock();
+            match g.clients.get(&(self.nhc_id, client)) {
+                Some(p) => Some(p.clone()),
+                None => None,
+            }
+        };
+        let bad = proxy.is_none() || method < 1 || method > 9
+            || (v2 && (ulen <= 0
+                       || self.nhc_null(name, args, 2)?));
+        if bad {
+            return Ok(TValue::VInt(if v2 { 5 } else { 2 }));
+        }
+        let url = self.nhc_bytes(name, args, 2, 3)?;
+        let h = self.nhc_next_handle();
+        {
+            let mut g = NHC.lock();
+            g.creqs.insert((self.nhc_id, h), NhcCReq {
+                method: method,
+                url: url,
+                headers: Vec::new(),
+                body: Vec::new(),
+                proxy: proxy.unwrap(),
+                max: 16 * 1024 * 1024,
+                timeout_ms: 0,
+            });
+        }
+        self.nhc_store(name, args, 4, PrimType::U64, h)?;
+        Ok(TValue::VInt(0))
+    }
+
+    pub fn nhc_http_req_header_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let v2 = name.ends_with(sa_base::__INTERN_457);
+        let h = self.nhc_ai(name, args, 0)?;
+        let exists = NHC.lock().creqs
+            .contains_key(&(self.nhc_id, h));
+        if !exists {
+            return Ok(TValue::VInt(if v2 { 5 } else { 2 }));
+        }
+        let klen = self.nhc_ai(name, args, 2)?;
+        let vlen = self.nhc_ai(name, args, 4)?;
+        if v2 && ((klen > 0 && self.nhc_null(name, args, 1)?)
+            || (vlen > 0 && self.nhc_null(name, args, 3)?))
+        {
+            return Ok(TValue::VInt(5));
+        }
+        let key = if klen == 0 {
+            Vec::new()
+        } else {
+            self.nhc_bytes(name, args, 1, 2)?
+        };
+        let value = if vlen == 0 {
+            Vec::new()
+        } else {
+            self.nhc_bytes(name, args, 3, 4)?
+        };
+        if v2 {
+            let mut name_ok = !key.is_empty();
+            let mut i: usize = 0;
+            while i < key.len() {
+                if key[i] <= 32 || key[i] >= 127
+                    || key[i] == b':'
+                {
+                    name_ok = false;
+                }
+                i += 1;
+            }
+            let value_ok = !value.contains(&b'\r')
+                && !value.contains(&b'\n');
+            if !name_ok || !value_ok {
+                return Ok(TValue::VInt(5));
+            }
+        }
+        let mut g = NHC.lock();
+        match g.creqs.get_mut(&(self.nhc_id, h)) {
+            Some(req) => {
+                req.headers.push((key, value));
+                Ok(TValue::VInt(0))
+            }
+            None => Ok(TValue::VInt(if v2 { 5 } else { 2 })),
+        }
+    }
+
+    pub fn nhc_http_req_openai_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let exists = NHC.lock().creqs
+            .contains_key(&(self.nhc_id, h));
+        if !exists {
+            return Ok(TValue::VInt(2));
+        }
+        if self.nhc_null(name, args, 1)? {
+            return Ok(TValue::VInt(2));
+        }
+        let key = self.nhc_bytes(name, args, 1, 2)?;
+        if !key.is_empty() {
+            let mut bearer: Vec<u8> = b"Bearer ".to_vec();
+            let mut i: usize = 0;
+            while i < key.len() {
+                bearer.push(key[i]);
+                i += 1;
+            }
+            let mut g = NHC.lock();
+            if let Some(req) =
+                g.creqs.get_mut(&(self.nhc_id, h))
+            {
+                // original conses x-api-key then authorization
+                // onto newest-first list
+                req.headers
+                    .push((b"authorization".to_vec(), bearer));
+                req.headers.push((b"x-api-key".to_vec(), key));
+            }
+        }
+        Ok(TValue::VInt(0))
+    }
+
+    pub fn nhc_http_req_body_arm(&mut self, name: &str,
+                             args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let v2 = name.ends_with(sa_base::__INTERN_457);
+        let h = self.nhc_ai(name, args, 0)?;
+        let exists = NHC.lock().creqs
+            .contains_key(&(self.nhc_id, h));
+        if !exists {
+            return Ok(TValue::VInt(if v2 { 5 } else { 2 }));
+        }
+        let blen = self.nhc_ai(name, args, 2)?;
+        if v2 && blen > 0 && self.nhc_null(name, args, 1)? {
+            return Ok(TValue::VInt(5));
+        }
+        let body = if blen == 0 {
+            Vec::new()
+        } else {
+            self.nhc_bytes(name, args, 1, 2)?
+        };
+        let mut g = NHC.lock();
+        match g.creqs.get_mut(&(self.nhc_id, h)) {
+            Some(req) => {
+                req.body = body;
+                Ok(TValue::VInt(0))
+            }
+            None => Ok(TValue::VInt(if v2 { 5 } else { 2 })),
+        }
+    }
+
+    pub fn nhc_http_req_timeout_arm(&mut self, name: &str,
+                                args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let v = self.nhc_ai(name, args, 1)?;
+        let mut g = NHC.lock();
+        match g.creqs.get_mut(&(self.nhc_id, h)) {
+            Some(req) => {
+                req.timeout_ms = v;
+                Ok(TValue::VInt(0))
+            }
+            None => Ok(TValue::VInt(5)),
+        }
+    }
+
+    pub fn nhc_http_req_max_arm(&mut self, name: &str,
+                            args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let max_bytes = self.nhc_ai(name, args, 1)?;
+        let mut g = NHC.lock();
+        match g.creqs.get_mut(&(self.nhc_id, h)) {
+            Some(req) => {
+                if max_bytes <= 0 {
+                    Ok(TValue::VInt(5))
+                } else {
+                    req.max = max_bytes;
+                    Ok(TValue::VInt(0))
+                }
+            }
+            None => Ok(TValue::VInt(5)),
+        }
+    }
+
+    pub fn nhc_http_get_req(&self, h: i64) -> Option<NhcCReq> {
+        let g = NHC.lock();
+        match g.creqs.get(&(self.nhc_id, h)) {
+            Some(r) => Some(r.clone()),
+            None => None,
+        }
+    }
+
+    pub fn nhc_http_req_send_arm(&mut self, name: &str,
+                             args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let v2 = name.ends_with(sa_base::__INTERN_457);
+        if v2 {
+            if self.nhc_null(name, args, 1)? {
+                return Ok(TValue::VInt(5));
+            }
+            self.nhc_store(name, args, 1, PrimType::U64, 0)?;
+        }
+        let h = self.nhc_ai(name, args, 0)?;
+        let req = match self.nhc_http_get_req(h) {
+            Some(r) => r,
+            None => {
+                return Ok(TValue::VInt(if v2 { 5 } else { 2 }));
+            }
+        };
+        let result = if v2 {
+            nhc_http_do_once(&req)
+        } else {
+            nhc_http_do(&req)
+        };
+        match result {
+            Ok(resp) => {
+                if v2 && (resp.body.len() as i64) > req.max {
+                    return Ok(TValue::VInt(4));
+                }
+                let rh = self.nhc_next_handle();
+                {
+                    let mut g = NHC.lock();
+                    g.cresps.insert((self.nhc_id, rh), resp);
+                }
+                self.nhc_store(name, args, 1, PrimType::U64, rh)?;
+                Ok(TValue::VInt(0))
+            }
+            Err((3, _)) if v2 => Ok(TValue::VInt(3)),
+            Err(_) => {
+                Ok(TValue::VInt(if v2 { 6 } else { 2 }))
+            }
+        }
+    }
+
+    pub fn nhc_http_req_send_async_arm(&mut self, name: &str,
+                                   args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let v2 = name.ends_with(sa_base::__INTERN_457);
+        if self.nhc_null(name, args, 1)? {
+            return Ok(TValue::VInt(if v2 { 5 } else { 2 }));
+        }
+        if v2 {
+            self.nhc_store(name, args, 1, PrimType::U64, 0)?;
+        }
+        let h = self.nhc_ai(name, args, 0)?;
+        let req = match self.nhc_http_get_req(h) {
+            Some(r) => r,
+            None => {
+                return Ok(TValue::VInt(if v2 { 5 } else { 2 }));
+            }
+        };
+        // synchronous model: execute now, op immediately done
+        let result = if v2 {
+            nhc_http_do_once(&req)
+        } else {
+            nhc_http_do(&req)
+        };
+        let stored: Option<i64> = match result {
+            Ok(resp) => {
+                if v2 && (resp.body.len() as i64) > req.max {
+                    None
+                } else {
+                    let rh = self.nhc_next_handle();
+                    let mut g = NHC.lock();
+                    g.cresps.insert((self.nhc_id, rh), resp);
+                    Some(rh)
+                }
+            }
+            Err((3, _)) if v2 => Some(-3),
+            Err(_) => None,
+        };
+        let op = self.nhc_next_handle();
+        {
+            let mut g = NHC.lock();
+            g.asyncs.insert((self.nhc_id, op), stored);
+        }
+        self.nhc_store(name, args, 1, PrimType::U64, op)?;
+        Ok(TValue::VInt(0))
+    }
+
+    pub fn nhc_http_async_poll_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        if name.ends_with(sa_base::__INTERN_457) {
+            if self.nhc_null(name, args, 2)? {
+                return Ok(TValue::VInt(5));
+            }
+            self.nhc_store(name, args, 2, PrimType::U8, 0)?;
+            let h = self.nhc_ai(name, args, 0)?;
+            let exists = NHC.lock().asyncs
+                .contains_key(&(self.nhc_id, h));
+            if !exists {
+                return Ok(TValue::VInt(5));
+            }
+            self.nhc_store(name, args, 2, PrimType::U8, 1)?;
+            Ok(TValue::VInt(0))
+        } else {
+            let h = self.nhc_ai(name, args, 0)?;
+            let exists = NHC.lock().asyncs
+                .contains_key(&(self.nhc_id, h));
+            if self.nhc_null(name, args, 1)? || !exists {
+                return Ok(TValue::VInt(2));
+            }
+            self.nhc_store(name, args, 1, PrimType::U8, 1)?;
+            Ok(TValue::VInt(0))
+        }
+    }
+
+    pub fn nhc_http_async_take_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let v2 = name.ends_with(sa_base::__INTERN_457);
+        if self.nhc_null(name, args, 1)? {
+            return Ok(TValue::VInt(if v2 { 5 } else { 2 }));
+        }
+        if v2 {
+            self.nhc_store(name, args, 1, PrimType::U64, 0)?;
+        }
+        let h = self.nhc_ai(name, args, 0)?;
+        let cur = {
+            let g = NHC.lock();
+            match g.asyncs.get(&(self.nhc_id, h)) {
+                Some(v) => Some(*v),
+                None => None,
+            }
+        };
+        match cur {
+            Some(Some(-3)) if v2 => Ok(TValue::VInt(3)),
+            Some(Some(rh)) => {
+                {
+                    let mut g = NHC.lock();
+                    g.asyncs.insert((self.nhc_id, h), None);
+                }
+                self.nhc_store(name, args, 1, PrimType::U64, rh)?;
+                Ok(TValue::VInt(0))
+            }
+            Some(None) => {
+                Ok(TValue::VInt(if v2 { 6 } else { 2 }))
+            }
+            None => Ok(TValue::VInt(if v2 { 5 } else { 2 })),
+        }
+    }
+
+    pub fn nhc_http_async_cancel_arm(&mut self, name: &str,
+                                 args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let exists = NHC.lock().asyncs
+            .contains_key(&(self.nhc_id, h));
+        Ok(TValue::VInt(if exists { 0 } else { 5 }))
+    }
+
+    pub fn nhc_http_async_free_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let mut g = NHC.lock();
+        if g.asyncs.remove(&(self.nhc_id, h)).is_some() {
+            Ok(TValue::VInt(0))
+        } else {
+            Ok(TValue::VInt(
+                if name.ends_with(sa_base::__INTERN_457) { 5 } else { 2 }))
+        }
+    }
+
+    pub fn nhc_http_get_resp(&self, h: i64) -> Option<NhcCResp> {
+        let g = NHC.lock();
+        match g.cresps.get(&(self.nhc_id, h)) {
+            Some(r) => Some(r.clone()),
+            None => None,
+        }
+    }
+
+    pub fn nhc_http_resp_query_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        match self.nhc_http_get_resp(h) {
+            None => Ok(match name {
+                sa_base::__INTERN_315 => null_ptr(),
+                _ => TValue::VInt(0),
+            }),
+            Some(r) => Ok(match name {
+                sa_base::__INTERN_374 => {
+                    TValue::VInt(r.status)
+                }
+                sa_base::__INTERN_315 => {
+                    self.intern_text(&r.body)?
+                }
+                sa_base::__INTERN_314 => {
+                    TValue::VInt(r.body.len() as i64)
+                }
+                _ => TValue::VInt(r.headers.len() as i64),
+            }),
+        }
+    }
+
+    pub fn nhc_http_resp_reader_arm(&mut self, name: &str,
+                                args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        if self.nhc_http_get_resp(h).is_none() {
+            return Ok(TValue::VInt(2));
+        }
+        let rh = self.nhc_next_handle();
+        {
+            let mut g = NHC.lock();
+            g.readers.insert((self.nhc_id, rh), (h, 0));
+        }
+        self.nhc_store(name, args, 1, PrimType::U64, rh)?;
+        Ok(TValue::VInt(0))
+    }
+
+    pub fn nhc_http_resp_chunk_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let entry = {
+            let g = NHC.lock();
+            match g.readers.get(&(self.nhc_id, h)) {
+                Some(e) => Some(*e),
+                None => None,
+            }
+        };
+        let (resp_h, pos) = match entry {
+            Some(e) => e,
+            None => return Ok(TValue::VInt(2)),
+        };
+        let resp = match self.nhc_http_get_resp(resp_h) {
+            Some(r) => r,
+            None => return Ok(TValue::VInt(2)),
+        };
+        let cap = self.nhc_ai(name, args, 2)?;
+        let avail = (resp.body.len() as i64 - pos).max(0);
+        let n = cap.min(avail).max(0);
+        if n > 0 {
+            let part: Vec<u8> =
+                resp.body[pos as usize..(pos + n) as usize]
+                    .to_vec();
+            self.nhc_copyin(name, args, 1, &part)?;
+            let mut g = NHC.lock();
+            g.readers.insert((self.nhc_id, h), (resp_h, pos + n));
+        }
+        self.nhc_store(name, args, 3, PrimType::U64, n)?;
+        Ok(TValue::VInt(0))
+    }
+
+    pub fn nhc_http_resp_header_arm(&mut self, name: &str,
+                                args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let key = self.nhc_bytes(name, args, 1, 2)?;
+        match self.nhc_http_get_resp(h) {
+            None => Ok(TValue::VInt(2)),
+            Some(r) => match nhc_lookup_header(&r.headers, &key) {
+                None => Ok(TValue::VInt(2)),
+                Some(v) => {
+                    let ptr = self.intern_text(&v)?;
+                    let out = self.need(name, args, 3)?;
+                    self.mem_store(&out, PrimType::Ptr, &ptr)?;
+                    self.nhc_store(name, args, 4, PrimType::U64,
+                                   v.len() as i64)?;
+                    Ok(TValue::VInt(0))
+                }
+            },
+        }
+    }
+
+    pub fn nhc_http_resp_header_at_arm(&mut self, name: &str,
+                                   args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        if self.nhc_null(name, args, 2)?
+            || self.nhc_null(name, args, 3)?
+            || self.nhc_null(name, args, 4)?
+            || self.nhc_null(name, args, 5)?
+        {
+            return Ok(TValue::VInt(2));
+        }
+        let h = self.nhc_ai(name, args, 0)?;
+        let index = self.nhc_ai(name, args, 1)?;
+        match self.nhc_http_get_resp(h) {
+            None => Ok(TValue::VInt(2)),
+            Some(r) => {
+                if index < 0
+                    || index >= r.headers.len() as i64
+                {
+                    return Ok(TValue::VInt(2));
+                }
+                let (hn, hv) = r.headers[index as usize].clone();
+                let p1 = self.intern_text(&hn)?;
+                let o1 = self.need(name, args, 2)?;
+                self.mem_store(&o1, PrimType::Ptr, &p1)?;
+                self.nhc_store(name, args, 3, PrimType::U64,
+                               hn.len() as i64)?;
+                let p2 = self.intern_text(&hv)?;
+                let o2 = self.need(name, args, 4)?;
+                self.mem_store(&o2, PrimType::Ptr, &p2)?;
+                self.nhc_store(name, args, 5, PrimType::U64,
+                               hv.len() as i64)?;
+                Ok(TValue::VInt(0))
+            }
+        }
+    }
+
+    pub fn nhc_http_resp_slice_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        if self.nhc_null(name, args, 1)?
+            || self.nhc_null(name, args, 2)?
+        {
+            return Ok(TValue::VInt(2));
+        }
+        let h = self.nhc_ai(name, args, 0)?;
+        match self.nhc_http_get_resp(h) {
+            None => Ok(TValue::VInt(2)),
+            Some(r) => {
+                let ptr = self.intern_text(&r.body)?;
+                let out = self.need(name, args, 1)?;
+                self.mem_store(&out, PrimType::Ptr, &ptr)?;
+                self.nhc_store(name, args, 2, PrimType::U64,
+                               r.body.len() as i64)?;
+                Ok(TValue::VInt(0))
+            }
+        }
+    }
+
+    pub fn nhc_http_fetch_arm(&mut self, name: &str,
+                          args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        if self.nhc_null(name, args, 4)? {
+            return Ok(TValue::VInt(1));
+        }
+        self.nhc_store(name, args, 4, PrimType::U64, 0)?;
+        let ulen = self.nhc_ai(name, args, 1)?;
+        let cap = self.nhc_ai(name, args, 3)?;
+        if self.nhc_null(name, args, 0)? || ulen <= 0
+            || ulen > 8192
+        {
+            return Ok(TValue::VInt(1));
+        }
+        let url = self.nhc_bytes(name, args, 0, 1)?;
+        let has_http = url.len() >= 7
+            && url[..7].to_vec() == b"http://".to_vec();
+        let has_https = url.len() >= 8
+            && url[..8].to_vec() == b"https://".to_vec();
+        if !has_http && !has_https {
+            return Ok(TValue::VInt(1));
+        }
+        let req = NhcCReq {
+            method: 1,
+            url: url,
+            headers: Vec::new(),
+            body: Vec::new(),
+            proxy: None,
+            max: 16 * 1024 * 1024,
+            timeout_ms: 0,
+        };
+        match nhc_http_do(&req) {
+            Ok(resp) => {
+                self.nhc_store(name, args, 4, PrimType::U64,
+                               resp.body.len() as i64)?;
+                if (resp.body.len() as i64) > cap {
+                    Ok(TValue::VInt(9))
+                } else if !resp.body.is_empty()
+                    && self.nhc_null(name, args, 2)?
+                {
+                    Ok(TValue::VInt(1))
+                } else {
+                    if !resp.body.is_empty() {
+                        self.nhc_copyin(
+                            name, args, 2, &resp.body)?;
+                    }
+                    Ok(TValue::VInt(0))
+                }
+            }
+            Err(_) => Ok(TValue::VInt(6)),
+        }
+    }
+
+    pub fn nhc_http_free_arm(&mut self, name: &str,
+                         args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let mut g = NHC.lock();
+        let removed = match name {
+            sa_base::__INTERN_969 => {
+                g.cresps.remove(&(self.nhc_id, h)).is_some()
+            }
+            sa_base::__INTERN_654 => {
+                g.readers.remove(&(self.nhc_id, h)).is_some()
+            }
+            sa_base::__INTERN_1026 => {
+                g.creqs.remove(&(self.nhc_id, h)).is_some()
+            }
+            _ => g.clients.remove(&(self.nhc_id, h)).is_some(),
+        };
+        Ok(TValue::VInt(if removed { 0 } else { 2 }))
+    }
+}

@@ -1,0 +1,915 @@
+// sart round17 line5 regen: sa_front::flattener piece 4/7
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap::Trap;
+use sa_base::{trap, util};
+use std::collections::HashMap;
+
+// "" is the miss sentinel (interned names are never empty).
+pub fn intern_find(t: &str, a: i64, len: i64,
+                   bucket: &Vec<String>) -> String {
+    let mut i = bucket.len();
+    while i > 0 {
+        i -= 1;
+        let x = &bucket[i];
+        if slen(x) == len && intern_eq_go(x, t, a, len, 0) {
+            return x.clone();
+        }
+    }
+    String::new()
+}
+
+pub fn intern_rehash_list(bigger: &mut Vec<Vec<String>>, mask: i64,
+                          list: &Vec<String>) {
+    let mut i: usize = 0;
+    while i < list.len() {
+        let y = &list[i];
+        let j = intern_hash_go(y, 0, slen(y), 5381) & mask;
+        bigger[j as usize].push(y.clone());
+        i += 1;
+    }
+}
+
+pub fn intern_rehash_go(buckets: &Vec<Vec<String>>,
+                        bigger: &mut Vec<Vec<String>>, mask: i64, i0: i64) {
+    let mut i = i0;
+    while i < buckets.len() as i64 {
+        intern_rehash_list(bigger, mask, &buckets[i as usize]);
+        i += 1;
+    }
+}
+
+pub fn intern_slice(ctx: &mut Ctx, t: &str, a: i64, b: i64) -> String {
+    if ctx.intern_buckets.is_empty() {
+        ctx.intern_buckets = intern_buckets_new();
+    }
+    let len = b - a;
+    let nb = ctx.intern_buckets.len() as i64;
+    let idx = intern_hash_go(t, a, b, 5381) & (nb - 1);
+    let hit = intern_find(t, a, len, &ctx.intern_buckets[idx as usize]);
+    if !hit.is_empty() { return hit; }
+    let x = sub(t, a, b);
+    ctx.intern_buckets[idx as usize].push(x.clone());
+    ctx.intern_count += 1;
+    if ctx.intern_count > 2 * nb {
+        let mut bigger: Vec<Vec<String>> = Vec::new();
+        let mut i: i64 = 0;
+        while i < 2 * nb { bigger.push(Vec::new()); i += 1; }
+        let mask = bigger.len() as i64 - 1;
+        intern_rehash_go(&ctx.intern_buckets, &mut bigger, mask, 0);
+        ctx.intern_buckets = bigger;
+    }
+    x
+}
+
+// classify_fast closure group lifted with explicit params (as source).
+pub fn cf_gate_hit(gate: &Option<Vec<u8>>, t: &str, a: i64, b: i64) -> bool {
+    match gate {
+        None => false,
+        Some(g) => def_gate_hit(g, t, a, b - a),
+    }
+}
+
+pub fn cf_is_ws(c: u8) -> bool { c == b' ' || c == b'\t' || c == b'\r' }
+
+pub fn cf_skip_ws(t: &str, n: i64, i0: i64) -> i64 {
+    let mut i = i0;
+    while i < n && cf_is_ws(byte_at(t, i)) { i += 1; }
+    i
+}
+
+pub fn cf_ident_end_go(t: &str, n: i64, j0: i64) -> i64 {
+    let mut j = j0;
+    while j < n {
+        let c = byte_at(t, j);
+        if (c >= b'A' && c <= b'Z') || (c >= b'a' && c <= b'z')
+            || c == b'_' || (c >= b'0' && c <= b'9') {
+            j += 1;
+        } else { break; }
+    }
+    j
+}
+
+pub fn cf_ident_end(t: &str, n: i64, i: i64) -> Option<i64> {
+    if i < n && util::is_ident_start(byte_at(t, i)) {
+        Some(cf_ident_end_go(t, n, i + 1))
+    } else { None }
+}
+
+pub fn cf_is_mut_at(t: &str, n: i64, i: i64) -> bool {
+    i + 4 <= n && byte_at(t, i) == b'&' && byte_at(t, i + 1) == b'm'
+        && byte_at(t, i + 2) == b'u' && byte_at(t, i + 3) == b't'
+        && (i + 4 == n || cf_is_ws(byte_at(t, i + 4)))
+}
+
+pub fn cf_at_end(t: &str, n: i64, i: i64) -> bool {
+    cf_skip_ws(t, n, i) >= n
+}
+
+// operand value at [i]: ident or integer/float literal.
+pub fn cf_operand_scan(t: &str, n: i64, hex: bool, j0: i64,
+                       digits0: i64) -> (i64, i64) {
+    let mut j = j0;
+    let mut digits = digits0;
+    while j < n {
+        let c = byte_at(t, j);
+        if c == b'_' || (c >= b'0' && c <= b'9')
+            || (hex && ((c >= b'a' && c <= b'f')
+                        || (c >= b'A' && c <= b'F'))) {
+            if c != b'_' { digits += 1; }
+            j += 1;
+        } else { break; }
+    }
+    (j, digits)
+}
+
+pub fn cf_operand(ctx: &mut Ctx, gate: &Option<Vec<u8>>, t: &str, n: i64,
+                  i: i64) -> Option<(Value, i64)> {
+    match cf_ident_end(t, n, i) {
+        Some(j) => {
+            if cf_gate_hit(gate, t, i, j) { return None; }
+            let name = intern_slice(ctx, t, i, j);
+            let v = if !ctx.consts.is_empty()
+                && ctx.consts.contains_key(&name) {
+                Value::Const_ref(name)
+            } else {
+                Value::Reg(name)
+            };
+            Some((v, j))
+        }
+        None => {
+            let i0 = if i < n && (byte_at(t, i) == b'-'
+                                  || byte_at(t, i) == b'+') {
+                i + 1
+            } else { i };
+            let hex = i0 + 1 < n && byte_at(t, i0) == b'0'
+                && (byte_at(t, i0 + 1) == b'x'
+                    || byte_at(t, i0 + 1) == b'X');
+            let (j, digits) = cf_operand_scan(
+                t, n, hex, if hex { i0 + 2 } else { i0 }, 0);
+            if digits == 0 { return None; }
+            if !hex && j < n
+                && (byte_at(t, j) == b'.' || byte_at(t, j) == b'e'
+                    || byte_at(t, j) == b'E') {
+                // strict float form only, else fallback
+                let mut k = j;
+                let mut ok = true;
+                if byte_at(t, k) == b'.' {
+                    k += 1;
+                    let d0 = k;
+                    while k < n && byte_at(t, k) >= b'0'
+                        && byte_at(t, k) <= b'9' { k += 1; }
+                    if k == d0 { ok = false; }
+                }
+                if ok && k < n
+                    && (byte_at(t, k) == b'e' || byte_at(t, k) == b'E') {
+                    k += 1;
+                    if k < n && (byte_at(t, k) == b'-'
+                                 || byte_at(t, k) == b'+') { k += 1; }
+                    let d0 = k;
+                    while k < n && byte_at(t, k) >= b'0'
+                        && byte_at(t, k) <= b'9' { k += 1; }
+                    if k == d0 { ok = false; }
+                }
+                if !ok { return None; }
+                // OCaml float_of_string_opt; Rust parse (front-half note)
+                match sub(t, i, k).parse::<f64>() {
+                    Ok(v) => Some((Value::Float_lit(v), k)),
+                    Err(_) => None,
+                }
+            } else {
+                match parse_int_slice_exact(t, i, j) {
+                    Some(v) => Some((Value::Imm(v), j)),
+                    None => None,
+                }
+            }
+        }
+    }
+}
+
+// base[+off|-off] at [i]: (base, offset, next); strict form only.
+pub fn cf_base_offset_scan(t: &str, n: i64, hex: bool, d0: i64) -> i64 {
+    let mut d = d0;
+    while d < n {
+        let c = byte_at(t, d);
+        if c == b'_' || (c >= b'0' && c <= b'9')
+            || (hex && ((c >= b'a' && c <= b'f')
+                        || (c >= b'A' && c <= b'F'))) {
+            d += 1;
+        } else { break; }
+    }
+    d
+}
+
+pub fn cf_base_offset(ctx: &mut Ctx, gate: &Option<Vec<u8>>, t: &str,
+                      n: i64, i: i64) -> Option<(String, i64, i64)> {
+    match cf_ident_end(t, n, i) {
+        None => None,
+        Some(j) => {
+            if cf_gate_hit(gate, t, i, j) { return None; }
+            let base = intern_slice(ctx, t, i, j);
+            let k = cf_skip_ws(t, n, j);
+            if k < n && (byte_at(t, k) == b'+' || byte_at(t, k) == b'-') {
+                let sign: i64 = if byte_at(t, k) == b'-' { -1 } else { 1 };
+                let d0 = cf_skip_ws(t, n, k + 1);
+                let hex = d0 + 1 < n && byte_at(t, d0) == b'0'
+                    && (byte_at(t, d0 + 1) == b'x'
+                        || byte_at(t, d0 + 1) == b'X');
+                let d = cf_base_offset_scan(
+                    t, n, hex, if hex { d0 + 2 } else { d0 });
+                if d == d0 { return None; }
+                match parse_int_slice_exact(t, d0, d) {
+                    Some(v) => Some((base, sign.wrapping_mul(v), d)),
+                    None => None,
+                }
+            } else {
+                Some((base, 0, j))
+            }
+        }
+    }
+}
+
+pub fn cf_prim_ty_slice(t: &str, a: i64, b: i64) -> Option<PrimType> {
+    let g = |i: i64| byte_at(t, a + i);
+    match b - a {
+        2 => {
+            if g(0) == b'u' && g(1) == b'8' { Some(PrimType::U8) }
+            else if g(0) == b'i' && g(1) == b'8' { Some(PrimType::I8) }
+            else if g(0) == b'i' && g(1) == b'1' { Some(PrimType::I1) }
+            else { None }
+        }
+        3 => {
+            if g(0) == b'u' && g(1) == b'6' && g(2) == b'4' {
+                Some(PrimType::U64)
+            } else if g(0) == b'u' && g(1) == b'3' && g(2) == b'2' {
+                Some(PrimType::U32)
+            } else if g(0) == b'u' && g(1) == b'1' && g(2) == b'6' {
+                Some(PrimType::U16)
+            } else if g(0) == b'i' && g(1) == b'6' && g(2) == b'4' {
+                Some(PrimType::I64)
+            } else if g(0) == b'i' && g(1) == b'3' && g(2) == b'2' {
+                Some(PrimType::I32)
+            } else if g(0) == b'i' && g(1) == b'1' && g(2) == b'6' {
+                Some(PrimType::I16)
+            } else if g(0) == b'f' && g(1) == b'6' && g(2) == b'4' {
+                Some(PrimType::F64)
+            } else if g(0) == b'f' && g(1) == b'3' && g(2) == b'2' {
+                Some(PrimType::F32)
+            } else if g(0) == b'p' && g(1) == b't' && g(2) == b'r' {
+                Some(PrimType::Ptr)
+            } else { None }
+        }
+        4 => {
+            if g(0) == b'v' && g(1) == b'o' && g(2) == b'i'
+                && g(3) == b'd' {
+                Some(PrimType::Void)
+            } else if g(0) == b'v' && g(1) == b'1' && g(2) == b'2'
+                && g(3) == b'8' {
+                Some(PrimType::V128)
+            } else if g(0) == b'b' && g(1) == b'o' && g(2) == b'o'
+                && g(3) == b'l' {
+                Some(PrimType::I1)
+            } else { None }
+        }
+        6 => {
+            if g(0) == b's' && g(1) == b't' && g(2) == b'r'
+                && g(3) == b'i' && g(4) == b'n' && g(5) == b'g' {
+                Some(PrimType::Ptr)
+            } else { None }
+        }
+        _ => None,
+    }
+}
+
+pub fn cf_parse_ty_slice(ctx: &mut Ctx, ln: &Line, t: &str, a: i64,
+                         b: i64) -> PrimType {
+    match cf_prim_ty_slice(t, a, b) {
+        Some(ty) => ty,
+        None => {
+            let name = intern_slice(ctx, t, a, b);
+            parse_ty(&name, &ln.file, ln.lineno)
+        }
+    }
+}
+
+// trailing [as|to ty] at [j]: (prim_type option, ok). validate=false
+// checks shape/gate only (plain-assign caller discards the type).
+pub fn cf_ty_suffix(validate: bool, ctx: &mut Ctx,
+                    gate: &Option<Vec<u8>>, ln: &Line, t: &str, n: i64,
+                    j0: i64) -> (Option<PrimType>, bool) {
+    let j = cf_skip_ws(t, n, j0);
+    if j >= n { return (None, true); }
+    match cf_ident_end(t, n, j) {
+        Some(k) if k - j == 2
+            && ((byte_at(t, j) == b'a' && byte_at(t, j + 1) == b's')
+                || (byte_at(t, j) == b't' && byte_at(t, j + 1) == b'o'))
+            && cf_skip_ws(t, n, k) > k => {
+            let ts = cf_skip_ws(t, n, k);
+            match cf_ident_end(t, n, ts) {
+                Some(te) if cf_at_end(t, n, te)
+                    && !cf_gate_hit(gate, t, ts, te) => {
+                    let ty = if validate {
+                        Some(cf_parse_ty_slice(ctx, ln, t, ts, te))
+                    } else { None };
+                    (ty, true)
+                }
+                _ => (None, false),
+            }
+        }
+        _ => (None, false),
+    }
+}
+
+// call argument list at [i] just past '(': (args, next past ')').
+pub fn cf_call_args_loop(ctx: &mut Ctx, gate: &Option<Vec<u8>>, t: &str,
+                         n: i64, acc0: Vec<CallArg>, i0: i64)
+                         -> Option<(Vec<CallArg>, i64)> {
+    let mut acc = acc0;
+    let mut i = i0;
+    loop {
+        i = cf_skip_ws(t, n, i);
+        if i < n && byte_at(t, i) == b')' {
+            return Some((acc, i + 1));
+        }
+        let (acap, i2) = if cf_is_mut_at(t, n, i) {
+            (Cap::Borrow, cf_skip_ws(t, n, i + 4))
+        } else if i < n && byte_at(t, i) == b'&' {
+            (Cap::Borrow, cf_skip_ws(t, n, i + 1))
+        } else if i < n && byte_at(t, i) == b'^' {
+            (Cap::Move, cf_skip_ws(t, n, i + 1))
+        } else if i < n && byte_at(t, i) == b'*' {
+            (Cap::Raw, cf_skip_ws(t, n, i + 1))
+        } else {
+            (Cap::By_value, i)
+        };
+        match cf_operand(ctx, gate, t, n, i2) {
+            None => return None,
+            Some((aval, j0)) => {
+                acc.push(CallArg { acap: acap, aval: aval });
+                let j = cf_skip_ws(t, n, j0);
+                if j < n && byte_at(t, j) == b',' {
+                    i = j + 1;
+                } else if j < n && byte_at(t, j) == b')' {
+                    return Some((acc, j + 1));
+                } else {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+pub fn cf_call_args(ctx: &mut Ctx, gate: &Option<Vec<u8>>, t: &str,
+                    n: i64, i: i64) -> Option<(Vec<CallArg>, i64)> {
+    cf_call_args_loop(ctx, gate, t, n, Vec::new(), i)
+}
+
+// [@]callee(args) at [i] consuming the whole rest of the line.
+pub fn cf_callee_args(ctx: &mut Ctx, gate: &Option<Vec<u8>>, t: &str,
+                      n: i64, i0: i64) -> Option<(String, Vec<CallArg>)> {
+    let i = if i0 < n && byte_at(t, i0) == b'@' { i0 + 1 } else { i0 };
+    match cf_ident_end(t, n, i) {
+        Some(j) if !cf_gate_hit(gate, t, i, j) => {
+            let k = cf_skip_ws(t, n, j);
+            if k < n && byte_at(t, k) == b'(' {
+                match cf_call_args(ctx, gate, t, n, k + 1) {
+                    Some((args, e)) if cf_at_end(t, n, e) => {
+                        Some((intern_slice(ctx, t, i, j), args))
+                    }
+                    _ => None,
+                }
+            } else { None }
+        }
+        _ => None,
+    }
+}
+
+pub fn cf_word_eq(t: &str, a: i64, b: i64, w: &str, j0: i64) -> bool {
+    let mut j = j0;
+    while j < b - a {
+        if byte_at(t, a + j) != byte_at(w, j) { return false; }
+        j += 1;
+    }
+    true
+}
+
+pub fn cf_word_is(t: &str, a: i64, b: i64, w: &str) -> bool {
+    b - a == slen(w) && cf_word_eq(t, a, b, w, 0)
+}
+
+// op operands: v (, v)*
+pub fn cf_operands(ctx: &mut Ctx, gate: &Option<Vec<u8>>, t: &str,
+                   n: i64, acc0: Vec<Value>, i0: i64)
+                   -> Option<(Vec<Value>, i64)> {
+    let mut acc = acc0;
+    let mut i = i0;
+    loop {
+        match cf_operand(ctx, gate, t, n, i) {
+            None => return None,
+            Some((v, j0)) => {
+                acc.push(v);
+                let j = cf_skip_ws(t, n, j0);
+                if j < n && byte_at(t, j) == b',' {
+                    i = cf_skip_ws(t, n, j + 1);
+                } else {
+                    return Some((acc, j));
+                }
+            }
+        }
+    }
+}
+
+pub fn cf_borrow(ctx: &mut Ctx, gate: &Option<Vec<u8>>, ln: &Line,
+                 t: &str, n: i64, dst: &str, mut_: bool, j: i64) -> bool {
+    match cf_ident_end(t, n, j) {
+        Some(e) if cf_at_end(t, n, e) && !cf_gate_hit(gate, t, j, e) => {
+            let src = intern_slice(ctx, t, j, e);
+            append_inst(ctx, ln, Body::Borrow {
+                dst: String::from(dst), src: src, mut_: mut_ }, t);
+            true
+        }
+        _ => false,
+    }
+}
+
+// plain assign value: operand [as|to ty] at end, type not validated.
+pub fn cf_assign_value(ctx: &mut Ctx, gate: &Option<Vec<u8>>, ln: &Line,
+                       t: &str, n: i64, dst: &str, i: i64) -> bool {
+    match cf_operand(ctx, gate, t, n, i) {
+        Some((v, j)) => {
+            let (_ty_opt, ok) = cf_ty_suffix(false, ctx, gate, ln, t, n, j);
+            if ok {
+                append_inst(ctx, ln, Body::Assign {
+                    dst: String::from(dst), src: v }, t);
+                true
+            } else { false }
+        }
+        None => false,
+    }
+}
+
+// Parse in place over t[a..b): trimmed bounds of ln.text; raw_text
+// is ln.text (= t here), matching the slow path.
+pub fn classify_fast(ctx: &mut Ctx, ln: &Line, t: &str, a: i64,
+                     b: i64) -> bool {
+    let n = b;
+    let gate: Option<Vec<u8>> = if ctx.defs.is_empty() {
+        None
+    } else {
+        Some(def_gate(ctx))
+    };
+    if a >= b { return false; }
+    if byte_at(t, a) == b'!' || byte_at(t, a) == b'^'
+        || byte_at(t, a) == b'?' {
+        let i = cf_skip_ws(t, n, a + 1);
+        return match cf_ident_end(t, n, i) {
+            Some(j) if cf_at_end(t, n, j)
+                && !cf_gate_hit(&gate, t, i, j) => {
+                let reg = intern_slice(ctx, t, i, j);
+                let body = if byte_at(t, a) == b'!' {
+                    Body::Release(reg)
+                } else if byte_at(t, a) == b'^' {
+                    Body::Move_inst(reg)
+                } else {
+                    Body::Try_bare(reg)
+                };
+                append_inst(ctx, ln, body, t);
+                true
+            }
+            _ => false,
+        };
+    }
+    let w1_end = match cf_ident_end(t, n, a) {
+        None => return false,
+        Some(e) => e,
+    };
+    let i = cf_skip_ws(t, n, w1_end);
+    if i < n && byte_at(t, i) == b'=' && !cf_gate_hit(&gate, t, a, w1_end) {
+        // assignment: dst = ...
+        let dst = intern_slice(ctx, t, a, w1_end);
+        let rhs = cf_skip_ws(t, n, i + 1);
+        match cf_ident_end(t, n, rhs) {
+            Some(op_end) => {
+                let after_op = cf_skip_ws(t, n, op_end);
+                let op_name = intern_slice(ctx, t, rhs, op_end);
+                match parse_op_kind(&op_name) {
+                    Some(op) if after_op > op_end && after_op < n
+                        && !cf_gate_hit(&gate, t, rhs, op_end) => {
+                        // operands: v (, v)* [as|to ty]
+                        match cf_operands(ctx, &gate, t, n, Vec::new(),
+                                          after_op) {
+                            None => false,
+                            Some((args, j)) => {
+                                let (ty_opt, ok) = if cf_at_end(t, n, j) {
+                                    (None, true)
+                                } else {
+                                    match cf_ident_end(t, n, j) {
+                                        Some(k) if (cf_word_is(t, j, k, sa_base::__INTERN_1920)
+                                                || cf_word_is(t, j, k, "to"))
+                                            && cf_skip_ws(t, n, k) > k => {
+                                            let ty_start =
+                                                cf_skip_ws(t, n, k);
+                                            match cf_ident_end(t, n, ty_start) {
+                                                Some(ty_end)
+                                                    if cf_at_end(t, n, ty_end)
+                                                    && !cf_gate_hit(
+                                                        &gate, t, ty_start,
+                                                        ty_end) => {
+                                                    (Some((ty_start, ty_end)),
+                                                     true)
+                                                }
+                                                _ => (None, false),
+                                            }
+                                        }
+                                        _ => (None, false),
+                                    }
+                                };
+                                if !ok { return false; }
+                                let arity_ok = if op_is_unary(op) {
+                                    args.len() == 1
+                                } else if op_is_ternary(op) {
+                                    args.len() == 3
+                                } else {
+                                    args.len() == 1 || args.len() == 2
+                                };
+                                if !arity_ok { return false; }
+                                let target_ty = match ty_opt {
+                                    Some((ty_start, ty_end)) => Some(
+                                        cf_parse_ty_slice(
+                                            ctx, ln, t, ty_start, ty_end)),
+                                    None => None,
+                                };
+                                let (va, vb, vc) = if args.len() == 1 {
+                                    if op_is_unary(op) {
+                                        (args[0].clone(), None, None)
+                                    } else {
+                                        (args[0].clone(),
+                                         Some(Value::Imm(0)), None)
+                                    }
+                                } else if args.len() == 2 {
+                                    (args[0].clone(),
+                                     Some(args[1].clone()), None)
+                                } else {
+                                    (args[0].clone(),
+                                     Some(args[1].clone()),
+                                     Some(args[2].clone()))
+                                };
+                                append_inst(ctx, ln, Body::Op {
+                                    dst: dst, op: op, a: va, b: vb, c: vc,
+                                    target_ty: target_ty }, t);
+                                true
+                            }
+                        }
+                    }
+                    Some(_) => false,
+                    None if cf_gate_hit(&gate, t, rhs, op_end) => false,
+                    None => {
+                        // strict special forms; deviation is false and
+                        // the general path re-parses from scratch
+                        let arg = cf_skip_ws(t, n, op_end);
+                        if op_name == sa_base::__INTERN_2058 || op_name == sa_base::__INTERN_1298
+                            || op_name == sa_base::__INTERN_1401
+                            || op_name == sa_base::__INTERN_458
+                            || op_name == sa_base::__INTERN_1130 {
+                            match cf_operand(ctx, &gate, t, n, arg) {
+                                Some((size, j)) if cf_at_end(t, n, j) => {
+                                    append_inst(ctx, ln, Body::Alloc {
+                                        dst: dst, size: size,
+                                        stack: op_name == sa_base::__INTERN_1130,
+                                        arena: op_name == sa_base::__INTERN_1401
+                                            || op_name
+                                                == sa_base::__INTERN_458,
+                                        nozero: op_name == sa_base::__INTERN_1298
+                                            || op_name
+                                                == sa_base::__INTERN_458 },
+                                        t);
+                                    true
+                                }
+                                _ => false,
+                            }
+                        } else if op_name == sa_base::__INTERN_2361 || op_name == sa_base::__INTERN_2025 {
+                            match cf_base_offset(ctx, &gate, t, n, arg) {
+                                Some((base, offset, j)) => {
+                                    let (ty_opt, ok) = cf_ty_suffix(
+                                        true, ctx, &gate, ln, t, n, j);
+                                    if !ok { false } else {
+                                        let ty = match ty_opt {
+                                            Some(ty) => ty,
+                                            None => PrimType::I64,
+                                        };
+                                        append_inst(ctx, ln, Body::Load {
+                                            dst: dst, base: base,
+                                            offset: offset, ty: ty,
+                                            is_take: op_name == sa_base::__INTERN_2025 }, t);
+                                        true
+                                    }
+                                }
+                                None => false,
+                            }
+                        } else if op_name == sa_base::__INTERN_1829 {
+                            match cf_ident_end(t, n, arg) {
+                                Some(j) if !cf_gate_hit(&gate, t, arg, j) => {
+                                    let k = cf_skip_ws(t, n, j);
+                                    if k < n && byte_at(t, k) == b',' {
+                                        match cf_operand(
+                                            ctx, &gate, t, n,
+                                            cf_skip_ws(t, n, k + 1)) {
+                                            Some((off, e))
+                                                if cf_at_end(t, n, e) => {
+                                                let base = intern_slice(
+                                                    ctx, t, arg, j);
+                                                append_inst(ctx, ln,
+                                                    Body::Ptr_add {
+                                                        dst: dst, base: base,
+                                                        off: off }, t);
+                                                true
+                                            }
+                                            _ => false,
+                                        }
+                                    } else { false }
+                                }
+                                _ => false,
+                            }
+                        } else if op_name == sa_base::__INTERN_1094 {
+                            match cf_callee_args(ctx, &gate, t, n, arg) {
+                                Some((func, args)) => {
+                                    append_inst(ctx, ln, Body::Call {
+                                        dst: Some(dst), func: func,
+                                        args: args }, t);
+                                    true
+                                }
+                                None => false,
+                            }
+                        } else if op_name == "rdtsc" {
+                            if cf_at_end(t, n, arg) {
+                                append_inst(ctx, ln, Body::Rdtsc(dst), t);
+                                true
+                            } else { false }
+                        } else if op_name == sa_base::__INTERN_1402 {
+                            match cf_ident_end(t, n, arg) {
+                                Some(j) if cf_at_end(t, n, j)
+                                    && !cf_gate_hit(&gate, t, arg, j) => {
+                                    let src = intern_slice(ctx, t, arg, j);
+                                    append_inst(ctx, ln,
+                                        Body::Assume_safe {
+                                            dst: dst, src: src }, t);
+                                    true
+                                }
+                                _ => false,
+                            }
+                        } else if op_name == sa_base::__INTERN_371
+                            || op_name == sa_base::__INTERN_1403
+                            || op_name == sa_base::__INTERN_1583
+                            || op_name == sa_base::__INTERN_1235
+                            || op_name == sa_base::__INTERN_1549
+                            || util::starts_with(&op_name, sa_base::__INTERN_2222) {
+                            false
+                        } else {
+                            cf_assign_value(ctx, &gate, ln, t, n, &dst, rhs)
+                        }
+                    }
+                }
+            }
+            None => {
+                if cf_is_mut_at(t, n, rhs) {
+                    cf_borrow(ctx, &gate, ln, t, n, &dst, true,
+                              cf_skip_ws(t, n, rhs + 4))
+                } else if rhs < n && byte_at(t, rhs) == b'&'
+                    && !(rhs + 1 < n && byte_at(t, rhs + 1) == b'@') {
+                    cf_borrow(ctx, &gate, ln, t, n, &dst, false,
+                              cf_skip_ws(t, n, rhs + 1))
+                } else if rhs < n && byte_at(t, rhs) == b'*' {
+                    let s0 = cf_skip_ws(t, n, rhs + 1);
+                    match cf_ident_end(t, n, s0) {
+                        Some(e) if cf_at_end(t, n, e)
+                            && !cf_gate_hit(&gate, t, s0, e) => {
+                            let src = intern_slice(ctx, t, s0, e);
+                            append_inst(ctx, ln, Body::Raw_cast {
+                                dst: dst, src: src }, t);
+                            true
+                        }
+                        _ => false,
+                    }
+                } else if rhs < n && byte_at(t, rhs) == b'^' {
+                    match cf_operand(ctx, &gate, t, n,
+                                     cf_skip_ws(t, n, rhs + 1)) {
+                        Some((v, j)) if cf_at_end(t, n, j) => {
+                            append_inst(ctx, ln, Body::Assign {
+                                dst: dst, src: v }, t);
+                            true
+                        }
+                        _ => false,
+                    }
+                } else if rhs < n && byte_at(t, rhs) == b'?' {
+                    let s0 = cf_skip_ws(t, n, rhs + 1);
+                    match cf_ident_end(t, n, s0) {
+                        Some(e) if cf_at_end(t, n, e)
+                            && !cf_gate_hit(&gate, t, s0, e) => {
+                            let src = intern_slice(ctx, t, s0, e);
+                            append_inst(ctx, ln, Body::Try_op {
+                                dst: dst, src: src }, t);
+                            true
+                        }
+                        _ => false,
+                    }
+                } else {
+                    cf_assign_value(ctx, &gate, ln, t, n, &dst, rhs)
+                }
+            }
+        }
+    } else if (cf_word_is(t, a, w1_end, sa_base::__INTERN_1864)
+               || cf_word_is(t, a, w1_end, sa_base::__INTERN_1621))
+        && !cf_gate_hit(&gate, t, a, w1_end) {
+        let is_msg = w1_end - a == 9;
+        let paren = i < n && byte_at(t, i) == b'(';
+        let arg = if paren { cf_skip_ws(t, n, i + 1) } else { i };
+        match cf_operand(ctx, &gate, t, n, arg) {
+            Some((code, j0)) if match &code {
+                Value::Reg(_) | Value::Const_ref(_) | Value::Imm(_)
+                | Value::Imm_u(_) => true,
+                _ => false,
+            } => {
+                let j = cf_skip_ws(t, n, j0);
+                if !is_msg {
+                    if paren && j < n && byte_at(t, j) == b')'
+                        && cf_at_end(t, n, j + 1) {
+                        append_inst(ctx, ln, Body::Panic(code), t);
+                        true
+                    } else if !paren && cf_at_end(t, n, j) {
+                        append_inst(ctx, ln, Body::Panic(code), t);
+                        true
+                    } else { false }
+                } else if paren && j < n && byte_at(t, j) == b',' {
+                    match cf_operand(ctx, &gate, t, n,
+                                     cf_skip_ws(t, n, j + 1)) {
+                        Some((msg, j2_0)) => {
+                            let j2 = cf_skip_ws(t, n, j2_0);
+                            if j2 < n && byte_at(t, j2) == b',' {
+                                match cf_operand(
+                                    ctx, &gate, t, n,
+                                    cf_skip_ws(t, n, j2 + 1)) {
+                                    Some((len, j3_0)) => {
+                                        let j3 = cf_skip_ws(t, n, j3_0);
+                                        if j3 < n && byte_at(t, j3) == b')'
+                                            && cf_at_end(t, n, j3 + 1) {
+                                            append_inst(ctx, ln,
+                                                Body::Panic_msg {
+                                                    code: code,
+                                                    msg: Some(msg),
+                                                    len: Some(len) }, t);
+                                            true
+                                        } else { false }
+                                    }
+                                    None => false,
+                                }
+                            } else { false }
+                        }
+                        None => false,
+                    }
+                } else if paren && j < n && byte_at(t, j) == b')'
+                    && cf_at_end(t, n, j + 1) {
+                    append_inst(ctx, ln, Body::Panic_msg {
+                        code: code, msg: None, len: None }, t);
+                    true
+                } else { false }
+            }
+            _ => false,
+        }
+    } else if (cf_word_is(t, a, w1_end, sa_base::__INTERN_813)
+               || cf_word_is(t, a, w1_end, sa_base::__INTERN_623)
+               || cf_word_is(t, a, w1_end, sa_base::__INTERN_943))
+        && !cf_gate_hit(&gate, t, a, w1_end) {
+        match cf_operands(ctx, &gate, t, n, Vec::new(), i) {
+            Some((args, j)) if args.len() == 3 && cf_at_end(t, n, j) => {
+                let x = args[0].clone();
+                let y = args[1].clone();
+                let z = args[2].clone();
+                let body = if cf_word_is(t, a, w1_end, sa_base::__INTERN_813) {
+                    Body::Memcpy { dst: x, src: y, n: z }
+                } else if cf_word_is(t, a, w1_end, sa_base::__INTERN_623) {
+                    Body::Memmove { dst: x, src: y, n: z }
+                } else {
+                    Body::Memset { dst: x, val_byte: y, n: z }
+                };
+                append_inst(ctx, ln, body, t);
+                true
+            }
+            _ => false,
+        }
+    } else if cf_word_is(t, a, w1_end, sa_base::__INTERN_2268)
+        && !cf_gate_hit(&gate, t, a, w1_end) {
+        match cf_base_offset(ctx, &gate, t, n, i) {
+            Some((base, offset, j)) => {
+                let k = cf_skip_ws(t, n, j);
+                if k < n && byte_at(t, k) == b',' {
+                    let v0 = cf_skip_ws(t, n, k + 1);
+                    let (move_, vres) = if v0 < n
+                        && byte_at(t, v0) == b'^' {
+                        let s0 = cf_skip_ws(t, n, v0 + 1);
+                        let r = match cf_ident_end(t, n, s0) {
+                            Some(e) if !cf_gate_hit(&gate, t, s0, e) => {
+                                Some((Value::Reg(
+                                    intern_slice(ctx, t, s0, e)), e))
+                            }
+                            _ => None,
+                        };
+                        (true, r)
+                    } else {
+                        (false, cf_operand(ctx, &gate, t, n, v0))
+                    };
+                    match vres {
+                        Some((value, e)) => {
+                            let (ty, ok) = cf_ty_suffix(
+                                true, ctx, &gate, ln, t, n, e);
+                            if !ok { false } else {
+                                append_inst(ctx, ln, Body::Store {
+                                    base: base, offset: offset,
+                                    value: value, ty: ty, move_: move_ },
+                                    t);
+                                true
+                            }
+                        }
+                        None => false,
+                    }
+                } else { false }
+            }
+            None => false,
+        }
+    } else if cf_word_is(t, a, w1_end, sa_base::__INTERN_1094)
+        && !cf_gate_hit(&gate, t, a, w1_end) {
+        match cf_callee_args(ctx, &gate, t, n, i) {
+            Some((func, args)) => {
+                append_inst(ctx, ln, Body::Call {
+                    dst: None, func: func, args: args }, t);
+                true
+            }
+            None => false,
+        }
+    } else if cf_word_is(t, a, w1_end, sa_base::__INTERN_681)
+        || cf_word_is(t, a, w1_end, sa_base::__INTERN_1515) {
+        if i >= n {
+            append_inst(ctx, ln, Body::Return(None), t);
+            true
+        } else {
+            match cf_operand(ctx, &gate, t, n, i) {
+                Some((v, j)) if cf_at_end(t, n, j) => {
+                    append_inst(ctx, ln, Body::Return(Some(v)), t);
+                    true
+                }
+                _ => false,
+            }
+        }
+    } else if cf_word_is(t, a, w1_end, sa_base::__INTERN_1511) {
+        match cf_ident_end(t, n, i) {
+            Some(j) if cf_at_end(t, n, j)
+                && !cf_gate_hit(&gate, t, i, j) => {
+                let lab = intern_slice(ctx, t, i, j);
+                append_inst(ctx, ln, Body::Jmp(lab), t);
+                true
+            }
+            _ => false,
+        }
+    } else if cf_word_is(t, a, w1_end, "br") {
+        match cf_ident_end(t, n, i) {
+            Some(cond_end) if !cf_gate_hit(&gate, t, i, cond_end) => {
+                let j = cf_skip_ws(t, n, cond_end);
+                if j + 1 < n && byte_at(t, j) == b'-'
+                    && byte_at(t, j + 1) == b'>' {
+                    let a_start = cf_skip_ws(t, n, j + 2);
+                    match cf_ident_end(t, n, a_start) {
+                        Some(a_end)
+                            if !cf_gate_hit(&gate, t, a_start, a_end) => {
+                            let k = cf_skip_ws(t, n, a_end);
+                            if k < n && byte_at(t, k) == b',' {
+                                let b_start = cf_skip_ws(t, n, k + 1);
+                                match cf_ident_end(t, n, b_start) {
+                                    Some(b_end) if cf_at_end(t, n, b_end)
+                                        && !cf_gate_hit(
+                                            &gate, t, b_start, b_end) => {
+                                        let cond = intern_slice(
+                                            ctx, t, i, cond_end);
+                                        let then_label = intern_slice(
+                                            ctx, t, a_start, a_end);
+                                        let else_label = intern_slice(
+                                            ctx, t, b_start, b_end);
+                                        append_inst(ctx, ln, Body::Br {
+                                            cond: cond,
+                                            then_label: then_label,
+                                            else_label: else_label }, t);
+                                        true
+                                    }
+                                    _ => false,
+                                }
+                            } else { false }
+                        }
+                        _ => false,
+                    }
+                } else { false }
+            }
+            _ => false,
+        }
+    } else {
+        false
+    }
+}

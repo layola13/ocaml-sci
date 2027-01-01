@@ -1,0 +1,864 @@
+// sart round17 line5 regen: sa_interp::interp piece 33/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+pub fn r8_json_hex4(s: &Vec<u8>, pos: &mut usize) -> Option<i64> {
+    if *pos + 4 > s.len() {
+        return None;
+    }
+    let mut v: i64 = 0;
+    let mut i: usize = 0;
+    while i < 4 {
+        let c = s[*pos + i];
+        let d = if c >= b'0' && c <= b'9' {
+            (c - b'0') as i64
+        } else if c >= b'a' && c <= b'f' {
+            (c - b'a') as i64 + 10
+        } else if c >= b'A' && c <= b'F' {
+            (c - b'A') as i64 + 10
+        } else {
+            return None;
+        };
+        v = v * 16 + d;
+        i += 1;
+    }
+    *pos += 4;
+    Some(v)
+}
+
+pub fn r8_push_utf8(out: &mut Vec<u8>, cp: i64) {
+    if cp < 0x80 {
+        out.push(cp as u8);
+    } else if cp < 0x800 {
+        out.push((0xC0 | (cp >> 6)) as u8);
+        out.push((0x80 | (cp & 0x3F)) as u8);
+    } else if cp < 0x10000 {
+        out.push((0xE0 | (cp >> 12)) as u8);
+        out.push((0x80 | ((cp >> 6) & 0x3F)) as u8);
+        out.push((0x80 | (cp & 0x3F)) as u8);
+    } else {
+        out.push((0xF0 | (cp >> 18)) as u8);
+        out.push((0x80 | ((cp >> 12) & 0x3F)) as u8);
+        out.push((0x80 | ((cp >> 6) & 0x3F)) as u8);
+        out.push((0x80 | (cp & 0x3F)) as u8);
+    }
+}
+
+// ---------- cookie (interp.ml 12037-12911 helpers) ----------
+
+pub fn ck_is_token_char(c: u8) -> bool {
+    matches!(c, b'!' | b'#' | b'$' | b'%' | b'&' | 39 | b'*'
+        | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~')
+        || (c >= b'0' && c <= b'9')
+        || (c >= b'A' && c <= b'Z')
+        || (c >= b'a' && c <= b'z')
+}
+
+pub fn ck_valid_name(s: &Vec<u8>) -> bool {
+    !s.is_empty() && s.iter().all(|c| ck_is_token_char(*c))
+}
+
+pub fn ck_is_cookie_octet(c: u8) -> bool {
+    c == 0x21 || (c >= 0x23 && c <= 0x2B)
+        || (c >= 0x2D && c <= 0x3A)
+        || (c >= 0x3C && c <= 0x5B)
+        || (c >= 0x5D && c <= 0x7E)
+}
+
+pub fn ck_valid_value(s: &Vec<u8>) -> bool {
+    s.iter().all(|c| ck_is_cookie_octet(*c))
+}
+
+pub fn ck_is_ctl(c: u8) -> bool {
+    c < 0x20 || c == 0x7F
+}
+
+pub fn ck_valid_domain(s: &Vec<u8>) -> bool {
+    !s.is_empty() && s.iter().all(|c| {
+        (*c >= b'0' && *c <= b'9') || (*c >= b'A' && *c <= b'Z')
+            || (*c >= b'a' && *c <= b'z')
+            || *c == b'-' || *c == b'.' || *c == b'_'
+    })
+}
+
+pub fn ck_normalize_domain(s: &Vec<u8>) -> Option<Vec<u8>> {
+    let d: Vec<u8> = if !s.is_empty() && s[0] == b'.' {
+        s[1..].to_vec()
+    } else {
+        s.clone()
+    };
+    if ck_valid_domain(&d) {
+        Some(r8_lower(&d))
+    } else {
+        None
+    }
+}
+
+pub fn ck_days_from_civil(y0: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y0 - 1 } else { y0 };
+    let era = if y >= 0 { y / 400 } else { (y - 399) / 400 };
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+pub fn ck_civil_from_days(z0: i64) -> (i64, i64, i64) {
+    let z = z0 + 719468;
+    let era = if z >= 0 { z / 146097 } else { (z - 146096) / 146097 };
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+pub fn ck_is_date_delim(c: u8) -> bool {
+    c == 0x09 || (c >= 0x20 && c <= 0x2F)
+        || (c >= 0x3B && c <= 0x40)
+        || (c >= 0x5B && c <= 0x60)
+        || (c >= 0x7B && c <= 0x7E)
+}
+
+pub fn ck_leading_uint(tok: &Vec<u8>, max_digits: usize)
+    -> Option<(i64, usize)> {
+    let mut v: i64 = 0;
+    let mut i: usize = 0;
+    while i < tok.len() && i < max_digits
+        && tok[i] >= b'0' && tok[i] <= b'9'
+    {
+        v = v * 10 + (tok[i] - b'0') as i64;
+        i += 1;
+    }
+    if i == 0 {
+        None
+    } else {
+        Some((v, i))
+    }
+}
+
+pub fn ck_token_time(tok: &Vec<u8>) -> Option<(i64, i64, i64)> {
+    let (h, hd) = ck_leading_uint(tok, 2)?;
+    let rest1: Vec<u8> = tok[hd..].to_vec();
+    if rest1.is_empty() || rest1[0] != b':' {
+        return None;
+    }
+    let rest1: Vec<u8> = rest1[1..].to_vec();
+    let (mi, md) = ck_leading_uint(&rest1, 2)?;
+    let rest2: Vec<u8> = rest1[md..].to_vec();
+    if rest2.is_empty() || rest2[0] != b':' {
+        return None;
+    }
+    let rest2: Vec<u8> = rest2[1..].to_vec();
+    let (sec, _) = ck_leading_uint(&rest2, 2)?;
+    Some((h, mi, sec))
+}
+
+pub fn ck_parse_date(s: &Vec<u8>) -> Option<i64> {
+    let months: Vec<&str> = vec!["jan", "feb", "mar", "apr",
+        "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    let mut time: Option<(i64, i64, i64)> = None;
+    let mut day: Option<i64> = None;
+    let mut month: Option<i64> = None;
+    let mut year: Option<i64> = None;
+    let n = s.len();
+    let mut i: usize = 0;
+    while i < n {
+        while i < n && ck_is_date_delim(s[i]) {
+            i += 1;
+        }
+        if i < n {
+            let start = i;
+            while i < n && !ck_is_date_delim(s[i]) {
+                i += 1;
+            }
+            let tok: Vec<u8> = s[start..i].to_vec();
+            let mut consumed = false;
+            if time.is_none() {
+                if let Some(t) = ck_token_time(&tok) {
+                    time = Some(t);
+                    consumed = true;
+                }
+            }
+            if !consumed && day.is_none() {
+                if let Some((d, digits)) =
+                    ck_leading_uint(&tok, 2)
+                {
+                    if digits == tok.len()
+                        || !(tok[digits] >= b'0'
+                             && tok[digits] <= b'9')
+                    {
+                        day = Some(d);
+                        consumed = true;
+                    }
+                }
+            }
+            if !consumed && month.is_none() && tok.len() >= 3 {
+                let head = r8_lower(&tok[..3].to_vec());
+                let mut idx: usize = 0;
+                while idx < 12 {
+                    if head == months[idx].as_bytes().to_vec()
+                        && month.is_none()
+                    {
+                        month = Some(idx as i64 + 1);
+                        consumed = true;
+                    }
+                    idx += 1;
+                }
+            }
+            if !consumed && year.is_none() {
+                if let Some((yv, digits)) =
+                    ck_leading_uint(&tok, 4)
+                {
+                    if digits >= 2
+                        && (digits == tok.len()
+                            || !(tok[digits] >= b'0'
+                                 && tok[digits] <= b'9'))
+                    {
+                        let v = if digits == 2 {
+                            if yv >= 70 { yv + 1900 } else { yv + 2000 }
+                        } else {
+                            yv
+                        };
+                        year = Some(v);
+                    }
+                }
+            }
+        }
+    }
+    match (time, day, month, year) {
+        (Some((h, mi, sec)), Some(d), Some(mo), Some(y)) => {
+            if d < 1 || d > 31 || y < 1601 || h > 23 || mi > 59
+                || sec > 59
+            {
+                None
+            } else {
+                Some(ck_days_from_civil(y, mo, d) * 86400
+                     + h * 3600 + mi * 60 + sec)
+            }
+        }
+        _ => None,
+    }
+}
+
+pub fn ck_format_imf(unix: i64) -> Vec<u8> {
+    let wd_names: Vec<&str> =
+        vec!["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    let mo_names: Vec<&str> = vec!["Jan", "Feb", "Mar", "Apr",
+        "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let days = if unix >= 0 {
+        unix / 86400
+    } else {
+        (unix - 86399) / 86400
+    };
+    let rem = unix - days * 86400;
+    let (y, mo, d) = ck_civil_from_days(days);
+    let r = (days + 4) % 7;
+    let wd = if r < 0 { r + 7 } else { r } as usize;
+    let hh = rem / 3600;
+    let rem2 = rem - hh * 3600;
+    let mi = rem2 / 60;
+    let sec = rem2 - mi * 60;
+    let ys = if y >= 0 && y <= 9999 {
+        format!("{:04}", y)
+    } else {
+        format!("{}", y)
+    };
+    format!("{}, {:02} {} {} {:02}:{:02}:{:02} GMT",
+            wd_names[wd], d, mo_names[(mo - 1) as usize], ys,
+            hh, mi, sec).into_bytes()
+}
+
+pub fn ck_parse_max_age(s: &Vec<u8>) -> Option<i64> {
+    let n = s.len();
+    if n == 0 {
+        return None;
+    }
+    let neg = s[0] == b'-';
+    let start = if neg { 1 } else { 0 };
+    if start >= n {
+        return None;
+    }
+    let cap: i64 = 1 << 62;
+    let mut v: i64 = 0;
+    let mut ok = true;
+    let mut i = start;
+    while i < n {
+        let c = s[i];
+        if c < b'0' || c > b'9' {
+            ok = false;
+        } else if ok {
+            let digit = (c - b'0') as i64;
+            if v >= (cap - 9) / 10 {
+                v = cap;
+            } else {
+                v = v * 10 + digit;
+            }
+        }
+        i += 1;
+    }
+    if !ok {
+        None
+    } else {
+        Some(if neg { -v } else { v })
+    }
+}
+
+pub fn ck_new_cookie(name: Vec<u8>, value: Vec<u8>) -> R8Cookie {
+    R8Cookie {
+        name: name, value: value, domain: None, path: None,
+        expires: None, max_age: None, secure: false,
+        http_only: false, partitioned: false, same_site: 0,
+        host_only: true,
+    }
+}
+
+pub fn ck_parse_pair(segment: &Vec<u8>) -> Option<R8Cookie> {
+    let eq = segment.iter().position(|c| *c == b'=')?;
+    let name = r8_trim_ows(&segment[..eq].to_vec());
+    if !ck_valid_name(&name) {
+        return None;
+    }
+    let mut value =
+        r8_trim_ows(&segment[eq + 1..].to_vec());
+    if value.len() >= 2 && value[0] == b'"'
+        && value[value.len() - 1] == b'"'
+    {
+        value = value[1..value.len() - 1].to_vec();
+    }
+    if ck_valid_value(&value) {
+        Some(ck_new_cookie(name, value))
+    } else {
+        None
+    }
+}
+
+pub fn ck_parse_set_cookie(raw: &Vec<u8>) -> Option<R8Cookie> {
+    let first_semi = match raw.iter().position(|c| *c == b';') {
+        Some(i) => i,
+        None => raw.len(),
+    };
+    let pair = r8_trim_ows(&raw[..first_semi].to_vec());
+    let mut cookie = ck_parse_pair(&pair)?;
+    if first_semi < raw.len() {
+        let rest: Vec<u8> = raw[first_semi + 1..].to_vec();
+        for segment in r8_split(&rest, b';') {
+            let attr = r8_trim_ows(&segment);
+            if !attr.is_empty() {
+                let (aname, avalue) =
+                    match attr.iter().position(|c| *c == b'=') {
+                        Some(e) => (
+                            r8_trim_ows(&attr[..e].to_vec()),
+                            r8_trim_ows(&attr[e + 1..].to_vec())),
+                        None => (attr.clone(), Vec::new()),
+                    };
+                if r8_eq_fold(&aname, &b"expires".to_vec()) {
+                    if let Some(ts) = ck_parse_date(&avalue) {
+                        cookie.expires = Some(ts);
+                    }
+                } else if r8_eq_fold(&aname, &b"max-age".to_vec()) {
+                    if let Some(ma) = ck_parse_max_age(&avalue) {
+                        cookie.max_age = Some(ma);
+                    }
+                } else if r8_eq_fold(&aname, &b"domain".to_vec()) {
+                    if let Some(d) = ck_normalize_domain(&avalue) {
+                        cookie.domain = Some(d);
+                        cookie.host_only = false;
+                    }
+                } else if r8_eq_fold(&aname, &b"path".to_vec()) {
+                    if !avalue.is_empty() && avalue[0] == b'/'
+                        && !avalue.iter().any(|c| ck_is_ctl(*c))
+                    {
+                        cookie.path = Some(avalue.clone());
+                    }
+                } else if r8_eq_fold(&aname, &b"secure".to_vec()) {
+                    cookie.secure = true;
+                } else if r8_eq_fold(&aname, &b"httponly".to_vec()) {
+                    cookie.http_only = true;
+                } else if r8_eq_fold(&aname,
+                                     &b"partitioned".to_vec()) {
+                    cookie.partitioned = true;
+                } else if r8_eq_fold(&aname, &b"samesite".to_vec()) {
+                    if r8_eq_fold(&avalue, &b"lax".to_vec()) {
+                        cookie.same_site = 1;
+                    } else if r8_eq_fold(&avalue,
+                                         &b"strict".to_vec()) {
+                        cookie.same_site = 2;
+                    } else if r8_eq_fold(&avalue, &b"none".to_vec()) {
+                        cookie.same_site = 3;
+                    }
+                }
+            }
+        }
+    }
+    Some(cookie)
+}
+
+pub fn ck_serialize(c: &R8Cookie, pair_only: bool) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(&c.name);
+    out.push(b'=');
+    out.extend_from_slice(&c.value);
+    if !pair_only {
+        if let Some(d) = &c.domain {
+            out.extend_from_slice(b"; Domain=");
+            out.extend_from_slice(d);
+        }
+        if let Some(p) = &c.path {
+            out.extend_from_slice(b"; Path=");
+            out.extend_from_slice(p);
+        }
+        if let Some(ts) = c.expires {
+            out.extend_from_slice(b"; Expires=");
+            out.extend_from_slice(&ck_format_imf(ts));
+        }
+        if let Some(ma) = c.max_age {
+            out.extend_from_slice(
+                format!("; Max-Age={}", ma).as_bytes());
+        }
+        if c.secure {
+            out.extend_from_slice(b"; Secure");
+        }
+        if c.http_only {
+            out.extend_from_slice(b"; HttpOnly");
+        }
+        match c.same_site {
+            1 => out.extend_from_slice(b"; SameSite=Lax"),
+            2 => out.extend_from_slice(b"; SameSite=Strict"),
+            3 => out.extend_from_slice(b"; SameSite=None"),
+            _ => {}
+        }
+        if c.partitioned {
+            out.extend_from_slice(b"; Partitioned");
+        }
+    }
+    out
+}
+
+pub fn ck_host_is_ip(host: &Vec<u8>) -> bool {
+    if host.is_empty() {
+        return false;
+    }
+    if host.contains(&b':') {
+        return true;
+    }
+    let parts = r8_split(host, b'.');
+    parts.len() == 4 && parts.iter().all(|part| {
+        part.len() >= 1 && part.len() <= 3
+            && part.iter().all(|c| *c >= b'0' && *c <= b'9')
+    })
+}
+
+pub fn ck_domain_match(domain: &Vec<u8>, host: &Vec<u8>) -> bool {
+    if domain.is_empty() || host.is_empty() {
+        return false;
+    }
+    if r8_eq_fold(domain, host) {
+        return true;
+    }
+    if ck_host_is_ip(host) {
+        return false;
+    }
+    let dl = domain.len();
+    let hl = host.len();
+    hl > dl && host[hl - dl - 1] == b'.'
+        && r8_eq_fold(&host[hl - dl..].to_vec(), domain)
+}
+
+pub fn ck_path_match(cookie_path: &Vec<u8>, request_path: &Vec<u8>)
+    -> bool {
+    if cookie_path.is_empty() {
+        return false;
+    }
+    let rp: Vec<u8> = if request_path.is_empty() {
+        b"/".to_vec()
+    } else {
+        request_path.clone()
+    };
+    if *cookie_path == rp {
+        return true;
+    }
+    let cl = cookie_path.len();
+    let rl = rp.len();
+    rl > cl && rp[..cl].to_vec() == *cookie_path
+        && (cookie_path[cl - 1] == b'/' || rp[cl] == b'/')
+}
+
+pub fn ck_default_path(uri_path: &Vec<u8>) -> Vec<u8> {
+    let n = uri_path.len();
+    if n == 0 || uri_path[0] != b'/' {
+        return b"/".to_vec();
+    }
+    let mut last: i64 = -1;
+    let mut i: usize = 0;
+    while i < n {
+        if uri_path[i] == b'/' {
+            last = i as i64;
+        }
+        i += 1;
+    }
+    if last <= 0 {
+        b"/".to_vec()
+    } else {
+        uri_path[..last as usize].to_vec()
+    }
+}
+
+#[derive(Clone, Drop)]
+pub struct CkUrl {
+    pub scheme: Vec<u8>,
+    pub host: Vec<u8>,
+    pub path: Vec<u8>,
+}
+
+pub fn ck_split_url(url: &Vec<u8>) -> Option<CkUrl> {
+    let scheme_end = r8_find_sub(url, &b"://".to_vec(), 0);
+    if scheme_end < 0 {
+        return None;
+    }
+    let scheme: Vec<u8> = url[..scheme_end as usize].to_vec();
+    if scheme.is_empty()
+        || scheme.iter().any(|c| {
+            ck_is_ctl(*c) || *c == b' ' || *c == b'/'
+        })
+    {
+        return None;
+    }
+    let rest: Vec<u8> = url[scheme_end as usize + 3..].to_vec();
+    let mut auth_end = rest.len();
+    let mut i: usize = 0;
+    while i < rest.len() {
+        if (rest[i] == b'/' || rest[i] == b'?' || rest[i] == b'#')
+            && i < auth_end
+        {
+            auth_end = i;
+        }
+        i += 1;
+    }
+    let mut authority: Vec<u8> = rest[..auth_end].to_vec();
+    let tail: Vec<u8> = rest[auth_end..].to_vec();
+    if let Some(at) = authority.iter().rposition(|c| *c == b'@') {
+        authority = authority[at + 1..].to_vec();
+    }
+    let host: Vec<u8> = if !authority.is_empty()
+        && authority[0] == b'['
+    {
+        match authority.iter().position(|c| *c == b']') {
+            None => return None,
+            Some(close) => authority[1..close].to_vec(),
+        }
+    } else {
+        match authority.iter().position(|c| *c == b':') {
+            Some(colon) => authority[..colon].to_vec(),
+            None => authority.clone(),
+        }
+    };
+    if host.is_empty() {
+        return None;
+    }
+    let path: Vec<u8> = if !tail.is_empty() && tail[0] == b'/' {
+        let mut path_end = tail.len();
+        let mut j: usize = 0;
+        while j < tail.len() {
+            if (tail[j] == b'?' || tail[j] == b'#')
+                && j < path_end
+            {
+                path_end = j;
+            }
+            j += 1;
+        }
+        tail[..path_end].to_vec()
+    } else {
+        Vec::new()
+    };
+    Some(CkUrl { scheme: scheme, host: host, path: path })
+}
+
+pub fn ck_ends_with_fold(s: &Vec<u8>, suffix: &Vec<u8>) -> bool {
+    s.len() >= suffix.len()
+        && r8_eq_fold(&s[s.len() - suffix.len()..].to_vec(), suffix)
+}
+
+pub fn ck_origin_trustworthy(scheme: &Vec<u8>, host: &Vec<u8>)
+    -> bool {
+    r8_eq_fold(scheme, &b"https".to_vec())
+        || r8_eq_fold(scheme, &b"wss".to_vec())
+        || r8_eq_fold(host, &b"localhost".to_vec())
+        || ck_ends_with_fold(host, &b".localhost".to_vec())
+        || *host == b"127.0.0.1".to_vec()
+        || *host == b"::1".to_vec()
+}
+
+pub fn ck_jar_find(jar: &R8Jar, name: &Vec<u8>, domain: &Vec<u8>,
+               path: &Vec<u8>) -> Option<usize> {
+    let mut i: usize = 0;
+    while i < jar.entries.len() {
+        let c = &jar.entries[i].0;
+        if c.name == *name
+            && c.domain.as_ref() == Some(domain)
+            && c.path.as_ref() == Some(path)
+        {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+// returns true when replaced
+pub fn ck_jar_insert(jar: &mut R8Jar, entry: R8Cookie) -> bool {
+    let domain = entry.domain.clone().unwrap_or_default();
+    let path = entry.path.clone().unwrap_or_default();
+    match ck_jar_find(jar, &entry.name, &domain, &path) {
+        Some(idx) => {
+            let seq = jar.entries[idx].1;
+            jar.entries[idx] = (entry, seq);
+            true
+        }
+        None => {
+            let seq = jar.next_seq;
+            jar.next_seq += 1;
+            jar.entries.push((entry, seq));
+            false
+        }
+    }
+}
+
+pub fn ck_jar_evict_expired(jar: &mut R8Jar, now: i64) -> i64 {
+    let before = jar.entries.len();
+    jar.entries.retain(|e| match e.0.expires {
+        Some(ts) => ts > now,
+        None => true,
+    });
+    (before - jar.entries.len()) as i64
+}
+
+pub fn ck_jar_store_parsed(jar: &mut R8Jar, url: &CkUrl,
+                       parsed: &R8Cookie, now: i64) -> i64 {
+    if jar.policy == 1 {
+        return 4;
+    }
+    let host_lower = r8_lower(&url.host);
+    let domain_host_only: Option<(Vec<u8>, bool)> =
+        match &parsed.domain {
+            Some(d) if jar.policy != 2 => {
+                if ck_domain_match(d, &host_lower) {
+                    Some((d.clone(), false))
+                } else {
+                    None
+                }
+            }
+            _ => Some((host_lower.clone(), true)),
+        };
+    let (domain, host_only) = match domain_host_only {
+        None => return 4,
+        Some(v) => v,
+    };
+    if parsed.secure
+        && !ck_origin_trustworthy(&url.scheme, &host_lower)
+    {
+        return 4;
+    }
+    let path = match &parsed.path {
+        Some(p) => p.clone(),
+        None => ck_default_path(&url.path),
+    };
+    let expires = match parsed.max_age {
+        Some(ma) => {
+            if ma <= 0 {
+                Some(now)
+            } else {
+                let sum = now.wrapping_add(ma);
+                Some(if sum < now { i64::MAX } else { sum })
+            }
+        }
+        None => parsed.expires,
+    };
+    let mut entry = parsed.clone();
+    entry.domain = Some(domain.clone());
+    entry.host_only = host_only;
+    entry.path = Some(path.clone());
+    entry.expires = expires;
+    entry.max_age = None;
+    match expires {
+        Some(ts) if ts <= now => {
+            match ck_jar_find(jar, &entry.name, &domain, &path) {
+                Some(idx) => {
+                    jar.entries.remove(idx);
+                    2
+                }
+                None => 3,
+            }
+        }
+        _ => {
+            if ck_jar_insert(jar, entry) {
+                1
+            } else {
+                0
+            }
+        }
+    }
+}
+
+pub fn ck_jar_header_value(jar: &mut R8Jar, url: &CkUrl, now: i64)
+    -> Option<Vec<u8>> {
+    ck_jar_evict_expired(jar, now);
+    let mut matches: Vec<(R8Cookie, i64)> = Vec::new();
+    for e in jar.entries.iter() {
+        let c = &e.0;
+        let domain = c.domain.clone().unwrap_or_default();
+        let path = c.path.clone().unwrap_or_default();
+        let domain_ok = if c.host_only {
+            r8_eq_fold(&domain, &url.host)
+        } else {
+            ck_domain_match(&domain, &url.host)
+        };
+        if domain_ok && ck_path_match(&path, &url.path)
+            && (!c.secure
+                || ck_origin_trustworthy(&url.scheme, &url.host))
+        {
+            matches.push(e.clone());
+        }
+    }
+    if matches.is_empty() {
+        return None;
+    }
+    // stable sort by path length desc, then seq asc (insertion)
+    let mut i: usize = 1;
+    while i < matches.len() {
+        let mut j = i;
+        while j > 0 {
+            let pa = matches[j - 1].0.path.as_ref()
+                .map(|p| p.len()).unwrap_or(0);
+            let pb = matches[j].0.path.as_ref()
+                .map(|p| p.len()).unwrap_or(0);
+            let before = if pa != pb {
+                pb > pa
+            } else {
+                matches[j].1 < matches[j - 1].1
+            };
+            if before {
+                matches.swap(j - 1, j);
+                j -= 1;
+            } else {
+                break;
+            }
+        }
+        i += 1;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut k: usize = 0;
+    while k < matches.len() {
+        if k > 0 {
+            out.extend_from_slice(b"; ");
+        }
+        out.extend_from_slice(
+            &ck_serialize(&matches[k].0, true));
+        k += 1;
+    }
+    Some(out)
+}
+
+pub fn ck_jar_save_text(jar: &R8Jar) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(
+        b"# Netscape HTTP Cookie File\n# Written by sa_std (sa_cookie_jar_save). HttpOnly cookies carry the #HttpOnly_ prefix.\n\n");
+    for e in jar.entries.iter() {
+        let c = &e.0;
+        if c.http_only {
+            out.extend_from_slice(b"#HttpOnly_");
+        }
+        let domain = c.domain.clone().unwrap_or_default();
+        if !c.host_only {
+            out.push(b'.');
+        }
+        out.extend_from_slice(&domain);
+        out.push(9);
+        out.extend_from_slice(
+            if !c.host_only { b"TRUE" } else { b"FALSE" });
+        out.push(9);
+        out.extend_from_slice(
+            &c.path.clone().unwrap_or_default());
+        out.push(9);
+        out.extend_from_slice(
+            if c.secure { b"TRUE" } else { b"FALSE" });
+        out.push(9);
+        out.extend_from_slice(
+            format!("{}", c.expires.unwrap_or(0)).as_bytes());
+        out.push(9);
+        out.extend_from_slice(&c.name);
+        out.push(9);
+        out.extend_from_slice(&c.value);
+        out.push(10);
+    }
+    out
+}
+
+pub fn ck_parse_bool_word(s: &Vec<u8>) -> Option<bool> {
+    if *s == b"TRUE".to_vec() {
+        Some(true)
+    } else if *s == b"FALSE".to_vec() {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+pub fn ck_parse_i64_strict(s: &Vec<u8>) -> Option<i64> {
+    let n = s.len();
+    if n == 0 {
+        return None;
+    }
+    let (neg, start) = if s[0] == b'-' {
+        (true, 1)
+    } else if s[0] == b'+' {
+        (false, 1)
+    } else {
+        (false, 0)
+    };
+    if start >= n {
+        return None;
+    }
+    let limit: u64 = if neg {
+        1u64 << 63
+    } else {
+        i64::MAX as u64
+    };
+    let mut v: u64 = 0;
+    let mut i = start;
+    while i < n {
+        let c = s[i];
+        if c < b'0' || c > b'9' {
+            return None;
+        }
+        let digit = (c - b'0') as u64;
+        if v > (limit - digit) / 10 {
+            return None;
+        }
+        v = v * 10 + digit;
+        i += 1;
+    }
+    if neg {
+        if v == (1u64 << 63) {
+            Some(i64::MIN)
+        } else {
+            Some(-(v as i64))
+        }
+    } else {
+        Some(v as i64)
+    }
+}

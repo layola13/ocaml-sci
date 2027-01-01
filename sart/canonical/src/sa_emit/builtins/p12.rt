@@ -1,0 +1,919 @@
+// sart round17 line5 regen: sa_emit::builtins piece 12/197
+use super::*;
+    pub const T0106_2: &str = r##"    mov eax, 0
+    jmp .Ljst_finish
+.Ljst_tok1:
+    mov eax, 1
+    jmp .Ljst_finish
+.Ljst_tok2:
+    mov eax, 2
+    jmp .Ljst_finish
+.Ljst_tok3:
+    mov eax, 3
+    jmp .Ljst_finish
+.Ljst_true:
+    lea rsi, [rip + .Ljw_true]
+    mov edx, 4
+    mov edi, 4
+    jmp .Ljst_lit
+.Ljst_false:
+    lea rsi, [rip + .Ljw_false]
+    mov edx, 5
+    mov edi, 5
+    jmp .Ljst_lit
+.Ljst_null:
+    lea rsi, [rip + .Ljw_null]
+    mov edx, 4
+    mov edi, 6
+    jmp .Ljst_lit
+.Ljst_lit:
+    # rsi=lit rdx=len edi=token ; block in [rsp]
+    mov r8d, edi
+    mov rcx, [rsp]
+    mov rax, [rcx + 16]
+    add rax, rdx
+    cmp rax, [rcx + 8]
+    ja .Ljst_partial_or_invalid
+    mov r10, [rcx]
+    add r10, [rcx + 16]
+    xor r9d, r9d
+.Ljst_lit_loop:
+    cmp r9, rdx
+    jae .Ljst_lit_ok
+    movzx eax, byte ptr [r10 + r9]
+    cmp al, byte ptr [rsi + r9]
+    jne .Ljst_invalid
+    inc r9
+    jmp .Ljst_lit_loop
+.Ljst_lit_ok:
+    mov rcx, [rsp]
+    add [rcx + 16], rdx
+    mov eax, r8d
+    jmp .Ljst_finish
+.Ljst_partial_or_invalid:
+    cmp qword ptr [rsp+8], 0
+    jne .Ljst_invalid
+    mov rax, [rsp]
+    mov rcx, [rax]
+    add rcx, [rsp+16]
+    mov [rax + 24], rcx
+    mov rcx, [rax + 8]
+    sub rcx, [rsp+16]
+    mov [rax + 32], rcx
+    mov eax, 100
+    jmp .Ljst_outk
+.Ljst_string:
+    mov rax, [rsp]
+    mov rcx, [rax]
+    mov [rsp+32], rcx
+    mov rcx, [rax + 8]
+    mov [rsp+40], rcx
+    mov rcx, [rax + 16]
+    mov [rsp+48], rcx
+    mov qword ptr [rsp+56], 0
+    mov qword ptr [rsp+64], 0
+    mov qword ptr [rsp+72], 0
+    mov qword ptr [rsp+80], 0
+    lea rdi, [rsp+32]
+    call .Lsa_json_parse_string
+    test rax, rax
+    jz .Ljst_string_fail
+    mov rcx, [rsp]
+    mov [rcx + 24], rax
+    mov qword ptr [rcx + 48], 1
+    mov rax, [rsp+80]
+    mov [rcx + 32], rax
+    mov rax, [rsp+48]
+    mov [rcx + 16], rax
+    mov eax, 9
+    jmp .Ljst_finish
+.Ljst_string_fail:
+    # walk from start+1 tracking escape state; EOF -> partial, bad escape -> invalid
+    mov rax, [rsp]
+    mov r10, [rax]
+    mov r11, [rsp+16]
+    inc r11
+    xor r8d, r8d
+    xor r9d, r9d
+.Ljst_strwalk:
+    mov rcx, [rsp]
+    cmp r11, [rcx + 8]
+    jae .Ljst_strpartial
+    movzx eax, byte ptr [r10 + r11]
+    test r8d, r8d
+    jnz .Ljst_walk_esc
+    cmp eax, 34
+    je .Ljst_invalid
+    cmp eax, 92
+    je .Ljst_walk_bs
+    cmp eax, 32
+    jb .Ljst_invalid
+    inc r11
+    jmp .Ljst_strwalk
+.Ljst_walk_bs:
+    mov r8d, 1
+    inc r11
+    jmp .Ljst_strwalk
+.Ljst_walk_esc:
+    cmp r8d, 1
+    je .Ljst_walk_afterbs
+    # in \u hex (r8=2), r9=count
+    cmp eax, 48
+    jb .Ljst_invalid
+    cmp eax, 57
+    jbe .Ljst_walk_hex
+    cmp eax, 97
+    jb .Ljst_walk_hexupper
+    cmp eax, 102
+    ja .Ljst_invalid
+    jmp .Ljst_walk_hex
+.Ljst_walk_hexupper:
+    cmp eax, 65
+    jb .Ljst_invalid
+    cmp eax, 70
+    ja .Ljst_invalid
+.Ljst_walk_hex:
+    inc r9
+    cmp r9d, 4
+    jb .Ljst_walk_hexinc
+    xor r8d, r8d
+    xor r9d, r9d
+.Ljst_walk_hexinc:
+    inc r11
+    jmp .Ljst_strwalk
+.Ljst_walk_afterbs:
+    cmp eax, 117
+    je .Ljst_walk_u
+    cmp eax, 34
+    je .Ljst_walk_simple
+    cmp eax, 92
+    je .Ljst_walk_simple
+    cmp eax, 47
+    je .Ljst_walk_simple
+    cmp eax, 98
+    je .Ljst_walk_simple
+    cmp eax, 102
+    je .Ljst_walk_simple
+    cmp eax, 110
+    je .Ljst_walk_simple
+    cmp eax, 114
+    je .Ljst_walk_simple
+    cmp eax, 116
+    je .Ljst_walk_simple
+    jmp .Ljst_invalid
+.Ljst_walk_u:
+    mov r8d, 2
+    xor r9d, r9d
+    inc r11
+    jmp .Ljst_strwalk
+.Ljst_walk_simple:
+    xor r8d, r8d
+    inc r11
+    jmp .Ljst_strwalk
+.Ljst_strpartial:
+    cmp qword ptr [rsp+8], 0
+    jne .Ljst_invalid
+    mov rax, [rsp]
+    mov rcx, [rax]
+    add rcx, [rsp+16]
+    mov [rax + 24], rcx
+    mov rcx, [rax + 8]
+    sub rcx, [rsp+16]
+    mov [rax + 32], rcx
+    mov eax, 100
+    jmp .Ljst_outk
+.Ljst_number:
+    mov rax, [rsp]
+    mov rcx, [rax]
+    mov [rsp+32], rcx
+    mov rcx, [rax + 8]
+    mov [rsp+40], rcx
+    mov rcx, [rax + 16]
+    mov [rsp+48], rcx
+    mov qword ptr [rsp+56], 0
+    mov qword ptr [rsp+64], 0
+    mov qword ptr [rsp+72], 0
+    mov qword ptr [rsp+80], 0
+    lea rdi, [rsp+32]
+    call .Lsa_json_parse_number
+    test rax, rax
+    jz .Ljst_number_fail
+    mov rdi, rax
+    call .Lsa_heap_free
+    mov rcx, [rsp]
+    mov rax, [rsp+48]
+    mov [rcx + 16], rax
+    mov rcx, [rsp]
+    mov rdx, [rcx]
+    add rdx, [rsp+16]
+    mov [rcx + 24], rdx
+    mov rax, [rsp+48]
+    sub rax, [rsp+16]
+    mov [rcx + 32], rax
+    cmp qword ptr [rsp+8], 0
+    jne .Ljst_tok7
+    mov rax, [rsp+48]
+    mov rcx, [rsp]
+    cmp rax, [rcx + 8]
+    jne .Ljst_tok7
+    mov eax, 100
+    jmp .Ljst_outk
+.Ljst_tok7:
+    mov eax, 7
+    jmp .Ljst_finish
+.Ljst_number_fail:
+    cmp qword ptr [rsp+8], 0
+    jne .Ljst_invalid
+    # partial if number-ish chars run to EOF else invalid
+    mov rax, [rsp]
+    mov r10, [rax]
+    mov r11, [rsp+16]
+.Ljst_numwalk:
+    mov rcx, [rsp]
+    cmp r11, [rcx + 8]
+    jae .Ljst_strpartial
+    movzx eax, byte ptr [r10 + r11]
+    cmp eax, 45
+    je .Ljst_numwalk_next
+    cmp eax, 43
+    je .Ljst_numwalk_next
+    cmp eax, 46
+    je .Ljst_numwalk_next
+    cmp eax, 101
+    je .Ljst_numwalk_next
+    cmp eax, 69
+    je .Ljst_numwalk_next
+    cmp eax, 48
+    jb .Ljst_invalid
+    cmp eax, 57
+    ja .Ljst_invalid
+.Ljst_numwalk_next:
+    inc r11
+    jmp .Ljst_numwalk
+.Ljst_finish:
+    mov rcx, [rsp]
+    cmp eax, 9
+    je .Ljst_storek
+    cmp eax, 7
+    je .Ljst_storek
+    mov qword ptr [rcx + 24], 0
+    mov qword ptr [rcx + 32], 0
+.Ljst_storek:
+    mov [rcx + 40], rax
+    jmp .Ljst_out
+.Ljst_outk:
+    mov rcx, [rsp]
+    mov [rcx + 40], rax
+.Ljst_out:
+    add rsp, 104
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    ret
+.Ljst_invalid:
+    mov rax, [rsp]
+    mov qword ptr [rax + 24], 0
+    mov qword ptr [rax + 32], 0
+    mov qword ptr [rax + 40], -1
+    mov eax, -1
+    jmp .Ljst_out
+    # sa_json_stream_new(&bytes,len) -> u64 block|0
+sa_json_stream_new:
+    test rsi, rsi
+    jz .Ljsnew_empty
+    test rdi, rdi
+    jz .Ljsnew_zero
+    push r12
+    push r13
+    sub rsp, 8
+    mov r12, rdi
+    mov r13, rsi
+    mov edi, 128
+    call .Lsa_heap_alloc
+    test rax, rax
+    jz .Ljsnew_popzero
+    mov [rax], r12
+    mov [rax + 8], r13
+    mov qword ptr [rax + 16], 0
+    mov qword ptr [rax + 24], 0
+    mov qword ptr [rax + 32], 0
+    mov qword ptr [rax + 40], -1
+    mov qword ptr [rax + 48], 0
+    mov qword ptr [rax + 56], 0
+    mov qword ptr [rax + 64], 1313821514
+    mov qword ptr [rax + 72], 1
+    add rsp, 8
+    pop r13
+    pop r12
+    ret
+.Ljsnew_popzero:
+    add rsp, 8
+    pop r13
+    pop r12
+.Ljsnew_zero:
+    xor eax, eax
+    ret
+.Ljsnew_empty:
+    push r12
+    sub rsp, 8
+    mov edi, 128
+    call .Lsa_heap_alloc
+    test rax, rax
+    jz .Ljsnew_popzero2
+    mov qword ptr [rax], 0
+    mov qword ptr [rax + 8], 0
+    mov qword ptr [rax + 16], 0
+    mov qword ptr [rax + 24], 0
+    mov qword ptr [rax + 32], 0
+    mov qword ptr [rax + 40], -1
+    mov qword ptr [rax + 48], 0
+    mov qword ptr [rax + 56], 0
+    mov qword ptr [rax + 64], 1313821514
+    mov qword ptr [rax + 72], 1
+    add rsp, 8
+    pop r12
+    ret
+.Ljsnew_popzero2:
+    add rsp, 8
+    pop r12
+    xor eax, eax
+    ret
+    # sa_json_stream_next(stream) -> u32 token
+sa_json_stream_next:
+    push r12
+    sub rsp, 8
+    mov r12, rdi
+    call .Lsa_json_stream_valid
+    test eax, eax
+    jnz .Ljsnx_inv
+    mov rdi, r12
+    mov rsi, 1
+    call .Lsa_json_scan_token
+    cmp eax, 100
+    je .Ljsnx_inv
+    add rsp, 8
+    pop r12
+    ret
+.Ljsnx_inv:
+    mov eax, -1
+    add rsp, 8
+    pop r12
+    ret
+    # sa_json_stream_get_slice_ptr(stream) -> ptr
+sa_json_stream_get_slice_ptr:
+    sub rsp, 8
+    mov [rsp], rdi
+    call .Lsa_json_stream_valid
+    test eax, eax
+    jnz .Ljsngp_null
+    mov rax, [rsp]
+    mov rax, [rax + 24]
+    add rsp, 8
+    ret
+.Ljsngp_null:
+    xor eax, eax
+    add rsp, 8
+    ret
+    # sa_json_stream_get_slice_len(stream) -> u64
+sa_json_stream_get_slice_len:
+    sub rsp, 8
+    mov [rsp], rdi
+    call .Lsa_json_stream_valid
+    test eax, eax
+    jnz .Ljsngl_zero
+    mov rax, [rsp]
+    mov rax, [rax + 32]
+    add rsp, 8
+    ret
+.Ljsngl_zero:
+    xor eax, eax
+    add rsp, 8
+    ret
+    # sa_json_stream_free(^stream) -> i32! fallible eax
+sa_json_stream_free:
+    sub rsp, 8
+    mov [rsp], rdi
+    call .Lsa_json_stream_valid
+    test eax, eax
+    jnz .Ljsnf_bad2
+    mov rdi, [rsp]
+    call .Lsa_json_stream_release
+    xor eax, eax
+    add rsp, 8
+    ret
+.Ljsnf_bad2:
+    mov eax, 2
+    add rsp, 8
+    ret
+    # sa_json_scanner_new(&out) -> i32
+sa_json_scanner_new:
+    push r12
+    sub rsp, 8
+    mov r12, rdi
+    test r12, r12
+    jz .Ljscn_bad1
+    mov qword ptr [r12], 0
+    mov edi, 128
+    call .Lsa_heap_alloc
+    test rax, rax
+    jz .Ljscn_bad1
+    mov [rsp], rax
+    mov edi, 1048576
+    call .Lsa_heap_alloc
+    test rax, rax
+    jz .Ljscn_oom
+    mov rcx, [rsp]
+    mov [rcx], rax
+    mov qword ptr [rcx + 8], 0
+    mov qword ptr [rcx + 16], 0
+    mov qword ptr [rcx + 24], 0
+    mov qword ptr [rcx + 32], 0
+    mov qword ptr [rcx + 40], -1
+    mov qword ptr [rcx + 48], 0
+    mov qword ptr [rcx + 56], 1
+    mov qword ptr [rcx + 64], 1313821514
+    mov qword ptr [rcx + 72], 0
+    mov [r12], rcx
+    xor eax, eax
+    jmp .Ljscn_done
+.Ljscn_oom:
+    mov rdi, [rsp]
+    call .Lsa_heap_free
+.Ljscn_bad1:
+    mov eax, 1
+.Ljscn_done:
+    add rsp, 8
+    pop r12
+    ret
+    # sa_json_scanner_feed(sc,&input,len) -> i32
+sa_json_scanner_feed:
+    push r12
+    push r13
+    sub rsp, 24
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov rdi, [rsp]
+    call .Lsa_json_stream_valid
+    test eax, eax
+    jnz .Ljscf_bad2
+    mov rax, [rsp]
+    cmp qword ptr [rax + 72], 0
+    jne .Ljscf_bad1
+    cmp qword ptr [rsp+16], 0
+    je .Ljscf_ok
+    cmp qword ptr [rsp+8], 0
+    je .Ljscf_bad1
+    mov rax, [rsp]
+    mov rcx, [rax + 8]
+    add rcx, [rsp+16]
+    cmp rcx, 1048560
+    ja .Ljscf_bad1
+    mov rax, [rsp]
+    mov rsi, [rsp+8]
+    mov rdi, [rax]
+    add rdi, [rax + 8]
+    mov rcx, [rsp+16]
+    cld
+    rep movsb
+    mov rax, [rsp]
+    mov rcx, [rsp+16]
+    add [rax + 8], rcx
+.Ljscf_ok:
+    xor eax, eax
+    jmp .Ljscf_done
+.Ljscf_bad1:
+    mov eax, 1
+    jmp .Ljscf_done
+.Ljscf_bad2:
+    mov eax, 2
+.Ljscf_done:
+    add rsp, 24
+    pop r13
+    pop r12
+    ret
+    # sa_json_scanner_end_input(sc) -> i32
+sa_json_scanner_end_input:
+    sub rsp, 8
+    mov [rsp], rdi
+    call .Lsa_json_stream_valid
+    test eax, eax
+    jnz .Ljsce_bad2
+    mov rax, [rsp]
+    mov qword ptr [rax + 72], 1
+    xor eax, eax
+    add rsp, 8
+    ret
+.Ljsce_bad2:
+    mov eax, 2
+    add rsp, 8
+    ret
+    # sa_json_scanner_next(sc,&out_token) -> i32 ; token {u32 kind@0, ptr@8, len@16}
+sa_json_scanner_next:
+    push r12
+    push r13
+    sub rsp, 8
+    mov r12, rdi
+    mov r13, rsi
+    test r13, r13
+    jz .Ljscx_bad1
+    mov dword ptr [r13], -1
+    mov qword ptr [r13 + 8], 0
+    mov qword ptr [r13 + 16], 0
+    mov rdi, r12
+    call .Lsa_json_stream_valid
+    test eax, eax
+    jnz .Ljscx_bad2
+    mov rax, [r12 + 16]
+    mov [rsp], rax
+    mov rdi, r12
+    mov rax, [r12 + 72]
+    mov rsi, rax
+    call .Lsa_json_scan_token
+    cmp eax, 100
+    je .Ljscx_partial
+    cmp eax, -1
+    je .Ljscx_bad1
+    mov dword ptr [r13], eax
+    mov rax, [r12 + 24]
+    mov [r13 + 8], rax
+    mov rax, [r12 + 32]
+    mov [r13 + 16], rax
+    xor eax, eax
+    jmp .Ljscx_done
+.Ljscx_partial:
+    mov rax, [rsp]
+    mov [r12 + 16], rax
+    cmp qword ptr [r12 + 72], 0
+    jne .Ljscx_bad1
+    mov eax, 9
+    jmp .Ljscx_done
+.Ljscx_bad1:
+    mov eax, 1
+    jmp .Ljscx_done
+.Ljscx_bad2:
+    mov eax, 2
+.Ljscx_done:
+    add rsp, 8
+    pop r13
+    pop r12
+    ret
+    # sa_json_scanner_free(sc) -> i32
+sa_json_scanner_free:
+    sub rsp, 8
+    mov [rsp], rdi
+    call .Lsa_json_stream_valid
+    test eax, eax
+    jnz .Ljscfree_bad2
+    mov rdi, [rsp]
+    call .Lsa_json_stream_release
+    xor eax, eax
+    add rsp, 8
+    ret
+.Ljscfree_bad2:
+    mov eax, 2
+    add rsp, 8
+    ret
+.Ljw_true: .ascii "true"
+.Ljw_false: .ascii "false"
+.Ljw_null: .ascii "null""##;
+    pub const T0107: &str = r#"sa_math_random:
+    mov rax, [rip + sa_rand_state]
+    mov rcx, 6364136223846793005
+    imul rax, rcx
+    add rax, 1
+    mov [rip + sa_rand_state], rax
+    shr rax, 11
+    cvtsi2sd xmm0, rax
+    mulsd xmm0, [rip + sa_f64_2m53]
+    ret"#;
+    pub const T0108: &str = r#".Lsa_fmt_buf_valid:
+    test rdi, 7
+    jnz .Lfmt_bv_bad
+    lea rax, [rip + sa_heap]
+    cmp rdi, rax
+    jb .Lfmt_bv_bad
+    add rax, SA_HEAP_BYTES-16
+    cmp rdi, rax
+    ja .Lfmt_bv_bad
+    mov rcx, [rip + sa_heap_cursor]
+    lea rax, [rip + sa_heap]
+    add rcx, rax
+    lea rax, [rdi+16]
+    cmp rax, rcx
+    ja .Lfmt_bv_bad
+    mov rax, [rdi]
+    cmp rax, SA_HEAP_BYTES
+    ja .Lfmt_bv_bad
+    lea rcx, [rdi+16]
+    add rcx, rax
+    lea rax, [rip + sa_heap]
+    add rax, SA_HEAP_BYTES
+    cmp rcx, rax
+    ja .Lfmt_bv_bad
+    xor eax, eax
+    ret
+.Lfmt_bv_bad:
+    mov eax, 1
+    ret"#;
+    pub const T0109: &str = r#"sa_fmt_buffer_data:
+    call .Lsa_fmt_buf_valid
+    test eax, eax
+    jnz .Lfmt_bdata_null
+    lea rax, [rdi+16]
+    ret
+.Lfmt_bdata_null:
+    xor eax, eax
+    ret"#;
+    pub const T0110: &str = r#"sa_fmt_buffer_len:
+    call .Lsa_fmt_buf_valid
+    test eax, eax
+    jnz .Lfmt_blen_zero
+    mov rax, [rdi]
+    ret
+.Lfmt_blen_zero:
+    xor eax, eax
+    ret"#;
+    pub const T0111: &str = r#"sa_fmt_buffer_free:
+    test rdi, rdi
+    jz .Lfmt_buf_free_done
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lfmt_buf_free_done
+    cmp qword ptr [rdi+8], -1
+    je .Lfmt_buf_free_done
+    mov qword ptr [rdi+8], -1
+    call .Lsa_heap_free_desc
+.Lfmt_buf_free_done:
+    xor eax, eax"#;
+    pub const T0112: &str = r#"__sla_str_retain:
+    test rdi, rdi
+    jz .Lsstr_ret_done
+    mov rax, rdi
+    and eax, 15
+    cmp eax, 8
+    jne .Lsstr_ret_done
+    lea rdi, [rdi-16]
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lsstr_ret_done
+    mov rax, [rdi-8]
+    test rax, rax
+    js .Lsstr_ret_done
+    cmp eax, esi
+    jne .Lsstr_ret_done
+    cmp qword ptr [rdi], rsi
+    jne .Lsstr_ret_done
+    cmp qword ptr [rdi+8], rsi
+    jne .Lsstr_ret_done
+    mov rax, [rdi-8]
+    shr rax, 32
+    test eax, eax
+    jz .Lsstr_ret_done
+    cmp eax, 2147483647
+    jae .Lsstr_ret_done
+    mov rcx, 4294967296
+    add [rdi-8], rcx
+.Lsstr_ret_done:
+    xor eax, eax
+    ret"#;
+    pub const T0113: &str = r#"__sla_str_free:
+    test rdi, rdi
+    jz .Lsstr_free_done
+    mov rax, rdi
+    and eax, 15
+    cmp eax, 8
+    jne .Lsstr_free_done
+    lea rdi, [rdi-16]
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lsstr_free_done
+    mov rax, [rdi-8]
+    test rax, rax
+    js .Lsstr_free_done
+    cmp eax, esi
+    jne .Lsstr_free_done
+    cmp qword ptr [rdi], rsi
+    jne .Lsstr_free_done
+    cmp qword ptr [rdi+8], rsi
+    jne .Lsstr_free_done
+    mov rax, [rdi-8]
+    shr rax, 32
+    test eax, eax
+    jz .Lsstr_free_done
+    mov rcx, 4294967296
+    sub [rdi-8], rcx
+    cmp eax, 1
+    jne .Lsstr_free_done
+    mov qword ptr [rdi+8], -1
+    call .Lsa_heap_free_desc
+.Lsstr_free_done:
+    xor eax, eax
+    ret"#;
+    pub const T0114: &str = r##".Lsa_fmt_finish:
+    cmp r11, SA_HEAP_BYTES
+    ja .Lsa_fmt_fail
+    push r10
+    push r11
+    lea rdi, [r11+17]
+    call .Lsa_heap_alloc
+    pop r11
+    pop r10
+    test rax, rax
+    jz .Lsa_fmt_fail
+    mov [rax], r11
+    mov [rax+8], r11
+    mov rcx, r11
+    mov rsi, r10
+    lea rdi, [rax+16]
+    cld
+    rep movsb
+    mov byte ptr [rdi], 0
+    ret
+.Lsa_fmt_fail:
+    xor eax, eax
+    ret
+.Lsa_fmt_core:
+    push r12
+    mov r12, r10
+    mov rcx, rsi
+    cmp rcx, 2
+    jb .Lfmt_core_base10
+    cmp rcx, 36
+    jbe .Lfmt_core_base_ok
+.Lfmt_core_base10:
+    mov ecx, 10
+.Lfmt_core_base_ok:
+    test r8, r8
+    jnz .Lfmt_core_loop
+    dec r10
+    mov byte ptr [r10], 48
+    jmp .Lfmt_core_sign
+.Lfmt_core_loop:
+    mov rax, r8
+    xor edx, edx
+    div rcx
+    mov r8, rax
+    cmp dl, 10
+    jb .Lfmt_core_dig
+    add dl, 87
+    jmp .Lfmt_core_store
+.Lfmt_core_dig:
+    add dl, 48
+.Lfmt_core_store:
+    dec r10
+    mov [r10], dl
+    test r8, r8
+    jnz .Lfmt_core_loop
+.Lfmt_core_sign:
+    test r9d, r9d
+    jz .Lfmt_core_len
+    dec r10
+    mov byte ptr [r10], 45
+.Lfmt_core_len:
+    mov r11, r12
+    sub r11, r10
+    pop r12
+    ret
+sa_fmt_true_str:
+    .ascii "true"
+sa_fmt_false_str:
+    .ascii "false""##;
+    pub const T0115: &str = r#"sa_fmt_i64:
+    sub rsp, 64
+    mov r8, rdi
+    xor r9d, r9d
+    test rdi, rdi
+    jns .Lfmt_i64_go
+    neg rdi
+    mov r8, rdi
+    mov r9d, 1
+.Lfmt_i64_go:
+    lea r10, [rsp+64]
+    call .Lsa_fmt_core
+    call .Lsa_fmt_finish
+    add rsp, 64
+    ret"#;
+    pub const T0116: &str = r#"sa_fmt_u64:
+    sub rsp, 64
+    mov r8, rdi
+    xor r9d, r9d
+    lea r10, [rsp+64]
+    call .Lsa_fmt_core
+    call .Lsa_fmt_finish
+    add rsp, 64
+    ret"#;
+    pub const T0117: &str = r#"sa_fmt_bool:
+    test rdi, rdi
+    jnz .Lfmt_bool_true
+    lea r10, [rip + sa_fmt_false_str]
+    mov r11d, 5
+    jmp .Lsa_fmt_finish
+.Lfmt_bool_true:
+    lea r10, [rip + sa_fmt_true_str]
+    mov r11d, 4
+    jmp .Lsa_fmt_finish"#;
+    pub const T0118: &str = r#"sa_fmt_u64_into:
+    sub rsp, 64
+    push r8
+    push rdx
+    push rcx
+    mov r8, rdi
+    xor r9d, r9d
+    lea r10, [rsp+64]
+    call .Lsa_fmt_core
+    pop rcx
+    pop rdx
+    pop r8
+    mov [r8], r11
+    cmp rcx, r11
+    cmovae rcx, r11
+    mov rsi, r10
+    mov rdi, rdx
+    cld
+    rep movsb
+    xor eax, eax
+    add rsp, 64
+    ret"#;
+    pub const T0119: &str = r#"sa_fmt_i64_into:
+    sub rsp, 64
+    push r8
+    push rdx
+    push rcx
+    mov r8, rdi
+    xor r9d, r9d
+    test rdi, rdi
+    jns .Lfmt_i64_into_go
+    neg rdi
+    mov r8, rdi
+    mov r9d, 1
+.Lfmt_i64_into_go:
+    lea r10, [rsp+64]
+    call .Lsa_fmt_core
+    pop rcx
+    pop rdx
+    pop r8
+    mov [r8], r11
+    cmp rcx, r11
+    cmovae rcx, r11
+    mov rsi, r10
+    mov rdi, rdx
+    cld
+    rep movsb
+    xor eax, eax
+    add rsp, 64
+    ret"#;
+    pub const T0120: &str = r#"sa_fmt_bool_into:
+    test rdi, rdi
+    jnz .Lfmt_bool_into_true
+    lea r10, [rip + sa_fmt_false_str]
+    mov r11d, 5
+    jmp .Lfmt_into_copy
+.Lfmt_bool_into_true:
+    lea r10, [rip + sa_fmt_true_str]
+    mov r11d, 4
+.Lfmt_into_copy:
+    mov [r8], r11
+    cmp rcx, r11
+    cmovae rcx, r11
+    mov rsi, r10
+    mov rdi, rdx
+    cld
+    rep movsb
+    xor eax, eax
+    ret"#;
+    pub const T0121: &str = r#"sa_fmt_bytes_into:
+    mov r10, rdi
+    mov r11, rsi
+    mov [r8], r11
+    cmp rcx, r11
+    cmovae rcx, r11
+    mov rsi, r10
+    mov rdi, rdx
+    cld
+    rep movsb
+    xor eax, eax
+    ret"#;
+    pub const T0122: &str = r#"sa_fd_read:
+    cmp rdx, 0
+    jl .Lsfd_einval
+    mov eax, 0
+    syscall
+    cmp rax, 0
+    jl .Lsfd_err
+    ret"#;
+    pub const T0123: &str = r#"sa_fd_write:
+    cmp rdx, 0
+    jl .Lsfd_einval
+    mov eax, 1
+    syscall
+    cmp rax, 0
+    jl .Lsfd_err
+    ret"#;

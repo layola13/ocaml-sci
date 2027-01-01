@@ -1,0 +1,890 @@
+// sart round17 line5 regen: sa_interp::interp piece 6/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+    // fs_err_code (7875-7895) + note_errno_exn.
+    pub fn fs_err(&mut self, errno: i32) -> i64 {
+        self.last_errno = errno as i64;
+        match errno {
+            2 => 3,
+            13 | 1 => 4,
+            22 | 14 => 1,
+            9 => 2,
+            12 => 5,
+            17 => 6,
+            _ => 6,
+        }
+    }
+
+    pub fn ai(&self, name: &str, args: &Vec<TValue>, idx: usize)
+        -> Result<i64, Flow> {
+        Ok(to_int64(&self.need(name, args, idx)?))
+    }
+
+    pub fn av(&self, name: &str, args: &Vec<TValue>, idx: usize)
+        -> Result<TValue, Flow> {
+        self.need(name, args, idx)
+    }
+
+    // bytes_of_ptr (need pi, need li) as bytes; Flow on bad ptr.
+    pub fn bytes_arg(&mut self, name: &str, args: &Vec<TValue>,
+                 pi: usize, li: usize) -> Result<Vec<u8>, Flow> {
+        let ptr = self.need(name, args, pi)?;
+        let len = to_int64(&self.need(name, args, li)?);
+        self.bytes_of_ptr(&ptr, len)
+    }
+
+    pub fn store_i(&mut self, v: &TValue, ty: PrimType, x: i64)
+        -> Result<(), Flow> {
+        self.mem_store(v, ty, &TValue::VInt(x))
+    }
+
+    // mem_copy_in (6542-6551): non-pointer is a no-op.
+    pub fn mem_copy_in(&mut self, ptr: &TValue, data: &Vec<u8>)
+        -> Result<(), Flow> {
+        match self.decode_ptr(ptr) {
+            Some((b, off)) => {
+                if !data.is_empty() {
+                    self.check_bounds(b, off, data.len() as i64)?;
+                    self.clear_overlay_range(b, off, data.len() as i64);
+                    let bytes = self.blocks.get_mut(&b).unwrap();
+                    let mut i: usize = 0;
+                    while i < data.len() {
+                        bytes[off as usize + i] = data[i];
+                        i += 1;
+                    }
+                }
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    pub fn alloc_file(&mut self, fd: i32, path: Vec<u8>) -> i64 {
+        let h = 1000000 + fd as i64;
+        self.fs_files.insert(h, (fd, path));
+        h
+    }
+
+    // fs_get_file (11061-11072): handle form or raw-fd form.
+    pub fn get_file(&self, h: i64) -> Option<(i32, Vec<u8>)> {
+        match self.fs_files.get(&h) {
+            Some(v) => Some(v.clone()),
+            None => {
+                if h >= 0 && h < 1000000 {
+                    match self.fs_files.get(&(h + 1000000)) {
+                        Some(v) => Some(v.clone()),
+                        None => None,
+                    }
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    // net_fd_of_handle (11074-11084) minus net tables (not in
+    // this subset): exact fs_files key only.
+    pub fn fd_of_handle_exact(&self, h: i64) -> Option<i32> {
+        match self.fs_files.get(&h) {
+            Some((fd, _)) => Some(*fd),
+            None => None,
+        }
+    }
+
+    // fs_do_open (11093-11107) + fs_open_flags (7917-7934).
+    pub fn do_open(&mut self, path: &Vec<u8>, flags: i64,
+               create_mode: i64, custom: i64) -> Result<i64, i32> {
+        let read_f = flags & 1 != 0;
+        let write_f = flags & 2 != 0;
+        let create_f = flags & 4 != 0;
+        let trunc_f = flags & 8 != 0;
+        let append_f = flags & 16 != 0;
+        let wants_write = write_f || append_f;
+        let mut fl: i32 = if read_f && wants_write {
+            2
+        } else if wants_write {
+            1
+        } else {
+            0
+        };
+        if create_f {
+            fl |= 0o100;
+        }
+        if trunc_f {
+            fl |= 0o1000;
+        }
+        if append_f {
+            fl |= 0o2000;
+        }
+        if custom & 128 != 0 {
+            fl |= 0o200;
+        }
+        if custom & 131072 != 0 {
+            let buf = stat_path(path, false)?;
+            if rd_u32(&buf, 24) & 0o170000 == 0o120000 {
+                return Err(40);
+            }
+        }
+        if custom & 65536 != 0 {
+            let buf = stat_path(path, true)?;
+            if rd_u32(&buf, 24) & 0o170000 != 0o040000 {
+                return Err(20);
+            }
+        }
+        let c = path_cstr(path)?;
+        let fd = unsafe { open(c.as_ptr(), fl, create_mode as i32) };
+        if fd < 0 {
+            return Err(host_errno());
+        }
+        Ok(self.alloc_file(fd, path.clone()))
+    }
+
+    pub fn open_simple(&mut self, path: &Vec<u8>, fl: i32, mode: i32)
+        -> Result<i32, i32> {
+        let c = path_cstr(path)?;
+        let fd = unsafe { open(c.as_ptr(), fl, mode) };
+        if fd < 0 {
+            Err(host_errno())
+        } else {
+            Ok(fd)
+        }
+    }
+
+    // fs_mkdir_p (11109-11119).
+    pub fn mkdir_p(&self, path: &Vec<u8>, mode: i64) -> Result<(), i32> {
+        let parts = split_keep_empty(path, 47);
+        let mut cur: Vec<u8> = if !path.is_empty() && path[0] == 47 {
+            Vec::from(b"/".as_slice())
+        } else {
+            Vec::new()
+        };
+        let mut i: usize = 0;
+        while i < parts.len() {
+            let part = &parts[i];
+            if !part.is_empty() && part.as_slice() != b"." {
+                cur = concat_path(&cur, part);
+                match path_cstr(&cur) {
+                    Ok(c) => {
+                        let rc = unsafe {
+                            mkdir(c.as_ptr(), mode as i32)
+                        };
+                        if rc < 0 {
+                            let e = host_errno();
+                            if e != 17 {
+                                return Err(e);
+                            }
+                        }
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            i += 1;
+        }
+        Ok(())
+    }
+
+    // fs_read_into (11133-11141).
+    pub fn read_into(&mut self, fd: i32, bufv: &TValue, cap: i64)
+        -> Result<i64, RErr> {
+        if cap <= 0 {
+            return Ok(0);
+        }
+        let mut buf: Vec<u8> = vec![0u8; cap as usize];
+        let n = unsafe { read(fd, buf.as_mut_ptr(), cap as usize) };
+        if n < 0 {
+            return Err(RErr::E(host_errno()));
+        }
+        if n > 0 {
+            let data = buf[0..n as usize].to_vec();
+            match self.mem_copy_in(bufv, &data) {
+                Ok(()) => {}
+                Err(f) => return Err(RErr::F(f)),
+            }
+        }
+        Ok(n as i64)
+    }
+
+    // Directory listing shared by read_dir_json / read_dir_entries:
+    // opendir first (error), then up to maxe non-dot names in
+    // readdir order.
+    pub fn list_dir(&self, path: &Vec<u8>, maxe: i64)
+        -> Result<Vec<Vec<u8>>, i32> {
+        let c = path_cstr(path)?;
+        let dh = unsafe { opendir(c.as_ptr()) };
+        if dh.is_null() {
+            return Err(host_errno());
+        }
+        let mut names: Vec<Vec<u8>> = Vec::new();
+        let mut err: i32 = 0;
+        while (names.len() as i64) < maxe {
+            set_host_errno(0);
+            let ent = unsafe { readdir(dh) };
+            if ent.is_null() {
+                err = host_errno();
+                break;
+            }
+            // struct dirent: d_name at offset 19 on Linux x86_64.
+            let mut name: Vec<u8> = Vec::new();
+            let mut j: usize = 0;
+            loop {
+                let ch = unsafe {
+                    *((ent as usize + 19 + j) as *const u8)
+                };
+                if ch == 0 {
+                    break;
+                }
+                name.push(ch);
+                j += 1;
+            }
+            if name.as_slice() != b"." && name.as_slice() != b".." {
+                names.push(name);
+            }
+        }
+        unsafe { closedir(dh) };
+        if err != 0 {
+            Err(err)
+        } else {
+            Ok(names)
+        }
+    }
+
+    pub fn dir_entries_of(&self, path: &Vec<u8>, maxe: i64)
+        -> Result<Vec<(Vec<u8>, i64, i64)>, i32> {
+        let names = self.list_dir(path, maxe)?;
+        let mut out: Vec<(Vec<u8>, i64, i64)> = Vec::new();
+        let mut i: usize = 0;
+        while i < names.len() {
+            let full = concat_path(path, &names[i]);
+            let (kind, ino) = match stat_path(&full, false) {
+                Ok(buf) => (kind_code_of_mode(rd_u32(&buf, 24)),
+                            rd_i64(&buf, 8)),
+                Err(_) => (255, 0),
+            };
+            out.push((names[i].clone(), kind, ino));
+            i += 1;
+        }
+        Ok(out)
+    }
+
+    pub fn dir_json_of(&self, path: &Vec<u8>, maxe: i64)
+        -> Result<Vec<u8>, i32> {
+        let names = self.list_dir(path, maxe)?;
+        let mut out: Vec<u8> = Vec::from(b"{\"entries\":[".as_slice());
+        let mut i: usize = 0;
+        while i < names.len() {
+            if i > 0 {
+                out.push(44);
+            }
+            let full = concat_path(path, &names[i]);
+            let (isd, isf) = match stat_path(&full, false) {
+                Ok(buf) => {
+                    let k = rd_u32(&buf, 24) & 0o170000;
+                    (k == 0o040000, k == 0o100000)
+                }
+                Err(_) => (false, false),
+            };
+            out.extend_from_slice(b"{\"name\":");
+            json_escape_bytes(&names[i], &mut out);
+            out.extend_from_slice(b",\"isDirectory\":");
+            out.extend_from_slice(if isd {
+                b"true".as_slice()
+            } else {
+                b"false".as_slice()
+            });
+            out.extend_from_slice(b",\"isFile\":");
+            out.extend_from_slice(if isf {
+                b"true".as_slice()
+            } else {
+                b"false".as_slice()
+            });
+            out.push(125);
+            i += 1;
+        }
+        out.extend_from_slice(b"]}");
+        Ok(out)
+    }
+
+    // env_descriptor over bytes (1127-1140).
+    pub fn env_descriptor_bytes(&mut self, data: &Vec<u8>)
+        -> Result<TValue, Flow> {
+        let len = data.len();
+        let id = self.next_block;
+        self.next_block += 1;
+        let mut bytes: Vec<u8> = vec![0u8; 16 + len];
+        let mut i: usize = 0;
+        while i < 8 {
+            bytes[i] = ((len as i64 >> (8 * i)) & 0xFF) as u8;
+            i += 1;
+        }
+        let mut j: usize = 0;
+        while j < len {
+            bytes[16 + j] = data[j];
+            j += 1;
+        }
+        self.block_put(id, bytes)?;
+        Ok(TValue::VPtr(id, 0))
+    }
+
+    pub fn env_lookup_bytes(&self, key: &Vec<u8>) -> Option<Vec<u8>> {
+        let ks = String::from_utf8_lossy(key).into_owned();
+        match self.env_overrides.get(&ks) {
+            Some(v) => match v {
+                Some(s) => Some(s.clone().into_bytes()),
+                None => None,
+            },
+            None => {
+                // host env, byte-exact
+                let env = host_environ();
+                let mut i: usize = 0;
+                while i < env.len() {
+                    let e = &env[i];
+                    let mut eq: usize = 0;
+                    while eq < e.len() && e[eq] != 61 {
+                        eq += 1;
+                    }
+                    if eq < e.len() && &e[0..eq] == key.as_slice() {
+                        return Some(e[eq + 1..e.len()].to_vec());
+                    }
+                    i += 1;
+                }
+                None
+            }
+        }
+    }
+
+    pub fn rm_tree(&self, path: &Vec<u8>) -> Result<(), i32> {
+        let buf = stat_path(path, false)?;
+        if rd_u32(&buf, 24) & 0o170000 == 0o040000 {
+            let names = self.list_dir(path, i64::MAX)?;
+            let mut i: usize = 0;
+            while i < names.len() {
+                self.rm_tree(&concat_path(path, &names[i]))?;
+                i += 1;
+            }
+            let c = path_cstr(path)?;
+            if unsafe { rmdir(c.as_ptr()) } < 0 {
+                return Err(host_errno());
+            }
+            Ok(())
+        } else {
+            let c = path_cstr(path)?;
+            if unsafe { unlink(c.as_ptr()) } < 0 {
+                Err(host_errno())
+            } else {
+                Ok(())
+            }
+        }
+    }
+}
+
+pub fn concat_path(a: &Vec<u8>, b: &Vec<u8>) -> Vec<u8> {
+    // Filename.concat: if b is absolute it wins; a="" -> b;
+    // a ending in '/' -> a+b; else a+"/"+b. (a="/" -> "/"+b
+    // would double the slash in OCaml? Filename.concat "/" "x"
+    // is "/x" -- it special-cases a trailing slash.)
+    if !b.is_empty() && b[0] == 47 {
+        return b.clone();
+    }
+    if a.is_empty() {
+        return b.clone();
+    }
+    let mut out = a.clone();
+    if out[out.len() - 1] != 47 {
+        out.push(47);
+    }
+    out.extend_from_slice(b);
+    out
+}
+
+// fs_metadata_json_ext (11121-11131).
+pub fn metadata_json_ext(m: &FsMeta) -> Vec<u8> {
+    fn ts_ms(t: f64) -> i64 {
+        (t * 1000.0).floor() as i64
+    }
+    format!(
+        "{{\"createdAtMs\":{},\"isDirectory\":{},\"isFile\":{},\"isSymlink\":{},\"modifiedAtMs\":{},\"accessedAtMs\":{},\"changedAtMs\":{},\"size\":{},\"mode\":{},\"uid\":{},\"gid\":{},\"dev\":{},\"ino\":{},\"nlink\":{},\"rdev\":{},\"blksize\":{},\"blocks\":{}}}",
+        ts_ms(m.ctime),
+        if m.is_dir { sa_base::__INTERN_120 } else { sa_base::__INTERN_87 },
+        if m.is_file { sa_base::__INTERN_120 } else { sa_base::__INTERN_87 },
+        if m.is_symlink { sa_base::__INTERN_120 } else { sa_base::__INTERN_87 },
+        ts_ms(m.mtime),
+        ts_ms(m.atime),
+        ts_ms(m.ctime),
+        m.size, m.perm, m.uid, m.gid, m.dev, m.ino, m.nlink,
+        m.rdev, m.blksize, m.blocks)
+        .into_bytes()
+}
+
+#[derive(Clone, Drop)]
+pub struct ProcOpts {
+    pub cwd: Option<Vec<u8>>,
+    pub arg0: Option<Vec<u8>>,
+    pub pgid: Option<i64>,
+    pub setsid: bool,
+    pub uid: Option<i64>,
+    pub gid: Option<i64>,
+    pub groups: Option<Vec<i64>>,
+    pub chroot: Option<Vec<u8>>,
+    pub pidfd: bool,
+}
+
+pub fn proc_opts_empty() -> ProcOpts {
+    ProcOpts {
+        cwd: None,
+        arg0: None,
+        pgid: None,
+        setsid: false,
+        uid: None,
+        gid: None,
+        groups: None,
+        chroot: None,
+        pidfd: false,
+    }
+}
+
+// proc_exit_code_of_raw / proc_signal_of_raw / proc_stopped_of_raw
+// (11667-11678).
+pub fn proc_exit_code_of_raw(raw: i64) -> i64 {
+    let lo = raw & 0x7F;
+    if lo == 0 {
+        (raw >> 8) & 0xFF
+    } else if lo == 0x7F {
+        if raw & 0xFF == 0x7F { 130 } else { 127 }
+    } else {
+        128 + lo
+    }
+}
+
+pub fn proc_signal_of_raw(raw: i64) -> i64 {
+    let lo = raw & 0x7F;
+    if lo != 0 && lo != 0x7F { lo } else { -1 }
+}
+
+pub fn proc_stopped_of_raw(raw: i64) -> i64 {
+    if raw & 0xFF == 0x7F { (raw >> 8) & 0xFF } else { -1 }
+}
+
+pub fn make_pipe() -> Result<(i32, i32), i32> {
+    let mut fds: Vec<i32> = vec![-1, -1];
+    if unsafe { pipe(fds.as_mut_ptr()) } < 0 {
+        return Err(host_errno());
+    }
+    // OCaml Unix.pipe fds are close-on-exec.
+    unsafe { fcntl(fds[0], 2, 1) };
+    unsafe { fcntl(fds[1], 2, 1) };
+    Ok((fds[0], fds[1]))
+}
+
+pub fn flush_host_stdio() {
+    let mut o = std::io::stdout();
+    let _ = o.flush();
+    let mut e = std::io::stderr();
+    let _ = e.flush();
+}
+
+// Build NUL-terminated argv/envp pointer arrays. The backing
+// Vec<Vec<u8>> must outlive the exec call.
+pub fn cstr_array(items: &Vec<Vec<u8>>) -> (Vec<Vec<u8>>, Vec<*const u8>) {
+    let mut cs: Vec<Vec<u8>> = Vec::new();
+    let mut i: usize = 0;
+    while i < items.len() {
+        cs.push(cstr(&items[i]));
+        i += 1;
+    }
+    let mut ptrs: Vec<*const u8> = Vec::new();
+    let mut j: usize = 0;
+    while j < cs.len() {
+        ptrs.push(cs[j].as_ptr());
+        j += 1;
+    }
+    ptrs.push(std::ptr::null());
+    (cs, ptrs)
+}
+
+impl Interp {
+    // proc_parse_argv (11699-11721): 16-byte {ptr,len} records.
+    pub fn parse_argv(&mut self, argv_v: &TValue, count: i64)
+        -> Result<Vec<Vec<u8>>, Flow> {
+        let mut out: Vec<Vec<u8>> = Vec::new();
+        let mut i: i64 = 0;
+        while i < count {
+            let base = match self.decode_ptr(argv_v) {
+                Some((b, o)) => TValue::VPtr(b, o + i * 16),
+                None => null_ptr(),
+            };
+            let sp = self.mem_load(&base, PrimType::Ptr)?;
+            let base2 = match self.decode_ptr(argv_v) {
+                Some((b, o)) => TValue::VPtr(b, o + i * 16 + 8),
+                None => null_ptr(),
+            };
+            let slen = to_int64(&self.mem_load(&base2, PrimType::U64)?);
+            out.push(self.bytes_of_ptr(&sp, slen)?);
+            i += 1;
+        }
+        Ok(out)
+    }
+
+    pub fn groups_of(&mut self, gv: &TValue, count: i64)
+        -> Result<Vec<i64>, Flow> {
+        let mut out: Vec<i64> = Vec::new();
+        let mut i: i64 = 0;
+        while i < count {
+            let base = match self.decode_ptr(gv) {
+                Some((b, o)) => TValue::VPtr(b, o + i * 4),
+                None => null_ptr(),
+            };
+            out.push(to_int64(&self.mem_load(&base, PrimType::U32)?));
+            i += 1;
+        }
+        Ok(out)
+    }
+
+    pub fn proc_do_wait(&mut self, h: i64) -> Result<i64, i32> {
+        let st = match self.proc_procs.get(&h) {
+            Some(s) => s.clone(),
+            None => return Err(10),
+        };
+        if st.status >= 0 {
+            return Ok(st.status);
+        }
+        let mut raw: i32 = 0;
+        let rc = unsafe { waitpid(st.pid as i32, &mut raw, 0) };
+        if rc < 0 {
+            return Err(host_errno());
+        }
+        if let Some(s) = self.proc_procs.get_mut(&h) {
+            s.status = raw as i64;
+        }
+        Ok(raw as i64)
+    }
+
+    pub fn proc_try_wait(&mut self, h: i64) -> Result<(bool, i64), i32> {
+        let st = match self.proc_procs.get(&h) {
+            Some(s) => s.clone(),
+            None => return Err(10),
+        };
+        if st.status >= 0 {
+            return Ok((true, st.status));
+        }
+        let mut raw: i32 = 0;
+        let rc = unsafe { waitpid(st.pid as i32, &mut raw, 1) };
+        if rc < 0 {
+            return Err(host_errno());
+        }
+        if rc == 0 {
+            return Ok((false, 0));
+        }
+        if let Some(s) = self.proc_procs.get_mut(&h) {
+            s.status = raw as i64;
+        }
+        Ok((true, raw as i64))
+    }
+
+    pub fn proc_wait_common(&mut self, h: i64, raw_mode: bool,
+                        outv: &TValue) -> Result<TValue, Flow> {
+        match self.proc_do_wait(h) {
+            Ok(raw) => {
+                let v = if raw_mode {
+                    raw
+                } else {
+                    proc_exit_code_of_raw(raw)
+                };
+                // proc_status_store: I32; a bad out ptr raises in
+                // the original inside the try -> _ -> 6. Mirror:
+                match self.store_i(outv, PrimType::I32, v) {
+                    Ok(()) => Ok(vint(0)),
+                    Err(_) => Ok(vint(6)),
+                }
+            }
+            Err(e) => Ok(vint(self.fs_err(e))),
+        }
+    }
+
+    pub fn proc_try_wait_common(&mut self, h: i64, raw_mode: bool,
+                            readyv: &TValue, outv: &TValue)
+        -> Result<TValue, Flow> {
+        match self.proc_try_wait(h) {
+            Ok((ready, raw)) => {
+                let r1 = self.store_i(readyv, PrimType::U32,
+                                      if ready { 1 } else { 0 });
+                if r1.is_err() {
+                    return Ok(vint(6));
+                }
+                if ready {
+                    let v = if raw_mode {
+                        raw
+                    } else {
+                        proc_exit_code_of_raw(raw)
+                    };
+                    if self.store_i(outv, PrimType::I32, v).is_err() {
+                        return Ok(vint(6));
+                    }
+                }
+                Ok(vint(0))
+            }
+            Err(e) => Ok(vint(self.fs_err(e))),
+        }
+    }
+
+    // proc_spawn_common (11723-11860). mode: 0 inherit,
+    // 1 stream pipes, 2 bidi pipes. Err(errno) on xerr report.
+    pub fn proc_spawn_common(&mut self, argv: &Vec<Vec<u8>>,
+                         opts: &ProcOpts, mode: i64)
+        -> Result<i64, i32> {
+        let (in_r, in_w) = if mode == 2 {
+            let (a, b) = make_pipe()?;
+            (a, b)
+        } else {
+            (-1, -1)
+        };
+        let (out_r, out_w) = if mode >= 1 {
+            let (a, b) = make_pipe()?;
+            (a, b)
+        } else {
+            (-1, -1)
+        };
+        let (err_r, err_w) = if mode >= 1 {
+            let (a, b) = make_pipe()?;
+            (a, b)
+        } else {
+            (-1, -1)
+        };
+        let (xerr_r, xerr_w) = make_pipe()?;
+        flush_host_stdio();
+        let pid = unsafe { fork() };
+        if pid < 0 {
+            return Err(host_errno());
+        }
+        if pid == 0 {
+            // child: any failure reports one errno byte on xerr_w
+            // and _exit(127), exactly like the original.
+            let mut fail: i32 = 0;
+            unsafe { close(xerr_r) };
+            if in_w >= 0 {
+                unsafe { close(in_w) };
+            }
+            if out_r >= 0 {
+                unsafe { close(out_r) };
+            }
+            if err_r >= 0 {
+                unsafe { close(err_r) };
+            }
+            if in_r >= 0 && unsafe { dup2(in_r, 0) } < 0 {
+                fail = host_errno();
+            }
+            if fail == 0 && out_w >= 0 && unsafe { dup2(out_w, 1) } < 0 {
+                fail = host_errno();
+            }
+            if fail == 0 && err_w >= 0 && unsafe { dup2(err_w, 2) } < 0 {
+                fail = host_errno();
+            }
+            if in_r > 2 {
+                unsafe { close(in_r) };
+            }
+            if out_w > 2 {
+                unsafe { close(out_w) };
+            }
+            if err_w > 2 {
+                unsafe { close(err_w) };
+            }
+            if fail == 0 {
+                if opts.setsid {
+                    unsafe { setsid() };
+                } else if let Some(g) = opts.pgid {
+                    if g == 0 {
+                        unsafe { setsid() };
+                    }
+                    // pgid > 0: original does not setpgid here
+                }
+                if let Some(gs) = &opts.groups {
+                    let mut gv: Vec<i32> = Vec::new();
+                    let mut i: usize = 0;
+                    while i < gs.len() {
+                        gv.push(gs[i] as i32);
+                        i += 1;
+                    }
+                    if unsafe {
+                        setgroups(gv.len(), gv.as_ptr())
+                    } < 0 {
+                        fail = host_errno();
+                    }
+                }
+            }
+            if fail == 0 {
+                if let Some(g) = opts.gid {
+                    if unsafe { setgid(g as i32) } < 0 {
+                        fail = host_errno();
+                    }
+                }
+            }
+            if fail == 0 {
+                if let Some(u) = opts.uid {
+                    if unsafe { setuid(u as i32) } < 0 {
+                        fail = host_errno();
+                    }
+                }
+            }
+            if fail == 0 {
+                if let Some(p) = &opts.chroot {
+                    match path_cstr(p) {
+                        Ok(c) => {
+                            if unsafe { chroot(c.as_ptr()) } < 0 {
+                                fail = host_errno();
+                            } else {
+                                let root =
+                                    cstr(&Vec::from(b"/".as_slice()));
+                                if unsafe {
+                                    chdir(root.as_ptr())
+                                } < 0 {
+                                    fail = host_errno();
+                                }
+                            }
+                        }
+                        Err(e) => fail = e,
+                    }
+                }
+            }
+            if fail == 0 {
+                if let Some(cwd) = &opts.cwd {
+                    match path_cstr(cwd) {
+                        Ok(c) => {
+                            if unsafe { chdir(c.as_ptr()) } < 0 {
+                                fail = host_errno();
+                            }
+                        }
+                        Err(e) => fail = e,
+                    }
+                }
+            }
+            if fail == 0 {
+                let prog = argv[0].clone();
+                let mut child_argv = argv.clone();
+                if let Some(a0) = &opts.arg0 {
+                    child_argv[0] = a0.clone();
+                }
+                unsafe { signal(13, 0) };
+                let env = host_environ();
+                let (_pc, prog_c) = ((), cstr(&prog));
+                let (_ac, argv_ptrs) = cstr_array(&child_argv);
+                let (_ec, env_ptrs) = cstr_array(&env);
+                unsafe {
+                    execvpe(prog_c.as_ptr(), argv_ptrs.as_ptr(),
+                            env_ptrs.as_ptr())
+                };
+                fail = host_errno();
+            }
+            let code: u8 = match fail {
+                2 => 2,
+                13 => 13,
+                1 => 1,
+                22 => 22,
+                20 => 20,
+                21 => 21,
+                40 => 40,
+                36 => 36,
+                10 => 10,
+                _ => 5,
+            };
+            let buf: Vec<u8> = vec![code, 0, 0, 0];
+            unsafe { write(xerr_w, buf.as_ptr(), 4) };
+            unsafe { _exit(127) };
+        }
+        // parent
+        if out_w >= 0 {
+            unsafe { close(out_w) };
+        }
+        if err_w >= 0 {
+            unsafe { close(err_w) };
+        }
+        if in_r >= 0 {
+            unsafe { close(in_r) };
+        }
+        unsafe { close(xerr_w) };
+        let mut xbuf: Vec<u8> = vec![0u8; 4];
+        let nx = unsafe { read(xerr_r, xbuf.as_mut_ptr(), 4) };
+        unsafe { close(xerr_r) };
+        if nx > 0 {
+            let eno = xbuf[0] as i32;
+            let mut raw: i32 = 0;
+            unsafe { waitpid(pid, &mut raw, 0) };
+            if in_w >= 0 {
+                unsafe { close(in_w) };
+            }
+            if out_r >= 0 {
+                unsafe { close(out_r) };
+            }
+            if err_r >= 0 {
+                unsafe { close(err_r) };
+            }
+            return Err(match eno {
+                2 => 2,
+                13 => 13,
+                1 => 1,
+                22 => 22,
+                20 => 20,
+                21 => 21,
+                40 => 40,
+                36 => 36,
+                _ => 5,
+            });
+        }
+        let h = self.fs_next;
+        self.fs_next += 1;
+        let pgid_rec = match opts.pgid {
+            Some(g) => {
+                if g == 0 { pid as i64 } else { g }
+            }
+            None => -1,
+        };
+        let mut st = ProcSt {
+            pid: pid as i64,
+            pgid: pgid_rec,
+            pidfd: -1,
+            pin: in_w,
+            pout: out_r,
+            perr: err_r,
+            status: -1,
+        };
+        if opts.pidfd {
+            let pf = self.fs_next;
+            self.fs_next += 1;
+            self.proc_pidfds.insert(pf, h);
+            st.pidfd = pf;
+        }
+        self.proc_procs.insert(h, st);
+        Ok(h)
+    }
+
+    pub fn proc_read_pipe(&mut self, h: i64, which: i64, bufv: &TValue,
+                      cap: i64, outv: &TValue)
+        -> Result<TValue, Flow> {
+        let fd = match self.proc_procs.get(&h) {
+            Some(st) => {
+                if which == 0 { st.pout } else { st.perr }
+            }
+            None => -1,
+        };
+        if fd < 0 {
+            return Ok(vint(2));
+        }
+        match self.read_into(fd, bufv, cap) {
+            Ok(n) => match self.store_i(outv, PrimType::U64, n) {
+                Ok(()) => Ok(vint(0)),
+                Err(_) => Ok(vint(6)),
+            },
+            Err(_) => Ok(vint(6)),
+        }
+    }
+}

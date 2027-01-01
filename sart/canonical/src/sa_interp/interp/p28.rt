@@ -1,0 +1,929 @@
+// sart round17 line5 regen: sa_interp::interp piece 28/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+    pub fn nhc_tcp_listen_arm(&mut self, name: &str,
+                          args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let port = self.nhc_ai(name, args, 2)?;
+        self.nhc_store(name, args, 3, PrimType::U64, 0)?;
+        self.nhc_store(name, args, 4, PrimType::U32, 0)?;
+        let na = match self.nhc_bind_addr(name, args) {
+            Ok(Some(a)) => a,
+            _ => return Ok(TValue::VInt(6)),
+        };
+        let sa = match nhc_sockaddr(&na) {
+            Some(s) => s,
+            None => return Ok(TValue::VInt(6)),
+        };
+        match TcpListener::bind(sa) {
+            Ok(l) => {
+                let bound = match l.local_addr() {
+                    Ok(a) => a.port() as i64,
+                    Err(_) => port,
+                };
+                let h = self.fs_next;
+                self.fs_next += 1;
+                {
+                    let mut g = NHC.lock();
+                    g.listeners.insert((self.nhc_id, h), l);
+                }
+                self.nhc_store(name, args, 3, PrimType::U64, h)?;
+                self.nhc_store(name, args, 4, PrimType::U32,
+                               bound)?;
+                Ok(TValue::VInt(0))
+            }
+            Err(e) => Ok(TValue::VInt(nhc_fs_err(&e))),
+        }
+    }
+
+    pub fn nhc_tcp_accept_arm(&mut self, name: &str,
+                          args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let lh = self.nhc_ai(name, args, 0)?;
+        self.nhc_store(name, args, 1, PrimType::U64, 0)?;
+        if name == sa_base::__INTERN_182 {
+            self.nhc_store(name, args, 2, PrimType::U64, 0)?;
+        }
+        let listener = match self.nhc_listener_clone(lh) {
+            Some(l) => l,
+            None => return Ok(TValue::VInt(2)),
+        };
+        match listener.accept() {
+            Ok((stream, peer)) => {
+                let h = self.fs_next;
+                self.fs_next += 1;
+                {
+                    let mut g = NHC.lock();
+                    g.streams.insert((self.nhc_id, h), stream);
+                }
+                self.nhc_store(name, args, 1, PrimType::U64, h)?;
+                if name == sa_base::__INTERN_182 {
+                    let na = nhc_addr_of_sockaddr(&peer, "");
+                    let ah = self.nhc_alloc_addr(na);
+                    self.nhc_store(name, args, 2, PrimType::U64,
+                                   ah)?;
+                }
+                Ok(TValue::VInt(0))
+            }
+            Err(e) => Ok(TValue::VInt(nhc_fs_err(&e))),
+        }
+    }
+
+    pub fn nhc_sock_addr_arm(&mut self, name: &str,
+                         args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        self.nhc_store(name, args, 1, PrimType::U64, 0)?;
+        let sa: Option<SocketAddr> = match name {
+            sa_base::__INTERN_190 => {
+                match self.nhc_listener_clone(h) {
+                    Some(l) => match l.local_addr() {
+                        Ok(a) => Some(a),
+                        Err(_) => None,
+                    },
+                    None => return Ok(TValue::VInt(2)),
+                }
+            }
+            sa_base::__INTERN_609 => {
+                match self.nhc_stream_clone(h) {
+                    Some(s) => match s.local_addr() {
+                        Ok(a) => Some(a),
+                        Err(_) => None,
+                    },
+                    None => return Ok(TValue::VInt(2)),
+                }
+            }
+            sa_base::__INTERN_657 => {
+                match self.nhc_stream_clone(h) {
+                    Some(s) => match s.peer_addr() {
+                        Ok(a) => Some(a),
+                        Err(_) => None,
+                    },
+                    None => return Ok(TValue::VInt(2)),
+                }
+            }
+            sa_base::__INTERN_924 => {
+                match self.nhc_udp_clone(h) {
+                    Some(u) => match u.local_addr() {
+                        Ok(a) => Some(a),
+                        Err(_) => None,
+                    },
+                    None => return Ok(TValue::VInt(2)),
+                }
+            }
+            _ => {
+                match self.nhc_udp_clone(h) {
+                    Some(u) => match u.peer_addr() {
+                        Ok(a) => Some(a),
+                        Err(_) => None,
+                    },
+                    None => return Ok(TValue::VInt(2)),
+                }
+            }
+        };
+        match sa {
+            Some(a) => {
+                let host = format!("{}", a.ip());
+                let na = nhc_addr_of_sockaddr(&a, &host);
+                let ah = self.nhc_alloc_addr(na);
+                self.nhc_store(name, args, 1, PrimType::U64, ah)?;
+                Ok(TValue::VInt(0))
+            }
+            None => Ok(TValue::VInt(6)),
+        }
+    }
+
+    pub fn nhc_do_connect(&mut self, na: &NhcAddr,
+                      timeout_ns: Option<i64>)
+        -> Result<i64, i64> {
+        let sa = match nhc_sockaddr(na) {
+            Some(s) => s,
+            None => return Err(6),
+        };
+        let stream = match timeout_ns {
+            Some(ns) => {
+                let dur = std::time::Duration::from_nanos(
+                    if ns < 0 { 0 } else { ns as u64 });
+                TcpStream::connect_timeout(&sa, dur)
+            }
+            None => TcpStream::connect(sa),
+        };
+        match stream {
+            Ok(s) => {
+                let h = self.fs_next;
+                self.fs_next += 1;
+                let mut g = NHC.lock();
+                g.streams.insert((self.nhc_id, h), s);
+                Ok(h)
+            }
+            Err(e) => Err(nhc_fs_err(&e)),
+        }
+    }
+
+    pub fn nhc_tcp_connect_arm(&mut self, name: &str,
+                           args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let port = self.nhc_ai(name, args, 2)?;
+        self.nhc_store(name, args, 3, PrimType::U64, 0)?;
+        let host = match self.nhc_bytes(name, args, 0, 1) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(6)),
+        };
+        match nhc_resolve(&host, port) {
+            None => Ok(TValue::VInt(6)),
+            Some(na) => match self.nhc_do_connect(&na, None) {
+                Ok(h) => {
+                    self.nhc_store(name, args, 3, PrimType::U64,
+                                   h)?;
+                    Ok(TValue::VInt(0))
+                }
+                Err(c) => Ok(TValue::VInt(c)),
+            },
+        }
+    }
+
+    pub fn nhc_tcp_connect_timeout_arm(&mut self, name: &str,
+                                   args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let port = self.nhc_ai(name, args, 2)?;
+        let timeout_ns = self.nhc_ai(name, args, 3)?;
+        self.nhc_store(name, args, 4, PrimType::U64, 0)?;
+        if port > 65535 {
+            return Ok(TValue::VInt(1));
+        }
+        if timeout_ns == 0 {
+            return Ok(TValue::VInt(1));
+        }
+        let host = match self.nhc_bytes(name, args, 0, 1) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(6)),
+        };
+        match nhc_resolve(&host, port) {
+            None => Ok(TValue::VInt(6)),
+            Some(na) => {
+                match self.nhc_do_connect(&na, Some(timeout_ns)) {
+                    Ok(h) => {
+                        self.nhc_store(name, args, 4,
+                                       PrimType::U64, h)?;
+                        Ok(TValue::VInt(0))
+                    }
+                    Err(_) => Ok(TValue::VInt(3)),
+                }
+            }
+        }
+    }
+
+    pub fn nhc_tcp_connect_timeout_addr_arm(&mut self, name: &str,
+                                        args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let ah = self.nhc_ai(name, args, 0)?;
+        let timeout_ns = self.nhc_ai(name, args, 1)?;
+        self.nhc_store(name, args, 2, PrimType::U64, 0)?;
+        if timeout_ns == 0 {
+            return Ok(TValue::VInt(1));
+        }
+        match self.nhc_get_addr(ah) {
+            None => Ok(TValue::VInt(2)),
+            Some(na) => {
+                match self.nhc_do_connect(&na, Some(timeout_ns)) {
+                    Ok(h) => {
+                        self.nhc_store(name, args, 2,
+                                       PrimType::U64, h)?;
+                        Ok(TValue::VInt(0))
+                    }
+                    Err(_) => Ok(TValue::VInt(3)),
+                }
+            }
+        }
+    }
+
+    pub fn nhc_tcp_read_arm(&mut self, name: &str,
+                        args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        let cap = self.nhc_ai(name, args, 2)?;
+        let mut stream = match self.nhc_stream_clone(sh) {
+            Some(s) => s,
+            None => return Ok(TValue::VInt(2)),
+        };
+        if cap < 0 || cap > 67108864 {
+            return Ok(TValue::VInt(6));
+        }
+        let mut buf: Vec<u8> = vec![0u8; cap as usize];
+        let got = if name == sa_base::__INTERN_384 {
+            stream.peek(&mut buf)
+        } else {
+            stream.read(&mut buf)
+        };
+        match got {
+            Ok(n) => {
+                if n > 0 {
+                    self.nhc_copyin(
+                        name, args, 1, &buf[..n].to_vec())?;
+                }
+                self.nhc_store(name, args, 3, PrimType::U64,
+                               n as i64)?;
+                Ok(TValue::VInt(0))
+            }
+            Err(_) => Ok(TValue::VInt(6)),
+        }
+    }
+
+    pub fn nhc_tcp_write_arm(&mut self, name: &str,
+                         args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        let mut stream = match self.nhc_stream_clone(sh) {
+            Some(s) => s,
+            None => return Ok(TValue::VInt(2)),
+        };
+        let data = match self.nhc_bytes(name, args, 1, 2) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(6)),
+        };
+        match stream.write(&data) {
+            Ok(n) => {
+                self.nhc_store(name, args, 3, PrimType::U64,
+                               n as i64)?;
+                Ok(TValue::VInt(0))
+            }
+            Err(_) => Ok(TValue::VInt(6)),
+        }
+    }
+
+    pub fn nhc_tcp_vectored_arm(&mut self, name: &str,
+                            args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        let iovs = self.need(name, args, 1)?;
+        let count = self.nhc_ai(name, args, 2)?;
+        if count == 0 {
+            if args.len() > 3 {
+                self.nhc_store(name, args, 3, PrimType::U64, 0)?;
+            }
+            return Ok(TValue::VInt(1));
+        }
+        let mut stream = match self.nhc_stream_clone(sh) {
+            Some(s) => s,
+            None => return Ok(TValue::VInt(2)),
+        };
+        let is_read =
+            name == sa_base::__INTERN_175;
+        let mut total: i64 = 0;
+        let mut i: i64 = 0;
+        while i < count {
+            let base = self.nhc_ptr_add(&iovs, i * 16);
+            let bufv = self.mem_load(&base, PrimType::Ptr)?;
+            let lenv = self.nhc_ptr_add(&base, 8);
+            let blen = to_int64(
+                &self.mem_load(&lenv, PrimType::U64)?);
+            if blen < 0 || blen > 67108864 {
+                return Ok(TValue::VInt(6));
+            }
+            if is_read {
+                let mut buf: Vec<u8> = vec![0u8; blen as usize];
+                match stream.read(&mut buf) {
+                    Ok(n) => {
+                        if n > 0 {
+                            self.bytes_to_ptr(
+                                &bufv, &buf[..n].to_vec(),
+                                n as i64)?;
+                        }
+                        total += n as i64;
+                        if (n as i64) < blen {
+                            i = count;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    Err(_) => return Ok(TValue::VInt(6)),
+                }
+            } else {
+                let data = match self.bytes_of_ptr(&bufv, blen) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(6)),
+                };
+                match stream.write_all(&data) {
+                    Ok(()) => {
+                        total += blen;
+                        i += 1;
+                    }
+                    Err(_) => return Ok(TValue::VInt(6)),
+                }
+            }
+        }
+        self.nhc_store(name, args, 3, PrimType::U64, total)?;
+        Ok(TValue::VInt(0))
+    }
+
+    pub fn nhc_try_clone_arm(&mut self, name: &str,
+                         args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        self.nhc_store(name, args, 1, PrimType::U64, 0)?;
+        let nh = self.fs_next;
+        let ok = {
+            let mut g = NHC.lock();
+            match name {
+                sa_base::__INTERN_659 => {
+                    match g.streams.get(&(self.nhc_id, h)) {
+                        Some(s) => match s.try_clone() {
+                            Ok(c) => {
+                                g.streams
+                                    .insert((self.nhc_id, nh), c);
+                                true
+                            }
+                            Err(_) => false,
+                        },
+                        None => return Ok(TValue::VInt(2)),
+                    }
+                }
+                sa_base::__INTERN_570 => {
+                    match g.listeners.get(&(self.nhc_id, h)) {
+                        Some(s) => match s.try_clone() {
+                            Ok(c) => {
+                                g.listeners
+                                    .insert((self.nhc_id, nh), c);
+                                true
+                            }
+                            Err(_) => false,
+                        },
+                        None => return Ok(TValue::VInt(2)),
+                    }
+                }
+                _ => match g.udps.get(&(self.nhc_id, h)) {
+                    Some(s) => match s.try_clone() {
+                        Ok(c) => {
+                            g.udps.insert((self.nhc_id, nh), c);
+                            true
+                        }
+                        Err(_) => false,
+                    },
+                    None => return Ok(TValue::VInt(2)),
+                },
+            }
+        };
+        if ok {
+            self.fs_next += 1;
+            self.nhc_store(name, args, 1, PrimType::U64, nh)?;
+            Ok(TValue::VInt(0))
+        } else {
+            Ok(TValue::VInt(6))
+        }
+    }
+
+    pub fn nhc_set_nonblocking_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let en = self.nhc_ai(name, args, 1)? != 0;
+        let r = if name.contains(sa_base::__INTERN_2360) {
+            match self.nhc_listener_clone(h) {
+                Some(l) => l.set_nonblocking(en),
+                None => return Ok(TValue::VInt(2)),
+            }
+        } else if name.contains("udp") {
+            match self.nhc_udp_clone(h) {
+                Some(u) => u.set_nonblocking(en),
+                None => return Ok(TValue::VInt(2)),
+            }
+        } else {
+            match self.nhc_stream_clone(h) {
+                Some(s) => s.set_nonblocking(en),
+                None => return Ok(TValue::VInt(2)),
+            }
+        };
+        match r {
+            Ok(()) => Ok(TValue::VInt(0)),
+            Err(_) => Ok(TValue::VInt(6)),
+        }
+    }
+
+    pub fn nhc_take_error_arm(&mut self, name: &str,
+                          args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        if name == sa_base::__INTERN_611 {
+            self.nhc_store(name, args, 1, PrimType::U64, 0)?;
+            return Ok(TValue::VInt(0));
+        }
+        let exists = if name.contains(sa_base::__INTERN_2360) {
+            self.nhc_has_listener(h)
+        } else {
+            self.nhc_has_udp(h)
+        };
+        if exists {
+            self.nhc_store(name, args, 1, PrimType::U64, 0)?;
+            Ok(TValue::VInt(0))
+        } else {
+            Ok(TValue::VInt(2))
+        }
+    }
+
+    pub fn nhc_tcp_bind_fallible_arm(&mut self, name: &str,
+                                 args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let na = match self.nhc_bind_addr(name, args) {
+            Ok(Some(a)) => a,
+            _ => return Ok(self.nhc_fallible(6, 0)),
+        };
+        let sa = match nhc_sockaddr(&na) {
+            Some(s) => s,
+            None => return Ok(self.nhc_fallible(6, 0)),
+        };
+        match TcpListener::bind(sa) {
+            Ok(l) => {
+                let h = self.fs_next;
+                self.fs_next += 1;
+                {
+                    let mut g = NHC.lock();
+                    g.listeners.insert((self.nhc_id, h), l);
+                }
+                Ok(self.nhc_fallible(0, h))
+            }
+            Err(e) => Ok(self.nhc_fallible(nhc_fs_err(&e), 0)),
+        }
+    }
+
+    pub fn nhc_tcp_accept_fallible_arm(&mut self, name: &str,
+                                   args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let lh = self.nhc_ai(name, args, 0)?;
+        let listener = match self.nhc_listener_clone(lh) {
+            Some(l) => l,
+            None => return Ok(self.nhc_fallible(2, 0)),
+        };
+        match listener.accept() {
+            Ok((stream, _peer)) => {
+                let h = self.fs_next;
+                self.fs_next += 1;
+                {
+                    let mut g = NHC.lock();
+                    g.streams.insert((self.nhc_id, h), stream);
+                }
+                Ok(self.nhc_fallible(0, h))
+            }
+            Err(e) => Ok(self.nhc_fallible(nhc_fs_err(&e), 0)),
+        }
+    }
+
+    pub fn nhc_listener_local_fallible_arm(&mut self, name: &str,
+                                       args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let lh = self.nhc_ai(name, args, 0)?;
+        let listener = match self.nhc_listener_clone(lh) {
+            Some(l) => l,
+            None => return Ok(self.nhc_fallible(2, 0)),
+        };
+        match listener.local_addr() {
+            Ok(a) => {
+                let host = format!("{}", a.ip());
+                let na = nhc_addr_of_sockaddr(&a, &host);
+                let ah = self.nhc_alloc_addr(na);
+                Ok(self.nhc_fallible(0, ah))
+            }
+            Err(_) => Ok(self.nhc_fallible(6, 0)),
+        }
+    }
+
+    pub fn nhc_tcp_connect_fallible_arm(&mut self, name: &str,
+                                    args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let port = self.nhc_ai(name, args, 2)?;
+        let host = match self.nhc_bytes(name, args, 0, 1) {
+            Ok(v) => v,
+            Err(_) => return Ok(self.nhc_fallible(6, 0)),
+        };
+        match nhc_resolve(&host, port) {
+            None => Ok(self.nhc_fallible(6, 0)),
+            Some(na) => match self.nhc_do_connect(&na, None) {
+                Ok(h) => Ok(self.nhc_fallible(0, h)),
+                Err(c) => Ok(self.nhc_fallible(c, 0)),
+            },
+        }
+    }
+
+    pub fn nhc_tcp_read_fallible_arm(&mut self, name: &str,
+                                 args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        let cap = self.nhc_ai(name, args, 2)?;
+        let mut stream = match self.nhc_stream_clone(sh) {
+            Some(s) => s,
+            None => return Ok(self.nhc_fallible(2, 0)),
+        };
+        if cap < 0 || cap > 67108864 {
+            return Ok(self.nhc_fallible(6, 0));
+        }
+        let mut buf: Vec<u8> = vec![0u8; cap as usize];
+        match stream.read(&mut buf) {
+            Ok(n) => {
+                if n > 0 {
+                    self.nhc_copyin(
+                        name, args, 1, &buf[..n].to_vec())?;
+                }
+                Ok(self.nhc_fallible(0, n as i64))
+            }
+            Err(_) => Ok(self.nhc_fallible(6, 0)),
+        }
+    }
+
+    pub fn nhc_tcp_exact_arm(&mut self, name: &str,
+                         args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        let len = self.nhc_ai(name, args, 2)?;
+        let mut stream = match self.nhc_stream_clone(sh) {
+            Some(s) => s,
+            None => return Ok(self.nhc_fallible(2, 0)),
+        };
+        if name == sa_base::__INTERN_339 {
+            let data = match self.nhc_bytes(name, args, 1, 2) {
+                Ok(v) => v,
+                Err(_) => return Ok(self.nhc_fallible(6, 0)),
+            };
+            match stream.write_all(&data) {
+                Ok(()) => Ok(self.nhc_fallible(0, 0)),
+                Err(_) => Ok(self.nhc_fallible(6, 0)),
+            }
+        } else {
+            if len < 0 || len > 67108864 {
+                return Ok(self.nhc_fallible(6, 0));
+            }
+            let mut buf: Vec<u8> = vec![0u8; len as usize];
+            match stream.read_exact(&mut buf) {
+                Ok(()) => {
+                    self.nhc_copyin(name, args, 1, &buf)?;
+                    Ok(self.nhc_fallible(0, 0))
+                }
+                Err(_) => Ok(self.nhc_fallible(6, 0)),
+            }
+        }
+    }
+
+    pub fn nhc_tcp_shutdown_arm(&mut self, name: &str,
+                            args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        let how = self.nhc_ai(name, args, 1)?;
+        let stream = match self.nhc_stream_clone(sh) {
+            Some(s) => s,
+            None => return Ok(TValue::VInt(2)),
+        };
+        let sd = match how {
+            0 => NhcShutdown::Read,
+            1 => NhcShutdown::Write,
+            _ => NhcShutdown::Both,
+        };
+        match stream.shutdown(sd) {
+            Ok(()) => Ok(TValue::VInt(0)),
+            Err(_) => Ok(TValue::VInt(6)),
+        }
+    }
+
+    pub fn nhc_tcp_close_arm(&mut self, name: &str,
+                         args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let h = self.nhc_ai(name, args, 0)?;
+        let mut g = NHC.lock();
+        let removed = if name == sa_base::__INTERN_1032 {
+            g.streams.remove(&(self.nhc_id, h)).is_some()
+        } else {
+            g.listeners.remove(&(self.nhc_id, h)).is_some()
+        };
+        if removed {
+            Ok(self.nhc_fallible(0, 0))
+        } else {
+            Ok(self.nhc_fallible(2, 0))
+        }
+    }
+
+    pub fn nhc_tcp_legacy_rw_arm(&mut self, name: &str,
+                             args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        let mut stream = match self.nhc_stream_clone(sh) {
+            Some(s) => s,
+            None => return Ok(TValue::VInt(-2)),
+        };
+        if name == sa_base::__INTERN_289 {
+            let cap = self.nhc_ai(name, args, 2)?;
+            if cap < 0 || cap > 67108864 {
+                return Ok(TValue::VInt(-6));
+            }
+            let mut buf: Vec<u8> = vec![0u8; cap as usize];
+            match stream.peek(&mut buf) {
+                Ok(n) => {
+                    if n > 0 {
+                        self.nhc_copyin(
+                            name, args, 1, &buf[..n].to_vec())?;
+                    }
+                    Ok(TValue::VInt(n as i64))
+                }
+                Err(_) => Ok(TValue::VInt(-6)),
+            }
+        } else {
+            let data = match self.nhc_bytes(name, args, 1, 2) {
+                Ok(v) => v,
+                Err(_) => return Ok(TValue::VInt(-6)),
+            };
+            match stream.write(&data) {
+                Ok(n) => Ok(TValue::VInt(n as i64)),
+                Err(_) => Ok(TValue::VInt(-6)),
+            }
+        }
+    }
+
+    pub fn nhc_tcp_peer_legacy_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        let stream = match self.nhc_stream_clone(sh) {
+            Some(s) => s,
+            None => return Ok(TValue::VInt(2)),
+        };
+        match stream.peer_addr() {
+            Ok(a) => {
+                let host = format!("{}", a.ip());
+                let na = nhc_addr_of_sockaddr(&a, &host);
+                let ah = self.nhc_alloc_addr(na);
+                Ok(TValue::VInt(ah))
+            }
+            Err(_) => Ok(TValue::VInt(6)),
+        }
+    }
+
+    // ---- udp ----
+    pub fn nhc_udp_bind_arm(&mut self, name: &str,
+                        args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        self.nhc_store(name, args, 3, PrimType::U64, 0)?;
+        let na = match self.nhc_bind_addr(name, args) {
+            Ok(Some(a)) => a,
+            _ => return Ok(TValue::VInt(6)),
+        };
+        let sa = match nhc_sockaddr(&na) {
+            Some(s) => s,
+            None => return Ok(TValue::VInt(6)),
+        };
+        match UdpSocket::bind(sa) {
+            Ok(u) => {
+                let h = self.fs_next;
+                self.fs_next += 1;
+                {
+                    let mut g = NHC.lock();
+                    g.udps.insert((self.nhc_id, h), u);
+                }
+                self.nhc_store(name, args, 3, PrimType::U64, h)?;
+                Ok(TValue::VInt(0))
+            }
+            Err(e) => Ok(TValue::VInt(nhc_fs_err(&e))),
+        }
+    }
+
+    pub fn nhc_udp_send_to_arm(&mut self, name: &str,
+                           args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        let udp = match self.nhc_udp_clone(sh) {
+            Some(u) => u,
+            None => return Ok(TValue::VInt(2)),
+        };
+        let (na, out_idx) =
+            if name == sa_base::__INTERN_345 {
+                let ah = self.nhc_ai(name, args, 3)?;
+                match self.nhc_get_addr(ah) {
+                    Some(a) => (a, 4usize),
+                    None => return Ok(TValue::VInt(2)),
+                }
+            } else {
+                let host = match self.nhc_bytes(name, args, 3, 4) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(6)),
+                };
+                let port = self.nhc_ai(name, args, 5)?;
+                match nhc_resolve(&host, port) {
+                    Some(a) => (a, 6usize),
+                    None => return Ok(TValue::VInt(6)),
+                }
+            };
+        let sa = match nhc_sockaddr(&na) {
+            Some(s) => s,
+            None => return Ok(TValue::VInt(6)),
+        };
+        let data = match self.nhc_bytes(name, args, 1, 2) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(6)),
+        };
+        match udp.send_to(&data, sa) {
+            Ok(n) => {
+                self.nhc_store(name, args, out_idx, PrimType::U64,
+                               n as i64)?;
+                Ok(TValue::VInt(0))
+            }
+            Err(_) => Ok(TValue::VInt(6)),
+        }
+    }
+
+    pub fn nhc_udp_recv_from_arm(&mut self, name: &str,
+                             args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        let cap = self.nhc_ai(name, args, 2)?;
+        let udp = match self.nhc_udp_clone(sh) {
+            Some(u) => u,
+            None => return Ok(TValue::VInt(2)),
+        };
+        if cap < 0 || cap > 67108864 {
+            return Ok(TValue::VInt(6));
+        }
+        let mut buf: Vec<u8> = vec![0u8; cap as usize];
+        let got = if name == sa_base::__INTERN_993 {
+            udp.peek_from(&mut buf)
+        } else {
+            udp.recv_from(&mut buf)
+        };
+        match got {
+            Ok((n, peer)) => {
+                if n > 0 {
+                    self.nhc_copyin(
+                        name, args, 1, &buf[..n].to_vec())?;
+                }
+                self.nhc_store(name, args, 3, PrimType::U64,
+                               n as i64)?;
+                let host = format!("{}", peer.ip());
+                let na = nhc_addr_of_sockaddr(&peer, &host);
+                let ah = self.nhc_alloc_addr(na);
+                self.nhc_store(name, args, 4, PrimType::U64, ah)?;
+                Ok(TValue::VInt(0))
+            }
+            Err(_) => Ok(TValue::VInt(6)),
+        }
+    }
+
+    pub fn nhc_udp_connect_arm(&mut self, name: &str,
+                           args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        let udp = match self.nhc_udp_clone(sh) {
+            Some(u) => u,
+            None => return Ok(TValue::VInt(2)),
+        };
+        let na = if name == sa_base::__INTERN_344 {
+            let ah = self.nhc_ai(name, args, 1)?;
+            match self.nhc_get_addr(ah) {
+                Some(a) => a,
+                None => return Ok(TValue::VInt(2)),
+            }
+        } else {
+            let host = match self.nhc_bytes(name, args, 1, 2) {
+                Ok(v) => v,
+                Err(_) => return Ok(TValue::VInt(6)),
+            };
+            let port = self.nhc_ai(name, args, 3)?;
+            match nhc_resolve(&host, port) {
+                Some(a) => a,
+                None => return Ok(TValue::VInt(6)),
+            }
+        };
+        let sa = match nhc_sockaddr(&na) {
+            Some(s) => s,
+            None => return Ok(TValue::VInt(6)),
+        };
+        match udp.connect(sa) {
+            Ok(()) => Ok(TValue::VInt(0)),
+            Err(_) => Ok(TValue::VInt(6)),
+        }
+    }
+
+    pub fn nhc_udp_send_arm(&mut self, name: &str,
+                        args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        let udp = match self.nhc_udp_clone(sh) {
+            Some(u) => u,
+            None => return Ok(TValue::VInt(2)),
+        };
+        let data = match self.nhc_bytes(name, args, 1, 2) {
+            Ok(v) => v,
+            Err(_) => return Ok(TValue::VInt(6)),
+        };
+        match udp.send(&data) {
+            Ok(n) => {
+                self.nhc_store(name, args, 3, PrimType::U64,
+                               n as i64)?;
+                Ok(TValue::VInt(0))
+            }
+            Err(_) => Ok(TValue::VInt(6)),
+        }
+    }
+
+    pub fn nhc_udp_recv_arm(&mut self, name: &str,
+                        args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let sh = self.nhc_ai(name, args, 0)?;
+        let cap = self.nhc_ai(name, args, 2)?;
+        let udp = match self.nhc_udp_clone(sh) {
+            Some(u) => u,
+            None => return Ok(TValue::VInt(2)),
+        };
+        if cap < 0 || cap > 67108864 {
+            return Ok(TValue::VInt(6));
+        }
+        let mut buf: Vec<u8> = vec![0u8; cap as usize];
+        let got = if name == sa_base::__INTERN_1280 {
+            udp.peek(&mut buf)
+        } else {
+            udp.recv(&mut buf)
+        };
+        match got {
+            Ok(n) => {
+                if n > 0 {
+                    self.nhc_copyin(
+                        name, args, 1, &buf[..n].to_vec())?;
+                }
+                self.nhc_store(name, args, 3, PrimType::U64,
+                               n as i64)?;
+                Ok(TValue::VInt(0))
+            }
+            Err(_) => Ok(TValue::VInt(6)),
+        }
+    }
+
+    pub fn nhc_udp_bind_legacy_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let na = match self.nhc_bind_addr(name, args) {
+            Ok(Some(a)) => a,
+            _ => return Ok(TValue::VInt(6)),
+        };
+        let sa = match nhc_sockaddr(&na) {
+            Some(s) => s,
+            None => return Ok(TValue::VInt(6)),
+        };
+        match UdpSocket::bind(sa) {
+            Ok(u) => {
+                let h = self.fs_next;
+                self.fs_next += 1;
+                {
+                    let mut g = NHC.lock();
+                    g.udps.insert((self.nhc_id, h), u);
+                }
+                Ok(TValue::VInt(h))
+            }
+            Err(e) => Ok(TValue::VInt(nhc_fs_err(&e))),
+        }
+    }
+}

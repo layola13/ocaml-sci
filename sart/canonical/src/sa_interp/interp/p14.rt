@@ -1,0 +1,893 @@
+// sart round17 line5 regen: sa_interp::interp piece 14/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+    pub fn toml_parse_scalar_token(&mut self, p: &TomlParser,
+                               token: &Vec<u8>)
+        -> Result<i64, Vec<u8>> {
+        if *token == bs(sa_base::__INTERN_120) || *token == bs(sa_base::__INTERN_87) {
+            let v = self.tnew(4);
+            self.tpool[v as usize].b = *token == bs(sa_base::__INTERN_120);
+            return Ok(v);
+        }
+        let cat = toml_validate_scalar(token);
+        if cat == 0 {
+            return Err(self.toml_fail(p, false,
+                                      &bs(sa_base::__INTERN_860)));
+        }
+        if cat == 3 {
+            let v = self.tnew(5);
+            self.tpool[v as usize].s = token.clone();
+            return Ok(v);
+        }
+        if token.len() > 128 {
+            return Err(self.toml_fail(p, false,
+                                      &bs(sa_base::__INTERN_860)));
+        }
+        let mut cleaned: Vec<u8> = Vec::new();
+        let mut i: usize = 0;
+        while i < token.len() {
+            if token[i] != 95 { cleaned.push(token[i]); }
+            i += 1;
+        }
+        if cat == 1 {
+            match toml_parse_int_token(&cleaned) {
+                Some(iv) => {
+                    let v = self.tnew(2);
+                    self.tpool[v as usize].i = iv;
+                    Ok(v)
+                }
+                None => Err(self.toml_fail(p, false,
+                                           &bs(sa_base::__INTERN_860))),
+            }
+        } else {
+            match toml_parse_float_token(&cleaned) {
+                Some(fv) => {
+                    let v = self.tnew(3);
+                    self.tpool[v as usize].f = fv;
+                    Ok(v)
+                }
+                None => Err(self.toml_fail(p, false,
+                                           &bs(sa_base::__INTERN_860))),
+            }
+        }
+    }
+
+    pub fn toml_parse_value(&mut self, p: &mut TomlParser)
+        -> Result<i64, Vec<u8>> {
+        self.toml_skip_inline_ws(p);
+        let c = match self.toml_peek(p) {
+            None => return Err(self.toml_fail(p, false,
+                                              &bs(sa_base::__INTERN_2111))),
+            Some(c) => c,
+        };
+        if c == 34 {
+            let s = if self.toml_starts_with(p, &bs("\"\"\"")) {
+                p.pos += 3;
+                self.toml_parse_basic_string(p, true)?
+            } else {
+                p.pos += 1;
+                self.toml_parse_basic_string(p, false)?
+            };
+            let v = self.tnew(1);
+            self.tpool[v as usize].s = s;
+            Ok(v)
+        } else if c == 39 {
+            let s = if self.toml_starts_with(p, &bs("'''")) {
+                p.pos += 3;
+                self.toml_parse_literal_string(p, true)?
+            } else {
+                p.pos += 1;
+                self.toml_parse_literal_string(p, false)?
+            };
+            let v = self.tnew(1);
+            self.tpool[v as usize].s = s;
+            Ok(v)
+        } else if c == 91 {
+            p.pos += 1;
+            let v = self.tnew(6);
+            loop {
+                self.toml_skip_trivia(p);
+                if self.toml_peek(p) == Some(93) {
+                    p.pos += 1;
+                    break;
+                }
+                let item = self.toml_parse_value(p)?;
+                self.tpool[v as usize].a.push(item);
+                self.toml_skip_trivia(p);
+                if self.toml_peek(p) == Some(44) {
+                    p.pos += 1;
+                } else if self.toml_peek(p) == Some(93) {
+                    p.pos += 1;
+                    break;
+                } else {
+                    return Err(self.toml_fail(
+                        p, false, &bs("expected ',' or ']' in array")));
+                }
+            }
+            Ok(v)
+        } else if c == 123 {
+            p.pos += 1;
+            let table = self.tnew_table(3);
+            loop {
+                self.toml_skip_inline_ws(p);
+                if self.toml_peek(p) == Some(125) {
+                    p.pos += 1;
+                    break;
+                }
+                self.toml_parse_keyval_into(p, table)?;
+                self.toml_skip_inline_ws(p);
+                if self.toml_peek(p) == Some(44) {
+                    p.pos += 1;
+                } else if self.toml_peek(p) == Some(125) {
+                    p.pos += 1;
+                    break;
+                } else {
+                    return Err(self.toml_fail(
+                        p, false,
+                        &bs("expected ',' or '}' in inline table")));
+                }
+            }
+            Ok(table)
+        } else {
+            let token = self.toml_parse_bare_token(p);
+            if token.is_empty() {
+                return Err(self.toml_fail(p, false,
+                                          &bs(sa_base::__INTERN_2111)));
+            }
+            // offset datetime with space instead of 'T'
+            let looks_dt = (token.len() >= 5
+                && is_digit_b(token[0]) && is_digit_b(token[1])
+                && is_digit_b(token[2]) && is_digit_b(token[3])
+                && token[4] == 45)
+                || (token.len() >= 5 && is_digit_b(token[0])
+                    && is_digit_b(token[1]) && token[2] == 58);
+            if looks_dt && token.len() >= 10
+                && self.toml_peek(p) == Some(32) {
+                p.pos += 1;
+                let tail_start = p.pos;
+                while p.pos < p.src.len() as i64 {
+                    let w = p.src[p.pos as usize];
+                    if w != 32 && w != 9 && w != 10 && w != 44
+                        && w != 93 && w != 125 && w != 35 {
+                        p.pos += 1;
+                    } else {
+                        break;
+                    }
+                }
+                let tail = bsub(&p.src, tail_start, p.pos);
+                if tail.len() >= 5 && is_digit_b(tail[0])
+                    && is_digit_b(tail[1]) && tail[2] == 58 {
+                    let mut text = token.clone();
+                    text.push(84);
+                    bextend(&mut text, &tail);
+                    // original does not validate the joined form
+                    let v = self.tnew(5);
+                    self.tpool[v as usize].s = text;
+                    return Ok(v);
+                } else {
+                    p.pos = tail_start - 1;
+                }
+            }
+            self.toml_parse_scalar_token(p, &token)
+        }
+    }
+
+    pub fn toml_parse_keyval_into(&mut self, p: &mut TomlParser,
+                              table: i64) -> Result<(), Vec<u8>> {
+        let segs = self.toml_parse_dotted_key(p)?;
+        self.toml_skip_inline_ws(p);
+        if self.toml_peek(p) != Some(61) {
+            return Err(self.toml_fail(p, false, &bs("expected '='")));
+        }
+        p.pos += 1;
+        let value = self.toml_parse_value(p)?;
+        let parent_segs = bsub_segs(&segs, 0, segs.len() as i64 - 1);
+        let parent = self.toml_navigate(p, table, &parent_segs, 1)?;
+        let last = segs[segs.len() - 1].clone();
+        self.toml_insert_value(p, parent, &last, value)
+    }
+
+    pub fn toml_parse_header(&mut self, p: &mut TomlParser, root: i64)
+        -> Result<i64, Vec<u8>> {
+        p.pos += 1;
+        let mut is_array = false;
+        if self.toml_peek(p) == Some(91) {
+            is_array = true;
+            p.pos += 1;
+        }
+        let segs = self.toml_parse_dotted_key(p)?;
+        self.toml_skip_inline_ws(p);
+        if self.toml_peek(p) != Some(93) {
+            return Err(self.toml_fail(p, false, &bs("expected ']'")));
+        }
+        p.pos += 1;
+        if is_array {
+            if self.toml_peek(p) != Some(93) {
+                return Err(self.toml_fail(p, false,
+                                          &bs("expected ']]'")));
+            }
+            p.pos += 1;
+        }
+        self.toml_expect_eol(p)?;
+        let parent_segs = bsub_segs(&segs, 0, segs.len() as i64 - 1);
+        let parent = self.toml_navigate(p, root, &parent_segs, 0)?;
+        let last = segs[segs.len() - 1].clone();
+        if is_array {
+            match self.ttab_get(parent, &last) {
+                Some(entry) => {
+                    let node = self.tpool[entry as usize].clone();
+                    if node.kind != 6 || !node.aot {
+                        return Err(self.toml_fail(
+                            p, false,
+                            &bs("array table conflicts with existing value")));
+                    }
+                    let t = self.tnew_table(2);
+                    self.tpool[t as usize].header = true;
+                    self.tpool[entry as usize].a.push(t);
+                    Ok(t)
+                }
+                None => {
+                    let t = self.tnew_table(2);
+                    self.tpool[t as usize].header = true;
+                    let arr = self.tnew(6);
+                    self.tpool[arr as usize].aot = true;
+                    self.tpool[arr as usize].a.push(t);
+                    self.toml_insert_value(p, parent, &last, arr)?;
+                    Ok(t)
+                }
+            }
+        } else {
+            match self.ttab_get(parent, &last) {
+                Some(entry) => {
+                    let node = self.tpool[entry as usize].clone();
+                    if node.kind != 7 {
+                        return Err(self.toml_fail(
+                            p, false,
+                            &bs("table header conflicts with existing value")));
+                    }
+                    if node.created != 0 || node.header {
+                        return Err(self.toml_fail(p, true, &last));
+                    }
+                    self.tpool[entry as usize].created = 2;
+                    self.tpool[entry as usize].header = true;
+                    Ok(entry)
+                }
+                None => {
+                    let t = self.tnew_table(2);
+                    self.tpool[t as usize].header = true;
+                    self.toml_insert_value(p, parent, &last, t)?;
+                    Ok(t)
+                }
+            }
+        }
+    }
+
+    pub fn toml_parse_document(&mut self, src: &Vec<u8>)
+        -> Result<i64, Vec<u8>> {
+        let mut p = TomlParser { src: src.clone(), pos: 0 };
+        let root = self.tnew_table(2);
+        self.tpool[root as usize].header = true;
+        let mut current = root;
+        loop {
+            self.toml_skip_trivia(&mut p);
+            if p.pos >= p.src.len() as i64 { break; }
+            if self.toml_peek(&p) == Some(91) {
+                current = self.toml_parse_header(&mut p, root)?;
+            } else {
+                self.toml_parse_keyval_into(&mut p, current)?;
+                self.toml_expect_eol(&mut p)?;
+            }
+        }
+        Ok(root)
+    }
+
+    pub fn toml_resolve(&self, root: i64, path: &Vec<u8>) -> Option<i64> {
+        let segs = toml_split_path(path);
+        if segs.is_empty() { return None; }
+        let mut current_table: Option<i64> = Some(root);
+        let mut current: Option<i64> = None;
+        let mut i: usize = 0;
+        while i < segs.len() {
+            match current_table {
+                Some(t) => {
+                    match self.ttab_get(t, &segs[i]) {
+                        Some(v) => current = Some(v),
+                        None => return None,
+                    }
+                }
+                None => {
+                    match current {
+                        Some(v)
+                            if self.tpool[v as usize].kind == 6 => {
+                            match toml_parse_index(&segs[i]) {
+                                Some(idx)
+                                    if idx >= 0
+                                        && idx < self.tpool[v as usize]
+                                            .a.len() as i64 => {
+                                    current = Some(
+                                        self.tpool[v as usize]
+                                            .a[idx as usize]);
+                                }
+                                _ => return None,
+                            }
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+            current_table = match current {
+                Some(v) if self.tpool[v as usize].kind == 7 => Some(v),
+                _ => None,
+            };
+            i += 1;
+        }
+        current
+    }
+
+    // toml write side (2818-3102); walk result: (status, table)
+    // status 0 ok, 1 not_found, 2 invalid
+    pub fn toml_walk_parent(&mut self, root: i64,
+                        segs: &Vec<Vec<u8>>, create: bool)
+        -> (i64, i64) {
+        let mut table = root;
+        let n = segs.len() as i64;
+        let mut i: i64 = 0;
+        while i < n {
+            let seg = segs[i as usize].clone();
+            match self.ttab_get(table, &seg) {
+                None => {
+                    if !create {
+                        return (1, table);
+                    }
+                    let t = self.tnew_table(1);
+                    self.tpool[table as usize].tab.push((seg, t));
+                    table = t;
+                    i += 1;
+                }
+                Some(entry) => {
+                    let node = self.tpool[entry as usize].clone();
+                    if node.kind == 6 && i + 1 < n {
+                        match toml_parse_index(&segs[(i + 1) as usize]) {
+                            Some(idx)
+                                if idx >= 0
+                                    && idx < node.a.len() as i64 => {
+                                let elem = node.a[idx as usize];
+                                if self.tpool[elem as usize].kind != 7 {
+                                    return (2, table);
+                                }
+                                table = elem;
+                                i += 2;
+                            }
+                            _ => return (2, table),
+                        }
+                    } else if node.kind == 7 {
+                        table = entry;
+                        i += 1;
+                    } else {
+                        return (2, table);
+                    }
+                }
+            }
+        }
+        (0, table)
+    }
+
+    pub fn toml_set_value(&mut self, root: i64, path: &Vec<u8>,
+                      value: i64) -> i64 {
+        let segs = toml_split_path(path);
+        if segs.is_empty() { return 1; }
+        let parent_segs = bsub_segs(&segs, 0, segs.len() as i64 - 1);
+        let (st, _) = self.toml_walk_parent(root, &parent_segs, false);
+        if st == 2 { return 1; }
+        let (st2, parent) =
+            self.toml_walk_parent(root, &parent_segs, true);
+        if st2 != 0 { return 1; }
+        let key = segs[segs.len() - 1].clone();
+        self.ttab_set(parent, key, value);
+        0
+    }
+
+    pub fn toml_push_value(&mut self, root: i64, path: &Vec<u8>,
+                       value: i64, is_table: bool) -> i64 {
+        let segs = toml_split_path(path);
+        if segs.is_empty() { return 1; }
+        let blocked = match self.toml_resolve(root, path) {
+            Some(existing) => {
+                let node = &self.tpool[existing as usize];
+                node.kind != 6 || (node.aot && !is_table)
+            }
+            None => false,
+        };
+        if blocked { return 1; }
+        let parent_segs = bsub_segs(&segs, 0, segs.len() as i64 - 1);
+        let (st, _) = self.toml_walk_parent(root, &parent_segs, false);
+        if st == 2 { return 1; }
+        let (st2, parent) =
+            self.toml_walk_parent(root, &parent_segs, true);
+        if st2 != 0 { return 1; }
+        let key = segs[segs.len() - 1].clone();
+        match self.ttab_get(parent, &key) {
+            Some(arr) => {
+                self.tpool[arr as usize].a.push(value);
+            }
+            None => {
+                let arr = self.tnew(6);
+                self.tpool[arr as usize].aot = is_table;
+                self.tpool[arr as usize].a.push(value);
+                self.tpool[parent as usize].tab.push((key, arr));
+            }
+        }
+        0
+    }
+
+    pub fn toml_remove_at(&mut self, root: i64, path: &Vec<u8>) -> i64 {
+        let segs = toml_split_path(path);
+        if segs.is_empty() { return 1; }
+        let n = segs.len() as i64;
+        let mut table = root;
+        let mut i: i64 = 0;
+        while i + 1 < n {
+            let seg = segs[i as usize].clone();
+            match self.ttab_get(table, &seg) {
+                None => return 3,
+                Some(entry) => {
+                    let node = self.tpool[entry as usize].clone();
+                    if node.kind == 7 {
+                        table = entry;
+                        i += 1;
+                    } else if node.kind == 6 {
+                        match toml_parse_index(&segs[(i + 1) as usize]) {
+                            Some(idx)
+                                if idx >= 0
+                                    && idx < node.a.len() as i64 => {
+                                if i + 2 == n {
+                                    self.tpool[entry as usize].a
+                                        .remove(idx as usize);
+                                    return 0;
+                                }
+                                let elem = node.a[idx as usize];
+                                if self.tpool[elem as usize].kind != 7 {
+                                    return 3;
+                                }
+                                table = elem;
+                                i += 2;
+                            }
+                            _ => return 3,
+                        }
+                    } else {
+                        return 3;
+                    }
+                }
+            }
+        }
+        let key = segs[segs.len() - 1].clone();
+        if self.ttab_remove(table, &key) { 0 } else { 3 }
+    }
+
+    pub fn toml_write_value(&self, buf: &mut Vec<u8>, idx: i64) {
+        let node = self.tpool[idx as usize].clone();
+        match node.kind {
+            1 => {
+                buf.push(34);
+                toml_write_escaped(buf, &node.s);
+                buf.push(34);
+            }
+            5 => bextend(buf, &node.s),
+            2 => bextend(buf, &format!("{}", node.i).into_bytes()),
+            3 => toml_write_float(buf, node.f),
+            4 => bextend(buf,
+                         &bs(if node.b { sa_base::__INTERN_120 } else { sa_base::__INTERN_87 })),
+            6 => {
+                buf.push(91);
+                let mut i: usize = 0;
+                while i < node.a.len() {
+                    if i > 0 { bextend(buf, &bs(sa_base::__INTERN_85)); }
+                    self.toml_write_value(buf, node.a[i]);
+                    i += 1;
+                }
+                buf.push(93);
+            }
+            7 => {
+                buf.push(123);
+                let mut i: usize = 0;
+                while i < node.tab.len() {
+                    if i > 0 { buf.push(44); }
+                    buf.push(32);
+                    toml_write_key(buf, &node.tab[i].0);
+                    bextend(buf, &bs(" = "));
+                    self.toml_write_value(buf, node.tab[i].1);
+                    i += 1;
+                }
+                if !node.tab.is_empty() { buf.push(32); }
+                buf.push(125);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn toml_write_table(&self, buf: &mut Vec<u8>, table: i64,
+                        prefix: &Vec<u8>) {
+        let node = self.tpool[table as usize].clone();
+        let mut i: usize = 0;
+        while i < node.tab.len() {
+            let (k, v) = &node.tab[i];
+            let child = &self.tpool[*v as usize];
+            if child.kind != 7 && !(child.kind == 6 && child.aot) {
+                toml_write_key(buf, k);
+                bextend(buf, &bs(" = "));
+                self.toml_write_value(buf, *v);
+                buf.push(10);
+            }
+            i += 1;
+        }
+        let mut j: usize = 0;
+        while j < node.tab.len() {
+            let (k, v) = &node.tab[j];
+            if self.tpool[*v as usize].kind == 7 {
+                let pfx = toml_child_prefix(prefix, k);
+                buf.push(91);
+                bextend(buf, &pfx);
+                bextend(buf, &bs("]\n"));
+                self.toml_write_table(buf, *v, &pfx);
+            }
+            j += 1;
+        }
+        let mut q: usize = 0;
+        while q < node.tab.len() {
+            let (k, v) = &node.tab[q];
+            let child = self.tpool[*v as usize].clone();
+            if child.kind == 6 && child.aot {
+                let pfx = toml_child_prefix(prefix, k);
+                let mut e: usize = 0;
+                while e < child.a.len() {
+                    let elem = child.a[e];
+                    if self.tpool[elem as usize].kind == 7 {
+                        bextend(buf, &bs("[["));
+                        bextend(buf, &pfx);
+                        bextend(buf, &bs("]]\n"));
+                        self.toml_write_table(buf, elem, &pfx);
+                    }
+                    e += 1;
+                }
+            }
+            q += 1;
+        }
+    }
+
+    pub fn toml_stringify_doc(&self, root: i64) -> Vec<u8> {
+        let mut buf: Vec<u8> = Vec::new();
+        self.toml_write_table(&mut buf, root, &Vec::new());
+        buf
+    }
+}
+
+pub fn bsub_segs(segs: &Vec<Vec<u8>>, a: i64, b: i64) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut i = a;
+    while i < b && i < segs.len() as i64 {
+        if i >= 0 { out.push(segs[i as usize].clone()); }
+        i += 1;
+    }
+    out
+}
+
+pub fn toml_is_bare_key(key: &Vec<u8>) -> bool {
+    if key.is_empty() { return false; }
+    let mut i: usize = 0;
+    while i < key.len() {
+        let c = key[i];
+        if !((c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+             || is_digit_b(c) || c == 95 || c == 45) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn toml_write_escaped(buf: &mut Vec<u8>, s: &Vec<u8>) {
+    let hexd = bs("0123456789ABCDEF");
+    let mut i: usize = 0;
+    while i < s.len() {
+        let c = s[i];
+        match c {
+            34 => bextend(buf, &bs(sa_base::__INTERN_1918)),
+            92 => bextend(buf, &bs(sa_base::__INTERN_1919)),
+            8 => bextend(buf, &bs("\\b")),
+            9 => bextend(buf, &bs(sa_base::__INTERN_2000)),
+            10 => bextend(buf, &bs(sa_base::__INTERN_1998)),
+            12 => bextend(buf, &bs("\\f")),
+            13 => bextend(buf, &bs(sa_base::__INTERN_1999)),
+            _ => {
+                if c < 0x20 || c == 0x7F {
+                    bextend(buf, &bs("\\u00"));
+                    buf.push(hexd[((c >> 4) & 15) as usize]);
+                    buf.push(hexd[(c & 15) as usize]);
+                } else {
+                    buf.push(c);
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
+pub fn toml_write_key(buf: &mut Vec<u8>, key: &Vec<u8>) {
+    if toml_is_bare_key(key) {
+        bextend(buf, key);
+    } else {
+        buf.push(34);
+        toml_write_escaped(buf, key);
+        buf.push(34);
+    }
+}
+
+pub fn toml_write_float(buf: &mut Vec<u8>, v: f64) {
+    if v.is_nan() {
+        bextend(buf, &bs(sa_base::__INTERN_1928));
+    } else if v == f64::INFINITY {
+        bextend(buf, &bs(sa_base::__INTERN_2063));
+    } else if v == f64::NEG_INFINITY {
+        bextend(buf, &bs(sa_base::__INTERN_1992));
+    } else {
+        match json_f64_text(v) {
+            Some(text) => {
+                let has_dot = bcontains(&text, 46)
+                    || bcontains(&text, 101) || bcontains(&text, 69);
+                bextend(buf, &text);
+                if !has_dot { bextend(buf, &bs(".0")); }
+            }
+            None => bextend(buf, &bs(sa_base::__INTERN_1928)),
+        }
+    }
+}
+
+pub fn toml_child_prefix(prefix: &Vec<u8>, key: &Vec<u8>) -> Vec<u8> {
+    let mut buf: Vec<u8> = Vec::new();
+    toml_write_key(&mut buf, key);
+    if prefix.is_empty() {
+        buf
+    } else {
+        let mut out = prefix.clone();
+        out.push(46);
+        bextend(&mut out, &buf);
+        out
+    }
+}
+
+// ---- yaml (3103-5160) ----
+
+pub fn y_fail_at(line: i64, col: i64, msg: &str) -> Vec<u8> {
+    format!("yaml: syntax error ({}) at line {}, col {}", msg, line, col)
+        .into_bytes()
+}
+
+pub fn y_fail_unsupported(line: i64, col: i64, msg: &str) -> Vec<u8> {
+    format!("yaml: unsupported ({}) at line {}, col {}", msg, line, col)
+        .into_bytes()
+}
+
+pub fn y_rtrim(s: &Vec<u8>) -> Vec<u8> {
+    let mut e = s.len() as i64;
+    while e > 0 {
+        let c = s[(e - 1) as usize];
+        if c == 32 || c == 9 || c == 13 {
+            e -= 1;
+        } else {
+            break;
+        }
+    }
+    bsub(s, 0, e)
+}
+
+pub fn y_trim(s: &Vec<u8>) -> Vec<u8> {
+    let n = s.len() as i64;
+    let mut i: i64 = 0;
+    while i < n && (s[i as usize] == 32 || s[i as usize] == 9) {
+        i += 1;
+    }
+    y_rtrim(&bsub(s, i, n))
+}
+
+pub fn y_is_blank(s: &Vec<u8>) -> bool {
+    let mut i: usize = 0;
+    while i < s.len() {
+        if s[i] != 32 && s[i] != 9 { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn y_is_comment(s: &Vec<u8>) -> bool {
+    let n = s.len();
+    let mut i: usize = 0;
+    while i < n && (s[i] == 32 || s[i] == 9) { i += 1; }
+    i < n && s[i] == 35
+}
+
+pub fn y_strip_comment(s: &Vec<u8>) -> Vec<u8> {
+    let n = s.len() as i64;
+    let mut i: i64 = 0;
+    let mut quote: u8 = 0;
+    while i < n {
+        let c = s[i as usize];
+        if quote == 39 {
+            if c == 39 {
+                if i + 1 < n && s[(i + 1) as usize] == 39 {
+                    i += 2;
+                } else {
+                    quote = 0;
+                    i += 1;
+                }
+            } else {
+                i += 1;
+            }
+        } else if quote == 34 {
+            if c == 92 {
+                i += 2;
+            } else {
+                if c == 34 { quote = 0; }
+                i += 1;
+            }
+        } else if c == 35
+            && (i == 0 || s[(i - 1) as usize] == 32
+                || s[(i - 1) as usize] == 9) {
+            return y_rtrim(&bsub(s, 0, i));
+        } else {
+            if (c == 39 || c == 34)
+                && (i == 0 || s[(i - 1) as usize] == 32
+                    || s[(i - 1) as usize] == 9
+                    || s[(i - 1) as usize] == 58
+                    || s[(i - 1) as usize] == 91
+                    || s[(i - 1) as usize] == 123
+                    || s[(i - 1) as usize] == 44) {
+                quote = c;
+            }
+            i += 1;
+        }
+    }
+    y_rtrim(s)
+}
+
+#[derive(Clone, Drop)]
+pub struct YCursor {
+    pub buf: Vec<u8>,
+    pub i: i64,
+    pub line: i64,
+    pub col: i64,
+}
+
+pub fn y_peek(cur: &YCursor) -> Option<u8> {
+    if cur.i < cur.buf.len() as i64 {
+        Some(cur.buf[cur.i as usize])
+    } else {
+        None
+    }
+}
+
+pub fn y_peek_at(cur: &YCursor, off: i64) -> Option<u8> {
+    let j = cur.i + off;
+    if j < cur.buf.len() as i64 {
+        Some(cur.buf[j as usize])
+    } else {
+        None
+    }
+}
+
+pub fn y_bump(cur: &mut YCursor) -> Option<u8> {
+    match y_peek(cur) {
+        None => None,
+        Some(c) => {
+            cur.i += 1;
+            if c == 10 {
+                cur.line += 1;
+                cur.col = 1;
+            } else {
+                cur.col += 1;
+            }
+            Some(c)
+        }
+    }
+}
+
+pub fn y_consume_newline_run(cur: &mut YCursor) -> i64 {
+    let mut n: i64 = 0;
+    while y_peek(cur) == Some(10) {
+        y_bump(cur);
+        n += 1;
+        while y_peek(cur) == Some(32) || y_peek(cur) == Some(9) {
+            y_bump(cur);
+        }
+    }
+    n
+}
+
+pub fn y_append_folded(buf: &mut Vec<u8>, newlines: i64) {
+    if newlines <= 1 {
+        buf.push(32);
+    } else {
+        let mut k: i64 = 1;
+        while k < newlines {
+            buf.push(10);
+            k += 1;
+        }
+    }
+}
+
+pub fn y_spaces_before_newline(cur: &YCursor) -> bool {
+    let n = cur.buf.len() as i64;
+    let mut j = cur.i;
+    while j < n && (cur.buf[j as usize] == 32
+                    || cur.buf[j as usize] == 9) {
+        j += 1;
+    }
+    j < n && cur.buf[j as usize] == 10
+}
+
+// Err(()) = Yaml_unterminated; Err(msg) via YErr::Msg
+#[derive(Clone, Drop)]
+pub enum YErr {
+    Unterminated,
+    Msg(Vec<u8>),
+}
+
+pub fn y_parse_single(cur: &mut YCursor) -> Result<Vec<u8>, YErr> {
+    y_bump(cur);
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        match y_peek(cur) {
+            None => return Err(YErr::Unterminated),
+            Some(39) => {
+                if y_peek_at(cur, 1) == Some(39) {
+                    y_bump(cur);
+                    y_bump(cur);
+                    buf.push(39);
+                } else {
+                    y_bump(cur);
+                    return Ok(buf);
+                }
+            }
+            Some(10) => {
+                let n = y_consume_newline_run(cur);
+                let next = y_peek(cur);
+                if next.is_some() && next != Some(39) && !buf.is_empty() {
+                    y_append_folded(&mut buf, n);
+                }
+            }
+            Some(c) if (c == 32 || c == 9)
+                && y_spaces_before_newline(cur) => {
+                while y_peek(cur) == Some(32)
+                    || y_peek(cur) == Some(9) {
+                    y_bump(cur);
+                }
+            }
+            Some(c) => {
+                buf.push(c);
+                y_bump(cur);
+            }
+        }
+    }
+}
+
+pub fn y_append_codepoint(buf: &mut Vec<u8>, cp: i64, line: i64, col: i64)
+    -> Result<(), YErr> {
+    if cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) {
+        return Err(YErr::Msg(y_fail_at(
+            line, col,
+            "escape sequence is not a valid unicode codepoint")));
+    }
+    add_utf8(buf, cp);
+    Ok(())
+}

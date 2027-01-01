@@ -1,0 +1,655 @@
+// sart round17 line5 regen: sa_emit::emit_function piece 3/8
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
+// label_dirty dataflow (4339-4476)
+pub fn compute_label_dirty(pre: &mut Pre, m: &Module, fsig: &FuncSig,
+                           opts: &EmitOpts, pins: &Vec<(String, String)>,
+                           insts: &Vec<Instruction>, lo: i64, hi: i64)
+    -> HashMap<String, i64> {
+    let mut label_dirty: HashMap<String, i64> = HashMap::new();
+    if pins.len() == 0 { return label_dirty; }
+    let mut pin_bit: HashMap<String, i64> = HashMap::new();
+    let mut i: usize = 0;
+    while i < pins.len() {
+        pin_bit.insert(pins[i].0.clone(), 1i64 << (i as i64));
+        i += 1;
+    }
+    let mut label_idx: HashMap<String, i64> = HashMap::new();
+    let mut j = lo;
+    while j < hi {
+        match &insts[j as usize].body {
+            Body::Label(l) => { label_idx.insert(l.clone(), j); }
+            _ => {}
+        }
+        j += 1;
+    }
+    let n = hi - lo;
+    let mut in_mask: Vec<i64> = vec![0i64; n as usize];
+    let mut param_bits: i64 = 0;
+    let mut pi: usize = 0;
+    while pi < fsig.params.len() {
+        param_bits |= bit_of(&pin_bit, &fsig.params[pi].pname);
+        pi += 1;
+    }
+    if n > 0 { in_mask[0] = param_bits; }
+    let mut in_queue: Vec<bool> = vec![false; n as usize];
+    let mut enqueued: Vec<bool> = vec![false; n as usize];
+    let mut queue: Vec<i64> = Vec::new(); // OCaml list ref: push=cons, pop=hd
+    if n > 0 { push_q(&mut queue, &mut in_queue, &mut enqueued, lo, hi, lo); }
+    while queue.len() > 0 {
+        let cur = queue.pop().unwrap(); // round9t6: LIFO, was remove(0)
+        in_queue[(cur - lo) as usize] = false;
+        let out = transfer(pre, m, opts, &pin_bit, insts, lo, hi, cur,
+                           in_mask[(cur - lo) as usize]);
+        let mut succs: Vec<i64> = Vec::new();
+        match &insts[cur as usize].body {
+            Body::Jmp(l) => succ_label(&label_idx, l, &mut succs),
+            Body::Br { then_label, else_label, .. } => {
+                succ_label(&label_idx, then_label, &mut succs);
+                succ_label(&label_idx, else_label, &mut succs);
+                succs.push(cur + 1);
+            }
+            Body::Br_null { null_label, notnull_label, .. } => {
+                succ_label(&label_idx, null_label, &mut succs);
+                succ_label(&label_idx, notnull_label, &mut succs);
+                succs.push(cur + 1);
+            }
+            Body::Return(_) => {}
+            Body::Early_return => {}
+            Body::Panic(_) => {}
+            Body::Panic_msg { .. } => {}
+            _ => succs.push(cur + 1),
+        }
+        let mut si: usize = 0;
+        while si < succs.len() {
+            let s = succs[si];
+            if s >= lo && s < hi {
+                let merged = in_mask[(s - lo) as usize] | out;
+                if merged != in_mask[(s - lo) as usize] {
+                    in_mask[(s - lo) as usize] = merged;
+                    push_q(&mut queue, &mut in_queue, &mut enqueued, lo, hi, s);
+                } else if !enqueued[(s - lo) as usize] {
+                    push_q(&mut queue, &mut in_queue, &mut enqueued, lo, hi, s);
+                }
+            }
+            si += 1;
+        }
+    }
+    for (l, i) in label_idx.iter() {
+        label_dirty.insert(l.clone(), in_mask[(*i - lo) as usize]);
+    }
+    label_dirty
+}
+pub fn bit_of(pin_bit: &HashMap<String, i64>, name: &str) -> i64 {
+    match pin_bit.get(name) { Some(b) => *b, None => 0 }
+}
+pub fn push_q(queue: &mut Vec<i64>, in_queue: &mut Vec<bool>,
+          enqueued: &mut Vec<bool>, lo: i64, hi: i64, i: i64) {
+    if i >= lo && i < hi && !in_queue[(i - lo) as usize] {
+        in_queue[(i - lo) as usize] = true;
+        enqueued[(i - lo) as usize] = true;
+        queue.push(i); // round9t6: LIFO top at end, was insert(0)
+    }
+}
+pub fn succ_label(label_idx: &HashMap<String, i64>, l: &str, succs: &mut Vec<i64>) {
+    match label_idx.get(l) { Some(j) => succs.push(*j), None => {} }
+}
+pub fn transfer(pre: &mut Pre, m: &Module, opts: &EmitOpts,
+            pin_bit: &HashMap<String, i64>, insts: &Vec<Instruction>,
+            lo: i64, hi: i64, i: i64, mask: i64) -> i64 {
+    match &insts[i as usize].body {
+        Body::Call { dst, func, args } => {
+            let f = func.clone();
+            let (_fa, _rt, _l, preserve) = callee_info(pre, m, opts, &f);
+            let dst_bit = match dst { Some(d) => bit_of(pin_bit, d), None => 0 };
+            if opts.modify_inline && f == sa_base::__INTERN_1514
+                && dst.is_none() && args.len() == 3 {
+                mask
+            } else if f == sa_base::__INTERN_770 && dst.is_some()
+                && alloc_st_selected_for(pre, opts, lo, hi, i, args)
+                && alloc_st_callee_ok(pre, m, opts) {
+                mask | dst_bit
+            } else if opts.flush_elide && preserve { mask | dst_bit }
+            else { dst_bit }
+        }
+        Body::Call_indirect { dst, .. } => {
+            let dst_bit = match dst { Some(d) => bit_of(pin_bit, d), None => 0 };
+            if opts.flush_elide && opts.cs_preserve_all { mask | dst_bit } else { dst_bit }
+        }
+        Body::Alloc { dst, stack, .. } => {
+            if *stack || opts.flush_elide { mask | bit_of(pin_bit, dst) }
+            else { bit_of(pin_bit, dst) }
+        }
+        Body::Try_op { dst, .. } => {
+            if opts.flush_elide { mask | bit_of(pin_bit, dst) } else { bit_of(pin_bit, dst) }
+        }
+        Body::Try_bare(_) => if opts.flush_elide { mask } else { 0 },
+        Body::Load { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Atomic_load { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Atomic_rmw { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Borrow { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Assign { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Op { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Ptr_add { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Raw_cast { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Assume_safe { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Assume_borrow { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Rdtsc(dst) => mask | bit_of(pin_bit, dst),
+        Body::Cmpxchg { dst, ok, .. } => {
+            mask | bit_of(pin_bit, dst)
+                | match ok { Some(o) => bit_of(pin_bit, o), None => 0 }
+        }
+        _ => mask,
+    }
+}
+pub fn alloc_st_selected_for(pre: &Pre, opts: &EmitOpts, lo: i64, hi: i64,
+                         i: i64, args: &Vec<CallArg>) -> bool {
+    match alloc_st_shape(args) {
+        Some((n, _tag)) =>
+            alloc_st_selected(opts, &pre.loop_bonus, lo, hi - lo, i, n).is_some(),
+        None => false,
+    }
+}
+pub fn alloc_st_callee_ok(pre: &mut Pre, m: &Module, opts: &EmitOpts) -> bool {
+    let (fallible, ret_ty, _l, _p) = callee_info(pre, m, opts, sa_base::__INTERN_770);
+    !fallible && ret_ty != PrimType::F32 && ret_ty != PrimType::F64
+        && ret_ty != PrimType::Void
+}
+
+// SA_SLOT_SHARE (4477-4577)
+pub fn maybe_slot_share(pre: &mut Pre, fsig: &FuncSig, opts: &EmitOpts,
+                        insts: &Vec<Instruction>, lo: i64, hi: i64) {
+    if !opts.slot_share || hi <= lo { return; }
+    let mut names: Vec<String> = Vec::new();
+    for (n, info) in pre.sa.reg_info.iter() {
+        if info.slot != "" { names.push(n.clone()); }
+    }
+    if names.len() <= 16 { return; }
+    let mut ok = true;
+    let mut blk: HashMap<String, i64> = HashMap::new();
+    let mut b: i64 = 0;
+    let mut i = lo;
+    while i < hi {
+        match &insts[i as usize].body {
+            Body::Label(_) => b += 1,
+            Body::Native(_) => ok = false,
+            Body::Va_op { .. } => ok = false,
+            _ => {}
+        }
+        let (reads, writes) = inst_reads_writes(&insts[i as usize]);
+        let mut ri: usize = 0;
+        while ri < reads.len() {
+            let same = match blk.get(&reads[ri]) { Some(x) => *x == b, None => false };
+            if !same { blk.insert(reads[ri].clone(), -1); }
+            ri += 1;
+        }
+        let mut wi: usize = 0;
+        while wi < writes.len() {
+            match blk.get(&writes[wi]) {
+                None => { blk.insert(writes[wi].clone(), b); }
+                Some(x) => { if *x != b { blk.insert(writes[wi].clone(), -1); } }
+            }
+            wi += 1;
+        }
+        match &insts[i as usize].body {
+            Body::Br { .. } => b += 1, Body::Br_null { .. } => b += 1,
+            Body::Jmp(_) => b += 1, Body::Return(_) => b += 1,
+            Body::Early_return => b += 1, Body::Panic(_) => b += 1,
+            Body::Panic_msg { .. } => b += 1, Body::Try_op { .. } => b += 1,
+            Body::Try_bare(_) => b += 1, _ => {}
+        }
+        i += 1;
+    }
+    if !ok { return; }
+    let mut groups: HashMap<i64, Vec<(i64, String)>> = HashMap::new();
+    let mut others: Vec<(i64, String)> = Vec::new();
+    let mut ni: usize = 0;
+    while ni < names.len() {
+        let n = names[ni].clone();
+        let (pin, score) = {
+            let info = info_of(&mut pre.sa, &n);
+            (info.pin.clone(), info.uses + info.br_uses + info.defs + info.loop_bonus)
+        };
+        let mut is_param = false;
+        let mut pi: usize = 0;
+        while pi < fsig.params.len() {
+            if fsig.params[pi].pname == n { is_param = true; }
+            pi += 1;
+        }
+        let fallible = match &pre.fallible_payload {
+            Some(t) => t.contains_key(&n), None => false,
+        };
+        let local = match blk.get(&n) { Some(x) if *x >= 0 => Some(*x), _ => None };
+        match local {
+            Some(bk) if pin == "" && !is_param && !has_nul(&n) && !fallible => {
+                match groups.get_mut(&bk) {
+                    Some(l) => l.push((score, n)),
+                    None => { groups.insert(bk, vec![(score, n)]); }
+                }
+            }
+            _ => others.push((score, n)),
+        }
+        ni += 1;
+    }
+    if groups.len() == 0 { return; }
+    let mut pool_score: HashMap<i64, i64> = HashMap::new();
+    let mut members: HashMap<String, i64> = HashMap::new();
+    let mut pool_n: i64 = 0;
+    for (_bk, l0) in groups.iter() {
+        let mut l = l0.clone();
+        l.sort_by(|x, y| if x.0 != y.0 { y.0.cmp(&x.0) } else { x.1.cmp(&y.1) });
+        let mut k: usize = 0;
+        while k < l.len() {
+            let prev = match pool_score.get(&(k as i64)) { Some(v) => *v, None => 0 };
+            pool_score.insert(k as i64, prev + l[k].0);
+            members.insert(l[k].1.clone(), k as i64);
+            if (k as i64) + 1 > pool_n { pool_n = (k as i64) + 1; }
+            k += 1;
+        }
+    }
+    // items: (score, is_pool, reg_name, pool_k)
+    let mut items: Vec<(i64, bool, String, i64)> = Vec::new();
+    let mut oi: usize = 0;
+    while oi < others.len() {
+        items.push((others[oi].0, false, others[oi].1.clone(), 0));
+        oi += 1;
+    }
+    let mut k: i64 = 0;
+    while k < pool_n {
+        let sc = match pool_score.get(&k) { Some(v) => *v, None => 0 };
+        items.push((sc, true, String::from(""), k));
+        k += 1;
+    }
+    items.sort_by(|x, y| if x.0 != y.0 { y.0.cmp(&x.0) }
+        else { item_key(x).cmp(&item_key(y)) });
+    let mut pool_slot: HashMap<i64, String> = HashMap::new();
+    let mut idx: usize = 0;
+    while idx < items.len() {
+        let s = format!("[rbp{}]", -8 * ((idx as i64) + 1));
+        if items[idx].1 { pool_slot.insert(items[idx].3, s); }
+        else {
+            let n = items[idx].2.clone();
+            info_of(&mut pre.sa, &n).slot = s;
+        }
+        idx += 1;
+    }
+    for (n, k) in members.iter() {
+        match pool_slot.get(k) {
+            Some(s) => { let ss = s.clone(); info_of(&mut pre.sa, n).slot = ss; }
+            None => {}
+        }
+    }
+}
+pub fn item_key(it: &(i64, bool, String, i64)) -> String {
+    if it.1 { format!("p{:08}", it.3) } else { String::from("r") + &it.2 }
+}
+
+// ---- main-loop helpers (4616-4801) ----
+pub fn next_label_mem(insts: &Vec<Instruction>, hi: i64, j: i64, target: &str) -> bool {
+    let mut k = j;
+    while k < hi {
+        match &insts[k as usize].body {
+            Body::Label(l) => { if l == target { return true; } }
+            _ => return false,
+        }
+        k += 1;
+    }
+    false
+}
+pub fn emit_cond_jump(ctx: &mut FnCtx, insts: &Vec<Instruction>, hi: i64,
+                      cc: &str, then_label: &str, else_label: &str, after: i64) {
+    if next_label_mem(insts, hi, after, else_label) {
+        jump_cc(ctx, cc, then_label);
+    } else if next_label_mem(insts, hi, after, then_label) {
+        jump_cc(ctx, invert_cc(cc), else_label);
+    } else {
+        jump_cc(ctx, cc, then_label);
+        out_add_string(&mut ctx.buf, sa_base::__INTERN_90);
+        add_local_label(ctx, else_label);
+        out_add_char(&mut ctx.buf, '\n');
+    }
+}
+pub fn jump_cc(ctx: &mut FnCtx, cc: &str, label: &str) {
+    out_add_string(&mut ctx.buf, "    j");
+    out_add_string(&mut ctx.buf, cc);
+    out_add_char(&mut ctx.buf, ' ');
+    add_local_label(ctx, label);
+    out_add_char(&mut ctx.buf, '\n');
+}
+pub fn clear_outline_this(opts: &EmitOpts, loop_bonus: &Vec<i64>, lo: i64,
+                          n_insts: i64, j: i64) -> bool {
+    match opts.clear_outline {
+        0 => false,
+        1 => true,
+        mode => {
+            let in_loop = loop_bonus.len() > 0 && loop_bonus[(j - lo) as usize] > 0;
+            if mode == 3 { !in_loop } else { !(in_loop && n_insts <= 64) }
+        }
+    }
+}
+pub fn clear_call(ctx: &FnCtx, suffix: &str) -> String {
+    String::from(sa_base::__INTERN_1053)
+        + if ctx.object_mode { sa_base::__INTERN_2196 } else { ".Lsa" }
+        + "_clear_outline" + suffix
+}
+// cmp_dead_after (4682-4745); label index cache passed explicitly.
+pub fn cmp_dead_after(cache: &mut Option<HashMap<String, i64>>,
+                      insts: &Vec<Instruction>, lo: i64, hi: i64,
+                      br_idx: i64, dst: &str) -> bool {
+    if cache.is_none() {
+        let mut t: HashMap<String, i64> = HashMap::new();
+        let mut k = lo;
+        while k < hi {
+            match &insts[k as usize].body {
+                Body::Label(l) => { t.insert(l.clone(), k); }
+                _ => {}
+            }
+            k += 1;
+        }
+        *cache = Some(t);
+    }
+    // round9t6: borrow cache (was whole-HashMap clone per call)
+    let empty_idx: HashMap<String, i64> = HashMap::new();
+    let label_idx = match cache.as_ref() { Some(t) => t, None => &empty_idx };
+    let mut seen: HashMap<i64, bool> = HashMap::new();
+    let mut stack = succs_of(label_idx, insts, hi, br_idx);
+    let mut visited: i64 = 0;
+    let mut dead = true;
+    while stack.len() > 0 && dead {
+        let i = stack[0];
+        stack.remove(0);
+        if !seen.contains_key(&i) {
+            seen.insert(i, true);
+            visited += 1;
+            if visited > 2048 { dead = false; }
+            else {
+                match &insts[i as usize].body {
+                    Body::Native(_) => dead = false,
+                    Body::Release(_) => {
+                        let mut s = succs_of(label_idx, insts, hi, i);
+                        s.append(&mut stack); stack = s;
+                    }
+                    Body::Move_inst(_) => {
+                        let mut s = succs_of(label_idx, insts, hi, i);
+                        s.append(&mut stack); stack = s;
+                    }
+                    _ => {
+                        let (rs, ws) = inst_reads_writes(&insts[i as usize]);
+                        if str_mem(&rs, dst) { dead = false; }
+                        else if !str_mem(&ws, dst) {
+                            let mut s = succs_of(label_idx, insts, hi, i);
+                            s.append(&mut stack); stack = s;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    dead
+}
+pub fn succs_of(label_idx: &HashMap<String, i64>, insts: &Vec<Instruction>,
+            hi: i64, i: i64) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec::new();
+    match &insts[i as usize].body {
+        Body::Jmp(l) => succ_label(label_idx, l, &mut out),
+        Body::Br { then_label, else_label, .. } => {
+            succ_label(label_idx, then_label, &mut out);
+            succ_label(label_idx, else_label, &mut out);
+        }
+        Body::Br_null { null_label, notnull_label, .. } => {
+            succ_label(label_idx, null_label, &mut out);
+            succ_label(label_idx, notnull_label, &mut out);
+        }
+        Body::Return(_) => {}
+        Body::Early_return => {}
+        Body::Panic(_) => {}
+        Body::Panic_msg { .. } => {}
+        _ => { if i + 1 < hi { out.push(i + 1); } }
+    }
+    out
+}
+// pending indexed pointer (4746-4801): (base, idx, base_reg, scale, idx_reg)
+pub type PendingIdx = HashMap<String, (String, String, String, i64, String)>;
+pub fn resolve_pending_regs(ctx: &mut FnCtx, base: &str, idx: &str,
+                            base_reg: &str, idx_reg: &str, imm32_on: bool)
+    -> (String, String) {
+    let br = if base_reg != "" {
+        pin_operand(ctx, base);
+        String::from(base_reg)
+    } else {
+        let v = Value::Reg(String::from(base));
+        load_op(ctx, sa_base::__INTERN_17, &v, imm32_on);
+        String::from(sa_base::__INTERN_17)
+    };
+    let ir = if idx_reg != "" {
+        pin_operand(ctx, idx);
+        String::from(idx_reg)
+    } else {
+        let v = Value::Reg(String::from(idx));
+        load_op(ctx, sa_base::__INTERN_69, &v, imm32_on);
+        String::from(sa_base::__INTERN_69)
+    };
+    (br, ir)
+}
+pub fn materialize_pending(ctx: &mut FnCtx, ptr: &str,
+                           e: &(String, String, String, i64, String),
+                           imm32_on: bool) {
+    let (base_reg, idx_reg) =
+        resolve_pending_regs(ctx, &e.0, &e.1, &e.2, &e.4, imm32_on);
+    let tail = String::from("+") + &idx_reg + "*" + &e.3.to_string() + "]";
+    emit4(ctx, sa_base::__INTERN_2081, &base_reg, &tail, "");
+    store_op(ctx, sa_base::__INTERN_17, ptr);
+    ctx.rax_cache = None;
+}
+pub fn flush_pending_all(ctx: &mut FnCtx, pending: &mut PendingIdx, imm32_on: bool) {
+    if pending.len() > 0 {
+        let mut entries: Vec<(String, (String, String, String, i64, String))> = Vec::new();
+        for (p, e) in pending.iter() { entries.push((p.clone(), e.clone())); }
+        pending.clear();
+        let mut i: usize = 0;
+        while i < entries.len() {
+            let (p, e) = entries[i].clone();
+            materialize_pending(ctx, &p, &e, imm32_on);
+            i += 1;
+        }
+    }
+}
+pub fn invalidate_pending(ctx: &mut FnCtx, pending: &mut PendingIdx,
+                          writes: &Vec<String>, imm32_on: bool) {
+    if pending.len() > 0 && writes.len() > 0 {
+        let mut doomed: Vec<(String, (String, String, String, i64, String))> = Vec::new();
+        for (p, e) in pending.iter() {
+            if str_mem(writes, p) || str_mem(writes, &e.0) || str_mem(writes, &e.1) {
+                doomed.push((p.clone(), e.clone()));
+            }
+        }
+        let mut i: usize = 0;
+        while i < doomed.len() {
+            let (p, e) = doomed[i].clone();
+            pending.remove(&p);
+            materialize_pending(ctx, &p, &e, imm32_on);
+            i += 1;
+        }
+    }
+}
+
+// ---- emit_function (3565-6288 subset) ----
+// Round7 thread2: head passes wired. Glue runs inline expansion
+// (3568-3576) + mem2reg/cse_copy/mirror_copy/index_disp/coalesce/
+// tmp_color/move_elide (3577-3610) in source order and passes the
+// result here: owned=None is the m.insts[lo..hi] range view,
+// Some(a) is the materialised 0-based array; ty_hints from opts.
+// Constprop_asm.transform (4092-4100) runs here after prescan,
+// with ty_of_reg/single/targets from prescan state, and the
+// removed_uses/removed_br_uses decrements (4116-4122) land before
+// alloc_roots/pins, as in the source.
+pub fn emit_function(m: &Module, fsig: &FuncSig,
+                     texts: HashMap<String, String>, opts: &EmitOpts,
+                     owned_in: Option<Vec<Instruction>>, lo_in: i64,
+                     hi_in: i64)
+                     -> (String, HashMap<String, String>,
+                         Vec<(i64, i64)>) {
+    let mut owned = owned_in;
+    let mut lo = lo_in;
+    let mut hi = hi_in;
+    let n_insts = hi - lo;
+    let mut pre = pre_new(n_insts, opts.constprop);
+    let (frame, stack_off) = {
+        let insts_ref = match &owned { Some(v) => v, None => &m.insts };
+        prescan(&mut pre, m, fsig, opts, insts_ref, lo, hi)
+    };
+    let loop_bonus = pre.loop_bonus.clone();
+    // constprop (4092-4122)
+    let cp = {
+        let insts_ref = match &owned { Some(v) => v, None => &m.insts };
+        if !opts.constprop
+            || !sa_opt::constprop_asm::has_seed(insts_ref, lo, hi) {
+            let empty: Vec<(String, PrimType)> = Vec::new();
+            sa_opt::constprop_asm::transform(&fsig.params,
+                fsig.return_fallible, &empty, None, None, false,
+                insts_ref, lo, hi)
+        } else {
+            let mut ty_map: Vec<(String, PrimType)> = Vec::new();
+            let mut single: Vec<String> = Vec::new();
+            for (name, info) in pre.sa.reg_info.iter() {
+                ty_map.push((name.clone(), info.ty));
+                if info.defs == 1 { single.push(name.clone()); }
+            }
+            let mut targets: Vec<String> = Vec::new();
+            for (l, _) in pre.jump_targets.iter() {
+                targets.push(l.clone());
+            }
+            sa_opt::constprop_asm::transform(&fsig.params,
+                fsig.return_fallible, &ty_map, Some(&single),
+                Some(&targets), opts.constprop, insts_ref, lo, hi)
+        }
+    };
+    match cp.insts {
+        Some(a) => { owned = Some(a); lo = cp.lo; hi = cp.hi; }
+        None => {}
+    }
+    let mut rui: usize = 0;
+    while rui < cp.removed_uses.len() {
+        match pre.sa.reg_info.get_mut(&cp.removed_uses[rui]) {
+            Some(info) => { info.uses -= 1; }
+            None => {}
+        }
+        rui += 1;
+    }
+    let mut rbi: usize = 0;
+    while rbi < cp.removed_br_uses.len() {
+        match pre.sa.reg_info.get_mut(&cp.removed_br_uses[rbi]) {
+            Some(info) => { info.br_uses -= 1; }
+            None => {}
+        }
+        rbi += 1;
+    }
+    let insts_owned = match owned {
+        Some(v) => Some(v),
+        None => None,
+    };
+    let insts = match &insts_owned {
+        Some(v) => v,
+        None => &m.insts,
+    };
+    let roots = alloc_roots(&pre, insts, lo, hi);
+    let pins = select_pins(&mut pre, m, fsig, opts, insts, lo, hi);
+    let label_dirty = compute_label_dirty(&mut pre, m, fsig, opts, &pins, insts, lo, hi);
+    maybe_slot_share(&mut pre, fsig, opts, insts, lo, hi);
+    let dyn_dsts = pre.dyn_stack_dsts.clone();
+    let reg_info = std::mem::replace(&mut pre.sa.reg_info, HashMap::new());
+    let mut ctx = make_ctx(fsig.clone(), reg_info, texts, pins.clone(), label_dirty, opts);
+    // prologue (4581-4615)
+    let label = fn_label_in(&opts.crate_namespace, fsig);
+    let glob = if ctx.object_mode { "    .weak " } else { "    .globl " };
+    emit2(&mut ctx, glob, &label);
+    emit3(&mut ctx, "    .type ", &label, ", @function");
+    emit2(&mut ctx, &label, ":");
+    if pins.len() % 2 == 1 { emit(&mut ctx, sa_base::__INTERN_2146); }
+    let mut i: usize = 0;
+    while i < pins.len() { let p = pins[i].1.clone(); emit2(&mut ctx, sa_base::__INTERN_1909, &p); i += 1; }
+    emit(&mut ctx, "    push rbp");
+    emit(&mut ctx, "    mov rbp, rsp");
+    emit_imm(&mut ctx, "    sub rsp, ", frame);
+    let mut di: usize = 0;
+    while di < dyn_dsts.len() {
+        let ptr_name = dyn_dsts[di].clone() + sa_base::__INTERN_1769;
+        let cap_name = dyn_dsts[di].clone() + sa_base::__INTERN_1768;
+        let s1 = slot_of(&ctx, &ptr_name);
+        let s2 = slot_of(&ctx, &cap_name);
+        emit(&mut ctx, &(String::from(sa_base::__INTERN_808) + &s1 + sa_base::__INTERN_1818));
+        emit(&mut ctx, &(String::from(sa_base::__INTERN_808) + &s2 + sa_base::__INTERN_1818));
+        di += 1;
+    }
+    let arg_regs: Vec<&'static str> = vec![sa_base::__INTERN_891, sa_base::__INTERN_1407, sa_base::__INTERN_680, sa_base::__INTERN_69, sa_base::__INTERN_1867, sa_base::__INTERN_1933];
+    let mut pi: usize = 0;
+    while pi < fsig.params.len() {
+        let pname = fsig.params[pi].pname.clone();
+        if pi < 6 {
+            store_op(&mut ctx, arg_regs[pi], &pname);
+        } else {
+            let off = 16 + 8 * ((pins.len() as i64) + ((pins.len() as i64) % 2))
+                + ((pi as i64) - 6) * 8;
+            emit_imm_sfx(&mut ctx, "    mov rax, [rbp + ", off, "]");
+            store_op(&mut ctx, sa_base::__INTERN_17, &pname);
+        }
+        pi += 1;
+    }
+    // main loop (4802-6280; round4: fused peepholes 4818-5354
+    // + Alloc arms 5355-5787 translated, see try_fused/emit_alloc)
+    let mut pending: PendingIdx = HashMap::new();
+    let mut cmp_cache: Option<HashMap<String, i64>> = None;
+    let mut zlabels: Option<Option<HashMap<String, i64>>> = None;
+    let mut idx = lo;
+    while idx < hi {
+        if emit_error_pending() { break; }
+        match &insts[idx as usize].body {
+            Body::Call { .. } => scan_reload_hint(&mut ctx, insts, idx + 1, hi),
+            Body::Call_indirect { .. } => scan_reload_hint(&mut ctx, insts, idx + 1, hi),
+            _ => {}
+        }
+        let flush_pending = match &insts[idx as usize].body {
+            Body::Label(_) => true, Body::Jmp(_) => true, Body::Br { .. } => true,
+            Body::Br_null { .. } => true, Body::Call { .. } => true,
+            Body::Call_indirect { .. } => true, Body::Return(_) => true,
+            Body::Early_return => true, Body::Try_op { .. } => true,
+            Body::Try_bare(_) => true, Body::Panic(_) => true,
+            Body::Panic_msg { .. } => true, Body::Native(_) => true,
+            Body::Va_op { .. } => true, _ => false,
+        };
+        if flush_pending { flush_pending_all(&mut ctx, &mut pending, opts.imm32_mov_on); }
+        match try_fused(&mut ctx, opts, &roots, insts, lo, hi, idx,
+                        &mut pending, &mut cmp_cache) {
+            Some(next) => { idx = next; }
+            None => {
+                dispatch(&mut ctx, &mut pre, m, fsig, opts, &roots, insts,
+                         lo, hi, idx, &stack_off, &loop_bonus, &mut zlabels);
+                idx += 1;
+            }
+        }
+    }
+    if !emit_error_pending() {
+        flush_pending_all(&mut ctx, &mut pending, opts.imm32_mov_on);
+    }
+    // epilogue (6281-6288)
+    let rl = ret_label(&ctx);
+    emit2(&mut ctx, &rl, ":");
+    emit(&mut ctx, "    leave");
+    let mut i = pins.len();
+    while i > 0 { i -= 1; let p = pins[i].1.clone(); emit2(&mut ctx, "    pop ", &p); }
+    if pins.len() % 2 == 1 { emit(&mut ctx, "    pop rcx"); }
+    emit(&mut ctx, sa_base::__INTERN_3);
+    let out = buf_text(&ctx);
+    let mut ra_areas: Vec<(i64, i64)> = Vec::new();
+    for (_dst, v) in stack_off.iter() {
+        ra_areas.push(*v);
+    }
+    (out, ctx.texts, ra_areas)
+}
+pub fn slot_of(ctx: &FnCtx, name: &str) -> String {
+    match ctx.reg_info.get(name) { Some(info) => info.slot.clone(), None => String::from("") }
+}

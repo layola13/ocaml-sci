@@ -1,0 +1,210 @@
+// sart round17 line5 regen: sa_interp::interp piece 24/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+#[derive(Clone, Drop)]
+pub struct NhcSReq {
+    pub conn: i64,
+    pub method: Vec<u8>,
+    pub path: Vec<u8>,
+    pub target: Vec<u8>,
+    pub headers: Vec<(Vec<u8>, Vec<u8>)>,
+    pub body: Vec<u8>,
+    pub keep: bool,
+    pub done: bool,
+    pub leftover: Vec<u8>,
+    pub srv: i64,
+}
+
+#[derive(Clone, Drop)]
+pub struct NhcSResp {
+    pub conn: i64,
+    pub status: i64,
+    pub chunked: bool,
+    pub sent: bool,
+    pub buf: Vec<u8>,
+    pub ended: bool,
+    pub ct: Option<Vec<u8>>,
+    pub headers: Vec<(Vec<u8>, Vec<u8>)>,
+    pub req: i64,
+    pub keep: bool,
+}
+
+pub struct NhcState {
+    pub next_iid: i64,
+    pub next_conn: i64,
+    pub listeners: HashMap<(i64, i64), TcpListener>,
+    pub streams: HashMap<(i64, i64), TcpStream>,
+    pub udps: HashMap<(i64, i64), UdpSocket>,
+    pub addrs: HashMap<(i64, i64), NhcAddr>,
+    pub addr_lists: HashMap<(i64, i64), (Vec<NhcAddr>, i64)>,
+    pub opts: HashMap<(i64, i64, String), i64>,
+    pub clients: HashMap<(i64, i64), Option<String>>,
+    pub creqs: HashMap<(i64, i64), NhcCReq>,
+    pub cresps: HashMap<(i64, i64), NhcCResp>,
+    pub readers: HashMap<(i64, i64), (i64, i64)>,
+    pub asyncs: HashMap<(i64, i64), Option<i64>>,
+    pub servers: HashMap<(i64, i64), NhcServer>,
+    pub sreqs: HashMap<(i64, i64), NhcSReq>,
+    pub sresps: HashMap<(i64, i64), NhcSResp>,
+    pub conns: HashMap<i64, TcpStream>,
+}
+
+pub static NHC: std::sync::LazyLock<std::sync::Mutex<NhcState>> =
+    std::sync::LazyLock::new(|| {
+        std::sync::Mutex::new(NhcState {
+            next_iid: 1,
+            next_conn: 1,
+            listeners: HashMap::new(),
+            streams: HashMap::new(),
+            udps: HashMap::new(),
+            addrs: HashMap::new(),
+            addr_lists: HashMap::new(),
+            opts: HashMap::new(),
+            clients: HashMap::new(),
+            creqs: HashMap::new(),
+            cresps: HashMap::new(),
+            readers: HashMap::new(),
+            asyncs: HashMap::new(),
+            servers: HashMap::new(),
+            sreqs: HashMap::new(),
+            sresps: HashMap::new(),
+            conns: HashMap::new(),
+        })
+    });
+
+pub fn nhc_next_iid() -> i64 {
+    let mut g = NHC.lock();
+    let id = g.next_iid;
+    g.next_iid += 1;
+    id
+}
+
+pub fn nhc_addr_host_text(na: &NhcAddr) -> String {
+    if na.v6 {
+        let base = nhc_format_ipv6_expanded(&na.ip);
+        if na.scope != 0 {
+            format!("{}%{}", base, na.scope)
+        } else {
+            base
+        }
+    } else {
+        format!("{}.{}.{}.{}", na.ip[0], na.ip[1], na.ip[2], na.ip[3])
+    }
+}
+
+pub fn nhc_sockaddr(na: &NhcAddr) -> Option<SocketAddr> {
+    if na.v6 {
+        let segs = nhc_ipv6_segs(&na.ip);
+        let ip = std::net::Ipv6Addr::new(
+            segs[0] as u16, segs[1] as u16, segs[2] as u16,
+            segs[3] as u16, segs[4] as u16, segs[5] as u16,
+            segs[6] as u16, segs[7] as u16);
+        Some(SocketAddr::V6(std::net::SocketAddrV6::new(
+            ip, na.port as u16, 0, na.scope as u32)))
+    } else if na.ip.len() == 4 {
+        Some(SocketAddr::V4(std::net::SocketAddrV4::new(
+            std::net::Ipv4Addr::new(
+                na.ip[0], na.ip[1], na.ip[2], na.ip[3]),
+            na.port as u16)))
+    } else {
+        None
+    }
+}
+
+pub fn nhc_addr_of_sockaddr(sa: &SocketAddr, host: &str) -> NhcAddr {
+    match sa {
+        SocketAddr::V4(a) => NhcAddr {
+            ip: a.ip().octets().to_vec(),
+            port: a.port() as i64,
+            v6: false,
+            scope: 0,
+            host: String::from(host),
+        },
+        SocketAddr::V6(a) => {
+            let segs = a.ip().segments();
+            let mut ip: Vec<u8> = Vec::new();
+            let mut i: usize = 0;
+            while i < 8 {
+                ip.push((segs[i] & 0xFF) as u8);
+                ip.push((segs[i] >> 8) as u8);
+                i += 1;
+            }
+            NhcAddr {
+                ip: ip,
+                port: a.port() as i64,
+                v6: true,
+                scope: a.scope_id() as i64,
+                host: String::from(host),
+            }
+        }
+    }
+}
+
+// net_resolve (interp.ml 11438): literal v4, literal scoped v6,
+// then getaddrinfo first result.
+pub fn nhc_resolve(host: &Vec<u8>, port: i64) -> Option<NhcAddr> {
+    if let Some(b4) = nhc_parse_ipv4(host) {
+        return Some(NhcAddr {
+            ip: b4, port: port, v6: false, scope: 0,
+            host: String::from_utf8_lossy(host).into_owned(),
+        });
+    }
+    if let Some((b16, scope)) = nhc_parse_ipv6_scoped(host) {
+        return Some(NhcAddr {
+            ip: b16, port: port, v6: true, scope: scope,
+            host: String::from_utf8_lossy(host).into_owned(),
+        });
+    }
+    let host_s = String::from_utf8_lossy(host).into_owned();
+    if port < 0 || port > 65535 {
+        return None;
+    }
+    // getaddrinfo order (original) sorts IPv6 first; rattle
+    // std ToSocketAddrs yields IPv4 first for localhost, so
+    // prefer the first v6 result when one exists.
+    match (host_s.as_str(), port as u16).to_socket_addrs() {
+        Ok(it) => {
+            let mut first: Option<SocketAddr> = None;
+            let mut first_v6: Option<SocketAddr> = None;
+            for sa in it {
+                if first.is_none() {
+                    first = Some(sa);
+                }
+                if sa.is_ipv6() && first_v6.is_none() {
+                    first_v6 = Some(sa);
+                }
+            }
+            match first_v6.or(first) {
+                Some(sa) => {
+                    Some(nhc_addr_of_sockaddr(&sa, &host_s))
+                }
+                None => None,
+            }
+        }
+        Err(_) => None,
+    }
+}
+
+pub fn nhc_fs_err(e: &std::io::Error) -> i64 {
+    // fs_err_code (interp.ml 7875) by errno class
+    match e.raw_os_error() {
+        Some(2) => 3,
+        Some(13) | Some(1) => 4,
+        Some(22) | Some(14) => 1,
+        Some(9) => 2,
+        Some(12) => 5,
+        Some(17) => 6,
+        _ => 6,
+    }
+}

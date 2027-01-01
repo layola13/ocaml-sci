@@ -1,0 +1,857 @@
+// sart round17 line5 regen: sa_emit::sa_regalloc piece 2/5
+use super::*;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+pub fn zero_pass(labels: &HashMap<String, i64>,
+             a: &mut Vec<Line>) -> Vec<Line> {
+    let n = a.len();
+    let mut out: Vec<Line> = Vec::new();
+    let mut i: usize = 0;
+    let mut xz = false;
+    while i < n {
+        let is_lea = a[i].tag == 1 && a[i].op == sa_base::__INTERN_1406
+            && a[i].ops.len() == 2 && a[i].ops[0] == sa_base::__INTERN_17
+            && info_of(&a[i])[1].o_slot_exact >= 0;
+        if is_lea {
+            let mut ks: Vec<i64> = Vec::new();
+            let mut j = i + 1;
+            while j < n {
+                match zero_off(&a[j]) {
+                    Some(k) => { ks.push(k); j += 1; }
+                    None => break,
+                }
+            }
+            let cnt = ks.len() as i64;
+            let mut contiguous = true;
+            let mut q: usize = 0;
+            while q < ks.len() {
+                if ks[q] != 8 * (q as i64) { contiguous = false; }
+                q += 1;
+            }
+            let mut sorted_uniq = ks.clone();
+            sorted_uniq.sort();
+            sorted_uniq.dedup();
+            let sparse = !contiguous
+                && !env_is(sa_base::__INTERN_2160, "0")
+                && (cnt >= 2 || (cnt == 1 && xmm15_zero()))
+                && ks.iter().all(|k| *k >= 0)
+                && sorted_uniq == ks;
+            if sparse {
+                out.push(a[i].clone());
+                if !xmm15_zero()
+                    && (!xz || env_is(sa_base::__INTERN_2098, "0")) {
+                    out.push(mk(sa_base::__INTERN_2076, ops2(sa_base::__INTERN_933, sa_base::__INTERN_933)));
+                }
+                xz = true;
+                let mut q: usize = 0;
+                while q < ks.len() {
+                    let k = ks[q];
+                    let mem = if k == 0 { String::from("[rax]") }
+                        else { format!("[rax+{}]", k) };
+                    if q + 1 < ks.len() && ks[q + 1] == k + 8 {
+                        out.push(mk(sa_base::__INTERN_1702, vec![mem,
+                                    String::from(sa_base::__INTERN_933)]));
+                        q += 2;
+                    } else {
+                        out.push(mk(sa_base::__INTERN_1860,
+                            vec![format!("qword ptr {}", mem),
+                                 String::from(sa_base::__INTERN_933)]));
+                        q += 1;
+                    }
+                }
+                i = j;
+                continue;
+            }
+            if cnt >= 2 && contiguous {
+                out.push(a[i].clone());
+                if !xmm15_zero()
+                    && (!xz || env_is(sa_base::__INTERN_2098, "0")) {
+                    out.push(mk(sa_base::__INTERN_2076, ops2(sa_base::__INTERN_933, sa_base::__INTERN_933)));
+                }
+                xz = true;
+                let mut k: i64 = 0;
+                while k + 16 <= 8 * cnt {
+                    let mem = if k == 0 { String::from("[rax]") }
+                        else { format!("[rax+{}]", k) };
+                    out.push(mk(sa_base::__INTERN_1702,
+                        vec![mem, String::from(sa_base::__INTERN_933)]));
+                    k += 16;
+                }
+                if k < 8 * cnt {
+                    if !env_is(sa_base::__INTERN_2160, "0") {
+                        out.push(mk(sa_base::__INTERN_1860,
+                            vec![format!("qword ptr [rax+{}]", k),
+                                 String::from(sa_base::__INTERN_933)]));
+                    } else {
+                        out.push(mk(sa_base::__INTERN_217,
+                            vec![format!("qword ptr [rax+{}]", k),
+                                 String::from("0")]));
+                    }
+                }
+                i = j;
+                continue;
+            }
+        }
+        // track + emit a[i]
+        if a[i].tag == 0 { xz = false; }
+        else if a[i].tag == 1 {
+            let (_, _, kind) = reg_rw(labels, &mut a[i]);
+            match kind {
+                Kind::KOk | Kind::KJmp(_) | Kind::KJcc(_) => {}
+                _ => xz = false,
+            }
+        }
+        out.push(a[i].clone());
+        i += 1;
+    }
+    out
+}
+
+// ---- candidate slots (690-713) ----
+#[derive(Drop)]
+pub struct Cand {
+    pub leas: HashMap<i64, bool>,
+    pub areas: Vec<(i64, i64)>,
+    pub memo: HashMap<i64, bool>,
+}
+pub fn make_cand(a: &Vec<Line>) -> Cand {
+    let mut leas: HashMap<i64, bool> = HashMap::new();
+    let mut i: usize = 0;
+    while i < a.len() {
+        if a[i].tag == 1 && a[i].op == sa_base::__INTERN_1406 && a[i].ops.len() == 2 {
+            let sl = info_of(&a[i])[1].o_slot;
+            if sl >= 0 { leas.insert(sl, true); }
+        }
+        i += 1;
+    }
+    Cand { leas, areas: areas(), memo: HashMap::new() }
+}
+pub fn cand_test(c: &mut Cand, s: i64) -> bool {
+    match c.memo.get(&s) {
+        Some(b) => *b,
+        None => {
+            let mut b = !c.leas.contains_key(&s);
+            let mut i: usize = 0;
+            while i < c.areas.len() {
+                let (off, sz) = c.areas[i];
+                if s <= off && s > off - sz { b = false; }
+                if s - 8 < off && s > off - sz { b = false; }
+                i += 1;
+            }
+            c.memo.insert(s, b);
+            b
+        }
+    }
+}
+
+// OCaml Hashtbl iteration order for int keys (promote/remat
+// slot fold): bucket = caml_hash(tagged int) & (nb-1), buckets
+// ascending, chains prepend, resize doubling when size > 2*nb
+// reinserting old buckets ascending chain tail-first. Verified
+// against ocaml 4.14 (create 32, incl. resize to 128).
+pub fn ocaml_int_hash(s: i64) -> u32 {
+    fn mix(h0: u32, k0: u32) -> u32 {
+        let mut k = k0.wrapping_mul(0xcc9e2d51);
+        k = k.rotate_left(15);
+        k = k.wrapping_mul(0x1b873593);
+        let mut h = h0 ^ k;
+        h = h.rotate_left(13);
+        h = h.wrapping_mul(5).wrapping_add(0xe6546b64);
+        h
+    }
+    let tagged = ((s << 1) | 1) as u32;
+    let mut h = mix(0, tagged);
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x85ebca6b);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0xc2b2ae35);
+    h ^= h >> 16;
+    h & 0x3fffffff
+}
+pub fn ocaml_fold_order(insertion: &Vec<i64>, create: usize) -> Vec<i64> {
+    let mut nb = create;
+    let mut buckets: Vec<Vec<i64>> = vec![Vec::new(); nb];
+    let mut size: usize = 0;
+    let mut i: usize = 0;
+    while i < insertion.len() {
+        let s = insertion[i];
+        let idx = (ocaml_int_hash(s) as usize) & (nb - 1);
+        buckets[idx].insert(0, s);
+        size += 1;
+        if size > 2 * nb {
+            let old = std::mem::replace(&mut buckets, Vec::new());
+            nb *= 2;
+            let mut nbk: Vec<Vec<i64>> = vec![Vec::new(); nb];
+            let mut ob: usize = 0;
+            while ob < old.len() {
+                let mut ci = old[ob].len();
+                while ci > 0 {
+                    ci -= 1;
+                    let e = old[ob][ci];
+                    let nidx = (ocaml_int_hash(e) as usize) & (nb - 1);
+                    nbk[nidx].insert(0, e);
+                }
+                ob += 1;
+            }
+            buckets = nbk;
+        }
+        i += 1;
+    }
+    let mut out: Vec<i64> = Vec::new();
+    let mut b: usize = 0;
+    while b < buckets.len() {
+        let mut ci: usize = 0;
+        while ci < buckets[b].len() { out.push(buckets[b][ci]); ci += 1; }
+        b += 1;
+    }
+    out
+}
+
+// ---- fwd_pass (715-773) ----
+pub fn fwd_pass(cand: &mut Cand, labels: &HashMap<String, i64>,
+            a: &mut Vec<Line>) -> Vec<Line> {
+    let mut fmap: HashMap<i64, i64> = HashMap::new();
+    let mut by_reg: Vec<Vec<i64>> = vec![Vec::new(); NFAM as usize];
+    let mut out: Vec<Line> = a.clone();
+    let mut drop: Vec<bool> = vec![false; a.len()];
+    let mut i: usize = 0;
+    while i < a.len() {
+        if a[i].tag == 0 {
+            fmap.clear();
+            by_reg = vec![Vec::new(); NFAM as usize];
+            i += 1; continue;
+        }
+        if a[i].tag == 2 { i += 1; continue; }
+        if a[i].op == sa_base::__INTERN_1062 {
+            fmap.clear();
+            by_reg = vec![Vec::new(); NFAM as usize];
+            i += 1; continue;
+        }
+        let info = info_of(&a[i]);
+        let op = a[i].op.clone();
+        let mut handled = false;
+        if op == sa_base::__INTERN_217 && a[i].ops.len() == 2
+            && full64_info(&info[0]) {
+            let s = info[1].o_slot_exact;
+            if s >= 0 && cand_test(cand, s) && fmap.contains_key(&s) {
+                let src = fmap[&s];
+                let df = info[0].o_fam;
+                if src == df { drop[i] = true; }
+                else {
+                    out[i] = mk(sa_base::__INTERN_217,
+                        vec![a[i].ops[0].clone(), fam_name(src, 0)]);
+                }
+                kill_reg(&mut fmap, &mut by_reg, df);
+                handled = true;
+            }
+        }
+        if !handled {
+            let (_, w, kind) = reg_rw(labels, &mut a[i]);
+            match kind {
+                Kind::KOk => {
+                    if !a[i].ops.is_empty() {
+                        let s = info[0].o_slot;
+                        if s >= 0 && op != sa_base::__INTERN_1508 && op != sa_base::__INTERN_800 {
+                            fmap.remove(&s);
+                        }
+                    }
+                    let mut f: i64 = 0;
+                    while f < NFAM {
+                        if w & bit(f) != 0 {
+                            kill_reg(&mut fmap, &mut by_reg, f);
+                        }
+                        f += 1;
+                    }
+                    if op == sa_base::__INTERN_217 && a[i].ops.len() == 2
+                        && full64_info(&info[1]) {
+                        let s = info[0].o_slot_exact;
+                        if s >= 0 && cand_test(cand, s) {
+                            let f = info[1].o_fam;
+                            fmap.insert(s, f);
+                            by_reg[f as usize].insert(0, s);
+                        }
+                    }
+                }
+                Kind::KCall if cs_preserve_all() => {
+                    let mut f: i64 = 0;
+                    while f < NFAM {
+                        if w & bit(f) != 0 || cs_fams() & bit(f) == 0 {
+                            kill_reg(&mut fmap, &mut by_reg, f);
+                        }
+                        f += 1;
+                    }
+                }
+                _ => {
+                    fmap.clear();
+                    by_reg = vec![Vec::new(); NFAM as usize];
+                }
+            }
+        }
+        i += 1;
+    }
+    let mut r: Vec<Line> = Vec::new();
+    i = 0;
+    while i < out.len() {
+        if !drop[i] { r.push(out[i].clone()); }
+        i += 1;
+    }
+    r
+}
+pub fn kill_reg(fmap: &mut HashMap<i64, i64>,
+            by_reg: &mut Vec<Vec<i64>>, f: i64) {
+    let lst = by_reg[f as usize].clone();
+    let mut i: usize = 0;
+    while i < lst.len() {
+        if fmap.get(&lst[i]) == Some(&f) { fmap.remove(&lst[i]); }
+        i += 1;
+    }
+    by_reg[f as usize] = Vec::new();
+}
+
+// ---- dse_pass (775-867) ----
+pub fn dse_pass(cand: &mut Cand, a: &mut Vec<Line>) -> Vec<Line> {
+    let labels = label_index(a);
+    let mut idx: HashMap<i64, i64> = HashMap::new();
+    let mut nsl: i64 = 0;
+    let n = a.len();
+    let mut kinds: Vec<Kind> = Vec::new();
+    let mut i: usize = 0;
+    while i < n {
+        kinds.push(reg_rw(&labels, &mut a[i]).2);
+        i += 1;
+    }
+    // per line (reads, writes, reads_all); ids in encounter order
+    let mut rw: Vec<(Vec<i64>, Vec<i64>, bool)> = Vec::new();
+    i = 0;
+    while i < n {
+        if a[i].tag == 1 {
+            let info = info_of(&a[i]);
+            let mut r: Vec<i64> = Vec::new();
+            let mut w: Vec<i64> = Vec::new();
+            let ra = !a[i].op.is_empty()
+                && a[i].op.as_bytes()[0] == b'j'
+                && !(a[i].ops.len() == 1
+                     && labels.contains_key(&a[i].ops[0]))
+                && !is_pk_jmp(&a[i].op, &a[i].ops);
+            let mut k: usize = 0;
+            while k < a[i].ops.len() {
+                let s = info[k].o_slot;
+                if s >= 0 && cand_test(cand, s) {
+                    let id = slot_id(&mut idx, &mut nsl, s);
+                    if k == 0 && a[i].op == sa_base::__INTERN_217
+                        && a[i].ops.len() == 2
+                        && (full64_info(&info[1]) || info[k].o_qword) {
+                        w.insert(0, id);
+                    } else { r.insert(0, id); }
+                }
+                k += 1;
+            }
+            let wf: Vec<i64> = w.iter().cloned()
+                .filter(|x| !r.contains(x)).collect();
+            rw.push((r, wf, ra));
+        } else { rw.push((Vec::new(), Vec::new(), false)); }
+        i += 1;
+    }
+    let ns = nsl;
+    if ns == 0 { return a.clone(); }
+    let nw = words_of(ns + 1);
+    let mut live: Vec<i64> = vec![0; n * nw];
+    let mut scratch: Vec<i64> = vec![0; nw];
+    let preds = preds_of(&labels, &kinds, n);
+    let mut inq: Vec<bool> = vec![true; n];
+    let mut stack: Vec<usize> = Vec::new();
+    i = 0;
+    while i < n { stack.push(i); i += 1; }
+    // OCaml stack = [n-1;...;0] hd first; pop() from this Vec
+    // (0..n-1 pushed) also yields n-1 first. Cons = push.
+    while !stack.is_empty() {
+        let i = match stack.pop() { Some(v) => v, None => 0 };
+        inq[i] = false;
+        let (r, w, ra) = rw[i].clone();
+        let mut k: usize = 0;
+        while k < nw { scratch[k] = 0; k += 1; }
+        if ra {
+            k = 0;
+            while k < nw { scratch[k] = -1; k += 1; }
+        } else {
+            let succ = succs(&labels, &kinds, i, n);
+            let mut si: usize = 0;
+            while si < succ.len() {
+                let base = succ[si] * nw;
+                k = 0;
+                while k < nw { scratch[k] |= live[base + k]; k += 1; }
+                si += 1;
+            }
+            let mut wi: usize = 0;
+            while wi < w.len() { bit_clr(&mut scratch, 0, w[wi]); wi += 1; }
+            let mut ri: usize = 0;
+            while ri < r.len() { bit_set(&mut scratch, 0, r[ri]); ri += 1; }
+        }
+        let base = i * nw;
+        let mut diff = false;
+        k = 0;
+        while k < nw {
+            if scratch[k] != live[base + k] { diff = true; }
+            k += 1;
+        }
+        if diff {
+            k = 0;
+            while k < nw { live[base + k] = scratch[k]; k += 1; }
+            let mut pi: usize = 0;
+            while pi < preds[i].len() {
+                let pr = preds[i][pi];
+                if !inq[pr] { inq[pr] = true; stack.push(pr); }
+                pi += 1;
+            }
+        }
+    }
+    let mut res: Vec<Line> = Vec::new();
+    i = 0;
+    while i < n {
+        let mut dead = false;
+        if a[i].tag == 1 && a[i].op == sa_base::__INTERN_217 && a[i].ops.len() == 2
+            && full64_info(&info_of(&a[i])[1]) {
+            let sl = info_of(&a[i])[0].o_slot_exact;
+            if sl >= 0 && cand_test(cand, sl) {
+                let id = slot_id(&mut idx, &mut nsl, sl);
+                dead = true;
+                let succ = succs(&labels, &kinds, i, n);
+                let mut si: usize = 0;
+                while si < succ.len() {
+                    if bit_mem(&live, succ[si] * nw, ns)
+                        || bit_mem(&live, succ[si] * nw, id) {
+                        dead = false;
+                    }
+                    si += 1;
+                }
+            }
+        }
+        if !dead { res.push(a[i].clone()); }
+        i += 1;
+    }
+    res
+}
+pub fn slot_id(idx: &mut HashMap<i64, i64>, nsl: &mut i64, s: i64) -> i64 {
+    match idx.get(&s) {
+        Some(i) => *i,
+        None => {
+            let i = *nsl;
+            idx.insert(s, i);
+            *nsl += 1;
+            i
+        }
+    }
+}
+
+// part C: reg_pass, retarget/far_retarget, frame_info,
+// cs_body_use, frame_pass (source 869-1146).
+pub fn reg_pass(labels: &HashMap<String, i64>,
+            a: &mut Vec<Line>) -> Vec<Line> {
+    let mut out: Vec<Line> = a.clone();
+    let mut copies: Vec<i64> = vec![-1; NFAM as usize];
+    let mut sub_mask: i64 = 0;
+    let mut i: usize = 0;
+    while i < a.len() {
+        if a[i].tag == 0 {
+            copies = vec![-1; NFAM as usize];
+            sub_mask = 0;
+            i += 1; continue;
+        }
+        if a[i].tag == 2 { i += 1; continue; }
+        let info = info_of(&a[i]);
+        let (_, w, kind) = reg_rw(labels, &mut a[i]);
+        let op = a[i].op.clone();
+        // l' = renamed line or a[i]
+        let mut lprime: Line = a[i].clone();
+        if kind == Kind::KOk && sub_mask != 0 {
+            let mut nops: Vec<String> = a[i].ops.clone();
+            let mut ch = false;
+            let mut k: usize = 0;
+            while k < a[i].ops.len() {
+                let skip = (k == 0 && !info[k].o_mem
+                            && op != sa_base::__INTERN_1508 && op != sa_base::__INTERN_800)
+                    || (str_mem(&vec![sa_base::__INTERN_2071, sa_base::__INTERN_2072, sa_base::__INTERN_2202, "rol",
+                                      "ror"], &op) && k == 1);
+                if !skip {
+                    match rename_regs(&a[i].ops[k], &info[k],
+                                      &copies, sub_mask) {
+                        Some(o2) => { nops[k] = o2; ch = true; }
+                        None => {}
+                    }
+                }
+                k += 1;
+            }
+            if ch {
+                let ni = ins_line(op.clone(), nops, None);
+                out[i] = ni.clone();
+                lprime = ni;
+            }
+        }
+        if kind != Kind::KOk {
+            copies = vec![-1; NFAM as usize];
+            sub_mask = 0;
+        } else {
+            let mut f: i64 = 0;
+            while f < NFAM {
+                if w & bit(f) != 0 {
+                    copies[f as usize] = -1;
+                    sub_mask &= !bit(f);
+                    let mut g: usize = 0;
+                    while g < copies.len() {
+                        if copies[g] == f {
+                            copies[g] = -1;
+                            sub_mask &= !bit(g as i64);
+                        }
+                        g += 1;
+                    }
+                }
+                f += 1;
+            }
+            if lprime.tag == 1 && lprime.op == sa_base::__INTERN_217
+                && lprime.ops.len() == 2
+                && lprime.ops[0] != lprime.ops[1] {
+                let info2 = info_of(&lprime);
+                if full64_info(&info2[0]) && full64_info(&info2[1]) {
+                    copies[info2[0].o_fam as usize] = info2[1].o_fam;
+                    sub_mask |= bit(info2[0].o_fam);
+                }
+            }
+        }
+        i += 1;
+    }
+    // dead register definitions
+    let labels2 = label_index(&out);
+    let (rw, kinds, live) = reg_live(&mut out, &labels2);
+    let n = out.len();
+    let mut res: Vec<Line> = Vec::new();
+    i = 0;
+    while i < n {
+        let mut dead = false;
+        if out[i].tag == 1 && is_mov_op(&out[i].op)
+            && out[i].ops.len() == 2
+            && !info_of(&out[i])[0].o_mem {
+            let (_, w, k) = rw[i].clone();
+            dead = (k == Kind::KOk && w != 0
+                    && w & (bit(F_RBP) | bit(F_RSP)) == 0
+                    && live_out_of(&labels2, &kinds, &live, i, n)
+                        & w == 0)
+                || (out[i].op == sa_base::__INTERN_217
+                    && out[i].ops[0] == out[i].ops[1]);
+        }
+        if !dead { res.push(out[i].clone()); }
+        i += 1;
+    }
+    res
+}
+
+// retarget candidate at i (adjacent form, 953-961)
+pub fn retarget_cand_at(a: &Vec<Line>, i: usize) -> Option<i64> {
+    if i + 1 >= a.len() { return None; }
+    let (l1, l2) = (&a[i], &a[i + 1]);
+    if l1.tag == 1 && l2.tag == 1 && is_mov_op(&l1.op)
+        && l1.ops.len() == 2 && l2.op == sa_base::__INTERN_217 && l2.ops.len() == 2
+        && l1.ops[0] == l2.ops[1] && l1.ops[0] != l2.ops[0]
+        && full64_info(&info_of(l1)[0])
+        && full64_info(&info_of(l2)[0]) {
+        return Some(info_of(l1)[0].o_fam);
+    }
+    None
+}
+pub fn retarget_pass(a: &mut Vec<Line>) -> Vec<Line> {
+    let mut a2: Vec<Line> =
+        if cs_preserve_all() && !env_is(sa_base::__INTERN_2052, "0") {
+            far_retarget(a)
+        } else { a.clone() };
+    let n = a2.len();
+    let mut any = false;
+    let mut i: usize = 0;
+    while i + 1 < n {
+        if retarget_cand_at(&a2, i).is_some() { any = true; }
+        i += 1;
+    }
+    if !any { return a2; }
+    let labels = label_index(&a2);
+    let (_, kinds, live) = reg_live(&mut a2, &labels);
+    let mut out: Vec<Line> = a2.clone();
+    let mut drop: Vec<bool> = vec![false; n];
+    i = 0;
+    while i + 1 < n {
+        // pattern on out[i] (possibly rewritten) + a2[i+1]
+        let hit = out[i].tag == 1 && a2[i + 1].tag == 1
+            && is_mov_op(&out[i].op) && out[i].ops.len() == 2
+            && a2[i + 1].op == sa_base::__INTERN_217 && a2[i + 1].ops.len() == 2
+            && !drop[i]
+            && out[i].ops[0] == a2[i + 1].ops[1]
+            && out[i].ops[0] != a2[i + 1].ops[0]
+            && full64_info(&info_of(&out[i])[0])
+            && full64_info(&info_of(&a2[i + 1])[0]);
+        if hit {
+            let fa = info_of(&out[i])[0].o_fam;
+            incr(&RETARGET_CAND);
+            if live_out_of(&labels, &kinds, &live, i + 1, n)
+                & bit(fa) == 0 {
+                incr(&RETARGET_DONE);
+                out[i] = mk(&out[i].op.clone(),
+                            vec![a2[i + 1].ops[0].clone(),
+                                 out[i].ops[1].clone()]);
+                drop[i + 1] = true;
+            }
+        }
+        i += 1;
+    }
+    let mut r: Vec<Line> = Vec::new();
+    i = 0;
+    while i < n {
+        if !drop[i] { r.push(out[i].clone()); }
+        i += 1;
+    }
+    r
+}
+pub fn far_retarget(a: &mut Vec<Line>) -> Vec<Line> {
+    let labels = label_index(a);
+    let (rw, kinds, live) = reg_live(a, &labels);
+    let n = a.len();
+    let mut out: Vec<Line> = a.clone();
+    let mut drop: Vec<bool> = vec![false; n];
+    if cs_preserve_all() && !env_is(sa_base::__INTERN_2052, "0") {
+        let mut j: usize = 1;
+        while j < n {
+            let hit = a[j].tag == 1 && a[j].op == sa_base::__INTERN_217
+                && a[j].ops.len() == 2
+                && is_full64(&a[j].ops[0]) && is_full64(&a[j].ops[1])
+                && a[j].ops[0] != a[j].ops[1] && !drop[j];
+            if hit {
+                let rb = a[j].ops[0].clone();
+                let ra = a[j].ops[1].clone();
+                let fa = match reg_of(&ra) {
+                    Some((f, _)) => f, None => -1,
+                };
+                let fb = match reg_of(&rb) {
+                    Some((f, _)) => f, None => -1,
+                };
+                if live_out_of(&labels, &kinds, &live, j, n)
+                    & bit(fa) == 0 {
+                    let mut k: i64 = (j as i64) - 1;
+                    let mut found: i64 = -1;
+                    let mut stop = false;
+                    while !stop && k >= 0
+                        && (j as i64) - k <= 10 {
+                        let ku = k as usize;
+                        let is_def = out[ku].tag == 1
+                            && is_mov_op(&out[ku].op)
+                            && out[ku].ops.len() == 2
+                            && !drop[ku]
+                            && (match reg_of(&out[ku].ops[0]) {
+                                Some((f, z)) =>
+                                    (z == 0 || z == 1) && f == fa,
+                                None => false,
+                            });
+                        if is_def {
+                            found = k; stop = true;
+                        } else if out[ku].tag == 1 {
+                            let (r, w, kd) = rw[ku].clone();
+                            if kd != Kind::KOk || drop[ku]
+                                || r & (bit(fa) | bit(fb)) != 0
+                                || w & (bit(fa) | bit(fb)) != 0 {
+                                stop = true;
+                            } else { k -= 1; }
+                        } else if out[ku].tag == 2 {
+                            k -= 1;
+                        } else { stop = true; }
+                    }
+                    if found >= 0 && found < (j as i64) - 1 {
+                        let fu = found as usize;
+                        if out[fu].tag == 1 && out[fu].ops.len() == 2 {
+                            let z = match reg_of(&out[fu].ops[0]) {
+                                Some((_, z)) => z, None => 0,
+                            };
+                            out[fu] = mk(&out[fu].op.clone(),
+                                vec![fam_name(fb, z),
+                                     out[fu].ops[1].clone()]);
+                            drop[j] = true;
+                        }
+                    }
+                }
+            }
+            j += 1;
+        }
+    }
+    let mut r: Vec<Line> = Vec::new();
+    let mut i: usize = 0;
+    while i < n {
+        if !drop[i] { r.push(out[i].clone()); }
+        i += 1;
+    }
+    r
+}
+
+// ---- canonical frame (1043-1146) ----
+pub fn cs_order() -> Vec<i64> { vec![1, 10, 11, 12, 13] }
+#[derive(Drop)]
+pub struct FrameInfo {
+    pub p0: usize, pub pushed: Vec<i64>, pub pad: bool,
+    pub rets: Vec<usize>,
+}
+pub fn is_ins_op(a: &Vec<Line>, i: usize, op: &str, o: &str) -> bool {
+    i < a.len() && a[i].tag == 1 && a[i].op == op
+        && a[i].ops.len() == 1 && a[i].ops[0] == o
+}
+pub fn frame_info(a: &Vec<Line>) -> Option<FrameInfo> {
+    let n = a.len();
+    let mut p0: Option<usize> = None;
+    let mut i: usize = 0;
+    while i < n {
+        if a[i].tag == 0 && !starts(sa_base::__INTERN_2327, &a[i].name) {
+            p0 = Some(i + 1);
+            break;
+        }
+        i += 1;
+    }
+    let p0 = match p0 { Some(v) => v, None => return None };
+    let pad = is_ins_op(a, p0, sa_base::__INTERN_459, sa_base::__INTERN_17);
+    let mut i = if pad { p0 + 1 } else { p0 };
+    let mut pushed: Vec<i64> = Vec::new();
+    loop {
+        let mut cont = false;
+        if i < n && a[i].tag == 1 && a[i].op == sa_base::__INTERN_459
+            && a[i].ops.len() == 1 {
+            match reg_of(&a[i].ops[0]) {
+                Some((f, 0)) if cs_fams() & bit(f) != 0 => {
+                    pushed.push(f);
+                    i += 1;
+                    cont = true;
+                }
+                _ => {}
+            }
+        }
+        if !cont { break; }
+    }
+    if !is_ins_op(a, i, sa_base::__INTERN_459, sa_base::__INTERN_1064) { return None; }
+    i += 1;
+    if !(i < n && a[i].tag == 1 && a[i].op == sa_base::__INTERN_217
+         && a[i].ops.len() == 2 && a[i].ops[0] == sa_base::__INTERN_1064
+         && a[i].ops[1] == sa_base::__INTERN_1408) { return None; }
+    if (pushed.len() % 2 == 1) != pad { return None; }
+    let mut rets: Vec<usize> = Vec::new();
+    let mut ok = true;
+    let mut r: usize = 0;
+    while r < n {
+        if a[r].tag == 1 && a[r].op == sa_base::__INTERN_1515 {
+            let mut k: i64 = (r as i64) - 1;
+            if pad {
+                if k >= 0 && is_ins_op(a, k as usize, sa_base::__INTERN_1142, sa_base::__INTERN_69) {
+                    k -= 1;
+                } else { ok = false; }
+            }
+            // OCaml List.iter over pushed in order (not reversed)
+            let mut pi: usize = 0;
+            while pi < pushed.len() {
+                if k >= 0 && is_ins_op(a, k as usize, sa_base::__INTERN_1142,
+                                    &fam_name(pushed[pi], 0)) {
+                    k -= 1;
+                } else { ok = false; }
+                pi += 1;
+            }
+            if k >= 0 && a[k as usize].tag == 1
+                && a[k as usize].op == sa_base::__INTERN_1062
+                && a[k as usize].ops.is_empty() {
+                rets.insert(0, r);
+            } else { ok = false; }
+        }
+        r += 1;
+    }
+    if ok && !rets.is_empty() {
+        Some(FrameInfo { p0, pushed, pad, rets })
+    } else { None }
+}
+pub fn cs_body_use(a: &Vec<Line>, fi: &FrameInfo) -> i64 {
+    let mut skip: HashMap<usize, bool> = HashMap::new();
+    let np = fi.pushed.len() + (if fi.pad { 1 } else { 0 });
+    let mut k = fi.p0;
+    while k < fi.p0 + np { skip.insert(k, true); k += 1; }
+    let mut ri: usize = 0;
+    while ri < fi.rets.len() {
+        let r = fi.rets[ri];
+        let mut k = r as i64 - np as i64;
+        while k < r as i64 {
+            if k >= 0 { skip.insert(k as usize, true); }
+            k += 1;
+        }
+        ri += 1;
+    }
+    let mut m: i64 = 0;
+    let mut i: usize = 0;
+    while i < a.len() {
+        if !skip.contains_key(&i) && a[i].tag == 1 {
+            let mut oi: usize = 0;
+            while oi < a[i].ops.len() {
+                m |= regs_of(&a[i].ops[oi]) & cs_fams();
+                oi += 1;
+            }
+        }
+        i += 1;
+    }
+    m
+}
+pub fn frame_pass(a: &Vec<Line>) -> Vec<Line> {
+    if !cs_preserve_all() || env_is("SA_CS_FRAME", "0") {
+        return a.clone();
+    }
+    let fi = match frame_info(a) {
+        Some(v) => v, None => return a.clone(),
+    };
+    let used = cs_body_use(a, &fi);
+    let mut regs: Vec<i64> = Vec::new();
+    let mut i: usize = 0;
+    while i < fi.pushed.len() {
+        if used & bit(fi.pushed[i]) != 0 { regs.push(fi.pushed[i]); }
+        i += 1;
+    }
+    let order = cs_order();
+    i = 0;
+    while i < order.len() {
+        if used & bit(order[i]) != 0 && !fi.pushed.contains(&order[i]) {
+            regs.push(order[i]);
+        }
+        i += 1;
+    }
+    if regs == fi.pushed { return a.clone(); }
+    let npad = regs.len() % 2 == 1;
+    let np = fi.pushed.len() + (if fi.pad { 1 } else { 0 });
+    let mut pro: Vec<Line> = Vec::new();
+    if npad { pro.push(mk(sa_base::__INTERN_459, vec![String::from(sa_base::__INTERN_17)])); }
+    i = 0;
+    while i < regs.len() {
+        pro.push(mk(sa_base::__INTERN_459, vec![fam_name(regs[i], 0)]));
+        i += 1;
+    }
+    let mut epi: Vec<Line> = Vec::new();
+    let mut ri = regs.len();
+    while ri > 0 {
+        ri -= 1;
+        epi.push(mk(sa_base::__INTERN_1142, vec![fam_name(regs[ri], 0)]));
+    }
+    if npad { epi.push(mk(sa_base::__INTERN_1142, vec![String::from(sa_base::__INTERN_69)])); }
+    let mut out: Vec<Line> = Vec::new();
+    i = 0;
+    while i < a.len() {
+        if i == fi.p0 {
+            let mut pi: usize = 0;
+            while pi < pro.len() { out.push(pro[pi].clone()); pi += 1; }
+        }
+        let in_pro = i >= fi.p0 && i < fi.p0 + np;
+        let mut in_epi = false;
+        let mut rj: usize = 0;
+        while rj < fi.rets.len() {
+            if i + np >= fi.rets[rj] && i < fi.rets[rj] { in_epi = true; }
+            rj += 1;
+        }
+        if fi.rets.contains(&i) {
+            let mut ei: usize = 0;
+            while ei < epi.len() { out.push(epi[ei].clone()); ei += 1; }
+        }
+        if !in_pro && !in_epi { out.push(a[i].clone()); }
+        i += 1;
+    }
+    out
+}

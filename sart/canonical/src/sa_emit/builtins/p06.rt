@@ -1,0 +1,911 @@
+// sart round17 line5 regen: sa_emit::builtins piece 6/197
+use super::*;
+    pub const T0050_2: &str = r#"    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Ljson_parse_number:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, [rip + sa_json_pos]
+    mov rcx, rbx
+    mov rax, [rip + sa_json_in]
+    cmp byte ptr [rax+rcx], 45
+    jne .Lj_num_first
+    inc rcx
+.Lj_num_first:
+    cmp rcx, [rip + sa_json_in_len]
+    jae .Lj_num_bad
+    movzx edx, byte ptr [rax+rcx]
+    sub edx, 48
+    cmp edx, 9
+    ja .Lj_num_bad
+    cmp byte ptr [rax+rcx], 48
+    je .Lj_num_zero
+.Lj_num_int:
+    cmp rcx, [rip + sa_json_in_len]
+    jae .Lj_num_frac
+    movzx edx, byte ptr [rax+rcx]
+    sub edx, 48
+    cmp edx, 9
+    ja .Lj_num_frac
+    inc rcx
+    jmp .Lj_num_int
+.Lj_num_zero:
+    inc rcx
+.Lj_num_frac:
+    xor r15d, r15d
+    cmp rcx, [rip + sa_json_in_len]
+    jae .Lj_num_exp
+    cmp byte ptr [rax+rcx], 46
+    jne .Lj_num_exp
+    mov r15d, 1
+    inc rcx
+    cmp rcx, [rip + sa_json_in_len]
+    jae .Lj_num_bad
+    movzx edx, byte ptr [rax+rcx]
+    sub edx, 48
+    cmp edx, 9
+    ja .Lj_num_bad
+.Lj_num_frac_digits:
+    cmp rcx, [rip + sa_json_in_len]
+    jae .Lj_num_exp
+    movzx edx, byte ptr [rax+rcx]
+    sub edx, 48
+    cmp edx, 9
+    ja .Lj_num_exp
+    inc rcx
+    jmp .Lj_num_frac_digits
+.Lj_num_exp:
+    cmp rcx, [rip + sa_json_in_len]
+    jae .Lj_num_finish
+    movzx edx, byte ptr [rax+rcx]
+    cmp dl, 101
+    je .Lj_num_exp_go
+    cmp dl, 69
+    jne .Lj_num_finish
+.Lj_num_exp_go:
+    mov r15d, 1
+    inc rcx
+    cmp rcx, [rip + sa_json_in_len]
+    jae .Lj_num_bad
+    cmp byte ptr [rax+rcx], 43
+    je .Lj_num_exp_sign
+    cmp byte ptr [rax+rcx], 45
+    jne .Lj_num_exp_first
+.Lj_num_exp_sign:
+    inc rcx
+.Lj_num_exp_first:
+    cmp rcx, [rip + sa_json_in_len]
+    jae .Lj_num_bad
+    movzx edx, byte ptr [rax+rcx]
+    sub edx, 48
+    cmp edx, 9
+    ja .Lj_num_bad
+.Lj_num_exp_digits:
+    cmp rcx, [rip + sa_json_in_len]
+    jae .Lj_num_finish
+    movzx edx, byte ptr [rax+rcx]
+    sub edx, 48
+    cmp edx, 9
+    ja .Lj_num_finish
+    inc rcx
+    jmp .Lj_num_exp_digits
+.Lj_num_finish:
+    mov [rip + sa_json_pos], rcx
+    mov r12, rcx
+    sub r12, rbx
+    test r15d, r15d
+    jnz .Lj_num_float
+    xor r13d, r13d
+    xor r8d, r8d
+    xor ecx, ecx
+    mov rax, [rip + sa_json_in]
+    lea r14, [rax+rbx]
+    cmp byte ptr [r14], 45
+    jne .Lj_num_i64_loop
+    mov r13d, 1
+    inc rcx
+.Lj_num_i64_loop:
+    cmp rcx, r12
+    jae .Lj_num_i64_done
+    movzx eax, byte ptr [r14+rcx]
+    sub eax, 48
+    mov rdx, 922337203685477580
+    cmp r8, rdx
+    ja .Lj_num_float
+    jb .Lj_num_i64_add
+    cmp eax, 8
+    ja .Lj_num_float
+    cmp eax, 8
+    jne .Lj_num_i64_add
+    test r13d, r13d
+    jz .Lj_num_float
+.Lj_num_i64_add:
+    imul r8, r8, 10
+    add r8, rax
+    inc rcx
+    jmp .Lj_num_i64_loop
+.Lj_num_i64_done:
+    mov r9d, r13d
+    mov r13, r8
+    test r9d, r9d
+    jz .Lj_num_i64_node
+    neg r13
+.Lj_num_i64_node:
+    mov edi, 2
+    call .Ljson_new_node
+    test rax, rax
+    jz .Lj_num_bad
+    mov [rax+8], r13
+    jmp .Lj_num_ret
+.Lj_num_float:
+    mov rax, [rip + sa_json_in]
+    lea rdi, [rax+rbx]
+    mov rsi, r12
+    call .Ljson_token_f64
+    test rax, rax
+    jz .Lj_num_bad
+    movq r13, xmm0
+    mov rax, r13
+    mov rcx, 0x7ff0000000000000
+    and rax, rcx
+    cmp rax, rcx
+    je .Lj_num_bad
+    mov edi, 3
+    call .Ljson_new_node
+    test rax, rax
+    jz .Lj_num_bad
+    mov [rax+8], r13
+    jmp .Lj_num_ret
+.Lj_num_bad:
+    mov qword ptr [rip + sa_json_failed], 1
+    xor eax, eax
+.Lj_num_ret:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Ljson_match_lit:
+    xor ecx, ecx
+.Lj_lit_loop:
+    cmp rcx, rsi
+    jae .Lj_lit_ok
+    mov rdx, [rip + sa_json_pos]
+    add rdx, rcx
+    cmp rdx, [rip + sa_json_in_len]
+    jae .Lj_lit_bad
+    mov rax, [rip + sa_json_in]
+    movzx eax, byte ptr [rax+rdx]
+    cmp al, [rdi+rcx]
+    jne .Lj_lit_bad
+    inc rcx
+    jmp .Lj_lit_loop
+.Lj_lit_ok:
+    add [rip + sa_json_pos], rsi
+    mov eax, 1
+    ret
+.Lj_lit_bad:
+    xor eax, eax
+    ret
+.Ljson_parse_value:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    cmp rbx, 128
+    ja .Lj_pv_bad
+    call .Ljson_skip_ws
+    call .Ljson_peek
+    cmp rax, -1
+    je .Lj_pv_bad
+    cmp al, 123
+    je .Lj_pv_object
+    cmp al, 91
+    je .Lj_pv_array
+    cmp al, 34
+    je .Lj_pv_string
+    cmp al, 116
+    je .Lj_pv_true
+    cmp al, 102
+    je .Lj_pv_false
+    cmp al, 110
+    je .Lj_pv_null
+    cmp al, 45
+    je .Lj_pv_number
+    sub eax, 48
+    cmp eax, 9
+    jbe .Lj_pv_number
+    jmp .Lj_pv_bad
+.Lj_pv_number:
+    call .Ljson_parse_number
+    jmp .Lj_pv_ret
+.Lj_pv_string:
+    call .Ljson_parse_string
+    test rax, rax
+    jz .Lj_pv_bad
+    mov r12, rax
+    mov r13, rdx
+    mov edi, 5
+    call .Ljson_new_node
+    test rax, rax
+    jz .Lj_pv_bad_str
+    mov [rax+16], r12
+    mov [rax+24], r13
+    jmp .Lj_pv_ret
+.Lj_pv_true:
+    sub rsp, 16
+    mov dword ptr [rsp], 0x65757274
+    mov rdi, rsp
+    mov esi, 4
+    call .Ljson_match_lit
+    add rsp, 16
+    test rax, rax
+    jz .Lj_pv_bad
+    mov edi, 1
+    call .Ljson_new_node
+    test rax, rax
+    jz .Lj_pv_bad
+    mov qword ptr [rax+8], 1
+    jmp .Lj_pv_ret
+.Lj_pv_false:
+    sub rsp, 16
+    mov dword ptr [rsp], 0x736c6166
+    mov byte ptr [rsp+4], 101
+    mov rdi, rsp
+    mov esi, 5
+    call .Ljson_match_lit
+    add rsp, 16
+    test rax, rax
+    jz .Lj_pv_bad
+    mov edi, 1
+    call .Ljson_new_node
+    jmp .Lj_pv_ret
+.Lj_pv_null:
+    sub rsp, 16
+    mov dword ptr [rsp], 0x6c6c756e
+    mov rdi, rsp
+    mov esi, 4
+    call .Ljson_match_lit
+    add rsp, 16
+    test rax, rax
+    jz .Lj_pv_bad
+    xor edi, edi
+    call .Ljson_new_node
+    jmp .Lj_pv_ret
+.Lj_pv_object:
+    inc qword ptr [rip + sa_json_pos]
+    mov edi, 7
+    call .Ljson_new_node
+    test rax, rax
+    jz .Lj_pv_bad
+    mov r12, rax
+    call .Ljson_skip_ws
+    call .Ljson_peek
+    cmp al, 125
+    je .Lj_pv_obj_close
+.Lj_pv_obj_loop:
+    call .Ljson_skip_ws
+    call .Ljson_parse_string
+    test rax, rax
+    jz .Lj_pv_bad_tree
+    mov r13, rax
+    mov r14, rdx
+    call .Ljson_skip_ws
+    call .Ljson_peek
+    cmp al, 58
+    jne .Lj_pv_bad_key
+    inc qword ptr [rip + sa_json_pos]
+    lea rdi, [rbx+1]
+    call .Ljson_parse_value
+    test rax, rax
+    jz .Lj_pv_bad_key
+    mov rcx, rax
+    mov rdi, r12
+    mov rsi, r13
+    mov rdx, r14
+    call .Ljson_obj_set
+    push rax
+    mov rdi, r13
+    call .Lsa_heap_free
+    pop rax
+    test rax, rax
+    jz .Lj_pv_bad_tree
+    call .Ljson_skip_ws
+    call .Ljson_peek
+    cmp al, 44
+    je .Lj_pv_obj_comma
+    cmp al, 125
+    je .Lj_pv_obj_close
+    jmp .Lj_pv_bad_tree
+.Lj_pv_obj_comma:
+    inc qword ptr [rip + sa_json_pos]
+    jmp .Lj_pv_obj_loop
+.Lj_pv_obj_close:
+    inc qword ptr [rip + sa_json_pos]
+    mov rax, r12
+    jmp .Lj_pv_ret
+.Lj_pv_array:
+    inc qword ptr [rip + sa_json_pos]
+    mov edi, 6
+    call .Ljson_new_node
+    test rax, rax
+    jz .Lj_pv_bad
+    mov r12, rax
+    call .Ljson_skip_ws
+    call .Ljson_peek
+    cmp al, 93
+    je .Lj_pv_arr_close
+.Lj_pv_arr_loop:
+    lea rdi, [rbx+1]
+    call .Ljson_parse_value
+    test rax, rax
+    jz .Lj_pv_bad_tree
+    push rax
+    mov rdi, r12
+    mov rsi, rax
+    call .Ljson_append
+    pop rcx
+    test rax, rax
+    jnz .Lj_pv_arr_next
+    mov rdi, rcx
+    call .Ljson_release
+    jmp .Lj_pv_bad_tree
+.Lj_pv_arr_next:
+    call .Ljson_skip_ws
+    call .Ljson_peek
+    cmp al, 44
+    je .Lj_pv_arr_comma
+    cmp al, 93
+    je .Lj_pv_arr_close
+    jmp .Lj_pv_bad_tree
+.Lj_pv_arr_comma:
+    inc qword ptr [rip + sa_json_pos]
+    jmp .Lj_pv_arr_loop
+.Lj_pv_arr_close:
+    inc qword ptr [rip + sa_json_pos]
+    mov rax, r12
+    jmp .Lj_pv_ret
+.Lj_pv_bad_key:
+    mov rdi, r13
+    call .Lsa_heap_free
+.Lj_pv_bad_tree:
+    mov rdi, r12
+    call .Ljson_release
+    jmp .Lj_pv_bad
+.Lj_pv_bad_str:
+    mov rdi, r12
+    call .Lsa_heap_free
+.Lj_pv_bad:
+    mov qword ptr [rip + sa_json_failed], 1
+    xor eax, eax
+.Lj_pv_ret:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Ljson_out_reserve:
+    push rbx
+    push r12
+    push r13
+    mov rbx, [rip + sa_json_out_len]
+    add rbx, rdi
+    cmp rbx, SA_HEAP_BYTES
+    ja .Lj_out_res_fail
+    cmp rbx, [rip + sa_json_out_cap]
+    jbe .Lj_out_res_done
+    mov r12, [rip + sa_json_out_cap]
+    test r12, r12
+    jnz .Lj_out_res_double
+    mov r12, 128
+.Lj_out_res_double:
+    cmp r12, rbx
+    jae .Lj_out_res_alloc
+    add r12, r12
+    jmp .Lj_out_res_double
+.Lj_out_res_alloc:
+    mov rdi, r12
+    call .Ljson_alloc
+    test rax, rax
+    jz .Lj_out_res_fail
+    mov r13, rax
+    xor ecx, ecx
+.Lj_out_res_copy:
+    cmp rcx, [rip + sa_json_out_len]
+    jae .Lj_out_res_store
+    mov rdx, [rip + sa_json_out_ptr]
+    movzx edx, byte ptr [rdx+rcx]
+    mov [r13+rcx], dl
+    inc rcx
+    jmp .Lj_out_res_copy
+.Lj_out_res_store:
+    mov rdi, [rip + sa_json_out_ptr]
+    mov [rip + sa_json_out_ptr], r13
+    mov [rip + sa_json_out_cap], r12
+    call .Lsa_heap_free
+    jmp .Lj_out_res_done
+.Lj_out_res_fail:
+    mov qword ptr [rip + sa_json_out_err], 1
+.Lj_out_res_done:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Ljson_out_bytes:
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    mov rdi, rsi
+    call .Ljson_out_reserve
+    cmp qword ptr [rip + sa_json_out_err], 0
+    jne .Lj_out_bytes_done
+    xor ecx, ecx
+    mov rdx, [rip + sa_json_out_ptr]
+    add rdx, [rip + sa_json_out_len]
+.Lj_out_bytes_loop:
+    cmp rcx, r12
+    jae .Lj_out_bytes_store
+    movzx eax, byte ptr [rbx+rcx]
+    mov [rdx+rcx], al
+    inc rcx
+    jmp .Lj_out_bytes_loop
+.Lj_out_bytes_store:
+    add [rip + sa_json_out_len], r12
+.Lj_out_bytes_done:
+    pop r12
+    pop rbx
+    ret
+.Ljson_out_char:
+    push rbx
+    mov ebx, edi
+    mov edi, 1
+    call .Ljson_out_reserve
+    cmp qword ptr [rip + sa_json_out_err], 0
+    jne .Lj_out_char_done
+    mov rax, [rip + sa_json_out_ptr]
+    add rax, [rip + sa_json_out_len]
+    mov [rax], bl
+    inc qword ptr [rip + sa_json_out_len]
+.Lj_out_char_done:
+    pop rbx
+    ret
+.Ljson_out_i64:
+    push rbx
+    push r12
+    sub rsp, 40
+    mov rax, rdi
+    lea rbx, [rsp+32]
+    xor r12d, r12d
+    test rax, rax
+    jns .Lj_oi_digits
+    mov r12d, 1
+    neg rax
+.Lj_oi_digits:
+    mov rcx, 10
+.Lj_oi_loop:
+    xor edx, edx
+    div rcx
+    add edx, 48
+    dec rbx
+    mov [rbx], dl
+    test rax, rax
+    jnz .Lj_oi_loop
+    test r12d, r12d
+    jz .Lj_oi_emit
+    dec rbx
+    mov byte ptr [rbx], 45
+.Lj_oi_emit:
+    lea rsi, [rsp+32]
+    sub rsi, rbx
+    mov rdi, rbx
+    call .Ljson_out_bytes
+    add rsp, 40
+    pop r12
+    pop rbx
+    ret
+.Ljson_out_escape:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov edi, 34
+    call .Ljson_out_char
+    xor r13d, r13d
+.Lj_esc_loop:
+    cmp r13, r12
+    jae .Lj_esc_end
+    movzx eax, byte ptr [rbx+r13]
+    cmp al, 34
+    je .Lj_esc_quote
+    cmp al, 92
+    je .Lj_esc_back
+    cmp al, 10
+    je .Lj_esc_n
+    cmp al, 13
+    je .Lj_esc_r
+    cmp al, 9
+    je .Lj_esc_t
+    cmp al, 8
+    je .Lj_esc_b
+    cmp al, 12
+    je .Lj_esc_f
+    cmp al, 32
+    jb .Lj_esc_u
+    mov edi, eax
+    call .Ljson_out_char
+    jmp .Lj_esc_next
+.Lj_esc_quote:
+    mov edi, 92
+    call .Ljson_out_char
+    mov edi, 34
+    call .Ljson_out_char
+    jmp .Lj_esc_next
+.Lj_esc_back:
+    mov edi, 92
+    call .Ljson_out_char
+    mov edi, 92
+    call .Ljson_out_char
+    jmp .Lj_esc_next
+.Lj_esc_n:
+    mov edi, 92
+    call .Ljson_out_char
+    mov edi, 110
+    call .Ljson_out_char
+    jmp .Lj_esc_next
+.Lj_esc_r:
+    mov edi, 92
+    call .Ljson_out_char
+    mov edi, 114
+    call .Ljson_out_char
+    jmp .Lj_esc_next
+.Lj_esc_t:
+    mov edi, 92
+    call .Ljson_out_char
+    mov edi, 116
+    call .Ljson_out_char
+    jmp .Lj_esc_next
+.Lj_esc_b:
+    mov edi, 92
+    call .Ljson_out_char
+    mov edi, 98
+    call .Ljson_out_char
+    jmp .Lj_esc_next
+.Lj_esc_f:
+    mov edi, 92
+    call .Ljson_out_char
+    mov edi, 102
+    call .Ljson_out_char
+    jmp .Lj_esc_next
+.Lj_esc_u:
+    push rax
+    mov edi, 92
+    call .Ljson_out_char
+    mov edi, 117
+    call .Ljson_out_char
+    mov edi, 48
+    call .Ljson_out_char
+    call .Ljson_out_char
+    pop rax
+    push rax
+    shr eax, 4
+    and eax, 15
+    cmp eax, 9
+    jbe .Lj_esc_u_hi_digit
+    add eax, 87
+    jmp .Lj_esc_u_hi
+.Lj_esc_u_hi_digit:
+    add eax, 48
+.Lj_esc_u_hi:
+    mov edi, eax
+    call .Ljson_out_char
+    pop rax
+    and eax, 15
+    cmp eax, 9
+    jbe .Lj_esc_u_lo_digit
+    add eax, 87
+    jmp .Lj_esc_u_lo
+.Lj_esc_u_lo_digit:
+    add eax, 48
+.Lj_esc_u_lo:
+    mov edi, eax
+    call .Ljson_out_char
+.Lj_esc_next:
+    inc r13
+    jmp .Lj_esc_loop
+.Lj_esc_end:
+    mov edi, 34
+    call .Ljson_out_char
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Ljson_out_f64:
+    push rbx
+    sub rsp, 144
+    mov rax, rdi
+    mov rcx, 0x7ff0000000000000
+    and rax, rcx
+    cmp rax, rcx
+    je .Lj_of_err
+    mov rbx, rdi
+    lea r10, [rsp+8]
+    call .Lsa_f64_shortest_core
+    cmp r11, 2
+    jb .Lj_of_emit
+    lea rax, [r10+r11]
+    cmp byte ptr [rax-2], 46
+    jne .Lj_of_emit
+    cmp byte ptr [rax-1], 48
+    jne .Lj_of_emit
+    sub r11, 2
+.Lj_of_emit:
+    mov rdi, r10
+    mov rsi, r11
+    call .Ljson_out_bytes
+    jmp .Lj_of_done
+.Lj_of_err:
+    mov qword ptr [rip + sa_json_out_err], 1
+.Lj_of_done:
+    add rsp, 144
+    pop rbx
+    ret
+.Ljson_stringify_node:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov rax, [rbx]
+    cmp rax, 0
+    je .Lj_str_null
+    cmp rax, 1
+    je .Lj_str_bool
+    cmp rax, 2
+    je .Lj_str_i64
+    cmp rax, 3
+    je .Lj_str_f64
+    cmp rax, 4
+    je .Lj_str_raw
+    cmp rax, 5
+    je .Lj_str_string
+    cmp rax, 6
+    je .Lj_str_array
+    cmp rax, 7
+    je .Lj_str_object
+    mov qword ptr [rip + sa_json_out_err], 1
+    jmp .Lj_str_done
+.Lj_str_null:
+    sub rsp, 16
+    mov dword ptr [rsp], 0x6c6c756e
+    mov rdi, rsp
+    mov esi, 4
+    call .Ljson_out_bytes
+    add rsp, 16
+    jmp .Lj_str_done
+.Lj_str_bool:
+    sub rsp, 16
+    cmp qword ptr [rbx+8], 0
+    je .Lj_str_false
+    mov dword ptr [rsp], 0x65757274
+    mov rdi, rsp
+    mov esi, 4
+    call .Ljson_out_bytes
+    add rsp, 16
+    jmp .Lj_str_done
+.Lj_str_false:
+    mov dword ptr [rsp], 0x736c6166
+    mov byte ptr [rsp+4], 101
+    mov rdi, rsp
+    mov esi, 5
+    call .Ljson_out_bytes
+    add rsp, 16
+    jmp .Lj_str_done
+.Lj_str_i64:
+    mov rdi, [rbx+8]
+    call .Ljson_out_i64
+    jmp .Lj_str_done
+.Lj_str_f64:
+    mov rdi, [rbx+8]
+    call .Ljson_out_f64
+    jmp .Lj_str_done
+.Lj_str_raw:
+    mov rdi, [rbx+16]
+    mov rsi, [rbx+24]
+    call .Ljson_out_bytes
+    jmp .Lj_str_done
+.Lj_str_string:
+    mov rdi, [rbx+16]
+    mov rsi, [rbx+24]
+    call .Ljson_out_escape
+    jmp .Lj_str_done
+.Lj_str_array:
+    mov edi, 91
+    call .Ljson_out_char
+    xor r12d, r12d
+.Lj_str_arr_loop:
+    cmp r12, [rbx+40]
+    jae .Lj_str_arr_end
+    test r12, r12
+    jz .Lj_str_arr_elem
+    mov edi, 44
+    call .Ljson_out_char
+.Lj_str_arr_elem:
+    mov rax, [rbx+32]
+    mov rdi, [rax+r12*8]
+    call .Ljson_stringify_node
+    inc r12
+    jmp .Lj_str_arr_loop
+.Lj_str_arr_end:
+    mov edi, 93
+    call .Ljson_out_char
+    jmp .Lj_str_done
+.Lj_str_object:
+    mov edi, 123
+    call .Ljson_out_char
+    xor r12d, r12d
+.Lj_str_obj_loop:
+    cmp r12, [rbx+40]
+    jae .Lj_str_obj_end
+    test r12, r12
+    jz .Lj_str_obj_elem
+    mov edi, 44
+    call .Ljson_out_char
+.Lj_str_obj_elem:
+    mov rax, [rbx+32]
+    mov r13, [rax+r12*8]
+    mov rdi, [r13]
+    mov rsi, [r13+8]
+    call .Ljson_out_escape
+    mov edi, 58
+    call .Ljson_out_char
+    mov rdi, [r13+16]
+    call .Ljson_stringify_node
+    inc r12
+    jmp .Lj_str_obj_loop
+.Lj_str_obj_end:
+    mov edi, 125
+    call .Ljson_out_char
+.Lj_str_done:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Ljson_make_buffer:
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    cmp rsi, SA_HEAP_BYTES
+    ja .Lj_buf_fail
+    lea rdi, [rsi+17]
+    call .Ljson_alloc
+    test rax, rax
+    jz .Lj_buf_done
+    mov [rax], r12
+    mov rcx, 0x4a534f4e42554646
+    mov [rax+8], rcx
+    mov byte ptr [rax+r12+16], 0
+    xor ecx, ecx
+.Lj_buf_copy:
+    cmp rcx, r12
+    jae .Lj_buf_done
+    movzx edx, byte ptr [rbx+rcx]
+    mov [rax+rcx+16], dl"#;
+    pub const T0050_3: &str = r#"    inc rcx
+    jmp .Lj_buf_copy
+.Lj_buf_done:
+    pop r12
+    pop rbx
+    ret
+.Lj_buf_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    ret
+.Ljson_child_of:
+    cmp qword ptr [rdi], 7
+    jne .Lj_child_bad
+    test rdx, rdx
+    jz .Lj_child_bad
+    call .Ljson_obj_find
+    ret
+.Lj_child_bad:
+    xor eax, eax
+    ret"#;
+    pub const T0051: &str = r#"sa_json_parse:
+    test rdi, rdi
+    jz .Lj_parse_bad
+    mov [rip + sa_json_in], rdi
+    mov [rip + sa_json_in_len], rsi
+    mov qword ptr [rip + sa_json_pos], 0
+    mov qword ptr [rip + sa_json_failed], 0
+    xor edi, edi
+    call .Ljson_parse_value
+    test rax, rax
+    jz .Lj_parse_bad
+    push rax
+    call .Ljson_skip_ws
+    mov rax, [rip + sa_json_pos]
+    cmp rax, [rip + sa_json_in_len]
+    pop rax
+    jne .Lj_parse_bad_tree
+    cmp qword ptr [rip + sa_json_failed], 0
+    jne .Lj_parse_bad_tree
+    push rax
+    mov rdi, rax
+    call .Ljson_wrap
+    pop rcx
+    push rax
+    mov rdi, rcx
+    call .Ljson_release
+    pop rax
+    ret
+.Lj_parse_bad_tree:
+    mov rdi, rax
+    call .Ljson_release
+.Lj_parse_bad:
+    xor eax, eax
+    ret"#;
+    pub const T0052: &str = r#"sa_json_kind:
+    call .Ljson_unwrap
+    test rax, rax
+    jz .Lj_kind_bad
+    mov rax, [rax]
+    ret
+.Lj_kind_bad:
+    mov eax, 4294967295
+    ret"#;
+    pub const T0053: &str = r#"sa_json_object_get:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    test rcx, rcx
+    jz .Lj_oget_1
+    mov qword ptr [r14], 0
+    mov rdi, rbx
+    call .Ljson_unwrap
+    test rax, rax
+    jz .Lj_oget_2
+    cmp qword ptr [rax], 7
+    jne .Lj_oget_2
+    test r13, r13
+    jz .Lj_oget_1
+    mov rdi, rax
+    mov rsi, r12
+    mov rdx, r13
+    call .Ljson_obj_find
+    test rax, rax
+    jz .Lj_oget_3
+    mov rdi, [rax+16]
+    call .Ljson_wrap
+    mov [r14], rax
+    xor eax, eax
+    jmp .Lj_oget_done
+.Lj_oget_1:
+    mov eax, 1
+    jmp .Lj_oget_done
+.Lj_oget_2:
+    mov eax, 2
+    jmp .Lj_oget_done
+.Lj_oget_3:
+    mov eax, 3
+.Lj_oget_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret"#;

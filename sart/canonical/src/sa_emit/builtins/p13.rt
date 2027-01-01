@@ -1,0 +1,788 @@
+// sart round17 line5 regen: sa_emit::builtins piece 13/197
+use super::*;
+    pub const T0124: &str = r#"sa_fd_close:
+    mov eax, 3
+    syscall
+    cmp rax, 0
+    jl .Lsfd_err
+    xor eax, eax"#;
+    pub const T0125: &str = r#"    mov rax, -1
+    ret
+.Lsfd_err:
+    neg rax"#;
+    pub const T0126: &str = r#"    mov qword ptr [rip + sa_thread_entry], 0
+    mov qword ptr [rip + sa_thread_arg], 0
+    mov qword ptr [rip + sa_thread_tid], 0
+    mov qword ptr [rip + sa_cb_head], 0
+    mov qword ptr [rip + sa_cb_tail], 0
+    mov qword ptr [rip + sa_last_errno_state], 0
+    mov qword ptr [rip + sa_signal_pending_state], 0
+    mov qword ptr [rip + sa_std_last_error_state], 0
+    lea rdi, [rip + sa_rand_state]
+    mov esi, 8
+    xor edx, edx
+    mov eax, 318
+    syscall"#;
+    pub const T0127: &str = r#"    lea rax, [rip + sa_thr_main_tcb]
+    mov [rax+96], rax
+    mov qword ptr [rax+8], 0
+    mov qword ptr [rax+16], 0
+    mov qword ptr [rax+64], 0
+    mov rsi, rax
+    mov edi, 0x1002
+    mov eax, 158
+    syscall
+    mov eax, 186
+    syscall
+    lea rcx, [rip + sa_thr_main_tcb]
+    mov [rcx], eax
+    mov [rcx+80], rax"#;
+    pub const T0128: &str = r#"    cmp eax, 0
+    jg .Lunix_fork_ok
+    call __errno_location@PLT
+    mov eax, [rax]
+    neg rax
+    jmp .Lunix_err
+.Lunix_fork_ok:
+    ret"#;
+    pub const T0129: &str = r#"sa_unix_waitpid:
+    mov eax, edx
+    and eax, -12
+    jnz .Lunix_einval
+    mov r8, rsi
+    movsxd rdi, edi
+    movsxd rdx, edx
+    sub rsp, 16
+    mov rsi, rsp
+    xor r10d, r10d
+    mov eax, 61
+    syscall
+    cmp rax, 0
+    jl .Lunix_wait_err
+    je .Lunix_wait_done
+    test r8, r8
+    jz .Lunix_wait_done
+    mov edx, [rsp]
+    mov [r8], edx
+.Lunix_wait_done:
+    add rsp, 16
+    ret
+.Lunix_wait_err:
+    add rsp, 16
+    jmp .Lunix_err"#;
+    pub const T0130: &str = r#".Lunix_einval:
+    mov rax, -22
+    jmp .Lunix_err
+.Lunix_efault:
+    mov rax, -14
+    jmp .Lunix_err
+.Lunix_enoent:
+    mov rax, -2
+    jmp .Lunix_err
+.Lunix_enametoolong:
+    mov rax, -36
+    jmp .Lunix_err"#;
+    pub const T0131: &str = r#".Lsa_signal_handler:
+    push rax
+    push rcx
+    mov ecx, edi
+    dec ecx
+    mov eax, 1
+    shl rax, cl
+    lock or [rip + sa_signal_pending_state], rax
+    pop rcx
+    pop rax
+    ret
+.Lsa_signal_restorer:
+    mov eax, 15
+    syscall
+    ud2"#;
+    pub const T0132: &str = r#".Lsignal_install:
+    cmp edi, 1
+    jl .Lsignal_einval
+    cmp edi, 64
+    ja .Lsignal_einval
+    cmp edi, 9
+    je .Lsignal_einval
+    cmp edi, 19
+    je .Lsignal_einval
+    cmp edi, 32
+    je .Lsignal_einval
+    cmp edi, 33
+    je .Lsignal_einval
+    push rbx
+    push r12
+    mov ebx, edi
+    mov r12d, esi
+    sub rsp, 32
+    cmp esi, 0
+    je .Lsignal_watch_act
+    mov eax, 1
+    cmp esi, 1
+    je .Lsignal_store_handler
+    xor eax, eax
+.Lsignal_store_handler:
+    mov [rsp], rax
+    mov qword ptr [rsp+8], 0
+    mov qword ptr [rsp+16], 0
+    jmp .Lsignal_mask
+.Lsignal_watch_act:
+    lea rax, [rip + .Lsa_signal_handler]
+    mov [rsp], rax
+    mov qword ptr [rsp+8], 67108864
+    lea rax, [rip + .Lsa_signal_restorer]
+    mov [rsp+16], rax
+.Lsignal_mask:
+    mov qword ptr [rsp+24], 0
+    mov edi, ebx
+    mov rsi, rsp
+    xor edx, edx
+    mov r10d, 8
+    mov eax, 13
+    syscall
+    add rsp, 32
+    cmp rax, 0
+    jl .Lsignal_err
+    cmp r12d, 0
+    je .Lsignal_ok
+    mov ecx, ebx
+    dec ecx
+    mov eax, 1
+    shl rax, cl
+    not rax
+    lock and [rip + sa_signal_pending_state], rax
+.Lsignal_ok:
+    xor eax, eax
+    pop r12
+    pop rbx
+    ret
+.Lsignal_err:
+    pop r12
+    pop rbx
+    jmp .Lunix_err
+.Lsignal_einval:
+    mov rax, -22
+    jmp .Lunix_err"#;
+    pub const T0133: &str = r#"sa_sigprocmask:
+    push rbx
+    mov rbx, rdx
+    sub rsp, 16
+    mov [rsp], rsi
+    movsxd rdi, edi
+    mov rsi, rsp
+    lea rdx, [rsp+8]
+    mov r10d, 8
+    mov eax, 14
+    syscall
+    cmp rax, 0
+    jl .Lsigmask_err
+    test rbx, rbx
+    jz .Lsigmask_ok
+    mov rax, [rsp+8]
+    mov [rbx], rax
+.Lsigmask_ok:
+    xor eax, eax
+    add rsp, 16
+    pop rbx
+    ret
+.Lsigmask_err:
+    add rsp, 16
+    pop rbx
+    jmp .Lunix_err"#;
+    pub const T0134: &str = r#"sa_sigpending:
+    test rdi, rdi
+    jz .Lunix_efault
+    push rbx
+    mov rbx, rdi
+    sub rsp, 8
+    mov rdi, rsp
+    mov esi, 8
+    mov eax, 127
+    syscall
+    cmp rax, 0
+    jl .Lsigpend_err
+    mov rax, [rsp]
+    mov [rbx], rax
+    xor eax, eax
+    add rsp, 8
+    pop rbx
+    ret
+.Lsigpend_err:
+    add rsp, 8
+    pop rbx
+    jmp .Lunix_err"#;
+    pub const T0135: &str = r#"sa_alarm:
+    cmp rdi, 86400000
+    ja .Lsignal_einval2
+    sub rsp, 32
+    mov qword ptr [rsp], 0
+    mov qword ptr [rsp+8], 0
+    mov rax, rdi
+    xor edx, edx
+    mov ecx, 1000
+    div rcx
+    mov [rsp+16], rax
+    imul rdx, rdx, 1000
+    mov [rsp+24], rdx
+    xor edi, edi
+    mov rsi, rsp
+    xor edx, edx
+    mov eax, 38
+    syscall
+    add rsp, 32
+    cmp rax, 0
+    jl .Lunix_err
+    xor eax, eax
+    ret
+.Lsignal_einval2:
+    mov rax, -22
+    jmp .Lunix_err"#;
+    pub const T0136: &str = r#"    xor edx, edx
+    mov r9, 1000000000
+    div r9
+    mov [rdi], rax
+    mov rax, rdx
+    xor edx, edx
+    mov r9d, 1000
+    div r9
+    mov [rdi+8], rax
+    ret
+.Litimer_load:"#;
+    pub const T0137: &str = r#"    mov rax, [rdi]
+    test rax, rax
+    jl .Litimer_load_zero
+    mov rcx, 9223372036
+    cmp rax, rcx
+    ja .Litimer_load_sat
+    imul rax, rax, 1000000000
+    mov rcx, [rdi+8]
+    imul rcx, rcx, 1000
+    add rax, rcx
+    ret
+.Litimer_load_zero:
+    xor eax, eax
+    ret
+.Litimer_load_sat:
+    mov rax, 9223372036854775807
+    ret"#;
+    pub const T0138: &str = r#"sa_setitimer:
+    cmp rdi, 2
+    ja .Lunix_einval
+    test rsi, rsi
+    jl .Lunix_einval
+    test rdx, rdx
+    jl .Lunix_einval
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r13, rdi
+    mov r14, rdx
+    mov rbx, rcx
+    mov r12, r8
+    sub rsp, 64
+    mov rax, rsi
+    mov rdi, rsp
+    call .Litimer_store
+    mov rax, r14
+    lea rdi, [rsp+16]
+    call .Litimer_store
+    mov rdi, r13
+    mov rsi, rsp
+    lea rdx, [rsp+32]
+    mov eax, 38
+    syscall
+    cmp rax, 0
+    jl .Litimer_set_err
+    test rbx, rbx
+    jz .Litimer_set_old_value
+    lea rdi, [rsp+32]
+    call .Litimer_load
+    mov [rbx], rax
+.Litimer_set_old_value:
+    test r12, r12
+    jz .Litimer_set_done
+    lea rdi, [rsp+48]
+    call .Litimer_load
+    mov [r12], rax
+.Litimer_set_done:
+    xor eax, eax
+    add rsp, 64
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Litimer_set_err:
+    add rsp, 64
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    jmp .Lunix_err"#;
+    pub const T0139: &str = r#"sa_getitimer:
+    cmp rdi, 2
+    ja .Lunix_einval
+    test rsi, rsi
+    jz .Lunix_efault
+    test rdx, rdx
+    jz .Lunix_efault
+    push rbx
+    push r12
+    mov rbx, rsi
+    mov r12, rdx
+    sub rsp, 32
+    mov rsi, rsp
+    mov eax, 36
+    syscall
+    cmp rax, 0
+    jl .Litimer_get_err
+    mov rdi, rsp
+    call .Litimer_load
+    mov [rbx], rax
+    lea rdi, [rsp+16]
+    call .Litimer_load
+    mov [r12], rax
+    xor eax, eax
+    add rsp, 32
+    pop r12
+    pop rbx
+    ret
+.Litimer_get_err:
+    add rsp, 32
+    pop r12
+    pop rbx
+    jmp .Lunix_err"#;
+    pub const T0140: &str = r#"    jmp .Lunix_einval
+.Lioctl_ptr:
+    test rdx, rdx
+    jnz .Lioctl_go
+    mov rax, -14
+    jmp .Lunix_err
+.Lioctl_go:
+    mov eax, 16
+    syscall
+    cmp rax, 0
+    jl .Lunix_err
+    ret"#;
+    pub const T0141: &str = r#"sa_unix_execve:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 64
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov r15, r8
+    mov [rsp], r9
+    test rbx, rbx
+    jz .Lunix_exec_einval
+    test r12, r12
+    jle .Lunix_exec_einval
+    test r13, r13
+    jz .Lunix_exec_einval
+    cmp r14, 1
+    jl .Lunix_exec_einval
+    cmp r14, 65536
+    ja .Lunix_exec_e2big
+    mov qword ptr [rsp+40], 0
+    test r15, r15
+    jz .Lunix_exec_total
+    mov rax, [rsp]
+    cmp rax, 0
+    jl .Lunix_exec_einval
+    cmp rax, 65536
+    ja .Lunix_exec_e2big
+    mov [rsp+40], rax
+.Lunix_exec_total:
+    lea rax, [r14+1]
+    add rax, [rsp+40]
+    inc rax
+    shl rax, 3
+    lea rax, [rax+r12+1]
+    mov [rsp+8], rax"#;
+    pub const T0142: &str = r#"    mov rdi, r13
+    mov rsi, r14
+    call .Lunix_exec_sum
+    test rax, rax
+    jnz .Lunix_exec_fail
+    test r15, r15
+    jz .Lunix_exec_mmap
+    mov rdi, r15
+    mov rsi, [rsp+40]
+    call .Lunix_exec_sum
+    test rax, rax
+    jnz .Lunix_exec_fail
+.Lunix_exec_mmap:
+    mov rsi, [rsp+8]
+    add rsi, 4095
+    and rsi, -4096
+    mov [rsp+24], rsi
+    xor edi, edi
+    mov edx, 3
+    mov r10d, 34
+    mov r8, -1
+    xor r9d, r9d
+    mov eax, 9
+    syscall
+    cmp rax, 0
+    jl .Lunix_exec_fail
+    mov [rsp+16], rax
+    lea rcx, [r14+1]
+    add rcx, [rsp+40]
+    inc rcx
+    lea rcx, [rax+rcx*8]
+    mov [rsp+32], rcx
+    mov [rsp+48], rcx"#;
+    pub const T0143: &str = r#"    mov rsi, rbx
+    mov rdi, rcx
+    mov rcx, r12
+    cld
+    rep movsb
+    mov byte ptr [rdi], 0
+    inc rdi
+    mov [rsp+32], rdi"#;
+    pub const T0144: &str = r#"    mov rdi, r13
+    mov rsi, r14
+    mov rdx, [rsp+16]
+    call .Lunix_exec_fill
+    mov rax, [rsp+16]
+    mov qword ptr [rax+r14*8], 0
+    test r15, r15
+    jz .Lunix_exec_inherit
+    mov rdi, r15
+    mov rsi, [rsp+40]
+    lea rdx, [rax+r14*8+8]
+    call .Lunix_exec_fill
+    mov rax, [rsp+16]
+    mov rcx, [rsp+40]
+    lea rdx, [rax+r14*8+8]
+    mov qword ptr [rdx+rcx*8], 0
+    jmp .Lunix_exec_go
+.Lunix_exec_inherit:
+    mov rdx, [rip + sa_envp]
+.Lunix_exec_go:
+    mov rdi, [rsp+48]
+    mov rsi, [rsp+16]
+    mov eax, 59
+    syscall
+    mov rbx, rax
+    mov rdi, [rsp+16]
+    mov rsi, [rsp+24]
+    mov eax, 11
+    syscall
+    mov rax, rbx
+    jmp .Lunix_exec_fail
+.Lunix_exec_einval:
+    mov rax, -22
+    jmp .Lunix_exec_fail
+.Lunix_exec_e2big:
+    mov rax, -7
+.Lunix_exec_fail:
+    mov rcx, rax
+    neg rcx"#;
+    pub const T0145: &str = r#"    add rsp, 64
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx"#;
+    pub const T0146: &str = r#".Lunix_exec_sum:
+    xor ecx, ecx
+.Lunix_sum_top:
+    cmp rcx, rsi
+    jae .Lunix_sum_ok
+    lea r8, [rcx*2]
+    mov rax, [rdi+r8*8+8]
+    cmp rax, 0
+    jl .Lunix_sum_einval
+    cmp rax, 1048576
+    ja .Lunix_sum_e2big
+    test rax, rax
+    jz .Lunix_sum_next
+    cmp qword ptr [rdi+r8*8], 0
+    je .Lunix_sum_einval
+.Lunix_sum_next:
+    inc rax
+    add [rsp+16], rax
+    cmp qword ptr [rsp+16], 1048576
+    ja .Lunix_sum_e2big
+    inc rcx
+    jmp .Lunix_sum_top
+.Lunix_sum_ok:
+    xor eax, eax
+    ret
+.Lunix_sum_einval:
+    mov rax, -22
+    ret
+.Lunix_sum_e2big:
+    mov rax, -7
+    ret"#;
+    pub const T0147: &str = r#".Lunix_exec_fill:
+    xor ecx, ecx
+.Lunix_fill_top:
+    cmp rcx, rsi
+    jae .Lunix_fill_done
+    mov rax, [rsp+40]
+    mov [rdx+rcx*8], rax
+    push rcx
+    push rdx
+    push rdi
+    push rsi
+    lea r8, [rcx*2]
+    mov rsi, [rdi+r8*8]
+    mov rcx, [rdi+r8*8+8]
+    mov rdi, rax
+    cld
+    rep movsb
+    mov byte ptr [rdi], 0
+    inc rdi
+    mov [rsp+72], rdi
+    pop rsi
+    pop rdi
+    pop rdx
+    pop rcx
+    inc rcx
+    jmp .Lunix_fill_top
+.Lunix_fill_done:
+    ret"#;
+    pub const T0148: &str = r#"sa_unix_lockf:
+    cmp esi, 5
+    ja .Lunix_einval
+    sub rsp, 40
+    mov [rsp+32], rdi
+    mov qword ptr [rsp], 0
+    mov qword ptr [rsp+8], 0
+    mov qword ptr [rsp+16], 0
+    mov qword ptr [rsp+24], 0
+    mov word ptr [rsp+2], 1
+    mov [rsp+16], rdx
+    cmp esi, 0
+    je .Llockf_unlck
+    cmp esi, 3
+    je .Llockf_test
+    cmp esi, 4
+    jae .Llockf_rd
+    mov word ptr [rsp], 1
+    cmp esi, 1
+    je .Llockf_wait
+    jmp .Llockf_set
+.Llockf_rd:
+    mov word ptr [rsp], 0
+    cmp esi, 4
+    je .Llockf_wait
+    jmp .Llockf_set
+.Llockf_unlck:
+    mov word ptr [rsp], 2
+.Llockf_set:
+    mov rdi, [rsp+32]
+    movsxd rdi, edi
+    mov esi, 6
+    mov rdx, rsp
+    mov eax, 72
+    syscall
+    add rsp, 40
+    cmp rax, 0
+    jl .Lunix_err
+    xor eax, eax
+    ret
+.Llockf_wait:
+    mov rdi, [rsp+32]
+    movsxd rdi, edi
+    mov esi, 7
+    mov rdx, rsp
+    mov eax, 72
+    syscall
+    add rsp, 40
+    cmp rax, 0
+    jl .Lunix_err
+    xor eax, eax
+    ret
+.Llockf_test:
+    mov word ptr [rsp], 1
+    mov rdi, [rsp+32]
+    movsxd rdi, edi
+    mov esi, 5
+    mov rdx, rsp
+    mov eax, 72
+    syscall
+    cmp rax, 0
+    jl .Llockf_test_err
+    cmp word ptr [rsp], 2
+    je .Llockf_test_ok
+    add rsp, 40
+    mov rax, -13
+    jmp .Lunix_err
+.Llockf_test_ok:
+    add rsp, 40
+    xor eax, eax
+    ret
+.Llockf_test_err:
+    add rsp, 40
+    jmp .Lunix_err"#;
+    pub const T0149: &str = r#"sa_pipe:
+    test rdi, rdi
+    jz .Lunix_efault
+    mov dword ptr [rdi], -1
+    mov dword ptr [rdi+4], -1
+    mov eax, esi
+    and eax, -526337
+    jnz .Lunix_einval
+    mov eax, 293
+    syscall
+    cmp rax, 0
+    jl .Lunix_err
+    xor eax, eax
+    ret"#;
+    pub const T0150: &str = r#"sa_dup2:
+    cmp edx, 0
+    je .Ldup2_plain
+    cmp edx, 524288
+    jne .Lunix_einval
+    cmp edi, esi
+    je .Ldup2_same
+    movsxd rdi, edi
+    movsxd rsi, esi
+    mov edx, 524288
+    mov eax, 292
+    syscall
+    cmp rax, 0
+    jl .Lunix_err
+    ret
+.Ldup2_same:
+    push rbx
+    mov ebx, edi
+    movsxd rdi, edi
+    mov esi, 1
+    xor edx, edx
+    mov eax, 72
+    syscall
+    cmp rax, 0
+    jl .Ldup2_same_err
+    mov rdi, rbx
+    movsxd rdi, edi
+    mov esi, 2
+    mov edx, 1
+    mov eax, 72
+    syscall
+    cmp rax, 0
+    jl .Ldup2_same_err
+    mov eax, ebx
+    pop rbx
+    ret
+.Ldup2_same_err:
+    pop rbx
+    jmp .Lunix_err
+.Ldup2_plain:
+    movsxd rdi, edi
+    movsxd rsi, esi
+    mov eax, 33
+    syscall
+    cmp rax, 0
+    jl .Lunix_err
+    ret"#;
+    pub const T0151: &str = r#"sa_fcntl:
+    cmp esi, 1030
+    je .Lfcntl_go
+    cmp esi, 4
+    ja .Lunix_einval
+.Lfcntl_go:
+    movsxd rdi, edi
+    movsxd rsi, esi
+    mov eax, 72
+    syscall
+    cmp rax, 0
+    jl .Lunix_err
+    ret"#;
+    pub const T0152: &str = r#"sa_umask:
+    movsxd rdi, edi
+    mov eax, 95
+    syscall"#;
+    pub const T0153: &str = r#".Lsa_stat_common:
+    test rdx, rdx
+    jz .Lunix_efault
+    cmp rsi, 4095
+    ja .Lunix_enametoolong
+    test rsi, rsi
+    jle .Lunix_enoent
+    test rdi, rdi
+    jz .Lunix_efault
+    sub rsp, 4224
+    mov [rsp], rdx
+    mov [rsp+8], r8
+    lea rcx, [rsp+128]
+    xor r9d, r9d
+.Lsa_stat_copy:
+    cmp r9, rsi
+    jae .Lsa_stat_nul
+    mov al, [rdi+r9]
+    mov [rcx+r9], al
+    inc r9
+    jmp .Lsa_stat_copy
+.Lsa_stat_nul:
+    mov byte ptr [rcx+r9], 0
+    mov rdi, -100
+    lea rsi, [rsp+128]
+    mov rdx, [rsp]
+    mov r10, [rsp+8]
+    mov eax, 262
+    syscall
+    add rsp, 4224
+    cmp rax, 0
+    jl .Lunix_err
+    xor eax, eax
+    ret"#;
+    pub const T0154: &str = r#"sa_fstat:
+    test rsi, rsi
+    jz .Lunix_efault
+    movsxd rdi, edi
+    mov eax, 5
+    syscall
+    cmp rax, 0
+    jl .Lunix_err
+    xor eax, eax
+    ret"#;
+    pub const T0155: &str = r#".Lsa_access_common:
+    cmp rsi, 4095
+    ja .Lunix_enametoolong
+    test rsi, rsi
+    jle .Lunix_enoent
+    test rdi, rdi
+    jz .Lunix_efault
+    sub rsp, 4224
+    mov [rsp], rdx
+    mov [rsp+8], r8
+    lea rcx, [rsp+128]
+    xor r9d, r9d
+.Lsa_access_copy:
+    cmp r9, rsi
+    jae .Lsa_access_nul
+    mov al, [rdi+r9]
+    mov [rcx+r9], al
+    inc r9
+    jmp .Lsa_access_copy
+.Lsa_access_nul:
+    mov byte ptr [rcx+r9], 0
+    mov rdi, -100
+    lea rsi, [rsp+128]
+    mov rdx, [rsp]
+    xor r10d, r10d
+    mov rax, [rsp+8]
+    syscall
+    add rsp, 4224
+    cmp rax, 0
+    jl .Lunix_err
+    xor eax, eax
+    ret"#;
+    pub const T0156: &str = r#"sa_fchmod:
+    movsxd rdi, edi
+    movsxd rsi, esi
+    mov eax, 91
+    syscall
+    cmp rax, 0
+    jl .Lunix_err
+    xor eax, eax
+    ret"#;

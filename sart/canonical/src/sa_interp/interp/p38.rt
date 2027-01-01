@@ -1,0 +1,672 @@
+// sart round17 line5 regen: sa_interp::interp piece 38/68
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use sa_base::trap;
+use std::collections::HashMap;
+use std::io::Read as DscRead;
+use std::io::Read as NhcRead;
+use std::io::Write as DscWrite;
+use std::io::Write as R8Write;
+use std::io::Write;
+use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
+               TcpStream, ToSocketAddrs, UdpSocket};
+
+impl Interp {
+    pub fn r8_http2_arm(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        match name {
+            sa_base::__INTERN_20 => {
+                if self.nhc_null(name, args, 2)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                self.nhc_store(name, args, 2, PrimType::U64, 0)?;
+                let jlen64 = self.nhc_ai(name, args, 1)?;
+                let json: Vec<u8> = if jlen64 < 0 {
+                    vec![0]
+                } else if self.nhc_null(name, args, 0)?
+                    || jlen64 == 0
+                {
+                    Vec::new()
+                } else {
+                    match self.nhc_bytes(name, args, 0, 1) {
+                        Ok(v) => v,
+                        Err(_) => return Ok(TValue::VInt(-22)),
+                    }
+                };
+                match r8_http2_packed_settings(&json) {
+                    None => Ok(TValue::VInt(-22)),
+                    Some(packed) => {
+                        let h =
+                            self.r8_probe_register(sa_base::__INTERN_679, packed);
+                        self.nhc_store(
+                            name, args, 2, PrimType::U64, h)?;
+                        Ok(TValue::VInt(0))
+                    }
+                }
+            }
+            sa_base::__INTERN_21 => {
+                if self.nhc_null(name, args, 2)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                self.nhc_store(name, args, 2, PrimType::U64, 0)?;
+                let blen64 = self.nhc_ai(name, args, 1)?;
+                if self.nhc_null(name, args, 0)? || blen64 < 0
+                    || blen64 % 6 != 0
+                {
+                    return Ok(TValue::VInt(-22));
+                }
+                let buf: Vec<u8> = if blen64 == 0 {
+                    Vec::new()
+                } else {
+                    match self.nhc_bytes(name, args, 0, 1) {
+                        Ok(v) => v,
+                        Err(_) => return Ok(TValue::VInt(-22)),
+                    }
+                };
+                let text = r8_http2_unpacked_json(&buf);
+                let h = self.r8_probe_register(sa_base::__INTERN_679, text);
+                self.nhc_store(name, args, 2, PrimType::U64, h)?;
+                Ok(TValue::VInt(0))
+            }
+            sa_base::__INTERN_16 => {
+                if self.nhc_null(name, args, 4)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                self.nhc_store(name, args, 4, PrimType::U64, 0)?;
+                if self.nhc_null(name, args, 5)? {
+                    return Ok(TValue::VInt(-22));
+                }
+                self.nhc_store(name, args, 5, PrimType::U64, 0)?;
+                let ilen64 = self.nhc_ai(name, args, 1)?;
+                let preface =
+                    b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+                if self.nhc_null(name, args, 0)? || ilen64 < 0
+                    || ilen64 < (preface.len() + 9) as i64
+                {
+                    return Ok(TValue::VInt(-22));
+                }
+                let input = match self.nhc_bytes(name, args, 0, 1) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(TValue::VInt(-22)),
+                };
+                if input[..preface.len()].to_vec() != preface {
+                    return Ok(TValue::VInt(-22));
+                }
+                let fs = preface.len();
+                let flen = ((input[fs] as usize) << 16)
+                    | ((input[fs + 1] as usize) << 8)
+                    | input[fs + 2] as usize;
+                let ftype = input[fs + 3];
+                let flags = input[fs + 4];
+                let sid = (((input[fs + 5] & 0x7F) as i64) << 24)
+                    | ((input[fs + 6] as i64) << 16)
+                    | ((input[fs + 7] as i64) << 8)
+                    | input[fs + 8] as i64;
+                if ftype != 4 || sid != 0 || flags & 1 != 0
+                    || flen % 6 != 0 || fs + 9 + flen > input.len()
+                {
+                    return Ok(TValue::VInt(-22));
+                }
+                let client_settings: Vec<u8> =
+                    input[fs + 9..fs + 9 + flen].to_vec();
+                let client_json =
+                    r8_http2_unpacked_json(&client_settings);
+                let slen64 = self.nhc_ai(name, args, 3)?;
+                let sjson: Vec<u8> = if slen64 < 0 {
+                    vec![0]
+                } else if self.nhc_null(name, args, 2)?
+                    || slen64 == 0
+                {
+                    Vec::new()
+                } else {
+                    match self.nhc_bytes(name, args, 2, 3) {
+                        Ok(v) => v,
+                        Err(_) => return Ok(TValue::VInt(-22)),
+                    }
+                };
+                let server_settings =
+                    match r8_http2_packed_settings(&sjson) {
+                        Some(v) => v,
+                        None => return Ok(TValue::VInt(-22)),
+                    };
+                let frame = |flags: u8, payload: &Vec<u8>|
+                    -> Vec<u8> {
+                    let mut f: Vec<u8> = Vec::new();
+                    let n = payload.len();
+                    f.push(((n >> 16) & 0xFF) as u8);
+                    f.push(((n >> 8) & 0xFF) as u8);
+                    f.push((n & 0xFF) as u8);
+                    f.push(4);
+                    f.push(flags);
+                    f.extend_from_slice(&[0, 0, 0, 0]);
+                    f.extend_from_slice(payload);
+                    f
+                };
+                let mut outbound = frame(0, &server_settings);
+                outbound.extend_from_slice(&frame(1, &Vec::new()));
+                let meta = format!(
+                    "{{\"preface\":true,\"clientSettings\":{},\"clientSettingsBytes\":{},\"serverSettingsBytes\":{},\"outboundBytes\":{},\"frames\":[\"SETTINGS\",\"SETTINGS_ACK\"]}}",
+                    String::from_utf8_lossy(&client_json),
+                    flen, server_settings.len(), outbound.len())
+                    .into_bytes();
+                let bh = self.r8_probe_register(sa_base::__INTERN_679, outbound);
+                self.nhc_store(name, args, 4, PrimType::U64, bh)?;
+                let jh = self.r8_probe_register(sa_base::__INTERN_679, meta);
+                self.nhc_store(name, args, 5, PrimType::U64, jh)?;
+                Ok(TValue::VInt(0))
+            }
+            _ => self.r8_http2_client(name, args),
+        }
+    }
+
+    pub fn r8_http2_client(&mut self, name: &str, args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let with_settings =
+            name == sa_base::__INTERN_15;
+        let out_idx: usize = if with_settings { 8 } else { 6 };
+        if self.nhc_null(name, args, out_idx)? {
+            return Ok(TValue::VInt(-22));
+        }
+        self.nhc_store(name, args, out_idx, PrimType::U64, 0)?;
+        if self.nhc_null(name, args, 0)? {
+            return Ok(TValue::VInt(-22));
+        }
+        // str_arg: negative len or null with len>0 fails -22
+        let str_arg = |this: &mut Self, i: usize, li: usize|
+            -> Option<Vec<u8>> {
+            let n = match this.nhc_ai(name, args, li) {
+                Ok(v) => v,
+                Err(_) => return None,
+            };
+            if n < 0 {
+                return None;
+            }
+            if n == 0 {
+                return Some(Vec::new());
+            }
+            match this.nhc_null(name, args, i) {
+                Ok(true) | Err(_) => None,
+                Ok(false) => match this.nhc_bytes(name, args, i, li) {
+                    Ok(v) => Some(v),
+                    Err(_) => None,
+                },
+            }
+        };
+        let url = match str_arg(self, 0, 1) {
+            Some(v) => v,
+            None => return Ok(TValue::VInt(-22)),
+        };
+        let method: Vec<u8> = if self.nhc_null(name, args, 2)? {
+            b"GET".to_vec()
+        } else {
+            match str_arg(self, 2, 3) {
+                Some(v) => v,
+                None => return Ok(TValue::VInt(-22)),
+            }
+        };
+        let body: Vec<u8> = if self.nhc_null(name, args, 4)? {
+            Vec::new()
+        } else {
+            match str_arg(self, 4, 5) {
+                Some(v) => v,
+                None => return Ok(TValue::VInt(-22)),
+            }
+        };
+        // parse_url: http only
+        let parsed = (|| -> Option<(Vec<u8>, i64, Vec<u8>)> {
+            let marker = r8_find_sub(&url, &b"://".to_vec(), 0);
+            if marker < 0 {
+                return None;
+            }
+            let scheme: Vec<u8> =
+                url[..marker as usize].to_vec();
+            if scheme != b"http".to_vec() {
+                return None;
+            }
+            let rest: Vec<u8> =
+                url[marker as usize + 3..].to_vec();
+            let slash = match rest.iter().position(|c| *c == b'/') {
+                Some(i) => i,
+                None => rest.len(),
+            };
+            let authority: Vec<u8> = rest[..slash].to_vec();
+            let path: Vec<u8> = if slash < rest.len() {
+                rest[slash..].to_vec()
+            } else {
+                b"/".to_vec()
+            };
+            let (host, port) = if !authority.is_empty()
+                && authority[0] == b'['
+            {
+                match authority.iter().position(|c| *c == b']') {
+                    Some(e) if e > 1 => {
+                        if e + 1 == authority.len() {
+                            (authority[1..e].to_vec(), 80)
+                        } else if authority[e + 1] == b':' {
+                            let ps: Vec<u8> =
+                                authority[e + 2..].to_vec();
+                            match nhc_parse_port(&ps) {
+                                Some(p) if p > 0 && p <= 65535 => {
+                                    (authority[1..e].to_vec(), p)
+                                }
+                                _ => return None,
+                            }
+                        } else {
+                            return None;
+                        }
+                    }
+                    _ => return None,
+                }
+            } else {
+                match authority.iter().rposition(|c| *c == b':') {
+                    Some(ci) => {
+                        let ps: Vec<u8> =
+                            authority[ci + 1..].to_vec();
+                        match nhc_parse_port(&ps) {
+                            Some(p) if p > 0 && p <= 65535 => {
+                                (authority[..ci].to_vec(), p)
+                            }
+                            _ => return None,
+                        }
+                    }
+                    None => (authority.clone(), 80),
+                }
+            };
+            if host.is_empty() {
+                None
+            } else {
+                Some((host, port, path))
+            }
+        })();
+        let (host, port, path) = match parsed {
+            None => {
+                let h = self.r8_probe_register(
+                    sa_base::__INTERN_679, b"{\"error\":\"url\"}".to_vec());
+                return Ok(TValue::VInt(h));
+            }
+            Some(v) => v,
+        };
+        let mut stream = match r8_dial(&host, port, 10000) {
+            Ok(s) => s,
+            Err(_) => {
+                let h = self.r8_probe_register(
+                    sa_base::__INTERN_679, b"{\"error\":\"connect\"}".to_vec());
+                return Ok(TValue::VInt(h));
+            }
+        };
+        let settings_payload: Vec<u8> = if !with_settings {
+            Vec::new()
+        } else {
+            let json = match str_arg(self, 6, 7) {
+                Some(v) => v,
+                None => return Ok(TValue::VInt(-22)),
+            };
+            match r8_http2_packed_settings(&json) {
+                Some(v) => v,
+                None => return Ok(TValue::VInt(-22)),
+            }
+        };
+        let frame = |ftype: u8, flags: u8, sid: i64,
+                     payload: &Vec<u8>| -> Vec<u8> {
+            let n = payload.len();
+            let mut f: Vec<u8> = Vec::new();
+            f.push(((n >> 16) & 0xFF) as u8);
+            f.push(((n >> 8) & 0xFF) as u8);
+            f.push((n & 0xFF) as u8);
+            f.push(ftype);
+            f.push(flags);
+            f.push(((sid >> 24) & 0x7F) as u8);
+            f.push(((sid >> 16) & 0xFF) as u8);
+            f.push(((sid >> 8) & 0xFF) as u8);
+            f.push((sid & 0xFF) as u8);
+            f.extend_from_slice(payload);
+            f
+        };
+        let authority: Vec<u8> = if port == 80 {
+            host.clone()
+        } else {
+            format!("{}:{}",
+                    String::from_utf8_lossy(&host), port)
+                .into_bytes()
+        };
+        let mut hblock: Vec<u8> = Vec::new();
+        r8_hpack_encode_literal(
+            &mut hblock, &b":method".to_vec(), &method);
+        r8_hpack_encode_literal(
+            &mut hblock, &b":scheme".to_vec(), &b"http".to_vec());
+        r8_hpack_encode_literal(
+            &mut hblock, &b":authority".to_vec(), &authority);
+        r8_hpack_encode_literal(
+            &mut hblock, &b":path".to_vec(), &path);
+        let end_stream: u8 = if body.is_empty() { 0x1 } else { 0 };
+        let mut wire: Vec<u8> =
+            b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+        wire.extend_from_slice(&frame(0x4, 0, 0, &settings_payload));
+        wire.extend_from_slice(
+            &frame(0x1, 0x4 | end_stream, 1, &hblock));
+        if stream.write_all(&wire).is_err() {
+            return Ok(TValue::VInt(-22));
+        }
+        if !body.is_empty() {
+            let mut off: usize = 0;
+            while off < body.len() {
+                let n = (body.len() - off).min(16384);
+                let last = off + n == body.len();
+                let chunk: Vec<u8> =
+                    body[off..off + n].to_vec();
+                let f = frame(
+                    0x0, if last { 0x1 } else { 0 }, 1, &chunk);
+                if stream.write_all(&f).is_err() {
+                    return Ok(TValue::VInt(-22));
+                }
+                off += n;
+            }
+        }
+        let mut inbuf: Vec<u8> = Vec::new();
+        let mut decoder = R8HpackDec {
+            dyn_table: Vec::new(), dyn_size: 0, max_size: 4096,
+        };
+        let mut status: i64 = 0;
+        let mut headers: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        let mut resp_body: Vec<u8> = Vec::new();
+        let mut frames: i64 = 0;
+        let mut data_since_wu: i64 = 0;
+        let mut done = false;
+        while !done {
+            let hdr = match r8_read_exact_stream(
+                &mut stream, &mut inbuf, 9)
+            {
+                Some(v) => v,
+                None => return Ok(TValue::VInt(-22)),
+            };
+            let flen = ((hdr[0] as usize) << 16)
+                | ((hdr[1] as usize) << 8) | hdr[2] as usize;
+            if flen > 16777215 {
+                return Ok(TValue::VInt(-22));
+            }
+            let ftype = hdr[3];
+            let flags = hdr[4];
+            let sid = (((hdr[5] & 0x7F) as i64) << 24)
+                | ((hdr[6] as i64) << 16)
+                | ((hdr[7] as i64) << 8) | hdr[8] as i64;
+            let payload: Vec<u8> = if flen == 0 {
+                Vec::new()
+            } else {
+                match r8_read_exact_stream(
+                    &mut stream, &mut inbuf, flen)
+                {
+                    Some(v) => v,
+                    None => return Ok(TValue::VInt(-22)),
+                }
+            };
+            frames += 1;
+            match ftype {
+                0x4 => {
+                    if flags & 0x1 == 0 {
+                        let f = frame(0x4, 0x1, 0, &Vec::new());
+                        if stream.write_all(&f).is_err() {
+                            return Ok(TValue::VInt(-22));
+                        }
+                    }
+                }
+                0x6 => {
+                    if flags & 0x1 == 0 && flen == 8 {
+                        let f = frame(0x6, 0x1, 0, &payload);
+                        if stream.write_all(&f).is_err() {
+                            return Ok(TValue::VInt(-22));
+                        }
+                    }
+                }
+                0x1 | 0x5 => {
+                    let mut block = payload.clone();
+                    let mut fl = flags;
+                    // strip padding/priority/push id
+                    let strip = |b: &Vec<u8>, f: u8, ft: u8|
+                        -> Option<Vec<u8>> {
+                        let mut off: usize = 0;
+                        let mut pad: usize = 0;
+                        if f & 0x8 != 0 {
+                            if b.is_empty() {
+                                return None;
+                            }
+                            pad = b[0] as usize;
+                            off = 1;
+                        }
+                        if ft == 0x5 {
+                            off += 4;
+                        }
+                        if f & 0x20 != 0 {
+                            off += 5;
+                        }
+                        if off + pad > b.len() {
+                            return None;
+                        }
+                        Some(b[off..b.len() - pad].to_vec())
+                    };
+                    block = match strip(&block, fl, ftype) {
+                        Some(v) => v,
+                        None => return Ok(TValue::VInt(-22)),
+                    };
+                    while fl & 0x4 == 0 {
+                        let chdr = match r8_read_exact_stream(
+                            &mut stream, &mut inbuf, 9)
+                        {
+                            Some(v) => v,
+                            None => return Ok(TValue::VInt(-22)),
+                        };
+                        let clen = ((chdr[0] as usize) << 16)
+                            | ((chdr[1] as usize) << 8)
+                            | chdr[2] as usize;
+                        if chdr[3] != 0x9 {
+                            return Ok(TValue::VInt(-22));
+                        }
+                        fl = chdr[4];
+                        let cpayload: Vec<u8> = if clen == 0 {
+                            Vec::new()
+                        } else {
+                            match r8_read_exact_stream(
+                                &mut stream, &mut inbuf, clen)
+                            {
+                                Some(v) => v,
+                                None => {
+                                    return Ok(TValue::VInt(-22))
+                                }
+                            }
+                        };
+                        frames += 1;
+                        block.extend_from_slice(&cpayload);
+                    }
+                    if sid == 1 {
+                        let fields = match r8_hpack_decode(
+                            &mut decoder, &block)
+                        {
+                            Some(v) => v,
+                            None => return Ok(TValue::VInt(-22)),
+                        };
+                        for (n, v) in fields.iter() {
+                            if *n == b":status".to_vec() {
+                                status = String::from_utf8_lossy(v)
+                                    .parse().unwrap_or(0);
+                            } else if n.is_empty() || n[0] != b':' {
+                                headers.push((n.clone(), v.clone()));
+                            }
+                        }
+                        if flags & 0x1 != 0 {
+                            done = true;
+                        }
+                    }
+                }
+                0x0 => {
+                    if sid == 1 {
+                        let mut off: usize = 0;
+                        let mut pad: usize = 0;
+                        if flags & 0x8 != 0 {
+                            if flen < 1 {
+                                return Ok(TValue::VInt(-22));
+                            }
+                            pad = payload[0] as usize;
+                            off = 1;
+                        }
+                        if off + pad > flen {
+                            return Ok(TValue::VInt(-22));
+                        }
+                        resp_body.extend_from_slice(
+                            &payload[off..flen - pad]);
+                        data_since_wu += flen as i64;
+                        if data_since_wu >= 32768 {
+                            let inc = data_since_wu;
+                            data_since_wu = 0;
+                            let wu: Vec<u8> = vec![
+                                ((inc >> 24) & 0xFF) as u8,
+                                ((inc >> 16) & 0xFF) as u8,
+                                ((inc >> 8) & 0xFF) as u8,
+                                (inc & 0xFF) as u8];
+                            let mut f = frame(0x8, 0, 0, &wu);
+                            f.extend_from_slice(
+                                &frame(0x8, 0, 1, &wu));
+                            if stream.write_all(&f).is_err() {
+                                return Ok(TValue::VInt(-22));
+                            }
+                        }
+                        if flags & 0x1 != 0 {
+                            done = true;
+                        }
+                    }
+                }
+                0x7 => done = true,
+                0x3 => {
+                    if sid == 1 {
+                        done = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if status == 0 {
+            return Ok(TValue::VInt(-22));
+        }
+        let mut hdrs: Vec<u8> = Vec::new();
+        let mut k: usize = 0;
+        while k < headers.len() {
+            if k > 0 {
+                hdrs.push(b',');
+            }
+            hdrs.extend_from_slice(
+                &r8_json_escape(&headers[k].0));
+            hdrs.push(b':');
+            hdrs.extend_from_slice(
+                &r8_json_escape(&headers[k].1));
+            k += 1;
+        }
+        let mut json: Vec<u8> = Vec::new();
+        json.extend_from_slice(
+            format!("{{\"status\":{},\"headers\":{{", status)
+                .as_bytes());
+        json.extend_from_slice(&hdrs);
+        json.extend_from_slice(b"},\"body\":");
+        json.extend_from_slice(&r8_json_escape(&resp_body));
+        json.extend_from_slice(format!(
+            ",\"bodyLen\":{},\"frames\":{}}}",
+            resp_body.len(), frames).as_bytes());
+        let h = self.r8_probe_register(sa_base::__INTERN_679, json);
+        self.nhc_store(name, args, out_idx, PrimType::U64, h)?;
+        Ok(TValue::VInt(0))
+    }
+}
+
+pub fn r8_read_exact_stream(stream: &mut TcpStream,
+                        inbuf: &mut Vec<u8>, n: usize)
+    -> Option<Vec<u8>> {
+    while inbuf.len() < n {
+        let chunk = nhc_recv_chunk(stream);
+        if chunk.is_empty() {
+            return None;
+        }
+        inbuf.extend_from_slice(&chunk);
+    }
+    let out: Vec<u8> = inbuf[..n].to_vec();
+    *inbuf = inbuf[n..].to_vec();
+    Some(out)
+}
+
+// ---------- ws client (interp.ml 10895-11080, 19427-19654) --
+
+pub fn r8_random_bytes(n: usize) -> Vec<u8> {
+    use std::io::Read as R8Read;
+    let mut f = match std::fs::File::open(sa_base::__INTERN_1296) {
+        Ok(f) => f,
+        Err(_) => return vec![0u8; n],
+    };
+    let mut buf = vec![0u8; n];
+    let _ = f.read_exact(&mut buf);
+    buf
+}
+
+pub fn r8_ws_send_frame(ws: &mut R8Ws, opcode: u8, payload: &Vec<u8>)
+    -> bool {
+    let len = payload.len();
+    let mask = r8_random_bytes(4);
+    let mut frame: Vec<u8> = Vec::new();
+    if len < 126 {
+        frame.push(0x80 | opcode);
+        frame.push(0x80 | len as u8);
+    } else if len <= 0xFFFF {
+        frame.push(0x80 | opcode);
+        frame.push(0x80 | 126);
+        frame.push((len >> 8) as u8);
+        frame.push((len & 0xFF) as u8);
+    } else {
+        frame.push(0x80 | opcode);
+        frame.push(0x80 | 127);
+        let mut shift = 56;
+        while shift >= 0 {
+            frame.push(((len >> shift) & 0xFF) as u8);
+            shift -= 8;
+        }
+    }
+    frame.extend_from_slice(&mask);
+    let mut i: usize = 0;
+    while i < len {
+        frame.push(payload[i] ^ mask[i % 4]);
+        i += 1;
+    }
+    r8_ws_write_raw(ws, &frame)
+}
+
+pub fn r8_ws_write_raw(ws: &mut R8Ws, data: &Vec<u8>) -> bool {
+    if ws.ssl != 0 {
+        let conn = R8TlsConn {
+            ssl: ws.ssl, ctx: ws.ctx, fd: ws.fd, dead: false,
+            version: String::new(), cipher: String::new(),
+            alpn: String::new(), hello: Vec::new(),
+            peer_ders: Vec::new(), verify_result: 0,
+        };
+        r8_tls_write_conn(&conn, data).is_ok()
+    } else {
+        match &mut ws.stream {
+            Some(s) => s.write_all(data).is_ok(),
+            None => false,
+        }
+    }
+}
+
+pub fn r8_ws_read_raw(ws: &mut R8Ws) -> Vec<u8> {
+    if ws.ssl != 0 {
+        let conn = R8TlsConn {
+            ssl: ws.ssl, ctx: ws.ctx, fd: ws.fd, dead: false,
+            version: String::new(), cipher: String::new(),
+            alpn: String::new(), hello: Vec::new(),
+            peer_ders: Vec::new(), verify_result: 0,
+        };
+        match r8_tls_read_conn(&conn, 8192) {
+            Ok(v) => v,
+            Err(_) => Vec::new(),
+        }
+    } else {
+        match &mut ws.stream {
+            Some(s) => nhc_recv_chunk(s),
+            None => Vec::new(),
+        }
+    }
+}
