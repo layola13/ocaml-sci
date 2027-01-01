@@ -5257,12 +5257,37 @@ function __unsetenv(ptr, len) {
   return 0;
 }
 function __env_current_dir() {
+  /* js245: process.cwd() UTF-8-decodes lossily, so a cwd
+     with non-UTF-8 bytes came back with U+FFFD instead of
+     the raw bytes the interpreter's Unix.getcwd returns;
+     readlink /proc/self/cwd as a Buffer keeps them raw. */
+  try {
+    const fs = __node_fs();
+    if (fs) return __desc_text(
+      fs.readlinkSync("/proc/self/cwd", { encoding: "buffer" }));
+  } catch (e) {}
   let d = "";
   try { d = process.cwd(); } catch (e) { d = ""; }
   return __desc_text(d);
 }
 function __env_set_current_dir(ptr, len) {
-  try { process.chdir(__env_str(ptr, len)); return 0; }
+  /* js245: the latin1 string was UTF-8-encoded by
+     process.chdir, so a UTF-8 directory name double-encoded
+     and landed in the wrong directory, and a raw 0xff path
+     silently landed in the C3 BF directory answering 0.
+     Strict-decode the path bytes first; a non-UTF-8 path
+     answers 3 loudly instead of chdir-ing elsewhere (Node
+     process.chdir takes only a string, so a raw-named
+     directory cannot be entered at all -- disclosed, the
+     interpreter's Unix.chdir would succeed). */
+  if ($t(len) < 0 || ($t(len) > 0 && !__io_dest_ok(ptr, $t(len))))
+    return 3;
+  let path;
+  try {
+    path = new TextDecoder("utf-8", { fatal: true })
+      .decode(__bytes(ptr, len));
+  } catch (e) { return 3; }
+  try { process.chdir(path); return 0; }
   catch (e) { return 3; }
 }
 function __env_temp_dir() {
@@ -5274,6 +5299,13 @@ function __env_temp_dir() {
   return __desc_text("/tmp");
 }
 function __env_current_exe() {
+  /* js245: raw /proc/self/exe bytes like the interpreter's
+     Unix.readlink, not the lossily decoded execPath. */
+  try {
+    const fs = __node_fs();
+    if (fs) return __desc_text(
+      fs.readlinkSync("/proc/self/exe", { encoding: "buffer" }));
+  } catch (e) {}
   const x = (typeof process !== "undefined" && process.execPath)
     ? process.execPath : "";
   return __desc_text(x);
