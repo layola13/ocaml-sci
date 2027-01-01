@@ -5146,7 +5146,9 @@ function __env_key_ok(k) {
    sa_env_buffer_len/data/free surface keeps working on the same
    value. */
 function __desc_text(s) {
-  const bytes = __encoder.encode(s);
+  /* js232: a Uint8Array passes through raw (split/join paths
+     work on bytes); strings encode as UTF-8. */
+  const bytes = typeof s === "string" ? __encoder.encode(s) : s;
   const p = $m(16 + bytes.length + 1);
   $w(p, "i64", bytes.length);
   $w(p + 8, "i64", 0);
@@ -5257,9 +5259,43 @@ function __env_vars_json() {
   return __desc_text("[" + body + "]");
 }
 function __env_split_paths(ptr, len) {
-  const s = __env_str(ptr, len);
-  if (s === null) return 0;
-  return __desc_text(__json_str_array(s.split(":")));
+  /* js232: byte-level, mirroring the interpreter -- the old
+     latin1 decode + TextEncoder round trip double-encoded
+     every input byte >= 0x80.  Escape per json_escape_str:
+     quote/backslash/n/r/t, other <0x20 as \u00xx, else raw. */
+  if ($t(len) < 0 || ($t(len) > 0 && !__io_dest_ok(ptr, $t(len))))
+    return 0;
+  const b = __bytes(ptr, len);
+  const parts = [new Uint8Array([0x5b])];
+  let first = true;
+  const esc = (seg) => {
+    const out = [0x22];
+    for (const c of seg) {
+      if (c === 0x22) out.push(0x5c, 0x22);
+      else if (c === 0x5c) out.push(0x5c, 0x5c);
+      else if (c === 0x0a) out.push(0x5c, 0x6e);
+      else if (c === 0x0d) out.push(0x5c, 0x72);
+      else if (c === 0x09) out.push(0x5c, 0x74);
+      else if (c < 0x20) {
+        const h = c.toString(16).padStart(4, "0");
+        out.push(0x5c, 0x75);
+        for (let i = 0; i < 4; i++) out.push(h.charCodeAt(i));
+      } else out.push(c);
+    }
+    out.push(0x22);
+    return new Uint8Array(out);
+  };
+  let start = 0;
+  for (let i = 0; i <= b.length; i++) {
+    if (i === b.length || b[i] === 0x3a) {
+      if (!first) parts.push(new Uint8Array([0x2c]));
+      first = false;
+      parts.push(esc(b.subarray(start, i)));
+      start = i + 1;
+    }
+  }
+  parts.push(new Uint8Array([0x5d]));
+  return __desc_text(__concat_bytes(parts));
 }
 function __parse_json_str_array(s) {
   const n = s.length;
@@ -5268,24 +5304,28 @@ function __parse_json_str_array(s) {
     while (pos < n && " \t\n\r".includes(s[pos])) pos++;
   };
   function parseString() {
+    /* js232: byte-level result -- raw input bytes pass through
+       (s is latin1-decoded), and a lone surrogate \u escape
+       encodes as its 3-byte UTF-8 form like the interpreter,
+       not U+FFFD via TextEncoder. */
     if (pos >= n || s[pos] !== "\"") return null;
     pos++;
-    let out = "";
+    const out = [];
     while (pos < n) {
       const c = s[pos];
-      if (c === "\"") { pos++; return out; }
+      if (c === "\"") { pos++; return new Uint8Array(out); }
       if (c === "\\") {
         pos++;
         if (pos >= n) return null;
         const e = s[pos];
-        if (e === "\"") out += "\"";
-        else if (e === "\\") out += "\\";
-        else if (e === "/") out += "/";
-        else if (e === "b") out += "\b";
-        else if (e === "f") out += "\f";
-        else if (e === "n") out += "\n";
-        else if (e === "r") out += "\r";
-        else if (e === "t") out += "\t";
+        if (e === "\"") out.push(0x22);
+        else if (e === "\\") out.push(0x5c);
+        else if (e === "/") out.push(0x2f);
+        else if (e === "b") out.push(0x08);
+        else if (e === "f") out.push(0x0c);
+        else if (e === "n") out.push(0x0a);
+        else if (e === "r") out.push(0x0d);
+        else if (e === "t") out.push(0x09);
         else if (e === "u") {
           if (pos + 4 >= n) return null;
           const hex = s.slice(pos + 1, pos + 5);
@@ -5302,10 +5342,10 @@ function __parse_json_str_array(s) {
               cp = 0x10000 + ((cp - 0xd800) << 10) + (cp1 - 0xdc00);
             }
           }
-          out += String.fromCodePoint(cp);
+          for (const bb of __utf8_encode(cp)) out.push(bb);
         } else return null;
         pos++;
-      } else { out += c; pos++; }
+      } else { out.push(c.charCodeAt(0) & 0xff); pos++; }
     }
     return null;
   }
@@ -5330,8 +5370,13 @@ function __env_join_paths(ptr, len) {
   if (s === null) return 0;
   const parts = __parse_json_str_array(s);
   if (parts === null) return 0;
-  if (parts.some(x => x.includes("\0"))) return 0;
-  return __desc_text(parts.join(":"));
+  if (parts.some(x => x.includes(0))) return 0;
+  const joined = [];
+  parts.forEach((p, i) => {
+    if (i > 0) joined.push(new Uint8Array([0x3a]));
+    joined.push(p);
+  });
+  return __desc_text(__concat_bytes(joined));
 }
 function __env_xdg_home(key, subdir) {
   const v = __env_lookup(key);
