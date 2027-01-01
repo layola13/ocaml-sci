@@ -17033,6 +17033,52 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_probe_data" ], false)
       | "sa_std_dtls_buffer_free" when n >= 1 ->
           Some ([ "sa_cx_probe_free" ], false)
+      (* segment205 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_dtls_buffer_len/
+         sa_std_dtls_status_json/
+         sa_std_fs_dir_entries_get/
+         sa_std_fs_exists/
+         sa_std_fs_file_from_raw_fd/
+         sa_std_fs_file_read/
+         sa_std_fs_file_read_at/
+         sa_std_fs_file_read_exact_at/
+         sa_std_fs_file_seek/
+         sa_std_fs_file_write
+         (10 names, residual order after
+         sa_std_dtls_buffer_free), the
+         segment164-204 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no empty-ref, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core.
+         sa_std_fs_file_seek is also a
+         stream145 override name (provider
+         mode only), like the 11 override
+         names already armed. *)
+      | "sa_std_dtls_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_probe_len" ], false)
+      | "sa_std_dtls_status_json" when n >= 1 ->
+          Some ([ "sa_cx_probe_const" ], false)
+      | "sa_std_fs_dir_entries_get" when n >= 3 ->
+          Some ([ "sa_cx_fs_dir_get" ], false)
+      | "sa_std_fs_exists" when n >= 2 ->
+          Some ([ "sa_cx_fs_exists" ], false)
+      | "sa_std_fs_file_from_raw_fd" when n >= 2 ->
+          Some ([ "sa_cx_fs_from_raw_fd" ], false)
+      | "sa_std_fs_file_read" when n >= 3 ->
+          Some ([ "sa_cx_fs_std_file_read" ], false)
+      | "sa_std_fs_file_read_at" when n >= 4 ->
+          Some ([ "sa_cx_fs_std_file_read_at" ], false)
+      | "sa_std_fs_file_read_exact_at" when n >= 4 ->
+          Some
+            ([ "sa_cx_fs_std_file_read_exact_at" ], false)
+      | "sa_std_fs_file_seek" when n >= 3 ->
+          Some ([ "sa_cx_fs_std_file_seek" ], false)
+      | "sa_std_fs_file_write" when n >= 3 ->
+          Some ([ "sa_cx_fs_std_file_write" ], false)
       | _ -> None
     in
     match arm with
