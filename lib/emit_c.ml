@@ -18064,6 +18064,58 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       | "sa_std_net_unix_stream_set_mark"
         when n >= 2 ->
           Some ([ "sa_cx_net_opt_set_arm" ], false)
+      (* segment226 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_net_unix_stream_set_passcred/
+         sa_std_net_unix_stream_try_clone/
+         sa_std_println/
+         sa_std_process_abort/
+         sa_std_process_exec_capture/
+         sa_std_process_exec_capture_cwd/
+         sa_std_process_exec_command_ext/
+         sa_std_process_exit_status_code/
+         sa_std_process_exit_status_continued/
+         sa_std_process_exit_status_core_dumped
+         (10 names, residual order after
+         sa_std_net_unix_stream_set_mark),
+         the segment164-225 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 9 single-helper value
+         arms + sa_std_println empty-ref
+         inline arm, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core. *)
+      | "sa_std_net_unix_stream_set_passcred"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
+      | "sa_std_net_unix_stream_try_clone"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_try_clone" ], false)
+      | "sa_std_println"
+        when n >= 2 ->
+          Some ([], false)
+      | "sa_std_process_abort"
+        when n >= 0 ->
+          Some ([ "sa_cx_proc_abort" ], false)
+      | "sa_std_process_exec_capture"
+        when n >= 5 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_exec_capture_cwd"
+        when n >= 7 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_exec_command_ext"
+        when n >= 21 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_exit_status_code"
+        when n >= 1 ->
+          Some ([ "sa_cx_proc_status_field" ], false)
+      | "sa_std_process_exit_status_continued"
+        when n >= 1 ->
+          Some ([ "sa_cx_proc_status_field" ], false)
+      | "sa_std_process_exit_status_core_dumped"
+        when n >= 1 ->
+          Some ([ "sa_cx_proc_status_field" ], false)
       | _ -> None
     in
     match arm with
