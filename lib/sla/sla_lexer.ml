@@ -674,6 +674,17 @@ let next_raw st =
                in
                make_lexeme st (String_lit text) text start
              else make st Invalid start
+           end else if
+             stop = start + 1 && c = 'r' && stop + 1 < len
+             && src.[stop] = '#'
+             && is_ident_start src.[stop + 1]
+           then begin
+             (* raw identifier [r#type] / [r#match]: one Ident
+                token keeping the [r#] prefix *)
+             let stop' = scan (stop + 1) in
+             st.i <- stop';
+             let text = String.sub src start (stop' - start) in
+             make_lexeme st (Ident text) text start
            end else begin
              st.i <- stop;
              let text = String.sub src start (st.i - start) in

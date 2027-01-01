@@ -52,6 +52,8 @@ type registry = {
   line_attrs : (int, string list) Hashtbl.t;
   (* [const fn] by source line (the AST drops [const]) *)
   fn_const : (int, unit) Hashtbl.t;
+  unsafe_lines : (int, unit) Hashtbl.t;
+  static_mut_names : (string, unit) Hashtbl.t;
   (* pub field names per struct: struct -> field -> visibility
      text ([pub] / [pub(crate)] / ...) *)
   pub_fields : (string, (string, string) Hashtbl.t) Hashtbl.t;
@@ -188,6 +190,7 @@ type registry = {
      arity 0 = unknown ([..] present) *)
   destr_containers :
     (string * bool * int * int * bool * string) list ref;
+  destr_ctors : (string * string * int) list ref;
   binder_container_kinds :
     (string * bool * int) list ref;
   (* tuple/array literals keyed by element head descriptors
@@ -244,6 +247,8 @@ let make_registry () =
     fn_vis = Hashtbl.create 16;
     line_attrs = Hashtbl.create 16;
     fn_const = Hashtbl.create 16;
+    unsafe_lines = Hashtbl.create 16;
+    static_mut_names = Hashtbl.create 8;
     pub_fields = Hashtbl.create 16;
     field_type_override = Hashtbl.create 8;
     structdestr_ref_lines = Hashtbl.create 8;
@@ -306,6 +311,7 @@ let make_registry () =
     for_iter_text = Hashtbl.create 16;
     destr_kinds = Hashtbl.create 16;
     destr_containers = ref [];
+    destr_ctors = ref [];
     binder_container_kinds = ref [];
     lit_containers = ref [];
     turbo_ctor_lines = Hashtbl.create 8;
@@ -1023,8 +1029,22 @@ let rec expr_str ind prec (e : expr) : string =
             | Some reg ->
                 (match Hashtbl.find_opt reg.const_turbo name with
                  | Some text -> text
-                 | None -> restore_ident name)
+                 | None ->
+                     if Hashtbl.mem reg.static_mut_names name then
+                       restore_ident name
+                       ^ ".load(std::sync::atomic::Ordering::SeqCst)"
+                     else restore_ident name)
             | None -> restore_ident name))
+  | Call
+      ( (("__r2r_async_block" | "__r2r_async_move_block") as marker),
+        [ { edesc =
+              Closure
+                ( [],
+                  { edesc = If_expr (_, block, None); _ } );
+            _ } ] ) ->
+      (if marker = "__r2r_async_move_block" then "async move "
+       else "async ")
+      ^ block_str ind block
   | Call ("__r2r_none_str", []) -> "None::<&str>"
   | Call ("__r2r_turbo_none", []) ->
       (match !current_registry with
@@ -1098,7 +1118,7 @@ let rec expr_str ind prec (e : expr) : string =
                   (expr_str ind 0 lo ^ ".." ^ expr_str ind 0 hi)))
   | Call ("__str_slice", [ target; lo ]) ->
       (* parser slice desugar [v[lo..]] *)
-      Printf.sprintf "%s[%s..]" (expr_str ind 11 target)
+      Printf.sprintf "&%s[%s..]" (expr_str ind 11 target)
         (expr_str ind 0 lo)
   | Call ("__str_slice", [ target; lo; hi ]) ->
       let chunk_item =
@@ -1125,7 +1145,7 @@ let rec expr_str ind prec (e : expr) : string =
       (match chunk_item with
        | Some (_, item) -> item
        | None ->
-           Printf.sprintf "%s[%s..%s]" (expr_str ind 11 target)
+           Printf.sprintf "&%s[%s..%s]" (expr_str ind 11 target)
              (expr_str ind 0 lo) (expr_str ind 0 hi))
   | Call (name, args) ->
       (* the parser lowers bang macros to plain calls; restore
@@ -1679,6 +1699,15 @@ let rec expr_str ind prec (e : expr) : string =
                                      | _ -> false)))
                   | None -> false)
             then Some lexeme
+            else if
+              (match !current_registry with
+               | Some reg ->
+                   Hashtbl.mem reg.tuple_destr_lines e.espan.line
+                   && not
+                        (Hashtbl.mem reg.array_destr_lines
+                           e.espan.line)
+               | None -> false)
+            then Some lexeme
             else
               (match !current_registry with
                | Some reg ->
@@ -1712,7 +1741,13 @@ let rec expr_str ind prec (e : expr) : string =
             | Some lexeme ->
                 Printf.sprintf "%s.%s" target_text lexeme
             | None ->
-                Printf.sprintf "%s[%s]" target_text
+                (* slice range index yields a slice: borrow *)
+                let prefix =
+                  match idx.edesc with
+                  | Call ("__sla_range", _) -> "&"
+                  | _ -> ""
+                in
+                Printf.sprintf "%s%s[%s]" prefix target_text
                   (expr_str ind 0 idx))
            end)))
   | Struct_lit (("u128" | "i128") as name, fields, None)
@@ -2177,8 +2212,20 @@ let rec expr_str ind prec (e : expr) : string =
                    !for_subst
           | _ -> false) ->
       expr_str ind prec a
-  | Ref a -> wrap 10 ("&" ^ expr_str ind 10 a)
-  | Ref_mut a -> wrap 10 ("&mut " ^ expr_str ind 10 a)
+  | Ref a ->
+      (match a.edesc with
+       | Call ("__str_slice", _) -> expr_str ind prec a
+       | _ -> wrap 10 ("&" ^ expr_str ind 10 a))
+  | Ref_mut a ->
+      (match a.edesc with
+       | Call ("__str_slice", _) ->
+           let text = expr_str ind 10 a in
+           wrap 10
+             ("&mut "
+              ^ (if String.length text > 0 && text.[0] = '&'
+                 then String.sub text 1 (String.length text - 1)
+                 else text))
+       | _ -> wrap 10 ("&mut " ^ expr_str ind 10 a))
   | Borrow a -> expr_str ind prec a
   | Deref a ->
       (match a.edesc with
@@ -2221,6 +2268,13 @@ let rec expr_str ind prec (e : expr) : string =
            tname ^ "::" ^ restore_ident fname
        | _ -> assert false)
   | Closure (params, body) ->
+      let (async_kw, body) =
+        match body.edesc with
+        | Call ("__r2r_async_body", [ inner ]) -> ("async ", inner)
+        | Call ("__r2r_async_move_body", [ inner ]) ->
+            ("async move ", inner)
+        | _ -> ("", body)
+      in
       let ps =
         String.concat ", "
           (List.map
@@ -2282,7 +2336,7 @@ let rec expr_str ind prec (e : expr) : string =
              | _ -> "")
         | None -> ""
       in
-      Printf.sprintf "%s|%s| %s%s" move_kw ps ret
+      Printf.sprintf "%s%s|%s| %s%s" async_kw move_kw ps ret
         (expr_str ind 0 body)
   | Apply (f, args) ->
       Printf.sprintf "(%s)(%s)" (expr_str ind 0 f)
@@ -2325,8 +2379,7 @@ let rec expr_str ind prec (e : expr) : string =
   | Unsafe_expr b -> "unsafe " ^ block_str ind b
   | Switch_expr _ ->
       unsupported e.espan "switch expression not supported in rust2rattle first batch"
-  | Await _ ->
-      unsupported e.espan "await not supported (async excluded)"
+  | Await a -> Printf.sprintf "%s.await" (expr_str ind 11 a)
   | Opt_chain _ ->
       unsupported e.espan "optional chaining ?. not supported in rust2rattle first batch"
   | Go_spawn _ ->
@@ -2560,13 +2613,18 @@ and stmt_str ind (s : stmt) : string =
       (* slice binder ([let [a, b] = words[..] else],
          [let from = strip[lo..hi]]) needs the reference *)
       if
-        (String.length name > 13
-         && String.sub name 0 13 = "__sla_letelse"
-         || name = "from" || name = "words")
+        ((String.length name > 13
+          && String.sub name 0 13 = "__sla_letelse"
+          || name = "from" || name = "words")
+         || (match init.edesc with
+             | Call ("__str_slice", _) -> true
+             | Index (_, { edesc = Call ("__sla_range", _); _ }) ->
+                 true
+             | _ -> false))
         && contains_sub text ".."
         && String.length text > 0
         && text.[String.length text - 1] = ']'
-        && text.[0] <> '&' 
+        && text.[0] <> '&'
       then "&" ^ text
       else text
     in
@@ -2743,6 +2801,9 @@ and stmt_str ind (s : stmt) : string =
     then "&" ^ text
     else if
       ref_binder
+      && (match init.edesc with
+          | Call ("__str_slice", _) -> false
+          | _ -> true)
       && (String.length text > 11
           && String.sub text 0 11 = "__r2r_item_"
           || (String.length text > 1 && text.[0] = '&'))
@@ -2825,6 +2886,32 @@ and stmt_str ind (s : stmt) : string =
         pad ^ "let " ^ restore_ident name
         ^ let_ty_str s name ty
         ^ " = " ^ init_str name init ^ ";"
+  | Place_assign
+      ( { edesc = Ident name; _ }, op, value )
+    when (match !current_registry with
+          | Some reg -> Hashtbl.mem reg.static_mut_names name
+          | None -> false) ->
+      let ord = "std::sync::atomic::Ordering::SeqCst" in
+      (match op with
+       | None ->
+           pad ^ restore_ident name ^ ".store("
+           ^ expr_str ind 0 value ^ ", " ^ ord ^ ");"
+       | Some Add ->
+           pad ^ restore_ident name ^ ".fetch_add("
+           ^ expr_str ind 0 value ^ ", " ^ ord ^ ");"
+       | Some Sub ->
+           pad ^ restore_ident name ^ ".fetch_sub("
+           ^ expr_str ind 0 value ^ ", " ^ ord ^ ");"
+       | Some _ ->
+           pad ^ restore_ident name ^ ".store("
+           ^ expr_str ind 0
+               { edesc =
+                   Binary
+                     ( (match op with Some o -> o | None -> Add),
+                       { edesc = Ident name; espan = value.espan },
+                       value );
+                 espan = value.espan }
+           ^ ", " ^ ord ^ ");")
   | Place_assign (place, None, value) ->
       pad ^ expr_str ind 0 place ^ " = " ^ expr_str ind 0 value ^ ";"
   | Place_assign (place, Some op, value) ->
@@ -3354,9 +3441,36 @@ and block_str ind (b : block) : string =
               if max_idx > fields_max then base @ [ ".." ]
               else base
             in
-            if kind_of d container then
-              "(" ^ String.concat ", " parts ^ ")"
-            else "[" ^ String.concat ", " parts ^ "]"
+            let ctor =
+              match !current_registry with
+              | Some reg ->
+                  let key = String.concat "," parts in
+                  let best =
+                    List.fold_left
+                      (fun best (k, ctor, line) ->
+                         if k = key then
+                           let dist =
+                             abs (line - destr_span.line)
+                           in
+                           match best with
+                           | Some (d0, _) when d0 <= dist -> best
+                           | _ -> Some (dist, ctor)
+                         else best)
+                      None !(reg.destr_ctors)
+                  in
+                  (match best with
+                   | Some (dist, ctor) when dist <= 40 ->
+                       Some ctor
+                   | _ -> None)
+              | None -> None
+            in
+            match ctor with
+            | Some ctor ->
+                ctor ^ "(" ^ String.concat ", " parts ^ ")"
+            | None ->
+                if kind_of d container then
+                  "(" ^ String.concat ", " parts ^ ")"
+                else "[" ^ String.concat ", " parts ^ "]"
           in
           (* compute the pattern first: it records whether
              the matched container was a reference pattern,
@@ -3980,17 +4094,18 @@ let attrs_line reg ind line =
 
 let func_str_gen ind reg (f : func_decl) (self : self_kind)
     (proto : bool) : string =
-  if f.is_async then
-    unsupported f.fspan "async fn not supported (async excluded)";
   if f.is_extern then
     unsupported f.fspan "extern fn not supported in rust2rattle";
   let self_param =
     match self with
     | No_self -> []
     | Self_copy ->
-        [ (if Hashtbl.mem reg.mut_self_lines f.fspan.line then
-             "mut self"
-           else "self") ]
+        [ (match Hashtbl.find_opt reg.self_recv_lines f.fspan.line with
+           | Some text -> text
+           | None ->
+               if Hashtbl.mem reg.mut_self_lines f.fspan.line then
+                 "mut self"
+               else "self") ]
     | Self_ref ->
         [ (match Hashtbl.find_opt reg.self_recv_lines f.fspan.line with
            | Some text -> text
@@ -4043,7 +4158,10 @@ let func_str_gen ind reg (f : func_decl) (self : self_kind)
     | None -> if f.fpub then "pub " else ""
   in
   let const_kw =
-    if Hashtbl.mem reg.fn_const f.fspan.line then "const " else ""
+    (if Hashtbl.mem reg.fn_const f.fspan.line then "const " else "")
+    ^ (if f.is_async then "async " else "")
+    ^ (if Hashtbl.mem reg.unsafe_lines f.fspan.line then "unsafe "
+       else "")
   in
   let generics =
     match Hashtbl.find_opt reg.fn_generics f.fspan.line with
@@ -4394,6 +4512,9 @@ let decl_str reg (d : decl) : string option =
         in
         Some
           (attrs_line reg 0 i.ispan.line ^ pub_prefix reg tname
+           ^ (if Hashtbl.mem reg.unsafe_lines i.ispan.line then
+                "unsafe "
+              else "")
            ^ "trait " ^ tname ^ generics
            ^ (let supers =
                 if List.mem "Drop" supers then supers
@@ -4664,8 +4785,11 @@ let decl_str reg (d : decl) : string option =
         in
         Some
           (attrs_line reg 0 i.ispan.line
-           ^ Printf.sprintf "impl%s %s%s%s {\n%s\n}" generics
-               trait_part target where_clause
+           ^ Printf.sprintf "%simpl%s %s%s%s {\n%s\n}"
+               (if Hashtbl.mem reg.unsafe_lines i.ispan.line then
+                  "unsafe "
+                else "")
+               generics trait_part target where_clause
                (String.concat "\n\n" methods))
   | Const c ->
       (match Hashtbl.find_opt reg.const_verbatim c.cname with

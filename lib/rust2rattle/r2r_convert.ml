@@ -188,7 +188,13 @@ let ident_at s pos =
   let rec take i =
     if i < n && is_ident_char s.[i] then take (i + 1) else i
   in
-  let stop = take start in
+  let stop =
+    if
+      start + 2 < n && s.[start] = 'r' && s.[start + 1] = '#'
+      && is_ident_char s.[start + 2]
+    then take (start + 2)
+    else take start
+  in
   if stop = start then ("", start)
   else (String.sub s start (stop - start), stop)
 
@@ -1192,6 +1198,24 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
   let rewrite_vis_const ~line_no ~depth idx =
     let code_line = lines.(idx) in
     let t = trim code_line in
+    (* [unsafe fn/impl/trait] declaration line: AST drops
+       [unsafe], printer re-emits from this registry *)
+    (let stripped =
+       let rec strip s =
+         if starts_with s "pub " then strip (trim (String.sub s 4 (String.length s - 4)))
+         else if starts_with s "async " then strip (trim (String.sub s 6 (String.length s - 6)))
+         else if starts_with s "const " then strip (trim (String.sub s 6 (String.length s - 6)))
+         else s
+       in
+       strip t
+     in
+     if
+       starts_with stripped "unsafe fn "
+       || starts_with stripped "unsafe impl"
+       || starts_with stripped "unsafe trait "
+       || starts_with stripped "unsafe auto trait "
+     then
+       Hashtbl.replace reg.R2r_print.unsafe_lines line_no ());
     (* const fn -> fn, registered *)
     let const_fn_pos =
       let rec find pos =
@@ -1930,7 +1954,39 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
        match find 0 with
        | Some text ->
            Hashtbl.replace reg.R2r_print.self_recv_lines line_no text
-       | None -> ());
+       | None ->
+           (* typed receiver [self: Arc<Self>] / [mut self:
+              Pin<&mut Self>]: written form to printer *)
+           let n = String.length header in
+           let rec find_typed i =
+             if i + 5 >= n then None
+             else if
+               String.sub header i 5 = "self:"
+               && (i = 0 || header.[i - 1] = '(' || header.[i - 1] = ' ')
+             then
+               let start =
+                 if i >= 4 && String.sub header (i - 4) 4 = "mut "
+                 then i - 4
+                 else i
+               in
+               let rec stop j depth =
+                 if j >= n then j
+                 else
+                   match header.[j] with
+                   | '<' | '(' | '[' -> stop (j + 1) (depth + 1)
+                   | '>' | ']' -> stop (j + 1) (depth - 1)
+                   | ')' -> if depth = 0 then j else stop (j + 1) (depth - 1)
+                   | ',' when depth = 0 -> j
+                   | _ -> stop (j + 1) depth
+               in
+               Some (trim (String.sub header start (stop i 0 - start)))
+             else find_typed (i + 1)
+           in
+           (match find_typed 0 with
+            | Some text ->
+                Hashtbl.replace reg.R2r_print.self_recv_lines
+                  line_no text
+            | None -> ()));
       (match term with
        | Some ';' -> Hashtbl.replace reg.R2r_print.fn_proto line_no ()
        | Some '{' -> Hashtbl.replace reg.R2r_print.fn_body line_no ()
@@ -3176,9 +3232,25 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
               else if k < n && s.[k] = '(' then begin
                 (* enum / tuple-struct pattern: nested
                    containers inside, this paren is not a
-                   tuple container *)
-                parse_elems ~ref_ctx (k + 1) (matching k);
-                matching k + 1
+                   tuple container; register the ctor so a
+                   destructuring let re-emits [Pair(x, y)] *)
+                let close = matching k in
+                let inner =
+                  String.sub s (k + 1) (max 0 (close - k - 1))
+                in
+                let elems =
+                  List.filter
+                    (fun e -> trim e <> "")
+                    (split_top_commas_brace inner)
+                in
+                if w <> "Some" && w <> "Ok" && w <> "Err" then
+                  reg.R2r_print.destr_ctors :=
+                    !(reg.R2r_print.destr_ctors)
+                    @ [ ( String.concat ","
+                            (List.map descriptor elems),
+                          w, line_of j ) ];
+                parse_elems ~ref_ctx (k + 1) close;
+                close + 1
               end else if k < n && s.[k] = '{' then begin
                 parse_elems ~ref_ctx (k + 1) (matching k);
                 matching k + 1
@@ -4239,7 +4311,18 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                      !all @ !names
                    else !names
                  in
-                 if names <> [] then begin
+                 (* [for &v in &[..]]: array literal
+                    into_iter yields values, no deref *)
+                 let iter_is_ref_array =
+                   let rest =
+                     trim
+                       (String.sub line pat_end
+                          (String.length line - pat_end))
+                   in
+                   starts_with rest "in &["
+                   || starts_with rest "in &mut ["
+                 in
+                 if names <> [] && not iter_is_ref_array then begin
                    Hashtbl.replace reg.R2r_print.for_ref_binders
                      (idx + 1) names;
                    Hashtbl.replace reg.R2r_print.for_ref_binders
@@ -5013,6 +5096,58 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
       end
     in
     scan_vecdeque 0;
+    (* raw-pointer struct field: AST collapses to Raw_ptr;
+       register the written type for the printer *)
+    (let rec scan_raw i =
+       if i + 7 < n then begin
+         let kw =
+           if String.sub s i 7 = "*const " then Some 7
+           else if String.sub s i 5 = "*mut " then Some 5
+           else None
+         in
+         (match kw with
+          | Some _ ->
+              let rec back j =
+                if j >= 0 && (s.[j] = ' ' || s.[j] = '\t')
+                then back (j - 1)
+                else j
+              in
+              let colon = back (i - 1) in
+              if colon >= 0 && s.[colon] = ':' then begin
+                let name_end = back (colon - 1) in
+                let rec name_start k =
+                  if k >= 0 && is_ident_char s.[k] then
+                    name_start (k - 1)
+                  else k + 1
+                in
+                let ns = name_start name_end in
+                if ns <= name_end then begin
+                  let fname =
+                    String.sub s ns (name_end - ns + 1)
+                  in
+                  let rec ty_end j depth =
+                    if j >= n then j
+                    else
+                      match s.[j] with
+                      | '<' | '(' | '[' -> ty_end (j + 1) (depth + 1)
+                      | '>' | ')' | ']' ->
+                          if depth = 0 then j
+                          else ty_end (j + 1) (depth - 1)
+                      | ',' | '\n' | ';' | '{' | '}' when depth = 0 ->
+                          j
+                      | _ -> ty_end (j + 1) depth
+                  in
+                  let stop = ty_end i 0 in
+                  Hashtbl.replace
+                    reg.R2r_print.field_type_override fname
+                    (trim (String.sub cleaned i (stop - i)))
+                end
+              end
+          | None -> ());
+         scan_raw (i + 1)
+       end
+     in
+     scan_raw 0);
     (* struct destructure from a reference parameter
        ([let Whitewater { config, sites, state } = water]
        with [water: &Whitewater]): field binds take
@@ -5574,7 +5709,8 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
     in
     let is_word_start i =
       i < n && is_ident_char s.[i]
-      && (i = 0 || not (is_ident_char s.[i - 1]))
+      && (i = 0
+          || (not (is_ident_char s.[i - 1]) && s.[i - 1] <> '#'))
     in
     (* const names declared in this file ([const X: ..] and
        [const X: usize] generic parameters): a turbofish /
@@ -7621,6 +7757,77 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                         error line
                           "static %s initializer uses option_env! of an unset variable; verbatim hoist cannot carry the placeholder"
                           name;
+                      (* [static mut] is not supported by
+                         Rattle: atomic shim, uses rewritten
+                         by the printer *)
+                      let text =
+                        if w1 = "mut" then begin
+                          let colon =
+                            match
+                              String.index_opt text ':'
+                            with
+                            | Some c -> c
+                            | None -> -1
+                          in
+                          let eq =
+                            if colon < 0 then None
+                            else
+                              String.index_from_opt text colon
+                                '='
+                          in
+                          match eq with
+                          | Some eq ->
+                              let ty =
+                                trim
+                                  (String.sub text (colon + 1)
+                                     (eq - colon - 1))
+                              in
+                              let atomic =
+                                match ty with
+                                | "i8" -> "AtomicI8"
+                                | "i16" -> "AtomicI16"
+                                | "i32" -> "AtomicI32"
+                                | "i64" -> "AtomicI64"
+                                | "isize" -> "AtomicIsize"
+                                | "u8" -> "AtomicU8"
+                                | "u16" -> "AtomicU16"
+                                | "u32" -> "AtomicU32"
+                                | "u64" -> "AtomicU64"
+                                | "usize" -> "AtomicUsize"
+                                | "bool" -> "AtomicBool"
+                                | _ ->
+                                    error line
+                                      "static mut %s: type %s has no atomic shim in rust2rattle"
+                                      name ty
+                              in
+                              let init =
+                                trim
+                                  (String.sub text (eq + 1)
+                                     (String.length text
+                                      - eq - 2))
+                              in
+                              let vis =
+                                if
+                                  starts_with (trim text)
+                                    "pub "
+                                then "pub "
+                                else ""
+                              in
+                              Hashtbl.replace
+                                reg.R2r_print
+                                  .static_mut_names new_name ();
+                              note
+                                "%s:%d: static mut %s lowered to %s (Rattle has no static mut)"
+                                filename line name atomic;
+                              Printf.sprintf
+                                "%sstatic %s: std::sync::atomic::%s = std::sync::atomic::%s::new(%s);"
+                                vis new_name atomic atomic init
+                          | None ->
+                              error line
+                                "static mut %s without initializer is not supported"
+                                name
+                        end else text
+                      in
                       let text =
                         match
                           Hashtbl.find_opt

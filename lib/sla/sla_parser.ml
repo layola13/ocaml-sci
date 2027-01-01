@@ -2764,6 +2764,93 @@ and parse_primary st =
                 tail = Some (ident vname) },
               None );
         espan = sp }
+  | Sla_lexer.Ident name
+    when st.rattle_compat && is_lifetime_name name
+         && st.toks.(min (st.pos + 1) (Array.length st.toks - 1))
+              .Sla_lexer.kind
+            = Sla_lexer.Symbol Sla_lexer.Colon
+         && st.toks.(min (st.pos + 2) (Array.length st.toks - 1))
+              .Sla_lexer.kind
+            = Sla_lexer.Ident "loop" ->
+      (* labeled loop value ['search: loop { break 'search v; }] *)
+      advance st; advance st; advance st;
+      let vname =
+        Printf.sprintf "__sla_loop_val_%d" sp.Sla_error.start
+      in
+      let bflag =
+        Printf.sprintf "__sla_lbl_break_%d" sp.Sla_error.start
+      in
+      let cflag =
+        Printf.sprintf "__sla_lbl_cont_%d" sp.Sla_error.start
+      in
+      st.label_stack <-
+        (name, st.loop_depth + 1, bflag, cflag) :: st.label_stack;
+      st.loop_val_stack <- vname :: st.loop_val_stack;
+      st.loop_depth <- st.loop_depth + 1;
+      let body = parse_block st in
+      st.loop_depth <- st.loop_depth - 1;
+      st.loop_val_stack <- List.tl st.loop_val_stack;
+      st.label_stack <- List.tl st.label_stack;
+      let ident n = { edesc = Ident n; espan = sp } in
+      let int n =
+        { edesc = Int_lit (string_of_int n, None); espan = sp }
+      in
+      let check_stmts =
+        let if_stmt flag body =
+          { sdesc =
+              Expr_stmt
+                { edesc =
+                    If_expr
+                      ( { edesc = Binary (Eq, ident flag, int 1);
+                          espan = sp },
+                        body, None );
+                  espan = sp };
+            sspan = sp }
+        in
+        [ if_stmt cflag
+            { stmts =
+                [ { sdesc =
+                      Place_assign (ident cflag, None, int 0);
+                    sspan = sp };
+                  { sdesc = Continue; sspan = sp } ];
+              tail = None };
+          if_stmt bflag
+            { stmts = [ { sdesc = Break; sspan = sp } ];
+              tail = None } ]
+      in
+      let rec xform_block (b : block) : block =
+        { b with stmts = List.concat_map xform_stmt b.stmts }
+      and xform_stmt (stmt : stmt) : stmt list =
+        match stmt.sdesc with
+        | While (c, body) ->
+            [ { stmt with sdesc = While (c, xform_block body) } ]
+            @ check_stmts
+        | For (v, lo, hi, body) ->
+            [ { stmt with
+                sdesc = For (v, lo, hi, xform_block body) } ]
+            @ check_stmts
+        | For_keys (v, recv, body) ->
+            [ { stmt with
+                sdesc = For_keys (v, recv, xform_block body) } ]
+            @ check_stmts
+        | Block_stmt b ->
+            [ { stmt with sdesc = Block_stmt (xform_block b) } ]
+        | _ -> [ stmt ]
+      in
+      let flag_let n = { sdesc = Let (n, None, int 0); sspan = sp } in
+      { edesc =
+          If_expr
+            ( { edesc = Bool_lit true; espan = sp },
+              { stmts =
+                  [ flag_let vname; flag_let bflag; flag_let cflag;
+                    { sdesc =
+                        While
+                          ( { edesc = Bool_lit true; espan = sp },
+                            xform_block body );
+                      sspan = sp } ];
+                tail = Some (ident vname) },
+              None );
+        espan = sp }
   | Sla_lexer.Ident "true" -> advance st; { edesc = Bool_lit true; espan = sp }
   | Sla_lexer.Ident "false" -> advance st; { edesc = Bool_lit false; espan = sp }
   | Sla_lexer.Ident name ->
@@ -3351,6 +3438,52 @@ and parse_primary st =
             ({ edesc = Bool_lit true; espan = sp }, b, None);
         espan = sp }
   | Sla_lexer.Keyword "if" -> parse_if st
+  | Sla_lexer.Keyword "async" when st.rattle_compat ->
+      (* [async |x| body] / [async move |x| body] /
+         [async { ... }] (rust2rattle): marker calls the
+         printer restores; native lowering rejects the
+         unknown callee loudly *)
+      advance st;
+      let move_kw =
+        match kind st with
+        | Sla_lexer.Ident "move" -> advance st; true
+        | _ -> false
+      in
+      (match kind st with
+       | Sla_lexer.Symbol (Sla_lexer.Pipe | Sla_lexer.Pipe_pipe) ->
+           let clos = parse_primary st in
+           (match clos.edesc with
+            | Closure (params, body) ->
+                { edesc =
+                    Closure
+                      ( params,
+                        { edesc =
+                            Call
+                              ( (if move_kw then
+                                   "__r2r_async_move_body"
+                                 else "__r2r_async_body"),
+                                [ body ] );
+                          espan = sp } );
+                  espan = sp }
+            | _ -> clos)
+       | Sla_lexer.Symbol Sla_lexer.L_brace ->
+           let b = parse_block st in
+           { edesc =
+               Call
+                 ( (if move_kw then "__r2r_async_move_block"
+                    else "__r2r_async_block"),
+                   [ { edesc =
+                         Closure
+                           ( [],
+                             { edesc =
+                                 If_expr
+                                   ( { edesc = Bool_lit true;
+                                       espan = sp },
+                                     b, None );
+                               espan = sp } );
+                       espan = sp } ] );
+             espan = sp }
+       | _ -> err st "expected closure or block after 'async'")
   | Sla_lexer.Keyword "unsafe" ->
       (* [unsafe { ... }] keeps its scope marker (2026-12-26):
          lowering gates raw-pointer operations on being
@@ -4665,9 +4798,24 @@ and parse_if st =
   let sp = span st in
   expect_kw st "if";
   if accept_kw st "let" then begin
-    let xpat = parse_ext_pat st in
-    expect_sym st Sla_lexer.Equal "'=' in if-let";
-    let scrut = parse_expr st in
+    (* let-chains: [if let P = e && cond && let Q = f {..}] *)
+    let rec segments acc =
+      let seg =
+        if acc <> [] && accept_kw st "let" then begin
+          let xpat = parse_ext_pat st in
+          expect_sym st Sla_lexer.Equal "'=' in if-let";
+          `Let (xpat, parse_binary st 3)
+        end else if acc = [] then begin
+          let xpat = parse_ext_pat st in
+          expect_sym st Sla_lexer.Equal "'=' in if-let";
+          `Let (xpat, parse_binary st 3)
+        end else `Bool (parse_binary st 3)
+      in
+      let acc = acc @ [ seg ] in
+      if accept_sym st Sla_lexer.Amp_amp then segments acc
+      else acc
+    in
+    let segs = segments [] in
     let then_block = parse_block st in
     let else_block =
       if accept_kw st "else" then
@@ -4678,39 +4826,61 @@ and parse_if st =
         | _ -> parse_block st
       else { stmts = []; tail = None }
     in
-    (match xpat with
-     | XEnum pat ->
-         let arms =
-           [ { pat; guard = None; body = then_block };
-             { pat = { pdesc = PWildcard; pspan = sp };
-               guard = None; body = else_block } ]
-         in
-         (match desugar_get_match sp scrut arms with
-          | Some e -> e
-          | None -> { edesc = Match_expr (scrut, arms); espan = sp })
-     | _ ->
-         (* slabob R5-C: if-let with an extended pattern
-            (tuple/literal/array) desugars like match, with
-            the else block as the fallback *)
-         desugar_ext_match sp scrut
-           [ (xpat, None, then_block) ]
-           { edesc = If_expr
-                       ({ edesc = Bool_lit true; espan = sp },
-                        else_block,
-                        Some
-                          { stmts = [];
-                            tail =
+    let rec build segs =
+      match segs with
+      | [] -> { edesc = If_expr
+                      ({ edesc = Bool_lit true; espan = sp },
+                       then_block, None);
+                espan = sp }
+      | `Bool cond :: rest ->
+          let inner =
+            match rest with
+            | [] -> then_block
+            | _ -> { stmts = []; tail = Some (build rest) }
+          in
+          { edesc = If_expr (cond, inner, Some else_block);
+            espan = sp }
+      | `Let (xpat, scrut) :: rest ->
+          let inner =
+            match rest with
+            | [] -> then_block
+            | _ -> { stmts = []; tail = Some (build rest) }
+          in
+          (match xpat with
+           | XEnum pat ->
+               let arms =
+                 [ { pat; guard = None; body = inner };
+                   { pat = { pdesc = PWildcard; pspan = sp };
+                     guard = None; body = else_block } ]
+               in
+               (match desugar_get_match sp scrut arms with
+                | Some e -> e
+                | None ->
+                    { edesc = Match_expr (scrut, arms);
+                      espan = sp })
+           | _ ->
+               desugar_ext_match sp scrut
+                 [ (xpat, None, inner) ]
+                 { edesc = If_expr
+                             ({ edesc = Bool_lit true;
+                                espan = sp },
+                              else_block,
                               Some
-                                { edesc =
-                                    Call
-                                      ( "panic",
-                                        [ { edesc =
-                                              String_lit
-                                                "unreachable \
-                                                 if-let wrapper";
-                                            espan = sp } ] );
-                                  espan = sp } });
-             espan = sp })
+                                { stmts = [];
+                                  tail =
+                                    Some
+                                      { edesc =
+                                          Call
+                                            ( "panic",
+                                              [ { edesc =
+                                                    String_lit
+                                                      "unreachable \
+                                                       if-let wrapper";
+                                                  espan = sp } ] );
+                                        espan = sp } });
+                   espan = sp })
+    in
+    build segs
   end else
   let cond = parse_expr st in
   let then_block = parse_block st in
@@ -5748,6 +5918,45 @@ and parse_block st =
                       (tuple_assign_stmts e.espan targets value)
                       !stmts;
                   loop ()
+              | Call (_, targets) when op = None && st.rattle_compat ->
+                  (* tuple-struct destructuring assignment
+                     [Pair(m, n) = value] *)
+                  advance st;
+                  let value = parse_expr st in
+                  expect_semi_or_brace st;
+                  stmts :=
+                    List.rev_append
+                      (tuple_assign_stmts e.espan targets value)
+                      !stmts;
+                  loop ()
+              | Struct_lit (_, fields, None)
+                when op = None && st.rattle_compat ->
+                  advance st;
+                  let value = parse_expr st in
+                  expect_semi_or_brace st;
+                  let tmp =
+                    Printf.sprintf "__sla_sassign%d"
+                      e.espan.Sla_error.start
+                  in
+                  let tmp_expr =
+                    { edesc = Ident tmp; espan = e.espan }
+                  in
+                  stmts :=
+                    List.rev_append
+                      ({ sdesc = Let (tmp, None, value);
+                         sspan = e.espan }
+                       :: List.map
+                            (fun (fname, target) ->
+                               { sdesc =
+                                   Place_assign
+                                     ( target, None,
+                                       { edesc =
+                                           Field (tmp_expr, fname);
+                                         espan = e.espan } );
+                                 sspan = e.espan })
+                            fields)
+                      !stmts;
+                  loop ()
               | _ ->
                   err st
                     "assignment target must be a variable, a field \
@@ -6003,6 +6212,45 @@ and parse_let st =
               destructure_stmts sp ~immutable binder
                 { edesc = Field (tmp_expr, field); espan = sp })
            (List.rev !fields)
+  | Sla_lexer.Ident name
+    when st.rattle_compat
+         && name <> "Some" && name <> "Ok" && name <> "Err"
+         && st.toks.(min (st.pos + 1) (Array.length st.toks - 1))
+              .Sla_lexer.kind
+            = Sla_lexer.Symbol Sla_lexer.L_paren ->
+      (* tuple-struct destructuring let [let Pair(x, y) = v;] *)
+      advance st;
+      expect_sym st Sla_lexer.L_paren "'('";
+      let rec binders acc =
+        match kind st with
+        | Sla_lexer.Symbol Sla_lexer.R_paren ->
+            advance st; List.rev acc
+        | _ ->
+            let b = parse_binder st in
+            ignore (accept_sym st Sla_lexer.Comma);
+            binders (b :: acc)
+      in
+      let bs = binders [] in
+      let ann =
+        if accept_sym st Sla_lexer.Colon then Some (parse_ty st)
+        else None
+      in
+      expect_sym st Sla_lexer.Equal "'='";
+      let value = parse_expr st in
+      (match kind st with
+       | Sla_lexer.Keyword "else" ->
+           unsupported st "let-else tuple-struct destructuring"
+       | _ -> ());
+      expect_sym st Sla_lexer.Semicolon "';'";
+      (match ann with
+       | None -> destructure_stmts sp ~immutable (BTuple bs) value
+       | Some ty ->
+           let tmp =
+             Printf.sprintf "__sla_destr%d_ann" sp.Sla_error.start
+           in
+           { sdesc = Let (tmp, Some ty, value); sspan = sp }
+           :: destructure_stmts sp ~immutable (BTuple bs)
+                { edesc = Ident tmp; espan = sp })
   | Sla_lexer.Ident (("Some" | "Ok") as ctor)
     when st.toks.(min (st.pos + 1) (Array.length st.toks - 1))
            .Sla_lexer.kind
@@ -6215,6 +6463,31 @@ and parse_while st =
          | Sla_lexer.Ident "Some", Sla_lexer.Symbol Sla_lexer.L_paren,
            Sla_lexer.Ident _, Sla_lexer.Symbol Sla_lexer.Double_colon ->
              true
+         | Sla_lexer.Ident "Some", Sla_lexer.Symbol Sla_lexer.L_paren,
+           Sla_lexer.Ident ("Some" | "Ok" | "Err"),
+           Sla_lexer.Symbol Sla_lexer.L_paren ->
+             true
+         | Sla_lexer.Ident "Some", Sla_lexer.Symbol Sla_lexer.L_paren,
+           Sla_lexer.Ident _, Sla_lexer.Symbol Sla_lexer.R_paren ->
+             (* let-chain: [while let Some(v) = it.next() && v > 0] *)
+             let rec scan i depth =
+               let k = tok i in
+               match k with
+               | Sla_lexer.Symbol Sla_lexer.Amp_amp when depth = 0 ->
+                   true
+               | Sla_lexer.Symbol
+                   (Sla_lexer.L_paren | Sla_lexer.L_bracket) ->
+                   scan (i + 1) (depth + 1)
+               | Sla_lexer.Symbol
+                   (Sla_lexer.R_paren | Sla_lexer.R_bracket) ->
+                   scan (i + 1) (max 0 (depth - 1))
+               | Sla_lexer.Symbol
+                   (Sla_lexer.L_brace | Sla_lexer.Semicolon)
+                 when depth = 0 -> false
+               | Sla_lexer.Eof -> false
+               | _ -> if i > 200 then false else scan (i + 1) depth
+             in
+             scan 4 0
          | Sla_lexer.Ident "Some", _, _, _ -> false
          | _ -> true)
       then begin
@@ -6222,9 +6495,23 @@ and parse_while st =
            prog.get(i)] (lang.rt) and other extended
            patterns desugar like match, with [break] as the
            non-matching edge. *)
-        let xpat = parse_ext_pat st in
-        expect_sym st Sla_lexer.Equal "'=' in while-let";
-        let scrut = parse_expr st in
+        let rec segments acc =
+          let seg =
+            if acc <> [] && accept_kw st "let" then begin
+              let xpat = parse_ext_pat st in
+              expect_sym st Sla_lexer.Equal "'=' in while-let";
+              `Let (xpat, parse_binary st 3)
+            end else if acc = [] then begin
+              let xpat = parse_ext_pat st in
+              expect_sym st Sla_lexer.Equal "'=' in while-let";
+              `Let (xpat, parse_binary st 3)
+            end else `Bool (parse_binary st 3)
+          in
+          let acc = acc @ [ seg ] in
+          if accept_sym st Sla_lexer.Amp_amp then segments acc
+          else acc
+        in
+        let segs = segments [] in
         let body = parse_block st in
         ignore (accept_sym st Sla_lexer.Semicolon);
         let fallback =
@@ -6248,9 +6535,37 @@ and parse_while st =
                             espan = sp } } );
             espan = sp }
         in
-        let match_expr =
-          desugar_ext_match sp scrut [ (xpat, None, body) ] fallback
+        let rec build segs =
+          match segs with
+          | [] ->
+              { edesc = If_expr
+                          ({ edesc = Bool_lit true; espan = sp },
+                           body, None);
+                espan = sp }
+          | `Bool cond :: rest ->
+              let inner =
+                match rest with
+                | [] -> body
+                | _ -> { stmts = []; tail = Some (build rest) }
+              in
+              { edesc =
+                  If_expr
+                    ( cond, inner,
+                      Some
+                        { stmts =
+                            [ { sdesc = Break; sspan = sp } ];
+                          tail = None } );
+                espan = sp }
+          | `Let (xpat, scrut) :: rest ->
+              let inner =
+                match rest with
+                | [] -> body
+                | _ -> { stmts = []; tail = Some (build rest) }
+              in
+              desugar_ext_match sp scrut
+                [ (xpat, None, inner) ] fallback
         in
+        let match_expr = build segs in
         { sdesc =
             While
               ( { edesc = Bool_lit true; espan = sp },
@@ -7137,6 +7452,9 @@ let skip_contract_clauses ?(keyword_ok = false) ?(stacked_ok = false) st =
 
 let parse_func ?(fcaps = None) ?(ffails = None) ?(is_pub = false) ?(fno_mangle = false) st ~is_extern ?(is_async = false) () =
   let sp = span st in
+  ignore (accept_kw st "const");
+  let is_async = is_async || accept_kw st "async" in
+  ignore (accept_kw st "unsafe");
   expect_kw st "fn";
   let fname = expect_name st "a function name" in
   st.cur_fn_name <- fname;
@@ -7564,6 +7882,7 @@ let parse_method ?(trait_ctx = false) ?(proto_ok = false) st =
   let fpub = accept_kw st "pub" in
   ignore (accept_kw st "const");
   let is_async = accept_kw st "async" in
+  ignore (accept_kw st "unsafe");
   expect_kw st "fn";
   let fname = expect_name st "a method name" in
   st.cur_fn_name <- fname;
@@ -7631,10 +7950,14 @@ let parse_method ?(trait_ctx = false) ?(proto_ok = false) st =
         | _ -> unsupported st "borrow/move parameters (&name/^name)")
     | Sla_lexer.Keyword "mut" when tok_at 1 = Sla_lexer.Ident "self" ->
         advance st; advance st;
+        if accept_sym st Sla_lexer.Colon then
+          ignore (parse_ty st);
         ignore (accept_sym st Sla_lexer.Comma);
         Self_copy
     | Sla_lexer.Ident "self" ->
         advance st;
+        if accept_sym st Sla_lexer.Colon then
+          ignore (parse_ty st);
         ignore (accept_sym st Sla_lexer.Comma);
         Self_copy
     | _ -> No_self
@@ -7918,6 +8241,7 @@ let parse_assoc_const_opt st =
    non-generic trait form keeps the BT [__bt_dyn_] desugar. *)
 let parse_impl_decl st =
   let sp = span st in
+  ignore (accept_kw st "unsafe");
   expect_kw st "impl";
   let impl_tparams = parse_tparams st in
   let saved_tparams = st.tparams in
@@ -8203,6 +8527,10 @@ let parse_impl_decl st =
    ([Sla_lower.slabob_self_assoc_rewrite], gapfix B). *)
 let parse_trait_decl st =
   let sp = span st in
+  ignore (accept_kw st "unsafe");
+  (match kind st with
+   | Sla_lexer.Ident "auto" -> advance st
+   | _ -> ());
   expect_kw st "trait";
   let tname = expect_ident st "a trait name" in
   let tname =
@@ -9153,6 +9481,14 @@ let rec parse_mod_decl st prefix : decl list =
           | Sla_lexer.Keyword "enum" -> [ parse_enum_decl st ]
           | Sla_lexer.Keyword "impl" -> [ parse_impl_decl st ]
           | Sla_lexer.Keyword "trait" -> [ parse_trait_decl st ]
+          | Sla_lexer.Keyword "unsafe" ->
+              (match peek1 () with
+               | Sla_lexer.Keyword "impl" -> [ parse_impl_decl st ]
+               | Sla_lexer.Keyword "trait" -> [ parse_trait_decl st ]
+               | _ ->
+                   [ Func
+                       (parse_func ~is_pub:true st ~is_extern:false
+                          ()) ])
           | Sla_lexer.Keyword "const" -> const_route true
           | Sla_lexer.Keyword "macro" -> [ parse_macro_decl st ]
           | Sla_lexer.Keyword "extern" -> parse_extern_rest st
@@ -9173,6 +9509,11 @@ let rec parse_mod_decl st prefix : decl list =
       | Sla_lexer.Keyword "enum" -> [ parse_enum_decl st ]
       | Sla_lexer.Keyword "impl" -> [ parse_impl_decl st ]
       | Sla_lexer.Keyword "trait" -> [ parse_trait_decl st ]
+      | Sla_lexer.Keyword "unsafe" ->
+          (match peek1 () with
+           | Sla_lexer.Keyword "impl" -> [ parse_impl_decl st ]
+           | Sla_lexer.Keyword "trait" -> [ parse_trait_decl st ]
+           | _ -> [ Func (parse_func st ~is_extern:false ()) ])
       | Sla_lexer.Keyword "const" -> const_route false
       | Sla_lexer.Keyword "macro" -> [ parse_macro_decl st ]
       | Sla_lexer.Keyword "extern" -> parse_extern_rest st
@@ -9929,6 +10270,20 @@ let rec parse_decl st : decl list =
        | Sla_lexer.Keyword "enum" ->  [parse_enum_decl st]
        | Sla_lexer.Keyword "impl" ->  [parse_impl_decl st]
        | Sla_lexer.Keyword "trait" ->  [parse_trait_decl st]
+       | Sla_lexer.Keyword "unsafe" ->
+           let peek1 =
+             st.toks.(min (st.pos + 1) (Array.length st.toks - 1))
+               .Sla_lexer.kind
+           in
+           (match peek1 with
+            | Sla_lexer.Keyword "impl" -> [ parse_impl_decl st ]
+            | Sla_lexer.Keyword "trait" -> [ parse_trait_decl st ]
+            | _ ->
+                let f =
+                  parse_func ~is_pub:true st ~is_extern:false ()
+                in
+                ignore (accept_sym st Sla_lexer.Semicolon);
+                [ Func f ])
        | Sla_lexer.Keyword "mod" -> parse_mod_decl st None
        | Sla_lexer.Keyword "const" ->
            (* [pub const fn] (bob): const is a hint here *)
@@ -9973,6 +10328,18 @@ let rec parse_decl st : decl list =
   | Sla_lexer.Keyword "enum" ->  [parse_enum_decl st]
   | Sla_lexer.Keyword "impl" ->  [parse_impl_decl st]
   | Sla_lexer.Keyword "trait" ->  [parse_trait_decl st]
+  | Sla_lexer.Keyword "unsafe" ->
+      let peek1 =
+        st.toks.(min (st.pos + 1) (Array.length st.toks - 1))
+          .Sla_lexer.kind
+      in
+      (match peek1 with
+       | Sla_lexer.Keyword "impl" -> [ parse_impl_decl st ]
+       | Sla_lexer.Keyword "trait" -> [ parse_trait_decl st ]
+       | _ ->
+           let f = parse_func st ~is_extern:false () in
+           ignore (accept_sym st Sla_lexer.Semicolon);
+           [ Func f ])
   | Sla_lexer.Keyword "const" ->
       (* [const fn] at top level (bob's [read::key]): const is
          a hint for the runtime declaration; the const-eval

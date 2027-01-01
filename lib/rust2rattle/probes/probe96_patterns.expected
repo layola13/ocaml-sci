@@ -1,0 +1,36 @@
+chain 3 4
+chain miss
+8
+empty
+one 8
+ends 1+4=5
+ends 10+20=30
+head 1 2
+tail 5
+rest 4
+0 other
+1 single
+9 single
+10 double
+99 double
+100 other
+a lower
+z lower
+A upper
+0 digit
+0 low
+1 low
+3 mid
+7 high
+42 out
+one-two
+one-two
+some
+none
+even digit 4
+odd digit 5
+round 30
+some 33
+some 100
+none
+pair 6 1
