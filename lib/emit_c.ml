@@ -17169,6 +17169,50 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       | "sa_std_http2_get_default_settings_json"
         when n >= 1 ->
           Some ([ "sa_cx_probe_const" ], false)
+      (* segment208 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_http2_nghttp2_version_json/
+         sa_std_http2_sensitive_headers/
+         sa_std_http2_status_json/
+         sa_std_multipart_buffer_data/
+         sa_std_multipart_buffer_free/
+         sa_std_multipart_buffer_len/
+         sa_std_multipart_builder_add_field/
+         sa_std_multipart_builder_add_file/
+         sa_std_multipart_builder_boundary/
+         sa_std_multipart_builder_content_type
+         (10 names, residual order after
+         sa_std_http2_get_default_settings_json),
+         the segment164-207 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no empty-ref, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core. *)
+      | "sa_std_http2_nghttp2_version_json" when n >= 1 ->
+          Some ([ "sa_cx_probe_version" ], false)
+      | "sa_std_http2_sensitive_headers" when n >= 1 ->
+          Some ([ "sa_cx_probe_const" ], false)
+      | "sa_std_http2_status_json" when n >= 1 ->
+          Some ([ "sa_cx_probe_const" ], false)
+      | "sa_std_multipart_buffer_data" when n >= 1 ->
+          Some ([ "sa_cx_mp_buffer_data" ], false)
+      | "sa_std_multipart_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_mp_buffer_free" ], false)
+      | "sa_std_multipart_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_mp_buffer_len" ], false)
+      | "sa_std_multipart_builder_add_field" when n >= 5 ->
+          Some ([ "sa_cx_mp_add_field" ], false)
+      | "sa_std_multipart_builder_add_file" when n >= 9 ->
+          Some ([ "sa_cx_mp_add_file" ], false)
+      | "sa_std_multipart_builder_boundary" when n >= 4 ->
+          Some
+            ([ "sa_cx_mp_builder_boundary" ], false)
+      | "sa_std_multipart_builder_content_type"
+        when n >= 4 ->
+          Some
+            ([ "sa_cx_mp_builder_content_type" ], false)
       | _ -> None
     in
     match arm with
