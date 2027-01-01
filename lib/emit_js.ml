@@ -12639,7 +12639,11 @@ function __cookie_jar_save(h, ptr, len) {
     if (len < 0) return 6;
     const fs = __node_fs();
     if (!fs) return 6;
-    fs.writeFileSync(__ck_str(ptr, len), __ck_jar_save_text(jar), "latin1");
+    /* js243: Buffer raw path; the __ck_str latin1 string was
+       UTF-8-encoded by node fs, so a 0xff path byte saved to
+       the C3 BF-named file (js235 family residual). */
+    fs.writeFileSync(Buffer.from(__bytes(ptr, len)),
+      __ck_jar_save_text(jar), "latin1");
     return 0;
   } catch (e) { return 6; }
 }
@@ -12655,7 +12659,7 @@ function __cookie_jar_load(h, ptr, len, out) {
     if (len < 0) return 6;
     const fs = __node_fs();
     if (!fs) return 6;
-    const data = fs.readFileSync(__ck_str(ptr, len));
+    const data = fs.readFileSync(Buffer.from(__bytes(ptr, len)));
     if (data.length > 16 * 1024 * 1024) return 6;
     const parsed = __ck_parse_netscape(data.toString("latin1"));
     if (parsed.error !== undefined) {
@@ -26178,11 +26182,16 @@ function __http_client_new_v2(caPtr, caLen, out) {
   if (caLen < 0 || !__http_in_ok(caPtr, caLen)) return 5;
   if (caLen > 0 && $t(caPtr) === 0) return 5;
   if (caLen > 0) {
-    const caPath = __decoder.decode(__http_bytes(caPtr, caLen));
+    /* js243: raw Buffer path for the exists check; the
+       TextDecoder path turned non-UTF-8 bytes into U+FFFD
+       (EF BF BD name).  The stored dedupe key stays the
+       latin1 string form. */
+    const caBytes = __http_bytes(caPtr, caLen);
+    const caPath = __http_latin1(caBytes);
     let exists = false;
     try {
       const fs = __node_fs();
-      exists = !!fs && fs.existsSync(caPath);
+      exists = !!fs && fs.existsSync(Buffer.from(caBytes));
     } catch (e) { exists = false; }
     if (!exists) return 6;
     if (__http_ca_files.indexOf(caPath) < 0) __http_ca_files.push(caPath);
@@ -31399,7 +31408,8 @@ function __ssh_read_key_file(pathBytes) {
   const fs = __node_fs();
   if (!fs) return null;
   try {
-    const path = __decoder.decode(pathBytes);
+    /* js243: Buffer raw path, not TextDecoder (U+FFFD). */
+    const path = Buffer.from(pathBytes);
     const st = fs.statSync(path);
     if (st.size > 1024 * 1024) return null;
     return new Uint8Array(fs.readFileSync(path));
