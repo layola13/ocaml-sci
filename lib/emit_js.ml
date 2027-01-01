@@ -90,11 +90,13 @@
      ownership surface (mode masked to 0o7777 as the kernel does,
      chown and lchown both follow symlinks exactly as the
      interpreter's [Unix.chown] mapping, has_uid/has_gid clear to
-     -1, negative set_times_ms goes through touch(1) because libuv
-     reads negative times as "now" while the interpreter passes
-     them to utimes(2) (negative fractional seconds are EINVAL 1
-     there, after path lookup), mkfifo goes through mkfifo(1) with the
-     umask applied because node has no mkfifoSync, chroot mirrors
+     -1, negative set_times_ms goes through a python3 helper
+     (raw path base64) because libuv reads negative times as
+     "now" while the interpreter passes them to utimes(2)
+     (negative fractional seconds are EINVAL 1 there, after
+     path lookup), mkfifo goes through the same helper with
+     the umask applied because node has no mkfifoSync,
+     chroot mirrors
      the interpreter's error paths -- ENOENT 3, ENOTDIR 6, EPERM 4
      for non-root -- and throws loudly on the success path node
      cannot perform), the [sa_fs_watch_*] stubs exactly as the
@@ -5718,9 +5720,9 @@ function __fs_path(ptr, len) {
   /* js235: raw path bytes like the interpreter's
      bytes_of_ptr; TextDecoder turned invalid UTF-8 path
      bytes into U+FFFD, opening/creating the wrong file.
-     Node fs accepts Buffer paths.  The touch/mkfifo
-     child-process branches decode explicitly and stay
-     lossy for non-UTF-8 paths, as disclosed there. */
+     Node fs accepts Buffer paths.  The mkfifo and
+     negative-time child-process branches pass the raw
+     path base64-encoded to a python3 helper (js236). */
   return Buffer.from(__bytes(ptr, len));
 }
 function __fs_slot_ok(ptr, n) {
@@ -6372,9 +6374,10 @@ function __fs_set_times_ms(ptr, len, accessedMs, modifiedMs) {
     } catch (e) { return __fs_err(e); }
   }
   /* libuv reads negative times as "now"; the interpreter passes
-     them to utimes(2), landing pre-epoch.  Keep exact ms via
-     touch(1) per side; the path goes through utf8 decode here, so
-     non-utf8 paths are lossy on this branch only.  Negative
+     them to utimes(2), landing pre-epoch.  Keep exact ms via a
+     python3 helper taking the raw path base64-encoded (js236:
+     touch(1) needed a utf8-decoded path, so non-utf8 names
+     created/touched an EF BF BD-named file instead).  Negative
      fractional seconds are EINVAL (1) there -- OCaml's timespec
      conversion yields a negative tv_nsec -- checked after the
      path lookup, mirroring utimensat error order. */
@@ -6385,19 +6388,20 @@ function __fs_set_times_ms(ptr, len, accessedMs, modifiedMs) {
     { __last_errno = 22; return 1; }
   const cp = __node_cp();
   if (!cp) { __last_errno = 38; return 6; }
-  const path = __decoder.decode(__bytes(ptr, len));
-  const sides = [["-a", accessedMs], ["-m", modifiedMs]];
-  for (const side of sides) {
-    try {
-      cp.execFileSync("touch",
-        [side[0], "-d", "@" + (side[1] / 1000), "--", path],
-        { stdio: "ignore" });
-    } catch (e) {
-      const uid = (typeof process !== "undefined" && process.getuid)
-        ? process.getuid() : 0;
-      if (uid !== 0 && st.uid !== uid) { __last_errno = 1; return 4; }
-      __last_errno = 5; return 6;
-    }
+  try {
+    cp.execFileSync("python3",
+      ["-c",
+       "import base64,os,sys;" +
+       "os.utime(base64.b64decode(sys.argv[1])," +
+       "ns=(int(sys.argv[2])*1000000,int(sys.argv[3])*1000000))",
+       Buffer.from(__bytes(ptr, len)).toString("base64"),
+       String(accessedMs), String(modifiedMs)],
+      { stdio: "ignore" });
+  } catch (e) {
+    const uid = (typeof process !== "undefined" && process.getuid)
+      ? process.getuid() : 0;
+    if (uid !== 0 && st.uid !== uid) { __last_errno = 1; return 4; }
+    __last_errno = 5; return 6;
   }
   return 0;
 }
@@ -6458,11 +6462,13 @@ function __fs_chroot(ptr, len) {
     "(node cannot chroot the host process)");
 }
 function __fs_mkfifo(ptr, len, mode) {
-  /* Node has no mkfifoSync; go through mkfifo(1).  The
-     interpreter's Unix.mkfifo applies the umask, GNU mkfifo -m
-     does not, so pass the effective mode (and chmod after for
-     special bits, which -m rejects).  Path is utf8-decoded for
-     the child, so non-utf8 paths are lossy here. */
+  /* Node has no mkfifoSync; go through a python3 helper
+     taking the raw path base64-encoded (js236: mkfifo(1)
+     needed a utf8-decoded path, so non-utf8 names created
+     an EF BF BD-named fifo).  The interpreter's Unix.mkfifo
+     applies the umask, os.mkfifo does too, so pass the raw
+     mode and let the kernel mask it; chmod after for
+     special bits, which mkfifo drops. */
   const fs = __fs_need();
   const p = __fs_path_buf(ptr, len);
   try { fs.lstatSync(p); __last_errno = 17; return 6; }
@@ -6473,9 +6479,12 @@ function __fs_mkfifo(ptr, len, mode) {
     ? process.umask() : 0;
   const eff = ($t(mode) & 0o7777) & ~umask;
   try {
-    cp.execFileSync("mkfifo",
-      ["-m", (eff & 0o777).toString(8), "--",
-       __decoder.decode(__bytes(ptr, len))],
+    cp.execFileSync("python3",
+      ["-c",
+       "import base64,os,sys;" +
+       "os.mkfifo(base64.b64decode(sys.argv[1]),int(sys.argv[2]))",
+       Buffer.from(__bytes(ptr, len)).toString("base64"),
+       String(eff)],
       { stdio: "ignore" });
   } catch (e) {
     try { fs.lstatSync(p); __last_errno = 17; return 6; } catch (_) {}
