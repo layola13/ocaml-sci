@@ -1,0 +1,198 @@
+// Transcribed from lib/sla/sla_frontend.ml (122 lines) -- T1,
+// 2027-01-01.  Optional/labelled OCaml arguments become explicit
+// parameters in written order (defaults noted at each fn).
+// CONTRACT (cross-module, other threads own these modules):
+//   sla_import::expand_source(Target, Option<&str>, &str, &str)
+//       -> Program          (?decl_target ?filename ~dir src)
+//   sla_lower::lower_program(Program) -> String
+//   sla_parser::parse_source(&str) -> Program
+//   sla_def_cache::enabled_of_env() -> bool
+//   sla_def_cache::has_import(&str) -> bool
+//   sla_def_cache::cache_dir_of_env() -> String
+//   sla_def_cache::compile_import_or_whole(bool,
+//       Option<&dyn Fn() -> Program>, &str, &str, &str, &str,
+//       &dyn Fn(&str) -> String, &dyn Fn() -> String)
+//       -> (String, ImportAssembleOutcome)
+//   sla_def_cache::compile_cached_or_whole(bool, &str, &str, &str,
+//       &dyn Fn() -> String) -> (String, CompileOutcome)
+//   compile::load_source(&str, &str) -> syntax::Module
+//   compile::verify(&syntax::Module) -> _ (ignored, as OCaml)
+//   interp::run_module(&syntax::Module, &[String], Option<i64>,
+//       &mut dyn FnMut(&str), &mut dyn FnMut(&str)) -> i64
+
+use crate::sla_decl_target::{self, Target};
+use crate::sla_error;
+use crate::syntax::Module;
+
+// SLA frontend entry points: source -> SA text, and source ->
+// verified SA module through the existing ocaml-sci pipeline.
+
+// Filename.dirname: "f.sla" -> ".", "a/b.sla" -> "a", "/b.sla" -> "/".
+fn dirname(f: &str) -> String {
+    match f.rfind('/') {
+        None => ".".to_string(),
+        Some(0) => "/".to_string(),
+        Some(i) => f[..i].to_string(),
+    }
+}
+
+// The OCaml needle search, written out twice there; one helper here.
+fn contains_needle(src: &str, needle: &str) -> bool {
+    let n = src.len();
+    let m = needle.len();
+    let mut i = 0;
+    loop {
+        if i + m > n {
+            break false;
+        }
+        if &src.as_bytes()[i..i + m] == needle.as_bytes() {
+            break true;
+        }
+        i += 1;
+    }
+}
+
+// compile_to_sa ?filename ?(decl_target = Native) src
+pub fn compile_to_sa(
+    filename: Option<&str>,
+    decl_target: Target,
+    src: &str,
+) -> String {
+    sla_error::set_filename(match filename {
+        Some(f) => f,
+        None => "<input>",
+    });
+    sla_error::reset_warnings();
+    sla_error::set_rattle_compat(false);
+    // Target-conditional declarations reduce to this target's
+    // variant before anything else sees the source (referee:
+    // native everywhere except build-wasm).  Materializing the
+    // root here means the defcache below only ever keys on
+    // marker-free text; disk deps with markers are refused by
+    // the defcache audit/splice guards and take [whole], where
+    // expand_source materializes them.  A wasm32 compile never
+    // touches the native-keyed defcache.
+    let src = sla_decl_target::materialize(decl_target, src);
+    // Slabob R5-B: a [.rt] file is Rattle source fed
+    // unchanged; [@rattle_compat;] is implied (prepended on
+    // the first line so line numbers hold).  Rattle sources
+    // bypass the definition cache: whole-program module
+    // files are dependencies the cache key does not cover.
+    let is_rt = match filename {
+        Some(f) => f.ends_with(".rt"),
+        None => false,
+    };
+    let src = if is_rt && !contains_needle(&src, "@rattle_compat") {
+        format!("@rattle_compat; {}", src)
+    } else {
+        src
+    };
+    let rattle = is_rt || contains_needle(&src, "@rattle_compat");
+    let whole = || -> String {
+        let prog = match filename {
+            Some(f) if f != "<sla>" && f != "<test>" => {
+                crate::sla_import::expand_source(
+                    decl_target,
+                    Some(f),
+                    &dirname(f),
+                    &src,
+                )
+            }
+            _ => {
+                // In-memory source: still expand imports so modelled
+                // sa_std surfaces (sai externs, status.sla consts)
+                // resolve exactly as for a file; unmodelled imports
+                // keep their Import declaration for the lowering's
+                // resolved-surface check.
+                crate::sla_import::expand_source(
+                    decl_target,
+                    None,
+                    ".",
+                    &src,
+                )
+            }
+        };
+        crate::sla_lower::lower_program(prog)
+    };
+    // Layer 2b step 16 wiring, behind SLA_DEFCACHE (default
+    // on; SLA_DEFCACHE=0/false/off restores the old path
+    // byte-for-byte with no cache read or written, and any
+    // cache doubt falls back to [whole]).  Enabled, a real
+    // file without [@import] goes through the persisted prev
+    // pair; an enabled real file WITH [@import] goes through
+    // compile_import_or_whole.  Anonymous and test sources keep
+    // the whole path; any cache doubt falls back to [whole]
+    // inside either entry.
+    match filename {
+        Some(f)
+            if f != "<sla>"
+                && f != "<test>"
+                && decl_target == Target::Native
+                && !rattle
+                && crate::sla_def_cache::enabled_of_env() =>
+        {
+            if crate::sla_def_cache::has_import(&src) {
+                let expand_prog = || {
+                    crate::sla_import::expand_source(
+                        Target::Native,
+                        None,
+                        &dirname(f),
+                        &src,
+                    )
+                };
+                let compile_textual = |text: &str| -> String {
+                    crate::sla_lower::lower_program(
+                        crate::sla_parser::parse_source(text),
+                    )
+                };
+                crate::sla_def_cache::compile_import_or_whole(
+                    true,
+                    Some(&expand_prog),
+                    &crate::sla_def_cache::cache_dir_of_env(),
+                    &dirname(f),
+                    f,
+                    &src,
+                    &compile_textual,
+                    &whole,
+                )
+                .0
+            } else {
+                crate::sla_def_cache::compile_cached_or_whole(
+                    true,
+                    &crate::sla_def_cache::cache_dir_of_env(),
+                    f,
+                    &src,
+                    &whole,
+                )
+                .0
+            }
+        }
+        _ => whole(),
+    }
+}
+
+// compile_and_verify ?(filename = "<sla>") src
+pub fn compile_and_verify(filename: &str, src: &str) -> Module {
+    let sa = compile_to_sa(Some(filename), Target::Native, src);
+    let m = crate::compile::load_source(filename, &sa);
+    let _ = crate::compile::verify(&m);
+    m
+}
+
+// run_main ?(filename = "<sla>") src
+pub fn run_main(filename: &str, src: &str) -> (i64, String) {
+    let m = compile_and_verify(filename, src);
+    let mut out = String::new();
+    let code = {
+        let mut stdout = |s: &str| out.push_str(s);
+        let mut stderr = |_: &str| {};
+        crate::interp::run_module(
+            &m,
+            &[filename.to_string()],
+            None,
+            &mut stdout,
+            &mut stderr,
+        )
+    };
+    (code, out)
+}

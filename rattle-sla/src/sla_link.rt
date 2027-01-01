@@ -1,0 +1,47 @@
+// Transcribed from lib/sla/sla_link.ml (37 lines) -- T1, 2027-01-01.
+
+use std::collections::HashMap;
+
+// SLA-generated SA has one definition header per line. Only explicit
+// @export definitions are bare-name ABI entries; ordinary helpers are
+// crate-local and external declarations have no body. Do not reject all
+// weak symbols: the SA backend legitimately emits weak local helpers.
+pub fn exported_definitions(sa: &str) -> Vec<String> {
+    sa.split('\n')
+        .filter_map(|line| {
+            let line = line.trim();
+            let prefix = "@export ";
+            if line.starts_with(prefix) && line.ends_with(':') {
+                match line.find('(') {
+                    Some(i) => Some(line[prefix.len()..i].trim().to_string()),
+                    None => None,
+                }
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+pub fn duplicate_definition(units: &[(String, Vec<String>)]) -> Option<String> {
+    let mut seen: HashMap<String, String> = HashMap::new();
+    let mut duplicate: Option<String> = None;
+    for (path, names) in units {
+        for name in names {
+            match seen.get(name) {
+                Some(previous) if duplicate.is_none() => {
+                    duplicate = Some(format!(
+                        "duplicate SLA public definition '{}' in {} and {}; \
+                         refusing order-dependent weak-symbol binding",
+                        name, previous, path
+                    ));
+                }
+                Some(_) => {}
+                None => {
+                    seen.insert(name.clone(), path.clone());
+                }
+            }
+        }
+    }
+    duplicate
+}

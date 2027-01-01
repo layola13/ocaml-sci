@@ -1,0 +1,548 @@
+// Transcribed from lib/sla/sla_packed_borrow.ml (193 lines) -- T1,
+// 2027-01-01.  `open Sla_ast` -> use crate::sla_ast::*; labelled
+// callback parameters -> &dyn Fn parameters in the same order;
+// nested recursive lets -> pb_* helpers threading the captured
+// tables explicitly.
+
+use crate::sa_types::PrimType;
+use crate::sla_ast::*;
+use crate::sla_error::{self, Span};
+use std::collections::HashMap;
+
+// Packed argument copies die at caller cleanup. Source owner annotations
+// do not extend that lifetime; unproved pointer escapes must stay errors.
+
+pub fn may_hold_borrow(
+    struct_fields: &dyn Fn(&str) -> Option<Vec<Ty>>,
+    enum_fields: &dyn Fn(&str) -> Option<Vec<Ty>>,
+    ty: &Ty,
+) -> bool {
+    fn named(
+        struct_fields: &dyn Fn(&str) -> Option<Vec<Ty>>,
+        enum_fields: &dyn Fn(&str) -> Option<Vec<Ty>>,
+        seen: &[String],
+        key: String,
+        fields: Option<Vec<Ty>>,
+    ) -> bool {
+        if seen.contains(&key) {
+            false
+        } else {
+            match fields {
+                None => true,
+                // Layout field types erase owned aggregates to ptr slots (String,
+                // Vec homes); a ptr slot alone does not prove the aggregate can
+                // retain a borrow. Borrow-shaped fields (Str, slices, refs,
+                // containers of them) still count.
+                Some(ts) => {
+                    let mut seen2 = vec![key];
+                    seen2.extend(seen.iter().cloned());
+                    ts.iter().any(|t| match t {
+                        Ty::Prim(PrimType::Ptr) => false,
+                        t => go(struct_fields, enum_fields, &seen2, t),
+                    })
+                }
+            }
+        }
+    }
+    fn go(
+        struct_fields: &dyn Fn(&str) -> Option<Vec<Ty>>,
+        enum_fields: &dyn Fn(&str) -> Option<Vec<Ty>>,
+        seen: &[String],
+        ty: &Ty,
+    ) -> bool {
+        match ty {
+            Ty::Slice_ty(_)
+            | Ty::Ref_ty(_)
+            | Ty::Mut_ref_ty(_)
+            | Ty::Raw_ptr
+            | Ty::Prim(PrimType::Ptr)
+            | Ty::Iter_ty(_)
+            | Ty::Closure_ty(_, _) => true,
+            Ty::Struct_ty(name) if name == "Str" || name == "__SlaDynFn" => {
+                true
+            }
+            // Owned String copies its bytes; an aggregate holding one (bob Img)
+            // does not retain a packed temporary merely by containing it.
+            Ty::Struct_ty(name) if name == "String" => false,
+            Ty::Struct_ty(name) => named(
+                struct_fields,
+                enum_fields,
+                seen,
+                format!("struct:{}", name),
+                struct_fields(name),
+            ),
+            Ty::Enum_ty(name) => named(
+                struct_fields,
+                enum_fields,
+                seen,
+                format!("enum:{}", name),
+                enum_fields(name),
+            ),
+            Ty::Vec_ty(t)
+            | Ty::Array_ty(t, _)
+            | Ty::Box_ty(t)
+            | Ty::Refcell_ty(t)
+            | Ty::Rc_ty(_, t)
+            | Ty::Future_ty(t)
+            | Ty::Task_ty(t) => go(struct_fields, enum_fields, seen, t),
+            Ty::Generic_ty(_, _) | Ty::Ty_var(_) => true,
+            Ty::Prim(_) | Ty::Map_ty(_, _) | Ty::Set_ty(_, _) => false,
+        }
+    }
+    go(struct_fields, enum_fields, &[], ty)
+}
+
+// Restricted constructive proof: String results built from literals,
+// concatenation and the numeric-to-string intrinsic own independent bytes.
+// Never treat a general call, view, dereference or pointer cast as a copy.
+// Mutations join monotonically across branches/loops; unknown syntax fails.
+
+fn pb_depends(origins: &HashMap<String, bool>, e: &Expr) -> bool {
+    match &e.edesc {
+        ExprDesc::String_lit(_)
+        | ExprDesc::Int_lit(_, _)
+        | ExprDesc::Bool_lit(_)
+        | ExprDesc::Float_lit(_, _) => false,
+        ExprDesc::Ident(n) => *origins.get(n).unwrap_or(&true),
+        ExprDesc::Binary(Binop::Add, a, b) => {
+            pb_depends(origins, a) || pb_depends(origins, b)
+        }
+        ExprDesc::Call(name, args)
+            if name == "__sla_char_str" && args.len() == 1 =>
+        {
+            false
+        }
+        ExprDesc::Method_call(_, name, args)
+            if name == "len" && args.is_empty() =>
+        {
+            false
+        }
+        ExprDesc::Some_ctor(v) | ExprDesc::Ok_ctor(v) | ExprDesc::Err_ctor(v) => {
+            pb_depends(origins, v)
+        }
+        ExprDesc::Struct_lit(_, fields, None)
+        | ExprDesc::Enum_lit(_, _, fields) => {
+            fields.iter().any(|(_, v)| pb_depends(origins, v))
+        }
+        _ => true,
+    }
+}
+
+#[derive(Drop)]
+struct PbWalk {
+    origins: HashMap<String, bool>,
+    returns: Vec<Expr>,
+    unsupported: bool,
+}
+
+impl PbWalk {
+    fn expr(&mut self, e: &Expr) {
+        match &e.edesc {
+            ExprDesc::If_expr(cond, yes, no) => {
+                self.expr(cond);
+                self.block(yes);
+                if let Some(b) = no {
+                    self.block(b);
+                }
+            }
+            ExprDesc::Match_expr(scrut, arms) => {
+                self.expr(scrut);
+                for a in arms {
+                    if let Some(g) = &a.guard {
+                        self.expr(g);
+                    }
+                    self.block(&a.body);
+                }
+            }
+            ExprDesc::Binary(_, a, b) | ExprDesc::Index(a, b) => {
+                self.expr(a);
+                self.expr(b);
+            }
+            ExprDesc::Cast(v, _)
+            | ExprDesc::Unary(_, v)
+            | ExprDesc::Some_ctor(v)
+            | ExprDesc::Ok_ctor(v)
+            | ExprDesc::Err_ctor(v)
+            | ExprDesc::Ref(v)
+            | ExprDesc::Ref_mut(v)
+            | ExprDesc::Deref(v)
+            | ExprDesc::Field(v, _) => self.expr(v),
+            ExprDesc::Call(name, args) if name == "__sla_char_str" => {
+                for a in args {
+                    self.expr(a);
+                }
+            }
+            ExprDesc::Method_call(r, name, args)
+                if name == "len" && args.is_empty() =>
+            {
+                self.expr(r)
+            }
+            ExprDesc::Call(_, _)
+            | ExprDesc::Assoc_call(_, _, _)
+            | ExprDesc::Method_call(_, _, _) => {
+                self.unsupported = true;
+            }
+            ExprDesc::Struct_lit(_, fields, None)
+            | ExprDesc::Enum_lit(_, _, fields) => {
+                for (_, v) in fields {
+                    self.expr(v);
+                }
+            }
+            ExprDesc::String_lit(_)
+            | ExprDesc::Int_lit(_, _)
+            | ExprDesc::Bool_lit(_)
+            | ExprDesc::Float_lit(_, _)
+            | ExprDesc::Ident(_) => {}
+            _ => {
+                self.unsupported = true;
+            }
+        }
+    }
+
+    fn block(&mut self, b: &Block) {
+        for s in &b.stmts {
+            match &s.sdesc {
+                StmtDesc::Let(n, _, v) | StmtDesc::Let_const(n, _, v) => {
+                    self.expr(v);
+                    let dep = pb_depends(&self.origins, v)
+                        || *self.origins.get(n).unwrap_or(&false);
+                    self.origins.insert(n.clone(), dep);
+                }
+                StmtDesc::Place_assign(target, None, v)
+                    if matches!(&target.edesc, ExprDesc::Ident(_)) =>
+                {
+                    let n = match &target.edesc {
+                        ExprDesc::Ident(n) => n.clone(),
+                        _ => unreachable!(),
+                    };
+                    self.expr(v);
+                    let dep = pb_depends(&self.origins, v)
+                        || *self.origins.get(&n).unwrap_or(&true);
+                    self.origins.insert(n, dep);
+                }
+                StmtDesc::Return(Some(v)) => {
+                    self.returns.push((**v).clone());
+                    self.expr(v);
+                }
+                StmtDesc::Expr_stmt(v) => self.expr(v),
+                StmtDesc::While(_, body)
+                | StmtDesc::For(_, _, _, body)
+                | StmtDesc::Block_stmt(body) => self.block(body),
+                StmtDesc::Break | StmtDesc::Continue | StmtDesc::Return(None) => {}
+                _ => {
+                    self.unsupported = true;
+                }
+            }
+        }
+        if let Some(v) = &b.tail {
+            self.expr(v);
+        }
+    }
+}
+
+pub fn copies_string_return(callee: &FuncDecl) -> bool {
+    let mut walk = PbWalk {
+        origins: HashMap::new(),
+        returns: Vec::new(),
+        unsupported: false,
+    };
+    for p in &callee.params {
+        walk.origins.insert(p.pname.clone(), true);
+    }
+    walk.block(&callee.body);
+    if let Some(v) = &callee.body.tail {
+        walk.returns.push((**v).clone());
+    }
+    !walk.unsupported
+        && !walk.returns.is_empty()
+        && !walk
+            .returns
+            .iter()
+            .any(|v| pb_depends(&walk.origins, v))
+}
+
+// A borrowed aggregate output is safe if all uses are confined to fields
+// that cannot carry addresses, or delegated to a similarly checked callee.
+// Aliases/unknown syntax reject; no name-based builtin exemptions.
+
+#[derive(Drop)]
+struct OuCtx<'a> {
+    alias_safe: &'a dyn Fn(&str, &Block) -> bool,
+    container_projection: &'a dyn Fn(&Expr) -> bool,
+    string_projection: &'a dyn Fn(&Expr) -> bool,
+    projection_safe: &'a dyn Fn(&Expr) -> bool,
+    call_safe: &'a dyn Fn(Option<&Expr>, &str, i64, &Expr) -> bool,
+    name: &'a str,
+}
+
+impl<'a> OuCtx<'a> {
+    fn mentions(&self, e: &Expr) -> bool {
+        match &e.edesc {
+            ExprDesc::Ident(n) => n == self.name,
+            ExprDesc::Field(b, _)
+            | ExprDesc::Index(b, _)
+            | ExprDesc::Deref(b)
+            | ExprDesc::Ref(b)
+            | ExprDesc::Ref_mut(b)
+            | ExprDesc::Borrow(b) => self.mentions(b),
+            _ => false,
+        }
+    }
+
+    fn expr(&self, e: &Expr) -> bool {
+        if self.mentions(e) && (self.projection_safe)(e) {
+            return true;
+        }
+        match &e.edesc {
+            ExprDesc::Ident(n) => n != self.name,
+            ExprDesc::Call(n, args) | ExprDesc::Assoc_call(n, _, args) => {
+                args.iter().enumerate().all(|(i, a)| {
+                    if self.mentions(a) {
+                        (self.projection_safe)(a)
+                            || (self.call_safe)(None, n, i as i64, a)
+                    } else {
+                        self.expr(a)
+                    }
+                })
+            }
+            ExprDesc::Method_call(recv, m, args)
+                if (m == "len" || m == "is_empty" || m == "clear")
+                    && args.is_empty()
+                    && self.mentions(recv)
+                    && (self.string_projection)(recv) =>
+            {
+                true
+            }
+            ExprDesc::Method_call(recv, m, args)
+                if (m == "len" || m == "is_empty")
+                    && args.is_empty()
+                    && self.mentions(recv)
+                    && (self.container_projection)(recv) =>
+            {
+                true
+            }
+            ExprDesc::Method_call(recv, n, args) => {
+                (if self.mentions(recv) {
+                    (self.projection_safe)(recv)
+                        || (self.call_safe)(Some(recv), n, -1, recv)
+                } else {
+                    self.expr(recv)
+                }) && args.iter().enumerate().all(|(i, a)| {
+                    if self.mentions(a) {
+                        (self.projection_safe)(a)
+                            || (self.call_safe)(Some(recv), n, i as i64, a)
+                    } else {
+                        self.expr(a)
+                    }
+                })
+            }
+            ExprDesc::Field(b, _)
+            | ExprDesc::Deref(b)
+            | ExprDesc::Ref(b)
+            | ExprDesc::Ref_mut(b)
+            | ExprDesc::Borrow(b)
+            | ExprDesc::Cast(b, _)
+            | ExprDesc::Unary(_, b)
+            | ExprDesc::Some_ctor(b)
+            | ExprDesc::Ok_ctor(b)
+            | ExprDesc::Err_ctor(b)
+            | ExprDesc::Try(b) => self.expr(b),
+            ExprDesc::Binary(_, a, b) | ExprDesc::Index(a, b) => {
+                self.expr(a) && self.expr(b)
+            }
+            ExprDesc::If_expr(c, yes, no) => {
+                self.expr(c)
+                    && self.block(yes)
+                    && match no {
+                        Some(b) => self.block(b),
+                        None => true,
+                    }
+            }
+            ExprDesc::Match_expr(scrut, arms) => {
+                self.expr(scrut)
+                    && arms.iter().all(|a| {
+                        (match &a.guard {
+                            Some(g) => self.expr(g),
+                            None => true,
+                        }) && self.block(&a.body)
+                    })
+            }
+            ExprDesc::Struct_lit(_, fields, update) => {
+                fields.iter().all(|(_, v)| self.expr(v))
+                    && match update {
+                        Some(u) => self.expr(u),
+                        None => true,
+                    }
+            }
+            ExprDesc::Enum_lit(_, _, fields) => {
+                fields.iter().all(|(_, v)| self.expr(v))
+            }
+            ExprDesc::Array_lit(vs) => vs.iter().all(|v| self.expr(v)),
+            ExprDesc::Array_repeat(v, _) => self.expr(v),
+            ExprDesc::Closure(_, b) => self.expr(b),
+            ExprDesc::Unsafe_expr(b) => self.block(b),
+            ExprDesc::Int_lit(_, _)
+            | ExprDesc::Float_lit(_, _)
+            | ExprDesc::Bool_lit(_)
+            | ExprDesc::String_lit(_)
+            | ExprDesc::None_ctor => true,
+            _ => false,
+        }
+    }
+
+    fn block(&self, b: &Block) -> bool {
+        self.statements(b, &b.stmts)
+            && match &b.tail {
+                Some(v) => self.expr(v),
+                None => true,
+            }
+    }
+
+    fn statements(&self, b: &Block, stmts: &[Stmt]) -> bool {
+        if stmts.is_empty() {
+            return true;
+        }
+        let s = &stmts[0];
+        let rest = &stmts[1..];
+        match &s.sdesc {
+            StmtDesc::Let(n, _, v) | StmtDesc::Let_const(n, _, v)
+                if self.mentions(v) && (self.string_projection)(v) =>
+            {
+                let rest_block = Block {
+                    stmts: rest.to_vec(),
+                    tail: b.tail.clone(),
+                };
+                n != self.name
+                    && (self.alias_safe)(n, &rest_block)
+                    && self.statements(b, rest)
+            }
+            _ => self.statement(s) && self.statements(b, rest),
+        }
+    }
+
+    fn copied(&self, e: &Expr) -> bool {
+        match &e.edesc {
+            ExprDesc::Binary(Binop::Add, a, b) => {
+                self.copied(a) && self.copied(b)
+            }
+            _ => {
+                (self.mentions(e) && (self.string_projection)(e))
+                    || self.expr(e)
+            }
+        }
+    }
+
+    fn statement(&self, s: &Stmt) -> bool {
+        match &s.sdesc {
+            StmtDesc::Let(n, _, v) | StmtDesc::Let_const(n, _, v) => {
+                n != self.name && self.expr(v)
+            }
+            StmtDesc::Place_assign(a, None, b)
+                if matches!(&b.edesc, ExprDesc::Binary(Binop::Add, _, _))
+                    && (self.string_projection)(a) =>
+            {
+                self.copied(b)
+            }
+            StmtDesc::Place_assign(a, _, b) => self.expr(a) && self.expr(b),
+            StmtDesc::Return(v) => match v {
+                Some(v) => self.expr(v),
+                None => true,
+            },
+            StmtDesc::Expr_stmt(e) => self.expr(e),
+            StmtDesc::Block_stmt(b) => self.block(b),
+            StmtDesc::While(c, b) => self.expr(c) && self.block(b),
+            StmtDesc::For(n, lo, hi, b) => {
+                n != self.name && self.expr(lo) && self.expr(hi) && self.block(b)
+            }
+            StmtDesc::For_keys(n, recv, b) => {
+                n != self.name && self.expr(recv) && self.block(b)
+            }
+            StmtDesc::Break | StmtDesc::Continue => true,
+            _ => false,
+        }
+    }
+}
+
+pub fn output_untouched(
+    alias_safe: &dyn Fn(&str, &Block) -> bool,
+    container_projection: &dyn Fn(&Expr) -> bool,
+    string_projection: &dyn Fn(&Expr) -> bool,
+    projection_safe: &dyn Fn(&Expr) -> bool,
+    call_safe: &dyn Fn(Option<&Expr>, &str, i64, &Expr) -> bool,
+    name: &str,
+    body: &Block,
+) -> bool {
+    let ctx = OuCtx {
+        alias_safe,
+        container_projection,
+        string_projection,
+        projection_safe,
+        call_safe,
+        name,
+    };
+    ctx.block(body)
+}
+
+pub fn check(
+    output_safe: &dyn Fn(&Param) -> bool,
+    independent_string: &dyn Fn(&Ty) -> bool,
+    may_hold_borrow: &dyn Fn(&Ty) -> bool,
+    span: Span,
+    callee: &FuncDecl,
+    params: &[Param],
+    packed_params: &[String],
+) -> bool {
+    // Synthesized stdlib helpers (prefix __sla_) are audited copy-in/copy-out
+    // implementations (e.g. __sla_from_utf8 copies into an owned String);
+    // gating them breaks every stdlib call site that repacks. User and
+    // unknown-prototype callees stay gated.
+    if !packed_params.is_empty() && !callee.fname.starts_with("__sla_") {
+        fn borrowed_payload<'x>(p: &'x Param) -> &'x Ty {
+            match &p.pty {
+                Ty::Ref_ty(t) | Ty::Mut_ref_ty(t) => t,
+                t => t,
+            }
+        }
+        let output_can_escape = params.iter().any(|p| {
+            (p.pref || p.pmut || p.pborrow)
+                && may_hold_borrow(borrowed_payload(p))
+                && !output_safe(p)
+        });
+        // Expert c532a61 proof, adapted to the mainline retain route: a
+        // return proved to own independent bytes needs neither rejection
+        // nor the retain-and-leak downgrade below.
+        let copied_return =
+            independent_string(&callee.ret_ty) && copies_string_return(callee);
+        if callee.is_proto {
+            sla_error::error(
+                span,
+                format!(
+                    "packed slice temporary may escape call '{}' through its return or borrow output (error.BorrowEscape: parameters {} use call-scoped packed copies; their lifetime cannot be proved beyond caller cleanup; use a stable packed array/slice or consume/copy the elements inside the callee)",
+                    callee.fname,
+                    packed_params.join(", ")
+                ),
+            );
+        } else if (may_hold_borrow(&callee.ret_ty) && !copied_return)
+            || output_can_escape
+        {
+            // The return/borrow output may retain views into the packed copy
+            // (bob gltf_text returns (&str, &[u8]) into its input). Rejecting
+            // breaks such programs; freeing dangles. Retain the copy instead:
+            // caller cleanup skips it, trading a bounded leak for soundness,
+            // with an explicit downgrade warning.
+            sla_error::warn(
+                span,
+                &format!(
+                    "packed slice copy retained past call '{}': return or borrow output may hold views into parameters {}, so the call-scoped packed copy is leaked instead of freed (downgrade)",
+                    callee.fname,
+                    packed_params.join(", ")
+                ),
+            );
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    }
+}

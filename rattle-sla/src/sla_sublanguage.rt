@@ -1,0 +1,681 @@
+// Transcribed from lib/sla/sla_sublanguage.ml (408 lines) -- T1,
+// 2027-01-01.  `open Sla_ast` -> use crate::sla_ast::*; the OCaml
+// nested closures over entries/groups become methods on a Checker
+// struct holding exactly those two tables plus the decl span (the
+// fail closure's capture).  Printf.ksprintf fail -> Checker::fail.
+
+use crate::sla_ast::*;
+use crate::sla_error::{self, Span};
+use std::collections::HashMap;
+
+// Declaration sublanguage checker (BH, referee J-1): the
+// [shader] kind is the only bound sublanguage.  A shader
+// declaration enters the shared top-level name table under
+// its own name and is checked here (declaration rules,
+// dimension/type rules, stage rules); diagnostics carry the
+// referee's named prefixes (ShaderStageViolation,
+// ShaderDimensionMismatch, ShaderDuplicateName, ...) so
+// negative tests match by name.  Target emission is library
+// code (referee J-7): a shader declaration lowers to no SA.
+//
+// The [@const] entries are the shader comptime surface: the
+// literal default is evaluated at compile time and must
+// match the declared type (ShaderConstTypeMismatch).
+
+pub fn is_bound_kind(kind: &str) -> bool {
+    kind == "shader"
+}
+
+pub fn ty_name(ty: ShaderTy) -> &'static str {
+    match ty {
+        ShaderTy::Sh_float => "f32",
+        ShaderTy::Sh_int => "i32",
+        ShaderTy::Sh_uint => "u32",
+        ShaderTy::Sh_bool => "bool",
+        ShaderTy::Sh_vec2 => "vec2",
+        ShaderTy::Sh_vec3 => "vec3",
+        ShaderTy::Sh_vec4 => "vec4",
+        ShaderTy::Sh_mat3 => "mat3",
+        ShaderTy::Sh_mat4 => "mat4",
+        ShaderTy::Sh_sampler2d => "sampler2D",
+    }
+}
+
+pub fn components(ty: ShaderTy) -> i64 {
+    match ty {
+        ShaderTy::Sh_float | ShaderTy::Sh_int | ShaderTy::Sh_uint => 1,
+        ShaderTy::Sh_vec2 => 2,
+        ShaderTy::Sh_vec3 => 3,
+        ShaderTy::Sh_vec4 => 4,
+        ShaderTy::Sh_bool
+        | ShaderTy::Sh_mat3
+        | ShaderTy::Sh_mat4
+        | ShaderTy::Sh_sampler2d => 0,
+    }
+}
+
+pub fn is_scalar(ty: ShaderTy) -> bool {
+    matches!(ty, ShaderTy::Sh_float | ShaderTy::Sh_int | ShaderTy::Sh_uint)
+}
+
+pub fn is_vector(ty: ShaderTy) -> bool {
+    matches!(ty, ShaderTy::Sh_vec2 | ShaderTy::Sh_vec3 | ShaderTy::Sh_vec4)
+}
+
+pub fn is_matrix(ty: ShaderTy) -> bool {
+    matches!(ty, ShaderTy::Sh_mat3 | ShaderTy::Sh_mat4)
+}
+
+pub fn vec_of(n: i64) -> Option<ShaderTy> {
+    match n {
+        1 => Some(ShaderTy::Sh_float),
+        2 => Some(ShaderTy::Sh_vec2),
+        3 => Some(ShaderTy::Sh_vec3),
+        4 => Some(ShaderTy::Sh_vec4),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Stage {
+    Init,
+    Vertex,
+    Fragment,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum EntryKind {
+    Input,
+    Param,
+    Constant,
+    Variable,
+}
+
+#[derive(Drop)]
+struct Checker {
+    span: Span,
+    entries: HashMap<String, (ShaderTy, EntryKind)>,
+    groups: HashMap<String, ShaderGlobal>,
+}
+
+impl Checker {
+    fn fail(&self, msg: String) -> ! {
+        sla_error::error(self.span, msg)
+    }
+
+    fn declare_name(&self, name: &str) {
+        if name == "clip_position" || name == "frag_color" {
+            self.fail(format!(
+                "ShaderDuplicateName: `{}` is a reserved stage output name",
+                name
+            ));
+        }
+        if self.entries.contains_key(name) || self.groups.contains_key(name) {
+            self.fail(format!(
+                "ShaderDuplicateName: `{}` is declared more than once in \
+                 this shader",
+                name
+            ));
+        }
+    }
+
+    fn add_fields(&mut self, kind: EntryKind, fields: &[ShaderField]) {
+        for f in fields {
+            self.declare_name(&f.shfname);
+            self.entries
+                .insert(f.shfname.clone(), (f.shfty, kind));
+        }
+    }
+
+    fn resolve_writable(&self, name: &str, stage: Stage) -> ShaderTy {
+        if name == "clip_position" {
+            if stage != Stage::Vertex {
+                self.fail(
+                    "ShaderStageViolation: clip_position may only be written \
+                     in the vertex stage"
+                        .to_string(),
+                );
+            }
+            ShaderTy::Sh_vec4
+        } else if name == "frag_color" {
+            if stage != Stage::Fragment {
+                self.fail(
+                    "ShaderStageViolation: frag_color may only be written in \
+                     the fragment stage"
+                        .to_string(),
+                );
+            }
+            ShaderTy::Sh_vec4
+        } else {
+            match self.entries.get(name) {
+                None => self.fail(format!(
+                    "ShaderUnknownName: `{}` is not declared in this shader",
+                    name
+                )),
+                Some((ty, EntryKind::Variable)) => *ty,
+                Some((_, EntryKind::Param)) => self.fail(format!(
+                    "ShaderReadOnlyAssign: @param `{}` is read-only",
+                    name
+                )),
+                Some((_, EntryKind::Constant)) => self.fail(format!(
+                    "ShaderReadOnlyAssign: @const `{}` is read-only",
+                    name
+                )),
+                Some((_, EntryKind::Input)) => self.fail(format!(
+                    "ShaderReadOnlyAssign: @input `{}` is read-only",
+                    name
+                )),
+            }
+        }
+    }
+
+    fn resolve_readable(&self, name: &str, stage: Stage) -> ShaderTy {
+        if name == "clip_position" {
+            if stage != Stage::Vertex {
+                self.fail(
+                    "ShaderStageViolation: clip_position is a vertex-stage \
+                     output and cannot be read in this stage"
+                        .to_string(),
+                );
+            }
+            ShaderTy::Sh_vec4
+        } else if name == "frag_color" {
+            if stage != Stage::Fragment {
+                self.fail(
+                    "ShaderStageViolation: frag_color is a fragment-stage \
+                     output and cannot be read in this stage"
+                        .to_string(),
+                );
+            }
+            ShaderTy::Sh_vec4
+        } else if self.groups.contains_key(name) {
+            self.fail(format!(
+                "ShaderUnqualifiedGlobal: @global struct `{}` must be \
+                 accessed as `{}.<field>`",
+                name, name
+            ))
+        } else {
+            match self.entries.get(name) {
+                None => self.fail(format!(
+                    "ShaderUnknownName: `{}` is not declared in this shader",
+                    name
+                )),
+                Some((ty, kind)) => {
+                    if *kind == EntryKind::Input && stage != Stage::Vertex {
+                        self.fail(format!(
+                            "ShaderStageViolation: @input `{}` may only be read in \
+                             the vertex stage",
+                            name
+                        ));
+                    }
+                    *ty
+                }
+            }
+        }
+    }
+
+    fn check_swizzle(
+        &self,
+        base_ty: ShaderTy,
+        mask: &str,
+        is_lvalue: bool,
+    ) -> ShaderTy {
+        if !is_vector(base_ty) {
+            self.fail(format!(
+                "ShaderInvalidSwizzle: cannot swizzle {}",
+                ty_name(base_ty)
+            ));
+        }
+        let len = mask.len() as i64;
+        if len == 0 || len > 4 {
+            self.fail(format!(
+                "ShaderInvalidSwizzle: swizzle `.{}` must have 1 to 4 \
+                 components",
+                mask
+            ));
+        }
+        let set: &[u8] = if mask.as_bytes()[0] == b'r'
+            || mask.as_bytes()[0] == b'g'
+            || mask.as_bytes()[0] == b'b'
+            || mask.as_bytes()[0] == b'a'
+        {
+            b"rgba"
+        } else {
+            b"xyzw"
+        };
+        let mut seen = [false; 4];
+        for ch in mask.bytes() {
+            let idx = match set.iter().position(|c| *c == ch) {
+                Some(i) => i as i64,
+                None => self.fail(format!(
+                    "ShaderInvalidSwizzle: `.{}` mixes or uses unknown \
+                     swizzle components",
+                    mask
+                )),
+            };
+            if idx >= components(base_ty) {
+                self.fail(format!(
+                    "ShaderInvalidSwizzle: component `{}` does not exist on {}",
+                    ch as char,
+                    ty_name(base_ty)
+                ));
+            }
+            if is_lvalue && seen[idx as usize] {
+                self.fail(format!(
+                    "ShaderInvalidSwizzle: lvalue swizzle `.{}` repeats a \
+                     component",
+                    mask
+                ));
+            }
+            seen[idx as usize] = true;
+        }
+        match vec_of(len) {
+            Some(ty) => ty,
+            None => self.fail(format!("ShaderInvalidSwizzle: swizzle `.{}`", mask)),
+        }
+    }
+
+    fn promote(&self, a: ShaderTy, b: ShaderTy) -> Option<ShaderTy> {
+        if a == b {
+            Some(a)
+        } else if a == ShaderTy::Sh_float
+            && (b == ShaderTy::Sh_int || b == ShaderTy::Sh_uint)
+        {
+            Some(ShaderTy::Sh_float)
+        } else if b == ShaderTy::Sh_float
+            && (a == ShaderTy::Sh_int || a == ShaderTy::Sh_uint)
+        {
+            Some(ShaderTy::Sh_float)
+        } else {
+            None
+        }
+    }
+
+    fn check_arithmetic(&self, lhs: ShaderTy, rhs: ShaderTy) -> ShaderTy {
+        if is_scalar(lhs) && is_scalar(rhs) {
+            match self.promote(lhs, rhs) {
+                Some(ty) => ty,
+                None => self.fail(format!(
+                    "ShaderTypeMismatch: cannot combine {} with {}",
+                    ty_name(lhs),
+                    ty_name(rhs)
+                )),
+            }
+        } else if is_vector(lhs) && rhs == ShaderTy::Sh_float {
+            lhs
+        } else if is_vector(rhs) && lhs == ShaderTy::Sh_float {
+            rhs
+        } else if is_vector(lhs) && is_vector(rhs) && lhs == rhs {
+            lhs
+        } else if is_matrix(lhs) && rhs == ShaderTy::Sh_float {
+            lhs
+        } else if is_matrix(rhs) && lhs == ShaderTy::Sh_float {
+            rhs
+        } else if lhs == ShaderTy::Sh_mat4 && rhs == ShaderTy::Sh_vec4 {
+            ShaderTy::Sh_vec4
+        } else if lhs == ShaderTy::Sh_vec4 && rhs == ShaderTy::Sh_mat4 {
+            ShaderTy::Sh_vec4
+        } else if lhs == ShaderTy::Sh_mat3 && rhs == ShaderTy::Sh_vec3 {
+            ShaderTy::Sh_vec3
+        } else if lhs == ShaderTy::Sh_vec3 && rhs == ShaderTy::Sh_mat3 {
+            ShaderTy::Sh_vec3
+        } else if is_matrix(lhs) && lhs == rhs {
+            lhs
+        } else {
+            self.fail(format!(
+                "ShaderDimensionMismatch: cannot combine {} with {}",
+                ty_name(lhs),
+                ty_name(rhs)
+            ))
+        }
+    }
+
+    fn check_expr(&self, stage: Stage, e: &ShaderExpr) -> ShaderTy {
+        match e {
+            ShaderExpr::Sh_float_lit(_) => ShaderTy::Sh_float,
+            ShaderExpr::Sh_int_lit(_) => ShaderTy::Sh_int,
+            ShaderExpr::Sh_bool_lit(_) => ShaderTy::Sh_bool,
+            ShaderExpr::Sh_ident(name) => self.resolve_readable(name, stage),
+            ShaderExpr::Sh_member(base, field)
+                if matches!(&**base, ShaderExpr::Sh_ident(b) if self.groups.contains_key(b)) =>
+            {
+                let base_name = match &**base {
+                    ShaderExpr::Sh_ident(b) => b.clone(),
+                    _ => unreachable!(),
+                };
+                let g = self.groups.get(&base_name).unwrap();
+                match g.shgfields.iter().find(|f| &f.shfname == field) {
+                    Some(f) => f.shfty,
+                    None => self.fail(format!(
+                        "ShaderUnknownMember: @global struct `{}` has no \
+                         field `{}`",
+                        g.shgname, field
+                    )),
+                }
+            }
+            ShaderExpr::Sh_member(base, field) => {
+                self.check_swizzle(self.check_expr(stage, base), field, false)
+            }
+            ShaderExpr::Sh_sample(tex, uv) => {
+                let tex_ty = self.check_expr(stage, tex);
+                if tex_ty != ShaderTy::Sh_sampler2d {
+                    self.fail(format!(
+                        "ShaderSampleTarget: .get() samples a sampler2D, got {}",
+                        ty_name(tex_ty)
+                    ));
+                }
+                let uv_ty = self.check_expr(stage, uv);
+                if uv_ty != ShaderTy::Sh_vec2 {
+                    self.fail(format!(
+                        "ShaderSampleCoord: sampler2D coordinates must be vec2, \
+                         got {}",
+                        ty_name(uv_ty)
+                    ));
+                }
+                ShaderTy::Sh_vec4
+            }
+            ShaderExpr::Sh_construct(target, args) => {
+                let target = *target;
+                let arg_tys: Vec<ShaderTy> =
+                    args.iter().map(|a| self.check_expr(stage, a)).collect();
+                if is_vector(target) {
+                    let mut total: i64 = 0;
+                    for arg_ty in &arg_tys {
+                        if is_scalar(*arg_ty) {
+                            total += 1;
+                        } else if is_vector(*arg_ty) {
+                            total += components(*arg_ty);
+                        } else {
+                            self.fail(format!(
+                                "ShaderConstructType: cannot build {} from {}",
+                                ty_name(target),
+                                ty_name(*arg_ty)
+                            ));
+                        }
+                    }
+                    if total == components(target)
+                        || (arg_tys.len() == 1 && is_scalar(arg_tys[0]))
+                    {
+                        target
+                    } else {
+                        self.fail(format!(
+                            "ShaderConstructArity: {} needs {} components, got {}",
+                            ty_name(target),
+                            components(target),
+                            total
+                        ))
+                    }
+                } else if is_matrix(target) {
+                    let order: i64 = if target == ShaderTy::Sh_mat3 {
+                        3
+                    } else {
+                        4
+                    };
+                    if arg_tys.len() == 1
+                        && (is_scalar(arg_tys[0]) || arg_tys[0] == target)
+                    {
+                        target
+                    } else {
+                        for arg_ty in &arg_tys {
+                            if !is_scalar(*arg_ty) {
+                                self.fail(format!(
+                                    "ShaderConstructType: cannot build {} from {}",
+                                    ty_name(target),
+                                    ty_name(*arg_ty)
+                                ));
+                            }
+                        }
+                        if arg_tys.len() as i64 == order * order {
+                            target
+                        } else {
+                            self.fail(format!(
+                                "ShaderConstructArity: {} needs {} scalar \
+                                 components, got {}",
+                                ty_name(target),
+                                order * order,
+                                arg_tys.len()
+                            ))
+                        }
+                    }
+                } else if is_scalar(target) {
+                    if arg_tys.len() == 1 && is_scalar(arg_tys[0]) {
+                        target
+                    } else {
+                        self.fail(format!(
+                            "ShaderConstructArity: {} construction takes one \
+                             scalar argument",
+                            ty_name(target)
+                        ))
+                    }
+                } else {
+                    self.fail(format!(
+                        "ShaderInvalidConstruct: {} cannot be constructed",
+                        ty_name(target)
+                    ))
+                }
+            }
+            ShaderExpr::Sh_call(name, _) => self.fail(format!(
+                "ShaderUnknownCall: `{}` is not a shader builtin in this \
+                 subset",
+                name
+            )),
+            ShaderExpr::Sh_neg(inner) => {
+                let ty = self.check_expr(stage, inner);
+                if is_scalar(ty) || is_vector(ty) || is_matrix(ty) {
+                    ty
+                } else {
+                    self.fail(format!(
+                        "ShaderTypeMismatch: cannot negate {}",
+                        ty_name(ty)
+                    ))
+                }
+            }
+            ShaderExpr::Sh_not(inner) => {
+                let ty = self.check_expr(stage, inner);
+                if ty == ShaderTy::Sh_bool {
+                    ShaderTy::Sh_bool
+                } else {
+                    self.fail(format!(
+                        "ShaderTypeMismatch: logical not needs bool, got {}",
+                        ty_name(ty)
+                    ))
+                }
+            }
+            ShaderExpr::Sh_binary(op, lhs_e, rhs_e) => {
+                let lhs = self.check_expr(stage, lhs_e);
+                let rhs = self.check_expr(stage, rhs_e);
+                match op {
+                    ShaderBinop::Sh_and | ShaderBinop::Sh_or => {
+                        if lhs == ShaderTy::Sh_bool
+                            && rhs == ShaderTy::Sh_bool
+                        {
+                            ShaderTy::Sh_bool
+                        } else {
+                            self.fail(format!(
+                                "ShaderTypeMismatch: logical operators need bool \
+                                 operands, got {} and {}",
+                                ty_name(lhs),
+                                ty_name(rhs)
+                            ))
+                        }
+                    }
+                    ShaderBinop::Sh_eq | ShaderBinop::Sh_ne => {
+                        if lhs == rhs {
+                            ShaderTy::Sh_bool
+                        } else if is_scalar(lhs)
+                            && is_scalar(rhs)
+                            && self.promote(lhs, rhs).is_some()
+                        {
+                            ShaderTy::Sh_bool
+                        } else {
+                            self.fail(format!(
+                                "ShaderTypeMismatch: cannot compare {} with {}",
+                                ty_name(lhs),
+                                ty_name(rhs)
+                            ))
+                        }
+                    }
+                    ShaderBinop::Sh_lt
+                    | ShaderBinop::Sh_le
+                    | ShaderBinop::Sh_gt
+                    | ShaderBinop::Sh_ge => {
+                        if is_scalar(lhs)
+                            && is_scalar(rhs)
+                            && self.promote(lhs, rhs).is_some()
+                        {
+                            ShaderTy::Sh_bool
+                        } else {
+                            self.fail(format!(
+                                "ShaderTypeMismatch: ordered comparison needs \
+                                 numeric scalars, got {} and {}",
+                                ty_name(lhs),
+                                ty_name(rhs)
+                            ))
+                        }
+                    }
+                    ShaderBinop::Sh_mod => {
+                        if (lhs == ShaderTy::Sh_int
+                            || lhs == ShaderTy::Sh_uint)
+                            && lhs == rhs
+                        {
+                            lhs
+                        } else {
+                            self.fail(format!(
+                                "ShaderTypeMismatch: % needs matching integer \
+                                 operands, got {} and {}",
+                                ty_name(lhs),
+                                ty_name(rhs)
+                            ))
+                        }
+                    }
+                    ShaderBinop::Sh_add
+                    | ShaderBinop::Sh_sub
+                    | ShaderBinop::Sh_mul
+                    | ShaderBinop::Sh_div => {
+                        self.check_arithmetic(lhs, rhs)
+                    }
+                }
+            }
+        }
+    }
+
+    fn check_target(&self, stage: Stage, e: &ShaderExpr) -> ShaderTy {
+        match e {
+            ShaderExpr::Sh_ident(name) => self.resolve_writable(name, stage),
+            ShaderExpr::Sh_member(base, field) => {
+                match &**base {
+                    ShaderExpr::Sh_ident(base_name) => {
+                        if self.groups.contains_key(base_name) {
+                            self.fail(format!(
+                                "ShaderReadOnlyAssign: @global group `{}` is \
+                                 host-provided and cannot be assigned",
+                                base_name
+                            ));
+                        }
+                        self.check_swizzle(
+                            self.resolve_writable(base_name, stage),
+                            field,
+                            true,
+                        )
+                    }
+                    _ => self.fail(
+                        "ShaderAssignTarget: only a variable or stage output can \
+                         be assigned"
+                            .to_string(),
+                    ),
+                }
+            }
+            _ => self.fail(
+                "ShaderAssignTarget: only a variable or stage output can \
+                 be assigned"
+                    .to_string(),
+            ),
+        }
+    }
+
+    fn check_stage(&self, stage: Stage, stmts: &[ShaderStmt]) {
+        for stmt in stmts {
+            match stmt {
+                ShaderStmt::Sh_assign(target, value) => {
+                    let target_ty = self.check_target(stage, target);
+                    let value_ty = self.check_expr(stage, value);
+                    let int_lit_to_float = match value {
+                        ShaderExpr::Sh_int_lit(_) => {
+                            target_ty == ShaderTy::Sh_float
+                        }
+                        _ => false,
+                    };
+                    if value_ty != target_ty && !int_lit_to_float {
+                        self.fail(format!(
+                            "ShaderAssignTypeMismatch: cannot assign {} to {}",
+                            ty_name(value_ty),
+                            ty_name(target_ty)
+                        ));
+                    }
+                }
+                ShaderStmt::Sh_if(cond, body) => {
+                    let cond_ty = self.check_expr(stage, cond);
+                    if cond_ty != ShaderTy::Sh_bool {
+                        self.fail(format!(
+                            "ShaderConditionType: an if condition must be bool, \
+                             got {}",
+                            ty_name(cond_ty)
+                        ));
+                    }
+                    self.check_stage(stage, body);
+                }
+            }
+        }
+    }
+}
+
+pub fn check_shader(decl: &ShaderDecl) {
+    let mut checker = Checker {
+        span: decl.shspan,
+        entries: HashMap::new(),
+        groups: HashMap::new(),
+    };
+    for g in &decl.shglobals {
+        checker.declare_name(&g.shgname);
+        let mut seen: HashMap<String, ()> = HashMap::new();
+        for f in &g.shgfields {
+            if seen.contains_key(&f.shfname) {
+                checker.fail(format!(
+                    "ShaderDuplicateName: field `{}` is declared twice \
+                     in @global struct `{}`",
+                    f.shfname, g.shgname
+                ));
+            }
+            seen.insert(f.shfname.clone(), ());
+        }
+        checker.groups.insert(g.shgname.clone(), g.clone());
+    }
+    checker.add_fields(EntryKind::Input, &decl.shinputs);
+    checker.add_fields(EntryKind::Param, &decl.shparams);
+    checker.add_fields(EntryKind::Variable, &decl.shvars);
+    for c in &decl.shconsts {
+        checker.declare_name(&c.shcname);
+        checker
+            .entries
+            .insert(c.shcname.clone(), (c.shcty, EntryKind::Constant));
+        let matches = match c.shcvalue {
+            ShaderLiteral::Sh_lit_bool(_) => c.shcty == ShaderTy::Sh_bool,
+            ShaderLiteral::Sh_lit_float(_) => c.shcty == ShaderTy::Sh_float,
+            ShaderLiteral::Sh_lit_int(v) => {
+                c.shcty == ShaderTy::Sh_int
+                    || (c.shcty == ShaderTy::Sh_uint && v >= 0)
+            }
+        };
+        if !matches {
+            checker.fail(format!(
+                "ShaderConstTypeMismatch: @const `{}` is declared {} but \
+                 its literal default has a different type",
+                c.shcname,
+                ty_name(c.shcty)
+            ));
+        }
+    }
+    checker.check_stage(Stage::Init, &decl.shinit);
+    checker.check_stage(Stage::Vertex, &decl.shvertex);
+    checker.check_stage(Stage::Fragment, &decl.shfragment);
+}

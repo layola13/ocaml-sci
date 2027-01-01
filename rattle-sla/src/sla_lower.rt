@@ -1,0 +1,21 @@
+// sla_lower: SLA -> SA text lowering, transcribed from lib/sla/sla_lower.ml
+// (49999 OCaml lines) into 8 parts by top-level declaration order.
+// Public entry (sla_lower.mli): lower_program : Sla_ast.program -> string
+
+pub mod sla_lower_part1; // OCaml lines 49-6462, 175 decl groups
+pub mod sla_lower_part2; // OCaml lines 6463-12503, 102 decl groups
+pub mod sla_lower_part3; // OCaml lines 12504-18924, 104 decl groups
+pub mod sla_lower_part4; // OCaml lines 18925-25387, 66 decl groups
+pub mod sla_lower_part5; // OCaml lines 25388-31313, 9 decl groups
+pub mod sla_lower_part6; // OCaml lines 31314-37998, 48 decl groups
+pub mod sla_lower_part7; // OCaml lines 37999-44199, 50 decl groups
+pub mod sla_lower_part8; // OCaml lines 44200-49999, 14 decl groups
+
+pub use sla_lower_part1::*;
+pub use sla_lower_part2::*;
+pub use sla_lower_part3::*;
+pub use sla_lower_part4::*;
+pub use sla_lower_part5::*;
+pub use sla_lower_part6::*;
+pub use sla_lower_part7::*;
+pub use sla_lower_part8::*;

@@ -1,0 +1,365 @@
+// Transcribed from lib/sla/sla_check_hooks.ml (237 lines) -- T1,
+// 2027-01-01.  `open Sla_ast` -> use crate::sla_ast::*; the walker
+// record's mutable fields -> &mut Walker; shadow lists -> Vec<String>
+// threaded by value (cons = push-front clone, @ = extend).
+
+use crate::sla_ast::*;
+use crate::sla_error::{self, Span};
+use std::collections::HashMap;
+
+// Independent check hooks (face5, referee J-5
+// independent_check_hooks, mirroring src/check_hooks.zig):
+// a registry of named, read-only checker hooks.  A source
+// file attaches one with [@check_hook <name>;].  A hook may
+// only emit a named diagnostic; it receives no writer into
+// the AST, the checker state, or codegen, so transformation
+// is impossible by construction.
+//
+// Built-in hook: [macro_param_audit] -- every parameter of
+// every user macro in the program must be referenced in the
+// macro body (MacroParamUnused).  The reference walk is
+// scope-aware: a macro-local binding of the same name
+// shadows the parameter from its declaration point to the
+// end of its block.  Node kinds the walk does not
+// understand ([@handle] discharge, block [using]) mark the
+// analysis "unknown", and the hook then stays silent for
+// that macro -- it never fires on a guess.
+
+pub fn err(span: Span, msg: String) -> ! {
+    sla_error::error(span, msg)
+}
+
+// Pattern binder names, mirroring the referee walker's
+// match/let-pattern shadow pushes.  Macro-expansion
+// hygienic binders are encoded ["field\0binder"]; the
+// binder half is the environment name.  ["_"] skips.
+pub fn pattern_binders(pat: &Pattern) -> Vec<String> {
+    let names: &Vec<String> = match &pat.pdesc {
+        PatternDesc::PEnum(_, _, names) => names,
+        PatternDesc::PSome(names)
+        | PatternDesc::POk(names)
+        | PatternDesc::PErr(names) => names,
+        PatternDesc::PGenericEnum(_, _, _, names) => names,
+        PatternDesc::PWildcard | PatternDesc::PNone => return Vec::new(),
+    };
+    names
+        .iter()
+        .filter_map(|n| {
+            let n = match n.find('\0') {
+                Some(i) => &n[i + 1..],
+                None => n.as_str(),
+            };
+            if n == "_" || n.is_empty() {
+                None
+            } else {
+                Some(n.to_string())
+            }
+        })
+        .collect()
+}
+
+#[derive(Clone, Drop, Debug)]
+pub struct Walker {
+    pub params: Vec<String>,
+    pub used: Vec<bool>,
+    pub unknown: bool,
+}
+
+pub fn note(w: &mut Walker, shadow: &[String], name: &str) {
+    if !shadow.iter().any(|s| s == name) {
+        for (i, p) in w.params.iter().enumerate() {
+            if p == name {
+                w.used[i] = true;
+            }
+        }
+    }
+}
+
+fn cons(name: &str, shadow: &[String]) -> Vec<String> {
+    let mut out = vec![name.to_string()];
+    out.extend(shadow.iter().cloned());
+    out
+}
+
+fn append(binders: Vec<String>, shadow: &[String]) -> Vec<String> {
+    let mut out = binders;
+    out.extend(shadow.iter().cloned());
+    out
+}
+
+pub fn walk_block(w: &mut Walker, shadow: &[String], b: &Block) {
+    let mut shadow: Vec<String> = shadow.to_vec();
+    for s in &b.stmts {
+        shadow = walk_stmt(w, &shadow, s);
+    }
+    match &b.tail {
+        Some(e) => walk_expr(w, &shadow, e),
+        None => {}
+    }
+}
+
+pub fn walk_stmt(w: &mut Walker, shadow: &[String], s: &Stmt) -> Vec<String> {
+    match &s.sdesc {
+        StmtDesc::Let(name, _, value) | StmtDesc::Let_const(name, _, value) => {
+            walk_expr(w, shadow, value);
+            cons(name, shadow)
+        }
+        StmtDesc::Place_assign(target, _, value) => {
+            walk_expr(w, shadow, target);
+            walk_expr(w, shadow, value);
+            shadow.to_vec()
+        }
+        StmtDesc::Nullish_assign(target, value) => {
+            walk_expr(w, shadow, target);
+            walk_expr(w, shadow, value);
+            shadow.to_vec()
+        }
+        StmtDesc::Return(value) => {
+            if let Some(e) = value {
+                walk_expr(w, shadow, e);
+            }
+            shadow.to_vec()
+        }
+        StmtDesc::Expr_stmt(e) => {
+            walk_expr(w, shadow, e);
+            shadow.to_vec()
+        }
+        StmtDesc::Block_stmt(b) | StmtDesc::Arena_block(b) => {
+            walk_block(w, shadow, b);
+            shadow.to_vec()
+        }
+        StmtDesc::While(cond, body) => {
+            walk_expr(w, shadow, cond);
+            walk_block(w, shadow, body);
+            shadow.to_vec()
+        }
+        StmtDesc::For(var, start, stop, body) => {
+            walk_expr(w, shadow, start);
+            walk_expr(w, shadow, stop);
+            walk_block(w, &cons(var, shadow), body);
+            shadow.to_vec()
+        }
+        StmtDesc::For_keys(var, recv, body) => {
+            walk_expr(w, shadow, recv);
+            walk_block(w, &cons(var, shadow), body);
+            shadow.to_vec()
+        }
+        StmtDesc::Break | StmtDesc::Continue => shadow.to_vec(),
+        StmtDesc::Defer(e) => {
+            walk_expr(w, shadow, e);
+            shadow.to_vec()
+        }
+        StmtDesc::Select_stmt(arms) => {
+            for arm in arms {
+                let binders = match &arm.skind {
+                    SelectKind::Sel_recv(ch, names) => {
+                        walk_expr(w, shadow, ch);
+                        names
+                            .iter()
+                            .filter(|n| *n != "_" && !n.is_empty())
+                            .cloned()
+                            .collect::<Vec<String>>()
+                    }
+                    SelectKind::Sel_send(ch, v) => {
+                        walk_expr(w, shadow, ch);
+                        walk_expr(w, shadow, v);
+                        Vec::new()
+                    }
+                    SelectKind::Sel_default => Vec::new(),
+                    SelectKind::Sel_timeout(e) => {
+                        walk_expr(w, shadow, e);
+                        Vec::new()
+                    }
+                };
+                walk_block(w, &append(binders, shadow), &arm.selbody);
+            }
+            shadow.to_vec()
+        }
+        StmtDesc::Handle_fails(_) | StmtDesc::Using_stmt(_) => {
+            // Not modelled by the referee walker: stay silent
+            // for this macro rather than firing on a guess.
+            w.unknown = true;
+            shadow.to_vec()
+        }
+    }
+}
+
+pub fn walk_expr(w: &mut Walker, shadow: &[String], e: &Expr) {
+    match &e.edesc {
+        ExprDesc::Int_lit(_, _)
+        | ExprDesc::Float_lit(_, _)
+        | ExprDesc::String_lit(_)
+        | ExprDesc::Bool_lit(_)
+        | ExprDesc::None_ctor => {}
+        ExprDesc::Ident(name) => note(w, shadow, name),
+        ExprDesc::Call(name, args) => {
+            // The referee walker notes the callee identifier.
+            note(w, shadow, name);
+            for a in args {
+                walk_expr(w, shadow, a);
+            }
+        }
+        ExprDesc::Binary(_, l, r) => {
+            walk_expr(w, shadow, l);
+            walk_expr(w, shadow, r);
+        }
+        ExprDesc::Unary(_, e)
+        | ExprDesc::Cast(e, _)
+        | ExprDesc::Ref(e)
+        | ExprDesc::Ref_mut(e)
+        | ExprDesc::Borrow(e)
+        | ExprDesc::Deref(e)
+        | ExprDesc::Try(e)
+        | ExprDesc::Await(e)
+        | ExprDesc::Some_ctor(e)
+        | ExprDesc::Ok_ctor(e)
+        | ExprDesc::Err_ctor(e)
+        | ExprDesc::Array_repeat(e, _) => walk_expr(w, shadow, e),
+        ExprDesc::If_expr(cond, then_b, else_b) => {
+            walk_expr(w, shadow, cond);
+            walk_block(w, shadow, then_b);
+            if let Some(b) = else_b {
+                walk_block(w, shadow, b);
+            }
+        }
+        ExprDesc::Array_lit(elems) => {
+            for e in elems {
+                walk_expr(w, shadow, e);
+            }
+        }
+        ExprDesc::Index(target, index) => {
+            walk_expr(w, shadow, target);
+            walk_expr(w, shadow, index);
+        }
+        ExprDesc::Struct_lit(_, fields, update) => {
+            for (_, v) in fields {
+                walk_expr(w, shadow, v);
+            }
+            if let Some(e) = update {
+                walk_expr(w, shadow, e);
+            }
+        }
+        ExprDesc::Enum_lit(_, _, fields) => {
+            for (_, v) in fields {
+                walk_expr(w, shadow, v);
+            }
+        }
+        ExprDesc::Field(e, _) => walk_expr(w, shadow, e),
+        ExprDesc::Method_call(recv, _, args) => {
+            walk_expr(w, shadow, recv);
+            for a in args {
+                walk_expr(w, shadow, a);
+            }
+        }
+        ExprDesc::Assoc_call(_, _, args) => {
+            for a in args {
+                walk_expr(w, shadow, a);
+            }
+        }
+        ExprDesc::Match_expr(scrut, arms) => {
+            walk_expr(w, shadow, scrut);
+            for arm in arms {
+                let shadow = append(pattern_binders(&arm.pat), shadow);
+                if let Some(g) = &arm.guard {
+                    walk_expr(w, &shadow, g);
+                }
+                walk_block(w, &shadow, &arm.body);
+            }
+        }
+        ExprDesc::Switch_expr(scrut, cases) => {
+            walk_expr(w, shadow, scrut);
+            for c in cases {
+                walk_block(w, shadow, &c.sbody);
+            }
+        }
+        ExprDesc::Closure(params, body) => {
+            let shadow = append(
+                params.iter().map(|p| p.cpname.clone()).collect(),
+                shadow,
+            );
+            walk_expr(w, &shadow, body);
+        }
+        ExprDesc::Apply(f, args) => {
+            walk_expr(w, shadow, f);
+            for a in args {
+                walk_expr(w, shadow, a);
+            }
+        }
+        ExprDesc::Generic_call(_, _, args) => {
+            for a in args {
+                walk_expr(w, shadow, a);
+            }
+        }
+        ExprDesc::Generic_struct_lit(_, _, fields, update) => {
+            for (_, v) in fields {
+                walk_expr(w, shadow, v);
+            }
+            if let Some(e) = update {
+                walk_expr(w, shadow, e);
+            }
+        }
+        ExprDesc::Generic_enum_lit(_, _, _, fields) => {
+            for (_, v) in fields {
+                walk_expr(w, shadow, v);
+            }
+        }
+        ExprDesc::Opt_chain(recv, _, template) => {
+            walk_expr(w, shadow, recv);
+            walk_expr(w, shadow, template);
+        }
+        ExprDesc::Go_spawn(_, e) => walk_expr(w, shadow, e),
+        ExprDesc::Unsafe_expr(b) => walk_block(w, shadow, b),
+        ExprDesc::Nullish(l, r) => {
+            walk_expr(w, shadow, l);
+            walk_expr(w, shadow, r);
+        }
+    }
+}
+
+pub fn macro_param_audit(
+    span: Span,
+    macros: &HashMap<String, MacroDecl>,
+) {
+    // Deterministic order (the referee iterates its hash map;
+    // sorted order keeps diagnostics stable here).
+    let mut decls: Vec<&MacroDecl> = macros.values().collect();
+    decls.sort_by(|a, b| a.mname.cmp(&b.mname));
+    for m in decls {
+        if !m.mparams.is_empty() {
+            let mut w = Walker {
+                params: m.mparams.iter().map(|p| p.mpname.clone()).collect(),
+                used: vec![false; m.mparams.len()],
+                unknown: false,
+            };
+            walk_block(&mut w, &[], &m.mbody);
+            if !w.unknown {
+                for (i, p) in m.mparams.iter().enumerate() {
+                    if !w.used[i] {
+                        err(
+                            span,
+                            format!(
+                                "MacroParamUnused: parameter `{}` of macro \
+                                 `{}` is never referenced in the macro body",
+                                p.mpname, m.mname
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn run(span: Span, name: &str, macros: &HashMap<String, MacroDecl>) {
+    match name {
+        "macro_param_audit" => macro_param_audit(span, macros),
+        _ => err(
+            span,
+            format!(
+                "UnknownCheckHook: no check hook is registered under \
+                 the name `{}`",
+                name
+            ),
+        ),
+    }
+}

@@ -1,0 +1,213 @@
+// Transcribed from lib/sla/sla_error.ml (101 lines) -- T1, 2027-01-01.
+// Mapping: type span -> Span (plus an `id` field, see below), exception
+// Error -> Error struct raised via panic_any (catch with
+// std::panic::catch_unwind + downcast), ref globals -> Mutex statics,
+// Hashtbl -> HashMap, Printf -> format!/eprint!.
+// OCaml `span` values have physical identity (`==`): the span_sources
+// table is keyed by it, so two spans with equal offsets from different
+// Rattle modules stay distinct.  Rattle has no object identity for a
+// Copy struct, so Span carries a unique `id` minted by Span::new;
+// copying a Span preserves the id exactly like sharing the OCaml
+// record.  Construction sites must use Span::new(start, stop, line,
+// col), not a struct literal.  dummy_span has id 0.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+// Shared diagnostics for the SLA frontend.
+//
+// Every frontend failure (lex, parse, lower) is reported as an
+// [Error] carrying a source span, mirroring the referee SLA
+// compiler's loud-rejection style: unsupported surface is an
+// explicit error, never a silent fallback.
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Span {
+    pub start: i64,
+    pub stop: i64,
+    pub line: i64,
+    pub col: i64,
+    pub id: u64,
+}
+
+static NEXT_SPAN_ID: Mutex<u64> = Mutex::new(1);
+
+impl Span {
+    pub fn new(start: i64, stop: i64, line: i64, col: i64) -> Span {
+        let mut next = NEXT_SPAN_ID.lock();
+        let id = *next;
+        *next += 1;
+        Span { start, stop, line, col, id }
+    }
+}
+
+// exception Error of span * string
+#[derive(Clone, Drop, Debug)]
+pub struct Error {
+    pub span: Span,
+    pub msg: String,
+}
+
+pub fn dummy_span() -> Span {
+    Span { start: 0, stop: 0, line: 1, col: 1, id: 0 }
+}
+
+// let error span msg = raise (Error (span, msg))
+// Panic payload is the Error value; drivers catch_unwind and
+// downcast_ref::<Error>() to recover (span, msg).
+// TODO-RS: sla_error.ml:10-14 -- verified 2027-01-01: under
+// rattle --unproved, catch_unwind does NOT catch panic_any (the
+// process traps: "panicked: Box<dyn Any>", SIGILL), so the OCaml
+// try/with Error recovery has no working Rattle equivalent yet.
+// Needs BEAR ruling: Result threading vs setjmp/longjmp C shim vs
+// a panic-hook + error-slot convention.  Shape kept faithful here.
+pub fn error(span: Span, msg: String) -> ! {
+    std::panic::panic_any(Error { span, msg })
+}
+
+// Tokens from different Rattle modules have overlapping byte offsets and
+// line numbers. Keep their original span objects distinct rather than
+// pretending a module-local line belongs to the crate entry file.
+// (OCaml: module Span_sources = Hashtbl.Make (physical equality);
+// here keyed by Span::id.)
+static SPAN_SOURCES: Mutex<Option<HashMap<u64, String>>> = Mutex::new(None);
+
+fn span_sources() -> std::sync::MutexGuard<'static, Option<HashMap<u64, String>>> {
+    let mut guard = SPAN_SOURCES.lock();
+    if guard.is_none() {
+        *guard = Some(HashMap::new());
+    }
+    guard
+}
+
+pub fn register_span_source(filename: &str, span: Span) {
+    span_sources()
+        .as_mut()
+        .unwrap()
+        .insert(span.id, filename.to_string());
+}
+
+pub fn filename_of_span(fallback: &str, span: Span) -> String {
+    match span_sources().as_ref().unwrap().get(&span.id) {
+        Some(filename) => filename.clone(),
+        None => fallback.to_string(),
+    }
+}
+
+pub fn format(filename: &str, span: Span, msg: &str) -> String {
+    let filename = filename_of_span(filename, span);
+    format!("{}:{}:{}: {}", filename, span.line, span.col, msg)
+}
+
+// Explicit warnings for compatibility downgrades and
+// proof omissions (user direction 2026-12-27): a place
+// that accepts code by downgrading a check, omitting a
+// proof, or reading an ambiguous form one way must say so
+// with [warning: file:line:col: ...] on stderr, default
+// on, silenced by [--quiet].  Warnings are deduplicated
+// per (span, message) within one compilation and recorded
+// so a driver can count/list them.  The filename is set
+// per module file while parsing (Sla_rattle_mod), so
+// parse-time warnings name their real file; original Rattle token
+// spans also retain their module filename through [span_sources].
+// Synthesized/copied spans without a registered origin still use the
+// current file: this is not a complete macro expansion backtrace.
+static QUIET: Mutex<bool> = Mutex::new(false);
+// Whether the current compilation is [@rattle_compat;]
+// (set by the frontend entry and by the parser directive);
+// rattle-only accept surface in later passes (mono generic
+// struct-literal inference) scopes on it so plain SLA
+// rejections stay loud.
+static RATTLE_COMPAT: Mutex<bool> = Mutex::new(false);
+
+pub fn set_rattle_compat(b: bool) {
+    *RATTLE_COMPAT.lock() = b;
+}
+
+pub fn is_rattle_compat() -> bool {
+    *RATTLE_COMPAT.lock()
+}
+
+static CURRENT_FILENAME: Mutex<Option<String>> = Mutex::new(None);
+// recorded : (span * string) list ref, head = most recent.
+static RECORDED: Mutex<Option<Vec<(Span, String)>>> = Mutex::new(None);
+// seen : (string * int * int * string, unit) Hashtbl.t
+static SEEN: Mutex<Option<HashMap<(String, i64, i64, String), ()>>> =
+    Mutex::new(None);
+
+pub fn set_quiet(b: bool) {
+    *QUIET.lock() = b;
+}
+
+pub fn set_filename(f: &str) {
+    *CURRENT_FILENAME.lock() = Some(f.to_string());
+}
+
+fn current_filename() -> String {
+    match &*CURRENT_FILENAME.lock() {
+        Some(f) => f.clone(),
+        None => "<input>".to_string(),
+    }
+}
+
+pub fn reset_warnings() {
+    *RECORDED.lock() = Some(Vec::new());
+    *SEEN.lock() = Some(HashMap::new());
+    *SPAN_SOURCES.lock() = Some(HashMap::new());
+}
+
+pub fn warning_count() -> i64 {
+    match &*RECORDED.lock() {
+        Some(recorded) => recorded.len() as i64,
+        None => 0,
+    }
+}
+
+pub fn warnings() -> Vec<(Span, String)> {
+    // List.rev !recorded (OCaml conses newest first; this Vec pushes,
+    // so it is already oldest-first)
+    match &*RECORDED.lock() {
+        Some(recorded) => recorded.clone(),
+        None => Vec::new(),
+    }
+}
+
+pub fn warn(span: Span, msg: &str) {
+    // Collapse layout whitespace from multi-line literals.
+    let msg = {
+        let mut buf = String::new();
+        let mut space = false;
+        for c in msg.chars() {
+            if c == ' ' || c == '\n' || c == '\t' || c == '\r' {
+                space = true;
+            } else {
+                if space && !buf.is_empty() {
+                    buf.push(' ');
+                }
+                space = false;
+                buf.push(c);
+            }
+        }
+        buf
+    };
+    if !*QUIET.lock() {
+        let fallback = current_filename();
+        let filename = filename_of_span(&fallback, span);
+        let key = (filename.clone(), span.line, span.col, msg.clone());
+        let mut seen = SEEN.lock();
+        if seen.is_none() {
+            *seen = Some(HashMap::new());
+        }
+        if !seen.as_ref().unwrap().contains_key(&key) {
+            seen.as_mut().unwrap().insert(key, ());
+            drop(seen);
+            let mut recorded = RECORDED.lock();
+            if recorded.is_none() {
+                *recorded = Some(Vec::new());
+            }
+            recorded.as_mut().unwrap().push((span, msg.clone()));
+            drop(recorded);
+            eprint!("warning: {}:{}:{}: {}\n", filename, span.line, span.col, msg);
+        }
+    }
+}

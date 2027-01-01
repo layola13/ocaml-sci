@@ -1,0 +1,285 @@
+// Transcribed from lib/sla/sla_decl_target.ml (190 lines) -- T1,
+// 2027-01-01.  OCaml strings are byte strings; indexing below is on
+// bytes (src.as_bytes()), substring results are cut at ASCII marker
+// boundaries.  int -> i64 (indices cast at use sites).
+
+use crate::sla_error;
+
+// Target-conditional declaration materialization (face7,
+// referee decl_materialize.zig / docs/target_conditional_decls.md).
+//
+// Source-text transform run before parsing: [// @target-begin]
+// blocks with [// @target native] / [// @target wasm32]
+// sections are reduced to the single variant for the
+// compilation target.  Native everywhere except [build-wasm],
+// which materializes the wasm32 variant (wasm32-width extern
+// declarations).  Selection is loud: a missing or duplicated
+// section, an unknown target name, an empty selected section,
+// content outside a section, or a nested/unterminated/stray
+// marker is a hard error with the referee's error name --
+// nothing falls back to a default variant.  Files without
+// marker-shaped text pass through byte-identical.
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Target {
+    Native,
+    Wasm32,
+}
+
+pub fn target_name(target: Target) -> &'static str {
+    match target {
+        Target::Native => "native",
+        Target::Wasm32 => "wasm32",
+    }
+}
+
+// Fast probe, referee-shaped: any marker at all (including a
+// stray end/section marker, which is a hard error) routes the
+// file through the full state machine.
+//
+// cold33 single pass, predicate-identical to the former
+// four substring scans
+// [contains "// @target-begin" || contains "// @target-end"
+//  || starts-with "// @target " || contains "\n// @target "]:
+// every marker shape has [@] at offset 3 of [// @target], so
+// scan [@] positions only; a hit needs [// ] immediately
+// before and [target] immediately after, then either
+// [-begin]/[-end] anywhere, or [ ] with the [//] at the
+// start of the source or right after a newline.
+pub fn contains_target_blocks(src: &str) -> bool {
+    let bytes = src.as_bytes();
+    let n = bytes.len() as i64;
+    let has_at = |pos: i64, needle: &str| -> bool {
+        let m = needle.len() as i64;
+        if pos < 0 || pos + m > n {
+            false
+        } else {
+            let mut k: i64 = 0;
+            loop {
+                if k == m {
+                    break true;
+                }
+                if bytes[(pos + k) as usize] != needle.as_bytes()[k as usize] {
+                    break false;
+                }
+                k += 1;
+            }
+        }
+    };
+    let mut from: i64 = 0;
+    loop {
+        // String.index_from_opt src from '@'
+        let mut found: Option<i64> = None;
+        let mut j = from;
+        while j < n {
+            if bytes[j as usize] == b'@' {
+                found = Some(j);
+                break;
+            }
+            j += 1;
+        }
+        match found {
+            None => break false,
+            Some(i) => {
+                if i >= 3
+                    && bytes[(i - 3) as usize] == b'/'
+                    && bytes[(i - 2) as usize] == b'/'
+                    && bytes[(i - 1) as usize] == b' '
+                    && has_at(i + 1, "target")
+                    && (has_at(i + 7, "-begin")
+                        || has_at(i + 7, "-end")
+                        || (i + 7 < n
+                            && bytes[(i + 7) as usize] == b' '
+                            && (i == 3 || bytes[(i - 4) as usize] == b'\n')))
+                {
+                    break true;
+                } else {
+                    from = i + 1;
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Drop, PartialEq, Eq, Debug)]
+pub enum Marker {
+    Begin,
+    End,
+    Section(String),
+    Not_marker,
+}
+
+pub fn classify(trimmed: &str) -> Marker {
+    if trimmed == "// @target-begin" {
+        Marker::Begin
+    } else if trimmed == "// @target-end" {
+        Marker::End
+    } else if trimmed.len() > 11 && &trimmed.as_bytes()[..11] == b"// @target " {
+        let name = &trimmed[11..];
+        // Exactly [// @target <name>]; interior whitespace means
+        // prose, not a marker.
+        if name.contains(' ') || name.contains('\t') {
+            Marker::Not_marker
+        } else {
+            Marker::Section(name.to_string())
+        }
+    } else {
+        Marker::Not_marker
+    }
+}
+
+pub fn trim_line(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let n = bytes.len() as i64;
+    let mut i: i64 = 0;
+    let mut j: i64 = n - 1;
+    while i < n
+        && (bytes[i as usize] == b' '
+            || bytes[i as usize] == b'\t'
+            || bytes[i as usize] == b'\r')
+    {
+        i += 1;
+    }
+    while j >= i
+        && (bytes[j as usize] == b' '
+            || bytes[j as usize] == b'\t'
+            || bytes[j as usize] == b'\r')
+    {
+        j -= 1;
+    }
+    if j < i {
+        String::new()
+    } else {
+        s[i as usize..(j + 1) as usize].to_string()
+    }
+}
+
+pub fn materialize(target: Target, src: &str) -> String {
+    if !contains_target_blocks(src) {
+        return src.to_string();
+    }
+    let fail = |line: i64, name: &str, detail: &str| -> ! {
+        sla_error::error(
+            sla_error::Span::new(0, 0, line, 1),
+            format!(
+                "TargetDeclarationError: {}: {} (materializing for {})",
+                name,
+                detail,
+                target_name(target)
+            ),
+        )
+    };
+    let mut out = String::new();
+    let mut in_block = false;
+    let mut seen_native = false;
+    let mut seen_wasm32 = false;
+    let mut section: Option<Target> = None;
+    let mut section_lines: i64 = 0;
+    // String.split_on_char '\n' src (keeps a trailing empty piece)
+    let lines: Vec<&str> = src.split('\n').collect();
+    let total = lines.len() as i64;
+    for (idx, raw) in lines.iter().enumerate() {
+        let idx = idx as i64;
+        let raw = *raw;
+        let line = idx + 1;
+        let is_last = idx == total - 1;
+        let trimmed = trim_line(raw);
+        // empty_selected () -- inlined at each OCaml call site below
+        // (a closure would need &mut captures of section/section_lines).
+        match classify(&trimmed) {
+            Marker::Begin => {
+                if in_block {
+                    fail(line, "NestedTargetBlock", "@target-begin inside a @target block");
+                }
+                in_block = true;
+                seen_native = false;
+                seen_wasm32 = false;
+                section = None;
+                section_lines = 0;
+            }
+            Marker::End => {
+                if !in_block {
+                    fail(line, "EndWithoutTargetBlock", "@target-end without @target-begin");
+                }
+                if section == Some(target) && section_lines == 0 {
+                    fail(line, "EmptyTargetSection", "the selected target section is empty");
+                }
+                let seen_target = match target {
+                    Target::Native => seen_native,
+                    Target::Wasm32 => seen_wasm32,
+                };
+                if !seen_target {
+                    fail(line, "MissingTargetVariant", "the block has no section for this target");
+                }
+                in_block = false;
+                section = None;
+            }
+            Marker::Section(name) => {
+                if !in_block {
+                    fail(line, "TargetSectionOutsideBlock", "@target section outside a @target block");
+                }
+                let named = match name.as_str() {
+                    "native" => Target::Native,
+                    "wasm32" => Target::Wasm32,
+                    _ => fail(
+                        line,
+                        "UnknownTargetName",
+                        &format!("unknown target `{}`", name),
+                    ),
+                };
+                if section == Some(target) && section_lines == 0 {
+                    fail(line, "EmptyTargetSection", "the selected target section is empty");
+                }
+                let seen_named = match named {
+                    Target::Native => seen_native,
+                    Target::Wasm32 => seen_wasm32,
+                };
+                if seen_named {
+                    fail(
+                        line,
+                        "DuplicateTargetVariant",
+                        &format!("the {} section appears twice", name),
+                    );
+                }
+                match named {
+                    Target::Native => seen_native = true,
+                    Target::Wasm32 => seen_wasm32 = true,
+                }
+                section = Some(named);
+                section_lines = 0;
+            }
+            Marker::Not_marker => {
+                if !in_block {
+                    out.push_str(raw);
+                    if !is_last {
+                        out.push('\n');
+                    }
+                } else if section.is_none() {
+                    if trimmed != "" {
+                        fail(
+                            line,
+                            "ContentOutsideTargetSection",
+                            "content inside a @target block before any @target section",
+                        );
+                    }
+                    // blank lines between markers carry no meaning
+                } else {
+                    section_lines += 1;
+                    if section == Some(target) {
+                        out.push_str(raw);
+                        if !is_last {
+                            out.push('\n');
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if in_block {
+        if section == Some(target) && section_lines == 0 {
+            fail(total, "EmptyTargetSection", "the selected target section is empty");
+        }
+        fail(total, "UnterminatedTargetBlock", "@target block without @target-end");
+    }
+    out
+}

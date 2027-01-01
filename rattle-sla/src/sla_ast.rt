@@ -1,0 +1,1845 @@
+// Transcribed from lib/sla/sla_ast.ml (1387 lines) -- T1, 2027-01-01.
+// Mapping: type ty/expr/stmt/... -> Ty/Expr/Stmt/... (PascalCase),
+// variant and field names unchanged, `x list` -> Vec<x>, `x option` ->
+// Option<x>, int -> i64, int64 -> i64, float -> f64, string -> String.
+// Recursive children are Box<..> where OCaml relied on GC heap
+// indirection (ExprDesc/StmtDesc/Ty/ShaderExpr children); Vec<..>
+// children stay unboxed.  `coll_key option ref` -> Rc<Cell<..>> so
+// cloning a Ty shares the inference cell exactly like the OCaml ref.
+// Span physical identity is Span::id (see sla_error.rt); the
+// Char_cast_spans tables key on it.  Long OCaml design comments are
+// condensed to their load-bearing sentences.
+
+use crate::sa_types::{self, PrimType};
+use crate::sla_error::Span;
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Mutex;
+
+// SLA abstract syntax for the ocaml-sci SLA frontend.  Everything
+// outside the modelled subset is rejected loudly by the parser or
+// the lowering, never silently dropped (see OCaml header).
+
+// Collection flavour (unit 10): hash and B-tree std collections share
+// one concrete surface in this subset.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum CollKind {
+    Hash,
+    Btree,
+}
+
+// Collection key type (unit 10): string keys or [i32] keys.
+// Map values are always [i32] in this subset.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum CollKey {
+    Str_key,
+    I32_key,
+}
+
+// Smart-pointer flavour: Rc single-threaded, Arc atomic, Weak the
+// non-owning handle from downgrade.  All share one heap block layout
+// (strong count at +0, weak count at +8, payload at +16).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum RcKind {
+    Rc,
+    Arc,
+    Weak,
+}
+
+pub fn rc_kind_name(kind: RcKind) -> &'static str {
+    match kind {
+        RcKind::Rc => "Rc",
+        RcKind::Arc => "Arc",
+        RcKind::Weak => "Weak",
+    }
+}
+
+// Numeric residual: [char] is [Prim U32], so the written [char]
+// identity of a parameter / struct field is recorded by the parser
+// in these side tables for [{}] formatting.  Keys are the written
+// (function, parameter) and (struct, field) names; lowering matches
+// module-mangled / instantiated names by affix.
+// Zero is a scalar char; each extra level is an Option wrapper.
+pub static CHAR_PARAM_NAMES: Mutex<Option<HashMap<(String, String), i64>>> =
+    Mutex::new(None);
+pub static CHAR_FIELD_NAMES: Mutex<Option<HashMap<(String, String), i64>>> =
+    Mutex::new(None);
+
+pub fn char_param_names(
+) -> std::sync::MutexGuard<'static, Option<HashMap<(String, String), i64>>> {
+    let mut guard = CHAR_PARAM_NAMES.lock();
+    if guard.is_none() {
+        *guard = Some(HashMap::new());
+    }
+    guard
+}
+
+pub fn char_field_names(
+) -> std::sync::MutexGuard<'static, Option<HashMap<(String, String), i64>>> {
+    let mut guard = CHAR_FIELD_NAMES.lock();
+    if guard.is_none() {
+        *guard = Some(HashMap::new());
+    }
+    guard
+}
+
+// Physical spans distinguish equal offsets in different modules.
+// (OCaml: module Char_cast_spans = Hashtbl.Make (physical equality);
+// here keyed by Span::id.)
+pub static CHAR_CAST_SPANS: Mutex<Option<HashMap<u64, ()>>> = Mutex::new(None);
+
+fn char_cast_spans() -> std::sync::MutexGuard<'static, Option<HashMap<u64, ()>>> {
+    let mut guard = CHAR_CAST_SPANS.lock();
+    if guard.is_none() {
+        *guard = Some(HashMap::new());
+    }
+    guard
+}
+
+pub fn register_char_cast(span: Span) {
+    char_cast_spans().as_mut().unwrap().insert(span.id, ());
+}
+
+pub fn is_char_cast(span: Span) -> bool {
+    char_cast_spans().as_ref().unwrap().contains_key(&span.id)
+}
+
+pub static CHAR_BINDING_DEPTHS: Mutex<Option<HashMap<u64, Option<i64>>>> =
+    Mutex::new(None);
+
+fn char_binding_depths(
+) -> std::sync::MutexGuard<'static, Option<HashMap<u64, Option<i64>>>> {
+    let mut guard = CHAR_BINDING_DEPTHS.lock();
+    if guard.is_none() {
+        *guard = Some(HashMap::new());
+    }
+    guard
+}
+
+pub fn register_char_binding(span: Span, depth: Option<i64>) {
+    char_binding_depths()
+        .as_mut()
+        .unwrap()
+        .insert(span.id, depth);
+}
+
+// Outer None = unregistered; Some(depth) = registered (depth itself
+// is the OCaml `int option` payload).
+pub fn char_binding_depth(span: Span) -> Option<Option<i64>> {
+    char_binding_depths()
+        .as_ref()
+        .unwrap()
+        .get(&span.id)
+        .copied()
+}
+
+// Declaration spans stay stable through module renaming /
+// monomorphization; unlike a bare method name, they cannot confuse
+// different impls.
+pub static CHAR_RETURN_DEPTHS: Mutex<Option<HashMap<u64, Option<i64>>>> =
+    Mutex::new(None);
+
+fn char_return_depths(
+) -> std::sync::MutexGuard<'static, Option<HashMap<u64, Option<i64>>>> {
+    let mut guard = CHAR_RETURN_DEPTHS.lock();
+    if guard.is_none() {
+        *guard = Some(HashMap::new());
+    }
+    guard
+}
+
+pub fn register_char_return(span: Span, depth: Option<i64>) {
+    char_return_depths()
+        .as_mut()
+        .unwrap()
+        .insert(span.id, depth);
+}
+
+pub fn char_return_depth(span: Span) -> Option<i64> {
+    match char_return_depths().as_ref().unwrap().get(&span.id) {
+        Some(depth) => *depth,
+        None => None,
+    }
+}
+
+pub fn char_name_matches(written: &str, actual: &str) -> bool {
+    written == actual
+        || (actual.len() > written.len() + 1
+            && (&actual.as_bytes()[..written.len() + 1]
+                == format!("{}_", written).as_bytes()
+                || &actual.as_bytes()
+                    [actual.len() - written.len() - 1..]
+                    == format!("_{}", written).as_bytes()))
+}
+
+pub fn char_param_depth(fname: &str, pname: &str) -> Option<i64> {
+    // Hashtbl.fold: last matching entry in iteration order wins.
+    let mut acc: Option<i64> = None;
+    let table = char_param_names();
+    for ((f, p), depth) in table.as_ref().unwrap().iter() {
+        if p == pname && char_name_matches(f, fname) {
+            acc = Some(*depth);
+        }
+    }
+    acc
+}
+
+pub fn char_field_depth(sname: &str, field: &str) -> Option<i64> {
+    let mut acc: Option<i64> = None;
+    let table = char_field_names();
+    for ((s, f), depth) in table.as_ref().unwrap().iter() {
+        if f == field && char_name_matches(s, sname) {
+            acc = Some(*depth);
+        }
+    }
+    acc
+}
+
+#[derive(Clone, Drop, Debug)]
+pub enum Ty {
+    Prim(PrimType),
+    // Raw pointer: the referee [ptr] type, distinct from
+    // [String]/[string] ([Prim Ptr], the ptr+len pair).  A raw ptr
+    // is a single 8-byte address; non-owning and copyable.
+    Raw_ptr,
+    // Fixed array: element type and compile-time length.
+    Array_ty(Box<Ty>, i64),
+    // Named struct declared in this program.
+    Struct_ty(String),
+    // Named enum declared in this program.
+    Enum_ty(String),
+    // Growable vector [Vec<T>].
+    Vec_ty(Box<Ty>),
+    // Lazy Vec iterator: a non-owning descriptor over a borrowed
+    // Vec home (source home, first index, remaining count, step).
+    Iter_ty(Box<Ty>),
+    // [HashMap<K, i32>] / [BTreeMap<K, i32>].  The key type is
+    // inferred from the first insert/get/contains_key use, so it
+    // starts unresolved (None) at HashMap::new(); B-tree i32 keys
+    // are rejected loudly at resolution.
+    Map_ty(CollKind, Rc<Cell<Option<CollKey>>>),
+    // [HashSet<K>] / [BTreeSet<K>]; B-tree i32 keys rejected loudly.
+    Set_ty(CollKind, Rc<Cell<Option<CollKey>>>),
+    // Closure value: parameter types and result type.  Closures are
+    // not first-class in this subset (call-only bindings).
+    Closure_ty(Vec<Ty>, Box<Ty>),
+    // Type variable: only inside a generic template;
+    // monomorphization substitutes it away before lowering.
+    Ty_var(String),
+    // Borrowed slice [&[T]]: a non-owning (ptr, len) pair view.
+    Slice_ty(Box<Ty>),
+    // Borrow type [&T] in parameter position; parameter parsing
+    // unwraps it into a [pref] parameter.
+    Ref_ty(Box<Ty>),
+    // Exclusive borrow [&mut T] (SLA frontend only, SA not
+    // extended); exclusivity checked in the frontend only.
+    Mut_ref_ty(Box<Ty>),
+    // Heap box [Box<T>]: owning single alloc block, payload at +0.
+    Box_ty(Box<Ty>),
+    // Interior-mutability cell [RefCell<T>]: owning single alloc
+    // block, payload at +0; no runtime borrow flag modelled yet.
+    Refcell_ty(Box<Ty>),
+    // [future<T>]: a suspendable computation producing T.
+    Future_ty(Box<Ty>),
+    // [Task<T>]: a spawned future handle.
+    Task_ty(Box<Ty>),
+    // Reference-counted handle [Rc<T>] / [Arc<T>] / [Weak<T>]:
+    // owning alloc block [strong:i64, weak:i64, payload], payload
+    // home at offset +16.
+    Rc_ty(RcKind, Box<Ty>),
+    // Generic type application [Name<args>]; monomorphization
+    // resolves it to a concrete struct/enum type before lowering.
+    Generic_ty(String, Vec<Ty>),
+}
+
+
+// Manual PartialEq: Rc<Cell<..>> has no PartialEq in Rattle std; the
+// OCaml structural equality compares the ref contents, so compare
+// key.get() (identity of the shared cell is not equality).
+impl PartialEq for Ty {
+    fn eq(&self, other: &Ty) -> bool {
+        match (self, other) {
+            (Ty::Prim(a), Ty::Prim(b)) => a == b,
+            (Ty::Raw_ptr, Ty::Raw_ptr) => true,
+            (Ty::Array_ty(a, n), Ty::Array_ty(b, m)) => a == b && n == m,
+            (Ty::Struct_ty(a), Ty::Struct_ty(b)) => a == b,
+            (Ty::Enum_ty(a), Ty::Enum_ty(b)) => a == b,
+            (Ty::Vec_ty(a), Ty::Vec_ty(b)) => a == b,
+            (Ty::Iter_ty(a), Ty::Iter_ty(b)) => a == b,
+            (Ty::Map_ty(a, ka), Ty::Map_ty(b, kb)) => {
+                a == b && ka.get() == kb.get()
+            }
+            (Ty::Set_ty(a, ka), Ty::Set_ty(b, kb)) => {
+                a == b && ka.get() == kb.get()
+            }
+            (Ty::Closure_ty(a, r), Ty::Closure_ty(b, s)) => a == b && r == s,
+            (Ty::Ty_var(a), Ty::Ty_var(b)) => a == b,
+            (Ty::Slice_ty(a), Ty::Slice_ty(b)) => a == b,
+            (Ty::Ref_ty(a), Ty::Ref_ty(b)) => a == b,
+            (Ty::Mut_ref_ty(a), Ty::Mut_ref_ty(b)) => a == b,
+            (Ty::Box_ty(a), Ty::Box_ty(b)) => a == b,
+            (Ty::Refcell_ty(a), Ty::Refcell_ty(b)) => a == b,
+            (Ty::Future_ty(a), Ty::Future_ty(b)) => a == b,
+            (Ty::Task_ty(a), Ty::Task_ty(b)) => a == b,
+            (Ty::Rc_ty(a, x), Ty::Rc_ty(b, y)) => a == b && x == y,
+            (Ty::Generic_ty(a, x), Ty::Generic_ty(b, y)) => a == b && x == y,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Binop {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+    Bit_and,
+    Bit_or,
+    Bit_xor,
+    Shl,
+    Shr,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Unop {
+    Neg,
+    Not,
+    Bit_not,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct Expr {
+    pub edesc: ExprDesc,
+    pub espan: Span,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub enum ExprDesc {
+    // Raw lexeme (underscores/suffix preserved); optional suffix
+    // type from e.g. [42i32].
+    Int_lit(String, Option<PrimType>),
+    // Optional suffix type from e.g. [0.0f32].
+    Float_lit(f64, Option<PrimType>),
+    String_lit(String),
+    Bool_lit(bool),
+    Ident(String),
+    Call(String, Vec<Expr>),
+    Binary(Binop, Box<Expr>, Box<Expr>),
+    Unary(Unop, Box<Expr>),
+    If_expr(Box<Expr>, Block, Option<Block>),
+    Array_lit(Vec<Expr>),
+    // [v; N]: N copies of v.
+    Array_repeat(Box<Expr>, i64),
+    // Array target, index.
+    Index(Box<Expr>, Box<Expr>),
+    // Struct name, field initialisers in written order, optional
+    // [..base] update source.
+    Struct_lit(String, Vec<(String, Expr)>, Option<Box<Expr>>),
+    // Enum name, variant name, payload field initialisers
+    // (tuple-payload fields named "0", "1", ...).
+    Enum_lit(String, String, Vec<(String, Expr)>),
+    // Aggregate value, field name.
+    Field(Box<Expr>, String),
+    // Receiver, method name, arguments.
+    Method_call(Box<Expr>, String, Vec<Expr>),
+    // Type name, associated function name, arguments.
+    Assoc_call(String, String, Vec<Expr>),
+    Match_expr(Box<Expr>, Vec<MatchArm>),
+    Switch_expr(Box<Expr>, Vec<SwitchCase>),
+    // [e as T] numeric cast.
+    Cast(Box<Expr>, Ty),
+    // [&place] borrow argument: address of a place; callee writes
+    // are caller-visible, the place is not consumed.
+    Ref(Box<Expr>),
+    // [&mut place] exclusive borrow: same SA representation as
+    // Ref; the frontend rejects a second live borrow.
+    Ref_mut(Box<Expr>),
+    // [^place] borrow argument / move expression.
+    Borrow(Box<Expr>),
+    // [*e] dereference through a borrow, raw pointer, or smart
+    // pointer.  Chains and address-of-deref are the same node.
+    Deref(Box<Expr>),
+    // [e?] try propagation over Option/Result/custom try-result.
+    Try(Box<Expr>),
+    // Closure literal; the body is an expression.
+    Closure(Vec<ClosureParam>, Box<Expr>),
+    // Call of a closure literal.
+    Apply(Box<Expr>, Vec<Expr>),
+    // Generic function call with explicit type arguments.
+    Generic_call(String, Vec<Ty>, Vec<Expr>),
+    // Generic struct literal [Box<int> { v: 5 }].
+    Generic_struct_lit(String, Vec<Ty>, Vec<(String, Expr)>, Option<Box<Expr>>),
+    // Generic enum literal [E<int>::A(5)].
+    Generic_enum_lit(String, Vec<Ty>, String, Vec<(String, Expr)>),
+    // [Some(v)] / [Option::Some(v)].
+    Some_ctor(Box<Expr>),
+    // [None] / [None()] / [Option::None]; payload type from the
+    // expected type at monomorphization.
+    None_ctor,
+    // [Ok(v)] / [Result::Ok(v)].
+    Ok_ctor(Box<Expr>),
+    // [e.await] / [await e].
+    Await(Box<Expr>),
+    // [Err(v)] / [Result::Err(v)].
+    Err_ctor(Box<Expr>),
+    // Optional chaining [recv?.field] etc.: receiver (builtin
+    // Option<T>), step name, step template over a synthetic
+    // placeholder binding.  Monomorphization rewrites it to a
+    // Match_expr; the receiver evaluates once, the template only
+    // on the Some edge.
+    Opt_chain(Box<Expr>, String, Box<Expr>),
+    // [unsafe { ... }]: raw-pointer dereference, raw memory
+    // access, C-string scans and pointer arithmetic are only
+    // legal inside; creating/storing a pointer stays legal
+    // everywhere.  Tail value is the expression's value (a
+    // tail-less block yields true).
+    Unsafe_expr(Block),
+    // [go f(args)] / [go supervised f(args)]: spawn the call as a
+    // task, yield its u64 handle.  Sla_async rewrites it before
+    // monomorphization.
+    Go_spawn(bool, Box<Expr>),
+    // Nullish coalescing [lhs ?? rhs] over a builtin Option<T>;
+    // rhs evaluates only on the None edge.
+    Nullish(Box<Expr>, Box<Expr>),
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct ClosureParam {
+    pub cpname: String,
+    pub cpty: Option<Ty>,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct MatchArm {
+    pub pat: Pattern,
+    pub guard: Option<Expr>,
+    pub body: Block,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct Pattern {
+    pub pdesc: PatternDesc,
+    pub pspan: Span,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub enum PatternDesc {
+    // Enum name, variant name, payload binding names in written
+    // order ("_" skips).  Macro expansion may encode a hygienic
+    // binder as "field\0binder".
+    PEnum(String, String, Vec<String>),
+    PWildcard,
+    // [Some(v)] pattern; monomorphization rewrites to PEnum.
+    PSome(Vec<String>),
+    // [None] pattern; rewrites to PEnum.
+    PNone,
+    // [Ok(v)] pattern; rewrites to PEnum.
+    POk(Vec<String>),
+    // [Err(v)] pattern; rewrites to PEnum.
+    PErr(Vec<String>),
+    // [E<int>::A(v)] pattern; rewrites to PEnum of the
+    // instantiation.
+    PGenericEnum(String, Vec<Ty>, String, Vec<String>),
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct SwitchCase {
+    pub spat: SwitchPat,
+    pub sbody: Block,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub enum SwitchPat {
+    // Integer lexeme and whether a unary minus preceded it.
+    SInt(String, bool),
+    SEnum(String, String),
+    // Top-level const name as a case label, and minus flag.
+    SConst(String, bool),
+    // [true]/[false] literal arm for bool scrutinees.
+    SBool(bool),
+    // String literal arm for string scrutinees.
+    SStr(String),
+    SDefault,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct Stmt {
+    pub sdesc: StmtDesc,
+    pub sspan: Span,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub enum StmtDesc {
+    Let(String, Option<Ty>, Box<Expr>),
+    // Immutable local binding: [const x = v;] in default mode,
+    // plain [let] under [@rattle_compat;].  [let mut] is plain Let
+    // (SLA let is mutable).
+    Let_const(String, Option<Ty>, Box<Expr>),
+    // Assignment target place, optional compound operator, value.
+    Place_assign(Box<Expr>, Option<Binop>, Box<Expr>),
+    // [place ??= rhs] over an Option<T> place; monomorphization
+    // rewrites it to a match statement.
+    Nullish_assign(Box<Expr>, Box<Expr>),
+    Return(Option<Box<Expr>>),
+    Expr_stmt(Box<Expr>),
+    Block_stmt(Block),
+    // [arena { ... }] domain block: bindings inside are arena
+    // roots; checked, then lowered as an ordinary scope.
+    Arena_block(Block),
+    While(Box<Expr>, Block),
+    // Loop variable, range start, range end (exclusive), body.
+    For(String, Box<Expr>, Box<Expr>, Block),
+    // Loop variable, map/set receiver, body: key iteration over a
+    // snapshot taken at loop entry.
+    For_keys(String, Box<Expr>, Block),
+    Break,
+    Continue,
+    // [defer call(...);]: the parser desugars it away before
+    // monomorphization (arguments snapshotted, copies run LIFO at
+    // block exits, never on ? propagation or panic).
+    Defer(Box<Expr>),
+    // [@handle(io, net);]: discharge the named failure kinds for
+    // the rest of the function.  Only the builtin surface may
+    // produce this node.
+    Handle_fails(Vec<String>),
+    // [select { ... }]: Sla_async rewrites it before
+    // monomorphization; no later pass sees it.
+    Select_stmt(Vec<SelectArm>),
+    // [using math;] inside a function body: registers the
+    // module's pub functions as extension methods for the rest of
+    // the enclosing block.  Payload is the normalised module
+    // prefix ([a::b] becomes [a__b]); monomorphization consumes
+    // and drops the node.
+    Using_stmt(String),
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct SelectArm {
+    pub skind: SelectKind,
+    pub selbody: Block,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub enum SelectKind {
+    // [case let v = ch.recv()] / [case let (v, closed) = ...]:
+    // channel expression and binder names ("_" skips).
+    Sel_recv(Box<Expr>, Vec<String>),
+    // [case ch.send(value)]: channel and value.
+    Sel_send(Box<Expr>, Box<Expr>),
+    Sel_default,
+    // [timeout(ns)]: nanosecond budget expression.
+    Sel_timeout(Box<Expr>),
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct Block {
+    pub stmts: Vec<Stmt>,
+    pub tail: Option<Box<Expr>>,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct Param {
+    pub pname: String,
+    pub pty: Ty,
+    // [^name] borrow parameter: callee receives the caller's home
+    // pointer without the entry copy; writes are caller-visible.
+    pub pborrow: bool,
+    // [&name] / [name: &T] borrow parameter: callee receives the
+    // address of the caller's place, without consuming it.
+    pub pref: bool,
+    // [name: &mut T] parameter: pref with a mutable borrow; kept
+    // distinct so the frozen &mut rule can reject downgrade
+    // returns.
+    pub pmut: bool,
+    // [name: &str] parameter: the written borrow of the string
+    // pair value (pty is Prim Ptr, pref stays false).
+    pub pstr: bool,
+}
+
+// Method receiver kind: plain [self] copies (Self_copy), [&self] /
+// [&mut self] borrow the receiver home like a pref parameter.  The
+// receiver is not in [params]; self_param materialises it where a
+// full signature is built.  [&mut] return stays frozen: this is
+// parameter position only.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum SelfKind {
+    No_self,
+    Self_copy,
+    Self_ref,
+    Self_mut,
+}
+
+pub fn self_param(kind: SelfKind, ty: Ty) -> Option<Param> {
+    match kind {
+        SelfKind::No_self => None,
+        SelfKind::Self_copy => Some(Param {
+            pname: "self".to_string(),
+            pty: ty,
+            pborrow: false,
+            pref: false,
+            pmut: false,
+            pstr: false,
+        }),
+        SelfKind::Self_ref => Some(Param {
+            pname: "self".to_string(),
+            pty: Ty::Ref_ty(Box::new(ty)),
+            pborrow: false,
+            pref: true,
+            pmut: false,
+            pstr: false,
+        }),
+        SelfKind::Self_mut => Some(Param {
+            pname: "self".to_string(),
+            pty: Ty::Mut_ref_ty(Box::new(ty)),
+            pborrow: false,
+            pref: true,
+            pmut: true,
+            pstr: false,
+        }),
+    }
+}
+
+pub fn with_self_param(kind: SelfKind, ty: Ty, params: Vec<Param>) -> Vec<Param> {
+    match self_param(kind, ty) {
+        Some(p) => {
+            let mut out = vec![p];
+            out.extend(params);
+            out
+        }
+        None => params,
+    }
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct FuncDecl {
+    pub fname: String,
+    // Generic type parameters; empty for plain functions and for
+    // monomorphized instantiations.
+    pub ftparams: Vec<String>,
+    pub params: Vec<Param>,
+    pub ret_ty: Ty,
+    // Borrow-return origin annotation ([-> &[u8][owner]]): the
+    // parameter the returned view borrows from.
+    pub ret_borrow_origin: Option<String>,
+    pub body: Block,
+    // Declared [pub]: only pub module functions register as
+    // [using] extension methods.
+    pub fpub: bool,
+    // Extern linkage ([extern fn] / [extern "C" ...]).
+    pub is_extern: bool,
+    // Declaration only (no body): an extern prototype.
+    pub is_proto: bool,
+    // [@no_mangle]: exported under its bare source name, exempt
+    // from the per-crate symbol namespace.
+    pub fno_mangle: bool,
+    // Trailing variadic marker; [params] holds only the fixed
+    // parameters.
+    pub is_variadic: bool,
+    // The [args: ...] binding name of a variadic definition.
+    pub va_name: Option<String>,
+    // [@capability(fs, net)]: Some caps = annotated holding
+    // exactly caps; None = unannotated legacy.
+    pub fcaps: Option<Vec<String>>,
+    // [@fails(io, net)]: declared failure set; None unannotated.
+    pub ffails: Option<Vec<String>>,
+    // [async fn]: the call constructs a future state machine
+    // instead of running the body.
+    pub is_async: bool,
+    pub fspan: Span,
+}
+
+// Compat-only [&mut] return downgrade provenance (user ruling
+// 2026-12-30): under [@rattle_compat;] a method whose receiver is
+// [&mut self] may return [&mut T] as an explicit warning downgrade,
+// but only when every value the body returns provably originates in
+// that receiver.  Callers combine this with the compat gate and a
+// Self_mut receiver check.  (OCaml nested recursive lets become the
+// mrs_* helpers below; `written`/`names` are threaded explicitly.)
+
+fn mrs_writes_expr(e: &Expr, written: &mut Vec<String>) {
+    match &e.edesc {
+        ExprDesc::If_expr(c, t, el) => {
+            mrs_writes_expr(c, written);
+            mrs_writes_block(t, written);
+            if let Some(b) = el {
+                mrs_writes_block(b, written);
+            }
+        }
+        ExprDesc::Match_expr(e, arms) => {
+            mrs_writes_expr(e, written);
+            for a in arms {
+                if let Some(g) = &a.guard {
+                    mrs_writes_expr(g, written);
+                }
+                mrs_writes_block(&a.body, written);
+            }
+        }
+        ExprDesc::Switch_expr(e, cases) => {
+            mrs_writes_expr(e, written);
+            for c in cases {
+                mrs_writes_block(&c.sbody, written);
+            }
+        }
+        ExprDesc::Unsafe_expr(b) => mrs_writes_block(b, written),
+        ExprDesc::Binary(_, a, b)
+        | ExprDesc::Index(a, b)
+        | ExprDesc::Nullish(a, b) => {
+            mrs_writes_expr(a, written);
+            mrs_writes_expr(b, written);
+        }
+        ExprDesc::Unary(_, e)
+        | ExprDesc::Ref(e)
+        | ExprDesc::Ref_mut(e)
+        | ExprDesc::Borrow(e)
+        | ExprDesc::Deref(e)
+        | ExprDesc::Cast(e, _)
+        | ExprDesc::Try(e)
+        | ExprDesc::Await(e)
+        | ExprDesc::Some_ctor(e)
+        | ExprDesc::Ok_ctor(e)
+        | ExprDesc::Err_ctor(e)
+        | ExprDesc::Field(e, _)
+        | ExprDesc::Array_repeat(e, _)
+        | ExprDesc::Go_spawn(_, e) => mrs_writes_expr(e, written),
+        ExprDesc::Call(_, args)
+        | ExprDesc::Assoc_call(_, _, args)
+        | ExprDesc::Generic_call(_, _, args)
+        | ExprDesc::Array_lit(args) => {
+            for a in args {
+                mrs_writes_expr(a, written);
+            }
+        }
+        ExprDesc::Method_call(e, _, args) | ExprDesc::Apply(e, args) => {
+            mrs_writes_expr(e, written);
+            for a in args {
+                mrs_writes_expr(a, written);
+            }
+        }
+        ExprDesc::Struct_lit(_, fs, base)
+        | ExprDesc::Generic_struct_lit(_, _, fs, base) => {
+            for (_, e) in fs {
+                mrs_writes_expr(e, written);
+            }
+            if let Some(e) = base {
+                mrs_writes_expr(e, written);
+            }
+        }
+        ExprDesc::Enum_lit(_, _, fs)
+        | ExprDesc::Generic_enum_lit(_, _, _, fs) => {
+            for (_, e) in fs {
+                mrs_writes_expr(e, written);
+            }
+        }
+        ExprDesc::Opt_chain(e, _, step) => {
+            mrs_writes_expr(e, written);
+            mrs_writes_expr(step, written);
+        }
+        ExprDesc::Closure(_, _)
+        | ExprDesc::Int_lit(_, _)
+        | ExprDesc::Float_lit(_, _)
+        | ExprDesc::String_lit(_)
+        | ExprDesc::Bool_lit(_)
+        | ExprDesc::Ident(_)
+        | ExprDesc::None_ctor => {}
+    }
+}
+
+fn mrs_writes_block(b: &Block, written: &mut Vec<String>) {
+    for s in &b.stmts {
+        match &s.sdesc {
+            StmtDesc::Place_assign(p, _, v) | StmtDesc::Nullish_assign(p, v) => {
+                if let ExprDesc::Ident(n) = &p.edesc {
+                    written.push(n.clone());
+                }
+                mrs_writes_expr(p, written);
+                mrs_writes_expr(v, written);
+            }
+            StmtDesc::Let(_, _, e)
+            | StmtDesc::Let_const(_, _, e)
+            | StmtDesc::Expr_stmt(e)
+            | StmtDesc::Defer(e) => mrs_writes_expr(e, written),
+            StmtDesc::Return(e) => {
+                if let Some(e) = e {
+                    mrs_writes_expr(e, written);
+                }
+            }
+            StmtDesc::Block_stmt(b) | StmtDesc::Arena_block(b) => {
+                mrs_writes_block(b, written)
+            }
+            StmtDesc::While(e, b) => {
+                mrs_writes_expr(e, written);
+                mrs_writes_block(b, written);
+            }
+            StmtDesc::For(_, a, z, b) => {
+                mrs_writes_expr(a, written);
+                mrs_writes_expr(z, written);
+                mrs_writes_block(b, written);
+            }
+            StmtDesc::For_keys(_, e, b) => {
+                mrs_writes_expr(e, written);
+                mrs_writes_block(b, written);
+            }
+            StmtDesc::Select_stmt(arms) => {
+                for a in arms {
+                    mrs_writes_block(&a.selbody, written);
+                }
+            }
+            StmtDesc::Break
+            | StmtDesc::Continue
+            | StmtDesc::Handle_fails(_)
+            | StmtDesc::Using_stmt(_) => {}
+        }
+    }
+    if let Some(e) = &b.tail {
+        mrs_writes_expr(e, written);
+    }
+}
+
+fn mrs_stable(written: &[String], names: Vec<String>) -> Vec<String> {
+    names
+        .into_iter()
+        .filter(|n| !written.contains(n))
+        .collect()
+}
+
+fn mrs_pattern_names(p: &Pattern) -> Vec<String> {
+    match &p.pdesc {
+        PatternDesc::PEnum(_, _, ns)
+        | PatternDesc::PSome(ns)
+        | PatternDesc::POk(ns)
+        | PatternDesc::PErr(ns)
+        | PatternDesc::PGenericEnum(_, _, _, ns) => ns
+            .iter()
+            .map(|n| match n.find('\0') {
+                None => n.clone(),
+                Some(i) => n[i + 1..].to_string(),
+            })
+            .collect(),
+        PatternDesc::PWildcard | PatternDesc::PNone => Vec::new(),
+    }
+}
+
+fn mrs_arm_names(names: &[String], arm: &MatchArm) -> Vec<String> {
+    let binders = mrs_pattern_names(&arm.pat);
+    names
+        .iter()
+        .filter(|n| !binders.contains(n))
+        .cloned()
+        .collect()
+}
+
+fn mrs_place_rooted(written: &[String], names: &[String], e: &Expr) -> bool {
+    match &e.edesc {
+        ExprDesc::Ident(n) => names.contains(n),
+        ExprDesc::Field(b, _) | ExprDesc::Index(b, _) => {
+            mrs_place_rooted(written, names, b)
+        }
+        ExprDesc::Deref(b) => mrs_sourced(written, names, b),
+        _ => false,
+    }
+}
+
+fn mrs_sourced(written: &[String], names: &[String], e: &Expr) -> bool {
+    match &e.edesc {
+        ExprDesc::Ident(n) => names.contains(n),
+        ExprDesc::Ref(p) | ExprDesc::Ref_mut(p) | ExprDesc::Borrow(p) => {
+            mrs_place_rooted(written, names, p)
+        }
+        ExprDesc::Field(_, _) | ExprDesc::Index(_, _) => {
+            mrs_place_rooted(written, names, e)
+        }
+        ExprDesc::Deref(b) | ExprDesc::Cast(b, _) => mrs_sourced(written, names, b),
+        ExprDesc::Method_call(recv, _, _) => {
+            mrs_place_rooted(written, names, recv) || mrs_sourced(written, names, recv)
+        }
+        ExprDesc::Assoc_call(_, _, args) => match args.first() {
+            Some(recv) => {
+                mrs_place_rooted(written, names, recv) || mrs_sourced(written, names, recv)
+            }
+            None => false,
+        },
+        ExprDesc::If_expr(_, t, el) => {
+            mrs_block_value_sourced(written, names, t)
+                && match el {
+                    Some(b) => mrs_block_value_sourced(written, names, b),
+                    None => false,
+                }
+        }
+        ExprDesc::Match_expr(_, arms) => {
+            !arms.is_empty()
+                && arms.iter().all(|arm| {
+                    mrs_block_value_sourced(
+                        written,
+                        &mrs_arm_names(names, arm),
+                        &arm.body,
+                    )
+                })
+        }
+        _ => false,
+    }
+}
+
+fn mrs_block_value_sourced(written: &[String], names: &[String], b: &Block) -> bool {
+    let (names, returns_ok) = mrs_scan_stmts(written, names.to_vec(), &b.stmts);
+    returns_ok
+        && match &b.tail {
+            Some(t) => mrs_sourced(written, &names, t),
+            None => !b.stmts.is_empty(),
+        }
+}
+
+fn mrs_scan_stmts(
+    written: &[String],
+    names: Vec<String>,
+    stmts: &[Stmt],
+) -> (Vec<String>, bool) {
+    let mut names = names;
+    let mut ok = true;
+    for s in stmts {
+        match &s.sdesc {
+            StmtDesc::Let(n, _, v) | StmtDesc::Let_const(n, _, v) => {
+                ok = ok && mrs_expr_returns_ok(written, &names, v);
+                let rooted =
+                    mrs_sourced(written, &names, v) || mrs_place_rooted(written, &names, v);
+                names.retain(|name| name != n);
+                if rooted {
+                    let mut with_n = vec![n.clone()];
+                    with_n.extend(names);
+                    names = mrs_stable(written, with_n);
+                }
+            }
+            StmtDesc::Return(Some(e)) => {
+                ok = ok && mrs_sourced(written, &names, e);
+            }
+            StmtDesc::Return(None) => {
+                ok = false;
+            }
+            StmtDesc::Block_stmt(b) | StmtDesc::Arena_block(b) => {
+                let (_, inner_ok) =
+                    mrs_scan_stmts(written, names.clone(), &b.stmts);
+                let tail_ok = match &b.tail {
+                    Some(t) => mrs_expr_returns_ok(written, &names, t),
+                    None => true,
+                };
+                ok = ok && inner_ok && tail_ok;
+            }
+            StmtDesc::While(c, b) => {
+                let (_, inner_ok) =
+                    mrs_scan_stmts(written, names.clone(), &b.stmts);
+                let tail_ok = match &b.tail {
+                    Some(e) => mrs_expr_returns_ok(written, &names, e),
+                    None => true,
+                };
+                ok = ok
+                    && mrs_expr_returns_ok(written, &names, c)
+                    && inner_ok
+                    && tail_ok;
+            }
+            StmtDesc::For(n, a, z, b) => {
+                let inner_names: Vec<String> =
+                    names.iter().filter(|name| *name != n).cloned().collect();
+                let (_, inner_ok) =
+                    mrs_scan_stmts(written, inner_names.clone(), &b.stmts);
+                let tail_ok = match &b.tail {
+                    Some(e) => {
+                        mrs_expr_returns_ok(written, &inner_names, e)
+                    }
+                    None => true,
+                };
+                ok = ok
+                    && mrs_expr_returns_ok(written, &names, a)
+                    && mrs_expr_returns_ok(written, &names, z)
+                    && inner_ok
+                    && tail_ok;
+            }
+            StmtDesc::For_keys(n, e, b) => {
+                let inner_names: Vec<String> =
+                    names.iter().filter(|name| *name != n).cloned().collect();
+                let (_, inner_ok) =
+                    mrs_scan_stmts(written, inner_names.clone(), &b.stmts);
+                let tail_ok = match &b.tail {
+                    Some(e) => {
+                        mrs_expr_returns_ok(written, &inner_names, e)
+                    }
+                    None => true,
+                };
+                ok = ok
+                    && mrs_expr_returns_ok(written, &names, e)
+                    && inner_ok
+                    && tail_ok;
+            }
+            StmtDesc::Expr_stmt(e) => {
+                ok = ok && mrs_expr_returns_ok(written, &names, e);
+            }
+            StmtDesc::Place_assign(_, _, v)
+            | StmtDesc::Nullish_assign(_, v) => {
+                ok = ok && mrs_expr_returns_ok(written, &names, v);
+            }
+            _ => {}
+        }
+    }
+    (names, ok)
+}
+
+fn mrs_expr_returns_ok(written: &[String], names: &[String], e: &Expr) -> bool {
+    // A [return] nested in an if/match block inside an expression
+    // still returns from the method; a closure body returns from
+    // the closure, so it is not scanned.
+    match &e.edesc {
+        ExprDesc::If_expr(c, t, el) => {
+            mrs_expr_returns_ok(written, names, c)
+                && mrs_block_returns_ok(written, names, t)
+                && match el {
+                    Some(b) => mrs_block_returns_ok(written, names, b),
+                    None => true,
+                }
+        }
+        ExprDesc::Match_expr(e, arms) => {
+            mrs_expr_returns_ok(written, names, e)
+                && arms.iter().all(|arm| {
+                    let names = mrs_arm_names(names, arm);
+                    (match &arm.guard {
+                        Some(g) => mrs_expr_returns_ok(written, &names, g),
+                        None => true,
+                    }) && mrs_block_returns_ok(written, &names, &arm.body)
+                })
+        }
+        ExprDesc::Switch_expr(e, cases) => {
+            mrs_expr_returns_ok(written, names, e)
+                && cases
+                    .iter()
+                    .all(|c| mrs_block_returns_ok(written, names, &c.sbody))
+        }
+        ExprDesc::Unsafe_expr(b) => mrs_block_returns_ok(written, names, b),
+        ExprDesc::Binary(_, a, b)
+        | ExprDesc::Index(a, b)
+        | ExprDesc::Nullish(a, b) => {
+            mrs_expr_returns_ok(written, names, a)
+                && mrs_expr_returns_ok(written, names, b)
+        }
+        ExprDesc::Unary(_, e)
+        | ExprDesc::Ref(e)
+        | ExprDesc::Ref_mut(e)
+        | ExprDesc::Borrow(e)
+        | ExprDesc::Deref(e)
+        | ExprDesc::Cast(e, _)
+        | ExprDesc::Await(e)
+        | ExprDesc::Some_ctor(e)
+        | ExprDesc::Ok_ctor(e)
+        | ExprDesc::Err_ctor(e)
+        | ExprDesc::Field(e, _)
+        | ExprDesc::Array_repeat(e, _)
+        | ExprDesc::Go_spawn(_, e) => mrs_expr_returns_ok(written, names, e),
+        // An implicit error return is not a self borrow.
+        ExprDesc::Try(_) => false,
+        ExprDesc::Call(_, args)
+        | ExprDesc::Assoc_call(_, _, args)
+        | ExprDesc::Generic_call(_, _, args)
+        | ExprDesc::Array_lit(args) => args
+            .iter()
+            .all(|a| mrs_expr_returns_ok(written, names, a)),
+        ExprDesc::Method_call(e, _, args) | ExprDesc::Apply(e, args) => {
+            mrs_expr_returns_ok(written, names, e)
+                && args
+                    .iter()
+                    .all(|a| mrs_expr_returns_ok(written, names, a))
+        }
+        ExprDesc::Struct_lit(_, fs, base)
+        | ExprDesc::Generic_struct_lit(_, _, fs, base) => {
+            fs.iter()
+                .all(|(_, e)| mrs_expr_returns_ok(written, names, e))
+                && match base {
+                    Some(e) => mrs_expr_returns_ok(written, names, e),
+                    None => true,
+                }
+        }
+        ExprDesc::Enum_lit(_, _, fs)
+        | ExprDesc::Generic_enum_lit(_, _, _, fs) => fs
+            .iter()
+            .all(|(_, e)| mrs_expr_returns_ok(written, names, e)),
+        ExprDesc::Opt_chain(e, _, step) => {
+            mrs_expr_returns_ok(written, names, e)
+                && mrs_expr_returns_ok(written, names, step)
+        }
+        ExprDesc::Closure(_, _)
+        | ExprDesc::Int_lit(_, _)
+        | ExprDesc::Float_lit(_, _)
+        | ExprDesc::String_lit(_)
+        | ExprDesc::Bool_lit(_)
+        | ExprDesc::Ident(_)
+        | ExprDesc::None_ctor => true,
+    }
+}
+
+fn mrs_block_returns_ok(written: &[String], names: &[String], b: &Block) -> bool {
+    let (names, ok) = mrs_scan_stmts(written, names.to_vec(), &b.stmts);
+    ok && match &b.tail {
+        Some(e) => mrs_expr_returns_ok(written, &names, e),
+        None => true,
+    }
+}
+
+pub fn mut_return_sourced_from_self(body: &Block) -> bool {
+    // A written alias is not a stable origin. Conservatively
+    // invalidate every name assigned anywhere in this body,
+    // including conditional writes and loop-carried writes, before
+    // analysing return paths.
+    let mut written: Vec<String> = Vec::new();
+    mrs_writes_block(body, &mut written);
+    let names = mrs_stable(&written, vec!["self".to_string()]);
+    mrs_block_value_sourced(&written, &names, body)
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct TestDecl {
+    pub tname: String,
+    pub tbody: Block,
+    pub tspan: Span,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct StructDecl {
+    pub sname: String,
+    // Generic type parameters; empty for plain structs and for
+    // monomorphized instantiations.
+    pub stparams: Vec<String>,
+    pub sfields: Vec<(String, Ty)>,
+    // [struct S;]: layout is external/unknown, sfields empty; the
+    // type may only travel behind a raw pointer.
+    pub sopaque: bool,
+    // [union U { ... }]: every field at offset 0, a literal
+    // initializes exactly one field, field access requires unsafe.
+    pub sunion: bool,
+    pub sspan: Span,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct EnumVariant {
+    pub vname: String,
+    pub vfields: Vec<(String, Ty)>,
+    pub vtuple: bool,
+    pub vdisc: Option<i64>,
+    pub vspan: Span,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct EnumDecl {
+    pub ename: String,
+    // Generic type parameters; empty for plain enums and for
+    // monomorphized instantiations.
+    pub etparams: Vec<String>,
+    pub evariants: Vec<EnumVariant>,
+    pub espan: Span,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct ImplDecl {
+    pub itype: String,
+    // Concrete type arguments of an [@overload Box2<i32>] target;
+    // empty for plain impls.
+    pub itype_args: Vec<Ty>,
+    // Method declaration and receiver kind; the receiver is not
+    // in [params].
+    pub imethods: Vec<(FuncDecl, SelfKind)>,
+    pub ispan: Span,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct ConstDecl {
+    pub cname: String,
+    pub cty: Ty,
+    pub cvalue: Expr,
+    pub cspan: Span,
+}
+
+// User macro declaration: [macro name(p, q: T) { body }].  The
+// declaration itself emits no code, and an unreferenced macro body
+// is never lowered.
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct MacroParam {
+    pub mpname: String,
+    pub mpty: Option<Ty>,
+    pub mpspan: Span,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct MacroDecl {
+    pub mname: String,
+    pub mparams: Vec<MacroParam>,
+    pub mbody: Block,
+    pub mspan: Span,
+}
+
+// Declaration sublanguage registration: [@sublanguage <kind>;]
+// opts the file into a registered declaration kind; only [shader]
+// is bound.  A shader declaration lowers to no SA.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum ShaderTy {
+    Sh_float,
+    Sh_int,
+    Sh_uint,
+    Sh_bool,
+    Sh_vec2,
+    Sh_vec3,
+    Sh_vec4,
+    Sh_mat3,
+    Sh_mat4,
+    Sh_sampler2d,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ShaderLiteral {
+    Sh_lit_float(f64),
+    Sh_lit_int(i64),
+    Sh_lit_bool(bool),
+}
+
+#[derive(Clone, Drop, PartialEq, Eq, Debug)]
+pub struct ShaderField {
+    pub shfname: String,
+    pub shfty: ShaderTy,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct ShaderConst {
+    pub shcname: String,
+    pub shcty: ShaderTy,
+    pub shcvalue: ShaderLiteral,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct ShaderGlobal {
+    pub shgname: String,
+    pub shgfields: Vec<ShaderField>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum ShaderBinop {
+    Sh_add,
+    Sh_sub,
+    Sh_mul,
+    Sh_div,
+    Sh_mod,
+    Sh_eq,
+    Sh_ne,
+    Sh_lt,
+    Sh_le,
+    Sh_gt,
+    Sh_ge,
+    Sh_and,
+    Sh_or,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub enum ShaderExpr {
+    Sh_int_lit(i64),
+    Sh_float_lit(f64),
+    Sh_bool_lit(bool),
+    Sh_ident(String),
+    Sh_member(Box<ShaderExpr>, String),
+    Sh_sample(Box<ShaderExpr>, Box<ShaderExpr>),
+    Sh_construct(ShaderTy, Vec<ShaderExpr>),
+    Sh_call(String, Vec<ShaderExpr>),
+    Sh_neg(Box<ShaderExpr>),
+    Sh_not(Box<ShaderExpr>),
+    Sh_binary(ShaderBinop, Box<ShaderExpr>, Box<ShaderExpr>),
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub enum ShaderStmt {
+    Sh_assign(ShaderExpr, ShaderExpr),
+    Sh_if(ShaderExpr, Vec<ShaderStmt>),
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct ShaderDecl {
+    pub shname: String,
+    pub shpriority: Option<i64>,
+    pub shglobals: Vec<ShaderGlobal>,
+    pub shinputs: Vec<ShaderField>,
+    pub shparams: Vec<ShaderField>,
+    pub shconsts: Vec<ShaderConst>,
+    pub shvars: Vec<ShaderField>,
+    pub shinit: Vec<ShaderStmt>,
+    pub shvertex: Vec<ShaderStmt>,
+    pub shfragment: Vec<ShaderStmt>,
+    pub shspan: Span,
+}
+
+// [type Name<T> = RHS;] alias.  The monomorphizer expands uses
+// whose right-hand side fully resolves; an unresolvable right-hand
+// side keeps the historic opaque-name behaviour with a warning.
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct AliasDecl {
+    pub aname: String,
+    pub atparams: Vec<String>,
+    pub arhs: Ty,
+    pub aspan: Span,
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub enum Decl {
+    Func(FuncDecl),
+    Type_alias(AliasDecl),
+    Test(TestDecl),
+    Import(String, Span),
+    Struct(StructDecl),
+    Enum(EnumDecl),
+    Impl(ImplDecl),
+    Const(ConstDecl),
+    Macro(MacroDecl),
+    // Top-level [using math;]: normalised module prefix whose pub
+    // functions register as extension methods program-wide;
+    // monomorphization consumes and drops the declaration.
+    Using(String, Span),
+    Sublanguage_reg(String, Span),
+    Shader(ShaderDecl),
+    // [@check_hook <name>;]: attaches a named read-only checker
+    // hook.  Unknown names are UnknownCheckHook at check time.
+    Check_hook(String, Span),
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct Program {
+    pub decls: Vec<Decl>,
+}
+
+// Monomorphization name mangling (unit 13), shared by the
+// monomorphizer and the lowering.  The mangled names are internal.
+pub fn ty_mangle(ty: &Ty) -> String {
+    match ty {
+        Ty::Prim(t) => sa_types::prim_type_name(*t).to_string(),
+        Ty::Raw_ptr => "rawptr".to_string(),
+        Ty::Array_ty(elem, n) => {
+            format!("arr_{}_{}", ty_mangle(elem), n)
+        }
+        Ty::Struct_ty(name) => name.clone(),
+        Ty::Enum_ty(name) => name.clone(),
+        Ty::Vec_ty(elem) => format!("vec_{}", ty_mangle(elem)),
+        Ty::Slice_ty(elem) => format!("slice_{}", ty_mangle(elem)),
+        Ty::Box_ty(elem) => format!("box_{}", ty_mangle(elem)),
+        Ty::Refcell_ty(elem) => format!("refcell_{}", ty_mangle(elem)),
+        Ty::Rc_ty(kind, elem) => format!(
+            "{}{}",
+            match kind {
+                RcKind::Rc => "rc_",
+                RcKind::Arc => "arc_",
+                RcKind::Weak => "weak_",
+            },
+            ty_mangle(elem)
+        ),
+        Ty::Ref_ty(elem) => format!("ref_{}", ty_mangle(elem)),
+        Ty::Mut_ref_ty(elem) => format!("mutref_{}", ty_mangle(elem)),
+        Ty::Iter_ty(elem) => format!("iter_{}", ty_mangle(elem)),
+        Ty::Map_ty(kind, key) => format!(
+            "{}_{}",
+            match kind {
+                CollKind::Hash => "hashmap",
+                CollKind::Btree => "btreemap",
+            },
+            match key.get() {
+                Some(CollKey::Str_key) => "str",
+                Some(CollKey::I32_key) => "i32",
+                None => "infer",
+            }
+        ),
+        Ty::Set_ty(kind, key) => format!(
+            "{}_{}",
+            match kind {
+                CollKind::Hash => "hashset",
+                CollKind::Btree => "btreeset",
+            },
+            match key.get() {
+                Some(CollKey::Str_key) => "str",
+                Some(CollKey::I32_key) => "i32",
+                None => "infer",
+            }
+        ),
+        Ty::Closure_ty(_, _) => "closure".to_string(),
+        Ty::Ty_var(name) => name.clone(),
+        Ty::Future_ty(elem) => format!("future_{}", ty_mangle(elem)),
+        Ty::Task_ty(elem) => format!("task_{}", ty_mangle(elem)),
+        Ty::Generic_ty(name, args) => format!(
+            "{}__{}",
+            name,
+            args.iter()
+                .map(|a| ty_mangle(a))
+                .collect::<Vec<String>>()
+                .join("_")
+        ),
+    }
+}
+
+// Reversible type encoding for generic associated calls
+// ([Box<int>::default()]): the parser carries the type arguments
+// encoded in the Assoc_call type name as [Name<enc;enc>] and
+// monomorphization decodes.  None for types with no encoding
+// (map/set/iter/ref/closure type arguments -- map/set encode only
+// once their key is resolved).
+pub fn ty_encode(ty: &Ty) -> Option<String> {
+    match ty {
+        Ty::Prim(t) => Some(format!("p{}", sa_types::prim_type_tag(*t))),
+        Ty::Raw_ptr => Some("r".to_string()),
+        Ty::Array_ty(elem, n) => match ty_encode(elem) {
+            Some(e) => Some(format!("a<{},{}>", e, n)),
+            None => None,
+        },
+        Ty::Struct_ty(name) => Some(format!("s<{}>", name)),
+        Ty::Enum_ty(name) => Some(format!("e<{}>", name)),
+        Ty::Vec_ty(elem) => match ty_encode(elem) {
+            Some(e) => Some(format!("v<{}>", e)),
+            None => None,
+        },
+        Ty::Box_ty(elem) => match ty_encode(elem) {
+            Some(e) => Some(format!("b<{}>", e)),
+            None => None,
+        },
+        Ty::Refcell_ty(elem) => match ty_encode(elem) {
+            Some(e) => Some(format!("c<{}>", e)),
+            None => None,
+        },
+        Ty::Rc_ty(kind, elem) => match ty_encode(elem) {
+            Some(e) => Some(format!(
+                "{}{}>",
+                match kind {
+                    RcKind::Rc => "k<",
+                    RcKind::Arc => "K<",
+                    RcKind::Weak => "w<",
+                },
+                e
+            )),
+            None => None,
+        },
+        Ty::Slice_ty(elem) => match ty_encode(elem) {
+            Some(e) => Some(format!("l<{}>", e)),
+            None => None,
+        },
+        Ty::Ty_var(name) => Some(format!("t<{}>", name)),
+        Ty::Generic_ty(name, args) => {
+            let mut es: Vec<String> = Vec::new();
+            for a in args {
+                match ty_encode(a) {
+                    Some(e) => es.push(e),
+                    None => return None,
+                }
+            }
+            Some(format!("g<{};{}>", name, es.join(";")))
+        }
+        Ty::Map_ty(kind, key) => match key.get() {
+            Some(k) => Some(format!(
+                "m<{},{}>",
+                match kind {
+                    CollKind::Hash => "h",
+                    CollKind::Btree => "b",
+                },
+                match k {
+                    CollKey::Str_key => "s",
+                    CollKey::I32_key => "i",
+                }
+            )),
+            None => None,
+        },
+        Ty::Set_ty(kind, key) => match key.get() {
+            Some(k) => Some(format!(
+                "n<{},{}>",
+                match kind {
+                    CollKind::Hash => "h",
+                    CollKind::Btree => "b",
+                },
+                match k {
+                    CollKey::Str_key => "s",
+                    CollKey::I32_key => "i",
+                }
+            )),
+            None => None,
+        },
+        Ty::Iter_ty(_)
+        | Ty::Ref_ty(_)
+        | Ty::Mut_ref_ty(_)
+        | Ty::Closure_ty(_, _)
+        | Ty::Future_ty(_)
+        | Ty::Task_ty(_) => None,
+    }
+}
+
+pub fn ty_decode(s: &str) -> Option<Ty> {
+    let bytes = s.as_bytes();
+    let n = bytes.len() as i64;
+    let mut pos: i64 = 0;
+    // peek / expect / ident / go as OCaml closures over pos; here
+    // plain loops with pos threaded through helper fns below.
+    fn peek(bytes: &[u8], n: i64, pos: i64) -> Option<u8> {
+        if pos < n {
+            Some(bytes[pos as usize])
+        } else {
+            None
+        }
+    }
+    fn expect(bytes: &[u8], n: i64, pos: &mut i64, c: u8) -> bool {
+        if peek(bytes, n, *pos) == Some(c) {
+            *pos += 1;
+            true
+        } else {
+            false
+        }
+    }
+    fn ident(s: &str, bytes: &[u8], n: i64, pos: &mut i64) -> Option<String> {
+        let start = *pos;
+        while *pos < n {
+            let c = bytes[*pos as usize];
+            if (c >= b'a' && c <= b'z')
+                || (c >= b'A' && c <= b'Z')
+                || (c >= b'0' && c <= b'9')
+                || c == b'_'
+            {
+                *pos += 1;
+            } else {
+                break;
+            }
+        }
+        if *pos == start {
+            None
+        } else {
+            Some(s[start as usize..*pos as usize].to_string())
+        }
+    }
+    fn go(s: &str, bytes: &[u8], n: i64, pos: &mut i64) -> Option<Ty> {
+        match peek(bytes, n, *pos) {
+            Some(b'p') => {
+                *pos += 1;
+                match ident(s, bytes, n, pos) {
+                    Some(digits) => match digits.parse::<i64>() {
+                        Ok(tag) => sa_types::prim_type_of_tag(tag)
+                            .map(|t| Ty::Prim(t)),
+                        Err(_) => None,
+                    },
+                    None => None,
+                }
+            }
+            Some(b'r') => {
+                *pos += 1;
+                Some(Ty::Raw_ptr)
+            }
+            Some(kind @ (b's' | b'e' | b't')) => {
+                *pos += 1;
+                if !expect(bytes, n, pos, b'<') {
+                    None
+                } else {
+                    match ident(s, bytes, n, pos) {
+                        Some(name) if expect(bytes, n, pos, b'>') => {
+                            Some(match kind {
+                                b's' => Ty::Struct_ty(name),
+                                b'e' => Ty::Enum_ty(name),
+                                _ => Ty::Ty_var(name),
+                            })
+                        }
+                        _ => None,
+                    }
+                }
+            }
+            Some(kind @ (b'v' | b'b' | b'c' | b'l' | b'k' | b'K' | b'w')) => {
+                *pos += 1;
+                if !expect(bytes, n, pos, b'<') {
+                    None
+                } else {
+                    match go(s, bytes, n, pos) {
+                        Some(elem) if expect(bytes, n, pos, b'>') => {
+                            Some(match kind {
+                                b'v' => Ty::Vec_ty(Box::new(elem)),
+                                b'b' => Ty::Box_ty(Box::new(elem)),
+                                b'c' => Ty::Refcell_ty(Box::new(elem)),
+                                b'k' => {
+                                    Ty::Rc_ty(RcKind::Rc, Box::new(elem))
+                                }
+                                b'K' => {
+                                    Ty::Rc_ty(RcKind::Arc, Box::new(elem))
+                                }
+                                b'w' => {
+                                    Ty::Rc_ty(RcKind::Weak, Box::new(elem))
+                                }
+                                _ => Ty::Slice_ty(Box::new(elem)),
+                            })
+                        }
+                        _ => None,
+                    }
+                }
+            }
+            Some(b'a') => {
+                *pos += 1;
+                if !expect(bytes, n, pos, b'<') {
+                    None
+                } else {
+                    match go(s, bytes, n, pos) {
+                        Some(elem) if expect(bytes, n, pos, b',') => {
+                            match ident(s, bytes, n, pos) {
+                                Some(digits)
+                                    if expect(bytes, n, pos, b'>') =>
+                                {
+                                    match digits.parse::<i64>() {
+                                        Ok(len) => Some(Ty::Array_ty(
+                                            Box::new(elem),
+                                            len,
+                                        )),
+                                        Err(_) => None,
+                                    }
+                                }
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    }
+                }
+            }
+            Some(kind @ (b'm' | b'n')) => {
+                let is_map = kind == b'm';
+                *pos += 1;
+                if !expect(bytes, n, pos, b'<') {
+                    return None;
+                }
+                let kc = peek(bytes, n, *pos);
+                *pos += 1;
+                if !expect(bytes, n, pos, b',') {
+                    return None;
+                }
+                let tc = peek(bytes, n, *pos);
+                *pos += 1;
+                if !expect(bytes, n, pos, b'>') {
+                    return None;
+                }
+                let kind = match kc {
+                    Some(b'h') => Some(CollKind::Hash),
+                    Some(b'b') => Some(CollKind::Btree),
+                    _ => None,
+                };
+                let key = match tc {
+                    Some(b's') => Some(CollKey::Str_key),
+                    Some(b'i') => Some(CollKey::I32_key),
+                    _ => None,
+                };
+                match (kind, key) {
+                    (Some(kind), Some(key)) => Some(if is_map {
+                        Ty::Map_ty(kind, Rc::new(Cell::new(Some(key))))
+                    } else {
+                        Ty::Set_ty(kind, Rc::new(Cell::new(Some(key))))
+                    }),
+                    _ => None,
+                }
+            }
+            Some(b'g') => {
+                *pos += 1;
+                if !expect(bytes, n, pos, b'<') {
+                    None
+                } else {
+                    match ident(s, bytes, n, pos) {
+                        Some(name) => {
+                            let mut acc: Vec<Ty> = Vec::new();
+                            let list = loop {
+                                if expect(bytes, n, pos, b'>') {
+                                    break Some(acc);
+                                } else if expect(bytes, n, pos, b';') {
+                                    match go(s, bytes, n, pos) {
+                                        Some(a) => acc.push(a),
+                                        None => break None,
+                                    }
+                                } else {
+                                    break None;
+                                }
+                            };
+                            match list {
+                                Some(list) if list.is_empty() => None,
+                                Some(list) => {
+                                    Some(Ty::Generic_ty(name, list))
+                                }
+                                None => None,
+                            }
+                        }
+                        None => None,
+                    }
+                }
+            }
+            _ => None,
+        }
+    }
+    match go(s, bytes, n, &mut pos) {
+        Some(ty) if pos == n => Some(ty),
+        _ => None,
+    }
+}
+
+// Turbofish associated call on a builtin container
+// ([Vec::<u8>::new()]): decode the Assoc_call qualifier
+// ([Vec<enc>], see ty_encode) to the plain container name and the
+// container type it names.  None for a plain or non-builtin
+// qualifier.
+pub fn builtin_turbofish_ty(tname: &str) -> Option<(String, Ty)> {
+    match tname.find('<') {
+        None => None,
+        Some(i) => {
+            let name = &tname[..i];
+            let rest = &tname[i + 1..];
+            if rest.is_empty() || !rest.ends_with('>') {
+                None
+            } else {
+                let inner = &rest[..rest.len() - 1];
+                let parts: Vec<&str> = inner.split(';').collect();
+                if parts.len() != 1 {
+                    return None;
+                }
+                match ty_decode(parts[0]) {
+                    Some(elem) => match name {
+                        "Vec" | "VecDeque" | "GrowVec" => {
+                            Some((name.to_string(), Ty::Vec_ty(Box::new(elem))))
+                        }
+                        "Box" => {
+                            Some((name.to_string(), Ty::Box_ty(Box::new(elem))))
+                        }
+                        "RefCell" | "Cell" => Some((
+                            name.to_string(),
+                            Ty::Refcell_ty(Box::new(elem)),
+                        )),
+                        "Rc" => Some((
+                            name.to_string(),
+                            Ty::Rc_ty(RcKind::Rc, Box::new(elem)),
+                        )),
+                        "Arc" => Some((
+                            name.to_string(),
+                            Ty::Rc_ty(RcKind::Arc, Box::new(elem)),
+                        )),
+                        "Weak" => Some((
+                            name.to_string(),
+                            Ty::Rc_ty(RcKind::Weak, Box::new(elem)),
+                        )),
+                        _ => None,
+                    },
+                    None => None,
+                }
+            }
+        }
+    }
+}
+
+pub fn opt_enum_name(payload: &Ty) -> String {
+    format!("__sla_opt_{}", ty_mangle(payload))
+}
+
+pub fn is_opt_enum_name(name: &str) -> bool {
+    let prefix = "__sla_opt_";
+    name.len() > prefix.len()
+        && &name.as_bytes()[..prefix.len()] == prefix.as_bytes()
+}
+
+pub fn res_enum_name(ok_ty: &Ty, err_ty: &Ty) -> String {
+    format!("__sla_res_{}__{}", ty_mangle(ok_ty), ty_mangle(err_ty))
+}
+
+pub fn is_res_enum_name(name: &str) -> bool {
+    let prefix = "__sla_res_";
+    name.len() > prefix.len()
+        && &name.as_bytes()[..prefix.len()] == prefix.as_bytes()
+}
+
+// SIMD lane types ([f64x4], [f32x8], [u8x32], ...) lower
+// scalar-wise in the SLA frontend.  Only standard lane shapes are
+// modelled; other [x] names stay opaque and reject loudly
+// downstream.
+pub fn simd_lane_ty(name: &str) -> Option<(PrimType, i64)> {
+    let n = name.len();
+    match name.find('x') {
+        None => None,
+        Some(x) => {
+            if x < 2 || x + 1 >= n {
+                None
+            } else {
+                let elem_name = &name[..x];
+                let lanes_s = &name[x + 1..];
+                let digits = !lanes_s.is_empty()
+                    && lanes_s.bytes().all(|c| c >= b'0' && c <= b'9');
+                if !digits {
+                    None
+                } else {
+                    let elem = match elem_name {
+                        "f32" => Some(PrimType::F32),
+                        "f64" => Some(PrimType::F64),
+                        "i8" => Some(PrimType::I8),
+                        "i16" => Some(PrimType::I16),
+                        "i32" => Some(PrimType::I32),
+                        "i64" => Some(PrimType::I64),
+                        "u8" => Some(PrimType::U8),
+                        "u16" => Some(PrimType::U16),
+                        "u32" => Some(PrimType::U32),
+                        "u64" => Some(PrimType::U64),
+                        _ => None,
+                    };
+                    match elem {
+                        None => None,
+                        Some(elem) => {
+                            let lanes: i64 =
+                                lanes_s.parse().unwrap_or(0);
+                            let bits =
+                                sa_types::prim_type_bits(elem) * lanes;
+                            if [1i64, 2, 4, 8, 16, 32, 64].contains(&lanes)
+                                && bits >= 8
+                                && bits <= 512
+                            {
+                                Some((elem, lanes))
+                            } else {
+                                None
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn simd_mask_name(name: &str) -> String {
+    format!("__sla_mask_{}", name)
+}
+
+pub fn simd_of_mask_name(name: &str) -> Option<String> {
+    let prefix = "__sla_mask_";
+    let lp = prefix.len();
+    if name.len() > lp && &name.as_bytes()[..lp] == prefix.as_bytes() {
+        let base = &name[lp..];
+        match simd_lane_ty(base) {
+            Some(_) => Some(base.to_string()),
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+// [AtomicUsize] and friends are a single u64 slot struct injected
+// by the parser; operations lower to plain load/store in the
+// frontend with an explicit race warning.
+pub fn atomic_prim_of_name(name: &str) -> Option<PrimType> {
+    match name {
+        "AtomicUsize" | "AtomicU64" | "AtomicIsize" | "AtomicI64" => {
+            Some(PrimType::U64)
+        }
+        "AtomicU32" | "AtomicI32" => Some(PrimType::U32),
+        "AtomicBool" => Some(PrimType::U8),
+        _ => None,
+    }
+}
+
+pub fn is_builtin_lane_ty_name(name: &str) -> bool {
+    name == "u128"
+        || name == "i128"
+        || simd_lane_ty(name).is_some()
+        || simd_of_mask_name(name).is_some()
+        || atomic_prim_of_name(name).is_some()
+}

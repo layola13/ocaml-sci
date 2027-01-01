@@ -1,0 +1,1289 @@
+// Transcribed from lib/sla/sla_lexer.ml (707 lines) -- T1,
+// 2027-01-01.  OCaml strings are byte strings and the lexer indexes
+// bytes; here src stays String and all indexing is on
+// src.as_bytes(), char tests take u8.  int -> i64.
+// TODO-RS: sla_lexer.ml:181-183 -- an Invalid token lexeme can be a
+// lone byte of a multi-byte UTF-8 sequence in OCaml; Rattle String
+// cannot hold invalid UTF-8, so substrings go through
+// String::from_utf8_lossy (identical for valid UTF-8 input, which
+// covers every well-formed token boundary).
+
+use crate::sla_error::Span;
+
+// SLA lexer: a token-for-token mirror of the referee SLA lexer's
+// tag set (sa_plugin_sla src/lexer.zig), including its numeric
+// separator and scientific-notation rules and the template-literal
+// state machine.  Malformed input yields [Invalid] tokens (or a
+// token split the parser then rejects), exactly as the referee
+// does; this module never swallows a malformed exponent.
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Symbol {
+    Plus,
+    Plus_equal,
+    Minus_equal,
+    Asterisk_equal,
+    Slash_equal,
+    Percent_equal,
+    Pipe_equal,
+    Ampersand_equal,
+    Minus,
+    Asterisk,
+    Slash,
+    Percent,
+    Equal,
+    Equal_equal,
+    Bang_equal,
+    Less_equal,
+    Greater_equal,
+    Ampersand,
+    Amp_amp,
+    Caret,
+    Bang,
+    Pipe,
+    Pipe_pipe,
+    Less_less,
+    Greater_greater,
+    Spaceship,
+    Caret_equal,
+    Less_less_equal,
+    Greater_greater_equal,
+    Dot,
+    Ellipsis,
+    Comma,
+    Semicolon,
+    Colon,
+    Double_colon,
+    L_paren,
+    R_paren,
+    L_brace,
+    R_brace,
+    L_bracket,
+    R_bracket,
+    Less_than,
+    Greater_than,
+    Arrow,
+    Fat_arrow,
+    Range,
+    Question_mark,
+    Question_question,
+    Question_question_equal,
+    Question_dot,
+    At,
+    Hash,
+    Dollar,
+}
+
+#[derive(Clone, Drop, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Eof,
+    Invalid,
+    Ident(String),
+    Int_lit(String),
+    Float_lit(String),
+    // Raw lexeme, quotes included.
+    String_lit(String),
+    Template_start,
+    Template_string(String),
+    Template_interp,
+    Template_end,
+    Keyword(String),
+    Symbol(Symbol),
+}
+
+#[derive(Clone, Drop, PartialEq, Eq, Debug)]
+pub struct Token {
+    pub kind: Kind,
+    pub lexeme: String,
+    pub span: Span,
+}
+
+pub fn symbol_name(s: Symbol) -> &'static str {
+    match s {
+        Symbol::Plus => "plus",
+        Symbol::Plus_equal => "plus_equal",
+        Symbol::Minus_equal => "minus_equal",
+        Symbol::Asterisk_equal => "asterisk_equal",
+        Symbol::Slash_equal => "slash_equal",
+        Symbol::Percent_equal => "percent_equal",
+        Symbol::Pipe_equal => "pipe_equal",
+        Symbol::Ampersand_equal => "ampersand_equal",
+        Symbol::Minus => "minus",
+        Symbol::Asterisk => "asterisk",
+        Symbol::Slash => "slash",
+        Symbol::Percent => "percent",
+        Symbol::Equal => "equal",
+        Symbol::Equal_equal => "equal_equal",
+        Symbol::Bang_equal => "bang_equal",
+        Symbol::Less_equal => "less_equal",
+        Symbol::Greater_equal => "greater_equal",
+        Symbol::Ampersand => "ampersand",
+        Symbol::Amp_amp => "amp_amp",
+        Symbol::Caret => "caret",
+        Symbol::Bang => "bang",
+        Symbol::Pipe => "pipe",
+        Symbol::Pipe_pipe => "pipe_pipe",
+        Symbol::Less_less => "less_less",
+        Symbol::Greater_greater => "greater_greater",
+        Symbol::Spaceship => "spaceship",
+        Symbol::Caret_equal => "caret_equal",
+        Symbol::Less_less_equal => "less_less_equal",
+        Symbol::Greater_greater_equal => "greater_greater_equal",
+        Symbol::Dot => "dot",
+        Symbol::Ellipsis => "ellipsis",
+        Symbol::Comma => "comma",
+        Symbol::Semicolon => "semicolon",
+        Symbol::Colon => "colon",
+        Symbol::Double_colon => "double_colon",
+        Symbol::L_paren => "l_paren",
+        Symbol::R_paren => "r_paren",
+        Symbol::L_brace => "l_brace",
+        Symbol::R_brace => "r_brace",
+        Symbol::L_bracket => "l_bracket",
+        Symbol::R_bracket => "r_bracket",
+        Symbol::Less_than => "less_than",
+        Symbol::Greater_than => "greater_than",
+        Symbol::Arrow => "arrow",
+        Symbol::Fat_arrow => "fat_arrow",
+        Symbol::Range => "range",
+        Symbol::Question_mark => "question_mark",
+        Symbol::Question_question => "question_question",
+        Symbol::Question_question_equal => "question_question_equal",
+        Symbol::Question_dot => "question_dot",
+        Symbol::At => "at",
+        Symbol::Hash => "hash",
+        Symbol::Dollar => "dollar",
+    }
+}
+
+pub fn tag_name(tok: &Token) -> String {
+    match &tok.kind {
+        Kind::Eof => "eof".to_string(),
+        Kind::Invalid => "invalid".to_string(),
+        Kind::Ident(_) => "identifier".to_string(),
+        Kind::Int_lit(_) => "int_literal".to_string(),
+        Kind::Float_lit(_) => "float_literal".to_string(),
+        Kind::String_lit(_) => "string_literal".to_string(),
+        Kind::Template_start => "template_start".to_string(),
+        Kind::Template_string(_) => "template_string".to_string(),
+        Kind::Template_interp => "template_interp".to_string(),
+        Kind::Template_end => "template_end".to_string(),
+        Kind::Keyword(kw) => format!("keyword_{}", kw),
+        Kind::Symbol(s) => symbol_name(*s).to_string(),
+    }
+}
+
+pub fn describe(tok: &Token) -> String {
+    match &tok.kind {
+        Kind::Eof => "end of file".to_string(),
+        Kind::Ident(s) => format!("'{}'", s),
+        Kind::Int_lit(s) | Kind::Float_lit(s) => format!("'{}'", s),
+        Kind::String_lit(_) => "string literal".to_string(),
+        Kind::Keyword(kw) => format!("'{}'", kw),
+        _ => format!("'{}'", tok.lexeme),
+    }
+}
+
+// BS cold-build: keyword dispatch by literal match (the old
+// [List.mem] over 40 keywords string-compared per identifier)
+// and interned symbol lexemes (the old [make] substring-copied
+// every 1-3 char symbol lexeme).  Token kind/lexeme/span values
+// are unchanged; only sharing/allocation differs.
+pub fn is_keyword(s: &str) -> bool {
+    matches!(
+        s,
+        "struct"
+            | "union"
+            | "enum"
+            | "trait"
+            | "overload"
+            | "dyn"
+            | "impl"
+            | "mod"
+            | "using"
+            | "pub"
+            | "extern"
+            | "async"
+            | "await"
+            | "unsafe"
+            | "as"
+            | "fn"
+            | "if"
+            | "else"
+            | "match"
+            | "switch"
+            | "return"
+            | "for"
+            | "while"
+            | "break"
+            | "continue"
+            | "in"
+            | "let"
+            | "const"
+            | "var"
+            | "inline"
+            | "macro"
+            | "mut"
+            | "type"
+            | "go"
+            | "defer"
+            | "select"
+    )
+}
+
+pub fn symbol_lexeme(s: Symbol) -> &'static str {
+    match s {
+        Symbol::Plus => "+",
+        Symbol::Plus_equal => "+=",
+        Symbol::Minus_equal => "-=",
+        Symbol::Asterisk_equal => "*=",
+        Symbol::Slash_equal => "/=",
+        Symbol::Percent_equal => "%=",
+        Symbol::Pipe_equal => "|=",
+        Symbol::Ampersand_equal => "&=",
+        Symbol::Minus => "-",
+        Symbol::Asterisk => "*",
+        Symbol::Slash => "/",
+        Symbol::Percent => "%",
+        Symbol::Equal => "=",
+        Symbol::Equal_equal => "==",
+        Symbol::Bang_equal => "!=",
+        Symbol::Less_equal => "<=",
+        Symbol::Greater_equal => ">=",
+        Symbol::Ampersand => "&",
+        Symbol::Amp_amp => "&&",
+        Symbol::Caret => "^",
+        Symbol::Bang => "!",
+        Symbol::Pipe => "|",
+        Symbol::Pipe_pipe => "||",
+        Symbol::Less_less => "<<",
+        Symbol::Greater_greater => ">>",
+        Symbol::Spaceship => "<=>",
+        Symbol::Caret_equal => "^=",
+        Symbol::Less_less_equal => "<<=",
+        Symbol::Greater_greater_equal => ">>=",
+        Symbol::Dot => ".",
+        Symbol::Ellipsis => "...",
+        Symbol::Comma => ",",
+        Symbol::Semicolon => ";",
+        Symbol::Colon => ":",
+        Symbol::Double_colon => "::",
+        Symbol::L_paren => "(",
+        Symbol::R_paren => ")",
+        Symbol::L_brace => "{",
+        Symbol::R_brace => "}",
+        Symbol::L_bracket => "[",
+        Symbol::R_bracket => "]",
+        Symbol::Less_than => "<",
+        Symbol::Greater_than => ">",
+        Symbol::Arrow => "->",
+        Symbol::Fat_arrow => "=>",
+        Symbol::Range => "..",
+        Symbol::Question_mark => "?",
+        Symbol::Question_question => "??",
+        Symbol::Question_question_equal => "??=",
+        Symbol::Question_dot => "?.",
+        Symbol::At => "@",
+        Symbol::Hash => "#",
+        Symbol::Dollar => "$",
+    }
+}
+
+#[derive(Clone, Drop, Debug)]
+pub struct State {
+    pub src: String,
+    pub len: i64,
+    pub i: i64,
+    pub line: i64,
+    pub line_start: i64,
+    pub in_template: bool,
+    pub interp_depth: i64,
+    pub tmpl_stack: [i64; 8],
+    pub tmpl_sp: i64,
+    pub tok_line: i64,
+    pub tok_col: i64,
+    // [@import] token-path context: 0 normal, 1 saw [@],
+    // 2 saw [@import] (a token path may start), 3 inside a
+    // token path.  In state 3 a [/*] is the glob path
+    // segment ([@import sa_std/*.sla;]), not a block comment
+    // opener; the R5-C nested block comments otherwise
+    // swallow the rest of the file and the loader only ever
+    // sees the truncated [sa_std] prefix.
+    pub import_path: i64,
+}
+
+pub fn is_digit(c: u8) -> bool {
+    c >= b'0' && c <= b'9'
+}
+
+pub fn is_alpha(c: u8) -> bool {
+    (c >= b'a' && c <= b'z') || (c >= b'A' && c <= b'Z')
+}
+
+pub fn is_alnum(c: u8) -> bool {
+    is_alpha(c) || is_digit(c)
+}
+
+pub fn is_hex(c: u8) -> bool {
+    is_digit(c) || (c >= b'a' && c <= b'f') || (c >= b'A' && c <= b'F')
+}
+
+pub fn is_ident_start(c: u8) -> bool {
+    is_alpha(c) || c == b'_'
+}
+
+pub fn is_ident_char(c: u8) -> bool {
+    is_alnum(c) || c == b'_'
+}
+
+fn byte_at(src: &str, i: i64) -> u8 {
+    src.as_bytes()[i as usize]
+}
+
+// String.sub src start (stop - start), lossy on invalid UTF-8
+// (see header note).
+fn sub(src: &str, start: i64, stop: i64) -> String {
+    String::from_utf8_lossy(&src.as_bytes()[start as usize..stop as usize])
+        .into_owned()
+}
+
+// Char-code peeks with -1 at EOF: the old [peek]/[peek_at]
+// returned [Some c], allocating a box per character examined
+// (whitespace, identifier and number scans peek per char).
+pub fn peek_code(st: &State) -> i64 {
+    if st.i < st.len {
+        byte_at(&st.src, st.i) as i64
+    } else {
+        -1
+    }
+}
+
+pub fn peek_at_code(st: &State, k: i64) -> i64 {
+    if st.i + k < st.len {
+        byte_at(&st.src, st.i + k) as i64
+    } else {
+        -1
+    }
+}
+
+pub fn advance(st: &mut State) {
+    if st.i < st.len {
+        if byte_at(&st.src, st.i) == b'\n' {
+            st.line += 1;
+            st.line_start = st.i + 1;
+        }
+        st.i += 1;
+    }
+}
+
+pub fn span_of(st: &State, start: i64, stop: i64) -> Span {
+    Span::new(start, stop, st.tok_line, st.tok_col)
+}
+
+pub fn mark_token_start(st: &mut State) {
+    st.tok_line = st.line;
+    st.tok_col = st.i - st.line_start + 1;
+}
+
+pub fn make(st: &State, kind: Kind, start: i64) -> Token {
+    Token {
+        kind,
+        lexeme: sub(&st.src, start, st.i),
+        span: span_of(st, start, st.i),
+    }
+}
+
+// [make] with a lexeme the caller already materialised (the
+// identifier/number/string text) or an interned constant
+// (symbols, template markers, EOF): the old path substring-
+// copied the same slice a second time for [lexeme].
+pub fn make_lexeme(st: &State, kind: Kind, lexeme: String, start: i64) -> Token {
+    Token {
+        kind,
+        lexeme,
+        span: span_of(st, start, st.i),
+    }
+}
+
+pub fn sym_token(st: &State, s: Symbol, start: i64) -> Token {
+    make_lexeme(st, Kind::Symbol(s), symbol_lexeme(s).to_string(), start)
+}
+
+pub fn skip_ws_and_comments(st: &mut State) {
+    let len = st.len;
+    let mut i = st.i;
+    let mut line = st.line;
+    let mut line_start = st.line_start;
+    loop {
+        if i >= len {
+            break;
+        }
+        let c = byte_at(&st.src, i);
+        if c == b' ' || c == b'\t' || c == b'\r' {
+            i += 1;
+        } else if c == b'\n' {
+            i += 1;
+            line += 1;
+            line_start = i;
+        } else if c == b'/' && i + 1 < len && byte_at(&st.src, i + 1) == b'/' {
+            let mut j = i;
+            while j < len && byte_at(&st.src, j) != b'\n' {
+                j += 1;
+            }
+            i = j;
+        } else if c == b'/'
+            && i + 1 < len
+            && byte_at(&st.src, i + 1) == b'*'
+            && st.import_path != 3
+        {
+            // slabob R5-C: nested block comments (bob match
+            // arms carry [/* all */] labels); an unterminated
+            // comment runs to EOF and the parser then reports
+            // the missing construct.  Inside an [@import]
+            // token path the [/*] is a glob segment instead
+            // (see [import_path] in the lexer state).
+            let mut j = i + 2;
+            let mut depth: i64 = 1;
+            loop {
+                if j >= len {
+                    break;
+                } else if byte_at(&st.src, j) == b'\n' {
+                    j += 1;
+                    line += 1;
+                    line_start = j;
+                } else if j + 1 < len
+                    && byte_at(&st.src, j) == b'/'
+                    && byte_at(&st.src, j + 1) == b'*'
+                {
+                    j += 2;
+                    depth += 1;
+                } else if j + 1 < len
+                    && byte_at(&st.src, j) == b'*'
+                    && byte_at(&st.src, j + 1) == b'/'
+                {
+                    if depth == 1 {
+                        j += 2;
+                        break;
+                    } else {
+                        j += 2;
+                        depth -= 1;
+                    }
+                } else {
+                    j += 1;
+                }
+            }
+            i = j;
+        } else {
+            break;
+        }
+    }
+    st.i = i;
+    st.line = line;
+    st.line_start = line_start;
+}
+
+pub fn next_template(st: &mut State) -> Token {
+    mark_token_start(st);
+    let start = st.i;
+    if peek_code(st) == b'$' as i64 && peek_at_code(st, 1) == b'{' as i64 {
+        advance(st);
+        advance(st);
+        st.in_template = false;
+        st.interp_depth = 1;
+        make_lexeme(st, Kind::Template_interp, "${".to_string(), start)
+    } else if peek_code(st) == b'`' as i64 {
+        advance(st);
+        if st.tmpl_sp == 0 {
+            make(st, Kind::Invalid, start)
+        } else {
+            st.tmpl_sp -= 1;
+            st.interp_depth = st.tmpl_stack[st.tmpl_sp as usize];
+            st.in_template = false;
+            make_lexeme(st, Kind::Template_end, "`".to_string(), start)
+        }
+    } else {
+        loop {
+            match peek_code(st) {
+                -1 => break,
+                92 => {
+                    // backslash
+                    advance(st);
+                    advance(st);
+                }
+                96 => break, // backtick
+                36 if peek_at_code(st, 1) == b'{' as i64 => break, // $
+                _ => advance(st),
+            }
+        }
+        if st.i >= st.len {
+            // Unterminated template: one Invalid token, then leave
+            // template mode so the next token is Eof (otherwise
+            // [tokenize] would spin on Invalid forever).
+            st.in_template = false;
+            make(st, Kind::Invalid, start)
+        } else {
+            let text = sub(&st.src, start, st.i);
+            make_lexeme(st, Kind::Template_string(text.clone()), text, start)
+        }
+    }
+}
+
+pub fn scan_number(st: &mut State, start: i64) -> Token {
+    // st.i is just past the first digit
+    let len = st.len;
+    if byte_at(&st.src, start) == b'0'
+        && (peek_code(st) == b'x' as i64 || peek_code(st) == b'X' as i64)
+    {
+        st.i += 1;
+        let mut i = st.i;
+        loop {
+            if i < len && is_hex(byte_at(&st.src, i)) {
+                i += 1;
+            } else if i + 1 < len
+                && byte_at(&st.src, i) == b'_'
+                && is_hex(byte_at(&st.src, i + 1))
+            {
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        while i < len && is_alpha(byte_at(&st.src, i)) {
+            i += 1;
+        }
+        while i < len && is_digit(byte_at(&st.src, i)) {
+            i += 1;
+        }
+        st.i = i;
+        let text = sub(&st.src, start, st.i);
+        make_lexeme(st, Kind::Int_lit(text.clone()), text, start)
+    } else {
+        // [is_float] rides the recursion instead of a ref cell
+        let mut i = st.i;
+        let mut is_float = false;
+        loop {
+            if i >= len {
+                break;
+            }
+            match byte_at(&st.src, i) {
+                b'.' => {
+                    if i + 1 < len && byte_at(&st.src, i + 1) == b'.' {
+                        break;
+                    } else if i + 1 < len && is_digit(byte_at(&st.src, i + 1)) {
+                        i += 1;
+                        is_float = true;
+                    } else {
+                        break;
+                    }
+                }
+                b'_' => {
+                    if i + 1 < len && is_digit(byte_at(&st.src, i + 1)) {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                b'e' | b'E' => {
+                    let exp0 = if i + 1 < len
+                        && (byte_at(&st.src, i + 1) == b'+'
+                            || byte_at(&st.src, i + 1) == b'-')
+                    {
+                        i + 2
+                    } else {
+                        i + 1
+                    };
+                    let mut exp = exp0;
+                    while exp < len && is_digit(byte_at(&st.src, exp)) {
+                        exp += 1;
+                    }
+                    if exp == exp0 {
+                        break;
+                    } else {
+                        i = exp;
+                        is_float = true;
+                    }
+                }
+                c if is_digit(c) => {
+                    i += 1;
+                }
+                _ => break,
+            }
+        }
+        // slabob R6/r9h: float suffix [0.0f64] / [1f32]
+        // (csg.rt) stays in the lexeme text so the parser can
+        // type the literal [f32]/[f64]; dropping it bound
+        // generic [filled<T>(n, 0.0f32)] to [T = f64].
+        if i + 3 <= len
+            && (&st.src.as_bytes()[i as usize..(i + 3) as usize] == b"f32"
+                || &st.src.as_bytes()[i as usize..(i + 3) as usize] == b"f64")
+            && (i + 3 == len || !is_alnum(byte_at(&st.src, i + 3)))
+        {
+            i += 3;
+            is_float = true;
+        }
+        let text_end = if is_float {
+            i
+        } else {
+            let mut j = i;
+            while j < len && is_alnum(byte_at(&st.src, j)) {
+                j += 1;
+            }
+            i = j;
+            j
+        };
+        st.i = i;
+        let text = sub(&st.src, start, text_end);
+        if is_float {
+            make_lexeme(st, Kind::Float_lit(text.clone()), text, start)
+        } else {
+            make_lexeme(st, Kind::Int_lit(text.clone()), text, start)
+        }
+    }
+}
+
+// slabob P0-G (2026-12-27): Rattle/Rust char and byte
+// literals ['{'] / ['\n'] / [b'.'] / [b"..."] lex as integer
+// (codepoint) / string literals.  Previously every one was
+// an [Invalid] token (or split into brace tokens inside a
+// macro invocation, unbalancing it); lifetimes ['a] keep
+// their identifier reading because a char literal requires
+// the closing quote.
+pub fn scan_char_literal(src: &str, len: i64, i: i64) -> Option<(i64, i64)> {
+    // [i] is just past the opening quote; returns
+    // (codepoint, index past the closing quote) or [None].
+    fn hex_val(c: u8) -> i64 {
+        if c >= b'0' && c <= b'9' {
+            c as i64 - b'0' as i64
+        } else if c >= b'a' && c <= b'f' {
+            c as i64 - b'a' as i64 + 10
+        } else if c >= b'A' && c <= b'F' {
+            c as i64 - b'A' as i64 + 10
+        } else {
+            -1
+        }
+    }
+    fn close(src: &str, len: i64, code: i64, j: i64) -> Option<(i64, i64)> {
+        if j < len && byte_at(src, j) == b'\'' {
+            Some((code, j + 1))
+        } else {
+            None
+        }
+    }
+    if i >= len {
+        None
+    } else if byte_at(src, i) == b'\\' {
+        if i + 1 >= len {
+            None
+        } else {
+            match byte_at(src, i + 1) {
+                b'n' => close(src, len, 10, i + 2),
+                b'r' => close(src, len, 13, i + 2),
+                b't' => close(src, len, 9, i + 2),
+                b'0' => close(src, len, 0, i + 2),
+                b'\\' => close(src, len, 92, i + 2),
+                b'\'' => close(src, len, 39, i + 2),
+                b'"' => close(src, len, 34, i + 2),
+                b'x' if i + 3 < len => {
+                    let hi = hex_val(byte_at(src, i + 2));
+                    let lo = hex_val(byte_at(src, i + 3));
+                    if hi < 0 || lo < 0 {
+                        None
+                    } else {
+                        close(src, len, hi * 16 + lo, i + 4)
+                    }
+                }
+                b'u' if i + 2 < len && byte_at(src, i + 2) == b'{' => {
+                    let mut j = i + 3;
+                    let mut acc: i64 = 0;
+                    let mut ndig: i64 = 0;
+                    loop {
+                        if j < len && hex_val(byte_at(src, j)) >= 0 {
+                            acc = acc * 16 + hex_val(byte_at(src, j));
+                            j += 1;
+                            ndig += 1;
+                        } else if j < len && byte_at(src, j) == b'}' && ndig > 0 {
+                            break close(src, len, acc, j + 1);
+                        } else {
+                            break None;
+                        }
+                    }
+                }
+                _ => None,
+            }
+        }
+    } else if byte_at(src, i) == b'\'' || byte_at(src, i) == b'\n' {
+        None
+    } else {
+        // one UTF-8 codepoint
+        let b0 = byte_at(src, i) as i64;
+        let cont = |j: i64| -> i64 {
+            if j < len {
+                let b = byte_at(src, j) as i64;
+                if b & 0xc0 == 0x80 {
+                    b & 0x3f
+                } else {
+                    -1
+                }
+            } else {
+                -1
+            }
+        };
+        if b0 < 0x80 {
+            close(src, len, b0, i + 1)
+        } else if b0 & 0xe0 == 0xc0 {
+            let c1 = cont(i + 1);
+            if c1 < 0 {
+                None
+            } else {
+                close(src, len, ((b0 & 0x1f) << 6) | c1, i + 2)
+            }
+        } else if b0 & 0xf0 == 0xe0 {
+            let c1 = cont(i + 1);
+            let c2 = cont(i + 2);
+            if c1 < 0 || c2 < 0 {
+                None
+            } else {
+                close(src, len, ((b0 & 0x0f) << 12) | (c1 << 6) | c2, i + 3)
+            }
+        } else if b0 & 0xf8 == 0xf0 {
+            let c1 = cont(i + 1);
+            let c2 = cont(i + 2);
+            let c3 = cont(i + 3);
+            if c1 < 0 || c2 < 0 || c3 < 0 {
+                None
+            } else {
+                close(
+                    src,
+                    len,
+                    ((b0 & 0x07) << 18) | (c1 << 12) | (c2 << 6) | c3,
+                    i + 4,
+                )
+            }
+        } else {
+            None
+        }
+    }
+}
+
+pub fn next_raw(st: &mut State) -> Token {
+    if st.in_template {
+        return next_template(st);
+    }
+    skip_ws_and_comments(st);
+    mark_token_start(st);
+    let start = st.i;
+    if st.i >= st.len {
+        return make_lexeme(st, Kind::Eof, String::new(), start);
+    }
+    let c = byte_at(&st.src, st.i);
+    advance(st);
+    // sym s = sym_token st s start; two s = advance st; sym s
+    match c {
+        b'\'' => {
+            // slabob P0-B/P0-G: a lifetime ['a] / ['static]
+            // lexes as an identifier carrying its quote, so
+            // the parser can accept-and-drop lifetimes; a closed
+            // char literal ['a'] / ['{'] / ['\n'] lexes as its
+            // codepoint integer literal.
+            let len = st.len;
+            match scan_char_literal(&st.src.clone(), len, st.i) {
+                Some((code, stop)) => {
+                    st.i = stop;
+                    let text = sub(&st.src, start, stop);
+                    // slabob bob-feed: tag the codepoint so the
+                    // parser can type it [char] (U32) in rattle
+                    // compat; a bare integer lost the type and
+                    // ['\n'.put_to(..)] could not dispatch.
+                    make_lexeme(
+                        st,
+                        Kind::Int_lit(format!("{}char", code)),
+                        text,
+                        start,
+                    )
+                }
+                None => {
+                    if peek_code(st) >= 0
+                        && is_ident_start(peek_code(st) as u8)
+                    {
+                        let mut stop = st.i;
+                        while stop < len
+                            && is_ident_char(byte_at(&st.src, stop))
+                        {
+                            stop += 1;
+                        }
+                        st.i = stop;
+                        let text = sub(&st.src, start, stop);
+                        make_lexeme(
+                            st,
+                            Kind::Ident(text.clone()),
+                            text,
+                            start,
+                        )
+                    } else {
+                        make(st, Kind::Invalid, start)
+                    }
+                }
+            }
+        }
+        b'@' => sym_token(st, Symbol::At, start),
+        b'$' => sym_token(st, Symbol::Dollar, start),
+        b'#' => sym_token(st, Symbol::Hash, start),
+        b'?' => {
+            if peek_code(st) == b'?' as i64 {
+                if peek_at_code(st, 1) == b'=' as i64
+                    && peek_at_code(st, 2) != b'=' as i64
+                {
+                    advance(st);
+                    advance(st);
+                    sym_token(st, Symbol::Question_question_equal, start)
+                } else {
+                    advance(st);
+                    sym_token(st, Symbol::Question_question, start)
+                }
+            } else if peek_code(st) == b'.' as i64
+                && (peek_at_code(st, 1) < 0
+                    || !is_digit(peek_at_code(st, 1) as u8))
+            {
+                advance(st);
+                sym_token(st, Symbol::Question_dot, start)
+            } else {
+                sym_token(st, Symbol::Question_mark, start)
+            }
+        }
+        b'+' => {
+            if peek_code(st) == b'=' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Plus_equal, start)
+            } else {
+                sym_token(st, Symbol::Plus, start)
+            }
+        }
+        b'-' => {
+            if peek_code(st) == b'>' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Arrow, start)
+            } else if peek_code(st) == b'=' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Minus_equal, start)
+            } else {
+                sym_token(st, Symbol::Minus, start)
+            }
+        }
+        b'*' => {
+            if peek_code(st) == b'=' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Asterisk_equal, start)
+            } else {
+                sym_token(st, Symbol::Asterisk, start)
+            }
+        }
+        b'/' => {
+            if peek_code(st) == b'=' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Slash_equal, start)
+            } else {
+                sym_token(st, Symbol::Slash, start)
+            }
+        }
+        b'%' => {
+            if peek_code(st) == b'=' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Percent_equal, start)
+            } else {
+                sym_token(st, Symbol::Percent, start)
+            }
+        }
+        b'=' => {
+            if peek_code(st) == b'>' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Fat_arrow, start)
+            } else if peek_code(st) == b'=' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Equal_equal, start)
+            } else {
+                sym_token(st, Symbol::Equal, start)
+            }
+        }
+        b'&' => {
+            if peek_code(st) == b'=' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Ampersand_equal, start)
+            } else if peek_code(st) == b'&' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Amp_amp, start)
+            } else {
+                sym_token(st, Symbol::Ampersand, start)
+            }
+        }
+        b'^' => {
+            if peek_code(st) == b'=' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Caret_equal, start)
+            } else {
+                sym_token(st, Symbol::Caret, start)
+            }
+        }
+        b'|' => {
+            if peek_code(st) == b'|' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Pipe_pipe, start)
+            } else if peek_code(st) == b'=' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Pipe_equal, start)
+            } else {
+                sym_token(st, Symbol::Pipe, start)
+            }
+        }
+        b'!' => {
+            if peek_code(st) == b'=' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Bang_equal, start)
+            } else {
+                sym_token(st, Symbol::Bang, start)
+            }
+        }
+        b'.' => {
+            if peek_code(st) == b'.' as i64
+                && peek_at_code(st, 1) == b'.' as i64
+            {
+                advance(st);
+                advance(st);
+                sym_token(st, Symbol::Ellipsis, start)
+            } else if peek_code(st) == b'.' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Range, start)
+            } else {
+                sym_token(st, Symbol::Dot, start)
+            }
+        }
+        b',' => sym_token(st, Symbol::Comma, start),
+        b';' => sym_token(st, Symbol::Semicolon, start),
+        b':' => {
+            if peek_code(st) == b':' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Double_colon, start)
+            } else {
+                sym_token(st, Symbol::Colon, start)
+            }
+        }
+        b'(' => sym_token(st, Symbol::L_paren, start),
+        b')' => sym_token(st, Symbol::R_paren, start),
+        b'{' => {
+            if st.interp_depth > 0 {
+                st.interp_depth += 1;
+            }
+            sym_token(st, Symbol::L_brace, start)
+        }
+        b'}' => {
+            if st.interp_depth > 0 {
+                st.interp_depth -= 1;
+                if st.interp_depth == 0 {
+                    st.in_template = true;
+                }
+            }
+            sym_token(st, Symbol::R_brace, start)
+        }
+        b'[' => sym_token(st, Symbol::L_bracket, start),
+        b']' => sym_token(st, Symbol::R_bracket, start),
+        b'<' => {
+            if peek_code(st) == b'<' as i64
+                && peek_at_code(st, 1) == b'=' as i64
+            {
+                advance(st);
+                advance(st);
+                sym_token(st, Symbol::Less_less_equal, start)
+            } else if peek_code(st) == b'<' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Less_less, start)
+            } else if peek_code(st) == b'=' as i64
+                && peek_at_code(st, 1) == b'>' as i64
+            {
+                advance(st);
+                advance(st);
+                sym_token(st, Symbol::Spaceship, start)
+            } else if peek_code(st) == b'=' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Less_equal, start)
+            } else {
+                sym_token(st, Symbol::Less_than, start)
+            }
+        }
+        b'>' => {
+            if peek_code(st) == b'>' as i64
+                && peek_at_code(st, 1) == b'=' as i64
+            {
+                advance(st);
+                advance(st);
+                sym_token(st, Symbol::Greater_greater_equal, start)
+            } else if peek_code(st) == b'>' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Greater_greater, start)
+            } else if peek_code(st) == b'=' as i64 {
+                advance(st);
+                sym_token(st, Symbol::Greater_equal, start)
+            } else {
+                sym_token(st, Symbol::Greater_than, start)
+            }
+        }
+        b'"' => {
+            loop {
+                match peek_code(st) {
+                    -1 => break,
+                    34 => {
+                        // quote
+                        advance(st);
+                        break;
+                    }
+                    92 => {
+                        // backslash
+                        advance(st);
+                        advance(st);
+                    }
+                    _ => advance(st),
+                }
+            }
+            if st.i > start + 1 && byte_at(&st.src, st.i - 1) == b'"' {
+                let text = sub(&st.src, start, st.i);
+                make_lexeme(st, Kind::String_lit(text.clone()), text, start)
+            } else {
+                make(st, Kind::Invalid, start)
+            }
+        }
+        b'`' => {
+            if st.tmpl_sp >= st.tmpl_stack.len() as i64 {
+                make(st, Kind::Invalid, start)
+            } else {
+                st.tmpl_stack[st.tmpl_sp as usize] = st.interp_depth;
+                st.tmpl_sp += 1;
+                st.interp_depth = 0;
+                st.in_template = true;
+                make_lexeme(st, Kind::Template_start, "`".to_string(), start)
+            }
+        }
+        c if is_ident_start(c) => {
+            let len = st.len;
+            let mut stop = st.i;
+            while stop < len && is_ident_char(byte_at(&st.src, stop)) {
+                stop += 1;
+            }
+            // slabob P0-G: byte literals [b'x'] / [b"..."] (the
+            // [b] prefix is never a valid juxtaposition after an
+            // identifier, so this cannot steal a variable).
+            // demo-96: raw strings [r"..."] / [r#"..."#] (and
+            // byte-raw [br#"..."#]); content is re-quoted with
+            // escapes as an ordinary string literal.
+            let raw_prefix: Option<i64> = if stop == start + 1 && c == b'r' {
+                Some(stop)
+            } else if stop == start + 2
+                && c == b'b'
+                && byte_at(&st.src, start + 1) == b'r'
+            {
+                Some(stop)
+            } else {
+                None
+            };
+            let raw_scan: Option<(String, i64)> = match raw_prefix {
+                None => None,
+                Some(q0) => {
+                    let mut q = q0;
+                    while q < len && byte_at(&st.src, q) == b'#' {
+                        q += 1;
+                    }
+                    if q >= len || byte_at(&st.src, q) != b'"' {
+                        None
+                    } else {
+                        let nh = q - q0;
+                        let mut found: Option<(i64, i64)> = None;
+                        let mut i = q + 1;
+                        while i < len {
+                            if byte_at(&st.src, i) == b'"' {
+                                let mut ok = true;
+                                let mut k = nh;
+                                let mut j = i + 1;
+                                while k > 0 {
+                                    if j < len && byte_at(&st.src, j) == b'#' {
+                                        j += 1;
+                                        k -= 1;
+                                    } else {
+                                        ok = false;
+                                        break;
+                                    }
+                                }
+                                if ok {
+                                    found = Some((i, i + 1 + nh));
+                                    break;
+                                } else {
+                                    i += 1;
+                                }
+                            } else {
+                                i += 1;
+                            }
+                        }
+                        match found {
+                            None => None,
+                            Some((content_end, stop2)) => {
+                                let content =
+                                    sub(&st.src, q + 1, content_end);
+                                let mut buf = String::new();
+                                buf.push('"');
+                                for ch in content.chars() {
+                                    match ch {
+                                        '"' => buf.push_str("\\\""),
+                                        '\\' => buf.push_str("\\\\"),
+                                        '\n' => buf.push_str("\\n"),
+                                        '\r' => buf.push_str("\\r"),
+                                        '\t' => buf.push_str("\\t"),
+                                        _ => buf.push(ch),
+                                    }
+                                }
+                                buf.push('"');
+                                Some((buf, stop2))
+                            }
+                        }
+                    }
+                }
+            };
+            match raw_scan {
+                Some((text, stop2)) => {
+                    st.i = stop2;
+                    let lexeme = sub(&st.src, start, stop2);
+                    make_lexeme(st, Kind::String_lit(text), lexeme, start)
+                }
+                None => {
+                    if stop == start + 1
+                        && c == b'b'
+                        && stop < len
+                        && byte_at(&st.src, stop) == b'\''
+                    {
+                        match scan_char_literal(
+                            &st.src.clone(),
+                            len,
+                            stop + 1,
+                        ) {
+                            Some((code, stop2)) if code < 256 => {
+                                st.i = stop2;
+                                let text = sub(&st.src, start, stop2);
+                                make_lexeme(
+                                    st,
+                                    Kind::Int_lit(format!("{}byte", code)),
+                                    text,
+                                    start,
+                                )
+                            }
+                            _ => make(st, Kind::Invalid, start),
+                        }
+                    } else if stop == start + 1
+                        && c == b'b'
+                        && stop < len
+                        && byte_at(&st.src, stop) == b'"'
+                    {
+                        st.i = stop + 1;
+                        loop {
+                            match peek_code(st) {
+                                -1 => break,
+                                34 => {
+                                    advance(st);
+                                    break;
+                                }
+                                92 => {
+                                    advance(st);
+                                    advance(st);
+                                }
+                                _ => advance(st),
+                            }
+                        }
+                        if st.i >= stop + 2
+                            && byte_at(&st.src, st.i - 1) == b'"'
+                        {
+                            let text = sub(&st.src, stop, st.i);
+                            make_lexeme(
+                                st,
+                                Kind::String_lit(text.clone()),
+                                text,
+                                start,
+                            )
+                        } else {
+                            make(st, Kind::Invalid, start)
+                        }
+                    } else {
+                        st.i = stop;
+                        let text = sub(&st.src, start, st.i);
+                        if is_keyword(&text) {
+                            make_lexeme(
+                                st,
+                                Kind::Keyword(text.clone()),
+                                text,
+                                start,
+                            )
+                        } else {
+                            make_lexeme(
+                                st,
+                                Kind::Ident(text.clone()),
+                                text,
+                                start,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        c if is_digit(c) => scan_number(st, start),
+        _ => make(st, Kind::Invalid, start),
+    }
+}
+
+// Advance the [@import] token-path context (see the state
+// field): [@] then [import] arms it, path tokens
+// (identifier / [*] / [/] / [.] / [..] / [-] / [::], the
+// parser's collect set) keep it, anything else (the quoted
+// path, the closing [;], a following declaration) disarms
+// it.
+pub fn next(st: &mut State) -> Token {
+    let tok = next_raw(st);
+    let is_path_token = match &tok.kind {
+        Kind::Ident(_) => true,
+        Kind::Symbol(
+            Symbol::Asterisk
+            | Symbol::Slash
+            | Symbol::Dot
+            | Symbol::Range
+            | Symbol::Minus
+            | Symbol::Double_colon,
+        ) => true,
+        _ => false,
+    };
+    st.import_path = match (st.import_path, &tok.kind) {
+        (_, Kind::Symbol(Symbol::At)) => 1,
+        (1, Kind::Ident(name)) if name == "import" => 2,
+        (2, _) | (3, _) if is_path_token => 3,
+        _ => 0,
+    };
+    tok
+}
+
+pub fn tokenize(src: &str) -> Vec<Token> {
+    let mut st = State {
+        src: src.to_string(),
+        len: src.len() as i64,
+        i: 0,
+        line: 1,
+        line_start: 0,
+        in_template: false,
+        interp_depth: 0,
+        tmpl_stack: [0; 8],
+        tmpl_sp: 0,
+        tok_line: 1,
+        tok_col: 1,
+        import_path: 0,
+    };
+    let mut acc: Vec<Token> = Vec::new();
+    loop {
+        let tok = next(&mut st);
+        let is_eof = tok.kind == Kind::Eof;
+        acc.push(tok);
+        if is_eof {
+            break;
+        }
+    }
+    acc
+}

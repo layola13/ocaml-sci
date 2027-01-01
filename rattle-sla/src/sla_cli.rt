@@ -1,0 +1,5351 @@
+// Transcribed from lib/sla/sla_cli.ml (epoch115) by T2 mechanical converter.
+// Mapping: type names PascalCase (align sla_ast.rt), variant->enum, record->struct,
+// let rec->fn, match->match,
+// Hashtbl->HashMap, Buffer->String, List->Vec iterators, Printf->format!,
+// exception/raise->std::panic::panic_any (payload structs, align sla_error.rt;
+// catch_unwind caveat under --unproved = BEAR question), ref->Box, int/int64->i64,
+// string->String, ^ -> + (String concat), labelled/optional args -> positional
+// (call-site order must match definition order; verify in type phase),
+// Todo = placeholder for unannotated param/return/value types (infer phase),
+// list_cons/list_append/*_shim = helpers to provide (see TODO-RS markers).
+use std::collections::HashMap;
+pub type Todo = ();
+
+// BG CLI tool surface (2026-12-24): the SLA-level commands the
+// referee plugin exposes as [sa sla build-js|build-wasm|build-c|
+// lint|init] (sa_plugin_sla plugin_commands.zig / plugin_cli.zig /
+// plugin_file_lint.zig), which ocaml-sci lacked: its host
+// build-js/build-wasm/build-c were deferred stubs over [.sa] and
+// there was no [sla] namespace, [lint] or [init] at all.
+//
+// The referee routes SLA -> SA/SAB -> host [sa build-js] etc.
+// Here the three backends transpile the SLA AST directly, over a
+// deliberately bounded subset: scalar integer/bool/float/string
+// values, fixed arrays and plain structs (JS/C), functions and
+// impl methods, if/while/for/break/continue, switch, casts,
+// [println]/[print] with [{}] placeholders, [len], [str_eq],
+// [panic].  Target-conditional declarations ([@target-begin]
+// blocks) materialize first: wasm32 for build-wasm, native
+// for build-js/build-c (face7, referee decl_materialize).
+// Every program is then run through the full frontend
+// ([Sla_frontend.compile_to_sa]) on that variant so
+// type/semantic errors are the frontend's; anything outside
+// the subset then raises [Unsupported] loudly -- never a
+// silent miscompile.
+// Generics, enums/match, Vec/Map/Set, closures, borrows, async,
+// externs and @import-ed bodies are outside the subset (the
+// imported/macro call is rejected by name).  [unsafe { ... }] is
+// transparent here: it is only a boundary marker, so the inner
+// block is emitted as-is and anything outside the subset inside
+// it (raw ptr deref, Vec, ...) is still rejected by name.
+//
+// [lint] and [init] mirror the referee semantics and output
+// text (plugin_file_lint.zig / runSlaInitCommand) as closely as
+// the host allows; see the notes at each implementation.
+use crate::sla_ast::*;
+
+// TODO-RS: exception -> panic/Result choice (sla_cli.ml:35)
+pub struct Unsupported(pub String);
+
+// TODO-RS: infer param/return types (sla_cli.ml:37)
+pub fn unsupported(fmt: Todo) -> Todo {
+printf_shim::ksprintf((|s| {std::panic::panic_any((Unsupported(s)))
+                   }), fmt)
+}
+
+pub enum Target {
+    Js(Todo),
+    C,
+    Wasm,
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:42)
+pub fn target_name(__arg: Todo) -> Todo {
+match __arg {
+  Target::Js(_) => {"JS"
+  }
+                 Target::C => {"C"
+                 }
+                            Target::Wasm => {"WASM"
+                            }
+                  }
+}
+
+// Subset value types.  [SInt]/[SFloat] carry the prim so width
+// and signedness survive to each backend's wrap/convert rules.
+pub enum Sty {
+    SVoid,
+    SBool,
+    SInt(crate::sa_types::PrimType),
+    SFloat(crate::sa_types::PrimType),
+    SString,
+    SStruct(String),
+    SArray(Box<Sty>, i64),
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:56)
+pub fn sty_name(__arg: Todo) -> Todo {
+match __arg {
+  Sty::SVoid => {"void"
+  }
+  Sty::SBool => {"bool"
+  }
+  Sty::SInt(p)|Sty::SFloat(p) => {crate::sa_types::prim_type_name(p)
+  }
+  Sty::SString => {"string"
+  }
+  Sty::SStruct(n) => {n
+  }
+  Sty::SArray(e,n) => {format!("[{:}; {:}]", (match e {
+      Sty::SInt(p)|Sty::SFloat(p) => {crate::sa_types::prim_type_name(p)
+      }
+      Sty::SBool => {"bool"
+      }
+                        Sty::SString => {"string"
+                        }
+                                              Sty::SVoid => {"void"
+                                              }
+      Sty::SStruct(s) => {s
+      }
+                       Sty::SArray(_) => {"[..]"
+                       }
+                                                }), n)
+  }
+               }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:67)
+pub fn is_unsigned(__arg: Todo) -> Todo {
+match __arg {
+  crate::sa_types::PrimType::U8|U16|U32|U64 => {true
+  }
+  _ => {false
+  }
+                  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:71)
+pub fn int_bits(p: Todo) -> Todo {
+crate::sa_types::prim_type_bits(p)
+}
+
+pub struct Ctx {
+    pub target: Target,
+    pub funcs: HashMap<String,FuncDecl>,
+    pub generic_funcs: HashMap<String,()>,
+    pub structs: HashMap<String,StructDecl>,
+    pub methods: HashMap<(String, String),(FuncDecl, SelfKind)>,
+    pub consts: HashMap<String,ConstDecl>,
+    pub fresh: i64,
+    pub ret_sty: Sty,
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:84)
+pub fn fresh_id(ctx: Todo) -> Todo {
+ctx.fresh=ctx.fresh+1;
+  ctx.fresh
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:88)
+pub fn sty_of_ty(ctx: Todo, __arg: Todo) -> Todo {
+match __arg {
+  Ty::Prim(crate::sa_types::PrimType::Void) => {Sty::SVoid
+  }
+  Ty::Prim(crate::sa_types::PrimType::I1) => {Sty::SBool
+  }
+  Ty::Prim((crate::sa_types::PrimType::I8|I16|I32|I64|U8|U16|U32|U64/* as */p)) => {
+  }
+                        }
+      Sty::SInt(p)
+  |Ty::Prim((crate::sa_types::PrimType::F32|F64/* as */p))->Sty::SFloat(p)
+  |Ty::Prim(crate::sa_types::PrimType::Ptr)->Sty::SString
+  |Ty::Prim(p)->
+      unsupported("type %s is outside the %s CLI subset", (crate::sa_types::prim_type_name(p)), (target_name(ctx.target)))
+
+  |Ty::Array_ty(elem,n)->
+      let e =sty_of_ty(ctx, elem);
+      (match e {
+       Sty::SArray(_)|Sty::SVoid => {
+           unsupported("nested/void fixed arrays are outside the %s CLI subset", (target_name(ctx.target)))
+
+       }
+       _ => {Sty::SArray(e,n)
+       }
+       })
+
+  |Ty::Struct_ty(name)->
+      if ctx.structs.contains_key(&name) {Sty::SStruct(name)
+      } else{unsupported("struct %s is not declared in this file (imported types are outside the %s CLI subset)", name, (target_name(ctx.target)))
+
+  |Ty::Enum_ty(name)->
+      }
+      unsupported("enum %s is outside the %s CLI subset", name, (target_name(ctx.target)))
+
+  |Ty::Vec_ty(_)->unsupported("Vec<T> is outside the %s CLI subset", (target_name(ctx.target)))
+
+  |Ty::Map_ty(_)->unsupported("HashMap/BTreeMap is outside the %s CLI subset", (target_name(ctx.target)))
+
+  |Ty::Set_ty(_)->unsupported("HashSet/BTreeSet is outside the %s CLI subset", (target_name(ctx.target)))
+
+  |Ty::Closure_ty(_)->unsupported("closures are outside the %s CLI subset", (target_name(ctx.target)))
+
+  |Ty::Slice_ty(_)->unsupported("slices are outside the %s CLI subset", (target_name(ctx.target)))
+
+  |Ty::Box_ty(_)->unsupported("Box<T> is outside the %s CLI subset", (target_name(ctx.target)))
+
+  |Ty::Refcell_ty(_)->unsupported("RefCell<T> is outside the %s CLI subset", (target_name(ctx.target)))
+
+  |Ty::Iter_ty(_)->unsupported("iterators are outside the %s CLI subset", (target_name(ctx.target)))
+
+  |Ty::Ref_ty(_)|Ty::Mut_ref_ty(_)->unsupported("borrow types are outside the %s CLI subset", (target_name(ctx.target)))
+
+  |Ty::Raw_ptr->unsupported("raw ptr is outside the %s CLI subset", (target_name(ctx.target)))
+
+  |Ty::Ty_var(name)->
+      unsupported("generic type parameter %s is outside the %s CLI subset", name, (target_name(ctx.target)))
+
+  |Ty::Generic_ty(name,_)->
+      unsupported("generic type %s<..> is outside the %s CLI subset", name, (target_name(ctx.target)))
+
+  |Ty::Future_ty(_)|Ty::Task_ty(_)|Ty::Rc_ty(_)->
+      unsupported("async/Rc types are outside the %s CLI subset", (target_name(ctx.target)))
+}
+
+// Per-target placement rules, checked on signatures and lets so
+// the rejection names the construct instead of emitting junk.
+// TODO-RS: infer param/return types (sla_cli.ml:145)
+pub fn check_placeable(ctx: Todo, what: Todo, sty: Todo) -> Todo {
+match (ctx.target,sty) {
+  Target::Wasm,(Sty::SString|Sty::SStruct(_)|Sty::SArray(_)) => {
+      unsupported("%s of type %s is outside the WASM CLI subset (only integer/bool/float values; string literals may appear in println)", what, (sty_name(sty)))
+
+  }
+  Target::C,Sty::SArray(_) if what=="parameter"||what=="return value" => {
+      unsupported("array %s is outside the C CLI subset", what)
+  }
+  _ => {()
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:155)
+pub fn build_ctx(target: Todo, prog: Program) -> Todo {
+let ctx =
+    Ctx { target, funcs: HashMap::with_capacity(32 as usize), generic_funcs: HashMap::with_capacity(8 as usize), structs: HashMap::with_capacity(16 as usize), methods: HashMap::with_capacity(16 as usize), consts: HashMap::with_capacity(16 as usize), fresh: 0, ret_sty: Sty::SVoid }
+
+  ;
+  for __x in prog.decls.iter() { (match __arg {
+      Decl::Func(f) => {
+          if f.ftparams!=vec![] {
+            { ctx.generic_funcs.insert(f.fname,()); }
+          } else{{ ctx.funcs.insert(f.fname,f); }
+          }
+      
+      }
+      Decl::Struct(s) => {
+          if s.stparams==vec![] {{ ctx.structs.insert(s.sname,s); }
+          }
+      
+      }
+      Decl::Impl(im) => {
+          for __x in im.imethods.iter() { (|__p0| {
+               if m.ftparams==vec![] {
+                 { ctx.methods.insert((im.itype,m.fname),(m,has_self)); }
+               }
+             })(__x) }
+
+      }
+      Decl::Const(c) => {{ ctx.consts.insert(c.cname,c); }
+      }
+      Decl::Shader(sh) => {
+          // z3 (audit P0-3): the JS/C/WASM subset backends
+// have no shader emission (no GLSL/WGSL/SPIR-V);
+// dropping the declaration silently would claim a
+// complete compile.  Refuse loudly, with span.
+
+
+          unsupported("shader declaration `%s` at %d:%d is outside the %s CLI subset (no GLSL/WGSL/SPIR-V emission; refusing to silently drop it)", sh.shname, sh.shspan.line, sh.shspan.col, (target_name(target)))
+
+      }
+      Decl::Test(_)|Decl::Import(_)|Decl::Enum(_)|Decl::Macro(_)|Decl::Using(_)
+      |Decl::Sublanguage_reg(_)|Decl::Check_hook(_)|Decl::Type_alias(_) => {
+                                                           ()
+      }
+     })(__x) }
+
+              ;
+  ctx
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:198)
+pub fn emitted_funcs(ctx: Todo) -> Todo {
+(|__a0| { let mut __v=__a0.clone(); __v.sort_by(|__x,__y| (|a, b| {compare(a.fname, b.fname)
+                })(__x,__y)); __v },ctx.funcs.iter().fold(vec![],|__acc,(__k,__v)| (|_, f, acc| {if f.is_proto {acc} else{list_cons(f,acc)
+     }
+     })(__k,__v,__acc)))
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:204)
+pub fn emitted_methods(ctx: Todo) -> Todo {
+(|__a0| { let mut __v=__a0.clone(); __v.sort_by(|__x,__y| (|__p0, __p1| {compare((a,b), (c,d))
+                })(__x,__y)); __v },ctx.methods.iter().fold(vec![],|__acc,(__k,__v)| (|__p0, __p1, acc| {
+       if m.is_proto {acc} else{list_cons((ty,name,m,has_self),acc)
+       }
+     })(__k,__v,__acc)))
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:211)
+pub fn check_func_signature(ctx: Todo, f: FuncDecl) -> Todo {
+if f.is_extern&&!(f.is_proto) {
+    unsupported("extern fn %s is outside the %s CLI subset", f.fname, (target_name(ctx.target)))
+                              ;
+  }
+  if f.is_variadic {
+    unsupported("variadic fn %s is outside the %s CLI subset", f.fname, (target_name(ctx.target)))
+                              ;
+  }
+  for __x in f.params.iter() { (|p| {
+       if p.pborrow||p.pref {
+         unsupported("borrow parameter %s of fn %s is outside the %s CLI subset", p.pname, f.fname, (target_name(ctx.target)))
+                                                   ;
+       }
+       check_placeable(ctx, "parameter", (sty_of_ty(ctx, p.pty)))
+     })(__x) }
+
+            ;
+  check_placeable(ctx, "return value", (sty_of_ty(ctx, f.ret_ty)))
+}
+
+// ---- type inference over the subset ----
+pub type Env = Vec<(String, (String, Sty))>;
+
+// TODO-RS: infer param/return types (sla_cli.ml:231)
+pub fn env_lookup(env: Todo, name: Todo) -> Todo {
+env.iter().find(|(__k,_)| *__k==name).map(|(_,__v)| __v.clone())
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:233)
+pub fn promote_int(a: Todo, b: Todo) -> Todo {
+match (a,b) {
+  Sty::SInt(pa),Sty::SInt(pb) => {
+      let ba =int_bits(pa);let bb =int_bits(pb);
+      if ba>bb {Sty::SInt(pa)
+      } else if bb>ba {Sty::SInt(pb)
+      } else if is_unsigned(pa)||is_unsigned(pb) {
+        Sty::SInt((match ba {8 => {crate::sa_types::PrimType::U8
+                            }
+                                             16 => {U16
+                                             }
+                                                         32 => {U32
+                                                         }
+                                                                     _ => {U64
+                                                                     }
+              }))
+      } else{Sty::SInt(pa)
+      }
+  
+  }
+  Sty::SBool,Sty::SInt(_) => {b
+  }
+  Sty::SInt(_),Sty::SBool => {a
+  }
+  _ => {a
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:246)
+pub fn infer(ctx: Todo, env: Env, e: Expr) -> Sty {
+match e.edesc {
+  ExprDesc::Int_lit(_,Some(p)) => {
+      (match p {
+       crate::sa_types::PrimType::I1 => {Sty::SBool
+       }
+       crate::sa_types::PrimType::F32|F64 => {Sty::SFloat(p)
+       }
+       crate::sa_types::PrimType::Ptr|Void|Blob_handle|V128 => {Sty::SInt(crate::sa_types::PrimType::I64)
+       }
+       _ => {Sty::SInt(p)
+       }
+       })
+
+  }
+  ExprDesc::Int_lit(_,None) => {Sty::SInt(crate::sa_types::PrimType::I64)
+  }
+  ExprDesc::Float_lit(_,suf) => {
+      Sty::SFloat((crate::sa_types::PrimType::F64.unwrap_or(suf)))
+  }
+  ExprDesc::String_lit(_) => {Sty::SString
+  }
+  ExprDesc::Bool_lit(_) => {Sty::SBool
+  }
+  ExprDesc::Ident(name) => {
+      (match env_lookup(env, name) {
+       Some((_,sty)) => {sty
+       }
+       None => {
+           (match ctx.consts.get(&name).cloned() {
+            Some(c) => {sty_of_ty(ctx, c.cty)
+            }
+            None => {
+                unsupported("identifier %s is not a local or const in the %s CLI subset", name, (target_name(ctx.target)))
+            }
+            })
+       }
+       })
+
+  }
+  ExprDesc::Call(name,args) => {infer_call(ctx, env, name, args)
+  }
+  ExprDesc::Binary(op,a,b) => {
+      let ta =infer(ctx, env, a);let tb =infer(ctx, env, b);
+      (match op {
+       Binop::And|Binop::Or => {Sty::SBool
+       }
+       Binop::Eq|Binop::Ne|Binop::Lt|Binop::Le|Binop::Gt|Binop::Ge => {Sty::SBool
+       }
+       Binop::Add if ta==Sty::SString&&tb==Sty::SString => {Sty::SString
+       }
+       Binop::Shl|Binop::Shr => {ta
+       }
+       Binop::Add|Binop::Sub|Binop::Mul|Binop::Div|Binop::Rem|Binop::Bit_and|Binop::Bit_or|Binop::Bit_xor => {
+           (match (ta,tb) {
+            Sty::SFloat(crate::sa_types::PrimType::F64),_|_,Sty::SFloat(crate::sa_types::PrimType::F64) => {
+                Sty::SFloat(crate::sa_types::PrimType::F64)
+            }
+            Sty::SFloat(_),_|_,Sty::SFloat(_) => {Sty::SFloat(crate::sa_types::PrimType::F32)
+            }
+            _ => {promote_int(ta, tb)
+            }
+            })
+       }
+       })
+
+  }
+  ExprDesc::Unary(op,a) => {
+      let ta =infer(ctx, env, a);
+      (match op {
+       Unop::Neg => {ta
+       }
+       Unop::Not => {(match ta {Sty::SBool => {Sty::SBool
+                               }
+                                              _ => {ta
+                                              }
+                 })
+       }
+       Unop::Bit_not => {ta
+       }
+       })
+
+  }
+  ExprDesc::If_expr(_,then_b,else_b) => {
+      let tt =infer_block_tail(ctx, env, then_b);
+      (match else_b {
+       None => {Sty::SVoid
+       }
+       Some(eb) => {
+           let te =infer_block_tail(ctx, env, eb);
+           if tt==Sty::SVoid {te} else{tt
+           }
+       }
+       })
+
+  }
+  ExprDesc::Array_lit(elems) => {
+      let elem =
+        match elems {
+        [] => {Sty::SInt(crate::sa_types::PrimType::I64)
+        }
+        Cons(e0,_) => {infer(ctx, env, e0)
+        }
+        }
+      ;
+      Sty::SArray(elem,(elems.len() as i64))
+  }
+  ExprDesc::Array_repeat(v,n) => {Sty::SArray(infer(ctx, env, v),n)
+  }
+  ExprDesc::Index(arr,idx) => {
+      drop((infer(ctx, env, idx)));
+      (match infer(ctx, env, arr) {
+       Sty::SArray(elem,_) => {elem
+       }
+       t => {
+           unsupported("indexing a %s value is outside the %s CLI subset", (sty_name(t)), (target_name(ctx.target)))
+       }
+       })
+
+  }
+  ExprDesc::Struct_lit(name,_fields,_base) => {
+      if ctx.structs.contains_key(&name) {Sty::SStruct(name)
+      } else{unsupported("struct literal %s is not declared in this file", name)
+      }
+  
+  }
+  ExprDesc::Field(recv,field) => {
+      (match infer(ctx, env, recv) {
+       Sty::SStruct(name) => {
+           let s =ctx.structs.get(&name).cloned().unwrap();
+           (match s.sfields.iter().find(|(__k,_)| *__k==field).map(|(_,__v)| __v.clone()) {
+            Some(ty) => {sty_of_ty(ctx, ty)
+            }
+            None => {
+                unsupported("struct %s has no field %s", name, field)
+            }
+            })
+
+       }
+       Sty::SArray(_) if field=="len" => {Sty::SInt(crate::sa_types::PrimType::I64)
+       }
+       Sty::SString if field=="len" => {Sty::SInt(crate::sa_types::PrimType::I64)
+       }
+       t => {
+           unsupported("field access .%s on a %s value is outside the %s CLI subset", field, (sty_name(t)), (target_name(ctx.target)))
+       }
+       })
+
+  }
+  ExprDesc::Method_call(recv,mname,args) => {
+      let tr =infer(ctx, env, recv);
+      (match tr {
+       Sty::SStruct(tyname) => {
+           (match ctx.methods.get(&(tyname,mname)).cloned() {
+            Some((m,_)) => {
+                for __x in args.iter() { (|a| {drop((infer(ctx, env, a)))
+                           })(__x) };
+                sty_of_ty(ctx, m.ret_ty)
+            }
+            None => {
+                unsupported("method %s.%s is not declared in this file", tyname, mname)
+            }
+            })
+
+       }
+       (Sty::SArray(_)|Sty::SString) if mname=="len" => {Sty::SInt(crate::sa_types::PrimType::I64)
+       }
+       t => {
+           unsupported("method call .%s() on a %s value is outside the %s CLI subset", mname, (sty_name(t)), (target_name(ctx.target)))
+       }
+       })
+
+  }
+  ExprDesc::Assoc_call(tyname,mname,args) => {
+      (match ctx.methods.get(&(tyname,mname)).cloned() {
+       Some((m,_)) => {
+           for __x in args.iter() { (|a| {drop((infer(ctx, env, a)))
+                      })(__x) };
+           sty_of_ty(ctx, m.ret_ty)
+       }
+       None => {
+           unsupported("associated call %s::%s is outside the %s CLI subset", tyname, mname, (target_name(ctx.target)))
+       }
+       })
+
+  }
+  ExprDesc::Switch_expr(_,cases) => {
+      fn find(__arg: Todo) -> Todo {match __arg {
+        [] => {Sty::SVoid
+        }
+        Cons(c,rest) => {
+            let t =infer_block_tail(ctx, env, c.sbody);
+            if t==Sty::SVoid {find(rest)} else{t
+            }
+      
+        }
+      }
+      }
+      find(cases)
+  }
+  ExprDesc::Cast(_,ty) => {sty_of_ty(ctx, ty)
+  }
+  ExprDesc::Enum_lit(name,_,_) => {
+      unsupported("enum literal %s::.. is outside the %s CLI subset", name, (target_name(ctx.target)))
+
+  }
+  ExprDesc::Match_expr(_) => {
+      unsupported("match is outside the %s CLI subset", (target_name(ctx.target)))
+
+  }
+  ExprDesc::Ref(_)|ExprDesc::Borrow(_)|ExprDesc::Ref_mut(_) => {
+      unsupported("borrow expressions are outside the %s CLI subset", (target_name(ctx.target)))
+
+  }
+  ExprDesc::Deref(_) => {
+      unsupported("dereference is outside the %s CLI subset", (target_name(ctx.target)))
+
+  }
+  ExprDesc::Try(_) => {
+      unsupported("try (?) propagation is outside the %s CLI subset", (target_name(ctx.target)))
+
+  }
+  ExprDesc::Closure(_)|ExprDesc::Apply(_) => {
+      unsupported("closures are outside the %s CLI subset", (target_name(ctx.target)))
+
+  }
+  ExprDesc::Generic_call(name,_,_) => {
+      unsupported("generic call %s<..> is outside the %s CLI subset", name, (target_name(ctx.target)))
+
+  }
+  ExprDesc::Generic_struct_lit(name,_,_,_) => {
+      unsupported("generic struct literal %s<..> is outside the %s CLI subset", name, (target_name(ctx.target)))
+
+  }
+  ExprDesc::Generic_enum_lit(name,_,_,_) => {
+      unsupported("generic enum literal %s<..> is outside the %s CLI subset", name, (target_name(ctx.target)))
+
+  }
+  ExprDesc::Some_ctor(_)|ExprDesc::None_ctor|ExprDesc::Ok_ctor(_)|ExprDesc::Err_ctor(_) => {
+      unsupported("Option/Result constructors are outside the %s CLI subset", (target_name(ctx.target)))
+
+  }
+  ExprDesc::Unsafe_expr(b) => {infer_block_tail(ctx, env, b)
+  }
+  ExprDesc::Await(_)|ExprDesc::Opt_chain(_)|ExprDesc::Nullish(_)|ExprDesc::Go_spawn(_) => {
+      unsupported("async/optional-chaining expressions are outside the %s CLI subset", (target_name(ctx.target)))
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:395)
+pub fn infer_block_tail(ctx: Todo, env: Todo, b: Block) -> Sty {
+// Lets inside the block extend the env for the tail; other
+// statements do not bind.  Shadowing order matches emission.
+
+
+  let env =
+    b.stmts.iter().fold(env,|__acc,__x| (|env, stmt| {
+         match stmt.sdesc {
+         StmtDesc::Let(name,ty_opt,init)|StmtDesc::Let_const(name,ty_opt,init) => {
+             let sty =
+               match ty_opt {
+               Some(ty) => {sty_of_ty(ctx, ty)
+               }
+               None => {infer(ctx, env, init)
+               }
+               }
+             ;
+             list_cons((name,("",sty)),env)
+         }
+         _ => {env
+         }
+         }
+       })(__acc,__x))
+
+  ;
+  match b.tail {
+  Some(e) => {infer(ctx, env, e)
+  }
+  None => {Sty::SVoid
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:416)
+pub fn infer_call(ctx: Todo, env: Todo, name: Todo, args: Todo) -> Todo {
+match name {
+  "println"|"print" => {
+      for __x in args.iter() { (|a| {drop((infer(ctx, env, a)))
+                 })(__x) };
+      Sty::SVoid
+  }
+  "panic" => {
+      for __x in args.iter() { (|a| {drop((infer(ctx, env, a)))
+                 })(__x) };
+      Sty::SVoid
+  }
+  "len" => {
+      (match args {
+       [a] => {
+           (match infer(ctx, env, a) {
+            Sty::SString|Sty::SArray(_) => {Sty::SInt(crate::sa_types::PrimType::I64)
+            }
+            t => {
+                unsupported("len() of a %s value is outside the %s CLI subset", (sty_name(t)), (target_name(ctx.target)))
+            }
+            })
+
+       }
+       _ => {unsupported("len() takes one argument")
+       }
+       })
+
+  }
+  "str_eq" => {
+      for __x in args.iter() { (|a| {drop((infer(ctx, env, a)))
+                 })(__x) };
+      Sty::SBool
+  }
+  _ => {
+      if ctx.generic_funcs.contains_key(&name) {
+        unsupported("generic fn %s is outside the %s CLI subset", name, (target_name(ctx.target)))
+                                  ;
+      }
+      (match ctx.funcs.get(&name).cloned() {
+       Some(f) => {
+           if f.is_proto {
+             unsupported("extern fn %s is outside the %s CLI subset", name, (target_name(ctx.target)))
+                                       ;
+           }
+           if (args.len() as i64)!=(f.params.len() as i64) {
+             unsupported("call to %s with %d arguments (declared %d)", name, ((args.len() as i64)), ((f.params.len() as i64)))
+                                                        ;
+           }
+           for __x in args.iter() { (|a| {drop((infer(ctx, env, a)))
+                      })(__x) };
+           sty_of_ty(ctx, f.ret_ty)
+       }
+       None => {
+           unsupported("call to %s is outside the %s CLI subset (not a function declared in this file; macros, imports and std surfaces are not transpiled)", name, (target_name(ctx.target)))
+       }
+       })
+  }
+  }
+}
+
+// println/print format splitting: [{}] placeholders in a literal
+// first argument, mirroring the native frontend.  Returns the
+// literal segments (n_args+1 of them) or [None] when the first
+// argument is a plain string value with no format arguments.
+// TODO-RS: infer param/return types (sla_cli.ml:460)
+pub fn split_format(fmt: Todo) -> Todo {
+let n =(fmt.len() as i64);
+  let segs =Box::new(vec![]);let cur =String::with_capacity(32 as usize);
+  fn go(i: Todo) -> Todo {
+    if i>=n {{
+      segs=list_cons(cur.clone(),(*segs));
+      { let mut __v=(*segs).clone(); __v.reverse(); __v }
+    }} else if fmt[i as usize]=='{'&&i+1<n&&fmt[i+1 as usize]=='}' {{
+      segs=list_cons(cur.clone(),(*segs));
+      cur.clear();
+      go((i+2))
+    }} else{{
+      cur.push(fmt[i as usize]);
+      go((i+1))
+    }
+    }
+  }
+  go(0)
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:478)
+pub fn format_parts(ctx: Todo, name: Todo, args: Todo) -> Todo {
+match args {
+  [] => {(vec![""],vec![])
+  }
+  Cons(first,rest) => {
+      (match first.edesc {
+       ExprDesc::String_lit(fmt) => {
+           let segs =split_format(fmt);
+           if (segs.len() as i64)-1!=(rest.len() as i64) {
+             unsupported("%s format has %d placeholders but %d arguments", name, ((segs.len() as i64)-1), ((rest.len() as i64)))
+                                                             ;
+           }
+           (segs,rest)
+       }
+       ExprDesc::Ident(cname) if rest==vec![] => {
+           (match ctx.consts.get(&cname).cloned() {
+            Some(ConstDecl { cvalue: Expr { edesc: ExprDesc::String_lit(fmt), _ }, _ }) => {
+                let segs =split_format(fmt);
+                if (segs.len() as i64)>1 {
+                  unsupported("%s const format has placeholders but no arguments", name)
+                                              ;
+                }
+                (segs,vec![])
+            }
+            _ => {(vec!["", ""],vec![first])
+            }
+            })
+
+       }
+       _ => {
+           if rest!=vec![] {
+             unsupported("%s with format arguments needs a string literal format in the %s CLI subset", name, (target_name(ctx.target)))
+
+                                       ;
+           }
+           (vec!["", ""],vec![first])
+       }
+       })
+  }
+  }
+}
+
+// Integer literal lexeme -> (decimal/hex text without underscores
+// or suffix).
+// TODO-RS: infer param/return types (sla_cli.ml:507)
+pub fn int_lexeme(raw: Todo) -> Todo {
+let s =(raw.split('_').map(|__s| __s.to_string()).collect::<Vec<_>>()).join(&"");
+  let n =(s.len() as i64);
+  fn cut(i: Todo) -> Todo {
+    if i>=n {n
+    } else{
+      let c =s[i as usize];
+      if (c>='0'&&c<='9')||(c>='a'&&c<='f')
+         ||(c>='A'&&c<='F')||c=='x'||c=='X'||c=='b'
+         ||c=='o' {
+
+           cut((i+1))
+      } else{i
+      }
+  
+    }
+  }
+  // suffix starts at the first i/u letter that is not part of a
+// hex digit run; the lexer already validated the lexeme, so a
+// simple scan for the suffix spellings is enough
+
+
+  let is_hex =
+    n>2&&s[0 as usize]=='0'&&(s[1 as usize]=='x'||s[1 as usize]=='X')
+  ;
+  let suffixes =
+    if is_hex {
+      vec!["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "char", "byte"]
+
+    } else{
+      vec!["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", "char", "byte"]
+
+    }
+  ;
+  fn strip(__arg: Todo) -> Todo {match __arg {
+    [] => {s
+    }
+    Cons(suf,rest) => {
+        let m =(suf.len() as i64);
+        if n>m&&s[(n-m) as usize..((n-m)+m) as usize].to_string()==suf {
+          s[0 as usize..(0+(n-m)) as usize].to_string()
+        } else{strip(rest)
+        }
+  
+    }
+  }
+  }
+  drop(cut);
+  strip(suffixes)
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:545)
+pub fn float_lexeme(v: Todo) -> Todo {
+if v!=v {unsupported("NaN float literal is outside the CLI subset");
+  }
+  if v==f64::INFINITY||v==f64::NEG_INFINITY {
+    unsupported("infinite float literal is outside the CLI subset");
+  }
+  let s =format!("{:.17}", v);
+  if s.contains('.')||s.contains('e') {s} else{s+".0"
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:552)
+pub fn escape_string(s: Todo) -> Todo {
+let b =String::with_capacity(((s.len() as i64)+8) as usize);
+  for __c in s.chars() { (|c| {
+       match c {
+       '"' => {b.push_str(&"\\\"")
+       }
+       '\\' => {b.push_str(&"\\\\")
+       }
+       '\n' => {b.push_str(&"\\n")
+       }
+       '\r' => {b.push_str(&"\\r")
+       }
+       '\t' => {b.push_str(&"\\t")
+       }
+       c if (c as i64)<0x20 => {
+           b.push_str(&(format!("\\x{:02x}", ((c as i64)))))
+       }
+       c => {b.push(c)
+       }
+       }
+     })(__c) }
+
+     ;
+  b.clone()
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:568)
+pub fn sanitize(name: Todo) -> Todo {
+name.chars().map(|__c| (|c| {
+       if (c>='a'&&c<='z')||(c>='A'&&c<='Z')
+          ||(c>='0'&&c<='9')||c=='_' {
+
+            c} else{'_'
+            }
+     })(__c)).collect::<String>()
+}
+
+// ================= JS backend =================
+// Numbers are IEEE doubles: 32-bit and narrower integers wrap
+// exactly (|0 / >>>0 / shift pairs), i64/u64 are exact only
+// within 2^53 (documented subset limit), division truncates.
+// TODO-RS: infer param/return types (sla_cli.ml:581)
+pub fn js_wrap(sty: Todo, s: Todo) -> Todo {
+match sty {
+  Sty::SInt(crate::sa_types::PrimType::I32) => {format!("(({:}) | 0)", s)
+  }
+  Sty::SInt(crate::sa_types::PrimType::U32) => {format!("(({:}) >>> 0)", s)
+  }
+  Sty::SInt(crate::sa_types::PrimType::I8) => {format!("((({:}) << 24) >> 24)", s)
+  }
+  Sty::SInt(crate::sa_types::PrimType::I16) => {format!("((({:}) << 16) >> 16)", s)
+  }
+  Sty::SInt(crate::sa_types::PrimType::U8) => {format!("(({:}) & 255)", s)
+  }
+  Sty::SInt(crate::sa_types::PrimType::U16) => {format!("(({:}) & 65535)", s)
+  }
+  Sty::SFloat(crate::sa_types::PrimType::F32) => {format!("Math.fround({:})", s)
+  }
+  Sty::SBool => {format!("!!({:})", s)
+  }
+  _ => {format!("({:})", s)
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:593)
+pub fn js_convert(_ctx: Todo, sty: Todo, s: Todo) -> Todo {
+js_wrap(sty, s)
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:595)
+pub fn js_expr(ctx: Todo, env: Todo, e: Expr) -> String {
+let sty =infer(ctx, env, e);
+  match e.edesc {
+  ExprDesc::Int_lit(raw,_) => {int_lexeme(raw)
+  }
+  ExprDesc::Float_lit(v,_) => {float_lexeme(v)
+  }
+  ExprDesc::String_lit(s) => {"\""+escape_string(s)+"\""
+  }
+  ExprDesc::Bool_lit(b) => {if b {"true"} else{"false"
+  }
+  
+  }
+  ExprDesc::Ident(name) => {
+      (match env_lookup(env, name) {
+       Some((emitted,_)) => {emitted
+       }
+       None => {"v_"+sanitize(name)
+       }
+       })
+
+  }
+  ExprDesc::Call(name,args) => {js_call(ctx, env, name, args)
+  }
+  ExprDesc::Binary(op,a,b) => {
+      let ta =infer(ctx, env, a);let tb =infer(ctx, env, b);
+      let sa =js_expr(ctx, env, a);let sb =js_expr(ctx, env, b);
+      (match op {
+       Binop::And => {format!("({:} && {:})", sa, sb)
+       }
+       Binop::Or => {format!("({:} || {:})", sa, sb)
+       }
+       Binop::Eq|Binop::Ne => {
+           (match (ta,tb) {
+            Sty::SStruct(_),_|Sty::SArray(_),_ => {
+                unsupported("aggregate equality is outside the JS CLI subset")
+            }
+            _ => {
+                format!("({:} {:} {:})", sa, (if op==Binop::Eq {"==="} else{"!=="
+                   }), sb)
+            }
+            })
+
+       }
+       Binop::Lt|Binop::Le|Binop::Gt|Binop::Ge => {
+           let sym =
+             match op {Binop::Lt => {"<"
+                           }
+                                     Binop::Le => {"<="
+                                     }
+                                                  Binop::Gt => {">"
+                                                  }
+                                                              _ => {">="
+                                                              }
+             }
+           ;
+           let (sa,sb) =
+             match (ta,tb) {
+             Sty::SInt(crate::sa_types::PrimType::U32),_|_,Sty::SInt(crate::sa_types::PrimType::U32) => {
+                 (format!("({:} >>> 0)", sa),
+                  format!("({:} >>> 0)", sb))
+
+             }
+             _ => {(sa,sb)
+             }
+             }
+           ;
+           format!("({:} {:} {:})", sa, sym, sb)
+       }
+       Binop::Add if ta==Sty::SString => {
+           format!("({:} + {:})", sa, sb)
+       }
+       Binop::Div => {
+           (match sty {
+            Sty::SFloat(_) => {format!("({:} / {:})", sa, sb)
+            }
+            Sty::SInt(crate::sa_types::PrimType::U32) => {
+                format!("((({:} >>> 0) / ({:} >>> 0)) >>> 0)", sa, sb)
+            }
+            _ => {js_wrap(sty, (format!("Math.trunc({:} / {:})", sa, sb)))
+            }
+            })
+
+       }
+       Binop::Rem => {
+           (match sty {
+            Sty::SFloat(_) => {
+                unsupported("float remainder is outside the JS CLI subset")
+            }
+            Sty::SInt(crate::sa_types::PrimType::U32) => {
+                format!("((({:} >>> 0) % ({:} >>> 0)) >>> 0)", sa, sb)
+            }
+            _ => {js_wrap(sty, (format!("({:} % {:})", sa, sb)))
+            }
+            })
+
+       }
+       Binop::Shl|Binop::Shr => {
+           let sym =if op==Binop::Shl {"<<"} else{">>"
+           }
+                                                     ;
+           let sym =
+             if op==Binop::Shr&&is_unsigned((match ta {Sty::SInt(p) => {p
+                                                       }
+                                                                   _ => {crate::sa_types::PrimType::I64
+                                                                   }
+                                         })) {
+                  ">>>"} else{sym
+                  }
+           ;
+           js_wrap(sty, (format!("({:} {:} {:})", sa, sym, sb)))
+       }
+       Binop::Add|Binop::Sub|Binop::Mul|Binop::Bit_and|Binop::Bit_or|Binop::Bit_xor => {
+           let sym =
+             match op {
+             Binop::Add => {"+"
+             }
+                          Binop::Sub => {"-"
+                          }
+                                       Binop::Mul => {"*"
+                                       }
+             Binop::Bit_and => {"&"
+             }
+                              Binop::Bit_or => {"|"
+                              }
+                                              _ => {"^"
+                                              }
+             }
+           ;
+           js_wrap(sty, (format!("({:} {:} {:})", sa, sym, sb)))
+       }
+       })
+
+  }
+  ExprDesc::Unary(op,a) => {
+      let sa =js_expr(ctx, env, a);
+      (match op {
+       Unop::Neg => {js_wrap(sty, (format!("(-{:})", sa)))
+       }
+       Unop::Not => {
+           (match sty {
+            Sty::SBool => {format!("(!{:})", sa)
+            }
+            _ => {js_wrap(sty, (format!("(~{:})", sa)))
+            }
+            })
+
+       }
+       Unop::Bit_not => {js_wrap(sty, (format!("(~{:})", sa)))
+       }
+       })
+
+  }
+  ExprDesc::If_expr(cond,then_b,else_b) => {
+      let sc =js_expr(ctx, env, cond);
+      (match else_b {
+       Some(eb) if then_b.stmts==vec![]&&eb.stmts==vec![] => {
+           let st =js_block_value(ctx, env, then_b);
+           let se =js_block_value(ctx, env, eb);
+           format!("({:} ? {:} : {:})", sc, st, se)
+       }
+       _ => {
+           if block_has_escape(then_b)
+              ||(match else_b {Some(eb) => {block_has_escape(eb)
+                                    }
+                                                                   None => {false
+                                                                   }
+                  }) {
+
+             unsupported("return/break/continue inside an if-expression block is outside the JS CLI subset")
+                                                             ;
+           }
+           fn body_of(b: Todo) -> Todo {
+             let buf =String::with_capacity(128 as usize);
+             js_block(ctx, env, buf, 1, b, true, ());
+             buf.clone()
+           }
+           (match else_b {
+            Some(eb) => {
+                format!("(() => { if ({:}) {\n{:}} else {\n{:}} })()", sc, (body_of(then_b)), (body_of(eb)))
+
+            }
+            None => {
+                format!("(() => { if ({:}) {\n{:}} })()", sc, (body_of(then_b)))
+            }
+            })
+       }
+       })
+
+  }
+  ExprDesc::Array_lit(elems) => {
+      "["+(elems.iter().map(|__x| (js_expr(ctx, env))(__x)).collect::<Vec<_>>()).join(&", ")+"]"
+  }
+  ExprDesc::Array_repeat(v,n) => {
+      format!("Array({:}).fill({:})", n, (js_expr(ctx, env, v)))
+  }
+  ExprDesc::Index(arr,idx) => {
+      format!("{:}[{:}]", (js_expr(ctx, env, arr)), (js_expr(ctx, env, idx)))
+  }
+  ExprDesc::Struct_lit(_name,fields,base) => {
+      let parts =
+        fields.iter().map(|__x| (|__p0| {
+             format!("{:}: {:}", (sanitize(fname)), (js_expr(ctx, env, fe)))
+           })(__x)).collect::<Vec<_>>()
+
+      ;
+      (match base {
+       None => {"({"+parts.join(&", ")+"})"
+       }
+       Some(b) => {
+           "({"+js_expr(ctx, env, b)+", "
+           +parts.join(&", ")+"})"
+       }
+       })
+
+  }
+  ExprDesc::Field(recv,field) => {
+      (match infer(ctx, env, recv) {
+       Sty::SArray(_)|Sty::SString if field=="len" => {
+           format!("{:}.length", (js_expr(ctx, env, recv)))
+       }
+       _ => {
+           format!("{:}.{:}", (js_expr(ctx, env, recv)), (sanitize(field)))
+       }
+       })
+
+  }
+  ExprDesc::Method_call(recv,mname,args) => {
+      (match infer(ctx, env, recv) {
+       Sty::SStruct(tyname) => {
+           fn m(_: Todo) -> Todo {ctx.methods.get(&(tyname,mname)).cloned().unwrap()}
+           let all =
+             list_cons(js_expr(ctx, env, recv),m.params.iter().zip(args.iter()).map(|(__x,__y)| (|p, a| {
+                     js_convert(ctx, (sty_of_ty(ctx, p.pty)), (js_expr(ctx, env, a)))
+                   })(__x,__y)).collect::<Vec<_>>())
+
+           ;
+           format!("sla_{:}_{:}({:})", (sanitize(tyname)), (sanitize(mname)), (all.join(&", ")))
+
+       }
+       Sty::SArray(_)|Sty::SString => {
+           format!("{:}.length", (js_expr(ctx, env, recv)))
+       }
+       _ => {unsupported("method call outside the JS CLI subset")
+       }
+       })
+
+  }
+  ExprDesc::Assoc_call(tyname,mname,args) => {
+      fn m(_: Todo) -> Todo {ctx.methods.get(&(tyname,mname)).cloned().unwrap()}
+      let all =
+        m.params.iter().zip(args.iter()).map(|(__x,__y)| (|p, a| {
+             js_convert(ctx, (sty_of_ty(ctx, p.pty)), (js_expr(ctx, env, a)))
+           })(__x,__y)).collect::<Vec<_>>()
+
+      ;
+      format!("sla_{:}_{:}({:})", (sanitize(tyname)), (sanitize(mname)), (all.join(&", ")))
+
+  }
+  ExprDesc::Switch_expr(scrut,cases) => {
+      if cases.iter().any(|__x| (|c| {block_has_escape(c.sbody)
+                      })(__x)) {
+        unsupported("return/break/continue inside a switch block is outside the JS CLI subset")
+                                               ;
+      }
+      let buf =String::with_capacity(256 as usize);
+      buf.push_str(&"(() => { switch (");
+      buf.push_str(&(js_expr(ctx, env, scrut)));
+      buf.push_str(&") {\n");
+      for __x in cases.iter() { (|c| {
+           let label =
+             match c.spat {
+             Sty::SInt(raw,neg) => {
+                 "case "+(if neg {"-"} else{""
+                            })+int_lexeme(raw)+":"
+             }
+             Sty::SBool(b) => {"case "+(if b {"true"} else{"false"
+                                     })+":"
+             }
+             SwitchPat::SStr(s) => {"case \""+escape_string(s)+"\":"
+             }
+             SwitchPat::SConst(name,neg) => {
+                 "case "+(if neg {"-"} else{""
+                            })+"v_"
+                 +sanitize(name)+":"
+             }
+             SwitchPat::SEnum(_) => {
+                 unsupported("enum switch arms are outside the JS CLI subset")
+             }
+             SwitchPat::SDefault => {"default:"
+             }
+             }
+           ;
+           buf.push_str(&(label+" {\n"));
+           js_block(ctx, env, buf, 1, c.sbody, true, ());
+           buf.push_str(&"break; }\n")
+         })(__x) }
+
+             ;
+      buf.push_str(&"} })()");
+      buf.clone()
+  }
+  ExprDesc::Unsafe_expr(b) => {
+      // transparent: emit the inner block; an IIFE only when it
+// has statements, and return/break/continue inside would
+// bind to the IIFE, so those are rejected in expression
+// position (statement/tail position emits the block
+// directly and keeps them binding outward).
+
+
+      if b.stmts==vec![] {js_block_value(ctx, env, b)
+      } else if block_has_escape(b) {
+        unsupported("return/break/continue inside an unsafe expression block is outside the JS CLI subset")
+
+      } else{{
+        let buf =String::with_capacity(128 as usize);
+        js_block(ctx, env, buf, 1, b, true, ());
+        format!("(() => {\n{:}})()", (buf.clone()))
+      }
+      }
+  
+  }
+  ExprDesc::Cast(a,ty) => {
+      let target =sty_of_ty(ctx, ty);
+      (match target {
+       Sty::SString|Sty::SStruct(_)|Sty::SArray(_) => {
+           unsupported("cast to %s is outside the JS CLI subset", (sty_name(target)))
+
+       }
+       Sty::SBool => {
+           format!("(({:}) !== 0)", (js_expr(ctx, env, a)))
+       }
+       _ => {js_wrap(target, (js_expr(ctx, env, a)))
+       }
+       })
+
+  }
+  _ => {
+      // infer above already rejected everything else
+
+      unsupported("expression outside the JS CLI subset")
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:803)
+pub fn block_has_escape(b: Block) -> Todo {
+fn stmt_escape(s: Todo) -> Todo {
+    match s.sdesc {
+    StmtDesc::Return(_)|StmtDesc::Break|StmtDesc::Continue => {true
+    }
+    StmtDesc::Block_stmt(inner) => {block_has_escape(inner)
+    }
+    StmtDesc::While(_)|StmtDesc::For(_) => {false// escapes bind to the loop
+
+    }
+    StmtDesc::Let(_,_,e)|StmtDesc::Let_const(_,_,e)|StmtDesc::Expr_stmt(e)|StmtDesc::Place_assign(_,_,e) => {
+        expr_escape(e)
+    }
+    StmtDesc::Defer(e) => {expr_escape(e)
+    }
+    StmtDesc::Handle_fails(_) => {false
+    }
+    StmtDesc::Nullish_assign(_)|StmtDesc::Arena_block(_)|StmtDesc::For_keys(_)|StmtDesc::Using_stmt(_)
+    |StmtDesc::Select_stmt(_) => {
+
+        false
+    }
+    }
+  
+  }
+  fn expr_escape(e: Todo) -> Todo {
+    match e.edesc {
+    ExprDesc::If_expr(_,t,el) => {
+        block_has_escape(t)
+        ||(match el {Some(b) => {block_has_escape(b)
+                          }
+                                                       None => {false
+                                                       }
+            })
+    }
+    ExprDesc::Switch_expr(_,cases) => {
+        cases.iter().any(|__x| (|c| {block_has_escape(c.sbody)
+                     })(__x))
+    }
+    ExprDesc::Unsafe_expr(b) => {block_has_escape(b)
+    }
+    ExprDesc::Binary(_,a,b) => {expr_escape(a)||expr_escape(b)
+    }
+    ExprDesc::Unary(_,a)|ExprDesc::Cast(a,_)|ExprDesc::Index(a,_)|ExprDesc::Field(a,_) => {
+        expr_escape(a)
+    }
+    ExprDesc::Call(_,args) => {args.iter().any(|__x| expr_escape(__x))
+    }
+    _ => {false
+    }
+    }
+  }
+  b.stmts.iter().any(|__x| stmt_escape(__x))
+  ||(match b.tail {Some(e) => {expr_escape(e)
+                        }
+                                                None => {false
+                                                }
+      })
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:833)
+pub fn js_block_value(ctx: Todo, env: Todo, b: Block) -> Todo {
+match b.tail {
+  Some(e) => {js_expr(ctx, env, e)
+  }
+  None => {"undefined"
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:838)
+pub fn js_call(ctx: Todo, env: Todo, name: Todo, args: Todo) -> Todo {
+match name {
+  "println"|"print" => {
+      let (segs,fmt_args) =format_parts(ctx, name, args);
+      let parts =Box::new(vec![]);
+      fn zip(segs: Todo, fmt_args: Todo) -> Todo {
+        match (segs,fmt_args) {
+        [last],[] => {
+            if last!="" {
+              parts=list_cons(("\""+escape_string(last)+"\""),(*parts))
+            }
+        
+        }
+        Cons(seg,rest_segs),Cons(a,rest_args) => {
+            if seg!="" {
+              parts=list_cons(("\""+escape_string(seg)+"\""),(*parts));
+            }
+            parts=list_cons(js_expr(ctx, env, a),(*parts));
+            zip(rest_segs, rest_args)
+        }
+        _ => {()
+        }
+        }
+      }
+      zip(segs, fmt_args);
+      let joined =
+        match { let mut __v=(*parts).clone(); __v.reverse(); __v } {
+        [] => {"\"\""
+        }
+        ps => {ps.join(&" + ")
+        }
+        }
+      ;
+      if name=="println" {format!("console.log({:})", joined)
+      } else{format!("process.stdout.write(String({:}))", joined)
+      }
+  
+  }
+  "panic" => {
+      let msg =
+        match args {
+        [a] => {js_expr(ctx, env, a)
+        }
+        _ => {"\"panic\""
+        }
+        }
+      ;
+      format!("(() => { throw new Error({:}); })()", msg)
+  }
+  "len" => {
+      (match args {
+       [a] => {format!("{:}.length", (js_expr(ctx, env, a)))
+       }
+       _ => {unsupported("len() takes one argument")
+       }
+       })
+
+  }
+  "str_eq" => {
+      (match args {
+       [a, b] => {
+           format!("({:} === {:})", (js_expr(ctx, env, a)), (js_expr(ctx, env, b)))
+
+       }
+       _ => {unsupported("str_eq() takes two arguments")
+       }
+       })
+
+  }
+  _ => {
+      let f =ctx.funcs.get(&name).cloned().unwrap();
+      let all =
+        f.params.iter().zip(args.iter()).map(|(__x,__y)| (|p, a| {
+             js_convert(ctx, (sty_of_ty(ctx, p.pty)), (js_expr(ctx, env, a)))
+           })(__x,__y)).collect::<Vec<_>>()
+
+      ;
+      format!("sla_{:}({:})", (sanitize(name)), (all.join(&", ")))
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:891)
+pub fn js_block(ctx: Todo, env: Todo, buf: Todo, indent: Todo, b: Block, tail_return: Todo, tail_convert: Todo, _unit: ()) -> Todo {
+let pad =' '.to_string().repeat((indent*2) as usize);
+  let env =Box::new(env);
+  for __x in b.stmts.iter() { (|stmt| {
+       env=js_stmt(ctx, (*env), buf, indent, stmt)
+     })(__x) }
+
+           ;
+  (match b.tail {
+   Some(Expr { edesc: ExprDesc::Unsafe_expr(inner), _ }) => {
+       // tail-position unsafe: emit the block directly so
+// return/break/continue inside bind outward
+
+
+       buf.push_str(&(pad+"{\n"));
+       js_block(ctx, (*env), buf, (indent+1), inner, tail_return, tail_convert, ())
+                         ;
+       buf.push_str(&(pad+"}\n"))
+   }
+   Some(e) => {
+       if tail_return {
+         buf.push_str(&(pad+"return "+tail_convert((js_expr(ctx, (*env), e)))+";\n"))
+
+       } else{
+         buf.push_str(&(pad+js_expr(ctx, (*env), e)+";\n"))
+       }
+   
+   }
+   None => {()
+   }
+   })
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:915)
+pub fn js_stmt(ctx: Todo, env: Todo, buf: Todo, indent: Todo, stmt: Todo) -> Todo {
+let pad =' '.to_string().repeat((indent*2) as usize);
+  match stmt.sdesc {
+  StmtDesc::Let(name,ty_opt,init)|StmtDesc::Let_const(name,ty_opt,init) => {
+      let sty =
+        match ty_opt {
+        Some(ty) => {sty_of_ty(ctx, ty)
+        }
+        None => {infer(ctx, env, init)
+        }
+        }
+      ;
+      check_placeable(ctx, "variable", sty);
+      let emitted =
+        format!("v_{:}_{:}", (sanitize(name)), (fresh_id(ctx)))
+      ;
+      buf.push_str(&(format!("{:}let {:} = {:};\n", pad, emitted, (js_convert(ctx, sty, (js_expr(ctx, env, init)))))))
+
+                                                       ;
+      list_cons((name,(emitted,sty)),env)
+  }
+  StmtDesc::Place_assign(place,compound,value) => {
+      let target =js_place(ctx, env, place);
+      let sty =infer(ctx, env, place);
+      let rhs =
+        match compound {
+        None => {js_expr(ctx, env, value)
+        }
+        Some(op) => {
+            js_expr(ctx, env, Expr { edesc: ExprDesc::Binary(op,place,value), espan: stmt.sspan })
+
+        }
+        }
+      ;
+      buf.push_str(&(format!("{:}{:} = {:};\n", pad, target, (js_convert(ctx, sty, rhs)))))
+
+                                    ;
+      env
+  }
+  StmtDesc::Return(None) => {
+      buf.push_str(&(pad+"return;\n"));
+      env
+  }
+  StmtDesc::Return((Some(Expr { edesc: ExprDesc::Unsafe_expr(inner), _ }))) => {
+      buf.push_str(&(pad+"{\n"));
+      js_block(ctx, env, buf, (indent+1), inner, true, (js_convert(ctx, ctx.ret_sty)), ())
+                                                     ;
+      buf.push_str(&(pad+"}\n"));
+      env
+  }
+  StmtDesc::Return((Some(e))) => {
+      buf.push_str(&(pad+"return "
+         +js_convert(ctx, ctx.ret_sty, (js_expr(ctx, env, e)))+";\n"))
+
+                                                                  ;
+      env
+  }
+  StmtDesc::Expr_stmt(e) => {
+      (match e.edesc {
+       ExprDesc::Unsafe_expr(inner) => {
+           // statement-position unsafe: direct block so
+// return/break/continue inside bind outward
+
+
+           buf.push_str(&(pad+"{\n"));
+           js_block(ctx, env, buf, (indent+1), inner, false, ())
+                                  ;
+           buf.push_str(&(pad+"}\n"))
+       }
+       ExprDesc::If_expr(cond,then_b,else_b) => {
+           // statement-position if: emit a real if so return /
+// break / continue inside bind to the function/loop
+
+
+           buf.push_str(&(format!("{:}if ({:}) {\n", pad, (js_expr(ctx, env, cond)))))
+                                                                        ;
+           js_block(ctx, env, buf, (indent+1), then_b, false, ());
+           (match else_b {
+            Some(eb) => {
+                buf.push_str(&(pad+"} else {\n"));
+                js_block(ctx, env, buf, (indent+1), eb, false, ());
+            }
+            None => {()
+            }
+            })
+
+                         ;
+           buf.push_str(&(pad+"}\n"))
+       }
+       ExprDesc::Switch_expr(scrut,cases) => {
+           buf.push_str(&(format!("{:}switch ({:}) {\n", pad, (js_expr(ctx, env, scrut)))))
+
+                                        ;
+           for __x in cases.iter() { (|c| {
+                let label =
+                  match c.spat {
+                  Sty::SInt(raw,neg) => {
+                      "case "+(if neg {"-"} else{""
+                                 })
+                      +int_lexeme(raw)+":"
+                  }
+                  Sty::SBool(b) => {
+                      "case "+(if b {"true"} else{"false"
+                                 })+":"
+                  }
+                  SwitchPat::SStr(str) => {
+                      "case \""+escape_string(str)+"\":"
+                  }
+                  SwitchPat::SConst(name,neg) => {
+                      "case "+(if neg {"-"} else{""
+                                 })+"v_"
+                      +sanitize(name)+":"
+                  }
+                  SwitchPat::SEnum(_) => {
+                      unsupported("enum switch arms are outside the JS CLI subset")
+
+                  }
+                  SwitchPat::SDefault => {"default:"
+                  }
+                  }
+                ;
+                buf.push_str(&(pad+label+" {\n"));
+                js_block(ctx, env, buf, (indent+1), c.sbody, false, ())
+                                       ;
+                buf.push_str(&(pad+"break; }\n"))
+              })(__x) }
+
+                  ;
+           buf.push_str(&(pad+"}\n"))
+       }
+       _ => {
+           buf.push_str(&(pad+js_expr(ctx, env, e)+";\n"))
+       }
+       })
+
+                                                                   ;
+      env
+  }
+  StmtDesc::Block_stmt(inner) => {
+      buf.push_str(&(pad+"{\n"));
+      js_block(ctx, env, buf, (indent+1), inner, false, ());
+      buf.push_str(&(pad+"}\n"));
+      env
+  }
+  StmtDesc::While(cond,body) => {
+      buf.push_str(&(format!("{:}while ({:}) {\n", pad, (js_expr(ctx, env, cond)))))
+                                                                      ;
+      js_block(ctx, env, buf, (indent+1), body, false, ());
+      buf.push_str(&(pad+"}\n"));
+      env
+  }
+  StmtDesc::For(var,start,stop,body) => {
+      let emitted =
+        format!("v_{:}_{:}", (sanitize(var)), (fresh_id(ctx)))
+      ;
+      buf.push_str(&(format!("{:}for (let {:} = {:}; {:} < {:}; {:}++) {\n", pad, emitted, (js_expr(ctx, env, start)), emitted, (js_expr(ctx, env, stop)), emitted)))
+
+                                          ;
+      js_block(ctx, (list_cons((var,(emitted,Sty::SInt(crate::sa_types::PrimType::I64))),env)), buf, (indent+1), body, false, ())
+
+                                                   ;
+      buf.push_str(&(pad+"}\n"));
+      env
+  }
+  StmtDesc::Break => {
+      buf.push_str(&(pad+"break;\n"));
+      env
+  }
+  StmtDesc::Continue => {
+      buf.push_str(&(pad+"continue;\n"));
+      env
+  }
+  StmtDesc::Defer(_) => {
+      unsupported("defer is outside the JS CLI subset (parser desugar should have removed it)")
+
+  }
+  StmtDesc::Nullish_assign(_)|StmtDesc::Arena_block(_)|StmtDesc::For_keys(_)|StmtDesc::Using_stmt(_)
+    |StmtDesc::Select_stmt(_) => {
+
+      unsupported("statement is outside the JS CLI subset")
+  }
+  StmtDesc::Handle_fails(_) => {
+      buf.push_str(&(pad+"/* @handle discharged */\n"));
+      env
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1053)
+pub fn js_place(ctx: Todo, env: Todo, place: Todo) -> Todo {
+match place.edesc {
+  ExprDesc::Ident(name) => {
+      (match env_lookup(env, name) {
+       Some((emitted,_)) => {emitted
+       }
+       None => {unsupported("assignment to unknown name %s", name)
+       }
+       })
+
+  }
+  ExprDesc::Field(recv,field) => {
+      format!("{:}.{:}", (js_expr(ctx, env, recv)), (sanitize(field)))
+  }
+  ExprDesc::Index(arr,idx) => {
+      format!("{:}[{:}]", (js_expr(ctx, env, arr)), (js_expr(ctx, env, idx)))
+  }
+  _ => {unsupported("assignment target outside the JS CLI subset")
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1065)
+pub fn js_function(ctx: Todo, buf: Todo, name: Todo, f: FuncDecl, self_ty: Todo) -> Todo {
+check_func_signature(ctx, f);
+  let ret_sty =sty_of_ty(ctx, f.ret_ty);
+  let env =Box::new(vec![]);
+  let params =Box::new(vec![]);
+  (match self_ty {
+   Some(tyname) => {
+       let emitted ="v_self";
+       params=vec![emitted];
+       env=vec![("self",(emitted,Sty::SStruct(tyname)))]
+   }
+   None => {()
+   }
+   })
+
+                ;
+  for __x in f.params.iter() { (|p| {
+       let emitted ="v_"+sanitize(p.pname);
+       params=(*params)/* @ */vec![emitted];
+       env=list_cons((p.pname,(emitted,sty_of_ty(ctx, p.pty))),(*env))
+     })(__x) }
+
+            ;
+  buf.push_str(&(format!("function {:}({:}) {\n", name, ((*params).join(&", ")))))
+
+                                    ;
+  // Return sites convert through ctx.ret_sty (set here); the
+// body tail is the implicit return.
+
+
+  ctx.ret_sty=ret_sty;
+  js_body(ctx, (*env), buf, f, ret_sty);
+  buf.push_str(&"}\n\n")
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1091)
+pub fn js_body(ctx: Todo, env: Todo, buf: Todo, f: FuncDecl, ret_sty: Todo) -> Todo {
+let env =Box::new(env);
+  for __x in f.body.stmts.iter() { (|stmt| {env=js_stmt(ctx, (*env), buf, 1, stmt)
+     })(__x) }
+
+                ;
+  match f.body.tail {
+  Some(Expr { edesc: ExprDesc::Unsafe_expr(inner), _ }) => {
+      buf.push_str(&"  {\n");
+      js_block(ctx, (*env), buf, 2, inner, (ret_sty!=Sty::SVoid), (js_convert(ctx, ret_sty)), ())
+
+                                                 ;
+      buf.push_str(&"  }\n")
+  }
+  Some(e) => {
+      if ret_sty==Sty::SVoid {
+        buf.push_str(&("  "+js_expr(ctx, (*env), e)+";\n"))
+      } else{
+        buf.push_str(&("  return "+js_convert(ctx, ret_sty, (js_expr(ctx, (*env), e)))
+           +";\n"))
+
+      }
+  
+  }
+  None => {()
+  }
+  }
+}
+
+// ================= C backend =================
+// Portable C11 for the scalar/string/struct subset; an
+// if/switch expression with statements uses a GNU statement
+// expression (gcc/clang), the tail-only form a plain ternary.
+// Signed narrow arithmetic goes through the unsigned type of
+// the same width so overflow wraps instead of invoking UB.
+// TODO-RS: infer param/return types (sla_cli.ml:1119)
+pub fn c_type(__arg: Todo) -> Todo {
+match __arg {
+  Sty::SVoid => {"void"
+  }
+  Sty::SBool => {"bool"
+  }
+  Sty::SInt(crate::sa_types::PrimType::I8) => {"int8_t"
+  }
+  Sty::SInt(crate::sa_types::PrimType::I16) => {"int16_t"
+  }
+  Sty::SInt(crate::sa_types::PrimType::I32) => {"int32_t"
+  }
+  Sty::SInt(crate::sa_types::PrimType::I64) => {"int64_t"
+  }
+  Sty::SInt(crate::sa_types::PrimType::U8) => {"uint8_t"
+  }
+  Sty::SInt(crate::sa_types::PrimType::U16) => {"uint16_t"
+  }
+  Sty::SInt(crate::sa_types::PrimType::U32) => {"uint32_t"
+  }
+  Sty::SInt(crate::sa_types::PrimType::U64) => {"uint64_t"
+  }
+  Sty::SInt(_) => {"int64_t"
+  }
+  Sty::SFloat(crate::sa_types::PrimType::F32) => {"float"
+  }
+  Sty::SFloat(_) => {"double"
+  }
+  Sty::SString => {"const char *"
+  }
+  Sty::SStruct(name) => {"struct "+sanitize(name)
+  }
+  Sty::SArray(elem,_) => {c_type(elem)
+  }
+                 }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1137)
+pub fn c_unsigned_type(__arg: Todo) -> Todo {
+match __arg {
+  crate::sa_types::PrimType::I8|U8 => {"uint8_t"
+  }
+  crate::sa_types::PrimType::I16|U16 => {"uint16_t"
+  }
+  crate::sa_types::PrimType::I32|U32 => {"uint32_t"
+  }
+  _ => {"uint64_t"
+  }
+                      }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1143)
+pub fn c_convert(sty: Todo, s: Todo) -> Todo {
+match sty {
+  Sty::SVoid|Sty::SStruct(_)|Sty::SArray(_) => {s
+  }
+  Sty::SBool => {format!("(({:}) != 0)", s)
+  }
+  _ => {format!("(({:})({:}))", (c_type(sty)), s)
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1149)
+pub fn c_int_literal(raw: Todo, sty: Todo) -> Todo {
+let lex =int_lexeme(raw);
+  match sty {
+  Sty::SInt(p) if is_unsigned(p)&&int_bits(p)==64 => {lex+"ULL"
+  }
+  Sty::SInt(crate::sa_types::PrimType::I64) => {lex+"LL"
+  }
+  _ => {
+      // decimal literal too wide for C int gets LL so the value
+// survives on 32-bit-int hosts
+
+
+      (match lex.parse::<i64>().ok() {
+       Some(v) if v>2147483647i64 => {lex+"LL"
+       }
+       _ => {lex
+       }
+       })
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1161)
+pub fn c_expr(ctx: Todo, env: Todo, e: Expr) -> String {
+let sty =infer(ctx, env, e);
+  match e.edesc {
+  ExprDesc::Int_lit(raw,_) => {c_int_literal(raw, sty)
+  }
+  ExprDesc::Float_lit(v,_) => {float_lexeme(v)
+  }
+  ExprDesc::String_lit(s) => {"\""+escape_string(s)+"\""
+  }
+  ExprDesc::Bool_lit(b) => {if b {"true"} else{"false"
+  }
+  
+  }
+  ExprDesc::Ident(name) => {
+      (match env_lookup(env, name) {
+       Some((emitted,_)) => {emitted
+       }
+       None => {"v_"+sanitize(name)
+       }
+       })
+
+  }
+  ExprDesc::Call(name,args) => {c_call(ctx, env, name, args)
+  }
+  ExprDesc::Binary(op,a,b) => {
+      let ta =infer(ctx, env, a);let tb =infer(ctx, env, b);
+      let sa =c_expr(ctx, env, a);let sb =c_expr(ctx, env, b);
+      (match op {
+       Binop::And => {format!("({:} && {:})", sa, sb)
+       }
+       Binop::Or => {format!("({:} || {:})", sa, sb)
+       }
+       Binop::Eq|Binop::Ne => {
+           (match (ta,tb) {
+            Sty::SString,Sty::SString => {
+                format!("(strcmp({:}, {:}) {:} 0)", sa, sb, (if op==Binop::Eq {"=="} else{"!="
+                   }))
+
+            }
+            Sty::SStruct(_),_|Sty::SArray(_),_ => {
+                unsupported("aggregate equality is outside the C CLI subset")
+            }
+            _ => {
+                format!("({:} {:} {:})", sa, (if op==Binop::Eq {"=="} else{"!="
+                   }), sb)
+            }
+            })
+
+       }
+       Binop::Lt|Binop::Le|Binop::Gt|Binop::Ge => {
+           if ta==Sty::SString {
+             unsupported("string ordering is outside the C CLI subset");
+           }
+           let sym =
+             match op {Binop::Lt => {"<"
+                           }
+                                     Binop::Le => {"<="
+                                     }
+                                                  Binop::Gt => {">"
+                                                  }
+                                                              _ => {">="
+                                                              }
+             }
+           ;
+           format!("({:} {:} {:})", sa, sym, sb)
+       }
+       Binop::Add if ta==Sty::SString => {
+           unsupported("string concatenation is outside the C CLI subset (use println format placeholders)")
+
+       }
+       Binop::Shl|Binop::Shr => {
+           let sym =if op==Binop::Shl {"<<"} else{">>"
+           }
+                                                     ;
+           c_convert(sty, (format!("({:} {:} {:})", sa, sym, sb)))
+       }
+       Binop::Add|Binop::Sub|Binop::Mul|Binop::Div|Binop::Rem|Binop::Bit_and|Binop::Bit_or|Binop::Bit_xor => {
+           let sym =
+             match op {
+             Binop::Add => {"+"
+             }
+                          Binop::Sub => {"-"
+                          }
+                                       Binop::Mul => {"*"
+                                       }
+                                                    Binop::Div => {"/"
+                                                    }
+             Binop::Rem => {"%"
+             }
+                          Binop::Bit_and => {"&"
+                          }
+                                           Binop::Bit_or => {"|"
+                                           }
+                                                           _ => {"^"
+                                                           }
+             }
+           ;
+           (match sty {
+            Sty::SFloat(_) if op==Binop::Rem => {
+                unsupported("float remainder is outside the C CLI subset")
+            }
+            Sty::SInt(p) if !((is_unsigned(p)))
+                          &&(op==Binop::Add||op==Binop::Sub||op==Binop::Mul) => {
+
+                let u =c_unsigned_type(p);
+                format!("(({:})(({:})({:}) {:} ({:})({:})))", (c_type(sty)), u, sa, sym, u, sb)
+
+            }
+            _ => {c_convert(sty, (format!("({:} {:} {:})", sa, sym, sb)))
+            }
+            })
+       }
+       })
+
+  }
+  ExprDesc::Unary(op,a) => {
+      let sa =c_expr(ctx, env, a);
+      (match op {
+       Unop::Neg => {
+           (match sty {
+            Sty::SInt(p) if !((is_unsigned(p))) => {
+                format!("(({:})(-({:})({:})))", (c_type(sty)), (c_unsigned_type(p)), sa)
+
+            }
+            _ => {c_convert(sty, (format!("(-{:})", sa)))
+            }
+            })
+
+       }
+       Unop::Not => {
+           (match sty {
+            Sty::SBool => {format!("(!{:})", sa)
+            }
+            _ => {c_convert(sty, (format!("(~{:})", sa)))
+            }
+            })
+
+       }
+       Unop::Bit_not => {c_convert(sty, (format!("(~{:})", sa)))
+       }
+       })
+
+  }
+  ExprDesc::If_expr(cond,then_b,else_b) => {
+      let sc =c_expr(ctx, env, cond);
+      (match else_b {
+       Some(eb) if then_b.stmts==vec![]&&eb.stmts==vec![] => {
+           format!("({:} ? {:} : {:})", sc, (c_block_value(ctx, env, then_b)), (c_block_value(ctx, env, eb)))
+
+       }
+       _ => {
+           if sty==Sty::SVoid {
+             unsupported("void if-expression in value position is outside the C CLI subset")
+                                           ;
+           }
+           let buf =String::with_capacity(128 as usize);
+           buf.push_str(&"({ ");
+           let result =
+             format!("sla_r_{:}", (fresh_id(ctx)))
+           ;
+           buf.push_str(&(format!("{:} {:}; if ({:}) {\n", (c_type(sty)), result, sc)))
+                                                                         ;
+           c_block_assign(ctx, env, buf, 1, then_b, result);
+           (match else_b {
+            Some(eb) => {
+                buf.push_str(&"} else {\n");
+                c_block_assign(ctx, env, buf, 1, eb, result)
+            }
+            None => {()
+            }
+            })
+
+                         ;
+           buf.push_str(&(format!("} {:}; })", result)))
+                                               ;
+           buf.clone()
+       }
+       })
+
+  }
+  ExprDesc::Array_lit(elems) => {
+      // only valid as a let initialiser; c_stmt special-cases it,
+// other positions are rejected there by type placement
+
+
+      "{"+(elems.iter().map(|__x| (c_expr(ctx, env))(__x)).collect::<Vec<_>>()).join(&", ")+"}"
+  }
+  ExprDesc::Array_repeat(v,n) => {
+      let sv =c_expr(ctx, env, v);
+      "{"+((0..n).map(|__i| (|_| {sv
+                                             })(__i)).collect::<Vec<_>>()).join(&", ")+"}"
+  }
+  ExprDesc::Index(arr,idx) => {
+      format!("{:}[{:}]", (c_expr(ctx, env, arr)), (c_expr(ctx, env, idx)))
+  }
+  ExprDesc::Struct_lit(name,fields,base) => {
+      (match base {
+       Some(_) => {
+           unsupported("struct update (..base) is outside the C CLI subset")
+       }
+       None => {
+           let parts =
+             fields.iter().map(|__x| (|__p0| {
+                  format!(".{:} = {:}", (sanitize(fname)), (c_expr(ctx, env, fe)))
+                })(__x)).collect::<Vec<_>>()
+
+           ;
+           format!("((struct {:}){{:}})", (sanitize(name)), (parts.join(&", ")))
+       }
+       })
+
+  }
+  ExprDesc::Field(recv,field) => {
+      (match infer(ctx, env, recv) {
+       Sty::SArray(_,n) if field=="len" => {n.to_string()+"LL"
+       }
+       Sty::SString if field=="len" => {
+           format!("((int64_t)strlen({:}))", (c_expr(ctx, env, recv)))
+       }
+       _ => {
+           format!("{:}.{:}", (c_expr(ctx, env, recv)), (sanitize(field)))
+       }
+       })
+
+  }
+  ExprDesc::Method_call(recv,mname,args) => {
+      (match infer(ctx, env, recv) {
+       Sty::SStruct(tyname) => {
+           fn m(_: Todo) -> Todo {ctx.methods.get(&(tyname,mname)).cloned().unwrap()}
+           let all =
+             list_cons(c_expr(ctx, env, recv),m.params.iter().zip(args.iter()).map(|(__x,__y)| (|p, a| {
+                     c_convert((sty_of_ty(ctx, p.pty)), (c_expr(ctx, env, a)))
+                   })(__x,__y)).collect::<Vec<_>>())
+
+           ;
+           format!("sla_{:}_{:}({:})", (sanitize(tyname)), (sanitize(mname)), (all.join(&", ")))
+
+       }
+       Sty::SArray(_,n) => {n.to_string()+"LL"
+       }
+       Sty::SString => {
+           format!("((int64_t)strlen({:}))", (c_expr(ctx, env, recv)))
+       }
+       _ => {unsupported("method call outside the C CLI subset")
+       }
+       })
+
+  }
+  ExprDesc::Assoc_call(tyname,mname,args) => {
+      fn m(_: Todo) -> Todo {ctx.methods.get(&(tyname,mname)).cloned().unwrap()}
+      let all =
+        m.params.iter().zip(args.iter()).map(|(__x,__y)| (|p, a| {
+             c_convert((sty_of_ty(ctx, p.pty)), (c_expr(ctx, env, a)))
+           })(__x,__y)).collect::<Vec<_>>()
+
+      ;
+      format!("sla_{:}_{:}({:})", (sanitize(tyname)), (sanitize(mname)), (all.join(&", ")))
+
+  }
+  ExprDesc::Switch_expr(scrut,cases) => {
+      if sty==Sty::SVoid {
+        unsupported("void switch in value position is outside the C CLI subset")
+                            ;
+      }
+      let buf =String::with_capacity(256 as usize);
+      let result =format!("sla_r_{:}", (fresh_id(ctx)));
+      buf.push_str(&(format!("({ {:} {:}; switch ({:}) {\n", (c_type(sty)), result, (c_expr(ctx, env, scrut)))))
+
+                                  ;
+      for __x in cases.iter() { (|c| {
+           let label =
+             match c.spat {
+             Sty::SInt(raw,neg) => {
+                 "case "+(if neg {"-"} else{""
+                            })+int_lexeme(raw)+":"
+             }
+             Sty::SBool(b) => {"case "+(if b {"1"} else{"0"
+                                     })+":"
+             }
+             SwitchPat::SConst(name,neg) => {
+                 "case "+(if neg {"-"} else{""
+                            })+"v_"
+                 +sanitize(name)+":"
+             }
+             SwitchPat::SStr(_) => {
+                 unsupported("string switch arms are outside the C CLI subset")
+             }
+             SwitchPat::SEnum(_) => {
+                 unsupported("enum switch arms are outside the C CLI subset")
+             }
+             SwitchPat::SDefault => {"default:"
+             }
+             }
+           ;
+           buf.push_str(&(label+" {\n"));
+           c_block_assign(ctx, env, buf, 1, c.sbody, result);
+           buf.push_str(&"break; }\n")
+         })(__x) }
+
+             ;
+      buf.push_str(&(format!("} {:}; })", result)));
+      buf.clone()
+  }
+  ExprDesc::Unsafe_expr(b) => {
+      // transparent: statement-expression over the inner block
+// (return/break/continue inside bind outward in C); a
+// statement-free block is just its tail value.
+
+
+      if b.stmts==vec![] {c_block_value(ctx, env, b)
+      } else if sty==Sty::SVoid {{
+        let buf =String::with_capacity(128 as usize);
+        buf.push_str(&"({ ");
+        c_block(ctx, env, buf, 1, b);
+        buf.push_str(&"(void)0; })");
+        buf.clone()
+      }} else{{
+        let buf =String::with_capacity(128 as usize);
+        let result =format!("sla_r_{:}", (fresh_id(ctx)));
+        buf.push_str(&(format!("({ {:} {:};\n", (c_type(sty)), result)))
+                                                            ;
+        c_block_assign(ctx, env, buf, 1, b, result);
+        buf.push_str(&(format!("{:}; })", result)));
+        buf.clone()
+      }
+      }
+  
+  }
+  ExprDesc::Cast(a,ty) => {
+      let target =sty_of_ty(ctx, ty);
+      (match target {
+       Sty::SString|Sty::SStruct(_)|Sty::SArray(_) => {
+           unsupported("cast to %s is outside the C CLI subset", (sty_name(target)))
+
+       }
+       _ => {c_convert(target, (c_expr(ctx, env, a)))
+       }
+       })
+
+  }
+  _ => {unsupported("expression outside the C CLI subset")
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1374)
+pub fn c_block_value(ctx: Todo, env: Todo, b: Block) -> Todo {
+match b.tail {
+  Some(e) => {c_expr(ctx, env, e)
+  }
+  None => {"0"
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1379)
+pub fn c_block_assign(ctx: Todo, env: Todo, buf: Todo, indent: Todo, b: Block, result: Todo) -> Todo {
+let env =Box::new(env);
+  for __x in b.stmts.iter() { (|stmt| {env=c_stmt(ctx, (*env), buf, indent, stmt)
+             })(__x) };
+  match b.tail {
+  Some(Expr { edesc: ExprDesc::Unsafe_expr(inner), _ }) => {
+      buf.push_str(&(' '.to_string().repeat((indent*2) as usize)+"{\n"))
+                                              ;
+      c_block_assign(ctx, (*env), buf, (indent+1), inner, result);
+      buf.push_str(&(' '.to_string().repeat((indent*2) as usize)+"}\n"))
+  }
+  Some(e) => {
+      buf.push_str(&(format!("{:}{:} = {:};\n", (' '.to_string().repeat((indent*2) as usize)), result, (c_expr(ctx, (*env), e)))))
+
+  }
+  None => {()
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1394)
+pub fn c_call(ctx: Todo, env: Todo, name: Todo, args: Todo) -> Todo {
+match name {
+  "println"|"print" => {
+      let (segs,fmt_args) =format_parts(ctx, name, args);
+      let fmt =String::with_capacity(64 as usize);
+      let c_args =Box::new(vec![]);
+      fn zip(segs: Todo, fmt_args: Todo) -> Todo {
+        match (segs,fmt_args) {
+        [last],[] => {fmt.push_str(&(c_escape_percent(last)))
+        }
+        Cons(seg,rest_segs),Cons(a,rest_args) => {
+            fmt.push_str(&(c_escape_percent(seg)));
+            let ta =infer(ctx, env, a);
+            let sa =c_expr(ctx, env, a);
+            (match ta {
+             Sty::SInt(p) if is_unsigned(p) => {
+                 fmt.push_str(&"%llu");
+                 c_args=list_cons(format!("((unsigned long long)({:}))", sa),(*c_args))
+
+             }
+             Sty::SInt(_) => {
+                 fmt.push_str(&"%lld");
+                 c_args=list_cons(format!("((long long)({:}))", sa),(*c_args))
+             }
+             Sty::SBool => {
+                 fmt.push_str(&"%s");
+                 c_args=list_cons(format!("(({:}) ? \"true\" : \"false\")", sa),(*c_args))
+
+             }
+             Sty::SFloat(_) => {
+                 fmt.push_str(&"%g");
+                 c_args=list_cons(format!("((double)({:}))", sa),(*c_args))
+             }
+             Sty::SString => {
+                 fmt.push_str(&"%s");
+                 c_args=list_cons(sa,(*c_args))
+             }
+             t => {
+                 unsupported("println of a %s value is outside the C CLI subset", (sty_name(t)))
+             }
+             })
+
+                                                   ;
+            zip(rest_segs, rest_args)
+        }
+        _ => {()
+        }
+        }
+      }
+      zip(segs, fmt_args);
+      if name=="println" {fmt.push('\n');
+      }
+      let all =
+        list_cons(("\""+escape_string((fmt.clone()))+"\""),{ let mut __v=(*c_args).clone(); __v.reverse(); __v })
+
+      ;
+      format!("printf({:})", (all.join(&", ")))
+  }
+  "panic" => {
+      let msg =
+        match args {
+        [a] => {c_expr(ctx, env, a)
+        }
+        _ => {"\"panic\""
+        }
+        }
+      ;
+      format!("sla_panic({:})", msg)
+  }
+  "len" => {
+      (match args {
+       [a] => {
+           (match infer(ctx, env, a) {
+            Sty::SArray(_,n) => {n.to_string()+"LL"
+            }
+            _ => {
+                format!("((int64_t)strlen({:}))", (c_expr(ctx, env, a)))
+            }
+            })
+
+       }
+       _ => {unsupported("len() takes one argument")
+       }
+       })
+
+  }
+  "str_eq" => {
+      (match args {
+       [a, b] => {
+           format!("(strcmp({:}, {:}) == 0)", (c_expr(ctx, env, a)), (c_expr(ctx, env, b)))
+
+       }
+       _ => {unsupported("str_eq() takes two arguments")
+       }
+       })
+
+  }
+  _ => {
+      let f =ctx.funcs.get(&name).cloned().unwrap();
+      let all =
+        f.params.iter().zip(args.iter()).map(|(__x,__y)| (|p, a| {
+             c_convert((sty_of_ty(ctx, p.pty)), (c_expr(ctx, env, a)))
+           })(__x,__y)).collect::<Vec<_>>()
+
+      ;
+      format!("sla_{:}({:})", (sanitize(name)), (all.join(&", ")))
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1470)
+pub fn c_escape_percent(s: Todo) -> Todo {
+(s.split('%').map(|__s| __s.to_string()).collect::<Vec<_>>()).join(&"%%")
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1473)
+pub fn c_block(ctx: Todo, env: Todo, buf: Todo, indent: Todo, b: Block) -> Todo {
+let env =Box::new(env);
+  for __x in b.stmts.iter() { (|stmt| {env=c_stmt(ctx, (*env), buf, indent, stmt)
+             })(__x) };
+  match b.tail {
+  Some(Expr { edesc: ExprDesc::Unsafe_expr(inner), _ }) => {
+      buf.push_str(&(' '.to_string().repeat((indent*2) as usize)+"{\n"))
+                                              ;
+      c_block(ctx, (*env), buf, (indent+1), inner);
+      buf.push_str(&(' '.to_string().repeat((indent*2) as usize)+"}\n"))
+  }
+  Some(e) => {
+      // tail in statement position: a discarded value
+
+      buf.push_str(&(' '.to_string().repeat((indent*2) as usize)+"(void)("+c_expr(ctx, (*env), e)
+         +");\n"))
+
+  }
+  None => {()
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1489)
+pub fn c_stmt(ctx: Todo, env: Todo, buf: Todo, indent: Todo, stmt: Todo) -> Todo {
+let pad =' '.to_string().repeat((indent*2) as usize);
+  match stmt.sdesc {
+  StmtDesc::Let(name,ty_opt,init)|StmtDesc::Let_const(name,ty_opt,init) => {
+      let sty =
+        match ty_opt {
+        Some(ty) => {sty_of_ty(ctx, ty)
+        }
+        None => {infer(ctx, env, init)
+        }
+        }
+      ;
+      check_placeable(ctx, "variable", sty);
+      let emitted =
+        format!("v_{:}_{:}", (sanitize(name)), (fresh_id(ctx)))
+      ;
+      (match sty {
+       Sty::SArray(elem,n) => {
+           (match init.edesc {
+            ExprDesc::Array_lit(_)|ExprDesc::Array_repeat(_) => {
+                buf.push_str(&(format!("{:}{:} {:}[{:}] = {:};\n", pad, (c_type(elem)), emitted, n, (c_expr(ctx, env, init)))))
+
+            }
+            ExprDesc::Unsafe_expr(Block { stmts: [], tail: Some(inner) }) => {
+                (match inner.edesc {
+                 ExprDesc::Array_lit(_)|ExprDesc::Array_repeat(_) => {
+                     buf.push_str(&(format!("{:}{:} {:}[{:}] = {:};\n", pad, (c_type(elem)), emitted, n, (c_expr(ctx, env, inner)))))
+
+                 }
+                 _ => {
+                     unsupported("array let from a non-literal is outside the C CLI subset")
+                 }
+                 })
+
+            }
+            _ => {
+                unsupported("array let from a non-literal is outside the C CLI subset")
+            }
+            })
+
+       }
+       _ => {
+           buf.push_str(&(format!("{:}{:} {:} = {:};\n", pad, (c_type(sty)), emitted, (c_convert(sty, (c_expr(ctx, env, init)))))))
+       }
+       })
+
+                                                       ;
+      list_cons((name,(emitted,sty)),env)
+  }
+  StmtDesc::Place_assign(place,compound,value) => {
+      let target =c_place(ctx, env, place);
+      let sty =infer(ctx, env, place);
+      (match sty {
+       Sty::SArray(_) => {
+           unsupported("whole-array assignment is outside the C CLI subset")
+       }
+       _ => {()
+       }
+       })
+
+                 ;
+      let rhs =
+        match compound {
+        None => {c_expr(ctx, env, value)
+        }
+        Some(op) => {
+            c_expr(ctx, env, Expr { edesc: ExprDesc::Binary(op,place,value), espan: stmt.sspan })
+
+        }
+        }
+      ;
+      buf.push_str(&(format!("{:}{:} = {:};\n", pad, target, (c_convert(sty, rhs)))))
+                                                                      ;
+      env
+  }
+  StmtDesc::Return(None) => {
+      buf.push_str(&(pad+"return;\n"));
+      env
+  }
+  StmtDesc::Return((Some(e))) => {
+      buf.push_str(&(pad+"return "
+         +c_convert(ctx.ret_sty, (c_expr(ctx, env, e)))+";\n"))
+
+                                                            ;
+      env
+  }
+  StmtDesc::Expr_stmt(e) => {
+      (match e.edesc {
+       ExprDesc::Unsafe_expr(inner) => {
+           buf.push_str(&(pad+"{\n"));
+           c_block(ctx, env, buf, (indent+1), inner);
+           buf.push_str(&(pad+"}\n"))
+       }
+       ExprDesc::If_expr(cond,then_b,else_b) if infer(ctx, env, e)==Sty::SVoid => {
+           buf.push_str(&(format!("{:}if ({:}) {\n", pad, (c_expr(ctx, env, cond)))))
+                                                                       ;
+           c_block(ctx, env, buf, (indent+1), then_b);
+           (match else_b {
+            Some(eb) => {
+                buf.push_str(&(pad+"} else {\n"));
+                c_block(ctx, env, buf, (indent+1), eb)
+            }
+            None => {()
+            }
+            })
+
+                         ;
+           buf.push_str(&(pad+"}\n"))
+       }
+       ExprDesc::Switch_expr(scrut,cases) => {
+           buf.push_str(&(format!("{:}switch ({:}) {\n", pad, (c_expr(ctx, env, scrut)))))
+
+                                       ;
+           for __x in cases.iter() { (|c| {
+                let label =
+                  match c.spat {
+                  Sty::SInt(raw,neg) => {
+                      "case "+(if neg {"-"} else{""
+                                 })
+                      +int_lexeme(raw)+":"
+                  }
+                  Sty::SBool(b) => {"case "+(if b {"1"} else{"0"
+                                          })+":"
+                  }
+                  SwitchPat::SConst(name,neg) => {
+                      "case "+(if neg {"-"} else{""
+                                 })+"v_"
+                      +sanitize(name)+":"
+                  }
+                  SwitchPat::SStr(_) => {
+                      unsupported("string switch arms are outside the C CLI subset")
+
+                  }
+                  SwitchPat::SEnum(_) => {
+                      unsupported("enum switch arms are outside the C CLI subset")
+
+                  }
+                  SwitchPat::SDefault => {"default:"
+                  }
+                  }
+                ;
+                buf.push_str(&(pad+label+" {\n"));
+                c_block(ctx, env, buf, (indent+1), c.sbody);
+                buf.push_str(&(pad+"break; }\n"))
+              })(__x) }
+
+                  ;
+           buf.push_str(&(pad+"}\n"))
+       }
+       _ => {
+           buf.push_str(&(pad+"(void)("+c_expr(ctx, env, e)+");\n"))
+       }
+       })
+
+                                                           ;
+      env
+  }
+  StmtDesc::Block_stmt(inner) => {
+      buf.push_str(&(pad+"{\n"));
+      c_block(ctx, env, buf, (indent+1), inner);
+      buf.push_str(&(pad+"}\n"));
+      env
+  }
+  StmtDesc::While(cond,body) => {
+      buf.push_str(&(format!("{:}while ({:}) {\n", pad, (c_expr(ctx, env, cond)))))
+                                                                     ;
+      c_block(ctx, env, buf, (indent+1), body);
+      buf.push_str(&(pad+"}\n"));
+      env
+  }
+  StmtDesc::For(var,start,stop,body) => {
+      let emitted =
+        format!("v_{:}_{:}", (sanitize(var)), (fresh_id(ctx)))
+      ;
+      buf.push_str(&(format!("{:}for (int64_t {:} = {:}; {:} < {:}; {:}++) {\n", pad, emitted, (c_expr(ctx, env, start)), emitted, (c_expr(ctx, env, stop)), emitted)))
+
+                                                                        ;
+      c_block(ctx, (list_cons((var,(emitted,Sty::SInt(crate::sa_types::PrimType::I64))),env)), buf, (indent+1), body)
+
+                             ;
+      buf.push_str(&(pad+"}\n"));
+      env
+  }
+  StmtDesc::Break => {
+      buf.push_str(&(pad+"break;\n"));
+      env
+  }
+  StmtDesc::Continue => {
+      buf.push_str(&(pad+"continue;\n"));
+      env
+  }
+  StmtDesc::Defer(_) => {
+      unsupported("defer is outside the C CLI subset (parser desugar should have removed it)")
+
+  }
+  StmtDesc::Nullish_assign(_)|StmtDesc::Arena_block(_)|StmtDesc::For_keys(_)|StmtDesc::Using_stmt(_)
+    |StmtDesc::Select_stmt(_) => {
+
+      unsupported("statement is outside the C CLI subset")
+  }
+  StmtDesc::Handle_fails(_) => {
+      buf.push_str(&(pad+"/* @handle discharged */\n"));
+      env
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1639)
+pub fn c_place(ctx: Todo, env: Todo, place: Todo) -> Todo {
+match place.edesc {
+  ExprDesc::Ident(name) => {
+      (match env_lookup(env, name) {
+       Some((emitted,_)) => {emitted
+       }
+       None => {unsupported("assignment to unknown name %s", name)
+       }
+       })
+
+  }
+  ExprDesc::Field(recv,field) => {
+      format!("{:}.{:}", (c_expr(ctx, env, recv)), (sanitize(field)))
+  }
+  ExprDesc::Index(arr,idx) => {
+      format!("{:}[{:}]", (c_expr(ctx, env, arr)), (c_expr(ctx, env, idx)))
+  }
+  _ => {unsupported("assignment target outside the C CLI subset")
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1651)
+pub fn c_signature(ctx: Todo, name: Todo, f: FuncDecl, self_ty: Todo) -> Todo {
+let params =Box::new(vec![]);
+  (match self_ty {
+   Some(tyname) => {
+       params=vec![format!("struct {:} v_self", (sanitize(tyname)))]
+   }
+   None => {()
+   }
+   })
+
+                ;
+  for __x in f.params.iter() { (|p| {
+       params=
+         (*params)
+         /* @ */vec![format!("{:} v_{:}", (c_type((sty_of_ty(ctx, p.pty)))), (sanitize(p.pname)))]
+     })(__x) }
+
+            ;
+  let params =
+    match (*params) {[] => {"void"
+                       }
+                                    ps => {ps.join(&", ")
+                                    }
+    }
+  ;
+  format!("{:} {:}({:})", (c_type((sty_of_ty(ctx, f.ret_ty)))), name, params)
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1669)
+pub fn c_function(ctx: Todo, buf: Todo, name: Todo, f: FuncDecl, self_ty: Todo) -> Todo {
+check_func_signature(ctx, f);
+  let ret_sty =sty_of_ty(ctx, f.ret_ty);
+  ctx.ret_sty=ret_sty;
+  let env =Box::new(vec![]);
+  (match self_ty {
+   Some(tyname) => {env=vec![("self",("v_self",Sty::SStruct(tyname)))]
+   }
+   None => {()
+   }
+   })
+
+                ;
+  for __x in f.params.iter() { (|p| {
+       env=
+         list_cons((p.pname,("v_"+sanitize(p.pname),sty_of_ty(ctx, p.pty))),(*env))
+     })(__x) }
+
+            ;
+  buf.push_str(&(c_signature(ctx, name, f, self_ty)+" {\n"));
+  let env =Box::new((*env));
+  for __x in f.body.stmts.iter() { (|stmt| {env=c_stmt(ctx, (*env), buf, 1, stmt)
+     })(__x) }
+
+                ;
+  (match f.body.tail {
+   Some(Expr { edesc: ExprDesc::Unsafe_expr(inner), _ }) => {
+       if ret_sty==Sty::SVoid {{
+         buf.push_str(&"  {\n");
+         c_block(ctx, (*env), buf, 2, inner);
+         buf.push_str(&"  }\n")
+       }} else{{
+         let result =format!("sla_r_{:}", (fresh_id(ctx)));
+         buf.push_str(&(format!("  {:} {:};\n  {\n", (c_type(ret_sty)), result)))
+                                                                     ;
+         c_block_assign(ctx, (*env), buf, 2, inner, result);
+         buf.push_str(&(format!("  }\n  return {:};\n", result)))
+
+       }
+       }
+   
+   }
+   Some(e) => {
+       if ret_sty==Sty::SVoid {
+         buf.push_str(&("  (void)("+c_expr(ctx, (*env), e)+");\n"))
+
+       } else{
+         buf.push_str(&("  return "+c_convert(ret_sty, (c_expr(ctx, (*env), e)))+";\n"))
+
+       }
+   
+   }
+   None => {()
+   }
+   })
+
+                ;
+  buf.push_str(&"}\n\n")
+}
+
+// ================= WASM backend =================
+// A real WebAssembly binary for the integer/bool/float subset.
+// [println]/[print] go through host imports (the referee host
+// likewise supplies the runtime): env.sla_print_str(ptr,len)
+// over the exported memory, env.sla_print_i64/u64/f64/bool and
+// env.sla_print_newline.  Modules without println import
+// nothing and export every function by its SLA name.
+// TODO-RS: infer param/return types (sla_cli.ml:1720)
+pub fn leb_u(buf: Todo, n: Todo) -> Todo {
+fn go(n: Todo) -> Todo {
+    let byte =n&0x7f;
+    let rest =n>>7;
+    if rest==0 {buf.push((char::from_u32(byte as u32).unwrap()))
+    } else{{
+      buf.push((char::from_u32((byte|0x80) as u32).unwrap()));
+      go(rest)
+    }
+    }
+  }
+  go(n)
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1732)
+pub fn leb_s64(buf: Todo, v: i64) -> Todo {
+fn go(v: Todo) -> Todo {
+    let byte =(((v&0x7fi64)) as i64);
+    let rest =(v>>7);
+    let sign =byte&0x40!=0;
+    if (rest==0i64&&!(sign))||(rest==-1i64&&sign) {
+      buf.push((char::from_u32(byte as u32).unwrap()))
+    } else{{
+      buf.push((char::from_u32((byte|0x80) as u32).unwrap()));
+      go(rest)
+    }
+    }
+  }
+  go(v)
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1746)
+pub fn wasm_name(buf: Todo, s: Todo) -> Todo {
+leb_u(buf, ((s.len() as i64)));
+  buf.push_str(&s)
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1750)
+pub fn wasm_valtype(__arg: Todo) -> Todo {
+match __arg {
+  Sty::SBool|Sty::SInt((crate::sa_types::PrimType::I8|I16|I32|U8|U16|U32)) => {'\x7f'
+  }
+  Sty::SInt(_) => {'\x7e'
+  }
+  Sty::SFloat(crate::sa_types::PrimType::F32) => {'\x7d'
+  }
+  Sty::SFloat(_) => {'\x7c'
+  }
+  t => {unsupported("type %s has no WASM value type in the CLI subset", (sty_name(t)))
+  }
+                   }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1758)
+pub fn parse_i64_mod(lex: Todo) -> Todo {
+let n =(lex.len() as i64);
+  let (base,start) =
+    if n>2&&lex[0 as usize]=='0'&&(lex[1 as usize]=='x'||lex[1 as usize]=='X') {
+         (16i64,2)
+    } else if n>2&&lex[0 as usize]=='0'&&(lex[1 as usize]=='b'||lex[1 as usize]=='B') {
+         (2i64,2)
+    } else if n>2&&lex[0 as usize]=='0'&&(lex[1 as usize]=='o'||lex[1 as usize]=='O') {
+         (8i64,2)
+    } else{(10i64,0)
+    }
+  ;
+  fn digit(c: Todo) -> Todo {
+    if c>='0'&&c<='9' {(c as i64)-('0' as i64)
+    } else if c>='a'&&c<='f' {(c as i64)-('a' as i64)+10
+    } else if c>='A'&&c<='F' {(c as i64)-('A' as i64)+10
+    } else{-1
+    }
+  }
+  let acc =Box::new(0i64);
+  for i in start..=n-1 {
+    let d =digit(lex[i as usize]);
+    if d>=0 {
+      acc=((*acc).wrapping_mul(base)).wrapping_add(((d as i64)))
+    }
+  };
+  (*acc)
+}
+
+pub struct WasmState {
+    pub wctx: Ctx,
+    pub wbuf: String,
+    pub wlocals: Vec<Sty>,
+    pub wnparams: i64,
+    pub wnest: i64,
+    pub wloops: Vec<(i64, i64)>,
+    pub wfunc_index: HashMap<String,i64>,
+    pub wdata: Box<Vec<(i64, String)>>,
+    pub wdata_off: Box<i64>,
+    pub whas_print: bool,
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1796)
+pub fn wbyte(st: Todo, c: Todo) -> Todo {
+st.wbuf.push(c)
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1797)
+pub fn wleb(st: Todo, n: Todo) -> Todo {
+leb_u(st.wbuf, n)
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1799)
+pub fn wasm_alloc_local(st: Todo, sty: Todo) -> Todo {
+let idx =st.wnparams+(st.wlocals.len() as i64);
+  st.wlocals=list_append(st.wlocals,vec![sty]);
+  idx
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1804)
+pub fn wasm_wrap_small(st: Todo, sty: Todo) -> Todo {
+match sty {
+  Sty::SInt(crate::sa_types::PrimType::I8) => {wbyte(st, '\xc0')
+  }
+  Sty::SInt(crate::sa_types::PrimType::I16) => {wbyte(st, '\xc1')
+  }
+  Sty::SInt(crate::sa_types::PrimType::U8) => {
+      wbyte(st, '\x41');leb_s64(st.wbuf, 255i64);wbyte(st, '\x71')
+  }
+  Sty::SInt(crate::sa_types::PrimType::U16) => {
+      wbyte(st, '\x41');leb_s64(st.wbuf, 65535i64);wbyte(st, '\x71')
+  }
+  Sty::SBool => {
+      wbyte(st, '\x45');wbyte(st, '\x45')
+  }
+  _ => {()
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1816)
+pub fn wasm_is_i64(__arg: Todo) -> Todo {
+match __arg {
+  Sty::SInt((crate::sa_types::PrimType::I64|U64)) => {true
+  }
+  _ => {false
+  }
+                  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1820)
+pub fn wasm_convert(st: Todo, from_sty: Todo, to_sty: Todo) -> Todo {
+match (from_sty,to_sty) {
+  Sty::SVoid,_|_,Sty::SVoid => {()
+  }
+  Sty::SString,_|_,Sty::SString|Sty::SStruct(_),_|_,Sty::SStruct(_)
+  |Sty::SArray(_),_|_,Sty::SArray(_) => {
+
+      unsupported("conversion %s -> %s is outside the WASM CLI subset", (sty_name(from_sty)), (sty_name(to_sty)))
+
+  }
+  Sty::SFloat(crate::sa_types::PrimType::F32),Sty::SFloat(crate::sa_types::PrimType::F64) => {wbyte(st, '\xbb')
+  }
+  Sty::SFloat(crate::sa_types::PrimType::F64),Sty::SFloat(crate::sa_types::PrimType::F32) => {wbyte(st, '\xb6')
+  }
+  Sty::SFloat(_),Sty::SFloat(_) => {()
+  }
+  Sty::SFloat(fp),(Sty::SInt(_)|Sty::SBool) => {
+      let unsigned =
+        match to_sty {
+        Sty::SBool => {true
+        }
+        Sty::SInt(p) => {is_unsigned(p)
+        }
+        _ => {false
+        }
+        }
+      ;
+      let opcode =
+        match (fp,wasm_is_i64(to_sty),unsigned) {
+        crate::sa_types::PrimType::F32,false,false => {'\xa8'
+        }
+        crate::sa_types::PrimType::F32,false,true => {'\xa9'
+        }
+        crate::sa_types::PrimType::F32,true,false => {'\xae'
+        }
+        crate::sa_types::PrimType::F32,true,true => {'\xaf'
+        }
+        _,false,false => {'\xaa'
+        }
+        _,false,true => {'\xab'
+        }
+        _,true,false => {'\xb0'
+        }
+        _,true,true => {'\xb1'
+        }
+        }
+      ;
+      wbyte(st, opcode);
+      wasm_wrap_small(st, to_sty)
+  }
+  (Sty::SInt(_)|Sty::SBool),Sty::SFloat(fp) => {
+      let unsigned =
+        match from_sty {
+        Sty::SBool => {true
+        }
+        Sty::SInt(p) => {is_unsigned(p)
+        }
+        _ => {false
+        }
+        }
+      ;
+      let opcode =
+        match (fp,wasm_is_i64(from_sty),unsigned) {
+        crate::sa_types::PrimType::F32,false,false => {'\xb2'
+        }
+        crate::sa_types::PrimType::F32,false,true => {'\xb3'
+        }
+        crate::sa_types::PrimType::F32,true,false => {'\xb4'
+        }
+        crate::sa_types::PrimType::F32,true,true => {'\xb5'
+        }
+        _,false,false => {'\xb7'
+        }
+        _,false,true => {'\xb8'
+        }
+        _,true,false => {'\xb9'
+        }
+        _,true,true => {'\xba'
+        }
+        }
+      ;
+      wbyte(st, opcode)
+  }
+  (Sty::SInt(_)|Sty::SBool),(Sty::SInt(_)|Sty::SBool) => {
+      if wasm_is_i64(from_sty)&&!((wasm_is_i64(to_sty))) {
+        wbyte(st, '\xa7')
+      } else if !((wasm_is_i64(from_sty)))&&wasm_is_i64(to_sty) {{
+        let unsigned =
+          match from_sty {
+          Sty::SBool => {true
+          }
+          Sty::SInt(p) => {is_unsigned(p)
+          }
+          _ => {false
+          }
+          }
+        ;
+        wbyte(st, (if unsigned {'\xad'} else{'\xac'
+                  }))
+      };
+      }
+      wasm_wrap_small(st, to_sty)
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1883)
+pub fn wasm_binary_opcode(st: Todo, op: Todo, sty: Todo) -> Todo {
+let unsigned =
+    match sty {Sty::SInt(p) => {is_unsigned(p)
+                   }
+                                           _ => {false
+                                           }
+    }
+  ;
+  let opcode =
+    match (sty,op) {
+    Sty::SFloat(crate::sa_types::PrimType::F32),Binop::Add => {'\x92'
+    }
+    Sty::SFloat(crate::sa_types::PrimType::F32),Binop::Sub => {'\x93'
+    }
+    Sty::SFloat(crate::sa_types::PrimType::F32),Binop::Mul => {'\x94'
+    }
+    Sty::SFloat(crate::sa_types::PrimType::F32),Binop::Div => {'\x95'
+    }
+    Sty::SFloat(_),Binop::Add => {'\xa0'
+    }
+    Sty::SFloat(_),Binop::Sub => {'\xa1'
+    }
+    Sty::SFloat(_),Binop::Mul => {'\xa2'
+    }
+    Sty::SFloat(_),Binop::Div => {'\xa3'
+    }
+    Sty::SFloat(_),Binop::Rem => {
+        unsupported("float remainder is outside the WASM CLI subset")
+    }
+    Sty::SFloat(_),(Binop::Bit_and|Binop::Bit_or|Binop::Bit_xor|Binop::Shl|Binop::Shr) => {
+        unsupported("bit operations on floats are outside the WASM CLI subset")
+    }
+    _,Binop::Add => {if wasm_is_i64(sty) {'\x7c'} else{'\x6a'
+    }
+    
+    }
+    _,Binop::Sub => {if wasm_is_i64(sty) {'\x7d'} else{'\x6b'
+    }
+    
+    }
+    _,Binop::Mul => {if wasm_is_i64(sty) {'\x7e'} else{'\x6c'
+    }
+    
+    }
+    _,Binop::Div => {
+        if wasm_is_i64(sty) {(if unsigned {'\x80'} else{'\x7f'
+                                 })
+        } else if unsigned {'\x6e'} else{'\x6d'
+        }
+    
+    }
+    _,Binop::Rem => {
+        if wasm_is_i64(sty) {(if unsigned {'\x82'} else{'\x81'
+                                 })
+        } else if unsigned {'\x70'} else{'\x6f'
+        }
+    
+    }
+    _,Binop::Bit_and => {if wasm_is_i64(sty) {'\x83'} else{'\x71'
+    }
+    
+    }
+    _,Binop::Bit_or => {if wasm_is_i64(sty) {'\x84'} else{'\x72'
+    }
+    
+    }
+    _,Binop::Bit_xor => {if wasm_is_i64(sty) {'\x85'} else{'\x73'
+    }
+    
+    }
+    _,Binop::Shl => {if wasm_is_i64(sty) {'\x86'} else{'\x74'
+    }
+    
+    }
+    _,Binop::Shr => {
+        if wasm_is_i64(sty) {(if unsigned {'\x88'} else{'\x87'
+                                 })
+        } else if unsigned {'\x76'} else{'\x75'
+        }
+    
+    }
+    _,(Binop::Eq|Binop::Ne|Binop::Lt|Binop::Le|Binop::Gt|Binop::Ge|Binop::And|Binop::Or) => {
+        unsupported("internal: comparison opcode requested as binary")
+    }
+    }
+  ;
+  wbyte(st, opcode)
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1922)
+pub fn wasm_compare_opcode(st: Todo, op: Todo, sty: Todo) -> Todo {
+let unsigned =
+    match sty {Sty::SInt(p) => {is_unsigned(p)
+                   }
+                                           _ => {false
+                                           }
+    }
+  ;
+  let opcode =
+    match (sty,op) {
+    Sty::SFloat(crate::sa_types::PrimType::F32),Binop::Eq => {'\x5b'
+    }
+    Sty::SFloat(crate::sa_types::PrimType::F32),Binop::Ne => {'\x5c'
+    }
+    Sty::SFloat(crate::sa_types::PrimType::F32),Binop::Lt => {'\x5d'
+    }
+    Sty::SFloat(crate::sa_types::PrimType::F32),Binop::Gt => {'\x5e'
+    }
+    Sty::SFloat(crate::sa_types::PrimType::F32),Binop::Le => {'\x5f'
+    }
+    Sty::SFloat(crate::sa_types::PrimType::F32),Binop::Ge => {'\x60'
+    }
+    Sty::SFloat(_),Binop::Eq => {'\x61'
+    }
+    Sty::SFloat(_),Binop::Ne => {'\x62'
+    }
+    Sty::SFloat(_),Binop::Lt => {'\x63'
+    }
+    Sty::SFloat(_),Binop::Gt => {'\x64'
+    }
+    Sty::SFloat(_),Binop::Le => {'\x65'
+    }
+    Sty::SFloat(_),Binop::Ge => {'\x66'
+    }
+    _,Binop::Eq => {if wasm_is_i64(sty) {'\x51'} else{'\x46'
+    }
+    
+    }
+    _,Binop::Ne => {if wasm_is_i64(sty) {'\x52'} else{'\x47'
+    }
+    
+    }
+    _,Binop::Lt => {
+        if wasm_is_i64(sty) {(if unsigned {'\x54'} else{'\x53'
+                                 })
+        } else if unsigned {'\x49'} else{'\x48'
+        }
+    
+    }
+    _,Binop::Gt => {
+        if wasm_is_i64(sty) {(if unsigned {'\x56'} else{'\x55'
+                                 })
+        } else if unsigned {'\x4b'} else{'\x4a'
+        }
+    
+    }
+    _,Binop::Le => {
+        if wasm_is_i64(sty) {(if unsigned {'\x58'} else{'\x57'
+                                 })
+        } else if unsigned {'\x4d'} else{'\x4c'
+        }
+    
+    }
+    _,Binop::Ge => {
+        if wasm_is_i64(sty) {(if unsigned {'\x5a'} else{'\x59'
+                                 })
+        } else if unsigned {'\x4f'} else{'\x4e'
+        }
+    
+    }
+    _ => {unsupported("internal: binary opcode requested as comparison")
+    }
+    }
+  ;
+  wbyte(st, opcode)
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:1958)
+pub fn wasm_data_segment(st: Todo, s: Todo) -> Todo {
+let off =(*(st.wdata_off));
+  st.wdata=list_cons((off,s),(*(st.wdata)));
+  st.wdata_off=off+(s.len() as i64);
+  off
+}
+
+// import indices, fixed order when println is present
+// TODO-RS: top-level value type (sla_cli.ml:1965)
+pub const wasm_import_names: &'static [&'static str] = &["sla_print_str", "sla_print_i64", "sla_print_u64", "sla_print_f64", "sla_print_bool", "sla_print_newline"];
+
+// TODO-RS: infer param/return types (sla_cli.ml:1969)
+pub fn wasm_expr(st: Todo, env: Todo, e: Expr) -> () {
+let ctx =st.wctx;
+  let sty =infer(ctx, env, e);
+  match e.edesc {
+  ExprDesc::Int_lit(raw,_) => {
+      let v =parse_i64_mod((int_lexeme(raw)));
+      if wasm_is_i64(sty) {{
+        wbyte(st, '\x42');leb_s64(st.wbuf, v)
+      }} else{{
+        wbyte(st, '\x41');leb_s64(st.wbuf, ((((v as i32)) as i64)))
+      }
+      }
+  
+  }
+  ExprDesc::Float_lit(v,_) => {
+      (match sty {
+       Sty::SFloat(crate::sa_types::PrimType::F32) => {
+           wbyte(st, '\x43');
+           let bits =crate::int32::bits_of_float(v);
+           for i in 0..=3 {
+             wbyte(st, (char::from_u32((crate::int32::to_int((crate::int32::logand((crate::int32::shift_right_logical(bits, (i*8))), 0xffi32)))) as u32).unwrap()))
+
+           }
+       }
+       _ => {
+           wbyte(st, '\x44');
+           let bits =(v.to_bits() as i64);
+           for i in 0..=7 {
+             wbyte(st, (char::from_u32(((((((bits>>(i*8)))&0xffi64)) as i64)) as u32).unwrap()))
+
+           }
+       }
+       })
+
+  }
+  ExprDesc::String_lit(_) => {
+      unsupported("string values are outside the WASM CLI subset (only println string literals)")
+
+  }
+  ExprDesc::Bool_lit(b) => {
+      wbyte(st, '\x41');leb_s64(st.wbuf, (if b {1i64} else{0i64
+                                        }))
+  }
+  ExprDesc::Ident(name) => {
+      (match env_lookup(env, name) {
+       Some((idx,_)) => {wbyte(st, '\x20');wleb(st, (idx.parse::<i64>().unwrap()))
+       }
+       None => {
+           (match ctx.consts.get(&name).cloned() {
+            Some(c) => {
+                (match c.cvalue.edesc {
+                 ExprDesc::Int_lit(_)|ExprDesc::Float_lit(_)|ExprDesc::Bool_lit(_) => {
+                     wasm_expr(st, env, c.cvalue);
+                     wasm_convert(st, (infer(ctx, env, c.cvalue)), sty)
+                 }
+                 ExprDesc::Unary(Unop::Neg,inner) => {
+                     wasm_expr(st, env, Expr { edesc: ExprDesc::Unary(Unop::Neg,inner), espan: e.espan })
+
+                 }
+                 _ => {
+                     unsupported("const %s is not a scalar literal in the WASM CLI subset", name)
+                 }
+                 })
+
+            }
+            None => {unsupported("unknown identifier %s", name)
+            }
+            })
+       }
+       })
+
+  }
+  ExprDesc::Call(name,args) => {wasm_call(st, env, name, args)
+  }
+  ExprDesc::Binary(Binop::And,a,b) => {
+      wasm_expr(st, env, a);
+      wbyte(st, '\x04');wbyte(st, '\x7f');
+      st.wnest=st.wnest+1;
+      wasm_expr(st, env, b);
+      st.wnest=st.wnest-1;
+      wbyte(st, '\x05');
+      wbyte(st, '\x41');leb_s64(st.wbuf, 0i64);
+      wbyte(st, '\x0b')
+  }
+  ExprDesc::Binary(Binop::Or,a,b) => {
+      wasm_expr(st, env, a);
+      wbyte(st, '\x04');wbyte(st, '\x7f');
+      st.wnest=st.wnest+1;
+      wbyte(st, '\x41');leb_s64(st.wbuf, 1i64);
+      st.wnest=st.wnest-1;
+      wbyte(st, '\x05');
+      wasm_expr(st, env, b);
+      wbyte(st, '\x0b')
+  }
+  ExprDesc::Binary((Binop::Eq|Binop::Ne|Binop::Lt|Binop::Le|Binop::Gt|Binop::Ge)/* as */op,a,b) => {
+      let ta =infer(ctx, env, a);let tb =infer(ctx, env, b);
+      (match (ta,tb) {
+       Sty::SString,_|Sty::SStruct(_),_|Sty::SArray(_),_ => {
+           unsupported("aggregate/string comparison is outside the WASM CLI subset")
+
+       }
+       _ => {()
+       }
+       })
+
+                 ;
+      let common =
+        match (ta,tb) {
+        Sty::SFloat(crate::sa_types::PrimType::F64),_|_,Sty::SFloat(crate::sa_types::PrimType::F64) => {
+            Sty::SFloat(crate::sa_types::PrimType::F64)
+        }
+        Sty::SFloat(_),_|_,Sty::SFloat(_) => {Sty::SFloat(crate::sa_types::PrimType::F32)
+        }
+        _ => {promote_int(ta, tb)
+        }
+        }
+      ;
+      wasm_expr(st, env, a);
+      wasm_convert(st, ta, common);
+      wasm_expr(st, env, b);
+      wasm_convert(st, tb, common);
+      wasm_compare_opcode(st, op, common)
+  }
+  ExprDesc::Binary(op,a,b) => {
+      let ta =infer(ctx, env, a);let tb =infer(ctx, env, b);
+      wasm_expr(st, env, a);
+      wasm_convert(st, ta, sty);
+      wasm_expr(st, env, b);
+      (match op {
+       Binop::Shl|Binop::Shr => {wasm_convert(st, tb, sty)
+       }
+       _ => {wasm_convert(st, tb, sty)
+       }
+       })
+
+                                     ;
+      wasm_binary_opcode(st, op, sty);
+      wasm_wrap_small(st, sty)
+  }
+  ExprDesc::Unary(op,a) => {
+      let ta =infer(ctx, env, a);
+      (match op {
+       Unop::Neg => {
+           (match sty {
+            Sty::SFloat(crate::sa_types::PrimType::F32) => {
+                wasm_expr(st, env, a);wbyte(st, '\x8c')
+            }
+            Sty::SFloat(_) => {
+                wasm_expr(st, env, a);wbyte(st, '\x9a')
+            }
+            _ => {
+                if wasm_is_i64(sty) {{
+                  wbyte(st, '\x42');leb_s64(st.wbuf, 0i64)
+                }} else{{
+                  wbyte(st, '\x41');leb_s64(st.wbuf, 0i64)
+                };
+                }
+                wasm_expr(st, env, a);
+                wasm_convert(st, ta, sty);
+                wasm_binary_opcode(st, Binop::Sub, sty);
+                wasm_wrap_small(st, sty)
+            }
+            })
+
+       }
+       Unop::Not => {
+           wasm_expr(st, env, a);
+           (match sty {
+            Sty::SBool => {wbyte(st, '\x45')
+            }
+            _ => {
+                wasm_convert(st, ta, sty);
+                if wasm_is_i64(sty) {{
+                  wbyte(st, '\x42');leb_s64(st.wbuf, (-1i64))
+                }} else{{
+                  wbyte(st, '\x41');leb_s64(st.wbuf, (-1i64))
+                };
+                }
+                wasm_binary_opcode(st, Binop::Bit_xor, sty);
+                wasm_wrap_small(st, sty)
+            }
+            })
+
+       }
+       Unop::Bit_not => {
+           wasm_expr(st, env, a);
+           wasm_convert(st, ta, sty);
+           if wasm_is_i64(sty) {{
+             wbyte(st, '\x42');leb_s64(st.wbuf, (-1i64))
+           }} else{{
+             wbyte(st, '\x41');leb_s64(st.wbuf, (-1i64))
+           };
+           }
+           wasm_binary_opcode(st, Binop::Bit_xor, sty);
+           wasm_wrap_small(st, sty)
+       }
+       })
+
+  }
+  ExprDesc::If_expr(cond,then_b,else_b) => {
+      wasm_expr(st, env, cond);
+      wbyte(st, '\x04');
+      if sty==Sty::SVoid {wbyte(st, '\x40')
+      } else{wbyte(st, (wasm_valtype(sty)));
+      }
+      st.wnest=st.wnest+1;
+      wasm_block_value(st, env, then_b, sty);
+      (match else_b {
+       Some(eb) => {
+           wbyte(st, '\x05');
+           wasm_block_value(st, env, eb, sty)
+       }
+       None => {
+           if sty!=Sty::SVoid {{
+             // missing else: zero value of the result type
+
+             wbyte(st, '\x05');
+             wasm_zero(st, sty)
+           }
+           }
+       }
+       })
+
+               ;
+      st.wnest=st.wnest-1;
+      wbyte(st, '\x0b')
+  }
+  ExprDesc::Switch_expr(scrut,cases) => {
+      let tscrut =infer(ctx, env, scrut);
+      let tmp =wasm_alloc_local(st, tscrut);
+      wasm_expr(st, env, scrut);
+      wbyte(st, '\x21');wleb(st, tmp);
+      fn emit_cases(__arg: Todo) -> Todo {match __arg {
+        [] => {
+            if sty!=Sty::SVoid {wasm_zero(st, sty)
+            }
+        
+        }
+        Cons(c,rest) => {
+            (match c.spat {
+             SwitchPat::SDefault => {
+                 wasm_block_value(st, env, c.sbody, sty);
+                 // remaining cases are unreachable in SLA switch;
+// still emit nothing for them
+
+
+                 drop(rest)
+             }
+             Sty::SInt(raw,neg) => {
+                 wbyte(st, '\x20');wleb(st, tmp);
+                 let v =parse_i64_mod((int_lexeme(raw)));
+                 let v =if neg {v.wrapping_neg()} else{v
+                 }
+                                                        ;
+                 if wasm_is_i64(tscrut) {{
+                   wbyte(st, '\x42');leb_s64(st.wbuf, v)
+                 }} else{{
+                   wbyte(st, '\x41');
+                   leb_s64(st.wbuf, ((((v as i32)) as i64)))
+                 };
+                 }
+                 wasm_compare_opcode(st, Binop::Eq, tscrut);
+                 wbyte(st, '\x04');
+                 if sty==Sty::SVoid {wbyte(st, '\x40')
+                 } else{wbyte(st, (wasm_valtype(sty)));
+                 }
+                 st.wnest=st.wnest+1;
+                 wasm_block_value(st, env, c.sbody, sty);
+                 wbyte(st, '\x05');
+                 emit_cases(rest);
+                 st.wnest=st.wnest-1;
+                 wbyte(st, '\x0b')
+             }
+             Sty::SBool(b) => {
+                 wbyte(st, '\x20');wleb(st, tmp);
+                 wbyte(st, '\x41');leb_s64(st.wbuf, (if b {1i64} else{0i64
+                                                   }));
+                 wasm_compare_opcode(st, Binop::Eq, Sty::SBool);
+                 wbyte(st, '\x04');
+                 if sty==Sty::SVoid {wbyte(st, '\x40')
+                 } else{wbyte(st, (wasm_valtype(sty)));
+                 }
+                 st.wnest=st.wnest+1;
+                 wasm_block_value(st, env, c.sbody, sty);
+                 wbyte(st, '\x05');
+                 emit_cases(rest);
+                 st.wnest=st.wnest-1;
+                 wbyte(st, '\x0b')
+             }
+             SwitchPat::SConst(name,neg) => {
+                 wbyte(st, '\x20');wleb(st, tmp);
+                 wasm_expr(st, env, Expr { edesc: ExprDesc::Ident(name), espan: e.espan })
+                                                          ;
+                 if neg {{
+                   // negate the const on the stack: 0 - x needs the
+// const second, so use xor -1 + 1 via sub from
+// a fresh zero is not possible; reject instead
+
+
+                   unsupported("negated const switch arm -%s is outside the WASM CLI subset", name)
+
+                 };
+                 }
+                 wasm_compare_opcode(st, Binop::Eq, tscrut);
+                 wbyte(st, '\x04');
+                 if sty==Sty::SVoid {wbyte(st, '\x40')
+                 } else{wbyte(st, (wasm_valtype(sty)));
+                 }
+                 st.wnest=st.wnest+1;
+                 wasm_block_value(st, env, c.sbody, sty);
+                 wbyte(st, '\x05');
+                 emit_cases(rest);
+                 st.wnest=st.wnest-1;
+                 wbyte(st, '\x0b')
+             }
+             SwitchPat::SStr(_) => {
+                 unsupported("string switch arms are outside the WASM CLI subset")
+
+             }
+             SwitchPat::SEnum(_) => {
+                 unsupported("enum switch arms are outside the WASM CLI subset")
+             }
+             })
+
+        }
+      }
+      }
+      emit_cases(cases)
+  }
+  ExprDesc::Unsafe_expr(b) => {
+      // transparent: statements then tail value, no extra block,
+// so return/break/continue inside bind outward
+
+
+      wasm_block_value(st, env, b, sty)
+  }
+  ExprDesc::Cast(a,ty) => {
+      let target =sty_of_ty(ctx, ty);
+      wasm_expr(st, env, a);
+      wasm_convert(st, (infer(ctx, env, a)), target)
+  }
+  _ => {unsupported("expression outside the WASM CLI subset")
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:2220)
+pub fn wasm_zero(st: Todo, sty: Todo) -> Todo {
+match sty {
+  Sty::SFloat(crate::sa_types::PrimType::F32) => {
+      wbyte(st, '\x43');
+      for _ in 1..=4 {wbyte(st, '\x00')}
+  }
+  Sty::SFloat(_) => {
+      wbyte(st, '\x44');
+      for _ in 1..=8 {wbyte(st, '\x00')}
+  }
+  _ if wasm_is_i64(sty) => {
+      wbyte(st, '\x42');leb_s64(st.wbuf, 0i64)
+  }
+  _ => {
+      wbyte(st, '\x41');leb_s64(st.wbuf, 0i64)
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:2233)
+pub fn wasm_block_value(st: Todo, env: Todo, b: Block, sty: Todo) -> Todo {
+let env =Box::new(env);
+  for __x in b.stmts.iter() { (|stmt| {env=wasm_stmt(st, (*env), stmt)
+             })(__x) };
+  match b.tail {
+  Some(e) => {
+      wasm_expr(st, (*env), e);
+      wasm_convert(st, (infer(st.wctx, (*env), e)), sty)
+  }
+  None => {
+      if sty!=Sty::SVoid {wasm_zero(st, sty)
+      }
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:2243)
+pub fn wasm_call(st: Todo, env: Todo, name: Todo, args: Todo) -> Todo {
+let ctx =st.wctx;
+  match name {
+  "println"|"print" => {
+      let (segs,fmt_args) =format_parts(ctx, name, args);
+      fn print_str(s: Todo) -> Todo {
+        if s!="" {{
+          let off =wasm_data_segment(st, s);
+          wbyte(st, '\x41');leb_s64(st.wbuf, ((off as i64)));
+          wbyte(st, '\x41');
+          leb_s64(st.wbuf, ((((s.len() as i64)) as i64)));
+          wbyte(st, '\x10');wleb(st, 0)
+        }
+        }
+      }
+      fn zip(segs: Todo, fmt_args: Todo) -> Todo {
+        match (segs,fmt_args) {
+        [last],[] => {print_str(last)
+        }
+        Cons(seg,rest_segs),Cons(a,rest_args) => {
+            print_str(seg);
+            (match a.edesc {
+             ExprDesc::String_lit(s) => {print_str(s)
+             }
+             _ => {
+                 let ta =infer(ctx, env, a);
+                 wasm_expr(st, env, a);
+                 (match ta {
+                  Sty::SBool => {
+                      wbyte(st, '\x10');wleb(st, 4)
+                  }
+                  Sty::SInt(p) if is_unsigned(p) => {
+                      wasm_convert(st, ta, (Sty::SInt(crate::sa_types::PrimType::U64)));
+                      wbyte(st, '\x10');wleb(st, 2)
+                  }
+                  Sty::SInt(_) => {
+                      wasm_convert(st, ta, (Sty::SInt(crate::sa_types::PrimType::I64)));
+                      wbyte(st, '\x10');wleb(st, 1)
+                  }
+                  Sty::SFloat(_) => {
+                      wasm_convert(st, ta, (Sty::SFloat(crate::sa_types::PrimType::F64)));
+                      wbyte(st, '\x10');wleb(st, 3)
+                  }
+                  Sty::SString => {
+                      unsupported("println of a string variable is outside the WASM CLI subset")
+
+                  }
+                  t => {
+                      unsupported("println of a %s value is outside the WASM CLI subset", (sty_name(t)))
+                  }
+                  })
+             }
+             })
+
+                                                                  ;
+            zip(rest_segs, rest_args)
+        }
+        _ => {()
+        }
+        }
+      }
+      zip(segs, fmt_args);
+      if name=="println" {{
+        wbyte(st, '\x10');wleb(st, 5)
+      }
+      }
+  
+  }
+  "panic" => {
+      for __x in args.iter() { (|a| {
+           (match a.edesc {
+            ExprDesc::String_lit(_) => {()
+            }
+            _ => {
+                wasm_expr(st, env, a);
+                if infer(ctx, env, a)!=Sty::SVoid {wbyte(st, '\x1a')
+                }
+            }
+            })
+         })(__x) }
+
+            ;
+      wbyte(st, '\x00')
+  }
+  "len" => {
+      unsupported("len() is outside the WASM CLI subset (no string/array values)")
+
+  }
+  "str_eq" => {
+      unsupported("str_eq() is outside the WASM CLI subset")
+  }
+  _ => {
+      let f =ctx.funcs.get(&name).cloned().unwrap();
+      for (__x,__y) in f.params.iter().zip(args.iter()) { (|p, a| {
+           wasm_expr(st, env, a);
+           wasm_convert(st, (infer(ctx, env, a)), (sty_of_ty(ctx, p.pty)))
+         })(__x,__y) }
+
+                     ;
+      wbyte(st, '\x10');
+      wleb(st, (st.wfunc_index.get(&name).cloned().unwrap()))
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:2317)
+pub fn wasm_stmt(st: Todo, env: Todo, stmt: Todo) -> Todo {
+let ctx =st.wctx;
+  match stmt.sdesc {
+  StmtDesc::Let(name,ty_opt,init)|StmtDesc::Let_const(name,ty_opt,init) => {
+      let sty =
+        match ty_opt {
+        Some(ty) => {sty_of_ty(ctx, ty)
+        }
+        None => {infer(ctx, env, init)
+        }
+        }
+      ;
+      check_placeable(ctx, "variable", sty);
+      wasm_expr(st, env, init);
+      wasm_convert(st, (infer(ctx, env, init)), sty);
+      let idx =wasm_alloc_local(st, sty);
+      wbyte(st, '\x21');wleb(st, idx);
+      list_cons((name,(idx.to_string(),sty)),env)
+  }
+  StmtDesc::Place_assign(place,compound,value) => {
+      (match place.edesc {
+       ExprDesc::Ident(name) => {
+           (match env_lookup(env, name) {
+            Some((idx_text,sty)) => {
+                let idx =idx_text.parse::<i64>().unwrap();
+                (match compound {
+                 None => {
+                     wasm_expr(st, env, value);
+                     wasm_convert(st, (infer(ctx, env, value)), sty)
+                 }
+                 Some(op) => {
+                     wasm_expr(st, env, Expr { edesc: ExprDesc::Binary(op,place,value), espan: stmt.sspan })
+
+                                             ;
+                     wasm_convert(st, (infer(ctx, env, Expr { edesc: ExprDesc::Binary(op,place,value), espan: stmt.sspan })), sty)
+                 }
+                 })
+
+                           ;
+                wbyte(st, '\x21');wleb(st, idx);
+                env
+            }
+            None => {unsupported("assignment to unknown name %s", name)
+            }
+            })
+
+       }
+       _ => {
+           unsupported("field/index assignment is outside the WASM CLI subset")
+       }
+       })
+
+  }
+  StmtDesc::Return(None) => {
+      wbyte(st, '\x0f');
+      env
+  }
+  StmtDesc::Return((Some(e))) => {
+      wasm_expr(st, env, e);
+      wasm_convert(st, (infer(ctx, env, e)), ctx.ret_sty);
+      wbyte(st, '\x0f');
+      env
+  }
+  StmtDesc::Expr_stmt(e) => {
+      wasm_expr(st, env, e);
+      if infer(ctx, env, e)!=Sty::SVoid {wbyte(st, '\x1a');
+      }
+      env
+  }
+  StmtDesc::Block_stmt(inner) => {
+      let env2 =Box::new(env);
+      for __x in inner.stmts.iter() { (|s| {env2=wasm_stmt(st, (*env2), s)
+                 })(__x) };
+      (match inner.tail {
+       Some(e) => {
+           wasm_expr(st, (*env2), e);
+           if infer(ctx, (*env2), e)!=Sty::SVoid {wbyte(st, '\x1a')
+           }
+       
+       }
+       None => {()
+       }
+       })
+
+                    ;
+      env
+  }
+  StmtDesc::While(cond,body) => {
+      wbyte(st, '\x02');wbyte(st, '\x40');
+      st.wnest=st.wnest+1;
+      let break_level =st.wnest;
+      wbyte(st, '\x03');wbyte(st, '\x40');
+      st.wnest=st.wnest+1;
+      let cont_level =st.wnest;
+      wasm_expr(st, env, cond);
+      wbyte(st, '\x45');
+      wbyte(st, '\x0d');wleb(st, (st.wnest-break_level));
+      st.wloops=list_cons((break_level,cont_level),st.wloops);
+      let env2 =Box::new(env);
+      for __x in body.stmts.iter() { (|s| {env2=wasm_stmt(st, (*env2), s)
+                 })(__x) };
+      (match body.tail {
+       Some(e) => {
+           wasm_expr(st, (*env2), e);
+           if infer(ctx, (*env2), e)!=Sty::SVoid {wbyte(st, '\x1a')
+           }
+       
+       }
+       None => {()
+       }
+       })
+
+                    ;
+      st.wloops=st.wloops[1..].to_vec();
+      wbyte(st, '\x0c');wleb(st, (st.wnest-cont_level));
+      st.wnest=st.wnest-1;
+      wbyte(st, '\x0b');
+      st.wnest=st.wnest-1;
+      wbyte(st, '\x0b');
+      env
+  }
+  StmtDesc::For(var,start,stop,body) => {
+      let idx =wasm_alloc_local(st, (Sty::SInt(crate::sa_types::PrimType::I64)));
+      wasm_expr(st, env, start);
+      wasm_convert(st, (infer(ctx, env, start)), (Sty::SInt(crate::sa_types::PrimType::I64)));
+      wbyte(st, '\x21');wleb(st, idx);
+      let env =list_cons((var,(idx.to_string(),Sty::SInt(crate::sa_types::PrimType::I64))),env);
+      wbyte(st, '\x02');wbyte(st, '\x40');
+      st.wnest=st.wnest+1;
+      let break_level =st.wnest;
+      wbyte(st, '\x03');wbyte(st, '\x40');
+      st.wnest=st.wnest+1;
+      let cont_level =st.wnest;
+      wbyte(st, '\x20');wleb(st, idx);
+      wasm_expr(st, env, stop);
+      wasm_convert(st, (infer(ctx, env, stop)), (Sty::SInt(crate::sa_types::PrimType::I64)));
+      wasm_compare_opcode(st, Binop::Ge, (Sty::SInt(crate::sa_types::PrimType::I64)));
+      wbyte(st, '\x0d');wleb(st, (st.wnest-break_level));
+      wbyte(st, '\x02');wbyte(st, '\x40');
+      st.wnest=st.wnest+1;
+      let cont_block =st.wnest;
+      st.wloops=list_cons((break_level,cont_block),st.wloops);
+      let env2 =Box::new(env);
+      for __x in body.stmts.iter() { (|s| {env2=wasm_stmt(st, (*env2), s)
+                 })(__x) };
+      (match body.tail {
+       Some(e) => {
+           wasm_expr(st, (*env2), e);
+           if infer(ctx, (*env2), e)!=Sty::SVoid {wbyte(st, '\x1a')
+           }
+       
+       }
+       None => {()
+       }
+       })
+
+                    ;
+      st.wloops=st.wloops[1..].to_vec();
+      st.wnest=st.wnest-1;
+      wbyte(st, '\x0b');
+      wbyte(st, '\x20');wleb(st, idx);
+      wbyte(st, '\x42');leb_s64(st.wbuf, 1i64);
+      wasm_binary_opcode(st, Binop::Add, (Sty::SInt(crate::sa_types::PrimType::I64)));
+      wbyte(st, '\x21');wleb(st, idx);
+      wbyte(st, '\x0c');wleb(st, (st.wnest-cont_level));
+      st.wnest=st.wnest-1;
+      wbyte(st, '\x0b');
+      st.wnest=st.wnest-1;
+      wbyte(st, '\x0b');
+      env
+  }
+  StmtDesc::Break => {
+      (match st.wloops {
+       Cons((break_level,_),_) => {
+           wbyte(st, '\x0c');wleb(st, (st.wnest-break_level));
+           env
+       }
+       [] => {unsupported("break outside a loop")
+       }
+       })
+
+  }
+  StmtDesc::Continue => {
+      (match st.wloops {
+       Cons((_,cont_level),_) => {
+           wbyte(st, '\x0c');wleb(st, (st.wnest-cont_level));
+           env
+       }
+       [] => {unsupported("continue outside a loop")
+       }
+       })
+
+  }
+  StmtDesc::Defer(_) => {
+      unsupported("defer is outside the WASM CLI subset (parser desugar should have removed it)")
+
+  }
+  StmtDesc::Nullish_assign(_)|StmtDesc::Arena_block(_)|StmtDesc::For_keys(_)|StmtDesc::Using_stmt(_)
+    |StmtDesc::Select_stmt(_) => {
+
+      unsupported("statement is outside the WASM CLI subset")
+  }
+  StmtDesc::Handle_fails(_) => {env
+  }
+  }
+}
+
+// ================= top-level emitters =================
+// TODO-RS: infer param/return types (sla_cli.ml:2466)
+pub fn prepare(target: Todo, filename: Todo, src: Todo) -> Todo {
+// Target-conditional declarations materialize to wasm32
+// for build-wasm and native for build-js/build-c, exactly
+// the referee's compile options; validation then runs the
+// frontend on that variant, subset rejections after.
+
+
+  let decl_target =
+    match target {
+    Target::Wasm => {crate::sla_decl_target::Wasm32
+    }
+    Target::Js(_)|Target::C => {crate::sla_decl_target::Native
+    }
+    }
+  ;
+  let src =crate::sla_decl_target::materialize(decl_target, src);
+  drop((crate::sla_frontend::compile_to_sa(filename, decl_target, src)));
+  let prog =crate::sla_parser::parse_source(src);
+  let ctx =build_ctx(target, prog);
+  for __x in (emitted_funcs(ctx)).iter() { (check_func_signature(ctx))(__x) };
+  for __x in (emitted_methods(ctx)).iter() { (|__p0| {check_func_signature(ctx, m)
+     })(__x) }
+
+                         ;
+  (match target {
+   Target::Wasm => {
+       if emitted_methods(ctx)!=vec![] {
+         unsupported("impl methods (struct values) are outside the WASM CLI subset")
+
+       }
+   
+   }
+   Target::Js(_)|Target::C => {
+       (match ctx.funcs.get(&"main").cloned() {
+        None => {
+            unsupported("no fn main in this file; build-%s needs an entry point", (match target {Target::Js(_) => {"js"
+                                                   }
+                                                                _ => {"c"
+                                                                }
+                                 }))
+
+        }
+        Some(f) => {
+            (match sty_of_ty(ctx, f.ret_ty) {
+             Sty::SVoid|Sty::SInt(_) => {()
+             }
+             t => {
+                 unsupported("fn main returning %s is outside the CLI subset", (sty_name(t)))
+             }
+             })
+        }
+        })
+   }
+   })
+
+                                  ;
+  (ctx,prog)
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:2502)
+pub fn const_decls(prog: Program) -> Todo {
+prog.decls.iter().filter_map(|__x| (match __arg {Decl::Const(c) => {Some(c)
+              }
+                                _ => {None
+                                }
+     })(__x)).collect::<Vec<_>>()
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:2507)
+pub fn emit_js(filename: Todo, format: Todo, src: Todo) -> Todo {
+let target =Target::Js(format);
+  let (ctx,prog) =prepare(target, filename, src);
+  let buf =String::with_capacity(4096 as usize);
+  buf.push_str(&"// Generated by ocaml-sci `sla build-js` (BG CLI subset backend).\n// i64/u64 values are JS numbers: exact within 2^53.\n\n")
+
+                                                              ;
+  for __x in (const_decls(prog)).iter() { (|c| {
+       let sty =sty_of_ty(ctx, c.cty);
+       buf.push_str(&(format!("const v_{:} = {:};\n", (sanitize(c.cname)), (js_convert(ctx, sty, (js_expr(ctx, vec![], c.cvalue)))))))
+     })(__x) }
+
+                      ;
+  if const_decls(prog)!=vec![] {buf.push_str(&"\n");
+  }
+  for __x in (emitted_funcs(ctx)).iter() { (|f| {
+       js_function(ctx, buf, ("sla_"+sanitize(f.fname)), f, None)
+     })(__x) }
+
+                       ;
+  for __x in (emitted_methods(ctx)).iter() { (|__p0| {
+       js_function(ctx, buf, (format!("sla_{:}_{:}", (sanitize(tyname)), (sanitize(mname)))), m, (if has_self!=SelfKind::No_self {Some(tyname)} else{None
+                     }))
+     })(__x) }
+
+                         ;
+  let main_f =ctx.funcs.get(&"main").cloned().unwrap();
+  (match sty_of_ty(ctx, main_f.ret_ty) {
+   Sty::SVoid => {buf.push_str(&"sla_main();\n")
+   }
+   _ => {buf.push_str(&"process.exitCode = sla_main() | 0;\n")
+   }
+   })
+
+                                                                       ;
+  let exports =
+    (emitted_funcs(ctx)).iter().map(|__x| (|f| {
+         format!("sla_{:} as {:}", (sanitize(f.fname)), (sanitize(f.fname)))
+       })(__x)).collect::<Vec<_>>()
+
+  ;
+  (match format {
+   Poly::Esm => {
+       buf.push_str(&(format!("export { {:} };\n", (exports.join(&", ")))))
+
+   }
+   Poly::Cjs => {
+       let pairs =
+         (emitted_funcs(ctx)).iter().map(|__x| (|f| {
+              format!("{:}: sla_{:}", (sanitize(f.fname)), (sanitize(f.fname)))
+            })(__x)).collect::<Vec<_>>()
+
+       ;
+       buf.push_str(&(format!("module.exports = { {:} };\n", (pairs.join(&", ")))))
+   }
+   })
+
+                                        ;
+  buf.clone()
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:2563)
+pub fn emit_c(filename: Todo, src: Todo) -> Todo {
+let (ctx,prog) =prepare(Target::C, filename, src);
+  let buf =String::with_capacity(4096 as usize);
+  buf.push_str(&"/* Generated by ocaml-sci `sla build-c` (BG CLI subset backend). */\n#include <stdbool.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n\nstatic __attribute__((unused)) int64_t sla_panic(const char *msg) {\n  fprintf(stderr, \"panic: %s\\n\", msg);\n  abort();\n}\n\n")
+
+           ;
+  for __x in prog.decls.iter() { (match __arg {
+      Decl::Struct(s) if s.stparams==vec![] => {
+          buf.push_str(&(format!("struct {:} {\n", (sanitize(s.sname)))))
+                                                               ;
+          for __x in s.sfields.iter() { (|__p0| {
+               match sty_of_ty(ctx, fty) {
+               Sty::SArray(elem,n) => {
+                   buf.push_str(&(format!("  {:} {:}[{:}];\n", (c_type(elem)), (sanitize(fname)), n)))
+
+               }
+               Sty::SVoid => {
+                   unsupported("void field %s.%s is outside the C CLI subset", s.sname, fname)
+
+               }
+               sty => {
+                   buf.push_str(&(format!("  {:} {:};\n", (c_type(sty)), (sanitize(fname)))))
+               }
+               }
+             })(__x) }
+
+                     ;
+          buf.push_str(&"};\n\n")
+      }
+      _ => {()
+      }
+     })(__x) }
+
+              ;
+  for __x in (const_decls(prog)).iter() { (|c| {
+       let sty =sty_of_ty(ctx, c.cty);
+       match sty {
+       Sty::SArray(_) => {
+           unsupported("array const %s is outside the C CLI subset", c.cname)
+       }
+       Sty::SString => {
+           buf.push_str(&(format!("static const char *const v_{:} = {:};\n", (sanitize(c.cname)), (c_expr(ctx, vec![], c.cvalue)))))
+
+       }
+       _ => {
+           buf.push_str(&(format!("static const {:} v_{:} = {:};\n", (c_type(sty)), (sanitize(c.cname)), (c_convert(sty, (c_expr(ctx, vec![], c.cvalue)))))))
+       }
+       }
+     })(__x) }
+
+                      ;
+  if const_decls(prog)!=vec![] {buf.push_str(&"\n");
+  }
+  for __x in (emitted_funcs(ctx)).iter() { (|f| {
+       buf.push_str(&(c_signature(ctx, ("sla_"+sanitize(f.fname)), f, None)
+
+          +";\n"))
+     })(__x) }
+
+                       ;
+  for __x in (emitted_methods(ctx)).iter() { (|__p0| {
+       buf.push_str(&(c_signature(ctx, (format!("sla_{:}_{:}", (sanitize(tyname)), (sanitize(mname)))), m, (if has_self!=SelfKind::No_self {Some(tyname)} else{None
+                        }))
+
+          +";\n"))
+     })(__x) }
+
+                         ;
+  buf.push_str(&"\n");
+  for __x in (emitted_funcs(ctx)).iter() { (|f| {
+       c_function(ctx, buf, ("sla_"+sanitize(f.fname)), f, None)
+     })(__x) }
+
+                       ;
+  for __x in (emitted_methods(ctx)).iter() { (|__p0| {
+       c_function(ctx, buf, (format!("sla_{:}_{:}", (sanitize(tyname)), (sanitize(mname)))), m, (if has_self!=SelfKind::No_self {Some(tyname)} else{None
+                     }))
+     })(__x) }
+
+                         ;
+  let main_f =ctx.funcs.get(&"main").cloned().unwrap();
+  (match sty_of_ty(ctx, main_f.ret_ty) {
+   Sty::SVoid => {
+       buf.push_str(&"int main(void) {\n  sla_main();\n  return 0;\n}\n")
+
+   }
+   _ => {
+       buf.push_str(&"int main(void) {\n  return (int)sla_main();\n}\n")
+   }
+   })
+
+                                                            ;
+  buf.clone()
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:2656)
+pub fn program_uses_print(prog: Program) -> Todo {
+fn expr_uses(e: Todo) -> Todo {
+    match e.edesc {
+    ExprDesc::Call(("println"|"print"),_) => {true
+    }
+    ExprDesc::Call(_,args) => {args.iter().any(|__x| expr_uses(__x))
+    }
+    ExprDesc::Binary(_,a,b) => {expr_uses(a)||expr_uses(b)
+    }
+    ExprDesc::Unary(_,a)|ExprDesc::Cast(a,_)|ExprDesc::Field(a,_) => {expr_uses(a)
+    }
+    ExprDesc::Index(a,b) => {expr_uses(a)||expr_uses(b)
+    }
+    ExprDesc::If_expr(c,t,el) => {
+        expr_uses(c)||block_uses(t)
+        ||(match el {Some(b) => {block_uses(b)
+                          }
+                                                 None => {false
+                                                 }
+            })
+    }
+    ExprDesc::Array_lit(elems) => {elems.iter().any(|__x| expr_uses(__x))
+    }
+    ExprDesc::Array_repeat(v,_) => {expr_uses(v)
+    }
+    ExprDesc::Struct_lit(_,fields,base) => {
+        fields.iter().any(|__x| (|__p0| {expr_uses(fe)
+                     })(__x))
+        ||(match base {Some(b) => {expr_uses(b)
+                            }
+                                                  None => {false
+                                                  }
+            })
+    }
+    ExprDesc::Method_call(r,_,args) => {
+        expr_uses(r)||args.iter().any(|__x| expr_uses(__x))
+    }
+    ExprDesc::Assoc_call(_,_,args) => {args.iter().any(|__x| expr_uses(__x))
+    }
+    ExprDesc::Switch_expr(s,cases) => {
+        expr_uses(s)||cases.iter().any(|__x| (|c| {block_uses(c.sbody)
+                                    })(__x))
+    }
+    ExprDesc::Match_expr(s,arms) => {
+        expr_uses(s)||arms.iter().any(|__x| (|a| {block_uses(a.body)
+                                    })(__x))
+    }
+    ExprDesc::Unsafe_expr(b) => {block_uses(b)
+    }
+    _ => {false
+    }
+    }
+  
+  }
+  fn block_uses(b: Todo) -> Todo {
+    b.stmts.iter().any(|__x| stmt_uses(__x))
+    ||(match b.tail {Some(e) => {expr_uses(e)
+                          }
+                                                None => {false
+                                                }
+        })
+  }
+  fn stmt_uses(s: Todo) -> Todo {
+    match s.sdesc {
+    StmtDesc::Let(_,_,e)|StmtDesc::Let_const(_,_,e)|StmtDesc::Expr_stmt(e)|StmtDesc::Place_assign(_,_,e)|StmtDesc::Defer(e) => {
+        expr_uses(e)
+    }
+    StmtDesc::Return((Some(e))) => {expr_uses(e)
+    }
+    StmtDesc::Block_stmt(b) => {block_uses(b)
+    }
+    StmtDesc::While(c,b) => {expr_uses(c)||block_uses(b)
+    }
+    StmtDesc::For(_,a,b,body) => {expr_uses(a)||expr_uses(b)||block_uses(body)
+    }
+    _ => {false
+    }
+    }
+  }
+  prog.decls.iter().any(|__x| (match __arg {
+      Decl::Func(f) => {block_uses(f.body)
+      }
+      Decl::Impl(im) => {
+          im.imethods.iter().any(|__x| (|__p0| {block_uses(m.body)
+                       })(__x))
+      }
+      _ => {false
+      }
+     })(__x))
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:2702)
+pub fn emit_wasm(filename: Todo, src: Todo) -> Todo {
+let (ctx,prog) =prepare(Target::Wasm, filename, src);
+  let has_print =program_uses_print(prog);
+  let funcs =emitted_funcs(ctx);
+  let import_count =if has_print {6} else{0
+  }
+                                                ;
+  let func_index =HashMap::with_capacity(32 as usize);
+  for (__i,__x) in funcs.iter().enumerate() { (|i, f| {{ func_index.insert(f.fname,(import_count+i)); }
+     })(__i as i64,__x) }
+
+         ;
+  let st =
+    WasmState { wctx: ctx, wbuf: String::with_capacity(1024 as usize), wlocals: vec![], wnparams: 0, wnest: 0, wloops: vec![], wfunc_index: func_index, wdata: Box::new(vec![]), wdata_off: Box::new(1024), whas_print: has_print }
+
+  ;
+  // Emit bodies first: println data segments are collected here.
+
+  let bodies =
+    funcs.iter().map(|__x| (|f| {
+         check_func_signature(ctx, f);
+         let ret_sty =sty_of_ty(ctx, f.ret_ty);
+         ctx.ret_sty=ret_sty;
+         st.wbuf=String::with_capacity(1024 as usize);
+         st.wlocals=vec![];
+         st.wnparams=(f.params.len() as i64);
+         st.wnest=0;
+         st.wloops=vec![];
+         let env =Box::new(vec![]);
+         for (__i,__x) in f.params.iter().enumerate() { (|i, p| {
+              env=
+                list_cons((p.pname,(i.to_string(),sty_of_ty(ctx, p.pty))),(*env))
+            })(__i as i64,__x) }
+
+                   ;
+         let env =Box::new((*env));
+         for __x in f.body.stmts.iter() { (|stmt| {env=wasm_stmt(st, (*env), stmt)
+            })(__x) }
+
+                       ;
+         (match f.body.tail {
+          Some(e) => {
+              wasm_expr(st, (*env), e);
+              if ret_sty==Sty::SVoid {{
+                if infer(ctx, (*env), e)!=Sty::SVoid {wbyte(st, '\x1a')
+                }
+              }} else{
+                wasm_convert(st, (infer(ctx, (*env), e)), ret_sty)
+              }
+          
+          }
+          None => {
+              if ret_sty!=Sty::SVoid {wasm_zero(st, ret_sty)
+              }
+          }
+          })
+
+                                                            ;
+         wbyte(st, '\x0b');
+         let code =st.wbuf.clone();
+         let locals =st.wlocals;
+         (f,locals,code)
+       })(__x)).collect::<Vec<_>>()
+
+  ;
+  let out =String::with_capacity(4096 as usize);
+  out.push_str(&"\x00asm\x01\x00\x00\x00");
+  fn section(id: Todo, payload: Todo) -> Todo {
+    out.push((char::from_u32(id as u32).unwrap()));
+    leb_u(out, ((payload.len() as i64)));
+    out.push_str(&payload)
+  }
+  // type section
+
+  let types =String::with_capacity(256 as usize);
+  let import_sigs =
+    if has_print {
+      vec![(vec!['\x7f', '\x7f'],vec![]), (vec!['\x7e'],vec![]), (vec!['\x7e'],vec![]), (vec!['\x7c'],vec![]), (vec!['\x7f'],vec![]), (vec![],vec![])]
+
+    } else{vec![]
+    }
+  ;
+  let func_sigs =
+    funcs.iter().map(|__x| (|f| {
+         (f.params.iter().map(|__x| (|p| {wasm_valtype((sty_of_ty(ctx, p.pty)))
+                    })(__x)).collect::<Vec<_>>(),
+          match sty_of_ty(ctx, f.ret_ty) {
+          Sty::SVoid => {vec![]
+          }
+          sty => {vec![wasm_valtype(sty)]
+          }
+          })
+       })(__x)).collect::<Vec<_>>()
+
+  ;
+  let all_sigs =list_append(import_sigs,func_sigs);
+  leb_u(types, ((all_sigs.len() as i64)));
+  for __x in all_sigs.iter() { (|__p0| {
+       types.push('\x60');
+       leb_u(types, ((params.len() as i64)));
+       for __x in params.iter() { ((|__a0| types.push(__a0)))(__x) };
+       leb_u(types, ((results.len() as i64)));
+       for __x in results.iter() { ((|__a0| types.push(__a0)))(__x) }
+     })(__x) }
+
+            ;
+  section(1, types);
+  // import section
+
+  if has_print {{
+    let imports =String::with_capacity(256 as usize);
+    leb_u(imports, 6);
+    for (__i,__x) in wasm_import_names.iter().enumerate() { (|i, name| {
+         wasm_name(imports, "env");
+         wasm_name(imports, name);
+         imports.push('\x00');
+         leb_u(imports, i)
+       })(__i as i64,__x) }
+
+                       ;
+    section(2, imports)
+  };
+  // function section
+
+  }
+  let funcsec =String::with_capacity(64 as usize);
+  leb_u(funcsec, ((funcs.len() as i64)));
+  for (__i,__x) in funcs.iter().enumerate() { (|i, _| {leb_u(funcsec, (import_count+i))
+              })(__i as i64,__x) };
+  section(3, funcsec);
+  // memory section
+
+  if has_print {{
+    let mem =String::with_capacity(8 as usize);
+    leb_u(mem, 1);
+    mem.push('\x00');
+    leb_u(mem, 1);
+    section(5, mem)
+  };
+  // export section
+
+  }
+  let exports =String::with_capacity(256 as usize);
+  leb_u(exports, ((funcs.len() as i64)+if has_print {1} else{0
+                 }));
+  for (__i,__x) in funcs.iter().enumerate() { (|i, f| {
+       wasm_name(exports, f.fname);
+       exports.push('\x00');
+       leb_u(exports, (import_count+i))
+     })(__i as i64,__x) }
+
+         ;
+  if has_print {{
+    wasm_name(exports, "memory");
+    exports.push('\x02');
+    leb_u(exports, 0)
+  };
+  }
+  section(7, exports);
+  // code section
+
+  let code =String::with_capacity(1024 as usize);
+  leb_u(code, ((bodies.len() as i64)));
+  for __x in bodies.iter() { (|__p0| {
+       let entry =String::with_capacity(((body.len() as i64)+16) as usize);
+       leb_u(entry, ((locals.len() as i64)));
+       for __x in locals.iter() { (|sty| {
+            leb_u(entry, 1);
+            entry.push((wasm_valtype(sty)))
+          })(__x) }
+
+               ;
+       entry.push_str(&body);
+       leb_u(code, ((entry.len() as i64)));
+       code.push_str(&entry)
+     })(__x) }
+
+          ;
+  section(10, code);
+  // data section
+
+  if has_print&&(*(st.wdata))!=vec![] {{
+    let data =String::with_capacity(256 as usize);
+    let segs ={ let mut __v=(*(st.wdata)).clone(); __v.reverse(); __v };
+    leb_u(data, ((segs.len() as i64)));
+    for __x in segs.iter() { (|__p0| {
+         leb_u(data, 0);
+         data.push('\x41');
+         leb_s64(data, ((off as i64)));
+         data.push('\x0b');
+         leb_u(data, ((s.len() as i64)));
+         data.push_str(&s)
+       })(__x) }
+
+          ;
+    section(11, data)
+  };
+  }
+  out.clone()
+}
+
+// ================= help / usage (referee text) =================
+// TODO-RS: top-level value type (sla_cli.ml:2873)
+pub const sla_help: &'static str = "usage: sla <command> [options]\n       sa sla <command> [options]\n\nCommands:\n  init       [path]\n  skills     [--json]\n  stability  schema|verify ...\n  build      [file] [-p <package>] [--out <file>]\n  build-workspace [-p <package>] [--test-backend auto|sab|sa] [sa-build-exe args]\n  build-exe  [file] [-p <package>] [--test-backend auto|sab|sa] [sa-build-exe args]\n  build-wasm [file] [-p <package>] [--test-backend auto|sab|sa] [sa-build-wasm args]\n  build-js   [file] [-p <package>] [--test-backend auto|sab|sa] [sa-build-js args]\n  build-c    [file] [-p <package>] [--test-backend auto|sab|sa] [sa-build-c args]\n  sab build  [file] [-p <package>] [--out <file.sab>]\n  sab workspace [-p <package>] [--sab-out <file.sab>] [sa-build-exe args]\n  sab disasm <file.sab> [--out <file.sa>]\n  slab build|workspace|disasm ...    Short alias\n  check      [file] [-p <package>]\n  test       [file] [-p <package>] [--test-backend auto|sab|sa] [sa-test args]\n  lint       <file-or-dir>... [--strict] [--max-lines <N>]\n\nCaching:\n  Frontend output is reused from the host frontend cache and .sla-cache,\n  on by default. Set SLA_NO_FRESHNESS_CACHE=1 to bypass the freshness\n  gate, or delete .sla-cache (or run `sa cache clean --all`) for a cold run.\n  Pass --no-cache to any compiling sa sla command to bypass every cache\n  for one run; host builds also get --no-incremental.\n";
+
+// TODO-RS: infer param/return types (sla_cli.ml:2900)
+pub fn command_usage(__arg: Todo) -> Todo {
+match __arg {
+  "init" => {"usage: sa sla init [path]\n"
+  }
+  "build" => {"usage: sa sla build [file] [-p <package>] [--out <file>]\n"
+  }
+  "build-exe" => {
+  }
+                    }
+      "usage: sa sla build-exe [file] [-p <package>] [sa-build-exe-options...]\n"
+  |"build-wasm"->
+      "usage: sa sla build-wasm [file] [-p <package>] [sa-build-wasm-options...]\n"
+  |"build-js"->
+      "usage: sa sla build-js [file] [-p <package>] [sa-build-js-options...]\n"
+  |"build-c"->
+      "usage: sa sla build-c [file] [-p <package>] [sa-build-c-options...]\n"
+  |"check"->
+      "usage: sa sla check [file] [-p <package>] [--json|--error-format=json]\n"
+  |"lint"->"usage: sa sla lint <file-or-dir>... [--strict] [--max-lines <N>]\n"
+  |_->"usage: sla <command> [options]\n       sa sla <command> [options]\n"
+}
+
+// TODO-RS: top-level value type (sla_cli.ml:2916)
+pub const lint_help_body: &'static str = "Scan SLA source files (.sla/.sai/.sal) and each file's @import closure.\nEvery file is judged on its own by its physical line count; imports are\nnever merged and no macro expansion or compilation is performed.\n\n  --strict              Over-limit files are errors (non-zero rc); by default\n                        they are severe warnings and lint still succeeds.\n  --max-lines <N>       Per-file line limit, default 10000. Also accepts\n                        --max-lines=<N>. Custom values are recorded in the\n                        diagnostics.\n  -h, --help            Show this help message\n";
+
+// TODO-RS: infer param/return types (sla_cli.ml:2927)
+pub fn command_help(cmd: Todo) -> Todo {
+let usage =command_usage(cmd);
+  match cmd {
+  "init" => {
+      usage
+      +"\nCreate a new SLA binary project with sa.mod, src/main.sla, and .gitignore.\n\n  -h, --help              Show this help message\n"
+
+  }
+  "build"|"build-exe"|"build-wasm"|"build-js"|"build-c"
+  |"check" => {
+
+      let backend =
+        if cmd=="build"||cmd=="check" {""
+        } else{
+          "  --emit-sab              Also write a sibling .sab artifact for inspection\n  --test-backend auto|sab|sa\n                          Select compiler backend; default auto uses SA text, sab opts into SAB\n"
+
+        }
+      ;
+      let json =
+        if cmd=="check" {
+          "  --json                  Emit machine-readable JSON diagnostics on failure\n  --error-format=json     Same as --json\n"
+
+        } else{""
+        }
+      ;
+      usage+"\n  -p, --package <name>    Select a workspace member package\n"
+      +backend
+      +"  --no-cache              Bypass every SLA cache for this run: the freshness gate\n                          and .sla-cache indexes are not read; host builds also get --no-incremental\n"
+
+      +json
+      +"  -h, --help              Show this help message\n"
+  }
+  "lint" => {usage+lint_help_body
+  }
+  _ => {usage
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:2958)
+pub fn zig_error_name(__arg: Todo) -> Todo {
+match __arg {
+  crate::unix::ENOENT => {"FileNotFound"
+  }
+  crate::unix::EACCES|crate::unix::EPERM => {"AccessDenied"
+  }
+  crate::unix::EEXIST => {"PathAlreadyExists"
+  }
+  crate::unix::ENOTDIR => {"NotDir"
+  }
+  crate::unix::EISDIR => {"IsDir"
+  }
+  crate::unix::ENOSPC => {"NoSpaceLeft"
+  }
+  e => {unix_shim::error_message(e)
+  }
+                     }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:2967)
+pub fn mkdir_p(path: Todo) -> Todo {
+if path==""||path=="." {()
+  } else{
+    // TODO-RS: try/with -> Result/panic (sla_cli.ml:2970)
+    { /* try */std::fs::create_dir(&path).unwrap()
+    } /* catch */ match __exn {
+    crate::unix::Unix_error(crate::unix::EEXIST,_,_) => {()
+    }
+    crate::unix::Unix_error(crate::unix::ENOENT,_,_) => {
+        mkdir_p((std::path::Path::new(&path).parent().map(|__s| __s.to_string_lossy().into_owned()).unwrap_or_else(|| ".".to_string())));
+        (// TODO-RS: try/with -> Result/panic (sla_cli.ml:2975)
+         { /* try */std::fs::create_dir(&path).unwrap()
+         } /* catch */ match __exn {crate::unix::Unix_error(crate::unix::EEXIST,_,_) => {()
+              }
+         })
+    }
+    }
+  }
+}
+
+// ================= init (runSlaInitCommand) =================
+// TODO-RS: infer param/return types (sla_cli.ml:2980)
+pub fn run_init(out: Todo, err: Todo, args: Todo) -> Todo {
+let project_path =Box::new(None);
+  fn parse(__arg: Todo) -> Todo {match __arg {
+    [] => {Poly::Ok
+    }
+    Cons(("-h"|"--help"),_) => {Poly::Help
+    }
+    Cons(arg,_) if (arg.len() as i64)>0&&arg[0 as usize]=='-' => {
+        write!(err,"Unknown sla init option: {:}\n", arg);
+        io_shim::output_string(err,(command_help("init")));
+        Poly::Error
+    }
+    Cons(arg,rest) => {
+        (match (*project_path) {
+         Some(_) => {
+             write!(err,"Unexpected sla init argument: {:}\n", arg);
+             io_shim::output_string(err,(command_help("init")));
+             Poly::Error
+         }
+         None => {
+             project_path=Some(arg);
+             parse(rest)
+         }
+         })
+
+    }
+  }
+  }
+  match parse(args) {
+  Poly::Help => {
+      io_shim::output_string(err,(command_help("init")));
+      0
+  }
+  Poly::Error => {1
+  }
+  Poly::Ok => {
+      let root =match (*project_path) {Some(p) => {p
+                                          }
+                                                      None => {"."
+                                                      }
+      }
+                                                                    ;
+      let package_name =
+        if root=="." {"app"
+        } else{
+          let base =std::path::Path::new(&root).file_name().map(|__s| __s.to_string_lossy().into_owned()).unwrap_or_default();
+          if base==""||base=="." {"app"} else{base
+          }
+      
+        }
+      ;
+      (// TODO-RS: try/with -> Result/panic (sla_cli.ml:3012)
+       { /* try */
+         mkdir_p(root);
+         mkdir_p((std::path::Path::new(&root).join(&"src").to_string_lossy().into_owned()));
+         let manifest_path =std::path::Path::new(&root).join(&"sa.mod").to_string_lossy().into_owned();
+         let main_path =
+           std::path::Path::new(&(std::path::Path::new(&root).join(&"src").to_string_lossy().into_owned())).join(&"main.sla").to_string_lossy().into_owned()
+         ;
+         let gitignore_path =std::path::Path::new(&root).join(&".gitignore").to_string_lossy().into_owned();
+         fn ensure_new_file(path: Todo, bytes: Todo) -> Todo {
+           // TODO-RS: try/with -> Result/panic (sla_cli.ml:3021)
+           { /* try */
+             mkdir_p((std::path::Path::new(&path).parent().map(|__s| __s.to_string_lossy().into_owned()).unwrap_or_else(|| ".".to_string())));
+             let oc =
+               open_out_gen(vec![Open_wronly, Open_creat, Open_excl, Open_binary], 0o644, path)
+
+             ;
+             io_shim::output_string(oc,bytes);
+             io_shim::close_out(oc);
+             true
+           } /* catch */ match __exn {
+           Sys_error(_)|crate::unix::Unix_error(_)/* as */exn => {
+               let name =
+                 match exn {
+                 crate::unix::Unix_error(e,_,_) => {zig_error_name(e)
+                 }
+                 Sys_error(msg) => {
+                     let needle ="File exists";
+                     fn contains(i: Todo) -> Todo {
+                       i+(needle.len() as i64)<=(msg.len() as i64)
+                       &&(msg[i as usize..(i+((needle.len() as i64))) as usize].to_string()==needle
+                           ||contains((i+1)))
+
+                     }
+                     if contains(0) {"PathAlreadyExists"} else{msg
+                     }
+                 
+                 }
+                 _ => {"Unknown"
+                 }
+                 }
+               ;
+               write!(err,"File Error: failed to create {:}: {:}\n", path, name)
+                          ;
+               false
+           }
+           }
+         }
+         let manifest =
+           format!("# generated by sla init\npackage \"{:}\"\n", package_name)
+
+         ;
+         if !((ensure_new_file(manifest_path, manifest))) {1
+         } else if !((ensure_new_file(main_path, "fn main() -> i32 {\n    return 0;\n};\n"))) {
+
+              1
+         } else if !((ensure_new_file(gitignore_path, ".sla-cache/\n.zig-cache/\n.sa_cache/\nzig-out/\n*.out\n*.sa.bc\n"))) {
+
+              1
+         } else{{
+           write!(out,"Initialized SLA binary project: {:}\n", root);
+           write!(out,"Entry: {:}\n", main_path);
+           0
+         }
+         }
+       } /* catch */ match __exn {crate::unix::Unix_error(e,_,_) => {
+            }
+       }
+         write!(err,"File Error: failed to create {:}: {:}\n", root, (zig_error_name(e)))
+                             ;
+         1)
+  }
+  }
+}
+
+// ================= lint (plugin_file_lint.zig) =================
+// TODO-RS: top-level value type (sla_cli.ml:3078)
+pub const lint_default_max_lines: i64 = 10_000;
+
+// TODO-RS: top-level value type (sla_cli.ml:3079)
+pub const lint_max_walk_depth: i64 = 64;
+
+// TODO-RS: top-level value type (sla_cli.ml:3080)
+pub const lint_max_printed_unresolved: i64 = 20;
+
+// TODO-RS: infer param/return types (sla_cli.ml:3082)
+pub fn count_physical_lines(source: Todo) -> Todo {
+let n =(source.len() as i64);
+  if n==0 {0
+  } else{{
+    let lines =Box::new(1);
+    for __c in source.chars() { (|c| {if c=='\n' {{ *lines+=1; }
+                 }
+                 })(__c) };
+    if source[n-1 as usize]=='\n' {{ *lines-=1; };
+    }
+    (*lines)
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:3092)
+pub fn is_sla_source_path(path: Todo) -> Todo {
+fn ends(suf: Todo) -> Todo {
+    let n =(path.len() as i64);let m =(suf.len() as i64);
+    n>=m&&path[(n-m) as usize..((n-m)+m) as usize].to_string()==suf
+  }
+  ends(".sla")||ends(".sai")||ends(".sal")
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:3099)
+pub fn is_skipped_dir(name: Todo) -> Todo {
+vec![".git", ".zig-cache", ".sla-cache", ".sa_cache", "zig-out", "__pycache__", "node_modules", ".cache"].contains(&name)
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:3104)
+pub fn trim_ws(s: Todo) -> Todo {
+let n =(s.len() as i64);
+  let i =Box::new(0);let j =Box::new((n-1));
+  while (*i)<n&&(s[(*i) as usize]==' '||s[(*i) as usize]=='\t'||s[(*i) as usize]=='\r') {
+    { *i+=1; }
+  };
+  while (*j)>=(*i)&&(s[(*j) as usize]==' '||s[(*j) as usize]=='\t'||s[(*j) as usize]=='\r') {
+    { *j-=1; }
+  };
+  if (*j)<(*i) {""} else{s[(*i) as usize..((*i)+((*j)-(*i)+1)) as usize].to_string()
+  }
+}
+
+// plugin_imports.importPathFromLine, mirrored.
+// TODO-RS: infer param/return types (sla_cli.ml:3116)
+pub fn import_path_from_line(raw_line: Todo) -> Todo {
+let line =trim_ws(raw_line);
+  let prefix ="@import";
+  let plen =(prefix.len() as i64);
+  if (line.len() as i64)<plen||line[0 as usize..(0+plen) as usize].to_string()!=prefix {None
+  } else{{
+    let rest =
+      trim_ws((line[plen as usize..(plen+((line.len() as i64)-plen)) as usize].to_string()))
+    ;
+    if rest=="" {None
+    } else if rest[0 as usize]!='"' {{
+      let rest =
+        match fn find(i: Todo) -> Todo {
+            if i+1>=(rest.len() as i64) {None
+            } else if rest[i as usize]=='/'&&rest[i+1 as usize]=='/' {Some(i)
+            } else{find((i+1))
+            }
+          }
+          find(0) {
+
+        Some(idx) => {rest[0 as usize..(0+idx) as usize].to_string()
+        }
+        None => {rest
+        }
+        }
+      ;
+      let rest =
+        let r =trim_ws(rest);
+        let n =(r.len() as i64);
+        fn strip(i: Todo) -> Todo {
+          if i>=0&&(r[i as usize]==';'||r[i as usize]==' '||r[i as usize]=='\t'
+                        ||r[i as usize]=='\r') {
+
+               strip((i-1))
+          } else{i
+          }
+        }
+        let j =strip((n-1));
+        if j<0 {""} else{r[0 as usize..(0+(j+1)) as usize].to_string()
+        }
+      ;
+      if rest=="" {None} else{Some(rest)
+      }
+    }} else if (rest.len() as i64)<2 {None
+    } else{{
+      let body =rest[1 as usize..(1+((rest.len() as i64)-1)) as usize].to_string();
+      let n =(body.len() as i64);
+      fn go(i: Todo) -> Todo {
+        if i>=n {None
+        } else if body[i as usize]=='\\' {go((i+2))
+        } else if body[i as usize]=='"' {Some((body[0 as usize..(0+i) as usize].to_string()))
+        } else{go((i+1))
+        }
+      }
+      go(0)
+    }
+    }
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:3166)
+pub fn glob_match(pattern: Todo, name: Todo) -> Todo {
+let lp =(pattern.len() as i64);let ln =(name.len() as i64);
+  fn go(pi: Todo, ni: Todo) -> Todo {
+    if pi>=lp {ni>=ln
+    } else{
+      match pattern[pi as usize] {
+      '*' => {
+          fn try_at(k: Todo) -> Todo {
+            if k>ln {false
+            } else if go((pi+1), k) {true
+            } else{try_at((k+1))
+            }
+          }
+          try_at(ni)
+      }
+      '?' => {ni<ln&&go((pi+1), (ni+1))
+      }
+      c => {ni<ln&&name[ni as usize]==c&&go((pi+1), (ni+1))
+      }
+      }
+  
+    }
+  }
+  go(0, 0)
+}
+
+pub struct LintState {
+    pub lmax: i64,
+    pub lseen: HashMap<String,()>,
+    pub lscanned: i64,
+    pub lover: i64,
+    pub lunresolved: Box<Vec<String>>,
+    pub lerr: Todo,
+}
+
+// TODO-RS: exception -> panic/Result choice (sla_cli.ml:3193)
+pub struct Lint_read_failed;
+
+// TODO-RS: infer param/return types (sla_cli.ml:3195)
+pub fn canonical_key(path: Todo) -> Todo {
+// TODO-RS: try/with -> Result/panic (sla_cli.ml:3196)
+  { /* try */std::fs::canonicalize(&path).unwrap().to_string_lossy().into_owned()} /* catch */ match __exn {_ => {path
+                              }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:3198)
+pub fn read_whole_file(path: Todo) -> Todo {
+let ic =io_shim::open_in_bin(path);
+  let buf =String::with_capacity(8192 as usize);
+  (// TODO-RS: try/with -> Result/panic (sla_cli.ml:3201)
+   { /* try */
+     while true {
+       io_shim::add_channel(buf,ic,8192)
+     }
+   } /* catch */ match __exn {End_of_file => {()
+        }
+   })
+
+                          ;
+  io_shim::close_in(ic);
+  buf.clone()
+}
+
+// Resolve one @import for lint: relative to the importing file,
+// then as written (cwd-relative), with glob support in the final
+// component -- the referee's relative/glob routes.  sla_std /
+// sa_std / plugin / workspace-package imports are not resolved
+// here and surface as unresolved notes.
+// TODO-RS: infer param/return types (sla_cli.ml:3214)
+pub fn lint_resolve_imports(base_dir: Todo, import_path: Todo) -> Todo {
+let is_glob =
+    import_path.contains('*')||import_path.contains('?')
+  ;
+  if is_glob {{
+    let pattern_path =
+      if std::path::Path::new(&import_path).is_relative() {
+        std::path::Path::new(&base_dir).join(&import_path).to_string_lossy().into_owned()
+      } else{import_path
+      }
+    ;
+    let dir =std::path::Path::new(&pattern_path).parent().map(|__s| __s.to_string_lossy().into_owned()).unwrap_or_else(|| ".".to_string());
+    let pattern =std::path::Path::new(&pattern_path).file_name().map(|__s| __s.to_string_lossy().into_owned()).unwrap_or_default();
+    match (// TODO-RS: try/with -> Result/panic (sla_cli.ml:3226)
+           { /* try */Some((std::fs::read_dir(&dir).map(|__d| __d.filter_map(|__e| __e.ok().map(|__e| __e.file_name().to_string_lossy().into_owned())).collect::<Vec<_>>()).unwrap()))} /* catch */ match __exn {_ => {None
+                                           }
+           }) {
+    None => {vec![]
+    }
+    Some(entries) => {
+        (|__a0| __a0.iter().filter(|__x| (|p| {
+                        }
+               // TODO-RS: try/with -> Result/panic (sla_cli.ml:3234)
+               { /* try */!((std::path::Path::new(&p).is_dir()))} /* catch */ match __exn {_ => {false
+                                                 }
+               })(__x)).cloned().collect::<Vec<_>>(),(|__a0| __a0.iter().map(|__x| ((|__a0| std::path::Path::new(&dir).join(&__a0).to_string_lossy().into_owned()))(__x)).collect::<Vec<_>>(),(|__a0| { let mut __v=__a0.clone(); __v.sort_by(|__x,__y| compare(__x,__y)); __v },(|__a0| __a0.iter().filter(|__x| (|name| {glob_match(pattern, name)
+                        })(__x)).cloned().collect::<Vec<_>>(),entries.clone()))))
+
+    }
+    }
+  }} else{{
+    let candidates =
+      if std::path::Path::new(&import_path).is_relative() {
+        vec![std::path::Path::new(&base_dir).join(&import_path).to_string_lossy().into_owned(), import_path]
+      } else{vec![import_path]
+      }
+    ;
+    match candidates.iter().find(|__x| (|p| {// TODO-RS: try/with -> Result/panic (sla_cli.ml:3243)
+                  { /* try */!((std::path::Path::new(&p).is_dir()))} /* catch */ match __exn {_ => {false
+                                                    }
+         }
+         })(__x)).cloned() {
+
+    Some(p) => {vec![p]
+    }
+    None => {vec![]
+    }
+    }
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:3250)
+pub fn lint_walk_file(st: Todo, path: Todo, depth: Todo) -> Todo {
+let key =canonical_key(path);
+  if st.lseen.contains_key(&key) {()
+  } else{{
+    { st.lseen.insert(key,()); };
+    if depth>lint_max_walk_depth {
+      write!(st.lerr,"SLA File Lint Warning: import depth cap reached at {:}; deeper imports not scanned\n", key)
+
+    } else{{
+      let source =
+        // TODO-RS: try/with -> Result/panic (sla_cli.ml:3262)
+        { /* try */read_whole_file(key)
+        } /* catch */ match __exn {
+        Sys_error(msg) => {
+            write!(st.lerr,"SLA File Lint Error: cannot read {:}: {:}\n", key, msg)
+                                                                   ;
+            std::panic::panic_any(Lint_read_failed)
+        }
+        crate::unix::Unix_error(e,_,_) => {
+            write!(st.lerr,"SLA File Lint Error: cannot read {:}: {:}\n", key, (zig_error_name(e)))
+
+                                ;
+            std::panic::panic_any(Lint_read_failed)
+        }
+        }
+      ;
+      st.lscanned=st.lscanned+1;
+      let lines =count_physical_lines(source);
+      if lines>st.lmax {{
+        st.lover=st.lover+1;
+        write!(st.lerr,"SLA File Lint Severe Warning: {:}: {:} lines exceeds per-file limit {:}\n", key, lines, st.lmax)
+
+      };
+      }
+      let base_dir =std::path::Path::new(&key).parent().map(|__s| __s.to_string_lossy().into_owned()).unwrap_or_else(|| ".".to_string());
+      for __x in (source.split('\n').map(|__s| __s.to_string()).collect::<Vec<_>>()).iter() { (|line| {
+           match import_path_from_line(line) {
+           None => {()
+           }
+           Some(import_path) => {
+               let resolved =lint_resolve_imports(base_dir, import_path);
+               if resolved==vec![] {
+                 st.lunresolved=
+                   list_cons(format!("{:}: unresolved @import \"{:}\"", key, import_path),(*(st.lunresolved)))
+
+               } else{
+                 for __x in resolved.iter() { (|p| {
+                      if is_sla_source_path(p) {
+                        lint_walk_file(st, p, (depth+1))
+                      }
+                    })(__x) }
+               }
+           }
+           }
+         })(__x) }
+
+    }
+    }
+  }
+  }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:3305)
+pub fn lint_collect_dir(dir_path: Todo, files: Todo) -> Todo {
+let entries =std::fs::read_dir(&dir_path).map(|__d| __d.filter_map(|__e| __e.ok().map(|__e| __e.file_name().to_string_lossy().into_owned())).collect::<Vec<_>>()).unwrap();
+  for __x in entries.iter() { (|name| {
+       let child =std::path::Path::new(&dir_path).join(&name).to_string_lossy().into_owned();
+       let kind =
+         // TODO-RS: try/with -> Result/panic (sla_cli.ml:3311)
+         { /* try */(unix_shim::lstat(child)).unix_shim::st_kind} /* catch */ match __exn {_ => {crate::unix::S_REG
+                                                  }
+         }
+       ;
+       match kind {
+       crate::unix::S_DIR => {
+           if !((is_skipped_dir(name))) {lint_collect_dir(child, files)
+           }
+       
+       }
+       crate::unix::S_REG|crate::unix::S_LNK => {
+           if is_sla_source_path(name) {files=list_cons(child,(*files))
+           }
+       
+       }
+       _ => {()
+       }
+       }
+     })(__x) }
+}
+
+// TODO-RS: infer param/return types (sla_cli.ml:3321)
+pub fn run_lint(out: Todo, err: Todo, args: Todo) -> Todo {
+let help =Box::new(false);
+  let strict =Box::new(false);
+  let max_lines =Box::new(lint_default_max_lines);
+  let custom =Box::new(false);
+  let targets =Box::new(vec![]);
+  fn spec_error(fmt: Todo) -> Todo {
+    printf_shim::ksprintf((|s| {
+         write!(err,"SLA File Lint Error: {:}\n", s);
+         io_shim::output_string(err,lint_help_body)
+       }), fmt)
+
+  }
+  fn parse(__arg: Todo) -> Todo {match __arg {
+    [] => {Poly::Ok
+    }
+    Cons(("-h"|"--help"),rest) => {
+        help=true;
+        parse(rest)
+    }
+    Cons("--strict",rest) => {
+        strict=true;
+        parse(rest)
+    }
+    Cons("--max-lines",rest) => {
+        (match rest {
+         [] => {
+             spec_error("--max-lines requires a positive decimal integer value")
+                                                                      ;
+             Poly::Error
+         }
+         Cons(value,rest) => {set_max(value, rest)
+         }
+         })
+
+    }
+    Cons(arg,rest) if (arg.len() as i64)>12
+           &&arg[0 as usize..(0+12) as usize].to_string()=="--max-lines=" => {
+
+        set_max((arg[12 as usize..(12+((arg.len() as i64)-12)) as usize].to_string()), rest)
+    }
+    Cons(arg,_) if (arg.len() as i64)>0&&arg[0 as usize]=='-' => {
+        spec_error("unknown option '%s'", arg);
+        Poly::Error
+    }
+    Cons(arg,rest) => {
+        targets=list_cons(arg,(*targets));
+        parse(rest)
+    }
+  }
+  
+  }
+  fn set_max(value: Todo, rest: Todo) -> Todo {
+    match value.parse::<i64>().ok() {
+    Some(n) if n>0&&n.to_string()==value => {
+        max_lines=n;
+        custom=true;
+        parse(rest)
+    }
+    Some(0) => {
+        spec_error("invalid --max-lines value '%s' (must be greater than zero)", value)
+
+               ;
+        Poly::Error
+    }
+    _ => {
+        spec_error("invalid --max-lines value '%s' (expected a positive decimal integer)", value)
+
+               ;
+        Poly::Error
+    }
+    }
+  }
+  match parse(args) {
+  Poly::Error => {1
+  }
+  Poly::Ok => {
+      if (*help) {{
+        io_shim::output_string(err,(command_help("lint")));
+        0
+      }} else if (*targets)==vec![] {{
+        spec_error("missing lint target (pass a .sla/.sai/.sal file or a directory)")
+                                                                           ;
+        1
+      }} else{{
+        if (*custom) {
+          write!(err,"SLA File Lint: custom --max-lines={:} in effect (default {:})\n", (*max_lines), lint_default_max_lines)
+
+                                             ;
+        }
+        let st =
+          LintState { lmax: (*max_lines), lseen: HashMap::with_capacity(64 as usize), lscanned: 0, lover: 0, lunresolved: Box::new(vec![]), lerr: err }
+
+        ;
+        let files =Box::new(vec![]);
+        let stat_failed =Box::new(false);
+        for __x in ({ let mut __v=(*targets).clone(); __v.reverse(); __v }).iter() { (|target| {
+             if !((*stat_failed)) {
+               match (// TODO-RS: try/with -> Result/panic (sla_cli.ml:3405)
+                      { /* try */Ok((unix_shim::stat(target)))
+                      } /* catch */ match __exn {crate::unix::Unix_error(e,_,_) => {Error(e)
+                           }
+                      }) {
+
+               Error(e) => {
+                   write!(err,"SLA File Lint Error: cannot stat {:}: {:}\n", target, (zig_error_name(e)))
+
+                                       ;
+                   stat_failed=true
+               }
+               Ok(stat) => {
+                   if stat.st_kind==crate::unix::S_DIR {
+                     (// TODO-RS: try/with -> Result/panic (sla_cli.ml:3414)
+                      { /* try */lint_collect_dir(target, files)
+                      } /* catch */ match __exn {Sys_error(msg) => {
+                           }
+                      }
+                        write!(err,"SLA File Lint Error: cannot scan directory {:}: {:}\n", target, msg)
+
+                                    ;
+                        stat_failed=true)
+
+                   } else if is_sla_source_path(target) {
+                     files=list_cons(target,(*files))
+                   } else{
+                     write!(err,"SLA File Lint Warning: skipping non-SLA source target {:}\n", target)
+                   }
+               }
+               }
+             }
+           })(__x) }
+
+                             ;
+        if (*stat_failed) {1
+        } else{{
+          let files ={ let mut __v=(*files).clone(); __v.sort_by(|__x,__y| compare(__x,__y)); __v };
+          let aborted =Box::new(false);
+          for __x in files.iter() { (|path| {
+               if !((*aborted)) {
+                 // TODO-RS: try/with -> Result/panic (sla_cli.ml:3436)
+                 { /* try */lint_walk_file(st, path, 0)
+                 } /* catch */ match __exn {Lint_read_failed => {
+                      }
+                 }
+                   write!(err,"SLA File Lint Error: aborted on {:}: LintReadFailed\n", path)
+
+                         ;
+                   aborted=true
+               }
+             })(__x) }
+
+                 ;
+          if (*aborted) {1
+          } else{{
+            let unresolved ={ let mut __v=(*(st.lunresolved)).clone(); __v.reverse(); __v };
+            if unresolved!=vec![] {{
+              let shown =
+                unresolved.iter().enumerate().filter(|(__i,__x)| (|i, _| {i<lint_max_printed_unresolved
+                   })(__i as i64,__x)).map(|(_,__x)| __x.clone()).collect::<Vec<_>>()
+
+              ;
+              for __x in shown.iter() { (|note| {
+                   write!(err,"SLA File Lint Note: {:}\n", note)
+                 })(__x) }
+
+                     ;
+              if (unresolved.len() as i64)>lint_max_printed_unresolved {
+                write!(err,"SLA File Lint Note: ... and {:} more unresolved imports\n", ((unresolved.len() as i64)-lint_max_printed_unresolved))
+
+              }
+            };
+            }
+            if (*strict)&&st.lover!=0 {{
+              write!(err,"SLA File Lint: {:} over-limit file(s) of {:} scanned; strict mode rejects\n", st.lover, st.lscanned)
+
+                                    ;
+              1
+            }} else{{
+              write!(out,"SLA File Lint: scanned {:} file(s); {:} over-limit; {:}\n", st.lscanned, st.lover, (if (*strict) {"strict mode"} else{"warning mode"
+                 }))
+
+                                                                   ;
+              0
+            }
+            }
+          }
+          }
+        }
+        }
+      }
+      }
+  }
+  }
+}
+
+
+// ---- TODO-RS manifest (markers not inline above) ----
+// TODO-RS: exception -> panic payload struct (raise sites panic!) (sla_cli.ml:35)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:37)
+// TODO-RS: Printf.ksprintf dynamic format (sla_cli.ml:38)
+// TODO-RS: polymorphic variant type -> enum/Todo (sla_cli.ml:40)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:42)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:56)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:67)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:71)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:84)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:88)
+// TODO-RS: pattern as -> @ binding (sla_cli.ml:91)
+// TODO-RS: pattern as -> @ binding (sla_cli.ml:93)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:145)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:155)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:198)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:200)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:204)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:207)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:211)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:231)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:233)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:246)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:299)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:352)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:354)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:395)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:408)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:416)
+// TODO-RS: list pattern -> slice pattern (Vec match) (sla_cli.ml:426)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:460)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:463)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:465)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:468)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:478)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:481)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:507)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:510)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:534)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:536)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:545)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:552)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:568)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:581)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:593)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:595)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:683)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:722)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:725)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:737)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:803)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:804)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:816)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:833)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:838)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:843)
+// TODO-RS: list pattern -> slice pattern (Vec match) (sla_cli.ml:845)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:847)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:848)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:850)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:851)
+// TODO-RS: list pattern -> slice pattern (Vec match) (sla_cli.ml:866)
+// TODO-RS: list pattern -> slice pattern (Vec match) (sla_cli.ml:872)
+// TODO-RS: list pattern -> slice pattern (Vec match) (sla_cli.ml:876)
+// TODO-RS: optional arg ?(tail_convert=default) -> Option/default at call site (sla_cli.ml:892)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:891)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:915)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:931)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:1033)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1053)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1065)
+// TODO-RS: infix @ after complex expr -> shim (sla_cli.ml:1079)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:1080)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1091)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1119)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1137)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1143)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1149)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1161)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1290)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:1293)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1305)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1374)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1379)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1394)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1400)
+// TODO-RS: list pattern -> slice pattern (Vec match) (sla_cli.ml:1402)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:1403)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:1411)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:1414)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:1418)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:1421)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:1424)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:1435)
+// TODO-RS: list pattern -> slice pattern (Vec match) (sla_cli.ml:1441)
+// TODO-RS: list pattern -> slice pattern (Vec match) (sla_cli.ml:1447)
+// TODO-RS: list pattern -> slice pattern (Vec match) (sla_cli.ml:1455)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1470)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1473)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1489)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:1525)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:1619)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1639)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1651)
+// TODO-RS: infix @ after complex expr -> shim (sla_cli.ml:1661)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1669)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:1681)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1720)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1721)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1732)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1733)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1746)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1750)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1758)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1769)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1796)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1797)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1799)
+// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_cli.ml:1801)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1804)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1816)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1820)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1883)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1922)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1958)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:1960)
+// TODO-RS: top-level value wasm_import_names -> const/static type (sla_cli.ml:1965)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:1969)
+// TODO-RS: pattern as -> @ binding (sla_cli.ml:2043)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2138)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:2141)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2220)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2233)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2243)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2248)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2257)
+// TODO-RS: list pattern -> slice pattern (Vec match) (sla_cli.ml:2259)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:2260)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2317)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:2331)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:2388)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:2408)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:2423)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:2446)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:2452)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2466)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2502)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2507)
+// TODO-RS: polymorphic variant -> enum variant (sla_cli.ml:2546)
+// TODO-RS: polymorphic variant -> enum variant (sla_cli.ml:2550)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2563)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2656)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2657)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2681)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2684)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2702)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:2739)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2762)
+// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_cli.ml:2784)
+// TODO-RS: top-level value sla_help -> const/static type (sla_cli.ml:2873)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2900)
+// TODO-RS: top-level value lint_help_body -> const/static type (sla_cli.ml:2916)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2927)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2958)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2967)
+// TODO-RS: try/with -> Result/panic (exception choice) (sla_cli.ml:2970)
+// TODO-RS: try/with -> Result/panic (exception choice) (sla_cli.ml:2975)
+// TODO-RS: optional arg ?(out=default) -> Option/default at call site (sla_cli.ml:2980)
+// TODO-RS: optional arg ?(err=default) -> Option/default at call site (sla_cli.ml:2980)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2980)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:2982)
+// TODO-RS: polymorphic variant -> enum variant (sla_cli.ml:2983)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:2984)
+// TODO-RS: polymorphic variant -> enum variant (sla_cli.ml:2984)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:2985)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:2986)
+// TODO-RS: channel IO output_string -> io_shim (BEAR: channel type) (sla_cli.ml:2987)
+// TODO-RS: polymorphic variant -> enum variant (sla_cli.ml:2988)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:2989)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:2992)
+// TODO-RS: channel IO output_string -> io_shim (BEAR: channel type) (sla_cli.ml:2993)
+// TODO-RS: polymorphic variant -> enum variant (sla_cli.ml:2994)
+// TODO-RS: polymorphic variant -> enum variant (sla_cli.ml:3000)
+// TODO-RS: channel IO output_string -> io_shim (BEAR: channel type) (sla_cli.ml:3001)
+// TODO-RS: polymorphic variant -> enum variant (sla_cli.ml:3003)
+// TODO-RS: polymorphic variant -> enum variant (sla_cli.ml:3004)
+// TODO-RS: try/with -> Result/panic (exception choice) (sla_cli.ml:3012)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3020)
+// TODO-RS: try/with -> Result/panic (exception choice) (sla_cli.ml:3021)
+// TODO-RS: channel IO output_string -> io_shim (BEAR: channel type) (sla_cli.ml:3028)
+// TODO-RS: channel IO close_out -> io_shim (BEAR: channel type) (sla_cli.ml:3029)
+// TODO-RS: pattern as -> @ binding (sla_cli.ml:3032)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3038)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:3046)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:3067)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:3068)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:3072)
+// TODO-RS: top-level value lint_default_max_lines -> const/static type (sla_cli.ml:3078)
+// TODO-RS: top-level value lint_max_walk_depth -> const/static type (sla_cli.ml:3079)
+// TODO-RS: top-level value lint_max_printed_unresolved -> const/static type (sla_cli.ml:3080)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3082)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3092)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3093)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3099)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3104)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3116)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3129)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3142)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3156)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3166)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3168)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3173)
+// TODO-RS: out_channel -> io_shim channel type (BEAR) (sla_cli.ml:3190)
+// TODO-RS: exception -> panic payload struct (raise sites panic!) (sla_cli.ml:3193)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3195)
+// TODO-RS: try/with -> Result/panic (exception choice) (sla_cli.ml:3196)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3198)
+// TODO-RS: channel IO open_in_bin -> io_shim (BEAR: channel type) (sla_cli.ml:3199)
+// TODO-RS: try/with -> Result/panic (exception choice) (sla_cli.ml:3201)
+// TODO-RS: Buffer.add_channel -> io_shim (sla_cli.ml:3203)
+// TODO-RS: channel IO close_in -> io_shim (BEAR: channel type) (sla_cli.ml:3206)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3214)
+// TODO-RS: try/with -> Result/panic (exception choice) (sla_cli.ml:3226)
+// TODO-RS: try/with -> Result/panic (exception choice) (sla_cli.ml:3234)
+// TODO-RS: try/with -> Result/panic (exception choice) (sla_cli.ml:3243)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3250)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:3256)
+// TODO-RS: try/with -> Result/panic (exception choice) (sla_cli.ml:3262)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:3265)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:3269)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:3278)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:3294)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3305)
+// TODO-RS: try/with -> Result/panic (exception choice) (sla_cli.ml:3311)
+// TODO-RS: Unix.st_kind -> shim (BEAR: std surface) (sla_cli.ml:3311)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:3317)
+// TODO-RS: optional arg ?(out=default) -> Option/default at call site (sla_cli.ml:3321)
+// TODO-RS: optional arg ?(err=default) -> Option/default at call site (sla_cli.ml:3321)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3321)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3327)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:3330)
+// TODO-RS: channel IO output_string -> io_shim (BEAR: channel type) (sla_cli.ml:3331)
+// TODO-RS: Printf.ksprintf dynamic format (sla_cli.ml:3328)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3334)
+// TODO-RS: polymorphic variant -> enum variant (sla_cli.ml:3335)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:3336)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:3339)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:3342)
+// TODO-RS: polymorphic variant -> enum variant (sla_cli.ml:3347)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:3348)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:3349)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:3353)
+// TODO-RS: polymorphic variant -> enum variant (sla_cli.ml:3355)
+// TODO-RS: cons pattern x::xs -> slice pattern (sla_cli.ml:3356)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:3357)
+// TODO-RS: infer param/return types (Todo placeholder) (sla_cli.ml:3359)
+// TODO-RS: polymorphic variant -> enum variant (sla_cli.ml:3369)
+// TODO-RS: polymorphic variant -> enum variant (sla_cli.ml:3375)
+// TODO-RS: polymorphic variant -> enum variant (sla_cli.ml:3378)
+// TODO-RS: polymorphic variant -> enum variant (sla_cli.ml:3379)
+// TODO-RS: channel IO output_string -> io_shim (BEAR: channel type) (sla_cli.ml:3381)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:3389)
+// TODO-RS: try/with -> Result/panic (exception choice) (sla_cli.ml:3405)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:3408)
+// TODO-RS: try/with -> Result/panic (exception choice) (sla_cli.ml:3414)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:3416)
+// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_cli.ml:3422)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:3424)
+// TODO-RS: try/with -> Result/panic (exception choice) (sla_cli.ml:3436)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:3438)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:3454)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:3457)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:3462)
+// TODO-RS: Printf.fprintf channel -> io::Write (sla_cli.ml:3468)
