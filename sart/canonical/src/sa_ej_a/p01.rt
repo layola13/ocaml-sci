@@ -1,4 +1,4 @@
-// sart round21 line3: sa_ej_a piece 1/6 (item-level move from app::glue)
+// sart round21 line3: sa_ej_a piece 1/1 (item-level move from app::glue)
 use super::*;
 use sa_base::{sa_types, syntax};
 
@@ -65,18 +65,18 @@ pub fn ej_ty_signed(ty: sa_types::PrimType) -> bool {
 }
 
 pub fn ej_is_builtin_extern(name: &str) -> bool {
-    name == sa_base::__INTERN_144 || name == sa_base::__INTERN_491
-        || name == sa_base::__INTERN_366 || name == sa_base::__INTERN_294
-        || name == sa_base::__INTERN_295 || name == sa_base::__INTERN_490
+    name == sa_base::__INTERN_163 || name == sa_base::__INTERN_515
+        || name == sa_base::__INTERN_383 || name == sa_base::__INTERN_318
+        || name == sa_base::__INTERN_319 || name == sa_base::__INTERN_514
 }
 
 // Name a builtin extern is defined/called under (aliases collapse).
 pub fn ej_builtin_js_name(name: &str) -> &'static str {
     match name {
-        sa_base::__INTERN_144 | sa_base::__INTERN_491 => sa_base::__INTERN_144,
-        sa_base::__INTERN_366 | sa_base::__INTERN_294 => sa_base::__INTERN_366,
-        sa_base::__INTERN_295 => sa_base::__INTERN_295,
-        sa_base::__INTERN_490 => sa_base::__INTERN_490,
+        sa_base::__INTERN_163 | sa_base::__INTERN_515 => sa_base::__INTERN_163,
+        sa_base::__INTERN_383 | sa_base::__INTERN_318 => sa_base::__INTERN_383,
+        sa_base::__INTERN_319 => sa_base::__INTERN_319,
+        sa_base::__INTERN_514 => sa_base::__INTERN_514,
         _ => "",
     }
 }
@@ -371,146 +371,328 @@ pub fn ej_const_size(c: &syntax::ConstDecl) -> i64 {
     }
 }
 
-pub const EJ_EXTERN_RUNTIME_A: &str = r#"
-// ---- emit_js extern runtime (round13 thread4) ----
-const sa_x_handles = new Map();
-let sa_x_next = 1000000;
-let sa_x_fmt_next = 1;
-let sa_x_last_error = 0n;
-const sa_x_modstate = new Map();
-const sa_x_global = new Map();
-function sa_x_mod(name) {
-  try {
-    if (typeof process !== "undefined" && process.getBuiltinModule)
-      return process.getBuiltinModule(name);
-    if (typeof require === "function") return require(name);
-  } catch (e) { return null; }
-  return null;
+#[derive(Clone, Drop)]
+pub struct EjChunk {
+    pub shard: i64,
+    pub text: String,
+    pub quoted: Vec<(String, bool)>,
+    pub defined: Vec<String>,
+    pub refs: Vec<String>,
 }
-function sa_x_i63(x) { return BigInt.asIntN(63, x); }
-function sa_x_n(x) { return Number(sa_x_i63(x)); }
-function sa_x_bytes(p, len) {
-  const n = sa_x_n(len);
-  if (n <= 0 || p === 0n) return new Uint8Array(0);
-  const q = sa_chk(p, n);
-  return sa_mem.slice(q, q + n);
+
+pub fn ej_is_ident_start(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+        || b == 36
 }
-function sa_x_str(p, len) {
-  return new TextDecoder().decode(sa_x_bytes(p, len));
+
+pub fn ej_skip_string(b: &[u8], mut i: usize) -> usize {
+    let q = b[i];
+    i += 1;
+    while i < b.len() {
+        if b[i] == 92 {
+            i += 2;
+            continue;
+        }
+        if b[i] == q {
+            return i + 1;
+        }
+        i += 1;
+    }
+    i
 }
-function sa_x_cstr(p) {
-  if (p === 0n) return "";
-  let q = Number(p), e = q;
-  while (e < sa_mem.length && sa_mem[e] !== 0) e++;
-  return new TextDecoder().decode(sa_mem.subarray(q, e));
+
+// last: 0 = start, 1 = value, 2 = operator (byte in last_op),
+// 3 = identifier (word in last_word). A '/' opens a regex only
+// where a value cannot precede it.
+pub fn ej_regex_allowed(last: i64, last_op: u8, last_word: &str)
+    -> bool {
+    if last == 0 {
+        return true;
+    }
+    if last == 2 {
+        return matches!(last_op,
+            40 | 44 | 61 | 58 | 91 | 33 | 38 | 124 | 63 | 59
+            | 123 | 125 | 43 | 45 | 42 | 37 | 60 | 62 | 94 | 126);
+    }
+    if last == 3 {
+        return matches!(last_word,
+            sa_base::__INTERN_715 | "typeof" | "case" | "in" | "of" | "new"
+            | "delete" | sa_base::__INTERN_653 | "instanceof" | "do" | sa_base::__INTERN_2024
+            | "yield" | sa_base::__INTERN_2277);
+    }
+    false
 }
-function sa_x_out(p, v) { if (p !== 0n) sa_st(p, 8, v & SA_MASK); }
-function sa_x_out32(p, v) { if (p !== 0n) sa_st(p, 4, BigInt(v) & 0xffffffffn); }
-function sa_x_alloc_bytes(b) {
-  const p = sa_alloc(BigInt(b.length + 1));
-  sa_mem.set(b, Number(p));
-  return p;
+
+pub fn ej_helper_name(name: &str) -> bool {
+    name.starts_with("sa_x_") || name.starts_with("SA_")
+        || name == "sa_extern"
 }
-function sa_x_alloc_str(s) {
-  return sa_x_alloc_bytes(new TextEncoder().encode(s));
+
+pub fn ej_reg(r: &str) -> String {
+    // v_ prefix keeps SA regs out of JS keyword/runtime space.
+    format!("v_{}", ej_sanitize(r))
 }
-function sa_x_buf_new(bytes, base) {
-  const h = base === "fmt" ? BigInt(sa_x_fmt_next++) : BigInt(sa_x_next++);
-  const data = sa_x_alloc_bytes(bytes);
-  sa_x_handles.set(h.toString(), { kind: "buf", bytes: bytes,
-    data: data, live: true });
-  return h;
+
+pub fn ej_fn_name(fname: &str) -> String {
+    format!("sa_fn_{}", ej_sanitize(fname))
 }
-function sa_x_buf(h) {
-  const e = sa_x_handles.get((h & SA_MASK).toString());
-  return (e && e.kind === "buf" && e.live) ? e : null;
+
+pub fn ej_ext_name(fname: &str) -> String {
+    format!("sa_ext_{}", ej_sanitize(fname))
 }
-function sa_x_handle_new(obj) {
-  const h = BigInt(sa_x_next++);
-  obj.live = true;
-  sa_x_handles.set(h.toString(), obj);
-  return h;
+
+// True when any inst/sig touches v128, so the helpers are
+// emitted exactly then (non-v128 output byte-unchanged).
+pub fn ej_module_uses_v128(m: &syntax::Module) -> bool {
+    let mut i: usize = 0;
+    while i < m.sigs.len() {
+        let s = &m.sigs[i];
+        if s.return_ty == sa_types::PrimType::V128 {
+            return true;
+        }
+        let mut j: usize = 0;
+        while j < s.params.len() {
+            if s.params[j].pty == sa_types::PrimType::V128 {
+                return true;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    i = 0;
+    while i < m.insts.len() {
+        match &m.insts[i].body {
+            syntax::Body::Op { op, .. } => {
+                if ej_is_v128_op(*op) { return true; }
+            }
+            syntax::Body::Load { ty, .. }
+            | syntax::Body::Atomic_load { ty, .. } => {
+                if *ty == sa_types::PrimType::V128 {
+                    return true;
+                }
+            }
+            syntax::Body::Store { ty, .. }
+            | syntax::Body::Atomic_store { ty, .. } => {
+                if *ty == Some(sa_types::PrimType::V128) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
-function sa_x_handle(h, kind) {
-  const e = sa_x_handles.get((h & SA_MASK).toString());
-  return (e && e.live && (!kind || e.kind === kind)) ? e : null;
+
+pub fn ej_op_expr(op: syntax::OpKind, a: &str, b: &str, c: &str,
+              target: &Option<sa_types::PrimType>)
+    -> Result<String, String> {
+    use sa_base::syntax::OpKind::*;
+    let bits = match target {
+        Some(t) => ej_ty_bits(*t),
+        None => 64,
+    };
+    let r = match op {
+        Op_add => format!("(({} + {}) & SA_MASK)", a, b),
+        Op_sub => format!("(({} - {}) & SA_MASK)", a, b),
+        Op_mul => format!("(({} * {}) & SA_MASK)", a, b),
+        Op_sdiv | Op_div => format!("sa_sdiv({}, {})", a, b),
+        Op_udiv => format!("sa_udiv({}, {})", a, b),
+        Op_srem | Op_rem => format!("sa_srem({}, {})", a, b),
+        Op_urem => format!("sa_urem({}, {})", a, b),
+        Op_neg => format!("((-{}) & SA_MASK)", a),
+        Op_and => format!("({} & {})", a, b),
+        Op_or => format!("({} | {})", a, b),
+        Op_xor => format!("({} ^ {})", a, b),
+        Op_shl => format!("(({} << ({} & 63n)) & SA_MASK)", a, b),
+        Op_lshr | Op_shr => format!("(({} & SA_MASK) >> ({} & 63n))", a, b),
+        Op_ashr => format!("((SA_S64({}) >> ({} & 63n)) & SA_MASK)", a, b),
+        Op_not => format!("((~{}) & SA_MASK)", a),
+        Op_eq => format!("({} === {} ? 1n : 0n)", a, b),
+        Op_ne => format!("({} !== {} ? 1n : 0n)", a, b),
+        Op_slt | Op_lt => format!(
+            "(SA_S64({}) < SA_S64({}) ? 1n : 0n)", a, b),
+        Op_sle => format!("(SA_S64({}) <= SA_S64({}) ? 1n : 0n)", a, b),
+        Op_sgt | Op_gt => format!(
+            "(SA_S64({}) > SA_S64({}) ? 1n : 0n)", a, b),
+        Op_sge => format!("(SA_S64({}) >= SA_S64({}) ? 1n : 0n)", a, b),
+        Op_ult => format!("(({} & SA_MASK) < ({} & SA_MASK) ? 1n : 0n)", a, b),
+        Op_ule => format!("(({} & SA_MASK) <= ({} & SA_MASK) ? 1n : 0n)", a, b),
+        Op_ugt => format!("(({} & SA_MASK) > ({} & SA_MASK) ? 1n : 0n)", a, b),
+        Op_uge => format!("(({} & SA_MASK) >= ({} & SA_MASK) ? 1n : 0n)", a, b),
+        Op_fadd | Op_fsub | Op_fmul | Op_fdiv => {
+            let sym = match op {
+                Op_fadd => "+", Op_fsub => "-",
+                Op_fmul => "*", _ => "/",
+            };
+            if *target == Some(sa_types::PrimType::F32) {
+                format!("sa_bits(Math.fround(sa_f64({}) {} sa_f64({})))",
+                    a, sym, b)
+            } else {
+                format!("sa_bits(sa_f64({}) {} sa_f64({}))",
+                    a, sym, b)
+            }
+        }
+        Op_fneg => {
+            if *target == Some(sa_types::PrimType::F32) {
+                format!("sa_bits(Math.fround(-sa_f64({})))", a)
+            } else {
+                format!("sa_bits(-sa_f64({}))", a)
+            }
+        }
+        Op_fcmp_eq => format!("(sa_f64({}) === sa_f64({}) ? 1n : 0n)", a, b),
+        Op_fcmp_ne => format!("(sa_f64({}) !== sa_f64({}) ? 1n : 0n)", a, b),
+        Op_fcmp_lt => format!("(sa_f64({}) < sa_f64({}) ? 1n : 0n)", a, b),
+        Op_fcmp_le => format!("(sa_f64({}) <= sa_f64({}) ? 1n : 0n)", a, b),
+        Op_fcmp_gt => format!("(sa_f64({}) > sa_f64({}) ? 1n : 0n)", a, b),
+        Op_fcmp_ge => format!("(sa_f64({}) >= sa_f64({}) ? 1n : 0n)", a, b),
+        Op_trunc => {
+            if bits >= 64 { format!("({} & SA_MASK)", a) }
+            else if bits == 32 && *target == Some(sa_types::PrimType::F32) {
+                format!("sa_bits32(sa_f32({}))", a)
+            } else {
+                match target {
+                    Some(t) if ej_ty_signed(*t) =>
+                        format!("sa_sext({}, {})", a, bits),
+                    _ => format!("({} & {}n)", a, (1i64 << bits) - 1),
+                }
+            }
+        }
+        Op_zext => {
+            if bits >= 64 { format!("({} & SA_MASK)", a) }
+            else { format!("({} & {}n)", a, (1i64 << bits) - 1) }
+        }
+        Op_sext => format!("sa_sext({}, {})", a, bits),
+        Op_fptosi => format!("sa_fptosi({})", a),
+        Op_sitofp => {
+            if *target == Some(sa_types::PrimType::F32) {
+                format!("sa_int_f32({}, true)", a)
+            } else {
+                format!("sa_bits(Number(SA_S64({})))", a)
+            }
+        }
+        Op_uitofp => {
+            if *target == Some(sa_types::PrimType::F32) {
+                format!("sa_int_f32({}, false)", a)
+            } else {
+                format!("sa_bits(Number({} & SA_MASK))", a)
+            }
+        }
+        Op_fptrunc => format!("sa_bits(Math.fround(sa_f64({})))", a),
+        Op_fpext => format!("sa_bits(sa_f32({}))", a),
+        Op_bitcast => format!("({} & SA_MASK)", a),
+        Op_ctsel | Op_ctsel_mask => format!("({} !== 0n ? {} : {})", a, b, c),
+        _ => return Err(format!(
+            "emit_js core: unsupported op {}",
+            syntax::op_kind_name(op))),
+    };
+    Ok(r)
 }
-function sa_x_finish(code) {
-  sa_x_last_error = BigInt(code);
-  return BigInt(code) & SA_MASK;
+
+pub fn ej_load_expr(base: &str, offset: i64, ty: sa_types::PrimType)
+    -> String {
+    let addr = format!("({} + {}n)", base, offset);
+    match ty {
+        sa_types::PrimType::F64 => format!(
+            "sa_bits(sa_dv.getFloat64(sa_chk({}, 8), true))", addr),
+        sa_types::PrimType::F32 => format!(
+            "sa_bits(sa_dv.getFloat32(sa_chk({}, 4), true))", addr),
+        sa_types::PrimType::V128 => format!("sa_ld128({})", addr),
+        // i1 loads as an unsigned byte (interp/WASM), not
+        // sign-extended like i8.
+        sa_types::PrimType::I1 => format!(
+            "sa_ld({}, 1, false)", addr),
+        sa_types::PrimType::Ptr | sa_types::PrimType::Blob_handle
+        | sa_types::PrimType::U64
+        | sa_types::PrimType::I64 => format!("sa_ld({}, 8, false)", addr),
+        _ => {
+            let bytes = ej_ty_bits(ty) / 8;
+            let bytes = if bytes < 1 { 1 } else { bytes };
+            format!("sa_ld({}, {}, {})", addr, bytes, ej_ty_signed(ty))
+        }
+    }
 }
-function sa_x_fs_err(e) {
-  const c = e && e.code;
-  if (c === "ENOENT" || c === "ENOTDIR") return 3;
-  if (c === "EACCES" || c === "EPERM") return 4;
-  if (c === "EINVAL") return 1;
-  if (c === "EBADF") return 2;
-  if (c === "ENOMEM") return 5;
-  return 6;
+
+pub fn ej_store_stmt(base: &str, offset: i64, val: &str,
+                 ty: &Option<sa_types::PrimType>) -> String {
+    let addr = format!("({} + {}n)", base, offset);
+    match ty {
+        Some(sa_types::PrimType::V128) => format!(
+            "sa_st128({}, {});\n", addr, val),
+        Some(sa_types::PrimType::F64) => format!(
+            "sa_dv.setFloat64(sa_chk({}, 8), sa_f64({}), true);\n",
+            addr, val),
+        Some(sa_types::PrimType::F32) => format!(
+            "sa_dv.setFloat32(sa_chk({}, 4), sa_f64({}), true);\n",
+            addr, val),
+        Some(t) if ej_ty_bits(*t) < 64 => {
+            let bytes = ej_ty_bits(*t) / 8;
+            let bytes = if bytes < 1 { 1 } else { bytes };
+            format!("sa_st({}, {}, {});\n", addr, bytes, val)
+        }
+        _ => format!("sa_st({}, 8, {});\n", addr, val),
+    }
 }
-const SA_X_RULED = ["sa_std_tls_", "sa_std_ssh_", "sa_std_quic_",
-  "sa_std_http3_", "sa_std_dtls_", "sa_std_http2_", "sa_std_ws_",
-  "sa_mysql_", "sa_pg_", "sqlite3_", "sa_ts_", "sa_keyring_"];
-function sa_x_ruled(name) {
-  for (const p of SA_X_RULED) if (name.startsWith(p)) return true;
-  return false;
+
+pub fn ej_const_init(ctx: &EjCtx, c: &syntax::ConstDecl) -> String {
+    let off = match ej_lookup(&ctx.const_off, &c.cname) {
+        Some(o) => o,
+        None => 0,
+    };
+    match c.ckind {
+        syntax::ConstKind::VTable => {
+            let mut out = String::new();
+            let mut i: usize = 0;
+            while i < c.vtable_slots.len() {
+                let slot = &c.vtable_slots[i];
+                let fname = slot.1.trim_start_matches('@');
+                let idx = match ej_lookup(&ctx.fn_idx, fname) {
+                    Some(x) => x,
+                    None => 0,
+                };
+                out.push_str(&format!(
+                    "sa_dv.setBigUint64({}, {}n, true);\n",
+                    off + 8 * i as i64, idx));
+                i += 1;
+            }
+            out
+        }
+        syntax::ConstKind::Repeat => {
+            let n = match c.crepeat_count { Some(n) => n, None => 0 };
+            let b = match c.crepeat_byte { Some(b) => b, None => 0 };
+            if n > 0 {
+                format!("sa_mem.fill({}, {}, {});\n",
+                    b & 255, off, off + n)
+            } else {
+                String::new()
+            }
+        }
+        _ => {
+            let bytes = c.cbytes.as_bytes();
+            if bytes.is_empty() { return String::new(); }
+            let mut out = format!("sa_mem.set([");
+            let mut i: usize = 0;
+            while i < bytes.len() {
+                if i > 0 { out.push_str(","); }
+                out.push_str(&format!("{}", bytes[i]));
+                i += 1;
+            }
+            out.push_str(&format!("], {});\n", off));
+            out
+        }
+    }
 }
-function sa_x_sentinel(retkind) {
-  return retkind === "signed" ? SA_MASK : 0n;
+
+// Retkind for the sentinel: signed / unsigned / void / float.
+pub fn ej_retkind(s: &syntax::FuncSig) -> &'static str {
+    if s.return_ty == sa_types::PrimType::Void {
+        sa_base::__INTERN_653
+    } else if ej_ty_signed(s.return_ty) {
+        sa_base::__INTERN_2227
+    } else if s.return_ty == sa_types::PrimType::F64
+        || s.return_ty == sa_types::PrimType::F32 {
+        sa_base::__INTERN_1871
+    } else {
+        sa_base::__INTERN_2400
+    }
 }
-// D-class probe const texts (oracle emit_c, via r12t3).
-const SA_X_PROBE = {
-  sa_std_quic_capabilities_json: "{\"module\":\"quic\",\"supported\":true,\"ngtcp2\":true,\"nghttp3\":true,\"gnutls\":true,\"openssl\":false,\"alpn\":[\"h3\"],\"protocolMachine\":true,\"reason\":\"ngtcp2 + GnuTLS crypto backend + nghttp3 are available\"}",
-  sa_std_quic_constants_json: "{\"cc\":{\"RENO\":\"reno\",\"CUBIC\":\"cubic\",\"BBR\":\"bbr\"},\"DEFAULT_CIPHERS\":\"TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_CCM_SHA256\",\"DEFAULT_GROUPS\":\"X25519:P-256:P-384:P-521\",\"ALPN_H3\":\"h3\",\"STREAM_DIRECTION_BIDIRECTIONAL\":0,\"STREAM_DIRECTION_UNIDIRECTIONAL\":1}",
-  sa_std_http3_constants_json: "{\"ALPN_H3\":\"h3\",\"RFC_HTTP3\":9114,\"RFC_QPACK\":9204,\"RFC_HTTP_DATAGRAM\":9297,\"RFC_WEBSOCKETS_OVER_HTTP3\":9220}",
-  sa_std_dtls_status_json: "{\"module\":\"dtls\",\"backend\":\"native-ocaml\",\"supported\":true,\"protocolMachine\":true}",
-  sa_std_tls_server_status_json: "{\"module\":\"tls_server\",\"backend\":\"native-ocaml\",\"supported\":true,\"protocolMachine\":true}",
-  sa_std_http2_status_json: "{\"module\":\"http2\",\"backend\":\"libnghttp2\",\"supported\":true,\"protocolMachine\":true,\"exports\":[\"client_request\",\"supported\",\"status\",\"version\",\"getDefaultSettings\",\"getPackedSettings\",\"getUnpackedSettings\",\"performServerHandshake\",\"constants\",\"sensitiveHeaders\"]}",
-  sa_std_tls_client_status_json: "{\"module\":\"tls_client\",\"backend\":\"std.crypto.tls\",\"supported\":true,\"protocolMachine\":true}",
-  sa_std_http2_constants_json: "{\"NGHTTP2_NV_FLAG_NONE\":0,\"NGHTTP2_NV_FLAG_NO_INDEX\":1,\"NGHTTP2_NV_FLAG_NO_EMIT_NAME\":2,\"NGHTTP2_NV_FLAG_NO_EMIT_VALUE\":4,\"NGHTTP2_NV_FLAG_NO_NEVER_INDEX\":8,\"FRAME_SETTINGS\":4,\"FRAME_HEADERS\":1,\"FRAME_DATA\":0,\"FRAME_PING\":6,\"FRAME_GOAWAY\":7,\"FRAME_WINDOW_UPDATE\":8,\"FRAME_PRIORITY\":2,\"FRAME_RST_STREAM\":3,\"FLAG_ACK\":1,\"FLAG_END_STREAM\":1,\"FLAG_END_HEADERS\":4,\"DEFAULT_HEADER_TABLE_SIZE\":4096,\"DEFAULT_MAX_CONCURRENT_STREAMS\":4294967295,\"DEFAULT_INITIAL_WINDOW_SIZE\":65535,\"DEFAULT_MAX_FRAME_SIZE\":16384,\"NGHTTP2_SETTINGS_ENABLE_PUSH\":2,\"NGHTTP2_SETTINGS_INITIAL_WINDOW_SIZE\":4,\"HTTP_STATUS_OK\":200,\"HTTP2_HEADER_PATH\":\":path\",\"HTTP2_METHOD_GET\":\"GET\"}",
-  sa_std_http2_get_default_settings_json: "{\"headerTableSize\":4096,\"enablePush\":true,\"initialWindowSize\":65535,\"maxFrameSize\":16384,\"maxConcurrentStreams\":4294967295,\"maxHeaderListSize\":65535,\"maxHeaderSize\":65535,\"enableConnectProtocol\":false}",
-  sa_std_http2_sensitive_headers: "[\"authorization\",\"proxy-authorization\",\"cookie\",\"set-cookie\",\"x-api-key\",\"x-auth-token\"]",
-  sa_std_ws_client_status_json: "{\"module\":\"ws_client\",\"backend\":\"pure-zig-rfc6455\",\"supported\":true,\"wss\":true}",
-};
-function sa_x_probe_const(text, out) {
-  if (out === 0n) return -22n & SA_MASK;
-  sa_x_out(out, 0n);
-  const h = sa_x_buf_new(new TextEncoder().encode(text), "probe");
-  sa_x_out(out, h);
-  return 0n;
-}
-function sa_x_supported(out, flags) {
-  if (out === 0n) return -22n & SA_MASK;
-  sa_x_out32(out, flags);
-  return 0n;
-}
-function sa_x_pem_ok(s) {
-  // Structural PEM check (r12t3 od1 simplification): BEGIN/END
-  // CERTIFICATE, base64 body, DER SEQUENCE head length match.
-  let pos = 0, count = 0;
-  for (;;) {
-    const b = s.indexOf("-----BEGIN CERTIFICATE-----", pos);
-    if (b < 0) return count > 0;
-    const cs = b + 27;
-    const e = s.indexOf("-----END CERTIFICATE-----", cs);
-    if (e < 0) return false;
-    const body = s.slice(cs, e).replace(/[ \t\r\n]/g, "");
-    if (!body || !/^[A-Za-z0-9+/]+={0,2}$/.test(body)) return false;
-    let der;
-    try {
-      const bin = typeof atob === "function" ? atob(body) : null;
-      if (bin === null) return false;
-      der = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) der[i] = bin.charCodeAt(i);
-    } catch (err) { return false; }
-    if (der.length < 2 || der[0] !== 0x30) return false;
-    count++;
-    pos = e + 25;
-  }
-}
-function sa_x_read_file_str(path) {
-  const fs = sa_x_mod("fs");
-  if (!fs) return null;
-  try { return fs.readFileSync(path, "utf8"); } catch (e) { return null; }
-}
-"#;

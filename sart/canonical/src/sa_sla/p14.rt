@@ -47,7 +47,7 @@ use std::collections::HashMap;
                 }
                 i += 1;
             }
-            let args = arg_regs.join(sa_base::__INTERN_79);
+            let args = arg_regs.join(sa_base::__INTERN_92);
             let ret_ty = self.resolve_ty(sig.ret,
                                          &sig.ret_name);
             let result = if sig.is_async {
@@ -110,7 +110,7 @@ use std::collections::HashMap;
         }
         pub fn is_receiver_sig(sig: &Sig) -> bool {
             !sig.params.is_empty()
-                && sig.params[0].name == sa_base::__INTERN_1356
+                && sig.params[0].name == sa_base::__INTERN_1362
         }
         pub fn gen_user_method(&mut self, nd: i64,
                                node: &Node, recv: Val) -> Val {
@@ -119,7 +119,7 @@ use std::collections::HashMap;
             // still works)
             if self.in_poll {
                 let rn = self.nodes[node.a as usize].clone();
-                if rn.kind == K_VAR && rn.s == sa_base::__INTERN_1356 {
+                if rn.kind == K_VAR && rn.s == sa_base::__INTERN_1362 {
                     self.fail(nd, String::from(
                         "undefined variable 'self'"));
                 }
@@ -135,7 +135,7 @@ use std::collections::HashMap;
                     if rn.kind == K_VAR
                         && self.assoc_bound.contains(&rn.s) {
                         self.fail(nd, String::from(
-                            sa_base::__INTERN_521));
+                            sa_base::__INTERN_546));
                     }
                 }
                 if !Self::is_receiver_sig(&sig) {
@@ -181,7 +181,7 @@ use std::collections::HashMap;
                                   recv.ty, &recv.sname.clone(),
                                   recv.elem, recv.len, true)
                 }
-                sa_base::__INTERN_1705 if node.kids.len() == 1
+                sa_base::__INTERN_1656 if node.kids.len() == 1
                     && mask & (DER_PARTIALEQ | DER_EQ) != 0 => {
                     let other = self.gen_expr(node.kids[0]);
                     self.eq_vals(nd, recv, other)

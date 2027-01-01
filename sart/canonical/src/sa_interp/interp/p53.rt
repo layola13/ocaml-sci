@@ -43,12 +43,12 @@ impl Interp {
                 }
                 Some(Ok(TValue::VInt(out.len() as i64)))
             }
-            sa_base::__INTERN_1454 => {
+            sa_base::__INTERN_1457 => {
                 let h = self.r9_next_handle();
                 R9.lock().buffers.insert((self.nhc_id, h), Vec::new());
                 Some(Ok(TValue::VInt(h)))
             }
-            sa_base::__INTERN_1413 => {
+            sa_base::__INTERN_1417 => {
                 let self_h = self.nhc_ai(name, args, 0).unwrap_or(0);
                 let data = self.nhc_bytes(name, args, 1, 2)
                     .unwrap_or_default();
@@ -61,13 +61,13 @@ impl Interp {
                 R9.lock().buffers.insert((self.nhc_id, h), v);
                 Some(Ok(TValue::VInt(h)))
             }
-            sa_base::__INTERN_1099 => {
+            sa_base::__INTERN_1118 => {
                 let h = self.r9_next_handle();
                 R9.lock().buffers.insert(
                     (self.nhc_id, h), vec![0u8; 32]);
                 Some(Ok(TValue::VInt(h)))
             }
-            sa_base::__INTERN_1196 => {
+            sa_base::__INTERN_1210 => {
                 let self_h = self.nhc_ai(name, args, 0).unwrap_or(0);
                 let g = R9.lock();
                 Some(Ok(TValue::VInt(
@@ -76,7 +76,7 @@ impl Interp {
                         None => 0,
                     })))
             }
-            sa_base::__INTERN_904 => {
+            sa_base::__INTERN_928 => {
                 let p = self.need(name, args, 1).unwrap_or(TValue::VInt(0));
                 if self.decode_ptr(&p).is_none() {
                     return Some(Ok(TValue::VInt(1)));
@@ -90,9 +90,9 @@ impl Interp {
                     Some(Ok(TValue::VInt(8)))
                 }
             }
-            sa_base::__INTERN_905 => Some(Ok(TValue::VInt(2))),
-            sa_base::__INTERN_1053
-            | sa_base::__INTERN_1667 => {
+            sa_base::__INTERN_929 => Some(Ok(TValue::VInt(2))),
+            sa_base::__INTERN_1073
+            | sa_base::__INTERN_1668 => {
                 Some(Ok(TValue::VInt(0)))
             }
             _ => None,

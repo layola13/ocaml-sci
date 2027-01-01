@@ -112,7 +112,7 @@ pub fn r8_shaped_cfg(host: &Vec<u8>, profile: &Vec<u8>)
         _ => return Err(-22),
     };
     let known: Vec<&str> = vec!["preset", "alpn", sa_base::__INTERN_2192,
-        "ciphers", sa_base::__INTERN_1147, "sigalgs", sa_base::__INTERN_2254,
+        "ciphers", sa_base::__INTERN_1164, "sigalgs", sa_base::__INTERN_2254,
         sa_base::__INTERN_2253, "ca_file", "ca_pem", "sni", sa_base::__INTERN_2260,
         sa_base::__INTERN_2311, sa_base::__INTERN_2382, sa_base::__INTERN_1873,
         "session", "grease", sa_base::__INTERN_2294];
@@ -139,7 +139,7 @@ pub fn r8_shaped_cfg(host: &Vec<u8>, profile: &Vec<u8>)
     let preset = str_opt("preset", &mut bad);
     let ciphersuites = str_opt(sa_base::__INTERN_2192, &mut bad);
     let _ciphers = str_opt("ciphers", &mut bad);
-    let groups = str_opt(sa_base::__INTERN_1147, &mut bad);
+    let groups = str_opt(sa_base::__INTERN_1164, &mut bad);
     let sigalgs = str_opt("sigalgs", &mut bad);
     let min_version = str_opt(sa_base::__INTERN_2254, &mut bad);
     let max_version = str_opt(sa_base::__INTERN_2253, &mut bad);
@@ -512,30 +512,30 @@ impl Interp {
                              args: &Vec<TValue>) -> NhcOut {
         match name {
             // cookie (interp.ml 27741-28185)
-            sa_base::__INTERN_1206 | sa_base::__INTERN_871
-            | sa_base::__INTERN_1657 | sa_base::__INTERN_1597
-            | sa_base::__INTERN_1152 | sa_base::__INTERN_1069
-            | sa_base::__INTERN_954 | sa_base::__INTERN_1153
-            | sa_base::__INTERN_754 | sa_base::__INTERN_957
-            | sa_base::__INTERN_896 | sa_base::__INTERN_1376
-            | sa_base::__INTERN_1525 | sa_base::__INTERN_753
-            | sa_base::__INTERN_1103 | sa_base::__INTERN_686
-            | sa_base::__INTERN_1314 | sa_base::__INTERN_628
-            | sa_base::__INTERN_629 | sa_base::__INTERN_279
-            | sa_base::__INTERN_687 | sa_base::__INTERN_502
-            | sa_base::__INTERN_914
-            | sa_base::__INTERN_503 | sa_base::__INTERN_1203
-            | sa_base::__INTERN_548 | sa_base::__INTERN_1207
-            | sa_base::__INTERN_818
-            | sa_base::__INTERN_955 | sa_base::__INTERN_1375
-            | sa_base::__INTERN_1311 | sa_base::__INTERN_956
-            | sa_base::__INTERN_1205 | sa_base::__INTERN_1269
-            | sa_base::__INTERN_1204 | sa_base::__INTERN_1268
-            | sa_base::__INTERN_1458 | sa_base::__INTERN_1267
-            | sa_base::__INTERN_819 | sa_base::__INTERN_1313
-            | sa_base::__INTERN_1312
-            | sa_base::__INTERN_777
-            | sa_base::__INTERN_778 => {
+            sa_base::__INTERN_1220 | sa_base::__INTERN_896
+            | sa_base::__INTERN_1658 | sa_base::__INTERN_1597
+            | sa_base::__INTERN_1169 | sa_base::__INTERN_1089
+            | sa_base::__INTERN_976 | sa_base::__INTERN_1170
+            | sa_base::__INTERN_782 | sa_base::__INTERN_979
+            | sa_base::__INTERN_920 | sa_base::__INTERN_1382
+            | sa_base::__INTERN_1526 | sa_base::__INTERN_781
+            | sa_base::__INTERN_1120 | sa_base::__INTERN_716
+            | sa_base::__INTERN_1323 | sa_base::__INTERN_657
+            | sa_base::__INTERN_658 | sa_base::__INTERN_306
+            | sa_base::__INTERN_717 | sa_base::__INTERN_527
+            | sa_base::__INTERN_938
+            | sa_base::__INTERN_528 | sa_base::__INTERN_1217
+            | sa_base::__INTERN_575 | sa_base::__INTERN_1221
+            | sa_base::__INTERN_845
+            | sa_base::__INTERN_977 | sa_base::__INTERN_1381
+            | sa_base::__INTERN_1320 | sa_base::__INTERN_978
+            | sa_base::__INTERN_1219 | sa_base::__INTERN_1280
+            | sa_base::__INTERN_1218 | sa_base::__INTERN_1279
+            | sa_base::__INTERN_1461 | sa_base::__INTERN_1278
+            | sa_base::__INTERN_846 | sa_base::__INTERN_1322
+            | sa_base::__INTERN_1321
+            | sa_base::__INTERN_804
+            | sa_base::__INTERN_805 => {
                 return NhcOut::Hit(self.r8_cookie_arm(name, args));
             }
             // probe buffers + status/supported
@@ -543,15 +543,15 @@ impl Interp {
             | "sa_std_http2_supported"
             | sa_base::__INTERN_1639
             | sa_base::__INTERN_1641
-            | sa_base::__INTERN_1666
-            | sa_base::__INTERN_748
-            | sa_base::__INTERN_996
-            | sa_base::__INTERN_747
-            | sa_base::__INTERN_842
-            | sa_base::__INTERN_409
-            | sa_base::__INTERN_710
+            | sa_base::__INTERN_1667
+            | sa_base::__INTERN_776
+            | sa_base::__INTERN_1018
+            | sa_base::__INTERN_775
+            | sa_base::__INTERN_868
+            | sa_base::__INTERN_428
+            | sa_base::__INTERN_740
             | sa_base::__INTERN_1618
-            | sa_base::__INTERN_568
+            | sa_base::__INTERN_595
             | sa_base::__INTERN_1573
             | sa_base::__INTERN_1734
             | sa_base::__INTERN_1616
@@ -578,61 +578,61 @@ impl Interp {
                 return NhcOut::Hit(self.r8_http2_arm(name, args));
             }
             // ws client
-            sa_base::__INTERN_85
-            | sa_base::__INTERN_801
-            | sa_base::__INTERN_183
-            | sa_base::__INTERN_150
-            | sa_base::__INTERN_327 | sa_base::__INTERN_649
-            | sa_base::__INTERN_582 => {
+            sa_base::__INTERN_98
+            | sa_base::__INTERN_828
+            | sa_base::__INTERN_202
+            | sa_base::__INTERN_169
+            | sa_base::__INTERN_347 | sa_base::__INTERN_678
+            | sa_base::__INTERN_609 => {
                 return NhcOut::Hit(self.r8_ws_arm(name, args));
             }
             // sse
-            sa_base::__INTERN_45 | sa_base::__INTERN_511
-            | sa_base::__INTERN_510
-            | sa_base::__INTERN_434
-            | sa_base::__INTERN_509
+            sa_base::__INTERN_49 | sa_base::__INTERN_536
+            | sa_base::__INTERN_535
+            | sa_base::__INTERN_453
+            | sa_base::__INTERN_534
             | sa_base::__INTERN_18
             | sa_base::__INTERN_13
-            | sa_base::__INTERN_143
-            | sa_base::__INTERN_109 => {
+            | sa_base::__INTERN_162
+            | sa_base::__INTERN_123 => {
                 return NhcOut::Hit(self.r8_sse_arm(name, args));
             }
             // tls
-            sa_base::__INTERN_206
-            | sa_base::__INTERN_620
-            | sa_base::__INTERN_853
-            | sa_base::__INTERN_168
-            | sa_base::__INTERN_207
-            | sa_base::__INTERN_800
-            | sa_base::__INTERN_500
-            | sa_base::__INTERN_1005
-            | sa_base::__INTERN_1127 | sa_base::__INTERN_1047
-            | sa_base::__INTERN_1129 | sa_base::__INTERN_1051
-            | sa_base::__INTERN_1128 | sa_base::__INTERN_1049
-            | sa_base::__INTERN_1046 | sa_base::__INTERN_1050
-            | sa_base::__INTERN_888
-            | sa_base::__INTERN_1048
-            | sa_base::__INTERN_745
-            | sa_base::__INTERN_720
-            | sa_base::__INTERN_331
-            | sa_base::__INTERN_360
-            | sa_base::__INTERN_580
-            | sa_base::__INTERN_418
-            | sa_base::__INTERN_581
-            | sa_base::__INTERN_419
-            | sa_base::__INTERN_721
-            | sa_base::__INTERN_391
-            | sa_base::__INTERN_854
-            | sa_base::__INTERN_537
-            | sa_base::__INTERN_855
-            | sa_base::__INTERN_799
-            | sa_base::__INTERN_746
-            | sa_base::__INTERN_359
-            | sa_base::__INTERN_480
-            | sa_base::__INTERN_417
-            | sa_base::__INTERN_172
-            | sa_base::__INTERN_242
-            | sa_base::__INTERN_621 => {
+            sa_base::__INTERN_226
+            | sa_base::__INTERN_649
+            | sa_base::__INTERN_879
+            | sa_base::__INTERN_186
+            | sa_base::__INTERN_227
+            | sa_base::__INTERN_827
+            | sa_base::__INTERN_524
+            | sa_base::__INTERN_1027
+            | sa_base::__INTERN_1144 | sa_base::__INTERN_1067
+            | sa_base::__INTERN_1146 | sa_base::__INTERN_1071
+            | sa_base::__INTERN_1145 | sa_base::__INTERN_1069
+            | sa_base::__INTERN_1066 | sa_base::__INTERN_1070
+            | sa_base::__INTERN_913
+            | sa_base::__INTERN_1068
+            | sa_base::__INTERN_773
+            | sa_base::__INTERN_750
+            | sa_base::__INTERN_352
+            | sa_base::__INTERN_378
+            | sa_base::__INTERN_607
+            | sa_base::__INTERN_437
+            | sa_base::__INTERN_608
+            | sa_base::__INTERN_438
+            | sa_base::__INTERN_751
+            | sa_base::__INTERN_408
+            | sa_base::__INTERN_880
+            | sa_base::__INTERN_562
+            | sa_base::__INTERN_881
+            | sa_base::__INTERN_826
+            | sa_base::__INTERN_774
+            | sa_base::__INTERN_377
+            | sa_base::__INTERN_504
+            | sa_base::__INTERN_436
+            | sa_base::__INTERN_191
+            | sa_base::__INTERN_264
+            | sa_base::__INTERN_650 => {
                 return NhcOut::Hit(self.r8_tls_arm(name, args));
             }
             _ => NhcOut::Miss,
@@ -640,14 +640,14 @@ impl Interp {
     }
 
     pub fn r8_probe_fam(name: &str) -> &'static str {
-        if name.contains(sa_base::__INTERN_1233) {
-            sa_base::__INTERN_1233
+        if name.contains(sa_base::__INTERN_1247) {
+            sa_base::__INTERN_1247
         } else if name.contains(sa_base::__INTERN_1556) {
             sa_base::__INTERN_1556
         } else if name.contains(sa_base::__INTERN_1896) {
             sa_base::__INTERN_1896
-        } else if name.contains(sa_base::__INTERN_682) {
-            sa_base::__INTERN_682
+        } else if name.contains(sa_base::__INTERN_712) {
+            sa_base::__INTERN_712
         } else {
             sa_base::__INTERN_1968
         }
@@ -663,7 +663,7 @@ impl Interp {
             self.nhc_store(name, args, 0, PrimType::U32, 1)?;
             return Ok(TValue::VInt(0));
         }
-        if name == sa_base::__INTERN_568 {
+        if name == sa_base::__INTERN_595 {
             if self.nhc_null(name, args, 0)? {
                 return Ok(TValue::VInt(-22));
             }
@@ -680,17 +680,17 @@ impl Interp {
             }
             self.nhc_store(name, args, 0, PrimType::U64, 0)?;
             let (fam, text): (&str, Vec<u8>) = match name {
-                sa_base::__INTERN_747 => (sa_base::__INTERN_1896,
+                sa_base::__INTERN_775 => (sa_base::__INTERN_1896,
                     b"{\"module\":\"tls_client\",\"backend\":\"std.crypto.tls\",\"supported\":true,\"protocolMachine\":true}".to_vec()),
-                sa_base::__INTERN_748 => (sa_base::__INTERN_1233,
+                sa_base::__INTERN_776 => (sa_base::__INTERN_1247,
                     b"{\"module\":\"tls_server\",\"backend\":\"native-ocaml\",\"supported\":true,\"protocolMachine\":true}".to_vec()),
-                sa_base::__INTERN_996 => (sa_base::__INTERN_682,
+                sa_base::__INTERN_1018 => (sa_base::__INTERN_712,
                     b"{\"module\":\"http2\",\"backend\":\"libnghttp2\",\"supported\":true,\"protocolMachine\":true,\"exports\":[\"client_request\",\"supported\",\"status\",\"version\",\"getDefaultSettings\",\"getPackedSettings\",\"getUnpackedSettings\",\"performServerHandshake\",\"constants\",\"sensitiveHeaders\"]}".to_vec()),
-                sa_base::__INTERN_842 => (sa_base::__INTERN_682,
+                sa_base::__INTERN_868 => (sa_base::__INTERN_712,
                     b"{\"NGHTTP2_NV_FLAG_NONE\":0,\"NGHTTP2_NV_FLAG_NO_INDEX\":1,\"NGHTTP2_NV_FLAG_NO_EMIT_NAME\":2,\"NGHTTP2_NV_FLAG_NO_EMIT_VALUE\":4,\"NGHTTP2_NV_FLAG_NO_NEVER_INDEX\":8,\"FRAME_SETTINGS\":4,\"FRAME_HEADERS\":1,\"FRAME_DATA\":0,\"FRAME_PING\":6,\"FRAME_GOAWAY\":7,\"FRAME_WINDOW_UPDATE\":8,\"FRAME_PRIORITY\":2,\"FRAME_RST_STREAM\":3,\"FLAG_ACK\":1,\"FLAG_END_STREAM\":1,\"FLAG_END_HEADERS\":4,\"DEFAULT_HEADER_TABLE_SIZE\":4096,\"DEFAULT_MAX_CONCURRENT_STREAMS\":4294967295,\"DEFAULT_INITIAL_WINDOW_SIZE\":65535,\"DEFAULT_MAX_FRAME_SIZE\":16384,\"NGHTTP2_SETTINGS_ENABLE_PUSH\":2,\"NGHTTP2_SETTINGS_INITIAL_WINDOW_SIZE\":4,\"HTTP_STATUS_OK\":200,\"HTTP2_HEADER_PATH\":\":path\",\"HTTP2_METHOD_GET\":\"GET\"}".to_vec()),
-                sa_base::__INTERN_409 => (sa_base::__INTERN_682,
+                sa_base::__INTERN_428 => (sa_base::__INTERN_712,
                     b"{\"headerTableSize\":4096,\"enablePush\":true,\"initialWindowSize\":65535,\"maxFrameSize\":16384,\"maxConcurrentStreams\":4294967295,\"maxHeaderListSize\":65535,\"maxHeaderSize\":65535,\"enableConnectProtocol\":false}".to_vec()),
-                sa_base::__INTERN_710 => (sa_base::__INTERN_682,
+                sa_base::__INTERN_740 => (sa_base::__INTERN_712,
                     b"[\"authorization\",\"proxy-authorization\",\"cookie\",\"set-cookie\",\"x-api-key\",\"x-auth-token\"]".to_vec()),
                 _ => (sa_base::__INTERN_1968,
                     b"{\"module\":\"ws_client\",\"backend\":\"pure-zig-rfc6455\",\"supported\":true,\"wss\":true}".to_vec()),
@@ -702,7 +702,7 @@ impl Interp {
         let fam = Self::r8_probe_fam(name);
         let h64 = self.nhc_ai(name, args, 0)?;
         let h = if h64 < 0 { -1 } else { h64 };
-        if name.ends_with(sa_base::__INTERN_1699) {
+        if name.ends_with(sa_base::__INTERN_1700) {
             let text: Option<Vec<u8>> = {
                 let g = R8.lock();
                 match g.probes.get(&(self.nhc_id, h)) {

@@ -169,7 +169,7 @@ pub fn ed_base() -> EdPt {
 pub fn ed_encode(pt: &EdPt) -> Vec<u8> {
     let p = ed_p();
     let p_minus_2 = fe_from_hex(
-        sa_base::__INTERN_108);
+        sa_base::__INTERN_122);
     let zinv = fe_powmod(&p, &pt.2, &p_minus_2);
     let xa = fe_mulmod(&p, &pt.0, &zinv);
     let ya = fe_mulmod(&p, &pt.1, &zinv);
@@ -194,7 +194,7 @@ pub fn ed_decode(data: &Vec<u8>) -> Option<EdPt> {
     let u = fe_submod(&p, &y2, &one);
     let v = fe_addmod(&p, &fe_mulmod(&p, &ed_d(), &y2), &one);
     let p_minus_2 = fe_from_hex(
-        sa_base::__INTERN_108);
+        sa_base::__INTERN_122);
     let xx = fe_mulmod(&p, &u, &fe_powmod(&p, &v, &p_minus_2));
     let sqrt_exp = fe_from_hex(
         "0ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe");
@@ -342,7 +342,7 @@ pub fn x25519(scalar: &Vec<u8>, u_bytes: &Vec<u8>) -> Vec<u8> {
         z3 = tmp2;
     }
     let p_minus_2 = fe_from_hex(
-        sa_base::__INTERN_108);
+        sa_base::__INTERN_122);
     let zinv = fe_powmod(&p, &z2, &p_minus_2);
     fe_to_le(&fe_mulmod(&p, &x2, &zinv))
 }

@@ -1,8 +1,38 @@
-// sart round17 line5 regen: app::emit_wasm piece 4/5
+// sart round17 line5 regen: app::emit_wasm piece 4/10
 use super::*;
 use sa_base::sa_types::*;
 use sa_base::syntax::*;
 use std::collections::HashMap;
+
+    // Distinct keys among candidate sig indices passing a
+    // filter mode: 0 = hint+dst, 1 = dst only.
+    pub fn cand_keys(ctx: &Ctx, m: &Module, cands: &Vec<i64>,
+                     hints: &Vec<u8>, has_dst: bool, mode: i64)
+        -> Vec<(Vec<u8>, Vec<u8>)> {
+        let mut keys: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        let mut i: usize = 0;
+        while i < cands.len() {
+            let s = &m.sigs[cands[i] as usize];
+            let (p, r) = sig_types(s);
+            let dst_ok = !has_dst || s.return_ty != PrimType::Void
+                || s.return_fallible;
+            let pass = dst_ok
+                && (mode == 1 || hint_ok(hints, &p));
+            if pass {
+                let mut seen = false;
+                let mut k: usize = 0;
+                while k < keys.len() {
+                    if keys[k].0 == p && keys[k].1 == r {
+                        seen = true;
+                    }
+                    k += 1;
+                }
+                if !seen { keys.push((p, r)); }
+            }
+            i += 1;
+        }
+        keys
+    }
 
     pub fn resolve_indirect(ctx: &mut Ctx, m: &Module) -> bool {
         // address-taken set: vtable slot targets
@@ -26,7 +56,7 @@ use std::collections::HashMap;
                     Body::Call_indirect { dst, fn_, args,
                                           carried_sig } => {
                         (dst.clone(), fn_.clone(), args.clone(),
-                         carried_sig.clone())
+                         sa_base::syntax::name_opt_string(*carried_sig))
                     }
                     _ => { idx += 1; continue; }
                 };
@@ -134,11 +164,11 @@ use std::collections::HashMap;
                             match &m.insts[pj as usize].body {
                                 Body::Assign { dst: d, src } => {
                                     match src {
-                                        Value::Const_ref(c) => {
+                                        Value::Const_ref(c__id) => { let c = sa_base::syntax::name_str(*c__id); 
                                             prov.insert(d.clone(),
-                                                (c.clone(), -1));
+                                                (String::from(c), -1));
                                         }
-                                        Value::Reg(r) => {
+                                        Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); 
                                             match prov.get(r) {
                                                 Some(p) => {
                                                     let p = p.clone();
@@ -216,7 +246,7 @@ use std::collections::HashMap;
                         }
                         let mut proven: Vec<i64> = Vec::new();
                         match &fn_ {
-                            Value::Reg(r) => {
+                            Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); 
                                 match prov.get(r) {
                                     Some(p) if p.1 >= 0
                                         && p.1 % 8 == 0 => {
@@ -402,7 +432,7 @@ use std::collections::HashMap;
             out.push(0x21); uleb(out, f.status_local as u64);
             let ret_local_ty = if f.ret_ty == 0 { TY_I64 }
                                else { f.ret_ty };
-            let v = Value::Reg(String::from(src));
+            let v = Value::Reg(sa_base::syntax::name_intern(src));
             emit_value(ctx, f, out, &v, ret_local_ty);
             out.push(0x21); uleb(out, f.ret_local as u64);
         } else if f.ret_ty != 0 {
@@ -488,9 +518,9 @@ use std::collections::HashMap;
             mask = mask | 1;
         }
         if cap_any_prefix(n, &vec![
-            sa_base::__INTERN_1844, sa_base::__INTERN_1731, sa_base::__INTERN_2036, sa_base::__INTERN_931,
-            sa_base::__INTERN_2258, sa_base::__INTERN_1126, sa_base::__INTERN_471,
-            sa_base::__INTERN_479, sa_base::__INTERN_806, sa_base::__INTERN_1429,
+            sa_base::__INTERN_1844, sa_base::__INTERN_1731, sa_base::__INTERN_2036, sa_base::__INTERN_956,
+            sa_base::__INTERN_2258, sa_base::__INTERN_1143, sa_base::__INTERN_495,
+            sa_base::__INTERN_503, sa_base::__INTERN_832, sa_base::__INTERN_1433,
             "sa_ws_", sa_base::__INTERN_1958, sa_base::__INTERN_2224]) {
             mask = mask | 2;
         }
@@ -503,12 +533,12 @@ use std::collections::HashMap;
         let mut mask: i64 = 0;
         if cap_starts(name, "fd_") || cap_starts(name, sa_base::__INTERN_2041)
             || cap_name_in(name, &vec![
-                sa_base::__INTERN_1518, sa_base::__INTERN_1675, sa_base::__INTERN_1359,
-                sa_base::__INTERN_627, sa_base::__INTERN_953, sa_base::__INTERN_1598, sa_base::__INTERN_1318,
-                sa_base::__INTERN_1460, sa_base::__INTERN_1461, sa_base::__INTERN_1469, sa_base::__INTERN_985,
-                sa_base::__INTERN_1607, sa_base::__INTERN_939, sa_base::__INTERN_530,
-                sa_base::__INTERN_321,
-                sa_base::__INTERN_151, sa_base::__INTERN_263]) {
+                sa_base::__INTERN_1519, sa_base::__INTERN_1676, sa_base::__INTERN_1365,
+                sa_base::__INTERN_656, sa_base::__INTERN_975, sa_base::__INTERN_1598, sa_base::__INTERN_1327,
+                sa_base::__INTERN_1463, sa_base::__INTERN_1464, sa_base::__INTERN_1472, sa_base::__INTERN_1007,
+                sa_base::__INTERN_1607, sa_base::__INTERN_964, sa_base::__INTERN_555,
+                sa_base::__INTERN_344,
+                sa_base::__INTERN_170, sa_base::__INTERN_285]) {
             mask = mask | 1;
         }
         if cap_starts(name, "npm_") || cap_starts(name, "sa_js_")
@@ -516,12 +546,12 @@ use std::collections::HashMap;
             || cap_starts(name, sa_base::__INTERN_2394)
             || cap_starts(name, "sa_modstate_")
             || cap_name_in(name, &vec![
-                sa_base::__INTERN_1750, sa_base::__INTERN_1704, sa_base::__INTERN_2080, sa_base::__INTERN_1835,
-                sa_base::__INTERN_594, sa_base::__INTERN_948,
-                sa_base::__INTERN_1135, sa_base::__INTERN_1454, sa_base::__INTERN_1413,
-                sa_base::__INTERN_1099, sa_base::__INTERN_1196, sa_base::__INTERN_366,
-                sa_base::__INTERN_294, sa_base::__INTERN_295, sa_base::__INTERN_490,
-                sa_base::__INTERN_1199, "time"]) {
+                sa_base::__INTERN_1750, sa_base::__INTERN_1705, sa_base::__INTERN_2080, sa_base::__INTERN_1835,
+                sa_base::__INTERN_623, sa_base::__INTERN_973,
+                sa_base::__INTERN_1152, sa_base::__INTERN_1457, sa_base::__INTERN_1417,
+                sa_base::__INTERN_1118, sa_base::__INTERN_1210, sa_base::__INTERN_383,
+                sa_base::__INTERN_318, sa_base::__INTERN_319, sa_base::__INTERN_514,
+                sa_base::__INTERN_1213, "time"]) {
             mask = mask | 4;
         }
         mask
@@ -532,8 +562,8 @@ use std::collections::HashMap;
         let mut i: usize = 0;
         while i < s.params.len() {
             match &s.params[i].pnominal {
-                Some(n) if n == sa_base::__INTERN_545 => { mask = mask | 1; }
-                Some(n) if n == sa_base::__INTERN_395 => { mask = mask | 2; }
+                Some(n) if n == sa_base::__INTERN_570 => { mask = mask | 1; }
+                Some(n) if n == sa_base::__INTERN_414 => { mask = mask | 2; }
                 _ => {}
             }
             i += 1;
@@ -553,8 +583,8 @@ use std::collections::HashMap;
 
     pub fn cap_mask_names(mask: i64) -> String {
         let mut parts: Vec<&str> = Vec::new();
-        if mask & 1 != 0 { parts.push(sa_base::__INTERN_545); }
-        if mask & 2 != 0 { parts.push(sa_base::__INTERN_395); }
+        if mask & 1 != 0 { parts.push(sa_base::__INTERN_570); }
+        if mask & 2 != 0 { parts.push(sa_base::__INTERN_414); }
         if mask & 4 != 0 { parts.push("cap_host"); }
         if parts.is_empty() { String::from(sa_base::__INTERN_1878) }
         else { parts.join("+") }
@@ -708,7 +738,7 @@ use std::collections::HashMap;
             }
             OpKind::Op_extract_lane => {
                 let lane = v128_lane_imm(f, b, lanes,
-                                         sa_base::__INTERN_1305);
+                                         sa_base::__INTERN_1315);
                 emit_value(ctx, f, out, a, TY_V128);
                 // i8x16.extract_lane_s 21/_u 22, i16x8
                 // 24/25, i32x4 27, i64x2 29, f32x4 31,
@@ -741,7 +771,7 @@ use std::collections::HashMap;
             }
             OpKind::Op_insert_lane => {
                 let lane = v128_lane_imm(f, c, lanes,
-                                         sa_base::__INTERN_1414);
+                                         sa_base::__INTERN_1418);
                 emit_value(ctx, f, out, a, TY_V128);
                 // lane value in its scalar slot shape
                 match b {
@@ -780,7 +810,7 @@ use std::collections::HashMap;
                 // 0..31 (0..15 from a, 16..31 from b).
                 let mut mask: Vec<u8> = Vec::new();
                 match c {
-                    Some(Value::Text_lit(t)) => {
+                    Some(Value::Text_lit(t__id)) => { let t = &**t__id; 
                         let parts: Vec<&str> =
                             t.split(',').collect();
                         let mut i: usize = 0;
@@ -862,16 +892,8 @@ use std::collections::HashMap;
 // arena_restore drops free nodes not fully below the
 // restore point before rewinding the heap, so rewound
 // bump space never aliases a stale free node.
-    // r21 line7 (r22 renumbered): C allocation externs
-    // lowered to helpers 8 malloc, 9 free, 10 realloc,
-    // 11 calloc; -1 = import.
-    pub fn wasm_builtin_kind(name: &str, nparams: i64) -> i64 {
-        if name == sa_base::__INTERN_1148 && nparams == 1 { return 8; }
-        if name == sa_base::__INTERN_1592 && nparams == 1 { return 9; }
-        if name == sa_base::__INTERN_774 && nparams == 2 { return 10; }
-        if name == sa_base::__INTERN_1703 && nparams == 2 { return 11; }
-        -1
-    }
+    // wasm_builtin_kind: part 10 (34), malloc/free/
+    // realloc/calloc kinds 8..11 plus r24 line4 families.
     pub fn w_get(c: &mut Vec<u8>, l: u64) {
         c.push(0x20); uleb(c, l);
     }
@@ -892,29 +914,4 @@ use std::collections::HashMap;
         w_get(c, ptr); c.push(0xa7);
         w_get(c, val);
         c.push(0x37); uleb(c, 0); uleb(c, off);
-    }
-    // unlink free node: prev==0 means the bucket head slot
-    // (prev/nxt/bucket are locals; nxt already loaded;
-    // round21 line4 bucket_set is helper base+6)
-    pub fn w_unlink(c: &mut Vec<u8>, prev: u64, nxt: u64,
-                    bucket: u64, base: i64) {
-        w_get(c, prev); c.push(0x50); // eqz
-        c.push(0x04); c.push(0x40); // if
-        w_get(c, bucket); w_get(c, nxt);
-        c.push(0x10); uleb(c, (base + 6) as u64);
-        c.push(0x05); // else
-        w_store(c, prev, 0, nxt);
-        c.push(0x0b);
-    }
-    // eff local = align8(max(size local, 16))
-    pub fn w_eff(c: &mut Vec<u8>, size: u64, eff: u64) {
-        w_get(c, size);
-        w_const(c, 7); c.push(0x7c); // add
-        w_const(c, -8); c.push(0x83); // and
-        w_set(c, eff);
-        w_const(c, 16);
-        w_get(c, eff);
-        w_get(c, eff); w_const(c, 16); c.push(0x53); // lt_s
-        c.push(0x1c); uleb(c, 1); c.push(TY_I64); // select
-        w_set(c, eff);
     }

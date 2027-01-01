@@ -10,13 +10,13 @@ use std::collections::HashMap;
     pub const cap_all: i64 = cap_fs_bit | cap_net_bit;
 
     pub fn cap_name(bit: i64) -> &'static str {
-        if bit == cap_fs_bit { sa_base::__INTERN_545 } else { sa_base::__INTERN_395 }
+        if bit == cap_fs_bit { sa_base::__INTERN_570 } else { sa_base::__INTERN_414 }
     }
 
     pub fn mask_names(mask: i64) -> String {
         let mut parts: Vec<String> = Vec::new();
-        if mask & cap_fs_bit != 0 { parts.push(String::from(sa_base::__INTERN_545)); }
-        if mask & cap_net_bit != 0 { parts.push(String::from(sa_base::__INTERN_395)); }
+        if mask & cap_fs_bit != 0 { parts.push(String::from(sa_base::__INTERN_570)); }
+        if mask & cap_net_bit != 0 { parts.push(String::from(sa_base::__INTERN_414)); }
         if parts.is_empty() { String::from(sa_base::__INTERN_1878) } else { parts.join("+") }
     }
 
@@ -31,9 +31,9 @@ use std::collections::HashMap;
     }
 
     pub fn net_prefixes() -> Vec<&'static str> {
-        vec![sa_base::__INTERN_1844, sa_base::__INTERN_1731, sa_base::__INTERN_2036, sa_base::__INTERN_931,
-             sa_base::__INTERN_2258, sa_base::__INTERN_1126, sa_base::__INTERN_471,
-             sa_base::__INTERN_479, sa_base::__INTERN_806, sa_base::__INTERN_1429, "sa_ws_",
+        vec![sa_base::__INTERN_1844, sa_base::__INTERN_1731, sa_base::__INTERN_2036, sa_base::__INTERN_956,
+             sa_base::__INTERN_2258, sa_base::__INTERN_1143, sa_base::__INTERN_495,
+             sa_base::__INTERN_503, sa_base::__INTERN_832, sa_base::__INTERN_1433, "sa_ws_",
              sa_base::__INTERN_1958, sa_base::__INTERN_2224]
     }
 
@@ -81,7 +81,7 @@ use std::collections::HashMap;
     // one explicit failure-free family.
     pub fn extern_fails_mask(name: &str) -> i64 {
         let name = unwrap_sa_f(name);
-        if name_in(&name, &vec![sa_base::__INTERN_1592, sa_base::__INTERN_816, sa_base::__INTERN_947, sa_base::__INTERN_626,
+        if name_in(&name, &vec![sa_base::__INTERN_1592, sa_base::__INTERN_843, sa_base::__INTERN_972, sa_base::__INTERN_655,
                                 sa_base::__INTERN_1710, sa_base::__INTERN_1752, "strcmp", "strncmp"]) {
             return 0;
         }
@@ -95,7 +95,7 @@ use std::collections::HashMap;
         if any_prefix(&name, &net_prefixes()) {
             mask = mask | fails_net_bit;
         }
-        if name_in(&name, &vec![sa_base::__INTERN_1148, sa_base::__INTERN_1703, sa_base::__INTERN_774, "strdup"])
+        if name_in(&name, &vec![sa_base::__INTERN_1165, sa_base::__INTERN_1704, sa_base::__INTERN_801, "strdup"])
             || contains_sub(&name, "_alloc")
             || starts_with(&name, "sa_alloc")
             || starts_with(&name, "ocaml_alloc") {
@@ -112,8 +112,8 @@ use std::collections::HashMap;
 
     pub fn cap_of_nominal(nominal: &Option<String>) -> Option<(i64, bool)> {
         match nominal {
-            Some(n) if n == sa_base::__INTERN_545 => Some((cap_fs_bit, true)),
-            Some(n) if n == sa_base::__INTERN_395 => Some((cap_net_bit, true)),
+            Some(n) if n == sa_base::__INTERN_570 => Some((cap_fs_bit, true)),
+            Some(n) if n == sa_base::__INTERN_414 => Some((cap_net_bit, true)),
             Some(n) if n == "cap_fs_none" => Some((cap_fs_bit, false)),
             Some(n) if n == "cap_net_none" => Some((cap_net_bit, false)),
             _ => None,
@@ -144,7 +144,7 @@ use std::collections::HashMap;
     }
 
     pub fn is_root(s: &FuncSig) -> bool {
-        s.fname == sa_base::__INTERN_1455
+        s.fname == sa_base::__INTERN_1458
             || s.fkind == FuncKind::Exported
             || s.fkind == FuncKind::Test_func
             || s.fkind == FuncKind::Ffi_wrapper
@@ -160,9 +160,9 @@ use std::collections::HashMap;
     }
 
     pub fn cap_bit_of_name(s: &FuncSig, inst: &Instruction, cap: &str) -> i64 {
-        if cap == sa_base::__INTERN_545 {
+        if cap == sa_base::__INTERN_570 {
             cap_fs_bit
-        } else if cap == sa_base::__INTERN_395 {
+        } else if cap == sa_base::__INTERN_414 {
             cap_net_bit
         } else {
             fail_at(s, inst, format!(
@@ -187,18 +187,18 @@ use std::collections::HashMap;
         let impossible: Vec<(String, String, i64)> =
             vec![(String::from(reg), String::from(reg), -1)];
         match bound {
-            Value::Reg(y) => {
+            Value::Reg(y__id) => { let y = sa_base::syntax::name_str(*y__id); 
                 if op == sa_base::__INTERN_1874 {
-                    Some(vec![(y.clone(), String::from(reg), 0)])
+                    Some(vec![(String::from(y), String::from(reg), 0)])
                 } else if op == sa_base::__INTERN_2030 {
-                    Some(vec![(y.clone(), String::from(reg), -1)])
+                    Some(vec![(String::from(y), String::from(reg), -1)])
                 } else if op == sa_base::__INTERN_1943 {
-                    Some(vec![(String::from(reg), y.clone(), 0)])
+                    Some(vec![(String::from(reg), String::from(y), 0)])
                 } else if op == sa_base::__INTERN_2027 {
-                    Some(vec![(String::from(reg), y.clone(), -1)])
-                } else if op == sa_base::__INTERN_1705 {
-                    Some(vec![(y.clone(), String::from(reg), 0),
-                              (String::from(reg), y.clone(), 0)])
+                    Some(vec![(String::from(reg), String::from(y), -1)])
+                } else if op == sa_base::__INTERN_1656 {
+                    Some(vec![(String::from(y), String::from(reg), 0),
+                              (String::from(reg), String::from(y), 0)])
                 } else {
                     None
                 }
@@ -226,7 +226,7 @@ use std::collections::HashMap;
         } else if op == sa_base::__INTERN_2027 {
             if c == max_i { Some(impossible) }
             else { Some(vec![(String::from(reg), String::new(), -(c + 1))]) }
-        } else if op == sa_base::__INTERN_1705 {
+        } else if op == sa_base::__INTERN_1656 {
             let mut edges: Vec<(String, String, i64)> =
                 vec![(String::new(), String::from(reg), c)];
             if c != min_i {
@@ -392,7 +392,7 @@ use std::collections::HashMap;
     pub fn pred_contradicts(edges: &Vec<(String, String, i64)>, reg: &str,
                             op: &str, bound: &Value) -> bool {
         if op == sa_base::__INTERN_1877 {
-            pred_entailed(edges, reg, sa_base::__INTERN_1705, bound)
+            pred_entailed(edges, reg, sa_base::__INTERN_1656, bound)
         } else {
             match pred_edges(reg, op, bound) {
                 Some(want) => {
@@ -463,7 +463,7 @@ use std::collections::HashMap;
     pub fn contract_source_ok(registry: &HashMap<String, (String, i64)>,
                           source: &str, want_kind: &str) -> bool {
         let parts = sa_base::util::split_on_char(b':', source);
-        if parts.len() != 3 || parts[0] != sa_base::__INTERN_1198 {
+        if parts.len() != 3 || parts[0] != sa_base::__INTERN_1212 {
             return false;
         }
         match registry.get(&parts[1]) {
@@ -480,11 +480,11 @@ use std::collections::HashMap;
     pub fn check(m: &Module) {
         // first definition wins, matching Syntax.find_sig
         let mut infos: Vec<Finfo<'_>> = Vec::with_capacity(m.sigs.len());
-        let mut index: HashMap<String, usize> = HashMap::with_capacity(m.sigs.len());
+        let mut index: HashMap<i64, usize> = HashMap::with_capacity(m.sigs.len());
         let mut si: usize = 0;
         while si < m.sigs.len() {
             let s = &m.sigs[si];
-            if has_body(s) && !index.contains_key(&s.fname) {
+            if has_body(s) && !index.contains_key(&sa_base::syntax::name_intern(&s.fname)) {
                 let (annotated, declared, none_) = declared_caps(s);
                 if declared & none_ != 0 {
                     let (lo, _) = func_range(m, s);
@@ -503,7 +503,7 @@ use std::collections::HashMap;
                         "cap-contract: function '{}' both holds and renounces {}",
                         s.fname, mask_names(declared & none_)));
                 }
-                index.insert(s.fname.clone(), infos.len());
+                index.insert(sa_base::syntax::name_intern(&s.fname), infos.len());
                 infos.push(Finfo {
                     sig_: s,
                     annotated: annotated,
@@ -609,7 +609,7 @@ use std::collections::HashMap;
                 let mut req = before;
                 let mut k: usize = 0;
                 while k < callees.len() {
-                    match index.get(&callees[k]) {
+                    match index.get(&sa_base::syntax::name_intern(&callees[k])) {
                         Some(&cj) => { req = req | infos[cj].required; }
                         None => {}
                     }
@@ -639,7 +639,7 @@ use std::collections::HashMap;
                 while k > 0 {
                     k -= 1;
                     let (inst_idx, func, held) = &sites[k];
-                    let need = match index.get(func) {
+                    let need = match index.get(&sa_base::syntax::name_intern(func)) {
                         Some(&cj) => infos[cj].required,
                         None => extern_cap_mask(func),
                     };
@@ -683,7 +683,7 @@ use std::collections::HashMap;
             let mut k: usize = 0;
             while k < edges.len() {
                 let (_, callee, handled_at) = &edges[k];
-                match index.get(callee) {
+                match index.get(&sa_base::syntax::name_intern(callee)) {
                     Some(&cj) => {
                         want = want
                             | (infos[cj].fails_required & !*handled_at);
@@ -780,7 +780,7 @@ use std::collections::HashMap;
     // contributing call site in [start] for the diagnostic. OCaml
     // scans fails_sites/fails_edges in cons (reverse encounter)
     // order; preserved.
-    pub fn fails_chain(infos: &Vec<Finfo<'_>>, index: &HashMap<String, usize>,
+    pub fn fails_chain(infos: &Vec<Finfo<'_>>, index: &HashMap<i64, usize>,
                    start: usize, bit: i64)
         -> Option<(Vec<String>, Option<i64>)> {
         let mut queue: Vec<(usize, Vec<String>, Option<i64>)> =
@@ -817,7 +817,7 @@ use std::collections::HashMap;
                     while k2 > 0 {
                         k2 -= 1;
                         let (inst_idx, callee, handled_at) = &edges[k2];
-                        match index.get(callee) {
+                        match index.get(&sa_base::syntax::name_intern(callee)) {
                             Some(&cj)
                                 if !str_in(&seen, callee)
                                     && handled_at & bit == 0

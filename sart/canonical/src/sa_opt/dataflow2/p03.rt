@@ -50,13 +50,13 @@ pub fn mirror_sub_val(copies: &Vec<(i64, String, String, bool)>,
                   in_mask: &Vec<i64>, lo: i64, i: i64, v: &Value,
                   changed: &mut bool) -> Value {
     match v {
-        Value::Reg(r) => match mirror_avail(copies, in_mask, lo, i, r) {
+        Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); match mirror_avail(copies, in_mask, lo, i, r) {
             Some(s) => {
                 *changed = true;
-                Value::Reg(s)
+                Value::Reg(sa_base::syntax::name_intern(&s))
             }
-            None => Value::Reg(r.clone()),
-        },
+            None => Value::Reg(sa_base::syntax::name_intern(&r)),
+        } },
         _ => v.clone(),
     }
 }
@@ -108,22 +108,22 @@ pub fn mirror_copy(fsig: &FuncSig, insts: &Vec<Instruction>,
     while i < hi {
         match &insts[i as usize].body {
             Body::Native(_) | Body::Va_op { .. } => bail = true,
-            Body::Assign { dst, src: Value::Reg(src) }
-                if dst != src
-                    && (is_m2r(src) || str_mem(&params, src))
+            Body::Assign { dst, src: Value::Reg(src__id) }
+                if dst != sa_base::syntax::name_str(*src__id)
+                    && (is_m2r(sa_base::syntax::name_str(*src__id)) || str_mem(&params, sa_base::syntax::name_str(*src__id)))
                     && !is_m2r(dst)
                     && !str_mem(&params, dst)
-                    && !ends_with_str(dst, sa_base::__INTERN_1810) => {
-                copies.push((i, dst.clone(), src.clone(), true));
+                    && !ends_with_str(dst, sa_base::__INTERN_1810) => { let src = sa_base::syntax::name_str(*src__id); 
+                copies.push((i, dst.clone(), String::from(src), true));
                 if copies.len() > 62 { return None; }
             }
-            Body::Assign { dst, src: Value::Reg(src) }
-                if dst != src && is_m2r(dst) && !is_m2r(src)
-                    && !ends_with_str(src, sa_base::__INTERN_1810) => {
+            Body::Assign { dst, src: Value::Reg(src__id) }
+                if dst != sa_base::syntax::name_str(*src__id) && is_m2r(dst) && !is_m2r(sa_base::syntax::name_str(*src__id))
+                    && !ends_with_str(sa_base::syntax::name_str(*src__id), sa_base::__INTERN_1810) => { let src = sa_base::syntax::name_str(*src__id); 
                 // store copy x#m2r = src: later src reads may use
                 // x#m2r (the assign itself is the loop-carried
                 // update and is never deleted)
-                copies.push((i, src.clone(), dst.clone(), false));
+                copies.push((i, String::from(src), dst.clone(), false));
                 if copies.len() > 62 { return None; }
             }
             _ => {}
@@ -200,7 +200,7 @@ pub fn mirror_copy(fsig: &FuncSig, insts: &Vec<Instruction>,
     while i < hi {
         let old_body = out[(i - lo) as usize].body.clone();
         let body = match &old_body {
-            Body::Op { dst, op, a, b, c, target_ty } => Body::Op {
+            Body::Op { dst, op, a, b, c, target_ty: target_ty_code } => { let target_ty_owned = sa_base::syntax::prim_ty_of_code(*target_ty_code); let target_ty = &target_ty_owned; Body::Op {
                 dst: dst.clone(), op: *op,
                 a: mirror_sub_val(&copies, &in_mask, lo, i, a, &mut changed),
                 b: match b {
@@ -213,8 +213,8 @@ pub fn mirror_copy(fsig: &FuncSig, insts: &Vec<Instruction>,
                         &copies, &in_mask, lo, i, v, &mut changed)),
                     None => None,
                 },
-                target_ty: *target_ty,
-            },
+                target_ty: sa_base::syntax::prim_ty_code(target_ty),
+            } },
             Body::Assign { dst, src }
                 if !copy_bit.contains_key(&i) => Body::Assign {
                 dst: dst.clone(),
@@ -245,7 +245,7 @@ pub fn mirror_copy(fsig: &FuncSig, insts: &Vec<Instruction>,
                     dst: dst.clone(), fn_: fn_.clone(),
                     args: mirror_sub_args(&copies, &in_mask, lo, i, args,
                                           &mut changed),
-                    carried_sig: carried_sig.clone(),
+                    carried_sig: *carried_sig,
                 }
             }
             Body::Store { base, offset, value, ty, move_: false } => {
@@ -268,9 +268,9 @@ pub fn mirror_copy(fsig: &FuncSig, insts: &Vec<Instruction>,
                 ordering: *ordering, ty: *ty, move_: false,
             },
             Body::Cmpxchg { dst, ok, base, offset, expected, new_value,
-                            ty, succ_ordering, fail_ordering } => {
+                            meta } => {
                 Body::Cmpxchg {
-                    dst: dst.clone(), ok: ok.clone(),
+                    dst: dst.clone(), ok: *ok,
                     base: mirror_sub_name(&copies, &in_mask, lo, i, base,
                                           &mut changed),
                     offset: *offset,
@@ -278,8 +278,7 @@ pub fn mirror_copy(fsig: &FuncSig, insts: &Vec<Instruction>,
                                              expected, &mut changed)),
                     new_value: Box::new(mirror_sub_val(&copies, &in_mask, lo, i,
                                               new_value, &mut changed)),
-                    ty: *ty, succ_ordering: *succ_ordering,
-                    fail_ordering: *fail_ordering,
+                    meta: *meta,
                 }
             }
             Body::Atomic_rmw { dst, base, offset, value, rmw_op,
@@ -425,7 +424,7 @@ pub fn mirror_copy(fsig: &FuncSig, insts: &Vec<Instruction>,
             if !blocked {
                 changed = true;
                 out[(cidx - lo) as usize].body = Body::Assign {
-                    dst: dst.clone(), src: Value::Reg(dst),
+                    dst: dst.clone(), src: Value::Reg(sa_base::syntax::name_intern(&dst)),
                 };
             }
         }
@@ -512,27 +511,27 @@ pub fn index_disp(insts: &Vec<Instruction>, lo: i64, hi: i64)
     while i <= hi - 4 {
         // idx = add/sub src, imm
         let first = match &insts[i as usize].body {
-            Body::Op { dst, op, a: Value::Reg(src), b: Some(bv),
-                       c: None, target_ty: None }
+            Body::Op { dst, op, a: Value::Reg(src__id), b: Some(bv),
+                       c: None, target_ty: -1 }
                 if (*op == OpKind::Op_add || *op == OpKind::Op_sub)
-                    && imm_of(bv).is_some() => {
-                Some((dst.clone(), *op, src.clone(),
+                    && imm_of(bv).is_some() => { let src = sa_base::syntax::name_str(*src__id); 
+                Some((dst.clone(), *op, String::from(src),
                       match imm_of(bv) { Some(v) => v, None => 0 }))
             }
             _ => None,
         };
         // off = mul/shl idx, bv
         let second = match &insts[(i + 1) as usize].body {
-            Body::Op { dst, op, a: Value::Reg(idx2), b: Some(bv),
-                       c: None, target_ty: None } => {
-                Some((dst.clone(), *op, idx2.clone(), bv.clone()))
+            Body::Op { dst, op, a: Value::Reg(idx2__id), b: Some(bv),
+                       c: None, target_ty: -1 } => { let idx2 = sa_base::syntax::name_str(*idx2__id); 
+                Some((dst.clone(), *op, String::from(idx2), bv.clone()))
             }
             _ => None,
         };
         // ptr = ptr_add base, off
         let third = match &insts[(i + 2) as usize].body {
-            Body::Ptr_add { dst, base, off: Value::Reg(off2) } => {
-                Some((dst.clone(), base.clone(), off2.clone()))
+            Body::Ptr_add { dst, base, off: Value::Reg(off2__id) } => { let off2 = sa_base::syntax::name_str(*off2__id); 
+                Some((dst.clone(), base.clone(), String::from(off2)))
             }
             _ => None,
         };
@@ -586,13 +585,13 @@ pub fn index_disp(insts: &Vec<Instruction>, lo: i64, hi: i64)
                             changed = true;
                             edits.push((i - lo, Body::Assign {
                                 dst: idx.clone(),
-                                src: Value::Reg(idx.clone()),
+                                src: Value::Reg(sa_base::syntax::name_intern(&idx)),
                             }));
                             edits.push((i + 1 - lo, Body::Op {
                                 dst: off.clone(), op: mop,
-                                a: Value::Reg(src.clone()),
+                                a: Value::Reg(sa_base::syntax::name_intern(&src)),
                                 b: Some(bv.clone()), c: None,
-                                target_ty: None,
+                                target_ty: -1,
                             }));
                             match &insts[(i + 3) as usize].body {
                                 Body::Load { dst, base, ty, is_take,

@@ -52,7 +52,7 @@ use std::collections::HashMap;
                 j += 1;
             }
             self.need_noop = true;
-            self.emit(sa_base::__INTERN_593);
+            self.emit(sa_base::__INTERN_622);
             let mut o = val(slot, TY_TUPLE);
             o.sname = format!("({})", parts.join(","));
             o.owned = false;
@@ -151,7 +151,7 @@ use std::collections::HashMap;
                              integer, got {}",
                             tstr_of(k.ty, &k.sname, k.elem,
                                     k.len)));
-                        kt = String::from(sa_base::__INTERN_547);
+                        kt = String::from(sa_base::__INTERN_572);
                     }
                 }
             }
@@ -182,9 +182,9 @@ use std::collections::HashMap;
                                 k.len)));
                 }
             }
-            if kt == "?" { kt = String::from(sa_base::__INTERN_547); }
+            if kt == "?" { kt = String::from(sa_base::__INTERN_572); }
             if !is_set && vt == "?" {
-                vt = String::from(sa_base::__INTERN_547);
+                vt = String::from(sa_base::__INTERN_572);
             }
             recv.sname = if is_set {
                 format!("HashSet<{}>", kt)
@@ -316,8 +316,8 @@ use std::collections::HashMap;
                     if node.kids.len() != want {
                         self.fail(nd, format!(
                             "{}::insert expects {} argument(s)",
-                            if is_set { sa_base::__INTERN_1144 }
-                            else { sa_base::__INTERN_1143 }, want));
+                            if is_set { sa_base::__INTERN_1161 }
+                            else { sa_base::__INTERN_1160 }, want));
                         self.release_val(&recv);
                         return self.void_val();
                     }
@@ -451,8 +451,8 @@ use std::collections::HashMap;
                         self.fail(nd, format!(
                             "{} has no method '{}' in the \
                              sart build-sla subset",
-                            if is_set { sa_base::__INTERN_1144 }
-                            else { sa_base::__INTERN_1143 }, node.s));
+                            if is_set { sa_base::__INTERN_1161 }
+                            else { sa_base::__INTERN_1160 }, node.s));
                     }
                     if node.kids.len() != 1 {
                         self.fail(nd, String::from(
@@ -575,8 +575,8 @@ use std::collections::HashMap;
                          contains_key/contains, remove, \
                          len, clear, clone and \
                          for k in m.keys())",
-                        if is_set { sa_base::__INTERN_1144 }
-                        else { sa_base::__INTERN_1143 }, node.s));
+                        if is_set { sa_base::__INTERN_1161 }
+                        else { sa_base::__INTERN_1160 }, node.s));
                     self.release_val(&recv);
                     self.void_val()
                 }
@@ -599,7 +599,7 @@ use std::collections::HashMap;
                 let args = tstr_args(&v.sname);
                 let kt = if args.is_empty()
                     || args[0] == "?" {
-                    String::from(sa_base::__INTERN_547)
+                    String::from(sa_base::__INTERN_572)
                 } else { args[0].clone() };
                 let vt = if v.ty == TY_SET || args.len() < 2
                     || args[1] == "?" {

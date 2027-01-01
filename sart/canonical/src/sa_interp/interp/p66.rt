@@ -89,46 +89,46 @@ impl Interp {
         match name {
             sa_base::__INTERN_1707 | sa_base::__INTERN_1837 | sa_base::__INTERN_1838 | sa_base::__INTERN_1947
             | sa_base::__INTERN_2031 | sa_base::__INTERN_1715 | sa_base::__INTERN_1788
-            | sa_base::__INTERN_1067 | sa_base::__INTERN_1308 | sa_base::__INTERN_1716
-            | sa_base::__INTERN_1159 | sa_base::__INTERN_1469 | sa_base::__INTERN_1111
-            | sa_base::__INTERN_179 | sa_base::__INTERN_1537
-            | sa_base::__INTERN_1249 | sa_base::__INTERN_1383
-            | sa_base::__INTERN_992 | sa_base::__INTERN_902
-            | sa_base::__INTERN_1083 | sa_base::__INTERN_1251
-            | sa_base::__INTERN_1174 | sa_base::__INTERN_906
-            | sa_base::__INTERN_585
-            | sa_base::__INTERN_485
-            | sa_base::__INTERN_726
-            | sa_base::__INTERN_443
-            | sa_base::__INTERN_392 | sa_base::__INTERN_1190
-            | sa_base::__INTERN_542 | sa_base::__INTERN_1750
-            | sa_base::__INTERN_1023 | sa_base::__INTERN_1094
-            | sa_base::__INTERN_1357 => {
+            | sa_base::__INTERN_1087 | sa_base::__INTERN_1318 | sa_base::__INTERN_1716
+            | sa_base::__INTERN_1176 | sa_base::__INTERN_1472 | sa_base::__INTERN_1128
+            | sa_base::__INTERN_198 | sa_base::__INTERN_1537
+            | sa_base::__INTERN_1262 | sa_base::__INTERN_1389
+            | sa_base::__INTERN_1014 | sa_base::__INTERN_926
+            | sa_base::__INTERN_1102 | sa_base::__INTERN_1264
+            | sa_base::__INTERN_1191 | sa_base::__INTERN_930
+            | sa_base::__INTERN_612
+            | sa_base::__INTERN_509
+            | sa_base::__INTERN_754
+            | sa_base::__INTERN_464
+            | sa_base::__INTERN_411 | sa_base::__INTERN_1204
+            | sa_base::__INTERN_567 | sa_base::__INTERN_1750
+            | sa_base::__INTERN_1043 | sa_base::__INTERN_1113
+            | sa_base::__INTERN_1363 => {
                 Some(self.r11_small_arm(name, args))
             }
-            sa_base::__INTERN_1101 | sa_base::__INTERN_870 | sa_base::__INTERN_685
-            | sa_base::__INTERN_1102 | sa_base::__INTERN_950 | sa_base::__INTERN_951
-            | sa_base::__INTERN_776 | sa_base::__INTERN_952
-            | sa_base::__INTERN_1154 | sa_base::__INTERN_958
-            | sa_base::__INTERN_755 | sa_base::__INTERN_722
-            | sa_base::__INTERN_857 | sa_base::__INTERN_539
-            | sa_base::__INTERN_292 | sa_base::__INTERN_362
-            | sa_base::__INTERN_723 | sa_base::__INTERN_622
-            | sa_base::__INTERN_421 | sa_base::__INTERN_483
-            | sa_base::__INTERN_363 | sa_base::__INTERN_293
-            | sa_base::__INTERN_329 | sa_base::__INTERN_651
-            | sa_base::__INTERN_583 | sa_base::__INTERN_652
-            | sa_base::__INTERN_584 | sa_base::__INTERN_724
-            | sa_base::__INTERN_184 | sa_base::__INTERN_802
-            | sa_base::__INTERN_484 | sa_base::__INTERN_725
-            | sa_base::__INTERN_623 | sa_base::__INTERN_889
-            | sa_base::__INTERN_230 | sa_base::__INTERN_540 => {
+            sa_base::__INTERN_573 | sa_base::__INTERN_390 | sa_base::__INTERN_289
+            | sa_base::__INTERN_574 | sa_base::__INTERN_482 | sa_base::__INTERN_483
+            | sa_base::__INTERN_803 | sa_base::__INTERN_484
+            | sa_base::__INTERN_1171 | sa_base::__INTERN_980
+            | sa_base::__INTERN_783 | sa_base::__INTERN_463
+            | sa_base::__INTERN_883 | sa_base::__INTERN_213
+            | sa_base::__INTERN_115 | sa_base::__INTERN_142
+            | sa_base::__INTERN_299 | sa_base::__INTERN_250
+            | sa_base::__INTERN_155 | sa_base::__INTERN_187
+            | sa_base::__INTERN_143 | sa_base::__INTERN_116
+            | sa_base::__INTERN_133 | sa_base::__INTERN_680
+            | sa_base::__INTERN_610 | sa_base::__INTERN_681
+            | sa_base::__INTERN_611 | sa_base::__INTERN_300
+            | sa_base::__INTERN_82 | sa_base::__INTERN_349
+            | sa_base::__INTERN_301 | sa_base::__INTERN_302
+            | sa_base::__INTERN_251 | sa_base::__INTERN_409
+            | sa_base::__INTERN_99 | sa_base::__INTERN_214 => {
                 Some(self.r11_task_arm(name, args))
             }
-            sa_base::__INTERN_988 | sa_base::__INTERN_1427 | sa_base::__INTERN_989
-            | sa_base::__INTERN_1544 | sa_base::__INTERN_1118 | sa_base::__INTERN_1428
-            | sa_base::__INTERN_1250 | sa_base::__INTERN_470 | sa_base::__INTERN_706
-            | sa_base::__INTERN_1171 | sa_base::__INTERN_1333 => {
+            sa_base::__INTERN_1010 | sa_base::__INTERN_1431 | sa_base::__INTERN_1011
+            | sa_base::__INTERN_1544 | sa_base::__INTERN_1135 | sa_base::__INTERN_1432
+            | sa_base::__INTERN_1263 | sa_base::__INTERN_494 | sa_base::__INTERN_736
+            | sa_base::__INTERN_1188 | sa_base::__INTERN_1342 => {
                 Some(self.r11_pty_arm(name, args))
             }
             _ => None,
@@ -146,12 +146,12 @@ impl Interp {
             sa_base::__INTERN_1750 => {
                 Ok(TValue::VInt(self.nhc_ai(name, args, 0)?))
             }
-            sa_base::__INTERN_1094 => Ok(TValue::VInt(0)),
-            sa_base::__INTERN_1357 => Ok(TValue::VInt(1)),
-            sa_base::__INTERN_1023 => Ok(TValue::VInt(0)),
-            sa_base::__INTERN_1159 => Ok(TValue::VInt(0)),
+            sa_base::__INTERN_1113 => Ok(TValue::VInt(0)),
+            sa_base::__INTERN_1363 => Ok(TValue::VInt(1)),
+            sa_base::__INTERN_1043 => Ok(TValue::VInt(0)),
+            sa_base::__INTERN_1176 => Ok(TValue::VInt(0)),
             // interp.ml 20863-20920
-            sa_base::__INTERN_1308 => {
+            sa_base::__INTERN_1318 => {
                 // /proc/meminfo MemTotal (kB) -> bytes;
                 // fallback 1 GiB (interp.ml 20863-20888)
                 let mut total_kb: i64 = 1048576;
@@ -192,7 +192,7 @@ impl Interp {
                 }
                 Ok(TValue::VInt(total_kb * 1024))
             }
-            sa_base::__INTERN_1067 => {
+            sa_base::__INTERN_1087 => {
                 let mut n: i64 = 0;
                 if let Ok(data) = std::fs::read(sa_base::__INTERN_2148) {
                     let mut i: usize = 0;
@@ -231,7 +231,7 @@ impl Interp {
             }
             // interp.ml 22676-22693: record (name, value),
             // newest first, cap 16; errors swallowed; void.
-            sa_base::__INTERN_906 => {
+            sa_base::__INTERN_930 => {
                 let got = (|| -> Result<(Vec<u8>, i64), Flow> {
                     let nm = self.nhc_bytes(name, args, 0, 1)?;
                     let v = self.nhc_ai(name, args, 2)?;
@@ -252,7 +252,7 @@ impl Interp {
                 Ok(TValue::VVoid)
             }
             // interp.ml 27151-27173 (+ overlay per 8B chunk)
-            sa_base::__INTERN_1111 | sa_base::__INTERN_179 => {
+            sa_base::__INTERN_1128 | sa_base::__INTERN_198 => {
                 let dstv = self.need(name, args, 0)?;
                 let srcv = self.need(name, args, 1)?;
                 let count = self.nhc_ai(name, args, 2)?;
@@ -292,9 +292,9 @@ impl Interp {
                 Ok(TValue::VVoid)
             }
             // interp.ml 27688-27740
-            sa_base::__INTERN_1249 => self.r11_pem_decode(name, args),
+            sa_base::__INTERN_1262 => self.r11_pem_decode(name, args),
             // interp.ml 26260-26277
-            sa_base::__INTERN_443 => {
+            sa_base::__INTERN_464 => {
                 if self.nhc_null(name, args, 0)? {
                     Ok(TValue::VInt(-22))
                 } else {
@@ -303,7 +303,7 @@ impl Interp {
                     Ok(TValue::VInt(0))
                 }
             }
-            sa_base::__INTERN_726 => {
+            sa_base::__INTERN_754 => {
                 let key = self.nhc_ai(name, args, 0)?;
                 let hit = R11.lock().tl_cells
                     .get(&(self.nhc_id, key)).cloned();
@@ -324,13 +324,13 @@ impl Interp {
             }
             // interp.ml 27278-27297; results table is R9's
             // thr_results (pthread_spawn fills it).
-            sa_base::__INTERN_585
-            | sa_base::__INTERN_485 => {
+            sa_base::__INTERN_612
+            | sa_base::__INTERN_509 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 self.nhc_store(name, args, 1, PrimType::U64, h)?;
                 Ok(TValue::VInt(if h == 0 { 2 } else { 0 }))
             }
-            sa_base::__INTERN_392 => {
+            sa_base::__INTERN_411 => {
                 let raw = self.nhc_ai(name, args, 0)?;
                 if args.len() >= 2 {
                     self.nhc_store(name, args, 1,
@@ -353,12 +353,12 @@ impl Interp {
                 }
             }
             // interp.ml 27306-27308: CLOCK_PROCESS_CPUTIME_ID
-            sa_base::__INTERN_1190 => {
+            sa_base::__INTERN_1204 => {
                 Ok(TValue::VInt(r11_clock_ns(2)))
             }
             // interp.ml 27366-27370 + time_set_field 7485-7525;
             // unknown field returns ms unchanged (Not_found).
-            sa_base::__INTERN_542 => {
+            sa_base::__INTERN_567 => {
                 let ms = self.nhc_ai(name, args, 0)?;
                 let field = self.nhc_ai(name, args, 1)?;
                 let value = self.nhc_ai(name, args, 2)?;
@@ -366,12 +366,12 @@ impl Interp {
                     self.r11_time_set_field(ms, field, value)))
             }
             // interp.ml 20550-20652 + unix_stubs.c
-            sa_base::__INTERN_1083 | sa_base::__INTERN_992
-            | sa_base::__INTERN_1383 => {
+            sa_base::__INTERN_1102 | sa_base::__INTERN_1014
+            | sa_base::__INTERN_1389 => {
                 let sig = self.nhc_ai(name, args, 0)?;
-                let mode: i64 = if name == sa_base::__INTERN_1083 {
+                let mode: i64 = if name == sa_base::__INTERN_1102 {
                     0
-                } else if name == sa_base::__INTERN_992 {
+                } else if name == sa_base::__INTERN_1014 {
                     1
                 } else {
                     2
@@ -379,12 +379,12 @@ impl Interp {
                 let ret = self.r11_signal_install(sig, mode);
                 Ok(self.r11_errno_ret(ret))
             }
-            sa_base::__INTERN_902 => {
+            sa_base::__INTERN_926 => {
                 let bits = R11_SIG_BITS.swap(
                     0, std::sync::atomic::Ordering::Relaxed);
                 Ok(TValue::VInt(bits))
             }
-            sa_base::__INTERN_1174 => {
+            sa_base::__INTERN_1191 => {
                 let how = self.nhc_ai(name, args, 0)?;
                 let bits = self.nhc_ai(name, args, 1)?;
                 if how < 0 || how > 2 {
@@ -409,7 +409,7 @@ impl Interp {
                 }
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_1251 => {
+            sa_base::__INTERN_1264 => {
                 if self.nhc_null(name, args, 0)? {
                     return Ok(self.r11_errno_ret(-14));
                 }
@@ -447,7 +447,7 @@ impl Interp {
                 }
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_1469 => self.r11_ioctl(name, args),
+            sa_base::__INTERN_1472 => self.r11_ioctl(name, args),
             _ => Ok(TValue::VVoid),
         }
     }

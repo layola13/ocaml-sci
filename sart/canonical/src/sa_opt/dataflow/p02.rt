@@ -41,7 +41,7 @@ pub fn try_rename(out: &mut Vec<Instruction>, lo: i64, hi: i64,
                 out[(d - lo) as usize].body = nb;
                 out[(i - lo) as usize].body = Body::Assign {
                     dst: String::from(dst),
-                    src: Value::Reg(String::from(dst)),
+                    src: Value::Reg(sa_base::syntax::name_intern(dst)),
                 };
                 *changed = true;
                 true

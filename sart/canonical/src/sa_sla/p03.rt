@@ -20,7 +20,7 @@ use std::collections::HashMap;
                         }
                         continue;
                     }
-                    if self.eat(sa_base::__INTERN_804) {
+                    if self.eat(sa_base::__INTERN_830) {
                         let name = if self.peek().kind == 4 {
                             self.bump().s
                         } else { String::new() };
@@ -79,7 +79,7 @@ use std::collections::HashMap;
                     while !self.at("}") && self.peek().kind != 0 {
                         let ft = self.peek().clone();
                         let _ = self.eat("pub");
-                        let fname = self.ident(sa_base::__INTERN_1700);
+                        let fname = self.ident(sa_base::__INTERN_1701);
                         self.expect(":");
                         let (ty, sname, elem, len) =
                             self.parse_type();
@@ -131,7 +131,7 @@ use std::collections::HashMap;
                         && self.err.is_empty() {
                         let vt = self.peek().clone();
                         let vname =
-                            self.ident(sa_base::__INTERN_1145);
+                            self.ident(sa_base::__INTERN_1162);
                         let mut payload: Vec<i64> = Vec::new();
                         if self.eat("(") {
                             if !self.at(")") {
@@ -166,7 +166,7 @@ use std::collections::HashMap;
                 }
                 if self.at("impl") { let id = self.parse_impl(); self.items.push(id); continue; }
                 if self.at("trait") { let id = self.parse_trait(); self.items.push(id); continue; }
-                if self.at(sa_base::__INTERN_2399) || self.at(sa_base::__INTERN_1024) {
+                if self.at(sa_base::__INTERN_2399) || self.at(sa_base::__INTERN_1044) {
                     self.fail(format!("'{}' declarations are outside the sart build-sla core subset", t.s)); break; }
                 self.fail(format!(
                     "expected a declaration, found '{}'", t.s));
@@ -241,11 +241,12 @@ use std::collections::HashMap;
         pub prescan_names: Vec<(String, i64)>,
         pub vars: Vec<(String, i64, i64)>,
         pub depth: i64,
-        pub loops: Vec<(String, String)>,
+        pub loops: Vec<(String, String, usize)>,
         pub ret_ty: i64,
         pub ret_name: String,
         pub terminated: bool,
         pub live_temps: Vec<String>,
+        pub exit_temps: Vec<String>,
         pub need_i64: bool,
         pub need_u64: bool,
         pub need_streq: bool,
@@ -293,10 +294,10 @@ use std::collections::HashMap;
                                            self.label));
                 self.terminated = false;
             }
-            self.out.push_str(sa_base::__INTERN_940);
+            self.out.push_str(sa_base::__INTERN_965);
             self.out.push_str(s);
             self.out.push_str("\n");
-            if s.starts_with(sa_base::__INTERN_684) || s.starts_with("br ")
+            if s.starts_with(sa_base::__INTERN_715) || s.starts_with("br ")
                 || s.starts_with("jmp ") {
                 self.terminated = true;
             }
@@ -530,14 +531,14 @@ use std::collections::HashMap;
         }
         pub fn store_word(&mut self, base: &str, off: i64,
                           v: &Val) {
-            let sty = if ty_is_float(v.ty) { sa_base::__INTERN_1412 } else { sa_base::__INTERN_547 };
+            let sty = if ty_is_float(v.ty) { sa_base::__INTERN_1416 } else { sa_base::__INTERN_572 };
             self.emit(&format!("store {}+{}, {} as {}", base,
                                off * 8, v.reg, sty));
         }
         pub fn load_word(&mut self, base: &str, off: i64,
                          ty: i64) -> Val {
             let r = self.fresh();
-            let sty = if ty_is_float(ty) { sa_base::__INTERN_1412 } else { sa_base::__INTERN_547 };
+            let sty = if ty_is_float(ty) { sa_base::__INTERN_1416 } else { sa_base::__INTERN_572 };
             self.emit(&format!("{} = load {}+{} as {}", r, base,
                                off * 8, sty));
             val(r, ty)
@@ -573,7 +574,7 @@ use std::collections::HashMap;
                 // slot store (round14/15 observed); a no-op
                 // call after the copy blocks the merge
                 self.need_noop = true;
-                self.emit(sa_base::__INTERN_593);
+                self.emit(sa_base::__INTERN_622);
                 return;
             }
             let v2 = self.coerce(nd, v, ty, sname);
@@ -636,6 +637,40 @@ use std::collections::HashMap;
             }
             self.live_temps.truncate(mark);
         }
+        // branch result slots (if/match/logic slot,
+        // match tag, owned switch scrutinee) are
+        // released at the branch join; break/continue/
+        // return edges bypassing the join must release
+        // them too or the loop step/break label joins
+        // live vs consumed (PhiStateConflict). This
+        // stack is generation-time only: releasing an
+        // exit edge does not truncate it, the
+        // fallthrough join still owns the forget.
+        pub fn push_exit(&mut self, r: &str) {
+            if !r.is_empty() {
+                self.exit_temps.push(String::from(r));
+            }
+        }
+        pub fn forget_exit(&mut self, r: &str) {
+            let rr = String::from(r);
+            self.exit_temps.retain(|x| x != &rr);
+        }
+        pub fn release_exit_from(&mut self, mark: usize) {
+            let mut i = self.exit_temps.len();
+            while i > mark {
+                i -= 1;
+                let r = self.exit_temps[i].clone();
+                self.emit(&format!("!{}", r));
+            }
+        }
+        pub fn loop_exit(&mut self, which: usize) {
+            let top = &self.loops[self.loops.len() - 1];
+            let l = if which == 0 { top.0.clone() }
+                    else { top.1.clone() };
+            let mark = top.2;
+            self.release_exit_from(mark);
+            self.emit(&format!("jmp {}", l));
+        }
         pub fn copy_agg_out(&mut self, base: &str, ty: i64,
                             sname: &str, elem: i64,
                             len: i64) -> Val {
@@ -673,6 +708,7 @@ use std::collections::HashMap;
                 self.emit(&format!("!{}", r));
                 j += 1;
             }
+            self.release_exit_from(0);
         }
     }
 

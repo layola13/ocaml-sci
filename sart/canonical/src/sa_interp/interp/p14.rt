@@ -16,15 +16,15 @@ impl Interp {
     pub fn toml_parse_scalar_token(&mut self, p: &TomlParser,
                                token: &Vec<u8>)
         -> Result<i64, Vec<u8>> {
-        if *token == bs(sa_base::__INTERN_110) || *token == bs(sa_base::__INTERN_80) {
+        if *token == bs(sa_base::__INTERN_124) || *token == bs(sa_base::__INTERN_93) {
             let v = self.tnew(4);
-            self.tpool[v as usize].b = *token == bs(sa_base::__INTERN_110);
+            self.tpool[v as usize].b = *token == bs(sa_base::__INTERN_124);
             return Ok(v);
         }
         let cat = toml_validate_scalar(token);
         if cat == 0 {
             return Err(self.toml_fail(p, false,
-                                      &bs(sa_base::__INTERN_864)));
+                                      &bs(sa_base::__INTERN_890)));
         }
         if cat == 3 {
             let v = self.tnew(5);
@@ -33,7 +33,7 @@ impl Interp {
         }
         if token.len() > 128 {
             return Err(self.toml_fail(p, false,
-                                      &bs(sa_base::__INTERN_864)));
+                                      &bs(sa_base::__INTERN_890)));
         }
         let mut cleaned: Vec<u8> = Vec::new();
         let mut i: usize = 0;
@@ -49,7 +49,7 @@ impl Interp {
                     Ok(v)
                 }
                 None => Err(self.toml_fail(p, false,
-                                           &bs(sa_base::__INTERN_864))),
+                                           &bs(sa_base::__INTERN_890))),
             }
         } else {
             match toml_parse_float_token(&cleaned) {
@@ -59,7 +59,7 @@ impl Interp {
                     Ok(v)
                 }
                 None => Err(self.toml_fail(p, false,
-                                           &bs(sa_base::__INTERN_864))),
+                                           &bs(sa_base::__INTERN_890))),
             }
         }
     }
@@ -488,12 +488,12 @@ impl Interp {
             2 => bextend(buf, &format!("{}", node.i).into_bytes()),
             3 => toml_write_float(buf, node.f),
             4 => bextend(buf,
-                         &bs(if node.b { sa_base::__INTERN_110 } else { sa_base::__INTERN_80 })),
+                         &bs(if node.b { sa_base::__INTERN_124 } else { sa_base::__INTERN_93 })),
             6 => {
                 buf.push(91);
                 let mut i: usize = 0;
                 while i < node.a.len() {
-                    if i > 0 { bextend(buf, &bs(sa_base::__INTERN_79)); }
+                    if i > 0 { bextend(buf, &bs(sa_base::__INTERN_92)); }
                     self.toml_write_value(buf, node.a[i]);
                     i += 1;
                 }

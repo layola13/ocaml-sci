@@ -17,7 +17,7 @@ impl Interp {
     pub fn extern_toml(&mut self, name: &str, args: &Vec<TValue>)
         -> Result<TValue, Flow> {
         match name {
-            sa_base::__INTERN_1668 => {
+            sa_base::__INTERN_1669 => {
                 self.toml_err = Vec::new();
                 let len = self.arg_i(name, args, 1)?;
                 if (len > 0 && self.arg_i(name, args, 0)? == 0)
@@ -57,7 +57,7 @@ impl Interp {
                     Ok(TValue::VInt(2))
                 }
             }
-            sa_base::__INTERN_1348 => {
+            sa_base::__INTERN_1354 => {
                 if self.arg_i(name, args, 0)? == 0
                     || self.arg_i(name, args, 1)? == 0 {
                     return Ok(TValue::VInt(1));
@@ -107,8 +107,8 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_861 | sa_base::__INTERN_1231 => {
-                let want = if name == sa_base::__INTERN_861 {
+            sa_base::__INTERN_887 | sa_base::__INTERN_1245 => {
+                let want = if name == sa_base::__INTERN_887 {
                     1
                 } else {
                     5
@@ -142,16 +142,16 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1550 | sa_base::__INTERN_1088 | sa_base::__INTERN_1017
-            | sa_base::__INTERN_1398 | sa_base::__INTERN_910 => {
+            sa_base::__INTERN_1550 | sa_base::__INTERN_1107 | sa_base::__INTERN_1037
+            | sa_base::__INTERN_1402 | sa_base::__INTERN_934 => {
                 if self.arg_i(name, args, 3)? == 0 {
                     return Ok(TValue::VInt(1));
                 }
                 let out_v = self.need(name, args, 3)?;
-                if name == sa_base::__INTERN_1088 {
+                if name == sa_base::__INTERN_1107 {
                     self.mem_store(&out_v, PrimType::F64,
                                    &TValue::VFloat(0.0))?;
-                } else if name == sa_base::__INTERN_1017 {
+                } else if name == sa_base::__INTERN_1037 {
                     self.mem_store(&out_v, PrimType::U32,
                                    &TValue::VInt(0))?;
                 } else {
@@ -166,7 +166,7 @@ impl Interp {
                     Some(p) => p,
                     None => return Ok(TValue::VInt(1)),
                 };
-                if name == sa_base::__INTERN_910 && path.is_empty() {
+                if name == sa_base::__INTERN_934 && path.is_empty() {
                     let n = self.tpool[root as usize].tab.len() as i64;
                     self.out_i64(name, args, 3, n)?;
                     return Ok(TValue::VInt(0));
@@ -180,9 +180,9 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1016 | sa_base::__INTERN_654
-            | sa_base::__INTERN_728 => {
-                let is_str = name != sa_base::__INTERN_654;
+            sa_base::__INTERN_1036 | sa_base::__INTERN_684
+            | sa_base::__INTERN_756 => {
+                let is_str = name != sa_base::__INTERN_684;
                 if is_str {
                     if self.arg_i(name, args, 4)? == 0
                         || self.arg_i(name, args, 5)? == 0 {
@@ -208,7 +208,7 @@ impl Interp {
                     Some(p) => p,
                     None => return Ok(TValue::VInt(1)),
                 };
-                if name == sa_base::__INTERN_728 {
+                if name == sa_base::__INTERN_756 {
                     let table = if path.is_empty() {
                         Some(root)
                     } else {
@@ -272,13 +272,13 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1349 | sa_base::__INTERN_1232
-            | sa_base::__INTERN_935
-            | sa_base::__INTERN_860
+            sa_base::__INTERN_1355 | sa_base::__INTERN_1246
+            | sa_base::__INTERN_960
+            | sa_base::__INTERN_886
             | sa_base::__INTERN_1552 | sa_base::__INTERN_1551
-            | sa_base::__INTERN_1486 | sa_base::__INTERN_1133
-            | sa_base::__INTERN_1132 | sa_base::__INTERN_1054
-            | sa_base::__INTERN_909 | sa_base::__INTERN_488 => {
+            | sa_base::__INTERN_1487 | sa_base::__INTERN_1150
+            | sa_base::__INTERN_1149 | sa_base::__INTERN_1074
+            | sa_base::__INTERN_933 | sa_base::__INTERN_512 => {
                 let root = match self.toml_doc(name, args)? {
                     Some(r) => r,
                     None => return Ok(TValue::VInt(2)),
@@ -292,7 +292,7 @@ impl Interp {
                     || ends_str(name, sa_base::__INTERN_2366)
                     || ends_str(name, sa_base::__INTERN_2365)
                     || ends_str(name, sa_base::__INTERN_2305);
-                if name == sa_base::__INTERN_909 {
+                if name == sa_base::__INTERN_933 {
                     let segs = toml_split_path(&path);
                     if segs.is_empty() {
                         return Ok(TValue::VInt(1));
@@ -325,7 +325,7 @@ impl Interp {
                             Ok(TValue::VInt(0))
                         }
                     }
-                } else if name == sa_base::__INTERN_488 {
+                } else if name == sa_base::__INTERN_512 {
                     let t = self.tnew_table(2);
                     self.tpool[t as usize].header = true;
                     Ok(TValue::VInt(
@@ -355,7 +355,7 @@ impl Interp {
                 };
                 Ok(TValue::VInt(self.toml_remove_at(root, &path)))
             }
-            sa_base::__INTERN_1399 => {
+            sa_base::__INTERN_1403 => {
                 if self.arg_i(name, args, 1)? == 0
                     || self.arg_i(name, args, 2)? == 0 {
                     return Ok(TValue::VInt(1));
@@ -499,7 +499,7 @@ impl Interp {
     pub fn extern_yaml(&mut self, name: &str, args: &Vec<TValue>)
         -> Result<TValue, Flow> {
         match name {
-            sa_base::__INTERN_1669 | sa_base::__INTERN_1020 => {
+            sa_base::__INTERN_1670 | sa_base::__INTERN_1040 => {
                 self.yaml_err = Vec::new();
                 let len = self.arg_i(name, args, 1)?;
                 if len < 0
@@ -512,7 +512,7 @@ impl Interp {
                     Ok(d) => d,
                     Err(_) => return Ok(TValue::VInt(0)),
                 };
-                let index = if name == sa_base::__INTERN_1020 {
+                let index = if name == sa_base::__INTERN_1040 {
                     Some(self.arg_i(name, args, 2)?)
                 } else {
                     None
@@ -529,7 +529,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1055 => {
+            sa_base::__INTERN_1075 => {
                 self.yaml_err = Vec::new();
                 if self.arg_i(name, args, 2)? == 0 {
                     return Ok(TValue::VInt(1));
@@ -564,7 +564,7 @@ impl Interp {
                     Ok(TValue::VInt(2))
                 }
             }
-            sa_base::__INTERN_1355 => {
+            sa_base::__INTERN_1361 => {
                 if self.arg_i(name, args, 0)? == 0
                     || self.arg_i(name, args, 1)? == 0 {
                     return Ok(TValue::VInt(1));
@@ -608,7 +608,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1354 => {
+            sa_base::__INTERN_1360 => {
                 if self.arg_i(name, args, 3)? == 0
                     || self.arg_i(name, args, 4)? == 0 {
                     return Ok(TValue::VInt(1));
@@ -638,16 +638,16 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1555 | sa_base::__INTERN_1091 | sa_base::__INTERN_1019
-            | sa_base::__INTERN_1400 | sa_base::__INTERN_1401 => {
+            sa_base::__INTERN_1555 | sa_base::__INTERN_1110 | sa_base::__INTERN_1039
+            | sa_base::__INTERN_1404 | sa_base::__INTERN_1405 => {
                 if self.arg_i(name, args, 3)? == 0 {
                     return Ok(TValue::VInt(1));
                 }
                 let out_v = self.need(name, args, 3)?;
-                if name == sa_base::__INTERN_1091 {
+                if name == sa_base::__INTERN_1110 {
                     self.mem_store(&out_v, PrimType::F64,
                                    &TValue::VFloat(0.0))?;
-                } else if name == sa_base::__INTERN_1019 {
+                } else if name == sa_base::__INTERN_1039 {
                     self.mem_store(&out_v, PrimType::U32,
                                    &TValue::VInt(0))?;
                 } else {
@@ -671,9 +671,9 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1018 | sa_base::__INTERN_729
-            | sa_base::__INTERN_655 => {
-                let is_str = name != sa_base::__INTERN_655;
+            sa_base::__INTERN_1038 | sa_base::__INTERN_757
+            | sa_base::__INTERN_685 => {
+                let is_str = name != sa_base::__INTERN_685;
                 if is_str {
                     if self.arg_i(name, args, 4)? == 0
                         || self.arg_i(name, args, 5)? == 0 {
@@ -704,7 +704,7 @@ impl Interp {
                     Some(v) => {
                         let node = self.tpool[v as usize].clone();
                         let idx = self.arg_i(name, args, 3)?;
-                        if name == sa_base::__INTERN_729 {
+                        if name == sa_base::__INTERN_757 {
                             if node.kind != 7 {
                                 return Ok(TValue::VInt(1));
                             }
@@ -750,13 +750,13 @@ impl Interp {
                 self.yaml_docs.insert(h, root);
                 Ok(TValue::VInt(h))
             }
-            sa_base::__INTERN_862 | sa_base::__INTERN_444
-            | sa_base::__INTERN_1093 | sa_base::__INTERN_1092
-            | sa_base::__INTERN_1021 | sa_base::__INTERN_587
-            | sa_base::__INTERN_586 | sa_base::__INTERN_518
-            | sa_base::__INTERN_1022 | sa_base::__INTERN_911
-            | sa_base::__INTERN_519
-            | sa_base::__INTERN_489 => {
+            sa_base::__INTERN_888 | sa_base::__INTERN_465
+            | sa_base::__INTERN_1112 | sa_base::__INTERN_1111
+            | sa_base::__INTERN_1041 | sa_base::__INTERN_614
+            | sa_base::__INTERN_613 | sa_base::__INTERN_543
+            | sa_base::__INTERN_1042 | sa_base::__INTERN_935
+            | sa_base::__INTERN_544
+            | sa_base::__INTERN_513 => {
                 let root = match self.yaml_doc(name, args)? {
                     Some(r) => r,
                     None => return Ok(TValue::VInt(2)),
@@ -824,7 +824,7 @@ impl Interp {
                 };
                 Ok(TValue::VInt(self.yaml_remove_at(root, &path)))
             }
-            sa_base::__INTERN_309 | sa_base::__INTERN_730 => {
+            sa_base::__INTERN_332 | sa_base::__INTERN_758 => {
                 if self.arg_i(name, args, 1)? == 0
                     || self.arg_i(name, args, 2)? == 0 {
                     return Ok(TValue::VInt(1));
@@ -836,7 +836,7 @@ impl Interp {
                     Some(r) => r,
                     None => return Ok(TValue::VInt(2)),
                 };
-                if name == sa_base::__INTERN_309 {
+                if name == sa_base::__INTERN_332 {
                     let text = self.yaml_stringify_doc(root);
                     self.out_ptr_len(name, args, 1, 2, &text)?;
                     Ok(TValue::VInt(0))

@@ -1,0 +1,921 @@
+// sart round17 line5 regen: app::emit_wasm piece 7/10
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use std::collections::HashMap;
+    pub fn wasm_builtin_kind(name: &str,
+        s: &FuncSig) -> i64 {
+        let (kind, np, code, rc) =
+            builtin_spec(name);
+        if kind < 0 || s.return_fallible { return -1; }
+        if s.params.len() as i64 != np { return -1; }
+        let mut i: usize = 0;
+        while i < s.params.len() {
+            let d = (code >> (2 * (i as i64))) & 3;
+            let t = wty(s.params[i].pty);
+            if d == 1 && t != TY_I64 { return -1; }
+            if d == 2 && t != TY_I32 { return -1; }
+            i += 1;
+        }
+        let rt = wty(s.return_ty);
+        if rc == 0 && rt != 0 { return -1; }
+        if rc == 1 && rt != TY_I64 { return -1; }
+        if rc == 2 && rt != TY_I32 { return -1; }
+        kind
+    }
+    pub fn builtin_helper_tys(
+        ctx: &mut Ctx) -> Vec<i64> {
+        let mut tys: Vec<i64> = Vec::new();
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I32, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I32], &vec![]));
+        tys.push(type_id(ctx, &vec![TY_I32, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I32, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![], &vec![TY_I64]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I64]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I32], &vec![TY_I64]));
+        tys.push(type_id(ctx, &vec![], &vec![TY_I64]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I64]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I64]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I32, TY_I64, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I32, TY_I64, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I64]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64, TY_I64, TY_I64, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64, TY_I64, TY_I64, TY_I64, TY_I64, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I32]));
+        tys.push(type_id(ctx, &vec![TY_I64], &vec![TY_I64]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64], &vec![TY_I64]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64], &vec![TY_I64]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64], &vec![]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64], &vec![TY_I64]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64, TY_I64, TY_I64], &vec![TY_I64]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64, TY_I64], &vec![TY_I64]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64, TY_I64, TY_I64], &vec![TY_I64]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64, TY_I64, TY_I64, TY_I64], &vec![TY_I64]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64], &vec![TY_I64]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64], &vec![TY_I64]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64], &vec![TY_I64]));
+        tys.push(type_id(ctx, &vec![TY_I64, TY_I64, TY_I64], &vec![]));
+        tys
+    }
+    pub fn builtin_helper_names()
+        -> Vec<String> {
+        let mut ns: Vec<String> = Vec::new();
+        ns.push(String::from(sa_base::__INTERN_617));
+        ns.push(String::from(sa_base::__INTERN_458));
+        ns.push(String::from(sa_base::__INTERN_713));
+        ns.push(String::from(sa_base::__INTERN_482));
+        ns.push(String::from(sa_base::__INTERN_289));
+        ns.push(String::from(sa_base::__INTERN_484));
+        ns.push(String::from(sa_base::__INTERN_483));
+        ns.push(String::from(sa_base::__INTERN_574));
+        ns.push(String::from(sa_base::__INTERN_573));
+        ns.push(String::from(sa_base::__INTERN_390));
+        ns.push(String::from(sa_base::__INTERN_213));
+        ns.push(String::from(sa_base::__INTERN_187));
+        ns.push(String::from(sa_base::__INTERN_250));
+        ns.push(String::from(sa_base::__INTERN_115));
+        ns.push(String::from(sa_base::__INTERN_142));
+        ns.push(String::from(sa_base::__INTERN_143));
+        ns.push(String::from(sa_base::__INTERN_116));
+        ns.push(String::from(sa_base::__INTERN_155));
+        ns.push(String::from(sa_base::__INTERN_133));
+        ns.push(String::from(sa_base::__INTERN_299));
+        ns.push(String::from(sa_base::__INTERN_409));
+        ns.push(String::from(sa_base::__INTERN_99));
+        ns.push(String::from(sa_base::__INTERN_410));
+        ns.push(String::from(sa_base::__INTERN_752));
+        ns.push(String::from(sa_base::__INTERN_349));
+        ns.push(String::from(sa_base::__INTERN_618));
+        ns.push(String::from(sa_base::__INTERN_833));
+        ns.push(String::from(sa_base::__INTERN_302));
+        ns.push(String::from(sa_base::__INTERN_214));
+        ns.push(String::from(sa_base::__INTERN_300));
+        ns.push(String::from(sa_base::__INTERN_82));
+        ns.push(String::from(sa_base::__INTERN_380));
+        ns.push(String::from(sa_base::__INTERN_251));
+        ns.push(String::from(sa_base::__INTERN_525));
+        ns.push(String::from(sa_base::__INTERN_564));
+        ns.push(String::from(sa_base::__INTERN_565));
+        ns.push(String::from(sa_base::__INTERN_350));
+        ns.push(String::from(sa_base::__INTERN_441));
+        ns.push(String::from(sa_base::__INTERN_508));
+        ns.push(String::from(sa_base::__INTERN_652));
+        ns.push(String::from(sa_base::__INTERN_507));
+        ns.push(String::from(sa_base::__INTERN_941));
+        ns.push(String::from(sa_base::__INTERN_255));
+        ns.push(String::from(sa_base::__INTERN_128));
+        ns.push(String::from(sa_base::__INTERN_144));
+        ns.push(String::from(sa_base::__INTERN_290));
+        ns.push(String::from(sa_base::__INTERN_108));
+        ns.push(String::from(sa_base::__INTERN_84));
+        ns.push(String::from(sa_base::__INTERN_66));
+        ns.push(String::from(sa_base::__INTERN_85));
+        ns.push(String::from(sa_base::__INTERN_86));
+        ns.push(String::from(sa_base::__INTERN_129));
+        ns.push(String::from(sa_base::__INTERN_114));
+        ns.push(String::from(sa_base::__INTERN_62));
+        ns.push(String::from(sa_base::__INTERN_46));
+        ns.push(String::from(sa_base::__INTERN_52));
+        ns.push(String::from(sa_base::__INTERN_81));
+        ns.push(String::from(sa_base::__INTERN_70));
+        ns.push(String::from(sa_base::__INTERN_69));
+        ns.push(String::from(sa_base::__INTERN_51));
+        ns.push(String::from(sa_base::__INTERN_39));
+        ns.push(String::from(sa_base::__INTERN_40));
+        ns.push(String::from(sa_base::__INTERN_43));
+        ns.push(String::from(sa_base::__INTERN_59));
+        ns.push(String::from(sa_base::__INTERN_68));
+        ns.push(String::from("resolve_entry"));
+        ns.push(String::from("validate"));
+        ns.push(String::from("alloc_struct"));
+        ns.push(String::from("copy"));
+        ns.push(String::from("buffer_new"));
+        ns.push(String::from("find"));
+        ns.push(String::from(sa_base::__INTERN_1656));
+        ns.push(String::from("write_str"));
+        ns.push(String::from("part_field"));
+        ns.push(String::from("crc32"));
+        ns.push(String::from("adler32"));
+        ns.push(String::from("dup"));
+        ns.push(String::from("parse_headers"));
+        ns
+    }
+    pub fn builtin_body(kind: i64, base: i64,
+        table_size: i64, ty_i32: i64,
+        ty_void: i64, ty_i64: i64) -> Vec<u8> {
+        if kind == 12 { return bb_pthread_spawn(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 13 { return bb_sa_pthread_join(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 14 { return bb_pthread_drop(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 15 { return bb_sa_chan_make(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 16 { return bb_sa_chan_destroy(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 17 { return bb_sa_chan_send(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 18 { return bb_sa_chan_recv(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 19 { return bb_sa_chan_len(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 20 { return bb_sa_chan_cap(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 21 { return bb_sa_chan_close(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 22 { return bb_sa_sync_mutex_new(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 23 { return bb_sa_sync_rwlock_new(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 24 { return bb_sa_sync_once_new(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 25 { return bb_sa_sync_mutex_try_lock(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 26 { return bb_sa_sync_mutex_unlock(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 27 { return bb_sa_sync_rwlock_rlock(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 28 { return bb_sa_sync_rwlock_runlock(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 29 { return bb_sa_sync_rwlock_lock(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 30 { return bb_sa_sync_rwlock_unlock(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 31 { return bb_sa_sync_once_do(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 32 { return bb_sa_task_spawn(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 33 { return bb_sa_task_spawn_supervised(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 34 { return bb_sa_thr_create(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 35 { return bb_sa_task_join(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 36 { return bb_sa_task_detach(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 37 { return bb_sa_thr_detach(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 38 { return bb_sa_thr_join(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 39 { return bb_sa_task_monitor(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 40 { return bb_sa_task_trap_info(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 41 { return bb_sa_task_current(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 42 { return bb_sa_task_deadlock_guard_arm(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 43 { return bb_sa_task_sleep_ns(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 44 { return bb_sa_task_net_wait(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 45 { return bb_sa_thr_self_id(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 46 { return bb_sa_thr_mutex_init(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 47 { return bb_sa_thr_mutex_lock(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 48 { return bb_sa_thr_mutex_try_lock(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 49 { return bb_sa_thr_mutex_unlock(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 50 { return bb_sa_thr_mutex_owner(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 51 { return bb_sa_thr_cond_wait(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 52 { return bb_sa_thr_cond_signal(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 53 { return bb_sa_fmt_i64(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 54 { return bb_sa_deno_random_uuid(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 55 { return bb_sa_fmt_buffer_data(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 56 { return bb_sa_fmt_buffer_len(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 57 { return bb_sa_fmt_buffer_free(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 58 { return bb_sa_std_compress_buffer_free(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 59 { return bb_sa_fmt_buffer_write_to(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 60 { return bb_sa_std_compress_encode(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 61 { return bb_sa_std_compress_decode(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 62 { return bb_sa_std_multipart_parse(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 63 { return bb_sa_std_multipart_free(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 64 { return bb_sa_std_multipart_count(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 65 { return bb_sa_std_multipart_part_name(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 66 { return bb_sa_std_multipart_part_filename(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 67 { return bb_sa_std_multipart_part_content_type(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 68 { return bb_sa_std_multipart_part_body(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 69 { return bb_sa_std_multipart_part_header(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 70 { return bb_sa_std_multipart_builder_new(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 71 { return bb_sa_std_multipart_builder_add_field(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 72 { return bb_sa_std_multipart_builder_add_file(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 73 { return bb_sa_std_multipart_builder_boundary(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 74 { return bb_sa_std_multipart_builder_content_type(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 75 { return bb_sa_std_multipart_builder_finish(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 76 { return bb_sa_std_multipart_builder_free(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 77 { return bi_resolve_entry(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 78 { return bi_validate(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 79 { return bi_alloc_struct(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 80 { return bi_copy(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 81 { return bi_buffer_new(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 82 { return bi_find(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 83 { return bi_eq(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 84 { return bi_write_str(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 85 { return bi_part_field(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 86 { return bi_crc32(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 87 { return bi_adler32(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 88 { return bi_dup(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 89 { return bi_parse_headers(base, table_size, ty_i32, ty_void, ty_i64); }
+        Vec::new()
+    }
+    pub fn bb_pthread_spawn(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 5); code.push(TY_I64);
+            w_const(&mut code, 5); w_const(&mut code, 64); code.push(0x10); uleb(&mut code, (base + 79) as u64); w_set(&mut code, 2);
+            w_get(&mut code, 0); w_set(&mut code, 3); w_get(&mut code, 1); w_set(&mut code, 4);
+            w_const(&mut code, 0); w_set(&mut code, 5); w_get(&mut code, 3); code.push(0x10); uleb(&mut code, (base + 77) as u64);
+            w_set(&mut code, 6); w_get(&mut code, 6); w_const(&mut code, 0); code.push(0x59);
+            code.push(0x04); code.push(0x40); w_get(&mut code, 4); w_get(&mut code, 6); code.push(0xa7);
+            code.push(0x11); uleb(&mut code, ty_i32 as u64); uleb(&mut code, 0); code.push(0xac); w_set(&mut code, 5); code.push(0x0b);
+            w_store(&mut code, 2, 16, 5); w_get(&mut code, 2); code.push(0xa7);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_pthread_join(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 3); code.push(TY_I64);
+            w_get(&mut code, 0); code.push(0xad); w_set(&mut code, 2); w_get(&mut code, 2);
+            w_const(&mut code, 5); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 3); w_get(&mut code, 3);
+            code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 0); code.push(0x0f);
+            code.push(0x0b); w_const(&mut code, 2); w_set(&mut code, 4); w_store(&mut code, 3, 24, 4);
+            code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_pthread_drop(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 3); code.push(TY_I64);
+            w_get(&mut code, 0); code.push(0xad); w_set(&mut code, 1); w_get(&mut code, 1);
+            w_const(&mut code, 5); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 2); w_get(&mut code, 2);
+            code.push(0x50); code.push(0x45); code.push(0x04); code.push(0x40); w_const(&mut code, 0);
+            w_set(&mut code, 3); w_store(&mut code, 2, 8, 3); code.push(0x0b);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_chan_make(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 5); code.push(TY_I64);
+            w_get(&mut code, 1); code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 1);
+            code.push(0x0f); code.push(0x0b); w_const(&mut code, 1); w_const(&mut code, 64);
+            code.push(0x10); uleb(&mut code, (base + 79) as u64); w_set(&mut code, 2); w_get(&mut code, 0); code.push(0xad);
+            w_set(&mut code, 3); w_store(&mut code, 2, 16, 3); w_get(&mut code, 3); w_const(&mut code, 16);
+            code.push(0x54); code.push(0x04); code.push(0x40); w_const(&mut code, 16); w_set(&mut code, 4);
+            code.push(0x05); w_get(&mut code, 3); w_set(&mut code, 4); code.push(0x0b);
+            w_store(&mut code, 2, 56, 4); w_get(&mut code, 4); w_const(&mut code, 16); code.push(0x7e);
+            w_set(&mut code, 5); w_get(&mut code, 5); w_const(&mut code, 0); code.push(0x10); uleb(&mut code, (base + 0) as u64);
+            w_set(&mut code, 6); w_store(&mut code, 2, 48, 6); w_get(&mut code, 1); code.push(0x50);
+            code.push(0x45); code.push(0x04); code.push(0x40); w_store(&mut code, 1, 0, 2); code.push(0x0b);
+            code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_chan_destroy(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 2); code.push(TY_I64);
+            w_get(&mut code, 0); code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 1);
+            code.push(0x0f); code.push(0x0b); w_get(&mut code, 0); w_const(&mut code, 0);
+            code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 1); w_get(&mut code, 1); code.push(0x50);
+            code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 3); code.push(0x0f); code.push(0x0b);
+            w_const(&mut code, 0); w_set(&mut code, 2); w_store(&mut code, 1, 8, 2); code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_chan_send(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 17); code.push(TY_I64);
+            w_get(&mut code, 0); w_const(&mut code, 1); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 2);
+            w_get(&mut code, 2); code.push(0x50); code.push(0x04); code.push(0x40); w_get(&mut code, 0);
+            code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 1); code.push(0x0f);
+            code.push(0x0b); code.push(0x41); sleb(&mut code, 3); code.push(0x0f); code.push(0x0b);
+            w_load(&mut code, 2, 40); w_set(&mut code, 3); w_get(&mut code, 3); code.push(0x50);
+            code.push(0x45); code.push(0x04); code.push(0x40); w_const(&mut code, 1); code.push(0x24); uleb(&mut code, 1);
+            w_const(&mut code, 109); code.push(0x24); uleb(&mut code, 2); code.push(0x00); code.push(0x0b);
+            w_load(&mut code, 2, 24); w_set(&mut code, 4); w_load(&mut code, 2, 32); w_set(&mut code, 5);
+            w_load(&mut code, 2, 48); w_set(&mut code, 6); w_load(&mut code, 2, 56); w_set(&mut code, 7);
+            w_get(&mut code, 4); w_get(&mut code, 7); code.push(0x5a); code.push(0x04); code.push(0x40);
+            w_get(&mut code, 7); w_const(&mut code, 2); code.push(0x7e); w_set(&mut code, 8);
+            w_get(&mut code, 8); w_const(&mut code, 16); code.push(0x7e); w_set(&mut code, 9);
+            w_get(&mut code, 9); w_const(&mut code, 0); code.push(0x10); uleb(&mut code, (base + 0) as u64); w_set(&mut code, 10);
+            w_const(&mut code, 0); w_set(&mut code, 11); code.push(0x02); code.push(0x40); code.push(0x03); code.push(0x40);
+            w_get(&mut code, 11); w_get(&mut code, 4); code.push(0x5a); code.push(0x0d); uleb(&mut code, 1);
+            w_get(&mut code, 5); w_get(&mut code, 11); code.push(0x7c); w_get(&mut code, 7);
+            code.push(0x82); w_set(&mut code, 12); w_get(&mut code, 6); w_get(&mut code, 12);
+            w_const(&mut code, 16); code.push(0x7e); code.push(0x7c); w_set(&mut code, 13);
+            w_get(&mut code, 10); w_get(&mut code, 11); w_const(&mut code, 16); code.push(0x7e);
+            code.push(0x7c); w_set(&mut code, 14); w_load(&mut code, 13, 0); w_set(&mut code, 15);
+            w_store(&mut code, 14, 0, 15); w_load(&mut code, 13, 8); w_set(&mut code, 16); w_store(&mut code, 14, 8, 16);
+            w_get(&mut code, 11); w_const(&mut code, 1); code.push(0x7c); w_set(&mut code, 11);
+            code.push(0x0c); uleb(&mut code, 0); code.push(0x0b); code.push(0x0b); w_store(&mut code, 2, 48, 10);
+            w_store(&mut code, 2, 56, 8); w_const(&mut code, 0); w_set(&mut code, 17); w_store(&mut code, 2, 32, 17);
+            w_get(&mut code, 10); w_set(&mut code, 6); w_get(&mut code, 8); w_set(&mut code, 7);
+            w_const(&mut code, 0); w_set(&mut code, 5); code.push(0x0b); w_get(&mut code, 5);
+            w_get(&mut code, 4); code.push(0x7c); w_get(&mut code, 7); code.push(0x82);
+            w_set(&mut code, 12); w_get(&mut code, 6); w_get(&mut code, 12); w_const(&mut code, 16);
+            code.push(0x7e); code.push(0x7c); w_set(&mut code, 14); w_get(&mut code, 1);
+            w_set(&mut code, 18); w_get(&mut code, 18); code.push(0x50); code.push(0x45);
+            code.push(0x04); code.push(0x40); w_load(&mut code, 18, 0); w_set(&mut code, 15); w_store(&mut code, 14, 0, 15);
+            w_load(&mut code, 18, 8); w_set(&mut code, 16); w_store(&mut code, 14, 8, 16); code.push(0x05);
+            w_const(&mut code, 0); w_set(&mut code, 17); w_store(&mut code, 14, 0, 17); w_const(&mut code, 0);
+            w_set(&mut code, 17); w_store(&mut code, 14, 8, 17); code.push(0x0b); w_get(&mut code, 4);
+            w_const(&mut code, 1); code.push(0x7c); w_set(&mut code, 4); w_store(&mut code, 2, 24, 4);
+            code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_chan_recv(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 11); code.push(TY_I64);
+            w_get(&mut code, 0); w_const(&mut code, 1); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 3);
+            w_get(&mut code, 3); code.push(0x50); code.push(0x04); code.push(0x40); w_get(&mut code, 0);
+            code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 1); code.push(0x0f);
+            code.push(0x0b); code.push(0x41); sleb(&mut code, 3); code.push(0x0f); code.push(0x0b);
+            w_load(&mut code, 3, 24); w_set(&mut code, 4); w_get(&mut code, 4); code.push(0x50);
+            code.push(0x45); code.push(0x04); code.push(0x40); w_load(&mut code, 3, 32); w_set(&mut code, 5);
+            w_load(&mut code, 3, 48); w_set(&mut code, 6); w_load(&mut code, 3, 56); w_set(&mut code, 7);
+            w_get(&mut code, 6); w_get(&mut code, 5); w_const(&mut code, 16); code.push(0x7e);
+            code.push(0x7c); w_set(&mut code, 8); w_get(&mut code, 1); w_set(&mut code, 9);
+            w_get(&mut code, 9); code.push(0x50); code.push(0x45); code.push(0x04); code.push(0x40);
+            w_load(&mut code, 8, 0); w_set(&mut code, 10); w_store(&mut code, 9, 0, 10); w_load(&mut code, 8, 8);
+            w_set(&mut code, 11); w_store(&mut code, 9, 8, 11); code.push(0x0b); w_const(&mut code, 0);
+            w_set(&mut code, 12); w_get(&mut code, 2); code.push(0x50); code.push(0x45);
+            code.push(0x04); code.push(0x40); w_store(&mut code, 2, 0, 12); code.push(0x0b); w_get(&mut code, 5);
+            w_const(&mut code, 1); code.push(0x7c); w_get(&mut code, 7); code.push(0x82);
+            w_set(&mut code, 5); w_store(&mut code, 3, 32, 5); w_get(&mut code, 4); w_const(&mut code, 1);
+            code.push(0x7d); w_set(&mut code, 4); w_store(&mut code, 3, 24, 4); code.push(0x41); sleb(&mut code, 0);
+            code.push(0x0f); code.push(0x0b); w_load(&mut code, 3, 40); w_set(&mut code, 13);
+            w_get(&mut code, 2); code.push(0x50); code.push(0x45); code.push(0x04); code.push(0x40);
+            w_store(&mut code, 2, 0, 13); code.push(0x0b); w_get(&mut code, 13); code.push(0x50);
+            code.push(0x45); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 0); code.push(0x0f);
+            code.push(0x0b); code.push(0x41); sleb(&mut code, 2);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_chan_len(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 2); code.push(TY_I64);
+            w_get(&mut code, 0); w_const(&mut code, 1); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 2);
+            w_get(&mut code, 2); code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 3);
+            code.push(0x0f); code.push(0x0b); w_load(&mut code, 2, 24); w_set(&mut code, 3);
+            w_get(&mut code, 1); code.push(0x50); code.push(0x45); code.push(0x04); code.push(0x40);
+            w_store(&mut code, 1, 0, 3); code.push(0x0b); code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_chan_cap(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 2); code.push(TY_I64);
+            w_get(&mut code, 0); w_const(&mut code, 1); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 2);
+            w_get(&mut code, 2); code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 3);
+            code.push(0x0f); code.push(0x0b); w_load(&mut code, 2, 16); w_set(&mut code, 3);
+            w_get(&mut code, 1); code.push(0x50); code.push(0x45); code.push(0x04); code.push(0x40);
+            w_store(&mut code, 1, 0, 3); code.push(0x0b); code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_chan_close(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 2); code.push(TY_I64);
+            w_get(&mut code, 0); code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 1);
+            code.push(0x0f); code.push(0x0b); w_get(&mut code, 0); w_const(&mut code, 1);
+            code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 1); w_get(&mut code, 1); code.push(0x50);
+            code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 3); code.push(0x0f); code.push(0x0b);
+            w_const(&mut code, 1); w_set(&mut code, 2); w_store(&mut code, 1, 40, 2); code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_sync_mutex_new(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 1); code.push(TY_I64);
+            w_get(&mut code, 0); code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 1);
+            code.push(0x0f); code.push(0x0b); w_const(&mut code, 2); w_const(&mut code, 64);
+            code.push(0x10); uleb(&mut code, (base + 79) as u64); w_set(&mut code, 1); w_get(&mut code, 0); code.push(0x50);
+            code.push(0x45); code.push(0x04); code.push(0x40); w_store(&mut code, 0, 0, 1); code.push(0x0b);
+            code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_sync_rwlock_new(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 1); code.push(TY_I64);
+            w_get(&mut code, 0); code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 1);
+            code.push(0x0f); code.push(0x0b); w_const(&mut code, 3); w_const(&mut code, 64);
+            code.push(0x10); uleb(&mut code, (base + 79) as u64); w_set(&mut code, 1); w_get(&mut code, 0); code.push(0x50);
+            code.push(0x45); code.push(0x04); code.push(0x40); w_store(&mut code, 0, 0, 1); code.push(0x0b);
+            code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_sync_once_new(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 1); code.push(TY_I64);
+            w_get(&mut code, 0); code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 1);
+            code.push(0x0f); code.push(0x0b); w_const(&mut code, 4); w_const(&mut code, 64);
+            code.push(0x10); uleb(&mut code, (base + 79) as u64); w_set(&mut code, 1); w_get(&mut code, 0); code.push(0x50);
+            code.push(0x45); code.push(0x04); code.push(0x40); w_store(&mut code, 0, 0, 1); code.push(0x0b);
+            code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_sync_mutex_try_lock(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 3); code.push(TY_I64);
+            w_get(&mut code, 0); w_const(&mut code, 2); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 2);
+            w_get(&mut code, 2); code.push(0x50); code.push(0x04); code.push(0x40); w_const(&mut code, 0);
+            w_set(&mut code, 3); w_get(&mut code, 1); code.push(0x50); code.push(0x45);
+            code.push(0x04); code.push(0x40); w_store(&mut code, 1, 0, 3); code.push(0x0b); code.push(0x41); sleb(&mut code, 0);
+            code.push(0x0f); code.push(0x0b); w_load(&mut code, 2, 16); w_set(&mut code, 4);
+            w_get(&mut code, 4); code.push(0x50); code.push(0x45); code.push(0x04); code.push(0x40);
+            w_const(&mut code, 0); w_set(&mut code, 3); w_get(&mut code, 1); code.push(0x50);
+            code.push(0x45); code.push(0x04); code.push(0x40); w_store(&mut code, 1, 0, 3); code.push(0x0b);
+            code.push(0x05); w_const(&mut code, 1); w_set(&mut code, 3); w_get(&mut code, 1);
+            code.push(0x50); code.push(0x45); code.push(0x04); code.push(0x40); w_store(&mut code, 1, 0, 3);
+            code.push(0x0b); w_const(&mut code, 1); w_set(&mut code, 3); w_store(&mut code, 2, 16, 3);
+            code.push(0x0b); code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_sync_mutex_unlock(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 2); code.push(TY_I64);
+            w_get(&mut code, 0); w_const(&mut code, 2); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 1);
+            w_get(&mut code, 1); code.push(0x50); code.push(0x45); code.push(0x04); code.push(0x40);
+            w_const(&mut code, 0); w_set(&mut code, 2); w_store(&mut code, 1, 16, 2); code.push(0x0b);
+            code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_sync_rwlock_rlock(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 2); code.push(TY_I64);
+            w_get(&mut code, 0); w_const(&mut code, 3); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 1);
+            w_get(&mut code, 1); code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 3);
+            code.push(0x0f); code.push(0x0b); w_load(&mut code, 1, 16); w_set(&mut code, 2);
+            w_get(&mut code, 2); w_const(&mut code, 1); code.push(0x7c); w_set(&mut code, 2);
+            w_store(&mut code, 1, 16, 2); code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_sync_rwlock_runlock(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 2); code.push(TY_I64);
+            w_get(&mut code, 0); w_const(&mut code, 3); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 1);
+            w_get(&mut code, 1); code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 3);
+            code.push(0x0f); code.push(0x0b); w_load(&mut code, 1, 16); w_set(&mut code, 2);
+            w_get(&mut code, 2); code.push(0x50); code.push(0x45); code.push(0x04); code.push(0x40);
+            w_get(&mut code, 2); w_const(&mut code, 1); code.push(0x7d); w_set(&mut code, 2);
+            w_store(&mut code, 1, 16, 2); code.push(0x0b); code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_sync_rwlock_lock(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 2); code.push(TY_I64);
+            w_get(&mut code, 0); w_const(&mut code, 3); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 1);
+            w_get(&mut code, 1); code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 3);
+            code.push(0x0f); code.push(0x0b); w_load(&mut code, 1, 24); w_set(&mut code, 2);
+            w_get(&mut code, 2); w_const(&mut code, 1); code.push(0x7c); w_set(&mut code, 2);
+            w_store(&mut code, 1, 24, 2); code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_sync_rwlock_unlock(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 2); code.push(TY_I64);
+            w_get(&mut code, 0); w_const(&mut code, 3); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 1);
+            w_get(&mut code, 1); code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 3);
+            code.push(0x0f); code.push(0x0b); w_load(&mut code, 1, 24); w_set(&mut code, 2);
+            w_get(&mut code, 2); code.push(0x50); code.push(0x45); code.push(0x04); code.push(0x40);
+            w_get(&mut code, 2); w_const(&mut code, 1); code.push(0x7d); w_set(&mut code, 2);
+            w_store(&mut code, 1, 24, 2); code.push(0x0b); code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_sync_once_do(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 6); code.push(TY_I64);
+            w_get(&mut code, 0); w_const(&mut code, 4); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 3);
+            w_get(&mut code, 3); code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 3);
+            code.push(0x0f); code.push(0x0b); w_load(&mut code, 3, 16); w_set(&mut code, 4);
+            w_get(&mut code, 4); code.push(0x50); code.push(0x45); code.push(0x04); code.push(0x40);
+            code.push(0x41); sleb(&mut code, 0); code.push(0x0f); code.push(0x0b); w_const(&mut code, 1);
+            w_set(&mut code, 5); w_store(&mut code, 3, 16, 5); w_get(&mut code, 1); w_set(&mut code, 6);
+            w_get(&mut code, 2); w_set(&mut code, 7); w_get(&mut code, 6); code.push(0x10); uleb(&mut code, (base + 77) as u64);
+            w_set(&mut code, 8); w_get(&mut code, 8); w_const(&mut code, 0); code.push(0x59);
+            code.push(0x04); code.push(0x40); w_get(&mut code, 7); w_get(&mut code, 8); code.push(0xa7);
+            code.push(0x11); uleb(&mut code, ty_void as u64); uleb(&mut code, 0); code.push(0x0b); code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_task_spawn(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 4); code.push(TY_I64);
+            w_get(&mut code, 0); w_set(&mut code, 3); w_get(&mut code, 3); code.push(0x10); uleb(&mut code, (base + 77) as u64);
+            w_set(&mut code, 4); w_get(&mut code, 4); w_const(&mut code, 0); code.push(0x53);
+            code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 2); code.push(0x0f); code.push(0x0b);
+            w_const(&mut code, 5); w_const(&mut code, 64); code.push(0x10); uleb(&mut code, (base + 79) as u64); w_set(&mut code, 5);
+            w_get(&mut code, 1); w_set(&mut code, 6); w_get(&mut code, 6); w_get(&mut code, 4);
+            code.push(0xa7); code.push(0x11); uleb(&mut code, ty_void as u64); uleb(&mut code, 0); w_get(&mut code, 2); code.push(0x50);
+            code.push(0x45); code.push(0x04); code.push(0x40); w_store(&mut code, 2, 0, 5); code.push(0x0b);
+            code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_task_spawn_supervised(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 4); code.push(TY_I64);
+            w_get(&mut code, 0); w_set(&mut code, 5); w_get(&mut code, 5); code.push(0x10); uleb(&mut code, (base + 77) as u64);
+            w_set(&mut code, 6); w_get(&mut code, 6); w_const(&mut code, 0); code.push(0x53);
+            code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 2); code.push(0x0f); code.push(0x0b);
+            w_const(&mut code, 5); w_const(&mut code, 64); code.push(0x10); uleb(&mut code, (base + 79) as u64); w_set(&mut code, 7);
+            w_get(&mut code, 1); w_set(&mut code, 8); w_get(&mut code, 8); w_get(&mut code, 6);
+            code.push(0xa7); code.push(0x11); uleb(&mut code, ty_void as u64); uleb(&mut code, 0); w_get(&mut code, 4); code.push(0x50);
+            code.push(0x45); code.push(0x04); code.push(0x40); w_store(&mut code, 4, 0, 7); code.push(0x0b);
+            code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_thr_create(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 5); code.push(TY_I64);
+            w_get(&mut code, 0); w_set(&mut code, 4); w_get(&mut code, 4); code.push(0x10); uleb(&mut code, (base + 77) as u64);
+            w_set(&mut code, 5); w_get(&mut code, 5); w_const(&mut code, 0); code.push(0x53);
+            code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 2); code.push(0x0f); code.push(0x0b);
+            w_const(&mut code, 5); w_const(&mut code, 64); code.push(0x10); uleb(&mut code, (base + 79) as u64); w_set(&mut code, 6);
+            w_get(&mut code, 1); w_set(&mut code, 7); w_get(&mut code, 7); w_get(&mut code, 5);
+            code.push(0xa7); code.push(0x11); uleb(&mut code, ty_i64 as u64); uleb(&mut code, 0); w_set(&mut code, 8); w_store(&mut code, 6, 16, 8);
+            w_get(&mut code, 3); code.push(0x50); code.push(0x45); code.push(0x04); code.push(0x40);
+            w_store(&mut code, 3, 0, 6); code.push(0x0b); code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_task_join(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 2); code.push(TY_I64);
+            w_get(&mut code, 0); w_const(&mut code, 5); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 1);
+            w_get(&mut code, 1); code.push(0x50); code.push(0x45); code.push(0x04); code.push(0x40);
+            w_const(&mut code, 2); w_set(&mut code, 2); w_store(&mut code, 1, 24, 2); code.push(0x0b);
+            code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_task_detach(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 3); code.push(TY_I64);
+            w_get(&mut code, 0); w_const(&mut code, 5); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 1);
+            w_get(&mut code, 1); code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 2);
+            code.push(0x0f); code.push(0x0b); w_load(&mut code, 1, 24); w_set(&mut code, 2);
+            w_get(&mut code, 2); w_const(&mut code, 1); code.push(0x51); code.push(0x04); code.push(0x40);
+            code.push(0x41); sleb(&mut code, 2); code.push(0x0f); code.push(0x0b); w_const(&mut code, 1);
+            w_set(&mut code, 3); w_store(&mut code, 1, 24, 3); code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_thr_detach(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 2); code.push(TY_I64);
+            w_get(&mut code, 0); w_const(&mut code, 5); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 1);
+            w_get(&mut code, 1); code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, -22);
+            code.push(0x0f); code.push(0x0b); w_const(&mut code, 1); w_set(&mut code, 2);
+            w_store(&mut code, 1, 24, 2); code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_thr_join(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 3); code.push(TY_I64);
+            w_get(&mut code, 0); w_const(&mut code, 5); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 2);
+            w_get(&mut code, 2); code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, -22);
+            code.push(0x0f); code.push(0x0b); w_load(&mut code, 2, 16); w_set(&mut code, 3);
+            w_get(&mut code, 1); code.push(0x50); code.push(0x45); code.push(0x04); code.push(0x40);
+            w_store(&mut code, 1, 0, 3); code.push(0x0b); w_const(&mut code, 2); w_set(&mut code, 4);
+            w_store(&mut code, 2, 24, 4); code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_task_monitor(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 6); code.push(TY_I64);
+            w_get(&mut code, 0); w_const(&mut code, 5); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 2);
+            w_get(&mut code, 2); code.push(0x50); code.push(0x04); code.push(0x40); w_const(&mut code, 0);
+            w_set(&mut code, 3); w_get(&mut code, 1); code.push(0x50); code.push(0x45);
+            code.push(0x04); code.push(0x40); w_store(&mut code, 1, 0, 3); code.push(0x0b); code.push(0x41); sleb(&mut code, 2);
+            code.push(0x0f); code.push(0x0b); w_load(&mut code, 2, 24); w_set(&mut code, 4);
+            w_get(&mut code, 4); w_const(&mut code, 1); code.push(0x51); code.push(0x04); code.push(0x40);
+            w_const(&mut code, 0); w_set(&mut code, 3); w_get(&mut code, 1); code.push(0x50);
+            code.push(0x45); code.push(0x04); code.push(0x40); w_store(&mut code, 1, 0, 3); code.push(0x0b);
+            code.push(0x41); sleb(&mut code, 2); code.push(0x0f); code.push(0x0b); w_const(&mut code, 1);
+            w_const(&mut code, 64); code.push(0x10); uleb(&mut code, (base + 79) as u64); w_set(&mut code, 5); w_const(&mut code, 1);
+            w_set(&mut code, 3); w_store(&mut code, 5, 16, 3); w_const(&mut code, 1); w_set(&mut code, 3);
+            w_store(&mut code, 5, 24, 3); w_const(&mut code, 16); w_set(&mut code, 3); w_store(&mut code, 5, 56, 3);
+            w_const(&mut code, 256); w_set(&mut code, 6); w_get(&mut code, 6); w_const(&mut code, 0);
+            code.push(0x10); uleb(&mut code, (base + 0) as u64); w_set(&mut code, 7); w_store(&mut code, 5, 48, 7); w_store(&mut code, 7, 0, 2);
+            w_get(&mut code, 1); code.push(0x50); code.push(0x45); code.push(0x04); code.push(0x40);
+            w_store(&mut code, 1, 0, 5); code.push(0x0b); code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+
+// emit_wasm builtin bodies (cont.)
+    pub fn bb_sa_task_trap_info(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 0);
+            code.push(0x41); sleb(&mut code, 2);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_task_current(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 1); code.push(TY_I64);
+            w_const(&mut code, 0); w_set(&mut code, 1); w_get(&mut code, 0); code.push(0x50);
+            code.push(0x45); code.push(0x04); code.push(0x40); w_store(&mut code, 0, 0, 1); code.push(0x0b);
+            code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_task_deadlock_guard_arm(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 0);
+            code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_task_sleep_ns(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 0);
+            code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_task_net_wait(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 0);
+            w_get(&mut code, 1); code.push(0x45); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, 1);
+            code.push(0x0f); code.push(0x0b); code.push(0x41); sleb(&mut code, 2);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_thr_self_id(base: i64, table_size: i64,
+        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 0);
+            w_const(&mut code, 1);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }

@@ -1,920 +1,804 @@
-// sart round17 line5 regen: sa_emit::builtins piece 3/197
+// sart round17 line5 regen: sa_emit::builtins piece 3/13
 use super::*;
-    pub const T0015: &str = r#"	cmp r9, rcx
-	ja .Lsa_realloc_go
-	cmp rcx, 32
-	je .Lsa_realloc_inplace
-	mov r10, rcx
-	shr r10, 1
-	cmp r9, r10
-	jbe .Lsa_realloc_go
-.Lsa_realloc_inplace:
-	mov r10, r8
-	cmp r10, r9
-	cmova r10, r9
-	mov r11, r8
-	cmp r11, r9
-	cmovb r11, r9
-	mov [rdi-8], r9
-	cmp r11, r10
-	je .Lsa_realloc_same
-	push rdi
-	lea rdi, [rdi+r10]
-	mov rcx, r11
-	sub rcx, r10
-	xor eax, eax
-	cld
-	rep stosb
-	pop rax
-	ret
-.Lsa_realloc_same:
-	mov rax, rdi
-	ret
-.Lsa_realloc_go_jump:
-	jmp .Lsa_realloc_go
-.Lsa_realloc_alloc:
-	xor r8d, r8d
-.Lsa_realloc_go:
-# BR frontier extend: a validated block ending exactly at the
-# bump cursor grows in place into fresh arena (class/idx/meta
-# updated, growth gap zeroed) instead of alloc+copy+free, which
-# also preserves realloc-stays-put for growth within the next
-# size class.  rdi=old, r8=old req, r9=new req, rcx=old class.
-	test r8, r8
-	jz .Lsa_realloc_alloc_go
-	cmp r9, SA_HEAP_BYTES
-	ja .Lsa_realloc_alloc_go
-	push rbx
-	push r12
-	push r13
-	mov rbx, rdi
-	mov r12, rcx
-	cmp r9, 32
-	ja .Lsa_realloc_ext_class
-	mov r13, 32
-	xor edx, edx
-	jmp .Lsa_realloc_ext_locked
-.Lsa_realloc_ext_class:
-	lea rax, [r9-1]
-	bsr rcx, rax
-	inc rcx
-	mov r13, 1
-	shl r13, cl
-	lea rdx, [rcx+rcx-10]
-	mov rax, r13
-	shr rax, 2
-	lea rax, [rax+rax*2]
-	cmp r9, rax
-	ja .Lsa_realloc_ext_locked
-	mov r13, rax
-	dec rdx
-.Lsa_realloc_ext_locked:
-	cmp r13, r12
-	jbe .Lsa_realloc_ext_no
-	cmp qword ptr [rip + sa_heap_mt], 0
-	je .Lsa_realloc_ext_check
-.Lsa_realloc_ext_lock_try:
-	xor eax, eax
-	mov ecx, 1
-	lock cmpxchg [rip + sa_heap_lock], rcx
-	je .Lsa_realloc_ext_check
-	pause
-	jmp .Lsa_realloc_ext_lock_try
-.Lsa_realloc_ext_check:
-	lea rax, [rip + sa_heap]
-	mov rcx, [rip + sa_heap_cursor]
-	lea r10, [rax+rcx]
-	lea r11, [rbx+r12]
-	cmp r11, r10
-	jne .Lsa_realloc_ext_no_locked
-	mov r10, r13
-	sub r10, r12
-	add rcx, r10
-	cmp rcx, SA_HEAP_BYTES
-	ja .Lsa_realloc_ext_no_locked
-	mov [rip + sa_heap_cursor], rcx
-	mov rcx, r13
-	mov r10, 0xA110C00100000000
-	or rcx, r10
-	mov [rbx-16], rcx
-	mov [rbx-8], r9
-	lea rax, [rip + sa_heap]
-	mov rcx, rbx
-	sub rcx, rax
-	shr rcx, 4
-	lea r10, [rip + sa_heap_meta]
-	lea rax, [rdx+1]
-	mov byte ptr [r10+rcx], al
-	cmp qword ptr [rip + sa_heap_mt], 0
-	je .Lsa_realloc_ext_zero
-	mov qword ptr [rip + sa_heap_lock], 0
-.Lsa_realloc_ext_zero:
-	lea rdi, [rbx+r8]
-	mov rcx, r9
-	sub rcx, r8
-	xor eax, eax
-	cld
-	rep stosb
-	mov rax, rbx
-	pop r13
-	pop r12
-	pop rbx
-	ret
-.Lsa_realloc_ext_no_locked:
-	cmp qword ptr [rip + sa_heap_mt], 0
-	je .Lsa_realloc_ext_no
-	mov qword ptr [rip + sa_heap_lock], 0
-.Lsa_realloc_ext_no:
-	mov rdi, rbx
-	mov rcx, r12
-	pop r13
-	pop r12
-	pop rbx
-.Lsa_realloc_alloc_go:
-	push rdi
-	push r8
-	push r9
-	mov rdi, rsi
-	call .Lsa_heap_alloc
-	pop r9
-	pop r8
-	pop rdi
-	test rax, rax
-	jz .Lsa_realloc_fail
-	mov r10, rax
-	mov r11, rdi
-	test r8, r8
-	jz .Lsa_realloc_done
-	cmp r8, r9
-	cmova r8, r9
-	mov rsi, rdi
-	mov rdi, r10
-	mov rcx, r8
-	cld
-	rep movsb
-.Lsa_realloc_done:
-	push r10
-	mov rdi, r11
-	call .Lsa_heap_free
-	pop rax
-	ret
-.Lsa_realloc_fail:
-	mov edi, 40
-	call .Lsa_oom_die
-	ud2"#;
-    pub const T0016: &str = r#".Lwide_memcpy:
-	mov rax, rdi
-	cmp rdx, 32
-	jae .Lwcp_big
-	cmp rdx, 16
-	jae .Lwcp_16
-	cmp rdx, 8
-	jae .Lwcp_8
-	cmp rdx, 4
-	jae .Lwcp_4
-	test rdx, rdx
-	jz .Lwcp_done
-	movzx r8d, byte ptr [rsi]
-	movzx r9d, byte ptr [rsi+rdx-1]
-	cmp rdx, 3
-	jne .Lwcp_small_store
-	movzx ecx, byte ptr [rsi+1]
-	mov byte ptr [rdi+1], cl
-.Lwcp_small_store:
-	mov byte ptr [rdi], r8b
-	mov byte ptr [rdi+rdx-1], r9b
-.Lwcp_done:
-	ret
-.Lwcp_4:
-	mov r8d, dword ptr [rsi]
-	mov r9d, dword ptr [rsi+rdx-4]
-	mov dword ptr [rdi], r8d
-	mov dword ptr [rdi+rdx-4], r9d
-	ret
-.Lwcp_8:
-	mov r8, qword ptr [rsi]
-	mov r9, qword ptr [rsi+rdx-8]
-	mov qword ptr [rdi], r8
-	mov qword ptr [rdi+rdx-8], r9
-	ret
-.Lwcp_16:
-	movups xmm0, [rsi]
-	movups xmm1, [rsi+rdx-16]
-	movups [rdi], xmm0
-	movups [rdi+rdx-16], xmm1
-	ret
-.Lwcp_big:
-	lea r8, [rdx-32]
-	xor ecx, ecx
-.Lwcp_loop:
-	movups xmm0, [rsi+rcx]
-	movups xmm1, [rsi+rcx+16]
-	movups [rdi+rcx], xmm0
-	movups [rdi+rcx+16], xmm1
-	add rcx, 32
-	cmp rcx, r8
-	jb .Lwcp_loop
-	movups xmm0, [rsi+rdx-32]
-	movups xmm1, [rsi+rdx-16]
-	movups [rdi+rdx-32], xmm0
-	movups [rdi+rdx-16], xmm1
-	ret
-.Lwide_memset:
-	mov r9, rdi
-	movzx eax, sil
-	movabs rcx, 0x0101010101010101
-	imul rax, rcx
-	cmp rdx, 32
-	jae .Lwset_big
-	cmp rdx, 16
-	jae .Lwset_16
-	cmp rdx, 8
-	jae .Lwset_8
-	cmp rdx, 4
-	jae .Lwset_4
-	test rdx, rdx
-	jz .Lwset_done
-	mov byte ptr [rdi], al
-	cmp rdx, 3
-	jne .Lwset_tail1
-	mov byte ptr [rdi+1], al
-.Lwset_tail1:
-	mov byte ptr [rdi+rdx-1], al
-.Lwset_done:
-	mov rax, r9
-	ret
-.Lwset_4:
-	mov dword ptr [rdi], eax
-	mov dword ptr [rdi+rdx-4], eax
-	mov rax, r9
-	ret
-.Lwset_8:
-	mov qword ptr [rdi], rax
-	mov qword ptr [rdi+rdx-8], rax
-	mov rax, r9
-	ret
-.Lwset_16:
-	mov qword ptr [rdi], rax
-	mov qword ptr [rdi+8], rax
-	mov qword ptr [rdi+rdx-16], rax
-	mov qword ptr [rdi+rdx-8], rax
-	mov rax, r9
-	ret
-.Lwset_big:
-	lea r8, [rdx-32]
-	xor ecx, ecx
-.Lwset_loop:
-	mov qword ptr [rdi+rcx], rax
-	mov qword ptr [rdi+rcx+8], rax
-	mov qword ptr [rdi+rcx+16], rax
-	mov qword ptr [rdi+rcx+24], rax
-	add rcx, 32
-	cmp rcx, r8
-	jb .Lwset_loop
-	mov qword ptr [rdi+rdx-32], rax
-	mov qword ptr [rdi+rdx-24], rax
-	mov qword ptr [rdi+rdx-16], rax
-	mov qword ptr [rdi+rdx-8], rax
-	mov rax, r9
-	ret
-.Lwide_memmove:
-	cmp rdi, rsi
-	je .Lwmove_same
-	jb .Lwmove_fwd_check
-	lea r8, [rsi+rdx]
-	cmp rdi, r8
-	jae .Lwide_memcpy
-	jmp .Lwmove_overlap
-.Lwmove_fwd_check:
-	lea r8, [rdi+rdx]
-	cmp rsi, r8
-	jae .Lwide_memcpy
-.Lwmove_overlap:
-	cmp rdx, 32
-	ja .Lwmove_rep
-	jmp .Lwide_memcpy
-.Lwmove_rep:
-	mov rax, rdi
-	mov rcx, rdx
-	cmp rdi, rsi
-	jb .Lwmove_rep_fwd
-	std
-	lea rdi, [rdi+rcx-1]
-	lea rsi, [rsi+rcx-1]
-	rep movsb
-	cld
-	ret
-.Lwmove_rep_fwd:
-	cld
-	rep movsb
-	ret
-.Lwmove_same:
-	mov rax, rdi
-	ret"#;
-    pub const T0017: &str = r#"memcmp:
-	test rdx, rdx
-	jz .Lmemcmp_eq
-	cmp rdx, 8
-	jb .Lmemcmp_byte
-	cmp rdx, 32
-	jae .Lmemcmp_32setup
-	lea r8, [rdx-8]
-	xor ecx, ecx
-.Lmemcmp_wide:
-	cmp rcx, r8
-	jae .Lmemcmp_tail
-	mov rax, qword ptr [rdi+rcx]
-	xor rax, qword ptr [rsi+rcx]
-	jnz .Lmemcmp_diff
-	add rcx, 8
-	jmp .Lmemcmp_wide
-.Lmemcmp_tail:
-	mov rcx, r8
-	mov rax, qword ptr [rdi+rcx]
-	xor rax, qword ptr [rsi+rcx]
-	jz .Lmemcmp_eq
-	jmp .Lmemcmp_diff
-.Lmemcmp_32setup:
-	lea r8, [rdx-32]
-	xor ecx, ecx
-.Lmemcmp_32:
-	cmp rcx, r8
-	jae .Lmemcmp_32tail
-	mov rax, qword ptr [rdi+rcx]
-	xor rax, qword ptr [rsi+rcx]
-	mov r9, qword ptr [rdi+rcx+8]
-	xor r9, qword ptr [rsi+rcx+8]
-	or rax, r9
-	mov r9, qword ptr [rdi+rcx+16]
-	xor r9, qword ptr [rsi+rcx+16]
-	or rax, r9
-	mov r9, qword ptr [rdi+rcx+24]
-	xor r9, qword ptr [rsi+rcx+24]
-	or rax, r9
-	test rax, rax
-	jnz .Lmemcmp_32diff
-	add rcx, 32
-	jmp .Lmemcmp_32
-.Lmemcmp_32tail:
-	mov rcx, r8
-	mov rax, qword ptr [rdi+rcx]
-	xor rax, qword ptr [rsi+rcx]
-	mov r9, qword ptr [rdi+rcx+8]
-	xor r9, qword ptr [rsi+rcx+8]
-	or rax, r9
-	mov r9, qword ptr [rdi+rcx+16]
-	xor r9, qword ptr [rsi+rcx+16]
-	or rax, r9
-	mov r9, qword ptr [rdi+rcx+24]
-	xor r9, qword ptr [rsi+rcx+24]
-	or rax, r9
-	test rax, rax
-	jz .Lmemcmp_eq
-.Lmemcmp_32diff:
-	mov rax, qword ptr [rdi+rcx]
-	xor rax, qword ptr [rsi+rcx]
-	jnz .Lmemcmp_diff
-	add rcx, 8
-	mov rax, qword ptr [rdi+rcx]
-	xor rax, qword ptr [rsi+rcx]
-	jnz .Lmemcmp_diff
-	add rcx, 8
-	mov rax, qword ptr [rdi+rcx]
-	xor rax, qword ptr [rsi+rcx]
-	jnz .Lmemcmp_diff
-	add rcx, 8
-	mov rax, qword ptr [rdi+rcx]
-	xor rax, qword ptr [rsi+rcx]
-.Lmemcmp_diff:
-	bsf rax, rax
-	shr rax, 3
-	add rcx, rax
-	movzx eax, byte ptr [rdi+rcx]
-	movzx r8d, byte ptr [rsi+rcx]
-	sub eax, r8d
-	movsxd rax, eax
-	ret
-.Lmemcmp_byte:
-	xor ecx, ecx
-.Lmemcmp_top:
-	cmp rcx, rdx
-	jae .Lmemcmp_eq
-	movzx eax, byte ptr [rdi+rcx]
-	movzx r8d, byte ptr [rsi+rcx]
-	cmp rax, r8
-	jne .Lmemcmp_ne
-	inc rcx
-	jmp .Lmemcmp_top
-.Lmemcmp_eq:
-	xor eax, eax
-	ret
-.Lmemcmp_ne:
-	sub rax, r8
-	movsxd rax, eax
-	ret"#;
-    pub const T0018: &str = r#"strlen:
-	xor ecx, ecx
-.Lstrlen_align:
-	lea rax, [rdi+rcx]
-	test eax, 7
-	jz .Lstrlen_wide
-	cmp byte ptr [rdi+rcx], 0
-	je .Lstrlen_done
-	inc rcx
-	jmp .Lstrlen_align
-.Lstrlen_wide:
-	movabs r9, 0x0101010101010101
-	movabs r10, 0x8080808080808080
-.Lstrlen_wloop:
-	mov rax, qword ptr [rdi+rcx]
-	mov r8, rax
-	sub r8, r9
-	not rax
-	and rax, r8
-	and rax, r10
-	jnz .Lstrlen_found
-	add rcx, 8
-	jmp .Lstrlen_wloop
-.Lstrlen_found:
-	bsf rax, rax
-	shr rax, 3
-	add rax, rcx
-	ret
-.Lstrlen_done:
-	mov rax, rcx
-	ret"#;
-    pub const T0019: &str = r#"mmap:
-	mov r10, rcx
-	mov eax, 9
-	syscall"#;
-    pub const T0020: &str = r#"sa_math_sin:
-	movq xmm0, rdi
-	sub rsp, 8
-	movq [rsp], xmm0
-	fld qword ptr [rsp]
-	fsin
-	fstp qword ptr [rsp]
-	movq xmm0, [rsp]
-	add rsp, 8
-	ret"#;
-    pub const T0021: &str = r#"sa_math_cos:
-	movq xmm0, rdi
-	sub rsp, 8
-	movq [rsp], xmm0
-	fld qword ptr [rsp]
-	fcos
-	fstp qword ptr [rsp]
-	movq xmm0, [rsp]
-	add rsp, 8
-	ret"#;
-    pub const T0022: &str = r#"sa_math_pow:
-	sub rsp, 32
-	movq [rsp], rdi
-	movq [rsp+8], rsi
-	xor r8d, r8d
-	mov rax, rsi
-	mov rcx, 0x7fffffffffffffff
-	and rax, rcx
-	jz .Lpow_one
-	mov rax, 0x3ff0000000000000
-	cmp rdi, rax
-	je .Lpow_one
-	mov rax, rsi
-	and rax, rcx
-	mov rdx, 0x7ff0000000000000
-	cmp rax, rdx
-	ja .Lpow_nan
-	mov rax, rdi
-	and rax, rcx
-	cmp rax, rdx
-	ja .Lpow_nan
-	xor r9d, r9d
-	xor r10d, r10d
-	mov rax, rsi
-	and rax, rcx
-	mov rdx, 0x43e0000000000000
-	cmp rax, rdx
-	jae .Lpow_integral
-	movq xmm1, rsi
-	cvttsd2si rax, xmm1
-	cvtsi2sd xmm2, rax
-	ucomisd xmm2, xmm1
-	jne .Lpow_sign
-	mov r10, rax
-	and r10d, 1
-.Lpow_integral:
-	mov r9d, 1
-.Lpow_sign:
-	test rdi, rdi
-	jns .Lpow_zero
-	mov rax, rdi
-	and rax, rcx
-	jz .Lpow_negzero
-	test r9d, r9d
-	jz .Lpow_nan_neg
-	mov r8d, r10d
-	jmp .Lpow_zero
-.Lpow_negzero:
-	mov r8d, r10d
-.Lpow_zero:
-	mov rax, rdi
-	and rax, rcx
-	jnz .Lpow_mag
-	test rsi, rsi
-	js .Lpow_inf
-	xorpd xmm0, xmm0
-	jmp .Lpow_apply
-.Lpow_inf:
-	mov rax, 0x7ff0000000000000
-	movq xmm0, rax
-	jmp .Lpow_apply
-.Lpow_mag:
-	mov rax, rdi
-	and rax, rcx
-	movq [rsp+16], rax
-	mov rdx, 0x3ff0000000000000
-	cmp rax, rdx
-	je .Lpow_absone
-	fld qword ptr [rsp+8]
-	fld qword ptr [rsp+16]
-	fyl2x
-	fld st(0)
-	fstp qword ptr [rsp+24]
-	mov rax, [rsp+24]
-	and rax, rcx
-	mov rdx, 0x7ff0000000000000
-	cmp rax, rdx
-	je .Lpow_tinf
-	fld st(0)
-	frndint
-	fxch
-	fsub st(0), st(1)
-	f2xm1
-	fld1
-	faddp
-	fscale
-	fstp st(1)
-	fstp qword ptr [rsp+24]
-	movq xmm0, [rsp+24]
-	jmp .Lpow_apply
-.Lpow_absone:
-	mov rax, 0x3ff0000000000000
-	movq xmm0, rax
-	jmp .Lpow_apply
-.Lpow_tinf:
-	fstp st(0)
-	mov rax, [rsp+24]
-	test rax, rax
-	js .Lpow_tneginf
-	jmp .Lpow_inf
-.Lpow_tneginf:
-	xorpd xmm0, xmm0
-	jmp .Lpow_apply
-.Lpow_one:
-	mov rax, 0x3ff0000000000000
-	movq xmm0, rax
-	jmp .Lpow_done
-.Lpow_nan:
-	mov rax, 0x7ff8000000000000
-	movq xmm0, rax
-	jmp .Lpow_done
-.Lpow_nan_neg:
-	mov rax, 0xfff8000000000000
-	movq xmm0, rax
-	jmp .Lpow_done
-.Lpow_apply:
-	test r8d, r8d
-	jz .Lpow_done
-	mov rax, 0x8000000000000000
-	movq xmm1, rax
-	xorpd xmm0, xmm1
-.Lpow_done:
-	add rsp, 32
-	ret"#;
-    pub const T0023: &str = r#"sa_math_atan2:
-	sub rsp, 16
-	movq [rsp], rdi
-	movq [rsp+8], rsi
-	fld qword ptr [rsp]
-	fld qword ptr [rsp+8]
-	fpatan
-	fstp qword ptr [rsp]
-	movq xmm0, [rsp]
-	add rsp, 16
-	ret"#;
-    pub const T0024: &str = r#"sa_math_hypot:
-	movq xmm0, rdi
-	mulsd xmm0, xmm0
-	movq xmm1, rsi
-	mulsd xmm1, xmm1
-	addsd xmm0, xmm1
-	sqrtsd xmm0, xmm0
-	ret"#;
-    pub const T0025: &str = r#".Lsa_math_exp_core:
-	sub rsp, 16
-	movq [rsp], rdi
-	fldl2e
-	fld qword ptr [rsp]
-	fmulp
-	fld st(0)
-	frndint
-	fxch
-	fsub st(0), st(1)
-	f2xm1
-	fld1
-	faddp
-	fscale
-	fstp st(1)
-	fstp qword ptr [rsp]
-	movq xmm0, [rsp]
-	add rsp, 16
-	ret"#;
-    pub const T0026: &str = r#"	sub rsp, 24
-	movq [rsp], rdi
-	call .Lsa_math_exp_core
-	movq [rsp+8], xmm0
-	mov rdi, [rsp]
-	mov rax, 0x8000000000000000
-	xor rdi, rax
-	call .Lsa_math_exp_core
-	movq xmm1, [rsp+8]"#;
-    pub const T0027: &str = r#"	mov rax, 0x3fe0000000000000
-	movq xmm1, rax
-	mulsd xmm0, xmm1
-	add rsp, 24"#;
-    pub const T0028: &str = r#"sa_math_tanh:
-	sub rsp, 24
-	movq [rsp], rdi
-	movq xmm0, rdi
-	mov rax, 0x7fffffffffffffff
-	movq xmm1, rax
-	andpd xmm0, xmm1
-	mov rax, 0xc000000000000000
-	movq xmm1, rax
-	mulsd xmm0, xmm1
-	movq rdi, xmm0
-	call .Lsa_math_exp_core
-	mov rax, 0x3ff0000000000000
-	movq xmm1, rax
-	movq xmm2, xmm1
-	subsd xmm2, xmm0
-	addsd xmm1, xmm0
-	divsd xmm2, xmm1
-	mov rax, [rsp]
-	test rax, rax
-	jns .Lsa_math_tanh_done
-	mov rax, 0x8000000000000000
-	movq xmm1, rax
-	xorpd xmm2, xmm1
-.Lsa_math_tanh_done:
-	movq xmm0, xmm2
-	add rsp, 24
-	ret"#;
-    pub const T0029: &str = r#"sa_math_expm1:
-	call .Lsa_math_exp_core
-	mov rax, 0x3ff0000000000000
-	movq xmm1, rax
-	subsd xmm0, xmm1"#;
-    pub const T0030: &str = r#"sa_math_frexp:
-	mov rax, rdi
-	mov rcx, rax
-	shr rcx, 52
-	and ecx, 0x7ff
-	cmp ecx, 0x7ff
-	je .Lsa_frexp_zero_exp
-	test ecx, ecx
-	jnz .Lsa_frexp_normal
-	mov rcx, rax
-	mov rdx, 0x000fffffffffffff
-	and rcx, rdx
-	jz .Lsa_frexp_zero_exp"#;
-    pub const T0031: &str = r#"	movq xmm0, rdi
-	mov rax, 0x43f0000000000000
-	movq xmm1, rax
-	mulsd xmm0, xmm1
-	movq rdi, xmm0
-	call sa_math_frexp
-	mov eax, [rsi]
-	sub eax, 64
-	mov [rsi], eax
-	ret
-.Lsa_frexp_zero_exp:
-	mov dword ptr [rsi], 0
-	movq xmm0, rdi
-	ret
-.Lsa_frexp_normal:
-	sub ecx, 1022
-	mov [rsi], ecx
-	mov rcx, 0x800fffffffffffff
-	and rax, rcx
-	mov rcx, 0x3fe0000000000000
-	or rax, rcx
-	movq xmm0, rax
-	ret"#;
-    pub const T0032: &str = r#".Ltime_buf_valid:
-	mov rax, rdi
-	lea rcx, [rip + sa_heap]
-	sub rax, rcx
-	cmp rax, SA_HEAP_BYTES-24
-	ja .Ltbv_bad
-	and eax, 15
-	cmp eax, 8
-	jne .Ltbv_bad
-	cmp dword ptr [rdi+8], 1179992660
-	jne .Ltbv_bad
-	xor eax, eax
-	ret
-.Ltbv_bad:
-	mov eax, 1
-	ret"#;
-    pub const T0033: &str = r#"sa_time_buffer_data:
-	call .Ltime_buf_valid
-	test eax, eax
-	jnz .Ltime_bdata_null
-	lea rax, [rdi+16]
-	ret
-.Ltime_bdata_null:
-	xor eax, eax
-	ret"#;
-    pub const T0034: &str = r#"sa_time_buffer_len:
-	call .Ltime_buf_valid
-	test eax, eax
-	jnz .Ltime_blen_zero
-	mov rax, [rdi]
-	ret
-.Ltime_blen_zero:
-	xor eax, eax
-	ret"#;
-    pub const T0035: &str = r#"sa_time_buffer_free:
-	call .Ltime_buf_valid
-	test eax, eax
-	jz .Ltime_bfree_ok
-	mov qword ptr [rip + sa_std_last_error_state], 2
-	mov eax, 2
-	ret
-.Ltime_bfree_ok:
-	mov qword ptr [rdi+8], 0
-	mov qword ptr [rip + sa_std_last_error_state], 0
-	call .Lsa_heap_free_desc
-	xor eax, eax
-	ret"#;
-    pub const T0036: &str = r#"sa_parse_float:
-	xor ecx, ecx
-	xorpd xmm0, xmm0
-	xor r8d, r8d
-	xor r9d, r9d
-.Lpf_skip1:
-	cmp rcx, rsi
-	jae .Lpf_done
-	movzx eax, byte ptr [rdi+rcx]
-	cmp al, 32
-	je .Lpf_skip1_next
-	cmp al, 9
-	je .Lpf_skip1_next
-	cmp al, 10
-	je .Lpf_skip1_next
-	cmp al, 13
-	jne .Lpf_sign
-.Lpf_skip1_next:
-	inc rcx
-	jmp .Lpf_skip1
-.Lpf_sign:
-	cmp al, 43
-	je .Lpf_sign_next
-	cmp al, 45
-	jne .Lpf_int
-	mov r8d, 1
-.Lpf_sign_next:
-	inc rcx
-.Lpf_int:
-	cmp rcx, rsi
-	jae .Lpf_frac_check
-	movzx eax, byte ptr [rdi+rcx]
-	sub eax, 48
-	cmp eax, 9
-	ja .Lpf_frac_check
-	mov r9d, 1
-	mov rax, 0x4024000000000000
-	movq xmm1, rax
-	mulsd xmm0, xmm1
-	movzx eax, byte ptr [rdi+rcx]
-	sub eax, 48
-	cvtsi2sd xmm1, rax
-	addsd xmm0, xmm1
-	inc rcx
-	jmp .Lpf_int
-.Lpf_frac_check:
-	cmp rcx, rsi
-	jae .Lpf_exp_check
-	cmp byte ptr [rdi+rcx], 46
-	jne .Lpf_exp_check
-	inc rcx
-	mov rax, 0x3fb999999999999a
-	movq xmm2, rax
-.Lpf_frac:
-	cmp rcx, rsi
-	jae .Lpf_exp_check
-	movzx eax, byte ptr [rdi+rcx]
-	sub eax, 48
-	cmp eax, 9
-	ja .Lpf_exp_check
-	mov r9d, 1
-	cvtsi2sd xmm1, rax
-	mulsd xmm1, xmm2
-	addsd xmm0, xmm1
-	mov rax, 0x3fb999999999999a
-	movq xmm1, rax
-	mulsd xmm2, xmm1
-	inc rcx
-	jmp .Lpf_frac
-.Lpf_exp_check:
-	test r9d, r9d
-	jz .Lpf_invalid
-	cmp rcx, rsi
-	jae .Lpf_trailing
-	movzx eax, byte ptr [rdi+rcx]
-	cmp al, 101
-	je .Lpf_exp
-	cmp al, 69
-	jne .Lpf_trailing
-.Lpf_exp:
-	inc rcx
-	xor r10d, r10d
-	xor r11d, r11d
-	xor edx, edx
-	cmp rcx, rsi
-	jae .Lpf_invalid
-	movzx eax, byte ptr [rdi+rcx]
-	cmp al, 43
-	je .Lpf_exp_sign_next
-	cmp al, 45
-	jne .Lpf_exp_digits
-	mov r10d, 1
-.Lpf_exp_sign_next:
-	inc rcx
-.Lpf_exp_digits:
-	cmp rcx, rsi
-	jae .Lpf_exp_apply
-	movzx eax, byte ptr [rdi+rcx]
-	sub eax, 48
-	cmp eax, 9
-	ja .Lpf_exp_apply
-	mov edx, 1
-	imul r11d, r11d, 10
-	add r11d, eax
-	cmp r11d, 400
-	jle .Lpf_exp_next
-	mov r11d, 400
-.Lpf_exp_next:
-	inc rcx
-	jmp .Lpf_exp_digits
-.Lpf_exp_apply:
-	test edx, edx
-	jz .Lpf_invalid
-	mov rax, 0x4024000000000000
-	movq xmm1, rax
-.Lpf_exp_loop:
-	test r11d, r11d
-	jz .Lpf_trailing
-	test r10d, r10d
-	jnz .Lpf_exp_div
-	mulsd xmm0, xmm1
-	jmp .Lpf_exp_dec
-.Lpf_exp_div:
-	divsd xmm0, xmm1
-.Lpf_exp_dec:
-	dec r11d
-	jmp .Lpf_exp_loop
-.Lpf_trailing:
-	cmp rcx, rsi
-	jae .Lpf_done
-	movzx eax, byte ptr [rdi+rcx]
-	cmp al, 32
-	je .Lpf_trailing_next
-	cmp al, 9
-	je .Lpf_trailing_next
-	cmp al, 10
-	je .Lpf_trailing_next
-	cmp al, 13
-	jne .Lpf_invalid
-.Lpf_trailing_next:
-	inc rcx
-	jmp .Lpf_trailing
-.Lpf_invalid:
-	xorpd xmm0, xmm0
-	ret
-.Lpf_done:
-	test r9d, r9d
-	jz .Lpf_invalid
-	test r8d, r8d
-	jz .Lpf_ret
-	mov rax, 0x8000000000000000
-	movq xmm1, rax
-	xorpd xmm0, xmm1
-.Lpf_ret:
-	ret"#;
-    pub const T0037: &str = r#".Luni_panic:
-	mov edi, 250
-	mov eax, 231
-	syscall
-	ud2"#;
+    // ---- emit_builtins batch2 body src 15468..36154 ----
+    pub fn emit_batch2(buf: &mut String, env: &Env) {
+  if exists_declared(env, "sa_json_writer_new sa_json_writer_begin_object\nsa_json_writer_begin_array sa_json_writer_end_object\nsa_json_writer_end_array sa_json_writer_object_field\nsa_json_writer_field_string sa_json_writer_field_bool\nsa_json_writer_field_i64 sa_json_writer_field_f64\nsa_json_writer_field_null sa_json_writer_field_node\nsa_json_writer_write_bool sa_json_writer_write_i64\nsa_json_writer_write_f64 sa_json_writer_write_string\nsa_json_writer_write_null sa_json_writer_write_node\nsa_json_writer_finish sa_json_writer_finish_buffer sa_json_writer_free") {
+    e_t(buf, 88); // src 15478..16711
+    if declared(env, sa_base::__INTERN_491) && !(defined(env, sa_base::__INTERN_491)) {
+    e_t(buf, 89); // src 16713..16790
+    }
+    if declared(env, sa_base::__INTERN_73) && !(defined(env, sa_base::__INTERN_73)) {
+    e(buf, "sa_json_writer_begin_object:");
+    e(buf, sa_base::__INTERN_2105);
+    e(buf, sa_base::__INTERN_1673);
+    }
+    if declared(env, sa_base::__INTERN_118) && !(defined(env, sa_base::__INTERN_118)) {
+    e(buf, "sa_json_writer_begin_array:");
+    e(buf, sa_base::__INTERN_2104);
+    e(buf, sa_base::__INTERN_1673);
+    }
+    if declared(env, sa_base::__INTERN_134) && !(defined(env, sa_base::__INTERN_134)) {
+    e(buf, "sa_json_writer_end_object:");
+    e(buf, sa_base::__INTERN_2105);
+    e(buf, sa_base::__INTERN_1756);
+    }
+    if declared(env, sa_base::__INTERN_240) && !(defined(env, sa_base::__INTERN_240)) {
+    e(buf, "sa_json_writer_end_array:");
+    e(buf, sa_base::__INTERN_2104);
+    e(buf, sa_base::__INTERN_1756);
+    }
+    if declared(env, sa_base::__INTERN_223) && !(defined(env, sa_base::__INTERN_223)) {
+    e_t(buf, 90); // src 16813..16817
+    }
+    if declared(env, sa_base::__INTERN_242) && !(defined(env, sa_base::__INTERN_242)) {
+    e_t(buf, 91); // src 16820..16824
+    }
+    if declared(env, sa_base::__INTERN_97) && !(defined(env, sa_base::__INTERN_97)) {
+    e_t(buf, 92); // src 16827..16831
+    }
+    if declared(env, sa_base::__INTERN_177) && !(defined(env, sa_base::__INTERN_177)) {
+    e_t(buf, 93); // src 16834..16838
+    }
+    if declared(env, sa_base::__INTERN_224) && !(defined(env, sa_base::__INTERN_224)) {
+    e_t(buf, 94); // src 16841..16845
+    }
+    if declared(env, sa_base::__INTERN_135) && !(defined(env, sa_base::__INTERN_135)) {
+    e_t(buf, 95); // src 16848..16852
+    }
+    if declared(env, sa_base::__INTERN_176) && !(defined(env, sa_base::__INTERN_176)) {
+    e_t(buf, 96); // src 16855..16888
+    }
+    if declared(env, sa_base::__INTERN_175) && !(defined(env, sa_base::__INTERN_175)) {
+    e_t(buf, 97); // src 16891..16895
+    }
+    if declared(env, sa_base::__INTERN_221) && !(defined(env, sa_base::__INTERN_221)) {
+    e_t(buf, 98); // src 16898..16902
+    }
+    if declared(env, sa_base::__INTERN_241) && !(defined(env, sa_base::__INTERN_241)) {
+    e_t(buf, 99); // src 16905..16909
+    }
+    if declared(env, sa_base::__INTERN_96) && !(defined(env, sa_base::__INTERN_96)) {
+    e_t(buf, 100); // src 16912..16916
+    }
+    if declared(env, sa_base::__INTERN_222) && !(defined(env, sa_base::__INTERN_222)) {
+    e_t(buf, 101); // src 16919..16923
+    }
+    if declared(env, sa_base::__INTERN_89) && !(defined(env, sa_base::__INTERN_89)) {
+    e_t(buf, 102); // src 16926..16930
+    }
+    if declared(env, sa_base::__INTERN_340) && !(defined(env, sa_base::__INTERN_340)) {
+    e_t(buf, 103); // src 16933..16958
+    }
+    if declared(env, sa_base::__INTERN_341) && !(defined(env, sa_base::__INTERN_341)) {
+    e(buf, "sa_json_writer_finish_buffer:");
+    e(buf, "    jmp .Ljw_finish_internal");
+    }
+    if declared(env, sa_base::__INTERN_423) && !(defined(env, sa_base::__INTERN_423)) {
+    e_t(buf, 104); // src 16965..16987
+    }
+  }
+  if exists_undef(env, "sa_json_scanner_new sa_json_scanner_feed sa_json_scanner_end_input\nsa_json_scanner_next sa_json_scanner_free sa_json_stream_new\nsa_json_stream_next sa_json_stream_get_slice_ptr\nsa_json_stream_get_slice_len sa_json_stream_free") {
+    e_t(buf, 105); // src 16994..18371
+  }
+  if declared(env, sa_base::__INTERN_1601) && !(defined(env, sa_base::__INTERN_1601)) {
+    e_t(buf, 106); // src 18374..18383
+  }
+  // ---- sa_fmt_* buffer trio (descriptor: [len][cap][bytes]) ----
+  // Unproduced handles must not segfault (muse 80817, ruili
+  // residual8: len(2^32+3) rc139 vs interp/emit_c 0).  Every real
+  // producer (fmt_finish/btoa/atob core allocator, random_uuid and
+  // env bump) places the descriptor in the sa_heap arena below the
+  // bump cursor, 8-aligned (core payloads 16-aligned, bump handles
+  // at +8), with [len] fitting the arena.  Validate that shape
+  // before dereferencing; anything else is an unproduced handle:
+  // len 0, data null, write_to 2, matching the interpreter.
+  // .Lsa_fmt_buf_valid: rdi=handle -> eax=0 valid / 1 invalid,
+  // preserves rdi, clobbers rax/rcx.
+  if (declared(env, sa_base::__INTERN_128) && !(defined(env, sa_base::__INTERN_128))) || (declared(env, sa_base::__INTERN_144) && !(defined(env, sa_base::__INTERN_144))) || (declared(env, sa_base::__INTERN_84) && !(defined(env, sa_base::__INTERN_84))) {
+    e_t(buf, 107); // src 18401..18429
+  }
+  if declared(env, sa_base::__INTERN_128) && !(defined(env, sa_base::__INTERN_128)) {
+    e_t(buf, 108); // src 18432..18440
+  }
+  if declared(env, sa_base::__INTERN_144) && !(defined(env, sa_base::__INTERN_144)) {
+    e_t(buf, 109); // src 18443..18451
+  }
+  if declared(env, sa_base::__INTERN_290) && !(defined(env, sa_base::__INTERN_290)) {
+    // core-allocator descriptors (fmt_finish/btoa/atob) are really
+    // released; heap_free validates, so double/bogus/legacy bump
+    // handles (e.g. random_uuid, still bump) are a safe no-op.
+    e_t(buf, 110); // src 18457..18470
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_1453) && !(defined(env, sa_base::__INTERN_1453)) {
+    // Heap refcount batch: Str descriptor refcount lives in the
+    // high 32 bits of the base word [handle-8] (low 32 = len,
+    // sign bit = interned/shared, never counted).  Creation
+    // (sa_string_*/fs/proc alloc) starts at 1; every aggregate
+    // copy of a Str (let/field/element/param/return) retains,
+    // every release decrements and only the last decref frees.
+    // Strict shape validation -- data alignment 8 mod 16, arena
+    // range, [handle]=[handle+8]=len, base low32=len -- so
+    // view/interior/const/fmt Str values are no-ops both ways
+    // and nothing is poisoned on a mismatch.
+    e_t(buf, 111); // src 18485..18517
+  }
+  if declared(env, sa_base::__INTERN_1587) && !(defined(env, sa_base::__INTERN_1587)) {
+    e_t(buf, 112); // src 18521..18555
+  }
+  // shared core needs at least one fmt entry declared
+  if exists_undef(env, "sa_mysql_connect sa_pg_connect sa_pg_close sa_pg_server_version sa_pg_txn_status sa_pg_last_sqlstate sa_pg_last_error sa_pg_last_error_detail sa_pg_exec sa_pg_result_rows sa_pg_result_cols sa_pg_col_name sa_pg_col_type_oid sa_pg_cell_is_null sa_pg_cell_len sa_pg_cell_copy sa_pg_cell_i64 sa_pg_cell_bool sa_pg_cell_f64 sa_pg_rows_affected sa_pg_prepare sa_pg_stmt_param_count sa_pg_stmt_free sa_pg_bind_null sa_pg_bind_text sa_pg_bind_i64 sa_pg_bind_bool sa_pg_bind_f64 sa_pg_execute sa_fmt_i64 sa_fmt_u64 sa_fmt_bool\nsa_fmt_bytes sa_fmt_i64_into sa_fmt_u64_into sa_fmt_bool_into\nsa_fmt_bytes_into sa_fmt_f64 sa_fmt_f64_into sa_fmt_f64_shortest\nsa_fmt_f64_shortest_into fd_open fd_read fd_close signal sqlite3_prepare\nsqlite3_step sqlite3_finalize dlopen dlsym dlclose npm_totalmem\nnpm_parallelism npm_isabs npm_ns_isabs npm_iseq npm_ns_iseq ee_new\nee_max_listeners ee_on ee_emit sa_js_make_callback sa_js_callback_poll\nsa_js_value_release os_user_info ui_username hash_new hash_update\nhash_digest buf_length pthread_spawn sa_pthread_join pthread_drop\nsa_json_parse sa_json_kind sa_json_object_get sa_json_array_get\nsa_json_object_key_at sa_json_object_get_string sa_json_object_get_bool\nsa_json_as_bool sa_json_object_get_i64 sa_json_as_i64\nsa_json_object_get_f64 sa_json_as_f64 sa_json_object_set_string\nsa_json_object_set_i64 sa_json_object_set_f64 sa_json_object_set_bool\nsa_json_object_set_null sa_json_object_set_node sa_json_object_remove\nsa_json_array_push_string sa_json_array_push_i64 sa_json_array_push_f64\nsa_json_array_push_bool sa_json_array_push_null sa_json_array_push_node\nsa_json_string_ptr sa_json_string_len sa_json_value_count sa_json_free\nsa_json_stringify sa_json_buffer_data sa_json_buffer_len\nsa_json_buffer_free sa_json_writer_new sa_json_writer_begin_object\nsa_json_writer_begin_array sa_json_writer_end_object\nsa_json_writer_end_array sa_json_writer_object_field\nsa_json_writer_field_string sa_json_writer_field_bool\nsa_json_writer_field_i64 sa_json_writer_field_f64\nsa_json_writer_field_null sa_json_writer_field_node\nsa_json_writer_write_bool sa_json_writer_write_i64\nsa_json_writer_write_f64 sa_json_writer_write_string\nsa_json_writer_write_null sa_json_writer_write_node\nsa_json_writer_finish sa_json_writer_finish_buffer sa_json_writer_free\nsa_toml_parse sa_toml_free sa_toml_last_error sa_toml_kind\nsa_toml_get_string sa_toml_get_datetime sa_toml_get_i64 sa_toml_get_f64\nsa_toml_get_bool sa_toml_array_len sa_toml_table_len\nsa_toml_array_get_string sa_toml_array_get_i64 sa_toml_new\nsa_toml_table_key_at sa_toml_set_string sa_toml_set_datetime\nsa_toml_set_i64 sa_toml_set_f64 sa_toml_set_bool sa_toml_set_table\nsa_toml_remove sa_toml_array_push_string sa_toml_array_push_datetime\nsa_toml_array_push_i64 sa_toml_array_push_f64 sa_toml_array_push_bool\nsa_toml_array_push_table sa_toml_stringify sa_yaml_stringify\nsa_yaml_to_json sa_json_writer_write_f64 sa_json_writer_field_f64\nsa_json_writer_write_node sa_json_writer_field_node\nsa_http_client_sse_turn sa_http_client_sse_turn_ex\nsa_std_http2_get_packed_settings sa_std_http2_client_request\nsa_std_http2_client_request_with_settings\nsa_std_http2_perform_server_handshake") {
+    // descriptor via core allocator: handle is the payload itself
+    // ([len][len][bytes]), so buffer_free/sa_mem_free release it.
+    // In: r10=src, r11=len.
+    e_t(buf, 113); // src 18606..18674
+  }
+  if declared(env, sa_base::__INTERN_941) && !(defined(env, sa_base::__INTERN_941)) {
+    e_t(buf, 114); // src 18677..18691
+  }
+  if declared(env, sa_base::__INTERN_1529) && !(defined(env, sa_base::__INTERN_1529)) {
+    e_t(buf, 115); // src 18694..18702
+  }
+  if declared(env, sa_base::__INTERN_1423) && !(defined(env, sa_base::__INTERN_1423)) {
+    e_t(buf, 116); // src 18705..18714
+  }
+  if declared(env, sa_base::__INTERN_1328) && !(defined(env, sa_base::__INTERN_1328)) {
+    e(buf, "sa_fmt_bytes:");
+    e(buf, "    mov r10, rdi");
+    e(buf, "    mov r11, rsi");
+    e(buf, "    jmp .Lsa_fmt_finish");
+  }
+  // _into variants: (value, base, out, out_cap, &out_len) -> i32 status
+  if declared(env, sa_base::__INTERN_1091) && !(defined(env, sa_base::__INTERN_1091)) {
+    e_t(buf, 117); // src 18724..18745
+  }
+  if declared(env, sa_base::__INTERN_1090) && !(defined(env, sa_base::__INTERN_1090)) {
+    e_t(buf, 118); // src 18748..18775
+  }
+  if declared(env, sa_base::__INTERN_626) && !(defined(env, sa_base::__INTERN_626)) {
+    e_t(buf, 119); // src 18778..18796
+  }
+  if declared(env, sa_base::__INTERN_921) && !(defined(env, sa_base::__INTERN_921)) {
+    e_t(buf, 120); // src 18799..18810
+  }
+  // ---- canned compat externs (mirroring sci runtime values) ----
+  if declared(env, sa_base::__INTERN_1837) && !(defined(env, sa_base::__INTERN_1837)) { e(buf, "fd_open:"); e(buf, sa_base::__INTERN_799); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_1838) && !(defined(env, sa_base::__INTERN_1838)) { e(buf, "fd_read:"); e(buf, sa_base::__INTERN_799); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_1707) && !(defined(env, sa_base::__INTERN_1707)) { e(buf, "fd_close:"); e(buf, sa_base::__INTERN_6); e(buf, sa_base::__INTERN_3); }
+  // Bare-fd IO + raw errno: byte count >= 0 (0 = EOF on read),
+  // close 0, error -1 with raw errno in sa_last_errno.  Single
+  // syscall, short counts are the caller's.
+  if declared(env, sa_base::__INTERN_903) && !(defined(env, sa_base::__INTERN_903)) {
+    e(buf, "sa_last_errno:");
+    if env.thr_mode && !env.dynamic { e(buf, "    mov eax, dword ptr fs:[16]"); } else { e(buf, "    mov eax, [rip + sa_last_errno_state]"); }
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_718) && !(defined(env, sa_base::__INTERN_718)) {
+    e_t(buf, 121); // src 18826..18833
+  }
+  if declared(env, sa_base::__INTERN_577) && !(defined(env, sa_base::__INTERN_577)) {
+    e_t(buf, 122); // src 18836..18843
+  }
+  if declared(env, sa_base::__INTERN_576) && !(defined(env, sa_base::__INTERN_576)) {
+    e_t(buf, 123); // src 18846..18851
+    e(buf, sa_base::__INTERN_3);
+  }
+  if (declared(env, sa_base::__INTERN_718) && !(defined(env, sa_base::__INTERN_718))) || (declared(env, sa_base::__INTERN_577) && !(defined(env, sa_base::__INTERN_577))) || (declared(env, sa_base::__INTERN_576) && !(defined(env, sa_base::__INTERN_576))) {
+    e(buf, ".Lsfd_einval:");
+    if env.thr_mode && !env.dynamic { e(buf, "    mov qword ptr fs:[16], 22"); } else { e(buf, "    mov qword ptr [rip + sa_last_errno_state], 22"); }
+    e_t(buf, 124); // src 18860..18863
+    if env.thr_mode && !env.dynamic { e(buf, "    mov qword ptr fs:[16], rax"); } else { e(buf, "    mov [rip + sa_last_errno_state], rax"); }
+    e(buf, "    mov rax, -1");
+    e(buf, sa_base::__INTERN_3);
+  }
+
+  // ---- sa_unix_* process exits (komodo Unix order): negative
+  // errno returns, also written to sa_last_errno slot.  fork child
+  // gets the after-fork reset inline; execve does not reset
+  // SIGPIPE (POSIX/Unix.execve semantics, unlike spawn). ----
+  let unix_names = "sa_unix_fork sa_unix_execve sa_unix_spawn sa_unix_waitpid sa_unix_kill\nsa_unix_setsid sa_unix_setpgid sa_unix_getpgid sa_unix_getsid\nsa_unix_exit sa_unix_lockf sa_pipe sa_dup2 sa_fcntl sa_umask sa_stat\nsa_lstat sa_fstat sa_access sa_chmod sa_fchmod sa_signal_watch\nsa_signal_pending sa_signal_pending_peek sa_signal_ignore\nsa_signal_default sa_sigprocmask sa_sigpending sa_alarm sa_ioctl\nsa_setitimer sa_getitimer";
+  if exists_undef(env, unix_names) {
+    // errno_write hoisted above (src 18884..18889)
+    e(buf, ".Lunix_err:");
+    e(buf, sa_base::__INTERN_234);
+    e(buf, sa_base::__INTERN_2236);
+    errno_write(buf, env, sa_base::__INTERN_79);
+    e(buf, sa_base::__INTERN_3);
+    if declared(env, sa_base::__INTERN_1356) && !(defined(env, sa_base::__INTERN_1356)) {
+      // atfork prepare for the backend heap (komodo relay 67830):
+      // acquire the heap lock before fork so no other thread is
+      // mid-alloc/free with torn heap metadata in the child's
+      // snapshot.  Parent unlocks on every return path below;
+      // the child's after-fork reset (sa_heap_lock := 0) is its
+      // unlock.  The lock is only ever held for short alloc/free
+      // critical sections, so this cannot wait on user code.
+      e(buf, "sa_unix_fork:");
+      e(buf, "    call .Lsa_heap_lock_acq");
+      if env.dynamic {
+        e(buf, "    call fork@PLT");
+        e(buf, sa_base::__INTERN_58);
+        e(buf, sa_base::__INTERN_1649);
+      } else {
+        e(buf, "    mov eax, 57");
+        e(buf, sa_base::__INTERN_26);
+        e(buf, sa_base::__INTERN_12);
+        e(buf, sa_base::__INTERN_1649);
+      }
+      // child: after-fork reset; single-threaded again, so the
+      // heap lock goes back to opt-in (dynamic keeps mt=1, libc
+      // may spawn threads outside our clone sites)
+      e(buf, "    mov qword ptr [rip + sa_heap_lock], 0");
+      if !env.dynamic { e(buf, "    mov qword ptr [rip + sa_heap_mt], 0"); }
+      e_t(buf, 125); // src 18921..18933
+      if !env.dynamic {
+        e_t(buf, 126); // src 18935..18948
+      }
+      e(buf, sa_base::__INTERN_6);
+      e(buf, sa_base::__INTERN_3);
+      e(buf, ".Lunix_fork_parent:");
+      // atfork parent: release the heap lock taken above; the
+      // unlock helper clobbers no registers, so rax/eax (pid or
+      // -errno) survives into the checks below.
+      e(buf, "    call .Lsa_heap_unlock");
+      if env.dynamic {
+        e_t(buf, 127); // src 18958..18965
+      } else {
+        e(buf, sa_base::__INTERN_60);
+        e(buf, sa_base::__INTERN_1971);
+        e(buf, sa_base::__INTERN_3);
+      }
+    }
+    if declared(env, sa_base::__INTERN_1108) && !(defined(env, sa_base::__INTERN_1108)) {
+      e_t(buf, 128); // src 18973..18997
+    }
+    e_t(buf, 129); // src 18999..19010
+    // simple hoisted above (src 19011..19021)
+    simple(buf, env, sa_base::__INTERN_1746, 62, &[sa_base::__INTERN_416, sa_base::__INTERN_1902]);
+    simple(buf, env, sa_base::__INTERN_1622, 112, &[]);
+    simple(buf, env, sa_base::__INTERN_1554, 109, &[sa_base::__INTERN_416, sa_base::__INTERN_1902]);
+    simple(buf, env, sa_base::__INTERN_1553, 121, &[sa_base::__INTERN_416]);
+    simple(buf, env, sa_base::__INTERN_1621, 124, &[sa_base::__INTERN_416]);
+    if declared(env, sa_base::__INTERN_1745) && !(defined(env, sa_base::__INTERN_1745)) {
+      e(buf, "sa_unix_exit:");
+      e(buf, sa_base::__INTERN_158);
+      e(buf, sa_base::__INTERN_26);
+      e(buf, sa_base::__INTERN_963);
+    }
+    // sa_signal_*: pending-bit delivery, no SA_RESTART
+    if exists_undef(env, "sa_signal_watch sa_signal_ignore sa_signal_default") {
+      e_t(buf, 130); // src 19036..19050
+      // .Lsignal_install: edi=signum esi=mode(0 watch 1 ign 2 dfl)
+      e_t(buf, 131); // src 19052..19117
+      // install hoisted above (src 19118..19124)
+      install(buf, env, sa_base::__INTERN_1102, 0);
+      install(buf, env, sa_base::__INTERN_1014, 1);
+      install(buf, env, sa_base::__INTERN_1389, 2);
+    }
+    if declared(env, sa_base::__INTERN_926) && !(defined(env, sa_base::__INTERN_926)) {
+      e(buf, "sa_signal_pending:");
+      e(buf, sa_base::__INTERN_6);
+      e(buf, "    xchg rax, [rip + sa_signal_pending_state]");
+      e(buf, sa_base::__INTERN_3);
+    }
+    if declared(env, sa_base::__INTERN_1798) && !(defined(env, sa_base::__INTERN_1798)) {
+      // plain load, no clear: hot poll path avoids locked xchg
+      e(buf, "sa_signal_pending_peek:");
+      e(buf, "    mov rax, [rip + sa_signal_pending_state]");
+      e(buf, sa_base::__INTERN_3);
+    }
+    if declared(env, sa_base::__INTERN_1191) && !(defined(env, sa_base::__INTERN_1191)) {
+      e_t(buf, 132); // src 19142..19167
+    }
+    if declared(env, sa_base::__INTERN_1264) && !(defined(env, sa_base::__INTERN_1264)) {
+      e_t(buf, 133); // src 19170..19191
+    }
+    if declared(env, sa_base::__INTERN_1716) && !(defined(env, sa_base::__INTERN_1716)) {
+      e_t(buf, 134); // src 19194..19219
+    }
+    if (declared(env, sa_base::__INTERN_737) && !(defined(env, sa_base::__INTERN_737))) || (declared(env, sa_base::__INTERN_726) && !(defined(env, sa_base::__INTERN_726))) {
+      // itimer exits (komodo 63514): times are i64 nanoseconds,
+      // which 0=REAL 1=VIRTUAL 2=PROF, 0 success / -errno.
+      // Kernel itimerval is interval timeval then value timeval;
+      // sub-microsecond remainder truncates, old/current values
+      // saturate at INT64_MAX ns.
+      e(buf, ".Litimer_store:");
+      // rax=ns (>=0) rdi=&timeval; clobbers rax rdx r9
+      e_t(buf, 135); // src 19230..19240
+      // rdi=&timeval -> rax=ns saturated; clobbers rcx
+      e_t(buf, 136); // src 19242..19258
+      if declared(env, sa_base::__INTERN_737) && !(defined(env, sa_base::__INTERN_737)) {
+        e_t(buf, 137); // src 19260..19314
+      }
+      if declared(env, sa_base::__INTERN_726) && !(defined(env, sa_base::__INTERN_726)) {
+        e_t(buf, 138); // src 19317..19349
+      }
+    }
+    if declared(env, sa_base::__INTERN_1472) && !(defined(env, sa_base::__INTERN_1472)) {
+      // sa_ioctl(fd, request, buf): whitelisted terminal requests.
+      // Ptr requests need buf != 0 (36B struct space); int-arg
+      // requests carry the value in the buf slot.
+      e(buf, "sa_ioctl:");
+      e(buf, sa_base::__INTERN_416);
+      { let items: &[i64] = &[0x5401, 0x5402, 0x5403, 0x5404, 0x5413, 0x5414, 0x541B, 0x540F, 0x5410, 0x5429]; let mut kk: usize = 0; while kk < items.len() { let req = items[kk];
+           e(buf, &format!("    cmp rsi, {}", req));
+          e(buf, "    je .Lioctl_ptr");
+          kk += 1; } }
+      { let items: &[i64] = &[0x5409, 0x540A, 0x540B, 0x540E]; let mut kk: usize = 0; while kk < items.len() { let req = items[kk];
+           e(buf, &format!("    cmp rsi, {}", req));
+          e(buf, "    je .Lioctl_go");
+          kk += 1; } }
+      e_t(buf, 139); // src 19369..19380
+    }
+    if declared(env, sa_base::__INTERN_526) && !(defined(env, sa_base::__INTERN_526)) {
+      e_t(buf, 140); // src 19383..19421
+      // sum argv then envp entry lengths
+      e_t(buf, 141); // src 19423..19455
+      // copy path
+      e_t(buf, 142); // src 19457..19464
+      // argv pointers + strings
+      e_t(buf, 143); // src 19466..19504
+      errno_write(buf, env, sa_base::__INTERN_79);
+      e_t(buf, 144); // src 19506..19511
+      e(buf, sa_base::__INTERN_3);
+    }
+    if (declared(env, sa_base::__INTERN_526) && !(defined(env, sa_base::__INTERN_526))) || (declared(env, sa_base::__INTERN_619) && !(defined(env, sa_base::__INTERN_619))) {
+      // sum: rdi=vec rsi=count, uses [rsp+8] total of caller frame
+      // (return addr at [rsp], caller locals at [rsp+8..]);
+      // returns 0 or -errno in rax
+      e_t(buf, 145); // src 19520..19550
+      // fill: rdi=vec rsi=count rdx=ptr array; cursor at caller
+      // [rsp+32] i.e. [rsp+40] here
+      e_t(buf, 146); // src 19553..19580
+    }
+    if declared(env, sa_base::__INTERN_1271) && !(defined(env, sa_base::__INTERN_1271)) {
+      // sa_unix_lockf(fd, cmd, len): POSIX fcntl record lock,
+      // cmd in OCaml Unix.lock_command order 0 F_ULOCK 1 F_LOCK
+      // 2 F_TLOCK 3 F_TEST 4 F_RLOCK 5 F_TRLOCK.  Region starts
+      // at current offset (SEEK_CUR), len 0 = to EOF.
+      e_t(buf, 147); // src 19587..19660
+    }
+    if declared(env, sa_base::__INTERN_1607) && !(defined(env, sa_base::__INTERN_1607)) {
+      e_t(buf, 148); // src 19663..19676
+    }
+    if declared(env, sa_base::__INTERN_1598) && !(defined(env, sa_base::__INTERN_1598)) {
+      e_t(buf, 149); // src 19679..19725
+    }
+    if declared(env, sa_base::__INTERN_1463) && !(defined(env, sa_base::__INTERN_1463)) {
+      e_t(buf, 150); // src 19728..19740
+    }
+    if declared(env, sa_base::__INTERN_1744) && !(defined(env, sa_base::__INTERN_1744)) {
+      e_t(buf, 151); // src 19743..19746
+      e(buf, sa_base::__INTERN_3);
+    }
+    if (declared(env, sa_base::__INTERN_964) && !(defined(env, sa_base::__INTERN_964))) || (declared(env, sa_base::__INTERN_1007) && !(defined(env, sa_base::__INTERN_1007))) {
+      // shared: rdi path rsi len rdx out, flags in r8d set by entry
+      e_t(buf, 152); // src 19752..19785
+      if declared(env, sa_base::__INTERN_964) && !(defined(env, sa_base::__INTERN_964)) {
+        e(buf, "sa_stat:");
+        e(buf, sa_base::__INTERN_966);
+        e(buf, sa_base::__INTERN_1688);
+      }
+      if declared(env, sa_base::__INTERN_1007) && !(defined(env, sa_base::__INTERN_1007)) {
+        e(buf, "sa_lstat:");
+        e(buf, "    mov r8d, 256");
+        e(buf, sa_base::__INTERN_1688);
+      }
+    }
+    if declared(env, sa_base::__INTERN_1464) && !(defined(env, sa_base::__INTERN_1464)) {
+      e_t(buf, 153); // src 19798..19807
+    }
+    if (declared(env, sa_base::__INTERN_656) && !(defined(env, sa_base::__INTERN_656))) || (declared(env, sa_base::__INTERN_975) && !(defined(env, sa_base::__INTERN_975))) {
+      // shared: rdi path rsi len edx mode, syscall num in r8d;
+      // faccessat/fchmodat(AT_FDCWD, path, mode, 0)
+      e_t(buf, 154); // src 19813..19844
+      if declared(env, sa_base::__INTERN_656) && !(defined(env, sa_base::__INTERN_656)) {
+        e(buf, "sa_access:");
+        e(buf, "    mov r8d, 269");
+        e(buf, sa_base::__INTERN_1648);
+      }
+      if declared(env, sa_base::__INTERN_975) && !(defined(env, sa_base::__INTERN_975)) {
+        e(buf, "sa_chmod:");
+        e(buf, "    mov r8d, 268");
+        e(buf, sa_base::__INTERN_1648);
+      }
+    }
+    if declared(env, sa_base::__INTERN_1327) && !(defined(env, sa_base::__INTERN_1327)) {
+      e_t(buf, 155); // src 19857..19865
+    }
+    if declared(env, sa_base::__INTERN_619) && !(defined(env, sa_base::__INTERN_619)) {
+      // sa_unix_spawn(path,path_len,argv,argv_len,envp,envp_len,cfg)
+      // -> pid or -errno.  cfg layout/semantics in docs/SA_UNIX.md.
+      // Frame locals keep total at [rsp+8] and cursor at [rsp+32]
+      // so .Lunix_exec_sum/.Lunix_exec_fill are shared with execve.
+      // 0 envp_len 8 total 16 base 24 mmap_len 32 cursor
+      // 40 env_count 48 path_ptr 56 cfg 64 pid 72 flags
+      // 80 pgid 88 cwd_ptr 96 cwd_len 104 devnull_ptr
+      // 112 stdin 120 stdout 128 stderr 136 xerr_errno
+      // 144 pipe fds (2 x i32) 152 read_got 160 env_ptr
+      // 168 cand_buf 176 path_cursor 184 best_errno
+      // 192 elem_end 200 argv_ptr 208 stdio temps[3] 232 close_ptr 240 close_len. flags: 4 close_fds,
+      // 8 PATH search (execvpe-style, PATH from envp).
+      e_t(buf, 156); // src 19880..20087
+      // candidate buffer for PATH search + default PATH value
+      e_t(buf, 157); // src 20089..20130
+      if env.dynamic {
+        e_t(buf, 158); // src 20132..20142
+      } else {
+        e_t(buf, 159); // src 20144..20149
+        e(buf, "    jmp .Lspawn_parent");
+      }
+      // child: any failure writes errno i32 to xerr_w, exits 127
+      e_t(buf, 160); // src 20153..20163
+      // pre-dup all stdio sources to >= 10 so swaps work
+      e_t(buf, 161); // src 20165..20292
+      // close_range(3, xerr_w-1) + close_range(xerr_w+1, ~0);
+      // xerr_w is CLOEXEC so exec closes it.  Loop fallback
+      // on ENOSYS.
+      e_t(buf, 162); // src 20296..20356
+      // PATH search only when path has no slash
+      e_t(buf, 163); // src 20358..20373
+      // find PATH= in env_ptr; default staged at cand_buf
+      e_t(buf, 164); // src 20375..20393
+      // one PATH element: [rsp+176] cursor, build candidate
+      // at cand_buf+64, cap 4032
+      e_t(buf, 165); // src 20396..20437
+      // failed: rax = -errno; priority EACCES > ENOEXEC
+      e_t(buf, 166); // src 20439..20534
+      // parent
+      e_t(buf, 167); // src 20536..20611
+      errno_write(buf, env, sa_base::__INTERN_79);
+      e_t(buf, 168); // src 20613..20620
+    }
+  }
+
+  if !env.dynamic && declared(env, sa_base::__INTERN_1750) && !(defined(env, sa_base::__INTERN_1750)) { e(buf, "signal:"); e(buf, sa_base::__INTERN_56); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_1113) && !(defined(env, sa_base::__INTERN_1113)) { e(buf, "sqlite3_prepare:"); e(buf, sa_base::__INTERN_6); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_1363) && !(defined(env, sa_base::__INTERN_1363)) { e(buf, "sqlite3_step:"); e(buf, sa_base::__INTERN_101); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_1043) && !(defined(env, sa_base::__INTERN_1043)) { e(buf, "sqlite3_finalize:"); e(buf, sa_base::__INTERN_6); e(buf, sa_base::__INTERN_3); }
+  if !env.dynamic && declared(env, sa_base::__INTERN_1519) && !(defined(env, sa_base::__INTERN_1519)) { e(buf, "dlopen:"); e(buf, "    lea rax, [rip + sa_dlopen_cookie]"); e(buf, sa_base::__INTERN_3); }
+  if !env.dynamic && declared(env, sa_base::__INTERN_1676) && !(defined(env, sa_base::__INTERN_1676)) { e(buf, "dlsym:"); e(buf, "    lea rax, [rip + sa_dlsym_cookie]"); e(buf, sa_base::__INTERN_3); }
+  if !env.dynamic && declared(env, sa_base::__INTERN_1365) && !(defined(env, sa_base::__INTERN_1365)) { e(buf, "dlclose:"); e(buf, sa_base::__INTERN_6); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_1318) && !(defined(env, sa_base::__INTERN_1318)) {
+    e_t(buf, 169); // src 20632..20639
+  }
+  if declared(env, sa_base::__INTERN_1087) && !(defined(env, sa_base::__INTERN_1087)) {
+    e_t(buf, 170); // src 20642..20662
+  }
+  { let items: &[&str] = &[sa_base::__INTERN_1947, sa_base::__INTERN_1715]; let mut kk: usize = 0; while kk < items.len() { let nm = items[kk];
+       if declared(env, nm) && !(defined(env, nm)) {
+         e(buf, &format!("{}:", nm));
+         e(buf, sa_base::__INTERN_918);
+         e(buf, &format!("    jz .L{}_no", nm));
+         e(buf, "    cmp byte ptr [rdi], 47");
+         e(buf, &format!("    jne .L{}_no", nm));
+         e(buf, sa_base::__INTERN_101);
+         e(buf, sa_base::__INTERN_3);
+         e(buf, &format!(".L{}_no:", nm));
+         e(buf, sa_base::__INTERN_6);
+         e(buf, sa_base::__INTERN_3);
+      }
+      kk += 1; } }
+  { let items: &[&str] = &[sa_base::__INTERN_2031, sa_base::__INTERN_1788]; let mut kk: usize = 0; while kk < items.len() { let nm = items[kk];
+       if declared(env, nm) && !(defined(env, nm)) {
+         e(buf, &format!("{}:", nm));
+         e(buf, sa_base::__INTERN_1995);
+         e(buf, &format!("    jne .L{}_no", nm));
+         e(buf, "    xor ecx, ecx");
+         e(buf, &format!(".L{}_top:", nm));
+         e(buf, "    cmp rcx, rsi");
+         e(buf, &format!("    jae .L{}_yes", nm));
+         e(buf, "    movzx eax, byte ptr [rdi+rcx]");
+         e(buf, "    movzx r8d, byte ptr [rdx+rcx]");
+         e(buf, "    cmp rax, r8");
+         e(buf, &format!("    jne .L{}_no", nm));
+         e(buf, "    inc rcx");
+         e(buf, &format!("    jmp .L{}_top", nm));
+         e(buf, &format!(".L{}_yes:", nm));
+         e(buf, sa_base::__INTERN_101);
+         e(buf, sa_base::__INTERN_3);
+         e(buf, &format!(".L{}_no:", nm));
+         e(buf, sa_base::__INTERN_6);
+         e(buf, sa_base::__INTERN_3);
+      }
+      kk += 1; } }
+  // handle fakes (ee/os/hash) allocate via the core allocator so
+  // sa_mem_free really releases them; no bump helper remains.
+  if declared(env, sa_base::__INTERN_1705) && !(defined(env, sa_base::__INTERN_1705)) {
+    e_t(buf, 171); // src 20706..20713
+  }
+  if declared(env, sa_base::__INTERN_623) && !(defined(env, sa_base::__INTERN_623)) { e(buf, "ee_max_listeners:"); e(buf, sa_base::__INTERN_2050); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_2080) && !(defined(env, sa_base::__INTERN_2080)) {
+    e(buf, "ee_on:");
+    e(buf, "    mov [rdi+8], rcx");
+    e(buf, sa_base::__INTERN_56);
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_1835) && !(defined(env, sa_base::__INTERN_1835)) {
+    e_t(buf, 172); // src 20723..20740
+  }
+  if declared(env, sa_base::__INTERN_1286) && !(defined(env, sa_base::__INTERN_1286)) {
+    e(buf, "sa_js_make_callback:");
+    e(buf, sa_base::__INTERN_56);
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_1285) && !(defined(env, sa_base::__INTERN_1285)) {
+    e_t(buf, 173); // src 20748..20768
+  }
+  if declared(env, sa_base::__INTERN_1287) && !(defined(env, sa_base::__INTERN_1287)) { e(buf, "sa_js_value_release:"); e(buf, sa_base::__INTERN_6); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_973) && !(defined(env, sa_base::__INTERN_973)) {
+    e_t(buf, 174); // src 20772..20784
+  }
+  if declared(env, sa_base::__INTERN_1152) && !(defined(env, sa_base::__INTERN_1152)) {
+    e_t(buf, 175); // src 20787..20803
+  }
+  if declared(env, sa_base::__INTERN_1457) && !(defined(env, sa_base::__INTERN_1457)) {
+    e(buf, "hash_new:");
+    e(buf, "    mov edi, 1024");
+    e(buf, sa_base::__INTERN_1757);
+  }
+  if declared(env, sa_base::__INTERN_1417) && !(defined(env, sa_base::__INTERN_1417)) {
+    e(buf, "hash_update:");
+    e(buf, sa_base::__INTERN_56);
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_1118) && !(defined(env, sa_base::__INTERN_1118)) {
+    e_t(buf, 176); // src 20816..20823
+  }
+  if declared(env, sa_base::__INTERN_1210) && !(defined(env, sa_base::__INTERN_1210)) {
+    e(buf, "buf_length:");
+    e(buf, sa_base::__INTERN_476);
+    e(buf, sa_base::__INTERN_3);
+  }
+  if (declared(env, sa_base::__INTERN_617) || declared(env, sa_base::__INTERN_304)) && !(defined(env, sa_base::__INTERN_617)) {
+    e_t(buf, 177); // src 20831..20864
+  }
+  if declared(env, sa_base::__INTERN_458) && !(defined(env, sa_base::__INTERN_458)) {
+    e_t(buf, 178); // src 20867..20881
+  }
+  if declared(env, sa_base::__INTERN_713) && !(defined(env, sa_base::__INTERN_713)) {
+    e(buf, "pthread_drop:");
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_304) && !(defined(env, sa_base::__INTERN_304)) {
+    e(buf, "pthread_spawn_detached:");
+    e(buf, "    jmp pthread_spawn");
+  }
+  // ---- sa_thr_* S1 (komodo relay 62292定版): clone+futex threads,
+  // FS TCB (tid+0 cleartid futex, tls+8, errno+16, entry+24, arg+32,
+  // result+40, map_base+48, map_size+56, claim+64, reclaim+72,
+  // self_tid+80, self_ptr+96).  Mapping = guard page + stack + TCB
+  // page; handle = TCB ptr.  Negative errno returns, out_handle=0 on
+  // create failure, join/detach claim exactly once (-EINVAL after).
+  // Dynamic mode: FS belongs to libc, create/join/detach/yield/
+  // tls_set/after_fork return -ENOSYS, tls_get/self_id return 0. ----
+  if env.thr_mode {
+    // thr_stub hoisted above (src 20900..20906)
+    if env.dynamic {
+      thr_stub(buf, env, sa_base::__INTERN_410, -38);
+      thr_stub(buf, env, sa_base::__INTERN_833, -38);
+      thr_stub(buf, env, sa_base::__INTERN_618, -38);
+      thr_stub(buf, env, sa_base::__INTERN_753, -38);
+      thr_stub(buf, env, sa_base::__INTERN_1203, -38);
+      thr_stub(buf, env, sa_base::__INTERN_542, -38);
+      thr_stub(buf, env, sa_base::__INTERN_1202, 0);
+      thr_stub(buf, env, sa_base::__INTERN_525, 0);
+      if declared(env, sa_base::__INTERN_1439) && !(defined(env, sa_base::__INTERN_1439)) {
+        e(buf, "sa_thr_exit:");
+        e(buf, sa_base::__INTERN_158);
+        e(buf, sa_base::__INTERN_26);
+        e(buf, sa_base::__INTERN_963);
+      }
+    } else {
+    if declared(env, sa_base::__INTERN_410) && !(defined(env, sa_base::__INTERN_410)) {
+      e_t(buf, 179); // src 20924..21021
+    }
+    // finish: rax=result, rbx=TCB; never returns
+    e_t(buf, 180); // src 21024..21048
+    if declared(env, sa_base::__INTERN_1439) && !(defined(env, sa_base::__INTERN_1439)) {
+      e_t(buf, 181); // src 21050..21063
+    }
+    if declared(env, sa_base::__INTERN_833) && !(defined(env, sa_base::__INTERN_833)) {
+      e_t(buf, 182); // src 21066..21117
+    }
+    if declared(env, sa_base::__INTERN_618) && !(defined(env, sa_base::__INTERN_618)) {
+      e_t(buf, 183); // src 21120..21152
+    }
+    if declared(env, sa_base::__INTERN_525) && !(defined(env, sa_base::__INTERN_525)) {
+      e(buf, "sa_thr_self_id:");
+      e(buf, sa_base::__INTERN_287);
+      e(buf, sa_base::__INTERN_3);
+    }
+    if declared(env, sa_base::__INTERN_753) && !(defined(env, sa_base::__INTERN_753)) {
+      e(buf, "sa_thr_yield:");
+      e(buf, sa_base::__INTERN_2051);
+      e(buf, sa_base::__INTERN_26);
+      e(buf, sa_base::__INTERN_3);
+    }
+    if declared(env, sa_base::__INTERN_1202) && !(defined(env, sa_base::__INTERN_1202)) {
+      e(buf, "sa_thr_tls_get:");
+      e(buf, "    mov rax, qword ptr fs:[8]");
+      e(buf, sa_base::__INTERN_3);
+    }
+    if declared(env, sa_base::__INTERN_1203) && !(defined(env, sa_base::__INTERN_1203)) {
+      e(buf, "sa_thr_tls_set:");
+      e(buf, "    mov qword ptr fs:[8], rdi");
+      e(buf, sa_base::__INTERN_6);
+      e(buf, sa_base::__INTERN_3);
+    }
+    if declared(env, sa_base::__INTERN_542) && !(defined(env, sa_base::__INTERN_542)) {
+      e_t(buf, 184); // src 21177..21207
+    }
+    }
+  }
+  // ---- sa_thr S2 mutex/cond: 32B caller blocks, zero-init.
+  // mutex state+0 futex int 0/1/2, owner+8 tid.  cond seq+0 futex
+  // int, waiters+8 dword count: wait lock-inc before seq snapshot,
+  // signal/broadcast lock-inc seq then skip futex WAKE when count
+  // is 0 (Dekker ordering, no lost wakeup).  Works in dynamic too
+  // (gettid syscall, no FS). ----
+  if env.thr_mode {
+    e_t(buf, 185); // src 21218..21242
+    if !env.dynamic { e(buf, sa_base::__INTERN_287); } else { e(buf, sa_base::__INTERN_1447); e(buf, sa_base::__INTERN_26); }
+    e_t(buf, 186); // src 21245..21262
+    if declared(env, sa_base::__INTERN_564) && !(defined(env, sa_base::__INTERN_564)) {
+      e_t(buf, 187); // src 21264..21275
+    }
+    if declared(env, sa_base::__INTERN_1032) && !(defined(env, sa_base::__INTERN_1032)) {
+      e_t(buf, 188); // src 21278..21289
+    }
+    if declared(env, sa_base::__INTERN_565) && !(defined(env, sa_base::__INTERN_565)) {
+      e_t(buf, 189); // src 21292..21297
+      e(buf, sa_base::__INTERN_3);
+    }
+    if declared(env, sa_base::__INTERN_350) && !(defined(env, sa_base::__INTERN_350)) {
+      e_t(buf, 190); // src 21301..21309
+      if !env.dynamic { e(buf, sa_base::__INTERN_287); } else { e(buf, sa_base::__INTERN_1447); e(buf, sa_base::__INTERN_26); }
+      e_t(buf, 191); // src 21312..21322
+    }
+    if declared(env, sa_base::__INTERN_441) && !(defined(env, sa_base::__INTERN_441)) {
+      e_t(buf, 192); // src 21325..21330
+      e(buf, sa_base::__INTERN_3);
+    }
+    if declared(env, sa_base::__INTERN_508) && !(defined(env, sa_base::__INTERN_508)) {
+      e_t(buf, 193); // src 21334..21343
+    }
+    if declared(env, sa_base::__INTERN_652) && !(defined(env, sa_base::__INTERN_652)) {
+      e_t(buf, 194); // src 21346..21407
+    }
+    if declared(env, sa_base::__INTERN_507) && !(defined(env, sa_base::__INTERN_507)) {
+      e_t(buf, 195); // src 21410..21426
+    }
+    if declared(env, sa_base::__INTERN_682) && !(defined(env, sa_base::__INTERN_682)) {
+      e_t(buf, 196); // src 21429..21445
+    }
+  }
+  if declared(env, sa_base::__INTERN_1244) && !(defined(env, sa_base::__INTERN_1244)) {
+    e(buf, "sa_thread_current_id:");
+    if env.thr_mode && !env.dynamic { e(buf, sa_base::__INTERN_287); } else { e(buf, sa_base::__INTERN_1447); e(buf, sa_base::__INTERN_26); }
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_1300) && !(defined(env, sa_base::__INTERN_1300)) {
+    e(buf, "sa_thread_yield_now:");
+    e(buf, sa_base::__INTERN_2051);
+    e(buf, sa_base::__INTERN_26);
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_612) && !(defined(env, sa_base::__INTERN_612)) {
+    e_t(buf, 197); // src 21461..21471
+  }
+  if declared(env, sa_base::__INTERN_509) && !(defined(env, sa_base::__INTERN_509)) {
+    e_t(buf, 198); // src 21474..21484
+  }
+  if declared(env, sa_base::__INTERN_411) && !(defined(env, sa_base::__INTERN_411)) {
+    e_t(buf, 199); // src 21487..21500
+  }
+  // ---- task / chan / sync / coop / global externs ----
+  // Synchronous model mirroring the interpreter: sa_task_spawn runs
+  // the entry to completion inline (its writes through the shared
+  // arg block are visible at join); channels are bounded ring
+  // buffers whose send never blocks in this model, which preserves
+  // the observable output of the blocking demos.
+  if declared(env, sa_base::__INTERN_409) && !(defined(env, sa_base::__INTERN_409)) {
+    e_t(buf, 200); // src 21509..21516
+    // runtime mode: entry may live in a separately compiled
+    // unit outside this object's text; no bounds check
+    // (komodo 63146 point 4)
+    if !env.runtime_mode {
+      e_t(buf, 201); // src 21521..21525
+      e(buf, "    jae .Lsa_task_spawn_bad");
+    } else {
+      e(buf, sa_base::__INTERN_1976);
+      e(buf, "    jz .Lsa_task_spawn_bad");
+    }
+    e_t(buf, 202); // src 21531..21555
+  }
+  if declared(env, sa_base::__INTERN_752) && !(defined(env, sa_base::__INTERN_752)) { e(buf, "sa_task_join:"); e(buf, sa_base::__INTERN_6); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_914) && !(defined(env, sa_base::__INTERN_914)) {
+    // Real 100us nanosleep, not a spin: yield-retry idle loops
+    // (TUI frame wait) otherwise burn a full core.
+    e_t(buf, 203); // src 21561..21571
+  }
+  if declared(env, sa_base::__INTERN_651) && !(defined(env, sa_base::__INTERN_651)) {
+    e_t(buf, 204); // src 21574..21595
+  }
+  if declared(env, sa_base::__INTERN_318) && !(defined(env, sa_base::__INTERN_318)) {
+    e_t(buf, 205); // src 21598..21602
+  }
+  if declared(env, sa_base::__INTERN_1198) && !(defined(env, sa_base::__INTERN_1198)) {
+    e_t(buf, 206); // src 21605..21623
+  }
+  if declared(env, sa_base::__INTERN_790) && !(defined(env, sa_base::__INTERN_790)) {
+    // 256-slot open addressing, Fibonacci hash, linear probe.
+    // Occupancy is a separate byte table so key 0 is legal;
+    // no rehash/move, so slot pointers stay stable.  Distinct
+    // key cap stays 64, miss returns 0.
+    e_t(buf, 207); // src 21630..21655
+  }
+  if declared(env, sa_base::__INTERN_791) && !(defined(env, sa_base::__INTERN_791)) {
+    e_t(buf, 208); // src 21658..21696
+  }
+  if declared(env, sa_base::__INTERN_635) && !(defined(env, sa_base::__INTERN_635)) {
+    // returns pointer to the value cell: stable for process life
+    // (static table, append-only), new cell is 0, full (64) -> 0.
+    // Caller caches the pointer and load/stores directly.
+    e_t(buf, 209); // src 21702..21739
+  }
+  if (declared(env, sa_base::__INTERN_982) || declared(env, sa_base::__INTERN_981) || declared(env, sa_base::__INTERN_802)) {
+    e_t(buf, 210); // src 21742..21779
+  }
+  if declared(env, sa_base::__INTERN_982) && !(defined(env, sa_base::__INTERN_982)) {
+    e_t(buf, 211); // src 21782..21886
+  }
+  if declared(env, sa_base::__INTERN_981) && !(defined(env, sa_base::__INTERN_981)) {
+    e_t(buf, 212); // src 21889..22034
+  }
+  if declared(env, sa_base::__INTERN_99) && !(defined(env, sa_base::__INTERN_99)) {
+    e_t(buf, 213); // src 22037..22043
+    // runtime mode: entry may live in a separately compiled
+    // unit outside this object's text; no bounds check
+    // (komodo 63146 point 4)
+    if !env.runtime_mode {
+      e_t(buf, 214); // src 22048..22052
+      e(buf, "    jae .Lsa_sup_bad");
+    } else {
+      e(buf, sa_base::__INTERN_1976);
+      e(buf, "    jz .Lsa_sup_bad");
+    }
+    e_t(buf, 215); // src 22058..22079
+  }
+  if declared(env, sa_base::__INTERN_349) && !(defined(env, sa_base::__INTERN_349)) {
+    e_t(buf, 216); // src 22082..22098
+  }
+  if declared(env, sa_base::__INTERN_300) && !(defined(env, sa_base::__INTERN_300)) {
+    e_t(buf, 217); // src 22101..22104
+  }
+  if declared(env, sa_base::__INTERN_301) && !(defined(env, sa_base::__INTERN_301)) {
+    e_t(buf, 218); // src 22107..22110
+  }
+  if declared(env, sa_base::__INTERN_82) && !(defined(env, sa_base::__INTERN_82)) {
+    e(buf, "sa_task_deadlock_guard_arm:");
+    e(buf, sa_base::__INTERN_6);
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_214) && !(defined(env, sa_base::__INTERN_214)) {
+    e(buf, "sa_task_trap_info:");
+    e(buf, sa_base::__INTERN_31);
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_302) && !(defined(env, sa_base::__INTERN_302)) {
+    e_t(buf, 219); // src 22123..22168
+  }
+  if declared(env, sa_base::__INTERN_251) && !(defined(env, sa_base::__INTERN_251)) {
+    e_t(buf, 220); // src 22171..22182
+  }
+  if declared(env, sa_base::__INTERN_380) && !(defined(env, sa_base::__INTERN_380)) {
+    e_t(buf, 221); // src 22185..22199
+  }
+  if declared(env, sa_base::__INTERN_482) && !(defined(env, sa_base::__INTERN_482)) {
+    e_t(buf, 222); // src 22202..22221
+  }
+  if declared(env, sa_base::__INTERN_484) && !(defined(env, sa_base::__INTERN_484)) {
+    e_t(buf, 223); // src 22224..22257
+  }
+        emit_batch2_part2(buf, env);
+    }

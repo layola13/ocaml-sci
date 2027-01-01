@@ -55,9 +55,9 @@ impl Interp {
                 None => {}
             }
         }
-        if name.starts_with(sa_base::__INTERN_479)
-            || name.starts_with(sa_base::__INTERN_1255)
-            || name.starts_with(sa_base::__INTERN_471) {
+        if name.starts_with(sa_base::__INTERN_503)
+            || name.starts_with(sa_base::__INTERN_1268)
+            || name.starts_with(sa_base::__INTERN_495) {
             match self.call_builtin_r10s(name, args) {
                 Some(r) => return r,
                 None => {}
@@ -78,7 +78,7 @@ impl Interp {
             None => {}
         }
         match name {
-            sa_base::__INTERN_144 | sa_base::__INTERN_491 => {
+            sa_base::__INTERN_163 | sa_base::__INTERN_515 => {
                 let ptr = self.need(name, args, 0)?;
                 let len = to_int64(&self.need(name, args, 1)?);
                 let data = self.bytes_of_ptr(&ptr, len)?;
@@ -92,7 +92,7 @@ impl Interp {
                 }
                 Ok(TValue::VVoid)
             }
-            sa_base::__INTERN_366 | sa_base::__INTERN_294 | sa_base::__INTERN_1745 => {
+            sa_base::__INTERN_383 | sa_base::__INTERN_318 | sa_base::__INTERN_1745 => {
                 let code = to_int64(&self.need(name, args, 0)?);
                 if self.fork_child {
                     flush_host_stdio();
@@ -100,7 +100,7 @@ impl Interp {
                 }
                 Err(Flow::Exit(code))
             }
-            sa_base::__INTERN_1181 => {
+            sa_base::__INTERN_1198 => {
                 let ptr = self.need(name, args, 0)?;
                 let len = to_int64(&self.need(name, args, 1)?);
                 let mut data = self.bytes_of_ptr(&ptr, len)?;
@@ -108,7 +108,7 @@ impl Interp {
                 self.out_bytes(&data, false);
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_763 => {
+            sa_base::__INTERN_790 => {
                 let key = to_int64(&self.need(name, args, 0)?);
                 match self.modstate.get(&key) {
                     Some(id) => {
@@ -129,14 +129,14 @@ impl Interp {
                     None => Ok(TValue::VInt(0)),
                 }
             }
-            sa_base::__INTERN_764 | sa_base::__INTERN_606 => {
+            sa_base::__INTERN_791 | sa_base::__INTERN_635 => {
                 let key = to_int64(&self.need(name, args, 0)?);
                 let existing = match self.modstate.get(&key) {
                     Some(id) => Some(*id),
                     None => None,
                 };
                 if existing.is_none() && self.modstate.len() >= 64 {
-                    if name == sa_base::__INTERN_606 {
+                    if name == sa_base::__INTERN_635 {
                         return Ok(null_ptr());
                     }
                     return Ok(TValue::VInt(5));
@@ -151,7 +151,7 @@ impl Interp {
                         id
                     }
                 };
-                if name == sa_base::__INTERN_606 {
+                if name == sa_base::__INTERN_635 {
                     Ok(TValue::VPtr(id, 0))
                 } else {
                     let v = to_int64(&self.need(name, args, 1)?);
@@ -161,8 +161,8 @@ impl Interp {
                     Ok(TValue::VInt(0))
                 }
             }
-            sa_base::__INTERN_295 => Ok(TValue::VInt(self.argv.len() as i64)),
-            sa_base::__INTERN_490 => {
+            sa_base::__INTERN_319 => Ok(TValue::VInt(self.argv.len() as i64)),
+            sa_base::__INTERN_514 => {
                 let idx = to_int64(&self.need(name, args, 0)?);
                 if idx < 0 || idx >= self.argv.len() as i64 {
                     Ok(null_ptr())
@@ -172,7 +172,7 @@ impl Interp {
                     self.intern_text(&data)
                 }
             }
-            sa_base::__INTERN_1528 => {
+            sa_base::__INTERN_941 => {
                 let v = to_int64(&self.need(name, args, 0)?);
                 let base = if args.len() > 1 {
                     to_int64(&args[1])
@@ -202,7 +202,7 @@ impl Interp {
                 };
                 Ok(self.fmt_new(s.into_bytes()))
             }
-            sa_base::__INTERN_1209 => {
+            sa_base::__INTERN_1223 => {
                 let v = to_float(&self.need(name, args, 0)?);
                 let prec = if args.len() > 1 {
                     to_int64(&args[1])
@@ -211,27 +211,27 @@ impl Interp {
                 };
                 Ok(self.fmt_new(fmt_f64_prec(v, prec).into_bytes()))
             }
-            sa_base::__INTERN_234 => {
+            sa_base::__INTERN_256 => {
                 let v = to_float(&self.need(name, args, 0)?);
                 Ok(self.fmt_new(f64_shortest_text(v).into_bytes()))
             }
-            sa_base::__INTERN_1419 => {
+            sa_base::__INTERN_1423 => {
                 let v = to_int64(&self.need(name, args, 0)?);
                 Ok(self.fmt_new(
-                    String::from(if v != 0 { sa_base::__INTERN_110 } else { sa_base::__INTERN_80 })
+                    String::from(if v != 0 { sa_base::__INTERN_124 } else { sa_base::__INTERN_93 })
                         .into_bytes()))
             }
-            sa_base::__INTERN_1319 => {
+            sa_base::__INTERN_1328 => {
                 let ptr = self.need(name, args, 0)?;
                 let len = to_int64(&self.need(name, args, 1)?);
                 let data = self.bytes_of_ptr(&ptr, len)?;
                 Ok(self.fmt_new(data))
             }
-            sa_base::__INTERN_1070 | sa_base::__INTERN_1071 | sa_base::__INTERN_689
-            | sa_base::__INTERN_82 | sa_base::__INTERN_597
-            | sa_base::__INTERN_897 => {
+            sa_base::__INTERN_1090 | sa_base::__INTERN_1091 | sa_base::__INTERN_719
+            | sa_base::__INTERN_95 | sa_base::__INTERN_626
+            | sa_base::__INTERN_921 => {
                 let text: Vec<u8> = match name {
-                    sa_base::__INTERN_1070 => {
+                    sa_base::__INTERN_1090 => {
                         let v = to_int64(&self.need(name, args, 0)?);
                         let base = if args.len() > 1 {
                             to_int64(&args[1])
@@ -244,7 +244,7 @@ impl Interp {
                             format!("{}", v).into_bytes()
                         }
                     }
-                    sa_base::__INTERN_1071 => {
+                    sa_base::__INTERN_1091 => {
                         let v = to_int64(&self.need(name, args, 0)?);
                         let base = if args.len() > 1 {
                             to_int64(&args[1])
@@ -257,7 +257,7 @@ impl Interp {
                             u64_text(v).into_bytes()
                         }
                     }
-                    sa_base::__INTERN_689 => {
+                    sa_base::__INTERN_719 => {
                         let v = to_float(&self.need(name, args, 0)?);
                         let prec = if args.len() > 1 {
                             to_int64(&args[1])
@@ -266,13 +266,13 @@ impl Interp {
                         };
                         fmt_f64_prec(v, prec).into_bytes()
                     }
-                    sa_base::__INTERN_82 => {
+                    sa_base::__INTERN_95 => {
                         let v = to_float(&self.need(name, args, 0)?);
                         f64_shortest_text(v).into_bytes()
                     }
-                    sa_base::__INTERN_597 => {
+                    sa_base::__INTERN_626 => {
                         let v = to_int64(&self.need(name, args, 0)?);
-                        String::from(if v != 0 { sa_base::__INTERN_110 } else { sa_base::__INTERN_80 })
+                        String::from(if v != 0 { sa_base::__INTERN_124 } else { sa_base::__INTERN_93 })
                             .into_bytes()
                     }
                     _ => {
@@ -282,8 +282,8 @@ impl Interp {
                     }
                 };
                 let (outv, capv, lenv) =
-                    if name == sa_base::__INTERN_597
-                        || name == sa_base::__INTERN_82 {
+                    if name == sa_base::__INTERN_626
+                        || name == sa_base::__INTERN_95 {
                         (self.need(name, args, 1)?,
                          self.need(name, args, 2)?,
                          self.need(name, args, 3)?)
@@ -315,22 +315,22 @@ impl Interp {
                 }
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_267 | sa_base::__INTERN_1315 => {
+            sa_base::__INTERN_128 | sa_base::__INTERN_1324 => {
                 let v = self.need(name, args, 0)?;
                 self.buffer_data_value(&v)
             }
-            sa_base::__INTERN_305 | sa_base::__INTERN_1378 => {
+            sa_base::__INTERN_144 | sa_base::__INTERN_1384 => {
                 let v = self.need(name, args, 0)?;
                 self.buffer_len_value(&v)
             }
-            sa_base::__INTERN_821 | sa_base::__INTERN_1316 => {
+            sa_base::__INTERN_290 | sa_base::__INTERN_1325 => {
                 let v = self.need(name, args, 0)?;
                 self.buffer_free_value(&v);
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_1450 => Ok(TValue::VInt(0)),
+            sa_base::__INTERN_1453 => Ok(TValue::VInt(0)),
             sa_base::__INTERN_1587 => Ok(TValue::VInt(0)),
-            sa_base::__INTERN_1148 => {
+            sa_base::__INTERN_1165 => {
                 let n = alloc_size_checked(
                     107, to_int64(&self.need(name, args, 0)?))?;
                 let id = self.next_block;
@@ -353,7 +353,7 @@ impl Interp {
                 }
                 Ok(TValue::VVoid)
             }
-            sa_base::__INTERN_774 | sa_base::__INTERN_1164 => {
+            sa_base::__INTERN_801 | sa_base::__INTERN_1181 => {
                 let p = self.need(name, args, 0)?;
                 let n = alloc_size_checked(
                     1704, to_int64(&self.need(name, args, 1)?))?;
@@ -414,8 +414,8 @@ impl Interp {
                 }
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_1199 => Ok(TValue::VInt(0)),
-            sa_base::__INTERN_1426 => {
+            sa_base::__INTERN_1213 => Ok(TValue::VInt(0)),
+            sa_base::__INTERN_1430 => {
                 let v = self.need(name, args, 0)?;
                 match &v {
                     TValue::VPtr(b, 0) if *b > 0 => {
@@ -438,7 +438,7 @@ impl Interp {
                 }
                 Ok(TValue::VVoid)
             }
-            sa_base::__INTERN_816 | sa_base::__INTERN_626 => {
+            sa_base::__INTERN_843 | sa_base::__INTERN_655 => {
                 let dv = self.need(name, args, 0)?;
                 let sv = self.need(name, args, 1)?;
                 let nv = to_int64(&self.need(name, args, 2)?);
@@ -455,10 +455,10 @@ impl Interp {
                         Ok(dv)
                     }
                     _ => Err(Flow::Runtime(String::from(
-                        sa_base::__INTERN_1456))),
+                        sa_base::__INTERN_1459))),
                 }
             }
-            sa_base::__INTERN_947 => {
+            sa_base::__INTERN_972 => {
                 let dv = self.need(name, args, 0)?;
                 let byte = (to_int64(&self.need(name, args, 1)?)
                     & 0xFF) as u8;
@@ -473,7 +473,7 @@ impl Interp {
                         Ok(dv)
                     }
                     _ => Err(Flow::Runtime(String::from(
-                        sa_base::__INTERN_1307))),
+                        sa_base::__INTERN_1317))),
                 }
             }
             sa_base::__INTERN_1710 => {
@@ -506,22 +506,22 @@ impl Interp {
                                 Ok(TValue::VInt(i as i64 - off))
                             }
                             None => Err(Flow::Panic(105, String::from(
-                                sa_base::__INTERN_1361))),
+                                sa_base::__INTERN_1367))),
                         }
                     }
                     _ => Err(Flow::Runtime(String::from(
                         "strlen expects a pointer"))),
                 }
             }
-            sa_base::__INTERN_1658 => Ok(TValue::VFloat(
+            sa_base::__INTERN_1659 => Ok(TValue::VFloat(
                 to_float(&self.need(name, args, 0)?).floor())),
             sa_base::__INTERN_1724 => Ok(TValue::VFloat(
                 to_float(&self.need(name, args, 0)?).ceil())),
-            sa_base::__INTERN_1329 => Ok(TValue::VFloat(
+            sa_base::__INTERN_1338 => Ok(TValue::VFloat(
                 to_float(&self.need(name, args, 0)?).sqrt())),
-            sa_base::__INTERN_1425 => Ok(TValue::VFloat(
+            sa_base::__INTERN_1429 => Ok(TValue::VFloat(
                 to_float(&self.need(name, args, 0)?).sin())),
-            sa_base::__INTERN_1422 => Ok(TValue::VFloat(
+            sa_base::__INTERN_1426 => Ok(TValue::VFloat(
                 to_float(&self.need(name, args, 0)?).cos())),
             sa_base::__INTERN_1795 => Ok(TValue::VFloat(
                 to_float(&self.need(name, args, 0)?).tan())),
@@ -531,12 +531,12 @@ impl Interp {
                 to_float(&self.need(name, args, 0)?).acos())),
             sa_base::__INTERN_1723 => Ok(TValue::VFloat(
                 to_float(&self.need(name, args, 0)?).atan())),
-            sa_base::__INTERN_1245 => {
+            sa_base::__INTERN_1258 => {
                 let y = to_float(&self.need(name, args, 0)?);
                 let x = to_float(&self.need(name, args, 1)?);
                 Ok(TValue::VFloat(y.atan2(x)))
             }
-            sa_base::__INTERN_1248 => {
+            sa_base::__INTERN_1261 => {
                 let x = to_float(&self.need(name, args, 0)?);
                 let y = to_float(&self.need(name, args, 1)?);
                 Ok(TValue::VFloat((x * x + y * y).sqrt()))
@@ -545,22 +545,22 @@ impl Interp {
                 to_float(&self.need(name, args, 0)?).sinh())),
             sa_base::__INTERN_1725 => Ok(TValue::VFloat(
                 to_float(&self.need(name, args, 0)?).cosh())),
-            sa_base::__INTERN_1330 => Ok(TValue::VFloat(
+            sa_base::__INTERN_1339 => Ok(TValue::VFloat(
                 to_float(&self.need(name, args, 0)?).tanh())),
-            sa_base::__INTERN_1423 => Ok(TValue::VFloat(
+            sa_base::__INTERN_1427 => Ok(TValue::VFloat(
                 to_float(&self.need(name, args, 0)?).exp())),
             sa_base::__INTERN_1794 => Ok(TValue::VFloat(
                 to_float(&self.need(name, args, 0)?).ln())),
-            sa_base::__INTERN_1659 => Ok(TValue::VFloat(
+            sa_base::__INTERN_1660 => Ok(TValue::VFloat(
                 to_float(&self.need(name, args, 0)?).log10())),
             sa_base::__INTERN_1726 => Ok(TValue::VFloat(
                 to_float(&self.need(name, args, 0)?).ln()
                     / 2.0f64.ln())),
-            sa_base::__INTERN_1246 => Ok(TValue::VFloat(
+            sa_base::__INTERN_1259 => Ok(TValue::VFloat(
                 to_float(&self.need(name, args, 0)?).exp_m1())),
-            sa_base::__INTERN_1660 => Ok(TValue::VFloat(
+            sa_base::__INTERN_1661 => Ok(TValue::VFloat(
                 to_float(&self.need(name, args, 0)?).ln_1p())),
-            sa_base::__INTERN_1424 => {
+            sa_base::__INTERN_1428 => {
                 let x = to_float(&self.need(name, args, 0)?);
                 let y = to_float(&self.need(name, args, 1)?);
                 Ok(TValue::VFloat(x.powf(y)))
@@ -586,17 +586,17 @@ impl Interp {
                     Err(Flow::Panic(code, String::from("assert_eq")))
                 }
             }
-            sa_base::__INTERN_890 => {
+            sa_base::__INTERN_915 => {
                 let v = to_int64(&self.need(name, args, 0)?);
                 Ok(TValue::VFallible(0, vec![TValue::VInt(v)]))
             }
-            sa_base::__INTERN_1266 => {
+            sa_base::__INTERN_1277 => {
                 let h = self.fs_next;
                 self.fs_next += 1;
                 self.bytes_buffers.insert(h, Vec::new());
                 Ok(TValue::VInt(h))
             }
-            sa_base::__INTERN_278 => {
+            sa_base::__INTERN_305 => {
                 let h = to_int64(&self.need(name, args, 0)?);
                 if !self.bytes_buffers.contains_key(&h) {
                     return Ok(TValue::VInt(2));
@@ -616,7 +616,7 @@ impl Interp {
                     Err(_) => Ok(TValue::VInt(1)),
                 }
             }
-            sa_base::__INTERN_156 => {
+            sa_base::__INTERN_172 => {
                 let h = to_int64(&self.need(name, args, 0)?);
                 if !self.bytes_buffers.contains_key(&h) {
                     return Ok(TValue::VInt(2));
@@ -626,7 +626,7 @@ impl Interp {
                 self.bytes_buffers.get_mut(&h).unwrap().push(byte);
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_1201 => {
+            sa_base::__INTERN_1215 => {
                 let h = to_int64(&self.need(name, args, 0)?);
                 match self.bytes_buffers.get(&h) {
                     Some(data) if !data.is_empty() => {
@@ -636,14 +636,14 @@ impl Interp {
                     _ => Ok(null_ptr()),
                 }
             }
-            sa_base::__INTERN_1265 => {
+            sa_base::__INTERN_1276 => {
                 let h = to_int64(&self.need(name, args, 0)?);
                 match self.bytes_buffers.get(&h) {
                     Some(data) => Ok(TValue::VInt(data.len() as i64)),
                     None => Ok(TValue::VInt(0)),
                 }
             }
-            sa_base::__INTERN_1151 => {
+            sa_base::__INTERN_1168 => {
                 let h = to_int64(&self.need(name, args, 0)?);
                 match self.bytes_buffers.get_mut(&h) {
                     Some(data) => {
@@ -653,7 +653,7 @@ impl Interp {
                     None => Ok(TValue::VInt(2)),
                 }
             }
-            sa_base::__INTERN_1202 => {
+            sa_base::__INTERN_1216 => {
                 let h = to_int64(&self.need(name, args, 0)?);
                 if self.bytes_buffers.contains_key(&h) {
                     self.bytes_buffers.remove(&h);
@@ -738,7 +738,7 @@ impl Interp {
             sa_base::__INTERN_2256 => Ok(TValue::VInt(1)),
             sa_base::__INTERN_2222 => Ok(TValue::VInt(2)),
             sa_base::__INTERN_2221 => Ok(TValue::VInt(3)),
-            sa_base::__INTERN_1421 | sa_base::__INTERN_1536 => {
+            sa_base::__INTERN_1425 | sa_base::__INTERN_1536 => {
                 let h = to_int64(&self.need(name, args, 0)?);
                 let ptr = self.need(name, args, 1)?;
                 let blen = to_int64(&self.need(name, args, 2)?);
@@ -756,7 +756,7 @@ impl Interp {
                             let _ = o.flush();
                         }
                     }
-                    if name == sa_base::__INTERN_1421 && args.len() > 3 {
+                    if name == sa_base::__INTERN_1425 && args.len() > 3 {
                         let out = args[3].clone();
                         self.mem_store(&out, PrimType::U64,
                                        &TValue::VInt(blen))?;
@@ -764,9 +764,9 @@ impl Interp {
                     Ok(TValue::VInt(0))
                 }
             }
-            sa_base::__INTERN_878 => Ok(TValue::VInt(self.last_errno)),
-            sa_base::__INTERN_803 | sa_base::__INTERN_727 | sa_base::__INTERN_1086
-            | sa_base::__INTERN_859 => {
+            sa_base::__INTERN_903 => Ok(TValue::VInt(self.last_errno)),
+            sa_base::__INTERN_829 | sa_base::__INTERN_755 | sa_base::__INTERN_1105
+            | sa_base::__INTERN_885 => {
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH);
                 let (secs, nanos) = match now {
@@ -774,12 +774,12 @@ impl Interp {
                     Err(_) => (0, 0),
                 };
                 Ok(TValue::VInt(match name {
-                    sa_base::__INTERN_803 => secs,
-                    sa_base::__INTERN_727 => secs * 1000 + nanos / 1000000,
+                    sa_base::__INTERN_829 => secs,
+                    sa_base::__INTERN_755 => secs * 1000 + nanos / 1000000,
                     _ => secs * 1000000000 + nanos,
                 }))
             }
-            sa_base::__INTERN_1014 => {
+            sa_base::__INTERN_1034 => {
                 let ms = to_int64(&self.need(name, args, 0)?);
                 if (ms as u64) > 18446744073709 {
                     Ok(self.finish_std(1))
@@ -791,7 +791,7 @@ impl Interp {
                     Ok(self.finish_std(0))
                 }
             }
-            sa_base::__INTERN_1015 => {
+            sa_base::__INTERN_1035 => {
                 let ns = to_int64(&self.need(name, args, 0)?);
                 if ns > 0 {
                     std::thread::sleep(

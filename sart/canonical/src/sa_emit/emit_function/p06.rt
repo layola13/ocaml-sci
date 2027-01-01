@@ -48,12 +48,12 @@ pub fn emit_alloc(ctx: &mut FnCtx, opts: &EmitOpts,
                 let l_bump = fresh_id(ctx);
                 load_op(ctx, sa_base::__INTERN_2086, &size, imm32);
                 emit(ctx, "    cmp r10, 128");
-                emit_fresh(ctx, sa_base::__INTERN_1138, sa_base::__INTERN_57, l_slow, "");
-                emit(ctx, sa_base::__INTERN_1235);
-                emit_fresh(ctx, sa_base::__INTERN_213, sa_base::__INTERN_57, l_slow, "");
+                emit_fresh(ctx, sa_base::__INTERN_1155, sa_base::__INTERN_65, l_slow, "");
+                emit(ctx, sa_base::__INTERN_1249);
+                emit_fresh(ctx, sa_base::__INTERN_233, sa_base::__INTERN_65, l_slow, "");
                 let l_cls64 = fresh_id(ctx);
                 emit(ctx, "    mov r11d, 32");
-                emit(ctx, sa_base::__INTERN_142);
+                emit(ctx, sa_base::__INTERN_161);
                 emit(ctx, "    cmp r10, 32");
                 emit_fresh(ctx, sa_base::__INTERN_1998, sa_base::__INTERN_2306, l_cls, "");
                 emit(ctx, "    mov r11d, 64");
@@ -68,156 +68,156 @@ pub fn emit_alloc(ctx: &mut FnCtx, opts: &EmitOpts,
                     emit(ctx, "    lea r8, [rip + sa_heap_freelist]");
                     emit(ctx, "    mov rax, qword ptr [r8+rsi*8]");
                     emit(ctx, sa_base::__INTERN_12);
-                    emit_fresh(ctx, sa_base::__INTERN_2101, sa_base::__INTERN_1513, l_bump, "");
+                    emit_fresh(ctx, sa_base::__INTERN_2101, sa_base::__INTERN_1514, l_bump, "");
                     emit(ctx, sa_base::__INTERN_2005);
-                    emit_fresh(ctx, sa_base::__INTERN_1999, sa_base::__INTERN_57, l_slow, "");
+                    emit_fresh(ctx, sa_base::__INTERN_1999, sa_base::__INTERN_65, l_slow, "");
                     emit(ctx, sa_base::__INTERN_24);
-                    emit(ctx, sa_base::__INTERN_1139);
+                    emit(ctx, sa_base::__INTERN_1156);
                     emit(ctx, sa_base::__INTERN_1992);
-                    emit_fresh(ctx, sa_base::__INTERN_1578, sa_base::__INTERN_57, l_slow, "");
-                    emit(ctx, sa_base::__INTERN_1062);
+                    emit_fresh(ctx, sa_base::__INTERN_1578, sa_base::__INTERN_65, l_slow, "");
+                    emit(ctx, sa_base::__INTERN_1082);
                     emit(ctx, sa_base::__INTERN_1986);
                     emit(ctx, "    lea r8, [rax+r11]");
                     emit(ctx, sa_base::__INTERN_2048);
-                    emit_fresh(ctx, sa_base::__INTERN_1138, sa_base::__INTERN_57, l_slow, "");
-                    emit(ctx, sa_base::__INTERN_674);
-                    emit(ctx, sa_base::__INTERN_1065);
-                    emit(ctx, sa_base::__INTERN_589);
-                    emit(ctx, sa_base::__INTERN_65);
+                    emit_fresh(ctx, sa_base::__INTERN_1155, sa_base::__INTERN_65, l_slow, "");
+                    emit(ctx, sa_base::__INTERN_704);
+                    emit(ctx, sa_base::__INTERN_1085);
+                    emit(ctx, sa_base::__INTERN_616);
+                    emit(ctx, sa_base::__INTERN_75);
                     emit(ctx, "    lea rcx, [rsi+65]");
                     emit(ctx, "    cmp byte ptr [r9+r8], cl");
-                    emit_fresh(ctx, sa_base::__INTERN_213, sa_base::__INTERN_57, l_slow, "");
-                    emit(ctx, sa_base::__INTERN_1511);
+                    emit_fresh(ctx, sa_base::__INTERN_233, sa_base::__INTERN_65, l_slow, "");
+                    emit(ctx, sa_base::__INTERN_1512);
                     emit(ctx, sa_base::__INTERN_1580);
                     emit(ctx, sa_base::__INTERN_2108);
                     emit(ctx, sa_base::__INTERN_1755);
-                    emit_fresh(ctx, sa_base::__INTERN_213, sa_base::__INTERN_57, l_slow, "");
+                    emit_fresh(ctx, sa_base::__INTERN_233, sa_base::__INTERN_65, l_slow, "");
                     emit(ctx, "    cmp r8d, r11d");
-                    emit_fresh(ctx, sa_base::__INTERN_213, sa_base::__INTERN_57, l_slow, "");
+                    emit_fresh(ctx, sa_base::__INTERN_233, sa_base::__INTERN_65, l_slow, "");
                     emit(ctx, sa_base::__INTERN_1581);
-                    emit(ctx, sa_base::__INTERN_141);
+                    emit(ctx, sa_base::__INTERN_160);
                     emit(ctx, sa_base::__INTERN_2063);
                     emit(ctx, sa_base::__INTERN_2007);
                     emit(ctx, "    lea r9, [rip + sa_heap_freelist]");
                     emit(ctx, "    mov qword ptr [r9+rsi*8], rcx");
                     emit(ctx, sa_base::__INTERN_24);
-                    emit(ctx, sa_base::__INTERN_674);
-                    emit(ctx, sa_base::__INTERN_1065);
-                    emit(ctx, sa_base::__INTERN_589);
-                    emit(ctx, sa_base::__INTERN_65);
+                    emit(ctx, sa_base::__INTERN_704);
+                    emit(ctx, sa_base::__INTERN_1085);
+                    emit(ctx, sa_base::__INTERN_616);
+                    emit(ctx, sa_base::__INTERN_75);
                     emit(ctx, sa_base::__INTERN_1857);
                     emit(ctx, "    mov byte ptr [r9+r8], cl");
-                    emit(ctx, sa_base::__INTERN_1493);
+                    emit(ctx, sa_base::__INTERN_1494);
                     emit(ctx, sa_base::__INTERN_2060);
-                    emit(ctx, sa_base::__INTERN_243);
-                    emit(ctx, sa_base::__INTERN_1509);
+                    emit(ctx, sa_base::__INTERN_265);
+                    emit(ctx, sa_base::__INTERN_1510);
                     alloc_zero_dyn(ctx, opts, loop_bonus, lo, n_insts, idx, nozero);
-                    emit_fresh(ctx, sa_base::__INTERN_90, sa_base::__INTERN_680, l_done, "");
-                    emit_fresh(ctx, "", sa_base::__INTERN_1513, l_bump, ":");
+                    emit_fresh(ctx, sa_base::__INTERN_104, sa_base::__INTERN_710, l_done, "");
+                    emit_fresh(ctx, "", sa_base::__INTERN_1514, l_bump, ":");
                 }
-                emit(ctx, sa_base::__INTERN_1061);
-                emit(ctx, sa_base::__INTERN_1056);
+                emit(ctx, sa_base::__INTERN_1081);
+                emit(ctx, sa_base::__INTERN_1076);
                 emit(ctx, sa_base::__INTERN_1989);
-                emit(ctx, sa_base::__INTERN_1139);
+                emit(ctx, sa_base::__INTERN_1156);
                 emit(ctx, "    add rdx, r11");
                 alloc_heap_cmp(ctx, opts);
-                emit_fresh(ctx, sa_base::__INTERN_1138, sa_base::__INTERN_57, l_slow, "");
-                emit(ctx, sa_base::__INTERN_1059);
+                emit_fresh(ctx, sa_base::__INTERN_1155, sa_base::__INTERN_65, l_slow, "");
+                emit(ctx, sa_base::__INTERN_1079);
                 emit(ctx, sa_base::__INTERN_1579);
-                emit(ctx, sa_base::__INTERN_1674);
-                emit(ctx, sa_base::__INTERN_1060);
-                emit(ctx, sa_base::__INTERN_589);
-                emit(ctx, sa_base::__INTERN_65);
+                emit(ctx, sa_base::__INTERN_1675);
+                emit(ctx, sa_base::__INTERN_1080);
+                emit(ctx, sa_base::__INTERN_616);
+                emit(ctx, sa_base::__INTERN_75);
                 emit(ctx, sa_base::__INTERN_1857);
                 emit(ctx, "    mov byte ptr [r9+r8+1], cl");
-                emit(ctx, sa_base::__INTERN_1493);
+                emit(ctx, sa_base::__INTERN_1494);
                 emit(ctx, sa_base::__INTERN_2060);
-                emit(ctx, sa_base::__INTERN_243);
-                emit(ctx, sa_base::__INTERN_1509);
+                emit(ctx, sa_base::__INTERN_265);
+                emit(ctx, sa_base::__INTERN_1510);
                 alloc_zero_dyn(ctx, opts, loop_bonus, lo, n_insts, idx, nozero);
-                emit_fresh(ctx, sa_base::__INTERN_90, sa_base::__INTERN_680, l_done, "");
-                emit_fresh(ctx, "", sa_base::__INTERN_57, l_slow, ":");
+                emit_fresh(ctx, sa_base::__INTERN_104, sa_base::__INTERN_710, l_done, "");
+                emit_fresh(ctx, "", sa_base::__INTERN_65, l_slow, ":");
             } else if bump_kind == 2 {
                 let l_slow = fresh_id(ctx);
                 let l_bump = fresh_id(ctx);
-                emit(ctx, sa_base::__INTERN_1235);
-                emit_fresh(ctx, sa_base::__INTERN_213, sa_base::__INTERN_57, l_slow, "");
+                emit(ctx, sa_base::__INTERN_1249);
+                emit_fresh(ctx, sa_base::__INTERN_233, sa_base::__INTERN_65, l_slow, "");
                 if !arena {
                     emit_imm_sfx(ctx,
                         "    mov rax, qword ptr [rip + sa_heap_freelist+",
                         bidx * 8, "]");
                     emit(ctx, sa_base::__INTERN_12);
-                    emit_fresh(ctx, sa_base::__INTERN_2101, sa_base::__INTERN_1513, l_bump, "");
+                    emit_fresh(ctx, sa_base::__INTERN_2101, sa_base::__INTERN_1514, l_bump, "");
                     emit(ctx, sa_base::__INTERN_2005);
-                    emit_fresh(ctx, sa_base::__INTERN_1999, sa_base::__INTERN_57, l_slow, "");
+                    emit_fresh(ctx, sa_base::__INTERN_1999, sa_base::__INTERN_65, l_slow, "");
                     emit(ctx, sa_base::__INTERN_24);
-                    emit(ctx, sa_base::__INTERN_1139);
+                    emit(ctx, sa_base::__INTERN_1156);
                     emit(ctx, sa_base::__INTERN_1992);
-                    emit_fresh(ctx, sa_base::__INTERN_1578, sa_base::__INTERN_57, l_slow, "");
-                    emit(ctx, sa_base::__INTERN_1062);
+                    emit_fresh(ctx, sa_base::__INTERN_1578, sa_base::__INTERN_65, l_slow, "");
+                    emit(ctx, sa_base::__INTERN_1082);
                     emit(ctx, sa_base::__INTERN_1986);
                     emit_imm_sfx(ctx, sa_base::__INTERN_1972, bcls, "]");
                     emit(ctx, sa_base::__INTERN_2048);
-                    emit_fresh(ctx, sa_base::__INTERN_1138, sa_base::__INTERN_57, l_slow, "");
-                    emit(ctx, sa_base::__INTERN_674);
-                    emit(ctx, sa_base::__INTERN_1065);
-                    emit(ctx, sa_base::__INTERN_589);
-                    emit(ctx, sa_base::__INTERN_65);
+                    emit_fresh(ctx, sa_base::__INTERN_1155, sa_base::__INTERN_65, l_slow, "");
+                    emit(ctx, sa_base::__INTERN_704);
+                    emit(ctx, sa_base::__INTERN_1085);
+                    emit(ctx, sa_base::__INTERN_616);
+                    emit(ctx, sa_base::__INTERN_75);
                     emit_imm_sfx(ctx, "    cmp byte ptr [r9+r8], ", 65 + bidx, "");
-                    emit_fresh(ctx, sa_base::__INTERN_213, sa_base::__INTERN_57, l_slow, "");
-                    emit(ctx, sa_base::__INTERN_1511);
+                    emit_fresh(ctx, sa_base::__INTERN_233, sa_base::__INTERN_65, l_slow, "");
+                    emit(ctx, sa_base::__INTERN_1512);
                     emit(ctx, sa_base::__INTERN_1580);
                     emit(ctx, sa_base::__INTERN_2108);
                     emit(ctx, sa_base::__INTERN_1755);
-                    emit_fresh(ctx, sa_base::__INTERN_213, sa_base::__INTERN_57, l_slow, "");
+                    emit_fresh(ctx, sa_base::__INTERN_233, sa_base::__INTERN_65, l_slow, "");
                     emit_imm_sfx(ctx, "    cmp r8d, ", bcls, "");
-                    emit_fresh(ctx, sa_base::__INTERN_213, sa_base::__INTERN_57, l_slow, "");
+                    emit_fresh(ctx, sa_base::__INTERN_233, sa_base::__INTERN_65, l_slow, "");
                     emit(ctx, sa_base::__INTERN_1581);
-                    emit(ctx, sa_base::__INTERN_141);
+                    emit(ctx, sa_base::__INTERN_160);
                     emit(ctx, sa_base::__INTERN_2063);
                     emit(ctx, sa_base::__INTERN_2007);
                     emit_imm_sfx(ctx,
                         "    mov qword ptr [rip + sa_heap_freelist+",
                         bidx * 8, "], rcx");
                     emit(ctx, sa_base::__INTERN_24);
-                    emit(ctx, sa_base::__INTERN_674);
-                    emit(ctx, sa_base::__INTERN_1065);
-                    emit(ctx, sa_base::__INTERN_589);
-                    emit(ctx, sa_base::__INTERN_65);
+                    emit(ctx, sa_base::__INTERN_704);
+                    emit(ctx, sa_base::__INTERN_1085);
+                    emit(ctx, sa_base::__INTERN_616);
+                    emit(ctx, sa_base::__INTERN_75);
                     emit_imm_sfx(ctx, "    mov byte ptr [r9+r8], ", bidx + 1, "");
                     emit(ctx, &format!("    mov rcx, 0xA110C001{:08x}", bcls));
-                    emit(ctx, sa_base::__INTERN_243);
+                    emit(ctx, sa_base::__INTERN_265);
                     emit_imm_sfx(ctx, sa_base::__INTERN_1625, bn, "");
                     alloc_zero_fixed(ctx, opts, loop_bonus, lo, n_insts, idx,
                                      nozero, bcls);
-                    emit_fresh(ctx, sa_base::__INTERN_90, sa_base::__INTERN_680, l_done, "");
-                    emit_fresh(ctx, "", sa_base::__INTERN_1513, l_bump, ":");
+                    emit_fresh(ctx, sa_base::__INTERN_104, sa_base::__INTERN_710, l_done, "");
+                    emit_fresh(ctx, "", sa_base::__INTERN_1514, l_bump, ":");
                 }
-                emit(ctx, sa_base::__INTERN_1061);
-                emit(ctx, sa_base::__INTERN_1056);
+                emit(ctx, sa_base::__INTERN_1081);
+                emit(ctx, sa_base::__INTERN_1076);
                 emit(ctx, sa_base::__INTERN_1989);
                 emit_imm_sfx(ctx, "    lea rdx, [rcx+", 16 + bcls, "]");
                 alloc_heap_cmp(ctx, opts);
-                emit_fresh(ctx, sa_base::__INTERN_1138, sa_base::__INTERN_57, l_slow, "");
-                emit(ctx, sa_base::__INTERN_1059);
+                emit_fresh(ctx, sa_base::__INTERN_1155, sa_base::__INTERN_65, l_slow, "");
+                emit(ctx, sa_base::__INTERN_1079);
                 emit(ctx, sa_base::__INTERN_1579);
-                emit(ctx, sa_base::__INTERN_1674);
-                emit(ctx, sa_base::__INTERN_1060);
-                emit(ctx, sa_base::__INTERN_589);
-                emit(ctx, sa_base::__INTERN_65);
+                emit(ctx, sa_base::__INTERN_1675);
+                emit(ctx, sa_base::__INTERN_1080);
+                emit(ctx, sa_base::__INTERN_616);
+                emit(ctx, sa_base::__INTERN_75);
                 emit_imm_sfx(ctx, "    mov byte ptr [r9+r8+1], ", bidx + 1, "");
                 emit(ctx, &format!("    mov rcx, 0xA110C001{:08x}", bcls));
-                emit(ctx, sa_base::__INTERN_243);
+                emit(ctx, sa_base::__INTERN_265);
                 emit_imm_sfx(ctx, sa_base::__INTERN_1625, bn, "");
                 alloc_zero_fixed(ctx, opts, loop_bonus, lo, n_insts, idx,
                                  nozero, bcls);
-                emit_fresh(ctx, sa_base::__INTERN_90, sa_base::__INTERN_680, l_done, "");
-                emit_fresh(ctx, "", sa_base::__INTERN_57, l_slow, ":");
+                emit_fresh(ctx, sa_base::__INTERN_104, sa_base::__INTERN_710, l_done, "");
+                emit_fresh(ctx, "", sa_base::__INTERN_65, l_slow, ":");
             }
-            load_op(ctx, sa_base::__INTERN_895, &size, imm32);
+            load_op(ctx, sa_base::__INTERN_919, &size, imm32);
             if (ctx.object_mode && opts.alloc_die_on) || ctx.alloc_outline != 0 {
                 let call = if ctx.alloc_outline != 0 {
-                    let mut s = String::from(sa_base::__INTERN_1057)
+                    let mut s = String::from(sa_base::__INTERN_1077)
                         + if ctx.object_mode { sa_base::__INTERN_2219 } else { ".Lsa" }
                         + "_alloc_outline";
                     match imm_of(&size) {
@@ -237,7 +237,7 @@ pub fn emit_alloc(ctx: &mut FnCtx, opts: &EmitOpts,
                     String::from("    call sa_heap_alloc_die")
                 };
                 emit(ctx, &call);
-                emit_fresh(ctx, "", sa_base::__INTERN_680, l_done, ":");
+                emit_fresh(ctx, "", sa_base::__INTERN_710, l_done, ":");
                 store_op(ctx, sa_base::__INTERN_17, &dst);
             } else {
                 emit(ctx, if nozero {
@@ -248,12 +248,12 @@ pub fn emit_alloc(ctx: &mut FnCtx, opts: &EmitOpts,
                 emit(ctx, sa_base::__INTERN_12);
                 let l_fail = fresh_id(ctx);
                 emit_fresh(ctx, sa_base::__INTERN_2101, sa_base::__INTERN_2272, l_fail, "");
-                emit_fresh(ctx, sa_base::__INTERN_90, sa_base::__INTERN_680, l_done, "");
+                emit_fresh(ctx, sa_base::__INTERN_104, sa_base::__INTERN_710, l_done, "");
                 emit_fresh(ctx, "", sa_base::__INTERN_2272, l_fail, ":");
                 emit(ctx, "    mov edi, 235");
                 emit(ctx, if ctx.object_mode { "    call sa_oom_die" }
                      else { "    call .Lsa_oom_die" });
-                emit_fresh(ctx, "", sa_base::__INTERN_680, l_done, ":");
+                emit_fresh(ctx, "", sa_base::__INTERN_710, l_done, ":");
                 store_op(ctx, sa_base::__INTERN_17, &dst);
             }
         }
@@ -326,7 +326,7 @@ pub fn emit_alloc(ctx: &mut FnCtx, opts: &EmitOpts,
                             k += 1;
                         }
                     } else {
-                        emit(ctx, sa_base::__INTERN_140);
+                        emit(ctx, sa_base::__INTERN_159);
                         emit_imm(ctx, sa_base::__INTERN_2147, sz / 8);
                         emit(ctx, sa_base::__INTERN_6);
                         emit(ctx, sa_base::__INTERN_1652);
@@ -354,32 +354,32 @@ pub fn emit_alloc(ctx: &mut FnCtx, opts: &EmitOpts,
                             emit_fresh(ctx, sa_base::__INTERN_1999, "stk_nz", l_nz, "");
                             emit(ctx, "    mov eax, 16");
                             emit_fresh(ctx, "", "stk_nz", l_nz, ":");
-                            emit(ctx, sa_base::__INTERN_214);
+                            emit(ctx, sa_base::__INTERN_234);
                         }
                     }
                     emit(ctx, &(String::from("    cmp rcx, ") + &cap_slot));
                     let l_grow = fresh_id(ctx);
-                    emit_fresh(ctx, sa_base::__INTERN_1138, sa_base::__INTERN_2397, l_grow, "");
-                    emit(ctx, &(String::from(sa_base::__INTERN_261) + &ptr_slot));
-                    emit(ctx, sa_base::__INTERN_140);
-                    emit(ctx, sa_base::__INTERN_141);
-                    emit(ctx, &(String::from(sa_base::__INTERN_178) + &cap_slot));
+                    emit_fresh(ctx, sa_base::__INTERN_1155, sa_base::__INTERN_2397, l_grow, "");
+                    emit(ctx, &(String::from(sa_base::__INTERN_283) + &ptr_slot));
+                    emit(ctx, sa_base::__INTERN_159);
+                    emit(ctx, sa_base::__INTERN_160);
+                    emit(ctx, &(String::from(sa_base::__INTERN_197) + &cap_slot));
                     emit(ctx, sa_base::__INTERN_6);
                     emit(ctx, sa_base::__INTERN_1582);
                     emit(ctx, sa_base::__INTERN_1652);
-                    emit(ctx, sa_base::__INTERN_81);
+                    emit(ctx, sa_base::__INTERN_94);
                     let l_done = fresh_id(ctx);
-                    emit_fresh(ctx, sa_base::__INTERN_90, sa_base::__INTERN_2396, l_done, "");
+                    emit_fresh(ctx, sa_base::__INTERN_104, sa_base::__INTERN_2396, l_done, "");
                     emit_fresh(ctx, "", sa_base::__INTERN_2397, l_grow, ":");
                     emit(ctx, "    sub rsp, rcx");
                     emit(ctx, &(String::from(sa_base::__INTERN_32) + &ptr_slot + ", rsp"));
                     emit(ctx, &(String::from(sa_base::__INTERN_32) + &cap_slot + sa_base::__INTERN_2264));
                     emit(ctx, "    mov rax, rsp");
-                    emit(ctx, sa_base::__INTERN_140);
-                    emit(ctx, sa_base::__INTERN_141);
+                    emit(ctx, sa_base::__INTERN_159);
+                    emit(ctx, sa_base::__INTERN_160);
                     emit(ctx, sa_base::__INTERN_6);
-                    emit(ctx, sa_base::__INTERN_1237);
-                    emit(ctx, sa_base::__INTERN_81);
+                    emit(ctx, sa_base::__INTERN_1251);
+                    emit(ctx, sa_base::__INTERN_94);
                     emit_fresh(ctx, "", sa_base::__INTERN_2396, l_done, ":");
                     store_op(ctx, sa_base::__INTERN_17, &dst);
                 }
@@ -395,7 +395,7 @@ pub fn alloc_need(skip: &Option<Vec<bool>>, k: i64) -> bool {
 // ---- emit_op (round3 thread2, op-only fns) ----
 pub static IMM32_MOV_ON: std::sync::LazyLock<bool> =
     std::sync::LazyLock::new(|| {
-        match std::env::var(sa_base::__INTERN_1697) {
+        match std::env::var(sa_base::__INTERN_1698) {
             Ok(v) => v == "1", Err(_) => false } });
 pub fn emit_error(msg: &str) -> ! {
     panic!("{}", msg)
@@ -438,7 +438,7 @@ pub fn trunc_op(ctx: &mut FnCtx, target_ty: Option<PrimType>) {
                 // AND r/m64,imm32 sign-extends: masks above 31 bits go
                 // through a register (rcx is dead at this point)
                 if prim_type_bits(t) >= 32 {
-                    emit_imm64(ctx, sa_base::__INTERN_178, mask_imm(t));
+                    emit_imm64(ctx, sa_base::__INTERN_197, mask_imm(t));
                     emit(ctx, sa_base::__INTERN_1988);
                 } else {
                     emit_imm64(ctx, sa_base::__INTERN_1646, mask_imm(t));
@@ -476,20 +476,20 @@ pub fn pow2_k(n: i64) -> Option<i64> {
 pub fn emit_and_mask(ctx: &mut FnCtx, reg: &str, k: i64) {
     let mask = (1i64 << k) - 1;
     if k < 32 {
-        emit_imm64_3(ctx, sa_base::__INTERN_1441, reg, sa_base::__INTERN_79, mask);
+        emit_imm64_3(ctx, sa_base::__INTERN_1444, reg, sa_base::__INTERN_92, mask);
     } else {
-        emit_imm64(ctx, sa_base::__INTERN_178, mask);
-        emit3(ctx, sa_base::__INTERN_1441, reg, sa_base::__INTERN_2264);
+        emit_imm64(ctx, sa_base::__INTERN_197, mask);
+        emit3(ctx, sa_base::__INTERN_1444, reg, sa_base::__INTERN_2264);
     }
 }
 
 pub fn binop_mnemonic(op: OpKind) -> &'static str {
     match op {
-        OpKind::Op_add => sa_base::__INTERN_944,
-        OpKind::Op_sub => sa_base::__INTERN_863,
+        OpKind::Op_add => sa_base::__INTERN_969,
+        OpKind::Op_sub => sa_base::__INTERN_889,
         OpKind::Op_mul => sa_base::__INTERN_2028,
-        OpKind::Op_and => sa_base::__INTERN_1146,
+        OpKind::Op_and => sa_base::__INTERN_1163,
         OpKind::Op_or => sa_base::__INTERN_1879,
-        _ => sa_base::__INTERN_1439,
+        _ => sa_base::__INTERN_1442,
     }
 }

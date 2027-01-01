@@ -466,10 +466,10 @@ impl Interp {
     pub fn dsc_ecdsa_verify_arm(&mut self, name: &str,
                             args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        let prehashed = name == sa_base::__INTERN_73
-            || name == sa_base::__INTERN_41;
-        let p384 = name == sa_base::__INTERN_123
-            || name == sa_base::__INTERN_41;
+        let prehashed = name == sa_base::__INTERN_88
+            || name == sa_base::__INTERN_44;
+        let p384 = name == sa_base::__INTERN_139
+            || name == sa_base::__INTERN_44;
         let out_i: usize = if prehashed { 3 } else { 4 };
         let sig_i: usize = if prehashed { 2 } else { 3 };
         let size: usize = if p384 { 48 } else { 32 };
@@ -640,7 +640,7 @@ impl Interp {
 
     pub fn dsc_aes_gcm_arm(&mut self, name: &str, args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        let encrypt = name == sa_base::__INTERN_817;
+        let encrypt = name == sa_base::__INTERN_844;
         let klen = self.dsc_ai(name, args, 1)?;
         let alen = self.dsc_ai(name, args, 4)?;
         let dlen = self.dsc_ai(name, args, 6)?;

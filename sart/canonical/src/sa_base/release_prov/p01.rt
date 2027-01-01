@@ -104,7 +104,7 @@ pub fn escape_value(escaped: &mut HashMap<String, bool>,
                 homes: &HashMap<String, bool>,
                 load_dsts: &HashMap<String, bool>, v: &Value) {
     match v {
-        Value::Reg(r) => escape(escaped, homes, load_dsts, r),
+        Value::Reg(r__id) => { let r = crate::syntax::name_str(*r__id); escape(escaped, homes, load_dsts, r) },
         _ => {}
     }
 }
@@ -227,7 +227,7 @@ pub fn extend(insts: &Vec<Instruction>, lo: i64, hi: i64,
                 escape_value(&mut escaped, &homes, &load_dsts, value);
             }
             Body::Cmpxchg { base, offset, expected, new_value,
-                            ty, .. } => {
+                            meta, .. } => { let ty_owned = crate::syntax::cmpxchg_ty(*meta); let ty = &ty_owned;
                 if homes.contains_key(base) {
                     let width = match ty {
                         Some(t) => prim_type_bytes(*t),
@@ -359,9 +359,9 @@ pub fn extend(insts: &Vec<Instruction>, lo: i64, hi: i64,
                     // overlap with [offset, offset+8)
                     if woffset >= offset - 7 && woffset < offset + 8 {
                         match &writes[wi].3 {
-                            Some(Value::Reg(r))
-                                if woffset == offset && width == 8 => {
-                                stored.push(r.clone());
+                            Some(Value::Reg(r__id))
+                                if woffset == offset && width == 8 => { let r = crate::syntax::name_str(*r__id); 
+                                stored.push(String::from(r));
                             }
                             Some(Value::Imm(0))
                             | Some(Value::Imm_u(0))

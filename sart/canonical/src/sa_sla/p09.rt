@@ -249,11 +249,11 @@ use std::collections::HashMap;
                     self.release_val(&recv);
                     o
                 }
-                sa_base::__INTERN_460 => {
+                sa_base::__INTERN_481 => {
                     if node.kids.len() == 1 {
                         let an = self.nodes[node.kids[0]
                             as usize].clone();
-                        if an.kind == K_VAR && an.s == sa_base::__INTERN_1303 {
+                        if an.kind == K_VAR && an.s == sa_base::__INTERN_1313 {
                             self.fail(nd, String::from(
                                 "cannot infer the payload type \
                                  of None (annotate the binding)"));
@@ -305,7 +305,7 @@ use std::collections::HashMap;
                     self.emit(&format!("{} = add 0, 0", r));
                     val(r, TY_VOID)
                 }
-                sa_base::__INTERN_1149 => {
+                sa_base::__INTERN_1166 => {
                     let ot = format!("Option<{}>", et);
                     let words = self.enum_words(&ot);
                     let alloc_w = if words < 16 { 16 }
@@ -416,7 +416,7 @@ use std::collections::HashMap;
             let is_opt = recv.ty == TY_OPTION;
             let args = tstr_args(&recv.sname);
             let pt = if args.is_empty() {
-                String::from(sa_base::__INTERN_547)
+                String::from(sa_base::__INTERN_572)
             } else { args[0].clone() };
             let pty = self.resolve_ty(ty_of_tstr(&pt), &pt);
             let tag = self.load_word(&recv.reg, 0, TY_I64);
@@ -548,7 +548,7 @@ use std::collections::HashMap;
                     self.fail(nd, format!(
                         "{} has no method '{}' in the sart \
                          build-sla subset",
-                        if is_opt { sa_base::__INTERN_1696 } else { sa_base::__INTERN_1933 },
+                        if is_opt { sa_base::__INTERN_1697 } else { sa_base::__INTERN_1933 },
                         node.s));
                     self.release_val(&tag);
                     let r = self.fresh();

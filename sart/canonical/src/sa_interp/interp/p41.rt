@@ -26,7 +26,7 @@ impl Interp {
         let iid = self.nhc_id;
         match name {
             // ---- config ----
-            sa_base::__INTERN_799 => {
+            sa_base::__INTERN_826 => {
                 if self.nhc_null(name, args, 0)? {
                     return Ok(TValue::VInt(-22));
                 }
@@ -45,7 +45,7 @@ impl Interp {
                 self.nhc_store(name, args, 0, PrimType::U64, h)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_746 => {
+            sa_base::__INTERN_774 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 if h != 0 {
                     let mut g = R8.lock();
@@ -53,7 +53,7 @@ impl Interp {
                 }
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_359 => {
+            sa_base::__INTERN_377 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let len = self.nhc_ai(name, args, 2)?;
                 let exists = {
@@ -85,7 +85,7 @@ impl Interp {
                 }
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_480 => {
+            sa_base::__INTERN_504 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let len = self.nhc_ai(name, args, 2)?;
                 let exists = {
@@ -110,7 +110,7 @@ impl Interp {
                 }
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_417 => {
+            sa_base::__INTERN_436 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let len = self.nhc_ai(name, args, 2)?;
                 let exists = {
@@ -135,8 +135,8 @@ impl Interp {
                 }
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_172
-            | sa_base::__INTERN_242 => {
+            sa_base::__INTERN_191
+            | sa_base::__INTERN_264 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let v = self.nhc_ai(name, args, 1)? != 0;
                 let mut g = R8.lock();
@@ -152,7 +152,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_621 => {
+            sa_base::__INTERN_650 => {
                 if self.nhc_null(name, args, 1)? {
                     return Ok(TValue::VInt(-22));
                 }
@@ -164,7 +164,7 @@ impl Interp {
                     Ok(TValue::VInt(-1))
                 }
             }
-            sa_base::__INTERN_745 => {
+            sa_base::__INTERN_773 => {
                 let len = self.nhc_ai(name, args, 1)?;
                 if len <= 0 || self.nhc_null(name, args, 0)? {
                     return Ok(TValue::VInt(-22));
@@ -190,16 +190,16 @@ impl Interp {
                 }
             }
             // ---- client connect family ----
-            sa_base::__INTERN_206
-            | sa_base::__INTERN_620
-            | sa_base::__INTERN_853
-            | sa_base::__INTERN_207
-            | sa_base::__INTERN_168 => {
+            sa_base::__INTERN_226
+            | sa_base::__INTERN_649
+            | sa_base::__INTERN_879
+            | sa_base::__INTERN_227
+            | sa_base::__INTERN_186 => {
                 let shaped = name.contains("shaped");
                 let start = name.ends_with("start_tls");
                 let out_i: usize = if shaped {
                     5
-                } else if name == sa_base::__INTERN_206 {
+                } else if name == sa_base::__INTERN_226 {
                     3
                 } else {
                     4
@@ -244,7 +244,7 @@ impl Interp {
                         Ok(e) => e,
                         Err(code) => return Ok(TValue::VInt(code)),
                     }
-                } else if name == sa_base::__INTERN_206 {
+                } else if name == sa_base::__INTERN_226 {
                     match r8_eff_from_config(
                         &host,
                         &R8TlsCfg {
@@ -339,8 +339,8 @@ impl Interp {
                 }
             }
             // ---- server ctx ----
-            sa_base::__INTERN_800
-            | sa_base::__INTERN_500 => {
+            sa_base::__INTERN_827
+            | sa_base::__INTERN_524 => {
                 let memory = name.ends_with("create_memory");
                 if self.nhc_null(name, args, 4)? {
                     return Ok(TValue::VInt(-22));
@@ -417,7 +417,7 @@ impl Interp {
                 self.nhc_store(name, args, 4, PrimType::U64, h)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_888 => {
+            sa_base::__INTERN_913 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 if h == 0 {
                     return Ok(TValue::VInt(0));
@@ -429,7 +429,7 @@ impl Interp {
                     None => Ok(TValue::VInt(-22)),
                 }
             }
-            sa_base::__INTERN_720 => {
+            sa_base::__INTERN_750 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let len = self.nhc_ai(name, args, 2)?;
                 let exists = {
@@ -465,7 +465,7 @@ impl Interp {
                 }
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_331 => {
+            sa_base::__INTERN_352 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let len = self.nhc_ai(name, args, 2)?;
                 let exists = {
@@ -523,7 +523,7 @@ impl Interp {
                 }
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_360 => {
+            sa_base::__INTERN_378 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let min_v = self.nhc_ai(name, args, 1)?;
                 let max_v = self.nhc_ai(name, args, 2)?;
@@ -544,7 +544,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1005 => {
+            sa_base::__INTERN_1027 => {
                 if self.nhc_null(name, args, 2)? {
                     return Ok(TValue::VInt(-22));
                 }
@@ -594,11 +594,11 @@ impl Interp {
                 }
             }
             // ---- read/write ----
-            sa_base::__INTERN_1127 | sa_base::__INTERN_1129
-            | sa_base::__INTERN_1128
-            | sa_base::__INTERN_1047
-            | sa_base::__INTERN_1051
-            | sa_base::__INTERN_1049 => {
+            sa_base::__INTERN_1144 | sa_base::__INTERN_1146
+            | sa_base::__INTERN_1145
+            | sa_base::__INTERN_1067
+            | sa_base::__INTERN_1071
+            | sa_base::__INTERN_1069 => {
                 let server = name.contains(sa_base::__INTERN_1749);
                 let write = name.ends_with("write");
                 if self.nhc_null(name, args, 3)? {
@@ -700,8 +700,8 @@ impl Interp {
                 }
             }
             // ---- close ----
-            sa_base::__INTERN_1046 | sa_base::__INTERN_1050
-            | sa_base::__INTERN_1048 => {
+            sa_base::__INTERN_1066 | sa_base::__INTERN_1070
+            | sa_base::__INTERN_1068 => {
                 let server = name.contains(sa_base::__INTERN_1749);
                 let h = self.nhc_ai(name, args, 0)?;
                 if h == 0 {
@@ -725,11 +725,11 @@ impl Interp {
                 }
             }
             // ---- negotiated / peer / session ----
-            sa_base::__INTERN_580
-            | sa_base::__INTERN_418
-            | sa_base::__INTERN_581
-            | sa_base::__INTERN_419
-            | sa_base::__INTERN_721 => {
+            sa_base::__INTERN_607
+            | sa_base::__INTERN_437
+            | sa_base::__INTERN_608
+            | sa_base::__INTERN_438
+            | sa_base::__INTERN_751 => {
                 if self.nhc_null(name, args, 1)? {
                     return Ok(TValue::VInt(-22));
                 }
@@ -753,11 +753,11 @@ impl Interp {
                 }
                 let (fam, text): (&str, Vec<u8>) =
                     if name.contains("peer") {
-                        (if server { sa_base::__INTERN_1233 }
+                        (if server { sa_base::__INTERN_1247 }
                          else { sa_base::__INTERN_1556 },
                          r8_peer_chain_json(&conn.peer_ders))
                     } else {
-                        (if server { sa_base::__INTERN_1233 }
+                        (if server { sa_base::__INTERN_1247 }
                          else { sa_base::__INTERN_1556 },
                          r8_negotiated_json(&conn, !server))
                     };
@@ -765,7 +765,7 @@ impl Interp {
                 self.nhc_store(name, args, 1, PrimType::U64, bh)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_391 => {
+            sa_base::__INTERN_408 => {
                 if self.nhc_null(name, args, 1)? {
                     return Ok(TValue::VInt(-22));
                 }
@@ -785,9 +785,9 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_854
-            | sa_base::__INTERN_537
-            | sa_base::__INTERN_855 => {
+            sa_base::__INTERN_880
+            | sa_base::__INTERN_562
+            | sa_base::__INTERN_881 => {
                 if self.nhc_null(name, args, 3)? {
                     return Ok(TValue::VInt(-22));
                 }
@@ -896,7 +896,7 @@ pub fn dsc_trim(a: &Vec<u8>) -> Vec<u8> {
 
 pub fn dsc_random(n: usize) -> Option<Vec<u8>> {
     let mut data: Vec<u8> = vec![0u8; n];
-    match std::fs::File::open(sa_base::__INTERN_1302) {
+    match std::fs::File::open(sa_base::__INTERN_1312) {
         Ok(mut f) => match f.read_exact(&mut data) {
             Ok(()) => Some(data),
             Err(_) => None,

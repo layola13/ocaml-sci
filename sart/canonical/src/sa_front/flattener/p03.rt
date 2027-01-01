@@ -99,7 +99,7 @@ pub fn parse_header(ctx: &mut Ctx, ln: &Line, entry: i64) -> FuncSig {
     let params_text = trim(&sub(&body, open_idx + 1, close));
     let tail0 = trim(&sub(&body, close + 1, slen(&body)));
     let (tail, fails_declared): (String, Option<i64>) =
-        if util::starts_with(&tail0, "fails ") || tail0 == sa_base::__INTERN_1519 {
+        if util::starts_with(&tail0, "fails ") || tail0 == sa_base::__INTERN_1520 {
             (String::new(),
              Some(parse_fails_list(&sub(&tail0, 5, slen(&tail0)),
                                    &sa_base::syntax::mem_file_of(ln.file), ln.lineno)))
@@ -132,13 +132,13 @@ pub fn parse_header(ctx: &mut Ctx, ln: &Line, entry: i64) -> FuncSig {
         } else {
             let rt0 = trim(&sub(&tail, 2, slen(&tail)));
             let rt_toks = util::split_ws(&rt0);
-            let rt = if rt_toks.len() == 3 && rt_toks[1] == sa_base::__INTERN_1519 {
+            let rt = if rt_toks.len() == 3 && rt_toks[1] == sa_base::__INTERN_1520 {
                 if !contract_fails_kinds_ok(&rt_toks[2]) {
                     trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                              &format!("invalid fails kinds '{}'", rt_toks[2]));
                 }
                 rt_toks[0].clone()
-            } else if rt_toks.iter().any(|x| x == sa_base::__INTERN_1519) {
+            } else if rt_toks.iter().any(|x| x == sa_base::__INTERN_1520) {
                 trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                          "malformed fails suffix in function header")
             } else { rt0 };
@@ -224,7 +224,7 @@ pub fn parse_move_value(ctx: &Ctx, vtext: &str, file: &str,
             trap_msg(Trap::Forbidden_syntax, file, lineno,
                      "store move value requires a register: ^reg");
         }
-        (true, Value::Reg(reg))
+        (true, Value::Reg(sa_base::syntax::name_intern(&reg)))
     } else {
         (false, value_of_text(ctx, vtext, file, lineno))
     }
@@ -239,7 +239,7 @@ pub fn parse_store_like(ctx: &Ctx, rhs: &str, file: &str, lineno: i64)
     }
     let base_tok = trim(&parts[0]);
     let (base, offset) = parse_base_offset(&base_tok, file, lineno);
-    let rest = join(sa_base::__INTERN_79, &util::drop(1, &parts));
+    let rest = join(sa_base::__INTERN_92, &util::drop(1, &parts));
     let toks = util::split_ws(&rest);
     let (vtoks, ty_opt) = split_as_type(&toks);
     let vtext = join(" ", &vtoks);
@@ -287,30 +287,30 @@ pub fn classify_assignment(ctx: &mut Ctx, ln: &Line, lhs: &str, rhs0: &str) {
     let dst = if first_word == sa_base::__INTERN_1591 {
         if lhs_names.is_empty() {
             trap_msg(Trap::Forbidden_syntax, &file, lineno,
-                     sa_base::__INTERN_1264)
+                     sa_base::__INTERN_1275)
         } else { lhs_names[0].clone() }
     } else if lhs_names.len() == 1 {
         lhs_names[0].clone()
     } else {
         trap_msg(Trap::Forbidden_syntax, &file, lineno,
-                 sa_base::__INTERN_1264)
+                 sa_base::__INTERN_1275)
     };
     let raw = ln.text.clone();
-    if first_word == sa_base::__INTERN_2077 || first_word == sa_base::__INTERN_1304 {
+    if first_word == sa_base::__INTERN_2077 || first_word == sa_base::__INTERN_1314 {
         let size = value_of_text(ctx, &rest_of_kw(&rhs, &first_word),
                                  &file, lineno);
         append_inst(ctx, ln, Body::Alloc {
             dst: dst, size: size, stack: false, arena: false,
-            nozero: first_word == sa_base::__INTERN_1304 }, &raw);
-    } else if first_word == sa_base::__INTERN_1408
-        || first_word == sa_base::__INTERN_459 {
+            nozero: first_word == sa_base::__INTERN_1314 }, &raw);
+    } else if first_word == sa_base::__INTERN_1412
+        || first_word == sa_base::__INTERN_480 {
         let size = value_of_text(ctx, &rest_of_kw(&rhs, &first_word),
                                  &file, lineno);
         append_inst(ctx, ln, Body::Alloc {
             dst: dst, size: size, stack: false, arena: true,
-            nozero: first_word == sa_base::__INTERN_459 }, &raw);
-    } else if first_word == sa_base::__INTERN_1134 {
-        let size = value_of_text(ctx, &rest_of_kw(&rhs, sa_base::__INTERN_1134),
+            nozero: first_word == sa_base::__INTERN_480 }, &raw);
+    } else if first_word == sa_base::__INTERN_1151 {
+        let size = value_of_text(ctx, &rest_of_kw(&rhs, sa_base::__INTERN_1151),
                                  &file, lineno);
         append_inst(ctx, ln, Body::Alloc {
             dst: dst, size: size, stack: true, arena: false,
@@ -329,27 +329,27 @@ pub fn classify_assignment(ctx: &mut Ctx, ln: &Line, lhs: &str, rhs0: &str) {
         append_inst(ctx, ln, Body::Load {
             dst: dst, base: base, offset: offset, ty: ty,
             is_take: is_take }, &raw);
-    } else if first_word == sa_base::__INTERN_1098 || first_word == sa_base::__INTERN_372 {
+    } else if first_word == sa_base::__INTERN_1117 || first_word == sa_base::__INTERN_389 {
         let (fnv, args, carried) = parse_call_rhs(ctx, &rhs, &file, lineno);
         match fnv {
-            Value::Reg(fname) => {
-                let body = if first_word == sa_base::__INTERN_372 {
+            Value::Reg(fname__id) => { let fname = sa_base::syntax::name_str(fname__id); 
+                let body = if first_word == sa_base::__INTERN_389 {
                     Body::Call_indirect { dst: Some(dst),
-                        fn_: Value::Reg(fname), args: args,
-                        carried_sig: carried }
+                        fn_: Value::Reg(sa_base::syntax::name_intern(fname)), args: args,
+                        carried_sig: sa_base::syntax::name_intern_opt(&carried) }
                 } else {
-                    Body::Call { dst: Some(dst), func: fname, args: args }
+                    Body::Call { dst: Some(dst), func: String::from(fname), args: args }
                 };
                 append_inst(ctx, ln, body, &raw);
             }
             other => {
                 append_inst(ctx, ln, Body::Call_indirect {
                     dst: Some(dst), fn_: other, args: args,
-                    carried_sig: carried }, &raw);
+                    carried_sig: sa_base::syntax::name_intern_opt(&carried) }, &raw);
             }
         }
-    } else if first_word == sa_base::__INTERN_1410 {
-        let rest = rest_of_kw(&rhs, sa_base::__INTERN_1410);
+    } else if first_word == sa_base::__INTERN_1414 {
+        let rest = rest_of_kw(&rhs, sa_base::__INTERN_1414);
         let toks0 = util::split_ws(&rest);
         let (toks1, ords1) = split_ordering_suffix(&toks0);
         let (btoks, ty_opt) = split_as_type(&toks1);
@@ -446,9 +446,9 @@ pub fn classify_assignment(ctx: &mut Ctx, ln: &Line, lhs: &str, rhs0: &str) {
                      "invalid cmpxchg ordering combination");
         }
         append_inst(ctx, ln, Body::Cmpxchg {
-            dst: dst2, ok: ok2, base: base, offset: offset,
-            expected: Box::new(expected), new_value: Box::new(new_value), ty: ty,
-            succ_ordering: succ, fail_ordering: fail }, &raw);
+            dst: dst2, ok: sa_base::syntax::name_intern_opt(&ok2), base: base, offset: offset,
+            expected: Box::new(expected), new_value: Box::new(new_value),
+            meta: sa_base::syntax::cmpxchg_meta(&ty, &succ, &fail) }, &raw);
     } else if first_word == sa_base::__INTERN_1841 {
         let rest = rest_of_kw(&rhs, sa_base::__INTERN_1841);
         let parts = util::split_top_level(&rest, b',');
@@ -498,10 +498,10 @@ pub fn classify_assignment(ctx: &mut Ctx, ln: &Line, lhs: &str, rhs0: &str) {
                      "? source must be a register");
         }
         append_inst(ctx, ln, Body::Try_op { dst: dst, src: src }, &raw);
-    } else if first_word == sa_base::__INTERN_1514 {
+    } else if first_word == sa_base::__INTERN_1515 {
         let toks = util::split_ws(&rhs);
-        let ok = toks.len() == 4 && toks[0] == sa_base::__INTERN_1514
-            && (toks[1] == sa_base::__INTERN_545 || toks[1] == sa_base::__INTERN_395)
+        let ok = toks.len() == 4 && toks[0] == sa_base::__INTERN_1515
+            && (toks[1] == sa_base::__INTERN_570 || toks[1] == sa_base::__INTERN_414)
             && toks[2] == sa_base::__INTERN_1708 && contract_ref_ok(&toks[3]);
         if !ok {
             trap_msg(Trap::Forbidden_syntax, &file, lineno,
@@ -509,11 +509,11 @@ pub fn classify_assignment(ctx: &mut Ctx, ln: &Line, lhs: &str, rhs0: &str) {
         }
         append_inst(ctx, ln, Body::Assign {
             dst: dst, src: Value::Imm(0) }, &raw);
-    } else if first_word == sa_base::__INTERN_1409 {
-        let src = trim(&rest_of_kw(&rhs, sa_base::__INTERN_1409));
+    } else if first_word == sa_base::__INTERN_1413 {
+        let src = trim(&rest_of_kw(&rhs, sa_base::__INTERN_1413));
         append_inst(ctx, ln, Body::Assume_safe { dst: dst, src: src }, &raw);
-    } else if first_word == sa_base::__INTERN_1241 {
-        let rest = rest_of_kw(&rhs, sa_base::__INTERN_1241);
+    } else if first_word == sa_base::__INTERN_1255 {
+        let rest = rest_of_kw(&rhs, sa_base::__INTERN_1255);
         let parts = util::split_top_level(&rest, b',');
         let src = trim(&parts[0]);
         let mut_ = parts.len() > 1 && trim(&parts[1]) == sa_base::__INTERN_2320;
@@ -600,7 +600,7 @@ pub fn classify_assignment(ctx: &mut Ctx, ln: &Line, lhs: &str, rhs0: &str) {
                     let a = value_of_text(ctx, &arg_toks[0], &file, lineno);
                     append_inst(ctx, ln, Body::Op {
                         dst: dst, op: op, a: a, b: None, c: None,
-                        target_ty: target_ty }, &raw);
+                        target_ty: sa_base::syntax::prim_ty_code(&target_ty) }, &raw);
                 } else if op_is_ternary(op) {
                     if arg_toks.len() < 3 {
                         // present operands parsed before arity trap (OCaml)
@@ -619,18 +619,18 @@ pub fn classify_assignment(ctx: &mut Ctx, ln: &Line, lhs: &str, rhs0: &str) {
                     let c = value_of_text(ctx, &arg_toks[2], &file, lineno);
                     append_inst(ctx, ln, Body::Op {
                         dst: dst, op: op, a: a, b: Some(b), c: Some(c),
-                        target_ty: target_ty }, &raw);
+                        target_ty: sa_base::syntax::prim_ty_code(&target_ty) }, &raw);
                 } else if arg_toks.len() >= 2 {
                     let a = value_of_text(ctx, &arg_toks[0], &file, lineno);
                     let b = value_of_text(ctx, &arg_toks[1], &file, lineno);
                     append_inst(ctx, ln, Body::Op {
                         dst: dst, op: op, a: a, b: Some(b), c: None,
-                        target_ty: target_ty }, &raw);
+                        target_ty: sa_base::syntax::prim_ty_code(&target_ty) }, &raw);
                 } else if arg_toks.len() == 1 {
                     let a = value_of_text(ctx, &arg_toks[0], &file, lineno);
                     append_inst(ctx, ln, Body::Op {
                         dst: dst, op: op, a: a, b: Some(Value::Imm(0)),
-                        c: None, target_ty: target_ty }, &raw);
+                        c: None, target_ty: sa_base::syntax::prim_ty_code(&target_ty) }, &raw);
                 } else {
                     trap_msg(Trap::Forbidden_syntax, &file, lineno,
                              &format!("op '{}' needs operands", first_word));
@@ -680,7 +680,7 @@ pub fn classify_direct(ctx: &mut Ctx, ln: &Line, t: &str) {
         }
         let (base, offset) =
             parse_base_offset(&trim(&parts[0]), &file, lineno);
-        let rest2 = join(sa_base::__INTERN_79, &util::drop(1, &parts));
+        let rest2 = join(sa_base::__INTERN_92, &util::drop(1, &parts));
         let toks0 = util::split_ws(&rest2);
         let (toks1, ords) = split_ordering_suffix(&toks0);
         let (vtoks, ty_opt) = split_as_type(&toks1);
@@ -693,7 +693,7 @@ pub fn classify_direct(ctx: &mut Ctx, ln: &Line, t: &str) {
         append_inst(ctx, ln, Body::Atomic_store {
             base: base, offset: offset, value: value,
             ordering: ordering_of(&ords), ty: ty, move_: move_ }, &raw);
-    } else if first_word == sa_base::__INTERN_1521 {
+    } else if first_word == sa_base::__INTERN_1522 {
         let label = util::sub_trimmed(t, 3, slen(t));
         if !util::is_ident(&label) {
             trap_msg(Trap::Forbidden_syntax, &file, lineno,
@@ -709,14 +709,14 @@ pub fn classify_direct(ctx: &mut Ctx, ln: &Line, t: &str) {
         match arrow_opt {
             None => {
                 trap_msg(Trap::Forbidden_syntax, &file, lineno,
-                    if is_null { sa_base::__INTERN_1136 }
+                    if is_null { sa_base::__INTERN_1153 }
                     else { sa_base::__INTERN_1590 });
             }
             Some(arrow) => {
                 let arrow_rest = trim(&arrow);
                 if !util::starts_with(&arrow_rest, ">") {
                     trap_msg(Trap::Forbidden_syntax, &file, lineno,
-                        if is_null { sa_base::__INTERN_1136 }
+                        if is_null { sa_base::__INTERN_1153 }
                         else { sa_base::__INTERN_1590 });
                 }
                 let labels_text =
@@ -741,17 +741,17 @@ pub fn classify_direct(ctx: &mut Ctx, ln: &Line, t: &str) {
                 }
             }
         }
-    } else if first_word == sa_base::__INTERN_1098 || first_word == sa_base::__INTERN_372 {
+    } else if first_word == sa_base::__INTERN_1117 || first_word == sa_base::__INTERN_389 {
         let (fnv, args, carried) = parse_call_rhs(ctx, t, &file, lineno);
         match fnv {
-            Value::Reg(fname) if first_word == sa_base::__INTERN_1098 => {
+            Value::Reg(fname__id) if first_word == sa_base::__INTERN_1117 => { let fname = sa_base::syntax::name_str(fname__id); 
                 append_inst(ctx, ln, Body::Call {
-                    dst: None, func: fname, args: args }, &raw);
+                    dst: None, func: String::from(fname), args: args }, &raw);
             }
             other => {
                 append_inst(ctx, ln, Body::Call_indirect {
                     dst: None, fn_: other, args: args,
-                    carried_sig: carried }, &raw);
+                    carried_sig: sa_base::syntax::name_intern_opt(&carried) }, &raw);
             }
         }
     } else if util::starts_with(t, "?") {
@@ -761,7 +761,7 @@ pub fn classify_direct(ctx: &mut Ctx, ln: &Line, t: &str) {
                      "bare ? requires a register");
         }
         append_inst(ctx, ln, Body::Try_bare(src), &raw);
-    } else if first_word == sa_base::__INTERN_684 || first_word == sa_base::__INTERN_1524 {
+    } else if first_word == sa_base::__INTERN_715 || first_word == sa_base::__INTERN_1525 {
         let rest = util::sub_trimmed(t, slen(&first_word), slen(t));
         if rest.is_empty() {
             append_inst(ctx, ln, Body::Return(None), &raw);
@@ -824,8 +824,8 @@ pub fn classify_direct(ctx: &mut Ctx, ln: &Line, t: &str) {
         append_inst(ctx, ln, Body::Transfer {
             container: parts[0].clone(),
             value_reg: parts[1].clone() }, &raw);
-    } else if first_word == sa_base::__INTERN_816 || first_word == sa_base::__INTERN_626
-        || first_word == sa_base::__INTERN_947 || first_word == "wipe" {
+    } else if first_word == sa_base::__INTERN_843 || first_word == sa_base::__INTERN_655
+        || first_word == sa_base::__INTERN_972 || first_word == "wipe" {
         let rest = util::sub_trimmed(t, slen(&first_word), slen(t));
         let parts = util::split_top_level_trimmed(&rest, b',');
         if first_word == "wipe" {
@@ -839,7 +839,7 @@ pub fn classify_direct(ctx: &mut Ctx, ln: &Line, t: &str) {
                 dst: d, val_byte: Value::Imm(0), n: n }, &raw);
         } else {
             if parts.len() != 3 {
-                if first_word == sa_base::__INTERN_947 {
+                if first_word == sa_base::__INTERN_972 {
                     trap_msg(Trap::Forbidden_syntax, &file, lineno,
                              "memset requires dst, val, n");
                 }
@@ -849,9 +849,9 @@ pub fn classify_direct(ctx: &mut Ctx, ln: &Line, t: &str) {
             let d = value_of_text(ctx, &parts[0], &file, lineno);
             let s = value_of_text(ctx, &parts[1], &file, lineno);
             let n = value_of_text(ctx, &parts[2], &file, lineno);
-            let body = if first_word == sa_base::__INTERN_816 {
+            let body = if first_word == sa_base::__INTERN_843 {
                 Body::Memcpy { dst: d, src: s, n: n }
-            } else if first_word == sa_base::__INTERN_626 {
+            } else if first_word == sa_base::__INTERN_655 {
                 Body::Memmove { dst: d, src: s, n: n }
             } else {
                 Body::Memset { dst: d, val_byte: s, n: n }
@@ -872,7 +872,7 @@ pub fn classify_direct(ctx: &mut Ctx, ln: &Line, t: &str) {
             what: first_word.clone(), operands: operands }, &raw);
     } else if t == sa_base::__INTERN_2195 {
         append_inst(ctx, ln, Body::Early_return, &raw);
-    } else if first_word == sa_base::__INTERN_1198 {
+    } else if first_word == sa_base::__INTERN_1212 {
         if !contract_line_ok(t) {
             trap_msg(Trap::Forbidden_syntax, &file, lineno,
                      &format!("malformed contract metadata line '{}'", t));

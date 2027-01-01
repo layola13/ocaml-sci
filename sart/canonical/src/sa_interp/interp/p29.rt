@@ -43,7 +43,7 @@ impl Interp {
                                   args: &Vec<TValue>)
         -> Result<TValue, Flow> {
         // same shape as std connect (host at 1,2 port 3)
-        self.nhc_udp_connect_arm(sa_base::__INTERN_575, args)
+        self.nhc_udp_connect_arm(sa_base::__INTERN_602, args)
     }
 
     pub fn nhc_udp_local_legacy_arm(&mut self, name: &str,
@@ -96,7 +96,7 @@ impl Interp {
             return Ok(TValue::VInt(-6));
         }
         let mut buf: Vec<u8> = vec![0u8; cap as usize];
-        let got = if name == sa_base::__INTERN_1081 {
+        let got = if name == sa_base::__INTERN_1101 {
             udp.peek(&mut buf)
         } else {
             udp.recv(&mut buf)
@@ -157,7 +157,7 @@ impl Interp {
             return Ok(TValue::VInt(-6));
         }
         let mut buf: Vec<u8> = vec![0u8; cap as usize];
-        let got = if name == sa_base::__INTERN_705 {
+        let got = if name == sa_base::__INTERN_735 {
             udp.peek_from(&mut buf)
         } else {
             udp.recv_from(&mut buf)

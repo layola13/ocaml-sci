@@ -59,7 +59,7 @@ impl Interp {
         -> Result<TValue, Flow> {
         let lh = self.nhc_ai(name, args, 0)?;
         self.nhc_store(name, args, 1, PrimType::U64, 0)?;
-        if name == sa_base::__INTERN_182 {
+        if name == sa_base::__INTERN_201 {
             self.nhc_store(name, args, 2, PrimType::U64, 0)?;
         }
         let listener = match self.nhc_listener_clone(lh) {
@@ -75,7 +75,7 @@ impl Interp {
                     g.streams.insert((self.nhc_id, h), stream);
                 }
                 self.nhc_store(name, args, 1, PrimType::U64, h)?;
-                if name == sa_base::__INTERN_182 {
+                if name == sa_base::__INTERN_201 {
                     let na = nhc_addr_of_sockaddr(&peer, "");
                     let ah = self.nhc_alloc_addr(na);
                     self.nhc_store(name, args, 2, PrimType::U64,
@@ -93,7 +93,7 @@ impl Interp {
         let h = self.nhc_ai(name, args, 0)?;
         self.nhc_store(name, args, 1, PrimType::U64, 0)?;
         let sa: Option<SocketAddr> = match name {
-            sa_base::__INTERN_190 => {
+            sa_base::__INTERN_208 => {
                 match self.nhc_listener_clone(h) {
                     Some(l) => match l.local_addr() {
                         Ok(a) => Some(a),
@@ -102,7 +102,7 @@ impl Interp {
                     None => return Ok(TValue::VInt(2)),
                 }
             }
-            sa_base::__INTERN_612 => {
+            sa_base::__INTERN_641 => {
                 match self.nhc_stream_clone(h) {
                     Some(s) => match s.local_addr() {
                         Ok(a) => Some(a),
@@ -111,7 +111,7 @@ impl Interp {
                     None => return Ok(TValue::VInt(2)),
                 }
             }
-            sa_base::__INTERN_660 => {
+            sa_base::__INTERN_690 => {
                 match self.nhc_stream_clone(h) {
                     Some(s) => match s.peer_addr() {
                         Ok(a) => Some(a),
@@ -120,7 +120,7 @@ impl Interp {
                     None => return Ok(TValue::VInt(2)),
                 }
             }
-            sa_base::__INTERN_927 => {
+            sa_base::__INTERN_952 => {
                 match self.nhc_udp_clone(h) {
                     Some(u) => match u.local_addr() {
                         Ok(a) => Some(a),
@@ -268,7 +268,7 @@ impl Interp {
             return Ok(TValue::VInt(6));
         }
         let mut buf: Vec<u8> = vec![0u8; cap as usize];
-        let got = if name == sa_base::__INTERN_385 {
+        let got = if name == sa_base::__INTERN_402 {
             stream.peek(&mut buf)
         } else {
             stream.read(&mut buf)
@@ -326,7 +326,7 @@ impl Interp {
             None => return Ok(TValue::VInt(2)),
         };
         let is_read =
-            name == sa_base::__INTERN_175;
+            name == sa_base::__INTERN_194;
         let mut total: i64 = 0;
         let mut i: i64 = 0;
         while i < count {
@@ -383,7 +383,7 @@ impl Interp {
         let ok = {
             let mut g = NHC.lock();
             match name {
-                sa_base::__INTERN_662 => {
+                sa_base::__INTERN_692 => {
                     match g.streams.get(&(self.nhc_id, h)) {
                         Some(s) => match s.try_clone() {
                             Ok(c) => {
@@ -396,7 +396,7 @@ impl Interp {
                         None => return Ok(TValue::VInt(2)),
                     }
                 }
-                sa_base::__INTERN_572 => {
+                sa_base::__INTERN_599 => {
                     match g.listeners.get(&(self.nhc_id, h)) {
                         Some(s) => match s.try_clone() {
                             Ok(c) => {
@@ -461,7 +461,7 @@ impl Interp {
                           args: &Vec<TValue>)
         -> Result<TValue, Flow> {
         let h = self.nhc_ai(name, args, 0)?;
-        if name == sa_base::__INTERN_614 {
+        if name == sa_base::__INTERN_643 {
             self.nhc_store(name, args, 1, PrimType::U64, 0)?;
             return Ok(TValue::VInt(0));
         }
@@ -595,7 +595,7 @@ impl Interp {
             Some(s) => s,
             None => return Ok(self.nhc_fallible(2, 0)),
         };
-        if name == sa_base::__INTERN_339 {
+        if name == sa_base::__INTERN_360 {
             let data = match self.nhc_bytes(name, args, 1, 2) {
                 Ok(v) => v,
                 Err(_) => return Ok(self.nhc_fallible(6, 0)),
@@ -644,7 +644,7 @@ impl Interp {
         -> Result<TValue, Flow> {
         let h = self.nhc_ai(name, args, 0)?;
         let mut g = NHC.lock();
-        let removed = if name == sa_base::__INTERN_1036 {
+        let removed = if name == sa_base::__INTERN_1056 {
             g.streams.remove(&(self.nhc_id, h)).is_some()
         } else {
             g.listeners.remove(&(self.nhc_id, h)).is_some()
@@ -664,7 +664,7 @@ impl Interp {
             Some(s) => s,
             None => return Ok(TValue::VInt(-2)),
         };
-        if name == sa_base::__INTERN_289 {
+        if name == sa_base::__INTERN_316 {
             let cap = self.nhc_ai(name, args, 2)?;
             if cap < 0 || cap > 67108864 {
                 return Ok(TValue::VInt(-6));
@@ -748,7 +748,7 @@ impl Interp {
             None => return Ok(TValue::VInt(2)),
         };
         let (na, out_idx) =
-            if name == sa_base::__INTERN_345 {
+            if name == sa_base::__INTERN_363 {
                 let ah = self.nhc_ai(name, args, 3)?;
                 match self.nhc_get_addr(ah) {
                     Some(a) => (a, 4usize),
@@ -796,7 +796,7 @@ impl Interp {
             return Ok(TValue::VInt(6));
         }
         let mut buf: Vec<u8> = vec![0u8; cap as usize];
-        let got = if name == sa_base::__INTERN_997 {
+        let got = if name == sa_base::__INTERN_1019 {
             udp.peek_from(&mut buf)
         } else {
             udp.recv_from(&mut buf)
@@ -827,7 +827,7 @@ impl Interp {
             Some(u) => u,
             None => return Ok(TValue::VInt(2)),
         };
-        let na = if name == sa_base::__INTERN_344 {
+        let na = if name == sa_base::__INTERN_362 {
             let ah = self.nhc_ai(name, args, 1)?;
             match self.nhc_get_addr(ah) {
                 Some(a) => a,
@@ -889,7 +889,7 @@ impl Interp {
             return Ok(TValue::VInt(6));
         }
         let mut buf: Vec<u8> = vec![0u8; cap as usize];
-        let got = if name == sa_base::__INTERN_1286 {
+        let got = if name == sa_base::__INTERN_1297 {
             udp.peek(&mut buf)
         } else {
             udp.recv(&mut buf)

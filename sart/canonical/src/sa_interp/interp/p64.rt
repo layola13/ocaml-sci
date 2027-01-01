@@ -218,13 +218,13 @@ impl Interp {
         -> Option<Result<TValue, Flow>> {
         let r = (|| -> Result<TValue, Flow> {
             match name {
-                sa_base::__INTERN_246
-                | sa_base::__INTERN_300
-                | sa_base::__INTERN_445 => {
+                sa_base::__INTERN_268
+                | sa_base::__INTERN_324
+                | sa_base::__INTERN_466 => {
                     let (proxy, out_idx): (Option<String>,
                                            usize) =
                         if name
-                            == sa_base::__INTERN_246
+                            == sa_base::__INTERN_268
                         {
                             if self.nhc_null(name, args, 1)?
                                 || self.nhc_null(
@@ -242,7 +242,7 @@ impl Interp {
                             }
                             (None, 3)
                         } else if name
-                            == sa_base::__INTERN_300
+                            == sa_base::__INTERN_324
                         {
                             if self.nhc_null(name, args, 1)?
                                 || self.nhc_null(
@@ -288,38 +288,38 @@ impl Interp {
                         .insert((self.nhc_id, h), proxy);
                     self.r10_out(name, args, out_idx, h, 0)
                 }
-                sa_base::__INTERN_301 => {
+                sa_base::__INTERN_325 => {
                     self.r10_req_new_joined(name, args)
                 }
-                sa_base::__INTERN_218
-                | sa_base::__INTERN_58
-                | sa_base::__INTERN_68
-                | sa_base::__INTERN_70
-                | sa_base::__INTERN_96 => {
+                sa_base::__INTERN_238
+                | sa_base::__INTERN_67
+                | sa_base::__INTERN_78
+                | sa_base::__INTERN_80
+                | sa_base::__INTERN_109 => {
                     self.r10_ws_connect_arm(name, args)
                 }
-                sa_base::__INTERN_1033
-                | sa_base::__INTERN_378 => {
+                sa_base::__INTERN_1053
+                | sa_base::__INTERN_396 => {
                     self.r10_ws_write_arm(name, args)
                 }
-                sa_base::__INTERN_1110
-                | sa_base::__INTERN_437 => {
+                sa_base::__INTERN_1127
+                | sa_base::__INTERN_456 => {
                     self.r10_ws_read_arm(name, args)
                 }
-                sa_base::__INTERN_436 => {
+                sa_base::__INTERN_455 => {
                     self.r10_ws_poll_arm(name, args)
                 }
-                sa_base::__INTERN_377 => {
+                sa_base::__INTERN_395 => {
                     self.r10_ws_close_arm(name, args)
                 }
-                sa_base::__INTERN_1109
-                | sa_base::__INTERN_435 => {
+                sa_base::__INTERN_1126
+                | sa_base::__INTERN_454 => {
                     let h = self.nhc_ai(name, args, 0)?;
                     let ws = R10.lock().ws
                         .remove(&(self.nhc_id, h));
                     match ws {
                         None => Ok(TValue::VInt(
-                            if name.ends_with(sa_base::__INTERN_458) {
+                            if name.ends_with(sa_base::__INTERN_479) {
                                 5
                             } else {
                                 2
@@ -464,7 +464,7 @@ impl Interp {
         let (url, headers, unix_path, out_idx, fail):
             (Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>,
              Option<Vec<u8>>, usize, i64) = match name {
-            sa_base::__INTERN_218 => {
+            sa_base::__INTERN_238 => {
                 let client = self.nhc_ai(name, args, 0)?;
                 let exists = NHC.lock().clients
                     .contains_key(&(self.nhc_id, client));
@@ -478,7 +478,7 @@ impl Interp {
                 (self.nhc_bytes(name, args, 1, 2)?,
                  Vec::new(), None, 3, 2)
             }
-            sa_base::__INTERN_58 => {
+            sa_base::__INTERN_67 => {
                 if self.nhc_null(name, args, 4)? {
                     return Ok(TValue::VInt(5));
                 }
@@ -493,7 +493,7 @@ impl Interp {
                 (self.nhc_bytes(name, args, 1, 2)?,
                  Vec::new(), None, 4, 6)
             }
-            sa_base::__INTERN_68 => {
+            sa_base::__INTERN_78 => {
                 if self.nhc_null(name, args, 6)? {
                     return Ok(TValue::VInt(5));
                 }
@@ -515,7 +515,7 @@ impl Interp {
                 (self.nhc_bytes(name, args, 3, 4)?,
                  Vec::new(), Some(sp), 6, 6)
             }
-            sa_base::__INTERN_70 => {
+            sa_base::__INTERN_80 => {
                 if self.nhc_null(name, args, 2)? {
                     return Ok(TValue::VInt(5));
                 }
@@ -566,7 +566,7 @@ impl Interp {
     pub fn r10_ws_write_arm(&mut self, name: &str,
                         args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        let v2 = name.ends_with(sa_base::__INTERN_458);
+        let v2 = name.ends_with(sa_base::__INTERN_479);
         if v2 {
             if self.nhc_null(name, args, 4)? {
                 return Ok(TValue::VInt(5));
@@ -630,7 +630,7 @@ impl Interp {
     pub fn r10_ws_read_arm(&mut self, name: &str,
                        args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        let v2 = name.ends_with(sa_base::__INTERN_458);
+        let v2 = name.ends_with(sa_base::__INTERN_479);
         let h = self.nhc_ai(name, args, 0)?;
         let exists = R10.lock().ws
             .contains_key(&(self.nhc_id, h));

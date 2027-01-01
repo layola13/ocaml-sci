@@ -26,7 +26,7 @@ impl Interp {
                 self.dsc_store(name, args, 0, PrimType::U32, 1)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_1470 => {
+            sa_base::__INTERN_1473 => {
                 if self.dsc_null(name, args, 9)? {
                     return Ok(TValue::VInt(-22));
                 }
@@ -643,10 +643,10 @@ impl Interp {
                                sh)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_1035
-            | sa_base::__INTERN_1115
-            | sa_base::__INTERN_1116
-            | sa_base::__INTERN_1114
+            sa_base::__INTERN_1055
+            | sa_base::__INTERN_1132
+            | sa_base::__INTERN_1133
+            | sa_base::__INTERN_1131
             | sa_base::__INTERN_1730 => {
                 let sh = self.dsc_ai(name, args, 0)?;
                 let idx = self.dsc_ai(name, args, 1)?;
@@ -665,14 +665,14 @@ impl Interp {
                     return Ok(TValue::VInt(-22));
                 }
                 let binding: Option<MyBind> = match name {
-                    sa_base::__INTERN_1035 => {
+                    sa_base::__INTERN_1055 => {
                         Some(MyBind::Null)
                     }
-                    sa_base::__INTERN_1115 => Some(MyBind::I64(
+                    sa_base::__INTERN_1132 => Some(MyBind::I64(
                         self.dsc_ai(name, args, 2)?)),
-                    sa_base::__INTERN_1116 => Some(MyBind::U64(
+                    sa_base::__INTERN_1133 => Some(MyBind::U64(
                         self.dsc_ai(name, args, 2)?)),
-                    sa_base::__INTERN_1114 => {
+                    sa_base::__INTERN_1131 => {
                         let raw = self.need(name, args, 2)?;
                         Some(MyBind::F64(to_float(&raw)))
                     }
@@ -695,7 +695,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1676 => {
+            sa_base::__INTERN_1677 => {
                 let sh = self.dsc_ai(name, args, 0)?;
                 let g = DSC.lock();
                 match g.my_stmts.get(&(iid, sh)) {
@@ -867,17 +867,17 @@ impl Interp {
                     None => Ok(TValue::VInt(0)),
                 }
             }
-            sa_base::__INTERN_1381 | sa_base::__INTERN_1113
+            sa_base::__INTERN_1387 | sa_base::__INTERN_1130
             | sa_base::__INTERN_1760 => {
                 let h = self.dsc_ai(name, args, 0)?;
                 let data = {
                     let g = DSC.lock();
                     match g.my_conns.get(&(iid, h)) {
                         Some((c, _)) => Some(
-                            if name == sa_base::__INTERN_1381 {
+                            if name == sa_base::__INTERN_1387 {
                                 c.sqlstate.clone()
                             } else if name
-                                == sa_base::__INTERN_1113 {
+                                == sa_base::__INTERN_1130 {
                                 c.errmsg.clone()
                             } else {
                                 c.version.clone()

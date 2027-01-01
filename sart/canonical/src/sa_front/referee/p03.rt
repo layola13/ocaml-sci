@@ -250,7 +250,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
         }
         pub fn add_value(&mut self, v: &Value) {
             match v {
-                Value::Reg(r) => self.add(r),
+                Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); self.add(r) },
                 _ => {}
             }
         }
@@ -283,11 +283,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
             match body {
                 Body::Release(r) => { released_names.insert(r.clone()); }
                 Body::Move_inst(r) => { released_names.insert(r.clone()); }
-                Body::Return(Some(Value::Reg(r))) => {
-                    released_names.insert(r.clone());
+                Body::Return(Some(Value::Reg(r__id))) => { let r = sa_base::syntax::name_str(*r__id); 
+                    released_names.insert(String::from(r));
                 }
-                Body::Assign { src: Value::Reg(r), .. } => {
-                    released_names.insert(r.clone());
+                Body::Assign { src: Value::Reg(r__id), .. } => { let r = sa_base::syntax::name_str(*r__id); 
+                    released_names.insert(String::from(r));
                 }
                 Body::Transfer { value_reg, .. } => {
                     released_names.insert(value_reg.clone());
@@ -297,8 +297,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                     while ai < args.len() {
                         if args[ai].acap == Cap::Move {
                             match &args[ai].aval {
-                                Value::Reg(r) => {
-                                    released_names.insert(r.clone());
+                                Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); 
+                                    released_names.insert(String::from(r));
                                 }
                                 _ => {}
                             }
@@ -373,8 +373,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                 }
                 Body::Cmpxchg { dst, ok, base, expected, new_value, .. } => {
                     col.add(dst);
-                    match ok {
-                        Some(o) => col.add(o),
+                    match sa_base::syntax::name_opt_str(*ok) { Some(o) => col.add(o),
                         None => {}
                     }
                     col.add_base(m, base);
@@ -498,7 +497,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
     // and in_states holds arena indices: aliasing = same index,
     // clone_state = new arena entry. Processing order unchanged.
     pub fn verify_func(module_: &Module,
-                       callees: &Vec<i64>,
+                       callees: &Vec<i32>,
                        synth: &Vec<(FuncSig, i64)>,
                        fsig: &FuncSig) -> i64 {
         let (lo, hi) = func_range(module_, fsig);
@@ -581,7 +580,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
             (Some(fi), Some((ui, ul))) => {
                 if fi <= *ui {
                     fail_at_label(module_, fsig, fi, Trap::Fallthrough_forbidden,
-                                  String::from(sa_base::__INTERN_750),
+                                  String::from(sa_base::__INTERN_778),
                                   "", None, None, None, None);
                 } else {
                     fail_at_label(module_, fsig, *ui, Trap::Forbidden_syntax,
@@ -591,7 +590,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
             }
             (Some(fi), None) => {
                 fail_at_label(module_, fsig, fi, Trap::Fallthrough_forbidden,
-                              String::from(sa_base::__INTERN_750),
+                              String::from(sa_base::__INTERN_778),
                               "", None, None, None, None);
             }
             (None, Some((ui, ul))) => {

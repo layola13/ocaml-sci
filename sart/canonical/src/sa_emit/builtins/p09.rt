@@ -1,802 +1,758 @@
-// sart round17 line5 regen: sa_emit::builtins piece 9/197
+// sart round17 line5 regen: sa_emit::builtins piece 9/13
 use super::*;
-    pub const T0089_1: &str = r#"# ---- sa_json writer + scanner/stream stubs ----
-# writer: [magic][ws][esc][nonport][str_arr][stack][depth][counts]
-#         [started][complete][pending][result][buf ptr][buf len][buf cap]
-.Ljw_unwrap:
-	test rdi, rdi
-	jz .Ljw_unwrap_bad
-	mov rax, 0x4a534f4e57524954
-	cmp [rdi], rax
-	jne .Ljw_unwrap_bad
-	cmp qword ptr [rdi+88], 0
-	jne .Ljw_unwrap_bad
-	mov rax, rdi
-	ret
-.Ljw_unwrap_bad:
-	xor eax, eax
-	ret
-.Ljw_reserve:
-	push rbx
-	push r12
-	push r13
-	mov rbx, rdi
-	mov r12, [rbx+104]
-	add r12, rsi
-	cmp r12, SA_HEAP_BYTES
-	ja .Ljw_res_fail
-	cmp r12, [rbx+112]
-	jbe .Ljw_res_done
-	mov r13, [rbx+112]
-	test r13, r13
-	jnz .Ljw_res_double
-	mov r13, 128
-.Ljw_res_double:
-	cmp r13, r12
-	jae .Ljw_res_alloc
-	add r13, r13
-	jmp .Ljw_res_double
-.Ljw_res_alloc:
-	mov rdi, r13
-	call .Ljson_alloc
-	test rax, rax
-	jz .Ljw_res_fail
-	push rax
-	xor ecx, ecx
-.Ljw_res_copy:
-	cmp rcx, [rbx+104]
-	jae .Ljw_res_store
-	mov rdx, [rbx+96]
-	movzx edx, byte ptr [rdx+rcx]
-	mov rax, [rsp]
-	mov [rax+rcx], dl
-	inc rcx
-	jmp .Ljw_res_copy
-.Ljw_res_store:
-	pop rax
-	mov rdi, [rbx+96]
-	mov [rbx+96], rax
-	mov [rbx+112], r13
-	call .Lsa_heap_free
-	jmp .Ljw_res_done
-.Ljw_res_fail:
-	mov qword ptr [rip + sa_json_out_err], 1
-.Ljw_res_done:
-	pop r13
-	pop r12
-	pop rbx
-	ret
-.Ljw_bytes:
-	push rbx
-	push r12
-	push r13
-	mov rbx, rdi
-	mov r12, rsi
-	mov r13, rdx
-	mov rsi, rdx
-	call .Ljw_reserve
-	cmp qword ptr [rip + sa_json_out_err], 0
-	jne .Ljw_bytes_done
-	xor ecx, ecx
-	mov rdx, [rbx+96]
-	add rdx, [rbx+104]
-.Ljw_bytes_loop:
-	cmp rcx, r13
-	jae .Ljw_bytes_store
-	movzx eax, byte ptr [r12+rcx]
-	mov [rdx+rcx], al
-	inc rcx
-	jmp .Ljw_bytes_loop
-.Ljw_bytes_store:
-	add [rbx+104], r13
-.Ljw_bytes_done:
-	pop r13
-	pop r12
-	pop rbx
-	ret
-.Ljw_char:
-	push rbx
-	push r12
-	mov rbx, rdi
-	mov r12d, esi
-	mov esi, 1
-	call .Ljw_reserve
-	cmp qword ptr [rip + sa_json_out_err], 0
-	jne .Ljw_char_done
-	mov rax, [rbx+96]
-	add rax, [rbx+104]
-	mov [rax], r12b
-	inc qword ptr [rbx+104]
-.Ljw_char_done:
-	pop r12
-	pop rbx
-	ret
-.Ljw_i64:
-	push rbx
-	push r12
-	sub rsp, 40
-	mov rbx, rdi
-	mov rax, rsi
-	lea r12, [rsp+32]
-	xor ecx, ecx
-	test rax, rax
-	jns .Ljw_i64_digits
-	mov ecx, 1
-	neg rax
-.Ljw_i64_digits:
-	mov r8, 10
-.Ljw_i64_loop:
-	xor edx, edx
-	div r8
-	add edx, 48
-	dec r12
-	mov [r12], dl
-	test rax, rax
-	jnz .Ljw_i64_loop
-	test ecx, ecx
-	jz .Ljw_i64_emit
-	dec r12
-	mov byte ptr [r12], 45
-.Ljw_i64_emit:
-	lea rdx, [rsp+32]
-	sub rdx, r12
-	mov rdi, rbx
-	mov rsi, r12
-	call .Ljw_bytes
-	add rsp, 40
-	pop r12
-	pop rbx
-	ret
-.Ljw_f64:
-	push rbx
-	push r12
-	sub rsp, 144
-	mov rbx, rdi
-	mov r12, rsi
-	mov rax, rsi
-	mov rcx, 0x7ff0000000000000
-	and rax, rcx
-	cmp rax, rcx
-	je .Ljw_f64_nonport
-	mov rdi, r12
-	lea r10, [rsp+8]
-	call .Lsa_f64_shortest_core
-	cmp r11, 2
-	jb .Ljw_f64_emit
-	lea rax, [r10+r11]
-	cmp byte ptr [rax-2], 46
-	jne .Ljw_f64_emit
-	cmp byte ptr [rax-1], 48
-	jne .Ljw_f64_emit
-	sub r11, 2
-.Ljw_f64_emit:
-	mov rdi, rbx
-	mov rsi, r10
-	mov rdx, r11
-	call .Ljw_bytes
-	jmp .Ljw_f64_done
-.Ljw_f64_nonport:
-	cmp qword ptr [rbx+24], 0
-	je .Ljw_f64_err
-	mov rdi, rbx
-	mov esi, 34
-	call .Ljw_char
-	mov rax, r12
-	mov rcx, 0x000fffffffffffff
-	and rax, rcx
-	jnz .Ljw_f64_nan
-	test r12, r12
-	js .Ljw_f64_neginf
-	sub rsp, 16
-	mov dword ptr [rsp], 0x00666e69
-	mov rdi, rbx
-	mov rsi, rsp
-	mov edx, 3
-	call .Ljw_bytes
-	add rsp, 16
-	jmp .Ljw_f64_quote
-.Ljw_f64_neginf:
-	sub rsp, 16
-	mov dword ptr [rsp], 0x666e692d
-	mov rdi, rbx
-	mov rsi, rsp
-	mov edx, 4
-	call .Ljw_bytes
-	add rsp, 16
-	jmp .Ljw_f64_quote
-.Ljw_f64_nan:
-	sub rsp, 16
-	mov dword ptr [rsp], 0x006e616e
-	mov rdi, rbx
-	mov rsi, rsp
-	mov edx, 3
-	call .Ljw_bytes
-	add rsp, 16
-.Ljw_f64_quote:
-	mov rdi, rbx
-	mov esi, 34
-	call .Ljw_char
-	jmp .Ljw_f64_done
-.Ljw_f64_err:
-	mov qword ptr [rip + sa_json_out_err], 1
-.Ljw_f64_done:
-	add rsp, 144
-	pop r12
-	pop rbx
-	ret
-.Ljw_hex4:
-	push rbx
-	push r12
-	push r13
-	mov rbx, rdi
-	mov r12, rsi
-	mov rdi, rbx
-	mov esi, 92
-	call .Ljw_char
-	mov rdi, rbx
-	mov esi, 117
-	call .Ljw_char
-	mov r13, 12
-.Ljw_hex_loop:
-	mov rax, r12
-	mov rcx, r13
-	shr rax, cl
-	and eax, 15
-	cmp eax, 9
-	jbe .Ljw_hex_digit
-	add eax, 87
-	jmp .Ljw_hex_put
-.Ljw_hex_digit:
-	add eax, 48
-.Ljw_hex_put:
-	mov rdi, rbx
-	mov esi, eax
-	call .Ljw_char
-	sub r13, 4
-	jns .Ljw_hex_loop
-	pop r13
-	pop r12
-	pop rbx
-	ret
-.Ljw_escape:
-	push rbx
-	push r12
-	push r13
-	push r14
-	mov rbx, rdi
-	mov r12, rsi
-	mov r13, rdx
-	mov esi, 34
-	call .Ljw_char
-	xor r14d, r14d
-.Ljw_esc_loop:
-	cmp r14, r13
-	jae .Ljw_esc_end
-	movzx eax, byte ptr [r12+r14]
-	cmp al, 34
-	je .Ljw_esc_quote
-	cmp al, 92
-	je .Ljw_esc_back
-	cmp al, 10
-	je .Ljw_esc_n
-	cmp al, 13
-	je .Ljw_esc_r
-	cmp al, 9
-	je .Ljw_esc_t
-	cmp al, 8
-	je .Ljw_esc_b
-	cmp al, 12
-	je .Ljw_esc_f
-	cmp al, 32
-	jb .Ljw_esc_u
-	cmp al, 128
-	jae .Ljw_esc_unicode
-	mov rdi, rbx
-	mov esi, eax
-	call .Ljw_char
-	jmp .Ljw_esc_next
-.Ljw_esc_quote:
-	mov rdi, rbx
-	mov esi, 92
-	call .Ljw_char
-	mov rdi, rbx
-	mov esi, 34
-	call .Ljw_char
-	jmp .Ljw_esc_next
-.Ljw_esc_back:
-	mov rdi, rbx
-	mov esi, 92
-	call .Ljw_char
-	mov rdi, rbx
-	mov esi, 92
-	call .Ljw_char
-	jmp .Ljw_esc_next
-.Ljw_esc_n:
-	mov rdi, rbx
-	mov esi, 92
-	call .Ljw_char
-	mov rdi, rbx
-	mov esi, 110
-	call .Ljw_char
-	jmp .Ljw_esc_next
-.Ljw_esc_r:
-	mov rdi, rbx
-	mov esi, 92
-	call .Ljw_char
-	mov rdi, rbx
-	mov esi, 114
-	call .Ljw_char
-	jmp .Ljw_esc_next
-.Ljw_esc_t:
-	mov rdi, rbx
-	mov esi, 92
-	call .Ljw_char
-	mov rdi, rbx
-	mov esi, 116
-	call .Ljw_char
-	jmp .Ljw_esc_next
-.Ljw_esc_b:
-	mov rdi, rbx
-	mov esi, 92
-	call .Ljw_char
-	mov rdi, rbx
-	mov esi, 98
-	call .Ljw_char
-	jmp .Ljw_esc_next
-.Ljw_esc_f:
-	mov rdi, rbx
-	mov esi, 92
-	call .Ljw_char
-	mov rdi, rbx
-	mov esi, 102
-	call .Ljw_char
-	jmp .Ljw_esc_next
-.Ljw_esc_u:
-	mov rdi, rbx
-	mov esi, eax
-	call .Ljw_hex4
-	jmp .Ljw_esc_next
-.Ljw_esc_unicode:
-	cmp qword ptr [rbx+16], 0
-	je .Ljw_esc_raw
-	cmp al, 240
-	jae .Ljw_esc_u4
-	cmp al, 224
-	jae .Ljw_esc_u3
-	cmp al, 192
-	jae .Ljw_esc_u2
-	jmp .Ljw_esc_bad
-.Ljw_esc_raw:
-	mov rdi, rbx
-	mov esi, eax
-	call .Ljw_char
-	jmp .Ljw_esc_next
-.Ljw_esc_u2:
-	lea rcx, [r14+1]
-	cmp rcx, r13
-	jae .Ljw_esc_bad
-	movzx edx, byte ptr [r12+rcx]
-	mov r8, rdx
-	and r8, 192
-	cmp r8, 128
-	jne .Ljw_esc_bad
-	and eax, 31
-	shl eax, 6
-	and edx, 63
-	or eax, edx
-	mov rdi, rbx
-	mov esi, eax
-	call .Ljw_hex4
-	add r14, 2
-	jmp .Ljw_esc_loop
-.Ljw_esc_u3:
-	lea rcx, [r14+2]
-	cmp rcx, r13
-	jae .Ljw_esc_bad
-	movzx edx, byte ptr [r12+r14+1]
-	mov r8, rdx
-	and r8, 192
-	cmp r8, 128
-	jne .Ljw_esc_bad
-	movzx r9d, byte ptr [r12+r14+2]
-	mov r8, r9
-	and r8, 192
-	cmp r8, 128
-	jne .Ljw_esc_bad
-	and eax, 15
-	shl eax, 12
-	and edx, 63
-	shl edx, 6
-	or eax, edx
-	and r9d, 63
-	or eax, r9d
-	mov rdi, rbx
-	mov esi, eax
-	call .Ljw_hex4
-	add r14, 3
-	jmp .Ljw_esc_loop
-.Ljw_esc_u4:
-	lea rcx, [r14+3]
-	cmp rcx, r13
-	jae .Ljw_esc_bad
-	movzx edx, byte ptr [r12+r14+1]
-	mov r8, rdx
-	and r8, 192
-	cmp r8, 128
-	jne .Ljw_esc_bad
-	movzx r9d, byte ptr [r12+r14+2]
-	mov r8, r9
-	and r8, 192
-	cmp r8, 128
-	jne .Ljw_esc_bad
-	movzx r10d, byte ptr [r12+r14+3]
-	mov r8, r10
-	and r8, 192
-	cmp r8, 128
-	jne .Ljw_esc_bad
-	and eax, 7
-	shl eax, 18
-	and edx, 63
-	shl edx, 12
-	or eax, edx
-	and r9d, 63
-	shl r9d, 6
-	or eax, r9d
-	and r10d, 63
-	or eax, r10d
-	cmp eax, 65535
-	jbe .Ljw_esc_u4_one
-	sub eax, 65536
-	push rax
-	shr eax, 10
-	or eax, 55296
-	mov rdi, rbx
-	mov esi, eax
-	call .Ljw_hex4
-	pop rax
-	and eax, 1023
-	or eax, 56320
-	mov rdi, rbx
-	mov esi, eax
-	call .Ljw_hex4
-	add r14, 4
-	jmp .Ljw_esc_loop
-.Ljw_esc_u4_one:
-	mov rdi, rbx
-	mov esi, eax
-	call .Ljw_hex4
-	add r14, 4
-	jmp .Ljw_esc_loop
-.Ljw_esc_bad:
-	mov qword ptr [rip + sa_json_out_err], 1
-	jmp .Ljw_esc_done
-.Ljw_esc_next:
-	inc r14
-	jmp .Ljw_esc_loop
-.Ljw_esc_end:
-	mov rdi, rbx
-	mov esi, 34
-	call .Ljw_char
-.Ljw_esc_done:
-	pop r14
-	pop r13
-	pop r12
-	pop rbx
-	ret
-.Ljw_string_text:
-	push rbx
-	push r12
-	push r13
-	push r14
-	mov rbx, rdi
-	mov r12, rsi
-	mov r13, rdx
-	cmp qword ptr [rbx+32], 0
-	je .Ljw_st_escape
-	mov rdi, rbx
-	mov esi, 91
-	call .Ljw_char
-	xor r14d, r14d
-.Ljw_st_loop:
-	cmp r14, r13
-	jae .Ljw_st_end
-	test r14, r14
-	jz .Ljw_st_elem
-	mov rdi, rbx
-	mov esi, 44
-	call .Ljw_char
-.Ljw_st_elem:
-	movzx esi, byte ptr [r12+r14]
-	mov rdi, rbx
-	call .Ljw_i64
-	inc r14
-	jmp .Ljw_st_loop
-.Ljw_st_end:
-	mov rdi, rbx
-	mov esi, 93
-	call .Ljw_char
-	jmp .Ljw_st_done
-.Ljw_st_escape:
-	mov rdi, rbx
-	mov rsi, r12
-	mov rdx, r13
-	call .Ljw_escape
-.Ljw_st_done:
-	pop r14
-	pop r13
-	pop r12
-	pop rbx
-	ret
-.Ljw_indent:
-	push rbx
-	push r12
-	push r13
-	mov rbx, rdi
-	mov r12, rsi
-	cmp qword ptr [rbx+8], 0
-	je .Ljw_ind_done
-	xor r13d, r13d
-.Ljw_ind_loop:
-	cmp r13, r12
-	jae .Ljw_ind_done
-	mov rax, [rbx+8]
-	cmp rax, 6
-	je .Ljw_ind_tab
-	mov rcx, rax
-	cmp rax, 5
-	jne .Ljw_ind_spaces
-	mov rcx, 8
-.Ljw_ind_spaces:
-	test rcx, rcx
-	jz .Ljw_ind_next
-	push rcx
-	mov rdi, rbx
-	mov esi, 32
-	call .Ljw_char
-	pop rcx
-	dec rcx
-	jmp .Ljw_ind_spaces
-.Ljw_ind_tab:
-	mov rdi, rbx
-	mov esi, 9
-	call .Ljw_char
-.Ljw_ind_next:
-	inc r13
-	jmp .Ljw_ind_loop
-.Ljw_ind_done:
-	pop r13
-	pop r12
-	pop rbx
-	ret
-.Ljw_sep:
-	push rbx
-	mov rbx, rdi
-	cmp qword ptr [rbx+48], 0
-	je .Ljw_sep_true
-	mov rax, [rbx+48]
-	dec rax
-	mov rcx, [rbx+40]
-	cmp qword ptr [rcx+rax*8], 7
-	jne .Ljw_sep_count
-	cmp qword ptr [rbx+80], 0
-	je .Ljw_sep_count
-	mov qword ptr [rbx+80], 0
-	xor eax, eax
-	pop rbx
-	ret
-.Ljw_sep_count:
-	mov rax, [rbx+48]
-	dec rax
-	mov rcx, [rbx+56]
-	cmp qword ptr [rcx+rax*8], 0
-	je .Ljw_sep_ws
-	mov rdi, rbx
-	mov esi, 44
-	call .Ljw_char
-.Ljw_sep_ws:
-	cmp qword ptr [rbx+8], 0
-	je .Ljw_sep_true
-	mov rdi, rbx
-	mov esi, 10
-	call .Ljw_char
-	mov rdi, rbx
-	mov rsi, [rbx+48]
-	call .Ljw_indent
-.Ljw_sep_true:
-	mov eax, 1
-	pop rbx
-	ret
-.Ljw_after:
-	mov qword ptr [rdi+64], 1
-	cmp qword ptr [rdi+48], 0
-	jne .Ljw_after_count
-	mov qword ptr [rdi+72], 1
-	ret
-.Ljw_after_count:
-	test rsi, rsi
-	jz .Ljw_after_done
-	mov rax, [rdi+48]
-	dec rax
-	mov rcx, [rdi+56]
-	inc qword ptr [rcx+rax*8]
-.Ljw_after_done:
-	ret
-.Ljw_pretty:
-	push rbx
-	push r12
-	push r13
-	push r14
-	mov rbx, rdi
-	mov r12, rsi
-	mov r13, rdx
-	mov rax, [r12]
-	cmp rax, 0
-	je .Ljw_pr_null
-	cmp rax, 1
-	je .Ljw_pr_bool
-	cmp rax, 2
-	je .Ljw_pr_i64
-	cmp rax, 3
-	je .Ljw_pr_f64
-	cmp rax, 4
-	je .Ljw_pr_raw
-	cmp rax, 5
-	je .Ljw_pr_string
-	cmp rax, 6
-	je .Ljw_pr_array
-	cmp rax, 7
-	je .Ljw_pr_object
-	mov qword ptr [rip + sa_json_out_err], 1
-	jmp .Ljw_pr_done
-.Ljw_pr_null:
-	sub rsp, 16
-	mov dword ptr [rsp], 0x6c6c756e
-	mov rdi, rbx
-	mov rsi, rsp
-	mov edx, 4
-	call .Ljw_bytes
-	add rsp, 16
-	jmp .Ljw_pr_done
-.Ljw_pr_bool:
-	sub rsp, 16
-	cmp qword ptr [r12+8], 0
-	je .Ljw_pr_false
-	mov dword ptr [rsp], 0x65757274
-	mov rdi, rbx
-	mov rsi, rsp
-	mov edx, 4
-	call .Ljw_bytes
-	add rsp, 16
-	jmp .Ljw_pr_done
-.Ljw_pr_false:
-	mov dword ptr [rsp], 0x736c6166
-	mov byte ptr [rsp+4], 101
-	mov rdi, rbx
-	mov rsi, rsp
-	mov edx, 5
-	call .Ljw_bytes
-	add rsp, 16
-	jmp .Ljw_pr_done
-.Ljw_pr_i64:
-	mov rdi, rbx
-	mov rsi, [r12+8]
-	call .Ljw_i64
-	jmp .Ljw_pr_done
-.Ljw_pr_f64:
-	mov rdi, rbx
-	mov rsi, [r12+8]
-	call .Ljw_f64
-	jmp .Ljw_pr_done
-.Ljw_pr_raw:
-	mov rdi, rbx
-	mov rsi, [r12+16]
-	mov rdx, [r12+24]
-	call .Ljw_bytes
-	jmp .Ljw_pr_done
-.Ljw_pr_string:
-	mov rdi, rbx
-	mov rsi, [r12+16]
-	mov rdx, [r12+24]
-	call .Ljw_escape
-	jmp .Ljw_pr_done
-.Ljw_pr_array:
-	mov rdi, rbx
-	mov esi, 91
-	call .Ljw_char
-	xor r14d, r14d
-.Ljw_pr_arr_loop:
-	cmp r14, [r12+40]
-	jae .Ljw_pr_arr_end
-	cmp qword ptr [rbx+8], 0
-	je .Ljw_pr_arr_comma
-	test r14, r14
-	jz .Ljw_pr_arr_nl
-	mov rdi, rbx
-	mov esi, 44
-	call .Ljw_char
-.Ljw_pr_arr_nl:
-	mov rdi, rbx
-	mov esi, 10
-	call .Ljw_char
-	mov rdi, rbx
-	lea rsi, [r13+1]
-	call .Ljw_indent
-	jmp .Ljw_pr_arr_elem
-.Ljw_pr_arr_comma:
-	test r14, r14
-	jz .Ljw_pr_arr_elem
-	mov rdi, rbx
-	mov esi, 44
-	call .Ljw_char
-.Ljw_pr_arr_elem:
-	mov rax, [r12+32]
-	mov rsi, [rax+r14*8]
-	mov rdi, rbx
-	lea rdx, [r13+1]
-	call .Ljw_pretty
-	inc r14
-	jmp .Ljw_pr_arr_loop
-.Ljw_pr_arr_end:
-	cmp qword ptr [rbx+8], 0
-	je .Ljw_pr_arr_close
-	test r14, r14
-	jz .Ljw_pr_arr_close
-	mov rdi, rbx
-	mov esi, 10
-	call .Ljw_char
-	mov rdi, rbx
-	mov rsi, r13
-	call .Ljw_indent
-.Ljw_pr_arr_close:
-	mov rdi, rbx
-	mov esi, 93
-	call .Ljw_char
-	jmp .Ljw_pr_done
-.Ljw_pr_object:
-	mov rdi, rbx
-	mov esi, 123
-	call .Ljw_char
-	xor r14d, r14d
-.Ljw_pr_obj_loop:
-	cmp r14, [r12+40]
-	jae .Ljw_pr_obj_end
-	cmp qword ptr [rbx+8], 0
-	je .Ljw_pr_obj_comma
-	test r14, r14
-	jz .Ljw_pr_obj_nl
-	mov rdi, rbx
-	mov esi, 44
-	call .Ljw_char
-.Ljw_pr_obj_nl:
-	mov rdi, rbx
-	mov esi, 10
-	call .Ljw_char
-	mov rdi, rbx
-	lea rsi, [r13+1]
-	call .Ljw_indent
-	jmp .Ljw_pr_obj_elem
-.Ljw_pr_obj_comma:
-	test r14, r14
-	jz .Ljw_pr_obj_elem
-	mov rdi, rbx
-	mov esi, 44
-	call .Ljw_char
-.Ljw_pr_obj_elem:
-	mov rax, [r12+32]
-	mov rax, [rax+r14*8]
-	push rax
-	mov rdi, rbx
-	mov rsi, [rax]
-	mov rdx, [rax+8]
-	call .Ljw_escape
-	pop rax
-	push rax
-	mov rdi, rbx
-	mov esi, 58
-	call .Ljw_char
-	cmp qword ptr [rbx+8], 0
-	je .Ljw_pr_obj_value
-	mov rdi, rbx
-	mov esi, 32
-	call .Ljw_char
-.Ljw_pr_obj_value:"#;
+    pub fn emit_batch5_part2(buf: &mut String, env: &Env) {
+  { // List.iter src 82523..82587
+      let items_22: &[(&str, bool, bool)] = &[(sa_base::__INTERN_435, false, false), (sa_base::__INTERN_1062, true, false), (sa_base::__INTERN_1061, false, true), (sa_base::__INTERN_875, true, true)];
+      let mut idx_22: usize = 0;
+      while idx_22 < items_22.len() {
+          let (nm, raw_mode, is_try) = items_22[idx_22];
+       if declared(env, nm) && !(defined(env, nm)) {
+         let lp = format!(".Lwait_{}_", nm);
+         e(buf, &format!("{}:", nm));
+         e(buf, "    sub rsp, 64");
+         e(buf, sa_base::__INTERN_475);
+         if is_try {
+           e(buf, T5_0084); // src 82531..82535
+           e(buf, sa_base::__INTERN_196);
+         } else {
+           e(buf, sa_base::__INTERN_366);
+           e(buf, sa_base::__INTERN_621);
+           e(buf, sa_base::__INTERN_196);
+         }
+         e(buf, sa_base::__INTERN_50);
+         e(buf, &format!("    jz {}", format!("{}bad2", &lp)));
+         e(buf, &format!("    mov esi, {}", (if is_try { 1 } else { 0 })));
+         e(buf, sa_base::__INTERN_701);
+         e(buf, sa_base::__INTERN_1508);
+         e(buf, &format!("    je {}", format!("{}notready", &lp)));
+         e(buf, sa_base::__INTERN_2049);
+         e(buf, &format!("    je {}", format!("{}err", &lp)));
+         e(buf, sa_base::__INTERN_1157);
+         if is_try {
+           e(buf, sa_base::__INTERN_705);
+           e(buf, sa_base::__INTERN_1650);
+         }
+         let out_slot: i64 = (if is_try { 16 } else { 8 });
+         if raw_mode {
+           e(buf, &format!("    mov rcx, [rsp+{}]", out_slot));
+           e(buf, sa_base::__INTERN_1823);
+           e(buf, sa_base::__INTERN_474);
+         } else {
+           e(buf, sa_base::__INTERN_1825);
+           e(buf, sa_base::__INTERN_1507);
+           e(buf, &format!("    mov rcx, [rsp+{}]", out_slot));
+           e(buf, sa_base::__INTERN_474);
+         }
+         e(buf, sa_base::__INTERN_6);
+         e(buf, sa_base::__INTERN_443);
+         e(buf, sa_base::__INTERN_3);
+         e(buf, &format!("{}notready:", &lp));
+         e(buf, sa_base::__INTERN_6);
+         e(buf, sa_base::__INTERN_443);
+         e(buf, sa_base::__INTERN_3);
+         e(buf, &format!("{}err:", &lp));
+         e_t(buf, 806); // src 82574..82578
+         e(buf, &format!("{}bad2:", &lp));
+         e(buf, sa_base::__INTERN_31);
+         e(buf, sa_base::__INTERN_443);
+         e(buf, sa_base::__INTERN_3);
+          }
+          idx_22 += 1;
+      }
+  }
+  { // List.iter src 82588..82679
+      let items_23: &[(&str, i64)] = &[(sa_base::__INTERN_1298, 0), (sa_base::__INTERN_911, 1), (sa_base::__INTERN_141, 2), (sa_base::__INTERN_230, 3)];
+      let mut idx_23: usize = 0;
+      while idx_23 < items_23.len() {
+          let (nm, kind) = items_23[idx_23];
+       if declared(env, nm) && !(defined(env, nm)) {
+         let lp = format!(".Lkill_{}_", nm);
+         e(buf, &format!("{}:", nm));
+         e(buf, sa_base::__INTERN_2065);
+         e(buf, sa_base::__INTERN_475);
+         if kind == 1 || kind == 2 { e(buf, sa_base::__INTERN_366); }
+         e(buf, sa_base::__INTERN_50);
+         e(buf, &format!("    jz {}", format!("{}bad2", &lp)));
+         match kind {
+         0 => { // kill sync
+              e_t(buf, 807); // src 82600..82604
+              e(buf, &format!("    je {}", format!("{}wait", &lp)));
+              e(buf, sa_base::__INTERN_60);
+              e(buf, &format!("    jl {}", format!("{}map", &lp)));
+              e(buf, &format!("{}wait:", &lp));
+              e_t(buf, 808); // src 82609..82613
+              e(buf, sa_base::__INTERN_3);
+         }
+         1 => { // send_signal
+              e_t(buf, 809); // src 82616..82620
+              e(buf, &format!("    jl {}", format!("{}map", &lp)));
+              e(buf, sa_base::__INTERN_6);
+              e(buf, sa_base::__INTERN_63);
+              e(buf, sa_base::__INTERN_3);
+         }
+         2 => { // send pg signal
+              e(buf, sa_base::__INTERN_1824);
+              e(buf, sa_base::__INTERN_60);
+              e(buf, &format!("    jl {}", format!("{}bad2b", &lp)));
+              e_t(buf, 810); // src 82629..82634
+              e(buf, &format!("    jl {}", format!("{}map", &lp)));
+              e(buf, sa_base::__INTERN_6);
+              e(buf, sa_base::__INTERN_63);
+              e(buf, sa_base::__INTERN_3);
+              e(buf, &format!("{}bad2b:", &lp));
+              e(buf, sa_base::__INTERN_31);
+              e(buf, sa_base::__INTERN_63);
+              e(buf, sa_base::__INTERN_3);
+         }
+         _ => { // kill pg sync
+              e(buf, sa_base::__INTERN_1824);
+              e(buf, sa_base::__INTERN_60);
+              e(buf, &format!("    jl {}", format!("{}bad2b", &lp)));
+              e_t(buf, 811); // src 82647..82652
+              e(buf, &format!("    je {}", format!("{}wait", &lp)));
+              e(buf, sa_base::__INTERN_60);
+              e(buf, &format!("    jl {}", format!("{}map", &lp)));
+              e(buf, &format!("{}wait:", &lp));
+              e_t(buf, 812); // src 82657..82662
+              e(buf, &format!("{}bad2b:", &lp));
+              e(buf, sa_base::__INTERN_31);
+              e(buf, sa_base::__INTERN_63);
+              e(buf, sa_base::__INTERN_3);
+         }
+         }
+         e(buf, &format!("{}map:", &lp));
+         e(buf, sa_base::__INTERN_387);
+         e(buf, sa_base::__INTERN_63);
+         e(buf, sa_base::__INTERN_3);
+         e(buf, &format!("{}bad2:", &lp));
+         e(buf, sa_base::__INTERN_31);
+         e(buf, sa_base::__INTERN_63);
+         e(buf, sa_base::__INTERN_3);
+          }
+          idx_23 += 1;
+      }
+  }
+  if declared(env, sa_base::__INTERN_540) && !(defined(env, sa_base::__INTERN_540)) {
+    e_t(buf, 813); // src 82681..82690
+  }
+  { // List.iter src 82692..82730
+      let items_24: &[(&str, i64)] = &[(sa_base::__INTERN_404, 24), (sa_base::__INTERN_910, 32)];
+      let mut idx_24: usize = 0;
+      while idx_24 < items_24.len() {
+          let (nm, off) = items_24[idx_24];
+       if declared(env, nm) && !(defined(env, nm)) {
+         e(buf, &format!("{}:", nm));
+         e_t(buf, 814); // src 82696..82703
+         e(buf, &format!("    jz {}", format!(".Lpread_{}", nm)));
+         e(buf, &format!("    mov rax, [rdi+{}]", off));
+         e(buf, sa_base::__INTERN_1508);
+         e(buf, &format!("    je {}", format!(".Lpread_{}", nm)));
+         e_t(buf, 815); // src 82708..82713
+         e(buf, &format!("    jl {}", format!(".Lpreaderr_{}", nm)));
+         e(buf, T5_0095); // src 82715..82719
+         e(buf, &format!(".Lpread_{}:", nm));
+         e(buf, sa_base::__INTERN_31);
+         e(buf, sa_base::__INTERN_29);
+         e(buf, sa_base::__INTERN_3);
+         e(buf, &format!(".Lpreaderr_{}:", nm));
+         e(buf, sa_base::__INTERN_387);
+         e(buf, sa_base::__INTERN_29);
+         e(buf, sa_base::__INTERN_3);
+          }
+          idx_24 += 1;
+      }
+  }
+  if declared(env, sa_base::__INTERN_745) && !(defined(env, sa_base::__INTERN_745)) {
+    e_t(buf, 816); // src 82732..82804
+  }
+  if declared(env, sa_base::__INTERN_744) && !(defined(env, sa_base::__INTERN_744)) {
+    e_t(buf, 817); // src 82807..82817
+  }
+  { // List.iter src 82819..82902
+      let items_25: &[(&str, i64)] = &[(sa_base::__INTERN_696, 0), (sa_base::__INTERN_606, 1), (sa_base::__INTERN_432, 2), (sa_base::__INTERN_351, 3), (sa_base::__INTERN_500, 4)];
+      let mut idx_25: usize = 0;
+      while idx_25 < items_25.len() {
+          let (nm, kind) = items_25[idx_25];
+       if declared(env, nm) && !(defined(env, nm)) {
+         e(buf, &format!("{}:", nm));
+         match kind {
+         0 => { // code
+              e_t(buf, 818); // src 82825..82849
+         }
+         1 => { // signal
+              e_t(buf, 819); // src 82851..82860
+         }
+         2 => { // core dumped
+              e_t(buf, 820); // src 82862..82874
+         }
+         3 => { // stopped signal
+              e_t(buf, 821); // src 82876..82886
+         }
+         _ => { // continued
+              e_t(buf, 822); // src 82888..82893
+              e(buf, sa_base::__INTERN_3);
+         }
+         }
+         // ensure unique labels per function via nm suffix is implicit: only one of each kind emitted
+          }
+          idx_25 += 1;
+      }
+  }
+  { // List.iter src 82903..83026
+      let items_26: &[(&str, bool)] = &[(sa_base::__INTERN_872, false), (sa_base::__INTERN_269, true)];
+      let mut idx_26: usize = 0;
+      while idx_26 < items_26.len() {
+          let (nm, has_cwd) = items_26[idx_26];
+       if declared(env, nm) && !(defined(env, nm)) {
+         let lp = format!(".Lcap_{}_", nm);
+         let code_i: i64 = (if has_cwd { 4 } else { 2 });
+         let outo_i: i64 = (if has_cwd { 5 } else { 3 });
+         let oute_i: i64 = (if has_cwd { 6 } else { 4 });
+         e(buf, &format!("{}:", nm));
+         e(buf, T5_0103); // src 82911..82917
+         e(buf, &format!("    mov rax, [rsp+{}]", code_i * 8));
+         e(buf, sa_base::__INTERN_196);
+         e(buf, &format!("    mov rax, [rsp+{}]", outo_i * 8));
+         e(buf, sa_base::__INTERN_22);
+         e(buf, &format!("    mov rax, [rsp+{}]", oute_i * 8));
+         e_t(buf, 823); // src 82923..82926
+         { // List.iter src 82927..82928
+             let items_27: &[i64] = &[16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152];
+             let mut idx_27: usize = 0;
+             while idx_27 < items_27.len() {
+                 let off = items_27[idx_27];
+                 e(buf, &format!("    mov qword ptr [rcx+{}], 0", off));
+                 idx_27 += 1;
+             }
+         }
+         e_t(buf, 824); // src 82929..82933
+         if has_cwd {
+           e_t(buf, 825); // src 82935..82938
+           e(buf, sa_base::__INTERN_1820);
+         }
+         e(buf, "    mov rdi, [rsp+48]");
+         e(buf, sa_base::__INTERN_1490);
+         e(buf, sa_base::__INTERN_12);
+         e(buf, &format!("    jz {}", format!("{}err", &lp)));
+         e_t(buf, 826); // src 82945..82948
+         e(buf, &format!("    jz {}", format!("{}err6", &lp)));
+         e_t(buf, 827); // src 82950..82953
+         e(buf, &format!("{}read1:", &lp));
+         e(buf, "    mov rax, [rsp+72]");
+         e(buf, sa_base::__INTERN_1921);
+         e(buf, &format!("    jae {}", format!("{}done1", &lp)));
+         e_t(buf, 828); // src 82958..82964
+         e(buf, &format!("    jle {}", format!("{}done1", &lp)));
+         e(buf, "    add [rsp+72], rax");
+         e(buf, &format!("    jmp {}", format!("{}read1", &lp)));
+         e(buf, &format!("{}done1:", &lp));
+         e_t(buf, 829); // src 82969..82974
+         e(buf, sa_base::__INTERN_12);
+         e(buf, &format!("    jz {}", format!("{}err6", &lp)));
+         e_t(buf, 830); // src 82977..82980
+         e(buf, &format!("{}read2:", &lp));
+         e(buf, sa_base::__INTERN_1159);
+         e(buf, sa_base::__INTERN_1921);
+         e(buf, &format!("    jae {}", format!("{}done2", &lp)));
+         e_t(buf, 831); // src 82985..82991
+         e(buf, &format!("    jle {}", format!("{}done2", &lp)));
+         e(buf, "    add [rsp+88], rax");
+         e(buf, &format!("    jmp {}", format!("{}read2", &lp)));
+         e(buf, &format!("{}done2:", &lp));
+         e_t(buf, 832); // src 82996..83003
+         e(buf, &format!("    mov rcx, [rsp+{}]", code_i * 8));
+         e(buf, "    mov eax, [rsp+96]");
+         e(buf, sa_base::__INTERN_474);
+         e(buf, &format!("    mov rcx, [rsp+{}]", outo_i * 8));
+         e(buf, "    mov rax, [rsp+64]");
+         e(buf, sa_base::__INTERN_837);
+         e(buf, &format!("    mov rcx, [rsp+{}]", oute_i * 8));
+         e_t(buf, 833); // src 83011..83015
+         e(buf, &format!("{}err:", &lp));
+         e(buf, sa_base::__INTERN_94);
+         e(buf, sa_base::__INTERN_23);
+         e(buf, sa_base::__INTERN_3);
+         e(buf, &format!("{}err6:", &lp));
+         e(buf, sa_base::__INTERN_83);
+         e(buf, sa_base::__INTERN_23);
+         e(buf, sa_base::__INTERN_3);
+          }
+          idx_26 += 1;
+      }
+  }
+  { // List.iter src 83027..83060
+      let items_28: &[(&str, bool)] = &[(sa_base::__INTERN_1236, false), (sa_base::__INTERN_461, true)];
+      let mut idx_28: usize = 0;
+      while idx_28 < items_28.len() {
+          let (nm, into) = items_28[idx_28];
+       if declared(env, nm) && !(defined(env, nm)) {
+         e(buf, &format!("{}:", nm));
+         e(buf, T5_0115); // src 83031..83036
+         e(buf, &format!("    jz {}", format!(".Lpidfdget_{}", nm)));
+         e(buf, "    call .Lsa_proc_pidfd_of");
+         e(buf, sa_base::__INTERN_12);
+         e(buf, &format!("    jz {}e", format!(".Lpidfdget_{}", nm)));
+         e(buf, sa_base::__INTERN_705);
+         e(buf, sa_base::__INTERN_837);
+         if into {
+           e(buf, sa_base::__INTERN_840);
+           e(buf, "    mov qword ptr [rax+8], 0");
+         }
+         e(buf, sa_base::__INTERN_6);
+         e(buf, sa_base::__INTERN_29);
+         e(buf, sa_base::__INTERN_3);
+         e(buf, &format!(".Lpidfdget_{}e:", nm));
+         e(buf, sa_base::__INTERN_83);
+         e(buf, sa_base::__INTERN_29);
+         e(buf, sa_base::__INTERN_3);
+         e(buf, &format!(".Lpidfdget_{}:", nm));
+         e(buf, sa_base::__INTERN_31);
+         e(buf, sa_base::__INTERN_29);
+         e(buf, sa_base::__INTERN_3);
+          }
+          idx_28 += 1;
+      }
+  }
+  { // List.iter src 83061..83122
+      let items_29: &[(&str, bool)] = &[(sa_base::__INTERN_561, true), (sa_base::__INTERN_499, false)];
+      let mut idx_29: usize = 0;
+      while idx_29 < items_29.len() {
+          let (nm, is_kill) = items_29[idx_29];
+       if declared(env, nm) && !(defined(env, nm)) {
+         e(buf, &format!("{}:", nm));
+         e(buf, sa_base::__INTERN_2065);
+         e(buf, sa_base::__INTERN_475);
+         if is_kill { e(buf, "    mov qword ptr [rsp+8], 9"); } else { e(buf, sa_base::__INTERN_366); }
+         e(buf, sa_base::__INTERN_50);
+         e(buf, &format!("    jz {}", format!(".Lpfdk_{}", nm)));
+         e(buf, sa_base::__INTERN_1207);
+         e(buf, &format!("    jb {}", format!(".Lpfdk_raw_{}", nm)));
+         e(buf, sa_base::__INTERN_333);
+         e(buf, &format!("    jae {}", format!(".Lpfdk_raw_{}", nm)));
+         e(buf, sa_base::__INTERN_1248);
+         e(buf, &format!("    je {}", format!(".Lpfdk_blk_{}", nm)));
+         e(buf, sa_base::__INTERN_1207);
+         e(buf, &format!("    jb {}", format!(".Lpfdk_raw_{}", nm)));
+         e(buf, sa_base::__INTERN_333);
+         e(buf, &format!("    jae {}", format!(".Lpfdk_raw_{}", nm)));
+         e(buf, sa_base::__INTERN_476);
+         e(buf, &format!("    jmp {}", format!(".Lpfdk_use_{}", nm)));
+         e(buf, &format!(".Lpfdk_blk_{}:", nm));
+         e(buf, sa_base::__INTERN_476);
+         e(buf, &format!("    jmp {}", format!(".Lpfdk_use_{}", nm)));
+         e(buf, &format!(".Lpfdk_raw_{}:", nm));
+         e(buf, sa_base::__INTERN_840);
+         e(buf, sa_base::__INTERN_1854);
+         e(buf, &format!("    jb {}", format!(".Lpfdk_use_{}", nm)));
+         e(buf, sa_base::__INTERN_1860);
+         e(buf, &format!(".Lpfdk_use_{}:", nm));
+         e_t(buf, 834); // src 83091..83097
+         e(buf, &format!("    jl {}", format!(".Lpfdk_map_{}", nm)));
+         e(buf, sa_base::__INTERN_6);
+         e(buf, sa_base::__INTERN_63);
+         e(buf, sa_base::__INTERN_3);
+         e(buf, &format!(".Lpfdk_map_{}:", nm));
+         if is_kill {
+            e(buf, "    cmp rax, -3");
+             e(buf, &format!("    je {}", format!(".Lpfdk_ok_{}", nm)));
+         }
+         e(buf, sa_base::__INTERN_387);
+         e(buf, sa_base::__INTERN_63);
+         e(buf, sa_base::__INTERN_3);
+         if is_kill {
+            e(buf, &format!(".Lpfdk_ok_{}:", nm));
+             e(buf, sa_base::__INTERN_6);
+             e(buf, sa_base::__INTERN_63);
+             e(buf, sa_base::__INTERN_3);
+         }
+         e(buf, &format!(".Lpfdk_{}:", nm));
+         e(buf, sa_base::__INTERN_31);
+         e(buf, sa_base::__INTERN_63);
+         e(buf, sa_base::__INTERN_3);
+          }
+          idx_29 += 1;
+      }
+  }
+  { // List.iter src 83123..83257
+      let items_30: &[(&str, bool, bool)] = &[(sa_base::__INTERN_1400, false, false), (sa_base::__INTERN_1197, true, false), (sa_base::__INTERN_1196, false, true), (sa_base::__INTERN_954, true, true)];
+      let mut idx_30: usize = 0;
+      while idx_30 < items_30.len() {
+          let (nm, raw_mode, is_try) = items_30[idx_30];
+       if declared(env, nm) && !(defined(env, nm)) {
+         let lp = format!(".Lpfdw_{}_", nm);
+         e(buf, &format!("{}:", nm));
+         e(buf, sa_base::__INTERN_2004);
+         e(buf, sa_base::__INTERN_475);
+         if is_try {
+           e(buf, T5_0117); // src 83131..83135
+           e(buf, sa_base::__INTERN_196);
+         } else {
+           e(buf, sa_base::__INTERN_366);
+           e(buf, sa_base::__INTERN_621);
+           e(buf, sa_base::__INTERN_196);
+         }
+         e(buf, sa_base::__INTERN_50);
+         e(buf, &format!("    jz {}", format!("{}bad2", &lp)));
+         e(buf, sa_base::__INTERN_1207);
+         e(buf, &format!("    jb {}", format!("{}raw", &lp)));
+         e(buf, sa_base::__INTERN_333);
+         e(buf, &format!("    jae {}", format!("{}raw", &lp)));
+         e(buf, sa_base::__INTERN_1248);
+         e(buf, &format!("    jne {}", format!("{}raw", &lp)));
+         e(buf, sa_base::__INTERN_1858);
+         e(buf, sa_base::__INTERN_12);
+         e(buf, &format!("    jz {}", format!("{}raw", &lp)));
+         e(buf, sa_base::__INTERN_159);
+         e(buf, &format!("    mov esi, {}", (if is_try { 1 } else { 0 })));
+         e(buf, sa_base::__INTERN_701);
+         e(buf, sa_base::__INTERN_1508);
+         e(buf, &format!("    je {}", format!("{}notready", &lp)));
+         e(buf, sa_base::__INTERN_2049);
+         e(buf, &format!("    je {}", format!("{}err", &lp)));
+         e(buf, sa_base::__INTERN_1157);
+         e(buf, &format!("    jmp {}", format!("{}store", &lp)));
+         e(buf, &format!("{}raw:", &lp));
+         e(buf, sa_base::__INTERN_840);
+         e(buf, "    cmp rax, 1100000");
+         e(buf, &format!("    jb {}", format!("{}rawfd", &lp)));
+         e(buf, "    cmp rax, 34000000");
+         e(buf, &format!("    jae {}", format!("{}rawfd", &lp)));
+         e(buf, "    mov rax, [rax]");
+         e(buf, &format!("    jmp {}", format!("{}havekfd", &lp)));
+         e(buf, &format!("{}rawfd:", &lp));
+         e(buf, sa_base::__INTERN_840);
+         e(buf, sa_base::__INTERN_1854);
+         e(buf, &format!("    jb {}", format!("{}havekfd", &lp)));
+         e(buf, sa_base::__INTERN_1860);
+         e(buf, &format!("{}havekfd:", &lp));
+         e_t(buf, 835); // src 83176..83180
+         e(buf, &format!("{}poll:", &lp));
+         e(buf, "    lea rdi, [rsp+128]");
+         e(buf, sa_base::__INTERN_1158);
+         e(buf, if is_try { sa_base::__INTERN_120 } else { "    mov edx, -1" });
+         e(buf, "    mov eax, 7");
+         e(buf, sa_base::__INTERN_26);
+         e(buf, "    cmp rax, -4");
+         e(buf, &format!("    je {}", format!("{}poll", &lp)));
+         e(buf, sa_base::__INTERN_60);
+         e(buf, &format!("    jl {}", format!("{}werr", &lp)));
+         e(buf, sa_base::__INTERN_12);
+         e(buf, &format!("    jz {}", format!("{}notready", &lp)));
+         e(buf, "    cmp word ptr [rsp+134], 0");
+         e(buf, &format!("    je {}", format!("{}notready", &lp)));
+         e(buf, "    mov edi, [rsp+32]");
+         e(buf, "    call .Lsa_proc_pidfd_pid");
+         e(buf, sa_base::__INTERN_12);
+         e(buf, &format!("    jle {}", format!("{}werr2", &lp)));
+         e(buf, sa_base::__INTERN_159);
+         e(buf, "    lea rsi, [rsp+160]");
+         e(buf, &format!("    mov edx, {}", (if is_try { 1 } else { 0 })));
+         e_t(buf, 836); // src 83202..83205
+         e(buf, &format!("    jl {}", format!("{}werr", &lp)));
+         e(buf, sa_base::__INTERN_12);
+         e(buf, &format!("    jz {}", format!("{}notready", &lp)));
+         e(buf, "    mov eax, [rsp+160]");
+         e(buf, sa_base::__INTERN_1157);
+         e(buf, &format!("    jmp {}", format!("{}store", &lp)));
+         e(buf, &format!("{}werr2:", &lp));
+         e(buf, "    mov rax, -22");
+         e(buf, &format!("    jmp {}", format!("{}werr", &lp)));
+         e(buf, &format!("{}store:", &lp));
+         if is_try {
+           e(buf, sa_base::__INTERN_705);
+           e(buf, sa_base::__INTERN_1650);
+         }
+         if raw_mode {
+           e(buf, &format!("    mov rcx, [rsp+{}]", (if is_try { 16 } else { 8 })));
+           e(buf, sa_base::__INTERN_1823);
+           e(buf, sa_base::__INTERN_474);
+         } else {
+           e(buf, sa_base::__INTERN_1825);
+           e(buf, sa_base::__INTERN_1507);
+           e(buf, &format!("    mov rcx, [rsp+{}]", (if is_try { 16 } else { 8 })));
+           e(buf, sa_base::__INTERN_474);
+         }
+         e(buf, sa_base::__INTERN_6);
+         e(buf, sa_base::__INTERN_23);
+         e(buf, sa_base::__INTERN_3);
+         e(buf, &format!("{}notready:", &lp));
+         e(buf, sa_base::__INTERN_6);
+         e(buf, sa_base::__INTERN_23);
+         e(buf, sa_base::__INTERN_3);
+         e(buf, &format!("{}werr:", &lp));
+         e(buf, "    cmp rax, -10");
+         e(buf, &format!("    je {}", format!("{}bad2", &lp)));
+         e(buf, sa_base::__INTERN_387);
+         e(buf, sa_base::__INTERN_23);
+         e(buf, sa_base::__INTERN_3);
+         e(buf, &format!("{}err:", &lp));
+         e_t(buf, 837); // src 83244..83248
+         e(buf, &format!("{}bad2:", &lp));
+         e(buf, sa_base::__INTERN_31);
+         e(buf, sa_base::__INTERN_23);
+         e(buf, sa_base::__INTERN_3);
+          }
+          idx_30 += 1;
+      }
+  }
+  if declared(env, sa_base::__INTERN_270) && !(defined(env, sa_base::__INTERN_270)) {
+    // .Lsa_proc_exec_ext: rdi=cfg -> eax=status (returns only on failure; 127 for execve failure)
+    e_t(buf, 838); // src 83260..83420
+    emit_sigpipe_disposition(buf, 0);
+    e_t(buf, 839); // src 83422..83542
+  }
+  if exists_undef(env, "sa_yaml_parse sa_yaml_parse_at sa_yaml_count_documents sa_yaml_free\nsa_yaml_last_error sa_yaml_kind sa_yaml_get_string sa_yaml_get_i64\nsa_yaml_get_f64 sa_yaml_get_bool sa_yaml_array_len sa_yaml_table_len\nsa_yaml_array_get_string sa_yaml_array_get_i64 sa_yaml_table_key_at\nsa_yaml_new sa_yaml_set_string sa_yaml_set_i64 sa_yaml_set_f64\nsa_yaml_set_bool sa_yaml_set_null sa_yaml_set_table sa_yaml_remove\nsa_yaml_array_push_string sa_yaml_array_push_i64 sa_yaml_array_push_f64\nsa_yaml_array_push_bool sa_yaml_array_push_null sa_yaml_array_push_table\nsa_yaml_stringify sa_yaml_to_json") {
+    e_t(buf, 840); // src 83553..89549
+    if exists_undef(env, "sa_yaml_new sa_yaml_set_string sa_yaml_set_i64 sa_yaml_set_f64\nsa_yaml_set_bool sa_yaml_set_null sa_yaml_set_table sa_yaml_remove\nsa_yaml_array_push_string sa_yaml_array_push_i64 sa_yaml_array_push_f64\nsa_yaml_array_push_bool sa_yaml_array_push_null sa_yaml_array_push_table\nsa_yaml_stringify sa_yaml_to_json") {
+    e_t(buf, 841); // src 89555..90853
+
+    { // List.iter src 90855..90933
+        let items_31: &[(&str, i64, i64, &str)] = &[(sa_base::__INTERN_888, 0, 5, sa_base::__INTERN_2303), (sa_base::__INTERN_1112, 0, 3, sa_base::__INTERN_1699), (sa_base::__INTERN_1111, 0, 4, sa_base::__INTERN_1699), (sa_base::__INTERN_1041, 0, 2, sa_base::__INTERN_2357), (sa_base::__INTERN_1042, 0, 1, sa_base::__INTERN_1313), (sa_base::__INTERN_935, 0, 7, sa_base::__INTERN_1313), (sa_base::__INTERN_465, 1, 5, sa_base::__INTERN_2303), (sa_base::__INTERN_614, 1, 3, sa_base::__INTERN_1699), (sa_base::__INTERN_613, 1, 4, sa_base::__INTERN_1699), (sa_base::__INTERN_543, 1, 2, sa_base::__INTERN_2357), (sa_base::__INTERN_544, 1, 1, sa_base::__INTERN_1313), (sa_base::__INTERN_513, 1, 7, sa_base::__INTERN_1313)];
+        let mut idx_31: usize = 0;
+        while idx_31 < items_31.len() {
+            let (name, mode, kind, arg) = items_31[idx_31];
+         if declared(env, name) && !(defined(env, name)) {
+           e(buf, &format!("{}:", name));
+           e_t(buf, 842); // src 90859..90871
+           e(buf, &format!("    jnz .Lyw_stub_ret_{}", name));
+           match arg {
+           sa_base::__INTERN_2303 => {
+                e(buf, "    cmp r15, 1000000");
+                e(buf, &format!("    ja .Lyw_stub_invalid_{}", name));
+                e(buf, "    test r15, r15");
+                e(buf, &format!("    jz .Lyw_stub_make_{}", name));
+                e(buf, "    test r14, r14");
+                e(buf, &format!("    jz .Lyw_stub_invalid_{}", name));
+           }
+           _ => {}
+           }
+           e(buf, &format!("    .Lyw_stub_make_{}:", name));
+           e(buf, &format!("    mov edi, {}", kind));
+           e(buf, "    call .Ly_new_node");
+           match arg {
+           sa_base::__INTERN_2303 => {
+                e_t(buf, 843); // src 90887..90894
+           }
+           sa_base::__INTERN_1699 => {
+               e(buf, "    mov [rax+8], r14");
+           }
+           sa_base::__INTERN_2357 => {
+                e_t(buf, 844); // src 90897..90901
+                e(buf, "    mov [rax+8], rcx");
+           }
+           sa_base::__INTERN_1313 => {}
+           _ => {}
+           }
+           e_t(buf, 845); // src 90904..90907
+           e(buf, &format!("    mov r8d, {}", mode));
+           e(buf, "    call .Lyw_do");
+           e(buf, &format!("    jmp .Lyw_stub_ret_{}", name));
+           e(buf, &format!("    .Lyw_stub_invalid_{}:", name));
+           e(buf, sa_base::__INTERN_101);
+           e(buf, &format!("    .Lyw_stub_ret_{}:", name));
+           e_t(buf, 846); // src 90914..90919
+           e(buf, sa_base::__INTERN_3);
+            }
+            idx_31 += 1;
+        }
+    }
+    }
+  }
+  if exists_undef(env, "sa_regex_compile sa_regex_match sa_regex_group_ptr sa_regex_group_len\nsa_regex_group_start sa_regex_group_count sa_regex_free\nsa_regex_match_free sa_regex_match_all sa_regex_match_list_count\nsa_regex_match_list_at sa_regex_match_list_free sa_regex_replace\nsa_regex_replace_all sa_regex_buffer_data sa_regex_buffer_len\nsa_regex_buffer_free sa_regex_split sa_regex_split_count\nsa_regex_split_ptr sa_regex_split_len sa_regex_split_free") {
+    e_t(buf, 847); // src 90943..91891
+    if env.dynamic { e(buf, sa_base::__INTERN_442); }
+    e_t(buf, 848); // src 91893..94729
+  }
+  if exists_undef(env, "sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data\nsa_std_tls_client_buffer_free sa_std_tls_client_buffer_len\nsa_std_tls_client_close sa_std_tls_shaped_connect\nsa_std_tls_shaped_start_tls sa_std_tls_shaped_read\nsa_std_tls_shaped_write sa_std_tls_shaped_close\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string\nsa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob\nsa_std_tls_client_connect sa_std_tls_client_connect_config\nsa_std_tls_client_read sa_std_tls_client_start_tls\nsa_std_tls_client_status_json sa_std_tls_client_write\nsa_std_tls_server_accept sa_std_tls_shaped_connect\nsa_std_tls_shaped_start_tls sa_std_tls_shaped_read\nsa_std_tls_shaped_write sa_std_tls_shaped_close\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string\nsa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob\nsa_std_tls_server_close sa_std_tls_server_ctx_create\nsa_std_tls_server_ctx_create_memory sa_std_tls_server_ctx_free\nsa_std_tls_server_ctx_require_client_cert sa_std_tls_server_ctx_set_alpn\nsa_std_tls_server_ctx_set_version_bounds\nsa_std_tls_server_negotiated_json sa_std_tls_server_peer_cert_chain_json\nsa_std_tls_server_read sa_std_tls_server_session_verify_result\nsa_std_tls_server_write sa_std_tls_shaped_buffer_data\nsa_std_tls_shaped_buffer_free sa_std_tls_shaped_buffer_len\nsa_std_tls_shaped_close sa_std_tls_shaped_hello_ja3\nsa_std_tls_shaped_hello_ja3_string sa_std_tls_shaped_hello_ja4\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_read sa_std_tls_shaped_session_blob\nsa_std_tls_shaped_start_tls sa_std_tls_shaped_write\nsa_std_dtls_server_ctx_create sa_std_dtls_server_ctx_free\nsa_std_dtls_server_accept sa_std_dtls_server_read\nsa_std_dtls_server_write sa_std_dtls_server_close\nsa_std_quic_endpoint_create sa_std_quic_endpoint_destroy\nsa_std_quic_client_connect sa_std_quic_server_listen\nsa_std_quic_server_poll sa_std_quic_server_accept sa_std_quic_conn_poll\nsa_std_quic_conn_handshake_completed sa_std_quic_conn_close\nsa_std_quic_stream_open sa_std_quic_stream_write sa_std_quic_stream_read\nsa_std_http3_session_create sa_std_http3_session_bind\nsa_std_http3_session_destroy sa_std_http3_submit_request\nsa_std_http3_server_next_request sa_std_http3_request_field\nsa_std_http3_submit_response sa_std_http3_response_status\nsa_std_http3_stream_read sa_std_quic_supported sa_std_http3_supported\nsa_std_quic_capabilities_json sa_std_quic_constants_json\nsa_std_http3_constants_json sa_std_quic_buffer_data\nsa_std_quic_buffer_len sa_std_quic_buffer_free sa_std_dtls_supported\nsa_std_dtls_status_json sa_std_dtls_buffer_data sa_std_dtls_buffer_len\nsa_std_dtls_buffer_free sa_std_tls_server_supported\nsa_std_tls_server_status_json sa_std_tls_server_buffer_data\nsa_std_tls_server_buffer_len sa_std_tls_server_buffer_free\nsa_std_http2_supported sa_std_http2_status_json\nsa_std_http2_constants_json sa_std_http2_get_default_settings_json\nsa_std_http2_sensitive_headers sa_std_http2_nghttp2_version_json\nsa_std_http2_buffer_data sa_std_http2_buffer_len\nsa_std_http2_buffer_free sa_std_http2_client_request\nsa_std_http2_client_request_with_settings\nsa_std_http2_get_packed_settings sa_std_http2_get_unpacked_settings_json\nsa_std_http2_perform_server_handshake sa_http_client_websocket_connect\nsa_http_websocket_read sa_http_websocket_write sa_http_websocket_free\nsa_http_client_websocket_connect_v2\nsa_http_client_websocket_connect_unix_v2\nsa_http_client_req_websocket_connect_v2\nsa_http_client_req_websocket_connect_unix_v2 sa_http_websocket_poll_v2\nsa_http_websocket_read_v2 sa_http_websocket_write_v2\nsa_http_websocket_close_v2 sa_http_websocket_free_v2\nsa_http_server_websocket_upgrade sa_http_server_websocket_read\nsa_http_server_websocket_write sa_http_server_websocket_free\nsa_http_server_websocket_upgrade_v2 sa_http_server_websocket_read_v2\nsa_http_server_websocket_write_v2 sa_http_server_websocket_poll_v2\nsa_http_server_websocket_close_v2 sa_http_server_websocket_free_v2\nsa_std_ws_client_status_json sa_std_ws_client_buffer_data\nsa_std_ws_client_buffer_len sa_std_ws_client_buffer_free\nsa_std_ws_client_supported sa_std_ws_client_connect\nsa_std_ws_client_send_text sa_std_ws_client_send_binary\nsa_std_ws_client_ping sa_std_ws_client_recv sa_std_ws_client_close\nsa_std_ws_client_add_ca_file sa_http_client_websocket_connect\nsa_http_websocket_read sa_http_websocket_write sa_http_websocket_free\nsa_http_client_websocket_connect_v2\nsa_http_client_websocket_connect_unix_v2\nsa_http_client_req_websocket_connect_v2\nsa_http_client_req_websocket_connect_unix_v2 sa_http_websocket_poll_v2\nsa_http_websocket_read_v2 sa_http_websocket_write_v2\nsa_http_websocket_close_v2 sa_http_websocket_free_v2\nsa_http_server_websocket_upgrade sa_http_server_websocket_read\nsa_http_server_websocket_write sa_http_server_websocket_free\nsa_http_server_websocket_upgrade_v2 sa_http_server_websocket_read_v2\nsa_http_server_websocket_write_v2 sa_http_server_websocket_poll_v2\nsa_http_server_websocket_close_v2 sa_http_server_websocket_free_v2\nsa_std_http2_client_request sa_std_http2_client_request_with_settings\nsa_netx_init sa_netx_listen sa_netx_recv_ticket sa_netx_push_outbound\nsa_netx_broadcast sa_netx_close_slot sa_netx_shutdown\nsa_std_ws_client_add_ca_file sa_std_ws_client_send_text\nsa_std_ws_client_send_binary sa_std_ws_client_ping sa_std_ws_client_recv\nsa_std_ws_client_close sa_netx_init sa_netx_listen sa_netx_recv_ticket\nsa_netx_push_outbound sa_netx_broadcast sa_netx_close_slot\nsa_netx_shutdown sa_std_ssh_supported sa_std_ssh_buffer_data\nsa_std_ssh_buffer_len sa_std_ssh_buffer_free sa_std_ssh_client_connect\nsa_std_ssh_hostkey_fingerprint sa_std_ssh_auth_password\nsa_std_ssh_auth_keyfile sa_std_ssh_exec sa_std_ssh_sftp_read\nsa_std_ssh_sftp_write sa_std_ssh_sftp_stat sa_std_ssh_session_close\nsa_std_ssh_server_listen sa_std_ssh_server_bind_close\nsa_std_ssh_server_accept sa_std_ssh_server_auth_next\nsa_std_ssh_server_auth_accept sa_std_ssh_server_auth_deny\nsa_std_ssh_server_channel_accept sa_std_ssh_server_channel_exec\nsa_std_ssh_channel_write sa_std_ssh_channel_read\nsa_std_ssh_channel_send_exit sa_std_ssh_channel_close\nsa_std_ssh_server_session_close sa_ts_available sa_ts_parser_new\nsa_ts_parser_free sa_ts_parser_set_language sa_ts_parse sa_ts_tree_free\nsa_ts_tree_root sa_ts_tree_sexp sa_ts_node_free sa_ts_node_type\nsa_ts_node_text sa_ts_node_byte_range sa_ts_node_child_count\nsa_ts_node_named_child_count sa_ts_node_child sa_ts_node_child_by_field\nsa_ts_node_parent sa_ts_node_is_named sa_ts_node_is_missing\nsa_ts_node_has_error sa_ts_node_start_point sa_ts_node_end_point\nsa_ts_query_new sa_ts_query_free sa_ts_query_pattern_count\nsa_ts_query_capture_count sa_ts_query_capture_name\nsa_ts_query_cursor_new sa_ts_query_cursor_free sa_ts_query_exec\nsa_ts_query_next_match sa_ts_query_match_capture sa_ts_tree_edit\nsa_ts_parse_incremental sa_http_server_set_max_body_bytes\nsa_http_server_stop_serving sa_http_server_serve_threaded sa_http_server\n_v2 sa_http_server_websocket sa_http_server_set_max_body_bytes\nsa_http_server_stop_serving sa_http_server_serve_threaded sa_http_server\n_v2 sa_http_server_websocket sa_std_tls_client_config_new\nsa_std_tls_client_config_free sa_std_tls_client_config_set_server_name\nsa_std_tls_client_config_add_ca_file\nsa_std_tls_client_config_add_ca_memory\nsa_std_tls_client_config_set_insecure_no_verification\nsa_std_tls_client_config_set_verify_self_signed\nsa_std_tls_client_supported sa_std_tls_client_peer_cert_json\nsa_std_tls_shaped_supported sa_std_tls_shaped_connect\nsa_std_ws_client_connect sa_std_ws_client_send_text\nsa_std_ws_client_send_binary sa_std_ws_client_ping sa_std_ws_client_recv\nsa_std_ws_client_close sa_std_ws_client_add_ca_file\nsa_http_client_websocket_connect sa_http_websocket_read\nsa_http_websocket_write sa_http_websocket_free\nsa_http_client_websocket_connect_v2\nsa_http_client_websocket_connect_unix_v2\nsa_http_client_req_websocket_connect_v2\nsa_http_client_req_websocket_connect_unix_v2 sa_http_websocket_poll_v2\nsa_http_websocket_read_v2 sa_http_websocket_write_v2\nsa_http_websocket_close_v2 sa_http_websocket_free_v2\nsa_http_server_websocket_upgrade sa_http_server_websocket_read\nsa_http_server_websocket_write sa_http_server_websocket_free\nsa_http_server_websocket_upgrade_v2 sa_http_server_websocket_read_v2\nsa_http_server_websocket_write_v2 sa_http_server_websocket_poll_v2\nsa_http_server_websocket_close_v2 sa_http_server_websocket_free_v2\nsa_std_tls_shaped_connect sa_std_tls_shaped_start_tls\nsa_std_tls_shaped_read sa_std_tls_shaped_write sa_std_tls_shaped_close\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string\nsa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob\nsa_std_tls_client_connect sa_std_tls_client_connect_config\nsa_std_tls_client_start_tls sa_std_tls_server_accept\nsa_std_tls_shaped_connect sa_std_tls_shaped_start_tls\nsa_std_tls_shaped_read sa_std_tls_shaped_write sa_std_tls_shaped_close\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string\nsa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob\nsa_std_tls_server_read sa_std_tls_server_write sa_std_tls_server_close\nsa_std_tls_server_negotiated_json sa_std_tls_server_peer_cert_chain_json\nsa_std_tls_server_session_verify_result") || env.gate_http_server_v2 || exists_undef(env, sa_base::__INTERN_8) {
+    e_t(buf, 849); // src 94892..95535
+    if exists_undef(env, sa_base::__INTERN_25) {
+    e_t(buf, 850); // src 95542..95601
+    }
+  }
+  if exists_undef(env, "sa_hexdec sa_hexdec_simd sa_mfind_u8 sa_mfind_u32 sa_mchr_u8 sa_mscan_u8 sa_esc_html") {
+    e_t(buf, 851); // src 95605..95983
+  }
+  if (declared(env, sa_base::__INTERN_1952) || declared(env, sa_base::__INTERN_802)) {
+    e_t(buf, 852); // src 95986..96057
+  }
+  if exists_declared_or_called_undef(env, "sa_mlkem768_keygen sa_mlkem768_encaps sa_mlkem768_decaps") || (exists_undef(env, sa_base::__INTERN_2) || env.gate_http_server_v2 ) {
+    e_t(buf, 853); // src 96216..97614
+  }
+    }
+
+    // ---- gap+dtls templates (verbatim, sha in src/manifest.json) ----
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    pub const TD_0088: &str = sa_base::__INTERN_417;
+    pub const TD_0089: &str = sa_base::__INTERN_272;
+    pub const TD_0090: &str = sa_base::__INTERN_125;
+    
+    pub const TD_0092: &str = sa_base::__INTERN_417;
+    pub const TD_0093: &str = sa_base::__INTERN_272;
+    pub const TD_0094: &str = sa_base::__INTERN_125;
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    pub const TD_0122: &str = sa_base::__INTERN_384;
+    pub const TD_0123: &str = sa_base::__INTERN_384;

@@ -223,7 +223,7 @@ pub fn flush_pins(ctx: &mut FnCtx) {
             out_add_string(&mut ctx.buf, sa_base::__INTERN_32);
             let s = slot_op(ctx, &name);
             out_add_string(&mut ctx.buf, &s);
-            out_add_string(&mut ctx.buf, sa_base::__INTERN_79);
+            out_add_string(&mut ctx.buf, sa_base::__INTERN_92);
             out_add_string(&mut ctx.buf, &pin);
             out_add_char(&mut ctx.buf, '\n');
             ctx.dirty_pins.remove(&name);
@@ -240,7 +240,7 @@ pub fn invalidate_pins(ctx: &mut FnCtx) {
             ctx.stale_pins.remove(&name);
             out_add_string(&mut ctx.buf, sa_base::__INTERN_32);
             out_add_string(&mut ctx.buf, &pin);
-            out_add_string(&mut ctx.buf, sa_base::__INTERN_79);
+            out_add_string(&mut ctx.buf, sa_base::__INTERN_92);
             let s = slot_op(ctx, &name);
             out_add_string(&mut ctx.buf, &s);
             out_add_char(&mut ctx.buf, '\n');
@@ -257,7 +257,7 @@ pub fn reload_stale_pins(ctx: &mut FnCtx) {
             ctx.stale_pins.remove(&name);
             out_add_string(&mut ctx.buf, sa_base::__INTERN_32);
             out_add_string(&mut ctx.buf, &pin);
-            out_add_string(&mut ctx.buf, sa_base::__INTERN_79);
+            out_add_string(&mut ctx.buf, sa_base::__INTERN_92);
             let s = slot_op(ctx, &name);
             out_add_string(&mut ctx.buf, &s);
             out_add_char(&mut ctx.buf, '\n');
@@ -296,7 +296,7 @@ pub fn pin_operand(ctx: &mut FnCtx, name: &str) -> String {
                         ctx.stale_pins.remove(&n);
                         out_add_string(&mut ctx.buf, sa_base::__INTERN_32);
                         out_add_string(&mut ctx.buf, &p);
-                        out_add_string(&mut ctx.buf, sa_base::__INTERN_79);
+                        out_add_string(&mut ctx.buf, sa_base::__INTERN_92);
                         let s = slot_op(ctx, &n);
                         out_add_string(&mut ctx.buf, &s);
                         out_add_char(&mut ctx.buf, '\n');
@@ -425,7 +425,7 @@ pub fn ty_of_reg(sa: &SlotAlloc, n: &str) -> PrimType {
 // value_ty_of (3688-3694) on real Syntax.Value.
 pub fn value_ty_of(sa: &SlotAlloc, v: &Value) -> PrimType {
     match v {
-        Value::Reg(r) => ty_of_reg(sa, r),
+        Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); ty_of_reg(sa, r) },
         Value::Const_ref(_) => PrimType::Ptr,
         Value::Text_lit(_) => PrimType::Ptr,
         Value::Float_lit(_) => PrimType::F64,
@@ -714,7 +714,7 @@ pub fn emit_opts_default() -> EmitOpts {
 // is_crate_mangled/fn_label_in (136-148)
 pub fn is_crate_mangled(ns: &Option<String>, fsig: &FuncSig) -> bool {
     match ns {
-        Some(_) => fsig.fkind == FuncKind::Normal && fsig.fname != sa_base::__INTERN_1455,
+        Some(_) => fsig.fkind == FuncKind::Normal && fsig.fname != sa_base::__INTERN_1458,
         None => false,
     }
 }
@@ -746,7 +746,7 @@ pub fn collect_regs_in_inst(sa: &mut SlotAlloc, inst: &Instruction) {
         Body::Atomic_store { base, value, .. } => { alloc_slot(sa, base); addv(sa, value); }
         Body::Cmpxchg { dst, ok, base, expected, new_value, .. } => {
             alloc_slot(sa, dst);
-            match ok { Some(o) => alloc_slot(sa, o), None => {} }
+            match sa_base::syntax::name_opt_str(*ok) { Some(o) => alloc_slot(sa, o), None => {} }
             alloc_slot(sa, base); addv(sa, expected); addv(sa, new_value);
         }
         Body::Atomic_rmw { dst, base, value, .. } => {
@@ -802,7 +802,7 @@ pub fn collect_regs_in_inst(sa: &mut SlotAlloc, inst: &Instruction) {
     }
 }
 pub fn addv(sa: &mut SlotAlloc, v: &Value) {
-    match v { Value::Reg(r) => alloc_slot(sa, r), _ => {} }
+    match v { Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); alloc_slot(sa, r) }, _ => {} }
 }
 pub fn addv_opt(sa: &mut SlotAlloc, v: &Option<Value>) {
     match v { Some(x) => addv(sa, x), None => {} }
@@ -820,7 +820,7 @@ pub fn inst_reads_writes(inst: &Instruction) -> (Vec<String>, Vec<String>) {
         Body::Atomic_store { base, value, .. } => { reads.push(base.clone()); rv(&mut reads, value); }
         Body::Cmpxchg { dst, ok, base, expected, new_value, .. } => {
             writes.push(dst.clone());
-            match ok { Some(o) => writes.push(o.clone()), None => {} }
+            match sa_base::syntax::name_opt_str(*ok) { Some(o) => writes.push(String::from(o)), None => {} }
             reads.push(base.clone()); rv(&mut reads, expected); rv(&mut reads, new_value);
         }
         Body::Atomic_rmw { dst, base, value, .. } => {
@@ -877,7 +877,7 @@ pub fn inst_reads_writes(inst: &Instruction) -> (Vec<String>, Vec<String>) {
     (reads, writes)
 }
 pub fn rv(reads: &mut Vec<String>, v: &Value) {
-    match v { Value::Reg(x) => reads.push(x.clone()), _ => {} }
+    match v { Value::Reg(x__id) => { let x = sa_base::syntax::name_str(*x__id); reads.push(String::from(x)) }, _ => {} }
 }
 pub fn rv_opt(reads: &mut Vec<String>, v: &Option<Value>) {
     match v { Some(x) => rv(reads, x), None => {} }
@@ -891,16 +891,16 @@ pub fn str_mem(xs: &Vec<String>, x: &str) -> bool {
 // ---- load/store helpers (644-930 subset) ----
 pub fn mov_reg_prefix(reg: &str) -> &'static str {
     match reg {
-        sa_base::__INTERN_17 => sa_base::__INTERN_261, sa_base::__INTERN_69 => sa_base::__INTERN_178,
-        sa_base::__INTERN_683 => sa_base::__INTERN_588, sa_base::__INTERN_1416 => "    mov rsi, ",
-        sa_base::__INTERN_895 => "    mov rdi, ", sa_base::__INTERN_1883 => "    mov r8, ",
+        sa_base::__INTERN_17 => sa_base::__INTERN_283, sa_base::__INTERN_79 => sa_base::__INTERN_197,
+        sa_base::__INTERN_714 => sa_base::__INTERN_615, sa_base::__INTERN_1420 => "    mov rsi, ",
+        sa_base::__INTERN_919 => "    mov rdi, ", sa_base::__INTERN_1883 => "    mov r8, ",
         sa_base::__INTERN_1950 => "    mov r9, ", _ => "",
     }
 }
 pub fn mov_reg_suffix(reg: &str) -> &'static str {
     match reg {
-        sa_base::__INTERN_17 => ", rax\n", sa_base::__INTERN_69 => ", rcx\n", sa_base::__INTERN_683 => ", rdx\n",
-        sa_base::__INTERN_1416 => ", rsi\n", sa_base::__INTERN_895 => ", rdi\n", sa_base::__INTERN_1883 => ", r8\n",
+        sa_base::__INTERN_17 => ", rax\n", sa_base::__INTERN_79 => ", rcx\n", sa_base::__INTERN_714 => ", rdx\n",
+        sa_base::__INTERN_1420 => ", rsi\n", sa_base::__INTERN_919 => ", rdi\n", sa_base::__INTERN_1883 => ", r8\n",
         sa_base::__INTERN_1950 => ", r9\n", _ => "",
     }
 }
@@ -911,7 +911,7 @@ pub fn emit_mov_slot(ctx: &mut FnCtx, reg: &str, name: &str) {
         if prefix == "" {
             out_add_string(&mut ctx.buf, sa_base::__INTERN_32);
             out_add_string(&mut ctx.buf, reg);
-            out_add_string(&mut ctx.buf, sa_base::__INTERN_79);
+            out_add_string(&mut ctx.buf, sa_base::__INTERN_92);
             out_add_string(&mut ctx.buf, &src);
             out_add_char(&mut ctx.buf, '\n');
         } else {

@@ -34,7 +34,7 @@ impl Interp {
     pub fn extern_regex(&mut self, name: &str, args: &Vec<TValue>)
         -> Result<TValue, Flow> {
         match name {
-            sa_base::__INTERN_1472 => {
+            sa_base::__INTERN_1475 => {
                 let plen = self.arg_i(name, args, 1)?;
                 if plen > 0 && self.arg_i(name, args, 0)? == 0 {
                     return Ok(TValue::VInt(0));
@@ -57,9 +57,9 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1172 | sa_base::__INTERN_839
-            | sa_base::__INTERN_1473 | sa_base::__INTERN_356
-            | sa_base::__INTERN_1173 => {
+            sa_base::__INTERN_1189 | sa_base::__INTERN_865
+            | sa_base::__INTERN_1476 | sa_base::__INTERN_374
+            | sa_base::__INTERN_1190 => {
                 let rh = self.arg_i(name, args, 0)?;
                 let prog = match self.regexes.get(&rh) {
                     None => return Ok(TValue::VInt(0)),
@@ -69,8 +69,8 @@ impl Interp {
                 if tlen > 0 && self.arg_i(name, args, 1)? == 0 {
                     return Ok(TValue::VInt(0));
                 }
-                if name == sa_base::__INTERN_1473
-                    || name == sa_base::__INTERN_356 {
+                if name == sa_base::__INTERN_1476
+                    || name == sa_base::__INTERN_374 {
                     let rlen = self.arg_i(name, args, 4)?;
                     if rlen > 0 && self.arg_i(name, args, 3)? == 0 {
                         return Ok(TValue::VInt(0));
@@ -83,7 +83,7 @@ impl Interp {
                 if bcontains(&text, 0) {
                     return Ok(TValue::VInt(0));
                 }
-                if name == sa_base::__INTERN_1172 {
+                if name == sa_base::__INTERN_1189 {
                     match rx_exec(&prog, &text, 0, text.len() as i64) {
                         None => Ok(TValue::VInt(0)),
                         Some(caps) => {
@@ -96,14 +96,14 @@ impl Interp {
                             Ok(TValue::VInt(h))
                         }
                     }
-                } else if name == sa_base::__INTERN_839 {
+                } else if name == sa_base::__INTERN_865 {
                     let h = self.fs_handle();
                     self.regex_lists.insert(h, RxList {
                         matches: rx_collect_matches(&prog, &text),
                         text: text,
                     });
                     Ok(TValue::VInt(h))
-                } else if name == sa_base::__INTERN_1173 {
+                } else if name == sa_base::__INTERN_1190 {
                     let limit = self.arg_i(name, args, 3)?;
                     let h = self.fs_handle();
                     self.regex_splits.insert(h, RxSplit {
@@ -118,19 +118,19 @@ impl Interp {
                     };
                     let out = rx_build_replace(
                         &prog, &text, &repl,
-                        name == sa_base::__INTERN_356);
+                        name == sa_base::__INTERN_374);
                     let h = self.fs_handle();
                     self.regex_buffers.insert(h, out);
                     Ok(TValue::VInt(h))
                 }
             }
-            sa_base::__INTERN_165 | sa_base::__INTERN_838
-            | sa_base::__INTERN_1218 => {
+            sa_base::__INTERN_181 | sa_base::__INTERN_864
+            | sa_base::__INTERN_1232 => {
                 let mh = self.arg_i(name, args, 0)?;
                 let gi = self.arg_i(name, args, 1)?;
                 let md = match self.regex_matches.get(&mh) {
                     None => {
-                        if name == sa_base::__INTERN_165 {
+                        if name == sa_base::__INTERN_181 {
                             return Ok(null_ptr());
                         }
                         return Ok(TValue::VInt(0));
@@ -138,24 +138,24 @@ impl Interp {
                     Some(m) => m.clone(),
                 };
                 if gi < 0 || gi >= md.groups.len() as i64 {
-                    if name == sa_base::__INTERN_165 {
+                    if name == sa_base::__INTERN_181 {
                         return Ok(null_ptr());
                     }
                     return Ok(TValue::VInt(0));
                 }
                 match md.groups[gi as usize] {
                     None => {
-                        if name == sa_base::__INTERN_165 {
+                        if name == sa_base::__INTERN_181 {
                             Ok(null_ptr())
                         } else {
                             Ok(TValue::VInt(0))
                         }
                     }
                     Some((a, b)) => {
-                        if name == sa_base::__INTERN_165 {
+                        if name == sa_base::__INTERN_181 {
                             let data = bsub(&md.text, a, b);
                             self.intern_text(&data)
-                        } else if name == sa_base::__INTERN_838 {
+                        } else if name == sa_base::__INTERN_864 {
                             Ok(TValue::VInt(b - a))
                         } else {
                             Ok(TValue::VInt(a))
@@ -163,14 +163,14 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1217 => {
+            sa_base::__INTERN_1231 => {
                 let rh = self.arg_i(name, args, 0)?;
                 match self.regexes.get(&rh) {
                     None => Ok(TValue::VInt(0)),
                     Some(p) => Ok(TValue::VInt(p.ngroups + 1)),
                 }
             }
-            sa_base::__INTERN_1662 => {
+            sa_base::__INTERN_1663 => {
                 let h = self.arg_i(name, args, 0)?;
                 if self.regexes.remove(&h).is_some() {
                     Ok(TValue::VInt(0))
@@ -178,7 +178,7 @@ impl Interp {
                     Ok(TValue::VInt(2))
                 }
             }
-            sa_base::__INTERN_1281 => {
+            sa_base::__INTERN_1292 => {
                 let h = self.arg_i(name, args, 0)?;
                 if self.regex_matches.remove(&h).is_some() {
                     Ok(TValue::VInt(0))
@@ -186,7 +186,7 @@ impl Interp {
                     Ok(TValue::VInt(2))
                 }
             }
-            sa_base::__INTERN_924 => {
+            sa_base::__INTERN_949 => {
                 let lh = self.arg_i(name, args, 0)?;
                 match self.regex_lists.get(&lh) {
                     None => Ok(TValue::VInt(0)),
@@ -195,7 +195,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1119 => {
+            sa_base::__INTERN_1136 => {
                 let lh = self.arg_i(name, args, 0)?;
                 let idx = self.arg_i(name, args, 1)?;
                 let ld = match self.regex_lists.get(&lh) {
@@ -213,7 +213,7 @@ impl Interp {
                     Ok(TValue::VInt(h))
                 }
             }
-            sa_base::__INTERN_991 => {
+            sa_base::__INTERN_1013 => {
                 let h = self.arg_i(name, args, 0)?;
                 if self.regex_lists.remove(&h).is_some() {
                     Ok(TValue::VInt(0))
@@ -221,7 +221,7 @@ impl Interp {
                     Ok(TValue::VInt(2))
                 }
             }
-            sa_base::__INTERN_1215 => {
+            sa_base::__INTERN_1229 => {
                 let bh = self.arg_i(name, args, 0)?;
                 match self.regex_buffers.get(&bh) {
                     None => Ok(null_ptr()),
@@ -231,14 +231,14 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1280 => {
+            sa_base::__INTERN_1291 => {
                 let bh = self.arg_i(name, args, 0)?;
                 match self.regex_buffers.get(&bh) {
                     None => Ok(TValue::VInt(0)),
                     Some(r) => Ok(TValue::VInt(r.len() as i64)),
                 }
             }
-            sa_base::__INTERN_1216 => {
+            sa_base::__INTERN_1230 => {
                 let h = self.arg_i(name, args, 0)?;
                 if self.regex_buffers.remove(&h).is_some() {
                     Ok(TValue::VInt(0))
@@ -246,7 +246,7 @@ impl Interp {
                     Ok(TValue::VInt(2))
                 }
             }
-            sa_base::__INTERN_1219 => {
+            sa_base::__INTERN_1233 => {
                 let lh = self.arg_i(name, args, 0)?;
                 match self.regex_splits.get(&lh) {
                     None => Ok(TValue::VInt(0)),
@@ -255,12 +255,12 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_270 | sa_base::__INTERN_1334 => {
+            sa_base::__INTERN_293 | sa_base::__INTERN_1343 => {
                 let lh = self.arg_i(name, args, 0)?;
                 let idx = self.arg_i(name, args, 1)?;
                 let sd = match self.regex_splits.get(&lh) {
                     None => {
-                        if name == sa_base::__INTERN_270 {
+                        if name == sa_base::__INTERN_293 {
                             return Ok(null_ptr());
                         }
                         return Ok(TValue::VInt(0));
@@ -268,21 +268,21 @@ impl Interp {
                     Some(s) => s.clone(),
                 };
                 if idx < 0 || idx >= sd.pieces.len() as i64 {
-                    if name == sa_base::__INTERN_270 {
+                    if name == sa_base::__INTERN_293 {
                         return Ok(null_ptr());
                     }
                     return Ok(TValue::VInt(0));
                 }
                 match sd.pieces[idx as usize] {
                     None => {
-                        if name == sa_base::__INTERN_270 {
+                        if name == sa_base::__INTERN_293 {
                             Ok(null_ptr())
                         } else {
                             Ok(TValue::VInt(0))
                         }
                     }
                     Some((a, b)) => {
-                        if name == sa_base::__INTERN_270 {
+                        if name == sa_base::__INTERN_293 {
                             let data = bsub(&sd.text, a, b);
                             self.intern_text(&data)
                         } else {
@@ -291,7 +291,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1282 => {
+            sa_base::__INTERN_1293 => {
                 let h = self.arg_i(name, args, 0)?;
                 if self.regex_splits.remove(&h).is_some() {
                     Ok(TValue::VInt(0))

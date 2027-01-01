@@ -72,7 +72,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                 }
                 if arg.acap != Cap::Borrow && boundary {
                     match &arg.aval {
-                        Value::Reg(rname) => {
+                        Value::Reg(rname__id) => { let rname = sa_base::syntax::name_str(*rname__id); 
                             match fctx.reg_id.get(rname) {
                                 Some(rid0) => {
                                     let rid0 = *rid0;
@@ -111,7 +111,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                 }
                 match arg.acap {
                     Cap::Borrow => match &arg.aval {
-                        Value::Reg(rname) => {
+                        Value::Reg(rname__id) => { let rname = sa_base::syntax::name_str(*rname__id); 
                             let id = rid(fctx, inst, rname);
                             let ir = read_check_row(st, fctx, inst, id);
                             if ir.mask & cap::MASK_LOCKED_MUT != 0
@@ -140,11 +140,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                         }
                     },
                     Cap::Move => match &arg.aval {
-                        Value::Reg(rname) => {
+                        Value::Reg(rname__id) => { let rname = sa_base::syntax::name_str(*rname__id); 
                             let id = rid(fctx, inst, rname);
                             move_check(st, fctx, inst, id, true);
                         }
-                        Value::Const_ref(c) => {
+                        Value::Const_ref(c__id) => { let c = sa_base::syntax::name_str(*c__id); 
                             fail(fctx, inst, Trap::Const_mutation,
                                  format!("cannot move @const '{}'", c),
                                  Some(c), None, None, None);
@@ -157,14 +157,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                         }
                     },
                     Cap::Raw => match &arg.aval {
-                        Value::Reg(rname) => {
+                        Value::Reg(rname__id) => { let rname = sa_base::syntax::name_str(*rname__id); 
                             let id = rid(fctx, inst, rname);
                             read_check(st, fctx, inst, id);
                         }
                         _ => {}
                     },
                     Cap::By_value => match &arg.aval {
-                        Value::Reg(rname) => {
+                        Value::Reg(rname__id) => { let rname = sa_base::syntax::name_str(*rname__id); 
                             match fctx.reg_id.get(rname) {
                                 Some(id) => {
                                     let id = *id;
@@ -267,7 +267,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                 let first = roots[roots.len() - 1].clone(); // OCaml List.hd of consed list
                 fail(fctx, inst, Trap::Early_return_leak,
                      format!("heap register(s) would leak on the '?' early-return path: {}",
-                             roots.join(sa_base::__INTERN_79)),
+                             roots.join(sa_base::__INTERN_92)),
                      Some(&first),
                      Some("release heap allocations before using ?, or handle the error manually"),
                      None, None);
@@ -296,7 +296,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                    value: &Value, move_: bool,
                    value_row: Option<(i64, Row)>) {
         match value {
-            Value::Reg(rname) if move_ => {
+            Value::Reg(rname__id) if move_ => { let rname = sa_base::syntax::name_str(*rname__id); 
                 if is_const_name(fctx, rname) {
                     fail(fctx, inst, Trap::Const_mutation,
                          format!("cannot move @const '{}'", rname),
@@ -386,7 +386,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                 if is_const_name(fctx, base) {
                     fail(fctx, inst, Trap::Const_mutation,
                          format!("cannot store into @const '{}'", base),
-                         Some(base), Some(sa_base::__INTERN_334),
+                         Some(base), Some(sa_base::__INTERN_355),
                          None, None);
                 }
                 let bid = rid(fctx, inst, base);
@@ -427,8 +427,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                 check_value_read(st, fctx, inst, new_value);
                 let id = rid(fctx, inst, dst);
                 bind_eph(st, fctx, inst, id, cap::MASK_ACTIVE, true, true);
-                match ok {
-                    Some(o) => {
+                match sa_base::syntax::name_opt_str(*ok) { Some(o) => {
                         let oid2 = rid(fctx, inst, o);
                         bind_eph(st, fctx, inst, oid2, cap::MASK_ACTIVE,
                                  true, false);
@@ -478,7 +477,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                 if is_const_name(fctx, rname) {
                     fail(fctx, inst, Trap::Const_mutation,
                          format!("cannot release @const '{}'", rname),
-                         Some(rname), Some(sa_base::__INTERN_334),
+                         Some(rname), Some(sa_base::__INTERN_355),
                          None, None);
                 }
                 let id = rid(fctx, inst, rname);
@@ -487,7 +486,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
             Body::Assign { dst, src } => {
                 let did = rid(fctx, inst, dst);
                 match src {
-                    Value::Reg(rname) => {
+                    Value::Reg(rname__id) => { let rname = sa_base::syntax::name_str(*rname__id); 
                         let sid = rid(fctx, inst, rname);
                         let sr = row_or_zero(st, sid);
                         unknown_or_moved_row(fctx, inst, sid, sr.mask);
@@ -621,7 +620,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
             Body::Jmp(_) | Body::Br { .. } | Body::Br_null { .. }
             | Body::Label(_) => {}
             Body::Call { dst, func, args } => {
-                let callee_info = fctx.callees[(idx - fctx.lo) as usize];
+                let callee_info = fctx.callees[(idx - fctx.lo) as usize] as i64;
                 do_call(st, fctx, inst, dst, func, args, callee_info);
             }
             Body::Call_indirect { dst, fn_, args, .. } => {
@@ -631,21 +630,21 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                     let arg = &args[i];
                     match arg.acap {
                         Cap::Borrow => match &arg.aval {
-                            Value::Reg(rname) => {
+                            Value::Reg(rname__id) => { let rname = sa_base::syntax::name_str(*rname__id); 
                                 let id = rid(fctx, inst, rname);
                                 read_check(st, fctx, inst, id);
                             }
                             _ => {}
                         },
                         Cap::Move => match &arg.aval {
-                            Value::Reg(rname) => {
+                            Value::Reg(rname__id) => { let rname = sa_base::syntax::name_str(*rname__id); 
                                 let id = rid(fctx, inst, rname);
                                 move_check(st, fctx, inst, id, true);
                             }
                             _ => {}
                         },
                         Cap::Raw => match &arg.aval {
-                            Value::Reg(rname) => {
+                            Value::Reg(rname__id) => { let rname = sa_base::syntax::name_str(*rname__id); 
                                 if !is_ffi_wrapper(fctx.sig_) {
                                     fail(fctx, inst,
                                          Trap::Illegal_unsafe_context,
@@ -660,7 +659,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                         Cap::By_value => {
                             check_value_read(st, fctx, inst, &arg.aval);
                             match &arg.aval {
-                                Value::Reg(rname) => {
+                                Value::Reg(rname__id) => { let rname = sa_base::syntax::name_str(*rname__id); 
                                     match fctx.reg_id.get(rname) {
                                         Some(vid) => {
                                             let vid = *vid;
@@ -736,7 +735,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
             Body::Panic_msg { .. } => {}
             Body::Return(v) => {
                 match v {
-                    Some(Value::Reg(rname)) => {
+                    Some(Value::Reg(rname__id)) => { let rname = sa_base::syntax::name_str(*rname__id); 
                         match fctx.reg_id.get(rname) {
                             Some(rid0) if has_flag(st, *rid0, F_STACK) => {
                                 fail(fctx, inst, Trap::Stack_escape,
@@ -751,15 +750,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                     _ => {}
                 }
                 let returned_id = match v {
-                    Some(Value::Reg(rname)) => match fctx.reg_id.get(rname) {
+                    Some(Value::Reg(rname__id)) => { let rname = sa_base::syntax::name_str(*rname__id); match fctx.reg_id.get(rname) {
                         Some(id) => Some(*id),
                         None => None,
-                    },
+                    } },
                     _ => None,
                 };
                 match v {
                     None => {}
-                    Some(Value::Reg(rname)) => {
+                    Some(Value::Reg(rname__id)) => { let rname = sa_base::syntax::name_str(*rname__id); 
                         let id = rid(fctx, inst, rname);
                         if fctx.sig_.return_cap == Some(Cap::Move) {
                             move_check(st, fctx, inst, id, true);
@@ -793,7 +792,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                 if !is_ffi_wrapper(fctx.sig_) {
                     fail(fctx, inst, Trap::Illegal_unsafe_context,
                          String::from("assume_safe outside @ffi_wrapper"),
-                         Some(src), Some(sa_base::__INTERN_1701),
+                         Some(src), Some(sa_base::__INTERN_1702),
                          None, None);
                 }
                 let sid = rid(fctx, inst, src);
@@ -810,7 +809,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                 if !is_ffi_wrapper(fctx.sig_) {
                     fail(fctx, inst, Trap::Illegal_unsafe_context,
                          String::from("assume_borrow outside @ffi_wrapper"),
-                         Some(src), Some(sa_base::__INTERN_1701),
+                         Some(src), Some(sa_base::__INTERN_1702),
                          None, None);
                 }
                 let sid = rid(fctx, inst, src);
@@ -864,7 +863,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                 check_value_read(st, fctx, inst, src);
                 check_value_read(st, fctx, inst, n);
                 match dst {
-                    Value::Reg(rname) => {
+                    Value::Reg(rname__id) => { let rname = sa_base::syntax::name_str(*rname__id); 
                         match fctx.reg_id.get(rname) {
                             Some(id) if is_const_origin(st, *id) => {
                                 fail(fctx, inst, Trap::Const_mutation,

@@ -19,7 +19,7 @@ impl Interp {
     pub fn extern_json(&mut self, name: &str, args: &Vec<TValue>)
         -> Result<TValue, Flow> {
         match name {
-            sa_base::__INTERN_877 => {
+            sa_base::__INTERN_902 => {
                 let data = match self.arg_bytes(name, args, 0, 1) {
                     Ok(d) => d,
                     Err(_) => return Ok(TValue::VInt(0)),
@@ -33,7 +33,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_984 => {
+            sa_base::__INTERN_1006 => {
                 let h = self.arg_i(name, args, 0)?;
                 match self.json_nodes.get(&h) {
                     None => Ok(TValue::VInt(4294967295)),
@@ -42,8 +42,8 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_269 | sa_base::__INTERN_528 => {
-                let is_obj = name == sa_base::__INTERN_269;
+            sa_base::__INTERN_292 | sa_base::__INTERN_553 => {
+                let is_obj = name == sa_base::__INTERN_292;
                 let out_i = if is_obj { 3 } else { 2 };
                 if self.arg_i(name, args, out_i)? == 0 {
                     return Ok(TValue::VInt(1));
@@ -91,7 +91,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_643 => {
+            sa_base::__INTERN_672 => {
                 if self.arg_i(name, args, 2)? == 0
                     || self.arg_i(name, args, 3)? == 0 {
                     return Ok(TValue::VInt(1));
@@ -117,7 +117,7 @@ impl Interp {
                     Ok(TValue::VInt(0))
                 }
             }
-            sa_base::__INTERN_199 => {
+            sa_base::__INTERN_219 => {
                 if self.arg_i(name, args, 3)? == 0
                     || self.arg_i(name, args, 4)? == 0 {
                     return Ok(TValue::VInt(1));
@@ -154,23 +154,23 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_64 | sa_base::__INTERN_438
-            | sa_base::__INTERN_99 | sa_base::__INTERN_784
-            | sa_base::__INTERN_98 | sa_base::__INTERN_783 => {
-                let is_obj = name == sa_base::__INTERN_64
-                    || name == sa_base::__INTERN_99
-                    || name == sa_base::__INTERN_98;
+            sa_base::__INTERN_74 | sa_base::__INTERN_457
+            | sa_base::__INTERN_112 | sa_base::__INTERN_811
+            | sa_base::__INTERN_111 | sa_base::__INTERN_810 => {
+                let is_obj = name == sa_base::__INTERN_74
+                    || name == sa_base::__INTERN_112
+                    || name == sa_base::__INTERN_111;
                 let out_i = if is_obj { 3 } else { 1 };
                 if self.arg_i(name, args, out_i)? == 0 {
                     return Ok(TValue::VInt(1));
                 }
                 let out_v = self.need(name, args, out_i)?;
-                if name == sa_base::__INTERN_64
-                    || name == sa_base::__INTERN_438 {
+                if name == sa_base::__INTERN_74
+                    || name == sa_base::__INTERN_457 {
                     self.mem_store(&out_v, PrimType::U8,
                                    &TValue::VInt(0))?;
-                } else if name == sa_base::__INTERN_98
-                    || name == sa_base::__INTERN_783 {
+                } else if name == sa_base::__INTERN_111
+                    || name == sa_base::__INTERN_810 {
                     self.mem_store(&out_v, PrimType::F64,
                                    &TValue::VFloat(0.0))?;
                 } else {
@@ -210,8 +210,8 @@ impl Interp {
                     Some(c) => c,
                 };
                 let node = self.jpool[child as usize].clone();
-                if name == sa_base::__INTERN_64
-                    || name == sa_base::__INTERN_438 {
+                if name == sa_base::__INTERN_74
+                    || name == sa_base::__INTERN_457 {
                     if node.kind == 1 {
                         let out_v = self.need(name, args, out_i)?;
                         self.mem_store(
@@ -221,8 +221,8 @@ impl Interp {
                     } else {
                         Ok(TValue::VInt(1))
                     }
-                } else if name == sa_base::__INTERN_99
-                    || name == sa_base::__INTERN_784 {
+                } else if name == sa_base::__INTERN_112
+                    || name == sa_base::__INTERN_811 {
                     let conv = match node.kind {
                         2 => Some(node.i),
                         3 => {
@@ -283,9 +283,9 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_200 | sa_base::__INTERN_288
-            | sa_base::__INTERN_287 | sa_base::__INTERN_255
-            | sa_base::__INTERN_257 | sa_base::__INTERN_256 => {
+            sa_base::__INTERN_220 | sa_base::__INTERN_315
+            | sa_base::__INTERN_314 | sa_base::__INTERN_277
+            | sa_base::__INTERN_279 | sa_base::__INTERN_278 => {
                 let nh = self.arg_i(name, args, 0)?;
                 let klen = self.arg_i(name, args, 2)?;
                 if klen == 0 {
@@ -309,7 +309,7 @@ impl Interp {
                 self.jobj_set(root, key, child);
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_316 => {
+            sa_base::__INTERN_339 => {
                 let nh = self.arg_i(name, args, 0)?;
                 let klen = self.arg_i(name, args, 2)?;
                 if klen == 0 {
@@ -338,9 +338,9 @@ impl Interp {
                 }
                 Ok(TValue::VInt(if found { 0 } else { 3 }))
             }
-            sa_base::__INTERN_198 | sa_base::__INTERN_286
-            | sa_base::__INTERN_285 | sa_base::__INTERN_252
-            | sa_base::__INTERN_254 | sa_base::__INTERN_253 => {
+            sa_base::__INTERN_218 | sa_base::__INTERN_313
+            | sa_base::__INTERN_312 | sa_base::__INTERN_274
+            | sa_base::__INTERN_276 | sa_base::__INTERN_275 => {
                 let nh = self.arg_i(name, args, 0)?;
                 let root = match self.json_nodes.get(&nh) {
                     None => return Ok(TValue::VInt(2)),
@@ -356,7 +356,7 @@ impl Interp {
                 self.jpool[root as usize].a.push(child);
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_466 => {
+            sa_base::__INTERN_490 => {
                 let nh = self.arg_i(name, args, 0)?;
                 match self.json_nodes.get(&nh) {
                     Some(v) => {
@@ -370,7 +370,7 @@ impl Interp {
                     None => Ok(null_ptr()),
                 }
             }
-            sa_base::__INTERN_465 => {
+            sa_base::__INTERN_489 => {
                 let nh = self.arg_i(name, args, 0)?;
                 match self.json_nodes.get(&nh) {
                     Some(v) => {
@@ -384,7 +384,7 @@ impl Interp {
                     None => Ok(TValue::VInt(0)),
                 }
             }
-            sa_base::__INTERN_403 => {
+            sa_base::__INTERN_422 => {
                 if self.arg_i(name, args, 1)? == 0 {
                     return Ok(TValue::VInt(1));
                 }
@@ -405,7 +405,7 @@ impl Interp {
                     Ok(TValue::VInt(1))
                 }
             }
-            sa_base::__INTERN_983 => {
+            sa_base::__INTERN_1005 => {
                 let nh = self.arg_i(name, args, 0)?;
                 if self.json_nodes.remove(&nh).is_some() {
                     Ok(TValue::VInt(0))
@@ -413,7 +413,7 @@ impl Interp {
                     Ok(TValue::VInt(2))
                 }
             }
-            sa_base::__INTERN_529 => {
+            sa_base::__INTERN_554 => {
                 if self.arg_i(name, args, 1)? == 0 {
                     return Ok(TValue::VInt(1));
                 }
@@ -433,7 +433,7 @@ impl Interp {
                     Ok(TValue::VInt(1))
                 }
             }
-            sa_base::__INTERN_401 => {
+            sa_base::__INTERN_420 => {
                 let h = self.arg_i(name, args, 0)?;
                 match self.json_buffers.get(&h) {
                     Some(r) => {
@@ -443,14 +443,14 @@ impl Interp {
                     None => Ok(null_ptr()),
                 }
             }
-            sa_base::__INTERN_464 => {
+            sa_base::__INTERN_488 => {
                 let h = self.arg_i(name, args, 0)?;
                 match self.json_buffers.get(&h) {
                     Some(r) => Ok(TValue::VInt(r.len() as i64)),
                     None => Ok(TValue::VInt(0)),
                 }
             }
-            sa_base::__INTERN_402 => {
+            sa_base::__INTERN_421 => {
                 let h = self.arg_i(name, args, 0)?;
                 if self.json_buffers.remove(&h).is_some() {
                     Ok(TValue::VInt(0))
@@ -458,7 +458,7 @@ impl Interp {
                     Ok(TValue::VInt(2))
                 }
             }
-            sa_base::__INTERN_467 => {
+            sa_base::__INTERN_491 => {
                 if self.arg_i(name, args, 5)? == 0 {
                     return Ok(TValue::VInt(1));
                 }
@@ -486,11 +486,11 @@ impl Interp {
                 self.out_i64(name, args, 5, h)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_63 | sa_base::__INTERN_103
-            | sa_base::__INTERN_203 | sa_base::__INTERN_222
-            | sa_base::__INTERN_84 | sa_base::__INTERN_161
-            | sa_base::__INTERN_204
-            | sa_base::__INTERN_118 => {
+            sa_base::__INTERN_73 | sa_base::__INTERN_118
+            | sa_base::__INTERN_223 | sa_base::__INTERN_242
+            | sa_base::__INTERN_97 | sa_base::__INTERN_177
+            | sa_base::__INTERN_224
+            | sa_base::__INTERN_135 => {
                 let wh = self.arg_i(name, args, 0)?;
                 let mut w = match self.json_writers.get(&wh) {
                     Some(w) if w.result == 0 => w.clone(),
@@ -499,9 +499,9 @@ impl Interp {
                 if w.complete && w.stack.is_empty() {
                     return Ok(TValue::VInt(1));
                 }
-                if name == sa_base::__INTERN_63
-                    || name == sa_base::__INTERN_103 {
-                    let is_obj = name == sa_base::__INTERN_63;
+                if name == sa_base::__INTERN_73
+                    || name == sa_base::__INTERN_118 {
+                    let is_obj = name == sa_base::__INTERN_73;
                     let has_parent = !w.stack.is_empty();
                     let consumed = jw_sep(&mut w);
                     w.buf.push(if is_obj { 123 } else { 91 });
@@ -528,9 +528,9 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_117 | sa_base::__INTERN_220 => {
+            sa_base::__INTERN_134 | sa_base::__INTERN_240 => {
                 let wh = self.arg_i(name, args, 0)?;
-                let want = if name == sa_base::__INTERN_117 {
+                let want = if name == sa_base::__INTERN_134 {
                     7
                 } else {
                     6
@@ -572,7 +572,7 @@ impl Interp {
                 self.json_writers.insert(wh, w);
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_160 => {
+            sa_base::__INTERN_176 => {
                 let wh = self.arg_i(name, args, 0)?;
                 let mut w = match self.json_writers.get(&wh) {
                     Some(w) if w.result == 0 => w.clone(),
@@ -592,10 +592,10 @@ impl Interp {
                     Ok(TValue::VInt(1))
                 }
             }
-            sa_base::__INTERN_159 | sa_base::__INTERN_201
-            | sa_base::__INTERN_221 | sa_base::__INTERN_83
-            | sa_base::__INTERN_202
-            | sa_base::__INTERN_74 => {
+            sa_base::__INTERN_175 | sa_base::__INTERN_221
+            | sa_base::__INTERN_241 | sa_base::__INTERN_96
+            | sa_base::__INTERN_222
+            | sa_base::__INTERN_89 => {
                 let wh = self.arg_i(name, args, 0)?;
                 let mut w = match self.json_writers.get(&wh) {
                     Some(w) if w.result == 0 => w.clone(),
@@ -627,7 +627,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_317 => {
+            sa_base::__INTERN_340 => {
                 if self.arg_i(name, args, 1)? == 0 {
                     return Ok(TValue::VInt(1));
                 }
@@ -644,7 +644,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_318 => {
+            sa_base::__INTERN_341 => {
                 let wh = self.arg_i(name, args, 0)?;
                 if !self.json_writers.contains_key(&wh) {
                     return Ok(TValue::VInt(0));
@@ -654,7 +654,7 @@ impl Interp {
                     None => Ok(TValue::VInt(0)),
                 }
             }
-            sa_base::__INTERN_404 => {
+            sa_base::__INTERN_423 => {
                 let wh = self.arg_i(name, args, 0)?;
                 if self.json_writers.remove(&wh).is_some() {
                     Ok(TValue::VInt(0))
@@ -662,7 +662,7 @@ impl Interp {
                     Ok(TValue::VInt(2))
                 }
             }
-            sa_base::__INTERN_1277 => {
+            sa_base::__INTERN_1288 => {
                 if self.arg_i(name, args, 0)? == 0 {
                     return Ok(TValue::VInt(1));
                 }
@@ -675,7 +675,7 @@ impl Interp {
                 self.out_i64(name, args, 0, h)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_1211 => {
+            sa_base::__INTERN_1225 => {
                 let h = self.arg_i(name, args, 0)?;
                 let mut sc = match self.json_scanners.get(&h) {
                     None => return Ok(TValue::VInt(2)),
@@ -696,7 +696,7 @@ impl Interp {
                 self.json_scanners.insert(h, sc);
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_919 => {
+            sa_base::__INTERN_944 => {
                 let h = self.arg_i(name, args, 0)?;
                 match self.json_scanners.get(&h) {
                     None => Ok(TValue::VInt(2)),
@@ -708,7 +708,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1213 => {
+            sa_base::__INTERN_1227 => {
                 if self.arg_i(name, args, 1)? == 0 {
                     return Ok(TValue::VInt(1));
                 }
@@ -755,7 +755,7 @@ impl Interp {
                     Ok(TValue::VInt(0))
                 }
             }
-            sa_base::__INTERN_1212 => {
+            sa_base::__INTERN_1226 => {
                 let h = self.arg_i(name, args, 0)?;
                 if self.json_scanners.remove(&h).is_some() {
                     Ok(TValue::VInt(0))
@@ -763,7 +763,7 @@ impl Interp {
                     Ok(TValue::VInt(2))
                 }
             }
-            sa_base::__INTERN_1328 => {
+            sa_base::__INTERN_1337 => {
                 let len = self.arg_i(name, args, 1)?;
                 if len > 0 && self.arg_i(name, args, 0)? == 0 {
                     return Ok(TValue::VInt(0));
@@ -778,7 +778,7 @@ impl Interp {
                 });
                 Ok(TValue::VInt(h))
             }
-            sa_base::__INTERN_1279 => {
+            sa_base::__INTERN_1290 => {
                 let h = self.arg_i(name, args, 0)?;
                 let mut sc = match self.json_streams.get(&h) {
                     None => return Ok(TValue::VInt(4294967295)),
@@ -795,7 +795,7 @@ impl Interp {
                     Ok(TValue::VInt(kind))
                 }
             }
-            sa_base::__INTERN_786 => {
+            sa_base::__INTERN_813 => {
                 let h = self.arg_i(name, args, 0)?;
                 match self.json_streams.get(&h) {
                     Some(sc) => match &sc.slice {
@@ -808,7 +808,7 @@ impl Interp {
                     None => Ok(null_ptr()),
                 }
             }
-            sa_base::__INTERN_785 => {
+            sa_base::__INTERN_812 => {
                 let h = self.arg_i(name, args, 0)?;
                 match self.json_streams.get(&h) {
                     Some(sc) => match &sc.slice {
@@ -818,7 +818,7 @@ impl Interp {
                     None => Ok(TValue::VInt(0)),
                 }
             }
-            sa_base::__INTERN_1278 => {
+            sa_base::__INTERN_1289 => {
                 let h = self.arg_i(name, args, 0)?;
                 if self.json_streams.remove(&h).is_some() {
                     Ok(TValue::VInt(0))
@@ -890,9 +890,9 @@ impl Interp {
         -> Result<Option<Vec<u8>>, Flow> {
         if ends_str(name, sa_base::__INTERN_2271) {
             Ok(Some(bs(if self.arg_i(name, args, base)? != 0 {
-                sa_base::__INTERN_110
+                sa_base::__INTERN_124
             } else {
-                sa_base::__INTERN_80
+                sa_base::__INTERN_93
             })))
         } else if ends_str(name, sa_base::__INTERN_2186) {
             Ok(Some(format!("{}", self.arg_i(name, args, base)?)
@@ -900,7 +900,7 @@ impl Interp {
         } else if ends_str(name, sa_base::__INTERN_2185) {
             Ok(jw_f64_text(w, self.arg_f(name, args, base)?))
         } else if ends_str(name, "_null") {
-            Ok(Some(bs(sa_base::__INTERN_596)))
+            Ok(Some(bs(sa_base::__INTERN_625)))
         } else if ends_str(name, sa_base::__INTERN_1588) {
             match self.arg_bytes(name, args, base, base + 1) {
                 Ok(data) => Ok(jw_write_string_text(w, &data)),

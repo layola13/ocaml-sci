@@ -30,7 +30,7 @@ use std::collections::HashMap;
                     for ch in node.s.chars() {
                         if ch != '_' { s.push(ch); }
                     }
-                    if s.ends_with(sa_base::__INTERN_1706) || s.ends_with(sa_base::__INTERN_1412) {
+                    if s.ends_with(sa_base::__INTERN_1706) || s.ends_with(sa_base::__INTERN_1416) {
                         let keep = s.len() - 3;
                         s = String::from(&s[0..keep]);
                     }
@@ -94,9 +94,9 @@ use std::collections::HashMap;
             }
         }
         pub fn gen_var(&mut self, nd: i64, name: &str) -> Val {
-            if name == sa_base::__INTERN_1303 && self.lookup_var(name) < 0 {
+            if name == sa_base::__INTERN_1313 && self.lookup_var(name) < 0 {
                 return self.gen_enum_ctor(nd, "Option<i64>",
-                                          sa_base::__INTERN_1303, Vec::new());
+                                          sa_base::__INTERN_1313, Vec::new());
             }
             if self.lookup_closure(name) >= 0
                 && self.lookup_var(name) < 0 {
@@ -268,13 +268,13 @@ use std::collections::HashMap;
                 }
             } else {
                 match op {
-                    "+" => sa_base::__INTERN_944, "-" => sa_base::__INTERN_863, "*" => sa_base::__INTERN_2083,
+                    "+" => sa_base::__INTERN_969, "-" => sa_base::__INTERN_889, "*" => sa_base::__INTERN_2083,
                     "/" => if signed { sa_base::__INTERN_1894 } else { sa_base::__INTERN_2230 },
                     "%" => if signed { sa_base::__INTERN_1895 } else { sa_base::__INTERN_2231 },
-                    "&" => sa_base::__INTERN_1146, "|" => sa_base::__INTERN_1879, "^" => sa_base::__INTERN_1439,
+                    "&" => sa_base::__INTERN_1163, "|" => sa_base::__INTERN_1879, "^" => sa_base::__INTERN_1442,
                     sa_base::__INTERN_2113 => sa_base::__INTERN_2091,
                     sa_base::__INTERN_2356 => if signed { "ashr" } else { "lshr" },
-                    sa_base::__INTERN_1863 => sa_base::__INTERN_1705, sa_base::__INTERN_1929 => sa_base::__INTERN_1877,
+                    sa_base::__INTERN_1863 => sa_base::__INTERN_1656, sa_base::__INTERN_1929 => sa_base::__INTERN_1877,
                     "<" => if signed { sa_base::__INTERN_2228 } else { sa_base::__INTERN_2338 },
                     sa_base::__INTERN_1932 => if signed { sa_base::__INTERN_2334 } else { "ule" },
                     ">" => if signed { sa_base::__INTERN_2333 } else { "ugt" },
@@ -316,6 +316,7 @@ use std::collections::HashMap;
             let is_and = node.s == sa_base::__INTERN_2263;
             let slot = self.fresh();
             self.emit(&format!("{} = stack_alloc 8", slot));
+            self.push_exit(&slot);
             let a = self.gen_expr(node.a);
             let a = self.coerce(nd, a, TY_BOOL, "");
             let l_rhs = self.fresh_label("LOGIC_RHS");
@@ -348,6 +349,7 @@ use std::collections::HashMap;
             self.emit_label(&l_join);
             let o = self.load_word(&slot, 0, TY_BOOL);
             self.emit(&format!("!{}", slot));
+            self.forget_exit(&slot);
             o
         }
         pub fn gen_if_expr(&mut self, nd: i64,
@@ -356,6 +358,7 @@ use std::collections::HashMap;
             // (trailing expr = value) or expressions (ternary)
             let slot = self.fresh();
             self.emit(&format!("{} = stack_alloc 256", slot));
+            self.push_exit(&slot);
             let cond = self.gen_expr(node.a);
             let cond = self.coerce(nd, cond, TY_BOOL, "");
             let l_then = self.fresh_label("IF_THEN");
@@ -367,10 +370,10 @@ use std::collections::HashMap;
             self.emit(&format!("!{}", cond.reg));
             let tmark = self.live_temps.len();
             let tv = self.gen_branch_value(node.b);
-            let rty = tv.ty;
-            let rsname = tv.sname.clone();
-            let relem = tv.elem;
-            let rlen = tv.len;
+            let mut rty = tv.ty;
+            let mut rsname = tv.sname.clone();
+            let mut relem = tv.elem;
+            let mut rlen = tv.len;
             let then_term = self.terminated;
             if !then_term {
                 self.store_val(nd, &slot, 0, tv, rty, &rsname,
@@ -388,6 +391,14 @@ use std::collections::HashMap;
             let emark = self.live_temps.len();
             if node.c >= 0 {
                 let ev = self.gen_branch_value(node.c);
+                if then_term {
+                    // then edge exits (continue/break/
+                    // return): value type is else's,
+                    // not the void of the exit branch
+                    rty = ev.ty;
+                    rsname = ev.sname.clone();
+                    relem = ev.elem; rlen = ev.len;
+                }
                 if !self.terminated {
                     self.store_val(nd, &slot, 0, ev, rty,
                                    &rsname, relem, rlen);
@@ -404,6 +415,7 @@ use std::collections::HashMap;
                 self.live_temps.truncate(emark);
             }
             if then_term && else_term {
+                self.forget_exit(&slot);
                 self.terminated = true;
                 let mut o = val(String::new(), rty);
                 o.sname = rsname;
@@ -415,11 +427,13 @@ use std::collections::HashMap;
                 let o = self.copy_agg_out(&slot, rty, &rsname,
                                           relem, rlen);
                 self.emit(&format!("!{}", slot));
+                self.forget_exit(&slot);
                 return o;
             }
             let o = self.load_val(&slot, 0, rty, &rsname,
                                   relem, rlen);
             self.emit(&format!("!{}", slot));
+            self.forget_exit(&slot);
             o
         }
         pub fn gen_branch_value(&mut self, nd: i64) -> Val {
@@ -644,7 +658,7 @@ use std::collections::HashMap;
                      fields", node.s, fields.len()));
             }
             self.need_noop = true;
-            self.emit(sa_base::__INTERN_593);
+            self.emit(sa_base::__INTERN_622);
             let mut o = val(slot, TY_STRUCT);
             o.sname = node.s.clone();
             o.owned = false;
@@ -667,7 +681,7 @@ use std::collections::HashMap;
                 i += 1;
             }
             self.need_noop = true;
-            self.emit(sa_base::__INTERN_593);
+            self.emit(sa_base::__INTERN_622);
             let mut o = val(slot, TY_ARRAY);
             o.elem = elem;
             o.len = n;

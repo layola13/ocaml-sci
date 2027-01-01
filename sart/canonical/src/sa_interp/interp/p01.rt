@@ -440,7 +440,7 @@ impl Interp {
         let cur_len = match self.blocks.get(&b) {
             Some(bytes) => bytes.len() as i64,
             None => return Err(Flow::Panic(105,
-                String::from(sa_base::__INTERN_1361))),
+                String::from(sa_base::__INTERN_1367))),
         };
         if b != 0 && off >= 0 && width >= 0
             && off <= cur_len - width
@@ -808,7 +808,7 @@ impl Interp {
             None => match self.const_ids.get(name) {
                 Some(id) => Ok(TValue::VPtr(*id, 0)),
                 None => {
-                    if name == sa_base::__INTERN_596 {
+                    if name == sa_base::__INTERN_625 {
                         Ok(null_ptr())
                     } else {
                         Ok(TValue::VInt(0))
@@ -821,13 +821,13 @@ impl Interp {
     pub fn eval_value(&mut self, frame: &HashMap<String, TValue>,
                   v: &Value) -> Result<TValue, Flow> {
         match v {
-            Value::Reg(name) => {
+            Value::Reg(name__id) => { let name = sa_base::syntax::name_str(*name__id); 
                 match frame.get(name) {
                     Some(x) => Ok(x.clone()),
                     None => match self.const_ids.get(name) {
                         Some(id) => Ok(TValue::VPtr(*id, 0)),
                         None => {
-                            if name == sa_base::__INTERN_596 {
+                            if name == sa_base::__INTERN_625 {
                                 Ok(null_ptr())
                             } else {
                                 Ok(TValue::VInt(0))
@@ -836,7 +836,7 @@ impl Interp {
                     },
                 }
             }
-            Value::Const_ref(name) => {
+            Value::Const_ref(name__id) => { let name = sa_base::syntax::name_str(*name__id); 
                 match self.const_ids.get(name) {
                     Some(id) => Ok(TValue::VPtr(*id, 0)),
                     None => Err(Flow::Runtime(format!(
@@ -846,7 +846,7 @@ impl Interp {
             Value::Imm(n) => Ok(TValue::VInt(*n)),
             Value::Imm_u(n) => Ok(TValue::VInt(*n)),
             Value::Float_lit(f) => Ok(TValue::VFloat(*f)),
-            Value::Text_lit(s) => {
+            Value::Text_lit(s__id) => { let s = &**s__id; 
                 let data = s.clone().into_bytes();
                 self.intern_text(&data)
             }

@@ -326,13 +326,13 @@ pub fn explain_body(t: Trap) -> &'static str { match t {
         b }
 
     pub fn opt_str(o: &Option<String>) -> String {
-        match o { None => String::from(crate::__INTERN_596),
+        match o { None => String::from(crate::__INTERN_625),
                   Some(s) => format!("\"{}\"", json_escape(s)) } }
     pub fn opt_int(o: Option<i64>) -> String {
-        match o { None => String::from(crate::__INTERN_596), Some(n) => format!("{}", n) } }
+        match o { None => String::from(crate::__INTERN_625), Some(n) => format!("{}", n) } }
     pub fn opt_bool(o: Option<bool>) -> String {
-        match o { None => String::from(crate::__INTERN_596),
-                  Some(b) => if b { String::from(crate::__INTERN_110) } else { String::from(crate::__INTERN_80) } } }
+        match o { None => String::from(crate::__INTERN_625),
+                  Some(b) => if b { String::from(crate::__INTERN_124) } else { String::from(crate::__INTERN_93) } } }
 
     pub fn trap_json(r: &Report) -> String {
         let regs = if r.registers.is_empty() {
@@ -345,9 +345,9 @@ pub fn explain_body(t: Trap) -> &'static str { match t {
             while i < r.registers.len() {
                 parts.push(format!("\"{}\"", json_escape(&r.registers[i])));
                 i += 1; }
-            format!("[{}]", parts.join(crate::__INTERN_79)) };
+            format!("[{}]", parts.join(crate::__INTERN_92)) };
         let upstream = match &r.upstream_file {
-            None => String::from(crate::__INTERN_596),
+            None => String::from(crate::__INTERN_625),
             Some(f) => format!("{{\"file\":{},\"line\":{},\"col\":{}}}",
                                opt_str(&Some(f.clone())), r.upstream_line, r.upstream_col) };
         format!("{{\"trap\":\"{}\",\"code\":{},\"trap_code\":{},\"file\":{},\"line\":{},\"source_line\":{},\"upstream_loc\":{},\"register\":{},\"registers\":{},\"function\":{},\"is_ffi_wrapper\":{},\"expected_mask\":{},\"actual_mask\":{},\"message\":\"{}\",\"hint\":{}}}",

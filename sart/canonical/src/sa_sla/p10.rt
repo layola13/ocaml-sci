@@ -82,7 +82,7 @@ use std::collections::HashMap;
                     && !ty_is_int(pty) && !ty_is_float(pty)
                     && pty != TY_BOOL && pty != TY_STR {
                     self.fail(nd, String::from(
-                        sa_base::__INTERN_546));
+                        sa_base::__INTERN_571));
                 }
                 let v = vals[i].clone();
                 let (tty, tsname) = if pty == TY_UNKNOWN {
@@ -206,9 +206,9 @@ use std::collections::HashMap;
                 let rhs = self.materialize(rhs);
                 let op = &node.s[0..1];
                 let sa_op = match op {
-                    "+" => sa_base::__INTERN_944, "-" => sa_base::__INTERN_863, "*" => sa_base::__INTERN_2083,
+                    "+" => sa_base::__INTERN_969, "-" => sa_base::__INTERN_889, "*" => sa_base::__INTERN_2083,
                     "/" => sa_base::__INTERN_1894, "%" => sa_base::__INTERN_1895,
-                    "&" => sa_base::__INTERN_1146, "|" => sa_base::__INTERN_1879, _ => sa_base::__INTERN_1439,
+                    "&" => sa_base::__INTERN_1163, "|" => sa_base::__INTERN_1879, _ => sa_base::__INTERN_1442,
                 };
                 let r = self.fresh();
                 self.emit(&format!("{} = {} {}, {}", r,
@@ -264,7 +264,7 @@ use std::collections::HashMap;
                     && !ty_is_float(pty) && pty != TY_BOOL
                     && pty != TY_STR {
                     self.fail(nd, String::from(
-                        sa_base::__INTERN_546));
+                        sa_base::__INTERN_571));
                 }
                 i += 1;
             }

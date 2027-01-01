@@ -1,531 +1,702 @@
-// sart round17 line5 regen: sa_emit::builtins piece 4/197
+// sart round17 line5 regen: sa_emit::builtins piece 4/13
 use super::*;
-    pub const T0038: &str = r#".Luni_ccc:
-	lea r10, [rip + .Luni_ccc_tab]
-	xor r8d, r8d"#;
-    pub const T0039: &str = r#".Luni_ccc_loop:
-	cmp r8, r9
-	jg .Luni_ccc_none
-	mov rcx, r8
-	add rcx, r9
-	shr rcx, 1
-	mov edx, dword ptr [r10+rcx*8]
-	cmp edx, edi
-	je .Luni_ccc_found
-	jb .Luni_ccc_lo
-	lea r9, [rcx-1]
-	jmp .Luni_ccc_loop
-.Luni_ccc_lo:
-	lea r8, [rcx+1]
-	jmp .Luni_ccc_loop
-.Luni_ccc_found:
-	mov eax, dword ptr [r10+rcx*8+4]
-	ret
-.Luni_ccc_none:
-	xor eax, eax
-	ret"#;
-    pub const T0040: &str = r#".Luni_decomp:
-	test esi, 2
-	jnz .Luni_decomp_compat
-	lea r10, [rip + .Luni_canon_tab]
-	lea r11, [rip + .Luni_canon_pool]"#;
-    pub const T0041: &str = r#"	jmp .Luni_decomp_go
-.Luni_decomp_compat:
-	lea r10, [rip + .Luni_compat_tab]
-	lea r11, [rip + .Luni_compat_pool]"#;
-    pub const T0042: &str = r#".Luni_decomp_go:
-	xor r8d, r8d
-.Luni_decomp_loop:
-	cmp r8, r9
-	jg .Luni_decomp_none
-	mov rcx, r8
-	add rcx, r9
-	shr rcx, 1
-	lea rax, [rcx+rcx*2]
-	mov edx, dword ptr [r10+rax*4]
-	cmp edx, edi
-	je .Luni_decomp_found
-	jb .Luni_decomp_lo
-	lea r9, [rcx-1]
-	jmp .Luni_decomp_loop
-.Luni_decomp_lo:
-	lea r8, [rcx+1]
-	jmp .Luni_decomp_loop
-.Luni_decomp_found:
-	mov edx, dword ptr [r10+rax*4+8]
-	mov eax, dword ptr [r10+rax*4+4]
-	lea rax, [r11+rax*4]
-	ret
-.Luni_decomp_none:
-	xor eax, eax
-	xor edx, edx
-	ret"#;
-    pub const T0043: &str = r#".Luni_compose:
-	cmp edi, 0x1100
-	jb .Luni_compose_tab
-	cmp edi, 0x1112
-	ja .Luni_compose_hangul2
-	cmp esi, 0x1161
-	jb .Luni_compose_tab
-	cmp esi, 0x1175
-	ja .Luni_compose_tab
-	mov eax, edi
-	sub eax, 0x1100
-	imul eax, eax, 21
-	mov ecx, esi
-	sub ecx, 0x1161
-	add eax, ecx
-	imul eax, eax, 28
-	add eax, 0xAC00
-	ret
-.Luni_compose_hangul2:
-	cmp edi, 0xAC00
-	jb .Luni_compose_tab
-	cmp edi, 0xD7A3
-	ja .Luni_compose_tab
-	cmp esi, 0x11A8
-	jb .Luni_compose_tab
-	cmp esi, 0x11C2
-	ja .Luni_compose_tab
-	mov eax, edi
-	sub eax, 0xAC00
-	xor edx, edx
-	mov ecx, 28
-	div ecx
-	test edx, edx
-	jnz .Luni_compose_tab
-	mov eax, edi
-	add eax, esi
-	sub eax, 0x11A7
-	ret
-.Luni_compose_tab:
-	lea r10, [rip + .Luni_compose_tab_data]
-	xor r8d, r8d"#;
-    pub const T0044: &str = r#".Luni_compose_loop:
-	cmp r8, r9
-	jg .Luni_compose_none
-	mov rcx, r8
-	add rcx, r9
-	shr rcx, 1
-	lea rax, [rcx+rcx*2]
-	mov edx, dword ptr [r10+rax*4]
-	cmp edx, edi
-	jb .Luni_compose_lo
-	ja .Luni_compose_hi
-	mov edx, dword ptr [r10+rax*4+4]
-	cmp edx, esi
-	je .Luni_compose_found
-	jb .Luni_compose_lo
-.Luni_compose_hi:
-	lea r9, [rcx-1]
-	jmp .Luni_compose_loop
-.Luni_compose_lo:
-	lea r8, [rcx+1]
-	jmp .Luni_compose_loop
-.Luni_compose_found:
-	mov eax, dword ptr [r10+rax*4+8]
-	ret
-.Luni_compose_none:
-	xor eax, eax
-	ret
-sa_unicode_normalize:
-	test rsi, rsi
-	jnz .Luni_main
-	xor eax, eax
-	ret
-.Luni_main:
-	cmp edx, 3
-	ja .Luni_panic
-	cmp rsi, 200000
-	ja .Luni_panic
-	push rbp
-	mov rbp, rsp
-	push rbx
-	push r12
-	push r13
-	push r14
-	push r15
-	sub rsp, 104"#;
-    pub const T0045: &str = r#"	mov [rbp-48], rdi
-	mov [rbp-56], rsi
-	mov [rbp-64], rdx
-	mov [rbp-72], rcx
-	mov [rbp-80], r8
-	mov rax, [rip + sa_heap_cursor]
-	mov [rbp-88], rax
-	mov rcx, rsi
-	imul rcx, rcx, 80
-	add rcx, 256
-	add rcx, rax
-	cmp rcx, SA_HEAP_BYTES
-	ja .Luni_panic
-	mov [rip + sa_heap_cursor], rcx
-	lea rbx, [rip + sa_heap]
-	add rbx, rax
-	mov [rbp-96], rbx
-	mov qword ptr [rbp-104], 0
-	mov r12, rdi
-	mov r13, rsi
-	xor r14d, r14d"#;
-    pub const T0046: &str = r#".Luni_decode:
-	cmp r14, r13
-	jae .Luni_order
-	movzx eax, byte ptr [r12+r14]
-	cmp eax, 0x80
-	jb .Luni_cp1
-	cmp eax, 0xC2
-	jb .Luni_panic
-	cmp eax, 0xDF
-	jbe .Luni_cp2
-	cmp eax, 0xEF
-	jbe .Luni_cp3
-	cmp eax, 0xF4
-	jbe .Luni_cp4
-	jmp .Luni_panic
-.Luni_cp1:
-	mov edi, eax
-	inc r14
-	jmp .Luni_append_decomp
-.Luni_cp2:
-	lea rax, [r14+2]
-	cmp rax, r13
-	ja .Luni_panic
-	movzx eax, byte ptr [r12+r14]
-	movzx ecx, byte ptr [r12+r14+1]
-	mov edx, ecx
-	and edx, 0xC0
-	cmp edx, 0x80
-	jne .Luni_panic
-	and eax, 0x1F
-	shl eax, 6
-	and ecx, 0x3F
-	or eax, ecx
-	mov edi, eax
-	add r14, 2
-	jmp .Luni_append_decomp
-.Luni_cp3:
-	lea rax, [r14+3]
-	cmp rax, r13
-	ja .Luni_panic
-	movzx eax, byte ptr [r12+r14]
-	movzx ecx, byte ptr [r12+r14+1]
-	movzx edx, byte ptr [r12+r14+2]
-	mov r8d, ecx
-	and r8d, 0xC0
-	cmp r8d, 0x80
-	jne .Luni_panic
-	mov r8d, edx
-	and r8d, 0xC0
-	cmp r8d, 0x80
-	jne .Luni_panic
-	cmp eax, 0xE0
-	jne .Luni_cp3_ed
-	cmp ecx, 0xA0
-	jb .Luni_panic
-.Luni_cp3_ed:
-	cmp eax, 0xED
-	jne .Luni_cp3_go
-	cmp ecx, 0x9F
-	ja .Luni_panic
-.Luni_cp3_go:
-	and eax, 0x0F
-	shl eax, 12
-	and ecx, 0x3F
-	shl ecx, 6
-	or eax, ecx
-	and edx, 0x3F
-	or eax, edx
-	mov edi, eax
-	add r14, 3
-	jmp .Luni_append_decomp
-.Luni_cp4:
-	lea rax, [r14+4]
-	cmp rax, r13
-	ja .Luni_panic
-	movzx eax, byte ptr [r12+r14]
-	movzx ecx, byte ptr [r12+r14+1]
-	movzx edx, byte ptr [r12+r14+2]
-	movzx r8d, byte ptr [r12+r14+3]
-	mov r9d, ecx
-	and r9d, 0xC0
-	cmp r9d, 0x80
-	jne .Luni_panic
-	mov r9d, edx
-	and r9d, 0xC0
-	cmp r9d, 0x80
-	jne .Luni_panic
-	mov r9d, r8d
-	and r9d, 0xC0
-	cmp r9d, 0x80
-	jne .Luni_panic
-	cmp eax, 0xF0
-	jne .Luni_cp4_f4
-	cmp ecx, 0x90
-	jb .Luni_panic
-.Luni_cp4_f4:
-	cmp eax, 0xF4
-	jne .Luni_cp4_go
-	cmp ecx, 0x8F
-	ja .Luni_panic
-.Luni_cp4_go:
-	and eax, 7
-	shl eax, 18
-	and ecx, 0x3F
-	shl ecx, 12
-	or eax, ecx
-	and edx, 0x3F
-	shl edx, 6
-	or eax, edx
-	and r8d, 0x3F
-	or eax, r8d
-	mov edi, eax
-	add r14, 4
-.Luni_append_decomp:
-	cmp edi, 0xAC00
-	jb .Luni_decomp_call
-	cmp edi, 0xD7A3
-	ja .Luni_decomp_call
-	mov eax, edi
-	sub eax, 0xAC00
-	xor edx, edx
-	mov ecx, 588
-	div ecx
-	mov r8d, eax
-	add r8d, 0x1100
-	mov rax, [rbp-104]
-	mov dword ptr [rbx+rax*4], r8d
-	inc rax
-	mov [rbp-104], rax
-	mov eax, edx
-	xor edx, edx
-	mov ecx, 28
-	div ecx
-	add eax, 0x1161
-	mov rcx, [rbp-104]
-	mov dword ptr [rbx+rcx*4], eax
-	inc rcx
-	mov [rbp-104], rcx
-	test edx, edx
-	jz .Luni_decode
-	add edx, 0x11A7
-	mov rax, [rbp-104]
-	mov dword ptr [rbx+rax*4], edx
-	inc rax
-	mov [rbp-104], rax
-	jmp .Luni_decode
-.Luni_decomp_call:
-	mov [rbp-128], rdi
-	mov rsi, [rbp-64]
-	call .Luni_decomp
-	test rax, rax
-	jz .Luni_append_one
-	xor ecx, ecx
-.Luni_copy_pool:
-	cmp rcx, rdx
-	jae .Luni_decode
-	mov r8d, dword ptr [rax+rcx*4]
-	mov r9, [rbp-104]
-	mov dword ptr [rbx+r9*4], r8d
-	inc r9
-	mov [rbp-104], r9
-	inc rcx
-	jmp .Luni_copy_pool
-.Luni_append_one:
-	mov rax, [rbp-128]
-	mov rcx, [rbp-104]
-	mov dword ptr [rbx+rcx*4], eax
-	inc rcx
-	mov [rbp-104], rcx
-	jmp .Luni_decode"#;
-    pub const T0047: &str = r#".Luni_order:
-	mov qword ptr [rbp-112], 1
-.Luni_order_outer:
-	mov rax, [rbp-112]
-	cmp rax, [rbp-104]
-	jae .Luni_compose_phase
-	mov edi, dword ptr [rbx+rax*4]
-	call .Luni_ccc
-	mov [rbp-128], rax
-	test eax, eax
-	jz .Luni_order_next
-	mov rax, [rbp-112]
-	mov [rbp-120], rax
-.Luni_order_inner:
-	mov rax, [rbp-120]
-	test rax, rax
-	jz .Luni_order_next
-	mov edi, dword ptr [rbx+rax*4-4]
-	call .Luni_ccc
-	test eax, eax
-	jz .Luni_order_next
-	cmp rax, [rbp-128]
-	jbe .Luni_order_next
-	mov rax, [rbp-120]
-	mov ecx, dword ptr [rbx+rax*4-4]
-	mov edx, dword ptr [rbx+rax*4]
-	mov dword ptr [rbx+rax*4], ecx
-	mov dword ptr [rbx+rax*4-4], edx
-	dec rax
-	mov [rbp-120], rax
-	jmp .Luni_order_inner
-.Luni_order_next:
-	inc qword ptr [rbp-112]
-	jmp .Luni_order_outer"#;
-    pub const T0048: &str = r#".Luni_compose_phase:
-	test qword ptr [rbp-64], 1
-	jnz .Luni_measure
-	mov qword ptr [rbp-112], 0
-	mov qword ptr [rbp-120], 0
-	mov qword ptr [rbp-136], -1
-	mov qword ptr [rbp-144], 0
-.Luni_comp_loop:
-	mov rax, [rbp-112]
-	cmp rax, [rbp-104]
-	jae .Luni_comp_done
-	mov edi, dword ptr [rbx+rax*4]
-	mov [rbp-128], rdi
-	call .Luni_ccc
-	mov r15, rax
-	cmp qword ptr [rbp-136], 0
-	jl .Luni_comp_append
-	cmp qword ptr [rbp-144], 0
-	je .Luni_comp_try
-	cmp [rbp-144], r15
-	jae .Luni_comp_append
-.Luni_comp_try:
-	mov rax, [rbp-136]
-	mov edi, dword ptr [rbx+rax*4]
-	mov rsi, [rbp-128]
-	call .Luni_compose
-	test eax, eax
-	jz .Luni_comp_append
-	mov rcx, [rbp-136]
-	mov dword ptr [rbx+rcx*4], eax
-	inc qword ptr [rbp-112]
-	jmp .Luni_comp_loop
-.Luni_comp_append:
-	test r15, r15
-	jnz .Luni_comp_store
-	mov rax, [rbp-120]
-	mov [rbp-136], rax
-.Luni_comp_store:
-	mov [rbp-144], r15
-	mov rax, [rbp-120]
-	mov ecx, dword ptr [rbp-128]
-	mov dword ptr [rbx+rax*4], ecx
-	inc rax
-	mov [rbp-120], rax
-	inc qword ptr [rbp-112]
-	jmp .Luni_comp_loop
-.Luni_comp_done:
-	mov rax, [rbp-120]
-	mov [rbp-104], rax"#;
-    pub const T0049: &str = r#".Luni_measure:
-	xor r12d, r12d
-	xor r14d, r14d
-.Luni_measure_loop:
-	cmp r14, [rbp-104]
-	jae .Luni_maybe_write
-	mov eax, dword ptr [rbx+r14*4]
-	cmp eax, 0x80
-	jb .Luni_m1
-	cmp eax, 0x800
-	jb .Luni_m2
-	cmp eax, 0x10000
-	jb .Luni_m3
-	add r12, 4
-	jmp .Luni_mnext
-.Luni_m1:
-	inc r12
-	jmp .Luni_mnext
-.Luni_m2:
-	add r12, 2
-	jmp .Luni_mnext
-.Luni_m3:
-	add r12, 3
-.Luni_mnext:
-	inc r14
-	jmp .Luni_measure_loop
-.Luni_maybe_write:
-	cmp [rbp-80], r12
-	jb .Luni_done
-	cmp qword ptr [rbp-72], 0
-	je .Luni_done
-	mov r13, [rbp-72]
-	xor r14d, r14d
-	xor r15d, r15d
-.Luni_write_loop:
-	cmp r14, [rbp-104]
-	jae .Luni_done
-	mov eax, dword ptr [rbx+r14*4]
-	cmp eax, 0x80
-	jb .Luni_w1
-	cmp eax, 0x800
-	jb .Luni_w2
-	cmp eax, 0x10000
-	jb .Luni_w3
-	mov ecx, eax
-	shr ecx, 18
-	or ecx, 0xF0
-	mov byte ptr [r13+r15], cl
-	mov ecx, eax
-	shr ecx, 12
-	and ecx, 0x3F
-	or ecx, 0x80
-	mov byte ptr [r13+r15+1], cl
-	mov ecx, eax
-	shr ecx, 6
-	and ecx, 0x3F
-	or ecx, 0x80
-	mov byte ptr [r13+r15+2], cl
-	mov ecx, eax
-	and ecx, 0x3F
-	or ecx, 0x80
-	mov byte ptr [r13+r15+3], cl
-	add r15, 4
-	jmp .Luni_wnext
-.Luni_w1:
-	mov byte ptr [r13+r15], al
-	inc r15
-	jmp .Luni_wnext
-.Luni_w2:
-	mov ecx, eax
-	shr ecx, 6
-	or ecx, 0xC0
-	mov byte ptr [r13+r15], cl
-	mov ecx, eax
-	and ecx, 0x3F
-	or ecx, 0x80
-	mov byte ptr [r13+r15+1], cl
-	add r15, 2
-	jmp .Luni_wnext
-.Luni_w3:
-	mov ecx, eax
-	shr ecx, 12
-	or ecx, 0xE0
-	mov byte ptr [r13+r15], cl
-	mov ecx, eax
-	shr ecx, 6
-	and ecx, 0x3F
-	or ecx, 0x80
-	mov byte ptr [r13+r15+1], cl
-	mov ecx, eax
-	and ecx, 0x3F
-	or ecx, 0x80
-	mov byte ptr [r13+r15+2], cl
-	add r15, 3
-.Luni_wnext:
-	inc r14
-	jmp .Luni_write_loop
-.Luni_done:
-	mov rax, [rbp-88]
-	mov [rip + sa_heap_cursor], rax
-	mov rax, r12
-	add rsp, 104
-	pop r15
-	pop r14
-	pop r13
-	pop r12
-	pop rbx
-	pop rbp
-	ret"#;
+    pub fn emit_batch2_part2(buf: &mut String, env: &Env) {
+  if declared(env, sa_base::__INTERN_483) && !(defined(env, sa_base::__INTERN_483)) {
+    e_t(buf, 224); // src 22260..22299
+  }
+  if declared(env, sa_base::__INTERN_574) && !(defined(env, sa_base::__INTERN_574)) {
+    e_t(buf, 225); // src 22302..22320
+  }
+  if declared(env, sa_base::__INTERN_573) && !(defined(env, sa_base::__INTERN_573)) {
+    e_t(buf, 226); // src 22323..22339
+  }
+  if declared(env, sa_base::__INTERN_289) && !(defined(env, sa_base::__INTERN_289)) {
+    e_t(buf, 227); // src 22342..22365
+  }
+  if declared(env, sa_base::__INTERN_390) && !(defined(env, sa_base::__INTERN_390)) {
+    e_t(buf, 228); // src 22368..22386
+  }
+  if declared(env, sa_base::__INTERN_803) && !(defined(env, sa_base::__INTERN_803)) {
+    e_t(buf, 229); // src 22389..22469
+    // Timeout semantics: has_default -> -1 at once; timeout=0 -> -2
+    // at once; timeout>0 polls 1ms to deadline -> -2; timeout<0
+    // sleeps 1ms then BLOCKED (retry-loop throttle, no core spin).
+    e_t(buf, 230); // src 22473..22544
+  }
+  if declared(env, sa_base::__INTERN_213) && !(defined(env, sa_base::__INTERN_213)) {
+    e_t(buf, 231); // src 22547..22552
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_883) && !(defined(env, sa_base::__INTERN_883)) {
+    e_t(buf, 232); // src 22556..22563
+  }
+  if declared(env, sa_base::__INTERN_142) && !(defined(env, sa_base::__INTERN_142)) {
+    e_t(buf, 233); // src 22566..22573
+  }
+  if declared(env, sa_base::__INTERN_115) && !(defined(env, sa_base::__INTERN_115)) {
+    e_t(buf, 234); // src 22576..22590
+  }
+  if declared(env, sa_base::__INTERN_187) && !(defined(env, sa_base::__INTERN_187)) {
+    e_t(buf, 235); // src 22593..22604
+  }
+  if declared(env, sa_base::__INTERN_143) && !(defined(env, sa_base::__INTERN_143)) {
+    e_t(buf, 236); // src 22607..22617
+  }
+  if declared(env, sa_base::__INTERN_116) && !(defined(env, sa_base::__INTERN_116)) {
+    e_t(buf, 237); // src 22620..22630
+  }
+  if declared(env, sa_base::__INTERN_155) && !(defined(env, sa_base::__INTERN_155)) {
+    e_t(buf, 238); // src 22633..22640
+  }
+  if declared(env, sa_base::__INTERN_133) && !(defined(env, sa_base::__INTERN_133)) {
+    e_t(buf, 239); // src 22643..22650
+  }
+  if declared(env, sa_base::__INTERN_250) && !(defined(env, sa_base::__INTERN_250)) {
+    e_t(buf, 240); // src 22653..22664
+  }
+  if declared(env, sa_base::__INTERN_299) && !(defined(env, sa_base::__INTERN_299)) {
+    e_t(buf, 241); // src 22667..22685
+  }
+  if declared(env, sa_base::__INTERN_463) && !(defined(env, sa_base::__INTERN_463)) {
+    e_t(buf, 242); // src 22688..22706
+  }
+  if declared(env, sa_base::__INTERN_681) && !(defined(env, sa_base::__INTERN_681)) {
+    e_t(buf, 243); // src 22709..22714
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_680) && !(defined(env, sa_base::__INTERN_680)) {
+    e_t(buf, 244); // src 22718..22725
+  }
+  if declared(env, sa_base::__INTERN_610) && !(defined(env, sa_base::__INTERN_610)) {
+    e_t(buf, 245); // src 22728..22735
+  }
+  if declared(env, sa_base::__INTERN_611) && !(defined(env, sa_base::__INTERN_611)) { e(buf, "sa_sync_waitgroup_wait:"); e(buf, sa_base::__INTERN_6); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_783) && !(defined(env, sa_base::__INTERN_783)) {
+    e(buf, "sa_coop_take_result:");
+    e(buf, sa_base::__INTERN_1651);
+    e(buf, sa_base::__INTERN_101);
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_1171) && !(defined(env, sa_base::__INTERN_1171)) { e(buf, "sa_coop_finish:"); e(buf, sa_base::__INTERN_6); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_980) && !(defined(env, sa_base::__INTERN_980)) {
+    e_t(buf, 246); // src 22746..22758
+  }
+  if declared(env, sa_base::__INTERN_924) && !(defined(env, sa_base::__INTERN_924)) {
+    e_t(buf, 247); // src 22761..22818
+  }
+  if declared(env, sa_base::__INTERN_330) && !(defined(env, sa_base::__INTERN_330)) {
+    e_t(buf, 248); // src 22821..22866
+  }
+  // ---- sa_num checked arithmetic + sa_global cells (ASM) ----
+  if declared(env, sa_base::__INTERN_179) && !(defined(env, sa_base::__INTERN_179)) {
+    e_t(buf, 249); // src 22870..22879
+  }
+  if declared(env, sa_base::__INTERN_180) && !(defined(env, sa_base::__INTERN_180)) {
+    e_t(buf, 250); // src 22882..22891
+  }
+  if declared(env, sa_base::__INTERN_493) && !(defined(env, sa_base::__INTERN_493)) {
+    e_t(buf, 251); // src 22894..22903
+  }
+  if declared(env, sa_base::__INTERN_550) && !(defined(env, sa_base::__INTERN_550)) {
+    e_t(buf, 252); // src 22906..22956
+  }
+  if declared(env, sa_base::__INTERN_311) && !(defined(env, sa_base::__INTERN_311)) {
+    e_t(buf, 253); // src 22959..23014
+  }
+  if declared(env, sa_base::__INTERN_419) && !(defined(env, sa_base::__INTERN_419)) {
+    e_t(buf, 254); // src 23017..23102
+  }
+  if declared(env, sa_base::__INTERN_788) && !(defined(env, sa_base::__INTERN_788)) {
+    e_t(buf, 255); // src 23105..23174
+  }
+  // ---- sa_idmap / sa_idset (ASM) ----
+  if declared(env, sa_base::__INTERN_999) && !(defined(env, sa_base::__INTERN_999)) {
+    e_t(buf, 256); // src 23178..23202
+  }
+  if declared(env, sa_base::__INTERN_1004) && !(defined(env, sa_base::__INTERN_1004)) {
+    e_t(buf, 257); // src 23205..23229
+  }
+  if declared(env, sa_base::__INTERN_900) && !(defined(env, sa_base::__INTERN_900)) {
+    e_t(buf, 258); // src 23232..23276
+  }
+  if declared(env, sa_base::__INTERN_901) && !(defined(env, sa_base::__INTERN_901)) {
+    e_t(buf, 259); // src 23279..23323
+  }
+  if declared(env, sa_base::__INTERN_1000) && !(defined(env, sa_base::__INTERN_1000)) {
+    e_t(buf, 260); // src 23326..23424
+  }
+  if declared(env, sa_base::__INTERN_371) && !(defined(env, sa_base::__INTERN_371)) {
+    e_t(buf, 261); // src 23427..23516
+  }
+  if declared(env, sa_base::__INTERN_996) && !(defined(env, sa_base::__INTERN_996)) {
+    e_t(buf, 262); // src 23519..23599
+  }
+  if declared(env, sa_base::__INTERN_634) && !(defined(env, sa_base::__INTERN_634)) {
+    e_t(buf, 263); // src 23602..23658
+  }
+  if declared(env, sa_base::__INTERN_997) && !(defined(env, sa_base::__INTERN_997)) {
+    e_t(buf, 264); // src 23661..23717
+  }
+  if declared(env, sa_base::__INTERN_729) && !(defined(env, sa_base::__INTERN_729)) {
+    e_t(buf, 265); // src 23720..23773
+  }
+  if declared(env, sa_base::__INTERN_998) && !(defined(env, sa_base::__INTERN_998)) {
+    e_t(buf, 266); // src 23776..23808
+  }
+  if declared(env, sa_base::__INTERN_1177) && !(defined(env, sa_base::__INTERN_1177)) {
+    e_t(buf, 267); // src 23811..23854
+  }
+  if declared(env, sa_base::__INTERN_1002) && !(defined(env, sa_base::__INTERN_1002)) {
+    e_t(buf, 268); // src 23857..23913
+  }
+  if declared(env, sa_base::__INTERN_730) && !(defined(env, sa_base::__INTERN_730)) {
+    e_t(buf, 269); // src 23916..23969
+  }
+  if declared(env, sa_base::__INTERN_1003) && !(defined(env, sa_base::__INTERN_1003)) {
+    e_t(buf, 270); // src 23972..24004
+  }
+  if declared(env, sa_base::__INTERN_1178) && !(defined(env, sa_base::__INTERN_1178)) {
+    e_t(buf, 271); // src 24007..24050
+  }
+  if declared(env, sa_base::__INTERN_1001) && !(defined(env, sa_base::__INTERN_1001)) {
+    e_t(buf, 272); // src 24053..24127
+  }
+  // ---- sa_term raw/winsize/epoll (ASM) ----
+  if env.gate_term {
+    // .Lsa_term_fd: rdi=handle -> rax=fd or -1.  1/2/3 are stdio,
+    // fs/net handles are fd+1000000, raw session handles are
+    // 2000000+seq (not fds), epoll handles are fd+3000000.
+    // Epoll handles used to be sequential ids in a fixed 16-slot
+    // table: the 17th concurrent waiter (each Unix.select holds
+    // one epoll while parked) got create status 5, which the
+    // frontend folds into an empty ready set, so select returned
+    // instantly blind and spun.  Encoding the fd in the handle
+    // (like fs/net) removes the table, the cap and the unlocked
+    // slot/next races entirely; create/ctl/wait/close are now
+    // stateless and thread-safe.  komodo 81653.
+    e_t(buf, 273); // src 24142..24173
+    // .Lsa_term_err: rax=-errno -> rax=sa_std error code
+    e_t(buf, 274); // src 24175..24202
+  }
+  if declared(env, sa_base::__INTERN_928) && !(defined(env, sa_base::__INTERN_928)) {
+    e_t(buf, 275); // src 24205..24282
+  }
+  if declared(env, sa_base::__INTERN_929) && !(defined(env, sa_base::__INTERN_929)) {
+    e_t(buf, 276); // src 24285..24320
+  }
+
+  if (declared(env, sa_base::__INTERN_1073) || declared(env, sa_base::__INTERN_1668)) && !(defined(env, sa_base::__INTERN_1073)) {
+    // state: +0 active +8 have_termios +16 termios(36) +56 installed
+    // +64 owner pid +72 seq_len +80 seq[256].  Mirrors term_stubs.c:
+    // install(seq,len) copies seq (cap 255), saves stdin termios if a
+    // tty, records owner pid, covers HUP/INT/QUIT/ABRT/BUS/FPE/SEGV/TERM,
+    // always returns 0; handler restores only when active and pid=owner,
+    // then resets to SIG_DFL, unblocks and re-raises.
+    e_t(buf, 277); // src 24331..24462
+  }
+  if declared(env, sa_base::__INTERN_1104) && !(defined(env, sa_base::__INTERN_1104)) {
+    e_t(buf, 278); // src 24465..24493
+  }
+  if declared(env, sa_base::__INTERN_381) && !(defined(env, sa_base::__INTERN_381)) {
+    e_t(buf, 279); // src 24496..24524
+  }
+  if declared(env, sa_base::__INTERN_331) && !(defined(env, sa_base::__INTERN_331)) {
+    e_t(buf, 280); // src 24527..24586
+  }
+  if declared(env, sa_base::__INTERN_884) && !(defined(env, sa_base::__INTERN_884)) {
+    e_t(buf, 281); // src 24589..24651
+    if env.thr_mode && !env.dynamic { e(buf, "    mov qword ptr fs:[16], 4"); } else { e(buf, "    mov qword ptr [rip + sa_last_errno_state], 4"); }
+    e_t(buf, 282); // src 24656..24673
+  }
+  if declared(env, sa_base::__INTERN_440) && !(defined(env, sa_base::__INTERN_440)) {
+    e_t(buf, 283); // src 24676..24691
+  }
+  // ---- sa_growvec_* + sa_mem_copy (ASM native) ----
+  if env.gate_growvec_mem {
+      e_t(buf, 284); // src 24695..24710
+      if !(defined(env, sa_base::__INTERN_1128)) { e(buf, "sa_mem_copy:"); }
+      if !(defined(env, sa_base::__INTERN_198)) { e(buf, "sa_mem_copy_nonoverlapping:"); }
+      if !(defined(env, sa_base::__INTERN_1128)) || !(defined(env, sa_base::__INTERN_198)) { e(buf, sa_base::__INTERN_1814); }
+      if !(defined(env, sa_base::__INTERN_1537)) { e_t(buf, 285); }
+  }
+  if declared(env, sa_base::__INTERN_808) && !(defined(env, sa_base::__INTERN_808)) {
+      e_t(buf, 286); // src 24719..24781
+  }
+  if (declared(env, sa_base::__INTERN_1174) || declared(env, sa_base::__INTERN_1284) || declared(env, sa_base::__INTERN_1282) || declared(env, sa_base::__INTERN_1283) || declared(env, sa_base::__INTERN_789) || declared(env, sa_base::__INTERN_1530)) {
+      e_t(buf, 287); // src 24784..24815
+  }
+  if declared(env, sa_base::__INTERN_452) && !(defined(env, sa_base::__INTERN_452)) {
+      e_t(buf, 288); // src 24818..24860
+  }
+  if declared(env, sa_base::__INTERN_102) && !(defined(env, sa_base::__INTERN_102)) {
+      e_t(buf, 289); // src 24863..24908
+  }
+  // ---- sa_time_* (ASM) ----
+  if env.gate_time {
+      e_t(buf, 290); // src 24912..25216
+      if env.dynamic { e(buf, sa_base::__INTERN_442); }
+      e_t(buf, 291); // src 25218..25238
+      if env.dynamic { e(buf, sa_base::__INTERN_1918); }
+      e_t(buf, 292); // src 25240..25285
+  }
+  // hark sla-size phase 3: per-turn heap regions (G119).
+  // sa_heap_mark() returns the bump cursor; sa_heap_release(m)
+  // rewinds the cursor to [m] (ignored when m is above the
+  // cursor) and empties every size-class freelist, so all
+  // blocks allocated since the mark are reclaimed at once and
+  // no freelist entry can point into the rewound range (the
+  // freelists also hold below-mark blocks; those leak, they are
+  // never double-handed).  The caller guarantees nothing
+  // allocated after the mark is reachable afterwards (a turn /
+  // request boundary).  Single-threaded use only: the lock is
+  // not taken.
+  if (declared(env, sa_base::__INTERN_1717) || declared(env, sa_base::__INTERN_1531)) && !(defined(env, sa_base::__INTERN_1717)) && !(defined(env, sa_base::__INTERN_1531)) { e_t(buf, 293); }
+  if (declared(env, sa_base::__INTERN_885) || declared(env, sa_base::__INTERN_1204) || declared(env, sa_base::__INTERN_829) || declared(env, sa_base::__INTERN_755) || declared(env, sa_base::__INTERN_1105) || declared(env, sa_base::__INTERN_1035) || declared(env, sa_base::__INTERN_1034)) && !(defined(env, sa_base::__INTERN_885)) && !(defined(env, sa_base::__INTERN_829)) && !(defined(env, sa_base::__INTERN_755)) && !(defined(env, sa_base::__INTERN_1105)) && !(defined(env, sa_base::__INTERN_1035)) && !(defined(env, sa_base::__INTERN_1034)) {
+      e_t(buf, 294); // src 25319..25414
+  }
+  if (declared(env, sa_base::__INTERN_683) || declared(env, sa_base::__INTERN_932) || declared(env, sa_base::__INTERN_1033) || declared(env, sa_base::__INTERN_931) || declared(env, sa_base::__INTERN_797) || declared(env, sa_base::__INTERN_798) || declared(env, sa_base::__INTERN_511) || declared(env, sa_base::__INTERN_1549)) {
+      e_t(buf, 295); // src 25417..25557
+  }
+  if declared(env, sa_base::__INTERN_252) && !(defined(env, sa_base::__INTERN_252)) {
+      e_t(buf, 296); // src 25560..25647
+  }
+  if declared(env, sa_base::__INTERN_510) && !(defined(env, sa_base::__INTERN_510)) {
+      e_t(buf, 297); // src 25650..25858
+  }
+  if declared(env, sa_base::__INTERN_567) && !(defined(env, sa_base::__INTERN_567)) {
+      e_t(buf, 298); // src 25861..26010
+  }
+  if declared(env, sa_base::__INTERN_566) && !(defined(env, sa_base::__INTERN_566)) {
+      e_t(buf, 299); // src 26013..26102
+      // sci: Z/offset may follow the date directly, no time part
+      e_t(buf, 300); // src 26104..26424
+  }
+  if declared(env, sa_base::__INTERN_1106) && !(defined(env, sa_base::__INTERN_1106)) {
+      e_t(buf, 301); // src 26427..26487
+  }
+  // ---- sa_env_* (ASM) ----
+  if env.gate_env {
+      e_t(buf, 302); // src 26491..26766
+  }
+  if (declared(env, sa_base::__INTERN_1886) || declared(env, sa_base::__INTERN_2288)) {
+      e_t(buf, 303); // src 26769..26792
+  }
+  if (declared(env, sa_base::__INTERN_2139) || declared(env, sa_base::__INTERN_1979) || declared(env, sa_base::__INTERN_1440)) {
+      e_t(buf, 304); // src 26795..26994
+  }
+  if (declared(env, sa_base::__INTERN_1953) || declared(env, sa_base::__INTERN_1123) || declared(env, sa_base::__INTERN_1528) || declared(env, sa_base::__INTERN_1326) || declared(env, sa_base::__INTERN_2087) || declared(env, sa_base::__INTERN_1422)) {
+      e_t(buf, 305); // src 26997..27199
+  }
+  if (declared(env, sa_base::__INTERN_983) || declared(env, sa_base::__INTERN_1462)) {
+      e_t(buf, 306); // src 27202..27556
+  }
+  if (declared(env, sa_base::__INTERN_1049) || declared(env, sa_base::__INTERN_1122)) {
+      e_t(buf, 307); // src 27559..27874
+  }
+  if (declared(env, sa_base::__INTERN_984) || declared(env, sa_base::__INTERN_898) || declared(env, sa_base::__INTERN_940) || declared(env, sa_base::__INTERN_939) || declared(env, sa_base::__INTERN_1222) || declared(env, sa_base::__INTERN_1124)) {
+      e_t(buf, 308); // src 27877..28258
+  }
+  if (declared(env, sa_base::__INTERN_1324) || declared(env, sa_base::__INTERN_1384) || declared(env, sa_base::__INTERN_1325)) {
+      e_t(buf, 309); // src 28261..28303
+  }
+  // ---- sa_io_* (ASM) ----
+  if env.gate_io {
+      e_t(buf, 310); // src 28307..28392
+  }
+  if (declared(env, sa_base::__INTERN_2256) || declared(env, sa_base::__INTERN_2222) || declared(env, sa_base::__INTERN_2221) || declared(env, sa_base::__INTERN_1793) || declared(env, sa_base::__INTERN_1792) || declared(env, sa_base::__INTERN_1385) || declared(env, sa_base::__INTERN_1469) || declared(env, sa_base::__INTERN_1386)) {
+      e_t(buf, 311); // src 28395..28459
+  }
+  if declared(env, sa_base::__INTERN_1425) && !(defined(env, sa_base::__INTERN_1425)) {
+      e_t(buf, 312); // src 28462..28495
+  }
+  if declared(env, sa_base::__INTERN_1536) && !(defined(env, sa_base::__INTERN_1536)) {
+      e_t(buf, 313); // src 28498..28511
+  }
+  if (declared(env, sa_base::__INTERN_1888) || declared(env, sa_base::__INTERN_1470)) {
+      e_t(buf, 314); // src 28514..28591
+  }
+  if declared(env, sa_base::__INTERN_1099) && !(defined(env, sa_base::__INTERN_1099)) {
+      e_t(buf, 315); // src 28594..28656
+  }
+  if (declared(env, sa_base::__INTERN_1471) || declared(env, sa_base::__INTERN_858)) {
+      e_t(buf, 316); // src 28659..28783
+  }
+  // ---- sa_http client/server (ASM, sockets) ----
+  if env.gate_http_mega {
+      e_t(buf, 317); // src 28787..29187
+      // .Lh_parse4: rdi=ptr rsi=len rdx=out4 -> eax 0/1
+      e_t(buf, 318); // src 29189..29233
+      // .Lh_hosts_lookup: rdi=host rsi=hlen rdx=out4 -> eax 0/1
+      e_t(buf, 319); // src 29235..29531
+      // .Lh_dns_lookup: rdi=host rsi=hlen rdx=qtype rcx=out -> eax 0/1
+      e_t(buf, 320); // src 29533..30987
+  }
+  if (declared(env, sa_base::__INTERN_98) || declared(env, sa_base::__INTERN_49) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_1335) || declared(env, sa_base::__INTERN_1909) || declared(env, sa_base::__INTERN_153) || declared(env, sa_base::__INTERN_57) || declared(env, sa_base::__INTERN_41) || declared(env, sa_base::__INTERN_34) || declared(env, sa_base::__INTERN_37) || declared(env, sa_base::__INTERN_33) || declared(env, sa_base::__INTERN_19) || declared(env, sa_base::__INTERN_47) || declared(env, sa_base::__INTERN_35) || declared(env, sa_base::__INTERN_42) || declared(env, sa_base::__INTERN_27) || declared(env, sa_base::__INTERN_57) || declared(env, sa_base::__INTERN_41) || declared(env, sa_base::__INTERN_34) || declared(env, sa_base::__INTERN_37) || declared(env, sa_base::__INTERN_33) || declared(env, sa_base::__INTERN_19) || declared(env, sa_base::__INTERN_47) || declared(env, sa_base::__INTERN_35) || declared(env, sa_base::__INTERN_42) || declared(env, sa_base::__INTERN_27) || declared(env, sa_base::__INTERN_45) || declared(env, sa_base::__INTERN_55)) {
+      e_t(buf, 321); // src 30990..31013
+  }
+  if (declared(env, sa_base::__INTERN_268) || declared(env, sa_base::__INTERN_324) || declared(env, sa_base::__INTERN_466)) {
+      e_t(buf, 322); // src 31016..31286
+  }
+  if (declared(env, sa_base::__INTERN_49) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_586) || declared(env, sa_base::__INTERN_153) || declared(env, sa_base::__INTERN_325) || declared(env, sa_base::__INTERN_57) || declared(env, sa_base::__INTERN_41) || declared(env, sa_base::__INTERN_34) || declared(env, sa_base::__INTERN_37) || declared(env, sa_base::__INTERN_33) || declared(env, sa_base::__INTERN_19) || declared(env, sa_base::__INTERN_47) || declared(env, sa_base::__INTERN_35) || declared(env, sa_base::__INTERN_42) || declared(env, sa_base::__INTERN_27) || declared(env, sa_base::__INTERN_45) || declared(env, sa_base::__INTERN_55)) && !(defined(env, sa_base::__INTERN_586)) {
+      e_t(buf, 323); // src 31289..31360
+  }
+  if (declared(env, sa_base::__INTERN_49) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_1563) || declared(env, sa_base::__INTERN_1631) || declared(env, sa_base::__INTERN_1050) || declared(env, sa_base::__INTERN_205) || declared(env, sa_base::__INTERN_57) || declared(env, sa_base::__INTERN_41) || declared(env, sa_base::__INTERN_34) || declared(env, sa_base::__INTERN_37) || declared(env, sa_base::__INTERN_33) || declared(env, sa_base::__INTERN_19) || declared(env, sa_base::__INTERN_47) || declared(env, sa_base::__INTERN_35) || declared(env, sa_base::__INTERN_42) || declared(env, sa_base::__INTERN_27) || declared(env, sa_base::__INTERN_45) || declared(env, sa_base::__INTERN_55)) {
+      e_t(buf, 324); // src 31363..31485
+  }
+  if (declared(env, sa_base::__INTERN_49) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_1051) || declared(env, sa_base::__INTERN_153) || declared(env, sa_base::__INTERN_326) || declared(env, sa_base::__INTERN_57) || declared(env, sa_base::__INTERN_41) || declared(env, sa_base::__INTERN_34) || declared(env, sa_base::__INTERN_37) || declared(env, sa_base::__INTERN_33) || declared(env, sa_base::__INTERN_19) || declared(env, sa_base::__INTERN_47) || declared(env, sa_base::__INTERN_35) || declared(env, sa_base::__INTERN_42) || declared(env, sa_base::__INTERN_27) || declared(env, sa_base::__INTERN_45) || declared(env, sa_base::__INTERN_55)) && !(defined(env, sa_base::__INTERN_1051)) {
+      // retry wrapper mirroring interp http_do_request (sci
+      // httpRequestExec): up to 5 retries on 429/5xx and transport
+      // failure, backoff 1/2/4/8/16s, Retry-After honoured capped
+      // 300s. Deterministic failures (bad handle / non-http URL)
+      // bypass retry. v2 and sse_post call .Lh_req_send_once.
+      e_t(buf, 325); // src 31493..31623
+      // .Lh_retry_after(rsi=raw headers, rcx=len) -> rax seconds
+      // from Retry-After header, case-insensitive, capped 300
+      e_t(buf, 326); // src 31626..32722
+  }
+  if (declared(env, sa_base::__INTERN_49) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_393) || declared(env, sa_base::__INTERN_338) || declared(env, sa_base::__INTERN_337) || declared(env, sa_base::__INTERN_995) || declared(env, sa_base::__INTERN_1532) || declared(env, sa_base::__INTERN_628) || declared(env, sa_base::__INTERN_764) || declared(env, sa_base::__INTERN_727) || declared(env, sa_base::__INTERN_1496) || declared(env, sa_base::__INTERN_1533) || declared(env, sa_base::__INTERN_687)) {
+      e_t(buf, 327); // src 32725..33201
+  }
+  if (declared(env, sa_base::__INTERN_49) || declared(env, sa_base::__INTERN_536) || declared(env, sa_base::__INTERN_535) || declared(env, sa_base::__INTERN_453) || declared(env, sa_base::__INTERN_534) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_162) || declared(env, sa_base::__INTERN_123)) && !(defined(env, sa_base::__INTERN_49)) {
+      e_t(buf, 328); // src 33204..33454
+  }
+  if (declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_162) || declared(env, sa_base::__INTERN_123)) && !(defined(env, sa_base::__INTERN_18)) {
+      e_t(buf, 329); // src 33457..34703
+  }
+  if (declared(env, sa_base::__INTERN_326) || declared(env, sa_base::__INTERN_943) || declared(env, sa_base::__INTERN_551) || declared(env, sa_base::__INTERN_942) || declared(env, sa_base::__INTERN_35) || declared(env, sa_base::__INTERN_42) || declared(env, sa_base::__INTERN_27) || declared(env, sa_base::__INTERN_45) || declared(env, sa_base::__INTERN_55) || declared(env, sa_base::__INTERN_57) || declared(env, sa_base::__INTERN_41) || declared(env, sa_base::__INTERN_34) || declared(env, sa_base::__INTERN_37) || declared(env, sa_base::__INTERN_33) || declared(env, sa_base::__INTERN_19) || declared(env, sa_base::__INTERN_47)) {
+      e_t(buf, 330); // src 34706..34827
+  }
+  if (declared(env, sa_base::__INTERN_325) || declared(env, sa_base::__INTERN_205)) {
+      e_t(buf, 331); // src 34830..35104
+  }
+  if (declared(env, sa_base::__INTERN_98) || declared(env, sa_base::__INTERN_202) || declared(env, sa_base::__INTERN_169) || declared(env, sa_base::__INTERN_347) || declared(env, sa_base::__INTERN_678) || declared(env, sa_base::__INTERN_609) || declared(env, sa_base::__INTERN_238) || declared(env, sa_base::__INTERN_1127) || declared(env, sa_base::__INTERN_1053) || declared(env, sa_base::__INTERN_1126) || declared(env, sa_base::__INTERN_67) || declared(env, sa_base::__INTERN_78) || declared(env, sa_base::__INTERN_80) || declared(env, sa_base::__INTERN_109) || declared(env, sa_base::__INTERN_455) || declared(env, sa_base::__INTERN_456) || declared(env, sa_base::__INTERN_396) || declared(env, sa_base::__INTERN_395) || declared(env, sa_base::__INTERN_454) || declared(env, sa_base::__INTERN_633) || declared(env, sa_base::__INTERN_767) || declared(env, sa_base::__INTERN_728) || declared(env, sa_base::__INTERN_766) || declared(env, sa_base::__INTERN_520) || declared(env, sa_base::__INTERN_632) || declared(env, sa_base::__INTERN_591) || declared(env, sa_base::__INTERN_631) || declared(env, sa_base::__INTERN_590) || declared(env, sa_base::__INTERN_630) || env.gate_http_server_v2 || declared(env, sa_base::__INTERN_110) || declared(env, sa_base::__INTERN_174) || declared(env, sa_base::__INTERN_28)) {
+      e_t(buf, 332); // src 35107..36153
+  }
+    }
+
+    // ---- batch3 templates (verbatim, sha in src/manifest.json) ----
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    pub const T3_0027: &str = sa_base::__INTERN_54;
+    pub const T3_0028: &str = sa_base::__INTERN_53;
+    
+    
+    pub const T3_0031: &str = sa_base::__INTERN_54;
+    pub const T3_0032: &str = sa_base::__INTERN_53;
+    
+    
+    
+    
+    pub const T3_0037: &str = sa_base::__INTERN_54;
+    pub const T3_0038: &str = sa_base::__INTERN_53;
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    pub const T3_0293: &str = sa_base::__INTERN_14;
+    
+    pub const T3_0295: &str = sa_base::__INTERN_354;
+    
+    pub const T3_0297: &str = sa_base::__INTERN_38;
+    pub const T3_0298: &str = sa_base::__INTERN_76;
+    pub const T3_0299: &str = sa_base::__INTERN_706;
+    pub const T3_0300: &str = sa_base::__INTERN_87;
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    pub const T3_0325: &str = sa_base::__INTERN_105;

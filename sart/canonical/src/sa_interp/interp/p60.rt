@@ -26,64 +26,64 @@ impl Interp {
         -> Option<Result<TValue, Flow>> {
         // (key, is_set) -- oracle net_stream_opt_set/get arms
         let spec: Option<(&str, bool)> = match name {
-            sa_base::__INTERN_1292 => {
+            sa_base::__INTERN_1302 => {
                 Some(("reuseaddr", true))
             }
-            sa_base::__INTERN_1293 => {
+            sa_base::__INTERN_1303 => {
                 Some(("reuseport", true))
             }
-            sa_base::__INTERN_1364 => {
+            sa_base::__INTERN_1370 => {
                 Some((sa_base::__INTERN_1948, true))
             }
-            sa_base::__INTERN_1499 => {
+            sa_base::__INTERN_1500 => {
                 Some((sa_base::__INTERN_1948, false))
             }
-            sa_base::__INTERN_1341
-            | sa_base::__INTERN_609 => {
+            sa_base::__INTERN_1350
+            | sa_base::__INTERN_638 => {
                 Some(("mloop4", true))
             }
-            sa_base::__INTERN_615 => {
+            sa_base::__INTERN_644 => {
                 Some(("mloop4", false))
             }
-            sa_base::__INTERN_1367
-            | sa_base::__INTERN_659 => {
+            sa_base::__INTERN_1373
+            | sa_base::__INTERN_689 => {
                 Some(("mttl4", true))
             }
-            sa_base::__INTERN_663 => {
+            sa_base::__INTERN_693 => {
                 Some(("mttl4", false))
             }
-            sa_base::__INTERN_1342 => {
+            sa_base::__INTERN_1351 => {
                 Some(("mloop6", true))
             }
-            sa_base::__INTERN_1478 => {
+            sa_base::__INTERN_1481 => {
                 Some(("mloop6", false))
             }
-            sa_base::__INTERN_1340 => {
+            sa_base::__INTERN_1349 => {
                 Some(("mhops6", true))
             }
-            sa_base::__INTERN_1477 => {
+            sa_base::__INTERN_1480 => {
                 Some(("mhops6", false))
             }
-            sa_base::__INTERN_1664 => {
+            sa_base::__INTERN_1665 => {
                 Some((sa_base::__INTERN_1948, true))
             }
             sa_base::__INTERN_1801 => Some((sa_base::__INTERN_1948, false)),
-            sa_base::__INTERN_533 => {
+            sa_base::__INTERN_558 => {
                 Some(("mif6", true))
             }
-            sa_base::__INTERN_124 => {
+            sa_base::__INTERN_140 => {
                 Some(("mif6", false))
             }
-            sa_base::__INTERN_1371
-            | sa_base::__INTERN_1296 => {
+            sa_base::__INTERN_1377
+            | sa_base::__INTERN_1306 => {
                 Some((sa_base::__INTERN_2388, true))
             }
-            sa_base::__INTERN_1504
-            | sa_base::__INTERN_1433 => {
+            sa_base::__INTERN_1505
+            | sa_base::__INTERN_1437 => {
                 Some((sa_base::__INTERN_2388, false))
             }
-            sa_base::__INTERN_1505
-            | sa_base::__INTERN_1434 => {
+            sa_base::__INTERN_1506
+            | sa_base::__INTERN_1438 => {
                 Some(("mark", true))
             }
             // legacy aliases of std_ timeout getters (no oracle
@@ -91,7 +91,7 @@ impl Interp {
             sa_base::__INTERN_1538 => {
                 Some((sa_base::__INTERN_1885, false))
             }
-            sa_base::__INTERN_1498 => {
+            sa_base::__INTERN_1499 => {
                 Some((sa_base::__INTERN_1897, false))
             }
             _ => None,
@@ -107,7 +107,7 @@ impl Interp {
                 self.nhc_opt_set(h, key, v);
                 Ok(TValue::VInt(0))
             } else if name
-                == sa_base::__INTERN_124
+                == sa_base::__INTERN_140
             {
                 // oracle stores U32 here (23015)
                 let v = self.nhc_opt_get(h, key);
@@ -148,13 +148,13 @@ impl Interp {
         }
         let r = (|| -> Result<TValue, Flow> {
             match name {
-                sa_base::__INTERN_1475
-                | sa_base::__INTERN_1431
-                | sa_base::__INTERN_1476
-                | sa_base::__INTERN_1432 => {
+                sa_base::__INTERN_1478
+                | sa_base::__INTERN_1435
+                | sa_base::__INTERN_1479
+                | sa_base::__INTERN_1436 => {
                     Ok(TValue::VInt(0))
                 }
-                sa_base::__INTERN_532 => {
+                sa_base::__INTERN_557 => {
                     let h = self.nhc_ai(name, args, 0)?;
                     // oracle: bytes_of_ptr need1 len 4
                     let ptr = self.need(name, args, 1)?;
@@ -173,7 +173,7 @@ impl Interp {
                         Err(_) => Ok(TValue::VInt(6)),
                     }
                 }
-                sa_base::__INTERN_713 => {
+                sa_base::__INTERN_743 => {
                     let h = self.nhc_ai(name, args, 0)?;
                     let packed = self.nhc_opt_get(h, "mif4");
                     let mut b: Vec<u8> = Vec::new();
@@ -186,11 +186,11 @@ impl Interp {
                     self.nhc_copyin(name, args, 1, &b)?;
                     Ok(TValue::VInt(0))
                 }
-                sa_base::__INTERN_124 => {
+                sa_base::__INTERN_140 => {
                     // handled in r10_opt_arm (U32 store)
                     Ok(TValue::VInt(0))
                 }
-                sa_base::__INTERN_791 => {
+                sa_base::__INTERN_818 => {
                     let h = self.nhc_ai(name, args, 0)?;
                     let level = self.nhc_ai(name, args, 1)?;
                     let opt = self.nhc_ai(name, args, 2)?;
@@ -207,7 +207,7 @@ impl Interp {
                         Err(_) => Ok(TValue::VInt(6)),
                     }
                 }
-                sa_base::__INTERN_790 => {
+                sa_base::__INTERN_817 => {
                     let h = self.nhc_ai(name, args, 0)?;
                     let level = self.nhc_ai(name, args, 1)?;
                     let opt = self.nhc_ai(name, args, 2)?;
@@ -232,7 +232,7 @@ impl Interp {
                                    data.len() as i64)?;
                     Ok(TValue::VInt(0))
                 }
-                sa_base::__INTERN_611 => {
+                sa_base::__INTERN_640 => {
                     let h = self.nhc_ai(name, args, 0)?;
                     let level = self.nhc_ai(name, args, 1)?;
                     let opt = self.nhc_ai(name, args, 2)?;
@@ -247,7 +247,7 @@ impl Interp {
                         (self.nhc_id, h, level, opt), b);
                     Ok(TValue::VInt(0))
                 }
-                sa_base::__INTERN_610 => {
+                sa_base::__INTERN_639 => {
                     let h = self.nhc_ai(name, args, 0)?;
                     let level = self.nhc_ai(name, args, 1)?;
                     let opt = self.nhc_ai(name, args, 2)?;
@@ -269,9 +269,9 @@ impl Interp {
                                    v)?;
                     Ok(TValue::VInt(0))
                 }
-                sa_base::__INTERN_573
-                | sa_base::__INTERN_498
-                | sa_base::__INTERN_884 => {
+                sa_base::__INTERN_600
+                | sa_base::__INTERN_522
+                | sa_base::__INTERN_909 => {
                     let fdnum = self.nhc_ai(name, args, 0)?;
                     self.nhc_store(name, args, 1,
                                    PrimType::U64, 0)?;
@@ -279,11 +279,11 @@ impl Interp {
                         return Ok(TValue::VInt(2));
                     }
                     let h = if name
-                        == sa_base::__INTERN_573
+                        == sa_base::__INTERN_600
                     {
                         self.r10_put_stream(fdnum as i32)
                     } else if name
-                        == sa_base::__INTERN_498
+                        == sa_base::__INTERN_522
                     {
                         self.r10_put_listener(fdnum as i32)
                     } else {
@@ -291,7 +291,7 @@ impl Interp {
                     };
                     self.r10_out(name, args, 1, h, 0)
                 }
-                sa_base::__INTERN_793 => {
+                sa_base::__INTERN_820 => {
                     let h = self.nhc_ai(name, args, 0)?;
                     let count = self.nhc_ai(name, args, 2)?;
                     if count == 0 {
@@ -344,7 +344,7 @@ impl Interp {
                                    total)?;
                     Ok(TValue::VInt(0))
                 }
-                sa_base::__INTERN_664 => {
+                sa_base::__INTERN_694 => {
                     let h = self.nhc_ai(name, args, 0)?;
                     let count = self.nhc_ai(name, args, 2)?;
                     if count == 0 {
@@ -408,7 +408,7 @@ impl Interp {
                                    total)?;
                     Ok(TValue::VInt(0))
                 }
-                sa_base::__INTERN_576 => {
+                sa_base::__INTERN_603 => {
                     let h = self.nhc_ai(name, args, 0)?;
                     let count = self.nhc_ai(name, args, 2)?;
                     if count == 0 {
@@ -473,16 +473,16 @@ impl Interp {
                     }
                     Ok(TValue::VInt(0))
                 }
-                sa_base::__INTERN_1038 => {
+                sa_base::__INTERN_1058 => {
                     self.r10_udp_recv_msg(name, args)
                 }
-                sa_base::__INTERN_928 => {
+                sa_base::__INTERN_953 => {
                     self.r10_udp_recv_multi(name, args)
                 }
-                sa_base::__INTERN_1220 => {
+                sa_base::__INTERN_1234 => {
                     self.r10_poll_wait(name, args)
                 }
-                sa_base::__INTERN_1175 => {
+                sa_base::__INTERN_1192 => {
                     let dom = self.nhc_ai(name, args, 0)?;
                     let typ = self.nhc_ai(name, args, 1)?;
                     let proto = self.nhc_ai(name, args, 2)?;
@@ -511,13 +511,13 @@ impl Interp {
                     let h = self.r10_put_udp(fd);
                     self.r10_out(name, args, 3, h, 0)
                 }
-                sa_base::__INTERN_661 => {
+                sa_base::__INTERN_691 => {
                     self.r10_send_file(name, args)
                 }
-                sa_base::__INTERN_711 => {
+                sa_base::__INTERN_741 => {
                     self.r10_reverse_lookup(name, args)
                 }
-                sa_base::__INTERN_174 => {
+                sa_base::__INTERN_193 => {
                     if self.nhc_null(name, args, 0)? {
                         return Ok(TValue::VInt(1));
                     }

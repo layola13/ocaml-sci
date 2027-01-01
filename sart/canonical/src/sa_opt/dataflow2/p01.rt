@@ -24,7 +24,7 @@ pub fn inst_reads_writes(inst: &Instruction) -> (Vec<String>, Vec<String>) {
         Body::Atomic_store { base, value, .. } => { reads.push(base.clone()); rv(&mut reads, value); }
         Body::Cmpxchg { dst, ok, base, expected, new_value, .. } => {
             writes.push(dst.clone());
-            match ok { Some(o) => writes.push(o.clone()), None => {} }
+            match sa_base::syntax::name_opt_str(*ok) { Some(o) => writes.push(String::from(o)), None => {} }
             reads.push(base.clone()); rv(&mut reads, expected); rv(&mut reads, new_value);
         }
         Body::Atomic_rmw { dst, base, value, .. } => {
@@ -83,7 +83,7 @@ pub fn inst_reads_writes(inst: &Instruction) -> (Vec<String>, Vec<String>) {
     (reads, writes)
 }
 pub fn rv(reads: &mut Vec<String>, v: &Value) {
-    match v { Value::Reg(x) => reads.push(x.clone()), _ => {} }
+    match v { Value::Reg(x__id) => { let x = sa_base::syntax::name_str(*x__id); reads.push(String::from(x)) }, _ => {} }
 }
 pub fn rv_opt(reads: &mut Vec<String>, v: &Option<Value>) {
     match v { Some(x) => rv(reads, x), None => {} }
@@ -196,7 +196,7 @@ pub fn cov_merge(cov: &mut Cov, l: &str, s: &Vec<u8>) {
     }
 }
 pub fn cov_is_p(cov: &Cov, v: &Value) -> bool {
-    match v { Value::Reg(r) => *r == cov.p, _ => false }
+    match v { Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); *r == cov.p }, _ => false }
 }
 pub fn cov_run(cov: &mut Cov, insts: &Vec<Instruction>, hi: i64,
            i: i64, s: &mut Vec<u8>) {
@@ -349,8 +349,8 @@ pub fn env_is(name: &str, v: &str) -> bool {
     match std::env::var(name) { Ok(x) => x == v, Err(_) => false }
 }
 pub static ZERO_ELIDE_ON: LazyLock<bool> = LazyLock::new(|| {
-    !env_is(sa_base::__INTERN_1240, "0")
-        && (env_is(sa_base::__INTERN_393, "1") || env_is(sa_base::__INTERN_1240, "1"))
+    !env_is(sa_base::__INTERN_1254, "0")
+        && (env_is(sa_base::__INTERN_412, "1") || env_is(sa_base::__INTERN_1254, "1"))
 });
 pub fn zero_elide_on() -> bool {
     *ZERO_ELIDE_ON
@@ -514,7 +514,7 @@ pub fn me_root_go(t: &MeTab, r: &str, depth: i64) -> String {
                 let b = base.clone();
                 return me_root_go(t, &b, depth + 1);
             }
-            Some(Body::Assign { src: Value::Reg(s), .. }) => {
+            Some(Body::Assign { src: Value::Reg(s__id), .. }) => { let s = sa_base::syntax::name_str(*s__id); 
                 let s = s.clone();
                 return me_root_go(t, &s, depth + 1);
             }
@@ -561,7 +561,7 @@ pub fn me_classify(t: &MeTab, r: &str) -> MeClass {
             Some(Body::Load { ty, .. }) => {
                 if *ty == PrimType::Ptr { MeClass::Other } else { MeClass::Int }
             }
-            Some(Body::Op { target_ty: Some(PrimType::Ptr), .. }) => MeClass::Other,
+            Some(Body::Op { target_ty: 12, .. }) => MeClass::Other,
             Some(Body::Op { .. }) => MeClass::Int,
             // fresh heap block
             Some(Body::Alloc { stack: false, .. }) => MeClass::Local(rt),
@@ -589,7 +589,7 @@ pub fn me_off_of_go(t: &MeTab, r: &str, depth: i64) -> Option<i64> {
                     None => return None,
                 }
             }
-            Some(Body::Assign { src: Value::Reg(s), .. }) => {
+            Some(Body::Assign { src: Value::Reg(s__id), .. }) => { let s = sa_base::syntax::name_str(*s__id); 
                 let s = s.clone();
                 return me_off_of_go(t, &s, depth + 1);
             }
@@ -677,13 +677,13 @@ pub fn me_writes_t(tset: &HashMap<String, bool>, ins: &Instruction) -> bool {
         }
         Body::Call { args, .. } | Body::Call_indirect { args, .. } => {
             args.len() > 0 && match &args[0].aval {
-                Value::Reg(r) => tset.contains_key(r),
+                Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); tset.contains_key(r) },
                 _ => false,
             }
         }
         Body::Memcpy { dst, .. } | Body::Memset { dst, .. }
         | Body::Memmove { dst, .. } => match dst {
-            Value::Reg(r) => tset.contains_key(r),
+            Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); tset.contains_key(r) },
             _ => false,
         },
         _ => false,
@@ -707,7 +707,7 @@ pub fn me_disjoint(tab: &MeTab, ins: &Instruction, r: &str,
             }
         }
         Body::Store { base, offset, ty: Some(t), value, .. }
-            if base == r && *value != Value::Reg(String::from(r)) => {
+            if base == r && *value != Value::Reg(sa_base::syntax::name_intern(r)) => {
             match me_off_of(tab, r) {
                 Some(o) => {
                     let lo = o + offset;

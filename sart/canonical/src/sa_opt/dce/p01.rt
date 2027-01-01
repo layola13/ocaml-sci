@@ -44,12 +44,12 @@ use sa_base::util;
     }
 
     pub fn is_root(s: &FuncSig) -> bool {
-        s.fname == sa_base::__INTERN_1455
+        s.fname == sa_base::__INTERN_1458
             || s.fkind == FuncKind::Exported
             || s.fkind == FuncKind::Ffi_wrapper
             || s.fkind == FuncKind::Test_func
             || s.fkind == FuncKind::Gpu
-            || s.fname == sa_base::__INTERN_1374
+            || s.fname == sa_base::__INTERN_1380
     }
 
     // round18l6: index-space name index. Names are deduped by
@@ -204,15 +204,15 @@ use sa_base::util;
                   live_const: &mut Vec<bool>,
                   queue: &mut Vec<(bool, usize)>, v: &Value) {
         match v {
-            Value::Reg(r) => mark_fn(defined_ix, live_fn,
-                                     queue, r),
-            Value::Const_ref(c) => {
+            Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); mark_fn(defined_ix, live_fn,
+                                     queue, r) },
+            Value::Const_ref(c__id) => { let c = sa_base::syntax::name_str(*c__id); 
                 mark_const_slice(const_ix, live_const, queue,
                                  c, 0, c.len());
                 mark_fn(defined_ix, live_fn, queue, c);
             }
-            Value::Text_lit(t) => mark_fn(defined_ix, live_fn,
-                                          queue, t),
+            Value::Text_lit(t__id) => { let t = &**t__id; mark_fn(defined_ix, live_fn,
+                                          queue, t) },
             Value::Imm(_) | Value::Imm_u(_) | Value::Float_lit(_) => {}
         }
     }

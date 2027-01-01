@@ -30,7 +30,8 @@ use std::collections::HashMap;
             prescan_names: Vec::new(),
             depth: 0, loops: Vec::new(), ret_ty: TY_VOID,
             ret_name: String::new(), terminated: false,
-            live_temps: Vec::new(), need_i64: false,
+            live_temps: Vec::new(), exit_temps: Vec::new(),
+            need_i64: false,
             need_u64: false, need_streq: false,
             need_concat: false, enums: Vec::new(),
             enum_idx: HashMap::new(), gen_sigs: Vec::new(),
@@ -196,7 +197,7 @@ use std::collections::HashMap;
         for en in &lo.enums {
             for v in &en.variants {
                 for pl in &v.payload {
-                    if pl == sa_base::__INTERN_1412 || pl == sa_base::__INTERN_1706 {
+                    if pl == sa_base::__INTERN_1416 || pl == sa_base::__INTERN_1706 {
                         return Err(format!(
                             "1:1: fields of type '{}' are \
                              not in the sla unit 9 subset \
@@ -360,7 +361,7 @@ use std::collections::HashMap;
                 head.push_str(&format!("@extern {}(", sg.name));
                 let mut j: usize = 0;
                 while j < sg.params.len() {
-                    if j > 0 { head.push_str(sa_base::__INTERN_79); }
+                    if j > 0 { head.push_str(sa_base::__INTERN_92); }
                     let pm = &sg.params[j];
                     head.push_str(&format!("{}: {}", pm.name,
                                            lo.sa_ty(pm.ty)));
@@ -631,14 +632,14 @@ L_DONE:
         if s.starts_with('[') { return TY_ARRAY; }
         if s.starts_with('(') { return TY_TUPLE; }
         match tstr_head(s).as_str() {
-            sa_base::__INTERN_2071 => TY_VEC, sa_base::__INTERN_1143 => TY_MAP,
-            sa_base::__INTERN_1144 => TY_SET,
-            sa_base::__INTERN_1696 => TY_OPTION,
+            sa_base::__INTERN_2071 => TY_VEC, sa_base::__INTERN_1160 => TY_MAP,
+            sa_base::__INTERN_1161 => TY_SET,
+            sa_base::__INTERN_1697 => TY_OPTION,
             sa_base::__INTERN_1933 => TY_RESULT,
-            sa_base::__INTERN_1520 => TY_FUTURE,
+            sa_base::__INTERN_1521 => TY_FUTURE,
             sa_base::__INTERN_2043 | "Task" => TY_TASK,
             sa_base::__INTERN_2032 => TY_POLL,
-            sa_base::__INTERN_1453 => TY_EXECUTOR,
+            sa_base::__INTERN_1456 => TY_EXECUTOR,
             "pair" | "either" => TY_PTR,
             sa_base::__INTERN_2093 => TY_STR,
             _ => {
@@ -654,7 +655,7 @@ L_DONE:
             return fut_tstr_bad(&elem_tstr(s));
         }
         let args = tstr_args(s);
-        if tstr_head(s) == sa_base::__INTERN_1520 && !args.is_empty() {
+        if tstr_head(s) == sa_base::__INTERN_1521 && !args.is_empty() {
             let et = ty_of_tstr(&args[0]);
             if !ty_is_int(et) && et != TY_BOOL
                 && et != TY_VOID {

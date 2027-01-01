@@ -55,7 +55,7 @@ use sa_base::syntax::*;
     pub fn rename_value(tbl: &mut Vec<(String, String)>, prefix: &str,
                     v: &Value) -> Value {
         match v {
-            Value::Reg(r) => Value::Reg(memo_rename(tbl, prefix, r)),
+            Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); Value::Reg(sa_base::syntax::name_intern_owned(memo_rename(tbl, prefix, r))) },
             other => other.clone(),
         }
     }
@@ -171,12 +171,12 @@ use sa_base::syntax::*;
                         d.clone()
                     };
                     push_assign(st, ci, tgt.clone(),
-                                Value::Reg(String::from(rn_src)));
+                                Value::Reg(sa_base::syntax::name_intern(rn_src)));
                     push_assign(st, ci, status_name(&tgt),
-                                Value::Reg(String::from(streg)));
+                                Value::Reg(sa_base::syntax::name_intern(streg)));
                 } else {
                     push_assign(st, ci, String::from(ret_reg),
-                                Value::Reg(String::from(streg)));
+                                Value::Reg(sa_base::syntax::name_intern(streg)));
                 }
             }
             None => {}
@@ -231,14 +231,14 @@ use sa_base::syntax::*;
             let ci = &m.insts[i as usize];
             let mut body: Option<Body> = None;
             match &ci.body {
-                Body::Op { dst: d, op, a, b, c, target_ty } => {
+                Body::Op { dst: d, op, a, b, c, target_ty: target_ty_code } => { let target_ty_owned = sa_base::syntax::prim_ty_of_code(*target_ty_code); let target_ty = &target_ty_owned;
                     body = Some(Body::Op {
                         dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
                         op: *op,
                         a: rename_value(&mut rn_tbl, &rn_prefix, a),
                         b: rename_opt_value(&mut rn_tbl, &rn_prefix, b),
                         c: rename_opt_value(&mut rn_tbl, &rn_prefix, c),
-                        target_ty: *target_ty,
+                        target_ty: sa_base::syntax::prim_ty_code(target_ty),
                     });
                 }
                 Body::Assign { dst: d, src } => {
@@ -349,11 +349,11 @@ use sa_base::syntax::*;
                             push_assign(st, ci, tgt.clone(), rv);
                             if callee.return_fallible {
                                 let sv = match v {
-                                    Value::Reg(r) => {
-                                        if fallible_dsts.contains(r) {
+                                    Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); 
+                                        if fallible_dsts.contains(&String::from(r)) {
                                             let rr = memo_rename(
                                                 &mut rn_tbl, &rn_prefix, r);
-                                            Value::Reg(status_name(&rr))
+                                            Value::Reg(sa_base::syntax::name_intern_owned(status_name(&rr)))
                                         } else {
                                             Value::Imm(0)
                                         }
@@ -414,7 +414,7 @@ use sa_base::syntax::*;
                     push_body(st, ci, Body::Label(ok_lab));
                     let rn_tdst = memo_rename(&mut rn_tbl, &rn_prefix,
                                               tdst);
-                    push_assign(st, ci, rn_tdst, Value::Reg(rn_src));
+                    push_assign(st, ci, rn_tdst, Value::Reg(sa_base::syntax::name_intern(&rn_src)));
                 }
                 Body::Try_bare(src) => {
                     try_id += 1;
@@ -512,7 +512,7 @@ use sa_base::syntax::*;
                         dst: rename_opt_reg(&mut rn_tbl, &rn_prefix, d),
                         fn_: rename_value(&mut rn_tbl, &rn_prefix, fn_),
                         args: renamed,
-                        carried_sig: carried_sig.clone(),
+                        carried_sig: *carried_sig,
                     });
                 }
                 Body::Call { dst: d, func, args: iargs } => {
@@ -647,19 +647,17 @@ use sa_base::syntax::*;
                     });
                 }
                 Body::Cmpxchg { dst: d, ok, base, offset, expected,
-                                new_value, ty, succ_ordering,
-                                fail_ordering } => {
+                                new_value, meta } => {
                     body = Some(Body::Cmpxchg {
                         dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
-                        ok: rename_opt_reg(&mut rn_tbl, &rn_prefix, ok),
+                        ok: sa_base::syntax::name_intern_opt(&rename_opt_reg(&mut rn_tbl, &rn_prefix, &sa_base::syntax::name_opt_string(*ok))),
                         base: memo_rename(&mut rn_tbl, &rn_prefix, base),
                         offset: *offset,
                         expected: Box::new(rename_value(&mut rn_tbl, &rn_prefix,
                                                expected)),
                         new_value: Box::new(rename_value(&mut rn_tbl, &rn_prefix,
                                                 new_value)),
-                        ty: *ty, succ_ordering: *succ_ordering,
-                        fail_ordering: *fail_ordering,
+                        meta: *meta,
                     });
                 }
                 Body::Atomic_rmw { dst: d, base, offset, value, rmw_op,
@@ -688,10 +686,10 @@ use sa_base::syntax::*;
             Some(d) => {
                 if use_ret {
                     push_assign(st, inst, d.clone(),
-                                Value::Reg(ret_reg.clone()));
+                                Value::Reg(sa_base::syntax::name_intern(&ret_reg)));
                     if callee.return_fallible {
                         push_assign(st, inst, status_name(d),
-                                    Value::Reg(status_name(&ret_reg)));
+                                    Value::Reg(sa_base::syntax::name_intern_owned(status_name(&ret_reg))));
                     }
                 }
             }

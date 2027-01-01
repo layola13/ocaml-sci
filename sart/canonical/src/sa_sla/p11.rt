@@ -48,13 +48,13 @@ use std::collections::HashMap;
                 }
             };
             match key.as_str() {
-                sa_base::__INTERN_1656 | sa_base::__INTERN_1904 => {
+                sa_base::__INTERN_1657 | sa_base::__INTERN_1904 => {
                     let v = arg(self, 0);
                     self.check_fut_arg(nd, v.ty, &v.sname);
                     let elem = tstr_of(v.ty, &v.sname, v.elem,
                                        v.len);
                     let (kind, state) =
-                        if key == sa_base::__INTERN_1656 {
+                        if key == sa_base::__INTERN_1657 {
                             (1, 999)
                         } else { (2, 0) };
                     let f = self.fut_new(kind, state, &elem);
@@ -67,7 +67,7 @@ use std::collections::HashMap;
                 "future::pending" => {
                     let elem = if node.c >= 0 {
                         self.nodes[node.c as usize].s.clone()
-                    } else { String::from(sa_base::__INTERN_547) };
+                    } else { String::from(sa_base::__INTERN_572) };
                     self.check_pending(nd, &elem);
                     self.fut_new(3, 0, &elem)
                 }
@@ -170,7 +170,7 @@ use std::collections::HashMap;
                 "poll::pending" => {
                     let elem = if node.c >= 0 {
                         self.nodes[node.c as usize].s.clone()
-                    } else { String::from(sa_base::__INTERN_547) };
+                    } else { String::from(sa_base::__INTERN_572) };
                     let r = self.fresh();
                     self.emit(&format!("{} = alloc 16", r));
                     self.emit(&format!(
@@ -228,7 +228,7 @@ use std::collections::HashMap;
                         "{} = call @sla_executor_new({}, {})",
                         r, src, nreg));
                     let mut o = val(r, TY_EXECUTOR);
-                    o.sname = String::from(sa_base::__INTERN_1453);
+                    o.sname = String::from(sa_base::__INTERN_1456);
                     o.owned = false;
                     o
                 }
@@ -297,7 +297,7 @@ use std::collections::HashMap;
             let f = self.gen_expr(node.a);
             if f.ty != TY_FUTURE {
                 self.fail(nd, String::from(
-                    sa_base::__INTERN_521));
+                    sa_base::__INTERN_546));
                 self.release_val(&f);
                 let r = self.fresh();
                 self.emit(&format!("{} = add 0, 0", r));
@@ -403,7 +403,7 @@ use std::collections::HashMap;
                                    f: Val) -> Val {
             if f.ty != TY_FUTURE {
                 self.fail(nd, String::from(
-                    sa_base::__INTERN_521));
+                    sa_base::__INTERN_546));
                 self.release_val(&f);
                 let r = self.fresh();
                 self.emit(&format!("{} = add 0, 0", r));
@@ -432,7 +432,7 @@ use std::collections::HashMap;
             self.emit_label(&l_pend);
             self.emit(&format!("!{}", c));
             self.emit(&format!("!{}", r));
-            self.emit(sa_base::__INTERN_1200);
+            self.emit(sa_base::__INTERN_1214);
             self.emit_label(&l_ready);
             self.emit(&format!("!{}", c));
             self.emit(&format!("!{}", r));
@@ -470,9 +470,9 @@ use std::collections::HashMap;
             let a = self.materialize(a);
             let b = self.materialize(b);
             let sa_op = match bnode.s.as_str() {
-                "+" => sa_base::__INTERN_944, "-" => sa_base::__INTERN_863, "*" => sa_base::__INTERN_2083,
+                "+" => sa_base::__INTERN_969, "-" => sa_base::__INTERN_889, "*" => sa_base::__INTERN_2083,
                 "/" => sa_base::__INTERN_1894, "%" => sa_base::__INTERN_1895,
-                sa_base::__INTERN_1863 => sa_base::__INTERN_1705, sa_base::__INTERN_1929 => sa_base::__INTERN_1877,
+                sa_base::__INTERN_1863 => sa_base::__INTERN_1656, sa_base::__INTERN_1929 => sa_base::__INTERN_1877,
                 "<" => sa_base::__INTERN_2228, sa_base::__INTERN_1932 => sa_base::__INTERN_2334,
                 ">" => sa_base::__INTERN_2333, _ => sa_base::__INTERN_2332,
             };
@@ -560,9 +560,9 @@ use std::collections::HashMap;
                                 &init.s[0..x]),
                             None => init.s.clone(),
                         };
-                        if head != sa_base::__INTERN_1520 && head != sa_base::__INTERN_2043
+                        if head != sa_base::__INTERN_1521 && head != sa_base::__INTERN_2043
                             && head != sa_base::__INTERN_2032
-                            && head != sa_base::__INTERN_1453
+                            && head != sa_base::__INTERN_1456
                             && head != sa_base::__INTERN_2071 {
                             self.fail(nd, format!(
                                 "undefined variable '{}'",
@@ -642,7 +642,7 @@ use std::collections::HashMap;
                         if !self.await_fast(node.b)
                             && !self.deep_allowed(node.b) {
                             self.fail(nd, String::from(
-                                sa_base::__INTERN_113));
+                                sa_base::__INTERN_127));
                             return;
                         }
                         let si = self.lookup_var(&tgt.s);
@@ -665,7 +665,7 @@ use std::collections::HashMap;
                                        slot.elem, slot.len);
                     } else if self.deep_contains(nd) {
                         self.fail(nd, String::from(
-                            sa_base::__INTERN_298));
+                            sa_base::__INTERN_322));
                     } else {
                         self.gen_assign(nd, &node);
                     }
@@ -686,7 +686,7 @@ use std::collections::HashMap;
                             self.release_val(&v);
                         } else {
                             self.fail(nd, String::from(
-                                sa_base::__INTERN_113));
+                                sa_base::__INTERN_127));
                         }
                     } else {
                         self.gen_stmt(nd);
@@ -718,7 +718,7 @@ use std::collections::HashMap;
                 _ => {
                     if self.contains_await(nd) {
                         self.fail(nd, String::from(
-                            sa_base::__INTERN_298));
+                            sa_base::__INTERN_322));
                     } else {
                         self.gen_stmt(nd);
                     }
@@ -769,7 +769,7 @@ use std::collections::HashMap;
                 self.gen_async_if(nd, &node);
             } else if self.contains_await(nd) {
                 self.fail(nd, String::from(
-                    sa_base::__INTERN_369));
+                    sa_base::__INTERN_386));
             } else {
                 let v = self.gen_expr(nd);
                 self.release_val(&v);
@@ -789,7 +789,7 @@ use std::collections::HashMap;
                                l_body, l_exit));
             self.emit_label(&l_body);
             self.emit(&format!("!{}", cond.reg));
-            self.loops.push((l_break.clone(), l_cond.clone()));
+            self.loops.push((l_break.clone(), l_cond.clone(), self.exit_temps.len()));
             self.gen_async_block(node.b, false);
             self.loops.pop();
             if !self.terminated {

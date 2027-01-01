@@ -20,7 +20,7 @@ pub fn inst_reads_writes(inst: &Instruction) -> (Vec<String>, Vec<String>) {
         Body::Atomic_store { base, value, .. } => { reads.push(base.clone()); rv(&mut reads, value); }
         Body::Cmpxchg { dst, ok, base, expected, new_value, .. } => {
             writes.push(dst.clone());
-            match ok { Some(o) => writes.push(o.clone()), None => {} }
+            match sa_base::syntax::name_opt_str(*ok) { Some(o) => writes.push(String::from(o)), None => {} }
             reads.push(base.clone()); rv(&mut reads, expected); rv(&mut reads, new_value);
         }
         Body::Atomic_rmw { dst, base, value, .. } => {
@@ -79,7 +79,7 @@ pub fn inst_reads_writes(inst: &Instruction) -> (Vec<String>, Vec<String>) {
     (reads, writes)
 }
 pub fn rv(reads: &mut Vec<String>, v: &Value) {
-    match v { Value::Reg(x) => reads.push(x.clone()), _ => {} }
+    match v { Value::Reg(x__id) => { let x = sa_base::syntax::name_str(*x__id); reads.push(String::from(x)) }, _ => {} }
 }
 pub fn rv_opt(reads: &mut Vec<String>, v: &Option<Value>) {
     match v { Some(x) => rv(reads, x), None => {} }
@@ -252,7 +252,7 @@ pub fn mem2reg(fsig: &FuncSig, insts: &Vec<Instruction>, lo: i64, hi: i64)
                         }
                     }
                     match value {
-                        Value::Reg(r) => {
+                        Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); 
                             if r == base || ptrish(&defbody, r) {
                                 bad(&mut cands, base);
                             }
@@ -331,7 +331,7 @@ pub fn mem2reg(fsig: &FuncSig, insts: &Vec<Instruction>, lo: i64, hi: i64)
             Body::Load { dst, base, .. } => {
                 match promoted.get(base) {
                     Some(var) => Body::Assign {
-                        dst: dst.clone(), src: Value::Reg(var.clone()),
+                        dst: dst.clone(), src: Value::Reg(sa_base::syntax::name_intern(&var)),
                     },
                     None => ins.body.clone(),
                 }
@@ -385,10 +385,10 @@ pub fn ptrish(defbody: &FxMap23<Body>, r: &str) -> bool {
             } else {
                 match b {
                     Body::Assign { src, .. } => match src {
-                        Value::Reg(s) => match defbody.get(s) {
+                        Value::Reg(s__id) => { let s = sa_base::syntax::name_str(*s__id); match defbody.get(s) {
                             Some(b2) => ptrish_body(b2),
                             None => false,
-                        },
+                        } },
                         _ => false,
                     },
                     _ => false,
@@ -481,7 +481,7 @@ pub fn coalesce(insts: &Vec<Instruction>, lo: i64, hi: i64)
     while i < hi {
         let copy = match &out[(i - lo) as usize].body {
             Body::Assign { dst, src } => match src {
-                Value::Reg(s) => {
+                Value::Reg(s__id) => { let s = sa_base::syntax::name_str(*s__id); 
                     if dst != s {
                         Some((dst.clone(), s.clone()))
                     } else {
@@ -497,7 +497,7 @@ pub fn coalesce(insts: &Vec<Instruction>, lo: i64, hi: i64)
             Some((dst, src)) => {
                 let mut done1 = false;
                 if cnt(&defs, &src) == 1 && cnt(&uses, &src) == 1 {
-                    match defidx.get(&src) {
+                    match defidx.get(src) {
                         Some(d) => {
                             let d = *d;
                             done1 = try_rename(&mut out, lo, hi, i, d,
@@ -616,19 +616,19 @@ pub fn coalesce(insts: &Vec<Instruction>, lo: i64, hi: i64)
                     if ok && u > 0 {
                         let ubody = out[(u - lo) as usize].body.clone();
                         let nb = match &ubody {
-                            Body::Op { dst: od, op, a, b, c, target_ty } => {
+                            Body::Op { dst: od, op, a, b, c, target_ty: target_ty_code } => { let target_ty_owned = sa_base::syntax::prim_ty_of_code(*target_ty_code); let target_ty = &target_ty_owned;
                                 Some(Body::Op {
                                     dst: od.clone(), op: *op,
                                     a: sub_v(a, &dst, &src),
                                     b: sub_v_opt(b, &dst, &src),
                                     c: sub_v_opt(c, &dst, &src),
-                                    target_ty: *target_ty,
+                                    target_ty: sa_base::syntax::prim_ty_code(target_ty),
                                 })
                             }
                             Body::Br { cond, then_label, else_label } => {
                                 if *cond == dst {
                                     Some(Body::Br {
-                                        cond: src.clone(),
+                                        cond: String::from(src),
                                         then_label: then_label.clone(),
                                         else_label: else_label.clone(),
                                     })
@@ -667,8 +667,7 @@ pub fn coalesce(insts: &Vec<Instruction>, lo: i64, hi: i64)
                                     out[(i - lo) as usize].body =
                                         Body::Assign {
                                             dst: dst.clone(),
-                                            src: Value::Reg(
-                                                dst.clone()),
+                                            src: Value::Reg(sa_base::syntax::name_intern(&dst)),
                                         };
                                 }
                                 changed = true;
@@ -697,9 +696,9 @@ pub fn cnt(t: &HashMap<String, i64>, r: &str) -> i64 {
 }
 pub fn sub_v(v: &Value, dst: &str, src: &str) -> Value {
     match v {
-        Value::Reg(r) => {
+        Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); 
             if r == dst {
-                Value::Reg(String::from(src))
+                Value::Reg(sa_base::syntax::name_intern(src))
             } else {
                 v.clone()
             }
@@ -729,10 +728,10 @@ pub fn touched_between(out: &Vec<Instruction>, lo: i64, a: i64, b: i64,
 
 pub fn rename_def(body: &Body, dst: &str) -> Option<Body> {
     match body {
-        Body::Op { op, a, b, c, target_ty, .. } => Some(Body::Op {
+        Body::Op { op, a, b, c, target_ty: target_ty_code, .. } => { let target_ty_owned = sa_base::syntax::prim_ty_of_code(*target_ty_code); let target_ty = &target_ty_owned; Some(Body::Op {
             dst: String::from(dst), op: *op, a: a.clone(),
-            b: b.clone(), c: c.clone(), target_ty: *target_ty,
-        }),
+            b: b.clone(), c: c.clone(), target_ty: sa_base::syntax::prim_ty_code(target_ty),
+        }) },
         Body::Assign { src, .. } => Some(Body::Assign {
             dst: String::from(dst), src: src.clone(),
         }),

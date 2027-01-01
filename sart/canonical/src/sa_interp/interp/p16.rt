@@ -199,7 +199,7 @@ impl Interp {
                 if content.len() >= 2 && content[0] == 63
                     && content[1] == 32 {
                     return Err(y_fail_unsupported(
-                        v.no, v.col, sa_base::__INTERN_1028));
+                        v.no, v.col, sa_base::__INTERN_1048));
                 }
                 match y_scan_block_key(&content, v.no) {
                     None => {
@@ -378,7 +378,7 @@ impl Interp {
                 Err(YErr::Unterminated) => {
                     if p.pos >= p.end {
                         return Err(y_fail_at(
-                            line_no, col, sa_base::__INTERN_1671));
+                            line_no, col, sa_base::__INTERN_1672));
                     }
                     buf.push(10);
                     let raw = p.lines[p.pos as usize].raw.clone();
@@ -397,12 +397,12 @@ impl Interp {
             && first_text[1] == 32 {
             return Err(y_fail_at(
                 line_no, col,
-                sa_base::__INTERN_814));
+                sa_base::__INTERN_841));
         }
         if first_text.len() > 1 && first_text[0] == 63
             && first_text[1] == 32 {
             return Err(y_fail_unsupported(
-                line_no, col, sa_base::__INTERN_1028));
+                line_no, col, sa_base::__INTERN_1048));
         }
         let mut has_colon_space = false;
         let mut i: usize = 0;
@@ -414,7 +414,7 @@ impl Interp {
         }
         if has_colon_space {
             return Err(y_fail_at(line_no, col,
-                                 sa_base::__INTERN_1360));
+                                 sa_base::__INTERN_1366));
         }
         let mut parts: Vec<(Vec<u8>, i64)> =
             vec![(y_rtrim(first_text), 0)];
@@ -439,11 +439,11 @@ impl Interp {
                 } else if y_is_seq_start(&content) {
                     return Err(y_fail_at(
                         line.no, line.col0 + ind + 1,
-                        sa_base::__INTERN_814));
+                        sa_base::__INTERN_841));
                 } else if y_scan_block_key(&content, line.no).is_some() {
                     return Err(y_fail_at(
                         line.no, line.col0 + ind + 1,
-                        sa_base::__INTERN_1360));
+                        sa_base::__INTERN_1366));
                 } else {
                     parts.push((content, pending_blanks + 1));
                     pending_blanks = 0;

@@ -218,29 +218,29 @@ pub fn shipping_opts(m: &syntax::Module, dynamic: bool, object_mode: bool,
     o.bool_tag = !env_is("SA_BOOL_TAG", "0");
     o.alloc_st_mode = if env_set("SA_NO_ALLOC_ST_INLINE") {
         emit_function::AllocStMode::Off
-    } else if env_is(sa_base::__INTERN_457, "all")
-        || env_is(sa_base::__INTERN_457, "1") {
+    } else if env_is(sa_base::__INTERN_478, "all")
+        || env_is(sa_base::__INTERN_478, "1") {
         emit_function::AllocStMode::All
-    } else if env_is(sa_base::__INTERN_457, "loop") {
+    } else if env_is(sa_base::__INTERN_478, "loop") {
         emit_function::AllocStMode::Loop
-    } else if env_is(sa_base::__INTERN_457, sa_base::__INTERN_2084)
-        || env_is(sa_base::__INTERN_457, "0") {
+    } else if env_is(sa_base::__INTERN_478, sa_base::__INTERN_2084)
+        || env_is(sa_base::__INTERN_478, "0") {
         emit_function::AllocStMode::Off
     } else { emit_function::AllocStMode::Hot };
     emit_function::set_alloc_st_census_on(env_set("SA_ALLOC_ST_CENSUS"));
     emit_function::alloc_st_census_reset();
     o.alloc_die_on = env_is(sa_base::__INTERN_2181, "1");
-    o.zero_elide_on = !env_is(sa_base::__INTERN_1240, "0")
-        && (env_is(sa_base::__INTERN_393, "1") || env_is(sa_base::__INTERN_1240, "1"));
+    o.zero_elide_on = !env_is(sa_base::__INTERN_1254, "0")
+        && (env_is(sa_base::__INTERN_412, "1") || env_is(sa_base::__INTERN_1254, "1"));
     o.constprop = constprop_asm::enabled();
     o.mem2reg_on = !env_is(sa_base::__INTERN_1865, "0");
     o.index_fusion_on = !env_is("SA_INDEX_FUSION", "0");
     o.heap_bytes = if object_mode { 268435456 } else { heap_bytes() };
-    o.imm32_mov_on = env_is(sa_base::__INTERN_1697, "1");
+    o.imm32_mov_on = env_is(sa_base::__INTERN_1698, "1");
     o.memcpy_call_on = env_is(sa_base::__INTERN_2118, "1");
     o.slot_share = env_is(sa_base::__INTERN_2149, "1");
     o.cs_preserve_all = sa_regalloc::cs_preserve_all()
-        && (env_is(sa_base::__INTERN_393, "1")
+        && (env_is(sa_base::__INTERN_412, "1")
             || env_is(sa_base::__INTERN_2117, "1"));
     o.pure_callees = if object_mode || dynamic || true {
         pure_callees(m) } else { HashMap::new() };
@@ -329,7 +329,7 @@ pub fn word_copy_run(m: &syntax::Module, j0: usize) -> i64 {
                 if *ty == sa_types::PrimType::I64 && !*is_take
                    && *sty == Some(sa_types::PrimType::I64)
                    && match value {
-                       syntax::Value::Reg(t2) => t2 == t,
+                       syntax::Value::Reg(t2__id) => { let t2 = sa_base::syntax::name_str(*t2__id); t2 == t },
                        _ => false,
                    }
                    && (n == 0 || (*s2 == src && *d2 == dst
@@ -375,3 +375,48 @@ pub fn word_copy_needed(m: &syntax::Module) -> bool {
 }
 
 pub const WORD_COPY_ASM: &str = ".Lsa_word_copy_fwd:\n    cmp edx, 4\n    jb .Lsa_wc_fwd_tail\n.Lsa_wc_fwd4:\n    mov r8, [rax]\n    mov [rcx], r8\n    mov r8, [rax + 8]\n    mov [rcx + 8], r8\n    mov r8, [rax + 16]\n    mov [rcx + 16], r8\n    mov r8, [rax + 24]\n    mov [rcx + 24], r8\n    add rax, 32\n    add rcx, 32\n    sub edx, 4\n    cmp edx, 4\n    jae .Lsa_wc_fwd4\n.Lsa_wc_fwd_tail:\n    test edx, edx\n    je .Lsa_wc_ret\n.Lsa_wc_fwd1:\n    mov r8, [rax]\n    mov [rcx], r8\n    add rax, 8\n    add rcx, 8\n    dec edx\n    jne .Lsa_wc_fwd1\n.Lsa_wc_ret:\n    ret\n.Lsa_word_copy_rev:\n    cmp edx, 4\n    jb .Lsa_wc_rev_tail\n.Lsa_wc_rev4:\n    mov r8, [rax]\n    mov [rcx], r8\n    mov r8, [rax - 8]\n    mov [rcx - 8], r8\n    mov r8, [rax - 16]\n    mov [rcx - 16], r8\n    mov r8, [rax - 24]\n    mov [rcx - 24], r8\n    sub rax, 32\n    sub rcx, 32\n    sub edx, 4\n    cmp edx, 4\n    jae .Lsa_wc_rev4\n.Lsa_wc_rev_tail:\n    test edx, edx\n    je .Lsa_wc_ret\n.Lsa_wc_rev1:\n    mov r8, [rax]\n    mov [rcx], r8\n    sub rax, 8\n    sub rcx, 8\n    dec edx\n    jne .Lsa_wc_rev1\n    ret\n";
+
+// stream-emit: .s accumulator. With a sink file, flushes
+// 256KiB chunks as emit proceeds (only the tail chunk stays
+// resident); without one it is the old whole-text String.
+#[derive(Drop)]
+pub struct EmitSink {
+    pub buf: String,
+    pub file: Option<std::fs::File>,
+    pub streaming: bool,
+    pub total: i64,
+    pub err: Option<String>,
+}
+
+impl EmitSink {
+    pub fn push_str(&mut self, s: &str) {
+        if self.streaming && self.err.is_some() { return; }
+        self.buf.push_str(s);
+        if self.streaming && self.buf.len() >= 262144 {
+            self.flush();
+        }
+    }
+    pub fn flush(&mut self) {
+        if !self.streaming || self.buf.is_empty() { return; }
+        if self.err.is_none() {
+            match &mut self.file {
+                Some(f) => {
+                    use std::io::Write;
+                    match f.write_all(self.buf.as_bytes()) {
+                        Ok(_) => {
+                            self.total += self.buf.len() as i64;
+                        }
+                        Err(e) => {
+                            self.err = Some(format!("{}", e));
+                        }
+                    }
+                }
+                None => {}
+            }
+        }
+        self.buf.clear();
+    }
+    pub fn len(&self) -> usize {
+        self.total as usize + self.buf.len()
+    }
+}

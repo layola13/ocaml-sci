@@ -1,4 +1,4 @@
-// sart round17 line5 regen: app::emit_wasm piece 3/5
+// sart round17 line5 regen: app::emit_wasm piece 3/10
 use super::*;
 use sa_base::sa_types::*;
 use sa_base::syntax::*;
@@ -62,10 +62,20 @@ use std::collections::HashMap;
         // round21 line4: bucket_get/set/class helpers
         // 5/6/7; r22 merge: line7 malloc/free/realloc/
         // calloc helpers renumbered 8/9/10/11
-        let helper_tys = [alloc_ty, void1_ty, void1_ty,
-                          push_ty, take_ty, take_ty, push_ty,
-                          take_ty, take_ty, void1_ty, alloc_ty,
-                          alloc_ty];
+        let mut helper_tys: Vec<i64> = vec![alloc_ty,
+            void1_ty, void1_ty, push_ty, take_ty, take_ty,
+            push_ty, take_ty, take_ty, void1_ty, alloc_ty,
+            alloc_ty];
+        // r24 line4: builtin families 12..NHELP
+        let btys = builtin_helper_tys(&mut ctx);
+        let mut bti: usize = 0;
+        while bti < btys.len() {
+            helper_tys.push(btys[bti]); bti += 1;
+        }
+        let ty_entry_i32 = type_id(&mut ctx,
+            &vec![TY_I64], &vec![TY_I32]);
+        let ty_entry_void = void1_ty;
+        let ty_entry_i64 = take_ty;
         if !resolve_indirect(&mut ctx, m) {
             return Err(ctx.err.clone());
         }
@@ -120,14 +130,14 @@ use std::collections::HashMap;
         }
         // function section
         let mut sec3: Vec<u8> = Vec::new();
-        uleb(&mut sec3, (ctx.defined.len() + 12) as u64);
+        uleb(&mut sec3, (ctx.defined.len() as i64 + NHELP) as u64);
         let mut fi = ctx.imports.len();
         while fi < ctx.func_type.len() {
             uleb(&mut sec3, ctx.func_type[fi] as u64);
             fi += 1;
         }
         let mut h: usize = 0;
-        while h < 12 { uleb(&mut sec3, helper_tys[h] as u64); h += 1; }
+        while (h as i64) < NHELP { uleb(&mut sec3, helper_tys[h] as u64); h += 1; }
         section(&mut out, 3, &sec3);
         // table section: funcref, one entry per import +
         // defined function (closure code_index space;
@@ -149,12 +159,12 @@ use std::collections::HashMap;
         section(&mut out, 5, &sec5);
         // global section
         let mut sec6: Vec<u8> = Vec::new();
-        uleb(&mut sec6, 22); // +20/21 malloc registry (r23l7)
+        uleb(&mut sec6, 24); // +22/23 builtin counter (r24l4)
         sec6.push(TY_I32); sec6.push(0x01);
         sec6.push(0x41); sleb(&mut sec6, ctx.heap_start);
         sec6.push(0x0b);
         let mut g: i64 = 0;
-        while g < 21 {
+        while g < 23 {
             sec6.push(TY_I64); sec6.push(0x01);
             sec6.push(0x42); sleb(&mut sec6, 0);
             sec6.push(0x0b);
@@ -173,7 +183,7 @@ use std::collections::HashMap;
         let mut ed: usize = 0;
         while ed < ctx.defined.len() {
             let s = &m.sigs[ctx.defined[ed] as usize];
-            if s.fname == sa_base::__INTERN_1455 || s.fkind == FuncKind::Exported {
+            if s.fname == sa_base::__INTERN_1458 || s.fkind == FuncKind::Exported {
                 exports.push((s.fname.clone(), 0x00,
                               ctx.func_index[&s.fname]));
             }
@@ -184,7 +194,7 @@ use std::collections::HashMap;
                       helper_base));
         exports.push((String::from(sa_base::__INTERN_2040), 0x00,
                       helper_base + 1));
-        exports.push((String::from(sa_base::__INTERN_1685), 0x00,
+        exports.push((String::from(sa_base::__INTERN_1686), 0x00,
                       helper_base + 2));
         uleb(&mut sec7, exports.len() as u64);
         let mut ei: usize = 0;
@@ -209,7 +219,7 @@ use std::collections::HashMap;
         section(&mut out, 9, &sec9);
         // code section
         let mut sec10: Vec<u8> = Vec::new();
-        uleb(&mut sec10, (bodies.len() + 12) as u64);
+        uleb(&mut sec10, (bodies.len() as i64 + NHELP) as u64);
         let mut bi: usize = 0;
         while bi < bodies.len() {
             let mut k: usize = 0;
@@ -219,8 +229,13 @@ use std::collections::HashMap;
             bi += 1;
         }
         let mut hh: i64 = 0;
-        while hh < 12 {
-            let hb = helper_body(hh, helper_base);
+        while hh < NHELP {
+            let hb = if hh < 12 {
+                helper_body(hh, helper_base)
+            } else {
+                builtin_body(hh, helper_base, ctx.table_size,
+                    ty_entry_i32, ty_entry_void, ty_entry_i64)
+            };
             let mut k: usize = 0;
             while k < hb.len() { sec10.push(hb[k]); k += 1; }
             hh += 1;
@@ -268,7 +283,8 @@ use std::collections::HashMap;
         let mut names: Vec<u8> = Vec::new();
         wname(&mut names, sa_base::__INTERN_2213);
         let mut sub: Vec<u8> = Vec::new();
-        let total = ctx.imports.len() + ctx.defined.len() + 12;
+        let total = ctx.imports.len() + ctx.defined.len()
+            + NHELP as usize;
         uleb(&mut sub, total as u64);
         let mut ni: usize = 0;
         while ni < ctx.imports.len() {
@@ -287,7 +303,7 @@ use std::collections::HashMap;
         uleb(&mut sub, (helper_base + 1) as u64);
         wname(&mut sub, sa_base::__INTERN_2040);
         uleb(&mut sub, (helper_base + 2) as u64);
-        wname(&mut sub, sa_base::__INTERN_1685);
+        wname(&mut sub, sa_base::__INTERN_1686);
         uleb(&mut sub, (helper_base + 3) as u64);
         wname(&mut sub, "sa_wasm_mem_push");
         uleb(&mut sub, (helper_base + 4) as u64);
@@ -299,13 +315,21 @@ use std::collections::HashMap;
         uleb(&mut sub, (helper_base + 7) as u64);
         wname(&mut sub, "sa_wasm_size_class");
         uleb(&mut sub, (helper_base + 8) as u64);
-        wname(&mut sub, sa_base::__INTERN_1148);
+        wname(&mut sub, sa_base::__INTERN_1165);
         uleb(&mut sub, (helper_base + 9) as u64);
         wname(&mut sub, sa_base::__INTERN_1592);
         uleb(&mut sub, (helper_base + 10) as u64);
-        wname(&mut sub, sa_base::__INTERN_774);
+        wname(&mut sub, sa_base::__INTERN_801);
         uleb(&mut sub, (helper_base + 11) as u64);
-        wname(&mut sub, sa_base::__INTERN_1703);
+        wname(&mut sub, sa_base::__INTERN_1704);
+        let bnames = builtin_helper_names();
+        let mut bni: usize = 0;
+        while bni < bnames.len() {
+            uleb(&mut sub,
+                (helper_base + 12 + bni as i64) as u64);
+            wname(&mut sub, &bnames[bni]);
+            bni += 1;
+        }
         names.push(0x01);
         uleb(&mut names, sub.len() as u64);
         let mut nk: usize = 0;
@@ -331,7 +355,7 @@ use std::collections::HashMap;
             else if c == 13 { out.push_str(sa_base::__INTERN_1938); i += 1; }
             else if c == 9 { out.push_str(sa_base::__INTERN_1939); i += 1; }
             else if c < 32 {
-                let hex = sa_base::__INTERN_943.as_bytes();
+                let hex = sa_base::__INTERN_968.as_bytes();
                 out.push_str(sa_base::__INTERN_2364);
                 out.push(hex[(c >> 4) as usize] as char);
                 out.push(hex[(c & 15) as usize] as char);
@@ -363,11 +387,11 @@ use std::collections::HashMap;
             let si = ctx.sig_index[&ctx.imports[i]];
             let rt = m.sigs[si as usize].return_ty;
             let rname = match rt {
-                PrimType::Void => sa_base::__INTERN_624,
-                PrimType::F64 | PrimType::F32 => sa_base::__INTERN_1412,
+                PrimType::Void => sa_base::__INTERN_653,
+                PrimType::F64 | PrimType::F32 => sa_base::__INTERN_1416,
                 PrimType::I32 | PrimType::U32 => sa_base::__INTERN_1839,
                 PrimType::V128 => sa_base::__INTERN_2232,
-                _ => sa_base::__INTERN_547,
+                _ => sa_base::__INTERN_572,
             };
             let mask = extern_cap_mask(&m.sigs[si as usize]);
             g.push_str(&format!(
@@ -555,7 +579,7 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
 // pub mod emit_wasm by patch.py.
     pub fn collect_value_reg(f: &mut Fctx, v: &Value) {
         match v {
-            Value::Reg(n) => { add_local(f, n, reg_type(f, n)); }
+            Value::Reg(n__id) => { let n = sa_base::syntax::name_str(*n__id);  add_local(f, n, reg_type(f, n)); }
             _ => {}
         }
     }
@@ -687,10 +711,10 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
             return TY_I64;
         }
         match t.as_str() {
-            sa_base::__INTERN_624 => 0,
+            sa_base::__INTERN_653 => 0,
             sa_base::__INTERN_1839 | sa_base::__INTERN_1967 => TY_I32,
             sa_base::__INTERN_1706 => TY_F32,
-            sa_base::__INTERN_1412 => TY_F64,
+            sa_base::__INTERN_1416 => TY_F64,
             sa_base::__INTERN_2232 => TY_V128,
             _ => TY_I64,
         }
@@ -766,7 +790,7 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
             Value::Imm(_) | Value::Imm_u(_) => 0,
             Value::Float_lit(_) => TY_F64,
             Value::Const_ref(_) | Value::Text_lit(_) => TY_I64,
-            Value::Reg(name) => {
+            Value::Reg(name__id) => { let name = sa_base::syntax::name_str(*name__id); 
                 // param of the containing function?
                 let mut si: usize = 0;
                 while si < m.sigs.len() {
@@ -872,34 +896,4 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
             i += 1;
         }
         true
-    }
-
-    // Distinct keys among candidate sig indices passing a
-    // filter mode: 0 = hint+dst, 1 = dst only.
-    pub fn cand_keys(ctx: &Ctx, m: &Module, cands: &Vec<i64>,
-                     hints: &Vec<u8>, has_dst: bool, mode: i64)
-        -> Vec<(Vec<u8>, Vec<u8>)> {
-        let mut keys: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
-        let mut i: usize = 0;
-        while i < cands.len() {
-            let s = &m.sigs[cands[i] as usize];
-            let (p, r) = sig_types(s);
-            let dst_ok = !has_dst || s.return_ty != PrimType::Void
-                || s.return_fallible;
-            let pass = dst_ok
-                && (mode == 1 || hint_ok(hints, &p));
-            if pass {
-                let mut seen = false;
-                let mut k: usize = 0;
-                while k < keys.len() {
-                    if keys[k].0 == p && keys[k].1 == r {
-                        seen = true;
-                    }
-                    k += 1;
-                }
-                if !seen { keys.push((p, r)); }
-            }
-            i += 1;
-        }
-        keys
     }

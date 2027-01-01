@@ -47,7 +47,7 @@ impl Interp {
         -> Option<Result<TValue, Flow>> {
         match name {
             // ---- b64dec: write out bytes, return length ----
-            sa_base::__INTERN_1952 | sa_base::__INTERN_775 => {
+            sa_base::__INTERN_1952 | sa_base::__INTERN_802 => {
                 let data = match self.nhc_bytes(name, args, 0, 1) {
                     Ok(d) => d,
                     Err(e) => return Some(Err(e)),
@@ -64,7 +64,7 @@ impl Interp {
                 Some(Ok(TValue::VInt(out.len() as i64)))
             }
             // ---- dtls ctx: bad cert/key files are -5 ----
-            sa_base::__INTERN_742 => {
+            sa_base::__INTERN_770 => {
                 if self.nhc_null(name, args, 4).unwrap_or(true) {
                     return Some(Ok(TValue::VInt(-22)));
                 }
@@ -89,7 +89,7 @@ impl Interp {
                 Some(self.r9_supported(
                     args, if r10_quic_sup() { 1 } else { 0 }))
             }
-            sa_base::__INTERN_304 => {
+            sa_base::__INTERN_328 => {
                 if self.nhc_null(name, args, 0).unwrap_or(true) {
                     return Some(Ok(TValue::VInt(-22)));
                 }
@@ -107,11 +107,11 @@ impl Interp {
                     sup, ng, nh, g, sup).into_bytes();
                 t.extend_from_slice(&why);
                 t.extend_from_slice(b"\"}");
-                let h = self.r9_probe_register(sa_base::__INTERN_1457, t);
+                let h = self.r9_probe_register(sa_base::__INTERN_1460, t);
                 let _ = self.nhc_store(name, args, 0, PrimType::U64, h);
                 Some(Ok(TValue::VInt(0)))
             }
-            sa_base::__INTERN_850
+            sa_base::__INTERN_876
             | sa_base::__INTERN_1635 => {
                 if self.nhc_null(name, args, 0).unwrap_or(true) {
                     return Some(Ok(TValue::VInt(-22)));
@@ -120,7 +120,7 @@ impl Interp {
                 if !r10_quic_sup() {
                     return Some(Ok(TValue::VInt(-1)));
                 }
-                let kind = if name == sa_base::__INTERN_850 {
+                let kind = if name == sa_base::__INTERN_876 {
                     1
                 } else {
                     3
@@ -129,15 +129,15 @@ impl Interp {
                 let _ = self.nhc_store(name, args, 0, PrimType::U64, h);
                 Some(Ok(TValue::VInt(0)))
             }
-            sa_base::__INTERN_796 | sa_base::__INTERN_1123
+            sa_base::__INTERN_823 | sa_base::__INTERN_1140
             | sa_base::__INTERN_1610 => {
                 let h = self.nhc_ai(name, args, 0).unwrap_or(0);
                 if h == 0 {
                     return Some(Ok(TValue::VInt(0)));
                 }
                 let want = match name {
-                    sa_base::__INTERN_796 => 1,
-                    sa_base::__INTERN_1123 => 2,
+                    sa_base::__INTERN_823 => 1,
+                    sa_base::__INTERN_1140 => 2,
                     _ => 3,
                 };
                 let kind = self.r10_quic_kind(h);
@@ -148,7 +148,7 @@ impl Interp {
                     Some(Ok(TValue::VInt(-22)))
                 }
             }
-            sa_base::__INTERN_1665 => {
+            sa_base::__INTERN_1666 => {
                 if self.nhc_null(name, args, 10).unwrap_or(true) {
                     return Some(Ok(TValue::VInt(-22)));
                 }
@@ -166,7 +166,7 @@ impl Interp {
                 let _ = self.nhc_store(name, args, 10, PrimType::U64, h);
                 Some(Ok(TValue::VInt(0)))
             }
-            sa_base::__INTERN_1682 => {
+            sa_base::__INTERN_1683 => {
                 let ep = self.nhc_ai(name, args, 0).unwrap_or(0);
                 if self.r10_quic_kind(ep) != 1 {
                     return Some(Ok(TValue::VInt(-22)));
@@ -198,7 +198,7 @@ impl Interp {
                 Some(Ok(TValue::VInt(
                     if self.r10_quic_kind(ep) == 4 { 0 } else { -22 })))
             }
-            sa_base::__INTERN_1681 => {
+            sa_base::__INTERN_1682 => {
                 if self.nhc_null(name, args, 1).unwrap_or(true) {
                     return Some(Ok(TValue::VInt(-22)));
                 }
@@ -212,7 +212,7 @@ impl Interp {
                 Some(Ok(TValue::VInt(
                     if self.r10_quic_kind(h) == 2 { 0 } else { -22 })))
             }
-            sa_base::__INTERN_1344 => {
+            sa_base::__INTERN_1353 => {
                 if self.nhc_null(name, args, 1).unwrap_or(true) {
                     return Some(Ok(TValue::VInt(-22)));
                 }
@@ -223,14 +223,14 @@ impl Interp {
                 let _ = self.nhc_store(name, args, 1, PrimType::U32, 0);
                 Some(Ok(TValue::VInt(0)))
             }
-            sa_base::__INTERN_1043
-            | sa_base::__INTERN_1474 => {
+            sa_base::__INTERN_1063
+            | sa_base::__INTERN_1477 => {
                 if self.nhc_null(name, args, 1).unwrap_or(true) {
                     return Some(Ok(TValue::VInt(-22)));
                 }
                 let _ = self.nhc_store(name, args, 1, PrimType::I64, -1);
                 let h = self.nhc_ai(name, args, 0).unwrap_or(0);
-                let want = if name == sa_base::__INTERN_1043 {
+                let want = if name == sa_base::__INTERN_1063 {
                     2
                 } else {
                     3
@@ -262,7 +262,7 @@ impl Interp {
                 let _ = self.nhc_store(name, args, 5, PrimType::U64, len);
                 Some(Ok(TValue::VInt(0)))
             }
-            sa_base::__INTERN_1044 | sa_base::__INTERN_1736 => {
+            sa_base::__INTERN_1064 | sa_base::__INTERN_1736 => {
                 if self.nhc_null(name, args, 4).unwrap_or(true) {
                     return Some(Ok(TValue::VInt(-22)));
                 }
@@ -277,7 +277,7 @@ impl Interp {
                     return Some(Ok(TValue::VInt(-22)));
                 }
                 let h = self.nhc_ai(name, args, 0).unwrap_or(0);
-                let want = if name == sa_base::__INTERN_1044 {
+                let want = if name == sa_base::__INTERN_1064 {
                     2
                 } else {
                     3
@@ -287,7 +287,7 @@ impl Interp {
                 }
                 Some(Ok(TValue::VInt(-11)))
             }
-            sa_base::__INTERN_1678 => {
+            sa_base::__INTERN_1679 => {
                 let s = self.nhc_ai(name, args, 0).unwrap_or(0);
                 let c = self.nhc_ai(name, args, 1).unwrap_or(0);
                 Some(Ok(TValue::VInt(
@@ -319,7 +319,7 @@ impl Interp {
                 let _ = self.nhc_store(name, args, 9, PrimType::I64, 0);
                 Some(Ok(TValue::VInt(0)))
             }
-            sa_base::__INTERN_1663 => {
+            sa_base::__INTERN_1664 => {
                 if self.nhc_null(name, args, 6).unwrap_or(true) {
                     return Some(Ok(TValue::VInt(-22)));
                 }
@@ -348,7 +348,7 @@ impl Interp {
                     if self.r10_quic_kind(h) == 3 { -11 } else { -22 })))
             }
             // ---- multipart parse: bare boundary ----
-            sa_base::__INTERN_154 => {
+            sa_base::__INTERN_86 => {
                 let body = match self.nhc_bytes(name, args, 0, 1) {
                     Ok(d) => d,
                     Err(e) => return Some(Err(e)),
@@ -377,7 +377,7 @@ impl Interp {
                 }
             }
             // ---- time ----
-            sa_base::__INTERN_541 => {
+            sa_base::__INTERN_566 => {
                 if self.nhc_null(name, args, 2).unwrap_or(true) {
                     return Some(Ok(self.finish_std(1)));
                 }
@@ -395,7 +395,7 @@ impl Interp {
                     None => Some(Ok(self.finish_std(1))),
                 }
             }
-            sa_base::__INTERN_486 => {
+            sa_base::__INTERN_510 => {
                 let ms = self.nhc_ai(name, args, 0).unwrap_or(0);
                 let fmt_id = self.nhc_ai(name, args, 1).unwrap_or(0);
                 let (y, mo, d, h, mi, s, _milli, days) = r9_civil(ms);
@@ -462,7 +462,7 @@ impl Interp {
                 }
                 Some(Ok(self.fmt_new(o)))
             }
-            sa_base::__INTERN_231 => {
+            sa_base::__INTERN_252 => {
                 let ms = self.nhc_ai(name, args, 0).unwrap_or(0);
                 let (y, mo, d, h, mi, sec, milli, _days) =
                     r9_civil(ms);
@@ -483,7 +483,7 @@ impl Interp {
                 o.push(b'Z');
                 Some(Ok(self.fmt_new(o)))
             }
-            sa_base::__INTERN_1087 => {
+            sa_base::__INTERN_1106 => {
                 let p = self.need(name, args, 0)
                     .unwrap_or(TValue::VInt(0));
                 if self.decode_ptr(&p).is_none() {
@@ -519,7 +519,7 @@ impl Interp {
                 Some(Ok(self.finish_std(0)))
             }
             // ---- global_u64_get: missing key is 3 ----
-            sa_base::__INTERN_307 => {
+            sa_base::__INTERN_330 => {
                 let key = match self.nhc_bytes(name, args, 0, 1) {
                     Ok(d) => d,
                     Err(e) => return Some(Err(e)),
@@ -540,7 +540,7 @@ impl Interp {
                 }
             }
             // ---- term handles ----
-            sa_base::__INTERN_1085 => {
+            sa_base::__INTERN_1104 => {
                 let p = self.need(name, args, 1)
                     .unwrap_or(TValue::VInt(0));
                 let (b, off) = match self.decode_ptr(&p) {
@@ -573,7 +573,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_904 => {
+            sa_base::__INTERN_928 => {
                 let p = self.need(name, args, 1)
                     .unwrap_or(TValue::VInt(0));
                 if self.decode_ptr(&p).is_none() {
@@ -597,7 +597,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_905 => {
+            sa_base::__INTERN_929 => {
                 let h = self.nhc_ai(name, args, 0).unwrap_or(0);
                 if R10S.lock().term_sessions
                     .remove(&(self.nhc_id, h)).is_some() {
@@ -606,7 +606,7 @@ impl Interp {
                     Some(Ok(TValue::VInt(2)))
                 }
             }
-            sa_base::__INTERN_308 => {
+            sa_base::__INTERN_331 => {
                 let ep = self.nhc_ai(name, args, 0).unwrap_or(0);
                 let op = self.nhc_ai(name, args, 1).unwrap_or(0);
                 let target = self.nhc_ai(name, args, 2).unwrap_or(0);
@@ -646,7 +646,7 @@ impl Interp {
                 }
             }
             // ---- setitimer: negative times -22 ----
-            sa_base::__INTERN_707 => {
+            sa_base::__INTERN_737 => {
                 let interval = self.nhc_ai(name, args, 1).unwrap_or(0);
                 let value = self.nhc_ai(name, args, 2).unwrap_or(0);
                 if interval < 0 || value < 0 {
@@ -656,7 +656,7 @@ impl Interp {
                 Some(self.r9_itimer(name, args))
             }
             // ---- uuid: bounded urandom read ----
-            sa_base::__INTERN_756 => {
+            sa_base::__INTERN_255 => {
                 let mut path = b"/dev/urandom".to_vec();
                 path.push(0);
                 let fd = unsafe { open(path.as_ptr(), 0, 0) };
@@ -701,7 +701,7 @@ impl Interp {
                 Some(Ok(self.fmt_new(uuid)))
             }
             // ---- Panic_exn shapes ----
-            sa_base::__INTERN_781 => {
+            sa_base::__INTERN_808 => {
                 let elem = self.nhc_ai(name, args, 0).unwrap_or(0);
                 let max_elems = self.nhc_ai(name, args, 1).unwrap_or(0);
                 let eff = if max_elems == 0 { 1048576 } else { max_elems };
@@ -712,7 +712,7 @@ impl Interp {
                 }
                 Some(self.r9_growvec_new(name, args))
             }
-            sa_base::__INTERN_433 | sa_base::__INTERN_88 => {
+            sa_base::__INTERN_452 | sa_base::__INTERN_102 => {
                 // delegate, translating Runtime panic text to Panic
                 match self.r9_growvec(name, args) {
                     Err(Flow::Runtime(m))
@@ -727,13 +727,13 @@ impl Interp {
                     other => Some(other),
                 }
             }
-            sa_base::__INTERN_163 | sa_base::__INTERN_164
-            | sa_base::__INTERN_469 => {
+            sa_base::__INTERN_179 | sa_base::__INTERN_180
+            | sa_base::__INTERN_493 => {
                 let a = self.nhc_ai(name, args, 0).unwrap_or(0);
                 let b = self.nhc_ai(name, args, 1).unwrap_or(0);
                 let r = match name {
-                    sa_base::__INTERN_163 => a.checked_add(b),
-                    sa_base::__INTERN_164 => a.checked_sub(b),
+                    sa_base::__INTERN_179 => a.checked_add(b),
+                    sa_base::__INTERN_180 => a.checked_sub(b),
                     _ => a.checked_mul(b),
                 };
                 match r {
@@ -743,7 +743,7 @@ impl Interp {
                         String::from("arithmetic overflow")))),
                 }
             }
-            sa_base::__INTERN_365 => {
+            sa_base::__INTERN_382 => {
                 let len = self.nhc_ai(name, args, 1).unwrap_or(0);
                 if len <= 0 {
                     return Some(Ok(TValue::VInt(0)));
@@ -763,7 +763,7 @@ impl Interp {
                     return Some(Err(Flow::Panic(
                         1402,
                         String::from(
-                            sa_base::__INTERN_1192))));
+                            sa_base::__INTERN_1206))));
                 }
                 Some(self.r9_unicode(name, args))
             }

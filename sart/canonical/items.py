@@ -8,6 +8,7 @@ ITEM_RE = re.compile(
     r"^(pub )?(fn|const|static|struct|enum|type|trait) "
     r"([A-Za-z_][A-Za-z0-9_]*)")
 EXTERN_RE = re.compile(r'^(unsafe )?extern "C" \{')
+IMPL_RE = re.compile(r"^impl ([A-Za-z_][A-Za-z0-9_]*) \{")  # opt integrate: EmitSink impl
 
 
 def scan(text):
@@ -65,6 +66,10 @@ def scan(text):
                 cur = [m.group(2), m.group(3), i, False]
             elif EXTERN_RE.match(text[i:]):
                 cur = ["extern", "__extern_block", i, False]
+            else:
+                m2 = IMPL_RE.match(text[i:])
+                if m2:
+                    cur = ["impl", m2.group(1), i, False]
         if c == "{":
             depth += 1
             if cur:

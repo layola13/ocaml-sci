@@ -1,320 +1,475 @@
-// sart round21 line3: sa_ec_d piece 2/7 (item-level move from app::glue)
+// sart round21 line3: sa_ec_d piece 2/2 (item-level move from app::glue)
 use super::*;
 use sa_base::{sa_types, syntax};
 
-pub fn ec_helpers_u() -> String {
-    sa_base::util::expand_t(r#"/* emit_c helpers U (round14 line3) */
-typedef struct { sa_cx2_fe x, y, z, t; } sa_cx2_ed_pt;
-static SA_UNUSED void sa_cx2_ed_p(sa_cx2_fe *p) {
-  sa_cx2_fe_const(p,
-	"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed");
-}
-static SA_UNUSED void sa_cx2_ed_d(sa_cx2_fe *d) {
-  sa_cx2_fe_const(d,
-	"52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3");
-}
-static SA_UNUSED void sa_cx2_fe_from_le(sa_cx2_fe *a,
-										const unsigned char *p) {
-  unsigned char be[32];
-  for (int i = 0; i < 32; i++) be[i] = p[31 - i];
-  sa_cx2_fe_from_be(a, be);
-}
-static SA_UNUSED void sa_cx2_fe_to_le(const sa_cx2_fe *a,
-									  unsigned char *p) {
-  unsigned char be[32];
-  sa_cx2_fe_to_be(a, be);
-  for (int i = 0; i < 32; i++) p[i] = be[31 - i];
-}
-static SA_UNUSED void sa_cx2_ed_inv(sa_cx2_fe *r,
-	const sa_cx2_fe *a, const sa_cx2_fe *p) {
-  sa_cx2_fe_powmod(r, a,
-	"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeb",
-	p);
-}
-static SA_UNUSED void sa_cx2_ed_add(sa_cx2_ed_pt *r,
-	const sa_cx2_ed_pt *a, const sa_cx2_ed_pt *b,
-	const sa_cx2_fe *p, const sa_cx2_fe *d) {
-  sa_cx2_fe A, B, C, D, E, F, G, H, t1, t2;
-  sa_cx2_fe_submod(&t1, &a->y, &a->x, p);
-  sa_cx2_fe_submod(&t2, &b->y, &b->x, p);
-  sa_cx2_fe_mulmod(&A, &t1, &t2, p);
-  sa_cx2_fe_addmod(&t1, &a->y, &a->x, p);
-  sa_cx2_fe_addmod(&t2, &b->y, &b->x, p);
-  sa_cx2_fe_mulmod(&B, &t1, &t2, p);
-  sa_cx2_fe_mulmod(&C, &a->t, &b->t, p);
-  sa_cx2_fe_mulmod(&C, &C, d, p);
-  sa_cx2_fe_addmod(&C, &C, &C, p);
-  sa_cx2_fe_mulmod(&D, &a->z, &b->z, p);
-  sa_cx2_fe_addmod(&D, &D, &D, p);
-  sa_cx2_fe_submod(&E, &B, &A, p);
-  sa_cx2_fe_submod(&F, &D, &C, p);
-  sa_cx2_fe_addmod(&G, &D, &C, p);
-  sa_cx2_fe_addmod(&H, &B, &A, p);
-  sa_cx2_ed_pt out;
-  sa_cx2_fe_mulmod(&out.x, &E, &F, p);
-  sa_cx2_fe_mulmod(&out.y, &G, &H, p);
-  sa_cx2_fe_mulmod(&out.t, &E, &H, p);
-  sa_cx2_fe_mulmod(&out.z, &F, &G, p);
-  *r = out;
-}
-static SA_UNUSED void sa_cx2_ed_double(sa_cx2_ed_pt *r,
-	const sa_cx2_ed_pt *a, const sa_cx2_fe *p) {
-  sa_cx2_fe A, B, C, D, E, F, G, H, t;
-  sa_cx2_fe_mulmod(&A, &a->x, &a->x, p);
-  sa_cx2_fe_mulmod(&B, &a->y, &a->y, p);
-  sa_cx2_fe_mulmod(&C, &a->z, &a->z, p);
-  sa_cx2_fe_addmod(&C, &C, &C, p);
-  sa_cx2_fe zero = {{0,0,0,0}};
-  sa_cx2_fe_submod(&D, &zero, &A, p);
-  sa_cx2_fe_addmod(&t, &a->x, &a->y, p);
-  sa_cx2_fe_mulmod(&E, &t, &t, p);
-  sa_cx2_fe_submod(&E, &E, &A, p);
-  sa_cx2_fe_submod(&E, &E, &B, p);
-  sa_cx2_fe_addmod(&G, &D, &B, p);
-  sa_cx2_fe_submod(&F, &G, &C, p);
-  sa_cx2_fe_submod(&H, &D, &B, p);
-  sa_cx2_ed_pt out;
-  sa_cx2_fe_mulmod(&out.x, &E, &F, p);
-  sa_cx2_fe_mulmod(&out.y, &G, &H, p);
-  sa_cx2_fe_mulmod(&out.t, &E, &H, p);
-  sa_cx2_fe_mulmod(&out.z, &F, &G, p);
-  *r = out;
-}
-static SA_UNUSED void sa_cx2_ed_mul(sa_cx2_ed_pt *r,
-	const unsigned char scalar[32], const sa_cx2_ed_pt *a,
-	const sa_cx2_fe *p, const sa_cx2_fe *d) {
-  sa_cx2_ed_pt acc;
-  memset(&acc, 0, sizeof acc);
-  acc.y.w[0] = 1;
-  acc.z.w[0] = 1;
-  for (int i = 255; i >= 0; i--) {
-	sa_cx2_ed_double(&acc, &acc, p);
-	if ((scalar[i >> 3] >> (i & 7)) & 1)
-	  sa_cx2_ed_add(&acc, &acc, a, p, d);
-  }
-  *r = acc;
-}
-static SA_UNUSED void sa_cx2_ed_base(sa_cx2_ed_pt *g,
-									 const sa_cx2_fe *p) {
-  sa_cx2_fe_const(&g->x,
-	"216936d3cd6e53fec0a4e231fdd6dc5c692cc7609525a7b2c9562d608f25d51a");
-  sa_cx2_fe_const(&g->y,
-	"6666666666666666666666666666666666666666666666666666666666666658");
-  memset(&g->z, 0, sizeof g->z);
-  g->z.w[0] = 1;
-  sa_cx2_fe_mulmod(&g->t, &g->x, &g->y, p);
-}
-static SA_UNUSED void sa_cx2_ed_encode(const sa_cx2_ed_pt *a,
-	const sa_cx2_fe *p, unsigned char out[32]) {
-  sa_cx2_fe zinv, x, y;
-  sa_cx2_ed_inv(&zinv, &a->z, p);
-  sa_cx2_fe_mulmod(&x, &a->x, &zinv, p);
-  sa_cx2_fe_mulmod(&y, &a->y, &zinv, p);
-  sa_cx2_fe_to_le(&y, out);
-  if (x.w[0] & 1) out[31] |= 0x80;
-}
-static SA_UNUSED int sa_cx2_ed_decode(sa_cx2_ed_pt *a,
-	const unsigned char in[32], const sa_cx2_fe *p,
-	const sa_cx2_fe *d) {
-  unsigned char yb[32];
-  memcpy(yb, in, 32);
-  int sign = (yb[31] >> 7) & 1;
-  yb[31] &= 0x7f;
-  sa_cx2_fe y;
-  sa_cx2_fe_from_le(&y, yb);
-  if (sa_cx2_fe_cmp(&y, p) >= 0) return 0;
-  sa_cx2_fe yy, u, v, xx, x, check, t;
-  sa_cx2_fe_mulmod(&yy, &y, &y, p);
-  sa_cx2_fe one = {{1,0,0,0}};
-  sa_cx2_fe_submod(&u, &yy, &one, p);
-  sa_cx2_fe_mulmod(&v, d, &yy, p);
-  sa_cx2_fe_addmod(&v, &v, &one, p);
-  sa_cx2_ed_inv(&t, &v, p);
-  sa_cx2_fe_mulmod(&xx, &u, &t, p);
-  sa_cx2_fe_powmod(&x, &xx,
-	"0ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
-	p);
-  sa_cx2_fe_mulmod(&check, &x, &x, p);
-  if (sa_cx2_fe_cmp(&check, &xx) != 0) {
-	sa_cx2_fe i_const;
-	sa_cx2_fe_const(&i_const,
-	  "2b8324804fc1df0b2b4d00993dfbd7a72f431806ad2fe478c4ee1b274a0ea0b0");
-	sa_cx2_fe_mulmod(&x, &x, &i_const, p);
-	sa_cx2_fe_mulmod(&check, &x, &x, p);
-	if (sa_cx2_fe_cmp(&check, &xx) != 0) return 0;
-  }
-  if ((int)(x.w[0] & 1) != sign) {
-	sa_cx2_fe zero = {{0,0,0,0}};
-	if (sa_cx2_fe_cmp(&x, &zero) == 0 && sign) return 0;
-	sa_cx2_fe_submod(&x, &zero, &x, p);
-  }
-  a->x = x;
-  a->y = y;
-  memset(&a->z, 0, sizeof a->z);
-  a->z.w[0] = 1;
-  sa_cx2_fe_mulmod(&a->t, &x, &y, p);
-  return 1;
-}
-/* scalar arithmetic mod L */
-static SA_UNUSED void sa_cx2_ed_l(sa_cx2_fe *l) {
-  sa_cx2_fe_const(l,
-	"1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed");
-}
-static SA_UNUSED void sa_cx2_scalar_reduce64(
-	const unsigned char in[64], unsigned char out[32]) {
-  sa_cx2_fe l;
-  sa_cx2_ed_l(&l);
-  uint64_t rem[5] = {0,0,0,0,0};
-  for (int i = 511; i >= 0; i--) {
-	uint64_t carry = (in[i >> 3] >> (i & 7)) & 1;
-	for (int j = 0; j < 5; j++) {
-	  uint64_t next = rem[j] >> 63;
-	  rem[j] = (rem[j] << 1) | carry;
-	  carry = next;
-	}
-	int ge = rem[4] != 0;
-	if (!ge) {
-	  ge = 1;
-	  for (int j = 3; j >= 0; j--) {
-		if (rem[j] != l.w[j]) { ge = rem[j] > l.w[j]; break; }
-	  }
-	}
-	if (ge) {
-	  __int128 borrow = 0;
-	  for (int j = 0; j < 4; j++) {
-		__int128 v = (__int128)rem[j] - l.w[j] - borrow;
-		rem[j] = (uint64_t)v;
-		borrow = v < 0 ? 1 : 0;
-	  }
-	  rem[4] -= (uint64_t)borrow;
-	}
-  }
-  sa_cx2_fe r;
-  for (int i = 0; i < 4; i++) r.w[i] = rem[i];
-  sa_cx2_fe_to_le(&r, out);
-}
-static SA_UNUSED void sa_cx2_scalar_muladd(
-	const unsigned char a[32], const unsigned char b[32],
-	const unsigned char c[32], unsigned char out[32]) {
-  /* out = a + b*c mod L, inputs little-endian < L (a may be
-	 a full 32-byte scalar) */
-  sa_cx2_fe l, fa, fb, fc, t;
-  sa_cx2_ed_l(&l);
-  sa_cx2_fe_from_le(&fa, a);
-  sa_cx2_fe_from_le(&fb, b);
-  sa_cx2_fe_from_le(&fc, c);
-  if (sa_cx2_fe_cmp(&fa, &l) >= 0) sa_cx2_fe_sub(&fa, &fa, &l);
-  sa_cx2_fe_mulmod(&t, &fb, &fc, &l);
-  sa_cx2_fe_addmod(&t, &fa, &t, &l);
-  sa_cx2_fe_to_le(&t, out);
-}
-static SA_UNUSED void sa_cx2_ed_clamp(const unsigned char seed[32],
-	unsigned char a_out[32], unsigned char prefix[32],
-	unsigned char pk[32]) {
-  unsigned char h[64];
-  sa_cx2_sha512x(seed, 32, h, 0);
-  memcpy(a_out, h, 32);
-  a_out[0] &= 248;
-  a_out[31] &= 63;
-  a_out[31] |= 64;
-  memcpy(prefix, h + 32, 32);
-  sa_cx2_fe p, d;
-  sa_cx2_ed_p(&p);
-  sa_cx2_ed_d(&d);
-  sa_cx2_ed_pt g, a;
-  sa_cx2_ed_base(&g, &p);
-  sa_cx2_ed_mul(&a, a_out, &g, &p, &d);
-  sa_cx2_ed_encode(&a, &p, pk);
-}
-static SA_UNUSED int32_t sa_cx2_ed_public_key(void *seed,
-											  void *out_pk) {
-  if (!seed || !out_pk) return 1;
-  unsigned char a[32], prefix[32];
-  sa_cx2_ed_clamp((const unsigned char *)seed, a, prefix,
-				  (unsigned char *)out_pk);
-  return 0;
-}
-static SA_UNUSED void sa_cx2_ed_hash2(const unsigned char *x,
-	uint64_t xlen, const unsigned char *y, uint64_t ylen,
-	const unsigned char *z, uint64_t zlen,
-	unsigned char out[64]) {
-  uint64_t total = xlen + ylen + zlen;
-  unsigned char *buf = malloc((size_t)total + 1);
-  uint64_t pos = 0;
-  if (xlen) { memcpy(buf + pos, x, (size_t)xlen); pos += xlen; }
-  if (ylen) { memcpy(buf + pos, y, (size_t)ylen); pos += ylen; }
-  if (zlen) { memcpy(buf + pos, z, (size_t)zlen); pos += zlen; }
-  sa_cx2_sha512x(buf, total, out, 0);
-  free(buf);
-}
-static SA_UNUSED int32_t sa_cx2_ed_sign(void *seed, void *msg,
-	uint64_t msg_len, void *out_sig) {
-  if (!seed || !out_sig || (msg_len > 0 && !msg)) return 1;
-  unsigned char a[32], prefix[32], pk[32];
-  sa_cx2_ed_clamp((const unsigned char *)seed, a, prefix, pk);
-  unsigned char h[64], r[32];
-  sa_cx2_ed_hash2(prefix, 32, (const unsigned char *)msg,
-				  msg_len, 0, 0, h);
-  sa_cx2_scalar_reduce64(h, r);
-  sa_cx2_fe p, d;
-  sa_cx2_ed_p(&p);
-  sa_cx2_ed_d(&d);
-  sa_cx2_ed_pt g, rp;
-  sa_cx2_ed_base(&g, &p);
-  sa_cx2_ed_mul(&rp, r, &g, &p, &d);
-  unsigned char *sig = (unsigned char *)out_sig;
-  sa_cx2_ed_encode(&rp, &p, sig);
-  unsigned char k[32];
-  sa_cx2_ed_hash2(sig, 32, pk, 32,
-				  (const unsigned char *)msg, msg_len, h);
-  sa_cx2_scalar_reduce64(h, k);
-  sa_cx2_scalar_muladd(r, k, a, sig + 32);
-  return 0;
-}
-static SA_UNUSED int32_t sa_cx2_ed_verify(void *pk, void *msg,
-	uint64_t msg_len, void *sig, void *out_valid) {
-  if (!pk || !sig || (msg_len > 0 && !msg)) return 1;
-  if (out_valid) sa_cx_slot64(out_valid, 0);
-  const unsigned char *sigb = (const unsigned char *)sig;
-  sa_cx2_fe p, d, l, s;
-  sa_cx2_ed_p(&p);
-  sa_cx2_ed_d(&d);
-  sa_cx2_ed_l(&l);
-  sa_cx2_fe_from_le(&s, sigb + 32);
-  if (sa_cx2_fe_cmp(&s, &l) >= 0) return 0;
-  sa_cx2_ed_pt a_pt, r_pt;
-  if (!sa_cx2_ed_decode(&a_pt, (const unsigned char *)pk, &p, &d))
-	return 0;
-  if (!sa_cx2_ed_decode(&r_pt, sigb, &p, &d)) return 0;
-  unsigned char h[64], k[32];
-  sa_cx2_ed_hash2(sigb, 32, (const unsigned char *)pk, 32,
-				  (const unsigned char *)msg, msg_len, h);
-  sa_cx2_scalar_reduce64(h, k);
-  sa_cx2_ed_pt g, lhs, ka, rhs;
-  sa_cx2_ed_base(&g, &p);
-  sa_cx2_ed_mul(&lhs, sigb + 32, &g, &p, &d);
-  sa_cx2_ed_mul(&ka, k, &a_pt, &p, &d);
-  sa_cx2_ed_add(&rhs, &r_pt, &ka, &p, &d);
-  unsigned char lhs_enc[32], rhs_enc[32];
-  sa_cx2_ed_encode(&lhs, &p, lhs_enc);
-  sa_cx2_ed_encode(&rhs, &p, rhs_enc);
-  if (out_valid)
-	sa_cx_slot64(out_valid,
-				 memcmp(lhs_enc, rhs_enc, 32) == 0 ? 1 : 0);
-  return 0;
-}
-"#)
+pub fn ec_inst(m: &syntax::Module, s: &syntax::FuncSig,
+           b: &syntax::Body) -> Result<String, String> {
+    use sa_base::syntax::Body::*;
+    let out = match b {
+        Alloc { dst, size, stack, arena: _, nozero } => {
+            let sz = ec_value(size);
+            if *stack {
+                if *nozero {
+                    format!("  {} = (uint64_t)(uintptr_t)SA_ALLOCA({});\n",
+                        ec_reg(dst), sz)
+                } else {
+                    format!("  {} = (uint64_t)(uintptr_t)SA_ALLOCA({});\n  memset((void *)(uintptr_t){}, 0, {});\n",
+                        ec_reg(dst), sz, ec_reg(dst), sz)
+                }
+            } else if *nozero {
+                format!("  {} = (uint64_t)(uintptr_t)calloc(1, ({} ? {} : 1) + 64);\n",
+                    ec_reg(dst), sz, sz)
+            } else {
+                format!("  {} = (uint64_t)(uintptr_t)calloc(1, ({} ? {} : 1) + 64);\n",
+                    ec_reg(dst), sz, sz)
+            }
+        }
+        // Null base is defined panic 105 (interpreter/oracle
+        // load_fast), not a raw segfault (round15 line3, seq25).
+        Load { dst, base, offset, ty, is_take: _ } => format!(
+            "  if (!{}) sa_panic(105);\n  {} = {};\n",
+            ec_reg(base), ec_reg(dst),
+            ec_load_expr(&ec_reg(base), *offset, *ty)),
+        Store { base, offset, value, ty, move_: _ } => format!(
+            "  if (!{}) sa_panic(105);\n{}",
+            ec_reg(base),
+            ec_store_stmt(&ec_reg(base), *offset, &ec_value(value), ty)),
+        Atomic_load { dst, base, offset, ty, ordering } => {
+            let ord = ec_order(&Some(*ordering));
+            let ord = if ord == sa_base::__INTERN_2019
+                || ord == sa_base::__INTERN_1451 {
+                sa_base::__INTERN_1452 } else { ord };
+            format!("  {} = {};\n", ec_reg(dst),
+                ec_from_c(*ty, &format!(
+                    "__atomic_load_n(({} *)sa_cx_addr({}, {}), {})",
+                    ec_c_type(*ty), ec_reg(base), offset, ord)))
+        }
+        Atomic_store { base, offset, value, ordering, ty, move_: _ } => {
+            let ord = ec_order(&Some(*ordering));
+            let ord = if ord == sa_base::__INTERN_2018
+                || ord == sa_base::__INTERN_1451 {
+                sa_base::__INTERN_1452 } else { ord };
+            let t = match ty {
+                Some(t) => *t,
+                None => sa_types::PrimType::U64,
+            };
+            format!("  __atomic_store_n(({} *)sa_cx_addr({}, {}), ({})({}), {});\n",
+                ec_c_type(t), ec_reg(base), offset,
+                ec_c_type(t), ec_value(value), ord)
+        }
+        Cmpxchg { dst, ok, base, offset, expected, new_value, meta } => { let ty_owned = sa_base::syntax::cmpxchg_ty(*meta); let ty = &ty_owned; let succ_owned = sa_base::syntax::cmpxchg_succ(*meta); let succ_ordering = &succ_owned; let fail_owned = sa_base::syntax::cmpxchg_fail(*meta); let fail_ordering = &fail_owned;
+            let t = match ty {
+                Some(t) => *t,
+                None => sa_types::PrimType::U64,
+            };
+            let ok_stmt = match sa_base::syntax::name_opt_str(*ok) { Some(o) => format!("{} = sa_ok ? 1ULL : 0ULL; ",
+                    ec_reg(o)),
+                None => String::new(),
+            };
+            format!("  {{ {} sa_exp = ({})({}); int sa_ok = __atomic_compare_exchange_n(({} *)sa_cx_addr({}, {}), &sa_exp, ({})({}), 0, {}, {}); {} = {}; {} }}\n",
+                ec_c_type(t), ec_c_type(t), ec_value(expected),
+                ec_c_type(t), ec_reg(base), offset,
+                ec_c_type(t), ec_value(new_value),
+                ec_order(succ_ordering), ec_order(fail_ordering),
+                ec_reg(dst), ec_from_c(t, "sa_exp"), ok_stmt)
+        }
+        Atomic_rmw { dst, base, offset, value, rmw_op, ordering, ty } => {
+            let t = match ty {
+                Some(t) => *t,
+                None => sa_types::PrimType::U64,
+            };
+            let addr = format!(
+                "({} *)sa_cx_addr({}, {})",
+                ec_c_type(t), ec_reg(base), offset);
+            let v = format!("({})({})", ec_c_type(t), ec_value(value));
+            let ord = ec_order(&Some(*ordering));
+            use sa_base::sa_types::AtomicRmwOp::*;
+            match rmw_op {
+                Rmw_add => { let e = format!("__atomic_fetch_add({}, {}, {})", addr, v, ord); format!("  {} = {};\n", ec_reg(dst), ec_from_c(t, &e)) }
+                Rmw_sub => { let e = format!("__atomic_fetch_sub({}, {}, {})", addr, v, ord); format!("  {} = {};\n", ec_reg(dst), ec_from_c(t, &e)) }
+                Rmw_and => { let e = format!("__atomic_fetch_and({}, {}, {})", addr, v, ord); format!("  {} = {};\n", ec_reg(dst), ec_from_c(t, &e)) }
+                Rmw_or => { let e = format!("__atomic_fetch_or({}, {}, {})", addr, v, ord); format!("  {} = {};\n", ec_reg(dst), ec_from_c(t, &e)) }
+                Rmw_xor => { let e = format!("__atomic_fetch_xor({}, {}, {})", addr, v, ord); format!("  {} = {};\n", ec_reg(dst), ec_from_c(t, &e)) }
+                Rmw_xchg => { let e = format!("__atomic_exchange_n({}, {}, {})", addr, v, ord); format!("  {} = {};\n", ec_reg(dst), ec_from_c(t, &e)) }
+                _ => {
+                    let cmp = match rmw_op {
+                        Rmw_min => format!("(int64_t)sa_cur > (int64_t)({})", v),
+                        Rmw_max => format!("(int64_t)sa_cur < (int64_t)({})", v),
+                        Rmw_umin => format!("sa_cur > ({})", v),
+                        _ => format!("sa_cur < ({})", v),
+                    };
+                    let stmt = format!("  {{ {} sa_cur = __atomic_load_n({}, __ATOMIC_SEQ_CST); while ({}) {{ if (__atomic_compare_exchange_n({}, &sa_cur, {}, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) break; }} {} = {}; }}\n",
+                        ec_c_type(t), addr, cmp, addr, v, ec_reg(dst),
+                        ec_from_c(t, "sa_cur"));
+                    stmt
+                }
+            }
+        }
+        Fence(o) => format!(
+            "  __atomic_thread_fence({});\n", ec_order(o)),
+        Borrow { dst, src, mut_: _ } => format!(
+            "  {} = {};\n", ec_reg(dst),
+            if ec_find_const(m, src) {
+                format!("((uint64_t)(uintptr_t){})", ec_const_name(src))
+            } else { ec_reg(src) }),
+        Move_inst(_) | Release(_) | Transfer { .. } =>
+            String::from("  ;\n"),
+        Assign { dst, src } => format!(
+            "  {} = {};\n", ec_reg(dst), ec_value(src)),
+        Op { dst, op, a, b, c, target_ty: target_ty_code } => { let target_ty_owned = sa_base::syntax::prim_ty_of_code(*target_ty_code); let target_ty = &target_ty_owned;
+            let ae = ec_value(a);
+            let be = match b {
+                Some(x) => ec_value(x),
+                None => String::from("0"),
+            };
+            let ce = match c {
+                Some(x) => ec_value(x),
+                None => String::from("0"),
+            };
+            format!("  {} = {};\n", ec_reg(dst),
+                ec_op_expr(*op, &ae, &be, &ce, target_ty)?)
+        }
+        Ptr_add { dst, base, off } => format!(
+            "  {} = {} + {};\n", ec_reg(dst), ec_reg(base),
+            ec_value(off)),
+        Jmp(l) => format!("  goto sa_lbl_{};\n", ec_sanitize(l)),
+        Br { cond, then_label, else_label } => format!(
+            "  if ({}) goto sa_lbl_{}; else goto sa_lbl_{};\n",
+            ec_reg(cond), ec_sanitize(then_label),
+            ec_sanitize(else_label)),
+        Br_null { reg, null_label, notnull_label } => format!(
+            "  if ({} == 0) goto sa_lbl_{}; else goto sa_lbl_{};\n",
+            ec_reg(reg), ec_sanitize(null_label),
+            ec_sanitize(notnull_label)),
+        Call { dst, func, args } => {
+            let (call, fallible) = ec_call_expr(m, func, args)?;
+            match dst {
+                Some(d) => {
+                    if fallible {
+                        format!("  {{ struct sa_fallible sa_r = {}; {}__slot = sa_r; {}__status = sa_r.status; {} = (uint64_t)(uintptr_t)&{}__slot; }}\n",
+                            call, ec_reg(d), ec_reg(d), ec_reg(d), ec_reg(d))
+                    } else {
+                        format!("  {} = {};\n", ec_reg(d), call)
+                    }
+                }
+                None => {
+                    if fallible {
+                        format!("  (void)({});\n", call)
+                    } else if call.starts_with("(void)") {
+                        format!("  {};\n", call)
+                    } else {
+                        format!("  (void)({});\n", call)
+                    }
+                }
+            }
+        }
+        Call_indirect { dst, fn_, args, carried_sig: _ } => {
+            let mut params = String::new();
+            let mut argv: Vec<String> = Vec::new();
+            let mut i: usize = 0;
+            while i < args.len() {
+                if i > 0 { params.push_str(sa_base::__INTERN_92); }
+                params.push_str(sa_base::__INTERN_1489);
+                argv.push(ec_value(&args[i].aval));
+                i += 1;
+            }
+            if args.is_empty() { params = String::from(sa_base::__INTERN_653); }
+            let call = format!(
+                "((uint64_t (*)({}))(uintptr_t)({}))({})",
+                params, ec_value(fn_), argv.join(sa_base::__INTERN_92));
+            match dst {
+                Some(d) => format!("  {} = {};\n", ec_reg(d), call),
+                None => format!("  (void)({});\n", call),
+            }
+        }
+        Try_op { dst, src } => {
+            let src_val = if ec_is_fallible_reg(m, s, src) {
+                format!("{}__slot.value", ec_reg(src))
+            } else { ec_reg(src) };
+            if s.return_fallible {
+                format!("  if ({}__status != 0) {{ return (struct sa_fallible){{ {}__status, 0 }}; }} {} = {};\n",
+                    ec_reg(src), ec_reg(src), ec_reg(dst), src_val)
+            } else if s.return_ty == sa_types::PrimType::Void {
+                format!("  if ({}__status != 0) {{ return; }} {} = {};\n",
+                    ec_reg(src), ec_reg(dst), src_val)
+            } else {
+                format!("  if ({}__status != 0) {{ return {}__status; }} {} = {};\n",
+                    ec_reg(src), ec_reg(src), ec_reg(dst), src_val)
+            }
+        }
+        Try_bare(src) => {
+            if s.return_fallible {
+                format!("  if ({}__status != 0) {{ return (struct sa_fallible){{ {}__status, 0 }}; }}\n",
+                    ec_reg(src), ec_reg(src))
+            } else if s.return_ty == sa_types::PrimType::Void {
+                format!("  if ({}__status != 0) {{ return; }}\n",
+                    ec_reg(src))
+            } else {
+                format!("  if ({}__status != 0) {{ return {}__status; }}\n",
+                    ec_reg(src), ec_reg(src))
+            }
+        }
+        // interp/WASM/oracle C: fallible -> (status 1, 0);
+        // plain non-void -> value 1 (was {0,0}/0 via
+        // ec_return_stmt(None): error status lost, r18 line7)
+        Early_return => {
+            if s.return_fallible {
+                String::from(
+                    sa_base::__INTERN_1252)
+            } else if s.return_ty == sa_types::PrimType::Void {
+                String::from(sa_base::__INTERN_2262)
+            } else {
+                String::from("  return 1;\n")
+            }
+        }
+        Panic(code) => format!("  sa_panic({});\n", ec_value(code)),
+        Panic_msg { code, msg, len } => {
+            let msg_e = match msg {
+                Some(v) => format!("(const char *)(uintptr_t)({})",
+                    ec_value(v)),
+                None => String::from("\"panic\""),
+            };
+            let len_e = match len {
+                Some(v) => ec_value(v),
+                None => format!("strlen({})", msg_e),
+            };
+            format!("  sa_panic_user({}, {}, {});\n",
+                ec_value(code), msg_e, len_e)
+        }
+        Return(v) => ec_return_stmt(m, s, v),
+        Raw_cast { dst, src } | Assume_safe { dst, src }
+        | Assume_borrow { dst, src, mut_: _ } => format!(
+            "  {} = {};\n", ec_reg(dst), ec_reg(src)),
+        Assume_cap { .. } | Assert_cap { .. }
+        | Register_contract { .. } | Assume_pred { .. }
+        | Assert_pred { .. } | Handle_fails { .. } =>
+            String::from("  ;\n"),
+        Memcpy { dst, src, n } => format!(
+            "  memcpy((void *)(uintptr_t)({}), (const void *)(uintptr_t)({}), (size_t)({}));\n",
+            ec_value(dst), ec_value(src), ec_value(n)),
+        Memset { dst, val_byte, n } => format!(
+            "  memset((void *)(uintptr_t)({}), (int)({}), (size_t)({}));\n",
+            ec_value(dst), ec_value(val_byte), ec_value(n)),
+        Memmove { dst, src, n } => format!(
+            "  memmove((void *)(uintptr_t)({}), (const void *)(uintptr_t)({}), (size_t)({}));\n",
+            ec_value(dst), ec_value(src), ec_value(n)),
+        Rdtsc(dst) => format!(
+            "  {} = 0;\n#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))\n  {} = __builtin_ia32_rdtsc();\n#endif\n",
+            ec_reg(dst), ec_reg(dst)),
+        Label(l) => format!("  sa_lbl_{}: ;\n", ec_sanitize(l)),
+        Va_op { what, operands: _ } => return Err(format!(
+            "emit_c core: unsupported va op {}", what)),
+        Native(what) => return Err(format!(
+            "emit_c core: unsupported native {}", what)),
+    };
+    Ok(out)
 }
 
-pub fn ec_body_t(name: &str, n: usize) -> Option<String> {
-    let s = match name {
-        sa_base::__INTERN_1155 if n >= 2 =>
-            "  return (uint64_t)(int64_t)sa_cx2_ed_public_key(sa_p0, sa_p1);",
-        sa_base::__INTERN_1526 if n >= 4 =>
-            "  return (uint64_t)(int64_t)sa_cx2_ed_sign(sa_p0, sa_p1, sa_p2, sa_p3);",
-        sa_base::__INTERN_1377 if n >= 5 =>
-            "  return (uint64_t)(int64_t)sa_cx2_ed_verify(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
-        _ => return None,
-    };
-    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+pub fn ec_weak_stub(s: &syntax::FuncSig) -> String {
+    // Oracle emit_weak_stub: fatal unless ruled prefix and not
+    // a core name that declined on arity.
+    let fatal = ec_is_core_extern(&s.fname)
+        || !ec_ruled_stub(&s.fname);
+    let mut out = format!("SA_WEAK {} {}({}) {{\n",
+        ec_ret_type(s), s.fname, ec_extern_params(s));
+    out.push_str(&format!(
+        "  fprintf(stderr, \"sa: unimplemented extern {} (weak stub; link the sa_std runtime to override)\\n\");\n",
+        s.fname));
+    if fatal {
+        out.push_str("  exit(1);\n");
+    } else if s.return_fallible {
+        out.push_str(sa_base::__INTERN_1252);
+    } else if s.return_ty == sa_types::PrimType::Void {
+        // no value
+    } else if ec_ty_signed(s.return_ty) {
+        out.push_str("  return (uint64_t)-1;\n");
+    } else {
+        out.push_str(sa_base::__INTERN_2167);
+    }
+    out.push_str(sa_base::__INTERN_2402);
+    out
+}
+
+pub fn ec_emit_function(m: &syntax::Module, s: &syntax::FuncSig)
+    -> Result<String, String> {
+    let (lo, hi) = syntax::func_range(m, s);
+    let mut out = format!("static {} {}({}) {{\n",
+        ec_ret_type(s), ec_fn_name(&s.fname), ec_sig_params(s));
+    let regs = ec_collect_regs(m, lo, hi, s);
+    let mut i: usize = 0;
+    while i < s.params.len() {
+        out.push_str(&format!(
+            "  uint64_t SA_UNUSED {}__status = 0; struct sa_fallible SA_UNUSED {}__slot = {{ 0, 0 }};\n",
+            ec_reg(&s.params[i].pname), ec_reg(&s.params[i].pname)));
+        i += 1;
+    }
+    i = 0;
+    while i < regs.len() {
+        out.push_str(&format!(
+            "  uint64_t SA_UNUSED {} = 0; uint64_t SA_UNUSED {}__status = 0; struct sa_fallible SA_UNUSED {}__slot = {{ 0, 0 }};\n",
+            regs[i], regs[i], regs[i]));
+        i += 1;
+    }
+    let mut idx = lo;
+    while idx < hi && idx < m.insts.len() as i64 {
+        out.push_str(&ec_inst(m, s, &m.insts[idx as usize].body)?);
+        idx += 1;
+    }
+    if s.return_fallible {
+        out.push_str("  return (struct sa_fallible){ 0, 0 };\n");
+    } else if s.return_ty != sa_types::PrimType::Void {
+        out.push_str(sa_base::__INTERN_2167);
+    }
+    out.push_str(sa_base::__INTERN_2402);
+    Ok(out)
+}
+
+pub fn ec_emit_module(m: &syntax::Module) -> Result<String, String> {
+    let mut out = String::from(EC_PRELUDE);
+    // Forward declarations for defined fns (vtable consts name them).
+    let mut i: usize = 0;
+    while i < m.sigs.len() {
+        let s = &m.sigs[i];
+        if syntax::has_body(s) {
+            out.push_str(&format!("static {} {}({});\n",
+                ec_ret_type(s), ec_fn_name(&s.fname),
+                ec_sig_params(s)));
+        }
+        i += 1;
+    }
+    // Shard helpers always (libc-redirect callees and unknown
+    // sys_* callees resolve into them even with no extern def).
+    out.push_str(&ec_helpers_a());
+    out.push_str(&ec_helpers_b());
+    out.push_str(&ec_helpers_c());
+    out.push_str(&ec_helpers_d());
+    out.push_str(&ec_helpers_e());
+    out.push_str(&ec_helpers_f());
+    out.push_str(&ec_helpers_g());
+    out.push_str(&ec_helpers_h());
+    out.push_str(&ec_helpers_i());
+    out.push_str(&ec_helpers_j());
+    out.push_str(&ec_helpers_k());
+    out.push_str(&ec_helpers_l());
+    out.push_str(&ec_helpers_m());
+    out.push_str(&ec_helpers_n());
+    out.push_str(&ec_helpers_o());
+    out.push_str(&ec_helpers_p());
+    out.push_str(&ec_helpers_q());
+    out.push_str(&ec_helpers_r());
+    out.push_str(&ec_helpers_s());
+    out.push_str(&ec_helpers_t());
+    out.push_str(&ec_helpers_u());
+    out.push_str(&ec_helpers_v());
+    out.push_str(&ec_helpers_w());
+    out.push_str(&ec_helpers_x());
+    out.push_str(&ec_helpers_y());
+    out.push_str(&ec_helpers_z());
+    out.push_str(&ec_helpers_aa());
+    out.push_str(&ec_helpers_ab());
+    out.push_str(&ec_helpers_ac());
+    // Extern declarations / builtin defs / extern shard /
+    // weak stubs.
+    let mut builtins_done: Vec<String> = Vec::new();
+    let mut extern_done: Vec<String> = Vec::new();
+    i = 0;
+    while i < m.sigs.len() {
+        let s = &m.sigs[i];
+        if !syntax::has_body(s) {
+            if ec_is_builtin_extern(&s.fname) {
+                let alias = ec_builtin_c_name(&s.fname);
+                let cname = if alias.is_empty() {
+                    s.fname.clone()
+                } else { String::from(alias) };
+                if !builtins_done.contains(&cname) {
+                    builtins_done.push(cname);
+                    out.push_str(ec_builtin_def(&s.fname));
+                }
+            } else if ec_is_libc_extern(&s.fname)
+                || ec_builtin_c_name(&s.fname).starts_with("sa_cx2_") {
+                // Declared by the prelude headers, or redirected
+                // to a shard helper that already defines it.
+            } else if !extern_done.contains(&s.fname) {
+                extern_done.push(s.fname.clone());
+                match ec_extern_def(s) {
+                    Some(def) => {
+                        out.push_str(&def);
+                    }
+                    None => out.push_str(&ec_weak_stub(s)),
+                }
+            }
+        }
+        i += 1;
+    }
+    // Undeclared callees: builtin defs where known, else weak
+    // variadic stubs (oracle unknown-extern contract).
+    let mut unknown_done: Vec<String> = Vec::new();
+    i = 0;
+    while i < m.insts.len() {
+        if let syntax::Body::Call { func, .. } = &m.insts[i].body {
+            if ec_find_sig(m, func).is_none()
+                && !unknown_done.contains(func) {
+                unknown_done.push(func.clone());
+                if ec_is_builtin_extern(func) {
+                    let alias = ec_builtin_c_name(func);
+                    let cname = if alias.is_empty() {
+                        func.clone()
+                    } else { String::from(alias) };
+                    if !builtins_done.contains(&cname) {
+                        builtins_done.push(cname);
+                        out.push_str(ec_builtin_def(func));
+                    }
+                } else if !ec_is_libc_extern(func)
+                    && !extern_done.contains(func) {
+                    // Undeclared: ruled prefixes keep sentinel
+                    // -1 and continue (oracle weak-stub contract);
+                    // anything else is fatal.
+                    if ec_ruled_stub(func) {
+                        out.push_str(&format!(
+                            "SA_WEAK uint64_t {}(uint64_t, ...) {{\n  fprintf(stderr, \"sa: unimplemented extern {} (weak stub; link the sa_std runtime to override)\\n\");\n  return (uint64_t)-1;\n}}\n",
+                            func, func));
+                    } else {
+                        out.push_str(&format!(
+                            "SA_WEAK uint64_t {}(uint64_t, ...) {{\n  fprintf(stderr, \"sa: unimplemented extern {} (weak stub; link the sa_std runtime to override)\\n\");\n  exit(1);\n}}\n",
+                            func, func));
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    i = 0;
+    while i < m.consts.len() {
+        out.push_str(&ec_const_decl(&m.consts[i]));
+        i += 1;
+    }
+    i = 0;
+    while i < m.sigs.len() {
+        let s = &m.sigs[i];
+        if syntax::has_body(s) {
+            out.push_str(&ec_emit_function(m, s)?);
+        }
+        i += 1;
+    }
+    if let Some(main_sig) = ec_find_sig(m, sa_base::__INTERN_1458) {
+        if syntax::has_body(main_sig) {
+            out.push_str("int main(int argc, char **argv) {\n  sa_argc_g = argc; sa_argv_g = argv;\n  sa_reg_init();\n");
+            let mut margs: Vec<String> = Vec::new();
+            let mut mi: usize = 0;
+            while mi < main_sig.params.len() {
+                margs.push(String::from("0"));
+                mi += 1;
+            }
+            let mcall = format!("sa_main({})", margs.join(sa_base::__INTERN_92));
+            if main_sig.return_fallible {
+                out.push_str(&format!("  struct sa_fallible sa_r = {};\n  return sa_r.status != 0 ? (int)sa_r.status : (int)sa_r.value;\n", mcall));
+            } else if main_sig.return_ty == sa_types::PrimType::Void {
+                out.push_str(&format!("  {};\n  return 0;\n", mcall));
+            } else {
+                out.push_str(&format!("  return (int){};\n", mcall));
+            }
+            out.push_str(sa_base::__INTERN_2402);
+        }
+    }
+    Ok(out)
 }

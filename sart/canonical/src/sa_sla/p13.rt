@@ -60,10 +60,10 @@ use std::collections::HashMap;
                     let is_ref = self.at("&");
                     self.bump();
                     let is_mut = self.eat(sa_base::__INTERN_2320);
-                    if self.at(sa_base::__INTERN_1356) {
+                    if self.at(sa_base::__INTERN_1362) {
                         if is_ref && is_mut {
                             self.fail(String::from(
-                                sa_base::__INTERN_522));
+                                sa_base::__INTERN_547));
                         } else {
                             self.fail(String::from(
                                 "borrow/move self receivers \
@@ -73,24 +73,24 @@ use std::collections::HashMap;
                         self.bump();
                     } else {
                         self.fail(String::from(
-                            sa_base::__INTERN_522));
-                        let _ = self.ident(sa_base::__INTERN_1451);
+                            sa_base::__INTERN_547));
+                        let _ = self.ident(sa_base::__INTERN_1454);
                     }
                     let mut nd = node(K_PARAM, t.line, t.col);
-                    nd.s = String::from(sa_base::__INTERN_1356);
+                    nd.s = String::from(sa_base::__INTERN_1362);
                     nd.ty = TY_STRUCT;
                     out.push(self.add(nd));
-                } else if self.at(sa_base::__INTERN_1356)
+                } else if self.at(sa_base::__INTERN_1362)
                     && (self.peek2().s == ","
                         || self.peek2().s == ")") {
                     self.bump();
                     let mut nd = node(K_PARAM, t.line, t.col);
-                    nd.s = String::from(sa_base::__INTERN_1356);
+                    nd.s = String::from(sa_base::__INTERN_1362);
                     nd.ty = TY_STRUCT;
                     out.push(self.add(nd));
                 } else {
-                    let name = self.ident(sa_base::__INTERN_1451);
-                    if name == sa_base::__INTERN_1356 {
+                    let name = self.ident(sa_base::__INTERN_1454);
+                    if name == sa_base::__INTERN_1362 {
                         self.fail(String::from(
                             "expected a parameter name,                              found ':'"));
                     }
@@ -182,11 +182,11 @@ use std::collections::HashMap;
                      found '<'"));
                 let _ = self.parse_tparams();
             }
-            let first = self.ident(sa_base::__INTERN_945);
+            let first = self.ident(sa_base::__INTERN_970);
             let mut trait_name = String::new();
             let target = if self.eat(sa_base::__INTERN_2204) {
                 trait_name = first;
-                self.ident(sa_base::__INTERN_945)
+                self.ident(sa_base::__INTERN_970)
             } else { first };
             if self.at("<") {
                 self.fail(String::from(
@@ -195,7 +195,7 @@ use std::collections::HashMap;
                 let _ = self.parse_tparams();
                 // impl Trait<T> for Type tail
                 if self.eat(sa_base::__INTERN_2204) {
-                    let _ = self.ident(sa_base::__INTERN_945);
+                    let _ = self.ident(sa_base::__INTERN_970);
                 }
             }
             self.expect("{");
@@ -269,15 +269,15 @@ use std::collections::HashMap;
                     nd.b = -parse_int_lit(&v.s).unwrap_or(0);
                     nd.s = format!("{}", nd.b);
                 } else if at.kind == 1
-                    && (at.s == sa_base::__INTERN_110 || at.s == sa_base::__INTERN_80) {
+                    && (at.s == sa_base::__INTERN_124 || at.s == sa_base::__INTERN_93) {
                     self.bump();
                     nd.n = 3;
-                    nd.b = if at.s == sa_base::__INTERN_110 { 1 } else { 0 };
+                    nd.b = if at.s == sa_base::__INTERN_124 { 1 } else { 0 };
                     nd.s = at.s.clone();
                 } else if at.kind == 1 {
                     self.bump();
                     if self.eat(sa_base::__INTERN_1655) {
-                        let v = self.ident(sa_base::__INTERN_1145);
+                        let v = self.ident(sa_base::__INTERN_1162);
                         nd.s = format!("{}::{}", at.s, v);
                         nd.n = 5;
                         if self.at("(") {
@@ -440,9 +440,9 @@ use std::collections::HashMap;
                         let pk = mnode.kids[j];
                         let pn = self.nodes[pk as usize]
                             .clone();
-                        if pn.s == sa_base::__INTERN_1356 && j == 0 {
+                        if pn.s == sa_base::__INTERN_1362 && j == 0 {
                             params.push(ParamInfo {
-                                name: String::from(sa_base::__INTERN_1356),
+                                name: String::from(sa_base::__INTERN_1362),
                                 ty: if is_enum { TY_ENUM }
                                     else { TY_STRUCT },
                                 sname: target.clone(),

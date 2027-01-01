@@ -26,16 +26,16 @@ pub fn do_build_sla_cmd(opts: &Vec<String>, flags: &Vec<String>,
         eprintln!("error: build-sla has no --runtime (runtime units are .sa extern decls; use build-asm)");
         return 2;
     }
-    match opt_value(opts, sa_base::__INTERN_1306) {
+    match opt_value(opts, sa_base::__INTERN_1316) {
         None => {}
-        Some(v) if v == sa_base::__INTERN_1024 => {}
+        Some(v) if v == sa_base::__INTERN_1044 => {}
         Some(other) => {
             eprintln!("error: build-sla is static-only (--link={} unsupported)",
                       other);
             return 2;
         }
     }
-    if opt_value(opts, sa_base::__INTERN_815).is_some() {
+    if opt_value(opts, sa_base::__INTERN_842).is_some() {
         eprintln!("error: build-sla has no --cache-dir (content cache is build-asm's; --cold is the cold path)");
         return 2;
     }
@@ -52,7 +52,7 @@ pub fn do_build_sla_cmd(opts: &Vec<String>, flags: &Vec<String>,
             eprintln!("error: -o is single-file only; batch mode needs --out-dir");
             return 2;
         }
-        if opt_value(opts, sa_base::__INTERN_1362).is_none() {
+        if opt_value(opts, sa_base::__INTERN_1368).is_none() {
             eprintln!("error: build-sla batch requires --out-dir");
             return 2;
         }
@@ -61,14 +61,14 @@ pub fn do_build_sla_cmd(opts: &Vec<String>, flags: &Vec<String>,
         let (code, _, _, _) = do_build_sla_one(opts, flags, &pos[0]);
         return code;
     }
-    let out_dir = opt_value(opts, sa_base::__INTERN_1362).unwrap();
+    let out_dir = opt_value(opts, sa_base::__INTERN_1368).unwrap();
     let _ = std::fs::create_dir(&out_dir);
     // flat out-dir collision refusal (main.ml do_build_sla)
     let mut seen: Vec<(String, String)> = Vec::new();
     let mut ci: usize = 0;
     while ci < pos.len() {
         let base = basename(&replace_sla_ext(&pos[ci],
-            if str_contains(flags, sa_base::__INTERN_595) { sa_base::__INTERN_2011 }
+            if str_contains(flags, sa_base::__INTERN_624) { sa_base::__INTERN_2011 }
             else { sa_base::__INTERN_2111 }));
         let mut sj: usize = 0;
         while sj < seen.len() {
@@ -101,7 +101,7 @@ pub fn do_build_sla_cmd(opts: &Vec<String>, flags: &Vec<String>,
     }
     eprintln!("[build-sla] files={} jobs=1 direct={} fallback=0 failures={} sa_bytes={} asm_bytes={} out_bytes={} total={:.3}s",
               pos.len(),
-              if str_contains(flags, sa_base::__INTERN_595) {
+              if str_contains(flags, sa_base::__INTERN_624) {
                   pos.len() as i64 - failures
               } else { 0 },
               failures, sa_total, asm_total, out_total,
@@ -251,7 +251,7 @@ pub fn do_build_sla_one(opts: &Vec<String>, flags: &Vec<String>,
         &replace_sla_ext(path, sa_base::__INTERN_1626), &extra, &sa);
     let _gas = referee::verify(&m);
     let tt2 = now_s();
-    let mode = if str_contains(flags, sa_base::__INTERN_1522) { 1 } else { 0 };
+    let mode = if str_contains(flags, sa_base::__INTERN_1523) { 1 } else { 0 };
     let crate_ns = match (mode, opt_value(opts, sa_base::__INTERN_1868)) {
         (1, Some(ns)) => {
             if !valid_crate_namespace(&ns) {
@@ -268,9 +268,9 @@ pub fn do_build_sla_one(opts: &Vec<String>, flags: &Vec<String>,
         }
         (_, None) => None,
     };
-    let emit_obj = str_contains(flags, sa_base::__INTERN_595);
+    let emit_obj = str_contains(flags, sa_base::__INTERN_624);
     let out = match (opt_value(opts, "o"),
-                     opt_value(opts, sa_base::__INTERN_1362)) {
+                     opt_value(opts, sa_base::__INTERN_1368)) {
         (Some(o), _) => o,
         (None, Some(dir)) => format!("{}/{}", dir,
             basename(&replace_sla_ext(path,
@@ -278,9 +278,18 @@ pub fn do_build_sla_one(opts: &Vec<String>, flags: &Vec<String>,
         (None, None) => replace_sla_ext(path,
             if emit_obj { sa_base::__INTERN_2011 } else { sa_base::__INTERN_2111 }),
     };
-    let asm = emit_asm_mode(&m, false, mode, &crate_ns, None);
+    let stream_tmp = if emit_obj { None } else {
+        Some(format!("{}.sart-tmp-{}", out,
+                     std::process::id()))
+    };
+    let (asm, sink_err, asm_len) = emit_asm_mode(
+        &m, false, mode, &crate_ns, None,
+        stream_tmp.as_deref());
     match emit_function::take_emit_error() {
         Some(msg) => {
+            if let Some(t) = &stream_tmp {
+                let _ = std::fs::remove_file(t);
+            }
             eprintln!("error: build-sla {}: {}", path, msg);
             return (1, 0, 0, 0);
         }
@@ -300,6 +309,20 @@ pub fn do_build_sla_one(opts: &Vec<String>, flags: &Vec<String>,
             }
             Err(rj) => assemble_fallback(&asm, &out, &rj.rj_why),
         }
+    } else if let Some(t) = &stream_tmp {
+        match sink_err {
+            Some(e) => {
+                let _ = std::fs::remove_file(t);
+                eprintln!("error: write {}: {}", out, e); 1
+            }
+            None => match std::fs::rename(t, &out) {
+                Ok(_) => 0,
+                Err(e) => {
+                    let _ = std::fs::remove_file(t);
+                    eprintln!("error: write {}: {}", out, e); 1
+                }
+            },
+        }
     } else {
         write_out(&out, &asm)
     };
@@ -311,10 +334,10 @@ pub fn do_build_sla_one(opts: &Vec<String>, flags: &Vec<String>,
     if timing_on() {
         eprintln!("[timing] build-sla {} frontend={:.3}s parse_verify={:.3}s emit_asm={:.3}s write={:.3}s total={:.3}s sa_bytes={} asm_bytes={} out_bytes={} fallback=0",
                   path, tt1 - tt0, tt2 - tt1, tt3 - tt2,
-                  tt4 - tt3, tt4 - tt0, sa.len(), asm.len(),
+                  tt4 - tt3, tt4 - tt0, sa.len(), asm_len,
                   out_bytes);
     }
-    (code, sa.len() as i64, asm.len() as i64, out_bytes)
+    (code, sa.len() as i64, asm_len, out_bytes)
 }
 
 pub fn do_build_ll_cmd(pos: &Vec<String>) -> i64 {
@@ -348,8 +371,8 @@ pub fn wasm_sys_runtime_sigs(m: &mut syntax::Module) {
     while j < m.insts.len() {
         match &m.insts[j].body {
             syntax::Body::Call { func, .. } => {
-                if (func == sa_base::__INTERN_295 || func == sa_base::__INTERN_151
-                    || func == sa_base::__INTERN_263)
+                if (func == sa_base::__INTERN_319 || func == sa_base::__INTERN_170
+                    || func == sa_base::__INTERN_285)
                     && !called.contains(func) {
                     called.push(func.clone());
                 }
@@ -368,9 +391,9 @@ pub fn wasm_sys_runtime_sigs(m: &mut syntax::Module) {
             s += 1;
         }
         if !declared {
-            let (params, ret) = if name == sa_base::__INTERN_295 {
+            let (params, ret) = if name == sa_base::__INTERN_319 {
                 (Vec::new(), sa_types::PrimType::I64)
-            } else if name == sa_base::__INTERN_151 {
+            } else if name == sa_base::__INTERN_170 {
                 (vec![wasm_sys_param("path", sa_types::PrimType::Ptr),
                       wasm_sys_param(sa_base::__INTERN_2389, sa_types::PrimType::U64),
                       wasm_sys_param("buf", sa_types::PrimType::Ptr),
@@ -397,7 +420,7 @@ pub fn wasm_sys_runtime_sigs(m: &mut syntax::Module) {
 }
 
 pub fn do_build_wasm_cmd(opts: &Vec<String>, pos: &Vec<String>) -> i64 {
-    let path = file_arg(pos, sa_base::__INTERN_1197);
+    let path = file_arg(pos, sa_base::__INTERN_1211);
     let (mut m, _gas) = load_and_verify(&path);
     wasm_sys_runtime_sigs(&mut m);
     match std::env::var("SA_WASM_EXN") {
@@ -453,22 +476,22 @@ pub fn do_sla_cmd(args: &Vec<String>) -> i64 {
     }
     let cmd = args[0].clone();
     let rest: Vec<String> = args[1..].to_vec();
-    if cmd == "help" || cmd == sa_base::__INTERN_2351 || cmd == sa_base::__INTERN_1694 {
+    if cmd == "help" || cmd == sa_base::__INTERN_2351 || cmd == sa_base::__INTERN_1695 {
         eprint!("{}", SLA_HELP);
         return 0;
     }
     if cmd == "init" { return do_init(&rest); }
     if cmd == "lint" { return do_lint(&rest); }
-    if cmd == sa_base::__INTERN_1358 {
+    if cmd == sa_base::__INTERN_1364 {
         let (opts, flags, pos) = split_options(&rest);
         return do_build_cmd(&opts, &flags, &pos);
     }
-    if cmd == sa_base::__INTERN_1452 || cmd == sa_base::__INTERN_1197 || cmd == sa_base::__INTERN_1833
+    if cmd == sa_base::__INTERN_1455 || cmd == sa_base::__INTERN_1211 || cmd == sa_base::__INTERN_1833
         || cmd == sa_base::__INTERN_2078 {
         return sla_build_target(&cmd, &rest);
     }
     if cmd == "skills" || cmd == "stability" || cmd == "build-exe"
-        || cmd == "build-workspace" || cmd == sa_base::__INTERN_804 || cmd == sa_base::__INTERN_2329 {
+        || cmd == "build-workspace" || cmd == sa_base::__INTERN_830 || cmd == sa_base::__INTERN_2329 {
         eprintln!("error: sla {} is not implemented in ocaml-sci yet (BG CLI subset: init, lint, build, check, build-js, build-wasm, build-c)", cmd);
         return 1;
     }
@@ -485,7 +508,7 @@ pub fn sla_build_target(cmd: &str, args: &Vec<String>) -> i64 {
     let mut i: usize = 0;
     while i < args.len() {
         let a = &args[i];
-        if a == sa_base::__INTERN_2351 || a == sa_base::__INTERN_1694 {
+        if a == sa_base::__INTERN_2351 || a == sa_base::__INTERN_1695 {
             eprint!("usage: sa sla {} [file] [-p <package>] [--out <file>]\n",
                     cmd);
             return 0;
@@ -547,7 +570,7 @@ pub fn sla_build_target(cmd: &str, args: &Vec<String>) -> i64 {
     if path.ends_with(sa_base::__INTERN_1626) && cmd != sa_base::__INTERN_2078 {
         let pos = vec![path];
         let empty: Vec<String> = Vec::new();
-        if cmd == sa_base::__INTERN_1452 {
+        if cmd == sa_base::__INTERN_1455 {
             let mut jopts: Vec<String> = Vec::new();
             let mut ji: usize = 0;
             while ji < args.len() {
@@ -568,7 +591,7 @@ pub fn sla_build_target(cmd: &str, args: &Vec<String>) -> i64 {
             }
             return do_build_js_cmd(&jopts, &pos);
         }
-        if cmd == sa_base::__INTERN_1197 {
+        if cmd == sa_base::__INTERN_1211 {
             let mut wopts: Vec<String> = Vec::new();
             let mut wi: usize = 0;
             while wi < args.len() {
@@ -618,7 +641,7 @@ pub fn do_build_c_cmd(opts: &Vec<String>, flags: &Vec<String>,
 pub fn do_build_js_cmd(opts: &Vec<String>, pos: &Vec<String>) -> i64 {
     // Oracle order (main.ml do_build_js): verify first, then
     // --format validation (rc2), then emission (Emit_error rc1).
-    let path = file_arg(pos, sa_base::__INTERN_1452);
+    let path = file_arg(pos, sa_base::__INTERN_1455);
     let (m, _gas) = load_and_verify(&path);
     let cjs = match opt_value(opts, sa_base::__INTERN_2205) {
         None => false,

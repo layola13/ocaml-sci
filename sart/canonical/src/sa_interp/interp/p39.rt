@@ -178,7 +178,7 @@ impl Interp {
         -> Result<TValue, Flow> {
         let iid = self.nhc_id;
         match name {
-            sa_base::__INTERN_85 => {
+            sa_base::__INTERN_98 => {
                 if self.nhc_null(name, args, 2)? {
                     return Ok(TValue::VInt(-22));
                 }
@@ -205,7 +205,7 @@ impl Interp {
                     Err(code) => Ok(TValue::VInt(code)),
                 }
             }
-            sa_base::__INTERN_801 => {
+            sa_base::__INTERN_828 => {
                 let plen = self.nhc_ai(name, args, 1)?;
                 if plen <= 0 || self.nhc_null(name, args, 0)? {
                     return Ok(TValue::VInt(-22));
@@ -223,9 +223,9 @@ impl Interp {
                     Ok(TValue::VInt(-22))
                 }
             }
-            sa_base::__INTERN_183
-            | sa_base::__INTERN_150
-            | sa_base::__INTERN_327 => {
+            sa_base::__INTERN_202
+            | sa_base::__INTERN_169
+            | sa_base::__INTERN_347 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let len = self.nhc_ai(name, args, 2)?;
                 let exists = {
@@ -240,7 +240,7 @@ impl Interp {
                 {
                     return Ok(TValue::VInt(-22));
                 }
-                if name == sa_base::__INTERN_327 && len > 125 {
+                if name == sa_base::__INTERN_347 && len > 125 {
                     return Ok(TValue::VInt(-22));
                 }
                 let payload: Vec<u8> = if len == 0 {
@@ -252,8 +252,8 @@ impl Interp {
                     }
                 };
                 let opcode: u8 = match name {
-                    sa_base::__INTERN_183 => 1,
-                    sa_base::__INTERN_150 => 2,
+                    sa_base::__INTERN_202 => 1,
+                    sa_base::__INTERN_169 => 2,
                     _ => 9,
                 };
                 // take ws out for blocking IO without the lock
@@ -271,7 +271,7 @@ impl Interp {
                 }
                 Ok(TValue::VInt(if ok { 0 } else { -5 }))
             }
-            sa_base::__INTERN_649 => {
+            sa_base::__INTERN_678 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 if self.nhc_null(name, args, 1)?
                     || self.nhc_null(name, args, 2)?
@@ -305,7 +305,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_582 => {
+            sa_base::__INTERN_609 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let mut ws = {
                     let mut g = R8.lock();

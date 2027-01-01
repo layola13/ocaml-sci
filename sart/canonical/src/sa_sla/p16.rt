@@ -188,7 +188,7 @@ use std::collections::HashMap;
                     2 | 3 => {
                         if sty == TY_STR {
                             self.fail(nd, String::from(
-                                sa_base::__INTERN_171));
+                                sa_base::__INTERN_190));
                         }
                         if arm.n == 3 && sty != TY_BOOL
                             && !ty_is_int(sty) {
@@ -201,7 +201,7 @@ use std::collections::HashMap;
                     4 => {
                         if sty == TY_STR {
                             self.fail(nd, String::from(
-                                sa_base::__INTERN_171));
+                                sa_base::__INTERN_190));
                         }
                         if !self.consts.contains_key(&arm.s) {
                             self.fail(nd, format!(
@@ -256,6 +256,10 @@ use std::collections::HashMap;
                             scrut.len)));
             }
             let scrut = self.materialize(scrut);
+            if scrut.owned {
+                self.push_exit(&scrut.reg);
+                self.push_exit(&scrut.reg2);
+            }
             let l_join = self.fresh_label("SW_JOIN");
             let mut any_fall = false;
             // non-default arms first in source order, the
@@ -318,9 +322,13 @@ use std::collections::HashMap;
             if any_fall {
                 self.emit_label(&l_join);
                 self.release_val(&scrut);
+                self.forget_exit(&scrut.reg);
+                self.forget_exit(&scrut.reg2);
             } else {
                 // every arm terminated (return/break/..)
                 self.release_val(&scrut);
+                self.forget_exit(&scrut.reg);
+                self.forget_exit(&scrut.reg2);
                 self.emit_label(&l_join);
                 self.emit(sa_base::__INTERN_1881);
                 self.terminated = true;

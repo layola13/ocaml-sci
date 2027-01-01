@@ -127,86 +127,86 @@ impl Interp {
     pub fn extern_jtry(&mut self, name: &str, args: &Vec<TValue>)
         -> Option<Result<TValue, Flow>> {
         match name {
-            sa_base::__INTERN_877 | sa_base::__INTERN_984 | sa_base::__INTERN_269
-            | sa_base::__INTERN_528 | sa_base::__INTERN_643
-            | sa_base::__INTERN_199 | sa_base::__INTERN_64
-            | sa_base::__INTERN_438 | sa_base::__INTERN_99
-            | sa_base::__INTERN_784 | sa_base::__INTERN_98
-            | sa_base::__INTERN_783 | sa_base::__INTERN_200
-            | sa_base::__INTERN_288 | sa_base::__INTERN_287
-            | sa_base::__INTERN_255 | sa_base::__INTERN_257
-            | sa_base::__INTERN_256 | sa_base::__INTERN_316
-            | sa_base::__INTERN_198 | sa_base::__INTERN_286
-            | sa_base::__INTERN_285 | sa_base::__INTERN_252
-            | sa_base::__INTERN_254 | sa_base::__INTERN_253
-            | sa_base::__INTERN_466 | sa_base::__INTERN_465
-            | sa_base::__INTERN_403 | sa_base::__INTERN_983
-            | sa_base::__INTERN_529 | sa_base::__INTERN_401
-            | sa_base::__INTERN_464 | sa_base::__INTERN_402
-            | sa_base::__INTERN_467 | sa_base::__INTERN_63
-            | sa_base::__INTERN_103
-            | sa_base::__INTERN_203 | sa_base::__INTERN_222
-            | sa_base::__INTERN_84
-            | sa_base::__INTERN_161
-            | sa_base::__INTERN_204 | sa_base::__INTERN_118
-            | sa_base::__INTERN_117 | sa_base::__INTERN_220
-            | sa_base::__INTERN_160
-            | sa_base::__INTERN_159
-            | sa_base::__INTERN_201 | sa_base::__INTERN_221
-            | sa_base::__INTERN_83 | sa_base::__INTERN_202
-            | sa_base::__INTERN_74 | sa_base::__INTERN_317
-            | sa_base::__INTERN_318 | sa_base::__INTERN_404
-            | sa_base::__INTERN_1277 | sa_base::__INTERN_1211
-            | sa_base::__INTERN_919 | sa_base::__INTERN_1213
-            | sa_base::__INTERN_1212 | sa_base::__INTERN_1328
-            | sa_base::__INTERN_1279 | sa_base::__INTERN_786
-            | sa_base::__INTERN_785 | sa_base::__INTERN_1278 => {
+            sa_base::__INTERN_902 | sa_base::__INTERN_1006 | sa_base::__INTERN_292
+            | sa_base::__INTERN_553 | sa_base::__INTERN_672
+            | sa_base::__INTERN_219 | sa_base::__INTERN_74
+            | sa_base::__INTERN_457 | sa_base::__INTERN_112
+            | sa_base::__INTERN_811 | sa_base::__INTERN_111
+            | sa_base::__INTERN_810 | sa_base::__INTERN_220
+            | sa_base::__INTERN_315 | sa_base::__INTERN_314
+            | sa_base::__INTERN_277 | sa_base::__INTERN_279
+            | sa_base::__INTERN_278 | sa_base::__INTERN_339
+            | sa_base::__INTERN_218 | sa_base::__INTERN_313
+            | sa_base::__INTERN_312 | sa_base::__INTERN_274
+            | sa_base::__INTERN_276 | sa_base::__INTERN_275
+            | sa_base::__INTERN_490 | sa_base::__INTERN_489
+            | sa_base::__INTERN_422 | sa_base::__INTERN_1005
+            | sa_base::__INTERN_554 | sa_base::__INTERN_420
+            | sa_base::__INTERN_488 | sa_base::__INTERN_421
+            | sa_base::__INTERN_491 | sa_base::__INTERN_73
+            | sa_base::__INTERN_118
+            | sa_base::__INTERN_223 | sa_base::__INTERN_242
+            | sa_base::__INTERN_97
+            | sa_base::__INTERN_177
+            | sa_base::__INTERN_224 | sa_base::__INTERN_135
+            | sa_base::__INTERN_134 | sa_base::__INTERN_240
+            | sa_base::__INTERN_176
+            | sa_base::__INTERN_175
+            | sa_base::__INTERN_221 | sa_base::__INTERN_241
+            | sa_base::__INTERN_96 | sa_base::__INTERN_222
+            | sa_base::__INTERN_89 | sa_base::__INTERN_340
+            | sa_base::__INTERN_341 | sa_base::__INTERN_423
+            | sa_base::__INTERN_1288 | sa_base::__INTERN_1225
+            | sa_base::__INTERN_944 | sa_base::__INTERN_1227
+            | sa_base::__INTERN_1226 | sa_base::__INTERN_1337
+            | sa_base::__INTERN_1290 | sa_base::__INTERN_813
+            | sa_base::__INTERN_812 | sa_base::__INTERN_1289 => {
                 Some(self.extern_json(name, args))
             }
-            sa_base::__INTERN_1472 | sa_base::__INTERN_1172
-            | sa_base::__INTERN_165 | sa_base::__INTERN_838
-            | sa_base::__INTERN_1218 | sa_base::__INTERN_1217
-            | sa_base::__INTERN_1662 | sa_base::__INTERN_1281
-            | sa_base::__INTERN_839 | sa_base::__INTERN_924
-            | sa_base::__INTERN_1119 | sa_base::__INTERN_991
-            | sa_base::__INTERN_1473 | sa_base::__INTERN_356
-            | sa_base::__INTERN_1215 | sa_base::__INTERN_1280
-            | sa_base::__INTERN_1216 | sa_base::__INTERN_1173
-            | sa_base::__INTERN_1219 | sa_base::__INTERN_270
-            | sa_base::__INTERN_1334 | sa_base::__INTERN_1282 => {
+            sa_base::__INTERN_1475 | sa_base::__INTERN_1189
+            | sa_base::__INTERN_181 | sa_base::__INTERN_864
+            | sa_base::__INTERN_1232 | sa_base::__INTERN_1231
+            | sa_base::__INTERN_1663 | sa_base::__INTERN_1292
+            | sa_base::__INTERN_865 | sa_base::__INTERN_949
+            | sa_base::__INTERN_1136 | sa_base::__INTERN_1013
+            | sa_base::__INTERN_1476 | sa_base::__INTERN_374
+            | sa_base::__INTERN_1229 | sa_base::__INTERN_1291
+            | sa_base::__INTERN_1230 | sa_base::__INTERN_1190
+            | sa_base::__INTERN_1233 | sa_base::__INTERN_293
+            | sa_base::__INTERN_1343 | sa_base::__INTERN_1293 => {
                 Some(self.extern_regex(name, args))
             }
-            sa_base::__INTERN_1668 | sa_base::__INTERN_1805 | sa_base::__INTERN_1742
-            | sa_base::__INTERN_1348 | sa_base::__INTERN_1743
-            | sa_base::__INTERN_861 | sa_base::__INTERN_1231
-            | sa_base::__INTERN_1550 | sa_base::__INTERN_1088 | sa_base::__INTERN_1017
-            | sa_base::__INTERN_1398 | sa_base::__INTERN_910
-            | sa_base::__INTERN_1016 | sa_base::__INTERN_654
-            | sa_base::__INTERN_728 | sa_base::__INTERN_1349
-            | sa_base::__INTERN_1232 | sa_base::__INTERN_935
-            | sa_base::__INTERN_860 | sa_base::__INTERN_1552
-            | sa_base::__INTERN_1551 | sa_base::__INTERN_1486
-            | sa_base::__INTERN_1133 | sa_base::__INTERN_1132
-            | sa_base::__INTERN_1054 | sa_base::__INTERN_909
-            | sa_base::__INTERN_488 | sa_base::__INTERN_1619
-            | sa_base::__INTERN_1399 => {
+            sa_base::__INTERN_1669 | sa_base::__INTERN_1805 | sa_base::__INTERN_1742
+            | sa_base::__INTERN_1354 | sa_base::__INTERN_1743
+            | sa_base::__INTERN_887 | sa_base::__INTERN_1245
+            | sa_base::__INTERN_1550 | sa_base::__INTERN_1107 | sa_base::__INTERN_1037
+            | sa_base::__INTERN_1402 | sa_base::__INTERN_934
+            | sa_base::__INTERN_1036 | sa_base::__INTERN_684
+            | sa_base::__INTERN_756 | sa_base::__INTERN_1355
+            | sa_base::__INTERN_1246 | sa_base::__INTERN_960
+            | sa_base::__INTERN_886 | sa_base::__INTERN_1552
+            | sa_base::__INTERN_1551 | sa_base::__INTERN_1487
+            | sa_base::__INTERN_1150 | sa_base::__INTERN_1149
+            | sa_base::__INTERN_1074 | sa_base::__INTERN_933
+            | sa_base::__INTERN_512 | sa_base::__INTERN_1619
+            | sa_base::__INTERN_1403 => {
                 Some(self.extern_toml(name, args))
             }
-            sa_base::__INTERN_1669 | sa_base::__INTERN_1020
-            | sa_base::__INTERN_1055 | sa_base::__INTERN_1747
-            | sa_base::__INTERN_1355 | sa_base::__INTERN_1748
-            | sa_base::__INTERN_1354 | sa_base::__INTERN_1555
-            | sa_base::__INTERN_1091 | sa_base::__INTERN_1019
-            | sa_base::__INTERN_1400 | sa_base::__INTERN_1401
-            | sa_base::__INTERN_1018 | sa_base::__INTERN_729
-            | sa_base::__INTERN_655 | sa_base::__INTERN_1808
-            | sa_base::__INTERN_862 | sa_base::__INTERN_444
-            | sa_base::__INTERN_1093 | sa_base::__INTERN_1092 | sa_base::__INTERN_1021
-            | sa_base::__INTERN_587 | sa_base::__INTERN_586
-            | sa_base::__INTERN_518 | sa_base::__INTERN_1022
-            | sa_base::__INTERN_911 | sa_base::__INTERN_519
-            | sa_base::__INTERN_489 | sa_base::__INTERN_1623
-            | sa_base::__INTERN_309 | sa_base::__INTERN_730 => {
+            sa_base::__INTERN_1670 | sa_base::__INTERN_1040
+            | sa_base::__INTERN_1075 | sa_base::__INTERN_1747
+            | sa_base::__INTERN_1361 | sa_base::__INTERN_1748
+            | sa_base::__INTERN_1360 | sa_base::__INTERN_1555
+            | sa_base::__INTERN_1110 | sa_base::__INTERN_1039
+            | sa_base::__INTERN_1404 | sa_base::__INTERN_1405
+            | sa_base::__INTERN_1038 | sa_base::__INTERN_757
+            | sa_base::__INTERN_685 | sa_base::__INTERN_1808
+            | sa_base::__INTERN_888 | sa_base::__INTERN_465
+            | sa_base::__INTERN_1112 | sa_base::__INTERN_1111 | sa_base::__INTERN_1041
+            | sa_base::__INTERN_614 | sa_base::__INTERN_613
+            | sa_base::__INTERN_543 | sa_base::__INTERN_1042
+            | sa_base::__INTERN_935 | sa_base::__INTERN_544
+            | sa_base::__INTERN_513 | sa_base::__INTERN_1623
+            | sa_base::__INTERN_332 | sa_base::__INTERN_758 => {
                 Some(self.extern_yaml(name, args))
             }
             _ => None,

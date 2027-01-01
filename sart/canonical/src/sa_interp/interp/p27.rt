@@ -38,158 +38,158 @@ impl Interp {
                             args: &Vec<TValue>) -> NhcOut {
         match name {
             // ---- addr handles (24345-24408, 24832-24916) ----
-            sa_base::__INTERN_354 | sa_base::__INTERN_355
-            | sa_base::__INTERN_608 | sa_base::__INTERN_833
-            | sa_base::__INTERN_703 | sa_base::__INTERN_607 => {
+            sa_base::__INTERN_372 | sa_base::__INTERN_373
+            | sa_base::__INTERN_637 | sa_base::__INTERN_859
+            | sa_base::__INTERN_733 | sa_base::__INTERN_636 => {
                 return NhcOut::Hit(self.nhc_addr_arm(name, args));
             }
-            sa_base::__INTERN_569 => {
+            sa_base::__INTERN_596 => {
                 return NhcOut::Hit(
                     self.nhc_addr_format_arm(name, args));
             }
-            sa_base::__INTERN_120
-            | sa_base::__INTERN_273 => {
+            sa_base::__INTERN_136
+            | sa_base::__INTERN_296 => {
                 return NhcOut::Hit(
                     self.nhc_resolve_arm(name, args));
             }
-            sa_base::__INTERN_440
-            | sa_base::__INTERN_272
-            | sa_base::__INTERN_383
-            | sa_base::__INTERN_205 => {
+            sa_base::__INTERN_460
+            | sa_base::__INTERN_295
+            | sa_base::__INTERN_400
+            | sa_base::__INTERN_225 => {
                 return NhcOut::Hit(
                     self.nhc_addr_list_arm(name, args));
             }
             // ---- tcp std form ----
-            sa_base::__INTERN_648 => {
+            sa_base::__INTERN_677 => {
                 return NhcOut::Hit(
                     self.nhc_tcp_listen_arm(name, args));
             }
-            sa_base::__INTERN_647
-            | sa_base::__INTERN_182 => {
+            sa_base::__INTERN_676
+            | sa_base::__INTERN_201 => {
                 return NhcOut::Hit(
                     self.nhc_tcp_accept_arm(name, args));
             }
-            sa_base::__INTERN_190
-            | sa_base::__INTERN_612
-            | sa_base::__INTERN_660
-            | sa_base::__INTERN_927
+            sa_base::__INTERN_208
+            | sa_base::__INTERN_641
+            | sa_base::__INTERN_690
+            | sa_base::__INTERN_952
             | sa_base::__INTERN_1738 => {
                 return NhcOut::Hit(
                     self.nhc_sock_addr_arm(name, args));
             }
-            sa_base::__INTERN_571 => {
+            sa_base::__INTERN_598 => {
                 return NhcOut::Hit(
                     self.nhc_tcp_connect_arm(name, args));
             }
-            sa_base::__INTERN_712
-            | sa_base::__INTERN_1384 => {
+            sa_base::__INTERN_742
+            | sa_base::__INTERN_1390 => {
                 return NhcOut::Hit(
                     self.nhc_tcp_connect_timeout_arm(name, args));
             }
-            sa_base::__INTERN_497 => {
+            sa_base::__INTERN_521 => {
                 return NhcOut::Hit(
                     self.nhc_tcp_connect_timeout_addr_arm(
                         name, args));
             }
-            sa_base::__INTERN_883
-            | sa_base::__INTERN_385 => {
+            sa_base::__INTERN_908
+            | sa_base::__INTERN_402 => {
                 return NhcOut::Hit(
                     self.nhc_tcp_read_arm(name, args));
             }
-            sa_base::__INTERN_844 => {
+            sa_base::__INTERN_870 => {
                 return NhcOut::Hit(
                     self.nhc_tcp_write_arm(name, args));
             }
-            sa_base::__INTERN_175
-            | sa_base::__INTERN_473 => {
+            sa_base::__INTERN_194
+            | sa_base::__INTERN_497 => {
                 return NhcOut::Hit(
                     self.nhc_tcp_vectored_arm(name, args));
             }
-            sa_base::__INTERN_662
-            | sa_base::__INTERN_572
+            sa_base::__INTERN_692
+            | sa_base::__INTERN_599
             | sa_base::__INTERN_1740 => {
                 return NhcOut::Hit(
                     self.nhc_try_clone_arm(name, args));
             }
-            sa_base::__INTERN_1295
-            | sa_base::__INTERN_1256
+            sa_base::__INTERN_1305
+            | sa_base::__INTERN_1269
             | sa_base::__INTERN_1546
-            | sa_base::__INTERN_565
-            | sa_base::__INTERN_881 => {
+            | sa_base::__INTERN_592
+            | sa_base::__INTERN_906 => {
                 return NhcOut::Hit(
                     self.nhc_set_nonblocking_arm(name, args));
             }
-            sa_base::__INTERN_1385
-            | sa_base::__INTERN_1680
-            | sa_base::__INTERN_614 => {
+            sa_base::__INTERN_1391
+            | sa_base::__INTERN_1681
+            | sa_base::__INTERN_643 => {
                 return NhcOut::Hit(
                     self.nhc_take_error_arm(name, args));
             }
-            sa_base::__INTERN_1037 => {
+            sa_base::__INTERN_1057 => {
                 return NhcOut::Hit(Ok(TValue::VInt(0)));
             }
             // ---- tcp fallible / legacy form ----
-            sa_base::__INTERN_986 => {
+            sa_base::__INTERN_1008 => {
                 return NhcOut::Hit(
                     self.nhc_tcp_bind_fallible_arm(name, args));
             }
-            sa_base::__INTERN_879 => {
+            sa_base::__INTERN_904 => {
                 return NhcOut::Hit(
                     self.nhc_tcp_accept_fallible_arm(name, args));
             }
-            sa_base::__INTERN_704 => {
+            sa_base::__INTERN_734 => {
                 return NhcOut::Hit(
                     self.nhc_listener_local_fallible_arm(
                         name, args));
             }
-            sa_base::__INTERN_1331 => {
+            sa_base::__INTERN_1340 => {
                 return NhcOut::Hit(
                     self.nhc_tcp_connect_fallible_arm(name, args));
             }
-            sa_base::__INTERN_1117 => {
+            sa_base::__INTERN_1134 => {
                 return NhcOut::Hit(
                     self.nhc_tcp_read_fallible_arm(name, args));
             }
-            sa_base::__INTERN_339
-            | sa_base::__INTERN_788 => {
+            sa_base::__INTERN_360
+            | sa_base::__INTERN_815 => {
                 return NhcOut::Hit(
                     self.nhc_tcp_exact_arm(name, args));
             }
-            sa_base::__INTERN_880 => {
+            sa_base::__INTERN_905 => {
                 return NhcOut::Hit(
                     self.nhc_tcp_shutdown_arm(name, args));
             }
-            sa_base::__INTERN_1036
-            | sa_base::__INTERN_1677 => {
+            sa_base::__INTERN_1056
+            | sa_base::__INTERN_1678 => {
                 return NhcOut::Hit(
                     self.nhc_tcp_close_arm(name, args));
             }
-            sa_base::__INTERN_289
-            | sa_base::__INTERN_512 => {
+            sa_base::__INTERN_316
+            | sa_base::__INTERN_537 => {
                 return NhcOut::Hit(
                     self.nhc_tcp_legacy_rw_arm(name, args));
             }
-            sa_base::__INTERN_338 => {
+            sa_base::__INTERN_359 => {
                 return NhcOut::Hit(
                     self.nhc_tcp_peer_legacy_arm(name, args));
             }
             // ---- udp std form ----
-            sa_base::__INTERN_768 => {
+            sa_base::__INTERN_795 => {
                 return NhcOut::Hit(
                     self.nhc_udp_bind_arm(name, args));
             }
-            sa_base::__INTERN_1120
-            | sa_base::__INTERN_345 => {
+            sa_base::__INTERN_1137
+            | sa_base::__INTERN_363 => {
                 return NhcOut::Hit(
                     self.nhc_udp_send_to_arm(name, args));
             }
             sa_base::__INTERN_1739
-            | sa_base::__INTERN_997 => {
+            | sa_base::__INTERN_1019 => {
                 return NhcOut::Hit(
                     self.nhc_udp_recv_from_arm(name, args));
             }
-            sa_base::__INTERN_575
-            | sa_base::__INTERN_344 => {
+            sa_base::__INTERN_602
+            | sa_base::__INTERN_362 => {
                 return NhcOut::Hit(
                     self.nhc_udp_connect_arm(name, args));
             }
@@ -197,20 +197,20 @@ impl Interp {
                 return NhcOut::Hit(
                     self.nhc_udp_send_arm(name, args));
             }
-            sa_base::__INTERN_1915 | sa_base::__INTERN_1286 => {
+            sa_base::__INTERN_1915 | sa_base::__INTERN_1297 => {
                 return NhcOut::Hit(
                     self.nhc_udp_recv_arm(name, args));
             }
             // ---- udp legacy form ----
-            sa_base::__INTERN_1080 => {
+            sa_base::__INTERN_1100 => {
                 return NhcOut::Hit(
                     self.nhc_udp_bind_legacy_arm(name, args));
             }
-            sa_base::__INTERN_834 => {
+            sa_base::__INTERN_860 => {
                 return NhcOut::Hit(
                     self.nhc_udp_connect_legacy_arm(name, args));
             }
-            sa_base::__INTERN_644 => {
+            sa_base::__INTERN_673 => {
                 return NhcOut::Hit(
                     self.nhc_udp_local_legacy_arm(name, args));
             }
@@ -218,26 +218,26 @@ impl Interp {
                 return NhcOut::Hit(
                     self.nhc_udp_send_legacy_arm(name, args));
             }
-            sa_base::__INTERN_1539 | sa_base::__INTERN_1081 => {
+            sa_base::__INTERN_1539 | sa_base::__INTERN_1101 => {
                 return NhcOut::Hit(
                     self.nhc_udp_recv_legacy_arm(name, args));
             }
-            sa_base::__INTERN_835 => {
+            sa_base::__INTERN_861 => {
                 return NhcOut::Hit(
                     self.nhc_udp_send_to_legacy_arm(name, args));
             }
-            sa_base::__INTERN_1214 | sa_base::__INTERN_705 => {
+            sa_base::__INTERN_1228 | sa_base::__INTERN_735 => {
                 return NhcOut::Hit(
                     self.nhc_udp_recv_from_legacy_arm(name, args));
             }
-            sa_base::__INTERN_319
-            | sa_base::__INTERN_740
-            | sa_base::__INTERN_789
-            | sa_base::__INTERN_741 => {
+            sa_base::__INTERN_342
+            | sa_base::__INTERN_768
+            | sa_base::__INTERN_816
+            | sa_base::__INTERN_769 => {
                 return NhcOut::Hit(
                     self.nhc_udp_multicast_arm(name, args));
             }
-            sa_base::__INTERN_987 => {
+            sa_base::__INTERN_1009 => {
                 return NhcOut::Hit(
                     self.nhc_udp_close_arm(name, args));
             }
@@ -255,69 +255,69 @@ impl Interp {
         -> Option<Result<TValue, Flow>> {
         // (key, is_set, needs_existing_udp, needs_existing_stream)
         let spec: Option<(&str, bool)> = match name {
-            sa_base::__INTERN_412
-            | sa_base::__INTERN_665 => {
+            sa_base::__INTERN_431
+            | sa_base::__INTERN_695 => {
                 Some((sa_base::__INTERN_1885, true))
             }
-            sa_base::__INTERN_1257
-            | sa_base::__INTERN_1479 => {
+            sa_base::__INTERN_1270
+            | sa_base::__INTERN_1482 => {
                 Some((sa_base::__INTERN_1897, true))
             }
-            sa_base::__INTERN_1386
+            sa_base::__INTERN_1392
             | sa_base::__INTERN_1638 => {
                 Some((sa_base::__INTERN_1885, false))
             }
-            sa_base::__INTERN_1366
+            sa_base::__INTERN_1372
             | sa_base::__INTERN_1612 => {
                 Some((sa_base::__INTERN_1897, false))
             }
-            sa_base::__INTERN_574 => {
+            sa_base::__INTERN_601 => {
                 Some((sa_base::__INTERN_1840, true))
             }
             sa_base::__INTERN_1567 => {
                 Some((sa_base::__INTERN_1840, false))
             }
             sa_base::__INTERN_1568
-            | sa_base::__INTERN_1500
+            | sa_base::__INTERN_1501
             | sa_base::__INTERN_1802 => Some((sa_base::__INTERN_2336, true)),
-            sa_base::__INTERN_1679
+            sa_base::__INTERN_1680
             | sa_base::__INTERN_1637
             | sa_base::__INTERN_1962 => Some((sa_base::__INTERN_2336, false)),
-            sa_base::__INTERN_1177
-            | sa_base::__INTERN_1368 => {
+            sa_base::__INTERN_1194
+            | sa_base::__INTERN_1374 => {
                 Some(("rcvbuf", true))
             }
-            sa_base::__INTERN_1284
-            | sa_base::__INTERN_1502 => {
+            sa_base::__INTERN_1295
+            | sa_base::__INTERN_1503 => {
                 Some(("rcvbuf", false))
             }
-            sa_base::__INTERN_1178
-            | sa_base::__INTERN_1369 => {
+            sa_base::__INTERN_1195
+            | sa_base::__INTERN_1375 => {
                 Some(("sndbuf", true))
             }
-            sa_base::__INTERN_1285
-            | sa_base::__INTERN_1503 => {
+            sa_base::__INTERN_1296
+            | sa_base::__INTERN_1504 => {
                 Some(("sndbuf", false))
             }
-            sa_base::__INTERN_1387 => {
+            sa_base::__INTERN_1393 => {
                 Some((sa_base::__INTERN_2390, true))
             }
             sa_base::__INTERN_1545 => {
                 Some((sa_base::__INTERN_2390, false))
             }
-            sa_base::__INTERN_1294 => {
+            sa_base::__INTERN_1304 => {
                 Some((sa_base::__INTERN_2250, true))
             }
-            sa_base::__INTERN_1430 => {
+            sa_base::__INTERN_1434 => {
                 Some((sa_base::__INTERN_2250, false))
             }
-            sa_base::__INTERN_1365 => {
+            sa_base::__INTERN_1371 => {
                 Some((sa_base::__INTERN_2317, true))
             }
-            sa_base::__INTERN_1501 => {
+            sa_base::__INTERN_1502 => {
                 Some((sa_base::__INTERN_2317, false))
             }
-            sa_base::__INTERN_794 => {
+            sa_base::__INTERN_821 => {
                 Some((sa_base::__INTERN_2278, true))
             }
             sa_base::__INTERN_1737 => Some((sa_base::__INTERN_2278, false)),
@@ -329,12 +329,12 @@ impl Interp {
                 if is_set {
                     let v = self.nhc_ai(name, args, 1)?;
                     self.nhc_opt_set(h, key, v);
-                    if name == sa_base::__INTERN_574 {
+                    if name == sa_base::__INTERN_601 {
                         if let Some(s) = self.nhc_stream_clone(h) {
                             let _ = s.set_nodelay(v != 0);
                         }
                     }
-                    if name == sa_base::__INTERN_794 {
+                    if name == sa_base::__INTERN_821 {
                         if let Some(u) = self.nhc_udp_clone(h) {
                             let _ = u.set_broadcast(v != 0);
                         }
@@ -349,7 +349,7 @@ impl Interp {
             return Some(r);
         }
         match name {
-            sa_base::__INTERN_613 => {
+            sa_base::__INTERN_642 => {
                 let r = (|| -> Result<TValue, Flow> {
                     let h = self.nhc_ai(name, args, 0)?;
                     self.nhc_opt_set(
@@ -362,7 +362,7 @@ impl Interp {
                 })();
                 Some(r)
             }
-            sa_base::__INTERN_792 => {
+            sa_base::__INTERN_819 => {
                 let r = (|| -> Result<TValue, Flow> {
                     let h = self.nhc_ai(name, args, 0)?;
                     let on = self.nhc_opt_get(h, sa_base::__INTERN_2319);
@@ -375,7 +375,7 @@ impl Interp {
                 })();
                 Some(r)
             }
-            sa_base::__INTERN_326 => {
+            sa_base::__INTERN_346 => {
                 let r = (|| -> Result<TValue, Flow> {
                     let h = self.nhc_ai(name, args, 0)?;
                     self.nhc_opt_set(
@@ -391,23 +391,23 @@ impl Interp {
                 })();
                 Some(r)
             }
-            sa_base::__INTERN_93
-            | sa_base::__INTERN_173
-            | sa_base::__INTERN_303
-            | sa_base::__INTERN_921 => {
+            sa_base::__INTERN_107
+            | sa_base::__INTERN_192
+            | sa_base::__INTERN_327
+            | sa_base::__INTERN_946 => {
                 let r = (|| -> Result<TValue, Flow> {
                     let h = self.nhc_ai(name, args, 0)?;
                     if !self.nhc_has_stream(h) {
                         return Ok(TValue::VInt(2));
                     }
                     let key = match name {
-                        sa_base::__INTERN_93 => {
+                        sa_base::__INTERN_107 => {
                             sa_base::__INTERN_1885
                         }
-                        sa_base::__INTERN_173 => {
+                        sa_base::__INTERN_192 => {
                             sa_base::__INTERN_1897
                         }
-                        sa_base::__INTERN_303 => {
+                        sa_base::__INTERN_327 => {
                             sa_base::__INTERN_1840
                         }
                         _ => sa_base::__INTERN_2336,
@@ -423,19 +423,19 @@ impl Interp {
                 })();
                 Some(r)
             }
-            sa_base::__INTERN_162
-            | sa_base::__INTERN_320
-            | sa_base::__INTERN_468
-            | sa_base::__INTERN_1332 => {
+            sa_base::__INTERN_178
+            | sa_base::__INTERN_343
+            | sa_base::__INTERN_492
+            | sa_base::__INTERN_1341 => {
                 let r = (|| -> Result<TValue, Flow> {
                     let h = self.nhc_ai(name, args, 0)?;
                     if !self.nhc_has_udp(h) {
                         return Ok(TValue::VInt(2));
                     }
                     let key = match name {
-                        sa_base::__INTERN_162 => sa_base::__INTERN_1885,
-                        sa_base::__INTERN_320 => sa_base::__INTERN_1897,
-                        sa_base::__INTERN_468 => sa_base::__INTERN_2278,
+                        sa_base::__INTERN_178 => sa_base::__INTERN_1885,
+                        sa_base::__INTERN_343 => sa_base::__INTERN_1897,
+                        sa_base::__INTERN_492 => sa_base::__INTERN_2278,
                         _ => sa_base::__INTERN_2336,
                     };
                     let v = self.nhc_ai(name, args, 1)?;
@@ -451,7 +451,7 @@ impl Interp {
     pub fn nhc_addr_arm(&mut self, name: &str, args: &Vec<TValue>)
         -> Result<TValue, Flow> {
         let h = self.nhc_ai(name, args, 0)?;
-        if name == sa_base::__INTERN_607 {
+        if name == sa_base::__INTERN_636 {
             let mut g = NHC.lock();
             if g.addrs.contains_key(&(self.nhc_id, h)) {
                 g.addrs.remove(&(self.nhc_id, h));
@@ -465,19 +465,19 @@ impl Interp {
             None => {
                 self.std_last_error = 2;
                 Ok(match name {
-                    sa_base::__INTERN_354 => null_ptr(),
+                    sa_base::__INTERN_372 => null_ptr(),
                     _ => TValue::VInt(0),
                 })
             }
             Some(na) => Ok(match name {
-                sa_base::__INTERN_354 => {
+                sa_base::__INTERN_372 => {
                     let text = nhc_addr_host_text(&na).into_bytes();
                     self.intern_text(&text)?
                 }
-                sa_base::__INTERN_355 => TValue::VInt(
+                sa_base::__INTERN_373 => TValue::VInt(
                     nhc_addr_host_text(&na).len() as i64),
-                sa_base::__INTERN_608 => TValue::VInt(na.port),
-                sa_base::__INTERN_833 => {
+                sa_base::__INTERN_637 => TValue::VInt(na.port),
+                sa_base::__INTERN_859 => {
                     TValue::VInt(if na.v6 { 10 } else { 2 })
                 }
                 _ => TValue::VInt(if na.v6 { na.scope } else { 0 }),
@@ -535,7 +535,7 @@ impl Interp {
             Ok(v) => v,
             Err(_) => return Ok(TValue::VInt(6)),
         };
-        if name == sa_base::__INTERN_120 {
+        if name == sa_base::__INTERN_136 {
             match nhc_resolve(&host, port) {
                 Some(na) => {
                     let h = self.nhc_alloc_addr(na);
@@ -570,12 +570,12 @@ impl Interp {
         -> Result<TValue, Flow> {
         let lh = self.nhc_ai(name, args, 0)?;
         match name {
-            sa_base::__INTERN_205 => {
+            sa_base::__INTERN_225 => {
                 let mut g = NHC.lock();
                 g.addr_lists.remove(&(self.nhc_id, lh));
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_383 => {
+            sa_base::__INTERN_400 => {
                 let mut g = NHC.lock();
                 match g.addr_lists.get_mut(&(self.nhc_id, lh)) {
                     None => Ok(TValue::VInt(2)),
@@ -585,7 +585,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_272 => {
+            sa_base::__INTERN_295 => {
                 let rem = {
                     let g = NHC.lock();
                     match g.addr_lists.get(&(self.nhc_id, lh)) {

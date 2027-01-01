@@ -6,11 +6,11 @@ use sa_base::syntax::*;
 use sa_base::trap::Trap;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-    pub fn precheck_calls(module_: &Module) -> (Vec<i64>, Vec<(FuncSig, i64)>) {
+    pub fn precheck_calls(module_: &Module) -> (Vec<i32>, Vec<(FuncSig, i64)>) {
         let mut cache: HashMap<String, Option<usize>> = HashMap::new();
         let mut synth_cache: HashMap<String, i64> = HashMap::new();
         let mut synth: Vec<(FuncSig, i64)> = Vec::new();
-        let mut callees: Vec<i64> = vec![-1; module_.insts.len()];
+        let mut callees: Vec<i32> = vec![-1; module_.insts.len()];
         let mut idx: usize = 0;
         while idx < module_.insts.len() {
             let inst = &module_.insts[idx];
@@ -51,7 +51,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                                         code
                                     }
                                 };
-                                callees[idx] = hit2;
+                                callees[idx] = hit2 as i32;
                             }
                         }
                     } else {
@@ -64,7 +64,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                                 let callee = &module_.sigs[pos];
                                 let nparams =
                                     callee.params.len() as i64;
-                                callees[idx] = pos as i64;
+                                callees[idx] = pos as i32;
                                 let nargs = args.len() as i64;
                                 if !callee.is_variadic && nargs != nparams {
                                     precheck_fail(inst, format!(
@@ -128,7 +128,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
         *TM_CLONE.lock() = 0.0;
         *TM_JOIN.lock() = 0.0;
         *TM_PROCESS.lock() = 0.0;
-        let profile = std::env::var_os(sa_base::__INTERN_678).is_some();
+        let profile = std::env::var_os(sa_base::__INTERN_708).is_some();
         *PROF_CACHED.lock() = profile;
         let t_pre = if profile { now_secs() } else { 0.0 };
         crate::cap_contract::check(module_);

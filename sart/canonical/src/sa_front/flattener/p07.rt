@@ -75,7 +75,7 @@ pub fn dependency_manifest(extra_paths: &Vec<String>, path: &str)
                 dependency_handle(&mut ctx0, &scanned, &mut worklist,
                                   &file, &content, next, true);
                 i = next + 8;
-            } else if has_prefix_at(&content, next, sa_base::__INTERN_1695) {
+            } else if has_prefix_at(&content, next, sa_base::__INTERN_1696) {
                 if macro_depth > 0 {
                     panic!("dependency_closure: INCLUDE_STR in macro body");
                 }

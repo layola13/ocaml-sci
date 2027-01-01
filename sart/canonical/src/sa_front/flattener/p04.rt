@@ -132,9 +132,9 @@ pub fn cf_operand(ctx: &mut Ctx, gate: &Option<Vec<u8>>, t: &str, n: i64,
             let name = intern_slice(ctx, t, i, j);
             let v = if !ctx.consts.is_empty()
                 && ctx.consts.contains_key(&name) {
-                Value::Const_ref(name)
+                Value::Const_ref(sa_base::syntax::name_intern(&name))
             } else {
-                Value::Reg(name)
+                Value::Reg(sa_base::syntax::name_intern(&name))
             };
             Some((v, j))
         }
@@ -557,7 +557,7 @@ pub fn classify_fast(ctx: &mut Ctx, ln: &Line, t: &str, a: i64,
                                 };
                                 append_inst(ctx, ln, Body::Op {
                                     dst: dst, op: op, a: va, b: vb, c: vc,
-                                    target_ty: target_ty }, t);
+                                    target_ty: sa_base::syntax::prim_ty_code(&target_ty) }, t);
                                 true
                             }
                         }
@@ -568,21 +568,21 @@ pub fn classify_fast(ctx: &mut Ctx, ln: &Line, t: &str, a: i64,
                         // strict special forms; deviation is false and
                         // the general path re-parses from scratch
                         let arg = cf_skip_ws(t, n, op_end);
-                        if op_name == sa_base::__INTERN_2077 || op_name == sa_base::__INTERN_1304
-                            || op_name == sa_base::__INTERN_1408
-                            || op_name == sa_base::__INTERN_459
-                            || op_name == sa_base::__INTERN_1134 {
+                        if op_name == sa_base::__INTERN_2077 || op_name == sa_base::__INTERN_1314
+                            || op_name == sa_base::__INTERN_1412
+                            || op_name == sa_base::__INTERN_480
+                            || op_name == sa_base::__INTERN_1151 {
                             match cf_operand(ctx, &gate, t, n, arg) {
                                 Some((size, j)) if cf_at_end(t, n, j) => {
                                     append_inst(ctx, ln, Body::Alloc {
                                         dst: dst, size: size,
-                                        stack: op_name == sa_base::__INTERN_1134,
-                                        arena: op_name == sa_base::__INTERN_1408
+                                        stack: op_name == sa_base::__INTERN_1151,
+                                        arena: op_name == sa_base::__INTERN_1412
                                             || op_name
-                                                == sa_base::__INTERN_459,
-                                        nozero: op_name == sa_base::__INTERN_1304
+                                                == sa_base::__INTERN_480,
+                                        nozero: op_name == sa_base::__INTERN_1314
                                             || op_name
-                                                == sa_base::__INTERN_459 },
+                                                == sa_base::__INTERN_480 },
                                         t);
                                     true
                                 }
@@ -631,7 +631,7 @@ pub fn classify_fast(ctx: &mut Ctx, ln: &Line, t: &str, a: i64,
                                 }
                                 _ => false,
                             }
-                        } else if op_name == sa_base::__INTERN_1098 {
+                        } else if op_name == sa_base::__INTERN_1117 {
                             match cf_callee_args(ctx, &gate, t, n, arg) {
                                 Some((func, args)) => {
                                     append_inst(ctx, ln, Body::Call {
@@ -646,7 +646,7 @@ pub fn classify_fast(ctx: &mut Ctx, ln: &Line, t: &str, a: i64,
                                 append_inst(ctx, ln, Body::Rdtsc(dst), t);
                                 true
                             } else { false }
-                        } else if op_name == sa_base::__INTERN_1409 {
+                        } else if op_name == sa_base::__INTERN_1413 {
                             match cf_ident_end(t, n, arg) {
                                 Some(j) if cf_at_end(t, n, j)
                                     && !cf_gate_hit(&gate, t, arg, j) => {
@@ -658,10 +658,10 @@ pub fn classify_fast(ctx: &mut Ctx, ln: &Line, t: &str, a: i64,
                                 }
                                 _ => false,
                             }
-                        } else if op_name == sa_base::__INTERN_372
-                            || op_name == sa_base::__INTERN_1410
+                        } else if op_name == sa_base::__INTERN_389
+                            || op_name == sa_base::__INTERN_1414
                             || op_name == sa_base::__INTERN_1591
-                            || op_name == sa_base::__INTERN_1241
+                            || op_name == sa_base::__INTERN_1255
                             || op_name == sa_base::__INTERN_1558
                             || util::starts_with(&op_name, sa_base::__INTERN_2246) {
                             false
@@ -776,18 +776,18 @@ pub fn classify_fast(ctx: &mut Ctx, ln: &Line, t: &str, a: i64,
             }
             _ => false,
         }
-    } else if (cf_word_is(t, a, w1_end, sa_base::__INTERN_816)
-               || cf_word_is(t, a, w1_end, sa_base::__INTERN_626)
-               || cf_word_is(t, a, w1_end, sa_base::__INTERN_947))
+    } else if (cf_word_is(t, a, w1_end, sa_base::__INTERN_843)
+               || cf_word_is(t, a, w1_end, sa_base::__INTERN_655)
+               || cf_word_is(t, a, w1_end, sa_base::__INTERN_972))
         && !cf_gate_hit(&gate, t, a, w1_end) {
         match cf_operands(ctx, &gate, t, n, Vec::new(), i) {
             Some((args, j)) if args.len() == 3 && cf_at_end(t, n, j) => {
                 let x = args[0].clone();
                 let y = args[1].clone();
                 let z = args[2].clone();
-                let body = if cf_word_is(t, a, w1_end, sa_base::__INTERN_816) {
+                let body = if cf_word_is(t, a, w1_end, sa_base::__INTERN_843) {
                     Body::Memcpy { dst: x, src: y, n: z }
-                } else if cf_word_is(t, a, w1_end, sa_base::__INTERN_626) {
+                } else if cf_word_is(t, a, w1_end, sa_base::__INTERN_655) {
                     Body::Memmove { dst: x, src: y, n: z }
                 } else {
                     Body::Memset { dst: x, val_byte: y, n: z }
@@ -809,8 +809,7 @@ pub fn classify_fast(ctx: &mut Ctx, ln: &Line, t: &str, a: i64,
                         let s0 = cf_skip_ws(t, n, v0 + 1);
                         let r = match cf_ident_end(t, n, s0) {
                             Some(e) if !cf_gate_hit(&gate, t, s0, e) => {
-                                Some((Value::Reg(
-                                    intern_slice(ctx, t, s0, e)), e))
+                                Some((Value::Reg(sa_base::syntax::name_intern_owned(intern_slice(ctx, t, s0, e))), e))
                             }
                             _ => None,
                         };
@@ -836,7 +835,7 @@ pub fn classify_fast(ctx: &mut Ctx, ln: &Line, t: &str, a: i64,
             }
             None => false,
         }
-    } else if cf_word_is(t, a, w1_end, sa_base::__INTERN_1098)
+    } else if cf_word_is(t, a, w1_end, sa_base::__INTERN_1117)
         && !cf_gate_hit(&gate, t, a, w1_end) {
         match cf_callee_args(ctx, &gate, t, n, i) {
             Some((func, args)) => {
@@ -846,8 +845,8 @@ pub fn classify_fast(ctx: &mut Ctx, ln: &Line, t: &str, a: i64,
             }
             None => false,
         }
-    } else if cf_word_is(t, a, w1_end, sa_base::__INTERN_684)
-        || cf_word_is(t, a, w1_end, sa_base::__INTERN_1524) {
+    } else if cf_word_is(t, a, w1_end, sa_base::__INTERN_715)
+        || cf_word_is(t, a, w1_end, sa_base::__INTERN_1525) {
         if i >= n {
             append_inst(ctx, ln, Body::Return(None), t);
             true
@@ -860,7 +859,7 @@ pub fn classify_fast(ctx: &mut Ctx, ln: &Line, t: &str, a: i64,
                 _ => false,
             }
         }
-    } else if cf_word_is(t, a, w1_end, sa_base::__INTERN_1521) {
+    } else if cf_word_is(t, a, w1_end, sa_base::__INTERN_1522) {
         match cf_ident_end(t, n, i) {
             Some(j) if cf_at_end(t, n, j)
                 && !cf_gate_hit(&gate, t, i, j) => {

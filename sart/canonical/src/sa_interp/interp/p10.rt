@@ -16,16 +16,16 @@ impl Interp {
     pub fn call_r7_inner_part4(&mut self, name: &str, args: &Vec<TValue>)
         -> Result<TValue, Flow> {
         match name {
-            sa_base::__INTERN_998 => {
+            sa_base::__INTERN_1020 => {
                 Ok(vint(unsafe { getppid() } as i64))
             }
-            sa_base::__INTERN_1122 => {
+            sa_base::__INTERN_1139 => {
                 Ok(vint(unsafe { getuid() } as i64))
             }
-            sa_base::__INTERN_1040 => {
+            sa_base::__INTERN_1060 => {
                 Ok(vint(unsafe { getgid() } as i64))
             }
-            sa_base::__INTERN_1350 => {
+            sa_base::__INTERN_1356 => {
                 flush_host_stdio();
                 let pid = unsafe { fork() };
                 if pid < 0 {
@@ -40,7 +40,7 @@ impl Interp {
                     Ok(vint(pid as i64))
                 }
             }
-            sa_base::__INTERN_501 => {
+            sa_base::__INTERN_526 => {
                 let path = self.bytes_arg(name, args, 0, 1)?;
                 let argv_len = self.ai(name, args, 3)?;
                 let envp_len = self.ai(name, args, 5)?;
@@ -83,8 +83,8 @@ impl Interp {
                 self.last_errno = e as i64;
                 Ok(vint(-(e as i64)))
             }
-            sa_base::__INTERN_590 => self.unix_spawn_arm(name, args),
-            sa_base::__INTERN_1089 => {
+            sa_base::__INTERN_619 => self.unix_spawn_arm(name, args),
+            sa_base::__INTERN_1108 => {
                 let pid = self.ai(name, args, 0)?;
                 let options = self.ai(name, args, 2)?;
                 if options & !11 != 0 {
@@ -164,7 +164,7 @@ impl Interp {
                     Ok(vint(rc as i64))
                 }
             }
-            sa_base::__INTERN_1260 => {
+            sa_base::__INTERN_1271 => {
                 let fd = self.ai(name, args, 0)?;
                 let cmd = self.ai(name, args, 1)?;
                 let len = self.ai(name, args, 2)?;

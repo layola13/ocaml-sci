@@ -94,9 +94,9 @@ use std::collections::HashMap;
                     let l_j = self.fresh_label("PR_J");
                     self.emit(&format!("br {} -> {}, {}", v.reg,
                                        l_t, l_f)); self.emit_label(&l_t);
-                    self.emit(&format!("!{}", v.reg)); self.print_const(sa_base::__INTERN_110);
+                    self.emit(&format!("!{}", v.reg)); self.print_const(sa_base::__INTERN_124);
                     self.emit(&format!("jmp {}", l_j)); self.emit_label(&l_f);
-                    self.emit(&format!("!{}", v.reg)); self.print_const(sa_base::__INTERN_80);
+                    self.emit(&format!("!{}", v.reg)); self.print_const(sa_base::__INTERN_93);
                     self.emit(&format!("jmp {}", l_j)); self.emit_label(&l_j);
                 }
                 TY_F64 => {
@@ -151,9 +151,9 @@ use std::collections::HashMap;
                 // close the dead block with releases + return
                 self.terminated = true; self.release_val(&v); self.release_all_slots();
                 if self.ret_ty == TY_VOID {
-                    self.emit(sa_base::__INTERN_684);
+                    self.emit(sa_base::__INTERN_715);
                 } else {
-                    self.emit(sa_base::__INTERN_1200);
+                    self.emit(sa_base::__INTERN_1214);
                 }
                 self.terminated = true; let mut o = val(String::new(), TY_VOID); o.owned = false;
                 return o;
@@ -254,7 +254,7 @@ use std::collections::HashMap;
                             "cannot infer type parameter '{}' \
                              of '{}'; write {}::<...>(...)",
                             tmpl.tparams[i], name, name));
-                        bindings[i] = String::from(sa_base::__INTERN_547);
+                        bindings[i] = String::from(sa_base::__INTERN_572);
                     }
                     i += 1;
                 }
@@ -312,7 +312,7 @@ use std::collections::HashMap;
             let mut args = String::new();
             let mut j: usize = 0;
             while j < arg_regs.len() {
-                if j > 0 { args.push_str(sa_base::__INTERN_79); }
+                if j > 0 { args.push_str(sa_base::__INTERN_92); }
                 args.push_str(&arg_regs[j]);
                 j += 1;
             }
@@ -458,16 +458,16 @@ use std::collections::HashMap;
                         if self.ret_ty == TY_VOID {
                             self.release_val(&v);
                             self.release_all_slots();
-                            self.emit(sa_base::__INTERN_684);
+                            self.emit(sa_base::__INTERN_715);
                         } else {
                             self.gen_return_val(nd, v);
                         }
                     } else {
                         self.release_all_slots();
                         if self.ret_ty == TY_VOID {
-                            self.emit(sa_base::__INTERN_684);
+                            self.emit(sa_base::__INTERN_715);
                         } else {
-                            self.emit(sa_base::__INTERN_1200);
+                            self.emit(sa_base::__INTERN_1214);
                         }
                     }
                 }
@@ -476,9 +476,7 @@ use std::collections::HashMap;
                         self.fail(nd, String::from(
                             "break outside a loop"));
                     } else {
-                        let l = self.loops[self.loops.len() - 1]
-                            .0.clone();
-                        self.emit(&format!("jmp {}", l));
+                        self.loop_exit(0);
                     }
                 }
                 K_CONTINUE => {
@@ -486,9 +484,7 @@ use std::collections::HashMap;
                         self.fail(nd, String::from(
                             "continue outside a loop"));
                     } else {
-                        let l = self.loops[self.loops.len() - 1]
-                            .1.clone();
-                        self.emit(&format!("jmp {}", l));
+                        self.loop_exit(1);
                     }
                 }
                 K_WHILE => {
@@ -505,7 +501,7 @@ use std::collections::HashMap;
                     self.emit_label(&l_body);
                     self.emit(&format!("!{}", cond.reg));
                     self.loops.push((l_break.clone(),
-                                     l_cond.clone()));
+                        l_cond.clone(), self.exit_temps.len()));
                     let v = self.gen_block_value(node.b);
                     self.release_val(&v);
                     self.loops.pop();
@@ -568,7 +564,8 @@ use std::collections::HashMap;
             self.depth += 1;
             let mark = self.vars.len();
             self.vars.push((node.s.clone(), si, self.depth));
-            self.loops.push((l_break.clone(), l_step.clone()));
+            self.loops.push((l_break.clone(), l_step.clone(),
+                             self.exit_temps.len()));
             let v = self.gen_block_value(node.c);
             self.release_val(&v);
             self.loops.pop();
@@ -679,7 +676,8 @@ use std::collections::HashMap;
             self.depth += 1;
             let mark = self.vars.len();
             self.vars.push((node.s.clone(), si, self.depth));
-            self.loops.push((l_break.clone(), l_step.clone()));
+            self.loops.push((l_break.clone(), l_step.clone(),
+                             self.exit_temps.len()));
             let bv = self.gen_block_value(node.c);
             self.release_val(&bv);
             self.loops.pop();
@@ -725,7 +723,7 @@ use std::collections::HashMap;
             }
             if node.ty == TY_UNKNOWN {
                 let init = self.nodes[node.a as usize].clone();
-                if init.kind == K_VAR && init.s == sa_base::__INTERN_1303 {
+                if init.kind == K_VAR && init.s == sa_base::__INTERN_1313 {
                     self.fail(nd, String::from(
                         "cannot infer the payload type of None \
                          (annotate the binding, e.g. let n: \

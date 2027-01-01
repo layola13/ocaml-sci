@@ -1,528 +1,768 @@
-// sart round21 line3: sa_ec_c piece 1/6 (item-level move from app::glue)
+// sart round21 line3: sa_ec_c piece 1/1 (item-level move from app::glue)
 use super::*;
 use sa_base::{sa_types, syntax};
 
+pub fn ec_body_i(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_896 if n >= 2 =>
+            "  return sa_cx_cookie_parse(sa_p0, sa_p1);",
+        sa_base::__INTERN_1658 if n >= 4 =>
+            "  if (!sa_cx_cookie_name_ok(sa_p0, sa_p1)) { sa_cx_cookie_set_err(\"cookie: invalid cookie name\"); return 0; } if (!sa_cx_cookie_value_ok(sa_p2, sa_p3)) { sa_cx_cookie_set_err(\"cookie: invalid cookie value\"); return 0; } sa_cx_cookie sa_c; memset(&sa_c, 0, sizeof sa_c); sa_c.host_only = 1; sa_c.name = sa_cx_dupz(sa_p0, sa_p1); sa_c.value = sa_cx_dupz(sa_p2, sa_p3); sa_cx_cookie_clear_err(); return sa_cx_cookie_add(&sa_c);",
+        sa_base::__INTERN_1597 if n >= 1 =>
+            "  sa_cx_cookie *sa_c = sa_cx_cookie_find(sa_p0); if (!sa_c) return 2; sa_c->live = 0; return 0;",
+        sa_base::__INTERN_1220 if n >= 2 =>
+            "  if (!sa_p0 || !sa_p1) return 1; sa_cx_slot64(sa_p0, 0); sa_cx_slot64(sa_p1, 0); if (!sa_cx_cookie_err) return 3; sa_cx_slot64(sa_p0, (uint64_t)(uintptr_t)sa_cx_cookie_err); sa_cx_slot64(sa_p1, sa_cx_cookie_err_len); return 0;",
+        sa_base::__INTERN_1169 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_cookie_get_text(sa_p0, 0, sa_p1, sa_p2);",
+        sa_base::__INTERN_1089 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_cookie_get_text(sa_p0, 1, sa_p1, sa_p2);",
+        sa_base::__INTERN_976 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_cookie_get_text(sa_p0, 2, sa_p1, sa_p2);",
+        sa_base::__INTERN_1170 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_cookie_get_text(sa_p0, 3, sa_p1, sa_p2);",
+        sa_base::__INTERN_920 if n >= 2 =>
+            "  sa_cx_cookie *sa_c = sa_cx_cookie_find(sa_p0); if (!sa_c) return 2; if (!sa_p1) return 1; if (!sa_c->has_expires) return 3; sa_cx_slot64(sa_p1, (uint64_t)sa_c->expires); return 0;",
+        sa_base::__INTERN_1382 if n >= 2 =>
+            "  sa_cx_cookie *sa_c = sa_cx_cookie_find(sa_p0); if (!sa_c) return 2; if (!sa_p1) return 1; if (!sa_c->has_max_age) return 3; sa_cx_slot64(sa_p1, (uint64_t)sa_c->max_age); return 0;",
+        sa_base::__INTERN_1526 if n >= 4 =>
+            "  sa_cx_cookie *sa_c = sa_cx_cookie_find(sa_p0); if (!sa_c) return 2; if (sa_p1) sa_cx_slot32(sa_p1, sa_c->secure); if (sa_p2) sa_cx_slot32(sa_p2, sa_c->http_only); if (sa_p3) sa_cx_slot32(sa_p3, sa_c->partitioned); return 0;",
+        sa_base::__INTERN_781 if n >= 2 =>
+            "  sa_cx_cookie *sa_c = sa_cx_cookie_find(sa_p0); if (!sa_c) return 2; if (!sa_p1) return 1; sa_cx_slot32(sa_p1, (uint32_t)sa_c->same_site); return 0;",
+        sa_base::__INTERN_1120 if n >= 2 =>
+            "  sa_cx_cookie *sa_c = sa_cx_cookie_find(sa_p0); if (!sa_c) return 2; if (!sa_p1) return 1; sa_cx_slot32(sa_p1, sa_c->host_only); return 0;",
+        sa_base::__INTERN_716 if n >= 3 =>
+            "  sa_cx_cookie *sa_c = sa_cx_cookie_find(sa_p0); if (!sa_c) return 2; char *sa_d = sa_cx_cookie_norm_domain(sa_p1, sa_p2); if (!sa_d) return 1; free(sa_c->domain); sa_c->domain = sa_d; sa_c->host_only = 0; return 0;",
+        sa_base::__INTERN_1323 if n >= 3 =>
+            "  sa_cx_cookie *sa_c = sa_cx_cookie_find(sa_p0); if (!sa_c) return 2; if (sa_p2 == 0 || !sa_p1 || ((const char *)sa_p1)[0] != 47) return 1; free(sa_c->path); sa_c->path = sa_cx_dupz(sa_p1, sa_p2); return 0;",
+        sa_base::__INTERN_657 if n >= 2 =>
+            "  sa_cx_cookie *sa_c = sa_cx_cookie_find(sa_p0); if (!sa_c) return 2; sa_c->has_expires = 1; sa_c->expires = (int64_t)sa_p1; return 0;",
+        sa_base::__INTERN_658 if n >= 2 =>
+            "  sa_cx_cookie *sa_c = sa_cx_cookie_find(sa_p0); if (!sa_c) return 2; sa_c->has_max_age = 1; sa_c->max_age = (int64_t)sa_p1; return 0;",
+        sa_base::__INTERN_306 if n >= 1 =>
+            "  sa_cx_cookie *sa_c = sa_cx_cookie_find(sa_p0); if (!sa_c) return 2; sa_c->has_expires = 0; sa_c->has_max_age = 0; return 0;",
+        sa_base::__INTERN_717 if n >= 2 =>
+            "  sa_cx_cookie *sa_c = sa_cx_cookie_find(sa_p0); if (!sa_c) return 2; sa_c->secure = sa_p1 != 0; return 0;",
+        sa_base::__INTERN_527 if n >= 2 =>
+            "  sa_cx_cookie *sa_c = sa_cx_cookie_find(sa_p0); if (!sa_c) return 2; sa_c->http_only = sa_p1 != 0; return 0;",
+        sa_base::__INTERN_938 if n >= 2 =>
+            "  sa_cx_cookie *sa_c = sa_cx_cookie_find(sa_p0); if (!sa_c) return 2; sa_c->partitioned = sa_p1 != 0; return 0;",
+        sa_base::__INTERN_528 if n >= 2 =>
+            "  sa_cx_cookie *sa_c = sa_cx_cookie_find(sa_p0); if (!sa_c) return 2; if (sa_p1 > 3) return 1; sa_c->same_site = (int)sa_p1; return 0;",
+        sa_base::__INTERN_782 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_cookie_serialize(sa_p0, sa_p1, sa_p2, 0);",
+        sa_base::__INTERN_979 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_cookie_serialize(sa_p0, sa_p1, sa_p2, 1);",
+        sa_base::__INTERN_1217 if n >= 3 =>
+            "  sa_cx_cookie *sa_c = sa_cx_cookie_find(sa_p0); if (!sa_c) return 2; if (!sa_p2) return 1; int sa_x = 0; if (sa_c->has_expires) sa_x = (int64_t)sa_p1 >= sa_c->expires; else if (sa_c->has_max_age) sa_x = sa_c->max_age <= 0; sa_cx_slot32(sa_p2, sa_x); return 0;",
+        sa_base::__INTERN_575 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_cookie_domain_match(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_1221 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_cookie_path_match(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_845 if n >= 3 =>
+            "  if (!sa_p2) return 1; int64_t sa_n = sa_cx_cookie_header_pairs(sa_p0, sa_p1, 0, 0); if (sa_n < 0) { sa_cx_cookie_set_err(\"cookie: invalid cookie header pair\"); return 1; } sa_cx_slot64(sa_p2, (uint64_t)sa_n); return 0;",
+        sa_base::__INTERN_977 if n >= 3 =>
+            "  uint64_t sa_h = 0; int64_t sa_n = sa_cx_cookie_header_pairs(sa_p0, sa_p1, sa_p2, &sa_h); if (sa_n < 0 || sa_p2 >= (uint64_t)sa_n) { sa_cx_cookie_set_err(\"cookie: invalid cookie header pair\"); return 0; } return sa_h;",
+        sa_base::__INTERN_1475 if n >= 3 =>
+            "  return sa_cx_regex_compile_dom(sa_p0, sa_p1, (int64_t)sa_p2);",
+        sa_base::__INTERN_1231 if n >= 1 =>
+            "  sa_cx_regex *sa_r = sa_cx_regex_find(sa_p0); return sa_r ? (uint64_t)sa_r->re.re_nsub + 1 : 0;",
+        sa_base::__INTERN_1663 if n >= 1 =>
+            "  sa_cx_regex *sa_r = sa_cx_regex_find(sa_p0); if (!sa_r) return 2; sa_r->live = 0; regfree(&sa_r->re); return 0;",
+        sa_base::__INTERN_1189 if n >= 3 =>
+            "  sa_cx_regex *sa_r = sa_cx_regex_find(sa_p0); if (!sa_r) return 0; return sa_cx_regex_match_at(sa_r, sa_p1, sa_p2, 0);",
+        sa_base::__INTERN_1292 if n >= 1 =>
+            "  sa_cx_rmatch *sa_m = sa_cx_rmatch_find(sa_p0); if (!sa_m) return 2; sa_m->live = 0; return 0;",
+        sa_base::__INTERN_181 if n >= 2 =>
+            "  sa_cx_rmatch *sa_m = sa_cx_rmatch_find(sa_p0); if (!sa_m || sa_p1 >= sa_m->ngroups || sa_m->groups[sa_p1].rm_so < 0) return (void *)0; return (void *)(sa_m->text + sa_m->groups[sa_p1].rm_so);",
+        sa_base::__INTERN_864 if n >= 2 =>
+            "  sa_cx_rmatch *sa_m = sa_cx_rmatch_find(sa_p0); if (!sa_m || sa_p1 >= sa_m->ngroups || sa_m->groups[sa_p1].rm_so < 0) return 0; return (uint64_t)(sa_m->groups[sa_p1].rm_eo - sa_m->groups[sa_p1].rm_so);",
+        sa_base::__INTERN_1232 if n >= 2 =>
+            "  sa_cx_rmatch *sa_m = sa_cx_rmatch_find(sa_p0); if (!sa_m || sa_p1 >= sa_m->ngroups || sa_m->groups[sa_p1].rm_so < 0) return 0; return (uint64_t)sa_m->groups[sa_p1].rm_so;",
+        sa_base::__INTERN_865 if n >= 3 =>
+            "  sa_cx_regex *sa_r = sa_cx_regex_find(sa_p0); if (!sa_r) return 0; uint64_t sa_lh = sa_cx_rlist_new(); sa_cx_rlist *sa_l = sa_cx_rlist_find(sa_lh); uint64_t sa_off = 0; while (sa_off <= sa_p2) { uint64_t sa_mh = sa_cx_regex_match_at(sa_r, sa_p1, sa_p2, sa_off); if (!sa_mh) break; sa_cx_rmatch *sa_m = sa_cx_rmatch_find(sa_mh); sa_l->items = realloc(sa_l->items, (sa_l->n + 1) * sizeof(uint64_t)); sa_l->items[sa_l->n++] = sa_mh; uint64_t sa_end = (uint64_t)sa_m->groups[0].rm_eo; sa_off = sa_end > sa_off ? sa_end : sa_off + 1; } return sa_lh;",
+        sa_base::__INTERN_949 if n >= 1 =>
+            sa_base::__INTERN_473,
+        sa_base::__INTERN_1136 if n >= 2 =>
+            "  sa_cx_rlist *sa_l = sa_cx_rlist_find(sa_p0); if (!sa_l || sa_p1 >= sa_l->n) return 0; return sa_l->items[sa_p1];",
+        sa_base::__INTERN_1013 if n >= 1 =>
+            sa_base::__INTERN_267,
+        sa_base::__INTERN_374 if n >= 5 =>
+            "  sa_cx_regex *sa_r = sa_cx_regex_find(sa_p0); if (!sa_r) return 0; sa_cx_jbuf sa_b; sa_b.buf = 0; sa_b.len = 0; sa_b.cap = 0; uint64_t sa_off = 0; while (sa_off <= sa_p2) { uint64_t sa_mh = sa_cx_regex_match_at(sa_r, sa_p1, sa_p2, sa_off); if (!sa_mh) break; sa_cx_rmatch *sa_m = sa_cx_rmatch_find(sa_mh); uint64_t sa_so = (uint64_t)sa_m->groups[0].rm_so; uint64_t sa_eo = (uint64_t)sa_m->groups[0].rm_eo; sa_cx_jbuf_putn(&sa_b, (const char *)sa_p1 + sa_off, sa_so - sa_off); sa_cx_jbuf_putn(&sa_b, sa_p3, sa_p4); sa_off = sa_eo > sa_off ? sa_eo : sa_off + 1; if (sa_eo == sa_so && sa_eo < sa_p2) sa_cx_jbuf_put(&sa_b, ((const char *)sa_p1)[sa_eo]); } if (sa_off < sa_p2) sa_cx_jbuf_putn(&sa_b, (const char *)sa_p1 + sa_off, sa_p2 - sa_off); uint64_t sa_bh = sa_cx_jbuffer_new(sa_b.buf ? sa_b.buf : \"\", sa_b.len); free(sa_b.buf); return sa_bh;",
+        sa_base::__INTERN_1229 if n >= 1 =>
+            sa_base::__INTERN_236,
+        sa_base::__INTERN_1291 if n >= 1 =>
+            sa_base::__INTERN_385,
+        sa_base::__INTERN_1230 if n >= 1 =>
+            sa_base::__INTERN_231,
+        sa_base::__INTERN_1190 if n >= 4 =>
+            "  sa_cx_regex *sa_r = sa_cx_regex_find(sa_p0); if (!sa_r) return 0; uint64_t sa_lh = sa_cx_rlist_new(); sa_cx_rlist *sa_l = sa_cx_rlist_find(sa_lh); uint64_t sa_off = 0; int64_t sa_limit = (int64_t)sa_p3; while (sa_off <= sa_p2) { if (sa_limit > 0 && (int64_t)sa_l->n + 1 >= sa_limit) break; uint64_t sa_mh = sa_cx_regex_match_at(sa_r, sa_p1, sa_p2, sa_off); if (!sa_mh) break; sa_cx_rmatch *sa_m = sa_cx_rmatch_find(sa_mh); uint64_t sa_so = (uint64_t)sa_m->groups[0].rm_so; uint64_t sa_eo = (uint64_t)sa_m->groups[0].rm_eo; sa_l->parts = realloc(sa_l->parts, (sa_l->n + 1) * sizeof(char *)); sa_l->part_lens = realloc(sa_l->part_lens, (sa_l->n + 1) * sizeof(uint64_t)); sa_l->parts[sa_l->n] = sa_cx_dup((const char *)sa_p1 + sa_off, sa_so - sa_off); sa_l->part_lens[sa_l->n] = sa_so - sa_off; sa_l->n++; sa_off = sa_eo > sa_off ? sa_eo : sa_off + 1; } sa_l->parts = realloc(sa_l->parts, (sa_l->n + 1) * sizeof(char *)); sa_l->part_lens = realloc(sa_l->part_lens, (sa_l->n + 1) * sizeof(uint64_t)); sa_l->parts[sa_l->n] = sa_cx_dup((const char *)sa_p1 + sa_off, sa_p2 - sa_off); sa_l->part_lens[sa_l->n] = sa_p2 - sa_off; sa_l->n++; return sa_lh;",
+        sa_base::__INTERN_1233 if n >= 1 =>
+            sa_base::__INTERN_473,
+        sa_base::__INTERN_1343 if n >= 2 =>
+            "  sa_cx_rlist *sa_l = sa_cx_rlist_find(sa_p0); if (!sa_l || sa_p1 >= sa_l->n) return 0; return sa_l->part_lens[sa_p1];",
+        sa_base::__INTERN_1293 if n >= 1 =>
+            sa_base::__INTERN_267,
+        _ => return None,
+    };
+    Some(String::from(s))
+}
+
+pub fn ec_helpers_k() -> String {
+    sa_base::util::expand_t(1395)
+}
+
+pub fn ec_body_j(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_780 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_b64url_encode(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_779 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_b64url_decode(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_179 if n >= 2 =>
+            "  return (uint64_t)sa_cx2_num_checked((int64_t)sa_p0, (int64_t)sa_p1, 0);",
+        sa_base::__INTERN_180 if n >= 2 =>
+            "  return (uint64_t)sa_cx2_num_checked((int64_t)sa_p0, (int64_t)sa_p1, 1);",
+        sa_base::__INTERN_493 if n >= 2 =>
+            "  return (uint64_t)sa_cx2_num_checked((int64_t)sa_p0, (int64_t)sa_p1, 2);",
+        sa_base::__INTERN_1185 if n >= 2 =>
+            "  return sa_cx2_parse_float(sa_p0, sa_p1);",
+        sa_base::__INTERN_505 if n >= 5 =>
+            "  return (uint64_t)sa_cx2_str_index(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, 0);",
+        sa_base::__INTERN_150 if n >= 5 =>
+            "  return (uint64_t)sa_cx2_str_index(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, 1);",
+        sa_base::__INTERN_1103 if n >= 2 =>
+            "  return (uint64_t)sa_cx2_str_is_ascii(sa_p0, sa_p1);",
+        sa_base::__INTERN_921 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_fmt_bytes_into(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_84 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_fmt_write_to(sa_p0, sa_p1);",
+        sa_base::__INTERN_255 if n >= 0 =>
+            "  return sa_cx2_uuid();",
+        sa_base::__INTERN_556 if n >= 0 =>
+            "  return (uint64_t)(int64_t)sa_cx_std_last_error;",
+        sa_base::__INTERN_651 if n >= 1 =>
+            sa_base::__INTERN_145,
+        sa_base::__INTERN_380 if n >= 1 =>
+            sa_base::__INTERN_936,
+        sa_base::__INTERN_914 if n >= 0 =>
+            sa_base::__INTERN_1653,
+        sa_base::__INTERN_999 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_idmap_new(sa_p0, 0);",
+        sa_base::__INTERN_1004 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_idmap_new(sa_p0, 1);",
+        sa_base::__INTERN_900 if n >= 1 =>
+            "  sa_cx2_idmap *sa_m = sa_cx2_idmap_find(sa_p0, 0); if (!sa_m) return sa_p0 == 0 ? 1 : 3; sa_cx2_id_clear(sa_m); sa_m->live = 0; return 0;",
+        sa_base::__INTERN_901 if n >= 1 =>
+            "  sa_cx2_idmap *sa_m = sa_cx2_idmap_find(sa_p0, 1); if (!sa_m) return sa_p0 == 0 ? 1 : 3; sa_cx2_id_clear(sa_m); sa_m->live = 0; return 0;",
+        sa_base::__INTERN_1000 if n >= 4 =>
+            "  sa_cx2_idmap *sa_m = sa_cx2_idmap_find(sa_p0, 0); if (!sa_m) return 3; if (sa_p3 > 0 && !sa_p2) return 1; sa_cx2_id_ent *sa_e = sa_cx2_id_ent_add(sa_m, sa_p1); free(sa_e->bytes); sa_e->bytes = sa_cx_dup(sa_p2, sa_p3); sa_e->blen = sa_p3; sa_e->is_u64 = 0; return 0;",
+        sa_base::__INTERN_371 if n >= 3 =>
+            "  sa_cx2_idmap *sa_m = sa_cx2_idmap_find(sa_p0, 0); if (!sa_m) return 3; sa_cx2_id_ent *sa_e = sa_cx2_id_ent_add(sa_m, sa_p1); free(sa_e->bytes); sa_e->bytes = 0; sa_e->blen = 0; sa_e->v = sa_p2; sa_e->is_u64 = 1; return 0;",
+        sa_base::__INTERN_996 if n >= 5 =>
+            "  sa_cx2_idmap *sa_m = sa_cx2_idmap_find(sa_p0, 0); if (!sa_m) return 3; sa_cx2_id_ent *sa_e = sa_cx2_id_ent_find(sa_m, sa_p1); if (!sa_e || sa_e->is_u64) return sa_e ? 1 : 3; if (!sa_p4) return 1; sa_cx_slot64(sa_p4, sa_e->blen); if (sa_p3 < sa_e->blen) return 9; if (sa_e->blen > 0 && !sa_p2) return 1; if (sa_e->blen) memcpy(sa_p2, sa_e->bytes, (size_t)sa_e->blen); return 0;",
+        sa_base::__INTERN_634 if n >= 3 =>
+            "  sa_cx2_idmap *sa_m = sa_cx2_idmap_find(sa_p0, 0); if (!sa_m) return 3; sa_cx2_id_ent *sa_e = sa_cx2_id_ent_find(sa_m, sa_p1); if (!sa_e) return 3; if (!sa_e->is_u64) return 1; if (!sa_p2) return 1; sa_cx_slot64(sa_p2, sa_e->v); return 0;",
+        sa_base::__INTERN_997 if n >= 3 =>
+            "  sa_cx2_idmap *sa_m = sa_cx2_idmap_find(sa_p0, 0); if (!sa_m) return 3; if (!sa_p2) return 1; sa_cx_slot64(sa_p2, sa_cx2_id_ent_find(sa_m, sa_p1) ? 1 : 0); return 0;",
+        sa_base::__INTERN_1002 if n >= 3 =>
+            "  sa_cx2_idmap *sa_m = sa_cx2_idmap_find(sa_p0, 1); if (!sa_m) return 3; if (!sa_p2) return 1; sa_cx_slot64(sa_p2, sa_cx2_id_ent_find(sa_m, sa_p1) ? 1 : 0); return 0;",
+        sa_base::__INTERN_729 if n >= 2 =>
+            "  sa_cx2_idmap *sa_m = sa_cx2_idmap_find(sa_p0, 0); if (!sa_m) return 3; return (uint64_t)(int64_t)sa_cx2_id_remove(sa_m, sa_p1);",
+        sa_base::__INTERN_730 if n >= 2 =>
+            "  sa_cx2_idmap *sa_m = sa_cx2_idmap_find(sa_p0, 1); if (!sa_m) return 3; return (uint64_t)(int64_t)sa_cx2_id_remove(sa_m, sa_p1);",
+        sa_base::__INTERN_998 if n >= 2 =>
+            "  sa_cx2_idmap *sa_m = sa_cx2_idmap_find(sa_p0, 0); if (!sa_m) return 3; if (!sa_p1) return 1; sa_cx_slot64(sa_p1, sa_m->n); return 0;",
+        sa_base::__INTERN_1003 if n >= 2 =>
+            "  sa_cx2_idmap *sa_m = sa_cx2_idmap_find(sa_p0, 1); if (!sa_m) return 3; if (!sa_p1) return 1; sa_cx_slot64(sa_p1, sa_m->n); return 0;",
+        sa_base::__INTERN_1177 if n >= 1 =>
+            "  sa_cx2_idmap *sa_m = sa_cx2_idmap_find(sa_p0, 0); if (!sa_m) return 3; sa_cx2_id_clear(sa_m); return 0;",
+        sa_base::__INTERN_1178 if n >= 1 =>
+            "  sa_cx2_idmap *sa_m = sa_cx2_idmap_find(sa_p0, 1); if (!sa_m) return 3; sa_cx2_id_clear(sa_m); return 0;",
+        sa_base::__INTERN_1001 if n >= 2 =>
+            "  sa_cx2_idmap *sa_m = sa_cx2_idmap_find(sa_p0, 1); if (!sa_m) return 3; sa_cx2_id_ent_add(sa_m, sa_p1); return 0;",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}
+
 pub fn ec_helpers_l() -> String {
-    sa_base::util::expand_t(r#"/* emit_c helpers L (round14 line3) */
-#if !defined(_WIN32)
-#include <net/if.h>
-#include <ifaddrs.h>
-#endif
-static SA_UNUSED int sa_cx2_parse_ipv4(const unsigned char *s,
-									   int64_t n, unsigned char b[4]) {
-  int64_t pos = 0;
-  for (int part = 0; part < 4; part++) {
-	if (pos >= n || s[pos] < '0' || s[pos] > '9') return 0;
-	uint64_t v = 0;
-	while (pos < n && s[pos] >= '0' && s[pos] <= '9') {
-	  v = v * 10 + (uint64_t)(s[pos] - '0');
-	  if (v > 255) return 0;
-	  pos++;
-	}
-	b[part] = (unsigned char)v;
-	if (part < 3) {
-	  if (pos >= n || s[pos] != '.') return 0;
-	  pos++;
-	}
-  }
-  return pos == n;
-}
-static SA_UNUSED int sa_cx2_hex_group(const unsigned char *s, int64_t n,
-									  int *out) {
-  if (n <= 0 || n > 4) return 0;
-  int v = 0;
-  for (int64_t i = 0; i < n; i++) {
-	int c = s[i], d;
-	if (c >= '0' && c <= '9') d = c - '0';
-	else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
-	else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
-	else return 0;
-	v = v * 16 + d;
-  }
-  *out = v;
-  return 1;
-}
-typedef struct { const unsigned char *p; int64_t n; } sa_cx2_slice;
-static SA_UNUSED int sa_cx2_expand_side(const unsigned char *s,
-	int64_t lo, int64_t hi, int allow_v4, int *groups) {
-  if (lo >= hi) return 0;
-  sa_cx2_slice parts[16];
-  int cnt = 0;
-  int64_t start = lo;
-  for (int64_t i = lo; i <= hi; i++) {
-	if (i == hi || s[i] == ':') {
-	  if (cnt >= 16) return -1;
-	  parts[cnt].p = s + start;
-	  parts[cnt].n = i - start;
-	  cnt++;
-	  start = i + 1;
-	}
-  }
-  int g = 0, hex_cnt = cnt, tail[2], tail_cnt = 0;
-  const sa_cx2_slice *last = &parts[cnt - 1];
-  int has_dot = 0;
-  for (int64_t i = 0; i < last->n; i++)
-	if (last->p[i] == '.') has_dot = 1;
-  if (has_dot) {
-	if (!allow_v4) return -1;
-	unsigned char ip4[4];
-	if (!sa_cx2_parse_ipv4(last->p, last->n, ip4)) return -1;
-	tail[0] = (ip4[0] << 8) | ip4[1];
-	tail[1] = (ip4[2] << 8) | ip4[3];
-	tail_cnt = 2;
-	hex_cnt = cnt - 1;
-  }
-  for (int i = 0; i < hex_cnt; i++) {
-	if (!sa_cx2_hex_group(parts[i].p, parts[i].n, &groups[g]))
-	  return -1;
-	g++;
-  }
-  for (int i = 0; i < tail_cnt; i++) groups[g++] = tail[i];
-  return g;
-}
-static SA_UNUSED int sa_cx2_parse_ipv6(const unsigned char *s, int64_t n,
-									   unsigned char out[16]) {
-  int64_t dbl = -1;
-  for (int64_t i = 0; i + 1 < n; i++)
-	if (s[i] == ':' && s[i + 1] == ':') { dbl = i; break; }
-  int groups[16];
-  if (dbl >= 0) {
-	for (int64_t i = dbl + 2; i + 1 < n; i++)
-	  if (s[i] == ':' && s[i + 1] == ':') return 0;
-	int lg[16], rg[16];
-	int ln = sa_cx2_expand_side(s, 0, dbl, 0, lg);
-	int rn = sa_cx2_expand_side(s, dbl + 2, n, 1, rg);
-	if (ln < 0 || rn < 0 || ln + rn > 7) return 0;
-	int g = 0;
-	for (int i = 0; i < ln; i++) groups[g++] = lg[i];
-	for (int i = 0; i < 8 - ln - rn; i++) groups[g++] = 0;
-	for (int i = 0; i < rn; i++) groups[g++] = rg[i];
-  } else {
-	int total = sa_cx2_expand_side(s, 0, n, 1, groups);
-	if (total != 8) return 0;
-  }
-  for (int i = 0; i < 8; i++) {
-	out[2 * i] = (unsigned char)(groups[i] & 0xff);
-	out[2 * i + 1] = (unsigned char)(groups[i] >> 8);
-  }
-  return 1;
-}
-static SA_UNUSED int sa_cx2_parse_scope(const unsigned char *s, int64_t n,
-										uint32_t *out) {
-  if (n == 0) return 0;
-  int digits = 1;
-  for (int64_t i = 0; i < n; i++)
-	if (s[i] < '0' || s[i] > '9') digits = 0;
-  if (digits) {
-	uint64_t v = 0;
-	for (int64_t i = 0; i < n; i++) {
-	  v = v * 10 + (uint64_t)(s[i] - '0');
-	  if (v > 4294967295ULL) return 0;
-	}
-	*out = (uint32_t)v;
-	return 1;
-  }
-  if (n >= 16) return 0;
-  char name[16];
-  for (int64_t i = 0; i < n; i++) {
-	if (s[i] == 0) return 0;
-	name[i] = (char)s[i];
-  }
-  name[n] = 0;
-#if !defined(_WIN32)
-  unsigned idx = if_nametoindex(name);
-  if (idx > 0) { *out = (uint32_t)idx; return 1; }
-#endif
-  return 0;
-}
-static SA_UNUSED int sa_cx2_parse_ipv6_scoped(const unsigned char *s,
-	int64_t n, unsigned char out[16], uint32_t *scope) {
-  int64_t pct = -1;
-  for (int64_t i = 0; i < n; i++)
-	if (s[i] == '%') { pct = i; break; }
-  if (pct < 0) {
-	*scope = 0;
-	return sa_cx2_parse_ipv6(s, n, out);
-  }
-  return sa_cx2_parse_ipv6(s, pct, out) &&
-		 sa_cx2_parse_scope(s + pct + 1, n - pct - 1, scope);
-}
-static SA_UNUSED int sa_cx2_parse_port(const unsigned char *s, int64_t n,
-									   int *out) {
-  if (n <= 0) return 0;
-  uint64_t v = 0;
-  for (int64_t i = 0; i < n; i++) {
-	if (s[i] < '0' || s[i] > '9') return 0;
-	v = v * 10 + (uint64_t)(s[i] - '0');
-	if (v > 65535) return 0;
-  }
-  *out = (int)v;
-  return 1;
-}
-static SA_UNUSED int sa_cx2_format_ipv6(const unsigned char *b, char *out) {
-  int segs[8];
-  for (int i = 0; i < 8; i++) segs[i] = b[2*i] | (b[2*i+1] << 8);
-  int best = -1, best_len = 0, cur = -1, cur_len = 0;
-  for (int i = 0; i < 8; i++) {
-	if (segs[i] == 0) {
-	  if (cur < 0) { cur = i; cur_len = 1; } else cur_len++;
-	  if (cur_len > best_len) { best_len = cur_len; best = cur; }
-	} else { cur = -1; cur_len = 0; }
-  }
-  int m = 0;
-  if (best_len < 2) {
-	for (int i = 0; i < 8; i++) {
-	  if (i) out[m++] = ':';
-	  m += snprintf(out + m, 8, "%x", segs[i]);
-	}
-  } else {
-	for (int i = 0; i < best; i++) {
-	  if (i) out[m++] = ':';
-	  m += snprintf(out + m, 8, "%x", segs[i]);
-	}
-	out[m++] = ':'; out[m++] = ':';
-	for (int i = best + best_len; i < 8; i++) {
-	  if (i > best + best_len) out[m++] = ':';
-	  m += snprintf(out + m, 8, "%x", segs[i]);
-	}
-  }
-  out[m] = 0;
-  return m;
-}
-static SA_UNUSED int32_t sa_cx2_format_out(const char *text, int len,
-	void *out, uint64_t cap, void *out_len) {
-  if ((uint64_t)len > cap) {
-	if (cap && out) memcpy(out, text, (size_t)cap);
-	return 0;
-  }
-  if (len && out) memcpy(out, text, (size_t)len);
-  sa_cx_slot64(out_len, (uint64_t)len);
-  return 1;
-}
-static SA_UNUSED int32_t sa_cx2_ipv4_parse(void *text, uint64_t tlen,
-										   void *out) {
-  if (!out) return 0;
-  memset(out, 0, 4);
-  if (tlen > 1048576 || (tlen > 0 && !text)) return 0;
-  unsigned char b[4];
-  if (!sa_cx2_parse_ipv4((const unsigned char *)text,
-						 (int64_t)tlen, b)) return 0;
-  memcpy(out, b, 4);
-  return 1;
-}
-static SA_UNUSED int32_t sa_cx2_ipv6_parse(void *text, uint64_t tlen,
-										   void *out) {
-  if (!out) return 0;
-  memset(out, 0, 16);
-  if (tlen > 1048576 || (tlen > 0 && !text)) return 0;
-  unsigned char b[16];
-  uint32_t scope;
-  if (!sa_cx2_parse_ipv6_scoped((const unsigned char *)text,
-								(int64_t)tlen, b, &scope)) return 0;
-  memcpy(out, b, 16);
-  return 1;
-}
-static SA_UNUSED int32_t sa_cx2_sock_v4_parse(void *text, uint64_t tlen,
-											  void *out) {
-  if (!out) return 0;
-  memset(out, 0, 8);
-  if (tlen > 1048576 || (tlen > 0 && !text)) return 0;
-  const unsigned char *s = (const unsigned char *)text;
-  int64_t n = (int64_t)tlen, ci = -1;
-  for (int64_t i = 0; i < n; i++) if (s[i] == ':') ci = i;
-  if (ci < 0) return 0;
-  unsigned char b4[4];
-  int port;
-  if (!sa_cx2_parse_ipv4(s, ci, b4)) return 0;
-  if (!sa_cx2_parse_port(s + ci + 1, n - ci - 1, &port)) return 0;
-  unsigned char *o = (unsigned char *)out;
-  memcpy(o, b4, 4);
-  o[4] = (unsigned char)(port & 0xff);
-  o[5] = (unsigned char)(port >> 8);
-  o[6] = 0; o[7] = 0;
-  return 1;
-}
-static SA_UNUSED int32_t sa_cx2_sock_v6_parse(void *text, uint64_t tlen,
-											  void *out) {
-  if (!out) return 0;
-  memset(out, 0, 32);
-  if (tlen > 1048576 || (tlen > 0 && !text)) return 0;
-  const unsigned char *s = (const unsigned char *)text;
-  int64_t n = (int64_t)tlen;
-  if (n < 4 || s[0] != '[') return 0;
-  int64_t close = -1;
-  for (int64_t i = 0; i < n; i++) if (s[i] == ']') close = i;
-  if (close <= 1 || close + 1 >= n || s[close + 1] != ':') return 0;
-  unsigned char b16[16];
-  uint32_t scope;
-  int port;
-  if (!sa_cx2_parse_ipv6_scoped(s + 1, close - 1, b16, &scope))
-	return 0;
-  if (!sa_cx2_parse_port(s + close + 2, n - close - 2, &port))
-	return 0;
-  unsigned char *o = (unsigned char *)out;
-  memcpy(o, b16, 16);
-  o[16] = (unsigned char)(port & 0xff);
-  o[17] = (unsigned char)(port >> 8);
-  for (int i = 18; i < 24; i++) o[i] = 0;
-  for (int i = 0; i < 4; i++)
-	o[24 + i] = (unsigned char)((scope >> (8 * i)) & 0xff);
-  for (int i = 28; i < 32; i++) o[i] = 0;
-  return 1;
-}
-static SA_UNUSED int32_t sa_cx2_ipv4_format(void *addr, void *out,
-											uint64_t cap, void *out_len) {
-  if (!out_len) return 0;
-  sa_cx_slot64(out_len, 0);
-  if (!addr || !out) return 0;
-  const unsigned char *b = (const unsigned char *)addr;
-  char text[64];
-  int len = snprintf(text, sizeof text, "%u.%u.%u.%u",
-					 b[0], b[1], b[2], b[3]);
-  return sa_cx2_format_out(text, len, out, cap, out_len);
-}
-static SA_UNUSED int32_t sa_cx2_ipv6_format(void *addr, void *out,
-											uint64_t cap, void *out_len) {
-  if (!out_len) return 0;
-  sa_cx_slot64(out_len, 0);
-  if (!addr || !out) return 0;
-  char text[64];
-  int len = sa_cx2_format_ipv6((const unsigned char *)addr, text);
-  return sa_cx2_format_out(text, len, out, cap, out_len);
-}
-static SA_UNUSED int32_t sa_cx2_sock_v6_format(void *addr, void *out,
-											   uint64_t cap,
-											   void *out_len) {
-  if (!out_len) return 0;
-  sa_cx_slot64(out_len, 0);
-  if (!addr || !out) return 0;
-  const unsigned char *b = (const unsigned char *)addr;
-  char ip[64], text[128];
-  sa_cx2_format_ipv6(b, ip);
-  int port = b[16] | (b[17] << 8);
-  uint32_t scope = (uint32_t)b[24] | ((uint32_t)b[25] << 8) |
-				   ((uint32_t)b[26] << 16) | ((uint32_t)b[27] << 24);
-  int len;
-  if (scope)
-	len = snprintf(text, sizeof text, "[%s%%%u]:%d", ip, scope, port);
-  else
-	len = snprintf(text, sizeof text, "[%s]:%d", ip, port);
-  return sa_cx2_format_out(text, len, out, cap, out_len);
-}
-static SA_UNUSED int32_t sa_cx2_sock_v4_format(void *addr, void *out,
-											   uint64_t cap,
-											   void *out_len) {
-  if (!out_len) return 0;
-  sa_cx_slot64(out_len, 0);
-  if (!addr || !out) return 0;
-  const unsigned char *b = (const unsigned char *)addr;
-  char text[64];
-  int len = snprintf(text, sizeof text, "%u.%u.%u.%u:%d",
-					 b[0], b[1], b[2], b[3], b[4] | (b[5] << 8));
-  return sa_cx2_format_out(text, len, out, cap, out_len);
-}
-/* url parse */
-static SA_UNUSED int sa_cx2_url_port(const unsigned char *s, int64_t n,
-									 int *out) {
-  int64_t i = n > 0 && s[0] == '+' ? 1 : 0;
-  int v = 0, digits = 0;
-  for (; i < n; i++) {
-	if (s[i] == '_') continue;
-	if (s[i] < '0' || s[i] > '9') return 0;
-	digits++;
-	v = v * 10 + (s[i] - '0');
-	if (v > 65535) return 0;
-  }
-  if (!digits) return 0;
-  *out = v;
-  return 1;
-}
-static SA_UNUSED int32_t sa_cx2_url_copy(const unsigned char *src,
-	int64_t n, void *out, uint64_t cap, void *len_out) {
-  if (!out && cap == 0) {
-	if (len_out) sa_cx_slot64(len_out, (uint64_t)n);
-	return 0;
-  }
-  if (cap < (uint64_t)n) {
-	if (len_out) sa_cx_slot64(len_out, 0);
-	return 9;
-  }
-  if (n > 0 && out) memcpy(out, src, (size_t)n);
-  if (len_out) sa_cx_slot64(len_out, (uint64_t)n);
-  return 0;
-}
-static SA_UNUSED int32_t sa_cx2_url_parse(void *url, uint64_t ulen,
-	void *scheme_out, uint64_t scheme_cap, void *scheme_len,
-	void *host_out, uint64_t host_cap, void *host_len,
-	void *path_out, uint64_t path_cap, void *path_len, void *port_out) {
-  if (ulen > 1048576 || (ulen > 0 && !url)) return 1;
-  const unsigned char *s = (const unsigned char *)url;
-  int64_t n = (int64_t)ulen, spi = -1;
-  for (int64_t i = 0; i + 2 < n; i++) {
-	if (s[i] == ':' && s[i+1] == '/' && s[i+2] == '/') { spi = i; break; }
-  }
-  if (spi <= 0) return 1;
-  const unsigned char *rest = s + spi + 3;
-  int64_t rest_n = n - spi - 3;
-  const unsigned char *path = (const unsigned char *)"/";
-  int64_t path_n = 1, auth_n = rest_n;
-  for (int64_t k = 0; k < rest_n; k++) {
-	if (rest[k] == '/') {
-	  path = rest + k; path_n = rest_n - k; auth_n = k;
-	  break;
-	}
-  }
-  const unsigned char *auth = rest;
-  int64_t auth_len = auth_n;
-  for (int64_t k = 0; k < auth_n; k++) {
-	if (rest[k] == '@') {
-	  auth = rest + k + 1; auth_len = auth_n - k - 1;
-	  break;
-	}
-  }
-  int is_https = spi == 5 && memcmp(s, "https", 5) == 0;
-  int is_wss = spi == 3 && memcmp(s, "wss", 3) == 0;
-  int port = is_https || is_wss ? 443 : 80;
-  const unsigned char *host;
-  int64_t host_n;
-  if (auth_len > 0 && auth[0] == '[') {
-	int64_t ci = -1;
-	for (int64_t k = 0; k < auth_len; k++)
-	  if (auth[k] == ']') { ci = k; break; }
-	if (ci < 0) return 1;
-	host = auth + 1;
-	host_n = ci - 1;
-	const unsigned char *after = auth + ci + 1;
-	int64_t after_n = auth_len - ci - 1;
-	if (after_n > 0 && after[0] == ':') {
-	  if (!sa_cx2_url_port(after + 1, after_n - 1, &port)) return 1;
-	}
-	/* junk after ] without colon is ignored (corpus U2) */
-  } else {
-	int64_t ci = -1;
-	for (int64_t k = 0; k < auth_len; k++)
-	  if (auth[k] == ':') { ci = k; break; }
-	if (ci >= 0) {
-	  host = auth; host_n = ci;
-	  if (!sa_cx2_url_port(auth + ci + 1, auth_len - ci - 1, &port))
-		return 1;
-	} else {
-	  host = auth; host_n = auth_len;
-	}
-  }
-  int32_t rc = sa_cx2_url_copy(s, spi, scheme_out, scheme_cap, scheme_len);
-  if (rc) return rc;
-  rc = sa_cx2_url_copy(host, host_n, host_out, host_cap, host_len);
-  if (rc) return rc;
-  rc = sa_cx2_url_copy(path, path_n, path_out, path_cap, path_len);
-  if (rc) return rc;
-  if (port_out) sa_cx_slot64(port_out, (uint64_t)port);
-  return 0;
-}
-/* fs_read buffers + interface addresses json */
-typedef struct {
-  uint64_t h; char *data; uint64_t len; int live;
-} sa_cx2_fsr_ent;
-static sa_cx2_fsr_ent *sa_cx2_fsr SA_UNUSED;
-static uint64_t sa_cx2_fsr_n SA_UNUSED;
-static SA_UNUSED uint64_t sa_cx2_fsr_new(const char *data, uint64_t len) {
-  sa_cx2_fsr = realloc(sa_cx2_fsr,
-	  (sa_cx2_fsr_n + 1) * sizeof(sa_cx2_fsr_ent));
-  sa_cx2_fsr_ent *e = &sa_cx2_fsr[sa_cx2_fsr_n++];
-  e->h = sa_fs_alloc();
-  e->data = sa_cx_dup(data, len);
-  e->len = len;
-  e->live = 1;
-  return e->h;
-}
-static SA_UNUSED sa_cx2_fsr_ent *sa_cx2_fsr_find(uint64_t h) {
-  for (uint64_t i = 0; i < sa_cx2_fsr_n; i++)
-	if (sa_cx2_fsr[i].h == h && sa_cx2_fsr[i].live)
-	  return &sa_cx2_fsr[i];
-  return 0;
-}
-static SA_UNUSED int32_t sa_cx2_interface_json(void *out_handle) {
-  if (!out_handle) return 1;
-  char *buf = 0;
-  uint64_t len = 0, cap = 0;
-  /* append helper via realloc */
-  #define SA_CX2_APPEND(str) do { \
-	const char *sa_s = (str); uint64_t sa_l = strlen(sa_s); \
-	if (len + sa_l + 1 > cap) { cap = (len + sa_l + 1) * 2 + 64; \
-	  buf = realloc(buf, (size_t)cap); } \
-	memcpy(buf + len, sa_s, (size_t)sa_l); len += sa_l; buf[len] = 0; \
-  } while (0)
-  SA_CX2_APPEND("[");
-  int first = 1;
-#if !defined(_WIN32)
-  struct ifaddrs *ifa = 0;
-  if (getifaddrs(&ifa) == 0) {
-	for (struct ifaddrs *p = ifa; p; p = p->ifa_next) {
-	  if (!p->ifa_addr) continue;
-	  int fam = p->ifa_addr->sa_family;
-	  if (fam != AF_INET && fam != AF_INET6) continue;
-	  char ip[128];
-	  const void *src = fam == AF_INET
-		? (const void *)&((struct sockaddr_in *)p->ifa_addr)->sin_addr
-		: (const void *)&((struct sockaddr_in6 *)p->ifa_addr)->sin6_addr;
-	  if (!inet_ntop(fam, src, ip, sizeof ip)) continue;
-	  char item[512];
-	  snprintf(item, sizeof item,
-		"%s{\"name\":\"%s\",\"family\":\"%s\",\"address\":\"%s\","
-		"\"internal\":%s}",
-		first ? "" : ",", p->ifa_name ? p->ifa_name : "",
-		fam == AF_INET ? "IPv4" : "IPv6", ip,
-		(p->ifa_flags & IFF_LOOPBACK) ? "true" : "false");
-	  SA_CX2_APPEND(item);
-	  first = 0;
-	}
-	freeifaddrs(ifa);
-  }
-#endif
-  if (first) {
-	SA_CX2_APPEND("{\"name\":\"lo\",\"family\":\"IPv4\","
-				  "\"address\":\"127.0.0.1\",\"internal\":true},"
-				  "{\"name\":\"lo\",\"family\":\"IPv6\","
-				  "\"address\":\"::1\",\"internal\":true}");
-  }
-  SA_CX2_APPEND("]");
-  #undef SA_CX2_APPEND
-  sa_cx_slot64(out_handle, sa_cx2_fsr_new(buf ? buf : "[]", len));
-  free(buf);
-  return 0;
-}
-"#)
+    sa_base::util::expand_t(1396)
 }
 
 pub fn ec_body_k(name: &str, n: usize) -> Option<String> {
     let s = match name {
-        sa_base::__INTERN_128 if n >= 3 =>
+        sa_base::__INTERN_146 if n >= 3 =>
             "  return (uint64_t)(int64_t)sa_cx2_ipv4_parse(sa_p0, sa_p1, sa_p2);",
-        sa_base::__INTERN_129 if n >= 3 =>
+        sa_base::__INTERN_147 if n >= 3 =>
             "  return (uint64_t)(int64_t)sa_cx2_ipv6_parse(sa_p0, sa_p1, sa_p2);",
-        sa_base::__INTERN_59 if n >= 3 =>
+        sa_base::__INTERN_71 if n >= 3 =>
             "  return (uint64_t)(int64_t)sa_cx2_sock_v4_parse(sa_p0, sa_p1, sa_p2);",
-        sa_base::__INTERN_209 if n >= 3 =>
+        sa_base::__INTERN_229 if n >= 3 =>
             "  return (uint64_t)(int64_t)sa_cx2_sock_v6_parse(sa_p0, sa_p1, sa_p2);",
-        sa_base::__INTERN_223 if n >= 4 =>
+        sa_base::__INTERN_243 if n >= 4 =>
             "  return (uint64_t)(int64_t)sa_cx2_ipv4_format(sa_p0, sa_p1, sa_p2, sa_p3);",
-        sa_base::__INTERN_224 if n >= 4 =>
+        sa_base::__INTERN_244 if n >= 4 =>
             "  return (uint64_t)(int64_t)sa_cx2_ipv6_format(sa_p0, sa_p1, sa_p2, sa_p3);",
-        sa_base::__INTERN_188 if n >= 4 =>
+        sa_base::__INTERN_206 if n >= 4 =>
             "  return (uint64_t)(int64_t)sa_cx2_sock_v6_format(sa_p0, sa_p1, sa_p2, sa_p3);",
-        sa_base::__INTERN_92 if n >= 4 =>
+        sa_base::__INTERN_106 if n >= 4 =>
             "  return (uint64_t)(int64_t)sa_cx2_sock_v4_format(sa_p0, sa_p1, sa_p2, sa_p3);",
-        sa_base::__INTERN_1006 if n >= 12 =>
+        sa_base::__INTERN_1028 if n >= 12 =>
             "  return (uint64_t)(int64_t)sa_cx2_url_parse(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6, sa_p7, sa_p8, sa_p9, sa_p10, sa_p11);",
-        sa_base::__INTERN_174 if n >= 1 =>
+        sa_base::__INTERN_193 if n >= 1 =>
             "  return (uint64_t)(int64_t)sa_cx2_interface_json(sa_p0);",
-        sa_base::__INTERN_281 if n >= 1 =>
+        sa_base::__INTERN_308 if n >= 1 =>
             "  sa_cx2_fsr_ent *sa_e = sa_cx2_fsr_find(sa_p0); return sa_e ? (uint64_t)(uintptr_t)sa_e->data : 0;",
-        sa_base::__INTERN_313 if n >= 1 =>
+        sa_base::__INTERN_336 if n >= 1 =>
             "  sa_cx2_fsr_ent *sa_e = sa_cx2_fsr_find(sa_p0); return sa_e ? sa_e->len : 0;",
-        sa_base::__INTERN_282 if n >= 1 =>
+        sa_base::__INTERN_309 if n >= 1 =>
             "  sa_cx2_fsr_ent *sa_e = sa_cx2_fsr_find(sa_p0); if (!sa_e) return 2; free(sa_e->data); sa_e->data = 0; sa_e->live = 0; return 0;",
         _ => return None,
     };
     Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}
+
+pub fn ec_helpers_m() -> String {
+    sa_base::util::expand_t(1397)
+}
+
+pub fn ec_body_l(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_1165 if n >= 1 =>
+            "  return (uint64_t)(uintptr_t)sa_cx2_libc_malloc(sa_p0);",
+        sa_base::__INTERN_1704 if n >= 2 =>
+            "  return (uint64_t)(uintptr_t)sa_cx2_libc_calloc(sa_p0, sa_p1);",
+        sa_base::__INTERN_801 if n >= 2 =>
+            "  return (uint64_t)(uintptr_t)sa_cx2_libc_realloc(sa_p0, sa_p1);",
+        sa_base::__INTERN_1592 if n >= 1 =>
+            "  sa_cx2_libc_free(sa_p0); return 0;",
+        sa_base::__INTERN_1519 if n >= 2 =>
+            "  return (uint64_t)(uintptr_t)sa_cx2_dlopen(sa_p0, sa_p1);",
+        sa_base::__INTERN_1676 if n >= 2 =>
+            "  return (uint64_t)(uintptr_t)sa_cx2_dlsym(sa_p0, sa_p1);",
+        sa_base::__INTERN_1365 if n >= 1 =>
+            "  return (uint64_t)sa_cx2_dlclose(sa_p0);",
+        sa_base::__INTERN_1711 if n >= 6 =>
+            "  return (uint64_t)(uintptr_t)sa_cx2_mmap(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5);",
+        sa_base::__INTERN_1213 if n >= 3 =>
+            "  return (uint64_t)sa_cx2_mprotect(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_1714 if n >= 2 =>
+            "  return (uint64_t)sa_cx2_munmap(sa_p0, sa_p1);",
+        sa_base::__INTERN_718 if n >= 3 =>
+            "  return (uint64_t)sa_cx2_fd_read(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_577 if n >= 3 =>
+            "  return (uint64_t)sa_cx2_fd_write(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_576 if n >= 1 =>
+            "  return (uint64_t)sa_cx2_fd_close(sa_p0);",
+        sa_base::__INTERN_903 if n >= 0 =>
+            "  return (uint64_t)(int64_t)sa_cx2_errno;",
+        sa_base::__INTERN_806 if n >= 2 =>
+            "/*raw-fallible*/  return sa_cx2_fs_metadata(sa_p0, sa_p1);",
+        sa_base::__INTERN_418 if n >= 1 =>
+            "/*raw-fallible*/  return sa_cx2_fs_metadata_free(sa_p0);",
+        sa_base::__INTERN_831 if n >= 4 =>
+            sa_base::__INTERN_266,
+        sa_base::__INTERN_808 if n >= 2 =>
+            "  return (uint64_t)(uintptr_t)sa_cx2_gv_new(sa_p0, sa_p1);",
+        sa_base::__INTERN_452 if n >= 3 =>
+            "  return (uint64_t)(uintptr_t)sa_cx2_gv_push(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_102 if n >= 3 =>
+            "  return (uint64_t)(uintptr_t)sa_cx2_gv_extend(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_1174 if n >= 1 =>
+            "  return sa_cx2_gv_check(sa_p0)->len;",
+        sa_base::__INTERN_789 if n >= 1 =>
+            "  return (uint64_t)(uintptr_t)sa_cx2_gv_check(sa_p0)->data;",
+        sa_base::__INTERN_1530 if n >= 1 =>
+            "  sa_cx2_gv *sa_gv = (sa_cx2_gv *)sa_p0; if (sa_gv) { if (sa_gv->rsv == (uint64_t)-1) sa_panic(105); free(sa_gv->data); sa_gv->data = 0; sa_gv->rsv = (uint64_t)-1; } return 0;",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}
+
+pub fn ec_helpers_n() -> String {
+    sa_base::util::expand_t(1398)
+}
+
+pub fn ec_body_m(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_1728 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_hash_out(0, sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_1608 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_hash_out(1, sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_1634 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_hash_out(2, sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_1346 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_hash_out(3, sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_1347 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_hash_out(4, sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_1718 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_hmac_out(1, sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_1599 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_hmac_out(2, sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_1600 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_hmac_out(4, sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_994 if n >= 7 =>
+            "  return (uint64_t)(int64_t)sa_cx2_hmac_hex(1, sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6);",
+        sa_base::__INTERN_1334 if n >= 7 =>
+            "  return (uint64_t)(int64_t)sa_cx2_hmac_hex(2, sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6);",
+        sa_base::__INTERN_674 if n >= 7 =>
+            "  return (uint64_t)(int64_t)sa_cx2_pbkdf2(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6);",
+        sa_base::__INTERN_1175 if n >= 8 =>
+            "  return (uint64_t)(int64_t)sa_cx2_hkdf(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6, sa_p7);",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}
+
+pub fn ec_helpers_o() -> String {
+    sa_base::util::expand_t(1399)
+}
+
+pub fn ec_body_n(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_1358 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_x509_spki(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_1109 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_x509_subject(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_1359 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_x509_cn(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_1357 if n >= 6 =>
+            "  return (uint64_t)(int64_t)sa_cx2_x509_pubkey(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5);",
+        sa_base::__INTERN_1488 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_x509_validity(sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_760 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_ecdsa_der_to_raw(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_761 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_ecdsa_raw_to_der(sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_686 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_ed_spki(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_897 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_ed_pkcs8(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_548 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_p256_spki(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_182 if n >= 7 =>
+            "  return (uint64_t)(int64_t)sa_cx2_rsa_jwk_to_spki(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6);",
+        sa_base::__INTERN_183 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_rsa_spki_to_jwk(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_1262 if n >= 7 =>
+            "  return (uint64_t)(int64_t)sa_cx2_pem_decode(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6);",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}
+
+pub fn ec_helpers_p() -> String {
+    sa_base::util::expand_t(1400)
+}
+
+pub fn ec_body_o(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_844 if n >= 10 =>
+            "  return (uint64_t)(int64_t)sa_cx2_aes_gcm_enc(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6, sa_p7, sa_p8, sa_p9);",
+        sa_base::__INTERN_1319 if n >= 10 =>
+            "  return (uint64_t)(int64_t)sa_cx2_aes_gcm_dec(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6, sa_p7, sa_p8, sa_p9);",
+        sa_base::__INTERN_367 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_ecdsa_verify(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_88 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_ecdsa_verify_pre(sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_173 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_ecdsa_sign(sa_p0, sa_p1, sa_p2, sa_p3);",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}
+
+pub fn ec_helpers_q() -> String {
+    sa_base::util::expand_t(1401)
+}
+
+pub fn ec_body_p(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_802 if n >= 3 =>
+            "  return sa_cx2_b64dec_simd(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_617 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_pthread_spawn(sa_p0, sa_p1);",
+        sa_base::__INTERN_458 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_pthread_join(sa_p0);",
+        sa_base::__INTERN_713 if n >= 1 =>
+            "  sa_cx2_pthread_drop(sa_p0); return 0;",
+        sa_base::__INTERN_494 if n >= 7 =>
+            "  return (uint64_t)(int64_t)sa_cx2_pty_spawn(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6);",
+        sa_base::__INTERN_1135 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_pty_poll(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_736 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_pty_try_wait(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_1010 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_pty_close(sa_p0);",
+        sa_base::__INTERN_381 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_epoll_create(sa_p0, sa_p1);",
+        sa_base::__INTERN_331 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_epoll_ctl(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_884 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_epoll_wait(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_440 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_epoll_close(sa_p0);",
+        sa_base::__INTERN_294 if n >= 2 =>
+            "  { sa_cx_net_fd_ent *sa_e = sa_cx_net_fd_find((int64_t)sa_p0, 0); if (!sa_e) { sa_cx_fs_ent *sa_f = sa_cx_fs_find((int64_t)sa_p0); if (!sa_f) return 2; if (sa_p1) sa_cx_slot64(sa_p1, (uint64_t)sa_f->fd); sa_f->fd = -1; return 0; } if (sa_p1) sa_cx_slot64(sa_p1, (uint64_t)sa_e->fd); sa_e->fd = -1; return 0; }",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}
+
+pub fn ec_helpers_r() -> String {
+    sa_base::util::expand_t(1402)
+}
+
+pub fn ec_body_q(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_482 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_chan_make(sa_p0, sa_p1);",
+        sa_base::__INTERN_484 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_chan_send(sa_p0, sa_p1);",
+        sa_base::__INTERN_483 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_chan_recv(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_390 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_chan_close(sa_p0);",
+        sa_base::__INTERN_289 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_chan_destroy(sa_p0);",
+        sa_base::__INTERN_574 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_chan_len_cap(sa_p0, sa_p1, 0);",
+        sa_base::__INTERN_573 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_chan_len_cap(sa_p0, sa_p1, 1);",
+        sa_base::__INTERN_803 if n >= 8 =>
+            "  return (uint64_t)(int64_t)sa_cx2_chan_select(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6, sa_p7);",
+        sa_base::__INTERN_213 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sync_new(1, sa_p0);",
+        sa_base::__INTERN_187 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sync_new(2, sa_p0);",
+        sa_base::__INTERN_250 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sync_new(3, sa_p0);",
+        sa_base::__INTERN_463 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sync_destroy(sa_p0);",
+        sa_base::__INTERN_115 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mutex_try_lock(sa_p0, sa_p1);",
+        sa_base::__INTERN_142 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mutex_unlock(sa_p0);",
+        sa_base::__INTERN_143 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_rw_op(sa_p0, 0);",
+        sa_base::__INTERN_116 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_rw_op(sa_p0, 1);",
+        sa_base::__INTERN_155 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_rw_op(sa_p0, 2);",
+        sa_base::__INTERN_133 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_rw_op(sa_p0, 3);",
+        sa_base::__INTERN_299 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_once_do(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_409 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_task_spawn(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_99 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_task_spawn(sa_p0, sa_p1, sa_p4);",
+        sa_base::__INTERN_752 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_task_join(sa_p0);",
+        sa_base::__INTERN_349 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_task_detach(sa_p0);",
+        sa_base::__INTERN_300 if n >= 1 =>
+            sa_base::__INTERN_1047,
+        sa_base::__INTERN_301 if n >= 1 =>
+            sa_base::__INTERN_1047,
+        sa_base::__INTERN_82 =>
+            sa_base::__INTERN_569,
+        sa_base::__INTERN_302 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_task_monitor(sa_p0, sa_p1);",
+        sa_base::__INTERN_214 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_task_trap_info(sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_251 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_task_net_wait(sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_858 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_writev_pairs(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}
+
+pub fn ec_helpers_s() -> String {
+    sa_base::util::expand_t(1403)
+}
+
+pub fn ec_body_r(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_1100 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_udp_bind(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_860 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_udp_connect(sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_1540 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_udp_send(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_861 if n >= 6 =>
+            "  return (uint64_t)(int64_t)sa_cx2_udp_send_to(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5);",
+        sa_base::__INTERN_1539 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_udp_recv(sa_p0, sa_p1, sa_p2, 0, 0);",
+        sa_base::__INTERN_1101 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_udp_recv(sa_p0, sa_p1, sa_p2, 1, 0);",
+        sa_base::__INTERN_1228 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_udp_recv(sa_p0, sa_p1, sa_p2, 0, sa_p3);",
+        sa_base::__INTERN_735 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_udp_recv(sa_p0, sa_p1, sa_p2, 1, sa_p3);",
+        sa_base::__INTERN_673 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sock_addr_of(sa_p0, 3, 0);",
+        sa_base::__INTERN_359 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sock_addr_of(sa_p0, 2, 1);",
+        sa_base::__INTERN_178 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sock_set_timeout(sa_p0, 3, sa_p1, 1);",
+        sa_base::__INTERN_343 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sock_set_timeout(sa_p0, 3, sa_p1, 0);",
+        sa_base::__INTERN_107 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sock_set_timeout(sa_p0, 2, sa_p1, 1);",
+        sa_base::__INTERN_192 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sock_set_timeout(sa_p0, 2, sa_p1, 0);",
+        sa_base::__INTERN_906 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sock_set_nonblocking(sa_p0, 3, sa_p1);",
+        sa_base::__INTERN_592 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sock_set_nonblocking(sa_p0, 2, sa_p1);",
+        sa_base::__INTERN_492 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sock_set_flag(sa_p0, 3, SOL_SOCKET, SO_BROADCAST, sa_p1);",
+        sa_base::__INTERN_327 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sock_set_flag(sa_p0, 2, IPPROTO_TCP, TCP_NODELAY, sa_p1);",
+        sa_base::__INTERN_1341 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sock_set_ttl(sa_p0, 3, IPPROTO_IP, IP_TTL, sa_p1);",
+        sa_base::__INTERN_946 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sock_set_ttl(sa_p0, 2, IPPROTO_IP, IP_TTL, sa_p1);",
+        sa_base::__INTERN_342 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_udp_mcast_v4(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, 1);",
+        sa_base::__INTERN_342 if n >= 1 =>
+            sa_base::__INTERN_2239,
+        sa_base::__INTERN_768 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_udp_mcast_v4(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, 0);",
+        sa_base::__INTERN_816 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_udp_mcast_v6(sa_p0, sa_p1, sa_p2, sa_p3, 1);",
+        sa_base::__INTERN_769 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_udp_mcast_v6(sa_p0, sa_p1, sa_p2, sa_p3, 0);",
+        sa_base::__INTERN_1009 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_udp_close(sa_p0);",
+        sa_base::__INTERN_316 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_tcp_peek(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_537 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_tcp_write(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_638 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sock_set_flag(sa_p0, 3, IPPROTO_IP, IP_MULTICAST_LOOP, sa_p1);",
+        sa_base::__INTERN_689 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sock_set_ttl(sa_p0, 3, IPPROTO_IP, IP_MULTICAST_TTL, sa_p1);",
+        sa_base::__INTERN_644 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mcast_get(sa_p0, IP_MULTICAST_LOOP, sa_p1);",
+        sa_base::__INTERN_693 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mcast_get(sa_p0, IP_MULTICAST_TTL, sa_p1);",
+        sa_base::__INTERN_679 if n >= 9 =>
+            "  return (uint64_t)(int64_t)sa_cx2_ws_frame_parse(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6, sa_p7, sa_p8);",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}
+
+pub fn ec_helpers_t() -> String {
+    sa_base::util::expand_t(1404)
+}
+
+pub fn ec_body_s(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_86 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mp_parse(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_129 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mp_free(sa_p0);",
+        sa_base::__INTERN_114 if n >= 1 =>
+            "  { sa_cx2_mp *sa_m = sa_cx2_mp_find(sa_p0); return sa_m ? sa_m->n : 0; }",
+        sa_base::__INTERN_62 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mp_part_field(sa_p0, sa_p1, 0, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_46 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mp_part_field(sa_p0, sa_p1, 1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_52 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mp_part_field(sa_p0, sa_p1, 2, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_70 if n >= 7 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mp_part_header(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6);",
+        sa_base::__INTERN_81 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mp_part_body(sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_69 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mpb_new(sa_p0);",
+        sa_base::__INTERN_68 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mpb_free(sa_p0);",
+        sa_base::__INTERN_51 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mpb_add(sa_p0, sa_p1, sa_p2, 0, 0, 0, 0, sa_p3, sa_p4, 0);",
+        sa_base::__INTERN_39 if n >= 9 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mpb_add(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6, sa_p7, sa_p8, 1);",
+        sa_base::__INTERN_40 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mpb_boundary(sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_43 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mpb_content_type(sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_59 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mpb_finish(sa_p0, sa_p1);",
+        sa_base::__INTERN_164 | sa_base::__INTERN_184 if n >= 1 =>
+            "  { sa_cx2_buf *sa_b = sa_cx2_buf_find(sa_p0); return sa_b ? (uint64_t)(uintptr_t)sa_b->data : 0; }",
+        sa_base::__INTERN_185 | sa_base::__INTERN_199 if n >= 1 =>
+            "  { sa_cx2_buf *sa_b = sa_cx2_buf_find(sa_p0); return sa_b ? sa_b->len : 0; }",
+        sa_base::__INTERN_165 | sa_base::__INTERN_108 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_buf_free(sa_p0);",
+        sa_base::__INTERN_66 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_compress_encode(sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_85 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_compress_decode(sa_p0, sa_p1, sa_p2, sa_p3);",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}
+
+pub fn ec_helpers_u() -> String {
+    sa_base::util::expand_t(1405)
+}
+
+pub fn ec_body_t(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_1172 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_ed_public_key(sa_p0, sa_p1);",
+        sa_base::__INTERN_1527 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_ed_sign(sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_1383 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_ed_verify(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}
+
+pub fn ec_helpers_v() -> String {
+    sa_base::util::expand_t(1406)
+}
+
+pub fn ec_body_u(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_424 if n >= 8 =>
+            "  return (uint64_t)(int64_t)sa_cx2_rsa_verify(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6, sa_p7);",
+        sa_base::__INTERN_207 if n >= 8 =>
+            "  return (uint64_t)(int64_t)sa_cx2_rsa_sign(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6, sa_p7);",
+        sa_base::__INTERN_61 if n >= 9 =>
+            "  return (uint64_t)(int64_t)sa_cx2_rsa_oaep_decrypt(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6, sa_p7, sa_p8);",
+        sa_base::__INTERN_103 if n >= 7 =>
+            "  return (uint64_t)(int64_t)sa_cx2_rsa_generate(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6);",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}
+
+pub fn ec_helpers_w() -> String {
+    sa_base::util::expand_t(1407)
+}
+
+pub fn ec_body_v(_name: &str, _n: usize) -> Option<String> {
+    None
+}
+
+pub fn ec_helpers_x() -> String {
+    sa_base::util::expand_t(1408)
+}
+
+pub fn ec_body_w(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_2223 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_netx_init(sa_p0, sa_p1);",
+        sa_base::__INTERN_2038 =>
+            "  return (uint64_t)(int64_t)sa_cx2_netx_shutdown();",
+        sa_base::__INTERN_2143 if n >= 3 =>
+            "  return sa_cx2_netx_live ? 0 : 2;",
+        sa_base::__INTERN_1912 if n >= 2 =>
+            sa_base::__INTERN_699,
+        sa_base::__INTERN_1184 if n >= 4 =>
+            "  { int32_t sa_rc = sa_cx2_netx_check_reactor(sa_p0); if (sa_rc) return (uint64_t)(int64_t)sa_rc; return sa_p1 < sa_cx2_netx_slots ? 0 : 2; }",
+        sa_base::__INTERN_1980 if n >= 5 =>
+            sa_base::__INTERN_699,
+        sa_base::__INTERN_1960 if n >= 1 =>
+            "  return (sa_cx2_netx_live && sa_p0 < sa_cx2_netx_slots) ? 0 : 2;",
+        sa_base::__INTERN_1667 if n >= 1 =>
+            "  if (sa_p0) sa_cx_slot64(sa_p0, 1); return 0;",
+        sa_base::__INTERN_98 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_ws_client_connect(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_828 if n >= 2 =>
+            sa_base::__INTERN_1450,
+        sa_base::__INTERN_202 | sa_base::__INTERN_169
+        | sa_base::__INTERN_347 | sa_base::__INTERN_678
+        | sa_base::__INTERN_609 if n >= 1 =>
+            sa_base::__INTERN_1450,
+        sa_base::__INTERN_20 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_h2_packed(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_21 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_h2_unpacked_json(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_16 if n >= 6 =>
+            "  return (uint64_t)(int64_t)sa_cx2_h2_handshake(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5);",
+        sa_base::__INTERN_1734 if n >= 1 =>
+            "  { sa_cx2_buf *sa_b = sa_cx2_buf_find(sa_p0); return sa_b ? (uint64_t)(uintptr_t)sa_b->data : (uint64_t)(uintptr_t)sa_cx_probe_data(3, sa_p0); }",
+        sa_base::__INTERN_1765 if n >= 1 =>
+            "  { sa_cx2_buf *sa_b = sa_cx2_buf_find(sa_p0); return sa_b ? sa_b->len : sa_cx_probe_len(3, sa_p0); }",
+        sa_base::__INTERN_1735 if n >= 1 =>
+            "  { if (sa_cx2_buf_find(sa_p0)) return (uint64_t)(int64_t)sa_cx2_buf_free(sa_p0); return (uint64_t)(int64_t)sa_cx_probe_free(3, sa_p0); }",
+        sa_base::__INTERN_30 if n >= 7 =>
+            "  return 1;",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}
+
+pub fn ec_helpers_y() -> String {
+    sa_base::util::expand_t(1409)
+}
+
+pub fn ec_body_x(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_1167 if n >= 6 =>
+            "  return (uint64_t)(int64_t)sa_cx2_bcrypt_hash(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5);",
+        sa_base::__INTERN_974 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_bcrypt_verify(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_731 =>
+            sa_base::__INTERN_569,
+        sa_base::__INTERN_1180 if n >= 6 =>
+            sa_base::__INTERN_2240,
+        sa_base::__INTERN_1179 if n >= 4 =>
+            sa_base::__INTERN_2240,
+        sa_base::__INTERN_925 if n >= 2 =>
+            "  return sa_p1 == 0 ? 1 : 8;",
+        sa_base::__INTERN_307 if n >= 3 =>
+            sa_base::__INTERN_569,
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}
+
+pub fn ec_helpers_z() -> String {
+    sa_base::util::expand_t(1410)
+}
+
+pub fn ec_body_y(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_210 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_tui_create(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_130 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_tui_destroy(sa_p0);",
+        sa_base::__INTERN_166 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_tui_enter(sa_p0);",
+        sa_base::__INTERN_168 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_tui_leave(sa_p0);",
+        sa_base::__INTERN_91 if n >= 9 =>
+            "  return (uint64_t)(int64_t)sa_cx2_tui_write_text(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6, sa_p7, sa_p8);",
+        sa_base::__INTERN_167 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_tui_flush(sa_p0);",
+        sa_base::__INTERN_90 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_tui_poll_event(sa_p0, sa_p1, sa_p2);",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}
+
+pub fn ec_helpers_aa() -> String {
+    sa_base::util::expand_t(1411)
+}
+
+pub fn ec_body_z(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_382 if n >= 5 =>
+            "  return (uint64_t)sa_cx2_unicode_normalize(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}
+
+pub fn ec_helpers_ab() -> String {
+    sa_base::util::expand_t(1412)
 }

@@ -1,805 +1,896 @@
-// sart round21 line3: sa_ej_c piece 1/6 (item-level move from app::glue)
+// sart round21 line3: sa_ej_c piece 1/1 (item-level move from app::glue)
 use super::*;
 use sa_base::{sa_types, syntax};
 
-// emit_js extern shard (round14 line4)
-pub const EJ_EXTERN_RUNTIME_J_1: &str = r#"
-// round14 line4 shard J
-// ---- TOML typed parser (interp mirror) ----
-let sa_x_toml_err = "";
-function sa_x_toml_table(created) {
-  return { k: 7, map: new Map(), created: created || "implicit",
-    header: false };
-}
-function sa_x_toml_parse2(src) {
-  let pos = 0;
-  const n = src.length;
-  const fail = (dup, msg) => {
-    let line = 1, col = 1;
-    for (let i = 0; i < Math.min(pos, n); i++) {
-      if (src[i] === "\n") { line++; col = 1; } else col++;
-    }
-    throw { toml: "toml: " + (dup ? "duplicate key" :
-      "syntax error") + " (" + msg + ") at line " + line +
-      ", col " + col };
-  };
-  const peek = () => pos < n ? src[pos] : "";
-  const skipWs = () => {
-    while (pos < n && (src[pos] === " " || src[pos] === "\t"))
-      pos++;
-  };
-  const skipComment = () => {
-    if (peek() === '#')
-      while (pos < n && src[pos] !== "\n") pos++;
-  };
-  const skipTrivia = () => {
-    for (;;) {
-      if (pos < n && " \t\n\r".includes(src[pos])) pos++;
-      else if (peek() === '#') skipComment();
-      else break;
-    }
-  };
-  const expectEol = () => {
-    skipWs(); skipComment();
-    if (pos < n) {
-      if (src[pos] === "\r") pos++;
-      if (pos < n && src[pos] === "\n") pos++;
-      else fail(false, "expected end of line");
-    }
-  };
-  function parseBasicString() {
-    pos++;
-    let out = "";
-    for (;;) {
-      if (pos >= n || src[pos] === "\n")
-        fail(false, "unterminated string");
-      const c = src[pos++];
-      if (c === "\"") break;
-      if (c === "\\") {
-        if (pos >= n) fail(false, "unterminated string");
-        const e = src[pos++];
-        const map = { b: "\b", t: "\t", n: "\n", f: "\f",
-          r: "\r", "\"": "\"", "\\": "\\" };
-        if (map[e] !== undefined) out += map[e];
-        else if (e === "u" || e === "U") {
-          const len = e === "u" ? 4 : 8;
-          const hex = src.slice(pos, pos + len);
-          if (!new RegExp("^[0-9a-fA-F]{" + len + "}$")
-              .test(hex)) fail(false, "bad escape");
-          pos += len;
-          out += String.fromCodePoint(parseInt(hex, 16));
-        } else fail(false, "bad escape");
-      } else out += c;
-    }
-    return out;
-  }
-  function parseLiteralString() {
-    pos++;
-    const start = pos;
-    while (pos < n && src[pos] !== "'" && src[pos] !== "\n")
-      pos++;
-    if (pos >= n || src[pos] !== "'")
-      fail(false, "unterminated string");
-    const s = src.slice(start, pos);
-    pos++;
-    return s;
-  }
-  function parseKeyPart() {
-    skipWs();
-    if (peek() === "\"") return parseBasicString();
-    if (peek() === "'") return parseLiteralString();
-    const m = /^[A-Za-z0-9_-]+/.exec(src.slice(pos));
-    if (!m) fail(false, "expected key");
-    pos += m[0].length;
-    return m[0];
-  }
-  function parseKey() {
-    const parts = [parseKeyPart()];
-    for (;;) {
-      skipWs();
-      if (peek() !== ".") break;
-      pos++;
-      parts.push(parseKeyPart());
-    }
-    return parts;
-  }
-  function validDate(y, mo, d) {
-    if (mo < 1 || mo > 12 || d < 1) return false;
-    const dim = [31, (y % 4 === 0 && y % 100 !== 0) ||
-      y % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30,
-      31, 30, 31][mo - 1];
-    return d <= dim;
-  }
-  function parseScalarToken(tok) {
-    if (tok.length > 128) fail(false, "token too long");
-    if (tok === "true") return { k: 4, v: true };
-    if (tok === "false") return { k: 4, v: false };
-    let m;
-    if ((m = /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ](\d{2}):(\d{2}):(\d{2})(\.\d+)?([Zz]|[+-]\d{2}:\d{2})?)?$/
-        .exec(tok))) {
-      if (!validDate(+m[1], +m[2], +m[3]))
-        fail(false, "invalid date");
-      if (m[4] !== undefined &&
-          (+m[4] > 23 || +m[5] > 59 || +m[6] > 59))
-        fail(false, "invalid time");
-      return { k: 5, v: tok.replace(" ", "T") };
-    }
-    if ((m = /^(\d{2}):(\d{2}):(\d{2})(\.\d+)?$/.exec(tok))) {
-      if (+m[1] > 23 || +m[2] > 59 || +m[3] > 59)
-        fail(false, "invalid time");
-      return { k: 5, v: tok };
-    }
-    if (/^0x[0-9a-fA-F](_?[0-9a-fA-F])*$/.test(tok))
-      return { k: 2, v: BigInt("0x" +
-        tok.slice(2).replace(/_/g, "")) };
-    if (/^0o[0-7](_?[0-7])*$/.test(tok))
-      return { k: 2, v: BigInt("0o" +
-        tok.slice(2).replace(/_/g, "")) };
-    if (/^0b[01](_?[01])*$/.test(tok))
-      return { k: 2, v: BigInt("0b" +
-        tok.slice(2).replace(/_/g, "")) };
-    if (/^[+-]?(inf|nan)$/.test(tok))
-      return { k: 3, v: tok.includes("nan") ? NaN :
-        (tok.startsWith("-") ? -Infinity : Infinity) };
-    if (/^[+-]?(0|[1-9](_?\d)*)$/.test(tok)) {
-      const v = BigInt(tok.replace(/_/g, ""));
-      if (v > 9223372036854775807n ||
-          v < -9223372036854775808n)
-        fail(false, "integer overflow");
-      return { k: 2, v: v };
-    }
-    if (/^[+-]?(0|[1-9](_?\d)*)(\.\d(_?\d)*)?([eE][+-]?\d(_?\d)*)?$/
-        .test(tok) && /[.eE]/.test(tok))
-      return { k: 3, v: Number(tok.replace(/_/g, "")) };
-    fail(false, "invalid value");
-  }
-  function parseValue() {
-    skipWs();
-    const c = peek();
-    if (c === "\"") {
-      if (src.startsWith("\"\"\"", pos)) {
-        const end = src.indexOf("\"\"\"", pos + 3);
-        if (end < 0) fail(false, "unterminated string");
-        const s = src.slice(pos + 3, end);
-        pos = end + 3;
-        return { k: 1, v: s.replace(/^\n/, "") };
-      }
-      return { k: 1, v: parseBasicString() };
-    }
-    if (c === "'") {
-      const triple = "'" + "'" + "'";
-      if (src.startsWith(triple, pos)) {
-        const end = src.indexOf(triple, pos + 3);
-        if (end < 0) fail(false, "unterminated string");
-        const s = src.slice(pos + 3, end);
-        pos = end + 3;
-        return { k: 1, v: s.replace(/^\n/, "") };
-      }
-      return { k: 1, v: parseLiteralString() };
-    }
-    if (c === "[") {
-      pos++;
-      const arr = [];
-      for (;;) {
-        skipTrivia();
-        if (peek() === "]") { pos++; break; }
-        if (pos >= n) fail(false, "unterminated array");
-        arr.push(parseValue());
-        skipTrivia();
-        if (peek() === ",") { pos++; continue; }
-        if (peek() === "]") { pos++; break; }
-        fail(false, "expected , or ]");
-      }
-      return { k: 6, v: arr };
-    }
-    if (c === "{") {
-      pos++;
-      const tab = sa_x_toml_table("inline");
-      skipWs();
-      if (peek() === "}") { pos++; return tab; }
-      for (;;) {
-        const key = parseKey();
-        skipWs();
-        if (peek() !== "=") fail(false, "expected =");
-        pos++;
-        const val = parseValue();
-        insert(tab, key, val, "inline");
-        skipWs();
-        if (peek() === ",") { pos++; continue; }
-        if (peek() === "}") { pos++; break; }
-        fail(false, "expected , or }");
-      }
-      return tab;
-    }
-    const rest = src.slice(pos);
-    const dtm = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})?/
-      .exec(rest);
-    let tok;
-    if (dtm) { tok = dtm[0]; pos += tok.length; }
-    else {
-      const m = /^[^\s,\]}#]+/.exec(rest);
-      if (!m) fail(false, "invalid value");
-      tok = m[0];
-      pos += tok.length;
-    }
-    return parseScalarToken(tok);
-  }
-  function descend(tab, key, created) {
-    let cur = tab;
-    for (const part of key) {
-      const existing = cur.map.get(part);
-      if (existing === undefined) {
-        const nt = sa_x_toml_table(created);
-        cur.map.set(part, nt);
-        cur = nt;
-      } else if (existing.k === 7) {
-        if (existing.created === "inline")
-          fail(true, part);
-        cur = existing;
-      } else if (existing.k === 6 && existing.aot &&
-          existing.v.length &&
-          existing.v[existing.v.length - 1].k === 7) {
-        cur = existing.v[existing.v.length - 1];
-      } else fail(true, part);
-    }
-    return cur;
-  }
-  function insert(tab, key, val, created) {
-    const parent = descend(tab, key.slice(0, -1),
-      created || "dotted");
-    const last = key[key.length - 1];
-    if (parent.map.has(last)) fail(true, last);
-    parent.map.set(last, val);
-  }
-  const root = sa_x_toml_table("implicit");
-  let cur = root;
-  for (;;) {
-    skipTrivia();
-    if (pos >= n) break;
-    if (peek() === "[") {
-      const aot = src.startsWith("[[", pos);
-      pos += aot ? 2 : 1;
-      const key = parseKey();
-      skipWs();
-      if (aot) {
-        if (!src.startsWith("]]", pos)) fail(false, "expected ]]");
-        pos += 2;
-      } else {
-        if (peek() !== "]") fail(false, "expected ]");
-        pos++;
-      }
-      expectEol();
-      if (aot) {
-        const parent = descend(root, key.slice(0, -1),
-          "implicit");
-        const last = key[key.length - 1];
-        let arr = parent.map.get(last);
-        if (arr === undefined) {
-          arr = { k: 6, v: [], aot: true };
-          parent.map.set(last, arr);
+pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
+           b: &syntax::Body,
+           labels: &Vec<(String, i64)>)
+    -> Result<String, String> {
+    use sa_base::syntax::Body::*;
+    let pc_of = |l: &str| -> String {
+        match ej_lookup(labels, l) {
+            Some(n) => format!("pc = {}; break;", n),
+            None => String::from("sa_panic(105n);"),
         }
-        if (arr.k !== 6 || !arr.aot) fail(true, last);
-        cur = sa_x_toml_table("aot");
-        arr.v.push(cur);
-      } else {
-        const parent = descend(root, key.slice(0, -1),
-          "implicit");
-        const last = key[key.length - 1];
-        const existing = parent.map.get(last);
-        if (existing === undefined) {
-          cur = sa_x_toml_table("header");
-          cur.header = true;
-          parent.map.set(last, cur);
-        } else if (existing.k === 7 && !existing.header &&
-            existing.created === "implicit") {
-          existing.header = true;
-          existing.created = "header";
-          cur = existing;
-        } else fail(true, last);
-      }
-    } else {
-      const key = parseKey();
-      skipWs();
-      if (peek() !== "=") fail(false, "expected =");
-      pos++;
-      const val = parseValue();
-      insert(cur, key, val, "dotted");
-      expectEol();
-    }
-  }
-  return root;
+    };
+    let out = match b {
+        Alloc { dst, size, stack: _, arena: _, nozero: _ } => format!(
+            "{} = sa_alloc({});\n", ej_reg(dst), ej_value(ctx, size)),
+        Load { dst, base, offset, ty, is_take: _ } => {
+            if ctx.fallible_regs.contains(base) && *offset == 0 {
+                format!("{} = {}__status;\n",
+                    ej_reg(dst), ej_reg(base))
+            } else if ctx.fallible_regs.contains(base)
+                && *offset == 8 {
+                format!("{} = {};\n", ej_reg(dst), ej_reg(base))
+            } else {
+                format!("{} = {};\n", ej_reg(dst),
+                    ej_load_expr(&ej_reg(base), *offset, *ty))
+            }
+        }
+        Store { base, offset, value, ty, move_: _ } =>
+            ej_store_stmt(&ej_reg(base), *offset,
+                &ej_value(ctx, value), ty),
+        Atomic_load { dst, base, offset, ty, ordering: _ } => format!(
+            "{} = {};\n", ej_reg(dst),
+            ej_load_expr(&ej_reg(base), *offset, *ty)),
+        Atomic_store { base, offset, value, ordering: _, ty,
+                       move_: _ } =>
+            ej_store_stmt(&ej_reg(base), *offset,
+                &ej_value(ctx, value), ty),
+        Cmpxchg { dst, ok, base, offset, expected, new_value, meta } => { let ty_owned = sa_base::syntax::cmpxchg_ty(*meta); let ty = &ty_owned;
+            let t = match ty {
+                Some(t) => *t,
+                None => sa_types::PrimType::U64,
+            };
+            let ok_stmt = match sa_base::syntax::name_opt_str(*ok) { Some(o) => format!("{} = sa_ok ? 1n : 0n; ",
+                    ej_reg(o)),
+                None => String::new(),
+            };
+            // Single-threaded JS: compare-and-swap is atomic
+            // by construction. Compare on the typed width.
+            let bits = ej_ty_bits(t);
+            let mask = if bits >= 64 {
+                String::from("SA_MASK")
+            } else {
+                format!("{}n", (1i64 << bits) - 1)
+            };
+            format!("{{ const sa_cur = {}; const sa_ok = (sa_cur & {}) === (({}) & {}); if (sa_ok) {} {} = sa_cur; {} }}\n",
+                ej_load_expr(&ej_reg(base), *offset, t), mask,
+                ej_value(ctx, expected), mask,
+                ej_store_stmt(&ej_reg(base), *offset,
+                    &ej_value(ctx, new_value), &Some(t)),
+                ej_reg(dst), ok_stmt)
+        }
+        Atomic_rmw { dst, base, offset, value, rmw_op,
+                     ordering: _, ty } => {
+            let t = match ty {
+                Some(t) => *t,
+                None => sa_types::PrimType::U64,
+            };
+            let cur = ej_load_expr(&ej_reg(base), *offset, t);
+            let v = ej_value(ctx, value);
+            // Normalise the operand to the atomic width
+            // before combining (interp norm / wasm
+            // normalize_atomic): mask, then sign-extend
+            // I8/I16/I32. Without this min/max compare the
+            // raw operand (200 as i8 is -56, 300 as u8 is
+            // 44) and select/store the wrong side.
+            let bits = ej_ty_bits(t);
+            let norm = match t {
+                sa_types::PrimType::I8
+                | sa_types::PrimType::I16
+                | sa_types::PrimType::I32 => format!(
+                    "sa_sext({}, {})", v, bits),
+                _ if bits >= 64 => format!("({} & SA_MASK)", v),
+                _ => format!("({} & {}n)", v, (1i64 << bits) - 1),
+            };
+            use sa_base::sa_types::AtomicRmwOp::*;
+            let newv = match rmw_op {
+                Rmw_add => String::from("((sa_cur + sa_v) & SA_MASK)"),
+                Rmw_sub => String::from("((sa_cur - sa_v) & SA_MASK)"),
+                Rmw_and => String::from("(sa_cur & sa_v)"),
+                Rmw_or => String::from("(sa_cur | sa_v)"),
+                Rmw_xor => String::from("(sa_cur ^ sa_v)"),
+                Rmw_xchg => String::from("(sa_v)"),
+                Rmw_min => String::from(
+                    "(SA_S64(sa_cur) < SA_S64(sa_v) ? sa_cur : sa_v)"),
+                Rmw_max => String::from(
+                    "(SA_S64(sa_cur) > SA_S64(sa_v) ? sa_cur : sa_v)"),
+                Rmw_umin => String::from(
+                    "((sa_cur & SA_MASK) < (sa_v & SA_MASK) ? sa_cur : sa_v)"),
+                Rmw_umax => String::from(
+                    "((sa_cur & SA_MASK) > (sa_v & SA_MASK) ? sa_cur : sa_v)"),
+            };
+            format!(
+                "{{ const sa_cur = {}; const sa_v = {}; {} {} = sa_cur; }}\n",
+                cur, norm,
+                ej_store_stmt(&ej_reg(base), *offset, &newv, &Some(t)),
+                ej_reg(dst))
+        }
+        Fence(_) => String::from(sa_base::__INTERN_2355),
+        Borrow { dst, src, mut_: _ } => format!(
+            "{} = {};\n", ej_reg(dst),
+            match ej_lookup(&ctx.const_off, src) {
+                Some(off) => format!("{}n", off),
+                None => ej_reg(src),
+            }),
+        Move_inst(_) | Release(_) | Transfer { .. } =>
+            String::from(sa_base::__INTERN_2355),
+        Assign { dst, src } => format!(
+            "{} = {};\n", ej_reg(dst), ej_value(ctx, src)),
+        Op { dst, op, a, b, c, target_ty: target_ty_code } => { let target_ty_owned = sa_base::syntax::prim_ty_of_code(*target_ty_code); let target_ty = &target_ty_owned;
+            if ej_is_v128_op(*op) {
+                return Ok(format!("{} = {};\n", ej_reg(dst),
+                    ej_v128_op_expr(ctx, *op, a, b, c,
+                                    target_ty)?));
+            }
+            let ae = ej_value(ctx, a);
+            let be = match b {
+                Some(x) => ej_value(ctx, x),
+                None => String::from(sa_base::__INTERN_2176),
+            };
+            let ce = match c {
+                Some(x) => ej_value(ctx, x),
+                None => String::from(sa_base::__INTERN_2176),
+            };
+            if *op == syntax::OpKind::Op_bitcast {
+                if let syntax::Value::Reg(r__id) = a { let r = sa_base::syntax::name_str(*r__id); 
+                    if ctx.f32_regs.contains(&String::from(r)) {
+                        return Ok(format!(
+                            "{} = sa_bits32(sa_f64({}));\n",
+                            ej_reg(dst), ae));
+                    }
+                }
+            }
+            format!("{} = {};\n", ej_reg(dst),
+                ej_op_expr(*op, &ae, &be, &ce, target_ty)?)
+        }
+        Ptr_add { dst, base, off } => format!(
+            "{} = (({} + {}) & SA_MASK);\n", ej_reg(dst),
+            ej_reg(base), ej_value(ctx, off)),
+        Jmp(l) => format!("{}\n", pc_of(l)),
+        Br { cond, then_label, else_label } => format!(
+            "if ({} !== 0n) {{ {} }} else {{ {} }}\n",
+            ej_reg(cond), pc_of(then_label), pc_of(else_label)),
+        Br_null { reg, null_label, notnull_label } => format!(
+            "if ({} === 0n) {{ {} }} else {{ {} }}\n",
+            ej_reg(reg), pc_of(null_label), pc_of(notnull_label)),
+        Call { dst, func, args } => {
+            let (call, fallible, is_void) =
+                ej_call_expr(ctx, m, func, args)?;
+            match dst {
+                Some(d) => {
+                    if fallible {
+                        format!("{{ const sa_r = {}; {}__status = sa_r[0]; {} = sa_r[1]; }}\n",
+                            call, ej_reg(d), ej_reg(d))
+                    } else if is_void {
+                        format!("{}; {} = 0n;\n", call, ej_reg(d))
+                    } else {
+                        format!("{} = {};\n", ej_reg(d), call)
+                    }
+                }
+                None => format!("{};\n", call),
+            }
+        }
+        Call_indirect { dst, fn_, args, carried_sig: _ } => {
+            let mut argv: Vec<String> = Vec::new();
+            let mut i: usize = 0;
+            while i < args.len() {
+                argv.push(ej_value(ctx, &args[i].aval));
+                i += 1;
+            }
+            let call = format!(
+                "sa_call_indirect({}, [{}])",
+                ej_value(ctx, fn_), argv.join(sa_base::__INTERN_92));
+            match dst {
+                Some(d) => format!("{} = {};\n", ej_reg(d), call),
+                None => format!("{};\n", call),
+            }
+        }
+        Try_op { dst, src } => {
+            if s.return_fallible {
+                format!("if ({}__status !== 0n) {{ return [{}__status, 0n]; }} {} = {};\n",
+                    ej_reg(src), ej_reg(src),
+                    ej_reg(dst), ej_reg(src))
+            } else if s.return_ty == sa_types::PrimType::Void {
+                format!("if ({}__status !== 0n) {{ return 0n; }} {} = {};\n",
+                    ej_reg(src), ej_reg(dst), ej_reg(src))
+            } else {
+                format!("if ({}__status !== 0n) {{ return {}__status; }} {} = {};\n",
+                    ej_reg(src), ej_reg(src), ej_reg(dst), ej_reg(src))
+            }
+        }
+        Try_bare(src) => {
+            if s.return_fallible {
+                format!("if ({}__status !== 0n) {{ return [{}__status, 0n]; }}\n",
+                    ej_reg(src), ej_reg(src))
+            } else if s.return_ty == sa_types::PrimType::Void {
+                format!("if ({}__status !== 0n) {{ return 0n; }}\n",
+                    ej_reg(src))
+            } else {
+                format!("if ({}__status !== 0n) {{ return {}__status; }}\n",
+                    ej_reg(src), ej_reg(src))
+            }
+        }
+        // interp/WASM: fallible -> (status 1, 0); plain
+        // non-void -> value 1 (was [0,0]/0: error lost)
+        Early_return => {
+            if s.return_fallible {
+                String::from("return [1n, 0n];\n")
+            } else if s.return_ty == sa_types::PrimType::Void {
+                String::from(sa_base::__INTERN_1790)
+            } else {
+                String::from("return 1n;\n")
+            }
+        }
+        Panic(code) => format!("sa_panic({});\n", ej_value(ctx, code)),
+        Panic_msg { code, msg, len } => {
+            // msg is a memory ptr + len; decode at runtime.
+            let msg_e = match msg {
+                Some(v) => ej_value(ctx, v),
+                None => String::from(sa_base::__INTERN_2176),
+            };
+            let len_e = match len {
+                Some(v) => ej_value(ctx, v),
+                None => String::from("-1n"),
+            };
+            format!("sa_panic_msg({}, {}, {});\n",
+                ej_value(ctx, code), msg_e, len_e)
+        }
+        Return(v) => ej_return_stmt(s, ctx, v),
+        Raw_cast { dst, src } | Assume_safe { dst, src }
+        | Assume_borrow { dst, src, mut_: _ } => format!(
+            "{} = {};\n", ej_reg(dst), ej_reg(src)),
+        Assert_pred { reg, op, bound } => {
+            let cmp = match op.as_str() {
+                sa_base::__INTERN_2030 => "<",
+                sa_base::__INTERN_1874 => sa_base::__INTERN_1932,
+                sa_base::__INTERN_2027 => ">",
+                sa_base::__INTERN_1943 => sa_base::__INTERN_2014,
+                sa_base::__INTERN_1656 => "===",
+                _ => "!==",
+            };
+            format!("if (!(SA_S64({}) {} SA_S64({}))) sa_panic_user(63n, \"assert_pred {} {} failed\");\n",
+                ej_reg(reg), cmp, ej_value(ctx, bound),
+                ej_sanitize(reg), ej_sanitize(op))
+        }
+        Assume_cap { .. } | Assert_cap { .. }
+        | Register_contract { .. } | Assume_pred { .. }
+        | Handle_fails { .. } =>
+            String::from(sa_base::__INTERN_2355),
+        Memcpy { dst, src, n } => format!(
+            "sa_memcpy({}, {}, {});\n",
+            ej_value(ctx, dst), ej_value(ctx, src), ej_value(ctx, n)),
+        Memset { dst, val_byte, n } => format!(
+            "sa_memset({}, {}, {});\n",
+            ej_value(ctx, dst), ej_value(ctx, val_byte),
+            ej_value(ctx, n)),
+        Memmove { dst, src, n } => format!(
+            "sa_memmove({}, {}, {});\n",
+            ej_value(ctx, dst), ej_value(ctx, src), ej_value(ctx, n)),
+        Rdtsc(dst) => format!(
+            "{} = BigInt(Math.floor(performance.now() * 1000000));\n",
+            ej_reg(dst)),
+        Label(_) => String::from(sa_base::__INTERN_2355),
+        Va_op { what, operands: _ } => return Err(format!(
+            "emit_js core: unsupported va op {}", what)),
+        Native(what) => {
+            if what.contains("asm sideeffect \"\"")
+                || what.contains("asm sideeffect \"nop\"") {
+                String::from(sa_base::__INTERN_2355)
+            } else {
+                return Err(format!(
+                    "emit_js core: unsupported native {}", what));
+            }
+        }
+    };
+    Ok(out)
 }
-function sa_x_toml_resolve(root, path) {
-  if (!path) return root;
-  let cur = root;
-  for (const part of path.split(".")) {
-    if (cur.k === 7) {
-      if (!cur.map.has(part)) return undefined;
-      cur = cur.map.get(part);
-    } else if (cur.k === 6) {
-      if (!/^[0-9]+$/.test(part)) return undefined;
-      const i = Number(part);
-      if (i >= cur.v.length) return undefined;
-      cur = cur.v[i];
-    } else return undefined;
-  }
-  return cur;
-}
-function sa_x_doc_typed(v) {
-  if (v === null || v === undefined) return { k: 0, v: null };
-  if (Array.isArray(v))
-    return { k: 6, v: v.map(sa_x_doc_typed) };
-  if (typeof v === "object") {
-    const t = sa_x_toml_table("implicit");
-    for (const [k, x] of Object.entries(v))
-      t.map.set(k, sa_x_doc_typed(x));
-    return t;
-  }
-  if (typeof v === "string") return { k: 1, v: v };
-  if (typeof v === "boolean") return { k: 4, v: v };
-  if (typeof v === "number")
-    return Number.isInteger(v) ? { k: 2, v: BigInt(v) }
-      : { k: 3, v: v };
-  return { k: 0, v: null };
-}
-function sa_x_yaml_valid(text) {
-  if (/^%YAML\s+(?!1\.)/m.test(text)) return false;
-  const lines = text.split("\n");
-  let prevSeq = false;
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#') || line === "---" ||
-        line.startsWith("%")) continue;
-    let depth = 0, inS = false, inD = false;
-    for (let i = 0; i < line.length; i++) {
-      const c = line[i];
-      if (inD) { if (c === "\\") i++; else if (c === "\"") inD = false; }
-      else if (inS) { if (c === "'") inS = false; }
-      else if (c === "\"") inD = true;
-      else if (c === "'") inS = true;
-      else if (c === "[" || c === "{") depth++;
-      else if (c === "]" || c === "}") depth--;
-      if (depth < 0) return false;
-    }
-    if (depth !== 0 || inS || inD) return false;
-    if (/,\s*,/.test(line)) return false;
-    const indent = raw.length - raw.trimStart().length;
-    const isSeq = line.startsWith("- ") || line === "-";
-    if (prevSeq && !isSeq && indent === 1 &&
-        /^[^:\s]+:/.test(line)) return false;
-    if (indent === 0) prevSeq = isSeq;
-  }
-  return true;
-}
-let sa_x_yaml_err = "";
-for (const fam of ["toml", "yaml"]) {
-  SA_X_FNS["sa_" + fam + "_parse"] = (a) => {
-    const text = sa_x_str(a[0], a[1]);
-    if (fam === "toml") {
-      try {
-        const root = sa_x_toml_parse2(text);
-        sa_x_toml_err = "";
-        return sa_x_handle_new({ kind: "doc2", root: root });
-      } catch (e) {
-        sa_x_toml_err = e && e.toml ? e.toml :
-          "toml: syntax error (invalid) at line 1, col 1";
-        return 0n;
-      }
-    }
-    if (!sa_x_yaml_valid(text)) {
-      sa_x_yaml_err = "yaml: syntax error";
-      return 0n;
-    }
-    sa_x_yaml_err = "";
-    return sa_x_handle_new({ kind: "doc2",
-      root: sa_x_doc_typed(sa_x_yaml_parse(text)) });
-  };
-  SA_X_FNS["sa_" + fam + "_new"] = () =>
-    sa_x_handle_new({ kind: "doc2",
-      root: sa_x_toml_table("implicit") });
-  SA_X_FNS["sa_" + fam + "_free"] = (a) => {
-    const e = sa_x_handle(a[0], "doc2") ||
-      sa_x_handle(a[0], "doc");
-    if (!e) return 2n;
-    e.live = false;
-    return 0n;
-  };
-  SA_X_FNS["sa_" + fam + "_last_error"] = (a) => {
-    if (a[0] === 0n || a[1] === 0n) return 1n;
-    const msg = fam === "toml" ? sa_x_toml_err : sa_x_yaml_err;
-    if (!msg) {
-      sa_x_out(a[0], 0n);
-      sa_x_out(a[1], 0n);
-      return 3n;
-    }
-    sa_x_out(a[0], sa_x_alloc_str(msg));
-    sa_x_out(a[1], BigInt(new TextEncoder().encode(msg).length));
-    return 0n;
-  };
-  const lookup = (a) => {
-    const e = sa_x_handle(a[0], "doc2");
-    if (!e) return { code: 2n };
-    const v = sa_x_toml_resolve(e.root, sa_x_str(a[1], a[2]));
-    if (v === undefined) return { code: 3n };
-    return { v: v };
-  };
-  SA_X_FNS["sa_" + fam + "_kind"] = (a) => {
-    if (a[3] !== 0n) sa_x_out32(a[3], 0);
-    const r = lookup(a);
-    if (r.code !== undefined) return r.code;
-    if (a[3] !== 0n) sa_x_out32(a[3], r.v.k);
-    return 0n;
-  };
-  SA_X_FNS["sa_" + fam + "_get_string"] = (a) => {
-    const r = lookup(a);
-    if (r.code !== undefined) return r.code;
-    if (r.v.k !== 1) return 1n;
-    if (a[3] !== 0n) sa_x_out(a[3], sa_x_alloc_str(r.v.v));
-    if (a[4] !== 0n) sa_x_out(a[4],
-      BigInt(new TextEncoder().encode(r.v.v).length));
-    return 0n;
-  };
-  SA_X_FNS["sa_" + fam + "_get_datetime"] = (a) => {
-    const r = lookup(a);
-    if (r.code !== undefined) return r.code;
-    if (r.v.k !== 5) return 1n;
-    if (a[3] !== 0n) sa_x_out(a[3], sa_x_alloc_str(r.v.v));
-    if (a[4] !== 0n) sa_x_out(a[4], BigInt(r.v.v.length));
-    return 0n;
-  };
-  SA_X_FNS["sa_" + fam + "_get_i64"] = (a) => {
-    const r = lookup(a);
-    if (r.code !== undefined) return r.code;
-    if (r.v.k !== 2) return 1n;
-    if (a[3] !== 0n) sa_x_out(a[3], r.v.v & SA_MASK);
-    return 0n;
-  };
-  SA_X_FNS["sa_" + fam + "_get_f64"] = (a) => {
-    const r = lookup(a);
-    if (r.code !== undefined) return r.code;
-    if (r.v.k !== 3 && r.v.k !== 2) return 1n;
-    if (a[3] !== 0n) sa_x_out(a[3],
-      sa_bits(r.v.k === 2 ? Number(r.v.v) : r.v.v));
-    return 0n;
-  };
-  SA_X_FNS["sa_" + fam + "_get_bool"] = (a) => {
-    const r = lookup(a);
-    if (r.code !== undefined) return r.code;
-    if (r.v.k !== 4) return 1n;
-    if (a[3] !== 0n) sa_x_out(a[3], r.v.v ? 1n : 0n);
-    return 0n;
-  };
-  SA_X_FNS["sa_" + fam + "_array_len"] = (a) => {
-    const r = lookup(a);
-    if (r.code !== undefined) return r.code;
-    if (r.v.k !== 6) return 1n;
-    if (a[3] !== 0n) sa_x_out(a[3], BigInt(r.v.v.length));
-    return 0n;
-  };
-  SA_X_FNS["sa_" + fam + "_table_len"] = (a) => {
-    const r = lookup(a);
-    if (r.code !== undefined) return r.code;
-    if (r.v.k !== 7) return 1n;
-    if (a[3] !== 0n) sa_x_out(a[3], BigInt(r.v.map.size));
-    return 0n;
-  };
-  SA_X_FNS["sa_" + fam + "_array_get_string"] = (a) => {
-    const r = lookup(a);
-    if (r.code !== undefined) return r.code;
-    if (r.v.k !== 6) return 1n;
-    const i = sa_x_n(a[3]);
-    if (i < 0 || i >= r.v.v.length) return 3n;
-    const el = r.v.v[i];
-    if (el.k !== 1) return 1n;
-    if (a[4] !== 0n) sa_x_out(a[4], sa_x_alloc_str(el.v));
-    if (a[5] !== 0n) sa_x_out(a[5],
-      BigInt(new TextEncoder().encode(el.v).length));
-    return 0n;
-  };
-  SA_X_FNS["sa_" + fam + "_array_get_i64"] = (a) => {
-    const r = lookup(a);
-    if (r.code !== undefined) return r.code;
-    if (r.v.k !== 6) return 1n;
-    const i = sa_x_n(a[3]);
-    if (i < 0 || i >= r.v.v.length) return 3n;
-    const el = r.v.v[i];
-    if (el.k !== 2) return 1n;
-    if (a[4] !== 0n) sa_x_out(a[4], el.v & SA_MASK);
-    return 0n;
-  };
-  SA_X_FNS["sa_" + fam + "_table_key_at"] = (a) => {
-    const r = lookup(a);
-    if (r.code !== undefined) return r.code;
-    if (r.v.k !== 7) return 1n;
-    const keys = Array.from(r.v.map.keys());
-    const i = sa_x_n(a[3]);
-    if (i < 0 || i >= keys.length) return 3n;
-    if (a[4] !== 0n) sa_x_out(a[4], sa_x_alloc_str(keys[i]));
-    if (a[5] !== 0n) sa_x_out(a[5], BigInt(keys[i].length));
-    return 0n;
-  };
-}
-// cookie validation
-sa_x_def(["sa_cookie_parse_set_cookie"], (a) => {
-  const bytes = sa_x_bytes(a[0], a[1]);
-  const s = new TextDecoder().decode(bytes);
-  if (!s) return 0n;
-  for (const b of bytes)
-    if (b < 0x20 || b === 0x7f) return 0n;
-  const parts = s.split(";").map((x) => x.trim());
-  const eq = (parts[0] || "").indexOf("=");
-  if (eq <= 0) return 0n;
-  const name = parts[0].slice(0, eq).trim();
-  let value = parts[0].slice(eq + 1).trim();
-  if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name))
-    return 0n;
-  if (value.startsWith("\"")) {
-    if (value.length < 2 || !value.endsWith("\"")) return 0n;
-    value = value.slice(1, -1);
-  }
-  const cookie = { kind: "cookie", name: name, value: value,
-    domain: "", path: "", max_age: -1, host_only: 1 };
-  for (const p of parts.slice(1)) {
-    const i = p.indexOf("=");
-    const k = (i >= 0 ? p.slice(0, i) : p).trim().toLowerCase();
-    const v = i >= 0 ? p.slice(i + 1).trim() : "";
-    if (k === "domain") { cookie.domain = v; cookie.host_only = 0; }
-    else if (k === "path") cookie.path = v;
-    else if (k === "max-age") cookie.max_age = Number(v);
-  }
-  return sa_x_handle_new(cookie);
-});
-// json stream/scanner (interp token kinds)
-function sa_x_json_scan(text, start, ended) {
-  const n = text.length;
-  let i = start;
-  while (i < n && " \t\n\r,:".includes(text[i])) i++;
-  if (i >= n)
-    return ended ? { kind: 15, slice: null, pos: n, st: 0 }
-      : { kind: 100, slice: null, pos: n, st: 1 };
-  const c = text[i];
-  const lit = (word, kind) => {
-    if (i + word.length > n)
-      return ended ? { kind: -1, st: 2 } : { kind: 100, st: 1 };
-    if (text.slice(i, i + word.length) === word)
-      return { kind: kind, slice: null,
-        pos: i + word.length, st: 0 };
-    return { kind: -1, st: 2 };
-  };
-  if (c === "{") return { kind: 0, slice: null, pos: i + 1, st: 0 };
-  if (c === "}") return { kind: 1, slice: null, pos: i + 1, st: 0 };
-  if (c === "[") return { kind: 2, slice: null, pos: i + 1, st: 0 };
-  if (c === "]") return { kind: 3, slice: null, pos: i + 1, st: 0 };
-  if (c === "t") return lit("true", 4);
-  if (c === "f") return lit("false", 5);
-  if (c === "n") return lit("null", 6);
-  if (c === "\"") {
-    let j = i + 1;
-    for (;;) {
-      if (j >= n)
-        return ended ? { kind: -1, st: 2 }
-          : { kind: 100, st: 1 };
-      if (text[j] === "\\") { j += 2; continue; }
-      if (text[j] === "\"") break;
-      if (text[j] < " ") return { kind: -1, st: 2 };
-      j++;
-    }
-    let decoded;
-    try { decoded = JSON.parse(text.slice(i, j + 1)); }
-    catch (e) { return { kind: -1, st: 2 }; }
-    return { kind: 9, slice: decoded, pos: j + 1, st: 0 };
-  }
-  if (c === "-" || (c >= "0" && c <= "9")) {
-    const m = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?/
-      .exec(text.slice(i));
-    if (!m) {
-      const tail = text.slice(i);
-      if (!ended && /^-?\d*\.?\d*[eE][+-]?$/.test(tail))
-        return { kind: 100, st: 1 };
-      return { kind: -1, st: 2 };
-    }
-    const end = i + m[0].length;
-    if (end < n && /[0-9.eE+-]/.test(text[end])) {
-      if (!ended && end >= n - 1) return { kind: 100, st: 1 };
-      return { kind: -1, st: 2 };
-    }
-    if (end >= n && !ended) return { kind: 100, st: 1 };
-    return { kind: 7, slice: m[0], pos: end, st: 0 };
-  }
-  return { kind: -1, st: 2 };
-}
-sa_x_def(["sa_json_stream_new"], (a) => {
-  if (a[0] === 0n && sa_x_n(a[1]) > 0) return 0n;
-  return sa_x_handle_new({ kind: "json_stream2",
-    text: sa_x_str(a[0], a[1]), pos: 0, slice: null });
-});
-sa_x_def(["sa_json_stream_next"], (a) => {
-  const e = sa_x_handle(a[0], "json_stream2");
-  if (!e) return 4294967295n;
-  const r = sa_x_json_scan(e.text, e.pos, true);
-  if (r.st !== 0) return 4294967295n;
-  e.pos = r.pos;
-  e.slice = r.slice;
-  return BigInt(r.kind);
-});
-sa_x_def(["sa_json_stream_get_slice_len"], (a) => {
-  const e = sa_x_handle(a[0], "json_stream2");
-  return e && e.slice !== null
-    ? BigInt(new TextEncoder().encode(e.slice).length) : 0n;
-});
-sa_x_def(["sa_json_stream_get_slice",
-    "sa_json_stream_get_slice_ptr"], (a) => {
-  const e = sa_x_handle(a[0], "json_stream2");
-  return e && e.slice !== null ? sa_x_alloc_str(e.slice) : 0n;
-});
-sa_x_def(["sa_json_stream_free"], (a) => {
-  const e = sa_x_handle(a[0], "json_stream2") ||
-    sa_x_handle(a[0], "json_stream");
-  if (!e) return 2n;
-  e.live = false;
-  return 0n;
-});
-sa_x_def(["sa_json_scanner_new"], (a) => {
-  if (a[0] === 0n) return 1n;
-  sa_x_out(a[0], 0n);
-  sa_x_out(a[0], sa_x_handle_new({ kind: "json_scanner2",
-    text: "", pos: 0, slice: null, ended: false }));
-  return 0n;
-});
-sa_x_def(["sa_json_scanner_feed"], (a) => {
-  const e = sa_x_handle(a[0], "json_scanner2");
-  if (!e) return 2n;
-  if (e.ended) return 1n;
-  if (sa_x_n(a[2]) > 0 && a[1] === 0n) return 1n;
-  e.text += sa_x_str(a[1], a[2]);
-  return 0n;
-});
-sa_x_def(["sa_json_scanner_end_input"], (a) => {
-  const e = sa_x_handle(a[0], "json_scanner2");
-  if (!e) return 2n;
-  e.ended = true;
-  return 0n;
-});
-sa_x_def(["sa_json_scanner_next"], (a) => {
-  if (a[1] === 0n) return 1n;
-  sa_x_out32(a[1], 4294967295);
-  sa_x_out(a[1] + 8n, 0n);
-  sa_x_out(a[1] + 16n, 0n);
-  const e = sa_x_handle(a[0], "json_scanner2");
-  if (!e) return 2n;
-  const r = sa_x_json_scan(e.text, e.pos, e.ended);
-  if (r.st === 1) return 9n;
-  if (r.st === 2) return 1n;
-  e.pos = r.pos;
-  e.slice = r.slice;
-  sa_x_out32(a[1], r.kind);
-  if (r.slice !== null) {
-    sa_x_out(a[1] + 8n, sa_x_alloc_str(r.slice));
-    sa_x_out(a[1] + 16n,
-      BigInt(new TextEncoder().encode(r.slice).length));
-  }
-  return 0n;
-});
-sa_x_def(["sa_json_scanner_free"], (a) => {
-  const e = sa_x_handle(a[0], "json_scanner2") ||
-    sa_x_handle(a[0], "json_scanner");
-  if (!e) return 2n;
-  e.live = false;
-  return 0n;
-});
 
-// ---- ML-KEM-768 (FIPS 203) ----
-const SA_MLK_Q = 3329;
-function sa_x_mlk_hash(algo, parts, outLen) {
-  const crypto = sa_x_mod("crypto");
-  const h = outLen ? crypto.createHash(algo,
-    { outputLength: outLen }) : crypto.createHash(algo);
-  for (const p of parts) h.update(Buffer.from(p));
-  return new Uint8Array(h.digest());
-}
-function sa_x_mlk_bitrev7(i) {
-  let r = 0;
-  for (let j = 0; j < 7; j++) r = (r << 1) | ((i >> j) & 1);
-  return r;
-}
-const SA_MLK_ZETAS = [];
-for (let i = 0; i < 128; i++) {
-  let z = 1;
-  for (let j = 0; j < sa_x_mlk_bitrev7(i); j++)
-    z = z * 17 % SA_MLK_Q;
-  SA_MLK_ZETAS.push(z);
-}
-function sa_x_mlk_ntt(f) {
-  const a = Array.from(f);
-  let k = 1;
-  for (let len = 128; len >= 2; len >>= 1) {
-    for (let start = 0; start < 256; start += 2 * len) {
-      const zeta = SA_MLK_ZETAS[k++];
-      for (let j = start; j < start + len; j++) {
-        const t = zeta * a[j + len] % SA_MLK_Q;
-        a[j + len] = (a[j] - t) % SA_MLK_Q;
-        if (a[j + len] < 0) a[j + len] += SA_MLK_Q;
-        a[j] = (a[j] + t) % SA_MLK_Q;
-      }
+pub fn ej_push_chunk(text: &str, shard: i64, lo: usize, hi: usize,
+                 out: &mut Vec<EjChunk>) {
+    let slice = &text[lo..hi];
+    if slice.trim().is_empty() {
+        return;
     }
-  }
-  return a;
+    let mut chunk = EjChunk {
+        shard: shard,
+        text: slice.to_string(),
+        quoted: Vec::new(),
+        defined: Vec::new(),
+        refs: Vec::new(),
+    };
+    ej_chunk_meta(&mut chunk);
+    out.push(chunk);
 }
-function sa_x_mlk_intt(f) {
-  const a = Array.from(f);
-  let k = 127;
-  for (let len = 2; len <= 128; len <<= 1) {
-    for (let start = 0; start < 256; start += 2 * len) {
-      const zeta = SA_MLK_ZETAS[k--];
-      for (let j = start; j < start + len; j++) {
-        const t = a[j];
-        a[j] = (t + a[j + len]) % SA_MLK_Q;
-        a[j + len] = zeta * ((a[j + len] - t) % SA_MLK_Q) %
-          SA_MLK_Q;
-        if (a[j + len] < 0) a[j + len] += SA_MLK_Q;
-      }
+
+pub fn ej_emit_function(ctx0: &EjCtx, m: &syntax::Module,
+                    s: &syntax::FuncSig) -> Result<String, String> {
+    let (lo, hi) = syntax::func_range(m, s);
+    let mut ctx_owned = ctx0.clone();
+    {
+        let mut i = lo;
+        while i < hi && i < m.insts.len() as i64 {
+            match &m.insts[i as usize].body {
+                syntax::Body::Call { dst, func, .. } => {
+                    if let Some(d) = dst {
+                        if let Some(cs) = ej_find_sig(m, func) {
+                            if cs.return_fallible
+                                && !ctx_owned.fallible_regs
+                                    .contains(d) {
+                                ctx_owned.fallible_regs
+                                    .push(d.clone());
+                            }
+                        }
+                    }
+                }
+                syntax::Body::Assign { dst, src } => {
+                    if let syntax::Value::Reg(r__id) = src { let r = sa_base::syntax::name_str(*r__id); 
+                        if ctx_owned.fallible_regs.contains(&String::from(r))
+                            && !ctx_owned.fallible_regs
+                                .contains(dst) {
+                            ctx_owned.fallible_regs
+                                .push(dst.clone());
+                        }
+                        if ctx_owned.f32_regs.contains(&String::from(r))
+                            && !ctx_owned.f32_regs.contains(dst) {
+                            ctx_owned.f32_regs.push(dst.clone());
+                        }
+                    }
+                }
+                syntax::Body::Op { dst, target_ty, .. } => {
+                    if *target_ty == 10
+                        && !ctx_owned.f32_regs.contains(dst) {
+                        ctx_owned.f32_regs.push(dst.clone());
+                    }
+                }
+                syntax::Body::Load { dst, ty, .. } => {
+                    if *ty == sa_types::PrimType::F32
+                        && !ctx_owned.f32_regs.contains(dst) {
+                        ctx_owned.f32_regs.push(dst.clone());
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
     }
-  }
-  const inv128 = 3303; // 128^-1 mod 3329
-  return a.map((x) => x * inv128 % SA_MLK_Q);
-}
-function sa_x_mlk_mul_ntt(f, g) {
-  const h = new Array(256);
-  for (let i = 0; i < 128; i++) {
-    let zeta = 1;
-    for (let e = 0; e < 2 * sa_x_mlk_bitrev7(i) + 1; e++)
-      zeta = zeta * 17 % SA_MLK_Q;
-    const a0 = f[2 * i], a1 = f[2 * i + 1];
-    const b0 = g[2 * i], b1 = g[2 * i + 1];
-    h[2 * i] = (a0 * b0 + a1 * b1 % SA_MLK_Q * zeta) % SA_MLK_Q;
-    h[2 * i + 1] = (a0 * b1 + a1 * b0) % SA_MLK_Q;
-  }
-  return h;
-}
-function sa_x_mlk_add(a, b) {
-  return a.map((x, i) => (x + b[i]) % SA_MLK_Q);
-}
-function sa_x_mlk_sub(a, b) {
-  return a.map((x, i) => (x - b[i] + SA_MLK_Q) % SA_MLK_Q);
-}
-function sa_x_mlk_sample_ntt(rho, i, j) {
-  const crypto = sa_x_mod("crypto");
-  const h = crypto.createHash("shake128",
-    { outputLength: 1008 });
-  h.update(Buffer.from(rho));
-  h.update(Buffer.from([j, i]));
-  const buf = h.digest();
-  const a = [];
-  let pos = 0;
-  while (a.length < 256 && pos + 3 <= buf.length) {
-    const d1 = buf[pos] + 256 * (buf[pos + 1] & 0x0f);
-    const d2 = (buf[pos + 1] >> 4) + 16 * buf[pos + 2];
-    pos += 3;
-    if (d1 < SA_MLK_Q) a.push(d1);
-    if (d2 < SA_MLK_Q && a.length < 256) a.push(d2);
-  }
-  return a;
-}
-function sa_x_mlk_cbd(eta, seed, nonce) {
-  const bytes = sa_x_mlk_hash("shake256",
-    [seed, new Uint8Array([nonce])], 64 * eta);
-  const a = new Array(256);
-  const bit = (idx) => (bytes[idx >> 3] >> (idx & 7)) & 1;
-  for (let i = 0; i < 256; i++) {
-    let x = 0, y = 0;
-    for (let j = 0; j < eta; j++) {
-      x += bit(2 * i * eta + j);
-      y += bit(2 * i * eta + eta + j);
+    let ctx = &ctx_owned;
+    // Split into label blocks for the pc dispatch loop (JS has
+    // no goto; SA CFG is arbitrary). Block 0 is the entry chunk
+    // before/at the first label.
+    let mut labels: Vec<(String, i64)> = Vec::new();
+    let mut blocks: Vec<Vec<i64>> = Vec::new();
+    let mut cur: Vec<i64> = Vec::new();
+    let mut idx = lo;
+    while idx < hi && idx < m.insts.len() as i64 {
+        if let syntax::Body::Label(l) = &m.insts[idx as usize].body {
+            if !cur.is_empty() || !blocks.is_empty() {
+                blocks.push(cur);
+                cur = Vec::new();
+            }
+            labels.push((l.clone(), blocks.len() as i64));
+        }
+        cur.push(idx);
+        idx += 1;
     }
-    a[i] = (x - y + SA_MLK_Q) % SA_MLK_Q;
-  }
-  return a;
+    blocks.push(cur);
+    let mut params = String::new();
+    let mut i: usize = 0;
+    while i < s.params.len() {
+        if i > 0 { params.push_str(sa_base::__INTERN_92); }
+        params.push_str(&ej_reg(&s.params[i].pname));
+        i += 1;
+    }
+    let mut out = format!("function {}({}) {{\n",
+        ej_fn_name(&s.fname), params);
+    i = 0;
+    while i < s.params.len() {
+        out.push_str(&format!("let {}__status = 0n;\n",
+            ej_reg(&s.params[i].pname)));
+        i += 1;
+    }
+    let regs = ej_collect_regs(m, lo, hi, s);
+    i = 0;
+    while i < regs.len() {
+        out.push_str(&format!("let {} = 0n, {}__status = 0n;\n",
+            regs[i], regs[i]));
+        i += 1;
+    }
+    out.push_str("let pc = 0;\nfor (;;) { switch (pc) {\n");
+    let mut bi: usize = 0;
+    while bi < blocks.len() {
+        out.push_str(&format!("case {}: {{\n", bi));
+        let mut j: usize = 0;
+        while j < blocks[bi].len() {
+            let ii = blocks[bi][j];
+            out.push_str(&ej_inst(ctx, m, s,
+                &m.insts[ii as usize].body, &labels)?);
+            j += 1;
+        }
+        if bi + 1 < blocks.len() {
+            out.push_str(&format!("pc = {}; break;\n", bi + 1));
+        } else if s.return_fallible {
+            out.push_str("return [0n, 0n];\n");
+        } else {
+            out.push_str(sa_base::__INTERN_1790);
+        }
+        out.push_str(sa_base::__INTERN_2402);
+        bi += 1;
+    }
+    out.push_str("default: sa_panic(105n);\n} }\n}\n");
+    Ok(out)
 }
-function sa_x_mlk_encode(polys, d) {
-  const out = [];
-  for (const f of polys) {
-    let acc = 0, bits = 0;
-    for (let i = 0; i < 256; i++) {
-      acc += (f[i] % (1 << d)) << bits;
-      bits += d;
-      while (bits >= 8) {"#;
+
+pub fn ej_split_chunks(text: &str, shard: i64,
+                   out: &mut Vec<EjChunk>) {
+    let b = text.as_bytes();
+    let n = b.len();
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    let mut bd: i64 = 0;
+    let mut pd: i64 = 0;
+    let mut kd: i64 = 0;
+    let mut last: i64 = 0;
+    let mut last_op: u8 = 0;
+    let mut last_word = String::new();
+    while i < n {
+        let c = b[i];
+        if c == 47 && i + 1 < n && b[i + 1] == 47 {
+            while i < n && b[i] != 10 {
+                i += 1;
+            }
+            continue;
+        }
+        if c == 47 && i + 1 < n && b[i + 1] == 42 {
+            i += 2;
+            while i + 1 < n && !(b[i] == 42 && b[i + 1] == 47) {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        if c == 34 || c == 39 {
+            i = ej_skip_string(b, i);
+            last = 1;
+            continue;
+        }
+        if c == 96 {
+            i = ej_skip_template(b, i);
+            last = 1;
+            continue;
+        }
+        if c == 47 && ej_regex_allowed(last, last_op, &last_word) {
+            i = ej_skip_regex(b, i);
+            last = 1;
+            continue;
+        }
+        if ej_is_ident_start(c) {
+            let s0 = i;
+            while i < n && ej_is_ident_char(b[i]) {
+                i += 1;
+            }
+            last_word = text[s0..i].to_string();
+            last = 3;
+            continue;
+        }
+        if c >= 48 && c <= 57 {
+            while i < n && (ej_is_ident_char(b[i]) || b[i] == 46) {
+                i += 1;
+            }
+            last = 1;
+            continue;
+        }
+        if c == 123 {
+            bd += 1;
+        } else if c == 40 {
+            pd += 1;
+        } else if c == 91 {
+            kd += 1;
+        } else if c == 41 {
+            pd -= 1;
+        } else if c == 93 {
+            kd -= 1;
+        } else if c == 125 {
+            bd -= 1;
+            if bd == 0 && pd == 0 && kd == 0 {
+                let mut j = i + 1;
+                while j < n && (b[j] == 32 || b[j] == 9
+                    || b[j] == 13 || b[j] == 10) {
+                    j += 1;
+                }
+                let mut w = String::new();
+                let mut k = j;
+                while k < n && ej_is_ident_char(b[k]) {
+                    w.push(b[k] as char);
+                    k += 1;
+                }
+                if j < n && b[j] == 59 {
+                    ej_push_chunk(text, shard, start, j + 1, out);
+                    start = j + 1;
+                    i = j + 1;
+                    last = 2;
+                    last_op = 59;
+                    continue;
+                }
+                if w == sa_base::__INTERN_2024 || w == "catch" || w == "finally"
+                    || w == sa_base::__INTERN_2096
+                    || (j < n && (b[j] == 46 || b[j] == 40
+                        || b[j] == 91)) {
+                    last = 2;
+                    last_op = 125;
+                    i += 1;
+                    continue;
+                }
+                ej_push_chunk(text, shard, start, i + 1, out);
+                start = i + 1;
+                last = 2;
+                last_op = 125;
+                i += 1;
+                continue;
+            }
+        } else if c == 59 && bd == 0 && pd == 0 && kd == 0 {
+            ej_push_chunk(text, shard, start, i + 1, out);
+            start = i + 1;
+            last = 2;
+            last_op = 59;
+            i += 1;
+            continue;
+        }
+        if c != 32 && c != 9 && c != 13 && c != 10 {
+            last = 2;
+            last_op = c;
+        }
+        i += 1;
+    }
+    if start < n {
+        ej_push_chunk(text, shard, start, n, out);
+    }
+}
+
+pub fn ej_select_runtime(m: &syntax::Module) -> String {
+    let shards: Vec<String> = vec![sa_base::util::expand_t(1414), sa_base::util::expand_t(1415), sa_base::util::expand_t(1416), sa_base::util::expand_t(1417), sa_base::util::expand_t(1418), sa_base::util::expand_t(1419), sa_base::util::expand_t(1420), sa_base::util::expand_t(1421), sa_base::util::expand_t(1422), sa_base::util::expand_t(1423), sa_base::util::expand_t(1424)];
+    let mut chunks: Vec<EjChunk> = Vec::new();
+    let mut si: usize = 0;
+    while si < shards.len() {
+        ej_split_chunks(&shards[si], si as i64, &mut chunks);
+        si += 1;
+    }
+    let used = ej_used_externs(m);
+    let mut sel: Vec<bool> = Vec::new();
+    let mut i: usize = 0;
+    while i < chunks.len() {
+        let c = &chunks[i];
+        let base = c.shard == 0
+            || c.text.contains("SA_X_FNS = {}")
+            || c.text.contains("function sa_extern")
+            || c.text.contains("function sa_x_def");
+        sel.push(base);
+        i += 1;
+    }
+    i = 0;
+    while i < used.len() {
+        let name = &used[i];
+        let fam = name.starts_with("sa_toml_")
+            || name.starts_with("sa_yaml_");
+        let mut j: usize = 0;
+        while j < chunks.len() {
+            if ej_chunk_matches(&chunks[j], name) {
+                sel[j] = true;
+            }
+            if fam && (chunks[j].shard == 4 || chunks[j].shard == 5
+                || chunks[j].shard == 9 || chunks[j].shard == 10)
+                && chunks[j].text.contains("fam")
+                && chunks[j].text.contains("SA_X_FNS") {
+                sel[j] = true;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    // Closure: helpers defined by other chunks, and quoted
+    // extern names a selected chunk looks up in SA_X_FNS
+    // (override wrappers, simd delegates).
+    loop {
+        let mut changed = false;
+        let mut refs: Vec<String> = Vec::new();
+        let mut quoted: Vec<String> = Vec::new();
+        i = 0;
+        while i < chunks.len() {
+            if sel[i] {
+                let mut j: usize = 0;
+                while j < chunks[i].refs.len() {
+                    if !refs.contains(&chunks[i].refs[j]) {
+                        refs.push(chunks[i].refs[j].clone());
+                    }
+                    j += 1;
+                }
+                j = 0;
+                // Shard A is base helpers/probe tables: its quoted
+                // probe keys must not pull guard chunks into
+                // every product.
+                while chunks[i].shard != 0
+                    && j < chunks[i].quoted.len() {
+                    let q = &chunks[i].quoted[j].0;
+                    if (q.starts_with("sa_")
+                        || q.starts_with("ocaml_")
+                        || q.starts_with(sa_base::__INTERN_2041)
+                        || q.starts_with("pthread_"))
+                        && q.contains('_')
+                        && !q.ends_with('_')
+                        && !quoted.contains(q) {
+                        quoted.push(q.clone());
+                    }
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
+        // Names defined by selected chunks, for top-level
+        // mutator chunks (e.g. the loop filling SA_MLK_ZETAS)
+        // that define/register nothing themselves.
+        let mut defined_sel: Vec<String> = Vec::new();
+        i = 0;
+        while i < chunks.len() {
+            if sel[i] {
+                let mut j: usize = 0;
+                while j < chunks[i].defined.len() {
+                    if !defined_sel.contains(&chunks[i].defined[j]) {
+                        defined_sel.push(
+                            chunks[i].defined[j].clone());
+                    }
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
+        i = 0;
+        while i < chunks.len() {
+            if !sel[i] {
+                if chunks[i].defined.is_empty()
+                    && !chunks[i].text.contains("sa_x_def")
+                    && !chunks[i].text.contains("SA_X_FNS[") {
+                    let mut j: usize = 0;
+                    while j < chunks[i].refs.len() {
+                        if defined_sel.contains(&chunks[i].refs[j]) {
+                            sel[i] = true;
+                            changed = true;
+                        }
+                        j += 1;
+                    }
+                }
+                let mut j: usize = 0;
+                while j < chunks[i].defined.len() {
+                    if refs.contains(&chunks[i].defined[j]) {
+                        sel[i] = true;
+                        changed = true;
+                    }
+                    j += 1;
+                }
+                if !sel[i] {
+                    j = 0;
+                    while j < quoted.len() {
+                        if ej_chunk_matches(&chunks[i], &quoted[j]) {
+                            sel[i] = true;
+                            changed = true;
+                            break;
+                        }
+                        j += 1;
+                    }
+                }
+            }
+            i += 1;
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut out = String::new();
+    i = 0;
+    while i < chunks.len() {
+        if sel[i] {
+            out.push_str(&chunks[i].text);
+            out.push_str("\n");
+        }
+        i += 1;
+    }
+    out
+}
+
+pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
+    -> Result<String, String> {
+    // Layout: consts from 1024, 8-aligned; heap after +64 slack.
+    let mut ctx = EjCtx {
+        const_off: Vec::new(),
+        text_off: Vec::new(),
+        fn_idx: Vec::new(),
+        heap_start: 1024,
+        mem_init: 1048576,
+        fallible_regs: Vec::new(),
+        f32_regs: Vec::new(),
+    };
+    let mut off: i64 = 1024;
+    let mut i: usize = 0;
+    while i < m.consts.len() {
+        off = (off + 7) & !7;
+        ctx.const_off.push((m.consts[i].cname.clone(), off));
+        off += ej_const_size(&m.consts[i]);
+        i += 1;
+    }
+    ctx.heap_start = ((off + 64) + 7) & !7;
+    let mut cap: i64 = 1048576;
+    while cap < ctx.heap_start + 65536 { cap *= 2; }
+    ctx.mem_init = cap;
+    // SA_FNS index space: every sig (defined, builtin, extern)
+    // plus undeclared callees, in first-seen order.
+    i = 0;
+    while i < m.sigs.len() {
+        if ej_lookup(&ctx.fn_idx, &m.sigs[i].fname).is_none() {
+            let n = ctx.fn_idx.len() as i64;
+            ctx.fn_idx.push((m.sigs[i].fname.clone(), n));
+        }
+        i += 1;
+    }
+    i = 0;
+    while i < m.insts.len() {
+        if let syntax::Body::Call { func, .. } = &m.insts[i].body {
+            if ej_lookup(&ctx.fn_idx, func).is_none() {
+                let n = ctx.fn_idx.len() as i64;
+                ctx.fn_idx.push((func.clone(), n));
+            }
+        }
+        i += 1;
+    }
+    // Extern v128 cannot cross the JS host boundary
+    // (emit_wasm rejects the same shape); defined
+    // functions may carry v128 params/results.
+    i = 0;
+    while i < m.sigs.len() {
+        let sg = &m.sigs[i];
+        if !syntax::has_body(sg)
+            && !ej_is_builtin_extern(&sg.fname) {
+            let mut bad = sg.return_ty
+                == sa_types::PrimType::V128;
+            let mut j: usize = 0;
+            while j < sg.params.len() {
+                if sg.params[j].pty
+                    == sa_types::PrimType::V128 {
+                    bad = true;
+                }
+                j += 1;
+            }
+            if bad {
+                return Err(format!(
+                    "emit_js core: extern @{} carries v128, not host-callable", sg.fname));
+            }
+        }
+        i += 1;
+    }
+    let mut out = EJ_PRELUDE
+        .replace("SA_MEM_INIT", &format!("{}", ctx.mem_init))
+        .replace("SA_HEAP_START", &format!("{}", ctx.heap_start));
+    if ej_module_uses_v128(m) {
+        out.push_str(EJ_V128_PRELUDE);
+    }
+    out.push_str(
+        "function sa_panic_msg(code, msg, len) {\n\
+         let text = \"panic\";\n\
+         const n = Number(SA_S64(len));\n\
+         if (msg !== 0n && n > 0 && n <= 1073741824) {\n\
+           const p = sa_chk(msg, n);\n\
+           text = new TextDecoder().decode(sa_mem.subarray(p, p + n));\n\
+         } else if (msg !== 0n && n < 0) {\n\
+           let p = Number(msg), e = p;\n\
+           while (e < sa_mem.length && sa_mem[e] !== 0) e++;\n\
+           text = new TextDecoder().decode(sa_mem.subarray(p, e));\n\
+         }\n\
+         sa_panic_user(code, text);\n\
+         }\n");
+    // Extern runtime + per-extern delegates (round13 thread4:
+    // guard/core families in src/44-47; unknown non-ruled
+    // externs stay fatal in the dispatcher).
+    if ej_has_extern(m, &ctx) {
+        // Round15 line4: emit only runtime chunks registering
+        // used externs + helper closure (src/55), not all
+        // ~296KB of shards A-K.
+        out.push_str(&ej_select_runtime(m));
+    }
+    i = 0;
+    while i < ctx.fn_idx.len() {
+        let name = ctx.fn_idx[i].0.clone();
+        let defined = match ej_find_sig(m, &name) {
+            Some(s) => syntax::has_body(s),
+            None => false,
+        };
+        if !defined && !ej_is_builtin_extern(&name) {
+            out.push_str(&ej_extern_def(m, &name));
+        }
+        i += 1;
+    }
+    // Defined functions.
+    i = 0;
+    while i < m.sigs.len() {
+        let s = &m.sigs[i];
+        if syntax::has_body(s) {
+            out.push_str(&ej_emit_function(&ctx, m, s)?);
+        }
+        i += 1;
+    }
+    // SA_FNS table + indirect dispatch. Fallible callees return
+    // [status, value]; indirect callers take the value slot
+    // (C core cast to a plain fn ptr the same way).
+    out.push_str("const SA_FNS = [");
+    i = 0;
+    while i < ctx.fn_idx.len() {
+        if i > 0 { out.push_str(sa_base::__INTERN_92); }
+        let name = &ctx.fn_idx[i].0;
+        let defined = match ej_find_sig(m, name) {
+            Some(s) => syntax::has_body(s),
+            None => false,
+        };
+        if defined {
+            out.push_str(&ej_fn_name(name));
+        } else if ej_is_builtin_extern(name) {
+            out.push_str(ej_builtin_js_name(name));
+        } else {
+            out.push_str(&ej_ext_name(name));
+        }
+        i += 1;
+    }
+    out.push_str("];\n");
+    out.push_str(
+        "function sa_call_indirect(fn, args) {\n\
+         const k = Number(fn & SA_MASK);\n\
+         const f = SA_FNS[k];\n\
+         if (!f) { sa_write_err('error[Runtime]: call_indirect target is not a function pointer\\n'); sa_exit(1); }\n\
+         const r = f(...args);\n\
+         if (Array.isArray(r)) return r[1];\n\
+         return r === undefined ? 0n : r;\n\
+         }\n");
+    // Const init + argv + main.
+    out.push_str("function sa_init_consts() {\n");
+    i = 0;
+    while i < m.consts.len() {
+        out.push_str(&ej_const_init(&ctx, &m.consts[i]));
+        i += 1;
+    }
+    out.push_str(sa_base::__INTERN_2402);
+    out.push_str("sa_init_consts();\nsa_init_argv();\n");
+    let mut has_main = false;
+    if let Some(main_sig) = ej_find_sig(m, sa_base::__INTERN_1458) {
+        if syntax::has_body(main_sig) {
+            has_main = true;
+            let mut margs: Vec<String> = Vec::new();
+            let mut mi: usize = 0;
+            while mi < main_sig.params.len() {
+                margs.push(String::from(sa_base::__INTERN_2176));
+                mi += 1;
+            }
+            let mcall = format!("sa_fn_main({})", margs.join(sa_base::__INTERN_92));
+            if main_sig.return_fallible {
+                out.push_str(&format!(
+                    "{{ const sa_r = {}; sa_exit(Number((sa_r[0] !== 0n ? sa_r[0] : sa_r[1]) & 255n)); }}\n",
+                    mcall));
+            } else if main_sig.return_ty
+                == sa_types::PrimType::Void {
+                out.push_str(&format!("{};\n", mcall));
+            } else {
+                out.push_str(&format!(
+                    "sa_exit(Number({} & 255n));\n", mcall));
+            }
+        }
+    }
+    if !has_main {
+        // Oracle `run` shape for a module with no @main.
+        out.push_str("sa_write_err(\"error[Runtime]: no @main function found\\n\");\nsa_exit(1);\n");
+    }
+    if cjs {
+        out.push_str(
+            "if (typeof module !== \"undefined\" && module.exports) module.exports = { main: typeof sa_fn_main === \"function\" ? sa_fn_main : null };\n");
+    } else {
+        out.push_str(
+            "export const main = typeof sa_fn_main === \"function\" ? sa_fn_main : null;\n");
+    }
+    Ok(out)
+}

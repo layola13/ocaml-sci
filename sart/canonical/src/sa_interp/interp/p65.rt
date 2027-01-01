@@ -23,32 +23,32 @@ impl Interp {
         -> Option<Result<TValue, Flow>> {
         let r = (|| -> Result<TValue, Flow> {
             match name {
-                sa_base::__INTERN_604
-                | sa_base::__INTERN_496 => {
+                sa_base::__INTERN_633
+                | sa_base::__INTERN_520 => {
                     self.r10_sws_upgrade(name, args)
                 }
-                sa_base::__INTERN_739
-                | sa_base::__INTERN_603 => {
+                sa_base::__INTERN_767
+                | sa_base::__INTERN_632 => {
                     self.r10_sws_read(name, args)
                 }
-                sa_base::__INTERN_698
-                | sa_base::__INTERN_564 => {
+                sa_base::__INTERN_728
+                | sa_base::__INTERN_591 => {
                     self.r10_sws_write(name, args)
                 }
-                sa_base::__INTERN_602 => {
+                sa_base::__INTERN_631 => {
                     self.r10_sws_poll(name, args)
                 }
-                sa_base::__INTERN_563 => {
+                sa_base::__INTERN_590 => {
                     self.r10_sws_close(name, args)
                 }
-                sa_base::__INTERN_738
-                | sa_base::__INTERN_601 => {
+                sa_base::__INTERN_766
+                | sa_base::__INTERN_630 => {
                     let h = self.nhc_ai(name, args, 0)?;
                     let sws = R10.lock().sws
                         .remove(&(self.nhc_id, h));
                     match sws {
                         None => Ok(TValue::VInt(
-                            if name.ends_with(sa_base::__INTERN_458) {
+                            if name.ends_with(sa_base::__INTERN_479) {
                                 5
                             } else {
                                 2
@@ -61,10 +61,10 @@ impl Interp {
                         }
                     }
                 }
-                sa_base::__INTERN_1496 => {
+                sa_base::__INTERN_1497 => {
                     self.r10_sreq_peer(name, args)
                 }
-                sa_base::__INTERN_1462 => {
+                sa_base::__INTERN_1465 => {
                     self.r10_sresp_send_file(name, args)
                 }
                 sa_base::__INTERN_28 => {
@@ -83,7 +83,7 @@ impl Interp {
                        args: &Vec<TValue>)
         -> Result<TValue, Flow> {
         let h = self.nhc_ai(name, args, 0)?;
-        let v2 = name.ends_with(sa_base::__INTERN_458);
+        let v2 = name.ends_with(sa_base::__INTERN_479);
         let fail: i64 = if v2 { 5 } else { 2 };
         if self.nhc_null(name, args, 1)? {
             return Ok(TValue::VInt(fail));
@@ -178,7 +178,7 @@ impl Interp {
                     args: &Vec<TValue>)
         -> Result<TValue, Flow> {
         let h = self.nhc_ai(name, args, 0)?;
-        let v2 = name.ends_with(sa_base::__INTERN_458);
+        let v2 = name.ends_with(sa_base::__INTERN_479);
         if self.nhc_null(name, args, 2)?
             || self.nhc_null(name, args, 3)?
             || self.nhc_null(name, args, 4)?
@@ -261,7 +261,7 @@ impl Interp {
                      args: &Vec<TValue>)
         -> Result<TValue, Flow> {
         let h = self.nhc_ai(name, args, 0)?;
-        let v2 = name.ends_with(sa_base::__INTERN_458);
+        let v2 = name.ends_with(sa_base::__INTERN_479);
         let plen = self.nhc_ai(name, args, 3)?;
         if v2 && self.nhc_null(name, args, 4)? {
             return Ok(TValue::VInt(5));

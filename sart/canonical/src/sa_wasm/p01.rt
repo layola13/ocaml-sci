@@ -1,4 +1,4 @@
-// sart round17 line5 regen: app::emit_wasm piece 1/5
+// sart round17 line5 regen: app::emit_wasm piece 1/10
 use super::*;
 use sa_base::sa_types::*;
 use sa_base::syntax::*;
@@ -195,7 +195,7 @@ use std::collections::HashMap;
                     if (m.sigs[si as usize].fkind == FuncKind::External
                         || m.sigs[si as usize].fkind == FuncKind::Exported_decl)
                         && wasm_builtin_kind(&called[c],
-                            m.sigs[si as usize].params.len() as i64) < 0 {
+                            &m.sigs[si as usize]) < 0 {
                         ctx.func_index.insert(called[c].clone(),
                                               ctx.imports.len() as i64);
                         ctx.imports.push(called[c].clone());
@@ -224,8 +224,7 @@ use std::collections::HashMap;
                             if (k == FuncKind::External
                                 || k == FuncKind::Exported_decl)
                                 && wasm_builtin_kind(&fname,
-                                    m.sigs[si as usize].params.len()
-                                        as i64) < 0
+                                    &m.sigs[si as usize]) < 0
                                 && !ctx.func_index.contains_key(&fname) {
                                 ctx.func_index.insert(
                                     fname.clone(),
@@ -266,7 +265,7 @@ use std::collections::HashMap;
         let mut bi2: usize = 0;
         while bi2 < m.sigs.len() {
             let kind = wasm_builtin_kind(&m.sigs[bi2].fname,
-                m.sigs[bi2].params.len() as i64);
+                &m.sigs[bi2]);
             if kind >= 0 && !has_body(&m.sigs[bi2]) {
                 ctx.func_index.insert(m.sigs[bi2].fname.clone(),
                     ctx.table_size + kind);
@@ -340,7 +339,7 @@ use std::collections::HashMap;
 
     pub fn intern_text(ctx: &mut Ctx, v: &Value, addr: &mut i64) {
         match v {
-            Value::Text_lit(t) => {
+            Value::Text_lit(t__id) => { let t = &**t__id; 
                 if ctx.text_addr.contains_key(t) { return; }
                 *addr = (*addr + 7) & !7;
                 while (1024 + ctx.statics.len() as i64) < *addr {
@@ -459,7 +458,7 @@ use std::collections::HashMap;
                 while k < 8 { out.push((bits >> (k * 8)) as u8); k += 1; }
                 convert(out, TY_F64, want);
             }
-            Value::Reg(name) => {
+            Value::Reg(name__id) => { let name = sa_base::syntax::name_str(*name__id); 
                 let idx = add_local(f, name, reg_type(f, name));
                 if (reg_type(f, name) == TY_V128) != (want == TY_V128)
                     && want != 0 {
@@ -470,7 +469,7 @@ use std::collections::HashMap;
                 out.push(0x20); uleb(out, idx as u64);
                 convert(out, reg_type(f, name), want);
             }
-            Value::Const_ref(name) => {
+            Value::Const_ref(name__id) => { let name = sa_base::syntax::name_str(*name__id); 
                 if want == TY_V128 {
                     f.err = String::from(
                         "emit_wasm: @const cannot be a v128 value");
@@ -484,7 +483,7 @@ use std::collections::HashMap;
                 }
                 convert(out, TY_I64, want);
             }
-            Value::Text_lit(t) => {
+            Value::Text_lit(t__id) => { let t = &**t__id; 
                 if want == TY_V128 {
                     f.err = String::from(
                         "emit_wasm: text literal cannot be a v128 value");
@@ -665,7 +664,7 @@ use std::collections::HashMap;
             OpKind::Op_bitcast => {
                 // direction by source reg type; imm = int bits
                 let from = match a {
-                    Value::Reg(n) => reg_type(f, n),
+                    Value::Reg(n__id) => { let n = sa_base::syntax::name_str(*n__id); reg_type(f, n) },
                     Value::Float_lit(_) => TY_F64,
                     _ => TY_I64,
                 };

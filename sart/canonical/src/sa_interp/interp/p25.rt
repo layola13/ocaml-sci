@@ -138,84 +138,84 @@ impl Interp {
                               args: &Vec<TValue>) -> NhcOut {
         match name {
             // ---- crypto (interp.ml 26278-26460) ----
-            sa_base::__INTERN_1728 | sa_base::__INTERN_1608 | sa_base::__INTERN_1634 | sa_base::__INTERN_1337
-            | sa_base::__INTERN_1338 => {
+            sa_base::__INTERN_1728 | sa_base::__INTERN_1608 | sa_base::__INTERN_1634 | sa_base::__INTERN_1346
+            | sa_base::__INTERN_1347 => {
                 return NhcOut::Hit(self.nhc_digest_arm(name, args));
             }
             sa_base::__INTERN_1718 | sa_base::__INTERN_1599 | sa_base::__INTERN_1600 => {
                 return NhcOut::Hit(self.nhc_hmac_arm(name, args));
             }
-            sa_base::__INTERN_972 | sa_base::__INTERN_1325 => {
+            sa_base::__INTERN_994 | sa_base::__INTERN_1334 => {
                 return NhcOut::Hit(self.nhc_hmac_hex_arm(name, args));
             }
-            sa_base::__INTERN_645 => {
+            sa_base::__INTERN_674 => {
                 return NhcOut::Hit(self.nhc_pbkdf2_arm(name, args));
             }
-            sa_base::__INTERN_1158 => {
+            sa_base::__INTERN_1175 => {
                 return NhcOut::Hit(self.nhc_hkdf_arm(name, args));
             }
-            sa_base::__INTERN_1104 => {
+            sa_base::__INTERN_1121 => {
                 return NhcOut::Hit(self.nhc_random_arm(name, args));
             }
-            sa_base::__INTERN_820 => {
+            sa_base::__INTERN_847 => {
                 return NhcOut::Hit(self.nhc_timing_arm(name, args));
             }
-            sa_base::__INTERN_752 => {
+            sa_base::__INTERN_780 => {
                 return NhcOut::Hit(self.nhc_b64url_enc_arm(name, args));
             }
-            sa_base::__INTERN_751 => {
+            sa_base::__INTERN_779 => {
                 return NhcOut::Hit(self.nhc_b64url_dec_arm(name, args));
             }
             // ---- net pure: hash/ws/url (22702-22992) ----
-            sa_base::__INTERN_1176 | sa_base::__INTERN_411
-            | sa_base::__INTERN_646 => {
+            sa_base::__INTERN_1193 | sa_base::__INTERN_430
+            | sa_base::__INTERN_675 => {
                 return NhcOut::Hit(self.nhc_net_hash_arm(name, args));
             }
-            sa_base::__INTERN_1226 => {
+            sa_base::__INTERN_1240 => {
                 return NhcOut::Hit(self.nhc_ws_accept_arm(name, args));
             }
-            sa_base::__INTERN_650 => {
+            sa_base::__INTERN_679 => {
                 return NhcOut::Hit(self.nhc_ws_parse_arm(name, args));
             }
-            sa_base::__INTERN_1481 => {
+            sa_base::__INTERN_1484 => {
                 return NhcOut::Hit(self.nhc_ws_unmask_arm(name, args));
             }
-            sa_base::__INTERN_1184
+            sa_base::__INTERN_1201
             | sa_base::__INTERN_1548 => {
                 return NhcOut::Hit(self.nhc_ws_build_arm(name, args));
             }
-            sa_base::__INTERN_1006 => {
+            sa_base::__INTERN_1028 => {
                 return NhcOut::Hit(self.nhc_url_parse_arm(name, args));
             }
             // ---- ip ascii (24631-24831) ----
-            sa_base::__INTERN_128 | sa_base::__INTERN_129
-            | sa_base::__INTERN_59
-            | sa_base::__INTERN_209 => {
+            sa_base::__INTERN_146 | sa_base::__INTERN_147
+            | sa_base::__INTERN_71
+            | sa_base::__INTERN_229 => {
                 return NhcOut::Hit(self.nhc_ip_parse_arm(name, args));
             }
-            sa_base::__INTERN_223 | sa_base::__INTERN_224
-            | sa_base::__INTERN_92
-            | sa_base::__INTERN_188 => {
+            sa_base::__INTERN_243 | sa_base::__INTERN_244
+            | sa_base::__INTERN_106
+            | sa_base::__INTERN_206 => {
                 return NhcOut::Hit(self.nhc_ip_format_arm(name, args));
             }
             // ---- net error codes (26536-26558) ----
-            sa_base::__INTERN_570 => {
+            sa_base::__INTERN_597 => {
                 return NhcOut::Hit(self.nhc_err_code_arm(name, args, 0));
             }
-            sa_base::__INTERN_410
-            | sa_base::__INTERN_384 => {
+            sa_base::__INTERN_429
+            | sa_base::__INTERN_401 => {
                 return NhcOut::Hit(self.nhc_err_code_arm(name, args, 1));
             }
-            sa_base::__INTERN_472 => {
+            sa_base::__INTERN_496 => {
                 return NhcOut::Hit(self.nhc_err_code_arm(name, args, 2));
             }
-            sa_base::__INTERN_926 => {
+            sa_base::__INTERN_951 => {
                 return NhcOut::Hit(Ok(TValue::VInt(1)));
             }
-            sa_base::__INTERN_882 => {
+            sa_base::__INTERN_907 => {
                 return NhcOut::Hit(self.nhc_err_name_arm(name, args));
             }
-            sa_base::__INTERN_1283 => {
+            sa_base::__INTERN_1294 => {
                 return NhcOut::Hit(self.nhc_hostname_arm(name, args));
             }
             _ => {}
@@ -289,7 +289,7 @@ impl Interp {
         let klen = self.nhc_ai(name, args, 1)?;
         let mlen = self.nhc_ai(name, args, 3)?;
         let cap = self.nhc_ai(name, args, 5)?;
-        let need_len: i64 = if name == sa_base::__INTERN_972 {
+        let need_len: i64 = if name == sa_base::__INTERN_994 {
             40
         } else {
             64
@@ -463,7 +463,7 @@ impl Interp {
             return Ok(TValue::VInt(6));
         }
         let mut data: Vec<u8> = vec![0u8; len as usize];
-        let filled = match std::fs::File::open(sa_base::__INTERN_1302) {
+        let filled = match std::fs::File::open(sa_base::__INTERN_1312) {
             Ok(mut f) => match f.read_exact(&mut data) {
                 Ok(()) => true,
                 Err(_) => false,
@@ -591,8 +591,8 @@ impl Interp {
         let cap = self.nhc_ai(name, args, 3)?;
         self.nhc_store(name, args, 4, PrimType::U64, 0)?;
         let (need_cap, hex_len): (i64, usize) = match name {
-            sa_base::__INTERN_411 => (32, 32),
-            sa_base::__INTERN_646 => (12, 12),
+            sa_base::__INTERN_430 => (32, 32),
+            sa_base::__INTERN_675 => (12, 12),
             _ => (64, 64),
         };
         if cap < need_cap {
@@ -602,7 +602,7 @@ impl Interp {
             Ok(v) => v,
             Err(_) => return Ok(TValue::VInt(6)),
         };
-        let digest = if name == sa_base::__INTERN_411 {
+        let digest = if name == sa_base::__INTERN_430 {
             nhc_md5(&input)
         } else {
             nhc_sha256(&input)
@@ -750,7 +750,7 @@ impl Interp {
 
     pub fn nhc_ws_build_arm(&mut self, name: &str, args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        let is_build = name == sa_base::__INTERN_1184;
+        let is_build = name == sa_base::__INTERN_1201;
         let opcode = (self.nhc_ai(name, args, 0)? & 0x0F) as u8;
         let fin = self.nhc_ai(name, args, 1)? != 0;
         let plen = self.nhc_ai(name, args, 3)?;

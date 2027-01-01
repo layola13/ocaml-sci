@@ -2,6 +2,138 @@
 use super::*;
 use crate::sa_types::*;
 
+pub fn module_key(m: &Module) -> (i64, i64, i64, i64, i64) {
+    // FNV-1a over sig names+entries and const names. O(name bytes),
+    // no allocation; distinct modules with same lens+hash would need
+    // a 64-bit collision to alias (OCaml keyed on physical identity).
+    let mut h: i64 = -3750763034362895579; // 14695981039346656037 as i64
+    let mut i: usize = 0;
+    while i < m.sigs.len() {
+        let bs = m.sigs[i].fname.as_bytes();
+        let mut k: usize = 0;
+        while k < bs.len() {
+            h = (h ^ bs[k] as i64).wrapping_mul(1099511628211);
+            k += 1;
+        }
+        h = (h ^ m.sigs[i].entry).wrapping_mul(1099511628211);
+        i += 1;
+    }
+    let mut j: usize = 0;
+    while j < m.consts.len() {
+        let bs = m.consts[j].cname.as_bytes();
+        let mut k: usize = 0;
+        while k < bs.len() {
+            h = (h ^ bs[k] as i64).wrapping_mul(1099511628211);
+            k += 1;
+        }
+        j += 1;
+    }
+    (module_addr(m), m.sigs.len() as i64, m.consts.len() as i64,
+     m.insts.len() as i64, h)
+}
+
+pub fn build_indexes(m: &Module, key: (i64, i64, i64, i64, i64)) -> ModuleIndexes {
+    let mut sigs: std::collections::HashMap<i64, i64> =
+        std::collections::HashMap::with_capacity(m.sigs.len());
+    let mut entries: Vec<i64> = Vec::new();
+    let mut i: usize = 0;
+    while i < m.sigs.len() {
+        let fid = name_intern(&m.sigs[i].fname);
+        if !sigs.contains_key(&fid) {
+            sigs.insert(fid, i as i64);
+        }
+        entries.push(m.sigs[i].entry);
+        i += 1;
+    }
+    entries.sort();
+    let mut consts: std::collections::HashMap<i64, i64> =
+        std::collections::HashMap::with_capacity(m.consts.len());
+    let mut consts_last: std::collections::HashMap<i64, i64> =
+        std::collections::HashMap::with_capacity(m.consts.len());
+    let mut j: usize = 0;
+    while j < m.consts.len() {
+        let cid = name_intern(&m.consts[j].cname);
+        if !consts.contains_key(&cid) {
+            consts.insert(cid, j as i64);
+        }
+        consts_last.insert(cid, j as i64);
+        j += 1;
+    }
+    ModuleIndexes {
+        sigs, consts, consts_last, entries,
+        key,
+    }
+}
+
+// Phase-entry prime: full key incl. name hash, so address reuse
+// after a dropped module cannot alias the previous indexes.
+pub fn prime_module_indexes(m: &Module) {
+    let key = module_key(m);
+    let mut cache = sig_index_cache.lock();
+    let hit = match &*cache {
+        Some(idx) => idx.key == key,
+        None => false,
+    };
+    if !hit {
+        *cache = Some(build_indexes(m, key));
+    }
+}
+
+// Per-call ensure: O(1) address+lens identity (same live module
+// object through a phase); falls back to prime on mismatch.
+pub fn ensure_module_indexes(m: &Module) {
+    {
+        let cache = sig_index_cache.lock();
+        let hit = match &*cache {
+            Some(idx) => idx.key.0 == module_addr(m)
+                && idx.key.1 == m.sigs.len() as i64
+                && idx.key.2 == m.consts.len() as i64
+                && idx.key.3 == m.insts.len() as i64,
+            None => false,
+        };
+        if hit { return; }
+    }
+    prime_module_indexes(m);
+}
+
+// round13t6: position without cloning the FuncSig; one lock on
+// the primed-cache hit path (ensure+lock was two).
+pub fn find_sig_pos(m: &Module, name: &str) -> Option<usize> {
+    let hit: Option<Option<usize>> = {
+        let cache = sig_index_cache.lock();
+        match &*cache {
+            Some(idx) => {
+                if idx.key.0 == module_addr(m)
+                    && idx.key.1 == m.sigs.len() as i64
+                    && idx.key.2 == m.consts.len() as i64
+                    && idx.key.3 == m.insts.len() as i64
+                {
+                    Some(match match name_lookup(name) { Some(id) => idx.sigs.get(&id), None => None } {
+                        Some(i) => Some(*i as usize),
+                        None => None,
+                    })
+                } else {
+                    None
+                }
+            }
+            None => None,
+        }
+    };
+    match hit {
+        Some(p) => return p,
+        None => {}
+    }
+    prime_module_indexes(m);
+    let cache = sig_index_cache.lock();
+    match &*cache {
+        Some(idx) => match match name_lookup(name) { Some(id) => idx.sigs.get(&id), None => None } {
+            Some(i) => Some(*i as usize),
+            None => None,
+        },
+        None => None,
+    }
+}
+
 pub fn find_sig(m: &Module, name: &str) -> Option<FuncSig> {
     match find_sig_pos(m, name) {
         Some(i) => Some(m.sigs[i].clone()),
@@ -34,7 +166,7 @@ pub fn find_const(m: &Module, name: &str) -> Option<ConstDecl> {
     ensure_module_indexes(m);
     let cache = sig_index_cache.lock();
     match &*cache {
-        Some(idx) => match idx.consts.get(name) {
+        Some(idx) => match match name_lookup(name) { Some(id) => idx.consts.get(&id), None => None } {
             Some(i) => Some(m.consts[*i as usize].clone()),
             None => None,
         },
@@ -45,7 +177,7 @@ pub fn find_const(m: &Module, name: &str) -> Option<ConstDecl> {
 pub fn const_pos_cached(name: &str) -> Option<i64> {
     let cache = sig_index_cache.lock();
     match &*cache {
-        Some(idx) => match idx.consts_last.get(name) {
+        Some(idx) => match match name_lookup(name) { Some(id) => idx.consts_last.get(&id), None => None } {
             Some(i) => Some(*i),
             None => None,
         },
@@ -149,8 +281,8 @@ pub fn string_of_float(f: f64) -> String {
 
 pub fn value_text(v: &Value) -> String {
     match v {
-        Value::Reg(r) => r.clone(),
-        Value::Const_ref(r) => {
+        Value::Reg(r__id) => { let r = crate::syntax::name_str(*r__id); String::from(r) },
+        Value::Const_ref(r__id) => { let r = crate::syntax::name_str(*r__id); 
             let mut out = String::from("&");
             out.push_str(r);
             out
@@ -158,7 +290,7 @@ pub fn value_text(v: &Value) -> String {
         Value::Imm(n) => format!("{}", n),
         Value::Imm_u(n) => format!("{}", n),
         Value::Float_lit(f) => string_of_float(*f),
-        Value::Text_lit(t) => t.clone(),
+        Value::Text_lit(t__id) => { let t = &**t__id; t.clone() },
     }
 }
 

@@ -19,7 +19,7 @@ impl Interp {
         -> Result<TValue, Flow> {
         let iid = self.nhc_id;
         match name {
-            sa_base::__INTERN_1661 => {
+            sa_base::__INTERN_1662 => {
                 if self.dsc_null(name, args, 11)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -248,7 +248,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1471 | sa_base::__INTERN_1761 => {
+            sa_base::__INTERN_1474 | sa_base::__INTERN_1761 => {
                 let h = self.dsc_ai(name, args, 0)?;
                 let state = {
                     let g = DSC.lock();
@@ -261,7 +261,7 @@ impl Interp {
                     None => Ok(TValue::VInt(2)),
                     Some(None) => Ok(TValue::VInt(3)),
                     Some(Some((_, _, msg, det))) => {
-                        let data = if name == sa_base::__INTERN_1471 {
+                        let data = if name == sa_base::__INTERN_1474 {
                             msg
                         } else {
                             det
@@ -498,7 +498,7 @@ impl Interp {
                 Ok(TValue::VInt(0))
             }
             sa_base::__INTERN_1541 | sa_base::__INTERN_1542
-            | sa_base::__INTERN_1603 | sa_base::__INTERN_1169
+            | sa_base::__INTERN_1603 | sa_base::__INTERN_1186
             | sa_base::__INTERN_2088 => {
                 let sid = self.dsc_ai(name, args, 0)?;
                 let index = self.dsc_ai(name, args, 1)?;
@@ -528,7 +528,7 @@ impl Interp {
                         sa_base::__INTERN_1603 => Some(Some(
                             dsc_i64_text(
                                 self.dsc_ai(name, args, 2)?))),
-                        sa_base::__INTERN_1169 => {
+                        sa_base::__INTERN_1186 => {
                             let raw = self.need(name, args, 2)?;
                             Some(Some(dsc_g17(to_float(&raw))))
                         }
@@ -630,13 +630,13 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1382 | sa_base::__INTERN_1981 => {
+            sa_base::__INTERN_1388 | sa_base::__INTERN_1981 => {
                 let h = self.dsc_ai(name, args, 0)?;
                 let count = {
                     let g = DSC.lock();
                     match g.pg_conns.get(&(iid, h)) {
                         Some((c, _)) if c.has_result => {
-                            if name == sa_base::__INTERN_1382 {
+                            if name == sa_base::__INTERN_1388 {
                                 Some(c.rows.len() as i64)
                             } else {
                                 Some(c.fields.len() as i64)
@@ -695,9 +695,9 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_837 | sa_base::__INTERN_1605
+            sa_base::__INTERN_863 | sa_base::__INTERN_1605
             | sa_base::__INTERN_1543 | sa_base::__INTERN_1604
-            | sa_base::__INTERN_1170 | sa_base::__INTERN_2089 => {
+            | sa_base::__INTERN_1187 | sa_base::__INTERN_2089 => {
                 let h = self.dsc_ai(name, args, 0)?;
                 let row = self.dsc_ai(name, args, 1)?;
                 let col = self.dsc_ai(name, args, 2)?;
@@ -724,12 +724,12 @@ impl Interp {
                     Some(None) => return Ok(TValue::VInt(1)),
                     Some(Some(v)) => v,
                 };
-                if name == sa_base::__INTERN_837
+                if name == sa_base::__INTERN_863
                     || name == sa_base::__INTERN_1605 {
                     if self.dsc_null(name, args, 3)? {
                         return Ok(TValue::VInt(1));
                     }
-                    if name == sa_base::__INTERN_837 {
+                    if name == sa_base::__INTERN_863 {
                         self.dsc_store(
                             name, args, 3, PrimType::U32,
                             if cell.is_none() { 1 } else { 0 })?;
@@ -765,7 +765,7 @@ impl Interp {
                         }
                         None => Ok(TValue::VInt(1)),
                     }
-                } else if name == sa_base::__INTERN_1170 {
+                } else if name == sa_base::__INTERN_1187 {
                     let v = if text == b"Infinity".to_vec() {
                         Some(f64::INFINITY)
                     } else if text == b"-Infinity".to_vec() {

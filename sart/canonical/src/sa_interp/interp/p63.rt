@@ -133,7 +133,7 @@ impl Interp {
                 sa_base::__INTERN_1912 => {
                     self.r10_netx_recv(name, args)
                 }
-                sa_base::__INTERN_1167 | sa_base::__INTERN_1980 => {
+                sa_base::__INTERN_1184 | sa_base::__INTERN_1980 => {
                     let reactor =
                         self.nhc_ai(name, args, 0)?;
                     let (init, reactors) = {
@@ -151,7 +151,7 @@ impl Interp {
                         return Ok(TValue::VInt(2));
                     }
                     let (slots, msg_idx, mlen) = if name
-                        == sa_base::__INTERN_1167
+                        == sa_base::__INTERN_1184
                     {
                         (vec![self.nhc_ai(name, args, 1)?],
                          2usize,

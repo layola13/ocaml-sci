@@ -416,9 +416,9 @@ pub fn metadata_json_ext(m: &FsMeta) -> Vec<u8> {
     format!(
         "{{\"createdAtMs\":{},\"isDirectory\":{},\"isFile\":{},\"isSymlink\":{},\"modifiedAtMs\":{},\"accessedAtMs\":{},\"changedAtMs\":{},\"size\":{},\"mode\":{},\"uid\":{},\"gid\":{},\"dev\":{},\"ino\":{},\"nlink\":{},\"rdev\":{},\"blksize\":{},\"blocks\":{}}}",
         ts_ms(m.ctime),
-        if m.is_dir { sa_base::__INTERN_110 } else { sa_base::__INTERN_80 },
-        if m.is_file { sa_base::__INTERN_110 } else { sa_base::__INTERN_80 },
-        if m.is_symlink { sa_base::__INTERN_110 } else { sa_base::__INTERN_80 },
+        if m.is_dir { sa_base::__INTERN_124 } else { sa_base::__INTERN_93 },
+        if m.is_file { sa_base::__INTERN_124 } else { sa_base::__INTERN_93 },
+        if m.is_symlink { sa_base::__INTERN_124 } else { sa_base::__INTERN_93 },
         ts_ms(m.mtime),
         ts_ms(m.atime),
         ts_ms(m.ctime),

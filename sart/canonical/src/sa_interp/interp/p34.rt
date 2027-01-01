@@ -189,10 +189,10 @@ pub fn r8_hpack_static() -> Vec<(Vec<u8>, Vec<u8>)> {
         (sa_base::__INTERN_2267, ""), (sa_base::__INTERN_1831, sa_base::__INTERN_2301),
         (sa_base::__INTERN_1831, sa_base::__INTERN_2360), (sa_base::__INTERN_2068, "/"),
         (sa_base::__INTERN_2068, sa_base::__INTERN_2241), (sa_base::__INTERN_1832, "http"),
-        (sa_base::__INTERN_1832, sa_base::__INTERN_2281), (sa_base::__INTERN_262, "200"),
-        (sa_base::__INTERN_262, "204"), (sa_base::__INTERN_262, "206"),
-        (sa_base::__INTERN_262, "304"), (sa_base::__INTERN_262, "400"),
-        (sa_base::__INTERN_262, "404"), (sa_base::__INTERN_262, "500"),
+        (sa_base::__INTERN_1832, sa_base::__INTERN_2281), (sa_base::__INTERN_284, "200"),
+        (sa_base::__INTERN_284, "204"), (sa_base::__INTERN_284, "206"),
+        (sa_base::__INTERN_284, "304"), (sa_base::__INTERN_284, "400"),
+        (sa_base::__INTERN_284, "404"), (sa_base::__INTERN_284, "500"),
         (sa_base::__INTERN_2126, ""),
         (sa_base::__INTERN_2075, sa_base::__INTERN_2157),
         (sa_base::__INTERN_2076, ""), (sa_base::__INTERN_2151, ""),
@@ -207,12 +207,12 @@ pub fn r8_hpack_static() -> Vec<(Vec<u8>, Vec<u8>)> {
         ("host", ""), (sa_base::__INTERN_2378, ""),
         (sa_base::__INTERN_1978, ""), (sa_base::__INTERN_2158, ""),
         (sa_base::__INTERN_2379, ""), (sa_base::__INTERN_1906, ""),
-        (sa_base::__INTERN_2161, ""), (sa_base::__INTERN_1306, ""), (sa_base::__INTERN_2385, ""),
+        (sa_base::__INTERN_2161, ""), (sa_base::__INTERN_1316, ""), (sa_base::__INTERN_2385, ""),
         (sa_base::__INTERN_2211, ""), (sa_base::__INTERN_1949, ""),
         (sa_base::__INTERN_1907, ""), ("range", ""),
         ("referer", ""), ("refresh", ""), (sa_base::__INTERN_2255, ""),
         (sa_base::__INTERN_1749, ""), (sa_base::__INTERN_2292, ""),
-        (sa_base::__INTERN_1686, ""),
+        (sa_base::__INTERN_1687, ""),
         (sa_base::__INTERN_1983, ""), (sa_base::__INTERN_2297, ""),
         ("vary", ""), ("via", ""), (sa_base::__INTERN_2046, ""),
     ];
@@ -580,7 +580,7 @@ pub fn r8_http2_unpacked_json(buf: &Vec<u8>) -> Vec<u8> {
                 format!("\"headerTableSize\":{}", value)),
             2 => fields.push(format!(
                 "\"enablePush\":{}",
-                if value != 0 { sa_base::__INTERN_110 } else { sa_base::__INTERN_80 })),
+                if value != 0 { sa_base::__INTERN_124 } else { sa_base::__INTERN_93 })),
             3 => fields.push(
                 format!("\"maxConcurrentStreams\":{}", value)),
             4 => fields.push(
@@ -595,7 +595,7 @@ pub fn r8_http2_unpacked_json(buf: &Vec<u8>) -> Vec<u8> {
             }
             8 => fields.push(format!(
                 "\"enableConnectProtocol\":{}",
-                if value != 0 { sa_base::__INTERN_110 } else { sa_base::__INTERN_80 })),
+                if value != 0 { sa_base::__INTERN_124 } else { sa_base::__INTERN_93 })),
             _ => custom.push((id, value)),
         }
         i += 6;

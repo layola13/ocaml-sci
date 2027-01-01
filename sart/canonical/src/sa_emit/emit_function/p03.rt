@@ -106,10 +106,10 @@ pub fn transfer(pre: &mut Pre, m: &Module, opts: &EmitOpts,
             let f = func.clone();
             let (_fa, _rt, _l, preserve) = callee_info(pre, m, opts, &f);
             let dst_bit = match dst { Some(d) => bit_of(pin_bit, d), None => 0 };
-            if opts.modify_inline && f == sa_base::__INTERN_1523
+            if opts.modify_inline && f == sa_base::__INTERN_1524
                 && dst.is_none() && args.len() == 3 {
                 mask
-            } else if f == sa_base::__INTERN_773 && dst.is_some()
+            } else if f == sa_base::__INTERN_800 && dst.is_some()
                 && alloc_st_selected_for(pre, opts, lo, hi, i, args)
                 && alloc_st_callee_ok(pre, m, opts) {
                 mask | dst_bit
@@ -141,7 +141,7 @@ pub fn transfer(pre: &mut Pre, m: &Module, opts: &EmitOpts,
         Body::Rdtsc(dst) => mask | bit_of(pin_bit, dst),
         Body::Cmpxchg { dst, ok, .. } => {
             mask | bit_of(pin_bit, dst)
-                | match ok { Some(o) => bit_of(pin_bit, o), None => 0 }
+                | match sa_base::syntax::name_opt_str(*ok) { Some(o) => bit_of(pin_bit, o), None => 0 }
         }
         _ => mask,
     }
@@ -155,7 +155,7 @@ pub fn alloc_st_selected_for(pre: &Pre, opts: &EmitOpts, lo: i64, hi: i64,
     }
 }
 pub fn alloc_st_callee_ok(pre: &mut Pre, m: &Module, opts: &EmitOpts) -> bool {
-    let (fallible, ret_ty, _l, _p) = callee_info(pre, m, opts, sa_base::__INTERN_773);
+    let (fallible, ret_ty, _l, _p) = callee_info(pre, m, opts, sa_base::__INTERN_800);
     !fallible && ret_ty != PrimType::F32 && ret_ty != PrimType::F64
         && ret_ty != PrimType::Void
 }
@@ -308,7 +308,7 @@ pub fn emit_cond_jump(ctx: &mut FnCtx, insts: &Vec<Instruction>, hi: i64,
         jump_cc(ctx, invert_cc(cc), else_label);
     } else {
         jump_cc(ctx, cc, then_label);
-        out_add_string(&mut ctx.buf, sa_base::__INTERN_90);
+        out_add_string(&mut ctx.buf, sa_base::__INTERN_104);
         add_local_label(ctx, else_label);
         out_add_char(&mut ctx.buf, '\n');
     }
@@ -332,7 +332,7 @@ pub fn clear_outline_this(opts: &EmitOpts, loop_bonus: &Vec<i64>, lo: i64,
     }
 }
 pub fn clear_call(ctx: &FnCtx, suffix: &str) -> String {
-    String::from(sa_base::__INTERN_1057)
+    String::from(sa_base::__INTERN_1077)
         + if ctx.object_mode { sa_base::__INTERN_2219 } else { ".Lsa" }
         + "_clear_outline" + suffix
 }
@@ -421,7 +421,7 @@ pub fn resolve_pending_regs(ctx: &mut FnCtx, base: &str, idx: &str,
         pin_operand(ctx, base);
         String::from(base_reg)
     } else {
-        let v = Value::Reg(String::from(base));
+        let v = Value::Reg(sa_base::syntax::name_intern(base));
         load_op(ctx, sa_base::__INTERN_17, &v, imm32_on);
         String::from(sa_base::__INTERN_17)
     };
@@ -429,9 +429,9 @@ pub fn resolve_pending_regs(ctx: &mut FnCtx, base: &str, idx: &str,
         pin_operand(ctx, idx);
         String::from(idx_reg)
     } else {
-        let v = Value::Reg(String::from(idx));
-        load_op(ctx, sa_base::__INTERN_69, &v, imm32_on);
-        String::from(sa_base::__INTERN_69)
+        let v = Value::Reg(sa_base::syntax::name_intern(idx));
+        load_op(ctx, sa_base::__INTERN_79, &v, imm32_on);
+        String::from(sa_base::__INTERN_79)
     };
     (br, ir)
 }
@@ -582,11 +582,11 @@ pub fn emit_function(m: &Module, fsig: &FuncSig,
         let cap_name = dyn_dsts[di].clone() + sa_base::__INTERN_1779;
         let s1 = slot_of(&ctx, &ptr_name);
         let s2 = slot_of(&ctx, &cap_name);
-        emit(&mut ctx, &(String::from(sa_base::__INTERN_812) + &s1 + sa_base::__INTERN_1830));
-        emit(&mut ctx, &(String::from(sa_base::__INTERN_812) + &s2 + sa_base::__INTERN_1830));
+        emit(&mut ctx, &(String::from(sa_base::__INTERN_839) + &s1 + sa_base::__INTERN_1830));
+        emit(&mut ctx, &(String::from(sa_base::__INTERN_839) + &s2 + sa_base::__INTERN_1830));
         di += 1;
     }
-    let arg_regs: Vec<&'static str> = vec![sa_base::__INTERN_895, sa_base::__INTERN_1416, sa_base::__INTERN_683, sa_base::__INTERN_69, sa_base::__INTERN_1883, sa_base::__INTERN_1950];
+    let arg_regs: Vec<&'static str> = vec![sa_base::__INTERN_919, sa_base::__INTERN_1420, sa_base::__INTERN_714, sa_base::__INTERN_79, sa_base::__INTERN_1883, sa_base::__INTERN_1950];
     let mut pi: usize = 0;
     while pi < fsig.params.len() {
         let pname = fsig.params[pi].pname.clone();

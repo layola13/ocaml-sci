@@ -51,7 +51,7 @@ pub fn move_elide(fsig: &FuncSig, insts: &Vec<Instruction>,
                 Body::Call { dst: None, func, args }
                     if args.len() == 2 => {
                     match (&args[0].aval, &args[1].aval) {
-                        (Value::Reg(d), Value::Reg(t)) => {
+                        (Value::Reg(d__id), Value::Reg(t__id)) => { let d = sa_base::syntax::name_str(*d__id);  let t = sa_base::syntax::name_str(*t__id); 
                             Some((func.clone(), d.clone(), t.clone()))
                         }
                         _ => None,
@@ -64,13 +64,13 @@ pub fn move_elide(fsig: &FuncSig, insts: &Vec<Instruction>,
                     match me_move_n(&func) {
                         Some(nb) if nb > 0 && nb <= 4096 && t != d
                             && me_is_local_alloc(&tab, &t)
-                            && match tab.defbody.get(&t) {
+                            && match tab.defbody.get(t) {
                                 Some(Body::Alloc { size, .. }) => {
                                     imm_of(size) == Some(nb)
                                 }
                                 _ => false,
                             } => {
-                            let a0 = tab.defidx[&t];
+                            let a0 = tab.defidx[t];
                             let mut zfill: Vec<i64> = Vec::new();
                             let mut ok = a0 < j;
                             let mut k = a0 + 1;
@@ -86,16 +86,16 @@ pub fn move_elide(fsig: &FuncSig, insts: &Vec<Instruction>,
                                 if !ok {
                                     None
                                 } else if me_undef(&tab, &d)
-                                    && tab.pnames.get(&d)
+                                    && tab.pnames.get(d)
                                         == Some(&PrimType::Ptr)
                                 {
                                     Some((Body::Assign {
-                                        dst: t.clone(),
-                                        src: Value::Reg(d.clone()),
+                                        dst: String::from(t),
+                                        src: Value::Reg(sa_base::syntax::name_intern(&d)),
                                     }, me_root(&tab, &d), -1))
                                 } else if me_single(&tab, &d) {
-                                    let di = tab.defidx[&d];
-                                    match tab.defbody.get(&d) {
+                                    let di = tab.defidx[d];
+                                    match tab.defbody.get(d) {
                                         Some(Body::Ptr_add { base, off, .. })
                                             if imm_of(off).is_some()
                                                 && di > a0 && di < j
@@ -109,7 +109,7 @@ pub fn move_elide(fsig: &FuncSig, insts: &Vec<Instruction>,
                                                             == Some(&PrimType::Ptr))) => {
                                             let (b, o) = (base.clone(), off.clone());
                                             Some((Body::Ptr_add {
-                                                dst: t.clone(), base: b.clone(),
+                                                dst: String::from(t), base: b.clone(),
                                                 off: o,
                                             }, me_root(&tab, &b), di))
                                         }
@@ -117,8 +117,8 @@ pub fn move_elide(fsig: &FuncSig, insts: &Vec<Instruction>,
                                             && me_is_local_alloc(
                                                 &tab, &me_root(&tab, &d)) => {
                                             Some((Body::Assign {
-                                                dst: t.clone(),
-                                                src: Value::Reg(d.clone()),
+                                                dst: String::from(t),
+                                                src: Value::Reg(sa_base::syntax::name_intern(&d)),
                                             }, me_root(&tab, &d), -1))
                                         }
                                         _ => None,
@@ -133,7 +133,7 @@ pub fn move_elide(fsig: &FuncSig, insts: &Vec<Instruction>,
                                 Some((rbody, rootd, dskip)) => {
                                     let mut tset: HashMap<String, bool> =
                                         HashMap::new();
-                                    tset.insert(t.clone(), true);
+                                    tset.insert(String::from(t), true);
                                     let mut k: i64 = 0;
                                     while k < n {
                                         match &arr[k as usize].body {
@@ -142,8 +142,8 @@ pub fn move_elide(fsig: &FuncSig, insts: &Vec<Instruction>,
                                                 tset.insert(dst.clone(), true);
                                             }
                                             Body::Assign {
-                                                dst, src: Value::Reg(s),
-                                            } if tset.contains_key(s) => {
+                                                dst, src: Value::Reg(s__id),
+                                            } if tset.contains_key(sa_base::syntax::name_str(*s__id)) => { let s = sa_base::syntax::name_str(*s__id); 
                                                 tset.insert(dst.clone(), true);
                                             }
                                             _ => {}
@@ -214,8 +214,8 @@ pub fn move_elide(fsig: &FuncSig, insts: &Vec<Instruction>,
                                                 }
                                             }
                                             Body::Assign {
-                                                src: Value::Reg(s), ..
-                                            } => {
+                                                src: Value::Reg(s__id), ..
+                                            } => { let s = sa_base::syntax::name_str(*s__id); 
                                                 if me_undef(&tab, s) {
                                                     None
                                                 } else {
@@ -414,7 +414,7 @@ pub fn move_elide(fsig: &FuncSig, insts: &Vec<Instruction>,
 
 pub fn sub_reg_name(v: &Value, name: &str, cname: &str) -> Value {
     match v {
-        Value::Reg(x) if x == name => Value::Reg(String::from(cname)),
+        Value::Reg(x__id) if sa_base::syntax::name_str(*x__id) == name => { let x = sa_base::syntax::name_str(*x__id); Value::Reg(sa_base::syntax::name_intern(cname)) },
         _ => v.clone(),
     }
 }
@@ -478,11 +478,11 @@ pub fn tmp_color(insts: &Vec<Instruction>, lo: i64, hi: i64)
                 let mut vi: usize = 0;
                 while vi < 3 {
                     match &vals[vi] {
-                        Some(Value::Reg(r)) => {
+                        Some(Value::Reg(r__id)) => { let r = sa_base::syntax::name_str(*r__id); 
                             match uses.get_mut(r) {
                                 Some(l) => l.push(i),
                                 None => {
-                                    uses.insert(r.clone(), vec![i]);
+                                    uses.insert(String::from(r), vec![i]);
                                 }
                             }
                         }
@@ -518,7 +518,7 @@ pub fn tmp_color(insts: &Vec<Instruction>, lo: i64, hi: i64)
                         x += 1;
                     }
                     let ok_op = match &insts[di as usize].body {
-                        Body::Op { op, target_ty: None, .. } => {
+                        Body::Op { op, target_ty: -1, .. } => {
                             !op_is_compare(*op) && !op_is_float(*op)
                         }
                         _ => false,
@@ -620,11 +620,11 @@ pub fn tmp_color(insts: &Vec<Instruction>, lo: i64, hi: i64)
         if cname != name {
             changed = true;
             match &out[(di - lo) as usize].body {
-                Body::Op { op, a, b, c, target_ty, .. } => {
+                Body::Op { op, a, b, c, target_ty: target_ty_code, .. } => { let target_ty_owned = sa_base::syntax::prim_ty_of_code(*target_ty_code); let target_ty = &target_ty_owned;
                     let nb = Body::Op {
                         dst: cname.clone(), op: *op, a: a.clone(),
                         b: b.clone(), c: c.clone(),
-                        target_ty: *target_ty,
+                        target_ty: sa_base::syntax::prim_ty_code(target_ty),
                     };
                     out[(di - lo) as usize].body = nb;
                 }
@@ -634,7 +634,7 @@ pub fn tmp_color(insts: &Vec<Instruction>, lo: i64, hi: i64)
             while ui < us.len() {
                 let u = us[ui];
                 match &out[(u - lo) as usize].body {
-                    Body::Op { dst, op, a, b, c, target_ty } => {
+                    Body::Op { dst, op, a, b, c, target_ty: target_ty_code } => { let target_ty_owned = sa_base::syntax::prim_ty_of_code(*target_ty_code); let target_ty = &target_ty_owned;
                         let nb = Body::Op {
                             dst: dst.clone(), op: *op,
                             a: sub_reg_name(a, &name, &cname),
@@ -646,7 +646,7 @@ pub fn tmp_color(insts: &Vec<Instruction>, lo: i64, hi: i64)
                                 Some(v) => Some(sub_reg_name(v, &name, &cname)),
                                 None => None,
                             },
-                            target_ty: *target_ty,
+                            target_ty: sa_base::syntax::prim_ty_code(target_ty),
                         };
                         out[(u - lo) as usize].body = nb;
                     }
@@ -740,7 +740,7 @@ pub fn cse_copy(insts: &Vec<Instruction>, lo: i64, hi: i64)
     while i < hi {
         match &insts[i as usize].body {
             Body::Native(_) | Body::Va_op { .. } => bail = true,
-            Body::Op { dst, op, a, b, c, target_ty: None }
+            Body::Op { dst, op, a, b, c, target_ty: -1 }
                 if cse_pure_op(*op) && cse_operand_ok(a)
                     && match b { Some(v) => cse_operand_ok(v), None => true }
                     && match c { Some(v) => cse_operand_ok(v), None => true } => {
@@ -792,15 +792,15 @@ pub fn cse_copy(insts: &Vec<Instruction>, lo: i64, hi: i64)
             Body::Op { dst, a, b, c, .. } => {
                 kn.push(dst.clone());
                 match a {
-                    Value::Reg(r) => kn.push(r.clone()),
+                    Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); kn.push(String::from(r)) },
                     _ => {}
                 }
                 match b {
-                    Some(Value::Reg(r)) => kn.push(r.clone()),
+                    Some(Value::Reg(r__id)) => { let r = sa_base::syntax::name_str(*r__id); kn.push(String::from(r)) },
                     _ => {}
                 }
                 match c {
-                    Some(Value::Reg(r)) => kn.push(r.clone()),
+                    Some(Value::Reg(r__id)) => { let r = sa_base::syntax::name_str(*r__id); kn.push(String::from(r)) },
                     _ => {}
                 }
             }
@@ -884,7 +884,7 @@ pub fn cse_copy(insts: &Vec<Instruction>, lo: i64, hi: i64)
             Some(k) if in_mask[(i - lo) as usize] & (1i64 << k) != 0 => {
                 changed = true;
                 out[(i - lo) as usize].body = Body::Assign {
-                    dst: dst, src: Value::Reg(fdst),
+                    dst: dst, src: Value::Reg(sa_base::syntax::name_intern(&fdst)),
                 };
             }
             _ => {}

@@ -1,82 +1,161 @@
-// sart round21 line3: sa_ec_b piece 1/7 (item-level move from app::glue)
+// sart round21 line3: sa_ec_b piece 1/1 (item-level move from app::glue)
 use super::*;
 use sa_base::{sa_types, syntax};
 
+pub fn ec_body_c(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_57 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_hc_new_v2(sa_p1, (int64_t)sa_p2, sa_p3);",
+        sa_base::__INTERN_1335 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx_hc_new(sa_p1);",
+        sa_base::__INTERN_41 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_hc_req_new((uint64_t)(uintptr_t)sa_p0, (int64_t)sa_p1, sa_p2, (int64_t)sa_p3, sa_p4);",
+        sa_base::__INTERN_33 if n >= 2 =>
+            "  return sa_cx_hc_req_find((uint64_t)(uintptr_t)sa_p0) ? 0 : 5;",
+        sa_base::__INTERN_19 if n >= 2 =>
+            "  sa_cx_hc_req *sa_r = sa_cx_hc_req_find((uint64_t)(uintptr_t)sa_p0); if (!sa_r) return 5; if (sa_p1 == 0) return 5; sa_r->max_bytes = sa_p1; return 0;",
+        sa_base::__INTERN_34 if n >= 5 =>
+            "  sa_cx_hc_req *sa_r = sa_cx_hc_req_find((uint64_t)(uintptr_t)sa_p0); if (!sa_r || (sa_p2 > 0 && !sa_p1) || (sa_p4 > 0 && !sa_p3)) return 5; sa_r->hk = realloc(sa_r->hk, (sa_r->headers_n + 1) * sizeof(char *)); sa_r->hk_len = realloc(sa_r->hk_len, (sa_r->headers_n + 1) * sizeof(uint64_t)); sa_r->hv = realloc(sa_r->hv, (sa_r->headers_n + 1) * sizeof(char *)); sa_r->hv_len = realloc(sa_r->hv_len, (sa_r->headers_n + 1) * sizeof(uint64_t)); sa_r->hk[sa_r->headers_n] = sa_cx_dup(sa_p1, sa_p2); sa_r->hk_len[sa_r->headers_n] = sa_p2; sa_r->hv[sa_r->headers_n] = sa_cx_dup(sa_p3, sa_p4); sa_r->hv_len[sa_r->headers_n] = sa_p4; sa_r->headers_n++; return 0;",
+        sa_base::__INTERN_37 if n >= 3 =>
+            "  sa_cx_hc_req *sa_r = sa_cx_hc_req_find((uint64_t)(uintptr_t)sa_p0); if (!sa_r || (sa_p2 > 0 && !sa_p1)) return 5; free(sa_r->body); sa_r->body = sa_cx_dup(sa_p1, sa_p2); sa_r->body_len = sa_p2; return 0;",
+        sa_base::__INTERN_47 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx_hc_req_send((uint64_t)(uintptr_t)sa_p0, sa_p1);",
+        sa_base::__INTERN_393 if n >= 1 =>
+            "  sa_cx_hc_resp *sa_r = sa_cx_hc_resp_find((uint64_t)(uintptr_t)sa_p0); return sa_r ? sa_r->status : 0;",
+        sa_base::__INTERN_337 if n >= 1 =>
+            "  sa_cx_hc_resp *sa_r = sa_cx_hc_resp_find((uint64_t)(uintptr_t)sa_p0); return sa_r ? sa_r->body_len : 0;",
+        sa_base::__INTERN_727 if n >= 3 =>
+            "  sa_cx_hc_resp *sa_r = sa_cx_hc_resp_find((uint64_t)(uintptr_t)sa_p0); if (!sa_p1 || !sa_p2) return 5; sa_cx_slot64(sa_p1, sa_r ? (uint64_t)(uintptr_t)sa_r->body : 0); sa_cx_slot64(sa_p2, sa_r ? sa_r->body_len : 0); return sa_r ? 0 : 2;",
+        sa_base::__INTERN_628 if n >= 1 =>
+            "  sa_cx_hc_resp *sa_r = sa_cx_hc_resp_find((uint64_t)(uintptr_t)sa_p0); return sa_r ? sa_r->headers_n : 0;",
+        sa_base::__INTERN_764 if n >= 6 =>
+            "  sa_cx_hc_resp *sa_r = sa_cx_hc_resp_find((uint64_t)(uintptr_t)sa_p0); if (!sa_r || sa_p1 >= sa_r->headers_n) return 2; if (sa_p2) sa_cx_slot64(sa_p2, (uint64_t)(uintptr_t)sa_r->hk[sa_p1]); if (sa_p3) sa_cx_slot64(sa_p3, sa_r->hk_len[sa_p1]); if (sa_p4) sa_cx_slot64(sa_p4, (uint64_t)(uintptr_t)sa_r->hv[sa_p1]); if (sa_p5) sa_cx_slot64(sa_p5, sa_r->hv_len[sa_p1]); return 0;",
+        sa_base::__INTERN_491 if n >= 6 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_writer_new((int64_t)sa_p0, (int64_t)sa_p2, (int64_t)sa_p3, (int64_t)sa_p4, sa_p5);",
+        sa_base::__INTERN_73 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_writer_write(0, sa_p0, 0, 0, 0, 0);",
+        sa_base::__INTERN_118 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_writer_write(1, sa_p0, 0, 0, 0, 0);",
+        sa_base::__INTERN_134 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_writer_end(7, sa_p0);",
+        sa_base::__INTERN_240 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_writer_end(6, sa_p0);",
+        sa_base::__INTERN_176 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_writer_object_field(sa_p0, sa_p1, (int64_t)sa_p2);",
+        sa_base::__INTERN_175 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_writer_field(5, sa_p0, sa_p1, (int64_t)sa_p2, sa_p3, (int64_t)sa_p4, 0, 0);",
+        sa_base::__INTERN_241 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_writer_field(2, sa_p0, sa_p1, (int64_t)sa_p2, 0, 0, (int64_t)sa_p3, 0);",
+        sa_base::__INTERN_96 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_writer_field(3, sa_p0, sa_p1, (int64_t)sa_p2, 0, 0, 0, sa_p3);",
+        sa_base::__INTERN_221 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_writer_field(1, sa_p0, sa_p1, (int64_t)sa_p2, 0, 0, (int64_t)sa_p3, 0);",
+        sa_base::__INTERN_222 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_writer_field(0, sa_p0, sa_p1, (int64_t)sa_p2, 0, 0, 0, 0);",
+        sa_base::__INTERN_177 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_writer_write(5, sa_p0, 0, 0, sa_p1, (int64_t)sa_p2);",
+        sa_base::__INTERN_242 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_writer_write(3, sa_p0, (int64_t)sa_p1, 0, 0, 0);",
+        sa_base::__INTERN_223 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_writer_write(2, sa_p0, (int64_t)sa_p1, 0, 0, 0);",
+        sa_base::__INTERN_224 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_writer_write(6, sa_p0, 0, 0, 0, 0);",
+        sa_base::__INTERN_97 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_writer_write(4, sa_p0, 0, sa_p1, 0, 0);",
+        sa_base::__INTERN_340 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_writer_finish(sa_p0, sa_p1);",
+        sa_base::__INTERN_423 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_writer_free(sa_p0);",
+        sa_base::__INTERN_420 if n >= 1 =>
+            sa_base::__INTERN_236,
+        sa_base::__INTERN_488 if n >= 1 =>
+            sa_base::__INTERN_385,
+        sa_base::__INTERN_421 if n >= 1 =>
+            sa_base::__INTERN_231,
+        _ => return None,
+    };
+    Some(String::from(s))
+}
+
+pub fn ec_helpers_e() -> String {
+    sa_base::util::expand_t(1389)
+}
+
 pub fn ec_body_d(name: &str, n: usize) -> Option<String> {
     let s = match name {
-        sa_base::__INTERN_877 if n >= 2 =>
+        sa_base::__INTERN_902 if n >= 2 =>
             "  return sa_cx_json_parse_dom(sa_p0, sa_p1);",
-        sa_base::__INTERN_984 if n >= 1 =>
+        sa_base::__INTERN_1006 if n >= 1 =>
             "  sa_cx_dnode *sa_v = sa_cx_json_node(sa_p0); return sa_v ? (uint64_t)sa_cx_dkind_of(0, sa_v->kind) : 4294967295ULL;",
-        sa_base::__INTERN_269 if n >= 4 =>
+        sa_base::__INTERN_292 if n >= 4 =>
             "  return (uint64_t)(int64_t)sa_cx_json_obj_get(sa_p0, sa_p1, sa_p2, sa_p3);",
-        sa_base::__INTERN_528 if n >= 3 =>
+        sa_base::__INTERN_553 if n >= 3 =>
             "  return (uint64_t)(int64_t)sa_cx_json_arr_get(sa_p0, sa_p1, sa_p2);",
-        sa_base::__INTERN_199 if n >= 5 =>
+        sa_base::__INTERN_219 if n >= 5 =>
             "  return (uint64_t)(int64_t)sa_cx_json_obj_get_typed(0, sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
-        sa_base::__INTERN_64 if n >= 4 =>
-            "  return (uint64_t)(int64_t)sa_cx_json_obj_get_typed(1, sa_p0, sa_p1, sa_p2, sa_p3, 0);",
-        sa_base::__INTERN_99 if n >= 4 =>
-            "  return (uint64_t)(int64_t)sa_cx_json_obj_get_typed(2, sa_p0, sa_p1, sa_p2, sa_p3, 0);",
-        sa_base::__INTERN_98 if n >= 4 =>
-            "  return (uint64_t)(int64_t)sa_cx_json_obj_get_typed(3, sa_p0, sa_p1, sa_p2, sa_p3, 0);",
-        sa_base::__INTERN_200 if n >= 5 =>
-            "  return (uint64_t)(int64_t)sa_cx_json_obj_set(sa_p0, sa_p1, sa_p2, sa_cx_dstr(4, sa_p3, sa_p4));",
-        sa_base::__INTERN_288 if n >= 4 =>
-            "  sa_cx_dnode *sa_c = sa_cx_dnew(2); sa_c->i = (int64_t)sa_p3; return (uint64_t)(int64_t)sa_cx_json_obj_set(sa_p0, sa_p1, sa_p2, sa_c);",
-        sa_base::__INTERN_287 if n >= 4 =>
-            "  sa_cx_dnode *sa_c = sa_cx_dnew(3); sa_c->f = sa_p3; return (uint64_t)(int64_t)sa_cx_json_obj_set(sa_p0, sa_p1, sa_p2, sa_c);",
-        sa_base::__INTERN_255 if n >= 4 =>
-            "  sa_cx_dnode *sa_c = sa_cx_dnew(1); sa_c->i = sa_p3 != 0; return (uint64_t)(int64_t)sa_cx_json_obj_set(sa_p0, sa_p1, sa_p2, sa_c);",
-        sa_base::__INTERN_257 if n >= 3 =>
-            "  return (uint64_t)(int64_t)sa_cx_json_obj_set(sa_p0, sa_p1, sa_p2, sa_cx_dnew(0));",
-        sa_base::__INTERN_256 if n >= 4 =>
-            "  sa_cx_dnode *sa_c = sa_cx_json_node(sa_p3); if (!sa_c) return 2; return (uint64_t)(int64_t)sa_cx_json_obj_set(sa_p0, sa_p1, sa_p2, sa_cx_dclone(sa_c));",
-        sa_base::__INTERN_316 if n >= 3 =>
-            "  return (uint64_t)(int64_t)sa_cx_json_obj_remove(sa_p0, sa_p1, sa_p2);",
-        sa_base::__INTERN_198 if n >= 3 =>
-            "  return (uint64_t)(int64_t)sa_cx_json_arr_push(sa_p0, sa_cx_dstr(4, sa_p1, sa_p2));",
-        sa_base::__INTERN_286 if n >= 2 =>
-            "  sa_cx_dnode *sa_c = sa_cx_dnew(2); sa_c->i = (int64_t)sa_p1; return (uint64_t)(int64_t)sa_cx_json_arr_push(sa_p0, sa_c);",
-        sa_base::__INTERN_285 if n >= 2 =>
-            "  sa_cx_dnode *sa_c = sa_cx_dnew(3); sa_c->f = sa_p1; return (uint64_t)(int64_t)sa_cx_json_arr_push(sa_p0, sa_c);",
-        sa_base::__INTERN_252 if n >= 2 =>
-            "  sa_cx_dnode *sa_c = sa_cx_dnew(1); sa_c->i = sa_p1 != 0; return (uint64_t)(int64_t)sa_cx_json_arr_push(sa_p0, sa_c);",
-        sa_base::__INTERN_254 if n >= 1 =>
-            "  return (uint64_t)(int64_t)sa_cx_json_arr_push(sa_p0, sa_cx_dnew(0));",
-        sa_base::__INTERN_253 if n >= 2 =>
-            "  sa_cx_dnode *sa_c = sa_cx_json_node(sa_p1); if (!sa_c) return 2; return (uint64_t)(int64_t)sa_cx_json_arr_push(sa_p0, sa_cx_dclone(sa_c));",
-        sa_base::__INTERN_465 if n >= 1 =>
-            "  sa_cx_dnode *sa_v = sa_cx_json_node(sa_p0); return sa_v && sa_v->kind == 4 ? sa_v->slen : 0;",
-        sa_base::__INTERN_466 if n >= 1 =>
-            "  sa_cx_dnode *sa_v = sa_cx_json_node(sa_p0); return sa_v && sa_v->kind == 4 ? (void *)sa_v->s : (void *)0;",
-        sa_base::__INTERN_403 if n >= 2 =>
-            "  if (!sa_p1) return 1; sa_cx_slot64(sa_p1, 0); sa_cx_dnode *sa_v = sa_cx_json_node(sa_p0); if (!sa_v) return 2; if (sa_v->kind != 6 && sa_v->kind != 7) return 1; sa_cx_slot64(sa_p1, sa_v->n); return 0;",
-        sa_base::__INTERN_983 if n >= 1 =>
-            "  return (uint64_t)(int64_t)sa_cx_dfree(0, sa_p0);",
-        sa_base::__INTERN_529 if n >= 2 =>
-            "  return (uint64_t)(int64_t)sa_cx_json_stringify_dom(sa_p0, sa_p1);",
         sa_base::__INTERN_74 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_obj_get_typed(1, sa_p0, sa_p1, sa_p2, sa_p3, 0);",
+        sa_base::__INTERN_112 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_obj_get_typed(2, sa_p0, sa_p1, sa_p2, sa_p3, 0);",
+        sa_base::__INTERN_111 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_obj_get_typed(3, sa_p0, sa_p1, sa_p2, sa_p3, 0);",
+        sa_base::__INTERN_220 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_obj_set(sa_p0, sa_p1, sa_p2, sa_cx_dstr(4, sa_p3, sa_p4));",
+        sa_base::__INTERN_315 if n >= 4 =>
+            "  sa_cx_dnode *sa_c = sa_cx_dnew(2); sa_c->i = (int64_t)sa_p3; return (uint64_t)(int64_t)sa_cx_json_obj_set(sa_p0, sa_p1, sa_p2, sa_c);",
+        sa_base::__INTERN_314 if n >= 4 =>
+            "  sa_cx_dnode *sa_c = sa_cx_dnew(3); sa_c->f = sa_p3; return (uint64_t)(int64_t)sa_cx_json_obj_set(sa_p0, sa_p1, sa_p2, sa_c);",
+        sa_base::__INTERN_277 if n >= 4 =>
+            "  sa_cx_dnode *sa_c = sa_cx_dnew(1); sa_c->i = sa_p3 != 0; return (uint64_t)(int64_t)sa_cx_json_obj_set(sa_p0, sa_p1, sa_p2, sa_c);",
+        sa_base::__INTERN_279 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_obj_set(sa_p0, sa_p1, sa_p2, sa_cx_dnew(0));",
+        sa_base::__INTERN_278 if n >= 4 =>
+            "  sa_cx_dnode *sa_c = sa_cx_json_node(sa_p3); if (!sa_c) return 2; return (uint64_t)(int64_t)sa_cx_json_obj_set(sa_p0, sa_p1, sa_p2, sa_cx_dclone(sa_c));",
+        sa_base::__INTERN_339 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_obj_remove(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_218 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_arr_push(sa_p0, sa_cx_dstr(4, sa_p1, sa_p2));",
+        sa_base::__INTERN_313 if n >= 2 =>
+            "  sa_cx_dnode *sa_c = sa_cx_dnew(2); sa_c->i = (int64_t)sa_p1; return (uint64_t)(int64_t)sa_cx_json_arr_push(sa_p0, sa_c);",
+        sa_base::__INTERN_312 if n >= 2 =>
+            "  sa_cx_dnode *sa_c = sa_cx_dnew(3); sa_c->f = sa_p1; return (uint64_t)(int64_t)sa_cx_json_arr_push(sa_p0, sa_c);",
+        sa_base::__INTERN_274 if n >= 2 =>
+            "  sa_cx_dnode *sa_c = sa_cx_dnew(1); sa_c->i = sa_p1 != 0; return (uint64_t)(int64_t)sa_cx_json_arr_push(sa_p0, sa_c);",
+        sa_base::__INTERN_276 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_arr_push(sa_p0, sa_cx_dnew(0));",
+        sa_base::__INTERN_275 if n >= 2 =>
+            "  sa_cx_dnode *sa_c = sa_cx_json_node(sa_p1); if (!sa_c) return 2; return (uint64_t)(int64_t)sa_cx_json_arr_push(sa_p0, sa_cx_dclone(sa_c));",
+        sa_base::__INTERN_489 if n >= 1 =>
+            "  sa_cx_dnode *sa_v = sa_cx_json_node(sa_p0); return sa_v && sa_v->kind == 4 ? sa_v->slen : 0;",
+        sa_base::__INTERN_490 if n >= 1 =>
+            "  sa_cx_dnode *sa_v = sa_cx_json_node(sa_p0); return sa_v && sa_v->kind == 4 ? (void *)sa_v->s : (void *)0;",
+        sa_base::__INTERN_422 if n >= 2 =>
+            "  if (!sa_p1) return 1; sa_cx_slot64(sa_p1, 0); sa_cx_dnode *sa_v = sa_cx_json_node(sa_p0); if (!sa_v) return 2; if (sa_v->kind != 6 && sa_v->kind != 7) return 1; sa_cx_slot64(sa_p1, sa_v->n); return 0;",
+        sa_base::__INTERN_1005 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx_dfree(0, sa_p0);",
+        sa_base::__INTERN_554 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx_json_stringify_dom(sa_p0, sa_p1);",
+        sa_base::__INTERN_89 if n >= 4 =>
             "  return (uint64_t)(int64_t)sa_cx_json_writer_field_node(sa_p0, sa_p1, (int64_t)sa_p2, sa_p3);",
-        sa_base::__INTERN_1277 if n >= 1 =>
+        sa_base::__INTERN_1288 if n >= 1 =>
             "  if (!sa_p0) return 1; sa_cx_slot64(sa_p0, sa_cx_js_new(1, 0, 0, 0)); return 0;",
-        sa_base::__INTERN_1211 if n >= 3 =>
+        sa_base::__INTERN_1225 if n >= 3 =>
             "  sa_cx_jsent *sa_e = sa_cx_js_find(1, sa_p0); if (!sa_e) return 2; if (sa_e->ended) return 1; if (sa_p2 > 0 && !sa_p1) return 1; sa_e->text = realloc(sa_e->text, sa_e->len + sa_p2 + 1); memcpy(sa_e->text + sa_e->len, sa_p1, (size_t)sa_p2); sa_e->len += sa_p2; sa_e->text[sa_e->len] = 0; return 0;",
-        sa_base::__INTERN_919 if n >= 1 =>
+        sa_base::__INTERN_944 if n >= 1 =>
             "  sa_cx_jsent *sa_e = sa_cx_js_find(1, sa_p0); if (!sa_e) return 2; sa_e->ended = 1; return 0;",
-        sa_base::__INTERN_1213 if n >= 2 =>
+        sa_base::__INTERN_1227 if n >= 2 =>
             "  return (uint64_t)(int64_t)sa_cx_js_scanner_next(sa_p0, sa_p1);",
-        sa_base::__INTERN_1212 if n >= 1 =>
+        sa_base::__INTERN_1226 if n >= 1 =>
             "  sa_cx_jsent *sa_e = sa_cx_js_find(1, sa_p0); if (!sa_e) return 2; sa_e->live = 0; return 0;",
-        sa_base::__INTERN_1328 if n >= 2 =>
+        sa_base::__INTERN_1337 if n >= 2 =>
             "  if (sa_p1 > 0 && !sa_p0) return 0; return sa_cx_js_new(0, sa_p0, sa_p1, 1);",
-        sa_base::__INTERN_1279 if n >= 1 =>
+        sa_base::__INTERN_1290 if n >= 1 =>
             "  sa_cx_jsent *sa_e = sa_cx_js_find(0, sa_p0); if (!sa_e) return 4294967295ULL; uint32_t sa_k = 0; int sa_st = sa_cx_js_scan(sa_e, &sa_k); return sa_st == 0 ? (uint64_t)sa_k : 4294967295ULL;",
-        sa_base::__INTERN_786 if n >= 1 =>
+        sa_base::__INTERN_813 if n >= 1 =>
             "  sa_cx_jsent *sa_e = sa_cx_js_find(0, sa_p0); return sa_e && sa_e->has_slice ? (void *)sa_e->slice : (void *)0;",
-        sa_base::__INTERN_785 if n >= 1 =>
+        sa_base::__INTERN_812 if n >= 1 =>
             "  sa_cx_jsent *sa_e = sa_cx_js_find(0, sa_p0); return sa_e && sa_e->has_slice ? sa_e->slice_len : 0;",
-        sa_base::__INTERN_1278 if n >= 1 =>
+        sa_base::__INTERN_1289 if n >= 1 =>
             "  sa_cx_jsent *sa_e = sa_cx_js_find(0, sa_p0); if (!sa_e) return 2; sa_e->live = 0; return 0;",
         _ => return None,
     };
@@ -84,778 +163,321 @@ pub fn ec_body_d(name: &str, n: usize) -> Option<String> {
 }
 
 pub fn ec_helpers_f() -> String {
-    sa_base::util::expand_t(r#"/* emit_c extern shard helpers F (round13 thread3) */
-typedef struct {
-  const unsigned char *s; uint64_t len; uint64_t pos; int failed;
-} sa_cx_tparse;
-static sa_cx_dnode **sa_cx_tsealed SA_UNUSED;
-static uint64_t sa_cx_tsealed_n SA_UNUSED;
-static sa_cx_dnode **sa_cx_theaders SA_UNUSED;
-static uint64_t sa_cx_theaders_n SA_UNUSED;
-static SA_UNUSED int sa_cx_tmarked(sa_cx_dnode **list, uint64_t n,
-								   sa_cx_dnode *v) {
-  for (uint64_t i = 0; i < n; i++) if (list[i] == v) return 1;
-  return 0;
+    sa_base::util::expand_t(1390)
 }
-static SA_UNUSED void sa_cx_tmark(sa_cx_dnode ***list, uint64_t *n,
-								  sa_cx_dnode *v) {
-  *list = realloc(*list, (*n + 1) * sizeof **list);
-  (*list)[(*n)++] = v;
+
+pub fn ec_body_e(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_1669 if n >= 2 =>
+            "  return sa_cx_toml_parse_dom(sa_p0, sa_p1);",
+        sa_base::__INTERN_1805 if n >= 0 =>
+            "  return sa_cx_dregister(1, sa_cx_dnew(7));",
+        sa_base::__INTERN_1742 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx_dfree(1, sa_p0);",
+        sa_base::__INTERN_1354 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx_dlast_error(1, sa_p0, sa_p1);",
+        sa_base::__INTERN_1743 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_dkind(1, sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_887 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_dget_text(1, 4, sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_1245 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_dget_text(1, 5, sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_1550 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_dget_scalar(1, 0, sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_1107 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_dget_scalar(1, 1, sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_1037 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_dget_scalar(1, 2, sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_1402 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_dget_scalar(1, 3, sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_934 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_dget_scalar(1, 4, sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_1036 if n >= 6 =>
+            "  return (uint64_t)(int64_t)sa_cx_darray_get_text(1, sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5);",
+        sa_base::__INTERN_684 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_darray_get_i64(1, sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_756 if n >= 6 =>
+            "  return (uint64_t)(int64_t)sa_cx_dtable_key_at(1, sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5);",
+        sa_base::__INTERN_1355 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_dset_node(1, sa_p0, sa_p1, sa_p2, sa_cx_dstr(4, sa_p3, sa_p4), 0);",
+        sa_base::__INTERN_1246 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_dset_node(1, sa_p0, sa_p1, sa_p2, sa_cx_dstr(5, sa_p3, sa_p4), 0);",
+        sa_base::__INTERN_1552 if n >= 4 =>
+            "  sa_cx_dnode *sa_c = sa_cx_dnew(2); sa_c->i = (int64_t)sa_p3; return (uint64_t)(int64_t)sa_cx_dset_node(1, sa_p0, sa_p1, sa_p2, sa_c, 0);",
+        sa_base::__INTERN_1551 if n >= 4 =>
+            "  sa_cx_dnode *sa_c = sa_cx_dnew(3); sa_c->f = sa_p3; return (uint64_t)(int64_t)sa_cx_dset_node(1, sa_p0, sa_p1, sa_p2, sa_c, 0);",
+        sa_base::__INTERN_1487 if n >= 4 =>
+            "  sa_cx_dnode *sa_c = sa_cx_dnew(1); sa_c->i = sa_p3 != 0; return (uint64_t)(int64_t)sa_cx_dset_node(1, sa_p0, sa_p1, sa_p2, sa_c, 0);",
+        sa_base::__INTERN_933 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_dset_node(1, sa_p0, sa_p1, sa_p2, sa_cx_dnew(7), 1);",
+        sa_base::__INTERN_960 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_dpush_node(1, sa_p0, sa_p1, sa_p2, sa_cx_dstr(4, sa_p3, sa_p4));",
+        sa_base::__INTERN_886 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_dpush_node(1, sa_p0, sa_p1, sa_p2, sa_cx_dstr(5, sa_p3, sa_p4));",
+        sa_base::__INTERN_1150 if n >= 4 =>
+            "  sa_cx_dnode *sa_c = sa_cx_dnew(2); sa_c->i = (int64_t)sa_p3; return (uint64_t)(int64_t)sa_cx_dpush_node(1, sa_p0, sa_p1, sa_p2, sa_c);",
+        sa_base::__INTERN_1149 if n >= 4 =>
+            "  sa_cx_dnode *sa_c = sa_cx_dnew(3); sa_c->f = sa_p3; return (uint64_t)(int64_t)sa_cx_dpush_node(1, sa_p0, sa_p1, sa_p2, sa_c);",
+        sa_base::__INTERN_1074 if n >= 4 =>
+            "  sa_cx_dnode *sa_c = sa_cx_dnew(1); sa_c->i = sa_p3 != 0; return (uint64_t)(int64_t)sa_cx_dpush_node(1, sa_p0, sa_p1, sa_p2, sa_c);",
+        sa_base::__INTERN_512 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_dpush_node(1, sa_p0, sa_p1, sa_p2, sa_cx_dnew(7));",
+        sa_base::__INTERN_1619 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_dremove(1, sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_1403 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_toml_stringify_dom(sa_p0, sa_p1, sa_p2);",
+        _ => return None,
+    };
+    Some(String::from(s))
 }
-static SA_UNUSED void sa_cx_tfail(sa_cx_tparse *p, const char *msg) {
-  if (!p->failed) sa_cx_dset_err(1, msg);
-  p->failed = 1;
+
+pub fn ec_helpers_g() -> String {
+    sa_base::util::expand_t(1391)
 }
-static SA_UNUSED void sa_cx_tws(sa_cx_tparse *p) {
-  while (p->pos < p->len &&
-		 (p->s[p->pos] == 32 || p->s[p->pos] == 9)) p->pos++;
+
+pub fn ec_body_f(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_1670 if n >= 2 =>
+            "  return sa_cx_yaml_parse_at_dom(sa_p0, sa_p1, 0, 1);",
+        sa_base::__INTERN_1040 if n >= 3 =>
+            "  return sa_cx_yaml_parse_at_dom(sa_p0, sa_p1, sa_p2, 0);",
+        sa_base::__INTERN_1075 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_yaml_count_documents(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_1808 if n >= 0 =>
+            "  return sa_cx_dregister(2, sa_cx_dnew(7));",
+        sa_base::__INTERN_1747 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx_dfree(2, sa_p0);",
+        sa_base::__INTERN_1361 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx_dlast_error(2, sa_p0, sa_p1);",
+        sa_base::__INTERN_1748 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_dkind(2, sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_1360 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_dget_text(2, 4, sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_1555 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_dget_scalar(2, 0, sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_1110 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_dget_scalar(2, 1, sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_1039 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_dget_scalar(2, 2, sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_1404 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_dget_scalar(2, 3, sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_1405 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_dget_scalar(2, 4, sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_1038 if n >= 6 =>
+            "  return (uint64_t)(int64_t)sa_cx_darray_get_text(2, sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5);",
+        sa_base::__INTERN_685 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_darray_get_i64(2, sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_757 if n >= 6 =>
+            "  return (uint64_t)(int64_t)sa_cx_dtable_key_at(2, sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5);",
+        sa_base::__INTERN_888 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_dset_node(2, sa_p0, sa_p1, sa_p2, sa_cx_dstr(4, sa_p3, sa_p4), 0);",
+        sa_base::__INTERN_1112 if n >= 4 =>
+            "  sa_cx_dnode *sa_c = sa_cx_dnew(2); sa_c->i = (int64_t)sa_p3; return (uint64_t)(int64_t)sa_cx_dset_node(2, sa_p0, sa_p1, sa_p2, sa_c, 0);",
+        sa_base::__INTERN_1111 if n >= 4 =>
+            "  sa_cx_dnode *sa_c = sa_cx_dnew(3); sa_c->f = sa_p3; return (uint64_t)(int64_t)sa_cx_dset_node(2, sa_p0, sa_p1, sa_p2, sa_c, 0);",
+        sa_base::__INTERN_1041 if n >= 4 =>
+            "  sa_cx_dnode *sa_c = sa_cx_dnew(1); sa_c->i = sa_p3 != 0; return (uint64_t)(int64_t)sa_cx_dset_node(2, sa_p0, sa_p1, sa_p2, sa_c, 0);",
+        sa_base::__INTERN_1042 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_dset_node(2, sa_p0, sa_p1, sa_p2, sa_cx_dnew(0), 0);",
+        sa_base::__INTERN_935 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_dset_node(2, sa_p0, sa_p1, sa_p2, sa_cx_dnew(7), 1);",
+        sa_base::__INTERN_465 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_dpush_node(2, sa_p0, sa_p1, sa_p2, sa_cx_dstr(4, sa_p3, sa_p4));",
+        sa_base::__INTERN_614 if n >= 4 =>
+            "  sa_cx_dnode *sa_c = sa_cx_dnew(2); sa_c->i = (int64_t)sa_p3; return (uint64_t)(int64_t)sa_cx_dpush_node(2, sa_p0, sa_p1, sa_p2, sa_c);",
+        sa_base::__INTERN_613 if n >= 4 =>
+            "  sa_cx_dnode *sa_c = sa_cx_dnew(3); sa_c->f = sa_p3; return (uint64_t)(int64_t)sa_cx_dpush_node(2, sa_p0, sa_p1, sa_p2, sa_c);",
+        sa_base::__INTERN_543 if n >= 4 =>
+            "  sa_cx_dnode *sa_c = sa_cx_dnew(1); sa_c->i = sa_p3 != 0; return (uint64_t)(int64_t)sa_cx_dpush_node(2, sa_p0, sa_p1, sa_p2, sa_c);",
+        sa_base::__INTERN_544 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_dpush_node(2, sa_p0, sa_p1, sa_p2, sa_cx_dnew(0));",
+        sa_base::__INTERN_513 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_dpush_node(2, sa_p0, sa_p1, sa_p2, sa_cx_dnew(7));",
+        sa_base::__INTERN_1623 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_dremove(2, sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_332 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_yaml_stringify_dom(sa_p0, sa_p1, sa_p2, 0);",
+        sa_base::__INTERN_758 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_yaml_stringify_dom(sa_p0, sa_p1, sa_p2, 1);",
+        _ => return None,
+    };
+    Some(String::from(s))
 }
-static SA_UNUSED void sa_cx_ttrivia(sa_cx_tparse *p) {
-  for (;;) {
-	while (p->pos < p->len &&
-		   (p->s[p->pos] == 32 || p->s[p->pos] == 9 ||
-			p->s[p->pos] == 10 || p->s[p->pos] == 13)) p->pos++;
-	if (p->pos < p->len && p->s[p->pos] == 35) {
-	  while (p->pos < p->len && p->s[p->pos] != 10) p->pos++;
-	  continue;
-	}
-	break;
-  }
+
+pub fn ec_helpers_h() -> String {
+    sa_base::util::expand_t(1392)
 }
-static SA_UNUSED int sa_cx_tbare(unsigned char c) {
-  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
-		 (c >= 48 && c <= 57) || c == 95 || c == 45;
+
+pub fn ec_body_g(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_268 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_hc_new_profile(sa_p1, sa_p2, 0, 0, 1, 0, sa_p3);",
+        sa_base::__INTERN_324 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_hc_new_profile(0, 0, sa_p1, sa_p2, 0, 1, sa_p3);",
+        sa_base::__INTERN_466 if n >= 6 =>
+            "  return (uint64_t)(int64_t)sa_cx_hc_new_profile(sa_p1, sa_p2, sa_p3, sa_p4, 1, 1, sa_p5);",
+        sa_base::__INTERN_586 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_hc_req_new_v1((uint64_t)(uintptr_t)sa_p0, (int64_t)sa_p1, sa_p2, (int64_t)sa_p3, sa_p4);",
+        sa_base::__INTERN_325 if n >= 8 =>
+            "  return (uint64_t)(int64_t)sa_cx_hc_req_new_joined((uint64_t)(uintptr_t)sa_p0, (int64_t)sa_p1, sa_p2, (int64_t)sa_p3, sa_p4, (int64_t)sa_p5, (int64_t)sa_p6, sa_p7);",
+        sa_base::__INTERN_205 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_hc_add_openai_auth((uint64_t)(uintptr_t)sa_p0, sa_p1, (int64_t)sa_p2);",
+        sa_base::__INTERN_326 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx_hc_send_async((uint64_t)(uintptr_t)sa_p0, sa_p1, 0);",
+        sa_base::__INTERN_35 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx_hc_send_async((uint64_t)(uintptr_t)sa_p0, sa_p1, 1);",
+        sa_base::__INTERN_943 if n >= 2 =>
+            "  sa_cx_hc_op *sa_e = sa_cx_hc_op_find((uint64_t)(uintptr_t)sa_p0); if (!sa_e || !sa_p1) return 2; *(unsigned char *)sa_p1 = 1; return 0;",
+        sa_base::__INTERN_42 if n >= 3 =>
+            "  sa_cx_hc_op *sa_e = sa_cx_hc_op_find((uint64_t)(uintptr_t)sa_p0); if (!sa_e || !sa_p2) return 5; *(unsigned char *)sa_p2 = 1; return 0;",
+        sa_base::__INTERN_551 if n >= 2 =>
+            "  sa_cx_hc_op *sa_e = sa_cx_hc_op_find((uint64_t)(uintptr_t)sa_p0); if (!sa_e || !sa_p1) return 2; sa_cx_slot64(sa_p1, sa_e->resp); return (uint64_t)(int64_t)sa_e->result;",
+        sa_base::__INTERN_27 if n >= 2 =>
+            "  sa_cx_hc_op *sa_e = sa_cx_hc_op_find((uint64_t)(uintptr_t)sa_p0); if (!sa_e || !sa_p1) return 5; sa_cx_slot64(sa_p1, sa_e->resp); return (uint64_t)(int64_t)sa_e->result;",
+        sa_base::__INTERN_45 if n >= 1 =>
+            "  return sa_cx_hc_op_find((uint64_t)(uintptr_t)sa_p0) ? 0 : 5;",
+        sa_base::__INTERN_942 if n >= 1 =>
+            "  sa_cx_hc_op *sa_e = sa_cx_hc_op_find((uint64_t)(uintptr_t)sa_p0); if (!sa_e) return 2; sa_e->live = 0; return 0;",
+        sa_base::__INTERN_55 if n >= 1 =>
+            "  sa_cx_hc_op *sa_e = sa_cx_hc_op_find((uint64_t)(uintptr_t)sa_p0); if (!sa_e) return 5; sa_e->live = 0; return 0;",
+        sa_base::__INTERN_153 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_http_fetch(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_49 if n >= 7 =>
+            "  return (uint64_t)(int64_t)sa_cx_sse_post(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6);",
+        sa_base::__INTERN_535 if n >= 2 =>
+            "  sa_cx_sse *sa_e = sa_cx_sse_find((uint64_t)(uintptr_t)sa_p0); if (!sa_e || !sa_p1) return 1; *(unsigned char *)sa_p1 = sa_e->failed ? 2 : (sa_e->pos >= sa_e->body_len ? 1 : 0); return 0;",
+        sa_base::__INTERN_453 if n >= 1 =>
+            "  sa_cx_sse *sa_e = sa_cx_sse_find((uint64_t)(uintptr_t)sa_p0); return sa_e ? sa_e->status : 0;",
+        sa_base::__INTERN_536 if n >= 4 =>
+            "  sa_cx_sse *sa_e = sa_cx_sse_find((uint64_t)(uintptr_t)sa_p0); if (!sa_e || !sa_p3) return 1; uint64_t sa_avail = sa_e->body_len - sa_e->pos; uint64_t sa_n = sa_avail < sa_p2 ? sa_avail : sa_p2; if (sa_p1 && sa_n) memcpy(sa_p1, sa_e->body + sa_e->pos, (size_t)sa_n); sa_e->pos += sa_n; sa_cx_slot64(sa_p3, sa_n); return 0;",
+        sa_base::__INTERN_534 if n >= 1 =>
+            "  sa_cx_sse *sa_e = sa_cx_sse_find((uint64_t)(uintptr_t)sa_p0); if (!sa_e) return 1; sa_e->live = 0; return 0;",
+        sa_base::__INTERN_18 if n >= 11 =>
+            "  return (uint64_t)(int64_t)sa_cx_sse_turn(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6, sa_p7, sa_p8, sa_p9, sa_p10, 0, 0, 0, 0);",
+        sa_base::__INTERN_13 if n >= 15 =>
+            "  return (uint64_t)(int64_t)sa_cx_sse_turn(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6, sa_p7, sa_p8, sa_p9, sa_p10, sa_p11, sa_p12, sa_p13, sa_p14);",
+        sa_base::__INTERN_162 if n >= 2 =>
+            sa_base::__INTERN_569,
+        sa_base::__INTERN_123 if n >= 8 =>
+            sa_base::__INTERN_569,
+        sa_base::__INTERN_238 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_ws_connect((uint64_t)(uintptr_t)sa_p0, sa_p1, sa_p2, 0, sa_p3, 0);",
+        sa_base::__INTERN_67 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_ws_connect((uint64_t)(uintptr_t)sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, 1);",
+        sa_base::__INTERN_78 if n >= 7 =>
+            "  return (uint64_t)(int64_t)sa_cx_ws_connect_unix((uint64_t)(uintptr_t)sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p6);",
+        sa_base::__INTERN_80 if n >= 3 =>
+            "  sa_cx_hc_req *sa_r = sa_cx_hc_req_find((uint64_t)(uintptr_t)sa_p0); if (!sa_r) return 5; return (uint64_t)(int64_t)sa_cx_ws_connect(sa_cx_hc_client_add(), sa_r->url, sa_r->url_len, sa_p1, sa_p2, 1);",
+        sa_base::__INTERN_109 if n >= 5 =>
+            "  sa_cx_hc_req *sa_r = sa_cx_hc_req_find((uint64_t)(uintptr_t)sa_p0); if (!sa_r) return 5; if (!sa_p1 || sa_p2 == 0) return 5; return (uint64_t)(int64_t)sa_cx_ws_connect_unix(sa_cx_hc_client_add(), sa_p1, sa_p2, sa_r->url, sa_r->url_len, sa_p4);",
+        sa_base::__INTERN_1127 if n >= 5 =>
+            sa_base::__INTERN_215,
+        sa_base::__INTERN_456 if n >= 5 =>
+            sa_base::__INTERN_216,
+        sa_base::__INTERN_1053 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_ws_write((uint64_t)(uintptr_t)sa_p0, sa_p1, sa_p2, sa_p3, 0, 0, 1);",
+        sa_base::__INTERN_396 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_ws_write((uint64_t)(uintptr_t)sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, 1, 1);",
+        sa_base::__INTERN_455 if n >= 4 =>
+            sa_base::__INTERN_262,
+        sa_base::__INTERN_395 if n >= 4 =>
+            sa_base::__INTERN_254,
+        sa_base::__INTERN_1126 if n >= 1 =>
+            sa_base::__INTERN_471,
+        sa_base::__INTERN_454 if n >= 1 =>
+            sa_base::__INTERN_472,
+        sa_base::__INTERN_983 if n >= 0 =>
+            "  return (void *)sa_cx_env_args_json();",
+        _ => return None,
+    };
+    Some(String::from(s))
 }
-static SA_UNUSED int sa_cx_tstring(sa_cx_tparse *p, sa_cx_jbuf *b,
-								   int literal);
-static SA_UNUSED int sa_cx_tkey_part(sa_cx_tparse *p, sa_cx_jbuf *b) {
-  sa_cx_tws(p);
-  if (p->pos >= p->len) return 0;
-  unsigned char c = p->s[p->pos];
-  if (c == 34 || c == 39) return sa_cx_tstring(p, b, c == 39);
-  uint64_t start = p->pos;
-  while (p->pos < p->len && sa_cx_tbare(p->s[p->pos])) p->pos++;
-  if (p->pos == start) return 0;
-  sa_cx_jbuf_putn(b, (const char *)p->s + start, p->pos - start);
-  return 1;
+
+pub fn ec_helpers_i() -> String {
+    sa_base::util::expand_t(1393)
 }
-/* Basic/literal string, single or triple quoted. */
-static SA_UNUSED int sa_cx_tstring(sa_cx_tparse *p, sa_cx_jbuf *b,
-								   int literal) {
-  unsigned char q = literal ? 39 : 34;
-  if (p->pos >= p->len || p->s[p->pos] != q) return 0;
-  int triple = p->pos + 2 < p->len && p->s[p->pos + 1] == q &&
-			   p->s[p->pos + 2] == q;
-  p->pos += triple ? 3 : 1;
-  if (triple && p->pos < p->len && p->s[p->pos] == 10) p->pos++;
-  while (p->pos < p->len) {
-	unsigned char c = p->s[p->pos];
-	if (c == q) {
-	  if (triple) {
-		if (p->pos + 2 < p->len && p->s[p->pos + 1] == q &&
-			p->s[p->pos + 2] == q) {
-		  p->pos += 3;
-		  return 1;
-		}
-		sa_cx_jbuf_put(b, (char)c);
-		p->pos++;
-		continue;
-	  }
-	  p->pos++;
-	  return 1;
-	}
-	if (!triple && (c == 10 || c == 13)) return 0;
-	if (!literal && c == 92) {
-	  p->pos++;
-	  if (p->pos >= p->len) return 0;
-	  unsigned char e = p->s[p->pos++];
-	  switch (e) {
-		case 34: sa_cx_jbuf_put(b, '"'); break;
-		case 92: sa_cx_jbuf_put(b, '\\'); break;
-		case 98: sa_cx_jbuf_put(b, '\b'); break;
-		case 101: sa_cx_jbuf_put(b, 27); break;
-		case 102: sa_cx_jbuf_put(b, '\f'); break;
-		case 110: sa_cx_jbuf_put(b, '\n'); break;
-		case 114: sa_cx_jbuf_put(b, '\r'); break;
-		case 116: sa_cx_jbuf_put(b, '\t'); break;
-		case 117: case 85: {
-		  int digits = e == 117 ? 4 : 8;
-		  if (p->pos + (uint64_t)digits > p->len) return 0;
-		  uint32_t cp = 0;
-		  for (int i = 0; i < digits; i++) {
-			int hv = sa_cx_jhex(p->s[p->pos++]);
-			if (hv < 0) return 0;
-			cp = cp * 16 + (uint32_t)hv;
-		  }
-		  if (cp > 1114111 || (cp >= 55296 && cp <= 57343)) return 0;
-		  sa_cx_jutf8(b, cp);
-		  break;
-		}
-		case 10: case 13: {
-		  if (!triple) return 0;
-		  while (p->pos < p->len &&
-				 (p->s[p->pos] == 32 || p->s[p->pos] == 9 ||
-				  p->s[p->pos] == 10 || p->s[p->pos] == 13)) p->pos++;
-		  break;
-		}
-		default: return 0;
-	  }
-	  continue;
-	}
-	sa_cx_jbuf_put(b, (char)c);
-	p->pos++;
-  }
-  return 0;
+
+pub fn ec_body_h(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_671 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx_hsrv_new(sa_p0);",
+        sa_base::__INTERN_1052 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_hsrv_start((uint64_t)(uintptr_t)sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_487 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_hsrv_accept((uint64_t)(uintptr_t)sa_p0, sa_p1, sa_p2, 0);",
+        sa_base::__INTERN_72 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_hsrv_accept((uint64_t)(uintptr_t)sa_p0, sa_p1, sa_p2, 1);",
+        sa_base::__INTERN_1791 if n >= 3 =>
+            sa_base::__INTERN_569,
+        sa_base::__INTERN_809 if n >= 1 =>
+            "  return sa_cx_hsrv_find((uint64_t)(uintptr_t)sa_p0) ? 0 : 5;",
+        sa_base::__INTERN_1125 if n >= 1 =>
+            "  sa_cx_hsrv *sa_e = sa_cx_hsrv_find((uint64_t)(uintptr_t)sa_p0); if (!sa_e) return 5; sa_e->live = 0; if (sa_e->fd >= 0) close(sa_e->fd); sa_e->fd = -1; return 0;",
+        sa_base::__INTERN_899 if n >= 1 =>
+            "  sa_cx_hreq *sa_e = sa_cx_hreq_find((uint64_t)(uintptr_t)sa_p0); if (!sa_e) return 5; sa_e->live = 0; if (sa_e->fd >= 0) close(sa_e->fd); sa_e->fd = -1; return 0;",
+        sa_base::__INTERN_239 if n >= 3 =>
+            "  sa_cx_hreq *sa_e = sa_cx_hreq_find((uint64_t)(uintptr_t)sa_p0); if (!sa_e || !sa_p1 || !sa_p2) return 5; sa_cx_slot64(sa_p1, (uint64_t)(uintptr_t)sa_e->target); sa_cx_slot64(sa_p2, strlen(sa_e->target)); return 0;",
+        sa_base::__INTERN_688 if n >= 3 =>
+            "  sa_cx_hreq *sa_e = sa_cx_hreq_find((uint64_t)(uintptr_t)sa_p0); if (!sa_e || !sa_p1 || !sa_p2) return 5; sa_cx_slot64(sa_p1, (uint64_t)(uintptr_t)sa_e->query); sa_cx_slot64(sa_p2, strlen(sa_e->query)); return 0;",
+        sa_base::__INTERN_1497 if n >= 5 =>
+            "  sa_cx_hreq *sa_e = sa_cx_hreq_find((uint64_t)(uintptr_t)sa_p0); if (!sa_e) return 5; uint64_t sa_n = strlen(sa_e->peer); if (sa_p1 && sa_p2 > 0) memcpy(sa_p1, sa_e->peer, (size_t)(sa_n < sa_p2 ? sa_n : sa_p2)); if (sa_p3) sa_cx_slot64(sa_p3, sa_n); if (sa_p4) sa_cx_slot64(sa_p4, sa_e->peer_port); return 0;",
+        sa_base::__INTERN_394 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_hresp_new((uint64_t)(uintptr_t)sa_p0, sa_p1, sa_p2, 0);",
+        sa_base::__INTERN_589 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_hresp_new((uint64_t)(uintptr_t)sa_p0, sa_p1, sa_p2, 1);",
+        sa_base::__INTERN_357 if n >= 1 =>
+            sa_base::__INTERN_152,
+        sa_base::__INTERN_552 if n >= 1 =>
+            sa_base::__INTERN_152,
+        sa_base::__INTERN_587 if n >= 5 =>
+            sa_base::__INTERN_189,
+        sa_base::__INTERN_370 if n >= 5 =>
+            sa_base::__INTERN_189,
+        sa_base::__INTERN_857 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_hresp_send((uint64_t)(uintptr_t)sa_p0, sa_p1, sa_p2, sa_p3, 0, 0);",
+        sa_base::__INTERN_629 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx_hresp_send((uint64_t)(uintptr_t)sa_p0, 0, 0, sa_p2, 1, sa_p1);",
+        sa_base::__INTERN_519 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_hresp_stream_write((uint64_t)(uintptr_t)sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_518 if n >= 1 =>
+            "  return sa_cx_hresp_find((uint64_t)(uintptr_t)sa_p0) ? 0 : 5;",
+        sa_base::__INTERN_588 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx_hresp_stream_end((uint64_t)(uintptr_t)sa_p0, sa_p1, 0);",
+        sa_base::__INTERN_517 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx_hresp_stream_end((uint64_t)(uintptr_t)sa_p0, 0, 1);",
+        sa_base::__INTERN_1465 if n >= 6 =>
+            "  return (uint64_t)(int64_t)sa_cx_hresp_send_file((uint64_t)(uintptr_t)sa_p0, (int64_t)sa_p1, sa_p2, sa_p3, sa_p4, sa_p5);",
+        sa_base::__INTERN_110 if n >= 2 =>
+            "  sa_cx_hsrv *sa_e = sa_cx_hsrv_find((uint64_t)(uintptr_t)sa_p0); if (!sa_e) return 2; sa_e->max_body = sa_p1; return 0;",
+        sa_base::__INTERN_174 if n >= 1 =>
+            "  sa_cx_hsrv *sa_e = sa_cx_hsrv_find((uint64_t)(uintptr_t)sa_p0); if (!sa_e) return 2; if (sa_e->fd >= 0) close(sa_e->fd); sa_e->fd = -1; sa_e->started = 0; return 0;",
+        sa_base::__INTERN_28 if n >= 5 =>
+            "  if (!sa_cx_hsrv_find((uint64_t)(uintptr_t)sa_p0) || sa_p1 == 0 || sa_p2 == 0) return 2; return 2;",
+        sa_base::__INTERN_633 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx_hsrv_ws_upgrade((uint64_t)(uintptr_t)sa_p0, sa_p1, 0);",
+        sa_base::__INTERN_520 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx_hsrv_ws_upgrade((uint64_t)(uintptr_t)sa_p0, sa_p1, 1);",
+        sa_base::__INTERN_767 if n >= 5 =>
+            sa_base::__INTERN_215,
+        sa_base::__INTERN_632 if n >= 5 =>
+            sa_base::__INTERN_216,
+        sa_base::__INTERN_728 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx_ws_write((uint64_t)(uintptr_t)sa_p0, sa_p1, sa_p2, sa_p3, 0, 0, 0);",
+        sa_base::__INTERN_591 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx_ws_write((uint64_t)(uintptr_t)sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, 1, 0);",
+        sa_base::__INTERN_631 if n >= 4 =>
+            sa_base::__INTERN_262,
+        sa_base::__INTERN_590 if n >= 4 =>
+            sa_base::__INTERN_254,
+        sa_base::__INTERN_766 if n >= 1 =>
+            sa_base::__INTERN_471,
+        sa_base::__INTERN_630 if n >= 1 =>
+            sa_base::__INTERN_472,
+        _ => return None,
+    };
+    Some(String::from(s))
 }
-static SA_UNUSED int sa_cx_tdigits_ok(const char *s, uint64_t a,
-									  uint64_t b, int radix) {
-  if (a >= b) return 0;
-  if (s[a] == 95 || s[b - 1] == 95) return 0;
-  int prev_us = 0;
-  for (uint64_t i = a; i < b; i++) {
-	unsigned char c = (unsigned char)s[i];
-	if (c == 95) {
-	  if (prev_us) return 0;
-	  prev_us = 1;
-	  continue;
-	}
-	prev_us = 0;
-	int ok;
-	if (radix == 16) ok = sa_cx_jhex(c) >= 0;
-	else if (radix == 8) ok = c >= 48 && c <= 55;
-	else if (radix == 2) ok = c == 48 || c == 49;
-	else ok = c >= 48 && c <= 57;
-	if (!ok) return 0;
-  }
-  return 1;
-}
-static SA_UNUSED int sa_cx_tnum_clean(const char *s, uint64_t len,
-									  char *out) {
-  uint64_t o = 0;
-  for (uint64_t i = 0; i < len; i++)
-	if (s[i] != 95) out[o++] = s[i];
-  out[o] = 0;
-  return 1;
-}
-static SA_UNUSED int sa_cx_tvalid_date(int y, int m, int d) {
-  static const int mdays[12] =
-	{31,28,31,30,31,30,31,31,30,31,30,31};
-  if (m < 1 || m > 12 || d < 1) return 0;
-  int maxd = mdays[m - 1];
-  if (m == 2 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0))
-	maxd = 29;
-  return d <= maxd;
-}
-static SA_UNUSED int sa_cx_tparse_ndigits(const char *s, uint64_t len,
-										  uint64_t at, int count,
-										  int *out) {
-  if (at + (uint64_t)count > len) return 0;
-  int v = 0;
-  for (int i = 0; i < count; i++) {
-	unsigned char c = (unsigned char)s[at + (uint64_t)i];
-	if (c < 48 || c > 57) return 0;
-	v = v * 10 + (c - 48);
-  }
-  *out = v;
-  return 1;
-}
-/* Datetime token check; writes normalized text (space -> T). */
-static SA_UNUSED int sa_cx_tdatetime(const char *s, uint64_t len,
-									 char *out) {
-  int y, mo, d, hh, mm, ss;
-  uint64_t at = 0;
-  int has_date = 0, has_time = 0;
-  if (len >= 10 && s[4] == 45 && s[7] == 45) {
-	if (!sa_cx_tparse_ndigits(s, len, 0, 4, &y) ||
-		!sa_cx_tparse_ndigits(s, len, 5, 2, &mo) ||
-		!sa_cx_tparse_ndigits(s, len, 8, 2, &d)) return 0;
-	if (!sa_cx_tvalid_date(y, mo, d)) return 0;
-	has_date = 1;
-	at = 10;
-	if (at == len) {
-	  memcpy(out, s, (size_t)len);
-	  out[len] = 0;
-	  return 1;
-	}
-	if (s[at] != 84 && s[at] != 32) return 0;
-	at++;
-  }
-  if (!sa_cx_tparse_ndigits(s, len, at, 2, &hh) ||
-	  at + 8 > len || s[at + 2] != 58 ||
-	  !sa_cx_tparse_ndigits(s, len, at + 3, 2, &mm) ||
-	  s[at + 5] != 58 ||
-	  !sa_cx_tparse_ndigits(s, len, at + 6, 2, &ss)) return 0;
-  if (hh > 23 || mm > 59 || ss > 60) return 0;
-  has_time = 1;
-  at += 8;
-  if (at < len && s[at] == 46) {
-	at++;
-	uint64_t start = at;
-	while (at < len && s[at] >= 48 && s[at] <= 57) at++;
-	if (at == start) return 0;
-  }
-  if (at < len) {
-	if (!has_date) return 0;
-	if (s[at] == 90 || s[at] == 122) {
-	  at++;
-	} else if (s[at] == 43 || s[at] == 45) {
-	  int oh, om;
-	  if (!sa_cx_tparse_ndigits(s, len, at + 1, 2, &oh) ||
-		  at + 6 > len || s[at + 3] != 58 ||
-		  !sa_cx_tparse_ndigits(s, len, at + 4, 2, &om)) return 0;
-	  if (oh > 23 || om > 59) return 0;
-	  at += 6;
-	} else return 0;
-  }
-  if (!has_time || at != len) return 0;
-  memcpy(out, s, (size_t)len);
-  out[len] = 0;
-  if (has_date && out[10] == 32) out[10] = 84;
-  return 1;
-}
-static SA_UNUSED sa_cx_dnode *sa_cx_tscalar(sa_cx_tparse *p,
-											 const char *tok,
-											 uint64_t len) {
-  if (len == 0 || len > 128) {
-	sa_cx_tfail(p, "toml: invalid value token");
-	return 0;
-  }
-  if (len == 4 && memcmp(tok, "true", 4) == 0) {
-	sa_cx_dnode *v = sa_cx_dnew(1);
-	v->i = 1;
-	return v;
-  }
-  if (len == 5 && memcmp(tok, "false", 5) == 0) return sa_cx_dnew(1);
-  char norm[160];
-  if ((len >= 8 && tok[2] == 58) || (len >= 10 && tok[4] == 45)) {
-	if (sa_cx_tdatetime(tok, len, norm))
-	  return sa_cx_dstr(5, norm, strlen(norm));
-	sa_cx_tfail(p, "toml: invalid datetime value");
-	return 0;
-  }
-  /* inf / nan */
-  {
-	const char *t = tok;
-	uint64_t l = len;
-	int neg = 0;
-	if (l > 0 && (t[0] == 43 || t[0] == 45)) {
-	  neg = t[0] == 45;
-	  t++;
-	  l--;
-	}
-	if (l == 3 && memcmp(t, "inf", 3) == 0) {
-	  sa_cx_dnode *v = sa_cx_dnew(3);
-	  v->f = neg ? -1.0 / 0.0 : 1.0 / 0.0;
-	  return v;
-	}
-	if (l == 3 && memcmp(t, "nan", 3) == 0) {
-	  sa_cx_dnode *v = sa_cx_dnew(3);
-	  v->f = 0.0 / 0.0;
-	  return v;
-	}
-  }
-  /* radix integers (no sign, lowercase prefix) */
-  if (len > 2 && tok[0] == 48 &&
-	  (tok[1] == 120 || tok[1] == 111 || tok[1] == 98)) {
-	int radix = tok[1] == 120 ? 16 : tok[1] == 111 ? 8 : 2;
-	if (!sa_cx_tdigits_ok(tok, 2, len, radix)) {
-	  sa_cx_tfail(p, "toml: invalid integer value");
-	  return 0;
-	}
-	char clean[160];
-	sa_cx_tnum_clean(tok + 2, len - 2, clean);
-	errno = 0;
-	unsigned long long uv = strtoull(clean, 0, radix);
-	if (errno == ERANGE) {
-	  sa_cx_tfail(p, "toml: integer out of range");
-	  return 0;
-	}
-	sa_cx_dnode *v = sa_cx_dnew(2);
-	v->i = (int64_t)uv;
-	return v;
-  }
-  /* decimal int / float */
-  uint64_t at = 0;
-  if (tok[at] == 43 || tok[at] == 45) at++;
-  uint64_t int_start = at;
-  while (at < len && ((tok[at] >= 48 && tok[at] <= 57) ||
-					  tok[at] == 95)) at++;
-  if (!sa_cx_tdigits_ok(tok, int_start, at, 10)) {
-	sa_cx_tfail(p, "toml: invalid numeric value");
-	return 0;
-  }
-  /* leading zero rule on the integer part */
-  {
-	uint64_t digits = 0;
-	int first = -1;
-	for (uint64_t i = int_start; i < at; i++) {
-	  if (tok[i] == 95) continue;
-	  if (first < 0) first = tok[i];
-	  digits++;
-	}
-	if (digits > 1 && first == 48) {
-	  sa_cx_tfail(p, "toml: leading zero in number");
-	  return 0;
-	}
-  }
-  int is_float = 0;
-  if (at < len && tok[at] == 46) {
-	is_float = 1;
-	at++;
-	uint64_t fs = at;
-	while (at < len && ((tok[at] >= 48 && tok[at] <= 57) ||
-						tok[at] == 95)) at++;
-	if (!sa_cx_tdigits_ok(tok, fs, at, 10)) {
-	  sa_cx_tfail(p, "toml: invalid float value");
-	  return 0;
-	}
-  }
-  if (at < len && (tok[at] == 101 || tok[at] == 69)) {
-	is_float = 1;
-	at++;
-	if (at < len && (tok[at] == 43 || tok[at] == 45)) at++;
-	uint64_t es = at;
-	while (at < len && ((tok[at] >= 48 && tok[at] <= 57) ||
-						tok[at] == 95)) at++;
-	if (!sa_cx_tdigits_ok(tok, es, at, 10)) {
-	  sa_cx_tfail(p, "toml: invalid float exponent");
-	  return 0;
-	}
-  }
-  if (at != len) {
-	sa_cx_tfail(p, "toml: invalid value token");
-	return 0;
-  }
-  char clean[160];
-  sa_cx_tnum_clean(tok, len, clean);
-  if (is_float) {
-	sa_cx_dnode *v = sa_cx_dnew(3);
-	v->f = strtod(clean, 0);
-	return v;
-  }
-  errno = 0;
-  long long iv = strtoll(clean, 0, 10);
-  if (errno == ERANGE) {
-	sa_cx_tfail(p, "toml: integer out of range");
-	return 0;
-  }
-  sa_cx_dnode *v = sa_cx_dnew(2);
-  v->i = iv;
-  return v;
-}
-static SA_UNUSED sa_cx_dnode *sa_cx_tvalue(sa_cx_tparse *p, int depth);
-static SA_UNUSED int sa_cx_tkeyval_into(sa_cx_tparse *p,
-										sa_cx_dnode *table, int depth);
-/* Insert value at dotted key parts into table with dup rules. */
-static SA_UNUSED int sa_cx_tinsert(sa_cx_tparse *p, sa_cx_dnode *table,
-	char **parts, uint64_t *plens, uint64_t nparts,
-	sa_cx_dnode *val) {
-  sa_cx_dnode *cur = table;
-  for (uint64_t i = 0; i + 1 < nparts; i++) {
-	int64_t k = sa_cx_dfind(cur, parts[i], plens[i]);
-	if (k < 0) {
-	  sa_cx_dnode *t = sa_cx_dnew(7);
-	  sa_cx_dset_key(cur, parts[i], plens[i], t);
-	  sa_cx_tmark(&sa_cx_theaders, &sa_cx_theaders_n, t);
-	  cur = t;
-	} else {
-	  sa_cx_dnode *next = cur->kids[k];
-	  if (next->kind != 7 ||
-		  sa_cx_tmarked(sa_cx_tsealed, sa_cx_tsealed_n, next)) {
-		sa_cx_tfail(p,
-			"toml: duplicate key (key already exists)");
-		return 0;
-	  }
-	  cur = next;
-	}
-  }
-  if (sa_cx_dfind(cur, parts[nparts - 1], plens[nparts - 1]) >= 0) {
-	sa_cx_tfail(p, "toml: duplicate key (key already exists)");
-	return 0;
-  }
-  sa_cx_dset_key(cur, parts[nparts - 1], plens[nparts - 1], val);
-  return 1;
-}
-static SA_UNUSED int sa_cx_tkey_parts(sa_cx_tparse *p, char ***parts,
-									  uint64_t **plens, uint64_t *n) {
-  *parts = 0;
-  *plens = 0;
-  *n = 0;
-  for (;;) {
-	sa_cx_jbuf b;
-	b.buf = 0; b.len = 0; b.cap = 0;
-	if (!sa_cx_tkey_part(p, &b)) { free(b.buf); return 0; }
-	*parts = realloc(*parts, (*n + 1) * sizeof **parts);
-	*plens = realloc(*plens, (*n + 1) * sizeof **plens);
-	(*parts)[*n] = b.buf ? b.buf : sa_cx_dup("", 0);
-	(*plens)[*n] = b.len;
-	(*n)++;
-	sa_cx_tws(p);
-	if (p->pos < p->len && p->s[p->pos] == 46) {
-	  p->pos++;
-	  continue;
-	}
-	return 1;
-  }
-}
-static SA_UNUSED sa_cx_dnode *sa_cx_tvalue(sa_cx_tparse *p, int depth) {
-  if (depth > 256) {
-	sa_cx_tfail(p, "toml: nesting too deep");
-	return 0;
-  }
-  sa_cx_tws(p);
-  if (p->pos >= p->len) {
-	sa_cx_tfail(p, "toml: missing value");
-	return 0;
-  }
-  unsigned char c = p->s[p->pos];
-  if (c == 34 || c == 39) {
-	sa_cx_jbuf b;
-	b.buf = 0; b.len = 0; b.cap = 0;
-	if (!sa_cx_tstring(p, &b, c == 39)) {
-	  free(b.buf);
-	  sa_cx_tfail(p, "toml: unterminated string");
-	  return 0;
-	}
-	sa_cx_dnode *v = sa_cx_dstr(4, b.buf ? b.buf : "", b.len);
-	free(b.buf);
-	return v;
-  }
-  if (c == 91) {
-	p->pos++;
-	sa_cx_dnode *v = sa_cx_dnew(6);
-	for (;;) {
-	  sa_cx_ttrivia(p);
-	  if (p->pos < p->len && p->s[p->pos] == 93) {
-		p->pos++;
-		return v;
-	  }
-	  sa_cx_dnode *child = sa_cx_tvalue(p, depth + 1);
-	  if (!child) return 0;
-	  sa_cx_dpush(v, child);
-	  sa_cx_ttrivia(p);
-	  if (p->pos < p->len && p->s[p->pos] == 44) {
-		p->pos++;
-		continue;
-	  }
-	  if (p->pos < p->len && p->s[p->pos] == 93) {
-		p->pos++;
-		return v;
-	  }
-	  sa_cx_tfail(p, "toml: expected comma or closing bracket");
-	  return 0;
-	}
-  }
-  if (c == 123) {
-	p->pos++;
-	sa_cx_dnode *v = sa_cx_dnew(7);
-	sa_cx_tmark(&sa_cx_tsealed, &sa_cx_tsealed_n, v);
-	sa_cx_tws(p);
-	if (p->pos < p->len && p->s[p->pos] == 125) {
-	  p->pos++;
-	  return v;
-	}
-	for (;;) {
-	  if (!sa_cx_tkeyval_into(p, v, depth + 1)) return 0;
-	  sa_cx_tws(p);
-	  if (p->pos < p->len && p->s[p->pos] == 44) {
-		p->pos++;
-		continue;
-	  }
-	  if (p->pos < p->len && p->s[p->pos] == 125) {
-		p->pos++;
-		return v;
-	  }
-	  sa_cx_tfail(p, "toml: expected comma or closing brace");
-	  return 0;
-	}
-  }
-  /* bare scalar token: up to delimiter; datetime may contain
-	 one space between date and time */
-  uint64_t start = p->pos;
-  while (p->pos < p->len) {
-	unsigned char ch = p->s[p->pos];
-	if (ch == 10 || ch == 13 || ch == 44 || ch == 93 || ch == 125 ||
-		ch == 35)
-	  break;
-	if (ch == 32 || ch == 9) {
-	  /* date + space + time lookahead */
-	  uint64_t sofar = p->pos - start;
-	  if (sofar == 10 && p->s[start + 4] == 45 &&
-		  p->pos + 3 < p->len && p->s[p->pos + 3] == 58) {
-		p->pos++;
-		continue;
-	  }
-	  break;
-	}
-	p->pos++;
-  }
-  if (p->pos == start) {
-	sa_cx_tfail(p, "toml: missing value");
-	return 0;
-  }
-  char *tok = sa_cx_dupz(p->s + start, p->pos - start);
-  sa_cx_dnode *v = sa_cx_tscalar(p, tok, p->pos - start);
-  free(tok);
-  return v;
-}
-static SA_UNUSED int sa_cx_tkeyval_into(sa_cx_tparse *p,
-										sa_cx_dnode *table, int depth) {
-  char **parts;
-  uint64_t *plens, n;
-  if (!sa_cx_tkey_parts(p, &parts, &plens, &n)) {
-	sa_cx_tfail(p, "toml: invalid key");
-	return 0;
-  }
-  sa_cx_tws(p);
-  if (p->pos >= p->len || p->s[p->pos] != 61) {
-	sa_cx_tfail(p, "toml: expected equals after key");
-	return 0;
-  }
-  p->pos++;
-  sa_cx_dnode *val = sa_cx_tvalue(p, depth);
-  if (!val) return 0;
-  return sa_cx_tinsert(p, table, parts, plens, n, val);
-}
-/* Navigate/create header path; is_array for [[..]]. */
-static SA_UNUSED sa_cx_dnode *sa_cx_theader(sa_cx_tparse *p,
-	sa_cx_dnode *root, char **parts, uint64_t *plens, uint64_t n,
-	int is_array) {
-  sa_cx_dnode *cur = root;
-  for (uint64_t i = 0; i < n; i++) {
-	int last = i + 1 == n;
-	int64_t k = sa_cx_dfind(cur, parts[i], plens[i]);
-	if (k < 0) {
-	  if (last && is_array) {
-		sa_cx_dnode *arr = sa_cx_dnew(6);
-		sa_cx_dnode *t = sa_cx_dnew(7);
-		sa_cx_dpush(arr, t);
-		sa_cx_dset_key(cur, parts[i], plens[i], arr);
-		sa_cx_tmark(&sa_cx_theaders, &sa_cx_theaders_n, arr);
-		return t;
-	  }
-	  sa_cx_dnode *t = sa_cx_dnew(7);
-	  sa_cx_dset_key(cur, parts[i], plens[i], t);
-	  if (last)
-		sa_cx_tmark(&sa_cx_theaders, &sa_cx_theaders_n, t);
-	  cur = t;
-	  continue;
-	}
-	sa_cx_dnode *next = cur->kids[k];
-	if (sa_cx_tmarked(sa_cx_tsealed, sa_cx_tsealed_n, next)) {
-	  sa_cx_tfail(p, "toml: duplicate key (key already exists)");
-	  return 0;
-	}
-	if (last) {
-	  if (is_array) {
-		if (next->kind != 6 ||
-			!sa_cx_tmarked(sa_cx_theaders, sa_cx_theaders_n, next)) {
-		  sa_cx_tfail(p,
-			  "toml: duplicate key (key already exists)");
-		  return 0;
-		}
-		sa_cx_dnode *t = sa_cx_dnew(7);
-		sa_cx_dpush(next, t);
-		return t;
-	  }
-	  if (next->kind != 7 ||
-		  sa_cx_tmarked(sa_cx_theaders, sa_cx_theaders_n, next)) {
-		sa_cx_tfail(p, "toml: duplicate key (key already exists)");
-		return 0;
-	  }
-	  sa_cx_tmark(&sa_cx_theaders, &sa_cx_theaders_n, next);
-	  return next;
-	}
-	if (next->kind == 6) {
-	  if (next->n == 0 ||
-		  next->kids[next->n - 1]->kind != 7) {
-		sa_cx_tfail(p, "toml: duplicate key (key already exists)");
-		return 0;
-	  }
-	  cur = next->kids[next->n - 1];
-	} else if (next->kind == 7) {
-	  cur = next;
-	} else {
-	  sa_cx_tfail(p, "toml: duplicate key (key already exists)");
-	  return 0;
-	}
-  }
-  return cur;
-}
-static SA_UNUSED uint64_t sa_cx_toml_parse_dom(void *data, uint64_t len) {
-  if (len > 0 && !data) return 0;
-  sa_cx_tsealed_n = 0;
-  sa_cx_theaders_n = 0;
-  sa_cx_tparse p;
-  p.s = data; p.len = len; p.pos = 0; p.failed = 0;
-  sa_cx_dnode *root = sa_cx_dnew(7);
-  sa_cx_dnode *cur = root;
-  for (;;) {
-	sa_cx_ttrivia(&p);
-	if (p.pos >= p.len) break;
-	if (p.s[p.pos] == 91) {
-	  int is_array = p.pos + 1 < p.len && p.s[p.pos + 1] == 91;
-	  p.pos += is_array ? 2 : 1;
-	  char **parts;
-	  uint64_t *plens, n;
-	  if (!sa_cx_tkey_parts(&p, &parts, &plens, &n)) {
-		sa_cx_tfail(&p, "toml: invalid table header");
-		return 0;
-	  }
-	  sa_cx_tws(&p);
-	  if (is_array) {
-		if (p.pos + 1 >= p.len || p.s[p.pos] != 93 ||
-			p.s[p.pos + 1] != 93) {
-		  sa_cx_tfail(&p, "toml: invalid table header");
-		  return 0;
-		}
-		p.pos += 2;
-	  } else {
-		if (p.pos >= p.len || p.s[p.pos] != 93) {
-		  sa_cx_tfail(&p, "toml: invalid table header");
-		  return 0;
-		}
-		p.pos++;
-	  }
-	  cur = sa_cx_theader(&p, root, parts, plens, n, is_array);
-	  if (!cur) return 0;
-	} else {
-	  if (!sa_cx_tkeyval_into(&p, cur, 0)) return 0;
-	}
-	sa_cx_tws(&p);
-	if (p.pos < p.len && p.s[p.pos] == 35) {
-	  while (p.pos < p.len && p.s[p.pos] != 10) p.pos++;
-	}
-	if (p.pos < p.len && p.s[p.pos] != 10 && p.s[p.pos] != 13) {
-	  sa_cx_tfail(&p, "toml: trailing characters on line");
-	  return 0;
-	}
-  }
-  sa_cx_dclear_err(1);
-  return sa_cx_dregister(1, root);
-}
-static SA_UNUSED void sa_cx_twrite_key(sa_cx_jbuf *b, const char *k,
-									   uint64_t klen) {
-  int bare = klen > 0;
-  for (uint64_t i = 0; i < klen; i++)
-	if (!sa_cx_tbare((unsigned char)k[i])) bare = 0;
-  if (bare) sa_cx_jbuf_putn(b, k, klen);
-  else sa_cx_json_escape(b, k, klen, 0);
-}
-static SA_UNUSED void sa_cx_twrite_value(sa_cx_jbuf *b,
-										 sa_cx_dnode *v);
-static SA_UNUSED void sa_cx_twrite_f64(sa_cx_jbuf *b, double f) {
-  if (f != f) { sa_cx_jbuf_puts(b, "nan"); return; }
-  if (f == 1.0 / 0.0) { sa_cx_jbuf_puts(b, "inf"); return; }
-  if (f == -1.0 / 0.0) { sa_cx_jbuf_puts(b, "-inf"); return; }
-  uint64_t before = b->len;
-  sa_cx_df64_text(b, f);
-  int has_dot = 0;
-  for (uint64_t i = before; i < b->len; i++)
-	if (b->buf[i] == 46 || b->buf[i] == 101 || b->buf[i] == 69)
-	  has_dot = 1;
-  if (!has_dot) sa_cx_jbuf_puts(b, ".0");
-}
-static SA_UNUSED void sa_cx_twrite_value(sa_cx_jbuf *b,
-										 sa_cx_dnode *v) {
-  char tmp[40];
-  switch (v->kind) {
-	case 1: sa_cx_jbuf_puts(b, v->i ? "true" : "false"); break;
-	case 2:
-	  snprintf(tmp, sizeof tmp, "%lld", (long long)v->i);
-	  sa_cx_jbuf_puts(b, tmp);
-	  break;
-	case 3: sa_cx_twrite_f64(b, v->f); break;
-	case 4: sa_cx_json_escape(b, v->s ? v->s : "", v->slen, 0); break;
-	case 5: sa_cx_jbuf_putn(b, v->s, v->slen); break;
-	case 6: {
-	  sa_cx_jbuf_put(b, '[');
-	  for (uint64_t i = 0; i < v->n; i++) {
-		if (i) sa_cx_jbuf_puts(b, ", ");
-		sa_cx_twrite_value(b, v->kids[i]);
-	  }
-	  sa_cx_jbuf_put(b, ']');
-	  break;
-	}
-	case 7: {
-	  sa_cx_jbuf_put(b, '{');
-	  for (uint64_t i = 0; i < v->n; i++) {
-		if (i) sa_cx_jbuf_puts(b, ", ");
-		sa_cx_twrite_key(b, v->keys[i], v->klens[i]);
-		sa_cx_jbuf_puts(b, " = ");
-		sa_cx_twrite_value(b, v->kids[i]);
-	  }
-	  sa_cx_jbuf_put(b, '}');
-	  break;
-	}
-	default: sa_cx_jbuf_puts(b, "\"\""); break;
-  }
-}
-static SA_UNUSED int sa_cx_tis_table_array(sa_cx_dnode *v) {
-  if (v->kind != 6 || v->n == 0) return 0;
-  for (uint64_t i = 0; i < v->n; i++)
-	if (v->kids[i]->kind != 7) return 0;
-  return 1;
-}
-static SA_UNUSED void sa_cx_twrite_table(sa_cx_jbuf *b,
-	sa_cx_dnode *v, sa_cx_jbuf *path, int is_root);
-static SA_UNUSED void sa_cx_twrite_section(sa_cx_jbuf *b,
-	sa_cx_jbuf *path, sa_cx_dnode *v, int is_array_elem) {
-  sa_cx_jbuf_put(b, '[');
-  if (is_array_elem) sa_cx_jbuf_put(b, '[');
-  sa_cx_jbuf_putn(b, path->buf ? path->buf : "", path->len);
-  sa_cx_jbuf_put(b, ']');
-  if (is_array_elem) sa_cx_jbuf_put(b, ']');
-  sa_cx_jbuf_put(b, '\n');
-  sa_cx_twrite_table(b, v, path, 0);
-}
-static SA_UNUSED void sa_cx_twrite_table(sa_cx_jbuf *b,
-	sa_cx_dnode *v, sa_cx_jbuf *path, int is_root) {
-  (void)is_root;
-  for (uint64_t i = 0; i < v->n; i++) {
-	sa_cx_dnode *c = v->kids[i];
-	if (c->kind == 7 || sa_cx_tis_table_array(c)) continue;
-	sa_cx_twrite_key(b, v->keys[i], v->klens[i]);
-	sa_cx_jbuf_puts(b, " = ");
-	sa_cx_twrite_value(b, c);
-	sa_cx_jbuf_put(b, '\n');
-  }
-  for (uint64_t i = 0; i < v->n; i++) {
-	sa_cx_dnode *c = v->kids[i];
-	if (c->kind != 7 && !sa_cx_tis_table_array(c)) continue;
-	sa_cx_jbuf sub;
-	sub.buf = 0; sub.len = 0; sub.cap = 0;
-	if (path->len > 0) {
-	  sa_cx_jbuf_putn(&sub, path->buf, path->len);
-	  sa_cx_jbuf_put(&sub, '.');
-	}
-	sa_cx_twrite_key(&sub, v->keys[i], v->klens[i]);
-	if (c->kind == 7) {
-	  sa_cx_twrite_section(b, &sub, c, 0);
-	} else {
-	  for (uint64_t j = 0; j < c->n; j++)
-		sa_cx_twrite_section(b, &sub, c->kids[j], 1);
-	}
-	free(sub.buf);
-  }
-}
-static SA_UNUSED int32_t sa_cx_toml_stringify_dom(uint64_t h, void *op,
-												  void *ol) {
-  if (!op || !ol) return 1;
-  sa_cx_slot64(op, 0);
-  sa_cx_slot64(ol, 0);
-  sa_cx_dent *e = sa_cx_dfind_ent(1, h);
-  if (!e) return 2;
-  sa_cx_jbuf b, path;
-  b.buf = 0; b.len = 0; b.cap = 0;
-  path.buf = 0; path.len = 0; path.cap = 0;
-  sa_cx_twrite_table(&b, e->root, &path, 1);
-  char *copy = sa_cx_dup(b.buf ? b.buf : "", b.len);
-  sa_cx_slot64(op, (uint64_t)(uintptr_t)copy);
-  sa_cx_slot64(ol, b.len);
-  free(b.buf);
-  free(path.buf);
-  return 0;
-}
-"#)
+
+pub fn ec_helpers_j() -> String {
+    sa_base::util::expand_t(1394)
 }

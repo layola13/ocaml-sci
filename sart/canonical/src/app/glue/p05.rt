@@ -24,12 +24,12 @@ pub fn parse_mov_imm(l: &str) -> Option<(String, i64)> {
         None => return None,
     };
     let reg = rest[0..comma].trim();
-    let regs = [(sa_base::__INTERN_17, sa_base::__INTERN_17), (sa_base::__INTERN_1951, sa_base::__INTERN_1951), (sa_base::__INTERN_69, sa_base::__INTERN_69),
-                (sa_base::__INTERN_683, sa_base::__INTERN_683), (sa_base::__INTERN_1416, sa_base::__INTERN_1416), (sa_base::__INTERN_895, sa_base::__INTERN_895),
+    let regs = [(sa_base::__INTERN_17, sa_base::__INTERN_17), (sa_base::__INTERN_1951, sa_base::__INTERN_1951), (sa_base::__INTERN_79, sa_base::__INTERN_79),
+                (sa_base::__INTERN_714, sa_base::__INTERN_714), (sa_base::__INTERN_1420, sa_base::__INTERN_1420), (sa_base::__INTERN_919, sa_base::__INTERN_919),
                 (sa_base::__INTERN_1883, sa_base::__INTERN_1883), (sa_base::__INTERN_1950, sa_base::__INTERN_1950), (sa_base::__INTERN_2086, sa_base::__INTERN_2086),
                 (sa_base::__INTERN_2217, sa_base::__INTERN_2217), (sa_base::__INTERN_2313, sa_base::__INTERN_17), ("ebx", sa_base::__INTERN_1951),
-                (sa_base::__INTERN_2196, sa_base::__INTERN_69), (sa_base::__INTERN_2314, sa_base::__INTERN_683), ("esi", sa_base::__INTERN_1416),
-                ("edi", sa_base::__INTERN_895), ("r8d", sa_base::__INTERN_1883), ("r9d", sa_base::__INTERN_1950),
+                (sa_base::__INTERN_2196, sa_base::__INTERN_79), (sa_base::__INTERN_2314, sa_base::__INTERN_714), ("esi", sa_base::__INTERN_1420),
+                ("edi", sa_base::__INTERN_919), ("r8d", sa_base::__INTERN_1883), ("r9d", sa_base::__INTERN_1950),
                 (sa_base::__INTERN_2391, sa_base::__INTERN_2086), (sa_base::__INTERN_2392, sa_base::__INTERN_2217)];
     let mut full = "";
     for (r, f) in regs { if reg == r { full = f; } }
@@ -279,7 +279,7 @@ pub fn do_init(args: &Vec<String>) -> i64 {
     let mut i: usize = 0;
     while i < args.len() {
         let a = &args[i];
-        if a == sa_base::__INTERN_2351 || a == sa_base::__INTERN_1694 {
+        if a == sa_base::__INTERN_2351 || a == sa_base::__INTERN_1695 {
             eprint!("{}", INIT_HELP);
             return 0;
         }
@@ -607,7 +607,7 @@ pub fn do_lint(args: &Vec<String>) -> i64 {
     let mut i: usize = 0;
     while i < args.len() {
         let a = &args[i];
-        if a == sa_base::__INTERN_2351 || a == sa_base::__INTERN_1694 {
+        if a == sa_base::__INTERN_2351 || a == sa_base::__INTERN_1695 {
             help = true;
             i += 1;
             continue;
@@ -755,16 +755,16 @@ pub fn do_build_cmd(opts: &Vec<String>, flags: &Vec<String>,
         eprintln!("error: build --debug and --strip are exclusive");
         return 2;
     }
-    match opt_value(opts, sa_base::__INTERN_1306) {
+    match opt_value(opts, sa_base::__INTERN_1316) {
         None => {}
-        Some(v) if v == sa_base::__INTERN_1024 => {}
+        Some(v) if v == sa_base::__INTERN_1044 => {}
         Some(other) => {
             eprintln!("error: build is static-only (--link={} unsupported)",
                       other);
             return 2;
         }
     }
-    if opt_value(opts, sa_base::__INTERN_815).is_some() {
+    if opt_value(opts, sa_base::__INTERN_842).is_some() {
         eprintln!("error: build has no --cache-dir");
         return 2;
     }
@@ -785,7 +785,7 @@ pub fn do_build_cmd(opts: &Vec<String>, flags: &Vec<String>,
     if pos.is_empty() {
         // project search upward from "." (main.ml build_find_project)
         if find_project(".") {
-            return sla_frontend_unspliced(sa_base::__INTERN_1358);
+            return sla_frontend_unspliced(sa_base::__INTERN_1364);
         }
         eprintln!("error: build: no project found from . (looked upward for config.toml [sa.mod/sla.toml compat], and for src/main.sla)");
         return 2;
@@ -794,7 +794,7 @@ pub fn do_build_cmd(opts: &Vec<String>, flags: &Vec<String>,
         let p = &pos[0];
         if std::path::Path::new(p).is_dir() {
             if find_project(p) {
-                return sla_frontend_unspliced(sa_base::__INTERN_1358);
+                return sla_frontend_unspliced(sa_base::__INTERN_1364);
             }
             eprintln!("error: build: no project found from {} (looked upward for config.toml [sa.mod/sla.toml compat], and for src/main.sla)", p);
             return 2;
@@ -803,14 +803,14 @@ pub fn do_build_cmd(opts: &Vec<String>, flags: &Vec<String>,
         if std::path::Path::new(p).exists()
             && (base == sa_base::__INTERN_2248 || base == sa_base::__INTERN_2220
                 || base == sa_base::__INTERN_2395 || base == "sla.mod") {
-            return sla_frontend_unspliced(sa_base::__INTERN_1358);
+            return sla_frontend_unspliced(sa_base::__INTERN_1364);
         }
         if !p.ends_with(sa_base::__INTERN_1584)
             && std::path::Path::new(&format!("{}.sla", p)).exists() {
-            return sla_frontend_unspliced(sa_base::__INTERN_1358);
+            return sla_frontend_unspliced(sa_base::__INTERN_1364);
         }
         if std::path::Path::new(p).exists() && p.ends_with(sa_base::__INTERN_1584) {
-            return sla_frontend_unspliced(sa_base::__INTERN_1358);
+            return sla_frontend_unspliced(sa_base::__INTERN_1364);
         }
         eprintln!("error: build: '{}' is not a .sla file or project directory", p);
         return 2;
@@ -825,7 +825,7 @@ pub fn do_build_cmd(opts: &Vec<String>, flags: &Vec<String>,
         }
         i += 1;
     }
-    sla_frontend_unspliced(sa_base::__INTERN_1358)
+    sla_frontend_unspliced(sa_base::__INTERN_1364)
 }
 
 pub fn find_project(start: &str) -> bool {

@@ -142,9 +142,9 @@ impl Interp {
             return Ok(TValue::VInt(0));
         }
         let out_len: usize = match name {
-            sa_base::__INTERN_128 => 4,
-            sa_base::__INTERN_129 => 16,
-            sa_base::__INTERN_59 => 8,
+            sa_base::__INTERN_146 => 4,
+            sa_base::__INTERN_147 => 16,
+            sa_base::__INTERN_71 => 8,
             _ => 32,
         };
         let zeros: Vec<u8> = vec![0u8; out_len];
@@ -157,14 +157,14 @@ impl Interp {
             Err(_) => return Ok(TValue::VInt(0)),
         };
         let parsed: Option<Vec<u8>> = match name {
-            sa_base::__INTERN_128 => nhc_parse_ipv4(&text),
-            sa_base::__INTERN_129 => {
+            sa_base::__INTERN_146 => nhc_parse_ipv4(&text),
+            sa_base::__INTERN_147 => {
                 match nhc_parse_ipv6_scoped(&text) {
                     Some((b, _)) => Some(b),
                     None => None,
                 }
             }
-            sa_base::__INTERN_59 => {
+            sa_base::__INTERN_71 => {
                 match text.iter().rposition(|c| *c == b':') {
                     None => None,
                     Some(ci) => {
@@ -267,17 +267,17 @@ impl Interp {
         let cap64 = self.nhc_ai(name, args, 2)?;
         let cap: i64 = if cap64 < 0 { i64::MAX } else { cap64 };
         let text: String = match name {
-            sa_base::__INTERN_223 => {
+            sa_base::__INTERN_243 => {
                 let a = self.bytes_of_ptr(
                     &self.need(name, args, 0)?, 4)?;
                 format!("{}.{}.{}.{}", a[0], a[1], a[2], a[3])
             }
-            sa_base::__INTERN_224 => {
+            sa_base::__INTERN_244 => {
                 let a = self.bytes_of_ptr(
                     &self.need(name, args, 0)?, 16)?;
                 nhc_format_ipv6(&a)
             }
-            sa_base::__INTERN_92 => {
+            sa_base::__INTERN_106 => {
                 let a = self.bytes_of_ptr(
                     &self.need(name, args, 0)?, 6)?;
                 let port = a[4] as i64 | ((a[5] as i64) << 8);

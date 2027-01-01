@@ -201,13 +201,13 @@ use std::collections::HashMap;
                                _ => sa_base::__INTERN_1870 }
                 } else {
                     match op {
-                        "+" => sa_base::__INTERN_944, "-" => sa_base::__INTERN_863, "*" => sa_base::__INTERN_2083,
+                        "+" => sa_base::__INTERN_969, "-" => sa_base::__INTERN_889, "*" => sa_base::__INTERN_2083,
                         "/" => if ty_is_signed(ty) { sa_base::__INTERN_1894 }
                                else { sa_base::__INTERN_2230 },
                         "%" => if ty_is_signed(ty) { sa_base::__INTERN_1895 }
                                else { sa_base::__INTERN_2231 },
-                        "&" => sa_base::__INTERN_1146, "|" => sa_base::__INTERN_1879, "^" => sa_base::__INTERN_1439,
-                        _ => sa_base::__INTERN_944,
+                        "&" => sa_base::__INTERN_1163, "|" => sa_base::__INTERN_1879, "^" => sa_base::__INTERN_1442,
+                        _ => sa_base::__INTERN_969,
                     }
                 };
                 self.emit(&format!("{} = {} {}, {}", r, sa_op,
@@ -435,17 +435,17 @@ use std::collections::HashMap;
         }
         pub fn sa_ty(&self, ty: i64) -> String {
             String::from(match ty {
-                TY_VOID => sa_base::__INTERN_624, TY_BOOL => sa_base::__INTERN_547,
+                TY_VOID => sa_base::__INTERN_653, TY_BOOL => sa_base::__INTERN_572,
                 TY_I8 => sa_base::__INTERN_2282, TY_I16 => sa_base::__INTERN_2081, TY_I32 => sa_base::__INTERN_1839,
-                TY_I64 => sa_base::__INTERN_547, TY_U8 => sa_base::__INTERN_2296, TY_U16 => sa_base::__INTERN_2094,
+                TY_I64 => sa_base::__INTERN_572, TY_U8 => sa_base::__INTERN_2296, TY_U16 => sa_base::__INTERN_2094,
                 TY_U32 => sa_base::__INTERN_1967, TY_U64 => sa_base::__INTERN_2095,
-                TY_F32 => sa_base::__INTERN_1706, TY_F64 => sa_base::__INTERN_1412,
+                TY_F32 => sa_base::__INTERN_1706, TY_F64 => sa_base::__INTERN_1416,
                 TY_PTR | TY_VEC | TY_REF | TY_FUTURE | TY_TASK
                     | TY_POLL | TY_EXECUTOR => sa_base::__INTERN_2085,
                 TY_STRUCT | TY_ENUM | TY_OPTION | TY_RESULT
                     | TY_ARRAY | TY_MAP | TY_SET
                     | TY_TUPLE => sa_base::__INTERN_2085,
-                _ => sa_base::__INTERN_547,
+                _ => sa_base::__INTERN_572,
             })
         }
         pub fn gen_fn(&mut self, sig: &Sig) {
@@ -460,6 +460,7 @@ use std::collections::HashMap;
             self.depth = 0;
             self.loops = Vec::new();
             self.live_temps = Vec::new();
+            self.exit_temps = Vec::new();
             self.ret_ty = sig.ret;
             self.ret_name = sig.ret_name.clone();
             self.ensure_type(&sig.ret_name.clone());
@@ -489,9 +490,9 @@ use std::collections::HashMap;
                 let mut k: i64 = 0;
                 while k < words {
                     let pr = format!("sla_p{}_{}", i, k);
-                    if i > 0 || k > 0 { header.push_str(sa_base::__INTERN_79); }
+                    if i > 0 || k > 0 { header.push_str(sa_base::__INTERN_92); }
                     let pty = if is_agg(p.ty) {
-                        String::from(sa_base::__INTERN_547)
+                        String::from(sa_base::__INTERN_572)
                     } else {
                         self.sa_ty(p.ty)
                     };
@@ -542,7 +543,7 @@ use std::collections::HashMap;
                 if sig.ret == TY_VOID {
                     self.release_val(&v);
                     self.release_all_slots();
-                    self.emit(sa_base::__INTERN_684);
+                    self.emit(sa_base::__INTERN_715);
                 } else if has_trailing {
                     self.gen_return_val(sig.node, v);
                 } else {
@@ -551,7 +552,7 @@ use std::collections::HashMap;
                         "function '{}' may reach its end \
                          without returning a value", sig.name));
                     self.release_all_slots();
-                    self.emit(sa_base::__INTERN_1200);
+                    self.emit(sa_base::__INTERN_1214);
                 }
             } else {
                 // v was materialized in a dead block or is the

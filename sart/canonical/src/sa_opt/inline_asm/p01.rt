@@ -260,7 +260,7 @@ use sa_base::syntax::*;
     pub fn prepare(m: &Module) -> Plan {
         let mut plan = Plan {
             verdict: Vec::new(),
-            counting: match std::env::var(sa_base::__INTERN_678) {
+            counting: match std::env::var(sa_base::__INTERN_708) {
                 Ok(v) => !v.is_empty(),
                 Err(_) => false,
             },
@@ -466,7 +466,7 @@ use sa_base::syntax::*;
     pub fn check_inlineable(plan: &mut Plan, m: &Module, s: &FuncSig)
         -> Verdict
     {
-        if s.fname == sa_base::__INTERN_773 || s.fname == sa_base::__INTERN_1523 {
+        if s.fname == sa_base::__INTERN_800 || s.fname == sa_base::__INTERN_1524 {
             return reject("gc_intrinsic");
         }
         let kind_bad = match s.fkind {
@@ -483,7 +483,7 @@ use sa_base::syntax::*;
                 FuncKind::External => "external",
                 FuncKind::Exported_decl => sa_base::__INTERN_2251,
                 FuncKind::Ffi_wrapper => "ffi",
-                FuncKind::Test_func => sa_base::__INTERN_804,
+                FuncKind::Test_func => sa_base::__INTERN_830,
                 FuncKind::Gpu => "gpu",
             };
             return reject(&format!("sig_kind_{}", kn));
@@ -708,11 +708,11 @@ use sa_base::syntax::*;
         let mut ri2 = lo;
         while ri2 < hi {
             match &m.insts[ri2 as usize].body {
-                Body::Return(Some(Value::Reg(r))) => {
-                    returns.push(r.clone());
+                Body::Return(Some(Value::Reg(r__id))) => { let r = sa_base::syntax::name_str(*r__id); 
+                    returns.push(String::from(r));
                 }
-                Body::Assign { dst, src: Value::Reg(r) } => {
-                    copies.push((dst.clone(), r.clone()));
+                Body::Assign { dst, src: Value::Reg(r__id) } => { let r = sa_base::syntax::name_str(*r__id); 
+                    copies.push((dst.clone(), String::from(r)));
                 }
                 _ => {}
             }

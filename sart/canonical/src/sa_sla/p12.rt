@@ -28,7 +28,7 @@ use std::collections::HashMap;
             while pi < sig.params.len() {
                 let p = &sig.params[pi];
                 let pty = self.resolve_ty(p.ty, &p.sname);
-                if p.name != sa_base::__INTERN_1356 && (is_agg(pty)
+                if p.name != sa_base::__INTERN_1362 && (is_agg(pty)
                     || pty == TY_STR || pty == TY_REF) {
                     self.fail(sig.node, format!(
                         "async: async fn parameter '{}' is \
@@ -46,7 +46,7 @@ use std::collections::HashMap;
             self.closures = Vec::new();
             self.depth = 0;
             self.loops = Vec::new();
-            self.live_temps = Vec::new();
+            self.live_temps = Vec::new(); self.exit_temps = Vec::new();
             self.ret_ty = sig.ret;
             self.ret_name = sig.ret_name.clone();
             self.ensure_type(&sig.ret_name.clone());
@@ -78,10 +78,10 @@ use std::collections::HashMap;
                 while k < words {
                     let pr = format!("sla_p{}_{}", i, k);
                     if i > 0 || k > 0 {
-                        header.push_str(sa_base::__INTERN_79);
+                        header.push_str(sa_base::__INTERN_92);
                     }
                     let pty = if is_agg(p.ty) {
-                        String::from(sa_base::__INTERN_547)
+                        String::from(sa_base::__INTERN_572)
                     } else {
                         self.sa_ty(p.ty)
                     };
@@ -153,7 +153,7 @@ use std::collections::HashMap;
                         "function '{}' may reach its end \\
                          without returning a value",
                         sig.name));
-                    self.emit(sa_base::__INTERN_1200);
+                    self.emit(sa_base::__INTERN_1214);
                 }
             }
             let body_text = std::mem::take(&mut self.out);
@@ -185,25 +185,25 @@ use std::collections::HashMap;
                     "br sla_disp_c -> L_TRAMP_{}, L_DISP_{}",
                     st, st + 1));
                 self.emit_label(&format!("L_TRAMP_{}", st));
-                self.emit(sa_base::__INTERN_1405);
-                self.emit(sa_base::__INTERN_1693);
+                self.emit(sa_base::__INTERN_1409);
+                self.emit(sa_base::__INTERN_1694);
                 self.emit(&format!("jmp {}", target));
                 self.emit_label(&format!("L_DISP_{}",
                                          st + 1));
-                self.emit(sa_base::__INTERN_1405);
+                self.emit(sa_base::__INTERN_1409);
                 st += 1;
             }
             self.emit("sla_disp_c = eq sla_disp_st, 999");
             self.emit(
                 "br sla_disp_c -> L_DISP_DONE, L_DISP_PEND");
             self.emit_label("L_DISP_DONE");
-            self.emit(sa_base::__INTERN_1405);
-            self.emit(sa_base::__INTERN_1693);
+            self.emit(sa_base::__INTERN_1409);
+            self.emit(sa_base::__INTERN_1694);
             self.emit(sa_base::__INTERN_2033);
             self.emit_label("L_DISP_PEND");
-            self.emit(sa_base::__INTERN_1405);
-            self.emit(sa_base::__INTERN_1693);
-            self.emit(sa_base::__INTERN_1200);
+            self.emit(sa_base::__INTERN_1409);
+            self.emit(sa_base::__INTERN_1694);
+            self.emit(sa_base::__INTERN_1214);
             self.out.push_str(&body_text);
             self.out.push_str("\n");
             self.in_poll = false;
@@ -328,7 +328,7 @@ use std::collections::HashMap;
                     true
                 }
                 K_PATH => {
-                    if node.s != sa_base::__INTERN_1656
+                    if node.s != sa_base::__INTERN_1657
                         && node.s != sa_base::__INTERN_1904 {
                         return false;
                     }
@@ -430,7 +430,7 @@ use std::collections::HashMap;
                              expr: i64) -> Val {
             if self.deep_has_closure_call(expr) {
                 self.fail(nd, String::from(
-                    sa_base::__INTERN_369));
+                    sa_base::__INTERN_386));
                 let r = self.fresh();
                 self.emit(&format!("{} = add 0, 0", r));
                 return val(r, TY_I64);
@@ -509,13 +509,13 @@ use std::collections::HashMap;
                            _ => sa_base::__INTERN_1870 }
             } else {
                 match op {
-                    "+" => sa_base::__INTERN_944, "-" => sa_base::__INTERN_863, "*" => sa_base::__INTERN_2083,
+                    "+" => sa_base::__INTERN_969, "-" => sa_base::__INTERN_889, "*" => sa_base::__INTERN_2083,
                     "/" => if ty_is_signed(slot.ty) { sa_base::__INTERN_1894 }
                            else { sa_base::__INTERN_2230 },
                     "%" => if ty_is_signed(slot.ty) { sa_base::__INTERN_1895 }
                            else { sa_base::__INTERN_2231 },
-                    "&" => sa_base::__INTERN_1146, "|" => sa_base::__INTERN_1879, "^" => sa_base::__INTERN_1439,
-                    _ => sa_base::__INTERN_944,
+                    "&" => sa_base::__INTERN_1163, "|" => sa_base::__INTERN_1879, "^" => sa_base::__INTERN_1442,
+                    _ => sa_base::__INTERN_969,
                 }
             };
             let r = self.fresh();

@@ -112,10 +112,10 @@ pub fn optimize(text: &str) -> String {
 }
 pub fn rbp_ok(l: &Line) -> bool {
     if l.tag != 1 { return true; }
-    if (l.op == sa_base::__INTERN_460 || l.op == sa_base::__INTERN_1149) && l.ops.len() == 1
-        && l.ops[0] == sa_base::__INTERN_1068 { return true; }
-    if l.op == sa_base::__INTERN_217 && l.ops.len() == 2 && l.ops[0] == sa_base::__INTERN_1068
-        && l.ops[1] == sa_base::__INTERN_1417 { return true; }
+    if (l.op == sa_base::__INTERN_481 || l.op == sa_base::__INTERN_1166) && l.ops.len() == 1
+        && l.ops[0] == sa_base::__INTERN_1088 { return true; }
+    if l.op == sa_base::__INTERN_237 && l.ops.len() == 2 && l.ops[0] == sa_base::__INTERN_1088
+        && l.ops[1] == sa_base::__INTERN_1421 { return true; }
     let info = info_of(l);
     let mut ok = true;
     let mut k: usize = 0;
@@ -124,7 +124,7 @@ pub fn rbp_ok(l: &Line) -> bool {
         let good = match find_sub(o, sa_base::__INTERN_2191) {
             None => true,
             Some(_) => {
-                let fast = match find_sub(o, sa_base::__INTERN_1512) {
+                let fast = match find_sub(o, sa_base::__INTERN_1513) {
                     Some(i) => {
                         let b = o.as_bytes();
                         let mut j = i + 5;
@@ -139,7 +139,7 @@ pub fn rbp_ok(l: &Line) -> bool {
                 };
                 fast || (info[k].o_regs & bit(F_RBP) == 0
                     || (info[k].o_slot >= 0 && {
-                        let i = match find_sub(o, sa_base::__INTERN_1512) {
+                        let i = match find_sub(o, sa_base::__INTERN_1513) {
                             Some(v) => v, None => 0,
                         };
                         let j = match index_from(o, i, b']') {

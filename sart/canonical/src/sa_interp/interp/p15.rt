@@ -120,7 +120,7 @@ pub fn y_parse_double(cur: &mut YCursor) -> Result<Vec<u8>, YErr> {
 }
 
 pub fn y_is_null(t: &Vec<u8>) -> bool {
-    t.is_empty() || *t == bs("~") || *t == bs(sa_base::__INTERN_596)
+    t.is_empty() || *t == bs("~") || *t == bs(sa_base::__INTERN_625)
         || *t == bs("Null") || *t == bs("NULL")
 }
 
@@ -316,12 +316,12 @@ impl Interp {
     pub fn y_resolve_plain(&mut self, text: &Vec<u8>) -> i64 {
         if y_is_null(text) {
             self.tnew(1)
-        } else if *text == bs(sa_base::__INTERN_110) || *text == bs("True")
+        } else if *text == bs(sa_base::__INTERN_124) || *text == bs("True")
             || *text == bs("TRUE") {
             let v = self.tnew(2);
             self.tpool[v as usize].b = true;
             v
-        } else if *text == bs(sa_base::__INTERN_80) || *text == bs("False")
+        } else if *text == bs(sa_base::__INTERN_93) || *text == bs("False")
             || *text == bs("FALSE") {
             self.tnew(2)
         } else {
@@ -640,7 +640,7 @@ impl Interp {
                 if self.tpool[item as usize].kind != 7 {
                     return Err(y_fail_at(
                         line, col,
-                        sa_base::__INTERN_731));
+                        sa_base::__INTERN_759));
                 }
                 parts.push(YPart {
                     kind: 1, key: Vec::new(), value: item,
@@ -651,7 +651,7 @@ impl Interp {
         } else {
             Err(y_fail_at(
                 line, col,
-                sa_base::__INTERN_731))
+                sa_base::__INTERN_759))
         }
     }
 
@@ -752,7 +752,7 @@ pub fn y_strip_prefixes(text: &Vec<u8>, line_no: i64, col: i64,
         } else if rest[0] == 38 {
             if anchor.is_some() {
                 return Err(y_fail_at(
-                    line_no, c, sa_base::__INTERN_1411));
+                    line_no, c, sa_base::__INTERN_1415));
             }
             let mut e: i64 = 1;
             while e < rest.len() as i64
@@ -767,7 +767,7 @@ pub fn y_strip_prefixes(text: &Vec<u8>, line_no: i64, col: i64,
             c += e;
         } else if rest[0] == 33 {
             return Err(y_fail_unsupported(
-                line_no, c, sa_base::__INTERN_1494));
+                line_no, c, sa_base::__INTERN_1495));
         } else {
             break;
         }

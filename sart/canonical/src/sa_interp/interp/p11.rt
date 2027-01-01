@@ -209,68 +209,68 @@ impl Interp {
     pub fn call_r7(&mut self, name: &str, args: &Vec<TValue>)
         -> Option<Result<TValue, Flow>> {
         match name {
-            sa_base::__INTERN_627 | sa_base::__INTERN_953 | sa_base::__INTERN_1598 | sa_base::__INTERN_1418 |
-            sa_base::__INTERN_961 | sa_base::__INTERN_1317 | sa_base::__INTERN_1105 | sa_base::__INTERN_1106 |
-            sa_base::__INTERN_1029 | sa_base::__INTERN_1527 | sa_base::__INTERN_1459 | sa_base::__INTERN_915 |
-            sa_base::__INTERN_1107 | sa_base::__INTERN_873 | sa_base::__INTERN_1208 | sa_base::__INTERN_962 |
-            sa_base::__INTERN_916 | sa_base::__INTERN_1318 | sa_base::__INTERN_1460 | sa_base::__INTERN_549 |
-            sa_base::__INTERN_688 | sa_base::__INTERN_550 | sa_base::__INTERN_1420 | sa_base::__INTERN_1320 |
-            sa_base::__INTERN_1072 | sa_base::__INTERN_963 | sa_base::__INTERN_630 | sa_base::__INTERN_631 |
-            sa_base::__INTERN_632 | sa_base::__INTERN_690 | sa_base::__INTERN_280 | sa_base::__INTERN_504 |
-            sa_base::__INTERN_551 | sa_base::__INTERN_633 | sa_base::__INTERN_734 | sa_base::__INTERN_735 |
-            sa_base::__INTERN_691 | sa_base::__INTERN_1270 | sa_base::__INTERN_1210 | sa_base::__INTERN_964 |
-            sa_base::__INTERN_965 | sa_base::__INTERN_1321 | sa_base::__INTERN_598 | sa_base::__INTERN_898 |
-            sa_base::__INTERN_966 | sa_base::__INTERN_692 | sa_base::__INTERN_1073 | sa_base::__INTERN_634 |
-            sa_base::__INTERN_1074 | sa_base::__INTERN_1075 | sa_base::__INTERN_693 | sa_base::__INTERN_757 |
-            sa_base::__INTERN_967 | sa_base::__INTERN_350 | sa_base::__INTERN_1076 | sa_base::__INTERN_1322 |
-            sa_base::__INTERN_1156 | sa_base::__INTERN_758 | sa_base::__INTERN_779 | sa_base::__INTERN_373 |
-            sa_base::__INTERN_552 | sa_base::__INTERN_635 | sa_base::__INTERN_429 | sa_base::__INTERN_430 |
-            sa_base::__INTERN_822 | sa_base::__INTERN_399 | sa_base::__INTERN_823 | sa_base::__INTERN_824 |
-            sa_base::__INTERN_268 | sa_base::__INTERN_299 | sa_base::__INTERN_335 | sa_base::__INTERN_553 |
-            sa_base::__INTERN_554 | sa_base::__INTERN_461 | sa_base::__INTERN_431 | sa_base::__INTERN_235 |
-            sa_base::__INTERN_825 | sa_base::__INTERN_759 | sa_base::__INTERN_374 | sa_base::__INTERN_694 |
-            sa_base::__INTERN_760 | sa_base::__INTERN_505 | sa_base::__INTERN_311 | sa_base::__INTERN_432 |
-            sa_base::__INTERN_462 | sa_base::__INTERN_506 | sa_base::__INTERN_780 | sa_base::__INTERN_636 |
-            sa_base::__INTERN_637 | sa_base::__INTERN_638 | sa_base::__INTERN_555 | sa_base::__INTERN_507 |
-            sa_base::__INTERN_312 | sa_base::__INTERN_508 | sa_base::__INTERN_556 | sa_base::__INTERN_557 |
-            sa_base::__INTERN_639 | sa_base::__INTERN_826 | sa_base::__INTERN_1243 | sa_base::__INTERN_1323 |
-            sa_base::__INTERN_281 | sa_base::__INTERN_282 | sa_base::__INTERN_313 | sa_base::__INTERN_558 |
-            sa_base::__INTERN_236 | sa_base::__INTERN_1077 | sa_base::__INTERN_283 | sa_base::__INTERN_695 |
-            sa_base::__INTERN_351 | sa_base::__INTERN_968 | sa_base::__INTERN_197 | sa_base::__INTERN_524 |
-            sa_base::__INTERN_306 | sa_base::__INTERN_1324 | sa_base::__INTERN_640 | sa_base::__INTERN_827 |
-            sa_base::__INTERN_1244 | sa_base::__INTERN_1078 | sa_base::__INTERN_899 | sa_base::__INTERN_828 |
-            sa_base::__INTERN_969 | sa_base::__INTERN_970 | sa_base::__INTERN_829 | sa_base::__INTERN_971 |
-            sa_base::__INTERN_251 | sa_base::__INTERN_1461 | sa_base::__INTERN_1379 | sa_base::__INTERN_1380 |
-            sa_base::__INTERN_1466 | sa_base::__INTERN_1792 | sa_base::__INTERN_1793 | sa_base::__INTERN_1888 |
-            sa_base::__INTERN_1467 | sa_base::__INTERN_1079 | sa_base::__INTERN_1468 | sa_base::__INTERN_832 |
-            sa_base::__INTERN_985 | sa_base::__INTERN_1607 | sa_base::__INTERN_939 | sa_base::__INTERN_1339 |
-            sa_base::__INTERN_993 | sa_base::__INTERN_765 | sa_base::__INTERN_1252 | sa_base::__INTERN_530 |
-            sa_base::__INTERN_840 | sa_base::__INTERN_271 | sa_base::__INTERN_321 | sa_base::__INTERN_101 |
-            sa_base::__INTERN_439 | sa_base::__INTERN_994 | sa_base::__INTERN_380 | sa_base::__INTERN_406 |
-            sa_base::__INTERN_566 | sa_base::__INTERN_322 | sa_base::__INTERN_407 | sa_base::__INTERN_708 |
-            sa_base::__INTERN_342 | sa_base::__INTERN_513 | sa_base::__INTERN_1253 | sa_base::__INTERN_841 |
-            sa_base::__INTERN_514 | sa_base::__INTERN_130 | sa_base::__INTERN_381 | sa_base::__INTERN_567 |
-            sa_base::__INTERN_408 | sa_base::__INTERN_357 | sa_base::__INTERN_382 | sa_base::__INTERN_131 |
-            sa_base::__INTERN_766 | sa_base::__INTERN_180 | sa_base::__INTERN_767 | sa_base::__INTERN_225 |
-            sa_base::__INTERN_995 | sa_base::__INTERN_709 | sa_base::__INTERN_536 | sa_base::__INTERN_475 |
-            sa_base::__INTERN_1179 | sa_base::__INTERN_929 | sa_base::__INTERN_1394 | sa_base::__INTERN_1180 |
-            sa_base::__INTERN_714 | sa_base::__INTERN_515 | sa_base::__INTERN_715 | sa_base::__INTERN_846 |
-            sa_base::__INTERN_247 | sa_base::__INTERN_248 | sa_base::__INTERN_666 | sa_base::__INTERN_476 |
-            sa_base::__INTERN_413 | sa_base::__INTERN_579 | sa_base::__INTERN_330 | sa_base::__INTERN_1040 |
-            sa_base::__INTERN_903 | sa_base::__INTERN_441 | sa_base::__INTERN_1287 | sa_base::__INTERN_210 |
-            sa_base::__INTERN_998 | sa_base::__INTERN_1222 | sa_base::__INTERN_885 | sa_base::__INTERN_387 |
-            sa_base::__INTERN_847 | sa_base::__INTERN_716 | sa_base::__INTERN_448 | sa_base::__INTERN_449 |
-            sa_base::__INTERN_477 | sa_base::__INTERN_414 | sa_base::__INTERN_291 | sa_base::__INTERN_125 |
-            sa_base::__INTERN_886 | sa_base::__INTERN_717 | sa_base::__INTERN_442 | sa_base::__INTERN_743 |
-            sa_base::__INTERN_618 | sa_base::__INTERN_388 | sa_base::__INTERN_389 | sa_base::__INTERN_415 |
-            sa_base::__INTERN_358 | sa_base::__INTERN_478 | sa_base::__INTERN_848 | sa_base::__INTERN_390 |
-            sa_base::__INTERN_258 | sa_base::__INTERN_259 | sa_base::__INTERN_274 | sa_base::__INTERN_241 |
-            sa_base::__INTERN_667 | sa_base::__INTERN_1041 | sa_base::__INTERN_849 | sa_base::__INTERN_1122 |
-            sa_base::__INTERN_416 | sa_base::__INTERN_1042 | sa_base::__INTERN_805 | sa_base::__INTERN_1744 |
-            sa_base::__INTERN_501 | sa_base::__INTERN_1350 | sa_base::__INTERN_1553 | sa_base::__INTERN_1621 |
-            sa_base::__INTERN_1746 | sa_base::__INTERN_1260 | sa_base::__INTERN_1554 | sa_base::__INTERN_1622 |
-            sa_base::__INTERN_590 | sa_base::__INTERN_1089 | sa_base::__INTERN_1437 | sa_base::__INTERN_263 |
-            sa_base::__INTERN_151 => Some(self.call_r7_inner(name, args)),
+            sa_base::__INTERN_656 | sa_base::__INTERN_975 | sa_base::__INTERN_1598 | sa_base::__INTERN_1422 |
+            sa_base::__INTERN_983 | sa_base::__INTERN_1326 | sa_base::__INTERN_1122 | sa_base::__INTERN_1123 |
+            sa_base::__INTERN_1049 | sa_base::__INTERN_1528 | sa_base::__INTERN_1462 | sa_base::__INTERN_939 |
+            sa_base::__INTERN_1124 | sa_base::__INTERN_898 | sa_base::__INTERN_1222 | sa_base::__INTERN_984 |
+            sa_base::__INTERN_940 | sa_base::__INTERN_1327 | sa_base::__INTERN_1463 | sa_base::__INTERN_576 |
+            sa_base::__INTERN_718 | sa_base::__INTERN_577 | sa_base::__INTERN_1424 | sa_base::__INTERN_1329 |
+            sa_base::__INTERN_1092 | sa_base::__INTERN_985 | sa_base::__INTERN_659 | sa_base::__INTERN_660 |
+            sa_base::__INTERN_661 | sa_base::__INTERN_720 | sa_base::__INTERN_307 | sa_base::__INTERN_529 |
+            sa_base::__INTERN_578 | sa_base::__INTERN_662 | sa_base::__INTERN_762 | sa_base::__INTERN_763 |
+            sa_base::__INTERN_721 | sa_base::__INTERN_1281 | sa_base::__INTERN_1224 | sa_base::__INTERN_986 |
+            sa_base::__INTERN_987 | sa_base::__INTERN_1330 | sa_base::__INTERN_627 | sa_base::__INTERN_922 |
+            sa_base::__INTERN_988 | sa_base::__INTERN_722 | sa_base::__INTERN_1093 | sa_base::__INTERN_663 |
+            sa_base::__INTERN_1094 | sa_base::__INTERN_1095 | sa_base::__INTERN_723 | sa_base::__INTERN_784 |
+            sa_base::__INTERN_989 | sa_base::__INTERN_368 | sa_base::__INTERN_1096 | sa_base::__INTERN_1331 |
+            sa_base::__INTERN_1173 | sa_base::__INTERN_785 | sa_base::__INTERN_806 | sa_base::__INTERN_391 |
+            sa_base::__INTERN_579 | sa_base::__INTERN_664 | sa_base::__INTERN_448 | sa_base::__INTERN_449 |
+            sa_base::__INTERN_848 | sa_base::__INTERN_418 | sa_base::__INTERN_849 | sa_base::__INTERN_850 |
+            sa_base::__INTERN_291 | sa_base::__INTERN_323 | sa_base::__INTERN_356 | sa_base::__INTERN_580 |
+            sa_base::__INTERN_581 | sa_base::__INTERN_485 | sa_base::__INTERN_450 | sa_base::__INTERN_257 |
+            sa_base::__INTERN_851 | sa_base::__INTERN_786 | sa_base::__INTERN_392 | sa_base::__INTERN_724 |
+            sa_base::__INTERN_787 | sa_base::__INTERN_530 | sa_base::__INTERN_334 | sa_base::__INTERN_451 |
+            sa_base::__INTERN_486 | sa_base::__INTERN_531 | sa_base::__INTERN_807 | sa_base::__INTERN_665 |
+            sa_base::__INTERN_666 | sa_base::__INTERN_667 | sa_base::__INTERN_582 | sa_base::__INTERN_532 |
+            sa_base::__INTERN_335 | sa_base::__INTERN_533 | sa_base::__INTERN_583 | sa_base::__INTERN_584 |
+            sa_base::__INTERN_668 | sa_base::__INTERN_852 | sa_base::__INTERN_1256 | sa_base::__INTERN_1332 |
+            sa_base::__INTERN_308 | sa_base::__INTERN_309 | sa_base::__INTERN_336 | sa_base::__INTERN_585 |
+            sa_base::__INTERN_258 | sa_base::__INTERN_1097 | sa_base::__INTERN_310 | sa_base::__INTERN_725 |
+            sa_base::__INTERN_369 | sa_base::__INTERN_990 | sa_base::__INTERN_217 | sa_base::__INTERN_549 |
+            sa_base::__INTERN_329 | sa_base::__INTERN_1333 | sa_base::__INTERN_669 | sa_base::__INTERN_853 |
+            sa_base::__INTERN_1257 | sa_base::__INTERN_1098 | sa_base::__INTERN_923 | sa_base::__INTERN_854 |
+            sa_base::__INTERN_991 | sa_base::__INTERN_992 | sa_base::__INTERN_855 | sa_base::__INTERN_993 |
+            sa_base::__INTERN_273 | sa_base::__INTERN_1464 | sa_base::__INTERN_1385 | sa_base::__INTERN_1386 |
+            sa_base::__INTERN_1469 | sa_base::__INTERN_1792 | sa_base::__INTERN_1793 | sa_base::__INTERN_1888 |
+            sa_base::__INTERN_1470 | sa_base::__INTERN_1099 | sa_base::__INTERN_1471 | sa_base::__INTERN_858 |
+            sa_base::__INTERN_1007 | sa_base::__INTERN_1607 | sa_base::__INTERN_964 | sa_base::__INTERN_1348 |
+            sa_base::__INTERN_1015 | sa_base::__INTERN_792 | sa_base::__INTERN_1265 | sa_base::__INTERN_555 |
+            sa_base::__INTERN_866 | sa_base::__INTERN_294 | sa_base::__INTERN_344 | sa_base::__INTERN_113 |
+            sa_base::__INTERN_459 | sa_base::__INTERN_1016 | sa_base::__INTERN_397 | sa_base::__INTERN_425 |
+            sa_base::__INTERN_593 | sa_base::__INTERN_345 | sa_base::__INTERN_426 | sa_base::__INTERN_738 |
+            sa_base::__INTERN_361 | sa_base::__INTERN_538 | sa_base::__INTERN_1266 | sa_base::__INTERN_867 |
+            sa_base::__INTERN_539 | sa_base::__INTERN_148 | sa_base::__INTERN_398 | sa_base::__INTERN_594 |
+            sa_base::__INTERN_427 | sa_base::__INTERN_375 | sa_base::__INTERN_399 | sa_base::__INTERN_149 |
+            sa_base::__INTERN_793 | sa_base::__INTERN_200 | sa_base::__INTERN_794 | sa_base::__INTERN_245 |
+            sa_base::__INTERN_1017 | sa_base::__INTERN_739 | sa_base::__INTERN_561 | sa_base::__INTERN_499 |
+            sa_base::__INTERN_1196 | sa_base::__INTERN_954 | sa_base::__INTERN_1400 | sa_base::__INTERN_1197 |
+            sa_base::__INTERN_744 | sa_base::__INTERN_540 | sa_base::__INTERN_745 | sa_base::__INTERN_872 |
+            sa_base::__INTERN_269 | sa_base::__INTERN_270 | sa_base::__INTERN_696 | sa_base::__INTERN_500 |
+            sa_base::__INTERN_432 | sa_base::__INTERN_606 | sa_base::__INTERN_351 | sa_base::__INTERN_1060 |
+            sa_base::__INTERN_927 | sa_base::__INTERN_461 | sa_base::__INTERN_1298 | sa_base::__INTERN_230 |
+            sa_base::__INTERN_1020 | sa_base::__INTERN_1236 | sa_base::__INTERN_910 | sa_base::__INTERN_404 |
+            sa_base::__INTERN_873 | sa_base::__INTERN_746 | sa_base::__INTERN_469 | sa_base::__INTERN_470 |
+            sa_base::__INTERN_501 | sa_base::__INTERN_433 | sa_base::__INTERN_317 | sa_base::__INTERN_141 |
+            sa_base::__INTERN_911 | sa_base::__INTERN_747 | sa_base::__INTERN_462 | sa_base::__INTERN_771 |
+            sa_base::__INTERN_647 | sa_base::__INTERN_405 | sa_base::__INTERN_406 | sa_base::__INTERN_434 |
+            sa_base::__INTERN_376 | sa_base::__INTERN_502 | sa_base::__INTERN_874 | sa_base::__INTERN_407 |
+            sa_base::__INTERN_280 | sa_base::__INTERN_281 | sa_base::__INTERN_297 | sa_base::__INTERN_263 |
+            sa_base::__INTERN_697 | sa_base::__INTERN_1061 | sa_base::__INTERN_875 | sa_base::__INTERN_1139 |
+            sa_base::__INTERN_435 | sa_base::__INTERN_1062 | sa_base::__INTERN_831 | sa_base::__INTERN_1744 |
+            sa_base::__INTERN_526 | sa_base::__INTERN_1356 | sa_base::__INTERN_1553 | sa_base::__INTERN_1621 |
+            sa_base::__INTERN_1746 | sa_base::__INTERN_1271 | sa_base::__INTERN_1554 | sa_base::__INTERN_1622 |
+            sa_base::__INTERN_619 | sa_base::__INTERN_1108 | sa_base::__INTERN_1440 | sa_base::__INTERN_285 |
+            sa_base::__INTERN_170 => Some(self.call_r7_inner(name, args)),
             _ => None,
         }
     }
@@ -524,7 +524,7 @@ pub fn run_module(m: Module, argv: Vec<String>,
     let mut i: usize = 0;
     while i < it.m.sigs.len() {
         let s = &it.m.sigs[i];
-        if s.fname == sa_base::__INTERN_1455 && has_body(s) {
+        if s.fname == sa_base::__INTERN_1458 && has_body(s) {
             main_sig = Some(s.clone());
             break;
         }

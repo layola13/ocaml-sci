@@ -12,16 +12,16 @@ pub fn env_is(name: &str, v: &str) -> bool {
     match std::env::var(name) { Ok(x) => x == v, Err(_) => false }
 }
 pub static ENABLED23: LazyLock<bool> =
-    LazyLock::new(|| env_is(sa_base::__INTERN_393, "1"));
+    LazyLock::new(|| env_is(sa_base::__INTERN_412, "1"));
 pub fn enabled() -> bool { *ENABLED23 }
 pub fn cs_preserve_all() -> bool {
     match env_opt(sa_base::__INTERN_2117) {
         Some(v) if v == "0" => false,
         Some(v) if v == "1" => true,
-        _ => env_is(sa_base::__INTERN_393, "1"),
+        _ => env_is(sa_base::__INTERN_412, "1"),
     }
 }
-pub fn xmm15_zero() -> bool { env_is(sa_base::__INTERN_1239, "1") }
+pub fn xmm15_zero() -> bool { env_is(sa_base::__INTERN_1253, "1") }
 pub fn timing() -> bool { env_is("SA_REGALLOC_TIMING", "1") }
 
 // ---- per-function globals set by the emitter (48, 98-103) ----
@@ -104,8 +104,8 @@ pub fn incr(c: &Mutex<i64>) { *c.lock() += 1; }
 pub fn fam_names() -> Vec<Vec<String>> {
     let raw: Vec<Vec<&str>> = vec![
         vec![sa_base::__INTERN_17, sa_base::__INTERN_2313, "ax", "al"], vec![sa_base::__INTERN_1951, "ebx", "bx", "bl"],
-        vec![sa_base::__INTERN_69, sa_base::__INTERN_2196, "cx", "cl"], vec![sa_base::__INTERN_683, sa_base::__INTERN_2314, "dx", "dl"],
-        vec![sa_base::__INTERN_1416, "esi", "si", "sil"], vec![sa_base::__INTERN_895, "edi", "di", "dil"],
+        vec![sa_base::__INTERN_79, sa_base::__INTERN_2196, "cx", "cl"], vec![sa_base::__INTERN_714, sa_base::__INTERN_2314, "dx", "dl"],
+        vec![sa_base::__INTERN_1420, "esi", "si", "sil"], vec![sa_base::__INTERN_919, "edi", "di", "dil"],
         vec![sa_base::__INTERN_1883, "r8d", "r8w", "r8b"], vec![sa_base::__INTERN_1950, "r9d", "r9w", "r9b"],
         vec![sa_base::__INTERN_2086, sa_base::__INTERN_2391, "r10w", "r10b"],
         vec![sa_base::__INTERN_2217, sa_base::__INTERN_2392, "r11w", "r11b"],
@@ -144,8 +144,8 @@ pub fn reg_of(s: &str) -> Option<(i64, i64)> {
         f += 1;
     }
     match s {
-        sa_base::__INTERN_1068 | "ebp" | sa_base::__INTERN_2191 | "bpl" => Some((F_RBP, 4)),
-        sa_base::__INTERN_1417 | "esp" | "sp" | "spl" => Some((F_RSP, 4)),
+        sa_base::__INTERN_1088 | "ebp" | sa_base::__INTERN_2191 | "bpl" => Some((F_RBP, 4)),
+        sa_base::__INTERN_1421 | "esp" | "sp" | "spl" => Some((F_RSP, 4)),
         "ah" => Some((0, 4)), "bh" => Some((1, 4)),
         "ch" => Some((2, 4)), "dh" => Some((3, 4)),
         _ => None,
@@ -363,7 +363,7 @@ pub fn render(l: &Line) -> String {
         Some(r) => r.clone(),
         None => {
             if l.ops.is_empty() { format!("    {}", l.op) }
-            else { format!("    {} {}", l.op, l.ops.join(sa_base::__INTERN_79)) }
+            else { format!("    {} {}", l.op, l.ops.join(sa_base::__INTERN_92)) }
         }
     }
 }
@@ -427,7 +427,7 @@ pub fn parse_ocaml_int(s: &str) -> Option<i64> {
     Some(if neg { -v } else { v })
 }
 pub fn slot_in_uncached(o: &str) -> Option<i64> {
-    match find_sub(o, sa_base::__INTERN_1512) {
+    match find_sub(o, sa_base::__INTERN_1513) {
         None => None,
         Some(i) => {
             let b = o.as_bytes();
@@ -455,7 +455,7 @@ pub fn slot_exact_uncached(o: &str) -> Option<i64> {
     let o2 = if o.len() > pre.len() && &o[0..pre.len()] == pre {
         sub(o, pre.len(), o.len())
     } else { String::from(o) };
-    if o2.len() > 6 && &o2[0..5] == sa_base::__INTERN_1512
+    if o2.len() > 6 && &o2[0..5] == sa_base::__INTERN_1513
         && o2.as_bytes()[o2.len() - 1] == b']' {
         slot_in(&o2)
     } else { None }
@@ -543,7 +543,7 @@ pub fn full64_info(x: &Opinfo) -> bool {
 
 // ---- register effects (393-518) ----
 pub fn is_pk_jmp(op: &str, ops: &Vec<String>) -> bool {
-    op == sa_base::__INTERN_1521 && ops.len() == 1 && starts("sa_pk_", &ops[0])
+    op == sa_base::__INTERN_1522 && ops.len() == 1 && starts("sa_pk_", &ops[0])
 }
 pub fn arg_regs() -> i64 {
     bit(0) | bit(2) | bit(3) | bit(4) | bit(5) | bit(6) | bit(7)
@@ -560,7 +560,7 @@ pub fn str_mem(xs: &Vec<&str>, x: &str) -> bool {
     false
 }
 pub fn is_mov_op(op: &str) -> bool {
-    str_mem(&vec![sa_base::__INTERN_217, sa_base::__INTERN_1876, sa_base::__INTERN_2284, sa_base::__INTERN_2212, sa_base::__INTERN_1415], op)
+    str_mem(&vec![sa_base::__INTERN_237, sa_base::__INTERN_1876, sa_base::__INTERN_2284, sa_base::__INTERN_2212, sa_base::__INTERN_1419], op)
 }
 pub fn reg_rw_uncached(labels: &HashMap<String, i64>,
                    l: &Line) -> (i64, i64, Kind) {
@@ -571,18 +571,18 @@ pub fn reg_rw_uncached(labels: &HashMap<String, i64>,
     let info = info_of(l);
     let nops = ops.len();
     let cs = cs_preserve_all();
-    if op == sa_base::__INTERN_2097 && nops == 2 && ops[0] == sa_base::__INTERN_936
-        && ops[1] == sa_base::__INTERN_936 { return (0, 0, Kind::KOk); }
+    if op == sa_base::__INTERN_2097 && nops == 2 && ops[0] == sa_base::__INTERN_961
+        && ops[1] == sa_base::__INTERN_961 { return (0, 0, Kind::KOk); }
     if (op == sa_base::__INTERN_1713 || op == sa_base::__INTERN_1875) && nops == 2
-        && ops[1] == sa_base::__INTERN_936 && info[0].o_mem {
+        && ops[1] == sa_base::__INTERN_961 && info[0].o_mem {
         return (info[0].o_regs, 0, Kind::KOk);
     }
-    if op == sa_base::__INTERN_1098 && nops == 1
+    if op == sa_base::__INTERN_1117 && nops == 1
         && (starts(sa_base::__INTERN_1931, &ops[0])
             || starts(sa_base::__INTERN_2035, &ops[0])) {
         return (bit(0) | bit(9), 0, Kind::KOk);
     }
-    if op == sa_base::__INTERN_1098 {
+    if op == sa_base::__INTERN_1117 {
         if cs && nops == 1 && !starts(sa_base::__INTERN_2352, &ops[0]) {
             return ((arg_regs() & !bit(0)) | regs_of(&ops[0]),
                     caller_saved(), Kind::KCall);
@@ -606,20 +606,20 @@ pub fn reg_rw_uncached(labels: &HashMap<String, i64>,
             _ => return (ALL_REGS, 0, Kind::KUnk),
         }
     }
-    if cs && op == sa_base::__INTERN_1066 && nops == 0 {
+    if cs && op == sa_base::__INTERN_1086 && nops == 0 {
         return (bit(F_RBP), bit(F_RBP) | bit(F_RSP), Kind::KOk);
     }
-    if cs && (op == sa_base::__INTERN_460 || op == sa_base::__INTERN_1149) && nops == 1
+    if cs && (op == sa_base::__INTERN_481 || op == sa_base::__INTERN_1166) && nops == 1
         && (match reg_of(&ops[0]) { Some((_, 0)) => true, _ => false }) {
         let (f, _) = match reg_of(&ops[0]) {
             Some(v) => v, None => (0, 0),
         };
-        if op == sa_base::__INTERN_460 {
+        if op == sa_base::__INTERN_481 {
             return (bit(f) | bit(F_RSP), bit(F_RSP), Kind::KOk);
         }
         return (bit(F_RSP), bit(f) | bit(F_RSP), Kind::KOk);
     }
-    if cs && op == sa_base::__INTERN_1524 && nops == 0 {
+    if cs && op == sa_base::__INTERN_1525 && nops == 0 {
         return ((if ret_void() { 0 } else { bit(0) | bit(3) })
                 | cs_fams() | bit(F_RBP) | bit(F_RSP), 0, Kind::KEnd);
     }
@@ -627,13 +627,13 @@ pub fn reg_rw_uncached(labels: &HashMap<String, i64>,
         return (bit(0) | bit(5) | bit(4) | bit(3) | bit(8) | bit(6)
                 | bit(7), bit(0) | bit(2) | bit(9), Kind::KCall);
     }
-    if op == sa_base::__INTERN_1524 || op == "ud2" { return (ALL_REGS, 0, Kind::KEnd); }
-    if op == sa_base::__INTERN_1521 && nops == 1 && starts("sa_pk_", &ops[0]) {
+    if op == sa_base::__INTERN_1525 || op == "ud2" { return (ALL_REGS, 0, Kind::KEnd); }
+    if op == sa_base::__INTERN_1522 && nops == 1 && starts("sa_pk_", &ops[0]) {
         return (0, 0, Kind::KEnd);
     }
     if !op.is_empty() && op.as_bytes()[0] == b'j' {
         if nops == 1 && labels.contains_key(&ops[0]) {
-            if op == sa_base::__INTERN_1521 { return (0, 0, Kind::KJmp(ops[0].clone())); }
+            if op == sa_base::__INTERN_1522 { return (0, 0, Kind::KJmp(ops[0].clone())); }
             return (0, 0, Kind::KJcc(ops[0].clone()));
         }
         return (ALL_REGS, 0, Kind::KEnd);
@@ -657,10 +657,10 @@ pub fn reg_rw_uncached(labels: &HashMap<String, i64>,
             _ => return (ALL_REGS, 0, Kind::KUnk),
         }
     }
-    if (op == sa_base::__INTERN_1517 || op == sa_base::__INTERN_804) && nops == 2 {
+    if (op == sa_base::__INTERN_1518 || op == sa_base::__INTERN_830) && nops == 2 {
         return (r | info[0].o_regs, 0, Kind::KOk);
     }
-    let alu2 = vec![sa_base::__INTERN_944, sa_base::__INTERN_863, sa_base::__INTERN_1146, sa_base::__INTERN_1879, sa_base::__INTERN_1439, "adc", "sbb",
+    let alu2 = vec![sa_base::__INTERN_969, sa_base::__INTERN_889, sa_base::__INTERN_1163, sa_base::__INTERN_1879, sa_base::__INTERN_1442, "adc", "sbb",
                     sa_base::__INTERN_2091, sa_base::__INTERN_2092, sa_base::__INTERN_2225, "rol", "ror"];
     let un1 = vec![sa_base::__INTERN_2321, sa_base::__INTERN_2323, "inc", "dec"];
     if (str_mem(&alu2, op) && nops == 2)
@@ -837,7 +837,7 @@ pub fn live_out_of(labels: &HashMap<String, i64>, kinds: &Vec<Kind>,
 
 // ---- zero_pass (610-688) ----
 pub fn zero_off(l: &Line) -> Option<i64> {
-    if l.tag == 1 && l.op == sa_base::__INTERN_217 && l.ops.len() == 2
+    if l.tag == 1 && l.op == sa_base::__INTERN_237 && l.ops.len() == 2
         && l.ops[1] == "0" {
         let k = info_of(l)[0].o_zero_off;
         if k >= 0 { return Some(k); }

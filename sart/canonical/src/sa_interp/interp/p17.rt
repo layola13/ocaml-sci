@@ -24,13 +24,13 @@ impl Interp {
                 None => {
                     return Err(y_fail_at(
                         cur.line, cur.col,
-                        sa_base::__INTERN_1438));
+                        sa_base::__INTERN_1441));
                 }
                 Some(38) => {
                     if anchor.is_some() {
                         return Err(y_fail_at(
                             cur.line, cur.col,
-                            sa_base::__INTERN_1411));
+                            sa_base::__INTERN_1415));
                     }
                     y_bump(cur);
                     anchor = Some(y_flow_read_anchor(cur)?);
@@ -38,7 +38,7 @@ impl Interp {
                 Some(33) => {
                     return Err(y_fail_unsupported(
                         cur.line, cur.col,
-                        sa_base::__INTERN_1494));
+                        sa_base::__INTERN_1495));
                 }
                 Some(_) => break,
             }
@@ -60,7 +60,7 @@ impl Interp {
         -> Result<(i64, Option<Vec<u8>>), Vec<u8>> {
         match y_peek(cur) {
             None => Err(y_fail_at(cur.line, cur.col,
-                                  sa_base::__INTERN_1438)),
+                                  sa_base::__INTERN_1441)),
             Some(91) => self.y_flow_parse_sequence(p, cur),
             Some(123) => self.y_flow_parse_mapping(p, cur),
             Some(124) | Some(62) => Err(y_fail_at(
@@ -83,7 +83,7 @@ impl Interp {
                     }
                     Err(YErr::Msg(m)) => Err(m),
                     Err(YErr::Unterminated) => Err(y_fail_at(
-                        cur.line, cur.col, sa_base::__INTERN_1671)),
+                        cur.line, cur.col, sa_base::__INTERN_1672)),
                 }
             }
             Some(42) => {
@@ -257,7 +257,7 @@ impl Interp {
                     | Some(44) | Some(125) => {
                         return Err(y_fail_unsupported(
                             cur.line, cur.col,
-                            sa_base::__INTERN_1028));
+                            sa_base::__INTERN_1048));
                     }
                     Some(_) => {}
                 }
@@ -547,13 +547,13 @@ impl Interp {
         let node = self.tpool[idx as usize].clone();
         match node.kind {
             2 => bextend(buf,
-                         &bs(if node.b { sa_base::__INTERN_110 } else { sa_base::__INTERN_80 })),
+                         &bs(if node.b { sa_base::__INTERN_124 } else { sa_base::__INTERN_93 })),
             3 => bextend(buf, &format!("{}", node.i).into_bytes()),
             4 => yaml_write_float(buf, node.f),
             5 => yaml_write_string(buf, &node.s, false),
             6 => bextend(buf, &bs("[]")),
             7 => bextend(buf, &bs("{}")),
-            _ => bextend(buf, &bs(sa_base::__INTERN_596)),
+            _ => bextend(buf, &bs(sa_base::__INTERN_625)),
         }
     }
 
@@ -654,9 +654,9 @@ impl Interp {
     pub fn yaml_emit_json(&self, buf: &mut Vec<u8>, idx: i64) -> bool {
         let node = self.tpool[idx as usize].clone();
         match node.kind {
-            1 => { bextend(buf, &bs(sa_base::__INTERN_596)); true }
+            1 => { bextend(buf, &bs(sa_base::__INTERN_625)); true }
             2 => {
-                bextend(buf, &bs(if node.b { sa_base::__INTERN_110 } else { sa_base::__INTERN_80 }));
+                bextend(buf, &bs(if node.b { sa_base::__INTERN_124 } else { sa_base::__INTERN_93 }));
                 true
             }
             3 => {
@@ -761,8 +761,8 @@ pub fn yaml_plain_safe(s: &Vec<u8>, is_key: bool) -> bool {
     let n = s.len();
     if n == 0 { return false; }
     if y_is_null(s) { return false; }
-    if *s == bs(sa_base::__INTERN_110) || *s == bs("True") || *s == bs("TRUE")
-        || *s == bs(sa_base::__INTERN_80) || *s == bs("False")
+    if *s == bs(sa_base::__INTERN_124) || *s == bs("True") || *s == bs("TRUE")
+        || *s == bs(sa_base::__INTERN_93) || *s == bs("False")
         || *s == bs("FALSE") {
         return false;
     }

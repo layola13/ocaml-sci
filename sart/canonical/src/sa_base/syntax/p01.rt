@@ -116,7 +116,7 @@ pub fn write_header(s: &FuncSig) -> String {
     while i < s.params.len() {
         let p = &s.params[i];
         if !first {
-            b.push_str(crate::__INTERN_79);
+            b.push_str(crate::__INTERN_92);
         }
         first = false;
         b.push_str(cap_text(p.pcap));
@@ -135,7 +135,7 @@ pub fn write_header(s: &FuncSig) -> String {
     }
     if s.is_variadic {
         if !s.params.is_empty() {
-            b.push_str(crate::__INTERN_79);
+            b.push_str(crate::__INTERN_92);
         }
         b.push_str(crate::__INTERN_1930);
     }
@@ -174,13 +174,143 @@ pub fn write_header(s: &FuncSig) -> String {
 
 #[derive(Clone, PartialEq, Drop)]
 pub enum Value {
-    Reg(String),
-    Const_ref(String),
+    Reg(i64),
+    Const_ref(i64),
     Imm(i64),
     Imm_u(i64),
     Float_lit(f64),
-    Text_lit(String),
+    Text_lit(Box<String>),
 }
+// opt6: register/const name intern table. Distinct names are
+// stored once; ids are stable for process life (batch-safe:
+// vocabulary-bounded, text literals are NOT interned).
+#[derive(Drop)]
+pub struct NameTable {
+    pub names: Vec<String>,
+    pub slots: Vec<i64>,
+}
+pub static NAME_TABLE: std::sync::Mutex<Option<NameTable>> =
+    std::sync::Mutex::new(None);
+pub fn name_hash(s: &str) -> u64 {
+    // FNV-1a; register names are short, SipHash dominated
+    // the intern hot path (check CPU +~5% before this).
+    let bs = s.as_bytes();
+    let mut h: u64 = 14695981039346656037;
+    let mut i: usize = 0;
+    while i < bs.len() {
+        h = (h ^ bs[i] as u64).wrapping_mul(1099511628211);
+        i += 1;
+    }
+    h
+}
+pub fn name_table_probe(t: &NameTable, s: &str) -> Option<i64> {
+    if t.slots.is_empty() { return None; }
+    let mask = t.slots.len() - 1;
+    let mut at = (name_hash(s) as usize) & mask;
+    loop {
+        let v = t.slots[at];
+        if v == 0 { return None; }
+        if t.names[(v - 1) as usize] == s { return Some(v - 1); }
+        at = (at + 1) & mask;
+    }
+}
+pub fn name_intern(s: &str) -> i64 {
+    let mut g = NAME_TABLE.lock();
+    if g.is_none() {
+        *g = Some(NameTable {
+            names: Vec::new(),
+            slots: vec![0; 1024],
+        });
+    }
+    let t = match &mut *g { Some(t) => t, None => unreachable!() };
+    match name_table_probe(t, s) {
+        Some(i) => i,
+        None => {
+            if (t.names.len() + 1) * 10 > t.slots.len() * 7 {
+                let mut slots = vec![0; t.slots.len() * 2];
+                let mask = slots.len() - 1;
+                let mut i: usize = 0;
+                while i < t.names.len() {
+                    let mut at =
+                        (name_hash(&t.names[i]) as usize) & mask;
+                    while slots[at] != 0 { at = (at + 1) & mask; }
+                    slots[at] = i as i64 + 1;
+                    i += 1;
+                }
+                t.slots = slots;
+            }
+            let id = t.names.len() as i64;
+            t.names.push(String::from(s));
+            let mask = t.slots.len() - 1;
+            let mut at = (name_hash(s) as usize) & mask;
+            while t.slots[at] != 0 { at = (at + 1) & mask; }
+            t.slots[at] = id + 1;
+            id
+        }
+    }
+}
+pub fn name_intern_owned(s: String) -> i64 { name_intern(&s) }
+pub fn name_intern_opt(s: &Option<String>) -> i64 {
+    match s { Some(x) => name_intern(x), None => -1 }
+}
+pub fn name_str(id: i64) -> &'static str {
+    let g = NAME_TABLE.lock();
+    match &*g {
+        Some(t) => {
+            if id >= 0 && (id as usize) < t.names.len() {
+                // Table only grows and entries are never mutated
+                // or freed (static), so the heap buffer behind
+                // this &str outlives the process; Vec realloc
+                // moves String headers, not buffers.
+                unsafe {
+                    std::mem::transmute::<&str, &'static str>(
+                        &t.names[id as usize])
+                }
+            } else { "" }
+        }
+        None => "",
+    }
+}
+pub fn name_opt_str(id: i64) -> Option<&'static str> {
+    if id < 0 { None } else { Some(name_str(id)) }
+}
+pub fn cmpxchg_meta(ty: &Option<PrimType>,
+                    succ: &Option<AtomicOrdering>,
+                    fail: &Option<AtomicOrdering>) -> i64 {
+    let t = match ty { Some(x) => prim_type_tag(*x) + 1, None => 0 };
+    let so = match succ { Some(x) => ordering_tag(*x) + 1, None => 0 };
+    let fo = match fail { Some(x) => ordering_tag(*x) + 1, None => 0 };
+    t | (so << 8) | (fo << 16)
+}
+pub fn cmpxchg_ty(meta: i64) -> Option<PrimType> {
+    prim_type_of_tag((meta & 0xff) - 1)
+}
+pub fn cmpxchg_succ(meta: i64) -> Option<AtomicOrdering> {
+    ordering_of_tag(((meta >> 8) & 0xff) - 1)
+}
+pub fn cmpxchg_fail(meta: i64) -> Option<AtomicOrdering> {
+    ordering_of_tag(((meta >> 16) & 0xff) - 1)
+}
+pub fn name_lookup(s: &str) -> Option<i64> {
+    let g = NAME_TABLE.lock();
+    match &*g {
+        Some(t) => name_table_probe(t, s),
+        None => None,
+    }
+}
+pub fn prim_ty_of_code(code: i64) -> Option<PrimType> {
+    prim_type_of_tag(code)
+}
+pub fn prim_ty_code(t: &Option<PrimType>) -> i64 {
+    match t { Some(x) => prim_type_tag(*x), None => -1 }
+}
+pub fn ty_code_i64_or_none(code: i64) -> bool {
+    code == -1 || code == 5
+}
+pub fn name_opt_string(id: i64) -> Option<String> {
+    if id < 0 { None } else { Some(String::from(name_str(id))) }
+}
+
 
 #[derive(Clone, PartialEq, Drop)]
 pub struct CallArg {
@@ -261,10 +391,10 @@ pub fn inst_kind_of_tag(n: i64) -> Option<InstKindTag> {
 pub fn inst_kind_name(k: InstKindTag) -> &'static str {
     match k {
         InstKindTag::Alloc => crate::__INTERN_2077,
-        InstKindTag::Stack_alloc => crate::__INTERN_1134,
+        InstKindTag::Stack_alloc => crate::__INTERN_1151,
         InstKindTag::Load => crate::__INTERN_2384,
         InstKindTag::Store => crate::__INTERN_2293,
-        InstKindTag::Atomic_load => crate::__INTERN_1410,
+        InstKindTag::Atomic_load => crate::__INTERN_1414,
         InstKindTag::Atomic_store => crate::__INTERN_2189,
         InstKindTag::Cmpxchg => crate::__INTERN_1591,
         InstKindTag::Atomic_rmw => crate::__INTERN_2276,
@@ -275,16 +405,16 @@ pub fn inst_kind_name(k: InstKindTag) -> &'static str {
         InstKindTag::Assign => "assign",
         InstKindTag::Op => "op",
         InstKindTag::Ptr_add => crate::__INTERN_1841,
-        InstKindTag::Jmp => crate::__INTERN_1521,
+        InstKindTag::Jmp => crate::__INTERN_1522,
         InstKindTag::Br => "br",
         InstKindTag::Br_null => crate::__INTERN_2129,
-        InstKindTag::Call => crate::__INTERN_1098,
-        InstKindTag::Call_indirect => crate::__INTERN_372,
+        InstKindTag::Call => crate::__INTERN_1117,
+        InstKindTag::Call_indirect => crate::__INTERN_389,
         InstKindTag::Try_ => "try",
         InstKindTag::Early_return => crate::__INTERN_2195,
         InstKindTag::Panic => crate::__INTERN_1880,
         InstKindTag::Panic_msg => crate::__INTERN_1629,
-        InstKindTag::Return => crate::__INTERN_684,
+        InstKindTag::Return => crate::__INTERN_715,
         InstKindTag::Take => crate::__INTERN_2042,
         InstKindTag::Func_decl => "func_decl",
         InstKindTag::Ffi_wrapper_decl => "ffi_wrapper_decl",
@@ -293,18 +423,18 @@ pub fn inst_kind_name(k: InstKindTag) -> &'static str {
         InstKindTag::Test_decl => "test_decl",
         InstKindTag::Label => "label",
         InstKindTag::Raw_cast => "raw_cast",
-        InstKindTag::Assume_safe => crate::__INTERN_1409,
-        InstKindTag::Assume_borrow => crate::__INTERN_1241,
+        InstKindTag::Assume_safe => crate::__INTERN_1413,
+        InstKindTag::Assume_borrow => crate::__INTERN_1255,
         InstKindTag::Native => "native",
         InstKindTag::Va_start => crate::__INTERN_2044,
         InstKindTag::Va_arg => crate::__INTERN_1558,
         InstKindTag::Va_end => "va_end",
         InstKindTag::Gpu_decl => "gpu_decl",
         InstKindTag::Transfer => crate::__INTERN_2398,
-        InstKindTag::Memcpy => crate::__INTERN_816,
-        InstKindTag::Memset => crate::__INTERN_947,
-        InstKindTag::Memmove => crate::__INTERN_626,
-        InstKindTag::Arena_alloc => crate::__INTERN_1408,
+        InstKindTag::Memcpy => crate::__INTERN_843,
+        InstKindTag::Memset => crate::__INTERN_972,
+        InstKindTag::Memmove => crate::__INTERN_655,
+        InstKindTag::Arena_alloc => crate::__INTERN_1412,
     }
 }
 
@@ -393,22 +523,22 @@ pub fn op_kind_of_tag(n: i64) -> Option<OpKind> {
 
 pub fn op_kind_name(k: OpKind) -> &'static str {
     match k {
-        OpKind::Op_add => crate::__INTERN_944,
-        OpKind::Op_sub => crate::__INTERN_863,
+        OpKind::Op_add => crate::__INTERN_969,
+        OpKind::Op_sub => crate::__INTERN_889,
         OpKind::Op_mul => crate::__INTERN_2083,
         OpKind::Op_sdiv => crate::__INTERN_1894,
         OpKind::Op_udiv => crate::__INTERN_2230,
         OpKind::Op_srem => crate::__INTERN_1895,
         OpKind::Op_urem => crate::__INTERN_2231,
         OpKind::Op_neg => crate::__INTERN_2321,
-        OpKind::Op_and => crate::__INTERN_1146,
+        OpKind::Op_and => crate::__INTERN_1163,
         OpKind::Op_or => crate::__INTERN_1879,
-        OpKind::Op_xor => crate::__INTERN_1439,
+        OpKind::Op_xor => crate::__INTERN_1442,
         OpKind::Op_shl => crate::__INTERN_2091,
         OpKind::Op_lshr => "lshr",
         OpKind::Op_ashr => "ashr",
         OpKind::Op_not => crate::__INTERN_2323,
-        OpKind::Op_eq => crate::__INTERN_1705,
+        OpKind::Op_eq => crate::__INTERN_1656,
         OpKind::Op_ne => crate::__INTERN_1877,
         OpKind::Op_slt => crate::__INTERN_2228,
         OpKind::Op_sle => crate::__INTERN_2334,
@@ -447,8 +577,8 @@ pub fn op_kind_name(k: OpKind) -> &'static str {
         OpKind::Op_sub_v128 => "sub_v128",
         OpKind::Op_mul_v128 => "mul_v128",
         OpKind::Op_shuffle_v128 => "shuffle_v128",
-        OpKind::Op_extract_lane => crate::__INTERN_1305,
-        OpKind::Op_insert_lane => crate::__INTERN_1414,
+        OpKind::Op_extract_lane => crate::__INTERN_1315,
+        OpKind::Op_insert_lane => crate::__INTERN_1418,
         OpKind::Op_ctsel => "ctsel",
         OpKind::Op_ctsel_mask => "ctsel_mask",
     }
@@ -554,9 +684,8 @@ pub enum Body {
     Store { base: String, offset: i64, value: Value, ty: Option<PrimType>, move_: bool },
     Atomic_load { dst: String, base: String, offset: i64, ty: PrimType, ordering: AtomicOrdering },
     Atomic_store { base: String, offset: i64, value: Value, ordering: AtomicOrdering, ty: Option<PrimType>, move_: bool },
-    Cmpxchg { dst: String, ok: Option<String>, base: String, offset: i64,
-              expected: Box<Value>, new_value: Box<Value>, ty: Option<PrimType>,
-              succ_ordering: Option<AtomicOrdering>, fail_ordering: Option<AtomicOrdering> },
+    Cmpxchg { dst: String, ok: i64, base: String, offset: i64,
+              expected: Box<Value>, new_value: Box<Value>, meta: i64 },
     Atomic_rmw { dst: String, base: String, offset: i64, value: Value,
                  rmw_op: AtomicRmwOp, ordering: AtomicOrdering, ty: Option<PrimType> },
     Fence(Option<AtomicOrdering>),
@@ -565,13 +694,13 @@ pub enum Body {
     Release(String),
     Assign { dst: String, src: Value },
     Op { dst: String, op: OpKind, a: Value, b: Option<Value>,
-         c: Option<Value>, target_ty: Option<PrimType> },
+         c: Option<Value>, target_ty: i64 },
     Ptr_add { dst: String, base: String, off: Value },
     Jmp(String),
     Br { cond: String, then_label: String, else_label: String },
     Br_null { reg: String, null_label: String, notnull_label: String },
     Call { dst: Option<String>, func: String, args: Vec<CallArg> },
-    Call_indirect { dst: Option<String>, fn_: Value, args: Vec<CallArg>, carried_sig: Option<String> },
+    Call_indirect { dst: Option<String>, fn_: Value, args: Vec<CallArg>, carried_sig: i64 },
     Try_op { dst: String, src: String },
     Try_bare(String),
     Early_return,
@@ -770,11 +899,11 @@ pub struct Module {
 // is the single sig/const returned.
 #[derive(Clone, Drop)]
 pub struct ModuleIndexes {
-    pub sigs: std::collections::HashMap<String, i64>,
-    pub consts: std::collections::HashMap<String, i64>,
+    pub sigs: std::collections::HashMap<i64, i64>,
+    pub consts: std::collections::HashMap<i64, i64>,
     // referee const_index was built by plain insert (last wins),
     // unlike find_const first-wins; keep both to stay byte-exact.
-    pub consts_last: std::collections::HashMap<String, i64>,
+    pub consts_last: std::collections::HashMap<i64, i64>,
     pub entries: Vec<i64>,
     pub key: (i64, i64, i64, i64, i64),
 }
@@ -784,134 +913,4 @@ pub static sig_index_cache: std::sync::Mutex<Option<ModuleIndexes>> =
 
 pub fn module_addr(m: &Module) -> i64 {
     m as *const Module as usize as i64
-}
-
-pub fn module_key(m: &Module) -> (i64, i64, i64, i64, i64) {
-    // FNV-1a over sig names+entries and const names. O(name bytes),
-    // no allocation; distinct modules with same lens+hash would need
-    // a 64-bit collision to alias (OCaml keyed on physical identity).
-    let mut h: i64 = -3750763034362895579; // 14695981039346656037 as i64
-    let mut i: usize = 0;
-    while i < m.sigs.len() {
-        let bs = m.sigs[i].fname.as_bytes();
-        let mut k: usize = 0;
-        while k < bs.len() {
-            h = (h ^ bs[k] as i64).wrapping_mul(1099511628211);
-            k += 1;
-        }
-        h = (h ^ m.sigs[i].entry).wrapping_mul(1099511628211);
-        i += 1;
-    }
-    let mut j: usize = 0;
-    while j < m.consts.len() {
-        let bs = m.consts[j].cname.as_bytes();
-        let mut k: usize = 0;
-        while k < bs.len() {
-            h = (h ^ bs[k] as i64).wrapping_mul(1099511628211);
-            k += 1;
-        }
-        j += 1;
-    }
-    (module_addr(m), m.sigs.len() as i64, m.consts.len() as i64,
-     m.insts.len() as i64, h)
-}
-
-pub fn build_indexes(m: &Module, key: (i64, i64, i64, i64, i64)) -> ModuleIndexes {
-    let mut sigs: std::collections::HashMap<String, i64> =
-        std::collections::HashMap::with_capacity(m.sigs.len());
-    let mut entries: Vec<i64> = Vec::new();
-    let mut i: usize = 0;
-    while i < m.sigs.len() {
-        if !sigs.contains_key(&m.sigs[i].fname) {
-            sigs.insert(m.sigs[i].fname.clone(), i as i64);
-        }
-        entries.push(m.sigs[i].entry);
-        i += 1;
-    }
-    entries.sort();
-    let mut consts: std::collections::HashMap<String, i64> =
-        std::collections::HashMap::with_capacity(m.consts.len());
-    let mut consts_last: std::collections::HashMap<String, i64> =
-        std::collections::HashMap::with_capacity(m.consts.len());
-    let mut j: usize = 0;
-    while j < m.consts.len() {
-        if !consts.contains_key(&m.consts[j].cname) {
-            consts.insert(m.consts[j].cname.clone(), j as i64);
-        }
-        consts_last.insert(m.consts[j].cname.clone(), j as i64);
-        j += 1;
-    }
-    ModuleIndexes {
-        sigs, consts, consts_last, entries,
-        key,
-    }
-}
-
-// Phase-entry prime: full key incl. name hash, so address reuse
-// after a dropped module cannot alias the previous indexes.
-pub fn prime_module_indexes(m: &Module) {
-    let key = module_key(m);
-    let mut cache = sig_index_cache.lock();
-    let hit = match &*cache {
-        Some(idx) => idx.key == key,
-        None => false,
-    };
-    if !hit {
-        *cache = Some(build_indexes(m, key));
-    }
-}
-
-// Per-call ensure: O(1) address+lens identity (same live module
-// object through a phase); falls back to prime on mismatch.
-pub fn ensure_module_indexes(m: &Module) {
-    {
-        let cache = sig_index_cache.lock();
-        let hit = match &*cache {
-            Some(idx) => idx.key.0 == module_addr(m)
-                && idx.key.1 == m.sigs.len() as i64
-                && idx.key.2 == m.consts.len() as i64
-                && idx.key.3 == m.insts.len() as i64,
-            None => false,
-        };
-        if hit { return; }
-    }
-    prime_module_indexes(m);
-}
-
-// round13t6: position without cloning the FuncSig; one lock on
-// the primed-cache hit path (ensure+lock was two).
-pub fn find_sig_pos(m: &Module, name: &str) -> Option<usize> {
-    let hit: Option<Option<usize>> = {
-        let cache = sig_index_cache.lock();
-        match &*cache {
-            Some(idx) => {
-                if idx.key.0 == module_addr(m)
-                    && idx.key.1 == m.sigs.len() as i64
-                    && idx.key.2 == m.consts.len() as i64
-                    && idx.key.3 == m.insts.len() as i64
-                {
-                    Some(match idx.sigs.get(name) {
-                        Some(i) => Some(*i as usize),
-                        None => None,
-                    })
-                } else {
-                    None
-                }
-            }
-            None => None,
-        }
-    };
-    match hit {
-        Some(p) => return p,
-        None => {}
-    }
-    prime_module_indexes(m);
-    let cache = sig_index_cache.lock();
-    match &*cache {
-        Some(idx) => match idx.sigs.get(name) {
-            Some(i) => Some(*i as usize),
-            None => None,
-        },
-        None => None,
-    }
 }

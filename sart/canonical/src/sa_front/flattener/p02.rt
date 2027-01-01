@@ -539,15 +539,15 @@ pub fn parse_value(ctx: &Ctx, tok0: &str, file: &str, lineno: i64) -> Value {
         trap_msg(Trap::Forbidden_syntax, file, lineno, "empty operand");
     }
     if byte_at(&tok, 0) == b'"' {
-        return Value::Text_lit(decode_string_literal(file, lineno, &tok));
+        return Value::Text_lit(Box::new(decode_string_literal(file, lineno, &tok)));
     }
     if (util::starts_with(&tok, "&") || util::starts_with(&tok, "*"))
         && util::is_ident(&trim(&sub(&tok, 1, slen(&tok)))) {
         let nm = trim(&sub(&tok, 1, slen(&tok)));
         if ctx.consts.contains_key(&nm) {
-            return Value::Const_ref(nm);
+            return Value::Const_ref(sa_base::syntax::name_intern(&nm));
         }
-        return Value::Reg(nm);
+        return Value::Reg(sa_base::syntax::name_intern(&nm));
     }
     let mut has_ws = false;
     let mut i: i64 = 0;
@@ -572,13 +572,13 @@ pub fn parse_value(ctx: &Ctx, tok0: &str, file: &str, lineno: i64) -> Value {
 pub fn parse_value_atom(ctx: &Ctx, tok: &str, file: &str,
                         lineno: i64) -> Value {
     if byte_at(tok, 0) == b'"' {
-        return Value::Text_lit(decode_string_literal(file, lineno, tok));
+        return Value::Text_lit(Box::new(decode_string_literal(file, lineno, tok)));
     }
     if util::is_ident(tok) {
         if ctx.consts.contains_key(tok) {
-            return Value::Const_ref(String::from(tok));
+            return Value::Const_ref(sa_base::syntax::name_intern(tok));
         }
-        return Value::Reg(String::from(tok));
+        return Value::Reg(sa_base::syntax::name_intern(tok));
     }
     if is_int_pattern(tok) {
         match parse_int_token(tok) {
@@ -592,7 +592,7 @@ pub fn parse_value_atom(ctx: &Ctx, tok: &str, file: &str,
     // OCaml float_of_string; Rust parse is close (no hex-float/underscore).
     match tok.parse::<f64>() {
         Ok(f) => Value::Float_lit(f),
-        Err(_) => Value::Text_lit(String::from(tok)),
+        Err(_) => Value::Text_lit(Box::new(String::from(tok))),
     }
 }
 
@@ -719,7 +719,7 @@ pub fn parse_call_args(ctx: &Ctx, args_text0: &str, file: &str,
         };
         let aval = if acap == Cap::Borrow && util::is_ident(&rest)
             && ctx.consts.contains_key(&rest) {
-            Value::Const_ref(rest.clone())
+            Value::Const_ref(sa_base::syntax::name_intern(&rest))
         } else {
             parse_value(ctx, &rest, file, lineno)
         };
@@ -757,8 +757,8 @@ pub fn find_matching_paren(s: &str, open_idx: i64) -> Option<i64> {
 pub fn parse_call_rhs(ctx: &Ctx, rhs0: &str, file: &str, lineno: i64)
     -> (Value, Vec<CallArg>, Option<String>) {
     let rhs = trim(rhs0);
-    let indirect = util::starts_with(&rhs, sa_base::__INTERN_372);
-    let kw = if indirect { sa_base::__INTERN_372 } else { sa_base::__INTERN_1098 };
+    let indirect = util::starts_with(&rhs, sa_base::__INTERN_389);
+    let kw = if indirect { sa_base::__INTERN_389 } else { sa_base::__INTERN_1117 };
     if !starts_word(&rhs, kw) {
         trap_msg(Trap::Forbidden_syntax, file, lineno,
                  &format!("expected '{} ...'", kw));
@@ -808,9 +808,9 @@ pub fn parse_call_rhs(ctx: &Ctx, rhs0: &str, file: &str, lineno: i64)
     if indirect {
         let fnv = if util::is_ident(&callee_text) {
             if ctx.consts.contains_key(&callee_text) {
-                Value::Const_ref(callee_text.clone())
+                Value::Const_ref(sa_base::syntax::name_intern(&callee_text))
             } else {
-                Value::Reg(callee_text.clone())
+                Value::Reg(sa_base::syntax::name_intern(&callee_text))
             }
         } else {
             parse_value(ctx, &callee_text, file, lineno)
@@ -824,7 +824,7 @@ pub fn parse_call_rhs(ctx: &Ctx, rhs0: &str, file: &str, lineno: i64)
             trap_msg(Trap::Forbidden_syntax, file, lineno,
                      &format!("invalid callee '{}'", callee_text));
         }
-        (Value::Reg(fname), args, carried_sig)
+        (Value::Reg(sa_base::syntax::name_intern(&fname)), args, carried_sig)
     }
 }
 
@@ -893,7 +893,7 @@ pub fn contract_fails_kinds_ok(s: &str) -> bool {
 }
 pub fn contract_ref_ok(s: &str) -> bool {
     let parts = util::split_on_char(b':', s);
-    if parts.len() != 3 || parts[0] != sa_base::__INTERN_1198 { return false; }
+    if parts.len() != 3 || parts[0] != sa_base::__INTERN_1212 { return false; }
     if !util::is_ident(&parts[1]) { return false; }
     let n = &parts[2];
     if n.is_empty() { return false; }
@@ -907,8 +907,8 @@ pub fn contract_ref_ok(s: &str) -> bool {
 }
 pub fn contract_line_ok(t: &str) -> bool {
     let toks = util::split_ws(t);
-    toks.len() == 5 && toks[0] == sa_base::__INTERN_1198 && util::is_ident(&toks[1])
-        && (toks[2] == sa_base::__INTERN_545 || toks[2] == sa_base::__INTERN_395 || toks[2] == sa_base::__INTERN_1519)
+    toks.len() == 5 && toks[0] == sa_base::__INTERN_1212 && util::is_ident(&toks[1])
+        && (toks[2] == sa_base::__INTERN_570 || toks[2] == sa_base::__INTERN_414 || toks[2] == sa_base::__INTERN_1520)
         && toks[3] == "line"
         && contract_ref_ok(&format!("contract:{}:{}", toks[1], toks[4]))
 }
@@ -918,5 +918,5 @@ pub fn handle_line_ok(t: &str) -> bool {
         && util::starts_with(&toks[1], "fails=")
         && contract_fails_kinds_ok(&sub(&toks[1], 6, slen(&toks[1])))
         && toks[2] == sa_base::__INTERN_1708
-        && (toks[3] == sa_base::__INTERN_681 || contract_ref_ok(&toks[3]))
+        && (toks[3] == sa_base::__INTERN_711 || contract_ref_ok(&toks[3]))
 }

@@ -140,10 +140,10 @@ pub fn try_fused(ctx: &mut FnCtx, opts: &EmitOpts,
                                 && i64_abs(o0) < 1073741824
                                 && i64_abs(o0 + delta_v) < 1073741824
                                 && temps_ok {
-                                let v = Value::Reg(src.clone());
+                                let v = Value::Reg(sa_base::syntax::name_intern(&src));
                                 load_op(ctx, sa_base::__INTERN_17, &v, imm32);
-                                let v = Value::Reg(dst0.clone());
-                                load_op(ctx, sa_base::__INTERN_69, &v, imm32);
+                                let v = Value::Reg(sa_base::syntax::name_intern(&dst0));
+                                load_op(ctx, sa_base::__INTERN_79, &v, imm32);
                                 if o0 != 0 { emit_imm(ctx, sa_base::__INTERN_2146, o0); }
                                 let doff = o0 + delta_v;
                                 if doff != 0 { emit_imm(ctx, "    add rcx, ", doff); }
@@ -185,7 +185,7 @@ pub fn try_fused(ctx: &mut FnCtx, opts: &EmitOpts,
         match hit {
             Some((_flag, base, lex, lok, _lnext)) => {
                 branch_merge_pins(ctx);
-                let v = Value::Reg(base);
+                let v = Value::Reg(sa_base::syntax::name_intern(&base));
                 load_op(ctx, sa_base::__INTERN_17, &v, imm32);
                 emit(ctx, "    cmp qword ptr [rax + 24], 0");
                 emit_cond_jump(ctx, insts, hi, "e", &lok, &lex, idx + 2);
@@ -208,8 +208,8 @@ pub fn try_fused(ctx: &mut FnCtx, opts: &EmitOpts,
                     if *o1 == OpKind::Op_shl && *o2 == OpKind::Op_add
                        && *o3 == OpKind::Op_ashr
                        && imm_is(b1, 1) && imm_is(b2, 1) && imm_is(b3, 1)
-                       && ty_i64_or_none(t1) && ty_i64_or_none(t2)
-                       && ty_i64_or_none(t3) =>
+                       && sa_base::syntax::ty_code_i64_or_none(*t1) && sa_base::syntax::ty_code_i64_or_none(*t2)
+                       && sa_base::syntax::ty_code_i64_or_none(*t3) =>
                     match (reg_of(va), reg_of(va2), reg_of(vb2)) {
                         (Some(x), Some(a2), Some(b2r))
                             if *a == a2 && *b == b2r && *a != *b && *a != x
@@ -224,7 +224,7 @@ pub fn try_fused(ctx: &mut FnCtx, opts: &EmitOpts,
             };
         match hit {
             Some((_a, _b, c, x)) => {
-                let v = Value::Reg(x);
+                let v = Value::Reg(sa_base::syntax::name_intern(&x));
                 load_op(ctx, sa_base::__INTERN_17, &v, imm32);
                 emit(ctx, "    shl rax, 1");
                 emit(ctx, "    sar rax, 1");
@@ -272,9 +272,9 @@ pub fn try_fused(ctx: &mut FnCtx, opts: &EmitOpts,
         match hit {
             Some((base, lt, lok)) => {
                 branch_merge_pins(ctx);
-                let v = Value::Reg(base);
+                let v = Value::Reg(sa_base::syntax::name_intern(&base));
                 load_op(ctx, sa_base::__INTERN_17, &v, imm32);
-                emit(ctx, sa_base::__INTERN_1491);
+                emit(ctx, sa_base::__INTERN_1492);
                 emit_cond_jump(ctx, insts, hi, sa_base::__INTERN_1874, &lt, &lok, idx + 5);
                 idx += 5;
                 tick_fused = true;
@@ -315,9 +315,9 @@ pub fn try_fused(ctx: &mut FnCtx, opts: &EmitOpts,
         match hit {
             Some((base, l1, l2)) => {
                 branch_merge_pins(ctx);
-                let v = Value::Reg(base);
+                let v = Value::Reg(sa_base::syntax::name_intern(&base));
                 load_op(ctx, sa_base::__INTERN_17, &v, imm32);
-                emit(ctx, sa_base::__INTERN_1491);
+                emit(ctx, sa_base::__INTERN_1492);
                 emit_cond_jump(ctx, insts, hi, "e", &l2, &l1, idx + 4);
                 ctx.rax_cache = None;
                 idx += 4;
@@ -364,9 +364,9 @@ pub fn try_fused(ctx: &mut FnCtx, opts: &EmitOpts,
                 Some((j, then_label, else_label)) => {
                     if cmp_dead_after(cmp_cache, insts, lo, hi, j, &dst) {
                         let lhs_ty = match &a {
-                            Value::Reg(r) => match ctx.reg_info.get(r) {
+                            Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); match ctx.reg_info.get(r) {
                                 Some(info) => info.ty, None => PrimType::I64,
-                            },
+                            } },
                             Value::Float_lit(_) => PrimType::F64,
                             Value::Const_ref(_) => PrimType::Ptr,
                             Value::Text_lit(_) => PrimType::Ptr,
@@ -380,16 +380,16 @@ pub fn try_fused(ctx: &mut FnCtx, opts: &EmitOpts,
                         };
                         load_op(ctx, sa_base::__INTERN_17, &a, imm32);
                         match imm32_opt(&bv) {
-                            Some(n) => emit_imm64(ctx, sa_base::__INTERN_1236, n),
+                            Some(n) => emit_imm64(ctx, sa_base::__INTERN_1250, n),
                             None => {
                                 match &bv {
-                                    Value::Reg(r) => {
+                                    Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); 
                                         let opnd = pin_operand(ctx, r);
-                                        emit3(ctx, sa_base::__INTERN_1236, &opnd, "");
+                                        emit3(ctx, sa_base::__INTERN_1250, &opnd, "");
                                     }
                                     _ => {
-                                        load_op(ctx, sa_base::__INTERN_69, &bv, imm32);
-                                        emit(ctx, sa_base::__INTERN_212);
+                                        load_op(ctx, sa_base::__INTERN_79, &bv, imm32);
+                                        emit(ctx, sa_base::__INTERN_232);
                                     }
                                 }
                             }
@@ -560,7 +560,7 @@ pub fn try_index_fused(ctx: &mut FnCtx, insts: &Vec<Instruction>, hi: i64,
             let base_reg = match pin_of(ctx, &base) {
                 Some(pin) => { pin_operand(ctx, &base); pin }
                 None => {
-                    let v = Value::Reg(base.clone());
+                    let v = Value::Reg(sa_base::syntax::name_intern(&base));
                     load_op(ctx, sa_base::__INTERN_17, &v, imm32);
                     String::from(sa_base::__INTERN_17)
                 }
@@ -568,19 +568,19 @@ pub fn try_index_fused(ctx: &mut FnCtx, insts: &Vec<Instruction>, hi: i64,
             let idx_reg = match pin_of(ctx, &idxr) {
                 Some(pin) => { pin_operand(ctx, &idxr); pin }
                 None => {
-                    let v = Value::Reg(idxr.clone());
-                    load_op(ctx, sa_base::__INTERN_69, &v, imm32);
-                    String::from(sa_base::__INTERN_69)
+                    let v = Value::Reg(sa_base::syntax::name_intern(&idxr));
+                    load_op(ctx, sa_base::__INTERN_79, &v, imm32);
+                    String::from(sa_base::__INTERN_79)
                 }
             };
             let mem = mem_disp(&base_reg, &idx_reg, scale, disp);
             emit_indexed_access(ctx, insts, i0 + 2, &mem, imm32, true);
-            if base_reg == sa_base::__INTERN_17 || idx_reg == sa_base::__INTERN_69 { ctx.rax_cache = None; }
+            if base_reg == sa_base::__INTERN_17 || idx_reg == sa_base::__INTERN_79 { ctx.rax_cache = None; }
             if later_use {
                 pending.insert(ptr.clone(), (base.clone(), idxr.clone(),
                     if base_reg == sa_base::__INTERN_17 { String::from("") } else { base_reg },
                     scale,
-                    if idx_reg == sa_base::__INTERN_69 { String::from("") } else { idx_reg }));
+                    if idx_reg == sa_base::__INTERN_79 { String::from("") } else { idx_reg }));
             }
             *idx = i0 + 3;
             true
@@ -621,11 +621,11 @@ pub fn alloc_zero_dyn(ctx: &mut FnCtx, opts: &EmitOpts,
             emit(ctx, sa_base::__INTERN_1774);
             emit(ctx, "    movaps [rax+16], xmm0");
             emit(ctx, "    cmp r11, 32");
-            emit_fresh(ctx, sa_base::__INTERN_625, sa_base::__INTERN_2273, l_zero, "");
+            emit_fresh(ctx, sa_base::__INTERN_654, sa_base::__INTERN_2273, l_zero, "");
             emit(ctx, "    movaps [rax+32], xmm0");
             emit(ctx, "    movaps [rax+48], xmm0");
             emit(ctx, "    cmp r11, 64");
-            emit_fresh(ctx, sa_base::__INTERN_625, sa_base::__INTERN_2188, l_zero64, "");
+            emit_fresh(ctx, sa_base::__INTERN_654, sa_base::__INTERN_2188, l_zero64, "");
             emit(ctx, "    movaps [rax+64], xmm0");
             emit(ctx, "    movaps [rax+80], xmm0");
             emit(ctx, "    movaps [rax+96], xmm0");

@@ -1,4 +1,4 @@
-// sart round17 line5 regen: app::emit_wasm piece 2/5
+// sart round17 line5 regen: app::emit_wasm piece 2/10
 use super::*;
 use sa_base::sa_types::*;
 use sa_base::syntax::*;
@@ -232,7 +232,7 @@ use std::collections::HashMap;
             Body::Release(r) => {
                 // round20 line5: only provenance roots free
                 if f.roots.contains_key(r) {
-                    let v = Value::Reg(r.clone());
+                    let v = Value::Reg(sa_base::syntax::name_intern(&r));
                     emit_value(ctx, f, out, &v, TY_I64);
                     out.push(0x10);
                     uleb(out, (ctx.imports.len()
@@ -241,14 +241,14 @@ use std::collections::HashMap;
             }
             Body::Assign { dst, src } => {
                 let want = match src {
-                    Value::Reg(n) => reg_type(f, n),
+                    Value::Reg(n__id) => { let n = sa_base::syntax::name_str(*n__id); reg_type(f, n) },
                     Value::Float_lit(_) => TY_F64,
                     _ => TY_I64,
                 };
                 emit_value(ctx, f, out, src, want);
                 set_dst(f, out, dst, want);
             }
-            Body::Op { dst, op, a, b: ob, c, target_ty } => {
+            Body::Op { dst, op, a, b: ob, c, target_ty: target_ty_code } => { let target_ty_owned = sa_base::syntax::prim_ty_of_code(*target_ty_code); let target_ty = &target_ty_owned;
                 emit_op(ctx, f, out, dst, *op, a, ob, c, *target_ty);
             }
             Body::Ptr_add { dst, base, off } => {
@@ -355,7 +355,7 @@ use std::collections::HashMap;
                 // (round17: lt/ge/gt fell through to eq and
                 // panicked 191 on true predicates, seq77/82)
                 let cmp: u8 = match op.as_str() {
-                    sa_base::__INTERN_1705 => 0x51, sa_base::__INTERN_1877 => 0x52,
+                    sa_base::__INTERN_1656 => 0x51, sa_base::__INTERN_1877 => 0x52,
                     sa_base::__INTERN_2030 | sa_base::__INTERN_2228 => 0x53, sa_base::__INTERN_2338 => 0x54,
                     sa_base::__INTERN_2027 | sa_base::__INTERN_2333 => 0x55, "ugt" => 0x56,
                     sa_base::__INTERN_1874 | sa_base::__INTERN_2334 => 0x57, "ule" => 0x58,
@@ -399,12 +399,12 @@ use std::collections::HashMap;
                 // on signed/unsigned compare of the
                 // normalised operand.
                 let t = match ty { Some(v) => *v, None => PrimType::I64 };
-                emit_load(ctx, f, out, sa_base::__INTERN_679, base, *offset, t);
+                emit_load(ctx, f, out, sa_base::__INTERN_709, base, *offset, t);
                 emit_value(ctx, f, out, value, TY_I64);
                 normalize_atomic(out, t);
-                set_dst(f, out, sa_base::__INTERN_394, TY_I64);
-                let tidx = add_local(f, sa_base::__INTERN_679, TY_I64);
-                let nidx = add_local(f, sa_base::__INTERN_394, TY_I64);
+                set_dst(f, out, sa_base::__INTERN_413, TY_I64);
+                let tidx = add_local(f, sa_base::__INTERN_709, TY_I64);
+                let nidx = add_local(f, sa_base::__INTERN_413, TY_I64);
                 match rmw_op {
                     AtomicRmwOp::Rmw_xchg => {}
                     AtomicRmwOp::Rmw_add | AtomicRmwOp::Rmw_sub
@@ -419,7 +419,7 @@ use std::collections::HashMap;
                             AtomicRmwOp::Rmw_or => 0x84,
                             _ => 0x85,
                         });
-                        set_dst(f, out, sa_base::__INTERN_394, TY_I64);
+                        set_dst(f, out, sa_base::__INTERN_413, TY_I64);
                     }
                     AtomicRmwOp::Rmw_min | AtomicRmwOp::Rmw_max
                     | AtomicRmwOp::Rmw_umin
@@ -436,32 +436,31 @@ use std::collections::HashMap;
                         });
                         out.push(0x1c); uleb(out, 1);
                         out.push(TY_I64);
-                        set_dst(f, out, sa_base::__INTERN_394, TY_I64);
+                        set_dst(f, out, sa_base::__INTERN_413, TY_I64);
                     }
                 }
-                let nv = Value::Reg(String::from(sa_base::__INTERN_394));
+                let nv = Value::Reg(sa_base::syntax::name_intern(sa_base::__INTERN_413));
                 emit_store(ctx, f, out, base, *offset, &nv, *ty);
-                copy_reg(ctx, f, out, dst, sa_base::__INTERN_679);
+                copy_reg(ctx, f, out, dst, sa_base::__INTERN_709);
             }
             Body::Cmpxchg { dst, ok, base, offset, expected,
-                            new_value, ty, .. } => {
+                            new_value, meta, .. } => { let ty_owned = sa_base::syntax::cmpxchg_ty(*meta); let ty = &ty_owned;
                 let t = match ty { Some(v) => *v, None => PrimType::I64 };
-                emit_load(ctx, f, out, sa_base::__INTERN_679, base, *offset, t);
+                emit_load(ctx, f, out, sa_base::__INTERN_709, base, *offset, t);
                 // expected normalised to atomic width
                 // before compare (oracle masks both sides)
                 emit_value(ctx, f, out, expected, TY_I64);
                 normalize_atomic(out, t);
-                set_dst(f, out, sa_base::__INTERN_394, TY_I64);
-                let tidx = add_local(f, sa_base::__INTERN_679, TY_I64);
-                let nidx = add_local(f, sa_base::__INTERN_394, TY_I64);
+                set_dst(f, out, sa_base::__INTERN_413, TY_I64);
+                let tidx = add_local(f, sa_base::__INTERN_709, TY_I64);
+                let nidx = add_local(f, sa_base::__INTERN_413, TY_I64);
                 out.push(0x20); uleb(out, tidx as u64);
                 out.push(0x20); uleb(out, nidx as u64);
                 out.push(0x51);
                 out.push(0x04); out.push(0x40);
                 emit_store(ctx, f, out, base, *offset, new_value, *ty);
                 out.push(0x0b);
-                match ok {
-                    Some(okname) => {
+                match sa_base::syntax::name_opt_str(*ok) { Some(okname) => {
                         out.push(0x20); uleb(out, tidx as u64);
                         out.push(0x20); uleb(out, nidx as u64);
                         out.push(0x51); out.push(0xad);
@@ -469,7 +468,7 @@ use std::collections::HashMap;
                     }
                     None => {}
                 }
-                copy_reg(ctx, f, out, dst, sa_base::__INTERN_679);
+                copy_reg(ctx, f, out, dst, sa_base::__INTERN_709);
             }
             Body::Call_indirect { dst, fn_, args, .. } => {
                 emit_call_indirect(ctx, f, out, dst, fn_, args,
@@ -547,7 +546,16 @@ use std::collections::HashMap;
                     let dty = if rt == TY_F32 || rt == TY_I32 { TY_I64 }
                               else if rt == 0 { TY_I64 } else { rt };
                     if rt == TY_F32 { out.push(0xbb); }
-                    if rt == TY_I32 { out.push(0xad); }
+                    if rt == TY_I32 {
+                        // signed i32 results sign-extend
+                        // (thr try_lock -16, cond_wait -110);
+                        // u32 zero-extends (r24 line4)
+                        if callee.return_ty == PrimType::I32 {
+                            out.push(0xac);
+                        } else {
+                            out.push(0xad);
+                        }
+                    }
                     set_dst(f, out, d, dty);
                     if callee.return_fallible {
                         // status under the value: keep it in
@@ -624,8 +632,8 @@ use std::collections::HashMap;
         let ret_local_ty = if f.ret_ty == 0 { TY_I64 } else { f.ret_ty };
         f.ret_local = add_local(&mut f, "__wasm_ret", ret_local_ty);
         f.status_local = add_local(&mut f, "__wasm_status", TY_I64);
-        f.tmp = add_local(&mut f, sa_base::__INTERN_679, TY_I64);
-        f.tmp2 = add_local(&mut f, sa_base::__INTERN_394, TY_I64);
+        f.tmp = add_local(&mut f, sa_base::__INTERN_709, TY_I64);
+        f.tmp2 = add_local(&mut f, sa_base::__INTERN_413, TY_I64);
         f.tmpf = add_local(&mut f, "__wasm_tmpf", TY_F64);
         let nparams = s.params.len() as i64;
         let mut code: Vec<u8> = Vec::new();
@@ -730,13 +738,13 @@ use std::collections::HashMap;
             }
             Body::Assign { dst, src } => {
                 let t = match src {
-                    Value::Reg(n) => reg_type(f, n),
+                    Value::Reg(n__id) => { let n = sa_base::syntax::name_str(*n__id); reg_type(f, n) },
                     Value::Float_lit(_) => TY_F64,
                     _ => TY_I64,
                 };
                 add_local(f, dst, t);
             }
-            Body::Op { dst, op, a, target_ty, .. } => {
+            Body::Op { dst, op, a, target_ty: target_ty_code, .. } => { let target_ty_owned = sa_base::syntax::prim_ty_of_code(*target_ty_code); let target_ty = &target_ty_owned;
                 let t = match op {
                     OpKind::Op_add_v128 | OpKind::Op_sub_v128
                     | OpKind::Op_mul_v128
@@ -752,7 +760,7 @@ use std::collections::HashMap;
                     | OpKind::Op_sitofp | OpKind::Op_uitofp
                     | OpKind::Op_fptrunc | OpKind::Op_fpext => TY_F64,
                     OpKind::Op_bitcast => match a {
-                        Value::Reg(n) => {
+                        Value::Reg(n__id) => { let n = sa_base::syntax::name_str(*n__id); 
                             if reg_type(f, n) == TY_F64 { TY_I64 }
                             else { TY_F64 } }
                         Value::Float_lit(_) => TY_I64,
@@ -836,8 +844,7 @@ use std::collections::HashMap;
             Body::Atomic_rmw { dst, .. } => { add_local(f, dst, TY_I64); }
             Body::Cmpxchg { dst, ok, .. } => {
                 add_local(f, dst, TY_I64);
-                match ok {
-                    Some(n) => { add_local(f, n, TY_I64); }
+                match sa_base::syntax::name_opt_str(*ok) { Some(n) => { add_local(f, n, TY_I64); }
                     None => {}
                 }
             }

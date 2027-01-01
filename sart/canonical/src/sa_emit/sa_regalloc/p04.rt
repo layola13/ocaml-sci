@@ -11,8 +11,8 @@ pub fn rsp_pass(a: &Vec<Line>) -> Vec<Line> {
     // p0+np = push rbp, +1 mov rbp,rsp, +2 sub rsp,F
     let fidx = fi.p0 + np + 2;
     let fsz = if fidx < a.len() && a[fidx].tag == 1
-        && a[fidx].op == sa_base::__INTERN_863 && a[fidx].ops.len() == 2
-        && a[fidx].ops[0] == sa_base::__INTERN_1417 {
+        && a[fidx].op == sa_base::__INTERN_889 && a[fidx].ops.len() == 2
+        && a[fidx].ops[0] == sa_base::__INTERN_1421 {
         parse_ocaml_int(&a[fidx].ops[1])
     } else { None };
     let f = match fsz { Some(v) => v, None => return a.clone() };
@@ -34,7 +34,7 @@ pub fn rsp_pass(a: &Vec<Line>) -> Vec<Line> {
     while i < a.len() {
         if !skip.contains_key(&i) && a[i].tag == 1 {
             let op = a[i].op.as_str();
-            if op == sa_base::__INTERN_460 || op == sa_base::__INTERN_1149 || op == sa_base::__INTERN_1066
+            if op == sa_base::__INTERN_481 || op == sa_base::__INTERN_1166 || op == sa_base::__INTERN_1086
                 || op == "enter" || op == sa_base::__INTERN_2286 || op == "popf"
                 || op == sa_base::__INTERN_2216 || op == "popfq"
                 || (!a[i].ops.is_empty()
@@ -62,7 +62,7 @@ pub fn rsp_pass(a: &Vec<Line>) -> Vec<Line> {
             match slot_in(o) {
                 Some(nn) if nn > 128 && f - nn >= 0
                     && f - nn <= 127 => {
-                    let kk = match find_sub(o, sa_base::__INTERN_1512) {
+                    let kk = match find_sub(o, sa_base::__INTERN_1513) {
                         Some(v) => v, None => 0,
                     };
                     let j = match index_from(o, kk, b']') {
@@ -96,8 +96,8 @@ pub fn frame_sort_pass(a: &Vec<Line>) -> Vec<Line> {
     let np = fi.pushed.len() + (if fi.pad { 1 } else { 0 });
     let fidx = fi.p0 + np + 2;
     let fsz = if fidx < a.len() && a[fidx].tag == 1
-        && a[fidx].op == sa_base::__INTERN_863 && a[fidx].ops.len() == 2
-        && a[fidx].ops[0] == sa_base::__INTERN_1417 {
+        && a[fidx].op == sa_base::__INTERN_889 && a[fidx].ops.len() == 2
+        && a[fidx].ops[0] == sa_base::__INTERN_1421 {
         parse_ocaml_int(&a[fidx].ops[1])
     } else { None };
     let f = match fsz { Some(v) => v, None => return a.clone() };
@@ -107,12 +107,12 @@ pub fn frame_sort_pass(a: &Vec<Line>) -> Vec<Line> {
 }
 pub fn fs_width(op: &str, ops: &Vec<String>, k: usize) -> Option<i64> {
     let o = &ops[k];
-    if starts(sa_base::__INTERN_1702, o) { return Some(1); }
+    if starts(sa_base::__INTERN_1703, o) { return Some(1); }
     if starts(sa_base::__INTERN_2045, o) { return Some(2); }
     if starts(sa_base::__INTERN_1628, o) { return Some(4); }
     if starts(sa_base::__INTERN_1630, o) { return Some(8); }
     if starts("xmmword ptr", o) { return Some(16); }
-    if op == sa_base::__INTERN_1415 { return Some(0); }
+    if op == sa_base::__INTERN_1419 { return Some(0); }
     if op == sa_base::__INTERN_1713 || op == "movaps" || op == "movdqu"
         || op == "movdqa" { return Some(16); }
     if op == sa_base::__INTERN_1875 || op == "movsd" { return Some(8); }
@@ -154,8 +154,8 @@ pub fn frame_sort_inner(a: &Vec<Line>, fi: &FrameInfo, np: usize,
     let mut i: usize = 0;
     while i < a.len() {
         if a[i].tag == 2 {
-            if find_sub(&a[i].raw_line, sa_base::__INTERN_1068).is_some()
-                || find_sub(&a[i].raw_line, sa_base::__INTERN_1417).is_some() {
+            if find_sub(&a[i].raw_line, sa_base::__INTERN_1088).is_some()
+                || find_sub(&a[i].raw_line, sa_base::__INTERN_1421).is_some() {
                 return None;
             }
         } else if a[i].tag == 1 && !skip.contains_key(&i) {
@@ -177,12 +177,12 @@ pub fn frame_sort_inner(a: &Vec<Line>, fi: &FrameInfo, np: usize,
                 let j0 = if i >= 8 { i - 8 } else { 0 };
                 let mut j = j0;
                 while j < i {
-                    if a[j].tag == 1 && a[j].op == sa_base::__INTERN_217
+                    if a[j].tag == 1 && a[j].op == sa_base::__INTERN_237
                         && a[j].ops.len() == 2
                         && (a[j].ops[0] == sa_base::__INTERN_2196
-                            || a[j].ops[0] == sa_base::__INTERN_69) {
+                            || a[j].ops[0] == sa_base::__INTERN_79) {
                         kk = parse_ocaml_int(&a[j].ops[1]);
-                    } else if a[j].tag == 1 && a[j].op == sa_base::__INTERN_1415
+                    } else if a[j].tag == 1 && a[j].op == sa_base::__INTERN_1419
                         && a[j].ops.len() == 2 {
                         match slot_in(&a[j].ops[1]) {
                             Some(nn) => leas.insert(0, nn),
@@ -422,7 +422,7 @@ pub fn frame_sort_inner(a: &Vec<Line>, fi: &FrameInfo, np: usize,
                 let o = &a[i].ops[oi];
                 match rw.get(&(i, oi)) {
                     Some((nn, n2)) if nn != n2 => {
-                        let p = match find_sub(o, sa_base::__INTERN_1512) {
+                        let p = match find_sub(o, sa_base::__INTERN_1513) {
                             Some(v) => v, None => 0,
                         };
                         let j = match index_from(o, p, b']') {
@@ -444,8 +444,8 @@ pub fn frame_sort_inner(a: &Vec<Line>, fi: &FrameInfo, np: usize,
         i += 1;
     }
     if fv != f {
-        b[fi.p0 + np + 2] = mk(sa_base::__INTERN_863,
-            vec![String::from(sa_base::__INTERN_1417), format!("{}", fv)]);
+        b[fi.p0 + np + 2] = mk(sa_base::__INTERN_889,
+            vec![String::from(sa_base::__INTERN_1421), format!("{}", fv)]);
     }
     Some(b)
 }
@@ -467,15 +467,15 @@ pub fn peep_pass(a: &mut Vec<Line>) -> Vec<Line> {
     let mut drop: Vec<bool> = vec![false; n];
     let mut i: usize = 0;
     while i < n {
-        if a[i].tag == 1 && a[i].op == sa_base::__INTERN_1517 && a[i].ops.len() == 2
+        if a[i].tag == 1 && a[i].op == sa_base::__INTERN_1518 && a[i].ops.len() == 2
             && a[i].ops[1] == "0"
             && (match reg_of(&a[i].ops[0]) {
                 Some((f, z)) => (z == 0 || z == 1) && f < 14,
                 None => false,
             }) {
             let r = a[i].ops[0].clone();
-            out[i] = mk(sa_base::__INTERN_804, vec![r.clone(), r]);
-        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_1521
+            out[i] = mk(sa_base::__INTERN_830, vec![r.clone(), r]);
+        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_1522
             && a[i].ops.len() == 1
             && labels.contains_key(&a[i].ops[0]) {
             let l = a[i].ops[0].clone();
@@ -486,15 +486,15 @@ pub fn peep_pass(a: &mut Vec<Line>) -> Vec<Line> {
                 j += 1;
             }
             if hit { drop[i] = true; }
-        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_217
+        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_237
             && a[i].ops.len() == 2 && a[i].ops[1] == "0"
             && low32(&a[i].ops[0]).is_some()
             && flags_dead(&labels, a, i) {
             let r32 = match low32(&a[i].ops[0]) {
                 Some(v) => v, None => String::new(),
             };
-            out[i] = mk(sa_base::__INTERN_1439, vec![r32.clone(), r32]);
-        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_217
+            out[i] = mk(sa_base::__INTERN_1442, vec![r32.clone(), r32]);
+        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_237
             && a[i].ops.len() == 2
             && !env_is("SA_IMM32_ZX", "0")
             && is_full64(&a[i].ops[0])
@@ -510,17 +510,17 @@ pub fn peep_pass(a: &mut Vec<Line>) -> Vec<Line> {
             let r32 = match low32(&a[i].ops[0]) {
                 Some(v) => v, None => String::new(),
             };
-            out[i] = mk(sa_base::__INTERN_217, vec![r32, a[i].ops[1].clone()]);
+            out[i] = mk(sa_base::__INTERN_237, vec![r32, a[i].ops[1].clone()]);
         } else if a[i].tag == 1
-            && (a[i].op == sa_base::__INTERN_944 || a[i].op == sa_base::__INTERN_863)
+            && (a[i].op == sa_base::__INTERN_969 || a[i].op == sa_base::__INTERN_889)
             && a[i].ops.len() == 2 && a[i].ops[1] == "0"
             && reg_of(&a[i].ops[0]).is_some()
             && flags_dead(&labels, a, i) {
             drop[i] = true;
-        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_1146
+        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_1163
             && a[i].ops.len() == 2 && i > 0
             && reg_of(&a[i].ops[0]).is_some() {
-            if a[i - 1].tag == 1 && a[i - 1].op == sa_base::__INTERN_1146
+            if a[i - 1].tag == 1 && a[i - 1].op == sa_base::__INTERN_1163
                 && a[i - 1].ops.len() == 2
                 && a[i].ops[0] == a[i - 1].ops[0]
                 && a[i].ops[1] == a[i - 1].ops[1]
@@ -560,7 +560,7 @@ pub fn xchg_pass(a: &mut Vec<Line>) -> Vec<Line> {
     let mut i: usize = 0;
     while i < n {
         let mut replaced = false;
-        if a[i].tag == 1 && a[i].op == sa_base::__INTERN_217 && a[i].ops.len() == 2
+        if a[i].tag == 1 && a[i].op == sa_base::__INTERN_237 && a[i].ops.len() == 2
             && is_full64(&a[i].ops[0]) && is_full64(&a[i].ops[1])
             && a[i].ops[0] != a[i].ops[1] {
             let fd = match reg_of(&a[i].ops[0]) {
@@ -601,10 +601,10 @@ pub fn lea_pass(a: &Vec<Line>) -> Vec<Line> {
     while i < n {
         let mut fused = false;
         if i + 2 < n
-            && a[i].tag == 1 && a[i].op == sa_base::__INTERN_217
+            && a[i].tag == 1 && a[i].op == sa_base::__INTERN_237
             && a[i].ops.len() == 2
             && a[i + 1].tag == 1
-            && (a[i + 1].op == sa_base::__INTERN_944 || a[i + 1].op == sa_base::__INTERN_863)
+            && (a[i + 1].op == sa_base::__INTERN_969 || a[i + 1].op == sa_base::__INTERN_889)
             && a[i + 1].ops.len() == 2
             && a[i].ops[0] == a[i + 1].ops[0]
             && a[i].ops[0] != a[i].ops[1]
@@ -615,16 +615,16 @@ pub fn lea_pass(a: &Vec<Line>) -> Vec<Line> {
             let imm = match parse_ocaml_int(&a[i + 1].ops[1]) {
                 Some(v) => v, None => 0,
             };
-            let d = if a[i + 1].op == sa_base::__INTERN_944 { imm } else { -imm };
+            let d = if a[i + 1].op == sa_base::__INTERN_969 { imm } else { -imm };
             let after = if i + 3 < n
-                && a[i + 2].tag == 1 && a[i + 2].op == sa_base::__INTERN_217
+                && a[i + 2].tag == 1 && a[i + 2].op == sa_base::__INTERN_237
                 && a[i + 2].ops.len() == 2
                 && a[i + 2].ops[1] == r {
                 i + 3
             } else { i + 2 };
             if after < n && a[after].tag == 1
-                && (a[after].op == sa_base::__INTERN_1517 || a[after].op == sa_base::__INTERN_804) {
-                out.push(mk(sa_base::__INTERN_1415, vec![r,
+                && (a[after].op == sa_base::__INTERN_1518 || a[after].op == sa_base::__INTERN_830) {
+                out.push(mk(sa_base::__INTERN_1419, vec![r,
                     format!("[{}{}{}]", s,
                             if d >= 0 { "+" } else { "" }, d)]));
                 if after == i + 3 { out.push(a[i + 2].clone()); }
@@ -647,7 +647,7 @@ pub fn dup_cond_pass(a: &Vec<Line>) -> Vec<Line> {
     let mut i: usize = 0;
     while i < n {
         let mut replaced = false;
-        if a[i].tag == 1 && a[i].op == sa_base::__INTERN_1521 && a[i].ops.len() == 1 {
+        if a[i].tag == 1 && a[i].op == sa_base::__INTERN_1522 && a[i].ops.len() == 1 {
             match labels.get(&a[i].ops[0]) {
                 Some(t0) if (*t0 as usize) < i => {
                     let t = *t0 as usize;
@@ -686,10 +686,10 @@ pub fn dup_cond_pass(a: &Vec<Line>) -> Vec<Line> {
 }
 pub fn dup_pure(l: &Line) -> bool {
     if l.tag != 1 { return false; }
-    if l.op == sa_base::__INTERN_1415 || l.op == sa_base::__INTERN_1517 || l.op == sa_base::__INTERN_804 {
+    if l.op == sa_base::__INTERN_1419 || l.op == sa_base::__INTERN_1518 || l.op == sa_base::__INTERN_830 {
         return true;
     }
-    l.op == sa_base::__INTERN_217 && l.ops.len() == 2 && is_full64(&l.ops[0])
+    l.op == sa_base::__INTERN_237 && l.ops.len() == 2 && is_full64(&l.ops[0])
 }
 pub fn invert_jcc(op: &str) -> Option<&'static str> {
     match op {
@@ -742,9 +742,9 @@ pub fn pushimm_pass(entry: bool, a: &Vec<Line>) -> Vec<Line> {
         while i < n && a[i].tag != 1 { i += 1; }
         let mut j = i + 1;
         let mut cs: Vec<String> = Vec::new();
-        if i < n && a[i].tag == 1 && a[i].op == sa_base::__INTERN_460
+        if i < n && a[i].tag == 1 && a[i].op == sa_base::__INTERN_481
             && a[i].ops.len() == 1 && a[i].ops[0] == sa_base::__INTERN_17 {
-            while j < n && a[j].tag == 1 && a[j].op == sa_base::__INTERN_460
+            while j < n && a[j].tag == 1 && a[j].op == sa_base::__INTERN_481
                 && a[j].ops.len() == 1
                 && str_mem(&vec![sa_base::__INTERN_1951, sa_base::__INTERN_2324, sa_base::__INTERN_2325, sa_base::__INTERN_2326, sa_base::__INTERN_2327],
                            &a[j].ops[0]) {
@@ -755,12 +755,12 @@ pub fn pushimm_pass(entry: bool, a: &Vec<Line>) -> Vec<Line> {
             let mut ci: usize = 0;
             while ci < cs.len() { bytes += pop_len(&cs[ci]); ci += 1; }
             if j + 1 < n && bytes > 8
-                && a[j].tag == 1 && a[j].op == sa_base::__INTERN_460
-                && a[j].ops.len() == 1 && a[j].ops[0] == sa_base::__INTERN_1068
-                && a[j + 1].tag == 1 && a[j + 1].op == sa_base::__INTERN_217
+                && a[j].tag == 1 && a[j].op == sa_base::__INTERN_481
+                && a[j].ops.len() == 1 && a[j].ops[0] == sa_base::__INTERN_1088
+                && a[j + 1].tag == 1 && a[j + 1].op == sa_base::__INTERN_237
                 && a[j + 1].ops.len() == 2
-                && a[j + 1].ops[0] == sa_base::__INTERN_1068
-                && a[j + 1].ops[1] == sa_base::__INTERN_1417 {
+                && a[j + 1].ops[0] == sa_base::__INTERN_1088
+                && a[j + 1].ops[1] == sa_base::__INTERN_1421 {
                 let key = cs.join("_");
                 PRO_STUBS.lock().insert(key.clone(), cs.clone());
                 let mut k: usize = 0;
@@ -768,7 +768,7 @@ pub fn pushimm_pass(entry: bool, a: &Vec<Line>) -> Vec<Line> {
                     out.insert(0, a[k].clone());
                     k += 1;
                 }
-                out.insert(0, mk(sa_base::__INTERN_1098,
+                out.insert(0, mk(sa_base::__INTERN_1117,
                     vec![format!("sa_pr_{}", key)]));
                 start = j + 2;
             }
@@ -779,7 +779,7 @@ pub fn pushimm_pass(entry: bool, a: &Vec<Line>) -> Vec<Line> {
     while idx < a.len() {
         let l = &a[idx];
         let mut done = false;
-        if l.tag == 1 && l.op == sa_base::__INTERN_217 && l.ops.len() == 2
+        if l.tag == 1 && l.op == sa_base::__INTERN_237 && l.ops.len() == 2
             && push_imm && is_dec_len(&l.ops[1], 4) {
             let v = match parse_ocaml_int(&l.ops[1]) {
                 Some(v) => v, None => 0,
@@ -793,12 +793,12 @@ pub fn pushimm_pass(entry: bool, a: &Vec<Line>) -> Vec<Line> {
                 let f = match reg_of(&l.ops[0]) {
                     Some((f, _)) => f, None => 0,
                 };
-                out.insert(0, mk(sa_base::__INTERN_460, vec![format!("{}", v)]));
-                out.insert(0, mk(sa_base::__INTERN_1149, vec![fam_name(f, 0)]));
+                out.insert(0, mk(sa_base::__INTERN_481, vec![format!("{}", v)]));
+                out.insert(0, mk(sa_base::__INTERN_1166, vec![fam_name(f, 0)]));
                 done = true;
             }
         }
-        if !done && l.tag == 1 && l.op == sa_base::__INTERN_1415 && l.ops.len() == 2
+        if !done && l.tag == 1 && l.op == sa_base::__INTERN_1419 && l.ops.len() == 2
             && abs32 && is_full64(&l.ops[0])
             && l.ops[1].len() > 12
             && &l.ops[1][0..12] == "[rip + sa_k_"
@@ -810,7 +810,7 @@ pub fn pushimm_pass(entry: bool, a: &Vec<Line>) -> Vec<Line> {
             let f = match reg_of(&l.ops[0]) {
                 Some((f, _)) => f, None => 0,
             };
-            out.insert(0, mk(sa_base::__INTERN_217, vec![fam_name(f, 1),
+            out.insert(0, mk(sa_base::__INTERN_237, vec![fam_name(f, 1),
                 format!("OFFSET {}",
                         sub(&l.ops[1], 7, l.ops[1].len() - 1))]));
             done = true;
@@ -831,7 +831,7 @@ pub fn pushimm_pass(entry: bool, a: &Vec<Line>) -> Vec<Line> {
                 vec![fam_name(f, 1), l.ops[1].clone()]));
             done = true;
         }
-        if !done && l.tag == 1 && l.op == sa_base::__INTERN_1146 && l.ops.len() == 2
+        if !done && l.tag == 1 && l.op == sa_base::__INTERN_1163 && l.ops.len() == 2
             && narrow && is_full64(&l.ops[0])
             && !l.ops[1].is_empty() && l.ops[1].len() <= 10
             && l.ops[1].bytes().all(|c| c >= b'0' && c <= b'9')
@@ -842,11 +842,11 @@ pub fn pushimm_pass(entry: bool, a: &Vec<Line>) -> Vec<Line> {
             let f = match reg_of(&l.ops[0]) {
                 Some((f, _)) => f, None => 0,
             };
-            out.insert(0, mk(sa_base::__INTERN_1146,
+            out.insert(0, mk(sa_base::__INTERN_1163,
                 vec![fam_name(f, 1), l.ops[1].clone()]));
             done = true;
         }
-        if !done && l.tag == 1 && l.op == sa_base::__INTERN_1524 && l.ops.is_empty()
+        if !done && l.tag == 1 && l.op == sa_base::__INTERN_1525 && l.ops.is_empty()
             && ep_on {
             // take leave/pop run from head of out (cons stack)
             let mut seq: Vec<String> = Vec::new();
@@ -854,13 +854,13 @@ pub fn pushimm_pass(entry: bool, a: &Vec<Line>) -> Vec<Line> {
             loop {
                 if rest_start >= out.len() { break; }
                 let h = &out[rest_start];
-                if h.tag == 1 && h.op == sa_base::__INTERN_1066 && h.ops.is_empty() {
+                if h.tag == 1 && h.op == sa_base::__INTERN_1086 && h.ops.is_empty() {
                     seq.insert(0, String::from("L"));
                     rest_start += 1;
-                } else if h.tag == 1 && h.op == sa_base::__INTERN_1149
+                } else if h.tag == 1 && h.op == sa_base::__INTERN_1166
                     && h.ops.len() == 1
-                    && (is_full64(&h.ops[0]) || h.ops[0] == sa_base::__INTERN_1068) {
-                    seq.insert(0, if h.ops[0] == sa_base::__INTERN_1068 {
+                    && (is_full64(&h.ops[0]) || h.ops[0] == sa_base::__INTERN_1088) {
+                    seq.insert(0, if h.ops[0] == sa_base::__INTERN_1088 {
                         String::from(sa_base::__INTERN_2191)
                     } else { h.ops[0].clone() });
                     rest_start += 1;
@@ -878,7 +878,7 @@ pub fn pushimm_pass(entry: bool, a: &Vec<Line>) -> Vec<Line> {
                 let key = seq.join("_");
                 EPI_STUBS.lock().insert(key.clone(), seq.clone());
                 let mut new_out: Vec<Line> = Vec::new();
-                new_out.push(mk(sa_base::__INTERN_1521,
+                new_out.push(mk(sa_base::__INTERN_1522,
                     vec![format!("sa_ep_{}", key)]));
                 let mut ri = rest_start;
                 while ri < out.len() {

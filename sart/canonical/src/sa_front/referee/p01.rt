@@ -192,7 +192,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
         pub reg_id: HashMap<String, i64>,
         pub released_anywhere: Vec<bool>,
         pub loop_locals: Vec<bool>,
-        pub callees: &'a [i64],
+        pub callees: &'a [i32],
         pub sigs_all: &'a [FuncSig],
         pub synth_all: &'a [(FuncSig, i64)],
     }
@@ -369,7 +369,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
             fail(fctx, inst, Trap::Borrow_conflict,
                  format!("register '{}' is mutably borrowed", name),
                  Some(name),
-                 Some(sa_base::__INTERN_1291),
+                 Some(sa_base::__INTERN_1301),
                  Some(cap::MASK_ACTIVE), Some(m));
         }
         r0
@@ -391,13 +391,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
         if m & cap::MASK_IMMUTABLE != 0 && m & cap::MASK_BORROW_VIEW == 0 {
             fail(fctx, inst, Trap::Const_mutation,
                  format!("cannot store through immutable '{}'", name),
-                 Some(&name), Some(sa_base::__INTERN_334), None, None);
+                 Some(&name), Some(sa_base::__INTERN_355), None, None);
         }
         if m & cap::MASK_BORROW_VIEW != 0 {
             if r0.okind == O_CONST {
                 fail(fctx, inst, Trap::Const_mutation,
                      format!("cannot store through a borrow of @const '{}'", name),
-                     Some(&name), Some(sa_base::__INTERN_334), None, None);
+                     Some(&name), Some(sa_base::__INTERN_355), None, None);
             }
             if m & cap::MASK_FFI_BORROW != 0 && r0.flags & F_VIEW_MUT == 0 {
                 let mut nr = r0;
@@ -550,7 +550,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
             fail(fctx, inst, Trap::Borrow_conflict,
                  format!("cannot move '{}' while it is borrowed", name),
                  Some(&name),
-                 Some(sa_base::__INTERN_1291),
+                 Some(sa_base::__INTERN_1301),
                  Some(cap::MASK_ACTIVE), Some(m));
         }
         if escape_stack && r0.flags & F_STACK != 0 {
@@ -619,7 +619,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                 // OCaml consed ascending then reversed: same order.
                 let first = leaked[leaked.len() - 1].clone(); // OCaml List.hd of consed list
                 fail(fctx, inst, trap,
-                     format!("live register(s) at exit: {}", leaked.join(sa_base::__INTERN_79)),
+                     format!("live register(s) at exit: {}", leaked.join(sa_base::__INTERN_92)),
                      Some(&first),
                      Some("release every owned register with !r before returning (SA has no implicit drops)"),
                      None, None);
@@ -629,10 +629,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
     pub fn value_id(fctx: &Fctx<'_>, v: &Value) -> Option<i64> {
         match v {
-            Value::Reg(name) => match fctx.reg_id.get(name) {
+            Value::Reg(name__id) => { let name = sa_base::syntax::name_str(*name__id); match fctx.reg_id.get(name) {
                 Some(id) => Some(*id),
                 None => None,
-            },
+            } },
             _ => None,
         }
     }

@@ -36,18 +36,18 @@ use std::collections::HashMap;
 
     pub fn ty_name(t: i64) -> String {
         String::from(match t {
-            TY_VOID => sa_base::__INTERN_624, TY_BOOL => sa_base::__INTERN_2190, TY_I8 => sa_base::__INTERN_2282,
-            TY_I16 => sa_base::__INTERN_2081, TY_I32 => sa_base::__INTERN_1839, TY_I64 => sa_base::__INTERN_547,
+            TY_VOID => sa_base::__INTERN_653, TY_BOOL => sa_base::__INTERN_2190, TY_I8 => sa_base::__INTERN_2282,
+            TY_I16 => sa_base::__INTERN_2081, TY_I32 => sa_base::__INTERN_1839, TY_I64 => sa_base::__INTERN_572,
             TY_U8 => sa_base::__INTERN_2296, TY_U16 => sa_base::__INTERN_2094, TY_U32 => sa_base::__INTERN_1967,
-            TY_U64 => sa_base::__INTERN_2095, TY_F32 => sa_base::__INTERN_1706, TY_F64 => sa_base::__INTERN_1412,
+            TY_U64 => sa_base::__INTERN_2095, TY_F32 => sa_base::__INTERN_1706, TY_F64 => sa_base::__INTERN_1416,
             TY_STR => sa_base::__INTERN_2093, TY_PTR => sa_base::__INTERN_2085, TY_STRUCT => sa_base::__INTERN_1753,
             TY_ARRAY => "array", TY_VEC => sa_base::__INTERN_2071,
-            TY_ENUM => sa_base::__INTERN_2197, TY_OPTION => sa_base::__INTERN_1696,
+            TY_ENUM => sa_base::__INTERN_2197, TY_OPTION => sa_base::__INTERN_1697,
             TY_RESULT => sa_base::__INTERN_1933, TY_REF => "reference",
-            TY_FUTURE => sa_base::__INTERN_1520, TY_TASK => sa_base::__INTERN_2043,
+            TY_FUTURE => sa_base::__INTERN_1521, TY_TASK => sa_base::__INTERN_2043,
             TY_POLL => sa_base::__INTERN_2032, TY_CLOSURE => "closure",
-            TY_EXECUTOR => sa_base::__INTERN_1453, TY_MAP => sa_base::__INTERN_1143,
-            TY_SET => sa_base::__INTERN_1144, TY_TUPLE => "tuple",
+            TY_EXECUTOR => sa_base::__INTERN_1456, TY_MAP => sa_base::__INTERN_1160,
+            TY_SET => sa_base::__INTERN_1161, TY_TUPLE => "tuple",
             _ => "?",
         })
     }
@@ -64,11 +64,11 @@ use std::collections::HashMap;
     }
     pub fn ty_of_name(s: &str) -> i64 {
         match s {
-            sa_base::__INTERN_624 => TY_VOID, sa_base::__INTERN_2190 => TY_BOOL, sa_base::__INTERN_2282 => TY_I8,
-            sa_base::__INTERN_2081 => TY_I16, sa_base::__INTERN_1839 => TY_I32, sa_base::__INTERN_547 => TY_I64,
+            sa_base::__INTERN_653 => TY_VOID, sa_base::__INTERN_2190 => TY_BOOL, sa_base::__INTERN_2282 => TY_I8,
+            sa_base::__INTERN_2081 => TY_I16, sa_base::__INTERN_1839 => TY_I32, sa_base::__INTERN_572 => TY_I64,
             "isize" => TY_I64, sa_base::__INTERN_2296 => TY_U8, sa_base::__INTERN_2094 => TY_U16,
             sa_base::__INTERN_1967 => TY_U32, sa_base::__INTERN_2095 => TY_U64, "usize" => TY_U64,
-            sa_base::__INTERN_1706 => TY_F32, sa_base::__INTERN_1412 => TY_F64, sa_base::__INTERN_2085 => TY_PTR,
+            sa_base::__INTERN_1706 => TY_F32, sa_base::__INTERN_1416 => TY_F64, sa_base::__INTERN_2085 => TY_PTR,
             "int" => TY_I64, sa_base::__INTERN_1965 => TY_STR,
             "char" => TY_U32, _ => TY_UNKNOWN,
         }
@@ -344,7 +344,7 @@ use std::collections::HashMap;
             if ch != '_' { s.push(ch); }
         }
         // strip type suffix
-        let suffixes = [sa_base::__INTERN_2282, sa_base::__INTERN_2081, sa_base::__INTERN_1839, sa_base::__INTERN_547, sa_base::__INTERN_2296, sa_base::__INTERN_2094,
+        let suffixes = [sa_base::__INTERN_2282, sa_base::__INTERN_2081, sa_base::__INTERN_1839, sa_base::__INTERN_572, sa_base::__INTERN_2296, sa_base::__INTERN_2094,
                         sa_base::__INTERN_1967, sa_base::__INTERN_2095, "isize", "usize"];
         let mut si: usize = 0;
         while si < suffixes.len() {

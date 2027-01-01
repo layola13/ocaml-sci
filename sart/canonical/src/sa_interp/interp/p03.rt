@@ -172,8 +172,7 @@ impl Interp {
                 }
             }
             Body::Cmpxchg { dst, ok, base, offset, expected,
-                            new_value, ty, succ_ordering: _,
-                            fail_ordering: _ } => {
+                            new_value, meta } => { let ty_owned = sa_base::syntax::cmpxchg_ty(*meta); let ty = &ty_owned;
                 let bv = self.eval_reg(frame, base)?;
                 match self.decode_ptr(&bv) {
                     Some((b, o)) => {
@@ -192,11 +191,10 @@ impl Interp {
                         }
                         frame_set(frame, dst, cur);
                         frame_ty_set(frame_ty, dst, cty);
-                        match ok {
-                            Some(o2) => {
-                                frame_set(frame, o2, TValue::VInt(
+                        match sa_base::syntax::name_opt_str(*ok) { Some(o2) => {
+                                frame_set(frame, &String::from(o2), TValue::VInt(
                                     if is_eq { 1 } else { 0 }));
-                                frame_ty_set(frame_ty, o2, PrimType::I1);
+                                frame_ty_set(frame_ty, &String::from(o2), PrimType::I1);
                             }
                             None => {}
                         }
@@ -306,7 +304,7 @@ impl Interp {
                 frame_ty_set(frame_ty, dst, ty);
                 Ok(Step::Next)
             }
-            Body::Op { dst, op, a, b, c, target_ty } => {
+            Body::Op { dst, op, a, b, c, target_ty: target_ty_code } => { let target_ty_owned = sa_base::syntax::prim_ty_of_code(*target_ty_code); let target_ty = &target_ty_owned;
                 let av = self.eval_value(frame, a)?;
                 let bv = match b {
                     Some(x) => Some(self.eval_value(frame, x)?),
@@ -478,7 +476,7 @@ impl Interp {
                         }
                     }
                     _ => Err(Flow::Runtime(String::from(
-                        sa_base::__INTERN_1263))),
+                        sa_base::__INTERN_1274))),
                 }
             }
             Body::Try_op { dst, src } => {
@@ -503,7 +501,7 @@ impl Interp {
                         }
                     }
                     _ => Err(Flow::Runtime(String::from(
-                        sa_base::__INTERN_1263))),
+                        sa_base::__INTERN_1274))),
                 }
             }
             Body::Early_return => Ok(Step::Done(
@@ -570,7 +568,7 @@ impl Interp {
                     sa_base::__INTERN_1874 => x <= y,
                     sa_base::__INTERN_2027 => x > y,
                     sa_base::__INTERN_1943 => x >= y,
-                    sa_base::__INTERN_1705 => x == y,
+                    sa_base::__INTERN_1656 => x == y,
                     _ => x != y,
                 };
                 if !ok {
@@ -609,7 +607,7 @@ impl Interp {
                         Ok(Step::Next)
                     }
                     _ => Err(Flow::Runtime(String::from(
-                        sa_base::__INTERN_1456))),
+                        sa_base::__INTERN_1459))),
                 }
             }
             Body::Memset { dst, val_byte, n } => {
@@ -626,7 +624,7 @@ impl Interp {
                         Ok(Step::Next)
                     }
                     None => Err(Flow::Runtime(String::from(
-                        sa_base::__INTERN_1307))),
+                        sa_base::__INTERN_1317))),
                 }
             }
             Body::Rdtsc(dst) => {
@@ -703,10 +701,10 @@ pub fn frame_ty_set(frame_ty: &mut HashMap<String, PrimType>,
 
 pub fn value_ty(frame_ty: &HashMap<String, PrimType>, v: &Value) -> PrimType {
     match v {
-        Value::Reg(r) => match frame_ty.get(r) {
+        Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); match frame_ty.get(r) {
             Some(t) => *t,
             None => PrimType::I64,
-        },
+        } },
         Value::Const_ref(_) | Value::Text_lit(_) => PrimType::Ptr,
         Value::Float_lit(_) => PrimType::F64,
         Value::Imm(_) | Value::Imm_u(_) => PrimType::I64,

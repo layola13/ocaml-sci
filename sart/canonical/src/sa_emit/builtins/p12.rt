@@ -1,919 +1,922 @@
-// sart round17 line5 regen: sa_emit::builtins piece 12/197
+// sart round17 line5 regen: sa_emit::builtins piece 12/13
 use super::*;
-    pub const T0106_2: &str = r##"	mov eax, 0
-	jmp .Ljst_finish
-.Ljst_tok1:
-	mov eax, 1
-	jmp .Ljst_finish
-.Ljst_tok2:
-	mov eax, 2
-	jmp .Ljst_finish
-.Ljst_tok3:
-	mov eax, 3
-	jmp .Ljst_finish
-.Ljst_true:
-	lea rsi, [rip + .Ljw_true]
-	mov edx, 4
-	mov edi, 4
-	jmp .Ljst_lit
-.Ljst_false:
-	lea rsi, [rip + .Ljw_false]
-	mov edx, 5
-	mov edi, 5
-	jmp .Ljst_lit
-.Ljst_null:
-	lea rsi, [rip + .Ljw_null]
-	mov edx, 4
-	mov edi, 6
-	jmp .Ljst_lit
-.Ljst_lit:
-	# rsi=lit rdx=len edi=token ; block in [rsp]
-	mov r8d, edi
-	mov rcx, [rsp]
-	mov rax, [rcx + 16]
-	add rax, rdx
-	cmp rax, [rcx + 8]
-	ja .Ljst_partial_or_invalid
-	mov r10, [rcx]
-	add r10, [rcx + 16]
-	xor r9d, r9d
-.Ljst_lit_loop:
-	cmp r9, rdx
-	jae .Ljst_lit_ok
-	movzx eax, byte ptr [r10 + r9]
-	cmp al, byte ptr [rsi + r9]
-	jne .Ljst_invalid
-	inc r9
-	jmp .Ljst_lit_loop
-.Ljst_lit_ok:
-	mov rcx, [rsp]
-	add [rcx + 16], rdx
-	mov eax, r8d
-	jmp .Ljst_finish
-.Ljst_partial_or_invalid:
-	cmp qword ptr [rsp+8], 0
-	jne .Ljst_invalid
-	mov rax, [rsp]
-	mov rcx, [rax]
-	add rcx, [rsp+16]
-	mov [rax + 24], rcx
-	mov rcx, [rax + 8]
-	sub rcx, [rsp+16]
-	mov [rax + 32], rcx
-	mov eax, 100
-	jmp .Ljst_outk
-.Ljst_string:
-	mov rax, [rsp]
-	mov rcx, [rax]
-	mov [rsp+32], rcx
-	mov rcx, [rax + 8]
-	mov [rsp+40], rcx
-	mov rcx, [rax + 16]
-	mov [rsp+48], rcx
-	mov qword ptr [rsp+56], 0
-	mov qword ptr [rsp+64], 0
-	mov qword ptr [rsp+72], 0
-	mov qword ptr [rsp+80], 0
-	lea rdi, [rsp+32]
-	call .Lsa_json_parse_string
-	test rax, rax
-	jz .Ljst_string_fail
-	mov rcx, [rsp]
-	mov [rcx + 24], rax
-	mov qword ptr [rcx + 48], 1
-	mov rax, [rsp+80]
-	mov [rcx + 32], rax
-	mov rax, [rsp+48]
-	mov [rcx + 16], rax
-	mov eax, 9
-	jmp .Ljst_finish
-.Ljst_string_fail:
-	# walk from start+1 tracking escape state; EOF -> partial, bad escape -> invalid
-	mov rax, [rsp]
-	mov r10, [rax]
-	mov r11, [rsp+16]
-	inc r11
-	xor r8d, r8d
-	xor r9d, r9d
-.Ljst_strwalk:
-	mov rcx, [rsp]
-	cmp r11, [rcx + 8]
-	jae .Ljst_strpartial
-	movzx eax, byte ptr [r10 + r11]
-	test r8d, r8d
-	jnz .Ljst_walk_esc
-	cmp eax, 34
-	je .Ljst_invalid
-	cmp eax, 92
-	je .Ljst_walk_bs
-	cmp eax, 32
-	jb .Ljst_invalid
-	inc r11
-	jmp .Ljst_strwalk
-.Ljst_walk_bs:
-	mov r8d, 1
-	inc r11
-	jmp .Ljst_strwalk
-.Ljst_walk_esc:
-	cmp r8d, 1
-	je .Ljst_walk_afterbs
-	# in \u hex (r8=2), r9=count
-	cmp eax, 48
-	jb .Ljst_invalid
-	cmp eax, 57
-	jbe .Ljst_walk_hex
-	cmp eax, 97
-	jb .Ljst_walk_hexupper
-	cmp eax, 102
-	ja .Ljst_invalid
-	jmp .Ljst_walk_hex
-.Ljst_walk_hexupper:
-	cmp eax, 65
-	jb .Ljst_invalid
-	cmp eax, 70
-	ja .Ljst_invalid
-.Ljst_walk_hex:
-	inc r9
-	cmp r9d, 4
-	jb .Ljst_walk_hexinc
-	xor r8d, r8d
-	xor r9d, r9d
-.Ljst_walk_hexinc:
-	inc r11
-	jmp .Ljst_strwalk
-.Ljst_walk_afterbs:
-	cmp eax, 117
-	je .Ljst_walk_u
-	cmp eax, 34
-	je .Ljst_walk_simple
-	cmp eax, 92
-	je .Ljst_walk_simple
-	cmp eax, 47
-	je .Ljst_walk_simple
-	cmp eax, 98
-	je .Ljst_walk_simple
-	cmp eax, 102
-	je .Ljst_walk_simple
-	cmp eax, 110
-	je .Ljst_walk_simple
-	cmp eax, 114
-	je .Ljst_walk_simple
-	cmp eax, 116
-	je .Ljst_walk_simple
-	jmp .Ljst_invalid
-.Ljst_walk_u:
-	mov r8d, 2
-	xor r9d, r9d
-	inc r11
-	jmp .Ljst_strwalk
-.Ljst_walk_simple:
-	xor r8d, r8d
-	inc r11
-	jmp .Ljst_strwalk
-.Ljst_strpartial:
-	cmp qword ptr [rsp+8], 0
-	jne .Ljst_invalid
-	mov rax, [rsp]
-	mov rcx, [rax]
-	add rcx, [rsp+16]
-	mov [rax + 24], rcx
-	mov rcx, [rax + 8]
-	sub rcx, [rsp+16]
-	mov [rax + 32], rcx
-	mov eax, 100
-	jmp .Ljst_outk
-.Ljst_number:
-	mov rax, [rsp]
-	mov rcx, [rax]
-	mov [rsp+32], rcx
-	mov rcx, [rax + 8]
-	mov [rsp+40], rcx
-	mov rcx, [rax + 16]
-	mov [rsp+48], rcx
-	mov qword ptr [rsp+56], 0
-	mov qword ptr [rsp+64], 0
-	mov qword ptr [rsp+72], 0
-	mov qword ptr [rsp+80], 0
-	lea rdi, [rsp+32]
-	call .Lsa_json_parse_number
-	test rax, rax
-	jz .Ljst_number_fail
-	mov rdi, rax
-	call .Lsa_heap_free
-	mov rcx, [rsp]
-	mov rax, [rsp+48]
-	mov [rcx + 16], rax
-	mov rcx, [rsp]
-	mov rdx, [rcx]
-	add rdx, [rsp+16]
-	mov [rcx + 24], rdx
-	mov rax, [rsp+48]
-	sub rax, [rsp+16]
-	mov [rcx + 32], rax
-	cmp qword ptr [rsp+8], 0
-	jne .Ljst_tok7
-	mov rax, [rsp+48]
-	mov rcx, [rsp]
-	cmp rax, [rcx + 8]
-	jne .Ljst_tok7
-	mov eax, 100
-	jmp .Ljst_outk
-.Ljst_tok7:
-	mov eax, 7
-	jmp .Ljst_finish
-.Ljst_number_fail:
-	cmp qword ptr [rsp+8], 0
-	jne .Ljst_invalid
-	# partial if number-ish chars run to EOF else invalid
-	mov rax, [rsp]
-	mov r10, [rax]
-	mov r11, [rsp+16]
-.Ljst_numwalk:
-	mov rcx, [rsp]
-	cmp r11, [rcx + 8]
-	jae .Ljst_strpartial
-	movzx eax, byte ptr [r10 + r11]
-	cmp eax, 45
-	je .Ljst_numwalk_next
-	cmp eax, 43
-	je .Ljst_numwalk_next
-	cmp eax, 46
-	je .Ljst_numwalk_next
-	cmp eax, 101
-	je .Ljst_numwalk_next
-	cmp eax, 69
-	je .Ljst_numwalk_next
-	cmp eax, 48
-	jb .Ljst_invalid
-	cmp eax, 57
-	ja .Ljst_invalid
-.Ljst_numwalk_next:
-	inc r11
-	jmp .Ljst_numwalk
-.Ljst_finish:
-	mov rcx, [rsp]
-	cmp eax, 9
-	je .Ljst_storek
-	cmp eax, 7
-	je .Ljst_storek
-	mov qword ptr [rcx + 24], 0
-	mov qword ptr [rcx + 32], 0
-.Ljst_storek:
-	mov [rcx + 40], rax
-	jmp .Ljst_out
-.Ljst_outk:
-	mov rcx, [rsp]
-	mov [rcx + 40], rax
-.Ljst_out:
-	add rsp, 104
-	pop r15
-	pop r14
-	pop r13
-	pop r12
-	ret
-.Ljst_invalid:
-	mov rax, [rsp]
-	mov qword ptr [rax + 24], 0
-	mov qword ptr [rax + 32], 0
-	mov qword ptr [rax + 40], -1
-	mov eax, -1
-	jmp .Ljst_out
-	# sa_json_stream_new(&bytes,len) -> u64 block|0
-sa_json_stream_new:
-	test rsi, rsi
-	jz .Ljsnew_empty
-	test rdi, rdi
-	jz .Ljsnew_zero
-	push r12
-	push r13
-	sub rsp, 8
-	mov r12, rdi
-	mov r13, rsi
-	mov edi, 128
-	call .Lsa_heap_alloc
-	test rax, rax
-	jz .Ljsnew_popzero
-	mov [rax], r12
-	mov [rax + 8], r13
-	mov qword ptr [rax + 16], 0
-	mov qword ptr [rax + 24], 0
-	mov qword ptr [rax + 32], 0
-	mov qword ptr [rax + 40], -1
-	mov qword ptr [rax + 48], 0
-	mov qword ptr [rax + 56], 0
-	mov qword ptr [rax + 64], 1313821514
-	mov qword ptr [rax + 72], 1
-	add rsp, 8
-	pop r13
-	pop r12
-	ret
-.Ljsnew_popzero:
-	add rsp, 8
-	pop r13
-	pop r12
-.Ljsnew_zero:
-	xor eax, eax
-	ret
-.Ljsnew_empty:
-	push r12
-	sub rsp, 8
-	mov edi, 128
-	call .Lsa_heap_alloc
-	test rax, rax
-	jz .Ljsnew_popzero2
-	mov qword ptr [rax], 0
-	mov qword ptr [rax + 8], 0
-	mov qword ptr [rax + 16], 0
-	mov qword ptr [rax + 24], 0
-	mov qword ptr [rax + 32], 0
-	mov qword ptr [rax + 40], -1
-	mov qword ptr [rax + 48], 0
-	mov qword ptr [rax + 56], 0
-	mov qword ptr [rax + 64], 1313821514
-	mov qword ptr [rax + 72], 1
-	add rsp, 8
-	pop r12
-	ret
-.Ljsnew_popzero2:
-	add rsp, 8
-	pop r12
-	xor eax, eax
-	ret
-	# sa_json_stream_next(stream) -> u32 token
-sa_json_stream_next:
-	push r12
-	sub rsp, 8
-	mov r12, rdi
-	call .Lsa_json_stream_valid
-	test eax, eax
-	jnz .Ljsnx_inv
-	mov rdi, r12
-	mov rsi, 1
-	call .Lsa_json_scan_token
-	cmp eax, 100
-	je .Ljsnx_inv
-	add rsp, 8
-	pop r12
-	ret
-.Ljsnx_inv:
-	mov eax, -1
-	add rsp, 8
-	pop r12
-	ret
-	# sa_json_stream_get_slice_ptr(stream) -> ptr
-sa_json_stream_get_slice_ptr:
-	sub rsp, 8
-	mov [rsp], rdi
-	call .Lsa_json_stream_valid
-	test eax, eax
-	jnz .Ljsngp_null
-	mov rax, [rsp]
-	mov rax, [rax + 24]
-	add rsp, 8
-	ret
-.Ljsngp_null:
-	xor eax, eax
-	add rsp, 8
-	ret
-	# sa_json_stream_get_slice_len(stream) -> u64
-sa_json_stream_get_slice_len:
-	sub rsp, 8
-	mov [rsp], rdi
-	call .Lsa_json_stream_valid
-	test eax, eax
-	jnz .Ljsngl_zero
-	mov rax, [rsp]
-	mov rax, [rax + 32]
-	add rsp, 8
-	ret
-.Ljsngl_zero:
-	xor eax, eax
-	add rsp, 8
-	ret
-	# sa_json_stream_free(^stream) -> i32! fallible eax
-sa_json_stream_free:
-	sub rsp, 8
-	mov [rsp], rdi
-	call .Lsa_json_stream_valid
-	test eax, eax
-	jnz .Ljsnf_bad2
-	mov rdi, [rsp]
-	call .Lsa_json_stream_release
-	xor eax, eax
-	add rsp, 8
-	ret
-.Ljsnf_bad2:
-	mov eax, 2
-	add rsp, 8
-	ret
-	# sa_json_scanner_new(&out) -> i32
-sa_json_scanner_new:
-	push r12
-	sub rsp, 8
-	mov r12, rdi
-	test r12, r12
-	jz .Ljscn_bad1
-	mov qword ptr [r12], 0
-	mov edi, 128
-	call .Lsa_heap_alloc
-	test rax, rax
-	jz .Ljscn_bad1
-	mov [rsp], rax
-	mov edi, 1048576
-	call .Lsa_heap_alloc
-	test rax, rax
-	jz .Ljscn_oom
-	mov rcx, [rsp]
-	mov [rcx], rax
-	mov qword ptr [rcx + 8], 0
-	mov qword ptr [rcx + 16], 0
-	mov qword ptr [rcx + 24], 0
-	mov qword ptr [rcx + 32], 0
-	mov qword ptr [rcx + 40], -1
-	mov qword ptr [rcx + 48], 0
-	mov qword ptr [rcx + 56], 1
-	mov qword ptr [rcx + 64], 1313821514
-	mov qword ptr [rcx + 72], 0
-	mov [r12], rcx
-	xor eax, eax
-	jmp .Ljscn_done
-.Ljscn_oom:
-	mov rdi, [rsp]
-	call .Lsa_heap_free
-.Ljscn_bad1:
-	mov eax, 1
-.Ljscn_done:
-	add rsp, 8
-	pop r12
-	ret
-	# sa_json_scanner_feed(sc,&input,len) -> i32
-sa_json_scanner_feed:
-	push r12
-	push r13
-	sub rsp, 24
-	mov [rsp], rdi
-	mov [rsp+8], rsi
-	mov [rsp+16], rdx
-	mov rdi, [rsp]
-	call .Lsa_json_stream_valid
-	test eax, eax
-	jnz .Ljscf_bad2
-	mov rax, [rsp]
-	cmp qword ptr [rax + 72], 0
-	jne .Ljscf_bad1
-	cmp qword ptr [rsp+16], 0
-	je .Ljscf_ok
-	cmp qword ptr [rsp+8], 0
-	je .Ljscf_bad1
-	mov rax, [rsp]
-	mov rcx, [rax + 8]
-	add rcx, [rsp+16]
-	cmp rcx, 1048560
-	ja .Ljscf_bad1
-	mov rax, [rsp]
-	mov rsi, [rsp+8]
-	mov rdi, [rax]
-	add rdi, [rax + 8]
-	mov rcx, [rsp+16]
-	cld
-	rep movsb
-	mov rax, [rsp]
-	mov rcx, [rsp+16]
-	add [rax + 8], rcx
-.Ljscf_ok:
-	xor eax, eax
-	jmp .Ljscf_done
-.Ljscf_bad1:
-	mov eax, 1
-	jmp .Ljscf_done
-.Ljscf_bad2:
-	mov eax, 2
-.Ljscf_done:
-	add rsp, 24
-	pop r13
-	pop r12
-	ret
-	# sa_json_scanner_end_input(sc) -> i32
-sa_json_scanner_end_input:
-	sub rsp, 8
-	mov [rsp], rdi
-	call .Lsa_json_stream_valid
-	test eax, eax
-	jnz .Ljsce_bad2
-	mov rax, [rsp]
-	mov qword ptr [rax + 72], 1
-	xor eax, eax
-	add rsp, 8
-	ret
-.Ljsce_bad2:
-	mov eax, 2
-	add rsp, 8
-	ret
-	# sa_json_scanner_next(sc,&out_token) -> i32 ; token {u32 kind@0, ptr@8, len@16}
-sa_json_scanner_next:
-	push r12
-	push r13
-	sub rsp, 8
-	mov r12, rdi
-	mov r13, rsi
-	test r13, r13
-	jz .Ljscx_bad1
-	mov dword ptr [r13], -1
-	mov qword ptr [r13 + 8], 0
-	mov qword ptr [r13 + 16], 0
-	mov rdi, r12
-	call .Lsa_json_stream_valid
-	test eax, eax
-	jnz .Ljscx_bad2
-	mov rax, [r12 + 16]
-	mov [rsp], rax
-	mov rdi, r12
-	mov rax, [r12 + 72]
-	mov rsi, rax
-	call .Lsa_json_scan_token
-	cmp eax, 100
-	je .Ljscx_partial
-	cmp eax, -1
-	je .Ljscx_bad1
-	mov dword ptr [r13], eax
-	mov rax, [r12 + 24]
-	mov [r13 + 8], rax
-	mov rax, [r12 + 32]
-	mov [r13 + 16], rax
-	xor eax, eax
-	jmp .Ljscx_done
-.Ljscx_partial:
-	mov rax, [rsp]
-	mov [r12 + 16], rax
-	cmp qword ptr [r12 + 72], 0
-	jne .Ljscx_bad1
-	mov eax, 9
-	jmp .Ljscx_done
-.Ljscx_bad1:
-	mov eax, 1
-	jmp .Ljscx_done
-.Ljscx_bad2:
-	mov eax, 2
-.Ljscx_done:
-	add rsp, 8
-	pop r13
-	pop r12
-	ret
-	# sa_json_scanner_free(sc) -> i32
-sa_json_scanner_free:
-	sub rsp, 8
-	mov [rsp], rdi
-	call .Lsa_json_stream_valid
-	test eax, eax
-	jnz .Ljscfree_bad2
-	mov rdi, [rsp]
-	call .Lsa_json_stream_release
-	xor eax, eax
-	add rsp, 8
-	ret
-.Ljscfree_bad2:
-	mov eax, 2
-	add rsp, 8
-	ret
-.Ljw_true: .ascii "true"
-.Ljw_false: .ascii "false"
-.Ljw_null: .ascii "null""##;
-    pub const T0107: &str = r#"sa_math_random:
-	mov rax, [rip + sa_rand_state]
-	mov rcx, 6364136223846793005
-	imul rax, rcx
-	add rax, 1
-	mov [rip + sa_rand_state], rax
-	shr rax, 11
-	cvtsi2sd xmm0, rax
-	mulsd xmm0, [rip + sa_f64_2m53]
-	ret"#;
-    pub const T0108: &str = r#".Lsa_fmt_buf_valid:
-	test rdi, 7
-	jnz .Lfmt_bv_bad
-	lea rax, [rip + sa_heap]
-	cmp rdi, rax
-	jb .Lfmt_bv_bad
-	add rax, SA_HEAP_BYTES-16
-	cmp rdi, rax
-	ja .Lfmt_bv_bad
-	mov rcx, [rip + sa_heap_cursor]
-	lea rax, [rip + sa_heap]
-	add rcx, rax
-	lea rax, [rdi+16]
-	cmp rax, rcx
-	ja .Lfmt_bv_bad
-	mov rax, [rdi]
-	cmp rax, SA_HEAP_BYTES
-	ja .Lfmt_bv_bad
-	lea rcx, [rdi+16]
-	add rcx, rax
-	lea rax, [rip + sa_heap]
-	add rax, SA_HEAP_BYTES
-	cmp rcx, rax
-	ja .Lfmt_bv_bad
-	xor eax, eax
-	ret
-.Lfmt_bv_bad:
-	mov eax, 1
-	ret"#;
-    pub const T0109: &str = r#"sa_fmt_buffer_data:
-	call .Lsa_fmt_buf_valid
-	test eax, eax
-	jnz .Lfmt_bdata_null
-	lea rax, [rdi+16]
-	ret
-.Lfmt_bdata_null:
-	xor eax, eax
-	ret"#;
-    pub const T0110: &str = r#"sa_fmt_buffer_len:
-	call .Lsa_fmt_buf_valid
-	test eax, eax
-	jnz .Lfmt_blen_zero
-	mov rax, [rdi]
-	ret
-.Lfmt_blen_zero:
-	xor eax, eax
-	ret"#;
-    pub const T0111: &str = r#"sa_fmt_buffer_free:
-	test rdi, rdi
-	jz .Lfmt_buf_free_done
-	lea rcx, [rip + sa_heap]
-	mov rax, rdi
-	sub rax, rcx
-	cmp rax, SA_HEAP_BYTES-16
-	ja .Lfmt_buf_free_done
-	cmp qword ptr [rdi+8], -1
-	je .Lfmt_buf_free_done
-	mov qword ptr [rdi+8], -1
-	call .Lsa_heap_free_desc
-.Lfmt_buf_free_done:
-	xor eax, eax"#;
-    pub const T0112: &str = r#"__sla_str_retain:
-	test rdi, rdi
-	jz .Lsstr_ret_done
-	mov rax, rdi
-	and eax, 15
-	cmp eax, 8
-	jne .Lsstr_ret_done
-	lea rdi, [rdi-16]
-	lea rcx, [rip + sa_heap]
-	mov rax, rdi
-	sub rax, rcx
-	cmp rax, SA_HEAP_BYTES-16
-	ja .Lsstr_ret_done
-	mov rax, [rdi-8]
-	test rax, rax
-	js .Lsstr_ret_done
-	cmp eax, esi
-	jne .Lsstr_ret_done
-	cmp qword ptr [rdi], rsi
-	jne .Lsstr_ret_done
-	cmp qword ptr [rdi+8], rsi
-	jne .Lsstr_ret_done
-	mov rax, [rdi-8]
-	shr rax, 32
-	test eax, eax
-	jz .Lsstr_ret_done
-	cmp eax, 2147483647
-	jae .Lsstr_ret_done
-	mov rcx, 4294967296
-	add [rdi-8], rcx
-.Lsstr_ret_done:
-	xor eax, eax
-	ret"#;
-    pub const T0113: &str = r#"__sla_str_free:
-	test rdi, rdi
-	jz .Lsstr_free_done
-	mov rax, rdi
-	and eax, 15
-	cmp eax, 8
-	jne .Lsstr_free_done
-	lea rdi, [rdi-16]
-	lea rcx, [rip + sa_heap]
-	mov rax, rdi
-	sub rax, rcx
-	cmp rax, SA_HEAP_BYTES-16
-	ja .Lsstr_free_done
-	mov rax, [rdi-8]
-	test rax, rax
-	js .Lsstr_free_done
-	cmp eax, esi
-	jne .Lsstr_free_done
-	cmp qword ptr [rdi], rsi
-	jne .Lsstr_free_done
-	cmp qword ptr [rdi+8], rsi
-	jne .Lsstr_free_done
-	mov rax, [rdi-8]
-	shr rax, 32
-	test eax, eax
-	jz .Lsstr_free_done
-	mov rcx, 4294967296
-	sub [rdi-8], rcx
-	cmp eax, 1
-	jne .Lsstr_free_done
-	mov qword ptr [rdi+8], -1
-	call .Lsa_heap_free_desc
-.Lsstr_free_done:
-	xor eax, eax
-	ret"#;
-    pub const T0114: &str = r##".Lsa_fmt_finish:
-	cmp r11, SA_HEAP_BYTES
-	ja .Lsa_fmt_fail
-	push r10
-	push r11
-	lea rdi, [r11+17]
-	call .Lsa_heap_alloc
-	pop r11
-	pop r10
-	test rax, rax
-	jz .Lsa_fmt_fail
-	mov [rax], r11
-	mov [rax+8], r11
-	mov rcx, r11
-	mov rsi, r10
-	lea rdi, [rax+16]
-	cld
-	rep movsb
-	mov byte ptr [rdi], 0
-	ret
-.Lsa_fmt_fail:
-	xor eax, eax
-	ret
-.Lsa_fmt_core:
-	push r12
-	mov r12, r10
-	mov rcx, rsi
-	cmp rcx, 2
-	jb .Lfmt_core_base10
-	cmp rcx, 36
-	jbe .Lfmt_core_base_ok
-.Lfmt_core_base10:
-	mov ecx, 10
-.Lfmt_core_base_ok:
-	test r8, r8
-	jnz .Lfmt_core_loop
-	dec r10
-	mov byte ptr [r10], 48
-	jmp .Lfmt_core_sign
-.Lfmt_core_loop:
-	mov rax, r8
-	xor edx, edx
-	div rcx
-	mov r8, rax
-	cmp dl, 10
-	jb .Lfmt_core_dig
-	add dl, 87
-	jmp .Lfmt_core_store
-.Lfmt_core_dig:
-	add dl, 48
-.Lfmt_core_store:
-	dec r10
-	mov [r10], dl
-	test r8, r8
-	jnz .Lfmt_core_loop
-.Lfmt_core_sign:
-	test r9d, r9d
-	jz .Lfmt_core_len
-	dec r10
-	mov byte ptr [r10], 45
-.Lfmt_core_len:
-	mov r11, r12
-	sub r11, r10
-	pop r12
-	ret
-sa_fmt_true_str:
-	.ascii "true"
-sa_fmt_false_str:
-	.ascii "false""##;
-    pub const T0115: &str = r#"sa_fmt_i64:
-	sub rsp, 64
-	mov r8, rdi
-	xor r9d, r9d
-	test rdi, rdi
-	jns .Lfmt_i64_go
-	neg rdi
-	mov r8, rdi
-	mov r9d, 1
-.Lfmt_i64_go:
-	lea r10, [rsp+64]
-	call .Lsa_fmt_core
-	call .Lsa_fmt_finish
-	add rsp, 64
-	ret"#;
-    pub const T0116: &str = r#"sa_fmt_u64:
-	sub rsp, 64
-	mov r8, rdi
-	xor r9d, r9d
-	lea r10, [rsp+64]
-	call .Lsa_fmt_core
-	call .Lsa_fmt_finish
-	add rsp, 64
-	ret"#;
-    pub const T0117: &str = r#"sa_fmt_bool:
-	test rdi, rdi
-	jnz .Lfmt_bool_true
-	lea r10, [rip + sa_fmt_false_str]
-	mov r11d, 5
-	jmp .Lsa_fmt_finish
-.Lfmt_bool_true:
-	lea r10, [rip + sa_fmt_true_str]
-	mov r11d, 4
-	jmp .Lsa_fmt_finish"#;
-    pub const T0118: &str = r#"sa_fmt_u64_into:
-	sub rsp, 64
-	push r8
-	push rdx
-	push rcx
-	mov r8, rdi
-	xor r9d, r9d
-	lea r10, [rsp+64]
-	call .Lsa_fmt_core
-	pop rcx
-	pop rdx
-	pop r8
-	mov [r8], r11
-	cmp rcx, r11
-	cmovae rcx, r11
-	mov rsi, r10
-	mov rdi, rdx
-	cld
-	rep movsb
-	xor eax, eax
-	add rsp, 64
-	ret"#;
-    pub const T0119: &str = r#"sa_fmt_i64_into:
-	sub rsp, 64
-	push r8
-	push rdx
-	push rcx
-	mov r8, rdi
-	xor r9d, r9d
-	test rdi, rdi
-	jns .Lfmt_i64_into_go
-	neg rdi
-	mov r8, rdi
-	mov r9d, 1
-.Lfmt_i64_into_go:
-	lea r10, [rsp+64]
-	call .Lsa_fmt_core
-	pop rcx
-	pop rdx
-	pop r8
-	mov [r8], r11
-	cmp rcx, r11
-	cmovae rcx, r11
-	mov rsi, r10
-	mov rdi, rdx
-	cld
-	rep movsb
-	xor eax, eax
-	add rsp, 64
-	ret"#;
-    pub const T0120: &str = r#"sa_fmt_bool_into:
-	test rdi, rdi
-	jnz .Lfmt_bool_into_true
-	lea r10, [rip + sa_fmt_false_str]
-	mov r11d, 5
-	jmp .Lfmt_into_copy
-.Lfmt_bool_into_true:
-	lea r10, [rip + sa_fmt_true_str]
-	mov r11d, 4
-.Lfmt_into_copy:
-	mov [r8], r11
-	cmp rcx, r11
-	cmovae rcx, r11
-	mov rsi, r10
-	mov rdi, rdx
-	cld
-	rep movsb
-	xor eax, eax
-	ret"#;
-    pub const T0121: &str = r#"sa_fmt_bytes_into:
-	mov r10, rdi
-	mov r11, rsi
-	mov [r8], r11
-	cmp rcx, r11
-	cmovae rcx, r11
-	mov rsi, r10
-	mov rdi, rdx
-	cld
-	rep movsb
-	xor eax, eax
-	ret"#;
-    pub const T0122: &str = r#"sa_fd_read:
-	cmp rdx, 0
-	jl .Lsfd_einval
-	mov eax, 0
-	syscall
-	cmp rax, 0
-	jl .Lsfd_err
-	ret"#;
-    pub const T0123: &str = r#"sa_fd_write:
-	cmp rdx, 0
-	jl .Lsfd_einval
-	mov eax, 1
-	syscall
-	cmp rax, 0
-	jl .Lsfd_err
-	ret"#;
+    pub fn fe_pow(buf: &mut String, dst: i64, a: &str, b: &str) {
+        fe_call(buf, ".Lp_powmod", dst, a, b);
+    }
+    pub fn fe_pow_n(buf: &mut String, dst: i64, a: &str, b: &str) {
+        fe_call(buf, ".Ln_powmod", dst, a, b);
+    }
+    pub fn copy_bytes(buf: &mut String, dst: i64, src: &str, len: i64) {
+        e(buf, &format!("    lea rdi, [rsp+{}]", dst));
+        e(buf, &format!("    lea rsi, {}", src));
+        e(buf, &format!("    mov ecx, {}", len));
+        e(buf, sa_base::__INTERN_962);
+        e(buf, sa_base::__INTERN_893);
+    }
+    pub fn zero_bytes(buf: &mut String, dst: i64, len: i64) {
+        e(buf, &format!("    lea rdi, [rsp+{}]", dst));
+        e(buf, sa_base::__INTERN_6);
+        e(buf, &format!("    mov ecx, {}", len));
+        e(buf, sa_base::__INTERN_962);
+        e(buf, sa_base::__INTERN_1251);
+    }
+    pub fn is_zero(buf: &mut String, n: i64) {
+        e(buf, &format!("    lea rdi, [rsp+{}]", n));
+        e(buf, "    call .Lp_iszero");
+        e(buf, sa_base::__INTERN_58);
+    }
+
+    // ---- ECDSA P-384 q* emitter helpers (src 127916..127937) ----
+    pub fn qsl(n: i64) -> String { format!("[rsp+{}]", n) }
+
+    pub fn qcall(buf: &mut String, routine: &str, dst: i64,
+                 a: &str, b: &str) {
+        e(buf, &format!("    lea rdi, [rsp+{}]", dst));
+        e(buf, &format!("    lea rsi, {}", a));
+        e(buf, &format!("    lea rdx, {}", b));
+        e(buf, &format!("    call {}", routine));
+    }
+    pub fn qmul(buf: &mut String, dst: i64, a: &str, b: &str) {
+        qcall(buf, ".Lq_mulmod_p", dst, a, b);
+    }
+    pub fn qadd(buf: &mut String, dst: i64, a: &str, b: &str) {
+        qcall(buf, ".Lq_addmod_p", dst, a, b);
+    }
+    pub fn qsub(buf: &mut String, dst: i64, a: &str, b: &str) {
+        qcall(buf, ".Lq_submod_p", dst, a, b);
+    }
+    pub fn qcopy(buf: &mut String, dst: i64, src: &str, len: i64) {
+        e(buf, &format!("    lea rdi, [rsp+{}]", dst));
+        e(buf, &format!("    lea rsi, {}", src));
+        e(buf, &format!("    mov ecx, {}", len));
+        e(buf, sa_base::__INTERN_962);
+        e(buf, sa_base::__INTERN_893);
+    }
+    pub fn qzero(buf: &mut String, dst: i64, len: i64) {
+        e(buf, &format!("    lea rdi, [rsp+{}]", dst));
+        e(buf, sa_base::__INTERN_6);
+        e(buf, &format!("    mov ecx, {}", len));
+        e(buf, sa_base::__INTERN_962);
+        e(buf, sa_base::__INTERN_1251);
+    }
+    pub fn qiszero(buf: &mut String, n: i64) {
+        e(buf, &format!("    lea rdi, [rsp+{}]", n));
+        e(buf, "    call .Lq_iszero");
+        e(buf, sa_base::__INTERN_58);
+    }
+
+    // ---- dyn_loader/quic_h3 sym helpers (manual patterns) ----
+    // dyn_loader_asm.ml 576..578 and quic_h3_asm.ml 18..20 (identical).
+    pub fn quic_sym(buf: &mut String, idx: i64) {
+        e(buf, "    lea rax, [rip + sa_quic_syms]");
+        e(buf, &format!("    call qword ptr [rax+{}]", idx * 8));
+    }
+
+    // dyn_loader_asm.ml 3701..3704: one e, embedded newline.
+    pub fn ts_fn(buf: &mut String, idx: i64) {
+        e(buf, &format!("    lea rax, [rip + sa_ts_state]\n    call qword ptr [rax+{}]", 88 + idx * 8));
+    }
+
+    // dyn_loader_asm.ml 4579..4590 node_stack_call.
+    pub fn ts_node_stack_call(buf: &mut String, idx: i64) {
+        e(buf, sa_base::__INTERN_2064);
+        e(buf, "    lea rsi, [rbx+8]");
+        e(buf, "    mov rdi, rsp");
+        e(buf, "    mov ecx, 32");
+        e(buf, sa_base::__INTERN_962);
+        e(buf, sa_base::__INTERN_893);
+        e(buf, &format!("    lea rax, [rip + sa_ts_state]\n    call qword ptr [rax+{}]", 88 + idx * 8));
+        e(buf, "    add rsp, 32");
+    }
+
+    // String.escaped (dyn_loader esc): \" \\ \n \r \t, other
+    // non-printable as \ddd decimal.
+    pub fn escaped(s: &str) -> String {
+        let bytes = s.as_bytes();
+        let mut out = String::from("");
+        let mut i: usize = 0;
+        while i < bytes.len() {
+            let c = bytes[i];
+            if c == 34 { out.push_str(sa_base::__INTERN_1866); }
+            else if c == 92 { out.push_str(sa_base::__INTERN_1867); }
+            else if c == 10 { out.push_str(sa_base::__INTERN_1937); }
+            else if c == 13 { out.push_str(sa_base::__INTERN_1938); }
+            else if c == 9 { out.push_str(sa_base::__INTERN_1939); }
+            else if c >= 32 && c <= 126 { out.push(c as char); }
+            else {
+                let v = c as i64;
+                out.push('\\');
+                out.push(((48 + v / 100) as u8) as char);
+                out.push(((48 + (v / 10) % 10) as u8) as char);
+                out.push(((48 + v % 10) as u8) as char);
+            }
+            i += 1;
+        }
+        out
+    }
+
+    pub fn count_words(raw: &str) -> i64 {
+        let bytes = raw.as_bytes();
+        let mut cnt: i64 = 0;
+        let mut i: usize = 0;
+        let mut in_word: bool = false;
+        while i < bytes.len() {
+            if bytes[i] == 32 || bytes[i] == 10 { in_word = false; }
+            else if !in_word { in_word = true; cnt += 1; }
+            i += 1;
+        }
+        cnt
+    }
+
+    pub fn word_at(raw: &str, want: i64) -> &str {
+        let bytes = raw.as_bytes();
+        let mut idx: i64 = 0;
+        let mut i: usize = 0;
+        while i < bytes.len() {
+            while i < bytes.len() && (bytes[i] == 32 || bytes[i] == 10) { i += 1; }
+            let start = i;
+            while i < bytes.len() && bytes[i] != 32 && bytes[i] != 10 { i += 1; }
+            if i > start {
+                if idx == want { return &raw[start..i]; }
+                idx += 1;
+            }
+        }
+        ""
+    }
+
+    pub fn count_lines(raw: &str) -> i64 {
+        let bytes = raw.as_bytes();
+        let mut cnt: i64 = 1;
+        let mut i: usize = 0;
+        while i < bytes.len() {
+            if bytes[i] == 10 { cnt += 1; }
+            i += 1;
+        }
+        cnt
+    }
+
+    pub fn line_at(raw: &str, want: i64) -> &str {
+        let bytes = raw.as_bytes();
+        let mut idx: i64 = 0;
+        let mut start: usize = 0;
+        let mut i: usize = 0;
+        while i < bytes.len() {
+            if bytes[i] == 10 {
+                if idx == want { return &raw[start..i]; }
+                idx += 1;
+                start = i + 1;
+            }
+            i += 1;
+        }
+        if idx == want { return &raw[start..bytes.len()]; }
+        ""
+    }
+
+    // Quic symbol/lib tables (dyn_loader_asm.ml 3656..3681 manual
+    // pattern over QUIC_LIBS_RAW 528..532: per line soname apt sym...).
+    pub fn emit_quic_tables(buf: &mut String) {
+        let nlibs = count_lines(QUIC_LIBS_RAW);
+        let mut sym_index: i64 = 0;
+        let mut li: i64 = 0;
+        while li < nlibs {
+            let line = line_at(QUIC_LIBS_RAW, li);
+            let soname = word_at(line, 0);
+            let apt = word_at(line, 1);
+            e(buf, &format!(".Lqdyn_lib{}_name: .asciz \"{}\"", li, escaped(soname)));
+            e(buf, &format!(".Lqdyn_lib{}_apt: .asciz \"{}\"", li, escaped(apt)));
+            let nw = count_words(line);
+            let mut k: i64 = 2;
+            while k < nw {
+                e(buf, &format!(".Lqdyn_sym{}: .asciz \"{}\"", sym_index, escaped(word_at(line, k))));
+                sym_index += 1;
+                k += 1;
+            }
+            li += 1;
+        }
+        e(buf, sa_base::__INTERN_442);
+        e(buf, sa_base::__INTERN_2098);
+        e(buf, ".Lqdyn_lib_table:");
+        let mut first: i64 = 0;
+        li = 0;
+        while li < nlibs {
+            let line = line_at(QUIC_LIBS_RAW, li);
+            let nsyms = count_words(line) - 2;
+            e(buf, &format!("    .quad .Lqdyn_lib{}_name, .Lqdyn_lib{}_apt, {}, {}", li, li, first, nsyms));
+            first += nsyms;
+            li += 1;
+        }
+        e(buf, ".Lqdyn_sym_table:");
+        let mut i: i64 = 0;
+        while i < sym_index {
+            e(buf, &format!("    .quad .Lqdyn_sym{}", i));
+            i += 1;
+        }
+        e(buf, sa_base::__INTERN_1918);
+    }
+
+    // Ts symbol tables (dyn_loader_asm.ml 5734..5743 manual pattern
+    // over TS_SYMBOLS_RAW 3695..3696).
+    pub fn emit_ts_tables(buf: &mut String) {
+        let n = count_words(TS_SYMBOLS_RAW);
+        let mut i: i64 = 0;
+        while i < n {
+            e(buf, &format!(".Ltsdyn_sym{}: .asciz \"{}\"", i, escaped(word_at(TS_SYMBOLS_RAW, i))));
+            i += 1;
+        }
+        e(buf, sa_base::__INTERN_442);
+        e(buf, sa_base::__INTERN_2098);
+        e(buf, ".Ltsdyn_sym_table:");
+        i = 0;
+        while i < n {
+            e(buf, &format!("    .quad .Ltsdyn_sym{}", i));
+            i += 1;
+        }
+        e(buf, sa_base::__INTERN_1918);
+    }
+
+    // Ts generated node readers (dyn_loader_asm.ml 4790..4824).
+    pub fn ts_gen_count(buf: &mut String, name: &str, idx: i64, normalize: bool) {
+        e(buf, &format!("{}:", name));
+        e(buf, sa_base::__INTERN_918);
+        e(buf, sa_base::__INTERN_835);
+        e(buf, sa_base::__INTERN_891);
+        e(buf, sa_base::__INTERN_1693);
+        e(buf, sa_base::__INTERN_1691);
+        e(buf, sa_base::__INTERN_1692);
+        e(buf, sa_base::__INTERN_1449);
+        e(buf, sa_base::__INTERN_2057);
+        e(buf, sa_base::__INTERN_702);
+        e(buf, sa_base::__INTERN_1154);
+        e(buf, sa_base::__INTERN_12);
+        e(buf, &format!("    jz .Ltsdyn_{}_handle", name));
+        e(buf, sa_base::__INTERN_2002);
+        ts_node_stack_call(buf, idx);
+        if normalize {
+            e(buf, sa_base::__INTERN_58);
+            e(buf, &format!("    jz .Ltsdyn_{}_store", name));
+            e(buf, sa_base::__INTERN_101);
+            e(buf, &format!(".Ltsdyn_{}_store:", name));
+        }
+        e(buf, sa_base::__INTERN_836);
+        e(buf, sa_base::__INTERN_6);
+        e(buf, &format!("    jmp .Ltsdyn_{}_out", name));
+        e(buf, &format!(".Ltsdyn_{}_handle:", name));
+        e(buf, sa_base::__INTERN_31);
+        e(buf, &format!(".Ltsdyn_{}_out:", name));
+        e(buf, sa_base::__INTERN_1776);
+        e(buf, sa_base::__INTERN_1775);
+        e(buf, sa_base::__INTERN_1777);
+        e(buf, sa_base::__INTERN_3);
+    }
+
+    // Ts generated range/point readers (dyn_loader_asm.ml 4831..4877).
+    pub fn ts_gen_range(buf: &mut String, name: &str, idx_a: i64, idx_b: i64, point: bool) {
+        e(buf, &format!("{}:", name));
+        e(buf, sa_base::__INTERN_918);
+        e(buf, sa_base::__INTERN_835);
+        e(buf, sa_base::__INTERN_1379);
+        e(buf, sa_base::__INTERN_835);
+        e(buf, sa_base::__INTERN_891);
+        e(buf, "    mov dword ptr [rdx], 0");
+        e(buf, sa_base::__INTERN_1693);
+        e(buf, sa_base::__INTERN_1691);
+        e(buf, sa_base::__INTERN_1692);
+        e(buf, "    push r14");
+        e(buf, "    push r15");
+        e(buf, sa_base::__INTERN_1449);
+        e(buf, "    mov r13, rdx");
+        e(buf, sa_base::__INTERN_2057);
+        e(buf, sa_base::__INTERN_702);
+        e(buf, sa_base::__INTERN_1154);
+        e(buf, sa_base::__INTERN_12);
+        e(buf, &format!("    jz .Ltsdyn_{}_handle", name));
+        e(buf, sa_base::__INTERN_2002);
+        if point {
+            ts_node_stack_call(buf, idx_a);
+            e(buf, sa_base::__INTERN_836);
+            e(buf, "    shr rax, 32");
+            e(buf, sa_base::__INTERN_1924);
+        } else {
+            ts_node_stack_call(buf, idx_a);
+            e(buf, sa_base::__INTERN_836);
+            ts_node_stack_call(buf, idx_b);
+            e(buf, sa_base::__INTERN_1924);
+        }
+        e(buf, sa_base::__INTERN_6);
+        e(buf, &format!("    jmp .Ltsdyn_{}_out", name));
+        e(buf, &format!(".Ltsdyn_{}_handle:", name));
+        e(buf, sa_base::__INTERN_31);
+        e(buf, &format!(".Ltsdyn_{}_out:", name));
+        e(buf, "    pop r15");
+        e(buf, "    pop r14");
+        e(buf, sa_base::__INTERN_1776);
+        e(buf, sa_base::__INTERN_1775);
+        e(buf, sa_base::__INTERN_1777);
+        e(buf, sa_base::__INTERN_3);
+    }
+
+    // Ts generated query count readers (dyn_loader_asm.ml 5314..5344).
+    pub fn ts_gen_query(buf: &mut String, name: &str, off: i64) {
+        e(buf, &format!("{}:", name));
+        e(buf, sa_base::__INTERN_918);
+        e(buf, sa_base::__INTERN_835);
+        e(buf, sa_base::__INTERN_891);
+        e(buf, sa_base::__INTERN_1693);
+        e(buf, sa_base::__INTERN_1691);
+        e(buf, sa_base::__INTERN_1692);
+        e(buf, sa_base::__INTERN_1449);
+        e(buf, "    mov esi, 64");
+        e(buf, sa_base::__INTERN_1078);
+        e(buf, sa_base::__INTERN_1154);
+        e(buf, sa_base::__INTERN_12);
+        e(buf, &format!("    jz .Ltsdyn_{}_handle", name));
+        e(buf, "    mov rdi, [rax+8]");
+        e(buf, "    lea rax, [rip + sa_ts_state]");
+        e(buf, &format!("    call qword ptr [rax+{}]", off));
+        e(buf, sa_base::__INTERN_836);
+        e(buf, sa_base::__INTERN_6);
+        e(buf, &format!("    jmp .Ltsdyn_{}_out", name));
+        e(buf, &format!(".Ltsdyn_{}_handle:", name));
+        e(buf, sa_base::__INTERN_31);
+        e(buf, &format!(".Ltsdyn_{}_out:", name));
+        e(buf, sa_base::__INTERN_1776);
+        e(buf, sa_base::__INTERN_1775);
+        e(buf, sa_base::__INTERN_1777);
+        e(buf, sa_base::__INTERN_3);
+    }
+
+    //@@EXTERNAL@@ (round4 thread8 generated.rt verbatim)
+    //@@BATCH7@@ (tools/transform.py inserts templates + emit_batch7)
+
+// round4 thread8 generated.rt verbatim except template consts
+// renamed Tnnnn -> TXnnnn (batch1+2 already owns Tnnnn).
+    // ---- data consts (verbatim, sha in src/manifest.json) ----
+    pub const BUILTIN_EXTERNS_RAW: &str = sa_base::__INTERN_0;
+    pub const QUIC_LIBS_RAW: &str = r#"libngtcp2.so.9 libngtcp2-9 ngtcp2_accept ngtcp2_conn_client_new_versioned ngtcp2_conn_del ngtcp2_conn_extend_max_offset ngtcp2_conn_extend_max_stream_offset ngtcp2_conn_get_expiry ngtcp2_conn_handle_expiry ngtcp2_conn_open_bidi_stream ngtcp2_conn_open_uni_stream ngtcp2_conn_read_pkt_versioned ngtcp2_conn_server_new_versioned ngtcp2_conn_set_tls_native_handle ngtcp2_conn_shutdown_stream ngtcp2_conn_shutdown_stream_read ngtcp2_conn_write_connection_close_versioned ngtcp2_conn_writev_stream_versioned ngtcp2_settings_default_versioned ngtcp2_transport_params_default_versioned
+libngtcp2_crypto_gnutls.so.2 libngtcp2-crypto-gnutls2 ngtcp2_crypto_client_initial_cb ngtcp2_crypto_decrypt_cb ngtcp2_crypto_delete_crypto_aead_ctx_cb ngtcp2_crypto_delete_crypto_cipher_ctx_cb ngtcp2_crypto_encrypt_cb ngtcp2_crypto_get_path_challenge_data_cb ngtcp2_crypto_gnutls_configure_client_session ngtcp2_crypto_gnutls_configure_server_session ngtcp2_crypto_hp_mask_cb ngtcp2_crypto_recv_client_initial_cb ngtcp2_crypto_recv_crypto_data_cb ngtcp2_crypto_recv_retry_cb ngtcp2_crypto_update_key_cb ngtcp2_crypto_version_negotiation_cb
+libgnutls.so.30 libgnutls30t64 gnutls_alpn_set_protocols gnutls_certificate_allocate_credentials gnutls_certificate_free_credentials gnutls_certificate_set_x509_key_file gnutls_certificate_set_x509_system_trust gnutls_certificate_set_x509_trust_file gnutls_credentials_set gnutls_deinit gnutls_init gnutls_priority_set_direct gnutls_server_name_set gnutls_session_set_ptr gnutls_session_set_verify_cert
+libnghttp3.so.3 libnghttp3-3 nghttp3_conn_add_ack_offset nghttp3_conn_add_write_offset nghttp3_conn_bind_control_stream nghttp3_conn_bind_qpack_streams nghttp3_conn_block_stream nghttp3_conn_client_new_versioned nghttp3_conn_close_stream nghttp3_conn_del nghttp3_conn_read_stream nghttp3_conn_resume_stream nghttp3_conn_server_new_versioned nghttp3_conn_set_stream_user_data nghttp3_conn_submit_request nghttp3_conn_submit_response nghttp3_conn_writev_stream nghttp3_rcbuf_get_buf"#;
+    pub const TS_SYMBOLS_RAW: &str = r#"ts_parser_new ts_parser_delete ts_parser_set_language ts_language_version ts_parser_parse_string ts_tree_delete ts_tree_root_node ts_node_string ts_node_type ts_node_is_null ts_node_child_count ts_node_named_child_count ts_node_child ts_node_named_child ts_node_child_by_field_name ts_node_start_byte ts_node_end_byte ts_node_parent ts_node_is_named ts_node_is_missing ts_node_has_error ts_node_start_point ts_node_end_point ts_query_new ts_query_delete ts_query_pattern_count ts_query_capture_count ts_query_capture_name_for_id ts_query_cursor_new ts_query_cursor_delete ts_query_cursor_exec ts_query_cursor_next_match ts_tree_edit"#;
+    pub const DLCODEC_NAMES: &str = r#"sa_dlcodec_open sa_dlcodec_feed sa_dlcodec_finish sa_dlcodec_error sa_dlcodec_close"#;
+    // ---- templates (verbatim, sha in src/manifest.json) ----
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    // ---- external emit bodies + dispatch (transformed) ----
+    pub fn emit_dl_streq(buf: &mut String) {
+        e_t(buf, 1097);
+    }
+
+    pub fn emit_keyring_dynamic(buf: &mut String) {
+        e_t(buf, 1098);
+        e_t(buf, 1099);
+        e_t(buf, 1100);
+        e_t(buf, 1101);
+        e_t(buf, 1102);
+        e_t(buf, 1103);
+    }
+
+    pub fn emit_quic_machine(buf: &mut String) {
+        e_t(buf, 1104);
+        e_t(buf, 1105);
+        e_t(buf, 1106);
+        e_t(buf, 1107);
+        e_t(buf, 1108);
+        e_t(buf, 1109);
+        e_t(buf, 1110);
+        e_t(buf, 1111);
+        e_t(buf, 1112);
+        e_t(buf, 1113);
+        e_t(buf, 1114);
+        e_t(buf, 1115);
+        e_t(buf, 1116);
+        e_t(buf, 1117);
+        e_t(buf, 1118);
+        e_t(buf, 1119);
+        quic_sym(buf, 4);
+        e(buf, "    mov rdi, r12");
+        e(buf, "    mov rsi, r15");
+        quic_sym(buf, 3);
+        e_t(buf, 1120);
+        e_t(buf, 1121);
+        e_t(buf, 1122);
+        e_t(buf, 1123);
+        quic_sym(buf, 16);
+        e_t(buf, 1124);
+        e_t(buf, 1125);
+        quic_sym(buf, 17);
+        e_t(buf, 1126);
+        e_t(buf, 1127);
+        e_t(buf, 1128);
+        e_t(buf, 1129);
+        quic_sym(buf, 15);
+        e_t(buf, 1130);
+        e_t(buf, 1131);
+        quic_sym(buf, 5);
+        e_t(buf, 1132);
+        quic_sym(buf, 6);
+        e_t(buf, 1133);
+        e_t(buf, 1134);
+        quic_sym(buf, 32);
+        e_t(buf, 1135);
+        e_t(buf, 1136);
+        quic_sym(buf, 33);
+        e_t(buf, 1137);
+        quic_sym(buf, 37);
+        e_t(buf, 1138);
+        quic_sym(buf, 36);
+        e_t(buf, 1139);
+        quic_sym(buf, 40);
+        e(buf, sa_base::__INTERN_58);
+        e(buf, "    jnz .Lq_gc_fail");
+        e(buf, sa_base::__INTERN_1859);
+        quic_sym(buf, 24);
+        e_t(buf, 1140);
+        quic_sym(buf, 41);
+        e_t(buf, 1141);
+        quic_sym(buf, 43);
+        e(buf, sa_base::__INTERN_1859);
+        e(buf, sa_base::__INTERN_1158);
+        e(buf, "    mov rdx, [rsp]");
+        quic_sym(buf, 38);
+        e_t(buf, 1142);
+        quic_sym(buf, 42);
+        e_t(buf, 1143);
+        quic_sym(buf, 44);
+        e_t(buf, 1144);
+        quic_sym(buf, 39);
+        e_t(buf, 1145);
+        quic_sym(buf, 34);
+        e_t(buf, 1146);
+        e_t(buf, 1147);
+        quic_sym(buf, 40);
+        e(buf, sa_base::__INTERN_58);
+        e(buf, "    jnz .Lq_gs_fail0");
+        e(buf, sa_base::__INTERN_1308);
+        quic_sym(buf, 25);
+        e_t(buf, 1148);
+        quic_sym(buf, 41);
+        e_t(buf, 1149);
+        quic_sym(buf, 43);
+        e(buf, sa_base::__INTERN_1308);
+        e(buf, sa_base::__INTERN_1158);
+        e(buf, sa_base::__INTERN_2003);
+        quic_sym(buf, 38);
+        e_t(buf, 1150);
+        quic_sym(buf, 39);
+        e_t(buf, 1151);
+        e_t(buf, 1152);
+        e_t(buf, 1153);
+        e_t(buf, 1154);
+        e_t(buf, 1155);
+        e_t(buf, 1156);
+        quic_sym(buf, 10);
+        e_t(buf, 1157);
+        quic_sym(buf, 11);
+        e_t(buf, 1158);
+        quic_sym(buf, 39);
+        e_t(buf, 1159);
+        e_t(buf, 1160);
+        e_t(buf, 1161);
+        quic_sym(buf, 0);
+        e_t(buf, 1162);
+        quic_sym(buf, 9);
+        e_t(buf, 1163);
+        e_t(buf, 1164);
+        e_t(buf, 1165);
+        e_t(buf, 1166);
+        quic_sym(buf, 1);
+        e_t(buf, 1167);
+        quic_sym(buf, 11);
+        e_t(buf, 1168);
+        quic_sym(buf, 39);
+        e(buf, "    cmp qword ptr [rbx+16], 0");
+        e(buf, "    je .Lq_cli_io_sni");
+        e(buf, "    mov rdi, [rbx+16]");
+        quic_sym(buf, 34);
+        e_t(buf, 1169);
+        e_t(buf, 1170);
+        quic_sym(buf, 33);
+        e_t(buf, 1171);
+        quic_sym(buf, 35);
+        e_t(buf, 1172);
+        quic_sym(buf, 34);
+        e_t(buf, 1173);
+        quic_sym(buf, 34);
+        e_t(buf, 1174);
+        e_t(buf, 1175);
+        quic_sym(buf, 9);
+        e_t(buf, 1176);
+        e_t(buf, 1177);
+        e_t(buf, 1178);
+        quic_sym(buf, 9);
+        e_t(buf, 1179);
+        quic_sym(buf, 5);
+        e_t(buf, 1180);
+        quic_sym(buf, 9);
+        e_t(buf, 1181);
+        e_t(buf, 1182);
+        e_t(buf, 1183);
+        quic_sym(buf, 7);
+        e_t(buf, 1184);
+        e_t(buf, 1185);
+        e_t(buf, 1186);
+        e_t(buf, 1187);
+    }
+
+    pub fn emit_quic_dynamic(buf: &mut String) {
+        e_t(buf, 1188);
+        e_t(buf, 1189);
+        e_t(buf, 1190);
+        e_t(buf, 1191);
+        e_t(buf, 1192);
+        e_t(buf, 1193);
+        e_t(buf, 1194);
+        e_t(buf, 1195);
+        e_t(buf, 1196);
+        e_t(buf, 1197);
+        e_t(buf, 1198);
+        emit_quic_machine(buf);
+        emit_quic_h3(buf);
+        emit_quic_tables(buf);
+    }
+
+    pub fn emit_ts_dynamic(buf: &mut String) {
+        e_t(buf, 1199);
+        e_t(buf, 1200);
+        e_t(buf, 1201);
+        e_t(buf, 1202);
+        e_t(buf, 1203);
+        e_t(buf, 1204);
+        e_t(buf, 1205);
+        e_t(buf, 1206);
+        e_t(buf, 1207);
+        e_t(buf, 1208);
+        e_t(buf, 1209);
+        e_t(buf, 1210);
+        e_t(buf, 1211);
+        e_t(buf, 1212);
+        e_t(buf, 1213);
+        e_t(buf, 1214);
+        e_t(buf, 1215);
+        e_t(buf, 1216);
+        ts_node_stack_call(buf, 8);
+        e_t(buf, 1217);
+        e_t(buf, 1218);
+        ts_node_stack_call(buf, 15);
+        e(buf, sa_base::__INTERN_838);
+        ts_node_stack_call(buf, 16);
+        e_t(buf, 1219);
+        ts_gen_count(buf, sa_base::__INTERN_1806, 10, false);
+        ts_gen_count(buf, sa_base::__INTERN_1620, 11, false);
+        ts_gen_count(buf, sa_base::__INTERN_1917, 18, true);
+        ts_gen_count(buf, sa_base::__INTERN_1848, 19, true);
+        ts_gen_count(buf, sa_base::__INTERN_1893, 20, true);
+        ts_gen_range(buf, sa_base::__INTERN_1847, 15, 16, false);
+        ts_gen_range(buf, sa_base::__INTERN_1807, 21, 21, true);
+        ts_gen_range(buf, sa_base::__INTERN_1892, 22, 22, true);
+        e_t(buf, 1220);
+        e_t(buf, 1221);
+        e_t(buf, 1222);
+        ts_gen_query(buf, sa_base::__INTERN_1685, 288);
+        ts_gen_query(buf, sa_base::__INTERN_1684, 296);
+        e_t(buf, 1223);
+        e_t(buf, 1224);
+        e_t(buf, 1225);
+        e_t(buf, 1226);
+        e_t(buf, 1227);
+        e_t(buf, 1228);
+        emit_ts_tables(buf);
+    }
+
+    pub fn emit_quic_h3(buf: &mut String) {
+        e_t(buf, 1229);
+        e_t(buf, 1230);
+        e_t(buf, 1231);
+        e_t(buf, 1232);
+        e_t(buf, 1233);
+        e_t(buf, 1234);
+        e_t(buf, 1235);
+        quic_sym(buf, 8);
+        e_t(buf, 1236);
+        quic_sym(buf, 8);
+        e_t(buf, 1237);
+        quic_sym(buf, 8);
+        e_t(buf, 1238);
+        quic_sym(buf, 47);
+        e_t(buf, 1239);
+        quic_sym(buf, 48);
+        e_t(buf, 1240);
+        e_t(buf, 1241);
+        quic_sym(buf, 53);
+        e_t(buf, 1242);
+        quic_sym(buf, 4);
+        e(buf, "    mov rax, [rbx+8]");
+        e(buf, "    mov rdi, [rax]");
+        e(buf, "    mov rsi, [rsp+32]");
+        quic_sym(buf, 3);
+        e_t(buf, 1243);
+        e_t(buf, 1244);
+        e_t(buf, 1245);
+        quic_sym(buf, 59);
+        e_t(buf, 1246);
+        quic_sym(buf, 15);
+        e_t(buf, 1247);
+        quic_sym(buf, 46);
+        e_t(buf, 1248);
+        quic_sym(buf, 46);
+        e_t(buf, 1249);
+        e_t(buf, 1250);
+        quic_sym(buf, 52);
+        e_t(buf, 1251);
+        e_t(buf, 1252);
+        e_t(buf, 1253);
+        e_t(buf, 1254);
+        e_t(buf, 1255);
+        e_t(buf, 1256);
+        quic_sym(buf, 60);
+        e(buf, sa_base::__INTERN_838);
+        e(buf, "    mov [rsp+8], rdx");
+        e(buf, "    mov rdi, r14");
+        quic_sym(buf, 60);
+        e_t(buf, 1257);
+        e_t(buf, 1258);
+        e_t(buf, 1259);
+        e_t(buf, 1260);
+        quic_sym(buf, 13);
+        e_t(buf, 1261);
+        e_t(buf, 1262);
+        quic_sym(buf, 12);
+        e_t(buf, 1263);
+        e_t(buf, 1264);
+        e_t(buf, 1265);
+        e_t(buf, 1266);
+        e_t(buf, 1267);
+        quic_sym(buf, 55);
+        e(buf, "    jmp .Lh3_bind_rc");
+        e(buf, ".Lh3_bind_client:");
+        quic_sym(buf, 50);
+        e_t(buf, 1268);
+        e_t(buf, 1269);
+        quic_sym(buf, 7);
+        e_t(buf, 1270);
+        quic_sym(buf, 57);
+        e_t(buf, 1271);
+        e_t(buf, 1272);
+        e_t(buf, 1273);
+        e_t(buf, 1274);
+        quic_sym(buf, 58);
+        e_t(buf, 1275);
+        e_t(buf, 1276);
+        e_t(buf, 1277);
+    }
+
+    pub fn emit_dlcodec_static(buf: &mut String) {
+        e_t(buf, 1278);
+    }
+
+    pub fn emit_dlcodec_dynamic(buf: &mut String) {
+        e_t(buf, 1279);
+    }
+
+    pub fn emit_tui_helpers(buf: &mut String) {
+        e_t(buf, 1280);
+    }
+
+    pub fn emit_tui_sec_supported(buf: &mut String) {
+        e_t(buf, 1281);
+    }
+
+    pub fn emit_tui_sec_create(buf: &mut String) {
+        e_t(buf, 1282);
+    }
+
+    pub fn emit_tui_sec_destroy(buf: &mut String) {
+        e_t(buf, 1283);
+    }
+
+    pub fn emit_tui_sec_enter(buf: &mut String) {
+        e_t(buf, 1284);
+    }
+
+    pub fn emit_tui_sec_leave(buf: &mut String) {
+        e_t(buf, 1285);
+    }
+
+    pub fn emit_tui_sec_resize(buf: &mut String) {
+        e_t(buf, 1286);
+    }
+
+    pub fn emit_tui_sec_size(buf: &mut String) {
+        e_t(buf, 1287);
+    }
+
+    pub fn emit_tui_sec_clear(buf: &mut String) {
+        e_t(buf, 1288);
+    }
+
+    pub fn emit_tui_sec_invalidate(buf: &mut String) {
+        e_t(buf, 1289);
+    }
+
+    pub fn emit_tui_sec_set_cell(buf: &mut String) {
+        e_t(buf, 1290);
+    }

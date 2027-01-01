@@ -23,8 +23,8 @@ pub fn build_asm_one(opts: &Vec<String>, flags: &Vec<String>,
     let tt1 = now_s();
     let _gas = referee::verify(&m);
     let tt2 = now_s();
-    let emit_obj = str_contains(flags, sa_base::__INTERN_595);
-    let out = match (opt_value(opts, "o"), opt_value(opts, sa_base::__INTERN_1362)) {
+    let emit_obj = str_contains(flags, sa_base::__INTERN_624);
+    let out = match (opt_value(opts, "o"), opt_value(opts, sa_base::__INTERN_1368)) {
         (Some(o), _) => o,
         (None, Some(dir)) => format!("{}/{}", dir,
             basename(&replace_extension(path,
@@ -32,9 +32,9 @@ pub fn build_asm_one(opts: &Vec<String>, flags: &Vec<String>,
         (None, None) => replace_extension(path,
             if emit_obj { sa_base::__INTERN_2011 } else { sa_base::__INTERN_2111 }),
     };
-    let dynamic = match opt_value(opts, sa_base::__INTERN_1306) {
+    let dynamic = match opt_value(opts, sa_base::__INTERN_1316) {
         None => false,
-        Some(v) if v == sa_base::__INTERN_1024 => false,
+        Some(v) if v == sa_base::__INTERN_1044 => false,
         Some(v) if v == sa_base::__INTERN_2132 => true,
         Some(other) => {
             eprintln!("error: unknown --link '{}' (static|dynamic)",
@@ -42,7 +42,7 @@ pub fn build_asm_one(opts: &Vec<String>, flags: &Vec<String>,
             return 2;
         }
     };
-    let mode = match (str_contains(flags, sa_base::__INTERN_1522),
+    let mode = match (str_contains(flags, sa_base::__INTERN_1523),
                       str_contains(flags, sa_base::__INTERN_1596)) {
         (true, true) => {
             eprintln!("error: --object and --runtime are exclusive");
@@ -85,9 +85,18 @@ pub fn build_asm_one(opts: &Vec<String>, flags: &Vec<String>,
                 "--dce expects full|std|no|off (got '{}')", v)),
         },
     };
-    let src = emit_asm_mode(&m, dynamic, mode, &crate_ns, dce_explicit);
+    let stream_tmp = if emit_obj || mode == 2 { None } else {
+        Some(format!("{}.sart-tmp-{}", out,
+                     std::process::id()))
+    };
+    let (src, sink_err, _src_len) = emit_asm_mode(
+        &m, dynamic, mode, &crate_ns, dce_explicit,
+        stream_tmp.as_deref());
     match emit_function::take_emit_error() {
         Some(msg) => {
+            if let Some(t) = &stream_tmp {
+                let _ = std::fs::remove_file(t);
+            }
             if *BATCH_PARALLEL.lock() { return 1; }
             eprintln!("error: build-asm: {}", msg);
             std::process::exit(1);
@@ -108,6 +117,20 @@ pub fn build_asm_one(opts: &Vec<String>, flags: &Vec<String>,
                 }
             }
             Err(rj) => assemble_fallback(&src, &out, &rj.rj_why),
+        }
+    } else if let Some(t) = &stream_tmp {
+        match sink_err {
+            Some(e) => {
+                let _ = std::fs::remove_file(t);
+                eprintln!("error: write {}: {}", out, e); 1
+            }
+            None => match std::fs::rename(t, &out) {
+                Ok(_) => 0,
+                Err(e) => {
+                    let _ = std::fs::remove_file(t);
+                    eprintln!("error: write {}: {}", out, e); 1
+                }
+            },
         }
     } else {
         write_out(&out, &src)
@@ -150,7 +173,7 @@ pub fn do_build_asm(opts: &Vec<String>, flags: &Vec<String>,
     }
     if cf.as_deref() == Some(sa_base::__INTERN_2285) {
         if pos.len() == 1 && opt_value(opts, sa_base::__INTERN_1594).is_none()
-            && opt_value(opts, sa_base::__INTERN_815).is_none() {
+            && opt_value(opts, sa_base::__INTERN_842).is_none() {
             return do_c_float(opts, flags, &pos[0]);
         }
         err2(String::from(
@@ -158,7 +181,7 @@ pub fn do_build_asm(opts: &Vec<String>, flags: &Vec<String>,
     }
     if rf.as_deref() == Some(sa_base::__INTERN_2285) {
         if pos.len() == 1 && opt_value(opts, sa_base::__INTERN_1594).is_none()
-            && opt_value(opts, sa_base::__INTERN_815).is_none() {
+            && opt_value(opts, sa_base::__INTERN_842).is_none() {
             return do_rattle_float(opts, flags, &pos[0]);
         }
         err2(String::from(
@@ -175,14 +198,14 @@ pub fn do_build_asm(opts: &Vec<String>, flags: &Vec<String>,
         err2(String::from(
             "--crate names one unit's namespace; batch units each need their own"));
     }
-    if str_contains(flags, sa_base::__INTERN_595) {
+    if str_contains(flags, sa_base::__INTERN_624) {
         if str_contains(flags, sa_base::__INTERN_1596) {
             err2(String::from(
                 "--emit-obj is whole/object-only (runtime units use as)"));
         }
-        match opt_value(opts, sa_base::__INTERN_1306) {
+        match opt_value(opts, sa_base::__INTERN_1316) {
             None => {}
-            Some(v) if v == sa_base::__INTERN_1024 => {}
+            Some(v) if v == sa_base::__INTERN_1044 => {}
             Some(v) if v == sa_base::__INTERN_2132 => err2(String::from(
                 "--emit-obj is static-only (--link=dynamic unsupported)")),
             Some(other) => err2(format!(
@@ -194,7 +217,7 @@ pub fn do_build_asm(opts: &Vec<String>, flags: &Vec<String>,
         return 2;
     }
     if pos.len() == 1 && opt_value(opts, sa_base::__INTERN_1594).is_none()
-        && opt_value(opts, sa_base::__INTERN_815).is_none() {
+        && opt_value(opts, sa_base::__INTERN_842).is_none() {
         return build_asm_one(opts, flags, &pos[0]);
     }
     *sa_base::trap::BATCH_MODE.lock() = true;
@@ -222,11 +245,11 @@ pub fn do_build_asm(opts: &Vec<String>, flags: &Vec<String>,
     };
     // batch: serial (fork pool not spliced); largest-first unless
     // --no-sort; -o single-file check above (main.ml 1205-1210)
-    match opt_value(opts, sa_base::__INTERN_1362) {
+    match opt_value(opts, sa_base::__INTERN_1368) {
         Some(dir) => { let _ = std::fs::create_dir(&dir); }
         None => {}
     }
-    match opt_value(opts, sa_base::__INTERN_815) {
+    match opt_value(opts, sa_base::__INTERN_842) {
         Some(dir) => { let _ = std::fs::create_dir(&dir); }
         None => {}
     }
@@ -356,15 +379,15 @@ pub fn elf_undef_defined(path: &str) -> (Vec<String>, Vec<String>) {
     if data[4] != 2 { elf_bad(path, "not ELF64"); }
     if data[5] != 1 { elf_bad(path, "not little-endian"); }
     let u16le = |off: usize| -> i64 {
-        if off + 2 > n { elf_bad(path, sa_base::__INTERN_1670); }
+        if off + 2 > n { elf_bad(path, sa_base::__INTERN_1671); }
         (data[off] as i64) | ((data[off + 1] as i64) << 8) };
     let u32le = |off: usize| -> i64 {
-        if off + 4 > n { elf_bad(path, sa_base::__INTERN_1670); }
+        if off + 4 > n { elf_bad(path, sa_base::__INTERN_1671); }
         (data[off] as i64) | ((data[off + 1] as i64) << 8)
             | ((data[off + 2] as i64) << 16)
             | ((data[off + 3] as i64) << 24) };
     let u64le = |off: usize| -> i64 {
-        if off + 8 > n { elf_bad(path, sa_base::__INTERN_1670); }
+        if off + 8 > n { elf_bad(path, sa_base::__INTERN_1671); }
         u32le(off) | (u32le(off + 4) << 32) };
     let shoff = u64le(0x28) as usize;
     let shentsize = u16le(0x3a) as usize;
@@ -478,7 +501,8 @@ pub fn do_emit_runtime(opts: &Vec<String>, pos: &Vec<String>) -> i64 {
     if write_out(&tmp, &src) != 0 { return 1; }
     let (m, _gas) = load_and_verify(&tmp);
     let _ = std::fs::remove_file(&tmp);
-    let asm = emit_asm_mode(&m, dynamic, 2, &None, None);
+    let (asm, _se, _sl) =
+        emit_asm_mode(&m, dynamic, 2, &None, None, None);
     let code = match opt_value(opts, "o") {
         Some(out) => write_out(&out, &asm),
         None => { print!("{}", asm); 0 }
@@ -568,7 +592,7 @@ pub fn do_layout(opts: &Vec<String>) -> i64 {
             let mut fj = String::from("");
             let mut j: usize = 0;
             while j < names.len() {
-                if j > 0 { fj.push_str(sa_base::__INTERN_79); }
+                if j > 0 { fj.push_str(sa_base::__INTERN_92); }
                 fj.push_str(&format!(
                     "{{\"name\":\"{}\",\"offset\":{},\"size\":{},\"align\":{}}}",
                     names[j], offs[j],
@@ -627,7 +651,7 @@ pub fn display_test_name(fname: &str) -> String {
 
 pub fn do_test(opts: &Vec<String>, flags: &Vec<String>,
            pos: &Vec<String>) -> i64 {
-    let path = file_arg(pos, sa_base::__INTERN_804);
+    let path = file_arg(pos, sa_base::__INTERN_830);
     let (m, _gas) = load_and_verify(&path);
     let filter = opt_value(opts, "filter");
     let mut tests: Vec<syntax::FuncSig> = Vec::new();

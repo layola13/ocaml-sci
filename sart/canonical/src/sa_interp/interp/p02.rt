@@ -161,7 +161,7 @@ pub fn eval_v128_op(op: OpKind, a: &TValue, b: &Option<TValue>,
         }
         OpKind::Op_extract_lane => {
             let lane = v128_lane_imm(b_raw, lanes,
-                                     sa_base::__INTERN_1305)?;
+                                     sa_base::__INTERN_1315)?;
             let raw = v128_lane_raw(&ab, lane, bits);
             if fl && bits == 32 {
                 Ok(TValue::VFloat(
@@ -181,7 +181,7 @@ pub fn eval_v128_op(op: OpKind, a: &TValue, b: &Option<TValue>,
                     "insert_lane missing value in interpreter"))),
             };
             let lane = v128_lane_imm(c_raw, lanes,
-                                     sa_base::__INTERN_1414)?;
+                                     sa_base::__INTERN_1418)?;
             let raw = if fl && bits == 32 {
                 ((to_float(bv) as f32).to_bits() as i64)
                     & 0xFFFFFFFF
@@ -209,7 +209,7 @@ pub fn eval_v128_op(op: OpKind, a: &TValue, b: &Option<TValue>,
             };
             let mut mask: Vec<i64> = Vec::new();
             match c_raw {
-                Some(Value::Text_lit(t)) => {
+                Some(Value::Text_lit(t__id)) => { let t = &**t__id; 
                     let parts: Vec<&str> =
                         t.split(',').collect();
                     let mut i: usize = 0;
@@ -294,7 +294,7 @@ pub fn eval_op(op: OpKind, a: &TValue, b: &Option<TValue>,
         OpKind::Op_sdiv | OpKind::Op_div => {
             if iv_b == 0 {
                 return Err(Flow::Panic(100,
-                    String::from(sa_base::__INTERN_946)));
+                    String::from(sa_base::__INTERN_971)));
             }
             if op == OpKind::Op_div && unsigned_lhs {
                 Ok(TValue::VInt(trunc(
@@ -306,14 +306,14 @@ pub fn eval_op(op: OpKind, a: &TValue, b: &Option<TValue>,
         OpKind::Op_udiv => {
             if iv_b == 0 {
                 return Err(Flow::Panic(100,
-                    String::from(sa_base::__INTERN_946)));
+                    String::from(sa_base::__INTERN_971)));
             }
             Ok(TValue::VInt(trunc(((iv_a as u64) / (iv_b as u64)) as i64)))
         }
         OpKind::Op_srem | OpKind::Op_rem => {
             if iv_b == 0 {
                 return Err(Flow::Panic(100,
-                    String::from(sa_base::__INTERN_946)));
+                    String::from(sa_base::__INTERN_971)));
             }
             if op == OpKind::Op_rem && unsigned_lhs {
                 Ok(TValue::VInt(trunc(
@@ -325,7 +325,7 @@ pub fn eval_op(op: OpKind, a: &TValue, b: &Option<TValue>,
         OpKind::Op_urem => {
             if iv_b == 0 {
                 return Err(Flow::Panic(100,
-                    String::from(sa_base::__INTERN_946)));
+                    String::from(sa_base::__INTERN_971)));
             }
             Ok(TValue::VInt(trunc(((iv_a as u64) % (iv_b as u64)) as i64)))
         }
@@ -675,8 +675,7 @@ impl Interp {
                 | Body::Rdtsc(dst) => bump.push(dst.clone()),
                 Body::Cmpxchg { dst, ok, .. } => {
                     bump.push(dst.clone());
-                    match ok {
-                        Some(o) => bump.push(o.clone()),
+                    match sa_base::syntax::name_opt_str(*ok) { Some(o) => bump.push(String::from(o)),
                         None => {}
                     }
                 }

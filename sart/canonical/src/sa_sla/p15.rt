@@ -131,13 +131,13 @@ use std::collections::HashMap;
                                        v.reg, l_t, l_f));
                     self.emit_label(&l_t);
                     self.emit(&format!("!{}", v.reg));
-                    let t = self.str_piece(sa_base::__INTERN_110);
+                    let t = self.str_piece(sa_base::__INTERN_124);
                     self.store_val(nd, &slot, 0, t, TY_STR,
                                    "", TY_UNKNOWN, 0);
                     self.emit(&format!("jmp {}", l_j));
                     self.emit_label(&l_f);
                     self.emit(&format!("!{}", v.reg));
-                    let f = self.str_piece(sa_base::__INTERN_80);
+                    let f = self.str_piece(sa_base::__INTERN_93);
                     self.store_val(nd, &slot, 0, f, TY_STR,
                                    "", TY_UNKNOWN, 0);
                     self.emit(&format!("jmp {}", l_j));
@@ -224,7 +224,7 @@ use std::collections::HashMap;
                     let mut i: usize = 0;
                     while i < elems.len() {
                         if i > 0 {
-                            let sep = self.str_piece(sa_base::__INTERN_79);
+                            let sep = self.str_piece(sa_base::__INTERN_92);
                             acc = self.str_concat(acc, sep);
                         }
                         let et = elems[i].clone();
@@ -255,7 +255,7 @@ use std::collections::HashMap;
                     let mut i: i64 = 0;
                     while i < len {
                         if i > 0 {
-                            let sep = self.str_piece(sa_base::__INTERN_79);
+                            let sep = self.str_piece(sa_base::__INTERN_92);
                             acc = self.str_concat(acc, sep);
                         }
                         let ev = self.debug_at(
@@ -342,7 +342,7 @@ use std::collections::HashMap;
                     let mut j: usize = 0;
                     while j < v.payload.len() {
                         if j > 0 {
-                            let sep = self.str_piece(sa_base::__INTERN_79);
+                            let sep = self.str_piece(sa_base::__INTERN_92);
                             acc = self.str_concat(acc, sep);
                         }
                         let pt = v.payload[j].clone();
@@ -422,7 +422,7 @@ use std::collections::HashMap;
             self.emit(&format!("!{}", c0));
             let cur = self.load_val(&acc, 0, TY_STR, "",
                                     TY_UNKNOWN, 0);
-            let sep = self.str_piece(sa_base::__INTERN_79);
+            let sep = self.str_piece(sa_base::__INTERN_92);
             let joined = self.str_concat(cur, sep);
             self.store_val(nd, &acc, 0, joined, TY_STR, "",
                            TY_UNKNOWN, 0);
@@ -542,7 +542,7 @@ use std::collections::HashMap;
                     if nested
                         && self.derive_mask(sname)
                             & (DER_PARTIALEQ | DER_EQ) == 0
-                        && self.lookup_method(sname, sa_base::__INTERN_1705)
+                        && self.lookup_method(sname, sa_base::__INTERN_1656)
                             .is_none() {
                         self.fail(nd, format!(
                             "type '{}' has no method 'eq' \

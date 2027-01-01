@@ -73,11 +73,11 @@ impl Interp {
         -> Result<TValue, Flow> {
         let iid = self.nhc_id;
         match name {
-            sa_base::__INTERN_143
-            | sa_base::__INTERN_109 => {
+            sa_base::__INTERN_162
+            | sa_base::__INTERN_123 => {
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_45 => {
+            sa_base::__INTERN_49 => {
                 if self.nhc_null(name, args, 6)?
                     || self.nhc_null(name, args, 0)?
                 {
@@ -102,7 +102,7 @@ impl Interp {
                 self.nhc_store(name, args, 6, PrimType::U64, h)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_511 => {
+            sa_base::__INTERN_536 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let entry = {
                     let g = R8.lock();
@@ -145,7 +145,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_510 => {
+            sa_base::__INTERN_535 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let entry = {
                     let g = R8.lock();
@@ -164,7 +164,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_434 => {
+            sa_base::__INTERN_453 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let g = R8.lock();
                 match g.sse.get(&(iid, h)) {
@@ -174,7 +174,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_509 => {
+            sa_base::__INTERN_534 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let mut g = R8.lock();
                 if g.sse.remove(&(iid, h)).is_some() {

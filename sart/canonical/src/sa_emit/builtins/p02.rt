@@ -1,881 +1,417 @@
-// sart round17 line5 regen: sa_emit::builtins piece 2/197
+// sart round17 line5 regen: sa_emit::builtins piece 2/13
 use super::*;
-    pub const T0005: &str = r#".Lsa_heap_alloc:
-	push 0
-	jmp .Lsa_heap_alloc_go
-.Lsa_heap_alloc_nozero:
-	push 1
-.Lsa_heap_alloc_go:
-	push rbx
-	push r12
-	push r13
-	push r14
-	mov rbx, rdi
-	cmp rbx, SA_HEAP_BYTES
-	ja .Lsa_ha_fail0
-	cmp rbx, 32
-	ja .Lsa_ha_class
-	mov r12, 32
-	xor r13d, r13d
-	jmp .Lsa_ha_locked
-.Lsa_ha_class:
-# BR size classes at 1.5x steps (32,48,64,96,128,...): pow2
-# classes wasted up to half of every descriptor/Vec block once
-# the bump families moved to the core allocator, exhausting the
-# arena earlier than the compact bump layout did.  idx: even =
-# 32<<k (pow2), odd = 48<<k.  Meta bytes 1+idx live / 65+idx
-# free still fit (idx<=44 for the 128 MiB freelist cap).
-	lea rax, [rbx-1]
-	bsr rcx, rax
-	inc rcx
-	mov r12, 1
-	shl r12, cl
-	lea r13, [rcx+rcx-10]
-	mov rax, r12
-	shr rax, 2
-	lea rax, [rax+rax*2]
-	cmp rbx, 256
-	jbe .Lsa_ha_locked
-	cmp rbx, rax
-	ja .Lsa_ha_locked
-	mov r12, rax
-	dec r13
-.Lsa_ha_locked:
-	cmp qword ptr [rip + sa_heap_mt], 0
-	je .Lsa_ha_lock_done
-.Lsa_ha_lock_try:
-	xor eax, eax
-	mov ecx, 1
-	lock cmpxchg [rip + sa_heap_lock], rcx
-	je .Lsa_ha_lock_done
-	pause
-	jmp .Lsa_ha_lock_try
-.Lsa_ha_lock_done:
-# BR deferred reuse (heap reclaim): SLA values can alias a heap
-# buffer through shallow home copies the frontend does not track
-# (the original Zig codegen suppresses such drops with taint
-# tracking this frontend lacks), so immediate freelist reuse after
-# an explicit drop free is a use-after-free on the alias.  Freed
-# blocks therefore quarantine: allocation bumps fresh arena until
-# 32 MiB of freed bytes accumulate (or the bump fails), only then
-# reuses the freelist, taking the exact class or the next larger
-# one (header/meta record the chosen class, so free returns the
-# block to that class).  An alias read inside the quarantine
-# window sees intact bytes and an alias double-drop is a
-# validated no-op; reuse under pressure is what keeps the
-# default 256 MiB arena (unchanged) from exhausting on
-# whole-harness churn.  r14d = reuse already tried.
-	xor r14d, r14d
-	mov r10, r12
-	mov r11, r13
-	cmp r12, 134217728
-	ja .Lsa_ha_bump
-	lea rdx, [rip + sa_heap_freelist]
-	cmp qword ptr [rdx+r13*8], 0
-	jne .Lsa_ha_reuse
-	cmp qword ptr [rip + sa_heap_free_bytes], 33554432
-	jb .Lsa_ha_bump
-	call .Lsa_ha_migrate_q
-	mov r12, r10
-	mov r13, r11
-	jmp .Lsa_ha_reuse
-.Lsa_ha_bump:
-	mov rcx, [rip + sa_heap_cursor]
-	add rcx, 15
-	and rcx, -16
-	lea rdx, [rcx+16]
-	add rdx, r12
-	cmp rdx, SA_HEAP_BYTES
-	ja .Lsa_ha_bump_fail
-	mov [rip + sa_heap_cursor], rdx
-	lea rax, [rip + sa_heap]
-	lea rax, [rax+rcx+16]
-	jmp .Lsa_ha_have
-.Lsa_ha_bump_fail:
-	test r14d, r14d
-	jnz .Lsa_ha_fail
-	call .Lsa_ha_migrate_q
-	mov r12, r10
-	mov r13, r11
-.Lsa_ha_reuse:
-	mov r14d, 1
-	cmp r12, 134217728
-	ja .Lsa_ha_reuse_done
-# Smallest-sufficient-class reuse: exact-class-only trapped free
-# bytes in larger classes while the bump cursor exhausted the
-# arena (size-class isolation, whole-harness rc235).  The header
-# and meta record the chosen class, so free returns the block to
-# that same larger class; occupancy is temporary, no conversion.
-.Lsa_ha_reuse_loop:
-	cmp r13, 44
-	ja .Lsa_ha_reuse_done
-	lea rdx, [rip + sa_heap_classes]
-	mov r12, [rdx+r13*8]
-	lea rdx, [rip + sa_heap_freelist]
-	mov rax, [rdx+r13*8]
-	test rax, rax
-	jnz .Lsa_ha_reuse_have
-	inc r13
-	jmp .Lsa_ha_reuse_loop
-.Lsa_ha_reuse_done:
-	mov r12, r10
-	mov r13, r11
-	jmp .Lsa_ha_bump
-.Lsa_ha_reuse_have:
-# validate popped node: alignment, range, end<=cursor, meta, header
-	test rax, 15
-	jnz .Lsa_ha_poison
-	lea rcx, [rip + sa_heap]
-	lea r8, [rcx+16]
-	cmp rax, r8
-	jb .Lsa_ha_poison
-	mov r8, [rip + sa_heap_cursor]
-	add r8, rcx
-	lea r9, [rax+r12]
-	cmp r9, r8
-	ja .Lsa_ha_poison
-	mov r8, rax
-	sub r8, rcx
-	shr r8, 4
-	lea r9, [rip + sa_heap_meta]
-	movzx r8d, byte ptr [r9+r8]
-	lea r9, [r13+65]
-	cmp r8, r9
-	jne .Lsa_ha_poison
-	mov r8, [rax-16]
-	mov r9, r8
-	shr r9, 32
-	cmp r9d, 0xFEEE0001
-	jne .Lsa_ha_poison
-	cmp r8d, r12d
-	jne .Lsa_ha_poison
-	mov rcx, [rax-8]
-	mov r8, rax
-	shr r8, 12
-	xor rcx, r8
-	mov [rdx+r13*8], rcx
-	sub [rip + sa_heap_free_bytes], r12
-	jmp .Lsa_ha_have
-.Lsa_ha_poison:
-	lea rdx, [rip + sa_heap_freelist]
-	mov qword ptr [rdx+r13*8], 0
-	jmp .Lsa_ha_reuse_done
-.Lsa_ha_have:
-	add [rip + sa_stat_core_live], r12
-	lea rcx, [rip + sa_heap]
-	mov r8, rax
-	sub r8, rcx
-	shr r8, 4
-	lea r9, [rip + sa_heap_meta]
-	lea rcx, [r13+1]
-	mov byte ptr [r9+r8], cl
-	mov rcx, r12
-	mov rdx, 0xA110C00100000000
-	or rcx, rdx
-	mov [rax-16], rcx
-	mov [rax-8], rbx
-	mov rbx, rax
-	cmp qword ptr [rip + sa_heap_mt], 0
-	je .Lsa_ha_unlocked
-	mov qword ptr [rip + sa_heap_lock], 0
-.Lsa_ha_unlocked:
-# zero outside the lock: block is marked live and exclusive
-	cmp qword ptr [rsp+32], 0
-	jne .Lsa_ha_zero_done
-	mov rdi, rbx
-	xor eax, eax
-	cmp r12, 48
-	je .Lsa_ha_zero48
-	cmp r12, 96
-	je .Lsa_ha_zero96
-	cmp r12, 64
-	ja .Lsa_ha_zero_big
-	test r12, 31
-	jnz .Lsa_ha_zero_rep
-	mov [rdi], rax
-	mov [rdi+8], rax
-	mov [rdi+16], rax
-	mov [rdi+24], rax
-	cmp r12, 32
-	je .Lsa_ha_zero_done
-	mov [rdi+32], rax
-	mov [rdi+40], rax
-	mov [rdi+48], rax
-	mov [rdi+56], rax
-	jmp .Lsa_ha_zero_done
-.Lsa_ha_zero_big:
-	cmp r12, 256
-	ja .Lsa_ha_zero_rep
-	test r12, 63
-	jnz .Lsa_ha_zero_rep
-	mov rcx, r12
-.Lsa_ha_zero64:
-	mov [rdi], rax
-	mov [rdi+8], rax
-	mov [rdi+16], rax
-	mov [rdi+24], rax
-	mov [rdi+32], rax
-	mov [rdi+40], rax
-	mov [rdi+48], rax
-	mov [rdi+56], rax
-	add rdi, 64
-	sub rcx, 64
-	jnz .Lsa_ha_zero64
-	jmp .Lsa_ha_zero_done
-.Lsa_ha_zero48:
-# 48/96 classes: unrolled stores beat rep stosq startup
-# (micro A/B 2026-12-29: 48B 0.347->0.033s, 96B 0.368->0.174s
-# per 20M; >=128B rep wins, stays rep/loop)
-	mov [rdi], rax
-	mov [rdi+8], rax
-	mov [rdi+16], rax
-	mov [rdi+24], rax
-	mov [rdi+32], rax
-	mov [rdi+40], rax
-	jmp .Lsa_ha_zero_done
-.Lsa_ha_zero96:
-	mov [rdi], rax
-	mov [rdi+8], rax
-	mov [rdi+16], rax
-	mov [rdi+24], rax
-	mov [rdi+32], rax
-	mov [rdi+40], rax
-	mov [rdi+48], rax
-	mov [rdi+56], rax
-	mov [rdi+64], rax
-	mov [rdi+72], rax
-	mov [rdi+80], rax
-	mov [rdi+88], rax
-	jmp .Lsa_ha_zero_done
-.Lsa_ha_zero_rep:
-# class is a multiple of 16 (1.5x classes), so qword count is exact
-	mov rcx, r12
-	shr rcx, 3
-	cld
-	rep stosq
-.Lsa_ha_zero_done:
-	mov rax, rbx
-	pop r14
-	pop r13
-	pop r12
-	pop rbx
-	pop rcx
-	ret
-.Lsa_ha_fail:
-	cmp qword ptr [rip + sa_heap_mt], 0
-	je .Lsa_ha_fail0
-	mov qword ptr [rip + sa_heap_lock], 0
-.Lsa_ha_fail0:
-	mov [rip + sa_oom_req], rbx
-	xor eax, eax
-	pop r14
-	pop r13
-	pop r12
-	pop rbx
-	pop rcx
-	ret
-# .Lsa_heap_free_root: rdi=ptr from a proven alloc root (Release
-# provenance: single-def heap Alloc or home slot storing alloc
-# roots/0).  Range/alignment/pow2/req checks are already proven,
-# so only null, live magic and meta are rechecked (double free
-# stays a no-op); scratch regs only, no push/pop, pins survive.
-.Lsa_heap_free_root:
-	test rdi, rdi
-	jz .Lsa_hfr_ret
-	cmp qword ptr [rip + sa_heap_mt], 0
-	je .Lsa_hfr_lock_done
-.Lsa_hfr_lock_try:
-	xor eax, eax
-	mov ecx, 1
-	lock cmpxchg [rip + sa_heap_lock], rcx
-	je .Lsa_hfr_lock_done
-	pause
-	jmp .Lsa_hfr_lock_try
-.Lsa_hfr_lock_done:
-	mov rax, [rdi-16]
-	mov rcx, rax
-	shr rcx, 32
-	cmp ecx, 0xA110C001
-	jne .Lsa_hfr_done
-	mov ecx, eax
-	bsr rax, rcx
-	lea rax, [rax+rax-10]
-	mov r9, 1
-	mov r8, rcx
-	bsr rcx, rcx
-	shl r9, cl
-	cmp r9, r8
-	je .Lsa_hfr_idx_ok
-	inc rax
-.Lsa_hfr_idx_ok:
-	mov rcx, r8
-# keep the class index in r10 (scratch; pins are callee-saved)
-# so the freelist push below needs no second bsr
-	mov r10, rax
-	lea rdx, [rip + sa_heap]
-	mov r8, rdi
-	sub r8, rdx
-	shr r8, 4
-	lea rdx, [rip + sa_heap_meta]
-	lea r9, [rax+1]
-	cmp byte ptr [rdx+r8], r9b
-	jne .Lsa_hfr_done
-	lea r9, [rax+65]
-	mov byte ptr [rdx+r8], r9b
-	mov rax, rcx
-	mov rdx, 0xFEEE000100000000
-	or rax, rdx
-	mov [rdi-16], rax
-	cmp rcx, 134217728
-	ja .Lsa_hfr_done
-	lea rdx, [rip + sa_heap_freelist]
-	mov rcx, [rdx+r10*8]
-	mov r8, rdi
-	shr r8, 12
-	xor rcx, r8
-	mov [rdi], rcx
-	mov [rdx+r10*8], rdi
-.Lsa_hfr_done:
-	cmp qword ptr [rip + sa_heap_mt], 0
-	je .Lsa_hfr_ret
-	mov qword ptr [rip + sa_heap_lock], 0
-.Lsa_hfr_ret:
-	ret
-# BR quarantine split: explicit free() recycles immediately
-# (allocator reuse semantics), while sa_mem_free drop frees and
-# descriptor buffer_frees quarantine (meta 129+idx, sa_heap_qlist)
-# because SLA shallow copies may alias the buffer.  Quarantined
-# blocks migrate to the freelist only under arena pressure
-# (bump failure), so alias reads see intact bytes meanwhile.
-.Lsa_heap_free:
-	push r14
-	xor r14d, r14d
-	call .Lsa_heap_free_entry
-	pop r14
-	ret
-.Lsa_heap_free_q:
-	push r14
-	mov r14d, 1
-	call .Lsa_heap_free_entry
-	pop r14
-	ret
-.Lsa_heap_free_entry:
-	test rdi, rdi
-	jz .Lsa_hf_ret
-	push rbx
-	mov rbx, rdi
-	call .Lsa_desc_free_try
-	test eax, eax
-	jnz .Lsa_hf_desc_done
-	mov rdi, rbx
-	pop rbx
-	jmp .Lsa_heap_free_core
-.Lsa_hf_desc_done:
-	pop rbx
-	ret
-.Lsa_heap_free_core:
-	push rbx
-	push r12
-	push r14
-	mov rbx, rdi
-	cmp qword ptr [rip + sa_heap_mt], 0
-	je .Lsa_hf_lock_done
-.Lsa_hf_lock_try:
-	xor eax, eax
-	mov ecx, 1
-	lock cmpxchg [rip + sa_heap_lock], rcx
-	je .Lsa_hf_lock_done
-	pause
-	jmp .Lsa_hf_lock_try
-.Lsa_hf_lock_done:
-	lea rax, [rip + sa_heap]
-	lea rcx, [rax+16]
-	cmp rbx, rcx
-	jb .Lsa_hf_done
-	mov rcx, [rip + sa_heap_cursor]
-	add rcx, rax
-	cmp rbx, rcx
-	jae .Lsa_hf_done
-	test rbx, 15
-	jnz .Lsa_hf_done
-	mov rax, [rbx-16]
-	mov rcx, rax
-	shr rcx, 32
-	cmp ecx, 0xA110C001
-	jne .Lsa_hf_done
-	mov ecx, eax
-	cmp rcx, 32
-	jb .Lsa_hf_done
-	cmp rcx, SA_HEAP_BYTES
-	ja .Lsa_hf_done
-	bsr rax, rcx
-	lea r12, [rax+rax-10]
-	mov rdx, 1
-	mov r8, rax
-	mov rcx, rax
-	shl rdx, cl
-	mov rcx, rdx
-	mov rax, r8
-	cmp ecx, dword ptr [rbx-16]
-	je .Lsa_hf_class_ok
-	shr rcx, 1
-	lea rcx, [rcx+rcx*2]
-	mov edx, dword ptr [rbx-16]
-	cmp rcx, rdx
-	jne .Lsa_hf_done
-	inc r12
-.Lsa_hf_class_ok:
-	mov ecx, dword ptr [rbx-16]
-	cmp [rbx-8], rcx
-	ja .Lsa_hf_done
-	lea rdx, [rbx+rcx]
-	lea rax, [rip + sa_heap]
-	add rax, SA_HEAP_BYTES
-	cmp rdx, rax
-	ja .Lsa_hf_done
-	lea rax, [rip + sa_heap]
-	mov rdx, rbx
-	sub rdx, rax
-	shr rdx, 4
-	lea rax, [rip + sa_heap_meta]
-	movzx r8d, byte ptr [rax+rdx]
-	lea rax, [r12+1]
-	cmp r8, rax
-	jne .Lsa_hf_done
-	lea rax, [rip + sa_heap_meta]
-	lea r8, [r12+65]
-	test r14d, r14d
-	jz .Lsa_hf_meta_set
-	lea r8, [r12+129]
-.Lsa_hf_meta_set:
-	sub [rip + sa_stat_core_live], rcx
-	mov byte ptr [rax+rdx], r8b
-	mov rax, rcx
-	mov rdx, 0xFEEE000100000000
-	or rax, rdx
-	mov [rbx-16], rax
-	cmp rcx, 134217728
-	ja .Lsa_hf_done
-	add [rip + sa_heap_free_bytes], rcx
-	lea rdx, [rip + sa_heap_freelist]
-	test r14d, r14d
-	jz .Lsa_hf_list_set
-	lea rdx, [rip + sa_heap_qlist]
-.Lsa_hf_list_set:
-	mov rcx, [rdx+r12*8]
-	mov rax, rbx
-	shr rax, 12
-	xor rcx, rax
-	mov [rbx-8], rcx
-	mov [rdx+r12*8], rbx
-.Lsa_hf_done:
-	cmp qword ptr [rip + sa_heap_mt], 0
-	je .Lsa_hf_unlocked
-	mov qword ptr [rip + sa_heap_lock], 0
-.Lsa_hf_unlocked:
-	pop r14
-	pop r12
-	pop rbx
-.Lsa_hf_ret:
-	ret
-# BR heap reclaim: descriptor families used to bump-allocate from
-# the arena cursor and never recycle (whole-harness rc235 debt).
-# They now allocate through the core allocator, preserving every
-# legacy handle layout byte-for-byte (handle = payload+8,
-# [handle]=len, data at handle+16, etc.), so validators that check
-# the +8 alignment/magic keep working.  .Lsa_alloc_preserve:
-# rdi=size -> rax=payload/0, preserves every register except rax
-# (the bump helpers clobbered only rax/rcx/rdx; callers keep live
-# state in the rest).  .Lsa_heap_free_desc: rdi=handle, frees the
-# core payload whether the family handle is the payload itself
-# (fmt_finish shape) or payload+8 (legacy descriptor shape);
-# heap_free validates, so the wrong arm, a double free, and
-# stack/const/bogus handles are all no-ops.  Default arena size
-# (SA_HEAP_BYTES) is unchanged.
-.Lsa_alloc_preserve:
-	push rcx
-	push rdx
-	push rsi
-	push rdi
-	push r8
-	push r9
-	push r10
-	push r11
-	call .Lsa_heap_alloc
-	pop r11
-	pop r10
-	pop r9
-	pop r8
-	pop rdi
-	pop rsi
-	pop rdx
-	pop rcx
-	ret
-# BR exact-fit descriptor allocator: descriptor blocks (string /
-# env / io / time / fs / net / proc / hash handles) are small and
-# numerous; size-class rounding plus the core header made their
-# footprint larger than the old compact bump layout, exhausting
-# the arena earlier despite recycling.  Blocks here are exact
-# align16(need+16) with a 16B header [total|magic<<32][fd] before
-# the payload, recycled through exact-size buckets (total<=8192;
-# larger requests fall back to the core allocator).  Payload is
-# zeroed and every legacy handle layout is preserved.  Reuse is
-# deferred behind the same 32 MiB quarantine as the core
-# allocator (alias handles may outlive a buffer_free).
-# .Lsa_desc_alloc: rdi=need -> rax=payload/0, preserves all but rax.
-.Lsa_desc_alloc:
-	push rbx
-	push r12
-	push r13
-	push rcx
-	push rdx
-	push rsi
-	push rdi
-	push r8
-	push r9
-	push r10
-	push r11
-	mov rbx, rdi
-	cmp rbx, SA_HEAP_BYTES
-	ja .Lsa_da_fail
-	lea r12, [rbx+31]
-	and r12, -16
-	cmp r12, 48
-	jae .Lsa_da_size_ok
-	mov r12, 48
-.Lsa_da_size_ok:
-	cmp r12, 8192
-	ja .Lsa_da_core
-	cmp qword ptr [rip + sa_heap_mt], 0
-	je .Lsa_da_locked
-.Lsa_da_lock_try:
-	xor eax, eax
-	mov ecx, 1
-	lock cmpxchg [rip + sa_heap_lock], rcx
-	je .Lsa_da_locked
-	pause
-	jmp .Lsa_da_lock_try
-.Lsa_da_locked:
-	xor r13d, r13d
-	cmp qword ptr [rip + sa_desc_free_bytes], 33554432
-	jae .Lsa_da_bucket
-.Lsa_da_bump:
-	mov rcx, [rip + sa_heap_cursor]
-	add rcx, 15
-	and rcx, -16
-	lea rdx, [rcx+r12]
-	cmp rdx, SA_HEAP_BYTES
-	ja .Lsa_da_bump_fail
-	mov [rip + sa_heap_cursor], rdx
-	lea rax, [rip + sa_heap]
-	add rax, rcx
-	jmp .Lsa_da_have
-.Lsa_da_bump_fail:
-	test r13d, r13d
-	jnz .Lsa_da_fail_locked
-.Lsa_da_bucket:
-# Smallest-sufficient bucket: exact-size-only trapped descriptor
-# free bytes in larger buckets at arena exhaustion (same
-# size-class isolation as the core allocator).  r12 becomes the
-# chosen block total, so the header keeps its true size and free
-# returns it to its own bucket.
-	mov r13d, 1
-	mov r9, r12
-	shr r9, 4
-.Lsa_da_bucket_loop:
-	cmp r9, 512
-	ja .Lsa_da_bucket_miss
-	lea rdx, [rip + sa_desc_buckets]
-	mov rax, [rdx+r9*8]
-	test rax, rax
-	jz .Lsa_da_bucket_next
-	mov rdx, [rax]
-	shr rdx, 32
-	cmp edx, 0xDE5C0002
-	jne .Lsa_da_bucket_poison
-	mov rdx, r9
-	shl rdx, 4
-	cmp dword ptr [rax], edx
-	jne .Lsa_da_bucket_poison
-	mov r12, rdx
-	mov rdx, [rax+8]
-	lea r8, [rip + sa_desc_buckets]
-	mov [r8+r9*8], rdx
-	sub [rip + sa_desc_free_bytes], r12
-	jmp .Lsa_da_have
-.Lsa_da_bucket_poison:
-	lea rdx, [rip + sa_desc_buckets]
-	mov qword ptr [rdx+r9*8], 0
-.Lsa_da_bucket_next:
-	inc r9
-	jmp .Lsa_da_bucket_loop
-.Lsa_da_bucket_miss:
-	cmp qword ptr [rip + sa_desc_free_bytes], 33554432
-	jae .Lsa_da_bump
-	jmp .Lsa_da_fail_locked
-.Lsa_da_have:
-	add [rip + sa_stat_desc_live], r12
-	mov rcx, r12
-	mov rdx, 0xDE5C000100000000
-	or rcx, rdx
-	mov [rax], rcx
-	mov qword ptr [rax+8], 0
-	lea rbx, [rax+16]
-	cmp qword ptr [rip + sa_heap_mt], 0
-	je .Lsa_da_unlocked
-	mov qword ptr [rip + sa_heap_lock], 0
-.Lsa_da_unlocked:
-	mov rdi, rbx
-	mov rcx, r12
-	sub rcx, 16
-	xor eax, eax
-	cld
-	rep stosb
-	mov rax, rbx
-	jmp .Lsa_da_out
-.Lsa_da_fail_locked:
-	cmp qword ptr [rip + sa_heap_mt], 0
-	je .Lsa_da_fail
-	mov qword ptr [rip + sa_heap_lock], 0
-.Lsa_da_fail:
-	mov [rip + sa_oom_req], rbx
-	xor eax, eax
-	jmp .Lsa_da_out
-.Lsa_da_core:
-	mov rdi, rbx
-	call .Lsa_heap_alloc
-.Lsa_da_out:
-	pop r11
-	pop r10
-	pop r9
-	pop r8
-	pop rdi
-	pop rsi
-	pop rdx
-	pop rcx
-	pop r13
-	pop r12
-	pop rbx
-	ret
-# .Lsa_desc_free_try: rdi=payload or handle(payload+8) -> eax=1 if
-# a live descriptor block was bucketed, else 0 (no state change).
-.Lsa_desc_free_try:
-	push rbx
-	push r12
-	mov rax, rdi
-	and eax, 15
-	cmp eax, 0
-	je .Lsa_dft_payload
-	cmp eax, 8
-	jne .Lsa_dft_no
-	lea rbx, [rdi-24]
-	jmp .Lsa_dft_check
-.Lsa_dft_payload:
-	lea rbx, [rdi-16]
-.Lsa_dft_check:
-	lea rax, [rip + sa_heap]
-	cmp rbx, rax
-	jb .Lsa_dft_no
-	mov rcx, [rip + sa_heap_cursor]
-	add rcx, rax
-	cmp rbx, rcx
-	jae .Lsa_dft_no
-	mov rax, [rbx]
-	mov rcx, rax
-	shr rcx, 32
-	cmp ecx, 0xDE5C0001
-	jne .Lsa_dft_no
-	mov r12d, eax
-	cmp r12, 48
-	jb .Lsa_dft_no
-	cmp r12, 8192
-	ja .Lsa_dft_no
-	test r12, 15
-	jnz .Lsa_dft_no
-	lea rax, [rbx+r12]
-	lea rcx, [rip + sa_heap]
-	add rcx, SA_HEAP_BYTES
-	cmp rax, rcx
-	ja .Lsa_dft_no
-	cmp qword ptr [rip + sa_heap_mt], 0
-	je .Lsa_dft_locked
-.Lsa_dft_lock_try:
-	xor eax, eax
-	mov ecx, 1
-	lock cmpxchg [rip + sa_heap_lock], rcx
-	je .Lsa_dft_locked
-	pause
-	jmp .Lsa_dft_lock_try
-.Lsa_dft_locked:
-	mov rax, [rbx]
-	mov rcx, rax
-	shr rcx, 32
-	cmp ecx, 0xDE5C0001
-	jne .Lsa_dft_no_locked
-	mov rcx, r12
-	mov rdx, 0xDE5C000200000000
-	or rcx, rdx
-	mov [rbx], rcx
-	mov rcx, r12
-	shr rcx, 4
-	lea rdx, [rip + sa_desc_buckets]
-	mov rax, [rdx+rcx*8]
-	mov [rbx+8], rax
-	mov [rdx+rcx*8], rbx
-	add [rip + sa_desc_free_bytes], r12
-	sub [rip + sa_stat_desc_live], r12
-	cmp qword ptr [rip + sa_heap_mt], 0
-	je .Lsa_dft_yes
-	mov qword ptr [rip + sa_heap_lock], 0
-.Lsa_dft_yes:
-	mov eax, 1
-	pop r12
-	pop rbx
-	ret
-.Lsa_dft_no_locked:
-	cmp qword ptr [rip + sa_heap_mt], 0
-	je .Lsa_dft_no
-	mov qword ptr [rip + sa_heap_lock], 0
-.Lsa_dft_no:
-	xor eax, eax
-	pop r12
-	pop rbx
-	ret
-.Lsa_heap_free_desc:
-	push rbx
-	mov rbx, rdi
-	call .Lsa_desc_free_try
-	test eax, eax
-	jnz .Lsa_hfd_done
-	mov rdi, rbx
-	call .Lsa_heap_free_q
-	lea rdi, [rbx-8]
-	call .Lsa_heap_free_q
-.Lsa_hfd_done:
-	pop rbx
-	ret"#;
-    pub const T0006: &str = r#"	xor ebp, ebp
-	mov r9, rdx
-	pop rsi
-	mov rdx, rsp
-	and rsp, -16
-	push rax
-	push rsp
-	xor r8d, r8d
-	xor ecx, ecx
-	lea rdi, [rip + .Lsa_dyn_main]
-	call __libc_start_main@PLT
-	hlt
-.Lsa_dyn_main:
-	push rbp
-	mov rbp, rsp
-	mov [rip + sa_argc], rdi
-	mov [rip + sa_argv], rsi
-	mov [rip + sa_envp], rdx"#;
-    pub const T0007: &str = r#"	mov rax, [rsp]
-	mov [rip + sa_argc], rax
-	lea rax, [rsp + 8]
-	mov [rip + sa_argv], rax
-	mov rcx, [rip + sa_argc]
-	lea rax, [rax+rcx*8+8]
-	mov [rip + sa_envp], rax"#;
-    pub const T0008: &str = r#"	lea rax, [rip + sa_thr_main_tcb]
-	mov [rax+96], rax
-	mov rsi, rax
-	mov edi, 0x1002
-	mov eax, 158
-	syscall
-	mov eax, 186
-	syscall
-	lea rcx, [rip + sa_thr_main_tcb]
-	mov [rcx], eax
-	mov [rcx+80], rax"#;
-    pub const T0009: &str = r#"	test eax, eax
-	jnz .Lsa_main_exit
-	mov eax, edx
-.Lsa_main_exit:"#;
-    pub const T0010: &str = r#"sa_print_bytes:
-	mov rdx, rsi
-	mov rsi, rdi
-	mov edi, 1
-	mov eax, 1
-	syscall"#;
-    pub const T0011: &str = r#"sys_print:
-	mov rdx, rsi
-	mov rsi, rdi
-	mov edi, 1
-	mov eax, 1
-	syscall"#;
-    pub const T0012: &str = r#"sys_exit:
-	mov edi, edi
-	mov eax, 231
-	syscall"#;
-    pub const T0013: &str = r#"sys_argv:
-	cmp rdi, [rip + sa_argc]
-	jae .Lsa_argv_null
-	mov rax, [rip + sa_argv]
-	mov rax, [rax + rdi*8]
-	ret
-.Lsa_argv_null:
-	xor eax, eax
-	ret"#;
-    pub const T0014: &str = r#".Lsa_realloc_impl:
-	mov r9, rsi
-	test rdi, rdi
-	jz .Lsa_realloc_alloc
-# validate old ptr as a live core block before reading req:
-# alignment, heap range, live header, pow2 class, req<=class,
-# end<=cursor, meta live byte.  Invalid: alloc-only, no copy,
-# and the trailing heap_free is a validated no-op.
-	test rdi, 15
-	jnz .Lsa_realloc_alloc
-	lea rcx, [rip + sa_heap]
-	lea rdx, [rcx+16]
-	cmp rdi, rdx
-	jb .Lsa_realloc_alloc
-	mov rdx, [rip + sa_heap_cursor]
-	add rdx, rcx
-	cmp rdi, rdx
-	jae .Lsa_realloc_alloc
-	mov rax, [rdi-16]
-	mov rcx, rax
-	shr rcx, 32
-	cmp ecx, 0xA110C001
-	jne .Lsa_realloc_alloc
-	mov ecx, eax
-	cmp rcx, 32
-	jb .Lsa_realloc_alloc
-	cmp rcx, SA_HEAP_BYTES
-	ja .Lsa_realloc_alloc
-	bsr rdx, rcx
-	lea rdx, [rdx+rdx-10]
-	mov r8, 1
-	bsr rcx, rcx
-	mov r11, rcx
-	shl r8, cl
-	mov ecx, dword ptr [rdi-16]
-	cmp r8, rcx
-	je .Lsa_realloc_class_ok
-	shr r8, 1
-	lea r8, [r8+r8*2]
-	cmp r8, rcx
-	jne .Lsa_realloc_alloc
-	inc rdx
-.Lsa_realloc_class_ok:
-	cmp [rdi-8], rcx
-	ja .Lsa_realloc_alloc
-	lea r8, [rdi+rcx]
-	mov rax, [rip + sa_heap_cursor]
-	lea r10, [rip + sa_heap]
-	add rax, r10
-	cmp r8, rax
-	ja .Lsa_realloc_alloc
-	mov rax, rdi
-	sub rax, r10
-	shr rax, 4
-	lea r11, [rip + sa_heap_meta]
-	movzx eax, byte ptr [r11+rax]
-	lea r11, [rdx+1]
-	cmp rax, r11
-	jne .Lsa_realloc_alloc
-	mov r8, [rdi-8]"#;
+    // ---- emit_builtins batch1 body src 9842..15467 ----
+    pub fn emit_batch1(buf: &mut String, env: &Env) {
+  e_t(buf, 0); // src 9842..9870
+  // Arena exhaustion must not die silently (komodo relay 60217:
+  // Array.make 50000000 0 exited 235 with no diagnostic).  Every
+  // fatal allocation path funnels here: write the reason to
+  // stderr, then exit with the caller's code in edi (235 for a
+  // plain alloc/arena_alloc, 40 for realloc).  Never returns.
+  e_t(buf, 1); // src 9876..9879
+  {
+    let msg = "fatal: out of memory: SA heap arena exhausted (SA_HEAP_MB build size); allocation failed\n";
+    e(buf, &format!("    mov edx, {}", msg.len()));
+    e_t(buf, 2); // src 9885..9938
+    e(buf, &format!("    .ascii \"{}\"", escape_ascii(msg)));
+  }
+  e_t(buf, 3); // src 9941..9983
+  e_t(buf, 4); // src 9984..10737
+  if env.has_main || env.runtime_mode {
+    e(buf, "    .globl _start");
+    e(buf, "_start:");
+    // hark sla-size SA_XMM15_ZERO=1: establish the xmm15 = 0
+    // invariant before any SA code runs (static links only)
+    if env.xmm15_zero {
+      if env.dynamic { panic!("SA_XMM15_ZERO=1 needs a static link (libc may clobber xmm15)"); }
+      e(buf, "    xorps xmm15, xmm15");
+    }
+    if env.dynamic {
+      // __libc_start_main(main, argc, argv, init, fini, rtld_fini,
+      // stack_end): rdx on entry is rtld_fini, [rsp]=argc.
+      e_t(buf, 5); // src 10750..10767
+        // main_sig/main_label captured in env (manual pattern)
+      e(buf, &format!("    call {}", env.main_label));
+        if env.main_present && env.main_void && !env.main_fallible {
+            e(buf, sa_base::__INTERN_6);
+        } else if env.main_present && env.main_fallible {
+            e(buf, sa_base::__INTERN_58);
+            e(buf, "    jnz .Lsa_dyn_exit");
+            e(buf, "    mov eax, edx");
+            e(buf, ".Lsa_dyn_exit:");
+        }
+      e(buf, sa_base::__INTERN_2238);
+      e(buf, sa_base::__INTERN_3);
+    } else {
+    e_t(buf, 6); // src 10785..10791
+    if env.thr_mode {
+      // main-thread TCB: FS base -> sa_thr_main_tcb, self ptr at +96,
+      // cached tid at +80; errno/tls slots zero in BSS
+      e_t(buf, 7); // src 10795..10805
+    }
+        // main_sig/main_label captured in env (manual pattern)
+    e(buf, &format!("    call {}", env.main_label));
+        if env.main_present && env.main_void && !env.main_fallible {
+            e(buf, sa_base::__INTERN_2006);
+        } else if env.main_present && env.main_fallible {
+            e_t(buf, 8);
+            e(buf, sa_base::__INTERN_1448);
+        } else {
+            e(buf, sa_base::__INTERN_1448);
+        }
+    e(buf, sa_base::__INTERN_158);
+    e(buf, sa_base::__INTERN_26);
+    }
+  }
+  if declared(env, sa_base::__INTERN_163) && !(defined(env, sa_base::__INTERN_163)) {
+    e_t(buf, 9); // src 10830..10835
+    e(buf, sa_base::__INTERN_3);
+  }
+  if (declared(env, sa_base::__INTERN_515) || called(env, sa_base::__INTERN_515)) && !(defined(env, sa_base::__INTERN_515)) {
+    e_t(buf, 10); // src 10839..10844
+    e(buf, sa_base::__INTERN_3);
+  }
+  if (declared(env, sa_base::__INTERN_383) || called(env, sa_base::__INTERN_383)) && !(defined(env, sa_base::__INTERN_383)) {
+    e_t(buf, 11); // src 10848..10851
+    e(buf, sa_base::__INTERN_963);
+  }
+  if (declared(env, sa_base::__INTERN_319) || called(env, sa_base::__INTERN_319)) && !(defined(env, sa_base::__INTERN_319)) {
+    e(buf, "sys_argc:");
+    e(buf, "    mov rax, [rip + sa_argc]");
+    e(buf, sa_base::__INTERN_3);
+  }
+  if (declared(env, sa_base::__INTERN_514) || called(env, sa_base::__INTERN_514)) && !(defined(env, sa_base::__INTERN_514)) {
+    e_t(buf, 12); // src 10860..10868
+  }
+  if declared(env, sa_base::__INTERN_1430) && !(defined(env, sa_base::__INTERN_1430)) {
+    e(buf, "sa_mem_free:");
+    e(buf, "    jmp .Lsa_heap_free_q");
+  }
+  if declared(env, sa_base::__INTERN_1181) && !(defined(env, sa_base::__INTERN_1181)) {
+    e(buf, "sa_mem_realloc:");
+    e(buf, sa_base::__INTERN_1674);
+  }
+  if (declared(env, sa_base::__INTERN_1181) || declared(env, sa_base::__INTERN_801)) {
+    e_t(buf, 13); // src 10879..10938
+    // Same size class: in place.  No alloc/copy/free, no lock;
+    // zero only [min(old,new), max(old,new)) so growth gap is
+    // zero and shrink-then-grow cannot revive old bytes.
+    e_t(buf, 14); // src 10942..11103
+  }
+  // ---- wide copy core: 8/16/32B tiers with overlapping tail,
+  // 32B loop above, rep only for large memmove overlap.
+  // Clobbers rax rcx r8 r9 xmm0 xmm1; returns dst in rax. ----
+  if exists_declared(env, "memcpy memmove memset sa_mem_copy sa_mem_copy_nonoverlapping sa_mem_set") {
+    e_t(buf, 15); // src 11109..11257
+  }
+  if !env.dynamic && declared(env, sa_base::__INTERN_843) && !(defined(env, sa_base::__INTERN_843)) {
+    e(buf, "memcpy:");
+    e(buf, sa_base::__INTERN_1814);
+  }
+  if !env.dynamic && declared(env, sa_base::__INTERN_655) && !(defined(env, sa_base::__INTERN_655)) {
+    e(buf, "memmove:");
+    e(buf, "    jmp .Lwide_memmove");
+  }
+  if !env.dynamic && declared(env, sa_base::__INTERN_972) && !(defined(env, sa_base::__INTERN_972)) {
+    e(buf, "memset:");
+    e(buf, "    jmp .Lwide_memset");
+  }
+  if !env.dynamic && declared(env, sa_base::__INTERN_1710) && !(defined(env, sa_base::__INTERN_1710)) {
+    // wide compare (komodo startup): >=32B takes 32B strides, four
+    // qword xor-or per iteration with the first-diff locate on the
+    // cold path; the overlapping final block at len-32 only ever
+    // rechecks bytes already proven equal, so the exact unsigned
+    // byte diff is unchanged and nothing reads past len.
+    e_t(buf, 16); // src 11277..11377
+  }
+  if !env.dynamic && declared(env, sa_base::__INTERN_1752) && !(defined(env, sa_base::__INTERN_1752)) {
+    e_t(buf, 17); // src 11380..11410
+  }
+  if declared(env, sa_base::__INTERN_1659) && !(defined(env, sa_base::__INTERN_1659)) {
+    e(buf, "sa_math_floor:");
+    e(buf, sa_base::__INTERN_1309);
+    e(buf, "    roundsd xmm0, xmm0, 1");
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_1724) && !(defined(env, sa_base::__INTERN_1724)) {
+    e(buf, "sa_math_ceil:");
+    e(buf, sa_base::__INTERN_1309);
+    e(buf, "    roundsd xmm0, xmm0, 2");
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_1338) && !(defined(env, sa_base::__INTERN_1338)) {
+    e(buf, "sa_math_sqrt:");
+    e(buf, sa_base::__INTERN_1309);
+    e(buf, "    sqrtsd xmm0, xmm0");
+    e(buf, sa_base::__INTERN_3);
+  }
+  if !env.dynamic && declared(env, sa_base::__INTERN_1165) && !(defined(env, sa_base::__INTERN_1165)) {
+    e(buf, "malloc:");
+    e(buf, sa_base::__INTERN_1757);
+  }
+  if !env.dynamic && declared(env, sa_base::__INTERN_1592) && !(defined(env, sa_base::__INTERN_1592)) {
+    e(buf, "free:");
+    e(buf, "    jmp .Lsa_heap_free");
+  }
+  if !env.dynamic && declared(env, sa_base::__INTERN_801) && !(defined(env, sa_base::__INTERN_801)) {
+    e(buf, "realloc:");
+    e(buf, sa_base::__INTERN_1674);
+  }
+  if !env.dynamic && declared(env, sa_base::__INTERN_1711) && !(defined(env, sa_base::__INTERN_1711)) {
+        // demo_form = env.mmap_demo (manual pattern)
+    if env.mmap_demo {
+      e(buf, "mmap:");
+      e(buf, "    lea rax, [rip + sa_compat_page]");
+      e(buf, sa_base::__INTERN_3);
+    } else {
+      e_t(buf, 18); // src 11452..11455
+      e(buf, sa_base::__INTERN_3);
+    }
+  }
+  if !env.dynamic && declared(env, sa_base::__INTERN_1714) && !(defined(env, sa_base::__INTERN_1714)) {
+    // canned compat: unmapping is a no-op in both bump-allocator
+    // and compat-page worlds; growvec's reserve/release cycles
+    // only need the status code
+    e(buf, "munmap:");
+    e(buf, sa_base::__INTERN_6);
+    e(buf, sa_base::__INTERN_3);
+  }
+  if !env.dynamic && declared(env, sa_base::__INTERN_1213) && !(defined(env, sa_base::__INTERN_1213)) {
+    e(buf, "mprotect:");
+    e(buf, sa_base::__INTERN_2050);
+    e(buf, sa_base::__INTERN_26);
+    e(buf, sa_base::__INTERN_3);
+  }
+  if declared(env, sa_base::__INTERN_1429) && !(defined(env, sa_base::__INTERN_1429)) {
+    e_t(buf, 19); // src 11474..11483
+  }
+  if declared(env, sa_base::__INTERN_1426) && !(defined(env, sa_base::__INTERN_1426)) {
+    e_t(buf, 20); // src 11486..11495
+  }
+  if declared(env, sa_base::__INTERN_1428) && !(defined(env, sa_base::__INTERN_1428)) {
+    // C pow semantics (sci std.math.pow, interp float power): exp=0 or
+    // base=1 yields 1 even for NaN; negative base needs an integral
+    // exponent (sign from parity); magnitude via 2^(exp*log2|base|)
+    // with int/frac split for f2xm1/fscale.  The old form fed the
+    // whole exponent to f2xm1 (valid only for |x|<=1) and fyl2x a
+    // possibly negative base, so even pow(2,10) was inexact.
+    e_t(buf, 21); // src 11504..11627
+  }
+  // Transcendental math family (x87).  Args arrive as f64 bits in
+  // rdi/rsi, result in xmm0, mirroring sa_math_sin/cos/pow above and
+  // the interpreter semantics in interp.ml.
+  // math1 hoisted above
+  math1(buf, env, sa_base::__INTERN_1795, &[sa_base::__INTERN_48, "    fptan", "    fstp st(0)"]);
+  math1(buf, env, sa_base::__INTERN_1723, &[sa_base::__INTERN_48, sa_base::__INTERN_1446, sa_base::__INTERN_1855]);
+  math1(buf, env, sa_base::__INTERN_1722, &[sa_base::__INTERN_48, sa_base::__INTERN_1446, sa_base::__INTERN_48, sa_base::__INTERN_1812, sa_base::__INTERN_1771, sa_base::__INTERN_2298, sa_base::__INTERN_1855]);
+  math1(buf, env, sa_base::__INTERN_1721, &[sa_base::__INTERN_1446, sa_base::__INTERN_48, sa_base::__INTERN_1812, sa_base::__INTERN_1771, sa_base::__INTERN_2298, sa_base::__INTERN_48, sa_base::__INTERN_1855]);
+  math1(buf, env, sa_base::__INTERN_1794, &[sa_base::__INTERN_2261, sa_base::__INTERN_48, sa_base::__INTERN_1624]);
+  math1(buf, env, sa_base::__INTERN_1726, &[sa_base::__INTERN_1446, sa_base::__INTERN_48, sa_base::__INTERN_1624]);
+  math1(buf, env, sa_base::__INTERN_1660, &["    fldlg2", sa_base::__INTERN_48, sa_base::__INTERN_1624]);
+  if declared(env, sa_base::__INTERN_1258) && !(defined(env, sa_base::__INTERN_1258)) {
+    e_t(buf, 22); // src 11663..11673
+  }
+  if declared(env, sa_base::__INTERN_1261) && !(defined(env, sa_base::__INTERN_1261)) {
+    e_t(buf, 23); // src 11676..11683
+  }
+  if exists_declared(env, "sa_math_exp sa_math_sinh sa_math_cosh sa_math_tanh sa_math_expm1") {
+    // e^x = 2^(x*log2 e); split exponent into int+frac for f2xm1/fscale
+    e_t(buf, 24); // src 11688..11706
+  }
+  if declared(env, sa_base::__INTERN_1427) && !(defined(env, sa_base::__INTERN_1427)) {
+    e(buf, "sa_math_exp:");
+    e(buf, "    jmp .Lsa_math_exp_core");
+  }
+  // math_hyp hoisted above
+  math_hyp(buf, env, sa_base::__INTERN_1727, &["    subsd xmm1, xmm0", "    movq xmm0, xmm1"]);
+  math_hyp(buf, env, sa_base::__INTERN_1725, &[sa_base::__INTERN_1850]);
+  if declared(env, sa_base::__INTERN_1339) && !(defined(env, sa_base::__INTERN_1339)) {
+    // stable form: t = e^(-2|x|), tanh = sign(x)*(1-t)/(1+t)
+    e_t(buf, 27); // src 11736..11763
+  }
+  if declared(env, sa_base::__INTERN_1259) && !(defined(env, sa_base::__INTERN_1259)) {
+    e_t(buf, 28); // src 11766..11770
+    e(buf, sa_base::__INTERN_3);
+  }
+  math1(buf, env, sa_base::__INTERN_1661, &[sa_base::__INTERN_2261, sa_base::__INTERN_1446, sa_base::__INTERN_48, "    faddp", sa_base::__INTERN_1624]);
+  if declared(env, sa_base::__INTERN_1260) && !(defined(env, sa_base::__INTERN_1260)) {
+    // significand in [0.5,1), exponent (i32) through rsi; 0 for 0/inf/nan
+    e_t(buf, 29); // src 11778..11790
+    // subnormal: scale by 2^64, decompose, adjust exponent by -64
+    e_t(buf, 30); // src 11792..11814
+  }
+  if ((declared(env, sa_base::__INTERN_156) && !(defined(env, sa_base::__INTERN_156))) || (declared(env, sa_base::__INTERN_188) && !(defined(env, sa_base::__INTERN_188))) || (declared(env, sa_base::__INTERN_261) && !(defined(env, sa_base::__INTERN_261)))) {
+    e_t(buf, 31); // src 11820..11835
+  }
+  if declared(env, sa_base::__INTERN_156) && !(defined(env, sa_base::__INTERN_156)) {
+    e_t(buf, 32); // src 11838..11846
+  }
+  if declared(env, sa_base::__INTERN_188) && !(defined(env, sa_base::__INTERN_188)) {
+    e_t(buf, 33); // src 11849..11857
+  }
+  if declared(env, sa_base::__INTERN_261) && !(defined(env, sa_base::__INTERN_261)) {
+    e_t(buf, 34); // src 11860..11872
+  }
+  if declared(env, sa_base::__INTERN_1185) && !(defined(env, sa_base::__INTERN_1185)) {
+    // decimal float parser: [spaces] [sign] digits [. digits] [e[sign]digits]
+    // [spaces]; anything else yields 0.0, mirroring the interpreter
+    e_t(buf, 35); // src 11877..12031
+  }
+  if declared(env, sa_base::__INTERN_382) && !(defined(env, sa_base::__INTERN_382)) {
+    // Unicode normalization: form 0=NFC 1=NFD 2=NFKC 3=NFKD, two-pass
+    // length protocol, invalid form/UTF-8 panic 1402. Tables from
+    // Unicode_data (fully expanded decomposition, Hangul algorithmic).
+    // Scratch codepoint array lives in the heap arena and the cursor is
+    // restored on exit.
+    let ccc_count = uni_count(UNI_CCC_ENTRIES) / 2;
+    let canon_count = uni_count(UNI_CANON_ENTRIES) / 3;
+    let compat_count = uni_count(UNI_COMPAT_ENTRIES) / 3;
+    let compose_count = uni_count(UNI_COMPOSE_ENTRIES) / 3;
+    e_t(buf, 36); // src 12043..12047
+      // edi=cp -> eax=ccc; clobbers rax,rcx,rdx,r8,r9,r10
+    e_t(buf, 37); // src 12049..12051
+    e(buf, &format!("    mov r9d, {}", (ccc_count - 1)));
+    e_t(buf, 38); // src 12053..12073
+      // edi=cp esi=form -> rax=pool ptr or 0, edx=len
+    e_t(buf, 39); // src 12075..12079
+    e(buf, &format!("    mov r9d, {}", (canon_count - 1)));
+    e_t(buf, 40); // src 12081..12084
+    e(buf, &format!("    mov r9d, {}", (compat_count - 1)));
+    e_t(buf, 41); // src 12086..12112
+      // edi=a esi=b -> eax=composite or 0
+    e_t(buf, 42); // src 12114..12154
+    e(buf, &format!("    mov r9d, {}", (compose_count - 1)));
+    e_t(buf, 43); // src 12156..12200
+      // locals: -48 text -56 len -64 form -72 out -80 cap -88 cursor
+      // -96 buf -104 count -112 k -120 j -128 tmp/c -136 starter
+      // -144 last_ccc/rlen share via -136/-144 and needed -152? rsp=rbp-144
+      // so keep needed in r12 after decode
+    e_t(buf, 44); // src 12205..12225
+      // decode + decompose loop: r14=byte idx, count=[rbp-104]
+    e_t(buf, 45); // src 12227..12396
+      // canonical ordering
+    e_t(buf, 46); // src 12398..12431
+      // composition for NFC/NFKC (even forms), in place
+    e_t(buf, 47); // src 12433..12481
+      // measure encoded length into r12
+    e_t(buf, 48); // src 12483..12591
+        // emit_table def: prelude manual pattern
+    emit_table(buf, ".Luni_ccc_tab", UNI_CCC_ENTRIES);
+    emit_table(buf, ".Luni_canon_tab", UNI_CANON_ENTRIES);
+    emit_table(buf, ".Luni_canon_pool", UNI_CANON_POOL);
+    emit_table(buf, ".Luni_compat_tab", UNI_COMPAT_ENTRIES);
+    emit_table(buf, ".Luni_compat_pool", UNI_COMPAT_POOL);
+    emit_table(buf, ".Luni_compose_tab_data", UNI_COMPOSE_ENTRIES);
+  }
+  if exists_declared(env, "sa_std_http2_get_packed_settings sa_std_http2_client_request\nsa_std_http2_client_request_with_settings\nsa_std_http2_perform_server_handshake sa_http_client_sse_turn\nsa_http_client_sse_turn_ex sa_json_parse sa_json_kind sa_json_object_get\nsa_json_array_get sa_json_object_key_at sa_json_object_get_string\nsa_json_object_get_bool sa_json_as_bool sa_json_object_get_i64\nsa_json_as_i64 sa_json_object_get_f64 sa_json_as_f64\nsa_json_object_set_string sa_json_object_set_i64 sa_json_object_set_f64\nsa_json_object_set_bool sa_json_object_set_null sa_json_object_set_node\nsa_json_object_remove sa_json_array_push_string sa_json_array_push_i64\nsa_json_array_push_f64 sa_json_array_push_bool sa_json_array_push_null\nsa_json_array_push_node sa_json_string_ptr sa_json_string_len\nsa_json_value_count sa_json_free sa_json_stringify sa_json_buffer_data\nsa_json_buffer_len sa_json_buffer_free sa_json_writer_new\nsa_json_writer_begin_object sa_json_writer_begin_array\nsa_json_writer_end_object sa_json_writer_end_array\nsa_json_writer_object_field sa_json_writer_field_string\nsa_json_writer_field_bool sa_json_writer_field_i64\nsa_json_writer_field_f64 sa_json_writer_field_null\nsa_json_writer_field_node sa_json_writer_write_bool\nsa_json_writer_write_i64 sa_json_writer_write_f64\nsa_json_writer_write_string sa_json_writer_write_null\nsa_json_writer_write_node sa_json_writer_finish\nsa_json_writer_finish_buffer sa_json_writer_free") {
+    e_t(buf, 49); // src 12639..14259
+    if (declared(env, sa_base::__INTERN_902) || (declared(env, sa_base::__INTERN_20) || declared(env, sa_base::__INTERN_30) || declared(env, sa_base::__INTERN_15)) || declared(env, sa_base::__INTERN_16) || declared(env, sa_base::__INTERN_21) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13)) && !(defined(env, sa_base::__INTERN_902)) {
+    e_t(buf, 50); // src 14261..14294
+    }
+    if (declared(env, sa_base::__INTERN_1006) || (declared(env, sa_base::__INTERN_20) || declared(env, sa_base::__INTERN_30) || declared(env, sa_base::__INTERN_15)) || declared(env, sa_base::__INTERN_16) || declared(env, sa_base::__INTERN_21)) && !(defined(env, sa_base::__INTERN_1006)) {
+    e_t(buf, 51); // src 14297..14305
+    }
+    if (declared(env, sa_base::__INTERN_292) || (declared(env, sa_base::__INTERN_20) || declared(env, sa_base::__INTERN_30) || declared(env, sa_base::__INTERN_15)) || declared(env, sa_base::__INTERN_16) || declared(env, sa_base::__INTERN_21) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13)) && !(defined(env, sa_base::__INTERN_292)) {
+    e_t(buf, 52); // src 14308..14352
+    }
+    if (declared(env, sa_base::__INTERN_553) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13)) && !(defined(env, sa_base::__INTERN_553)) {
+    e_t(buf, 53); // src 14355..14391
+    }
+    if (declared(env, sa_base::__INTERN_672) || (declared(env, sa_base::__INTERN_20) || declared(env, sa_base::__INTERN_30) || declared(env, sa_base::__INTERN_15)) || declared(env, sa_base::__INTERN_16) || declared(env, sa_base::__INTERN_21)) && !(defined(env, sa_base::__INTERN_672)) {
+    e_t(buf, 54); // src 14394..14438
+    }
+    if (declared(env, sa_base::__INTERN_219) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13)) && !(defined(env, sa_base::__INTERN_219)) {
+    e_t(buf, 55); // src 14441..14498
+    }
+    e_t(buf, 56); // src 14500..14509
+    if declared(env, sa_base::__INTERN_457) && !(defined(env, sa_base::__INTERN_457)) {
+    e_t(buf, 57); // src 14511..14527
+    }
+    if (declared(env, sa_base::__INTERN_74) || (declared(env, sa_base::__INTERN_20) || declared(env, sa_base::__INTERN_30) || declared(env, sa_base::__INTERN_15)) || declared(env, sa_base::__INTERN_16) || declared(env, sa_base::__INTERN_21)) && !(defined(env, sa_base::__INTERN_74)) {
+    e_t(buf, 58); // src 14530..14573
+    }
+    e_t(buf, 59); // src 14575..14689
+    if declared(env, sa_base::__INTERN_811) && !(defined(env, sa_base::__INTERN_811)) {
+    e_t(buf, 60); // src 14691..14707
+    }
+    if (declared(env, sa_base::__INTERN_112) || (declared(env, sa_base::__INTERN_20) || declared(env, sa_base::__INTERN_30) || declared(env, sa_base::__INTERN_15)) || declared(env, sa_base::__INTERN_16) || declared(env, sa_base::__INTERN_21) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13)) && !(defined(env, sa_base::__INTERN_112)) {
+    e_t(buf, 61); // src 14710..14753
+    }
+    e_t(buf, 62); // src 14755..14803
+    if declared(env, sa_base::__INTERN_810) && !(defined(env, sa_base::__INTERN_810)) {
+    e_t(buf, 63); // src 14805..14821
+    }
+    if declared(env, sa_base::__INTERN_111) && !(defined(env, sa_base::__INTERN_111)) {
+    e_t(buf, 64); // src 14824..14867
+    }
+    e_t(buf, 65); // src 14869..14910
+    if declared(env, sa_base::__INTERN_220) && !(defined(env, sa_base::__INTERN_220)) {
+    e_t(buf, 66); // src 14912..14949
+    }
+    if declared(env, sa_base::__INTERN_315) && !(defined(env, sa_base::__INTERN_315)) {
+    e_t(buf, 67); // src 14952..14970
+    }
+    if declared(env, sa_base::__INTERN_314) && !(defined(env, sa_base::__INTERN_314)) {
+    e_t(buf, 68); // src 14973..14991
+    }
+    if declared(env, sa_base::__INTERN_277) && !(defined(env, sa_base::__INTERN_277)) {
+    e_t(buf, 69); // src 14994..15015
+    }
+    if declared(env, sa_base::__INTERN_279) && !(defined(env, sa_base::__INTERN_279)) {
+    e_t(buf, 70); // src 15018..15033
+    }
+    if declared(env, sa_base::__INTERN_278) && !(defined(env, sa_base::__INTERN_278)) {
+    e_t(buf, 71); // src 15036..15068
+    }
+    if declared(env, sa_base::__INTERN_339) && !(defined(env, sa_base::__INTERN_339)) {
+    e_t(buf, 72); // src 15071..15140
+    }
+    e_t(buf, 73); // src 15142..15171
+    if declared(env, sa_base::__INTERN_218) && !(defined(env, sa_base::__INTERN_218)) {
+    e_t(buf, 74); // src 15173..15201
+    }
+    if declared(env, sa_base::__INTERN_313) && !(defined(env, sa_base::__INTERN_313)) {
+    e_t(buf, 75); // src 15204..15218
+    }
+    if declared(env, sa_base::__INTERN_312) && !(defined(env, sa_base::__INTERN_312)) {
+    e_t(buf, 76); // src 15221..15235
+    }
+    if declared(env, sa_base::__INTERN_274) && !(defined(env, sa_base::__INTERN_274)) {
+    e_t(buf, 77); // src 15238..15255
+    }
+    if declared(env, sa_base::__INTERN_276) && !(defined(env, sa_base::__INTERN_276)) {
+    e_t(buf, 78); // src 15258..15269
+    }
+    if declared(env, sa_base::__INTERN_275) && !(defined(env, sa_base::__INTERN_275)) {
+    e_t(buf, 79); // src 15272..15294
+    }
+    if declared(env, sa_base::__INTERN_490) && !(defined(env, sa_base::__INTERN_490)) {
+    e_t(buf, 80); // src 15297..15310
+    }
+    if declared(env, sa_base::__INTERN_489) && !(defined(env, sa_base::__INTERN_489)) {
+    e_t(buf, 81); // src 15313..15326
+    }
+    if (declared(env, sa_base::__INTERN_422) || (declared(env, sa_base::__INTERN_20) || declared(env, sa_base::__INTERN_30) || declared(env, sa_base::__INTERN_15)) || declared(env, sa_base::__INTERN_16) || declared(env, sa_base::__INTERN_21) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13)) && !(defined(env, sa_base::__INTERN_422)) {
+    e_t(buf, 82); // src 15329..15352
+    }
+    if declared(env, sa_base::__INTERN_1005) && !(defined(env, sa_base::__INTERN_1005)) {
+    e_t(buf, 83); // src 15355..15372
+    }
+    if declared(env, sa_base::__INTERN_554) && !(defined(env, sa_base::__INTERN_554)) {
+    e_t(buf, 84); // src 15375..15405
+    }
+    // CS: json/bytes buffer handles validate sa_heap arena range
+    // before dereferencing magic/freed field; bogus handles read
+    // null/0 and free/clear/append return interp code 2 instead
+    // of segfaulting (time/regex already arena+magic validate).
+    if declared(env, sa_base::__INTERN_420) && !(defined(env, sa_base::__INTERN_420)) {
+    e_t(buf, 85); // src 15412..15427
+    }
+    if declared(env, sa_base::__INTERN_488) && !(defined(env, sa_base::__INTERN_488)) {
+    e_t(buf, 86); // src 15430..15445
+    }
+    if declared(env, sa_base::__INTERN_421) && !(defined(env, sa_base::__INTERN_421)) {
+    e_t(buf, 87); // src 15448..15465
+    }
+  }
+    }

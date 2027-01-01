@@ -114,12 +114,12 @@ use std::collections::HashMap;
                     // element/field (fixed arrays exempt;
                     // nested caught at the inner type)
                     for a in &args {
-                        if a == sa_base::__INTERN_1412 || a == sa_base::__INTERN_1706 {
+                        if a == sa_base::__INTERN_1416 || a == sa_base::__INTERN_1706 {
                             if name == sa_base::__INTERN_2071 {
                                 self.fail(format!("Vec<{}> is not in the sla unit 9 subset (integer/bool, struct/enum, and nested Vec elements; float elements are a later unit)", a));
-                            } else if name != sa_base::__INTERN_1143
+                            } else if name != sa_base::__INTERN_1160
                                 && name != "BTreeMap"
-                                && name != sa_base::__INTERN_1520
+                                && name != sa_base::__INTERN_1521
                                 && name != sa_base::__INTERN_2043
                                 && name != sa_base::__INTERN_2032 {
                                 self.fail(format!("fields of type '{}' are not in the sla unit 9 subset (integer/bool/string fields, fixed arrays, and declared struct/enum types; float fields are a later unit)", a));
@@ -154,7 +154,7 @@ use std::collections::HashMap;
             let mut out: Vec<i64> = Vec::new(); self.expect("(");
             if self.eat(")") { return out; }
             loop {
-                let t = self.peek().clone(); let name = self.ident(sa_base::__INTERN_1451);
+                let t = self.peek().clone(); let name = self.ident(sa_base::__INTERN_1454);
                 self.expect(":"); let (ty, sname, elem, len) = self.parse_type();
                 let mut nd = node(K_PARAM, t.line, t.col); nd.s = name; nd.ty = ty; nd.a = elem;
                 nd.b = len;
@@ -241,7 +241,7 @@ use std::collections::HashMap;
                 }
                 return self.add(nd);
             }
-            if self.at(sa_base::__INTERN_684) {
+            if self.at(sa_base::__INTERN_715) {
                 self.bump();
                 let mut nd = node(K_RETURN, t.line, t.col);
                 if !self.at(";") && !self.at("}") {
@@ -500,7 +500,7 @@ use std::collections::HashMap;
                             }
                         }
                     }
-                    let name = self.ident(sa_base::__INTERN_1700);
+                    let name = self.ident(sa_base::__INTERN_1701);
                     if name == sa_base::__INTERN_2277 && !self.at("(") {
                         let mut nd = node(K_AWAIT, t.line,
                                           t.col);
@@ -584,7 +584,7 @@ use std::collections::HashMap;
             }
             loop {
                 let ft = self.peek().clone();
-                let fname = self.ident(sa_base::__INTERN_1700);
+                let fname = self.ident(sa_base::__INTERN_1701);
                 self.expect(":");
                 let v = self.parse_expr();
                 let mut nd = node(K_FIELDINIT, ft.line, ft.col);
@@ -626,7 +626,7 @@ use std::collections::HashMap;
                 nd.c = self.add(tn);
                 return self.add(nd);
             }
-            let v = self.ident(sa_base::__INTERN_1145);
+            let v = self.ident(sa_base::__INTERN_1162);
             let mut nd = node(K_PATH, t.line, t.col);
             nd.s = format!("{}::{}", head, v);
             if self.at(sa_base::__INTERN_1655) && self.peek2().s == "<" {
@@ -730,10 +730,10 @@ use std::collections::HashMap;
                 return self.parse_lambda(false);
             }
             if t.kind == 1 {
-                if t.s == sa_base::__INTERN_110 || t.s == sa_base::__INTERN_80 {
+                if t.s == sa_base::__INTERN_124 || t.s == sa_base::__INTERN_93 {
                     self.bump();
                     let mut nd = node(K_BOOL, t.line, t.col);
-                    nd.n = if t.s == sa_base::__INTERN_110 { 1 } else { 0 };
+                    nd.n = if t.s == sa_base::__INTERN_124 { 1 } else { 0 };
                     return self.add(nd);
                 }
                 self.bump();

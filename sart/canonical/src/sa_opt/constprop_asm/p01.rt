@@ -244,8 +244,7 @@ use sa_base::syntax::*;
             Body::Rdtsc(dst) => vec![dst.clone()],
             Body::Cmpxchg { dst, ok, .. } => {
                 let mut v = vec![dst.clone()];
-                match ok {
-                    Some(o) => v.push(o.clone()),
+                match sa_base::syntax::name_opt_str(*ok) { Some(o) => v.push(String::from(o)),
                     None => {}
                 }
                 v
@@ -288,14 +287,14 @@ use sa_base::syntax::*;
     pub fn subst(consts: &Vec<(String, i64)>, replaced: &mut i64,
              removed_uses: &mut Vec<String>, v: &Value) -> Option<Value> {
         match v {
-            Value::Reg(r) => match const_lookup(consts, r) {
+            Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); match const_lookup(consts, r) {
                 Some(k) => {
                     *replaced += 1;
-                    removed_uses.push(r.clone());
+                    removed_uses.push(String::from(r));
                     Some(Value::Imm(k))
                 }
                 None => None,
-            },
+            } },
             _ => None,
         }
     }
@@ -303,7 +302,7 @@ use sa_base::syntax::*;
     pub fn lookup(consts: &Vec<(String, i64)>, v: &Value) -> Option<i64> {
         match v {
             Value::Imm(x) | Value::Imm_u(x) => Some(*x),
-            Value::Reg(r) => const_lookup(consts, r),
+            Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); const_lookup(consts, r) },
             _ => None,
         }
     }
@@ -493,9 +492,9 @@ use sa_base::syntax::*;
                         None => {}
                     }
                 }
-                Body::Op { dst, op, a, b, c, target_ty } => {
+                Body::Op { dst, op, a, b, c, target_ty: target_ty_code } => { let target_ty_owned = sa_base::syntax::prim_ty_of_code(*target_ty_code); let target_ty = &target_ty_owned;
                     let lhs_ty = match a {
-                        Value::Reg(r) => ty_lookup_idx(&ty_idx, ty_map, r),
+                        Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); ty_lookup_idx(&ty_idx, ty_map, r) },
                         _ => PrimType::I64,
                     };
                     let av = lookup(&consts, a);
@@ -526,18 +525,18 @@ use sa_base::syntax::*;
                                 Some(v) => {
                                     folded += 1;
                                     match a {
-                                        Value::Reg(r) =>
-                                            removed_uses.push(r.clone()),
+                                        Value::Reg(r__id) =>
+                                            { let r = sa_base::syntax::name_str(*r__id); removed_uses.push(String::from(r)) },
                                         _ => {}
                                     }
                                     match b {
-                                        Some(Value::Reg(r)) =>
-                                            removed_uses.push(r.clone()),
+                                        Some(Value::Reg(r__id)) =>
+                                            { let r = sa_base::syntax::name_str(*r__id); removed_uses.push(String::from(r)) },
                                         _ => {}
                                     }
                                     match c {
-                                        Some(Value::Reg(r)) =>
-                                            removed_uses.push(r.clone()),
+                                        Some(Value::Reg(r__id)) =>
+                                            { let r = sa_base::syntax::name_str(*r__id); removed_uses.push(String::from(r)) },
                                         _ => {}
                                     }
                                     record(single_regs, &single_set, &mut consts,
@@ -580,7 +579,7 @@ use sa_base::syntax::*;
                                     (Some(v), None) => Some(v.clone()),
                                     _ => None,
                                 },
-                                target_ty: *target_ty,
+                                target_ty: sa_base::syntax::prim_ty_code(target_ty),
                             });
                         }
                     }
@@ -629,22 +628,20 @@ use sa_base::syntax::*;
                     }
                 }
                 Body::Cmpxchg { dst, ok, base, offset, expected,
-                                new_value, ty, succ_ordering,
-                                fail_ordering } => {
+                                new_value, meta } => {
                     let se = subst(&consts, &mut replaced,
                                    &mut removed_uses, expected);
                     let sn = subst(&consts, &mut replaced,
                                    &mut removed_uses, new_value);
                     if se.is_some() || sn.is_some() {
                         new_body = Some(Body::Cmpxchg {
-                            dst: dst.clone(), ok: ok.clone(),
+                            dst: dst.clone(), ok: *ok,
                             base: base.clone(), offset: *offset,
                             expected: Box::new(match se { Some(v) => v,
                                                  None => (**expected).clone() }),
                             new_value: Box::new(match sn { Some(v) => v,
                                                   None => (**new_value).clone() }),
-                            ty: *ty, succ_ordering: *succ_ordering,
-                            fail_ordering: *fail_ordering,
+                            meta: *meta,
                         });
                     }
                 }
@@ -683,7 +680,7 @@ use sa_base::syntax::*;
                     let mut ai: usize = 0;
                     while ai < args.len() {
                         match &args[ai].aval {
-                            Value::Reg(r) => {
+                            Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); 
                                 if const_lookup(&consts, r).is_some() {
                                     any = true;
                                 }

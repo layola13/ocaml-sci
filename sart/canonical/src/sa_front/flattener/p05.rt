@@ -167,14 +167,14 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
             let rest_raw = match rest0 {
                 None => trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file),
                                  ln.lineno,
-                                 sa_base::__INTERN_1191),
+                                 sa_base::__INTERN_1205),
                 Some(r) => r,
             };
             let rest = trim(&rest_raw);
             if !util::starts_with(&rest, "of ")
                 && !util::starts_with(&rest, "of\t") {
                 trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
-                         sa_base::__INTERN_1191);
+                         sa_base::__INTERN_1205);
             }
             let byte_text = trim(&sub(&rest, 3, slen(&rest)));
             let count = match parse_int_token(&trim(&count_text)) {
@@ -186,14 +186,14 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
                 match parse_ocaml_int(&byte_text) {
                     Some(v) => v,
                     None => trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file),
-                                     ln.lineno, sa_base::__INTERN_1515),
+                                     ln.lineno, sa_base::__INTERN_1516),
                 }
             } else if util::starts_with(&byte_text, "\\x") {
                 let hex = sub(&byte_text, 2, slen(&byte_text));
                 match parse_ocaml_int(&concat2("0x", &hex)) {
                     Some(v) => v,
                     None => trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file),
-                                     ln.lineno, sa_base::__INTERN_1515),
+                                     ln.lineno, sa_base::__INTERN_1516),
                 }
             } else if slen(&byte_text) == 3
                 && byte_at(&byte_text, 0) == b'\''
@@ -203,7 +203,7 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
                 match parse_int_token(&byte_text) {
                     Some(v) => v,
                     None => trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file),
-                                     ln.lineno, sa_base::__INTERN_1515),
+                                     ln.lineno, sa_base::__INTERN_1516),
                 }
             };
             repeat_info = Some((count, byte));
@@ -386,12 +386,12 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
         let inner = sub(&t, 1, slen(&t) - 1);
         append_inst(ctx, ln, Body::Native(trim(&inner)),
                     &ln.text.clone());
-    } else if starts_word(&t, sa_base::__INTERN_1514)
+    } else if starts_word(&t, sa_base::__INTERN_1515)
         || starts_word(&t, sa_base::__INTERN_2274)
         || starts_word(&t, sa_base::__INTERN_2245)
         || starts_word(&t, sa_base::__INTERN_2244)
         || util::starts_with(&t, "handle fails=")
-        || starts_word(&t, sa_base::__INTERN_1198) {
+        || starts_word(&t, sa_base::__INTERN_1212) {
         let raw_words = util::split_on_char(b' ', &trim(&t));
         let mut words: Vec<String> = Vec::new();
         let mut wi: usize = 0;
@@ -474,20 +474,20 @@ pub fn rfind_byte(s: &str, c: u8) -> Option<i64> {
 pub fn classify_cap_line(ctx: &mut Ctx, ln: &Line, words: &Vec<String>) {
     let pred_op = |op: &str| {
         op == sa_base::__INTERN_2030 || op == sa_base::__INTERN_1874 || op == sa_base::__INTERN_2027 || op == sa_base::__INTERN_1943
-            || op == sa_base::__INTERN_1705 || op == sa_base::__INTERN_1877
+            || op == sa_base::__INTERN_1656 || op == sa_base::__INTERN_1877
     };
     let nw = words.len();
-    if nw == 4 && words[0] == sa_base::__INTERN_1514 && words[2] == sa_base::__INTERN_1708 {
+    if nw == 4 && words[0] == sa_base::__INTERN_1515 && words[2] == sa_base::__INTERN_1708 {
         append_inst(ctx, ln, Body::Assume_cap {
             cap: words[1].clone(), source: words[3].clone() },
             &ln.text.clone());
     } else if nw == 2 && words[0] == sa_base::__INTERN_2274 {
         append_inst(ctx, ln, Body::Assert_cap { cap: words[1].clone() },
                     &ln.text.clone());
-    } else if nw == 5 && words[0] == sa_base::__INTERN_1198 && words[3] == "line"
+    } else if nw == 5 && words[0] == sa_base::__INTERN_1212 && words[3] == "line"
         && util::is_ident(&words[1])
-        && (words[2] == sa_base::__INTERN_545 || words[2] == sa_base::__INTERN_395
-            || words[2] == "pred" || words[2] == sa_base::__INTERN_1519) {
+        && (words[2] == sa_base::__INTERN_570 || words[2] == sa_base::__INTERN_414
+            || words[2] == "pred" || words[2] == sa_base::__INTERN_1520) {
         match parse_int_token(&words[4]) {
             Some(v) if v > 0 && v <= 100000000 => {
                 append_inst(ctx, ln, Body::Register_contract {
@@ -526,7 +526,7 @@ pub fn classify_cap_line(ctx: &mut Ctx, ln: &Line, words: &Vec<String>) {
 pub fn pred_bound(ln: &Line, w: &str) -> Value {
     match parse_int_token(w) {
         Some(v) => Value::Imm(v),
-        None if util::is_ident(w) => Value::Reg(String::from(w)),
+        None if util::is_ident(w) => Value::Reg(sa_base::syntax::name_intern(w)),
         None => trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                          "predicate bound must be an integer or a register"),
     }
@@ -849,9 +849,9 @@ pub fn find_block_end(arr: &Vec<Line>, start: i64, opener: &str,
 pub fn eval_if_cond(ctx: &Ctx, tok0: &str, file: &str,
                     lineno: i64) -> bool {
     let tok = trim(tok0);
-    if tok == sa_base::__INTERN_110 {
+    if tok == sa_base::__INTERN_124 {
         true
-    } else if tok == sa_base::__INTERN_80 {
+    } else if tok == sa_base::__INTERN_93 {
         false
     } else if util::starts_with(&tok, "defined(")
         && util::ends_with(&tok, ")") {
