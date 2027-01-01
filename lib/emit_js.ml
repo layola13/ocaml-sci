@@ -29281,7 +29281,7 @@ const __sqlite_worker_HELPER = [
   "  let a = 0, b = 0, c = 0, payload = Buffer.alloc(0);",
   "  try {",
   "    if (m.op === 'open') {",
-  "      respPath = m.resp;",
+  "      respPath = Buffer.from(m.respB64, 'base64');",
   "      if (!DatabaseSync) { a = 38; }",
   "      else {",
   "        const path = Buffer.from(m.pathB64, 'base64');",
@@ -29322,11 +29322,13 @@ const __sqlite_worker_HELPER = [
   "    c = payload.length;",
   "  }",
   "  const head = Buffer.from(JSON.stringify({ a, b, c }) + '\\n');",
-  "  fs.writeFileSync(respPath + '.tmp', Buffer.concat([head, payload]));",
-  "  fs.renameSync(respPath + '.tmp', respPath);",
+  "  const tmpPath = Buffer.concat([respPath, Buffer.from('.tmp')]);",
+  "  fs.writeFileSync(tmpPath, Buffer.concat([head, payload]));",
+  "  fs.renameSync(tmpPath, respPath);",
   "}",
   "process.stdin.on('data', () => {",
-  "  const m = JSON.parse(fs.readFileSync(process.argv[1]).toString());",
+  "  const reqPath = Buffer.from(process.argv[1], 'base64');",
+  "  const m = JSON.parse(fs.readFileSync(reqPath).toString());",
   "  handle(m);",
   "});"
 ].join("\n");
@@ -29351,13 +29353,47 @@ function __sqlite_spawn(h) {
   const cp = process.getBuiltinModule
     ? process.getBuiltinModule("node:child_process") : null;
   const fs = process.getBuiltinModule("node:fs");
-  const os = process.getBuiltinModule("node:os");
-  if (!cp || !fs || !os) return false;
-  h.dir = fs.mkdtempSync(os.tmpdir() + "/sa-sqlite-");
-  h.resp = h.dir + "/resp";
-  h.req = h.dir + "/req";
+  if (!cp || !fs) return false;
+  /* js249: os.tmpdir() is a lossily decoded string, so a
+     non-UTF-8 TMPDIR named a nonexistent EF BF BD directory
+     and mkdtempSync threw ENOENT, open answering 38 where
+     the raw directory is perfectly usable; take the raw
+     TMPDIR/TMP/TEMP bytes via __env_lookup like __pipe
+     (js248) and create the 0700 engine directory ourselves
+     (mkdtempSync on a Buffer prefix still returns a lossy
+     string).  req/resp stay Buffers host-side and cross to
+     the worker base64, like the database path (js240).
+     A chosen directory that fails falls back to /tmp, like
+     __pipe; only both failing answers false. */
+  let tmpB = null;
+  for (const k of ["TMPDIR", "TMP", "TEMP"]) {
+    const v = __env_lookup(k);
+    if (v !== null && v !== "" && v.length !== 0) {
+      tmpB = typeof v === "string" ? __encoder.encode(v) : v;
+      break;
+    }
+  }
+  if (tmpB === null) tmpB = __encoder.encode("/tmp");
+  const isTmp = tmpB.length === 4 && tmpB[0] === 47
+    && tmpB[1] === 116 && tmpB[2] === 109 && tmpB[3] === 112;
+  const dirs = isTmp ? [tmpB] : [tmpB, __encoder.encode("/tmp")];
+  h.dir = null;
+  for (const dir of dirs) {
+    for (let attempt = 0; attempt < 8 && h.dir === null; attempt++) {
+      const cand = Buffer.concat([dir, __encoder.encode(
+        "/sa-sqlite-" + process.pid + "-"
+        + Math.floor(Math.random() * 0xffffffff).toString(16))]);
+      try { fs.mkdirSync(cand, { mode: 0o700 }); h.dir = cand; }
+      catch (e) { if (!e || e.code !== "EEXIST") break; }
+    }
+    if (h.dir !== null) break;
+  }
+  if (h.dir === null) return false;
+  h.resp = Buffer.concat([h.dir, __encoder.encode("/resp")]);
+  h.req = Buffer.concat([h.dir, __encoder.encode("/req")]);
   h.child = cp.spawn(process.execPath,
-    ["-e", __sqlite_worker_HELPER, h.req],
+    ["-e", __sqlite_worker_HELPER,
+     Buffer.from(h.req).toString("base64")],
     { stdio: ["pipe", "ignore", "ignore"] });
   h.child.unref();
   if (h.child.stdin) h.child.stdin.unref();
@@ -29421,7 +29457,9 @@ function __sqlite_open(pathPtr, pathLen, out) {
   try {
     if (!__sqlite_spawn(h)) return 38;
   } catch (e) { return 38; }
-  const r = __sqlite_rpc(h, { op: "open", pathB64, resp: h.resp },
+  const r = __sqlite_rpc(h, { op: "open", pathB64,
+                              respB64: Buffer.from(h.resp)
+                                .toString("base64") },
                          __sqlite_deadline());
   if (r === null) {
     __sqlite_kill(h);
