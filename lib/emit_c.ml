@@ -17653,6 +17653,60 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       | "sa_std_net_udp_join_multicast_v4"
         when n >= 0 ->
           Some ([], false)
+      (* segment218 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_net_udp_join_multicast_v6/
+         sa_std_net_udp_leave_multicast_v4/
+         sa_std_net_udp_leave_multicast_v6/
+         sa_std_net_udp_local_addr/
+         sa_std_net_udp_multicast_hops_v6/
+         sa_std_net_udp_multicast_if_v4/
+         sa_std_net_udp_multicast_if_v6/
+         sa_std_net_udp_multicast_loop_v4/
+         sa_std_net_udp_multicast_loop_v6/
+         sa_std_net_udp_multicast_ttl_v4
+         (10 names, residual order after
+         sa_std_net_udp_join_multicast_v4),
+         the segment164-217 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 7 single-helper value
+         arms + 3 empty-ref arms
+         (join_multicast_v6/leave_multicast_v4/
+         leave_multicast_v6, emit_core
+         unguarded constant), no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core. *)
+      | "sa_std_net_udp_join_multicast_v6"
+        when n >= 0 ->
+          Some ([], false)
+      | "sa_std_net_udp_leave_multicast_v4"
+        when n >= 0 ->
+          Some ([], false)
+      | "sa_std_net_udp_leave_multicast_v6"
+        when n >= 0 ->
+          Some ([], false)
+      | "sa_std_net_udp_local_addr"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_local_addr" ], false)
+      | "sa_std_net_udp_multicast_hops_v6"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false)
+      | "sa_std_net_udp_multicast_if_v4"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_udp_get_mif4" ], false)
+      | "sa_std_net_udp_multicast_if_v6"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_u32_arm" ], false)
+      | "sa_std_net_udp_multicast_loop_v4"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false)
+      | "sa_std_net_udp_multicast_loop_v6"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false)
+      | "sa_std_net_udp_multicast_ttl_v4"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false)
       | _ -> None
     in
     match arm with
