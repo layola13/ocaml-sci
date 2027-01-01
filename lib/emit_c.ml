@@ -17600,6 +17600,59 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       | "sa_std_net_tcp_stream_try_clone"
         when n >= 2 ->
           Some ([ "sa_cx_net_try_clone" ], false)
+      (* segment217 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_net_tcp_stream_ttl/
+         sa_std_net_tcp_stream_write_timeout/
+         sa_std_net_tcp_stream_write_vectored/
+         sa_std_net_to_socket_addr_list/
+         sa_std_net_udp_bind/
+         sa_std_net_udp_broadcast/
+         sa_std_net_udp_connect/
+         sa_std_net_udp_connect_addr/
+         sa_std_net_udp_from_raw_fd/
+         sa_std_net_udp_join_multicast_v4
+         (10 names, residual order after
+         sa_std_net_tcp_stream_try_clone),
+         the segment164-216 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 9 single-helper value
+         arms + 1 empty-ref arm
+         (join_multicast_v4, emit_core
+         unguarded constant), no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core. *)
+      | "sa_std_net_tcp_stream_ttl"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false)
+      | "sa_std_net_tcp_stream_write_timeout"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false)
+      | "sa_std_net_tcp_stream_write_vectored"
+        when n >= 4 ->
+          Some ([ "sa_cx_net_vectored" ], false)
+      | "sa_std_net_to_socket_addr_list"
+        when n >= 4 ->
+          Some ([ "sa_cx_net_to_addr_list" ], false)
+      | "sa_std_net_udp_bind"
+        when n >= 4 ->
+          Some ([ "sa_cx_net_udp_bind" ], false)
+      | "sa_std_net_udp_broadcast"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false)
+      | "sa_std_net_udp_connect"
+        when n >= 4 ->
+          Some ([ "sa_cx_net_udp_connect" ], false)
+      | "sa_std_net_udp_connect_addr"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_udp_connect_addr" ], false)
+      | "sa_std_net_udp_from_raw_fd"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_from_raw_fd" ], false)
+      | "sa_std_net_udp_join_multicast_v4"
+        when n >= 0 ->
+          Some ([], false)
       | _ -> None
     in
     match arm with
