@@ -17392,6 +17392,57 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
                 false)
       | "sa_std_net_tcp_listen" when n >= 5 ->
           Some ([ "sa_cx_net_listen" ], false)
+      (* segment213 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_net_tcp_listener_from_raw_fd/
+         sa_std_net_tcp_listener_local_addr/
+         sa_std_net_tcp_listener_only_v6/
+         sa_std_net_tcp_listener_set_nonblocking/
+         sa_std_net_tcp_listener_set_only_v6/
+         sa_std_net_tcp_listener_set_reuseaddr/
+         sa_std_net_tcp_listener_set_reuseport/
+         sa_std_net_tcp_listener_set_ttl/
+         sa_std_net_tcp_listener_take_error/
+         sa_std_net_tcp_listener_try_clone
+         (10 names, residual order after
+         sa_std_net_tcp_listen),
+         the segment164-212 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no empty ref, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core. *)
+      | "sa_std_net_tcp_listener_from_raw_fd"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_from_raw_fd" ], false)
+      | "sa_std_net_tcp_listener_local_addr"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_local_addr" ], false)
+      | "sa_std_net_tcp_listener_only_v6"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false)
+      | "sa_std_net_tcp_listener_set_nonblocking"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_set_nonblocking" ], false)
+      | "sa_std_net_tcp_listener_set_only_v6"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
+      | "sa_std_net_tcp_listener_set_reuseaddr"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
+      | "sa_std_net_tcp_listener_set_reuseport"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
+      | "sa_std_net_tcp_listener_set_ttl"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
+      | "sa_std_net_tcp_listener_take_error"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_take_error" ], false)
+      | "sa_std_net_tcp_listener_try_clone"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_try_clone" ], false)
       | _ -> None
     in
     match arm with
