@@ -17298,6 +17298,50 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_net_err_from_posix" ], false)
       | "sa_std_net_error_code_from_status" when n >= 1 ->
           Some ([ "sa_cx_net_err_from_status" ], false)
+      (* segment211 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_net_error_code_from_wsa_error/
+         sa_std_net_error_code_name/
+         sa_std_net_error_platform/
+         sa_std_net_hostname/
+         sa_std_net_ja3_hash/
+         sa_std_net_ja4_hash12/
+         sa_std_net_poll_wait/
+         sa_std_net_raw_socket/
+         sa_std_net_sha256_hex/
+         sa_std_net_socket_getsockopt
+         (10 names, residual order after
+         sa_std_net_error_code_from_status),
+         the segment164-210 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 9 single-helper value
+         arms + error_platform empty-ref
+         (emit_core returns constant "1"),
+         no conditional ref, no status (no
+         real sa_fr), arity guards mirror
+         emit_core. *)
+      | "sa_std_net_error_code_from_wsa_error"
+        when n >= 1 ->
+          Some ([ "sa_cx_net_err_from_wsa" ], false)
+      | "sa_std_net_error_code_name" when n >= 4 ->
+          Some ([ "sa_cx_net_err_name" ], false)
+      | "sa_std_net_error_platform" when n >= 0 ->
+          Some ([], false)
+      | "sa_std_net_hostname" when n >= 3 ->
+          Some ([ "sa_cx_net_hostname" ], false)
+      | "sa_std_net_ja3_hash" when n >= 5 ->
+          Some ([ "sa_cx_net_digest_hex" ], false)
+      | "sa_std_net_ja4_hash12" when n >= 5 ->
+          Some ([ "sa_cx_net_digest_hex" ], false)
+      | "sa_std_net_poll_wait" when n >= 6 ->
+          Some ([ "sa_cx_net_poll_wait" ], false)
+      | "sa_std_net_raw_socket" when n >= 4 ->
+          Some ([ "sa_cx_net_raw_socket" ], false)
+      | "sa_std_net_sha256_hex" when n >= 5 ->
+          Some ([ "sa_cx_net_digest_hex" ], false)
+      | "sa_std_net_socket_getsockopt" when n >= 6 ->
+          Some ([ "sa_cx_net_getsockopt" ], false)
       | _ -> None
     in
     match arm with
