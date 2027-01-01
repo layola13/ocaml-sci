@@ -16848,6 +16848,58 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_json_writer_end" ], false)
       | "sa_json_writer_field_bool" when n >= 4 ->
           Some ([ "sa_cx_json_writer_field" ], false)
+      (* segment201 (user release 2026-12-31 18:30):
+         merged small families
+         sa_json_writer_field_f64/
+         sa_json_writer_field_i64/
+         sa_json_writer_field_node/
+         sa_json_writer_field_null/
+         sa_json_writer_field_string/
+         sa_json_writer_finish/
+         sa_json_writer_finish_buffer/
+         sa_json_writer_free/
+         sa_json_writer_new/
+         sa_json_writer_object_field
+         (10 names, residual order after
+         sa_json_writer_field_bool), the
+         segment164-200 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 9 single-helper value
+         arms, no empty-ref, no status (no real
+         sa_fr), arity guards mirror emit_core;
+         sa_json_writer_field_f64 body is
+         float_p 3, so the arm also refs sa_f64
+         exactly when parameter 3 is not
+         F64/F32 (segment185 ee_emit / segment196
+         push_f64 / segment198 set_f64 shape:
+         without it the u64-param body calls an
+         undefined sa_f64, measured -86B) *)
+      | "sa_json_writer_field_f64" when n >= 4 ->
+          Some
+            ( ((match (List.nth s.params 3).pty with
+                | F64 | F32 -> []
+                | _ -> [ "sa_f64" ])
+               @ [ "sa_cx_json_writer_field" ]),
+              false )
+      | "sa_json_writer_field_i64" when n >= 4 ->
+          Some ([ "sa_cx_json_writer_field" ], false)
+      | "sa_json_writer_field_node" when n >= 4 ->
+          Some ([ "sa_cx_json_writer_field" ], false)
+      | "sa_json_writer_field_null" when n >= 3 ->
+          Some ([ "sa_cx_json_writer_field" ], false)
+      | "sa_json_writer_field_string" when n >= 5 ->
+          Some ([ "sa_cx_json_writer_field" ], false)
+      | "sa_json_writer_finish" when n >= 2 ->
+          Some ([ "sa_cx_json_writer_finish" ], false)
+      | "sa_json_writer_finish_buffer" when n >= 1 ->
+          Some ([ "sa_cx_json_writer_finish_buffer" ], false)
+      | "sa_json_writer_free" when n >= 1 ->
+          Some ([ "sa_cx_json_writer_free" ], false)
+      | "sa_json_writer_new" when n >= 6 ->
+          Some ([ "sa_cx_json_writer_new" ], false)
+      | "sa_json_writer_object_field" when n >= 3 ->
+          Some ([ "sa_cx_json_writer_object_field" ], false)
       | _ -> None
     in
     match arm with
