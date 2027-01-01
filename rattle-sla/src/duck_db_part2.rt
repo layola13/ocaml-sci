@@ -1,6 +1,6 @@
 // duck_db part 2 of 4: mechanical OCaml -> Rattle transcription
 // Source: lib/duck_db.ml lines 3000-5999 (of 11632).  See
-// duck_db_part1.rt header for conventions and TODO-RS debt.
+// duck_db_part1.rt header for conventions and the consolidated semantic-debt list.
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -5388,9 +5388,9 @@ pub fn batch_payload(ops: Vec<JournalOp>) -> String  {
     }
 }
 // ---- OCaml line 5965 ----
-// OCaml: exception Corrupt of string -- carried as OcamlExn::Corrupt(String), raised via panic prefix (TODO-RS BEAR Q1)
+// OCaml: exception Corrupt of string -- carried as OcamlExn::Corrupt(String), raised via panic prefix (Q1)
 // ---- OCaml line 5966 ----
-// OCaml: exception Unsupported of string -- carried as OcamlExn::Unsupported(String), raised via panic prefix (TODO-RS BEAR Q1)
+// OCaml: exception Unsupported of string -- carried as OcamlExn::Unsupported(String), raised via panic prefix (Q1)
 //  Cursor over one payload / v1 body.
 // ---- OCaml line 5969 ----
 pub type Cursor = Rc<RefCell<CursorInner>>;

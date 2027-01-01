@@ -2,7 +2,7 @@
 // Source: lib/sla/sla_lower.ml lines 18925-25387 (of 49999), epoch115 base be3568e.
 // Conventions: int=i64, string=String, Hashtbl=HashMap, Buffer=String,
 // ref=Box (deref *r, assign *r = v), list=Vec, Printf.sprintf=format!,
-// exception try/with=catch_unwind shape (see TODO-RS), record literal
+// exception try/with=catch_unwind shape (Q1 debt, see below), record literal
 // struct name taken from context in fix phase. F8 fix phase: type
 // names PascalCase aligned with sla_ast.rt (Ctx/Ty/Expr/Operand/...),
 // param/return types from OCaml inferred interface (ocamlc -i on
@@ -2062,7 +2062,7 @@ pub fn dc_helper_enabled() -> bool { *DC_HELPER_ENABLED_CELL.get_or_init(|| { ma
 pub static DC_HELPER_MIN_COST_CELL: OnceLock<i64> = OnceLock::new();
 pub fn dc_helper_min_cost() -> i64 { *DC_HELPER_MIN_COST_CELL.get_or_init(|| { match std::env::var("SLA_DC_HELPER_MIN_COST".to_string()).ok() {
     Some(s) => {
-        (/* TODO-RS: try/with exception semantics via catch_unwind (OCaml line 20390) */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        (/* Q1@20390 */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             s.parse::<i64>().unwrap()
         })) {
             Ok(__v) => __v,
@@ -5096,7 +5096,7 @@ pub fn lower_arg(packed: Option<Box<bool>>, stable_return: Option<bool>, ctx: &m
                             }
                         }))(); ((|| {
                             ctx.stable_pack_home = saved_stable
-                        }))(); __r } /* TODO-RS: Fun.protect finally-on-exception (OCaml line 22668) */;
+                        }))(); __r } /* Q1:protect@22668 */;
                         let ((ptr, len)) = if eelem != (*elem).clone() && sla_error::is_rattle_compat() && (match (eelem.clone(), (*elem).clone()) {
                             (Prim(a), Prim(b)) => {
                                 is_integer_ty(a) && is_integer_ty(b)

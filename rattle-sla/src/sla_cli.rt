@@ -57,7 +57,7 @@ fn list_append<T: Clone + Drop>(a: &[T], b: &[T]) -> Vec<T> {
 // the host allows; see the notes at each implementation.
 use crate::sla_ast::*;
 
-// TODO-RS: exception -> panic/Result choice (sla_cli.ml:35)
+// TODO-RS Q1: exception -> panic/Result choice (sla_cli.ml:35); panic_any payload, catch side pending BEAR Q1
 #[derive(Clone, Drop, Debug)]
 pub struct Unsupported(pub String);
 

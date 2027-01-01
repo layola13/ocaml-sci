@@ -40,14 +40,14 @@ pub fn load_path(
         // OCaml: open_in_bin path; Util.read_channel_capped ic path;
         // close_in ic; Sab.decode s
         panic!(
-            "TODO-RS compile.ml:3-7: Sab.decode / Util.read_channel_capped not in crate (path {})",
+            "unimplemented compile.ml:3-7: Sab.decode / Util.read_channel_capped not in crate (path {})",
             path
         );
     } else {
         // OCaml: Flattener.parse_file ~extra_paths ?contents
         // ?root_lines path
         panic!(
-            "TODO-RS compile.ml:9: Flattener.parse_file not in crate (path {})",
+            "unimplemented compile.ml:9: Flattener.parse_file not in crate (path {})",
             path
         );
     }
@@ -58,7 +58,7 @@ pub fn load_source(filename: &str, source: &str) -> Module {
     // OCaml: Flattener.parse_string ~filename source
     let _ = source;
     panic!(
-        "TODO-RS compile.ml:11-13: Flattener.parse_string not in crate (filename {})",
+        "unimplemented compile.ml:11-13: Flattener.parse_string not in crate (filename {})",
         filename
     );
 }
@@ -66,7 +66,7 @@ pub fn load_source(filename: &str, source: &str) -> Module {
 // verify m = Referee.verify m   (returns gas count)
 pub fn verify(m: &Module) -> i64 {
     let _ = m;
-    panic!("TODO-RS compile.ml:15: Referee.verify not in crate");
+    panic!("unimplemented compile.ml:15: Referee.verify not in crate");
 }
 
 // Referee.default_fn_size_warn / default_fn_size_limit

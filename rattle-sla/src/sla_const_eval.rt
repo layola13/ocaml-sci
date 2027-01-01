@@ -60,11 +60,11 @@ pub enum Value {
     VUnit,
 }
 
-// TODO-RS: exception -> panic/Result choice (sla_const_eval.ml:42)
+// TODO-RS Q1: exception -> panic/Result choice (sla_const_eval.ml:42-43, both payload structs); panic_any, catch side pending BEAR Q1
 #[derive(Clone, Drop, Debug)]
 pub struct Not_const(pub String);
 
-// TODO-RS: exception -> panic/Result choice (sla_const_eval.ml:43)
+// Q1: see Not_const marker above (sla_const_eval.ml:43)
 #[derive(Clone, Drop, Debug)]
 pub struct Const_error(pub crate::sla_error::Span, pub String);
 

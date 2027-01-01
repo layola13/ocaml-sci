@@ -1,6 +1,6 @@
 // duck_db part 3 of 4: mechanical OCaml -> Rattle transcription
 // Source: lib/duck_db.ml lines 6000-8999 (of 11632).  See
-// duck_db_part1.rt header for conventions and TODO-RS debt.
+// duck_db_part1.rt header for conventions and the consolidated semantic-debt list.
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -1629,7 +1629,7 @@ pub fn materialize_impl(t: Table) -> Result<(), String>  {
                             Ok(__v) => __v, Err(__e) => panic!("Failure: {:?}", __e),
                         }
                     }
-                    /* TODO-RS: Fun.protect exception identity, BEAR Q1 */
+                    /* Q1:protect */
                 }
             })
             {
@@ -1643,7 +1643,7 @@ pub fn materialize_impl(t: Table) -> Result<(), String>  {
                     _ => panic!("Failure: unhandled exception {:?}", __exc),
                 }
             }
-            /* TODO-RS: OCaml line 6584 exception via catch_unwind, BEAR Q1 */
+            /* Q1@6584 */
         },
     }
 }
@@ -2780,7 +2780,7 @@ pub fn bulk_fill_arena(db: Db, path: String, frame_offset: i64, si: SortedIndex)
                                     _ => panic!("Failure: unhandled exception {:?}", __exc),
                                 }
                             }
-                            /* TODO-RS: OCaml line 7142 exception via catch_unwind, BEAR Q1 */
+                            /* Q1@7142 */
                         }
                     }
                 }
@@ -3908,7 +3908,7 @@ pub fn probe_compare_i(si: SortedIndex, blk: SortedBlock, key: Value, view: Bloc
                                                 _ => panic!("Failure: unhandled exception {:?}", __exc),
                                             }
                                         }
-                                        /* TODO-RS: OCaml line 7737 exception via catch_unwind, BEAR Q1 */  {
+                                        /* Q1@7737 */  {
                                             Some(d) =>  {
                                                 if ((((((((first.clone()) >= (-2305843009213693952))) && (((first.clone()) < (2305843009213693952))))) && (((wanted.clone()) >= (-4611686018427387904))))) && (((wanted.clone()) < (4611686018427387904))))  {
                                                     ocaml_compare((((first.clone())) + (d.clone())), (wanted.clone()))
@@ -5384,7 +5384,7 @@ pub fn index_cache(db: Db, ki: KeyIndex, t: Table, col: i64) -> Result<Hashtbl<V
                     _ => panic!("Failure: unhandled exception {:?}", __exc),
                 }
             }
-            /* TODO-RS: OCaml line 8173 exception via catch_unwind, BEAR Q1 */
+            /* Q1@8173 */
         },
     }
 }
@@ -5768,7 +5768,7 @@ pub fn prefetch_index(db: Db, table: String, column: String) -> Result<i64, Stri
                             _ => panic!("Failure: unhandled exception {:?}", __exc),
                         }
                     }
-                    /* TODO-RS: OCaml line 8747 exception via catch_unwind, BEAR Q1 */
+                    /* Q1@8747 */
                 },
                 _ =>  {
                     Ok(0)
@@ -5848,7 +5848,7 @@ pub fn index_entries_meta_for_key(want_meta: bool, db: Db, ki: KeyIndex, t: Tabl
                                 _ => panic!("Failure: unhandled exception {:?}", __exc),
                             }
                         }
-                        /* TODO-RS: OCaml line 8802 exception via catch_unwind, BEAR Q1 */
+                        /* Q1@8802 */
                     },
                     _ =>  {
                         (from_cache.clone())(())
@@ -6105,7 +6105,7 @@ pub fn batch_index_entries(want_meta: bool, db: Db, ki: KeyIndex, t: Table, col:
                     _ => panic!("Failure: unhandled exception {:?}", __exc),
                 }
             }
-            /* TODO-RS: OCaml line 8897 exception via catch_unwind, BEAR Q1 */
+            /* Q1@8897 */
         },
         _ =>  {
             None
@@ -6205,7 +6205,7 @@ pub fn batch_probe_emit(db: Db, ki: KeyIndex, t: Table, keys_arr: Vec<Value>, em
                     _ => panic!("Failure: unhandled exception {:?}", __exc),
                 }
             }
-            /* TODO-RS: OCaml line 8970 exception via catch_unwind, BEAR Q1 */
+            /* Q1@8970 */
         },
         _ =>  {
             None

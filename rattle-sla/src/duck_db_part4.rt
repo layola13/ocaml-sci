@@ -1,6 +1,6 @@
 // duck_db part 4 of 4: mechanical OCaml -> Rattle transcription
 // Source: lib/duck_db.ml lines 9000-11632 (of 11632).  See
-// duck_db_part1.rt header for conventions and TODO-RS debt.
+// duck_db_part1.rt header for conventions and the consolidated semantic-debt list.
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -1249,7 +1249,7 @@ pub fn lookup_by(db: Db, table: String, column: String, key: Value) -> Result<Ve
                                     _ => panic!("Failure: unhandled exception {:?}", __exc),
                                 }
                             }
-                            /* TODO-RS: OCaml line 9702 exception via catch_unwind, BEAR Q1 */  {
+                            /* Q1@9702 */  {
                                 Err(__payload) =>  {
                                     {
                                         let e = Err(__payload.clone());
@@ -1275,7 +1275,7 @@ pub fn lookup_by(db: Db, table: String, column: String, key: Value) -> Result<Ve
                                                 _ => panic!("Failure: unhandled exception {:?}", __exc),
                                             }
                                         }
-                                        /* TODO-RS: OCaml line 9715 exception via catch_unwind, BEAR Q1 */
+                                        /* Q1@9715 */
                                     })
                                 },
                             }
@@ -1444,7 +1444,7 @@ pub fn lookup_meta_entries(db: Db, t: Table, table: String, col: i64, ki: Option
                         _ => panic!("Failure: unhandled exception {:?}", __exc),
                     }
                 }
-                /* TODO-RS: OCaml line 9820 exception via catch_unwind, BEAR Q1 */
+                /* Q1@9820 */
             })
         },
     }
@@ -1827,7 +1827,7 @@ pub fn lookup_many_meta_by(db: Db, table: String, column: String, keys: Vec<Valu
                                                     _ => panic!("Failure: unhandled exception {:?}", __exc),
                                                 }
                                             }
-                                            /* TODO-RS: OCaml line 9956 exception via catch_unwind, BEAR Q1 */
+                                            /* Q1@9956 */
                                         },
                                         None =>  {
                                             {
@@ -2448,7 +2448,7 @@ pub fn lookup_many_by(db: Db, table: String, column: String, keys: Vec<Value>) -
                                                                     _ => panic!("Failure: unhandled exception {:?}", __exc),
                                                                 }
                                                             }
-                                                            /* TODO-RS: OCaml line 10254 exception via catch_unwind, BEAR Q1 */
+                                                            /* Q1@10254 */
                                                         }
                                                     }
                                                 }
@@ -2737,7 +2737,7 @@ pub fn keyed_prepare(db: Db, table: String, key_column: String, validate_fk: boo
                                                 _ => panic!("Failure: unhandled exception {:?}", __exc),
                                             }
                                         }
-                                        /* TODO-RS: OCaml line 10397 exception via catch_unwind, BEAR Q1 */
+                                        /* Q1@10397 */
                                     }
                                 }
                             }
@@ -3884,7 +3884,7 @@ pub fn sync_rows_gen(db: Db, table: String, key_column: String, candidates: Vec<
                                                     _ => panic!("Failure: unhandled exception {:?}", __exc),
                                                 }
                                             }
-                                            /* TODO-RS: OCaml line 10975 exception via catch_unwind, BEAR Q1 */
+                                            /* Q1@10975 */
                                         },
                                     }
                                 }
@@ -4032,7 +4032,7 @@ pub fn write_atomic(path: String, data: String) -> Result<(), String>  {
                             Ok(__v) => __v, Err(__e) => panic!("Failure: {:?}", __e),
                         }
                     }
-                    /* TODO-RS: Fun.protect exception identity, BEAR Q1 */;
+                    /* Q1:protect */;
                     unix_rename(tmp.clone(), path.clone());
                     match ocaml_try(||  {
                         unix_chmod(path.clone(), 0o600)
@@ -4045,7 +4045,7 @@ pub fn write_atomic(path: String, data: String) -> Result<(), String>  {
                             _ => panic!("Failure: unhandled exception {:?}", __exc),
                         }
                     }
-                    /* TODO-RS: OCaml line 11147 exception via catch_unwind, BEAR Q1 */;
+                    /* Q1@11147 */;
                     Ok(())
                 }
             }
@@ -4065,7 +4065,7 @@ pub fn write_atomic(path: String, data: String) -> Result<(), String>  {
                                 _ => panic!("Failure: unhandled exception {:?}", __exc),
                             }
                         }
-                        /* TODO-RS: OCaml line 11151 exception via catch_unwind, BEAR Q1 */;
+                        /* Q1@11151 */;
                         Err(unix_error_message(&(e.clone())))
                     }
                 },
@@ -4082,14 +4082,14 @@ pub fn write_atomic(path: String, data: String) -> Result<(), String>  {
                                 _ => panic!("Failure: unhandled exception {:?}", __exc),
                             }
                         }
-                        /* TODO-RS: OCaml line 11154 exception via catch_unwind, BEAR Q1 */;
+                        /* Q1@11154 */;
                         Err(msg.clone())
                     }
                 },
                 _ => panic!("Failure: unhandled exception {:?}", __exc),
             }
         }
-        /* TODO-RS: OCaml line 11137 exception via catch_unwind, BEAR Q1 */
+        /* Q1@11137 */
     }
 }
 // ---- OCaml line 11157 ----
@@ -4139,7 +4139,7 @@ pub fn save_snapshot(db: Db, path: String) -> Result<(), String>  {
                                     Ok(__v) => __v, Err(__e) => panic!("Failure: {:?}", __e),
                                 }
                             }
-                            /* TODO-RS: Fun.protect exception identity, BEAR Q1 */;
+                            /* Q1:protect */;
                             unix_rename(tmp.clone(), path.clone());
                             match ocaml_try(||  {
                                 unix_chmod(path.clone(), 0o600)
@@ -4152,7 +4152,7 @@ pub fn save_snapshot(db: Db, path: String) -> Result<(), String>  {
                                     _ => panic!("Failure: unhandled exception {:?}", __exc),
                                 }
                             }
-                            /* TODO-RS: OCaml line 11185 exception via catch_unwind, BEAR Q1 */;
+                            /* Q1@11185 */;
                             clear_journal(db.clone());
                             {
                                 let __v = 0;
@@ -4172,7 +4172,7 @@ pub fn save_snapshot(db: Db, path: String) -> Result<(), String>  {
                                                 _ => panic!("Failure: unhandled exception {:?}", __exc),
                                             }
                                         }
-                                        /* TODO-RS: OCaml line 11192 exception via catch_unwind, BEAR Q1 */;
+                                        /* Q1@11192 */;
                                         {
                                             let __v = None;
                                             (db.clone()).borrow_mut().snap_fd = __v;
@@ -4281,7 +4281,7 @@ pub fn save_snapshot(db: Db, path: String) -> Result<(), String>  {
                                 _ => panic!("Failure: unhandled exception {:?}", __exc),
                             }
                         }
-                        /* TODO-RS: OCaml line 11227 exception via catch_unwind, BEAR Q1 */;
+                        /* Q1@11227 */;
                         Err(format!("{}{}", "save: ".to_string(), unix_error_message(&(e.clone()))))
                     }
                 },
@@ -4298,7 +4298,7 @@ pub fn save_snapshot(db: Db, path: String) -> Result<(), String>  {
                                 _ => panic!("Failure: unhandled exception {:?}", __exc),
                             }
                         }
-                        /* TODO-RS: OCaml line 11230 exception via catch_unwind, BEAR Q1 */;
+                        /* Q1@11230 */;
                         Err(format!("{}{}", "save: ".to_string(), msg.clone()))
                     }
                 },
@@ -4315,14 +4315,14 @@ pub fn save_snapshot(db: Db, path: String) -> Result<(), String>  {
                                 _ => panic!("Failure: unhandled exception {:?}", __exc),
                             }
                         }
-                        /* TODO-RS: OCaml line 11233 exception via catch_unwind, BEAR Q1 */;
+                        /* Q1@11233 */;
                         Err(msg.clone())
                     }
                 },
                 _ => panic!("Failure: unhandled exception {:?}", __exc),
             }
         }
-        /* TODO-RS: OCaml line 11159 exception via catch_unwind, BEAR Q1 */
+        /* Q1@11159 */
     }
 }
 //  phase 28: stream frames; segment/index payloads
@@ -4397,7 +4397,7 @@ pub fn save_append(db: Db, path: String) -> Result<(), String>  {
                             Ok(__v) => __v, Err(__e) => panic!("Failure: {:?}", __e),
                         }
                     }
-                    /* TODO-RS: Fun.protect exception identity, BEAR Q1 */;
+                    /* Q1:protect */;
                     {
                         let __v = (((db.clone()).borrow().journal_base_frames.clone()) + (list_length(&((db.clone()).borrow().journal.clone()))));
                         (db.clone()).borrow_mut().journal_base_frames = __v;
@@ -4426,7 +4426,7 @@ pub fn save_append(db: Db, path: String) -> Result<(), String>  {
                 _ => panic!("Failure: unhandled exception {:?}", __exc),
             }
         }
-        /* TODO-RS: OCaml line 11257 exception via catch_unwind, BEAR Q1 */
+        /* Q1@11257 */
     }
 }
 //  Phase 36: the whole save is one frame (see
@@ -4491,7 +4491,7 @@ pub fn save(db: Db, path: String) -> Result<(), String>  {
                 _ => panic!("Failure: unhandled exception {:?}", __exc),
             }
         }
-        /* TODO-RS: OCaml line 11311 exception via catch_unwind, BEAR Q1 */  {
+        /* Q1@11311 */  {
             Some(st) =>  {
                 (((((st.clone()).st_size.clone()) == ((db.clone()).borrow().base_len.clone()))) || ((((db.clone()).borrow().base_torn.clone()) && ((((st.clone()).st_size.clone()) > ((db.clone()).borrow().base_len.clone()))))))
             },
@@ -4522,7 +4522,7 @@ pub fn save(db: Db, path: String) -> Result<(), String>  {
                                     _ => panic!("Failure: unhandled exception {:?}", __exc),
                                 }
                             }
-                            /* TODO-RS: OCaml line 11336 exception via catch_unwind, BEAR Q1 */
+                            /* Q1@11336 */
                         }
                     }
                 }
@@ -4872,7 +4872,7 @@ pub fn load(path: String) -> Result<Db, String>  {
                                         Ok(__v) => __v, Err(__e) => panic!("Failure: {:?}", __e),
                                     }
                                 }
-                                /* TODO-RS: Fun.protect exception identity, BEAR Q1 */;
+                                /* Q1:protect */;
                                 if (((db.clone()).borrow().schema_version.clone()) < (current_schema_version()))  {
                                     {
                                         let data = read_whole_file(path.clone());
@@ -4940,7 +4940,7 @@ pub fn load(path: String) -> Result<Db, String>  {
             _ => panic!("Failure: unhandled exception {:?}", __exc),
         }
     }
-    /* TODO-RS: OCaml line 11554 exception via catch_unwind, BEAR Q1 */
+    /* Q1@11554 */
 }
 //  migration keeps the original bytes as rollback copy;
 //            read them only on this rare path
@@ -4979,7 +4979,7 @@ pub fn upsert_changed_rows(db: Db, table: String, key_column: String, rows: Vec<
     }
 }
 // Module-init hook installation (OCaml top-level let () = ...),
-// run once from open_db/load.  TODO-RS: OCaml installs hooks at
+// run once from open_db/load.  NOTE(debt, part1 header): OCaml installs hooks at
 // module load; any entry point other than open_db/load that
 // touches lazy tables before duck_init would see default hooks.
 pub fn duck_init()  {

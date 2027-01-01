@@ -2,7 +2,7 @@
 // Source: lib/sla/sla_lower.ml lines 31314-37998 (of 49999), epoch115 base be3568e.
 // Conventions: int=i64, string=String, Hashtbl=HashMap, Buffer=String,
 // ref=Box (deref *r, assign *r = v), list=Vec, Printf.sprintf=format!,
-// exception try/with=catch_unwind shape (see TODO-RS), record literal
+// exception try/with=catch_unwind shape (Q1 debt, see below), record literal
 // struct name taken from context in fix phase. F8 fix phase: type
 // names PascalCase aligned with sla_ast.rt (Ctx/Ty/Expr/Operand/...),
 // param/return types from OCaml inferred interface (ocamlc -i on
@@ -4865,7 +4865,7 @@ let (env_prime, _) = lower_stmt(ctx, env, &Stmt { sdesc: Let(tmp, Some(declared)
                 { let mut v = vec![(tmp, (slot, declared, true))]; v.extend(env.clone()); v }
             }
         };
-        (/* TODO-RS: try/with exception semantics via catch_unwind (OCaml line 35435) */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        (/* Q1@35435 */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             { let _ = (lower_stmt(ctx, &env, &expansion)); }
         })) {
             Ok(__v) => __v,

@@ -1,0 +1,8 @@
+// interp shim: lib/interp.ml (34,201 lines) transcribed batch 4
+// into interp_part1-4 (top-level segments) + interp_exec
+// (exec/call_builtin mutual group + run_module tail).
+pub use crate::interp_part1::*;
+pub use crate::interp_part2::*;
+pub use crate::interp_part3::*;
+pub use crate::interp_part4::*;
+pub use crate::interp_exec::*;

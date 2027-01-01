@@ -1,0 +1,3568 @@
+// interp part 4 of 8: mechanical OCaml -> Rattle transcription
+// Source: lib/interp.ml lines 11411-13783 (of 34201), epoch115 base.
+// Segment: net resolve/connect, proc spawn/wait, pty spawn,
+// sa_cookie value+jar layers, sa_regex compile/exec/replace/split,
+// json stream token scanners, tls PEM validation.  (exec follows
+// in a later part.)
+// Conventions (duck_db_part1 header): int/int64=i64, char=i64 byte
+// code, string=String (byte semantics via p4_* helpers, lossy --
+// TODO-RS BEAR Q8), list/array=Vec, ref=Rc<RefCell> (OcamlRef),
+// Hashtbl=Rc<RefCell<HashMap<K,Vec<V>>>> (binding stack),
+// Buffer=Rc<RefCell<String>>, Bytes=Rc<RefCell<Vec<u8>>> (BytesT),
+// mutable/identity records=Rc<RefCell<Inner>> (Interp/Cookie/
+// CookieJar/ProcSt/PtySt field access via borrow()/borrow_mut()),
+// labelled/optional params positional (optional = Option<T>),
+// top-level constants = accessor fns, exceptions = panic with
+// "Runtime_error: "/"Panic_exn: "/"Failure: "/"Invalid_argument: "/
+// "Unix_error: "/"Rx_compile_error" prefix + ocaml_try catch
+// (TODO-RS BEAR Q1).  Type names snake->PascalCase (NetAddr,
+// ProcSt, PtySt, Cookie, JarEntry, CookieJar, RxAst, RxInst,
+// RxProg, CkUrl, ProcOpts); variant/field/function names as OCaml.
+// Cross-part names used directly, not redefined: Interp/NetAddr/
+// ProcSt/PtySt/Cookie/JarEntry/CookieJar/RxAst/RxInst/RxProg/
+// Tvalue/OcamlRef/Hashtbl/BufferT/BytesT/Fd/UnixSockaddr/
+// UnixProcessStatus/OcamlExn/ocaml_try, parse_ipv4_ascii/
+// parse_ipv6_ascii/parse_scope_zone/format_ipv6_bytes/decode_ptr/
+// mem_load/mem_store/to_int64/bytes_of_ptr/null_ptr/fs_err_code/
+// fs_read_into/find_sub/unix_stdin_fd, pty_* C-stub externals,
+// sys_sig* accessors.
+// Unix.* mapped duck_db-style to unix_* helpers where std covers
+// it (getaddrinfo via ToSocketAddrs, connect timeout via
+// TcpStream::connect_timeout, close/read/write via File);
+// fork/execvpe/waitpid/pipe/dup2/setsid/setuid/setgid/setgroups/
+// chroot/ptmx ioctls have no std equivalent: the branch structure
+// is transcribed in full and the leaf call is a loud
+// panic!("TODO-RS: ...") -- never a dropped branch or fake success.
+// Semantic debt (TODO-RS): byte strings in String are lossy
+// (na_ip packed bytes, cookie/regex payloads; BEAR Q8), exception
+// mechanism (BEAR Q1), Unix process/pty leaf calls unmapped
+// (above), Unix.sockaddr carried as UnixSockaddr text form,
+// signal numbers via sys_sig* accessors, physical equality
+// approximated by ==, Buffer/Bytes identity via Rc<RefCell>.
+// Local helpers carry the p4_ prefix to avoid colliding with the
+// part1 prelude names owned by the coordinator's assembly.
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::rc::Rc;
+use crate::syntax::*;
+use crate::sa_types::*;
+use crate::interp_part1::*;
+use crate::interp_exec::*;
+use crate::interp_part1::{Tvalue::*, UnixProcessStatus::*,
+    RxAst::*, RxInst::*};
+use crate::interp_part2::*;
+use crate::interp_part3::*;
+
+// ---- local byte-string helpers (OCaml String/Char, lossy) ----
+pub fn p4_len(s: &String) -> i64 { s.len() as i64 }
+pub fn p4_byte(s: &String, i: i64) -> i64 {
+    if i < 0 || i >= s.len() as i64 { panic!("Invalid_argument: index out of bounds"); }
+    s.as_bytes()[i as usize] as i64
+}
+pub fn p4_sub(s: &String, start: i64, len: i64) -> String {
+    let b = s.as_bytes();
+    if start < 0 || len < 0 || start + len > b.len() as i64 {
+        panic!("Invalid_argument: String.sub");
+    }
+    String::from_utf8_lossy(&b[start as usize..(start + len) as usize]).into_owned()
+}
+pub fn p4_chr(n: i64) -> String {
+    // OCaml Char.chr byte; >=128 lossy in String (TODO-RS BEAR Q8).
+    if n < 0 || n > 255 { panic!("Invalid_argument: Char.chr"); }
+    String::from_utf8_lossy(&[n as u8]).into_owned()
+}
+pub fn p4_make(n: i64, c: i64) -> String {
+    String::from_utf8_lossy(&vec![c as u8; n as usize]).into_owned()
+}
+pub fn p4_index_opt(s: &String, c: i64) -> Option<i64> {
+    s.as_bytes().iter().position(|&b| b as i64 == c).map(|i| i as i64)
+}
+pub fn p4_lower(s: &String) -> String { s.to_ascii_lowercase() }
+pub fn p4_upper(s: &String) -> String { s.to_ascii_uppercase() }
+pub fn p4_trim(s: &String) -> String { s.trim().to_string() }
+pub fn p4_split_char(sep: i64, s: &String) -> Vec<String> {
+    // OCaml String.split_on_char: empty fields kept.
+    let mut out: Vec<String> = Vec::new();
+    let mut start = 0i64;
+    for i in 0..p4_len(s) {
+        if p4_byte(s, i) == sep {
+            out.push(p4_sub(s, start, i - start));
+            start = i + 1;
+        }
+    }
+    out.push(p4_sub(s, start, p4_len(s) - start));
+    out
+}
+pub fn p4_ht_find_opt<K: Eq + std::hash::Hash + Clone + Drop, V: Clone + Drop>(
+    t: &Hashtbl<K, V>, k: &K) -> Option<V> {
+    t.borrow().get(k).and_then(|vs| vs.last().cloned())
+}
+pub fn p4_ht_replace<K: Eq + std::hash::Hash + Drop, V: Drop>(
+    t: &Hashtbl<K, V>, k: K, v: V) {
+    t.borrow_mut().insert(k, vec![v]);
+}
+pub fn p4_buf_create(_n: i64) -> BufferT { Rc::new(RefCell::new(String::new())) }
+pub fn p4_buf_add_string(b: &BufferT, s: &String) { b.borrow_mut().push_str(s); }
+pub fn p4_buf_add_char(b: &BufferT, c: i64) {
+    let s = p4_chr(c);
+    b.borrow_mut().push_str(&s);
+}
+pub fn p4_buf_contents(b: &BufferT) -> String { b.borrow().clone() }
+pub fn p4_buf_length(b: &BufferT) -> i64 { b.borrow().len() as i64 }
+pub fn p4_bytes_create(n: i64) -> BytesT {
+    Rc::new(RefCell::new(vec![0u8; n as usize]))
+}
+pub fn p4_bytes_get(b: &BytesT, i: i64) -> i64 { b.borrow()[i as usize] as i64 }
+pub fn p4_bytes_set(b: &BytesT, i: i64, c: i64) {
+    b.borrow_mut()[i as usize] = c as u8;
+}
+pub fn p4_bytes_length(b: &BytesT) -> i64 { b.borrow().len() as i64 }
+pub fn p4_bytes_to_string(b: &BytesT) -> String {
+    String::from_utf8_lossy(&b.borrow()).into_owned()
+}
+pub fn p4_bytes_of_string(s: &String) -> BytesT {
+    Rc::new(RefCell::new(s.as_bytes().to_vec()))
+}
+pub fn p4_bytes_sub_string(b: &BytesT, off: i64, len: i64) -> String {
+    let v = b.borrow();
+    String::from_utf8_lossy(&v[off as usize..(off + len) as usize]).into_owned()
+}
+pub fn p4_list_rev<T: Clone + Drop>(xs: &Vec<T>) -> Vec<T> {
+    xs.iter().rev().cloned().collect()
+}
+pub fn p4_assoc_opt<K: PartialEq + Clone + Drop, V: Clone + Drop>(
+    k: &K, xs: &Vec<(K, V)>) -> Option<V> {
+    xs.iter().find(|(kk, _)| kk == k).map(|(_, v)| v.clone())
+}
+pub fn p4_int_of_string_opt(s: &String) -> Option<i64> {
+    // OCaml int_of_string_opt (decimal/hex/oct/bin/underscore forms
+    // approximated by plain decimal + 0x; TODO-RS).
+    let t = s.trim();
+    if let Some(h) = t.strip_prefix("0x") {
+        i64::from_str_radix(&h.replace('_', ""), 16).ok()
+    } else {
+        t.replace('_', "").parse::<i64>().ok()
+    }
+}
+
+// ---- Unix leaf mapping (duck_db precedent) ----
+// Unix.getaddrinfo host port [] -> numeric/text addresses, first
+// result used by callers.  Returns (is_v6, packed-or-text, sa).
+pub fn p4_unix_getaddrinfo(host: String, port: i64) -> Vec<UnixSockaddr> {
+    use std::net::ToSocketAddrs;
+    let text = if host.contains(':') && !host.starts_with('[') {
+        format!("[{}]:{}", host, port)
+    } else {
+        format!("{}:{}", host, port)
+    };
+    match text.to_socket_addrs() {
+        Ok(it) => it.map(|sa| ADDR_INET(sa.ip().to_string(), sa.port() as i64)).collect(),
+        Err(e) => panic!("Unix_error: getaddrinfo {}: {}", host, e),
+    }
+}
+pub fn p4_unix_close(fd: Fd) {
+    // TODO-RS: shared Fd handle not invalidated (duck_db debt).
+    let _ = fd.borrow_mut().flush();
+}
+pub fn p4_unix_read(fd: Fd, buf: BytesT, off: i64, len: i64) -> i64 {
+    let mut tmp = vec![0u8; len as usize];
+    match fd.borrow_mut().read(&mut tmp) {
+        Ok(n) => {
+            let mut b = buf.borrow_mut();
+            for i in 0..n { b[off as usize + i] = tmp[i]; }
+            n as i64
+        }
+        Err(e) => panic!("Unix_error: read: {}", e),
+    }
+}
+pub fn p4_unix_write(fd: Fd, buf: BytesT, off: i64, len: i64) -> i64 {
+    let data: Vec<u8> = buf.borrow()[off as usize..(off + len) as usize].to_vec();
+    match fd.borrow_mut().write(&data) {
+        Ok(n) => n as i64,
+        Err(e) => panic!("Unix_error: write: {}", e),
+    }
+}
+pub fn p4_unix_openfile(path: String, _flags: Vec<i64>, _perm: i64) -> Fd {
+    // Flags (O_RDWR/O_NOCTTY/...) not all expressible via std fs;
+    // TODO-RS: O_NOCTTY and exact flag semantics unmapped.
+    match std::fs::OpenOptions::new().read(true).write(true).open(&path) {
+        Ok(f) => Rc::new(RefCell::new(f)),
+        Err(e) => panic!("Unix_error: openfile {}: {}", path, e),
+    }
+}
+pub fn p4_unix_fork() -> i64 {
+    panic!("TODO-RS: Unix.fork unmapped (no std equivalent; BEAR Q-unix)")
+}
+pub fn p4_unix_pipe() -> (Fd, Fd) {
+    panic!("TODO-RS: Unix.pipe unmapped (no std equivalent; BEAR Q-unix)")
+}
+pub fn p4_unix_waitpid(_flags: Vec<i64>, _pid: i64) -> (i64, UnixProcessStatus) {
+    panic!("TODO-RS: Unix.waitpid unmapped (no std equivalent; BEAR Q-unix)")
+}
+pub fn p4_unix_dup2(_src: Fd, _dst: i64) {
+    panic!("TODO-RS: Unix.dup2 unmapped (no std equivalent; BEAR Q-unix)")
+}
+pub fn p4_unix_setsid() -> i64 {
+    panic!("TODO-RS: Unix.setsid unmapped (no std equivalent; BEAR Q-unix)")
+}
+pub fn p4_unix_setgroups(_gs: Vec<i64>) {
+    panic!("TODO-RS: Unix.setgroups unmapped (no std equivalent; BEAR Q-unix)")
+}
+pub fn p4_unix_setgid(_g: i64) {
+    panic!("TODO-RS: Unix.setgid unmapped (no std equivalent; BEAR Q-unix)")
+}
+pub fn p4_unix_setuid(_u: i64) {
+    panic!("TODO-RS: Unix.setuid unmapped (no std equivalent; BEAR Q-unix)")
+}
+pub fn p4_unix_chroot(_p: String) {
+    panic!("TODO-RS: Unix.chroot unmapped (no std equivalent; BEAR Q-unix)")
+}
+pub fn p4_unix_chdir(p: String) {
+    if let Err(e) = std::env::set_current_dir(&p) {
+        panic!("Unix_error: chdir {}: {}", p, e);
+    }
+}
+pub fn p4_unix_execvpe(_prog: String, _argv: Vec<String>, _env: Vec<String>) {
+    panic!("TODO-RS: Unix.execvpe unmapped (no std equivalent; BEAR Q-unix)")
+}
+pub fn p4_unix_environment() -> Vec<String> {
+    std::env::vars().map(|(k, v)| format!("{}={}", k, v)).collect()
+}
+pub fn p4_unix_exit(code: i64) -> ! { std::process::exit(code as i32) }
+pub fn p4_unix_set_close_on_exec(_fd: Fd) {
+    // TODO-RS: FD_CLOEXEC unmapped in std.
+}
+
+// ---- OCaml line 11411 ----
+pub fn parse_ipv6_scoped(text: String) -> Option<(String, i64)> {
+    match p4_index_opt(&text, '%' as i64) {
+        None => match parse_ipv6_ascii(text.clone()) {
+            Some(b16) => Some((b16, 0)),
+            None => None,
+        },
+        Some(si) => {
+            let ip_text = p4_sub(&text, 0, si);
+            let zone = p4_sub(&text, si + 1, p4_len(&text) - si - 1);
+            match (parse_ipv6_ascii(ip_text), parse_scope_zone(zone)) {
+                (Some(b16), Some(scope)) => Some((b16, scope)),
+                _ => None,
+            }
+        }
+    }
+}
+
+// ---- OCaml line 11424 ----
+pub fn parse_port_ascii(s: String) -> Option<i64> {
+    let n = p4_len(&s);
+    // sci parsePortAscii: any width, saturate past 65535
+    if n == 0 {
+        None
+    } else {
+        let v: OcamlRef<i64> = Rc::new(RefCell::new(0));
+        let ok: OcamlRef<bool> = Rc::new(RefCell::new(true));
+        for i in 0..n {
+            let ch = p4_byte(&s, i);
+            if ch < '0' as i64 || ch > '9' as i64 {
+                *ok.borrow_mut() = false;
+            } else {
+                let nv = std::cmp::min(65536, *v.borrow() * 10 + (ch - 48));
+                *v.borrow_mut() = nv;
+            }
+        }
+        if *ok.borrow() && *v.borrow() <= 65535 {
+            Some(*v.borrow())
+        } else {
+            None
+        }
+    }
+}
+
+// ---- OCaml line 11438 ----
+pub fn net_resolve(host: String, port: i64) -> Option<NetAddr> {
+    // from_addr_info: Unix.addr_info -> NetAddr; ADDR_INET text form
+    // is re-parsed exactly as OCaml re-parses string_of_inet_addr.
+    let from_addr_info = |sa: UnixSockaddr| -> Option<NetAddr> {
+        match sa.clone() {
+            ADDR_INET(addr, _) => {
+                let packed = addr.clone();
+                if packed.contains(':') {
+                    // Unix.is_inet6_addr
+                    match parse_ipv6_ascii(packed) {
+                        Some(b16) => Some(NetAddr {
+                            na_ip: b16, na_port: port, na_v6: true,
+                            na_scope: 0, na_host: host.clone(),
+                            na_sa: Some(sa.clone()),
+                        }),
+                        None => None,
+                    }
+                } else {
+                    match parse_ipv4_ascii(packed) {
+                        Some(b4) => Some(NetAddr {
+                            na_ip: b4, na_port: port, na_v6: false,
+                            na_scope: 0, na_host: host.clone(), na_sa: None,
+                        }),
+                        None => None,
+                    }
+                }
+            }
+            _sa => {
+                // Unix.getnameinfo NI_NUMERICHOST|NI_NUMERICSERV arm:
+                // only ADDR_INET reaches here in the std mapping, so
+                // this is the OCaml exception -> None path.
+                // TODO-RS: getnameinfo on non-INET sockaddr unmapped.
+                None
+            }
+        }
+    };
+    let via_getaddrinfo = || -> Option<NetAddr> {
+        match ocaml_try(|| p4_unix_getaddrinfo(host.clone(), port)) {
+            Ok(infos) => match infos.first() {
+                Some(ai) => from_addr_info(ai.clone()),
+                None => None,
+            },
+            Err(_) => None,
+        }
+    };
+    match parse_ipv4_ascii(host.clone()) {
+        Some(bytes4) => Some(NetAddr {
+            na_ip: bytes4, na_port: port, na_v6: false, na_scope: 0,
+            na_host: host.clone(), na_sa: None,
+        }),
+        None => match parse_ipv6_scoped(host.clone()) {
+            Some((bytes16, scope)) => Some(NetAddr {
+                na_ip: bytes16, na_port: port, na_v6: true,
+                na_scope: scope, na_host: host.clone(), na_sa: None,
+            }),
+            None => match via_getaddrinfo() {
+                Some(a) => Some(a),
+                None => match parse_ipv4_ascii(host.clone()) {
+                    Some(bytes4) => Some(NetAddr {
+                        na_ip: bytes4, na_port: port, na_v6: false,
+                        na_scope: 0, na_host: host.clone(), na_sa: None,
+                    }),
+                    None => match parse_ipv6_ascii(host.clone()) {
+                        Some(bytes16) => Some(NetAddr {
+                            na_ip: bytes16, na_port: port, na_v6: true,
+                            na_scope: 0, na_host: host.clone(), na_sa: None,
+                        }),
+                        None => None,
+                    },
+                },
+            },
+        },
+    }
+}
+
+// ---- OCaml line 11507 ----
+pub fn net_addr_unix(__arg: NetAddr) -> UnixSockaddr {
+    if !__arg.na_v6 {
+        let ip = format!("{}.{}.{}.{}",
+            p4_byte(&__arg.na_ip, 0), p4_byte(&__arg.na_ip, 1),
+            p4_byte(&__arg.na_ip, 2), p4_byte(&__arg.na_ip, 3));
+        // Unix.inet_addr_of_string ip
+        ADDR_INET(ip, __arg.na_port)
+    } else if let Some(sa) = __arg.na_sa.clone() {
+        sa
+    } else {
+        let text = format!("{}{}", format_ipv6_bytes(__arg.na_ip.clone()),
+            if __arg.na_scope != 0 {
+                format!("%{}", __arg.na_scope)
+            } else {
+                String::new()
+            });
+        let infos = p4_unix_getaddrinfo(text, __arg.na_port);
+        match infos.first() {
+            Some(ai) => ai.clone(),
+            None => panic!("Invalid_argument: ipv6 resolve failed"),
+        }
+    }
+}
+
+// ---- OCaml line 11527 ----
+pub fn net_addr_of_unix(__arg: UnixSockaddr) -> NetAddr {
+    match __arg.clone() {
+        ADDR_INET(addr, port) => {
+            let s = addr.clone(); // Unix.string_of_inet_addr
+            if s.contains(':') {
+                // Unix.is_inet6_addr
+                match parse_ipv6_ascii(s.clone()) {
+                    Some(b16) => NetAddr {
+                        na_ip: b16, na_port: port, na_v6: true, na_scope: 0,
+                        na_host: s.clone(), na_sa: Some(__arg.clone()),
+                    },
+                    None => NetAddr {
+                        na_ip: p4_make(16, 0), na_port: port, na_v6: true,
+                        na_scope: 0, na_host: s.clone(),
+                        na_sa: Some(__arg.clone()),
+                    },
+                }
+            } else {
+                match parse_ipv4_ascii(s.clone()) {
+                    Some(b4) => NetAddr {
+                        na_ip: b4, na_port: port, na_v6: false, na_scope: 0,
+                        na_host: s.clone(), na_sa: None,
+                    },
+                    None => NetAddr {
+                        na_ip: p4_make(4, 0), na_port: port, na_v6: false,
+                        na_scope: 0, na_host: s.clone(), na_sa: None,
+                    },
+                }
+            }
+        }
+        _sa => {
+            // Unix.getnameinfo arm; non-INET sockaddr has no std
+            // mapping, so this is the OCaml exception arm verbatim.
+            // TODO-RS: getnameinfo unmapped.
+            NetAddr {
+                na_ip: p4_make(4, 0), na_port: 0, na_v6: false, na_scope: 0,
+                na_host: String::new(), na_sa: None,
+            }
+        }
+    }
+}
+
+// ---- OCaml line 11562 ----
+pub fn net_unix_alloc_addr(it: Interp, kind: i64, bytes: String) -> i64 {
+    let fs_next = it.borrow().fs_next.clone();
+    let h = *fs_next.borrow();
+    *fs_next.borrow_mut() = h + 1;
+    let tbl = it.borrow().net_unix_addrs.clone();
+    p4_ht_replace(&tbl, h, (kind, bytes));
+    h
+}
+
+// ---- OCaml line 11568 ----
+pub fn net_unix_of_sockaddr(__arg: UnixSockaddr) -> (i64, String) {
+    match __arg {
+        ADDR_UNIX(p) => if p.is_empty() { (0, String::new()) } else { (1, p) },
+        _ => (0, String::new()),
+    }
+}
+
+// ---- OCaml line 11573 ----
+pub fn net_unix_sockaddr_of_handle(it: Interp, h: i64) -> Option<UnixSockaddr> {
+    let tbl = it.borrow().net_unix_addrs.clone();
+    match p4_ht_find_opt(&tbl, &h) {
+        None => None,
+        Some((kind, bytes)) => Some(ADDR_UNIX(
+            if kind == 2 { format!("{}{}", p4_chr(0), bytes) } else { bytes })),
+    }
+}
+
+// ---- OCaml line 11579 ----
+pub fn net_alloc_addr(it: Interp, na: NetAddr) -> i64 {
+    let fs_next = it.borrow().fs_next.clone();
+    let h = *fs_next.borrow();
+    *fs_next.borrow_mut() = h + 1;
+    let tbl = it.borrow().net_addrs.clone();
+    p4_ht_replace(&tbl, h, na);
+    h
+}
+
+// ---- OCaml line 11585 ----
+pub fn net_connect_timeout(it: Interp, na: NetAddr, timeout_ns: i64) -> Option<i64> {
+    // OCaml: socket PF_INET/PF_INET6 SOCK_STREAM, set_nonblock,
+    // connect (EINPROGRESS -> select writability with timeout,
+    // getsockopt_error), clear_nonblock, register in net_streams.
+    // std mapping: TcpStream::connect_timeout to net_addr_unix(na);
+    // any failure is the OCaml close-and-None path.
+    // TODO-RS: fd registered as File-backed Fd; raw socket options
+    // and EINPROGRESS/select timing not reproduced.
+    let sa = net_addr_unix(na.clone());
+    let addr_text = match sa {
+        ADDR_INET(ip, p) => {
+            if ip.contains(':') { format!("[{}]:{}", ip, p) }
+            else { format!("{}:{}", ip, p) }
+        }
+        ADDR_UNIX(_) => return None,
+    };
+    let timeout_s = if timeout_ns <= 0 {
+        0.0f64
+    } else {
+        timeout_ns as f64 / 1000000000.0
+    };
+    use std::net::ToSocketAddrs;
+    let sock_addr = match addr_text.to_socket_addrs() {
+        Ok(mut it2) => match it2.next() { Some(a) => a, None => return None },
+        Err(_) => return None,
+    };
+    let stream = if timeout_s > 0.0 {
+        std::net::TcpStream::connect_timeout(
+            &sock_addr, std::time::Duration::from_secs_f64(timeout_s))
+    } else {
+        std::net::TcpStream::connect(sock_addr)
+    };
+    match stream {
+        Ok(_s) => {
+            // TODO-RS: TcpStream -> Fd conversion unmapped; the
+            // handle registration below is the OCaml success arm,
+            // but no usable fd is stored until BEAR Q-unix lands.
+            panic!("TODO-RS: net_connect_timeout fd registration unmapped (TcpStream->Fd)")
+        }
+        Err(_) => None,
+    }
+}
+
+// ---- OCaml line 11630 ----
+pub fn net_stream_opt_set(it: Interp, sh: i64, key: String, v: i64) {
+    let tbl = it.borrow().net_stream_opts.clone();
+    let cur = match p4_ht_find_opt(&tbl, &sh) {
+        Some(l) => l,
+        None => Vec::new(),
+    };
+    let cur: Vec<(String, i64)> =
+        cur.into_iter().filter(|(k, _)| *k != key).collect();
+    let mut next = vec![(key, v)];
+    next.extend(cur);
+    p4_ht_replace(&tbl, sh, next);
+}
+
+// ---- OCaml line 11641 ----
+pub fn net_stream_opt_get(it: Interp, sh: i64, key: String) -> i64 {
+    let tbl = it.borrow().net_stream_opts.clone();
+    match p4_ht_find_opt(&tbl, &sh) {
+        None => 0,
+        Some(l) => match p4_assoc_opt(&key, &l) {
+            Some(v) => v,
+            None => 0,
+        },
+    }
+}
+
+// ---- OCaml line 11647 ----
+pub fn net_try_setsockopt_int(_it: Interp, _sh: i64, _opt: i64, _v: i64) {}
+
+// ---- OCaml line 11649 ----
+pub fn proc_os_signal_of_ocaml(s: i64) -> i64 {
+    if s == sys_sigabrt() { 6 }
+    else if s == sys_sigkill() { 9 }
+    else if s == sys_sigterm() { 15 }
+    else if s == sys_sigint() { 2 }
+    else if s == sys_sighup() { 1 }
+    else if s == sys_sigquit() { 3 }
+    else if s == sys_sigsegv() { 11 }
+    else if s == sys_sigpipe() { 13 }
+    else if s == sys_sigfpe() { 8 }
+    else if s == sys_sigill() { 4 }
+    else if s == sys_sigbus() { 7 }
+    else if s == sys_sigusr1() { 10 }
+    else if s == sys_sigusr2() { 12 }
+    else if s == sys_sigtstp() { 20 }
+    else if s == sys_sigttin() { 21 }
+    else if s == sys_sigttou() { 22 }
+    else if s == sys_sigstop() { 19 }
+    else if s == sys_sigalrm() { 14 }
+    else if s == sys_sigcont() { 18 }
+    else if s == sys_sigchld() { 17 }
+    else if s > 0 { s } else { 0 }
+}
+
+// ---- OCaml line 11662 ----
+pub fn proc_raw_of_status(__arg: UnixProcessStatus) -> i64 {
+    match __arg {
+        WEXITED(c) => c << 8,
+        WSIGNALED(s) => proc_os_signal_of_ocaml(s),
+        WSTOPPED(s) => 0x7F | (proc_os_signal_of_ocaml(s) << 8),
+    }
+}
+
+// ---- OCaml line 11667 ----
+pub fn proc_exit_code_of_raw(raw: i64) -> i64 {
+    let lo = raw & 0x7F;
+    if lo == 0 {
+        (raw >> 8) & 0xFF
+    } else if lo == 0x7F {
+        if raw & 0xFF == 0x7F { 130 } else { 127 }
+    } else {
+        128 + lo
+    }
+}
+
+// ---- OCaml line 11673 ----
+pub fn proc_signal_of_raw(raw: i64) -> i64 {
+    let lo = raw & 0x7F;
+    if lo != 0 && lo != 0x7F { lo } else { -1 }
+}
+
+// ---- OCaml line 11677 ----
+pub fn proc_stopped_of_raw(raw: i64) -> i64 {
+    if raw & 0xFF == 0x7F { (raw >> 8) & 0xFF } else { -1 }
+}
+
+// ---- OCaml line 11680 ----
+pub fn proc_do_wait(st: ProcSt) -> i64 {
+    let status = st.borrow().pp_status.clone();
+    if *status.borrow() >= 0 {
+        *status.borrow()
+    } else {
+        let pid = st.borrow().pp_pid;
+        let (_, wst) = p4_unix_waitpid(Vec::new(), pid);
+        let raw = proc_raw_of_status(wst);
+        *status.borrow_mut() = raw;
+        raw
+    }
+}
+
+// ---- OCaml line 11689 ----
+pub fn proc_try_wait(st: ProcSt) -> (bool, i64) {
+    let status = st.borrow().pp_status.clone();
+    if *status.borrow() >= 0 {
+        (true, *status.borrow())
+    } else {
+        let pid = st.borrow().pp_pid;
+        // Unix.WNOHANG flag = 1 in the p4 flag encoding (TODO-RS).
+        match p4_unix_waitpid(vec![1], pid) {
+            (0, _) => (false, 0),
+            (_, wst) => {
+                let raw = proc_raw_of_status(wst);
+                *status.borrow_mut() = raw;
+                (true, raw)
+            }
+        }
+    }
+}
+
+// ---- OCaml line 11699 ----
+pub fn proc_parse_argv(it: Interp, argv_v: Tvalue, argv_len: i64) -> Vec<String> {
+    let count = argv_len;
+    fn go(it: Interp, argv_v: Tvalue, count: i64, i: i64,
+          mut acc: Vec<String>) -> Vec<String> {
+        if i >= count {
+            p4_list_rev(&acc)
+        } else {
+            let base = match decode_ptr(it.clone(), argv_v.clone()) {
+                Some((b, o)) => VPtr(b, o + i * 16),
+                None => null_ptr(),
+            };
+            let sp = mem_load(it.clone(), base, PrimType::Ptr);
+            let slen = {
+                let base2 = match decode_ptr(it.clone(), argv_v.clone()) {
+                    Some((b, o)) => VPtr(b, o + i * 16 + 8),
+                    None => null_ptr(),
+                };
+                to_int64(mem_load(it.clone(), base2, PrimType::U64))
+            };
+            acc.push(bytes_of_ptr(it.clone(), sp, slen));
+            go(it, argv_v, count, i + 1, acc)
+        }
+    }
+    go(it, argv_v, count, 0, Vec::new())
+}
+
+// ---- OCaml line 11723 ----
+// labelled params positional: argv cwd arg0 pgid setsid uid_opt
+// gid_opt groups chroot create_pidfd mode
+pub fn proc_spawn_common(it: Interp, argv: Vec<String>,
+    cwd: Option<String>, arg0: Option<String>, pgid: Option<i64>,
+    setsid: bool, uid_opt: Option<i64>, gid_opt: Option<i64>,
+    groups: Option<Vec<i64>>, chroot: Option<String>,
+    create_pidfd: bool, mode: i64) -> (i64, ProcSt) {
+    // mode: 0 inherit, 1 stream pipes, 2 bidi pipes
+    let (in_r, in_w): (Option<Fd>, Option<Fd>) = if mode == 2 {
+        let (a, b) = p4_unix_pipe();
+        (Some(a), Some(b))
+    } else { (None, None) };
+    let (out_r, out_w): (Option<Fd>, Option<Fd>) = if mode >= 1 {
+        let (a, b) = p4_unix_pipe();
+        (Some(a), Some(b))
+    } else { (None, None) };
+    let (err_r, err_w): (Option<Fd>, Option<Fd>) = if mode >= 1 {
+        let (a, b) = p4_unix_pipe();
+        (Some(a), Some(b))
+    } else { (None, None) };
+    let (xerr_r, xerr_w) = p4_unix_pipe();
+    p4_unix_set_close_on_exec(xerr_w.clone());
+    let pid = match p4_unix_fork() {
+        0 => {
+            // Child arm, transcribed in full; leaf Unix calls are
+            // loud TODO-RS panics (see header), and the OCaml
+            // Unix_error / catch-all arms below write the errno
+            // byte to xerr_w and _exit 127.
+            let child = ocaml_try(|| {
+                if let Some(fd) = in_w.clone() { p4_unix_close(fd); }
+                if let Some(fd) = out_r.clone() { p4_unix_close(fd); }
+                if let Some(fd) = err_r.clone() { p4_unix_close(fd); }
+                if let Some(fd) = in_r.clone() { p4_unix_dup2(fd, 0); }
+                if let Some(fd) = out_w.clone() { p4_unix_dup2(fd, 1); }
+                if let Some(fd) = err_w.clone() { p4_unix_dup2(fd, 2); }
+                // (Obj.magic fd : int) > 2 close guards: raw fd
+                // numbers unavailable in Fd mapping (TODO-RS); the
+                // closes are kept unconditional in structure.
+                if let Some(fd) = in_r.clone() { p4_unix_close(fd); }
+                if let Some(fd) = out_w.clone() { p4_unix_close(fd); }
+                if let Some(fd) = err_w.clone() { p4_unix_close(fd); }
+                if setsid {
+                    let _ = p4_unix_setsid();
+                } else if let Some(g) = pgid {
+                    if g == 0 { let _ = p4_unix_setsid(); }
+                }
+                if let Some(gs) = groups.clone() { p4_unix_setgroups(gs); }
+                if let Some(g) = gid_opt { p4_unix_setgid(g); }
+                if let Some(u) = uid_opt { p4_unix_setuid(u); }
+                if let Some(p) = chroot.clone() {
+                    p4_unix_chroot(p);
+                    p4_unix_chdir("/".to_string());
+                }
+                if let Some(c) = cwd.clone() { p4_unix_chdir(c); }
+                let prog = argv[0].clone();
+                let child_argv: Vec<String> = match arg0.clone() {
+                    Some(a0) => {
+                        let mut v = vec![a0];
+                        if argv.len() > 1 { v.extend(argv[1..].iter().cloned()); }
+                        v
+                    }
+                    None => argv.clone(),
+                };
+                // Sys.set_signal Sys.sigpipe Sys.Signal_default
+                // TODO-RS: signal disposition unmapped.
+                p4_unix_execvpe(prog, child_argv, p4_unix_environment());
+            });
+            match child {
+                Ok(()) => 0,
+                Err(OcamlExn::Unix_error(ecode, _, _)) => {
+                    let _ = ocaml_try(|| {
+                        let buf = p4_bytes_create(4);
+                        let code = match ecode.as_str() {
+                            "ENOENT" => 2,
+                            "EACCES" => 13,
+                            "EPERM" => 1,
+                            "EINVAL" => 22,
+                            "ENOTDIR" => 20,
+                            "EISDIR" => 21,
+                            "ELOOP" => 40,
+                            "ENAMETOOLONG" => 36,
+                            "ECHILD" => 10,
+                            _ => 5,
+                        };
+                        p4_bytes_set(&buf, 0, code & 0xFF);
+                        let _ = p4_unix_write(xerr_w.clone(), buf, 0, 4);
+                    });
+                    p4_unix_exit(127)
+                }
+                Err(_) => {
+                    let _ = ocaml_try(|| {
+                        let buf = p4_bytes_create(4);
+                        p4_bytes_set(&buf, 0, 5);
+                        let _ = p4_unix_write(xerr_w.clone(), buf, 0, 4);
+                    });
+                    p4_unix_exit(127)
+                }
+            }
+        }
+        p => p,
+    };
+    // parent: keep in_w for pp_in (bidi stdin write end)
+    if let Some(fd) = out_w.clone() { p4_unix_close(fd); }
+    if let Some(fd) = err_w.clone() { p4_unix_close(fd); }
+    if let Some(fd) = in_r.clone() { p4_unix_close(fd); }
+    p4_unix_close(xerr_w.clone());
+    let xerr = p4_bytes_create(4);
+    let nx = match ocaml_try(|| p4_unix_read(xerr_r.clone(), xerr.clone(), 0, 4)) {
+        Ok(n) => n,
+        Err(_) => 0,
+    };
+    p4_unix_close(xerr_r.clone());
+    if nx > 0 {
+        let eno = p4_bytes_get(&xerr, 0);
+        let ecode = match eno {
+            2 => "ENOENT",
+            13 => "EACCES",
+            1 => "EPERM",
+            22 => "EINVAL",
+            20 => "ENOTDIR",
+            21 => "EISDIR",
+            40 => "ELOOP",
+            36 => "ENAMETOOLONG",
+            _ => "EIO",
+        };
+        let _ = ocaml_try(|| { let _ = p4_unix_waitpid(Vec::new(), pid); });
+        if let Some(fd) = in_w.clone() {
+            let _ = ocaml_try(|| p4_unix_close(fd));
+        }
+        if let Some(fd) = out_r.clone() {
+            let _ = ocaml_try(|| p4_unix_close(fd));
+        }
+        if let Some(fd) = err_r.clone() {
+            let _ = ocaml_try(|| p4_unix_close(fd));
+        }
+        panic!("Unix_error: {} spawn ", ecode);
+    }
+    let st: ProcSt = Rc::new(RefCell::new(ProcStInner {
+        pp_pid: pid,
+        pp_pgid: match pgid {
+            Some(g) => if g == 0 { pid } else { g },
+            None => -1,
+        },
+        pp_pidfd: Rc::new(RefCell::new(-1)),
+        pp_in: Rc::new(RefCell::new(in_w.clone())),
+        pp_out: Rc::new(RefCell::new(out_r.clone())),
+        pp_err: Rc::new(RefCell::new(err_r.clone())),
+        pp_status: Rc::new(RefCell::new(-1)),
+    }));
+    let fs_next = it.borrow().fs_next.clone();
+    let h = *fs_next.borrow();
+    *fs_next.borrow_mut() = h + 1;
+    let tbl = it.borrow().proc_procs.clone();
+    p4_ht_replace(&tbl, h, st.clone());
+    if create_pidfd {
+        let pf = *fs_next.borrow();
+        *fs_next.borrow_mut() = pf + 1;
+        let ptbl = it.borrow().proc_pidfds.clone();
+        p4_ht_replace(&ptbl, pf, h);
+        let pp_pidfd = st.borrow().pp_pidfd.clone();
+        *pp_pidfd.borrow_mut() = pf;
+    }
+    (h, st)
+}
+
+// ---- OCaml line 11850 ----
+#[derive(Clone, Debug, PartialEq, Drop)]
+pub struct ProcOpts {
+    pub po_cwd: Option<String>,
+    pub po_arg0: Option<String>,
+    pub po_pgid: Option<i64>,
+    pub po_setsid: bool,
+    pub po_uid: Option<i64>,
+    pub po_gid: Option<i64>,
+    pub po_groups: Option<Vec<i64>>,
+    pub po_chroot: Option<String>,
+    pub po_pidfd: bool,
+}
+
+// ---- OCaml line 11862 ----
+pub fn proc_groups_of(it: Interp, gv: Tvalue, count: i64) -> Vec<i64> {
+    fn go(it: Interp, gv: Tvalue, count: i64, i: i64,
+          mut acc: Vec<i64>) -> Vec<i64> {
+        if i >= count {
+            p4_list_rev(&acc)
+        } else {
+            let base = match decode_ptr(it.clone(), gv.clone()) {
+                Some((b, o)) => VPtr(b, o + i * 4),
+                None => null_ptr(),
+            };
+            let v = to_int64(mem_load(it.clone(), base, PrimType::U32));
+            acc.push(v);
+            go(it, gv, count, i + 1, acc)
+        }
+    }
+    go(it, gv, count, 0, Vec::new())
+}
+
+// ---- OCaml line 11877 ----
+pub fn proc_status_store(it: Interp, outv: Tvalue, raw: i64) {
+    mem_store(it, outv, PrimType::I32, VInt(raw));
+}
+
+// ---- OCaml line 11880 ----
+// labelled params positional: raw_mode outv
+pub fn proc_wait_common(it: Interp, st: ProcSt, raw_mode: bool,
+    outv: Tvalue) -> Tvalue {
+    match ocaml_try(|| {
+        let raw = if raw_mode {
+            proc_do_wait(st.clone())
+        } else {
+            proc_exit_code_of_raw(proc_do_wait(st.clone()))
+        };
+        proc_status_store(it.clone(), outv.clone(), raw);
+        VInt(0)
+    }) {
+        Ok(v) => v,
+        Err(e @ OcamlExn::Unix_error(_, _, _)) => VInt(fs_err_code(e)),
+        Err(_) => VInt(6),
+    }
+}
+
+// ---- OCaml line 11891 ----
+// labelled params positional: raw_mode readyv outv
+pub fn proc_try_wait_common(it: Interp, st: ProcSt, raw_mode: bool,
+    readyv: Tvalue, outv: Tvalue) -> Tvalue {
+    match ocaml_try(|| {
+        let (ready, raw) = proc_try_wait(st.clone());
+        mem_store(it.clone(), readyv.clone(), PrimType::U32,
+            VInt(if ready { 1 } else { 0 }));
+        if ready {
+            let v = if raw_mode { raw } else { proc_exit_code_of_raw(raw) };
+            proc_status_store(it.clone(), outv.clone(), v);
+        }
+        VInt(0)
+    }) {
+        Ok(v) => v,
+        Err(e @ OcamlExn::Unix_error(_, _, _)) => VInt(fs_err_code(e)),
+        Err(_) => VInt(6),
+    }
+}
+
+// ---- OCaml line 11903 ----
+pub fn proc_read_pipe(it: Interp, st: ProcSt, which: i64, bufv: Tvalue,
+    cap: i64, outv: Tvalue) -> Tvalue {
+    let fd_ref = if which == 0 {
+        st.borrow().pp_out.clone()
+    } else {
+        st.borrow().pp_err.clone()
+    };
+    let fd_opt = fd_ref.borrow().clone();
+    match fd_opt {
+        None => VInt(2),
+        Some(fd) => match ocaml_try(|| {
+            let n = fs_read_into(it.clone(), fd.clone(), bufv.clone(), cap);
+            mem_store(it.clone(), outv.clone(), PrimType::U64, VInt(n));
+            VInt(0)
+        }) {
+            Ok(v) => v,
+            Err(_) => VInt(6),
+        },
+    }
+}
+
+// ---- sa_pty layer (Linux PTY sessions, mirroring sci sa_pty.zig)
+// Status codes: 0 ok, 1 invalid argument, 2 invalid handle,
+// 5 no memory, 6 io.  sci's saStdPolicyAllowsRun host-authority
+// check has no equivalent in ocaml-sci's process spawn, so none
+// is applied here either. ----
+
+// ---- OCaml line 11920 ----
+pub fn pty_of(it: Interp, handle_v: Tvalue) -> Option<PtySt> {
+    let tbl = it.borrow().ptys.clone();
+    p4_ht_find_opt(&tbl, &to_int64(handle_v))
+}
+
+// ---- OCaml line 11923 ----
+pub fn pty_spawn(it: Interp, file_v: Tvalue, file_len: i64,
+    argv_v: Tvalue, argv_len: i64, cols: i64, rows: i64,
+    cwd_v: Tvalue, cwd_len: i64, out_v: Tvalue) -> Tvalue {
+    if to_int64(out_v.clone()) == 0 {
+        VInt(1)
+    } else {
+        mem_store(it.clone(), out_v.clone(), PrimType::U64, VInt(0));
+        if to_int64(file_v.clone()) == 0 || file_len <= 0
+            || to_int64(argv_v.clone()) == 0 || argv_len <= 0
+            || (cwd_len > 0 && to_int64(cwd_v.clone()) == 0) || cwd_len < 0
+        {
+            VInt(1)
+        } else {
+            // Validate every argv entry pointer before opening
+            // anything, in sci's order; only then materialise.
+            let entries: Option<Vec<(Tvalue, i64)>> = {
+                fn go(it: Interp, argv_v: Tvalue, argv_len: i64, i: i64,
+                      mut acc: Vec<(Tvalue, i64)>)
+                      -> Option<Vec<(Tvalue, i64)>> {
+                    if i >= argv_len {
+                        Some(p4_list_rev(&acc))
+                    } else {
+                        let base = match decode_ptr(it.clone(), argv_v.clone()) {
+                            Some((b, o)) => VPtr(b, o + i * 16),
+                            None => null_ptr(),
+                        };
+                        let sp = mem_load(it.clone(), base, PrimType::Ptr);
+                        let base2 = match decode_ptr(it.clone(), argv_v.clone()) {
+                            Some((b, o)) => VPtr(b, o + i * 16 + 8),
+                            None => null_ptr(),
+                        };
+                        let slen = to_int64(mem_load(it.clone(), base2,
+                            PrimType::U64));
+                        if to_int64(sp.clone()) == 0 || slen < 0 {
+                            None
+                        } else {
+                            acc.push((sp, slen));
+                            go(it, argv_v, argv_len, i + 1, acc)
+                        }
+                    }
+                }
+                match ocaml_try(|| go(it.clone(), argv_v.clone(), argv_len, 0,
+                    Vec::new())) {
+                    Ok(v) => v,
+                    Err(_) => None,
+                }
+            };
+            match entries {
+                None => VInt(1),
+                Some(entries) => {
+                    let body = ocaml_try(|| {
+                        let file = bytes_of_ptr(it.clone(), file_v.clone(),
+                            file_len);
+                        // cwd_len=0 inherits; a bad cwd fails in the
+                        // child as exit 127, like exec failure.
+                        let cwd = if cwd_len == 0 {
+                            None
+                        } else {
+                            Some(bytes_of_ptr(it.clone(), cwd_v.clone(),
+                                cwd_len))
+                        };
+                        let argv: Vec<String> = entries.iter()
+                            .map(|(sp, slen)| bytes_of_ptr(it.clone(),
+                                sp.clone(), *slen))
+                            .collect();
+                        // Unix.openfile "/dev/ptmx" [O_RDWR; O_NOCTTY] 0
+                        let master = p4_unix_openfile("/dev/ptmx".to_string(),
+                            vec![2, 0x100], 0);
+                        let slave: OcamlRef<Option<Fd>> =
+                            Rc::new(RefCell::new(None));
+                        let inner = ocaml_try(|| {
+                            let ptsn = pty_pts_number(master.clone());
+                            if ptsn < 0 { panic!("Failure: TIOCGPTN"); }
+                            // TIOCSPTLCK with 0 unlocks the slave.
+                            if pty_ioctl_ptr_int(master.clone(),
+                                0x40045431, 0) != 0 {
+                                panic!("Failure: TIOCSPTLCK");
+                            }
+                            let s = p4_unix_openfile(
+                                format!("/dev/pts/{}", ptsn),
+                                vec![2, 0x100], 0);
+                            *slave.borrow_mut() = Some(s.clone());
+                            if pty_winsize_set(master.clone(),
+                                cols & 0xFFFF, rows & 0xFFFF) != 0 {
+                                panic!("Failure: TIOCSWINSZ");
+                            }
+                            match p4_unix_fork() {
+                                0 => {
+                                    // Child: new session, slave as
+                                    // controlling terminal on 0/1/2,
+                                    // then execvp.  Any failure
+                                    // surfaces as exit 127, as in sci.
+                                    let _ = ocaml_try(|| {
+                                        p4_unix_close(master.clone());
+                                        let _ = p4_unix_setsid();
+                                        p4_unix_dup2(s.clone(), 0);
+                                        p4_unix_dup2(s.clone(), 1);
+                                        p4_unix_dup2(s.clone(), 2);
+                                        // (Obj.magic s : int) > 2 guard:
+                                        // raw fd unavailable (TODO-RS).
+                                        p4_unix_close(s.clone());
+                                        // TIOCSCTTY, arg 0: do not steal.
+                                        let _ = pty_ioctl_int(
+                                            unix_stdin_fd(), 0x540E, 0);
+                                        // Sys.set_signal sigpipe default
+                                        // TODO-RS: unmapped.
+                                        if let Some(d) = cwd.clone() {
+                                            p4_unix_chdir(d);
+                                        }
+                                        p4_unix_execvpe(file.clone(),
+                                            argv.clone(),
+                                            p4_unix_environment());
+                                    });
+                                    p4_unix_exit(127)
+                                }
+                                pid => {
+                                    p4_unix_close(s.clone());
+                                    *slave.borrow_mut() = None;
+                                    let pty_next = it.borrow().pty_next.clone();
+                                    let h = *pty_next.borrow();
+                                    *pty_next.borrow_mut() = h + 1;
+                                    let tbl = it.borrow().ptys.clone();
+                                    p4_ht_replace(&tbl, h,
+                                        Rc::new(RefCell::new(PtyStInner {
+                                            pt_master: master.clone(),
+                                            pt_pid: pid,
+                                        })));
+                                    mem_store(it.clone(), out_v.clone(),
+                                        PrimType::U64, VInt(h));
+                                    VInt(0)
+                                }
+                            }
+                        });
+                        match inner {
+                            Ok(v) => v,
+                            Err(exn) => {
+                                if let Some(s) = slave.borrow().clone() {
+                                    let _ = ocaml_try(|| p4_unix_close(s));
+                                }
+                                let _ = ocaml_try(||
+                                    p4_unix_close(master.clone()));
+                                // raise exn
+                                panic!("Failure: pty_spawn re-raise {:?}", exn)
+                            }
+                        }
+                    });
+                    match body {
+                        Ok(v) => v,
+                        Err(_) => VInt(6),
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- sa_cookie value layer helpers (RFC 6265) ----
+
+// ---- OCaml line 12037 ----
+pub fn ck_is_token_char(c: i64) -> bool {
+    match c {
+        33 | 35 | 36 | 37 | 38 | 39 | 42 | 43 | 45 | 46 | 94 | 95
+        | 96 | 124 | 126 => true,
+        48..=57 | 65..=90 | 97..=122 => true,
+        _ => false,
+    }
+}
+
+// ---- OCaml line 12044 ----
+pub fn ck_valid_name(s: String) -> bool {
+    p4_len(&s) > 0 && {
+        let mut ok = true;
+        for i in 0..p4_len(&s) {
+            if !ck_is_token_char(p4_byte(&s, i)) { ok = false; }
+        }
+        ok
+    }
+}
+
+// ---- OCaml line 12050 ----
+pub fn ck_is_cookie_octet(c: i64) -> bool {
+    let n = c;
+    n == 0x21 || (n >= 0x23 && n <= 0x2b) || (n >= 0x2d && n <= 0x3a)
+        || (n >= 0x3c && n <= 0x5b) || (n >= 0x5d && n <= 0x7e)
+}
+
+// ---- OCaml line 12055 ----
+pub fn ck_valid_value(s: String) -> bool {
+    let mut ok = true;
+    for i in 0..p4_len(&s) {
+        if !ck_is_cookie_octet(p4_byte(&s, i)) { ok = false; }
+    }
+    ok
+}
+
+// ---- OCaml line 12060 ----
+pub fn ck_trim_ows(s: String) -> String {
+    let n = p4_len(&s);
+    let mut i = 0i64;
+    while i < n && (p4_byte(&s, i) == ' ' as i64
+        || p4_byte(&s, i) == '\t' as i64) { i += 1; }
+    let mut j = n;
+    while j > i && (p4_byte(&s, j - 1) == ' ' as i64
+        || p4_byte(&s, j - 1) == '\t' as i64) { j -= 1; }
+    p4_sub(&s, i, j - i)
+}
+
+// ---- OCaml line 12068 ----
+pub fn ck_eq_fold(a: String, b: String) -> bool {
+    p4_len(&a) == p4_len(&b) && p4_lower(&a) == p4_lower(&b)
+}
+
+// ---- OCaml line 12072 ----
+pub fn ck_is_ctl(c: i64) -> bool {
+    let n = c;
+    n < 0x20 || n == 0x7f
+}
+
+// ---- OCaml line 12076 ----
+pub fn ck_valid_domain(s: String) -> bool {
+    p4_len(&s) > 0 && {
+        let mut ok = true;
+        for i in 0..p4_len(&s) {
+            let c = p4_byte(&s, i);
+            let n = c;
+            let alnum = (n >= 48 && n <= 57) || (n >= 65 && n <= 90)
+                || (n >= 97 && n <= 122);
+            if !(alnum || c == '-' as i64 || c == '.' as i64
+                || c == '_' as i64) { ok = false; }
+        }
+        ok
+    }
+}
+
+// Normalize a Domain attribute/setter value: strip one leading dot,
+// validate, lowercase. None = invalid.
+// ---- OCaml line 12092 ----
+pub fn ck_normalize_domain(s: String) -> Option<String> {
+    let d = if p4_len(&s) > 0 && p4_byte(&s, 0) == '.' as i64 {
+        p4_sub(&s, 1, p4_len(&s) - 1)
+    } else {
+        s.clone()
+    };
+    if ck_valid_domain(d.clone()) { Some(p4_lower(&d)) } else { None }
+}
+
+// ---- OCaml line 12100 ----
+pub fn ck_days_from_civil(y0: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y0 - 1 } else { y0 };
+    let era = if y >= 0 { y / 400 } else { (y - 399) / 400 };
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + (d - 1);
+    let doe = yoe * 365 + yoe / 4 + doy - yoe / 100;
+    era * 146097 + doe - 719468
+}
+
+// ---- OCaml line 12122 ----
+pub fn ck_civil_from_days(z0: i64) -> (i64, i64, i64) {
+    let z = z0 + 719468;
+    let era = if z >= 0 { z / 146097 } else { (z - 146096) / 146097 };
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+// ---- OCaml line 12156 ----
+pub fn ck_month_names() -> Vec<String> {
+    vec!["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug",
+        "sep", "oct", "nov", "dec"]
+        .into_iter().map(|s| s.to_string()).collect()
+}
+
+// ---- OCaml line 12160 ----
+pub fn ck_is_date_delim(c: i64) -> bool {
+    let n = c;
+    n == 0x09 || (n >= 0x20 && n <= 0x2f) || (n >= 0x3b && n <= 0x40)
+        || (n >= 0x5b && n <= 0x60) || (n >= 0x7b && n <= 0x7e)
+}
+
+// Leading unsigned integer of at most [max_digits] digits:
+// Some (value, digits) or None.
+// ---- OCaml line 12167 ----
+pub fn ck_leading_uint(tok: String, max_digits: i64) -> Option<(i64, i64)> {
+    let n = p4_len(&tok);
+    let mut v = 0i64;
+    let mut i = 0i64;
+    while i < n && i < max_digits
+        && p4_byte(&tok, i) >= '0' as i64
+        && p4_byte(&tok, i) <= '9' as i64 {
+        v = v * 10 + (p4_byte(&tok, i) - 48);
+        i += 1;
+    }
+    if i == 0 { None } else { Some((v, i)) }
+}
+
+// ---- OCaml line 12177 ----
+pub fn ck_token_time(tok: String) -> Option<(i64, i64, i64)> {
+    match ck_leading_uint(tok.clone(), 2) {
+        None => None,
+        Some((h, hd)) => {
+            let rest1 = p4_sub(&tok, hd, p4_len(&tok) - hd);
+            if p4_len(&rest1) == 0 || p4_byte(&rest1, 0) != ':' as i64 {
+                None
+            } else {
+                let rest1 = p4_sub(&rest1, 1, p4_len(&rest1) - 1);
+                match ck_leading_uint(rest1.clone(), 2) {
+                    None => None,
+                    Some((mi, md)) => {
+                        let rest2 = p4_sub(&rest1, md, p4_len(&rest1) - md);
+                        if p4_len(&rest2) == 0
+                            || p4_byte(&rest2, 0) != ':' as i64 {
+                            None
+                        } else {
+                            let rest2 = p4_sub(&rest2, 1, p4_len(&rest2) - 1);
+                            match ck_leading_uint(rest2, 2) {
+                                None => None,
+                                Some((sec, _)) => Some((h, mi, sec)),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// RFC 6265 5.1.1 cookie-date parser; None = not a cookie date.
+// ---- OCaml line 12199 ----
+pub fn ck_parse_date(s: String) -> Option<i64> {
+    let mut time: Option<(i64, i64, i64)> = None;
+    let mut day: Option<i64> = None;
+    let mut month: Option<i64> = None;
+    let mut year: Option<i64> = None;
+    let n = p4_len(&s);
+    let mut i = 0i64;
+    while i < n {
+        while i < n && ck_is_date_delim(p4_byte(&s, i)) { i += 1; }
+        if i < n {
+            let start = i;
+            while i < n && !ck_is_date_delim(p4_byte(&s, i)) { i += 1; }
+            let tok = p4_sub(&s, start, i - start);
+            let mut consumed = false;
+            if time.is_none() {
+                if let Some(t) = ck_token_time(tok.clone()) {
+                    time = Some(t);
+                    consumed = true;
+                }
+            }
+            if !consumed && day.is_none() {
+                if let Some((d, digits)) = ck_leading_uint(tok.clone(), 2) {
+                    if digits == p4_len(&tok)
+                        || !(p4_byte(&tok, digits) >= '0' as i64
+                            && p4_byte(&tok, digits) <= '9' as i64) {
+                        day = Some(d);
+                        consumed = true;
+                    }
+                }
+            }
+            if !consumed && month.is_none() && p4_len(&tok) >= 3 {
+                let head = p4_lower(&p4_sub(&tok, 0, 3));
+                let mut found: Option<i64> = None;
+                for (idx, name) in ck_month_names().iter().enumerate() {
+                    if *name == head && found.is_none() {
+                        found = Some(idx as i64 + 1);
+                    }
+                }
+                if let Some(mo) = found {
+                    month = Some(mo);
+                    consumed = true;
+                }
+            }
+            if !consumed && year.is_none() {
+                if let Some((yv, digits)) = ck_leading_uint(tok.clone(), 4) {
+                    if digits >= 2
+                        && (digits == p4_len(&tok)
+                            || !(p4_byte(&tok, digits) >= '0' as i64
+                                && p4_byte(&tok, digits) <= '9' as i64)) {
+                        let v = if digits == 2 {
+                            if yv >= 70 { yv + 1900 } else { yv + 2000 }
+                        } else {
+                            yv
+                        };
+                        year = Some(v);
+                    }
+                }
+            }
+        }
+    }
+    match (time, day, month, year) {
+        (Some((h, mi, sec)), Some(d), Some(mo), Some(y)) => {
+            if d < 1 || d > 31 || y < 1601 || h > 23 || mi > 59 || sec > 59 {
+                None
+            } else {
+                Some(ck_days_from_civil(y, mo, d) * 86400
+                    + (h * 3600 + mi * 60 + sec))
+            }
+        }
+        _ => None,
+    }
+}
+
+// ---- OCaml line 12259 ----
+pub fn ck_weekday_names() -> Vec<String> {
+    vec!["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        .into_iter().map(|s| s.to_string()).collect()
+}
+
+// ---- OCaml line 12261 ----
+pub fn ck_month_names_full() -> Vec<String> {
+    vec!["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug",
+        "Sep", "Oct", "Nov", "Dec"]
+        .into_iter().map(|s| s.to_string()).collect()
+}
+
+// IMF-fixdate, the only date form serialization emits.
+// ---- OCaml line 12266 ----
+pub fn ck_format_imf(unix: i64) -> String {
+    let days = if unix >= 0 { unix / 86400 } else { (unix - 86399) / 86400 };
+    let rem = unix - days * 86400;
+    let (y, mo, d) = ck_civil_from_days(days);
+    let wd = {
+        let r = (days + 4) % 7;
+        if r < 0 { r + 7 } else { r }
+    };
+    let hh = rem / 3600;
+    let rem = rem - hh * 3600;
+    let mi = rem / 60;
+    let sec = rem - mi * 60;
+    if y >= 0 && y <= 9999 {
+        format!("{}, {:02} {} {:04} {:02}:{:02}:{:02} GMT",
+            ck_weekday_names()[wd as usize], d,
+            ck_month_names_full()[(mo - 1) as usize], y, hh, mi, sec)
+    } else {
+        format!("{}, {:02} {} {} {:02}:{:02}:{:02} GMT",
+            ck_weekday_names()[wd as usize], d,
+            ck_month_names_full()[(mo - 1) as usize], y, hh, mi, sec)
+    }
+}
+
+// ---- OCaml line 12288 ----
+pub fn ck_parse_max_age(s: String) -> Option<i64> {
+    let n = p4_len(&s);
+    if n == 0 {
+        None
+    } else {
+        let neg = p4_byte(&s, 0) == '-' as i64;
+        let start = if neg { 1 } else { 0 };
+        if start >= n {
+            None
+        } else {
+            let cap: i64 = 1 << 62;
+            let mut v: i64 = 0;
+            let mut ok = true;
+            for i in start..n {
+                let c = p4_byte(&s, i);
+                if c < '0' as i64 || c > '9' as i64 {
+                    ok = false;
+                } else if ok {
+                    let digit = c - 48;
+                    if v >= (cap - 9) / 10 {
+                        v = cap;
+                    } else {
+                        v = v * 10 + digit;
+                    }
+                }
+            }
+            if !ok { None } else { Some(if neg { -v } else { v }) }
+        }
+    }
+}
+
+// ---- OCaml line 12312 ----
+pub fn ck_new_cookie(name: String, value: String) -> Cookie {
+    Rc::new(RefCell::new(CookieInner {
+        ck_name: name,
+        ck_value: value,
+        ck_domain: None,
+        ck_path: None,
+        ck_expires: None,
+        ck_max_age: None,
+        ck_secure: false,
+        ck_http_only: false,
+        ck_partitioned: false,
+        ck_same_site: 0,
+        ck_host_only: true,
+    }))
+}
+
+// Strict name=value pair (Set-Cookie first segment / Cookie header
+// segment). None = invalid pair.
+// ---- OCaml line 12320 ----
+pub fn ck_parse_pair(segment: String) -> Option<Cookie> {
+    match p4_index_opt(&segment, '=' as i64) {
+        None => None,
+        Some(eq) => {
+            let name = ck_trim_ows(p4_sub(&segment, 0, eq));
+            if !ck_valid_name(name.clone()) {
+                None
+            } else {
+                let value = ck_trim_ows(p4_sub(&segment, eq + 1,
+                    p4_len(&segment) - eq - 1));
+                let value = {
+                    let vl = p4_len(&value);
+                    if vl >= 2 && p4_byte(&value, 0) == '"' as i64
+                        && p4_byte(&value, vl - 1) == '"' as i64 {
+                        p4_sub(&value, 1, vl - 2)
+                    } else {
+                        value.clone()
+                    }
+                };
+                if ck_valid_value(value.clone()) {
+                    Some(ck_new_cookie(name, value))
+                } else {
+                    None
+                }
+            }
+        }
+    }
+}
+
+// One Set-Cookie header value; bad attributes are ignored per
+// RFC 6265 5.2, a bad name-value pair fails the whole parse.
+// ---- OCaml line 12343 ----
+pub fn ck_parse_set_cookie(raw: String) -> Option<Cookie> {
+    let first_semi = match p4_index_opt(&raw, ';' as i64) {
+        Some(i) => i,
+        None => p4_len(&raw),
+    };
+    let pair = ck_trim_ows(p4_sub(&raw, 0, first_semi));
+    match ck_parse_pair(pair) {
+        None => None,
+        Some(cookie) => {
+            if first_semi < p4_len(&raw) {
+                let rest = p4_sub(&raw, first_semi + 1,
+                    p4_len(&raw) - first_semi - 1);
+                for segment in p4_split_char(';' as i64, &rest) {
+                    let attr = ck_trim_ows(segment);
+                    if !attr.is_empty() {
+                        let (aname, avalue) =
+                            match p4_index_opt(&attr, '=' as i64) {
+                                Some(e) => (
+                                    ck_trim_ows(p4_sub(&attr, 0, e)),
+                                    ck_trim_ows(p4_sub(&attr, e + 1,
+                                        p4_len(&attr) - e - 1)),
+                                ),
+                                None => (attr.clone(), String::new()),
+                            };
+                        if ck_eq_fold(aname.clone(), "expires".to_string()) {
+                            if let Some(ts) = ck_parse_date(avalue.clone()) {
+                                cookie.borrow_mut().ck_expires = Some(ts);
+                            }
+                        } else if ck_eq_fold(aname.clone(),
+                            "max-age".to_string()) {
+                            if let Some(ma) =
+                                ck_parse_max_age(avalue.clone()) {
+                                cookie.borrow_mut().ck_max_age = Some(ma);
+                            }
+                        } else if ck_eq_fold(aname.clone(),
+                            "domain".to_string()) {
+                            if let Some(d) =
+                                ck_normalize_domain(avalue.clone()) {
+                                cookie.borrow_mut().ck_domain = Some(d);
+                                cookie.borrow_mut().ck_host_only = false;
+                            }
+                        } else if ck_eq_fold(aname.clone(),
+                            "path".to_string()) {
+                            if p4_len(&avalue) > 0
+                                && p4_byte(&avalue, 0) == '/' as i64 {
+                                let mut bad = false;
+                                for i in 0..p4_len(&avalue) {
+                                    if ck_is_ctl(p4_byte(&avalue, i)) {
+                                        bad = true;
+                                    }
+                                }
+                                if !bad {
+                                    cookie.borrow_mut().ck_path =
+                                        Some(avalue.clone());
+                                }
+                            }
+                        } else if ck_eq_fold(aname.clone(),
+                            "secure".to_string()) {
+                            cookie.borrow_mut().ck_secure = true;
+                        } else if ck_eq_fold(aname.clone(),
+                            "httponly".to_string()) {
+                            cookie.borrow_mut().ck_http_only = true;
+                        } else if ck_eq_fold(aname.clone(),
+                            "partitioned".to_string()) {
+                            cookie.borrow_mut().ck_partitioned = true;
+                        } else if ck_eq_fold(aname.clone(),
+                            "samesite".to_string()) {
+                            if ck_eq_fold(avalue.clone(), "lax".to_string()) {
+                                cookie.borrow_mut().ck_same_site = 1;
+                            } else if ck_eq_fold(avalue.clone(),
+                                "strict".to_string()) {
+                                cookie.borrow_mut().ck_same_site = 2;
+                            } else if ck_eq_fold(avalue.clone(),
+                                "none".to_string()) {
+                                cookie.borrow_mut().ck_same_site = 3;
+                            }
+                        }
+                        // unknown attributes ignored
+                    }
+                }
+            }
+            Some(cookie)
+        }
+    }
+}
+
+// ---- OCaml line 12408 ----
+pub fn ck_serialize(c: Cookie, pair_only: bool) -> String {
+    let buf = p4_buf_create(64);
+    p4_buf_add_string(&buf, &c.borrow().ck_name.clone());
+    p4_buf_add_char(&buf, '=' as i64);
+    p4_buf_add_string(&buf, &c.borrow().ck_value.clone());
+    if !pair_only {
+        if let Some(d) = c.borrow().ck_domain.clone() {
+            p4_buf_add_string(&buf, &format!("; Domain={}", d));
+        }
+        if let Some(p) = c.borrow().ck_path.clone() {
+            p4_buf_add_string(&buf, &format!("; Path={}", p));
+        }
+        if let Some(ts) = c.borrow().ck_expires {
+            p4_buf_add_string(&buf,
+                &format!("; Expires={}", ck_format_imf(ts)));
+        }
+        if let Some(ma) = c.borrow().ck_max_age {
+            p4_buf_add_string(&buf, &format!("; Max-Age={}", ma));
+        }
+        if c.borrow().ck_secure {
+            p4_buf_add_string(&buf, &"; Secure".to_string());
+        }
+        if c.borrow().ck_http_only {
+            p4_buf_add_string(&buf, &"; HttpOnly".to_string());
+        }
+        match c.borrow().ck_same_site {
+            1 => p4_buf_add_string(&buf, &"; SameSite=Lax".to_string()),
+            2 => p4_buf_add_string(&buf, &"; SameSite=Strict".to_string()),
+            3 => p4_buf_add_string(&buf, &"; SameSite=None".to_string()),
+            _ => {}
+        }
+        if c.borrow().ck_partitioned {
+            p4_buf_add_string(&buf, &"; Partitioned".to_string());
+        }
+    }
+    p4_buf_contents(&buf)
+}
+
+// ---- OCaml line 12437 ----
+pub fn ck_host_is_ip(host: String) -> bool {
+    if host.is_empty() {
+        false
+    } else if host.contains(':') {
+        true
+    } else {
+        let parts = p4_split_char('.' as i64, &host);
+        parts.len() == 4 && parts.iter().all(|part| {
+            let pl = p4_len(part);
+            pl >= 1 && pl <= 3 && {
+                let mut ok = true;
+                for i in 0..pl {
+                    let c = p4_byte(part, i);
+                    if c < '0' as i64 || c > '9' as i64 { ok = false; }
+                }
+                ok
+            }
+        })
+    }
+}
+
+// RFC 6265 5.1.3 domain-match (domain already dot-stripped).
+// ---- OCaml line 12456 ----
+pub fn ck_domain_match(domain: String, host: String) -> bool {
+    if domain.is_empty() || host.is_empty() {
+        false
+    } else if ck_eq_fold(domain.clone(), host.clone()) {
+        true
+    } else if ck_host_is_ip(host.clone()) {
+        false
+    } else {
+        let dl = p4_len(&domain);
+        let hl = p4_len(&host);
+        hl > dl && p4_byte(&host, hl - dl - 1) == '.' as i64
+            && ck_eq_fold(p4_sub(&host, hl - dl, dl), domain.clone())
+    }
+}
+
+// RFC 6265 5.1.4 path-match.
+// ---- OCaml line 12467 ----
+pub fn ck_path_match(cookie_path: String, request_path: String) -> bool {
+    if cookie_path.is_empty() {
+        false
+    } else {
+        let rp = if request_path.is_empty() {
+            "/".to_string()
+        } else {
+            request_path.clone()
+        };
+        if cookie_path == rp {
+            true
+        } else {
+            let cl = p4_len(&cookie_path);
+            let rl = p4_len(&rp);
+            rl > cl && p4_sub(&rp, 0, cl) == cookie_path
+                && (p4_byte(&cookie_path, cl - 1) == '/' as i64
+                    || p4_byte(&rp, cl) == '/' as i64)
+        }
+    }
+}
+
+// ---- sa_cookie jar layer helpers (RFC 6265 storage model) ----
+
+// RFC 6265 5.1.4 default-path of a request URI path.
+// ---- OCaml line 12482 ----
+pub fn ck_default_path(uri_path: String) -> String {
+    let n = p4_len(&uri_path);
+    if n == 0 || p4_byte(&uri_path, 0) != '/' as i64 {
+        "/".to_string()
+    } else {
+        let mut last = -1i64;
+        for i in 0..n {
+            if p4_byte(&uri_path, i) == '/' as i64 { last = i; }
+        }
+        if last <= 0 {
+            "/".to_string()
+        } else {
+            p4_sub(&uri_path, 0, last)
+        }
+    }
+}
+
+// ---- OCaml line 12491 ----
+#[derive(Clone, Debug, PartialEq, Drop)]
+pub struct CkUrl {
+    pub cu_scheme: String,
+    pub cu_host: String,
+    pub cu_path: String,
+}
+
+// ---- OCaml line 12493 ----
+pub fn ck_find_sub_from(s: String, needle: String, start: i64) -> Option<i64> {
+    let n = p4_len(&s);
+    let m = p4_len(&needle);
+    fn go(s: &String, needle: &String, n: i64, m: i64, i: i64) -> Option<i64> {
+        if i + m > n {
+            None
+        } else if p4_sub(s, i, m) == *needle {
+            Some(i)
+        } else {
+            go(s, needle, n, m, i + 1)
+        }
+    }
+    go(&s, &needle, n, m, start)
+}
+
+// Split scheme://[user@]host[:port][/path][?query][#frag]; the
+// sci runtime's splitUrl, byte for byte. None = bad url.
+// ---- OCaml line 12504 ----
+pub fn ck_split_url(url: String) -> Option<CkUrl> {
+    match ck_find_sub_from(url.clone(), "://".to_string(), 0) {
+        None => None,
+        Some(scheme_end) => {
+            let scheme = p4_sub(&url, 0, scheme_end);
+            let mut bad_scheme = scheme.is_empty();
+            for i in 0..p4_len(&scheme) {
+                let c = p4_byte(&scheme, i);
+                if ck_is_ctl(c) || c == ' ' as i64 || c == '/' as i64 {
+                    bad_scheme = true;
+                }
+            }
+            if bad_scheme {
+                None
+            } else {
+                let rest = p4_sub(&url, scheme_end + 3,
+                    p4_len(&url) - scheme_end - 3);
+                let mut auth_end = p4_len(&rest);
+                for i in 0..p4_len(&rest) {
+                    let c = p4_byte(&rest, i);
+                    if (c == '/' as i64 || c == '?' as i64
+                        || c == '#' as i64) && i < auth_end {
+                        auth_end = i;
+                    }
+                }
+                let authority = p4_sub(&rest, 0, auth_end);
+                let tail = p4_sub(&rest, auth_end, p4_len(&rest) - auth_end);
+                let authority = {
+                    let mut last_at = -1i64;
+                    for i in 0..p4_len(&authority) {
+                        if p4_byte(&authority, i) == '@' as i64 {
+                            last_at = i;
+                        }
+                    }
+                    if last_at >= 0 {
+                        p4_sub(&authority, last_at + 1,
+                            p4_len(&authority) - last_at - 1)
+                    } else {
+                        authority.clone()
+                    }
+                };
+                let host_opt = if p4_len(&authority) > 0
+                    && p4_byte(&authority, 0) == '[' as i64 {
+                    match p4_index_opt(&authority, ']' as i64) {
+                        None => None,
+                        Some(close) => Some(p4_sub(&authority, 1, close - 1)),
+                    }
+                } else {
+                    match p4_index_opt(&authority, ':' as i64) {
+                        Some(colon) => Some(p4_sub(&authority, 0, colon)),
+                        None => Some(authority.clone()),
+                    }
+                };
+                match host_opt {
+                    None => None,
+                    Some(host) if host.is_empty() => None,
+                    Some(host) => {
+                        let path = if p4_len(&tail) > 0
+                            && p4_byte(&tail, 0) == '/' as i64 {
+                            let mut path_end = p4_len(&tail);
+                            for i in 0..p4_len(&tail) {
+                                let c = p4_byte(&tail, i);
+                                if (c == '?' as i64 || c == '#' as i64)
+                                    && i < path_end {
+                                    path_end = i;
+                                }
+                            }
+                            p4_sub(&tail, 0, path_end)
+                        } else {
+                            String::new()
+                        };
+                        Some(CkUrl {
+                            cu_scheme: scheme,
+                            cu_host: host,
+                            cu_path: path,
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- OCaml line 12566 ----
+pub fn ck_ends_with_fold(s: String, suffix: String) -> bool {
+    let n = p4_len(&s);
+    let m = p4_len(&suffix);
+    n >= m && ck_eq_fold(p4_sub(&s, n - m, m), suffix)
+}
+
+// RFC 6265bis potentially trustworthy origin.
+// ---- OCaml line 12571 ----
+pub fn ck_origin_trustworthy(scheme: String, host: String) -> bool {
+    ck_eq_fold(scheme.clone(), "https".to_string())
+        || ck_eq_fold(scheme.clone(), "wss".to_string())
+        || ck_eq_fold(host.clone(), "localhost".to_string())
+        || ck_ends_with_fold(host.clone(), ".localhost".to_string())
+        || host == "127.0.0.1" || host == "::1"
+}
+
+// ---- OCaml line 12576 ----
+pub fn ck_copy_cookie(c: Cookie) -> Cookie {
+    let b = c.borrow();
+    Rc::new(RefCell::new(CookieInner {
+        ck_name: b.ck_name.clone(),
+        ck_value: b.ck_value.clone(),
+        ck_domain: b.ck_domain.clone(),
+        ck_path: b.ck_path.clone(),
+        ck_expires: b.ck_expires,
+        ck_max_age: b.ck_max_age,
+        ck_secure: b.ck_secure,
+        ck_http_only: b.ck_http_only,
+        ck_partitioned: b.ck_partitioned,
+        ck_same_site: b.ck_same_site,
+        ck_host_only: b.ck_host_only,
+    }))
+}
+
+// ---- OCaml line 12583 ----
+pub fn ck_jar_find_entry(jar: CookieJar, name: String, domain: String,
+    path: String) -> Option<JarEntry> {
+    jar.borrow().jar_entries.iter().find(|e| {
+        e.je_cookie.borrow().ck_name == name
+            && e.je_cookie.borrow().ck_domain == Some(domain.clone())
+            && e.je_cookie.borrow().ck_path == Some(path.clone())
+    }).cloned()
+}
+
+// OCaml polymorphic variant `Stored / `Replaced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum CkJarInsert { Stored, Replaced }
+
+// Insert a fully-formed entry; replacement keeps the original
+// creation sequence and list position.
+// ---- OCaml line 12593 ----
+pub fn ck_jar_insert(jar: CookieJar, entry: Cookie) -> CkJarInsert {
+    let c = entry;
+    let domain = match c.borrow().ck_domain.clone() {
+        Some(d) => d,
+        None => String::new(),
+    };
+    let path = match c.borrow().ck_path.clone() {
+        Some(p) => p,
+        None => String::new(),
+    };
+    let name = c.borrow().ck_name.clone();
+    match ck_jar_find_entry(jar.clone(), name, domain, path) {
+        Some(old) => {
+            // e == old physical equality approximated by Rc identity
+            // of the entry cookie (TODO-RS).
+            let entries: Vec<JarEntry> = jar.borrow().jar_entries.iter()
+                .map(|e| {
+                    if Rc::ptr_eq(&e.je_cookie, &old.je_cookie) {
+                        JarEntry { je_cookie: c.clone(), je_seq: old.je_seq }
+                    } else {
+                        e.clone()
+                    }
+                }).collect();
+            jar.borrow_mut().jar_entries = entries;
+            CkJarInsert::Replaced
+        }
+        None => {
+            let seq = jar.borrow().jar_next_seq;
+            jar.borrow_mut().jar_next_seq = seq + 1;
+            jar.borrow_mut().jar_entries.push(JarEntry {
+                je_cookie: c.clone(),
+                je_seq: seq,
+            });
+            CkJarInsert::Stored
+        }
+    }
+}
+
+// ---- OCaml line 12610 ----
+pub fn ck_jar_evict_expired(jar: CookieJar, now: i64) -> i64 {
+    let before = jar.borrow().jar_entries.len() as i64;
+    let kept: Vec<JarEntry> = jar.borrow().jar_entries.iter()
+        .filter(|e| match e.je_cookie.borrow().ck_expires {
+            Some(ts) => ts > now,
+            None => true,
+        }).cloned().collect();
+    let after = kept.len() as i64;
+    jar.borrow_mut().jar_entries = kept;
+    before - after
+}
+
+// Store one parsed Set-Cookie into [jar] for [url] at [now];
+// returns the SA_COOKIE_STORE_* outcome.
+// ---- OCaml line 12623 ----
+pub fn ck_jar_store_parsed(jar: CookieJar, url: CkUrl, parsed: Cookie,
+    now: i64) -> i64 {
+    if jar.borrow().jar_policy == 1 {
+        4 // ACCEPT_NONE
+    } else {
+        let host_lower = p4_lower(&url.cu_host);
+        let domain_host_only: Option<(String, bool)> =
+            match parsed.borrow().ck_domain.clone() {
+                Some(d) if jar.borrow().jar_policy != 2 => {
+                    if ck_domain_match(d.clone(), host_lower.clone()) {
+                        Some((d, false))
+                    } else {
+                        None
+                    }
+                }
+                _ => Some((host_lower.clone(), true)),
+            };
+        match domain_host_only {
+            None => 4, // domain mismatch
+            Some((domain, host_only)) => {
+                if parsed.borrow().ck_secure
+                    && !ck_origin_trustworthy(url.cu_scheme.clone(),
+                        host_lower.clone()) {
+                    4 // secure cookie from an untrustworthy origin
+                } else {
+                    let path = match parsed.borrow().ck_path.clone() {
+                        Some(p) => p,
+                        None => ck_default_path(url.cu_path.clone()),
+                    };
+                    let expires = match parsed.borrow().ck_max_age {
+                        Some(ma) => {
+                            if ma <= 0 {
+                                Some(now)
+                            } else {
+                                let sum = now.wrapping_add(ma);
+                                // saturating add, as in the sci runtime
+                                Some(if sum < now { i64::MAX } else { sum })
+                            }
+                        }
+                        None => parsed.borrow().ck_expires,
+                    };
+                    let entry = ck_copy_cookie(parsed.clone());
+                    entry.borrow_mut().ck_domain = Some(domain.clone());
+                    entry.borrow_mut().ck_host_only = host_only;
+                    entry.borrow_mut().ck_path = Some(path.clone());
+                    entry.borrow_mut().ck_expires = expires;
+                    entry.borrow_mut().ck_max_age = None;
+                    match expires {
+                        Some(ts) if ts <= now => {
+                            let name = entry.borrow().ck_name.clone();
+                            match ck_jar_find_entry(jar.clone(), name,
+                                domain.clone(), path.clone()) {
+                                Some(old) => {
+                                    let kept: Vec<JarEntry> =
+                                        jar.borrow().jar_entries.iter()
+                                        .filter(|e| !Rc::ptr_eq(
+                                            &e.je_cookie, &old.je_cookie))
+                                        .cloned().collect();
+                                    jar.borrow_mut().jar_entries = kept;
+                                    2 // DELETED
+                                }
+                                None => 3, // IGNORED_EXPIRED
+                            }
+                        }
+                        _ => match ck_jar_insert(jar.clone(), entry) {
+                            CkJarInsert::Stored => 0,
+                            CkJarInsert::Replaced => 1,
+                        },
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Cookie header value for [url] at [now]; None when nothing
+// matches. Evicts expired entries first (lazy sweep).
+// ---- OCaml line 12680 ----
+pub fn ck_jar_header_value(jar: CookieJar, url: CkUrl, now: i64)
+    -> Option<String> {
+    let _ = ck_jar_evict_expired(jar.clone(), now);
+    let matches: Vec<JarEntry> = jar.borrow().jar_entries.iter()
+        .filter(|e| {
+            let c = &e.je_cookie;
+            let domain = match c.borrow().ck_domain.clone() {
+                Some(d) => d,
+                None => String::new(),
+            };
+            let path = match c.borrow().ck_path.clone() {
+                Some(p) => p,
+                None => String::new(),
+            };
+            (if c.borrow().ck_host_only {
+                ck_eq_fold(domain, url.cu_host.clone())
+            } else {
+                ck_domain_match(domain, url.cu_host.clone())
+            })
+            && ck_path_match(path, url.cu_path.clone())
+            && (!c.borrow().ck_secure
+                || ck_origin_trustworthy(url.cu_scheme.clone(),
+                    url.cu_host.clone()))
+        }).cloned().collect();
+    if matches.is_empty() {
+        None
+    } else {
+        let mut sorted = matches;
+        // OCaml List.sort is stable; sort_by in std is stable too.
+        sorted.sort_by(|a, b| {
+            let pa = p4_len(&match a.je_cookie.borrow().ck_path.clone() {
+                Some(p) => p,
+                None => String::new(),
+            });
+            let pb = p4_len(&match b.je_cookie.borrow().ck_path.clone() {
+                Some(p) => p,
+                None => String::new(),
+            });
+            if pa != pb {
+                pb.cmp(&pa)
+            } else {
+                a.je_seq.cmp(&b.je_seq)
+            }
+        });
+        Some(sorted.iter()
+            .map(|e| ck_serialize(e.je_cookie.clone(), true))
+            .collect::<Vec<String>>().join("; "))
+    }
+}
+
+// ---- OCaml line 12717 ----
+pub fn ck_bool_word(b: bool) -> String {
+    if b { "TRUE".to_string() } else { "FALSE".to_string() }
+}
+
+// Netscape cookie file rendering of the whole jar.
+// ---- OCaml line 12720 ----
+pub fn ck_jar_save_text(jar: CookieJar) -> String {
+    let buf = p4_buf_create(256);
+    p4_buf_add_string(&buf,
+        &"# Netscape HTTP Cookie File\n# Written by sa_std (sa_cookie_jar_save). HttpOnly cookies carry the #HttpOnly_ prefix.\n\n".to_string());
+    for e in jar.borrow().jar_entries.iter() {
+        let c = &e.je_cookie;
+        if c.borrow().ck_http_only {
+            p4_buf_add_string(&buf, &"#HttpOnly_".to_string());
+        }
+        let domain = match c.borrow().ck_domain.clone() {
+            Some(d) => d,
+            None => String::new(),
+        };
+        if !c.borrow().ck_host_only {
+            p4_buf_add_char(&buf, '.' as i64);
+        }
+        p4_buf_add_string(&buf, &domain);
+        p4_buf_add_char(&buf, '\t' as i64);
+        p4_buf_add_string(&buf, &ck_bool_word(!c.borrow().ck_host_only));
+        p4_buf_add_char(&buf, '\t' as i64);
+        p4_buf_add_string(&buf, &match c.borrow().ck_path.clone() {
+            Some(p) => p,
+            None => String::new(),
+        });
+        p4_buf_add_char(&buf, '\t' as i64);
+        p4_buf_add_string(&buf, &ck_bool_word(c.borrow().ck_secure));
+        p4_buf_add_char(&buf, '\t' as i64);
+        p4_buf_add_string(&buf, &match c.borrow().ck_expires {
+            Some(ts) => ts.to_string(),
+            None => "0".to_string(),
+        });
+        p4_buf_add_char(&buf, '\t' as i64);
+        p4_buf_add_string(&buf, &c.borrow().ck_name.clone());
+        p4_buf_add_char(&buf, '\t' as i64);
+        p4_buf_add_string(&buf, &c.borrow().ck_value.clone());
+        p4_buf_add_char(&buf, '\n' as i64);
+    }
+    p4_buf_contents(&buf)
+}
+
+// ---- OCaml line 12752 ----
+pub fn ck_parse_bool_word(__arg: String) -> Option<bool> {
+    match __arg.as_str() {
+        "TRUE" => Some(true),
+        "FALSE" => Some(false),
+        _ => None,
+    }
+}
+
+// Strict i64 (optional sign, digits only, range-checked), as
+// std.fmt.parseInt in the sci runtime.
+// ---- OCaml line 12759 ----
+pub fn ck_parse_i64_strict(s: String) -> Option<i64> {
+    let n = p4_len(&s);
+    if n == 0 {
+        None
+    } else {
+        let (neg, start) = if p4_byte(&s, 0) == '-' as i64 {
+            (true, 1)
+        } else if p4_byte(&s, 0) == '+' as i64 {
+            (false, 1)
+        } else {
+            (false, 0)
+        };
+        if start >= n {
+            None
+        } else {
+            // limit as u64 magnitude: 2^63 when neg, else i64::MAX
+            let limit: u64 = if neg { 1u64 << 63 } else { i64::MAX as u64 };
+            let mut v: u64 = 0;
+            let mut ok = true;
+            for i in start..n {
+                let c = p4_byte(&s, i);
+                if c < '0' as i64 || c > '9' as i64 {
+                    ok = false;
+                } else if ok {
+                    let digit = (c - 48) as u64;
+                    // unsigned compare: limit may be 2^63
+                    if v > (limit - digit) / 10 {
+                        ok = false;
+                    } else {
+                        v = v * 10 + digit;
+                    }
+                }
+            }
+            if !ok {
+                None
+            } else if neg {
+                Some(if v == (1u64 << 63) { i64::MIN } else { -(v as i64) })
+            } else {
+                Some(v as i64)
+            }
+        }
+    }
+}
+
+// Parse a whole Netscape cookie file. Ok entries (not yet
+// inserted) or Error detail for sa_cookie_last_error; the caller
+// inserts only on Ok, so a malformed line leaves the jar
+// untouched (strict atomic load).
+// ---- OCaml line 12799 ----
+pub fn ck_parse_netscape(data: String) -> Result<Vec<Cookie>, String> {
+    let mut pending: Vec<Cookie> = Vec::new();
+    let mut error: Option<String> = None;
+    let mut line_no = 0i64;
+    for raw_line in p4_split_char('\n' as i64, &data) {
+        line_no += 1;
+        if error.is_none() {
+            let line = {
+                let l = p4_len(&raw_line);
+                if l > 0 && p4_byte(&raw_line, l - 1) == '\r' as i64 {
+                    p4_sub(&raw_line, 0, l - 1)
+                } else {
+                    raw_line.clone()
+                }
+            };
+            if !line.is_empty() {
+                let (http_only, line, skip) = if p4_len(&line) >= 10
+                    && p4_sub(&line, 0, 10) == "#HttpOnly_" {
+                    (true, p4_sub(&line, 10, p4_len(&line) - 10), false)
+                } else if p4_byte(&line, 0) == '#' as i64 {
+                    (false, line.clone(), true)
+                } else {
+                    (false, line.clone(), false)
+                };
+                if !skip {
+                    let fields = p4_split_char('\t' as i64, &line);
+                    let nf = fields.len() as i64;
+                    if nf > 7 {
+                        error = Some(format!(
+                            "cookie: netscape line {} has too many fields",
+                            line_no));
+                    } else if nf != 7 {
+                        error = Some(format!(
+                            "cookie: netscape line {} has {} fields, want 7",
+                            line_no, nf));
+                    } else {
+                        let f = |i: i64| fields[i as usize].clone();
+                        match (ck_parse_bool_word(f(1)),
+                            ck_parse_bool_word(f(3)),
+                            ck_parse_i64_strict(f(4))) {
+                            (None, _, _) => {
+                                error = Some(format!(
+                                    "cookie: netscape line {} has a bad domain flag",
+                                    line_no));
+                            }
+                            (_, None, _) => {
+                                error = Some(format!(
+                                    "cookie: netscape line {} has a bad secure flag",
+                                    line_no));
+                            }
+                            (_, _, None) => {
+                                error = Some(format!(
+                                    "cookie: netscape line {} has a bad expiry",
+                                    line_no));
+                            }
+                            (Some(flag_all), Some(secure),
+                                Some(expires_raw)) => {
+                                let domain = {
+                                    let d = f(0);
+                                    if p4_len(&d) > 0
+                                        && p4_byte(&d, 0) == '.' as i64 {
+                                        p4_sub(&d, 1, p4_len(&d) - 1)
+                                    } else {
+                                        d.clone()
+                                    }
+                                };
+                                if !ck_valid_domain(domain.clone()) {
+                                    error = Some(format!(
+                                        "cookie: netscape line {} has a bad domain",
+                                        line_no));
+                                } else if !ck_valid_name(f(5)) {
+                                    error = Some(format!(
+                                        "cookie: netscape line {} has a bad name",
+                                        line_no));
+                                } else if !ck_valid_value(f(6)) {
+                                    error = Some(format!(
+                                        "cookie: netscape line {} has a bad value",
+                                        line_no));
+                                } else if p4_len(&f(2)) == 0
+                                    || p4_byte(&f(2), 0) != '/' as i64 {
+                                    error = Some(format!(
+                                        "cookie: netscape line {} has a bad path",
+                                        line_no));
+                                } else {
+                                    let entry = ck_new_cookie(f(5), f(6));
+                                    entry.borrow_mut().ck_domain =
+                                        Some(p4_lower(&domain));
+                                    entry.borrow_mut().ck_host_only =
+                                        !flag_all;
+                                    entry.borrow_mut().ck_path = Some(f(2));
+                                    entry.borrow_mut().ck_expires =
+                                        if expires_raw == 0 {
+                                            None
+                                        } else {
+                                            Some(expires_raw)
+                                        };
+                                    entry.borrow_mut().ck_secure = secure;
+                                    entry.borrow_mut().ck_http_only =
+                                        http_only;
+                                    pending.push(entry);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    match error {
+        Some(msg) => Err(msg),
+        None => Ok(pending),
+    }
+}
+
+// ---- OCaml line 12911 ----
+// exception Rx_compile_error: raised as panic!("Rx_compile_error")
+// and caught via ocaml_try prefix decode (TODO-RS BEAR Q1; the
+// OcamlExn variant is owned by part1's prelude).
+pub fn raise_rx_compile_error() -> ! { panic!("Rx_compile_error") }
+
+// ---- OCaml line 12913 ----
+pub fn rx_class_char_pred(name: String, c: i64) -> bool {
+    let n = c;
+    match name.as_str() {
+        "alpha" => (c >= 'a' as i64 && c <= 'z' as i64)
+            || (c >= 'A' as i64 && c <= 'Z' as i64),
+        "digit" => c >= '0' as i64 && c <= '9' as i64,
+        "alnum" => (c >= 'a' as i64 && c <= 'z' as i64)
+            || (c >= 'A' as i64 && c <= 'Z' as i64)
+            || (c >= '0' as i64 && c <= '9' as i64),
+        "upper" => c >= 'A' as i64 && c <= 'Z' as i64,
+        "lower" => c >= 'a' as i64 && c <= 'z' as i64,
+        "space" => c == ' ' as i64 || c == '\t' as i64 || c == '\n' as i64
+            || c == 12 || c == 13,
+        "blank" => c == ' ' as i64 || c == '\t' as i64,
+        "punct" => (n >= 33 && n <= 47) || (n >= 58 && n <= 64)
+            || (n >= 91 && n <= 96) || (n >= 123 && n <= 126),
+        "cntrl" => n < 32 || n == 127,
+        "xdigit" => (c >= '0' as i64 && c <= '9' as i64)
+            || (c >= 'a' as i64 && c <= 'f' as i64)
+            || (c >= 'A' as i64 && c <= 'F' as i64),
+        "graph" => n >= 33 && n <= 126,
+        "print" => n >= 32 && n <= 126,
+        _ => raise_rx_compile_error(),
+    }
+}
+
+// ---- OCaml line 12934 ----
+// rx_parse_pattern's mutually recursive closures (pos/ngroups refs)
+// become a local parser struct; method order mirrors the OCaml
+// let rec ... and ... definitions one for one.
+pub struct P4RxParser {
+    pub s: String,
+    pub n: i64,
+    pub pos: OcamlRef<i64>,
+    pub ngroups: OcamlRef<i64>,
+    pub extended: bool,
+    pub newline: bool,
+}
+impl P4RxParser {
+    pub fn peek(&self) -> Option<i64> {
+        if *self.pos.borrow() < self.n {
+            Some(p4_byte(&self.s, *self.pos.borrow()))
+        } else {
+            None
+        }
+    }
+    pub fn peek2(&self) -> Option<i64> {
+        if *self.pos.borrow() + 1 < self.n {
+            Some(p4_byte(&self.s, *self.pos.borrow() + 1))
+        } else {
+            None
+        }
+    }
+    pub fn bump(&self) -> Option<i64> {
+        if *self.pos.borrow() < self.n {
+            let c = p4_byte(&self.s, *self.pos.borrow());
+            *self.pos.borrow_mut() += 1;
+            Some(c)
+        } else {
+            None
+        }
+    }
+    pub fn is_alt_sep(&self) -> bool {
+        match self.peek() {
+            Some(c) if c == '|' as i64 && self.extended => true,
+            Some(c) if c == '\\' as i64 && !self.extended => {
+                matches!(self.peek2(), Some(c2) if c2 == '|' as i64)
+            }
+            _ => false,
+        }
+    }
+    pub fn is_group_close(&self) -> bool {
+        match self.peek() {
+            Some(c) if c == ')' as i64 && self.extended => true,
+            Some(c) if c == '\\' as i64 && !self.extended => {
+                matches!(self.peek2(), Some(c2) if c2 == ')' as i64)
+            }
+            _ => false,
+        }
+    }
+    pub fn parse_alt(&self) -> RxAst {
+        let first = self.parse_concat();
+        if self.is_alt_sep() {
+            if self.extended {
+                *self.pos.borrow_mut() += 1;
+            } else {
+                *self.pos.borrow_mut() += 2;
+            }
+            let rest = self.parse_alt();
+            Rx_alt(Box::new(first), Box::new(rest))
+        } else {
+            first
+        }
+    }
+    pub fn parse_concat(&self) -> RxAst {
+        fn go(p: &P4RxParser, acc_any: bool, last: RxAst) -> RxAst {
+            if *p.pos.borrow() >= p.n || p.is_alt_sep()
+                || p.is_group_close() {
+                last
+            } else {
+                let item = p.parse_repeat(!acc_any);
+                go(p, true, match last {
+                    Rx_empty => item,
+                    _ => Rx_concat(Box::new(last), Box::new(item)),
+                })
+            }
+        }
+        go(self, false, Rx_empty)
+    }
+    pub fn parse_repeat(&self, first_in_concat: bool) -> RxAst {
+        let node = self.parse_atom(first_in_concat);
+        fn is_quantifier_ahead(p: &P4RxParser) -> bool {
+            match p.peek() {
+                Some(c) if c == '*' as i64 => true,
+                Some(c) if c == '+' as i64 && p.extended => true,
+                Some(c) if c == '?' as i64 && p.extended => true,
+                Some(c) if c == '{' as i64 && p.extended => true,
+                Some(c) if c == '\\' as i64 && !p.extended => {
+                    matches!(p.peek2(), Some(c2)
+                        if c2 == '+' as i64 || c2 == '?' as i64
+                            || c2 == '{' as i64)
+                }
+                _ => false,
+            }
+        }
+        fn go(p: &P4RxParser, node: RxAst) -> RxAst {
+            if !is_quantifier_ahead(p) {
+                node
+            } else {
+                let node = match p.peek() {
+                    Some(c) if c == '*' as i64 => {
+                        *p.pos.borrow_mut() += 1;
+                        Rx_repeat(Box::new(node), 0, -1)
+                    }
+                    Some(c) if c == '+' as i64 => {
+                        *p.pos.borrow_mut() += 1;
+                        Rx_repeat(Box::new(node), 1, -1)
+                    }
+                    Some(c) if c == '?' as i64 => {
+                        *p.pos.borrow_mut() += 1;
+                        Rx_repeat(Box::new(node), 0, 1)
+                    }
+                    Some(c) if c == '{' as i64 => {
+                        *p.pos.borrow_mut() += 1;
+                        p.parse_interval(node)
+                    }
+                    Some(c) if c == '\\' as i64 => {
+                        *p.pos.borrow_mut() += 1;
+                        match p.bump() {
+                            Some(c2) if c2 == '+' as i64 =>
+                                Rx_repeat(Box::new(node), 1, -1),
+                            Some(c2) if c2 == '?' as i64 =>
+                                Rx_repeat(Box::new(node), 0, 1),
+                            Some(c2) if c2 == '{' as i64 =>
+                                p.parse_interval(node),
+                            _ => raise_rx_compile_error(),
+                        }
+                    }
+                    _ => node,
+                };
+                go(p, node)
+            }
+        }
+        go(self, node)
+    }
+    pub fn parse_interval(&self, node: RxAst) -> RxAst {
+        // pos just past '{' (ERE) or '{' after backslash (BRE)
+        let read_uint = |p: &P4RxParser| -> Option<i64> {
+            let mut acc = 0i64;
+            let mut any = false;
+            while *p.pos.borrow() < p.n
+                && p4_byte(&p.s, *p.pos.borrow()) >= '0' as i64
+                && p4_byte(&p.s, *p.pos.borrow()) <= '9' as i64 {
+                acc = acc * 10 + (p4_byte(&p.s, *p.pos.borrow()) - 48);
+                any = true;
+                *p.pos.borrow_mut() += 1;
+            }
+            if any { Some(acc) } else { None }
+        };
+        let lo = match read_uint(self) {
+            Some(v) => v,
+            None => raise_rx_compile_error(),
+        };
+        let hi = if self.peek() == Some(',' as i64) {
+            *self.pos.borrow_mut() += 1;
+            match read_uint(self) {
+                Some(v) => v,
+                None => -1,
+            }
+        } else {
+            lo
+        };
+        let close_ok = if self.extended {
+            self.peek() == Some('}' as i64)
+        } else {
+            self.peek() == Some('\\' as i64)
+                && self.peek2() == Some('}' as i64)
+        };
+        if !close_ok { raise_rx_compile_error(); }
+        if self.extended {
+            *self.pos.borrow_mut() += 1;
+        } else {
+            *self.pos.borrow_mut() += 2;
+        }
+        if lo > 255 || hi > 255 || (hi >= 0 && hi < lo) {
+            raise_rx_compile_error();
+        }
+        Rx_repeat(Box::new(node), lo, hi)
+    }
+    pub fn parse_atom(&self, first: bool) -> RxAst {
+        match self.bump() {
+            None => Rx_empty,
+            Some(c) => {
+                if c == '(' as i64 && self.extended {
+                    *self.ngroups.borrow_mut() += 1;
+                    let slot = *self.ngroups.borrow();
+                    let body = self.parse_alt();
+                    if self.is_group_close() {
+                        *self.pos.borrow_mut() += 1;
+                        Rx_group(slot, Box::new(body))
+                    } else {
+                        raise_rx_compile_error()
+                    }
+                } else if c == '\\' as i64 && !self.extended {
+                    match self.bump() {
+                        None => raise_rx_compile_error(),
+                        Some(c2) => self.parse_escape(c2, true),
+                    }
+                } else if c == '\\' as i64 {
+                    match self.bump() {
+                        None => raise_rx_compile_error(),
+                        Some(c2) => self.parse_escape(c2, false),
+                    }
+                } else if c == '.' as i64 {
+                    Rx_any(!self.newline)
+                } else if c == '[' as i64 {
+                    Rx_class(self.parse_class())
+                } else if c == '^' as i64 {
+                    if self.extended || first {
+                        Rx_bol
+                    } else {
+                        Rx_char('^' as i64)
+                    }
+                } else if c == '$' as i64 {
+                    let at_end = *self.pos.borrow() >= self.n
+                        || self.is_alt_sep() || self.is_group_close();
+                    if self.extended || at_end {
+                        Rx_eol
+                    } else {
+                        Rx_char('$' as i64)
+                    }
+                } else if (c == '*' as i64 || c == '+' as i64
+                    || c == '?' as i64) && self.extended {
+                    raise_rx_compile_error()
+                } else {
+                    Rx_char(c)
+                }
+            }
+        }
+    }
+    // The two OCaml escape arms (BRE \( group vs ERE) share every
+    // case except '('; bre=true keeps the group case.
+    pub fn parse_escape(&self, c2: i64, bre: bool) -> RxAst {
+        if bre && c2 == '(' as i64 {
+            *self.ngroups.borrow_mut() += 1;
+            let slot = *self.ngroups.borrow();
+            let body = self.parse_alt();
+            if self.is_group_close() {
+                *self.pos.borrow_mut() += 2;
+                Rx_group(slot, Box::new(body))
+            } else {
+                raise_rx_compile_error()
+            }
+        } else if c2 >= '1' as i64 && c2 <= '9' as i64 {
+            let g = c2 - 48;
+            if g > *self.ngroups.borrow() { raise_rx_compile_error(); }
+            Rx_backref(g)
+        } else if c2 == 'b' as i64 {
+            Rx_wb(0)
+        } else if c2 == 'B' as i64 {
+            Rx_wb(1)
+        } else if c2 == '<' as i64 {
+            Rx_wb(2)
+        } else if c2 == '>' as i64 {
+            Rx_wb(3)
+        } else if c2 == 'w' as i64 {
+            Rx_class(rx_word_bitmap(false))
+        } else if c2 == 'W' as i64 {
+            Rx_class(rx_word_bitmap(true))
+        } else if c2 == 's' as i64 {
+            Rx_class(rx_space_bitmap(false))
+        } else if c2 == 'S' as i64 {
+            Rx_class(rx_space_bitmap(true))
+        } else {
+            Rx_char(c2)
+        }
+    }
+    pub fn parse_class(&self) -> BytesT {
+        let bm = p4_bytes_create(32);
+        let mut negate = false;
+        if self.peek() == Some('^' as i64) {
+            negate = true;
+            *self.pos.borrow_mut() += 1;
+        }
+        let first: OcamlRef<bool> = Rc::new(RefCell::new(true));
+        fn set_char(bm: &BytesT, ch: i64) {
+            let code = ch;
+            let idx = code / 8;
+            let v = p4_bytes_get(bm, idx) | (1 << (code & 7));
+            p4_bytes_set(bm, idx, v);
+        }
+        fn loop_(p: &P4RxParser, bm: &BytesT, first: &OcamlRef<bool>) {
+            match p.peek() {
+                None => raise_rx_compile_error(),
+                Some(c) if c == ']' as i64 && !*first.borrow() => {
+                    *p.pos.borrow_mut() += 1;
+                }
+                Some(_) => {
+                    *first.borrow_mut() = false;
+                    p.parse_class_item(bm);
+                    loop_(p, bm, first);
+                }
+            }
+        }
+        loop_(self, &bm, &first);
+        if negate {
+            for i in 0..32 {
+                let v = 255 - p4_bytes_get(&bm, i);
+                p4_bytes_set(&bm, i, v);
+            }
+            if self.newline {
+                let idx = 10 / 8;
+                let v = p4_bytes_get(&bm, idx) & (255 - (1 << (10 & 7)));
+                p4_bytes_set(&bm, idx, v);
+            }
+        }
+        bm
+    }
+    pub fn parse_class_item(&self, bm: &BytesT) {
+        fn set_char(bm: &BytesT, ch: i64) {
+            let code = ch;
+            let idx = code / 8;
+            let v = p4_bytes_get(bm, idx) | (1 << (code & 7));
+            p4_bytes_set(bm, idx, v);
+        }
+        let c1 = match self.bump() {
+            Some(c) => c,
+            None => raise_rx_compile_error(),
+        };
+        if c1 == '[' as i64 && self.peek() == Some(':' as i64) {
+            // POSIX class [:name:]
+            *self.pos.borrow_mut() += 2;
+            let start = *self.pos.borrow();
+            fn find_end(p: &P4RxParser, i: i64) -> i64 {
+                if i + 1 >= p.n {
+                    raise_rx_compile_error()
+                } else if p4_byte(&p.s, i) == ':' as i64
+                    && p4_byte(&p.s, i + 1) == ']' as i64 {
+                    i
+                } else {
+                    find_end(p, i + 1)
+                }
+            }
+            let e = find_end(self, start);
+            let name = p4_sub(&self.s, start, e - start);
+            *self.pos.borrow_mut() = e + 2;
+            for code in 0..256 {
+                if rx_class_char_pred(name.clone(), code) {
+                    set_char(bm, code);
+                }
+            }
+        } else if c1 == '[' as i64
+            && (self.peek() == Some('.' as i64)
+                || self.peek() == Some('=' as i64)) {
+            *self.pos.borrow_mut() += 1;
+            let x = match self.bump() {
+                Some(c) => c,
+                None => raise_rx_compile_error(),
+            };
+            set_char(bm, x);
+            match (self.bump(), self.bump()) {
+                (Some(_), Some(_)) => {}
+                _ => raise_rx_compile_error(),
+            }
+        } else {
+            // range?
+            if self.peek() == Some('-' as i64) {
+                *self.pos.borrow_mut() += 1;
+                match self.peek() {
+                    Some(c) if c == ']' as i64 => {
+                        set_char(bm, c1);
+                        set_char(bm, '-' as i64);
+                    }
+                    Some(c2) => {
+                        *self.pos.borrow_mut() += 1;
+                        let lo = c1;
+                        let hi = c2;
+                        if hi < lo { raise_rx_compile_error(); }
+                        for code in lo..=hi {
+                            set_char(bm, code);
+                        }
+                    }
+                    None => raise_rx_compile_error(),
+                }
+            } else {
+                set_char(bm, c1);
+            }
+        }
+    }
+}
+pub fn rx_parse_pattern(pat: String, extended: bool, newline: bool)
+    -> (RxAst, i64) {
+    let p = P4RxParser {
+        n: p4_len(&pat),
+        s: pat,
+        pos: Rc::new(RefCell::new(0)),
+        ngroups: Rc::new(RefCell::new(0)),
+        extended,
+        newline,
+    };
+    let ast = p.parse_alt();
+    if *p.pos.borrow() < p.n { raise_rx_compile_error(); }
+    (ast, *p.ngroups.borrow())
+}
+
+// ---- OCaml line 13180 ----
+pub fn rx_word_bitmap(neg: bool) -> BytesT {
+    let bm = p4_bytes_create(32);
+    for code in 0..256 {
+        let c = code;
+        let is = (c >= 'a' as i64 && c <= 'z' as i64)
+            || (c >= 'A' as i64 && c <= 'Z' as i64)
+            || (c >= '0' as i64 && c <= '9' as i64)
+            || c == '_' as i64;
+        if is != neg {
+            let idx = code / 8;
+            let v = p4_bytes_get(&bm, idx) | (1 << (code & 7));
+            p4_bytes_set(&bm, idx, v);
+        }
+    }
+    bm
+}
+
+// ---- OCaml line 13192 ----
+pub fn rx_space_bitmap(neg: bool) -> BytesT {
+    let bm = p4_bytes_create(32);
+    let test = |c: i64| c == ' ' as i64 || c == '\t' as i64
+        || c == '\n' as i64 || c == 11 || c == 12 || c == 13;
+    for code in 0..256 {
+        if test(code) != neg {
+            let idx = code / 8;
+            let v = p4_bytes_get(&bm, idx) | (1 << (code & 7));
+            p4_bytes_set(&bm, idx, v);
+        }
+    }
+    bm
+}
+
+// ---- OCaml line 13204 ----
+pub fn rx_compile_ast(ast: RxAst, ngroups: i64, icase: bool,
+    newline: bool) -> RxProg {
+    // prog is the OCaml reversed instruction list; emit/patch/pc_now
+    // keep the same index arithmetic.
+    let prog: OcamlRef<Vec<RxInst>> = Rc::new(RefCell::new(Vec::new()));
+    fn emit(prog: &OcamlRef<Vec<RxInst>>, inst: RxInst) -> i64 {
+        let idx = prog.borrow().len() as i64;
+        prog.borrow_mut().push(inst);
+        idx
+    }
+    fn patch(prog: &OcamlRef<Vec<RxInst>>, idx: i64, inst: RxInst) {
+        // OCaml rep over the reversed list at length-1-idx.
+        prog.borrow_mut()[idx as usize] = inst;
+    }
+    fn pc_now(prog: &OcamlRef<Vec<RxInst>>) -> i64 {
+        prog.borrow().len() as i64
+    }
+    fn gen(prog: &OcamlRef<Vec<RxInst>>, __arg: RxAst) {
+        match __arg {
+            Rx_empty => {}
+            Rx_char(c) => { let _ = emit(prog, Ri_char(c)); }
+            Rx_any(incl) => { let _ = emit(prog, Ri_any(incl)); }
+            Rx_class(bm) => { let _ = emit(prog, Ri_class(bm)); }
+            Rx_bol => { let _ = emit(prog, Ri_bol); }
+            Rx_eol => { let _ = emit(prog, Ri_eol); }
+            Rx_group(slot, body) => {
+                let _ = emit(prog, Ri_save(slot * 2));
+                gen(prog, *body);
+                let _ = emit(prog, Ri_save(slot * 2 + 1));
+            }
+            Rx_concat(a, b) => {
+                gen(prog, *a);
+                gen(prog, *b);
+            }
+            Rx_alt(a, b) => {
+                let split_at = emit(prog, Ri_split(0, 0));
+                let branch_a = pc_now(prog);
+                gen(prog, *a);
+                let jmp_at = emit(prog, Ri_jmp(0));
+                let branch_b = pc_now(prog);
+                patch(prog, split_at, Ri_split(branch_a, branch_b));
+                gen(prog, *b);
+                patch(prog, jmp_at, Ri_jmp(pc_now(prog)));
+            }
+            Rx_repeat(body, lo, hi) => {
+                if hi < 0 {
+                    if lo == 0 {
+                        let split_at = emit(prog, Ri_split(0, 0));
+                        let body_pc = pc_now(prog);
+                        gen(prog, *body);
+                        let _ = emit(prog, Ri_jmp(split_at));
+                        patch(prog, split_at,
+                            Ri_split(body_pc, pc_now(prog)));
+                    } else {
+                        for _ in 2..=lo {
+                            gen(prog, (*body).clone());
+                        }
+                        let body_pc = pc_now(prog);
+                        gen(prog, *body);
+                        let split_at = emit(prog, Ri_split(body_pc, 0));
+                        patch(prog, split_at,
+                            Ri_split(body_pc, pc_now(prog)));
+                    }
+                } else {
+                    for _ in 1..=lo {
+                        gen(prog, (*body).clone());
+                    }
+                    let remaining = hi - lo;
+                    let mut patches: Vec<i64> = Vec::new();
+                    for _ in 1..=remaining {
+                        let split_at = emit(prog, Ri_split(0, 0));
+                        patches.push(split_at);
+                        let body_pc = pc_now(prog);
+                        patch(prog, split_at, Ri_split(body_pc, 0));
+                        gen(prog, (*body).clone());
+                    }
+                    let after = pc_now(prog);
+                    for p in patches.iter() {
+                        let cur = prog.borrow()[*p as usize].clone();
+                        if let Ri_split(a, _) = cur {
+                            patch(prog, *p, Ri_split(a, after));
+                        }
+                    }
+                }
+            }
+            Rx_backref(g) => { let _ = emit(prog, Ri_backref(g)); }
+            Rx_wb(k) => { let _ = emit(prog, Ri_wb(k)); }
+        }
+    }
+    let _ = emit(&prog, Ri_save(0));
+    gen(&prog, ast);
+    let _ = emit(&prog, Ri_save(1));
+    let _ = emit(&prog, Ri_match);
+    RxProg {
+        rp_insts: prog.borrow().clone(),
+        rp_ngroups: ngroups,
+        rp_icase: icase,
+        rp_newline: newline,
+    }
+}
+
+// ---- OCaml line 13284 ----
+pub fn rx_char_eq(icase: bool, a: i64, b: i64) -> bool {
+    if icase {
+        (a as u8).to_ascii_lowercase() == (b as u8).to_ascii_lowercase()
+    } else {
+        a == b
+    }
+}
+
+// ---- OCaml line 13287 ----
+pub fn rx_class_match(bm: BytesT, icase: bool, c: i64) -> bool {
+    let test = |ch: i64| {
+        let code = ch;
+        p4_bytes_get(&bm, code / 8) & (1 << (code & 7)) != 0
+    };
+    test(c) || (icase
+        && (test((c as u8).to_ascii_uppercase() as i64)
+            || test((c as u8).to_ascii_lowercase() as i64)))
+}
+
+// ---- OCaml line 13295 ----
+pub fn rx_is_word(c: i64) -> bool {
+    (c >= 'a' as i64 && c <= 'z' as i64)
+        || (c >= 'A' as i64 && c <= 'Z' as i64)
+        || (c >= '0' as i64 && c <= '9' as i64)
+        || c == '_' as i64
+}
+
+// ---- OCaml line 13299 ----
+pub fn rx_compile_pattern(pat: String, cflags: i64) -> Option<RxProg> {
+    let extended = cflags & 1 != 0;
+    let icase = cflags & 2 != 0;
+    let newline = cflags & 4 != 0;
+    match ocaml_try(|| {
+        let (ast, ngroups) = rx_parse_pattern(pat.clone(), extended, newline);
+        rx_compile_ast(ast, ngroups, icase, newline)
+    }) {
+        Ok(prog) => Some(prog),
+        Err(OcamlExn::Rx_compile_error) => None,
+        Err(e) => panic!("Failure: rx_compile_pattern {:?}", e),
+    }
+}
+
+// ---- OCaml line 13308 ----
+pub fn rx_exec(prog: RxProg, text: String, range_start: i64,
+    range_end: i64) -> Option<Vec<i64>> {
+    let insts = prog.rp_insts.clone();
+    let ntext = p4_len(&text);
+    let caps: OcamlRef<Vec<i64>> = Rc::new(RefCell::new(
+        vec![-1; (2 * (prog.rp_ngroups + 1)) as usize]));
+    let steps: OcamlRef<i64> = Rc::new(RefCell::new(0));
+    fn bol_ok(prog: &RxProg, text: &String, ntext: i64,
+        range_start: i64, sp: i64) -> bool {
+        sp == range_start
+            || (prog.rp_newline && sp > 0 && sp <= ntext
+                && p4_byte(text, sp - 1) == '\n' as i64)
+    }
+    fn eol_ok(prog: &RxProg, text: &String, range_end: i64, sp: i64)
+        -> bool {
+        sp == range_end
+            || (prog.rp_newline && sp < range_end
+                && p4_byte(text, sp) == '\n' as i64)
+    }
+    fn word_at(text: &String, ntext: i64, sp: i64) -> bool {
+        if sp < 0 || sp >= ntext {
+            false
+        } else {
+            rx_is_word(p4_byte(text, sp))
+        }
+    }
+    fn run(prog: &RxProg, insts: &Vec<RxInst>, text: &String, ntext: i64,
+        range_start: i64, range_end: i64, caps: &OcamlRef<Vec<i64>>,
+        steps: &OcamlRef<i64>, pc: i64, sp: i64) -> bool {
+        *steps.borrow_mut() += 1;
+        if *steps.borrow() > 2000000 {
+            false
+        } else {
+            match insts[pc as usize].clone() {
+                Ri_char(c) => sp < range_end
+                    && rx_char_eq(prog.rp_icase, p4_byte(text, sp), c)
+                    && run(prog, insts, text, ntext, range_start, range_end,
+                        caps, steps, pc + 1, sp + 1),
+                Ri_any(incl) => sp < range_end
+                    && (incl || p4_byte(text, sp) != '\n' as i64)
+                    && run(prog, insts, text, ntext, range_start, range_end,
+                        caps, steps, pc + 1, sp + 1),
+                Ri_class(bm) => sp < range_end
+                    && rx_class_match(bm, prog.rp_icase, p4_byte(text, sp))
+                    && run(prog, insts, text, ntext, range_start, range_end,
+                        caps, steps, pc + 1, sp + 1),
+                Ri_bol => bol_ok(prog, text, ntext, range_start, sp)
+                    && run(prog, insts, text, ntext, range_start, range_end,
+                        caps, steps, pc + 1, sp),
+                Ri_eol => eol_ok(prog, text, range_end, sp)
+                    && run(prog, insts, text, ntext, range_start, range_end,
+                        caps, steps, pc + 1, sp),
+                Ri_save(slot) => {
+                    let old = caps.borrow()[slot as usize];
+                    caps.borrow_mut()[slot as usize] = sp;
+                    if run(prog, insts, text, ntext, range_start, range_end,
+                        caps, steps, pc + 1, sp) {
+                        true
+                    } else {
+                        caps.borrow_mut()[slot as usize] = old;
+                        false
+                    }
+                }
+                Ri_split(a, b) => run(prog, insts, text, ntext, range_start,
+                        range_end, caps, steps, a, sp)
+                    || run(prog, insts, text, ntext, range_start, range_end,
+                        caps, steps, b, sp),
+                Ri_jmp(a) => run(prog, insts, text, ntext, range_start,
+                    range_end, caps, steps, a, sp),
+                Ri_match => true,
+                Ri_backref(g) => {
+                    let gs = caps.borrow()[(g * 2) as usize];
+                    let ge = caps.borrow()[(g * 2 + 1) as usize];
+                    if gs < 0 || ge < 0 {
+                        false
+                    } else {
+                        let len = ge - gs;
+                        if sp + len > range_end {
+                            false
+                        } else {
+                            let mut ok = true;
+                            for i in 0..len {
+                                if !rx_char_eq(prog.rp_icase,
+                                    p4_byte(text, sp + i),
+                                    p4_byte(text, gs + i)) {
+                                    ok = false;
+                                }
+                            }
+                            ok && run(prog, insts, text, ntext, range_start,
+                                range_end, caps, steps, pc + 1, sp + len)
+                        }
+                    }
+                }
+                Ri_wb(kind) => {
+                    let before = word_at(text, ntext, sp - 1);
+                    let after = word_at(text, ntext, sp);
+                    let ok = match kind {
+                        0 => before != after,
+                        1 => before == after,
+                        2 => !before && after,
+                        _ => before && !after,
+                    };
+                    ok && run(prog, insts, text, ntext, range_start,
+                        range_end, caps, steps, pc + 1, sp)
+                }
+            }
+        }
+    }
+    fn try_start(prog: &RxProg, insts: &Vec<RxInst>, text: &String,
+        ntext: i64, range_start: i64, range_end: i64,
+        caps: &OcamlRef<Vec<i64>>, steps: &OcamlRef<i64>, start: i64)
+        -> Option<Vec<i64>> {
+        if start > range_end {
+            None
+        } else {
+            for v in caps.borrow_mut().iter_mut() { *v = -1; }
+            *steps.borrow_mut() = 0;
+            if run(prog, insts, text, ntext, range_start, range_end,
+                caps, steps, 0, start) {
+                Some(caps.borrow().clone())
+            } else {
+                try_start(prog, insts, text, ntext, range_start, range_end,
+                    caps, steps, start + 1)
+            }
+        }
+    }
+    try_start(&prog, &insts, &text, ntext, range_start, range_end,
+        &caps, &steps, range_start)
+}
+
+// ---- OCaml line 13385 ----
+pub fn rx_caps_to_groups(caps: Vec<i64>, ngroups: i64)
+    -> Vec<Option<(i64, i64)>> {
+    (0..=ngroups).map(|i| {
+        let so = caps[(i * 2) as usize];
+        let eo = caps[(i * 2 + 1) as usize];
+        if so < 0 || eo < 0 { None } else { Some((so, eo)) }
+    }).collect()
+}
+
+// ---- OCaml line 13390 ----
+pub fn rx_collect_matches(prog: RxProg, text: String)
+    -> Vec<Vec<Option<(i64, i64)>>> {
+    let n = p4_len(&text);
+    fn go(prog: &RxProg, text: &String, n: i64, pos: i64,
+        mut acc: Vec<Vec<Option<(i64, i64)>>>) -> Vec<Vec<Option<(i64, i64)>>> {
+        if pos > n {
+            p4_list_rev(&acc)
+        } else {
+            match rx_exec(prog.clone(), text.clone(), pos, n) {
+                None => p4_list_rev(&acc),
+                Some(caps) => {
+                    let groups = rx_caps_to_groups(caps, prog.rp_ngroups);
+                    let (ms, me) = match groups[0] {
+                        Some((a, b)) => (a, b),
+                        None => (pos, pos),
+                    };
+                    let next = if me == ms { me + 1 } else { me };
+                    acc.push(groups);
+                    go(prog, text, n, next, acc)
+                }
+            }
+        }
+    }
+    go(&prog, &text, n, 0, Vec::new())
+}
+
+// ---- OCaml line 13408 ----
+pub fn rx_expand_replacement(buf: BufferT, text: String,
+    groups: Vec<Option<(i64, i64)>>, replacement: String) {
+    let total = groups.len() as i64 - 1;
+    let append_group = |idx: i64| {
+        if idx < groups.len() as i64 {
+            if let Some((a, b)) = groups[idx as usize] {
+                p4_buf_add_string(&buf, &p4_sub(&text, a, b - a));
+            }
+        }
+    };
+    let n = p4_len(&replacement);
+    let mut i = 0i64;
+    while i < n {
+        let c = p4_byte(&replacement, i);
+        if c != '$' as i64 || i + 1 >= n {
+            p4_buf_add_char(&buf, c);
+            i += 1;
+        } else {
+            let next = p4_byte(&replacement, i + 1);
+            if next == '$' as i64 {
+                p4_buf_add_char(&buf, '$' as i64);
+                i += 2;
+            } else if next == '&' as i64 {
+                append_group(0);
+                i += 2;
+            } else if next == '`' as i64 {
+                if let Some((a, _)) = groups[0] {
+                    p4_buf_add_string(&buf, &p4_sub(&text, 0, a));
+                }
+                i += 2;
+            } else if next == '\'' as i64 {
+                if let Some((_, b)) = groups[0] {
+                    p4_buf_add_string(&buf,
+                        &p4_sub(&text, b, p4_len(&text) - b));
+                }
+                i += 2;
+            } else if next >= '1' as i64 && next <= '9' as i64 {
+                let d1 = next - 48;
+                let mut consumed = 0i64;
+                if i + 2 < n
+                    && p4_byte(&replacement, i + 2) >= '0' as i64
+                    && p4_byte(&replacement, i + 2) <= '9' as i64 {
+                    let nn = d1 * 10 + (p4_byte(&replacement, i + 2) - 48);
+                    if nn >= 1 && nn <= total {
+                        append_group(nn);
+                        consumed = 3;
+                    }
+                }
+                if consumed == 0 && d1 <= total {
+                    append_group(d1);
+                    consumed = 2;
+                }
+                if consumed == 0 {
+                    p4_buf_add_char(&buf, '$' as i64);
+                    i += 1;
+                } else {
+                    i += consumed;
+                }
+            } else {
+                p4_buf_add_char(&buf, '$' as i64);
+                i += 1;
+            }
+        }
+    }
+}
+
+// ---- OCaml line 13468 ----
+pub fn rx_build_replace(prog: RxProg, text: String, replacement: String,
+    global: bool) -> String {
+    let buf = p4_buf_create(p4_len(&text) + 16);
+    if !global {
+        match rx_exec(prog.clone(), text.clone(), 0, p4_len(&text)) {
+            None => p4_buf_add_string(&buf, &text),
+            Some(caps) => {
+                let groups = rx_caps_to_groups(caps, prog.rp_ngroups);
+                let (ms, me) = match groups[0] {
+                    Some(v) => v,
+                    None => (0, 0),
+                };
+                p4_buf_add_string(&buf, &p4_sub(&text, 0, ms));
+                rx_expand_replacement(buf.clone(), text.clone(), groups,
+                    replacement.clone());
+                p4_buf_add_string(&buf,
+                    &p4_sub(&text, me, p4_len(&text) - me));
+            }
+        }
+    } else {
+        let matches = rx_collect_matches(prog.clone(), text.clone());
+        let mut last = 0i64;
+        for groups in matches.iter() {
+            let (ms, me) = match groups[0] {
+                Some(v) => v,
+                None => (last, last),
+            };
+            p4_buf_add_string(&buf, &p4_sub(&text, last, ms - last));
+            rx_expand_replacement(buf.clone(), text.clone(), groups.clone(),
+                replacement.clone());
+            last = me;
+        }
+        p4_buf_add_string(&buf, &p4_sub(&text, last, p4_len(&text) - last));
+    }
+    p4_buf_contents(&buf)
+}
+
+// ---- OCaml line 13491 ----
+pub fn rx_build_split(prog: RxProg, text: String, limit: i64)
+    -> Vec<Option<(i64, i64)>> {
+    let n = p4_len(&text);
+    let limit_n = if limit == 0 { i64::MAX } else { limit };
+    let mut pieces: Vec<Option<(i64, i64)>> = Vec::new();
+    let mut count: i64 = 0;
+    if n == 0 {
+        match rx_exec(prog.clone(), text.clone(), 0, 0) {
+            None => {
+                pieces.push(Some((0, 0)));
+                count += 1;
+            }
+            Some(_) => {}
+        }
+    } else {
+        let mut p = 0i64;
+        let mut q = 0i64;
+        let mut done_flag = false;
+        while !done_flag && q <= n {
+            match rx_exec(prog.clone(), text.clone(), q, n) {
+                None => q = n + 1,
+                Some(caps) => {
+                    let groups = rx_caps_to_groups(caps, prog.rp_ngroups);
+                    let (ms, me) = match groups[0] {
+                        Some(v) => v,
+                        None => (q, q),
+                    };
+                    if me == p {
+                        q = me + 1;
+                    } else {
+                        pieces.push(Some((p, ms)));
+                        count += 1;
+                        if count >= limit_n {
+                            done_flag = true;
+                        } else {
+                            let mut gi = 1i64;
+                            while gi < groups.len() as i64 && !done_flag {
+                                pieces.push(groups[gi as usize]);
+                                count += 1;
+                                if count >= limit_n {
+                                    done_flag = true;
+                                }
+                                gi += 1;
+                            }
+                            if !done_flag {
+                                p = me;
+                                q = me;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !done_flag {
+            pieces.push(Some((p, n)));
+            count += 1;
+        }
+    }
+    let _ = count;
+    pieces
+}
+
+// ---- OCaml line 13538 ----
+pub fn json_scan_string_token(text: String, start: i64) -> (String, i64) {
+    // returns (decoded, endpos) or raises to signal invalid/partial
+    // via string tag: End_of_file / Invalid_argument panics.
+    let n = p4_len(&text);
+    let i: OcamlRef<i64> = Rc::new(RefCell::new(start + 1));
+    let buf = p4_buf_create(32);
+    fn hexval(c: i64) -> i64 {
+        if c >= '0' as i64 && c <= '9' as i64 {
+            c - 48
+        } else if c >= 'a' as i64 && c <= 'f' as i64 {
+            c - 87
+        } else if c >= 'A' as i64 && c <= 'F' as i64 {
+            c - 55
+        } else {
+            -1
+        }
+    }
+    fn read_hex4(text: &String, n: i64, i: &OcamlRef<i64>) -> i64 {
+        if *i.borrow() + 4 > n {
+            panic!("End_of_file");
+        } else {
+            let mut v = 0i64;
+            for _ in 1..=4 {
+                let h = hexval(p4_byte(text, *i.borrow()));
+                if h < 0 { panic!("Invalid_argument: hex"); }
+                v = v * 16 + h;
+                *i.borrow_mut() += 1;
+            }
+            v
+        }
+    }
+    fn add_utf8(buf: &BufferT, cp: i64) {
+        if cp < 128 {
+            p4_buf_add_char(buf, cp);
+        } else if cp < 2048 {
+            p4_buf_add_char(buf, 192 | (cp >> 6));
+            p4_buf_add_char(buf, 128 | (cp & 63));
+        } else if cp < 65536 {
+            p4_buf_add_char(buf, 224 | (cp >> 12));
+            p4_buf_add_char(buf, 128 | ((cp >> 6) & 63));
+            p4_buf_add_char(buf, 128 | (cp & 63));
+        } else {
+            p4_buf_add_char(buf, 240 | (cp >> 18));
+            p4_buf_add_char(buf, 128 | ((cp >> 12) & 63));
+            p4_buf_add_char(buf, 128 | ((cp >> 6) & 63));
+            p4_buf_add_char(buf, 128 | (cp & 63));
+        }
+    }
+    fn loop_(text: &String, n: i64, i: &OcamlRef<i64>, buf: &BufferT)
+        -> (String, i64) {
+        if *i.borrow() >= n {
+            panic!("End_of_file");
+        } else {
+            let c = p4_byte(text, *i.borrow());
+            if c == '"' as i64 {
+                *i.borrow_mut() += 1;
+                (p4_buf_contents(buf), *i.borrow())
+            } else if c == '\\' as i64 {
+                *i.borrow_mut() += 1;
+                if *i.borrow() >= n { panic!("End_of_file"); }
+                let e = p4_byte(text, *i.borrow());
+                *i.borrow_mut() += 1;
+                match e {
+                    34 => { p4_buf_add_char(buf, '"' as i64);
+                        loop_(text, n, i, buf) }
+                    92 => { p4_buf_add_char(buf, '\\' as i64);
+                        loop_(text, n, i, buf) }
+                    47 => { p4_buf_add_char(buf, '/' as i64);
+                        loop_(text, n, i, buf) }
+                    98 => { p4_buf_add_char(buf, 8);
+                        loop_(text, n, i, buf) }
+                    102 => { p4_buf_add_char(buf, 12);
+                        loop_(text, n, i, buf) }
+                    110 => { p4_buf_add_char(buf, '\n' as i64);
+                        loop_(text, n, i, buf) }
+                    114 => { p4_buf_add_char(buf, '\r' as i64);
+                        loop_(text, n, i, buf) }
+                    116 => { p4_buf_add_char(buf, '\t' as i64);
+                        loop_(text, n, i, buf) }
+                    117 => {
+                        let cp = read_hex4(text, n, i);
+                        if cp >= 55296 && cp <= 56319 {
+                            if *i.borrow() + 1 < n
+                                && p4_byte(text, *i.borrow()) == '\\' as i64
+                                && p4_byte(text, *i.borrow() + 1)
+                                    == 'u' as i64 {
+                                *i.borrow_mut() += 2;
+                                let lo = read_hex4(text, n, i);
+                                if lo >= 56320 && lo <= 57343 {
+                                    add_utf8(buf, 65536
+                                        + ((cp - 55296) << 10)
+                                        + (lo - 56320));
+                                    loop_(text, n, i, buf)
+                                } else {
+                                    panic!("Invalid_argument: surrogate")
+                                }
+                            } else {
+                                panic!("Invalid_argument: surrogate")
+                            }
+                        } else if cp >= 56320 && cp <= 57343 {
+                            panic!("Invalid_argument: surrogate")
+                        } else {
+                            add_utf8(buf, cp);
+                            loop_(text, n, i, buf)
+                        }
+                    }
+                    _ => panic!("Invalid_argument: escape"),
+                }
+            } else if c < 32 {
+                panic!("Invalid_argument: ctl")
+            } else {
+                p4_buf_add_char(buf, c);
+                *i.borrow_mut() += 1;
+                loop_(text, n, i, buf)
+            }
+        }
+    }
+    loop_(&text, n, &i, &buf)
+}
+
+// ---- OCaml line 13618 ----
+pub fn json_scan_number_token(text: String, start: i64) -> i64 {
+    let n = p4_len(&text);
+    let mut i = start;
+    let digit = |text: &String, i: i64| i < n
+        && p4_byte(text, i) >= '0' as i64
+        && p4_byte(text, i) <= '9' as i64;
+    if i < n && p4_byte(&text, i) == '-' as i64 { i += 1; }
+    if !digit(&text, i) {
+        if i >= n {
+            panic!("End_of_file");
+        } else {
+            panic!("Invalid_argument: number");
+        }
+    }
+    if p4_byte(&text, i) == '0' as i64 {
+        i += 1;
+    } else {
+        while digit(&text, i) { i += 1; }
+    }
+    if i < n && p4_byte(&text, i) == '.' as i64 {
+        i += 1;
+        if !digit(&text, i) {
+            if i >= n {
+                panic!("End_of_file");
+            } else {
+                panic!("Invalid_argument: number");
+            }
+        }
+        while digit(&text, i) { i += 1; }
+    }
+    if i < n && (p4_byte(&text, i) == 'e' as i64
+        || p4_byte(&text, i) == 'E' as i64) {
+        i += 1;
+        if i < n && (p4_byte(&text, i) == '+' as i64
+            || p4_byte(&text, i) == '-' as i64) {
+            i += 1;
+        }
+        if !digit(&text, i) {
+            if i >= n {
+                panic!("End_of_file");
+            } else {
+                panic!("Invalid_argument: number");
+            }
+        }
+        while digit(&text, i) { i += 1; }
+    }
+    i
+}
+
+// ---- OCaml line 13642 ----
+pub fn json_scan_token(text: String, start: i64, ended: bool)
+    -> (i64, Option<String>, i64, i64) {
+    // returns (kind:int64, slice:string option, newpos:int, status)
+    // status: 0 ok, 1 partial, 2 invalid
+    let n = p4_len(&text);
+    let mut i = start;
+    let is_sep = |c: i64| c == ' ' as i64 || c == '\t' as i64
+        || c == '\n' as i64 || c == '\r' as i64 || c == ',' as i64
+        || c == ':' as i64;
+    while i < n && is_sep(p4_byte(&text, i)) { i += 1; }
+    if i >= n {
+        if ended { (15, None, n, 0) } else { (100, None, n, 1) }
+    } else {
+        let c = p4_byte(&text, i);
+        let lit = |word: &str, kind: i64| -> (i64, Option<String>, i64, i64) {
+            let wl = word.len() as i64;
+            if i + wl > n {
+                if ended { (-1, None, i, 2) } else { (100, None, i, 1) }
+            } else if p4_sub(&text, i, wl) == word {
+                (kind, None, i + wl, 0)
+            } else {
+                (-1, None, i, 2)
+            }
+        };
+        if c == '{' as i64 {
+            (0, None, i + 1, 0)
+        } else if c == '}' as i64 {
+            (1, None, i + 1, 0)
+        } else if c == '[' as i64 {
+            (2, None, i + 1, 0)
+        } else if c == ']' as i64 {
+            (3, None, i + 1, 0)
+        } else if c == 't' as i64 {
+            lit("true", 4)
+        } else if c == 'f' as i64 {
+            lit("false", 5)
+        } else if c == 'n' as i64 {
+            lit("null", 6)
+        } else if c == '"' as i64 {
+            match ocaml_try(|| json_scan_string_token(text.clone(), i)) {
+                Ok((decoded, endpos)) => (9, Some(decoded), endpos, 0),
+                Err(OcamlExn::End_of_file) => {
+                    if ended { (-1, None, i, 2) } else { (100, None, i, 1) }
+                }
+                Err(OcamlExn::Invalid_argument(_)) => (-1, None, i, 2),
+                Err(e) => panic!("Failure: json_scan_token {:?}", e),
+            }
+        } else if c == '-' as i64
+            || (c >= '0' as i64 && c <= '9' as i64) {
+            match ocaml_try(|| json_scan_number_token(text.clone(), i)) {
+                Ok(endpos) => {
+                    if endpos >= n && !ended {
+                        (100, None, endpos, 1)
+                    } else {
+                        (7, Some(p4_sub(&text, i, endpos - i)), endpos, 0)
+                    }
+                }
+                Err(OcamlExn::End_of_file) => {
+                    if ended { (-1, None, i, 2) } else { (100, None, i, 1) }
+                }
+                Err(OcamlExn::Invalid_argument(_)) => (-1, None, i, 2),
+                Err(e) => panic!("Failure: json_scan_token {:?}", e),
+            }
+        } else {
+            (-1, None, i, 2)
+        }
+    }
+}
+
+// ---- OCaml line 13685 ----
+pub fn tls_pem_validate(pem: String) -> bool {
+    let begin_marker = "-----BEGIN CERTIFICATE-----".to_string();
+    let end_marker = "-----END CERTIFICATE-----".to_string();
+    let n = p4_len(&pem);
+    let find_from = |needle: &String, start: i64| -> i64 {
+        if start > n {
+            -1
+        } else {
+            find_sub(pem.clone(), needle.clone(), start)
+        }
+    };
+    fn b64_val(c: i64) -> i64 {
+        if c >= 'A' as i64 && c <= 'Z' as i64 {
+            c - 65
+        } else if c >= 'a' as i64 && c <= 'z' as i64 {
+            c - 71
+        } else if c >= '0' as i64 && c <= '9' as i64 {
+            c + 4
+        } else if c == '+' as i64 {
+            62
+        } else if c == '/' as i64 {
+            63
+        } else {
+            -1
+        }
+    }
+    fn validate_block(body: String) -> bool {
+        // strip whitespace space/tab/CR/LF like decoderWithIgnore
+        let clean = {
+            let b = p4_buf_create(p4_len(&body));
+            for i in 0..p4_len(&body) {
+                let c = p4_byte(&body, i);
+                if c != ' ' as i64 && c != '\t' as i64
+                    && c != '\r' as i64 && c != '\n' as i64 {
+                    p4_buf_add_char(&b, c);
+                }
+            }
+            p4_buf_contents(&b)
+        };
+        let cn = p4_len(&clean);
+        if cn == 0 {
+            false
+        } else {
+            let mut pad = 0i64;
+            let mut ok = true;
+            for i in 0..cn {
+                let c = p4_byte(&clean, i);
+                if c == '=' as i64 {
+                    pad += 1;
+                } else if pad > 0 {
+                    ok = false;
+                } else if b64_val(c) < 0 {
+                    ok = false;
+                }
+            }
+            if !ok || pad > 2 {
+                false
+            } else if cn % 4 == 1 {
+                false
+            } else {
+                // decode length check + DER SEQUENCE structure
+                let body_deg = {
+                    let meaningful = cn - pad;
+                    let groups = meaningful / 4;
+                    let rem = meaningful % 4;
+                    if rem == 0 {
+                        groups * 3
+                    } else if rem == 2 {
+                        groups * 3 + 1
+                    } else if rem == 3 {
+                        groups * 3 + 2
+                    } else {
+                        -1
+                    }
+                };
+                if body_deg <= 0 {
+                    false
+                } else {
+                    // actually decode first bytes to check SEQUENCE
+                    let byte_at = |idx: i64| -> i64 {
+                        let v_at = |k: i64| {
+                            if k >= cn { 0 } else { b64_val(p4_byte(&clean, k)) }
+                        };
+                        let a = v_at(idx * 4);
+                        let b = v_at(idx * 4 + 1);
+                        let c = v_at(idx * 4 + 2);
+                        let d = v_at(idx * 4 + 3);
+                        (a << 18) | (b << 12) | (c << 6) | d
+                    };
+                    let get_byte = |i: i64| -> i64 {
+                        let grp = byte_at(i / 3);
+                        let shift = 16 - 8 * (i % 3);
+                        (grp >> shift) & 255
+                    };
+                    if get_byte(0) != 0x30 {
+                        false
+                    } else {
+                        let lb = get_byte(1);
+                        if lb < 128 {
+                            body_deg == 2 + lb
+                        } else {
+                            let nb = lb & 127;
+                            if nb < 1 || nb > 4 || body_deg < 2 + nb {
+                                false
+                            } else {
+                                let mut v = 0i64;
+                                for i in 0..nb {
+                                    v = (v << 8) | get_byte(2 + i);
+                                }
+                                body_deg == 2 + nb + v
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fn loop_(pem: &String, begin_marker: &String, end_marker: &String,
+        n: i64, start: i64, count: i64) -> bool {
+        let b = if start > n {
+            -1
+        } else {
+            find_sub(pem.clone(), begin_marker.clone(), start)
+        };
+        if b < 0 {
+            count > 0
+        } else {
+            let content_start = b + p4_len(begin_marker);
+            let e = if content_start > n {
+                -1
+            } else {
+                find_sub(pem.clone(), end_marker.clone(), content_start)
+            };
+            if e < 0 {
+                false
+            } else if validate_block(p4_sub(pem, content_start,
+                e - content_start)) {
+                loop_(pem, begin_marker, end_marker, n,
+                    e + p4_len(end_marker), count + 1)
+            } else {
+                false
+            }
+        }
+    }
+    let _ = find_from;
+    loop_(&pem, &begin_marker, &end_marker, n, 0, 0)
+}

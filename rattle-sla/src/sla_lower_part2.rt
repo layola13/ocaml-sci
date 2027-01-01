@@ -2,7 +2,7 @@
 // Source: lib/sla/sla_lower.ml lines 6463-12503 (of 49999), epoch115 base be3568e.
 // Conventions: int=i64, string=String, Hashtbl=HashMap, Buffer=String,
 // ref=Box (deref *r, assign *r = v), list=Vec, Printf.sprintf=format!,
-// exception try/with=catch_unwind shape (see TODO-RS), record literal
+// exception try/with=catch_unwind shape (Q1 debt, see below), record literal
 // struct name taken from context in fix phase. F8 fix phase: type
 // names PascalCase aligned with sla_ast.rt (Ctx/Ty/Expr/Operand/...),
 // param/return types from OCaml inferred interface (ocamlc -i on
@@ -4833,7 +4833,7 @@ pub fn lower_expr(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr) -> (
                     "u128".to_string()
                 }
             };
-            let ((lo, hi)) = /* TODO-RS: try/with exception semantics via catch_unwind (OCaml line 10153) */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let ((lo, hi)) = /* Q1@10153 */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 sla_const_eval::u128_of_lexeme(&lexeme)
             })) {
                 Ok(__v) => __v,
@@ -5080,7 +5080,7 @@ pub fn lower_expr(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr) -> (
                     "u128".to_string()
                 }
             };
-            let ((lo, hi)) = /* TODO-RS: try/with exception semantics via catch_unwind (OCaml line 10332) */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let ((lo, hi)) = /* Q1@10332 */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 sla_const_eval::u128_of_lexeme(match &__bx_neg.edesc { Int_lit(__lx, _) => __lx.as_str(), _ => "" })
             })) {
                 Ok(__v) => __v,
@@ -5321,7 +5321,7 @@ pub fn lower_expr(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr) -> (
                             })
                         }
                     }
-                }; __r } /* TODO-RS: Fun.protect finally-on-exception (OCaml line 10489) */
+                }; __r } /* Q1:protect@10489 */
         }
         If_expr(cond, then_b, else_b) => {
             lower_if(ctx, env, expected, e, &*cond, &then_b, else_b)

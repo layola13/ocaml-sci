@@ -2,7 +2,13 @@
 // Source: lib/sla/sla_lower.ml lines 49-6462 (of 49999), epoch115 base be3568e.
 // Conventions: int=i64, string=String, Hashtbl=HashMap, Buffer=String,
 // ref=Box (deref *r, assign *r = v), list=Vec, Printf.sprintf=format!,
-// exception try/with=catch_unwind shape (see TODO-RS), record literal
+// exception try/with=catch_unwind shape, record literal
+// TODO-RS Q1 (consolidated for sla_lower parts 1-8, batch4):
+// 10 per-site tags Q1@<ocaml-line>/Q1:protect@<ocaml-line>
+// (parts 1/2/4/6/8) mark try/with and Fun.protect sites whose
+// exception identity/finally-on-exception semantics are
+// unverified pending BEAR Q1 (catch_unwind vs panic_any under
+// --unproved); the tags are pointers here, not fix claims.
 // struct name taken from context in fix phase. F8 fix phase: type
 // names PascalCase aligned with sla_ast.rt (Ctx/Ty/Expr/Operand/...),
 // param/return types from OCaml inferred interface (ocamlc -i on
@@ -774,7 +780,7 @@ pub fn copy_outline_min() -> i64 { *COPY_OUTLINE_MIN_CELL.get_or_init(|| { match
    byte-identical).
 */
     Some(v) => {
-        (/* TODO-RS: try/with exception semantics via catch_unwind (OCaml line 603) */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        (/* Q1@603 */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             (v.trim().to_string()).parse::<i64>().unwrap()
         })) {
             Ok(__v) => __v,
@@ -859,7 +865,7 @@ pub fn move_outline_bytes() -> i64 { *MOVE_OUTLINE_BYTES_CELL.get_or_init(|| { m
    six word copies already outweigh the call sequence)
 */
     Some(v) => {
-        (/* TODO-RS: try/with exception semantics via catch_unwind (OCaml line 643) */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        (/* Q1@643 */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             (v.trim().to_string()).parse::<i64>().unwrap()
         })) {
             Ok(__v) => __v,
@@ -4261,7 +4267,7 @@ pub fn const_size_value(ctx: &mut Ctx, e: &Expr) -> ConstSizeValue {
     }
     match e.edesc.clone() {
         Int_lit(lexeme, suf) => {
-            (/* TODO-RS: try/with exception semantics via catch_unwind (OCaml line 3188) */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            (/* Q1@3188 */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 Value((const_bits_of_lexeme(e.espan, lexeme, suf)))
             })) {
                 Ok(__v) => __v,

@@ -7,7 +7,7 @@
 // labelled/optional params positional (optional = Option<T>,
 // missing at call site = None, ~label:value = Some(value)),
 // top-level constants = accessor fns, exceptions = panic prefix
-// + ocaml_try catch_unwind (TODO-RS BEAR Q1), module-init hook
+// + ocaml_try catch_unwind (Q1), module-init hook
 // installation = duck_init() called from open_db/load.
 // Public surface aligned with sla_def_cache.rt call sites and
 // the assemble.sh diag placeholder signatures (owned params):
@@ -18,17 +18,23 @@
 // upsert_changed_rows returns the change set; those are kept as
 // delete_where_count / upsert_changed_rows_set, and the public
 // wrappers below adapt to the placeholder Result<(), String>.
-// Semantic debt (TODO-RS): byte-string payloads in String
-// (lossy, BEAR Q8), exception mechanism (BEAR Q1), physical
-// equality approximated by ==, Unix.chmod mode not applied,
-// unix_close does not invalidate shared handle, stdin sentinel
-// is /dev/null, array values cloned out of shared fields fork
-// on element mutation through a local alias, hook installation
-// timing, signature types for internal helpers are heuristic
-// (name/usage based) where OCaml inference was not transcribed.
+// Semantic debt (TODO-RS, consolidated for duck_db parts 1-4;
+// per-site tags below/in sibling parts point back here, batch4):
+// byte-string payloads in String (lossy, BEAR Q8), exception
+// mechanism (BEAR Q1: 35 Q1@<ocaml-line>/Q1:protect sites in
+// parts 1/3/4 + 2 exception declarations in part2; catch_unwind
+// cannot catch panic_any under --unproved, payload identity is
+// prefix-based), physical equality approximated by ==,
+// Unix.chmod mode not applied, unix_close does not invalidate
+// shared handle, stdin sentinel is /dev/null, array values
+// cloned out of shared fields fork on element mutation through
+// a local alias, hook installation timing (duck_init from
+// open_db/load, not module load), signature types for internal
+// helpers are heuristic (name/usage based) where OCaml
+// inference was not transcribed.
 // ===== OCaml runtime compatibility prelude (duck_db) =====
 // Mapping: int/int64=i64, string=String (byte semantics via
-// helpers; TODO-RS: OCaml strings are bytes and binary payloads
+// helpers; debt(Q8): OCaml strings are bytes and binary payloads
 // -- checksums, segment frames, packed keys -- are not valid
 // UTF-8 in general; String + lossy subrange conversion is the
 // crate-wide BEAR Q8 debt, same as sla_def_cache.rt), list/array
@@ -44,10 +50,10 @@
 // clone out of the borrow, field writes go through borrow_mut.
 // Exceptions: raise panics with a "Corrupt: "/"Failure: "/
 // "Unix_error: " prefix and ocaml_try (catch_unwind) decodes it
-// back to OcamlExn.  TODO-RS: exception mechanism pending BEAR
-// Q1 (catch_unwind vs panic under --unproved); payload identity
+// back to OcamlExn.  Debt(Q1, header): exception mechanism
+// pending BEAR; payload identity
 // for exceptions raised by std helpers is prefix-based.
-// Physical equality (==) is approximated by == (TODO-RS).
+// Physical equality (==) is approximated by == (debt, header).
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io:: {
@@ -722,7 +728,7 @@ pub fn unix_openfile(path: String, flags: Vec<UnixOpenFlag>, _perm: i64) -> Fd  
 pub fn unix_stdin() -> Fd  {
     // OCaml Unix.stdin sentinel (entry_row passes it for live
     // rows, which never read it); /dev/null stands in.
-    // TODO-RS: fd identity is not stdin.
+    // NOTE(debt, header): fd identity is not stdin.
     match std::fs::File::open("/dev/null")  {
         Ok(f) => Rc::new(RefCell::new(f)),
         Err(e) => panic!("Unix_error: /dev/null: {}", e),
@@ -730,7 +736,7 @@ pub fn unix_stdin() -> Fd  {
 }
 pub fn unix_close(fd: Fd)  {
     let _ = fd.borrow_mut().flush();
-    // TODO-RS: File drop closes; the shared handle stays usable
+    // NOTE(debt, header): File drop closes; the shared handle stays usable
     // through other clones, unlike a closed OCaml fd.
 }
 pub fn unix_lseek(fd: Fd, offset: i64, whence: i64) -> i64  {
@@ -803,7 +809,7 @@ pub fn unix_unlink(path: String)  {
     }
 }
 pub fn unix_chmod(_path: String, _perm: i64)  {
-    // TODO-RS: permissions via std::os::unix::fs::PermissionsExt
+    // NOTE(debt, header): permissions via std::os::unix::fs::PermissionsExt
     // not wired; file mode stays at the umask default instead of
     // the OCaml 0o600.
 }
@@ -2147,7 +2153,7 @@ pub fn with_fk_suspended(db: Db, f: Rc<dyn Fn() -> Result<(), String> + Drop>) -
                 Ok(__v) => __v, Err(__e) => panic!("Failure: {:?}", __e),
             }
         }
-        /* TODO-RS: Fun.protect exception identity, BEAR Q1 */
+        /* Q1:protect */
     }
 }
 // ---- OCaml line 999 ----

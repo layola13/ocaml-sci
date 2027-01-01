@@ -1,10 +1,9 @@
 #!/bin/sh
 # rattle-sla full-crate assembly check (batch 2, 2027-01-01).
 # Usage: ./assemble.sh [real|diag] [interface|bodies]
-#   real (default): check src/main.rt as-is.  compiler_version and
-#     duck_db were transcribed in batch 3; crate::interp (34k-line
-#     lib/interp.ml, SA-side) is still missing, so real bodies aborts
-#     on it; diag injects its placeholder to expose body counts.
+#   real (default): check src/main.rt as-is.  compiler_version,
+#     duck_db (batch 3) and interp (batch 4, 34,201 OCaml lines)
+#     are transcribed; no placeholders remain.
 #   diag: copy src/ to a temp dir, append signature-only placeholder
 #     module (interp only; compiler_version/duck_db transcribed batch 3, bodies panic
 #     loudly -- never fake success) to the COPY's main.rt, and check
@@ -30,25 +29,6 @@ if [ "$MODE" = diag ]; then
     TMP=$(mktemp -d /tmp/rattle-sla-assemble.XXXXXX) || exit 2
     trap 'rm -rf "$TMP"' EXIT INT TERM
     cp -a "$DIR/src" "$TMP/src" || exit 2
-    cat >> "$TMP/src/main.rt" <<'PLACEHOLDER'
-
-// ===== DIAG-ONLY placeholders (assemble.sh diag; not in real tree) =====
-// Signatures derived from the call sites in sla_def_cache.rt /
-// sla_frontend.rt.  Bodies panic loudly; replacing these with the
-// real compiler_version / duck_db / interp transcriptions is owed
-// work, and diag numbers must never be quoted as real-tree results.
-pub mod interp {
-    pub fn run_module<A: FnMut(&str) + Drop, B: FnMut(&str) + Drop>(
-        _m: &crate::syntax::Module,
-        _args: &[String],
-        _limit: Option<i64>,
-        _stdout: &mut A,
-        _stderr: &mut B,
-    ) -> i64 {
-        panic!("TODO-RS diag placeholder: interp::run_module not in crate")
-    }
-}
-PLACEHOLDER
     ROOT="$TMP/src/main.rt"
 fi
 

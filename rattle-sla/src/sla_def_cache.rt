@@ -22,18 +22,23 @@
 // sla_lower/compiler_version/duck_db, Rattle --unproved with
 // precompiled std .rti).  Bodies passing is NOT semantic
 // equivalence; referee differential is still owed after crate
-// assembly.  Remaining TODO-RS sites are semantic residuals,
-// kept deliberately:
-//   - exception semantics via catch_unwind (58 sites): shape
-//     pending BEAR Q1 (catch_unwind cannot catch panic_any
-//     under --unproved); payload matching per site unverified.
-//   - raise as panic (2): exception identity lost.
-//   - Marshal format (2): file_store state codec not
-//     reproduced; marshal_* shims panic loudly.
-//   - flock via shim (1) + open flags/permissions (1):
-//     unix_lockf panics; lock release relies on dropping the
-//     Rc<File> stack entry once the shim lands.
-//   - no std utimes (1): unix_utimes panics; needs libc/shim.
+// assembly.  Remaining semantic residuals are kept
+// deliberately under this one TODO-RS (batch4 consolidation;
+// per-site tags Q1@<ocaml-line> / debt:<kind>@<ocaml-line>
+// point back here, none of them is a fix claim):
+//   - exception semantics via catch_unwind (58 Q1@ sites):
+//     shape pending BEAR Q1 (catch_unwind cannot catch
+//     panic_any under --unproved); payload matching per site
+//     unverified (ocaml_try decodes every panic to Failure).
+//   - raise as panic (2 Q1:raise@ sites): identity lost.
+//   - Marshal format (2 debt:Marshal@ sites): file_store
+//     state codec not reproduced; marshal_* shims panic loudly.
+//   - flock via shim (1 debt:flock@) + open flags/permissions
+//     (1 debt:open-perm@): unix_lockf panics; lock release
+//     relies on dropping the Rc<File> stack entry once the
+//     shim lands; unix_openfile ignores the perm argument.
+//   - no std utimes (1 debt:utimes@): unix_utimes panics;
+//     needs libc/shim.
 // Assembly alignment still owed (cross-module, not this file):
 //   - compiler_version module does not exist yet in rattle-sla;
 //     calls use accessor-fn form version()/cache_epoch()/
@@ -1625,7 +1630,7 @@ pub fn split_definitions_uncached(source: &String) -> Vec<Def> {
                 0
             },
                 _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
-    } } /* TODO-RS: OCaml line 396: exception semantics via catch_unwind; payload matching to fix */;
+    } } /* Q1@396 */;
         hashtbl_replace(&(seen), name.clone(), ((count) + (1)));
         let name = if ((count) == (0)) {
             name
@@ -1835,7 +1840,7 @@ pub fn split_definitions_of_edit(prev_source: &String, source: &String) -> Optio
         _ => {
             None
         },
-    } } /* TODO-RS: OCaml line 510: exception semantics via catch_unwind; payload matching to fix */
+    } } /* Q1@510 */
 }
 
 // [OCaml comment line 572] Identifier tokens of a section, code only (comments, string
@@ -1953,7 +1958,7 @@ pub fn extract_edges(defs: &Vec<Def>) -> Vec<Edge> {
                 Vec::new()
             },
                 _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
-    } } /* TODO-RS: OCaml line 633: exception semantics via catch_unwind; payload matching to fix */;
+    } } /* Q1@633 */;
         if !(list_mem(name, &cur)) {
             hashtbl_replace(tbl, key.clone(), cons(name.clone(), cur))
         }
@@ -2097,7 +2102,7 @@ pub fn plan(stored: &Vec<(String, String)>, stored_edges: &Vec<Edge>, source: &S
                 Vec::new()
             },
                 _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
-    } } /* TODO-RS: OCaml line 727: exception semantics via catch_unwind; payload matching to fix */;
+    } } /* Q1@727 */;
         if !(list_mem(&((e).src), &(cur))) {
             hashtbl_replace(&(dependents), (e).dst.clone(), cons((e).src.clone(), cur))
         }
@@ -2117,7 +2122,7 @@ pub fn plan(stored: &Vec<(String, String)>, stored_edges: &Vec<Edge>, source: &S
                 Vec::new()
             },
                 _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
-    } } /* TODO-RS: OCaml line 743: exception semantics via catch_unwind; payload matching to fix */;
+    } } /* Q1@743 */;
         list_iter(|src| {
             if !(hashtbl_mem(&(visited), &(src))) {
                 hashtbl_replace(&(visited), src.clone(), ());
@@ -5462,7 +5467,7 @@ pub fn splice_graph_changed(items: &Vec<SaItem>, name: &String, skeleton: Option
         _ => {
             None
         },
-    } } /* TODO-RS: OCaml line 3018: exception semantics via catch_unwind; payload matching to fix */
+    } } /* Q1@3018 */
 }
 
 // [OCaml comment line 3049] Step 74: the caller splits the previous SA once
@@ -5654,7 +5659,7 @@ pub fn splice_source_changed_pp(preparsed: Option<Preparsed>, prev_out: &String,
                     Err(FallbackReason::Parse_failed(msg))
                 },
                     _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
-    } } /* TODO-RS: OCaml line 3334: exception semantics via catch_unwind; payload matching to fix */
+    } } /* Q1@3334 */
         },
     } {
         Err(e) => {
@@ -5862,7 +5867,7 @@ pub fn splice_source_changed_pp(preparsed: Option<Preparsed>, prev_out: &String,
                                                     Err(FallbackReason::Lower_failed(msg))
                                                 },
                                                     _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
-    } } /* TODO-RS: OCaml line 3494: exception semantics via catch_unwind; payload matching to fix */ {
+    } } /* Q1@3494 */ {
                                                 err @ Err(_) => {
                                                     err
                                                 },
@@ -6060,7 +6065,7 @@ pub fn pinpoint_impl_method(prev_source: &String, source: &String, prev_def: &De
                     _ => {
                         None
                     },
-                } } /* TODO-RS: OCaml line 3621: exception semantics via catch_unwind; payload matching to fix */
+                } } /* Q1@3621 */
             };
             let slices = |src: &String, d: &Def, im: &sla_ast::ImplDecl| {
                 let starts = list_map(|__p0| {
@@ -6372,7 +6377,7 @@ pub fn plain_skeleton_ok(skeleton: &sla_ast::Program) -> bool {
         _ => {
             false
         },
-    } } /* TODO-RS: OCaml line 3844: exception semantics via catch_unwind; payload matching to fix */
+    } } /* Q1@3844 */
 }
 
 // [OCaml comment line 3855] Layer 2b step 61: reuse the previous program's decls
@@ -6767,7 +6772,7 @@ pub fn reuse_prev_prog(prev_source: &String, prev_prog: &sla_ast::Program, sourc
         _ => {
             None
         },
-    } } /* TODO-RS: OCaml line 4090: exception semantics via catch_unwind; payload matching to fix */
+    } } /* Q1@4090 */
 }
 
 // [OCaml comment line 4119] AX seed-complete: the guards above prove
@@ -6856,7 +6861,7 @@ pub fn allocation_spans_of_prog(name: &String, prog: &sla_ast::Program) -> (Allo
                         _ => {
                             None
                         },
-                    } } /* TODO-RS: OCaml line 4195: exception semantics via catch_unwind; payload matching to fix */;
+                    } } /* Q1@4195 */;
                     match spans {
                         Some((changed, sentinel_span, consts, fresh, changed_section)) => {
                             (AllocationProof::Proof_spans(changed, sentinel_span, consts), pp(fresh, Some(changed_section), Some(Some(skeleton))))
@@ -6876,7 +6881,7 @@ pub fn allocation_spans_of_prog(name: &String, prog: &sla_ast::Program) -> (Allo
         _ => {
             (AllocationProof::Proof_defer, None)
         },
-    } } /* TODO-RS: OCaml line 4162: exception semantics via catch_unwind; payload matching to fix */
+    } } /* Q1@4162 */
 }
 
 // [OCaml comment line 4189] Extract the two function sections directly: the
@@ -6913,7 +6918,7 @@ pub fn allocation_spans_of_source_uncached(prog_override: Option<sla_ast::Progra
         _ => {
             (AllocationProof::Proof_defer, None)
         },
-    } } /* TODO-RS: OCaml line 4260: exception semantics via catch_unwind; payload matching to fix */
+    } } /* Q1@4260 */
 }
 
 // [OCaml comment line 4269] Layer 2b step 52: in-process memo for the proof above.
@@ -7162,7 +7167,7 @@ pub fn ensure_dir_p(dir: &String) -> () {
                 ()
             },
                 _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
-    } } /* TODO-RS: OCaml line 4448: exception semantics via catch_unwind; payload matching to fix */
+    } } /* Q1@4448 */
     }
 }
 
@@ -7263,7 +7268,7 @@ pub fn build_fingerprint_with_version_epoch(version: &String, epoch: i64) -> Str
         _ => {
             std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
         },
-    } } /* TODO-RS: OCaml line 4520: exception semantics via catch_unwind; payload matching to fix */;
+    } } /* Q1@4520 */;
     format!("sla_version={} sla_epoch={} ocaml={} prevfmt={} exe={}", version, epoch, "4.14.1".to_string() /* OCaml version string; Rattle build tag to substitute */, prev_format_version(), exe)
 }
 
@@ -7356,7 +7361,7 @@ pub fn canonical_lock_dir(dir: &String) -> String {
                 dir.clone()
             }
         },
-    } } /* TODO-RS: OCaml line 4582: exception semantics via catch_unwind; payload matching to fix */
+    } } /* Q1@4582 */
 }
 
 // ---- OCaml lines 4588-4651 ----
@@ -7373,7 +7378,7 @@ pub fn with_defcache_lock<A: Drop, F: FnMut(()) -> A + Drop>(dir: &String, timeo
         _ => {
             canonical_lock_dir(dir)
         },
-    } } /* TODO-RS: OCaml line 4594: exception semantics via catch_unwind; payload matching to fix */;
+    } } /* Q1@4594 */;
     match list_find_opt(|__p0| {
         let (d, _, _, _) = __p0;
         ((d) == (canon.clone()))
@@ -7400,11 +7405,11 @@ pub fn with_defcache_lock<A: Drop, F: FnMut(()) -> A + Drop>(dir: &String, timeo
             match ocaml_try(|| { {
                 ensure_dir_p(dir);
                 let path = filename_concat(&(dir), &(".defcache.lock".to_string()));
-                let fd = std::rc::Rc::new(unix_openfile(path, cons(UnixOpenFlag::O_CREAT, cons(UnixOpenFlag::O_RDWR, Vec::new())), 0o644)) /* TODO-RS: OCaml line 4619: open flags/permissions mapping */;
+                let fd = std::rc::Rc::new(unix_openfile(path, cons(UnixOpenFlag::O_CREAT, cons(UnixOpenFlag::O_RDWR, Vec::new())), 0o644)) /* debt:open-perm@4619 */;
                 let deadline = ((unix_gettimeofday()) + ((((timeout_ms) as f64) / (1000.0))));
                 fn acquire(fd: &std::rc::Rc<std::fs::File>, deadline: f64, _unit: ()) -> bool {
                     match ocaml_try(|| { {
-                        unix_lockf(&fd, 2 /* F_TLOCK */, 0) /* TODO-RS: OCaml line 4626: flock via shim */;
+                        unix_lockf(&fd, 2 /* F_TLOCK */, 0) /* debt:flock@4626 */;
                         true
                     } }) { Ok(__v) => __v, Err(__exc) => match __exc {
                         OcamlExn::Unix_error((UnixErrorKind::EACCES | UnixErrorKind::EAGAIN), _, _) => {
@@ -7416,7 +7421,7 @@ pub fn with_defcache_lock<A: Drop, F: FnMut(()) -> A + Drop>(dir: &String, timeo
                             }
                         },
                             _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
-    } } /* TODO-RS: OCaml line 4625: exception semantics via catch_unwind; payload matching to fix */
+    } } /* Q1@4625 */
                 }
                 if !(acquire(&fd, deadline, ())) {
                     drop(fd);
@@ -7436,7 +7441,7 @@ pub fn with_defcache_lock<A: Drop, F: FnMut(()) -> A + Drop>(dir: &String, timeo
                 exn => {
                     Err(FallbackReason::Lock_unavailable(format!("{:?}", exn)))
                 },
-    } } /* TODO-RS: OCaml line 4614: exception semantics via catch_unwind; payload matching to fix */
+    } } /* Q1@4614 */
         },
     }
 }
@@ -7529,12 +7534,12 @@ pub fn whole_sa_keep_of_env(_unit: ()) -> i64 {
 pub fn touch_file(path: &String) -> () {
     match ocaml_try(|| { {
         let now = unix_gettimeofday();
-        unix_utimes(&(path), now, now) /* TODO-RS: OCaml line 4723: no std utimes in Rattle; needs libc/shim */
+        unix_utimes(&(path), now, now) /* debt:utimes@4723 */
     } }) { Ok(__v) => __v, Err(__exc) => match __exc {
         _ => {
             ()
         },
-    } } /* TODO-RS: OCaml line 4721: exception semantics via catch_unwind; payload matching to fix */
+    } } /* Q1@4721 */
 }
 
 // ---- OCaml lines 4726-4732 ----
@@ -7568,7 +7573,7 @@ pub fn cache_entry_files(dir: &String) -> Vec<CacheEntryFile> {
             _ => {
                 None
             },
-        } } /* TODO-RS: OCaml line 4746: exception semantics via catch_unwind; payload matching to fix */ {
+        } } /* Q1@4746 */ {
             None => {
                 Vec::new()
             },
@@ -7589,7 +7594,7 @@ pub fn cache_entry_files(dir: &String) -> Vec<CacheEntryFile> {
                             _ => {
                                 None
                             },
-                        } } /* TODO-RS: OCaml line 4754: exception semantics via catch_unwind; payload matching to fix */
+                        } } /* Q1@4754 */
                     }
                 }, &(__pa0)))(names.clone())
             },
@@ -7653,7 +7658,7 @@ pub fn evict_cache_dir(dir: &String, max_bytes: i64, max_entries: i64, keep: &Op
                                 _ => {
                                     false
                                 },
-                            } } /* TODO-RS: OCaml line 4811: exception semantics via catch_unwind; payload matching to fix */ {
+                            } } /* Q1@4811 */ {
                                 true => {
                                     go(over, keep, ((total) - ((f).cef_size)), ((count) - (1)), ((evicted) + (1)), ((freed) + ((f).cef_size)), &rest)
                                 },
@@ -7688,7 +7693,7 @@ pub fn evict_due(dir: &String, marker_name: &String) -> bool {
         _ => {
             None
         },
-    } } /* TODO-RS: OCaml line 4836: exception semantics via catch_unwind; payload matching to fix */ {
+    } } /* Q1@4836 */ {
         None => {
             true
         },
@@ -7703,7 +7708,7 @@ pub fn evict_due(dir: &String, marker_name: &String) -> bool {
                 _ => {
                     ()
                 },
-            } } /* TODO-RS: OCaml line 4847: exception semantics via catch_unwind; payload matching to fix */
+            } } /* Q1@4847 */
         }
     };
     due
@@ -7736,7 +7741,7 @@ pub fn duck_store_bytes(dir: &String) -> i64 {
         _ => {
             0
         },
-    } } /* TODO-RS: OCaml line 4871: exception semantics via catch_unwind; payload matching to fix */
+    } } /* Q1@4871 */
 }
 
 // ---- OCaml lines 4876-4887 ----
@@ -7753,7 +7758,7 @@ pub fn maybe_evict_cache(dir: &String, keep: &Option<String>) -> () {
         _ => {
             ()
         },
-    } } /* TODO-RS: OCaml line 4877: exception semantics via catch_unwind; payload matching to fix */
+    } } /* Q1@4877 */
 }
 
 // [OCaml comment line 4889] Retire all but the newest [keep_n] whole-SA versions of
@@ -7803,7 +7808,7 @@ pub fn prune_whole_sa_versions(cache_dir: &String, keep_path: &String, keep_n: i
                                         _ => {
                                             false
                                         },
-                                    } } /* TODO-RS: OCaml line 4927: exception semantics via catch_unwind; payload matching to fix */ {
+                                    } } /* Q1@4927 */ {
                                         true => {
                                             ((1) + (drop_(0, &rest)))
                                         },
@@ -7822,7 +7827,7 @@ pub fn prune_whole_sa_versions(cache_dir: &String, keep_path: &String, keep_n: i
             _ => {
                 0
             },
-        } } /* TODO-RS: OCaml line 4896: exception semantics via catch_unwind; payload matching to fix */
+        } } /* Q1@4896 */
     }
 }
 
@@ -7846,10 +7851,10 @@ pub fn save_prev_pair(dir: &String, key: &String, source: &String, out: &String)
         exn => {
             match ocaml_try(|| { sys_remove(&tmp) }) { Ok(__v) => __v, Err(__exc) => match __exc {
                 _ => { () },
-            } } /* TODO-RS: OCaml line 4962: exception semantics via catch_unwind; payload matching to fix */;
-            panic!("{:?}", exn) /* TODO-RS: OCaml line 4963: raise as panic; exception identity lost */
+            } } /* Q1@4962 */;
+            panic!("{:?}", exn) /* Q1:raise@4963 */
         },
-    } } /* TODO-RS: OCaml line 4951: exception semantics via catch_unwind; payload matching to fix */;
+    } } /* Q1@4951 */;
     sys_rename(&tmp, &path);
     maybe_evict_cache(dir, &Some(path.clone()))
 }
@@ -7923,7 +7928,7 @@ pub fn load_prev_pair(dir: &String, key: &String) -> Result<PrevPair, FallbackRe
                 Err(FallbackReason::Prev_corrupt(format!("{:?}", exn)))
             },
                 _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
-    } } /* TODO-RS: OCaml line 4971: exception semantics via catch_unwind; payload matching to fix */
+    } } /* Q1@4971 */
     }
 }
 
@@ -7968,7 +7973,7 @@ pub fn compile_cached_or_whole<W: FnMut(()) -> String + Drop>(enabled: bool, dir
                         _ => {
                             ()
                         },
-                    } } /* TODO-RS: OCaml line 5080: exception semantics via catch_unwind; payload matching to fix */
+                    } } /* Q1@5080 */
                 },
             };
             (out, outcome)
@@ -8439,7 +8444,7 @@ pub fn textual_byte_probe<F: FnMut(String) -> String + Drop>(root: &String, deps
                         exn => {
                             TextualProbe::Probe_error(format!("{:?}", exn))
                         },
-    } } /* TODO-RS: OCaml line 5411: exception semantics via catch_unwind; payload matching to fix */
+    } } /* Q1@5411 */
                 },
             }
         },
@@ -8519,7 +8524,7 @@ pub fn ensure_dir(dir: &String) -> () {
             ()
         },
             _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
-    } } /* TODO-RS: OCaml line 5477: exception semantics via catch_unwind; payload matching to fix */
+    } } /* Q1@5477 */
 }
 
 // ---- OCaml lines 5480-5597 ----
@@ -8757,7 +8762,7 @@ pub mod file_store {
         let path = filename_concat(&(dir), &("sla_defcache.marshal".to_string()));
         let state = if std::path::Path::new(&(path)).exists() {
             let mut ic = std::fs::File::open(&path).expect("open_in_bin");
-            let s: State = marshal_from_channel(&mut ic) /* TODO-RS: OCaml line 5618: Marshal format has no Rattle equivalent; replace with explicit codec */;
+            let s: State = marshal_from_channel(&mut ic) /* debt:Marshal@5618 */;
             drop(ic);
             s
         } else {
@@ -8867,7 +8872,7 @@ pub mod file_store {
         if (t).dirty {
             let tmp = format!("{}{}", (t).path, ".tmp".to_string());
             let mut oc = OcamlOut::File(std::fs::File::create(&tmp).expect("open_out_bin"));
-            marshal_to_channel(&mut oc, &t.state) /* TODO-RS: OCaml line 5690: Marshal format has no Rattle equivalent; replace with explicit codec */;
+            marshal_to_channel(&mut oc, &t.state) /* debt:Marshal@5690 */;
             ocaml_close_out(oc);
             sys_rename(&tmp, &t.path);
             (t).dirty = false
@@ -9064,7 +9069,7 @@ impl<S: Store> TextualEntryStore<S> {
             _ => {
                 ()
             },
-        } } /* TODO-RS: OCaml line 5804: exception semantics via catch_unwind; payload matching to fix */
+        } } /* Q1@5804 */
     }
 
     // ---- OCaml lines 5819-5827 ----
@@ -9247,7 +9252,7 @@ impl<S: Store> TextualEntryStore<S> {
             _ => {
                 ()
             },
-        } } /* TODO-RS: OCaml line 5958: exception semantics via catch_unwind; payload matching to fix */
+        } } /* Q1@5958 */
     }
 
 // [OCaml comment line 5966] Layer 2b step 73: unified cross-layer budget.  One
@@ -9341,7 +9346,7 @@ impl<S: Store> TextualEntryStore<S> {
                                         _ => {
                                             false
                                         },
-                                    } } /* TODO-RS: OCaml line 6041: exception semantics via catch_unwind; payload matching to fix */ {
+                                    } } /* Q1@6041 */ {
                                         true => {
                                             go(over, keep_files, keep_key, ((total) - (size)), ((count) - (1)), ((evicted) + (1)), ((freed) + (size)), textual_victims, &rest)
                                         },
@@ -9384,7 +9389,7 @@ impl<S: Store> TextualEntryStore<S> {
             _ => {
                 ()
             },
-        } } /* TODO-RS: OCaml line 6072: exception semantics via catch_unwind; payload matching to fix */
+        } } /* Q1@6072 */
     }
 
 }
@@ -9467,7 +9472,7 @@ pub fn compile_textual_or_whole<F: FnMut(String) -> String + Drop, W: FnMut(()) 
                 _ => {
                     (whole(()), TextualAssembleOutcome::Assembled_whole_after_textual_failure)
                 },
-            } } /* TODO-RS: OCaml line 6136: exception semantics via catch_unwind; payload matching to fix */
+            } } /* Q1@6136 */
         },
     }
 }
@@ -9499,7 +9504,7 @@ pub fn gather_import_deps(dir: &String, root: &String) -> Option<Vec<(String, St
             _ => {
                 false
             },
-        } } /* TODO-RS: OCaml line 6162: exception semantics via catch_unwind; payload matching to fix */
+        } } /* Q1@6162 */
     };
     let resolve = |path: &String| -> Option<String> {
         if !(filename_is_relative(path)) {
@@ -9587,7 +9592,7 @@ pub fn gather_import_deps(dir: &String, root: &String) -> Option<Vec<(String, St
                                             _ => {
                                                 None
                                             },
-                                        } } /* TODO-RS: OCaml line 6217: exception semantics via catch_unwind; payload matching to fix */ {
+                                        } } /* Q1@6217 */ {
                                             None => {
                                                 None
                                             },
@@ -9749,7 +9754,7 @@ pub fn gather_transitive_deps(dir: &String, root: &String) -> Option<Vec<(String
             _ => {
                 false
             },
-        } } /* TODO-RS: OCaml line 6328: exception semantics via catch_unwind; payload matching to fix */
+        } } /* Q1@6328 */
     };
     let resolve = |d: &String, path: &String| -> Option<String> {
         if !(filename_is_relative(path)) {
@@ -9837,7 +9842,7 @@ pub fn gather_transitive_deps(dir: &String, root: &String) -> Option<Vec<(String
                                     _ => {
                                         None
                                     },
-                                } } /* TODO-RS: OCaml line 6408: exception semantics via catch_unwind; payload matching to fix */ {
+                                } } /* Q1@6408 */ {
                                     Some(content) => {
                                         *(acc).borrow_mut() = cons((canon.clone(), content.clone()), deref_clone(acc))
                                     },
@@ -9870,7 +9875,7 @@ pub fn gather_transitive_deps(dir: &String, root: &String) -> Option<Vec<(String
                                     _ => {
                                         None
                                     },
-                                } } /* TODO-RS: OCaml line 6430: exception semantics via catch_unwind; payload matching to fix */ {
+                                } } /* Q1@6430 */ {
                                     None => {
                                         false
                                     },
@@ -10021,7 +10026,7 @@ pub fn surface_encode(surface: &StoredSurface) -> String {
                     sla_parser::PayloadKind::Unit => {
                         "u\n".to_string()
                     },
-                    // TODO-RS: Unknown cannot occur in a stored
+                    // NOTE: Unknown cannot occur in a stored
                     // surface (scan/decode yield Struct/Tuple/Unit
                     // only; OCaml kind type has exactly those 3).
                     // Emit a tag surface_decode rejects, so the
@@ -10193,10 +10198,10 @@ pub fn save_graph_manifest(cache_dir: &String, key: &String, root: &String, deps
         exn => {
             match ocaml_try(|| { sys_remove(&tmp) }) { Ok(__v) => __v, Err(__exc) => match __exc {
                 _ => { () },
-            } } /* TODO-RS: OCaml line 6654: exception semantics via catch_unwind; payload matching to fix */;
-            panic!("{:?}", exn) /* TODO-RS: OCaml line 6655: raise as panic; exception identity lost */
+            } } /* Q1@6654 */;
+            panic!("{:?}", exn) /* Q1:raise@6655 */
         },
-    } } /* TODO-RS: OCaml line 6645: exception semantics via catch_unwind; payload matching to fix */;
+    } } /* Q1@6645 */;
     sys_rename(&tmp, &path)
 }
 
@@ -10339,7 +10344,7 @@ pub fn load_graph_manifest(cache_dir: &String, key: &String) -> Option<GraphMani
             _ => {
                 None
             },
-        } } /* TODO-RS: OCaml line 6662: exception semantics via catch_unwind; payload matching to fix */
+        } } /* Q1@6662 */
     }
 }
 
@@ -10516,7 +10521,7 @@ pub fn graph_surface(gm: &GraphManifest) -> Option<sla_parser::TypeSurface> {
         _ => {
             None
         },
-    } } /* TODO-RS: OCaml line 6858: exception semantics via catch_unwind; payload matching to fix */
+    } } /* Q1@6858 */
 }
 
 // [OCaml comment line 6895] Returns the spliced SA plus the graph surface to
@@ -10695,7 +10700,7 @@ pub fn try_dep_splice<E: FnMut(()) -> sla_ast::Program + Drop>(cache_dir: &Strin
             exn => {
                 refuse(format!("exception_{:?}", exn))
             },
-    } } /* TODO-RS: OCaml line 6919: exception semantics via catch_unwind; payload matching to fix */
+    } } /* Q1@6919 */
     }
 }
 
@@ -10749,7 +10754,7 @@ pub fn compile_import_or_whole_locked<E: FnMut(()) -> sla_ast::Program + Drop, F
                 _ => {
                     None
                 },
-            } } /* TODO-RS: OCaml line 7131: exception semantics via catch_unwind; payload matching to fix */
+            } } /* Q1@7131 */
         },
         _ => {
             None
@@ -10783,7 +10788,7 @@ pub fn compile_import_or_whole_locked<E: FnMut(()) -> sla_ast::Program + Drop, F
                         _ => {
                             None
                         },
-                    } } /* TODO-RS: OCaml line 7154: exception semantics via catch_unwind; payload matching to fix */ {
+                    } } /* Q1@7154 */ {
                         None => {
                             (whole(()), ImportAssembleOutcome::Import_store_unavailable)
                         },
@@ -10810,7 +10815,7 @@ pub fn compile_import_or_whole_locked<E: FnMut(()) -> sla_ast::Program + Drop, F
                                         _ => {
                                             false
                                         },
-                                    } } /* TODO-RS: OCaml line 7196: exception semantics via catch_unwind; payload matching to fix */;
+                                    } } /* Q1@7196 */;
                                     if minted {
                                         match ocaml_try(|| { save_graph_manifest(cache_dir, key, root, tdeps, &match surface.clone() {
                                             Some(s) => {
@@ -10823,7 +10828,7 @@ pub fn compile_import_or_whole_locked<E: FnMut(()) -> sla_ast::Program + Drop, F
                                             _ => {
                                                 ()
                                             },
-                                        } } /* TODO-RS: OCaml line 7205: exception semantics via catch_unwind; payload matching to fix */;
+                                        } } /* Q1@7205 */;
                                         {{ let _ = prune_whole_sa_versions(cache_dir, path, whole_sa_keep_of_env(())); }};
                                         DuckTextualEntryStore::maybe_evict_unified(&mut store, cache_dir, &".defcache.evict".to_string(), &cons(path.clone(), keep_files.clone()), &keep_key)
                                     };
@@ -10857,7 +10862,7 @@ pub fn compile_import_or_whole_locked<E: FnMut(()) -> sla_ast::Program + Drop, F
                                         _ => {
                                             None
                                         },
-                                    } } /* TODO-RS: OCaml line 7263: exception semantics via catch_unwind; payload matching to fix */;
+                                    } } /* Q1@7263 */;
                                     let splice_outcome = ocaml_ref(None);
                                     let compile_textual_spliced = |source: String| {
                                         let (out, oc) = compile_cached_or_whole(true, cache_dir, &format!("{}#textual", key), &source, |()| {
@@ -10878,7 +10883,7 @@ pub fn compile_import_or_whole_locked<E: FnMut(()) -> sla_ast::Program + Drop, F
                                                         _ => {
                                                             false
                                                         },
-                                                    } } /* TODO-RS: OCaml line 7311: exception semantics via catch_unwind; payload matching to fix */
+                                                    } } /* Q1@7311 */
                                                 },
                                                 None => {
                                                     false
@@ -10894,7 +10899,7 @@ pub fn compile_import_or_whole_locked<E: FnMut(()) -> sla_ast::Program + Drop, F
                             };
                             match ocaml_try(|| { duck_store::close(&mut store) }) { Ok(__v) => __v, Err(__exc) => match __exc {
                                 _ => { () },
-                            } } /* TODO-RS: OCaml line 7163: exception semantics via catch_unwind; payload matching to fix */;
+                            } } /* Q1@7163 */;
                             __result
                         },
                     }

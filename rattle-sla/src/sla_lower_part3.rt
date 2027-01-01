@@ -2,7 +2,7 @@
 // Source: lib/sla/sla_lower.ml lines 12504-18924 (of 49999), epoch115 base be3568e.
 // Conventions: int=i64, string=String, Hashtbl=HashMap, Buffer=String,
 // ref=Box (deref *r, assign *r = v), list=Vec, Printf.sprintf=format!,
-// exception try/with=catch_unwind shape (see TODO-RS), record literal
+// exception try/with=catch_unwind shape (Q1 debt, see below), record literal
 // struct name taken from context in fix phase. F8 fix phase: type
 // names PascalCase aligned with sla_ast.rt (Ctx/Ty/Expr/Operand/...),
 // param/return types from OCaml inferred interface (ocamlc -i on
