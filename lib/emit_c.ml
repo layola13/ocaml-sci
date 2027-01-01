@@ -17494,6 +17494,57 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       | "sa_std_net_tcp_stream_quickack"
         when n >= 2 ->
           Some ([ "sa_cx_net_opt_get_arm" ], false)
+      (* segment215 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_net_tcp_stream_read/
+         sa_std_net_tcp_stream_read_timeout/
+         sa_std_net_tcp_stream_read_vectored/
+         sa_std_net_tcp_stream_recv_buffer_size/
+         sa_std_net_tcp_stream_send_buffer_size/
+         sa_std_net_tcp_stream_send_file/
+         sa_std_net_tcp_stream_set_deferaccept/
+         sa_std_net_tcp_stream_set_keepalive/
+         sa_std_net_tcp_stream_set_keepalive_params/
+         sa_std_net_tcp_stream_set_linger
+         (10 names, residual order after
+         sa_std_net_tcp_stream_quickack),
+         the segment164-214 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no empty ref, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core. *)
+      | "sa_std_net_tcp_stream_read"
+        when n >= 4 ->
+          Some ([ "sa_cx_net_stream_read" ], false)
+      | "sa_std_net_tcp_stream_read_timeout"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false)
+      | "sa_std_net_tcp_stream_read_vectored"
+        when n >= 4 ->
+          Some ([ "sa_cx_net_vectored" ], false)
+      | "sa_std_net_tcp_stream_recv_buffer_size"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false)
+      | "sa_std_net_tcp_stream_send_buffer_size"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false)
+      | "sa_std_net_tcp_stream_send_file"
+        when n >= 6 ->
+          Some ([ "sa_cx_net_send_file" ], false)
+      | "sa_std_net_tcp_stream_set_deferaccept"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
+      | "sa_std_net_tcp_stream_set_keepalive"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
+      | "sa_std_net_tcp_stream_set_keepalive_params"
+        when n >= 4 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
+      | "sa_std_net_tcp_stream_set_linger"
+        when n >= 3 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
       | _ -> None
     in
     match arm with
