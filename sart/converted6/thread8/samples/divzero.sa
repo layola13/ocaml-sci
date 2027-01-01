@@ -1,6 +1,0 @@
-// self-written: division by zero panic 100
-@main() -> i32:
-L_ENTRY:
-    a = sdiv 10, 0
-    !a
-    return 0

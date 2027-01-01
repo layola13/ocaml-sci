@@ -1,9 +1,0 @@
-@helper(x: i64) -> i64:
-L_H:
-    r = add x, 2
-    !x
-    return r
-@main() -> i64:
-L_M:
-    y = call @helper(40)
-    return y

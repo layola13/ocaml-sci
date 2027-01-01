@@ -1,4 +1,0 @@
-link dynamic
-mode whole
-sig main normal 1 i64 0
-sig sa_ts_available extern 1 i64 0

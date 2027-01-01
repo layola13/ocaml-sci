@@ -1,3 +1,0 @@
-INCLUDE! "inc.sa"
-@fn main() -> i32
-  ret 1

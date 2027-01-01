@@ -1,4 +1,0 @@
-link static
-mode whole
-sig main normal 1 i64 0
-sig sa_dlcodec_feed extern 1 i64 0

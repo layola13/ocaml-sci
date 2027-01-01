@@ -1,2 +1,0 @@
-@fn side() -> i32
-  ret 9

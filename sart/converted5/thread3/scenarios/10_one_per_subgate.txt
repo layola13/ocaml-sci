@@ -1,8 +1,0 @@
-link static
-mode whole
-env xmm15 0
-sig sa_std_dtls_server_accept extern 2 i64 0
-sig sa_std_tls_shaped_connect extern 2 i64 0
-sig sa_std_ssh_auth_keyfile extern 2 i64 0
-sig sa_std_http2_client_request extern 2 i64 0
-sig sa_netx_init extern 2 i64 0

@@ -1,5 +1,0 @@
-@import "helper_import.sa"
-@main() -> i64:
-L_M:
-    y = call @helper(41)
-    return y

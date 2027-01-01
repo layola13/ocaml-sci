@@ -1,5 +1,0 @@
-@helper(x: i64) -> i64:
-L_H:
-    r = add x, 1
-    !x
-    return r

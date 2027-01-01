@@ -1,7 +1,0 @@
-@main() -> i64:
-L_ENTRY:
-    p = alloc 64
-    store p+0, 7 as i64
-    v = take p+0 as i64
-    !p
-    return v

@@ -1,6 +1,0 @@
-// self-written: sys_exit
-@extern sys_exit(code: i64) -> void
-@main() -> i32:
-L_ENTRY:
-    call @sys_exit(3)
-    return 0

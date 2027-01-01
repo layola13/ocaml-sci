@@ -1,2 +1,0 @@
-mod compile;
-fn main() -> u8 { compile::set_fn_size_warn(0); 42 }

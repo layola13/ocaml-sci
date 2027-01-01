@@ -1,3 +1,0 @@
-ENV! r, %param
-@fn main() -> i32
-  ret 1

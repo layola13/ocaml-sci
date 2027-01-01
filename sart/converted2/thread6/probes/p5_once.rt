@@ -1,7 +1,0 @@
-use std::collections::HashMap;
-use std::sync::OnceLock;
-static TABLE: OnceLock<HashMap<String, i64>> = OnceLock::new();
-fn table() -> &'static HashMap<String, i64> {
-    TABLE.get_or_init(|| { let mut m: HashMap<String, i64> = HashMap::new(); m.insert(String::from("rax"), 0); m })
-}
-fn main() -> u8 { if table().get("rax") == Some(&0) { 42 } else { 1 } }

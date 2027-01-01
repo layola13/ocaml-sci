@@ -1,7 +1,0 @@
-link dynamic
-mode whole
-env xmm15 0
-sig sa_keyring_get extern 2 i64 0
-sig sa_dlcodec_open extern 2 i64 0
-sig sa_std_quic_supported extern 2 i64 0
-sig sa_ts_available extern 2 i64 0
