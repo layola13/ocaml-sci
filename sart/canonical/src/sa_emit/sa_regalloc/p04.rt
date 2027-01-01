@@ -658,8 +658,24 @@ pub fn dup_cond_pass(a: &Vec<Line>) -> Vec<Line> {
                         block.insert(0, a[j].clone());
                         j += 1;
                     }
+                    // inverted jcc falls through past the jmp on
+                    // the taken path, so the consecutive labels
+                    // after the jmp must include the jcc target;
+                    // without this check the taken path lands in
+                    // an arbitrary block (whole-stack miscompile)
+                    let mut fall_ok = false;
+                    if j + 1 < n && a[j].ops.len() == 1 {
+                        let mut fi = i + 1;
+                        while fi < n && a[fi].tag == 0 {
+                            if a[fi].name == a[j].ops[0] {
+                                fall_ok = true;
+                            }
+                            fi += 1;
+                        }
+                    }
                     if j + 1 < n && a[j].tag == 1
-                        && a[j].ops.len() == 1 && a[j + 1].tag == 0 {
+                        && a[j].ops.len() == 1 && a[j + 1].tag == 0
+                        && fall_ok {
                         match invert_jcc(&a[j].op) {
                             Some(inv) => {
                                 block.reverse();
