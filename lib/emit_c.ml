@@ -16622,6 +16622,50 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_io_write" ], false)
       | "sa_io_write_all" when n >= 3 ->
           Some ([ "sa_cx_io_write" ], false)
+      (* segment196 (user release 2026-12-31 18:30):
+         merged small families
+         sa_io_writev_all/sa_io_writev_pairs/
+         sa_json_array_get/sa_json_array_push_bool/
+         sa_json_array_push_f64/sa_json_array_push_i64/
+         sa_json_array_push_node/sa_json_array_push_null/
+         sa_json_array_push_string/sa_json_as_bool
+         (10 names, residual order after
+         sa_io_write_all), the segment164-195
+         residual shape (core bodies with no
+         extern_core registration, fam_uncovered=1
+         each off-corpus); 9 single-helper value
+         arms, no empty-ref, no status (no real
+         sa_fr), arity guards mirror emit_core;
+         sa_json_array_push_f64 body is float_p 1,
+         so the arm also refs sa_f64 exactly when
+         parameter 1 is not F64/F32 (segment185
+         ee_emit shape: without it the u64-param
+         body calls an undefined sa_f64) *)
+      | "sa_io_writev_all" when n >= 4 ->
+          Some ([ "sa_cx_io_writev_all" ], false)
+      | "sa_io_writev_pairs" when n >= 5 ->
+          Some ([ "sa_cx_io_writev_pairs" ], false)
+      | "sa_json_array_get" when n >= 3 ->
+          Some ([ "sa_cx_json_array_get" ], false)
+      | "sa_json_array_push_bool" when n >= 2 ->
+          Some ([ "sa_cx_json_array_push" ], false)
+      | "sa_json_array_push_f64" when n >= 2 ->
+          Some
+            ( ((match (List.nth s.params 1).pty with
+                | F64 | F32 -> []
+                | _ -> [ "sa_f64" ])
+               @ [ "sa_cx_json_array_push" ]),
+              false )
+      | "sa_json_array_push_i64" when n >= 2 ->
+          Some ([ "sa_cx_json_array_push" ], false)
+      | "sa_json_array_push_node" when n >= 2 ->
+          Some ([ "sa_cx_json_array_push" ], false)
+      | "sa_json_array_push_null" when n >= 1 ->
+          Some ([ "sa_cx_json_array_push" ], false)
+      | "sa_json_array_push_string" when n >= 3 ->
+          Some ([ "sa_cx_json_array_push" ], false)
+      | "sa_json_as_bool" when n >= 2 ->
+          Some ([ "sa_cx_json_get_bool" ], false)
       | _ -> None
     in
     match arm with
