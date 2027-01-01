@@ -26278,12 +26278,17 @@ function __net_unix_dgram_recv_from(sh, buf, cap, out, addrOut, peek) {
 }
 
 function __argv() {
-  return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
+  /* js256: raw argument bytes via __env_args (js234),
+     script first; process.argv Unicode-decodes lossily,
+     so a non-UTF-8 argument came back as U+FFFD and an
+     empty argument was counted, where the interpreter's
+     raw argv bytes pass through and empties filter out. */
+  return __env_args().slice(1);
 }
 function __sys_argv(idx) {
   const a = __argv();
   if (idx < 0 || idx >= a.length) return 0;
-  return $i(__encoder.encode(a[$t(idx)]));
+  return $i(a[$t(idx)]);
 }
 /* Http client/request construction core (sa_http_client_new,
    _with_profile/_with_proxy/_with_profile_proxy, req_new,
