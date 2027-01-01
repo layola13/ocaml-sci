@@ -640,7 +640,13 @@ pub fn lea_pass(a: &Vec<Line>) -> Vec<Line> {
     out
 }
 pub fn dup_cond_pass(a: &Vec<Line>) -> Vec<Line> {
-    if env_is("SA_DUP_COND", "0") { return a.clone(); }
+    // Default OFF (opt-in SA_DUP_COND=1): whole-stack ococ194
+    // segfaults with dup_cond on even after the fallthrough
+    // guard, and passes at 34.43MB with SA_DUP_COND=0
+    // (komodo bisection). The transform is size-neutral
+    // peep only, so correctness wins until the exact
+    // miscompiled shape is isolated on the whole stack.
+    if !env_is("SA_DUP_COND", "1") { return a.clone(); }
     let labels = label_index(a);
     let n = a.len();
     let mut out: Vec<Line> = Vec::new();
@@ -702,6 +708,15 @@ pub fn dup_cond_pass(a: &Vec<Line>) -> Vec<Line> {
 }
 pub fn dup_pure(l: &Line) -> bool {
     if l.tag != 1 { return false; }
+    // never duplicate rip-relative operands: a numeric
+    // rip displacement is position-dependent
+    let mut oi: usize = 0;
+    while oi < l.ops.len() {
+        if find_sub(&l.ops[oi], "rip").is_some() {
+            return false;
+        }
+        oi += 1;
+    }
     if l.op == sa_base::__INTERN_1419 || l.op == sa_base::__INTERN_1518 || l.op == sa_base::__INTERN_830 {
         return true;
     }
