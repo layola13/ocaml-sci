@@ -7027,12 +7027,23 @@ function __std_fs_canonicalize(ptr, len, out) {
   let p;
   try { p = __fs_path_buf(ptr, len); }
   catch (e) { __last_errno = 14; return 6; }
-  const rootsEnv = (typeof process !== "undefined" && process.env)
-    ? process.env.SA_FS_ROOT : undefined;
-  if (rootsEnv === undefined || rootsEnv === "") {
+  /* js247: Node's JS realpathSync mangles a Buffer path
+     with non-UTF-8 bytes into ENOENT where the native
+     one (and the interpreter's realpath) resolves the
+     raw name; SA_FS_ROOT likewise came through the
+     lossy process.env string and the root comparison
+     through a utf8 decode, so a raw-named root never
+     matched.  Use realpathSync.native, read the root
+     list as raw bytes via __env_lookup, split on ':'
+     bytes and compare byte prefixes. */
+  const realpath = fs.realpathSync.native || fs.realpathSync;
+  let rootsEnv = __env_lookup("SA_FS_ROOT");
+  if (typeof rootsEnv === "string")
+    rootsEnv = __encoder.encode(rootsEnv);
+  if (rootsEnv === null || rootsEnv.length === 0) {
     /* Legacy unrestricted: realpath, echoing the input on failure. */
     let canon;
-    try { canon = fs.realpathSync(p, { encoding: "buffer" }); }
+    try { canon = realpath(p, { encoding: "buffer" }); }
     catch (e) { canon = p; }
     $w(out, "u64", __fmt_new(canon));
     return 0;
@@ -7041,16 +7052,27 @@ function __std_fs_canonicalize(ptr, len, out) {
      check); escape is EACCES 4 with the out slot left 0, a
      set-but-all-invalid root list fails closed. */
   let canon;
-  try { canon = fs.realpathSync(p, { encoding: "buffer" }); }
+  try { canon = realpath(p, { encoding: "buffer" }); }
   catch (e) { return __fs_err(e); }
-  const canonStr = canon.toString("utf8");
-  const roots = rootsEnv.split(":").filter(function (r) { return r !== ""; });
+  const roots = [];
+  let rstart = 0;
+  for (let i = 0; i <= rootsEnv.length; i++) {
+    if (i === rootsEnv.length || rootsEnv[i] === 58) {
+      if (i > rstart)
+        roots.push(Buffer.from(rootsEnv.subarray(rstart, i)));
+      rstart = i + 1;
+    }
+  }
   const allowed = roots.some(function (root) {
     let r;
-    try { r = fs.realpathSync(root); } catch (e) { return false; }
-    return canonStr === r
-      || (r === "/" && canonStr.startsWith("/"))
-      || canonStr.startsWith(r + "/");
+    try { r = realpath(root, { encoding: "buffer" }); }
+    catch (e) { return false; }
+    if (canon.length < r.length) return false;
+    for (let i = 0; i < r.length; i++)
+      if (canon[i] !== r[i]) return false;
+    return canon.length === r.length
+      || (r.length === 1 && r[0] === 47)
+      || canon[r.length] === 47;
   });
   if (!allowed) { __last_errno = 13; return 4; }
   $w(out, "u64", __fmt_new(canon));
