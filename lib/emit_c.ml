@@ -16900,6 +16900,57 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_json_writer_new" ], false)
       | "sa_json_writer_object_field" when n >= 3 ->
           Some ([ "sa_cx_json_writer_object_field" ], false)
+      (* segment202 (user release 2026-12-31 18:30):
+         merged small families
+         sa_json_writer_write_bool/
+         sa_json_writer_write_f64/
+         sa_json_writer_write_i64/
+         sa_json_writer_write_node/
+         sa_json_writer_write_null/
+         sa_json_writer_write_string/
+         sa_regex_buffer_data/
+         sa_regex_buffer_free/
+         sa_regex_buffer_len/
+         sa_regex_compile
+         (10 names, residual order after
+         sa_json_writer_object_field), the
+         segment164-201 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 9 single-helper value
+         arms, no empty-ref, no status (no real
+         sa_fr), arity guards mirror emit_core;
+         sa_json_writer_write_f64 body is
+         float_p 1, so the arm also refs sa_f64
+         exactly when parameter 1 is not
+         F64/F32 (segment185 ee_emit / segment196
+         push_f64 / segment198 set_f64 /
+         segment201 field_f64 shape) *)
+      | "sa_json_writer_write_bool" when n >= 2 ->
+          Some ([ "sa_cx_json_writer_write" ], false)
+      | "sa_json_writer_write_f64" when n >= 2 ->
+          Some
+            ( ((match (List.nth s.params 1).pty with
+                | F64 | F32 -> []
+                | _ -> [ "sa_f64" ])
+               @ [ "sa_cx_json_writer_write" ]),
+              false )
+      | "sa_json_writer_write_i64" when n >= 2 ->
+          Some ([ "sa_cx_json_writer_write" ], false)
+      | "sa_json_writer_write_node" when n >= 2 ->
+          Some ([ "sa_cx_json_writer_write" ], false)
+      | "sa_json_writer_write_null" when n >= 1 ->
+          Some ([ "sa_cx_json_writer_write" ], false)
+      | "sa_json_writer_write_string" when n >= 3 ->
+          Some ([ "sa_cx_json_writer_write" ], false)
+      | "sa_regex_buffer_data" when n >= 1 ->
+          Some ([ "sa_cx_rx_buffer_data" ], false)
+      | "sa_regex_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_rx_free_buffer" ], false)
+      | "sa_regex_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_rx_buffer_len" ], false)
+      | "sa_regex_compile" when n >= 3 ->
+          Some ([ "sa_cx_rx_compile" ], false)
       | _ -> None
     in
     match arm with
