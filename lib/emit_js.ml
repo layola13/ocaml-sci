@@ -3204,22 +3204,32 @@ function __unix_spawn(pathPtr, pathLen, argv, argvLen, env, envLen,
     __procs.set(__fs_next++, st);
   return st.pid;
 }
+/* js227 sys-file bounds: subarray silently wraps a negative
+   ptr to the memory tail and clamps an OOB ptr/len, so a bad
+   data range wrote an empty or arena-sized file answering
+   success.  Route path/data through __bytes (interpreter
+   bytes_of_ptr: len<=0 is empty, bad range raises) and reject
+   a null/negative ptr when len>0; the read len slot is width-
+   checked before the first store instead of throwing. */
 function __sys_write_file(pathPtr, pathLen, dataPtr, dataLen) {
   const fs = __node_fs();
   if (!fs) return -1;
   try {
-    const path = __latin1(__mem.subarray(pathPtr, pathPtr + $t(pathLen)));
-    fs.writeFileSync(path,
-      Buffer.from(__mem.subarray(dataPtr, dataPtr + $t(dataLen))));
+    if ($t(pathLen) > 0 && $t(pathPtr) <= 0) return -1;
+    if ($t(dataLen) > 0 && $t(dataPtr) <= 0) return -1;
+    const path = __latin1(__bytes(pathPtr, pathLen));
+    fs.writeFileSync(path, Buffer.from(__bytes(dataPtr, dataLen)));
     return $t(dataLen);
   } catch (e) { return -1; }
 }
 function __sys_read_file(pathPtr, pathLen, lenSlot) {
+  if (!__out_ok(lenSlot, 8)) return 0;
   $w(lenSlot, "u64", 0);
   const fs = __node_fs();
   if (!fs) return 0;
   try {
-    const path = __latin1(__mem.subarray(pathPtr, pathPtr + $t(pathLen)));
+    if ($t(pathLen) > 0 && $t(pathPtr) <= 0) return 0;
+    const path = __latin1(__bytes(pathPtr, pathLen));
     const data = fs.readFileSync(path);
     const p = $m(Math.max(1, data.length));
     __mem.set(data, p);
