@@ -274,6 +274,10 @@
      /[sa_ecdsa_p256_verify]/[sa_ecdsa_p256_verify_prehashed]/
      [sa_ecdsa_p384_verify]/[sa_ecdsa_p384_verify_prehashed]/
      [sa_x25519] (pure BigInt ladder, interpreter clamp/u-mask),
+     [sa_mlkem768_keygen]/[sa_mlkem768_encaps]/
+     [sa_mlkem768_decaps] (ML-KEM-768 FIPS 203 pure JS port of
+     lib/mlkem.ml: deterministic d/z/m, section 7.1 modulus and
+     7.2 hash checks, implicit rejection),
      [sa_ecdsa_p256_public_key_from_spki] incl. compressed-point
      decompression, [sa_ecdsa_signature_der_to_raw]/
      [sa_ecdsa_signature_raw_to_der], [sa_ed25519_public_key]/
@@ -13876,6 +13880,306 @@ function __x25519(scalar, u, out) {
   try {
     __crypto_write(out, __x25519_bytes(__bytes(scalar, 32),
                                        __bytes(u, 32)));
+    return 0;
+  } catch (e) { return 1; }
+}
+/* js222: ML-KEM-768 (FIPS 203), pure JS port of lib/mlkem.ml
+   (k=3, eta=2, du=10, dv=4, q=3329): deterministic keygen
+   from (d, z), encaps from (ek, m) with the section 7.1
+   modulus check, decaps with the section 7.2 hash check and
+   implicit rejection.  Keccak lanes are BigInt. */
+const __mlk_rc = [1n, 0x8082n, 0x800000000000808an,
+  0x8000000080008000n, 0x808bn, 0x80000001n,
+  0x8000000080008081n, 0x8000000000008009n, 0x8an, 0x88n,
+  0x80008009n, 0x8000000an, 0x8000808bn,
+  0x800000000000008bn, 0x8000000000008089n, 0x8000000000008003n,
+  0x8000000000008002n, 0x8000000000000080n, 0x800an,
+  0x800000008000000an, 0x8000000080008081n, 0x8000000000008080n,
+  0x80000001n, 0x8000000080008008n];
+const __mlk_rot = [0, 1, 62, 28, 27, 36, 44, 6, 55, 20, 3, 10,
+  43, 25, 39, 41, 45, 15, 21, 8, 18, 2, 61, 56, 14];
+function __mlk_keccak(st) {
+  const c = new Array(5), d = new Array(5), b = new Array(25);
+  const M = (1n << 64n) - 1n;
+  for (let round = 0; round < 24; round++) {
+    for (let x = 0; x < 5; x++)
+      c[x] = st[x] ^ st[x + 5] ^ st[x + 10] ^ st[x + 15] ^ st[x + 20];
+    for (let x = 0; x < 5; x++) {
+      const v = c[(x + 1) % 5];
+      d[x] = c[(x + 4) % 5] ^ (((v << 1n) | (v >> 63n)) & M);
+    }
+    for (let i = 0; i < 25; i++) st[i] ^= d[i % 5];
+    for (let i = 0; i < 25; i++) {
+      const x = i % 5, y = (i / 5) | 0, n = BigInt(__mlk_rot[i]);
+      const v = st[i];
+      b[y + 5 * ((2 * x + 3 * y) % 5)] =
+        n === 0n ? v : (((v << n) | (v >> (64n - n))) & M);
+    }
+    for (let y = 0; y < 5; y++)
+      for (let x = 0; x < 5; x++)
+        st[x + 5 * y] = b[x + 5 * y] ^ ((~b[((x + 1) % 5) + 5 * y])
+          & b[((x + 2) % 5) + 5 * y]);
+    st[0] ^= __mlk_rc[round];
+  }
+}
+function __mlk_sponge(rate, suffix, input, outLen) {
+  const st = new Array(25).fill(0n);
+  const absorb = (off, len) => {
+    for (let i = 0; i < len; i++)
+      st[(i / 8) | 0] ^= BigInt(input[off + i])
+        << BigInt(8 * (i % 8));
+  };
+  let pos = 0;
+  while (input.length - pos >= rate) {
+    absorb(pos, rate); __mlk_keccak(st); pos += rate;
+  }
+  const rem = input.length - pos;
+  absorb(pos, rem);
+  st[(rem / 8) | 0] ^= BigInt(suffix) << BigInt(8 * (rem % 8));
+  const last = rate - 1;
+  st[(last / 8) | 0] ^= 0x80n << BigInt(8 * (last % 8));
+  __mlk_keccak(st);
+  const out = new Uint8Array(outLen);
+  let produced = 0;
+  while (produced < outLen) {
+    const take = Math.min(rate, outLen - produced);
+    for (let i = 0; i < take; i++)
+      out[produced + i] = Number((st[(i / 8) | 0]
+        >> BigInt(8 * (i % 8))) & 0xffn);
+    produced += take;
+    if (produced < outLen) __mlk_keccak(st);
+  }
+  return out;
+}
+function __mlk_cat() {
+  let n = 0;
+  for (const a of arguments) n += a.length;
+  const out = new Uint8Array(n);
+  let p = 0;
+  for (const a of arguments) { out.set(a, p); p += a.length; }
+  return out;
+}
+const __mlk_q = 3329;
+function __mlk_modq(x) { const r = x % __mlk_q; return r < 0 ? r + __mlk_q : r; }
+function __mlk_bitrev7(i) {
+  let r = 0;
+  for (let b = 0; b < 7; b++) if (i & (1 << b)) r |= 1 << (6 - b);
+  return r;
+}
+function __mlk_zeta(i) {
+  let acc = 1;
+  for (let e = __mlk_bitrev7(i); e > 0; e--) acc = acc * 17 % __mlk_q;
+  return acc;
+}
+function __mlk_ntt(f0) {
+  const f = f0.slice();
+  let kk = 1;
+  for (let len = 128; len >= 2; len >>= 1)
+    for (let start = 0; start < 256; start += 2 * len) {
+      const zeta = __mlk_zeta(kk++);
+      for (let j = start; j < start + len; j++) {
+        const t = zeta * f[j + len] % __mlk_q;
+        f[j + len] = __mlk_modq(f[j] - t);
+        f[j] = __mlk_modq(f[j] + t);
+      }
+    }
+  return f;
+}
+function __mlk_ntt_inv(f0) {
+  const f = f0.slice();
+  let kk = 127;
+  for (let len = 2; len <= 128; len <<= 1)
+    for (let start = 0; start < 256; start += 2 * len) {
+      const zeta = __mlk_zeta(kk--);
+      for (let j = start; j < start + len; j++) {
+        const t = f[j];
+        f[j] = __mlk_modq(t + f[j + len]);
+        f[j + len] = zeta * __mlk_modq(f[j + len] - t) % __mlk_q;
+      }
+    }
+  return f.map(x => x * 3303 % __mlk_q);
+}
+function __mlk_mul(a, b) {
+  const c = new Array(256).fill(0);
+  for (let i = 0; i < 128; i++) {
+    let gamma = 1;
+    for (let e = 2 * __mlk_bitrev7(i) + 1; e > 0; e--)
+      gamma = gamma * 17 % __mlk_q;
+    const a0 = a[2 * i], a1 = a[2 * i + 1];
+    const b0 = b[2 * i], b1 = b[2 * i + 1];
+    c[2 * i] = (a0 * b0 + a1 * b1 % __mlk_q * gamma) % __mlk_q;
+    c[2 * i + 1] = (a0 * b1 + a1 * b0) % __mlk_q;
+  }
+  return c;
+}
+function __mlk_add(a, b) { return a.map((x, i) => __mlk_modq(x + b[i])); }
+function __mlk_sub(a, b) { return a.map((x, i) => __mlk_modq(x - b[i])); }
+function __mlk_sample_ntt(rho, b1, b2) {
+  const seed = __mlk_cat(rho, new Uint8Array([b1, b2]));
+  for (let outLen = 1024; ; outLen *= 2) {
+    const stream = __mlk_sponge(168, 0x1f, seed, outLen);
+    const f = new Array(256).fill(0);
+    let j = 0, pos = 0;
+    while (j < 256 && pos + 3 <= outLen) {
+      const d1 = stream[pos] + 256 * (stream[pos + 1] % 16);
+      const d2 = (stream[pos + 1] >> 4) + 16 * stream[pos + 2];
+      pos += 3;
+      if (d1 < __mlk_q && j < 256) f[j++] = d1;
+      if (d2 < __mlk_q && j < 256) f[j++] = d2;
+    }
+    if (j === 256) return f;
+  }
+}
+function __mlk_sample_cbd(seed, nonce) {
+  const stream = __mlk_sponge(136, 0x1f,
+    __mlk_cat(seed, new Uint8Array([nonce])), 128);
+  const bit = i => (stream[(i / 8) | 0] >> (i % 8)) & 1;
+  return Array.from({ length: 256 }, (_, i) => __mlk_modq(
+    bit(4 * i) + bit(4 * i + 1) - bit(4 * i + 2) - bit(4 * i + 3)));
+}
+function __mlk_compress(d, x) {
+  const p = 1 << d;
+  return ((x * p * 2 + __mlk_q) / (2 * __mlk_q) | 0) % p;
+}
+function __mlk_decompress(d, y) {
+  const p = 1 << d;
+  return (y * __mlk_q + (p >> 1)) / p | 0;
+}
+function __mlk_encode(d, f) {
+  const out = new Uint8Array(32 * d);
+  let bitpos = 0;
+  for (let i = 0; i < 256; i++) {
+    const v = d === 12 ? f[i] % __mlk_q : f[i] % (1 << d);
+    for (let b = 0; b < d; b++)
+      if (v & (1 << b)) {
+        const p = bitpos + b;
+        out[(p / 8) | 0] |= 1 << (p % 8);
+      }
+    bitpos += d;
+  }
+  return out;
+}
+function __mlk_decode(d, s, off) {
+  return Array.from({ length: 256 }, (_, i) => {
+    let v = 0;
+    for (let b = 0; b < d; b++) {
+      const p = i * d + b;
+      v |= ((s[off + ((p / 8) | 0)] >> (p % 8)) & 1) << b;
+    }
+    return d === 12 ? v % __mlk_q : v;
+  });
+}
+function __mlk_encode_vec12(v) {
+  return __mlk_cat(__mlk_encode(12, v[0]), __mlk_encode(12, v[1]),
+    __mlk_encode(12, v[2]));
+}
+function __mlk_decode_vec12(s, off) {
+  return [0, 1, 2].map(i => __mlk_decode(12, s, off + 384 * i));
+}
+function __mlk_matrix(rho) {
+  return [0, 1, 2].map(i => [0, 1, 2].map(j =>
+    __mlk_sample_ntt(rho, j, i)));
+}
+function __mlk_kpke_keygen(rho, sigma) {
+  const a = __mlk_matrix(rho);
+  const sHat = [0, 1, 2].map(i =>
+    __mlk_ntt(__mlk_sample_cbd(sigma, i)));
+  const eHat = [0, 1, 2].map(i =>
+    __mlk_ntt(__mlk_sample_cbd(sigma, 3 + i)));
+  const tHat = [0, 1, 2].map(i => {
+    let acc = eHat[i];
+    for (let j = 0; j < 3; j++)
+      acc = __mlk_add(acc, __mlk_mul(a[i][j], sHat[j]));
+    return acc;
+  });
+  return [__mlk_cat(__mlk_encode_vec12(tHat), rho),
+    __mlk_encode_vec12(sHat)];
+}
+function __mlk_kpke_encrypt(ek, m, coins) {
+  const tHat = __mlk_decode_vec12(ek, 0);
+  const a = __mlk_matrix(ek.slice(1152, 1184));
+  const rHat = [0, 1, 2].map(i =>
+    __mlk_ntt(__mlk_sample_cbd(coins, i)));
+  const e1 = [0, 1, 2].map(i => __mlk_sample_cbd(coins, 3 + i));
+  const e2 = __mlk_sample_cbd(coins, 6);
+  const u = [0, 1, 2].map(i => {
+    let acc = new Array(256).fill(0);
+    for (let j = 0; j < 3; j++)
+      acc = __mlk_add(acc, __mlk_mul(a[j][i], rHat[j]));
+    return __mlk_add(__mlk_ntt_inv(acc), e1[i]);
+  });
+  const mu = __mlk_decode(1, m, 0).map(y => __mlk_decompress(1, y));
+  let acc = new Array(256).fill(0);
+  for (let j = 0; j < 3; j++)
+    acc = __mlk_add(acc, __mlk_mul(tHat[j], rHat[j]));
+  const v = __mlk_add(__mlk_add(__mlk_ntt_inv(acc), e2), mu);
+  return __mlk_cat(
+    __mlk_encode(10, u[0].map(x => __mlk_compress(10, x))),
+    __mlk_encode(10, u[1].map(x => __mlk_compress(10, x))),
+    __mlk_encode(10, u[2].map(x => __mlk_compress(10, x))),
+    __mlk_encode(4, v.map(x => __mlk_compress(4, x))));
+}
+function __mlk_kpke_decrypt(dkPke, ct) {
+  const u = [0, 1, 2].map(i => __mlk_decode(10, ct, 320 * i)
+    .map(y => __mlk_decompress(10, y)));
+  const v = __mlk_decode(4, ct, 960)
+    .map(y => __mlk_decompress(4, y));
+  const sHat = __mlk_decode_vec12(dkPke, 0);
+  let acc = new Array(256).fill(0);
+  for (let j = 0; j < 3; j++)
+    acc = __mlk_add(acc, __mlk_mul(sHat[j], __mlk_ntt(u[j])));
+  const w = __mlk_sub(v, __mlk_ntt_inv(acc));
+  return __mlk_encode(1, w.map(x => __mlk_compress(1, x)));
+}
+function __mlk_sha3_256(s) { return __mlk_sponge(136, 0x06, s, 32); }
+function __mlk_sha3_512(s) { return __mlk_sponge(72, 0x06, s, 64); }
+function __mlkem768_keygen(d, z, outEk, outDk) {
+  if ($t(d) === 0 || $t(z) === 0 || $t(outEk) === 0
+      || $t(outDk) === 0 || !__io_dest_ok(outEk, 1184)
+      || !__io_dest_ok(outDk, 2400)) return 1;
+  try {
+    const dB = __bytes(d, 32), zB = __bytes(z, 32);
+    const g = __mlk_sha3_512(__mlk_cat(dB, new Uint8Array([3])));
+    const [ek, dkPke] = __mlk_kpke_keygen(g.slice(0, 32),
+      g.slice(32, 64));
+    const dk = __mlk_cat(dkPke, ek, __mlk_sha3_256(ek), zB);
+    __crypto_write(outEk, ek);
+    __crypto_write(outDk, dk);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __mlkem768_encaps(ek, m, outSs, outCt) {
+  if ($t(ek) === 0 || $t(m) === 0 || $t(outSs) === 0
+      || $t(outCt) === 0 || !__io_dest_ok(outSs, 32)
+      || !__io_dest_ok(outCt, 1088)) return 1;
+  try {
+    const ekB = __bytes(ek, 1184), mB = __bytes(m, 32);
+    const re = __mlk_encode_vec12(__mlk_decode_vec12(ekB, 0));
+    for (let i = 0; i < 1152; i++) if (re[i] !== ekB[i]) return 1;
+    const g = __mlk_sha3_512(__mlk_cat(mB, __mlk_sha3_256(ekB)));
+    const ct = __mlk_kpke_encrypt(ekB, mB, g.slice(32, 64));
+    __crypto_write(outSs, g.slice(0, 32));
+    __crypto_write(outCt, ct);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __mlkem768_decaps(dk, ct, outSs) {
+  if ($t(dk) === 0 || $t(ct) === 0 || $t(outSs) === 0
+      || !__io_dest_ok(outSs, 32)) return 1;
+  try {
+    const dkB = __bytes(dk, 2400), ctB = __bytes(ct, 1088);
+    const ek = dkB.slice(1152, 2336);
+    const h = dkB.slice(2336, 2368);
+    const z = dkB.slice(2368, 2400);
+    const hh = __mlk_sha3_256(ek);
+    for (let i = 0; i < 32; i++) if (hh[i] !== h[i]) return 1;
+    const m2 = __mlk_kpke_decrypt(dkB.slice(0, 1152), ctB);
+    const g = __mlk_sha3_512(__mlk_cat(m2, h));
+    const ct2 = __mlk_kpke_encrypt(ek, m2, g.slice(32, 64));
+    let same = true;
+    for (let i = 0; i < 1088; i++) if (ct2[i] !== ctB[i]) same = false;
+    __crypto_write(outSs, same ? g.slice(0, 32)
+      : __mlk_sponge(136, 0x1f, __mlk_cat(z, ctB), 32));
     return 0;
   } catch (e) { return 1; }
 }
@@ -55657,6 +55961,18 @@ let call_js ctx dst func args =
        | "sa_x25519" ->
            assign
              (Printf.sprintf "__x25519(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_mlkem768_keygen" ->
+           assign
+             (Printf.sprintf "__mlkem768_keygen(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_mlkem768_encaps" ->
+           assign
+             (Printf.sprintf "__mlkem768_encaps(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_mlkem768_decaps" ->
+           assign
+             (Printf.sprintf "__mlkem768_decaps(%s, %s, %s)"
                 (arg 0) (arg 1) (arg 2))
        | "sa_ecdsa_p256_sign" ->
            assign
