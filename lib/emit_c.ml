@@ -16514,6 +16514,46 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_fs_file_seek" ], false)
       | "sa_fs_file_sync" when n >= 1 ->
           Some ([ "sa_cx_fs_file_sync" ], false)
+      (* segment193 (user release 2026-12-31 18:30):
+         merged small families
+         sa_fs_file_sync_data/sa_fs_file_truncate/
+         sa_fs_file_write/sa_fs_file_write_all/
+         sa_fs_lchown/sa_fs_read_file/
+         sa_fs_read_file_base64/sa_fs_read_file_view/
+         sa_fs_read_to_string/sa_fs_set_times_ms
+         (10 names, residual order after
+         sa_fs_file_sync), the segment164-192
+         residual shape (core bodies with no
+         extern_core registration, fam_uncovered=1
+         each off-corpus); 10 single-helper value
+         arms (7 helpers: write/write_all share
+         sa_cx_fs_file_write, the read trio shares
+         sa_cx_fs_read_fallible), the read trio
+         status=true (real sa_fr.status, segment117
+         metadata shape), no conditional ref
+         (parameter forms are int_p/ptr_p casts
+         only, no float_p), arity guards mirror
+         emit_core *)
+      | "sa_fs_file_sync_data" when n >= 1 ->
+          Some ([ "sa_cx_fs_file_sync" ], false)
+      | "sa_fs_file_truncate" when n >= 2 ->
+          Some ([ "sa_cx_fs_file_truncate" ], false)
+      | "sa_fs_file_write" when n >= 3 ->
+          Some ([ "sa_cx_fs_file_write" ], false)
+      | "sa_fs_file_write_all" when n >= 3 ->
+          Some ([ "sa_cx_fs_file_write" ], false)
+      | "sa_fs_lchown" when n >= 6 ->
+          Some ([ "sa_cx_fs_chown" ], false)
+      | "sa_fs_read_file" when n >= 3 ->
+          Some ([ "sa_cx_fs_read_fallible" ], true)
+      | "sa_fs_read_file_base64" when n >= 3 ->
+          Some ([ "sa_cx_fs_read_fallible" ], true)
+      | "sa_fs_read_file_view" when n >= 5 ->
+          Some ([ "sa_cx_fs_read_view" ], false)
+      | "sa_fs_read_to_string" when n >= 3 ->
+          Some ([ "sa_cx_fs_read_fallible" ], true)
+      | "sa_fs_set_times_ms" when n >= 4 ->
+          Some ([ "sa_cx_fs_set_times" ], false)
       | _ -> None
     in
     match arm with
