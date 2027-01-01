@@ -17051,9 +17051,14 @@ function __term_raw_leave(h) {
   return 0;
 }
 function __ocaml_int_env(name, dflt) {
-  const v = (typeof process !== "undefined" && process.env)
-    ? process.env[name] : undefined;
-  if (v === undefined) return dflt;
+  /* js252: read through __env_lookup, not process.env
+     directly -- sa_env_set_var/remove_var overrides
+     (putenv/unsetenv in the interpreter, whose getenv
+     winsize reads) never reached LINES/COLUMNS, and
+     the raw environ bytes were lossily decoded. */
+  const raw = __env_lookup(name);
+  if (raw === null) return dflt;
+  const v = typeof raw === "string" ? raw : __latin1(raw);
   const m = /^([+-]?)(0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|[0-9][0-9_]*)$/
     .exec(v);
   if (!m) return dflt;
