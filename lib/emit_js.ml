@@ -17062,9 +17062,22 @@ function __ocaml_int_env(name, dflt) {
   const m = /^([+-]?)(0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|[0-9][0-9_]*)$/
     .exec(v);
   if (!m) return dflt;
-  const n = Number(m[2].replace(/_/g, ""));
-  if (!isFinite(n)) return dflt;
-  return m[1] === "-" ? -n : n;
+  /* js253: Number() rounded past 2^53 and folded an
+     out-of-range LINES/COLUMNS into the u16 slot,
+     where the interpreter's int_of_string raises and
+     winsize falls back to the default.  Parse exact
+     with BigInt and answer the default outside the
+     OCaml int range, like __ocaml_int. */
+  let n;
+  try { n = BigInt(m[2].replace(/_/g, "")); }
+  catch (e) { return dflt; }
+  if (m[1] === "-") n = -n;
+  if (n > 4611686018427387903n || n < -4611686018427387904n)
+    return dflt;
+  /* BigInt, not Number: the u16 store truncates exact
+     low bits (__trunc), Number(n) would round them
+     away past 2^53 first. */
+  return n;
 }
 function __term_winsize(h, out) {
   out = $t(out);
