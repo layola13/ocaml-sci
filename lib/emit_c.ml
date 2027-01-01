@@ -17079,6 +17079,52 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_fs_std_file_seek" ], false)
       | "sa_std_fs_file_write" when n >= 3 ->
           Some ([ "sa_cx_fs_std_file_write" ], false)
+      (* segment206 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_fs_file_write_all_at/
+         sa_std_fs_file_write_at/
+         sa_std_fs_len/
+         sa_std_fs_metadata/
+         sa_std_fs_metadata_free/
+         sa_std_fs_metadata_json/
+         sa_std_fs_open_create_excl/
+         sa_std_fs_open_options/
+         sa_std_fs_open_read/
+         sa_std_fs_open_write
+         (10 names, residual order after
+         sa_std_fs_file_write), the
+         segment164-205 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no empty-ref, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core.
+         sa_std_fs_open_options is also a
+         stream145 override name (provider
+         mode only), like the 12 override
+         names already armed. *)
+      | "sa_std_fs_file_write_all_at" when n >= 4 ->
+          Some
+            ([ "sa_cx_fs_std_file_write_all_at" ], false)
+      | "sa_std_fs_file_write_at" when n >= 4 ->
+          Some ([ "sa_cx_fs_std_file_write_at" ], false)
+      | "sa_std_fs_len" when n >= 3 ->
+          Some ([ "sa_cx_fs_std_len" ], false)
+      | "sa_std_fs_metadata" when n >= 3 ->
+          Some ([ "sa_cx_fs_std_metadata" ], false)
+      | "sa_std_fs_metadata_free" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_free" ], false)
+      | "sa_std_fs_metadata_json" when n >= 3 ->
+          Some ([ "sa_cx_fs_std_metadata" ], false)
+      | "sa_std_fs_open_create_excl" when n >= 3 ->
+          Some ([ "sa_cx_fs_open_create_excl" ], false)
+      | "sa_std_fs_open_options" when n >= 6 ->
+          Some ([ "sa_cx_fs_open_options" ], false)
+      | "sa_std_fs_open_read" when n >= 3 ->
+          Some ([ "sa_cx_fs_open_read" ], false)
+      | "sa_std_fs_open_write" when n >= 4 ->
+          Some ([ "sa_cx_fs_open_write" ], false)
       | _ -> None
     in
     match arm with
