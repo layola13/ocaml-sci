@@ -4333,7 +4333,11 @@ function __bytes(ptr, len) {
   len = $t(__num(len));
   if (len <= 0) return new Uint8Array(0);
   ptr = $t(__num(ptr));
-  if (ptr < 0 || ptr + len > __mem.length)
+  /* js228: a null ptr with len>0 read the memory head and
+     answered success; interpreter bytes_of_ptr raises on
+     decode_ptr failure (null included).  Callers catching
+     now answer their family error instead. */
+  if (ptr <= 0 || ptr + len > __mem.length)
     throw new Error("sa-js: string pointer out of bounds");
   return __mem.slice(ptr, ptr + len);
 }
@@ -13072,6 +13076,11 @@ function __crypto_random(ptr, len) {
   if (len === 0) return 0;
   if (len < 0) return 6;
   if ($t(ptr) === 0) return 1;
+  /* js228: validate the dest before writing; the WebCrypto
+     path subarray-wraps a negative ptr to the memory tail
+     and clamps an OOB range, answering success for a
+     short/wrong-place write (node path already threw). */
+  if (!__io_dest_ok(ptr, len)) return 6;
   const crypto = __node_crypto();
   try {
     if (crypto) {
