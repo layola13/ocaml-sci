@@ -2416,9 +2416,13 @@ function __ioctl(fd, req, arg) {
 let __term_restore_seq = null;
 let __term_restore_active = 0;
 function __term_restore_install(ptr, len) {
+  /* Interpreter mirror (js225, js212-disclosed): len is
+     clamped to [0, 255] and an unreadable ptr stores the
+     empty sequence; the answer is always 0. */
+  len = Math.min(255, Math.max(0, $t(__num(len))));
   try {
     __term_restore_seq = __bytes(ptr, len).slice();
-  } catch (e) { return -22; }
+  } catch (e) { __term_restore_seq = new Uint8Array(0); }
   if (typeof process !== "undefined" && process.on
       && !__term_restore_install.hooked) {
     __term_restore_install.hooked = true;
@@ -4203,12 +4207,24 @@ function __checked(op, a, b) {
 }
 function __frexp(x, expPtr) {
   if (x === 0 || !Number.isFinite(x)) { $w(expPtr, "i32", 0); return x; }
-  let e = Math.floor(Math.log2(Math.abs(x))) + 1;
-  let m = x / 2 ** e;
-  while (Math.abs(m) >= 1) { m /= 2; e++; }
-  while (Math.abs(m) < 0.5) { m *= 2; e--; }
-  $w(expPtr, "i32", e);
-  return m;
+  /* Bit-exact decomposition (js225): scaling by 2**e
+     overflowed to Infinity for |x| >= 2^1023, making the
+     mantissa 0 and the adjust loop hang forever; the
+     subnormal divisor also rounded.  Rewrite the exponent
+     field to 1022 so the mantissa lands in [0.5, 1). */
+  const dv = new DataView(new ArrayBuffer(8));
+  dv.setFloat64(0, x);
+  let hi = dv.getUint32(0);
+  let e = (hi >>> 20) & 0x7ff;
+  if (e === 0) {
+    /* Subnormal: exact prescale into the normal range. */
+    dv.setFloat64(0, x * 2 ** 64);
+    hi = dv.getUint32(0);
+    e = ((hi >>> 20) & 0x7ff) - 64;
+  }
+  dv.setUint32(0, (hi & 0x800fffff) | (1022 << 20));
+  $w(expPtr, "i32", e - 1022);
+  return dv.getFloat64(0);
 }
 const __encoder = new TextEncoder();
 const __fmt_buffers = new Map();
