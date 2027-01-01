@@ -1,6 +1,0 @@
-// self-written: panic_msg
-@const MSG = utf8:"boom!"
-@main() -> i32:
-L_ENTRY:
-    panic_msg(7, &MSG, 5)
-    return 0

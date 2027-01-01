@@ -1,4 +1,0 @@
-// self-written: infinite loop for --gas
-@main() -> i32:
-L_ENTRY:
-    jmp L_ENTRY

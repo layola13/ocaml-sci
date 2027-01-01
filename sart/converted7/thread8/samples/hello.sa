@@ -1,9 +1,0 @@
-// sart round4 thread6 self-written hello sample (standalone, no sa_std)
-@extern sa_print_bytes(&msg: ptr, len: u64) -> void
-
-@const GREETING = utf8:"hello from sart\n"
-
-@main() -> i32:
-L_ENTRY:
-    call @sa_print_bytes(&GREETING, 16)
-    return 0
