@@ -162,6 +162,7 @@ type registry = {
   inclusive_range_lines : (int, int) Hashtbl.t;
   byte_str_lines : (int, int list) Hashtbl.t;
   mut_self_lines : (int, unit) Hashtbl.t;
+  self_recv_lines : (int, string) Hashtbl.t;
   closure_param_tys : (int, string list ref) Hashtbl.t;
   for_ref_binders : (int, string list) Hashtbl.t;
   for_pattern_binders : (int, string list) Hashtbl.t;
@@ -287,6 +288,7 @@ let make_registry () =
     inclusive_range_lines = Hashtbl.create 16;
     byte_str_lines = Hashtbl.create 16;
     mut_self_lines = Hashtbl.create 16;
+    self_recv_lines = Hashtbl.create 16;
     closure_param_tys = Hashtbl.create 16;
     for_ref_binders = Hashtbl.create 16;
     for_pattern_binders = Hashtbl.create 16;
@@ -981,6 +983,10 @@ let rec expr_str ind prec (e : expr) : string =
          | Some Sa_types.F32 -> "f32"
          | Some Sa_types.F64 -> "f64"
          | _ -> "")
+  | String_lit s
+    when String.length s >= 6 && String.sub s 0 6 = "\001cstr\001" ->
+      (* C string literal marker from the parser *)
+      "c" ^ escape_string (String.sub s 6 (String.length s - 6))
   | String_lit s ->
       let byte_prefix =
         match !current_registry with
@@ -3985,8 +3991,14 @@ let func_str_gen ind reg (f : func_decl) (self : self_kind)
         [ (if Hashtbl.mem reg.mut_self_lines f.fspan.line then
              "mut self"
            else "self") ]
-    | Self_ref -> [ "&self" ]
-    | Self_mut -> [ "&mut self" ]
+    | Self_ref ->
+        [ (match Hashtbl.find_opt reg.self_recv_lines f.fspan.line with
+           | Some text -> text
+           | None -> "&self") ]
+    | Self_mut ->
+        [ (match Hashtbl.find_opt reg.self_recv_lines f.fspan.line with
+           | Some text -> text
+           | None -> "&mut self") ]
   in
   let params =
     self_param

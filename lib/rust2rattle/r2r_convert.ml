@@ -1093,6 +1093,10 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
         if inner = "doc(hidden)" then `Reemit ("#[" ^ inner ^ "]")
         else `Strip "doc attribute (documentation only)"
     | "rustfmt::skip" -> `Strip "rustfmt::skip (formatting only)"
+    | "macro_export" ->
+        `Strip
+          "macro_export (crate-root re-export only; same-crate \
+           macro_rules use is unaffected)"
     | "test" | "ignore" ->
         error line
           "#[%s] outside a cfg(test) item: test items are not converted (strip via cfg(test) or exclude the file)"
@@ -1904,6 +1908,29 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
         || contains_sub header ", mut self"
       then
         Hashtbl.replace reg.R2r_print.mut_self_lines line_no ();
+      (* [&'a self] / [&'a mut self] receiver: lifetime name
+         must reach the printer (GAT returns borrow it) *)
+      (let n = String.length header in
+       let rec find i =
+         if i + 2 >= n then None
+         else if header.[i] = '&' && header.[i + 1] = '\'' then
+           let name, stop = ident_at header (i + 2) in
+           if name = "" then find (i + 1)
+           else
+             let rest =
+               trim (String.sub header stop (n - stop))
+             in
+             if starts_with rest "self" then
+               Some ("&'" ^ name ^ " self")
+             else if starts_with rest "mut self" then
+               Some ("&'" ^ name ^ " mut self")
+             else find (i + 1)
+         else find (i + 1)
+       in
+       match find 0 with
+       | Some text ->
+           Hashtbl.replace reg.R2r_print.self_recv_lines line_no text
+       | None -> ());
       (match term with
        | Some ';' -> Hashtbl.replace reg.R2r_print.fn_proto line_no ()
        | Some '{' -> Hashtbl.replace reg.R2r_print.fn_body line_no ()
@@ -2449,13 +2476,27 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
     end else if starts_with body "type " && depth >= 1 then begin
       (* associated type declaration inside a trait / impl *)
       let name, _ = ident_at body 5 in
+      (* multi-line associated type (GAT where clause):
+         accumulate source lines through the terminating [;] *)
+      let full_text =
+        let rec acc j parts =
+          if j >= Array.length orig_lines then String.concat " " (List.rev parts)
+          else
+            let part = trim orig_lines.(j) in
+            if contains_sub part ";" then
+              String.concat " " (List.rev (part :: parts))
+            else acc (j + 1) (part :: parts)
+        in
+        acc idx []
+      in
       (match !current_trait with
        | Some (tname, _) ->
-           let text = trim orig_lines.(idx) in
+           let text = full_text in
            let text =
              if
                contains_sub text ":"
                && not (contains_sub text "=")
+               && not (contains_sub text " where ")
                && not (contains_sub text "Drop")
                && String.length text > 0
                && text.[String.length text - 1] = ';'
@@ -2467,7 +2508,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
            Hashtbl.replace reg.R2r_print.assoc_types (tname, name)
              text
        | None -> ());
-      if contains_sub body "=" && !current_trait = None then begin
+      if contains_sub full_text "=" && !current_trait = None then begin
         let queue =
           match
             Hashtbl.find_opt reg.R2r_print.assoc_types_impl name
@@ -2479,7 +2520,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                 q;
               q
         in
-        queue := !queue @ [ trim orig_lines.(idx) ]
+        queue := !queue @ [ full_text ]
       end
     end;
     if starts_with body "let " || starts_with body "const " then begin
@@ -3919,16 +3960,23 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
               (pos + if orig.[pos + 1] = '\\' then 4 else 3)
               acc
           else if
-            (String.sub orig pos 2 = "b\""
-             || (pos + 3 <= n
-                 && String.sub orig pos 3 = "br\""))
+            (* [b".."] / [br".."] / [br#".."#] byte strings *)
+            pos + 2 <= n
+            && orig.[pos] = 'b'
+            && (orig.[pos + 1] = '"'
+                || (pos + 3 <= n && orig.[pos + 1] = 'r'
+                    && (orig.[pos + 2] = '"'
+                        || orig.[pos + 2] = '#')))
             && (pos = 0 || not (is_ident_char orig.[pos - 1]))
             && not
                  (contains_sub
                     (String.sub orig 0 pos) "r#\"")
           then
             let quote =
-              if orig.[pos + 1] = '"' then pos + 1 else pos + 2
+              let rec seek i =
+                if i < n && orig.[i] <> '"' then seek (i + 1) else i
+              in
+              seek (pos + 1)
             in
             count (skip_string (quote + 1)) (pos :: acc)
           else count (pos + 1) acc

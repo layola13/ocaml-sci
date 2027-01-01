@@ -204,6 +204,20 @@ let unsupported st what =
    packed.rt byte-string data) and [\u{...}] (one codepoint,
    UTF-8 encoded); anything else is a loud error. *)
 let decode_string st raw =
+  (* [c"..."] C string literal (rattle_compat only): the
+     decoded content carries a marker prefix the rust2rattle
+     printer turns back into the [c] prefix; native SLA
+     rejects it loudly *)
+  let is_cstr =
+    String.length raw >= 2 && raw.[0] = 'c' && raw.[1] = '"'
+  in
+  let raw =
+    if is_cstr then begin
+      if not st.rattle_compat then
+        err st "C string literal c\"...\" is not in the sla subset";
+      String.sub raw 1 (String.length raw - 1)
+    end else raw
+  in
   let n = String.length raw in
   let buf = Buffer.create (max 0 (n - 2)) in
   let rec go i =
@@ -271,7 +285,8 @@ let decode_string st raw =
     end
   in
   go 1;
-  Buffer.contents buf
+  if is_cstr then "\001cstr\001" ^ Buffer.contents buf
+  else Buffer.contents buf
 
 let prim_of_name = function
   | "i1" -> Some Sa_types.I1
@@ -537,10 +552,16 @@ and parse_ty_primary ?(sugar_ok = true) st =
          [Self]-returning trait is object-unsafe and stays
          loud downstream). *)
       advance st;
-      if accept_sym st Sla_lexer.Double_colon then
-        Ty_var
-          ("Self::" ^ expect_ident st "an associated type name")
-      else Ty_var "Self"
+      if accept_sym st Sla_lexer.Double_colon then begin
+        let assoc = expect_ident st "an associated type name" in
+        (* GAT application [Self::Iter<'a>]: arguments (mostly
+           lifetimes) dropped like other type arguments here *)
+        if accept_sym st Sla_lexer.Less_than then begin
+          ignore (parse_ty_args ~sugar_ok st);
+          expect_gt st "associated type arguments"
+        end;
+        Ty_var ("Self::" ^ assoc)
+      end else Ty_var "Self"
   | Sla_lexer.Symbol Sla_lexer.Less_than ->
       (* slabob P0-D: qualified associated projection
          [<Self as Trait>::Output] / [<Real as Add>::Output]
@@ -570,9 +591,12 @@ and parse_ty_primary ?(sugar_ok = true) st =
       expect_gt st "qualified associated type";
       expect_sym st Sla_lexer.Double_colon
         "'::' in a qualified associated type";
-      Ty_var
-        (target ^ "::"
-         ^ expect_ident st "an associated type name")
+      let assoc = expect_ident st "an associated type name" in
+      if accept_sym st Sla_lexer.Less_than then begin
+        ignore (parse_ty_args ~sugar_ok st);
+        expect_gt st "associated type arguments"
+      end;
+      Ty_var (target ^ "::" ^ assoc)
   | Sla_lexer.Ident ("Box" as name)
     when not (Hashtbl.mem st.struct_names name) ->
       (* Builtin [Box<T>] (unit 21 S2a2); a user-declared
@@ -1756,18 +1780,37 @@ let desugar_vec_stmt (e : expr) : stmt list option =
                                 (bin Gt (ident jname) (int 0))
                                 (bin Gt idx_prev (idx jname)),
                               { stmts =
-                                  [ stmt (Let (tname, None, idx_prev));
-                                    stmt
-                                      (Place_assign
-                                         (idx_prev, None, idx jname));
-                                    stmt
-                                      (Place_assign
-                                         (idx jname, None,
-                                          ident tname));
-                                    stmt
-                                      (Place_assign
-                                         ( ident jname, Some Sub,
-                                           int 1 )) ];
+                                  (* rattle_compat: swap via
+                                     [Vec::swap] so non-Copy
+                                     elements (derived Ord
+                                     aggregates) sort without
+                                     moving out of the index;
+                                     native keeps the scalar
+                                     temp swap *)
+                                  (if Sla_error.is_rattle_compat ()
+                                   then
+                                     [ stmt
+                                         (Expr_stmt
+                                            (method_call recv "swap"
+                                               [ bin Sub
+                                                   (ident jname)
+                                                   (int 1);
+                                                 ident jname ])) ]
+                                   else
+                                     [ stmt
+                                         (Let (tname, None, idx_prev));
+                                       stmt
+                                         (Place_assign
+                                            (idx_prev, None,
+                                             idx jname));
+                                       stmt
+                                         (Place_assign
+                                            (idx jname, None,
+                                             ident tname)) ])
+                                  @ [ stmt
+                                        (Place_assign
+                                           ( ident jname, Some Sub,
+                                             int 1 )) ];
                                 tail = None } ));
                        stmt
                          (Place_assign (ident iname, Some Add, int 1))
@@ -1876,6 +1919,13 @@ let written_char_depth st =
     | _ -> None
   in
   scan st.pos
+
+(* Forward hook: [parse_block] (in the [parse_expr] recursion
+   group) parses nested [fn] items via [parse_func], which is
+   defined below the group; installed right after its
+   definition. *)
+let parse_func_hook : (state -> func_decl) ref =
+  ref (fun st -> err st "nested fn item before parser init")
 
 let rec parse_expr st =
   (* slabob r9e: a delimited subexpression (parens, call
@@ -5110,6 +5160,10 @@ and parse_block st =
   let rec loop () =
     match kind st with
     | Sla_lexer.Symbol Sla_lexer.R_brace -> advance st
+    | Sla_lexer.Symbol Sla_lexer.Semicolon when st.rattle_compat ->
+        (* empty statement (macro invocation [m!(...);]
+           expanding to items) *)
+        advance st; loop ()
     | Sla_lexer.Eof -> err st "expected '}', found end of file"
     | Sla_lexer.Keyword "let"
       when (let tok i =
@@ -5193,6 +5247,43 @@ and parse_block st =
         let prefix = parse_using_path st in
         ignore (accept_sym st Sla_lexer.Semicolon);
         stmts := { sdesc = Using_stmt prefix; sspan = sp } :: !stmts;
+        loop ()
+    | Sla_lexer.Keyword ("fn" | "async") when st.rattle_compat ->
+        (* nested fn item (macro-generated [fn $f() {...}] in
+           statement position; source-written nested fns are
+           hoisted by the rust2rattle pre-scan before parse):
+           becomes a closure binding of the same name *)
+        let sp = span st in
+        let is_async = accept_kw st "async" in
+        if is_async then
+          err st
+            "nested async fn item is not in the slabob subset";
+        let f = !parse_func_hook st in
+        if f.ftparams <> [] then
+          err st
+            "generic nested fn item in statement position is \
+             not in the slabob subset (hoist it to module level)";
+        let cparams =
+          List.map
+            (fun (p : param) ->
+               { cpname = p.pname; cpty = Some p.pty })
+            f.params
+        in
+        let body_expr =
+          { edesc =
+              If_expr
+                ( { edesc = Bool_lit true; espan = sp },
+                  f.body, None );
+            espan = sp }
+        in
+        stmts :=
+          { sdesc =
+              Let
+                ( f.fname, None,
+                  { edesc = Closure (cparams, body_expr);
+                    espan = sp } );
+            sspan = sp }
+          :: !stmts;
         loop ()
     | Sla_lexer.Symbol Sla_lexer.Hash when st.rattle_compat ->
         (* slabob R5-B: a statement attribute from a crate
@@ -6954,6 +7045,32 @@ let parse_tparams st =
           in
           bound ()
         end;
+        (* parameter default ([T = i32] / [const N: usize = 4]):
+           consumed; the rust2rattle printer re-emits the
+           written declaration, native inference uses the
+           written arguments *)
+        if accept_sym st Sla_lexer.Equal then begin
+          if is_const_param then begin
+            let depth = ref 0 in
+            let rec skip () =
+              match kind st with
+              | Sla_lexer.Symbol (Sla_lexer.Comma | Sla_lexer.Greater_than)
+                when !depth = 0 -> ()
+              | Sla_lexer.Symbol
+                  (Sla_lexer.Less_than | Sla_lexer.L_paren
+                  | Sla_lexer.L_brace | Sla_lexer.L_bracket) ->
+                  incr depth; advance st; skip ()
+              | Sla_lexer.Symbol
+                  (Sla_lexer.Greater_than | Sla_lexer.R_paren
+                  | Sla_lexer.R_brace | Sla_lexer.R_bracket) ->
+                  if !depth > 0 then decr depth;
+                  advance st; skip ()
+              | Sla_lexer.Eof -> err st "unterminated const parameter default"
+              | _ -> advance st; skip ()
+            in
+            skip ()
+          end else ignore (parse_ty st)
+        end;
         let acc = name :: acc in
         if accept_sym st Sla_lexer.Comma then go acc else List.rev acc
       in
@@ -7111,6 +7228,9 @@ let parse_func ?(fcaps = None) ?(ffails = None) ?(is_pub = false) ?(fno_mangle =
   st.const_tparams <- saved_const_tparams;
   st.const_locals <- saved_const_locals;
   result
+
+let () =
+  parse_func_hook := fun st -> parse_func st ~is_extern:false ()
 
 (* [struct]/[union] aggregate declaration (Z1 union: the
    referee parseAggregateDecl is_union flag; same field
@@ -7489,6 +7609,20 @@ let parse_method ?(trait_ctx = false) ?(proto_ok = false) st =
             advance st; advance st; advance st;
             ignore (accept_sym st Sla_lexer.Comma);
             Self_mut
+        | Sla_lexer.Ident lt, Sla_lexer.Ident "self"
+          when is_lifetime_name lt ->
+            (* [&'a self]: lifetime dropped with warning *)
+            advance st; ignore (accept_lifetime st); advance st;
+            ignore (accept_sym st Sla_lexer.Comma);
+            Self_ref
+        | Sla_lexer.Ident lt, Sla_lexer.Keyword "mut"
+          when is_lifetime_name lt
+               && tok_at 3 = Sla_lexer.Ident "self" ->
+            (* [&'a mut self] *)
+            advance st; ignore (accept_lifetime st);
+            advance st; advance st;
+            ignore (accept_sym st Sla_lexer.Comma);
+            Self_mut
         | _ -> unsupported st "borrow/move parameters (&name/^name)")
     | Sla_lexer.Symbol Sla_lexer.Caret -> (
         match tok_at 1 with
@@ -7637,6 +7771,35 @@ let accept_assoc_item st =
       in
       bounds ()
     end;
+    (* GAT where clause ([type Iter<'a> where Self: 'a;] /
+       [type Iter<'a> where Self: 'a = Iter<'a, T>;]):
+       bounds dropped like tparam bounds, warning-free
+       because lifetimes already warn at their sites *)
+    (match kind st with
+     | Sla_lexer.Ident "where" when st.rattle_compat ->
+         advance st;
+         let depth = ref 0 in
+         let rec go () =
+           match kind st with
+           | Sla_lexer.Symbol (Sla_lexer.Equal | Sla_lexer.Semicolon)
+             when !depth = 0 -> ()
+           | Sla_lexer.Symbol
+               (Sla_lexer.Less_than | Sla_lexer.L_paren
+               | Sla_lexer.L_bracket) ->
+               incr depth; advance st; go ()
+           | Sla_lexer.Symbol
+               (Sla_lexer.Greater_than | Sla_lexer.R_paren
+               | Sla_lexer.R_bracket) ->
+               if !depth > 0 then decr depth;
+               advance st; go ()
+           | Sla_lexer.Symbol Sla_lexer.Greater_greater ->
+               depth := max 0 (!depth - 2); advance st; go ()
+           | Sla_lexer.Eof ->
+               err st "unterminated associated type where clause"
+           | _ -> advance st; go ()
+         in
+         go ()
+     | _ -> ());
     let bound =
       if accept_sym st Sla_lexer.Equal then parse_ty st
       else Prim Sa_types.Void
@@ -10397,6 +10560,16 @@ let rec mr_parse_elems ~matcher ~mname span toks =
   | [] -> []
   | t :: rest when t.Sla_lexer.kind = Sla_lexer.Symbol Sla_lexer.Dollar ->
       (match rest with
+       | t2 :: rest2
+         when t2.Sla_lexer.kind = Sla_lexer.Symbol Sla_lexer.Dollar ->
+           (* [$$]: literal dollar for a nested macro_rules
+              definition in the transcriber *)
+           Mr_lit t :: mr_parse_elems ~matcher ~mname span rest2
+       | { Sla_lexer.kind = Sla_lexer.Ident "crate"; _ } :: rest2 ->
+           (* [$crate]: this crate's root path *)
+           Mr_lit
+             (mr_make (Sla_lexer.Ident "crate") "crate" span)
+           :: mr_parse_elems ~matcher ~mname span rest2
        | t2 :: _ when mr_is_open t2.Sla_lexer.kind ->
            (match mr_split_group rest with
             | None ->
@@ -10460,13 +10633,17 @@ let rec mr_parse_elems ~matcher ~mname span toks =
                   mname name frag name)
            else if
              not
-               (List.mem frag [ "expr"; "ty"; "ident"; "literal"; "tt" ])
+               (List.mem frag
+                  [ "expr"; "ty"; "ident"; "literal"; "tt"; "pat";
+                    "pat_param"; "path"; "block"; "stmt"; "item";
+                    "vis"; "meta"; "lifetime" ])
            then
              mr_err span
                (Printf.sprintf
                   "macro_rules! %s: fragment $%s:%s is not in the \
                    slabob subset (supported: expr, ty, ident, \
-                   literal, tt)"
+                   literal, tt, pat, pat_param, path, block, \
+                   stmt, item, vis, meta, lifetime)"
                   mname name frag)
            else
              Mr_var (name, Some frag)
@@ -10751,8 +10928,35 @@ let rec mr_match_elems elems toks env k =
                    && t.Sla_lexer.kind <> Sla_lexer.Eof ->
                 capture [ t ] after
             | _ -> None)
+       | "lifetime" ->
+           (match toks with
+            | t :: after
+              when (match t.Sla_lexer.kind with
+                    | Sla_lexer.Ident name -> is_lifetime_name name
+                    | _ -> false) ->
+                capture [ t ] after
+            | _ -> None)
+       | "vis" ->
+           (match toks with
+            | t :: after
+              when t.Sla_lexer.kind = Sla_lexer.Keyword "pub" -> (
+                match after with
+                | t2 :: _ when mr_is_open t2.Sla_lexer.kind -> (
+                    match mr_split_group after with
+                    | Some (_, after') ->
+                        let captured, _ =
+                          mr_split_at
+                            (List.length toks - List.length after')
+                            toks
+                        in
+                        capture captured after'
+                    | None -> None)
+                | _ -> capture [ t ] after)
+            | _ -> capture [] toks)
        | _ ->
-           (* expr / ty *)
+           (* expr / ty / pat / pat_param / path / block /
+              stmt / item / meta: balanced-token capture with
+              backtracking on the following matcher element *)
            let lengths = mr_balanced_lengths toks in
            let preferred =
              mr_preferred_len
@@ -11011,7 +11215,8 @@ let mr_panic_expand span inner =
 let mr_builtin_names =
   [ "panic"; "assert"; "debug_assert"; "matches"; "vec"; "free";
     "put"; "cat"; "words"; "w"; "t"; "m"; "println"; "print";
-    "eprintln"; "eprint"; "format"; "cfg"; "concat"; "env" ]
+    "eprintln"; "eprint"; "format"; "cfg"; "concat"; "env";
+    "stringify"; "todo"; "unimplemented"; "unreachable" ]
 
 let mr_split_top (sep : Sla_lexer.symbol) toks =
   let rec go depth acc_rev cur_rev = function
@@ -11275,6 +11480,31 @@ let mr_builtin_expand ~mname span inner =
                    "env!(%S) not set (or unquotable) at build                     time; empty string (downgrade)" name);
               empty_string)
       | _ -> mr_err span "env! needs one string literal argument")
+  | "stringify" ->
+      (* token lexemes joined with single spaces, as Rust *)
+      let text =
+        String.concat " "
+          (List.map (fun t -> t.Sla_lexer.lexeme) inner)
+      in
+      let esc =
+        String.concat ""
+          (List.map
+             (function
+               | '"' -> "\\\""
+               | '\\' -> "\\\\"
+               | c -> String.make 1 c)
+             (List.init (String.length text) (String.get text)))
+      in
+      [ mr_make (Sla_lexer.String_lit ("\"" ^ esc ^ "\""))
+          ("\"" ^ esc ^ "\"") span ]
+  | "todo" | "unimplemented" | "unreachable" ->
+      mr_panic_expand span
+        (match inner with
+         | [] ->
+             [ mr_make
+                 (Sla_lexer.String_lit ("\"" ^ mname ^ "\""))
+                 ("\"" ^ mname ^ "\"") span ]
+         | _ -> inner)
   | "free" | "put" -> unit_block
   | "cat" | "words" -> empty_string
   | "w" -> [ mr_make (Sla_lexer.Int_lit "0") "0" span ]
@@ -11353,6 +11583,60 @@ let mr_expand_tokens toks =
                  (Printf.sprintf
                     "expected { (matcher) => {body}; ... } after \
                      macro_rules! %s"
+                    mname))
+      | { Sla_lexer.kind = Sla_lexer.Ident _; _ } as t1
+        :: { Sla_lexer.kind = Sla_lexer.Symbol Sla_lexer.Double_colon; _ }
+        :: _
+        when (let rec path_end = function
+                | { Sla_lexer.kind = Sla_lexer.Ident _; _ }
+                  :: { Sla_lexer.kind =
+                         Sla_lexer.Symbol Sla_lexer.Double_colon; _ }
+                  :: rest -> path_end rest
+                | { Sla_lexer.kind = Sla_lexer.Ident mname; _ }
+                  :: { Sla_lexer.kind = Sla_lexer.Symbol Sla_lexer.Bang; _ }
+                  :: open_tok :: _
+                  when mr_is_open open_tok.Sla_lexer.kind
+                       && (Hashtbl.mem table mname
+                           || List.mem mname mr_builtin_names) ->
+                    true
+                | _ -> false
+              in
+              path_end toks) ->
+          (* path macro invocation [crate::m!(...)] /
+             [a::b::m!(...)]: expand by the last segment *)
+          let rec split_path = function
+            | { Sla_lexer.kind = Sla_lexer.Ident _; _ }
+              :: { Sla_lexer.kind =
+                     Sla_lexer.Symbol Sla_lexer.Double_colon; _ }
+              :: rest -> split_path rest
+            | { Sla_lexer.kind = Sla_lexer.Ident mname; _ }
+              :: { Sla_lexer.kind = Sla_lexer.Symbol Sla_lexer.Bang; _ }
+              :: rest -> (mname, rest)
+            | _ -> assert false
+          in
+          let mname, rest = split_path toks in
+          (match mr_split_group rest with
+           | Some (inner, after) ->
+               if depth >= 64 then
+                 mr_err t1.Sla_lexer.span
+                   (Printf.sprintf
+                      "macro_rules! %s: expansion depth limit \
+                       (64) exceeded; recursive macro?"
+                      mname);
+               let expanded =
+                 match Hashtbl.find_opt table mname with
+                 | Some arms ->
+                     mr_expand_invocation ~mname t1.Sla_lexer.span
+                       arms inner
+                 | None ->
+                     mr_builtin_expand ~mname t1.Sla_lexer.span inner
+               in
+               let expanded = scan (depth + 1) expanded [] in
+               scan depth after (List.rev_append expanded acc_rev)
+           | None ->
+               mr_err t1.Sla_lexer.span
+                 (Printf.sprintf
+                    "macro invocation %s!: unbalanced delimiters"
                     mname))
       | { Sla_lexer.kind = Sla_lexer.Ident mname; _ } as t1
         :: { Sla_lexer.kind = Sla_lexer.Symbol Sla_lexer.Bang; _ }

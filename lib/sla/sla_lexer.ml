@@ -275,7 +275,13 @@ let scan_number st start =
   (* st.i is just past the first digit *)
   let src = st.src and len = st.len in
   if src.[start] = '0'
-     && (peek_code st = Char.code 'x' || peek_code st = Char.code 'X') then begin
+     && (peek_code st = Char.code 'x' || peek_code st = Char.code 'X'
+         || peek_code st = Char.code 'b' || peek_code st = Char.code 'B'
+         || peek_code st = Char.code 'o' || peek_code st = Char.code 'O')
+  then begin
+    (* radix literals [0x]/[0b]/[0o]; underscores may separate
+       digits ([0b1010_1010], [0xDEAD_BEEF]); the parser
+       validates digits against the radix and strips [_] *)
     st.i <- st.i + 1;
     let rec hex i =
       if i < len && is_hex src.[i] then hex (i + 1)
@@ -579,6 +585,8 @@ let next_raw st =
              if stop = start + 1 && c = 'r' then Some stop
              else if stop = start + 2 && c = 'b' && src.[start + 1] = 'r'
              then Some stop
+             else if stop = start + 2 && c = 'c' && src.[start + 1] = 'r'
+             then Some stop
              else None
            in
            let raw_scan () =
@@ -610,7 +618,10 @@ let next_raw st =
                         let content =
                           String.sub src (q + 1) (content_end - q - 1)
                         in
-                        let buf = Buffer.create (String.length content + 2) in
+                        let buf = Buffer.create (String.length content + 3) in
+                        (* [cr#"..."#] keeps the [c] prefix so the
+                           parser can mark a C string literal *)
+                        if c = 'c' then Buffer.add_char buf 'c';
                         Buffer.add_char buf '"';
                         String.iter
                           (fun ch ->
@@ -642,9 +653,11 @@ let next_raw st =
                     (Int_lit (string_of_int code ^ "byte")) text
                     start
               | _ -> make st Invalid start)
-           else if stop = start + 1 && c = 'b' && stop < len
-                   && src.[stop] = '"'
+           else if stop = start + 1 && (c = 'b' || c = 'c')
+                   && stop < len && src.[stop] = '"'
            then begin
+             (* [b"..."] byte string / [c"..."] C string; the
+                [c] prefix stays in the lexeme text *)
              st.i <- stop + 1;
              let rec scan_str () =
                match peek_code st with
@@ -655,7 +668,10 @@ let next_raw st =
              in
              scan_str ();
              if st.i >= stop + 2 && st.src.[st.i - 1] = '"' then
-               let text = String.sub src (stop) (st.i - stop) in
+               let text =
+                 if c = 'c' then String.sub src start (st.i - start)
+                 else String.sub src stop (st.i - stop)
+               in
                make_lexeme st (String_lit text) text start
              else make st Invalid start
            end else begin
