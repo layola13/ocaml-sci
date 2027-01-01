@@ -16702,6 +16702,58 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_json_get_bool" ], false)
       | "sa_json_object_get_f64" when n >= 4 ->
           Some ([ "sa_cx_json_get_f64" ], false)
+      (* segment198 (user release 2026-12-31 18:30):
+         merged small families
+         sa_json_object_get_i64/
+         sa_json_object_get_string/
+         sa_json_object_key_at/
+         sa_json_object_remove/
+         sa_json_object_set_bool/
+         sa_json_object_set_f64/
+         sa_json_object_set_i64/
+         sa_json_object_set_node/
+         sa_json_object_set_null/
+         sa_json_object_set_string
+         (10 names, residual order after
+         sa_json_object_get_f64), the
+         segment164-197 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 9 single-helper value
+         arms, no empty-ref, no status (no real
+         sa_fr), arity guards mirror emit_core;
+         sa_json_object_set_f64 body is
+         float_p 3, so the arm also refs sa_f64
+         exactly when parameter 3 is not
+         F64/F32 (segment185 ee_emit / segment196
+         push_f64 shape: without it the
+         u64-param body calls an undefined
+         sa_f64) *)
+      | "sa_json_object_get_i64" when n >= 4 ->
+          Some ([ "sa_cx_json_get_i64" ], false)
+      | "sa_json_object_get_string" when n >= 5 ->
+          Some ([ "sa_cx_json_object_get_string" ], false)
+      | "sa_json_object_key_at" when n >= 4 ->
+          Some ([ "sa_cx_json_object_key_at" ], false)
+      | "sa_json_object_remove" when n >= 3 ->
+          Some ([ "sa_cx_json_object_remove" ], false)
+      | "sa_json_object_set_bool" when n >= 4 ->
+          Some ([ "sa_cx_json_object_set" ], false)
+      | "sa_json_object_set_f64" when n >= 4 ->
+          Some
+            ( ((match (List.nth s.params 3).pty with
+                | F64 | F32 -> []
+                | _ -> [ "sa_f64" ])
+               @ [ "sa_cx_json_object_set" ]),
+              false )
+      | "sa_json_object_set_i64" when n >= 4 ->
+          Some ([ "sa_cx_json_object_set" ], false)
+      | "sa_json_object_set_node" when n >= 4 ->
+          Some ([ "sa_cx_json_object_set" ], false)
+      | "sa_json_object_set_null" when n >= 3 ->
+          Some ([ "sa_cx_json_object_set" ], false)
+      | "sa_json_object_set_string" when n >= 5 ->
+          Some ([ "sa_cx_json_object_set" ], false)
       | _ -> None
     in
     match arm with
