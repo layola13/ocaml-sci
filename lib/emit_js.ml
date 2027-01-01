@@ -23119,10 +23119,21 @@ function __shaped_resolve(doc) {
   return eff;
 }
 function __shaped_read_file(path) {
+  /* js251: ca_file/cert_file/key_file arrive as latin1
+     strings holding the UTF-8 bytes from the profile
+     JSON, and node fs UTF-8 encodes a string path
+     again, so a non-ASCII name was double-encoded
+     (C3 BF -> C3 83 C2 BF) and missed the file the
+     interpreter opens.  Buffer.from latin1 restores
+     the single-encoded bytes; global-CA paths are
+     Buffers already (js242) and pass through. */
   const fs = __node_fs();
   if (!fs) return null;
-  try { return __latin1(new Uint8Array(fs.readFileSync(path))); }
-  catch (e) { return null; }
+  try {
+    return __latin1(new Uint8Array(fs.readFileSync(
+      typeof path === "string"
+        ? Buffer.from(path, "latin1") : path)));
+  } catch (e) { return null; }
 }
 /* Lenient PEM certificate extraction mirroring the
    interpreter's tls_pem_certs plus a cert-shape check
