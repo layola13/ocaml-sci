@@ -2471,30 +2471,90 @@ function __unix_execve(pathPtr, pathLen, argv, argvLen, envp, envpLen) {
     for (let i = 0; i < count; i++) {
       const sp = __load(base + i * 16, "ptr");
       const slen = __num(__load(base + i * 16 + 8, "i64"));
-      out.push(__latin1(__bytes(sp, slen)));
+      out.push(__bytes(sp, slen).slice());
     }
     return out;
   };
-  let file, args, env;
+  let fileB, argsB, envB;
   try {
-    file = __latin1(__bytes(pathPtr, pathLen));
-    args = readPairs($t(__num(argv)), $t(__num(argvLen)));
-    if ($t(__num(envp)) === 0) env = undefined;
-    else {
+    fileB = __bytes(pathPtr, pathLen).slice();
+    argsB = readPairs($t(__num(argv)), $t(__num(argvLen)));
+    envB = $t(__num(envp)) === 0 ? null
+      : readPairs($t(__num(envp)), $t(__num(envpLen)));
+  } catch (e) { __last_errno = 22; return -22; }
+  /* js244: latin1 strings through spawnSync are UTF-8
+     encoded, so a non-UTF-8 exec path/argv/env byte was
+     renamed (0xff -> C3 BF) instead of execing the raw
+     name the interpreter's bytes_of_ptr sees.  Pure-ASCII
+     keeps the spawnSync path verbatim; any high byte goes
+     through a python3 helper carrying base64 raw bytes
+     (exec errno back on fd 3, close-on-exec so a successful
+     exec never holds it).  Without python3 the raw form
+     answers -38 where the interpreter would succeed. */
+  const allB = [fileB].concat(argsB, envB || []);
+  if (allB.some((b) => b.includes(0))) {
+    __last_errno = 22; return -22;
+  }
+  let res;
+  if (!allB.some((b) => b.some((x) => x >= 128))) {
+    let env;
+    if (envB !== null) {
       env = {};
-      for (const kv of readPairs(
-             $t(__num(envp)), $t(__num(envpLen)))) {
+      for (const kvB of envB) {
+        const kv = __latin1(kvB);
         const eq = kv.indexOf("=");
         if (eq > 0) env[kv.slice(0, eq)] = kv.slice(eq + 1);
       }
     }
-  } catch (e) { __last_errno = 22; return -22; }
-  let res;
-  try {
-    res = cp.spawnSync(file, args.slice(1),
-    { stdio: [__stdio_fd(0), __stdio_fd(1), __stdio_fd(2)],
-        env: env });
-  } catch (e) { __last_errno = 22; return -22; }
+    try {
+      res = cp.spawnSync(__latin1(fileB),
+        argsB.slice(1).map((b) => __latin1(b)),
+        { stdio: [__stdio_fd(0), __stdio_fd(1), __stdio_fd(2)],
+            env: env });
+    } catch (e) { __last_errno = 22; return -22; }
+  } else {
+    const b64 = (b) => Buffer.from(b).toString("base64") || "-";
+    try {
+      res = cp.spawnSync("python3",
+        ["-c",
+         "import base64,ctypes,os,sys\n"
+         + "def d(t):\n"
+         + " return b'' if t=='-' else base64.b64decode(t)\n"
+         + "a=sys.argv[1:]\n"
+         + "file=d(a[0]);na=int(a[1]);ne=a[2]\n"
+         + "argv=[d(t) for t in a[3:3+na]]\n"
+         + "if ne=='-':\n env=dict(os.environb)\n"
+         + "else:\n env={}\n"
+         + " for t in a[3+na:3+na+int(ne)]:\n"
+         + "  kv=d(t);eq=kv.find(b'=')\n"
+         + "  if eq>0: env[kv[:eq]]=kv[eq+1:]\n"
+         + "try:\n"
+         + " if any(len(x)==0 for x in argv):\n"
+         + "  libc=ctypes.CDLL(None,use_errno=True)\n"
+         + "  cargv=(ctypes.c_char_p*(len(argv)+1))(*argv,None)\n"
+         + "  envb=[k+b'='+v for k,v in env.items()]\n"
+         + "  cenvp=(ctypes.c_char_p*(len(envb)+1))(*envb,None)\n"
+         + "  libc.execve(file,cargv,cenvp)\n"
+         + "  raise OSError(ctypes.get_errno(),"
+         + "os.strerror(ctypes.get_errno()))\n"
+         + " os.execve(file,argv,env)\n"
+         + "except OSError as e:\n"
+         + " os.write(3,str(e.errno or 5).encode())\n"
+         + "except ValueError:\n os.write(3,b'22')\n",
+         b64(fileB), String(argsB.length),
+         envB === null ? "-" : String(envB.length)]
+          .concat(argsB.map(b64), (envB || []).map(b64)),
+        { stdio: [__stdio_fd(0), __stdio_fd(1), __stdio_fd(2),
+                  "pipe"] });
+    } catch (e) { __last_errno = 22; return -22; }
+    if (res.error) { __last_errno = 38; return -38; }
+    const eno = parseInt(
+      res.output && res.output[3] ? res.output[3].toString() : "",
+      10);
+    if (Number.isFinite(eno) && eno > 0) {
+      __last_errno = eno; return -eno;
+    }
+  }
   if (res.error) {
     if (res.error.code === "ENOENT") { __last_errno = 2; return -2; }
     if (res.error.code === "EACCES") { __last_errno = 13; return -13; }
