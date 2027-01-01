@@ -2479,7 +2479,11 @@ function __unix_execve(pathPtr, pathLen, argv, argvLen, envp, envpLen) {
   try {
     fileB = __bytes(pathPtr, pathLen).slice();
     argsB = readPairs($t(__num(argv)), $t(__num(argvLen)));
-    envB = $t(__num(envp)) === 0 ? null
+    /* js250: inherit means the raw environ with overrides
+       applied (__env_child_env); previously the ASCII path
+       inherited Node's decoded environ and the raw path
+       the python helper's, neither seeing overrides. */
+    envB = $t(__num(envp)) === 0 ? __env_child_env()
       : readPairs($t(__num(envp)), $t(__num(envpLen)));
   } catch (e) { __last_errno = 22; return -22; }
   /* js244: latin1 strings through spawnSync are UTF-8
@@ -3192,7 +3196,11 @@ function __unix_spawn(pathPtr, pathLen, argv, argvLen, env, envLen,
   try {
     pathB = __proc_cstr(__bytes(pathPtr, pathLen));
     argvB = __spawn_pairs(argv, argvLen);
-    if (env !== 0) envB = __spawn_pairs(env, envLen);
+    /* js250: inherit means the raw environ with overrides
+       applied (__env_child_env), not the helper's decoded
+       environ. */
+    envB = env !== 0 ? __spawn_pairs(env, envLen)
+      : __env_child_env();
     if (cwdPtr !== 0)
       cwdB = __proc_cstr(__bytes(cwdPtr, cwdLen));
   } catch (e) { return neg(14); }
@@ -3249,9 +3257,8 @@ function __unix_spawn(pathPtr, pathLen, argv, argvLen, env, envLen,
     + modes.join(",") + " "
     + closeFds.length + " " + argvB.length + " "
     + argvB.map(__proc_b64).join(" ") + " "
-    + (envB === null ? "-1"
-       : envB.length + (envB.length > 0
-           ? " " + envB.map(__proc_b64).join(" ") : "")));
+    + envB.length + (envB.length > 0
+        ? " " + envB.map(__proc_b64).join(" ") : ""));
   if (!resp || resp === "err") {
     try { child.kill(); } catch (e) {}
     return neg(38);
@@ -5308,6 +5315,66 @@ function __unsetenv(ptr, len) {
   const k = __env_str(ptr, len);
   if (__env_key_ok(k)) __env_overrides.set(k, null);
   return 0;
+}
+function __env_child_env() {
+  /* js250: a spawned child inherited the python helper's
+     environ, which Node had Unicode-decoded (non-UTF-8
+     values arrived as EF BF BD) and which never saw
+     sa_env_set_var/remove overrides, where the
+     interpreter's fork+execve child sees the raw environ
+     with putenv/unsetenv applied.  Build the child env as
+     raw "k=v" byte entries: /proc/self/environ entries
+     (js246) in order, an overridden key replaced at its
+     first occurrence (later duplicates dropped, a removed
+     key dropped entirely), new override keys appended;
+     process.env fallback where /proc is unavailable. */
+  __env_lookup("\0");
+  const out = [];
+  const seen = new Set();
+  const push = function (kb, v) {
+    out.push(__concat_bytes([kb, new Uint8Array([61]),
+      typeof v === "string" ? __encoder.encode(v) : v]));
+  };
+  const latin1 = function (k) {
+    const kb = new Uint8Array(k.length);
+    for (let i = 0; i < k.length; i++)
+      kb[i] = k.charCodeAt(i) & 0xff;
+    return kb;
+  };
+  const base = __env_lookup.entries;
+  if (base) {
+    for (const entry of base) {
+      const k = entry[0];
+      if (__env_overrides.has(k)) {
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const v = __env_overrides.get(k);
+        if (v !== null) push(latin1(k), v);
+      } else {
+        seen.add(k);
+        push(latin1(k), entry[1]);
+      }
+    }
+  } else {
+    for (const entry of Object.entries(__env_base())) {
+      const k = entry[0];
+      if (k === "") continue;
+      if (__env_overrides.has(k)) {
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const v = __env_overrides.get(k);
+        if (v !== null) push(latin1(k), v);
+      } else {
+        seen.add(k);
+        push(__encoder.encode(k), String(entry[1]));
+      }
+    }
+  }
+  for (const pair of __env_overrides) {
+    if (pair[1] !== null && !seen.has(pair[0]))
+      push(latin1(pair[0]), pair[1]);
+  }
+  return out;
 }
 function __env_current_dir() {
   /* js245: process.cwd() UTF-8-decodes lossily, so a cwd
@@ -18466,11 +18533,11 @@ const __PROC_HELPER = [
   "    if eno==22:",
   "        return 1",
   "    return 6",
-  "def execvpe_ct(prog,argv):",
+  "def execvpe_ct(prog,argv,env):",
   "    import ctypes",
   "    libc=ctypes.CDLL(None,use_errno=True)",
   "    cargv=(ctypes.c_char_p*(len(argv)+1))(*argv,None)",
-  "    envb=[k+b'='+v for k,v in os.environb.items()]",
+  "    envb=[k+b'='+v for k,v in env.items()]",
   "    cenvp=(ctypes.c_char_p*(len(envb)+1))(*envb,None)",
   "    libc.execvpe(prog,cargv,cenvp)",
   "    eno=ctypes.get_errno()",
@@ -18497,7 +18564,9 @@ const __PROC_HELPER = [
   "                gid=None",
   "                groups=None",
   "                chroot=None",
-  "                argv=[unb64(x) for x in parts[3:]]",
+  "                nenv=int(parts[3])",
+  "                env=[unb64(x) for x in parts[4:4+nenv]]",
+  "                argv=[unb64(x) for x in parts[4+nenv:]]",
   "            else:",
   "                arg0=None if parts[3]=='-' else (b'' if parts[3]=='+' else unb64(parts[3]))",
   "                pgid=None if parts[4]=='-' else int(parts[4])",
@@ -18506,7 +18575,14 @@ const __PROC_HELPER = [
   "                gid=None if parts[7]=='-' else int(parts[7])",
   "                groups=None if parts[8]=='-' else ([] if parts[8]=='+' else [int(x) for x in parts[8].split(',')])",
   "                chroot=None if parts[9]=='-' else (b'' if parts[9]=='+' else unb64(parts[9]))",
-  "                argv=[unb64(x) for x in parts[10:]]",
+  "                nenv=int(parts[10])",
+  "                env=[unb64(x) for x in parts[11:11+nenv]]",
+  "                argv=[unb64(x) for x in parts[11+nenv:]]",
+  "            envd={}",
+  "            for kv in env:",
+  "                eq=kv.find(b'=')",
+  "                if eq>0:",
+  "                    envd[kv[:eq]]=kv[eq+1:]",
   "            if mode==2:",
   "                in_r,in_w=os.pipe()",
   "            if mode>=1:",
@@ -18552,9 +18628,9 @@ const __PROC_HELPER = [
   "                        raise OSError(2,'empty argv0')",
   "                    child_argv=argv if arg0 is None else [arg0]+argv[1:]",
   "                    try:",
-  "                        os.execvpe(argv[0],child_argv,os.environ)",
+  "                        os.execvpe(argv[0],child_argv,envd)",
   "                    except ValueError:",
-  "                        execvpe_ct(argv[0],child_argv)",
+  "                        execvpe_ct(argv[0],child_argv,envd)",
   "                except OSError as e:",
   "                    try:",
   "                        os.write(xerr_w,bytes([e.errno&0xff]))",
@@ -18890,6 +18966,9 @@ function __proc_spawn_core(argvB, cwdB, hasCwd, mode, opts) {
                synthDead: [false, false, false],
                origClosed: [false, false, false],
                sess: { child: child, fd: fd, buf: "" } };
+  const envB = __env_child_env();
+  const envTok = envB.length
+    + (envB.length > 0 ? " " + envB.map(__proc_b64).join(" ") : "");
   const resp = __proc_cmd(st, opts
     ? "spawnx " + mode + " "
       + (hasCwd ? (cwdB.length === 0 ? "+" : __proc_b64(cwdB)) : "-") + " "
@@ -18901,11 +18980,11 @@ function __proc_spawn_core(argvB, cwdB, hasCwd, mode, opts) {
       + (opts.groups === null ? "-"
          : opts.groups.length === 0 ? "+"
          : opts.groups.join(",")) + " "
-      + __proc_tok(opts.chroot) + " "
+      + __proc_tok(opts.chroot) + " " + envTok + " "
       + argvB.map(__proc_b64).join(" ")
     : "spawn " + mode + " "
       + (hasCwd ? (cwdB.length === 0 ? "+" : __proc_b64(cwdB)) : "-") + " "
-      + argvB.map(__proc_b64).join(" "));
+      + envTok + " " + argvB.map(__proc_b64).join(" "));
   if (!resp || resp === "err") {
     try { child.kill(); } catch (e) {}
     return { rc: 6 };
@@ -19481,8 +19560,15 @@ const __PTY_HELPER = [
   "        if cmd=='spawn' or cmd=='spawncwd':",
   "            cols=int(parts[1]); rows=int(parts[2])",
   "            cwd=unb64(parts[3]) if cmd=='spawncwd' else b''",
-  "            file=unb64(parts[4] if cmd=='spawncwd' else parts[3])",
-  "            argv=[unb64(x) for x in parts[(5 if cmd=='spawncwd' else 4):]]",
+  "            ei=4 if cmd=='spawncwd' else 3",
+  "            nenv=int(parts[ei])",
+  "            envd={}",
+  "            for x in parts[ei+1:ei+1+nenv]:",
+  "                kv=unb64(x);eq=kv.find(b'=')",
+  "                if eq>0:",
+  "                    envd[kv[:eq]]=kv[eq+1:]",
+  "            file=unb64(parts[ei+1+nenv])",
+  "            argv=[unb64(x) for x in parts[ei+2+nenv:]]",
   "            master=4",
   "            try:",
   "                os.fstat(master)",
@@ -19509,7 +19595,7 @@ const __PTY_HELPER = [
   "                        pass",
   "                    if cwd:",
   "                        os.chdir(cwd)",
-  "                    os.execvpe(file,argv,os.environ)",
+  "                    os.execvpe(file,argv,envd)",
   "                except BaseException:",
   "                    pass",
   "                os._exit(127)",
@@ -19713,9 +19799,13 @@ function __pty_spawn_impl(file, fileLen, argv, argvLen, cols, rows,
       return 6;
     }
   }
+  const envB = __env_child_env();
   const resp = __pty_cmd(sess,
     "spawncwd " + ($t(cols) & 0xFFFF) + " "
     + ($t(rows) & 0xFFFF) + " " + __pty_b64(cwdB) + " "
+    + envB.length
+    + (envB.length > 0
+        ? " " + envB.map(__pty_b64).join(" ") : "") + " "
     + __pty_b64(fileB) + " "
     + argvB.map(__pty_b64).join(" "));
   if (!resp || !resp.startsWith("ok ")) {
