@@ -29072,12 +29072,14 @@ const __sqlite_worker_HELPER = [
   "      respPath = m.resp;",
   "      if (!DatabaseSync) { a = 38; }",
   "      else {",
-  "        const memDb = m.path === ':memory:' || m.path === '';",
-  "        if (!memDb && !fs.existsSync(m.path)) {",
-  "          const fd = fs.openSync(m.path, 'a', 0o600);",
+  "        const path = Buffer.from(m.pathB64, 'base64');",
+  "        const memDb = path.length === 0",
+  "          || path.toString('latin1') === ':memory:';",
+  "        if (!memDb && !fs.existsSync(path)) {",
+  "          const fd = fs.openSync(path, 'a', 0o600);",
   "          fs.closeSync(fd);",
   "        }",
-  "        db = new DatabaseSync(m.path === '' ? ':memory:' : m.path);",
+  "        db = new DatabaseSync(memDb ? ':memory:' : path);",
   "        let wal = '';",
   "        const jm = db.prepare('PRAGMA journal_mode=WAL').all();",
   "        if (jm.length > 0) wal = String(Object.values(jm[0])[0]);",
@@ -29191,19 +29193,23 @@ function __sqlite_open(pathPtr, pathLen, out) {
   if (!__out_ok(out, 16)) return 14;
   $w(out, "i64", -1);
   $w(out + 8, "i64", 0);
-  let path;
-  try {
-    path = new TextDecoder().decode(__bytes(pathPtr, pathLen));
-  } catch (e) { return 14; }
   if (typeof process === "undefined" || !process.getBuiltinModule)
     return 38;
-  const h = { path, child: null, dir: null, resp: null,
+  let pathB64;
+  try {
+    /* js240: raw path bytes base64 to the engine, like
+       __fs_path (js235); TextDecoder turned invalid UTF-8
+       path bytes into U+FFFD, opening the wrong database. */
+    pathB64 = Buffer.from(__bytes(pathPtr, pathLen))
+      .toString("base64");
+  } catch (e) { return 14; }
+  const h = { child: null, dir: null, resp: null,
               closed: false, dead: false, localBlob: null,
               localOff: 0, cache: null, cacheOff: 0 };
   try {
     if (!__sqlite_spawn(h)) return 38;
   } catch (e) { return 38; }
-  const r = __sqlite_rpc(h, { op: "open", path, resp: h.resp },
+  const r = __sqlite_rpc(h, { op: "open", pathB64, resp: h.resp },
                          __sqlite_deadline());
   if (r === null) {
     __sqlite_kill(h);
