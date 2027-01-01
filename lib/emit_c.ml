@@ -16588,6 +16588,40 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_fmt_data" ], false)
       | "sa_io_buffer_free" when n >= 1 ->
           Some ([ "sa_fmt_free" ], false)
+      (* segment195 (user release 2026-12-31 18:30):
+         merged small families
+         sa_io_buffer_len/sa_io_close/sa_io_flush/
+         sa_io_read_exact/sa_io_read_line/
+         sa_io_stderr/sa_io_stdin/sa_io_stdout/
+         sa_io_write/sa_io_write_all
+         (10 names, residual order after
+         sa_io_buffer_free), the segment164-194
+         residual shape (core bodies with no
+         extern_core registration, fam_uncovered=1
+         each off-corpus); 6 single-helper value
+         arms, 4 empty-ref arms (emit_core
+         constant bodies "0"/"3"/"1"/"2", guard
+         n >= 0, no helper, sa_coop_finish empty
+         shape), no status (no real sa_fr), no
+         conditional ref (parameter forms are
+         int_p/ptr_p/p casts only, no float_p),
+         arity guards mirror emit_core *)
+      | "sa_io_buffer_len" when n >= 1 ->
+          Some ([ "sa_fmt_len" ], false)
+      | "sa_io_close" when n >= 1 ->
+          Some ([ "sa_cx_io_i63" ], false)
+      | "sa_io_flush" when n >= 0 -> Some ([], false)
+      | "sa_io_read_exact" when n >= 3 ->
+          Some ([ "sa_cx_io_read_exact" ], false)
+      | "sa_io_read_line" when n >= 3 ->
+          Some ([ "sa_cx_io_read_line" ], false)
+      | "sa_io_stderr" when n >= 0 -> Some ([], false)
+      | "sa_io_stdin" when n >= 0 -> Some ([], false)
+      | "sa_io_stdout" when n >= 0 -> Some ([], false)
+      | "sa_io_write" when n >= 4 ->
+          Some ([ "sa_cx_io_write" ], false)
+      | "sa_io_write_all" when n >= 3 ->
+          Some ([ "sa_cx_io_write" ], false)
       | _ -> None
     in
     match arm with
