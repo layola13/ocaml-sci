@@ -14,33 +14,81 @@
 #frame{width:100%;height:100%;border:0}
 #hint{position:absolute;top:14px;left:50%;transform:translateX(-50%);background:rgba(20,20,24,.85);padding:8px 16px;border-radius:8px;color:#ccc;pointer-events:none;max-width:70%;text-align:center;z-index:2}
 #drag{width:6px;flex:none;cursor:col-resize;background:#2a2a30}#drag:hover{background:#f60}
-#right{width:38%;flex:none;background:#1a1a1e;border-left:1px solid #2a2a30;display:flex;flex-direction:column}
-#right h2{font-size:14px;margin:14px}
-#tabs{display:flex;gap:4px;padding:0 10px 8px}
-#tabs button{background:#2a2a30;color:#ccc;border:0;padding:5px 14px;border-radius:6px;cursor:pointer;font:12px monospace}
-#tabs button.on{background:#3d3d46;color:#fff}
+#right{width:44%;flex:none;background:#1e1e1e;border-left:1px solid #2a2a30;display:flex;flex-direction:row;min-width:340px}
+#tree{width:188px;flex:none;background:#252526;border-right:1px solid #1b1b1b;display:flex;flex-direction:column;overflow:hidden}
+#tree h2{font-size:11px;letter-spacing:.08em;color:#bbb;margin:10px 12px 6px;text-transform:uppercase;font-weight:400}
+#treebody{overflow:auto;flex:1;padding:0 0 12px;font:12.5px/1.9 system-ui,sans-serif}
+.tdir{color:#ccc;padding:0 8px;white-space:nowrap;cursor:default}
+.tdir .tw{color:#888;display:inline-block;width:14px}
+.tfile{color:#bbb;padding:0 8px 0 30px;white-space:nowrap;cursor:pointer;border-left:2px solid transparent}
+.tfile:hover{background:#2a2d2e}.tfile.on{background:#37373d;color:#fff;border-left-color:#f60}
+.tfile .ext{color:#888;font-size:11px}
+.tfile.rt{color:#e8c07d}.tfile.sla{color:#9ecbff}.tfile.host{color:#c3e88d}
+#editor{flex:1;display:flex;flex-direction:column;min-width:0;background:#1e1e1e}
+#tabs{display:flex;background:#252526;min-height:35px;align-items:stretch;overflow:hidden}
+#tabs .tab{background:#1e1e1e;color:#fff;border-top:1px solid #f60;padding:8px 14px;font:12px monospace;white-space:nowrap}
+#crumb{padding:4px 14px;color:#888;font:11.5px monospace;border-bottom:1px solid #2a2a30;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#crumb b{color:#ccc;font-weight:400}
 .ln{display:inline-block;width:3em;margin-right:1em;text-align:right;color:#555;user-select:none}
 .kw{color:#c792ea}.ty{color:#4ec9b0}.num{color:#b5cea8}.str{color:#ce9178}.com{color:#6a9955;font-style:italic}.fn{color:#dcdcaa}
-#code{margin:0;padding:12px;overflow:auto;flex:1;font:12px/1.55 monospace;white-space:pre;color:#cde}
+#code{margin:0;padding:10px 12px;overflow:auto;flex:1;font:12px/1.55 'Cascadia Code',Consolas,monospace;white-space:pre;color:#d4d4d4}
 </style>
 <div id="left"><h1>Examples <span>rt→sla→sa→js</span></h1>
 <input id="search" placeholder="Search, category:, example:">
 <div id="count"></div><div id="list"></div></div>
 <div id="mid"><div id="hint">bevy 架构 + rt→sla→sa→js 薄映射 · PlayCanvas demos</div><iframe id="frame"></iframe></div>
-<div id="drag"></div><div id="right"><h2>Code</h2><div id="tabs">
-<button data-f="main.rt" class="on">main.rt</button><button data-f="main.sla">main.sla</button>
-</div><pre id="code"></pre></div>
+<div id="drag"></div><div id="right">
+<div id="tree"><h2>Explorer</h2><div id="treebody"></div></div>
+<div id="editor"><div id="tabs"><div class="tab" id="tabname">main.rt</div></div>
+<div id="crumb"></div><pre id="code"></pre></div></div>
 <script type="module">
 const inv = await (await fetch('./examples-inventory.json')).json();
 const done = new Set(['animation/blend-trees-1d','camera-frame/hdr','camera-frame/volumetric-fog','camera/orbit','demos/car-showcase','demos/welcome','graphics/hierarchy','graphics/instancing-basic','graphics/model-asset','graphics/model-textured-box','graphics/render-asset','loaders/glb','loaders/obj','materials/anisotropy-disc','materials/anisotropy-lamp','materials/anisotropy-rotation','materials/anisotropy-strength','materials/clear-coat','materials/diffuse-transmission','materials/dispersion','materials/normals-and-tangents','materials/transmission-roughness','misc/hello-thin','misc/hello-world','particles/spark']);
 const list = document.getElementById('list'), frame = document.getElementById('frame'),
       code = document.getElementById('code'), count = document.getElementById('count');
 let cur = 'demos/welcome', curFile = 'main.rt';
+// VSCode-style file tree: example files + host definition files (extern 声明/实现都在 host/)
+function files(){
+  const ex = 'examples/src/examples/' + cur + '/';
+  return [
+    {dir: cur, items:[
+      {id:'main.rt', label:'main.rt', cls:'rt', url:ex+'main.rt'},
+      {id:'main.sla', label:'main.sla', cls:'sla', url:ex+'main.sla'},
+      {id:'host.mjs', label:'host.mjs', cls:'host', url:ex+'host.mjs'},
+      {id:'index.html', label:'index.html', url:ex+'index.html'},
+    ]},
+    {dir:'host（方法定义）', items:[
+      {id:'host/pc.rt', label:'pc.rt', cls:'rt', url:'host/pc.rt'},
+      {id:'host/pc.sai', label:'pc.sai', cls:'sla', url:'host/pc.sai'},
+      {id:'host/pc_thin.mjs', label:'pc_thin.mjs', cls:'host', url:'host/pc_thin.mjs'},
+    ]},
+    {dir:'tools', items:[
+      {id:'tools/gen_host_js.rt', label:'gen_host_js.rt', cls:'rt', url:'tools/gen_host_js.rt'},
+    ]},
+  ];
+}
+function renderTree(){
+  const tb = document.getElementById('treebody'); tb.innerHTML='';
+  for (const g of files()){
+    const d=document.createElement('div'); d.className='tdir';
+    d.innerHTML='<span class="tw">▾</span>'+g.dir; tb.appendChild(d);
+    for (const f of g.items){
+      const el=document.createElement('div');
+      el.className='tfile '+f.cls+(f.id===curFile?' on':'');
+      el.textContent=f.label; el.title=f.url;
+      el.onclick=()=>{ curFile=f.id; renderTree(); showCode(); };
+      tb.appendChild(el);
+    }
+  }
+  const all=files().flatMap(g=>g.items), curF=all.find(f=>f.id===curFile)||all[0];
+  document.getElementById('tabname').textContent=curF.label;
+  document.getElementById('crumb').innerHTML=curF.url.replace(/\//g,' › ').replace(curF.label,'<b>'+curF.label+'</b>');
+}
 const total = Object.values(inv).reduce((a,b)=>a+b.length,0);
 count.textContent = done.size + ' / ' + total + ' examples ported';
 function highlight(src){
   const esc = src.replace(/&/g,'&amp;').replace(/</g,'&lt;');
-  return esc.split('\n').map((line,i)=>'<span class="ln">'+(i+1)+'</span>'+line.replace(/(\/\/[^\n]*)|("(?:[^"\\]|\\.)*")|\b(pub|fn|let|mut|if|else|while|for|return|unsafe|extern|static|struct|impl|match|in|as|const|use|true|false)\b|\b(i8|i16|i32|i64|u8|u16|u32|u64|f32|f64|bool|void|Mutex|AtomicI64|AtomicBool)\b|\b(\d[\d_]*(?:\.\d+)?)\b|([A-Za-z_]\w*)(?=\s*\()/g,
+  return esc.split('\n').map((line,i)=>'<span class="ln">'+(i+1)+'</span>'+line.replace(/(\/\/[^\n]*)|("(?:[^"\\]|\\.)*")|\b(pub|fn|let|mut|if|else|while|for|return|unsafe|extern|static|struct|impl|match|in|as|const|use|true|false|import|export|function|new|await|async|class|from|typeof)\b|\b(i8|i16|i32|i64|u8|u16|u32|u64|f32|f64|bool|void|Mutex|AtomicI64|AtomicBool)\b|\b(\d[\d_]*(?:\.\d+)?)\b|([A-Za-z_]\w*)(?=\s*\()/g,
     (m, com, str, kw, ty, num, fn) =>
       com ? '<span class="com">'+com+'</span>' :
       str ? '<span class="str">'+str+'</span>' :
@@ -50,8 +98,11 @@ function highlight(src){
       '<span class="fn">'+fn+'</span>')).join('\n');
 }
 async function showCode(){
-  const r = await fetch('./examples/src/examples/' + cur + '/' + curFile + '?v=' + Date.now());
-  code.innerHTML = r.ok ? highlight(await r.text()) : '(not ported yet)';
+  renderTree();
+  const all=files().flatMap(g=>g.items), f=all.find(x=>x.id===curFile)||all[0];
+  const r = await fetch('./' + f.url + '?v=' + Date.now());
+  code.innerHTML = r.ok ? highlight(await r.text()) : '(' + f.url + ' 不存在 — 该例尚未生成/移植)';
+  code.scrollTop=0;
 }
 function select(path, el){
   cur = path;
@@ -72,11 +123,6 @@ for (const [cat, names] of Object.entries(inv)) {
     list.appendChild(d);
   }
 }
-document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => {
-  curFile = b.dataset.f;
-  document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on', x===b));
-  showCode();
-});
 document.getElementById('search').oninput = e => {
   const q = e.target.value.toLowerCase();
   document.querySelectorAll('.item').forEach(i =>
