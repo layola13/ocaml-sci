@@ -540,7 +540,19 @@ use std::collections::HashMap;
                 || n == "dlclose"
                 || n == "sqlite3_prepare"
                 || n == "sqlite3_step"
-                || n == "sqlite3_finalize";
+                || n == "sqlite3_finalize"
+                || n == "sa_http_client_new"
+                || n == "sa_http_client_req_new"
+                || n == "sa_http_client_req_add_header"
+                || n == "sa_http_client_req_set_body"
+                || n == "sa_http_client_req_send"
+                || n == "sa_http_client_resp_status"
+                || n == "sa_http_client_resp_body_reader"
+                || n == "sa_http_client_resp_read_chunk"
+                || n == "sa_http_client_resp_free"
+                || n == "sa_http_client_body_reader_free"
+                || n == "sa_http_client_req_free"
+                || n == "sa_http_client_free";
             if has_face {
                 if !fd { g.push(','); }
                 fd = false;
@@ -575,6 +587,7 @@ use std::collections::HashMap;
             g.push_str(GLUE_HEAD);
             g.push_str(GLUE_SYS);
             g.push_str(GLUE_LIBC);
+            g.push_str(GLUE_HTTP);
             g.push_str(GLUE_TAIL);
         }
         g
