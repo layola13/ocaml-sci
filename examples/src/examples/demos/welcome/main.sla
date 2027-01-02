@@ -128,8 +128,9 @@ fn softbox(root: i32, x: f64, y: f64, z: f64, r: f64, g: f64, b: f64) -> i32 {
     pc_addChild(box_e, light);
     let glow: i32 = shape(box_e, 2, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.35, 1.0, 1.6);
     pc_set3(glow, 2, r, g, b);
-    pc_set(glow, 7, 0.6);
+    pc_set(glow, 7, 3.0);
     pc_set(glow, 10, 0.0);
+    pc_set(glow, 51, 0.0);
     pc_setLocalEulerAngles(glow, 0.0 - 90.0, 0.0, 0.0);
     return 0;
 }
