@@ -4571,9 +4571,15 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
         dqaed
     };
     // port43: single-case strip (see sa_ej_b).
-    if ej_single_case_strip_enabled() {
-        Ok(ej_single_case_strip(&thrown))
+    let stripped = if ej_single_case_strip_enabled() {
+        ej_single_case_strip(&thrown)
     } else {
-        Ok(thrown)
+        thrown
+    };
+    // port44: adjacent call-pair helper (sa_ej_b).
+    if ej_pair_helper_enabled() {
+        Ok(ej_pair_helper(&stripped))
+    } else {
+        Ok(stripped)
     }
 }
