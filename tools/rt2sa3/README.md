@@ -360,6 +360,157 @@ bob 小文件第一墙不变（float/$ 宏在前）。
    SA_BIN=~/workspace/goals/goal/hidden_files/
    cold99-tonight-20261226/cold33-work/sa-baseline-ffd5d860。
 
+批8 fam-dyn（2027-01-03，demos dyn 墙 7）：`&dyn Fn(..)->T`/
+`impl Fn(..)`/`Box<dyn Fn(..)>` 参数与 `&dyn Trait`/`impl
+Trait` 参数按具体闭包/struct 在调用点静态特化（闭包参数特化
+泛化为 spec 参数，含多 spec 参数、inherent 方法 spec 参数；
+无 vtable）；具体字段/捕获作尾随参数快照拷贝（`&self` trait
+方法读调用点值，`&mut dyn Trait` 因写不回响亮拒
+DynMutUnsupported）；未调用 spec 函数 dummy 特化查体。
+`let q:&dyn Fn=&闭包`、`let f:Box<dyn Fn>=Box::new(闭包)`、
+`let d:&dyn Trait=&place`、闭包别名绑定已吃；dyn 绑定只准
+trait 方法分发（inherent 同名不抢）与 dyn/impl 转发，字段/
+非 trait 方法/裸值逃逸响亮拒。Vec/slice 闭包捕获=17 槽扁平
+快照（源后续修改闭包不见，同标量捕获口径）。
+`Vec<dyn Fn(..)->scalar>`/`Vec<Box<dyn Fn(..)>>` 局部绑定：
+定长 cap 8、元素 tag+≤4 捕获槽、`v[i](args)` tag if 链分发，
+超 cap push/OOB 下标先 trap；call 后 push 新闭包响亮拒
+DynVecPushAfterCallUnsupported（分发表 parse 时固定）。
+demos 整文件（剥 `@rattle_compat;` 语料口径）目标 7 全过：
+20_dyn_fn/35_nested_closure/57_dyn_fn_i32_leak/
+71_dyn_fn_nested_capture/90_dyn_trait/
+100_method_arg_dyn_impl_coerce/63_vec_dyn_fn 真 SA check 0、
+run 全 42；顺带 56_box_dyn_fn_gap、91_impl_trait_param 同过。
+邻近残余仍响亮拒：62 Box<dyn Fn> 返回逃逸
+DynReturnUnsupported、64 for f in v.iter() 迭代
+ForIteratorUnsupported（Vec<Box<dyn Fn>> push 本体已吃）、
+101 impl Trait 返回 ImplTraitReturnUnsupported。
+探针新增 b8dyn-* 55 例（demos 本体形 run+拒绝+trap），
+翻转旧拒绝 5 例为 run（闭包别名/双闭包参数/Vec·slice 捕获/
+impl Trait 参数，批8 已吃）；合并探针 759/759 真 SA
+check/run。SA_BIN=~/workspace/goals/goal/hidden_files/
+perf-bench-20270102/oc_main.exe（本地 OCaml sa，非 BEAR
+sart，全链等价未宣称）。
+
+## 批8 fam-std（std 纯计算面）
+
+新 std 扁平值全部并入批6 cont 泛型 machinery（let/copy/assign/
+参数按值/plain free fn 返回 fam-ret ABI/const 拒/closure 捕获拒
+等泛型点自动覆盖）；impl/generic/closure/main 返回、struct 字段、
+match arm 聚合值、Option<..> payload 槽限制同 HashMap。
+
+- `std::mem::replace/take(&mut place[, v])`、`swap(&mut a, &mut b)`
+  （语句位）：标量 place（变量/struct 字段/self.field/&mut 转发/
+  `&mut *r`），旧值返回；swap 两 place 同一/重叠响亮拒，p.x/p.y
+  不交字段可换。`use std::mem::{replace, swap}` 裸名可。值位 swap、
+  缺 &mut、不可变 place、struct/聚合/float place 响亮命名拒。
+- `std::mem::size_of::<T>()`/`align_of::<T>()`：标量宽度表
+  （i8/u8/bool=1，i16/u16=2，i32/u32/f32/char=4，i64/u64/usize/
+  isize/f64=8，Ordering=1）、`()`=0、引用/裸指针=8、`[T;n]`=
+  宽×n；聚合/String/Vec/Duration/tuple 布局响亮拒，不按扁平槽猜。
+- `BTreeMap<i64,i64>` 复用 cap16 cont 布局；`BTreeMap<String,i64>`
+  真存 cap4（len+4×(occ+String cap32 键+val)，141 槽）：insert/
+  get/contains_key/remove/len/is_empty/capacity/clear/clone、索引读
+  缺键陷阱；第 5 个不同键改动前除零陷阱，满 cap 更新已有键成功。
+  键参数收字面量/&str/String 变量/String::from/拼接（裸 &str
+  insert 键按 owned 拷贝收，demos 形）。**无标注 `BTreeMap::new()`
+  默认 String 键 kind**（单遍无法从后文 insert 推断，demos 需要）；
+  i64 键须标注或 turbofish，错键 insert 响亮拒——推断偏差登记
+  REJECTS.md。`for (k,v)` 仅 i64 键形，String 键迭代响亮拒。
+  HashMap<String,_> 仍拒（KeyTypeUnsupported）。
+- `VecDeque<scalar>` cap16、17 槽保序：push_back/push_front/
+  insert（语句位）、pop_front/pop_back/front/back/get/remove→
+  Option、len/is_empty/capacity/clear/contains/clone、索引读写
+  （界内 len）、for/&q/q.iter() 快照、iter 链 sum/count；
+  ctor new/default/with_capacity（>16 陷阱）/from([..])/from(vec![..])/
+  turbofish。元素标量擦除同 Vec<T> 口径；聚合元素响亮拒。
+  `&q`/`q.as_slice()` 不是切片源，响亮拒。
+- `Duration` 1 槽 i64 纳秒：from_secs/millis/micros/nanos、
+  new(secs,nanos) 归一化、ZERO、MAX（=i64::MAX 纳秒，模型上限）、
+  default；负数/溢出界改动前陷阱绝不 wrap。as_secs/as_millis/
+  as_micros/as_nanos、subsec_*、is_zero、clone、saturating_add/sub、
+  mul/div 标量、min/max/cmp；运算符 +,-（负结果陷阱，合 Rust
+  panic）、*,/ 标量、比较/等值；`d += e`/`-=`/`*=`/`/=`。
+  checked_* 拒（Option<Duration> 未建模）。标注 Duration/
+  std::time::Duration/core::time::Duration，&Duration 扁平拷贝。
+- `Path`/`PathBuf` 33 槽同 String 真存字节：Path::new(s)/
+  PathBuf::from(s)/PathBuf::new()；标注 &Path/PathBuf（裸 Path
+  标注响亮拒，unsized）；is_absolute/is_relative（首字节 '/'）、
+  clone/to_path_buf/to_owned、push（语句位，绝对路径替换、否则
+  补 '/' 拼接、cap 陷阱在改动前）、join→PathBuf；等值 Path/
+  PathBuf 互比及与字符串比。file_name/extension/parent/as_os_str/
+  to_str/display/exists/is_dir/metadata/components/starts_with
+  （组件语义不冒充字节前缀）/pop/set_extension 等响亮拒。
+- `Ordering` 内建枚举 Less=-1/Equal=0/Greater=1（文件未定义
+  Ordering 时登记，裸变体可用；用户自有 Ordering/同名变体不被
+  覆盖，std::cmp::Ordering::Less 路径形恒指 std）；标量
+  `.cmp(&other)`→Ordering 符号、is_lt/is_eq/is_gt/is_le/is_ge、
+  then(other)；顺带标量 min/max/clamp（lo>hi 陷阱）/abs
+  （i64::MIN 陷阱）/signum/is_positive/is_negative/is_zero。
+- use 导入放行 VecDeque/BTreeMap/Duration/Path/PathBuf/Ordering/
+  mem/cmp/time/path/collections（单/分组）；别名 use 仍拒。
+  ctor 临时量可链方法/运算（Duration::from_millis(1).as_millis()、
+  Path::new("x").is_absolute()、d + Duration::from_millis(1)）；
+  裸 ctor 标量误用按 kind 命名拒。
+批8 fam-fs（2027-01-03，fs/io 面；基线 xiaomao-rt2sa3=bbb6c1c、
+探针 704/704）：先查证 SA 真 IO 能力，结论是 **SA run 无真
+文件 IO**，证据（SA_BIN=perf-bench-20270102/oc_main.exe，
+本地 OCaml sa，非 BEAR sart）：
+
+- `@extern open/read/write/close/fopen/fread/fwrite/fclose/
+  access/unlink/stat` 与 `@sys_open`：`sa check` 全过，
+  `sa run` 全报 `unknown extern '<name>' (not implemented
+  by the ocaml-sci interpreter)` exit 1；写探针
+  open(577=O_WRONLY|O_CREAT|O_TRUNC)+write+close 后
+  /tmp 文件不存在。
+- 解释器真实现的 file 形 extern 只有 `fd_open/fd_read/
+  fd_close`，且是恒值桩：fd_open 对真实/缺失/垃圾路径
+  全返 3（两次调用返 3+3），fd_read(99) 与读 7 字节文件
+  全返 3，fd_close(99) 返 0。拿它或内存 map 冒充
+  std::fs 就是虚拟文件系统、静默语义偏差，禁用。
+- `sa_print_bytes` 真能写 stdout，但不是文件 IO。
+- sa3 `@sa:` 原样块能发任意 SA 指令（含 @extern 声明行
+  透传），但 run 解释器不实现 libc extern，原样块救不了。
+
+故 std::fs 全面响亮拒、只吃 io 类型面：
+
+1. `std::fs::*` 表达式/类型/use 一律 `FsUnsupported`
+   （demos 24/61/65 本体形即此拒，含死分支——编译期拒，
+   不因不可达放行）。真 IO 可达前不实现
+   write/read/read_to_string，绝不虚拟 fs。
+2. `std::io::Result<T>`/`io::Result<T>`（T 标量或 `()`）
+   为第三 payload 内建 IoResult：tag+Ok 值/Err kind 码
+   两槽，与 Result 同布局但类型独立、互赋
+   PayloadTypeMismatch 响亮拒。`use std::io::{Result,
+   Error, ErrorKind}` 后裸 `Result<T>` 一参即 io::Result、
+   两参仍普通 Result，共存。Ok/Err 构造、match、?（Err
+   kind 槽真传播）、unwrap/is_ok/is_err/map、参数/返回
+   （free/impl/trait/generic/闭包标注）全走 payload 机制。
+   聚合 T（Vec<u8>/String，fs::read 形）
+   IoResultPayloadUnsupported。
+3. `std::io::Error` 为 kind 码一字：`Error::from(kind)`、
+   `Error::new(kind, msg)`（msg 求值保留副作用、不存储
+   ——kind-only 模型，Display/Debug 格式化仍响亮拒；
+   raw_os_error 无 OS errno 来源，IoUnsupported 不假装
+   None）。`ErrorKind::<Kind>` 为内部码（非 Rust 不稳定
+   判别式，只建模相等），可作值比较与 match 模式；
+   未知 kind 名 IoErrorKindUnknown。`e.kind()` 只许在
+   跟踪的 io::Error 绑定上（io::Result 的 Err(e) 绑定、
+   io::Error 参数/let 标注、map_err 闭包参数），普通
+   标量 .kind() 仍 MethodUnsupported。
+4. `and_then`（Option/Result/io::Result）与 `map_err`
+   （Result/io::Result）：闭包只在匹配 tag 跑（panic
+   闭包探针验不跑侧），捕获定义时快照；and_then 无标注
+   闭包体按接收者族读（73 本体形 `|f| Ok(f+22)`），
+   标注须同族；io::Result.map_err 产普通 Result 且闭包
+   参数是跟踪 io::Error。Option.map_err 响亮拒。
+   `std::io::stdin/stdout` 等其余 io 路径 IoUnsupported。
+
+demos 过 2/5：51_io_result_errorkind、73_io_result_chain
+整文件真 SA check/run 均 42；24/61/65 FsUnsupported
+响亮拒（真 fs 待 SA run 有真 IO 或改走 build-asm 原生
+链，届时 cap 限制再议）。探针 b8fs-* 49 例。
+
 ## 响亮拒绝
 
 其余一切响亮命名拒绝（带行号，exit 2），不静默丢弃/近似。
@@ -408,4 +559,33 @@ b7f-* 71 + 合并 b7m-* 4）。demos 整文件 OK 11→24/101，
 整数字面量操作数走位非；`!int_var` 仍读逻辑非，登记
 REJECTS.md）。bob 小 .rt 第一墙推进到 UseUnsupported 5 等。
 SA_BIN=~/workspace/goals/goal/hidden_files/perf-bench-20270102/oc_main.exe
+（本地 OCaml sa，非 BEAR sart，全链等价未宣称）。
+批8 fam-dyn 探针 759/759（真 SA check/run，含批1–7 回归
+704；新增 b8dyn-* 55 例，翻转旧拒绝 5 例）。demos dyn 墙
+7 整文件全过（20/35/57/71/90/100/63，check 0 run 42），
+顺带 56/91 过；62/64/101 残余响亮拒（见上节）。
+SA_BIN=~/workspace/goals/goal/hidden_files/perf-bench-20270102/oc_main.exe
+（本地 OCaml sa，非 BEAR sart，全链等价未宣称）。
+
+批8 fam-std 探针 763/763（真 SA check/run，含批1–7 回归 704；
+新增 b8std-* 59 例，b3-use-unknown 因 BTreeMap 已吃翻转为
+LinkedList 形）。demos 43_mem_ops / 94_hashmap_set /
+95_std_surface 剥首行 @rattle_compat; 后整文件真 SA check 0、
+run 全 42。SA_BIN=~/workspace/goals/goal/hidden_files/perf-bench-20270102/oc_main.exe
+（本地 OCaml sa，非 BEAR sart，全链等价未宣称）。
+批8 fam-fs 探针 753/753（真 SA check/run，含批1–7 回归
+704；新增 b8fs-* 49）。SA_BIN=~/workspace/goals/goal/
+hidden_files/perf-bench-20270102/oc_main.exe（本地 OCaml
+sa，非 BEAR sart，全链等价未宣称）。demos 51/73 整文件
+42，24/61/65 FsUnsupported（SA run 无真文件 IO 查证见
+批8 fam-fs 节）。
+
+批8 三族合并探针 871/871（真 SA check/run，含批1–7 回归
+704；b8dyn-* 55 + b8std-* 59 + b8fs-* 49 + 合并 b8m-* 4）。
+合入抓跨族两处：VecDeque 方法被 Vec 路由抢（cont 分发序
+前置）、std::io::Result 参数被 std 头分类抢成标量（io 分类
+前置）。demos 整文件 OK 24→38/101，38 文件真 SA check 0、
+run 全 42。下一墙 TraitGenericUnsupported 5、Item 4、
+Use 4、BorrowContainer/Fs/Path 各 3。SA_BIN=~/workspace/
+goals/goal/hidden_files/perf-bench-20270102/oc_main.exe
 （本地 OCaml sa，非 BEAR sart，全链等价未宣称）。

@@ -284,9 +284,108 @@ Attribute-derive 两墙，OK 11→17（01/31/37/38/44/84 真 SA
   一致不求值，失败时只陷阱无消息）；debug_assert 按
   assert 检查（保守，不静默放过假条件）。
 
+## 批8 fam-dyn 已吃（demos dyn 墙，2027-01-03）
+
+- `&dyn Fn(..)->T`/`&mut dyn Fn`/`impl Fn(..)` 参数+捕获闭包
+  实参（20/35/57）：按具体闭包特化，同 fn 多闭包、多 spec
+  参数、转发、零参、方法闭包参数均吃；未标注闭包参数按
+  &dyn Fn 形推（57）。
+- `let q:&dyn Fn=&闭包`、`let r` 捕获 q 再传参（71）：闭包
+  捕获闭包与 Vec/slice 捕获（17 槽扁平快照，源后续修改不
+  见）已吃；闭包别名绑定 `let g=f;` 已吃。
+- `&dyn Trait`/`impl Trait` 参数（90/100/91）：按具体 struct
+  特化，字段快照作尾随参数，trait 方法（含默认方法）静态
+  分发，inherent 同名不抢；`&Sq{..}`/`&var`/`&mut var` 强制、
+  impl 值形、dyn/impl 转发、let `&dyn Trait` 绑定已吃。
+  方法参数 dyn/impl（100）、assoc 形同吃。
+- `Box<dyn Fn(..)>` let 绑定与参数（56）：Box::new(闭包)
+  快照捕获，调用/传参已吃。
+- `Vec<dyn Fn(..)->scalar>`/`Vec<Box<dyn Fn(..)>>`（63）：
+  局部绑定定长 cap 8，元素 tag+≤4 捕获槽，push/vec! 初始化/
+  `v[i](args)` tag 分发/len/is_empty/capacity/clear/pop 丢弃
+  已吃；超 cap/OOB 先 trap 不静默。
+
+批8 残余拒绝（响亮，探针 b8dyn-* 覆盖）：
+- 裸 `dyn Fn/Trait` 参数/let/返回 DynUnsupported（unsized）；
+  `dyn + bound` DynBoundUnsupported；未知 trait TraitUnknown；
+  generic trait TraitGenericUnsupported。
+- `&mut dyn Trait` DynMutUnsupported（字段写不回快照）；
+  `Box<dyn Trait>` DynBoxUnsupported；`Vec<dyn Trait>`
+  DynUnsupported。
+- 返回逃逸：`&dyn Trait`/`Box<dyn Fn>` DynReturnUnsupported
+  （demo 62）、`impl Trait` 返回 ImplTraitReturnUnsupported
+  （demo 101）、`impl Fn` 返回 ClosureReturnUnsupported。
+- dyn 绑定：字段 DynFieldUnsupported、非 trait 方法
+  DynMethodUnsupported、裸值逃逸 DynValueUnsupported、闭包
+  捕获 ClosureCaptureUnsupported、trait 不符
+  DynTraitMismatch、缺 `&`/impl 传借用 DynCoerceUnsupported、
+  未实现 TraitNotImplemented、非 struct 实参 DynArgUnsupported。
+- trait 方法 dyn/impl 参数（签名校验 DynUnsupported/
+  ImplTraitUnsupported）、泛型 fn dyn 参数
+  DynParamUnsupported、闭包 dyn 参数/返回
+  DynParamUnsupported/DynReturnUnsupported。
+- Vec<dyn Fn>：参数 DynVecParamUnsupported、返回
+  DynVecReturnUnsupported、拷贝 DynVecCopyUnsupported、元素
+  裸取 DynVecIndexUnsupported、iter 等方法
+  DynVecMethodUnsupported、for 迭代 ForIteratorUnsupported
+  （demo 64）、捕获槽>4 DynVecCaptureUnsupported、聚合返回
+  元素 DynVecReturnUnsupported、非标量闭包参数
+  DynVecClosureUnsupported、call 后 push 新闭包
+  DynVecPushAfterCallUnsupported、vec![c;n]
+  DynVecMacroUnsupported、初始化超 cap DynVecCapExceeded、
+  不可变 push ImmutableAssign、闭包捕获 Vec<dyn Fn>
+  ClosureCaptureUnsupported。
+## 批8 fam-fs（2027-01-03，fs/io 面）
+
+查证（oc_main.exe 本地 OCaml sa，check/run）：SA run
+解释器**无真文件 IO**——`@extern open/read/write/close/
+fopen/fread/fwrite/fclose/access/unlink/stat`、`@sys_open`
+check 过、run 全 `unknown extern ... (not implemented by
+the ocaml-sci interpreter)`；`fd_open/fd_read/fd_close`
+是恒值桩（恒 3/3/0，缺失/垃圾路径、任意 fd、任意内容
+不变）；`sa_print_bytes` 只有 stdout。sa3 `@sa:` 原样块
+救不了（解释器不实现 libc extern）。拿桩或内存 map
+冒充 std::fs = 虚拟文件系统静默偏差，禁用。
+
+已吃：`std::io::Result<T>`/`io::Result<T>`（T 标量/`()`，
+IoResult payload 内建，tag+值/kind 两槽，与 Result 类型
+独立互赋拒）、`use std::io::{Result,Error,ErrorKind}`
+（裸 Result<T> 一参=io、两参=普通）、`std::io::Error`
+kind 码字（Error::from/new，msg 求值不存储）、
+`ErrorKind::<Kind>` 内部码（值+match 模式）、跟踪绑定
+`e.kind()`、Option/Result/io::Result `and_then`、
+Result/io::Result `map_err`（io 版产普通 Result、闭包参
+跟踪 io::Error）。demos 51/73 整文件真 SA 42；探针
+b8fs-* 49 例。
+
+残余响亮拒：
+
+- FsUnsupported 一切 `std::fs::*` 表达式/类型/use
+  （write/read/read_to_string/File/OpenOptions…，含死
+  分支；demos 24/61/65 本体形）。真 IO 可达（SA run
+  实现 libc extern 或改走 build-asm 原生链）前不实现，
+  绝不虚拟 fs。
+- IoUnsupported 其余 `std::io::*`（stdin/stdout/stderr/
+  Read/Write trait 形、Error::last_os_error/raw_os_error
+  ——无 OS errno，不假装 None）、io 类型路径杂形。
+- IoResultPayloadUnsupported io::Result<聚合 T>
+  （Vec<u8>/String，fs::read/read_to_string 返回形）。
+- IoErrorKindUnknown 未知 ErrorKind 名。
+- 普通标量 `.kind()` MethodUnsupported；Option.map_err
+  MethodUnsupported；io::Result↔Result 互赋
+  PayloadTypeMismatch；`?` 跨族 TryTypeMismatch；
+  struct 字段 io::Result StructFieldTypeUnsupported；
+  Vec<io::Result> VecElemTypeUnsupported。
+- 语义登记：Error 只存 kind 码（msg/Display/Debug 不
+  建模，格式化面仍响亮拒）；ErrorKind 码为内部编号，
+  只建模相等；Err(标量) 的 err 槽按 kind 码字读（一字
+  模型宽松口径，同标量宽度擦除）；let 绑定闭包作
+  map_err 参数时其参未跟踪 io::Error，体内 e.kind()
+  响亮拒（字面量闭包可）。
+
 ## 残余拒绝面
 
-unsafe、mod（#[macro_use] 仅宏定义 mod 批7 解包除外）、async、dyn、static、
+unsafe、mod（#[macro_use] 仅宏定义 mod 批7 解包除外）、async、dyn 残余形（批8 节）、static、
 未知宏 MacroUnsupported（format! 等；macro_rules/assert/panic/
 matches 批7 已吃）、
 路径 PathUnsupported（enum 限定变体除外）、方法调用、
@@ -304,11 +403,10 @@ payload 判别式、跨 enum 同名变体、嵌套 enum。（payload
 match 残余：guard MatchGuardUnsupported、范围模式、payload
 字面量/嵌套模式、or 模式 payload 绑定、struct scrutinee、
 非穷尽 MatchNonExhaustiveUnsupported。
-闭包残余：返回 ClosureReturnUnsupported、作值拷贝
-ClosureValueUnsupported、捕获赋值
-ClosureCaptureMutateUnsupported、聚合捕获
-ClosureCaptureUnsupported、多闭包参数、闭包参数的闭包/
-泛型/impl 方法。捕获为定义时快照拷贝（非借用语义）。
+闭包残余：返回 ClosureReturnUnsupported、捕获赋值
+ClosureCaptureMutateUnsupported、闭包参数的闭包/
+泛型/trait 方法。作值拷贝/多闭包参数/Vec·slice 聚合捕获
+批8 已吃。捕获为定义时快照拷贝（非借用语义）。
 Option/Result 残余：非标量槽、闭包内 ? 不继承外层（闭包自身返回同种才可）。
 for 残余：map/filter 等方法链 ForIteratorUnsupported（&v/v.iter()/
 子切片批6 已吃）、缺界范围、
@@ -345,3 +443,61 @@ cast 残余：f64->f32/int->f32 CastFloat32Unsupported（SA 无运行时舍入�
   （demos 85_operators 静默错根修，探针 b7m-*）；变量
   操作数保持逻辑非，整数变量取位非请写 `!1 & x` 形或
   `0 - x - 1`。bool 变量 `!sc` 正确。
+
+## 批8 fam-std 已吃与残余（2027-01-03）
+
+已吃（探针 b8std-* 59 例，demos 43/94/95 整文件真 SA run 42）：
+std::mem::replace/swap/take（标量 &mut place）、size_of/align_of
+标量宽度表、BTreeMap<i64,i64> cap16 与 BTreeMap<String,i64>
+cap4 真存、VecDeque<scalar> cap16、Duration 纳秒槽、Path/PathBuf
+String 槽真存、Ordering 内建枚举与标量 cmp/min/max/clamp/abs/
+signum、std use 导入、ctor 临时量链方法/运算。
+
+口径与偏差（如实登记）：
+- 无标注 `BTreeMap::new()` 默认 String 键 kind（单遍推断偏差）；
+  i64 键须标注/turbofish，错键 insert 响亮拒。裸 &str 作
+  BTreeMap<String,_> insert 键按 owned 拷贝收（demos 形，Rust
+  本需 String）。
+- Duration::MAX = i64::MAX 纳秒（模型上限，非 Rust 真值）；
+  ctor/运算溢出与负结果改动前除零陷阱（exit 228），不 wrap。
+- &Path/&Duration 参数与实参是扁平拷贝（非借用别名语义，
+  同 &str 口径）；&mut Duration 标注同扁平拷贝，&mut Path 拒。
+- Ordering 裸变体 Less/Equal/Greater 可用（宽松登记）；用户
+  自有同名变体保留裸名，Ordering::Less 与 std::cmp 路径仍指
+  std。match Ordering 三臂无 _ 仍报非穷尽（标量 scrutinee
+  不跟踪枚举型），加 _ 臂。
+- BTreeMap<String,_> 键 eq：字面量键只比其字节，运行时键走
+  字节循环；cap4 满后新键陷阱。整文件 fn 指令数随 btstr
+  操作数涨（demo94 main 2124 指令，SA fn-size warn 2000/
+  error 5000），多 btstr 操作的大函数可能撞 FnSizeLimitExceeded。
+
+残余响亮拒绝（命名+行号）：
+- mem：swap 值位 MemSwapValueUnsupported；缺 &mut
+  MemReplaceUnsupported/MemSwapUnsupported/MemTakeUnsupported；
+  不可变 place BorrowMutImmutableUnsupported；同 place swap
+  BorrowAliasUnsupported；value 读被借 place 同名（Rust 借用错）；
+  struct/聚合/float place Mem*Unsupported；drop
+  MemDropUnsupported；size_of_val MemSizeOfValUnsupported；
+  其余 std::mem::* MemUnsupported；size_of/align_of 聚合布局
+  StdSizeOfUnsupported/StdAlignOfUnsupported。
+- BTreeMap：键/值类型 BTreeMapKeyTypeUnsupported/
+  BTreeMapValueTypeUnsupported；with_capacity/from
+  BTreeMapMethodUnsupported；String 键 for ForIteratorUnsupported；
+  索引写 BTreeMapIndexWriteUnsupported。HashMap<String,_> 仍
+  HashMapKeyTypeUnsupported。
+- VecDeque：元素 VecDequeElemTypeUnsupported；push_*/insert
+  值位 VecDequeMethodUnsupported；pop/as_slice 等 MethodUnsupported；
+  for (k,v) ForPatternUnsupported。
+- Duration：checked_* DurationMethodUnsupported；与标量 +/-
+  DurationOpUnsupported；比较异类 DurationTypeMismatch；for
+  ForIteratorUnsupported；字段 DurationFieldUnsupported；
+  Option<Duration> EnumPayloadTypeUnsupported。
+- Path：裸 Path 标注 PathTypeUnsupported；PathBuf 标注收 Path
+  值 PathTypeMismatch；push 值位/Path 上 push
+  PathBufMethodUnsupported/PathMethodUnsupported；fs/组件面
+  （exists/file_name/extension/parent/display/components 等）
+  MethodUnsupported；Path 运算（除 ==/!=）PathOpUnsupported。
+- 通用残余同 HashMap：impl/generic/closure/main 返回、struct
+  字段、closure 捕获、const、trait 签名返回、match arm 聚合值
+  对 Duration/Path/VecDeque/BTreeMap 一律同名响亮拒
+  （*ReturnUnsupported/*FieldUnsupported 等）。
