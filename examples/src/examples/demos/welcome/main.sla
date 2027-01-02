@@ -119,7 +119,7 @@ fn init() -> i32 {
     pc_addChild(root, CUBE);
     BODY = pc_new_Entity();
     pc_addComponent_render(BODY, 0);
-    pc_set3(BODY, 1, 1.0, 1.0, 1.0);
+    pc_set3(BODY, 1, 1.0, 0.55, 0.2);
     pc_set(BODY, 6, 0.75);
     pc_set(BODY, 15, 0.6);
     pc_RoundedBoxGeometry(BODY, 0.22, 12, 0.5,
@@ -156,14 +156,14 @@ fn init() -> i32 {
     softbox(root, 2.0, 1.3, 0.0 - 1.5, 1.0, 0.86, 0.72);
     let camera: i32 = pc_new_Entity();
     pc_addComponent_camera(camera);
-    pc_set(camera, 30, 34.0);
+    pc_set(camera, 30, 50.0);
     pc_set(camera, 31, 0.1);
     pc_set(camera, 32, 100.0);
     pc_setLocalPosition(camera, 1.1, 1.5, 5.0);
     pc_addChild(root, camera);
     ORBIT_YAW = 12.4;
     ORBIT_PITCH = 11.0;
-    orbit_init(camera, 0.0, 0.5, 0.0, 5.2);
+    orbit_init(camera, 0.0, 0.5, 0.0, 6.5);
     pc_frame_set(camera, 0, 4.0);
     pc_frame_set(camera, 1, 0.03);
     pc_frame_set(camera, 2, 3.0);
