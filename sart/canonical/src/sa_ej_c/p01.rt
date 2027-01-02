@@ -2965,6 +2965,282 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
                sa_sqlite_cleanup_dir(h);\n\
                return 0n;\n\
              });\n");
+        // port4 (sunny-sart-js): numeric-format;
+        // see port4-audit/LEDGER.md.
+        out.push_str(
+            "             // port4 (sunny-sart-js): numeric/format exactness\n\
+             // (PORT-LIST item 5). Semantics mirror OCaml emit_js\n\
+             // js225/js230/js231/js252/js253/js258/js259/js260/js261;\n\
+             // last definition wins over shard stubs.\n\
+             function sa_p4_s64(x) { return BigInt.asIntN(64, x); }\n\
+             function sa_p4_errno(n) {\n\
+               if (typeof sa_x_errno !== \"undefined\") sa_x_errno = BigInt(n);\n\
+             }\n\
+             function sa_p4_neg(n) { return BigInt(-n) & SA_MASK; }\n\
+             // fmt f64 exact (js230): BigInt scale of the exact binary\n\
+             // value by 10^prec, round half to even; abs(prec), -0 sign,\n\
+             // no exponent form at |v| >= 1e21.\n\
+             function sa_p4_fmt_f64(v, prec) {\n\
+               if (Number.isNaN(v)) return \"nan\";\n\
+               if (v === Infinity) return \"inf\";\n\
+               if (v === -Infinity) return \"-inf\";\n\
+               prec = Math.abs(prec);\n\
+               const neg = Object.is(v, -0) || v < 0;\n\
+               const dv = new DataView(new ArrayBuffer(8));\n\
+               dv.setFloat64(0, Math.abs(v));\n\
+               const hi = dv.getUint32(0), lo = dv.getUint32(4);\n\
+               let m = BigInt(hi & 0xfffff) * 4294967296n + BigInt(lo);\n\
+               let e = ((hi >>> 20) & 0x7ff) - 1075;\n\
+               if (e === -1075) e = -1074; else m += 4503599627370496n;\n\
+               const cp = Math.min(prec, 2000);\n\
+               let q = m * 10n ** BigInt(cp);\n\
+               if (e >= 0) q <<= BigInt(e);\n\
+               else {\n\
+                 const den = 1n << BigInt(-e), r = q % den;\n\
+                 q /= den;\n\
+                 if (r * 2n > den || (r * 2n === den && q % 2n === 1n)) q += 1n;\n\
+               }\n\
+               let digits = q.toString();\n\
+               if (prec > cp) digits += \"0\".repeat(prec - cp);\n\
+               digits = digits.padStart(prec + 1, \"0\");\n\
+               const cut = digits.length - prec;\n\
+               return (neg ? \"-\" : \"\") + digits.slice(0, cut)\n\
+                 + (prec > 0 ? \".\" + digits.slice(cut) : \"\");\n\
+             }\n\
+             // i64/u64 fmt (js231): non-into i64 base 8 is octal; the\n\
+             // into form only special-cases base 16, base 8 is decimal\n\
+             // there (interpreter mirror, BEAR定版 pending in OCaml\n\
+             // ledger, kept verbatim). u64 base 8 decimal both forms.\n\
+             function sa_p4_fmt_i64(v, base, into) {\n\
+               const x = sa_p4_s64(v);\n\
+               if (base === 16) return BigInt.asUintN(64, x).toString(16);\n\
+               if (base === 8 && !into) return BigInt.asUintN(64, x).toString(8);\n\
+               return x.toString();\n\
+             }\n\
+             function sa_p4_fmt_u64(v, base) {\n\
+               const x = BigInt.asUintN(64, v);\n\
+               return base === 16 ? x.toString(16) : x.toString();\n\
+             }\n\
+             function sa_p4_fmt_into(bytes, out, cap, lenPtr) {\n\
+               cap = Number(sa_p4_s64(cap));\n\
+               if (cap < 0 || !sa_out_ok(lenPtr, 8)) return 1n;\n\
+               const n = Math.min(cap, bytes.length);\n\
+               const op = Number(out & SA_MASK);\n\
+               if (n > 0 && !sa_out_ok(op, n)) return 1n;\n\
+               sa_dv.setBigUint64(Number(lenPtr & SA_MASK),\n\
+                                  BigInt(bytes.length), true);\n\
+               if (n > 0) sa_mem.set(bytes.subarray(0, n), op);\n\
+               return 0n;\n\
+             }\n\
+             const sa_p4_enc = new TextEncoder();\n\
+             sa_x_def([\"sa_fmt_f64\"], (a) => sa_x_buf_new(\n\
+               sa_p4_enc.encode(sa_p4_fmt_f64(sa_f64(a[0]),\n\
+                 a.length > 1 ? Number(sa_p4_s64(a[1])) : 6)), \"fmt\"));\n\
+             sa_x_def([\"sa_fmt_i64\"], (a) => sa_x_buf_new(\n\
+               sa_p4_enc.encode(sa_p4_fmt_i64(a[0],\n\
+                 a.length > 1 ? Number(sa_p4_s64(a[1])) : 10, false)), \"fmt\"));\n\
+             sa_x_def([\"sa_fmt_u64\"], (a) => sa_x_buf_new(\n\
+               sa_p4_enc.encode(sa_p4_fmt_u64(a[0],\n\
+                 a.length > 1 ? Number(sa_p4_s64(a[1])) : 10)), \"fmt\"));\n\
+             sa_x_def([\"sa_fmt_i64_into\"], (a) => sa_p4_fmt_into(\n\
+               sa_p4_enc.encode(sa_p4_fmt_i64(a[0],\n\
+                 Number(sa_p4_s64(a[1])), true)), a[2], a[3], a[4]));\n\
+             sa_x_def([\"sa_fmt_u64_into\"], (a) => sa_p4_fmt_into(\n\
+               sa_p4_enc.encode(sa_p4_fmt_u64(a[0],\n\
+                 Number(sa_p4_s64(a[1])))), a[2], a[3], a[4]));\n\
+             sa_x_def([\"sa_fmt_f64_into\"], (a) => sa_p4_fmt_into(\n\
+               sa_p4_enc.encode(sa_p4_fmt_f64(sa_f64(a[0]),\n\
+                 Number(sa_p4_s64(a[1])))), a[2], a[3], a[4]));\n\
+             // frexp bit-exact (js225): exponent field rewritten to\n\
+             // 1022, subnormal exact 2^64 prescale; zero/inf/nan exp 0.\n\
+             // Exp slot is i32 (OCaml $w i32); OOB slot throws loud via\n\
+             // sa_dv, no error channel in the signature (retained).\n\
+             sa_x_def([\"sa_math_frexp\"], (a) => {\n\
+               const x = sa_f64(a[0]);\n\
+               const ep = Number(a[1] & SA_MASK);\n\
+               if (x === 0 || !Number.isFinite(x)) {\n\
+                 sa_dv.setInt32(ep, 0, true);\n\
+                 return sa_bits(x);\n\
+               }\n\
+               const dv = new DataView(new ArrayBuffer(8));\n\
+               dv.setFloat64(0, x);\n\
+               let hi = dv.getUint32(0);\n\
+               let e = (hi >>> 20) & 0x7ff;\n\
+               if (e === 0) {\n\
+                 dv.setFloat64(0, x * 2 ** 64);\n\
+                 hi = dv.getUint32(0);\n\
+                 e = ((hi >>> 20) & 0x7ff) - 64;\n\
+               }\n\
+               dv.setUint32(0, (hi & 0x800fffff) | (1022 << 20));\n\
+               sa_dv.setInt32(ep, e - 1022, true);\n\
+               return sa_bits(dv.getFloat64(0));\n\
+             });\n\
+             // winsize (js252/js253): u16 rows at +0, cols at +2;\n\
+             // LINES/COLUMNS through env overrides + raw environ,\n\
+             // exact BigInt parse, default outside OCaml int range,\n\
+             // u16 store truncates exact low bits. Handle: fd 0..2 or\n\
+             // 1000000+fd (port1 open_options shape); non-tty answers 8\n\
+             // only when a real fd is named and not a tty -- the base\n\
+             // shard answered 80/24 unconditionally, and OCaml term\n\
+             // handles are session ids, so keep fd-shaped acceptance:\n\
+             // bad handle 2, out slot bad 1 (zeroed first when valid).\n\
+             function sa_p4_int_env(name, dflt) {\n\
+               const raw = sa_env_lookup_raw(name, false);\n\
+               if (raw === null || raw === undefined) return BigInt(dflt);\n\
+               const v = sa_latin1(raw);\n\
+               const m = /^([+-]?)(0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|[0-9][0-9_]*)$/\n\
+                 .exec(v);\n\
+               if (!m) return BigInt(dflt);\n\
+               let n;\n\
+               try { n = BigInt(m[2].replace(/_/g, \"\")); }\n\
+               catch (e) { return BigInt(dflt); }\n\
+               if (m[1] === \"-\") n = -n;\n\
+               if (n > 4611686018427387903n || n < -4611686018427387904n)\n\
+                 return BigInt(dflt);\n\
+               return n;\n\
+             }\n\
+             sa_x_def([\"sa_term_winsize\"], (a) => {\n\
+               const out = Number(a[1] & SA_MASK);\n\
+               if (!sa_out_ok(out, 8)) return 1n;\n\
+               sa_dv.setBigUint64(out, 0n, true);\n\
+               let h = Number(sa_p4_s64(a[0]));\n\
+               const fd = h >= 1000000 ? h - 1000000 : h;\n\
+               if (fd < 0 || fd > 65535) return 2n;\n\
+               sa_dv.setUint16(out,\n\
+                 Number(sa_p4_int_env(\"LINES\", 24) & 65535n), true);\n\
+               sa_dv.setUint16(out + 2,\n\
+                 Number(sa_p4_int_env(\"COLUMNS\", 80) & 65535n), true);\n\
+               return 0n;\n\
+             });\n\
+             // truncate negative (js261): answer 1/errno22, file alone;\n\
+             // Node ftruncateSync silently truncates to 0. Handle is\n\
+             // 1000000+fd (port1) or a raw fd.\n\
+             sa_x_def([\"sa_fs_file_truncate\"], (a) => {\n\
+               let h = Number(sa_p4_s64(a[0]));\n\
+               const fd = h >= 1000000 ? h - 1000000 : h;\n\
+               const size = sa_p4_s64(a[1]);\n\
+               if (size < 0n) { sa_p4_errno(22); return 1n; }\n\
+               const fs = sa_node_fs();\n\
+               if (!fs) return 6n;\n\
+               try { fs.ftruncateSync(fd, Number(size)); return 0n; }\n\
+               catch (e) { return sa_fs_err(e); }\n\
+             });\n\
+             // mode mask (js260): chmod/fchmod/make_dir/create_dir mask\n\
+             // & 0o7777 (kernel), Node IsInt32 assert avoided; access\n\
+             // mode outside 0..7 answers -22 before path lookup.\n\
+             function sa_p4_path(a) {\n\
+               const pb = sa_bytes_at(a[0], a[1]);\n\
+               return pb === null ? null : Buffer.from(pb);\n\
+             }\n\
+             sa_x_def([\"sa_access\"], (a) => {\n\
+               const pb = sa_bytes_at(a[0], a[1]);\n\
+               if (pb === null) { sa_p4_errno(14); return sa_p4_neg(14); }\n\
+               const mode = Number(sa_p4_s64(a[2]));\n\
+               if (mode < 0 || mode > 7) {\n\
+                 sa_p4_errno(22); return sa_p4_neg(22);\n\
+               }\n\
+               const fs = sa_node_fs();\n\
+               if (!fs) return sa_p4_neg(38);\n\
+               try { fs.accessSync(Buffer.from(pb), mode); return 0n; }\n\
+               catch (e) {\n\
+                 const en = e && e.errno ? Math.abs(e.errno) : 5;\n\
+                 sa_p4_errno(en); return sa_p4_neg(en);\n\
+               }\n\
+             });\n\
+             sa_x_def([\"sa_chmod\"], (a) => {\n\
+               const pb = sa_bytes_at(a[0], a[1]);\n\
+               if (pb === null) { sa_p4_errno(14); return sa_p4_neg(14); }\n\
+               const fs = sa_node_fs();\n\
+               if (!fs) return sa_p4_neg(38);\n\
+               try {\n\
+                 fs.chmodSync(Buffer.from(pb),\n\
+                              Number(a[2] & 4095n));\n\
+                 return 0n;\n\
+               } catch (e) {\n\
+                 const en = e && e.errno ? Math.abs(e.errno) : 5;\n\
+                 sa_p4_errno(en); return sa_p4_neg(en);\n\
+               }\n\
+             });\n\
+             sa_x_def([\"sa_fchmod\"], (a) => {\n\
+               let h = Number(sa_p4_s64(a[0]));\n\
+               const fd = h >= 1000000 ? h - 1000000 : h;\n\
+               const fs = sa_node_fs();\n\
+               if (!fs) return sa_p4_neg(38);\n\
+               try {\n\
+                 fs.fchmodSync(fd, Number(a[1] & 4095n));\n\
+                 return 0n;\n\
+               } catch (e) {\n\
+                 const en = e && e.errno ? Math.abs(e.errno) : 5;\n\
+                 sa_p4_errno(en); return sa_p4_neg(en);\n\
+               }\n\
+             });\n\
+             function sa_p4_mkdir(a, parents) {\n\
+               const p = sa_p4_path(a);\n\
+               if (p === null) return 1n;\n\
+               const fs = sa_node_fs();\n\
+               if (!fs) return 6n;\n\
+               try {\n\
+                 fs.mkdirSync(p, { mode: Number(a[2] & 4095n),\n\
+                                   recursive: !!parents });\n\
+                 return 0n;\n\
+               } catch (e) { return sa_fs_err(e); }\n\
+             }\n\
+             sa_x_def([\"sa_fs_make_dir_mode\"], (a) => sa_p4_mkdir(a, true));\n\
+             sa_x_def([\"sa_fs_create_dir_mode\"], (a) => sa_p4_mkdir(a, false));\n\
+             sa_x_def([\"sa_fs_make_dir\", \"sa_fs_mkdir_p\"], (a) => {\n\
+               const p = sa_p4_path(a);\n\
+               if (p === null) return 1n;\n\
+               const fs = sa_node_fs();\n\
+               if (!fs) return 6n;\n\
+               try {\n\
+                 fs.mkdirSync(p, { mode: 511, recursive: true });\n\
+                 return 0n;\n\
+               } catch (e) { return sa_fs_err(e); }\n\
+             });\n\
+             // metadata json ms floor (js258) + stat floor already in\n\
+             // port1 sa_stat_write (js259). std form: out slot fmt\n\
+             // handle, family error 1, slot zeroed first. JSON shape\n\
+             // mirrors OCaml __fs_metadata_json field order.\n\
+             function sa_p4_ms_floor(ns) {\n\
+               const q = ns / 1000000n;\n\
+               return Number(ns % 1000000n < 0n ? q - 1n : q);\n\
+             }\n\
+             function sa_p4_metadata_json(pb) {\n\
+               const fs = sa_node_fs();\n\
+               if (!fs) return null;\n\
+               const st = fs.statSync(Buffer.from(pb), { bigint: true });\n\
+               const json = \"{\\\"createdAtMs\\\":\" + sa_p4_ms_floor(st.ctimeNs)\n\
+                 + \",\\\"isDirectory\\\":\" + st.isDirectory()\n\
+                 + \",\\\"isFile\\\":\" + st.isFile()\n\
+                 + \",\\\"isSymlink\\\":\" + st.isSymbolicLink()\n\
+                 + \",\\\"modifiedAtMs\\\":\" + sa_p4_ms_floor(st.mtimeNs)\n\
+                 + \",\\\"accessedAtMs\\\":\" + sa_p4_ms_floor(st.atimeNs)\n\
+                 + \",\\\"changedAtMs\\\":\" + sa_p4_ms_floor(st.ctimeNs)\n\
+                 + \",\\\"size\\\":\" + st.size\n\
+                 + \",\\\"mode\\\":\" + (Number(st.mode) & 4095)\n\
+                 + \",\\\"uid\\\":\" + st.uid\n\
+                 + \",\\\"gid\\\":\" + st.gid\n\
+                 + \",\\\"dev\\\":\" + st.dev\n\
+                 + \",\\\"ino\\\":\" + st.ino\n\
+                 + \",\\\"nlink\\\":\" + st.nlink\n\
+                 + \",\\\"rdev\\\":\" + st.rdev\n\
+                 + \",\\\"blksize\\\":\" + st.blksize\n\
+                 + \",\\\"blocks\\\":\" + st.blocks + \"}\";\n\
+               return sa_x_buf_new(sa_p4_enc.encode(json), \"fmt\");\n\
+             }\n\
+             sa_x_def([\"sa_std_fs_metadata_json\"], (a) => {\n\
+               const out = Number(a[2] & SA_MASK);\n\
+               if (!sa_out_ok(out, 8)) return 1n;\n\
+               sa_dv.setBigUint64(out, 0n, true);\n\
+               const pb = sa_bytes_at(a[0], a[1]);\n\
+               if (pb === null) return 1n;\n\
+               try {\n\
+                 const h = sa_p4_metadata_json(pb);\n\
+                 if (h === null) return 6n;\n\
+                 sa_dv.setBigUint64(out, h, true);\n\
+                 return 0n;\n\
+               } catch (e) { return sa_fs_err(e); }\n\
+             });\n");
     }
     i = 0;
     while i < ctx.fn_idx.len() {
