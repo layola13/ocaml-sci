@@ -6785,8 +6785,8 @@ pub fn coll_resolve_key(ctx: &mut Ctx, env: &Env, is_map: bool, kind: CollKind, 
                 err(e.espan, (format!("{} with i32 keys is not in the sla unit 10 subset \
                (the referee gates B-tree integer keys loudly, \
                gaps #30/#16; use {} for i32 keys)", (coll_kind_name(is_map, kind)), (coll_kind_name(is_map, Hash)))));
-                keyref.set(Some(inferred))
             }
+            keyref.set(Some(inferred))
         }
     });
     inferred

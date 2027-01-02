@@ -673,7 +673,7 @@ pub fn ensure_ret_view(ctx: &mut Ctx) {
         for st in stmts.iter() {
             match st.sdesc.clone() {
                 Let(name, _, _) | Let_const(name, _, _) => {
-                    inner = inner.into_iter().filter(|(__k, _)| *__k != name).collect::<Vec<_>>();
+                    if let Some(pos) = inner.iter().position(|(__k, _)| *__k == name) { inner.remove(pos); }
                 }
                 _ => {}
             }
@@ -735,15 +735,13 @@ pub fn ensure_ret_view(ctx: &mut Ctx) {
                 let env = mutate_receiver(ctx, returns, env, &*hi);
                 let mut v = vec![(vname.clone(), Vec::new())];
                 v.extend(env.clone());
-                scan_loop(ctx, returns, v, &b).into_iter()
-                    .filter(|(__k, _)| *__k != vname).collect::<Vec<_>>()
+                { let mut __e = scan_loop(ctx, returns, v, &b); if let Some(pos) = __e.iter().position(|(__k, _)| *__k == vname) { __e.remove(pos); } __e }
             }
             For_keys(vname, recv, b) => {
                 let env = mutate_receiver(ctx, returns, env, &*recv);
                 let mut v = vec![(vname.clone(), Vec::new())];
                 v.extend(env.clone());
-                scan_loop(ctx, returns, v, &b).into_iter()
-                    .filter(|(__k, _)| *__k != vname).collect::<Vec<_>>()
+                { let mut __e = scan_loop(ctx, returns, v, &b); if let Some(pos) = __e.iter().position(|(__k, _)| *__k == vname) { __e.remove(pos); } __e }
             }
             Nullish_assign(target, value) => {
                 let env = mutate_receiver(ctx, returns, env, &*value);
@@ -805,7 +803,7 @@ pub fn ensure_ret_view(ctx: &mut Ctx) {
                     };
                     inner = scan_scoped_block(ctx, returns, inner, &arm.body);
                     for name in names.iter() {
-                        inner = inner.into_iter().filter(|(__k, _)| *__k != *name).collect::<Vec<_>>();
+                        if let Some(pos) = inner.iter().position(|(__k, _)| __k == name) { inner.remove(pos); }
                     }
                     joined = merge_env(joined, inner);
                 }
@@ -4575,6 +4573,7 @@ pub fn lower_arg(packed: Option<Box<bool>>, stable_return: Option<bool>, ctx: &m
                             }
                         }))((__x.clone()).clone())).cloned().collect::<Vec<_>>()
                     };
+                }
                     if *temp_release == Vec::new() && (match fresh_home_seq().get(&home).cloned() {
                         Some(n) => {
                             n > temp_c0
@@ -4606,7 +4605,6 @@ pub fn lower_arg(packed: Option<Box<bool>>, stable_return: Option<bool>, ctx: &m
                             })
                         }
                     }
-                }
             }
         }
     };
@@ -4708,6 +4706,7 @@ pub fn lower_arg(packed: Option<Box<bool>>, stable_return: Option<bool>, ctx: &m
             }
         }
     });
+    let mut p_pre_norm = p.clone();
     let mut p = norm_param((p).clone());
     let mut arg = match arg.edesc.clone() {
         Ref(inner) if sla_error::is_rattle_compat() && p.pstr => {
@@ -4863,7 +4862,7 @@ pub fn lower_arg(packed: Option<Box<bool>>, stable_return: Option<bool>, ctx: &m
                                     err(arg.espan, (format!("{}{}", "argument for '".to_string(), format!("{}{}", (p.pname).clone(), format!("{}{}", "' has type ".to_string(), format!("{}{}", ty_name((ty).clone()), format!("{}{}", ", expected ".to_string(), ty_name((p.pty).clone()))))))));
            
             };
-            {                         note_temp(ctx, (arg).clone(), &p, temp_c0, temp_roots_c0, &mut *temp_release, (home).clone(), (ty).clone());
+            {                         note_temp(ctx, (arg).clone(), &p_pre_norm, temp_c0, temp_roots_c0, &mut *temp_release, (home).clone(), (ty).clone());
                                     vec![home]
                                 }
                  }
@@ -4873,7 +4872,7 @@ pub fn lower_arg(packed: Option<Box<bool>>, stable_return: Option<bool>, ctx: &m
                                     err(arg.espan, (format!("{}{}", "argument for '".to_string(), format!("{}{}", (p.pname).clone(), "' has the wrong Vec element type".to_string()))));
            
             };
-            {                         note_temp(ctx, (arg).clone(), &p, temp_c0, temp_roots_c0, &mut *temp_release, (home).clone(), (p.pty).clone());
+            {                         note_temp(ctx, (arg).clone(), &p_pre_norm, temp_c0, temp_roots_c0, &mut *temp_release, (home).clone(), (p.pty).clone());
                                     vec![home]
                                 }
                  }
@@ -4883,7 +4882,7 @@ pub fn lower_arg(packed: Option<Box<bool>>, stable_return: Option<bool>, ctx: &m
                                     err(arg.espan, (format!("{}{}", "argument for '".to_string(), format!("{}{}", (p.pname).clone(), "' has the wrong array type".to_string()))));
            
             };
-            {                         note_temp(ctx, (arg).clone(), &p, temp_c0, temp_roots_c0, &mut *temp_release, (home).clone(), (p.pty).clone());
+            {                         note_temp(ctx, (arg).clone(), &p_pre_norm, temp_c0, temp_roots_c0, &mut *temp_release, (home).clone(), (p.pty).clone());
                                     vec![home]
                                 }
                  }
@@ -5182,7 +5181,9 @@ pub fn lower_arg(packed: Option<Box<bool>>, stable_return: Option<bool>, ctx: &m
                 element spelling)", (p.pname).clone(), (ty_name(Slice_ty(Box::new((eelem).clone())))), (ty_name((p.pty).clone())))))
                             } else {
                                 err(arg.espan, (format!("{}{}", "argument for '".to_string(), format!("{}{}", ((p.pname).clone()), format!("{}{}", "' has type ".to_string(), format!("{}{}", ((ty_name((Slice_ty(Box::new((eelem).clone())))))), format!("{}{}", ", expected ".to_string(), ((ty_name((p.pty).clone()))))))))));
-                                let mut added = ctx.packed_slice_copies.len() as i64 - copies_c0;
+                            }
+                        }
+                        let mut added = ctx.packed_slice_copies.len() as i64 - copies_c0;
                                 if added > 0 {
                                     {
                                         if let Some(__pk) = packed.clone().as_mut() { **__pk = true; };
@@ -5225,8 +5226,6 @@ pub fn lower_arg(packed: Option<Box<bool>>, stable_return: Option<bool>, ctx: &m
                                         }))(__x.clone()) }
                                     };
                                 };
-                            }
-                        }
                         vec![borrow_text((ptr).clone()), (len).clone()]
                     }
                     Array_ty(elem, n) => {
@@ -5254,7 +5253,7 @@ pub fn lower_arg(packed: Option<Box<bool>>, stable_return: Option<bool>, ctx: &m
                             err(arg.espan, (format!("{}{}", "argument for '".to_string(), format!("{}{}", ((p.pname).clone()), format!("{}{}", "' has type ".to_string(), format!("{}{}", ((ty_name(Array_ty(Box::new(aelem.clone()), an)))), format!("{}{}", ", expected ".to_string(), ((ty_name((p.pty).clone()))))))))));
            
             };
-            {                 note_temp(ctx, (arg).clone(), &p, temp_c0, temp_roots_c0, &mut *temp_release, (home).clone(), (p.pty).clone());
+            {                 note_temp(ctx, (arg).clone(), &p_pre_norm, temp_c0, temp_roots_c0, &mut *temp_release, (home).clone(), (p.pty).clone());
                             vec![home]
                         }
          }
@@ -5298,12 +5297,10 @@ pub fn lower_arg(packed: Option<Box<bool>>, stable_return: Option<bool>, ctx: &m
                   same-layout tuple/array spelling)", (p.pname).clone(), (ty_name((ty).clone())), (ty_name((p.pty).clone())))))
                                     } else {
                                         err(arg.espan, (format!("{}{}", "argument for '".to_string(), format!("{}{}", ((p.pname).clone()), format!("{}{}", "' has type ".to_string(), format!("{}{}", ((ty_name((ty).clone()))), format!("{}{}", ", expected ".to_string(), ((ty_name((p.pty).clone()))))))))));
-                                        note_temp(ctx, (arg).clone(), &p, temp_c0, temp_roots_c0, &mut *temp_release, (home).clone(), (ty).clone());
                                     }
-                                    vec![home]
-                                } else {
-                                    vec![home]
                                 }
+                                note_temp(ctx, (arg).clone(), &p_pre_norm, temp_c0, temp_roots_c0, &mut *temp_release, (home).clone(), (ty).clone());
+                                vec![home]
                             }
                         }
                     }
@@ -5323,12 +5320,10 @@ pub fn lower_arg(packed: Option<Box<bool>>, stable_return: Option<bool>, ctx: &m
                 same-layout tuple/array element spelling)", (p.pname).clone(), (ty_name((Vec_ty(Box::new((selem).clone()))))), (ty_name((p.pty).clone())))))
                             } else {
                                 err(arg.espan, (format!("{}{}", "argument for '".to_string(), format!("{}{}", ((p.pname).clone()), format!("{}{}", "' has type ".to_string(), format!("{}{}", ((ty_name((Vec_ty(Box::new((selem).clone())))))), format!("{}{}", ", expected ".to_string(), ((ty_name((p.pty).clone()))))))))));
-                                note_temp(ctx, (arg).clone(), &p, temp_c0, temp_roots_c0, &mut *temp_release, (home).clone(), (p.pty).clone());
                             }
-                            vec![home]
-                        } else {
-                            vec![home]
                         }
+                        note_temp(ctx, (arg).clone(), &p_pre_norm, temp_c0, temp_roots_c0, &mut *temp_release, (home).clone(), (p.pty).clone());
+                        vec![home]
                     }
                     Box_ty(elem) => {
                         box_check_elem(arg.espan, (*(elem)).clone());
@@ -5407,7 +5402,7 @@ pub fn lower_arg(packed: Option<Box<bool>>, stable_return: Option<bool>, ctx: &m
                             err(arg.espan, (format!("{}{}", "argument for '".to_string(), format!("{}{}", ((p.pname).clone()), format!("{}{}", "' has type ".to_string(), format!("{}{}", ((ty_name((sty).clone()))), format!("{}{}", ", expected ".to_string(), ((ty_name((p.pty).clone()))))))))));
            
             };
-            {                 note_temp(ctx, (arg).clone(), &p, temp_c0, temp_roots_c0, &mut *temp_release, (home).clone(), (p.pty).clone());
+            {                 note_temp(ctx, (arg).clone(), &p_pre_norm, temp_c0, temp_roots_c0, &mut *temp_release, (home).clone(), (p.pty).clone());
                             vec![home]
                         }
          }
@@ -6064,10 +6059,8 @@ pub fn lower_user_call(ctx: &mut Ctx, env: &Env, e: &Expr, f: &FuncDecl, args: V
                                         Some(((home, ty, _))) if home != "".to_string() => {
                                             if ctx.ref_params.contains_key(&name) || (ctx.fn_params.contains_key(&name) && !(owned_homes().contains_key(&home))) {
                                                 err(arg.espan, (format!("cannot move '{}' of Rc-containing type {} out of a borrow parameter (error.UseAfterMove: clone it first)", (name).clone(), (ty_name((ty).clone())))));
-                                                Some(((name).clone(), (home).clone(), (ty).clone(), arg.espan, ((p.pname).clone()).clone()))
-                                            } else {
-                                                None
                                             }
+                                            Some(((name).clone(), (home).clone(), (ty).clone(), arg.espan, ((p.pname).clone()).clone()))
                                         }
                                         _ => {
                                             None
@@ -6090,6 +6083,7 @@ pub fn lower_user_call(ctx: &mut Ctx, env: &Env, e: &Expr, f: &FuncDecl, args: V
                     let mut packed_params: Box<Vec<String>> = Box::new(Vec::new());
                     let mut arg_results = call_params.iter().zip(fixed_args.iter()).map(|(__a, __b)| ((|p: Param, arg: &Expr| {
                         let mut packed = Box::new(false);
+                        let mut packed_homes_before = ctx.packed_copy_homes.len();
                         let mut result = lower_arg(Some((packed).clone()), Some(call_params.len() as i64 == 1 && !f.is_proto && (f.params).clone().iter().all(|__x| ((|q: Param| {
                             !q.pmut && (match q.pty {
                                 Mut_ref_ty(_) => {
@@ -6100,7 +6094,7 @@ pub fn lower_user_call(ctx: &mut Ctx, env: &Env, e: &Expr, f: &FuncDecl, args: V
                                 }
                             })
                         }))(__x.clone()))), ctx, env, (p).clone(), arg);
-                        if *packed {
+                        if *packed || ctx.packed_copy_homes.len() > packed_homes_before {
                             *packed_params = { let mut v = vec![((p.pname).clone()).clone()]; v.extend((*packed_params).clone()); v };
                         }
                         result

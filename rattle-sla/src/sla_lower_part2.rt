@@ -4346,9 +4346,9 @@ pub fn release_owned_locals(ctx: &mut Ctx, env: &Env, except: Vec<String>) {
                                                                                 emit(ctx, (format!("{}{}", "call @sa_mem_free(".to_string(), format!("{}{}", reg, ")".to_string()))))
                                                                             }
                                                                         })
-                                                                    };
-                                                                    emit(ctx, (format!("{}{}", "!".to_string(), (reg))))
-                                                                }
+                                                                    }
+                                                                };
+                                                                emit(ctx, (format!("{}{}", "!".to_string(), (reg))))
                                                             }
                                                         }
                                                     }
@@ -6578,18 +6578,18 @@ pub fn lower_array_lit(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr,
                         };
                         if sty.clone() != elem.clone() {
                             err(el.espan, (format!("{}{}", "array element has type ".to_string(), format!("{}{}", ((ty_name(sty.clone()))), format!("{}{}", ", expected ".to_string(), ((ty_name(elem.clone()))))))));
-                            let mut off = i * array_elem_stride(ctx, el.espan, elem.clone());
-                            let mut d = addr_of(ctx, home.clone(), off);
-                            copy_aggregate(ctx, el.espan, d.clone(), src.clone(), elem.clone());
-                            if off != 0 {
-                                emit(ctx, (format!("{}{}", "!".to_string(), (d.clone()))));
-                                if (!coerced) && fresh_value_kind(el) {
-                                    release_at(ctx, src.clone(), elem.clone());
-                                    if !coerced {
-                                        consume_place_expr(ctx, env.clone(), el, "by the array literal element fill".to_string(), true)
-                                    }
-                                }
-                            }
+                        }
+                        let mut off = i * array_elem_stride(ctx, el.espan, elem.clone());
+                        let mut d = addr_of(ctx, home.clone(), off);
+                        copy_aggregate(ctx, el.espan, d.clone(), src.clone(), elem.clone());
+                        if off != 0 {
+                            emit(ctx, (format!("{}{}", "!".to_string(), (d.clone()))));
+                        }
+                        if (!coerced) && fresh_value_kind(el) {
+                            release_at(ctx, src.clone(), elem.clone());
+                        }
+                        if !coerced {
+                            consume_place_expr(ctx, env.clone(), el, "by the array literal element fill".to_string(), true)
                         }
                     }
                     /* [Str] element coercion, like Vec push: a
@@ -6634,11 +6634,11 @@ pub fn lower_array_lit(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr,
                                     }
                                 }
                             } else {
-                                err(el.espan, (format!("{}{}", "array element has type ".to_string(), format!("{}{}", ((ty_name(sty.clone()))), format!("{}{}", ", expected ".to_string(), ((ty_name(elem.clone()))))))));
-                                if off != 0 {
-                                    emit(ctx, (format!("{}{}", "!".to_string(), (d.clone()))))
-                                }
+                                err(el.espan, (format!("{}{}", "array element has type ".to_string(), format!("{}{}", ((ty_name(sty.clone()))), format!("{}{}", ", expected ".to_string(), ((ty_name(elem.clone()))))))))
                             }
+                        }
+                        if off != 0 {
+                            emit(ctx, (format!("{}{}", "!".to_string(), (d.clone()))))
                         }
                     }
                     Rc_ty(kind, _) => {

@@ -2826,7 +2826,13 @@ _ => {
         let sp = span( st) ;
         let saved_pos = st.pos ;
         let saved_toks = ocaml_array::copy(st.toks.clone()) ;
-        let ternary_ok =
+        /* batch16: catch_unwind cannot recover the speculative
+           parse error under --unproved (Q1), so when the token
+           after [?] cannot start a ternary then-branch (a
+           terminator), skip speculation: it is the try operator. */
+        let next_kind = st.toks[std::cmp::min(st.pos + 1, ocaml_array::length(&st.toks) - 1) as usize].kind.clone();
+        let ternary_possible = !matches!(next_kind, sla_lexer::Kind::Eof | sla_lexer::Kind::Symbol(Semicolon | Comma | R_paren | R_brace | R_bracket | Colon));
+        let ternary_ok = ternary_possible &&
           /* NOTE-RS: try/with -> catch_unwind, handler payload downcast shape verified in batch2 bodies pass; exception channel semantics still BEAR Q1 (catch_unwind cannot catch panic_any under --unproved) (OCaml line 2493) */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             advance( st);
             let _ = parse_expr( st) ;
@@ -4260,7 +4266,7 @@ pub fn ext_pat_is_plain(__arg: ExtPat) -> bool { match __arg {
    an if-chain.  [arms] is (pattern, guard, body) triples;
    [fallback] is the block for no arm matching (a panic for
    match, the else block for if-let). */
-pub fn desugar_ext_match(sp: sla_error::Span, scrut: Expr, arms: Vec<(ExtPat, Option<Expr>, Block)>, fallback: Block) -> Expr {      
+pub fn desugar_ext_match(sp: sla_error::Span, scrut: Expr, arms: Vec<(ExtPat, Option<Expr>, Block)>, fallback: Expr) -> Expr {      
   let counter = std::cell::RefCell::new( 0) ;
   fn fresh(counter: &RefCell<i64>, sp: sla_error::Span, base: &str) -> String {
     *counter.borrow_mut() += 1;
@@ -4694,9 +4700,9 @@ pub fn desugar_ext_match(sp: sla_error::Span, scrut: Expr, arms: Vec<(ExtPat, Op
      _ => { acc.clone() },
     }
   }
-  fn chain(counter: &RefCell<i64>, sp: sla_error::Span, value: &Expr, fallback: &Block, __arg: Vec<(ExtPat, Option<Expr>, Block)>) -> Expr {
+  fn chain(counter: &RefCell<i64>, sp: sla_error::Span, value: &Expr, fallback: &Expr, __arg: Vec<(ExtPat, Option<Expr>, Block)>) -> Expr {
     match __arg.as_slice() {
-     [] => { sla_ast::Expr { edesc: Unsafe_expr(fallback.clone()), espan: sp } },
+     [] => { fallback.clone() },
      [(pat, guard, body), rest @ ..] => {
         let pat = pat.clone(); let guard = guard.clone(); let body = body.clone(); let rest = rest.to_vec();
         let cond = match cond_of(counter, sp, pat.clone(), value.clone()) {
@@ -4934,7 +4940,7 @@ pub fn parse_if(st: &mut State) -> Expr {
             (tuple/literal/array) desugars like match, with
             the else block as the fallback */
          desugar_ext_match(sp, scrut.clone(), vec![(xpat, None, then_block)],
-           sla_ast::Block { stmts: Vec::new(), tail: Some(Box::new(sla_ast::Expr { edesc: If_expr(
+           sla_ast::Expr { edesc: If_expr(
                        sla_ast::Expr { edesc : Bool_lit( true), espan : sp },
                         else_block,
                         Some(
@@ -4946,7 +4952,7 @@ pub fn parse_if(st: &mut State) -> Expr {
                                               String_lit("unreachable if-let wrapper".to_string()),
                                             espan: sp }]),
                                   espan: sp })) })),
-             espan: sp })) }) },
+             espan: sp }) },
 })
   } } else {
   let cond = parse_expr( st) ;
@@ -5335,11 +5341,11 @@ _ => {
 })
   } else {
     desugar_ext_match(sp, scrut.clone(), arms.clone(),
-      sla_ast::Block { stmts: Vec::new(), tail: Some(Box::new(sla_ast::Expr { edesc:
+      sla_ast::Expr { edesc:
           Call(
              "panic",
               vec![sla_ast::Expr { edesc: ExprDesc::String_lit("non-exhaustive match".to_string()), espan: sp }] ),
-        espan: sp })) }) }
+        espan: sp }) }
 }
 
 pub fn parse_switch(st: &mut State) -> Expr {   
@@ -5814,6 +5820,7 @@ pub fn parse_block(st: &mut State) -> Block {
         };
         match kind(st) {
           Symbol(__sym) if matches!(__sym, Plus | Minus | Slash | Percent | Equal_equal | Bang_equal | Less_than | Greater_than | Less_equal | Greater_equal | Pipe | Caret | Less_less | Greater_greater | Amp_amp | Pipe_pipe | Question_question | Dot) => {
+             st.pos = save;
              let e = parse_expr(st);
              if accept_sym(st, Semicolon) {
                { let __rs_v = cons(sla_ast::Stmt { sdesc: Expr_stmt(e.clone()), sspan: e.espan }, stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; };
@@ -6431,7 +6438,7 @@ pub fn parse_while(st: &mut State) -> Stmt {
             espan : sp }
         ;
         let match_expr =
-          desugar_ext_match(sp, scrut.clone(), vec![(xpat, None, body)], sla_ast::Block { stmts: vec![sla_ast::Stmt { sdesc: Expr_stmt(fallback), sspan: sp }], tail: None })
+          desugar_ext_match(sp, scrut.clone(), vec![(xpat, None, body)], fallback)
         ;
         sla_ast::Stmt { sdesc :
             While(
@@ -12141,6 +12148,14 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
             v },
          _ => { std::panic::panic_any(Exit) },
         }
+      }
+      /* batch16: catch_unwind cannot recover panic_any(Exit)
+         under --unproved (Q1); a slice containing any token
+         outside the integer-expression grammar (e.g. a string
+         literal const) is not a const length: return None
+         without speculating. */
+      if arr.iter().any(|t| !matches!(t.kind, sla_lexer::Kind::Int_lit(_) | sla_lexer::Kind::Ident(_) | sla_lexer::Kind::Symbol(Plus | Minus | Asterisk | Slash | Percent | Less_less | Greater_greater | L_paren | R_paren))) {
+        return None;
       }
       match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let v = expr(&arr, &pos, st);

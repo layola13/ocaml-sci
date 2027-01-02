@@ -63,6 +63,11 @@ pub fn dummy_span() -> Span {
 // a panic-hook + error-slot convention.  Shape kept faithful here.
 pub fn error(span: Span, msg: impl Into<String>) -> ! {
     let msg: String = msg.into();
+    // batch16 debug aid: SLA_DEBUG_ERR=1 prints the diagnostic
+    // before the panic_any trap (catch_unwind cannot recover it)
+    if std::env::var("SLA_DEBUG_ERR").is_ok() {
+        eprintln!("{}:{}: {}", span.line, span.col, msg);
+    }
     std::panic::panic_any(Error { span, msg })
 }
 

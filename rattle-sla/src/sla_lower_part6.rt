@@ -3214,8 +3214,9 @@ pub fn lower_call(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr, name
                                                                     let mut arg_results: Vec<(Vec<String>, Vec<(String, Ty)>)> = Vec::new();
                                                                     for (p, arg) in sig_params.iter().zip(sig_args.iter()) {
                                                                         let mut packed = Box::new(false);
+                                                                        let packed_homes_before = ctx.packed_copy_homes.len();
                                                                         let result = lower_arg(Some(packed.clone()), None, ctx, env, p.clone(), arg);
-                                                                        if *packed {
+                                                                        if *packed || ctx.packed_copy_homes.len() > packed_homes_before {
                                                                             packed_params = { let mut v = vec![p.pname.clone()]; v.extend(packed_params); v };
                                                                         }
                                                                         arg_results.push(result);

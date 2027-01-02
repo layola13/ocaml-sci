@@ -884,6 +884,12 @@ pub fn lower_block_into(ctx: &mut Ctx, env: &Env, b: &Block, result: ResultSlot)
                             emit(ctx, (format!("{}{}", buf.clone(), format!("{}{}", " = ".to_string(), text))));
                             emit(ctx, (format!("{}{}", len_slot.clone(), format!("{}{}", " = ".to_string(), format!("{}{}", len_text.clone(), " as u64".to_string())))))
                         }
+                        Some(Ref_ty(inner)) | Some(Mut_ref_ty(inner)) if matches!(&*inner, Prim(PrimType::Ptr)) => {
+                            let ((text, len_text)) = string_operand(ctx, &env_prime, &**t);
+                            emit(ctx, (format!("{}{}", "!".to_string(), buf)));
+                            emit(ctx, (format!("{}{}", buf.clone(), format!("{}{}", " = ".to_string(), text))));
+                            emit(ctx, (format!("{}{}", len_slot.clone(), format!("{}{}", " = ".to_string(), format!("{}{}", len_text.clone(), " as u64".to_string())))))
+                        }
                         _ => {
                             err(t.espan, "string-valued if branches must be string \
                  literals, string variables or &str views in \
@@ -1088,14 +1094,14 @@ if !added_here(env, &env_prime).iter().any(|(n, _): &(String, (String, Ty, bool)
                     emit(ctx, format!("{} = load {}+0 as ptr", home.clone(), operand_text(opnd.clone())));
                     Reg(home.clone())
                 }
-                (Ref_ty(a), Ref_ty(b)) | (Mut_ref_ty(a), Mut_ref_ty(b)) | (Ref_ty(a), Mut_ref_ty(b)) | (Mut_ref_ty(a), Ref_ty(b)) if sla_error::is_rattle_compat() && matches!(&**a, Rc_ty(_, x) if x == b) => {
+                (Ref_ty(a), Ref_ty(b)) | (Mut_ref_ty(a), Mut_ref_ty(b)) | (Ref_ty(a), Mut_ref_ty(b)) | (Mut_ref_ty(a), Ref_ty(b)) if sla_error::is_rattle_compat() && matches!(&**a, Rc_ty(Rc | Arc, x) if x == b) => {
                     let base = fresh_reg(ctx);
                     emit(ctx, format!("{} = load {}+0 as ptr", base.clone(), operand_text(opnd.clone())));
                     let home = fresh_reg(ctx);
                     emit(ctx, format!("{} = ptr_add {}, 16", home.clone(), base));
                     Reg(home.clone())
                 }
-                (Rc_ty(_, a), Ref_ty(b)) | (Rc_ty(_, a), Mut_ref_ty(b)) | (Box_ty(a), Ref_ty(b)) | (Box_ty(a), Mut_ref_ty(b)) | (Refcell_ty(a), Ref_ty(b)) | (Refcell_ty(a), Mut_ref_ty(b)) if a == b && sla_error::is_rattle_compat() => {
+                (Rc_ty(Rc | Arc, a), Ref_ty(b)) | (Rc_ty(Rc | Arc, a), Mut_ref_ty(b)) | (Box_ty(a), Ref_ty(b)) | (Box_ty(a), Mut_ref_ty(b)) | (Refcell_ty(a), Ref_ty(b)) | (Refcell_ty(a), Mut_ref_ty(b)) if a == b && sla_error::is_rattle_compat() => {
                     (match &ty {
                         /* slabob bob-feed: [Rc<T>] branch tail against
                [&T] (bob lang.rt unread: Stmt::Assign Rc<Expr>
@@ -3255,7 +3261,7 @@ pub fn resolve_place(ctx: &mut Ctx, env: &Env, e: &Expr) -> (String, Ty, Option<
               [xs: Box<Vec<T>>] (bob lang.rt halve) indexes
               through the handle payload.
 */
-                Some(Vec_ty(elem)) | Some(Ref_ty(elem)) | Some(Mut_ref_ty(elem)) => { let elem = match (*elem).clone() { Vec_ty(e2) => (*e2).clone(), other => other };
+                Some(ty) if (match &ty { Vec_ty(_) => true, Ref_ty(inner) | Mut_ref_ty(inner) => matches!(&**inner, Vec_ty(_)), _ => false }) => { let elem = match ty { Vec_ty(e) => (*e).clone(), Ref_ty(inner) | Mut_ref_ty(inner) => match (*inner).clone() { Vec_ty(e) => (*e).clone(), other => other }, other => other };
                     let ((home, _e)) = lower_vec_value(ctx, env, None, &target);
                     let ((ptr, l_miss)) = vec_index_addr(ctx, env, home, elem.clone(), &idx);
                     (ptr, elem, Some(l_miss))
@@ -4918,6 +4924,11 @@ pub fn lower_stmt(ctx: &mut Ctx, env: &Env, s: &Stmt) -> (Env, bool) {
                &[Word] = &[..]] (bob lang.rt panel)
 */
                             Array_ty(aelem, an) if (*aelem).clone() == elem || an == 0 => {
+                                let ((ptr, len, _eelem)) = slice_pair(ctx, env, &value);
+                                let _ = ctx.str_lens.insert(ptr.clone(), len.clone());
+                                (Reg(ptr.clone()), Slice_ty(Box::new(elem.clone())))
+                            }
+                            Ref_ty(inner) | Mut_ref_ty(inner) if (match &*inner { Array_ty(aelem, an) => (**aelem).clone() == elem || *an == 0, _ => false }) => {
                                 let ((ptr, len, _eelem)) = slice_pair(ctx, env, &value);
                                 let _ = ctx.str_lens.insert(ptr.clone(), len.clone());
                                 (Reg(ptr.clone()), Slice_ty(Box::new(elem.clone())))

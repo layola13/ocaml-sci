@@ -8252,7 +8252,8 @@ pub fn rewrite_method_call(expected: Option<Ty>, ctx: &mut Ctx, subst: &[(String
                             mk(e.espan, Match_expr(Box::new(recv_.clone()), vec![arm(ok_variant.clone(), ok_tail.clone()), arm(none_variant.clone(), none_tail.clone())]))
                         }
                         None => {
-                            let mut map_or = if mname.clone() == "map_or".to_string() && args.len() == 2 && sla_error::is_rattle_compat() {
+                            let mut map_or: Option<Poly<(Ty, Ty, Expr, Expr)>> = None;
+                            let mut _map_or_desugar = if mname.clone() == "map_or".to_string() && args.len() == 2 && sla_error::is_rattle_compat() {
                                 match infer_ty(ctx, subst, env, recv.clone()) {
                                     Some(ty) => match opt_payload_of(ctx, ty.clone()) {
                                         Some(payload) => Some(Poly::Opt((ty.clone(), payload.clone(), args[0].clone(), args[1].clone()))),

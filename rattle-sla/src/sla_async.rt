@@ -5675,9 +5675,9 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                     if list_exists(((|__x| op_eq(None.clone(), __x))), extracted.clone()) {
                         VOther(i64_ty())
                     } else {
-                        match list_filter_map((|o| o.clone()), extracted.clone()).as_slice() {
+                        match list_filter_map((|o| o.clone().and_then(|__inner| __inner)), extracted.clone()).as_slice() {
                             [v, rest @ ..] if list_for_all((|u| (u == v.clone())), rest.to_vec()) => {
-                                match v.clone() { Some(__v) => __v, None => VOther(i64_ty()) }
+                                v.clone()
                             },
                             _ => {
                                 VOther(i64_ty())
@@ -8936,7 +8936,7 @@ pub fn rw_stmts_go(ctx: &mut Ctx, mode: Mode, allow_await: bool, env: Vec<Bindin
                                                 None
                                             }
                                         }),
-                                    env.clone()
+                                    env[..env.len().saturating_sub(outer.len())].to_vec()
                                 )
                             },
                             _ => {
@@ -12000,11 +12000,11 @@ fn __sla_go_task_new(supervised: u64) -> u64 {
         thr: 0, done: 0, joined: 0, supervised: supervised,
         trap_code: 0, trap_msg: format(""), consumed: 0
     });
-    return Rc::into_raw(t.clone()) as u64;
+    return Rc::into_raw(t) as u64;
 }
 
 // Z2 supervised trap: the armed task handle lives in TLS.
-// A supervised entry arms its own task.clone(), a plain entry arms
+// A supervised entry arms its own task, a plain entry arms
 // 0 (so a plain worker spawned from a supervised one does
 // not inherit the sink), and the previous value is
 // restored on clean exit for nested spawns.
@@ -12026,18 +12026,18 @@ fn __sla_trap_or_panic(code: i64, msg: String) -> i32 {
     let h = sa_thr_tls_get() as u64;
     if h != 0 {
         let t: Rc<__SlaGoTask> = h as Rc<__SlaGoTask>;
-        (*t.clone()).trap_code = code;
+        (*t).trap_code = code;
         if len(msg) > 0 {
-            (*t.clone()).trap_msg = msg;
+            (*t).trap_msg = msg;
         } else if code == 1 {
-            (*t.clone()).trap_msg = format("send on closed channel");
+            (*t).trap_msg = format("send on closed channel");
         } else if code == 4 {
-            (*t.clone()).trap_msg = format("close of closed channel");
+            (*t).trap_msg = format("close of closed channel");
         } else {
-            (*t.clone()).trap_msg = format("panic");
+            (*t).trap_msg = format("panic");
         };
-        (*t.clone()).done = 1;
-        mem::forget(t.clone());
+        (*t).done = 1;
+        mem::forget(t);
         sa_thr_tls_set(0);
         sa_thr_exit(0);
         return 0;
@@ -12052,28 +12052,28 @@ fn __sla_trap_or_panic(code: i64, msg: String) -> i32 {
 fn __sla_go_trap_info(h: u64, code: &mut i32, msg_ptr: &mut ptr,
                       msg_len: &mut u64) -> i32 {
     let t: Rc<__SlaGoTask> = h as Rc<__SlaGoTask>;
-    if (*t.clone()).done == 0 || (*t.clone()).trap_code == 0 || (*t.clone()).consumed != 0 {
-        mem::forget(t.clone());
+    if (*t).done == 0 || (*t).trap_code == 0 || (*t).consumed != 0 {
+        mem::forget(t);
         return -1;
     };
-    (*t.clone()).consumed = 1;
-    *code = (*t.clone()).trap_code as i32;
-    *msg_ptr = (*t.clone()).trap_msg as ptr;
-    *msg_len = len((*t.clone()).trap_msg) as u64;
-    mem::forget(t.clone());
+    (*t).consumed = 1;
+    *code = (*t).trap_code as i32;
+    *msg_ptr = (*t).trap_msg as ptr;
+    *msg_len = len((*t).trap_msg) as u64;
+    mem::forget(t);
     return 0;
 }
 
 fn __sla_go_task_set_thr(h: u64, thr: i64) {
     let t: Rc<__SlaGoTask> = h as Rc<__SlaGoTask>;
-    (*t.clone()).thr = thr;
-    mem::forget(t.clone());
+    (*t).thr = thr;
+    mem::forget(t);
 }
 
 fn __sla_go_done(h: u64) {
     let t: Rc<__SlaGoTask> = h as Rc<__SlaGoTask>;
-    (*t.clone()).done = 1;
-    mem::forget(t.clone());
+    (*t).done = 1;
+    mem::forget(t);
 }
 
 fn __sla_go_join(h: u64) -> i32 {
@@ -12081,17 +12081,17 @@ fn __sla_go_join(h: u64) -> i32 {
     // 100 every time until trap_info consumes it (and the
     // trap code stays readable by monitor after that).
     let t: Rc<__SlaGoTask> = h as Rc<__SlaGoTask>;
-    if (*t.clone()).joined != 0 {
-        let trapped = (*t.clone()).trap_code != 0;
-        mem::forget(t.clone());
+    if (*t).joined != 0 {
+        let trapped = (*t).trap_code != 0;
+        mem::forget(t);
         if trapped { return 100; };
         return 0;
     };
-    (*t.clone()).joined = 1;
-    let thr = (*t.clone()).thr;
-    mem::forget(t.clone());
+    (*t).joined = 1;
+    let thr = (*t).thr;
+    mem::forget(t);
     if thr != 0 {
-        let r = __bt_thr_join(thr.clone());
+        let r = __bt_thr_join(thr);
         if r == 999999 { panic(9403); };
     };
     let t2: Rc<__SlaGoTask> = h as Rc<__SlaGoTask>;
@@ -12105,13 +12105,13 @@ fn __sla_monitor_worker(h: u64, ch: u64) {
     let done: bool = false;
     while !done {
         let t: Rc<__SlaGoTask> = h as Rc<__SlaGoTask>;
-        if (*t.clone()).done != 0 { done = true; };
-        mem::forget(t.clone());
+        if (*t).done != 0 { done = true; };
+        mem::forget(t);
         if !done { sa_task_sleep_ns(100000); };
     }
     let t: Rc<__SlaGoTask> = h as Rc<__SlaGoTask>;
-    let code = (*t.clone()).trap_code as u64;
-    mem::forget(t.clone());
+    let code = (*t).trap_code as u64;
+    mem::forget(t);
     __sla_chan_send_words(ch, h, code);
 }
 "#
@@ -12163,7 +12163,7 @@ fn __sla_io_kind_of(code: i32) -> i32 {
 
 fn __sla_io_last_error() -> __SlaIoError {
     let c = sa_last_errno();
-    return __SlaIoError { code: c.clone(), kind: __sla_io_kind_of(c.clone()) };
+    return __SlaIoError { code: c, kind: __sla_io_kind_of(c) };
 }
 
 fn __sla_io_write_all(fd: i64, buf: &[u8]) -> Result<(), __SlaIoError> {
@@ -12182,7 +12182,7 @@ fn __sla_io_write_all(fd: i64, buf: &[u8]) -> Result<(), __SlaIoError> {
             let e = sa_last_errno();
             if e != 4 {
                 return Err(__SlaIoError {
-                    code: e.clone(), kind: __sla_io_kind_of(e.clone())
+                    code: e, kind: __sla_io_kind_of(e)
                 });
             };
         };
@@ -12214,7 +12214,7 @@ fn __sla_io_read_to_end(fd: i64, buf: &mut Vec<u8>) -> Result<u64, __SlaIoError>
             let e = sa_last_errno();
             if e != 4 {
                 return Err(__SlaIoError {
-                    code: e.clone(), kind: __sla_io_kind_of(e.clone())
+                    code: e, kind: __sla_io_kind_of(e)
                 });
             };
         };
@@ -12409,8 +12409,8 @@ fn __sla_fs_write(path: &str, contents: &[u8])
     -> Result<(), __SlaIoError> {
     let f = match __SlaIoOpenOptions::new().write(true)
         .create(true).truncate(true).open(path) {
-        Ok(f) => f.clone(),
-        Err(e) => return Err(e.clone()),
+        Ok(f) => f,
+        Err(e) => return Err(e),
     };
     return f.write_all(contents);
 }
@@ -12418,24 +12418,24 @@ fn __sla_fs_read(path: &str)
     -> Result<Vec<u8>, __SlaIoError> {
     let f = match __SlaIoOpenOptions::new().read(true)
         .open(path) {
-        Ok(f) => f.clone(),
-        Err(e) => return Err(e.clone()),
+        Ok(f) => f,
+        Err(e) => return Err(e),
     };
     let buf: Vec<u8> = Vec::new();
     match f.read_to_end(&mut buf) {
         Ok(_) => {},
-        Err(e) => return Err(e.clone()),
+        Err(e) => return Err(e),
     };
     return Ok(buf);
 }
 fn __sla_fs_read_to_string(path: &str)
     -> Result<String, __SlaIoError> {
     let bytes = match __sla_fs_read(path) {
-        Ok(b) => b.clone(),
-        Err(e) => return Err(e.clone()),
+        Ok(b) => b,
+        Err(e) => return Err(e),
     };
     match __sla_from_utf8(&bytes) {
-        Ok(s) => return Ok(s.clone()),
+        Ok(s) => return Ok(s),
         Err(_) => return Err(__SlaIoError { code: 0, kind: 21 }),
     };
     return Err(__SlaIoError { code: 0, kind: 21 });
@@ -12450,13 +12450,13 @@ fn __sla_available_parallelism()
         flags: 1, custom: 0, mode: 438
     };
     let f = match opts.open("/proc/cpuinfo") {
-        Ok(f) => f.clone(),
-        Err(e) => return Err(e.clone()),
+        Ok(f) => f,
+        Err(e) => return Err(e),
     };
     let buf: Vec<u8> = Vec::new();
     match f.read_to_end(&mut buf) {
         Ok(_) => {},
-        Err(e) => return Err(e.clone()),
+        Err(e) => return Err(e),
     };
     let count: u64 = 0;
     let i: u64 = 0;
@@ -12528,7 +12528,7 @@ fn __sla_env_args() -> Vec<String> {
     let n = sys_argc();
     let i: i64 = 0;
     while i < n {
-        let p = sys_argv(i.clone());
+        let p = sys_argv(i);
         let bytes: Vec<u8> = Vec::new();
         let j: i64 = 0;
         while unsafe { PTR_BYTE_AT(p, j) } != 0 {
@@ -12536,7 +12536,7 @@ fn __sla_env_args() -> Vec<String> {
             j = j + 1;
         }
         match __sla_from_utf8(&bytes) {
-            Ok(s) => { out.push(s.clone()); },
+            Ok(s) => { out.push(s); },
             Err(_) => { out.push(""); },
         };
         i = i + 1;
