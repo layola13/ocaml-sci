@@ -59,7 +59,19 @@ export function createThinHost(pc, app) {
       o.e.addComponent('render', { type: MESH[i32(kind)], material: o.mat });
       return 0n;
     },
-    pc_addComponent_light: ([h, kind]) => { get(h).e.addComponent('light', { type: LIGHT[i32(kind)] }); return 0n; },
+    pc_addComponent_light: ([h, kind]) => {
+      if (i32(kind) === 3) {
+        fetch('/assets/json/area-light-luts.json').then(r => r.json()).then(luts => {
+          app.setAreaLightLuts(luts.LTC_MAT_1, luts.LTC_MAT_2);
+          app.scene.lighting.areaLightsEnabled = true;
+          app.scene.lighting.areaLightDiskEnabled = false;
+          app.scene.lighting.areaLightSphereEnabled = false;
+          app.scene.lighting.shadowsEnabled = false;
+        });
+        get(h).e.addComponent('light', { type: 'omni', shape: pc.LIGHTSHAPE_RECT, falloffMode: pc.LIGHTFALLOFF_INVERSESQUARED });
+      } else get(h).e.addComponent('light', { type: LIGHT[i32(kind)] });
+      return 0n;
+    },
     pc_addComponent_camera: ([h]) => { get(h).e.addComponent('camera'); return 0n; },
     pc_set: ([h, prop, v]) => { setProp(pc, app, get(h), i32(prop), f64(v)); return 0n; },
     pc_set3: ([h, prop, x, y, z]) => { setProp3(pc, app, get(h), i32(prop), f64(x), f64(y), f64(z)); return 0n; },

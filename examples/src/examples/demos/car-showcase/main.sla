@@ -70,10 +70,11 @@ fn rt_cos(x: f64) -> f64 {
 
 fn strip(root: i32, x: f64) {
     let light: i32 = pc_new_Entity();
-    pc_addComponent_light(light, 1);
+    pc_addComponent_light(light, 3);
     pc_set(light, 21, 30.0);
     pc_set(light, 22, 12.0);
     pc_setLocalPosition(light, x, 4.9, 0.0);
+    pc_setLocalScale(light, 0.07, 1.0, 11.0);
     pc_addChild(root, light);
 }
 fn init() -> i32 {
