@@ -530,6 +530,10 @@ use std::collections::HashMap;
                 || n == "sa_sqlite_run"
                 || n == "sa_sqlite_read"
                 || n == "sa_sqlite_close"
+                || n == "sa_fetch_start"
+                || n == "sa_fetch_read"
+                || n == "sa_fetch_close"
+                || n == "sa_fetch_status"
                 || n == "sa_http_client_new"
                 || n == "sa_http_client_req_new"
                 || n == "sa_http_client_req_add_header"
@@ -591,6 +595,22 @@ use std::collections::HashMap;
             g.push_str(GLUE_LIBC);
             g.push_str(GLUE_HTTP);
             g.push_str(GLUE_SQLITE);
+            // family-fetch need_fetch gate (BEAR ruling:
+            // fetch transport gated, JSPI shape
+            // unconditional): splice GLUE_FETCH only when
+            // the program imports a sa_fetch_* face, so
+            // glue bytes for non-fetch programs are
+            // unchanged. Threaded form splices no fetch
+            // face (single-form first, disclosed).
+            let mut need_fetch = false;
+            let mut nf: usize = 0;
+            while nf < ctx.imports.len() {
+                if ctx.imports[nf].starts_with("sa_fetch_") {
+                    need_fetch = true;
+                }
+                nf += 1;
+            }
+            if need_fetch { g.push_str(GLUE_FETCH); }
             g.push_str(GLUE_TAIL);
         }
         g

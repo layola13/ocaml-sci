@@ -106,6 +106,17 @@ use std::collections::HashMap;
       + "refusing silent ignore");
     e.code = "SA_JSPI_UNAVAILABLE"; throw e;
   }
+  // Fetch cut: single-form first (BEAR ruling); the
+  // threaded form splices no GLUE_FETCH face and refuses
+  // options.fetchTransport loudly, disclosed -- a guest
+  // sa_fetch_* import there is missing-host loud (and
+  // the JSPI coupling above already refuses parking).
+  if (options.fetchTransport !== undefined) {
+    const e = new Error("sa-wasm: fetch transport not "
+      + "available on the threaded form yet "
+      + "(single-form first); refusing silent ignore");
+    e.code = "SA_FETCH_UNAVAILABLE"; throw e;
+  }
   const saThreadMemory = new WebAssembly.Memory({
     initial: saInitialPages, maximum: 16384,
     shared: true });
@@ -182,8 +193,7 @@ export async function compileSaWasmModule(source) {
 // Fetch coupling (BEAR ruling): a program importing
 // sa_fetch_start/sa_fetch_read must list both in
 // options.jspi externs, validated at instantiate --
-// the fetch faces land in the next cut, but the bad
-// shape is already loud here, never in the guest.
+// the bad shape is loud here, never in the guest.
 export function jspiSupport() {
   const suspending = typeof WebAssembly !== "undefined"
     && typeof WebAssembly.Suspending === "function";

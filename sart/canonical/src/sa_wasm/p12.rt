@@ -940,6 +940,19 @@ pub const GLUE_TAIL: &str = r#"  const jspiNames = saJspiPlan(options);
       return sqliteG7.opfsFlush(path, options);
     },
     sqliteInfo() { return sqliteG7.info(); },
+    // Fetch transport four names; GLUE_FETCH is
+    // need_fetch-gated, so a program with no sa_fetch_*
+    // import has no transport face and this is loud,
+    // never a fake empty transport.
+    fetchTransport() {
+      if (typeof saFetchTransport === "undefined") {
+        const e = new Error("sa-wasm: fetch transport "
+          + "face not spliced (program imports no "
+          + "sa_fetch_* extern)");
+        e.code = "SA_FETCH_UNAVAILABLE"; throw e;
+      }
+      return saFetchTransport;
+    },
     // JSPI parking shape; see jspiSupport/saJspiPlan.
     jspiSupport() { return jspiSupport(); },
     jspiExterns() { return jspiNames ? [...jspiNames] : []; },
