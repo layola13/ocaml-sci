@@ -515,6 +515,8 @@ use std::collections::HashMap;
                 || n == "sa_string_concat"
                 || n == "fd_open" || n == "fd_read"
                 || n == "fd_close"
+                || n == "sa_fd_write"
+                || n == "sa_last_errno"
                 || n == "sa_chan_select"
                 || n == "sa_sync_waitgroup_new"
                 || n == "sa_sync_waitgroup_add"
@@ -610,6 +612,7 @@ use std::collections::HashMap;
             g.push_str(GLUE_LIBC);
             g.push_str(GLUE_HTTP);
             g.push_str(GLUE_SQLITE);
+            g.push_str(GLUE_FDWRITE);
             // family-fetch need_fetch gate (BEAR ruling:
             // fetch transport gated, JSPI shape
             // unconditional): splice GLUE_FETCH only when
