@@ -4395,9 +4395,14 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     } else {
         out
     };
-    if ej_ws_compact_enabled() {
-        Ok(ej_ws_compact(&renamed))
+    let compacted = if ej_ws_compact_enabled() {
+        ej_ws_compact(&renamed)
     } else {
-        Ok(renamed)
+        renamed
+    };
+    if ej_scope_rename_enabled() {
+        Ok(ej_scope_rename(&compacted))
+    } else {
+        Ok(compacted)
     }
 }
