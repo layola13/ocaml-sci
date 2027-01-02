@@ -2,9 +2,18 @@
 use super::*;
 use sa_base::{sa_types, syntax};
 
+// port6 (sunny-sart-js) size pass: compact program codegen.
+// SA_JS_COMPACT=0 restores the prior emission verbatim.
+pub fn ej_compact() -> bool {
+    match std::env::var("SA_JS_COMPACT") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
 pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
            b: &syntax::Body,
-           labels: &Vec<(String, i64)>)
+           labels: &Vec<(String, i64)>, compact: bool)
     -> Result<String, String> {
     use sa_base::syntax::Body::*;
     let pc_of = |l: &str| -> String {
@@ -79,7 +88,8 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
                 bytes, ej_ty_signed(t), opc,
                 ej_value(ctx, value))
         }
-        Fence(_) => String::from(sa_base::__INTERN_2355),
+        Fence(_) => if compact { String::new() }
+            else { String::from(sa_base::__INTERN_2355) },
         Borrow { dst, src, mut_: _ } => format!(
             "{} = {};\n", ej_reg(dst),
             match ej_lookup(&ctx.const_off, src) {
@@ -87,7 +97,8 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
                 None => ej_reg(src),
             }),
         Move_inst(_) | Release(_) | Transfer { .. } =>
-            String::from(sa_base::__INTERN_2355),
+            if compact { String::new() }
+            else { String::from(sa_base::__INTERN_2355) },
         Assign { dst, src } => format!(
             "{} = {};\n", ej_reg(dst), ej_value(ctx, src)),
         Op { dst, op, a, b, c, target_ty: target_ty_code } => { let target_ty_owned = sa_base::syntax::prim_ty_of_code(*target_ty_code); let target_ty = &target_ty_owned;
@@ -220,12 +231,30 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
             }
         }
         Jmp(l) => format!("{}\n", pc_of(l)),
-        Br { cond, then_label, else_label } => format!(
-            "if ({}) {{ {} }} else {{ {} }}\n",
-            ej_reg(cond), pc_of(then_label), pc_of(else_label)),
-        Br_null { reg, null_label, notnull_label } => format!(
-            "if (!{}) {{ {} }} else {{ {} }}\n",
-            ej_reg(reg), pc_of(null_label), pc_of(notnull_label)),
+        Br { cond, then_label, else_label } => {
+            let t = ej_lookup(labels, then_label);
+            let e = ej_lookup(labels, else_label);
+            if compact && t.is_some() && e.is_some() {
+                format!("pc={}?{}:{};break;\n",
+                    ej_reg(cond), t.unwrap(), e.unwrap())
+            } else {
+                format!("if ({}) {{ {} }} else {{ {} }}\n",
+                    ej_reg(cond), pc_of(then_label),
+                    pc_of(else_label))
+            }
+        }
+        Br_null { reg, null_label, notnull_label } => {
+            let t = ej_lookup(labels, null_label);
+            let e = ej_lookup(labels, notnull_label);
+            if compact && t.is_some() && e.is_some() {
+                format!("pc=!{}?{}:{};break;\n",
+                    ej_reg(reg), t.unwrap(), e.unwrap())
+            } else {
+                format!("if (!{}) {{ {} }} else {{ {} }}\n",
+                    ej_reg(reg), pc_of(null_label),
+                    pc_of(notnull_label))
+            }
+        }
         Call { dst, func, args } => {
             let (call, fallible, is_void) =
                 ej_call_expr(ctx, m, func, args)?;
@@ -328,7 +357,8 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
         Assume_cap { .. } | Assert_cap { .. }
         | Register_contract { .. } | Assume_pred { .. }
         | Handle_fails { .. } =>
-            String::from(sa_base::__INTERN_2355),
+            if compact { String::new() }
+            else { String::from(sa_base::__INTERN_2355) },
         Memcpy { dst, src, n } => format!(
             "sa_dmemcpy({}, {}, {});\n",
             ej_value(ctx, dst), ej_value(ctx, src), ej_value(ctx, n)),
@@ -342,13 +372,15 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
         Rdtsc(dst) => format!(
             "{} = Math.floor(performance.now() * 1000000);\n",
             ej_reg(dst)),
-        Label(_) => String::from(sa_base::__INTERN_2355),
+        Label(_) => if compact { String::new() }
+            else { String::from(sa_base::__INTERN_2355) },
         Va_op { what, operands: _ } => return Err(format!(
             "emit_js core: unsupported va op {}", what)),
         Native(what) => {
             if what.contains("asm sideeffect \"\"")
                 || what.contains("asm sideeffect \"nop\"") {
-                String::from(sa_base::__INTERN_2355)
+                if compact { String::new() }
+                else { String::from(sa_base::__INTERN_2355) }
             } else {
                 return Err(format!(
                     "emit_js core: unsupported native {}", what));
@@ -453,42 +485,87 @@ pub fn ej_emit_function(ctx0: &EjCtx, m: &syntax::Module,
         params.push_str(&ej_reg(&s.params[i].pname));
         i += 1;
     }
-    let mut out = format!("function {}({}) {{\n",
-        ej_fn_name(&s.fname), params);
-    i = 0;
-    while i < s.params.len() {
-        out.push_str(&format!("let {}__status = 0;\n",
-            ej_reg(&s.params[i].pname)));
-        i += 1;
-    }
+    let compact = ej_compact();
     let regs = ej_collect_regs(m, lo, hi, s);
-    i = 0;
-    while i < regs.len() {
-        out.push_str(&format!("let {} = 0, {}__status = 0;\n",
-            regs[i], regs[i]));
-        i += 1;
-    }
-    out.push_str("let pc = 0;\nfor (;;) { switch (pc) {\n");
+    // Body first: compact mode declares __status vars only
+    // when the emitted body references them (fallible paths);
+    // otherwise the decls are dead (connect: 140k lines).
+    let mut body = String::new();
     let mut bi: usize = 0;
     while bi < blocks.len() {
-        out.push_str(&format!("case {}: {{\n", bi));
+        body.push_str(&format!("case {}: {{\n", bi));
         let mut j: usize = 0;
         while j < blocks[bi].len() {
             let ii = blocks[bi][j];
-            out.push_str(&ej_inst(ctx, m, s,
-                &m.insts[ii as usize].body, &labels)?);
+            body.push_str(&ej_inst(ctx, m, s,
+                &m.insts[ii as usize].body, &labels, compact)?);
             j += 1;
         }
         if bi + 1 < blocks.len() {
-            out.push_str(&format!("pc = {}; break;\n", bi + 1));
+            // Compact: fall through to the next case instead
+            // of pc = next; break; (same dispatch target).
+            if !compact {
+                body.push_str(&format!("pc = {}; break;\n",
+                    bi + 1));
+            }
         } else if s.return_fallible {
-            out.push_str("return [0, 0];\n");
+            body.push_str("return [0, 0];\n");
         } else {
-            out.push_str("return 0;\n");
+            body.push_str("return 0;\n");
         }
-        out.push_str(sa_base::__INTERN_2402);
+        body.push_str(sa_base::__INTERN_2402);
         bi += 1;
     }
+    let mut out = format!("function {}({}) {{\n",
+        ej_fn_name(&s.fname), params);
+    if compact {
+        let need_status = body.contains("__status");
+        let mut decl = String::from("let ");
+        let mut first = true;
+        i = 0;
+        while i < regs.len() {
+            if !first { decl.push_str(","); }
+            first = false;
+            decl.push_str(&format!("{}=0", regs[i]));
+            i += 1;
+        }
+        if need_status {
+            i = 0;
+            while i < s.params.len() {
+                if !first { decl.push_str(","); }
+                first = false;
+                decl.push_str(&format!("{}__status=0",
+                    ej_reg(&s.params[i].pname)));
+                i += 1;
+            }
+            i = 0;
+            while i < regs.len() {
+                if !first { decl.push_str(","); }
+                first = false;
+                decl.push_str(&format!("{}__status=0", regs[i]));
+                i += 1;
+            }
+        }
+        if !first { decl.push_str(","); }
+        decl.push_str("pc=0;\nfor (;;) { switch (pc) {\n");
+        out.push_str(&decl);
+    } else {
+        i = 0;
+        while i < s.params.len() {
+            out.push_str(&format!("let {}__status = 0;\n",
+                ej_reg(&s.params[i].pname)));
+            i += 1;
+        }
+        i = 0;
+        while i < regs.len() {
+            out.push_str(&format!(
+                "let {} = 0, {}__status = 0;\n",
+                regs[i], regs[i]));
+            i += 1;
+        }
+        out.push_str("let pc = 0;\nfor (;;) { switch (pc) {\n");
+    }
+    out.push_str(&body);
     out.push_str("default: sa_panic(105n);\n} }\n}\n");
     Ok(out)
 }
