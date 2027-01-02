@@ -376,10 +376,22 @@ use std::collections::HashMap;
         pub err: String,
         // round20 line5: Release provenance roots
         pub roots: HashMap<String, bool>,
+        // emit-width: source prim width per reg (0=unknown)
+        pub reg_bits: HashMap<String, i64>,
     }
 
     pub fn reg_type(f: &Fctx, name: &str) -> u8 {
         match f.reg_ty.get(name) { Some(&t) => t, None => TY_I64 }
+    }
+
+    pub fn src_bits(f: &Fctx, a: &Value) -> i64 {
+        match a {
+            Value::Reg(n__id) => {
+                let n = sa_base::syntax::name_str(*n__id);
+                match f.reg_bits.get(n) { Some(&b) => b, None => 0 }
+            }
+            _ => 0,
+        }
     }
 
     pub fn add_local(f: &mut Fctx, name: &str, ty: u8) -> i64 {
@@ -554,6 +566,7 @@ use std::collections::HashMap;
             _ => { out.push(0x29); memarg(out, offset);
                    set_dst(f, out, dst, TY_I64); }
         }
+        f.reg_bits.insert(String::from(dst), prim_type_bits(ty));
     }
 
     pub fn emit_store(ctx: &Ctx, f: &mut Fctx, out: &mut Vec<u8>,
@@ -616,18 +629,33 @@ use std::collections::HashMap;
                 emit_value(ctx, f, out, a, TY_I64);
                 let bits = match target_ty {
                     Some(t) => prim_type_bits(t), None => 64 };
-                // trunc to a signed narrow target sign-extends
-                // (oracle/emit_c: trunc 511 as i8 == -1, seq215;
-                // round17: mask-only gave 255). sext likewise.
-                // i64.extend8/16/32_s = 0xc2/0xc3/0xc4 (was
-                // i32 forms 0xc0/0xc1 on an i64 stack value).
+                let sbits = src_bits(f, a);
                 let signed = match target_ty {
                     Some(PrimType::I8) | Some(PrimType::I16)
                     | Some(PrimType::I32) => true,
                     _ => false,
                 };
-                if op == OpKind::Op_sext
-                    || (op == OpKind::Op_trunc && signed) {
+                if op == OpKind::Op_zext {
+                    // emit-width: zero-extend from SOURCE width
+                    // (338 i32, 383 i8 load, 384 i16 load); unknown
+                    // source keeps target-mask behaviour.
+                    let mb = if sbits > 0 && sbits < 64 { sbits }
+                        else if bits > 0 && bits < 64 { bits } else { 0 };
+                    if mb > 0 {
+                        out.push(0x42);
+                        sleb(out, (1i64 << mb) - 1);
+                        out.push(0x83);
+                    }
+                } else if op == OpKind::Op_sext {
+                    let eb = if sbits > 0 && sbits < 64 { sbits }
+                        else { bits };
+                    match eb {
+                        8 => out.push(0xc2),
+                        16 => out.push(0xc3),
+                        32 => out.push(0xc4),
+                        _ => {}
+                    }
+                } else if signed {
                     match bits {
                         8 => out.push(0xc2),
                         16 => out.push(0xc3),
@@ -639,15 +667,26 @@ use std::collections::HashMap;
                     sleb(out, (1i64 << bits) - 1);
                     out.push(0x83);
                 }
+                f.reg_bits.insert(String::from(dst), bits);
                 set_dst(f, out, dst, TY_I64);
             }
             OpKind::Op_sitofp => {
                 emit_value(ctx, f, out, a, TY_I64);
-                out.push(0xb9); set_dst(f, out, dst, TY_F64);
+                out.push(0xb9);
+                if target_ty == Some(PrimType::F32) {
+                    out.push(0xb6); out.push(0xbb);
+                    f.reg_bits.insert(String::from(dst), 32);
+                }
+                set_dst(f, out, dst, TY_F64);
             }
             OpKind::Op_uitofp => {
                 emit_value(ctx, f, out, a, TY_I64);
-                out.push(0xba); set_dst(f, out, dst, TY_F64);
+                out.push(0xba);
+                if target_ty == Some(PrimType::F32) {
+                    out.push(0xb6); out.push(0xbb);
+                    f.reg_bits.insert(String::from(dst), 32);
+                }
+                set_dst(f, out, dst, TY_F64);
             }
             OpKind::Op_fptosi => {
                 emit_value(ctx, f, out, a, TY_F64);
@@ -664,17 +703,75 @@ use std::collections::HashMap;
                 set_dst(f, out, dst, TY_F64);
             }
             OpKind::Op_bitcast => {
-                // direction by source reg type; imm = int bits
+                // emit-width: direction by TARGET prim type when
+                // known (343 int->int, 402 i32->f32, 400 f32->i32);
+                // unknown target keeps reg-type direction.
                 let from = match a {
                     Value::Reg(n__id) => { let n = sa_base::syntax::name_str(*n__id); reg_type(f, n) },
                     Value::Float_lit(_) => TY_F64,
                     _ => TY_I64,
                 };
-                emit_value(ctx, f, out, a, from);
-                if from == TY_F64 {
-                    out.push(0xbd); set_dst(f, out, dst, TY_I64);
-                } else {
-                    out.push(0xbf); set_dst(f, out, dst, TY_F64);
+                let sbits = src_bits(f, a);
+                match target_ty {
+                    Some(PrimType::F32) => {
+                        emit_value(ctx, f, out, a, TY_I64);
+                        out.push(0xa7); // i32.wrap
+                        out.push(0xbe); // f32.reinterpret_i32
+                        out.push(0xbb); // f32.promote_f64
+                        f.reg_bits.insert(String::from(dst), 32);
+                        set_dst(f, out, dst, TY_F64);
+                    }
+                    Some(PrimType::F64) => {
+                        emit_value(ctx, f, out, a, TY_I64);
+                        out.push(0xbf);
+                        f.reg_bits.insert(String::from(dst), 64);
+                        set_dst(f, out, dst, TY_F64);
+                    }
+                    Some(tt) => {
+                        let bits = prim_type_bits(tt);
+                        if from == TY_F64 {
+                            emit_value(ctx, f, out, a, TY_F64);
+                            if sbits == 32 || bits == 32 {
+                                out.push(0xb6); // demote f32
+                                out.push(0xbc); // i32.reinterpret_f32
+                                if tt == PrimType::U32 {
+                                    out.push(0xad);
+                                } else {
+                                    out.push(0xac);
+                                }
+                            } else {
+                                out.push(0xbd);
+                            }
+                        } else {
+                            emit_value(ctx, f, out, a, TY_I64);
+                            if bits > 0 && bits < 64 {
+                                if tt == PrimType::I8
+                                    || tt == PrimType::I16
+                                    || tt == PrimType::I32 {
+                                    match bits {
+                                        8 => out.push(0xc2),
+                                        16 => out.push(0xc3),
+                                        32 => out.push(0xc4),
+                                        _ => {}
+                                    }
+                                } else {
+                                    out.push(0x42);
+                                    sleb(out, (1i64 << bits) - 1);
+                                    out.push(0x83);
+                                }
+                            }
+                        }
+                        f.reg_bits.insert(String::from(dst), bits);
+                        set_dst(f, out, dst, TY_I64);
+                    }
+                    None => {
+                        emit_value(ctx, f, out, a, from);
+                        if from == TY_F64 {
+                            out.push(0xbd); set_dst(f, out, dst, TY_I64);
+                        } else {
+                            out.push(0xbf); set_dst(f, out, dst, TY_F64);
+                        }
+                    }
                 }
             }
             OpKind::Op_ctsel | OpKind::Op_ctsel_mask => {
