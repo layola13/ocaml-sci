@@ -3,10 +3,18 @@
 // playcanvas/engine examples/src/examples/demos/car-showcase
 use pc;
 use orbit;
+fn strip(root: i32, x: f64) {
+    let light: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_light(light, 1); }
+    unsafe { pc_set(light, 21, 30.0); }
+    unsafe { pc_set(light, 22, 12.0); }
+    unsafe { pc_setLocalPosition(light, x, 4.9, 0.0); }
+    unsafe { pc_addChild(root, light); }
+}
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_app_root() };
     unsafe { pc_scene_envAtlas(26, 1.0); }
-    unsafe { pc_set(root, 44, 2.0); }
+    unsafe { pc_set(root, 44, 2.6); }
     let room: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_load_model(room, 25); }
     unsafe { pc_addChild(root, room); }
@@ -14,17 +22,14 @@ pub fn init() -> i32 {
     unsafe { pc_load_model(car, 24); }
     unsafe { pc_setLocalPosition(car, 0.0, 0.12, 0.0); }
     unsafe { pc_addChild(root, car); }
-    let light: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_addComponent_light(light, 0); }
-    unsafe { pc_setLocalEulerAngles(light, 45.0, 30.0, 0.0); }
-    unsafe { pc_addChild(root, light); }
+    strip(root, 0.0 - 5.6); strip(root, 0.0 - 1.7); strip(root, 1.7); strip(root, 5.6);
     let camera: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_addComponent_camera(camera); }
-    unsafe { pc_setLocalPosition(camera, 4.0, 1.5, 5.0); }
+    unsafe { pc_setLocalPosition(camera, 5.2, 2.75, 5.0); }
     unsafe { pc_addChild(root, camera); }
-    *ORBIT_YAW.lock().unwrap() = 38.66;
-    *ORBIT_PITCH.lock().unwrap() = 8.88;
-    orbit_init(camera, 0.0, 0.5, 0.0, 6.48);
+    *ORBIT_YAW.lock().unwrap() = 46.1;
+    *ORBIT_PITCH.lock().unwrap() = 16.5;
+    orbit_init(camera, 0.0, 0.6, 0.15, 7.55);
     return 0;
 }
 pub fn tick(dt_micros: i32) -> i32 { orbit_tick(); return 1; }
