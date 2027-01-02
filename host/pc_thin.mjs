@@ -1,12 +1,6 @@
 // thin_js: BOTTOM-LEVEL ENGINE LINK ONLY. No demo logic here.
-// Every extern is one direct PlayCanvas API call; all decisions,
-// loops, math, curves, matrices and state live in rt.
-// Remaining JS is only what cannot cross the extern boundary:
-// async asset loading, pc object construction (Curve/VertexBuffer/
-// CameraFrame/state-graph), and id tables for string-valued fields.
 export const MESH = ['box','sphere','plane','capsule','cylinder','cone','torus'];
 export const LIGHT = ['directional','point','spot'];
-// asset id table: rt passes id, host resolves URL (relative to site root)
 export const ASSET = [
   'assets/models/statue.glb',        // 0
   'assets/textures/clouds.jpg', // 1
@@ -38,29 +32,22 @@ export const ASSET = [
   'assets/textures/spark.png', // 27
   'assets/cubemaps/studio-env-atlas.png', // 28
 ];
-// prop ids for pc_set / pc_set3 (component property, f64 / vec3)
 export const PROP = {
-  // material
   diffuse: 1, emissive: 2, specular: 3, opacity: 4, metalness: 5,
   glossiness: 6, emissiveIntensity: 7, useMetalness: 8, blendType: 9,
   cull: 10, depthWrite: 11, depthTest: 12, alphaTest: 13,
   roughness: 14, clearcoat: 15, clearcoatGlossiness: 16,
   anisotropy: 17, transmission: 18, ior: 19,
-  // light
   lightColor: 20, lightIntensity: 21, lightRange: 22,
   innerCone: 23, outerCone: 24, castShadows: 25, shadowDistance: 26,
-  // camera
   fov: 30, nearClip: 31, farClip: 32, clearColor: 33,
-  // scene / app
   fogDensity: 40, fogColor: 41, ambientLight: 42, exposure: 43,
   skyboxIntensity: 44, gamma: 45, toneMapping: 46,
   fogType: 47, fogStart: 48, fogEnd: 49,
-  // entity
   enabled: 50, useLighting: 51,
 };
 const f64 = bits => { const b = new ArrayBuffer(8); new DataView(b).setBigUint64(0, BigInt.asUintN(64, bits), true); return new DataView(b).getFloat64(0, true); };
 const i32 = v => Number(BigInt.asIntN(32, v));
-
 export function createThinHost(pc, app) {
   const objs = [null];
   const input = { dx: 0, dy: 0, wheel: 0 };
@@ -99,7 +86,6 @@ export function createThinHost(pc, app) {
       return 0n;
     },
     pc_lookAt: ([h, x, y, z]) => { get(h).e.lookAt(f64(x), f64(y), f64(z)); return 0n; },
-    // load glb scene, enable its lights, cycle its cameras from rt tick
     pc_load_scene: ([h, id]) => {
       const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
       const asset = new pc.Asset(url, 'container', { url: '/' + url });
@@ -139,7 +125,6 @@ export function createThinHost(pc, app) {
       });
       return 0n;
     },
-    // CameraFrame post chain: path-id table, rt drives numbers
     pc_frame_set: ([h, path, v]) => {
       const e = get(h).e;
       if (!e._frame) { e._frame = new pc.CameraFrame(app, e.camera); }
@@ -181,7 +166,6 @@ export function createThinHost(pc, app) {
       e._frame.update();
       return 0n;
     },
-    // anim component link: rt supplies model + clip assets + blend
     pc_anim_model: ([h, id]) => {
       const url = ASSET[i32(id)]; if (!url) return -3n;
       const asset = new pc.Asset(url, 'container', { url: '/' + url });
@@ -225,7 +209,6 @@ export function createThinHost(pc, app) {
       if (e && e.anim) e.anim.setFloat('blend', f64(v));
       return 0n;
     },
-    // bind mesh asset to entity (auto-create render), then material
     pc_bind_mesh_asset: ([h, id]) => {
       const url = ASSET[i32(id)]; if (!url) return -3n;
       const o = get(h); if (!o || !o.e) return -5n;
@@ -239,11 +222,9 @@ export function createThinHost(pc, app) {
       app.assets.load(asset);
       return 0n;
     },
-    // input link only: accumulated mouse drag / wheel, consumed by rt
     pc_mouse_dx: () => { const v = input.dx; input.dx = 0; return BigInt(v); },
     pc_mouse_dy: () => { const v = input.dy; input.dy = 0; return BigInt(v); },
     pc_wheel: () => { const v = input.wheel; input.wheel = 0; return BigInt(v); },
-    // particlesystem component link: rt supplies every curve point
     pc_add_particles: ([h, id]) => {
       const url = ASSET[i32(id)]; if (!url) return -3n;
       const asset = new pc.Asset(url, 'texture', { url: '/' + url });
@@ -270,7 +251,6 @@ export function createThinHost(pc, app) {
       o.e.addComponent('particlesystem', opts);
       return 0n;
     },
-    // instancing link: rt supplies every instance TRS
     pc_instance_begin: ([h, count]) => { get(h).inst = new Float32Array(i32(count) * 16); return 0n; },
     pc_instance_set: ([h, i, x, y, z, ex, ey, ez, sx, sy, sz]) => {
       const m = new pc.Mat4();
@@ -287,7 +267,6 @@ export function createThinHost(pc, app) {
       o.e.render.meshInstances[0].setInstancing(vb);
       return 0n;
     },
-    // generic Geometry assembly: rt supplies every vertex/index
     pc_geo_vertex: ([h, x, y, z, nx, ny, nz, r, g, b]) => {
       const o = get(h); o.geo = o.geo || { p: [], n: [], c: [], i: [] };
       o.geo.p.push(f64(x), f64(y), f64(z));
@@ -308,7 +287,6 @@ export function createThinHost(pc, app) {
       return 0n;
     },
     pc_log: ([v]) => { console.log('[rt]', i32(v)); return 0n; },
-    // load glb container asset, instantiate under entity h
     pc_load_model: ([h, id]) => {
       const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
       const asset = new pc.Asset(url, 'container', { url: '/' + url });
@@ -317,7 +295,6 @@ export function createThinHost(pc, app) {
       app.assets.load(asset);
       return 0n;
     },
-    // load texture asset, set as material diffuseMap
     pc_material_diffuseMap: ([h, id]) => {
       const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
       const asset = new pc.Asset(url, 'texture', { url: '/' + url });
@@ -332,7 +309,6 @@ export function createThinHost(pc, app) {
       if (o.e.render) for (const mi of o.e.render.meshInstances) mi.material = m;
       return 0n;
     },
-    // slot: 0 diffuse 1 normal 2 metalness 3 gloss 4 emissive 5 ao 6 opacity
     pc_set_map: ([h, slot, id]) => {
       const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
       const key = ['diffuseMap','normalMap','metalnessMap','glossMap','emissiveMap','aoMap','opacityMap'][i32(slot)];
@@ -354,61 +330,35 @@ export function createThinHost(pc, app) {
   };
   return host;
 }
+const MAT = {4:'opacity',5:'metalness',6:'glossiness',7:'emissiveIntensity',8:'useMetalness',9:'blendType',10:'cull',11:'depthWrite',12:'depthTest',13:'alphaTest',15:'clearCoat',16:'clearCoatGlossiness',17:'anisotropy',18:'refraction',19:'refractionIndex',51:'useLighting'};
+const MAT3 = {1:'diffuse',2:'emissive',3:'specular'};
 function setProp(pc, app, o, prop, v) {
-  const m = o && o.mat, e = o && o.e;
-  switch (prop) {
-    case PROP.opacity: m.opacity = v; m.update(); break;
-    case PROP.metalness: m.metalness = v; m.update(); break;
-    case PROP.glossiness: m.glossiness = v; m.update(); break;
-    case PROP.emissiveIntensity: m.emissiveIntensity = v; m.update(); break;
-    case PROP.useMetalness: m.useMetalness = !!v; m.update(); break;
-    case PROP.blendType: m.blendType = v; m.update(); break;
-    case PROP.cull: m.cull = v; m.update(); break;
-    case PROP.depthWrite: m.depthWrite = !!v; m.update(); break;
-    case PROP.depthTest: m.depthTest = !!v; m.update(); break;
-    case PROP.alphaTest: m.alphaTest = v; m.update(); break;
-    case PROP.roughness: m.glossiness = 1 - v; m.update(); break;
-    case PROP.clearcoat: m.clearCoat = v; m.update(); break;
-    case PROP.clearcoatGlossiness: m.clearCoatGlossiness = v; m.update(); break;
-    case PROP.anisotropy: m.anisotropy = v; m.update(); break;
-    case PROP.transmission: m.refraction = v; m.update(); break;
-    case PROP.ior: m.refractionIndex = v; m.update(); break;
-    case PROP.lightIntensity: e.light.intensity = v; break;
-    case PROP.lightRange: e.light.range = v; break;
-    case PROP.innerCone: e.light.innerConeAngle = v; break;
-    case PROP.outerCone: e.light.outerConeAngle = v; break;
-    case PROP.castShadows: e.light.castShadows = !!v; break;
-    case PROP.shadowDistance: e.light.shadowDistance = v; break;
-    case PROP.fov: e.camera.fov = v; break;
-    case PROP.nearClip: e.camera.nearClip = v; break;
-    case PROP.farClip: e.camera.farClip = v; break;
-    case PROP.fogDensity: app.scene.fog.density = v; break;
-    case PROP.fogType: app.scene.fog.type = ['none','linear','exp','exp2'][v] || 'none'; break;
-    case PROP.fogStart: app.scene.fog.start = v; break;
-    case PROP.fogEnd: app.scene.fog.end = v; break;
-    case PROP.exposure: app.scene.exposure = v; break;
-    case PROP.skyboxIntensity: app.scene.skyboxIntensity = v; break;
-    case PROP.gamma: app.scene.gammaCorrection = v; break;
-    case PROP.toneMapping: app.scene.toneMapping = v; break;
-    case PROP.useLighting: m.useLighting = !!v; m.update(); break;
-    case PROP.enabled: e.enabled = !!v; break;
-    default: throw new Error('pc-thin: unknown prop ' + prop);
-  }
+  const m = o.mat, e = o.e;
+  if (MAT[prop]) { m[MAT[prop]] = [8,11,12,51].includes(prop) ? !!v : v; m.update(); return; }
+  if (prop === 14) { m.glossiness = 1 - v; m.update(); return; }
+  const L = {21:'intensity',22:'range',23:'innerConeAngle',24:'outerConeAngle',25:'castShadows',26:'shadowDistance'};
+  if (L[prop]) { e.light[L[prop]] = prop === 25 ? !!v : v; return; }
+  const C = {30:'fov',31:'nearClip',32:'farClip'};
+  if (C[prop]) { e.camera[C[prop]] = v; return; }
+  if (prop === 40) app.scene.fog.density = v;
+  else if (prop === 47) app.scene.fog.type = ['none','linear','exp','exp2'][v] || 'none';
+  else if (prop === 48) app.scene.fog.start = v;
+  else if (prop === 49) app.scene.fog.end = v;
+  else if (prop === 43) app.scene.exposure = v;
+  else if (prop === 44) app.scene.skyboxIntensity = v;
+  else if (prop === 45) app.scene.gammaCorrection = v;
+  else if (prop === 46) app.scene.toneMapping = v;
+  else if (prop === 50) e.enabled = !!v;
+  else throw new Error('pc-thin: unknown prop ' + prop);
 }
 function setProp3(pc, app, o, prop, x, y, z) {
-  const m = o && o.mat, e = o && o.e;
-  switch (prop) {
-    case PROP.diffuse: m.diffuse.set(x, y, z); m.update(); break;
-    case PROP.emissive: m.emissive.set(x, y, z); m.update(); break;
-    case PROP.specular: m.specular.set(x, y, z); m.update(); break;
-    case PROP.lightColor: e.light.color.set(x, y, z); break;
-    case PROP.clearColor: e.camera.clearColor.set(x, y, z); break;
-    case PROP.fogColor: app.scene.fog.color.set(x, y, z); break;
-    case PROP.ambientLight: app.scene.ambientLight.set(x, y, z); break;
-    default: throw new Error('pc-thin: unknown prop3 ' + prop);
-  }
+  if (MAT3[prop]) { o.mat[MAT3[prop]].set(x, y, z); o.mat.update(); return; }
+  if (prop === 20) o.e.light.color.set(x, y, z);
+  else if (prop === 33) o.e.camera.clearColor.set(x, y, z);
+  else if (prop === 41) app.scene.fog.color.set(x, y, z);
+  else if (prop === 42) app.scene.ambientLight.set(x, y, z);
+  else throw new Error('pc-thin: unknown prop3 ' + prop);
 }
-// Register all host fns on a logic module, create app, drive tick.
 export function runThin(pc, logic, opts = {}) {
   const canvas = opts.canvas || document.createElement('canvas');
   if (!opts.canvas) document.body.append(canvas);
