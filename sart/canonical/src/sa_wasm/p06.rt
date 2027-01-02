@@ -653,7 +653,7 @@ use std::collections::HashMap;
             // free(ptr): r23l7 registry list push (exact
             // size LIFO reuse in malloc) when the header
             // is a live malloc-shaped block (cap>=64, tail
-            // req<=cap-64) and retained<=64MiB; else
+            // req<=cap-8) and retained<=64MiB; else
             // mem_give. Null/interior/double/foreign are
             // no-ops (seq648). locals 1 hdr, 2 cap, 3 req
             uleb(&mut code, 1); uleb(&mut code, 3);
@@ -698,9 +698,9 @@ use std::collections::HashMap;
             code.push(0x52); // ne: untagged (SA alloc block)
             w_get(&mut code, 3);
             w_const(&mut code, 4294967295); code.push(0x83);
-            w_get(&mut code, 2); w_const(&mut code, 64);
+            w_get(&mut code, 2); w_const(&mut code, 8);
             code.push(0x7d);
-            code.push(0x56); // req>cap-64: not malloc-shaped
+            code.push(0x56); // req>cap-8: not malloc-shaped (in-place realloc req can reach cap-8; cap-64 only initial malloc)
             code.push(0x72); // or
             code.push(0x04); code.push(0x40);
             w_get(&mut code, 0);
@@ -801,11 +801,11 @@ use std::collections::HashMap;
             w_get(&mut code, 2); w_set(&mut code, 3);
             code.push(0x05);
             w_get(&mut code, 3);
-            w_get(&mut code, 2); w_const(&mut code, 64);
+            w_get(&mut code, 2); w_const(&mut code, 8);
             code.push(0x7d);
-            code.push(0x56); // req > cap-64: clobbered
+            code.push(0x56); // req > cap-8: clobbered (962: in-place req=64 cap=96 was clamped to cap-64=32, copy halved)
             code.push(0x04); code.push(0x40);
-            w_get(&mut code, 2); w_const(&mut code, 64);
+            w_get(&mut code, 2); w_const(&mut code, 8);
             code.push(0x7d); w_set(&mut code, 3);
             code.push(0x0b);
             code.push(0x0b);
