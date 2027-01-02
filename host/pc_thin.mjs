@@ -1,5 +1,4 @@
 // thin_js: BOTTOM-LEVEL ENGINE LINK ONLY. No demo logic here.
-export const MESH = ['box','sphere','plane','capsule','cylinder','cone','torus'];
 export const LIGHT = ['directional','point','spot'];
 export const ASSET = [
   'assets/models/statue.glb',        // 0
@@ -54,11 +53,13 @@ export function createThinHost(pc, app) {
     pc_setLocalEulerAngles: ([h, x, y, z]) => { get(h).e.setLocalEulerAngles(f64(x), f64(y), f64(z)); return 0n; },
     pc_setLocalScale: ([h, x, y, z]) => { get(h).e.setLocalScale(f64(x), f64(y), f64(z)); return 0n; },
     pc_rotate: ([h, x, y, z]) => { get(h).e.rotate(f64(x), f64(y), f64(z)); return 0n; },
-    pc_addComponent_render: ([h, kind]) => {
-      const o = get(h); o.mat = new pc.StandardMaterial();
-      o.e.addComponent('render', { type: MESH[i32(kind)], material: o.mat });
-      return 0n;
-    },
+    pc_addComponent_render_box: ([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'box', material: o.mat }); return 0n; },
+    pc_addComponent_render_sphere: ([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'sphere', material: o.mat }); return 0n; },
+    pc_addComponent_render_plane: ([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'plane', material: o.mat }); return 0n; },
+    pc_addComponent_render_capsule: ([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'capsule', material: o.mat }); return 0n; },
+    pc_addComponent_render_cylinder: ([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'cylinder', material: o.mat }); return 0n; },
+    pc_addComponent_render_cone: ([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'cone', material: o.mat }); return 0n; },
+    pc_addComponent_render_torus: ([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'torus', material: o.mat }); return 0n; },
     pc_addComponent_light: ([h, kind]) => {
       if (i32(kind) === 3) {
         fetch('/assets/json/area-light-luts.json').then(r => r.json()).then(luts => {

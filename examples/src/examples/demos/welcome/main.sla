@@ -30,7 +30,9 @@ fn rand01() -> f64 {
 fn shape(parent: i32, kind: i32, r: f64, g: f64, b: f64, gloss: f64,
              x: f64, y: f64, z: f64, sx: f64, sy: f64, sz: f64) -> i32 {
     let e: i32 = pc_new_Entity();
-    pc_addComponent_render(e, kind);
+    if kind == 0 { pc_addComponent_render_box(e); }
+    else if kind == 1 { pc_addComponent_render_sphere(e); }
+    else { pc_addComponent_render_plane(e); }
     pc_set3(e, 1, r, g, b);
     pc_set(e, 6, gloss);
     pc_set(e, 8, 1.0);
@@ -57,7 +59,7 @@ fn init() -> i32 {
     CUBE = pc_new_Entity();
     pc_addChild(root, CUBE);
     BODY = pc_new_Entity();
-    pc_addComponent_render(BODY, 0);
+    pc_addComponent_render_box(BODY);
     pc_set3(BODY, 1, 1.0, 0.55, 0.2);
     pc_set(BODY, 6, 0.75);
     pc_set(BODY, 15, 0.6);
@@ -88,7 +90,7 @@ fn init() -> i32 {
     shape(body, 1, 1.0, 0.435, 0.49, 0.4, 0.0 - 0.3, 0.0 - 0.08, 0.495, 0.13, 0.07, 0.02);
     shape(body, 1, 1.0, 0.435, 0.49, 0.4, 0.3, 0.0 - 0.08, 0.495, 0.13, 0.07, 0.02);
     REFL = pc_new_Entity();
-    pc_addComponent_render(REFL, 0);
+    pc_addComponent_render_box(REFL);
     pc_set3(REFL, 1, 1.0, 0.55, 0.2);
     rounded_body(REFL);
     pc_addChild(root, REFL);

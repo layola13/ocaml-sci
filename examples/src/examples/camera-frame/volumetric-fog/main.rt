@@ -75,7 +75,7 @@ pub fn init() -> i32 {
     unsafe { pc_setLocalScale(terrain, 30.0, 30.0, 30.0); }
     unsafe { pc_addChild(root, terrain); }
     let pillar: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_addComponent_render(pillar, 0); }
+    unsafe { pc_addComponent_render_box(pillar); }
     unsafe { pc_set3(pillar, 1, 1.0, 0.5, 0.1); }
     unsafe { pc_setLocalScale(pillar, 10.0, 130.0, 10.0); }
     unsafe { pc_setLocalPosition(pillar, 180.0, 50.0, 110.0); }

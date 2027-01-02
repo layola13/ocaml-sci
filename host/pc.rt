@@ -14,7 +14,13 @@ unsafe extern "C" {
     fn pc_addComponent_camera(h: i32) -> i32;
     fn pc_addChild(p: i32, c: i32) -> i32;
     fn pc_addComponent_light(h: i32, kind: i32) -> i32;
-    fn pc_addComponent_render(h: i32, kind: i32) -> i32;
+    fn pc_addComponent_render_box(h: i32) -> i32;
+    fn pc_addComponent_render_sphere(h: i32) -> i32;
+    fn pc_addComponent_render_plane(h: i32) -> i32;
+    fn pc_addComponent_render_capsule(h: i32) -> i32;
+    fn pc_addComponent_render_cylinder(h: i32) -> i32;
+    fn pc_addComponent_render_cone(h: i32) -> i32;
+    fn pc_addComponent_render_torus(h: i32) -> i32;
     fn pc_anim_setFloat(h: i32, v: f64) -> i32;
     fn pc_camera_count(h: i32) -> i32;
     fn pc_new_Entity() -> i32;

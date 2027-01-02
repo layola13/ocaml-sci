@@ -7,7 +7,7 @@ static mut BOX: i32 = 0;
 fn init() -> i32 {
     let root: i32 = pc_app_root();
     BOX = pc_new_Entity();
-    pc_addComponent_render(BOX, 0);
+    pc_addComponent_render_box(BOX);
     pc_addChild(root, BOX);
     let camera: i32 = pc_new_Entity();
     pc_addComponent_camera(camera);

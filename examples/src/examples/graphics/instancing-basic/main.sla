@@ -79,7 +79,7 @@ fn init() -> i32 {
     pc_setLocalPosition(CAMERA, 0.0, 0.0, 10.0);
     pc_addChild(root, CAMERA);
     let cyl: i32 = pc_new_Entity();
-    pc_addComponent_render(cyl, 4);
+    pc_addComponent_render_cylinder(cyl);
     pc_set(cyl, 6, 0.6);
     pc_set(cyl, 5, 0.7);
     pc_set(cyl, 8, 1.0);

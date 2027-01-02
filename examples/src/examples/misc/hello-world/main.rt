@@ -6,7 +6,7 @@ pub static BOX: Mutex<i32> = Mutex::new(0);
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_app_root() };
     *BOX.lock().unwrap() = unsafe { pc_new_Entity() };
-    unsafe { pc_addComponent_render(*BOX.lock().unwrap(), 0); }
+    unsafe { pc_addComponent_render_box(*BOX.lock().unwrap()); }
     unsafe { pc_addChild(root, *BOX.lock().unwrap()); }
     let camera: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_addComponent_camera(camera); }

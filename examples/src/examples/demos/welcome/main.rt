@@ -29,7 +29,9 @@ pub fn rand01() -> f64 {
 pub fn shape(parent: i32, kind: i32, r: f64, g: f64, b: f64, gloss: f64,
              x: f64, y: f64, z: f64, sx: f64, sy: f64, sz: f64) -> i32 {
     let e: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_addComponent_render(e, kind); }
+    if kind == 0 { unsafe { pc_addComponent_render_box(e); } }
+    else if kind == 1 { unsafe { pc_addComponent_render_sphere(e); } }
+    else { unsafe { pc_addComponent_render_plane(e); } }
     unsafe { pc_set3(e, 1, r, g, b); }
     unsafe { pc_set(e, 6, gloss); }
     unsafe { pc_set(e, 8, 1.0); }
@@ -56,7 +58,7 @@ pub fn init() -> i32 {
     *CUBE.lock().unwrap() = unsafe { pc_new_Entity() };
     unsafe { pc_addChild(root, *CUBE.lock().unwrap()); }
     *BODY.lock().unwrap() = unsafe { pc_new_Entity() };
-    unsafe { pc_addComponent_render(*BODY.lock().unwrap(), 0); }
+    unsafe { pc_addComponent_render_box(*BODY.lock().unwrap()); }
     unsafe { pc_set3(*BODY.lock().unwrap(), 1, 1.0, 0.55, 0.2); }
     unsafe { pc_set(*BODY.lock().unwrap(), 6, 0.75); }
     unsafe { pc_set(*BODY.lock().unwrap(), 15, 0.6); }
@@ -87,7 +89,7 @@ pub fn init() -> i32 {
     shape(body, 1, 1.0, 0.435, 0.49, 0.4, 0.0 - 0.3, 0.0 - 0.08, 0.495, 0.13, 0.07, 0.02);
     shape(body, 1, 1.0, 0.435, 0.49, 0.4, 0.3, 0.0 - 0.08, 0.495, 0.13, 0.07, 0.02);
     *REFL.lock().unwrap() = unsafe { pc_new_Entity() };
-    unsafe { pc_addComponent_render(*REFL.lock().unwrap(), 0); }
+    unsafe { pc_addComponent_render_box(*REFL.lock().unwrap()); }
     unsafe { pc_set3(*REFL.lock().unwrap(), 1, 1.0, 0.55, 0.2); }
     rounded_body(*REFL.lock().unwrap());
     unsafe { pc_addChild(root, *REFL.lock().unwrap()); }
