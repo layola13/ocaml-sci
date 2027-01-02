@@ -114,17 +114,23 @@ pub fn tick(dt_micros: i32) -> i32 {
             let pt: i32 = unsafe { pc_model_material(*ROOM.lock().unwrap(), 2) };
             unsafe { pc_set3(fl, 1, 0.5, 0.5, 0.52); }
             unsafe { pc_set(fl, 5, 0.7); }
+            unsafe { pc_set(fl, 53, 0.0); }
             unsafe { pc_set(fl, 52, 1.3); }
             unsafe { pc_set3(pt, 1, 0.5, 0.5, 0.52); }
             unsafe { pc_set(pt, 5, 0.85); }
+            unsafe { pc_set(pt, 53, 0.0); }
             unsafe { pc_set(pt, 52, 1.3); }
             let wall: i32 = unsafe { pc_model_material(*ROOM.lock().unwrap(), 3) };
+            unsafe { pc_set(wall, 53, 0.0); }
             unsafe { pc_set(wall, 52, 1.3); }
             let ceil: i32 = unsafe { pc_model_material(*ROOM.lock().unwrap(), 4) };
+            unsafe { pc_set(ceil, 53, 0.0); }
             unsafe { pc_set(ceil, 52, 1.3); }
             let panel: i32 = unsafe { pc_model_material(*ROOM.lock().unwrap(), 5) };
+            unsafe { pc_set(panel, 53, 0.0); }
             unsafe { pc_set(panel, 52, 1.95); }
             let stripm: i32 = unsafe { pc_model_material(*ROOM.lock().unwrap(), 6) };
+            unsafe { pc_set(stripm, 53, 0.0); }
             unsafe { pc_set(stripm, 52, 1.3); }
             let hl: i32 = unsafe { pc_model_material(*CAR.lock().unwrap(), 7) };
             unsafe { pc_set(hl, 52, 5.0); }

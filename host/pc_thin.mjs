@@ -375,6 +375,7 @@ function setProp(pc, app, o, prop, v) {
   if (MAT[prop]) { m[MAT[prop]] = [8,11,12,51].includes(prop) ? !!v : v; m.update(); return; }
   if (prop === 14) { m.glossiness = 1 - v; m.update(); return; }
   if (prop === 52) { m.emissiveIntensity *= v; m.update(); return; }
+  if (prop === 53) { m.ambient.set(0,0,0); m.update(); return; }
   const L = {21:'intensity',22:'range',23:'innerConeAngle',24:'outerConeAngle',25:'castShadows',26:'shadowDistance'};
   if (L[prop]) { e.light[L[prop]] = prop === 25 ? !!v : v; return; }
   const C = {30:'fov',31:'nearClip',32:'farClip'};
