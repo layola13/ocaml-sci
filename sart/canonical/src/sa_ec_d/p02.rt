@@ -644,8 +644,430 @@ pub fn ec_weak_stub(s: &syntax::FuncSig) -> String {
     out
 }
 
+// ruili-sart diff28: tracked-types conflict rejection,
+// mirroring OCaml emit_c may-analysis (head b0c908d
+// emit_c.ml env_in/updates_of + consumer checks).
+// Rejection only; emission unchanged.
+pub fn ec_ty_env_get(env: &Vec<(String, Vec<sa_types::PrimType>)>,
+                     reg: &str) -> Option<Vec<sa_types::PrimType>> {
+    let mut i: usize = 0;
+    while i < env.len() {
+        if env[i].0 == reg { return Some(env[i].1.clone()); }
+        i += 1;
+    }
+    None
+}
+
+pub fn ec_ty_env_merge(env: &mut Vec<(String, Vec<sa_types::PrimType>)>,
+                       reg: &str,
+                       tys: &Vec<sa_types::PrimType>) -> bool {
+    // OCaml merge: fold prepend of unseen types.
+    let mut i: usize = 0;
+    while i < env.len() {
+        if env[i].0 == reg {
+            let old_len = env[i].1.len();
+            let mut j: usize = 0;
+            while j < tys.len() {
+                if !env[i].1.contains(&tys[j]) {
+                    env[i].1.insert(0, tys[j]);
+                }
+                j += 1;
+            }
+            return env[i].1.len() != old_len;
+        }
+        i += 1;
+    }
+    env.push((String::from(reg), tys.clone()));
+    true
+}
+
+pub fn ec_value_tys(env: &Vec<(String, Vec<sa_types::PrimType>)>,
+                    v: &syntax::Value) -> Vec<sa_types::PrimType> {
+    use sa_types::PrimType::*;
+    match v {
+        syntax::Value::Reg(id) => {
+            let r = sa_base::syntax::name_str(*id);
+            match ec_ty_env_get(env, r) {
+                Some(tys) => tys,
+                None => vec![I64],
+            }
+        }
+        syntax::Value::Const_ref(_) | syntax::Value::Text_lit(_) =>
+            vec![Ptr],
+        syntax::Value::Float_lit(_) => vec![F64],
+        _ => vec![I64],
+    }
+}
+
+pub fn ec_tracked_check(m: &syntax::Module, s: &syntax::FuncSig)
+    -> Result<(), String> {
+    use sa_types::PrimType::*;
+    use sa_base::syntax::OpKind::*;
+    let (lo, hi) = syntax::func_range(m, s);
+    if hi <= lo { return Ok(()); }
+    let n = (hi - lo) as usize;
+    let mut env_in: Vec<Vec<(String, Vec<sa_types::PrimType>)>> =
+        vec![Vec::new(); n];
+    let mut pay_in: Vec<Vec<(String, Vec<sa_types::PrimType>)>> =
+        vec![Vec::new(); n];
+    // label -> inst index
+    let mut labels: Vec<(String, i64)> = Vec::new();
+    let mut idx = lo;
+    while idx < hi && idx < m.insts.len() as i64 {
+        if let syntax::Body::Label(l) = &m.insts[idx as usize].body {
+            labels.push((l.clone(), idx));
+        }
+        idx += 1;
+    }
+    let label_at = |l: &str| -> Option<i64> {
+        let mut i: usize = 0;
+        while i < labels.len() {
+            if labels[i].0 == l { return Some(labels[i].1); }
+            i += 1;
+        }
+        None
+    };
+    let mut i: usize = 0;
+    while i < s.params.len() {
+        env_in[0].push((s.params[i].pname.clone(),
+                        vec![s.params[i].pty]));
+        i += 1;
+    }
+    let mut work: Vec<i64> = vec![lo];
+    let mut in_work: Vec<bool> = vec![false; n];
+    let mut visited: Vec<bool> = vec![false; n];
+    in_work[0] = true;
+    while !work.is_empty() {
+        let cur = work.remove(0);
+        in_work[(cur - lo) as usize] = false;
+        visited[(cur - lo) as usize] = true;
+        // successors
+        let mut succ: Vec<i64> = Vec::new();
+        match &m.insts[cur as usize].body {
+            syntax::Body::Jmp(l) => {
+                if let Some(j) = label_at(l) { succ.push(j); }
+            }
+            syntax::Body::Br { then_label, else_label, .. } => {
+                if let Some(j) = label_at(then_label) { succ.push(j); }
+                if let Some(j) = label_at(else_label) { succ.push(j); }
+            }
+            syntax::Body::Br_null { null_label, notnull_label, .. } => {
+                if let Some(j) = label_at(null_label) { succ.push(j); }
+                if let Some(j) = label_at(notnull_label) { succ.push(j); }
+            }
+            syntax::Body::Return(_) | syntax::Body::Early_return
+            | syntax::Body::Panic(_) | syntax::Body::Panic_msg { .. } => {}
+            _ => {
+                if cur + 1 < hi { succ.push(cur + 1); }
+            }
+        }
+        // strong updates of cur, set-wise over env_in[cur]
+        let env = env_in[(cur - lo) as usize].clone();
+        let pay = pay_in[(cur - lo) as usize].clone();
+        let mut upd: Vec<(String, Vec<sa_types::PrimType>)> = Vec::new();
+        let mut pupd: Vec<(String, Vec<sa_types::PrimType>)> = Vec::new();
+        match &m.insts[cur as usize].body {
+            syntax::Body::Alloc { dst, .. } =>
+                upd.push((dst.clone(), vec![Ptr])),
+            syntax::Body::Load { dst, ty, .. }
+            | syntax::Body::Atomic_load { dst, ty, .. } =>
+                upd.push((dst.clone(), vec![*ty])),
+            syntax::Body::Cmpxchg { dst, ok, meta, .. } => {
+                let t = match sa_base::syntax::cmpxchg_ty(*meta) {
+                    Some(t) => t,
+                    None => U64,
+                };
+                upd.push((dst.clone(), vec![t]));
+                if let Some(o) = sa_base::syntax::name_opt_str(*ok) {
+                    upd.push((String::from(o), vec![I1]));
+                }
+            }
+            syntax::Body::Atomic_rmw { dst, ty, .. } => {
+                let t = match ty { Some(t) => *t, None => U64 };
+                upd.push((dst.clone(), vec![t]));
+            }
+            syntax::Body::Borrow { dst, src, .. } => {
+                let tys = if ec_find_const(m, src) { vec![Ptr] }
+                    else {
+                        match ec_ty_env_get(&env, src) {
+                            Some(t) => t,
+                            None => vec![I64],
+                        }
+                    };
+                upd.push((dst.clone(), tys));
+            }
+            syntax::Body::Assign { dst, src } =>
+                upd.push((dst.clone(), ec_value_tys(&env, src))),
+            syntax::Body::Op { dst, op, a, target_ty, .. } => {
+                let target = sa_base::syntax::prim_ty_of_code(*target_ty);
+                let lhs = ec_value_tys(&env, a);
+                let mut tys: Vec<sa_types::PrimType> = Vec::new();
+                let mut j: usize = 0;
+                while j < lhs.len() {
+                    let lt = lhs[j];
+                    let is_float = matches!(op,
+                        Op_fadd | Op_fsub | Op_fmul | Op_fdiv | Op_fneg
+                        | Op_fcmp_eq | Op_fcmp_ne | Op_fcmp_lt
+                        | Op_fcmp_le | Op_fcmp_gt | Op_fcmp_ge
+                        | Op_fptosi | Op_sitofp | Op_uitofp
+                        | Op_fptrunc | Op_fpext);
+                    let is_cmp = matches!(op,
+                        Op_eq | Op_ne | Op_slt | Op_sle | Op_sgt
+                        | Op_sge | Op_ult | Op_ule | Op_ugt | Op_uge
+                        | Op_gt | Op_lt | Op_fcmp_eq | Op_fcmp_ne
+                        | Op_fcmp_lt | Op_fcmp_le | Op_fcmp_gt
+                        | Op_fcmp_ge);
+                    let is_conv = matches!(op,
+                        Op_trunc | Op_zext | Op_sext | Op_fptosi
+                        | Op_sitofp | Op_uitofp | Op_fptrunc
+                        | Op_fpext | Op_bitcast);
+                    let dt = if is_float && !is_cmp {
+                        match op {
+                            Op_fptrunc => F32,
+                            Op_fpext => F64,
+                            Op_sitofp | Op_uitofp => match target {
+                                Some(t) => t,
+                                None => F64,
+                            },
+                            Op_fptosi => I64,
+                            Op_bitcast => match target {
+                                Some(t) => t,
+                                None => lt,
+                            },
+                            _ => F64,
+                        }
+                    } else if is_cmp { I1 }
+                    else if is_conv {
+                        match target { Some(t) => t, None => lt }
+                    } else {
+                        match lt {
+                            U8 | U16 | U32 | U64 => U64,
+                            _ => I64,
+                        }
+                    };
+                    if !tys.contains(&dt) { tys.push(dt); }
+                    j += 1;
+                }
+                upd.push((dst.clone(), tys));
+            }
+            syntax::Body::Ptr_add { dst, .. } =>
+                upd.push((dst.clone(), vec![Ptr])),
+            syntax::Body::Call { dst, func, .. } => {
+                if let Some(d) = dst {
+                    match ec_find_sig(m, func) {
+                        Some(cs) => {
+                            upd.push((d.clone(), vec![cs.return_ty]));
+                            if cs.return_fallible {
+                                pupd.push((d.clone(),
+                                           vec![cs.return_ty]));
+                            }
+                        }
+                        None => upd.push((d.clone(), vec![I64])),
+                    }
+                }
+            }
+            syntax::Body::Call_indirect { dst, .. } => {
+                if let Some(d) = dst {
+                    upd.push((d.clone(), vec![I64]));
+                }
+            }
+            syntax::Body::Try_op { dst, src } => {
+                let tys = match ec_ty_env_get(&pay, src) {
+                    Some(t) => t,
+                    None => vec![I64],
+                };
+                upd.push((dst.clone(), tys));
+            }
+            syntax::Body::Raw_cast { dst, .. }
+            | syntax::Body::Assume_safe { dst, .. }
+            | syntax::Body::Assume_borrow { dst, .. } =>
+                upd.push((dst.clone(), vec![Ptr])),
+            syntax::Body::Rdtsc(dst) =>
+                upd.push((dst.clone(), vec![U64])),
+            _ => {}
+        }
+        let mut si: usize = 0;
+        while si < succ.len() {
+            let j = succ[si];
+            let mut grew = false;
+            // join env then updates (updated regs skip env)
+            let mut k: usize = 0;
+            while k < env.len() {
+                let mut replaced = false;
+                let mut q: usize = 0;
+                while q < upd.len() {
+                    if upd[q].0 == env[k].0 { replaced = true; }
+                    q += 1;
+                }
+                if !replaced {
+                    let (r, t) = env[k].clone();
+                    if ec_ty_env_merge(&mut env_in[(j - lo) as usize],
+                                       &r, &t) { grew = true; }
+                }
+                k += 1;
+            }
+            k = 0;
+            while k < upd.len() {
+                let (r, t) = upd[k].clone();
+                if ec_ty_env_merge(&mut env_in[(j - lo) as usize],
+                                   &r, &t) { grew = true; }
+                k += 1;
+            }
+            k = 0;
+            while k < pay.len() {
+                let mut replaced = false;
+                let mut q: usize = 0;
+                while q < pupd.len() {
+                    if pupd[q].0 == pay[k].0 { replaced = true; }
+                    q += 1;
+                }
+                if !replaced {
+                    let (r, t) = pay[k].clone();
+                    if ec_ty_env_merge(&mut pay_in[(j - lo) as usize],
+                                       &r, &t) { grew = true; }
+                }
+                k += 1;
+            }
+            k = 0;
+            while k < pupd.len() {
+                let (r, t) = pupd[k].clone();
+                if ec_ty_env_merge(&mut pay_in[(j - lo) as usize],
+                                   &r, &t) { grew = true; }
+                k += 1;
+            }
+            if (grew || !visited[(j - lo) as usize])
+                && !in_work[(j - lo) as usize] {
+                in_work[(j - lo) as usize] = true;
+                work.push(j);
+            }
+            si += 1;
+        }
+    }
+    // consumer checks in inst order
+    let names = |tys: &Vec<sa_types::PrimType>| -> String {
+        let mut parts: Vec<String> = Vec::new();
+        let mut j: usize = 0;
+        while j < tys.len() {
+            parts.push(String::from(
+                sa_types::prim_type_name(tys[j])));
+            j += 1;
+        }
+        parts.join("/")
+    };
+    idx = lo;
+    while idx < hi && idx < m.insts.len() as i64 {
+        let env = &env_in[(idx - lo) as usize];
+        match &m.insts[idx as usize].body {
+            syntax::Body::Op { op, a, .. } => {
+                let tys = ec_value_tys(env, a);
+                let opname = syntax::op_kind_name(*op);
+                let sign_conflict = |tys: &Vec<sa_types::PrimType>|
+                    -> Option<bool> {
+                    let mut seen: Option<bool> = None;
+                    let mut j: usize = 0;
+                    while j < tys.len() {
+                        let u = matches!(tys[j], U8 | U16 | U32 | U64);
+                        match seen {
+                            None => seen = Some(u),
+                            Some(x) if x != u => return None,
+                            _ => {}
+                        }
+                        j += 1;
+                    }
+                    seen
+                };
+                let width_conflict = |tys: &Vec<sa_types::PrimType>|
+                    -> bool {
+                    let mut seen: Option<i64> = None;
+                    let mut j: usize = 0;
+                    while j < tys.len() {
+                        let b = ec_ty_bits(tys[j]);
+                        match seen {
+                            None => seen = Some(b),
+                            Some(x) if x != b => return true,
+                            _ => {}
+                        }
+                        j += 1;
+                    }
+                    false
+                };
+                match op {
+                    Op_zext => {
+                        if width_conflict(&tys) {
+                            return Err(format!(
+                                "emit_c: zext lhs tracked types conflict at branch merge ({}); no single mask width is correct on every path",
+                                names(&tys)));
+                        }
+                    }
+                    Op_div | Op_rem | Op_lt | Op_gt => {
+                        if sign_conflict(&tys).is_none() {
+                            return Err(format!(
+                                "emit_c: {} lhs tracked types conflict at branch merge ({}); no single signedness is correct on every path",
+                                opname, names(&tys)));
+                        }
+                    }
+                    Op_shr => {
+                        match sign_conflict(&tys) {
+                            None => return Err(format!(
+                                "emit_c: shr lhs tracked types conflict at branch merge ({}); no single signedness is correct on every path",
+                                names(&tys))),
+                            Some(true) => {
+                                if width_conflict(&tys) {
+                                    return Err(format!(
+                                        "emit_c: shr lhs tracked types conflict at branch merge ({}); no single mask width is correct on every path",
+                                        names(&tys)));
+                                }
+                            }
+                            Some(false) => {}
+                        }
+                    }
+                    Op_lshr => {
+                        if width_conflict(&tys) {
+                            return Err(format!(
+                                "emit_c: lshr lhs tracked types conflict at branch merge ({}); no single mask width is correct on every path",
+                                names(&tys)));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            syntax::Body::Call { func, args, .. } => {
+                if let Some(cs) = ec_find_sig(m, func) {
+                    if !syntax::has_body(cs)
+                        && args.len() > cs.params.len() {
+                        let mut j = cs.params.len();
+                        while j < args.len() {
+                            let tys = ec_value_tys(env, &args[j].aval);
+                            let mut any_f = false;
+                            let mut all_f = true;
+                            let mut k: usize = 0;
+                            while k < tys.len() {
+                                let f = tys[k] == F32 || tys[k] == F64;
+                                if f { any_f = true; } else {
+                                    all_f = false;
+                                }
+                                k += 1;
+                            }
+                            if any_f && !all_f {
+                                return Err(format!(
+                                    "emit_c: variadic extra tracked types conflict at branch merge ({}); no single argument form is correct on every path",
+                                    names(&tys)));
+                            }
+                            j += 1;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        idx += 1;
+    }
+    Ok(())
+}
+
 pub fn ec_emit_function(m: &syntax::Module, s: &syntax::FuncSig)
     -> Result<String, String> {
+    ec_tracked_check(m, s)?;
     let (lo, hi) = syntax::func_range(m, s);
     let mut out = format!("static {} {}({}) {{\n",
         ec_ret_type(s), ec_fn_name(&s.fname), ec_sig_params(s));
