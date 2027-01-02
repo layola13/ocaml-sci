@@ -784,8 +784,12 @@ pub fn do_build_cmd(opts: &Vec<String>, flags: &Vec<String>,
     }
     if pos.is_empty() {
         // project search upward from "." (main.ml build_find_project)
-        if find_project(".") {
-            return sla_frontend_unspliced(sa_base::__INTERN_1364);
+        match find_project_root(".") {
+            Some((root, config)) => {
+                return do_build_project(opts, flags,
+                                        &root, &config);
+            }
+            None => {}
         }
         eprintln!("error: build: no project found from . (looked upward for config.toml [sa.mod/sla.toml compat], and for src/main.sla)");
         return 2;
@@ -793,8 +797,12 @@ pub fn do_build_cmd(opts: &Vec<String>, flags: &Vec<String>,
     if pos.len() == 1 {
         let p = &pos[0];
         if std::path::Path::new(p).is_dir() {
-            if find_project(p) {
-                return sla_frontend_unspliced(sa_base::__INTERN_1364);
+            match find_project_root(p) {
+                Some((root, config)) => {
+                    return do_build_project(opts, flags,
+                                            &root, &config);
+                }
+                None => {}
             }
             eprintln!("error: build: no project found from {} (looked upward for config.toml [sa.mod/sla.toml compat], and for src/main.sla)", p);
             return 2;
@@ -803,7 +811,15 @@ pub fn do_build_cmd(opts: &Vec<String>, flags: &Vec<String>,
         if std::path::Path::new(p).exists()
             && (base == sa_base::__INTERN_2248 || base == sa_base::__INTERN_2220
                 || base == sa_base::__INTERN_2395 || base == "sla.mod") {
-            return sla_frontend_unspliced(sa_base::__INTERN_1364);
+            let root = dirname_of(p);
+            let root = if root == "." {
+                flattener::getcwd()
+            } else if root.starts_with("/") {
+                root
+            } else {
+                join_path(&flattener::getcwd(), &root)
+            };
+            return do_build_project(opts, flags, &root, p);
         }
         if !p.ends_with(sa_base::__INTERN_1584)
             && std::path::Path::new(&format!("{}.sla", p)).exists() {
@@ -827,7 +843,8 @@ pub fn do_build_cmd(opts: &Vec<String>, flags: &Vec<String>,
         }
         i += 1;
     }
-    sla_frontend_unspliced(sa_base::__INTERN_1364)
+    let default_out = replace_sla_ext(&pos[0], "");
+    do_build_sla_units(opts, flags, pos, &default_out, false)
 }
 
 pub fn find_project(start: &str) -> bool {
