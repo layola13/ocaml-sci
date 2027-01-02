@@ -4405,9 +4405,14 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     } else {
         compacted
     };
-    if ej_cond_inline_enabled() {
-        Ok(ej_cond_inline(&scoped))
+    let inlined = if ej_cond_inline_enabled() {
+        ej_cond_inline(&scoped)
     } else {
-        Ok(scoped)
+        scoped
+    };
+    if ej_let0_mustwrite_enabled() {
+        Ok(ej_let0_mustwrite(&inlined))
+    } else {
+        Ok(inlined)
     }
 }
