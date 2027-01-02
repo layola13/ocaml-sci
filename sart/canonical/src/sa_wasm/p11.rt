@@ -113,3 +113,81 @@ use std::collections::HashMap;
         body3.replace("__SA_STATIC_PAGES__",
                       &format!("{}", static_pages))
     }
+
+// glue head + sysDefaults (split from p03, byte-identical)
+use super::*;
+pub const GLUE_HEAD: &str = r#"
+export function tagInt(v) { return BigInt(v) * 2n + 1n; }
+export function untagInt(v) { return (BigInt(v) - 1n) / 2n; }
+async function saWasmSourceBytes(source) {
+  let src = source;
+  while (src && typeof src.then === "function") src = await src;
+  if (typeof src === "string" || src instanceof URL) {
+    if (typeof fetch !== "function")
+      throw new Error("sa-wasm: wasm source URL needs fetch");
+    src = await fetch(src);
+  }
+  if (src instanceof WebAssembly.Module) return src;
+  if (src && typeof src.arrayBuffer === "function")
+    return src.arrayBuffer();
+  if (src instanceof ArrayBuffer || ArrayBuffer.isView(src)) return src;
+  throw new Error("sa-wasm: unsupported wasm source " +
+    "(want bytes, WebAssembly.Module, Response, or URL)");
+}
+export async function compileSaWasmModule(source) {
+  const src = await saWasmSourceBytes(source);
+  if (src instanceof WebAssembly.Module) return src;
+  return WebAssembly.compile(src);
+}
+export async function instantiateSaWasm(source, host = {}, grants = [],
+    options = {}) {
+  for (const cap of requiredCapabilities) {
+    if (!grants.includes(cap))
+      throw new Error("sa-wasm: capability not granted: " + cap);
+  }
+"#;
+pub const GLUE_SYS: &str = r#"  // round15 line5: sys runtime defaults (host overrides win;
+  // capability grants above still gate them). fs defaults load
+  // node:fs lazily; without it they throw like a missing host
+  // extern. instanceRef is set after instantiation, before any
+  // export (hence any import) can run.
+  let instanceRef = null;
+  let fsMod = null;
+  const needFs = externImports.some((e) =>
+    (e.name === "sys_write_file" || e.name === "sys_read_file")
+    && typeof host[e.name] !== "function");
+  if (needFs) {
+    try { fsMod = await import("node:fs"); } catch (e) { fsMod = null; }
+  }
+  const memBytes = (ptr, len) => new Uint8Array(
+    instanceRef.exports.memory.buffer, Number(ptr), Number(len));
+  const memPath = (ptr, len) =>
+    new TextDecoder("utf-8").decode(memBytes(ptr, len).slice());
+  const sysDefaults = {
+    sys_argc: () => 1n,
+    sys_write_file: (path, pathLen, buf, bufLen) => {
+      if (!fsMod)
+        throw new Error("sa-wasm: missing host extern: sys_write_file");
+      const data = memBytes(buf, bufLen).slice();
+      fsMod.writeFileSync(memPath(path, pathLen), data);
+      return BigInt(data.length);
+    },
+    sys_read_file: (path, pathLen, lenOut) => {
+      if (!fsMod)
+        throw new Error("sa-wasm: missing host extern: sys_read_file");
+      let data;
+      try { data = fsMod.readFileSync(memPath(path, pathLen)); }
+      catch (e) {
+        new DataView(instanceRef.exports.memory.buffer)
+          .setBigInt64(Number(lenOut), 0n, true);
+        return 0n;
+      }
+      const ptr = instanceRef.exports.sa_wasm_mem_alloc(
+        BigInt(Math.max(data.length, 1)), 1n);
+      memBytes(ptr, data.length).set(data);
+      new DataView(instanceRef.exports.memory.buffer)
+        .setBigInt64(Number(lenOut), BigInt(data.length), true);
+      return ptr;
+    },
+  };
+"#;
