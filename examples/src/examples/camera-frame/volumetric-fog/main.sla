@@ -70,23 +70,25 @@ fn rt_cos(x: f64) -> f64 {
 
 fn init() -> i32 {
     let root: i32 = pc_app_root();
-    pc_scene_envAtlas(9, 1.0);
+    pc_scene_clusteredLightingEnabled(1.0);
+    pc_scene_envAtlas_helipad( 1.0);
     let terrain: i32 = pc_new_Entity();
-    pc_load_model(terrain, 20);
+    pc_load_model_terrain(terrain);
     pc_setLocalScale(terrain, 30.0, 30.0, 30.0);
     pc_addChild(root, terrain);
     let pillar: i32 = pc_new_Entity();
+    pc_bind_material(pillar, pc_new_StandardMaterial());
     pc_addComponent_render_box(pillar);
-    pc_set3(pillar, 1, 1.0, 0.5, 0.1);
+    pc_material_diffuse(pillar, 1.0, 0.5, 0.1);
     pc_setLocalScale(pillar, 10.0, 130.0, 10.0);
     pc_setLocalPosition(pillar, 180.0, 50.0, 110.0);
     pc_addChild(root, pillar);
     let light: i32 = pc_new_Entity();
-    pc_addComponent_light(light, 0);
-    pc_set3(light, 20, 1.0, 0.95, 0.85);
-    pc_set(light, 21, 1.5);
-    pc_set(light, 25, 1.0);
-    pc_set(light, 26, 1000.0);
+    pc_addComponent_light_directional(light);
+    pc_light_color(light, 1.0, 0.95, 0.85);
+    pc_light_intensity(light, 1.5);
+    pc_light_castShadows(light, 1.0);
+    pc_light_shadowDistance(light, 1000.0);
     pc_setLocalPosition(light, 0.0 - 200.0, 80.0, 0.0);
     pc_addChild(root, light);
     let camera: i32 = pc_new_Entity();
@@ -96,18 +98,20 @@ fn init() -> i32 {
     ORBIT_YAW = -56.00;
     ORBIT_PITCH = 5.00;
     orbit_init(camera, 0.0 - 4.47, 37.15, 27.63, 420.00);
-    pc_volumetricFog_light(camera, light);
-    pc_frame_set(camera, 18, 1.0);
-    pc_volumetricFog_tint(camera, 0.96, 0.66, 0.18);
-    pc_frame_set(camera, 19, 0.01);
-    pc_frame_set(camera, 20, 0.0 - 74.0);
-    pc_frame_set(camera, 21, 0.01);
-    pc_frame_set(camera, 22, 0.62);
-    pc_frame_set(camera, 23, 0.74);
-    pc_frame_set(camera, 24, 0.1);
-    pc_frame_set(camera, 25, 568.0);
-    pc_frame_set(camera, 26, 24.0);
-    pc_frame_set(camera, 27, 0.5);
+    let frame: i32 = pc_new_CameraFrame(camera);
+    pc_frame_volumetricFog_light(frame, light);
+    pc_frame_volumetricFog_enabled(frame, 1.0);
+    pc_frame_volumetricFog_tint(frame, 0.96, 0.66, 0.18);
+    pc_frame_volumetricFog_density(frame, 0.01);
+    pc_frame_volumetricFog_heightBase(frame, 0.0 - 74.0);
+    pc_frame_volumetricFog_heightFalloff(frame, 0.01);
+    pc_frame_volumetricFog_anisotropy(frame, 0.62);
+    pc_frame_volumetricFog_intensity(frame, 0.74);
+    pc_frame_volumetricFog_ambientIntensity(frame, 0.1);
+    pc_frame_volumetricFog_maxDistance(frame, 568.0);
+    pc_frame_volumetricFog_steps(frame, 24.0);
+    pc_frame_volumetricFog_scale(frame, 0.5);
+    pc_frame_update(frame);
     return 0;
 }
 fn tick(dt_micros: i32) -> i32 { orbit_tick(); return 1; }

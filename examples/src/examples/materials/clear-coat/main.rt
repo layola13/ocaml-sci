@@ -4,9 +4,10 @@
 use pc;
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_app_root() };
-    unsafe { pc_scene_envAtlas(3, 1.5); }
+    unsafe { pc_scene_clusteredLightingEnabled(1.0); }
+    unsafe { pc_scene_envAtlas_morning( 1.5); }
     let model: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_load_model(model, 2); }
+    unsafe { pc_load_model_clearCoatTest(model); }
     unsafe { pc_setLocalEulerAngles(model, 0.0, 90.0, 0.0); }
     unsafe { pc_setLocalPosition(model, 0.0, 0.0, 1.0); }
     unsafe { pc_setLocalScale(model, 0.8, 0.8, 0.8); }
@@ -17,10 +18,10 @@ pub fn init() -> i32 {
     unsafe { pc_addChild(root, camera); }
     unsafe { pc_lookAt(camera, 0.4, 0.24, 2.7); }
     let light: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_addComponent_light(light, 0); }
-    unsafe { pc_set3(light, 20, 1.0, 1.0, 0.0); }
-    unsafe { pc_set(light, 25, 0.0); }
-    unsafe { pc_set(light, 21, 1.0); }
+    unsafe { pc_addComponent_light_directional(light); }
+    unsafe { pc_light_color(light, 1.0, 1.0, 0.0); }
+    unsafe { pc_light_castShadows(light, 0.0); }
+    unsafe { pc_light_intensity(light, 1.0); }
     unsafe { pc_setLocalEulerAngles(light, 45.0, 180.0, 0.0); }
     unsafe { pc_addChild(root, light); }
     return 0;

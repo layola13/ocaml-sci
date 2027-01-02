@@ -69,13 +69,14 @@ pub fn rt_cos(x: f64) -> f64 {
 
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_app_root() };
-    unsafe { pc_set3(root, 42, 0.4, 0.4, 0.4); }
-    unsafe { pc_scene_envAtlas(9, 1.0); }
+    unsafe { pc_scene_clusteredLightingEnabled(1.0); }
+    unsafe { pc_scene_ambientLight(root, 0.4, 0.4, 0.4); }
+    unsafe { pc_scene_envAtlas_helipad( 1.0); }
     let statue: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_load_model(statue, 0); }
+    unsafe { pc_load_model_statue(statue); }
     unsafe { pc_addChild(root, statue); }
     let light: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_addComponent_light(light, 0); }
+    unsafe { pc_addComponent_light_directional(light); }
     unsafe { pc_addChild(root, light); }
     let camera: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_addComponent_camera(camera); }

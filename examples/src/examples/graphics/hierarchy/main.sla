@@ -20,8 +20,9 @@ fn create_children(parent: i32, scale: f64, spacing: f64, levels: i32) -> i32 {
         while y < 2 {
             let e: i32 = pc_new_Entity();
             let kind: i32 = if rand01() < 0.5 { 0 } else { 1 };
+            pc_bind_material(e, pc_new_StandardMaterial());
             if kind == 0 { pc_addComponent_render_box(e); } else { pc_addComponent_render_sphere(e); }
-            pc_set3(e, 1, rand01(), rand01(), rand01());
+            pc_material_diffuse(e, rand01(), rand01(), rand01());
             pc_setLocalPosition(e, x as f64 * spacing - offset, spacing, y as f64 * spacing - offset);
             pc_setLocalScale(e, scale, scale, scale);
             pc_addChild(parent, e);
@@ -34,20 +35,21 @@ fn create_children(parent: i32, scale: f64, spacing: f64, levels: i32) -> i32 {
 }
 fn init() -> i32 {
     let root: i32 = pc_app_root();
+    pc_scene_clusteredLightingEnabled(1.0);
     DUMMY = pc_new_Entity();
     let dummy: i32 = DUMMY;
     pc_addChild(root, dummy);
     create_children(dummy, 1.7, 7.0, 5);
     let camera: i32 = pc_new_Entity();
     pc_addComponent_camera(camera);
-    pc_set3(camera, 33, 0.1, 0.1, 0.1);
+    pc_camera_clearColor(camera, 0.1, 0.1, 0.1);
     pc_setLocalPosition(camera, 0.0, 40.0, 90.0);
     pc_addChild(root, camera);
     pc_lookAt(camera, 0.0, 5.0, 0.0);
     let light: i32 = pc_new_Entity();
-    pc_addComponent_light(light, 1);
-    pc_set3(light, 20, 1.0, 1.0, 1.0);
-    pc_set(light, 22, 150.0);
+    pc_addComponent_light_point(light);
+    pc_light_color(light, 1.0, 1.0, 1.0);
+    pc_light_range(light, 150.0);
     pc_setLocalPosition(light, 40.0, 60.0, 50.0);
     pc_addChild(root, light);
     return 0;

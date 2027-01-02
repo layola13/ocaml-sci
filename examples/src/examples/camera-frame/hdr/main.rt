@@ -69,13 +69,14 @@ pub fn rt_cos(x: f64) -> f64 {
 
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_app_root() };
-    unsafe { pc_scene_envAtlas(9, 1.0); }
+    unsafe { pc_scene_clusteredLightingEnabled(1.0); }
+    unsafe { pc_scene_envAtlas_helipad( 1.0); }
     let platform: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_load_model(platform, 17); }
+    unsafe { pc_load_model_apartment(platform); }
     unsafe { pc_setLocalScale(platform, 30.0, 30.0, 30.0); }
     unsafe { pc_addChild(root, platform); }
     let love: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_load_model(love, 18); }
+    unsafe { pc_load_model_love(love); }
     unsafe { pc_setLocalPosition(love, 0.0 - 80.0, 30.0, 0.0 - 20.0); }
     unsafe { pc_setLocalScale(love, 130.0, 130.0, 130.0); }
     unsafe { pc_addChild(root, love); }
@@ -86,15 +87,17 @@ pub fn init() -> i32 {
     *ORBIT_YAW.lock().unwrap() = 7.13;
     *ORBIT_PITCH.lock().unwrap() = 4.73;
     orbit_init(camera, 0.0 - 80.0, 80.0, 0.0 - 20.0, 242.69);
-    unsafe { pc_frame_set(camera, 0, 4.0); }
-    unsafe { pc_frame_set(camera, 1, 0.03); }
-    unsafe { pc_frame_set(camera, 2, 7.0); }
-    unsafe { pc_frame_set(camera, 4, 0.5); }
-    unsafe { pc_frame_set(camera, 5, 1.0); }
-    unsafe { pc_frame_set(camera, 6, 0.5); }
-    unsafe { pc_frame_set(camera, 7, 0.5); }
-    unsafe { pc_colorLUT_texture(camera, 19); }
-    unsafe { pc_frame_set(camera, 8, 1.0); }
+    let frame: i32 = unsafe { pc_new_CameraFrame(camera) };
+    unsafe { pc_frame_rendering_samples(frame, 4.0); }
+    unsafe { pc_frame_bloom_intensity(frame, 0.03); }
+    unsafe { pc_frame_bloom_blurLevel(frame, 7.0); }
+    unsafe { pc_frame_vignette_inner(frame, 0.5); }
+    unsafe { pc_frame_vignette_outer(frame, 1.0); }
+    unsafe { pc_frame_vignette_curvature(frame, 0.5); }
+    unsafe { pc_frame_vignette_intensity(frame, 0.5); }
+    unsafe { pc_frame_colorLUT_texture_lutBlue(frame); }
+    unsafe { pc_frame_colorLUT_intensity(frame, 1.0); }
+    unsafe { pc_frame_update(frame); }
     return 0;
 }
 pub fn tick(dt_micros: i32) -> i32 { orbit_tick(); return 1; }

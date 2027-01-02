@@ -69,7 +69,7 @@ pub fn rt_cos(x: f64) -> f64 {
 
 fn strip(root: i32, x: f64) {
     let light: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_addComponent_light(light, 3); }
+    unsafe { pc_addComponent_light_areaRect(light); }
     unsafe { pc_light_intensity(light, 30.0); }
     unsafe { pc_light_range(light, 12.0); }
     unsafe { pc_setLocalPosition(light, x, 4.9, 0.0);
@@ -78,7 +78,7 @@ fn strip(root: i32, x: f64) {
 }
 fn headlight(root: i32, x: f64) {
     let light: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_addComponent_light(light, 2); }
+    unsafe { pc_addComponent_light_spot(light); }
     unsafe { pc_light_color(light, 0.85, 0.92, 1.0); }
     unsafe { pc_light_intensity(light, 10.0); }
     unsafe { pc_light_range(light, 16.0); }
@@ -91,6 +91,9 @@ fn headlight(root: i32, x: f64) {
 }
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_app_root() };
+    unsafe { pc_fetch_areaLightLuts(); }
+    unsafe { pc_import_PlanarRenderer(); }
+    unsafe { pc_scene_clusteredLightingEnabled(1.0); }
     unsafe { pc_scene_envAtlas_car_showroom(2.6); }
     let room: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_load_model_car_showroom(room); }
@@ -110,60 +113,109 @@ pub fn init() -> i32 {
     *ORBIT_YAW.lock().unwrap() = 46.1;
     *ORBIT_PITCH.lock().unwrap() = 16.5;
     orbit_init(camera, 0.0, 0.6, 0.15, 7.55);
-    unsafe { pc_frame_set(camera, 9, 5.0); }
-    unsafe { pc_frame_set(camera, 2, 7.0); }
-    unsafe { pc_frame_set(camera, 1, 0.04); }
-    unsafe { pc_frame_set(camera, 0, 1.0); }
-    unsafe { pc_frame_set(camera, 7, 0.3); }
-    unsafe { pc_frame_set(camera, 18, 1.0); }
-    unsafe { pc_frame_set(camera, 19, 0.04); }
-    unsafe { pc_frame_set(camera, 21, 0.0); }
-    unsafe { pc_frame_set(camera, 24, 0.0); }
-    unsafe { pc_frame_set(camera, 25, 30.0); }
-    unsafe { pc_frame_set(camera, 28, 1.0); }
-    unsafe { pc_frame_set(camera, 29, 16.0); }
-    unsafe { pc_frame_set(camera, 22, 0.5); }
-    unsafe { pc_frame_set(camera, 30, 2.0); }
+    let frame: i32 = unsafe { pc_new_CameraFrame(camera) };
+    unsafe { pc_frame_rendering_toneMapping(frame, 5.0); }
+    unsafe { pc_frame_bloom_blurLevel(frame, 7.0); }
+    unsafe { pc_frame_bloom_intensity(frame, 0.04); }
+    unsafe { pc_frame_rendering_samples(frame, 1.0); }
+    unsafe { pc_frame_vignette_intensity(frame, 0.3); }
+    unsafe { pc_frame_volumetricFog_enabled(frame, 1.0); }
+    unsafe { pc_frame_volumetricFog_density(frame, 0.04); }
+    unsafe { pc_frame_volumetricFog_heightFalloff(frame, 0.0); }
+    unsafe { pc_frame_volumetricFog_ambientIntensity(frame, 0.0); }
+    unsafe { pc_frame_volumetricFog_maxDistance(frame, 30.0); }
+    unsafe { pc_frame_volumetricFog_localSpotLights(frame, 1.0); }
+    unsafe { pc_frame_volumetricFog_localSteps(frame, 16.0); }
+    unsafe { pc_frame_volumetricFog_anisotropy(frame, 0.5); }
+    unsafe { pc_frame_volumetricFog_localIntensity(frame, 2.0); }
+    unsafe { pc_frame_update(frame); }
     return 0;
 }
 pub static CAR: Mutex<i32> = Mutex::new(0);
 pub static ROOM: Mutex<i32> = Mutex::new(0);
 pub static GLASS_DONE: Mutex<i32> = Mutex::new(0);
+pub static AREA_LUTS_DONE: Mutex<i32> = Mutex::new(0);
+pub static PLANAR: Mutex<i32> = Mutex::new(0);
+pub static PLANAR_STATE: Mutex<i32> = Mutex::new(0);
+pub static FLOOR_MAT: Mutex<i32> = Mutex::new(0);
+pub static PLATFORM_MAT: Mutex<i32> = Mutex::new(0);
 pub fn tick(dt_micros: i32) -> i32 {
     orbit_tick();
+    // Area-light LUT sequencing in RT: fetch started in init, apply
+    // each lighting flag explicitly once the LUTs arrive.
+    if *AREA_LUTS_DONE.lock().unwrap() == 0 && unsafe { pc_areaLightLuts_ready() } == 1 {
+        unsafe { pc_app_setAreaLightLuts(); }
+        unsafe { pc_lighting_areaLightsEnabled(1.0); }
+        unsafe { pc_lighting_areaLightDiskEnabled(0.0); }
+        unsafe { pc_lighting_areaLightSphereEnabled(0.0); }
+        unsafe { pc_lighting_shadowsEnabled(0.0); }
+        *AREA_LUTS_DONE.lock().unwrap() = 1;
+    }
+    // Planar reflection setup in RT once materials + renderer ready:
+    // floor layer, layer assignment, reflection camera, script create
+    // with every property written out (original example values).
+    if *GLASS_DONE.lock().unwrap() == 1 && *PLANAR_STATE.lock().unwrap() == 0
+        && unsafe { pc_PlanarRenderer_ready() } == 1 {
+        let world: i32 = unsafe { pc_scene_layers_getLayerById_WORLD() };
+        let floor_layer: i32 = unsafe { pc_new_Layer_Floor() };
+        unsafe { pc_scene_layers_insert(floor_layer, 1); }
+        let floor_e: i32 = unsafe { pc_entity_findByName_Floor(*ROOM.lock().unwrap()) };
+        if floor_e > 0 { unsafe { pc_render_layers_set(floor_e, floor_layer); } }
+        let plat_e: i32 = unsafe { pc_entity_findByName_PlatformTop(*ROOM.lock().unwrap()) };
+        if plat_e > 0 { unsafe { pc_render_layers_set(plat_e, floor_layer); } }
+        unsafe { pc_camera_layers_set3(*ORBIT_CAM.lock().unwrap(), world, floor_layer, pc_LAYERID_UI()); }
+        let refl: i32 = unsafe { pc_new_Entity_ReflectionCamera() };
+        unsafe { pc_addComponent_camera_layers_priority(refl, world, 0 - 1); }
+        unsafe { pc_addComponent_script(refl); }
+        *PLANAR.lock().unwrap() = unsafe { pc_script_create_PlanarRenderer(refl, *ORBIT_CAM.lock().unwrap(), 1.0, 1.0, 1.0, 0.0, 0.12, 0.0, 0.0, 1.0, 0.0) };
+        unsafe { pc_addChild(pc_app_root(), refl); }
+        *PLANAR_STATE.lock().unwrap() = 1;
+    }
+    // Per-frame reflection update in RT (after orbit camera moved).
+    if *PLANAR_STATE.lock().unwrap() == 1 {
+        let tex: i32 = unsafe { pc_planar_frameUpdate(*PLANAR.lock().unwrap()) };
+        let mtx: i32 = unsafe { pc_planar_viewProjectionMatrix(*PLANAR.lock().unwrap()) };
+        unsafe { pc_material_planarReflectionMap(*FLOOR_MAT.lock().unwrap(), tex); }
+        unsafe { pc_material_planarReflectionMatrix(*FLOOR_MAT.lock().unwrap(), mtx); }
+        unsafe { pc_material_update(*FLOOR_MAT.lock().unwrap()); }
+        unsafe { pc_material_planarReflectionMap(*PLATFORM_MAT.lock().unwrap(), tex); }
+        unsafe { pc_material_planarReflectionMatrix(*PLATFORM_MAT.lock().unwrap(), mtx); }
+        unsafe { pc_material_update(*PLATFORM_MAT.lock().unwrap()); }
+    }
     if *GLASS_DONE.lock().unwrap() == 0 {
-        let g: i32 = unsafe { pc_model_material(*CAR.lock().unwrap(), 0) };
-        let fl: i32 = unsafe { pc_model_material(*ROOM.lock().unwrap(), 1) };
+        let g: i32 = unsafe { pc_model_material_Glass(*CAR.lock().unwrap()) };
+        let fl: i32 = unsafe { pc_model_material_Floor(*ROOM.lock().unwrap()) };
         if g > 0 && fl > 0 {
-            unsafe { pc_planar_reflection(*ORBIT_CAM.lock().unwrap(), *ROOM.lock().unwrap()); }
-            let pt: i32 = unsafe { pc_model_material(*ROOM.lock().unwrap(), 2) };
+            let pt: i32 = unsafe { pc_model_material_PlatformTop(*ROOM.lock().unwrap()) };
+            *FLOOR_MAT.lock().unwrap() = fl;
+            *PLATFORM_MAT.lock().unwrap() = pt;
             unsafe { pc_material_diffuse(fl, 0.5, 0.5, 0.52); }
             unsafe { pc_material_metalness(fl, 0.7); }
-            unsafe { pc_material_ambientBlack(fl, 0.0); }
-            unsafe { pc_material_emissiveIntensityMul(fl, 1.3); }
+            unsafe { pc_material_ambient(fl, 0.0, 0.0, 0.0); }
+            unsafe { pc_material_emissiveIntensity(fl, pc_material_emissiveIntensity_milli(fl) as f64 / 1000.0 * 1.3); }
             unsafe { pc_material_diffuse(pt, 0.5, 0.5, 0.52); }
             unsafe { pc_material_metalness(pt, 0.85); }
-            unsafe { pc_material_ambientBlack(pt, 0.0); }
-            unsafe { pc_material_emissiveIntensityMul(pt, 1.3); }
-            let wall: i32 = unsafe { pc_model_material(*ROOM.lock().unwrap(), 3) };
-            unsafe { pc_material_ambientBlack(wall, 0.0); }
-            unsafe { pc_material_emissiveIntensityMul(wall, 1.3); }
-            let ceil: i32 = unsafe { pc_model_material(*ROOM.lock().unwrap(), 4) };
-            unsafe { pc_material_ambientBlack(ceil, 0.0); }
-            unsafe { pc_material_emissiveIntensityMul(ceil, 1.3); }
-            let panel: i32 = unsafe { pc_model_material(*ROOM.lock().unwrap(), 5) };
-            unsafe { pc_material_ambientBlack(panel, 0.0); }
-            unsafe { pc_material_emissiveIntensityMul(panel, 1.95); }
-            let stripm: i32 = unsafe { pc_model_material(*ROOM.lock().unwrap(), 6) };
-            unsafe { pc_material_ambientBlack(stripm, 0.0); }
-            unsafe { pc_material_emissiveIntensityMul(stripm, 1.3); }
-            let hl: i32 = unsafe { pc_model_material(*CAR.lock().unwrap(), 7) };
-            unsafe { pc_material_emissiveIntensityMul(hl, 5.0); }
+            unsafe { pc_material_ambient(pt, 0.0, 0.0, 0.0); }
+            unsafe { pc_material_emissiveIntensity(pt, pc_material_emissiveIntensity_milli(pt) as f64 / 1000.0 * 1.3); }
+            let wall: i32 = unsafe { pc_model_material_Wall(*ROOM.lock().unwrap()) };
+            unsafe { pc_material_ambient(wall, 0.0, 0.0, 0.0); }
+            unsafe { pc_material_emissiveIntensity(wall, pc_material_emissiveIntensity_milli(wall) as f64 / 1000.0 * 1.3); }
+            let ceil: i32 = unsafe { pc_model_material_Ceiling(*ROOM.lock().unwrap()) };
+            unsafe { pc_material_ambient(ceil, 0.0, 0.0, 0.0); }
+            unsafe { pc_material_emissiveIntensity(ceil, pc_material_emissiveIntensity_milli(ceil) as f64 / 1000.0 * 1.3); }
+            let panel: i32 = unsafe { pc_model_material_Panel(*ROOM.lock().unwrap()) };
+            unsafe { pc_material_ambient(panel, 0.0, 0.0, 0.0); }
+            unsafe { pc_material_emissiveIntensity(panel, pc_material_emissiveIntensity_milli(panel) as f64 / 1000.0 * 1.95); }
+            let stripm: i32 = unsafe { pc_model_material_LightStrip(*ROOM.lock().unwrap()) };
+            unsafe { pc_material_ambient(stripm, 0.0, 0.0, 0.0); }
+            unsafe { pc_material_emissiveIntensity(stripm, pc_material_emissiveIntensity_milli(stripm) as f64 / 1000.0 * 1.3); }
+            let hl: i32 = unsafe { pc_model_material_Headlight(*CAR.lock().unwrap()) };
+            unsafe { pc_material_emissiveIntensity(hl, pc_material_emissiveIntensity_milli(hl) as f64 / 1000.0 * 5.0); }
             unsafe { pc_material_metalness(hl, 1.0); }
-            unsafe { pc_material_roughness(hl, 0.15); }
-            let bl: i32 = unsafe { pc_model_material(*CAR.lock().unwrap(), 8) };
-            unsafe { pc_material_emissiveIntensityMul(bl, 12.0); }
-            unsafe { pc_material_roughness(bl, 0.1); }
+            unsafe { pc_material_glossiness(hl, 1.0 - 0.15); }
+            let bl: i32 = unsafe { pc_model_material_Brakelight(*CAR.lock().unwrap()) };
+            unsafe { pc_material_emissiveIntensity(bl, pc_material_emissiveIntensity_milli(bl) as f64 / 1000.0 * 12.0); }
+            unsafe { pc_material_glossiness(bl, 1.0 - 0.1); }
             unsafe { pc_material_refraction(g, 0.0); }
             unsafe { pc_material_blendType(g, 2.0); }
             unsafe { pc_material_diffuse(g, 0.02, 0.02, 0.025); }

@@ -69,9 +69,10 @@ fn rt_cos(x: f64) -> f64 {
 
 fn init() -> i32 {
     let root: i32 = pc_app_root();
-    pc_scene_envAtlas(3, 0.5);
+    pc_scene_clusteredLightingEnabled(1.0);
+    pc_scene_envAtlas_morning( 0.5);
     let model: i32 = pc_new_Entity();
-    pc_load_model(model, 7);
+    pc_load_model_anisotropyStrengthTest(model);
     pc_setLocalEulerAngles(model, 40.0, 90.0, 0.0);
     pc_setLocalPosition(model, 0.0, 0.0, 1.0);
     pc_setLocalScale(model, 0.8, 0.8, 0.8);
@@ -84,7 +85,7 @@ fn init() -> i32 {
     ORBIT_PITCH = -41.35;
     orbit_init(camera, 1.51, 1.76, 1.31, 12.00);
     let light: i32 = pc_new_Entity();
-    pc_addComponent_light(light, 0);
+    pc_addComponent_light_directional(light);
     pc_setLocalEulerAngles(light, 45.0, 180.0, 0.0);
     pc_addChild(root, light);
     return 0;

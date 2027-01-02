@@ -70,18 +70,20 @@ pub static CAMERA: Mutex<i32> = Mutex::new(0);
 pub static ANGLE: Mutex<f64> = Mutex::new(0.0);
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_app_root() };
-    unsafe { pc_scene_envAtlas(9, 1.0); }
-    unsafe { pc_set(root, 43, 0.3); }
-    unsafe { pc_set3(root, 42, 0.1, 0.1, 0.1); }
+    unsafe { pc_scene_clusteredLightingEnabled(1.0); }
+    unsafe { pc_scene_envAtlas_helipad( 1.0); }
+    unsafe { pc_scene_exposure(root, 0.3); }
+    unsafe { pc_scene_ambientLight(root, 0.1, 0.1, 0.1); }
     *CAMERA.lock().unwrap() = unsafe { pc_new_Entity() };
     unsafe { pc_addComponent_camera(*CAMERA.lock().unwrap()); }
     unsafe { pc_setLocalPosition(*CAMERA.lock().unwrap(), 0.0, 0.0, 10.0); }
     unsafe { pc_addChild(root, *CAMERA.lock().unwrap()); }
     let cyl: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_bind_material(cyl, pc_new_StandardMaterial()); }
     unsafe { pc_addComponent_render_cylinder(cyl); }
-    unsafe { pc_set(cyl, 6, 0.6); }
-    unsafe { pc_set(cyl, 5, 0.7); }
-    unsafe { pc_set(cyl, 8, 1.0); }
+    unsafe { pc_material_glossiness(cyl, 0.6); }
+    unsafe { pc_material_metalness(cyl, 0.7); }
+    unsafe { pc_material_useMetalness(cyl, 1.0); }
     unsafe { pc_addChild(root, cyl); }
     unsafe { pc_instance_begin(cyl, 1000); }
     let mut i: i32 = 0;

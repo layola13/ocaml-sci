@@ -19,8 +19,9 @@ pub fn create_children(parent: i32, scale: f64, spacing: f64, levels: i32) -> i3
         while y < 2 {
             let e: i32 = unsafe { pc_new_Entity() };
             let kind: i32 = if rand01() < 0.5 { 0 } else { 1 };
+            unsafe { pc_bind_material(e, pc_new_StandardMaterial()); }
             if kind == 0 { unsafe { pc_addComponent_render_box(e); } } else { unsafe { pc_addComponent_render_sphere(e); } }
-            unsafe { pc_set3(e, 1, rand01(), rand01(), rand01()); }
+            unsafe { pc_material_diffuse(e, rand01(), rand01(), rand01()); }
             unsafe { pc_setLocalPosition(e, x as f64 * spacing - offset, spacing, y as f64 * spacing - offset); }
             unsafe { pc_setLocalScale(e, scale, scale, scale); }
             unsafe { pc_addChild(parent, e); }
@@ -33,20 +34,21 @@ pub fn create_children(parent: i32, scale: f64, spacing: f64, levels: i32) -> i3
 }
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_app_root() };
+    unsafe { pc_scene_clusteredLightingEnabled(1.0); }
     *DUMMY.lock().unwrap() = unsafe { pc_new_Entity() };
     let dummy: i32 = *DUMMY.lock().unwrap();
     unsafe { pc_addChild(root, dummy); }
     create_children(dummy, 1.7, 7.0, 5);
     let camera: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_addComponent_camera(camera); }
-    unsafe { pc_set3(camera, 33, 0.1, 0.1, 0.1); }
+    unsafe { pc_camera_clearColor(camera, 0.1, 0.1, 0.1); }
     unsafe { pc_setLocalPosition(camera, 0.0, 40.0, 90.0); }
     unsafe { pc_addChild(root, camera); }
     unsafe { pc_lookAt(camera, 0.0, 5.0, 0.0); }
     let light: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_addComponent_light(light, 1); }
-    unsafe { pc_set3(light, 20, 1.0, 1.0, 1.0); }
-    unsafe { pc_set(light, 22, 150.0); }
+    unsafe { pc_addComponent_light_point(light); }
+    unsafe { pc_light_color(light, 1.0, 1.0, 1.0); }
+    unsafe { pc_light_range(light, 150.0); }
     unsafe { pc_setLocalPosition(light, 40.0, 60.0, 50.0); }
     unsafe { pc_addChild(root, light); }
     return 0;

@@ -70,13 +70,14 @@ fn rt_cos(x: f64) -> f64 {
 
 fn init() -> i32 {
     let root: i32 = pc_app_root();
-    pc_scene_envAtlas(9, 1.0);
+    pc_scene_clusteredLightingEnabled(1.0);
+    pc_scene_envAtlas_helipad( 1.0);
     let platform: i32 = pc_new_Entity();
-    pc_load_model(platform, 17);
+    pc_load_model_apartment(platform);
     pc_setLocalScale(platform, 30.0, 30.0, 30.0);
     pc_addChild(root, platform);
     let love: i32 = pc_new_Entity();
-    pc_load_model(love, 18);
+    pc_load_model_love(love);
     pc_setLocalPosition(love, 0.0 - 80.0, 30.0, 0.0 - 20.0);
     pc_setLocalScale(love, 130.0, 130.0, 130.0);
     pc_addChild(root, love);
@@ -87,15 +88,17 @@ fn init() -> i32 {
     ORBIT_YAW = 7.13;
     ORBIT_PITCH = 4.73;
     orbit_init(camera, 0.0 - 80.0, 80.0, 0.0 - 20.0, 242.69);
-    pc_frame_set(camera, 0, 4.0);
-    pc_frame_set(camera, 1, 0.03);
-    pc_frame_set(camera, 2, 7.0);
-    pc_frame_set(camera, 4, 0.5);
-    pc_frame_set(camera, 5, 1.0);
-    pc_frame_set(camera, 6, 0.5);
-    pc_frame_set(camera, 7, 0.5);
-    pc_colorLUT_texture(camera, 19);
-    pc_frame_set(camera, 8, 1.0);
+    let frame: i32 = pc_new_CameraFrame(camera);
+    pc_frame_rendering_samples(frame, 4.0);
+    pc_frame_bloom_intensity(frame, 0.03);
+    pc_frame_bloom_blurLevel(frame, 7.0);
+    pc_frame_vignette_inner(frame, 0.5);
+    pc_frame_vignette_outer(frame, 1.0);
+    pc_frame_vignette_curvature(frame, 0.5);
+    pc_frame_vignette_intensity(frame, 0.5);
+    pc_frame_colorLUT_texture_lutBlue(frame);
+    pc_frame_colorLUT_intensity(frame, 1.0);
+    pc_frame_update(frame);
     return 0;
 }
 fn tick(dt_micros: i32) -> i32 { orbit_tick(); return 1; }

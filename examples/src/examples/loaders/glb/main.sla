@@ -8,8 +8,9 @@ static mut ACTIVE: i32 = 0;
 static mut SETUP: i32 = 0;
 fn init() -> i32 {
     let root: i32 = pc_app_root();
+    pc_scene_clusteredLightingEnabled(1.0);
     SCENE = pc_new_Entity();
-    pc_load_scene(SCENE, 15);
+    pc_load_scene_geometryCameraLight(SCENE);
     pc_addChild(root, SCENE);
     return 0;
 }
@@ -23,23 +24,23 @@ fn tick(dt_micros: i32) -> i32 {
                 SETUP = 1;
                 let i: i32 = 0;
                 while i < n {
-                    pc_scene_camera_set(SCENE, i, 1, 4.0);
-                    pc_scene_camera_set(SCENE, i, 2, 0.01);
-                    pc_scene_camera_set(SCENE, i, 3, 500.0);
-                    pc_scene_camera_set(SCENE, i, 4, 0.0);
+                    pc_scene_camera_aperture(SCENE, i, 4.0);
+                    pc_scene_camera_shutter(SCENE, i, 0.01);
+                    pc_scene_camera_sensitivity(SCENE, i, 500.0);
+                    pc_scene_camera_enabled(SCENE, i, 0.0);
                     i = i + 1;
                 }
                 let ln: i32 = pc_scene_light_count(SCENE);
                 let j: i32 = 0;
                 while j < ln {
-                    pc_scene_light_set(SCENE, j, 1.0);
+                    pc_scene_light_enabled(SCENE, j, 1.0);
                     j = j + 1;
                 }
             }
-            pc_scene_camera_set(SCENE, ACTIVE, 4, 0.0);
+            pc_scene_camera_enabled(SCENE, ACTIVE, 0.0);
             ACTIVE = ACTIVE + 1;
             if ACTIVE >= n { ACTIVE = 0; }
-            pc_scene_camera_set(SCENE, ACTIVE, 4, 1.0);
+            pc_scene_camera_enabled(SCENE, ACTIVE, 1.0);
         }
     }
     return 1;

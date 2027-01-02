@@ -3,17 +3,19 @@
 static mut CUBE: i32 = 0;
 fn init() -> i32 {
     let root: i32 = pc_app_root();
+    pc_scene_clusteredLightingEnabled(1.0);
     let cam: i32 = pc_new_Entity();
     pc_addComponent_camera(cam);
     pc_setLocalPosition(cam, 0.0, 0.0, 5.0);
     pc_addChild(root, cam);
     let light: i32 = pc_new_Entity();
-    pc_addComponent_light(light, 0);
+    pc_addComponent_light_directional(light);
     pc_setLocalEulerAngles(light, 45.0, 45.0, 0.0);
     pc_addChild(root, light);
     CUBE = pc_new_Entity();
+    pc_bind_material(CUBE, pc_new_StandardMaterial());
     pc_addComponent_render_box(CUBE);
-    pc_set3(CUBE, 1, 0.9, 0.35, 0.15);
+    pc_material_diffuse(CUBE, 0.9, 0.35, 0.15);
     pc_addChild(root, CUBE);
     return 0;
 }

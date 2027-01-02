@@ -68,9 +68,10 @@ pub fn rt_cos(x: f64) -> f64 {
 
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_app_root() };
-    unsafe { pc_scene_envAtlas(9, 1.5); }
+    unsafe { pc_scene_clusteredLightingEnabled(1.0); }
+    unsafe { pc_scene_envAtlas_helipad( 1.5); }
     let model: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_load_model(model, 14); }
+    unsafe { pc_load_model_normalTangentTest(model); }
     unsafe { pc_setLocalEulerAngles(model, 0.0, 90.0, 0.0); }
     unsafe { pc_setLocalPosition(model, 0.0, 0.0, 1.0); }
     unsafe { pc_setLocalScale(model, 0.8, 0.8, 0.8); }
@@ -83,7 +84,7 @@ pub fn init() -> i32 {
     *ORBIT_PITCH.lock().unwrap() = 0.00;
     orbit_init(camera, 0.028, 0.0 - 0.1, 1.0, 3.00);
     let light: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_addComponent_light(light, 0); }
+    unsafe { pc_addComponent_light_directional(light); }
     unsafe { pc_setLocalEulerAngles(light, 45.0, 180.0, 0.0); }
     unsafe { pc_addChild(root, light); }
     return 0;

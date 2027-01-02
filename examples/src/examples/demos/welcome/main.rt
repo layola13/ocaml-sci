@@ -29,6 +29,7 @@ pub fn rand01() -> f64 {
 pub fn shape(parent: i32, kind: i32, r: f64, g: f64, b: f64, gloss: f64,
              x: f64, y: f64, z: f64, sx: f64, sy: f64, sz: f64) -> i32 {
     let e: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_bind_material(e, pc_new_StandardMaterial()); }
     if kind == 0 { unsafe { pc_addComponent_render_box(e); } }
     else if kind == 1 { unsafe { pc_addComponent_render_sphere(e); } }
     else { unsafe { pc_addComponent_render_plane(e); } }
@@ -43,9 +44,10 @@ pub fn shape(parent: i32, kind: i32, r: f64, g: f64, b: f64, gloss: f64,
 }
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_app_root() };
+    unsafe { pc_scene_clusteredLightingEnabled(1.0); }
     unsafe { pc_scene_envAtlas_studio(0.25); }
     unsafe { pc_scene_skyboxIntensity(root, 0.25); }
-    unsafe { pc_scene_fogType(root, 3.0); }
+    unsafe { pc_scene_fogType_exp2(root); }
     unsafe { pc_scene_fogColor(root, 0.149, 0.188, 0.204); }
     unsafe { pc_scene_fogDensity(root, 0.035); }
     let floor: i32 = shape(root, 2, 0.149, 0.188, 0.204, 0.93, 0.0, 0.0, 0.0, 200.0, 1.0, 200.0);
@@ -58,6 +60,7 @@ pub fn init() -> i32 {
     *CUBE.lock().unwrap() = unsafe { pc_new_Entity() };
     unsafe { pc_addChild(root, *CUBE.lock().unwrap()); }
     *BODY.lock().unwrap() = unsafe { pc_new_Entity() };
+    unsafe { pc_bind_material(*BODY.lock().unwrap(), pc_new_StandardMaterial()); }
     unsafe { pc_addComponent_render_box(*BODY.lock().unwrap()); }
     unsafe { pc_material_diffuse(*BODY.lock().unwrap(), 1.0, 0.55, 0.2); }
     unsafe { pc_material_glossiness(*BODY.lock().unwrap(), 0.75); }
@@ -65,17 +68,7 @@ pub fn init() -> i32 {
     rounded_body(*BODY.lock().unwrap());
     unsafe { pc_addChild(*CUBE.lock().unwrap(), *BODY.lock().unwrap()); }
     let body: i32 = *BODY.lock().unwrap();
-    unsafe { pc_logo_point(body, 0, 0.0 - 76.0, 127.0); }
-    unsafe { pc_logo_point(body, 1, 76.0, 51.0); }
-    unsafe { pc_logo_point(body, 2, 0.0 - 76.0, 0.0 - 25.0); }
-    unsafe { pc_logo_point(body, 3, 0.0 - 76.0, 12.0); }
-    unsafe { pc_logo_point(body, 4, 2.0, 51.0); }
-    unsafe { pc_logo_point(body, 5, 0.0 - 76.0, 90.0); }
-    unsafe { pc_logo_mesh(body, 1.0, 0.04); }
-    unsafe { pc_logo_place(body, 0.5, 0.0, 0.0, 0.0, 90.0, 0.0); }
-    unsafe { pc_logo_place(body, 0.0 - 0.5, 0.0, 0.0, 0.0, 0.0 - 90.0, 0.0); }
-    unsafe { pc_logo_place(body, 0.0, 0.0, 0.0 - 0.5, 0.0, 180.0, 0.0); }
-    unsafe { pc_logo_place(body, 0.0, 0.5, 0.0, 0.0 - 90.0, 0.0, 0.0); }
+    logo_build(body, 1.0, 0.04);
     *EYE_L.lock().unwrap() = unsafe { pc_new_Entity() };
     unsafe { pc_setLocalPosition(*EYE_L.lock().unwrap(), 0.0 - 0.17, 0.1, 0.5); }
     unsafe { pc_addChild(body, *EYE_L.lock().unwrap()); }
@@ -89,6 +82,7 @@ pub fn init() -> i32 {
     shape(body, 1, 1.0, 0.435, 0.49, 0.4, 0.0 - 0.3, 0.0 - 0.08, 0.495, 0.13, 0.07, 0.02);
     shape(body, 1, 1.0, 0.435, 0.49, 0.4, 0.3, 0.0 - 0.08, 0.495, 0.13, 0.07, 0.02);
     *REFL.lock().unwrap() = unsafe { pc_new_Entity() };
+    unsafe { pc_bind_material(*REFL.lock().unwrap(), pc_new_StandardMaterial()); }
     unsafe { pc_addComponent_render_box(*REFL.lock().unwrap()); }
     unsafe { pc_material_diffuse(*REFL.lock().unwrap(), 1.0, 0.55, 0.2); }
     rounded_body(*REFL.lock().unwrap());
@@ -108,13 +102,100 @@ pub fn init() -> i32 {
     unsafe { pc_setLocalPosition(camera, 1.1, 1.5, 5.0); }
     unsafe { pc_addChild(root, camera); }
     unsafe { pc_lookAt(*CAMERA.lock().unwrap(), 0.0, 0.5, 0.0); }
-    unsafe { pc_frame_set(*CAMERA.lock().unwrap(), 0, 4.0); }
-    unsafe { pc_frame_set(*CAMERA.lock().unwrap(), 9, 5.0); }
-    unsafe { pc_frame_set(*CAMERA.lock().unwrap(), 1, 0.03); }
-    unsafe { pc_frame_set(*CAMERA.lock().unwrap(), 2, 6.0); }
-    unsafe { pc_frame_set(*CAMERA.lock().unwrap(), 7, 0.25); }
-    unsafe { pc_frame_set(*CAMERA.lock().unwrap(), 4, 0.5); }
-    unsafe { pc_frame_set(*CAMERA.lock().unwrap(), 5, 1.4); }
+    let frame: i32 = unsafe { pc_new_CameraFrame(*CAMERA.lock().unwrap()) };
+    unsafe { pc_frame_rendering_samples(frame, 4.0); }
+    unsafe { pc_frame_rendering_toneMapping(frame, 5.0); }
+    unsafe { pc_frame_bloom_intensity(frame, 0.03); }
+    unsafe { pc_frame_bloom_blurLevel(frame, 6.0); }
+    unsafe { pc_frame_vignette_intensity(frame, 0.25); }
+    unsafe { pc_frame_vignette_inner(frame, 0.5); }
+    unsafe { pc_frame_vignette_outer(frame, 1.4); }
+    unsafe { pc_frame_update(frame); }
+    return 0;
+}
+
+// Logo chevron geometry computed in RT (points, front/back faces,
+// side walls, normals); JS only forwards Geometry/Mesh/MeshInstance.
+pub fn logo_px(i: i32) -> f64 {
+    if i == 0 { return 0.0 - 76.0; }
+    if i == 1 { return 76.0; }
+    if i == 2 { return 0.0 - 76.0; }
+    if i == 3 { return 0.0 - 76.0; }
+    if i == 4 { return 2.0; }
+    return 0.0 - 76.0;
+}
+pub fn logo_py(i: i32) -> f64 {
+    if i == 0 { return 127.0; }
+    if i == 1 { return 51.0; }
+    if i == 2 { return 0.0 - 25.0; }
+    if i == 3 { return 12.0; }
+    if i == 4 { return 51.0; }
+    return 90.0;
+}
+pub fn logo_place(body: i32, mesh: i32, x: f64, y: f64, z: f64, ex: f64, ey: f64, ez: f64) -> i32 {
+    let e: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_render_asset(e); }
+    let m: i32 = unsafe { pc_new_StandardMaterial() };
+    unsafe { pc_bind_material(e, m); }
+    unsafe { pc_material_diffuse(e, 1.0, 0.98, 0.96); }
+    unsafe { pc_material_emissive(e, 1.0, 0.949, 0.902); }
+    unsafe { pc_material_emissiveIntensity(e, 8.0); }
+    unsafe { pc_material_glossiness(e, 0.7); }
+    unsafe { pc_render_meshInstances_set(e, mesh, m); }
+    unsafe { pc_setLocalPosition(e, x, y, z); }
+    unsafe { pc_setLocalEulerAngles(e, ex, ey, ez); }
+    unsafe { pc_addChild(body, e); }
+    return 0;
+}
+pub fn logo_build(body: i32, size: f64, depth: f64) -> i32 {
+    let geo: i32 = unsafe { pc_new_Geometry() };
+    let mut vert: i32 = 0;
+    let mut sgn: i32 = 0;
+    while sgn < 2 {
+        let sign: f64 = if sgn == 0 { 1.0 } else { 0.0 - 1.0 };
+        let front: i32 = vert;
+        let mut i: i32 = 0;
+        while i < 6 {
+            unsafe { pc_geometry_position(geo, sign * logo_px(i) * size / 512.0, sign * logo_py(i) * size / 512.0, depth); }
+            unsafe { pc_geometry_normal(geo, 0.0, 0.0, 1.0); }
+            vert = vert + 1;
+            i = i + 1;
+        }
+        unsafe { pc_geometry_index(geo, front + 0, front + 4, front + 1); }
+        unsafe { pc_geometry_index(geo, front + 0, front + 5, front + 4); }
+        unsafe { pc_geometry_index(geo, front + 1, front + 3, front + 2); }
+        unsafe { pc_geometry_index(geo, front + 1, front + 4, front + 3); }
+        let mut k: i32 = 0;
+        while k < 6 {
+            let mut k2: i32 = k + 1;
+            if k2 >= 6 { k2 = 0; }
+            let x0: f64 = sign * logo_px(k) * size / 512.0;
+            let y0: f64 = sign * logo_py(k) * size / 512.0;
+            let x1: f64 = sign * logo_px(k2) * size / 512.0;
+            let y1: f64 = sign * logo_py(k2) * size / 512.0;
+            let len: f64 = sqrt_rt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+            let w: i32 = vert;
+            unsafe { pc_geometry_position(geo, x0, y0, 0.0); }
+            unsafe { pc_geometry_position(geo, x1, y1, 0.0); }
+            unsafe { pc_geometry_position(geo, x1, y1, depth); }
+            unsafe { pc_geometry_position(geo, x0, y0, depth); }
+            let mut j: i32 = 0;
+            while j < 4 {
+                unsafe { pc_geometry_normal(geo, (y0 - y1) / len, (x1 - x0) / len, 0.0); }
+                j = j + 1;
+            }
+            vert = vert + 4;
+            unsafe { pc_geometry_index(geo, w, w + 2, w + 1); }
+            unsafe { pc_geometry_index(geo, w, w + 3, w + 2); }
+            k = k + 1;
+        }
+        sgn = sgn + 1;
+    }
+    let mesh: i32 = unsafe { pc_Mesh_fromGeometry(geo) };
+    logo_place(body, mesh, 0.5, 0.0, 0.0, 0.0, 90.0, 0.0);
+    logo_place(body, mesh, 0.0 - 0.5, 0.0, 0.0, 0.0, 0.0 - 90.0, 0.0);
+    logo_place(body, mesh, 0.0, 0.0, 0.0 - 0.5, 0.0, 180.0, 0.0);
+    logo_place(body, mesh, 0.0, 0.5, 0.0, 0.0 - 90.0, 0.0, 0.0);
     return 0;
 }
 pub fn softbox(root: i32, x: f64, y: f64, z: f64, r: f64, g: f64, b: f64) -> i32 {
@@ -123,7 +204,7 @@ pub fn softbox(root: i32, x: f64, y: f64, z: f64, r: f64, g: f64, b: f64) -> i32
     unsafe { pc_addChild(root, box_e); }
     unsafe { pc_lookAt(box_e, 0.0, y, 0.0); }
     let light: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_addComponent_light(light, 2); }
+    unsafe { pc_addComponent_light_spot(light); }
     unsafe { pc_light_color(light, r, g, b); }
     unsafe { pc_light_intensity(light, 2.5); }
     unsafe { pc_light_range(light, 10.0); }
@@ -280,7 +361,7 @@ pub fn rounded_body(body: i32) -> i32 {
                 let cr: f64 = 1.0 + (0.941 - 1.0) * t;
                 let cg: f64 = 0.671 + (0.396 - 0.671) * t;
                 let cb: f64 = 0.271 + (0.188 - 0.271) * t;
-                unsafe { pc_geo_vertex(body, x, y, z, nx, ny, nz, cr, cg, cb); }
+                unsafe { pc_geo_vertex(body, x, y, z, nx, ny, nz, cr * 255.0, cg * 255.0, cb * 255.0, 255.0); }
                 i = i + 1;
             }
             j = j + 1;
@@ -301,6 +382,8 @@ pub fn rounded_body(body: i32) -> i32 {
         }
         face = face + 1;
     }
+    unsafe { pc_material_diffuseVertexColor(body, 1.0); }
+    unsafe { pc_material_vertexColorGamma(body, 1.0); }
     unsafe { pc_geo_mesh(body); }
     return 0;
 }

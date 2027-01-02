@@ -70,13 +70,14 @@ fn rt_cos(x: f64) -> f64 {
 
 fn init() -> i32 {
     let root: i32 = pc_app_root();
-    pc_set3(root, 42, 0.4, 0.4, 0.4);
-    pc_scene_envAtlas(9, 1.0);
+    pc_scene_clusteredLightingEnabled(1.0);
+    pc_scene_ambientLight(root, 0.4, 0.4, 0.4);
+    pc_scene_envAtlas_helipad( 1.0);
     let statue: i32 = pc_new_Entity();
-    pc_load_model(statue, 0);
+    pc_load_model_statue(statue);
     pc_addChild(root, statue);
     let light: i32 = pc_new_Entity();
-    pc_addComponent_light(light, 0);
+    pc_addComponent_light_directional(light);
     pc_addChild(root, light);
     let camera: i32 = pc_new_Entity();
     pc_addComponent_camera(camera);

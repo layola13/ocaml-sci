@@ -4,32 +4,43 @@
 use pc;
 pub static MODEL: Mutex<i32> = Mutex::new(0);
 pub static TIME: Mutex<f64> = Mutex::new(0.0);
+pub static ANIM_DONE: Mutex<i32> = Mutex::new(0);
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_app_root() };
-    unsafe { pc_scene_envAtlas(9, 1.0); }
+    unsafe { pc_scene_clusteredLightingEnabled(1.0); }
+    unsafe { pc_scene_envAtlas_helipad( 1.0); }
     *MODEL.lock().unwrap() = unsafe { pc_new_Entity() };
-    unsafe { pc_anim_clip(*MODEL.lock().unwrap(), 0, 22); }
-    unsafe { pc_anim_clip(*MODEL.lock().unwrap(), 1, 23); }
-    unsafe { pc_anim_child(*MODEL.lock().unwrap(), 0, 0.0, 1.0); }
-    unsafe { pc_anim_child(*MODEL.lock().unwrap(), 1, 1.0, 0.85); }
-    unsafe { pc_anim_model(*MODEL.lock().unwrap(), 21); }
+    unsafe { pc_anim_clip_A_idle(*MODEL.lock().unwrap()); }
+    unsafe { pc_anim_clip_B_winDance(*MODEL.lock().unwrap()); }
+    unsafe { pc_anim_child_A(*MODEL.lock().unwrap(), 0.0, 1.0); }
+    unsafe { pc_anim_child_B(*MODEL.lock().unwrap(), 1.0, 0.85); }
+    unsafe { pc_anim_model_bitmoji(*MODEL.lock().unwrap()); }
     unsafe { pc_addChild(root, *MODEL.lock().unwrap()); }
     let camera: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_addComponent_camera(camera); }
     unsafe { pc_setLocalPosition(camera, 0.0, 0.75, 3.0); }
     unsafe { pc_addChild(root, camera); }
     let light: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_addComponent_light(light, 0); }
+    unsafe { pc_addComponent_light_directional(light); }
     unsafe { pc_setLocalEulerAngles(light, 45.0, 30.0, 0.0); }
     unsafe { pc_addChild(root, light); }
     return 0;
 }
 pub fn tick(dt_micros: i32) -> i32 {
+    // State-graph sequencing in RT once model + both clips loaded.
+    if *ANIM_DONE.lock().unwrap() == 0 && unsafe { pc_anim_ready(*MODEL.lock().unwrap()) } == 1
+        && unsafe { pc_anim_clip_ready_A(*MODEL.lock().unwrap()) } == 1
+        && unsafe { pc_anim_clip_ready_B(*MODEL.lock().unwrap()) } == 1 {
+        unsafe { pc_anim_loadStateGraph_blendTree1D(*MODEL.lock().unwrap()); }
+        unsafe { pc_anim_assignAnimation_A(*MODEL.lock().unwrap()); }
+        unsafe { pc_anim_assignAnimation_B(*MODEL.lock().unwrap()); }
+        *ANIM_DONE.lock().unwrap() = 1;
+    }
     *TIME.lock().unwrap() = *TIME.lock().unwrap() + dt_micros as f64 * 0.000001;
     let t: f64 = *TIME.lock().unwrap() * 0.25;
     let frac: f64 = t - t as i64 as f64;
     let blend: f64 = if frac < 0.5 { frac * 2.0 } else { 2.0 - frac * 2.0 };
-    unsafe { pc_anim_setFloat(*MODEL.lock().unwrap(), blend); }
+    unsafe { pc_anim_setFloat_blend(*MODEL.lock().unwrap(), blend); }
     return 1;
 }
 pub fn main() -> i32 { return 0; }

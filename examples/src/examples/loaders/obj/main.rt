@@ -4,19 +4,20 @@ use pc;
 pub static MONKEY: Mutex<i32> = Mutex::new(0);
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_app_root() };
-    unsafe { pc_set3(root, 42, 0.2, 0.2, 0.2); }
+    unsafe { pc_scene_clusteredLightingEnabled(1.0); }
+    unsafe { pc_scene_ambientLight(root, 0.2, 0.2, 0.2); }
     *MONKEY.lock().unwrap() = unsafe { pc_new_Entity() };
-    unsafe { pc_load_obj(*MONKEY.lock().unwrap(), 16, 0.8, 0.4, 0.2); }
+    unsafe { pc_load_obj_monkey(*MONKEY.lock().unwrap(), 0.8, 0.4, 0.2); }
     unsafe { pc_addChild(root, *MONKEY.lock().unwrap()); }
     let camera: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_addComponent_camera(camera); }
-    unsafe { pc_set3(camera, 33, 0.4, 0.45, 0.5); }
+    unsafe { pc_camera_clearColor(camera, 0.4, 0.45, 0.5); }
     unsafe { pc_setLocalPosition(camera, 0.0, 0.0, 5.0); }
     unsafe { pc_addChild(root, camera); }
     let light: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_addComponent_light(light, 1); }
-    unsafe { pc_set3(light, 20, 1.0, 1.0, 1.0); }
-    unsafe { pc_set(light, 22, 100.0); }
+    unsafe { pc_addComponent_light_point(light); }
+    unsafe { pc_light_color(light, 1.0, 1.0, 1.0); }
+    unsafe { pc_light_range(light, 100.0); }
     unsafe { pc_setLocalPosition(light, 5.0, 0.0, 15.0); }
     unsafe { pc_addChild(root, light); }
     return 0;

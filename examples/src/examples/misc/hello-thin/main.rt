@@ -2,17 +2,19 @@ use pc;
 pub static CUBE: Mutex<i32> = Mutex::new(0);
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_app_root() };
+    unsafe { pc_scene_clusteredLightingEnabled(1.0); }
     let cam: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_addComponent_camera(cam); }
     unsafe { pc_setLocalPosition(cam, 0.0, 0.0, 5.0); }
     unsafe { pc_addChild(root, cam); }
     let light: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_addComponent_light(light, 0); }
+    unsafe { pc_addComponent_light_directional(light); }
     unsafe { pc_setLocalEulerAngles(light, 45.0, 45.0, 0.0); }
     unsafe { pc_addChild(root, light); }
     *CUBE.lock().unwrap() = unsafe { pc_new_Entity() };
+    unsafe { pc_bind_material(*CUBE.lock().unwrap(), pc_new_StandardMaterial()); }
     unsafe { pc_addComponent_render_box(*CUBE.lock().unwrap()); }
-    unsafe { pc_set3(*CUBE.lock().unwrap(), 1, 0.9, 0.35, 0.15); }
+    unsafe { pc_material_diffuse(*CUBE.lock().unwrap(), 0.9, 0.35, 0.15); }
     unsafe { pc_addChild(root, *CUBE.lock().unwrap()); }
     return 0;
 }

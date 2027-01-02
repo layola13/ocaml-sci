@@ -30,6 +30,7 @@ fn rand01() -> f64 {
 fn shape(parent: i32, kind: i32, r: f64, g: f64, b: f64, gloss: f64,
              x: f64, y: f64, z: f64, sx: f64, sy: f64, sz: f64) -> i32 {
     let e: i32 = pc_new_Entity();
+    pc_bind_material(e, pc_new_StandardMaterial());
     if kind == 0 { pc_addComponent_render_box(e); }
     else if kind == 1 { pc_addComponent_render_sphere(e); }
     else { pc_addComponent_render_plane(e); }
@@ -44,9 +45,10 @@ fn shape(parent: i32, kind: i32, r: f64, g: f64, b: f64, gloss: f64,
 }
 fn init() -> i32 {
     let root: i32 = pc_app_root();
+    pc_scene_clusteredLightingEnabled(1.0);
     pc_scene_envAtlas_studio(0.25);
     pc_scene_skyboxIntensity(root, 0.25);
-    pc_scene_fogType(root, 3.0);
+    pc_scene_fogType_exp2(root);
     pc_scene_fogColor(root, 0.149, 0.188, 0.204);
     pc_scene_fogDensity(root, 0.035);
     let floor: i32 = shape(root, 2, 0.149, 0.188, 0.204, 0.93, 0.0, 0.0, 0.0, 200.0, 1.0, 200.0);
@@ -59,6 +61,7 @@ fn init() -> i32 {
     CUBE = pc_new_Entity();
     pc_addChild(root, CUBE);
     BODY = pc_new_Entity();
+    pc_bind_material(BODY, pc_new_StandardMaterial());
     pc_addComponent_render_box(BODY);
     pc_material_diffuse(BODY, 1.0, 0.55, 0.2);
     pc_material_glossiness(BODY, 0.75);
@@ -66,17 +69,7 @@ fn init() -> i32 {
     rounded_body(BODY);
     pc_addChild(CUBE, BODY);
     let body: i32 = BODY;
-    pc_logo_point(body, 0, 0.0 - 76.0, 127.0);
-    pc_logo_point(body, 1, 76.0, 51.0);
-    pc_logo_point(body, 2, 0.0 - 76.0, 0.0 - 25.0);
-    pc_logo_point(body, 3, 0.0 - 76.0, 12.0);
-    pc_logo_point(body, 4, 2.0, 51.0);
-    pc_logo_point(body, 5, 0.0 - 76.0, 90.0);
-    pc_logo_mesh(body, 1.0, 0.04);
-    pc_logo_place(body, 0.5, 0.0, 0.0, 0.0, 90.0, 0.0);
-    pc_logo_place(body, 0.0 - 0.5, 0.0, 0.0, 0.0, 0.0 - 90.0, 0.0);
-    pc_logo_place(body, 0.0, 0.0, 0.0 - 0.5, 0.0, 180.0, 0.0);
-    pc_logo_place(body, 0.0, 0.5, 0.0, 0.0 - 90.0, 0.0, 0.0);
+    logo_build(body, 1.0, 0.04);
     EYE_L = pc_new_Entity();
     pc_setLocalPosition(EYE_L, 0.0 - 0.17, 0.1, 0.5);
     pc_addChild(body, EYE_L);
@@ -90,6 +83,7 @@ fn init() -> i32 {
     shape(body, 1, 1.0, 0.435, 0.49, 0.4, 0.0 - 0.3, 0.0 - 0.08, 0.495, 0.13, 0.07, 0.02);
     shape(body, 1, 1.0, 0.435, 0.49, 0.4, 0.3, 0.0 - 0.08, 0.495, 0.13, 0.07, 0.02);
     REFL = pc_new_Entity();
+    pc_bind_material(REFL, pc_new_StandardMaterial());
     pc_addComponent_render_box(REFL);
     pc_material_diffuse(REFL, 1.0, 0.55, 0.2);
     rounded_body(REFL);
@@ -109,13 +103,100 @@ fn init() -> i32 {
     pc_setLocalPosition(camera, 1.1, 1.5, 5.0);
     pc_addChild(root, camera);
     pc_lookAt(CAMERA, 0.0, 0.5, 0.0);
-    pc_frame_set(CAMERA, 0, 4.0);
-    pc_frame_set(CAMERA, 9, 5.0);
-    pc_frame_set(CAMERA, 1, 0.03);
-    pc_frame_set(CAMERA, 2, 6.0);
-    pc_frame_set(CAMERA, 7, 0.25);
-    pc_frame_set(CAMERA, 4, 0.5);
-    pc_frame_set(CAMERA, 5, 1.4);
+    let frame: i32 = pc_new_CameraFrame(CAMERA);
+    pc_frame_rendering_samples(frame, 4.0);
+    pc_frame_rendering_toneMapping(frame, 5.0);
+    pc_frame_bloom_intensity(frame, 0.03);
+    pc_frame_bloom_blurLevel(frame, 6.0);
+    pc_frame_vignette_intensity(frame, 0.25);
+    pc_frame_vignette_inner(frame, 0.5);
+    pc_frame_vignette_outer(frame, 1.4);
+    pc_frame_update(frame);
+    return 0;
+}
+
+// Logo chevron geometry computed in RT (points, front/back faces,
+// side walls, normals); JS only forwards Geometry/Mesh/MeshInstance.
+fn logo_px(i: i32) -> f64 {
+    if i == 0 { return 0.0 - 76.0; }
+    if i == 1 { return 76.0; }
+    if i == 2 { return 0.0 - 76.0; }
+    if i == 3 { return 0.0 - 76.0; }
+    if i == 4 { return 2.0; }
+    return 0.0 - 76.0;
+}
+fn logo_py(i: i32) -> f64 {
+    if i == 0 { return 127.0; }
+    if i == 1 { return 51.0; }
+    if i == 2 { return 0.0 - 25.0; }
+    if i == 3 { return 12.0; }
+    if i == 4 { return 51.0; }
+    return 90.0;
+}
+fn logo_place(body: i32, mesh: i32, x: f64, y: f64, z: f64, ex: f64, ey: f64, ez: f64) -> i32 {
+    let e: i32 = pc_new_Entity();
+    pc_addComponent_render_asset(e);
+    let m: i32 = pc_new_StandardMaterial();
+    pc_bind_material(e, m);
+    pc_material_diffuse(e, 1.0, 0.98, 0.96);
+    pc_material_emissive(e, 1.0, 0.949, 0.902);
+    pc_material_emissiveIntensity(e, 8.0);
+    pc_material_glossiness(e, 0.7);
+    pc_render_meshInstances_set(e, mesh, m);
+    pc_setLocalPosition(e, x, y, z);
+    pc_setLocalEulerAngles(e, ex, ey, ez);
+    pc_addChild(body, e);
+    return 0;
+}
+fn logo_build(body: i32, size: f64, depth: f64) -> i32 {
+    let geo: i32 = pc_new_Geometry();
+    let vert: i32 = 0;
+    let sgn: i32 = 0;
+    while sgn < 2 {
+        let sign: f64 = if sgn == 0 { 1.0 } else { 0.0 - 1.0 };
+        let front: i32 = vert;
+        let i: i32 = 0;
+        while i < 6 {
+            pc_geometry_position(geo, sign * logo_px(i) * size / 512.0, sign * logo_py(i) * size / 512.0, depth);
+            pc_geometry_normal(geo, 0.0, 0.0, 1.0);
+            vert = vert + 1;
+            i = i + 1;
+        }
+        pc_geometry_index(geo, front + 0, front + 4, front + 1);
+        pc_geometry_index(geo, front + 0, front + 5, front + 4);
+        pc_geometry_index(geo, front + 1, front + 3, front + 2);
+        pc_geometry_index(geo, front + 1, front + 4, front + 3);
+        let k: i32 = 0;
+        while k < 6 {
+            let k2: i32 = k + 1;
+            if k2 >= 6 { k2 = 0; }
+            let x0: f64 = sign * logo_px(k) * size / 512.0;
+            let y0: f64 = sign * logo_py(k) * size / 512.0;
+            let x1: f64 = sign * logo_px(k2) * size / 512.0;
+            let y1: f64 = sign * logo_py(k2) * size / 512.0;
+            let len: f64 = sqrt_rt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+            let w: i32 = vert;
+            pc_geometry_position(geo, x0, y0, 0.0);
+            pc_geometry_position(geo, x1, y1, 0.0);
+            pc_geometry_position(geo, x1, y1, depth);
+            pc_geometry_position(geo, x0, y0, depth);
+            let j: i32 = 0;
+            while j < 4 {
+                pc_geometry_normal(geo, (y0 - y1) / len, (x1 - x0) / len, 0.0);
+                j = j + 1;
+            }
+            vert = vert + 4;
+            pc_geometry_index(geo, w, w + 2, w + 1);
+            pc_geometry_index(geo, w, w + 3, w + 2);
+            k = k + 1;
+        }
+        sgn = sgn + 1;
+    }
+    let mesh: i32 = pc_Mesh_fromGeometry(geo);
+    logo_place(body, mesh, 0.5, 0.0, 0.0, 0.0, 90.0, 0.0);
+    logo_place(body, mesh, 0.0 - 0.5, 0.0, 0.0, 0.0, 0.0 - 90.0, 0.0);
+    logo_place(body, mesh, 0.0, 0.0, 0.0 - 0.5, 0.0, 180.0, 0.0);
+    logo_place(body, mesh, 0.0, 0.5, 0.0, 0.0 - 90.0, 0.0, 0.0);
     return 0;
 }
 fn softbox(root: i32, x: f64, y: f64, z: f64, r: f64, g: f64, b: f64) -> i32 {
@@ -124,7 +205,7 @@ fn softbox(root: i32, x: f64, y: f64, z: f64, r: f64, g: f64, b: f64) -> i32 {
     pc_addChild(root, box_e);
     pc_lookAt(box_e, 0.0, y, 0.0);
     let light: i32 = pc_new_Entity();
-    pc_addComponent_light(light, 2);
+    pc_addComponent_light_spot(light);
     pc_light_color(light, r, g, b);
     pc_light_intensity(light, 2.5);
     pc_light_range(light, 10.0);
@@ -281,7 +362,7 @@ fn rounded_body(body: i32) -> i32 {
                 let cr: f64 = 1.0 + (0.941 - 1.0) * t;
                 let cg: f64 = 0.671 + (0.396 - 0.671) * t;
                 let cb: f64 = 0.271 + (0.188 - 0.271) * t;
-                pc_geo_vertex(body, x, y, z, nx, ny, nz, cr, cg, cb);
+                pc_geo_vertex(body, x, y, z, nx, ny, nz, cr * 255.0, cg * 255.0, cb * 255.0, 255.0);
                 i = i + 1;
             }
             j = j + 1;
@@ -302,6 +383,8 @@ fn rounded_body(body: i32) -> i32 {
         }
         face = face + 1;
     }
+    pc_material_diffuseVertexColor(body, 1.0);
+    pc_material_vertexColorGamma(body, 1.0);
     pc_geo_mesh(body);
     return 0;
 }

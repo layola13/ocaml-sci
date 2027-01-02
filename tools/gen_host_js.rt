@@ -4,7 +4,7 @@
 // only provides byte IO externs (read main.rt / host/pc.rt, write
 // host.mjs, stderr). All parsing, template selection and loud-fail
 // checks live here in RT. Templates are direct PlayCanvas
-// passthroughs; logic stays in each example's main.rt.
+// one-line named forwards; no JS tables/dispatch, logic in main.rt.
 unsafe extern "C" {
     fn io_read_byte(file: i32, idx: i32) -> i32;
     fn io_write_byte(b: i32) -> i32;
@@ -12,7 +12,7 @@ unsafe extern "C" {
 }
 pub static TOK_START: Mutex<i32> = Mutex::new(0);
 pub static TOK_LEN: Mutex<i32> = Mutex::new(0);
-pub fn tpl_count() -> i32 { return 94; }
+pub fn tpl_count() -> i32 { return 212; }
 pub fn is_ident(b: i32) -> i32 {
     if b >= 97 && b <= 122 { return 1; }
     if b >= 65 && b <= 90 { return 1; }
@@ -38,102 +38,57 @@ pub fn next_token(file: i32, pos: i32) -> i32 {
 }
 pub fn emit_bytes(s: i32) -> i32 { return s; }
 
-pub fn emit_name(id: i32) -> i32 {
+
+pub fn emit_name_0(id: i32) -> i32 {
     let s = "";
-    if id == 0 { s = "pc_addChild"; }
-    else if id == 1 { s = "pc_addComponent_camera"; }
-    else if id == 2 { s = "pc_addComponent_light"; }
-    else if id == 3 { s = "pc_addComponent_render_box"; }
-    else if id == 4 { s = "pc_addComponent_render_capsule"; }
-    else if id == 5 { s = "pc_addComponent_render_cone"; }
-    else if id == 6 { s = "pc_addComponent_render_cylinder"; }
-    else if id == 7 { s = "pc_addComponent_render_plane"; }
-    else if id == 8 { s = "pc_addComponent_render_sphere"; }
-    else if id == 9 { s = "pc_addComponent_render_torus"; }
-    else if id == 10 { s = "pc_app_root"; }
-    else if id == 11 { s = "pc_aspect_milli"; }
-    else if id == 12 { s = "pc_camera_farClip"; }
-    else if id == 13 { s = "pc_camera_fov"; }
-    else if id == 14 { s = "pc_camera_nearClip"; }
-    else if id == 15 { s = "pc_frame_set"; }
-    else if id == 16 { s = "pc_geo_index"; }
-    else if id == 17 { s = "pc_geo_mesh"; }
-    else if id == 18 { s = "pc_geo_vertex"; }
-    else if id == 19 { s = "pc_light_castShadows"; }
-    else if id == 20 { s = "pc_light_color"; }
-    else if id == 21 { s = "pc_light_innerConeAngle"; }
-    else if id == 22 { s = "pc_light_intensity"; }
-    else if id == 23 { s = "pc_light_outerConeAngle"; }
-    else if id == 24 { s = "pc_light_range"; }
-    else if id == 25 { s = "pc_light_volumetricScattering"; }
-    else if id == 26 { s = "pc_load_model_car_concept"; }
-    else if id == 27 { s = "pc_load_model_car_showroom"; }
-    else if id == 28 { s = "pc_logo_mesh"; }
-    else if id == 29 { s = "pc_logo_place"; }
-    else if id == 30 { s = "pc_logo_point"; }
-    else if id == 31 { s = "pc_lookAt"; }
-    else if id == 32 { s = "pc_material_alphaTest"; }
-    else if id == 33 { s = "pc_material_ambientBlack"; }
-    else if id == 34 { s = "pc_material_anisotropy"; }
-    else if id == 35 { s = "pc_material_blendType"; }
-    else if id == 36 { s = "pc_material_clearCoat"; }
-    else if id == 37 { s = "pc_material_clearCoatGlossiness"; }
-    else if id == 38 { s = "pc_material_cull"; }
-    else if id == 39 { s = "pc_material_depthTest"; }
-    else if id == 40 { s = "pc_material_depthWrite"; }
-    else if id == 41 { s = "pc_material_diffuse"; }
-    else if id == 42 { s = "pc_material_emissive"; }
-    else if id == 43 { s = "pc_material_emissiveIntensity"; }
-    else if id == 44 { s = "pc_material_emissiveIntensityMul"; }
-    else if id == 45 { s = "pc_material_glossiness"; }
-    else if id == 46 { s = "pc_material_metalness"; }
-    else if id == 47 { s = "pc_material_opacity"; }
-    else if id == 48 { s = "pc_material_refraction"; }
-    else if id == 49 { s = "pc_material_refractionIndex"; }
-    else if id == 50 { s = "pc_material_roughness"; }
-    else if id == 51 { s = "pc_material_specular"; }
-    else if id == 52 { s = "pc_material_useLighting"; }
-    else if id == 53 { s = "pc_material_useMetalness"; }
-    else if id == 54 { s = "pc_model_material"; }
-    else if id == 55 { s = "pc_mouse_dx"; }
-    else if id == 56 { s = "pc_mouse_dy"; }
-    else if id == 57 { s = "pc_new_Entity"; }
-    else if id == 58 { s = "pc_planar_reflection"; }
-    else if id == 59 { s = "pc_scene_envAtlas_car_showroom"; }
-    else if id == 60 { s = "pc_scene_envAtlas_studio"; }
-    else if id == 61 { s = "pc_scene_fogColor"; }
-    else if id == 62 { s = "pc_scene_fogDensity"; }
-    else if id == 63 { s = "pc_scene_fogType"; }
-    else if id == 64 { s = "pc_scene_skyboxIntensity"; }
-    else if id == 65 { s = "pc_setLocalEulerAngles"; }
-    else if id == 66 { s = "pc_setLocalPosition"; }
-    else if id == 67 { s = "pc_setLocalScale"; }
-    else if id == 68 { s = "pc_wheel"; }
-    else if id == 69 { s = "pc_add_particles"; }
-    else if id == 70 { s = "pc_anim_child"; }
-    else if id == 71 { s = "pc_anim_clip"; }
-    else if id == 72 { s = "pc_anim_model"; }
-    else if id == 73 { s = "pc_anim_setFloat"; }
-    else if id == 74 { s = "pc_camera_count"; }
-    else if id == 75 { s = "pc_colorLUT_texture"; }
-    else if id == 76 { s = "pc_instance_begin"; }
-    else if id == 77 { s = "pc_instance_end"; }
-    else if id == 78 { s = "pc_instance_set"; }
-    else if id == 79 { s = "pc_load_model"; }
-    else if id == 80 { s = "pc_load_obj"; }
-    else if id == 81 { s = "pc_load_scene"; }
-    else if id == 82 { s = "pc_material_diffuseMap"; }
-    else if id == 83 { s = "pc_particle_curve"; }
-    else if id == 84 { s = "pc_particle_start"; }
-    else if id == 85 { s = "pc_rotate"; }
-    else if id == 86 { s = "pc_scene_camera_set"; }
-    else if id == 87 { s = "pc_scene_envAtlas"; }
-    else if id == 88 { s = "pc_scene_light_count"; }
-    else if id == 89 { s = "pc_scene_light_set"; }
-    else if id == 90 { s = "pc_set"; }
-    else if id == 91 { s = "pc_set3"; }
-    else if id == 92 { s = "pc_volumetricFog_light"; }
-    else if id == 93 { s = "pc_volumetricFog_tint"; }
+    if id == 0 { s = "pc_new_Entity"; }
+    else if id == 1 { s = "pc_new_Entity_ReflectionCamera"; }
+    else if id == 2 { s = "pc_app_root"; }
+    else if id == 3 { s = "pc_addChild"; }
+    else if id == 4 { s = "pc_setLocalPosition"; }
+    else if id == 5 { s = "pc_setLocalEulerAngles"; }
+    else if id == 6 { s = "pc_setLocalScale"; }
+    else if id == 7 { s = "pc_rotate"; }
+    else if id == 8 { s = "pc_lookAt"; }
+    else if id == 9 { s = "pc_addComponent_camera"; }
+    else if id == 10 { s = "pc_addComponent_script"; }
+    else if id == 11 { s = "pc_addComponent_render_box"; }
+    else if id == 12 { s = "pc_addComponent_render_sphere"; }
+    else if id == 13 { s = "pc_addComponent_render_plane"; }
+    else if id == 14 { s = "pc_addComponent_render_capsule"; }
+    else if id == 15 { s = "pc_addComponent_render_cylinder"; }
+    else if id == 16 { s = "pc_addComponent_render_cone"; }
+    else if id == 17 { s = "pc_addComponent_render_torus"; }
+    else if id == 18 { s = "pc_addComponent_render_asset"; }
+    else if id == 19 { s = "pc_addComponent_light_directional"; }
+    else if id == 20 { s = "pc_addComponent_light_point"; }
+    else if id == 21 { s = "pc_addComponent_light_spot"; }
+    else if id == 22 { s = "pc_addComponent_light_areaRect"; }
+    else if id == 23 { s = "pc_light_color"; }
+    else if id == 24 { s = "pc_light_intensity"; }
+    else if id == 25 { s = "pc_light_range"; }
+    else if id == 26 { s = "pc_light_innerConeAngle"; }
+    else if id == 27 { s = "pc_light_outerConeAngle"; }
+    else if id == 28 { s = "pc_light_shadowDistance"; }
+    else if id == 29 { s = "pc_light_volumetricScattering"; }
+    else if id == 30 { s = "pc_light_castShadows"; }
+    else if id == 31 { s = "pc_fetch_areaLightLuts"; }
+    else if id == 32 { s = "pc_areaLightLuts_ready"; }
+    else if id == 33 { s = "pc_app_setAreaLightLuts"; }
+    else if id == 34 { s = "pc_lighting_areaLightsEnabled"; }
+    else if id == 35 { s = "pc_lighting_areaLightDiskEnabled"; }
+    else if id == 36 { s = "pc_lighting_areaLightSphereEnabled"; }
+    else if id == 37 { s = "pc_lighting_shadowsEnabled"; }
+    else if id == 38 { s = "pc_camera_fov"; }
+    else if id == 39 { s = "pc_camera_nearClip"; }
+    else if id == 40 { s = "pc_camera_farClip"; }
+    else if id == 41 { s = "pc_camera_clearColor"; }
+    else if id == 42 { s = "pc_scene_skyboxIntensity"; }
+    else if id == 43 { s = "pc_scene_fogDensity"; }
+    else if id == 44 { s = "pc_scene_fogColor"; }
+    else if id == 45 { s = "pc_scene_fogType_exp2"; }
+    else if id == 46 { s = "pc_scene_ambientLight"; }
+    else if id == 47 { s = "pc_scene_exposure"; }
     let b = s.as_bytes();
     let i: i64 = 0;
     while i < s.len() as i64 {
@@ -142,278 +97,727 @@ pub fn emit_name(id: i32) -> i32 {
     }
     return 0;
 }
-pub fn name_len_a(id: i32) -> i32 {
-    if id == 0 { return 11; }
-    else if id == 1 { return 22; }
-    else if id == 2 { return 21; }
-    else if id == 3 { return 26; }
-    else if id == 4 { return 30; }
-    else if id == 5 { return 27; }
-    else if id == 6 { return 31; }
-    else if id == 7 { return 28; }
-    else if id == 8 { return 29; }
-    else if id == 9 { return 28; }
-    else if id == 10 { return 11; }
-    else if id == 11 { return 15; }
-    else if id == 12 { return 17; }
-    else if id == 13 { return 13; }
-    else if id == 14 { return 18; }
-    else if id == 15 { return 12; }
-    else if id == 16 { return 12; }
-    else if id == 17 { return 11; }
-    else if id == 18 { return 13; }
-    else if id == 19 { return 20; }
-    else if id == 20 { return 14; }
-    else if id == 21 { return 23; }
-    else if id == 22 { return 18; }
-    else if id == 23 { return 23; }
-    else if id == 24 { return 14; }
-    else if id == 25 { return 29; }
-    else if id == 26 { return 25; }
-    else if id == 27 { return 26; }
-    else if id == 28 { return 12; }
-    else if id == 29 { return 13; }
-    else if id == 30 { return 13; }
-    else if id == 31 { return 9; }
-    else if id == 32 { return 21; }
-    else if id == 33 { return 24; }
-    else if id == 34 { return 22; }
-    else if id == 35 { return 21; }
-    else if id == 36 { return 21; }
-    else if id == 37 { return 31; }
-    else if id == 38 { return 16; }
-    else if id == 39 { return 21; }
-    else if id == 40 { return 22; }
-    else if id == 41 { return 19; }
-    else if id == 42 { return 20; }
-    else if id == 43 { return 29; }
-    else if id == 44 { return 32; }
-    else if id == 45 { return 22; }
+pub fn emit_name_1(id: i32) -> i32 {
+    let s = "";
+    if id == 48 { s = "pc_scene_clusteredLightingEnabled"; }
+    else if id == 49 { s = "pc_new_StandardMaterial"; }
+    else if id == 50 { s = "pc_bind_material"; }
+    else if id == 51 { s = "pc_material_diffuse"; }
+    else if id == 52 { s = "pc_material_emissive"; }
+    else if id == 53 { s = "pc_material_specular"; }
+    else if id == 54 { s = "pc_material_ambient"; }
+    else if id == 55 { s = "pc_material_opacity"; }
+    else if id == 56 { s = "pc_material_metalness"; }
+    else if id == 57 { s = "pc_material_glossiness"; }
+    else if id == 58 { s = "pc_material_emissiveIntensity"; }
+    else if id == 59 { s = "pc_material_blendType"; }
+    else if id == 60 { s = "pc_material_cull"; }
+    else if id == 61 { s = "pc_material_alphaTest"; }
+    else if id == 62 { s = "pc_material_clearCoat"; }
+    else if id == 63 { s = "pc_material_clearCoatGlossiness"; }
+    else if id == 64 { s = "pc_material_anisotropy"; }
+    else if id == 65 { s = "pc_material_refraction"; }
+    else if id == 66 { s = "pc_material_refractionIndex"; }
+    else if id == 67 { s = "pc_material_useMetalness"; }
+    else if id == 68 { s = "pc_material_depthWrite"; }
+    else if id == 69 { s = "pc_material_depthTest"; }
+    else if id == 70 { s = "pc_material_useLighting"; }
+    else if id == 71 { s = "pc_material_diffuseVertexColor"; }
+    else if id == 72 { s = "pc_material_vertexColorGamma"; }
+    else if id == 73 { s = "pc_material_emissiveIntensity_milli"; }
+    else if id == 74 { s = "pc_material_update"; }
+    else if id == 75 { s = "pc_material_planarReflectionMap"; }
+    else if id == 76 { s = "pc_material_planarReflectionMatrix"; }
+    else if id == 77 { s = "pc_material_diffuseMap_clouds"; }
+    else if id == 78 { s = "pc_new_CameraFrame"; }
+    else if id == 79 { s = "pc_frame_update"; }
+    else if id == 80 { s = "pc_frame_rendering_samples"; }
+    else if id == 81 { s = "pc_frame_bloom_intensity"; }
+    else if id == 82 { s = "pc_frame_bloom_blurLevel"; }
+    else if id == 83 { s = "pc_frame_bloom_threshold"; }
+    else if id == 84 { s = "pc_frame_vignette_inner"; }
+    else if id == 85 { s = "pc_frame_vignette_outer"; }
+    else if id == 86 { s = "pc_frame_vignette_curvature"; }
+    else if id == 87 { s = "pc_frame_vignette_intensity"; }
+    else if id == 88 { s = "pc_frame_colorLUT_intensity"; }
+    else if id == 89 { s = "pc_frame_rendering_toneMapping"; }
+    else if id == 90 { s = "pc_frame_bloom_enabled"; }
+    else if id == 91 { s = "pc_frame_enabled"; }
+    else if id == 92 { s = "pc_frame_taa_enabled"; }
+    else if id == 93 { s = "pc_frame_ssao_enabled"; }
+    else if id == 94 { s = "pc_frame_ssao_intensity"; }
+    else if id == 95 { s = "pc_frame_dof_enabled"; }
+    let b = s.as_bytes();
+    let i: i64 = 0;
+    while i < s.len() as i64 {
+        unsafe { io_write_byte(b[i as u64] as i32); }
+        i = i + 1;
+    }
+    return 0;
+}
+pub fn emit_name_2(id: i32) -> i32 {
+    let s = "";
+    if id == 96 { s = "pc_frame_dof_focusDistance"; }
+    else if id == 97 { s = "pc_frame_dof_focusRange"; }
+    else if id == 98 { s = "pc_frame_volumetricFog_enabled"; }
+    else if id == 99 { s = "pc_frame_volumetricFog_density"; }
+    else if id == 100 { s = "pc_frame_volumetricFog_heightBase"; }
+    else if id == 101 { s = "pc_frame_volumetricFog_heightFalloff"; }
+    else if id == 102 { s = "pc_frame_volumetricFog_anisotropy"; }
+    else if id == 103 { s = "pc_frame_volumetricFog_intensity"; }
+    else if id == 104 { s = "pc_frame_volumetricFog_ambientIntensity"; }
+    else if id == 105 { s = "pc_frame_volumetricFog_maxDistance"; }
+    else if id == 106 { s = "pc_frame_volumetricFog_steps"; }
+    else if id == 107 { s = "pc_frame_volumetricFog_scale"; }
+    else if id == 108 { s = "pc_frame_volumetricFog_localSpotLights"; }
+    else if id == 109 { s = "pc_frame_volumetricFog_localSteps"; }
+    else if id == 110 { s = "pc_frame_volumetricFog_localIntensity"; }
+    else if id == 111 { s = "pc_frame_volumetricFog_light"; }
+    else if id == 112 { s = "pc_frame_volumetricFog_tint"; }
+    else if id == 113 { s = "pc_frame_colorLUT_texture_lutBlue"; }
+    else if id == 114 { s = "pc_load_model_statue"; }
+    else if id == 115 { s = "pc_load_model_clearCoatTest"; }
+    else if id == 116 { s = "pc_load_model_anisotropyBarnLamp"; }
+    else if id == 117 { s = "pc_load_model_anisotropyDiscTest"; }
+    else if id == 118 { s = "pc_load_model_anisotropyRotationTest"; }
+    else if id == 119 { s = "pc_load_model_anisotropyStrengthTest"; }
+    else if id == 120 { s = "pc_load_model_dispersionTest"; }
+    else if id == 121 { s = "pc_load_model_diffuseTransmissionTest"; }
+    else if id == 122 { s = "pc_load_model_transmissionRoughnessTest"; }
+    else if id == 123 { s = "pc_load_model_playcanvasCube"; }
+    else if id == 124 { s = "pc_load_model_normalTangentTest"; }
+    else if id == 125 { s = "pc_load_model_apartment"; }
+    else if id == 126 { s = "pc_load_model_love"; }
+    else if id == 127 { s = "pc_load_model_terrain"; }
+    else if id == 128 { s = "pc_load_model_car_concept"; }
+    else if id == 129 { s = "pc_load_model_car_showroom"; }
+    else if id == 130 { s = "pc_scene_envAtlas_morning"; }
+    else if id == 131 { s = "pc_scene_envAtlas_helipad"; }
+    else if id == 132 { s = "pc_scene_envAtlas_tableMountain"; }
+    else if id == 133 { s = "pc_scene_envAtlas_studio"; }
+    else if id == 134 { s = "pc_scene_envAtlas_car_showroom"; }
+    else if id == 135 { s = "pc_load_scene_geometryCameraLight"; }
+    else if id == 136 { s = "pc_load_obj_monkey"; }
+    else if id == 137 { s = "pc_camera_count"; }
+    else if id == 138 { s = "pc_scene_light_count"; }
+    else if id == 139 { s = "pc_scene_light_enabled"; }
+    else if id == 140 { s = "pc_scene_camera_aperture"; }
+    else if id == 141 { s = "pc_scene_camera_shutter"; }
+    else if id == 142 { s = "pc_scene_camera_sensitivity"; }
+    else if id == 143 { s = "pc_scene_camera_enabled"; }
+    let b = s.as_bytes();
+    let i: i64 = 0;
+    while i < s.len() as i64 {
+        unsafe { io_write_byte(b[i as u64] as i32); }
+        i = i + 1;
+    }
+    return 0;
+}
+pub fn emit_name_3(id: i32) -> i32 {
+    let s = "";
+    if id == 144 { s = "pc_anim_clip_A_idle"; }
+    else if id == 145 { s = "pc_anim_clip_B_winDance"; }
+    else if id == 146 { s = "pc_anim_clip_ready_A"; }
+    else if id == 147 { s = "pc_anim_assignAnimation_A"; }
+    else if id == 148 { s = "pc_anim_clip_ready_B"; }
+    else if id == 149 { s = "pc_anim_assignAnimation_B"; }
+    else if id == 150 { s = "pc_anim_child_A"; }
+    else if id == 151 { s = "pc_anim_child_B"; }
+    else if id == 152 { s = "pc_anim_model_bitmoji"; }
+    else if id == 153 { s = "pc_anim_ready"; }
+    else if id == 154 { s = "pc_anim_loadStateGraph_blendTree1D"; }
+    else if id == 155 { s = "pc_anim_setFloat_blend"; }
+    else if id == 156 { s = "pc_add_particles_spark"; }
+    else if id == 157 { s = "pc_particle_curve_scaleGraph_0"; }
+    else if id == 158 { s = "pc_particle_curve_rotationSpeedGraph_0"; }
+    else if id == 159 { s = "pc_particle_curve_colorGraph_0"; }
+    else if id == 160 { s = "pc_particle_curve_colorGraph_1"; }
+    else if id == 161 { s = "pc_particle_curve_colorGraph_2"; }
+    else if id == 162 { s = "pc_particle_curve_velocityGraph_0"; }
+    else if id == 163 { s = "pc_particle_curve_velocityGraph_1"; }
+    else if id == 164 { s = "pc_particle_curve_velocityGraph_2"; }
+    else if id == 165 { s = "pc_particle_curve_localVelocityGraph_0"; }
+    else if id == 166 { s = "pc_particle_curve_localVelocityGraph_1"; }
+    else if id == 167 { s = "pc_particle_curve_localVelocityGraph_2"; }
+    else if id == 168 { s = "pc_particle_curve_localVelocityGraph2_0"; }
+    else if id == 169 { s = "pc_particle_curve_localVelocityGraph2_1"; }
+    else if id == 170 { s = "pc_particle_curve_localVelocityGraph2_2"; }
+    else if id == 171 { s = "pc_particle_start"; }
+    else if id == 172 { s = "pc_instance_begin"; }
+    else if id == 173 { s = "pc_instance_set"; }
+    else if id == 174 { s = "pc_instance_end"; }
+    else if id == 175 { s = "pc_geo_vertex"; }
+    else if id == 176 { s = "pc_geo_index"; }
+    else if id == 177 { s = "pc_geo_mesh"; }
+    else if id == 178 { s = "pc_new_Geometry"; }
+    else if id == 179 { s = "pc_geometry_position"; }
+    else if id == 180 { s = "pc_geometry_normal"; }
+    else if id == 181 { s = "pc_geometry_index"; }
+    else if id == 182 { s = "pc_Mesh_fromGeometry"; }
+    else if id == 183 { s = "pc_render_meshInstances_set"; }
+    else if id == 184 { s = "pc_model_material_Glass"; }
+    else if id == 185 { s = "pc_model_material_Floor"; }
+    else if id == 186 { s = "pc_model_material_PlatformTop"; }
+    else if id == 187 { s = "pc_model_material_Wall"; }
+    else if id == 188 { s = "pc_model_material_Ceiling"; }
+    else if id == 189 { s = "pc_model_material_Panel"; }
+    else if id == 190 { s = "pc_model_material_LightStrip"; }
+    else if id == 191 { s = "pc_model_material_Headlight"; }
+    let b = s.as_bytes();
+    let i: i64 = 0;
+    while i < s.len() as i64 {
+        unsafe { io_write_byte(b[i as u64] as i32); }
+        i = i + 1;
+    }
+    return 0;
+}
+pub fn emit_name_4(id: i32) -> i32 {
+    let s = "";
+    if id == 192 { s = "pc_model_material_Brakelight"; }
+    else if id == 193 { s = "pc_model_material_Dashboard"; }
+    else if id == 194 { s = "pc_import_PlanarRenderer"; }
+    else if id == 195 { s = "pc_PlanarRenderer_ready"; }
+    else if id == 196 { s = "pc_scene_layers_getLayerById_WORLD"; }
+    else if id == 197 { s = "pc_new_Layer_Floor"; }
+    else if id == 198 { s = "pc_scene_layers_insert"; }
+    else if id == 199 { s = "pc_entity_findByName_Floor"; }
+    else if id == 200 { s = "pc_entity_findByName_PlatformTop"; }
+    else if id == 201 { s = "pc_render_layers_set"; }
+    else if id == 202 { s = "pc_LAYERID_UI"; }
+    else if id == 203 { s = "pc_camera_layers_set3"; }
+    else if id == 204 { s = "pc_addComponent_camera_layers_priority"; }
+    else if id == 205 { s = "pc_script_create_PlanarRenderer"; }
+    else if id == 206 { s = "pc_planar_frameUpdate"; }
+    else if id == 207 { s = "pc_planar_viewProjectionMatrix"; }
+    else if id == 208 { s = "pc_mouse_dx"; }
+    else if id == 209 { s = "pc_mouse_dy"; }
+    else if id == 210 { s = "pc_wheel"; }
+    else if id == 211 { s = "pc_aspect_milli"; }
+    let b = s.as_bytes();
+    let i: i64 = 0;
+    while i < s.len() as i64 {
+        unsafe { io_write_byte(b[i as u64] as i32); }
+        i = i + 1;
+    }
+    return 0;
+}
+pub fn emit_name(id: i32) -> i32 {
+    if id >= 0 && id <= 47 { return emit_name_0(id); }
+    if id >= 48 && id <= 95 { return emit_name_1(id); }
+    if id >= 96 && id <= 143 { return emit_name_2(id); }
+    if id >= 144 && id <= 191 { return emit_name_3(id); }
+    if id >= 192 && id <= 211 { return emit_name_4(id); }
+    return 0;
+}
+pub fn name_len_0(id: i32) -> i32 {
+    if id == 0 { return 13; }
+    else if id == 1 { return 30; }
+    else if id == 2 { return 11; }
+    else if id == 3 { return 11; }
+    else if id == 4 { return 19; }
+    else if id == 5 { return 22; }
+    else if id == 6 { return 16; }
+    else if id == 7 { return 9; }
+    else if id == 8 { return 9; }
+    else if id == 9 { return 22; }
+    else if id == 10 { return 22; }
+    else if id == 11 { return 26; }
+    else if id == 12 { return 29; }
+    else if id == 13 { return 28; }
+    else if id == 14 { return 30; }
+    else if id == 15 { return 31; }
+    else if id == 16 { return 27; }
+    else if id == 17 { return 28; }
+    else if id == 18 { return 28; }
+    else if id == 19 { return 33; }
+    else if id == 20 { return 27; }
+    else if id == 21 { return 26; }
+    else if id == 22 { return 30; }
+    else if id == 23 { return 14; }
+    else if id == 24 { return 18; }
+    else if id == 25 { return 14; }
+    else if id == 26 { return 23; }
+    else if id == 27 { return 23; }
+    else if id == 28 { return 23; }
+    else if id == 29 { return 29; }
+    else if id == 30 { return 20; }
+    else if id == 31 { return 22; }
+    else if id == 32 { return 22; }
+    else if id == 33 { return 23; }
+    else if id == 34 { return 29; }
+    else if id == 35 { return 32; }
+    else if id == 36 { return 34; }
+    else if id == 37 { return 26; }
+    else if id == 38 { return 13; }
+    else if id == 39 { return 18; }
+    else if id == 40 { return 17; }
+    else if id == 41 { return 20; }
+    else if id == 42 { return 24; }
+    else if id == 43 { return 19; }
+    else if id == 44 { return 17; }
+    else if id == 45 { return 21; }
     else if id == 46 { return 21; }
-    else if id == 47 { return 19; }
-    else if id == 48 { return 22; }
-    else if id == 49 { return 27; }
-    else if id == 50 { return 21; }
-    else if id == 51 { return 20; }
-    else if id == 52 { return 23; }
-    else if id == 53 { return 24; }
-    else if id == 54 { return 17; }
-    else if id == 55 { return 11; }
-    else if id == 56 { return 11; }
-    else if id == 57 { return 13; }
-    else if id == 58 { return 20; }
-    else if id == 59 { return 30; }
-    else if id == 60 { return 24; }
-    else if id == 61 { return 17; }
-    else if id == 62 { return 19; }
-    else if id == 63 { return 16; }
-    else if id == 64 { return 24; }
+    else if id == 47 { return 17; }
+    else if id == 48 { return 33; }
+    else if id == 49 { return 23; }
+    else if id == 50 { return 16; }
+    else if id == 51 { return 19; }
+    else if id == 52 { return 20; }
+    else if id == 53 { return 20; }
+    else if id == 54 { return 19; }
+    else if id == 55 { return 19; }
+    else if id == 56 { return 21; }
+    else if id == 57 { return 22; }
+    else if id == 58 { return 29; }
+    else if id == 59 { return 21; }
+    else if id == 60 { return 16; }
+    else if id == 61 { return 21; }
+    else if id == 62 { return 21; }
+    else if id == 63 { return 31; }
+    return 0;
+}
+pub fn name_len_1(id: i32) -> i32 {
+    if id == 64 { return 22; }
     else if id == 65 { return 22; }
-    else if id == 66 { return 19; }
-    else if id == 67 { return 16; }
-    else if id == 68 { return 8; }
+    else if id == 66 { return 27; }
+    else if id == 67 { return 24; }
+    else if id == 68 { return 22; }
+    else if id == 69 { return 21; }
+    else if id == 70 { return 23; }
+    else if id == 71 { return 30; }
+    else if id == 72 { return 28; }
+    else if id == 73 { return 35; }
+    else if id == 74 { return 18; }
+    else if id == 75 { return 31; }
+    else if id == 76 { return 34; }
+    else if id == 77 { return 29; }
+    else if id == 78 { return 18; }
+    else if id == 79 { return 15; }
+    else if id == 80 { return 26; }
+    else if id == 81 { return 24; }
+    else if id == 82 { return 24; }
+    else if id == 83 { return 24; }
+    else if id == 84 { return 23; }
+    else if id == 85 { return 23; }
+    else if id == 86 { return 27; }
+    else if id == 87 { return 27; }
+    else if id == 88 { return 27; }
+    else if id == 89 { return 30; }
+    else if id == 90 { return 22; }
+    else if id == 91 { return 16; }
+    else if id == 92 { return 20; }
+    else if id == 93 { return 21; }
+    else if id == 94 { return 23; }
+    else if id == 95 { return 20; }
+    else if id == 96 { return 26; }
+    else if id == 97 { return 23; }
+    else if id == 98 { return 30; }
+    else if id == 99 { return 30; }
+    else if id == 100 { return 33; }
+    else if id == 101 { return 36; }
+    else if id == 102 { return 33; }
+    else if id == 103 { return 32; }
+    else if id == 104 { return 39; }
+    else if id == 105 { return 34; }
+    else if id == 106 { return 28; }
+    else if id == 107 { return 28; }
+    else if id == 108 { return 38; }
+    else if id == 109 { return 33; }
+    else if id == 110 { return 37; }
+    else if id == 111 { return 28; }
+    else if id == 112 { return 27; }
+    else if id == 113 { return 33; }
+    else if id == 114 { return 20; }
+    else if id == 115 { return 27; }
+    else if id == 116 { return 32; }
+    else if id == 117 { return 32; }
+    else if id == 118 { return 36; }
+    else if id == 119 { return 36; }
+    else if id == 120 { return 28; }
+    else if id == 121 { return 37; }
+    else if id == 122 { return 39; }
+    else if id == 123 { return 28; }
+    else if id == 124 { return 31; }
+    else if id == 125 { return 23; }
+    else if id == 126 { return 18; }
+    else if id == 127 { return 21; }
+    return 0;
+}
+pub fn name_len_2(id: i32) -> i32 {
+    if id == 128 { return 25; }
+    else if id == 129 { return 26; }
+    else if id == 130 { return 25; }
+    else if id == 131 { return 25; }
+    else if id == 132 { return 31; }
+    else if id == 133 { return 24; }
+    else if id == 134 { return 30; }
+    else if id == 135 { return 33; }
+    else if id == 136 { return 18; }
+    else if id == 137 { return 15; }
+    else if id == 138 { return 20; }
+    else if id == 139 { return 22; }
+    else if id == 140 { return 24; }
+    else if id == 141 { return 23; }
+    else if id == 142 { return 27; }
+    else if id == 143 { return 23; }
+    else if id == 144 { return 19; }
+    else if id == 145 { return 23; }
+    else if id == 146 { return 20; }
+    else if id == 147 { return 25; }
+    else if id == 148 { return 20; }
+    else if id == 149 { return 25; }
+    else if id == 150 { return 15; }
+    else if id == 151 { return 15; }
+    else if id == 152 { return 21; }
+    else if id == 153 { return 13; }
+    else if id == 154 { return 34; }
+    else if id == 155 { return 22; }
+    else if id == 156 { return 22; }
+    else if id == 157 { return 30; }
+    else if id == 158 { return 38; }
+    else if id == 159 { return 30; }
+    else if id == 160 { return 30; }
+    else if id == 161 { return 30; }
+    else if id == 162 { return 33; }
+    else if id == 163 { return 33; }
+    else if id == 164 { return 33; }
+    else if id == 165 { return 38; }
+    else if id == 166 { return 38; }
+    else if id == 167 { return 38; }
+    else if id == 168 { return 39; }
+    else if id == 169 { return 39; }
+    else if id == 170 { return 39; }
+    else if id == 171 { return 17; }
+    else if id == 172 { return 17; }
+    else if id == 173 { return 15; }
+    else if id == 174 { return 15; }
+    else if id == 175 { return 13; }
+    else if id == 176 { return 12; }
+    else if id == 177 { return 11; }
+    else if id == 178 { return 15; }
+    else if id == 179 { return 20; }
+    else if id == 180 { return 18; }
+    else if id == 181 { return 17; }
+    else if id == 182 { return 20; }
+    else if id == 183 { return 27; }
+    else if id == 184 { return 23; }
+    else if id == 185 { return 23; }
+    else if id == 186 { return 29; }
+    else if id == 187 { return 22; }
+    else if id == 188 { return 25; }
+    else if id == 189 { return 23; }
+    else if id == 190 { return 28; }
+    else if id == 191 { return 27; }
+    return 0;
+}
+pub fn name_len_3(id: i32) -> i32 {
+    if id == 192 { return 28; }
+    else if id == 193 { return 27; }
+    else if id == 194 { return 24; }
+    else if id == 195 { return 23; }
+    else if id == 196 { return 34; }
+    else if id == 197 { return 18; }
+    else if id == 198 { return 22; }
+    else if id == 199 { return 26; }
+    else if id == 200 { return 32; }
+    else if id == 201 { return 20; }
+    else if id == 202 { return 13; }
+    else if id == 203 { return 21; }
+    else if id == 204 { return 38; }
+    else if id == 205 { return 31; }
+    else if id == 206 { return 21; }
+    else if id == 207 { return 30; }
+    else if id == 208 { return 11; }
+    else if id == 209 { return 11; }
+    else if id == 210 { return 8; }
+    else if id == 211 { return 15; }
     return 0;
 }
 pub fn name_len(id: i32) -> i32 {
-    if id < 69 { return name_len_a(id); }
-    if id == 69 { return 16; }
-    else if id == 70 { return 13; }
-    else if id == 71 { return 12; }
-    else if id == 72 { return 13; }
-    else if id == 73 { return 16; }
-    else if id == 74 { return 15; }
-    else if id == 75 { return 19; }
-    else if id == 76 { return 17; }
-    else if id == 77 { return 15; }
-    else if id == 78 { return 15; }
-    else if id == 79 { return 13; }
-    else if id == 80 { return 11; }
-    else if id == 81 { return 13; }
-    else if id == 82 { return 22; }
-    else if id == 83 { return 17; }
-    else if id == 84 { return 17; }
-    else if id == 85 { return 9; }
-    else if id == 86 { return 19; }
-    else if id == 87 { return 17; }
-    else if id == 88 { return 20; }
-    else if id == 89 { return 18; }
-    else if id == 90 { return 6; }
-    else if id == 91 { return 7; }
-    else if id == 92 { return 22; }
-    else if id == 93 { return 21; }
+    if id >= 0 && id <= 63 { return name_len_0(id); }
+    if id >= 64 && id <= 127 { return name_len_1(id); }
+    if id >= 128 && id <= 191 { return name_len_2(id); }
+    if id >= 192 && id <= 211 { return name_len_3(id); }
     return 0;
 }
-pub fn name_byte(id: i32, i: i32) -> i32 {
+pub fn name_byte_0(id: i32, i: i32) -> i32 {
     let s = "";
-    if id == 0 { s = "pc_addChild"; }
-    else if id == 1 { s = "pc_addComponent_camera"; }
-    else if id == 2 { s = "pc_addComponent_light"; }
-    else if id == 3 { s = "pc_addComponent_render_box"; }
-    else if id == 4 { s = "pc_addComponent_render_capsule"; }
-    else if id == 5 { s = "pc_addComponent_render_cone"; }
-    else if id == 6 { s = "pc_addComponent_render_cylinder"; }
-    else if id == 7 { s = "pc_addComponent_render_plane"; }
-    else if id == 8 { s = "pc_addComponent_render_sphere"; }
-    else if id == 9 { s = "pc_addComponent_render_torus"; }
-    else if id == 10 { s = "pc_app_root"; }
-    else if id == 11 { s = "pc_aspect_milli"; }
-    else if id == 12 { s = "pc_camera_farClip"; }
-    else if id == 13 { s = "pc_camera_fov"; }
-    else if id == 14 { s = "pc_camera_nearClip"; }
-    else if id == 15 { s = "pc_frame_set"; }
-    else if id == 16 { s = "pc_geo_index"; }
-    else if id == 17 { s = "pc_geo_mesh"; }
-    else if id == 18 { s = "pc_geo_vertex"; }
-    else if id == 19 { s = "pc_light_castShadows"; }
-    else if id == 20 { s = "pc_light_color"; }
-    else if id == 21 { s = "pc_light_innerConeAngle"; }
-    else if id == 22 { s = "pc_light_intensity"; }
-    else if id == 23 { s = "pc_light_outerConeAngle"; }
-    else if id == 24 { s = "pc_light_range"; }
-    else if id == 25 { s = "pc_light_volumetricScattering"; }
-    else if id == 26 { s = "pc_load_model_car_concept"; }
-    else if id == 27 { s = "pc_load_model_car_showroom"; }
-    else if id == 28 { s = "pc_logo_mesh"; }
-    else if id == 29 { s = "pc_logo_place"; }
-    else if id == 30 { s = "pc_logo_point"; }
-    else if id == 31 { s = "pc_lookAt"; }
-    else if id == 32 { s = "pc_material_alphaTest"; }
-    else if id == 33 { s = "pc_material_ambientBlack"; }
-    else if id == 34 { s = "pc_material_anisotropy"; }
-    else if id == 35 { s = "pc_material_blendType"; }
-    else if id == 36 { s = "pc_material_clearCoat"; }
-    else if id == 37 { s = "pc_material_clearCoatGlossiness"; }
-    else if id == 38 { s = "pc_material_cull"; }
-    else if id == 39 { s = "pc_material_depthTest"; }
-    else if id == 40 { s = "pc_material_depthWrite"; }
-    else if id == 41 { s = "pc_material_diffuse"; }
-    else if id == 42 { s = "pc_material_emissive"; }
-    else if id == 43 { s = "pc_material_emissiveIntensity"; }
-    else if id == 44 { s = "pc_material_emissiveIntensityMul"; }
-    else if id == 45 { s = "pc_material_glossiness"; }
-    else if id == 46 { s = "pc_material_metalness"; }
-    else if id == 47 { s = "pc_material_opacity"; }
-    else if id == 48 { s = "pc_material_refraction"; }
-    else if id == 49 { s = "pc_material_refractionIndex"; }
-    else if id == 50 { s = "pc_material_roughness"; }
-    else if id == 51 { s = "pc_material_specular"; }
-    else if id == 52 { s = "pc_material_useLighting"; }
-    else if id == 53 { s = "pc_material_useMetalness"; }
-    else if id == 54 { s = "pc_model_material"; }
-    else if id == 55 { s = "pc_mouse_dx"; }
-    else if id == 56 { s = "pc_mouse_dy"; }
-    else if id == 57 { s = "pc_new_Entity"; }
-    else if id == 58 { s = "pc_planar_reflection"; }
-    else if id == 59 { s = "pc_scene_envAtlas_car_showroom"; }
-    else if id == 60 { s = "pc_scene_envAtlas_studio"; }
-    else if id == 61 { s = "pc_scene_fogColor"; }
-    else if id == 62 { s = "pc_scene_fogDensity"; }
-    else if id == 63 { s = "pc_scene_fogType"; }
-    else if id == 64 { s = "pc_scene_skyboxIntensity"; }
-    else if id == 65 { s = "pc_setLocalEulerAngles"; }
-    else if id == 66 { s = "pc_setLocalPosition"; }
-    else if id == 67 { s = "pc_setLocalScale"; }
-    else if id == 68 { s = "pc_wheel"; }
-    else if id == 69 { s = "pc_add_particles"; }
-    else if id == 70 { s = "pc_anim_child"; }
-    else if id == 71 { s = "pc_anim_clip"; }
-    else if id == 72 { s = "pc_anim_model"; }
-    else if id == 73 { s = "pc_anim_setFloat"; }
-    else if id == 74 { s = "pc_camera_count"; }
-    else if id == 75 { s = "pc_colorLUT_texture"; }
-    else if id == 76 { s = "pc_instance_begin"; }
-    else if id == 77 { s = "pc_instance_end"; }
-    else if id == 78 { s = "pc_instance_set"; }
-    else if id == 79 { s = "pc_load_model"; }
-    else if id == 80 { s = "pc_load_obj"; }
-    else if id == 81 { s = "pc_load_scene"; }
-    else if id == 82 { s = "pc_material_diffuseMap"; }
-    else if id == 83 { s = "pc_particle_curve"; }
-    else if id == 84 { s = "pc_particle_start"; }
-    else if id == 85 { s = "pc_rotate"; }
-    else if id == 86 { s = "pc_scene_camera_set"; }
-    else if id == 87 { s = "pc_scene_envAtlas"; }
-    else if id == 88 { s = "pc_scene_light_count"; }
-    else if id == 89 { s = "pc_scene_light_set"; }
-    else if id == 90 { s = "pc_set"; }
-    else if id == 91 { s = "pc_set3"; }
-    else if id == 92 { s = "pc_volumetricFog_light"; }
-    else if id == 93 { s = "pc_volumetricFog_tint"; }
+    if id == 0 { s = "pc_new_Entity"; }
+    else if id == 1 { s = "pc_new_Entity_ReflectionCamera"; }
+    else if id == 2 { s = "pc_app_root"; }
+    else if id == 3 { s = "pc_addChild"; }
+    else if id == 4 { s = "pc_setLocalPosition"; }
+    else if id == 5 { s = "pc_setLocalEulerAngles"; }
+    else if id == 6 { s = "pc_setLocalScale"; }
+    else if id == 7 { s = "pc_rotate"; }
+    else if id == 8 { s = "pc_lookAt"; }
+    else if id == 9 { s = "pc_addComponent_camera"; }
+    else if id == 10 { s = "pc_addComponent_script"; }
+    else if id == 11 { s = "pc_addComponent_render_box"; }
+    else if id == 12 { s = "pc_addComponent_render_sphere"; }
+    else if id == 13 { s = "pc_addComponent_render_plane"; }
+    else if id == 14 { s = "pc_addComponent_render_capsule"; }
+    else if id == 15 { s = "pc_addComponent_render_cylinder"; }
+    else if id == 16 { s = "pc_addComponent_render_cone"; }
+    else if id == 17 { s = "pc_addComponent_render_torus"; }
+    else if id == 18 { s = "pc_addComponent_render_asset"; }
+    else if id == 19 { s = "pc_addComponent_light_directional"; }
+    else if id == 20 { s = "pc_addComponent_light_point"; }
+    else if id == 21 { s = "pc_addComponent_light_spot"; }
+    else if id == 22 { s = "pc_addComponent_light_areaRect"; }
+    else if id == 23 { s = "pc_light_color"; }
+    else if id == 24 { s = "pc_light_intensity"; }
+    else if id == 25 { s = "pc_light_range"; }
+    else if id == 26 { s = "pc_light_innerConeAngle"; }
+    else if id == 27 { s = "pc_light_outerConeAngle"; }
+    else if id == 28 { s = "pc_light_shadowDistance"; }
+    else if id == 29 { s = "pc_light_volumetricScattering"; }
+    else if id == 30 { s = "pc_light_castShadows"; }
+    else if id == 31 { s = "pc_fetch_areaLightLuts"; }
+    else if id == 32 { s = "pc_areaLightLuts_ready"; }
+    else if id == 33 { s = "pc_app_setAreaLightLuts"; }
+    else if id == 34 { s = "pc_lighting_areaLightsEnabled"; }
+    else if id == 35 { s = "pc_lighting_areaLightDiskEnabled"; }
+    else if id == 36 { s = "pc_lighting_areaLightSphereEnabled"; }
+    else if id == 37 { s = "pc_lighting_shadowsEnabled"; }
+    else if id == 38 { s = "pc_camera_fov"; }
+    else if id == 39 { s = "pc_camera_nearClip"; }
+    else if id == 40 { s = "pc_camera_farClip"; }
+    else if id == 41 { s = "pc_camera_clearColor"; }
+    else if id == 42 { s = "pc_scene_skyboxIntensity"; }
+    else if id == 43 { s = "pc_scene_fogDensity"; }
+    else if id == 44 { s = "pc_scene_fogColor"; }
+    else if id == 45 { s = "pc_scene_fogType_exp2"; }
+    else if id == 46 { s = "pc_scene_ambientLight"; }
+    else if id == 47 { s = "pc_scene_exposure"; }
     return s.as_bytes()[i as u64] as i32;
 }
-pub fn emit_lit_a(id: i32) -> i32 {
+pub fn name_byte_1(id: i32, i: i32) -> i32 {
     let s = "";
-    if id == 0 { s = "// AUTO-GENERATED by tools/gen_host_js.rt (RT) from main.rt + host/pc.rt - do not edit.\n// Full-RT: no shared thin host. Only the pc_* externs this example's RT uses,\n// each a direct PlayCanvas passthrough. All logic is in main.rt.\nconst f64 = bits => { const b = new ArrayBuffer(8); new DataView(b).setBigUint64(0, BigInt.asUintN(64, bits), true); return new DataView(b).getFloat64(0, true); };\nconst i32 = v => Number(BigInt.asIntN(32, v));\nexport function run(pc, logic) {\n  const canvas = document.createElement('canvas');\n  document.body.append(canvas);\n  pc.WasmModule.setConfig('DracoDecoderModule', { glueUrl: '../../../../../assets/wasm/draco/draco.wasm.js', wasmUrl: '../../../../../assets/wasm/draco/draco.wasm.wasm', fallbackUrl: '../../../../../assets/wasm/draco/draco.js' });\n  const app = new pc.Application(canvas, {});\n  app.scene.clusteredLightingEnabled = true;\n  app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW);\n  app.setCanvasResolution(pc.RESOLUTION_AUTO);\n  const objs = [null];\n  const input = { dx: 0, dy: 0, wheel: 0 };\n  let drag = null;\n  addEventListener('mousedown', e => drag = [e.clientX, e.clientY]);\n  addEventListener('mouseup', () => drag = null);\n  addEventListener('mousemove', e => { if (drag) { input.dx += e.clientX - drag[0]; input.dy += e.clientY - drag[1]; drag = [e.clientX, e.clientY]; } });\n  addEventListener('wheel', e => input.wheel += Math.sign(e.deltaY));\n  const put = o => { objs.push(o); return BigInt(objs.length - 1); };\n  const get = h => objs[i32(h)];\n  const envAtlas = (url, intensity) => { const asset = new pc.Asset(url, 'texture', { url: '/' + url }, { type: pc.TEXTURETYPE_RGBP, mipmaps: false }); app.assets.add(asset); asset.ready(a => { app.scene.envAtlas = a.resource; app.scene.skybox = null; app.scene.skyboxIntensity = f64(intensity); }); app.assets.load(asset); return 0n; };\n  const loadModel = (h, url) => { const asset = new pc.Asset(url, 'container', { url: '/' + url }); app.assets.add(asset); asset.on('error', e => console.error('host asset error', url, e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); }); app.assets.load(asset); return 0n; };\n  "; }
+    if id == 48 { s = "pc_scene_clusteredLightingEnabled"; }
+    else if id == 49 { s = "pc_new_StandardMaterial"; }
+    else if id == 50 { s = "pc_bind_material"; }
+    else if id == 51 { s = "pc_material_diffuse"; }
+    else if id == 52 { s = "pc_material_emissive"; }
+    else if id == 53 { s = "pc_material_specular"; }
+    else if id == 54 { s = "pc_material_ambient"; }
+    else if id == 55 { s = "pc_material_opacity"; }
+    else if id == 56 { s = "pc_material_metalness"; }
+    else if id == 57 { s = "pc_material_glossiness"; }
+    else if id == 58 { s = "pc_material_emissiveIntensity"; }
+    else if id == 59 { s = "pc_material_blendType"; }
+    else if id == 60 { s = "pc_material_cull"; }
+    else if id == 61 { s = "pc_material_alphaTest"; }
+    else if id == 62 { s = "pc_material_clearCoat"; }
+    else if id == 63 { s = "pc_material_clearCoatGlossiness"; }
+    else if id == 64 { s = "pc_material_anisotropy"; }
+    else if id == 65 { s = "pc_material_refraction"; }
+    else if id == 66 { s = "pc_material_refractionIndex"; }
+    else if id == 67 { s = "pc_material_useMetalness"; }
+    else if id == 68 { s = "pc_material_depthWrite"; }
+    else if id == 69 { s = "pc_material_depthTest"; }
+    else if id == 70 { s = "pc_material_useLighting"; }
+    else if id == 71 { s = "pc_material_diffuseVertexColor"; }
+    else if id == 72 { s = "pc_material_vertexColorGamma"; }
+    else if id == 73 { s = "pc_material_emissiveIntensity_milli"; }
+    else if id == 74 { s = "pc_material_update"; }
+    else if id == 75 { s = "pc_material_planarReflectionMap"; }
+    else if id == 76 { s = "pc_material_planarReflectionMatrix"; }
+    else if id == 77 { s = "pc_material_diffuseMap_clouds"; }
+    else if id == 78 { s = "pc_new_CameraFrame"; }
+    else if id == 79 { s = "pc_frame_update"; }
+    else if id == 80 { s = "pc_frame_rendering_samples"; }
+    else if id == 81 { s = "pc_frame_bloom_intensity"; }
+    else if id == 82 { s = "pc_frame_bloom_blurLevel"; }
+    else if id == 83 { s = "pc_frame_bloom_threshold"; }
+    else if id == 84 { s = "pc_frame_vignette_inner"; }
+    else if id == 85 { s = "pc_frame_vignette_outer"; }
+    else if id == 86 { s = "pc_frame_vignette_curvature"; }
+    else if id == 87 { s = "pc_frame_vignette_intensity"; }
+    else if id == 88 { s = "pc_frame_colorLUT_intensity"; }
+    else if id == 89 { s = "pc_frame_rendering_toneMapping"; }
+    else if id == 90 { s = "pc_frame_bloom_enabled"; }
+    else if id == 91 { s = "pc_frame_enabled"; }
+    else if id == 92 { s = "pc_frame_taa_enabled"; }
+    else if id == 93 { s = "pc_frame_ssao_enabled"; }
+    else if id == 94 { s = "pc_frame_ssao_intensity"; }
+    else if id == 95 { s = "pc_frame_dof_enabled"; }
+    return s.as_bytes()[i as u64] as i32;
+}
+pub fn name_byte_2(id: i32, i: i32) -> i32 {
+    let s = "";
+    if id == 96 { s = "pc_frame_dof_focusDistance"; }
+    else if id == 97 { s = "pc_frame_dof_focusRange"; }
+    else if id == 98 { s = "pc_frame_volumetricFog_enabled"; }
+    else if id == 99 { s = "pc_frame_volumetricFog_density"; }
+    else if id == 100 { s = "pc_frame_volumetricFog_heightBase"; }
+    else if id == 101 { s = "pc_frame_volumetricFog_heightFalloff"; }
+    else if id == 102 { s = "pc_frame_volumetricFog_anisotropy"; }
+    else if id == 103 { s = "pc_frame_volumetricFog_intensity"; }
+    else if id == 104 { s = "pc_frame_volumetricFog_ambientIntensity"; }
+    else if id == 105 { s = "pc_frame_volumetricFog_maxDistance"; }
+    else if id == 106 { s = "pc_frame_volumetricFog_steps"; }
+    else if id == 107 { s = "pc_frame_volumetricFog_scale"; }
+    else if id == 108 { s = "pc_frame_volumetricFog_localSpotLights"; }
+    else if id == 109 { s = "pc_frame_volumetricFog_localSteps"; }
+    else if id == 110 { s = "pc_frame_volumetricFog_localIntensity"; }
+    else if id == 111 { s = "pc_frame_volumetricFog_light"; }
+    else if id == 112 { s = "pc_frame_volumetricFog_tint"; }
+    else if id == 113 { s = "pc_frame_colorLUT_texture_lutBlue"; }
+    else if id == 114 { s = "pc_load_model_statue"; }
+    else if id == 115 { s = "pc_load_model_clearCoatTest"; }
+    else if id == 116 { s = "pc_load_model_anisotropyBarnLamp"; }
+    else if id == 117 { s = "pc_load_model_anisotropyDiscTest"; }
+    else if id == 118 { s = "pc_load_model_anisotropyRotationTest"; }
+    else if id == 119 { s = "pc_load_model_anisotropyStrengthTest"; }
+    else if id == 120 { s = "pc_load_model_dispersionTest"; }
+    else if id == 121 { s = "pc_load_model_diffuseTransmissionTest"; }
+    else if id == 122 { s = "pc_load_model_transmissionRoughnessTest"; }
+    else if id == 123 { s = "pc_load_model_playcanvasCube"; }
+    else if id == 124 { s = "pc_load_model_normalTangentTest"; }
+    else if id == 125 { s = "pc_load_model_apartment"; }
+    else if id == 126 { s = "pc_load_model_love"; }
+    else if id == 127 { s = "pc_load_model_terrain"; }
+    else if id == 128 { s = "pc_load_model_car_concept"; }
+    else if id == 129 { s = "pc_load_model_car_showroom"; }
+    else if id == 130 { s = "pc_scene_envAtlas_morning"; }
+    else if id == 131 { s = "pc_scene_envAtlas_helipad"; }
+    else if id == 132 { s = "pc_scene_envAtlas_tableMountain"; }
+    else if id == 133 { s = "pc_scene_envAtlas_studio"; }
+    else if id == 134 { s = "pc_scene_envAtlas_car_showroom"; }
+    else if id == 135 { s = "pc_load_scene_geometryCameraLight"; }
+    else if id == 136 { s = "pc_load_obj_monkey"; }
+    else if id == 137 { s = "pc_camera_count"; }
+    else if id == 138 { s = "pc_scene_light_count"; }
+    else if id == 139 { s = "pc_scene_light_enabled"; }
+    else if id == 140 { s = "pc_scene_camera_aperture"; }
+    else if id == 141 { s = "pc_scene_camera_shutter"; }
+    else if id == 142 { s = "pc_scene_camera_sensitivity"; }
+    else if id == 143 { s = "pc_scene_camera_enabled"; }
+    return s.as_bytes()[i as u64] as i32;
+}
+pub fn name_byte_3(id: i32, i: i32) -> i32 {
+    let s = "";
+    if id == 144 { s = "pc_anim_clip_A_idle"; }
+    else if id == 145 { s = "pc_anim_clip_B_winDance"; }
+    else if id == 146 { s = "pc_anim_clip_ready_A"; }
+    else if id == 147 { s = "pc_anim_assignAnimation_A"; }
+    else if id == 148 { s = "pc_anim_clip_ready_B"; }
+    else if id == 149 { s = "pc_anim_assignAnimation_B"; }
+    else if id == 150 { s = "pc_anim_child_A"; }
+    else if id == 151 { s = "pc_anim_child_B"; }
+    else if id == 152 { s = "pc_anim_model_bitmoji"; }
+    else if id == 153 { s = "pc_anim_ready"; }
+    else if id == 154 { s = "pc_anim_loadStateGraph_blendTree1D"; }
+    else if id == 155 { s = "pc_anim_setFloat_blend"; }
+    else if id == 156 { s = "pc_add_particles_spark"; }
+    else if id == 157 { s = "pc_particle_curve_scaleGraph_0"; }
+    else if id == 158 { s = "pc_particle_curve_rotationSpeedGraph_0"; }
+    else if id == 159 { s = "pc_particle_curve_colorGraph_0"; }
+    else if id == 160 { s = "pc_particle_curve_colorGraph_1"; }
+    else if id == 161 { s = "pc_particle_curve_colorGraph_2"; }
+    else if id == 162 { s = "pc_particle_curve_velocityGraph_0"; }
+    else if id == 163 { s = "pc_particle_curve_velocityGraph_1"; }
+    else if id == 164 { s = "pc_particle_curve_velocityGraph_2"; }
+    else if id == 165 { s = "pc_particle_curve_localVelocityGraph_0"; }
+    else if id == 166 { s = "pc_particle_curve_localVelocityGraph_1"; }
+    else if id == 167 { s = "pc_particle_curve_localVelocityGraph_2"; }
+    else if id == 168 { s = "pc_particle_curve_localVelocityGraph2_0"; }
+    else if id == 169 { s = "pc_particle_curve_localVelocityGraph2_1"; }
+    else if id == 170 { s = "pc_particle_curve_localVelocityGraph2_2"; }
+    else if id == 171 { s = "pc_particle_start"; }
+    else if id == 172 { s = "pc_instance_begin"; }
+    else if id == 173 { s = "pc_instance_set"; }
+    else if id == 174 { s = "pc_instance_end"; }
+    else if id == 175 { s = "pc_geo_vertex"; }
+    else if id == 176 { s = "pc_geo_index"; }
+    else if id == 177 { s = "pc_geo_mesh"; }
+    else if id == 178 { s = "pc_new_Geometry"; }
+    else if id == 179 { s = "pc_geometry_position"; }
+    else if id == 180 { s = "pc_geometry_normal"; }
+    else if id == 181 { s = "pc_geometry_index"; }
+    else if id == 182 { s = "pc_Mesh_fromGeometry"; }
+    else if id == 183 { s = "pc_render_meshInstances_set"; }
+    else if id == 184 { s = "pc_model_material_Glass"; }
+    else if id == 185 { s = "pc_model_material_Floor"; }
+    else if id == 186 { s = "pc_model_material_PlatformTop"; }
+    else if id == 187 { s = "pc_model_material_Wall"; }
+    else if id == 188 { s = "pc_model_material_Ceiling"; }
+    else if id == 189 { s = "pc_model_material_Panel"; }
+    else if id == 190 { s = "pc_model_material_LightStrip"; }
+    else if id == 191 { s = "pc_model_material_Headlight"; }
+    return s.as_bytes()[i as u64] as i32;
+}
+pub fn name_byte_4(id: i32, i: i32) -> i32 {
+    let s = "";
+    if id == 192 { s = "pc_model_material_Brakelight"; }
+    else if id == 193 { s = "pc_model_material_Dashboard"; }
+    else if id == 194 { s = "pc_import_PlanarRenderer"; }
+    else if id == 195 { s = "pc_PlanarRenderer_ready"; }
+    else if id == 196 { s = "pc_scene_layers_getLayerById_WORLD"; }
+    else if id == 197 { s = "pc_new_Layer_Floor"; }
+    else if id == 198 { s = "pc_scene_layers_insert"; }
+    else if id == 199 { s = "pc_entity_findByName_Floor"; }
+    else if id == 200 { s = "pc_entity_findByName_PlatformTop"; }
+    else if id == 201 { s = "pc_render_layers_set"; }
+    else if id == 202 { s = "pc_LAYERID_UI"; }
+    else if id == 203 { s = "pc_camera_layers_set3"; }
+    else if id == 204 { s = "pc_addComponent_camera_layers_priority"; }
+    else if id == 205 { s = "pc_script_create_PlanarRenderer"; }
+    else if id == 206 { s = "pc_planar_frameUpdate"; }
+    else if id == 207 { s = "pc_planar_viewProjectionMatrix"; }
+    else if id == 208 { s = "pc_mouse_dx"; }
+    else if id == 209 { s = "pc_mouse_dy"; }
+    else if id == 210 { s = "pc_wheel"; }
+    else if id == 211 { s = "pc_aspect_milli"; }
+    return s.as_bytes()[i as u64] as i32;
+}
+pub fn name_byte(id: i32, i: i32) -> i32 {
+    if id >= 0 && id <= 47 { return name_byte_0(id, i); }
+    if id >= 48 && id <= 95 { return name_byte_1(id, i); }
+    if id >= 96 && id <= 143 { return name_byte_2(id, i); }
+    if id >= 144 && id <= 191 { return name_byte_3(id, i); }
+    if id >= 192 && id <= 211 { return name_byte_4(id, i); }
+    return 0;
+}
+pub fn emit_lit_0(id: i32) -> i32 {
+    let s = "";
+    if id == 0 { s = "// AUTO-GENERATED by tools/gen_host_js.rt (RT) from main.rt + host/pc.rt - do not edit.\n// Full-RT: no thin host, no JS tables/dispatch. Only the named pc_* externs\n// this example's RT uses, each a one-line PlayCanvas forward. Logic is in main.rt.\nconst f64 = bits => { const b = new ArrayBuffer(8); new DataView(b).setBigUint64(0, BigInt.asUintN(64, bits), true); return new DataView(b).getFloat64(0, true); };\nconst i32 = v => Number(BigInt.asIntN(32, v));\nexport function run(pc, logic) {\n  const canvas = document.createElement('canvas');\n  document.body.append(canvas);\n  pc.WasmModule.setConfig('DracoDecoderModule', { glueUrl: '../../../../../assets/wasm/draco/draco.wasm.js', wasmUrl: '../../../../../assets/wasm/draco/draco.wasm.wasm', fallbackUrl: '../../../../../assets/wasm/draco/draco.js' });\n  const app = new pc.Application(canvas, {});\n  app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW);\n  app.setCanvasResolution(pc.RESOLUTION_AUTO);\n  const objs = [null];\n  let areaLuts = null;\n  let planarRenderer = null;\n  const put = o => { objs.push(o); return BigInt(objs.length - 1); };\n  const get = h => objs[i32(h)];\n  "; }
     else if id == 1 { s = "  };\n  for (const [name, fn] of Object.entries(host)) { logic.sa_set_host(name, fn); logic.sa_set_host(name + '__rt2sa_bits', fn); }\n  logic.init();\n  app.on('update', dt => logic.tick(Math.round(dt * 1000000)));\n  app.start();\n  return app;\n}\n"; }
-    else if id == 2 { s = "([p, c]) => { get(p).e.addChild(get(c).e); return 0n; }"; }
-    else if id == 3 { s = "([h]) => { get(h).e.addComponent('camera'); return 0n; }"; }
-    else if id == 4 { s = "([h, kind]) => {\n      if (i32(kind) === 3) {\n        fetch('/assets/json/area-light-luts.json').then(r => r.json()).then(luts => {\n          app.setAreaLightLuts(luts.LTC_MAT_1, luts.LTC_MAT_2);\n          app.scene.lighting.areaLightsEnabled = true;\n          app.scene.lighting.areaLightDiskEnabled = false;\n          app.scene.lighting.areaLightSphereEnabled = false;\n          app.scene.lighting.shadowsEnabled = false;\n        });\n        get(h).e.addComponent('light', { type: 'omni', shape: pc.LIGHTSHAPE_RECT, falloffMode: pc.LIGHTFALLOFF_INVERSESQUARED });\n      } else if (i32(kind) === 2) get(h).e.addComponent('light', { type: 'spot', falloffMode: pc.LIGHTFALLOFF_INVERSESQUARED });\n      else get(h).e.addComponent('light', { type: ['directional', 'point', 'spot'][i32(kind)] });\n      return 0n;\n    }"; }
-    else if id == 5 { s = "([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'box', material: o.mat }); return 0n; }"; }
-    else if id == 6 { s = "([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'capsule', material: o.mat }); return 0n; }"; }
-    else if id == 7 { s = "([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'cone', material: o.mat }); return 0n; }"; }
-    else if id == 8 { s = "([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'cylinder', material: o.mat }); return 0n; }"; }
-    else if id == 9 { s = "([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'plane', material: o.mat }); return 0n; }"; }
-    else if id == 10 { s = "([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'sphere', material: o.mat }); return 0n; }"; }
-    else if id == 11 { s = "([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'torus', material: o.mat }); return 0n; }"; }
-    else if id == 12 { s = "() => put({ e: app.root })"; }
-    else if id == 13 { s = "() => BigInt(Math.round(innerWidth / innerHeight * 1000))"; }
-    else if id == 14 { s = "([h, v]) => { get(h).e.camera.farClip = f64(v); return 0n; }"; }
-    else if id == 15 { s = "([h, v]) => { get(h).e.camera.fov = f64(v); return 0n; }"; }
-    else if id == 16 { s = "([h, v]) => { get(h).e.camera.nearClip = f64(v); return 0n; }"; }
-    else if id == 17 { s = "([h, path, v]) => {\n      const e = get(h).e;\n      if (!e._frame) e._frame = new pc.CameraFrame(app, e.camera);\n      const P = ['rendering.samples', 'bloom.intensity', 'bloom.blurLevel', 'bloom.threshold',\n        'vignette.inner', 'vignette.outer', 'vignette.curvature', 'vignette.intensity',\n        'colorLUT.intensity', 'rendering.toneMapping', 'bloom.enabled', 'enabled',\n        'taa.enabled', 'ssao.enabled', 'ssao.intensity', 'dof.enabled', 'dof.focusDistance', 'dof.focusRange',\n        'volumetricFog.enabled', 'volumetricFog.density', 'volumetricFog.heightBase', 'volumetricFog.heightFalloff',\n        'volumetricFog.anisotropy', 'volumetricFog.intensity', 'volumetricFog.ambientIntensity',\n        'volumetricFog.maxDistance', 'volumetricFog.steps', 'volumetricFog.scale',\n        'volumetricFog.localSpotLights', 'volumetricFog.localSteps', 'volumetricFog.localIntensity'];\n      const key = P[i32(path)]; if (!key) throw new Error('host: bad frame path ' + path);\n      const parts = key.split('.'); let o = e._frame;\n      for (let i = 0; i < parts.length - 1; i++) o = o[parts[i]];\n      if (!o) throw new Error('host: frame path missing ' + key);\n      o[parts.at(-1)] = f64(v);\n      e._frame.update();\n      return 0n;\n    }"; }
-    else if id == 18 { s = "([h, a, b, c]) => { get(h).geo.i.push(i32(a), i32(b), i32(c)); return 0n; }"; }
-    else if id == 19 { s = "([h]) => {\n      const o = get(h), geo = new pc.Geometry();\n      geo.positions = o.geo.p; geo.normals = o.geo.n;\n      geo.colors = o.geo.c; geo.indices = o.geo.i;\n      o.e.addComponent('render', { type: 'asset' });\n      o.mat.diffuseVertexColor = true; o.mat.vertexColorGamma = true; o.mat.update();\n      o.e.render.meshInstances = [new pc.MeshInstance(pc.Mesh.fromGeometry(app.graphicsDevice, geo), o.mat, o.e)];\n      return 0n;\n    }"; }
-    else if id == 20 { s = "([h, x, y, z, nx, ny, nz, r, g, b]) => {\n      const o = get(h); o.geo = o.geo || { p: [], n: [], c: [], i: [] };\n      o.geo.p.push(f64(x), f64(y), f64(z));\n      o.geo.n.push(f64(nx), f64(ny), f64(nz));\n      o.geo.c.push(f64(r) * 255, f64(g) * 255, f64(b) * 255, 255);\n      return 0n;\n    }"; }
-    else if id == 21 { s = "([h, v]) => { get(h).e.light.castShadows = !!f64(v); return 0n; }"; }
-    else if id == 22 { s = "([h, x, y, z]) => { get(h).e.light.color.set(f64(x), f64(y), f64(z)); return 0n; }"; }
-    else if id == 23 { s = "([h, v]) => { get(h).e.light.innerConeAngle = f64(v); return 0n; }"; }
-    else if id == 24 { s = "([h, v]) => { get(h).e.light.intensity = f64(v); return 0n; }"; }
-    else if id == 25 { s = "([h, v]) => { get(h).e.light.outerConeAngle = f64(v); return 0n; }"; }
-    else if id == 26 { s = "([h, v]) => { get(h).e.light.range = f64(v); return 0n; }"; }
-    else if id == 27 { s = "([h, v]) => { get(h).e.light.volumetricScattering = f64(v); return 0n; }"; }
-    else if id == 28 { s = "([h]) => loadModel(h, 'assets/models/car-concept.glb')"; }
-    else if id == 29 { s = "([h]) => loadModel(h, 'assets/models/car-showroom.glb')"; }
-    else if id == 30 { s = "([h, size, depth]) => {\n      const pts = get(h).logoPts; if (!pts) return -3n;\n      const P = [], N = [], I = [];\n      for (const sign of [1, -1]) {\n        const pp = pts.map(([x, y]) => [sign * x * f64(size) / 512, sign * y * f64(size) / 512]);\n        const front = P.length / 3;\n        pp.forEach(([x, y]) => { P.push(x, y, f64(depth)); N.push(0, 0, 1); });\n        [0, 4, 1, 0, 5, 4, 1, 3, 2, 1, 4, 3].forEach(i => I.push(front + i));\n        pp.forEach(([x0, y0], i) => { const [x1, y1] = pp[(i + 1) % pp.length];\n          const len = Math.hypot(x1 - x0, y1 - y0), w = P.length / 3;\n          P.push(x0, y0, 0, x1, y1, 0, x1, y1, f64(depth), x0, y0, f64(depth));\n          for (let j = 0; j < 4; j++) N.push((y0 - y1) / len, (x1 - x0) / len, 0);\n          I.push(w, w + 2, w + 1, w, w + 3, w + 2); });\n      }\n      const geo = new pc.Geometry(); geo.positions = P; geo.normals = N; geo.indices = I;\n      get(h).logoMesh = pc.Mesh.fromGeometry(app.graphicsDevice, geo); return 0n;\n    }"; }
-    else if id == 31 { s = "([h, x, y, z, ex, ey, ez]) => {\n      const src = get(h), e = new pc.Entity();\n      e.addComponent('render', { type: 'asset' });\n      const lm = new pc.StandardMaterial();\n      lm.diffuse.set(1, 0.98, 0.96); lm.emissive.set(1, 0.949, 0.902);\n      lm.emissiveIntensity = 8; lm.glossiness = 0.7; lm.update();\n      e.render.meshInstances = [new pc.MeshInstance(src.logoMesh, lm, e)];\n      e.setLocalPosition(f64(x), f64(y), f64(z));\n      e.setLocalEulerAngles(f64(ex), f64(ey), f64(ez));\n      src.e.addChild(e); return 0n;\n    }"; }
-    else if id == 32 { s = "([h, idx, x, y]) => { const o = get(h); o.logoPts = o.logoPts || []; o.logoPts[i32(idx)] = [f64(x), f64(y)]; return 0n; }"; }
-    else if id == 33 { s = "([h, x, y, z]) => { get(h).e.lookAt(f64(x), f64(y), f64(z)); return 0n; }"; }
-    else if id == 34 { s = "([h, v]) => { const o = get(h); o.mat.alphaTest = f64(v); o.mat.update(); return 0n; }"; }
-    else if id == 35 { s = "([h, v]) => { const o = get(h); o.mat.ambient.set(0, 0, 0); o.mat.update(); return 0n; }"; }
-    else if id == 36 { s = "([h, v]) => { const o = get(h); o.mat.anisotropy = f64(v); o.mat.update(); return 0n; }"; }
-    else if id == 37 { s = "([h, v]) => { const o = get(h); o.mat.blendType = f64(v); o.mat.update(); return 0n; }"; }
-    else if id == 38 { s = "([h, v]) => { const o = get(h); o.mat.clearCoat = f64(v); o.mat.update(); return 0n; }"; }
-    else if id == 39 { s = "([h, v]) => { const o = get(h); o.mat.clearCoatGlossiness = f64(v); o.mat.update(); return 0n; }"; }
-    else if id == 40 { s = "([h, v]) => { const o = get(h); o.mat.cull = f64(v); o.mat.update(); return 0n; }"; }
-    else if id == 41 { s = "([h, v]) => { const o = get(h); o.mat.depthTest = !!f64(v); o.mat.update(); return 0n; }"; }
-    else if id == 42 { s = "([h, v]) => { const o = get(h); o.mat.depthWrite = !!f64(v); o.mat.update(); return 0n; }"; }
-    else if id == 43 { s = "([h, x, y, z]) => { const o = get(h); o.mat.diffuse.set(f64(x), f64(y), f64(z)); o.mat.update(); return 0n; }"; }
-    else if id == 44 { s = "([h, x, y, z]) => { const o = get(h); o.mat.emissive.set(f64(x), f64(y), f64(z)); o.mat.update(); return 0n; }"; }
-    else if id == 45 { s = "([h, v]) => { const o = get(h); o.mat.emissiveIntensity = f64(v); o.mat.update(); return 0n; }"; }
-    else if id == 46 { s = "([h, v]) => { const o = get(h); o.mat.emissiveIntensity *= f64(v); o.mat.update(); return 0n; }"; }
-    else if id == 47 { s = "([h, v]) => { const o = get(h); o.mat.glossiness = f64(v); o.mat.update(); return 0n; }"; }
-    else if id == 48 { s = "([h, v]) => { const o = get(h); o.mat.metalness = f64(v); o.mat.update(); return 0n; }"; }
-    else if id == 49 { s = "([h, v]) => { const o = get(h); o.mat.opacity = f64(v); o.mat.update(); return 0n; }"; }
-    else if id == 50 { s = "([h, v]) => { const o = get(h); o.mat.refraction = f64(v); o.mat.update(); return 0n; }"; }
-    else if id == 51 { s = "([h, v]) => { const o = get(h); o.mat.refractionIndex = f64(v); o.mat.update(); return 0n; }"; }
-    else if id == 52 { s = "([h, v]) => { const o = get(h); o.mat.glossiness = 1 - f64(v); o.mat.update(); return 0n; }"; }
-    else if id == 53 { s = "([h, x, y, z]) => { const o = get(h); o.mat.specular.set(f64(x), f64(y), f64(z)); o.mat.update(); return 0n; }"; }
-    else if id == 54 { s = "([h, v]) => { const o = get(h); o.mat.useLighting = !!f64(v); o.mat.update(); return 0n; }"; }
-    else if id == 55 { s = "([h, v]) => { const o = get(h); o.mat.useMetalness = !!f64(v); o.mat.update(); return 0n; }"; }
-    else if id == 56 { s = "([h, nameId]) => {\n      const names = ['Glass', 'Floor', 'PlatformTop', 'Wall', 'Ceiling', 'Panel', 'LightStrip', 'Headlight', 'Brakelight', 'Dashboard'];\n      const a = get(h).asset; if (!a) return -3n;\n      const found = a.resource.materials.find(x => x.resource.name === names[i32(nameId)]);\n      const m = found && found.resource;\n      if (!m) return -3n;\n      return put({ mat: m });\n    }"; }
-    else if id == 57 { s = "() => { const v = input.dx; input.dx = 0; return BigInt(v); }"; }
-    else if id == 58 { s = "() => { const v = input.dy; input.dy = 0; return BigInt(v); }"; }
-    else if id == 59 { s = "() => put({ e: new pc.Entity() })"; }
-    else if id == 60 { s = "([cam, room]) => {\n      import('../../../../../vendor/planar-renderer.mjs').then(({ PlanarRenderer }) => {\n        const world = app.scene.layers.getLayerById(pc.LAYERID_WORLD);\n        const floor = new pc.Layer({ name: 'Floor' });\n        app.scene.layers.insert(floor, 1);\n        const roomE = get(room).e;\n        ['Floor', 'PlatformTop'].forEach(n => { const e = roomE.findByName(n); if (e && e.render) e.render.layers = [floor.id]; });\n        const mainCam = get(cam).e;\n        if (mainCam.camera) mainCam.camera.layers = [world.id, floor.id, pc.LAYERID_UI];\n        const refl = new pc.Entity('ReflectionCamera');\n        refl.addComponent('camera', { layers: [world.id], priority: -1 });\n        refl.addComponent('script');\n        const pr = refl.script.create(PlanarRenderer, { properties: { sceneCameraEntity: mainCam, mipmaps: true, hdr: true, scale: 1, planePoint: new pc.Vec3(0, 0.12, 0), planeNormal: new pc.Vec3(0, 1, 0) } });\n        app.root.addChild(refl);\n        app.on('update', () => {\n          const tex = pr.frameUpdate();\n          const a = get(room).asset; if (!a) return;\n          ['Floor', 'PlatformTop'].forEach(n => { const x = a.resource.materials.find(y => y.resource.name === n); if (x) { x.resource.planarReflectionMap = tex; x.resource.planarReflectionMatrix = pr.viewProjectionMatrix; x.resource.update(); } });\n        });\n      });\n      return 0n;\n    }"; }
-    else if id == 61 { s = "([intensity]) => envAtlas('assets/cubemaps/car-showroom-env-atlas.png', intensity)"; }
-    else if id == 62 { s = "([intensity]) => envAtlas('assets/cubemaps/studio-env-atlas.png', intensity)"; }
-    else if id == 63 { s = "([h, x, y, z]) => { app.scene.fog.color.set(f64(x), f64(y), f64(z)); return 0n; }"; }
-    else if id == 64 { s = "([h, v]) => { app.scene.fog.density = f64(v); return 0n; }"; }
-    else if id == 65 { s = "([h, v]) => { app.scene.fog.type = ['none', 'linear', 'exp', 'exp2'][f64(v)] || 'none'; return 0n; }"; }
-    else if id == 66 { s = "([h, v]) => { app.scene.skyboxIntensity = f64(v); return 0n; }"; }
-    else if id == 67 { s = "([h, x, y, z]) => { get(h).e.setLocalEulerAngles(f64(x), f64(y), f64(z)); return 0n; }"; }
-    else if id == 68 { s = "([h, x, y, z]) => { get(h).e.setLocalPosition(f64(x), f64(y), f64(z)); return 0n; }"; }
-    else if id == 69 { s = "([h, x, y, z]) => { get(h).e.setLocalScale(f64(x), f64(y), f64(z)); return 0n; }"; }
-    else if id == 70 { s = "() => { const v = input.wheel; input.wheel = 0; return BigInt(v); }"; }
+    else if id == 2 { s = "() => put({ e: new pc.Entity() })"; }
+    else if id == 3 { s = "() => put({ e: new pc.Entity('ReflectionCamera') })"; }
+    else if id == 4 { s = "() => put({ e: app.root })"; }
+    else if id == 5 { s = "([p, c]) => { get(p).e.addChild(get(c).e); return 0n; }"; }
+    else if id == 6 { s = "([h, x, y, z]) => { get(h).e.setLocalPosition(f64(x), f64(y), f64(z)); return 0n; }"; }
+    else if id == 7 { s = "([h, x, y, z]) => { get(h).e.setLocalEulerAngles(f64(x), f64(y), f64(z)); return 0n; }"; }
+    else if id == 8 { s = "([h, x, y, z]) => { get(h).e.setLocalScale(f64(x), f64(y), f64(z)); return 0n; }"; }
+    else if id == 9 { s = "([h, x, y, z]) => { get(h).e.rotate(f64(x), f64(y), f64(z)); return 0n; }"; }
+    else if id == 10 { s = "([h, x, y, z]) => { get(h).e.lookAt(f64(x), f64(y), f64(z)); return 0n; }"; }
+    else if id == 11 { s = "([h]) => { get(h).e.addComponent('camera'); return 0n; }"; }
+    else if id == 12 { s = "([h]) => { get(h).e.addComponent('script'); return 0n; }"; }
+    else if id == 13 { s = "([h]) => { get(h).e.addComponent('render', { type: 'box', material: get(h).mat }); return 0n; }"; }
+    else if id == 14 { s = "([h]) => { get(h).e.addComponent('render', { type: 'sphere', material: get(h).mat }); return 0n; }"; }
+    else if id == 15 { s = "([h]) => { get(h).e.addComponent('render', { type: 'plane', material: get(h).mat }); return 0n; }"; }
+    else if id == 16 { s = "([h]) => { get(h).e.addComponent('render', { type: 'capsule', material: get(h).mat }); return 0n; }"; }
+    else if id == 17 { s = "([h]) => { get(h).e.addComponent('render', { type: 'cylinder', material: get(h).mat }); return 0n; }"; }
+    else if id == 18 { s = "([h]) => { get(h).e.addComponent('render', { type: 'cone', material: get(h).mat }); return 0n; }"; }
+    else if id == 19 { s = "([h]) => { get(h).e.addComponent('render', { type: 'torus', material: get(h).mat }); return 0n; }"; }
+    else if id == 20 { s = "([h]) => { get(h).e.addComponent('render', { type: 'asset' }); return 0n; }"; }
+    else if id == 21 { s = "([h]) => { get(h).e.addComponent('light', { type: 'directional' }); return 0n; }"; }
+    else if id == 22 { s = "([h]) => { get(h).e.addComponent('light', { type: 'point' }); return 0n; }"; }
+    else if id == 23 { s = "([h]) => { get(h).e.addComponent('light', { type: 'spot', falloffMode: pc.LIGHTFALLOFF_INVERSESQUARED }); return 0n; }"; }
+    else if id == 24 { s = "([h]) => { get(h).e.addComponent('light', { type: 'omni', shape: pc.LIGHTSHAPE_RECT, falloffMode: pc.LIGHTFALLOFF_INVERSESQUARED }); return 0n; }"; }
+    else if id == 25 { s = "([h, x, y, z]) => { get(h).e.light.color.set(f64(x), f64(y), f64(z)); return 0n; }"; }
+    else if id == 26 { s = "([h, v]) => { get(h).e.light.intensity = f64(v); return 0n; }"; }
+    else if id == 27 { s = "([h, v]) => { get(h).e.light.range = f64(v); return 0n; }"; }
+    else if id == 28 { s = "([h, v]) => { get(h).e.light.innerConeAngle = f64(v); return 0n; }"; }
+    else if id == 29 { s = "([h, v]) => { get(h).e.light.outerConeAngle = f64(v); return 0n; }"; }
+    else if id == 30 { s = "([h, v]) => { get(h).e.light.shadowDistance = f64(v); return 0n; }"; }
+    else if id == 31 { s = "([h, v]) => { get(h).e.light.volumetricScattering = f64(v); return 0n; }"; }
+    else if id == 32 { s = "([h, v]) => { get(h).e.light.castShadows = !!f64(v); return 0n; }"; }
+    else if id == 33 { s = "() => { fetch('/assets/json/area-light-luts.json').then(r => r.json()).then(l => { areaLuts = l; }); return 0n; }"; }
+    else if id == 34 { s = "() => BigInt(areaLuts ? 1 : 0)"; }
+    else if id == 35 { s = "() => { app.setAreaLightLuts(areaLuts.LTC_MAT_1, areaLuts.LTC_MAT_2); return 0n; }"; }
     let b = s.as_bytes();
     let i: i64 = 0;
     while i < s.len() as i64 {
@@ -422,36 +826,228 @@ pub fn emit_lit_a(id: i32) -> i32 {
     }
     return 0;
 }
-
-pub fn emit_lit_b(id: i32) -> i32 {
+pub fn emit_lit_1(id: i32) -> i32 {
     let s = "";
-    if id == 71 { s = "([h, id]) => {\n      const url = ASSET[i32(id)]; if (!url) return -3n;\n      const asset = new pc.Asset(url, 'texture', { url: '/' + url });\n      app.assets.add(asset);\n      asset.ready(a => { get(h).particleTex = a.resource; });\n      app.assets.load(asset);\n      get(h).curves = {};\n      return 0n;\n    }"; }
-    else if id == 72 { s = "([h, slot, point, speed]) => {\n      const o = get(h); o.animChildren = o.animChildren || [];\n      o.animChildren[i32(slot)] = { name: ['A', 'B'][i32(slot)], point: f64(point), speed: f64(speed) };\n      return 0n;\n    }"; }
-    else if id == 73 { s = "([h, slot, id]) => {\n      const url = ASSET[i32(id)]; if (!url) return -3n;\n      const asset = new pc.Asset(url, 'container', { url: '/' + url });\n      app.assets.add(asset);\n      asset.ready(a => {\n        const o = get(h); o.clips = o.clips || {};\n        o.clips[['A', 'B'][i32(slot)]] = a.resource.animations[0].resource;\n        if (o.animEntity) o.animEntity.anim.baseLayer.assignAnimation(\n          'Movement.' + ['A', 'B'][i32(slot)], o.clips[['A', 'B'][i32(slot)]]);\n      });\n      app.assets.load(asset);\n      return 0n;\n    }"; }
-    else if id == 74 { s = "([h, id]) => {\n      const url = ASSET[i32(id)]; if (!url) return -3n;\n      const asset = new pc.Asset(url, 'container', { url: '/' + url });\n      app.assets.add(asset);\n      asset.ready(a => {\n        const e = a.resource.instantiateRenderEntity();\n        get(h).e.addChild(e); get(h).animEntity = e;\n        e.addComponent('anim', { activate: true });\n        e.anim.loadStateGraph({ layers: [{ name: 'L', states: [\n          { name: 'START' },\n          { name: 'Movement', speed: 1, loop: true, blendTree: { type: '1D', parameter: 'blend',\n            children: get(h).animChildren } }],\n          transitions: [{ from: 'START', to: 'Movement' }] }],\n          parameters: { blend: { name: 'blend', type: 'FLOAT', value: 0 } } });\n        for (const [slot, clip] of Object.entries(get(h).clips || {}))\n          e.anim.baseLayer.assignAnimation('Movement.' + slot, clip);\n      });\n      app.assets.load(asset);\n      return 0n;\n    }"; }
-    else if id == 75 { s = "([h, v]) => {\n      const e = get(h).animEntity;\n      if (e && e.anim) e.anim.setFloat('blend', f64(v));\n      return 0n;\n    }"; }
-    else if id == 76 { s = "([h]) => BigInt((get(h).cameras || []).length)"; }
-    else if id == 77 { s = "([h, id]) => {\n      const e = get(h).e;\n      if (!e._frame) e._frame = new pc.CameraFrame(app, e.camera);\n      const url = ASSET[i32(id)];\n      const asset = new pc.Asset(url, 'texture', { url: '/' + url });\n      app.assets.add(asset);\n      asset.ready(a => { e._frame.colorLUT.texture = a.resource; e._frame.update(); });\n      app.assets.load(asset);\n      return 0n;\n    }"; }
-    else if id == 78 { s = "([h, count]) => { get(h).inst = new Float32Array(i32(count) * 16); return 0n; }"; }
-    else if id == 79 { s = "([h]) => {\n      const o = get(h), n = o.inst.length / 16;\n      const vb = new pc.VertexBuffer(app.graphicsDevice,\n        pc.VertexFormat.getDefaultInstancingFormat(app.graphicsDevice), n, { data: o.inst });\n      o.e.render.meshInstances[0].setInstancing(vb);\n      return 0n;\n    }"; }
-    else if id == 80 { s = "([h, i, x, y, z, ex, ey, ez, sx, sy, sz]) => {\n      const m = new pc.Mat4();\n      m.setTRS(new pc.Vec3(f64(x), f64(y), f64(z)),\n               new pc.Quat().setFromEulerAngles(f64(ex), f64(ey), f64(ez)),\n               new pc.Vec3(f64(sx), f64(sy), f64(sz)));\n      get(h).inst.set(m.data, i32(i) * 16);\n      return 0n;\n    }"; }
-    else if id == 81 { s = "([h, id]) => { const url = ASSET[i32(id)]; if (!url) throw new Error('host: bad asset ' + id); return loadModel(h, url); }"; }
-    else if id == 82 { s = "([h, id, r, g, b]) => {\n      const url = ASSET[i32(id)]; if (!url) throw new Error('host: bad asset ' + id);\n      if (pc.ObjModelParser) app.loader.getHandler('model').addParser(new pc.ObjModelParser(app.graphicsDevice));\n      app.assets.loadFromUrl('/' + url, 'model', (err, asset) => {\n        if (err) { console.error(err); return; }\n        const e = get(h).e;\n        e.addComponent('model'); e.model.model = asset.resource;\n        for (const mi of e.model.meshInstances) {\n          const m = new pc.StandardMaterial();\n          m.diffuse.set(f64(r), f64(g), f64(b)); m.update();\n          mi.material = m;\n        }\n      });\n      return 0n;\n    }"; }
-    else if id == 83 { s = "([h, id]) => {\n      const url = ASSET[i32(id)]; if (!url) throw new Error('host: bad asset ' + id);\n      const asset = new pc.Asset(url, 'container', { url: '/' + url });\n      app.assets.add(asset);\n      asset.ready(a => {\n        const e = a.resource.instantiateRenderEntity();\n        get(h).e.addChild(e);\n        get(h).cameras = e.findComponents('camera');\n        get(h).lights = e.findComponents('light');\n      });\n      app.assets.load(asset);\n      return 0n;\n    }"; }
-    else if id == 84 { s = "([h, id]) => {\n      const url = ASSET[i32(id)]; if (!url) throw new Error('host: bad asset ' + id);\n      const asset = new pc.Asset(url, 'texture', { url: '/' + url });\n      app.assets.add(asset);\n      asset.ready(a => { const o = get(h); o.mat.diffuseMap = a.resource; o.mat.update(); });\n      app.assets.load(asset);\n      return 0n;\n    }"; }
-    else if id == 85 { s = "([h, graph, channel, t, v]) => {\n      const o = get(h);\n      o.curves[graph] = o.curves[graph] || {};\n      o.curves[graph][channel] = o.curves[graph][channel] || [];\n      o.curves[graph][channel].push(f64(t), f64(v));\n      return 0n;\n    }"; }
-    else if id == 86 { s = "([h, num, lifetime, rate]) => {\n      const o = get(h), G = ['scaleGraph', 'rotationSpeedGraph', 'colorGraph', 'velocityGraph', 'localVelocityGraph', 'localVelocityGraph2'];\n      const opts = { numParticles: i32(num), lifetime: f64(lifetime), rate: f64(rate), colorMap: o.particleTex };\n      for (const [gi, chans] of Object.entries(o.curves)) {\n        const rows = Object.keys(chans).sort().map(c => chans[c]);\n        opts[G[gi]] = rows.length === 1 ? new pc.Curve(rows[0]) : new pc.CurveSet(rows);\n      }\n      o.e.addComponent('particlesystem', opts);\n      return 0n;\n    }"; }
-    else if id == 87 { s = "([h, x, y, z]) => { get(h).e.rotate(f64(x), f64(y), f64(z)); return 0n; }"; }
-    else if id == 88 { s = "([h, idx, prop, v]) => {\n      const c = (get(h).cameras || [])[i32(idx)]; if (!c) return -5n;\n      c[['aspectRatioMode', 'aperture', 'shutter', 'sensitivity', 'enabled'][i32(prop)]] = f64(v);\n      return 0n;\n    }"; }
-    else if id == 89 { s = "([id, intensity]) => { const url = ASSET[i32(id)]; if (!url) throw new Error('host: bad asset ' + id); return envAtlas(url, intensity); }"; }
-    else if id == 90 { s = "([h]) => BigInt((get(h).lights || []).length)"; }
-    else if id == 91 { s = "([h, idx, v]) => {\n      const l = (get(h).lights || [])[i32(idx)]; if (!l) return -5n;\n      l.enabled = !!f64(v); return 0n;\n    }"; }
-    else if id == 92 { s = "([h, prop, v]) => { setProp(get(h), i32(prop), f64(v)); return 0n; }"; }
-    else if id == 93 { s = "([h, prop, x, y, z]) => { setProp3(get(h), i32(prop), f64(x), f64(y), f64(z)); return 0n; }"; }
-    else if id == 94 { s = "([h, lh]) => {\n      const e = get(h).e;\n      if (!e._frame) e._frame = new pc.CameraFrame(app, e.camera);\n      e._frame.volumetricFog.light = get(lh).e.light;\n      e._frame.update();\n      return 0n;\n    }"; }
-    else if id == 95 { s = "([h, r, g, b]) => {\n      const e = get(h).e;\n      if (!e._frame) e._frame = new pc.CameraFrame(app, e.camera);\n      e._frame.volumetricFog.tint.set(f64(r), f64(g), f64(b));\n      e._frame.update();\n      return 0n;\n    }"; }
-    else if id == 97 { s = "const host = {\n"; }
-    else if id == 96 { s = "  const ASSET = ['assets/models/statue.glb', 'assets/textures/clouds.jpg', 'assets/models/ClearCoatTest.glb', 'assets/cubemaps/morning-env-atlas.png', 'assets/models/AnisotropyBarnLamp.glb', 'assets/models/AnisotropyDiscTest.glb', 'assets/models/AnisotropyRotationTest.glb', 'assets/models/AnisotropyStrengthTest.glb', 'assets/models/dispersion-test.glb', 'assets/cubemaps/helipad-env-atlas.png', 'assets/models/DiffuseTransmissionTest.glb', 'assets/cubemaps/table-mountain-env-atlas.png', 'assets/models/TransmissionRoughnessTest.glb', 'assets/models/playcanvas-cube.glb', 'assets/models/NormalTangentTest.glb', 'assets/models/geometry-camera-light.glb', 'assets/models/monkey.obj', 'assets/models/apartment.glb', 'assets/models/love.glb', 'assets/cube-luts/lut-blue.png', 'assets/models/terrain.glb', 'assets/models/bitmoji.glb', 'assets/animations/bitmoji/idle.glb', 'assets/animations/bitmoji/win-dance.glb', null, null, null, 'assets/textures/spark.png', null];\n  const MAT = {4:'opacity',5:'metalness',6:'glossiness',7:'emissiveIntensity',8:'useMetalness',9:'blendType',10:'cull',11:'depthWrite',12:'depthTest',13:'alphaTest',15:'clearCoat',16:'clearCoatGlossiness',17:'anisotropy',18:'refraction',19:'refractionIndex',51:'useLighting'};\n  const MAT3 = {1:'diffuse',2:'emissive',3:'specular'};\n  const setProp = (o, prop, v) => {\n    if (!o) throw new Error('host: bad handle prop ' + prop);\n    const m = o.mat, e = o.e;\n    if (MAT[prop]) { m[MAT[prop]] = [8, 11, 12, 51].includes(prop) ? !!v : v; m.update(); return; }\n    if (prop === 14) { m.glossiness = 1 - v; m.update(); return; }\n    if (prop === 52) { m.emissiveIntensity *= v; m.update(); return; }\n    if (prop === 53) { m.ambient.set(0, 0, 0); m.update(); return; }\n    const L = {21:'intensity',22:'range',23:'innerConeAngle',24:'outerConeAngle',25:'castShadows',26:'shadowDistance',27:'volumetricScattering'};\n    if (L[prop]) { e.light[L[prop]] = prop === 25 ? !!v : v; return; }\n    const C = {30:'fov',31:'nearClip',32:'farClip'};\n    if (C[prop]) { e.camera[C[prop]] = v; return; }\n    if (prop === 40) app.scene.fog.density = v;\n    else if (prop === 47) app.scene.fog.type = ['none', 'linear', 'exp', 'exp2'][v] || 'none';\n    else if (prop === 48) app.scene.fog.start = v;\n    else if (prop === 49) app.scene.fog.end = v;\n    else if (prop === 43) app.scene.exposure = v;\n    else if (prop === 44) app.scene.skyboxIntensity = v;\n    else if (prop === 45) app.scene.gammaCorrection = v;\n    else if (prop === 46) app.scene.toneMapping = v;\n    else if (prop === 50) e.enabled = !!v;\n    else throw new Error('host: unknown prop ' + prop);\n  };\n  const setProp3 = (o, prop, x, y, z) => {\n    if (MAT3[prop]) { o.mat[MAT3[prop]].set(x, y, z); o.mat.update(); return; }\n    if (prop === 20) o.e.light.color.set(x, y, z);\n    else if (prop === 33) o.e.camera.clearColor.set(x, y, z);\n    else if (prop === 41) app.scene.fog.color.set(x, y, z);\n    else if (prop === 42) app.scene.ambientLight.set(x, y, z);\n    else throw new Error('host: unknown prop3 ' + prop);\n  };\n"; }
+    if id == 36 { s = "([v]) => { app.scene.lighting.areaLightsEnabled = !!f64(v); return 0n; }"; }
+    else if id == 37 { s = "([v]) => { app.scene.lighting.areaLightDiskEnabled = !!f64(v); return 0n; }"; }
+    else if id == 38 { s = "([v]) => { app.scene.lighting.areaLightSphereEnabled = !!f64(v); return 0n; }"; }
+    else if id == 39 { s = "([v]) => { app.scene.lighting.shadowsEnabled = !!f64(v); return 0n; }"; }
+    else if id == 40 { s = "([h, v]) => { get(h).e.camera.fov = f64(v); return 0n; }"; }
+    else if id == 41 { s = "([h, v]) => { get(h).e.camera.nearClip = f64(v); return 0n; }"; }
+    else if id == 42 { s = "([h, v]) => { get(h).e.camera.farClip = f64(v); return 0n; }"; }
+    else if id == 43 { s = "([h, x, y, z]) => { get(h).e.camera.clearColor.set(f64(x), f64(y), f64(z)); return 0n; }"; }
+    else if id == 44 { s = "([h, v]) => { app.scene.skyboxIntensity = f64(v); return 0n; }"; }
+    else if id == 45 { s = "([h, v]) => { app.scene.fog.density = f64(v); return 0n; }"; }
+    else if id == 46 { s = "([h, x, y, z]) => { app.scene.fog.color.set(f64(x), f64(y), f64(z)); return 0n; }"; }
+    else if id == 47 { s = "([h]) => { app.scene.fog.type = 'exp2'; return 0n; }"; }
+    else if id == 48 { s = "([h, x, y, z]) => { app.scene.ambientLight.set(f64(x), f64(y), f64(z)); return 0n; }"; }
+    else if id == 49 { s = "([h, v]) => { app.scene.exposure = f64(v); return 0n; }"; }
+    else if id == 50 { s = "([v]) => { app.scene.clusteredLightingEnabled = !!f64(v); return 0n; }"; }
+    else if id == 51 { s = "() => put({ mat: new pc.StandardMaterial() })"; }
+    else if id == 52 { s = "([h, m]) => { get(h).mat = get(m).mat; return 0n; }"; }
+    else if id == 53 { s = "([h, x, y, z]) => { const o = get(h); o.mat.diffuse.set(f64(x), f64(y), f64(z)); o.mat.update(); return 0n; }"; }
+    else if id == 54 { s = "([h, x, y, z]) => { const o = get(h); o.mat.emissive.set(f64(x), f64(y), f64(z)); o.mat.update(); return 0n; }"; }
+    else if id == 55 { s = "([h, x, y, z]) => { const o = get(h); o.mat.specular.set(f64(x), f64(y), f64(z)); o.mat.update(); return 0n; }"; }
+    else if id == 56 { s = "([h, x, y, z]) => { const o = get(h); o.mat.ambient.set(f64(x), f64(y), f64(z)); o.mat.update(); return 0n; }"; }
+    else if id == 57 { s = "([h, v]) => { const o = get(h); o.mat.opacity = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 58 { s = "([h, v]) => { const o = get(h); o.mat.metalness = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 59 { s = "([h, v]) => { const o = get(h); o.mat.glossiness = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 60 { s = "([h, v]) => { const o = get(h); o.mat.emissiveIntensity = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 61 { s = "([h, v]) => { const o = get(h); o.mat.blendType = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 62 { s = "([h, v]) => { const o = get(h); o.mat.cull = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 63 { s = "([h, v]) => { const o = get(h); o.mat.alphaTest = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 64 { s = "([h, v]) => { const o = get(h); o.mat.clearCoat = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 65 { s = "([h, v]) => { const o = get(h); o.mat.clearCoatGlossiness = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 66 { s = "([h, v]) => { const o = get(h); o.mat.anisotropy = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 67 { s = "([h, v]) => { const o = get(h); o.mat.refraction = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 68 { s = "([h, v]) => { const o = get(h); o.mat.refractionIndex = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 69 { s = "([h, v]) => { const o = get(h); o.mat.useMetalness = !!f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 70 { s = "([h, v]) => { const o = get(h); o.mat.depthWrite = !!f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 71 { s = "([h, v]) => { const o = get(h); o.mat.depthTest = !!f64(v); o.mat.update(); return 0n; }"; }
+    let b = s.as_bytes();
+    let i: i64 = 0;
+    while i < s.len() as i64 {
+        unsafe { io_write_byte(b[i as u64] as i32); }
+        i = i + 1;
+    }
+    return 0;
+}
+pub fn emit_lit_2(id: i32) -> i32 {
+    let s = "";
+    if id == 72 { s = "([h, v]) => { const o = get(h); o.mat.useLighting = !!f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 73 { s = "([h, v]) => { const o = get(h); o.mat.diffuseVertexColor = !!f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 74 { s = "([h, v]) => { const o = get(h); o.mat.vertexColorGamma = !!f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 75 { s = "([h]) => BigInt(Math.round(get(h).mat.emissiveIntensity * 1000))"; }
+    else if id == 76 { s = "([h]) => { get(h).mat.update(); return 0n; }"; }
+    else if id == 77 { s = "([h, t]) => { get(h).mat.planarReflectionMap = get(t).tex; return 0n; }"; }
+    else if id == 78 { s = "([h, m]) => { get(h).mat.planarReflectionMatrix = get(m).mat4; return 0n; }"; }
+    else if id == 79 { s = "([h]) => { const asset = new pc.Asset('assets/textures/clouds.jpg', 'texture', { url: '/assets/textures/clouds.jpg' }); app.assets.add(asset); asset.ready(a => { const o = get(h); o.mat.diffuseMap = a.resource; o.mat.update(); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 80 { s = "([cam]) => put({ frame: new pc.CameraFrame(app, get(cam).e.camera) })"; }
+    else if id == 81 { s = "([h]) => { get(h).frame.update(); return 0n; }"; }
+    else if id == 82 { s = "([h, v]) => { get(h).frame.rendering.samples = f64(v); return 0n; }"; }
+    else if id == 83 { s = "([h, v]) => { get(h).frame.bloom.intensity = f64(v); return 0n; }"; }
+    else if id == 84 { s = "([h, v]) => { get(h).frame.bloom.blurLevel = f64(v); return 0n; }"; }
+    else if id == 85 { s = "([h, v]) => { get(h).frame.bloom.threshold = f64(v); return 0n; }"; }
+    else if id == 86 { s = "([h, v]) => { get(h).frame.vignette.inner = f64(v); return 0n; }"; }
+    else if id == 87 { s = "([h, v]) => { get(h).frame.vignette.outer = f64(v); return 0n; }"; }
+    else if id == 88 { s = "([h, v]) => { get(h).frame.vignette.curvature = f64(v); return 0n; }"; }
+    else if id == 89 { s = "([h, v]) => { get(h).frame.vignette.intensity = f64(v); return 0n; }"; }
+    else if id == 90 { s = "([h, v]) => { get(h).frame.colorLUT.intensity = f64(v); return 0n; }"; }
+    else if id == 91 { s = "([h, v]) => { get(h).frame.rendering.toneMapping = f64(v); return 0n; }"; }
+    else if id == 92 { s = "([h, v]) => { get(h).frame.bloom.enabled = !!f64(v); return 0n; }"; }
+    else if id == 93 { s = "([h, v]) => { get(h).frame.enabled = !!f64(v); return 0n; }"; }
+    else if id == 94 { s = "([h, v]) => { get(h).frame.taa.enabled = !!f64(v); return 0n; }"; }
+    else if id == 95 { s = "([h, v]) => { get(h).frame.ssao.enabled = !!f64(v); return 0n; }"; }
+    else if id == 96 { s = "([h, v]) => { get(h).frame.ssao.intensity = f64(v); return 0n; }"; }
+    else if id == 97 { s = "([h, v]) => { get(h).frame.dof.enabled = !!f64(v); return 0n; }"; }
+    else if id == 98 { s = "([h, v]) => { get(h).frame.dof.focusDistance = f64(v); return 0n; }"; }
+    else if id == 99 { s = "([h, v]) => { get(h).frame.dof.focusRange = f64(v); return 0n; }"; }
+    else if id == 100 { s = "([h, v]) => { get(h).frame.volumetricFog.enabled = !!f64(v); return 0n; }"; }
+    else if id == 101 { s = "([h, v]) => { get(h).frame.volumetricFog.density = f64(v); return 0n; }"; }
+    else if id == 102 { s = "([h, v]) => { get(h).frame.volumetricFog.heightBase = f64(v); return 0n; }"; }
+    else if id == 103 { s = "([h, v]) => { get(h).frame.volumetricFog.heightFalloff = f64(v); return 0n; }"; }
+    else if id == 104 { s = "([h, v]) => { get(h).frame.volumetricFog.anisotropy = f64(v); return 0n; }"; }
+    else if id == 105 { s = "([h, v]) => { get(h).frame.volumetricFog.intensity = f64(v); return 0n; }"; }
+    else if id == 106 { s = "([h, v]) => { get(h).frame.volumetricFog.ambientIntensity = f64(v); return 0n; }"; }
+    else if id == 107 { s = "([h, v]) => { get(h).frame.volumetricFog.maxDistance = f64(v); return 0n; }"; }
+    let b = s.as_bytes();
+    let i: i64 = 0;
+    while i < s.len() as i64 {
+        unsafe { io_write_byte(b[i as u64] as i32); }
+        i = i + 1;
+    }
+    return 0;
+}
+pub fn emit_lit_3(id: i32) -> i32 {
+    let s = "";
+    if id == 108 { s = "([h, v]) => { get(h).frame.volumetricFog.steps = f64(v); return 0n; }"; }
+    else if id == 109 { s = "([h, v]) => { get(h).frame.volumetricFog.scale = f64(v); return 0n; }"; }
+    else if id == 110 { s = "([h, v]) => { get(h).frame.volumetricFog.localSpotLights = f64(v); return 0n; }"; }
+    else if id == 111 { s = "([h, v]) => { get(h).frame.volumetricFog.localSteps = f64(v); return 0n; }"; }
+    else if id == 112 { s = "([h, v]) => { get(h).frame.volumetricFog.localIntensity = f64(v); return 0n; }"; }
+    else if id == 113 { s = "([h, lh]) => { get(h).frame.volumetricFog.light = get(lh).e.light; return 0n; }"; }
+    else if id == 114 { s = "([h, r, g, b]) => { get(h).frame.volumetricFog.tint.set(f64(r), f64(g), f64(b)); return 0n; }"; }
+    else if id == 115 { s = "([h]) => { const asset = new pc.Asset('assets/cube-luts/lut-blue.png', 'texture', { url: '/assets/cube-luts/lut-blue.png' }); app.assets.add(asset); asset.ready(a => { get(h).frame.colorLUT.texture = a.resource; get(h).frame.update(); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 116 { s = "([h]) => { const asset = new pc.Asset('assets/models/statue.glb', 'container', { url: '/assets/models/statue.glb' }); app.assets.add(asset); asset.on('error', e => console.error('host asset error', 'assets/models/statue.glb', e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 117 { s = "([h]) => { const asset = new pc.Asset('assets/models/ClearCoatTest.glb', 'container', { url: '/assets/models/ClearCoatTest.glb' }); app.assets.add(asset); asset.on('error', e => console.error('host asset error', 'assets/models/ClearCoatTest.glb', e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 118 { s = "([h]) => { const asset = new pc.Asset('assets/models/AnisotropyBarnLamp.glb', 'container', { url: '/assets/models/AnisotropyBarnLamp.glb' }); app.assets.add(asset); asset.on('error', e => console.error('host asset error', 'assets/models/AnisotropyBarnLamp.glb', e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 119 { s = "([h]) => { const asset = new pc.Asset('assets/models/AnisotropyDiscTest.glb', 'container', { url: '/assets/models/AnisotropyDiscTest.glb' }); app.assets.add(asset); asset.on('error', e => console.error('host asset error', 'assets/models/AnisotropyDiscTest.glb', e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 120 { s = "([h]) => { const asset = new pc.Asset('assets/models/AnisotropyRotationTest.glb', 'container', { url: '/assets/models/AnisotropyRotationTest.glb' }); app.assets.add(asset); asset.on('error', e => console.error('host asset error', 'assets/models/AnisotropyRotationTest.glb', e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 121 { s = "([h]) => { const asset = new pc.Asset('assets/models/AnisotropyStrengthTest.glb', 'container', { url: '/assets/models/AnisotropyStrengthTest.glb' }); app.assets.add(asset); asset.on('error', e => console.error('host asset error', 'assets/models/AnisotropyStrengthTest.glb', e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 122 { s = "([h]) => { const asset = new pc.Asset('assets/models/dispersion-test.glb', 'container', { url: '/assets/models/dispersion-test.glb' }); app.assets.add(asset); asset.on('error', e => console.error('host asset error', 'assets/models/dispersion-test.glb', e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 123 { s = "([h]) => { const asset = new pc.Asset('assets/models/DiffuseTransmissionTest.glb', 'container', { url: '/assets/models/DiffuseTransmissionTest.glb' }); app.assets.add(asset); asset.on('error', e => console.error('host asset error', 'assets/models/DiffuseTransmissionTest.glb', e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 124 { s = "([h]) => { const asset = new pc.Asset('assets/models/TransmissionRoughnessTest.glb', 'container', { url: '/assets/models/TransmissionRoughnessTest.glb' }); app.assets.add(asset); asset.on('error', e => console.error('host asset error', 'assets/models/TransmissionRoughnessTest.glb', e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 125 { s = "([h]) => { const asset = new pc.Asset('assets/models/playcanvas-cube.glb', 'container', { url: '/assets/models/playcanvas-cube.glb' }); app.assets.add(asset); asset.on('error', e => console.error('host asset error', 'assets/models/playcanvas-cube.glb', e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 126 { s = "([h]) => { const asset = new pc.Asset('assets/models/NormalTangentTest.glb', 'container', { url: '/assets/models/NormalTangentTest.glb' }); app.assets.add(asset); asset.on('error', e => console.error('host asset error', 'assets/models/NormalTangentTest.glb', e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 127 { s = "([h]) => { const asset = new pc.Asset('assets/models/apartment.glb', 'container', { url: '/assets/models/apartment.glb' }); app.assets.add(asset); asset.on('error', e => console.error('host asset error', 'assets/models/apartment.glb', e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 128 { s = "([h]) => { const asset = new pc.Asset('assets/models/love.glb', 'container', { url: '/assets/models/love.glb' }); app.assets.add(asset); asset.on('error', e => console.error('host asset error', 'assets/models/love.glb', e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 129 { s = "([h]) => { const asset = new pc.Asset('assets/models/terrain.glb', 'container', { url: '/assets/models/terrain.glb' }); app.assets.add(asset); asset.on('error', e => console.error('host asset error', 'assets/models/terrain.glb', e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 130 { s = "([h]) => { const asset = new pc.Asset('assets/models/car-concept.glb', 'container', { url: '/assets/models/car-concept.glb' }); app.assets.add(asset); asset.on('error', e => console.error('host asset error', 'assets/models/car-concept.glb', e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 131 { s = "([h]) => { const asset = new pc.Asset('assets/models/car-showroom.glb', 'container', { url: '/assets/models/car-showroom.glb' }); app.assets.add(asset); asset.on('error', e => console.error('host asset error', 'assets/models/car-showroom.glb', e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 132 { s = "([intensity]) => { const asset = new pc.Asset('assets/cubemaps/morning-env-atlas.png', 'texture', { url: '/assets/cubemaps/morning-env-atlas.png' }, { type: pc.TEXTURETYPE_RGBP, mipmaps: false }); app.assets.add(asset); asset.ready(a => { app.scene.envAtlas = a.resource; app.scene.skybox = null; app.scene.skyboxIntensity = f64(intensity); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 133 { s = "([intensity]) => { const asset = new pc.Asset('assets/cubemaps/helipad-env-atlas.png', 'texture', { url: '/assets/cubemaps/helipad-env-atlas.png' }, { type: pc.TEXTURETYPE_RGBP, mipmaps: false }); app.assets.add(asset); asset.ready(a => { app.scene.envAtlas = a.resource; app.scene.skybox = null; app.scene.skyboxIntensity = f64(intensity); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 134 { s = "([intensity]) => { const asset = new pc.Asset('assets/cubemaps/table-mountain-env-atlas.png', 'texture', { url: '/assets/cubemaps/table-mountain-env-atlas.png' }, { type: pc.TEXTURETYPE_RGBP, mipmaps: false }); app.assets.add(asset); asset.ready(a => { app.scene.envAtlas = a.resource; app.scene.skybox = null; app.scene.skyboxIntensity = f64(intensity); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 135 { s = "([intensity]) => { const asset = new pc.Asset('assets/cubemaps/studio-env-atlas.png', 'texture', { url: '/assets/cubemaps/studio-env-atlas.png' }, { type: pc.TEXTURETYPE_RGBP, mipmaps: false }); app.assets.add(asset); asset.ready(a => { app.scene.envAtlas = a.resource; app.scene.skybox = null; app.scene.skyboxIntensity = f64(intensity); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 136 { s = "([intensity]) => { const asset = new pc.Asset('assets/cubemaps/car-showroom-env-atlas.png', 'texture', { url: '/assets/cubemaps/car-showroom-env-atlas.png' }, { type: pc.TEXTURETYPE_RGBP, mipmaps: false }); app.assets.add(asset); asset.ready(a => { app.scene.envAtlas = a.resource; app.scene.skybox = null; app.scene.skyboxIntensity = f64(intensity); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 137 { s = "([h]) => { const asset = new pc.Asset('assets/models/geometry-camera-light.glb', 'container', { url: '/assets/models/geometry-camera-light.glb' }); app.assets.add(asset); asset.ready(a => { const e = a.resource.instantiateRenderEntity(); get(h).e.addChild(e); get(h).cameras = e.findComponents('camera'); get(h).lights = e.findComponents('light'); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 138 { s = "([h, r, g, b]) => { if (pc.ObjModelParser) app.loader.getHandler('model').addParser(new pc.ObjModelParser(app.graphicsDevice)); app.assets.loadFromUrl('/assets/models/monkey.obj', 'model', (err, asset) => { if (err) { console.error(err); return; } const e = get(h).e; e.addComponent('model'); e.model.model = asset.resource; for (const mi of e.model.meshInstances) { const m = new pc.StandardMaterial(); m.diffuse.set(f64(r), f64(g), f64(b)); m.update(); mi.material = m; } }); return 0n; }"; }
+    else if id == 139 { s = "([h]) => BigInt((get(h).cameras || []).length)"; }
+    else if id == 140 { s = "([h]) => BigInt((get(h).lights || []).length)"; }
+    else if id == 141 { s = "([h, idx, v]) => { const l = (get(h).lights || [])[i32(idx)]; if (!l) return -5n; l.enabled = !!f64(v); return 0n; }"; }
+    else if id == 142 { s = "([h, idx, v]) => { const c = (get(h).cameras || [])[i32(idx)]; if (!c) return -5n; c.aperture = f64(v); return 0n; }"; }
+    else if id == 143 { s = "([h, idx, v]) => { const c = (get(h).cameras || [])[i32(idx)]; if (!c) return -5n; c.shutter = f64(v); return 0n; }"; }
+    let b = s.as_bytes();
+    let i: i64 = 0;
+    while i < s.len() as i64 {
+        unsafe { io_write_byte(b[i as u64] as i32); }
+        i = i + 1;
+    }
+    return 0;
+}
+pub fn emit_lit_4(id: i32) -> i32 {
+    let s = "";
+    if id == 144 { s = "([h, idx, v]) => { const c = (get(h).cameras || [])[i32(idx)]; if (!c) return -5n; c.sensitivity = f64(v); return 0n; }"; }
+    else if id == 145 { s = "([h, idx, v]) => { const c = (get(h).cameras || [])[i32(idx)]; if (!c) return -5n; c.enabled = !!f64(v); return 0n; }"; }
+    else if id == 146 { s = "([h]) => { const asset = new pc.Asset('assets/animations/bitmoji/idle.glb', 'container', { url: '/assets/animations/bitmoji/idle.glb' }); app.assets.add(asset); asset.ready(a => { const o = get(h); o.clips = o.clips || {}; o.clips.A = a.resource.animations[0].resource; }); app.assets.load(asset); return 0n; }"; }
+    else if id == 147 { s = "([h]) => { const asset = new pc.Asset('assets/animations/bitmoji/win-dance.glb', 'container', { url: '/assets/animations/bitmoji/win-dance.glb' }); app.assets.add(asset); asset.ready(a => { const o = get(h); o.clips = o.clips || {}; o.clips.B = a.resource.animations[0].resource; }); app.assets.load(asset); return 0n; }"; }
+    else if id == 148 { s = "([h]) => BigInt(get(h).clips && get(h).clips.A ? 1 : 0)"; }
+    else if id == 149 { s = "([h]) => { get(h).animEntity.anim.baseLayer.assignAnimation('Movement.A', get(h).clips.A); return 0n; }"; }
+    else if id == 150 { s = "([h]) => BigInt(get(h).clips && get(h).clips.B ? 1 : 0)"; }
+    else if id == 151 { s = "([h]) => { get(h).animEntity.anim.baseLayer.assignAnimation('Movement.B', get(h).clips.B); return 0n; }"; }
+    else if id == 152 { s = "([h, point, speed]) => { const o = get(h); o.animChildren = o.animChildren || []; o.animChildren[0] = { name: 'A', point: f64(point), speed: f64(speed) }; return 0n; }"; }
+    else if id == 153 { s = "([h, point, speed]) => { const o = get(h); o.animChildren = o.animChildren || []; o.animChildren[1] = { name: 'B', point: f64(point), speed: f64(speed) }; return 0n; }"; }
+    else if id == 154 { s = "([h]) => { const asset = new pc.Asset('assets/models/bitmoji.glb', 'container', { url: '/assets/models/bitmoji.glb' }); app.assets.add(asset); asset.ready(a => { const e = a.resource.instantiateRenderEntity(); get(h).e.addChild(e); get(h).animEntity = e; e.addComponent('anim', { activate: true }); }); app.assets.load(asset); return 0n; }"; }
+    else if id == 155 { s = "([h]) => BigInt(get(h).animEntity ? 1 : 0)"; }
+    else if id == 156 { s = "([h]) => { get(h).animEntity.anim.loadStateGraph({ layers: [{ name: 'L', states: [{ name: 'START' }, { name: 'Movement', speed: 1, loop: true, blendTree: { type: '1D', parameter: 'blend', children: get(h).animChildren } }], transitions: [{ from: 'START', to: 'Movement' }] }], parameters: { blend: { name: 'blend', type: 'FLOAT', value: 0 } } }); return 0n; }"; }
+    else if id == 157 { s = "([h, v]) => { const e = get(h).animEntity; if (e && e.anim) e.anim.setFloat('blend', f64(v)); return 0n; }"; }
+    else if id == 158 { s = "([h]) => { const asset = new pc.Asset('assets/textures/spark.png', 'texture', { url: '/assets/textures/spark.png' }); app.assets.add(asset); asset.ready(a => { get(h).particleTex = a.resource; }); app.assets.load(asset); get(h).curves = {}; return 0n; }"; }
+    else if id == 159 { s = "([h, t, v]) => { const o = get(h); o.curves.scaleGraph = o.curves.scaleGraph || []; o.curves.scaleGraph[0] = o.curves.scaleGraph[0] || []; o.curves.scaleGraph[0].push(f64(t), f64(v)); return 0n; }"; }
+    else if id == 160 { s = "([h, t, v]) => { const o = get(h); o.curves.rotationSpeedGraph = o.curves.rotationSpeedGraph || []; o.curves.rotationSpeedGraph[0] = o.curves.rotationSpeedGraph[0] || []; o.curves.rotationSpeedGraph[0].push(f64(t), f64(v)); return 0n; }"; }
+    else if id == 161 { s = "([h, t, v]) => { const o = get(h); o.curves.colorGraph = o.curves.colorGraph || []; o.curves.colorGraph[0] = o.curves.colorGraph[0] || []; o.curves.colorGraph[0].push(f64(t), f64(v)); return 0n; }"; }
+    else if id == 162 { s = "([h, t, v]) => { const o = get(h); o.curves.colorGraph = o.curves.colorGraph || []; o.curves.colorGraph[1] = o.curves.colorGraph[1] || []; o.curves.colorGraph[1].push(f64(t), f64(v)); return 0n; }"; }
+    else if id == 163 { s = "([h, t, v]) => { const o = get(h); o.curves.colorGraph = o.curves.colorGraph || []; o.curves.colorGraph[2] = o.curves.colorGraph[2] || []; o.curves.colorGraph[2].push(f64(t), f64(v)); return 0n; }"; }
+    else if id == 164 { s = "([h, t, v]) => { const o = get(h); o.curves.velocityGraph = o.curves.velocityGraph || []; o.curves.velocityGraph[0] = o.curves.velocityGraph[0] || []; o.curves.velocityGraph[0].push(f64(t), f64(v)); return 0n; }"; }
+    else if id == 165 { s = "([h, t, v]) => { const o = get(h); o.curves.velocityGraph = o.curves.velocityGraph || []; o.curves.velocityGraph[1] = o.curves.velocityGraph[1] || []; o.curves.velocityGraph[1].push(f64(t), f64(v)); return 0n; }"; }
+    else if id == 166 { s = "([h, t, v]) => { const o = get(h); o.curves.velocityGraph = o.curves.velocityGraph || []; o.curves.velocityGraph[2] = o.curves.velocityGraph[2] || []; o.curves.velocityGraph[2].push(f64(t), f64(v)); return 0n; }"; }
+    else if id == 167 { s = "([h, t, v]) => { const o = get(h); o.curves.localVelocityGraph = o.curves.localVelocityGraph || []; o.curves.localVelocityGraph[0] = o.curves.localVelocityGraph[0] || []; o.curves.localVelocityGraph[0].push(f64(t), f64(v)); return 0n; }"; }
+    else if id == 168 { s = "([h, t, v]) => { const o = get(h); o.curves.localVelocityGraph = o.curves.localVelocityGraph || []; o.curves.localVelocityGraph[1] = o.curves.localVelocityGraph[1] || []; o.curves.localVelocityGraph[1].push(f64(t), f64(v)); return 0n; }"; }
+    else if id == 169 { s = "([h, t, v]) => { const o = get(h); o.curves.localVelocityGraph = o.curves.localVelocityGraph || []; o.curves.localVelocityGraph[2] = o.curves.localVelocityGraph[2] || []; o.curves.localVelocityGraph[2].push(f64(t), f64(v)); return 0n; }"; }
+    else if id == 170 { s = "([h, t, v]) => { const o = get(h); o.curves.localVelocityGraph2 = o.curves.localVelocityGraph2 || []; o.curves.localVelocityGraph2[0] = o.curves.localVelocityGraph2[0] || []; o.curves.localVelocityGraph2[0].push(f64(t), f64(v)); return 0n; }"; }
+    else if id == 171 { s = "([h, t, v]) => { const o = get(h); o.curves.localVelocityGraph2 = o.curves.localVelocityGraph2 || []; o.curves.localVelocityGraph2[1] = o.curves.localVelocityGraph2[1] || []; o.curves.localVelocityGraph2[1].push(f64(t), f64(v)); return 0n; }"; }
+    else if id == 172 { s = "([h, t, v]) => { const o = get(h); o.curves.localVelocityGraph2 = o.curves.localVelocityGraph2 || []; o.curves.localVelocityGraph2[2] = o.curves.localVelocityGraph2[2] || []; o.curves.localVelocityGraph2[2].push(f64(t), f64(v)); return 0n; }"; }
+    else if id == 173 { s = "([h, num, lifetime, rate]) => { const o = get(h), c = o.curves; const cs = rows => rows.length === 1 ? new pc.Curve(rows[0]) : new pc.CurveSet(rows); o.e.addComponent('particlesystem', { numParticles: i32(num), lifetime: f64(lifetime), rate: f64(rate), colorMap: o.particleTex, scaleGraph: cs(c.scaleGraph), rotationSpeedGraph: cs(c.rotationSpeedGraph), colorGraph: cs(c.colorGraph), velocityGraph: cs(c.velocityGraph), localVelocityGraph: cs(c.localVelocityGraph), localVelocityGraph2: cs(c.localVelocityGraph2) }); return 0n; }"; }
+    else if id == 174 { s = "([h, count]) => { get(h).inst = new Float32Array(i32(count) * 16); return 0n; }"; }
+    else if id == 175 { s = "([h, i, x, y, z, ex, ey, ez, sx, sy, sz]) => { const m = new pc.Mat4(); m.setTRS(new pc.Vec3(f64(x), f64(y), f64(z)), new pc.Quat().setFromEulerAngles(f64(ex), f64(ey), f64(ez)), new pc.Vec3(f64(sx), f64(sy), f64(sz))); get(h).inst.set(m.data, i32(i) * 16); return 0n; }"; }
+    else if id == 176 { s = "([h]) => { const o = get(h), n = o.inst.length / 16; const vb = new pc.VertexBuffer(app.graphicsDevice, pc.VertexFormat.getDefaultInstancingFormat(app.graphicsDevice), n, { data: o.inst }); o.e.render.meshInstances[0].setInstancing(vb); return 0n; }"; }
+    else if id == 177 { s = "([h, x, y, z, nx, ny, nz, r, g, b, a]) => { const o = get(h); o.geo = o.geo || { p: [], n: [], c: [], i: [] }; o.geo.p.push(f64(x), f64(y), f64(z)); o.geo.n.push(f64(nx), f64(ny), f64(nz)); o.geo.c.push(f64(r), f64(g), f64(b), f64(a)); return 0n; }"; }
+    else if id == 178 { s = "([h, a, b, c]) => { get(h).geo.i.push(i32(a), i32(b), i32(c)); return 0n; }"; }
+    else if id == 179 { s = "([h]) => { const o = get(h), geo = new pc.Geometry(); geo.positions = o.geo.p; geo.normals = o.geo.n; geo.colors = o.geo.c; geo.indices = o.geo.i; o.e.addComponent('render', { type: 'asset' }); o.e.render.meshInstances = [new pc.MeshInstance(pc.Mesh.fromGeometry(app.graphicsDevice, geo), o.mat, o.e)]; return 0n; }"; }
+    let b = s.as_bytes();
+    let i: i64 = 0;
+    while i < s.len() as i64 {
+        unsafe { io_write_byte(b[i as u64] as i32); }
+        i = i + 1;
+    }
+    return 0;
+}
+pub fn emit_lit_5(id: i32) -> i32 {
+    let s = "";
+    if id == 180 { s = "() => put({ geo: { p: [], n: [], i: [] } })"; }
+    else if id == 181 { s = "([h, x, y, z]) => { get(h).geo.p.push(f64(x), f64(y), f64(z)); return 0n; }"; }
+    else if id == 182 { s = "([h, x, y, z]) => { get(h).geo.n.push(f64(x), f64(y), f64(z)); return 0n; }"; }
+    else if id == 183 { s = "([h, a, b, c]) => { get(h).geo.i.push(i32(a), i32(b), i32(c)); return 0n; }"; }
+    else if id == 184 { s = "([h]) => { const g = get(h).geo, geo = new pc.Geometry(); geo.positions = g.p; geo.normals = g.n; geo.indices = g.i; return put({ mesh: pc.Mesh.fromGeometry(app.graphicsDevice, geo) }); }"; }
+    else if id == 185 { s = "([h, mesh, mat]) => { get(h).e.render.meshInstances = [new pc.MeshInstance(get(mesh).mesh, get(mat).mat, get(h).e)]; return 0n; }"; }
+    else if id == 186 { s = "([h]) => { const a = get(h).asset; if (!a) return -3n; const f = a.resource.materials.find(x => x.resource.name === 'Glass'); return f ? put({ mat: f.resource }) : -3n; }"; }
+    else if id == 187 { s = "([h]) => { const a = get(h).asset; if (!a) return -3n; const f = a.resource.materials.find(x => x.resource.name === 'Floor'); return f ? put({ mat: f.resource }) : -3n; }"; }
+    else if id == 188 { s = "([h]) => { const a = get(h).asset; if (!a) return -3n; const f = a.resource.materials.find(x => x.resource.name === 'PlatformTop'); return f ? put({ mat: f.resource }) : -3n; }"; }
+    else if id == 189 { s = "([h]) => { const a = get(h).asset; if (!a) return -3n; const f = a.resource.materials.find(x => x.resource.name === 'Wall'); return f ? put({ mat: f.resource }) : -3n; }"; }
+    else if id == 190 { s = "([h]) => { const a = get(h).asset; if (!a) return -3n; const f = a.resource.materials.find(x => x.resource.name === 'Ceiling'); return f ? put({ mat: f.resource }) : -3n; }"; }
+    else if id == 191 { s = "([h]) => { const a = get(h).asset; if (!a) return -3n; const f = a.resource.materials.find(x => x.resource.name === 'Panel'); return f ? put({ mat: f.resource }) : -3n; }"; }
+    else if id == 192 { s = "([h]) => { const a = get(h).asset; if (!a) return -3n; const f = a.resource.materials.find(x => x.resource.name === 'LightStrip'); return f ? put({ mat: f.resource }) : -3n; }"; }
+    else if id == 193 { s = "([h]) => { const a = get(h).asset; if (!a) return -3n; const f = a.resource.materials.find(x => x.resource.name === 'Headlight'); return f ? put({ mat: f.resource }) : -3n; }"; }
+    else if id == 194 { s = "([h]) => { const a = get(h).asset; if (!a) return -3n; const f = a.resource.materials.find(x => x.resource.name === 'Brakelight'); return f ? put({ mat: f.resource }) : -3n; }"; }
+    else if id == 195 { s = "([h]) => { const a = get(h).asset; if (!a) return -3n; const f = a.resource.materials.find(x => x.resource.name === 'Dashboard'); return f ? put({ mat: f.resource }) : -3n; }"; }
+    else if id == 196 { s = "() => { import('../../../../../vendor/planar-renderer.mjs').then(m => { planarRenderer = m.PlanarRenderer; }); return 0n; }"; }
+    else if id == 197 { s = "() => BigInt(planarRenderer ? 1 : 0)"; }
+    else if id == 198 { s = "() => put({ layer: app.scene.layers.getLayerById(pc.LAYERID_WORLD) })"; }
+    else if id == 199 { s = "() => put({ layer: new pc.Layer({ name: 'Floor' }) })"; }
+    else if id == 200 { s = "([layer, idx]) => { app.scene.layers.insert(get(layer).layer, i32(idx)); return 0n; }"; }
+    else if id == 201 { s = "([h]) => { const e = get(h).e.findByName('Floor'); return e ? put({ e }) : -3n; }"; }
+    else if id == 202 { s = "([h]) => { const e = get(h).e.findByName('PlatformTop'); return e ? put({ e }) : -3n; }"; }
+    else if id == 203 { s = "([h, layer]) => { get(h).e.render.layers = [get(layer).layer.id]; return 0n; }"; }
+    else if id == 204 { s = "() => BigInt(pc.LAYERID_UI)"; }
+    else if id == 205 { s = "([h, a, b, c]) => { get(h).e.camera.layers = [get(a).layer.id, get(b).layer.id, i32(c)]; return 0n; }"; }
+    else if id == 206 { s = "([h, layer, priority]) => { get(h).e.addComponent('camera', { layers: [get(layer).layer.id], priority: i32(priority) }); return 0n; }"; }
+    else if id == 207 { s = "([h, cam, mipmaps, hdr, scale, px, py, pz, nx, ny, nz]) => put({ planar: get(h).e.script.create(planarRenderer, { properties: { sceneCameraEntity: get(cam).e, mipmaps: !!f64(mipmaps), hdr: !!f64(hdr), scale: f64(scale), planePoint: new pc.Vec3(f64(px), f64(py), f64(pz)), planeNormal: new pc.Vec3(f64(nx), f64(ny), f64(nz)) } }) })"; }
+    else if id == 208 { s = "([h]) => put({ tex: get(h).planar.frameUpdate() })"; }
+    else if id == 209 { s = "([h]) => put({ mat4: get(h).planar.viewProjectionMatrix })"; }
+    else if id == 210 { s = "() => { const v = input.dx; input.dx = 0; return BigInt(v); }"; }
+    else if id == 211 { s = "() => { const v = input.dy; input.dy = 0; return BigInt(v); }"; }
+    else if id == 212 { s = "() => { const v = input.wheel; input.wheel = 0; return BigInt(v); }"; }
+    else if id == 213 { s = "() => BigInt(Math.round(innerWidth / innerHeight * 1000))"; }
+    else if id == 214 { s = "const input = { dx: 0, dy: 0, wheel: 0 };\n  let drag = null;\n  addEventListener('mousedown', e => drag = [e.clientX, e.clientY]);\n  addEventListener('mouseup', () => drag = null);\n  addEventListener('mousemove', e => { if (drag) { input.dx += e.clientX - drag[0]; input.dy += e.clientY - drag[1]; drag = [e.clientX, e.clientY]; } });\n  addEventListener('wheel', e => input.wheel += Math.sign(e.deltaY));\n  "; }
+    else if id == 215 { s = "const host = {\n"; }
     let b = s.as_bytes();
     let i: i64 = 0;
     while i < s.len() as i64 {
@@ -461,8 +1057,13 @@ pub fn emit_lit_b(id: i32) -> i32 {
     return 0;
 }
 pub fn emit_lit(id: i32) -> i32 {
-    if id > 70 { return emit_lit_b(id); }
-    return emit_lit_a(id);
+    if id >= 0 && id <= 35 { return emit_lit_0(id); }
+    if id >= 36 && id <= 71 { return emit_lit_1(id); }
+    if id >= 72 && id <= 107 { return emit_lit_2(id); }
+    if id >= 108 && id <= 143 { return emit_lit_3(id); }
+    if id >= 144 && id <= 179 { return emit_lit_4(id); }
+    if id >= 180 && id <= 215 { return emit_lit_5(id); }
+    return 0;
 }
 pub fn err_lit(id: i32) -> i32 {
     let s = "";
@@ -504,32 +1105,38 @@ pub fn tok_is_pc(file: i32) -> i32 {
 }
 pub static USED0: Mutex<i64> = Mutex::new(0);
 pub static USED1: Mutex<i64> = Mutex::new(0);
+pub static USED2: Mutex<i64> = Mutex::new(0);
+pub static USED3: Mutex<i64> = Mutex::new(0);
 pub static DECL0: Mutex<i64> = Mutex::new(0);
 pub static DECL1: Mutex<i64> = Mutex::new(0);
+pub static DECL2: Mutex<i64> = Mutex::new(0);
+pub static DECL3: Mutex<i64> = Mutex::new(0);
 pub fn mark_used(id: i32) -> i32 {
-    if id < 63 { *USED0.lock().unwrap() = *USED0.lock().unwrap() | ((1 as i64) << (id as i64)); }
-    else { *USED1.lock().unwrap() = *USED1.lock().unwrap() | ((1 as i64) << ((id - 63) as i64)); }
-    return 0;
-}
-pub fn is_used(id: i32) -> i32 {
-    if id < 63 {
-        if *USED0.lock().unwrap() & ((1 as i64) << (id as i64)) != 0 { return 1; }
-        return 0;
-    }
-    if *USED1.lock().unwrap() & ((1 as i64) << ((id - 63) as i64)) != 0 { return 1; }
+    if id < 63 { *USED0.lock().unwrap() = *USED0.lock().unwrap() | ((1 as i64) << ((id - 0) as i64)); }
+    else if id < 126 { *USED1.lock().unwrap() = *USED1.lock().unwrap() | ((1 as i64) << ((id - 63) as i64)); }
+    else if id < 189 { *USED2.lock().unwrap() = *USED2.lock().unwrap() | ((1 as i64) << ((id - 126) as i64)); }
+    else if id >= 189 { *USED3.lock().unwrap() = *USED3.lock().unwrap() | ((1 as i64) << ((id - 189) as i64)); }
     return 0;
 }
 pub fn mark_decl(id: i32) -> i32 {
-    if id < 63 { *DECL0.lock().unwrap() = *DECL0.lock().unwrap() | ((1 as i64) << (id as i64)); }
-    else { *DECL1.lock().unwrap() = *DECL1.lock().unwrap() | ((1 as i64) << ((id - 63) as i64)); }
+    if id < 63 { *DECL0.lock().unwrap() = *DECL0.lock().unwrap() | ((1 as i64) << ((id - 0) as i64)); }
+    else if id < 126 { *DECL1.lock().unwrap() = *DECL1.lock().unwrap() | ((1 as i64) << ((id - 63) as i64)); }
+    else if id < 189 { *DECL2.lock().unwrap() = *DECL2.lock().unwrap() | ((1 as i64) << ((id - 126) as i64)); }
+    else if id >= 189 { *DECL3.lock().unwrap() = *DECL3.lock().unwrap() | ((1 as i64) << ((id - 189) as i64)); }
+    return 0;
+}
+pub fn is_used(id: i32) -> i32 {
+    if id < 63 { if *USED0.lock().unwrap() & ((1 as i64) << ((id - 0) as i64)) != 0 { return 1; } return 0; }
+    else if id < 126 { if *USED1.lock().unwrap() & ((1 as i64) << ((id - 63) as i64)) != 0 { return 1; } return 0; }
+    else if id < 189 { if *USED2.lock().unwrap() & ((1 as i64) << ((id - 126) as i64)) != 0 { return 1; } return 0; }
+    else if id >= 189 { if *USED3.lock().unwrap() & ((1 as i64) << ((id - 189) as i64)) != 0 { return 1; } return 0; }
     return 0;
 }
 pub fn is_decl(id: i32) -> i32 {
-    if id < 63 {
-        if *DECL0.lock().unwrap() & ((1 as i64) << (id as i64)) != 0 { return 1; }
-        return 0;
-    }
-    if *DECL1.lock().unwrap() & ((1 as i64) << ((id - 63) as i64)) != 0 { return 1; }
+    if id < 63 { if *DECL0.lock().unwrap() & ((1 as i64) << ((id - 0) as i64)) != 0 { return 1; } return 0; }
+    else if id < 126 { if *DECL1.lock().unwrap() & ((1 as i64) << ((id - 63) as i64)) != 0 { return 1; } return 0; }
+    else if id < 189 { if *DECL2.lock().unwrap() & ((1 as i64) << ((id - 126) as i64)) != 0 { return 1; } return 0; }
+    else if id >= 189 { if *DECL3.lock().unwrap() & ((1 as i64) << ((id - 189) as i64)) != 0 { return 1; } return 0; }
     return 0;
 }
 pub fn find_id(file: i32) -> i32 {
@@ -631,8 +1238,8 @@ pub fn generate() -> i32 {
         id = id + 1;
     }
     emit_lit(0);
-    if is_used(69) == 1 || is_used(71) == 1 || is_used(72) == 1 || is_used(75) == 1 || is_used(79) == 1 || is_used(80) == 1 || is_used(81) == 1 || is_used(82) == 1 || is_used(87) == 1 || is_used(90) == 1 || is_used(91) == 1 { emit_lit(96); }
-    emit_lit(97);
+    if is_used(208) == 1 || is_used(209) == 1 || is_used(210) == 1 { emit_lit(214); }
+    emit_lit(215);
     id = 0;
     let count: i32 = 0;
     while id < tpl_count() {

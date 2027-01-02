@@ -5,32 +5,43 @@
 @import "../../../../../host/pc.sai";
 static mut MODEL: i32 = 0;
 static mut TIME: f64 = 0.0;
+static mut ANIM_DONE: i32 = 0;
 fn init() -> i32 {
     let root: i32 = pc_app_root();
-    pc_scene_envAtlas(9, 1.0);
+    pc_scene_clusteredLightingEnabled(1.0);
+    pc_scene_envAtlas_helipad( 1.0);
     MODEL = pc_new_Entity();
-    pc_anim_clip(MODEL, 0, 22);
-    pc_anim_clip(MODEL, 1, 23);
-    pc_anim_child(MODEL, 0, 0.0, 1.0);
-    pc_anim_child(MODEL, 1, 1.0, 0.85);
-    pc_anim_model(MODEL, 21);
+    pc_anim_clip_A_idle(MODEL);
+    pc_anim_clip_B_winDance(MODEL);
+    pc_anim_child_A(MODEL, 0.0, 1.0);
+    pc_anim_child_B(MODEL, 1.0, 0.85);
+    pc_anim_model_bitmoji(MODEL);
     pc_addChild(root, MODEL);
     let camera: i32 = pc_new_Entity();
     pc_addComponent_camera(camera);
     pc_setLocalPosition(camera, 0.0, 0.75, 3.0);
     pc_addChild(root, camera);
     let light: i32 = pc_new_Entity();
-    pc_addComponent_light(light, 0);
+    pc_addComponent_light_directional(light);
     pc_setLocalEulerAngles(light, 45.0, 30.0, 0.0);
     pc_addChild(root, light);
     return 0;
 }
 fn tick(dt_micros: i32) -> i32 {
+    // State-graph sequencing in RT once model + both clips loaded.
+    if ANIM_DONE == 0 && pc_anim_ready(MODEL) == 1
+        && pc_anim_clip_ready_A(MODEL) == 1
+        && pc_anim_clip_ready_B(MODEL) == 1 {
+        pc_anim_loadStateGraph_blendTree1D(MODEL);
+        pc_anim_assignAnimation_A(MODEL);
+        pc_anim_assignAnimation_B(MODEL);
+        ANIM_DONE = 1;
+    }
     TIME = TIME + dt_micros as f64 * 0.000001;
     let t: f64 = TIME * 0.25;
     let frac: f64 = t - t as i64 as f64;
     let blend: f64 = if frac < 0.5 { frac * 2.0 } else { 2.0 - frac * 2.0 };
-    pc_anim_setFloat(MODEL, blend);
+    pc_anim_setFloat_blend(MODEL, blend);
     return 1;
 }
 fn main() -> i32 { return 0; }

@@ -44,3 +44,15 @@
   编译 rt→sla→sa→js 后由 tools/run_gen_host_js.mjs 做字节 IO 转发
   （只读 main.rt/host/pc.rt、写 host.mjs，无逻辑无模板）。
   tools/gen_host_js.py 已删，build-rt.sh 不再调用它。
+
+## 彻底不要薄包装（2027-01-02 19:12 用户令）
+- host.mjs 生成模板里不许藏逻辑表/分发：frame 路径表、light kind
+  分发/area LUT 配置、材质名表、planar 搭建、logo 几何、ASSET/
+  setProp 表全部迁 RT，改具名 extern（212 个，一名一 PlayCanvas
+  字段/方法/资产），参数在 main.rt 逐项写；JS 只剩 import 转发 +
+  一行式直通 + 引擎引导（canvas/Application/Draco/注册/init/tick）。
+- async 顺序也在 RT：area LUT fetch/ready/apply、planar import/
+  ready/搭建/逐帧更新、anim 模型+clip ready 后建状态图，全是
+  main.rt tick 状态机；JS 只提供 fetch/import 与 ready 查询转发。
+- 算术在 RT：roughness→glossiness 换算、emissiveIntensity 倍增
+  （milli getter）、顶点色 255 缩放、logo 几何/法线全在 main.rt。
