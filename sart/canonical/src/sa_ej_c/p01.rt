@@ -4525,9 +4525,14 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     } else {
         c3speced
     };
-    if ej_dead_temp_inline_enabled() {
-        Ok(ej_dead_temp_inline(&sspeced))
+    let dtemped = if ej_dead_temp_inline_enabled() {
+        ej_dead_temp_inline(&sspeced)
     } else {
-        Ok(sspeced)
+        sspeced
+    };
+    if ej_anon_table_enabled() {
+        Ok(ej_anon_table_arrow(&dtemped))
+    } else {
+        Ok(dtemped)
     }
 }
