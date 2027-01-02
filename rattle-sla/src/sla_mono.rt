@@ -92,6 +92,95 @@ fn cons<T: Drop>(x: T, mut xs: Vec<T>) -> Vec<T> {
     xs
 }
 
+// batch16: OCaml Hashtbl fold order simulation.  The mono decl
+// tables (create 8) emit through Hashtbl.fold cons in OCaml, so
+// emission order is bucket order, not insertion order.  Replay
+// the recorded add/replace events through a faithful bucket
+// simulation: murmur-style caml_hash for strings, initial size
+// 16, add conses at bucket head, replace keeps position, resize
+// (length > 2*size) rehashes appending in bucket/chain order.
+// Returns keys in fold-cons emission order (reverse visit).
+fn ocaml_string_hash(s: &String) -> u64 {
+    fn rotl(x: u64, r: u64) -> u64 {
+        ((x << r) | (x >> (32 - r))) & 4294967295
+    }
+    fn mix(h: u64, k0: u64) -> u64 {
+        let mut k = (k0 * 3432918353) & 4294967295;
+        k = rotl(k, 15);
+        k = (k * 461845907) & 4294967295;
+        let mut h = h ^ k;
+        h = rotl(h, 13);
+        (h * 5 + 3864292196) & 4294967295
+    }
+    let bytes = s.as_bytes();
+    let n = bytes.len() as u64;
+    let mut h: u64 = 0;
+    let mut i: u64 = 0;
+    while i + 4 <= n {
+        let k = (bytes[i as usize] as u64)
+            | ((bytes[(i + 1) as usize] as u64) << 8)
+            | ((bytes[(i + 2) as usize] as u64) << 16)
+            | ((bytes[(i + 3) as usize] as u64) << 24);
+        h = mix(h, k);
+        i += 4;
+    }
+    if i < n {
+        let mut k: u64 = 0;
+        let mut j: u64 = 0;
+        while i + j < n {
+            k = k | ((bytes[(i + j) as usize] as u64) << (8 * j));
+            j += 1;
+        }
+        h = mix(h, k);
+    }
+    h = h ^ n;
+    h = h ^ (h >> 16);
+    h = (h * 2246822507) & 4294967295;
+    h = h ^ (h >> 13);
+    h = (h * 3266489909) & 4294967295;
+    h = h ^ (h >> 16);
+    h & 1073741823
+}
+
+fn ocaml_hashtbl_fold_order(events: &Vec<(String, bool)>) -> Vec<String> {
+    let mut size: u64 = 16;
+    let mut buckets: Vec<Vec<String>> = Vec::new();
+    for _ in 0..16 {
+        buckets.push(Vec::new());
+    }
+    let mut length: u64 = 0;
+    for (key, is_add) in events.iter() {
+        let idx = (ocaml_string_hash(key) & (size - 1)) as usize;
+        let present = buckets[idx].iter().any(|k| k == key);
+        if *is_add || !present {
+            buckets[idx].insert(0, key.clone());
+            length += 1;
+            if length > size * 2 {
+                let old = buckets.clone();
+                size = size * 2;
+                buckets = Vec::new();
+                for _ in 0..size {
+                    buckets.push(Vec::new());
+                }
+                for chain in old.iter() {
+                    for k in chain.iter() {
+                        let nidx = (ocaml_string_hash(k) & (size - 1)) as usize;
+                        buckets[nidx].push(k.clone());
+                    }
+                }
+            }
+        }
+    }
+    let mut visit: Vec<String> = Vec::new();
+    for chain in buckets.iter() {
+        for k in chain.iter() {
+            visit.push(k.clone());
+        }
+    }
+    visit.reverse();
+    visit
+}
+
 fn list_append<T: Drop>(mut a: Vec<T>, b: Vec<T>) -> Vec<T> {
     for x in b {
         a.push(x);
@@ -574,6 +663,13 @@ pub struct Ctx {
     pub opt_enums: HashMap<String, EnumDecl>,
     pub res_enums: HashMap<String, EnumDecl>,
     pub inst_fns: HashMap<String, FuncDecl>,
+    // batch16: insertion events (key, is_add) replayed through an
+    // OCaml Hashtbl simulation for fold emission order
+    pub opt_enums_events: Vec<(String, bool)>,
+    pub res_enums_events: Vec<(String, bool)>,
+    pub inst_structs_events: Vec<(String, bool)>,
+    pub inst_enums_events: Vec<(String, bool)>,
+    pub inst_fns_events: Vec<(String, bool)>,
     pub fn_queue: VecDeque<(String, Vec<Ty>, Span)>,
     pub fn_started: HashMap<String, ()>,
     pub struct_in_progress: HashMap<String, ()>,
@@ -733,7 +829,7 @@ pub fn register_opt(ctx: &mut Ctx, payload: Ty) -> String {
             }],
             espan: sla_error::dummy_span(),
         };
-        ctx.opt_enums.insert(m.clone(), ed);
+        ctx.opt_enums.insert(m.clone(), ed); ctx.opt_enums_events.push((m.clone(), true));
         ctx.inst_info.insert(m.clone(), ("Option".to_string(), vec![payload]));
     };
     m
@@ -753,7 +849,7 @@ pub fn register_pair(ctx: &mut Ctx, a: Ty, b: Ty) -> String {
             sunion: false,
             sspan: sla_error::dummy_span(),
         };
-        ctx.inst_structs.insert(m.clone(), sd.clone());
+        ctx.inst_structs.insert(m.clone(), sd.clone()); ctx.inst_structs_events.push((m.clone(), true));
         ctx.plain_structs.insert(m.clone(), sd);
     };
     m
@@ -773,7 +869,7 @@ pub fn register_tuple(ctx: &mut Ctx, tys: Vec<Ty>) -> String {
                     sunion: false,
                     sspan: sla_error::dummy_span(),
                 };
-                ctx.inst_structs.insert(m.clone(), sd.clone());
+                ctx.inst_structs.insert(m.clone(), sd.clone()); ctx.inst_structs_events.push((m.clone(), true));
                 ctx.plain_structs.insert(m.clone(), sd);
             };
             m
@@ -805,7 +901,7 @@ pub fn register_arr(ctx: &mut Ctx, elem: Ty, n: i64) -> String {
             sunion: false,
             sspan: sla_error::dummy_span(),
         };
-        ctx.inst_structs.insert(m.clone(), sd.clone());
+        ctx.inst_structs.insert(m.clone(), sd.clone()); ctx.inst_structs_events.push((m.clone(), true));
         ctx.plain_structs.insert(m.clone(), sd);
     };
     m
@@ -1017,7 +1113,7 @@ pub fn register_res(ctx: &mut Ctx, ok_ty: Ty, err_ty: Ty) -> String {
             }],
             espan: sla_error::dummy_span(),
         };
-        ctx.res_enums.insert(m.clone(), ed);
+        ctx.res_enums.insert(m.clone(), ed); ctx.res_enums_events.push((m.clone(), true));
         ctx.inst_info.insert(m.clone(), ("Result".to_string(), vec![ok_ty, err_ty]));
     };
     m
@@ -1279,7 +1375,7 @@ vtable) and environment pointer (null for a fn item). */
 
 pub fn register_dyn_pair(ctx: &mut Ctx, span: Span) -> () {
     if !ctx.inst_structs.contains_key(&"__SlaDynFn".to_string()) {
-        ctx.inst_structs.insert("__SlaDynFn".to_string(), StructDecl {
+        ctx.inst_structs_events.push(("__SlaDynFn".to_string(), false)); ctx.inst_structs.insert("__SlaDynFn".to_string(), StructDecl {
             sname: "__SlaDynFn".to_string(),
             stparams: vec![],
             sfields: vec![("__fn".to_string(), Prim(sa_types::PrimType::U64)), ("__env".to_string(), Prim(sa_types::PrimType::U64))],
@@ -1586,7 +1682,7 @@ pub fn instantiate_struct(ctx: &mut Ctx, span: Span, name: String, args: Vec<Ty>
             sunion: template.sunion,
             sspan: template.sspan,
         };
-        ctx.inst_structs.insert(mangled.clone(), decl);
+        ctx.inst_structs.insert(mangled.clone(), decl); ctx.inst_structs_events.push((mangled.clone(), true));
         ctx.inst_info.insert(mangled.clone(), (name.clone(), args.clone()));
         derive_instantiation(ctx, template.sspan, name.clone(), mangled.clone(), fields);
         gen_impl_instantiation(ctx, span, name, mangled.clone(), args, Struct_ty(mangled.clone()));
@@ -1612,7 +1708,7 @@ pub fn instantiate_enum(ctx: &mut Ctx, span: Span, name: String, args: Vec<Ty>) 
         of recursing; a by-value self payload still has no
         finite layout and the lowering's layout recursion
         rejects it loudly. */
-        ctx.inst_enums.insert(mangled.clone(), EnumDecl {
+        ctx.inst_enums_events.push((mangled.clone(), true)); ctx.inst_enums_events.push((mangled.clone(), false)); ctx.inst_enums.insert(mangled.clone(), EnumDecl {
             ename: mangled.clone(),
             etparams: vec![],
             evariants: vec![],
@@ -4570,7 +4666,7 @@ pub fn dyn_make_helper(borrow_captures: Option<bool>, ctx: &mut Ctx, subst: &[(S
     let mut helper = format!("__slabob_dyn_{}", n);
     let mut env_name = format!("__SlaDynEnv_{}", n);
     register_dyn_pair(ctx, span);
-    ctx.inst_structs.insert(env_name.clone(), StructDecl {
+    ctx.inst_structs_events.push((env_name.clone(), false)); ctx.inst_structs.insert(env_name.clone(), StructDecl {
         sname: env_name.clone(),
         stparams: vec![],
         sfields: list_map(|(name, ty, _)| (name, dyn_storage_ty(ty)), captures.clone()),
@@ -10467,7 +10563,7 @@ pub fn outline_chain_arms(ctx: &mut Ctx, subst: &[(String, Ty)], f: FuncDecl, re
                                     is_async: false,
                                     ..f.clone()
                                 };
-                                ctx.inst_fns.insert(helper_name.clone(), helper.clone());
+                                ctx.inst_fns.insert(helper_name.clone(), helper.clone()); ctx.inst_fns_events.push((helper_name.clone(), false));
                                 ctx.fn_sigs.insert(helper_name.clone(), helper.clone());
                                 arms_.push((cond.clone(), Block {
                                     stmts: vec![],
@@ -10656,7 +10752,7 @@ pub fn process_fn_queue(ctx: &mut Ctx) -> () {
         let mut decl = rewrite_func(ctx, &subst, None, template.clone());
         let mut decl = FuncDecl { fname: mangled.clone(), fno_mangle: false, ..(decl).clone() };
         ignore(span);
-        ctx.inst_fns.insert(mangled.clone(), decl.clone());
+        ctx.inst_fns.insert(mangled.clone(), decl.clone()); ctx.inst_fns_events.push((mangled.clone(), false));
         ctx.fn_sigs.insert(mangled.clone(), decl.clone());
     }
 }
@@ -10755,6 +10851,11 @@ pub fn make_ctx(prog: Program, validate: bool) -> Ctx {
         opt_enums: HashMap::new(),
         res_enums: HashMap::new(),
         inst_fns: HashMap::new(),
+        opt_enums_events: Vec::new(),
+        res_enums_events: Vec::new(),
+        inst_structs_events: Vec::new(),
+        inst_enums_events: Vec::new(),
+        inst_fns_events: Vec::new(),
         fn_queue: VecDeque::new(),
         fn_started: HashMap::new(),
         struct_in_progress: HashMap::new(),
@@ -11269,7 +11370,7 @@ pub fn monomorphize(prog: Program) -> Program {
                     FuncDecl { fname: clone_name.clone(), ..d.clone() }
                 }
             };
-            ctx.inst_fns.insert(decl_.fname.clone(), decl_.clone());
+            ctx.inst_fns.insert(decl_.fname.clone(), decl_.clone()); ctx.inst_fns_events.push((decl_.fname.clone(), false));
             ctx.fn_sigs.insert(decl_.fname.clone(), decl_.clone());
         }
         while !ctx.dyn_queue.is_empty() {
@@ -11278,7 +11379,7 @@ pub fn monomorphize(prog: Program) -> Program {
             *ctx.dyn_subst.borrow_mut() = subst_map.clone();
             let mut decl_ = rewrite_func(ctx, &vec![], None, decl.clone());
             *ctx.dyn_subst.borrow_mut() = saved.clone();
-            ctx.inst_fns.insert(decl_.fname.clone(), decl_.clone());
+            ctx.inst_fns.insert(decl_.fname.clone(), decl_.clone()); ctx.inst_fns_events.push((decl_.fname.clone(), false));
             ctx.fn_sigs.insert(decl_.fname.clone(), decl_.clone());
         }
         if ctx.pending_gen_impls.borrow().clone().len() != 0 || !ctx.fn_queue.is_empty() || !ctx.gmethod_queue.is_empty() || !ctx.dyn_queue.is_empty() || !ctx.vec_spec_queue.is_empty() {
@@ -11289,16 +11390,36 @@ pub fn monomorphize(prog: Program) -> Program {
     if hashtbl_fold(|_, sd: StructDecl, acc| acc || list_exists(|(_, t)| dyn_ty_mentions_closure(t.clone()), sd.sfields.clone()), &ctx.inst_structs.clone(), false) {
         register_dyn_pair(&mut ctx, sla_error::dummy_span());
     };
-    let mut opt_enums = ctx.opt_enums.clone();
-    let mut opt_decls = hashtbl_fold(|_, ed, acc| cons(Enum(dyn_storage_enum(&mut ctx, ed.clone())), acc.clone()), &opt_enums, vec![]);
-    let mut res_enums = ctx.res_enums.clone();
-    let mut res_decls = hashtbl_fold(|_, ed, acc| cons(Enum(dyn_storage_enum(&mut ctx, ed.clone())), acc.clone()), &res_enums, vec![]);
-    let mut inst_structs = ctx.inst_structs.clone();
-    let mut inst_struct_decls = hashtbl_fold(|_, sd, acc| cons(Struct(dyn_storage_struct(&mut ctx, sd.clone())), acc.clone()), &inst_structs, vec![]);
-    let mut inst_enums = ctx.inst_enums.clone();
-    let mut inst_enum_decls = hashtbl_fold(|_, ed, acc| cons(Enum(dyn_storage_enum(&mut ctx, ed.clone())), acc.clone()), &inst_enums, vec![]);
-    let mut inst_fns = ctx.inst_fns.clone();
-    let mut inst_fn_decls = hashtbl_fold(|_, f, acc| cons(Func(f.clone()), acc.clone()), &inst_fns, vec![]);
+    let mut opt_decls: Vec<Decl> = Vec::new();
+    for k in ocaml_hashtbl_fold_order(&ctx.opt_enums_events.clone()).iter() {
+        if let Some(ed) = ctx.opt_enums.get(k).cloned() {
+            opt_decls.push(Enum(dyn_storage_enum(&mut ctx, ed)));
+        }
+    }
+    let mut res_decls: Vec<Decl> = Vec::new();
+    for k in ocaml_hashtbl_fold_order(&ctx.res_enums_events.clone()).iter() {
+        if let Some(ed) = ctx.res_enums.get(k).cloned() {
+            res_decls.push(Enum(dyn_storage_enum(&mut ctx, ed)));
+        }
+    }
+    let mut inst_struct_decls: Vec<Decl> = Vec::new();
+    for k in ocaml_hashtbl_fold_order(&ctx.inst_structs_events.clone()).iter() {
+        if let Some(sd) = ctx.inst_structs.get(k).cloned() {
+            inst_struct_decls.push(Struct(dyn_storage_struct(&mut ctx, sd)));
+        }
+    }
+    let mut inst_enum_decls: Vec<Decl> = Vec::new();
+    for k in ocaml_hashtbl_fold_order(&ctx.inst_enums_events.clone()).iter() {
+        if let Some(ed) = ctx.inst_enums.get(k).cloned() {
+            inst_enum_decls.push(Enum(dyn_storage_enum(&mut ctx, ed)));
+        }
+    }
+    let mut inst_fn_decls: Vec<Decl> = Vec::new();
+    for k in ocaml_hashtbl_fold_order(&ctx.inst_fns_events.clone()).iter() {
+        if let Some(f) = ctx.inst_fns.get(k).cloned() {
+            inst_fn_decls.push(Func(f));
+        }
+    }
     let mut inst_impl_decls = list_map(|im| Impl(im.clone()), list_rev(ctx.inst_impls.borrow().clone()));
     // ctx drops at scope exit (Ctx derives Drop; the earlier
     // transmute-away is gone).
