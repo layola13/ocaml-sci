@@ -4500,9 +4500,14 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     } else {
         aliased
     };
-    if ej_semi_brace_enabled() {
-        Ok(ej_semi_brace(&relabeled))
+    let semied = if ej_semi_brace_enabled() {
+        ej_semi_brace(&relabeled)
     } else {
-        Ok(relabeled)
+        relabeled
+    };
+    if ej_g_offset_spec_enabled() {
+        Ok(ej_g_offset_spec(&semied))
+    } else {
+        Ok(semied)
     }
 }
