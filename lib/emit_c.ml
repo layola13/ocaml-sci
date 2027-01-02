@@ -18425,6 +18425,57 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       | "sa_std_tui_feed"
         when n >= 3 ->
           Some ([ "sa_cx_tui_feed" ], false)
+      (* segment233 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_tui_flush/
+         sa_std_tui_invalidate/
+         sa_std_tui_leave/
+         sa_std_tui_poll_event/
+         sa_std_tui_render/
+         sa_std_tui_resize/
+         sa_std_tui_set_cell/
+         sa_std_tui_size/
+         sa_std_tui_supported/
+         sa_std_tui_write_text
+         (10 names, residual order after
+         sa_std_tui_feed),
+         the segment164-232 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core. *)
+      | "sa_std_tui_flush"
+        when n >= 1 ->
+          Some ([ "sa_cx_tui_flush" ], false)
+      | "sa_std_tui_invalidate"
+        when n >= 1 ->
+          Some ([ "sa_cx_tui_invalidate" ], false)
+      | "sa_std_tui_leave"
+        when n >= 1 ->
+          Some ([ "sa_cx_tui_leave" ], false)
+      | "sa_std_tui_poll_event"
+        when n >= 3 ->
+          Some ([ "sa_cx_tui_poll_event" ], false)
+      | "sa_std_tui_render"
+        when n >= 4 ->
+          Some ([ "sa_cx_tui_render_arm" ], false)
+      | "sa_std_tui_resize"
+        when n >= 3 ->
+          Some ([ "sa_cx_tui_resize" ], false)
+      | "sa_std_tui_set_cell"
+        when n >= 7 ->
+          Some ([ "sa_cx_tui_set_cell" ], false)
+      | "sa_std_tui_size"
+        when n >= 3 ->
+          Some ([ "sa_cx_tui_size" ], false)
+      | "sa_std_tui_supported"
+        when n >= 1 ->
+          Some ([ "sa_cx_tui_supported" ], false)
+      | "sa_std_tui_write_text"
+        when n >= 9 ->
+          Some ([ "sa_cx_tui_write_text" ], false)
       | _ -> None
     in
     match arm with
