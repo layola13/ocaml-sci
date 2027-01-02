@@ -635,13 +635,13 @@ pub fn proc_parse_argv(it: Interp, argv_v: Tvalue, argv_len: i64) -> Vec<String>
             p4_list_rev(&acc)
         } else {
             let base = match decode_ptr(it.clone(), argv_v.clone()) {
-                Some((b, o)) => VPtr(b, o + i * 16),
+                Some((b, o)) => VPtr((b, o + i * 16)),
                 None => null_ptr(),
             };
             let sp = mem_load(it.clone(), base, PrimType::Ptr);
             let slen = {
                 let base2 = match decode_ptr(it.clone(), argv_v.clone()) {
-                    Some((b, o)) => VPtr(b, o + i * 16 + 8),
+                    Some((b, o)) => VPtr((b, o + i * 16 + 8)),
                     None => null_ptr(),
                 };
                 to_int64(mem_load(it.clone(), base2, PrimType::U64))
@@ -849,7 +849,7 @@ pub fn proc_groups_of(it: Interp, gv: Tvalue, count: i64) -> Vec<i64> {
             p4_list_rev(&acc)
         } else {
             let base = match decode_ptr(it.clone(), gv.clone()) {
-                Some((b, o)) => VPtr(b, o + i * 4),
+                Some((b, o)) => VPtr((b, o + i * 4)),
                 None => null_ptr(),
             };
             let v = to_int64(mem_load(it.clone(), base, PrimType::U32));
@@ -962,12 +962,12 @@ pub fn pty_spawn(it: Interp, file_v: Tvalue, file_len: i64,
                         Some(p4_list_rev(&acc))
                     } else {
                         let base = match decode_ptr(it.clone(), argv_v.clone()) {
-                            Some((b, o)) => VPtr(b, o + i * 16),
+                            Some((b, o)) => VPtr((b, o + i * 16)),
                             None => null_ptr(),
                         };
                         let sp = mem_load(it.clone(), base, PrimType::Ptr);
                         let base2 = match decode_ptr(it.clone(), argv_v.clone()) {
-                            Some((b, o)) => VPtr(b, o + i * 16 + 8),
+                            Some((b, o)) => VPtr((b, o + i * 16 + 8)),
                             None => null_ptr(),
                         };
                         let slen = to_int64(mem_load(it.clone(), base2,

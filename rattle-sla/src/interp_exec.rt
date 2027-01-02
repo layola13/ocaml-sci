@@ -348,7 +348,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                     if (!stack) {
                         hashtbl_replace(&((it).borrow().heap_blocks.clone()), id, ())
                     };
-                    set_reg(frame, dst, (VPtr(id, 0)));
+                    set_reg(frame, dst, (VPtr((id, 0))));
                     set_ty(dst, Ptr);
                     { let __v = deref_clone(&(pc)) + 1; *(pc).borrow_mut() = __v; }
                 },
@@ -376,7 +376,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                             // ---- OCaml line 13943 ----
                             let (b, o) = option_get((decode_ptr(it, bv)));
                             // ---- OCaml line 13944 ----
-                            let ptr = VPtr(b, (o + offset));
+                            let ptr = VPtr((b, (o + offset)));
                             set_reg(frame, dst, (mem_load(it, ptr, ty)));
                             if is_take {
                                 mem_store(it, ptr, ty, (VInt(0)))
@@ -398,7 +398,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                     let ptr = match decode_ptr(it, bv) {
                         // ---- OCaml line 13954 ----
                         Some((b, o)) => {
-                            VPtr(b, (o + offset))
+                            VPtr((b, (o + offset)))
                         },
                         // ---- OCaml line 13955 ----
                         None => {
@@ -428,7 +428,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                     (match decode_ptr(it, bv) {
                         // ---- OCaml line 13964 ----
                         Some((b, o)) => {
-                            set_reg(frame, dst, (mem_load(it, (VPtr(b, (o + offset))), ty)));
+                            set_reg(frame, dst, (mem_load(it, (VPtr((b, (o + offset)))), ty)));
                             set_ty(dst, ty)
                         },
                         // ---- OCaml line 13967 ----
@@ -458,7 +458,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                                     infer_store_ty(v)
                                 },
                             };
-                            mem_store(it, (VPtr(b, (o + offset))), sty, v)
+                            mem_store(it, (VPtr((b, (o + offset)))), sty, v)
                         },
                         // ---- OCaml line 13976 ----
                         None => {
@@ -475,7 +475,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                         // ---- OCaml line 13981 ----
                         Some((b, o)) => {
                             // ---- OCaml line 13982 ----
-                            let ptr = VPtr(b, (o + offset));
+                            let ptr = VPtr((b, (o + offset)));
                             // ---- OCaml line 13983 ----
                             let cty = match ty {
                                 // ---- OCaml line 13983 ----
@@ -529,7 +529,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                         // ---- OCaml line 14003 ----
                         Some((b, o)) => {
                             // ---- OCaml line 14004 ----
-                            let ptr = VPtr(b, (o + offset));
+                            let ptr = VPtr((b, (o + offset)));
                             // ---- OCaml line 14005 ----
                             let cty = match ty {
                                 // ---- OCaml line 14005 ----
@@ -661,7 +661,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                             (match hashtbl_find_opt(&((it).borrow().const_ids.clone()), &(src)) {
                                 // ---- OCaml line 14042 ----
                                 Some(id) => {
-                                    VPtr(id, 0)
+                                    VPtr((id, 0))
                                 },
                                 // ---- OCaml line 14043 ----
                                 None => {
@@ -809,7 +809,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                     (match decode_ptr(it, bv) {
                         // ---- OCaml line 14095 ----
                         Some((b, o)) => {
-                            set_reg(frame, dst, (VPtr(b, (o + delta))));
+                            set_reg(frame, dst, (VPtr((b, (o + delta)))));
                             set_ty(dst, Ptr)
                         },
                         // ---- OCaml line 14098 ----
@@ -1302,7 +1302,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         match decode_ptr(it, v) {
             // ---- OCaml line 14295 ----
             Some((b, o)) => {
-                VPtr(b, (o + (off)))
+                VPtr((b, (o + (off))))
             },
             // ---- OCaml line 14296 ----
             None => {
@@ -3018,7 +3018,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             (match decode_ptr(it, (VInt(raw))) {
                                 // ---- OCaml line 15292 ----
                                 Some((blk, off)) => {
-                                    VPtr(blk, off)
+                                    VPtr((blk, off))
                                 },
                                 // ---- OCaml line 15293 ----
                                 None => {
@@ -3072,7 +3072,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         },
                     };
                     if (name == "sa_modstate_slot".to_string()) {
-                        VPtr(id, 0)
+                        VPtr((id, 0))
                     } else {
                         (match hashtbl_find_opt(&((it).borrow().blocks.clone()), &(id)) {
                             // ---- OCaml line 15316 ----
@@ -8954,8 +8954,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             let store = |off, ty, v| {
                                 match out {
                                     // ---- OCaml line 18570 ----
-                                    VPtr(b, o) => {
-                                        mem_store(it, (VPtr(b, (o + (off)))), ty, v)
+                                    VPtr((b, o)) => {
+                                        mem_store(it, (VPtr((b, (o + (off))))), ty, v)
                                     },
                                     // ---- OCaml line 18573 ----
                                     _ => {
@@ -8967,7 +8967,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             store(4, U16, (VInt((op))));
                             store(6, U8, (VInt((proto))));
                             store(7, U8, (VInt((flags))));
-                            store(8, U64, (VPtr(pid, 0)));
+                            store(8, U64, (VPtr((pid, 0))));
                             store(16, U32, (VInt(((string_length(&(payload)))))));
                             store(20, U32, (VInt(0)));
                             VInt(0)
@@ -10889,21 +10889,21 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         let str_id = ((it.borrow().next_block)).borrow().clone();
                         *(it.borrow().next_block).borrow_mut() += 1;
                         block_put(it, str_id, (bytes_make(16, '\u{0}')));
-                        mem_store(it, (VPtr(str_id, 0)), PrimType::Ptr, (intern_text(it, name)));
-                        mem_store(it, (VPtr(str_id, 8)), PrimType::U64, (VInt((((string_length(&(name))))))));
+                        mem_store(it, (VPtr((str_id, 0))), PrimType::Ptr, (intern_text(it, name)));
+                        mem_store(it, (VPtr((str_id, 8))), PrimType::U64, (VInt((((string_length(&(name))))))));
                         let rec_id = ((it.borrow().next_block)).borrow().clone();
                         *(it.borrow().next_block).borrow_mut() += 1;
                         block_put(it, rec_id, (bytes_make(24, '\u{0}')));
-                        mem_store(it, (VPtr(rec_id, 0)), PrimType::Ptr, (VPtr(str_id, 0)));
-                        mem_store(it, (VPtr(rec_id, 8)), PrimType::U64, (VInt((if kind == 2 {
+                        mem_store(it, (VPtr((rec_id, 0))), PrimType::Ptr, (VPtr((str_id, 0))));
+                        mem_store(it, (VPtr((rec_id, 8))), PrimType::U64, (VInt((if kind == 2 {
                             1
                         } else {
                             0
                         }))));
-                        mem_store(it, (VPtr(rec_id, 16)), PrimType::I64, (VInt(((kind)))));
+                        mem_store(it, (VPtr((rec_id, 16))), PrimType::I64, (VInt(((kind)))));
                         (match decode_ptr(it, (need(1))) {
                             Some((b, off)) => {
-                                mem_store(it, (VPtr(b, (off).wrapping_add((((i * 8)))))), PrimType::Ptr, (VPtr(rec_id, 0)))
+                                mem_store(it, (VPtr((b, (off).wrapping_add((((i * 8))))))), PrimType::Ptr, (VPtr((rec_id, 0))))
                             },
                             None => {
                                 ()
@@ -11099,11 +11099,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let id = ((it.borrow().next_block)).borrow().clone();
         *(it.borrow().next_block).borrow_mut() += 1;
         block_put(it, id, (bytes_make(nsize, '\u{0}')));
-        VPtr(id, 0)
+        VPtr((id, 0))
     },
     "free" => {
         (match need(0) {
-            VPtr(b, _) if b > 0 => {
+            VPtr((b, _)) if b > 0 => {
                 block_remove(it, b)
             },
             VInt(n) => {
@@ -11129,13 +11129,13 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         bytes_blit(old, 0, nb, 0, (ocaml_min((bytes_length(&(old))), nsize)));
                         block_put(it, b, nb);
                         hashtbl_remove(&(it.borrow().block_reserve), &(b));
-                        VPtr(b, 0)
+                        VPtr((b, 0))
                     },
                     None => {
                         let id = ((it.borrow().next_block)).borrow().clone();
                         *(it.borrow().next_block).borrow_mut() += 1;
                         block_put(it, id, (bytes_make(nsize, '\u{0}')));
-                        VPtr(id, 0)
+                        VPtr((id, 0))
                     },
                 })
             },
@@ -11143,7 +11143,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 let id = ((it.borrow().next_block)).borrow().clone();
                 *(it.borrow().next_block).borrow_mut() += 1;
                 block_put(it, id, (bytes_make(nsize, '\u{0}')));
-                VPtr(id, 0)
+                VPtr((id, 0))
             },
         })
     },
@@ -11163,7 +11163,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             let initial = ocaml_min(((n64)), 65536);
             block_put(it, id, (bytes_make(initial, '\u{0}')));
             hashtbl_replace(&(it.borrow().block_reserve), id, n64);
-            VPtr(id, 0)
+            VPtr((id, 0))
         }
     },
     "munmap" => {
@@ -11182,7 +11182,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_mem_free" => {
         (match need(0) {
-            VPtr(b, 0) if (b > 0) && hashtbl_mem(&(it.borrow().heap_blocks), &(b)) => {
+            VPtr((b, 0)) if (b > 0) && hashtbl_mem(&(it.borrow().heap_blocks), &(b)) => {
                 hashtbl_remove(&(it.borrow().heap_blocks), &(b));
                 block_remove(it, b)
             },
@@ -11204,7 +11204,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let p = need(0);
         let nsize = alloc_size_checked(1704, (to_int64((need(1)))));
         (match p {
-            VPtr(b, 0) if b > 0 => {
+            VPtr((b, 0)) if b > 0 => {
                 (match hashtbl_find_opt(&(it.borrow().blocks), &(b)) {
                     Some(old) => {
                         let nb = bytes_make(nsize, '\u{0}');
@@ -11217,7 +11217,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         let id = ((it.borrow().next_block)).borrow().clone();
                         *(it.borrow().next_block).borrow_mut() += 1;
                         block_put(it, id, (bytes_make(nsize, '\u{0}')));
-                        VPtr(id, 0)
+                        VPtr((id, 0))
                     },
                 })
             },
@@ -11225,7 +11225,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 let id = ((it.borrow().next_block)).borrow().clone();
                 *(it.borrow().next_block).borrow_mut() += 1;
                 block_put(it, id, (bytes_make(nsize, '\u{0}')));
-                VPtr(id, 0)
+                VPtr((id, 0))
             },
         })
     },
@@ -11234,7 +11234,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let sv = need(1);
         let nv = ((to_int64((need(2)))));
         (match (dv, sv) {
-            (VPtr(db, doff), VPtr(sb, soff)) => {
+            (VPtr((db, doff)), VPtr((sb, soff))) => {
                 let dbytes = check_bounds(it, (db, doff), nv);
                 let sbytes = check_bounds(it, (sb, soff), nv);
                 let tmp = bytes_sub(sbytes, ((soff)), nv);
@@ -11251,7 +11251,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let byte = char_chr((((to_int64((need(1))))) & 0xFF));
         let nv = ((to_int64((need(2)))));
         (match dv {
-            VPtr(db, doff) => {
+            VPtr((db, doff)) => {
                 let dbytes = check_bounds(it, (db, doff), nv);
                 bytes_fill(&(dbytes), ((doff)), nv, byte);
                 dv
@@ -11282,7 +11282,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "strlen" => {
         let pv = need(0);
         (match pv {
-            VPtr(b, off) => {
+            VPtr((b, off)) => {
                 let bytes = block_bytes(it, (b, off));
                 let start = (off);
                 let i = ocaml_ref(start);
@@ -11577,7 +11577,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let cfg_off = |off, ty| {
             match decode_ptr(it, cfg_v) {
                 Some((b, o)) => {
-                    to_int64((mem_load(it, (VPtr(b, (o).wrapping_add(((off))))), ty)))
+                    to_int64((mem_load(it, (VPtr((b, (o).wrapping_add(((off)))))), ty)))
                 },
                 None => {
                     0
@@ -11598,7 +11598,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let cwd = if has_cfg && (cfg_off(16, PrimType::Ptr) != 0) {
             Some((bytes_of_ptr(it, (match decode_ptr(it, cfg_v) {
                 Some((b, o)) => {
-                    mem_load(it, (VPtr(b, (o).wrapping_add(16))), PrimType::Ptr)
+                    mem_load(it, (VPtr((b, (o).wrapping_add(16)))), PrimType::Ptr)
                 },
                 None => {
                     null_ptr
@@ -11621,7 +11621,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let close_ptr_v = if has_cfg {
             (match decode_ptr(it, cfg_v) {
                 Some((b, o)) => {
-                    mem_load(it, (VPtr(b, (o).wrapping_add(40))), PrimType::Ptr)
+                    mem_load(it, (VPtr((b, (o).wrapping_add(40)))), PrimType::Ptr)
                 },
                 None => {
                     null_ptr
@@ -11634,7 +11634,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             list_init(close_len, (|i| {
                 match decode_ptr(it, close_ptr_v) {
                     Some((b, o)) => {
-                        ((to_int64((mem_load(it, (VPtr(b, (o).wrapping_add((((i * 4)))))), PrimType::I32)))))
+                        ((to_int64((mem_load(it, (VPtr((b, (o).wrapping_add((((i * 4))))))), PrimType::I32)))))
                     },
                     None => {
                         -1
@@ -12382,8 +12382,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         (match ocaml_try(|| {
             mem_store(it, (need(0)), PrimType::I64, (VInt(0)));
             mem_store(it, (match need(0) {
-                VPtr(b, o) => {
-                    VPtr(b, (o).wrapping_add(8))
+                VPtr((b, o)) => {
+                    VPtr((b, (o).wrapping_add(8)))
                 },
                 v => {
                     v
@@ -12404,8 +12404,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else {
             mem_store(it, (need(0)), PrimType::I64, (VInt(1)));
             (match need(0) {
-                VPtr(b, o) => {
-                    mem_store(it, (VPtr(b, (o).wrapping_add(8))), PrimType::I64, (VInt((((thr_current_tid).borrow().clone())))))
+                VPtr((b, o)) => {
+                    mem_store(it, (VPtr((b, (o).wrapping_add(8)))), PrimType::I64, (VInt((((thr_current_tid).borrow().clone())))))
                 },
                 _ => {
                     ()
@@ -12421,8 +12421,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else {
             mem_store(it, (need(0)), PrimType::I64, (VInt(1)));
             (match need(0) {
-                VPtr(b, o) => {
-                    mem_store(it, (VPtr(b, (o).wrapping_add(8))), PrimType::I64, (VInt((((thr_current_tid).borrow().clone())))))
+                VPtr((b, o)) => {
+                    mem_store(it, (VPtr((b, (o).wrapping_add(8)))), PrimType::I64, (VInt((((thr_current_tid).borrow().clone())))))
                 },
                 _ => {
                     ()
@@ -12434,8 +12434,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_thr_mutex_unlock" => {
         mem_store(it, (need(0)), PrimType::I64, (VInt(0)));
         (match need(0) {
-            VPtr(b, o) => {
-                mem_store(it, (VPtr(b, (o).wrapping_add(8))), PrimType::I64, (VInt(0)))
+            VPtr((b, o)) => {
+                mem_store(it, (VPtr((b, (o).wrapping_add(8)))), PrimType::I64, (VInt(0)))
             },
             _ => {
                 ()
@@ -12449,8 +12449,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             VInt(0)
         } else {
             (match need(0) {
-                VPtr(b, o) => {
-                    mem_load(it, (VPtr(b, (o).wrapping_add(8))), PrimType::I64)
+                VPtr((b, o)) => {
+                    mem_load(it, (VPtr((b, (o).wrapping_add(8)))), PrimType::I64)
                 },
                 _ => {
                     VInt(0)
@@ -12464,8 +12464,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let timeout = to_int64((need(2)));
         mem_store(it, (need(1)), PrimType::I64, (VInt(0)));
         (match need(1) {
-            VPtr(b, o) => {
-                mem_store(it, (VPtr(b, (o).wrapping_add(8))), PrimType::I64, (VInt(0)))
+            VPtr((b, o)) => {
+                mem_store(it, (VPtr((b, (o).wrapping_add(8)))), PrimType::I64, (VInt(0)))
             },
             _ => {
                 ()
@@ -12473,8 +12473,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         });
         mem_store(it, (need(1)), PrimType::I64, (VInt(1)));
         (match need(1) {
-            VPtr(b, o) => {
-                mem_store(it, (VPtr(b, (o).wrapping_add(8))), PrimType::I64, (VInt((((thr_current_tid).borrow().clone())))))
+            VPtr((b, o)) => {
+                mem_store(it, (VPtr((b, (o).wrapping_add(8)))), PrimType::I64, (VInt((((thr_current_tid).borrow().clone())))))
             },
             _ => {
                 ()
@@ -12577,13 +12577,13 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let id = ((it.borrow().next_block)).borrow().clone();
         *(it.borrow().next_block).borrow_mut() += 1;
         block_put(it, id, (bytes_make(8, '\u{0}')));
-        VPtr(id, 0)
+        VPtr((id, 0))
     },
     "dlsym" => {
         let id = ((it.borrow().next_block)).borrow().clone();
         *(it.borrow().next_block).borrow_mut() += 1;
         block_put(it, id, (bytes_make(8, '\u{0}')));
-        VPtr(id, 0)
+        VPtr((id, 0))
     },
     "dlclose" => {
         VInt(0)
@@ -13952,7 +13952,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 data
             }))));
             mem_store(it, (need(2)), PrimType::U64, (VInt((((string_length(&(data))))))));
-            VPtr(id, 0)
+            VPtr((id, 0))
         }) {
             Ok(__v) => __v,
             Err(_) => {
@@ -22163,8 +22163,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             let mut tok = need(1);
             let mut at = |off| {
                 match tok.clone() {
-                    VPtr(b, o) => {
-                        VPtr(b.clone(), (o.clone() + ((off.clone()))))
+                    VPtr((b, o)) => {
+                        VPtr((b.clone(), (o.clone() + ((off.clone())))))
                     },
                     _ => {
                         tok.clone()
@@ -22320,7 +22320,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 let mut id = deref_clone(&((it.borrow().next_block.clone())));
                 { let __v = deref_clone(&(it.borrow().next_block.clone())) + 1; *(it.borrow().next_block.clone()).borrow_mut() = __v; () };
                 block_put(it.clone(), id.clone(), (bytes_create(8)));
-                let mut v = VPtr(id.clone(), 0);
+                let mut v = VPtr((id.clone(), 0));
                 hashtbl_replace(&(it.borrow().tl_cells.clone()), key.clone(), v.clone());
                 v.clone()
             },
@@ -24058,8 +24058,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let mut gv_id = deref_clone(&((it.borrow().next_block.clone())));
         { let __v = deref_clone(&(it.borrow().next_block.clone())) + 1; *(it.borrow().next_block.clone()).borrow_mut() = __v; () };
         block_put(it.clone(), gv_id.clone(), (bytes_make(32, '\u{0}')));
-        let mut gvv = VPtr(gv_id.clone(), 0);
-        mem_store(it.clone(), gvv.clone(), PrimType::Ptr, (VPtr(data_id.clone(), 0)));
+        let mut gvv = VPtr((gv_id.clone(), 0));
+        mem_store(it.clone(), gvv.clone(), PrimType::Ptr, (VPtr((data_id.clone(), 0))));
         mem_store(it.clone(), (ptr_add(gvv.clone(), 8)), PrimType::U64, (VInt(0)));
         mem_store(it.clone(), (ptr_add(gvv.clone(), 16)), PrimType::U64, (VInt(((eff_max.clone())))));
         mem_store(it.clone(), (ptr_add(gvv.clone(), 24)), PrimType::U64, (VInt(((rsv.clone())))));
@@ -25748,7 +25748,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let mut scratch_id = deref_clone(&((it.borrow().next_block.clone())));
         { let __v = deref_clone(&(it.borrow().next_block.clone())) + 1; *(it.borrow().next_block.clone()).borrow_mut() = __v; () };
         block_put(it.clone(), scratch_id.clone(), (bytes_make(8, '\u{0}')));
-        ck_jar_store_at(it.clone(), (need(0)), (need(1)), (need(2)), (need(3)), (need(4)), (((unix_time()) as i64)), (VPtr(scratch_id.clone(), 0)))
+        ck_jar_store_at(it.clone(), (need(0)), (need(1)), (need(2)), (need(3)), (need(4)), (((unix_time()) as i64)), (VPtr((scratch_id.clone(), 0))))
     },
     "sa_yaml_parse" | "sa_yaml_parse_at" => {
         *(it.borrow().yaml_err.clone()).borrow_mut() = "".to_string();
