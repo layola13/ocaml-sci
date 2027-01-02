@@ -76,6 +76,14 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
   const dlHandles = new Map();
   let dlNextHandle = 0xd1000000;
   let dlNextSymbol = 0xd2000000;
+  // family-sqlite: SYNTHETIC stmt handles only. No SQL
+  // is parsed or executed, no database exists, nothing
+  // is persisted (no OPFS, no in-memory DB): this face
+  // must not be mistaken for a usable database. Real
+  // sqlite (G7 OPFS asset) is a later separate family.
+  // cap_fs gate applies (sqlite3_ prefix).
+  const sqlStmts = new Map();
+  let sqlNextHandle = 0xd3000000;
   const dlReadCStr = (ptr, what) => {
     const m = memView();
     let end = Number(ptr);
@@ -665,6 +673,40 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
       if (!dlHandles.delete(h))
         throw new Error("sa-wasm: dlclose bad/unknown"
           + " or closed handle: " + handle);
+      return 0;
+    },
+    // family-sqlite: SYNTHETIC ONLY, disclosed loudly:
+    // prepare does not parse or execute SQL and no
+    // database exists; step always returns 101
+    // (SQLITE_DONE) with no rows; finalize returns 0.
+    // Bad/finalized stmt in step/finalize throws loudly
+    // (disclosed deviation from interp unconditional
+    // 101/0). Real sqlite is a later separate family.
+    sqlite3_prepare: (db, sql, len, stmtOut) => {
+      range(sql, len, "sqlite3_prepare sql");
+      const [out] = range(stmtOut, 8,
+        "sqlite3_prepare stmt_out");
+      const h = sqlNextHandle++;
+      const rec = { handle: h, out };
+      sqlStmts.set(h, rec);
+      sqlStmts.set(out, rec);
+      new DataView(instanceRef.exports.memory.buffer)
+        .setBigUint64(out, BigInt(h), true);
+      return 0;
+    },
+    sqlite3_step: (stmt) => {
+      if (!sqlStmts.has(Number(stmt)))
+        throw new Error("sa-wasm: sqlite3_step bad"
+          + " stmt: " + stmt);
+      return 101;
+    },
+    sqlite3_finalize: (stmt) => {
+      const rec = sqlStmts.get(Number(stmt));
+      if (!rec)
+        throw new Error("sa-wasm: sqlite3_finalize bad"
+          + "/unknown or closed stmt: " + stmt);
+      sqlStmts.delete(rec.handle);
+      sqlStmts.delete(rec.out);
       return 0;
     },
   };
