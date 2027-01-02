@@ -77,6 +77,17 @@ fn strip(root: i32, x: f64) {
     pc_setLocalScale(light, 0.07, 1.0, 11.0);
     pc_addChild(root, light);
 }
+fn headlight(root: i32, x: f64) {
+    let light: i32 = pc_new_Entity();
+    pc_addComponent_light(light, 2);
+    pc_set3(light, 20, 0.85, 0.92, 1.0);
+    pc_set(light, 21, 10.0);
+    pc_set(light, 22, 16.0);
+    pc_set(light, 23, 12.0);
+    pc_set(light, 24, 28.0);
+    pc_setLocalPosition(light, x, 0.6, 2.0);
+    pc_addChild(root, light);
+}
 fn init() -> i32 {
     let root: i32 = pc_app_root();
     pc_scene_envAtlas(26, 2.6);
@@ -89,6 +100,7 @@ fn init() -> i32 {
     CAR = car;
     pc_setLocalPosition(car, 0.0, 0.12, 0.0);
     pc_addChild(root, car);
+    headlight(root, 0.0 - 0.7); headlight(root, 0.7);
     strip(root, 0.0 - 5.6); strip(root, 0.0 - 1.7); strip(root, 1.7); strip(root, 5.6);
     let camera: i32 = pc_new_Entity();
     pc_addComponent_camera(camera);
