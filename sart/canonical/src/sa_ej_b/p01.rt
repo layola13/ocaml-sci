@@ -2956,3 +2956,346 @@ pub fn ej_let0_try_fn(text: &str, start: usize,
     }
     fn_end
 }
+
+// port20 off-helper (generated-code audit, largest
+// movable face): const-offset load/store call shapes
+// dominate connect (store sa_dst64(x,const,v) 91.5k
+// sites/870KB, load sa_dld64(x,const) 58k/452KB;
+// top offsets 24 x24k, 16576 x14k, store 0 x16k).
+// Specialize frequent offsets into sa_dldo<off> /
+// sa_dsto<off> helpers (defs inserted after the generic
+// definitions, only for offsets used >=30 times with
+// positive net saving, cap 16 (runtime: cap 32 fragmented V8 inlining +10%, cap 16 within noise)); the sa_d* names join
+// the rename pool like every dual helper. Only simple
+// ident base (and ident/number store value) sites are
+// rewritten, so no nested-call overlap. Backtick or a
+// missing definition anchor aborts verbatim.
+// SA_JS_OFF_HELPER=0 restores the port19 output
+// verbatim. Audit list for later clusters is in the
+// port20 ledger (pc ternary+break 740KB, case labels
+// 390KB, let decls 265KB, break; 221KB, strings
+// 154KB, dead return-after-return 2,480 sites).
+pub fn ej_off_helper_enabled() -> bool {
+    match std::env::var("SA_JS_OFF_HELPER") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
+pub fn ej_find_sub(text: &str, needle: &str) -> i64 {
+    let b = text.as_bytes();
+    let nb = needle.as_bytes();
+    if nb.is_empty() || b.len() < nb.len() {
+        return -1;
+    }
+    let mut i: usize = 0;
+    while i + nb.len() <= b.len() {
+        if b[i] == nb[0] {
+            let mut ok = true;
+            let mut k: usize = 1;
+            while k < nb.len() {
+                if b[i + k] != nb[k] {
+                    ok = false;
+                    break;
+                }
+                k += 1;
+            }
+            if ok {
+                return i as i64;
+            }
+        }
+        i += 1;
+    }
+    -1
+}
+
+pub fn ej_off_helper(text: &str) -> String {
+    let b = text.as_bytes();
+    let n = b.len();
+    let mut i: usize = 0;
+    while i < n {
+        if b[i] == 96 {
+            return text.to_string();
+        }
+        i += 1;
+    }
+    // sites: (start, end, kind, off, base, val)
+    // kind 0 = load, 1 = store.
+    let mut sites: Vec<(usize, usize, i64, String, String, String)> =
+        Vec::new();
+    let mut taken: Vec<String> = Vec::new();
+    i = 0;
+    let mut last: i64 = 0;
+    let mut last_op: u8 = 0;
+    let mut prev_word = String::new();
+    let mut prev_sig: u8 = 0;
+    while i < n {
+        let c = b[i];
+        if c == 47 && i + 1 < n && b[i + 1] == 47 {
+            while i < n && b[i] != 10 {
+                i += 1;
+            }
+            continue;
+        }
+        if c == 47 && i + 1 < n && b[i + 1] == 42 {
+            i += 2;
+            while i + 1 < n && !(b[i] == 42 && b[i + 1] == 47) {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        if c == 34 || c == 39 {
+            i = ej_skip_string(b, i);
+            last = 1;
+            prev_word = String::new();
+            prev_sig = 34;
+            continue;
+        }
+        if c == 47 && ej_regex_allowed(last, last_op, &prev_word) {
+            i = ej_skip_regex(b, i);
+            last = 1;
+            prev_word = String::new();
+            prev_sig = 47;
+            continue;
+        }
+        if ej_is_ident_start(c) {
+            let s0 = i;
+            while i < n && ej_is_ident_char(b[i]) {
+                i += 1;
+            }
+            let word = &text[s0..i];
+            if (word.starts_with("sa_dldo")
+                || word.starts_with("sa_dsto"))
+                && !taken.contains(&word.to_string())
+            {
+                taken.push(word.to_string());
+            }
+            let kind: i64 = if word == "sa_dld64" {
+                0
+            } else if word == "sa_dst64" {
+                1
+            } else {
+                -1
+            };
+            if kind >= 0 && prev_word != "function"
+                && prev_sig != 46
+            {
+                let mut j = ej_scope_skip_ws(b, i);
+                let mut parsed = false;
+                let mut off = String::new();
+                let mut base = String::new();
+                let mut val = String::new();
+                if j < n && b[j] == 40 {
+                    j = ej_scope_skip_ws(b, j + 1);
+                    if j < n && ej_is_ident_start(b[j]) {
+                        let b0 = j;
+                        while j < n && ej_is_ident_char(b[j]) {
+                            j += 1;
+                        }
+                        base = text[b0..j].to_string();
+                        j = ej_scope_skip_ws(b, j);
+                        if j < n && b[j] == 44 {
+                            j = ej_scope_skip_ws(b, j + 1);
+                            let o0 = j;
+                            while j < n && b[j] >= 48 && b[j] <= 57 {
+                                j += 1;
+                            }
+                            if j > o0 {
+                                off = text[o0..j].to_string();
+                                j = ej_scope_skip_ws(b, j);
+                                if kind == 0 && j < n && b[j] == 41 {
+                                    parsed = true;
+                                    j += 1;
+                                } else if kind == 1 && j < n
+                                    && b[j] == 44
+                                {
+                                    j = ej_scope_skip_ws(b, j + 1);
+                                    if j < n
+                                        && ej_is_ident_start(b[j])
+                                    {
+                                        let v0 = j;
+                                        while j < n
+                                            && ej_is_ident_char(b[j])
+                                        {
+                                            j += 1;
+                                        }
+                                        val = text[v0..j].to_string();
+                                    } else {
+                                        let v0 = j;
+                                        if j < n && b[j] == 45 {
+                                            j += 1;
+                                        }
+                                        let d0 = j;
+                                        while j < n && b[j] >= 48
+                                            && b[j] <= 57
+                                        {
+                                            j += 1;
+                                        }
+                                        if j > d0 {
+                                            if j < n && b[j] == 110 {
+                                                j += 1;
+                                            }
+                                            val = text[v0..j]
+                                                .to_string();
+                                        }
+                                    }
+                                    if !val.is_empty() {
+                                        j = ej_scope_skip_ws(b, j);
+                                        if j < n && b[j] == 41 {
+                                            parsed = true;
+                                            j += 1;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if parsed {
+                    sites.push((s0, j, kind, off, base, val));
+                    i = j;
+                    last = 1;
+                    prev_word = String::new();
+                    prev_sig = 41;
+                    continue;
+                }
+            }
+            prev_word = word.to_string();
+            last = 3;
+            prev_sig = 97;
+            continue;
+        }
+        if c >= 48 && c <= 57 {
+            while i < n && (ej_is_ident_char(b[i]) || b[i] == 46) {
+                i += 1;
+            }
+            last = 1;
+            prev_word = String::new();
+            prev_sig = 48;
+            continue;
+        }
+        if c != 32 && c != 9 && c != 13 && c != 10 {
+            last = 2;
+            last_op = c;
+            prev_word = String::new();
+            prev_sig = c;
+        }
+        i += 1;
+    }
+    if sites.is_empty() {
+        return text.to_string();
+    }
+    // counts per (kind, off)
+    let mut counts: Vec<(i64, String, i64)> = Vec::new();
+    i = 0;
+    while i < sites.len() {
+        let mut found = false;
+        let mut k: usize = 0;
+        while k < counts.len() {
+            if counts[k].0 == sites[i].2
+                && counts[k].1 == sites[i].3
+            {
+                counts[k].2 += 1;
+                found = true;
+                break;
+            }
+            k += 1;
+        }
+        if !found {
+            counts.push((sites[i].2, sites[i].3.clone(), 1));
+        }
+        i += 1;
+    }
+    counts.sort_by(|x, y| {
+        let xs = x.2 * (1 + x.1.len() as i64);
+        let ys = y.2 * (1 + y.1.len() as i64);
+        ys.cmp(&xs)
+    });
+    let mut chosen: Vec<(i64, String, String)> = Vec::new();
+    i = 0;
+    while i < counts.len() && chosen.len() < 16 {
+        let save = counts[i].2 * (1 + counts[i].1.len() as i64);
+        if counts[i].2 >= 30 && save > 200 {
+            let name = if counts[i].0 == 0 {
+                format!("sa_dldo{}", counts[i].1)
+            } else {
+                format!("sa_dsto{}", counts[i].1)
+            };
+            if !taken.contains(&name) {
+                chosen.push((counts[i].0, counts[i].1.clone(), name));
+            }
+        }
+        i += 1;
+    }
+    if chosen.is_empty() {
+        return text.to_string();
+    }
+    let load_anchor = "function sa_dld64(base, off) { return sa_dld64p(sa_dchk(sa_daddr(base, off), 8)); }\n";
+    let store_anchor = "function sa_dst64(base, off, v) { sa_dst64p(sa_dchk(sa_daddr(base, off), 8), v); }\n";
+    let mut repl: Vec<(usize, usize, String)> = Vec::new();
+    let mut load_defs = String::new();
+    let mut store_defs = String::new();
+    i = 0;
+    while i < chosen.len() {
+        if chosen[i].0 == 0 {
+            load_defs.push_str(&format!(
+                "function {}(base) {{ return sa_dld64p(sa_dchk(sa_daddr(base, {}), 8)); }}\n",
+                chosen[i].2, chosen[i].1));
+        } else {
+            store_defs.push_str(&format!(
+                "function {}(base, v) {{ sa_dst64p(sa_dchk(sa_daddr(base, {}), 8), v); }}\n",
+                chosen[i].2, chosen[i].1));
+        }
+        i += 1;
+    }
+    if !load_defs.is_empty() {
+        let at = ej_find_sub(text, load_anchor);
+        if at < 0 {
+            return text.to_string();
+        }
+        repl.push(((at as usize) + load_anchor.len(), 0, load_defs));
+    }
+    if !store_defs.is_empty() {
+        let at = ej_find_sub(text, store_anchor);
+        if at < 0 {
+            return text.to_string();
+        }
+        repl.push(((at as usize) + store_anchor.len(), 0, store_defs));
+    }
+    i = 0;
+    while i < sites.len() {
+        let mut k: usize = 0;
+        while k < chosen.len() {
+            if chosen[k].0 == sites[i].2
+                && chosen[k].1 == sites[i].3
+            {
+                let txt = if sites[i].2 == 0 {
+                    format!("{}({})", chosen[k].2, sites[i].4)
+                } else {
+                    format!("{}({}, {})", chosen[k].2, sites[i].4,
+                        sites[i].5)
+                };
+                repl.push((sites[i].0, sites[i].1 - sites[i].0, txt));
+                break;
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    repl.sort_by(|x, y| x.0.cmp(&y.0));
+    let mut out = String::new();
+    let mut pos: usize = 0;
+    i = 0;
+    while i < repl.len() {
+        if repl[i].0 < pos {
+            return text.to_string();
+        }
+        out.push_str(&text[pos..repl[i].0]);
+        out.push_str(&repl[i].2);
+        pos = repl[i].0 + repl[i].1;
+        i += 1;
+    }
+    out.push_str(&text[pos..]);
+    out
+}
