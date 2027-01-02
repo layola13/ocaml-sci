@@ -101,7 +101,7 @@ pub fn init() -> i32 {
     orbit_init(camera, 0.0, 0.5, 0.0, 5.2);
     unsafe { pc_frame_set(camera, 0, 4.0); }
     unsafe { pc_frame_set(camera, 1, 0.03); }
-    unsafe { pc_frame_set(camera, 2, 6.0); }
+    unsafe { pc_frame_set(camera, 2, 3.0); }
     unsafe { pc_frame_set(camera, 7, 0.25); }
     unsafe { pc_frame_set(camera, 4, 0.5); }
     unsafe { pc_frame_set(camera, 5, 1.4); }
@@ -115,7 +115,7 @@ pub fn softbox(root: i32, x: f64, y: f64, z: f64, r: f64, g: f64, b: f64) -> i32
     let light: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_addComponent_light(light, 2); }
     unsafe { pc_set3(light, 20, r, g, b); }
-    unsafe { pc_set(light, 21, 6.0); }
+    unsafe { pc_set(light, 21, 2.5); }
     unsafe { pc_set(light, 22, 10.0); }
     unsafe { pc_set(light, 23, 40.0); }
     unsafe { pc_set(light, 24, 60.0); }
@@ -125,7 +125,7 @@ pub fn softbox(root: i32, x: f64, y: f64, z: f64, r: f64, g: f64, b: f64) -> i32
     unsafe { pc_addChild(box_e, light); }
     let glow: i32 = shape(box_e, 2, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.5, 1.0, 2.0);
     unsafe { pc_set3(glow, 2, r, g, b); }
-    unsafe { pc_set(glow, 7, 3.0); }
+    unsafe { pc_set(glow, 7, 1.2); }
     unsafe { pc_setLocalEulerAngles(glow, 0.0 - 90.0, 0.0, 0.0); }
     return 0;
 }
