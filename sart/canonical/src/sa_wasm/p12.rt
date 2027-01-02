@@ -15,6 +15,29 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
         + ptr + " n=" + n + " memory=" + size);
     return [p, len];
   };
+  // family-fd: cap-gated virtual FS. fd_ imports carry
+  // cap_fs (wasm_cap_mask), so instantiate already throws
+  // loudly when grants lacks cap_fs; these faces only run
+  // granted. Per-instance fd table, 0/1/2 reserved, lowest
+  // free >= 3. Only /dev/null and /dev/zero exist; unknown
+  // paths return -1 (disclosed: virtual FS has no such
+  // file, real FS is never touched). fd_read has no
+  // buf/len parameter, so it cannot deliver bytes: null
+  // and zero both return 0 (EOF / nothing delivered,
+  // disclosed; interp stub returning 3 is not copied).
+  const fdTable = new Map();
+  const fdAlloc = (kind) => {
+    let fd = 3;
+    while (fdTable.has(fd)) fd++;
+    fdTable.set(fd, kind);
+    return fd;
+  };
+  const fdKind = (fd, what) => {
+    const kind = fdTable.get(Number(fd));
+    if (kind === undefined)
+      throw new Error("sa-wasm: " + what + " bad fd: " + fd);
+    return kind;
+  };
   const libcDefaults = options.defaultHost === false ? {} : {
     memcpy: (dst, src, n) => {
       const [d, len] = range(dst, n, "memcpy dst");
@@ -216,6 +239,31 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
       dv.setBigInt64(desc + 16, BigInt(ptr), true);
       dv.setBigInt64(desc + 24, BigInt(bytes.length), true);
       return BigInt(desc);
+    },
+    fd_open: (path) => {
+      const m = memView();
+      let end = Number(path);
+      if (!Number.isInteger(end) || end < 0 || end > m.length)
+        throw new Error("sa-wasm: fd_open bad path ptr: "
+          + path);
+      while (end < m.length && m[end] !== 0) end++;
+      if (end >= m.length)
+        throw new Error("sa-wasm: fd_open no NUL before "
+          + "memory end");
+      const name = new TextDecoder("utf-8").decode(
+        m.subarray(Number(path), end));
+      if (name === "/dev/null") return fdAlloc("null");
+      if (name === "/dev/zero") return fdAlloc("zero");
+      return -1;
+    },
+    fd_read: (fd) => {
+      fdKind(fd, "fd_read");
+      return 0;
+    },
+    fd_close: (fd) => {
+      fdKind(fd, "fd_close");
+      fdTable.delete(Number(fd));
+      return 0;
     },
   };
   function checkFree(ptr, what) {
