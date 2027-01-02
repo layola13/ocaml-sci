@@ -1,0 +1,31 @@
+use std::sync::Mutex;
+
+pub static ANGLE: Mutex<f64> = Mutex::new(0.0);
+
+unsafe extern "C" {
+    fn host_log_f64(value: f64) -> i32;
+}
+
+pub fn init() {
+    let mut angle = ANGLE.lock();
+    *angle = 0.0;
+}
+
+pub fn tick(dt_ms: f64) {
+    let mut angle = ANGLE.lock();
+    *angle += dt_ms;
+}
+
+pub fn get_scalar() -> f64 {
+    let angle = ANGLE.lock();
+    *angle
+}
+
+pub fn main() {
+    init();
+    tick(16.0);
+    tick(26.0);
+    let value = get_scalar();
+    let _rc = unsafe { host_log_f64(value) };
+    println!("{}", value);
+}
