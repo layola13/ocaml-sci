@@ -506,9 +506,7 @@ pub fn string_sub(s: &String, start: i64, len: i64) -> String {
     }
     String::from_utf8_lossy(&bytes[a..b]).into_owned()
 }
-pub fn string_get(s: &String, i: i64) -> char {
-    s.as_bytes()[i as usize] as char
-}
+use crate::duck_db_part1::string_get;
 pub fn string_concat(sep: &String, xs: &Vec<String>) -> String {
     xs.join(sep.as_str())
 }
@@ -550,7 +548,7 @@ pub fn string_make(n: i64, c: char) -> String {
 }
 
 // ---- Hashtbl / Buffer / Queue ----
-pub fn hashtbl_create<K: Eq + std::hash::Hash + Drop, V: Drop>() -> Hashtbl<K, V> {
+pub fn hashtbl_create<K: Eq + std::hash::Hash + Drop, V: Drop>(_n: i64) -> Hashtbl<K, V> {
     Rc::new(RefCell::new(HashMap::new()))
 }
 pub fn hashtbl_replace<K: Eq + std::hash::Hash + Drop, V: Drop>(t: &Hashtbl<K, V>, k: K, v: V) {
@@ -605,7 +603,7 @@ pub fn hashtbl_clear<K: Eq + std::hash::Hash + Drop, V: Drop>(t: &Hashtbl<K, V>)
 pub fn hashtbl_copy<K: Clone + Eq + std::hash::Hash + Drop, V: Clone + Drop>(t: &Hashtbl<K, V>) -> Hashtbl<K, V> {
     Rc::new(RefCell::new(t.borrow().clone()))
 }
-pub fn buffer_create() -> BufferT {
+pub fn buffer_create(_n: i64) -> BufferT {
     Rc::new(RefCell::new(String::new()))
 }
 pub fn buffer_add_string(b: &BufferT, s: &String) {
@@ -1064,7 +1062,7 @@ pub fn hash_of(section: &String) -> String {
 
 // ---- OCaml lines 104-107 ----
 pub fn reassemble(defs: &Vec<Def>) -> String {
-    let buf = buffer_create();
+    let buf = buffer_create(256);
     list_iter(|d| {
         buffer_add_string(&(buf), &((d).section))
     }, &(defs));
@@ -1608,7 +1606,7 @@ pub fn split_definitions_uncached(source: &String) -> Vec<Def> {
             cons((0, "__preamble__".to_string(), Kind::Preamble), starts)
         },
     };
-    let seen: Hashtbl<String, i64> = hashtbl_create();
+    let seen: Hashtbl<String, i64> = hashtbl_create(16);
     fn build(__arg: &[(i64, String, Kind)], n: i64) -> Vec<(i64, i64, String, Kind)> {
         match __arg {
             [] => {
@@ -1950,8 +1948,8 @@ pub fn method_names(d: &Def) -> Vec<String> {
 
 // ---- OCaml lines 629-680 ----
 pub fn extract_edges(defs: &Vec<Def>) -> Vec<Edge> {
-    let by_base: Hashtbl<String, Vec<String>> = hashtbl_create();
-    let by_method: Hashtbl<String, Vec<String>> = hashtbl_create();
+    let by_base: Hashtbl<String, Vec<String>> = hashtbl_create(16);
+    let by_method: Hashtbl<String, Vec<String>> = hashtbl_create(16);
     let add_to = |tbl: &Hashtbl<String, Vec<String>>, key: &String, name: &String| {
         let cur = match ocaml_try(|| { hashtbl_find(&(tbl), &(key)) }) { Ok(__v) => __v, Err(__exc) => match __exc {
             OcamlExn::Not_found => {
@@ -1994,7 +1992,7 @@ pub fn extract_edges(defs: &Vec<Def>) -> Vec<Edge> {
         }
     }, &(defs));
     let edges_of = |d: Def| {
-        let found: Hashtbl<(String, EdgeKind), ()> = hashtbl_create();
+        let found: Hashtbl<(String, EdgeKind), ()> = hashtbl_create(16);
         let add = |dst: String, ekind: EdgeKind| {
             if ((dst) != ((d).name)) {
                 hashtbl_replace(&(found), (dst, ekind), ())
@@ -2064,12 +2062,12 @@ pub struct Plan {
 pub fn plan(stored: &Vec<(String, String)>, stored_edges: &Vec<Edge>, source: &String) -> Plan {
     let defs = split_definitions(source);
     let edges = extract_edges(&defs);
-    let stored_hash: Hashtbl<String, String> = hashtbl_create();
+    let stored_hash: Hashtbl<String, String> = hashtbl_create(16);
     list_iter(|__p0| {
         let (n, h) = __p0;
         hashtbl_replace(&(stored_hash), n, h)
     }, &(stored));
-    let current: Hashtbl<String, ()> = hashtbl_create();
+    let current: Hashtbl<String, ()> = hashtbl_create(16);
     list_iter(|d| {
         hashtbl_replace(&(current), (d).name, ())
     }, &(defs));
@@ -2084,7 +2082,7 @@ pub fn plan(stored: &Vec<(String, String)>, stored_edges: &Vec<Edge>, source: &S
         }
     }, &(defs));
     let deleted = {
-        let seen: Hashtbl<String, ()> = hashtbl_create();
+        let seen: Hashtbl<String, ()> = hashtbl_create(16);
         list_filter_map(|__p0| {
             let (n, _) = __p0;
             if ((hashtbl_mem(&(current), &(n))) || (hashtbl_mem(&(seen), &(n)))) {
@@ -2095,7 +2093,7 @@ pub fn plan(stored: &Vec<(String, String)>, stored_edges: &Vec<Edge>, source: &S
             }
         }, stored)
     };
-    let dependents: Hashtbl<String, Vec<String>> = hashtbl_create();
+    let dependents: Hashtbl<String, Vec<String>> = hashtbl_create(16);
     list_iter(|e| {
         let cur = match ocaml_try(|| { hashtbl_find(&(dependents), &((e).dst)) }) { Ok(__v) => __v, Err(__exc) => match __exc {
             OcamlExn::Not_found => {
@@ -2107,7 +2105,7 @@ pub fn plan(stored: &Vec<(String, String)>, stored_edges: &Vec<Edge>, source: &S
             hashtbl_replace(&(dependents), (e).dst.clone(), cons((e).src.clone(), cur))
         }
     }, &(list_append(stored_edges.clone(), edges.clone())));
-    let visited: Hashtbl<String, ()> = hashtbl_create();
+    let visited: Hashtbl<String, ()> = hashtbl_create(16);
     let queue = queue_create();
     list_iter(|n| {
         if !(hashtbl_mem(&(visited), &(n))) {
@@ -2203,7 +2201,7 @@ pub fn shift_sa_section(from: &Counters, into: &Counters, section: &String) -> S
         section.clone()
     } else {
         let n = string_length(&(section));
-        let buf = buffer_create();
+        let buf = buffer_create(256);
         let is_digit = |c: char| {
             ((((c) >= ('0'))) && (((c) <= ('9'))))
         };
@@ -2384,7 +2382,7 @@ pub fn tail_requirements(section: &String) -> Vec<TailReq> {
     let is_ident = |c: char| {
         ((is_digit(c)) || (((((((c) >= ('a'))) && (((c) <= ('z'))))) || (((((((c) >= ('A'))) && (((c) <= ('Z'))))) || (((c) == ('_'))))))))
     };
-    let seen: Hashtbl<String, ()> = hashtbl_create();
+    let seen: Hashtbl<String, ()> = hashtbl_create(16);
     let acc = ocaml_ref(Vec::new());
     let push = |key: String, req: TailReq| {
         if !(hashtbl_mem(&(seen), &(key))) {
@@ -2535,7 +2533,7 @@ pub fn classify_helper(h: &String) -> TailClass {
 // [None] when any helper is unknown (caller falls back).
 // ---- OCaml lines 1057-1074 ----
 pub fn tail_head_flags(section: &String) -> Option<Vec<String>> {
-    let seen: Hashtbl<String, ()> = hashtbl_create();
+    let seen: Hashtbl<String, ()> = hashtbl_create(16);
     let acc = ocaml_ref(Vec::new());
     let unknown = ocaml_ref(false);
     list_iter(|__arg| match __arg {
@@ -2660,7 +2658,7 @@ pub fn section_mentions(section: &String, tok: &String) -> bool {
 // ---- OCaml lines 1149-1151 ----
 pub fn section_scan_cache() -> Hashtbl<String, (Vec<TailReq>, bool, bool)> {
     thread_local! {
-        static SECTION_SCAN_CACHE_CELL: Hashtbl<String, (Vec<TailReq>, bool, bool)> =         hashtbl_create();
+        static SECTION_SCAN_CACHE_CELL: Hashtbl<String, (Vec<TailReq>, bool, bool)> =         hashtbl_create(16);
     }
     SECTION_SCAN_CACHE_CELL.with(|c| c.clone())
 }
@@ -2688,10 +2686,10 @@ pub fn section_scan(section: &String) -> (Vec<TailReq>, bool, bool) {
 pub fn skeleton_plan(sections: &Vec<String>) -> Option<TailPlan> {
     let head_order = cons("need_str_eq_helper".to_string(), cons("need_cstr_len_helper".to_string(), cons("need_str_cmp_helper".to_string(), cons("need_print_u64".to_string(), cons("need_print_i64".to_string(), cons("need_print_bool".to_string(), cons("need_f32_fmt".to_string(), cons("need_char_fmt".to_string(), cons("need_i128_fmt".to_string(), cons("need_f64_fmt".to_string(), cons("need_radix_fmt".to_string(), cons("need_str_build".to_string(), Vec::new()))))))))))));
     let family_order = cons("deepcopy".to_string(), cons("vcopy".to_string(), cons("move".to_string(), cons("vgrow".to_string(), cons("release".to_string(), cons("relelems".to_string(), cons("reldup".to_string(), Vec::new())))))));
-    let flags = hashtbl_create();
-    let families: Hashtbl<String, OcamlRef<Vec<String>>> = hashtbl_create();
-    let seen_helper = hashtbl_create();
-    let consts = hashtbl_create();
+    let flags = hashtbl_create(16);
+    let families: Hashtbl<String, OcamlRef<Vec<String>>> = hashtbl_create(16);
+    let seen_helper = hashtbl_create(16);
+    let consts = hashtbl_create(16);
     let unknown = ocaml_ref(false);
     let scans = list_map(|sec| section_scan(&sec), sections);
     list_iter(|__p0| {
@@ -3016,7 +3014,7 @@ pub fn audit_skeleton_plan_items(items: &Vec<SaItem>) -> Vec<String> {
             let note = |s: &String| {
                 *(mismatches).borrow_mut() = cons(s.clone(), deref_clone(&(mismatches)))
             };
-            let helper_text: Hashtbl<String, String> = hashtbl_create();
+            let helper_text: Hashtbl<String, String> = hashtbl_create(16);
             list_iter(|it| {
                 match (it).sa_kind {
                     SaItemKind::Sa_body_helper(_, h) => {
@@ -3027,12 +3025,12 @@ pub fn audit_skeleton_plan_items(items: &Vec<SaItem>) -> Vec<String> {
                     },
                 }
             }, &(items));
-            let closure_body: Hashtbl<String, String> = hashtbl_create();
-            let closure_head = hashtbl_create();
+            let closure_body: Hashtbl<String, String> = hashtbl_create(16);
+            let closure_head = hashtbl_create(16);
             list_iter(|f| {
                 hashtbl_replace(&(closure_head), f, ())
             }, &((plan).head_flags));
-            let closure_consts = hashtbl_create();
+            let closure_consts = hashtbl_create(16);
             list_iter(|k| {
                 hashtbl_replace(&(closure_consts), k, ())
             }, &((plan).str_consts));
@@ -3148,7 +3146,7 @@ pub fn audit_skeleton_plan_items(items: &Vec<SaItem>) -> Vec<String> {
                 note(&format!("externs:plan=[{}] actual=[{}]", string_concat(&(",".to_string()), &(expected_externs)), string_concat(&(",".to_string()), &(actual_externs))))
             };
             let actual_head = {
-                let seen = hashtbl_create();
+                let seen = hashtbl_create(16);
                 list_filter_map(|it| {
                     match (it).sa_kind {
                         SaItemKind::Sa_head_helper(h) => {
@@ -3430,7 +3428,7 @@ pub fn audit_sa_order_items(items: &Vec<SaItem>) -> Vec<String> {
     let note = |s: &String| {
         *(mismatches).borrow_mut() = cons(s.clone(), deref_clone(&(mismatches)))
     };
-    let seen = hashtbl_create();
+    let seen = hashtbl_create(16);
     let prev = ocaml_ref(None);
     list_iter(|it| {
         let (phase, sub) = sa_item_rank_pair((it).sa_kind.clone());
@@ -3509,7 +3507,7 @@ pub fn audit_sa_order(out: &String) -> Vec<String> {
 // ---- OCaml lines 1766-1767 ----
 pub fn split_stable_memo() -> Hashtbl<String, (SaItemKind, bool)> {
     thread_local! {
-        static SPLIT_STABLE_MEMO_CELL: Hashtbl<String, (SaItemKind, bool)> =         hashtbl_create();
+        static SPLIT_STABLE_MEMO_CELL: Hashtbl<String, (SaItemKind, bool)> =         hashtbl_create(16);
     }
     SPLIT_STABLE_MEMO_CELL.with(|c| c.clone())
 }
@@ -3791,7 +3789,7 @@ pub fn body_item_of_section_uncached(section: &String) -> Option<SaItem> {
 // ---- OCaml lines 1960-1961 ----
 pub fn body_item_memo() -> Hashtbl<String, Option<SaItem>> {
     thread_local! {
-        static BODY_ITEM_MEMO_CELL: Hashtbl<String, Option<SaItem>> =         hashtbl_create();
+        static BODY_ITEM_MEMO_CELL: Hashtbl<String, Option<SaItem>> =         hashtbl_create(16);
     }
     BODY_ITEM_MEMO_CELL.with(|c| c.clone())
 }
@@ -4114,7 +4112,7 @@ pub fn compute_section_counter_span(section: &String) -> CounterSpan {
 // ---- OCaml lines 2197-2198 ----
 pub fn counter_span_memo() -> Hashtbl<String, CounterSpan> {
     thread_local! {
-        static COUNTER_SPAN_MEMO_CELL: Hashtbl<String, CounterSpan> =         hashtbl_create();
+        static COUNTER_SPAN_MEMO_CELL: Hashtbl<String, CounterSpan> =         hashtbl_create(16);
     }
     COUNTER_SPAN_MEMO_CELL.with(|c| c.clone())
 }
@@ -4511,7 +4509,7 @@ pub fn impl_method_of_name(name: &String) -> Option<String> {
 // appends that macro to the skeleton).
 // ---- OCaml lines 2507-2716 ----
 pub fn collect_ref_names(prog: &sla_ast::Program, changed_body: Option<sla_ast::Block>, changed_sig_tys: &Vec<sla_ast::Ty>) -> Hashtbl<String, ()> {
-    let refs = hashtbl_create();
+    let refs = hashtbl_create(16);
     let add = |n: String| {
         hashtbl_replace(&(refs), n, ())
     };
@@ -4951,7 +4949,7 @@ pub fn skeleton_program(prog: &sla_ast::Program, name: &String) -> Option<sla_as
             sla_ast::FuncDecl { is_proto: true, is_extern: false, fno_mangle: false, body: sla_ast::Block { stmts: Vec::new(), tail: None }, ..(g).clone() }
         };
         let ref_only = {
-            let seen = hashtbl_create();
+            let seen = hashtbl_create(16);
             let macro_names = ocaml_ref(Vec::new());
             let dup = ocaml_ref(false);
             let exotic_sig = |f: &sla_ast::FuncDecl| {
@@ -5302,7 +5300,7 @@ pub fn splice_graph_changed(items: &Vec<SaItem>, name: &String, skeleton: Option
                     }
                     go(&graph_rank, 0, items.as_slice())
                 };
-                let seen = hashtbl_create();
+                let seen = hashtbl_create(16);
                 let dup = list_exists(|it| {
                     match (it).sa_kind {
                         (SaItemKind::Sa_preamble | SaItemKind::Sa_const(_, _)) => {
@@ -8364,7 +8362,7 @@ pub fn textual_expansion(root: &String, deps: &Vec<(String, String)>) -> Option<
         },
         TextualAudit::Textual_candidate => {
             let paths = import_paths(root);
-            let buf = buffer_create();
+            let buf = buffer_create(256);
             let pending = ocaml_ref(paths);
             list_iter(|d| {
                 if (((d).kind) == (Kind::Import)) {
@@ -8626,12 +8624,12 @@ pub mod duck_store {
         let touched = list_append(list_map(|d| {
             (d).name.clone()
         }, defs), deleted.clone());
-        let touched_set: Hashtbl<String, ()> = hashtbl_create();
+        let touched_set: Hashtbl<String, ()> = hashtbl_create(16);
         list_iter(|n| {
             hashtbl_replace(&(touched_set), n.clone(), ())
         }, &(touched));
         if !(deleted.is_empty()) {
-            let del_set: Hashtbl<String, ()> = hashtbl_create();
+            let del_set: Hashtbl<String, ()> = hashtbl_create(16);
             list_iter(|n| {
                 hashtbl_replace(&(del_set), n.clone(), ())
             }, &(deleted));
@@ -8686,7 +8684,7 @@ pub mod duck_store {
     // ---- OCaml lines 5581-5589 ----
     pub fn delete_meta(t: &mut T, keys: &Vec<String>) -> () {
         if !(keys.is_empty()) {
-            let del_set: Hashtbl<String, ()> = hashtbl_create();
+            let del_set: Hashtbl<String, ()> = hashtbl_create(16);
             list_iter(|k| {
                 hashtbl_replace(&(del_set), k.clone(), ())
             }, &(keys));
@@ -8781,7 +8779,7 @@ pub mod file_store {
 
     // ---- OCaml lines 5628-5633 ----
     pub fn fetch(t: &T, names: &Vec<String>) -> Vec<(String, String)> {
-        let want: Hashtbl<String, ()> = hashtbl_create();
+        let want: Hashtbl<String, ()> = hashtbl_create(16);
         list_iter(|n| {
             hashtbl_replace(&want, n.clone(), ())
         }, names);
@@ -8797,7 +8795,7 @@ pub mod file_store {
 
     // ---- OCaml lines 5635-5640 ----
     pub fn reverse_dependents(t: &T, names: &Vec<String>) -> Vec<String> {
-        let want: Hashtbl<String, ()> = hashtbl_create();
+        let want: Hashtbl<String, ()> = hashtbl_create(16);
         list_iter(|n| {
             hashtbl_replace(&want, n.clone(), ())
         }, names);
@@ -8813,7 +8811,7 @@ pub mod file_store {
 
     // ---- OCaml lines 5642-5660 ----
     pub fn store(t: &mut T, defs: &Vec<Def>, edges: &Vec<Edge>, deleted: &Vec<String>) -> () {
-        let drop_set: Hashtbl<String, ()> = hashtbl_create();
+        let drop_set: Hashtbl<String, ()> = hashtbl_create(16);
         list_iter(|d| {
             hashtbl_replace(&drop_set, (d).name.clone(), ())
         }, &(defs));
@@ -9824,8 +9822,8 @@ pub fn gather_transitive_deps(dir: &String, root: &String) -> Option<Vec<(String
             },
         }
     };
-    let seen: Hashtbl<String, ()> = hashtbl_create();
-    let seen_modelled: Hashtbl<String, ()> = hashtbl_create();
+    let seen: Hashtbl<String, ()> = hashtbl_create(16);
+    let seen_modelled: Hashtbl<String, ()> = hashtbl_create(16);
     let acc = ocaml_ref(Vec::new());
     fn visit<F_resolve: Fn(&String, &String) -> Option<String> + Drop, F_modelled: Fn(&String, &String) -> Option<String> + Drop, F_read: Fn(&String) -> String + Drop>(resolve: &F_resolve, resolve_modelled: &F_modelled, read_file: &F_read, seen: &Hashtbl<String, ()>, acc: &OcamlRef<Vec<(String, String)>>, seen_modelled: &Hashtbl<String, ()>, d: &String, src: &String) -> bool {
         list_fold_left(|ok, path| {
@@ -9993,7 +9991,7 @@ pub fn graph_manifest_path(cache_dir: &String, key: &String) -> String {
 
 // ---- OCaml lines 6524-6552 ----
 pub fn surface_encode(surface: &StoredSurface) -> String {
-    let buf = buffer_create();
+    let buf = buffer_create(256);
     let str = |s: &String| {
         buffer_add_string(&(buf), &format!("{}\n", string_length(&(s))));
         buffer_add_string(&(buf), &(s))
@@ -10168,7 +10166,7 @@ pub fn surface_decode(blob: String) -> Option<StoredSurface> {
 
 // ---- OCaml lines 6622-6635 ----
 pub fn graph_manifest_encode(root: &String, deps: &Vec<(String, String)>, surface: &StoredSurface) -> String {
-    let buf = buffer_create();
+    let buf = buffer_create(256);
     let blob = surface_encode(surface);
     buffer_add_string(&(buf), &format!("{}\n", string_length(&(blob))));
     buffer_add_string(&(buf), &(blob));
@@ -10448,7 +10446,7 @@ pub fn fn_header_text(section: &String) -> Option<String> {
                             None
                         },
                         Some(b) => {
-                            let buf = buffer_create();
+                            let buf = buffer_create(256);
                             let pending_space = ocaml_ref(false);
                             for i in (0)..=(((b) - (1))) {
                                 match string_get(&(section), i) {

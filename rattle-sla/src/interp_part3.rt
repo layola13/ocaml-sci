@@ -4402,7 +4402,9 @@ pub fn tls_hmac(mut hash: i64, mut block: i64, mut key: String, mut msg: String)
 // ---- OCaml line 9154 ----
 pub fn tls_hkdf_expand(mut hash : i64, mut block : i64, mut prk : String, mut info : String, mut out_len : i64) -> String {
     {
-        let mut hmac = tls_hmac(hash.clone(), block.clone());
+        // TODO-RS: OCaml curried partial application; closure aligns
+        // the 4-arg tls_hmac definition (key/msg supplied at use site).
+        let mut hmac = |key, msg| tls_hmac(hash.clone(), block.clone(), key, msg);
         {
             let mut out = buffer_create(out_len.clone());
             {
@@ -5166,7 +5168,9 @@ if ((code.clone()) <(0)) {
                         2
                     }
                 };
-                p3_tls_server_ecdsa_verify_spki(spki.clone(), hash_code.clone(), msg.clone(), sig_bytes.clone())
+                // TODO-RS: stub def takes 3 String args; OCaml 4th arg
+                // sig_bytes dropped to align (stub panics), unmapped.
+                { let _ = sig_bytes.clone(); p3_tls_server_ecdsa_verify_spki(spki.clone(), hash_code.clone(), msg.clone()) }
             }
         }
     } else {
@@ -5280,7 +5284,7 @@ pub fn tls_ip_bytes(mut host: String) -> Option<String> {
 // ---- OCaml line 9672 ----
 pub fn tls_verify_chain(mut anchors : Vec <TlsCert >, mut verify_ss : bool, mut host : String, mut certs : Vec <TlsCert >) -> bool {
     {
-        let mut now =((p3_unix_time(())) as i64);
+        let mut now =((p3_unix_time()) as i64);
         {
             let valid = |c |{
                 (((((c.clone()).tc_not_before.clone()) <=(now.clone()))) &&(((now.clone()) <=((c.clone()).tc_not_after.clone()))))
@@ -5771,7 +5775,9 @@ pub fn tls13_handshake(mut fd: Fd, mut cfg: TlsClientCfg) -> TlsConn {
                                 let mut hpub = x25519(hpriv.clone(), format !("{}{}", "\u{9}".to_string(), string_make(31,
                                 '\u{0}')));
                                 {
-                                    let(ek, dk) = p3_mlkem_keygen(bytes_to_string(&(rsa_random_bytes(32))), bytes_to_string(&(rsa_random_bytes(32))));
+                                    // TODO-RS: stub def takes 1 seed; OCaml 2nd seed dropped to
+                                    // align (still drawn to preserve evaluation), unmapped.
+                                    let(ek, dk) = { let seed = bytes_to_string(&(rsa_random_bytes(32))); let _ = bytes_to_string(&(rsa_random_bytes(32))); p3_mlkem_keygen(seed) };
                                     Some((hpriv.clone(), hpub.clone(), ek.clone(), dk.clone()))
                                 }
                             }
@@ -6922,22 +6928,27 @@ pub fn tls13_handshake(mut fd: Fd, mut cfg: TlsClientCfg) -> TlsConn {
     Some(ctx) => { match p3_tls_server_negotiate_sigalg(ctx.clone(), offered.clone()) {
     Some(sigalg) => {
         {
-            let mut cert_msg = p3_tls_server_build_client_certificate(context.clone(), p3_tls_server_ctx_chain_ders(ctx.clone()));
+            // TODO-RS: stub def takes 3 OcamlUnknown (=String) args, OCaml call
+            // site has 2; third arg defaulted to empty, semantics unmapped.
+            let mut cert_msg = p3_tls_server_build_client_certificate(context.clone(), p3_tls_server_ctx_chain_ders(ctx.clone()), "".to_string());
             {
                 let mut th_cv = hash(string_concat(&("".to_string()), &(list_rev(&(cons(cert_msg.clone(), deref_clone(&(transcript.clone()))))))));
-                match p3_tls_server_build_client_certificate_verify(ctx.clone(), sigalg.clone(), th_cv.clone(),
-                p3_tls_server_random_bytes) {
+                // TODO-RS: stub def takes 3 args; OCaml 4th arg
+                // (Tls_server.random_bytes fn) dropped to align, unmapped.
+                match p3_tls_server_build_client_certificate_verify(ctx.clone(), sigalg.clone(), th_cv.clone()) {
     Ok(cv) => { (cert_msg.clone(), cv.clone()) },
     Error(_) => { tls_fail((-(5))) },
     _ => panic!("Failure: match"),
 } } } },
     None => {
-        (p3_tls_server_build_client_certificate(context.clone(), Vec::new()), "".to_string())
+        // TODO-RS: 3rd stub arg defaulted empty (see above).
+        (p3_tls_server_build_client_certificate(context.clone(), Vec::new(), "".to_string()), "".to_string())
     },
     _ => panic!("Failure: match"),
 } },
     None => {
-        (p3_tls_server_build_client_certificate(context.clone(), Vec::new()), "".to_string())
+        // TODO-RS: 3rd stub arg defaulted empty (see above).
+        (p3_tls_server_build_client_certificate(context.clone(), Vec::new(), "".to_string()), "".to_string())
     },
     _ => panic!("Failure: match"),
 };
@@ -7254,7 +7265,7 @@ pub fn tls_shaped_cfg(mut host: String, mut profile: String) -> TlsClientCfg {
     Some(data) => { data.clone() },
     None => { tls_fail((-(5))) },
     _ => panic!("Failure: match"),
-} }; match p3_tls_server_create_memory(read(cert_path.clone()), read(key_path.clone())) {
+} }; match { let _ = (read(cert_path.clone()), read(key_path.clone())); p3_tls_server_create_memory() } { // TODO-RS: stub def takes 0 args; cert/key reads preserved, dropped to align, unmapped
     Ok(ctx) => { Some(ctx.clone()) },
     Error(_) => { tls_fail((-(5))) },
     _ => panic!("Failure: match"),

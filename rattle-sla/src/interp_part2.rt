@@ -7195,8 +7195,8 @@ pub fn time_format_utc(ms: i64, fmt_id: i64) -> String {
     }
 }
 // sci appendFour: zero-pad before sign to total width 4
-pub fn monotonic_ns(_unit: ()) -> i64 {
-    monotonic_ns_c(())
+pub fn monotonic_ns() -> i64 {
+    monotonic_ns_c()
 }
 // unsigned u64 -> seconds float, for sleep durations
 pub fn u64_seconds(ns: i64) -> f64 {

@@ -51,6 +51,7 @@ use crate::interp_part2::*;
 use crate::interp_exec::*;
 use crate::interp_part3::*;
 use crate::interp_part4::*;
+pub use crate::duck_db_part1::{string_get, char_code, array_length};
 
 // ===== OCaml runtime compatibility prelude (interp) =====
 pub type OcamlRef<T> = Rc<RefCell<T>>;

@@ -712,9 +712,9 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                     // ---- OCaml line 14067 ----
                     let av = eval_value(it, frame, a);
                     // ---- OCaml line 14068 ----
-                    let bv = option_map((eval_value(it, frame)), b);
+                    let bv = option_map((|x| eval_value(it.clone(), frame.clone(), x)), b);
                     // ---- OCaml line 14069 ----
-                    let cv = option_map((eval_value(it, frame)), c);
+                    let cv = option_map((|x| eval_value(it.clone(), frame.clone(), x)), c);
                     // ---- OCaml line 14070 ----
                     let dst_ty = if (op_is_float(op) && (!(op_is_compare(op)))) {
                         (match op {
@@ -1129,7 +1129,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                 },
                 // ---- OCaml line 14234 ----
                 Rdtsc(dst) => {
-                    set_reg(frame, dst, (VInt(((((unix_gettimeofday(()) * 1e6)) as i64)))));
+                    set_reg(frame, dst, (VInt(((((unix_gettimeofday() * 1e6)) as i64)))));
                     set_ty(dst, U64);
                     { let __v = deref_clone(&(pc)) + 1; *(pc).borrow_mut() = __v; }
                 },
@@ -1321,7 +1321,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             // ---- OCaml line 14303 ----
             None => {
                 // ---- OCaml line 14303 ----
-                let q = queue_create(());
+                let q = queue_create();
                 hashtbl_replace(&((it).borrow().chans.clone()), h, q);
                 q
             },
@@ -6786,7 +6786,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             *(dead_stmts).borrow_mut() = cons(k, deref_clone(&(dead_stmts)))
                         }
                     }), &((it).borrow().my_stmts.clone()));
-                    list_iter((hashtbl_remove(&((it).borrow().my_stmts.clone()))), &(deref_clone(&(dead_stmts))));
+                    list_iter((|x| hashtbl_remove(&((it).borrow().my_stmts.clone()), &(x))), &(deref_clone(&(dead_stmts))));
                     // ---- OCaml line 17471 ----
                     let dead_res = ocaml_ref(Vec::new());
                     hashtbl_iter((|k, r| {
@@ -6794,7 +6794,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             *(dead_res).borrow_mut() = cons(k, deref_clone(&(dead_res)))
                         }
                     }), &((it).borrow().my_results.clone()));
-                    list_iter((hashtbl_remove(&((it).borrow().my_results.clone()))), &(deref_clone(&(dead_res))));
+                    list_iter((|x| hashtbl_remove(&((it).borrow().my_results.clone()), &(x))), &(deref_clone(&(dead_res))));
                     VInt(0)
                 },
             })
@@ -7766,7 +7766,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             acc
                         }
                     }), &((it).borrow().pg_stmts.clone()), Vec::new());
-                    list_iter((hashtbl_remove(&((it).borrow().pg_stmts.clone()))), &(doomed));
+                    list_iter((|x| hashtbl_remove(&((it).borrow().pg_stmts.clone()), &(x))), &(doomed));
                     if (!(c).borrow().pg_dead.clone()) {
                         (match ocaml_try(|| {
                             pg_send((c).borrow().pg_fd.clone(), (Some('X')), "".to_string())
@@ -11437,7 +11437,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_thr_after_fork_child" => {
         *(thr_tls_state).borrow_mut() = 0;
         *(last_errno_state).borrow_mut() = 0;
-        *(thr_current_tid).borrow_mut() = unix_getpid(());
+        *(thr_current_tid).borrow_mut() = unix_getpid();
         VInt(0)
     },
     "sa_unix_fork" => {
@@ -11449,7 +11449,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     signal_clear_c(());
                     *(thr_tls_state).borrow_mut() = 0;
                     *(last_errno_state).borrow_mut() = 0;
-                    *(thr_current_tid).borrow_mut() = unix_getpid(());
+                    *(thr_current_tid).borrow_mut() = unix_getpid();
                     VInt(0)
                 },
                 pid => {
@@ -14796,7 +14796,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             VInt(1)
         } else {
             mem_store(it, (need(0)), PrimType::U64, (VInt(0)));
-            let json = ifaddrs_json(());
+            let json = ifaddrs_json();
             if json == "".to_string() {
                 VInt(6)
             } else {
@@ -17917,7 +17917,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         })
     },
     "sa_std_process_id" => {
-        VInt((((unix_getpid(())))))
+        VInt((((unix_getpid()))))
     },
     "sa_std_process_parent_id" => {
         VInt((((unix_getppid(())))))
@@ -19365,7 +19365,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     },
                     Some(ci) => {
                         let mut ip_str = string_sub(&(text.clone()), 0, ci.clone());
-                        let mut port_str = string_sub(&(text.clone()), ((ci.clone() + 1)), (string_length(&(text.clone()), (-(ci.clone())), (-(1)))));
+                        let mut port_str = string_sub(&(text.clone()), ((ci.clone() + 1)), (((string_length(&(text.clone())) - ci.clone()) - 1)));
                         (match (parse_ipv4_ascii(ip_str.clone()), parse_port_ascii(port_str.clone())) {
                             (Some(b4), Some(port)) => {
                                 let mut bytes = format!("{}{}", b4.clone(), format!("{}{}", string_init(2, (|i| {
@@ -19416,7 +19416,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 fail0.clone()
                             } else {
                                 let mut ip_text_full = string_sub(&(text.clone()), 1, ((close.clone())((-(1)))));
-                                let mut port_str = string_sub(&(text.clone()), ((close.clone() + 2)), (string_length(&(text.clone()), (-(close.clone())), (-(2)))));
+                                let mut port_str = string_sub(&(text.clone()), ((close.clone() + 2)), (((string_length(&(text.clone())) - close.clone()) - 2)));
                                 if (ip_text_full.clone() == "".to_string()) {
                                     fail0.clone()
                                 } else {
@@ -19688,7 +19688,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 VInt(2)
             },
             Some(lst) => {
-                mem_store(it.clone(), (need(1)), PrimType::U64, (VInt((((list_length(&(lst.nal_addrs.clone()), (-(deref_clone(&((lst.nal_idx.clone()))))))))))));
+                mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(((((list_length(&(lst.nal_addrs.clone())) - deref_clone(&((lst.nal_idx.clone()))))))))));
                 VInt(0)
             },
         })
@@ -22692,7 +22692,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     let mut buf = bytes_of_string(&(data.clone()));
                     let mut go = |off| {
                         if (off.clone() < string_length(&(data.clone()))) {
-                            let mut n = unix_write(fd.clone(), buf.clone(), off.clone(), (string_length(&(data.clone()), (-(off.clone())))));
+                            let mut n = unix_write(fd.clone(), buf.clone(), off.clone(), ((string_length(&(data.clone())) - off.clone())));
                             if (n.clone() <= 0) {
                                 panic!("Unix_error: {:?}, {:?}, {:?}", UnixErrorKind::EIO, "write_to".to_string(), "".to_string())
                             };
@@ -24495,7 +24495,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             None
                         },
                         None => {
-                            Some((k.clone(), string_sub(&(e.clone()), ((i.clone() + 1)), (string_length(&(e.clone()), (-(i.clone())), (-(1)))))))
+                            Some((k.clone(), string_sub(&(e.clone()), ((i.clone() + 1)), (((string_length(&(e.clone())) - i.clone()) - 1)))))
                         },
                     })
                 },
@@ -25306,7 +25306,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     let mut b = bytes_of_ptr(it.clone(), (need(2)), blen.clone());
                     let mut flag = if (name.clone() == "sa_cookie_domain_match".to_string()) {
                         let mut d = if ((string_length(&(a.clone())) > 0) && (string_get(&(a.clone()), 0) == '.')) {
-                            string_sub(&(a.clone()), 1, (string_length(&(a.clone()), (-(1)))))
+                            string_sub(&(a.clone()), 1, ((string_length(&(a.clone())) - 1)))
                         } else {
                             a.clone()
                         };
@@ -26704,7 +26704,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                         } else {
                                             let mut sep = ocaml_ref(((-(1))));
                                             let mut bad = ocaml_ref(false);
-                                            for i in (32)..=(string_length(&(db.clone()), (-(1)))) {
+                                            for i in (32)..=((string_length(&(db.clone())) - 1)) {
                                                 if (deref_clone(&(sep.clone())) < 0) {
                                                     if (string_get(&(db.clone()), i.clone()) == '\u{1}') {
                                                         *(sep.clone()).borrow_mut() = i.clone()
@@ -26718,7 +26718,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                             if (deref_clone(&(bad.clone())) || (deref_clone(&(sep.clone())) < 0)) {
                                                 VInt(4)
                                             } else {
-                                                let mut msg = string_sub(&(db.clone()), ((deref_clone(&(sep.clone())) + 1)), (string_length(&(db.clone()), (-(deref_clone(&(sep.clone())))), (-(1)))));
+                                                let mut msg = string_sub(&(db.clone()), ((deref_clone(&(sep.clone())) + 1)), (((string_length(&(db.clone())) - deref_clone(&(sep.clone()))) - 1)));
                                                 mem_store(it.clone(), (need(8)), PrimType::U64, (VInt((((string_length(&(msg.clone()))))))));
                                                 if (string_length(&(msg.clone())) > cap.clone()) {
                                                     VInt(9)
@@ -32058,7 +32058,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_std_multipart_builder_new" => {
         let n = deref_clone(&(it.mp_bnd_counter.clone()));
         { let __r = it.mp_bnd_counter.clone(); *__r.borrow_mut() += 1; };
-        let boundary = format!("----sa-std-multipart-{}-{}", unix_getpid(()), n);
+        let boundary = format!("----sa-std-multipart-{}-{}", unix_getpid(), n);
         let h = deref_clone(&(it.next_handle.clone()));
         { let __r = it.next_handle.clone(); *__r.borrow_mut() += 1; };
         hashtbl_replace(&(it.mp_builders.clone()), h, Rc::new(RefCell::new(MpBuilder { mb_boundary: boundary, mb_body: "".to_string(), mb_finished: false })));
@@ -32368,7 +32368,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         if hashtbl_mem(&(it.tasks_done.clone()), &(h)) {
             let ch = deref_clone(&(it.next_handle.clone()));
             { let __r = it.next_handle.clone(); *__r.borrow_mut() += 1; };
-            let q = queue_create(());
+            let q = queue_create();
             queue_add(((h), 0), &(q));
             hashtbl_replace(&(it.chans.clone()), ch, q);
             hashtbl_replace(&(it.chan_caps.clone()), ch, 1);
@@ -32414,7 +32414,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_chan_make" => {
         let h = deref_clone(&(it.next_handle.clone()));
         { let __r = it.next_handle.clone(); *__r.borrow_mut() += 1; };
-        hashtbl_replace(&(it.chans.clone()), h, queue_create(()));
+        hashtbl_replace(&(it.chans.clone()), h, queue_create());
         hashtbl_remove(&(it.chan_closed.clone()), &(h));
         hashtbl_replace(&(it.chan_caps.clone()), h, (to_int64(need(0))));
         mem_store(it, need(1), PrimType::U64, VInt((h)));
@@ -32537,7 +32537,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             deref_clone(&(chosen))
         };
         let deadline = if (timeout_ns > 0) {
-            (monotonic_ns(()) + timeout_ns)
+            (monotonic_ns() + timeout_ns)
         } else {
             0
         };
@@ -32556,7 +32556,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 sleep_ns_total(0.001);
                 VInt(1073741824)
             } else {
-                let remaining = (deadline - monotonic_ns(()));
+                let remaining = (deadline - monotonic_ns());
                 if (remaining <= 0) {
                     mem_store(it, out_index, PrimType::I64, VInt(-2));
                     VInt(0)
@@ -33143,15 +33143,15 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         };
         match saved {
             Some(o) => {
-                *(term_restore_state).borrow_mut() = Some((unix_getpid(()), seq, Some(o)))
+                *(term_restore_state).borrow_mut() = Some((unix_getpid(), seq, Some(o)))
             },
             None => {
                 match deref_clone(&(term_restore_state)) {
                     Some(_, _, Some(o)) => {
-                        *(term_restore_state).borrow_mut() = Some((unix_getpid(()), seq, Some(o)))
+                        *(term_restore_state).borrow_mut() = Some((unix_getpid(), seq, Some(o)))
                     },
                     _ => {
-                        *(term_restore_state).borrow_mut() = Some((unix_getpid(()), seq, None))
+                        *(term_restore_state).borrow_mut() = Some((unix_getpid(), seq, None))
                     }
                 }
             }
@@ -33175,7 +33175,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 15
             };
             match deref_clone(&(term_restore_state)) {
-                Some(owner, seq, saved) if (deref_clone(&(term_restore_active)) && (unix_getpid(()) == owner)) => {
+                Some(owner, seq, saved) if (deref_clone(&(term_restore_active)) && (unix_getpid() == owner)) => {
                     *(term_restore_active).borrow_mut() = false;
                     /* TODO-RS: exception mechanism BEAR Q1 */ match ocaml_try(|| {
                         { let _ = unix_write(unix_stdout(), bytes_of_string(&(seq)), 0, string_length(&(seq))); }

@@ -1,0 +1,232 @@
+name: rattle-sla-bodies
+
+# Full-crate assembly check for the Rattle transcription of the OCaml SLA
+# compiler (rattle-sla/): real interface, then real bodies.
+# Caliber: Rattle prebuilt build-3237c1496 + precompiled std .rti/.rtc,
+# interface/bodies steps only -- --unproved family, no proofs, no verdict,
+# no rustc, no build/link. Bodies pass != semantic equivalence
+# (referee differential still owed; see rattle-sla/STATUS-20270101.md).
+# The job verdict is the bodies exit code: a failing bodies step must
+# never show green. Logs are uploaded as an artifact either way and an
+# aggregate error summary lands in the step summary.
+on:
+  push:
+    branches: [xiaomao-rattle-sla]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rattle-sla-bodies-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Abreto/rattle-prebuilt release build-3237c1496 (asset name verified
+  # against the GitHub release API 2027-01-02).
+  RATTLE_ASSET: rattle-3237c1496-x86_64-linux.tar.gz
+  RATTLE_URL: https://github.com/Abreto/rattle-prebuilt/releases/download/build-3237c1496/rattle-3237c1496-x86_64-linux.tar.gz
+  # SHA-256 of the rattle executable inside the tarball (tutorial pin,
+  # RATTLE_TUTORIAL_20261231.md section 1 / oracle BUILD-INFO.txt).
+  RATTLE_SHA256: f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
+  # Upstream anthropics/rattle commit the prebuilt was built from;
+  # std source must come from the same commit (tutorial section 2).
+  RATTLE_UPSTREAM: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+
+jobs:
+  bodies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Rattle prebuilt (build-3237c1496)
+        run: |
+          set -eu
+          dest="$RUNNER_TEMP/rattle-prebuilt"
+          mkdir -p "$dest" "$GITHUB_WORKSPACE/rattle-sla-ci-logs"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$RATTLE_ASSET" "$RATTLE_URL"
+          tar -xzf "$RUNNER_TEMP/$RATTLE_ASSET" -C "$dest"
+          # Do not assume the tarball layout; notices/ must stay next to
+          # the executable, so use it in place wherever it landed.
+          bin="$(find "$dest" -type f -name rattle | awk '{ print length, $0 }' | sort -n | head -1 | cut -d' ' -f2-)"
+          test -n "$bin"
+          chmod +x "$bin"
+          echo "$RATTLE_SHA256  $bin" | sha256sum -c -
+          # Prebuilt needs AVX2 (BUILD-INFO.txt); warn loudly, the sha
+          # check above is the hard gate, first run below is the proof.
+          grep -qm1 avx2 /proc/cpuinfo || echo "::warning::runner CPU flags show no avx2; rattle prebuilt may SIGILL"
+          echo "RATTLE=$bin" >> "$GITHUB_ENV"
+          echo "rattle binary: $bin"
+
+      - name: Download Rattle std source (anthropics/rattle @3237c1496)
+        run: |
+          set -eu
+          # Prebuilt ships no std source (tutorial section 2): take
+          # rattle/library/ from the same upstream commit.
+          curl -fL --retry 3 -o "$RUNNER_TEMP/rattle-upstream.tar.gz" \
+            "https://github.com/anthropics/rattle/archive/$RATTLE_UPSTREAM.tar.gz"
+          mkdir -p "$RUNNER_TEMP/rattle-upstream"
+          tar -xzf "$RUNNER_TEMP/rattle-upstream.tar.gz" -C "$RUNNER_TEMP/rattle-upstream"
+          core_lib="$(find "$RUNNER_TEMP/rattle-upstream" -path '*/rattle/library/core/src/lib.rt' | head -1)"
+          test -n "$core_lib"
+          lib="$(dirname "$(dirname "$(dirname "$core_lib")")")"
+          for c in core os global access alloc heap std; do
+            test -f "$lib/$c/src/lib.rt"
+          done
+          echo "LIB=$lib" >> "$GITHUB_ENV"
+          echo "std library: $lib"
+
+      - name: Precompile std (7 crates, one-time)
+        # Exact commands from build_stdlib.sh (2026-12-31, measured
+        # ~15s): per crate interface -> .rti, codegen-interface -> .rtc,
+        # bodies -> .rtb (kept; -O3 needs it), export -> .rtg,
+        # object -> .rts. Every transitive dep is passed as
+        # --interface/--codegen-interface on the first three steps
+        # (tutorial section 3; omitting it breaks heap with missing
+        # Atomic layout). assemble.sh itself only consumes .rti/.rtc,
+        # but the full set keeps this dir identical to the local
+        # stdlib-prebuilt caliber.
+        run: |
+          set -eu
+          STD="$RUNNER_TEMP/stdlib-prebuilt"
+          mkdir -p "$STD"
+          cd "$STD"
+          LC="--library-crates core,os,global,access,alloc,heap,std"
+          CRATES="core: os:core global:core access:core,os alloc:core,global heap:core,access,os std:core,access,alloc,global,heap,os"
+          all_deps() {
+            case "$1" in
+              core) echo "" ;;
+              os) echo "core" ;;
+              global) echo "core" ;;
+              access) echo "core os" ;;
+              alloc) echo "core global" ;;
+              heap) echo "core os access" ;;
+              std) echo "core os global access alloc heap" ;;
+            esac
+          }
+          for entry in $CRATES; do
+            name="${entry%%:*}"
+            root="$LIB/$name/src/lib.rt"
+            iface_flags=""; cg_flags=""; export_args=""
+            for d in $(all_deps "$name"); do
+              iface_flags="$iface_flags --interface $d.rti"
+              cg_flags="$cg_flags --codegen-interface $d.rtc"
+              export_args="$export_args $d.rtg"
+            done
+            echo "== $name"
+            "$RATTLE" interface         --crate-name "$name" $LC $iface_flags $cg_flags --output "$name.rti" "$root"
+            "$RATTLE" codegen-interface --crate-name "$name" $LC $iface_flags $cg_flags --output "$name.rtc" "$root"
+            "$RATTLE" bodies            --crate-name "$name" $LC $iface_flags $cg_flags --output "$name.rtb" "$root"
+            "$RATTLE" export            --crate-name "$name" --output "$name.rtg" "$name.rtb"
+            "$RATTLE" object            --crate-name "$name" --output "$name.rts" "$name.rtb" $export_args
+          done
+          ls -la ./*.rti ./*.rtc ./*.rtg ./*.rts ./*.rtb
+          echo "STD=$STD" >> "$GITHUB_ENV"
+
+      - name: Assemble real interface
+        timeout-minutes: 15
+        run: |
+          set +e
+          RATTLE="$RATTLE" STD="$STD" sh rattle-sla/assemble.sh real interface 2>&1 \
+            | tee "$GITHUB_WORKSPACE/rattle-sla-ci-logs/interface.log"
+          rc=${PIPESTATUS[0]}
+          echo "interface exit=$rc"
+          echo "INTERFACE_RC=$rc" >> "$GITHUB_ENV"
+          # Recorded, not fatal here: bodies still runs so one push
+          # yields both logs; the verdict step applies the exit code.
+          exit 0
+
+      - name: Assemble real bodies
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: |
+          set +e
+          RATTLE="$RATTLE" STD="$STD" sh rattle-sla/assemble.sh real bodies 2>&1 \
+            | tee "$GITHUB_WORKSPACE/rattle-sla-ci-logs/bodies.log"
+          rc=${PIPESTATUS[0]}
+          echo "bodies exit=$rc"
+          echo "BODIES_RC=$rc" >> "$GITHUB_ENV"
+          exit 0
+
+      - name: Aggregate error summary
+        if: ${{ always() }}
+        run: |
+          python3 - <<'PY'
+          import collections, os, re
+          logs = os.path.join(os.environ["GITHUB_WORKSPACE"], "rattle-sla-ci-logs")
+          out = []
+          out.append("## rattle-sla assembly (real, --unproved caliber)")
+          out.append("")
+          out.append(f"- interface exit: `{os.environ.get('INTERFACE_RC', 'not run')}`")
+          out.append(f"- bodies exit: `{os.environ.get('BODIES_RC', 'not run')}`")
+          for step in ("interface", "bodies"):
+              path = os.path.join(logs, step + ".log")
+              out.append("")
+              out.append(f"### {step}")
+              if not os.path.exists(path):
+                  out.append("log missing (step did not run)")
+                  continue
+              text = open(path, encoding="utf-8", errors="replace").read()
+              # Compiler prints at most the first 100 diagnostics plus a
+              # total ("found N errors"); the total is the denominator,
+              # the printed lines only sample the kinds.
+              totals = [int(n) for n in re.findall(r"found (\d+) errors?", text)]
+              err_lines = [ln.strip() for ln in text.splitlines()
+                           if re.search(r"(^|\s)error(\[|:|\s)", ln)]
+              out.append(f"- total errors (compiler `found N errors`): "
+                         f"**{max(totals) if totals else 'not reported'}**")
+              out.append(f"- printed error lines in log: {len(err_lines)}")
+              kinds = collections.Counter()
+              for ln in err_lines:
+                  kind = re.sub(r"^.*?error(\[[^\]]*\])?:?\s*", "", ln)
+                  kind = re.sub(r"\d+", "N", kind)[:100]
+                  kinds[kind or "(bare error line)"] += 1
+              if kinds:
+                  out.append("- top error kinds (printed sample):")
+                  for kind, n in kinds.most_common(15):
+                      out.append(f"  - {n}x `{kind}`")
+              files = collections.Counter(
+                  re.findall(r"([\w./-]+\.rt):\d+", text))
+              if files:
+                  out.append("- top files by diagnostic mentions (printed sample):")
+                  for f, n in files.most_common(15):
+                      out.append(f"  - {n}x `{f}`")
+          summary = "\n".join(out) + "\n"
+          print(summary)
+          with open(os.path.join(logs, "summary.md"), "w", encoding="utf-8") as fh:
+              fh.write(summary)
+          step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if step_summary:
+              with open(step_summary, "a", encoding="utf-8") as fh:
+                  fh.write(summary)
+          PY
+
+      - name: Upload assembly logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rattle-sla-bodies-${{ github.sha }}
+          path: rattle-sla-ci-logs/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Verdict (bodies exit code decides)
+        if: ${{ always() }}
+        run: |
+          bodies="${BODIES_RC:-}"
+          interface="${INTERFACE_RC:-}"
+          echo "interface exit=${interface:-not-run} bodies exit=${bodies:-not-run}"
+          if [ -z "$bodies" ]; then
+            echo "::error::bodies step never ran (earlier step failed); not green"
+            exit 1
+          fi
+          if [ "$bodies" -ne 0 ]; then
+            echo "::error::rattle-sla real bodies failed with exit $bodies; see summary and artifact logs"
+            exit "$bodies"
+          fi
+          if [ -n "$interface" ] && [ "$interface" -ne 0 ]; then
+            echo "::error::bodies passed but interface failed with exit $interface; not green"
+            exit "$interface"
+          fi
+          echo "rattle-sla real interface+bodies PASS"
