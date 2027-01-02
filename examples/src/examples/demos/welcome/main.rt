@@ -32,10 +32,10 @@ pub fn shape(parent: i32, kind: i32, r: f64, g: f64, b: f64, gloss: f64,
     if kind == 0 { unsafe { pc_addComponent_render_box(e); } }
     else if kind == 1 { unsafe { pc_addComponent_render_sphere(e); } }
     else { unsafe { pc_addComponent_render_plane(e); } }
-    unsafe { pc_set3(e, 1, r, g, b); }
-    unsafe { pc_set(e, 6, gloss); }
-    unsafe { pc_set(e, 8, 1.0); }
-    unsafe { pc_set(e, 5, 0.0); }
+    unsafe { pc_material_diffuse(e, r, g, b); }
+    unsafe { pc_material_glossiness(e, gloss); }
+    unsafe { pc_material_useMetalness(e, 1.0); }
+    unsafe { pc_material_metalness(e, 0.0); }
     unsafe { pc_setLocalPosition(e, x, y, z); }
     unsafe { pc_setLocalScale(e, sx, sy, sz); }
     unsafe { pc_addChild(parent, e); }
@@ -49,19 +49,19 @@ pub fn init() -> i32 {
     unsafe { pc_set3(root, 41, 0.149, 0.188, 0.204); }
     unsafe { pc_set(root, 40, 0.035); }
     let floor: i32 = shape(root, 2, 0.149, 0.188, 0.204, 0.93, 0.0, 0.0, 0.0, 200.0, 1.0, 200.0);
-    unsafe { pc_set(floor, 4, 0.65); }
-    unsafe { pc_set(floor, 9, 2.0);
-    unsafe { pc_set(floor, 11, 0.0); } }
+    unsafe { pc_material_opacity(floor, 0.65); }
+    unsafe { pc_material_blendType(floor, 2.0);
+    unsafe { pc_material_depthWrite(floor, 0.0); } }
     let backdrop: i32 = shape(root, 1, 0.149, 0.188, 0.204, 0.5, 0.0, 0.0, 0.0, 120.0, 120.0, 120.0);
-    unsafe { pc_set(backdrop, 10, 1.0); }
-    unsafe { pc_set(backdrop, 51, 0.0); }
+    unsafe { pc_material_cull(backdrop, 1.0); }
+    unsafe { pc_material_useLighting(backdrop, 0.0); }
     *CUBE.lock().unwrap() = unsafe { pc_new_Entity() };
     unsafe { pc_addChild(root, *CUBE.lock().unwrap()); }
     *BODY.lock().unwrap() = unsafe { pc_new_Entity() };
     unsafe { pc_addComponent_render_box(*BODY.lock().unwrap()); }
-    unsafe { pc_set3(*BODY.lock().unwrap(), 1, 1.0, 0.55, 0.2); }
-    unsafe { pc_set(*BODY.lock().unwrap(), 6, 0.75); }
-    unsafe { pc_set(*BODY.lock().unwrap(), 15, 0.6); }
+    unsafe { pc_material_diffuse(*BODY.lock().unwrap(), 1.0, 0.55, 0.2); }
+    unsafe { pc_material_glossiness(*BODY.lock().unwrap(), 0.75); }
+    unsafe { pc_material_clearCoat(*BODY.lock().unwrap(), 0.6); }
     rounded_body(*BODY.lock().unwrap());
     unsafe { pc_addChild(*CUBE.lock().unwrap(), *BODY.lock().unwrap()); }
     let body: i32 = *BODY.lock().unwrap();
@@ -90,11 +90,11 @@ pub fn init() -> i32 {
     shape(body, 1, 1.0, 0.435, 0.49, 0.4, 0.3, 0.0 - 0.08, 0.495, 0.13, 0.07, 0.02);
     *REFL.lock().unwrap() = unsafe { pc_new_Entity() };
     unsafe { pc_addComponent_render_box(*REFL.lock().unwrap()); }
-    unsafe { pc_set3(*REFL.lock().unwrap(), 1, 1.0, 0.55, 0.2); }
+    unsafe { pc_material_diffuse(*REFL.lock().unwrap(), 1.0, 0.55, 0.2); }
     rounded_body(*REFL.lock().unwrap());
     unsafe { pc_addChild(root, *REFL.lock().unwrap()); }
-    unsafe { pc_set(*REFL.lock().unwrap(), 4, 0.35); }
-    unsafe { pc_set(*REFL.lock().unwrap(), 9, 2.0); }
+    unsafe { pc_material_opacity(*REFL.lock().unwrap(), 0.35); }
+    unsafe { pc_material_blendType(*REFL.lock().unwrap(), 2.0); }
     softbox(root, 0.0 - 1.9, 1.3, 0.0 - 1.8, 0.75, 1.0, 0.95);
     softbox(root, 2.0, 1.3, 0.0 - 1.5, 1.0, 0.86, 0.72);
     softbox(root, 0.0 - 1.9, 0.0 - 1.3, 0.0 - 1.8, 0.75, 1.0, 0.95);
@@ -134,11 +134,11 @@ pub fn softbox(root: i32, x: f64, y: f64, z: f64, r: f64, g: f64, b: f64) -> i32
     unsafe { pc_setLocalScale(light, 0.5, 1.0, 2.0); }
     unsafe { pc_addChild(box_e, light); }
     let glow: i32 = shape(box_e, 2, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.5, 1.0, 2.0);
-    unsafe { pc_set3(glow, 2, r, g, b); }
-    unsafe { pc_set3(glow, 1, 0.0, 0.0, 0.0); }
-    unsafe { pc_set(glow, 7, 3.0); }
-    unsafe { pc_set(glow, 10, 0.0);
-    unsafe { pc_set(glow, 51, 0.0); } }
+    unsafe { pc_material_emissive(glow, r, g, b); }
+    unsafe { pc_material_diffuse(glow, 0.0, 0.0, 0.0); }
+    unsafe { pc_material_emissiveIntensity(glow, 3.0); }
+    unsafe { pc_material_cull(glow, 0.0);
+    unsafe { pc_material_useLighting(glow, 0.0); } }
     unsafe { pc_setLocalEulerAngles(glow, 0.0 - 90.0, 0.0, 0.0); }
     return 0;
 }
