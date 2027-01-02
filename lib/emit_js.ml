@@ -5198,8 +5198,11 @@ const __env_overrides = new Map();
 function __env_base() {
   return (typeof process !== "undefined" && process.env) ? process.env : {};
 }
-function __env_lookup(k) {
-  if (__env_overrides.has(k)) return __env_overrides.get(k);
+function __env_lookup(k, baseOnly) {
+  /* js257: baseOnly skips the overrides table (the
+     SA_FS_ROOT root check below). */
+  if (!baseOnly && __env_overrides.has(k))
+    return __env_overrides.get(k);
   /* js246: process.env is Unicode-decoded by Node, so a
      non-UTF-8 environment value came back with U+FFFD
      and a UTF-8 key name (latin1 here) never matched,
@@ -7127,9 +7130,14 @@ function __std_fs_canonicalize(ptr, len, out) {
      through a utf8 decode, so a raw-named root never
      matched.  Use realpathSync.native, read the root
      list as raw bytes via __env_lookup, split on ':'
-     bytes and compare byte prefixes. */
+     bytes and compare byte prefixes.  js257: read the
+     base environ only, ignoring sa_env overrides -- the
+     interpreter's fs_roots reads Sys.getenv_opt, so a
+     program could not clear or widen the root list with
+     sa_env_remove_var/set_var; through __env_lookup it
+     could, bypassing the check entirely. */
   const realpath = fs.realpathSync.native || fs.realpathSync;
-  let rootsEnv = __env_lookup("SA_FS_ROOT");
+  let rootsEnv = __env_lookup("SA_FS_ROOT", 1);
   if (typeof rootsEnv === "string")
     rootsEnv = __encoder.encode(rootsEnv);
   if (rootsEnv === null || rootsEnv.length === 0) {
