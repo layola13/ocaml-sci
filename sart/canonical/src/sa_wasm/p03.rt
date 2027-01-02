@@ -541,6 +541,10 @@ use std::collections::HashMap;
                 || n == "sqlite3_prepare"
                 || n == "sqlite3_step"
                 || n == "sqlite3_finalize"
+                || n == "sa_sqlite_open"
+                || n == "sa_sqlite_run"
+                || n == "sa_sqlite_read"
+                || n == "sa_sqlite_close"
                 || n == "sa_http_client_new"
                 || n == "sa_http_client_req_new"
                 || n == "sa_http_client_req_add_header"
@@ -601,6 +605,7 @@ use std::collections::HashMap;
             g.push_str(GLUE_SYS);
             g.push_str(GLUE_LIBC);
             g.push_str(GLUE_HTTP);
+            g.push_str(GLUE_SQLITE);
             g.push_str(GLUE_TAIL);
         }
         g
