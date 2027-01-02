@@ -68,6 +68,13 @@ pub struct Not_const(pub String);
 #[derive(Clone, Drop, Debug)]
 pub struct Const_error(pub crate::sla_error::Span, pub String);
 
+pub fn not_const_at(span: crate::sla_error::Span, msg: String) -> ! {
+    // Batch26: record the raise site so the panic hook
+    // prints the call/name position, not 1:1 / decl start.
+    crate::sla_error::set_span_pos(span);
+    not_const(msg)
+}
+
 pub fn not_const(msg: String) -> ! {
     // Batch22: was panic_any(Not_const) -- non-string payload
     // reached the panic hook as "Box<dyn Any>" with no message.
@@ -769,7 +776,7 @@ step(env, e.espan);
                   args.into_iter().enumerate().map(|(i, a)| (i.to_string(), eval_expr(env, home.clone(), locals.clone(), a))).collect::<Vec<_>>())
 
           }
-          None => {not_const(format!("call to '{}' is not a known const fn", name))
+          None => {not_const_at(e.espan, format!("call to '{}' is not a known const fn", name))
           }
           })
       }
@@ -788,7 +795,7 @@ step(env, e.espan);
           Some(_) if args.is_empty() => {eval_const_name(env, home.clone(), e.espan, key)
           }
           _ => {
-              not_const(format!("call to '{}' is not a known const fn", key))
+              not_const_at(e.espan, format!("call to '{}' is not a known const fn", key))
           }
           })
       }
@@ -1249,8 +1256,7 @@ pub fn eval_const_name(env: &mut Env, home: Vec<String>, span: crate::sla_error:
             }
         },
         None => {
-            drop(span);
-            not_const(format!("'{}' is not a known const", name))
+            not_const_at(span, format!("'{}' is not a known const", name))
         }
     }
 }

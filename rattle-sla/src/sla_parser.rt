@@ -685,16 +685,28 @@ pub fn parse_array_len(st: &mut State) -> i64 {
                   if ocaml_list::mem(name.clone(), st.const_tparams.clone()) { {
                     advance( st); -1
                   } } else { if st.rattle_compat { {
-                    let evaluated =
-                      /* NOTE-RS: try/with -> catch_unwind, handler payload downcast shape verified in batch2 bodies pass; exception channel semantics still BEAR Q1 (catch_unwind cannot catch panic_any under --unproved) (OCaml line 380) */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        Some(
-                          (sla_const_eval::eval_const_name(&mut st.const_env, Vec::new(), sla_error::dummy_span(), name.clone())))
-                      })) { Ok(__v) => __v, Err(__e) => {
-                         match __e.downcast::<sla_const_eval::Const_error>() { Ok(__ce) => sla_error::error(__ce.0, __ce.1.clone()), Err(_) => None } } }
-                    ;
+                    // Batch26: [T; f()] const-fn call length, and
+                    // never eval an unregistered name (that
+                    // panicked Not_const at dummy 1:1); the
+                    // span is the length site's own.
+                    let is_call_len = peek(st, 1) == Symbol(L_paren);
+                    // Batch26: prescan slice parse has an empty
+                    // const_env; consume the length and use a
+                    // placeholder (main parse re-parses it).
+                    let evaluated = if (*const_prescan_depth.lock()) > 0 {
+                      if is_call_len { ignore(parse_expr(st)); }
+                      Some(VInt(0))
+                    } else if is_call_len {
+                      let e = parse_expr(st);
+                      try_const_eval(st, None, e)
+                    } else if st.const_env.consts.contains_key(&name) {
+                      let sp = span(st);
+                      Some(sla_const_eval::eval_const_name(
+                        &mut st.const_env, Vec::new(), sp, name.clone()))
+                    } else { None };
                     match evaluated {
                      Some (VInt (n)) => {
-                        advance( st);
+                        if !is_call_len { advance( st); }
                         check_len(st, name , ( (n))) },
                      _ => {
                         err( st
@@ -791,6 +803,61 @@ pub fn expect_gt(st: &mut State, what: impl Into<String>) { let what: String = w
       Generic_ty("Result".to_string(), vec![ ty, Prim( I32) ]) },
    _ => { ty },
 }
+}
+
+/* Batch26: plain fn pointer type [fn(A) -> B] (sq wall:
+   "expected a type, found 'fn'"), incl. [unsafe fn],
+   [extern "C" fn], [unsafe extern "C" fn], named params
+   and a trailing variadic [...].  Modelled as the closure
+   type, exactly like [dyn Fn(A) -> B] below: a fn item
+   coerces to it and calls go through the same indirect
+   path (let/struct-field/param/Vec/alias shapes verified).
+   The unsafe/extern/variadic qualifiers are recorded
+   nowhere -- calling convention is the frontend's own. */
+pub fn parse_fn_ptr_ty(sugar_ok: bool, st: &mut State) -> Ty {
+  ignore(accept_kw(st, "unsafe"));
+  if accept_kw(st, "extern") {
+    match kind(st) {
+      sla_lexer::Kind::String_lit(_) => { advance(st); },
+      _ => { () },
+    }
+  }
+  ignore(accept_kw(st, "unsafe"));
+  expect_kw(st, "fn");
+  expect_sym(st, L_paren, "'(' after fn in a fn pointer type");
+  let mut args: Vec<Ty> = Vec::new();
+  if !accept_sym(st, R_paren) {
+    loop {
+      if accept_sym(st, Ellipsis) {
+        expect_sym(st, R_paren, "')' after fn pointer variadic");
+        break;
+      }
+      // named parameter [x: T]: drop the name
+      match kind(st) {
+        sla_lexer::Kind::Ident(_) => {
+          let nxt = if st.pos + 1 < ocaml_array::length(&st.toks) {
+            st.toks[(st.pos + 1) as usize].kind.clone()
+          } else { Eof };
+          if nxt == Symbol(Colon) {
+            advance(st);
+            advance(st);
+          }
+        },
+        _ => { () },
+      }
+      args.push(parse_ty(sugar_ok, st));
+      if accept_sym(st, Comma) {
+        if accept_sym(st, R_paren) { break; }
+      } else {
+        expect_sym(st, R_paren, "')' after fn pointer argument types");
+        break;
+      }
+    }
+  }
+  let ret = if accept_sym(st, Arrow) {
+    parse_ty(sugar_ok, st)
+  } else { Prim(Void) };
+  Closure_ty(args, Box::new(ret))
 }
 
 /* NOTE-RS: signature of parse_ty_primary verified against call sites in batch2 (interface+bodies pass) (OCaml line 488) */ pub fn parse_ty_primary(sugar_ok: bool, st: &mut State) -> Ty {      
@@ -1026,6 +1093,8 @@ pub fn expect_gt(st: &mut State, what: impl Into<String>) { let what: String = w
              , (format!(
                 "bare '{}' without an element type is not in the sla async subset (write {}<T>)" , name.clone(), name.clone()))) },
 }) },
+   Keyword(__s) if (__s == "fn" || __s == "unsafe" || __s == "extern") => {
+      parse_fn_ptr_ty(sugar_ok, st) },
    Keyword(__s) if (__s == "dyn" || __s == "impl") => {
       /* BT: [dyn Trait] trait object, desugared to the
          generated fat-pointer struct [__BtDyn_<Trait>]
@@ -6468,6 +6537,10 @@ _ => {
                falling back to a runtime call would silently
                change the constant's meaning.  Other values
                keep the ordinary runtime form. */
+            if (*const_prescan_depth.lock()) > 0 {
+              value
+            } else {
+            crate::sla_error::set_span_pos(sp);
             match try_const_eval(st, ann.clone(), value.clone()) {
              Some (v) => {
                 st.const_locals = cons((name.clone(), v.clone()), st.const_locals.clone());
@@ -6480,7 +6553,8 @@ _ => {
                        "const '{}' calls a const fn but is not const-evaluable in the slabob subset"
                        , name)))
                 } else { value } },
-}
+            }
+            }
           } } else { value }
         ;
         vec![ sla_ast::Stmt { sdesc :
@@ -8713,6 +8787,16 @@ pub fn parse_const_decl(st: &mut State) -> Decl {
         sla_ast::ConstDecl { cname: cname.clone(), cty: cty.clone(), cvalue: cvalue.clone(), cspan: sp });
       let needs_materialise =
         sla_const_eval::mentions_const_fn(&st.const_env, cvalue.clone())
+        // Batch26: forward const reference ([const X = Y;]
+        // before [const Y]): registered by prescan and
+        // evaluable, but the lowering fold only knows
+        // earlier consts, so materialise the literal.
+        || (match cvalue.edesc.clone() {
+             ExprDesc::Ident(n) => {
+               st.const_env.consts.contains_key(&n)
+               && ocaml_list::assoc_opt(n, st.const_locals.clone()).is_none() },
+             _ => { false },
+           })
         ||
         match cty.clone() {
          Struct_ty(_) => { true },
@@ -8720,6 +8804,21 @@ pub fn parse_const_decl(st: &mut State) -> Decl {
          _ => { false },
 }
       ;
+      // Batch26: a prescan slice parse only registers the
+      // declaration; evaluating here panicked Not_const
+      // (uncatchable, position 1:1 from the slice EOF dummy)
+      // for any const calling a const fn / referencing a
+      // const, forward or backward, because the slice's own
+      // const_env is empty.  The main parse, with every
+      // const fn/const registered, evaluates it.
+      if (*const_prescan_depth.lock()) > 0
+        || matches!(cty.clone(), Closure_ty(_, _)) {
+        // Batch26: a const fn pointer ([const F: fn(..) =
+        // inc;]) is not const-evaluable as a value; keep
+        // the written fn-item form for lowering.
+        cvalue
+      } else {
+      crate::sla_error::set_span_pos(sp);
       match try_const_eval(st, Some(cty.clone()), cvalue.clone()) {
        Some (v) => {
           st.const_locals = cons((cname.clone(), v.clone()), st.const_locals.clone());
@@ -8733,10 +8832,41 @@ pub fn parse_const_decl(st: &mut State) -> Decl {
                  "const '{}' is not const-evaluable in the slabob subset"
                  , cname)))
           } else { cvalue } },
-}
+      }
+      }
     } } else { cvalue }
   ;
-  Const( sla_ast::ConstDecl { cname, cty, cvalue, cspan : sp })
+  // Batch26: [const F: fn(A) -> B = inc;] desugars to a
+  // wrapper fn F forwarding to inc (lowering rejects
+  // closure-typed consts); F as a value then coerces like
+  // any fn item.  Non-ident values keep the Const form
+  // and stay loud downstream.
+  match (cty.clone(), cvalue.edesc.clone()) {
+    (Closure_ty(args, ret), ExprDesc::Ident(target)) if st.rattle_compat => {
+      let params: Vec<sla_ast::Param> = args.iter().enumerate().map(|(i, ty)| {
+        let (pty, pref, pmut) = match ty.clone() {
+          Ref_ty(inner) => (*inner, true, false),
+          Mut_ref_ty(inner) => (*inner, true, true),
+          t => (t, false, false),
+        };
+        sla_ast::Param { pname: format!("__a{}", i), pty,
+          pborrow: false, pref, pmut, pstr: false }
+      }).collect();
+      let call_args: Vec<Expr> = (0..args.len()).map(|i| Expr {
+        edesc: ExprDesc::Ident(format!("__a{}", i)), espan: sp }).collect();
+      Func(sla_ast::FuncDecl {
+        fname: cname, ftparams: Vec::new(), params,
+        ret_ty: *ret, ret_borrow_origin: None,
+        body: sla_ast::Block { stmts: Vec::new(),
+          tail: Some(Box::new(Expr {
+            edesc: ExprDesc::Call(target, call_args), espan: sp })) },
+        is_extern: false, is_proto: false, is_variadic: false,
+        va_name: None, fcaps: None, ffails: None,
+        is_async: false, fpub: false, fno_mangle: false,
+        fspan: sp })
+    },
+    _ => Const(sla_ast::ConstDecl { cname, cty, cvalue, cspan: sp }),
+  }
 }
 
 /* After [extern]: an optional ABI string (["C"] and
@@ -12668,6 +12798,9 @@ pub fn register_const_items(seed: TypeSurface, path: Vec<String>, env: &mut sla_
   let compat_toks = ocaml_list::filter(
     |t: sla_lexer::Token| t.kind.clone() != Eof,
     sla_lexer::tokenize("@rattle_compat;"));
+  // Batch26: compat/EOF tokens carried dummy spans (1:1),
+  // so a panic inside a slice parse reported 1:1; they are
+  // stamped with the slice's own spans in the loop below.
   let slices = extract_const_items(toks);
   crate::sla_error::profile("register_const_items_extracted");
   // Batch24: per-slice parse_program profile points flooded
@@ -12684,10 +12817,15 @@ pub fn register_const_items(seed: TypeSurface, path: Vec<String>, env: &mut sla_
       crate::sla_error::set_span_pos(slice[0].span);
     }
     *const_prescan_depth.lock() += 1;
+    let first_span = if slice.is_empty() { sla_error::dummy_span() } else { slice[0].span };
+    let last_span = if slice.is_empty() { sla_error::dummy_span() } else { slice[slice.len() - 1].span };
+    let compat_toks = ocaml_list::map(
+      |t: sla_lexer::Token| sla_lexer::Token { span: first_span, ..t },
+      compat_toks.clone());
     let prog = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
       Some(parse_program(Some(seed.clone()), None, false, Vec::new(),
         append_list(append_list(compat_toks.clone(), slice.clone()),
-          vec![sla_lexer::Token { kind: Eof, lexeme: "".to_string(), span: sla_error::dummy_span() }])))
+          vec![sla_lexer::Token { kind: Eof, lexeme: "".to_string(), span: last_span }])))
     })) { Ok(__v) => __v, Err(__e) => { None } };
     *const_prescan_depth.lock() -= 1;
     match prog {
