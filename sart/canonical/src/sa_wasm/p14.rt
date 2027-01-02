@@ -1,0 +1,164 @@
+// glue family-http-client default host (new part: p12 full)
+use super::*;
+pub const GLUE_HTTP: &str = r#"  // family-http-client: SYNCHRONOUS face only (301's 12
+  // externs; v2/async/sse/ws are later families). Node:
+  // real sync send via curl spawnSync (node:child_process
+  // lazy import, --max-time 10, body cap 16MiB). Browser:
+  // no sync fetch exists, so send returns rc2 (interp
+  // transport-failure shape, disclosed); this face is NOT
+  // JSPI-suspending and needs no async entry. cap_net
+  // gate applies (sa_http_ prefix in contract_cap_mask):
+  // instantiate already threw without the grant. The
+  // default face handles no api key and injects no
+  // Authorization (or any) header; guest headers are the
+  // guest's own bytes and nothing secret is written into
+  // guest memory (only handles/status/body/out_len).
+  // Scheme is restricted to http/https so a guest URL
+  // cannot reach local files (file://) around cap_fs;
+  // header CR/LF is rejected rc2. Bad handle / method
+  // outside 1..9 / unknown-or-double free return rc2 and
+  // resp_status on a bad resp returns 0 (interp shape).
+  // Host overrides win; defaultHost:false disables.
+  const httpClients = new Map();
+  const httpReqs = new Map();
+  const httpResps = new Map();
+  const httpReaders = new Map();
+  let httpNextHandle = 0xd4000000;
+  let cpMod = null;
+  const needHttp = externImports.some((e) =>
+    e.name === "sa_http_client_req_send"
+    && typeof host[e.name] !== "function");
+  if (needHttp) {
+    try { cpMod = await import("node:child_process"); }
+    catch (e) { cpMod = null; }
+  }
+  const httpMethods = {1:"GET",2:"POST",3:"PUT",4:"DELETE",
+    5:"HEAD",6:"PATCH",7:"OPTIONS",8:"TRACE",9:"CONNECT"};
+  const httpWriteHandle = (out, h, what) => {
+    const [p] = range(out, 8, what);
+    new DataView(instanceRef.exports.memory.buffer)
+      .setBigUint64(p, BigInt(h), true);
+  };
+  const httpSendSync = (req) => {
+    if (!cpMod) return null;
+    if (!req.url.startsWith("http://")
+        && !req.url.startsWith("https://")) return null;
+    const args = ["-sS", "-i", "-X", httpMethods[req.method],
+      "--max-time", "10"];
+    for (const [k, v] of req.headers) {
+      if (/[\r\n]/.test(k) || /[\r\n]/.test(v)) return null;
+      args.push("-H", k + ": " + v);
+    }
+    if (req.body && req.body.length)
+      args.push("--data-binary", "@-");
+    args.push("--", req.url);
+    const r = cpMod.spawnSync("curl", args,
+      { input: req.body && req.body.length
+          ? Buffer.from(req.body) : undefined,
+        maxBuffer: 64 * 1024 * 1024 });
+    if (r.error || r.status !== 0) return null;
+    let raw = new Uint8Array(r.stdout);
+    for (;;) {
+      const head = new TextDecoder("latin1")
+        .decode(raw.slice(0, 4096));
+      const split = head.indexOf("\r\n\r\n");
+      if (split < 0) return null;
+      const status = parseInt(head.split(" ")[1], 10);
+      if (status >= 100 && status < 200) {
+        raw = raw.slice(split + 4); continue;
+      }
+      if (!(status >= 100 && status <= 599)) return null;
+      let body = raw.slice(split + 4);
+      if (body.length > 16 * 1024 * 1024)
+        body = body.slice(0, 16 * 1024 * 1024);
+      return { status, body };
+    }
+  };
+  if (options.defaultHost !== false)
+    Object.assign(libcDefaults, {
+    sa_http_client_new: (useTls, out) => {
+      const h = httpNextHandle++;
+      httpWriteHandle(out, h, "sa_http_client_new out");
+      httpClients.set(h, { useTls: Number(useTls) });
+      return 0;
+    },
+    sa_http_client_req_new: (client, method, url, urlLen, out) => {
+      const m = Number(method);
+      if (!httpClients.has(Number(client))
+          || !(m >= 1 && m <= 9)) return 2;
+      const u = jsReadStr(url, urlLen,
+        "sa_http_client_req_new url");
+      const h = httpNextHandle++;
+      httpWriteHandle(out, h, "sa_http_client_req_new out");
+      httpReqs.set(h, { method: m, url: u, headers: [],
+        body: null });
+      return 0;
+    },
+    sa_http_client_req_add_header: (req, k, kLen, v, vLen) => {
+      const r = httpReqs.get(Number(req));
+      if (!r) return 2;
+      r.headers.push([
+        jsReadStr(k, kLen, "sa_http_client_req_add_header key"),
+        jsReadStr(v, vLen, "sa_http_client_req_add_header val")]);
+      return 0;
+    },
+    sa_http_client_req_set_body: (req, body, bodyLen) => {
+      const r = httpReqs.get(Number(req));
+      if (!r) return 2;
+      const [p, n] = range(body, bodyLen,
+        "sa_http_client_req_set_body body");
+      r.body = memView().slice(p, p + n);
+      return 0;
+    },
+    sa_http_client_req_send: (req, out) => {
+      const r = httpReqs.get(Number(req));
+      if (!r) return 2;
+      range(out, 8, "sa_http_client_req_send out");
+      const resp = httpSendSync(r);
+      if (!resp) return 2;
+      const h = httpNextHandle++;
+      httpResps.set(h, resp);
+      httpWriteHandle(out, h, "sa_http_client_req_send out");
+      return 0;
+    },
+    sa_http_client_resp_status: (resp) => {
+      const r = httpResps.get(Number(resp));
+      return r ? r.status : 0;
+    },
+    sa_http_client_resp_body_reader: (resp, out) => {
+      const r = httpResps.get(Number(resp));
+      if (!r) return 2;
+      const h = httpNextHandle++;
+      httpWriteHandle(out, h,
+        "sa_http_client_resp_body_reader out");
+      httpReaders.set(h, { resp: r, pos: 0 });
+      return 0;
+    },
+    sa_http_client_resp_read_chunk: (reader, buf, cap, outLen) => {
+      const rd = httpReaders.get(Number(reader));
+      if (!rd) return 2;
+      const c = Number(cap);
+      if (!(c >= 0)) return 2;
+      const [ol] = range(outLen, 8,
+        "sa_http_client_resp_read_chunk out_len");
+      const n = Math.min(c, rd.resp.body.length - rd.pos);
+      if (n > 0) {
+        const [p] = range(buf, n,
+          "sa_http_client_resp_read_chunk buf");
+        memView().set(rd.resp.body.slice(rd.pos, rd.pos + n), p);
+        rd.pos += n;
+      }
+      new DataView(instanceRef.exports.memory.buffer)
+        .setBigUint64(ol, BigInt(Math.max(0, n)), true);
+      return 0;
+    },
+    sa_http_client_resp_free: (resp) =>
+      httpResps.delete(Number(resp)) ? 0 : 2,
+    sa_http_client_body_reader_free: (reader) =>
+      httpReaders.delete(Number(reader)) ? 0 : 2,
+    sa_http_client_req_free: (req) =>
+      httpReqs.delete(Number(req)) ? 0 : 2,
+    sa_http_client_free: (client) =>
+      httpClients.delete(Number(client)) ? 0 : 2,
+    });
+"#;
