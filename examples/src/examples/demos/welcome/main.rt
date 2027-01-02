@@ -128,7 +128,7 @@ pub fn softbox(root: i32, x: f64, y: f64, z: f64, r: f64, g: f64, b: f64) -> i32
     unsafe { pc_setLocalEulerAngles(light, 90.0, 0.0, 0.0); }
     unsafe { pc_setLocalScale(light, 0.5, 1.0, 2.0); }
     unsafe { pc_addChild(box_e, light); }
-    let glow: i32 = shape(box_e, 2, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.8, 1.0, 0.55);
+    let glow: i32 = shape(box_e, 2, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.35, 1.0, 1.6);
     unsafe { pc_set3(glow, 2, r, g, b); }
     unsafe { pc_set(glow, 7, 0.6); }
     unsafe { pc_set(glow, 10, 0.0); }
@@ -136,7 +136,6 @@ pub fn softbox(root: i32, x: f64, y: f64, z: f64, r: f64, g: f64, b: f64) -> i32
     return 0;
 }
 pub fn tick(dt_micros: i32) -> i32 {
-    orbit_tick();
     let mut dt: f64 = dt_micros as f64 * 0.000001;
     if dt > 0.0333333 { dt = 0.0333333; }
     let mut height: f64 = 0.0;
