@@ -4,6 +4,7 @@ use pc;
 pub static SCENE: Mutex<i32> = Mutex::new(0);
 pub static TIME: Mutex<f64> = Mutex::new(0.0);
 pub static ACTIVE: Mutex<i32> = Mutex::new(0);
+pub static SETUP: Mutex<i32> = Mutex::new(0);
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_app_root() };
     *SCENE.lock().unwrap() = unsafe { pc_new_Entity() };
@@ -17,9 +18,27 @@ pub fn tick(dt_micros: i32) -> i32 {
         *TIME.lock().unwrap() = 2.0;
         let n: i32 = unsafe { pc_camera_count(*SCENE.lock().unwrap()) };
         if n > 0 {
+            if *SETUP.lock().unwrap() == 0 {
+                *SETUP.lock().unwrap() = 1;
+                let mut i: i32 = 0;
+                while i < n {
+                    unsafe { pc_scene_camera_set(*SCENE.lock().unwrap(), i, 1, 4.0); }
+                    unsafe { pc_scene_camera_set(*SCENE.lock().unwrap(), i, 2, 0.01); }
+                    unsafe { pc_scene_camera_set(*SCENE.lock().unwrap(), i, 3, 500.0); }
+                    unsafe { pc_scene_camera_set(*SCENE.lock().unwrap(), i, 4, 0.0); }
+                    i = i + 1;
+                }
+                let ln: i32 = unsafe { pc_scene_light_count(*SCENE.lock().unwrap()) };
+                let mut j: i32 = 0;
+                while j < ln {
+                    unsafe { pc_scene_light_set(*SCENE.lock().unwrap(), j, 1.0); }
+                    j = j + 1;
+                }
+            }
+            unsafe { pc_scene_camera_set(*SCENE.lock().unwrap(), *ACTIVE.lock().unwrap(), 4, 0.0); }
             *ACTIVE.lock().unwrap() = *ACTIVE.lock().unwrap() + 1;
             if *ACTIVE.lock().unwrap() >= n { *ACTIVE.lock().unwrap() = 0; }
-            unsafe { pc_cycle_camera(*SCENE.lock().unwrap(), *ACTIVE.lock().unwrap()); }
+            unsafe { pc_scene_camera_set(*SCENE.lock().unwrap(), *ACTIVE.lock().unwrap(), 4, 1.0); }
         }
     }
     return 1;

@@ -107,17 +107,20 @@ export function createThinHost(pc, app) {
         const e = a.resource.instantiateRenderEntity();
         get(h).e.addChild(e);
         get(h).cameras = e.findComponents('camera');
-        for (const c of get(h).cameras) { c.aspectRatioMode = pc.ASPECT_AUTO; c.aperture = 4; c.shutter = 0.01; c.sensitivity = 500; c.enabled = false; }
-        for (const l of e.findComponents('light')) l.enabled = true;
-        if (get(h).cameras[0]) get(h).cameras[0].enabled = true;
+        get(h).lights = e.findComponents('light');
       });
       app.assets.load(asset);
       return 0n;
     },
-    pc_cycle_camera: ([h, idx]) => {
-      const cams = get(h).cameras || [];
-      cams.forEach((c, i) => c.enabled = i === i32(idx) % Math.max(cams.length, 1));
-      return BigInt(cams.length);
+    pc_scene_camera_set: ([h, idx, prop, v]) => {
+      const c = (get(h).cameras || [])[i32(idx)]; if (!c) return -5n;
+      c[['aspectRatioMode','aperture','shutter','sensitivity','enabled'][i32(prop)]] = f64(v);
+      return 0n;
+    },
+    pc_scene_light_count: ([h]) => BigInt((get(h).lights || []).length),
+    pc_scene_light_set: ([h, idx, v]) => {
+      const l = (get(h).lights || [])[i32(idx)]; if (!l) return -5n;
+      l.enabled = !!f64(v); return 0n;
     },
     pc_camera_count: ([h]) => BigInt((get(h).cameras || []).length),
     pc_load_obj: ([h, id, r, g, b]) => {

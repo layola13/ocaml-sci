@@ -5,6 +5,7 @@
 static mut SCENE: i32 = 0;
 static mut TIME: f64 = 0.0;
 static mut ACTIVE: i32 = 0;
+static mut SETUP: i32 = 0;
 fn init() -> i32 {
     let root: i32 = pc_app_root();
     SCENE = pc_new_Entity();
@@ -18,9 +19,27 @@ fn tick(dt_micros: i32) -> i32 {
         TIME = 2.0;
         let n: i32 = pc_camera_count(SCENE);
         if n > 0 {
+            if SETUP == 0 {
+                SETUP = 1;
+                let i: i32 = 0;
+                while i < n {
+                    pc_scene_camera_set(SCENE, i, 1, 4.0);
+                    pc_scene_camera_set(SCENE, i, 2, 0.01);
+                    pc_scene_camera_set(SCENE, i, 3, 500.0);
+                    pc_scene_camera_set(SCENE, i, 4, 0.0);
+                    i = i + 1;
+                }
+                let ln: i32 = pc_scene_light_count(SCENE);
+                let j: i32 = 0;
+                while j < ln {
+                    pc_scene_light_set(SCENE, j, 1.0);
+                    j = j + 1;
+                }
+            }
+            pc_scene_camera_set(SCENE, ACTIVE, 4, 0.0);
             ACTIVE = ACTIVE + 1;
             if ACTIVE >= n { ACTIVE = 0; }
-            pc_cycle_camera(SCENE, ACTIVE);
+            pc_scene_camera_set(SCENE, ACTIVE, 4, 1.0);
         }
     }
     return 1;
