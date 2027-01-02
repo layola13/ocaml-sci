@@ -374,6 +374,252 @@ fn ec_token_in(sorted: &Vec<String>, tok: &String) -> bool {
     false
 }
 
+// ruili-sart shrink2: definition-level closure. Each shard is
+// split into top-level chunks (function/typedef/global/proto-
+// type/preprocessor); a chunk is kept when a name it defines
+// is needed, or when it defines no sa_/SA_ name (includes,
+// conditionals, comments: always kept, pairing intact).
+// Chunk concatenation is the original shard text, so shrink
+// off stays byte-identical.
+fn ec_is_ident(c: u8) -> bool {
+    c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+        || (c >= 48 && c <= 57)
+}
+
+fn ec_split_chunks(text: &str) -> Vec<String> {
+    let b = text.as_bytes();
+    let mut chunks: Vec<String> = Vec::new();
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    let mut depth: i64 = 0;
+    // state: 0 code, 1 string, 2 char, 3 line comment,
+    // 4 block comment
+    let mut state: i64 = 0;
+    let mut esc = false;
+    while i < b.len() {
+        let c = b[i];
+        let nxt: u8 = if i + 1 < b.len() { b[i + 1] } else { 0 };
+        if state == 1 || state == 2 {
+            if esc { esc = false; }
+            else if c == 92 { esc = true; }
+            else if state == 1 && c == 34 { state = 0; }
+            else if state == 2 && c == 39 { state = 0; }
+            i += 1;
+        } else if state == 3 {
+            if c == 10 { state = 0; }
+            i += 1;
+        } else if state == 4 {
+            if c == 42 && nxt == 47 { state = 0; i += 2; }
+            else { i += 1; }
+        } else if c == 34 { state = 1; i += 1; }
+        else if c == 39 { state = 2; i += 1; }
+        else if c == 47 && nxt == 47 { state = 3; i += 2; }
+        else if c == 47 && nxt == 42 { state = 4; i += 2; }
+        else if depth == 0 && c == 35
+            && (i == start || b[i - 1] == 10) {
+            // Preprocessor line: own chunk (backslash
+            // continuations included).
+            if i > start {
+                chunks.push(String::from(&text[start..i]));
+            }
+            let mut j = i;
+            while j < b.len() {
+                if b[j] == 10 && (j == 0 || b[j - 1] != 92) {
+                    j += 1;
+                    break;
+                }
+                j += 1;
+            }
+            chunks.push(String::from(&text[i..j]));
+            start = j;
+            i = j;
+        } else if c == 123 { depth += 1; i += 1; }
+        else if c == 125 {
+            depth -= 1;
+            i += 1;
+            if depth == 0 {
+                // Typedef tail: } name; (name may be on the
+                // next line). } name = / } name[ continues
+                // the declaration, do not cut yet.
+                let mut j = i;
+                while j < b.len()
+                    && (b[j] == 32 || b[j] == 9 || b[j] == 10) {
+                    j += 1;
+                }
+                let mut cut = i;
+                if j < b.len() && b[j] == 59 {
+                    cut = j + 1;
+                } else if j < b.len()
+                    && (b[j] == 95 || (b[j] >= 65 && b[j] <= 90)
+                        || (b[j] >= 97 && b[j] <= 122)) {
+                    let mut k = j;
+                    while k < b.len() && ec_is_ident(b[k]) {
+                        k += 1;
+                    }
+                    let mut m = k;
+                    while m < b.len() && (b[m] == 32 || b[m] == 9) {
+                        m += 1;
+                    }
+                    if m < b.len() && b[m] == 59 {
+                        cut = m + 1;
+                    } else if m < b.len()
+                        && (b[m] == 61 || b[m] == 91) {
+                        cut = 0; // declaration continues
+                    }
+                }
+                if cut > 0 {
+                    if cut < b.len() && b[cut] == 10 {
+                        cut += 1;
+                    }
+                    chunks.push(String::from(&text[start..cut]));
+                    start = cut;
+                    i = cut;
+                }
+            }
+        } else if c == 59 && depth == 0 {
+            let mut cut = i + 1;
+            if cut < b.len() && b[cut] == 10 { cut += 1; }
+            chunks.push(String::from(&text[start..cut]));
+            start = cut;
+            i = cut;
+        } else { i += 1; }
+    }
+    if start < b.len() {
+        chunks.push(String::from(&text[start..]));
+    }
+    chunks
+}
+
+// Blank out comments and string/char contents (length
+// preserving) so header analysis sees only code.
+fn ec_clean(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    let mut state: i64 = 0;
+    let mut esc = false;
+    while i < b.len() {
+        let c = b[i];
+        let nxt: u8 = if i + 1 < b.len() { b[i + 1] } else { 0 };
+        if state == 1 || state == 2 {
+            out.push(if c == 10 { 10 } else { 32 });
+            if esc { esc = false; }
+            else if c == 92 { esc = true; }
+            else if state == 1 && c == 34 { state = 0; }
+            else if state == 2 && c == 39 { state = 0; }
+            i += 1;
+        } else if state == 3 {
+            out.push(if c == 10 { 10 } else { 32 });
+            if c == 10 { state = 0; }
+            i += 1;
+        } else if state == 4 {
+            out.push(if c == 10 { 10 } else { 32 });
+            if c == 42 && nxt == 47 {
+                out.push(32);
+                state = 0;
+                i += 2;
+            } else { i += 1; }
+        } else if c == 34 { state = 1; out.push(32); i += 1; }
+        else if c == 39 { state = 2; out.push(32); i += 1; }
+        else if c == 47 && nxt == 47 {
+            state = 3; out.push(32); i += 1;
+        } else if c == 47 && nxt == 42 {
+            state = 4; out.push(32); i += 1;
+        } else { out.push(c); i += 1; }
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
+fn ec_last_sa_token(text: &str) -> String {
+    let mut toks: Vec<String> = Vec::new();
+    ec_tokens(text, &mut toks);
+    if toks.is_empty() { String::new() }
+    else { toks[toks.len() - 1].clone() }
+}
+
+fn ec_find_byte(b: &[u8], want: u8) -> i64 {
+    let mut i: usize = 0;
+    while i < b.len() {
+        if b[i] == want { return i as i64; }
+        i += 1;
+    }
+    -1
+}
+
+// Names a chunk defines, sa_/SA_ namespace only. Empty means
+// always keep.
+fn ec_chunk_defs(chunk: &str) -> Vec<String> {
+    let clean = ec_clean(chunk);
+    let b = clean.as_bytes();
+    let mut defs: Vec<String> = Vec::new();
+    // #define SA_X ...
+    let mut i: usize = 0;
+    while i < b.len() && (b[i] == 32 || b[i] == 9 || b[i] == 10) {
+        i += 1;
+    }
+    if i < b.len() && b[i] == 35 {
+        let rest = &clean[i..];
+        if rest.starts_with("#define") {
+            let name = ec_last_sa_token(
+                &rest[..rest.len().min(64)]);
+            // first token after define, not last: rescan
+            let mut toks: Vec<String> = Vec::new();
+            ec_tokens(&rest[..rest.len().min(64)], &mut toks);
+            if !toks.is_empty() { defs.push(toks[0].clone()); }
+            let _ = name;
+        }
+        return defs;
+    }
+    // struct/enum/union tag
+    let mut tags: Vec<String> = Vec::new();
+    ec_tokens(&clean, &mut tags);
+    // typedef tail name: token after last }
+    let mut last_brace: i64 = -1;
+    let mut j: usize = 0;
+    while j < b.len() {
+        if b[j] == 125 { last_brace = j as i64; }
+        j += 1;
+    }
+    if clean.contains("typedef") && last_brace >= 0 {
+        let tail = &clean[(last_brace as usize + 1)..];
+        let mut toks: Vec<String> = Vec::new();
+        ec_tokens(tail, &mut toks);
+        if !toks.is_empty() { defs.push(toks[0].clone()); }
+    }
+    let paren = ec_find_byte(b, 40);
+    let eq = ec_find_byte(b, 61);
+    let brace = ec_find_byte(b, 123);
+    let semi = ec_find_byte(b, 59);
+    let brack = ec_find_byte(b, 91);
+    let mut name = String::new();
+    if paren >= 0 && (eq < 0 || paren < eq)
+        && (brace < 0 || paren < brace) {
+        // function definition or prototype; function-pointer
+        // typedef/var has the name inside (*name)
+        name = ec_last_sa_token(&clean[..(paren as usize)]);
+        if name.is_empty() && paren as usize + 2 < b.len() {
+            let inner = &clean[(paren as usize)..];
+            let close = ec_find_byte(inner.as_bytes(), 41);
+            if close > 0 {
+                name = ec_last_sa_token(
+                    &inner[..(close as usize)]);
+            }
+        }
+    } else if eq >= 0 {
+        let mut end = eq as usize;
+        if brack >= 0 && brack < eq { end = brack as usize; }
+        name = ec_last_sa_token(&clean[..end]);
+    } else if semi >= 0 {
+        let mut end = semi as usize;
+        if brack >= 0 && brack < semi { end = brack as usize; }
+        name = ec_last_sa_token(&clean[..end]);
+    }
+    if !name.is_empty() && !defs.contains(&name) {
+        defs.push(name);
+    }
+    defs
+}
+
 pub fn ec_emit_module(m: &syntax::Module, shrink: bool)
     -> Result<String, String> {
     let mut out = String::from(EC_PRELUDE);
@@ -523,17 +769,30 @@ pub fn ec_emit_module(m: &syntax::Module, shrink: bool)
             rest.push_str(sa_base::__INTERN_2402);
         }
     }
-    // Assemble head + kept shards + rest. shrink off keeps all
-    // shards in original order (byte-identical to pre-shrink).
-    let mut keep: Vec<bool> = Vec::new();
+    // Assemble head + kept definition chunks + rest.
+    // shrink off keeps every chunk in original order
+    // (byte-identical to pre-shrink: chunk concatenation is
+    // the shard text). shrink on: definition-level closure.
+    let mut chunks: Vec<String> = Vec::new();
     let mut si: usize = 0;
-    while si < shards.len() { keep.push(!shrink); si += 1; }
+    while si < shards.len() {
+        let parts = ec_split_chunks(&shards[si]);
+        let mut pi: usize = 0;
+        while pi < parts.len() {
+            chunks.push(parts[pi].clone());
+            pi += 1;
+        }
+        si += 1;
+    }
+    let mut keep: Vec<bool> = Vec::new();
+    let mut ci: usize = 0;
+    while ci < chunks.len() { keep.push(!shrink); ci += 1; }
     if shrink {
         // Seed from rest only, minus head (prelude) tokens:
         // prelude helpers are always emitted and shards merely
         // reference them; seeding with them cascades to all
-        // shards (measured). Shard tokens merged in closure
-        // likewise exclude head tokens.
+        // shards (measured in shrink1). Chunk tokens merged
+        // in closure likewise exclude head tokens.
         let mut head_toks: Vec<String> = Vec::new();
         ec_tokens(&out, &mut head_toks);
         let head_toks = ec_sorted_unique(head_toks);
@@ -548,52 +807,79 @@ pub fn ec_emit_module(m: &syntax::Module, shrink: bool)
             }
             qi += 1;
         }
-        let mut shard_tokens: Vec<Vec<String>> = Vec::new();
-        si = 0;
-        while si < shards.len() {
+        let mut chunk_defs: Vec<Vec<String>> = Vec::new();
+        let mut chunk_tokens: Vec<Vec<String>> = Vec::new();
+        ci = 0;
+        while ci < chunks.len() {
+            chunk_defs.push(ec_chunk_defs(&chunks[ci]));
             let mut toks: Vec<String> = Vec::new();
-            ec_tokens(&shards[si], &mut toks);
-            shard_tokens.push(ec_sorted_unique(toks));
-            si += 1;
+            ec_tokens(&chunks[ci], &mut toks);
+            chunk_tokens.push(ec_sorted_unique(toks));
+            ci += 1;
+        }
+        // Nameless chunks always keep; code-bearing ones
+        // (brace/semicolon) seed their references, pure
+        // comment/preprocessor chunks do not.
+        ci = 0;
+        while ci < chunks.len() {
+            if chunk_defs[ci].is_empty() {
+                keep[ci] = true;
+                let clean = ec_clean(&chunks[ci]);
+                if clean.contains("{") || clean.contains(";") {
+                    let mut merged = needed.clone();
+                    let mut tj: usize = 0;
+                    while tj < chunk_tokens[ci].len() {
+                        if !ec_token_in(&head_toks,
+                            &chunk_tokens[ci][tj]) {
+                            merged.push(
+                                chunk_tokens[ci][tj].clone());
+                        }
+                        tj += 1;
+                    }
+                    needed = ec_sorted_unique(merged);
+                }
+            }
+            ci += 1;
         }
         let mut changed = true;
         while changed {
             changed = false;
-            si = 0;
-            while si < shards.len() {
-                if !keep[si] {
+            ci = 0;
+            while ci < chunks.len() {
+                if !keep[ci] {
                     let mut hit = false;
-                    let mut ti: usize = 0;
-                    while ti < shard_tokens[si].len() && !hit {
-                        if ec_token_in(&needed, &shard_tokens[si][ti]) {
+                    let mut di: usize = 0;
+                    while di < chunk_defs[ci].len() && !hit {
+                        if ec_token_in(&needed,
+                            &chunk_defs[ci][di]) {
                             hit = true;
                         }
-                        ti += 1;
+                        di += 1;
                     }
                     if hit {
-                        keep[si] = true;
+                        keep[ci] = true;
                         changed = true;
                         let mut merged = needed.clone();
                         let mut tj: usize = 0;
-                        while tj < shard_tokens[si].len() {
+                        while tj < chunk_tokens[ci].len() {
                             if !ec_token_in(&head_toks,
-                                &shard_tokens[si][tj]) {
+                                &chunk_tokens[ci][tj]) {
                                 merged.push(
-                                    shard_tokens[si][tj].clone());
+                                    chunk_tokens[ci][tj].clone());
                             }
                             tj += 1;
                         }
                         needed = ec_sorted_unique(merged);
                     }
                 }
-                si += 1;
+                ci += 1;
             }
         }
     }
-    si = 0;
-    while si < shards.len() {
-        if keep[si] { out.push_str(&shards[si]); }
-        si += 1;
+    ci = 0;
+    while ci < chunks.len() {
+        if keep[ci] { out.push_str(&chunks[ci]); }
+        ci += 1;
     }
     out.push_str(&rest);
     Ok(out)
