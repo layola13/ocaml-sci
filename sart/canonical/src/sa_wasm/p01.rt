@@ -378,6 +378,28 @@ use std::collections::HashMap;
         pub roots: HashMap<String, bool>,
         // emit-width: source prim width per reg (0=unknown)
         pub reg_bits: HashMap<String, i64>,
+        // emit-unsigned: lhs unsignedness per reg; join
+        // merge is OR (unsigned wins, never default signed)
+        pub reg_unsigned: HashMap<String, bool>,
+    }
+
+    pub fn prim_unsigned(ty: PrimType) -> bool {
+        match ty {
+            PrimType::U8 | PrimType::U16 | PrimType::U32
+            | PrimType::U64 => true,
+            _ => false,
+        }
+    }
+
+    pub fn src_unsigned(f: &Fctx, a: &Value) -> bool {
+        match a {
+            Value::Reg(n__id) => {
+                let n = sa_base::syntax::name_str(*n__id);
+                match f.reg_unsigned.get(n) {
+                    Some(&u) => u, None => false }
+            }
+            _ => false,
+        }
     }
 
     pub fn reg_type(f: &Fctx, name: &str) -> u8 {
@@ -567,6 +589,8 @@ use std::collections::HashMap;
                    set_dst(f, out, dst, TY_I64); }
         }
         f.reg_bits.insert(String::from(dst), prim_type_bits(ty));
+        f.reg_unsigned.insert(String::from(dst),
+                              prim_unsigned(ty));
     }
 
     pub fn emit_store(ctx: &Ctx, f: &mut Fctx, out: &mut Vec<u8>,
@@ -614,12 +638,18 @@ use std::collections::HashMap;
             OpKind::Op_neg => {
                 out.push(0x42); sleb(out, 0);
                 emit_value(ctx, f, out, a, TY_I64);
-                out.push(0x7d); set_dst(f, out, dst, TY_I64);
+                out.push(0x7d);
+                f.reg_unsigned.insert(String::from(dst),
+                                      src_unsigned(f, a));
+                set_dst(f, out, dst, TY_I64);
             }
             OpKind::Op_not => {
                 emit_value(ctx, f, out, a, TY_I64);
                 out.push(0x42); sleb(out, -1);
-                out.push(0x73); set_dst(f, out, dst, TY_I64);
+                out.push(0x73);
+                f.reg_unsigned.insert(String::from(dst),
+                                      src_unsigned(f, a));
+                set_dst(f, out, dst, TY_I64);
             }
             OpKind::Op_fneg => {
                 emit_value(ctx, f, out, a, TY_F64);
@@ -668,6 +698,11 @@ use std::collections::HashMap;
                     out.push(0x83);
                 }
                 f.reg_bits.insert(String::from(dst), bits);
+                f.reg_unsigned.insert(String::from(dst),
+                    match target_ty {
+                        Some(t) => prim_unsigned(t),
+                        None => src_unsigned(f, a),
+                    });
                 set_dst(f, out, dst, TY_I64);
             }
             OpKind::Op_sitofp => {
@@ -762,6 +797,8 @@ use std::collections::HashMap;
                             }
                         }
                         f.reg_bits.insert(String::from(dst), bits);
+                        f.reg_unsigned.insert(String::from(dst),
+                                              prim_unsigned(tt));
                         set_dst(f, out, dst, TY_I64);
                     }
                     None => {
@@ -796,7 +833,18 @@ use std::collections::HashMap;
                              target_ty);
             }
             _ => {
+                // emit-unsigned: alias ops follow lhs
+                // signedness (interp eval_op lhs_ty rule)
+                let lhs_unsigned = src_unsigned(f, a);
+                let lhs_bits = src_bits(f, a);
                 emit_value(ctx, f, out, a, want);
+                if (op == OpKind::Op_lshr
+                    || (op == OpKind::Op_shr && lhs_unsigned))
+                    && lhs_bits > 0 && lhs_bits < 64 {
+                    out.push(0x42);
+                    sleb(out, (1i64 << lhs_bits) - 1);
+                    out.push(0x83); // mask to lhs width
+                }
                 match b {
                     Some(bv) => emit_value(ctx, f, out, bv, want),
                     None => {
@@ -812,22 +860,36 @@ use std::collections::HashMap;
                     OpKind::Op_urem => 0x82, OpKind::Op_and => 0x83,
                     OpKind::Op_or => 0x84, OpKind::Op_xor => 0x85,
                     OpKind::Op_shl => 0x86, OpKind::Op_ashr => 0x87,
-                    OpKind::Op_lshr | OpKind::Op_shr => 0x88,
-                    OpKind::Op_div => 0x7f, OpKind::Op_rem => 0x81,
+                    OpKind::Op_lshr => 0x88,
+                    OpKind::Op_shr => if lhs_unsigned { 0x88 }
+                        else { 0x87 },
+                    OpKind::Op_div => if lhs_unsigned { 0x80 }
+                        else { 0x7f },
+                    OpKind::Op_rem => if lhs_unsigned { 0x82 }
+                        else { 0x81 },
                     OpKind::Op_fadd => 0xa0, OpKind::Op_fsub => 0xa1,
                     OpKind::Op_fmul => 0xa2, OpKind::Op_fdiv => 0xa3,
                     _ => 0,
                 };
                 if opcode != 0 {
                     out.push(opcode);
+                    f.reg_unsigned.insert(String::from(dst),
+                        if is_float { false }
+                        else { lhs_unsigned });
+                    f.reg_bits.insert(String::from(dst),
+                        if is_float { 64 } else { 64 });
                     set_dst(f, out, dst, want);
                 } else {
                     // comparisons: i64/f64 cmp -> i32 -> i64
                     let cmp: u8 = match op {
                         OpKind::Op_eq => 0x51, OpKind::Op_ne => 0x52,
-                        OpKind::Op_slt | OpKind::Op_lt => 0x53,
+                        OpKind::Op_slt => 0x53,
+                        OpKind::Op_lt => if lhs_unsigned { 0x54 }
+                            else { 0x53 },
                         OpKind::Op_ult => 0x54,
-                        OpKind::Op_sgt | OpKind::Op_gt => 0x55,
+                        OpKind::Op_sgt => 0x55,
+                        OpKind::Op_gt => if lhs_unsigned { 0x56 }
+                            else { 0x55 },
                         OpKind::Op_ugt => 0x56,
                         OpKind::Op_sle => 0x57, OpKind::Op_ule => 0x58,
                         OpKind::Op_sge => 0x59, OpKind::Op_uge => 0x5a,
@@ -848,6 +910,9 @@ use std::collections::HashMap;
                         out.push(cmp);
                         out.push(0xad);
                     }
+                    f.reg_unsigned.insert(String::from(dst),
+                                          false);
+                    f.reg_bits.insert(String::from(dst), 1);
                     set_dst(f, out, dst, TY_I64);
                 }
             }
