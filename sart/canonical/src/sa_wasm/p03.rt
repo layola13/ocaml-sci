@@ -523,6 +523,21 @@ use std::collections::HashMap;
             fi += 1;
         }
         g.push_str("];\n");
+        // family-kit-pc: pcHostExterns = pc_* imports the
+        // caller must supply (Kit shape, no default face).
+        g.push_str("export const pcHostExterns = [");
+        let mut fp = true;
+        let mut pi2: usize = 0;
+        while pi2 < ctx.imports.len() {
+            let n = &ctx.imports[pi2];
+            if n.starts_with("pc_") {
+                if !fp { g.push(','); }
+                fp = false;
+                g.push_str(&format!("\"{}\"", js_escape(n)));
+            }
+            pi2 += 1;
+        }
+        g.push_str("];\n");
         if ctx.threaded {
             // S2: single glue carries no threaded line
             g.push_str("export const threaded = true;\n");

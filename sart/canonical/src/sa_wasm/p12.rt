@@ -313,6 +313,21 @@ pub const GLUE_TAIL: &str = r#"  const imports = {};
     let fn = typeof host[ext.name] === "function"
       ? host[ext.name]
       : (libcDefaults[ext.name] ?? sysDefaults[ext.name]);
+    // family-kit-pc: caller pc_* host fns are Kit shape
+    // ([BigInt...]) => BigInt; f64 params arrive as i64
+    // bits, i32 params widen to BigInt here, the i32
+    // result narrows back. BigInt stays glue-internal.
+    // No default pc face: missing pc host throws below.
+    if (typeof host[ext.name] === "function"
+        && ext.name.startsWith("pc_")) {
+      const kitFn = host[ext.name];
+      fn = (...args) => {
+        const r = kitFn(args.map(a =>
+          typeof a === "bigint" ? a : BigInt(a)));
+        return Number(BigInt.asIntN(32,
+          typeof r === "bigint" ? r : BigInt(r)));
+      };
+    }
     if (typeof host[ext.name] !== "function"
         && typeof fn === "function"
         && (ext.result === "i32" || ext.result === "i64")) {
