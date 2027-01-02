@@ -1,0 +1,197 @@
+// glue family-fetch transport (new part: p12/p14/p15 full).
+// BEAR nine rulings, fetch cut: need_fetch-gated splice
+// (p03 splices GLUE_FETCH only when the program imports
+// a sa_fetch_* face; no import, glue bytes unchanged).
+// Single-form first: the threaded form splices no fetch
+// face and refuses options.fetchTransport loudly
+// (p11 prelude), disclosed. Coexists with the p14
+// sa_http_client_* synchronous 12-face surface, which
+// is untouched (differential 301 exact rides on it).
+use super::*;
+pub const GLUE_FETCH: &str = r#"  // family-fetch: fetch transport externs (real-turn
+  // shape, ported from the OCaml sa-wasm line). The
+  // transport connects straight to host fetch, bypassing
+  // any subprocess (no spawn/fork in browser). Faces
+  // (cap_net via the sa_fetch_ net prefix):
+  //   sa_fetch_start(url,url_len,body,body_len)->i64
+  //     handle > 0; POST body (request JSON) to url.
+  //   sa_fetch_read(h,buf,cap)->i64  bytes read, 0=EOF;
+  //     async: parks on the fetch reader chunk (wrap via
+  //     options.jspi, promising entry; coupling validated
+  //     at instantiate by saJspiPlan).
+  //   sa_fetch_close(h)->i64  0 ok; aborts the fetch.
+  //   sa_fetch_status(h)->i64 success http_status.
+  // JS-side sa_fetch_start takes a 5th headers object
+  // (adapter-parsed blob) merged under the host apiKey;
+  // api.fetchTransport() exposes the transport object
+  // under the four canonical names. Host side is
+  // options.fetchTransport {apiKey, headers, fetchImpl,
+  // proxyBase}: apiKey is injected host-side as an
+  // Authorization header, never enters guest memory and
+  // cannot be read back by the program. proxyBase
+  // (host-proxy mode) rewrites the guest URL origin to
+  // the proxy keeping only path+query and drops every
+  // authorization header (the proxy injects the key
+  // host-side). Headers merge later-wins case-
+  // insensitively: defaults < guest < host < apiKey, so
+  // a guest authorization never overrides the host key;
+  // bad header name/value or non-object headers throw
+  // SA_FETCH_BAD_HEADERS. Every failure throws loudly
+  // with .code (SA_FETCH_FAILED CORS/network/read,
+  // SA_FETCH_HTTP non-2xx with .status,
+  // SA_FETCH_BAD_HANDLE, SA_FETCH_UNAVAILABLE no fetch,
+  // SA_FETCH_BAD_HEADERS, SA_FETCH_BAD_PROXY), never a
+  // fake empty stream; the p12 wrapper passes code/
+  // status through. fetchImpl is injectable for mock
+  // fixtures; default is global fetch. Handle table is
+  // per-instance, its own namespace (not the p14
+  // http-client synthetic ids). Host overrides win;
+  // defaultHost:false disables registration (missing
+  // face loud at instantiate).
+  const saFetchTransport = (() => {
+    const handles = new Map();
+    let nextFetchHandle = 1;
+    let lastError = null;
+    const fail = (code, msg, extra) => {
+      const e = new Error("sa-wasm: fetch transport " + msg);
+      e.code = code; if (extra) Object.assign(e, extra);
+      lastError = e.message; return e;
+    };
+    const mergeHeaders = (t, guestHeaders) => {
+      const byName = new Map();
+      const put = (k, v) => {
+        if (typeof k !== "string"
+            || !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(k)
+            || typeof v !== "string" || /[\r\n\0]/.test(v))
+          throw fail("SA_FETCH_BAD_HEADERS",
+            "bad header " + JSON.stringify(String(k)));
+        byName.set(k.toLowerCase(), [k.toLowerCase(), v]);
+      };
+      put("content-type", "application/json");
+      put("accept", "text/event-stream");
+      for (const src of [guestHeaders, t.headers]) {
+        if (src === undefined || src === null) continue;
+        if (typeof src !== "object" || Array.isArray(src))
+          throw fail("SA_FETCH_BAD_HEADERS",
+            "headers must be a plain object");
+        for (const [k, v] of Object.entries(src))
+          put(k, typeof v === "number" ? String(v) : v);
+      }
+      if (t.apiKey) put("authorization", "Bearer " + t.apiKey);
+      // Host-proxy mode: the proxy injects the key
+      // host-side, so no authorization header leaves the
+      // glue at all -- a guest-supplied one is dropped,
+      // never forwarded.
+      if (t.proxyBase) byName.delete("authorization");
+      return [...byName.values()];
+    };
+    const start = async (url, body, guestHeaders) => {
+      const t = options.fetchTransport || {};
+      const impl = t.fetchImpl
+        || (typeof fetch === "function" ? fetch : null);
+      if (!impl) throw fail("SA_FETCH_UNAVAILABLE",
+        "unavailable (no fetch); supply "
+        + "options.fetchTransport.fetchImpl");
+      const headers = mergeHeaders(t, guestHeaders);
+      // Host-proxy rewrite: guest URL keeps only
+      // path+query, origin becomes proxyBase (the host
+      // proxy rewrites to the real upstream and injects
+      // Authorization; CORS is the proxy's, not the
+      // page's). Malformed proxyBase/guest URL or a
+      // non-http(s) proxy fails loudly.
+      let target = url;
+      if (t.proxyBase) {
+        let guest, proxy;
+        try { guest = new URL(url); proxy = new URL(t.proxyBase); }
+        catch (e) { throw fail("SA_FETCH_BAD_PROXY",
+          "bad proxyBase/guest url: " + t.proxyBase
+          + " / " + url); }
+        if (proxy.protocol !== "http:"
+            && proxy.protocol !== "https:")
+          throw fail("SA_FETCH_BAD_PROXY",
+            "proxyBase must be http(s): " + t.proxyBase);
+        target = proxy.origin
+          + proxy.pathname.replace(/\/+$/, "")
+          + guest.pathname + guest.search;
+      }
+      const ctl = typeof AbortController === "function"
+        ? new AbortController() : null;
+      let resp;
+      try {
+        resp = await impl(target, { method: "POST", headers,
+          body, signal: ctl ? ctl.signal : undefined });
+      } catch (e) {
+        throw fail("SA_FETCH_FAILED",
+          "failed for " + target + " (CORS or network): "
+          + (e && e.message ? e.message : String(e)));
+      }
+      if (!resp.ok) throw fail("SA_FETCH_HTTP",
+        "HTTP " + resp.status + " for " + target,
+        { status: resp.status });
+      const h = nextFetchHandle++;
+      handles.set(h, { resp, ctl, status: resp.status,
+        reader: resp.body && resp.body.getReader
+          ? resp.body.getReader() : null,
+        buf: new Uint8Array(0), done: false });
+      return BigInt(h);
+    };
+    const read = async (h, buf, cap) => {
+      const entry = handles.get(Number(h));
+      if (!entry) throw fail("SA_FETCH_BAD_HANDLE",
+        "bad handle " + h);
+      const want = Number(cap);
+      if (want <= 0) return 0n;
+      while (entry.buf.length === 0 && !entry.done) {
+        if (!entry.reader) {
+          entry.buf = new Uint8Array(
+            await entry.resp.arrayBuffer());
+          entry.done = true; break;
+        }
+        let chunk;
+        try { chunk = await entry.reader.read(); }
+        catch (e) {
+          throw fail("SA_FETCH_FAILED",
+            "read failed (CORS or network): "
+            + (e && e.message ? e.message : String(e)));
+        }
+        if (chunk.done) entry.done = true;
+        else if (chunk.value && chunk.value.length)
+          entry.buf = chunk.value;
+      }
+      const n = Math.min(want, entry.buf.length);
+      if (n > 0) {
+        memBytes(buf, n).set(entry.buf.slice(0, n));
+        entry.buf = entry.buf.slice(n);
+      }
+      return BigInt(n);
+    };
+    const close = (h) => {
+      const entry = handles.get(Number(h));
+      if (!entry) throw fail("SA_FETCH_BAD_HANDLE",
+        "bad handle " + h);
+      handles.delete(Number(h));
+      if (entry.ctl) try { entry.ctl.abort(); } catch (e) {}
+      if (entry.reader) try {
+        const p = entry.reader.cancel();
+        if (p && p.catch) p.catch(() => {});
+      } catch (e) {}
+      return 0n;
+    };
+    const status = (h) => {
+      const entry = handles.get(Number(h));
+      if (!entry) throw fail("SA_FETCH_BAD_HANDLE",
+        "bad handle " + h);
+      return BigInt(entry.status);
+    };
+    return {
+      sa_fetch_start: (urlPtr, urlLen, bodyPtr, bodyLen,
+          headers) => start(memPath(urlPtr, urlLen),
+            memBytes(bodyPtr, bodyLen).slice(), headers),
+      sa_fetch_read: (h, buf, cap) => read(h, buf, cap),
+      sa_fetch_close: (h) => close(h),
+      sa_fetch_status: (h) => status(h),
+    };
+  })();
+  if (options.defaultHost !== false)
+    Object.assign(libcDefaults, saFetchTransport);
+"#;
