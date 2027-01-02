@@ -79,11 +79,12 @@ use std::collections::HashMap;
                 }
                 di += 1;
             }
-            let resolved: Option<(Vec<u8>, Vec<u8>, bool)> =
+            let resolved: Option<(Vec<u8>, Vec<u8>, bool,
+                                  bool)> =
                 match &carried {
                     Some(cs) => {
                         match parse_carried(ctx, cs) {
-                            Some((p, r, fall)) => {
+                            Some((p, r, fall, uns)) => {
                                 if p.len() != nargs {
                                     ctx.err = format!(
                                         "emit_wasm: call_indirect carried_sig arity {} <> call arity {}",
@@ -110,7 +111,7 @@ use std::collections::HashMap;
                                         return false;
                                     }
                                 }
-                                Some((p, r, fall))
+                                Some((p, r, fall, uns))
                             }
                             None => return false,
                         }
@@ -288,7 +289,8 @@ use std::collections::HashMap;
                             (taken_cands, 1),
                             (cands.clone(), 1),
                         ];
-                        let mut pick: Option<(Vec<u8>, Vec<u8>)> =
+                        let mut pick: Option<(Vec<u8>, Vec<u8>,
+                                              Vec<i64>)> =
                             None;
                         let mut li: usize = 0;
                         while li < ladders.len() && pick.is_none() {
@@ -296,14 +298,43 @@ use std::collections::HashMap;
                                 ctx, m, &ladders[li].0, &hints,
                                 has_dst, ladders[li].1);
                             if keys.len() == 1 {
-                                pick = Some(keys[0].clone());
+                                pick = Some((keys[0].0.clone(),
+                                             keys[0].1.clone(),
+                                             ladders[li].0
+                                                 .clone()));
                             }
                             li += 1;
                         }
                         match pick {
-                            Some((p, r)) => {
+                            Some((p, r, pool)) => {
                                 let fall = r.len() == 2;
-                                Some((p, r, fall))
+                                // sort_probe: return
+                                // signedness from pool sigs
+                                // matching the chosen key;
+                                // all-U32 unsigned, mixed
+                                // i32+u32 signed default
+                                // (disclosed, BEAR ruling)
+                                let mut any_u32 = false;
+                                let mut any_other = false;
+                                let mut ci2: usize = 0;
+                                while ci2 < pool.len() {
+                                    let cs2 = &m.sigs
+                                        [pool[ci2] as usize];
+                                    let (cp, cr) =
+                                        sig_types(cs2);
+                                    if cp == p && cr == r {
+                                        if cs2.return_ty
+                                            == PrimType::U32 {
+                                            any_u32 = true;
+                                        } else {
+                                            any_other = true;
+                                        }
+                                    }
+                                    ci2 += 1;
+                                }
+                                let uns = any_u32
+                                    && !any_other;
+                                Some((p, r, fall, uns))
                             }
                             None => {
                                 if cands.is_empty() {
@@ -323,7 +354,8 @@ use std::collections::HashMap;
                         }
                     }
                 };
-            let (params, results, fallible) = match resolved {
+            let (params, results, fallible, ret_unsigned) =
+                match resolved {
                 Some(v) => v,
                 None => return false,
             };
@@ -338,7 +370,7 @@ use std::collections::HashMap;
             ctx.indirect.insert(idx as i64, Indirect {
                 type_idx: type_idx, params: params,
                 results: results, fallible: fallible,
-                ret_ty: ret_ty,
+                ret_ty: ret_ty, ret_unsigned: ret_unsigned,
             });
             idx += 1;
         }
@@ -396,7 +428,19 @@ use std::collections::HashMap;
                     || ind.ret_ty == TY_F32 { TY_F64 }
                     else { TY_I64 };
                 if ind.ret_ty == TY_F32 { out.push(0xbb); }
-                if ind.ret_ty == TY_I32 { out.push(0xad); }
+                if ind.ret_ty == TY_I32 {
+                    // sort_probe: signed i32 sign-extends
+                    // like emit_call; u32 zero-extends;
+                    // mixed candidates signed (disclosed)
+                    if ind.ret_unsigned {
+                        out.push(0xad);
+                    } else {
+                        out.push(0xac);
+                    }
+                    f.reg_unsigned.insert(
+                        String::from(d), ind.ret_unsigned);
+                    f.reg_bits.insert(String::from(d), 32);
+                }
                 set_dst(f, out, d, dty);
                 if ind.fallible {
                     let shadow = format!("{}$status", d);
