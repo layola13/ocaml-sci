@@ -1051,10 +1051,10 @@ pub fn pty_spawn(it: Interp, file_v: Tvalue, file_len: i64,
                                     *pty_next.borrow_mut() = h + 1;
                                     let tbl = it.borrow().ptys.clone();
                                     p4_ht_replace(&tbl, h,
-                                        Rc::new(RefCell::new(PtyStInner {
+                                        PtySt {
                                             pt_master: master.clone(),
                                             pt_pid: pid,
-                                        })));
+                                        });
                                     mem_store(it.clone(), out_v.clone(),
                                         PrimType::U64, VInt(h));
                                     VInt(0)

@@ -583,6 +583,25 @@ pub fn sys_sigterm() -> i64 { 15 }
 pub fn sys_sigsegv() -> i64 { 11 }
 pub fn sys_sigbus() -> i64 { 7 }
 pub fn sys_sigfpe() -> i64 { 8 }
+pub fn sys_sigill() -> i64 { 4 }
+pub fn sys_sigusr1() -> i64 { 10 }
+pub fn sys_sigusr2() -> i64 { 12 }
+pub fn sys_sigalrm() -> i64 { 14 }
+pub fn sys_sigchld() -> i64 { 17 }
+pub fn sys_sigcont() -> i64 { 18 }
+pub fn sys_sigstop() -> i64 { 19 }
+pub fn sys_sigtstp() -> i64 { 20 }
+pub fn sys_sigttin() -> i64 { 21 }
+pub fn sys_sigttou() -> i64 { 22 }
+// OCaml Unix.stdin as an Fd for the pty TIOCSCTTY call site;
+// pty_ioctl_int is a loud TODO-RS stub, so fd identity is debt
+// (duck_db_part1 unix_stdin precedent: /dev/null stands in).
+pub fn unix_stdin_fd() -> Fd {
+    match std::fs::File::open("/dev/null") {
+        Ok(f) => Rc::new(RefCell::new(f)),
+        Err(e) => panic!("Unix_error: /dev/null: {}", e),
+    }
+}
 // ---- b8 missing names: channel / socket / float / rindex ----
 // OCaml in_channel = File-shaped Fd here; open_in_bin/read/close are
 // true std::fs implementations, End_of_file on short read (OCaml
