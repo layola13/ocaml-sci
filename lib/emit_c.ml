@@ -18374,6 +18374,57 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       | "sa_std_tls_client_config_set_server_name"
         when n >= 3 ->
           Some ([ "sa_cx_oc1_set_name" ], false)
+      (* segment232 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_tls_client_config_set_verify_self_signed/
+         sa_std_tls_client_peer_cert_json/
+         sa_std_tls_client_supported/
+         sa_std_tls_server_buffer_data/
+         sa_std_tls_shaped_connect/
+         sa_std_tui_clear/
+         sa_std_tui_create/
+         sa_std_tui_destroy/
+         sa_std_tui_enter/
+         sa_std_tui_feed
+         (10 names, residual order after
+         sa_std_tls_client_config_set_server_name),
+         the segment164-231 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core. *)
+      | "sa_std_tls_client_config_set_verify_self_signed"
+        when n >= 2 ->
+          Some ([ "sa_cx_oc1_set_flag" ], false)
+      | "sa_std_tls_client_peer_cert_json"
+        when n >= 2 ->
+          Some ([ "sa_cx_oe1_peer" ], false)
+      | "sa_std_tls_client_supported"
+        when n >= 1 ->
+          Some ([ "sa_cx_oc1_supported" ], false)
+      | "sa_std_tls_server_buffer_data"
+        when n >= 1 ->
+          Some ([ "sa_cx_probe_data" ], false)
+      | "sa_std_tls_shaped_connect"
+        when n >= 6 ->
+          Some ([ "sa_cx_of1_connect" ], false)
+      | "sa_std_tui_clear"
+        when n >= 1 ->
+          Some ([ "sa_cx_tui_clear" ], false)
+      | "sa_std_tui_create"
+        when n >= 3 ->
+          Some ([ "sa_cx_tui_create" ], false)
+      | "sa_std_tui_destroy"
+        when n >= 1 ->
+          Some ([ "sa_cx_tui_destroy" ], false)
+      | "sa_std_tui_enter"
+        when n >= 1 ->
+          Some ([ "sa_cx_tui_enter" ], false)
+      | "sa_std_tui_feed"
+        when n >= 3 ->
+          Some ([ "sa_cx_tui_feed" ], false)
       | _ -> None
     in
     match arm with
