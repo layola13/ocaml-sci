@@ -547,10 +547,27 @@ pub fn ej_d_rename() -> bool {
     }
 }
 
-pub fn ej_reg_short_name(rank: i64) -> String {
+// port11 nond-rename: remaining sa_* host names (not
+// sa_d*, not the sa_status/sa_value key/prop pair) join
+// a separate q-pool by frequency (connect sim three-
+// negative; merging into the _-pool was brotli-positive
+// in port10 sim). SA_JS_NOND_RENAME=0 restores sa_*
+// verbatim (the port10 output byte-for-byte). A nond
+// name seen in property, key, shorthand, label or
+// export position is excluded from renaming entirely
+// (e.g. SA_X_PROBE extern-name keys); string-keyed
+// dispatch keeps the extern name as a string.
+pub fn ej_nond_rename() -> bool {
+    match std::env::var("SA_JS_NOND_RENAME") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
+pub fn ej_reg_short_name(rank: i64, prefix: &str) -> String {
     let alpha = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
     let alnum = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    let mut out = String::from("_");
+    let mut out = String::from(prefix);
     if rank < 52 {
         out.push(alpha[rank as usize] as char);
     } else if rank < 52 + 52 * 62 {
@@ -566,7 +583,7 @@ pub fn ej_reg_short_name(rank: i64) -> String {
     out
 }
 
-pub fn ej_rename_regs(text: &str, reg: bool, d: bool) -> String {
+pub fn ej_rename_regs(text: &str, reg: bool, d: bool, nond: bool) -> String {
     let b = text.as_bytes();
     let n = b.len();
     let mut i: usize = 0;
@@ -577,8 +594,11 @@ pub fn ej_rename_regs(text: &str, reg: bool, d: bool) -> String {
         i += 1;
     }
     // (start, len) of each v_* reference, in scan order.
-    let mut spans: Vec<(usize, usize)> = Vec::new();
+    // (start, len, is_nond)
+    let mut spans: Vec<(usize, usize, bool)> = Vec::new();
     let mut taken: Vec<String> = Vec::new();
+    let mut taken_q: Vec<String> = Vec::new();
+    let mut excluded: Vec<String> = Vec::new();
     i = 0;
     let mut last: i64 = 0;
     let mut last_op: u8 = 0;
@@ -627,15 +647,30 @@ pub fn ej_rename_regs(text: &str, reg: bool, d: bool) -> String {
                 && word.starts_with("v_");
             let is_d = d && word.len() > 4
                 && word.starts_with("sa_d");
-            if is_reg || is_d {
+            let is_nond = nond && word.len() > 3
+                && word.starts_with("sa_")
+                && !word.starts_with("sa_d")
+                && word != "sa_status" && word != "sa_value";
+            if is_reg || is_d || is_nond {
                 if prev_sig == 46 && prev_sig2 != 46 {
                     if is_d {
                         // .sa_d* could reach the definition
                         return text.to_string();
                     }
+                    if is_nond {
+                        if !excluded.contains(&word.to_string()) {
+                            excluded.push(word.to_string());
+                        }
+                    }
                     // property access: not a reg reference
-                } else if is_d && prev_word == "export" {
-                    return text.to_string();
+                } else if (is_d || is_nond) && prev_word == "export" {
+                    if is_nond {
+                        if !excluded.contains(&word.to_string()) {
+                            excluded.push(word.to_string());
+                        }
+                    } else {
+                        return text.to_string();
+                    }
                 } else {
                     let mut k = i;
                     while k < n && (b[k] == 32 || b[k] == 9) {
@@ -646,15 +681,35 @@ pub fn ej_rename_regs(text: &str, reg: bool, d: bool) -> String {
                             || prev_sig == 59 || prev_sig == 125
                             || prev_sig == 0)
                     {
-                        return text.to_string();
+                        if is_nond {
+                            if !excluded.contains(&word.to_string()) {
+                                excluded.push(word.to_string());
+                            }
+                        } else {
+                            return text.to_string();
+                        }
+                    } else if is_nond
+                        && (prev_sig == 123 || prev_sig == 44)
+                        && k < n && (b[k] == 125 || b[k] == 44)
+                    {
+                        // shorthand {sa_x}: key is the name
+                        if !excluded.contains(&word.to_string()) {
+                            excluded.push(word.to_string());
+                        }
+                    } else {
+                        spans.push((s0, i - s0, is_nond));
                     }
-                    spans.push((s0, i - s0));
                 }
             } else if word.len() >= 2 && word.len() <= 4
                 && word.starts_with("_")
                 && !taken.contains(&word.to_string())
             {
                 taken.push(word.to_string());
+            } else if word.len() >= 2 && word.len() <= 4
+                && word.starts_with("q")
+                && !taken_q.contains(&word.to_string())
+            {
+                taken_q.push(word.to_string());
             }
             prev_word = word.to_string();
             last = 3;
@@ -681,6 +736,21 @@ pub fn ej_rename_regs(text: &str, reg: bool, d: bool) -> String {
         }
         i += 1;
     }
+    if !excluded.is_empty() {
+        let mut kept: Vec<(usize, usize, bool)> = Vec::new();
+        let mut si: usize = 0;
+        while si < spans.len() {
+            let sp = spans[si];
+            if !(sp.2
+                && excluded.contains(
+                    &text[sp.0..sp.0 + sp.1].to_string()))
+            {
+                kept.push(sp);
+            }
+            si += 1;
+        }
+        spans = kept;
+    }
     if spans.is_empty() {
         return text.to_string();
     }
@@ -698,7 +768,7 @@ pub fn ej_rename_regs(text: &str, reg: bool, d: bool) -> String {
     });
     // distinct: (count, first_start, name); span_distinct
     // maps each span (scan order) to its distinct index.
-    let mut distinct: Vec<(i64, usize, String)> = Vec::new();
+    let mut distinct: Vec<(i64, usize, String, bool)> = Vec::new();
     let mut span_distinct: Vec<usize> = vec![0; spans.len()];
     i = 0;
     while i < order.len() {
@@ -719,7 +789,7 @@ pub fn ej_rename_regs(text: &str, reg: bool, d: bool) -> String {
             }
             i += 1;
         }
-        distinct.push((count, first, name));
+        distinct.push((count, first, name, spans[order[i - 1]].2));
     }
     // Rank by frequency desc, tie first-seen.
     let mut ranked: Vec<usize> = Vec::new();
@@ -729,7 +799,9 @@ pub fn ej_rename_regs(text: &str, reg: bool, d: bool) -> String {
         i += 1;
     }
     ranked.sort_by(|x, y| {
-        if distinct[*x].0 != distinct[*y].0 {
+        if distinct[*x].3 != distinct[*y].3 {
+            distinct[*x].3.cmp(&distinct[*y].3)
+        } else if distinct[*x].0 != distinct[*y].0 {
             distinct[*y].0.cmp(&distinct[*x].0)
         } else {
             distinct[*x].1.cmp(&distinct[*y].1)
@@ -737,15 +809,26 @@ pub fn ej_rename_regs(text: &str, reg: bool, d: bool) -> String {
     });
     let mut shorts: Vec<String> = vec![String::new(); distinct.len()];
     let mut rank: i64 = 0;
+    let mut rank_q: i64 = 0;
     i = 0;
     while i < ranked.len() {
-        let mut cand = ej_reg_short_name(rank);
-        rank += 1;
-        while taken.contains(&cand) {
-            cand = ej_reg_short_name(rank);
+        if distinct[ranked[i]].3 {
+            let mut cand = ej_reg_short_name(rank_q, "q");
+            rank_q += 1;
+            while taken_q.contains(&cand) {
+                cand = ej_reg_short_name(rank_q, "q");
+                rank_q += 1;
+            }
+            shorts[ranked[i]] = cand;
+        } else {
+            let mut cand = ej_reg_short_name(rank, "_");
             rank += 1;
+            while taken.contains(&cand) {
+                cand = ej_reg_short_name(rank, "_");
+                rank += 1;
+            }
+            shorts[ranked[i]] = cand;
         }
-        shorts[ranked[i]] = cand;
         i += 1;
     }
     let mut out = String::new();
