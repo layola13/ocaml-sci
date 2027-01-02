@@ -2366,6 +2366,111 @@ static SA_UNUSED int32_t sa_cx_prov_unix_accept(uint64_t lh,
   if (rc != 0) return rc;
   return sa_cx_prov_fd_box(out, t);
 }
+/* seg47: stream write/read/peek/close on provider
+   handles. Shapes: box pointer {raw fd} from the
+   fd-out overrides above, bear handle raw+1000000
+   (komodo u_*), or native mirror handle from names
+   outside the override set. Pointer-like -> box;
+   live mirror ent -> native helper (mirror/bear
+   numeric domains overlap at base 1000000, a live
+   ent is unambiguous); else bear. */
+static SA_UNUSED int sa_cx_prov_stream_fd(uint64_t h,
+    int *mirror) {
+  *mirror = 0;
+  if (h > 0xffffffffULL) {
+    uint64_t v = *(uint64_t *)(uintptr_t)h;
+    return v <= 0x7fffffffULL ? (int)v : -1;
+  }
+  if (sa_cx_net_fd_find((int64_t)h, 2)) {
+    *mirror = 1; return -1; }
+  if (h >= 1000000 && h - 1000000 <= 0x7fffffffULL)
+    return (int)(h - 1000000);
+  return -1;
+}
+static SA_UNUSED int32_t sa_cx_prov_stream_write(
+    uint64_t h, void *buf, uint64_t len, void *out) {
+  int mirror; int fd = sa_cx_prov_stream_fd(h, &mirror);
+  int64_t l = sa_cx_i63((int64_t)len); long n;
+  if (mirror)
+    return sa_cx_net_stream_write_std((int64_t)h, buf,
+                                      (int64_t)len, out);
+  if (fd < 0) return 2;
+  if (l < 0 || l > 1073741824LL || (l > 0 && !buf))
+    return 6;
+  n = l == 0 ? 0 : (long)write(fd, buf, (size_t)l);
+  if (n < 0) return 6;
+  if (!out) return 6;
+  sa_cx_slot64(out, (uint64_t)n);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_prov_stream_read(
+    uint64_t h, void *buf, uint64_t cap, void *out) {
+  int mirror; int fd = sa_cx_prov_stream_fd(h, &mirror);
+  int64_t n; int32_t rc;
+  if (mirror)
+    return sa_cx_net_stream_read((int64_t)h, buf,
+                                 (int64_t)cap, out);
+  if (fd < 0) return 2;
+  rc = sa_cx_fs_read_into(fd, buf, (int64_t)cap, &n);
+  if (rc != 0) return 6;
+  if (!out) return 6;
+  sa_cx_slot64(out, (uint64_t)n);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_prov_stream_peek(
+    uint64_t h, void *buf, uint64_t cap, void *out) {
+  int mirror; int fd = sa_cx_prov_stream_fd(h, &mirror);
+  int64_t c = sa_cx_i63((int64_t)cap); long n;
+  if (mirror)
+    return sa_cx_net_stream_peek_std((int64_t)h, buf,
+                                     (int64_t)cap, out);
+  if (fd < 0) return 2;
+  if (c < 0 || c > 1073741824LL) return 6;
+  if (c > 0 && !buf) {
+    char *tmp = (char *)malloc((size_t)c);
+    if (!tmp) return 6;
+    n = (long)recv(fd, tmp, (size_t)c, MSG_PEEK);
+    free(tmp);
+  } else {
+    n = (long)recv(fd, buf, (size_t)c, MSG_PEEK);
+  }
+  if (n < 0) return 6;
+  if (!out) return 6;
+  sa_cx_slot64(out, (uint64_t)n);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_prov_std_close(uint64_t h) {
+  int fd;
+  if (h <= 0xffffffffULL
+      && (sa_cx_net_fd_find((int64_t)h, 2)
+          || sa_cx_net_fd_find((int64_t)h, 1)
+          || sa_cx_net_fd_find((int64_t)h, 3)
+          || sa_cx_fs_find((int64_t)h)))
+    return sa_cx_fs_std_close((int64_t)h);
+  if (h > 0xffffffffULL) {
+    uint64_t v = *(uint64_t *)(uintptr_t)h;
+    fd = v <= 0x7fffffffULL ? (int)v : -1;
+  } else if (h >= 1000000
+             && h - 1000000 <= 0x7fffffffULL) {
+    fd = (int)(h - 1000000);
+  } else {
+    return sa_cx_fs_std_close((int64_t)h);
+  }
+  if (fd < 0) return 2;
+  if (close(fd) != 0) return 2;
+  /* drop mirror ents holding this fd: stale ent would
+     double-close a possibly reused fd (seg40 hazard) */
+  {
+    uint64_t i = 0;
+    while (i < sa_cx_net_fds_n) {
+      if (sa_cx_net_fds[i].fd == fd)
+        sa_cx_net_fd_remove(&sa_cx_net_fds[i]);
+      else
+        i++;
+    }
+  }
+  return 0;
+}
 
 #endif
 "#)

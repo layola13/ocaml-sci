@@ -3334,6 +3334,14 @@ pub fn ec_body_af(name: &str, n: usize) -> Option<String> {
             "  return (uint64_t)sa_cx_prov_tcp_accept(sa_p0, (void *)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2);",
         "sa_std_net_unix_accept" if n >= 2 =>
             "  return (uint64_t)sa_cx_prov_unix_accept(sa_p0, (void *)(uintptr_t)sa_p1);",
+        "sa_std_net_tcp_stream_write" if n >= 4 =>
+            "  return (uint64_t)sa_cx_prov_stream_write(sa_p0, (void *)(uintptr_t)sa_p1, sa_p2, (void *)(uintptr_t)sa_p3);",
+        "sa_std_net_tcp_stream_read" if n >= 4 =>
+            "  return (uint64_t)sa_cx_prov_stream_read(sa_p0, (void *)(uintptr_t)sa_p1, sa_p2, (void *)(uintptr_t)sa_p3);",
+        "sa_std_net_tcp_stream_peek" if n >= 4 =>
+            "  return (uint64_t)sa_cx_prov_stream_peek(sa_p0, (void *)(uintptr_t)sa_p1, sa_p2, (void *)(uintptr_t)sa_p3);",
+        "sa_std_close" if n >= 1 =>
+            "  return (uint64_t)sa_cx_prov_std_close(sa_p0);",
         _ => return None,
     };
     Some(format!("  int n_ = {}; (void)n_;\n#if defined(_WIN32)\n  return (uint64_t)(int64_t)-38;\n#else\n{}\n#endif", n, s))
