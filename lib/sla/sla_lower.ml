@@ -23151,6 +23151,70 @@ and vec_content_eq ctx span a_home b_home elem : string =
   emit_label ctx l_end;
   result
 
+(* shardCC: cross-container content equality ([Vec<T> ==
+   &[T]], ococrt bear_mlkem decaps [ct_prime == ct]).  The
+   two sides may lay elements out at different strides (a
+   Vec primitive slot is an 8-byte word, a slice element is
+   packed at its own width), so each side carries its own
+   stride and [vec_elem_eq] reads each element at its own
+   address; no packed copy of the Vec is materialised. *)
+and container_content_eq ctx span (ba, la, stride_a)
+    (bb, lb, stride_b) elem : string =
+  let la_r = len_reg_of ctx la in
+  let lb_r = len_reg_of ctx lb in
+  let result = fresh_reg ctx in
+  emit ctx ((result) ^ " = 0 as i1");
+  let leneq = fresh_reg ctx in
+  emit ctx ((leneq) ^ " = eq " ^ (la_r) ^ ", " ^ (lb_r));
+  let l_loop = fresh_label ctx "CEQ_LOOP" in
+  let l_end = fresh_label ctx "CEQ_END" in
+  emit_terminator ctx
+    ("br " ^ (leneq) ^ " -> " ^ (l_loop) ^ ", " ^ (l_end));
+  emit_label ctx l_loop;
+  let (ba, mata) =
+    ptr_reg_of ctx
+      (if String.length ba > 0 && ba.[0] = '&' then Imm ba else Reg ba)
+  in
+  let (bb, matb) =
+    ptr_reg_of ctx
+      (if String.length bb > 0 && bb.[0] = '&' then Imm bb else Reg bb)
+  in
+  let i = fresh_reg ctx in
+  emit ctx ((i) ^ " = 0 as u64");
+  let ok = fresh_reg ctx in
+  emit ctx ((ok) ^ " = 1 as i1");
+  let l_cond = fresh_label ctx "CEQ_COND" in
+  let l_body = fresh_label ctx "CEQ_BODY" in
+  let l_done = fresh_label ctx "CEQ_DONE" in
+  emit_label ctx l_cond;
+  let more = fresh_reg ctx in
+  emit ctx ((more) ^ " = ult " ^ (i) ^ ", " ^ (la_r));
+  emit_terminator ctx
+    ("br " ^ (more) ^ " -> " ^ (l_body) ^ ", " ^ (l_done));
+  emit_label ctx l_body;
+  let off_a = fresh_reg ctx in
+  emit ctx
+    ((off_a) ^ " = mul " ^ (i) ^ ", " ^ string_of_int (stride_a));
+  let pa = fresh_reg ctx in
+  emit ctx ((pa) ^ " = ptr_add " ^ (ba) ^ ", " ^ (off_a));
+  let off_b = fresh_reg ctx in
+  emit ctx
+    ((off_b) ^ " = mul " ^ (i) ^ ", " ^ string_of_int (stride_b));
+  let pb = fresh_reg ctx in
+  emit ctx ((pb) ^ " = ptr_add " ^ (bb) ^ ", " ^ (off_b));
+  let feq = vec_elem_eq ctx span pa pb elem in
+  emit ctx ("!" ^ (pa));
+  emit ctx ("!" ^ (pb));
+  emit ctx ((ok) ^ " = and " ^ (ok) ^ ", " ^ (feq));
+  emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
+  emit_terminator ctx ("jmp " ^ (l_cond));
+  emit_label ctx l_done;
+  emit ctx ((result) ^ " = " ^ (ok));
+  if mata then emit ctx ("!" ^ (ba));
+  if matb then emit ctx ("!" ^ (bb));
+  emit_label ctx l_end;
+  result
+
 (* ---- structs and enums (unit 7) ----
 
    A struct/enum value is a [stack_alloc] home pointer, like an
@@ -46259,6 +46323,72 @@ and lower_binary_vec ctx env ~expected (e : expr) op a b =
             let ha = vec_home_alloc ctx in
             let (hb, _) = lower_vec_value ctx env b in
             let eq = vec_content_eq ctx e.espan ha hb eb in
+            if op = Eq then (Reg eq, Prim Sa_types.I1)
+            else begin
+              let r = fresh_reg ctx in
+              emit ctx ((r) ^ " = eq " ^ (eq) ^ ", 0");
+              (Reg r, Prim Sa_types.I1)
+            end
+        | Some ta, Some tb
+          when Sla_error.is_rattle_compat ()
+               && (let strip = function
+                     | Ref_ty t | Mut_ref_ty t -> t
+                     | t -> t
+                   in
+                   match (strip ta, strip tb) with
+                   | Vec_ty _, (Slice_ty _ | Array_ty _)
+                   | (Slice_ty _ | Array_ty _), Vec_ty _ -> true
+                   | _ -> false) ->
+            (* shardCC: [Vec<T> == &[T]] / [&[T] == Vec<T>] /
+               [Vec<T> == [T; N]] content equality (ococrt
+               bear_mlkem decaps [ct_prime == ct], Bytes vs
+               &[u8]).  The Vec side reads its 8-byte slots
+               in place; the slice/array side reads packed
+               elements; [container_content_eq] carries both
+               strides.  Borrowed forms ([&Vec<T> == &[T]],
+               [Vec<T> == &[T; N]]) strip one reference
+               layer for classification, like the source
+               place comparison. *)
+            let strip = function
+              | Ref_ty t | Mut_ref_ty t -> t
+              | t -> t
+            in
+            let side (x : expr) t =
+              match strip t with
+              | Vec_ty elem -> (
+                  match t with
+                  | Ref_ty _ | Mut_ref_ty _ ->
+                      (* [&Vec<T>]: view through [slice_pair],
+                         which resolves the borrow word to the
+                         Vec home and packs primitive elements;
+                         the packed stride then matches the
+                         other side's slice stride. *)
+                      let (p, l, _e) = slice_pair ctx env x in
+                      (p, l, slice_elem_stride ctx e.espan elem, elem)
+                  | _ ->
+                      let (home, _e) = lower_vec_value ctx env x in
+                      ( vec_load_buf ctx home,
+                        vec_load_len ctx home,
+                        vec_elem_stride ctx e.espan elem,
+                        elem ))
+              | Slice_ty elem | Array_ty (elem, _) ->
+                  let (p, l, _e) = slice_pair ctx env x in
+                  (p, l, slice_elem_stride ctx e.espan elem, elem)
+              | _ ->
+                  err e.espan
+                    "internal: cross-container compare side is \
+                     not a Vec, slice, or array"
+            in
+            let (ba, la, stride_a, ea) = side a ta in
+            let (bb, lb, stride_b, eb) = side b tb in
+            if ea <> eb then
+              err e.espan
+                ("cannot compare " ^ ty_name (strip ta) ^ " with "
+                 ^ ty_name (strip tb));
+            let eq =
+              container_content_eq ctx e.espan (ba, la, stride_a)
+                (bb, lb, stride_b) ea
+            in
             if op = Eq then (Reg eq, Prim Sa_types.I1)
             else begin
               let r = fresh_reg ctx in
