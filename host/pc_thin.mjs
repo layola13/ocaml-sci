@@ -32,20 +32,6 @@ export const ASSET = [
   'assets/textures/spark.png', // 27
   'assets/cubemaps/studio-env-atlas.png', // 28
 ];
-export const PROP = {
-  diffuse: 1, emissive: 2, specular: 3, opacity: 4, metalness: 5,
-  glossiness: 6, emissiveIntensity: 7, useMetalness: 8, blendType: 9,
-  cull: 10, depthWrite: 11, depthTest: 12, alphaTest: 13,
-  roughness: 14, clearcoat: 15, clearcoatGlossiness: 16,
-  anisotropy: 17, transmission: 18, ior: 19,
-  lightColor: 20, lightIntensity: 21, lightRange: 22,
-  innerCone: 23, outerCone: 24, castShadows: 25, shadowDistance: 26,
-  fov: 30, nearClip: 31, farClip: 32, clearColor: 33,
-  fogDensity: 40, fogColor: 41, ambientLight: 42, exposure: 43,
-  skyboxIntensity: 44, gamma: 45, toneMapping: 46,
-  fogType: 47, fogStart: 48, fogEnd: 49,
-  enabled: 50, useLighting: 51,
-};
 const f64 = bits => { const b = new ArrayBuffer(8); new DataView(b).setBigUint64(0, BigInt.asUintN(64, bits), true); return new DataView(b).getFloat64(0, true); };
 const i32 = v => Number(BigInt.asIntN(32, v));
 export function createThinHost(pc, app) {
