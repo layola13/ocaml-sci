@@ -531,12 +531,19 @@ use std::collections::HashMap;
                 return;
             }
         };
+        // family-kit-pc: pc_* extern f64 args reinterpret
+        // to i64 bits at the call site (import type i64).
+        let pc_bits = callee.fkind == FuncKind::External
+            && callee.fname.starts_with("pc_");
         let mut i: usize = 0;
         while i < callee.params.len() {
             let want = wty(callee.params[i].pty);
             if i < args.len() {
                 emit_value(ctx, f, out, &args[i].aval,
                            if want == 0 { TY_I64 } else { want });
+                if pc_bits && want == TY_F64 { out.push(0xbd); }
+            } else if pc_bits && want == TY_F64 {
+                out.push(0x42); sleb(out, 0);
             } else {
                 out.push(0x42); sleb(out, 0);
                 convert(out, TY_I64, want);
