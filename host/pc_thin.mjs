@@ -25,6 +25,10 @@ export const ASSET = [
   'assets/models/NormalTangentTest.glb', // 14
   'assets/models/geometry-camera-light.glb', // 15
   'assets/models/monkey.obj', // 16
+  'assets/models/apartment.glb', // 17
+  'assets/models/love.glb', // 18
+  'assets/cube-luts/lut-blue.png', // 19
+  'assets/models/terrain.glb', // 20
 ];
 // prop ids for pc_set / pc_set3 (component property, f64 / vec3)
 export const PROP = {
@@ -32,6 +36,8 @@ export const PROP = {
   diffuse: 1, emissive: 2, specular: 3, opacity: 4, metalness: 5,
   glossiness: 6, emissiveIntensity: 7, useMetalness: 8, blendType: 9,
   cull: 10, depthWrite: 11, depthTest: 12, alphaTest: 13,
+  roughness: 14, clearcoat: 15, clearcoatGlossiness: 16,
+  anisotropy: 17, transmission: 18, ior: 19,
   // light
   lightColor: 20, lightIntensity: 21, lightRange: 22,
   innerCone: 23, outerCone: 24, castShadows: 25, shadowDistance: 26,
@@ -40,6 +46,7 @@ export const PROP = {
   // scene / app
   fogDensity: 40, fogColor: 41, ambientLight: 42, exposure: 43,
   skyboxIntensity: 44, gamma: 45, toneMapping: 46,
+  fogType: 47, fogStart: 48, fogEnd: 49,
   // entity
   enabled: 50,
 };
@@ -120,6 +127,75 @@ export function createThinHost(pc, app) {
       });
       return 0n;
     },
+    // drag orbit + wheel zoom around focus point (CameraControls thin form)
+    pc_enable_orbit: ([h, fx, fy, fz]) => {
+      const e = get(h).e, focus = new pc.Vec3(f64(fx), f64(fy), f64(fz));
+      let yaw = 0, pitch = 0, dist = e.getPosition().distance(focus);
+      const apply = () => {
+        const y = yaw * Math.PI / 180, p = pitch * Math.PI / 180;
+        e.setPosition(focus.x + dist * Math.sin(y) * Math.cos(p),
+                      focus.y + dist * Math.sin(p),
+                      focus.z + dist * Math.cos(y) * Math.cos(p));
+        e.lookAt(focus);
+      };
+      const pos = e.getPosition().clone().sub(focus);
+      yaw = Math.atan2(pos.x, pos.z) * 180 / Math.PI;
+      pitch = Math.asin(pos.y / dist) * 180 / Math.PI;
+      let drag = null;
+      addEventListener('mousedown', ev => drag = [ev.clientX, ev.clientY]);
+      addEventListener('mouseup', () => drag = null);
+      addEventListener('mousemove', ev => {
+        if (!drag) return;
+        yaw -= (ev.clientX - drag[0]) * 0.3;
+        pitch = Math.max(-89, Math.min(89, pitch + (ev.clientY - drag[1]) * 0.3));
+        drag = [ev.clientX, ev.clientY]; apply();
+      });
+      addEventListener('wheel', ev => { dist = Math.max(0.1, dist * (1 + Math.sign(ev.deltaY) * 0.1)); apply(); });
+      apply();
+      return 0n;
+    },
+    // CameraFrame post chain: path-id table, rt drives numbers
+    pc_frame_set: ([h, path, v]) => {
+      const e = get(h).e;
+      if (!e._frame) { e._frame = new pc.CameraFrame(app, e.camera); }
+      const P = ['rendering.samples','bloom.intensity','bloom.blurLevel','bloom.threshold',
+        'vignette.inner','vignette.outer','vignette.curvature','vignette.intensity',
+        'colorLUT.intensity','rendering.toneMapping','bloom.enabled','enabled',
+        'taa.enabled','ssao.enabled','ssao.intensity','dof.enabled','dof.focusDistance','dof.focusRange',
+        'volumetricFog.enabled','volumetricFog.density','volumetricFog.heightBase','volumetricFog.heightFalloff',
+        'volumetricFog.anisotropy','volumetricFog.intensity','volumetricFog.ambientIntensity',
+        'volumetricFog.maxDistance','volumetricFog.steps','volumetricFog.scale'];
+      const key = P[i32(path)]; if (!key) throw new Error('pc-thin: bad frame path ' + path);
+      const parts = key.split('.'); let o = e._frame;
+      for (let i = 0; i < parts.length - 1; i++) o = o[parts[i]];
+      o[parts.at(-1)] = f64(v);
+      e._frame.update();
+      return 0n;
+    },
+    pc_frame_lut: ([h, id]) => {
+      const e = get(h).e;
+      if (!e._frame) e._frame = new pc.CameraFrame(app, e.camera);
+      const url = ASSET[i32(id)];
+      const asset = new pc.Asset(url, 'texture', { url: '/' + url });
+      app.assets.add(asset);
+      asset.ready(a => { e._frame.colorLUT.texture = a.resource; e._frame.update(); });
+      app.assets.load(asset);
+      return 0n;
+    },
+    pc_frame_light: ([h, lh]) => {
+      const e = get(h).e;
+      if (!e._frame) e._frame = new pc.CameraFrame(app, e.camera);
+      e._frame.volumetricFog.light = get(lh).e.light;
+      e._frame.update();
+      return 0n;
+    },
+    pc_frame_tint: ([h, r, g, b]) => {
+      const e = get(h).e;
+      if (!e._frame) e._frame = new pc.CameraFrame(app, e.camera);
+      e._frame.volumetricFog.tint.set(f64(r), f64(g), f64(b));
+      e._frame.update();
+      return 0n;
+    },
     pc_log: ([v]) => { console.log('[rt]', i32(v)); return 0n; },
     // load glb container asset, instantiate under entity h
     pc_load_model: ([h, id]) => {
@@ -139,6 +215,31 @@ export function createThinHost(pc, app) {
       app.assets.load(asset);
       return 0n;
     },
+    pc_material: () => { const m = new pc.StandardMaterial(); objs.push({ mat: m }); return BigInt(objs.length - 1); },
+    pc_bind_material: ([h, mh]) => {
+      const o = get(h), m = get(mh).mat; o.mat = m;
+      if (o.e.render) for (const mi of o.e.render.meshInstances) mi.material = m;
+      return 0n;
+    },
+    // slot: 0 diffuse 1 normal 2 metalness 3 gloss 4 emissive 5 ao 6 opacity
+    pc_set_map: ([h, slot, id]) => {
+      const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
+      const key = ['diffuseMap','normalMap','metalnessMap','glossMap','emissiveMap','aoMap','opacityMap'][i32(slot)];
+      if (!key) throw new Error('pc-thin: bad map slot ' + slot);
+      const asset = new pc.Asset(url, 'texture', { url: '/' + url });
+      app.assets.add(asset);
+      asset.ready(a => { const o = get(h); o.mat[key] = a.resource; o.mat.update(); });
+      app.assets.load(asset);
+      return 0n;
+    },
+    pc_set_skybox: ([id]) => {
+      const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
+      const asset = new pc.Asset(url, 'cubemap', { url: '/' + url });
+      app.assets.add(asset);
+      asset.ready(a => { app.scene.skybox = a.resource; });
+      app.assets.load(asset);
+      return 0n;
+    },
   };
   return host;
 }
@@ -155,6 +256,12 @@ function setProp(pc, app, o, prop, v) {
     case PROP.depthWrite: m.depthWrite = !!v; m.update(); break;
     case PROP.depthTest: m.depthTest = !!v; m.update(); break;
     case PROP.alphaTest: m.alphaTest = v; m.update(); break;
+    case PROP.roughness: m.glossiness = 1 - v; m.update(); break;
+    case PROP.clearcoat: m.clearCoat = v; m.update(); break;
+    case PROP.clearcoatGlossiness: m.clearCoatGlossiness = v; m.update(); break;
+    case PROP.anisotropy: m.anisotropy = v; m.update(); break;
+    case PROP.transmission: m.refraction = v; m.update(); break;
+    case PROP.ior: m.refractionIndex = v; m.update(); break;
     case PROP.lightIntensity: e.light.intensity = v; break;
     case PROP.lightRange: e.light.range = v; break;
     case PROP.innerCone: e.light.innerConeAngle = v; break;
@@ -165,6 +272,9 @@ function setProp(pc, app, o, prop, v) {
     case PROP.nearClip: e.camera.nearClip = v; break;
     case PROP.farClip: e.camera.farClip = v; break;
     case PROP.fogDensity: app.scene.fog.density = v; break;
+    case PROP.fogType: app.scene.fog.type = ['none','linear','exp','exp2'][v] || 'none'; break;
+    case PROP.fogStart: app.scene.fog.start = v; break;
+    case PROP.fogEnd: app.scene.fog.end = v; break;
     case PROP.exposure: app.scene.exposure = v; break;
     case PROP.skyboxIntensity: app.scene.skyboxIntensity = v; break;
     case PROP.gamma: app.scene.gammaCorrection = v; break;

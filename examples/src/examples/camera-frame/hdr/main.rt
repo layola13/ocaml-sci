@@ -1,0 +1,46 @@
+// camera-frame/hdr thin port (scene + CameraFrame bloom/vignette/
+// LUT; attr panel pending). Original: playcanvas/engine
+// examples/src/examples/camera-frame/hdr/example.mjs
+unsafe extern "C" {
+    fn pc_entity() -> i32;
+    fn pc_root() -> i32;
+    fn pc_add_child(p: i32, c: i32) -> i32;
+    fn pc_add_camera(h: i32) -> i32;
+    fn pc_set_position(h: i32, x: f64, y: f64, z: f64) -> i32;
+    fn pc_set_scale(h: i32, x: f64, y: f64, z: f64) -> i32;
+    fn pc_load_model(h: i32, asset: i32) -> i32;
+    fn pc_set_env(asset: i32, intensity: f64) -> i32;
+    fn pc_enable_orbit(h: i32, x: f64, y: f64, z: f64) -> i32;
+    fn pc_frame_set(h: i32, path: i32, v: f64) -> i32;
+    fn pc_frame_lut(h: i32, asset: i32) -> i32;
+}
+pub fn init() -> i32 {
+    let root: i32 = unsafe { pc_root() };
+    unsafe { pc_set_env(9, 1.0); }
+    let platform: i32 = unsafe { pc_entity() };
+    unsafe { pc_load_model(platform, 17); }
+    unsafe { pc_set_scale(platform, 30.0, 30.0, 30.0); }
+    unsafe { pc_add_child(root, platform); }
+    let love: i32 = unsafe { pc_entity() };
+    unsafe { pc_load_model(love, 18); }
+    unsafe { pc_set_position(love, 0.0 - 80.0, 30.0, 0.0 - 20.0); }
+    unsafe { pc_set_scale(love, 130.0, 130.0, 130.0); }
+    unsafe { pc_add_child(root, love); }
+    let camera: i32 = unsafe { pc_entity() };
+    unsafe { pc_add_camera(camera); }
+    unsafe { pc_set_position(camera, 0.0 - 50.0, 100.0, 220.0); }
+    unsafe { pc_add_child(root, camera); }
+    unsafe { pc_enable_orbit(camera, 0.0 - 80.0, 80.0, 0.0 - 20.0); }
+    unsafe { pc_frame_set(camera, 0, 4.0); }
+    unsafe { pc_frame_set(camera, 1, 0.03); }
+    unsafe { pc_frame_set(camera, 2, 7.0); }
+    unsafe { pc_frame_set(camera, 4, 0.5); }
+    unsafe { pc_frame_set(camera, 5, 1.0); }
+    unsafe { pc_frame_set(camera, 6, 0.5); }
+    unsafe { pc_frame_set(camera, 7, 0.5); }
+    unsafe { pc_frame_lut(camera, 19); }
+    unsafe { pc_frame_set(camera, 8, 1.0); }
+    return 0;
+}
+pub fn tick(dt_micros: i32) -> i32 { return 1; }
+pub fn main() -> i32 { return 0; }

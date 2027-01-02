@@ -22,3 +22,5 @@
 | volumetric_fog_local_lights | 待移植 |
 | volumetric_fog_shafts | 待移植 |
 | welcome | 薄接口首例已通（SLA logic + host + HTML，Node 读数验） |
+
+- TODO loud-fail: unregistered host extern / missing __rt2sa_bits alias must throw, not silent wrong value (sunny, 2027-01-02). Fix in kit-sart-js emit_js dispatch.

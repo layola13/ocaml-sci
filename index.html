@@ -32,7 +32,7 @@
 </div><pre id="code"></pre></div>
 <script type="module">
 const inv = await (await fetch('./examples-inventory.json')).json();
-const done = new Set(['demos/welcome','graphics/hierarchy','graphics/model-asset','graphics/model-textured-box','graphics/render-asset','loaders/glb','loaders/obj','materials/anisotropy-disc','materials/anisotropy-lamp','materials/anisotropy-rotation','materials/anisotropy-strength','materials/clear-coat','materials/diffuse-transmission','materials/dispersion','materials/normals-and-tangents','materials/transmission-roughness','misc/hello-thin','misc/hello-world']);
+const done = new Set(['camera-frame/hdr','camera-frame/volumetric-fog','camera/orbit','demos/welcome','graphics/hierarchy','graphics/model-asset','graphics/model-textured-box','graphics/render-asset','loaders/glb','loaders/obj','materials/anisotropy-disc','materials/anisotropy-lamp','materials/anisotropy-rotation','materials/anisotropy-strength','materials/clear-coat','materials/diffuse-transmission','materials/dispersion','materials/normals-and-tangents','materials/transmission-roughness','misc/hello-thin','misc/hello-world']);
 const list = document.getElementById('list'), frame = document.getElementById('frame'),
       code = document.getElementById('code'), count = document.getElementById('count');
 let cur = 'misc/hello-world', curFile = 'main.rt';

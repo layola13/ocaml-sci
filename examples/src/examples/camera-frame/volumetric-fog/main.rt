@@ -1,0 +1,63 @@
+// camera-frame/volumetric-fog thin port (terrain + pillar +
+// volumetric fog; clouds/trees detail pending). Original:
+// playcanvas/engine examples/src/examples/camera-frame/volumetric-fog
+unsafe extern "C" {
+    fn pc_entity() -> i32;
+    fn pc_root() -> i32;
+    fn pc_add_child(p: i32, c: i32) -> i32;
+    fn pc_add_render(h: i32, kind: i32) -> i32;
+    fn pc_add_camera(h: i32) -> i32;
+    fn pc_add_light(h: i32, kind: i32) -> i32;
+    fn pc_set_position(h: i32, x: f64, y: f64, z: f64) -> i32;
+    fn pc_set_scale(h: i32, x: f64, y: f64, z: f64) -> i32;
+    fn pc_set(h: i32, prop: i32, v: f64) -> i32;
+    fn pc_set3(h: i32, prop: i32, x: f64, y: f64, z: f64) -> i32;
+    fn pc_load_model(h: i32, asset: i32) -> i32;
+    fn pc_set_env(asset: i32, intensity: f64) -> i32;
+    fn pc_enable_orbit(h: i32, x: f64, y: f64, z: f64) -> i32;
+    fn pc_frame_set(h: i32, path: i32, v: f64) -> i32;
+    fn pc_frame_light(h: i32, lh: i32) -> i32;
+    fn pc_frame_tint(h: i32, r: f64, g: f64, b: f64) -> i32;
+}
+pub fn init() -> i32 {
+    let root: i32 = unsafe { pc_root() };
+    unsafe { pc_set_env(9, 1.0); }
+    let terrain: i32 = unsafe { pc_entity() };
+    unsafe { pc_load_model(terrain, 20); }
+    unsafe { pc_set_scale(terrain, 30.0, 30.0, 30.0); }
+    unsafe { pc_add_child(root, terrain); }
+    let pillar: i32 = unsafe { pc_entity() };
+    unsafe { pc_add_render(pillar, 0); }
+    unsafe { pc_set3(pillar, 1, 1.0, 0.5, 0.1); }
+    unsafe { pc_set_scale(pillar, 10.0, 130.0, 10.0); }
+    unsafe { pc_set_position(pillar, 180.0, 50.0, 110.0); }
+    unsafe { pc_add_child(root, pillar); }
+    let light: i32 = unsafe { pc_entity() };
+    unsafe { pc_add_light(light, 0); }
+    unsafe { pc_set3(light, 20, 1.0, 0.95, 0.85); }
+    unsafe { pc_set(light, 21, 1.5); }
+    unsafe { pc_set(light, 25, 1.0); }
+    unsafe { pc_set(light, 26, 1000.0); }
+    unsafe { pc_set_position(light, 0.0 - 200.0, 80.0, 0.0); }
+    unsafe { pc_add_child(root, light); }
+    let camera: i32 = unsafe { pc_entity() };
+    unsafe { pc_add_camera(camera); }
+    unsafe { pc_set_position(camera, 0.0 - 351.34, 73.76, 261.6); }
+    unsafe { pc_add_child(root, camera); }
+    unsafe { pc_enable_orbit(camera, 0.0 - 4.47, 37.15, 27.63); }
+    unsafe { pc_frame_light(camera, light); }
+    unsafe { pc_frame_set(camera, 18, 1.0); }
+    unsafe { pc_frame_tint(camera, 0.96, 0.66, 0.18); }
+    unsafe { pc_frame_set(camera, 19, 0.01); }
+    unsafe { pc_frame_set(camera, 20, 0.0 - 74.0); }
+    unsafe { pc_frame_set(camera, 21, 0.01); }
+    unsafe { pc_frame_set(camera, 22, 0.62); }
+    unsafe { pc_frame_set(camera, 23, 0.74); }
+    unsafe { pc_frame_set(camera, 24, 0.1); }
+    unsafe { pc_frame_set(camera, 25, 568.0); }
+    unsafe { pc_frame_set(camera, 26, 24.0); }
+    unsafe { pc_frame_set(camera, 27, 0.5); }
+    return 0;
+}
+pub fn tick(dt_micros: i32) -> i32 { return 1; }
+pub fn main() -> i32 { return 0; }

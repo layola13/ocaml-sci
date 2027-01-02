@@ -46,8 +46,7 @@ mid = asset_id(model[0])
 eid = asset_id(env[0]) if env else None
 host.write_text(h)
 
-rt = f'''// {path} thin port (glb + envAtlas template; CameraControls ->
-// fixed lookAt). Original: playcanvas/engine
+rt = f'''// {path} thin port (glb + envAtlas template; drag orbit). Original: playcanvas/engine
 // examples/src/examples/{path}/example.mjs
 unsafe extern "C" {{
     fn pc_entity() -> i32;
@@ -62,6 +61,7 @@ unsafe extern "C" {{
     fn pc_load_model(h: i32, asset: i32) -> i32;
     fn pc_set_env(asset: i32, intensity: f64) -> i32;
     fn pc_look_at(h: i32, x: f64, y: f64, z: f64) -> i32;
+    fn pc_enable_orbit(h: i32, x: f64, y: f64, z: f64) -> i32;
 }}
 pub fn init() -> i32 {{
     let root: i32 = unsafe {{ pc_root() }};
@@ -78,7 +78,7 @@ rt += f'''    let model: i32 = unsafe {{ pc_entity() }};
     unsafe {{ pc_add_camera(camera); }}
     unsafe {{ pc_set_position(camera, {fnum(cam)}); }}
     unsafe {{ pc_add_child(root, camera); }}
-    unsafe {{ pc_look_at(camera, {fnum(focus)}); }}
+    unsafe {{ pc_enable_orbit(camera, {fnum(focus)}); }}
     let light: i32 = unsafe {{ pc_entity() }};
     unsafe {{ pc_add_light(light, 0); }}
     unsafe {{ pc_set_euler(light, 45.0, 180.0, 0.0); }}
