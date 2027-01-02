@@ -163,6 +163,17 @@ use std::collections::HashMap;
         let st = reg_type(f, src);
         let sidx = add_local(f, src, st);
         out.push(0x20); uleb(out, sidx as u64);
+        match f.reg_unsigned.get(src) {
+            Some(&u) => { f.reg_unsigned.insert(
+                String::from(dst), u); }
+            None => { f.reg_unsigned.insert(
+                String::from(dst), false); }
+        }
+        match f.reg_bits.get(src) {
+            Some(&bb) => { f.reg_bits.insert(
+                String::from(dst), bb); }
+            None => {}
+        }
         set_dst(f, out, dst, st);
     }
 
@@ -246,6 +257,12 @@ use std::collections::HashMap;
                     _ => TY_I64,
                 };
                 emit_value(ctx, f, out, src, want);
+                f.reg_unsigned.insert(String::from(dst),
+                                      src_unsigned(f, src));
+                let sb = src_bits(f, src);
+                if sb > 0 {
+                    f.reg_bits.insert(String::from(dst), sb);
+                }
                 set_dst(f, out, dst, want);
             }
             Body::Op { dst, op, a, b: ob, c, target_ty: target_ty_code } => { let target_ty_owned = sa_base::syntax::prim_ty_of_code(*target_ty_code); let target_ty = &target_ty_owned;
@@ -556,6 +573,10 @@ use std::collections::HashMap;
                             out.push(0xad);
                         }
                     }
+                    f.reg_unsigned.insert(String::from(d),
+                        prim_unsigned(callee.return_ty));
+                    f.reg_bits.insert(String::from(d),
+                        prim_type_bits(callee.return_ty));
                     set_dst(f, out, d, dty);
                     if callee.return_fallible {
                         // status under the value: keep it in
@@ -574,6 +595,7 @@ use std::collections::HashMap;
 
 // emit_wasm part 4: function/module assembly + glue.
 // Included inside pub mod emit_wasm by patch.py.
+
     pub fn emit_func(ctx: &Ctx, m: &Module, s: &FuncSig)
         -> Result<Vec<u8>, String> {
         let (lo, hi) = func_range(m, s);
@@ -586,6 +608,7 @@ use std::collections::HashMap;
             fname: s.fname.clone(), err: String::new(),
             roots: wasm_alloc_roots(m, s, lo, hi),
             reg_bits: HashMap::new(),
+            reg_unsigned: HashMap::new(),
         };
         let mut i: usize = 0;
         while i < s.params.len() {
@@ -617,6 +640,8 @@ use std::collections::HashMap;
             }
             j += 1;
         }
+        let (entry_uns, entry_bits) =
+            unsigned_entry_states(ctx, m, s, &blocks, &f.labels);
         // pre-register dst locals so local decls are complete
         // before body bytes are emitted (types from first def)
         let mut k = lo;
@@ -680,6 +705,8 @@ use std::collections::HashMap;
             // body_i sits outside block $b_i (br_table depth i
             // exits $b_i and lands here); $b_0 closed above
             if bi >= 1 { code.push(0x0b); }
+            f.reg_unsigned = entry_uns[bi as usize].clone();
+            f.reg_bits = entry_bits[bi as usize].clone();
             let mut ii: usize = 0;
             while ii < blocks[bi as usize].len() {
                 let idx = blocks[bi as usize][ii];
