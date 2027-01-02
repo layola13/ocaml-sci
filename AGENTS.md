@@ -1,0 +1,33 @@
+# pc-thin AGENTS
+
+## welcome demo 反复修改总结的经验（2027-01-02）
+
+1. 参数必须逐项抄原版，不原创。灯面 scale/emissive/diffuse、bloom blurLevel、
+   neutral tone mapping、fitFov 全是漏抄原版 example.mjs 才反复调。
+   移植前先通读原例，逐项对表，缺一项就记缺口，不许自己发明参数凑效果。
+2. host 直通名必须名实相符。pc_setLocalPosition 误用世界坐标 setPosition，
+   body 每帧被钉回地面、倒影却正常动，现象误导排查。extern 名即契约，
+   实现必须与 PlayCanvas 同名 API 语义一致。
+3. 缓存会伪装成逻辑 bug。改 host/logic 后必须 bump demo index.html 里
+   import 的版本后缀，并靠 serve.py no-store，否则浏览器跑旧代码，
+   extern 未实现、init 抛错、画布黑/冻结。
+4. extern 完整性要机器核查。区间替换曾误删 pc_logo_point/mesh/place 三个
+   host 函数。改 host 后逐个核对 host/pc.rt 全部 extern 在 pc_thin.mjs
+   中都有定义，grep 循环通过才算完。
+5. 自己截图对比原版再汇报，不让用户当测试员。修复后自己打开公网页面、
+   截图、与原版对照、再修复，循环到对齐才汇报。
+6. rt 目前只是 sla 装饰层：lowering 是剥离 pub/mut/unsafe/Mutex，
+   不是抽象展开，表达力等于 sla。真问题在 API 表面（magic ID、位置参数、
+   全局状态散放），不在语法装饰。后续要么让 rt 真正高一层
+   （struct/enum/具名属性/Vec3/Color，rt2sla 展开），要么承认 sla 直写。
+   在用户定方向前不扩 rt2sla 超集。
+
+## 流程红线（用户令）
+
+- 源码用 .rt 写，走 rt→sla→sa→js/wasm，不直接手写 .sla；
+  main.sla 顶部 AUTO-GENERATED 标记，不手改。
+- extern 链接导入：demo main.rt 只 `use pc;`，extern 声明只剩 host 一份。
+- JS 仅允许链接 PlayCanvas 底层引擎，其他不能写壳；逻辑在 rt 里；
+  extern 仅直通 PlayCanvas 接口；thin_js 仅最底层引擎代码；
+  所有 demo 共享一份 host/pc_thin.mjs；pc_thin 简练、不写死形状、不带镜头逻辑。
+- 按官网原组织方式 examples/src/examples/<类>/<例>/，支持所有 demos，先完成底层薄映射。
