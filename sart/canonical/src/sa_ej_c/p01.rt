@@ -4520,9 +4520,14 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     } else {
         cspeced
     };
-    if ej_store_offset_spec_enabled() {
-        Ok(ej_store_offset_spec(&c3speced))
+    let sspeced = if ej_store_offset_spec_enabled() {
+        ej_store_offset_spec(&c3speced)
     } else {
-        Ok(c3speced)
+        c3speced
+    };
+    if ej_dead_temp_inline_enabled() {
+        Ok(ej_dead_temp_inline(&sspeced))
+    } else {
+        Ok(sspeced)
     }
 }

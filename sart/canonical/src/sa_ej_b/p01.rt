@@ -8054,3 +8054,512 @@ pub fn ej_store_offset_spec(text: &str) -> String {
     }
     out
 }
+
+// port33: dead-temp inline. Rescan of connect32
+// duplicate shapes: largest clearable is the
+// single-use temp `x=RHS;z=G(x,...)` (12,553
+// sites, sim raw -66,190 gzip9 -38,145
+// brotli11 -17,578). Inline RHS at the first-arg
+// use when x is a dispatch-fn parameter whose
+// only occurrences in the fn are param + assign
+// + that use (dead after), RHS is ident /
+// -ident / call with plain args, so evaluation
+// order is unchanged. Nested fn / arrow / eval /
+// arguments / with in the fn: whole fn skipped.
+// Backtick verbatim.
+// SA_JS_DEAD_TEMP_INLINE=0 restores port32
+// verbatim.
+pub fn ej_dead_temp_inline_enabled() -> bool {
+    match std::env::var("SA_JS_DEAD_TEMP_INLINE") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
+pub fn ej_dead_temp_inline(text: &str) -> String {
+    let b = text.as_bytes();
+    let n = b.len();
+    let mut i: usize = 0;
+    while i < n {
+        if b[i] == 96 {
+            return text.to_string();
+        }
+        i += 1;
+    }
+    let mut repl: Vec<(usize, usize, String)> = Vec::new();
+    i = 0;
+    let mut last: i64 = 0;
+    let mut last_op: u8 = 0;
+    let mut prev_word = String::new();
+    while i < n {
+        let c = b[i];
+        if c == 47 && i + 1 < n && b[i + 1] == 47 {
+            while i < n && b[i] != 10 {
+                i += 1;
+            }
+            continue;
+        }
+        if c == 47 && i + 1 < n && b[i + 1] == 42 {
+            i += 2;
+            while i + 1 < n && !(b[i] == 42 && b[i + 1] == 47) {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        if c == 34 || c == 39 {
+            i = ej_skip_string(b, i);
+            last = 1;
+            prev_word = String::new();
+            continue;
+        }
+        if c == 47 && ej_regex_allowed(last, last_op, &prev_word) {
+            i = ej_skip_regex(b, i);
+            last = 1;
+            prev_word = String::new();
+            continue;
+        }
+        if ej_is_ident_start(c) {
+            let s0 = i;
+            while i < n && ej_is_ident_char(b[i]) {
+                i += 1;
+            }
+            let word = &text[s0..i];
+            if word == "function" {
+                let adv = ej_dt_try_fn(text, s0, &mut repl);
+                if adv > i {
+                    i = adv;
+                    last = 1;
+                    last_op = 0;
+                    prev_word = String::new();
+                    continue;
+                }
+            }
+            prev_word = word.to_string();
+            last = 3;
+            continue;
+        }
+        if c >= 48 && c <= 57 {
+            while i < n && (ej_is_ident_char(b[i]) || b[i] == 46) {
+                i += 1;
+            }
+            last = 1;
+            prev_word = String::new();
+            continue;
+        }
+        if c != 32 && c != 9 && c != 13 && c != 10 {
+            last = 2;
+            last_op = c;
+            prev_word = String::new();
+        }
+        i += 1;
+    }
+    if repl.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut pos: usize = 0;
+    i = 0;
+    while i < repl.len() {
+        out.push_str(&text[pos..repl[i].0]);
+        out.push_str(&repl[i].2);
+        pos = repl[i].0 + repl[i].1;
+        i += 1;
+    }
+    out.push_str(&text[pos..]);
+    out
+}
+
+// One fn at `start`. Returns index just past the fn
+// when it was consumed (dispatch or safely skipped),
+// 0 to keep scanning inside it.
+pub fn ej_dt_try_fn(text: &str, start: usize,
+    repl: &mut Vec<(usize, usize, String)>) -> usize {
+    let b = text.as_bytes();
+    let n = b.len();
+    let mut i = ej_scope_skip_ws(b, start + 8);
+    if i >= n || !ej_is_ident_start(b[i]) {
+        return 0;
+    }
+    while i < n && ej_is_ident_char(b[i]) {
+        i += 1;
+    }
+    i = ej_scope_skip_ws(b, i);
+    if i >= n || b[i] != 40 {
+        return 0;
+    }
+    let params0 = i + 1;
+    // params: plain idents, optional =default (no
+    // parens/strings in defaults at this stage).
+    let mut params: Vec<String> = Vec::new();
+    i += 1;
+    loop {
+        i = ej_scope_skip_ws(b, i);
+        if i < n && b[i] == 41 {
+            i += 1;
+            break;
+        }
+        if i >= n || !ej_is_ident_start(b[i]) {
+            return 0;
+        }
+        let p0 = i;
+        while i < n && ej_is_ident_char(b[i]) {
+            i += 1;
+        }
+        params.push(text[p0..i].to_string());
+        i = ej_scope_skip_ws(b, i);
+        if i < n && b[i] == 61 {
+            i += 1;
+            while i < n && b[i] != 44 && b[i] != 41 {
+                if b[i] == 40 || b[i] == 34 || b[i] == 39 {
+                    return 0;
+                }
+                i += 1;
+            }
+        }
+        if i < n && b[i] == 44 {
+            i += 1;
+            continue;
+        }
+        if i < n && b[i] == 41 {
+            i += 1;
+            break;
+        }
+        return 0;
+    }
+    i = ej_scope_skip_ws(b, i);
+    if i >= n || b[i] != 123 {
+        return 0;
+    }
+    let body0 = i;
+    // Brace-match the body, collecting ident spans
+    // (start, len) outside strings/comments/regex,
+    // and flagging unsafe shapes.
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut depth: i64 = 0;
+    let mut j = body0;
+    let mut last: i64 = 0;
+    let mut last_op: u8 = 0;
+    let mut prev_word = String::new();
+    let mut prev_sig: u8 = 0;
+    let mut prev_sig2: u8 = 0;
+    let mut has_switch = false;
+    let mut unsafe_fn = false;
+    let mut fn_end: usize = 0;
+    while j < n {
+        let c = b[j];
+        if c == 47 && j + 1 < n && b[j + 1] == 47 {
+            while j < n && b[j] != 10 {
+                j += 1;
+            }
+            continue;
+        }
+        if c == 47 && j + 1 < n && b[j + 1] == 42 {
+            j += 2;
+            while j + 1 < n && !(b[j] == 42 && b[j + 1] == 47) {
+                j += 1;
+            }
+            j += 2;
+            continue;
+        }
+        if c == 34 || c == 39 {
+            j = ej_skip_string(b, j);
+            last = 1;
+            prev_word = String::new();
+            prev_sig2 = prev_sig;
+            prev_sig = 34;
+            continue;
+        }
+        if c == 47 && ej_regex_allowed(last, last_op, &prev_word) {
+            j = ej_skip_regex(b, j);
+            last = 1;
+            prev_word = String::new();
+            prev_sig2 = prev_sig;
+            prev_sig = 47;
+            continue;
+        }
+        if ej_is_ident_start(c) {
+            let s0 = j;
+            while j < n && ej_is_ident_char(b[j]) {
+                j += 1;
+            }
+            let word = &text[s0..j];
+            if !(prev_sig == 46 && prev_sig2 != 46) {
+                spans.push((s0, j - s0));
+                if word == "switch" {
+                    has_switch = true;
+                }
+                if word == "function" || word == "eval"
+                    || word == "arguments" || word == "with" {
+                    unsafe_fn = true;
+                }
+            }
+            prev_word = word.to_string();
+            last = 3;
+            prev_sig2 = prev_sig;
+            prev_sig = 97;
+            continue;
+        }
+        if c >= 48 && c <= 57 {
+            while j < n && (ej_is_ident_char(b[j]) || b[j] == 46) {
+                j += 1;
+            }
+            last = 1;
+            prev_word = String::new();
+            prev_sig2 = prev_sig;
+            prev_sig = 48;
+            continue;
+        }
+        if c == 61 && j + 1 < n && b[j + 1] == 62 {
+            unsafe_fn = true;
+        }
+        if c == 123 {
+            depth += 1;
+        } else if c == 125 {
+            depth -= 1;
+            if depth == 0 {
+                fn_end = j + 1;
+                break;
+            }
+        }
+        if c != 32 && c != 9 && c != 13 && c != 10 {
+            last = 2;
+            last_op = c;
+            prev_word = String::new();
+            prev_sig2 = prev_sig;
+            prev_sig = c;
+        }
+        j += 1;
+    }
+    if fn_end == 0 {
+        return 0;
+    }
+    if !has_switch {
+        return 0;
+    }
+    // Dispatch shape only: for(;;){switch(
+    {
+        let pat = "for(;;){switch(";
+        let mut found = false;
+        let mut k = body0;
+        while k + pat.len() <= fn_end {
+            if &text[k..k + pat.len()] == pat {
+                found = true;
+                break;
+            }
+            k += 1;
+        }
+        if !found {
+            return 0;
+        }
+    }
+    if unsafe_fn {
+        return fn_end;
+    }
+    // Param ident spans count toward occurrences:
+    // recount params from the parameter list text.
+    let mut pspans: Vec<(usize, usize)> = Vec::new();
+    {
+        let mut k = params0;
+        while k < body0 {
+            if ej_is_ident_start(b[k]) {
+                let s0 = k;
+                while k < body0 && ej_is_ident_char(b[k]) {
+                    k += 1;
+                }
+                pspans.push((s0, k - s0));
+                continue;
+            }
+            k += 1;
+        }
+    }
+    // Candidates: (edit_start, edit_end, x, replacement)
+    let mut cands: Vec<(usize, usize, String, String)> =
+        Vec::new();
+    let mut t: usize = 0;
+    while t < spans.len() {
+        let (x0, xlen) = spans[t];
+        let x = &text[x0..x0 + xlen];
+        t += 1;
+        // statement start?
+        if x0 == 0 {
+            continue;
+        }
+        let pc = b[x0 - 1];
+        if pc != 59 && pc != 58 && pc != 123 && pc != 125 {
+            continue;
+        }
+        if pc == 58 {
+            // only a case/default label colon, not a
+            // ternary colon: scan back over label digits
+            let mut k = x0 - 1;
+            while k > 0 && b[k - 1] >= 48 && b[k - 1] <= 57 {
+                k -= 1;
+            }
+            if k > 0 && b[k - 1] == 32 {
+                k -= 1;
+            }
+            let lab_ok = (k >= 4
+                && &text[k - 4..k] == "case")
+                || (k >= 7
+                    && &text[k - 7..k] == "default");
+            if !lab_ok {
+                continue;
+            }
+        }
+        if !params.contains(&x.to_string()) {
+            continue;
+        }
+        let mut k = x0 + xlen;
+        if k >= n || b[k] != 61 {
+            continue;
+        }
+        if k + 1 < n && (b[k + 1] == 61 || b[k + 1] == 62) {
+            continue;
+        }
+        k += 1;
+        let rhs0 = k;
+        if k < n && b[k] == 45 {
+            k += 1;
+        }
+        if k >= n || !ej_is_ident_start(b[k]) {
+            continue;
+        }
+        while k < n && ej_is_ident_char(b[k]) {
+            k += 1;
+        }
+        if k < n && b[k] == 40 {
+            // call args: plain chars only, balanced
+            let mut d: i64 = 0;
+            let mut ok = true;
+            while k < n {
+                let c = b[k];
+                if c == 40 {
+                    d += 1;
+                } else if c == 41 {
+                    d -= 1;
+                    k += 1;
+                    if d == 0 {
+                        break;
+                    }
+                    continue;
+                } else if !(ej_is_ident_char(c) || c == 44
+                    || c == 46 || c == 45 || c == 32) {
+                    ok = false;
+                    break;
+                }
+                k += 1;
+            }
+            if !ok || d != 0 {
+                continue;
+            }
+        }
+        let rhs = &text[rhs0..k];
+        if k >= n || b[k] != 59 {
+            continue;
+        }
+        k += 1;
+        let pre0 = k;
+        // optional `target=` or `return `
+        if k + 7 <= n && &text[k..k + 7] == "return " {
+            k += 7;
+        } else if k < n && ej_is_ident_start(b[k]) {
+            let t0 = k;
+            while k < n && ej_is_ident_char(b[k]) {
+                k += 1;
+            }
+            if k < n && b[k] == 61 && k + 1 < n
+                && b[k + 1] != 61 && b[k + 1] != 62 {
+                k += 1;
+            } else {
+                k = t0;
+            }
+        }
+        // call name
+        if k >= n || !ej_is_ident_start(b[k]) {
+            continue;
+        }
+        while k < n && ej_is_ident_char(b[k]) {
+            k += 1;
+        }
+        if k >= n || b[k] != 40 {
+            continue;
+        }
+        k += 1;
+        // first arg is exactly x, then , or )
+        if k + xlen > n || &text[k..k + xlen] != x {
+            continue;
+        }
+        let use_end = k + xlen;
+        if use_end < n && ej_is_ident_char(b[use_end]) {
+            continue;
+        }
+        if use_end >= n || (b[use_end] != 44 && b[use_end] != 41) {
+            continue;
+        }
+        let mut replacement = text[pre0..k].to_string();
+        replacement.push_str(rhs);
+        cands.push((x0, use_end, x.to_string(), replacement));
+    }
+    if cands.is_empty() {
+        return fn_end;
+    }
+    // Occurrence counts for candidate names over
+    // params + body spans.
+    let mut names: Vec<String> = Vec::new();
+    let mut counts: Vec<i64> = Vec::new();
+    let mut ci: usize = 0;
+    while ci < cands.len() {
+        if !names.contains(&cands[ci].2) {
+            names.push(cands[ci].2.clone());
+            counts.push(0);
+        }
+        ci += 1;
+    }
+    let mut si: usize = 0;
+    while si < pspans.len() {
+        let (s0, slen) = pspans[si];
+        let w = &text[s0..s0 + slen];
+        let mut ni: usize = 0;
+        while ni < names.len() {
+            if names[ni].len() == slen && names[ni] == w {
+                counts[ni] += 1;
+            }
+            ni += 1;
+        }
+        si += 1;
+    }
+    si = 0;
+    while si < spans.len() {
+        let (s0, slen) = spans[si];
+        let w = &text[s0..s0 + slen];
+        let mut ni: usize = 0;
+        while ni < names.len() {
+            if names[ni].len() == slen && names[ni] == w {
+                counts[ni] += 1;
+            }
+            ni += 1;
+        }
+        si += 1;
+    }
+    let mut last_end: usize = 0;
+    ci = 0;
+    while ci < cands.len() {
+        let (x0, use_end, x, replacement) = &cands[ci];
+        let mut ni: usize = 0;
+        let mut cnt: i64 = -1;
+        while ni < names.len() {
+            if names[ni] == *x {
+                cnt = counts[ni];
+            }
+            ni += 1;
+        }
+        // param + assign + use only: dead after use.
+        if cnt == 3 && *x0 >= last_end {
+            repl.push((*x0, use_end - x0, replacement.clone()));
+            last_end = *use_end;
+        }
+        ci += 1;
+    }
+    fn_end
+}
