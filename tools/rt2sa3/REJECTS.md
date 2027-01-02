@@ -5,32 +5,65 @@
 
 ## 语义债（sa3 不吃，转写器吃或拒）
 
-| 族 | v1 状态 | 拒绝名 |
+| 族 | 状态 | 拒绝名 |
 |---|---|---|
-| 借用/引用 &T、&mut | 拒 | BorrowUnsupported |
-| 解引用 *p | 拒 | DerefUnsupported |
-| Drop / 所有权移动语义 | 未建模（标量拷贝形） | —（struct 落地时定） |
+| 借用/引用 &T、&mut、&self、ref 模式 | 拒（批2 fam5 收紧） | BorrowUnsupported / RefUnsupported / SelfUnsupported |
+| 解引用 *p、*mut/*const | 拒（批2 fam5） | DerefUnsupported |
+| Drop / 所有权移动语义 | 未建模（标量/struct 栈形拷贝） | —（struct 拷贝已拒，见下） |
 | 异常 panic/Result/? | 拒 | MacroUnsupported / TryUnsupported |
 | cap 计费 | 未建模 | — |
 | defcache | 未建模 | — |
-| 泛型单态化 | 拒 | GenericUnsupported |
+| 泛型单态化 | 拒（批2 fam6 收紧，未实现） | GenericUnsupported / TurbofishUnsupported / ConstGenericUnsupported / StructGenericUnsupported / EnumGenericUnsupported |
 
-## 语法面（v1 拒）
+## 批2 已吃（原 v1 拒，现支持）
 
-struct/enum/impl/trait/match/for/loop/unsafe/pub/use/mod/async/
-dyn/static/type 别名（StructUnsupported 等同名族）、闭包
-ClosureUnsupported、宏 MacroUnsupported、路径 PathUnsupported、
-方法/字段 MethodOrFieldUnsupported、下标 IndexUnsupported、
-数组 ArrayUnsupported、元组 TupleUnsupported、字符串/字符字面量
+- 短路 && ||（fam1，真短路 lowering；const 内仍拒
+  ConstShortCircuitUnsupported）
+- struct 声明/字面量/字段读/字段写（fam2；参数/返回/拷贝/
+  嵌套/方法仍拒，见下）
+- enum 无 payload（fam3；payload/跨 enum 同名变体仍拒）
+- match 语句/表达式（fam4；guard/范围/payload/解构仍拒）
+- loop/break 值、for a..b / a..=b（fam7；迭代器/数组仍拒）
+- cast as（整数/bool，fam8；浮点/指针/引用 cast 仍拒）、
+  复合赋值全形、if 表达式
+
+## 残余拒绝面
+
+impl/trait/method、unsafe、pub/use/mod、async、dyn、static、
+type 别名、闭包 ClosureUnsupported、宏 MacroUnsupported、
+路径 PathUnsupported（enum 限定变体除外）、方法调用、
+下标 IndexUnsupported、数组 ArrayUnsupported、元组
+TupleUnsupported、字符串/字符字面量
 StringLiteralUnsupported/CharOrLifetimeUnsupported、浮点
-FloatUnsupported、短路 && || ShortCircuitUnsupported（sa3 表达式
-无短路形，须 if 形 lowering 后再吃）、cast CastUnsupported、
-属性 AttributeUnsupported、while/if 条件内调用
-WhileCondCallUnsupported/IfCondCallUnsupported、const 内调用
+FloatUnsupported、属性 AttributeUnsupported、const 内调用
 ConstCallUnsupported、未声明调用 CallUndeclared/CallArity。
 
-## 已知展开器限制（转写器已绕开，报 BEAR）
+struct 残余：参数 StructParamUnsupported、返回
+StructReturnUnsupported、拷贝/别名、嵌套 struct 字段、字段链、
+struct 更新语法 `..base` StructUpdateUnsupported、方法。
+enum 残余：payload EnumPayloadUnsupported、判别式非整数字面量、
+跨 enum 同名变体、嵌套 enum。
+match 残余：guard MatchGuardUnsupported、范围模式、payload/
+解构模式 MatchPayloadUnsupported、struct scrutinee、非穷尽
+MatchNonExhaustiveUnsupported。
+for 残余：数组/迭代器/方法链 ForIteratorUnsupported、缺界范围、
+解构模式 ForPatternUnsupported、for 变量重赋
+ForVarImmutableAssign、循环后引用 ForVarOutOfScope。
+cast 残余：f32/f64 CastFloatUnsupported、指针/引用 cast。
+泛型残余：单态化未实现（上表）；已知启发式误拒大写变量比较
+`a<B>(c)`（按泛型调用形拒，宁误拒不静默误读）。
 
+## 已知展开器/SA 限制（转写器已绕开，报 BEAR）
+
+- **SA `br 1` 字面量分支走假边**（批2 真 SA 实证）：`while 1 {}`、
+  `if 1 {}`（含 `if true`）展开后 run 错误；`while 1 == 1 {}` 或
+  条件包 `({cond}) != 0` 正常。转写器统一条件归一化绕开。
+  expand-only 探针看不见此病，探针必须真 SA check/run。
+- struct 同名重绑触发 SA RegisterRedefinition（stack struct
+  同名再 let）。转写器 struct 绑定一律 alpha-rename 新鲜名绕开；
+  字面量重赋改字段级 stores。
+- struct 字面量字段值逐字透传：enum 变体作字段值会以 `C.G`
+  原样进 SA。转写器把变体字段值字面量化绕开。
 - if/else 两分支都 return 时，展开器不发 end label，后续语句
   触发 SA FallthroughForbidden。转写器改发顺序形
   （if { return } + else 体内联）等价绕开。

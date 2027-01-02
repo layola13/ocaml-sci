@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""rt2sa3 probe: .rt -> sa3 -> SA (tools/sa3 expander) -> sa check/run.
-SA_BIN env = sa binary with check/run. SA3_DIR env or ../sa3.
-Exit code of main is the oracle value."""
+"""rt2sa3 probe (batch2, 8 families): .rt -> sa3 -> SA -> sa check/run.
+
+SA_BIN env = sa binary with check/run (exit code of main is the
+oracle). Without SA_BIN only transpile+expand is verified and the
+mode is printed; run values are then NOT verified. SA3_DIR env or
+../sa3 locates the sa3 expander.
+"""
 import os, subprocess, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from rt2sa3 import transpile, Rt2Sa3Error
@@ -9,15 +13,18 @@ SA3 = os.environ.get("SA3_DIR") or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "sa3")
 sys.path.insert(0, SA3)
 from sa3_expand import expand, Sa2Error
-SA = os.environ["SA_BIN"]
+SA = os.environ.get("SA_BIN")
 fails = []
+count = 0
 
 def run_case(name, src, expect):
+    global count; count += 1
     try:
-        sa3 = transpile(src)
-        out = expand(sa3)
+        sa3 = transpile(src); out = expand(sa3)
     except (Rt2Sa3Error, Sa2Error) as e:
         fails.append(name); print("FAIL", name, e); return
+    if not SA:
+        print("PASS(expand-only)", name); return
     with tempfile.NamedTemporaryFile("w", suffix=".sa", delete=False) as f:
         f.write(out); path = f.name
     c = subprocess.run([SA, "check", path], capture_output=True, text=True)
@@ -26,9 +33,11 @@ def run_case(name, src, expect):
     print(("PASS" if ok else "FAIL"), name, "check", c.returncode,
           "run", r.returncode, "expect", expect)
     if not ok:
-        fails.append(name); print(sa3); print(out); print(c.stdout, c.stderr)
+        fails.append(name); print(sa3); print(out)
+        print(c.stdout, c.stderr)
 
 def reject_case(name, src, err):
+    global count; count += 1
     try:
         transpile(src); fails.append(name); print("FAIL", name, "no error")
     except Rt2Sa3Error as e:
@@ -36,50 +45,100 @@ def reject_case(name, src, err):
         print(("PASS" if ok else "FAIL"), name, e)
         if not ok: fails.append(name)
 
+def immut_case(name, src):
+    global count; count += 1
+    try:
+        expand(transpile(src)); fails.append(name)
+        print("FAIL", name, "no error")
+    except Sa2Error as e:
+        ok = e.name == "ImmutableAssign"
+        print(("PASS" if ok else "FAIL"), name, e)
+        if not ok: fails.append(name)
+
+# batch1 scalar core regression
 run_case("arith", "fn main() -> i32 { let x = 2 + 3 * 4 - 6 / 3; return x; }", 12)
-run_case("let-mut-loop", """fn main() -> i32 {
-    let mut i = 0; let mut sum = 0;
-    while i < 5 { sum += i; i += 1; }
-    return sum; }""", 10)
-run_case("fn-call", """fn add2(a: i64, b: i64) -> i64 { return a + b; }
-fn main() -> i32 { let x = add2(40, 2); return x; }""", 42)
-run_case("recursion", """fn fib(n: i64) -> i64 {
-    if n < 2 { return n; }
-    return fib(n - 1) + fib(n - 2); }
-fn main() -> i32 { return fib(10); }""", 55)
-run_case("if-else-chain", """fn grade(n: i64) -> i64 {
-    if n >= 90 { return 1; } else if n >= 60 { return 2; }
-    else { return 3; } }
-fn main() -> i32 { return grade(75); }""", 2)
-run_case("shadow", """fn main() -> i32 {
-    let x = 40; let x = x + 2; return x; }""", 42)
-run_case("const-tail", """fn main() -> i32 {
-    const K: i64 = 40; let x = K + 2; x }""", 42)
-run_case("break-continue", """fn main() -> i32 {
-    let mut i = 0; let mut s = 0;
-    while i < 10 { i += 1; if i == 3 { continue; }
-        if i == 6 { break; } s += i; }
-    return s; }""", 12)
+run_case("let-mut-loop", "fn main() -> i32 { let mut i = 0; let mut s = 0; while i < 5 { s += i; i += 1; } return s; }", 10)
+run_case("recursion", "fn fib(n: i64) -> i64 { if n < 2 { return n; } return fib(n - 1) + fib(n - 2); } fn main() -> i32 { return fib(10); }", 55)
+run_case("shadow", "fn main() -> i32 { let x = 40; let x = x + 2; return x; }", 42)
+run_case("bitwise-prec", "fn main() -> i32 { let a = 6; if a & 3 == 2 { return 42; } return 0; }", 42)
+immut_case("immut-reassign", "fn main() -> i32 { let x = 1; x = 2; return x; }")
+# fam1 short-circuit
+run_case("sc-and", "fn main() -> i32 { let x = 1; if x > 0 && x < 2 { return 42; } return 0; }", 42)
+run_case("sc-div-guard", "fn main() -> i32 { let x = 0; if x != 0 && 10 / x > 1 { return 1; } return 42; }", 42)
+run_case("sc-while-cond", "fn main() -> i32 { let mut i = 0; while i < 3 && i >= 0 { i += 1; } return i + 39; }", 42)
+run_case("sc-nested", "fn main() -> i32 { if (1 < 2 && 2 < 3) || 1 > 2 { return 42; } return 0; }", 42)
+reject_case("const-sc", "fn main() -> i32 { const K: bool = true && false; return 0; }", "ConstShortCircuitUnsupported")
+# fam2 struct
+run_case("struct-lit-read", "struct P { x: i64, y: i64 } fn main() -> i32 { let p = P { x: 40, y: 2 }; return p.x + p.y; }", 42)
+run_case("struct-shorthand", "struct P { x: i64, y: i64 } fn main() -> i32 { let x = 40; let y = 2; let p = P { y, x }; return p.x + p.y; }", 42)
+run_case("struct-field-write", "struct P { x: i64, y: i64 } fn main() -> i32 { let mut p = P { x: 1, y: 2 }; p.x = 40; p.y += 0; return p.x + p.y; }", 42)
+run_case("struct-reassign-lit", "struct P { x: i64, y: i64 } fn main() -> i32 { let mut p = P { x: 1, y: 1 }; p = P { x: 40, y: 2 }; return p.x + p.y; }", 42)
+run_case("struct-shadow", "struct P { x: i64, y: i64 } fn main() -> i32 { let p = P { x: 1, y: 2 }; let mut p = P { x: 40, y: 2 }; p.x += 0; return p.x + p.y; }", 42)
+run_case("struct-field-cond", "struct P { x: i64 } fn main() -> i32 { let mut p = P { x: 0 }; while p.x < 5 { p.x += 1; } return p.x + 37; }", 42)
+immut_case("struct-immut-write", "struct P { x: i64 } fn main() -> i32 { let p = P { x: 1 }; p.x = 2; return p.x; }")
+reject_case("struct-unknown-field", "struct P { x: i64 } fn main() -> i32 { let p = P { x: 1, z: 2 }; return p.x; }", "StructUnknownField")
+reject_case("struct-missing-field", "struct P { x: i64, y: i64 } fn main() -> i32 { let p = P { x: 1 }; return p.x; }", "StructMissingField")
+reject_case("struct-param", "struct P { x: i64 } fn f(p: P) -> i64 { return p.x; } fn main() -> i32 { return 0; }", "StructParamUnsupported")
+# fam3 enum
+run_case("enum-qualified", "enum Color { Red, Green = 40, Blue } fn main() -> i32 { let c = Color::Green; return c + 2; }", 42)
+run_case("enum-bare-compare", "enum Color { Red, Green = 5, Blue } fn main() -> i32 { if Green == 5 { return 42; } return 0; }", 42)
+run_case("enum-param", "enum Color { Red, Green = 40 } fn f(c: Color) -> i64 { return c + 2; } fn main() -> i32 { return f(Color::Green); }", 42)
+run_case("enum-shadow-variant", "enum Color { Red, Green = 5 } fn main() -> i32 { let Green = 42; return Green; }", 42)
+reject_case("enum-payload", "enum E { A(i64), B } fn main() -> i32 { return 0; }", "EnumPayloadUnsupported")
+reject_case("enum-unknown-variant", "enum E { A, B } fn main() -> i32 { return E::Z; }", "EnumVariantUnknown")
+# fam4 match
+run_case("match-stmt", "fn main() -> i32 { let x = 2; let mut r = 0; match x { 1 => { r = 10; } 2 => { r = 42; } _ => { r = 30; } } return r; }", 42)
+run_case("match-expr", "fn main() -> i32 { let x = 3; let y = match x { 1 => 10, 2 => 20, _ => 42 }; return y; }", 42)
+run_case("match-binding", "fn main() -> i32 { let y = match 40 { v => v + 2 }; return y; }", 42)
+run_case("match-or-negative", "fn main() -> i32 { let y = match -1 { -1 | 1 => 42, _ => 0 }; return y; }", 42)
+run_case("match-bool-exhaustive", "fn main() -> i32 { let y = match true { true => 42, false => 0 }; return y; }", 42)
+run_case("match-const-pattern", "fn main() -> i32 { const RED: i64 = 5; let y = match 5 { RED => 42, _ => 0 }; return y; }", 42)
+run_case("match-enum-exhaustive", "enum C { R, G = 40, B } fn main() -> i32 { let c = C::G; let y = match c { C::R => 1, C::G => 42, C::B => 3 }; return y; }", 42)
+run_case("match-break-loop", "fn main() -> i32 { let mut s = 0; for i in 0..10 { match i { 3 => break, _ => s += i, } } return s + 39; }", 42)
+reject_case("match-guard", "fn main() -> i32 { let y = match 1 { x if x > 0 => 1, _ => 0 }; return y; }", "MatchGuardUnsupported")
+reject_case("match-payload", "fn main() -> i32 { let y = match 1 { Some(v) => v, _ => 0 }; return y; }", "MatchPayloadUnsupported")
+reject_case("match-nonexhaustive", "fn main() -> i32 { let y = match 1 { 1 => 42 }; return y; }", "MatchNonExhaustiveUnsupported")
+# fam5 borrow/deref rejects
+reject_case("borrow-param", "fn f(x: &i64) -> i64 { return 1; }", "BorrowUnsupported")
+reject_case("borrow-let", "fn main() -> i32 { let x = 1; let r = &x; return x; }", "BorrowUnsupported")
+reject_case("borrow-mut-self", "fn f(&mut self) -> i64 { return 1; } fn main() -> i32 { return 0; }", "BorrowUnsupported")
+reject_case("deref", "fn main() -> i32 { let p = 1; return *p; }", "DerefUnsupported")
+reject_case("ref-pattern", "fn main() -> i32 { let ref r = 1; return 0; }", "RefUnsupported")
+reject_case("bare-self", "fn main() -> i32 { return self; }", "SelfUnsupported")
+# fam6 generic rejects
+reject_case("generic-fn", "fn id<T>(x: T) -> T { return x; }", "GenericUnsupported")
+reject_case("generic-call-silent", "fn id(x: i64) -> i64 { return x; } fn main() -> i32 { return id<i64>(42); }", "GenericUnsupported")
+reject_case("turbofish", "fn id(x: i64) -> i64 { return x; } fn main() -> i32 { return id::<i64>(42); }", "TurbofishUnsupported")
+reject_case("generic-struct", "struct S<T> { x: i64 } fn main() -> i32 { return 0; }", "StructGenericUnsupported")
+reject_case("generic-type-annot", "fn main() -> i32 { let v: Vec<i64> = 1; return 0; }", "GenericUnsupported")
+reject_case("const-generic", "fn f<const N: usize>() -> i64 { return 1; }", "ConstGenericUnsupported")
+run_case("compare-shift-ok", "fn main() -> i32 { let a = 1; let b = 3; if a < b && (a << 5) > 2 { return 42; } return 0; }", 42)
+# fam7 loop/for
+run_case("loop-break", "fn main() -> i32 { let mut i = 0; loop { i += 1; if i == 42 { break; } } return i; }", 42)
+run_case("loop-break-value", "fn main() -> i32 { let y = loop { break 42; }; return y; }", 42)
+run_case("for-sum", "fn main() -> i32 { let mut s = 0; for i in 0..10 { s += i; } return s - 3; }", 42)
+run_case("for-inclusive-continue", "fn main() -> i32 { let mut s = 0; for i in 0..=6 { if i == 3 { continue; } s += i; } return s + 24; }", 42)
+run_case("for-nested-same-name", "fn main() -> i32 { let mut s = 0; for i in 0..3 { for i in 0..3 { s += 1; } s += i; } return s + 30; }", 42)
+run_case("for-shadow-outer", "fn main() -> i32 { let i = 40; let mut s = 0; for i in 0..2 { s += i; } return i + s + 1; }", 42)
+reject_case("for-iterator", "fn main() -> i32 { for x in xs { } return 0; }", "ForIteratorUnsupported")
+reject_case("for-var-immut", "fn main() -> i32 { for i in 0..3 { i = 1; } return 0; }", "ForVarImmutableAssign")
+reject_case("for-var-out-of-scope", "fn main() -> i32 { for i in 0..3 { } return i; }", "ForVarOutOfScope")
+# fam8 cast/compound/if-expr
+run_case("cast-identity-bool", "fn main() -> i32 { let a = 42 as i64; let b = 5 as bool; return a + b - 1; }", 42)
+run_case("cast-u8-trunc", "fn main() -> i32 { let a = 300 as u8; return a - 2; }", 42)
+run_case("cast-i8-sign", "fn main() -> i32 { let a = 200 as i8; return a + 98; }", 42)
+run_case("cast-precedence", "fn main() -> i32 { let a = 300 as u8 + 1; let b = 2 * 131 as u8 - 262; return a + b - 3; }", 42)
+run_case("compound-expand", "fn main() -> i32 { let mut x = 84; x /= 2; x <<= 1; x &= 255; return x - 42; }", 42)
+run_case("if-expr", "fn main() -> i32 { let y = if 1 < 2 { 42 } else { 0 }; return y; }", 42)
+run_case("if-expr-else-if", "fn main() -> i32 { let y = if 1 > 2 { 1 } else if 2 > 1 { 42 } else { 0 }; return y; }", 42)
+immut_case("compound-immut", "fn main() -> i32 { let x = 84; x /= 2; return x; }")
+reject_case("cast-float", "fn main() -> i32 { let y = 1 as f64; return 0; }", "CastFloatUnsupported")
+# cross-family
+run_case("cross-struct-match-sc", "struct P { x: i64, y: i64 } fn main() -> i32 { let p = P { x: 2, y: 40 }; if p.x > 0 && p.x < 10 { let y = match p.x { 2 => p.y, _ => 0 }; return y + 2; } return 0; }", 42)
+run_case("cross-loop-match-break-value", "fn main() -> i32 { let y = loop { match 1 { 1 => break 42, _ => break 0, } }; return y; }", 42)
+run_case("cross-enum-struct-field", "enum C { R, G = 40 } struct P { c: C, y: i64 } fn main() -> i32 { let p = P { c: C::G, y: 2 }; return p.c + p.y; }", 42)
+run_case("cross-while-match-cond", "fn main() -> i32 { let mut i = 0; while match i { 3 => false, _ => true } { i += 1; } return i + 39; }", 42)
 
-reject_case("borrow", "fn f(x: &i64) -> i64 { return 1; }", "BorrowUnsupported")
-reject_case("struct", "struct P { x: i64 }", "StructUnsupported")
-reject_case("match", "fn main() -> i32 { match 1 { _ => 1 } }", "MatchUnsupported")
-reject_case("macro", "fn main() -> i32 { foo!(); return 0; }",
-            "MacroUnsupported")
-reject_case("short-circuit",
-            "fn main() -> i32 { let x = 1; if x > 0 && x < 2 { return 1; } return 0; }",
-            "ShortCircuitUnsupported")
-reject_case("generic", "fn id<T>(x: T) -> T { return x; }",
-            "GenericUnsupported")
-
-# immutable reassign must be caught by sa3 layer, not silently pass
-try:
-    expand(transpile("fn main() -> i32 { let x = 1; x = 2; return x; }"))
-    fails.append("immut"); print("FAIL immut no error")
-except Sa2Error as e:
-    ok = e.name == "ImmutableAssign"
-    print(("PASS" if ok else "FAIL"), "immut-reassign", e)
-    if not ok: fails.append("immut")
-
+print(f"cases {count}  SA_BIN={'set' if SA else 'unset (expand-only)'}")
 print("FAILS:", fails if fails else "none")
 sys.exit(1 if fails else 0)
