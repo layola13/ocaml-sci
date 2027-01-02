@@ -441,7 +441,7 @@ pub fn mirror_copy(fsig: &FuncSig, insts: &Vec<Instruction>,
 // Index displacement folding: the shape
 //   idx = add/sub src, imm; off = mul/shl idx, scale;
 //   p = ptr_add base, off; t = load p+disp / store p+disp
-// with idx value-dead after the access becomes
+// with idx/ptr/off value-dead after the access becomes
 //   off = mul/shl src, scale; p = ptr_add base, off;
 //   access at disp +- imm*scale
 // so index fusion emits [base+src*scale+disp'] and the idx lea
@@ -572,9 +572,23 @@ pub fn index_disp(insts: &Vec<Instruction>, lo: i64, hi: i64)
                     _ => None,
                 };
                 match scale {
+                    // The rewrite drops delta from ptr (and off):
+                    // only the immediate access gets disp+delta, so
+                    // any later read of ptr/off would see the
+                    // un-shifted value (matrix RMW miscompile,
+                    // 2027-01-02). Require both dead after the
+                    // access too; imm == 0 has delta 0 and is safe
+                    // regardless.
                     Some(scale)
                         if index_dead_after(insts, hi, &label_idx,
-                                            i + 3, &idx) => {
+                                            i + 3, &idx)
+                           && (imm == 0
+                               || (index_dead_after(insts, hi,
+                                                    &label_idx,
+                                                    i + 3, &ptr)
+                                   && index_dead_after(insts, hi,
+                                                       &label_idx,
+                                                       i + 3, &off))) => {
                         let delta = if aop == OpKind::Op_add {
                             imm * scale
                         } else {

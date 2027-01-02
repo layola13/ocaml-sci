@@ -7,13 +7,10 @@ use std::collections::HashMap;
         // loaded through the reference); other values pass
         pub fn deref_str(&mut self, v: Val) -> Val {
             if !is_ref_str(&v) { return v; }
-            let o = self.load_val(&v.reg, 0, TY_STR, "",
-                                  TY_UNKNOWN, 0);
-            self.release_val(&v);
-            o
+            let o = self.load_val(&v.reg, 0, TY_STR, "", TY_UNKNOWN, 0);
+            self.release_val(&v); o
         }
-        pub fn gen_tuple(&mut self, nd: i64,
-                         node: &Node) -> Val {
+        pub fn gen_tuple(&mut self, nd: i64, node: &Node) -> Val {
             let mut vals: Vec<Val> = Vec::new();
             let mut parts: Vec<String> = Vec::new();
             let mut words: i64 = 0;
@@ -22,21 +19,15 @@ use std::collections::HashMap;
                 let v0 = self.gen_expr(node.kids[i]);
                 let v = self.deref_str(v0);
                 if v.ty == TY_VOID {
-                    self.fail(nd, String::from(
-                        "tuple element has type void"));
+                    self.fail(nd, String::from("tuple element has type void"));
                 }
-                let et = tstr_of(v.ty, &v.sname, v.elem,
-                                 v.len);
-                words += self.words_of(v.ty, &et,
-                                       TY_UNKNOWN, 0);
-                parts.push(et);
-                vals.push(v);
-                i += 1;
+                let et = tstr_of(v.ty, &v.sname, v.elem, v.len);
+                words += self.words_of(v.ty, &et, TY_UNKNOWN, 0);
+                parts.push(et); vals.push(v); i += 1;
             }
             let alloc_w = if words < 1 { 1 } else { words };
             let slot = self.fresh();
-            self.emit(&format!("{} = stack_alloc {}", slot,
-                               alloc_w * 8));
+            self.emit(&format!("{} = stack_alloc {}", slot, alloc_w * 8));
             self.live_temps.push(slot.clone());
             let mut off: i64 = 0;
             let mut j: usize = 0;
@@ -55,8 +46,7 @@ use std::collections::HashMap;
             self.emit(sa_base::__INTERN_622);
             let mut o = val(slot, TY_TUPLE);
             o.sname = format!("({})", parts.join(","));
-            o.owned = false;
-            o
+            o.owned = false; o
         }
         pub fn tuple_field(&mut self, nd: i64, sname: &str,
                            fname: &str) -> (i64, ParamInfo) {
@@ -427,11 +417,21 @@ use std::collections::HashMap;
                     self.release_val(&recv);
                     self.void_val()
                 }
-                "get" if !is_set => {
+                // get: Option<V> copy of the value words.
+                // get_mut (next11, stage1 prog.sla:1925):
+                // Option<&mut V>, payload = address of the
+                // value words inside the map entry, a true
+                // mutable borrow (header growth included,
+                // aliases observe each other). No lifetime
+                // checker in the subset (as for & places):
+                // growing/removing/clearing the map while
+                // a borrow is live can strand it.
+                "get" | "get_mut" if !is_set => {
+                    let is_mut = node.s == "get_mut";
                     if node.kids.len() != 1 {
-                        self.fail(nd, String::from(
-                            "HashMap::get expects one \
-                             argument"));
+                        self.fail(nd, format!(
+                            "HashMap::{} expects one \
+                             argument", node.s));
                         self.release_val(&recv);
                         return self.void_val();
                     }
@@ -443,7 +443,8 @@ use std::collections::HashMap;
                     let (kw, vw) = self.map_entry_words(
                         &kt, &vt);
                     let ew = kw + vw;
-                    let slot = self.option_slot(vw);
+                    let slot = self.option_slot(
+                        if is_mut { 1 } else { vw });
                     let idx = self.map_find(&hdr, &k, &kt, ew, kw);
                     let c = self.fresh();
                     self.emit(&format!(
@@ -459,15 +460,28 @@ use std::collections::HashMap;
                         "store {}+0, 0 as i64", slot));
                     let p = self.map_entry_ptr(
                         &hdr, &idx.reg, ew);
-                    let mut w: i64 = 0;
-                    while w < vw {
-                        let t = self.load_word(
-                            &p, kw + w, TY_I64);
-                        self.store_word(&slot, 1 + w, &t);
-                        self.release_val(&t);
-                        w += 1;
+                    if is_mut {
+                        let vp = if kw == 0 { p.clone() } else {
+                            let q = self.fresh();
+                            self.emit(&format!(
+                                "{} = ptr_add {}, {}", q, p, kw * 8));
+                            q
+                        };
+                        self.emit(&format!(
+                            "store {}+8, {} as i64", slot, vp));
+                        self.emit(&format!("!{}", vp));
+                        if vp != p {
+                            self.emit(&format!("!{}", p));
+                        }
+                    } else {
+                        let mut w: i64 = 0;
+                        while w < vw {
+                            let t = self.load_word(&p, kw + w, TY_I64);
+                            self.store_word(&slot, 1 + w, &t);
+                            self.release_val(&t); w += 1;
+                        }
+                        self.emit(&format!("!{}", p));
                     }
-                    self.emit(&format!("!{}", p));
                     self.emit(&format!("jmp {}", l_join));
                     self.terminated = true;
                     self.emit_label(&l_miss);
@@ -481,7 +495,9 @@ use std::collections::HashMap;
                     self.release_val(&k);
                     self.release_val(&recv);
                     let mut o = val(slot, TY_OPTION);
-                    o.sname = format!("Option<{}>", vt);
+                    o.sname = if is_mut {
+                        format!("Option<&mut {}>", vt)
+                    } else { format!("Option<{}>", vt) };
                     o.owned = false;
                     o
                 }
@@ -608,6 +624,7 @@ use std::collections::HashMap;
                          build-sla subset (the map/set \
                          method surface is insert, \
                          get(k).copied().unwrap_or(v), \
+                         get_mut(k), \
                          contains_key/contains, remove, \
                          len, clear, clone and \
                          for k in m.keys())",
@@ -617,6 +634,44 @@ use std::collections::HashMap;
                     self.void_val()
                 }
             }
+        }
+        // Option<&mut V>.copied() -> Option<V>: snapshot the
+        // value words through the borrow (next11, no writeback)
+        pub fn gen_copied_ref(&mut self, recv: Val, pt: &str) -> Val {
+            let inner = elem_tstr(pt);
+            let ity = self.resolve_ty(ty_of_tstr(&inner), &inner);
+            let vw = self.words_of(ity, &inner, TY_UNKNOWN, 0);
+            let slot = self.option_slot(vw);
+            let tag = self.load_word(&recv.reg, 0, TY_I64);
+            let c = self.fresh();
+            self.emit(&format!("{} = eq {}, 0", c, tag.reg));
+            self.release_val(&tag);
+            let l_hit = self.fresh_label(sa_base::__INTERN_2116);
+            let l_miss = self.fresh_label(sa_base::__INTERN_2016);
+            let l_join = self.fresh_label(sa_base::__INTERN_2015);
+            self.emit(&format!("br {} -> {}, {}", c, l_hit, l_miss));
+            self.emit_label(&l_hit);
+            self.emit(&format!("!{}", c));
+            self.emit(&format!("store {}+0, 0 as i64", slot));
+            let ptr = self.load_word(&recv.reg, 1, TY_PTR);
+            let mut w: i64 = 0;
+            while w < vw {
+                let t = self.load_word(&ptr.reg, w, TY_I64);
+                self.store_word(&slot, 1 + w, &t);
+                self.release_val(&t); w += 1;
+            }
+            self.release_val(&ptr);
+            self.emit(&format!("jmp {}", l_join));
+            self.terminated = true;
+            self.emit_label(&l_miss);
+            self.emit(&format!("!{}", c));
+            self.emit(&format!("store {}+0, 1 as i64", slot));
+            self.emit(&format!("jmp {}", l_join));
+            self.terminated = true;
+            self.emit_label(&l_join);
+            let mut o = val(slot, TY_OPTION);
+            o.sname = format!("Option<{}>", inner);
+            o.owned = false; o
         }
         // for-loop shape: (elem tstr, stride words, copy
         // words); empty elem tstr = not iterable this way

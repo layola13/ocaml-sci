@@ -1,0 +1,115 @@
+// sart wasm threads S2 (2027-01-02): threaded-form-only
+// pieces. Nothing here is referenced on the single-form
+// path, so single .wasm+glue bytes stay identical (G0).
+// Control block in low memory 0..1024 (unused by single
+// form, statics start at 1024): 0x00 alloc_lock i32,
+// 0x04 init_flag i32, 0x08 heap_top i32, 0x0c exit_state
+// i32, 0x10 exit_code i32, 0x18 counter i64, 0x20
+// bucket_head[14] i64, 0x90 bucket_mask, 0x98
+// malloc_head, 0xa0 malloc_retained (DESIGN 2.4; only
+// init_flag + heap_top are written in S2, the rest are
+// zero-initialised shared memory until S3 moves the
+// authoritative alloc state here).
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use std::collections::HashMap;
+
+    // sa_init() -> () threaded helper kind 90. Host calls
+    // it once on the main instance before any worker
+    // spawns; the atomic cmpxchg on init_flag makes a
+    // second call (e.g. a worker instance mistakenly
+    // calling it) a no-op instead of re-copying the
+    // passive statics segment over live shared state.
+    pub fn sa_init_body(statics_len: i64,
+                        heap_start: i64) -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 1);
+        code.push(TY_I32); // local0 old init_flag
+        // old = i32.atomic.rmw.cmpxchg(4, 0, 1)
+        code.push(0x41); sleb(&mut code, 4);
+        code.push(0x41); sleb(&mut code, 0);
+        code.push(0x41); sleb(&mut code, 1);
+        code.push(0xfe); uleb(&mut code, 0x48);
+        uleb(&mut code, 2); uleb(&mut code, 0);
+        w_set(&mut code, 0);
+        w_get(&mut code, 0);
+        code.push(0x04); code.push(0x40); // if old != 0
+        code.push(0x0f); // return: already initialised
+        code.push(0x0b);
+        // memory.init 0 (dst=1024, src=0, len=statics)
+        code.push(0x41); sleb(&mut code, 1024);
+        code.push(0x41); sleb(&mut code, 0);
+        code.push(0x41); sleb(&mut code, statics_len);
+        code.push(0xfc); uleb(&mut code, 8);
+        uleb(&mut code, 0); uleb(&mut code, 0);
+        // data.drop 0
+        code.push(0xfc); uleb(&mut code, 9);
+        uleb(&mut code, 0);
+        // i32.atomic.store(8, heap_start): control-block
+        // heap_top authoritative from S3; seeded now so
+        // host/probes can read it.
+        code.push(0x41); sleb(&mut code, 8);
+        code.push(0x41); sleb(&mut code, heap_start);
+        code.push(0xfe); uleb(&mut code, 0x17);
+        uleb(&mut code, 2); uleb(&mut code, 0);
+        code.push(0x0b); // end func
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+
+    // Threaded glue: GLUE_BODY with three anchored
+    // substitutions (shared-memory import + isolation
+    // loud check, sa_init after instantiation, threaded
+    // fields on the returned handle). Anchors are exact
+    // GLUE_BODY lines; if one disappears the replace is
+    // a no-op and the T1 probe fails loudly, never a
+    // silent single-form product.
+    pub fn glue_threaded(static_pages: i64) -> String {
+        let prelude = r#"  // S2 threaded form: shared memory imported as
+  // env.memory, sa_init runs once after instantiation
+  // before any export. Spawn is still synchronous-
+  // inline until S5 (worker pool + keeper); do not
+  // rely on concurrency yet. Non-isolated pages fail
+  // loudly, never silently fall back to single form.
+  if (typeof SharedArrayBuffer === "undefined")
+    throw new Error("sa-wasm threaded: SharedArrayBuffer " +
+      "unavailable (need cross-origin isolation COOP/COEP)");
+  if (typeof crossOriginIsolated !== "undefined"
+      && !crossOriginIsolated)
+    throw new Error("sa-wasm threaded: page is not " +
+      "cross-origin isolated (COOP/COEP required); " +
+      "refusing silent single-thread fallback");
+  const saStaticPages = __SA_STATIC_PAGES__;
+  const saIsNode = typeof process !== "undefined"
+    && !!(process.versions && process.versions.node);
+  // Pre-reserve large initial memory: heaps grow into
+  // already-visible pages (V8 grow-visibility traps
+  // when another thread atomically touches fresh
+  // pages). Virtual reservation only.
+  let saInitialPages = options.initialPages
+    ?? (saIsNode ? 16384 : 4096);
+  if (saInitialPages < saStaticPages)
+    saInitialPages = saStaticPages;
+  if (saInitialPages > 16384)
+    throw new Error("sa-wasm threaded: initialPages " +
+      saInitialPages + " exceeds maximum 16384");
+  const saThreadMemory = new WebAssembly.Memory({
+    initial: saInitialPages, maximum: 16384,
+    shared: true });
+  const imports = { env: { memory: saThreadMemory } };
+"#;
+        let body = GLUE_BODY.replace(
+            "  const imports = {};\n", prelude);
+        let body2 = body.replace(
+            "  instanceRef = instance;\n",
+            "  instanceRef = instance;\n  instance.exports.sa_init();\n");
+        let body3 = body2.replace(
+            "    instance,\n    module,\n",
+            "    instance,\n    module,\n    threaded: true,\n    memory: saThreadMemory,\n");
+        body3.replace("__SA_STATIC_PAGES__",
+                      &format!("{}", static_pages))
+    }

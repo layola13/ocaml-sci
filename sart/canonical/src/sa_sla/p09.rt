@@ -598,17 +598,13 @@ use std::collections::HashMap;
             match node.s.as_str() {
                 "is_some" | "is_ok" => {
                     let r = self.fresh();
-                    self.emit(&format!("{} = eq {}, 0", r,
-                                       tag.reg));
-                    self.release_val(&tag);
-                    val(r, TY_BOOL)
+                    self.emit(&format!("{} = eq {}, 0", r, tag.reg));
+                    self.release_val(&tag); val(r, TY_BOOL)
                 }
                 "is_none" | "is_err" => {
                     let r = self.fresh();
-                    self.emit(&format!("{} = ne {}, 0", r,
-                                       tag.reg));
-                    self.release_val(&tag);
-                    val(r, TY_BOOL)
+                    self.emit(&format!("{} = ne {}, 0", r, tag.reg));
+                    self.release_val(&tag); val(r, TY_BOOL)
                 }
                 "unwrap" => {
                     let c = self.fresh();
@@ -630,9 +626,13 @@ use std::collections::HashMap;
                 }
                 "copied" => {
                     self.release_val(&tag);
-                    let mut o = recv.clone();
-                    o.owned = false;
-                    o
+                    // Option<&mut V> (get_mut): snapshot
+                    if pt.starts_with('&') {
+                        self.gen_copied_ref(recv, &pt)
+                    } else {
+                        let mut o = recv.clone();
+                        o.owned = false; o
+                    }
                 }
                 "unwrap_or_default" => {
                     let pw = self.words_of(pty, &pt,

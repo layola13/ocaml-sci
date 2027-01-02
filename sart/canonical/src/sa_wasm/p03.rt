@@ -12,7 +12,8 @@ use std::collections::HashMap;
             imports: Vec::new(), defined: Vec::new(),
             types: Vec::new(), func_type: Vec::new(),
             indirect: HashMap::new(), table_size: 0,
-            threaded: threaded, nhelp: NHELP,
+            threaded: threaded,
+            nhelp: if threaded { NHELP + 1 } else { NHELP },
             err: String::new(),
         };
         if !prepare(&mut ctx, m) { return Err(ctx.err.clone()); }
@@ -73,6 +74,12 @@ use std::collections::HashMap;
         while bti < btys.len() {
             helper_tys.push(btys[bti]); bti += 1;
         }
+        if threaded {
+            // S2: sa_init helper kind 90, () -> ()
+            let void0_ty = type_id(&mut ctx,
+                &Vec::new(), &Vec::new());
+            helper_tys.push(void0_ty);
+        }
         let ty_entry_i32 = type_id(&mut ctx,
             &vec![TY_I64], &vec![TY_I32]);
         let ty_entry_void = void1_ty;
@@ -112,10 +119,15 @@ use std::collections::HashMap;
             ti += 1;
         }
         section(&mut out, 1, &sec);
-        // import section
-        if !ctx.imports.is_empty() {
+        // min pages cover statics (both forms)
+        let static_end = 1024 + ctx.statics.len() as i64;
+        let mut pages = (static_end + 65535) / 65536;
+        if pages < 1 { pages = 1; }
+        // import section (threaded adds env.memory shared)
+        if !ctx.imports.is_empty() || ctx.threaded {
             let mut sec2: Vec<u8> = Vec::new();
-            uleb(&mut sec2, ctx.imports.len() as u64);
+            uleb(&mut sec2, (ctx.imports.len()
+                + if ctx.threaded { 1 } else { 0 }) as u64);
             let mut ii: usize = 0;
             while ii < ctx.imports.len() {
                 let si = ctx.sig_index[&ctx.imports[ii]];
@@ -126,6 +138,15 @@ use std::collections::HashMap;
                 sec2.push(0x00);
                 uleb(&mut sec2, ctx.func_type[ii] as u64);
                 ii += 1;
+            }
+            if ctx.threaded {
+                // S2: env.memory, shared + maximum,
+                // initial covers statics, max 16384
+                wname(&mut sec2, "env");
+                wname(&mut sec2, "memory");
+                sec2.push(0x02); sec2.push(0x03);
+                uleb(&mut sec2, pages as u64);
+                uleb(&mut sec2, 16384);
             }
             section(&mut out, 2, &sec2);
         }
@@ -148,16 +169,16 @@ use std::collections::HashMap;
         sec4.push(0x70); sec4.push(0x00);
         uleb(&mut sec4, ctx.table_size as u64);
         section(&mut out, 4, &sec4);
-        // memory section: min pages cover statics, max 16384
-        let static_end = 1024 + ctx.statics.len() as i64;
-        let mut pages = (static_end + 65535) / 65536;
-        if pages < 1 { pages = 1; }
-        let mut sec5: Vec<u8> = Vec::new();
-        uleb(&mut sec5, 1);
-        sec5.push(0x01);
-        uleb(&mut sec5, pages as u64);
-        uleb(&mut sec5, 16384);
-        section(&mut out, 5, &sec5);
+        // memory section: defined in single form only;
+        // threaded imports shared env.memory (above)
+        if !ctx.threaded {
+            let mut sec5: Vec<u8> = Vec::new();
+            uleb(&mut sec5, 1);
+            sec5.push(0x01);
+            uleb(&mut sec5, pages as u64);
+            uleb(&mut sec5, 16384);
+            section(&mut out, 5, &sec5);
+        }
         // global section
         let mut sec6: Vec<u8> = Vec::new();
         uleb(&mut sec6, 24); // +22/23 builtin counter (r24l4)
@@ -197,6 +218,10 @@ use std::collections::HashMap;
                       helper_base + 1));
         exports.push((String::from(sa_base::__INTERN_1686), 0x00,
                       helper_base + 2));
+        if ctx.threaded {
+            exports.push((String::from("sa_init"), 0x00,
+                          helper_base + 90));
+        }
         uleb(&mut sec7, exports.len() as u64);
         let mut ei: usize = 0;
         while ei < exports.len() {
@@ -218,6 +243,12 @@ use std::collections::HashMap;
             ei9 += 1;
         }
         section(&mut out, 9, &sec9);
+        if ctx.threaded {
+            // S2: datacount (memory.init validation)
+            let mut sec12: Vec<u8> = Vec::new();
+            uleb(&mut sec12, 1);
+            section(&mut out, 12, &sec12);
+        }
         // code section
         let mut sec10: Vec<u8> = Vec::new();
         uleb(&mut sec10, (bodies.len() as i64 + ctx.nhelp) as u64);
@@ -231,7 +262,10 @@ use std::collections::HashMap;
         }
         let mut hh: i64 = 0;
         while hh < ctx.nhelp {
-            let hb = if hh < 12 {
+            let hb = if hh == 90 {
+                sa_init_body(ctx.statics.len() as i64,
+                             ctx.heap_start)
+            } else if hh < 12 {
                 helper_body(hh, helper_base)
             } else {
                 builtin_body(hh, helper_base, ctx.table_size,
@@ -242,8 +276,19 @@ use std::collections::HashMap;
             hh += 1;
         }
         section(&mut out, 10, &sec10);
-        // data section
-        if !ctx.statics.is_empty() {
+        // data section: single active at 1024; threaded
+        // one passive segment copied by sa_init
+        if ctx.threaded {
+            let mut sec11: Vec<u8> = Vec::new();
+            uleb(&mut sec11, 1);
+            uleb(&mut sec11, 1); // passive
+            uleb(&mut sec11, ctx.statics.len() as u64);
+            let mut k: usize = 0;
+            while k < ctx.statics.len() {
+                sec11.push(ctx.statics[k]); k += 1;
+            }
+            section(&mut out, 11, &sec11);
+        } else if !ctx.statics.is_empty() {
             let mut sec11: Vec<u8> = Vec::new();
             uleb(&mut sec11, 1);
             uleb(&mut sec11, 0);
@@ -330,6 +375,10 @@ use std::collections::HashMap;
                 (helper_base + 12 + bni as i64) as u64);
             wname(&mut sub, &bnames[bni]);
             bni += 1;
+        }
+        if ctx.threaded {
+            uleb(&mut sub, (helper_base + 90) as u64);
+            wname(&mut sub, "sa_init");
         }
         names.push(0x01);
         uleb(&mut names, sub.len() as u64);
@@ -424,7 +473,16 @@ use std::collections::HashMap;
             nd += 1;
         }
         g.push_str("};\n");
-        g.push_str(GLUE_BODY);
+        if ctx.threaded {
+            // S2: single glue carries no threaded line
+            g.push_str("export const threaded = true;\n");
+            let send = 1024 + ctx.statics.len() as i64;
+            let mut spages = (send + 65535) / 65536;
+            if spages < 1 { spages = 1; }
+            g.push_str(&glue_threaded(spages));
+        } else {
+            g.push_str(GLUE_BODY);
+        }
         g
     }
 
