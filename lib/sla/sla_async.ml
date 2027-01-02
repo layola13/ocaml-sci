@@ -6658,6 +6658,89 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
                member
                (if member = "from" then "one string argument"
                 else "no arguments")))
+  | ( ( "i8" | "i16" | "i32" | "i64" | "isize" | "u8" | "u16"
+      | "u32" | "u64" | "usize" ),
+      "from_str_radix" )
+    when Sla_error.is_rattle_compat () -> (
+      (* shardBU: [<int>::from_str_radix(s, radix)] is
+         [Result<T, ParseIntError>] over the generated
+         parse helpers (sign rules, digit validation and
+         per-width overflow exactly as Rust; a radix
+         outside 2..=36 panics in the helper). *)
+      let (helper, prim) =
+        match tname with
+        | "i8" -> ("__sla_from_str_radix_i8", Sa_types.I8)
+        | "i16" -> ("__sla_from_str_radix_i16", Sa_types.I16)
+        | "i32" -> ("__sla_from_str_radix_i32", Sa_types.I32)
+        | "i64" | "isize" ->
+            ("__sla_from_str_radix_i64", Sa_types.I64)
+        | "u8" -> ("__sla_from_str_radix_u8", Sa_types.U8)
+        | "u16" -> ("__sla_from_str_radix_u16", Sa_types.U16)
+        | "u32" -> ("__sla_from_str_radix_u32", Sa_types.U32)
+        | _ -> ("__sla_from_str_radix_u64", Sa_types.U64)
+      in
+      match args with
+      | [ s; radix ] ->
+          let (pre, s', _) = rw s in
+          let (pre2, radix', _) = rw radix in
+          ( pre @ pre2,
+            expr ~span (Call (helper, [ s'; radix' ])),
+            VOther
+              (Generic_ty
+                 ( "Result",
+                   [ Prim prim;
+                     Struct_ty "__SlaParseIntError" ] )) )
+      | _ ->
+          err span
+            (Printf.sprintf
+               "%s::from_str_radix takes (s, radix) in the \
+                slabob subset" tname))
+  | (("i128" | "u128"), "from_str_radix")
+    when Sla_error.is_rattle_compat () ->
+      (* shardBU: 128-bit integers have no prim carrier in
+         this frontend; reject loud rather than truncate. *)
+      err span
+        (Printf.sprintf
+           "%s::from_str_radix is not modelled in the \
+            slabob subset (128-bit integers have no \
+            carrier here)" tname)
+  | ( ( "std::num::IntErrorKind" | "num::IntErrorKind"
+      | "core::num::IntErrorKind" | "IntErrorKind" ),
+      member )
+    when Sla_error.is_rattle_compat ()
+         && (tname <> "IntErrorKind"
+             || not (List.mem "IntErrorKind" !declared_ty_names))
+    -> (
+      (* shardBU: [IntErrorKind] variant construction reads
+         as the generated enum literal. *)
+      match (member, args) with
+      | (("Empty" | "InvalidDigit" | "PosOverflow"
+         | "NegOverflow" | "Zero") as variant), [] ->
+          ( [],
+            expr ~span
+              (Enum_lit ("__SlaIntErrorKind", variant, [])),
+            VOther (Enum_ty "__SlaIntErrorKind") )
+      | _ ->
+          err span
+            (Printf.sprintf
+               "std::num::IntErrorKind has no variant '%s' \
+                in the slabob subset (Empty, InvalidDigit, \
+                PosOverflow, NegOverflow and Zero are)"
+               member))
+  | ( ( "std::num::ParseIntError" | "num::ParseIntError"
+      | "core::num::ParseIntError" | "ParseIntError" ),
+      member )
+    when Sla_error.is_rattle_compat ()
+         && (tname <> "ParseIntError"
+             || not
+                  (List.mem "ParseIntError" !declared_ty_names))
+    ->
+      (* shardBU: [ParseIntError] has no public
+         constructor; an assoc call on it is loud. *)
+      err span
+        (Printf.sprintf
+           "std::num::ParseIntError has no constructor '%s' \
+            in the slabob subset" member)
   | ( ("std::ffi::CString" | "ffi::CString" | "CString"),
       member )
     when Sla_error.is_rattle_compat ()
@@ -11599,6 +11682,9 @@ let io_ty_name name =
          "__SlaNulError"; "__SlaFromBytesWithNulError";
          "__SlaFromBytesUntilNulError";
          "__SlaIntoStringError";
+         (* shardBU: std::num integer-parse error types *)
+         "__SlaParseIntError"; "__SlaIntErrorKind";
+         "__SlaRadixValue";
          "__SlaCowStr"; "__SlaSystemTime";
          "__SlaSystemTimeError";
          (* shardJ: std::net::IpAddr is the translator's
@@ -11784,6 +11870,22 @@ let program_uses_io (prog : program) =
             _,
             _ ) ->
           rattle
+      | Assoc_call
+          ( ( "i8" | "i16" | "i32" | "i64" | "isize" | "u8"
+            | "u16" | "u32" | "u64" | "usize" ),
+            "from_str_radix", _ ) ->
+          (* shardBU: [i64::from_str_radix] and family ride
+             the generated parse helpers in the io runtime;
+             the bare integer names alone (e.g. [i64::MAX])
+             do not splice it. *)
+          rattle
+      | Assoc_call
+          ( ( "std::num::ParseIntError" | "num::ParseIntError"
+            | "core::num::ParseIntError" | "ParseIntError"
+            | "std::num::IntErrorKind" | "num::IntErrorKind"
+            | "core::num::IntErrorKind" | "IntErrorKind" ),
+            _, _ ) ->
+          rattle
       | Call (("stdin" | "stdout" | "stderr"), _) -> rattle
       | Call ("fstat", args) ->
           (* slabob r8c-b: bare [fstat] from [std::os::linux]
@@ -11803,7 +11905,7 @@ let program_uses_io (prog : program) =
       | Call
           ( ("format" | "println" | "print" | "eprintln" | "write"
             | "writeln"),
-            { edesc = String_lit fmt; _ } :: _ )
+            ({ edesc = String_lit fmt; _ } :: _ as args))
         when rattle ->
           (* shardAW: a Display hole may render an f64
              through the prelude [__sla_f64_display]; splice
@@ -11822,7 +11924,12 @@ let program_uses_io (prog : program) =
                          && fmt.[i + 3] = '}')))
                 || has_hole (i + 1))
           in
-          has_hole 0 && Lazy.force mentions_float
+          (has_hole 0 && Lazy.force mentions_float)
+          (* shardBU: the format arguments themselves may
+             use the modelled surface ([println!("{:?}",
+             i64::from_str_radix(..))] as a program's only
+             io use); recurse into them. *)
+          || List.exists expr_uses args
       | Call (_, args) | Apply (_, args) | Assoc_call (_, _, args)
       | Generic_call (_, _, args) ->
           List.exists expr_uses args
@@ -18837,6 +18944,275 @@ fn __sla_env_home_dir() -> Option<__SlaPathBuf> {
 fn __sla_fstat(fd: u32, buf: &[u8]) -> i32 {
     if buf.len() < 144 { return -22; };
     return unsafe { sa_fstat(fd as i32, buf.as_ptr()) };
+}
+// shardBU: modelled std::num integer-parse error surface.
+// [__SlaParseIntError] carries the kind code (0 Empty,
+// 1 InvalidDigit, 2 PosOverflow, 3 NegOverflow -- the
+// [IntErrorKind] variants a parse can produce; the
+// [Zero] variant exists for exhaustive matches but is
+// never produced by [from_str_radix]).
+// [kind()] yields the generated enum by value (the
+// borrowed-result-as-owned-copy precedent).  Display and
+// Debug text match Rust exactly.
+enum __SlaIntErrorKind {
+    Empty, InvalidDigit, PosOverflow, NegOverflow, Zero
+}
+struct __SlaParseIntError { code: u64 }
+struct __SlaRadixValue { mag: u64, neg: bool }
+impl __SlaIntErrorKind {
+    fn clone(self) -> __SlaIntErrorKind { return self; }
+    fn eq(self, other: __SlaIntErrorKind) -> bool {
+        match self {
+            __SlaIntErrorKind::Empty => {
+                match other {
+                    __SlaIntErrorKind::Empty => {
+                        return true;
+                    },
+                    _ => { return false; },
+                };
+            },
+            __SlaIntErrorKind::InvalidDigit => {
+                match other {
+                    __SlaIntErrorKind::InvalidDigit => {
+                        return true;
+                    },
+                    _ => { return false; },
+                };
+            },
+            __SlaIntErrorKind::PosOverflow => {
+                match other {
+                    __SlaIntErrorKind::PosOverflow => {
+                        return true;
+                    },
+                    _ => { return false; },
+                };
+            },
+            __SlaIntErrorKind::NegOverflow => {
+                match other {
+                    __SlaIntErrorKind::NegOverflow => {
+                        return true;
+                    },
+                    _ => { return false; },
+                };
+            },
+            __SlaIntErrorKind::Zero => {
+                match other {
+                    __SlaIntErrorKind::Zero => {
+                        return true;
+                    },
+                    _ => { return false; },
+                };
+            },
+        };
+        return false;
+    }
+    fn debug(self) -> String {
+        match self {
+            __SlaIntErrorKind::Empty => {
+                return "Empty".to_string();
+            },
+            __SlaIntErrorKind::InvalidDigit => {
+                return "InvalidDigit".to_string();
+            },
+            __SlaIntErrorKind::PosOverflow => {
+                return "PosOverflow".to_string();
+            },
+            __SlaIntErrorKind::NegOverflow => {
+                return "NegOverflow".to_string();
+            },
+            __SlaIntErrorKind::Zero => {
+                return "Zero".to_string();
+            },
+        };
+        return "Empty".to_string();
+    }
+}
+impl __SlaParseIntError {
+    fn clone(self) -> __SlaParseIntError { return self; }
+    fn eq(self, other: __SlaParseIntError) -> bool {
+        return self.code == other.code;
+    }
+    fn kind(self) -> __SlaIntErrorKind {
+        if self.code == 1 {
+            return __SlaIntErrorKind::InvalidDigit;
+        };
+        if self.code == 2 {
+            return __SlaIntErrorKind::PosOverflow;
+        };
+        if self.code == 3 {
+            return __SlaIntErrorKind::NegOverflow;
+        };
+        return __SlaIntErrorKind::Empty;
+    }
+    fn display(self) -> String {
+        if self.code == 1 {
+            return "invalid digit found in string";
+        };
+        if self.code == 2 {
+            return "number too large to fit in target type";
+        };
+        if self.code == 3 {
+            return "number too small to fit in target type";
+        };
+        return "cannot parse integer from empty string";
+    }
+    fn debug(self) -> String {
+        return format!(
+            "ParseIntError {{ kind: {} }}",
+            self.kind().debug());
+    }
+}
+fn __sla_radix_parse(
+    s: &str, radix: u32, pos_limit: u64, neg_limit: u64,
+    signed: bool
+) -> Result<__SlaRadixValue, __SlaParseIntError> {
+    // Rust [from_str_radix] core: an optional sign ([+]
+    // always, [-] only for signed targets -- unsigned
+    // rejects [-] even for [-0]), then at least one digit
+    // valid in [radix]; overflow is reported at the digit
+    // that crosses the width limit, before any later
+    // invalid digit is seen.  A radix outside 2..=36
+    // panics, as in Rust.
+    if radix < 2 || radix > 36 {
+        panic("the radix is out of range");
+    };
+    let bytes = s.as_bytes();
+    let n = bytes.len() as u64;
+    if n == 0 {
+        return Err(__SlaParseIntError { code: 0 });
+    };
+    let i: u64 = 0;
+    let neg: bool = false;
+    if bytes[0] == 43 {
+        i = 1;
+    } else if bytes[0] == 45 {
+        if signed {
+            neg = true;
+            i = 1;
+        } else {
+            return Err(__SlaParseIntError { code: 1 });
+        };
+    };
+    if i >= n {
+        return Err(__SlaParseIntError { code: 1 });
+    };
+    let limit = pos_limit;
+    if neg { limit = neg_limit; };
+    let r = radix as u64;
+    let mag: u64 = 0;
+    while i < n {
+        let b = bytes[i as usize] as u64;
+        let d: u64 = 999;
+        if b >= 48 && b <= 57 {
+            d = b - 48;
+        } else if b >= 97 && b <= 122 {
+            d = b - 87;
+        } else if b >= 65 && b <= 90 {
+            d = b - 55;
+        };
+        if d >= r {
+            return Err(__SlaParseIntError { code: 1 });
+        };
+        if mag > (limit - d) / r {
+            if neg {
+                return Err(__SlaParseIntError { code: 3 });
+            };
+            return Err(__SlaParseIntError { code: 2 });
+        };
+        mag = mag * r + d;
+        i = i + 1;
+    }
+    return Ok(__SlaRadixValue { mag: mag, neg: neg });
+}
+fn __sla_from_str_radix_i8(
+    s: &str, radix: u32
+) -> Result<i8, __SlaParseIntError> {
+    match __sla_radix_parse(s, radix, 127, 127 + 1, true) {
+        Ok(v) => {
+            if v.neg {
+                return Ok((0 - (v.mag as i64)) as i8);
+            };
+            return Ok((v.mag as i64) as i8);
+        },
+        Err(e) => { return Err(e); },
+    };
+}
+fn __sla_from_str_radix_i16(
+    s: &str, radix: u32
+) -> Result<i16, __SlaParseIntError> {
+    match __sla_radix_parse(s, radix, 32767, 32767 + 1, true) {
+        Ok(v) => {
+            if v.neg {
+                return Ok((0 - (v.mag as i64)) as i16);
+            };
+            return Ok((v.mag as i64) as i16);
+        },
+        Err(e) => { return Err(e); },
+    };
+}
+fn __sla_from_str_radix_i32(
+    s: &str, radix: u32
+) -> Result<i32, __SlaParseIntError> {
+    match __sla_radix_parse(s, radix, 2147483647, 2147483647 + 1, true) {
+        Ok(v) => {
+            if v.neg {
+                return Ok((0 - (v.mag as i64)) as i32);
+            };
+            return Ok((v.mag as i64) as i32);
+        },
+        Err(e) => { return Err(e); },
+    };
+}
+fn __sla_from_str_radix_i64(
+    s: &str, radix: u32
+) -> Result<i64, __SlaParseIntError> {
+    let pos: u64 = 9223372036854775807;
+    match __sla_radix_parse(s, radix, pos, pos + 1, true) {
+        Ok(v) => {
+            if v.neg {
+                if v.mag == pos + 1 {
+                    return Ok(0 - 9223372036854775807 - 1);
+                };
+                return Ok(0 - (v.mag as i64));
+            };
+            return Ok(v.mag as i64);
+        },
+        Err(e) => { return Err(e); },
+    };
+}
+fn __sla_from_str_radix_u8(
+    s: &str, radix: u32
+) -> Result<u8, __SlaParseIntError> {
+    match __sla_radix_parse(s, radix, 255, 0, false) {
+        Ok(v) => { return Ok(v.mag as u8); },
+        Err(e) => { return Err(e); },
+    };
+}
+fn __sla_from_str_radix_u16(
+    s: &str, radix: u32
+) -> Result<u16, __SlaParseIntError> {
+    match __sla_radix_parse(s, radix, 65535, 0, false) {
+        Ok(v) => { return Ok(v.mag as u16); },
+        Err(e) => { return Err(e); },
+    };
+}
+fn __sla_from_str_radix_u32(
+    s: &str, radix: u32
+) -> Result<u32, __SlaParseIntError> {
+    match __sla_radix_parse(s, radix, 4294967295, 0, false) {
+        Ok(v) => { return Ok(v.mag as u32); },
+        Err(e) => { return Err(e); },
+    };
+}
+fn __sla_from_str_radix_u64(
+    s: &str, radix: u32
+) -> Result<u64, __SlaParseIntError> {
+    let lim: u64 = 9223372036854775807;
+    lim = lim * 2 + 1;
+    match __sla_radix_parse(s, radix, lim, 0, false) {
+        Ok(v) => { return Ok(v.mag); },
+        Err(e) => { return Err(e); },
+    };
 }
 struct __SlaTryFromSliceError { code: u64 }
 struct __SlaTryFromIntError { code: u64 }

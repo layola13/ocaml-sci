@@ -1731,6 +1731,30 @@ and parse_ty_primary ?(sugar_ok = true) st =
         Struct_ty ("__Sla" ^ name)
       else if
         st.rattle_compat
+        && (name = "ParseIntError" || name = "IntErrorKind")
+        && (path = [ "std"; "num"; name ]
+            || path = [ "num"; name ]
+            || path = [ "core"; "num"; name ]
+            || (path = [ name ]
+                && not (Hashtbl.mem st.struct_names name)
+                && not (Hashtbl.mem st.enum_names name)))
+      then
+        (* shardBU: modelled std::num integer-parse error
+           surface ([i64::from_str_radix] and family):
+           [ParseIntError] is the generated struct carrying
+           the kind code, [IntErrorKind] the generated enum
+           its [kind()] yields.  Sla_async injects the
+           declarations, method impls and the
+           [from_str_radix] rewrites.  A bare name only
+           reads as the std type when the program does not
+           declare its own type of that name (the
+           [use std::num::..] shape); the qualified path
+           always does. *)
+        if name = "ParseIntError" then
+          Struct_ty "__SlaParseIntError"
+        else Enum_ty "__SlaIntErrorKind"
+      else if
+        st.rattle_compat
         && List.mem name [ "Thread"; "ThreadId" ]
         && (path = [ "std"; "thread"; name ]
             || path = [ "thread"; name ]
@@ -5114,6 +5138,17 @@ and parse_ext_pat_atom st =
                             || ename = "io::SeekFrom"
                             || ename = "SeekFrom")
                       then "__SlaIoSeekFrom"
+                      else if
+                        st.rattle_compat
+                        && (ename = "std::num::IntErrorKind"
+                            || ename = "num::IntErrorKind"
+                            || ename = "core::num::IntErrorKind"
+                            || (ename = "IntErrorKind"
+                                && not
+                                     (Hashtbl.mem
+                                        st.enum_names
+                                        "IntErrorKind")))
+                      then "__SlaIntErrorKind"
                       else ename),
                      v )
                | [] -> assert false
@@ -6239,6 +6274,20 @@ and parse_pattern st =
                           || ename = "io::SeekFrom"
                           || ename = "SeekFrom")
                     then "__SlaIoSeekFrom"
+                    else if
+                      st.rattle_compat
+                      && (ename = "std::num::IntErrorKind"
+                          || ename = "num::IntErrorKind"
+                          || ename = "core::num::IntErrorKind"
+                          || (ename = "IntErrorKind"
+                              && not
+                                   (Hashtbl.mem st.enum_names
+                                      "IntErrorKind")))
+                    then
+                      (* shardBU: [IntErrorKind::Empty] and
+                         family patterns are the generated
+                         enum. *)
+                      "__SlaIntErrorKind"
                     else ename),
                    v )
              | [] -> assert false

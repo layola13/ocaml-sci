@@ -3370,6 +3370,45 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
            Some (Struct_ty "__SlaPathBuf")
        | ( "std::ffi::OsString" | "ffi::OsString" | "OsString" ), _ ->
            Some (Struct_ty "__SlaOsString")
+       | ( ( "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32"
+           | "u64" ),
+           "from_str_radix" )
+         when Sla_error.is_rattle_compat () ->
+           (* shardBU: [<int>::from_str_radix(s, radix)] is
+              [Result<T, ParseIntError>] (see Sla_async
+              [rw_assoc] / io runtime); [isize]/[usize]
+              normalise to [i64]/[u64] above.  This arm
+              names the scrutinee type before the async
+              rewrite (sq.sla:10820 [if let Ok(cp) =
+              i64::from_str_radix(..)] and the [.ok()]
+              shapes at 11776/12515). *)
+           let prim =
+             match tname with
+             | "i8" -> Sa_types.I8
+             | "i16" -> Sa_types.I16
+             | "i32" -> Sa_types.I32
+             | "i64" -> Sa_types.I64
+             | "u8" -> Sa_types.U8
+             | "u16" -> Sa_types.U16
+             | "u32" -> Sa_types.U32
+             | _ -> Sa_types.U64
+           in
+           Some
+             (Enum_ty
+                (register_res ctx (Prim prim)
+                   (Struct_ty "__SlaParseIntError")))
+       | ( ( "std::num::IntErrorKind" | "num::IntErrorKind"
+           | "core::num::IntErrorKind" | "IntErrorKind" ),
+           _ )
+         when Sla_error.is_rattle_compat ()
+              && (tname <> "IntErrorKind"
+                  || (not
+                        (Hashtbl.mem ctx.plain_structs
+                           "IntErrorKind")
+                      && not
+                           (Hashtbl.mem ctx.plain_enums
+                              "IntErrorKind"))) ->
+           Some (Enum_ty "__SlaIntErrorKind")
        | ( ("std::ffi::CString" | "ffi::CString" | "CString"),
            "new" )
          when Sla_error.is_rattle_compat ()
