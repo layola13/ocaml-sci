@@ -10,7 +10,7 @@
 | 借用/引用 &T、&mut、&self、ref 模式 | 拒（批2 fam5 收紧） | BorrowUnsupported / RefUnsupported / SelfUnsupported |
 | 解引用 *p、*mut/*const | 拒（批2 fam5） | DerefUnsupported |
 | Drop / 所有权移动语义 | 未建模（标量/struct 栈形拷贝） | —（struct 拷贝已拒，见下） |
-| 异常 panic/? | 拒（Result 值已吃批4，`?` 传播仍拒） | MacroUnsupported / TryUnsupported |
+| 异常 panic/? | `?` 传播已吃批5（同种 Option/Result）；panic 宏拒 | MacroUnsupported / TryUnsupported（标量返回 fn）/ TryTypeMismatch |
 | cap 计费 | 未建模 | — |
 | defcache | 未建模 | — |
 | 泛型单态化 | 标量 fn 已吃（批3）；bound/const/泛型类型拒 | GenericBoundUnsupported / ConstGenericUnsupported / StructGenericUnsupported / EnumGenericUnsupported |
@@ -41,20 +41,37 @@
   （&mut self、&self 写、trait/泛型 impl 仍拒）
 - 泛型标量 fn 单态化 + turbofish（bound/const 泛型仍拒）
 
+## 批5 已吃（原拒，现支持）
+
+- 返回扁平 struct/payload/Option/Result/tuple/array/String/Vec
+  （out-ptr 槽形；main 聚合返回、标量上下文聚合、类型 mismatch
+  仍拒；Vec 返回仅 plain free fn，impl/generic/closure/main
+  VecReturnUnsupported；闭包聚合返回须标注）
+- `?` 同种 Option/Result 传播（混用/标量 fn/自定义 payload 拒）
+- 字符串 cap32 扁平（超 cap StringCapExceeded/陷阱；&mut String、
+  裸 str、&'a str、容器内 String 槽、const 字符串、match 字符串、
+  下标、contains/pop/chars/as_bytes 值形、format! 仍拒）
+- Vec<i64> cap16 扁平（非 i64 元素、超 cap、字段/const/捕获、
+  临时链方法、clone/get/iter/sort/Vec::from 仍拒；for 快照拷贝
+  非消费语义，with_capacity>16 陷阱不扩容）
+- trait 静态分发+默认方法（dyn/bound/超 trait/关联类型·const/
+  泛型 trait·方法/<P as Trait>::m 仍拒；默认体 dummy 检查实例
+  为死代码进 SA 输出）
+
+
 ## 残余拒绝面
 
-trait、unsafe、mod、async、dyn、static、
+unsafe、mod、async、dyn、static、
 宏 MacroUnsupported、
 路径 PathUnsupported（enum 限定变体除外）、方法调用、
-非数组下标 IndexUnsupported、字符串字面量
-StringLiteralUnsupported、生命周期 CharOrLifetimeUnsupported、浮点
+非数组下标 IndexUnsupported、生命周期 CharOrLifetimeUnsupported、浮点
 FloatUnsupported、属性 AttributeUnsupported、const 内调用
 ConstCallUnsupported、未声明调用 CallUndeclared/CallArity。
 
-struct 残余：返回 StructReturnUnsupported、嵌套 struct 字段
+struct 残余：嵌套 struct 字段
 （含 payload 字段）、字段链、struct 更新语法 `..base`
 StructUpdateUnsupported。（参数/拷贝批4 已吃。）
-enum 残余：payload 返回 PayloadReturnUnsupported、payload
+enum 残余：payload
 槽非标量 EnumPayloadTypeUnsupported、判别式非整数字面量/
 payload 判别式、跨 enum 同名变体、嵌套 enum。（payload
 构造/参数/match 绑定批4 已吃。）
@@ -66,8 +83,7 @@ ClosureValueUnsupported、捕获赋值
 ClosureCaptureMutateUnsupported、聚合捕获
 ClosureCaptureUnsupported、多闭包参数、闭包参数的闭包/
 泛型/impl 方法。捕获为定义时快照拷贝（非借用语义）。
-Option/Result 残余：返回 PayloadReturnUnsupported、`?`
-TryUnsupported、非标量槽。
+Option/Result 残余：非标量槽、闭包内 ? 不继承外层（闭包自身返回同种才可）。
 for 残余：数组/迭代器/方法链 ForIteratorUnsupported、缺界范围、
 解构模式 ForPatternUnsupported、for 变量重赋
 ForVarImmutableAssign、循环后引用 ForVarOutOfScope。

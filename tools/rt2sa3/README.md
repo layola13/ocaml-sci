@@ -84,18 +84,47 @@ for+match break、loop+match break 值、while match 条件等）在合并
    or 模式绑定响亮拒。
 2. struct 参数：字段逐槽传参、被调用方重构 struct（按值，
    字段写不回写调用方）、struct 拷贝 let/赋值、struct 实参
-   字面量/变量/表达式。struct 返回仍拒（一字返回不打包）。
+   字面量/变量/表达式。struct 返回批5 已吃（返回扁平，见下）。
 3. Option/Result 内建：`Option<T>`/`Result<T,E>` 标量槽、
    Some/None/Ok/Err 构造（含限定形）、match、参数扁平、
    is_some/is_none/is_ok/is_err/unwrap（错 tag 除零陷阱）/
-   unwrap_or。返回与 `?` 仍响亮拒（PayloadReturnUnsupported /
-   TryUnsupported）。文件自有同名变体/enum 时内建关闭。
+   unwrap_or。返回与 `?` 批5 已吃（见下）。文件自有同名变体/enum 时内建关闭。
 4. 闭包：let 绑定闭包（表达式/块体、标注参数与返回、
    struct/payload 参数扁平）、标量捕获定义时快照拷贝进生成
    fn（后改原变量不见、捕获赋值拒、聚合捕获拒、嵌套捕获
    链式传递）、闭包参数 fn 按闭包特化（fn/impl Fn 形，
    字面量或 let 闭包实参，递归特化复用）。闭包返回/作值
    拷贝/多闭包参数响亮拒。
+
+批5 五族（2027-01-02，五线程分族原型、串行合入、逐族真 SA 验）：
+
+1. 返回扁平：struct/payload enum/Option/Result/tuple/array/
+   String/Vec 的 fn 返回统一扁平为 n 个标量槽，slot0 走 SA
+   返回字，slots[1:] 经隐藏尾随 out-ptr 参数（caller 每调用
+   stack_alloc buffer、callee store、caller load，递归安全，
+   不打包一字）。自由 fn/impl·trait 方法（含 -> Self）/泛型
+   实例/闭包（标注返回）/closure-param 特化；let/assign/
+   return/tail/arg/match scrutinee/for-in/丢弃/后缀读上下文。
+2. `?` 传播：fn 返回同种 Option/Result 时 o?/r?/f()?/
+   Some(v)?/p.m()? 产出 payload 标量，错 tag 经 out-ptr 早
+   返回 None/Err(e)；标量返回 fn 内 ?、Option↔Result 混用、
+   自定义 payload 操作数响亮拒。
+3. 字符串扁平定长 cap32：33 槽（len+32 字节），字面量/
+   byte string/raw/String::from/new/to_string/to_owned/clone、
+   &str/String 类型、let/copy/assign/参数33槽/返回扁平、
+   len/is_empty/==/!=/push/push_str/clear/+=/拼接/for bytes。
+   超 cap 编译期拒或改动前除零陷阱，绝不静默截断。&str 为
+   扁平拷贝无生命周期/回写（宽松口径）。
+4. Vec<i64> 扁平定长 cap16：17 槽（len+16 元素），Vec::new/
+   with_capacity/vec![..]/vec![e;n]、let/copy/assign/参数/
+   返回扁平（仅 plain free fn）、push/pop(Option)/len/
+   is_empty/clear/contains/capacity、下标读写、for 快照迭代。
+   push 超 cap/下标越界/pop 空 unwrap 除零陷阱不静默。
+5. trait：声明（必需签名+默认体+关联函数）、impl Trait for
+   Struct、静态分发 p.m()、默认方法按实现 struct 生成、
+   Trait::m(p) 限定调用、inherent 优先、两 trait 同名歧义
+   响亮拒；缺必需/多余/签名不一致/dyn/bound/关联类型响亮拒。
+
 
 ## 响亮拒绝
 
@@ -115,6 +144,6 @@ python3 tools/rt2sa3/rt2sa3.py in.rt > out.sa3
 
 2027-01-02 小猫复跑记录：批1 sa3 probe 50/50、rt2sa3 probe
 15/15；批2 合并探针 73/73、批3 合并探针 100/100、批4 合并探针
-149/149（真 SA check/run，含批1–3 回归）。SA 口径为本地 OCaml
+149/149、批5 合并探针 376/376（真 SA check/run，含批1–4 回归）。SA 口径为本地 OCaml
 sa-baseline-ffd5d860（非 BEAR sart sa-cold，全链等价未宣称，
 真实语料 bob/sq 未跑，验收语料与比法待与 BEAR 定）。

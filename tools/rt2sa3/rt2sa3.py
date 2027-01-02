@@ -98,9 +98,89 @@ Ok/Err, match, is_some/is_none/is_ok/is_err/unwrap/unwrap_or),
 struct parameters (field-wise flattened params, reconstructed
 by-value in the callee) and struct copy, closures (let-bound,
 scalar captures copied at definition into a generated fn,
-closure-parameter fns specialised per closure). Payload/struct/
-closure return and `?` stay loud: SA returns one word here and
-no silent packing is invented.
+closure-parameter fns specialised per closure). `?` stays loud.
+
+batch5 fam-ret (2027-01-02): aggregate fn return flattening for
+struct / payload enum / Option / Result / tuple / array (free
+fn, impl method, generic instance, closure-param specialisation
+and annotated closure). Mechanism: a hidden trailing out-ptr
+parameter; the caller stack_allocs a fresh (n-1)*8 buffer per
+call (recursion/nesting safe), the callee stores slots[1:] to
+out+0, out+8, ... and returns slot0 in the ordinary SA return
+word (1-slot aggregates need no buffer/out param). Aggregate-
+return calls are eaten in let / assign / return / tail / arg
+(and destructure / match-scrutinee / discard) contexts; in
+scalar contexts they materialise a temp aggregate so postfix
+field/index/method reads work, and any other scalar use is a
+loud named reject. Closure return (a closure as the returned
+value) stays loud.
+
+batch5 fam-try (2027-01-02, merged onto the fam-ret mechanism
+above): `?` propagation for Option/Result. There is ONE
+return ABI -- the fam-ret flattened shape (slot0 = tag in the
+return word, payload slot through the hidden trailing out
+ptr) -- for struct / payload enum / Option / Result / tuple /
+array alike. `o?` / `r?` / `f()?` / `Some(v)?` / `(o)?` inside
+a fn (or annotated closure) returning the same Option/Result
+yields the payload slot; the wrong tag early-returns None
+(payload slot zeroed) / Err(e) (error slot propagated):
+store out+0, return the bad tag. `?` in a scalar-return fn
+stays TryUnsupported; Option-vs-Result, scalar, or custom
+payload-enum operands are TryTypeMismatch; scalar/bare return
+in an Option/Result fn (PayloadTypeMismatch /
+PayloadReturnUnsupported), return of the other builtin, and
+main returning Option/Result are loud.
+
+batch5 fam-string (2027-01-02, merged onto fam-ret): String/
+&str/byte-string as a flat fixed-cap value: 33 i64 slots (len
++ 32 byte slots, cap 32 bytes), i.e. one more aggregate kind
+("string", kind) in the fam-ret flattening. Literals (incl.
+raw/byte, UTF-8 bytes), String::from/new, to_string/to_owned/
+clone, let/copy/assign, parameter (33 slots in), return via
+the SAME fam-ret ABI as every aggregate (len slot0 in the
+return word, byte slots[1:] through the hidden trailing
+out-ptr into the caller's stack_alloc buffer; no string-only
+out shape), len/is_empty,
+==/!=, push (UTF-8 encode), push_str, clear, +=, String + &str,
+for b in s.bytes(). Over-cap literal is a loud reject; runtime
+push/push_str over cap traps (div-by-zero) before mutating --
+never silent truncation. Flat copy semantics: &str is a copy,
+no lifetime/borrow write-back; &mut String stays loud.
+
+batch5 fam-vec (2027-01-02): Vec<i64> only, flattened to a fixed
+cap of 16 element slots plus a len slot (17 i64 words, base_0=len,
+base_1..base_16=elems; no heap). Vec::new / Vec::with_capacity(n)
+(n<0 or n>16 traps) / vec![..] / vec![e; n]; let/copy/assign/
+param by value (17 scalar slots, callee writes do not write
+back); return via the SAME fam-ret agg ABI as every aggregate
+(kind ("vec", "i64"), 17 slots: len slot0 in the return word,
+elem slots[1:] through the hidden trailing out-ptr into the
+caller's stack_alloc buffer; no vec-only out shape; plain free
+fn only). push past cap, index at/past len (or negative), and
+with_capacity past cap trap div-by-zero, never silently drop or
+default. push/pop (Option<i64>)/len/is_empty/clear/contains/
+capacity, index read/write/compound-write, for x in v (snapshot
+copy). Other element types, Vec fields/payloads/captures, method
+chains on a temporary Vec ctor/macro, impl/generic/closure/
+main Vec return: loud.
+
+batch5 fam-trait (2027-01-02): trait declarations (required
+method signatures, default method bodies), `impl Trait for
+Struct`, static dispatch `p.m()` reusing the impl-methods
+registry (inherent method wins over a trait method of the same
+name; two traits with the same method name make `p.m()`
+ambiguous-loud, `Trait::m(p, ...)` resolves it). A default
+method not overridden is generated per implementing struct, so
+`self.required()` inside a default dispatches to that struct's
+implementation; every default body is also checked once against
+a synthetic dummy struct (dead check instance) so an overridden
+or never-implemented default cannot hide errors, and field
+access in a default is loud. Missing required method, extra
+method, signature mismatch (self kind / param types / return,
+`Self` = implementing struct), duplicate trait/impl/method:
+loud named rejects. dyn Trait, generic/supertrait/where/impl
+bounds, associated types/consts, generic traits/methods:
+loud named rejects (no vtables, no bound monomorphisation).
 
 Everything else is a LOUD named reject (Rt2Sa3Error, with line),
 never silently dropped or approximated. See REJECTS.md registry:
@@ -146,6 +226,12 @@ KEYWORDS = set(REJECT_KW) | set(TYPES) | {
     "break", "continue", "true", "false", "enum", "struct",
     "self", "Self"}
 I64_MIN, I64_MAX = -(2 ** 63), 2 ** 63 - 1
+# batch5 fam-string: flat fixed-cap string, len + byte slots
+STR_CAP = 32
+STR_SLOTS = STR_CAP + 1
+# batch5 fam-vec: Vec<i64> fixed-cap flatten, len + elems
+VEC_CAP = 16
+VEC_SLOTS = VEC_CAP + 1
 
 def lex(src):
     toks, i, line = [], 0, 1
@@ -162,9 +248,80 @@ def lex(src):
             j = src.find("*/", i)
             if j < 0: raise Rt2Sa3Error("UnterminatedComment", line)
             line += src.count("\n", i, j); i = j + 2; continue
-        if c == '"': raise Rt2Sa3Error("StringLiteralUnsupported", line)
-        if c == "b" and src[i+1:i+2] == '"':
-            raise Rt2Sa3Error("StringLiteralUnsupported", line, "byte string")
+        if c == '"' or (c == "b" and (src[i+1:i+2] == '"' or
+                (src[i+1:i+2] == "r" and src[i+2:i+3] in ('"', "#")))) or \
+                (c == "r" and src[i+1:i+2] in ('"', "#")):
+            # batch5: "..." / b"..." / r"..." / r#"..."# / br#"..."#
+            # -> STR/BSTR token carrying exact bytes (UTF-8 for str).
+            # Cap is checked where the value materialises.
+            is_byte = c == "b"
+            is_raw = c == "r" or src[i+1:i+2] == "r"
+            j = i + (2 if is_byte and is_raw else 1 if c in "rb" else 0)
+            if is_raw:
+                hashes = 0
+                while src[j:j+1] == "#":
+                    hashes += 1; j += 1
+                if src[j:j+1] != '"':
+                    raise Rt2Sa3Error("BadStringLiteral", line, "raw")
+                end = src.find('"' + "#" * hashes, j + 1)
+                if end < 0:
+                    raise Rt2Sa3Error("UnterminatedString", line)
+                text = src[j+1:end]
+                if is_byte and any(ord(ch) > 127 for ch in text):
+                    raise Rt2Sa3Error("ByteStringNonAscii", line)
+                toks.append(("BSTR" if is_byte else "STR",
+                             text.encode("utf-8"), line))
+                line += text.count("\n")
+                i = end + 1 + hashes; continue
+            j += 1  # opening quote
+            out = bytearray()
+            while True:
+                if j >= len(src) or src[j] == "\n":
+                    raise Rt2Sa3Error("UnterminatedString", line)
+                ch = src[j]
+                if ch == '"':
+                    j += 1; break
+                if ch == "\\":
+                    esc = src[j+1:j+2]
+                    simple = {"n": 10, "t": 9, "r": 13, "0": 0,
+                              "\\": 92, '"': 34, "'": 39}
+                    if esc in simple:
+                        out.append(simple[esc]); j += 2; continue
+                    if esc == "\n":  # continuation: skip ws
+                        line += 1; j += 2
+                        while j < len(src) and src[j] in " \t\r\n":
+                            if src[j] == "\n": line += 1
+                            j += 1
+                        continue
+                    if esc == "x":
+                        m = re.match(r"[0-9A-Fa-f]{2}", src[j+2:])
+                        if not m:
+                            raise Rt2Sa3Error("BadStringLiteral",
+                                              line, "\\x")
+                        val = int(m.group(0), 16)
+                        if not is_byte and val > 127:
+                            raise Rt2Sa3Error(
+                                "BadStringLiteral", line,
+                                "\\x in str is ASCII only")
+                        out.append(val); j += 4; continue
+                    if esc == "u" and src[j+2:j+3] == "{" and                             not is_byte:
+                        m = re.match(r"([0-9A-Fa-f_]+)\}", src[j+3:])
+                        if not m:
+                            raise Rt2Sa3Error("BadStringLiteral",
+                                              line, "\\u")
+                        cp = int(m.group(1).replace("_", ""), 16)
+                        if cp > 0x10FFFF or 0xD800 <= cp <= 0xDFFF:
+                            raise Rt2Sa3Error("BadStringLiteral",
+                                              line, "\\u range")
+                        out += chr(cp).encode("utf-8")
+                        j += 3 + m.end(); continue
+                    raise Rt2Sa3Error("BadStringLiteral", line, esc)
+                if is_byte and ord(ch) > 127:
+                    raise Rt2Sa3Error("ByteStringNonAscii", line)
+                out += ch.encode("utf-8"); j += 1
+            toks.append(("BSTR" if is_byte else "STR",
+                         bytes(out), line))
+            i = j; continue
         if c == "'" or (c == "b" and src[i+1:i+2] == "'"):
             # char 'a' / byte b'a' literal -> codepoint INT (batch3).
             # A lifetime ('a in a type) does not match the closing
@@ -294,6 +451,30 @@ class Parser:
         self.match_scrut = None  # (kind, enum, base) while parsing arms
         self.struct_bases = {}  # emitted struct base -> struct name
         self._pat_binds = []
+        # batch5 merged fam-ret + fam-try state. ONE return
+        # mechanism (fam-ret aggregate flattening); fam-try's
+        # `?` reads the same context through cur_ret/cur_out,
+        # kept in sync with the innermost ret_ctx_stack entry:
+        # cur_ret is "Option"/"Result" iff that entry's kind is
+        # ("payload", builtin), cur_out is its out-ptr name.
+        self.fn_ret = {}       # free fn name -> agg kind or None
+        self.ret_ctx_stack = []  # [{kind, out, name}] innermost last
+        self.current_impl = None  # struct name for `Self` in ty()
+        self.cur_ret = None    # "Option"/"Result" inside such a fn
+        self.cur_out = None    # hidden out-ptr param name there
+        self.paren_operand = 0  # inside (payload)? / (payload).m()
+        self.agg_expr_depth = 0  # >0 inside agg_value_elems expr:
+        # a materialised payload base may escape atom() there
+        # (let/return/arg aggregate contexts), scalar contexts
+        # keep atom()'s PayloadValueUnsupported reject
+        self.strings = {}      # slot base -> "String"|"str"|"bytes"
+        self.stop_at_bytes = False  # for-iterable .bytes() cut
+        self.vecs = {}         # agg base -> cap (VEC_CAP)
+        self.vec_builtin = True  # off if file defines Vec itself
+        # batch5 fam-trait state
+        self.traits = {}       # trait -> {methods, order, line}
+        self.trait_impls = {}  # (trait, struct) -> {methods, line}
+        self.cur_impl_struct = None  # struct of fn_item being parsed
 
     def peek(self, k=0):
         return self.toks[min(self.i + k, len(self.toks) - 1)]
@@ -311,6 +492,19 @@ class Parser:
         return None
     def at_kw(self, kw):
         t = self.peek(); return t[0] == "ID" and t[1] == kw
+
+    def expect_gt(self):
+        """Consume one `>` of a generic close, splitting a lexed
+        `>=` / `>>` / `>>=` token (`Vec<i64>=vec![..]` and nested
+        `Option<Vec<i64>>` have no spaces to lean on)."""
+        t = self.peek()
+        if t[0] == ">":
+            self.next(); return
+        split = {">=": "=", ">>": ">", ">>=": ">="}.get(t[0])
+        if split is None:
+            raise Rt2Sa3Error("Expected", t[2],
+                              f"> got {t[1]!r}")
+        self.toks[self.i] = (split, split, t[2])
 
     def fresh(self):
         while True:
@@ -400,10 +594,10 @@ class Parser:
                 if kind == "array" and self.peek()[0] == "[":
                     raise Rt2Sa3Error("ArrayNestedUnsupported", line)
                 e = self.expr(pre)
+                self.check_scalar(e, line, "aggregate element")
                 if self.ty_of(e) is not None:
                     raise Rt2Sa3Error("AggElemStructUnsupported", line, e)
-                base, ak, _ = self.lookup_agg(e.strip().strip("()"))
-                if ak is not None:
+                if self.agg_kind_of_text(e) is not None:
                     raise Rt2Sa3Error("AggElemAggUnsupported", line, e)
                 elems.append(e)
                 if kind == "array" and self.peek()[0] == ";":
@@ -517,6 +711,315 @@ class Parser:
             return emitted, ename, n
         return None, None, None
 
+    # ---------- batch5 fam-string: flat fixed-cap string
+    # Value = 33 i64 slots base_0..base_32 (len + 32 byte slots),
+    # aggregate kind ("string", "String"|"str"|"bytes").
+    # A string value in expression position is the marker text
+    # `base` (not a real sa3 var); scalar contexts must reject it
+    # (check_scalar / reject_agg_scalar), string contexts copy
+    # the slots. Parameters flatten to 33 slots; returns use
+    # the fam-ret agg ABI (slot0=len in the return word,
+    # slots[1:] via hidden out-ptr), like struct/payload.
+    def declare_string(self, name, line, kind, mut):
+        if name in KEYWORDS:
+            raise Rt2Sa3Error("BindingNameReserved", line, name)
+        base = self.fresh().replace("__rt_t", "__rt_u")
+        if self.scopes:
+            self.scopes[-1][name] = base
+        if self.closure_stack:
+            self.closure_stack[-1]["locals"].add(base)
+        if self.binding_kinds:
+            self.binding_kinds[-1][name] = "plain"
+        self.env_stack[-1][name] = None
+        self.strings[base] = kind
+        self.agg_mut[base] = mut
+        return base
+
+    def lookup_string(self, name):
+        emitted = self.lookup_local(name)
+        if emitted is not None and emitted in self.strings:
+            return emitted, self.strings[emitted]
+        return None, None
+
+    def is_string_text(self, text):
+        core = text.strip().strip("()")
+        return core if core in self.strings else None
+
+    def check_scalar(self, text, line, what="value"):
+        if self.is_string_text(text) is not None:
+            raise Rt2Sa3Error("StringTypeMismatch", line,
+                              f"{what}: string where a scalar "
+                              "is required")
+
+    def string_slots(self, base):
+        return [f"{base}_{i}" for i in range(STR_SLOTS)]
+
+    def materialize_string(self, pre, slot_texts, kind):
+        base = self.fresh().replace("__rt_t", "__rt_u")
+        self.strings[base] = kind
+        self.agg_mut[base] = True
+        for i, v in enumerate(slot_texts):
+            pre.append(f"let mut {base}_{i} = ({v}) + 0")
+        return base
+
+    def literal_string(self, pre, tok):
+        data = tok[1]
+        if len(data) > STR_CAP:
+            raise Rt2Sa3Error(
+                "StringCapExceeded", tok[2],
+                f"literal is {len(data)} bytes, cap is {STR_CAP}; "
+                "no silent truncation")
+        slots = [str(len(data))] + [str(b) for b in data]
+        slots += ["0"] * (STR_SLOTS - len(slots))
+        return self.materialize_string(
+            pre, slots, "bytes" if tok[0] == "BSTR" else "str")
+
+    def copy_string(self, pre, src_base, kind):
+        return self.materialize_string(
+            pre, self.string_slots(src_base), kind)
+
+    def check_string_kind(self, want, got, line, what):
+        if want is None or want == got:
+            return
+        if want == "str" and got == "String":
+            return  # &String -> &str coercion, flat copy here
+        raise Rt2Sa3Error("StringTypeMismatch", line,
+                          f"{what}: {got} where {want} is required")
+
+    def parse_string_expr(self, pre, want, line, what):
+        """Parse a string-valued expression at the cursor (literal,
+        var copy, &var, String::from/new, to_string/to_owned/clone,
+        string-returning call, String + &str concat); return its
+        slot base. Anything scalar is a loud mismatch."""
+        e = self.expr(pre)
+        base = self.is_string_text(e)
+        if base is None:
+            raise Rt2Sa3Error("StringTypeMismatch", line,
+                              f"{what}: expected a string value")
+        self.check_string_kind(want, self.strings[base], line, what)
+        return base
+
+    def _str_ahead_at(self, j):
+        """Is there a string primary at token index j?"""
+        toks = self.toks
+        if j >= len(toks):
+            return False
+        t = toks[j]
+        if t[0] in ("STR", "BSTR"):
+            return True
+        if t[0] in ("&", "("):
+            return self._str_ahead_at(j + 1)
+        if t[0] != "ID":
+            return False
+        if t[1] == "String" and toks[j+1][0] == "::":
+            return True
+        if self.lookup_string(t[1])[0] is not None:
+            return True
+        if toks[j+1][0] == "(" and \
+                (self.fn_ret.get(t[1]) or (None,))[0] == "string":
+            return True
+        info = self.resolve_closure(t[1])
+        if info is not None and toks[j+1][0] == "(" and \
+                (info.get("ret") or (None,))[0] == "string":
+            return True
+        return False
+
+    def string_let_ahead(self, terms=(";", "+")):
+        """let-init shape is a string value (vs s.len() / s == t
+        scalar shapes): string primary, optional to_string/
+        to_owned/clone postfix, then a terminator in `terms`
+        (`;`/`+` concat for let; tail/arm forms pass more)."""
+        toks, j = self.toks, self.i
+        if toks[j][0] == "&":
+            j += 1
+        t = toks[j]
+        if t[0] in ("STR", "BSTR"):
+            j += 1
+        elif t[0] == "ID" and t[1] == "String" and \
+                toks[j+1][0] == "::":
+            j += 2
+            if toks[j][0] != "ID":
+                return False
+            j += 1
+            if toks[j][0] != "(":
+                return False
+            j = self._skip_parens(j)
+        elif t[0] == "ID" and self.lookup_string(t[1])[0] and \
+                toks[j+1][0] != "(":
+            j += 1
+        elif t[0] == "ID" and toks[j+1][0] == "(" and (
+                (self.fn_ret.get(t[1]) or (None,))[0] == "string"
+                or ((self.resolve_closure(t[1]) or {}).get("ret")
+                    or (None,))[0] == "string"):
+            j = self._skip_parens(j + 1)
+        elif t[0] == "ID" and toks[j+1][0] == "." and \
+                toks[j+2][0] == "ID" and toks[j+3][0] == "(":
+            # struct method returning String: p.make()
+            found, vty = self.lookup_var(t[1])
+            info = self.methods.get((vty, toks[j+2][1])) \
+                if found and vty else None
+            if not info or (info.get("ret") or (None,))[0] != \
+                    "string":
+                return False
+            j = self._skip_parens(j + 3)
+        elif t[0] == "(":
+            # parenthesised string value: (s) / ("x") / (f());
+            # (s.len()) / (s == t) are scalar shapes.
+            if not self._str_ahead_at(j + 1):
+                return False
+            close = self._skip_parens(j)
+            depth = 0
+            for k in range(j + 1, close - 1):
+                if toks[k][0] == "(":
+                    depth += 1
+                elif toks[k][0] == ")":
+                    depth -= 1
+                elif depth == 0 and toks[k][0] in ("==", "!="):
+                    return False
+                elif depth == 0 and toks[k][0] == "." and \
+                        toks[k+1][0] == "ID" and \
+                        toks[k+1][1] in ("len", "is_empty",
+                                          "bytes", "as_bytes",
+                                          "push", "push_str",
+                                          "clear"):
+                    return False
+            j = close
+        else:
+            return False
+        while toks[j][0] == "." and toks[j+1][0] == "ID" and \
+                toks[j+1][1] in ("to_string", "to_owned",
+                                 "clone") and \
+                toks[j+2][0] == "(" and toks[j+3][0] == ")":
+            j += 4
+        return toks[j][0] in terms
+
+    def _skip_parens(self, j):
+        depth = 0
+        while j < len(self.toks):
+            if self.toks[j][0] == "(":
+                depth += 1
+            elif self.toks[j][0] == ")":
+                depth -= 1
+                if depth == 0:
+                    return j + 1
+            j += 1
+        return j
+
+    def trap_lines(self, cond_text):
+        trap = self.fresh()
+        return [f"if {cond_text} {{",
+                f" let {trap} = 1 / 0", "}"]
+
+    def select_byte(self, pre, base, idx_var):
+        """Byte at variable index (caller bounds-checks): if-chain
+        select over the 32 byte slots, default 0."""
+        res = self.fresh()
+        pre.append(f"let mut {res} = 0")
+        for i in range(STR_CAP):
+            pre.append(f"if {idx_var} == {i} {{")
+            pre.append(f" {res} = {base}_{i + 1} + 0")
+            pre.append("}")
+        return res
+
+    def store_byte_at(self, pre, base, pos_var, val_text):
+        for i in range(STR_CAP):
+            pre.append(f"if {pos_var} == {i} {{")
+            pre.append(f" {base}_{i + 1} = ({val_text}) + 0")
+            pre.append("}")
+
+    def append_string(self, pre, dst, src, line):
+        """dst.push_str(src): cap trap before any mutation, then a
+        runtime copy loop (select+store if-chains inside)."""
+        total = self.fresh()
+        pre.append(f"let {total} = {dst}_0 + {src}_0")
+        pre += self.trap_lines(f"{total} > {STR_CAP}")
+        idx = self.fresh()
+        pre.append(f"let mut {idx} = 0")
+        pre.append(f"while {idx} < {src}_0 {{")
+        inner = []
+        bv = self.select_byte(inner, src, idx)
+        pos = self.fresh()
+        inner.append(f"let {pos} = {dst}_0 + {idx}")
+        self.store_byte_at(inner, dst, pos, bv)
+        inner.append(f"{idx} += 1")
+        pre += [" " + l for l in inner]
+        pre.append("}")
+        pre.append(f"{dst}_0 = {total} + 0")
+
+    def push_char(self, pre, base, cp_text, line):
+        """base.push(char): UTF-8 encode (const or runtime cp),
+        cap trap before mutation, never truncation."""
+        if re.fullmatch(r"\d+", cp_text.strip()):
+            cp = int(cp_text.strip())
+            if cp > 0x10FFFF or 0xD800 <= cp <= 0xDFFF:
+                raise Rt2Sa3Error("BadCharLiteral", line,
+                                  f"push U+{cp:X}")
+            data = chr(cp).encode("utf-8")
+            total = self.fresh()
+            pre.append(f"let {total} = {base}_0 + {len(data)}")
+            pre += self.trap_lines(f"{total} > {STR_CAP}")
+            for k, b in enumerate(data):
+                pos = self.fresh()
+                pre.append(f"let {pos} = {base}_0 + {k}")
+                self.store_byte_at(pre, base, pos, str(b))
+            pre.append(f"{base}_0 = {total} + 0")
+            return
+        cp = cp_text.strip()
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", cp):
+            tmp = self.fresh()
+            pre.append(f"let {tmp} = {cp}")
+            cp = tmp
+        pre += self.trap_lines(f"{cp} < 0")
+        pre += self.trap_lines(
+            f"({cp} >= 55296) & ({cp} < 57344)")
+        n = self.fresh()
+        bs = [self.fresh() for _ in range(4)]
+        pre.append(f"let mut {n} = 0")
+        for b in bs:
+            pre.append(f"let mut {b} = 0")
+        ranges = [
+            (f"{cp} < 128", 1, [f"{cp}"]),
+            (f"({cp} >= 128) & ({cp} < 2048)", 2,
+             [f"192 + ({cp} >> 6)", f"128 + ({cp} & 63)"]),
+            (f"({cp} >= 2048) & ({cp} < 65536)", 3,
+             [f"224 + ({cp} >> 12)",
+              f"128 + (({cp} >> 6) & 63)", f"128 + ({cp} & 63)"]),
+            (f"({cp} >= 65536) & ({cp} < 1114112)", 4,
+             [f"240 + ({cp} >> 18)",
+              f"128 + (({cp} >> 12) & 63)",
+              f"128 + (({cp} >> 6) & 63)", f"128 + ({cp} & 63)"]),
+        ]
+        for cond, cnt, vals in ranges:
+            pre.append(f"if {cond} {{")
+            pre.append(f" {n} = {cnt}")
+            for b, v in zip(bs, vals):
+                pre.append(f" {b} = {v}")
+            pre.append("}")
+        pre += self.trap_lines(f"{n} == 0")
+        total = self.fresh()
+        pre.append(f"let {total} = {base}_0 + {n}")
+        pre += self.trap_lines(f"{total} > {STR_CAP}")
+        for k, b in enumerate(bs):
+            pre.append(f"if {k} < {n} {{")
+            inner = []
+            pos = self.fresh()
+            inner.append(f"let {pos} = {base}_0 + {k}")
+            self.store_byte_at(inner, base, pos, b)
+            pre += [" " + l for l in inner]
+            pre.append("}")
+        pre.append(f"{base}_0 = {total} + 0")
+
+    def string_eq(self, pre, a, b):
+        """Equality temp: same len and every in-range byte equal.
+        Stale bytes past len are ignored."""
+        terms = [f"({a}_0 == {b}_0)"]
+        for i in range(1, STR_SLOTS):
+            terms.append(
+                f"((({i - 1} < {a}_0) == 0) | ({a}_{i} == {b}_{i}))")
+        res = self.fresh()
+        pre.append(f"let {res} = " + " & ".join(terms))
+        return res
+
     def payload_of_text(self, text):
         core = text.strip().strip("()")
         if core in self.payloads:
@@ -581,7 +1084,7 @@ class Parser:
                     self.check_for_scope(f[1], f[2])
                     v = self.lookup_local(f[1]) or f[1]
                 if self.ty_of(v) is not None or \
-                        self.payload_of_text(v)[0]:
+                        self.agg_kind_of_text(v) is not None:
                     raise Rt2Sa3Error("EnumPayloadTypeUnsupported",
                                       f[2], f[1])
                 given[f[1]] = v
@@ -602,7 +1105,7 @@ class Parser:
                 while True:
                     e = self.expr(pre)
                     if self.ty_of(e) is not None or \
-                            self.payload_of_text(e)[0]:
+                            self.agg_kind_of_text(e) is not None:
                         raise Rt2Sa3Error(
                             "EnumPayloadTypeUnsupported", line, e)
                     elems.append(e)
@@ -622,11 +1125,53 @@ class Parser:
         return ename, slots
 
     def payload_value_elems(self, pre, want_ename, line, what):
-        """Parse a payload value (ctor / unit / payload var copy)
-        at the cursor in a payload context; return slot texts.
-        want_ename None = infer."""
+        """Parse a payload value (ctor / unit / payload var copy /
+        aggregate-returning call, batch5) at the cursor in a
+        payload context; return slot texts. want_ename None =
+        infer. A trailing `?` here is a type error: `?` yields
+        the scalar payload, not the Option/Result itself."""
+        ename, slots = self._payload_value_inner(pre, want_ename,
+                                                 line, what)
+        if self.peek()[0] == "?":
+            raise Rt2Sa3Error(
+                "TryTypeMismatch", self.peek()[2],
+                f"{what}: `?` yields the {ename} payload value, "
+                f"not {ename} itself")
+        return ename, slots
+
+    def _payload_value_inner(self, pre, want_ename, line, what):
+        ahead = self.agg_call_ahead()
+        if ahead is not None and \
+                self.toks[ahead[1]][0] in (",", ")", ";", "}", "{"):
+            _kind, slots = self.agg_value_elems(
+                pre, ("payload", want_ename) if want_ename else None,
+                line, what)
+            return _kind[1], slots
+        if self.peek()[0] == "(":
+            # parenthesised payload value: (f()) / (Some(1)) / (o)
+            self.next()
+            ename, slots = self._payload_value_inner(
+                pre, want_ename, line, what)
+            self.expect(")")
+            return ename, slots
+        if self.pop_ahead():
+            # v.pop() is an Option<i64> payload value (batch5)
+            if "Option" not in self.builtins:
+                raise Rt2Sa3Error("VecMethodUnsupported",
+                                  self.peek()[2],
+                                  "pop: Option builtin shadowed")
+            if want_ename is not None and want_ename != "Option":
+                raise Rt2Sa3Error("PayloadTypeMismatch", line,
+                                  f"{what}: Option vs {want_ename}")
+            return "Option", self.vec_pop_slots(pre)
         if self.ctor_ahead() is not None:
             ename, slots = self.parse_payload_ctor(pre)
+            if want_ename is not None and ename != want_ename:
+                raise Rt2Sa3Error("PayloadTypeMismatch", line,
+                                  f"{what}: {ename} vs {want_ename}")
+            return ename, slots
+        if self.payload_call_ahead() is not None:
+            ename, slots = self.parse_payload_call(pre)
             if want_ename is not None and ename != want_ename:
                 raise Rt2Sa3Error("PayloadTypeMismatch", line,
                                   f"{what}: {ename} vs {want_ename}")
@@ -649,14 +1194,1175 @@ class Parser:
                 return ename, [f"{base}_{i}" for i in range(n)]
         raise Rt2Sa3Error("PayloadValueUnsupported", t[2],
                           f"{what}: expected "
-                          f"{want_ename or 'payload'} constructor "
-                          "or variable")
+                          f"{want_ename or 'payload'} constructor, "
+                          "variable or Option/Result-returning call")
+
+    # ---------- batch5 fam-try: `?` propagation, merged onto
+    # the fam-ret return ABI below (slot0/tag in the return
+    # word, slots[1:] through the hidden trailing out ptr;
+    # caller stack_allocs the buffer per call). No second
+    # out-ptr-first shape: payload_call_lines / payload_ret_lines
+    # are thin adapters over emit_call / agg_return_lines.
+    def ret_payload_at(self, close_idx):
+        """Return-type scan: tokens after the param list close
+        paren; "Option"/"Result" or None. Registries derive the
+        same fact from the fam-ret kind; kept as the direct
+        token-level classifier."""
+        toks = self.toks
+        if close_idx + 2 < len(toks) and \
+                toks[close_idx + 1][0] == "->" and \
+                toks[close_idx + 2][0] == "ID" and \
+                toks[close_idx + 2][1] in self.builtins:
+            return toks[close_idx + 2][1]
+        return None
+
+    def payload_call_lines(self, pre, mangled, ename, hoisted):
+        """Caller side via the fam-ret ABI: emit_call stack_allocs
+        the slots[1:] buffer, appends it as hidden trailing arg,
+        slot0 is the call's return word. Returns slot texts."""
+        return self.emit_call(pre, mangled, hoisted,
+                              ("payload", ename))
+
+    def bind_payload_slots(self, pre, ename, slots):
+        """Bind slot texts to a fresh flattened payload base so
+        `?` / method postfix can read base_0/base_1."""
+        base = self.fresh().replace("__rt_t", "__rt_u")
+        self.payloads[base] = (ename, self.payload_slots(ename))
+        for i, v in enumerate(slots):
+            pre.append(f"let {base}_{i} = ({v}) + 0")
+        return base
+
+    def payload_ret_lines(self, pad, pre, slots):
+        """Callee side via the fam-ret ABI: agg_return_lines
+        stores slots[1:] through the out ptr, returns slot0."""
+        return self.agg_return_lines(pad, pre, slots,
+                                     self.current_ret_ctx())
+
+    def try_lower(self, pre, ename, slots, line):
+        """`operand?` where operand is Option/Result slots.
+        Wrong tag early-returns None / Err(e) from the enclosing
+        fn through its out pointer; right tag yields the payload
+        slot as a scalar expr text."""
+        if self.cur_ret is None:
+            raise Rt2Sa3Error(
+                "TryUnsupported", line,
+                "`?` only inside a fn returning Option/Result")
+        if ename not in self.builtins or ename != self.cur_ret:
+            raise Rt2Sa3Error(
+                "TryTypeMismatch", line,
+                f"`?` on {ename} inside a fn returning "
+                f"{self.cur_ret}")
+        good_var = "Some" if ename == "Option" else "Ok"
+        bad_var = "None" if ename == "Option" else "Err"
+        good = self.variant_info(ename, good_var)[0]
+        bad = self.variant_info(ename, bad_var)[0]
+        tag, val = slots[0], slots[1]
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|-?\d+", tag):
+            tmp = self.fresh()
+            pre.append(f"let {tmp} = ({tag}) + 0")
+            tag = tmp
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|-?\d+", val):
+            tmp = self.fresh()
+            pre.append(f"let {tmp} = ({val}) + 0")
+            val = tmp
+        pre.append(f"if {tag} != {good} {{")
+        # fam-ret ABI: tag travels in the return word, only the
+        # payload slot goes through the out ptr (at +0). Err(e)
+        # propagates the error slot; None zeroes it so a stale
+        # payload never leaks into the caller's buffer.
+        pre.append(f" store {self.cur_out}+0, "
+                   f"{val if ename == 'Result' else 0} as i64")
+        pre.append(f" return {bad}")
+        pre.append("}")
+        return f"({val} + 0)"
+
+    def payload_call_ahead(self):
+        """At an Option/Result-returning call? Returns its
+        "Option"/"Result" or None. Forms: free fn f(..), generic
+        g(..)/g::<..>(..), assoc P::m(..), method p.m(..).
+        Derived from the fam-ret kind registries (fn_ret /
+        info["ret"]); custom payload-enum returns are aggregate
+        values but not `?`-able builtins, so they return None
+        here and travel the agg_call_ahead path instead."""
+        def builtin(kind):
+            return kind[1] if kind is not None and \
+                kind[0] == "payload" and \
+                kind[1] in self.builtins else None
+        t = self.peek()
+        if t[0] != "ID":
+            return None
+        name = t[1]
+        if self.peek(1)[0] == "(" and \
+                self.lookup_local(name) is None:
+            kind = self.fn_ret.get(name)
+            if kind is None and name in self.generic_fns:
+                kind = self.generic_fns[name].get("ret")
+            return builtin(kind)
+        if self.peek(1)[0] == "::" and self.peek(2)[0] == "<":
+            info = self.generic_fns.get(name)
+            if info and self.lookup_local(name) is None:
+                return builtin(info.get("ret"))
+            return None
+        if self.peek(1)[0] == "::" and self.peek(2)[0] == "ID" \
+                and self.peek(3)[0] == "(" and \
+                self.lookup_local(name) is None:
+            if name in self.structs:
+                info = self.methods.get((name, self.peek(2)[1]))
+                return builtin(info.get("ret")) if info else None
+            if name == "Self" and self.self_info is not None:
+                info = self.methods.get(
+                    (self.self_info[0], self.peek(2)[1]))
+                return builtin(info.get("ret")) if info else None
+            if name in self.traits:
+                # Trait::m(recv, ...): receiver var/self picks impl
+                recv = self.peek(4)
+                if recv[0] != "ID":
+                    return None
+                if recv[1] == "self" and self.self_info is not None:
+                    ty = self.self_info[0]
+                else:
+                    _found, ty = self.lookup_var(recv[1])
+                impl = self.trait_impls.get((name, ty)) \
+                    if ty is not None else None
+                info = impl["methods"].get(self.peek(2)[1]) \
+                    if impl else None
+                return builtin(info.get("ret")) if info else None
+            return None
+        if self.peek(1)[0] == "." and self.peek(2)[0] == "ID" \
+                and self.peek(3)[0] == "(":
+            if name == "self" and self.self_info is not None:
+                vty = self.self_info[0]
+            else:
+                _found, vty = self.lookup_var(name)
+            if vty is not None:
+                info = self.methods.get((vty, self.peek(2)[1]))
+                return builtin(info.get("ret")) if info else None
+        return None
+
+    def parse_payload_call(self, pre):
+        """Parse an Option/Result-returning call at the cursor
+        (payload_call_ahead() is not None); return (ename, slot
+        texts) via the caller out-ptr shape."""
+        t = self.peek()
+        if self.peek(1)[0] == ".":
+            # p.m(..): reuse method_call, which binds slots to a
+            # payload base when the method returns Option/Result
+            recv = self.next()
+            self.next()  # .
+            f = self.next()
+            emitted = "__rt_self" if recv[1] == "self" and \
+                self.self_info is not None else \
+                self.lookup_local(recv[1]) or recv[1]
+            base = self.method_call(pre, emitted, f)
+            ename, n = self.payloads[base]
+            return ename, [f"{base}_{i}" for i in range(n)]
+        self.next()  # callee name; helpers expect it consumed
+        if self.peek()[0] == "::" and self.peek(1)[0] == "ID":
+            if t[1] in self.traits:
+                return self.trait_call(pre, t, want_payload=True)
+            return self.assoc_call(pre, t, want_payload=True)
+        if t[1] in self.generic_fns and t[1] not in self.fns:
+            turbo = self.peek()[0] == "::"
+            return self.generic_call(pre, t, turbofish=turbo,
+                                     want_payload=True)
+        return self.free_call(pre, t, want_payload=True)
+
+    def payload_value_start(self):
+        """At a payload value (ctor / payload var / payload call)
+        whose whole-value terminator is one of `terms`? Returns
+        the terminator token kind or None. Token scan only; used
+        to intercept let/return/tail/discard positions without
+        stealing `o?`, `o.m()`, `f() + 1` etc."""
+        if self.ctor_ahead() is not None:
+            i = self.i
+            if self.toks[i + 1][0] == "::":
+                i += 2
+            i += 1
+            if self.toks[i][0] in ("(", "{"):
+                i = self._match_bracket(i) + 1
+            return self.toks[i][0]
+        if self.pop_ahead():
+            # v . pop ( ) <terminator>
+            return self.toks[self.i + 5][0]
+        if self.payload_call_ahead() is not None:
+            i = self.i
+            # walk to the argument '(' (turbofish <..> may sit
+            # between the name and the paren)
+            while self.toks[i][0] != "(":
+                if self.toks[i][0] == "<":
+                    i = self._match_angle(i) + 1
+                else:
+                    i += 1
+            return self.toks[self._match_bracket(i) + 1][0]
+        t = self.peek()
+        if t[0] == "ID" and self.lookup_payload_var(t[1])[0]:
+            return self.peek(1)[0]
+        if t[0] == "(":
+            # (payload value) terminator: recurse inside by hand
+            save = self.i
+            self.i += 1
+            inner = self.payload_value_start()
+            self.i = save
+            if inner == ")":
+                return self.toks[self._match_bracket(save) + 1][0]
+        return None
+
+    def _match_bracket(self, i):
+        depth = 0
+        while i < len(self.toks):
+            k = self.toks[i][0]
+            if k in ("(", "[", "{"):
+                depth += 1
+            elif k in (")", "]", "}"):
+                depth -= 1
+                if depth == 0:
+                    return i
+            elif k == "EOF":
+                break
+            i += 1
+        return i
+
+    def _match_angle(self, i):
+        depth = 0
+        while i < len(self.toks):
+            k = self.toks[i][0]
+            if k == "<":
+                depth += 1
+            elif k == "<<":
+                depth += 2
+            elif k == ">":
+                depth -= 1
+                if depth == 0:
+                    return i
+            elif k == ">>":
+                depth -= 2
+                if depth <= 0:
+                    return i
+            elif k == "EOF":
+                break
+            i += 1
+        return i
+
+    # ---------- batch5 fam-ret: aggregate return flattening
+    # Kind = ("struct", name) | ("payload", enum) |
+    # ("tuple", n) | ("array", n) | ("string", kind) (fam-string,
+    # 33 slots) | ("vec", "i64") (fam-vec, 17 slots). A value is
+    # n scalar slots; slot0 travels in
+    # the SA return word, slots[1:] through a hidden out-ptr
+    # buffer the caller stack_allocs per call. ONE return ABI
+    # for every kind, string and Vec included.
+    AGG_KINDS = ("struct", "payload", "tuple", "array", "string",
+                 "vec")
+
+    def agg_slot_count(self, kind):
+        if kind[0] == "struct":
+            return len(self.structs[kind[1]])
+        if kind[0] == "payload":
+            return self.payload_slots(kind[1])
+        if kind[0] == "string":
+            return STR_SLOTS
+        if kind[0] == "vec":
+            return VEC_SLOTS
+        return kind[1]
+
+    @staticmethod
+    def agg_kind_name(kind):
+        if kind is None:
+            return "scalar"
+        if kind[0] == "vec":
+            return "Vec<i64>"
+        if kind[0] in ("struct", "payload", "string"):
+            return kind[1]
+        return f"{kind[0]} {kind[1]}"
+
+    @staticmethod
+    def agg_return_reject_name(kind):
+        # fam-string vocabulary for a string value returned
+        # from a scalar fn/closure; fam-ret vocabulary else
+        if kind[0] == "string":
+            return "StringTypeMismatch"
+        if kind[0] == "vec":
+            return "VecReturnUnsupported"
+        return kind[0].capitalize() + "ReturnUnsupported"
+
+    def check_agg_kind(self, want, got, line, what):
+        if want is None or want == got:
+            return
+        if want[0] == "string":
+            if got[0] == "string":
+                # &String -> &str coercion, flat copy here
+                self.check_string_kind(want[1], got[1], line, what)
+                return
+            raise Rt2Sa3Error(
+                "StringTypeMismatch", line,
+                f"{what}: {self.agg_kind_name(got)} vs "
+                f"{self.agg_kind_name(want)}")
+        if want[0] == "vec":
+            raise Rt2Sa3Error(
+                "VecReturnUnsupported"
+                if what in ("return", "tail")
+                else "VecTypeMismatch", line,
+                f"{what}: {self.agg_kind_name(got)} vs Vec<i64>")
+        name = {"struct": "StructTypeMismatch",
+                "payload": "PayloadTypeMismatch"}.get(
+                    want[0], "AggTypeMismatch")
+        raise Rt2Sa3Error(name, line,
+                          f"{what}: {self.agg_kind_name(got)} vs "
+                          f"{self.agg_kind_name(want)}")
+
+    def reject_agg_cond(self, cond, line):
+        """Aggregate/string/struct value as a condition: keep
+        each family's reject vocabulary."""
+        kind = self.agg_kind_of_text(cond)
+        if kind is None:
+            return
+        name = {"string": "StringCondUnsupported",
+                "struct": "StructCondUnsupported",
+                "vec": "VecValueUnsupported"}.get(
+                    kind[0], "AggCondUnsupported")
+        raise Rt2Sa3Error(name, line, cond)
+
+    def current_ret_ctx(self):
+        return self.ret_ctx_stack[-1] if self.ret_ctx_stack else None
+
+    def reject_agg_scalar(self, text, line, what):
+        """Loud reject when an aggregate temp/var text lands in
+        a scalar operand position."""
+        kind = self.agg_kind_of_text(text)
+        if kind is None:
+            return
+        name = {"struct": "StructValueInExprUnsupported",
+                "payload": "PayloadValueUnsupported",
+                "string": "StringTypeMismatch",
+                "vec": "VecValueUnsupported"}.get(
+                    kind[0], "AggValueUnsupported")
+        raise Rt2Sa3Error(name, line,
+                          f"{what}: {self.agg_kind_name(kind)} "
+                          "value in scalar context")
+
+    def out_param_name(self):
+        name, k = "__rt_out", 1
+        while name in self.all_ids:
+            k += 1
+            name = f"__rt_out_{k}"
+        return name
+
+    def agg_kind_of_text(self, text):
+        core = text.strip().strip("()")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", core):
+            return None
+        if core in self.temp_ty:
+            return "struct", self.temp_ty[core]
+        if core in self.payloads:
+            return "payload", self.payloads[core][0]
+        if core in self.tuples:
+            return "tuple", self.tuples[core]
+        if core in self.arrays:
+            return "array", self.arrays[core]
+        if core in self.strings:
+            return "string", self.strings[core]
+        if core in self.vecs:
+            return "vec", "i64"
+        ty = self.lookup_var(core)[1]
+        if ty is not None:
+            return "struct", ty
+        return None
+
+    def agg_slots_of_text(self, pre, text, kind):
+        core = text.strip().strip("()")
+        if kind[0] == "struct":
+            if core in self.temp_given:
+                # drop the dead materialised literal when it is
+                # the last pre line; slots are already temps
+                if pre and pre[-1].startswith(
+                        f"let {core} = {kind[1]} {{"):
+                    pre.pop()
+                return [self.temp_given[core][f]
+                        for f, _ in self.structs[kind[1]]]
+            slots = []
+            for f, _ in self.structs[kind[1]]:
+                tmp = self.fresh()
+                pre.append(f"let {tmp} = {core}.{f}")
+                slots.append(tmp)
+            return slots
+        return [f"{core}_{i}"
+                for i in range(self.agg_slot_count(kind))]
+
+    def materialize_agg(self, pre, kind, slots):
+        """Bind aggregate slots to a fresh temp aggregate and
+        return its base/temp name (postfix field/index/method
+        reads then work through the ordinary atom paths)."""
+        if kind[0] == "struct":
+            vals = []
+            for (f, _), v in zip(self.structs[kind[1]], slots):
+                if not re.fullmatch(
+                        r"[A-Za-z_][A-Za-z0-9_]*|-?\d+", v) or \
+                        v in self.variant_of:
+                    tmp = self.fresh()
+                    pre.append(f"let {tmp} = {v}")
+                    v = tmp
+                vals.append(v)
+            tmp = self.fresh()
+            inner = ", ".join(
+                f"{f}: {v}" for (f, _), v in
+                zip(self.structs[kind[1]], vals))
+            pre.append(f"let {tmp} = {kind[1]} {{ {inner} }}")
+            self.temp_ty[tmp] = kind[1]
+            self.temp_given[tmp] = {
+                f: v for (f, _), v in zip(self.structs[kind[1]],
+                                          vals)}
+            return tmp
+        base = self.fresh().replace("__rt_t", "__rt_u")
+        if kind[0] == "payload":
+            self.payloads[base] = (kind[1],
+                                   self.payload_slots(kind[1]))
+        elif kind[0] == "tuple":
+            self.tuples[base] = kind[1]
+        elif kind[0] == "string":
+            self.strings[base] = kind[1]
+            # string temps are mut String/str copies: push etc.
+            # on a call result temp must be able to store slots
+            self.agg_mut[base] = True
+            for i, v in enumerate(slots):
+                pre.append(f"let mut {base}_{i} = ({v}) + 0")
+            return base
+        elif kind[0] == "vec":
+            self.vecs[base] = VEC_CAP
+            # vec temps are mut copies: push/pop/index-write on
+            # a call result temp must be able to store slots
+            self.agg_mut[base] = True
+            for i, v in enumerate(slots):
+                pre.append(f"let mut {base}_{i} = ({v}) + 0")
+            return base
+        else:
+            self.arrays[base] = kind[1]
+        self.agg_mut[base] = False
+        for i, v in enumerate(slots):
+            pre.append(f"let {base}_{i} = ({v}) + 0")
+        return base
+
+    def emit_call(self, pre, mangled, args, ret_kind):
+        """Emit a call; scalar -> result temp text, aggregate ->
+        slot texts (slot0 = return word, slots[1:] loaded from
+        a fresh caller buffer passed as hidden trailing arg)."""
+        if ret_kind is None:
+            tmp = self.fresh()
+            pre.append(f"let {tmp} = call @{mangled}"
+                       f"({', '.join(args)})")
+            return tmp
+        n = self.agg_slot_count(ret_kind)
+        call_args = list(args)
+        buf = None
+        if n > 1:
+            buf = self.fresh()
+            pre.append(f"let {buf} = stack_alloc {(n - 1) * 8}")
+            call_args.append(buf)
+        tmp = self.fresh()
+        pre.append(f"let {tmp} = call @{mangled}"
+                   f"({', '.join(call_args)})")
+        slots = [tmp]
+        for i in range(1, n):
+            lt = self.fresh()
+            pre.append(f"let {lt} = load {buf}+{(i - 1) * 8} "
+                       f"as i64")
+            slots.append(lt)
+        return slots
+
+    def call_result_text(self, pre, mangled, args, ret_kind):
+        r = self.emit_call(pre, mangled, args, ret_kind)
+        if ret_kind is None:
+            return r
+        return self.materialize_agg(pre, ret_kind, r)
+
+    def _call_close_idx(self, open_idx):
+        depth, j = 0, open_idx
+        while j < len(self.toks):
+            k = self.toks[j][0]
+            if k == "(":
+                depth += 1
+            elif k == ")":
+                depth -= 1
+                if depth == 0:
+                    return j
+            elif k == "EOF":
+                return None
+            j += 1
+        return None
+
+    def agg_call_ahead(self, start=None):
+        """At an aggregate-return call (free / generic / assoc /
+        method-on-var-or-self / closure var, optionally chained
+        through aggregate-return methods, optionally
+        parenthesised)? Return (kind, end_index) where end_index
+        is the token just past the call, else None."""
+        i = self.i if start is None else start
+        toks = self.toks
+
+        def tok(j):
+            return toks[min(j, len(toks) - 1)]
+
+        t = tok(i)
+        kind = end = None
+        if t[0] == "(":
+            inner = self.agg_call_ahead(i + 1)
+            if inner is None or tok(inner[1])[0] != ")":
+                return None
+            kind, end = inner[0], inner[1] + 1
+        elif t[0] == "ID":
+            name = t[1]
+            if tok(i + 1)[0] == "(":
+                info = self.resolve_closure(name)
+                if info is not None:
+                    kind = info.get("ret")
+                elif self.lookup_local(name) is not None:
+                    return None
+                elif name in self.generic_fns:
+                    kind = self.generic_fns[name].get("ret")
+                elif name in self.fn_ret:
+                    kind = self.fn_ret[name]
+                if kind is None:
+                    return None
+                close = self._call_close_idx(i + 1)
+                if close is None:
+                    return None
+                end = close + 1
+            elif tok(i + 1)[0] == "::" and tok(i + 2)[0] == "ID" \
+                    and tok(i + 3)[0] == "(":
+                if name in self.traits:
+                    # Trait::m(recv, ...): receiver var/self
+                    # picks the impl whose ret kind counts
+                    recv = tok(i + 4)
+                    if recv[0] != "ID":
+                        return None
+                    if recv[1] == "self" and \
+                            self.self_info is not None:
+                        ty = self.self_info[0]
+                    else:
+                        ty = self.lookup_var(recv[1])[1]
+                    impl = self.trait_impls.get((name, ty)) \
+                        if ty is not None else None
+                    info = impl["methods"].get(tok(i + 2)[1]) \
+                        if impl else None
+                elif name == "Self" and self.self_info is not None:
+                    info = self.methods.get(
+                        (self.self_info[0], tok(i + 2)[1]))
+                else:
+                    info = self.methods.get((name, tok(i + 2)[1]))
+                if info is None or info.get("ret") is None:
+                    return None
+                kind = info["ret"]
+                close = self._call_close_idx(i + 3)
+                if close is None:
+                    return None
+                end = close + 1
+            elif tok(i + 1)[0] == "::" and tok(i + 2)[0] == "<" \
+                    and name in self.generic_fns and \
+                    self.lookup_local(name) is None:
+                kind = self.generic_fns[name].get("ret")
+                if kind is None:
+                    return None
+                depth, j = 0, i + 2
+                while j < len(toks):
+                    k = toks[j][0]
+                    if k == "<":
+                        depth += 1
+                    elif k == "<<":
+                        depth += 2
+                    elif k == ">":
+                        depth -= 1
+                    elif k == ">>":
+                        depth -= 2
+                    elif k == "EOF":
+                        return None
+                    j += 1
+                    if depth == 0:
+                        break
+                if tok(j)[0] != "(":
+                    return None
+                close = self._call_close_idx(j)
+                if close is None:
+                    return None
+                end = close + 1
+            elif tok(i + 1)[0] == "." and tok(i + 2)[0] == "ID" \
+                    and tok(i + 3)[0] == "(":
+                if name == "self" and self.self_info is not None:
+                    sname = self.self_info[0]
+                else:
+                    sname = self.lookup_var(name)[1]
+                if sname is None:
+                    return None
+                info = self.methods.get((sname, tok(i + 2)[1]))
+                if info is None or info.get("ret") is None \
+                        or info["self_kind"] is None:
+                    return None
+                kind = info["ret"]
+                close = self._call_close_idx(i + 3)
+                if close is None:
+                    return None
+                end = close + 1
+            else:
+                return None
+        else:
+            return None
+        # chain: aggregate result . agg-return method(...)
+        while tok(end)[0] == "." and tok(end + 1)[0] == "ID" \
+                and tok(end + 2)[0] == "(" and kind[0] == "struct":
+            info = self.methods.get((kind[1], tok(end + 1)[1]))
+            if info is None or info.get("ret") is None \
+                    or info["self_kind"] is None:
+                break
+            close = self._call_close_idx(end + 2)
+            if close is None:
+                break
+            kind, end = info["ret"], close + 1
+        return kind, end
+
+    def agg_form_ahead(self, want=None):
+        """At an aggregate value form (call/literal/ctor/var/
+        self/string form, optionally parenthesised)? String
+        forms only claim the position when a string (or an
+        inferred kind) is wanted, so a string literal in a
+        struct tail still rejects with string vocabulary."""
+        if want is not None and want[0] == "string":
+            # precise string shape only: `s.push_str(x);` /
+            # `s.len()` statements in a string fn are NOT a
+            # string tail value and must fall through to the
+            # ordinary statement/discard paths
+            if self.string_let_ahead(
+                    terms=(";", "}", ",", ")", "+")):
+                return True
+            ahead = self.agg_call_ahead()
+            if ahead is None or ahead[0][0] != "string":
+                return False
+            end = ahead[1]
+            if self.toks[end][0] in (";", "}", ",", ")", "+"):
+                return True
+            return self.toks[end][0] == "." and \
+                self.toks[end + 1][0] == "ID" and \
+                self.toks[end + 1][1] in ("to_string",
+                                          "to_owned", "clone")
+        if want is not None and want[0] == "vec" and \
+                self.vec_value_ahead():
+            return True
+        if self.agg_call_ahead() is not None:
+            return True
+        if want is None and self.string_let_ahead(
+                terms=(";", "}", ",", ")", "+")):
+            return True
+        if self.peek()[0] == "(":
+            save = self.i
+            self.i += 1
+            try:
+                return self.agg_form_ahead(want)
+            finally:
+                self.i = save
+        if self.at_struct_literal() or self.ctor_ahead() is not None:
+            return True
+        if self.peek()[0] in ("(", "[") and self.agg_literal_ahead():
+            return True
+        t = self.peek()
+        if t[0] == "ID" and self.peek(1)[0] in (";", "}"):
+            if t[1] == "self" and self.self_info is not None:
+                return True
+            if self.lookup_payload_var(t[1])[0] is not None:
+                return True
+            if self.lookup_var(t[1])[1] is not None:
+                return True
+            if self.lookup_agg(t[1])[1] is not None:
+                return True
+        return False
+
+    def agg_value_elems(self, pre, want, line, what):
+        """Parse one aggregate value at the cursor in an
+        aggregate context; return (kind, slot texts). want None
+        = infer (call / literal / ctor / var forms only)."""
+        if want is not None and want[0] == "payload" and \
+                self.payload_value_start() == "?":
+            # let o: Option<..> = f()? / return f()? -- `?`
+            # yields the scalar payload, not the aggregate
+            raise Rt2Sa3Error(
+                "TryTypeMismatch", self.peek()[2],
+                f"{what}: `?` yields the {want[1]} payload "
+                f"value, not {want[1]} itself")
+        t = self.peek()
+        if t[0] == "(" and not self.agg_literal_ahead():
+            self.next()
+            kind, slots = self.agg_value_elems(pre, want, line, what)
+            self.expect(")")
+            return kind, slots
+        if self.agg_call_ahead() is not None:
+            self.agg_expr_depth += 1
+            try:
+                e = self.expr(pre)
+            finally:
+                self.agg_expr_depth -= 1
+            kind = self.agg_kind_of_text(e)
+            if kind is None:
+                raise Rt2Sa3Error("AggValueUnsupported", line, what)
+            self.check_agg_kind(want, kind, line, what)
+            return kind, self.agg_slots_of_text(pre, e, kind)
+        if self.vec_value_ahead():
+            slots = self.vec_value_slots(pre, line, what)
+            kind = ("vec", "i64")
+            self.check_agg_kind(want, kind, line, what)
+            return kind, slots
+        if self.pop_ahead():
+            # v.pop() in an aggregate context is Option<i64>
+            if "Option" not in self.builtins:
+                raise Rt2Sa3Error("VecMethodUnsupported",
+                                  self.peek()[2],
+                                  "pop: Option builtin shadowed")
+            slots = self.vec_pop_slots(pre)
+            kind = ("payload", "Option")
+            self.check_agg_kind(want, kind, line, what)
+            return kind, slots
+        if self.at_struct_literal():
+            sname, _lit, given = self.parse_struct_literal(pre)
+            kind = ("struct", sname)
+            self.check_agg_kind(want, kind, line, what)
+            return kind, [given[f] for f, _ in self.structs[sname]]
+        if self.ctor_ahead() is not None:
+            ename, slots = self.parse_payload_ctor(pre)
+            kind = ("payload", ename)
+            self.check_agg_kind(want, kind, line, what)
+            return kind, slots
+        if t[0] in ("(", "[") and self.agg_literal_ahead():
+            akind = "tuple" if t[0] == "(" else "array"
+            elems = self.agg_elems(pre, akind, line)
+            kind = (akind, len(elems))
+            self.check_agg_kind(want, kind, line, what)
+            return kind, elems
+        if t[0] == "ID" and t[1] == "self" and \
+                self.self_info is not None and \
+                self.peek(1)[0] in (",", ")", ";", "}", "{"):
+            self.next()
+            sname, _sk, fields = self.self_info
+            kind = ("struct", sname)
+            self.check_agg_kind(want, kind, line, what)
+            return kind, [fields[f] for f, _ in self.structs[sname]]
+        if t[0] == "ID":
+            base, ename, n = self.lookup_payload_var(t[1])
+            if base is not None and \
+                    self.peek(1)[0] in (",", ")", ";", "}", "{"):
+                if self.closure_stack and \
+                        self.scope_index(t[1]) < \
+                        self.closure_stack[-1]["scope_depth"]:
+                    raise Rt2Sa3Error(
+                        "ClosureCaptureUnsupported", t[2],
+                        f"{t[1]}: payload capture not modelled")
+                self.next()
+                kind = ("payload", ename)
+                self.check_agg_kind(want, kind, line, what)
+                return kind, [f"{base}_{i}" for i in range(n)]
+        if want is not None and self.at_kw("if"):
+            return self.agg_if_value(pre, want, line, what)
+        if want is not None and self.at_kw("match"):
+            lines, slots, arms = self.parse_match(0, agg_kind=want)
+            self.check_match_value(arms)
+            pre += lines
+            return want, slots
+        if want is not None and self.at_kw("loop"):
+            lines, slots, _ctx = self.loop_lines(
+                0, demand_value=True, agg_kind=want)
+            pre += lines
+            return want, slots
+        # fallback expression: aggregate temp/var (materialised
+        # call chain the ahead-scan missed, struct var copy...)
+        # or a scalar, which is a loud mismatch here.
+        self.agg_expr_depth += 1
+        try:
+            e = self.expr(pre)
+        finally:
+            self.agg_expr_depth -= 1
+        kind = self.agg_kind_of_text(e)
+        if kind is not None:
+            self.check_agg_kind(want, kind, line, what)
+            return kind, self.agg_slots_of_text(pre, e, kind)
+        if want is None:
+            raise Rt2Sa3Error("AggValueUnsupported", line,
+                              f"{what}: not an aggregate value")
+        if want[0] == "vec":
+            raise Rt2Sa3Error(
+                "VecReturnUnsupported"
+                if what in ("return", "tail")
+                else "VecTypeMismatch", line,
+                f"{what}: expected Vec<i64> value")
+        name = {"struct": "StructTypeMismatch",
+                "payload": "PayloadTypeMismatch",
+                "string": "StringTypeMismatch"}.get(
+                    want[0], "AggTypeMismatch")
+        raise Rt2Sa3Error(name, line,
+                          f"{what}: expected "
+                          f"{self.agg_kind_name(want)} value")
+
+    def agg_return_lines(self, pad, pre, slots, ctx):
+        """Store slots[1:] through the hidden out ptr, return
+        slot0. All slot expressions are evaluated (hoisted)
+        before any store, so a return value reading the target
+        of an earlier slot cannot be clobbered."""
+        lines = [pad + l for l in pre]
+        vals = []
+        for v in slots:
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|-?\d+", v) \
+                    or v in self.variant_of:
+                tmp = self.fresh()
+                lines.append(f"{pad}let {tmp} = {v}")
+                v = tmp
+            vals.append(v)
+        if ctx["out"] is not None:
+            for i, v in enumerate(vals[1:]):
+                lines.append(f"{pad}store {ctx['out']}+{i * 8}, "
+                             f"{v} as i64")
+        lines += self.ret_lines(pad, [], vals[0], agg=True)
+        return lines
+
+    def agg_bind_value(self, pad, kw, name, line, mut, kind, pre,
+                       slots):
+        """let-bind aggregate slots under source name."""
+        if kind[0] == "struct":
+            emitted = self.declare_struct(name, line, kind[1])
+            inner = ", ".join(
+                f"{f}: {v}" for (f, _), v in
+                zip(self.structs[kind[1]], slots))
+            return [pad + l for l in pre] + \
+                [f"{pad}{kw} {emitted} = {kind[1]} {{ {inner} }}"]
+        if kind[0] == "payload":
+            base = self.declare_payload(name, line, kind[1], mut)
+        elif kind[0] == "string":
+            base = self.declare_string(name, line, kind[1], mut)
+        elif kind[0] == "vec":
+            base = self.declare_vec(name, line, mut)
+        else:
+            base = self.declare_agg(name, line, kind[0], kind[1],
+                                    mut)
+        return self.agg_bind_lines(pad, kw, base, pre, slots)
+
+    def agg_store_value(self, pad, name, local, line, kind, pre,
+                        slots):
+        """Assign aggregate slots to an existing binding."""
+        if kind[0] == "struct":
+            given = {f: v for (f, _), v in
+                     zip(self.structs[kind[1]], slots)}
+            return self.struct_field_stores(
+                pad, pre, local or name, kind[1], given)
+        if kind[0] == "payload":
+            base = self.lookup_payload_var(name)[0]
+        elif kind[0] == "string":
+            base = self.lookup_string(name)[0]
+        elif kind[0] == "vec":
+            base = self.lookup_vec_var(name)
+        else:
+            base = self.lookup_agg(name)[0]
+        return self.agg_store_lines(pad, base, pre, slots, line)
+
+    @staticmethod
+    def agg_assign_slots_lines(pad, targets, slots):
+        return [f"{pad}{tgt} = ({v}) + 0"
+                for tgt, v in zip(targets, slots)]
 
     def scope_index(self, name):
         for i in range(len(self.scopes) - 1, -1, -1):
             if name in self.scopes[i]:
                 return i
         return -1
+
+    # ---------- batch5 fam-vec: Vec<i64> flat fixed cap
+    # Slot layout base_0 = len, base_1..base_16 = elems. Every
+    # access is bounded by len (never by cap alone), so stale
+    # elems past len (after pop/clear) are unreachable. Overflow
+    # traps div-by-zero like array OOB: loud, never a silent drop.
+    def declare_vec(self, name, line, mut):
+        if name in KEYWORDS:
+            raise Rt2Sa3Error("BindingNameReserved", line, name)
+        base = self.fresh().replace("__rt_t", "__rt_u")
+        if self.scopes:
+            self.scopes[-1][name] = base
+        if self.closure_stack:
+            self.closure_stack[-1]["locals"].add(base)
+        if self.binding_kinds:
+            self.binding_kinds[-1][name] = "plain"
+        self.env_stack[-1][name] = None
+        self.vecs[base] = VEC_CAP
+        self.agg_mut[base] = mut
+        return base
+
+    def lookup_vec_var(self, name):
+        emitted = self.lookup_local(name)
+        if emitted is not None and emitted in self.vecs:
+            return emitted
+        return None
+
+    def vec_of_text(self, text):
+        core = text.strip().strip("()")
+        return core if core in self.vecs else None
+
+    def check_vec_mut(self, base, line, what):
+        if not self.agg_mut.get(base, False):
+            raise Rt2Sa3Error("ImmutableAssign", line,
+                              f"{what} needs a let mut Vec binding")
+
+    def trap_if(self, pre, cond):
+        trap = self.fresh()
+        pre.append(f"if {cond} {{")
+        pre.append(f" let {trap} = 1 / 0")
+        pre.append("}")
+
+    def vec_ctor_ahead(self):
+        """At Vec::new/with_capacity (incl. Vec::<i64>::.. and
+        std::vec::Vec::..)? Returns the assoc name or None."""
+        if not self.vec_builtin:
+            return None
+        toks, i = self.toks, self.i
+        if toks[i][0] != "ID" or self.lookup_local(toks[i][1]):
+            return None
+        segs = [toks[i][1]]
+        j = i
+        while toks[j + 1][0] == "::" and toks[j + 2][0] == "ID":
+            segs.append(toks[j + 2][1]); j += 2
+        if len(segs) >= 2 and segs[-2] == "Vec" and \
+                segs[-1] in ("new", "with_capacity", "from",
+                             "with_capacity_in"):
+            if segs[:-2] and segs[:-2] not in (
+                    ["std", "vec"], ["alloc", "vec"], ["vec"]):
+                return None
+            return segs[-1]
+        # Vec::<i64>::new()
+        if segs == ["Vec"] and toks[j + 1][0] == "::" and \
+                toks[j + 2][0] == "<":
+            k = j + 3
+            if toks[k][0] == "ID" and toks[k + 1][0] == ">" and \
+                    toks[k + 2][0] == "::" and \
+                    toks[k + 3][0] == "ID" and \
+                    toks[k + 3][1] in ("new", "with_capacity"):
+                return toks[k + 3][1]
+        return None
+
+    def vec_value_ahead(self):
+        """Cursor at a Vec value (ctor / vec! / vec var / call to
+        a Vec-returning fn)? Only consulted in Vec contexts."""
+        t = self.peek()
+        if t[0] == "ID" and t[1] == "vec" and \
+                self.peek(1)[0] == "!" and self.vec_builtin and \
+                self.lookup_local("vec") is None:
+            return True
+        if self.vec_ctor_ahead() is not None:
+            return True
+        if t[0] == "ID" and self.lookup_vec_var(t[1]) and \
+                self.peek(1)[0] in (";", ",", ")", "}", "]"):
+            return True
+        if t[0] == "ID" and self.fn_ret.get(t[1]) == ("vec", "i64") and \
+                self.peek(1)[0] == "(" and \
+                self.lookup_local(t[1]) is None:
+            return True
+        if t[0] == "(":
+            save = self.i
+            self.i += 1
+            ok = self.vec_value_ahead()
+            self.i = save
+            return ok
+        return False
+
+    def vec_value_terminator(self):
+        """Token kind just past a whole Vec value at the cursor
+        (ctor / vec! / var / Vec-return call, optionally
+        parenthesised), or None. Lets whole-value contexts tell
+        `return make();` (Vec value) from `return make().len();`
+        (scalar postfix on a materialised Vec temp)."""
+        if not self.vec_value_ahead():
+            return None
+        toks, i = self.toks, self.i
+        t = toks[i]
+        if t[0] == "(":
+            return toks[self._match_bracket(i) + 1][0]
+        if t[0] == "ID" and t[1] == "vec" and toks[i + 1][0] == "!":
+            return toks[self._match_bracket(i + 2) + 1][0]
+        if self.vec_ctor_ahead() is not None:
+            j = i
+            while toks[j][0] != "(":
+                j += 1
+            return toks[self._match_bracket(j) + 1][0]
+        if t[0] == "ID" and self.lookup_vec_var(t[1]):
+            return toks[i + 1][0]
+        if t[0] == "ID" and toks[i + 1][0] == "(":
+            return toks[self._match_bracket(i + 1) + 1][0]
+        return None
+
+    def vec_value_slots(self, pre, line, what):
+        """Parse a Vec value at the cursor; return 17 slot texts
+        (len first). Side-effecting parts hoist into pre."""
+        t = self.peek()
+        if t[0] == "(":
+            self.next()
+            slots = self.vec_value_slots(pre, line, what)
+            if self.peek()[0] != ")":
+                raise Rt2Sa3Error(
+                    "VecValueUnsupported", self.peek()[2],
+                    "Vec inside a tuple/other aggregate value")
+            self.next()
+            return slots
+        if t[0] == "ID" and t[1] == "vec" and \
+                self.peek(1)[0] == "!" and self.vec_builtin:
+            return self.vec_macro_slots(pre, line)
+        ctor = self.vec_ctor_ahead()
+        if ctor is not None:
+            return self.vec_ctor_slots(pre, ctor)
+        if t[0] == "ID":
+            base = self.lookup_vec_var(t[1])
+            if base is not None:
+                if self.closure_stack and \
+                        self.scope_index(t[1]) < \
+                        self.closure_stack[-1]["scope_depth"]:
+                    raise Rt2Sa3Error(
+                        "ClosureCaptureUnsupported", t[2],
+                        f"{t[1]}: Vec capture not modelled")
+                self.next()
+                return [f"{base}_{i}" for i in range(VEC_SLOTS)]
+            if self.fn_ret.get(t[1]) == ("vec", "i64") and \
+                    self.peek(1)[0] == "(" and \
+                    self.lookup_local(t[1]) is None:
+                # unified fam-ret ABI: agg_value_elems eats the
+                # call (slot0=len return word, elems via out-ptr)
+                _kind, slots = self.agg_value_elems(
+                    pre, ("vec", "i64"), line, what)
+                return slots
+        raise Rt2Sa3Error("VecValueUnsupported", t[2],
+                          f"{what}: expected Vec::new / "
+                          "Vec::with_capacity / vec![..] / Vec "
+                          "variable / Vec-returning call")
+
+    def vec_macro_slots(self, pre, line):
+        self.next()  # vec
+        self.expect("!")
+        if self.peek()[0] != "[":
+            raise Rt2Sa3Error("VecMacroUnsupported", line,
+                              "only vec![..] form")
+        self.next()
+        elems = []
+        if self.peek()[0] != "]":
+            e = self.expr(pre)
+            self.check_scalar_text(e, line)
+            if self.accept(";"):
+                # vec![e; n]: e once, n bounded by cap, trap past
+                n_pre = []
+                n = self.expr(n_pre)
+                self.check_scalar_text(n, line)
+                pre += n_pre
+                self.expect("]")
+                ev, nv = self.fresh(), self.fresh()
+                pre.append(f"let {ev} = ({e}) + 0")
+                pre.append(f"let {nv} = ({n}) + 0")
+                self.trap_if(pre, f"({nv} < 0) | ({nv} > {VEC_CAP})")
+                slots = [nv]
+                for i in range(VEC_CAP):
+                    s = self.fresh()
+                    pre.append(f"let mut {s} = 0")
+                    pre.append(f"if {i} < {nv} {{")
+                    pre.append(f" {s} = {ev} + 0")
+                    pre.append("}")
+                    slots.append(s)
+                return slots
+            elems.append(e)
+            while self.accept(","):
+                if self.peek()[0] == "]":
+                    break
+                e = self.expr(pre)
+                self.check_scalar_text(e, line)
+                elems.append(e)
+        self.expect("]")
+        if len(elems) > VEC_CAP:
+            raise Rt2Sa3Error("VecCapacityUnsupported", line,
+                              f"vec![..] with {len(elems)} elems "
+                              f"past fixed cap {VEC_CAP}")
+        return [str(len(elems))] + elems + \
+            ["0"] * (VEC_CAP - len(elems))
+
+    def vec_ctor_slots(self, pre, ctor):
+        line = self.peek()[2]
+        # consume path segments / turbofish up to the assoc name
+        while True:
+            seg = self.next()
+            if seg[1] == ctor and self.peek()[0] == "(":
+                break
+            if self.peek()[0] == "::" and self.peek(1)[0] == "<":
+                self.next(); self.next()  # :: <
+                et = self.expect("ID")
+                if et[1] != "i64":
+                    raise Rt2Sa3Error("VecElemTypeUnsupported",
+                                      et[2], f"Vec<{et[1]}>")
+                self.expect(">")
+                self.expect("::")
+                continue
+            self.expect("::")
+        if ctor == "new":
+            self.expect("("); self.expect(")")
+            return ["0"] * VEC_SLOTS
+        if ctor == "with_capacity":
+            self.expect("(")
+            e = self.expr(pre)
+            self.check_scalar_text(e, line)
+            self.expect(")")
+            nv = self.fresh()
+            pre.append(f"let {nv} = ({e}) + 0")
+            self.trap_if(pre, f"({nv} < 0) | ({nv} > {VEC_CAP})")
+            return ["0"] * VEC_SLOTS
+        raise Rt2Sa3Error("VecMethodUnsupported", line,
+                          f"Vec::{ctor}")
+
+    def vec_select(self, pre, base, idx_text, line):
+        """Variable-index read bounded by len; OOB traps."""
+        idx = idx_text
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|\d+", idx):
+            idx = self.fresh()
+            pre.append(f"let {idx} = {idx_text}")
+        res, ok = self.fresh(), self.fresh_flag()
+        pre.append(f"let mut {res} = 0")
+        pre.append(f"let mut {ok} = 0")
+        for i in range(VEC_CAP):
+            pre.append(f"if {idx} == {i} {{")
+            pre.append(f" if {i} < {base}_0 {{")
+            pre.append(f"  {res} = {base}_{i + 1} + 0")
+            pre.append(f"  {ok} = 1")
+            pre.append(" }")
+            pre.append("}")
+        self.trap_if(pre, f"{ok} == 0")
+        return f"({res} + 0)"
+
+    def pop_ahead(self):
+        t = self.peek()
+        return t[0] == "ID" and self.lookup_vec_var(t[1]) and \
+            self.peek(1)[0] == "." and \
+            self.peek(2)[0] == "ID" and self.peek(2)[1] == "pop" and \
+            self.peek(3)[0] == "("
+
+    def vec_pop_slots(self, pre):
+        """v.pop() -> Option slots [tag, val]; len decrements
+        only when non-empty. Caller checked pop_ahead."""
+        name = self.next()
+        base = self.lookup_vec_var(name[1])
+        self.check_vec_mut(base, name[2], "pop")
+        self.next(); self.next()  # . pop
+        self.expect("("); self.expect(")")
+        tag, val = self.fresh(), self.fresh()
+        pre.append(f"let mut {tag} = 0")
+        pre.append(f"let mut {val} = 0")
+        pre.append(f"if {base}_0 > 0 {{")
+        pre.append(f" {tag} = 1")
+        for i in range(VEC_CAP):
+            pre.append(f" if {base}_0 == {i + 1} {{")
+            pre.append(f"  {val} = {base}_{i + 1} + 0")
+            pre.append(" }")
+        pre.append(f" {base}_0 = {base}_0 - 1")
+        pre.append("}")
+        return [tag, val]
+
+    def check_scalar_text(self, e, line):
+        if self.ty_of(e) is not None:
+            raise Rt2Sa3Error("StructValueInExprUnsupported",
+                              line, e)
+        if self.payload_of_text(e)[0]:
+            raise Rt2Sa3Error("PayloadValueUnsupported", line, e)
+        if self.vec_of_text(e):
+            raise Rt2Sa3Error("VecValueUnsupported", line, e)
 
     # ---------- batch4: closures
     def capture_value(self, emitted, label, line, scope_idx=None):
@@ -717,6 +2423,12 @@ class Parser:
 
     def struct_arg_elems(self, pre, sname, line, what):
         """Field value texts for a struct argument / copy source."""
+        ahead = self.agg_call_ahead()
+        if ahead is not None and \
+                self.toks[ahead[1]][0] in (",", ")", ";", "}", "{"):
+            _kind, slots = self.agg_value_elems(
+                pre, ("struct", sname), line, what)
+            return slots
         if self.at_struct_literal():
             name, _lit, given = self.parse_struct_literal(pre)
             if name != sname:
@@ -786,6 +2498,12 @@ class Parser:
                         "ClosureArity", line,
                         f"{fname} closure param wants {kind[1]} "
                         f"params, got {len(info['sig'])}")
+                if len(kind) > 2 and info.get("ret") != kind[2]:
+                    raise Rt2Sa3Error(
+                        "ClosureTypeMismatch", line,
+                        f"{fname} closure param return "
+                        f"{self.agg_kind_name(info.get('ret'))} vs "
+                        f"{self.agg_kind_name(kind[2])}")
                 closures.append((idx, info))
             elif kind[0] == "struct":
                 elems = self.struct_arg_elems(pre, kind[1], line,
@@ -795,14 +2513,32 @@ class Parser:
                 _en, slots = self.payload_value_elems(
                     pre, kind[1], line, fname)
                 hoisted += self.hoist_args(pre, slots)
+            elif kind[0] == "string":
+                base = self.parse_string_expr(pre, kind[1], line,
+                                              fname)
+                hoisted += self.hoist_args(
+                    pre, self.string_slots(base))
+            elif kind[0] == "vec":
+                slots = self.vec_value_slots(pre, line, fname)
+                hoisted += self.hoist_args(pre, slots)
+            elif kind[0] in ("tuple", "array"):
+                raise Rt2Sa3Error(
+                    kind[0].capitalize() + "ParamUnsupported", line,
+                    fname)
             else:
                 e = self.expr(pre)
+                self.check_scalar(e, line, fname)
                 if self.ty_of(e) is not None:
                     raise Rt2Sa3Error("StructArgUnsupported", line,
                                       fname)
                 if self.payload_of_text(e)[0]:
                     raise Rt2Sa3Error("PayloadArgUnsupported", line,
                                       fname)
+                ak = self.agg_kind_of_text(e)
+                if ak is not None:
+                    raise Rt2Sa3Error(
+                        ak[0].capitalize() + "ArgUnsupported", line,
+                        fname)
                 hoisted += self.hoist_args(pre, [e])
         if sig:
             self.accept(",")
@@ -865,19 +2601,25 @@ class Parser:
                     if not self.accept(","): break
                     if self.peek()[0] == "|": break
             self.expect("|")
-        ret = "i64"
+        ret, ret_kind = "i64", None
         if self.accept("->"):
-            kind, ret = self.ty()
-            if kind == "struct":
-                raise Rt2Sa3Error("StructReturnUnsupported", line, ret)
-            if kind == "payload":
-                raise Rt2Sa3Error("PayloadReturnUnsupported", line,
-                                  ret)
-            if kind == "closure":
-                raise Rt2Sa3Error("ClosureReturnUnsupported", line)
-            if kind in ("tuple", "array"):
-                raise Rt2Sa3Error(kind.capitalize() +
-                                  "ReturnUnsupported", line, ret)
+            if self.peek()[0] == "(" and self.peek(1)[0] == ")":
+                self.next(); self.next()
+            else:
+                tyv = self.ty()
+                kind, ret = tyv[0], tyv[1]
+                if kind == "vec":
+                    raise Rt2Sa3Error("VecReturnUnsupported",
+                                      line,
+                                      "closure Vec return")
+                if kind in self.AGG_KINDS:
+                    ret_kind, ret = (kind, ret), "i64"
+                elif kind == "closure":
+                    raise Rt2Sa3Error("ClosureReturnUnsupported",
+                                      line)
+        out_name = self.out_param_name() \
+            if ret_kind is not None and \
+            self.agg_slot_count(ret_kind) > 1 else None
         # parse body in a fresh fn-like scope; outer scopes stay
         # below for capture detection (scope_depth marks the cut)
         ctx = {"locals": set(), "captures": [], "capture_map": {},
@@ -888,15 +2630,29 @@ class Parser:
         saved_env, saved_ctx = self.env_stack, self.ctx
         saved_arm, saved_self = self.arm_tail, self.self_info
         saved_scrut = self.match_scrut
+        saved_impl = self.current_impl
+        # `?` inside a closure answers to the closure's own
+        # return kind, never the enclosing fn's: sync cur_ret/
+        # cur_out from the closure ret_kind (None unless the
+        # closure is annotated -> Option/Result)
+        saved_ret, saved_out = self.cur_ret, self.cur_out
+        self.cur_ret = ret_kind[1] if ret_kind is not None and \
+            ret_kind[0] == "payload" and \
+            ret_kind[1] in self.builtins else None
+        self.cur_out = out_name
         self.env_stack = [{}]
         self.ctx, self.arm_tail, self.self_info = [], None, None
         self.match_scrut = None
+        self.current_impl = None
         self.closure_stack.append(ctx)
+        self.ret_ctx_stack.append(
+            {"kind": ret_kind, "out": out_name, "name": mangled})
         params, prologue, sig = [], [], []
         try:
             for p, pmut, kind in params_src:
                 sig.append(kind if kind[0] in
-                           ("struct", "payload", "closure")
+                           ("struct", "payload", "closure",
+                            "string")
                            else ("scalar",))
                 if kind[0] == "struct":
                     emitted = self.declare_struct(p[1], p[2], kind[1])
@@ -921,10 +2677,19 @@ class Parser:
                         params.append(f"{pname}: i64")
                         prologue.append(
                             f" {kw} {base}_{i} = {pname} + 0")
+                elif kind[0] == "string":
+                    base = self.declare_string(p[1], p[2], kind[1],
+                                               pmut)
+                    kw = "let mut" if pmut else "let"
+                    for i in range(STR_SLOTS):
+                        pname = f"__rt_cp_{p[1]}_{i}"
+                        params.append(f"{pname}: i64")
+                        prologue.append(
+                            f" {kw} {base}_{i} = {pname} + 0")
                 elif kind[0] == "closure":
                     raise Rt2Sa3Error("ClosureParamUnsupported",
                                       p[2], "closure param of closure")
-                elif kind[0] in ("tuple", "array"):
+                elif kind[0] in ("tuple", "array", "vec"):
                     raise Rt2Sa3Error(
                         kind[0].capitalize() + "ParamUnsupported",
                         p[2], p[1])
@@ -934,25 +2699,35 @@ class Parser:
                     params.append(f"{emitted}: {kind[1]}")
             if self.peek()[0] == "{":
                 body = self.block(1, "fn", tail_ok=True)
+            elif ret_kind is not None:
+                pre = []
+                _kind, slots = self.agg_value_elems(
+                    pre, ret_kind, line, "closure body")
+                body = self.agg_return_lines(
+                    " ", pre, slots, self.current_ret_ctx())
             else:
-                if self.at_struct_literal() or \
-                        self.ctor_ahead() is not None:
+                if self.vec_value_terminator() in \
+                        (";", ",", ")", "}"):
                     raise Rt2Sa3Error("ClosureReturnUnsupported",
-                                      line, "aggregate body value")
+                                      line, "Vec body value")
                 pre = []
                 e = self.expr(pre)
-                if self.ty_of(e) is not None or \
-                        self.payload_of_text(e)[0]:
-                    raise Rt2Sa3Error("ClosureReturnUnsupported",
-                                      line, e)
+                ak = self.agg_kind_of_text(e)
+                if ak is not None:
+                    raise Rt2Sa3Error(
+                        self.agg_return_reject_name(ak),
+                        line, e)
                 body = self.ret_lines(" ", pre, e)
         finally:
+            self.ret_ctx_stack.pop()
             self.closure_stack.pop()
             self.scopes.pop()
             self.binding_kinds.pop()
             self.env_stack, self.ctx = saved_env, saved_ctx
             self.arm_tail, self.self_info = saved_arm, saved_self
             self.match_scrut = saved_scrut
+            self.current_impl = saved_impl
+            self.cur_ret, self.cur_out = saved_ret, saved_out
         # snapshot captures at definition (by-copy semantics):
         # later mutation of the captured variable is not seen
         if snap_pre is not None:
@@ -964,12 +2739,14 @@ class Parser:
             ctx["captures"] = snapped
         cap_params = [f"{param}: i64"
                       for _l, _e, param in ctx["captures"]]
+        if out_name is not None:
+            params = params + [f"{out_name}: ptr"]
         self.closure_out.append(
             f"@{mangled}({', '.join(cap_params + params)}) "
             f"-> {ret}:")
         self.closure_out += prologue + body
         self.closure_out.append("")
-        return {"mangled": mangled, "sig": sig,
+        return {"mangled": mangled, "sig": sig, "ret": ret_kind,
                 "captures": ctx["captures"], "depth": ctx["depth"]}
 
 
@@ -1375,7 +3152,8 @@ class Parser:
             elif v.strip() in self.variant_of and \
                     self.lookup_local(v.strip()) is None:
                 v = str(self.variant_of[v.strip()][1])
-            if self.ty_of(v) is not None:
+            if self.ty_of(v) is not None or \
+                    self.agg_kind_of_text(v) is not None:
                 raise Rt2Sa3Error("StructFieldTypeMismatch", f[2],
                                   f"{name}.{f[1]} is i64-class")
             given[f[1]] = v
@@ -1451,6 +3229,12 @@ class Parser:
                 # `pre`, its pure text is read once into res).
                 rhs_pre = []
                 rhs = self.expr(rhs_pre, prec[op] + 1)
+                if self.is_string_text(lhs) or \
+                        self.is_string_text(rhs):
+                    raise Rt2Sa3Error("StringCondUnsupported",
+                                      t[2], op)
+                self.reject_agg_scalar(lhs, t[2], op)
+                self.reject_agg_scalar(rhs, t[2], op)
                 res = self.fresh()
                 pre.append(f"let mut {res} = (({lhs}) != 0)")
                 guard = f"{res} != 0" if op == "&&" else f"{res} == 0"
@@ -1468,6 +3252,10 @@ class Parser:
                 raise Rt2Sa3Error("RangeUnsupported", t[2],
                                   "range only as for iterable")
             if t[0] == ".":
+                if self.stop_at_bytes and self.peek(1)[0] == "ID" \
+                        and self.peek(1)[1] in ("bytes",
+                                                "as_bytes"):
+                    return lhs
                 # x.foo::<T>() / x.foo<T>() are generic instantiations,
                 # name them so, not plain method access
                 if self.peek(1)[0] == "ID" and self.peek(2)[0] == "::" \
@@ -1485,18 +3273,59 @@ class Parser:
             if t[0] == "ID" and t[1] == "as":
                 # `as` binds tighter than * / % (Rust precedence);
                 # lhs here is already a unary operand.
+                if self.is_string_text(lhs):
+                    raise Rt2Sa3Error("StringCastUnsupported",
+                                      t[2], "string as ...")
                 self.next()
                 lhs = self.cast(lhs)
                 continue
             if t[0] not in prec or prec[t[0]] < min_prec:
                 return lhs
             op = self.next()[0]
+            if self.is_string_text(lhs) and op in ("==", "!=", "+") \
+                    and self.peek()[0] == "&" and \
+                    self._str_ahead_at(self.i + 1):
+                self.next()  # &str operand: flat copy, & is erased
             rhs = self.expr(pre, prec[op] + 1, stop_range=stop_range)
+            lb, rb = self.is_string_text(lhs), \
+                self.is_string_text(rhs)
+            if lb or rb:
+                if op in ("==", "!="):
+                    if not (lb and rb):
+                        raise Rt2Sa3Error(
+                            "StringTypeMismatch", t[2],
+                            f"{op} between string and scalar")
+                    if (self.strings[lb] == "bytes") != \
+                            (self.strings[rb] == "bytes"):
+                        raise Rt2Sa3Error(
+                            "StringTypeMismatch", t[2],
+                            f"{op} between byte string and str")
+                    eq = self.string_eq(pre, lb, rb)
+                    lhs = eq if op == "==" else f"({eq} == 0)"
+                    continue
+                if op == "+":
+                    if not lb or self.strings[lb] != "String":
+                        raise Rt2Sa3Error(
+                            "StringConcatUnsupported", t[2],
+                            "only String + &str concatenates")
+                    if not rb:
+                        raise Rt2Sa3Error(
+                            "StringTypeMismatch", t[2],
+                            "String + scalar")
+                    self.check_string_kind(
+                        "str", self.strings[rb], t[2], "concat")
+                    tmp_base = self.copy_string(pre, lb, "String")
+                    self.append_string(pre, tmp_base, rb, t[2])
+                    lhs = tmp_base
+                    continue
+                raise Rt2Sa3Error("StringOpUnsupported", t[2], op)
             if self.ty_of(lhs) is not None or self.ty_of(rhs) is not None:
                 raise Rt2Sa3Error("StructValueInExprUnsupported", t[2], op)
             if self.payload_of_text(lhs)[0] or \
                     self.payload_of_text(rhs)[0]:
                 raise Rt2Sa3Error("PayloadValueUnsupported", t[2], op)
+            self.reject_agg_scalar(lhs, t[2], op)
+            self.reject_agg_scalar(rhs, t[2], op)
             lhs = f"{lhs} {op} {rhs}" if min_prec == 0 else \
                   f"({lhs} {op} {rhs})"
 
@@ -1506,6 +3335,7 @@ class Parser:
         operand. Identity keeps parens: `let y = (x)` expands to
         `y = add x, 0`, avoiding the SA copy/move trap on call
         temporaries (see REJECTS.md)."""
+        self.reject_agg_scalar(lhs, self.peek()[2], "as")
         t = self.next()
         if t[0] == "&":
             raise Rt2Sa3Error("CastReferenceUnsupported", t[2], "&T")
@@ -1540,11 +3370,15 @@ class Parser:
         if t[0] in ("-", "!"):
             self.next()
             v = self.unary(pre)
-            if self.ty_of(v) is not None:
-                raise Rt2Sa3Error("StructValueInExprUnsupported", t[2], t[0])
-            if self.payload_of_text(v)[0]:
-                raise Rt2Sa3Error("PayloadValueUnsupported", t[2], t[0])
+            if self.is_string_text(v):
+                raise Rt2Sa3Error("StringOpUnsupported", t[2], t[0])
+            self.reject_agg_scalar(v, t[2], t[0])
             return f"(0 - {v})" if t[0] == "-" else f"({v} == 0)"
+        if t[0] == "&" and self._str_ahead_at(self.i + 1):
+            # &s / &"x" / &String::from(..): flat copy, & erased.
+            # &mut and non-string borrows stay loud below.
+            self.next()
+            return self.atom(pre)
         if t[0] in ("&", "&&"):
             raise Rt2Sa3Error("BorrowUnsupported", t[2], t[0])
         if t[0] == "*":
@@ -1559,10 +3393,54 @@ class Parser:
         """Primary plus postfix: struct field read (hoisted temp,
         sa3 takes field read only as whole RHS), tuple index,
         array index (const direct, variable if-chain select),
-        array .len(), impl method call."""
-        text = self.primary(pre)
+        array .len(), impl method call, and batch5 `?` on an
+        Option/Result operand (payload var, constructor, or
+        Option/Result-returning call, optionally parenthesised).
+        A payload base text never escapes atom() into a scalar
+        context: without a following `?` or `.method` it rejects
+        here, except inside `(operand)?` (outer atom consumes
+        the postfix) or an aggregate context (agg_expr_depth,
+        fam-ret let/return/arg value positions)."""
+        if self.ctor_ahead() is not None:
+            ename, slots = self.parse_payload_ctor(pre)
+            text = self.bind_payload_slots(pre, ename, slots)
+        elif self.payload_call_ahead() is not None:
+            ename, slots = self.parse_payload_call(pre)
+            text = self.bind_payload_slots(pre, ename, slots)
+        elif self.peek()[0] == "(" and \
+                self.toks[self._match_bracket(self.i) + 1][0] \
+                in ("?", "."):
+            self.next()
+            self.paren_operand += 1
+            try:
+                text = self.expr(pre)
+            finally:
+                self.paren_operand -= 1
+            self.expect(")")
+            text = f"({text})"
+        else:
+            text = self.primary(pre)
         seen_field = False
         while True:
+            if self.peek()[0] == "?":
+                qt = self.next()
+                core = text.strip().strip("()")
+                if core in self.payloads:
+                    ename, n = self.payloads[core]
+                    text = self.try_lower(
+                        pre, ename,
+                        [f"{core}_{i}" for i in range(n)], qt[2])
+                    seen_field = True
+                    continue
+                if self.cur_ret is not None:
+                    raise Rt2Sa3Error(
+                        "TryTypeMismatch", qt[2],
+                        f"`?` on a scalar value inside a fn "
+                        f"returning {self.cur_ret}")
+                raise Rt2Sa3Error(
+                    "TryUnsupported", qt[2],
+                    "`?` only on Option/Result inside a fn "
+                    "returning Option/Result")
             if self.peek()[0] == "[":
                 br = self.next()
                 core = text.strip().strip("()")
@@ -1572,14 +3450,32 @@ class Parser:
                 # lookup_agg keys on source name; core may be base
                 if base is None and core in self.arrays:
                     base, kind, n = core, "array", self.arrays[core]
-                if kind != "array":
-                    raise Rt2Sa3Error("IndexUnsupported", br[2],
-                                      "index only on a fixed array var")
+                if core in self.vecs:
+                    base, kind = core, "vec"
+                if kind not in ("array", "vec"):
+                    raise Rt2Sa3Error(
+                        "IndexUnsupported", br[2],
+                        "string index unsupported; use bytes()"
+                        if core in self.strings else
+                        "index only on a fixed array or Vec var")
                 idx_pre = []
                 idx = self.expr(idx_pre)
+                self.reject_agg_scalar(idx, br[2], "index")
                 self.expect("]")
                 pre += idx_pre
-                if re.fullmatch(r"\d+", idx.strip()):
+                if kind == "vec":
+                    if re.fullmatch(r"\d+", idx.strip()):
+                        i = int(idx.strip())
+                        if i >= VEC_CAP:
+                            raise Rt2Sa3Error(
+                                "VecIndexOutOfBounds", br[2],
+                                f"{i} >= cap {VEC_CAP}")
+                        self.trap_if(pre, f"{i} >= {base}_0")
+                        text = f"({base}_{i + 1} + 0)"
+                    else:
+                        text = self.vec_select(pre, base, idx,
+                                               br[2])
+                elif re.fullmatch(r"\d+", idx.strip()):
                     i = int(idx.strip())
                     if i >= n:
                         raise Rt2Sa3Error("ArrayIndexOutOfBounds",
@@ -1610,6 +3506,11 @@ class Parser:
                 seen_field = True
                 continue
             f = self.expect("ID")
+            core = text.strip().strip("()")
+            if self.stop_at_bytes and core in self.strings and \
+                    f[1] in ("bytes", "as_bytes"):
+                self.i -= 2  # leave .bytes() for for_stmt
+                break
             if self.peek()[0] == "::" and self.peek(1)[0] == "<":
                 raise Rt2Sa3Error("TurbofishUnsupported", f[2],
                                   f[1] + "::<...>")
@@ -1628,6 +3529,9 @@ class Parser:
                 text = self.method_call(pre, core, f)
                 seen_field = True
                 continue
+            if core in self.strings:
+                raise Rt2Sa3Error("StringFieldUnsupported", f[2],
+                                  f[1])
             if seen_field:
                 raise Rt2Sa3Error("StructFieldChainUnsupported", f[2], f[1])
             if core == "__rt_self" and self.self_info is not None:
@@ -1655,17 +3559,88 @@ class Parser:
         if text.strip().strip("()") == "__rt_self":
             raise Rt2Sa3Error("SelfValueUnsupported", self.peek()[2],
                               "bare self value; use self.field")
+        core = text.strip().strip("()")
+        if core in self.payloads and self.paren_operand == 0 \
+                and self.agg_expr_depth == 0:
+            raise Rt2Sa3Error(
+                "PayloadValueUnsupported", self.peek()[2],
+                f"{self.payloads[core][0]} value only as "
+                "let/assign/arg/match scrutinee/return value, "
+                "method receiver, or `?` operand")
         return text
+
+    def string_method(self, pre, base, f):
+        """s.len()/is_empty()/to_string()/to_owned()/clone()/
+        push(c)/push_str(t)/clear() on a flattened string base.
+        push/push_str/clear need a mut String binding (temps from
+        String::from/to_string/concat are mut String)."""
+        kind = self.strings[base]
+        meth = f[1]
+        if meth in ("len", "is_empty"):
+            self.expect("("); self.expect(")")
+            return f"({base}_0 + 0)" if meth == "len" \
+                else f"({base}_0 == 0)"
+        if meth in ("to_string", "to_owned", "clone"):
+            self.expect("("); self.expect(")")
+            if kind == "bytes" and meth != "clone":
+                raise Rt2Sa3Error("MethodUnsupported", f[2],
+                                  f"bytes.{meth}")
+            return self.copy_string(
+                pre, base, kind if meth == "clone" else "String")
+        if meth in ("bytes", "as_bytes"):
+            raise Rt2Sa3Error(
+                "StringBytesUnsupported", f[2],
+                f"{meth}() only as a for iterable")
+        if meth in ("push", "push_str", "clear"):
+            if kind != "String":
+                raise Rt2Sa3Error(
+                    "StringMutateUnsupported", f[2],
+                    f"{meth} on {kind}; only String mutates")
+            if not self.agg_mut.get(base, False):
+                raise Rt2Sa3Error("ImmutableAssign", f[2],
+                                  f"{meth} on immutable String")
+            self.expect("(")
+            if meth == "clear":
+                self.expect(")")
+                pre.append(f"{base}_0 = 0")
+            elif meth == "push":
+                e = self.expr(pre)
+                self.check_scalar(e, f[2], "push")
+                self.expect(")")
+                self.push_char(pre, base, e, f[2])
+            else:
+                src = self.parse_string_expr(pre, "str", f[2],
+                                             "push_str")
+                self.expect(")")
+                self.append_string(pre, base, src, f[2])
+            return "(0 + 0)"
+        raise Rt2Sa3Error("MethodUnsupported", f[2],
+                          f"{kind}.{meth}")
 
     def method_call(self, pre, recv_core, f):
         """recv.method(args): impl method on a struct var (self
         fields by value), or Option/Result/payload tag methods."""
         if recv_core in self.payloads:
             return self.payload_method(pre, recv_core, f)
-        ty = self.ty_of(recv_core)
+        if recv_core in self.strings:
+            return self.string_method(pre, recv_core, f)
+        if recv_core in self.vecs:
+            return self.vec_method(pre, recv_core, f)
+        is_self = recv_core == "__rt_self" and \
+            self.self_info is not None
+        ty = self.self_info[0] if is_self else self.ty_of(recv_core)
         if ty is None or (ty, f[1]) not in self.methods:
             raise Rt2Sa3Error("MethodUnsupported", f[2], f[1])
         info = self.methods[(ty, f[1])]
+        if info.get("ambiguous"):
+            raise Rt2Sa3Error(
+                "TraitMethodAmbiguous", f[2],
+                f"{ty}.{f[1]} from traits "
+                + ", ".join(info["ambiguous"])
+                + "; call Trait::" + f[1] + "(recv, ...)")
+        if info.get("ret") == ("vec", "i64"):
+            raise Rt2Sa3Error("VecReturnUnsupported", f[2],
+                              f"{ty}::{f[1]} impl Vec return")
         if info["self_kind"] is None:
             raise Rt2Sa3Error("MethodUnsupported", f[2],
                               f[1] + " is an associated fn; call "
@@ -1673,7 +3648,11 @@ class Parser:
         hoisted = []
         for field, _ in self.structs[ty]:
             tmp = self.fresh()
-            pre.append(f"let {tmp} = {recv_core}.{field}")
+            if is_self:
+                pre.append(
+                    f"let {tmp} = {self.self_info[2][field]} + 0")
+            else:
+                pre.append(f"let {tmp} = {recv_core}.{field}")
             hoisted.append(tmp)
         sig = info.get("sig") or [("scalar",)] * info["arity"]
         args, closures = self.call_args(pre, sig, f[2],
@@ -1682,10 +3661,73 @@ class Parser:
             raise Rt2Sa3Error("ClosureParamUnsupported", f[2],
                               "closure param of impl method")
         hoisted += args
-        tmp = self.fresh()
-        pre.append(f"let {tmp} = call @{info['mangled']}"
-                   f"({', '.join(hoisted)})")
-        return tmp
+        # fam-ret: aggregate return materialises a temp base
+        # (payload base for Option/Result), so `?` / method
+        # postfix in atom() read its slots; atom() rejects the
+        # base if neither follows.
+        return self.call_result_text(pre, info["mangled"], hoisted,
+                                     info.get("ret"))
+
+    def vec_method(self, pre, base, f):
+        """Scalar-valued Vec methods in expression position.
+        push/clear are unit: statement position only (stmt
+        intercepts), here they reject loudly instead of faking a
+        value. pop yields an Option payload temp, so a following
+        .unwrap()/.is_some() chains through payload_method and
+        any scalar use rejects as a payload value."""
+        meth = f[1]
+        if meth in ("len", "is_empty", "capacity"):
+            self.expect("("); self.expect(")")
+            if meth == "len":
+                return f"({base}_0 + 0)"
+            if meth == "is_empty":
+                return f"({base}_0 == 0)"
+            return str(VEC_CAP)
+        if meth == "contains":
+            self.expect("(")
+            self.accept("&")  # contains(&x) and contains(x)
+            e = self.expr(pre)
+            self.check_scalar_text(e, f[2])
+            self.expect(")")
+            xv, res = self.fresh(), self.fresh()
+            pre.append(f"let {xv} = ({e}) + 0")
+            pre.append(f"let mut {res} = 0")
+            for i in range(VEC_CAP):
+                pre.append(f"if {i} < {base}_0 {{")
+                pre.append(f" if {base}_{i + 1} == {xv} {{")
+                pre.append(f"  {res} = 1")
+                pre.append(" }")
+                pre.append("}")
+            return f"({res} + 0)"
+        if meth == "pop":
+            # rewind to the receiver name is impossible here (atom
+            # already consumed it); rebuild slots from base
+            self.check_vec_mut(base, f[2], "pop")
+            self.expect("("); self.expect(")")
+            if "Option" not in self.builtins:
+                raise Rt2Sa3Error("VecMethodUnsupported", f[2],
+                                  "pop: Option builtin shadowed")
+            tag, val = self.fresh(), self.fresh()
+            pre.append(f"let mut {tag} = 0")
+            pre.append(f"let mut {val} = 0")
+            pre.append(f"if {base}_0 > 0 {{")
+            pre.append(f" {tag} = 1")
+            for i in range(VEC_CAP):
+                pre.append(f" if {base}_0 == {i + 1} {{")
+                pre.append(f"  {val} = {base}_{i + 1} + 0")
+                pre.append(" }")
+            pre.append(f" {base}_0 = {base}_0 - 1")
+            pre.append("}")
+            pbase = self.fresh().replace("__rt_t", "__rt_u")
+            self.payloads[pbase] = ("Option", 2)
+            self.agg_mut[pbase] = True
+            pre.append(f"let mut {pbase}_0 = {tag} + 0")
+            pre.append(f"let mut {pbase}_1 = {val} + 0")
+            return pbase
+        if meth in ("push", "clear"):
+            raise Rt2Sa3Error("VecMethodUnsupported", f[2],
+                              f"{meth} is a statement, not a value")
+        raise Rt2Sa3Error("MethodUnsupported", f[2], f"Vec.{meth}")
 
     def payload_method(self, pre, base, f):
         """o.is_some()/is_none()/is_ok()/is_err()/unwrap()/
@@ -1719,6 +3761,7 @@ class Parser:
                 pre.append("}")
                 return f"({base}_1 + 0)"
             d = self.expr(pre)
+            self.reject_agg_scalar(d, f[2], "unwrap_or")
             self.expect(")")
             res = self.fresh()
             pre.append(f"let mut {res} = {base}_1 + 0")
@@ -1729,7 +3772,8 @@ class Parser:
         raise Rt2Sa3Error("MethodUnsupported", f[2],
                           f"{ename}.{meth}")
 
-    def generic_call(self, pre, name_tok, turbofish):
+    def generic_call(self, pre, name_tok, turbofish,
+                     want_payload=False):
         """Call a generic scalar fn: one monomorphised instance
         (all scalar types share the i64 word, so instantiations
         are representation-identical; the instance body is parsed
@@ -1737,12 +3781,15 @@ class Parser:
         validated as scalar/alias/type-param, then erased."""
         name = name_tok[1]
         info = self.generic_fns[name]
+        if info.get("ret") == ("vec", "i64"):
+            raise Rt2Sa3Error("VecReturnUnsupported", name_tok[2],
+                              f"{name} generic Vec return")
         if turbofish:
             self.expect("::")
             self.expect("<")
             n = 0
             while True:
-                k, _ = self.ty()
+                k = self.ty()[0]
                 if k not in ("scalar", "enum"):
                     raise Rt2Sa3Error("GenericArgUnsupported",
                                       name_tok[2], k)
@@ -1760,31 +3807,57 @@ class Parser:
             raise Rt2Sa3Error("ClosureParamUnsupported",
                               name_tok[2],
                               "closure param of generic fn")
-        tmp = self.fresh()
-        pre.append(f"let {tmp} = call @{info['mangled']}"
-                   f"({', '.join(hoisted)})")
-        return tmp
+        if want_payload:
+            ename = info["ret"][1]
+            return ename, self.payload_call_lines(
+                pre, info["mangled"], ename, hoisted)
+        return self.call_result_text(pre, info["mangled"], hoisted,
+                                     info.get("ret"))
 
-    def assoc_call(self, pre, name_tok):
-        """Struct::assoc(args) / Struct::method(recv, args)."""
+    def assoc_call(self, pre, name_tok, want_payload=False):
+        """Struct::assoc(args) / Struct::method(recv, args) /
+        Self::assoc(args) inside an impl or trait default."""
         sname = name_tok[1]
+        if sname == "Self":
+            if self.self_info is None:
+                raise Rt2Sa3Error("SelfUnsupported", name_tok[2],
+                                  "Self:: outside impl")
+            sname = self.self_info[0]
         self.expect("::")
         m = self.expect("ID")
         if (sname, m[1]) not in self.methods:
             raise Rt2Sa3Error("MethodUnsupported", m[2],
                               f"{sname}::{m[1]}")
         info = self.methods[(sname, m[1])]
+        if info.get("ambiguous"):
+            raise Rt2Sa3Error(
+                "TraitMethodAmbiguous", m[2],
+                f"{sname}::{m[1]} from traits "
+                + ", ".join(info["ambiguous"])
+                + "; call Trait::" + m[1] + "(recv, ...)")
+        if info.get("ret") == ("vec", "i64"):
+            raise Rt2Sa3Error("VecReturnUnsupported", m[2],
+                              f"{sname}::{m[1]} impl Vec return")
         hoisted = []
         if info["self_kind"] is not None:
             self.expect("(")
             recv_e = self.expr(pre)
+            self.check_scalar(recv_e, m[2], "method receiver")
             recv = recv_e.strip().strip("()")
-            if self.ty_of(recv) != sname:
+            is_self = recv == "__rt_self" and \
+                self.self_info is not None and \
+                self.self_info[0] == sname
+            if not is_self and self.ty_of(recv) != sname:
                 raise Rt2Sa3Error("MethodReceiverUnsupported", m[2],
                                   recv)
             for field, _ in self.structs[sname]:
                 tmp = self.fresh()
-                pre.append(f"let {tmp} = {recv}.{field}")
+                if is_self:
+                    pre.append(
+                        f"let {tmp} = "
+                        f"{self.self_info[2][field]} + 0")
+                else:
+                    pre.append(f"let {tmp} = {recv}.{field}")
                 hoisted.append(tmp)
             sig = info.get("sig") or [("scalar",)] * info["arity"]
             if sig:
@@ -1806,10 +3879,122 @@ class Parser:
             raise Rt2Sa3Error("ClosureParamUnsupported", m[2],
                               "closure param of impl method")
         hoisted += args
-        tmp = self.fresh()
-        pre.append(f"let {tmp} = call @{info['mangled']}"
-                   f"({', '.join(hoisted)})")
-        return tmp
+        if want_payload:
+            ename = info["ret"][1]
+            return ename, self.payload_call_lines(
+                pre, info["mangled"], ename, hoisted)
+        # scalar context: call_result_text materialises the
+        # aggregate base; atom()/reject_agg_scalar reject it
+        # loudly (PayloadValueUnsupported for Option/Result)
+        return self.call_result_text(pre, info["mangled"], hoisted,
+                                     info.get("ret"))
+
+    def free_call(self, pre, t, want_payload=False):
+        """Call a defined free fn; cursor is just after the name,
+        at '('. Scalar/aggregate form returns the call temp /
+        materialised aggregate base text; payload form (fn
+        returns Option/Result) returns (ename, slots) via the
+        fam-ret ABI. Closure-param fns specialise."""
+        name = t[1]
+        if name not in self.fns:
+            # still parse args so the reject is at the call
+            self.next()
+            if self.peek()[0] != ")":
+                while True:
+                    self.expr(pre)
+                    if not self.accept(","): break
+            self.expect(")")
+            raise Rt2Sa3Error("CallUndeclared", t[2], name)
+        sig = self.fn_sigs.get(name) or \
+            [("scalar",)] * self.fns[name]
+        hoisted, closures = self.call_args(pre, sig, t[2], name)
+        mangled = name
+        if name in self.closure_fns:
+            if len(closures) != 1:
+                raise Rt2Sa3Error(
+                    "ClosureParamUnsupported", t[2],
+                    f"{name}: exactly one closure param")
+            _idx, cinfo = closures[0]
+            mangled, _cap_params = \
+                self.specialise_closure_fn(name, cinfo)
+            caps = self.hoist_args(
+                pre, self.closure_capture_args(cinfo, t[2]))
+            hoisted = hoisted + caps
+        elif closures:
+            raise Rt2Sa3Error("ClosureParamUnsupported", t[2], name)
+        if want_payload:
+            ename = self.fn_ret[name][1]
+            return ename, self.payload_call_lines(
+                pre, mangled, ename, hoisted)
+        # fam-ret: scalar context materialises the aggregate
+        # base; atom()/reject_agg_scalar reject it loudly
+        return self.call_result_text(pre, mangled, hoisted,
+                                     self.fn_ret.get(name))
+
+    def trait_call(self, pre, name_tok, want_payload=False):
+        """Trait::method(recv, args): qualified static dispatch,
+        resolves same-name methods from several traits. The
+        receiver is by value (borrow form stays loud). An
+        associated fn has no receiver to pick an impl from, so
+        Trait::assoc(...) is loud, not guessed. Aggregate
+        returns travel the unified fam-ret ABI (info["ret"]),
+        exactly like inherent method calls."""
+        trait = name_tok[1]
+        self.expect("::")
+        m = self.expect("ID")
+        if m[1] not in self.traits[trait]["methods"]:
+            raise Rt2Sa3Error("TraitUnknownMethod", m[2],
+                              f"{trait}::{m[1]}")
+        tmethod = self.traits[trait]["methods"][m[1]]
+        if tmethod["sig"]["self_kind"] is None:
+            raise Rt2Sa3Error(
+                "TraitAssocCallUnsupported", m[2],
+                f"{trait}::{m[1]}: call Struct::{m[1]}(...)")
+        self.expect("(")
+        recv_e = self.expr(pre)
+        recv = recv_e.strip().strip("()")
+        is_self = recv == "__rt_self" and self.self_info is not None
+        ty = self.self_info[0] if is_self else self.ty_of(recv)
+        if ty is None:
+            raise Rt2Sa3Error("TraitReceiverUnsupported", m[2],
+                              recv)
+        impl = self.trait_impls.get((trait, ty))
+        if impl is None:
+            raise Rt2Sa3Error("TraitNotImplemented", m[2],
+                              f"{ty} does not implement {trait}")
+        info = impl["methods"][m[1]]
+        hoisted = []
+        for field, _ in self.structs[ty]:
+            tmp = self.fresh()
+            if is_self:
+                pre.append(
+                    f"let {tmp} = {self.self_info[2][field]} + 0")
+            else:
+                pre.append(f"let {tmp} = {recv}.{field}")
+            hoisted.append(tmp)
+        sig = info.get("sig") or [("scalar",)] * info["arity"]
+        if sig:
+            if not self.accept(","):
+                raise Rt2Sa3Error("CallArity", m[2], m[1])
+            args, closures = self._call_args_rest(
+                pre, sig, m[2], f"{trait}::{m[1]}")
+        else:
+            self.accept(",")
+            self.expect(")")
+            args, closures = [], []
+        if closures:
+            raise Rt2Sa3Error("ClosureParamUnsupported", m[2],
+                              "closure param of trait method")
+        hoisted += args
+        if info.get("ret") == ("vec", "i64"):
+            raise Rt2Sa3Error("VecReturnUnsupported", m[2],
+                              f"{trait}::{m[1]} impl Vec return")
+        if want_payload:
+            ename = info["ret"][1]
+            return ename, self.payload_call_lines(
+                pre, info["mangled"], ename, hoisted)
+        return self.call_result_text(pre, info["mangled"], hoisted,
+                                     info.get("ret"))
 
     def _call_args_rest(self, pre, sig, line, fname):
         """call_args without the opening '(' (already consumed,
@@ -1830,11 +4015,29 @@ class Parser:
                 _en, slots = self.payload_value_elems(
                     pre, kind[1], line, fname)
                 hoisted += self.hoist_args(pre, slots)
+            elif kind[0] == "string":
+                base = self.parse_string_expr(pre, kind[1], line,
+                                              fname)
+                hoisted += self.hoist_args(
+                    pre, self.string_slots(base))
+            elif kind[0] == "vec":
+                slots = self.vec_value_slots(pre, line, fname)
+                hoisted += self.hoist_args(pre, slots)
+            elif kind[0] in ("tuple", "array"):
+                raise Rt2Sa3Error(
+                    kind[0].capitalize() + "ParamUnsupported", line,
+                    fname)
             else:
                 e = self.expr(pre)
+                self.check_scalar(e, line, fname)
                 if self.ty_of(e) is not None:
                     raise Rt2Sa3Error("StructArgUnsupported", line,
                                       fname)
+                ak = self.agg_kind_of_text(e)
+                if ak is not None:
+                    raise Rt2Sa3Error(
+                        ak[0].capitalize() + "ArgUnsupported", line,
+                        fname)
                 hoisted += self.hoist_args(pre, [e])
         self.accept(",")
         self.expect(")")
@@ -1844,6 +4047,8 @@ class Parser:
         t = self.next()
         if t[0] == "INT":
             return t[1]
+        if t[0] in ("STR", "BSTR"):
+            return self.literal_string(pre, t)
         if t[0] == "(":
             if self.peek()[0] == ")":
                 raise Rt2Sa3Error("UnitUnsupported", t[2])
@@ -1882,6 +4087,13 @@ class Parser:
                 return "1" if name == "true" else "0"
             if name == "self" and self.self_info is not None:
                 return "__rt_self"
+            if name == "Self" and self.peek()[0] == "::" and \
+                    self.peek(1)[0] == "ID" and \
+                    self.peek(2)[0] == "(":
+                return self.assoc_call(pre, t)
+            if name == "Self" and self.peek()[0] == "::":
+                raise Rt2Sa3Error("TraitAssocTypeUnsupported", t[2],
+                                  "Self::" + self.peek(1)[1])
             if name in ("self", "Self"):
                 # unbindable in rt (let/param self rejected too); a bare
                 # self must not pass through as a plain variable.
@@ -1907,9 +4119,45 @@ class Parser:
                                   "loop expr only as let/assign/return/tail")
             if name == "for":
                 raise Rt2Sa3Error("ForExprUnsupported", t[2])
+            if name == "String" and self.peek()[0] == "::" and \
+                    self.lookup_local(name) is None:
+                self.next()
+                m = self.expect("ID")
+                if m[1] not in ("from", "new"):
+                    raise Rt2Sa3Error("MethodUnsupported", m[2],
+                                      f"String::{m[1]}")
+                self.expect("(")
+                if m[1] == "new":
+                    self.expect(")")
+                    slots = ["0"] * STR_SLOTS
+                    return self.materialize_string(
+                        pre, slots, "String")
+                src = self.parse_string_expr(pre, "str", m[2],
+                                             "String::from")
+                self.expect(")")
+                return self.copy_string(pre, src, "String")
+            if name == "String" and self.lookup_local(name) is None:
+                raise Rt2Sa3Error("StringTypeAsValueUnsupported",
+                                  t[2], name)
             if self.peek()[0] == "!":
+                if name == "vec" and self.vec_builtin:
+                    raise Rt2Sa3Error(
+                        "VecValueUnsupported", t[2],
+                        "vec![..] only as let/assign/arg/return/"
+                        "for value")
                 raise Rt2Sa3Error("MacroUnsupported", t[2], name + "!")
             if self.peek()[0] == "::":
+                # Vec ctor in scalar position: a Vec value, not a
+                # scalar (method chain on a temporary Vec included)
+                save = self.i
+                self.i -= 1
+                ctor = self.vec_ctor_ahead()
+                self.i = save
+                if ctor is not None:
+                    raise Rt2Sa3Error(
+                        "VecValueUnsupported", t[2],
+                        f"Vec::{ctor} only as let/assign/arg/"
+                        "return/for value")
                 if self.peek(1)[0] == "<":
                     if name in self.generic_fns:
                         return self.generic_call(pre, t, turbofish=True)
@@ -1918,6 +4166,9 @@ class Parser:
                 if name in self.structs and self.peek(1)[0] == "ID" \
                         and self.peek(2)[0] == "(":
                     return self.assoc_call(pre, t)
+                if name in self.traits and self.peek(1)[0] == "ID" \
+                        and self.peek(2)[0] == "(":
+                    return self.trait_call(pre, t)
                 if name not in self.enums:
                     if self.peek(1)[0] == "ID" and \
                             self.peek(2)[0] == "(":
@@ -1973,11 +4224,9 @@ class Parser:
                             "ClosureParamUnsupported", t[2], name)
                     caps = self.hoist_args(
                         pre, self.closure_capture_args(cinfo, t[2]))
-                    tmp = self.fresh()
-                    pre.append(
-                        f"let {tmp} = call @{cinfo['mangled']}"
-                        f"({', '.join(caps + hoisted)})")
-                    return tmp
+                    return self.call_result_text(
+                        pre, cinfo["mangled"], caps + hoisted,
+                        cinfo.get("ret"))
                 if self.lookup_local(name) is not None:
                     raise Rt2Sa3Error("CallShadowedByBinding", t[2], name)
                 if name not in self.fns and name in self.enums:
@@ -1992,40 +4241,7 @@ class Parser:
                             "match scrutinee value")
                     raise Rt2Sa3Error("EnumVariantCallUnsupported",
                                       t[2], name)
-                if name not in self.fns:
-                    # still parse args so the reject is at the call
-                    self.next()
-                    if self.peek()[0] != ")":
-                        while True:
-                            self.expr(pre)
-                            if not self.accept(","): break
-                    self.expect(")")
-                    raise Rt2Sa3Error("CallUndeclared", t[2], name)
-                sig = self.fn_sigs.get(name) or \
-                    [("scalar",)] * self.fns[name]
-                hoisted, closures = self.call_args(pre, sig, t[2],
-                                                   name)
-                if name in self.closure_fns:
-                    if len(closures) != 1:
-                        raise Rt2Sa3Error(
-                            "ClosureParamUnsupported", t[2],
-                            f"{name}: exactly one closure param")
-                    _idx, cinfo = closures[0]
-                    mangled, _cap_params = \
-                        self.specialise_closure_fn(name, cinfo)
-                    caps = self.hoist_args(
-                        pre, self.closure_capture_args(cinfo, t[2]))
-                    tmp = self.fresh()
-                    pre.append(
-                        f"let {tmp} = call @{mangled}"
-                        f"({', '.join(hoisted + caps)})")
-                    return tmp
-                if closures:
-                    raise Rt2Sa3Error("ClosureParamUnsupported",
-                                      t[2], name)
-                tmp = self.fresh()
-                pre.append(f"let {tmp} = call @{name}({', '.join(hoisted)})")
-                return tmp
+                return self.free_call(pre, t)
             if name in self.structs and not self.lookup_var(name)[0]:
                 raise Rt2Sa3Error("StructTypeAsValueUnsupported", t[2], name)
             self.check_for_scope(name, t[2])
@@ -2036,19 +4252,43 @@ class Parser:
                         "ClosureValueUnsupported", t[2],
                         f"{name}: closure only callable or passed "
                         "to a closure-param fn")
+                if local in self.strings:
+                    if self.closure_stack and \
+                            self.scope_index(name) < \
+                            self.closure_stack[-1]["scope_depth"]:
+                        raise Rt2Sa3Error(
+                            "ClosureCaptureUnsupported", t[2],
+                            f"{name}: string capture not modelled")
+                    return local  # marker; atom/expr validate use
                 if local in self.payloads:
-                    if self.peek()[0] in (".", "?"):
-                        return local  # method in atom / ? in expr
+                    if self.peek()[0] in (".", "?") or \
+                            self.paren_operand > 0:
+                        return local  # method / `?` postfix in atom
                     raise Rt2Sa3Error(
                         "PayloadValueUnsupported", t[2],
                         f"{name}: payload only as let/assign/arg/"
                         "match scrutinee/method receiver")
+                if local in self.vecs:
+                    if self.closure_stack and \
+                            self.scope_index(name) < \
+                            self.closure_stack[-1]["scope_depth"]:
+                        raise Rt2Sa3Error(
+                            "ClosureCaptureUnsupported", t[2],
+                            f"{name}: Vec capture not modelled")
+                    if self.peek()[0] in (".", "[", "?"):
+                        return local  # method/index in atom
+                    raise Rt2Sa3Error(
+                        "VecValueUnsupported", t[2],
+                        f"{name}: Vec only as let/assign/arg/"
+                        "return/for value or method/index "
+                        "receiver")
                 if self.closure_stack and \
                         self.scope_index(name) < \
                         self.closure_stack[-1]["scope_depth"]:
                     if local in self.struct_bases or \
                             local in self.tuples or \
-                            local in self.arrays:
+                            local in self.arrays or \
+                            local in self.vecs:
                         raise Rt2Sa3Error(
                             "ClosureCaptureUnsupported", t[2],
                             f"{name}: aggregate capture not "
@@ -2153,10 +4393,16 @@ class Parser:
             if skind != kind:
                 raise Rt2Sa3Error("AggTypeMismatch", src[2], src[1])
             elems = [f"{sbase}_{i}" for i in range(n)]
+        elif self.agg_call_ahead() is not None or \
+                self.at_kw("if") or self.at_kw("match") or \
+                self.at_kw("loop"):
+            _kind, elems = self.agg_value_elems(
+                pre, (kind, len(pats)), open_tok[2], "destructure")
         else:
             raise Rt2Sa3Error("DestructureUnsupported", self.peek()[2],
-                              "rhs must be a tuple/array literal or "
-                              "aggregate variable")
+                              "rhs must be a tuple/array literal, "
+                              "aggregate variable or aggregate-"
+                              "return call")
         self.expect(";")
         if len(elems) != len(pats):
             raise Rt2Sa3Error("DestructureArity", open_tok[2],
@@ -2218,6 +4464,10 @@ class Parser:
                         len(info["sig"]) != annot[1]:
                     raise Rt2Sa3Error("ClosureArity", name[2],
                                       name[1])
+                if annot is not None and len(annot) > 2 and \
+                        info.get("ret") != annot[2]:
+                    raise Rt2Sa3Error("ClosureTypeMismatch",
+                                      name[2], name[1])
                 marker = self.fresh().replace("__rt_t", "__rt_clv")
                 if self.scopes:
                     self.scopes[-1][name[1]] = marker
@@ -2230,12 +4480,73 @@ class Parser:
                 raise Rt2Sa3Error("ClosureTypeMismatch", name[2],
                                   name[1] + ": expected closure "
                                   "literal")
+            # batch5: string binding (literal / copy / from /
+            # to_string / string-returning call / concat)
+            if annot is not None and annot[0] != "string" and \
+                    self.string_let_ahead():
+                raise Rt2Sa3Error("StringTypeMismatch", name[2],
+                                  f"{name[1]}: string initializer "
+                                  f"for {annot[0]} annotation")
+            # batch5: aggregate binding -- annotated aggregate
+            # (literal/ctor/var/call/if/match/loop value) or an
+            # unannotated aggregate-return call (kind inferred).
+            # Payload kinds included: Option/Result/custom enum
+            # bindings travel this same fam-ret path; the
+            # payload branch below catches ctor/var forms the
+            # ahead-scan does not claim.
+            if annot is not None and annot[0] != "vec" and \
+                    self.vec_value_terminator() == ";":
+                raise Rt2Sa3Error("VecTypeMismatch", name[2],
+                                  f"{name[1]}: {annot[0]} "
+                                  "annot vs Vec value")
+            ahead = self.agg_call_ahead()
+            if (annot is not None and annot[0] in self.AGG_KINDS) or \
+                    self.vec_value_terminator() == ";" or \
+                    (ahead is not None and
+                     self.toks[ahead[1]][0] == ";"):
+                if annot is not None and \
+                        annot[0] not in self.AGG_KINDS:
+                    raise Rt2Sa3Error(
+                        {"payload": "PayloadTypeMismatch",
+                         "struct": "StructTypeMismatch",
+                         "string": "StringTypeMismatch",
+                         "vec": "VecTypeMismatch"}.get(
+                            ahead[0][0] if ahead else "",
+                            "AggTypeMismatch"),
+                        name[2],
+                        f"{name[1]}: aggregate value vs scalar "
+                        "annotation")
+                pre = []
+                kind, slots = self.agg_value_elems(
+                    pre, annot if annot is not None else None,
+                    name[2], name[1])
+                self.expect(";")
+                return self.agg_bind_value(
+                    pad, kw, name[1], name[2], mut, kind, pre,
+                    slots)
+            # batch4/5: payload binding (ctor / unit / var copy /
+            # Option/Result-returning call)
+            if annot is None and \
+                    self.string_let_ahead():
+                pre = []
+                want = annot[1] if annot and \
+                    annot[0] == "string" else None
+                src = self.parse_string_expr(pre, want, name[2],
+                                             name[1])
+                self.expect(";")
+                kind = want or self.strings[src]
+                base = self.declare_string(name[1], name[2], kind,
+                                           mut)
+                return self.agg_bind_lines(
+                    pad, kw, base, pre, self.string_slots(src))
             # batch4: payload binding (ctor / unit / var copy)
             if (annot is not None and annot[0] == "payload") or \
-                    self.ctor_ahead() is not None or \
-                    (self.peek()[0] == "ID" and
-                     self.peek(1)[0] == ";" and
-                     self.lookup_payload_var(self.peek()[1])[0]):
+                    self.payload_value_start() == ";":
+                if annot is not None and annot[0] != "payload":
+                    raise Rt2Sa3Error(
+                        "PayloadTypeMismatch", name[2],
+                        f"{name[1]}: payload value bound to a "
+                        f"{annot[0]} annotation")
                 pre = []
                 want = annot[1] if annot and \
                     annot[0] == "payload" else None
@@ -2316,6 +4627,12 @@ class Parser:
                     [f"{pad}{kw} {emitted} = {lit}"]
             e = self.expr(pre)   # initializer sees the outer binding
             self.expect(";")
+            self.check_scalar(e, name[2], name[1])
+            if self.payload_of_text(e)[0]:
+                raise Rt2Sa3Error("PayloadValueUnsupported",
+                                  name[2], e)
+            if self.vec_of_text(e):
+                raise Rt2Sa3Error("VecValueUnsupported", name[2], e)
             ety = self.ty_of(e)
             if annot is not None and \
                (annot[0] == "struct") != (ety is not None) or \
@@ -2332,6 +4649,10 @@ class Parser:
                         pre[-1][len(core) + 7:]
                     return [pad + l for l in pre]
                 raise Rt2Sa3Error("StructCopyUnsupported", name[2], e)
+            if self.agg_kind_of_text(e) is not None:
+                raise Rt2Sa3Error("AggTypeMismatch", name[2],
+                                  f"{name[1]}: aggregate value "
+                                  "bound as scalar")
             self.env_stack[-1][name[1]] = None
             emitted = self.declare(name[1], name[2])
             if pre and re.fullmatch(r"__rt_t\d+", e) and \
@@ -2346,14 +4667,29 @@ class Parser:
                 raise Rt2Sa3Error("SelfUnsupported", name[2], name[1])
             if name[1] == "ref":
                 raise Rt2Sa3Error("RefUnsupported", name[2], "ref")
-            if self.accept(":") and self.ty()[0] == "struct":
-                raise Rt2Sa3Error("StructConstUnsupported", name[2])
+            if self.accept(":"):
+                akind = self.ty()[0]
+                if akind == "struct":
+                    raise Rt2Sa3Error("StructConstUnsupported",
+                                      name[2])
+                if akind == "string":
+                    raise Rt2Sa3Error("StringConstUnsupported",
+                                      name[2])
+                if akind == "vec":
+                    raise Rt2Sa3Error("VecConstUnsupported", name[2])
+                if akind == "payload":
+                    raise Rt2Sa3Error("PayloadConstUnsupported",
+                                      name[2])
             self.expect("=")
+            if self.vec_value_terminator() == ";":
+                raise Rt2Sa3Error("VecConstUnsupported", name[2])
             pre = []
             sc_before = self.sc_count
             nm = self.match_count
             e = self.expr(pre)
             self.expect(";")
+            if self.is_string_text(e):
+                raise Rt2Sa3Error("StringConstUnsupported", name[2])
             if self.ty_of(e) is not None:
                 raise Rt2Sa3Error("StructConstUnsupported", name[2])
             if pre:
@@ -2382,27 +4718,59 @@ class Parser:
             return [f"{pad}const {emitted} = {e}"]
         if self.at_kw("return"):
             self.next()
+            rctx = self.current_ret_ctx()
             if self.accept(";"):
+                if rctx is not None and rctx["kind"] is not None:
+                    # fam-try vocabulary for Option/Result,
+                    # fam-ret vocabulary for other aggregates
+                    raise Rt2Sa3Error(
+                        "PayloadReturnUnsupported"
+                        if self.cur_ret is not None
+                        else "StringTypeMismatch"
+                        if rctx["kind"][0] == "string"
+                        else "VecReturnUnsupported"
+                        if rctx["kind"][0] == "vec"
+                        else "ReturnTypeMismatch", t[2],
+                        f"bare return in "
+                        f"{self.agg_kind_name(rctx['kind'])}-"
+                        "returning fn")
                 return [f"{pad}return 0"]
-            if self.at_kw("loop"):
-                lines, result, _ = self.loop_lines(indent, demand_value=True)
-                self.expect(";")
-                return lines + [f"{pad}return {result}"]
+            if self.vec_value_terminator() == ";" and \
+                    (rctx is None or rctx["kind"] != ("vec", "i64")):
+                raise Rt2Sa3Error("VecReturnUnsupported", t[2],
+                                  "Vec return outside a "
+                                  "Vec-returning fn")
             if self.peek()[0] in ("|", "||") or \
                     (self.at_kw("move") and
                      self.peek(1)[0] in ("|", "||")):
                 raise Rt2Sa3Error("ClosureReturnUnsupported", t[2])
-            if self.ctor_ahead() is not None or \
-                    (self.peek()[0] == "ID" and
-                     self.lookup_payload_var(self.peek()[1])[0] and
-                     self.peek(1)[0] in (";", "}")):
-                raise Rt2Sa3Error("PayloadReturnUnsupported", t[2],
-                                  self.peek()[1])
+            if rctx is not None and rctx["kind"] is not None:
+                # aggregate return (struct/payload/tuple/array/
+                # string, incl. Option/Result ctor/var/call/
+                # if/match/loop values) via fam-ret flattening
+                pre = []
+                _kind, slots = self.agg_value_elems(
+                    pre, rctx["kind"], t[2], "return")
+                self.expect(";")
+                return self.agg_return_lines(pad, pre, slots, rctx)
+            if self.at_kw("loop"):
+                lines, result, _ = self.loop_lines(indent, demand_value=True)
+                self.expect(";")
+                return lines + [f"{pad}return {result}"]
+            if self.payload_value_start() == ";":
+                # return Some(v) / None / Ok(v) / Err(e) / o / f();
+                # from a scalar fn (fam-try reject vocabulary)
+                raise Rt2Sa3Error(
+                    "PayloadReturnUnsupported", t[2],
+                    "payload value returned from a scalar fn")
             pre = []
             e = self.expr(pre)
             self.expect(";")
-            if self.ty_of(e) is not None:
-                raise Rt2Sa3Error("StructReturnUnsupported", t[2], e)
+            ak = self.agg_kind_of_text(e)
+            if ak is not None:
+                raise Rt2Sa3Error(
+                    self.agg_return_reject_name(ak),
+                    t[2], e)
             return self.ret_lines(pad, pre, e)
         if self.at_kw("if"):
             return self.if_stmt(indent)
@@ -2412,8 +4780,7 @@ class Parser:
             self.no_struct_lit = True
             cond = self.expr(pre)
             self.no_struct_lit = False
-            if self.ty_of(cond) is not None:
-                raise Rt2Sa3Error("StructCondUnsupported", t[2], cond)
+            self.reject_agg_cond(cond, t[2])
             self.ctx.append({"kind": "while"})
             try:
                 body = self.block(indent + 1)
@@ -2435,19 +4802,36 @@ class Parser:
             lines.append(f"{pad}}}")
             return lines
         if self.at_kw("loop"):
-            lines, result, ctx = self.loop_lines(indent)
+            rctx = self.current_ret_ctx()
+            if self.arm_tail is not None:
+                agg_kind = self.arm_tail.get("kind")
+            elif rctx is not None:
+                agg_kind = rctx["kind"]
+            else:
+                agg_kind = None
+            lines, result, ctx = self.loop_lines(
+                indent, agg_kind=agg_kind)
             if self.accept(";"):
                 return lines
             if tail_ok and self.peek()[0] == "}":
                 if ctx["bare_break"] and not ctx["value_break"]:
                     raise Rt2Sa3Error("LoopExprNoValue", t[2],
                                       "tail loop breaks without a value")
+                if agg_kind is not None:
+                    # incl. Option/Result loop tail (break agg
+                    # value); fam-try rejected this, fam-ret
+                    # flattening eats it
+                    return lines + self.agg_return_lines(
+                        pad, [], result, rctx)
                 return lines + [f"{pad}return {result}"]
             if self.arm_tail is not None and self.peek()[0] == "}":
                 if ctx["bare_break"] and not ctx["value_break"]:
                     raise Rt2Sa3Error("LoopExprNoValue", t[2],
                                       "arm tail loop breaks without a value")
                 self.arm_tail["has_value"] = True
+                if agg_kind is not None:
+                    return lines + self.agg_assign_slots_lines(
+                        pad, self.arm_tail["result"], result)
                 return lines + [f"{pad}{self.arm_tail['result']} = "
                                 f"({result} + 0)"]
             return lines
@@ -2456,7 +4840,15 @@ class Parser:
             self.accept(";")
             return lines
         if self.at_kw("match"):
-            lines, result, arms = self.parse_match(indent)
+            rctx = self.current_ret_ctx()
+            if self.arm_tail is not None:
+                agg_kind = self.arm_tail.get("kind")
+            elif rctx is not None:
+                agg_kind = rctx["kind"]
+            else:
+                agg_kind = None
+            lines, result, arms = self.parse_match(
+                indent, agg_kind=agg_kind)
             if self.accept(";"):
                 return lines
             if self.peek()[0] == "}" and (self.arm_tail is not None
@@ -2465,9 +4857,21 @@ class Parser:
                 if self.arm_tail is not None:
                     self.arm_tail["has_value"] = True
                     self.arm_tail["pending"].append(arms)
+                    if agg_kind is not None:
+                        return lines + \
+                            self.agg_assign_slots_lines(
+                                pad, self.arm_tail["result"],
+                                result)
                     return lines + [f"{pad}{self.arm_tail['result']} = "
                                     f"({result} + 0)"]
                 self.check_match_value(arms)
+                if agg_kind is not None:
+                    # incl. Option/Result match tail: agg arms
+                    # assign result slots (init 0), arms that
+                    # return the payload make this filler
+                    # unreachable but SA-closed
+                    return lines + self.agg_return_lines(
+                        pad, [], result, rctx)
                 return lines + [f"{pad}return {result}"]
             return lines
         if self.at_kw("break"):
@@ -2475,6 +4879,129 @@ class Parser:
         if self.at_kw("continue"):
             line = self.next()[2]; self.expect(";")
             return self.continue_lines(indent, line)
+        # batch5: Vec index write v[idx] op= e (bounded by len)
+        if t[0] == "ID" and self.peek(1)[0] == "[" and \
+                self.lookup_vec_var(t[1]):
+            depth, j = 0, self.i + 1
+            while j < len(self.toks):
+                if self.toks[j][0] == "[": depth += 1
+                elif self.toks[j][0] == "]":
+                    depth -= 1
+                    if depth == 0: break
+                j += 1
+            if self.toks[j + 1][0] in ("=",) + COMPOUND_ALL:
+                base = self.lookup_vec_var(t[1])
+                self.check_vec_mut(base, t[2], "index write")
+                if self.closure_stack and \
+                        self.scope_index(t[1]) < \
+                        self.closure_stack[-1]["scope_depth"]:
+                    raise Rt2Sa3Error(
+                        "ClosureCaptureUnsupported", t[2],
+                        f"{t[1]}: Vec capture not modelled")
+                self.next(); self.next()  # name [
+                idx_pre = []
+                idx = self.expr(idx_pre)
+                self.check_scalar_text(idx, t[2])
+                self.expect("]")
+                op = self.next()[0]
+                pre = []
+                e = self.expr(pre)
+                self.check_scalar_text(e, t[2])
+                self.expect(";")
+                lines = [pad + l for l in idx_pre]
+                if re.fullmatch(r"\d+", idx.strip()):
+                    i = int(idx.strip())
+                    if i >= VEC_CAP:
+                        raise Rt2Sa3Error("VecIndexOutOfBounds",
+                                          t[2],
+                                          f"{i} >= cap {VEC_CAP}")
+                    lines += [pad + l for l in pre]
+                    trap_pre = []
+                    self.trap_if(trap_pre, f"{i} >= {base}_0")
+                    lines = [pad + l for l in idx_pre] + \
+                        [pad + l for l in trap_pre] + \
+                        [pad + l for l in pre]
+                    target = f"{base}_{i + 1}"
+                    if op in COMPOUND_EXPAND:
+                        lines.append(
+                            f"{pad}{target} = {target} "
+                            f"{COMPOUND_EXPAND[op]} ({e})")
+                    elif op == "=":
+                        lines.append(f"{pad}{target} = ({e}) + 0")
+                    else:
+                        lines.append(f"{pad}{target} {op} {e}")
+                    return lines
+                idxv = idx
+                if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", idxv):
+                    idxv = self.fresh()
+                    lines.append(f"{pad}let {idxv} = {idx}")
+                lines += [pad + l for l in pre]
+                val = e
+                if op != "=":
+                    sel_pre = []
+                    cur = self.vec_select(sel_pre, base, idxv, t[2])
+                    lines += [pad + l for l in sel_pre]
+                    bop = COMPOUND_EXPAND.get(op, op[:-1])
+                    val = f"({cur}) {bop} ({e})"
+                valv = self.fresh()
+                lines.append(f"{pad}let {valv} = {val}")
+                ok = self.fresh_flag()
+                lines.append(f"{pad}let mut {ok} = 0")
+                for i in range(VEC_CAP):
+                    lines.append(f"{pad}if {idxv} == {i} {{")
+                    lines.append(f"{pad} if {i} < {base}_0 {{")
+                    lines.append(f"{pad}  {base}_{i + 1} = "
+                                 f"{valv} + 0")
+                    lines.append(f"{pad}  {ok} = 1")
+                    lines.append(f"{pad} }}")
+                    lines.append(f"{pad}}}")
+                trap = self.fresh()
+                lines.append(f"{pad}if {ok} == 0 {{")
+                lines.append(f"{pad} let {trap} = 1 / 0")
+                lines.append(f"{pad}}}")
+                return lines
+        # batch5: Vec mutating method statements push/clear/pop
+        if t[0] == "ID" and self.peek(1)[0] == "." and \
+                self.peek(2)[0] == "ID" and \
+                self.peek(2)[1] in ("push", "clear", "pop") and \
+                self.peek(3)[0] == "(" and \
+                self.lookup_vec_var(t[1]):
+            base = self.lookup_vec_var(t[1])
+            meth = self.peek(2)[1]
+            self.check_vec_mut(base, t[2], meth)
+            if self.closure_stack and \
+                    self.scope_index(t[1]) < \
+                    self.closure_stack[-1]["scope_depth"]:
+                raise Rt2Sa3Error(
+                    "ClosureCaptureUnsupported", t[2],
+                    f"{t[1]}: Vec capture not modelled")
+            self.next(); self.next()
+            self.next()  # name . meth
+            self.expect("(")
+            pre = []
+            if meth == "push":
+                e = self.expr(pre)
+                self.check_scalar_text(e, t[2])
+                self.expect(")")
+                self.expect(";")
+                val = self.fresh()
+                pre.append(f"let {val} = ({e}) + 0")
+                self.trap_if(pre, f"{base}_0 >= {VEC_CAP}")
+                for i in range(VEC_CAP):
+                    pre.append(f"if {base}_0 == {i} {{")
+                    pre.append(f" {base}_{i + 1} = {val} + 0")
+                    pre.append("}")
+                pre.append(f"{base}_0 = {base}_0 + 1")
+                return [pad + l for l in pre]
+            self.expect(")")
+            self.expect(";")
+            if meth == "clear":
+                return [f"{pad}{base}_0 = 0"]
+            # pop statement: discard the Option, keep the effect
+            self.i -= 6  # rewind name . pop ( ) ; for vec_pop_slots
+            slots = self.vec_pop_slots(pre)
+            self.expect(";")
+            return [pad + l for l in pre]
         # batch3 component writes: t.0 op= e / a[idx] op= e /
         # self.field op= e (impl value-self local copies)
         if t[0] == "ID" and t[1] == "self" and self.self_info \
@@ -2492,6 +5019,7 @@ class Parser:
                                   f"{sname}.{field[1]}")
             pre = []
             e = self.expr(pre)
+            self.check_scalar(e, field[2], "struct field")
             self.expect(";")
             target = fields[field[1]]
             if op in COMPOUND_EXPAND:
@@ -2516,6 +5044,7 @@ class Parser:
                 raise Rt2Sa3Error("ImmutableAssign", t[2], t[1])
             pre = []
             e = self.expr(pre)
+            self.check_scalar(e, t[2], "tuple element")
             self.expect(";")
             target = f"{base}_{i}"
             if op in COMPOUND_EXPAND:
@@ -2546,6 +5075,8 @@ class Parser:
                 op = self.next()[0]
                 pre = []
                 e = self.expr(pre)
+                self.check_scalar(e, t[2], "array element")
+                self.check_scalar(idx, t[2], "index")
                 self.expect(";")
                 lines = [pad + l for l in idx_pre]
                 if re.fullmatch(r"\d+", idx.strip()):
@@ -2609,6 +5140,7 @@ class Parser:
             emitted = self.lookup_local(recv[1]) or recv[1]
             pre = []
             e = self.expr(pre)
+            self.check_scalar(e, field[2], "struct field")
             self.expect(";")
             if self.ty_of(e) is not None:
                 raise Rt2Sa3Error("StructFieldTypeMismatch", field[2],
@@ -2658,11 +5190,63 @@ class Parser:
                 raise Rt2Sa3Error(
                     "ClosureCaptureMutateUnsupported", t[2],
                     f"{name}: captured by copy, no write-back")
+            sbase, skind = self.lookup_string(name)
+            if sbase is not None:
+                if op == "=":
+                    pre = []
+                    src = self.parse_string_expr(
+                        pre, skind, name_tok[2], name)
+                    self.expect(";")
+                    return self.agg_store_lines(
+                        pad, sbase, pre, self.string_slots(src),
+                        name_tok[2])
+                if op == "+=":
+                    if skind != "String":
+                        raise Rt2Sa3Error(
+                            "StringMutateUnsupported", t[2],
+                            f"+= on {skind}")
+                    if not self.agg_mut.get(sbase, False):
+                        raise Rt2Sa3Error("ImmutableAssign", t[2],
+                                          name)
+                    pre = []
+                    src = self.parse_string_expr(
+                        pre, "str", name_tok[2], name)
+                    self.expect(";")
+                    self.append_string(pre, sbase, src,
+                                       name_tok[2])
+                    return [pad + l for l in pre]
+                raise Rt2Sa3Error("StringOpUnsupported", t[2], op)
             if op == "=" and (self.peek()[0] in ("|", "||") or
                               (self.at_kw("move") and
                                self.peek(1)[0] in ("|", "||"))):
                 raise Rt2Sa3Error("ClosureAssignUnsupported", t[2],
                                   name)
+            # batch5: aggregate assignment (literal/ctor/var/
+            # aggregate-return call/if/match/loop value)
+            _pb, _pe, _pn = self.lookup_payload_var(name)
+            _ab, _ak, _an = self.lookup_agg(name)
+            target_kind = ("payload", _pe) if _pb is not None else \
+                ("struct", vty) if vty is not None else \
+                ("vec", "i64") if self.lookup_vec_var(name) else \
+                (_ak, _an) if _ak is not None else None
+            ahead = self.agg_call_ahead()
+            if op == "=" and (target_kind is not None or
+                              (ahead is not None and
+                               self.toks[ahead[1]][0] == ";")):
+                if target_kind is None:
+                    raise Rt2Sa3Error(
+                        "VecTypeMismatch"
+                        if ahead is not None and
+                        ahead[0][0] == "vec" else "AggTypeMismatch",
+                        t[2],
+                        f"{name} is not an aggregate binding")
+                pre = []
+                _kind, slots = self.agg_value_elems(
+                    pre, target_kind, name_tok[2], name)
+                self.expect(";")
+                return self.agg_store_value(
+                    pad, name, local, name_tok[2], target_kind,
+                    pre, slots)
             if op == "=" and \
                     self.lookup_payload_var(name)[0] is not None:
                 base, ename, _n = self.lookup_payload_var(name)
@@ -2672,6 +5256,14 @@ class Parser:
                 self.expect(";")
                 return self.agg_store_lines(pad, base, pre, slots,
                                             name_tok[2])
+            if self.lookup_vec_var(name):
+                raise Rt2Sa3Error("VecValueUnsupported", t[2],
+                                  f"{name} {op}: compound assign "
+                                  "on a Vec")
+            if op == "=" and \
+                    self.vec_value_terminator() == ";":
+                raise Rt2Sa3Error("VecTypeMismatch", t[2],
+                                  f"{name} is not a Vec binding")
             if op == "=" and self.ctor_ahead() is not None:
                 raise Rt2Sa3Error("PayloadTypeMismatch", t[2],
                                   f"{name} is not a payload "
@@ -2735,6 +5327,7 @@ class Parser:
                     self.scopes[-1][name] = name
                 return [pad + l for l in pre] + [f"{pad}{name} = {lit}"]
             e = self.expr(pre)
+            self.check_scalar(e, name_tok[2], name)
             self.expect(";")
             ety = self.ty_of(e)
             if op != "=" and (ety is not None or vty is not None):
@@ -2765,6 +5358,10 @@ class Parser:
                 raise Rt2Sa3Error("StructCopyUnsupported", name_tok[2], e)
             if op == "=" and found and vty is not None:
                 raise Rt2Sa3Error("StructTypeMismatch", name_tok[2], name)
+            if self.agg_kind_of_text(e) is not None:
+                raise Rt2Sa3Error("AggTypeMismatch", name_tok[2],
+                                  f"{name}: aggregate value "
+                                  "assigned as scalar")
             if op == "=" and not found:
                 self.env_stack[-1][name] = None
             if op in COMPOUND_EXPAND:
@@ -2773,32 +5370,118 @@ class Parser:
                      f"{COMPOUND_EXPAND[op]} ({e})"]
             return [pad + l for l in pre] + \
                    [f"{pad}{local or name} {op} {e}"]
+        # batch5: aggregate tail value / discarded aggregate
+        # call or Vec value statement
+        rctx = self.current_ret_ctx()
+        arm_kind = self.arm_tail.get("kind") \
+            if self.arm_tail is not None else None
+        want_kind = arm_kind if self.arm_tail is not None else \
+            rctx["kind"] if rctx is not None else None
+        ahead = self.agg_call_ahead()
+        vec_form = self.vec_value_terminator() in (";", "}")
+        if (ahead is not None and
+                self.toks[ahead[1]][0] in (";", "}")) or \
+                (want_kind is not None and
+                 self.agg_form_ahead(want_kind)) or vec_form:
+            discard = (ahead is not None and
+                       self.toks[ahead[1]][0] == ";") or \
+                (vec_form and want_kind != ("vec", "i64"))
+            pre = []
+            kind, slots = self.agg_value_elems(
+                pre, None if discard else want_kind, t[2], "tail")
+            if self.accept(";"):
+                return [pad + l for l in pre]
+            if self.peek()[0] != "}":
+                raise Rt2Sa3Error("ExpectedSemicolon",
+                                  self.peek()[2])
+            if arm_kind is not None:
+                self.arm_tail["has_value"] = True
+                return [pad + l for l in pre] + \
+                    self.agg_assign_slots_lines(
+                        pad, self.arm_tail["result"], slots)
+            if self.arm_tail is not None and kind[0] == "vec":
+                raise Rt2Sa3Error("VecValueUnsupported", t[2],
+                                  "Vec match-arm value")
+            if kind != want_kind:
+                raise Rt2Sa3Error(
+                    self.agg_return_reject_name(kind),
+                    t[2], self.agg_kind_name(kind))
+            if want_kind is None:
+                raise Rt2Sa3Error(
+                    self.agg_return_reject_name(kind),
+                    t[2], self.agg_kind_name(kind))
+            return self.agg_return_lines(pad, pre, slots, rctx)
+        # batch5 fam-try remainder: payload ctor/var/call as a
+        # discarded statement (`Some(1);` / `o;`) or as fn tail
+        # in a scalar fn (loud PayloadReturnUnsupported); the
+        # aggregate tail/discard forms above already claimed
+        # aggregate-return calls and agg-kind tails.
+        term = self.payload_value_start()
+        if term == ";" or (term == "}" and self.arm_tail is None):
+            pre = []
+            _en, slots = self.payload_value_elems(
+                pre, self.cur_ret if term == "}" else None,
+                t[2], "tail" if term == "}" else "discard")
+            if term == ";":
+                self.expect(";")
+                return [pad + l for l in pre]
+            if self.cur_ret is None:
+                raise Rt2Sa3Error(
+                    "PayloadReturnUnsupported", t[2],
+                    "payload tail value in a scalar fn")
+            return self.payload_ret_lines(pad, pre, slots)
         pre = []
         e = self.expr(pre)
         if self.accept(";"):
+            if self.agg_kind_of_text(e) is not None:
+                return [pad + l for l in pre]
             return [pad + l for l in pre] + \
                    ([f"{pad}let {self.fresh()} = {e}"] if e.startswith("__rt_t") is False else [])
         # tail expression: only valid as block-final, caller checks }
         if self.peek()[0] != "}":
             raise Rt2Sa3Error("ExpectedSemicolon", self.peek()[2])
-        if self.ty_of(e) is not None:
-            raise Rt2Sa3Error("StructReturnUnsupported", t[2], e)
+        ak = self.agg_kind_of_text(e)
+        if ak is not None:
+            if ak[0] == "string" and self.arm_tail is not None \
+                    and arm_kind is None:
+                raise Rt2Sa3Error(
+                    "StringMatchUnsupported", t[2],
+                    "match arm string value not modelled")
+            raise Rt2Sa3Error(
+                self.agg_return_reject_name(ak), t[2], e)
+        if arm_kind is not None:
+            raise Rt2Sa3Error("AggTypeMismatch", t[2],
+                              "scalar tail in aggregate match arm")
         if self.arm_tail is not None:
             self.arm_tail["has_value"] = True
             return [pad + l for l in pre] + \
                    [f"{pad}{self.arm_tail['result']} = ({e}) + 0"]
+        if want_kind is not None:
+            raise Rt2Sa3Error(
+                "VecReturnUnsupported"
+                if want_kind[0] == "vec" else "ReturnTypeMismatch",
+                t[2],
+                f"scalar tail in "
+                f"{self.agg_kind_name(want_kind)}-returning fn")
         return self.ret_lines(pad, pre, e)
 
-    def loop_lines(self, indent, demand_value=False):
+    def loop_lines(self, indent, demand_value=False, agg_kind=None):
         """loop { ... } -> let mut result = 0; while 1 { ... }.
         break expr assigns result first (break_stmt). Mixed bare and
         value breaks are a Rust type error: loud, never defaulted.
         demand_value (let/assign/return) also rejects bare-only;
-        no break at all is diverging and allowed (result unreachable)."""
+        no break at all is diverging and allowed (result unreachable).
+        agg_kind: result is a list of slot temps, break aggregate
+        values assign every slot."""
         pad = " " * indent
         t = self.next()  # loop
-        result = self.fresh()
+        if agg_kind is not None:
+            result = [self.fresh()
+                      for _ in range(self.agg_slot_count(agg_kind))]
+        else:
+            result = self.fresh()
         ctx = {"kind": "loop", "result": result,
+               "agg_kind": agg_kind,
                "bare_break": False, "value_break": False}
         self.ctx.append(ctx)
         body = self.block(indent + 1)
@@ -2809,8 +5492,11 @@ class Parser:
         if demand_value and ctx["bare_break"] and not ctx["value_break"]:
             raise Rt2Sa3Error("LoopExprNoValue", t[2],
                               "loop used as a value breaks without one")
-        lines = [f"{pad}let mut {result} = 0",
-                 f"{pad}while 1 == 1 {{"] + body + [f"{pad}}}"]
+        if agg_kind is not None:
+            lines = [f"{pad}let mut {r} = 0" for r in result]
+        else:
+            lines = [f"{pad}let mut {result} = 0"]
+        lines += [f"{pad}while 1 == 1 {{"] + body + [f"{pad}}}"]
         return lines, result, ctx
 
     def break_stmt(self, indent):
@@ -2827,10 +5513,20 @@ class Parser:
                               "break with a value only exits loop, "
                               f"not {loop['kind']}")
         pre = []
+        if loop.get("agg_kind") is not None:
+            _kind, slots = self.agg_value_elems(
+                pre, loop["agg_kind"], t[2], "break")
+            self.expect(";")
+            loop["value_break"] = True
+            value_lines = [pad + l for l in pre] + \
+                self.agg_assign_slots_lines(
+                    pad, loop["result"], slots)
+            return self.break_lines(indent, t[2],
+                                    value_lines=value_lines)
         e = self.expr(pre)
+        self.check_scalar(e, t[2], "break value")
         self.expect(";")
-        if self.ty_of(e) is not None:
-            raise Rt2Sa3Error("StructValueInExprUnsupported", t[2], "break")
+        self.reject_agg_scalar(e, t[2], "break")
         loop["value_break"] = True
         value_lines = self.assign_lines(pad, loop["result"], pre, e)
         return self.break_lines(indent, t[2], value_lines=value_lines)
@@ -2865,14 +5561,148 @@ class Parser:
         if not self.accept("ID", "in"):
             raise Rt2Sa3Error("ForHeaderUnsupported", self.peek()[2],
                               "expected `in`")
+        # batch5: for b in s.bytes() / "lit".bytes(), and
+        # for x in v / vec![..] / Vec::new() / make() (snapshot
+        # copy, so body mutation of the source Vec cannot change
+        # the iteration; Rust consumes it, the source stays
+        # usable here, a stated prototype residual).
+        bytes_base = None
+        bytes_head = []
+        if self.peek()[0] == "ID" and \
+                self.lookup_string(self.peek()[1])[0] and \
+                self.peek(1)[0] == "." and \
+                self.peek(2)[0] == "ID" and \
+                self.peek(2)[1] in ("bytes", "as_bytes") and \
+                self.peek(3)[0] == "(" and \
+                self.peek(4)[0] == ")":
+            bytes_base = self.lookup_string(self.next()[1])[0]
+            self.next(); self.next(); self.next(); self.next()
+        elif self.peek()[0] in ("STR", "BSTR") and \
+                self.peek(1)[0] == "." and \
+                self.peek(2)[0] == "ID" and \
+                self.peek(2)[1] in ("bytes", "as_bytes") and \
+                self.peek(3)[0] == "(" and \
+                self.peek(4)[0] == ")":
+            pre = []
+            bytes_base = self.literal_string(pre, self.next())
+            self.next(); self.next(); self.next(); self.next()
+            bytes_head = [pad + l for l in pre]
+        if bytes_base is None and self._str_ahead_at(self.i):
+            # scan for a top-level .bytes()/.as_bytes() before {
+            depth, j, found = 0, self.i, False
+            while j < len(self.toks):
+                tk = self.toks[j]
+                if tk[0] == "(":
+                    depth += 1
+                elif tk[0] == ")":
+                    depth -= 1
+                elif depth == 0 and tk[0] in ("{", ";", "EOF"):
+                    break
+                elif depth == 0 and tk[0] == "." and \
+                        self.toks[j+1][0] == "ID" and \
+                        self.toks[j+1][1] in ("bytes",
+                                               "as_bytes") and \
+                        self.toks[j+2][0] == "(" and \
+                        self.toks[j+3][0] == ")":
+                    found = True
+                    break
+                j += 1
+            if found:
+                pre = []
+                self.stop_at_bytes = True
+                try:
+                    bytes_base = self.parse_string_expr(
+                        pre, None, t[2], "for iterable")
+                finally:
+                    self.stop_at_bytes = False
+                self.expect(".")
+                self.expect("ID")  # bytes / as_bytes
+                self.expect("("); self.expect(")")
+                bytes_head = [pad + l for l in pre]
+        vec_base = None
+        vec_end = None
+        if bytes_base is None and (self.vec_value_ahead() or
+                (self.peek()[0] == "ID" and
+                 self.lookup_vec_var(self.peek()[1]) and
+                 self.peek(1)[0] == "{")):
+            pre = []
+            slots = self.vec_value_slots(pre, t[2], "for")
+            if self.peek()[0] == ".":
+                raise Rt2Sa3Error("ForIteratorUnsupported",
+                                  self.peek()[2],
+                                  "method chain on a Vec")
+            vec_base = self.fresh().replace("__rt_t", "__rt_u")
+            self.vecs[vec_base] = VEC_CAP
+            self.agg_mut[vec_base] = False
+            bytes_head = [pad + l for l in pre] + \
+                [f"{pad}let {vec_base}_{i} = ({s}) + 0"
+                 for i, s in enumerate(slots)]
+            vec_end = self.fresh()
+            bytes_head.append(f"{pad}let {vec_end} = {vec_base}_0 + 0")
+        if bytes_base is not None or vec_base is not None:
+            counter = self.fresh()
+            val = self.fresh() if name != "_" else None
+            head = bytes_head + [f"{pad}let mut {counter} = 0"]
+
+            def inc_it(ind, counter=counter):
+                return [" " * ind + f"{counter} += 1"]
+
+            seed = {}
+            if name != "_":
+                seed[name] = (val, "for_mut" if mut
+                              else "for_immut")
+            self.ctx.append({"kind": "for", "inc": inc_it})
+            body = self.block(indent + 1, seed=seed)
+            self.ctx.pop()
+            if name != "_":
+                self.expired_for.add(name)
+            iter_len = vec_end if vec_base is not None else \
+                f"{bytes_base}_0"
+            lines = head + \
+                [f"{pad}while {counter} < {iter_len} {{"]
+            if name != "_":
+                kw = "let mut" if mut else "let"
+                sel_pre = []
+                if vec_base is not None:
+                    sel = self.vec_select(sel_pre, vec_base,
+                                          counter, t[2])
+                else:
+                    sel = self.select_byte(sel_pre, bytes_base,
+                                           counter)
+                lines += [pad + " " + l for l in sel_pre]
+                lines.append(f"{pad} {kw} {val} = ({sel} + 0)")
+            lines += body
+            last = body[-1] if body else ""
+            if not (last.startswith(" " * (indent + 1)) and
+                    not last[indent + 1:indent + 2].isspace() and
+                    last.strip().split(" ")[0] in
+                    ("break", "continue", "return")):
+                lines += inc_it(indent + 1)
+            lines.append(f"{pad}}}")
+            return lines
         # batch3: for x in arr / for x in [..] -- index loop over
         # flattened components, per-iteration copy like ranges.
+        # batch5: for x in array-returning call too.
+        ahead = self.agg_call_ahead()
         if (self.peek()[0] == "ID" and
                 self.lookup_agg(self.peek()[1])[1] == "array" and
                 self.peek(1)[0] == "{") or \
-                (self.peek()[0] == "[" and self.agg_literal_ahead()):
+                (self.peek()[0] == "[" and self.agg_literal_ahead()) or \
+                (ahead is not None and ahead[0][0] == "array" and
+                 self.toks[ahead[1]][0] == "{"):
             pre = []
-            if self.peek()[0] == "[":
+            if ahead is not None and ahead[0][0] == "array" and \
+                    self.toks[ahead[1]][0] == "{":
+                _kind, elems = self.agg_value_elems(
+                    pre, ahead[0], t[2], "for")
+                base = self.fresh().replace("__rt_t", "__rt_u")
+                self.arrays[base] = len(elems)
+                self.agg_mut[base] = False
+                head = [pad + l for l in pre] + \
+                    [f"{pad}let {base}_{i} = ({e}) + 0"
+                     for i, e in enumerate(elems)]
+                n = len(elems)
+            elif self.peek()[0] == "[":
                 elems = self.agg_elems(pre, "array", t[2])
                 base = self.fresh().replace("__rt_t", "__rt_u")
                 self.arrays[base] = len(elems)
@@ -2963,8 +5793,7 @@ class Parser:
                               self.peek()[2], "range needs a start bound")
         pre_s = []
         start_e = self.expr(pre_s, stop_range=True)
-        if self.ty_of(start_e) is not None:
-            raise Rt2Sa3Error("StructValueInExprUnsupported", t[2], "for")
+        self.reject_agg_scalar(start_e, t[2], "for")
         if self.peek()[0] not in ("..", "..="):
             raise Rt2Sa3Error("ForIteratorUnsupported", self.peek()[2])
         inclusive = self.next()[0] == "..="
@@ -2973,8 +5802,7 @@ class Parser:
                               self.peek()[2], "range needs an end bound")
         pre_e = []
         end_e = self.expr(pre_e)
-        if self.ty_of(end_e) is not None:
-            raise Rt2Sa3Error("StructValueInExprUnsupported", t[2], "for")
+        self.reject_agg_scalar(end_e, t[2], "for")
         if paren_range:
             self.expect(")")
         if self.peek()[0] == ".":
@@ -3027,7 +5855,14 @@ class Parser:
         lines.append(f"{pad}}}")
         return lines
 
-    def ret_lines(self, pad, pre, e):
+    def ret_lines(self, pad, pre, e, agg=False):
+        if self.cur_ret is not None and not agg:
+            # scalar return/tail value in an Option/Result fn
+            # would leave the caller's out buffer unwritten
+            raise Rt2Sa3Error(
+                "PayloadTypeMismatch", self.peek()[2],
+                f"scalar value returned from a fn returning "
+                f"{self.cur_ret}")
         lines = [pad + l for l in pre]
         if e in self.variant_of:
             # sa3 return passes its operand verbatim; bare variant
@@ -3049,8 +5884,13 @@ class Parser:
         tmp is never assigned."""
         cond_pre = []
         cond = self.expr(cond_pre)
+        self.reject_agg_cond(cond, self.peek()[2])
         lines += cond_pre
         then_lines, then_val = self.arm_block()
+        if then_val is not None and self.is_string_text(then_val):
+            raise Rt2Sa3Error(
+                "StringIfExprUnsupported", self.peek()[2],
+                "if-expression string arm not modelled")
         if not self.at_kw("else"):
             raise Rt2Sa3Error("IfExprMissingElse", self.peek()[2])
         self.next()
@@ -3064,6 +5904,11 @@ class Parser:
             else_div = self.if_expr_into(lines, tmp)
         else:
             else_lines, else_val = self.arm_block()
+            if else_val is not None and \
+                    self.is_string_text(else_val):
+                raise Rt2Sa3Error(
+                    "StringIfExprUnsupported", self.peek()[2],
+                    "if-expression string arm not modelled")
             lines += else_lines
             if else_val is not None:
                 lines.append(f"{tmp} = ({else_val}) + 0")
@@ -3071,10 +5916,56 @@ class Parser:
         lines.append("}")
         return then_val is None and else_div
 
-    def arm_block(self):
+    def agg_if_value(self, pre, want, line, what):
+        """if/else aggregate value: slot result temps assigned
+        in each arm (arm calls stay inside their branch)."""
+        result = [self.fresh()
+                  for _ in range(self.agg_slot_count(want))]
+        lines = [f"let mut {r} = 0" for r in result]
+        if self.agg_if_into(lines, result, want):
+            raise Rt2Sa3Error("IfExprBothArmsDivergeUnsupported",
+                              line, what)
+        pre += lines
+        return want, result
+
+    def agg_if_into(self, lines, result, want):
+        """Parse `if cond {..} else ..` (`if` at cursor),
+        append lines assigning result slots; True if every
+        path diverges."""
+        self.expect("ID")  # if
+        cond_pre = []
+        self.no_struct_lit = True
+        cond = self.expr(cond_pre)
+        self.no_struct_lit = False
+        self.reject_agg_cond(cond, self.peek()[2])
+        then_lines, then_slots = self.arm_block(want)
+        if not self.at_kw("else"):
+            raise Rt2Sa3Error("IfExprMissingElse", self.peek()[2])
+        self.next()
+        lines += cond_pre
+        lines.append(f"if ({cond}) != 0 {{")
+        lines += then_lines
+        if then_slots is not None:
+            lines += self.agg_assign_slots_lines(
+                "", result, then_slots)
+        lines.append("} else {")
+        if self.at_kw("if"):
+            else_div = self.agg_if_into(lines, result, want)
+        else:
+            else_lines, else_slots = self.arm_block(want)
+            lines += else_lines
+            if else_slots is not None:
+                lines += self.agg_assign_slots_lines(
+                    "", result, else_slots)
+            else_div = else_slots is None
+        lines.append("}")
+        return then_slots is None and else_div
+
+    def arm_block(self, kind=None):
         """Parse `{ stmts; tail }` of an if-expression arm.
-        Returns (sa3 lines, tail expr text or None if the arm
-        diverges via return/break/continue)."""
+        Returns (sa3 lines, tail value or None if the arm
+        diverges via return/break/continue). Tail value is an
+        expr text (scalar kind None) or slot texts (agg kind)."""
         self.expect("{")
         lines = []
         while True:
@@ -3090,7 +5981,12 @@ class Parser:
                 save = self.i
                 pre = []
                 try:
-                    e = self.expr(pre)
+                    if kind is not None:
+                        _k, val = self.agg_value_elems(
+                            pre, kind, t[2], "if arm")
+                    else:
+                        val = self.expr(pre)
+                        self.reject_agg_scalar(val, t[2], "if arm")
                 except Rt2Sa3Error as err:
                     if err.name not in ("IfExprMissingElse",
                                         "IfExprArmNoValue"):
@@ -3100,16 +5996,34 @@ class Parser:
                     continue
                 if self.accept(";"):
                     lines += pre
-                    if not e.startswith("__rt_t"):
-                        lines.append(f"let {self.fresh()} = {e}")
+                    if kind is None and not val.startswith("__rt_t"):
+                        lines.append(f"let {self.fresh()} = {val}")
                     continue
                 if self.peek()[0] != "}":
                     raise Rt2Sa3Error("ExpectedSemicolon",
                                       self.peek()[2])
                 self.next()
-                return lines + pre, e
+                return lines + pre, val
+            if self.at_kw("match") or self.at_kw("loop"):
+                if self.at_kw("match"):
+                    mlines, val, arms = self.parse_match(
+                        1, agg_kind=kind)
+                    self.check_match_value(arms)
+                else:
+                    mlines, val, _ctx = self.loop_lines(
+                        1, demand_value=True, agg_kind=kind)
+                if self.accept(";"):
+                    lines += mlines
+                    continue
+                if self.peek()[0] != "}":
+                    raise Rt2Sa3Error("ExpectedSemicolon",
+                                      self.peek()[2])
+                self.next()
+                if kind is None:
+                    return lines + mlines, f"({val} + 0)"
+                return lines + mlines, val
             if t[0] == "ID" and (t[1] in ("let", "const", "while",
-                                           "return", "break",
+                                           "for", "return", "break",
                                            "continue")
                                  or t[1] in REJECT_KW) or \
                (t[0] == "ID" and self.peek(1)[0] in
@@ -3120,16 +6034,37 @@ class Parser:
                     self.next()
                     return lines, None
                 continue
+            if kind is not None and self.agg_form_ahead(kind):
+                pre = []
+                _k, slots = self.agg_value_elems(
+                    pre, kind, t[2], "if arm")
+                if self.accept(";"):
+                    lines += pre
+                    continue
+                if self.peek()[0] != "}":
+                    raise Rt2Sa3Error("ExpectedSemicolon",
+                                      self.peek()[2])
+                self.next()
+                return lines + pre, slots
             pre = []
             e = self.expr(pre)
             if self.accept(";"):
                 lines += pre
-                if not e.startswith("__rt_t"):
+                if self.agg_kind_of_text(e) is None and \
+                        not e.startswith("__rt_t"):
                     lines.append(f"let {self.fresh()} = {e}")
                 continue
             if self.peek()[0] != "}":
                 raise Rt2Sa3Error("ExpectedSemicolon", self.peek()[2])
             self.next()
+            if kind is not None:
+                raise Rt2Sa3Error("AggTypeMismatch", t[2],
+                                  "scalar tail in aggregate "
+                                  "if arm")
+            if not self.is_string_text(e):
+                self.reject_agg_scalar(e, t[2], "if arm")
+            # string tail returns as marker text; if_expr_into
+            # rejects it as StringIfExprUnsupported
             return lines + pre, e
     # ---------- match (batch2 fam4) ----------
     def check_match_value(self, arms):
@@ -3441,7 +6376,7 @@ class Parser:
                                   "_ inside or-pattern")
         return pats
 
-    def arm_body(self, indent, result, bind, scrut):
+    def arm_body(self, indent, result, bind, scrut, agg_kind=None):
         pad = " " * (indent + 2)
         lines = []
         self.scopes.append({})
@@ -3449,13 +6384,14 @@ class Parser:
         self.env_stack.append({})
         try:
             return self._arm_body_inner(indent, result, bind, scrut,
-                                        pad, lines)
+                                        pad, lines, agg_kind)
         finally:
             self.env_stack.pop()
             self.binding_kinds.pop()
             self.scopes.pop()
 
-    def _arm_body_inner(self, indent, result, bind, scrut, pad, lines):
+    def _arm_body_inner(self, indent, result, bind, scrut, pad,
+                        lines, agg_kind=None):
         for entry in (bind or []):
             if entry[0] == "__payload_copy":
                 _k, bname, bmut, ename, sbase = entry
@@ -3477,7 +6413,7 @@ class Parser:
         if self.peek()[0] == "{":
             self.expect("{")
             info = {"result": result, "has_value": False,
-                    "pending": []}
+                    "kind": agg_kind, "pending": []}
             saved, self.arm_tail = self.arm_tail, info
             body = []
             try:
@@ -3498,12 +6434,45 @@ class Parser:
             terminates = last in ("break", "continue") or \
                 last.startswith("return ")
         elif self.at_kw("return"):
-            self.next()
+            rt = self.next()
+            rctx = self.current_ret_ctx()
             if self.peek()[0] in (",", "}"):
+                if rctx is not None and rctx["kind"] is not None:
+                    raise Rt2Sa3Error(
+                        "PayloadReturnUnsupported"
+                        if self.cur_ret is not None
+                        else "StringTypeMismatch"
+                        if rctx["kind"][0] == "string"
+                        else "VecReturnUnsupported"
+                        if rctx["kind"][0] == "vec"
+                        else "ReturnTypeMismatch", rt[2],
+                        "bare return in aggregate-"
+                        "returning fn")
                 lines.append(f"{pad}return 0")
+            elif self.vec_value_terminator() in (",", "}") and \
+                    (rctx is None or
+                     rctx["kind"] != ("vec", "i64")):
+                raise Rt2Sa3Error("VecReturnUnsupported", rt[2],
+                                  "Vec return outside a "
+                                  "Vec-returning fn")
+            elif rctx is not None and rctx["kind"] is not None:
+                pre = []
+                _k, slots = self.agg_value_elems(
+                    pre, rctx["kind"], rt[2], "return")
+                lines += self.agg_return_lines(pad, pre, slots,
+                                               rctx)
+            elif self.payload_value_start() in (",", "}"):
+                raise Rt2Sa3Error(
+                    "PayloadReturnUnsupported", rt[2],
+                    "payload value returned from a scalar fn")
             else:
                 pre = []
                 e = self.expr(pre)
+                ak = self.agg_kind_of_text(e)
+                if ak is not None:
+                    raise Rt2Sa3Error(
+                        self.agg_return_reject_name(ak),
+                        rt[2], e)
                 lines += [pad + l for l in pre]
                 lines += self.ret_lines(pad, [], e)
             self.accept(",")
@@ -3523,9 +6492,18 @@ class Parser:
                     raise Rt2Sa3Error("BreakValueUnsupported", kw[2],
                                       "break value only exits loop")
                 pre = []
-                e = self.expr(pre)
                 loop["value_break"] = True
-                vl = self.assign_lines(pad, loop["result"], pre, e)
+                if loop.get("agg_kind") is not None:
+                    _k, slots = self.agg_value_elems(
+                        pre, loop["agg_kind"], kw[2], "break")
+                    vl = [pad + l for l in pre] + \
+                        self.agg_assign_slots_lines(
+                            pad, loop["result"], slots)
+                else:
+                    e = self.expr(pre)
+                    self.reject_agg_scalar(e, kw[2], "break")
+                    vl = self.assign_lines(pad, loop["result"],
+                                           pre, e)
                 lines += self.break_lines(indent + 2, kw[2],
                                           value_lines=vl)
             if not self.accept(","):
@@ -3533,22 +6511,73 @@ class Parser:
             has_value = terminates = True
         elif self.peek()[0] == "ID" and \
                 self.peek(1)[0] in ("=",) + COMPOUND_ALL:
-            name = self.next()[1]
+            name_tok = self.next()
+            name = name_tok[1]
             op = self.next()[0]
             local = self.lookup_local(name)
             if local is None and name in self.variant_of:
                 raise Rt2Sa3Error("EnumVariantAssign", self.peek()[2], name)
-            pre = []
-            e = self.expr(pre)
-            if self.ty_of(e) is not None:
-                raise Rt2Sa3Error("StructValueInExprUnsupported",
+            sbase, skind = self.lookup_string(name)
+            if sbase is not None and op in ("=", "+="):
+                pre = []
+                if op == "=":
+                    src = self.parse_string_expr(
+                        pre, skind, self.peek()[2], name)
+                    lines += self.agg_store_lines(
+                        pad, sbase, pre,
+                        self.string_slots(src), self.peek()[2])
+                else:
+                    if skind != "String" or \
+                            not self.agg_mut.get(sbase, False):
+                        raise Rt2Sa3Error(
+                            "StringMutateUnsupported",
+                            self.peek()[2], name)
+                    src = self.parse_string_expr(
+                        pre, "str", self.peek()[2], name)
+                    self.append_string(pre, sbase, src,
+                                       self.peek()[2])
+                    lines += [pad + l for l in pre]
+                if not self.accept(",") and self.peek()[0] != "}":
+                    raise Rt2Sa3Error(
+                        "MatchArmCommaExpected", self.peek()[2],
+                        "arm expression needs a comma")
+                return lines, has_value, terminates, lo, \
+                    self.tmp, pending
+            if sbase is not None:
+                raise Rt2Sa3Error("StringOpUnsupported",
                                   self.peek()[2], op)
-            lines += [pad + l for l in pre]
-            if op in COMPOUND_EXPAND:
-                lines.append(f"{pad}{local or name} = {local or name} "
-                             f"{COMPOUND_EXPAND[op]} ({e})")
+            _pb, _pe, _pn = self.lookup_payload_var(name)
+            _ab, _ak, _an = self.lookup_agg(name)
+            _vty = self.lookup_var(name)[1]
+            target_kind = ("payload", _pe) if _pb is not None else \
+                ("struct", _vty) if _vty is not None else \
+                ("vec", "i64") if self.lookup_vec_var(name) else \
+                (_ak, _an) if _ak is not None else None
+            if self.lookup_vec_var(name) and op != "=":
+                raise Rt2Sa3Error("VecValueUnsupported",
+                                  name_tok[2],
+                                  f"{name} {op}: compound assign "
+                                  "on a Vec")
+            if op == "=" and not self.lookup_vec_var(name) and \
+                    self.vec_value_terminator() in (",", "}"):
+                raise Rt2Sa3Error("VecTypeMismatch", name_tok[2],
+                                  f"{name} is not a Vec binding")
+            pre = []
+            if op == "=" and target_kind is not None:
+                _k, slots = self.agg_value_elems(
+                    pre, target_kind, name_tok[2], name)
+                lines += self.agg_store_value(
+                    pad, name, local, name_tok[2], target_kind,
+                    pre, slots)
             else:
-                lines.append(f"{pad}{local or name} {op} {e}")
+                e = self.expr(pre)
+                self.reject_agg_scalar(e, self.peek()[2], op)
+                lines += [pad + l for l in pre]
+                if op in COMPOUND_EXPAND:
+                    lines.append(f"{pad}{local or name} = {local or name} "
+                                 f"{COMPOUND_EXPAND[op]} ({e})")
+                else:
+                    lines.append(f"{pad}{local or name} {op} {e}")
             # assignment is unit: has_value stays False, so an
             # expression match using it rejects loudly.
             if not self.accept(",") and self.peek()[0] != "}":
@@ -3556,23 +6585,50 @@ class Parser:
                                   self.peek()[2],
                                   "arm expression needs a comma")
         else:
-            started_match = self.at_kw("match")
+            started_block = self.at_kw("match") or \
+                self.at_kw("if") or self.at_kw("loop")
             pre = []
-            e = self.expr(pre)
-            lines += [pad + l for l in pre]
-            lines.append(f"{pad}{result} = ({e}) + 0")
-            has_value = True
+            if agg_kind is not None and \
+                    (self.agg_form_ahead(agg_kind)
+                     or started_block):
+                _k, slots = self.agg_value_elems(
+                    pre, agg_kind, self.peek()[2], "match arm")
+                lines += [pad + l for l in pre]
+                lines += self.agg_assign_slots_lines(
+                    pad, result, slots)
+                has_value = True
+            elif agg_kind is not None:
+                # scalar arm in an aggregate match: only valid
+                # as a discarded statement match; has_value
+                # stays False so a value match rejects loudly.
+                e = self.expr(pre)
+                lines += [pad + l for l in pre]
+                if self.agg_kind_of_text(e) is None and \
+                        not e.startswith("__rt_t"):
+                    lines.append(f"{pad}let {self.fresh()} = {e}")
+            else:
+                e = self.expr(pre)
+                if self.is_string_text(e):
+                    raise Rt2Sa3Error(
+                        "StringMatchUnsupported", self.peek()[2],
+                        "match arm string value not modelled")
+                self.reject_agg_scalar(e, self.peek()[2],
+                                       "match arm")
+                lines += [pad + l for l in pre]
+                lines.append(f"{pad}{result} = ({e}) + 0")
+                has_value = True
             if not self.accept(",") and self.peek()[0] != "}" \
-                    and not started_match:
+                    and not started_block:
                 raise Rt2Sa3Error("MatchArmCommaExpected",
                                   self.peek()[2],
                                   "arm expression needs a comma")
         return lines, has_value, terminates, lo, self.tmp, pending
 
-    def parse_match(self, indent):
+    def parse_match(self, indent, agg_kind=None):
         """Parse `match scrut { arms }`; return (lines, result, arms).
-        Lines are indented relative to `indent`. The result temp is
-        always allocated; statement callers may discard it."""
+        Lines are indented relative to `indent`. The result temp
+        (or slot temps for agg_kind) is always allocated;
+        statement callers may discard it."""
         pad = " " * indent
         kw = self.expect("ID")  # match
         assert kw[1] == "match"
@@ -3580,7 +6636,18 @@ class Parser:
         pre = []
         saved_scrut = self.match_scrut
         scrut_base = scrut_ename = None
+        if not self.pop_ahead() and \
+                (self.vec_value_terminator() == "{" or
+                (self.peek()[0] == "ID" and
+                 self.lookup_vec_var(self.peek()[1]) and
+                 self.peek(1)[0] == "{")):
+            raise Rt2Sa3Error("VecValueUnsupported", kw[2],
+                              "match on a Vec value")
+        ahead = self.agg_call_ahead()
         if self.ctor_ahead() is not None or \
+                (ahead is not None and ahead[0][0] == "payload" and
+                 self.toks[ahead[1]][0] == "{") or \
+                self.payload_value_start() == "{" or \
                 (self.peek()[0] == "ID" and
                  self.lookup_payload_var(self.peek()[1])[0] and
                  self.peek(1)[0] == "{"):
@@ -3597,9 +6664,14 @@ class Parser:
                                 scrut_base)
         else:
             e = self.expr(pre)
-            if self.ty_of(e) is not None:
-                raise Rt2Sa3Error("MatchStructScrutineeUnsupported",
-                                  kw[2], e)
+            ak = self.agg_kind_of_text(e)
+            if ak is not None:
+                raise Rt2Sa3Error(
+                    "MatchStructScrutineeUnsupported"
+                    if ak[0] == "struct" else
+                    "StringMatchUnsupported"
+                    if ak[0] == "string" else
+                    "MatchAggScrutineeUnsupported", kw[2], e)
             if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|\d+", e):
                 scrut, scrut_lines = e, pre
             else:
@@ -3607,7 +6679,11 @@ class Parser:
                 scrut_lines = pre + [f"let {scrut} = {e}"]
             self.match_scrut = ("scalar", None, scrut)
         self.expect("{")
-        result = self.fresh()
+        if agg_kind is not None:
+            result = [self.fresh() for _ in
+                      range(self.agg_slot_count(agg_kind))]
+        else:
+            result = self.fresh()
         flag = self.fresh_flag() \
             if any(c["kind"] in ("while", "loop", "for")
                    for c in self.ctx) else None
@@ -3635,7 +6711,8 @@ class Parser:
                     else:
                         bind = [(pats[0][3], pats[0][4], scrut)]
                 body, has_value, terminates, lo, hi, pending = \
-                    self.arm_body(indent, result, bind, scrut)
+                    self.arm_body(indent, result, bind, scrut,
+                                  agg_kind)
                 arms.append({"pats": pats, "lines": body,
                              "pending": pending,
                              "has_value": has_value,
@@ -3693,7 +6770,10 @@ class Parser:
                 "add a _ / binding arm (or cover true and false); "
                 "a silent miss value is not emitted")
         lines = [pad + l for l in scrut_lines]
-        lines.append(f"{pad}let mut {result} = 0")
+        if agg_kind is not None:
+            lines += [f"{pad}let mut {r} = 0" for r in result]
+        else:
+            lines.append(f"{pad}let mut {result} = 0")
         if flag:
             lines.append(f"{pad}let mut {flag} = 0")
         lines.append(f"{pad}match {scrut} {{")
@@ -3731,10 +6811,15 @@ class Parser:
             if not (arm["lo"] < num <= arm["hi"]):
                 return name
             if name not in mapping:
-                mapping[name] = self.fresh() if m.group(1) == "t" \
-                    else self.fresh_flag()
+                if m.group(1) == "t":
+                    mapping[name] = self.fresh()
+                elif m.group(1) == "b":
+                    mapping[name] = self.fresh_flag()
+                else:
+                    mapping[name] = self.fresh().replace(
+                        "__rt_t", "__rt_" + m.group(1))
             return mapping[name]
-        return [re.sub(r"__rt_([tb])(\d+)", sub, l)
+        return [re.sub(r"__rt_([tbus])(\d+)", sub, l)
                 for l in arm["lines"]]
 
     def if_stmt(self, indent):
@@ -3744,8 +6829,7 @@ class Parser:
         self.no_struct_lit = True
         cond = self.expr(pre)
         self.no_struct_lit = False
-        if self.ty_of(cond) is not None:
-            raise Rt2Sa3Error("StructCondUnsupported", self.peek()[2], cond)
+        self.reject_agg_cond(cond, self.peek()[2])
         body = self.block(indent + 1)
         # Condition is evaluated exactly once here, so its
         # pre-statements (calls, short-circuit blocks) hoist
@@ -3785,7 +6869,7 @@ class Parser:
             n = 0
             if self.peek()[0] != ")":
                 while True:
-                    k, _ = self.ty()
+                    k = self.ty()[0]
                     if k not in ("scalar", "enum"):
                         raise Rt2Sa3Error("TupleElemTypeUnsupported",
                                           t[2], k)
@@ -3798,7 +6882,7 @@ class Parser:
             return "tuple", n
         if t[0] == "[":
             self.next()
-            k, _ = self.ty()
+            k = self.ty()[0]
             if k not in ("scalar", "enum"):
                 raise Rt2Sa3Error("ArrayElemTypeUnsupported", t[2], k)
             self.expect(";")
@@ -3806,8 +6890,26 @@ class Parser:
             self.expect("]")
             return "array", int(ln[1])
         t = self.next()
+        if t[0] == "ID" and t[1] == "Self" and \
+                self.current_impl is not None:
+            return "struct", self.current_impl
         if t[0] == "ID" and t[1] in self.type_params:
             return "scalar", "i64"
+        if t[0] == "ID" and t[1] == "Self":
+            if self.peek()[0] == "::":
+                raise Rt2Sa3Error("TraitAssocTypeUnsupported", t[2],
+                                  "Self::Item")
+            if self.cur_impl_struct is not None:
+                return "struct", self.cur_impl_struct
+            raise Rt2Sa3Error("SelfUnsupported", t[2],
+                              "Self outside impl")
+        if t[0] == "ID" and t[1] in self.traits:
+            if self.peek()[0] == "<":
+                raise Rt2Sa3Error("TraitGenericUnsupported", t[2],
+                                  t[1] + "<...>")
+            raise Rt2Sa3Error("TraitTypeUnsupported", t[2],
+                              t[1] + " as a type (dyn/impl bound "
+                              "not modelled)")
         if t[0] == "ID" and t[1] in self.aliases and \
                 self.peek()[0] not in ("<", "::"):
             # resolve alias chain to its target kind
@@ -3817,6 +6919,8 @@ class Parser:
                 target = self.aliases[target]
             if target in TYPES:
                 return "scalar", TYPES[target]
+            if target == "String":
+                return "string", "String"
             if target in self.payload_enums:
                 return "payload", target
             if target in self.enums:
@@ -3824,8 +6928,56 @@ class Parser:
             if target in self.structs:
                 return "struct", target
             raise Rt2Sa3Error("TypeAliasUnsupported", t[2], t[1])
-        if t[0] in ("&", "&&"):
-            raise Rt2Sa3Error("BorrowUnsupported", t[2], t[0])
+        if t[0] == "&":
+            # batch5: &str / &String only (flat copy, no write-back);
+            # &mut String and every other borrow stay loud.
+            nt = self.peek()
+            if nt[0] == "ID" and nt[1] in ("str", "String"):
+                self.next()
+                if self.peek()[0] in ("<", "::"):
+                    raise Rt2Sa3Error("GenericUnsupported", t[2],
+                                      "&" + nt[1])
+                return "string", "str"
+            raise Rt2Sa3Error("BorrowUnsupported", t[2], "&")
+        if t[0] == "&&":
+            raise Rt2Sa3Error("BorrowUnsupported", t[2], "&&")
+        if t[0] == "ID" and t[1] == "String":
+            if self.peek()[0] in ("<", "::"):
+                raise Rt2Sa3Error("GenericUnsupported", t[2],
+                                  "String")
+            return "string", "String"
+        if t[0] == "ID" and t[1] == "str":
+            raise Rt2Sa3Error("StringTypeUnsupported", t[2],
+                              "bare str is unsized; use &str")
+        if t[0] == "ID" and self.vec_builtin and (
+                t[1] == "Vec" or
+                (t[1] in ("std", "alloc") and
+                 self.peek()[0] == "::")):
+            # Vec<i64> / std::vec::Vec<i64> (batch5, i64 only)
+            segs = [t[1]]
+            while self.peek()[0] == "::" and \
+                    self.peek(1)[0] == "ID":
+                self.next()
+                segs.append(self.next()[1])
+            if segs[-1] == "Vec" and segs[:-1] in (
+                    [], ["std", "vec"], ["alloc", "vec"], ["vec"]):
+                if self.peek()[0] != "<":
+                    raise Rt2Sa3Error("GenericUnsupported", t[2],
+                                      "Vec needs <i64>")
+                self.next()
+                et = self.peek()
+                k, _ = self.ty()
+                if k != "scalar" or et[1] != "i64":
+                    raise Rt2Sa3Error(
+                        "VecElemTypeUnsupported", et[2],
+                        f"Vec<{et[1]}>: only Vec<i64> in this "
+                        "prototype")
+                self.expect_gt()
+                return "vec", "i64"
+            # not a Vec path: fall through is impossible (tokens
+            # consumed), name it as the path reject it is
+            raise Rt2Sa3Error("PathUnsupported", t[2],
+                              "::".join(segs))
         if t[0] == "ID" and t[1] in self.builtins:
             # Option<T> / Result<T, E>, scalar slots only
             want = 1 if t[1] == "Option" else 2
@@ -3835,19 +6987,13 @@ class Parser:
             self.next()
             n = 0
             while True:
-                k, _ = self.ty()
+                k = self.ty()[0]
                 if k not in ("scalar", "enum"):
                     raise Rt2Sa3Error("EnumPayloadTypeUnsupported",
                                       t[2], f"{t[1]}<{k}>")
                 n += 1
                 if not self.accept(","): break
-            # nested >> lexes as one token; only one level is
-            # consumed here, so a >> here means the caller is
-            # inside another generic -- not this subset
-            if self.peek()[0] == ">>":
-                raise Rt2Sa3Error("GenericUnsupported", t[2],
-                                  t[1] + " nested >>")
-            self.expect(">")
+            self.expect_gt()
             if n != want:
                 raise Rt2Sa3Error("GenericArity", t[2],
                                   f"{t[1]} wants {want} type args")
@@ -3871,25 +7017,34 @@ class Parser:
                 raise Rt2Sa3Error("PathUnsupported", t[2], t[1] + "::")
             return "struct", t[1]
         if t[0] == "ID" and t[1] == "fn" and self.peek()[0] == "(":
-            # fn(i64, ...) -> i64 closure parameter type
+            # fn(i64, ...) -> T closure parameter type; T may be
+            # an aggregate kind (batch5)
             self.next()
             n = 0
             if self.peek()[0] != ")":
                 while True:
-                    k, _ = self.ty()
-                    if k not in ("scalar", "enum"):
+                    k = self.ty()[0]
+                    if k not in ("scalar", "enum", "struct",
+                                 "payload"):
                         raise Rt2Sa3Error("ClosureParamUnsupported",
                                           t[2], k)
                     n += 1
                     if not self.accept(","): break
                     if self.peek()[0] == ")": break
             self.expect(")")
+            ret_kind = None
             if self.accept("->"):
-                k, _ = self.ty()
-                if k not in ("scalar", "enum"):
-                    raise Rt2Sa3Error("ClosureReturnUnsupported",
-                                      t[2], k)
-            return "closure", n
+                if self.peek()[0] == "(" and \
+                        self.peek(1)[0] == ")":
+                    self.next(); self.next()
+                else:
+                    k, v = self.ty()
+                    if k in self.AGG_KINDS:
+                        ret_kind = (k, v)
+                    elif k == "closure":
+                        raise Rt2Sa3Error(
+                            "ClosureReturnUnsupported", t[2], k)
+            return "closure", n, ret_kind
         if t[0] == "ID" and t[1] == "impl" and \
                 self.peek()[0] == "ID" and \
                 self.peek()[1] in ("Fn", "FnMut", "FnOnce"):
@@ -3899,20 +7054,28 @@ class Parser:
                 n = 0
                 if self.peek()[0] != ")":
                     while True:
-                        k, _ = self.ty()
-                        if k not in ("scalar", "enum"):
+                        k = self.ty()[0]
+                        if k not in ("scalar", "enum", "struct",
+                                     "payload"):
                             raise Rt2Sa3Error(
                                 "ClosureParamUnsupported", t[2], k)
                         n += 1
                         if not self.accept(","): break
                         if self.peek()[0] == ")": break
                 self.expect(")")
+                ret_kind = None
                 if self.accept("->"):
-                    k, _ = self.ty()
-                    if k not in ("scalar", "enum"):
-                        raise Rt2Sa3Error(
-                            "ClosureReturnUnsupported", t[2], k)
-                return "closure", n
+                    if self.peek()[0] == "(" and \
+                            self.peek(1)[0] == ")":
+                        self.next(); self.next()
+                    else:
+                        k, v = self.ty()
+                        if k in self.AGG_KINDS:
+                            ret_kind = (k, v)
+                        elif k == "closure":
+                            raise Rt2Sa3Error(
+                                "ClosureReturnUnsupported", t[2], k)
+                return "closure", n, ret_kind
             if self.peek()[0] == "<":
                 raise Rt2Sa3Error("ClosureParamUnsupported", t[2],
                                   "impl Fn<...> parenthesised form "
@@ -4048,6 +7211,783 @@ class Parser:
             arity -= 1
         return (arity + 1 if inner else 0), j
 
+    def ret_kind_at(self, idx, impl_struct=None):
+        """Classify a fn return type at token idx (just past the
+        param close paren, or at the `->` itself) for the fn_ret
+        registry: aggregate kind or None (scalar/enum/unit/
+        closure). Classification only; fn_item's ty() is the
+        loud checker, so a malformed aggregate shape still
+        rejects there even if a call site read this first."""
+        toks = self.toks
+
+        def tok(j):
+            return toks[min(j, len(toks) - 1)]
+
+        if tok(idx)[0] != "->":
+            return None
+        j = idx + 1
+        t = tok(j)
+        if t[0] == "(":
+            if tok(j + 1)[0] == ")":
+                return None
+            depth, commas, k = 0, 0, j
+            while k < len(toks):
+                kk = toks[k][0]
+                if kk in ("(", "[", "<"):
+                    depth += 1
+                elif kk in (")", "]", ">"):
+                    depth -= 1
+                    if depth == 0:
+                        break
+                elif kk == ">>":
+                    depth -= 2
+                elif kk == "," and depth == 1:
+                    commas += 1
+                elif kk == "EOF":
+                    break
+                k += 1
+            return "tuple", commas + 1
+        if t[0] == "&":
+            nt = tok(j + 1)
+            if nt[0] == "ID" and nt[1] in ("str", "String"):
+                return "string", "str"
+            return None
+        if t[0] == "[":
+            # [T; n]
+            k = j + 1
+            while tok(k)[0] not in (";", "]", "EOF"):
+                k += 1
+            if tok(k)[0] == ";" and tok(k + 1)[0] == "INT":
+                return "array", int(tok(k + 1)[1])
+            return None
+        if t[0] == "ID":
+            # Vec<i64> / std::vec::Vec<i64>: one more agg kind
+            segs, k = [], j
+            while tok(k)[0] == "ID":
+                segs.append(tok(k)[1]); k += 1
+                if tok(k)[0] == "::" and tok(k + 1)[0] == "ID":
+                    k += 1; continue
+                break
+            if self.vec_builtin and segs and segs[-1] == "Vec" and \
+                    segs[:-1] in ([], ["std", "vec"],
+                                  ["alloc", "vec"], ["vec"]) and \
+                    tok(k)[0] == "<":
+                return "vec", "i64"
+            name = t[1]
+            if name == "Self" and impl_struct is not None:
+                return "struct", impl_struct
+            seen = set()
+            while name in self.aliases and name not in seen:
+                seen.add(name)
+                name = self.aliases[name]
+            if name in self.structs:
+                return "struct", name
+            if name in self.payload_enums or name in self.builtins:
+                return "payload", name
+            if name == "String":
+                return "string", "String"
+            if name == "str":
+                # bare str: ty() in fn_item rejects loudly
+                return "string", "str"
+        return None
+
+    # ---------- batch5 fam-trait: signatures / registry
+    def _span_end(self, open_idx):
+        """Index just past the bracket matching toks[open_idx]."""
+        toks = self.toks
+        close = {"(": ")", "{": "}", "[": "]"}[toks[open_idx][0]]
+        depth, i = 0, open_idx
+        while i < len(toks):
+            if toks[i][0] == toks[open_idx][0]:
+                depth += 1
+            elif toks[i][0] == close:
+                depth -= 1
+                if depth == 0:
+                    return i + 1
+            elif toks[i][0] == "EOF":
+                break
+            i += 1
+        raise Rt2Sa3Error("UnterminatedBlock", toks[open_idx][2],
+                          toks[open_idx][0])
+
+    def _split_top(self, a, b):
+        """Split toks[a:b] on top-level commas -> [(a, b), ...]."""
+        toks, parts, depth, start = self.toks, [], 0, a
+        for i in range(a, b):
+            k = toks[i][0]
+            if k in ("(", "[", "{", "<"):
+                depth += 1
+            elif k in (")", "]", "}", ">"):
+                depth -= 1
+            elif k == ">>":
+                depth -= 2
+            elif k == "<<":
+                depth += 2
+            elif k == "," and depth == 0:
+                parts.append((start, i)); start = i + 1
+        if start < b:
+            parts.append((start, b))
+        return parts
+
+    def fn_sig_at(self, fn_idx):
+        """Token-level signature of the fn at toks[fn_idx]:
+        self kind, [(param name|None, type token values, line)],
+        return type token values, terminator ';' (required) or
+        '{' (body), and the index just past the item. Generic
+        methods and where clauses are loud here so trait/impl
+        signatures can be compared before any body is parsed."""
+        toks = self.toks
+        name_tok = toks[fn_idx + 1]
+        if name_tok[0] != "ID":
+            raise Rt2Sa3Error("Expected", name_tok[2], "fn name")
+        j = fn_idx + 2
+        if toks[j][0] == "<":
+            depth, bound = 0, False
+            while j < len(toks):
+                k = toks[j][0]
+                if k == "<":
+                    depth += 1
+                elif k == ">":
+                    depth -= 1
+                    if depth == 0:
+                        j += 1; break
+                elif k == ">>":
+                    depth -= 2
+                    if depth <= 0:
+                        j += 1; break
+                elif k == ":" and depth == 1:
+                    bound = True
+                elif k in ("{", ";", "EOF"):
+                    break
+                j += 1
+            raise Rt2Sa3Error(
+                "GenericBoundUnsupported" if bound
+                else "GenericUnsupported",
+                name_tok[2], name_tok[1] + "<...>")
+        if toks[j][0] != "(":
+            raise Rt2Sa3Error("Expected", toks[j][2],
+                              f"( got {toks[j][1]!r}")
+        close = self._span_end(j) - 1
+        self_kind, params = None, []
+        for idx, (a, b) in enumerate(self._split_top(j + 1, close)):
+            seg = toks[a:b]
+            if not seg:
+                continue
+            vals = [x[1] for x in seg]
+            if "self" in vals:
+                if vals == ["self"] or vals == ["mut", "self"]:
+                    self_kind = "value"
+                elif vals == ["&", "self"]:
+                    self_kind = "ref"
+                elif vals == ["&", "mut", "self"]:
+                    raise Rt2Sa3Error(
+                        "BorrowUnsupported", seg[0][2],
+                        "&mut self: write-back not modelled")
+                else:
+                    raise Rt2Sa3Error("SelfUnsupported", seg[0][2],
+                                      "typed self")
+                if idx != 0:
+                    raise Rt2Sa3Error("SelfUnsupported", seg[0][2],
+                                      "self must be first")
+                continue
+            if seg[0][0] == "ID" and seg[0][1] == "ref":
+                raise Rt2Sa3Error("RefUnsupported", seg[0][2], "ref")
+            k = 1 if seg[0][0] == "ID" and seg[0][1] == "mut" \
+                and len(seg) > 1 else 0
+            if seg[k][0] == "ID" and k + 1 < len(seg) and \
+                    seg[k + 1][0] == ":":
+                params.append((seg[k][1],
+                               tuple(x[1] for x in seg[k + 2:]),
+                               seg[k][2]))
+            elif k:
+                raise Rt2Sa3Error("Expected", seg[0][2],
+                                  "param name after mut")
+            elif seg[0][0] in ("(", "["):
+                raise Rt2Sa3Error("ParamPatternUnsupported",
+                                  seg[0][2], name_tok[1])
+            else:
+                # unnamed param: only a trait required signature
+                params.append((None, tuple(vals), seg[0][2]))
+        j = close + 1
+        ret = ()
+        if toks[j][0] == "->":
+            a, depth = j + 1, 0
+            j = a
+            while j < len(toks):
+                k = toks[j][0]
+                if k in ("(", "[", "<"):
+                    depth += 1
+                elif k in (")", "]", ">"):
+                    depth -= 1
+                elif k == ">>":
+                    depth -= 2
+                elif depth == 0 and k in ("{", ";", "EOF"):
+                    break
+                elif depth == 0 and k == "ID" and toks[j][1] == "where":
+                    raise Rt2Sa3Error("WhereUnsupported", toks[j][2],
+                                      name_tok[1] + " where ...")
+                j += 1
+            ret = tuple(x[1] for x in toks[a:j])
+        if toks[j][0] == "ID" and toks[j][1] == "where":
+            raise Rt2Sa3Error("WhereUnsupported", toks[j][2],
+                              name_tok[1] + " where ...")
+        if toks[j][0] not in ("{", ";"):
+            raise Rt2Sa3Error("Expected", toks[j][2],
+                              f"{{ or ; got {toks[j][1]!r}")
+        return {"name": name_tok[1], "line": name_tok[2],
+                "self_kind": self_kind, "params": params,
+                "ret": ret, "term": toks[j][0], "index": fn_idx,
+                "open_idx": close - (close - (fn_idx + 2)),
+                "end_idx": self._span_end(j) if toks[j][0] == "{"
+                else j + 1}
+
+    def _resolve_alias(self, name):
+        seen = set()
+        while name in self.aliases and name not in seen:
+            seen.add(name); name = self.aliases[name]
+        return name
+
+    def validate_trait_type(self, vals, line, is_return=False,
+                            slot=False):
+        """A trait method param/return type must be lowerable by
+        the existing fn_item machinery; dyn/bound/assoc forms get
+        their own loud names instead of a generic mismatch."""
+        vals = list(vals)
+        if not vals or vals == ["(", ")"]:
+            if slot or not is_return:
+                raise Rt2Sa3Error("TypeUnsupported", line, "()")
+            return
+        if "dyn" in vals:
+            raise Rt2Sa3Error("DynUnsupported", line, "dyn Trait")
+        if vals[0] in ("&", "&&"):
+            # &str / &String flat copy, param or return (fam-string
+            # + fam-ret); every other borrow stays loud
+            if not slot and vals[0] == "&" and len(vals) == 2 \
+                    and vals[1] in ("str", "String"):
+                return
+            raise Rt2Sa3Error("BorrowUnsupported", line, vals[0])
+        if vals[0] == "*":
+            raise Rt2Sa3Error("DerefUnsupported", line, "*T")
+        if vals[0] == "<":
+            raise Rt2Sa3Error("GenericUnsupported", line,
+                              "<... as ...>::")
+        if "::" in vals:
+            if "Self" in vals:
+                raise Rt2Sa3Error("TraitAssocTypeUnsupported", line,
+                                  "Self::Item")
+            # std::vec::Vec<i64> path form (fam-vec), param or
+            # return; other paths stay loud
+            if not slot and self.vec_builtin and \
+                    vals[-4:] == ["Vec", "<", "i64", ">"] and \
+                    vals[:-4] in (["std", "::", "vec", "::"],
+                                   ["alloc", "::", "vec", "::"],
+                                   ["vec", "::"]):
+                return
+            raise Rt2Sa3Error("PathUnsupported", line,
+                              "::".join(vals))
+        if vals[0] == "impl":
+            if len(vals) > 1 and vals[1] in ("Fn", "FnMut", "FnOnce"):
+                raise Rt2Sa3Error("ClosureParamUnsupported", line,
+                                  "closure param of trait method")
+            raise Rt2Sa3Error("ImplTraitUnsupported", line,
+                              "impl Trait")
+        if vals[0] == "fn":
+            raise Rt2Sa3Error(
+                "ClosureReturnUnsupported" if is_return
+                else "ClosureParamUnsupported", line,
+                "closure type in trait method")
+        if vals[0] == "(":
+            if not is_return or slot:
+                raise Rt2Sa3Error("TupleParamUnsupported", line,
+                                  "tuple")
+            # aggregate return via fam-ret; scalar/enum elems
+            # only, as ty() enforces for inherent methods
+            inner, depth, parts, start = vals[1:-1], 0, [], 0
+            for i, v in enumerate(inner):
+                if v in ("<", "(", "["):
+                    depth += 1
+                elif v in (">", ")", "]", ">>"):
+                    depth -= 2 if v == ">>" else 1
+                elif v == "," and depth == 0:
+                    parts.append(inner[start:i]); start = i + 1
+            parts.append(inner[start:])
+            if len(parts) < 2:
+                raise Rt2Sa3Error("TupleArityUnsupported", line)
+            for part in parts:
+                if len(part) != 1 or \
+                        self._resolve_alias(part[0]) not in TYPES \
+                        and (self._resolve_alias(part[0]) \
+                             not in self.enums or
+                             self._resolve_alias(part[0]) \
+                             in self.payload_enums):
+                    raise Rt2Sa3Error(
+                        "TupleElemTypeUnsupported", line,
+                        " ".join(part))
+            return
+        if vals[0] == "[":
+            if not is_return or slot:
+                raise Rt2Sa3Error("ArrayParamUnsupported", line,
+                                  "array")
+            if len(vals) != 5 or vals[2] != ";" or \
+                    not vals[3].isdigit() or vals[4] != "]":
+                raise Rt2Sa3Error("TypeUnsupported", line,
+                                  " ".join(vals))
+            if self._resolve_alias(vals[1]) not in TYPES and \
+                    (self._resolve_alias(vals[1]) not in self.enums
+                     or self._resolve_alias(vals[1])
+                     in self.payload_enums):
+                raise Rt2Sa3Error("ArrayElemTypeUnsupported", line,
+                                  vals[1])
+            return
+        head = self._resolve_alias(vals[0])
+        if len(vals) > 1 and vals[1] == "<":
+            if self.vec_builtin and vals[0] == "Vec":
+                # Vec<i64> param by value; Vec return registers
+                # ("vec", "i64") and stays loud at impl/call
+                # sites exactly like an inherent impl method
+                if slot:
+                    raise Rt2Sa3Error(
+                        "EnumPayloadTypeUnsupported", line,
+                        vals[0] + "<...>")
+                if vals != ["Vec", "<", "i64", ">"]:
+                    raise Rt2Sa3Error(
+                        "VecElemTypeUnsupported", line,
+                        "Vec<" + " ".join(vals[2:-1]) +
+                        ">: only Vec<i64> in this prototype")
+                return
+            if head not in self.builtins:
+                raise Rt2Sa3Error("GenericUnsupported", line,
+                                  vals[0] + "<...>")
+            if slot:
+                raise Rt2Sa3Error("EnumPayloadTypeUnsupported",
+                                  line, vals[0] + "<...>")
+            # Option/Result return via fam-ret aggregate ABI
+            # inner slots: scalar/enum only, one level
+            inner = vals[2:-1] if vals[-1] == ">" else vals[2:]
+            depth, parts, start = 0, [], 0
+            for i, v in enumerate(inner):
+                if v in ("<", "(", "["):
+                    depth += 1
+                elif v in (">", ")", "]", ">>"):
+                    depth -= 2 if v == ">>" else 1
+                elif v == "," and depth == 0:
+                    parts.append(inner[start:i]); start = i + 1
+            parts.append(inner[start:])
+            for part in parts:
+                self.validate_trait_type(part, line, slot=True)
+            return
+        if len(vals) != 1:
+            raise Rt2Sa3Error("TypeUnsupported", line,
+                              " ".join(vals))
+        if head == "Self" or head in self.structs:
+            if slot:
+                raise Rt2Sa3Error("EnumPayloadTypeUnsupported",
+                                  line, vals[0])
+            # struct/Self return via fam-ret aggregate ABI
+            return
+        if head in self.payload_enums or head in self.builtins:
+            if head in self.builtins:
+                raise Rt2Sa3Error("GenericUnsupported", line,
+                                  vals[0] + " needs <...>")
+            if slot:
+                raise Rt2Sa3Error("EnumPayloadTypeUnsupported",
+                                  line, vals[0])
+            # payload-enum return via fam-ret aggregate ABI
+            return
+        if head == "String":
+            if slot:
+                raise Rt2Sa3Error("EnumPayloadTypeUnsupported",
+                                  line, vals[0])
+            return
+        if head == "str":
+            raise Rt2Sa3Error("StringTypeUnsupported", line,
+                              "bare str is unsized; use &str")
+        if head in TYPES or head in self.enums:
+            if slot and head in self.payload_enums:
+                raise Rt2Sa3Error("EnumPayloadTypeUnsupported",
+                                  line, vals[0])
+            return
+        if head in self.traits:
+            raise Rt2Sa3Error("TraitTypeUnsupported", line,
+                              head + " as a type (dyn/impl bound "
+                              "not modelled)")
+        if vals[0] in REJECT_KW:
+            raise Rt2Sa3Error(REJECT_KW[vals[0]], line, vals[0])
+        raise Rt2Sa3Error("TypeUnsupported", line, vals[0])
+
+    def _norm_type(self, vals, struct_name):
+        if tuple(vals) == ("(", ")"):
+            return ()
+        out = []
+        for v in vals:
+            v = self._resolve_alias(v)
+            if struct_name and v == struct_name:
+                v = "Self"
+            out.append(v)
+        return tuple(out)
+
+    def _sig_key(self, sig, struct_name):
+        return (sig["self_kind"],
+                tuple(self._norm_type(t, struct_name)
+                      for _n, t, _l in sig["params"]),
+                self._norm_type(sig["ret"], struct_name))
+
+    def _ret_kind_of_vals(self, vals, struct_name):
+        """Aggregate return kind of a trait method return type
+        (token values), mirroring ret_kind_at for inherent
+        methods: the unified fam-ret ABI kind or None. `Self`
+        resolves against the implementing struct (the dummy
+        struct while checking a default body)."""
+        vals = list(vals)
+        if not vals or vals == ["(", ")"]:
+            return None
+        if vals[0] == "(":
+            depth, commas = 0, 0
+            for v in vals:
+                if v in ("(", "[", "<"):
+                    depth += 1
+                elif v in (")", "]", ">"):
+                    depth -= 1
+                elif v == ">>":
+                    depth -= 2
+                elif v == "," and depth == 1:
+                    commas += 1
+            return "tuple", commas + 1
+        if vals[0] == "&":
+            if len(vals) == 2 and vals[1] in ("str", "String"):
+                return "string", "str"
+            return None
+        if vals[0] == "[":
+            if len(vals) == 5 and vals[2] == ";" and \
+                    vals[3].isdigit():
+                return "array", int(vals[3])
+            return None
+        if self.vec_builtin and vals[-4:] == \
+                ["Vec", "<", "i64", ">"] and \
+                vals[:-4] in ([], ["std", "::", "vec", "::"],
+                               ["alloc", "::", "vec", "::"],
+                               ["vec", "::"]):
+            return "vec", "i64"
+        name = vals[0]
+        if name == "Self" and struct_name is not None:
+            return "struct", struct_name
+        name = self._resolve_alias(name)
+        if name in self.structs:
+            return "struct", name
+        if name in self.payload_enums or name in self.builtins:
+            return "payload", name
+        if name == "String":
+            return "string", "String"
+        if name == "str":
+            return "string", "str"
+        return None
+
+    def _classify_type(self, vals, struct_name):
+        """call_args kind tuple for a trait method param type."""
+        vals = list(vals)
+        if not vals:
+            return ("scalar",)
+        if vals[0] == "&" and len(vals) == 2 and \
+                vals[1] in ("str", "String"):
+            return ("string", "str")
+        head = self._resolve_alias(vals[0])
+        if head == "Self":
+            return ("struct", struct_name)
+        if head == "String":
+            return ("string", "String")
+        if head == "str":
+            return ("string", "str")
+        if head in self.structs:
+            return ("struct", head)
+        if self.vec_builtin and vals[-4:] == \
+                ["Vec", "<", "i64", ">"]:
+            return ("vec", "i64")
+        if head in self.payload_enums or head in self.builtins:
+            return ("payload", head)
+        if head == "fn" or (head == "impl" and len(vals) > 1 and
+                            vals[1] in ("Fn", "FnMut", "FnOnce")):
+            inner = vals[vals.index("(") + 1:] \
+                if "(" in vals else []
+            depth, arity = 0, 0
+            for v in inner:
+                if v in ("(", "[", "<"):
+                    depth += 1
+                elif v in (")", "]", ">"):
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif v == "," and depth == 0:
+                    arity += 1
+            has = any(v not in (")", ",") for v in inner)
+            return ("closure", arity + 1 if has else 0)
+        if vals[0] == "(":
+            rk = self._ret_kind_of_vals(vals, struct_name)
+            return ("tuple", rk[1] if rk else 0)
+        if vals[0] == "[":
+            rk = self._ret_kind_of_vals(vals, struct_name)
+            return ("array", rk[1] if rk else 0)
+        return ("scalar",)
+
+    def _trait_mangled(self, trait, struct_name, method):
+        base = f"__rt_trait_{trait}_{struct_name}_{method}"
+        cand, k = base, 1
+        while cand in self.all_ids:
+            k += 1; cand = f"{base}_{k}"
+        return cand
+
+    def register_method(self, struct_name, method, info, origin):
+        """Insert into the shared methods registry. Inherent wins
+        over trait (Rust resolution); two traits offering the
+        same name mark the entry ambiguous for p.m() while
+        Trait::m(p) still resolves via trait_impls."""
+        info = dict(info); info["origin"] = origin
+        key = (struct_name, method)
+        existing = self.methods.get(key)
+        if existing is None:
+            self.methods[key] = info
+            return info
+        if existing.get("ambiguous"):
+            if origin == "inherent":
+                self.methods[key] = info
+            elif origin not in existing["ambiguous"]:
+                existing["ambiguous"].append(origin)
+            return self.methods[key]
+        if existing["origin"] == "inherent" and origin != "inherent":
+            return existing
+        if origin == "inherent" and existing["origin"] != "inherent":
+            self.methods[key] = info
+            return info
+        if origin == existing["origin"]:
+            raise Rt2Sa3Error("MethodRedefinition", info["line"],
+                              f"{struct_name}::{method}")
+        amb = dict(existing)
+        amb["ambiguous"] = [existing["origin"], origin]
+        self.methods[key] = amb
+        return amb
+
+    def prescan_traits(self):
+        """Collect trait declarations before items/impls so a
+        trait may be used before its declaration. `trait` is a
+        keyword: any occurrence is a declaration attempt."""
+        toks, i, depth = self.toks, 0, 0
+        while toks[i][0] != "EOF":
+            t = toks[i]
+            if t[0] == "ID" and t[1] == "trait":
+                if depth > 0:
+                    raise Rt2Sa3Error("TraitNestedUnsupported", t[2])
+                name_tok = toks[i + 1]
+                if name_tok[0] != "ID":
+                    raise Rt2Sa3Error("Expected", name_tok[2],
+                                      "trait name")
+                name = name_tok[1]
+                if name in self.traits or name in self.structs or \
+                        name in self.enums or name in self.aliases \
+                        or name in TYPES or name in self.builtins:
+                    raise Rt2Sa3Error("TraitRedefinition",
+                                      name_tok[2], name)
+                j = i + 2
+                if toks[j][0] == "<":
+                    raise Rt2Sa3Error("TraitGenericUnsupported",
+                                      toks[j][2], name + "<...>")
+                if toks[j][0] == ":":
+                    raise Rt2Sa3Error(
+                        "TraitBoundUnsupported", toks[j][2],
+                        name + ": supertrait bound")
+                if toks[j][0] == "ID" and toks[j][1] == "where":
+                    raise Rt2Sa3Error("WhereUnsupported", toks[j][2],
+                                      name + " where ...")
+                if toks[j][0] != "{":
+                    raise Rt2Sa3Error("Expected", toks[j][2],
+                                      f"{{ got {toks[j][1]!r}")
+                body_end = self._span_end(j)
+                methods, order = {}, []
+                k = j + 1
+                while k < body_end - 1:
+                    # pub / pub(crate) / #[attr] prefixes
+                    while True:
+                        if toks[k][0] == "ID" and toks[k][1] == "pub":
+                            k += 1
+                            if toks[k][0] == "(":
+                                k = self._span_end(k)
+                            continue
+                        if toks[k][0] == "#":
+                            k = self._span_end(k + 1)
+                            continue
+                        break
+                    if k >= body_end - 1:
+                        break
+                    it = toks[k]
+                    if it[0] == "ID" and it[1] == "type":
+                        raise Rt2Sa3Error(
+                            "TraitAssocTypeUnsupported", it[2],
+                            name + "::type")
+                    if it[0] == "ID" and it[1] == "const":
+                        raise Rt2Sa3Error(
+                            "TraitConstFnUnsupported"
+                            if toks[k + 1][1] == "fn"
+                            else "TraitAssocConstUnsupported",
+                            it[2], name + "::const")
+                    if it[0] == "ID" and it[1] in REJECT_KW:
+                        raise Rt2Sa3Error(REJECT_KW[it[1]], it[2],
+                                          it[1])
+                    if not (it[0] == "ID" and it[1] == "fn"):
+                        raise Rt2Sa3Error("TraitItemUnsupported",
+                                          it[2], repr(it[1]))
+                    sig = self.fn_sig_at(k)
+                    for pname, pty, pline in sig["params"]:
+                        self.validate_trait_type(pty, pline)
+                        if sig["term"] == "{" and pname is None:
+                            raise Rt2Sa3Error(
+                                "TraitParamUnsupported", pline,
+                                sig["name"] + ": default method "
+                                "params must be named")
+                    self.validate_trait_type(sig["ret"], sig["line"],
+                                             is_return=True)
+                    if sig["name"] in methods:
+                        raise Rt2Sa3Error("TraitDuplicateMethod",
+                                          sig["line"],
+                                          f"{name}::{sig['name']}")
+                    methods[sig["name"]] = {
+                        "sig": sig, "required": sig["term"] == ";",
+                        "index": k, "line": sig["line"]}
+                    order.append(sig["name"])
+                    k = sig["end_idx"]
+                self.traits[name] = {"methods": methods,
+                                     "order": order, "line": t[2]}
+                i = body_end
+                continue
+            if t[0] == "{":
+                depth += 1
+            elif t[0] == "}":
+                depth -= 1
+            i += 1
+
+    def validate_trait_impls(self):
+        """After prescan: unknown trait/struct, extra/mismatched/
+        missing methods are loud; unoverridden defaults register
+        into the shared methods registry for generation."""
+        for (trait, struct_name), impl in self.trait_impls.items():
+            if trait not in self.traits:
+                raise Rt2Sa3Error("TraitUnknown", impl["line"], trait)
+            if struct_name not in self.structs:
+                raise Rt2Sa3Error(
+                    "TraitImplUnsupported", impl["line"],
+                    f"impl {trait} for {struct_name}: not a "
+                    "known struct")
+            tinfo = self.traits[trait]
+            for mname, info in list(impl["methods"].items()):
+                if mname not in tinfo["methods"]:
+                    raise Rt2Sa3Error("TraitUnknownMethod",
+                                      info["line"],
+                                      f"{trait}::{mname}")
+                want = self._sig_key(
+                    tinfo["methods"][mname]["sig"], struct_name)
+                got = self._sig_key(info["fsig"], struct_name)
+                if any(p[0] is None for p in info["fsig"]["params"]):
+                    raise Rt2Sa3Error("TraitParamUnsupported",
+                                      info["line"],
+                                      mname + ": impl params "
+                                      "must be named")
+                if want != got:
+                    raise Rt2Sa3Error(
+                        "TraitMethodSignatureMismatch", info["line"],
+                        f"{trait}::{mname} for {struct_name}: "
+                        f"trait {want} vs impl {got}")
+            for mname in tinfo["order"]:
+                tmethod = tinfo["methods"][mname]
+                if mname in impl["methods"]:
+                    continue
+                if tmethod["required"]:
+                    raise Rt2Sa3Error(
+                        "TraitMissingMethod", impl["line"],
+                        f"impl {trait} for {struct_name}: "
+                        f"missing {mname}")
+                sig = tmethod["sig"]
+                info = {
+                    "mangled": self._trait_mangled(
+                        trait, struct_name, mname),
+                    "arity": len(sig["params"]),
+                    "self_kind": sig["self_kind"],
+                    "ret": (rk := self._ret_kind_of_vals(
+                        sig["ret"], struct_name)),
+                    "ret_payload": rk[1]
+                    if rk is not None and rk[0] == "payload"
+                    and rk[1] in self.builtins else None,
+                    "sig": [self._classify_type(t, struct_name)
+                            for _n, t, _l in sig["params"]],
+                    "line": tmethod["line"], "default": True,
+                    "index": tmethod["index"]}
+                impl["methods"][mname] = info
+                self.register_method(struct_name, mname, info, trait)
+
+    def check_trait_defaults(self):
+        """Generate each default body once against a synthetic
+        dummy struct (required methods stubbed) so overridden /
+        never-implemented defaults are still checked, and field
+        access in a default is loud. Dead code in the output."""
+        for trait, tinfo in self.traits.items():
+            defaults = [m for m in tinfo["order"]
+                        if not tinfo["methods"][m]["required"]]
+            if not defaults:
+                continue
+            dummy = f"__rt_traitcheck_{trait}"
+            k = 1
+            while dummy in self.all_ids or dummy in self.structs:
+                k += 1; dummy = f"__rt_traitcheck_{trait}_{k}"
+            self.structs[dummy] = [("__rt_dummy_f", "i64")]
+            self.decl_out.append(
+                f"struct {dummy} {{ __rt_dummy_f: i64 }}")
+            for mname in tinfo["order"]:
+                tmethod = tinfo["methods"][mname]
+                sig = tmethod["sig"]
+                kinds = [self._classify_type(t, dummy)
+                         for _n, t, _l in sig["params"]]
+                mangled = self._trait_mangled(trait, dummy, mname)
+                rk = self._ret_kind_of_vals(sig["ret"], dummy)
+                self.methods[(dummy, mname)] = {
+                    "mangled": mangled, "arity": len(kinds),
+                    "self_kind": sig["self_kind"], "sig": kinds,
+                    "ret": rk,
+                    "ret_payload": rk[1]
+                    if rk is not None and rk[0] == "payload"
+                    and rk[1] in self.builtins else None,
+                    "line": tmethod["line"], "origin": trait}
+                if tmethod["required"]:
+                    # stub must match the unified call ABI the
+                    # default body emits: flattened self/param
+                    # slots (string/vec included) plus the
+                    # hidden out ptr for aggregate returns
+                    slots = len(self.structs[dummy]) \
+                        if sig["self_kind"] else 0
+                    for kind in kinds:
+                        if kind[0] in self.AGG_KINDS or \
+                                kind[0] == "vec":
+                            slots += self.agg_slot_count(kind)
+                        else:
+                            slots += 1
+                    ps = [f"__rt_tp{i}: i64" for i in range(slots)]
+                    body = []
+                    if rk is not None and \
+                            self.agg_slot_count(rk) > 1:
+                        ps.append("__rt_out: ptr")
+                        body += [
+                            f" store __rt_out+{i * 8}, 0 as i64"
+                            for i in range(
+                                self.agg_slot_count(rk) - 1)]
+                    self.out.append(
+                        f"@{mangled}({', '.join(ps)}) -> i64:")
+                    self.out += body
+                    self.out.append(" return 0")
+                    self.out.append("")
+            for mname in defaults:
+                saved = self.i
+                self.i = tinfo["methods"][mname]["index"]
+                self.fn_item(
+                    name_override=self.methods[(dummy, mname)]
+                    ["mangled"],
+                    impl_struct=dummy)
+                self.i = saved
+
     def prescan_generics_impls(self):
         """Register generic scalar fns and impl methods so calls
         before their definitions resolve. Bodies are parsed at
@@ -4077,7 +8017,7 @@ class Parser:
                 if toks[j+1][0] != "(":
                     raise Rt2Sa3Error("GenericUnsupported",
                                       toks[j][2], name)
-                arity, _ = self._arity_at(j + 1)
+                arity, close = self._arity_at(j + 1)
                 mangled = f"__rt_mono_{name}"
                 k = 1
                 while mangled in self.all_ids:
@@ -4085,6 +8025,10 @@ class Parser:
                 self.generic_fns[name] = {
                     "params": params, "index": i, "arity": arity,
                     "mangled": mangled,
+                    "ret": (rk := self.ret_kind_at(close + 1)),
+                    "ret_payload": rk[1] if rk is not None and
+                    rk[0] == "payload" and
+                    rk[1] in self.builtins else None,
                     "sig": self.param_kinds_at(j + 1)}
                 i = j
             elif depth == 0 and t[0] == "ID" and t[1] == "impl" and \
@@ -4117,16 +8061,122 @@ class Parser:
                         while mangled in self.all_ids:
                             k += 1
                             mangled = f"__rt_impl_{sname}_{mname}_{k}"
-                        self.methods[(sname, mname)] = {
+                        self.register_method(sname, mname, {
                             "mangled": mangled, "arity": arity,
                             "self_kind": self_kind,
-                            "sig": self.param_kinds_at(j + 2)}
+                            "ret": (rk := self.ret_kind_at(
+                                close + 1, sname)),
+                            "ret_payload": rk[1]
+                            if rk is not None and
+                            rk[0] == "payload" and
+                            rk[1] in self.builtins else None,
+                            "line": toks[j][2],
+                            "sig": self.param_kinds_at(j + 2, sname)},
+                            "inherent")
                         j = close
                     j += 1
                 i = j - 1
+            elif depth == 0 and t[0] == "ID" and t[1] == "impl" and \
+                    toks[i+1][0] == "ID" and \
+                    toks[i+2][0] == "ID" and toks[i+2][1] == "for" \
+                    and toks[i+3][0] == "ID" and toks[i+4][0] == "{":
+                trait = toks[i+1][1]
+                sname = self._resolve_alias(toks[i+3][1])
+                if (trait, sname) in self.trait_impls:
+                    raise Rt2Sa3Error("TraitImplDuplicate", t[2],
+                                      f"impl {trait} for {sname}")
+                impl = {"methods": {}, "line": t[2]}
+                self.trait_impls[(trait, sname)] = impl
+                j, d = i + 5, 1
+                while j < len(toks) and d > 0:
+                    if toks[j][0] == "{": d += 1
+                    elif toks[j][0] == "}": d -= 1
+                    elif d == 1 and toks[j][0] == "ID" and \
+                            toks[j][1] in ("type", "const") and \
+                            toks[j-1][0] in ("{", "}", ";"):
+                        raise Rt2Sa3Error(
+                            "TraitAssocTypeUnsupported"
+                            if toks[j][1] == "type"
+                            else "TraitConstFnUnsupported"
+                            if toks[j+1][1] == "fn"
+                            else "TraitAssocConstUnsupported",
+                            toks[j][2], f"{trait}::{toks[j][1]}")
+                    elif d == 1 and toks[j][0] == "ID" and \
+                            toks[j][1] == "fn" and \
+                            toks[j+1][0] == "ID" and \
+                            toks[j+2][0] in ("(", "<"):
+                        sig = self.fn_sig_at(j)
+                        if sig["term"] != "{":
+                            raise Rt2Sa3Error(
+                                "TraitMethodBodyMissing", sig["line"],
+                                f"{trait}::{sig['name']}")
+                        if sig["name"] in impl["methods"]:
+                            raise Rt2Sa3Error(
+                                "TraitDuplicateMethod", sig["line"],
+                                f"{trait}::{sig['name']} for "
+                                f"{sname}")
+                        info = {
+                            "mangled": self._trait_mangled(
+                                trait, sname, sig["name"]),
+                            "arity": len(sig["params"]),
+                            "self_kind": sig["self_kind"],
+                            "ret": (rk := self._ret_kind_of_vals(
+                                sig["ret"], sname)),
+                            "ret_payload": rk[1]
+                            if rk is not None
+                            and rk[0] == "payload"
+                            and rk[1] in self.builtins else None,
+                            "sig": [self._classify_type(ty, sname)
+                                    for _n, ty, _l
+                                    in sig["params"]],
+                            "line": sig["line"], "default": False,
+                            "index": j}
+                        # full sig for validation under "fsig";
+                        # "sig" keeps call-site kinds
+                        impl["methods"][sig["name"]] = dict(
+                            info, fsig=sig)
+                        if trait in self.traits and \
+                                sname in self.structs:
+                            self.register_method(
+                                sname, sig["name"], info, trait)
+                        j = sig["end_idx"] - 1
+                    j += 1
+                i = j - 1
+            elif depth == 0 and t[0] == "ID" and t[1] == "impl" and \
+                    (i == 0 or toks[i-1][0] in ("}", ";", "]", ")")
+                     or (toks[i-1][0] == "ID"
+                         and toks[i-1][1] == "pub")):
+                # malformed impl header (generic/bound/where/dyn/
+                # negative/qualified): name it here so the error
+                # does not depend on item order. Valid inherent
+                # and trait headers matched the branches above;
+                # `impl Fn` in a param/return is not item-start.
+                header, j = [], i + 1
+                while j < len(toks) and toks[j][0] not in \
+                        ("{", ";", "EOF") and j - i < 24:
+                    header.append(toks[j]); j += 1
+                vals = [x[1] for x in header]
+                if toks[j][0] == "{" and (
+                        "for" in vals or "where" in vals
+                        or "<" in vals or "dyn" in vals
+                        or "!" in vals or "&" in vals):
+                    if "dyn" in vals:
+                        raise Rt2Sa3Error("DynUnsupported", t[2],
+                                          "impl dyn Trait")
+                    if header and header[0][0] == "<":
+                        raise Rt2Sa3Error("ImplGenericUnsupported",
+                                          t[2], "impl<...>")
+                    if "where" in vals:
+                        raise Rt2Sa3Error("WhereUnsupported", t[2],
+                                          "impl ... where ...")
+                    if len(header) > 1 and header[1][0] == "<":
+                        raise Rt2Sa3Error("TraitGenericUnsupported",
+                                          t[2], vals[0] + "<...>")
+                    raise Rt2Sa3Error("TraitImplUnsupported", t[2],
+                                      "impl " + " ".join(vals))
             i += 1
 
-    def param_kinds_at(self, open_idx):
+    def param_kinds_at(self, open_idx, self_struct=None):
         """Classify fn params at token '(' index for call-site
         expansion: [(kind, ...)] skipping a self receiver.
         Classification only; fn_item's ty() is the loud checker."""
@@ -4166,8 +8216,19 @@ class Parser:
             seen = set()
             while head in self.aliases and head not in seen:
                 seen.add(head); head = self.aliases[head]
-            if head in self.structs:
+            if head == "String" and tyseg[0][0] != "&":
+                kinds.append(("string", "String"))
+            elif head in ("str", "String"):
+                kinds.append(("string", "str"))
+            elif head == "Self" and self_struct is not None:
+                kinds.append(("struct", self_struct))
+            elif head in self.structs:
                 kinds.append(("struct", head))
+            elif self.vec_builtin and \
+                    head in ("Vec", "std", "alloc") and \
+                    "Vec" in [x[1] for x in tyseg
+                              if x[0] == "ID"]:
+                kinds.append(("vec", "i64"))
             elif head in self.payload_enums or head in self.builtins:
                 kinds.append(("payload", head))
             elif head == "fn" or (head == "impl" and len(ids) > 1
@@ -4185,12 +8246,26 @@ class Parser:
                     elif x[0] == "," and d == 1:
                         ar += 1
                 inner = [x for x in tyseg if x[0] not in ("(", ")")]
+                # closure return kind: `->` at depth 0 in tyseg
+                cret, d = None, 0
+                for pi, x in enumerate(tyseg):
+                    if x[0] in ("(", "[", "<"):
+                        d += 1
+                    elif x[0] in (")", "]", ">"):
+                        d -= 1
+                    elif x[0] == ">>":
+                        d -= 2
+                    elif x[0] == "->" and d == 0:
+                        cret = self.ret_kind_at(
+                            a + colon + 1 + pi)
+                        break
                 kinds.append(("closure",
                               ar + 1 if seen_paren and
                               any(x[0] == "ID" for x in tyseg[1:])
                               and not (len(tyseg) >= 2 and
                                        tyseg[1][0] == "(" and
-                                       tyseg[2][0] == ")") else 0))
+                                       tyseg[2][0] == ")") else 0,
+                              cret))
             elif tyseg and tyseg[0][0] == "(":
                 kinds.append(("tuple", 0))
             elif tyseg and tyseg[0][0] == "[":
@@ -4219,7 +8294,12 @@ class Parser:
         self.prescan_structs()
         self.prescan_aliases()
         self.register_builtins()
+        if "Vec" in self.structs or "Vec" in self.enums or \
+                "Vec" in self.aliases:
+            self.vec_builtin = False
+        self.prescan_traits()
         self.prescan_generics_impls()
+        self.validate_trait_impls()
         # pass 1: collect free fn signatures (arity), top level
         # only; impl methods / generic fns registered above.
         toks, depth = self.toks, 0
@@ -4229,8 +8309,10 @@ class Parser:
             elif depth == 0 and toks[i][0] == "ID" and \
                     toks[i][1] == "fn" and toks[i+1][0] == "ID" and \
                     toks[i+2][0] == "(":
-                arity, _ = self._arity_at(i + 2)
+                arity, close = self._arity_at(i + 2)
                 self.fns[toks[i+1][1]] = arity
+                self.fn_ret[toks[i+1][1]] = \
+                    self.ret_kind_at(close + 1)
                 sig = self.param_kinds_at(i + 2)
                 self.fn_sigs[toks[i+1][1]] = sig
                 if any(k[0] == "closure" for k in sig):
@@ -4258,21 +8340,35 @@ class Parser:
         for name, info in list(self.closure_fns.items()):
             if not any(k[0] == name
                        for k in self.closure_spec_done):
-                dummy = {"mangled": "__rt_cl_dummy", "sig":
-                         [("scalar",)] * max(
-                             k[1] for k in info["sig"]
-                             if k[0] == "closure"),
+                ck = next(k for k in info["sig"]
+                          if k[0] == "closure")
+                dummy = {"mangled": f"__rt_cl_dummy_{name}",
+                         "sig": [("scalar",)] * ck[1],
+                         "ret": ck[2] if len(ck) > 2 else None,
                          "captures": [], "depth": 0}
-                if "__rt_cl_dummy" not in \
-                        [l.split("(")[0] for l in self.out]:
-                    ar = len(dummy["sig"])
-                    ps = ", ".join(f"__rt_d{i}: i64"
-                                   for i in range(ar))
-                    self.out.append(
-                        f"@__rt_cl_dummy({ps}) -> i64:")
-                    self.out.append(" return 0")
-                    self.out.append("")
+                ar = len(dummy["sig"])
+                ps = [f"__rt_d{i}: i64" for i in range(ar)]
+                body = []
+                if dummy["ret"] is not None and \
+                        self.agg_slot_count(dummy["ret"]) > 1:
+                    ps.append("__rt_out: ptr")
+                    body += [
+                        f" store __rt_out+{i * 8}, 0 as i64"
+                        for i in range(
+                            self.agg_slot_count(dummy["ret"]) - 1)]
+                self.out.append(
+                    f"@{dummy['mangled']}({', '.join(ps)}) "
+                    f"-> i64:")
+                self.out += body
+                self.out.append(" return 0")
+                self.out.append("")
                 self.specialise_closure_fn(name, dummy)
+        while self.closure_out:
+            out, self.closure_out = self.closure_out, []
+            self.out += out
+        # trait default bodies: checked once against a dummy
+        # struct even when overridden / never implemented
+        self.check_trait_defaults()
         while self.closure_out:
             out, self.closure_out = self.closure_out, []
             self.out += out
@@ -4356,11 +8452,25 @@ class Parser:
             self.expect(":")
             ft = self.next()
             if ft[0] == "&":
+                if self.peek()[0] == "ID" and \
+                        self.peek()[1] in ("str", "String"):
+                    raise Rt2Sa3Error(
+                        "StringFieldUnsupported", ft[2],
+                        f"{name[1]}.{f[1]}: &str field")
                 raise Rt2Sa3Error("BorrowUnsupported", ft[2])
+            if ft[0] == "ID" and ft[1] in ("String", "str"):
+                raise Rt2Sa3Error(
+                    "StringFieldUnsupported", ft[2],
+                    f"{name[1]}.{f[1]}: {ft[1]} field")
             if ft[0] != "ID":
                 raise Rt2Sa3Error("StructFieldTypeUnsupported", ft[2],
                                   repr(ft[1]))
             if self.peek()[0] == "<":
+                if ft[1] == "Vec" and self.vec_builtin:
+                    raise Rt2Sa3Error(
+                        "VecFieldUnsupported", ft[2],
+                        f"{name[1]}.{f[1]}: Vec field not "
+                        "flattened in this prototype")
                 raise Rt2Sa3Error("GenericUnsupported", ft[2], ft[1])
             target = ft[1]
             while target in self.aliases:
@@ -4394,6 +8504,8 @@ class Parser:
                 generic_params=None, impl_struct=None,
                 closure_subst=None, extra_params=None):
         """Parse one fn (free / generic instance / impl method)."""
+        saved_cur = self.cur_impl_struct
+        self.cur_impl_struct = impl_struct
         self.skip_attrs_pub()
         self.expect("ID")  # fn (caller checked; mono reparse too)
         name_tok = self.expect("ID")
@@ -4412,6 +8524,8 @@ class Parser:
         saved_tp = self.type_params
         if type_params is not None:
             self.type_params = type_params
+        saved_impl = self.current_impl
+        self.current_impl = impl_struct
         self.expect("(")
         params, param_names = [], []
         param_env = {}
@@ -4463,7 +8577,8 @@ class Parser:
                 if p[1] == "self":
                     raise Rt2Sa3Error("SelfUnsupported", p[2])
                 self.expect(":")
-                kind, pty = self.ty()
+                tyv = self.ty()
+                kind, pty = tyv[0], tyv[1]
                 param_names.append(p[1])
                 if kind == "struct":
                     # by-value: field slots in, struct rebuilt in
@@ -4491,6 +8606,27 @@ class Parser:
                         params.append(f"{pname}: i64")
                         prologue.append(
                             f" {kw} {base}_{i} = {pname} + 0")
+                elif kind == "string":
+                    base = self.declare_string(p[1], p[2], pty,
+                                               pmut)
+                    param_env[p[1]] = None
+                    kw = "let mut" if pmut else "let"
+                    for i in range(STR_SLOTS):
+                        pname = f"__rt_strp_{p[1]}_{i}"
+                        params.append(f"{pname}: i64")
+                        prologue.append(
+                            f" {kw} {base}_{i} = {pname} + 0")
+                elif kind == "vec":
+                    # by value: len+elem slots in, rebuilt in the
+                    # callee; callee push/write never writes back
+                    base = self.declare_vec(p[1], p[2], pmut)
+                    param_env[p[1]] = None
+                    kw = "let mut" if pmut else "let"
+                    for i in range(VEC_SLOTS):
+                        pname = f"__rt_vp_{p[1]}_{i}"
+                        params.append(f"{pname}: i64")
+                        prologue.append(
+                            f" {kw} {base}_{i} = {pname} + 0")
                 elif kind == "closure":
                     param_env[p[1]] = None
                     if closure_subst is None or \
@@ -4499,6 +8635,12 @@ class Parser:
                             "ClosureParamUnsupported", p[2],
                             f"{p[1]}: closure param only via "
                             "specialised call")
+                    if closure_subst[p[1]].get("ret") != tyv[2]:
+                        raise Rt2Sa3Error(
+                            "ClosureTypeMismatch", p[2],
+                            f"{p[1]}: closure return "
+                            f"{self.agg_kind_name(closure_subst[p[1]].get('ret'))} vs "
+                            f"{self.agg_kind_name(tyv[2])}")
                     marker = self.fresh().replace("__rt_t",
                                                   "__rt_clv")
                     self.scopes[-1][p[1]] = marker
@@ -4516,32 +8658,56 @@ class Parser:
         self.expect(")")
         if self.at_kw("where"):
             raise Rt2Sa3Error("WhereUnsupported", self.peek()[2], name)
-        ret = "i64"
+        ret, ret_kind = "i64", None
         if self.accept("->"):
             if self.peek()[0] == "(" and self.peek(1)[0] == ")":
                 self.next(); self.next()
                 ret = "i64"
             else:
-                kind, ret = self.ty()
-                if kind == "struct":
-                    raise Rt2Sa3Error("StructReturnUnsupported",
-                                      self.peek()[2], ret)
-                if kind == "payload":
-                    raise Rt2Sa3Error("PayloadReturnUnsupported",
-                                      self.peek()[2], ret)
-                if kind == "closure":
+                tyv = self.ty()
+                kind, ret = tyv[0], tyv[1]
+                if kind in self.AGG_KINDS:
+                    # struct/payload (incl. custom enum and
+                    # Option/Result)/tuple/array/string:
+                    # fam-ret flattening, slot0 (len for
+                    # string) in the return word
+                    ret_kind, ret = (kind, ret), "i64"
+                elif kind == "closure":
                     raise Rt2Sa3Error("ClosureReturnUnsupported",
                                       self.peek()[2])
-                if kind in ("tuple", "array"):
+                if kind == "vec" and (
+                        impl_struct is not None or
+                        generic_params is not None or
+                        closure_subst is not None or
+                        name_tok[1] == "main"):
+                    # Vec return is a plain-free-fn surface in
+                    # this prototype (impl/generic/closure/main
+                    # stay loud); the ABI itself is fam-ret's
                     raise Rt2Sa3Error(
-                        kind.capitalize() + "ReturnUnsupported",
-                        self.peek()[2], f"{kind} {ret}")
+                        "VecReturnUnsupported",
+                        self.peek()[2],
+                        "Vec return only from a plain free fn")
         if self.at_kw("where"):
             raise Rt2Sa3Error("WhereUnsupported", self.peek()[2], name)
         if name == "main":
+            if ret_kind is not None:
+                raise Rt2Sa3Error(
+                    "PayloadReturnUnsupported"
+                    if ret_kind[0] == "payload" and
+                    ret_kind[1] in self.builtins
+                    else "StringMainReturnUnsupported"
+                    if ret_kind[0] == "string"
+                    else "MainReturnUnsupported", name_tok[2],
+                    f"main cannot return "
+                    f"{self.agg_kind_name(ret_kind)}")
             ret = "i32"
         if extra_params:
             params += [f"{ep}: i64" for ep in extra_params]
+        out_name = None
+        if ret_kind is not None and \
+                self.agg_slot_count(ret_kind) > 1:
+            out_name = self.out_param_name()
+            params.append(f"{out_name}: ptr")
         self.env_stack = [param_env]
         self.temp_ty = {}
         self.temp_given = {}
@@ -4551,16 +8717,35 @@ class Parser:
         saved_self = self.self_info
         self.self_info = (impl_struct, self_kind, self_fields) \
             if impl_struct is not None else None
+        self.ret_ctx_stack.append(
+            {"kind": ret_kind, "out": out_name, "name": name})
+        saved_ret, saved_out = self.cur_ret, self.cur_out
+        self.cur_ret = ret_kind[1] if ret_kind is not None and \
+            ret_kind[0] == "payload" and \
+            ret_kind[1] in self.builtins else None
+        self.cur_out = out_name
         try:
             body = self.block(1, "fn", tail_ok=True)
         finally:
+            self.ret_ctx_stack.pop()
             self.self_info = saved_self
             self.type_params = saved_tp
+            self.current_impl = saved_impl
+            self.cur_ret, self.cur_out = saved_ret, saved_out
         self.scopes.pop()
         self.binding_kinds.pop()
+        if ret_kind == ("vec", "i64"):
+            # falloff trap: reaching the end of a Vec fn without
+            # returning a Vec panics; the label keeps
+            # it legal SA after a terminating return/if-else
+            trap = self.fresh()
+            body = body + [f"L_RT_VEC_FALLOFF_{trap[6:]}:",
+                           f" let {trap} = 1 / 0",
+                           " return 0"]
         self.out.append(f"@{name}({', '.join(params)}) -> {ret}:")
         self.out += prologue + body
         self.out.append("")
+        self.cur_impl_struct = saved_cur
 
     def specialise_closure_fn(self, name, closure_info,
                               extra_capture_params=None):
@@ -4651,8 +8836,8 @@ class Parser:
         self.skip_attrs_pub()
         t = self.peek()
         if t[0] == "ID" and t[1] in REJECT_KW and \
-                t[1] not in ("impl", "type", "use", "pub"):
-            if t[1] in ("struct", "enum", "trait") and \
+                t[1] not in ("impl", "type", "use", "pub", "trait"):
+            if t[1] in ("struct", "enum") and \
                     self.header_has_generic():
                 raise Rt2Sa3Error(t[1].capitalize() + "GenericUnsupported",
                                   t[2], t[1] + " <...>")
@@ -4666,6 +8851,25 @@ class Parser:
             return
         if self.at_kw("struct"):
             self.struct_decl()
+            return
+        if self.at_kw("trait"):
+            # prescan_traits already validated the declaration and
+            # registered required/default methods; default bodies
+            # are generated per impl (and dummy-checked at end)
+            self.next()
+            name = self.expect("ID")
+            if self.peek()[0] == "<":
+                raise Rt2Sa3Error("TraitGenericUnsupported",
+                                  self.peek()[2], name[1] + "<...>")
+            if self.peek()[0] == ":":
+                raise Rt2Sa3Error("TraitBoundUnsupported",
+                                  self.peek()[2],
+                                  name[1] + ": supertrait bound")
+            if self.at_kw("where"):
+                raise Rt2Sa3Error("WhereUnsupported",
+                                  self.peek()[2], name[1])
+            self.expect("{")
+            self.i = self._span_end(self.i - 1)
             return
         if self.at_kw("type"):
             self.next()
@@ -4683,7 +8887,8 @@ class Parser:
             while resolved in self.aliases:
                 resolved = self.aliases[resolved]
             if resolved not in TYPES and resolved not in self.enums \
-                    and resolved not in self.structs:
+                    and resolved not in self.structs and \
+                    resolved != "String":
                 raise Rt2Sa3Error("TypeAliasUnsupported", target[2],
                                   target[1])
             self.aliases[name[1]] = target[1]
@@ -4704,8 +8909,11 @@ class Parser:
                 alias = self.expect("ID")[1]
             self.expect(";")
             last = segs[-1]
+            if last == "Vec" and self.vec_builtin and not alias:
+                return
             if last in self.structs or last in self.enums or \
-                    last in self.aliases or last in TYPES:
+                    last in self.aliases or last in TYPES or \
+                    last == "String":
                 if alias:
                     self.aliases[alias] = last
                 return
@@ -4713,6 +8921,11 @@ class Parser:
                 if alias:
                     raise Rt2Sa3Error("UseUnsupported", t[2],
                                       "fn rename use")
+                return
+            if last in self.traits:
+                if alias:
+                    raise Rt2Sa3Error("UseUnsupported", t[2],
+                                      "trait rename use")
                 return
             raise Rt2Sa3Error("UseUnsupported", t[2],
                               "::".join(segs) +
@@ -4722,10 +8935,63 @@ class Parser:
             if self.peek()[0] == "<":
                 raise Rt2Sa3Error("ImplGenericUnsupported",
                                   self.peek()[2], "impl<...>")
-            sname = self.expect("ID")
+            if self.peek()[0] == "!":
+                raise Rt2Sa3Error("TraitImplUnsupported",
+                                  self.peek()[2], "negative impl")
+            first = self.expect("ID")
             if self.at_kw("for"):
-                raise Rt2Sa3Error("ImplTraitUnsupported", sname[2],
-                                  "impl Trait for ...")
+                # impl Trait for Struct (validated in prescan;
+                # defaults generated below for unoverridden ones)
+                trait = first[1]
+                self.next()  # for
+                sname_tok = self.expect("ID")
+                sname = self._resolve_alias(sname_tok[1])
+                if trait not in self.traits:
+                    raise Rt2Sa3Error("TraitUnknown", first[2], trait)
+                if sname not in self.structs:
+                    raise Rt2Sa3Error(
+                        "TraitImplUnsupported", sname_tok[2],
+                        f"impl {trait} for {sname_tok[1]}: not a "
+                        "known struct")
+                impl = self.trait_impls.get((trait, sname), {})
+                provided = set()
+                self.expect("{")
+                while self.peek()[0] != "}":
+                    self.skip_attrs_pub()
+                    if self.at_kw("type"):
+                        raise Rt2Sa3Error(
+                            "TraitAssocTypeUnsupported",
+                            self.peek()[2], trait + "::type")
+                    if self.at_kw("const"):
+                        raise Rt2Sa3Error(
+                            "TraitAssocConstUnsupported",
+                            self.peek()[2], trait + "::const")
+                    if not self.at_kw("fn"):
+                        raise Rt2Sa3Error("ImplUnsupported",
+                                          self.peek()[2],
+                                          repr(self.peek()[1]))
+                    mname = self.peek(1)[1]
+                    info = impl.get("methods", {}).get(mname)
+                    self.fn_item(
+                        name_override=info["mangled"] if info
+                        else None,
+                        impl_struct=sname)
+                    provided.add(mname)
+                self.expect("}")
+                # generate defaults this impl did not override
+                tinfo = self.traits[trait]
+                for mname in tinfo["order"]:
+                    tmethod = tinfo["methods"][mname]
+                    if tmethod["required"] or mname in provided:
+                        continue
+                    info = impl["methods"][mname]
+                    saved = self.i
+                    self.i = tmethod["index"]
+                    self.fn_item(name_override=info["mangled"],
+                                 impl_struct=sname)
+                    self.i = saved
+                return
+            sname = first
             if sname[1] not in self.structs:
                 raise Rt2Sa3Error("ImplUnsupported", sname[2],
                                   sname[1] + " is not a known struct")
@@ -4736,9 +9002,14 @@ class Parser:
                     raise Rt2Sa3Error("ImplUnsupported",
                                       self.peek()[2],
                                       repr(self.peek()[1]))
-                # mangled name from prescan registry
+                # mangled name from prescan registry; a trait
+                # method of the same name must not shadow the
+                # inherent body being emitted here
                 mname = self.peek(1)[1]
                 info = self.methods.get((sname[1], mname))
+                if info is not None and \
+                        info.get("origin") != "inherent":
+                    info = None
                 self.fn_item(
                     name_override=info["mangled"] if info else None,
                     impl_struct=sname[1])
