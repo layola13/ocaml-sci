@@ -150,6 +150,73 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
         if (m[pa + i] !== m[pb + i]) return 0;
       return 1;
     },
+    // family-strtrim: ASCII ws set 32/9/10/13/11/12
+    // (interp is_ascii_ws). Bounds loud via range();
+    // interp bad-ptr-returns-0 leniency not copied.
+    sa_str_trim_ascii_start_index: (p, len) => {
+      const [ptr, n] = range(p, len,
+        "sa_str_trim_ascii_start_index");
+      const m = memView();
+      let i = 0;
+      while (i < n && (m[ptr + i] === 32
+          || (m[ptr + i] >= 9 && m[ptr + i] <= 13))) i++;
+      return BigInt(i);
+    },
+    sa_str_trim_ascii_end_len: (p, len) => {
+      const [ptr, n] = range(p, len,
+        "sa_str_trim_ascii_end_len");
+      const m = memView();
+      let e = n;
+      while (e > 0 && (m[ptr + e - 1] === 32
+          || (m[ptr + e - 1] >= 9
+              && m[ptr + e - 1] <= 13))) e--;
+      return BigInt(e);
+    },
+    // next-layer exposed by 335: fmt into caller buffer.
+    // (value, base, out, cap, lenPtr): store full text
+    // length u64 at lenPtr, copy min(cap, len), return 0.
+    // Base 16 = unsigned hex (interp %Lx), else decimal.
+    sa_fmt_i64_into: (value, base, out, cap, lenPtr) => {
+      const v = BigInt(value);
+      const text = Number(base) === 16
+        ? BigInt.asUintN(64, v).toString(16)
+        : v.toString(10);
+      const bytes = new TextEncoder().encode(text);
+      const [lp] = range(lenPtr, 8, "sa_fmt_i64_into len");
+      new DataView(instanceRef.exports.memory.buffer)
+        .setBigUint64(lp, BigInt(bytes.length), true);
+      const n = Math.min(Number(cap), bytes.length);
+      if (!Number.isInteger(Number(cap)) || Number(cap) < 0)
+        throw new Error("sa-wasm: sa_fmt_i64_into bad cap: "
+          + cap);
+      if (n > 0) {
+        const [op] = range(out, n, "sa_fmt_i64_into out");
+        memView().set(bytes.subarray(0, n), op);
+      }
+      return 0n;
+    },
+    // next-layer exposed by 335: concat into fmt-buffer
+    // descriptor (same shape as sa_fmt_u64). Bounds loud.
+    sa_string_concat: (lp, llen, rp, rlen) => {
+      const [a, na] = range(lp, llen, "sa_string_concat l");
+      const [b, nb] = range(rp, rlen, "sa_string_concat r");
+      const m = memView();
+      const bytes = new Uint8Array(na + nb);
+      bytes.set(m.subarray(a, a + na), 0);
+      bytes.set(m.subarray(b, b + nb), na);
+      const ptr = instanceRef.exports.sa_wasm_mem_alloc(
+        BigInt(Math.max(bytes.length, 1)), 1n);
+      memBytes(ptr, bytes.length).set(bytes);
+      const desc = Number(instanceRef.exports
+        .sa_wasm_mem_alloc(64n, 0n));
+      const dv = new DataView(
+        instanceRef.exports.memory.buffer);
+      dv.setBigInt64(desc, 6491657387877859328n | 6n, true);
+      dv.setBigInt64(desc + 8, 1n, true);
+      dv.setBigInt64(desc + 16, BigInt(ptr), true);
+      dv.setBigInt64(desc + 24, BigInt(bytes.length), true);
+      return BigInt(desc);
+    },
   };
   function checkFree(ptr, what) {
     const p = Number(ptr);
