@@ -53,9 +53,36 @@ use crate::interp_exec::*;
 use crate::interp_part3::*;
 use crate::interp_part4::*;
 pub use crate::interp_part3::{p3_obj_magic as obj_magic, p3_unix_write as unix_write};
-pub use crate::duck_db_part1::{string_get, char_code, array_length, array_make, char_chr, array_sub, array_for_all, string_init, array_blit, unix_openfile, unix_read, unix_close, list_filter_map, UnixOpenFlag};
+pub use crate::duck_db_part1::{string_get, char_code, array_length, array_make, char_chr, array_sub, array_for_all, string_init, array_blit, unix_openfile, unix_read, unix_close, list_filter_map, UnixOpenFlag, sys_file_exists};
 
 // ===== OCaml runtime compatibility prelude (interp) =====
+// batch 12 missing-name family (local single-point): list_cons /
+// float_floor / int64_bits_of_float / ocaml_unsigned_compare are
+// real; bcrypt_* and hpack_* are loud TODO-RS leaves (lib/hpack.ml
+// not yet transcribed; never fake success).
+pub fn list_cons<T: Drop>(x: T, mut xs: Vec<T>) -> Vec<T> { xs.insert(0, x); xs }
+pub fn float_floor(x: f64) -> f64 { x.floor() }
+pub fn int64_bits_of_float(x: f64) -> i64 { x.to_bits() as i64 }
+pub fn ocaml_unsigned_compare(a: i64, b: i64) -> i64 {
+    let (ua, ub) = (a as u64, b as u64);
+    if ua < ub { -1 } else if ua > ub { 1 } else { 0 }
+}
+pub fn bcrypt_hash(_pw: String, _cost: i64) -> Result<String, i64> {
+    panic!("TODO-RS unmapped bcrypt_hash (C stub face)")
+}
+pub fn bcrypt_verify(_pw: String, _hash: String) -> Result<bool, i64> {
+    panic!("TODO-RS unmapped bcrypt_verify (C stub face)")
+}
+pub type HpackDecoder = Rc<RefCell<String>>;
+pub fn hpack_encode_literal(_hblock: BufferT, _name: String, _value: String) {
+    panic!("TODO-RS unmapped Hpack.encode_literal (lib/hpack.ml not transcribed)")
+}
+pub fn hpack_make_decoder(_unit: ()) -> HpackDecoder {
+    panic!("TODO-RS unmapped Hpack.make_decoder (lib/hpack.ml not transcribed)")
+}
+pub fn hpack_decode_block(_decoder: HpackDecoder, _block: String) -> Vec<(String, String)> {
+    panic!("TODO-RS unmapped Hpack.decode_block (lib/hpack.ml not transcribed)")
+}
 pub type OcamlRef<T> = Rc<RefCell<T>>;
 pub type Hashtbl<K: Eq + std::hash::Hash, V> = Rc<RefCell<HashMap<K, Vec<V>>>>;
 pub type BufferT = Rc<RefCell<String>>;
@@ -8255,3 +8282,372 @@ pub fn int64_of_string(s: String) -> i64 { int_of_string(&s) }
 pub const infinity: f64 = f64::INFINITY;
 pub const neg_infinity: f64 = f64::NEG_INFINITY;
 pub const nan: f64 = f64::NAN;
+
+// ---- batch 12: missing-name family 2 (local single-point) ----
+// Real: ocaml_raise (=ocaml_reraise), ocaml_ignore, flush_all,
+// unix_stderr/environment/chdir, frexp, array_exists,
+// bytes_get/set_int32_le, UNIX_E* consts.  Loud TODO-RS leaves
+// (process/signal face, C-shim territory, never fake success):
+// unix_fork/execve/pipe/dup2/set_close_on_exec/setsid/kill,
+// sys_set_signal.
+pub fn ocaml_raise<T: Drop>(e: OcamlExn) -> T { ocaml_reraise(e) }
+pub fn ocaml_ignore<T: Drop>(_v: T) {}
+pub fn flush_all(_unit: ()) {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+}
+pub fn unix_stderr() -> Fd { p3_unix_stderr() }
+pub fn unix_environment(_unit: ()) -> Vec<String> {
+    std::env::vars().map(|(k, v)| format!("{}={}", k, v)).collect()
+}
+pub fn unix_chdir(path: String) {
+    if let Err(e) = std::env::set_current_dir(&path) {
+        panic!("Unix_error: chdir {}: {}", path, e);
+    }
+}
+pub fn frexp(x: f64) -> (f64, i64) {
+    if x == 0.0 || !x.is_finite() { return (x, 0); }
+    let bits = x.to_bits();
+    let exp = ((bits >> 52) & 0x7ff) as i64;
+    if exp == 0 {
+        let (m, e) = frexp(x * 18446744073709551616.0);
+        return (m, e - 64);
+    }
+    let mantissa = f64::from_bits((bits & !(0x7ffu64 << 52)) | (1022u64 << 52));
+    (mantissa, exp - 1022)
+}
+pub fn array_exists<T: Clone + Drop, F: Fn(T) -> bool + Drop>(f: F, a: Vec<T>) -> bool {
+    a.iter().any(|x| f(x.clone()))
+}
+pub fn bytes_set_int32_le(b: &BytesT, i: i64, v: i64) {
+    let mut buf = b.borrow_mut();
+    for k in 0..4 {
+        buf[(i + k) as usize] = ((v >> (8 * k)) & 0xFF) as u8;
+    }
+}
+pub fn bytes_get_int32_le(b: BytesT, i: i64) -> i64 {
+    let buf = b.borrow();
+    let mut v: i64 = 0;
+    for k in 0..4 {
+        v |= (buf[(i + k) as usize] as i64) << (8 * k);
+    }
+    if v >= 2147483648 { v - 4294967296 } else { v }
+}
+pub const UNIX_EPERM: UnixErrorCode = UnixErrorCode::EPERM;
+pub const UNIX_ENOENT: UnixErrorCode = UnixErrorCode::ENOENT;
+pub const UNIX_ESRCH: UnixErrorCode = UnixErrorCode::ESRCH;
+pub const UNIX_EINTR: UnixErrorCode = UnixErrorCode::EINTR;
+pub const UNIX_EIO: UnixErrorCode = UnixErrorCode::EIO;
+pub const UNIX_ENOEXEC: UnixErrorCode = UnixErrorCode::ENOEXEC;
+pub const UNIX_EBADF: UnixErrorCode = UnixErrorCode::EBADF;
+pub const UNIX_EACCES: UnixErrorCode = UnixErrorCode::EACCES;
+pub const UNIX_EINVAL: UnixErrorCode = UnixErrorCode::EINVAL;
+#[derive(Clone, Debug, Drop)]
+pub enum SysSignal {
+    Signal_default,
+    Signal_ignore,
+    Signal_handle,
+}
+pub fn sys_Signal_handle<F: Drop>(_handler: F) -> SysSignal {
+    // TODO-RS: handler identity dropped until signal C-shim lands;
+    // sys_set_signal itself is loud, so nothing silently succeeds.
+    SysSignal::Signal_handle
+}
+pub fn sys_set_signal(_sig: i64, _behavior: SysSignal) {
+    panic!("TODO-RS: Sys.set_signal unmapped (signal face, C shim)");
+}
+pub fn unix_fork(_unit: ()) -> i64 {
+    panic!("TODO-RS: Unix.fork unmapped (process face, C shim)");
+}
+pub fn unix_execve(_path: String, _argv: Vec<String>, _envp: Vec<String>) -> ! {
+    panic!("TODO-RS: Unix.execve unmapped (process face, C shim)");
+}
+pub fn unix_pipe(_unit: ()) -> (Fd, Fd) {
+    panic!("TODO-RS: Unix.pipe unmapped (process face, C shim)");
+}
+pub fn unix_dup2(_src: Fd, _dst: Fd) {
+    panic!("TODO-RS: Unix.dup2 unmapped (process face, C shim)");
+}
+pub fn unix_set_close_on_exec(_fd: Fd) {
+    panic!("TODO-RS: Unix.set_close_on_exec unmapped (process face, C shim)");
+}
+pub fn unix_setsid(_unit: ()) -> i64 {
+    panic!("TODO-RS: Unix.setsid unmapped (process face, C shim)");
+}
+pub fn unix_kill(_pid: i64, _sig: i64) {
+    panic!("TODO-RS: Unix.kill unmapped (process face, C shim)");
+}
+pub fn raw_of_fd(_fd: Fd) -> i64 {
+    panic!("TODO-RS: File-shaped Fd -> raw fd number (Obj.magic face, BEAR)");
+}
+
+// ---- batch 12: missing-name family 3 (unix file face) ----
+pub const UNIX_SEEK_SET: i64 = 0;
+pub const UNIX_SEEK_CUR: i64 = 1;
+pub const UNIX_SEEK_END: i64 = 2;
+pub const UNIX_F_ULOCK: i64 = 0;
+pub const UNIX_F_LOCK: i64 = 1;
+pub const UNIX_F_TLOCK: i64 = 2;
+pub const UNIX_F_TEST: i64 = 3;
+pub const UNIX_F_RLOCK: i64 = 4;
+pub const UNIX_F_TRLOCK: i64 = 5;
+pub fn unix_lseek(fd: Fd, offset: i64, whence: i64) -> i64 {
+    use std::io::{Seek, SeekFrom};
+    let pos = match whence {
+        0 => SeekFrom::Start(offset as u64),
+        1 => SeekFrom::Current(offset),
+        2 => SeekFrom::End(offset),
+        _ => panic!("Invalid_argument: lseek whence"),
+    };
+    match fd.borrow_mut().seek(pos) {
+        Ok(n) => n as i64,
+        Err(e) => panic!("Unix_error: lseek: {}", e),
+    }
+}
+pub fn unix_dup(fd: Fd) -> Fd {
+    match fd.borrow().try_clone() {
+        Ok(f) => Rc::new(RefCell::new(f)),
+        Err(e) => panic!("Unix_error: dup: {}", e),
+    }
+}
+pub fn unix_fsync(fd: Fd) {
+    if let Err(e) = fd.borrow().sync_all() {
+        panic!("Unix_error: fsync: {}", e);
+    }
+}
+pub fn unix_truncate(path: String, len: i64) {
+    let r = std::fs::OpenOptions::new().write(true).open(&path)
+        .and_then(|f| f.set_len(len as u64));
+    if let Err(e) = r {
+        panic!("Unix_error: truncate {}: {}", path, e);
+    }
+}
+pub fn unix_isatty(fd: Fd) -> bool {
+    use std::io::IsTerminal;
+    fd.borrow().is_terminal()
+}
+pub fn unix_getlogin(_unit: ()) -> String {
+    match std::env::var("USER") {
+        Ok(u) if !u.is_empty() => u,
+        _ => panic!("Unix_error: getlogin: no USER"),
+    }
+}
+pub fn open_in(path: String) -> InChannel { open_in_bin(path) }
+pub fn util_starts_with(s: String, prefix: String) -> bool {
+    s.starts_with(&prefix)
+}
+pub fn util_split_on_char(c: char, s: String) -> Vec<String> {
+    string_split_on_char(c, &s)
+}
+pub fn string_map<F: Fn(char) -> char + Drop>(f: F, s: String) -> String {
+    s.chars().map(|c| f(c)).collect()
+}
+pub fn queue_pop<T: Drop>(q: &QueueT<T>) -> T {
+    match q.borrow_mut().pop_front() {
+        Some(v) => v,
+        None => panic!("Queue.Empty"),
+    }
+}
+pub fn buffer_add_subbytes(b: &BufferT, bytes: BytesT, off: i64, len: i64) {
+    buffer_add_string(b, &bytes_sub_string(&bytes, off, len));
+}
+pub fn unix_umask(_mask: i64) -> i64 {
+    panic!("TODO-RS: Unix.umask unmapped (process face, C shim)");
+}
+pub fn unix_waitpid(_flags: Vec<i64>, _pid: i64) -> (i64, UnixProcessStatus) {
+    panic!("TODO-RS: Unix.waitpid unmapped (process face, C shim)");
+}
+pub fn unix_lockf(_fd: Fd, _cmd: i64, _len: i64) {
+    panic!("TODO-RS: Unix.lockf unmapped (process face, C shim)");
+}
+
+// ---- batch 12: stat/dir family (real std::fs) ----
+pub type UnixFileKind = P3UnixFileKind;
+pub type UnixStat = P3UnixStat;
+fn unix_stat_of(md: std::fs::Metadata) -> P3UnixStat {
+    use std::os::unix::fs::{MetadataExt, FileTypeExt};
+    let ft = md.file_type();
+    let kind = if ft.is_dir() { P3UnixFileKind::S_DIR }
+        else if ft.is_symlink() { P3UnixFileKind::S_LNK }
+        else if ft.is_fifo() { P3UnixFileKind::S_FIFO }
+        else if ft.is_socket() { P3UnixFileKind::S_SOCK }
+        else if ft.is_block_device() { P3UnixFileKind::S_BLK }
+        else if ft.is_char_device() { P3UnixFileKind::S_CHR }
+        else { P3UnixFileKind::S_REG };
+    P3UnixStat {
+        st_kind: kind,
+        st_size: md.len() as i64,
+        st_perm: (md.mode() & 0o7777) as i64,
+        st_uid: md.uid() as i64,
+        st_gid: md.gid() as i64,
+        st_ino: md.ino() as i64,
+        st_nlink: md.nlink() as i64,
+        st_dev: md.dev() as i64,
+        st_atime: md.atime() as f64,
+        st_mtime: md.mtime() as f64,
+        st_ctime: md.ctime() as f64,
+    }
+}
+pub fn unix_lstat(path: String) -> P3UnixStat {
+    match std::fs::symlink_metadata(&path) {
+        Ok(md) => unix_stat_of(md),
+        Err(e) => panic!("Unix_error: lstat {}: {}", path, e),
+    }
+}
+pub fn unix_stat(path: String) -> P3UnixStat {
+    match std::fs::metadata(&path) {
+        Ok(md) => unix_stat_of(md),
+        Err(e) => panic!("Unix_error: stat {}: {}", path, e),
+    }
+}
+pub type UnixDirHandle = Rc<RefCell<Vec<String>>>;
+pub fn unix_opendir(path: String) -> UnixDirHandle {
+    match std::fs::read_dir(&path) {
+        Ok(rd) => {
+            let mut names = vec![".".to_string(), "..".to_string()];
+            for e in rd {
+                if let Ok(e) = e {
+                    names.push(e.file_name().to_string_lossy().to_string());
+                }
+            }
+            Rc::new(RefCell::new(names))
+        }
+        Err(e) => panic!("Unix_error: opendir {}: {}", path, e),
+    }
+}
+pub fn unix_readdir(dh: UnixDirHandle) -> String {
+    let mut names = dh.borrow_mut();
+    if names.is_empty() {
+        panic!("End_of_file");
+    }
+    names.remove(0)
+}
+pub fn unix_closedir(_dh: UnixDirHandle) {}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum UnixAccess { F_OK, R_OK, W_OK, X_OK }
+pub const UNIX_F_OK: UnixAccess = UnixAccess::F_OK;
+pub fn unix_access(path: String, _mode: Vec<UnixAccess>) {
+    if !std::path::Path::new(&path).exists() {
+        panic!("Unix_error: access {}: ENOENT", path);
+    }
+}
+pub fn unix_realpath(path: String) -> String {
+    match std::fs::canonicalize(&path) {
+        Ok(p) => p.to_string_lossy().to_string(),
+        Err(e) => panic!("Unix_error: realpath {}: {}", path, e),
+    }
+}
+pub fn unix_readlink(path: String) -> String {
+    match std::fs::read_link(&path) {
+        Ok(p) => p.to_string_lossy().to_string(),
+        Err(e) => panic!("Unix_error: readlink {}: {}", path, e),
+    }
+}
+pub fn unix_unlink(path: String) {
+    if let Err(e) = std::fs::remove_file(&path) {
+        panic!("Unix_error: unlink {}: {}", path, e);
+    }
+}
+
+// ---- batch 12: filename / fs mutation family ----
+pub fn filename_concat(a: String, b: String) -> String {
+    if a.is_empty() || a.ends_with('/') {
+        format!("{}{}", a, b)
+    } else {
+        format!("{}/{}", a, b)
+    }
+}
+pub fn unix_mkdir(path: String, _perm: i64) {
+    if let Err(e) = std::fs::create_dir(&path) {
+        panic!("Unix_error: mkdir {}: {}", path, e);
+    }
+}
+pub fn unix_rmdir(path: String) {
+    if let Err(e) = std::fs::remove_dir(&path) {
+        panic!("Unix_error: rmdir {}: {}", path, e);
+    }
+}
+pub fn unix_rename(from: String, to: String) {
+    if let Err(e) = std::fs::rename(&from, &to) {
+        panic!("Unix_error: rename {} {}: {}", from, to, e);
+    }
+}
+pub fn unix_link(from: String, to: String) {
+    if let Err(e) = std::fs::hard_link(&from, &to) {
+        panic!("Unix_error: link {} {}: {}", from, to, e);
+    }
+}
+pub fn unix_symlink(target: String, link: String) {
+    if let Err(e) = std::os::unix::fs::symlink(&target, &link) {
+        panic!("Unix_error: symlink {} {}: {}", target, link, e);
+    }
+}
+pub fn unix_chmod(path: String, mode: i64) {
+    use std::os::unix::fs::PermissionsExt;
+    let r = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode as u32));
+    if let Err(e) = r {
+        panic!("Unix_error: chmod {}: {}", path, e);
+    }
+}
+pub fn unix_utimes(_path: String, _accessed: f64, _modified: f64) {
+    panic!("TODO-RS: Unix.utimes unmapped (no std filetime setter)");
+}
+pub fn unix_chown(_path: String, _uid: i64, _gid: i64) {
+    panic!("TODO-RS: Unix.chown unmapped (process face, C shim)");
+}
+pub fn unix_fchown(_fd: Fd, _uid: i64, _gid: i64) {
+    panic!("TODO-RS: Unix.fchown unmapped (process face, C shim)");
+}
+pub fn unix_chroot(_path: String) {
+    panic!("TODO-RS: Unix.chroot unmapped (process face, C shim)");
+}
+pub fn unix_mkfifo(_path: String, _mode: i64) {
+    panic!("TODO-RS: Unix.mkfifo unmapped (process face, C shim)");
+}
+
+// ---- batch 12: socket constants/types + uid/gid ----
+pub type UnixDomain = UnixVariant;
+pub type UnixSocketType = UnixVariant;
+pub const UNIX_PF_UNIX: UnixVariant = UnixVariant::PF_UNIX;
+pub const UNIX_SOCK_STREAM: UnixVariant = UnixVariant::SOCK_STREAM;
+pub fn unix_ADDR_UNIX(path: String) -> UnixSockaddr {
+    UnixSockaddr { sa_family: 1, sa_addr: path, sa_port: 0 }
+}
+impl UnixSockaddr {
+    pub fn ADDR_UNIX(path: String) -> UnixSockaddr {
+        UnixSockaddr { sa_family: 1, sa_addr: path, sa_port: 0 }
+    }
+}
+pub fn unix_socketpair(_domain: UnixVariant, _ty: UnixVariant, _proto: i64) -> (Fd, Fd) {
+    panic!("TODO-RS: Unix.socketpair unmapped (socket face, BEAR)");
+}
+pub fn unix_getsockname(_fd: Fd) -> UnixSockaddr {
+    panic!("TODO-RS: Unix.getsockname unmapped (socket face, BEAR)");
+}
+pub fn unix_getpeername(_fd: Fd) -> UnixSockaddr {
+    panic!("TODO-RS: Unix.getpeername unmapped (socket face, BEAR)");
+}
+pub fn unix_sendto(_fd: Fd, _buf: BytesT, _off: i64, _len: i64, _flags: Vec<UnixMsgFlag>, _addr: UnixSockaddr) -> i64 {
+    panic!("TODO-RS: Unix.sendto unmapped (socket face, BEAR)");
+}
+pub fn unix_recvfrom(_fd: Fd, _buf: BytesT, _off: i64, _len: i64, _flags: Vec<UnixMsgFlag>) -> (i64, UnixSockaddr) {
+    panic!("TODO-RS: Unix.recvfrom unmapped (socket face, BEAR)");
+}
+fn proc_status_id(key: &str) -> i64 {
+    if let Ok(s) = std::fs::read_to_string("/proc/self/status") {
+        for line in s.lines() {
+            if let Some(rest) = line.strip_prefix(key) {
+                if let Some(first) = rest.split_whitespace().next() {
+                    if let Ok(n) = first.parse::<i64>() {
+                        return n;
+                    }
+                }
+            }
+        }
+    }
+    panic!("Unix_error: /proc/self/status {} unavailable", key);
+}
+pub fn unix_getuid() -> i64 { proc_status_id("Uid:") }
+pub fn unix_getgid() -> i64 { proc_status_id("Gid:") }
+pub fn unix_getppid() -> i64 { proc_status_id("PPid:") }
