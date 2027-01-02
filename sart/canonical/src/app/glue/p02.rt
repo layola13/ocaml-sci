@@ -760,6 +760,12 @@ pub fn split_options(args: &Vec<String>) -> (Vec<String>, Vec<String>, Vec<Strin
         if a == "--constpool=0" || a == "--no-constpool" {
             flags.push(String::from(sa_base::__INTERN_2214)); i += 1; continue;
         }
+        if a == "--provider" || a == "--provider=1" {
+            flags.push(String::from("provider")); i += 1; continue;
+        }
+        if a == "--provider=0" || a == "--no-provider" {
+            flags.push(String::from("no-provider")); i += 1; continue;
+        }
         if a == "--weak-state" || a == "--weak-state=1" {
             flags.push(String::from("weak-state")); i += 1; continue;
         }

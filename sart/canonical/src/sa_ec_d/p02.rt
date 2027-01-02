@@ -1411,8 +1411,20 @@ fn ec_chunk_defs(chunk: &str) -> Vec<String> {
 // first '=', sa_ token present) become weak so every
 // TU's state table merges to one process instance;
 // static functions stay per-TU.
+// seg45: emit via guarded SA_WEAK_STATE macro
+// (definition prepended here, weak mode only, so
+// default C stays byte-identical); raw attribute
+// broke MSVC/non-GNU cc outright.
 pub fn ec_weak_state_text(text: &str) -> String {
-    let mut out = String::new();
+    let mut out = String::from(
+        "/* weak-state: state vars merge across TUs on \
+         GNU/clang; non-GNU degrades to static and \
+         per-TU state fragmentation returns */\n\
+         #if defined(__GNUC__) || defined(__clang__)\n\
+         #define SA_WEAK_STATE __attribute__((weak))\n\
+         #else\n\
+         #define SA_WEAK_STATE static\n\
+         #endif\n");
     let mut rest = text;
     while !rest.is_empty() {
         let (line, tail) = match rest.find('\n') {
@@ -1430,7 +1442,7 @@ pub fn ec_weak_state_text(text: &str) -> String {
             }
         }
         if weak {
-            out.push_str("__attribute__((weak)) ");
+            out.push_str("SA_WEAK_STATE ");
             out.push_str(&line[7..]);
         } else {
             out.push_str(line);
