@@ -126,10 +126,120 @@ for+match break、loop+match break 值、while match 条件等）在合并
    响亮拒；缺必需/多余/签名不一致/dyn/bound/关联类型响亮拒。
 
 
+批6 fam-corpus（2027-01-03，真实语料第一墙）：语料 =
+RattleDemos 101 个 .sla（剥 `@rattle_compat;` 头后即 rt 本体）
++ bob-ref 小 .rt 11 个（≤350 行，未跑全量 bob）。逐个喂
+transpile 分类第一墙：demos OK 7、BorrowUnsupported 14、
+VecElemTypeUnsupported 11、EnumUnknown(std::) 6、Attribute/
+Expected/TraitGeneric/Float/Path 各 5、Item/Generic 各 4、
+Macro 3、ImplTrait/Use/Method/TypeAlias 各 2、其余 1×19；
+bob 小文件 Float 6、BadChar($) 3、CharOrLifetime 1、
+Array 1。挑最高频可安全吃两墙：
+
+1. Vec<T> 标量元素（11/101，真实形 Vec<i32>/Vec<u8>/
+   Vec<u64>/Vec::<u8>::new()）：本原型所有标量类型同为一
+   i64 字（TYPES），元素类型与标量绑定/Option<T> payload
+   槽一样擦除，无显式 `as` 之外的宽度截断（与标量口径
+   一致，如实登记）；聚合/String/payload 元素
+   （Vec<[u32;3]>、Vec<String>）仍 VecElemTypeUnsupported。
+2. let-pattern 家族（真实形 06 if let Some(v)=o 尾表达式、
+   07 let Some(v)=o else {return 0}、08 while let
+   Some(x)=v.pop()、50/77 if let 语句形）：token 级
+   desugar 到既有 match 机制（payload 绑定/break 标志/arm
+   尾值均已真 SA 验），scrutinee 求值次数与 match 一致
+   （while-let 每轮一次）；else-if 链、嵌套、let-else
+   mut/无绑定/Ok 形同吃。let-chain（&&/||）、if/match/
+   loop/block scrutinee、多绑定/struct let-else 模式、
+   else 块不以 return/break/continue 起头、无 else 的
+   refutable let：响亮命名拒（LetChainUnsupported/
+   LetPatternScrutineeUnsupported/LetElsePatternUnsupported/
+   LetElseDivergingUnsupported/LetPatternUnsupported）。
+
+吃后 demos 整文件 transpile OK 7→11（03/06/07/08 新增，
+且四文件原文真 SA check/run 均 42）；其余文件推进到下一墙
+（MethodUnsupported 2→7：get_mut/iter/try_reserve_exact 等，
+登记 REJECTS.md）。bob 小文件第一墙不变（float/$ 宏在前）。
+批6 fam-borrow（2027-01-03，安全借用子集，真 SA 验）：
+
+1. &T 标量参数只读（值槽拷贝）、&P 参数字段读（字段槽拷贝）、
+   *r 读、r.field 读、r.m() &self 方法；临时 shared 借用
+   &42/&(x+1)/&f()/&P{..}；&mut→& 强制转换（参数/标注）。
+2. &mut T/&mut P 参数与 &mut self 方法真 ptr 形：caller
+   stack_alloc buffer、store place、传 ptr、call 后 load 写回
+   place；callee *r/self.field 写直接 store ptr，故所有返回
+   路径（含 ? 早返回）写都保留。转发 &mut 参数/&mut self
+   直接传 ptr，嵌套 &mut 方法后 reload 缓存字段。inherent/
+   trait/限定 P::m(&mut p)/S::m(&mut p) 全形；闭包 &mut 参数、
+   泛型 &mut T 参数同形。&mut p.x/&mut self.x 字段借用。
+3. let r = &x/&mut x/&p/&mut p/&p.field 直达别名（无拷贝，
+   *r 见 place 当前值）；let s = r shared 拷贝、&mut move
+   （moved-from 使用拒）；let s = &mut *r 同 move；&*r shared
+   重借仅 shared 源；let q = *r struct 拷贝；let mut r 重绑定。
+4. 词法借用登记（root place + 作用域身份判活）：活 &mut 借用
+   期间同 root 再借/读/赋值、活 shared 期间 &mut 借、call 内
+   重叠借用（&x+&mut x、双 &mut x）、&mut 参数后同 call 再读
+   该 root，一律 BorrowAliasUnsupported（method receiver 两
+   阶段读豁免：p.add(p.x)、f(x, &mut x) 放行）。顺序重借须
+   用内层块（if/while/match 臂块）结束前一借用——词法子集
+   限制，非 NLL。
+5. 逃逸/引用返回（&mut 返回冻结口径不破）/存容器/生命周期
+   标注/双重可变别名一律响亮命名拒绝（见 REJECTS.md 批6）。
+   &str 保持批5 扁平拷贝例外（不登记借用）；&mut String 仍拒。
+   void fn/闭包块体补 fallthrough return（&mut self 写字段的
+   自然 void 形）。
+批6 fam-cont-a（2027-01-03，容器甲）：
+
+- HashMap<i64, i64> 扁平定长 cap16：49 槽（len+16×occ/key/val，
+  线性扫描、无哈希，迭代为 slot 序而非 Rust 哈希序）。
+  HashMap::new/with_capacity/default（含
+  std::collections:: 路径、turbofish、use 分组导入）、
+  insert→Option 旧值/get(&k|k)→Option 拷贝/contains_key/
+  remove→Option/len/is_empty/capacity/clear、索引读 m[k]
+  （缺键除零陷阱 panic，不静默默认；索引写响亮拒，用 insert）、
+  for (k, v) in m / &m / m.iter()（快照拷贝，源仍可用）。
+  let/copy/assign/参数 49 槽按值、返回扁平（仅 plain free fn，
+  同 Vec 口径）。满 cap 时更新已有键成功；第 17 个不同键
+  insert 在改动前除零陷阱，绝不静默丢弃；with_capacity>16
+  陷阱不扩容。
+- HashSet<i64> 同布局（val 槽恒 0）：insert/contains/remove
+  →bool、len/is_empty/capacity/clear、for x in s / &s /
+  s.iter()（快照）；超 cap insert 陷阱。
+- 非 i64 键/值/元素分别 HashMapKeyTypeUnsupported /
+  HashMapValueTypeUnsupported / HashSetElemTypeUnsupported
+  拒名；字段/const/捕获/get_mut/entry/keys/values/
+  impl·generic·closure·main 返回响亮拒。get 返回 Option<i64>
+  拷贝而非借用，无 Drop/所有权建模（同全转写器口径）。
+批6 fam-cont-b（2027-01-03，容器乙：切片/迭代器链）：
+
+1. `&[i64]` 切片只读：与 Vec 同 17 槽扁平（len+cap16 元素）。
+   参数（自由/impl/trait/泛型 fn）、let（标注或由切片形推断）、
+   赋值重绑、实参；来源 &vec/&array/&slice/&[字面量]/&vec![..]/
+   v.as_slice()/a.as_slice()/切片变量拷贝，及子切片
+   &v[lo..hi]/&v[lo..]/&v[..hi]/&v[..]/&v[..=hi]（边界只求值
+   一次，越界除零陷阱）。读面 len/is_empty/contains、下标读
+   （const/变量，越界陷阱）、for x in s/&v/v.iter()。
+   **快照语义明说**：切片是借用点拍的扁平拷贝，源 Vec/数组
+   后续 push/写不被切片看见，无回写；push/pop/clear/capacity/
+   下标写一律 SliceMutateUnsupported/SliceMethodUnsupported
+   （let mut 切片也只许重绑）。切片返回、&mut [i64]、字段/
+   const/捕获/闭包参数、非 i64 元素、裸 [i64] 响亮拒。
+2. 迭代器链：Vec/切片/数组变量（及 Vec/数组返回调用临时量、
+   vec![..]/[..]/&[..] 临时量）`.iter()`/`.into_iter()` 后任意
+   多个 `.map(闭包)`/`.filter(闭包)`，以 `.sum()`/`.count()`
+   收尾，作标量表达式（let/赋值/return/尾/实参/条件/短路 rhs/
+   match 臂）。**快照语义明说**：len+元素先拷贝、闭包捕获在链
+   起始拷贝，元素按值传给闭包（写 |x| x+1；|&x|/|&&x| 为同义
+   糖，*x 解引用仍拒）；into_iter 不消费源。collect/fold/
+   for_each/next/enumerate/zip/rev 等终端、裸 .iter() 值、
+   无终端 map/filter、range/字符串链响亮拒 IteratorUnsupported
+   （range 链 RangeUnsupported）。
+3. 嵌套容器本批不吃：Vec<Vec<i64>>/Vec<struct>/Option<Vec<i64>>/
+   Vec<Option<i64>> 响亮拒并登记 REJECTS.md。
+
 ## 响亮拒绝
 
 其余一切响亮命名拒绝（带行号，exit 2），不静默丢弃/近似。
-登记见 REJECTS.md。借用/所有权、Drop、异常、cap、defcache sa3 本身不吃，由本转写器后续批次吃或在此响亮拒。
+登记见 REJECTS.md。所有权/Drop、异常、cap、defcache sa3 本身不吃，由本转写器后续批次吃或在此响亮拒（借用安全子集批6 已吃，残余借用形见 REJECTS.md）。
 
 ## 复跑
 
@@ -144,6 +254,14 @@ python3 tools/rt2sa3/rt2sa3.py in.rt > out.sa3
 
 2027-01-02 小猫复跑记录：批1 sa3 probe 50/50、rt2sa3 probe
 15/15；批2 合并探针 73/73、批3 合并探针 100/100、批4 合并探针
-149/149、批5 合并探针 376/376（真 SA check/run，含批1–4 回归）。SA 口径为本地 OCaml
+149/149、批5 合并探针 376/376、批6 fam-borrow 合并探针
+433/433（新增 57 并翻转 5 个旧借用拒绝探针为 run）、批6
+fam-cont-a 合并探针 416/416（新增 40）、批6 fam-cont-b 合并
+探针 440/440（新增 64）；批6 四族合并探针 559/559
+（真 SA check/run，含批1–5 回归）。SA 口径为本地 OCaml
 sa-baseline-ffd5d860（非 BEAR sart sa-cold，全链等价未宣称，
 真实语料 bob/sq 未跑，验收语料与比法待与 BEAR 定）。
+批6 fam-corpus 探针 398/398（真 SA check/run，含批1–5
+回归；新增 22 探针取真实语料行形状，b5-vec-elem-type
+改真实聚合元素形）。SA 口径同上 oc_main.exe，全链等价
+未宣称。

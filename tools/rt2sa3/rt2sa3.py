@@ -164,6 +164,27 @@ copy). Other element types, Vec fields/payloads/captures, method
 chains on a temporary Vec ctor/macro, impl/generic/closure/
 main Vec return: loud.
 
+batch6 fam-cont-a (2027-01-03): HashMap<i64, i64> / HashSet<i64>
+only, flattened to a fixed cap of 16 entries (49 i64 slots:
+base_0=len, per entry occ/key/val triples; a set's val slots stay
+0; no heap, no hashing -- linear scan, iteration in slot order,
+which is NOT Rust hash order). HashMap::new/with_capacity(n)
+(n<0 or n>16 traps)/default; insert (Option old value; updating
+an existing key at cap is fine, a 17th distinct key traps
+div-by-zero before mutating)/get (Option copy, &k or k)/
+contains_key/remove (Option)/len/is_empty/capacity/clear, index
+read m[k] (absent key traps, never a silent default; index write
+loud), for (k, v) in m / &m / m.iter() (snapshot copy).
+HashSet: insert/contains/remove (bool)/len/is_empty/capacity/
+clear, for x in s / &s / s.iter() (snapshot). let/copy/assign/
+param by value (49 slots, no write-back); return via the SAME
+fam-ret agg ABI (kinds ("hashmap", "i64") / ("hashset", "i64"),
+len slot0 in the return word, rest through the hidden out-ptr;
+plain free fn only). Non-i64 key/value/elem, fields, captures,
+get_mut/entry/keys/values, impl/generic/closure/main return:
+loud named rejects. get returns an Option<i64> copy, not a
+borrow; no Drop/ownership modelling, as everywhere here.
+
 batch5 fam-trait (2027-01-02): trait declarations (required
 method signatures, default method bodies), `impl Trait for
 Struct`, static dispatch `p.m()` reusing the impl-methods
@@ -182,11 +203,92 @@ loud named rejects. dyn Trait, generic/supertrait/where/impl
 bounds, associated types/consts, generic traits/methods:
 loud named rejects (no vtables, no bound monomorphisation).
 
+batch6 fam-corpus (2027-01-03, real-corpus first walls:
+RattleDemos 101 files + bob-ref small .rt 11 files; see
+REJECTS.md census): Vec<T> for any scalar T (i32/u8/u64/bool/
+...; corpus first wall 11/101) -- every scalar type is one i64
+word in this prototype (TYPES), so the element type is erased
+exactly like a scalar binding or an Option<T> payload slot,
+with no width truncation beyond an explicit `as` cast;
+aggregate/String/payload elements stay VecElemTypeUnsupported.
+Let-patterns (06/07/08/50 shapes): if let / while let /
+let-else desugar at token level onto the existing match
+machinery (see desugar_let_patterns), scrutinee evaluated
+exactly as often as match evaluates it. Let-chains,
+if/match/loop/block scrutinees, multi-bind/struct let-else
+patterns and non-diverging let-else blocks are loud named
+rejects.
+batch6 fam-borrow (2027-01-03): safe borrow subset, flattened.
+&T scalar param is a value-copy slot (read via *r); &P param is
+field-copy slots (r.field / &self methods); &mut T scalar param
+and &mut P param / &mut self travel as a real ptr: the caller
+stack_allocs a buffer, stores the place, passes the ptr, and
+loads + writes back after the call (callee *r / self.field writes
+store through the ptr immediately, so every return path, `?`
+early return included, keeps them; forwarding a &mut param /
+&mut self passes the ptr through and reloads cached field
+locals after the nested call). let r = &x / &mut x / &p /
+&mut p / &p.field is a direct alias of the place (no copy, *r
+sees the place); let s = r copies a shared ref and moves a
+&mut ref (moved-from use is loud). Borrows are lexically
+registered by root place: a second borrow of a root while a
+&mut borrow of it is live (or a &mut borrow while any borrow
+is live), direct assignment to a borrowed root, and call-arg
+overlap (&x with &mut x, &mut x twice, &mut self receiver with
+a borrow of the same root) are BorrowAliasUnsupported; a
+value read of a root after a &mut arg in the same call is
+likewise loud (method receiver two-phase read excepted).
+Escape is loud: reference return (BorrowReturnUnsupported,
+&str flat copy excepted as before), borrow in a container /
+struct field / payload slot (BorrowContainerUnsupported /
+BorrowFieldUnsupported), closure capture, const/static,
+nested &&, lifetime annotation (lexical
+CharOrLifetimeUnsupported), &mut of an immutable place or a
+temporary, deref-write through a shared ref, ref patterns.
+&str stays the batch5 flat copy (no borrow registration).
+batch6 fam-cont-b (2027-01-03, container B: slice + iterator
+chains): `&[i64]` read-only slice, flattened to the same 17
+slots as Vec<i64> (len + cap-16 elems, kind ("slice", "i64")).
+Param (free/impl/trait/generic fn), let (annotated or inferred
+from a slice form), assign/rebind, and argument positions;
+sources are &vec / &array / &slice / &[lit] / &vec![..] /
+v.as_slice() / a.as_slice() / a slice var copy, plus subslices
+&v[lo..hi] / &v[lo..] / &v[..hi] / &v[..] (bounds evaluated
+once, out-of-range traps div-by-zero before any copy). Read
+surface: len/is_empty/contains, index read (const + variable,
+OOB traps), for x in s / &v / v.iter(), and the iterator chains
+below. SNAPSHOT semantics, stated plainly: a slice is a flat
+COPY taken at the borrow point -- later push/write on the
+source Vec/array is NOT seen through the slice, and there is
+no write-back (push/pop/clear/capacity/index-write on a slice
+are SliceMutateUnsupported/SliceMethodUnsupported, even on a
+`let mut` slice binding; mut only allows rebinding). Slice
+return, &mut [i64], slice fields/consts/captures/closure
+params, non-i64 elements, bare [i64]: loud.
+Iterator chains on a Vec/slice/array var (or Vec/array-return
+call temp): `.iter()` / `.into_iter()` then any number of
+`.map(closure)` / `.filter(closure)` then `.sum()` / `.count()`
+as a scalar expression (let/assign/return/tail/arg/cond/...).
+SNAPSHOT semantics: len+elems are copied before the loop and
+closure captures are copied at chain start, so source mutation
+during the chain (only reachable via a called fn's own state,
+captures are by-copy) cannot change the iteration; the element
+is passed to map/filter closures BY VALUE (write |x| x + 1;
+|&x| / |&&x| patterns are accepted sugar for the same copy,
+`*x` deref stays loud). into_iter does NOT consume the source
+here (it stays usable, like `for x in v`). Terminals other
+than sum/count (collect/fold/for_each/next/enumerate/zip/rev/
+...), a bare .iter() value, map/filter without a terminal,
+and chains on ranges/strings/temporaries: loud
+IteratorUnsupported. Nested containers (Vec<Vec<i64>>,
+Vec<struct>, Option<Vec<i64>>, Vec<Option<i64>>) are NOT
+eaten this batch: loud rejects, registered in REJECTS.md.
+
 Everything else is a LOUD named reject (Rt2Sa3Error, with line),
 never silently dropped or approximated. See REJECTS.md registry:
-borrow/ownership, Drop, exceptions, cap, defcache, monomorphisation
-are NOT eaten by sa3; this transpiler either lowers them in later
-batches or rejects them loudly here.
+ownership/Drop, exceptions, cap, defcache are NOT eaten by
+sa3; this transpiler either lowers them in later batches or
+rejects them loudly here.
 """
 import re, sys
 
@@ -232,6 +334,15 @@ STR_SLOTS = STR_CAP + 1
 # batch5 fam-vec: Vec<i64> fixed-cap flatten, len + elems
 VEC_CAP = 16
 VEC_SLOTS = VEC_CAP + 1
+# batch6 fam-borrow: reference kinds from ty() / param sigs.
+# ("ref", sa3ty) &T scalar, ("refmut", sa3ty) &mut T scalar,
+# ("refstruct", name) &P, ("refmutstruct", name) &mut P.
+REF_KINDS = ("ref", "refmut", "refstruct", "refmutstruct")
+# batch6 fam-cont-a: HashMap<i64, i64> / HashSet<i64> fixed-cap
+# flatten, len + 16 occ/key/val triples (set val slots unused)
+CONT_CAP = 16
+CONT_SLOTS = 1 + 3 * CONT_CAP
+CONT_PREFIX = {"hashmap": "HashMap", "hashset": "HashSet"}
 
 def lex(src):
     toks, i, line = [], 0, 1
@@ -397,6 +508,319 @@ def lex(src):
     toks.append(("EOF", "", line))
     return toks
 
+# ---------- batch6 fam-corpus: let-patterns (real corpus shapes
+# RattleDemos 06 if let Some(v)=o / 07 let Some(v)=o else
+# {return 0} / 08 while let Some(x)=v.pop() / 50+103 if let
+# statement form). Token-level desugar onto the existing match
+# machinery (payload binds, break flag, arm tail values all
+# already true-SA verified), so no new lowering semantics:
+#   if let P = e { A } else { B }  -> match e { P => { A } _ => { B } }
+#   if let P = e { A }             -> match e { P => { A } _ => {} }
+#   else if ...                    -> _ => if ... (arm expr)
+#   while let P = e { A }          -> loop { match e { P => { A }
+#                                                      _ => break } }
+#   let Some(v) = e else { return .. };
+#       -> let v = match e { Some(v) => v, _ => { return .. } };
+#   let <no-bind P> = e else { .. }; -> match e { P => {} _ => {..} };
+# Scrutinee is evaluated exactly as often as match evaluates it
+# (once per if-let / let-else, once per while-let iteration).
+# Let-chains (&& / || after the scrutinee), if/match/loop/block
+# scrutinees, multi-bind / struct let-else patterns and a
+# non-diverging let-else block are loud named rejects, never
+# guessed. A refutable `let P = e;` with no else is likewise
+# named (LetPatternUnsupported), not a bare parse Expected.
+_LET_PAT_OPEN = {"(": ")", "[": "]", "{": "}"}
+
+def _lp_match(toks, i):
+    """Index of the bracket closing toks[i], or None."""
+    stack = [_LET_PAT_OPEN[toks[i][0]]]
+    j = i + 1
+    while j < len(toks):
+        k = toks[j][0]
+        if k in _LET_PAT_OPEN:
+            stack.append(_LET_PAT_OPEN[k])
+        elif k in (")", "]", "}"):
+            if k != stack[-1]:
+                return None
+            stack.pop()
+            if not stack:
+                return j
+        elif k == "EOF":
+            return None
+        j += 1
+    return None
+
+def _lp_scan(toks, i, targets):
+    """First index >= i at bracket depth 0 whose kind is in
+    targets, jumping matched bracket groups; None at ; / EOF /
+    an unmatched closer. A `{` group is jumped only when `{`
+    itself is not a target (pattern struct braces vs the
+    then-block brace)."""
+    j = i
+    while j < len(toks):
+        k = toks[j][0]
+        if k in targets:
+            return j
+        if k in (";", "EOF", ")", "]", "}"):
+            return None
+        if k in _LET_PAT_OPEN:
+            end = _lp_match(toks, j)
+            if end is None:
+                return None
+            j = end + 1
+            continue
+        j += 1
+    return None
+
+def _lp_scrutinee(toks, i, line):
+    """Scrutinee tokens from i up to the then/else brace.
+    Returns (scrut_toks, brace_index)."""
+    if toks[i][0] == "{" or (toks[i][0] == "ID" and
+            toks[i][1] in ("if", "match", "loop", "while", "for")):
+        raise Rt2Sa3Error("LetPatternScrutineeUnsupported", line,
+                          toks[i][1] + " scrutinee")
+    brace = _lp_scan(toks, i, ("{",))
+    if brace is None:
+        raise Rt2Sa3Error("LetPatternUnsupported", line,
+                          "no block after scrutinee")
+    scrut = toks[i:brace]
+    # let-chain: top-level && / || inside the scrutinee span
+    j = 0
+    while j < len(scrut):
+        if scrut[j][0] in ("&&", "||"):
+            raise Rt2Sa3Error("LetChainUnsupported", scrut[j][2],
+                              scrut[j][0])
+        if scrut[j][0] in _LET_PAT_OPEN:
+            end = _lp_match(scrut, j)
+            j = (end + 1) if end is not None else j + 1
+            continue
+        j += 1
+    return scrut, brace
+
+def _lp_if_extent(toks, i):
+    """End index (exclusive) of the if / if-let statement or
+    expression starting at toks[i] == if; None if malformed
+    (the parser then reports it in its own vocabulary)."""
+    j = i + 1
+    if toks[j][0] == "ID" and toks[j][1] == "let":
+        eq = _lp_scan(toks, j + 1, ("=",))
+        if eq is None:
+            return None
+        brace = _lp_scan(toks, eq + 1, ("{",))
+    else:
+        brace = _lp_scan(toks, j, ("{",))
+    if brace is None:
+        return None
+    end = _lp_match(toks, brace)
+    if end is None:
+        return None
+    end += 1
+    if toks[end][0] == "ID" and toks[end][1] == "else":
+        if toks[end + 1][0] == "ID" and toks[end + 1][1] == "if":
+            return _lp_if_extent(toks, end + 1)
+        if toks[end + 1][0] == "{":
+            close = _lp_match(toks, end + 1)
+            return None if close is None else close + 1
+        return None
+    return end
+
+def _lp_block(toks, brace, line):
+    end = _lp_match(toks, brace)
+    if end is None:
+        raise Rt2Sa3Error("LetPatternUnsupported", line,
+                          "unterminated block")
+    return toks[brace:end + 1], end + 1
+
+def _lp_rewrite_if_while(toks, i):
+    """if let / while let at i -> replacement token list, or
+    None when malformed (parser reports it)."""
+    kw, line = toks[i][1], toks[i][2]
+    eq = _lp_scan(toks, i + 2, ("=",))
+    if eq is None:
+        return None
+    pat = toks[i + 2:eq]
+    scrut, brace = _lp_scrutinee(toks, eq + 1, line)
+    body, end = _lp_block(toks, brace, line)
+    def T(kind, val=None):
+        return (kind, val if val is not None else kind, line)
+    match = [T("ID", "match")] + scrut + [T("{"), ] + pat + \
+        [T("=>")] + body
+    if kw == "while":
+        return ([T("ID", "loop"), T("{")] + match +
+                [T("ID", "_"), T("=>"), T("ID", "break"),
+                 T("}"), T("}")], end)
+    if toks[end][0] == "ID" and toks[end][1] == "else":
+        if toks[end + 1][0] == "ID" and toks[end + 1][1] == "if":
+            eend = _lp_if_extent(toks, end + 1)
+            if eend is None:
+                return None
+            return (match + [T("ID", "_"), T("=>")] +
+                    toks[end + 1:eend] + [T("}")], eend)
+        if toks[end + 1][0] == "{":
+            ebody, eend = _lp_block(toks, end + 1, line)
+            return (match + [T("ID", "_"), T("=>")] + ebody +
+                    [T("}")], eend)
+        return None
+    return (match + [T("ID", "_"), T("=>"), T("{"), T("}"),
+                     T("}")], end)
+
+def _lp_rewrite_let_else(toks, i):
+    """Refutable `let P = e else { .. };` at i. Returns
+    (replacement, end) or None when this is not a refutable
+    let at all (plain binding / destructure: parser's own
+    surface). Raises named rejects for refutable shapes this
+    batch does not eat."""
+    line = toks[i][2]
+    t1 = toks[i + 1]
+    refutable = (
+        t1[0] in ("INT", "-") or
+        (t1[0] == "ID" and t1[1] in ("true", "false")) or
+        (t1[0] == "ID" and toks[i + 2][0] in ("(", "{", "::")))
+    if not refutable:
+        # plain / unit-variant binding: only a let-else when a
+        # top-level `else` follows the scrutinee (a plain let
+        # with an if-expression scrutinee is the parser's)
+        if t1[0] == "ID" and toks[i + 2][0] == "=" and \
+                toks[i + 3][1] not in ("if", "match", "loop") and \
+                toks[i + 3][0] not in ("{", "|", "||"):
+            j = i + 3
+            while j < len(toks):
+                k = toks[j][0]
+                if k == "ID" and toks[j][1] == "else":
+                    if t1[1] != "None":
+                        raise Rt2Sa3Error(
+                            "LetElsePatternUnsupported", line,
+                            t1[1] + ": plain binding let-else")
+                    refutable = True
+                    break
+                if k in (";", "EOF", ")", "]", "}"):
+                    break
+                if k in _LET_PAT_OPEN:
+                    end = _lp_match(toks, j)
+                    if end is None:
+                        break
+                    j = end + 1
+                    continue
+                j += 1
+        if not refutable:
+            return None
+    eq = _lp_scan(toks, i + 1, ("=",))
+    if eq is None:
+        return None
+    pat = toks[i + 1:eq]
+    for t in pat:
+        if t[0] == "ID" and t[1] == "ref":
+            raise Rt2Sa3Error("RefUnsupported", t[2], "ref")
+        if t[0] in ("&", "&&"):
+            raise Rt2Sa3Error("BorrowUnsupported", t[2], t[0])
+    # scrutinee up to a top-level `else` (or the closing ;)
+    if toks[eq + 1][0] == "{" or (toks[eq + 1][0] == "ID" and
+            toks[eq + 1][1] in ("if", "match", "loop")):
+        raise Rt2Sa3Error("LetPatternScrutineeUnsupported", line,
+                          toks[eq + 1][1] + " scrutinee")
+    j, else_at = eq + 1, None
+    while j < len(toks):
+        k = toks[j][0]
+        if k == "ID" and toks[j][1] == "else":
+            else_at = j
+            break
+        if k in (";", "EOF", ")", "]", "}"):
+            break
+        if k in _LET_PAT_OPEN:
+            end = _lp_match(toks, j)
+            if end is None:
+                break
+            j = end + 1
+            continue
+        j += 1
+    if else_at is None:
+        raise Rt2Sa3Error("LetPatternUnsupported", line,
+                          "refutable let pattern needs else")
+    scrut = toks[eq + 1:else_at]
+    if toks[else_at + 1][0] != "{":
+        raise Rt2Sa3Error("LetElseUnsupported", line,
+                          "else must be a block")
+    ebody, end = _lp_block(toks, else_at + 1, line)
+    if toks[end][0] == ";":
+        end += 1
+    inner = ebody[1:-1]
+    if inner and inner[-1][0] != ";":
+        # corpus shape `else {return 0}`: the arm-block parser
+        # wants the statement semicolon the source omits
+        ebody = ebody[:-1] + [(";", ";", line)] + ebody[-1:]
+        inner = ebody[1:-1]
+    if not inner or inner[0][0] != "ID" or \
+            inner[0][1] not in ("return", "break", "continue"):
+        raise Rt2Sa3Error(
+            "LetElseDivergingUnsupported", line,
+            "else block must start with return/break/continue")
+    def T(kind, val=None):
+        return (kind, val if val is not None else kind, line)
+    # single payload binding: Some(v) / Ok(mut v) / E::A(v)
+    bind = None
+    vals = [t[1] for t in pat]
+    kinds = [t[0] for t in pat]
+    if kinds[-1] == ")" and "(" in kinds:
+        open_at = kinds.index("(")
+        head, args = pat[:open_at], pat[open_at + 1:-1]
+        if head and all(t[0] == "ID" or t[0] == "::"
+                        for t in head):
+            if len(args) == 1 and args[0][0] == "ID" and \
+                    args[0][1] != "_":
+                bind = (args[0][1], False)
+            elif len(args) == 2 and args[0][1] == "mut" and \
+                    args[1][0] == "ID":
+                bind = (args[1][1], True)
+            elif all(t[1] == "_" or t[0] == "," for t in args):
+                bind = None  # no-bind payload pattern
+            else:
+                raise Rt2Sa3Error(
+                    "LetElsePatternUnsupported", line,
+                    " ".join(vals))
+    elif "{" in kinds or len(pat) > 3:
+        raise Rt2Sa3Error("LetElsePatternUnsupported", line,
+                          " ".join(vals))
+    if bind is not None:
+        name, mut = bind
+        return ([T("ID", "let")] +
+                ([T("ID", "mut")] if mut else []) +
+                [T("ID", name), T("="), T("ID", "match")] + scrut +
+                [T("{")] + pat + [T("=>"), T("ID", name), T(","),
+                 T("ID", "_"), T("=>")] + ebody + [T("}"),
+                 T(";")], end)
+    return ([T("ID", "match")] + scrut + [T("{")] + pat +
+            [T("=>"), T("{"), T("}"), T("ID", "_"), T("=>")] +
+            ebody + [T("}"), T(";")], end)
+
+def desugar_let_patterns(toks):
+    """Rewrite let-patterns onto match, one at a time (inner
+    occurrences survive into the next pass)."""
+    while True:
+        hit = None
+        for i, t in enumerate(toks):
+            if t[0] != "ID":
+                continue
+            if t[1] in ("if", "while") and \
+                    toks[i + 1][0] == "ID" and \
+                    toks[i + 1][1] == "let":
+                hit = _lp_rewrite_if_while(toks, i)
+                if hit is not None:
+                    toks = toks[:i] + hit[0] + toks[hit[1]:]
+                    break
+                # malformed: leave for the parser, keep scanning
+                # past it so a later well-formed one still eats
+                continue
+            if t[1] == "let":
+                hit = _lp_rewrite_let_else(toks, i)
+                if hit is not None:
+                    toks = toks[:i] + hit[0] + toks[hit[1]:]
+                    break
+        else:
+            return toks
+        if hit is None:
+            return toks
+
+
 class Parser:
     def __init__(self, toks):
         self.toks, self.i = toks, 0
@@ -471,10 +895,25 @@ class Parser:
         self.stop_at_bytes = False  # for-iterable .bytes() cut
         self.vecs = {}         # agg base -> cap (VEC_CAP)
         self.vec_builtin = True  # off if file defines Vec itself
+        self.conts = {}        # agg base -> "hashmap"|"hashset"
+        # off per name if the file defines HashMap/HashSet itself
+        self.cont_builtin = {"HashMap": True, "HashSet": True}
+        # batch6 fam-cont-b: slice bases also live in self.vecs
+        # (same 17-slot layout); membership here marks the
+        # binding read-only (no push/pop/index-write/capacity)
+        self.slices = set()    # agg bases that are &[i64]
         # batch5 fam-trait state
         self.traits = {}       # trait -> {methods, order, line}
         self.trait_impls = {}  # (trait, struct) -> {methods, line}
         self.cur_impl_struct = None  # struct of fn_item being parsed
+        # batch6 fam-borrow state
+        self.refs = {}         # marker -> ref binding info dict
+        self.ref_count = 0
+        self.live_borrows = []  # {root, mut, scope, marker}
+        self.binding_mut = {}  # id(scope) -> (scope, {name: mut})
+        self.struct_mut = {}   # emitted struct base -> mut bool
+        self.base_root = {}    # emitted struct base -> root key
+        self.self_ptr = None   # &mut self ptr param name
 
     def peek(self, k=0):
         return self.toks[min(self.i + k, len(self.toks) - 1)]
@@ -526,7 +965,14 @@ class Parser:
             self.rename_cache[name] = cand
         return self.rename_cache[name]
 
-    def declare(self, name, line):
+    def _record_mut(self, name, mut):
+        if mut is not None and self.scopes:
+            scope = self.scopes[-1]
+            entry = self.binding_mut.setdefault(id(scope),
+                                                (scope, {}))
+            entry[1][name] = mut
+
+    def declare(self, name, line, mut=None):
         if name in KEYWORDS:
             raise Rt2Sa3Error("BindingNameReserved", line, name)
         emitted = self.renamed(name) if name in self.variant_of else name
@@ -536,9 +982,10 @@ class Parser:
             self.closure_stack[-1]["locals"].add(emitted)
         if self.binding_kinds:
             self.binding_kinds[-1][name] = "plain"
+        self._record_mut(name, mut)
         return emitted
 
-    def declare_struct(self, name, line, sname):
+    def declare_struct(self, name, line, sname, mut=None):
         # registry filled below once emitted name exists
         # Every struct binding gets a fresh emitted name: rebinding
         # a live stack struct under the same SA register is
@@ -553,6 +1000,12 @@ class Parser:
         self.env_stack[-1][name] = sname
         self.env_stack[-1][emitted] = sname
         self.struct_bases[emitted] = sname
+        self._record_mut(name, mut)
+        if mut is not None:
+            self.struct_mut[emitted] = mut
+        if self.scopes:
+            self.base_root[emitted] = ("bind", self.scopes[-1],
+                                       name)
         return emitted
 
     # ---------- batch3 aggregates: tuple / fixed array flatten
@@ -583,6 +1036,21 @@ class Parser:
             return emitted, "array", self.arrays[emitted]
         return None, None, None
 
+    def check_container_borrow(self, line, what):
+        """Reference stored into a container slot: loud."""
+        t = self.peek()
+        if t[0] in ("&", "&&") and not \
+                self._str_ahead_at(self.i + 1):
+            raise Rt2Sa3Error(
+                "BorrowContainerUnsupported", line,
+                f"{what}: reference stored in a container")
+        if t[0] == "ID" and \
+                self.lookup_ref(t[1])[0] is not None and \
+                self.peek(1)[0] in (",", ")", "]", "}"):
+            raise Rt2Sa3Error(
+                "BorrowContainerUnsupported", line,
+                f"{what}: reference stored in a container")
+
     def agg_elems(self, pre, kind, line):
         """Parse a tuple/array literal at the cursor (let/assign/
         destructure position only); return element expr texts."""
@@ -593,6 +1061,7 @@ class Parser:
             while True:
                 if kind == "array" and self.peek()[0] == "[":
                     raise Rt2Sa3Error("ArrayNestedUnsupported", line)
+                self.check_container_borrow(line, kind)
                 e = self.expr(pre)
                 self.check_scalar(e, line, "aggregate element")
                 if self.ty_of(e) is not None:
@@ -746,6 +1215,11 @@ class Parser:
         return core if core in self.strings else None
 
     def check_scalar(self, text, line, what="value"):
+        if text.strip().strip("()") in self.refs:
+            raise Rt2Sa3Error(
+                "BorrowEscapeUnsupported", line,
+                f"{what}: reference value escapes; "
+                "dereference it or pass it as a borrow")
         if self.is_string_text(text) is not None:
             raise Rt2Sa3Error("StringTypeMismatch", line,
                               f"{what}: string where a scalar "
@@ -1079,10 +1553,16 @@ class Parser:
                     raise Rt2Sa3Error("StructLiteralDuplicateField",
                                       f[2], f[1])
                 if self.accept(":"):
+                    self.check_container_borrow(f[2], ename)
                     v = self.expr(pre)
                 else:
                     self.check_for_scope(f[1], f[2])
                     v = self.lookup_local(f[1]) or f[1]
+                    if v in self.refs:
+                        raise Rt2Sa3Error(
+                            "BorrowContainerUnsupported", f[2],
+                            f"{ename}.{f[1]}: reference "
+                            "stored in a payload")
                 if self.ty_of(v) is not None or \
                         self.agg_kind_of_text(v) is not None:
                     raise Rt2Sa3Error("EnumPayloadTypeUnsupported",
@@ -1103,6 +1583,7 @@ class Parser:
             self.next()
             if self.peek()[0] != ")":
                 while True:
+                    self.check_container_borrow(line, ename)
                     e = self.expr(pre)
                     if self.ty_of(e) is not None or \
                             self.agg_kind_of_text(e) is not None:
@@ -1164,6 +1645,16 @@ class Parser:
                 raise Rt2Sa3Error("PayloadTypeMismatch", line,
                                   f"{what}: Option vs {want_ename}")
             return "Option", self.vec_pop_slots(pre)
+        if self.cont_option_ahead():
+            # m.get/insert/remove is Option<i64> (batch6)
+            if "Option" not in self.builtins:
+                raise Rt2Sa3Error("HashMapMethodUnsupported",
+                                  self.peek()[2],
+                                  "Option builtin shadowed")
+            if want_ename is not None and want_ename != "Option":
+                raise Rt2Sa3Error("PayloadTypeMismatch", line,
+                                  f"{what}: Option vs {want_ename}")
+            return "Option", self.cont_option_slots(pre)
         if self.ctor_ahead() is not None:
             ename, slots = self.parse_payload_ctor(pre)
             if want_ename is not None and ename != want_ename:
@@ -1216,12 +1707,13 @@ class Parser:
             return toks[close_idx + 2][1]
         return None
 
-    def payload_call_lines(self, pre, mangled, ename, hoisted):
+    def payload_call_lines(self, pre, mangled, ename, hoisted,
+                           writebacks=None):
         """Caller side via the fam-ret ABI: emit_call stack_allocs
         the slots[1:] buffer, appends it as hidden trailing arg,
         slot0 is the call's return word. Returns slot texts."""
         return self.emit_call(pre, mangled, hoisted,
-                              ("payload", ename))
+                              ("payload", ename), writebacks)
 
     def bind_payload_slots(self, pre, ename, slots):
         """Bind slot texts to a fresh flattened payload base so
@@ -1384,6 +1876,9 @@ class Parser:
         if self.pop_ahead():
             # v . pop ( ) <terminator>
             return self.toks[self.i + 5][0]
+        if self.cont_option_ahead():
+            # m . get/insert/remove ( args ) <terminator>
+            return self.toks[self._match_bracket(self.i + 3) + 1][0]
         if self.payload_call_ahead() is not None:
             i = self.i
             # walk to the argument '(' (turbofish <..> may sit
@@ -1446,13 +1941,15 @@ class Parser:
     # ---------- batch5 fam-ret: aggregate return flattening
     # Kind = ("struct", name) | ("payload", enum) |
     # ("tuple", n) | ("array", n) | ("string", kind) (fam-string,
-    # 33 slots) | ("vec", "i64") (fam-vec, 17 slots). A value is
+    # 33 slots) | ("vec", "i64") (fam-vec, 17 slots) |
+    # ("hashmap", "i64") | ("hashset", "i64") (fam-cont-a, 49
+    # slots). A value is
     # n scalar slots; slot0 travels in
     # the SA return word, slots[1:] through a hidden out-ptr
     # buffer the caller stack_allocs per call. ONE return ABI
     # for every kind, string and Vec included.
     AGG_KINDS = ("struct", "payload", "tuple", "array", "string",
-                 "vec")
+                 "vec", "hashmap", "hashset", "slice")
 
     def agg_slot_count(self, kind):
         if kind[0] == "struct":
@@ -1461,8 +1958,10 @@ class Parser:
             return self.payload_slots(kind[1])
         if kind[0] == "string":
             return STR_SLOTS
-        if kind[0] == "vec":
+        if kind[0] in ("vec", "slice"):
             return VEC_SLOTS
+        if kind[0] in CONT_PREFIX:
+            return CONT_SLOTS
         return kind[1]
 
     @staticmethod
@@ -1470,7 +1969,13 @@ class Parser:
         if kind is None:
             return "scalar"
         if kind[0] == "vec":
-            return "Vec<i64>"
+            return "Vec<scalar>"
+        if kind[0] == "hashmap":
+            return "HashMap<i64, i64>"
+        if kind[0] == "hashset":
+            return "HashSet<i64>"
+        if kind[0] == "slice":
+            return "&[i64]"
         if kind[0] in ("struct", "payload", "string"):
             return kind[1]
         return f"{kind[0]} {kind[1]}"
@@ -1483,6 +1988,10 @@ class Parser:
             return "StringTypeMismatch"
         if kind[0] == "vec":
             return "VecReturnUnsupported"
+        if kind[0] in CONT_PREFIX:
+            return CONT_PREFIX[kind[0]] + "ReturnUnsupported"
+        if kind[0] == "slice":
+            return "SliceReturnUnsupported"
         return kind[0].capitalize() + "ReturnUnsupported"
 
     def check_agg_kind(self, want, got, line, what):
@@ -1502,7 +2011,19 @@ class Parser:
                 "VecReturnUnsupported"
                 if what in ("return", "tail")
                 else "VecTypeMismatch", line,
-                f"{what}: {self.agg_kind_name(got)} vs Vec<i64>")
+                f"{what}: {self.agg_kind_name(got)} vs "
+                "Vec<scalar>")
+        if want[0] in CONT_PREFIX:
+            raise Rt2Sa3Error(
+                CONT_PREFIX[want[0]] + "ReturnUnsupported"
+                if what in ("return", "tail")
+                else CONT_PREFIX[want[0]] + "TypeMismatch", line,
+                f"{what}: {self.agg_kind_name(got)} vs "
+                f"{self.agg_kind_name(want)}")
+        if want[0] == "slice":
+            raise Rt2Sa3Error(
+                "SliceTypeMismatch", line,
+                f"{what}: {self.agg_kind_name(got)} vs &[i64]")
         name = {"struct": "StructTypeMismatch",
                 "payload": "PayloadTypeMismatch"}.get(
                     want[0], "AggTypeMismatch")
@@ -1518,7 +2039,10 @@ class Parser:
             return
         name = {"string": "StringCondUnsupported",
                 "struct": "StructCondUnsupported",
-                "vec": "VecValueUnsupported"}.get(
+                "vec": "VecValueUnsupported",
+                "hashmap": "HashMapValueUnsupported",
+                "hashset": "HashSetValueUnsupported",
+                "slice": "SliceValueUnsupported"}.get(
                     kind[0], "AggCondUnsupported")
         raise Rt2Sa3Error(name, line, cond)
 
@@ -1528,13 +2052,20 @@ class Parser:
     def reject_agg_scalar(self, text, line, what):
         """Loud reject when an aggregate temp/var text lands in
         a scalar operand position."""
+        if text.strip().strip("()") in self.refs:
+            raise Rt2Sa3Error(
+                "BorrowEscapeUnsupported", line,
+                f"{what}: reference value in scalar context")
         kind = self.agg_kind_of_text(text)
         if kind is None:
             return
         name = {"struct": "StructValueInExprUnsupported",
                 "payload": "PayloadValueUnsupported",
                 "string": "StringTypeMismatch",
-                "vec": "VecValueUnsupported"}.get(
+                "vec": "VecValueUnsupported",
+                "hashmap": "HashMapValueUnsupported",
+                "hashset": "HashSetValueUnsupported",
+                "slice": "SliceValueUnsupported"}.get(
                     kind[0], "AggValueUnsupported")
         raise Rt2Sa3Error(name, line,
                           f"{what}: {self.agg_kind_name(kind)} "
@@ -1561,8 +2092,12 @@ class Parser:
             return "array", self.arrays[core]
         if core in self.strings:
             return "string", self.strings[core]
+        if core in self.slices:
+            return "slice", "i64"
         if core in self.vecs:
             return "vec", "i64"
+        if core in self.conts:
+            return self.conts[core], "i64"
         ty = self.lookup_var(core)[1]
         if ty is not None:
             return "struct", ty
@@ -1626,10 +2161,20 @@ class Parser:
             for i, v in enumerate(slots):
                 pre.append(f"let mut {base}_{i} = ({v}) + 0")
             return base
-        elif kind[0] == "vec":
+        elif kind[0] in ("vec", "slice"):
             self.vecs[base] = VEC_CAP
+            if kind[0] == "slice":
+                self.slices.add(base)
             # vec temps are mut copies: push/pop/index-write on
-            # a call result temp must be able to store slots
+            # a call result temp must be able to store slots;
+            # slice temps stay read-only via self.slices
+            self.agg_mut[base] = True
+            for i, v in enumerate(slots):
+                pre.append(f"let mut {base}_{i} = ({v}) + 0")
+            return base
+        elif kind[0] in CONT_PREFIX:
+            self.conts[base] = kind[0]
+            # cont temps are mut copies, like vec temps
             self.agg_mut[base] = True
             for i, v in enumerate(slots):
                 pre.append(f"let mut {base}_{i} = ({v}) + 0")
@@ -1641,14 +2186,20 @@ class Parser:
             pre.append(f"let {base}_{i} = ({v}) + 0")
         return base
 
-    def emit_call(self, pre, mangled, args, ret_kind):
+    def emit_call(self, pre, mangled, args, ret_kind,
+                  writebacks=None):
         """Emit a call; scalar -> result temp text, aggregate ->
         slot texts (slot0 = return word, slots[1:] loaded from
-        a fresh caller buffer passed as hidden trailing arg)."""
+        a fresh caller buffer passed as hidden trailing arg).
+        Borrow writebacks (&mut buffer loads / field reloads)
+        run immediately after the call and its slot loads, so
+        they land before any use of the result and on every
+        path out of the call expression."""
         if ret_kind is None:
             tmp = self.fresh()
             pre.append(f"let {tmp} = call @{mangled}"
                        f"({', '.join(args)})")
+            pre += writebacks or []
             return tmp
         n = self.agg_slot_count(ret_kind)
         call_args = list(args)
@@ -1666,10 +2217,13 @@ class Parser:
             pre.append(f"let {lt} = load {buf}+{(i - 1) * 8} "
                        f"as i64")
             slots.append(lt)
+        pre += writebacks or []
         return slots
 
-    def call_result_text(self, pre, mangled, args, ret_kind):
-        r = self.emit_call(pre, mangled, args, ret_kind)
+    def call_result_text(self, pre, mangled, args, ret_kind,
+                         writebacks=None):
+        r = self.emit_call(pre, mangled, args, ret_kind,
+                           writebacks)
         if ret_kind is None:
             return r
         return self.materialize_agg(pre, ret_kind, r)
@@ -1844,6 +2398,16 @@ class Parser:
         if want is not None and want[0] == "vec" and \
                 self.vec_value_ahead():
             return True
+        if want is not None and want[0] in CONT_PREFIX and \
+                self.cont_value_ahead(want[0]):
+            return True
+        if want is not None and want[0] == "payload" and \
+                self.cont_option_ahead():
+            end = self._match_bracket(self.i + 3) + 1
+            return self.toks[end][0] in (";", "}", ",", ")")
+        if want is not None and want[0] == "slice" and \
+                self.slice_value_ahead():
+            return True
         if self.agg_call_ahead() is not None:
             return True
         if want is None and self.string_let_ahead(
@@ -1901,6 +2465,17 @@ class Parser:
                 raise Rt2Sa3Error("AggValueUnsupported", line, what)
             self.check_agg_kind(want, kind, line, what)
             return kind, self.agg_slots_of_text(pre, e, kind)
+        if self.slice_value_ahead() or (
+                want is not None and want[0] == "slice" and
+                not self.at_kw("if") and not self.at_kw("match")
+                and not self.at_kw("loop") and
+                self.agg_call_ahead() is None and
+                not self.vec_value_ahead()):
+            if want is not None and want[0] != "slice":
+                self.check_agg_kind(want, ("slice", "i64"),
+                                    line, what)
+            slots = self.slice_value_slots(pre, line, what)
+            return ("slice", "i64"), slots
         if self.vec_value_ahead():
             slots = self.vec_value_slots(pre, line, what)
             kind = ("vec", "i64")
@@ -1913,6 +2488,21 @@ class Parser:
                                   self.peek()[2],
                                   "pop: Option builtin shadowed")
             slots = self.vec_pop_slots(pre)
+            kind = ("payload", "Option")
+            self.check_agg_kind(want, kind, line, what)
+            return kind, slots
+        if self.cont_value_ahead():
+            kind, slots = self.cont_value_slots(pre, line, what)
+            self.check_agg_kind(want, kind, line, what)
+            return kind, slots
+        if self.cont_option_ahead():
+            # m.get/insert/remove in an aggregate context is
+            # Option<i64> (batch6 fam-cont-a)
+            if "Option" not in self.builtins:
+                raise Rt2Sa3Error("HashMapMethodUnsupported",
+                                  self.peek()[2],
+                                  "Option builtin shadowed")
+            slots = self.cont_option_slots(pre)
             kind = ("payload", "Option")
             self.check_agg_kind(want, kind, line, what)
             return kind, slots
@@ -1966,6 +2556,25 @@ class Parser:
                 0, demand_value=True, agg_kind=want)
             pre += lines
             return want, slots
+        # batch6: *r / r struct copy through a reference
+        _rn = None
+        if t[0] == "*" and self.peek(1)[0] == "ID":
+            _rn = self.peek(1)
+        elif t[0] == "ID" and self.peek(1)[0] in \
+                (",", ")", ";", "}", "{"):
+            _rn = t
+        if _rn is not None:
+            _m, _info = self.lookup_ref(_rn[1])
+            if _info is not None and _info["kind"] in (
+                    "refstruct", "refmutstruct"):
+                if t[0] == "*":
+                    self.next()
+                self.next()
+                self.ref_usable(_rn[1], _m, _info, _rn[2])
+                kind = ("struct", _info["sname"])
+                self.check_agg_kind(want, kind, line, what)
+                return kind, self.struct_fields_read(
+                    pre, _info["target"], _info["sname"])
         # fallback expression: aggregate temp/var (materialised
         # call chain the ahead-scan missed, struct var copy...)
         # or a scalar, which is a loud mismatch here.
@@ -1987,6 +2596,17 @@ class Parser:
                 if what in ("return", "tail")
                 else "VecTypeMismatch", line,
                 f"{what}: expected Vec<i64> value")
+        if want[0] in CONT_PREFIX:
+            raise Rt2Sa3Error(
+                CONT_PREFIX[want[0]] + "ReturnUnsupported"
+                if what in ("return", "tail")
+                else CONT_PREFIX[want[0]] + "TypeMismatch", line,
+                f"{what}: expected {self.agg_kind_name(want)} "
+                "value")
+        if want[0] == "slice":
+            raise Rt2Sa3Error(
+                "SliceTypeMismatch", line,
+                f"{what}: expected &[i64] value")
         name = {"struct": "StructTypeMismatch",
                 "payload": "PayloadTypeMismatch",
                 "string": "StringTypeMismatch"}.get(
@@ -2020,7 +2640,8 @@ class Parser:
                        slots):
         """let-bind aggregate slots under source name."""
         if kind[0] == "struct":
-            emitted = self.declare_struct(name, line, kind[1])
+            emitted = self.declare_struct(name, line, kind[1],
+                                          mut)
             inner = ", ".join(
                 f"{f}: {v}" for (f, _), v in
                 zip(self.structs[kind[1]], slots))
@@ -2032,6 +2653,10 @@ class Parser:
             base = self.declare_string(name, line, kind[1], mut)
         elif kind[0] == "vec":
             base = self.declare_vec(name, line, mut)
+        elif kind[0] in CONT_PREFIX:
+            base = self.declare_cont(name, line, kind[0], mut)
+        elif kind[0] == "slice":
+            base = self.declare_slice(name, line, mut)
         else:
             base = self.declare_agg(name, line, kind[0], kind[1],
                                     mut)
@@ -2049,8 +2674,10 @@ class Parser:
             base = self.lookup_payload_var(name)[0]
         elif kind[0] == "string":
             base = self.lookup_string(name)[0]
-        elif kind[0] == "vec":
+        elif kind[0] in ("vec", "slice"):
             base = self.lookup_vec_var(name)
+        elif kind[0] in CONT_PREFIX:
+            base = self.lookup_cont_var(name)[0]
         else:
             base = self.lookup_agg(name)[0]
         return self.agg_store_lines(pad, base, pre, slots, line)
@@ -2097,6 +2724,10 @@ class Parser:
         return core if core in self.vecs else None
 
     def check_vec_mut(self, base, line, what):
+        if base in self.slices:
+            raise Rt2Sa3Error(
+                "SliceMutateUnsupported", line,
+                f"{what} on a &[i64] slice (read-only snapshot)")
         if not self.agg_mut.get(base, False):
             raise Rt2Sa3Error("ImmutableAssign", line,
                               f"{what} needs a let mut Vec binding")
@@ -2286,7 +2917,7 @@ class Parser:
             if self.peek()[0] == "::" and self.peek(1)[0] == "<":
                 self.next(); self.next()  # :: <
                 et = self.expect("ID")
-                if et[1] != "i64":
+                if et[1] not in TYPES:
                     raise Rt2Sa3Error("VecElemTypeUnsupported",
                                       et[2], f"Vec<{et[1]}>")
                 self.expect(">")
@@ -2355,6 +2986,809 @@ class Parser:
         pre.append("}")
         return [tag, val]
 
+
+    # ---------- batch6 fam-cont-a: HashMap/HashSet flat cap16
+    # Slot layout base_0 = len, entry i at occ=base_{1+3i},
+    # key=base_{2+3i}, val=base_{3+3i} (set val slots stay 0).
+    # Every scan is gated on occ, so removed/cleared entries are
+    # unreachable. A 17th distinct key traps div-by-zero BEFORE
+    # mutating; updating an existing key at cap succeeds. Index
+    # read of an absent key traps. Never a silent drop/default.
+    @staticmethod
+    def _cont_slots(i):
+        return 1 + 3 * i, 2 + 3 * i, 3 + 3 * i
+
+    def declare_cont(self, name, line, kind, mut):
+        if name in KEYWORDS:
+            raise Rt2Sa3Error("BindingNameReserved", line, name)
+        base = self.fresh().replace("__rt_t", "__rt_u")
+        if self.scopes:
+            self.scopes[-1][name] = base
+        if self.closure_stack:
+            self.closure_stack[-1]["locals"].add(base)
+        if self.binding_kinds:
+            self.binding_kinds[-1][name] = "plain"
+        self.env_stack[-1][name] = None
+        self.conts[base] = kind
+        self.agg_mut[base] = mut
+        return base
+
+    def lookup_cont_var(self, name):
+        emitted = self.lookup_local(name)
+        if emitted is not None and emitted in self.conts:
+            return emitted, self.conts[emitted]
+        return None, None
+
+    def cont_of_text(self, text):
+        core = text.strip().strip("()")
+        return self.conts.get(core)
+
+    def check_cont_mut(self, base, line, what):
+        if not self.agg_mut.get(base, False):
+            raise Rt2Sa3Error(
+                "ImmutableAssign", line,
+                f"{what} needs a let mut "
+                f"{CONT_PREFIX[self.conts[base]]} binding")
+
+    def cont_ctor_ahead(self):
+        """At HashMap/HashSet::new/with_capacity/default/... (incl.
+        std::collections::HashMap::.. and HashMap::<i64, i64>::..)?
+        Returns (kind, assoc name) or None."""
+        toks, i = self.toks, self.i
+        if toks[i][0] != "ID" or self.lookup_local(toks[i][1]):
+            return None
+        segs = [toks[i][1]]
+        j = i
+        while toks[j + 1][0] == "::" and toks[j + 2][0] == "ID":
+            segs.append(toks[j + 2][1]); j += 2
+        if len(segs) >= 2 and segs[-2] in CONT_PREFIX.values() \
+                and self.cont_builtin[segs[-2]]:
+            if segs[:-2] and segs[:-2] not in (
+                    ["std", "collections"], ["collections"]):
+                return None
+            kind = "hashmap" if segs[-2] == "HashMap" else "hashset"
+            return kind, segs[-1]
+        # HashMap::<i64, i64>::new() / HashSet::<i64>::new()
+        if segs[0] in CONT_PREFIX.values() and \
+                self.cont_builtin[segs[0]] and len(segs) == 1 and \
+                toks[j + 1][0] == "::" and toks[j + 2][0] == "<":
+            k = self._match_angle(j + 2) + 1
+            if toks[k][0] == "::" and toks[k + 1][0] == "ID":
+                kind = "hashmap" if segs[0] == "HashMap" \
+                    else "hashset"
+                return kind, toks[k + 1][1]
+        return None
+
+    def cont_value_ahead(self, kind=None):
+        """Cursor at a cont value (ctor / cont var / call to a
+        cont-returning fn)? Only consulted in cont contexts."""
+        t = self.peek()
+        ctor = self.cont_ctor_ahead()
+        if ctor is not None:
+            return kind is None or ctor[0] == kind
+        if t[0] == "ID":
+            _base, vkind = self.lookup_cont_var(t[1])
+            if vkind is not None and \
+                    self.peek(1)[0] in (";", ",", ")", "}", "]",
+                                        "{"):
+                return kind is None or vkind == kind
+            rk = self.fn_ret.get(t[1])
+            if rk is not None and rk[0] in CONT_PREFIX and \
+                    self.peek(1)[0] == "(" and \
+                    self.lookup_local(t[1]) is None:
+                return kind is None or rk[0] == kind
+        if t[0] == "(":
+            save = self.i
+            self.i += 1
+            ok = self.cont_value_ahead(kind)
+            self.i = save
+            return ok
+        return False
+
+    def cont_value_terminator(self, kind=None):
+        """Token kind just past a whole cont value at the cursor,
+        or None (mirrors vec_value_terminator)."""
+        if not self.cont_value_ahead(kind):
+            return None
+        toks, i = self.toks, self.i
+        t = toks[i]
+        if t[0] == "(":
+            return toks[self._match_bracket(i) + 1][0]
+        if self.cont_ctor_ahead() is not None:
+            j = i
+            while toks[j][0] != "(":
+                j += 1
+            return toks[self._match_bracket(j) + 1][0]
+        if t[0] == "ID" and self.lookup_cont_var(t[1])[0]:
+            return toks[i + 1][0]
+        if t[0] == "ID" and toks[i + 1][0] == "(":
+            return toks[self._match_bracket(i + 1) + 1][0]
+        return None
+
+    def cont_value_slots(self, pre, line, what, want=None):
+        """Parse a cont value; return ((kind, "i64"), 49 slots)."""
+        t = self.peek()
+        if t[0] == "(":
+            self.next()
+            kind, slots = self.cont_value_slots(pre, line, what,
+                                                want)
+            if self.peek()[0] != ")":
+                raise Rt2Sa3Error(
+                    CONT_PREFIX[kind[0]] + "ValueUnsupported",
+                    self.peek()[2],
+                    "container inside a tuple/other aggregate")
+            self.next()
+            return kind, slots
+        ctor = self.cont_ctor_ahead()
+        if ctor is not None:
+            kind, slots = self.cont_ctor_slots(pre, ctor)
+            if want is not None and kind[0] != want:
+                raise Rt2Sa3Error(
+                    CONT_PREFIX[want] + "TypeMismatch", line,
+                    f"{what}: {self.agg_kind_name(kind)} vs "
+                    f"{CONT_PREFIX[want]}")
+            return kind, slots
+        if t[0] == "ID":
+            base, vkind = self.lookup_cont_var(t[1])
+            if base is not None:
+                if want is not None and vkind != want:
+                    raise Rt2Sa3Error(
+                        CONT_PREFIX[want] + "TypeMismatch", line,
+                        f"{what}: {CONT_PREFIX[vkind]} vs "
+                        f"{CONT_PREFIX[want]}")
+                if self.closure_stack and \
+                        self.scope_index(t[1]) < \
+                        self.closure_stack[-1]["scope_depth"]:
+                    raise Rt2Sa3Error(
+                        "ClosureCaptureUnsupported", t[2],
+                        f"{t[1]}: {CONT_PREFIX[vkind]} capture "
+                        "not modelled")
+                self.next()
+                return (vkind, "i64"), \
+                    [f"{base}_{i}" for i in range(CONT_SLOTS)]
+            rk = self.fn_ret.get(t[1])
+            if rk is not None and rk[0] in CONT_PREFIX and \
+                    self.peek(1)[0] == "(" and \
+                    self.lookup_local(t[1]) is None:
+                return self.agg_value_elems(
+                    pre, (want, "i64") if want else rk, line, what)
+        raise Rt2Sa3Error(
+            (CONT_PREFIX[want] if want else "HashMap") +
+            "ValueUnsupported", t[2],
+            f"{what}: expected HashMap/HashSet::new / "
+            "with_capacity / container variable / "
+            "container-returning call")
+
+    def cont_ctor_slots(self, pre, ctor):
+        kind, assoc = ctor
+        line = self.peek()[2]
+        prefix = CONT_PREFIX[kind]
+        # consume path segments / turbofish up to the assoc name
+        while True:
+            seg = self.next()
+            if seg[1] == assoc and self.peek()[0] == "(":
+                break
+            if self.peek()[0] == "::" and self.peek(1)[0] == "<":
+                self.next(); self.next()  # :: <
+                args = []
+                while True:
+                    at = self.peek()
+                    k, _v = self.ty()
+                    args.append((at, k))
+                    if not self.accept(","):
+                        break
+                self.expect_gt()
+                want_n = 2 if kind == "hashmap" else 1
+                if len(args) != want_n:
+                    raise Rt2Sa3Error(
+                        prefix + "TypeUnsupported", line,
+                        f"{prefix}::<...> wants {want_n} type "
+                        "args (hasher arg not modelled)")
+                for idx, (at, k) in enumerate(args):
+                    if k != "scalar" or at[1] != "i64":
+                        name = prefix + (
+                            "KeyTypeUnsupported" if idx == 0
+                            and kind == "hashmap" else
+                            "ValueTypeUnsupported" if kind ==
+                            "hashmap" else "ElemTypeUnsupported")
+                        raise Rt2Sa3Error(
+                            name, at[2],
+                            f"{prefix}<{at[1]}...>: only i64 "
+                            "in this prototype")
+                self.expect("::")
+                continue
+            self.expect("::")
+        if assoc in ("new", "default"):
+            self.expect("("); self.expect(")")
+            return (kind, "i64"), ["0"] * CONT_SLOTS
+        if assoc == "with_capacity":
+            self.expect("(")
+            e = self.expr(pre)
+            self.check_scalar_text(e, line)
+            self.expect(")")
+            nv = self.fresh()
+            pre.append(f"let {nv} = ({e}) + 0")
+            self.trap_if(pre, f"({nv} < 0) | ({nv} > {CONT_CAP})")
+            return (kind, "i64"), ["0"] * CONT_SLOTS
+        raise Rt2Sa3Error(prefix + "MethodUnsupported", line,
+                          f"{prefix}::{assoc}")
+
+    def _cont_key_arg(self, pre, line, borrow_ok):
+        """Parse one scalar key/elem arg (optional & when the Rust
+        signature takes &K); cursor is inside the parens."""
+        if borrow_ok:
+            self.accept("&")
+        e = self.expr(pre)
+        self.check_scalar_text(e, line)
+        kv = self.fresh()
+        pre.append(f"let {kv} = ({e}) + 0")
+        return kv
+
+    def cont_contains(self, pre, base, kv):
+        res = self.fresh()
+        pre.append(f"let mut {res} = 0")
+        for i in range(CONT_CAP):
+            occ, key, _val = self._cont_slots(i)
+            pre.append(f"if {base}_{occ} != 0 {{")
+            pre.append(f" if {base}_{key} == {kv} {{")
+            pre.append(f"  {res} = 1")
+            pre.append(" }")
+            pre.append("}")
+        return f"({res} + 0)"
+
+    def cont_index_select(self, pre, base, key_text, line):
+        """m[k] read: absent key traps div-by-zero (Rust panic),
+        never a silent default."""
+        kv = key_text
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|\d+", kv):
+            kv = self.fresh()
+            pre.append(f"let {kv} = {key_text}")
+        res, ok = self.fresh(), self.fresh_flag()
+        pre.append(f"let mut {res} = 0")
+        pre.append(f"let mut {ok} = 0")
+        for i in range(CONT_CAP):
+            occ, key, val = self._cont_slots(i)
+            pre.append(f"if {base}_{occ} != 0 {{")
+            pre.append(f" if {base}_{key} == {kv} {{")
+            pre.append(f"  {res} = {base}_{val} + 0")
+            pre.append(f"  {ok} = 1")
+            pre.append(" }")
+            pre.append("}")
+        self.trap_if(pre, f"{ok} == 0")
+        return f"({res} + 0)"
+
+    def cont_option_ahead(self):
+        """At m.get/insert/remove(..) on a HashMap var (Option
+        value)? Token scan only."""
+        t = self.peek()
+        return t[0] == "ID" and \
+            self.lookup_cont_var(t[1])[1] == "hashmap" and \
+            self.peek(1)[0] == "." and \
+            self.peek(2)[0] == "ID" and \
+            self.peek(2)[1] in ("get", "insert", "remove") and \
+            self.peek(3)[0] == "("
+
+    def cont_option_slots(self, pre):
+        """Parse m.get/insert/remove(args) -> Option [tag, val]."""
+        name = self.next()
+        base, _kind = self.lookup_cont_var(name[1])
+        self.next()  # .
+        meth = self.next()
+        return self._cont_option_rest(pre, base, meth)
+
+    def _cont_option_rest(self, pre, base, meth):
+        """Cursor at '(' of get/insert/remove on map base."""
+        line = meth[2]
+        if meth[1] in ("insert", "remove"):
+            self.check_cont_mut(base, line, meth[1])
+        self.expect("(")
+        kv = self._cont_key_arg(pre, line,
+                                borrow_ok=meth[1] != "insert")
+        vv = None
+        if meth[1] == "insert":
+            if not self.accept(","):
+                raise Rt2Sa3Error("CallArity", line,
+                                  "insert wants (key, value)")
+            e = self.expr(pre)
+            self.check_scalar_text(e, line)
+            vv = self.fresh()
+            pre.append(f"let {vv} = ({e}) + 0")
+        self.accept(",")
+        self.expect(")")
+        tag, val = self.fresh(), self.fresh()
+        pre.append(f"let mut {tag} = 0")
+        pre.append(f"let mut {val} = 0")
+        for i in range(CONT_CAP):
+            occ, key, vslot = self._cont_slots(i)
+            pre.append(f"if {base}_{occ} != 0 {{")
+            pre.append(f" if {base}_{key} == {kv} {{")
+            pre.append(f"  {tag} = 1")
+            pre.append(f"  {val} = {base}_{vslot} + 0")
+            if meth[1] == "insert":
+                pre.append(f"  {base}_{vslot} = {vv} + 0")
+            elif meth[1] == "remove":
+                pre.append(f"  {base}_{occ} = 0")
+                pre.append(f"  {base}_{key} = 0")
+                pre.append(f"  {base}_{vslot} = 0")
+            pre.append(" }")
+            pre.append("}")
+        if meth[1] == "insert":
+            # new key past cap traps BEFORE any store to a fresh
+            # slot (existing-key update above already landed and
+            # is the whole operation in that case)
+            trap = self.fresh()
+            pre.append(f"if {tag} == 0 {{")
+            pre.append(f" if {base}_0 >= {CONT_CAP} {{")
+            pre.append(f"  let {trap} = 1 / 0")
+            pre.append(" }")
+            placed = self.fresh_flag()
+            pre.append(f" let mut {placed} = 0")
+            for i in range(CONT_CAP):
+                occ, key, vslot = self._cont_slots(i)
+                pre.append(f" if {base}_{occ} == 0 {{")
+                pre.append(f"  if {placed} == 0 {{")
+                pre.append(f"   {base}_{occ} = 1")
+                pre.append(f"   {base}_{key} = {kv} + 0")
+                pre.append(f"   {base}_{vslot} = {vv} + 0")
+                pre.append(f"   {placed} = 1")
+                pre.append("  }")
+                pre.append(" }")
+            pre.append(f" {base}_0 = {base}_0 + 1")
+            pre.append("}")
+        elif meth[1] == "remove":
+            pre.append(f"if {tag} == 1 {{")
+            pre.append(f" {base}_0 = {base}_0 - 1")
+            pre.append("}")
+        return [tag, val]
+
+    def _cont_set_insert_remove(self, pre, base, meth):
+        """s.insert(x)/s.remove(&x) -> bool text. Cursor at '('."""
+        line = meth[2]
+        self.check_cont_mut(base, line, meth[1])
+        self.expect("(")
+        kv = self._cont_key_arg(pre, line,
+                                borrow_ok=meth[1] == "remove")
+        self.accept(",")
+        self.expect(")")
+        found = self.fresh_flag()
+        pre.append(f"let mut {found} = 0")
+        for i in range(CONT_CAP):
+            occ, key, _v = self._cont_slots(i)
+            pre.append(f"if {base}_{occ} != 0 {{")
+            pre.append(f" if {base}_{key} == {kv} {{")
+            pre.append(f"  {found} = 1")
+            if meth[1] == "remove":
+                pre.append(f"  {base}_{occ} = 0")
+                pre.append(f"  {base}_{key} = 0")
+            pre.append(" }")
+            pre.append("}")
+        if meth[1] == "insert":
+            trap = self.fresh()
+            pre.append(f"if {found} == 0 {{")
+            pre.append(f" if {base}_0 >= {CONT_CAP} {{")
+            pre.append(f"  let {trap} = 1 / 0")
+            pre.append(" }")
+            placed = self.fresh_flag()
+            pre.append(f" let mut {placed} = 0")
+            for i in range(CONT_CAP):
+                occ, key, _v = self._cont_slots(i)
+                pre.append(f" if {base}_{occ} == 0 {{")
+                pre.append(f"  if {placed} == 0 {{")
+                pre.append(f"   {base}_{occ} = 1")
+                pre.append(f"   {base}_{key} = {kv} + 0")
+                pre.append(f"   {placed} = 1")
+                pre.append("  }")
+                pre.append(" }")
+            pre.append(f" {base}_0 = {base}_0 + 1")
+            pre.append("}")
+            return f"({found} == 0)"
+        pre.append(f"if {found} == 1 {{")
+        pre.append(f" {base}_0 = {base}_0 - 1")
+        pre.append("}")
+        return f"({found} + 0)"
+
+    def cont_method(self, pre, base, kind, f):
+        """Scalar/Option-valued cont methods in expression
+        position. clear is unit: statement only (stmt intercepts).
+        Map get/insert/remove yield an Option payload temp, so a
+        following .unwrap()/.is_some() chains and scalar use
+        rejects as a payload value."""
+        meth, prefix = f[1], CONT_PREFIX[kind]
+        if meth in ("len", "is_empty", "capacity"):
+            self.expect("("); self.expect(")")
+            if meth == "len":
+                return f"({base}_0 + 0)"
+            if meth == "is_empty":
+                return f"({base}_0 == 0)"
+            return str(CONT_CAP)
+        if kind == "hashmap" and meth == "contains_key":
+            self.expect("(")
+            kv = self._cont_key_arg(pre, f[2], borrow_ok=True)
+            self.accept(",")
+            self.expect(")")
+            return self.cont_contains(pre, base, kv)
+        if kind == "hashset" and meth == "contains":
+            self.expect("(")
+            kv = self._cont_key_arg(pre, f[2], borrow_ok=True)
+            self.accept(",")
+            self.expect(")")
+            return self.cont_contains(pre, base, kv)
+        if kind == "hashmap" and meth in ("get", "insert",
+                                          "remove"):
+            if "Option" not in self.builtins:
+                raise Rt2Sa3Error("HashMapMethodUnsupported",
+                                  f[2],
+                                  "Option builtin shadowed")
+            slots = self._cont_option_rest(pre, base, f)
+            pbase = self.fresh().replace("__rt_t", "__rt_u")
+            self.payloads[pbase] = ("Option", 2)
+            self.agg_mut[pbase] = True
+            pre.append(f"let mut {pbase}_0 = {slots[0]} + 0")
+            pre.append(f"let mut {pbase}_1 = {slots[1]} + 0")
+            return pbase
+        if kind == "hashset" and meth in ("insert", "remove"):
+            return self._cont_set_insert_remove(pre, base, f)
+        if meth == "clear":
+            raise Rt2Sa3Error(prefix + "MethodUnsupported", f[2],
+                              "clear is a statement, not a value")
+        raise Rt2Sa3Error("MethodUnsupported", f[2],
+                          f"{prefix}.{meth}")
+    # ---------- batch6 fam-cont-b: &[i64] slice (read-only,
+    # flat snapshot copy in Vec's 17 slots) + iterator chains
+    def declare_slice(self, name, line, mut):
+        base = self.declare_vec(name, line, mut)
+        self.slices.add(base)
+        return base
+
+    def lookup_slice_var(self, name):
+        emitted = self.lookup_local(name)
+        if emitted is not None and emitted in self.slices:
+            return emitted
+        return None
+
+    def _check_agg_capture(self, name, line, label):
+        if self.closure_stack and \
+                self.scope_index(name) < \
+                self.closure_stack[-1]["scope_depth"]:
+            raise Rt2Sa3Error(
+                "ClosureCaptureUnsupported", line,
+                f"{name}: {label} capture not modelled")
+
+    def _slice_src(self, name):
+        """(base, kind, n) for a vec/slice/array var, else None.
+        kind vec/slice: elems base_1..; array: base_0.., len n."""
+        base = self.lookup_vec_var(name)
+        if base is not None:
+            return base, "slice" if base in self.slices else "vec", \
+                VEC_CAP
+        abase, akind, n = self.lookup_agg(name)
+        if akind == "array":
+            return abase, "array", n
+        return None
+
+    def _slice_whole_slots(self, name, line):
+        src = self._slice_src(name)
+        if src is None:
+            return None
+        base, kind, n = src
+        self._check_agg_capture(name, line, "slice source")
+        if kind == "array":
+            if n > VEC_CAP:
+                raise Rt2Sa3Error(
+                    "SliceCapExceeded", line,
+                    f"array of {n} past slice cap {VEC_CAP}")
+            return [str(n)] + [f"{base}_{i}" for i in range(n)] + \
+                ["0"] * (VEC_CAP - n)
+        return [f"{base}_{i}" for i in range(VEC_SLOTS)]
+
+    def slice_value_end(self, i=None):
+        """Token index just past a slice value form at i, or
+        None: &v / &a / &s / &[..] / &vec![..] / &v[lo..hi] /
+        v.as_slice() / a.as_slice() / slice var / (form)."""
+        toks = self.toks
+        i = self.i if i is None else i
+
+        def tok(j):
+            return toks[min(j, len(toks) - 1)]
+        t = tok(i)
+        if t[0] == "(":
+            inner = self.slice_value_end(i + 1)
+            if inner is not None and tok(inner)[0] == ")":
+                return inner + 1
+            return None
+        if t[0] == "&":
+            u = tok(i + 1)
+            if u[0] == "[":
+                return self._match_bracket(i + 1) + 1
+            if u[0] == "ID" and u[1] == "vec" and \
+                    tok(i + 2)[0] == "!" and tok(i + 3)[0] == "[":
+                return self._match_bracket(i + 3) + 1
+            if u[0] == "ID" and self._slice_src(u[1]) is not None:
+                if tok(i + 2)[0] == "[":
+                    # only a range subslice, not &v[idx]
+                    j = i + 3
+                    depth = 1
+                    while j < len(toks):
+                        k = toks[j][0]
+                        if k == "[":
+                            depth += 1
+                        elif k == "]":
+                            depth -= 1
+                            if depth == 0:
+                                break
+                        elif depth == 1 and k in ("..", "..="):
+                            return self._match_bracket(i + 2) + 1
+                        j += 1
+                    return None
+                return i + 2
+            return None
+        if t[0] == "ID":
+            if self.lookup_slice_var(t[1]) is not None:
+                return i + 1
+            src = self._slice_src(t[1])
+            if src is not None and src[1] in ("vec", "array") and \
+                    tok(i + 1)[0] == "." and \
+                    tok(i + 2)[0] == "ID" and \
+                    tok(i + 2)[1] == "as_slice" and \
+                    tok(i + 3)[0] == "(" and tok(i + 4)[0] == ")":
+                return i + 5
+        return None
+
+    def slice_value_ahead(self):
+        return self.slice_value_end() is not None
+
+    def slice_value_terminator(self):
+        end = self.slice_value_end()
+        if end is None:
+            return None
+        return self.toks[min(end, len(self.toks) - 1)][0]
+
+    def slice_value_slots(self, pre, line, what):
+        """Parse a &[i64] value at the cursor; return 17 slot
+        texts (len first), snapshot copy. Side effects (bound
+        exprs, subslice copy loop) hoist into pre."""
+        t = self.peek()
+        if t[0] == "(":
+            self.next()
+            slots = self.slice_value_slots(pre, line, what)
+            if self.peek()[0] != ")":
+                raise Rt2Sa3Error(
+                    "SliceTypeMismatch", self.peek()[2],
+                    f"{what}: expected &[i64] value")
+            self.next()
+            return slots
+        if t[0] == "&":
+            self.next()
+            u = self.peek()
+            if u[0] == "[":
+                self.next()
+                elems = []
+                if self.peek()[0] != "]":
+                    while True:
+                        e = self.expr(pre)
+                        self.check_scalar_text(e, line)
+                        elems.append(e)
+                        if not self.accept(","):
+                            break
+                        if self.peek()[0] == "]":
+                            break
+                self.expect("]")
+                if len(elems) > VEC_CAP:
+                    raise Rt2Sa3Error(
+                        "SliceCapExceeded", line,
+                        f"&[..] with {len(elems)} elems past "
+                        f"fixed cap {VEC_CAP}")
+                return [str(len(elems))] + elems + \
+                    ["0"] * (VEC_CAP - len(elems))
+            if u[0] == "ID" and u[1] == "vec" and \
+                    self.peek(1)[0] == "!":
+                return self.vec_macro_slots(pre, line)
+            if u[0] == "ID" and \
+                    self._slice_src(u[1]) is not None:
+                self.next()
+                if self.peek()[0] == "[":
+                    return self._subslice_slots(pre, u, line)
+                return self._slice_whole_slots(u[1], u[2])
+            raise Rt2Sa3Error(
+                "SliceTypeMismatch", u[2],
+                f"{what}: &[i64] source must be a Vec/array/"
+                "slice var, &[..] or &vec![..]")
+        if t[0] == "ID":
+            if self.lookup_slice_var(t[1]) is not None:
+                self.next()
+                return self._slice_whole_slots(t[1], t[2])
+            src = self._slice_src(t[1])
+            if src is not None and src[1] in ("vec", "array") and \
+                    self.peek(1)[0] == "." and \
+                    self.peek(2)[0] == "ID" and \
+                    self.peek(2)[1] == "as_slice":
+                self.next(); self.next(); self.next()
+                self.expect("("); self.expect(")")
+                return self._slice_whole_slots(t[1], t[2])
+            if src is not None:
+                raise Rt2Sa3Error(
+                    "SliceTypeMismatch", t[2],
+                    f"{what}: expected &[i64], got "
+                    f"{'Vec<i64>' if src[1] == 'vec' else 'array'}"
+                    " (borrow it: &v / v.as_slice())")
+        raise Rt2Sa3Error(
+            "SliceTypeMismatch", t[2],
+            f"{what}: expected &[i64] value (&v / &a / &[..] / "
+            "&vec![..] / &v[lo..hi] / v.as_slice() / slice var)")
+
+    def _subslice_slots(self, pre, name_tok, line):
+        """&src[lo..hi] / [lo..] / [..hi] / [..] / [..=hi]:
+        bounds once, range trap, shifted snapshot copy."""
+        base, kind, n = self._slice_src(name_tok[1])
+        self._check_agg_capture(name_tok[1], line, "slice source")
+        if kind == "array" and n > VEC_CAP:
+            raise Rt2Sa3Error(
+                "SliceCapExceeded", line,
+                f"array of {n} past slice cap {VEC_CAP}")
+        srclen = f"{base}_0" if kind in ("vec", "slice") else str(n)
+        self.expect("[")
+        lo_pre, hi_pre = [], []
+        if self.peek()[0] in ("..", "..="):
+            lo_e = "0"
+        else:
+            lo_e = self.expr(lo_pre, stop_range=True)
+            self.check_scalar_text(lo_e, line)
+        if self.peek()[0] not in ("..", "..="):
+            raise Rt2Sa3Error(
+                "SliceTypeMismatch", self.peek()[2],
+                "&src[idx] is not a slice; use &src[lo..hi]")
+        inclusive = self.next()[0] == "..="
+        if self.peek()[0] == "]":
+            if inclusive:
+                raise Rt2Sa3Error(
+                    "SliceTypeMismatch", self.peek()[2],
+                    "&src[lo..=] needs an inclusive end")
+            hi_e = None
+        else:
+            hi_e = self.expr(hi_pre)
+            self.check_scalar_text(hi_e, line)
+        self.expect("]")
+        pre += lo_pre
+        lov = self.fresh()
+        pre.append(f"let {lov} = ({lo_e}) + 0")
+        pre += hi_pre
+        hiv = self.fresh()
+        if hi_e is None:
+            pre.append(f"let {hiv} = {srclen} + 0")
+        elif inclusive:
+            pre.append(f"let {hiv} = ({hi_e}) + 1")
+        else:
+            pre.append(f"let {hiv} = ({hi_e}) + 0")
+        self.trap_if(
+            pre, f"({lov} < 0) | ({hiv} < {lov}) | "
+                 f"({hiv} > {srclen})")
+        nv = self.fresh()
+        pre.append(f"let {nv} = {hiv} - {lov}")
+        slots = [nv]
+        for _i in range(VEC_CAP):
+            s = self.fresh()
+            pre.append(f"let mut {s} = 0")
+            slots.append(s)
+        # shifted copy loop: select src[lov+idx], store slot idx
+        idx, cur = self.fresh(), self.fresh()
+        cap = n if kind == "array" else VEC_CAP
+        pre.append(f"let mut {idx} = 0")
+        pre.append(f"while {idx} < {nv} {{")
+        pre.append(f" let mut {cur} = 0")
+        for j in range(cap):
+            elem = f"{base}_{j}" if kind == "array" \
+                else f"{base}_{j + 1}"
+            pre.append(f" if {lov} + {idx} == {j} {{")
+            pre.append(f"  {cur} = {elem} + 0")
+            pre.append(" }")
+        for i in range(VEC_CAP):
+            pre.append(f" if {idx} == {i} {{")
+            pre.append(f"  {slots[i + 1]} = {cur} + 0")
+            pre.append(" }")
+        pre.append(f" {idx} = {idx} + 1")
+        pre.append("}")
+        return slots
+
+    ITER_METHODS = ("map", "filter", "sum", "count", "collect",
+                    "fold", "for_each", "next", "enumerate", "zip",
+                    "rev", "skip", "take", "chain", "cloned",
+                    "copied", "any", "all", "find", "position",
+                    "min", "max", "product", "last", "scan",
+                    "flat_map", "filter_map", "step_by", "peekable")
+
+    def iter_chain(self, pre, core, f):
+        """recv.iter()/into_iter() [.map(cl)|.filter(cl)]*
+        .sum()/.count() on a Vec/slice/array base. Snapshot:
+        len+elems copied into pre before the loop, closure
+        captures copied at chain start, element passed by
+        value. Cursor is just before the '(' of iter/into_iter
+        (atom consumed `.iter`)."""
+        self.expect("("); self.expect(")")
+        if core in self.vecs:
+            snap = self.fresh().replace("__rt_t", "__rt_u")
+            for i in range(VEC_SLOTS):
+                pre.append(f"let {snap}_{i} = {core}_{i} + 0")
+            len_text = f"{snap}_0"
+            elems = [f"{snap}_{i + 1}" for i in range(VEC_CAP)]
+        else:
+            n = self.arrays[core]
+            snap = self.fresh().replace("__rt_t", "__rt_u")
+            for i in range(n):
+                pre.append(f"let {snap}_{i} = {core}_{i} + 0")
+            len_text = str(n)
+            elems = [f"{snap}_{i}" for i in range(n)]
+        stages = []
+        while self.peek()[0] == "." and \
+                self.peek(1)[0] == "ID" and \
+                self.peek(1)[1] in ("map", "filter"):
+            self.next()
+            m = self.next()
+            self.expect("(")
+            # |&x| / |&&x| sugar: element is a by-value copy
+            if self.peek()[0] == "|" and \
+                    self.peek(1)[0] in ("&", "&&") and \
+                    self.peek(2)[0] == "ID":
+                del self.toks[self.i + 1]
+            info = self.closure_arg(m[2], f"iter.{m[1]}", pre)
+            if len(info["sig"]) != 1 or \
+                    info["sig"][0][0] != "scalar" or \
+                    info.get("ret") is not None:
+                raise Rt2Sa3Error(
+                    "IteratorClosureUnsupported", m[2],
+                    f"{m[1]} closure must take one scalar and "
+                    "return a scalar")
+            self.expect(")")
+            stages.append((m[1], info, m[2]))
+        if self.peek()[0] != "." or \
+                self.peek(1)[0] != "ID" or \
+                self.peek(1)[1] not in ("sum", "count"):
+            bad = self.peek(1)[1] if self.peek()[0] == "." and \
+                self.peek(1)[0] == "ID" else self.peek()[1]
+            raise Rt2Sa3Error(
+                "IteratorUnsupported", f[2],
+                f"iterator chain needs a .sum()/.count() "
+                f"terminal, got {bad!r}")
+        self.next()
+        term = self.next()
+        if self.peek()[0] == "::":
+            raise Rt2Sa3Error(
+                "IteratorUnsupported", term[2],
+                f"{term[1]}::<..> turbofish not modelled")
+        self.expect("("); self.expect(")")
+        res, idx, cur, keep = (self.fresh(), self.fresh(),
+                               self.fresh(), self.fresh())
+        pre.append(f"let mut {res} = 0")
+        pre.append(f"let mut {idx} = 0")
+        pre.append(f"while {idx} < {len_text} {{")
+        pre.append(f" let mut {cur} = 0")
+        for i, elem in enumerate(elems):
+            pre.append(f" if {idx} == {i} {{")
+            pre.append(f"  {cur} = {elem} + 0")
+            pre.append(" }")
+        pre.append(f" let mut {keep} = 1")
+        for meth, info, mline in stages:
+            stage = []
+            caps = self.hoist_args(
+                stage, self.closure_capture_args(info, mline))
+            tmp = self.fresh()
+            stage.append(
+                f"let {tmp} = call @{info['mangled']}"
+                f"({', '.join(caps + [cur])})")
+            if meth == "map":
+                stage.append(f"{cur} = {tmp} + 0")
+            else:
+                stage.append(f"{keep} = ({tmp} != 0)")
+            pre.append(f" if {keep} != 0 {{")
+            pre += ["  " + l for l in stage]
+            pre.append(" }")
+        pre.append(f" if {keep} != 0 {{")
+        pre.append(f"  {res} = {res} + {cur}" if term[1] == "sum"
+                   else f"  {res} = {res} + 1")
+        pre.append(" }")
+        pre.append(f" {idx} = {idx} + 1")
+        pre.append("}")
+        return f"({res} + 0)"
+
     def check_scalar_text(self, e, line):
         if self.ty_of(e) is not None:
             raise Rt2Sa3Error("StructValueInExprUnsupported",
@@ -2362,7 +3796,16 @@ class Parser:
         if self.payload_of_text(e)[0]:
             raise Rt2Sa3Error("PayloadValueUnsupported", line, e)
         if self.vec_of_text(e):
-            raise Rt2Sa3Error("VecValueUnsupported", line, e)
+            raise Rt2Sa3Error(
+                "SliceValueUnsupported"
+                if self.vec_of_text(e) in self.slices
+                else "VecValueUnsupported", line, e)
+        ckind = self.cont_of_text(e)
+        if ckind is not None:
+            raise Rt2Sa3Error(
+                CONT_PREFIX[ckind] + "ValueUnsupported", line, e)
+        if self.is_string_text(e):
+            raise Rt2Sa3Error("StringTypeMismatch", line, e)
 
     # ---------- batch4: closures
     def capture_value(self, emitted, label, line, scope_idx=None):
@@ -2436,6 +3879,24 @@ class Parser:
                                   f"{what}: {name} vs {sname}")
             return [given[f] for f, _ in self.structs[sname]]
         t = self.peek()
+        _rn = self.peek(1) if t[0] == "*" and \
+            self.peek(1)[0] == "ID" else t
+        if _rn[0] == "ID":
+            _m, _info = self.lookup_ref(_rn[1])
+            if _info is not None and _info["kind"] in (
+                    "refstruct", "refmutstruct") and \
+                    self.toks[self.i + (2 if t[0] == "*" else 1)][0] \
+                    in (",", ")", ";", "}"):
+                if _info["sname"] != sname:
+                    raise Rt2Sa3Error(
+                        "StructTypeMismatch", _rn[2],
+                        f"{what}: {_info['sname']} vs {sname}")
+                if t[0] == "*":
+                    self.next()
+                self.next()
+                self.ref_usable(_rn[1], _m, _info, _rn[2])
+                return self.struct_fields_read(
+                    pre, _info["target"], sname)
         if t[0] == "ID" and self.peek(1)[0] in (",", ")", ";", "}"):
             found, vty = self.lookup_var(t[1])
             if found and vty is not None:
@@ -2475,14 +3936,84 @@ class Parser:
             elems.append(tmp)
         return elems
 
-    def call_args(self, pre, sig, line, fname):
+    def _call_arg_one(self, pre, kind, line, fname, frame):
+        """One call argument against its param kind; returns
+        (hoisted slots, closure info|None, writeback lines).
+        Borrow args register in frame for overlap / pending
+        &mut read checks across the whole call."""
+        old_names = set(frame["mut_names"])
+        pre_len = len(pre)
+        closure, wb, mut_names = None, [], set()
+        if kind[0] == "closure":
+            closure = self.closure_arg(line, fname, pre)
+            hoisted = []
+        elif kind[0] in REF_KINDS:
+            hoisted, wb, mut_names, _place = \
+                self.borrow_arg_slots(
+                pre, kind, line, fname, frame)
+        elif kind[0] == "struct":
+            elems = self.struct_arg_elems(pre, kind[1], line,
+                                          fname)
+            hoisted = self.hoist_args(pre, elems)
+        elif kind[0] == "payload":
+            _en, slots = self.payload_value_elems(
+                pre, kind[1], line, fname)
+            hoisted = self.hoist_args(pre, slots)
+        elif kind[0] == "string":
+            base = self.parse_string_expr(pre, kind[1], line,
+                                          fname)
+            hoisted = self.hoist_args(
+                pre, self.string_slots(base))
+        elif kind[0] == "vec":
+            slots = self.vec_value_slots(pre, line, fname)
+            hoisted = self.hoist_args(pre, slots)
+        elif kind[0] in CONT_PREFIX:
+            _k, slots = self.cont_value_slots(
+                pre, line, fname, want=kind[0])
+            hoisted = self.hoist_args(pre, slots)
+        elif kind[0] == "slice":
+            slots = self.slice_value_slots(pre, line, fname)
+            hoisted = self.hoist_args(pre, slots)
+        elif kind[0] in ("tuple", "array"):
+            raise Rt2Sa3Error(
+                kind[0].capitalize() + "ParamUnsupported", line,
+                fname)
+        else:
+            e = self.expr(pre)
+            self.check_scalar(e, line, fname)
+            if self.ty_of(e) is not None:
+                raise Rt2Sa3Error("StructArgUnsupported", line,
+                                  fname)
+            if self.payload_of_text(e)[0]:
+                raise Rt2Sa3Error("PayloadArgUnsupported", line,
+                                  fname)
+            ak = self.agg_kind_of_text(e)
+            if ak is not None:
+                raise Rt2Sa3Error(
+                    CONT_PREFIX.get(ak[0],
+                                    ak[0].capitalize()) +
+                    "ArgUnsupported", line, fname)
+            hoisted = self.hoist_args(pre, [e])
+        self._frame_read_check(frame, old_names, pre[pre_len:],
+                               hoisted, line, fname)
+        frame["mut_names"] |= mut_names
+        return hoisted, closure, wb
+
+    @staticmethod
+    def _new_call_frame():
+        return {"roots": [], "mut_names": set()}
+
+    def call_args(self, pre, sig, line, fname, frame=None):
         """Parse `(args)` against a param-kind sig, expanding
-        struct/payload args to scalar slots. Returns
-        (hoisted scalar arg texts, [(sig index, closure info)]).
-        Closure args are not in the hoisted list: a closure-param
+        struct/payload/borrow args to scalar slots. Returns
+        (hoisted scalar arg texts, [(sig index, closure info)],
+        borrow writeback lines for after the call). Closure
+        args are not in the hoisted list: a closure-param
         callee is specialised, captures pass as extra args."""
         self.expect("(")
-        hoisted, closures = [], []
+        hoisted, closures, writebacks = [], [], []
+        frame = frame if frame is not None else \
+            self._new_call_frame()
         for idx, kind in enumerate(sig):
             if idx:
                 if not self.accept(","):
@@ -2491,62 +4022,30 @@ class Parser:
                 if self.peek()[0] == ")":
                     raise Rt2Sa3Error("CallArity", line,
                                       f"{fname} wants {len(sig)}")
-            if kind[0] == "closure":
-                info = self.closure_arg(line, fname, pre)
-                if len(info["sig"]) != kind[1]:
+            slots, closure, wb = self._call_arg_one(
+                pre, kind, line, fname, frame)
+            hoisted += slots
+            writebacks += wb
+            if closure is not None:
+                if len(closure["sig"]) != kind[1]:
                     raise Rt2Sa3Error(
                         "ClosureArity", line,
                         f"{fname} closure param wants {kind[1]} "
-                        f"params, got {len(info['sig'])}")
-                if len(kind) > 2 and info.get("ret") != kind[2]:
+                        f"params, got {len(closure['sig'])}")
+                if len(kind) > 2 and closure.get("ret") != kind[2]:
                     raise Rt2Sa3Error(
                         "ClosureTypeMismatch", line,
                         f"{fname} closure param return "
-                        f"{self.agg_kind_name(info.get('ret'))} vs "
+                        f"{self.agg_kind_name(closure.get('ret'))} vs "
                         f"{self.agg_kind_name(kind[2])}")
-                closures.append((idx, info))
-            elif kind[0] == "struct":
-                elems = self.struct_arg_elems(pre, kind[1], line,
-                                              fname)
-                hoisted += self.hoist_args(pre, elems)
-            elif kind[0] == "payload":
-                _en, slots = self.payload_value_elems(
-                    pre, kind[1], line, fname)
-                hoisted += self.hoist_args(pre, slots)
-            elif kind[0] == "string":
-                base = self.parse_string_expr(pre, kind[1], line,
-                                              fname)
-                hoisted += self.hoist_args(
-                    pre, self.string_slots(base))
-            elif kind[0] == "vec":
-                slots = self.vec_value_slots(pre, line, fname)
-                hoisted += self.hoist_args(pre, slots)
-            elif kind[0] in ("tuple", "array"):
-                raise Rt2Sa3Error(
-                    kind[0].capitalize() + "ParamUnsupported", line,
-                    fname)
-            else:
-                e = self.expr(pre)
-                self.check_scalar(e, line, fname)
-                if self.ty_of(e) is not None:
-                    raise Rt2Sa3Error("StructArgUnsupported", line,
-                                      fname)
-                if self.payload_of_text(e)[0]:
-                    raise Rt2Sa3Error("PayloadArgUnsupported", line,
-                                      fname)
-                ak = self.agg_kind_of_text(e)
-                if ak is not None:
-                    raise Rt2Sa3Error(
-                        ak[0].capitalize() + "ArgUnsupported", line,
-                        fname)
-                hoisted += self.hoist_args(pre, [e])
+                closures.append((idx, closure))
         if sig:
             self.accept(",")
         if self.peek()[0] != ")":
             raise Rt2Sa3Error("CallArity", line,
                               f"{fname} wants {len(sig)}")
         self.expect(")")
-        return hoisted, closures
+        return hoisted, closures, writebacks
 
     def closure_arg(self, line, fname, pre=None):
         """Closure value in argument position: literal or a
@@ -2602,21 +4101,36 @@ class Parser:
                     if self.peek()[0] == "|": break
             self.expect("|")
         ret, ret_kind = "i64", None
+        void_ret = True
         if self.accept("->"):
             if self.peek()[0] == "(" and self.peek(1)[0] == ")":
                 self.next(); self.next()
             else:
+                void_ret = False
                 tyv = self.ty()
                 kind, ret = tyv[0], tyv[1]
                 if kind == "vec":
                     raise Rt2Sa3Error("VecReturnUnsupported",
                                       line,
                                       "closure Vec return")
+                if kind in CONT_PREFIX:
+                    raise Rt2Sa3Error(
+                        CONT_PREFIX[kind] + "ReturnUnsupported",
+                        line,
+                        f"closure {CONT_PREFIX[kind]} return")
+                if kind == "slice":
+                    raise Rt2Sa3Error("SliceReturnUnsupported",
+                                      line,
+                                      "closure &[i64] return")
                 if kind in self.AGG_KINDS:
                     ret_kind, ret = (kind, ret), "i64"
                 elif kind == "closure":
                     raise Rt2Sa3Error("ClosureReturnUnsupported",
                                       line)
+                elif kind in REF_KINDS:
+                    raise Rt2Sa3Error(
+                        "BorrowReturnUnsupported", line,
+                        "closure reference return")
         out_name = self.out_param_name() \
             if ret_kind is not None and \
             self.agg_slot_count(ret_kind) > 1 else None
@@ -2629,6 +4143,7 @@ class Parser:
         self.binding_kinds.append({})
         saved_env, saved_ctx = self.env_stack, self.ctx
         saved_arm, saved_self = self.arm_tail, self.self_info
+        saved_self_ptr = self.self_ptr
         saved_scrut = self.match_scrut
         saved_impl = self.current_impl
         # `?` inside a closure answers to the closure's own
@@ -2642,6 +4157,7 @@ class Parser:
         self.cur_out = out_name
         self.env_stack = [{}]
         self.ctx, self.arm_tail, self.self_info = [], None, None
+        self.self_ptr = None
         self.match_scrut = None
         self.current_impl = None
         self.closure_stack.append(ctx)
@@ -2652,10 +4168,16 @@ class Parser:
             for p, pmut, kind in params_src:
                 sig.append(kind if kind[0] in
                            ("struct", "payload", "closure",
-                            "string")
+                            "string") + REF_KINDS
                            else ("scalar",))
-                if kind[0] == "struct":
-                    emitted = self.declare_struct(p[1], p[2], kind[1])
+                if kind[0] in REF_KINDS:
+                    self.env_stack[-1][p[1]] = None
+                    self.bind_ref_param(p[1], p[2], pmut,
+                                        kind[0], kind[1],
+                                        params, prologue)
+                elif kind[0] == "struct":
+                    emitted = self.declare_struct(
+                        p[1], p[2], kind[1], pmut)
                     self.env_stack[-1][p[1]] = kind[1]
                     self.env_stack[-1][emitted] = kind[1]
                     vals = []
@@ -2689,15 +4211,19 @@ class Parser:
                 elif kind[0] == "closure":
                     raise Rt2Sa3Error("ClosureParamUnsupported",
                                       p[2], "closure param of closure")
-                elif kind[0] in ("tuple", "array", "vec"):
+                elif kind[0] in ("tuple", "array", "vec",
+                                 "hashmap", "hashset",
+                                 "slice"):
                     raise Rt2Sa3Error(
-                        kind[0].capitalize() + "ParamUnsupported",
-                        p[2], p[1])
+                        CONT_PREFIX.get(kind[0],
+                                        kind[0].capitalize()) +
+                        "ParamUnsupported", p[2], p[1])
                 else:
                     self.env_stack[-1][p[1]] = None
-                    emitted = self.declare(p[1], p[2])
+                    emitted = self.declare(p[1], p[2], pmut)
                     params.append(f"{emitted}: {kind[1]}")
-            if self.peek()[0] == "{":
+            body_block = self.peek()[0] == "{"
+            if body_block:
                 body = self.block(1, "fn", tail_ok=True)
             elif ret_kind is not None:
                 pre = []
@@ -2710,6 +4236,10 @@ class Parser:
                         (";", ",", ")", "}"):
                     raise Rt2Sa3Error("ClosureReturnUnsupported",
                                       line, "Vec body value")
+                if self.cont_value_terminator() in \
+                        (";", ",", ")", "}"):
+                    raise Rt2Sa3Error("ClosureReturnUnsupported",
+                                      line, "container body value")
                 pre = []
                 e = self.expr(pre)
                 ak = self.agg_kind_of_text(e)
@@ -2725,6 +4255,7 @@ class Parser:
             self.binding_kinds.pop()
             self.env_stack, self.ctx = saved_env, saved_ctx
             self.arm_tail, self.self_info = saved_arm, saved_self
+            self.self_ptr = saved_self_ptr
             self.match_scrut = saved_scrut
             self.current_impl = saved_impl
             self.cur_ret, self.cur_out = saved_ret, saved_out
@@ -2737,6 +4268,10 @@ class Parser:
                 snap_pre.append(f"let {snap} = {emitted} + 0")
                 snapped.append((label, snap, param))
             ctx["captures"] = snapped
+        if void_ret and body_block:
+            trap = self.fresh()
+            body = body + [f"L_RT_VOID_{trap[6:]}:",
+                           " return 0"]
         cap_params = [f"{param}: i64"
                       for _l, _e, param in ctx["captures"]]
         if out_name is not None:
@@ -2802,7 +4337,9 @@ class Parser:
                 while toks[i][0] != ")":
                     tt = toks[i]
                     if tt[0] in ("&", "&&"):
-                        raise Rt2Sa3Error("BorrowUnsupported", tt[2], tt[0])
+                        raise Rt2Sa3Error(
+                            "BorrowContainerUnsupported", tt[2],
+                            "reference payload slot")
                     if tt[0] != "ID" or (tt[1] not in TYPES and
                                          tt[1] not in self.enums and
                                          tt[1] not in self.builtins):
@@ -3139,10 +4676,16 @@ class Parser:
                 raise Rt2Sa3Error("StructUnknownField", f[2],
                                   f"{name}.{f[1]}")
             if self.accept(":"):
+                self.check_container_borrow(f[2], name)
                 v = self.expr(pre)
             else:
                 self.check_for_scope(f[1], f[2])
                 v = self.lookup_local(f[1]) or f[1]  # shorthand {x}
+                if v in self.refs:
+                    raise Rt2Sa3Error(
+                        "BorrowContainerUnsupported", f[2],
+                        f"{name}.{f[1]}: reference stored in "
+                        "a struct")
             # sa3 struct literal stores field values verbatim: an
             # enum variant there would reach SA unresolved.
             q = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\."
@@ -3190,6 +4733,999 @@ class Parser:
                 all(name not in sc for sc in self.scopes):
             raise Rt2Sa3Error("ForVarOutOfScope", line,
                               f"{name} is only in scope inside its for body")
+
+    # ---------- batch6 fam-borrow helpers
+    # A ref binding maps (scopes) to a marker; refs[marker] is
+    # {kind, sname, mut_borrow, bind_mut, root, target, moved,
+    # name}. Targets: scalar ("var", emitted) / ("field", base,
+    # field) / ("selffield", field) / ("value", text) /
+    # ("ptr", ptr) / ("fieldlocal", local, ptr|None, offset);
+    # struct ("struct", base) / ("self",) / ("fields", {f: local})
+    # / ("ptrfields", ptr, {f: local}). Root keys identify the
+    # borrowed place's binding for alias registration.
+    @staticmethod
+    def _root_eq(a, b):
+        if a is None or b is None or a[0] != b[0] or \
+                len(a) != len(b):
+            return False
+        for x, y in zip(a[1:], b[1:]):
+            if isinstance(x, dict) or isinstance(y, dict):
+                if x is not y:
+                    return False
+            elif x != y:
+                return False
+        return True
+
+    def lookup_binding(self, name):
+        for sc in reversed(self.scopes):
+            if name in sc:
+                return sc, sc[name]
+        return None, None
+
+    def binding_mut_of(self, name):
+        scope, _emitted = self.lookup_binding(name)
+        if scope is None:
+            return False if name in self.consts else None
+        entry = self.binding_mut.get(id(scope))
+        if entry is not None and entry[0] is scope and \
+                name in entry[1]:
+            return entry[1][name]
+        kind = self.lookup_kind(name)
+        if kind == "for_mut":
+            return True
+        if kind == "for_immut":
+            return False
+        return False if name in self.consts else None
+
+    def root_of(self, name):
+        scope, _emitted = self.lookup_binding(name)
+        return ("bind", scope, name) if scope is not None \
+            else ("name", name)
+
+    def lookup_ref(self, name):
+        marker = self.lookup_local(name)
+        if marker is not None and marker in self.refs:
+            return marker, self.refs[marker]
+        return None, None
+
+    def ref_usable(self, name, marker, info, line):
+        if info["moved"]:
+            raise Rt2Sa3Error(
+                "BorrowMovedUnsupported", line,
+                f"{name}: &mut reference was moved")
+        if self.closure_stack and \
+                self.scope_index(name) < \
+                self.closure_stack[-1]["scope_depth"]:
+            raise Rt2Sa3Error(
+                "ClosureCaptureUnsupported", line,
+                f"{name}: reference capture not modelled")
+
+    def _borrow_live(self, entry):
+        return any(entry["scope"] is sc for sc in self.scopes)
+
+    def borrow_conflict(self, root, mut, line, exempt=None,
+                        what="borrow"):
+        """Lexical alias rule: while a borrow of root is live,
+        a new borrow conflicts iff either side is &mut."""
+        if root is None:
+            return
+        for entry in self.live_borrows:
+            if entry["marker"] == exempt:
+                continue
+            if self._root_eq(entry["root"], root) and \
+                    self._borrow_live(entry) and \
+                    (mut or entry["mut"]):
+                raise Rt2Sa3Error(
+                    "BorrowAliasUnsupported", line,
+                    f"{what}: root already borrowed "
+                    f"({'&mut' if entry['mut'] else '&'}) in "
+                    "this scope; end that borrow's block first")
+
+    def register_borrow(self, root, mut, marker):
+        if root is not None and self.scopes:
+            self.live_borrows.append(
+                {"root": root, "mut": mut,
+                 "scope": self.scopes[-1], "marker": marker})
+
+    def check_no_live_borrow(self, root, line, what):
+        if root is None:
+            return
+        for entry in self.live_borrows:
+            if self._root_eq(entry["root"], root) and \
+                    self._borrow_live(entry):
+                raise Rt2Sa3Error(
+                    "BorrowAliasUnsupported", line,
+                    f"{what}: place is borrowed in this scope; "
+                    "write through the reference or end its "
+                    "block first")
+
+    def new_ref_marker(self):
+        while True:
+            self.ref_count += 1
+            marker = f"__rt_ref{self.ref_count}"
+            if marker not in self.all_ids:
+                return marker
+
+    def bind_ref(self, name, line, marker, info):
+        if name in KEYWORDS:
+            raise Rt2Sa3Error("BindingNameReserved", line, name)
+        if self.scopes:
+            self.scopes[-1][name] = marker
+        if self.binding_kinds:
+            self.binding_kinds[-1][name] = "plain"
+        if self.env_stack:
+            self.env_stack[-1][name] = None
+        if self.closure_stack:
+            self.closure_stack[-1]["locals"].add(marker)
+        self.refs[marker] = info
+        self._record_mut(name, info["bind_mut"])
+        return marker
+
+    def scalar_read(self, pre, target):
+        kind = target[0]
+        if kind == "var":
+            return f"({target[1]} + 0)"
+        if kind == "value":
+            return f"({target[1]} + 0)"
+        if kind == "field":
+            tmp = self.fresh()
+            pre.append(f"let {tmp} = {target[1]}.{target[2]}")
+            return tmp
+        if kind == "selffield":
+            return f"({self.self_info[2][target[1]]} + 0)"
+        if kind == "fieldlocal":
+            return f"({target[1]} + 0)"
+        if kind == "ptr":
+            tmp = self.fresh()
+            pre.append(f"let {tmp} = load {target[1]}+0 as i64")
+            return tmp
+        raise AssertionError(target)
+
+    def scalar_write_lines(self, pre, target, e, op, line):
+        """Unpadded statement lines for `*place op= e`; hoists
+        go to pre (executed before the returned lines)."""
+        kind = target[0]
+        if kind == "value":
+            raise Rt2Sa3Error("BorrowMutateUnsupported", line,
+                              "write through a shared reference")
+        if kind == "var":
+            name = target[1]
+            if op in COMPOUND_EXPAND:
+                return [f"{name} = {name} "
+                        f"{COMPOUND_EXPAND[op]} ({e})"]
+            return [f"{name} {op} {e}"]
+        if kind == "field":
+            base, field = target[1], target[2]
+            if op == "=":
+                v = e
+                if not re.fullmatch(
+                        r"[A-Za-z_][A-Za-z0-9_]*|-?\d+", v):
+                    v = self.fresh()
+                    pre.append(f"let {v} = {e}")
+                return [f"{base}.{field} = {v}"]
+            tmp = self.fresh()
+            lines = [f"let mut {tmp} = {base}.{field}"]
+            if op in COMPOUND_EXPAND:
+                lines.append(f"{tmp} = {tmp} "
+                             f"{COMPOUND_EXPAND[op]} ({e})")
+            else:
+                lines.append(f"{tmp} {op} {e}")
+            lines.append(f"{base}.{field} = {tmp}")
+            return lines
+        if kind in ("selffield", "fieldlocal"):
+            if kind == "selffield":
+                local = self.self_info[2][target[1]]
+                ptr = self.self_ptr if self.self_info[1] == \
+                    "refmut" else None
+                off = [f for f, _ in
+                       self.structs[self.self_info[0]]].index(
+                           target[1]) * 8
+            else:
+                local, ptr, off = target[1], target[2], target[3]
+            if op in COMPOUND_EXPAND:
+                lines = [f"{local} = {local} "
+                         f"{COMPOUND_EXPAND[op]} ({e})"]
+            else:
+                lines = [f"{local} {op} {e}"]
+            if ptr is not None:
+                lines.append(f"store {ptr}+{off}, {local} as i64")
+            return lines
+        if kind == "ptr":
+            ptr = target[1]
+            if op == "=":
+                v = e
+                if not re.fullmatch(
+                        r"[A-Za-z_][A-Za-z0-9_]*|-?\d+", v) or \
+                        v in self.variant_of:
+                    v = self.fresh()
+                    pre.append(f"let {v} = {e}")
+                return [f"store {ptr}+0, {v} as i64"]
+            tmp = self.fresh()
+            lines = [f"let mut {tmp} = load {ptr}+0 as i64"]
+            if op in COMPOUND_EXPAND:
+                lines.append(f"{tmp} = {tmp} "
+                             f"{COMPOUND_EXPAND[op]} ({e})")
+            else:
+                lines.append(f"{tmp} {op} {e}")
+            lines.append(f"store {ptr}+0, {tmp} as i64")
+            return lines
+        raise AssertionError(target)
+
+    def struct_field_read(self, pre, target, sname, field):
+        kind = target[0]
+        if kind == "struct":
+            tmp = self.fresh()
+            pre.append(f"let {tmp} = {target[1]}.{field}")
+            return tmp
+        if kind == "self":
+            return f"({self.self_info[2][field]} + 0)"
+        if kind in ("fields", "ptrfields"):
+            locals_ = target[1] if kind == "fields" else target[2]
+            return f"({locals_[field]} + 0)"
+        raise AssertionError(target)
+
+    def struct_fields_read(self, pre, target, sname):
+        return [self.struct_field_read(pre, target, sname, f)
+                for f, _ in self.structs[sname]]
+
+    def struct_field_write_lines(self, pre, target, sname,
+                                 field, e, op, line):
+        kind = target[0]
+        if kind == "struct":
+            return self.scalar_write_lines(
+                pre, ("field", target[1], field), e, op, line)
+        if kind == "self":
+            return self.scalar_write_lines(
+                pre, ("selffield", field), e, op, line)
+        if kind == "ptrfields":
+            ptr, locals_ = target[1], target[2]
+            off = [f for f, _ in
+                   self.structs[sname]].index(field) * 8
+            return self.scalar_write_lines(
+                pre, ("fieldlocal", locals_[field], ptr, off),
+                e, op, line)
+        raise Rt2Sa3Error("BorrowMutateUnsupported", line,
+                          "write through a shared reference")
+
+    def place_read_names(self, place):
+        """Emitted identifiers a later arg must not read while a
+        &mut borrow of this place is pending in the same call."""
+        target, names = place["target"], set()
+        kind = target[0]
+        if kind == "var":
+            names.add(target[1])
+        elif kind in ("field", "struct"):
+            names.add(target[1])
+        elif kind == "selffield":
+            names.add(self.self_info[2][target[1]])
+            if self.self_ptr:
+                names.add(self.self_ptr)
+        elif kind == "self":
+            names.update(self.self_info[2].values())
+            if self.self_ptr:
+                names.add(self.self_ptr)
+        elif kind == "ptr":
+            names.add(target[1])
+        elif kind == "fieldlocal":
+            names.add(target[1])
+            if target[2]:
+                names.add(target[2])
+        elif kind == "fields":
+            names.update(target[1].values())
+        elif kind == "ptrfields":
+            names.add(target[1])
+            names.update(target[2].values())
+        return names
+
+    def _place_from_info(self, marker, info, syntax_mut):
+        form = "struct" if info["kind"] in (
+            "refstruct", "refmutstruct") else "scalar"
+        return {"form": form, "sname": info.get("sname"),
+                "root": info["root"], "target": info["target"],
+                "mut_ok": info["mut_borrow"],
+                "through": marker, "syntax_mut": syntax_mut,
+                "forward": True, "temp": False}
+
+    def _check_capture_place(self, name, line):
+        if self.closure_stack and \
+                self.scope_index(name) < \
+                self.closure_stack[-1]["scope_depth"]:
+            raise Rt2Sa3Error(
+                "ClosureCaptureUnsupported", line,
+                f"{name}: borrow of a captured variable not "
+                "modelled")
+
+    def parse_borrow_operand(self, pre, line, context):
+        """Parse a borrow operand at the cursor: `&place`,
+        `&mut place`, `&*r` / `&mut *r` reborrow, or a bare ref
+        binding name (forward/copy/move). Returns a place dict;
+        the caller checks the terminator and the wanted kind.
+        Temporary shared borrows (&42, &(x+1), &f(), &P{..})
+        materialise as value/struct-temp places."""
+        t = self.peek()
+        if t[0] == "ID":
+            marker, info = self.lookup_ref(t[1])
+            if marker is not None and self.peek(1)[0] in (
+                    ",", ")", ";", "}"):
+                self.next()
+                self.ref_usable(t[1], marker, info, t[2])
+                return self._place_from_info(
+                    marker, info, info["mut_borrow"])
+        if t[0] == "&&":
+            raise Rt2Sa3Error("BorrowNestedUnsupported", t[2],
+                              "&&T double reference")
+        if t[0] != "&":
+            raise Rt2Sa3Error(
+                "BorrowTypeMismatch", t[2],
+                f"{context}: expected a borrow (&place), got "
+                f"{t[1]!r}")
+        self.next()
+        mut = bool(self.accept("ID", "mut"))
+        nt = self.peek()
+        if nt[0] in ("&", "&&"):
+            raise Rt2Sa3Error("BorrowNestedUnsupported", nt[2],
+                              "& &T double reference")
+        if nt[0] == "ID" and nt[1] == "mut":
+            raise Rt2Sa3Error("BorrowTypeMismatch", nt[2],
+                              "&mut mut")
+        if nt[0] == "ID" and nt[1] in ("str", "String"):
+            raise Rt2Sa3Error(
+                "BorrowUnsupported" if mut else
+                "BorrowTypeMismatch", nt[2],
+                "&mut String" if mut else
+                "&str is a flat string copy, not a borrow")
+        # &*r / &mut *r reborrow (also &(*r))
+        star = None
+        if nt[0] == "*":
+            star = nt
+        elif nt[0] == "(" and self.peek(1)[0] == "*" and \
+                self.peek(2)[0] == "ID" and \
+                self.peek(3)[0] == ")":
+            self.next()
+            star = self.peek()
+        if star is not None:
+            self.next()  # *
+            name_tok = self.expect("ID")
+            if star is not None and self.peek()[0] == ")" and \
+                    nt[0] == "(":
+                self.next()
+            marker, info = self.lookup_ref(name_tok[1])
+            if marker is None:
+                raise Rt2Sa3Error(
+                    "DerefUnsupported", star[2],
+                    f"*{name_tok[1]} is not a reference")
+            self.ref_usable(name_tok[1], marker, info,
+                            name_tok[2])
+            if mut and not info["mut_borrow"]:
+                raise Rt2Sa3Error(
+                    "BorrowMutateUnsupported", star[2],
+                    f"&mut *{name_tok[1]} through a shared "
+                    "reference")
+            return self._place_from_info(marker, info, mut)
+        # &(place) parenthesised place
+        if nt[0] == "(":
+            inner = [self.peek(k)[0] for k in range(1, 6)]
+            place_form = inner[0] == "ID" and (
+                inner[1] == ")" or
+                (inner[1] == "." and inner[2] == "ID" and
+                 inner[3] == ")"))
+            if place_form:
+                self.next()  # (
+                place = self._borrow_place_inner(pre, line, mut)
+                self.expect(")")
+                return place
+        if nt[0] == "ID" and (
+                self.peek(1)[0] in (",", ")", ";", "}", "+", "-",
+                                    "*", "/", "%", "==", "!=",
+                                    "<", ">", "<=", ">=", "&&",
+                                    "||", "&", "|", "^", "<<",
+                                    ">>", "=", "+=", "-=", "*=") or
+                (self.peek(1)[0] == "." and
+                 self.peek(2)[0] == "ID" and
+                 self.peek(3)[0] != "(")):
+            return self._borrow_place_inner(pre, line, mut)
+        if nt[0] == "ID" and (
+                (self.peek(1)[0] == "." and
+                 self.peek(2)[0] == "INT") or
+                self.peek(1)[0] == "["):
+            raise Rt2Sa3Error(
+                "BorrowPlaceUnsupported", nt[2],
+                f"&{nt[1]}: container element place not "
+                "modelled")
+        # temporary shared borrow
+        if mut:
+            raise Rt2Sa3Error(
+                "BorrowMutTemporaryUnsupported", nt[2],
+                "&mut of a temporary value")
+        if nt[0] == "-" and self.peek(1)[0] == "INT":
+            self.next()
+            v = self.next()
+            return {"form": "scalar", "sname": None, "root": None,
+                    "target": ("value", f"-{v[1]}"),
+                    "mut_ok": False, "through": None,
+                    "syntax_mut": False, "forward": False,
+                    "temp": True}
+        e = self.atom(pre)
+        if self.peek()[0] in ("+", "-", "*", "/", "%", "==",
+                               "!=", "<", ">", "<=", ">=",
+                               "&&", "||", "&", "|", "^", "<<",
+                               ">>", "as"):
+            raise Rt2Sa3Error(
+                "BorrowEscapeUnsupported", self.peek()[2],
+                "borrow used as a value operand")
+        core = e.strip().strip("()")
+        if core in self.temp_ty:
+            return {"form": "struct",
+                    "sname": self.temp_ty[core],
+                    "root": ("temp", core),
+                    "target": ("struct", core),
+                    "mut_ok": False, "through": None,
+                    "syntax_mut": False, "forward": False,
+                    "temp": True}
+        self.check_scalar(e, line, "borrow temporary")
+        if self.ty_of(e) is not None or \
+                self.agg_kind_of_text(e) is not None:
+            raise Rt2Sa3Error("BorrowPlaceUnsupported", line,
+                              "borrow of an aggregate temporary")
+        return {"form": "scalar", "sname": None, "root": None,
+                "target": ("value", e), "mut_ok": False,
+                "through": None, "syntax_mut": False,
+                "forward": False, "temp": True}
+
+    def _borrow_place_inner(self, pre, line, mut):
+        """Place after `&`/`&mut` (or inside `&(...)`): var,
+        struct var, p.field, r.field, self, self.field."""
+        name_tok = self.expect("ID")
+        name = name_tok[1]
+        if name == "self":
+            if self.self_info is None:
+                raise Rt2Sa3Error("SelfUnsupported", name_tok[2],
+                                  "self")
+            sname, skind, _fields = self.self_info
+            if self.accept("."):
+                field = self.expect("ID")
+                if field[1] not in [f for f, _ in
+                                    self.structs[sname]]:
+                    raise Rt2Sa3Error(
+                        "StructUnknownField", field[2],
+                        f"{sname}.{field[1]}")
+                return {"form": "scalar", "sname": None,
+                        "root": ("self",),
+                        "target": ("selffield", field[1]),
+                        "mut_ok": skind != "ref",
+                        "through": "__rt_self_borrow",
+                        "syntax_mut": mut, "forward": False,
+                        "temp": False}
+            return {"form": "struct", "sname": sname,
+                    "root": ("self",), "target": ("self",),
+                    "mut_ok": skind in ("value", "refmut"),
+                    "through": "__rt_self_borrow",
+                    "syntax_mut": mut, "forward": False,
+                    "temp": False}
+        marker, info = self.lookup_ref(name)
+        if marker is not None and self.peek()[0] == ".":
+            self.ref_usable(name, marker, info, name_tok[2])
+            if info["kind"] not in ("refstruct",
+                                    "refmutstruct"):
+                raise Rt2Sa3Error(
+                    "BorrowTypeMismatch", name_tok[2],
+                    f"{name} is a scalar reference")
+            self.next()
+            field = self.expect("ID")
+            sname = info["sname"]
+            if field[1] not in [f for f, _ in
+                                self.structs[sname]]:
+                raise Rt2Sa3Error("StructUnknownField", field[2],
+                                  f"{sname}.{field[1]}")
+            target = info["target"]
+            if target[0] == "struct":
+                ftarget = ("field", target[1], field[1])
+            elif target[0] == "self":
+                ftarget = ("selffield", field[1])
+            elif target[0] == "fields":
+                ftarget = ("fieldlocal", target[1][field[1]],
+                           None, 0)
+            else:  # ptrfields
+                off = [f for f, _ in
+                       self.structs[sname]].index(field[1]) * 8
+                ftarget = ("fieldlocal", target[2][field[1]],
+                           target[1], off)
+            return {"form": "scalar", "sname": None,
+                    "root": info["root"], "target": ftarget,
+                    "mut_ok": info["mut_borrow"],
+                    "through": marker, "syntax_mut": mut,
+                    "forward": False, "temp": False}
+        if marker is not None:
+            raise Rt2Sa3Error(
+                "BorrowNestedUnsupported", name_tok[2],
+                f"&{name}: reference to a reference; use "
+                f"&*{name} or pass {name} itself")
+        self._check_capture_place(name, name_tok[2])
+        self.check_for_scope(name, name_tok[2])
+        found, vty = self.lookup_var(name)
+        emitted = self.lookup_local(name)
+        if self.peek()[0] == ".":
+            if vty is None:
+                raise Rt2Sa3Error(
+                    "BorrowPlaceUnsupported", name_tok[2],
+                    f"&{name}.field: not a struct place")
+            self.next()
+            field = self.expect("ID")
+            if field[1] not in [f for f, _ in
+                                self.structs[vty]]:
+                raise Rt2Sa3Error("StructUnknownField", field[2],
+                                  f"{vty}.{field[1]}")
+            return {"form": "scalar", "sname": None,
+                    "root": self.root_of(name),
+                    "target": ("field", emitted or name,
+                               field[1]),
+                    "mut_ok": bool(self.binding_mut_of(name)),
+                    "through": None, "syntax_mut": mut,
+                    "forward": False, "temp": False}
+        if vty is not None:
+            return {"form": "struct", "sname": vty,
+                    "root": self.root_of(name),
+                    "target": ("struct", emitted or name),
+                    "mut_ok": bool(self.binding_mut_of(name)),
+                    "through": None, "syntax_mut": mut,
+                    "forward": False, "temp": False}
+        if emitted is not None and (
+                emitted in self.tuples or
+                emitted in self.arrays or
+                emitted in self.payloads or
+                emitted in self.vecs or
+                emitted in self.strings or
+                emitted in self.closure_defs):
+            raise Rt2Sa3Error(
+                "BorrowPlaceUnsupported", name_tok[2],
+                f"&{name}: container borrow not modelled")
+        if emitted is None and name not in self.consts and \
+                name not in self.variant_of:
+            raise Rt2Sa3Error(
+                "BorrowPlaceUnsupported", name_tok[2],
+                f"&{name}: unknown place")
+        if name in self.variant_of and emitted is None:
+            return {"form": "scalar", "sname": None,
+                    "root": None, "target": ("value", name),
+                    "mut_ok": False, "through": None,
+                    "syntax_mut": mut, "forward": False,
+                    "temp": True}
+        return {"form": "scalar", "sname": None,
+                "root": self.root_of(name),
+                "target": ("var", emitted or name),
+                "mut_ok": bool(self.binding_mut_of(name)),
+                "through": None, "syntax_mut": mut,
+                "forward": False, "temp": False}
+
+    def _frame_borrow_check(self, frame, place, borrow_mut,
+                            line, fname):
+        """Overlap of this borrow arg with earlier borrow args
+        / the receiver in the same call, and with live lexical
+        borrows (forwarding through the live borrow itself is
+        the one exemption)."""
+        root = place["root"]
+        if root is not None:
+            for oroot, omut in frame["roots"]:
+                if self._root_eq(oroot, root) and \
+                        (borrow_mut or omut):
+                    raise Rt2Sa3Error(
+                        "BorrowAliasUnsupported", line,
+                        f"{fname}: overlapping borrows of the "
+                        "same place in one call")
+            self.borrow_conflict(root, borrow_mut, line,
+                                 exempt=place["through"],
+                                 what=fname)
+            frame["roots"].append((root, borrow_mut))
+
+    def _frame_read_check(self, frame, old_names, new_lines,
+                          texts, line, fname):
+        if not old_names:
+            return
+        hay = "\n".join(new_lines + list(texts))
+        for name in old_names:
+            if re.search(rf"\b{re.escape(name)}\b", hay):
+                raise Rt2Sa3Error(
+                    "BorrowAliasUnsupported", line,
+                    f"{fname}: place read after a &mut borrow "
+                    "of it in the same call")
+
+    def borrow_arg_slots(self, pre, want, line, fname, frame):
+        """Parse one borrow argument for a ref-kind param;
+        return (hoisted slot texts, writeback lines to run
+        after the call). &T = value slot, &P = field slots,
+        &mut = ptr slot (forwarded ptr, or caller buffer with
+        load-writeback after the call)."""
+        place = self.parse_borrow_operand(pre, line, fname)
+        if self.peek()[0] not in (",", ")"):
+            raise Rt2Sa3Error(
+                "BorrowEscapeUnsupported", self.peek()[2],
+                f"{fname}: borrow used as a value operand")
+        want_mut = want[0] in ("refmut", "refmutstruct")
+        want_form = "struct" if want[0] in (
+            "refstruct", "refmutstruct") else "scalar"
+        if place["form"] != want_form or \
+                (want_form == "struct" and want[1] is not None and
+                 place["sname"] != want[1]):
+            raise Rt2Sa3Error(
+                "BorrowTypeMismatch", line,
+                f"{fname}: expected "
+                f"{'&mut ' if want_mut else '&'}"
+                f"{want[1] if want_form == 'struct' else 'T'}")
+        if want_mut and not place["syntax_mut"]:
+            raise Rt2Sa3Error(
+                "BorrowTypeMismatch", line,
+                f"{fname}: &mut parameter needs &mut place")
+        borrow_mut = place["syntax_mut"]
+        if borrow_mut and not place["mut_ok"]:
+            raise Rt2Sa3Error(
+                "BorrowMutImmutableUnsupported", line,
+                f"{fname}: &mut borrow of an immutable place")
+        self._frame_borrow_check(frame, place, borrow_mut,
+                                 line, fname)
+        target = place["target"]
+        if not want_mut:
+            if want_form == "scalar":
+                slots = [self.scalar_read(pre, target)]
+            else:
+                slots = self.struct_fields_read(
+                    pre, target, place["sname"])
+            return self.hoist_args(pre, slots), [], set(), place
+        # &mut: ptr slot + writeback (none when forwarding)
+        if want_form == "scalar":
+            if target[0] == "ptr":
+                return [target[1]], [], \
+                    self.place_read_names(place), place
+            buf = self.fresh()
+            pre.append(f"let {buf} = stack_alloc 8")
+            val = self.scalar_read(pre, target)
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|-?\d+",
+                                val.strip().strip("()")):
+                tmp = self.fresh()
+                pre.append(f"let {tmp} = {val}")
+                val = tmp
+            else:
+                val = val.strip().strip("()")
+            pre.append(f"store {buf}+0, {val} as i64")
+            wb_pre, load = [], self.fresh()
+            wb = [f"let {load} = load {buf}+0 as i64"]
+            wb += self.scalar_write_lines(
+                wb_pre, target, load, "=", line)
+            return [buf], wb[:1] + wb_pre + wb[1:], \
+                self.place_read_names(place), place
+        sname = place["sname"]
+        fields = [f for f, _ in self.structs[sname]]
+        if target[0] == "ptrfields":
+            ptr, locals_ = target[1], target[2]
+            wb = [f"{locals_[f]} = load {ptr}+{i * 8} as i64"
+                  for i, f in enumerate(fields)]
+            return [ptr], wb, self.place_read_names(place), place
+        if target[0] == "self" and \
+                self.self_info[1] == "refmut":
+            wb = [f"{self.self_info[2][f]} = "
+                  f"load {self.self_ptr}+{i * 8} as i64"
+                  for i, f in enumerate(fields)]
+            return [self.self_ptr], wb, \
+                self.place_read_names(place), place
+        buf = self.fresh()
+        pre.append(f"let {buf} = stack_alloc {len(fields) * 8}")
+        vals = self.struct_fields_read(pre, target, sname)
+        for i, v in enumerate(vals):
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|-?\d+",
+                                v.strip().strip("()")):
+                tmp = self.fresh()
+                pre.append(f"let {tmp} = {v}")
+                v = tmp
+            else:
+                v = v.strip().strip("()")
+            pre.append(f"store {buf}+{i * 8}, {v} as i64")
+        wb = []
+        for i, f in enumerate(fields):
+            load = self.fresh()
+            wb.append(f"let {load} = load {buf}+{i * 8} as i64")
+            wb_pre = []
+            lines = self.struct_field_write_lines(
+                wb_pre, target, sname, f, load, "=", line)
+            wb += wb_pre + lines
+        return [buf], wb, self.place_read_names(place), place
+
+    def receiver_borrow_slots(self, pre, place, line, fname,
+                              frame):
+        """&mut self receiver slots/writeback for a place that
+        is already known (struct var / refstruct / self)."""
+        want = ("refmutstruct", place["sname"])
+        # reuse borrow_arg_slots' tail by faking the operand:
+        # place is pre-parsed, so run its checks inline here
+        if not place["mut_ok"]:
+            raise Rt2Sa3Error(
+                "BorrowMutImmutableUnsupported", line,
+                f"{fname}: &mut self on an immutable receiver")
+        self._frame_borrow_check(frame, place, True, line,
+                                 fname)
+        target, sname = place["target"], place["sname"]
+        fields = [f for f, _ in self.structs[sname]]
+        if target[0] == "ptrfields":
+            ptr, locals_ = target[1], target[2]
+            return [ptr], [
+                f"{locals_[f]} = load {ptr}+{i * 8} as i64"
+                for i, f in enumerate(fields)]
+        if target[0] == "self" and \
+                self.self_info[1] == "refmut":
+            return [self.self_ptr], [
+                f"{self.self_info[2][f]} = "
+                f"load {self.self_ptr}+{i * 8} as i64"
+                for i, f in enumerate(fields)]
+        buf = self.fresh()
+        pre.append(f"let {buf} = stack_alloc {len(fields) * 8}")
+        vals = self.struct_fields_read(pre, target, sname)
+        for i, v in enumerate(vals):
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|-?\d+",
+                                v.strip().strip("()")):
+                tmp = self.fresh()
+                pre.append(f"let {tmp} = {v}")
+                v = tmp
+            else:
+                v = v.strip().strip("()")
+            pre.append(f"store {buf}+{i * 8}, {v} as i64")
+        wb = []
+        for i, f in enumerate(fields):
+            load = self.fresh()
+            wb.append(f"let {load} = load {buf}+{i * 8} as i64")
+            wb_pre = []
+            lines = self.struct_field_write_lines(
+                wb_pre, target, sname, f, load, "=", line)
+            wb += wb_pre + lines
+        return [buf], wb
+
+    def qualified_receiver(self, pre, self_kind, sname, line,
+                           fname, frame):
+        """Receiver argument of P::m(recv, ...) / Trait::m(recv,
+        ...): &mut place for &mut self, &place or plain place
+        for &self, plain place for value self. sname None =
+        trait form, struct picked by the receiver. Returns
+        (hoisted slots, writeback lines, struct name). Cursor
+        is just past the opening '('."""
+        if self_kind == "refmut":
+            slots, wb, _names, place = self.borrow_arg_slots(
+                pre, ("refmutstruct", sname), line, fname, frame)
+            return slots, wb, place["sname"]
+        if self.peek()[0] == "&":
+            if self_kind == "value":
+                raise Rt2Sa3Error(
+                    "BorrowTypeMismatch", line,
+                    f"{fname}: value self receiver is not a "
+                    "borrow")
+            slots, wb, _names, place = self.borrow_arg_slots(
+                pre, ("refstruct", sname), line, fname, frame)
+            return slots, wb, place["sname"]
+        t = self.peek()
+        if t[0] == "ID" and self.peek(1)[0] in (",", ")"):
+            marker, info = self.lookup_ref(t[1])
+            if marker is not None and info["kind"] in (
+                    "refstruct", "refmutstruct"):
+                if sname is not None and \
+                        info["sname"] != sname:
+                    raise Rt2Sa3Error(
+                        "MethodReceiverUnsupported", t[2], t[1])
+                if self_kind == "value":
+                    raise Rt2Sa3Error(
+                        "BorrowValueUnsupported", t[2],
+                        f"{fname}: value self from a borrow")
+                self.next()
+                self.ref_usable(t[1], marker, info, t[2])
+                place = {"root": info["root"],
+                         "through": marker}
+                self._frame_borrow_check(frame, place, False,
+                                         line, fname)
+                slots = self.hoist_args(
+                    pre, self.struct_fields_read(
+                        pre, info["target"], info["sname"]))
+                return slots, [], info["sname"]
+        recv_e = self.expr(pre)
+        self.check_scalar(recv_e, line, "method receiver")
+        recv = recv_e.strip().strip("()")
+        is_self = recv == "__rt_self" and \
+            self.self_info is not None
+        ty = self.self_info[0] if is_self else self.ty_of(recv)
+        if ty is None or (sname is not None and ty != sname):
+            raise Rt2Sa3Error("MethodReceiverUnsupported", line,
+                              recv)
+        if is_self and self_kind == "value" and \
+                self.self_info[1] == "ref":
+            raise Rt2Sa3Error(
+                "BorrowValueUnsupported", line,
+                f"{fname}: value self receiver is &self")
+        place = {"root": ("self",) if is_self else
+                 self.base_root.get(recv, ("base", recv)),
+                 "through": "__rt_self_borrow" if is_self
+                 else None}
+        self._frame_borrow_check(
+            frame, place, self_kind == "value", line, fname)
+        target = ("self",) if is_self else ("struct", recv)
+        slots = self.hoist_args(
+            pre, self.struct_fields_read(pre, target, ty))
+        return slots, [], ty
+
+    def _unique_name(self, base):
+        cand, k = base, 1
+        while cand in self.all_ids:
+            k += 1
+            cand = f"{base}_{k}"
+        return cand
+
+    def bind_ref_param(self, name, line, pmut, kind, pty,
+                       params, prologue):
+        """Bind a reference parameter (fn or closure): &T value
+        slot, &P field slots, &mut T / &mut P ptr slot with
+        cached field locals for the struct form."""
+        marker = self.new_ref_marker()
+        root = ("param", marker)
+        mut_borrow = kind in ("refmut", "refmutstruct")
+        if kind == "ref":
+            local = self._unique_name(f"__rt_rv_{name}")
+            params.append(f"{local}: {pty}")
+            target, sname = ("value", local), None
+        elif kind == "refmut":
+            ptr = self._unique_name(f"__rt_rp_{name}")
+            params.append(f"{ptr}: ptr")
+            target, sname = ("ptr", ptr), None
+        elif kind == "refstruct":
+            locals_ = {}
+            for f, _ in self.structs[pty]:
+                pname = self._unique_name(
+                    f"__rt_rp_{name}_{f}")
+                params.append(f"{pname}: i64")
+                locals_[f] = pname
+            target, sname = ("fields", locals_), pty
+        else:  # refmutstruct
+            ptr = self._unique_name(f"__rt_rp_{name}")
+            params.append(f"{ptr}: ptr")
+            locals_ = {}
+            for i, (f, _) in enumerate(self.structs[pty]):
+                local = self._unique_name(
+                    f"__rt_rv_{name}_{f}")
+                locals_[f] = local
+                prologue.append(
+                    f" let mut {local} = load {ptr}+{i * 8} "
+                    "as i64")
+            target, sname = ("ptrfields", ptr, locals_), pty
+        info = {"kind": kind, "sname": sname,
+                "mut_borrow": mut_borrow, "bind_mut": pmut,
+                "root": root, "target": target, "moved": False,
+                "name": name}
+        self.bind_ref(name, line, marker, info)
+        self.register_borrow(root, mut_borrow, marker)
+        return marker
+
+    def _borrow_kind_for(self, place, annot, line, what):
+        """Ref kind for a let/assign borrow operand, checking
+        the annotation (shared annotation accepts a &mut
+        operand by coercion; &mut annotation does not accept
+        a shared operand)."""
+        form = place["form"]
+        if annot is not None and annot[0] in REF_KINDS:
+            want_form = "struct" if annot[0] in (
+                "refstruct", "refmutstruct") else "scalar"
+            if form != want_form or (
+                    want_form == "struct" and
+                    place["sname"] != annot[1]):
+                raise Rt2Sa3Error(
+                    "BorrowTypeMismatch", line,
+                    f"{what}: borrow type mismatch")
+            if annot[0] in ("refmut", "refmutstruct") and \
+                    not place["syntax_mut"]:
+                raise Rt2Sa3Error(
+                    "BorrowTypeMismatch", line,
+                    f"{what}: &mut annotation needs &mut place")
+            return annot[0]
+        if annot is not None:
+            raise Rt2Sa3Error(
+                "BorrowTypeMismatch", line,
+                f"{what}: borrow bound to a non-reference "
+                "annotation")
+        if form == "struct":
+            return "refmutstruct" if place["syntax_mut"] \
+                else "refstruct"
+        return "refmut" if place["syntax_mut"] else "ref"
+
+    def _materialise_borrow_temp(self, pre, place):
+        if place["temp"] and place["form"] == "scalar":
+            tmp = self.fresh()
+            pre.append(f"let {tmp} = {place['target'][1]}")
+            place = dict(place, target=("var", tmp),
+                         root=("temp", tmp))
+        return place
+
+    def borrow_bind_lines(self, pad, name, line, mut, annot):
+        """let [mut] r [: &T] = &place / &mut place / s / &*s;
+        direct alias binding, lexically registered."""
+        pre = []
+        place = self.parse_borrow_operand(pre, line, name)
+        if self.peek()[0] != ";":
+            raise Rt2Sa3Error(
+                "BorrowEscapeUnsupported", self.peek()[2],
+                f"{name}: borrow used as a value operand")
+        self.expect(";")
+        kind = self._borrow_kind_for(place, annot, line, name)
+        if place["syntax_mut"] and not place["mut_ok"]:
+            raise Rt2Sa3Error(
+                "BorrowMutImmutableUnsupported", line,
+                f"{name}: &mut borrow of an immutable place")
+        marker = self.new_ref_marker()
+        if place["forward"] and place["syntax_mut"]:
+            # move of a &mut reference: source dies, the live
+            # borrow registration transfers to the new binding
+            old = self.refs[place["through"]]
+            if old["kind"] != kind:
+                raise Rt2Sa3Error(
+                    "BorrowTypeMismatch", line,
+                    f"{name}: moved reference kind mismatch")
+            info = dict(old, bind_mut=mut, name=name,
+                        moved=False)
+            self.bind_ref(name, line, marker, info)
+            old["moved"] = True
+            for entry in self.live_borrows:
+                if entry["marker"] == place["through"]:
+                    entry["marker"] = marker
+                    entry["scope"] = self.scopes[-1]
+            return [pad + l for l in pre]
+        self.borrow_conflict(place["root"],
+                             place["syntax_mut"], line,
+                             what=name)
+        place = self._materialise_borrow_temp(pre, place)
+        info = {"kind": kind, "sname": place["sname"],
+                "mut_borrow": kind in ("refmut",
+                                       "refmutstruct"),
+                "bind_mut": mut, "root": place["root"],
+                "target": place["target"], "moved": False,
+                "name": name}
+        self.bind_ref(name, line, marker, info)
+        self.register_borrow(place["root"],
+                             info["mut_borrow"], marker)
+        return [pad + l for l in pre]
+
+    def borrow_assign_lines(self, pad, name, line, marker,
+                            info):
+        """r = &place / s; retarget a mut reference binding."""
+        if not info["bind_mut"]:
+            raise Rt2Sa3Error(
+                "ImmutableAssign", line,
+                f"{name}: reference binding is immutable; "
+                f"use let mut {name}")
+        pre = []
+        place = self.parse_borrow_operand(pre, line, name)
+        if self.peek()[0] != ";":
+            raise Rt2Sa3Error(
+                "BorrowEscapeUnsupported", self.peek()[2],
+                f"{name}: borrow used as a value operand")
+        self.expect(";")
+        kind = self._borrow_kind_for(
+            place, (info["kind"], info["sname"]), line, name)
+        if place["syntax_mut"] and not place["mut_ok"]:
+            raise Rt2Sa3Error(
+                "BorrowMutImmutableUnsupported", line,
+                f"{name}: &mut borrow of an immutable place")
+        if place["forward"] and place["syntax_mut"]:
+            old = self.refs[place["through"]]
+            if old["kind"] != kind:
+                raise Rt2Sa3Error(
+                    "BorrowTypeMismatch", line,
+                    f"{name}: moved reference kind mismatch")
+            old["moved"] = True
+            self.live_borrows = [
+                e for e in self.live_borrows
+                if e["marker"] != place["through"]]
+        else:
+            self.borrow_conflict(place["root"],
+                                 place["syntax_mut"], line,
+                                 exempt=marker, what=name)
+        place = self._materialise_borrow_temp(pre, place)
+        info["target"] = place["target"]
+        info["root"] = place["root"]
+        info["moved"] = False
+        for entry in self.live_borrows:
+            if entry["marker"] == marker:
+                entry["root"] = place["root"]
+        return [pad + l for l in pre]
 
     def bind_lines(self, pad, kw, name, pre, e):
         """`kw name = e` with call-hoist pre-lines; a bare call temp is
@@ -3376,13 +5912,52 @@ class Parser:
             return f"(0 - {v})" if t[0] == "-" else f"({v} == 0)"
         if t[0] == "&" and self._str_ahead_at(self.i + 1):
             # &s / &"x" / &String::from(..): flat copy, & erased.
-            # &mut and non-string borrows stay loud below.
             self.next()
             return self.atom(pre)
-        if t[0] in ("&", "&&"):
-            raise Rt2Sa3Error("BorrowUnsupported", t[2], t[0])
+        if t[0] == "&" and self.slice_value_ahead():
+            # &v / &[..] / &v[lo..hi] in expression position:
+            # snapshot slice temp; atom postfix (.len/.iter/[i])
+            # reads it, scalar use rejects as a slice value.
+            return self.atom(pre)  # atom eats the slice form
+        if t[0] == "&&":
+            raise Rt2Sa3Error("BorrowNestedUnsupported", t[2],
+                              "&&T double reference")
+        if t[0] == "&":
+            # borrow in a general expression position escapes:
+            # let / call-arg / ref-assign positions intercept
+            # before expr() and never reach here
+            raise Rt2Sa3Error(
+                "BorrowEscapeUnsupported", t[2],
+                "borrow only as let binding, call argument, "
+                "or reference assignment")
         if t[0] == "*":
-            raise Rt2Sa3Error("DerefUnsupported", t[2])
+            self.next()
+            nt = self.peek()
+            if nt[0] == "(" and self.peek(1)[0] == "ID" and \
+                    self.peek(2)[0] == ")":
+                self.next()
+                nt = self.next()
+                self.expect(")")
+            elif nt[0] == "ID":
+                nt = self.next()
+            else:
+                raise Rt2Sa3Error(
+                    "DerefUnsupported", t[2],
+                    "deref only of a reference binding")
+            marker, info = self.lookup_ref(nt[1])
+            if marker is None:
+                raise Rt2Sa3Error(
+                    "DerefUnsupported", t[2],
+                    f"*{nt[1]} is not a reference")
+            self.ref_usable(nt[1], marker, info, nt[2])
+            if info["kind"] in ("refstruct", "refmutstruct"):
+                if self.peek()[0] in (".", ")"):
+                    return marker
+                raise Rt2Sa3Error(
+                    "BorrowValueUnsupported", t[2],
+                    f"*{nt[1]} struct value; use "
+                    f"{nt[1]}.field or let q = *{nt[1]}")
+            return self.scalar_read(pre, info["target"])
         if t[0] in ("|", "||"):
             raise Rt2Sa3Error("ClosureUnsupported", t[2],
                               "closure only as let binding or "
@@ -3401,7 +5976,15 @@ class Parser:
         here, except inside `(operand)?` (outer atom consumes
         the postfix) or an aggregate context (agg_expr_depth,
         fam-ret let/return/arg value positions)."""
-        if self.ctor_ahead() is not None:
+        if self.peek()[0] == "&" and self.slice_value_ahead():
+            # &v / &[..] / &v[lo..hi]: snapshot slice temp,
+            # postfix (.len/.iter/[i]) below reads it; a bare
+            # slice in scalar position rejects downstream.
+            slots = self.slice_value_slots(
+                pre, self.peek()[2], "slice")
+            text = self.materialize_agg(pre, ("slice", "i64"),
+                                         slots)
+        elif self.ctor_ahead() is not None:
             ename, slots = self.parse_payload_ctor(pre)
             text = self.bind_payload_slots(pre, ename, slots)
         elif self.payload_call_ahead() is not None:
@@ -3452,18 +6035,27 @@ class Parser:
                     base, kind, n = core, "array", self.arrays[core]
                 if core in self.vecs:
                     base, kind = core, "vec"
-                if kind not in ("array", "vec"):
+                if core in self.conts:
+                    base, kind = core, self.conts[core]
+                if kind not in ("array", "vec", "hashmap"):
                     raise Rt2Sa3Error(
                         "IndexUnsupported", br[2],
                         "string index unsupported; use bytes()"
                         if core in self.strings else
-                        "index only on a fixed array or Vec var")
+                        "HashSet is not indexable; use contains()"
+                        if kind == "hashset" else
+                        "index only on a fixed array, Vec or "
+                        "HashMap var")
                 idx_pre = []
                 idx = self.expr(idx_pre)
                 self.reject_agg_scalar(idx, br[2], "index")
+                self.check_scalar_text(idx, br[2])
                 self.expect("]")
                 pre += idx_pre
-                if kind == "vec":
+                if kind == "hashmap":
+                    text = self.cont_index_select(pre, base, idx,
+                                                  br[2])
+                elif kind == "vec":
                     if re.fullmatch(r"\d+", idx.strip()):
                         i = int(idx.strip())
                         if i >= VEC_CAP:
@@ -3526,11 +6118,29 @@ class Parser:
                     text = str(self.arrays[core])
                     seen_field = True
                     continue
+                if f[1] in ("iter", "into_iter") and \
+                        (core in self.vecs or core in self.arrays):
+                    text = self.iter_chain(pre, core, f)
+                    seen_field = True
+                    continue
+                if f[1] in self.ITER_METHODS and \
+                        (core in self.vecs or core in self.arrays):
+                    raise Rt2Sa3Error(
+                        "IteratorUnsupported", f[2],
+                        f"{f[1]}() needs an .iter() chain "
+                        "ending in .sum()/.count()")
                 text = self.method_call(pre, core, f)
                 seen_field = True
                 continue
             if core in self.strings:
                 raise Rt2Sa3Error("StringFieldUnsupported", f[2],
+                                  f[1])
+            if core in self.conts:
+                raise Rt2Sa3Error(
+                    CONT_PREFIX[self.conts[core]] +
+                    "FieldUnsupported", f[2], f[1])
+            if core in self.vecs:
+                raise Rt2Sa3Error("VecFieldUnsupported", f[2],
                                   f[1])
             if seen_field:
                 raise Rt2Sa3Error("StructFieldChainUnsupported", f[2], f[1])
@@ -3540,6 +6150,22 @@ class Parser:
                     raise Rt2Sa3Error("StructUnknownField", f[2],
                                       f"{sname}.{f[1]}")
                 text = f"({fields[f[1]]} + 0)"
+                seen_field = True
+                continue
+            if core in self.refs:
+                info = self.refs[core]
+                if info["kind"] not in ("refstruct",
+                                        "refmutstruct"):
+                    raise Rt2Sa3Error(
+                        "StructFieldOnScalar", f[2], core)
+                sname = info["sname"]
+                if f[1] not in [x for x, _ in
+                                self.structs[sname]]:
+                    raise Rt2Sa3Error(
+                        "StructUnknownField", f[2],
+                        f"{sname}.{f[1]}")
+                text = self.struct_field_read(
+                    pre, info["target"], sname, f[1])
                 seen_field = True
                 continue
             m = re.fullmatch(r"\(+([A-Za-z_][A-Za-z0-9_]*)\)+", text.strip())
@@ -3560,6 +6186,11 @@ class Parser:
             raise Rt2Sa3Error("SelfValueUnsupported", self.peek()[2],
                               "bare self value; use self.field")
         core = text.strip().strip("()")
+        if core in self.refs and self.paren_operand == 0:
+            raise Rt2Sa3Error(
+                "BorrowEscapeUnsupported", self.peek()[2],
+                "reference value escapes; dereference it or "
+                "pass it as a borrow")
         if core in self.payloads and self.paren_operand == 0 \
                 and self.agg_expr_depth == 0:
             raise Rt2Sa3Error(
@@ -3618,17 +6249,48 @@ class Parser:
                           f"{kind}.{meth}")
 
     def method_call(self, pre, recv_core, f):
-        """recv.method(args): impl method on a struct var (self
-        fields by value), or Option/Result/payload tag methods."""
+        """recv.method(args): impl method on a struct var, a
+        &P/&mut P reference, or self; or Option/Result/payload
+        tag methods. &mut self receiver travels as a ptr with
+        writeback after the call (see receiver_borrow_slots);
+        &self / value self receivers copy field slots."""
         if recv_core in self.payloads:
             return self.payload_method(pre, recv_core, f)
         if recv_core in self.strings:
             return self.string_method(pre, recv_core, f)
         if recv_core in self.vecs:
             return self.vec_method(pre, recv_core, f)
+        if recv_core in self.conts:
+            return self.cont_method(pre, recv_core,
+                                    self.conts[recv_core], f)
+        if recv_core in self.arrays:
+            if f[1] == "as_slice":
+                self.expect("("); self.expect(")")
+                n = self.arrays[recv_core]
+                if n > VEC_CAP:
+                    raise Rt2Sa3Error(
+                        "SliceCapExceeded", f[2],
+                        f"array of {n} past slice cap {VEC_CAP}")
+                slots = [str(n)] + \
+                    [f"{recv_core}_{i}" for i in range(n)] + \
+                    ["0"] * (VEC_CAP - n)
+                return self.materialize_agg(
+                    pre, ("slice", "i64"), slots)
+            if f[1] == "is_empty":
+                self.expect("("); self.expect(")")
+                return "1" if self.arrays[recv_core] == 0 else "0"
+            raise Rt2Sa3Error("MethodUnsupported", f[2],
+                              f"array.{f[1]}")
         is_self = recv_core == "__rt_self" and \
             self.self_info is not None
-        ty = self.self_info[0] if is_self else self.ty_of(recv_core)
+        recv_ref = self.refs.get(recv_core)
+        if is_self:
+            ty = self.self_info[0]
+        elif recv_ref is not None and recv_ref["kind"] in (
+                "refstruct", "refmutstruct"):
+            ty = recv_ref["sname"]
+        else:
+            ty = self.ty_of(recv_core)
         if ty is None or (ty, f[1]) not in self.methods:
             raise Rt2Sa3Error("MethodUnsupported", f[2], f[1])
         info = self.methods[(ty, f[1])]
@@ -3641,22 +6303,92 @@ class Parser:
         if info.get("ret") == ("vec", "i64"):
             raise Rt2Sa3Error("VecReturnUnsupported", f[2],
                               f"{ty}::{f[1]} impl Vec return")
+        if info.get("ret") is not None and \
+                info["ret"][0] in CONT_PREFIX:
+            raise Rt2Sa3Error(
+                CONT_PREFIX[info["ret"][0]] + "ReturnUnsupported",
+                f[2],
+                f"{ty}::{f[1]} impl "
+                f"{CONT_PREFIX[info['ret'][0]]} return")
         if info["self_kind"] is None:
             raise Rt2Sa3Error("MethodUnsupported", f[2],
                               f[1] + " is an associated fn; call "
                               f"{ty}::{f[1]}(...)")
-        hoisted = []
-        for field, _ in self.structs[ty]:
-            tmp = self.fresh()
+        frame = self._new_call_frame()
+        wb = []
+        if info["self_kind"] == "refmut":
             if is_self:
-                pre.append(
-                    f"let {tmp} = {self.self_info[2][field]} + 0")
+                if self.self_info[1] == "ref":
+                    raise Rt2Sa3Error(
+                        "BorrowMutateUnsupported", f[2],
+                        f"{ty}::{f[1]} needs &mut self, "
+                        "receiver is &self")
+                place = {"form": "struct", "sname": ty,
+                         "root": ("self",),
+                         "target": ("self",),
+                         "mut_ok": True,
+                         "through": "__rt_self_borrow",
+                         "syntax_mut": True, "forward": False,
+                         "temp": False}
+            elif recv_ref is not None:
+                if recv_ref["kind"] == "refstruct":
+                    raise Rt2Sa3Error(
+                        "BorrowMutateUnsupported", f[2],
+                        f"{ty}::{f[1]} needs &mut self, "
+                        "receiver is a shared reference")
+                place = self._place_from_info(
+                    recv_core, recv_ref, True)
             else:
-                pre.append(f"let {tmp} = {recv_core}.{field}")
-            hoisted.append(tmp)
+                if recv_core in self.temp_ty:
+                    raise Rt2Sa3Error(
+                        "BorrowMutTemporaryUnsupported", f[2],
+                        f"{ty}::{f[1]} &mut self on a "
+                        "temporary receiver")
+                place = {"form": "struct", "sname": ty,
+                         "root": self.base_root.get(
+                             recv_core, ("base", recv_core)),
+                         "target": ("struct", recv_core),
+                         "mut_ok": bool(self.struct_mut.get(
+                             recv_core, False)),
+                         "through": None, "syntax_mut": True,
+                         "forward": False, "temp": False}
+            hoisted, wb = self.receiver_borrow_slots(
+                pre, place, f[2], f"{ty}::{f[1]}", frame)
+        else:
+            if recv_ref is not None and \
+                    info["self_kind"] == "value":
+                raise Rt2Sa3Error(
+                    "BorrowValueUnsupported", f[2],
+                    f"{ty}::{f[1]} takes self by value; "
+                    "cannot move out of a borrow")
+            if is_self and info["self_kind"] == "value" and \
+                    self.self_info[1] == "ref":
+                raise Rt2Sa3Error(
+                    "BorrowValueUnsupported", f[2],
+                    f"{ty}::{f[1]} takes self by value; "
+                    "receiver is &self")
+            if is_self:
+                place = {"root": ("self",),
+                         "through": "__rt_self_borrow"}
+                target = ("self",)
+            elif recv_ref is not None:
+                place = {"root": recv_ref["root"],
+                         "through": recv_core}
+                target = recv_ref["target"]
+            else:
+                place = {"root": self.base_root.get(
+                             recv_core, ("base", recv_core)),
+                         "through": None}
+                target = ("struct", recv_core)
+            self._frame_borrow_check(
+                frame, place,
+                info["self_kind"] == "value", f[2],
+                f"{ty}::{f[1]}")
+            hoisted = self.hoist_args(
+                pre, self.struct_fields_read(pre, target, ty))
         sig = info.get("sig") or [("scalar",)] * info["arity"]
-        args, closures = self.call_args(pre, sig, f[2],
-                                        f"{ty}::{f[1]}")
+        args, closures, arg_wb = self.call_args(
+            pre, sig, f[2], f"{ty}::{f[1]}", frame)
         if closures:
             raise Rt2Sa3Error("ClosureParamUnsupported", f[2],
                               "closure param of impl method")
@@ -3665,8 +6397,9 @@ class Parser:
         # (payload base for Option/Result), so `?` / method
         # postfix in atom() read its slots; atom() rejects the
         # base if neither follows.
-        return self.call_result_text(pre, info["mangled"], hoisted,
-                                     info.get("ret"))
+        return self.call_result_text(
+            pre, info["mangled"], hoisted, info.get("ret"),
+            wb + arg_wb)
 
     def vec_method(self, pre, base, f):
         """Scalar-valued Vec methods in expression position.
@@ -3676,7 +6409,25 @@ class Parser:
         .unwrap()/.is_some() chains through payload_method and
         any scalar use rejects as a payload value."""
         meth = f[1]
+        if base in self.slices and meth in ("push", "pop",
+                                            "clear"):
+            raise Rt2Sa3Error(
+                "SliceMutateUnsupported", f[2],
+                f"{meth} on a &[i64] slice (read-only snapshot)")
+        if meth == "as_slice":
+            if base in self.slices:
+                raise Rt2Sa3Error(
+                    "SliceMethodUnsupported", f[2],
+                    "as_slice on a &[i64] slice")
+            self.expect("("); self.expect(")")
+            return self.materialize_agg(
+                pre, ("slice", "i64"),
+                [f"{base}_{i}" for i in range(VEC_SLOTS)])
         if meth in ("len", "is_empty", "capacity"):
+            if meth == "capacity" and base in self.slices:
+                raise Rt2Sa3Error(
+                    "SliceMethodUnsupported", f[2],
+                    "capacity on a &[i64] slice")
             self.expect("("); self.expect(")")
             if meth == "len":
                 return f"({base}_0 + 0)"
@@ -3727,6 +6478,9 @@ class Parser:
         if meth in ("push", "clear"):
             raise Rt2Sa3Error("VecMethodUnsupported", f[2],
                               f"{meth} is a statement, not a value")
+        if base in self.slices:
+            raise Rt2Sa3Error("SliceMethodUnsupported", f[2],
+                              f"&[i64].{meth}")
         raise Rt2Sa3Error("MethodUnsupported", f[2], f"Vec.{meth}")
 
     def payload_method(self, pre, base, f):
@@ -3784,6 +6538,13 @@ class Parser:
         if info.get("ret") == ("vec", "i64"):
             raise Rt2Sa3Error("VecReturnUnsupported", name_tok[2],
                               f"{name} generic Vec return")
+        if info.get("ret") is not None and \
+                info["ret"][0] in CONT_PREFIX:
+            raise Rt2Sa3Error(
+                CONT_PREFIX[info["ret"][0]] + "ReturnUnsupported",
+                name_tok[2],
+                f"{name} generic "
+                f"{CONT_PREFIX[info['ret'][0]]} return")
         if turbofish:
             self.expect("::")
             self.expect("<")
@@ -3801,8 +6562,8 @@ class Parser:
                                   f"{name} wants "
                                   f"{len(info['params'])} type args")
         sig = info.get("sig") or [("scalar",)] * info["arity"]
-        hoisted, closures = self.call_args(pre, sig, name_tok[2],
-                                           name)
+        hoisted, closures, wb = self.call_args(
+            pre, sig, name_tok[2], name)
         if closures:
             raise Rt2Sa3Error("ClosureParamUnsupported",
                               name_tok[2],
@@ -3810,9 +6571,10 @@ class Parser:
         if want_payload:
             ename = info["ret"][1]
             return ename, self.payload_call_lines(
-                pre, info["mangled"], ename, hoisted)
-        return self.call_result_text(pre, info["mangled"], hoisted,
-                                     info.get("ret"))
+                pre, info["mangled"], ename, hoisted, wb)
+        return self.call_result_text(pre, info["mangled"],
+                                     hoisted, info.get("ret"),
+                                     wb)
 
     def assoc_call(self, pre, name_tok, want_payload=False):
         """Struct::assoc(args) / Struct::method(recv, args) /
@@ -3838,43 +6600,35 @@ class Parser:
         if info.get("ret") == ("vec", "i64"):
             raise Rt2Sa3Error("VecReturnUnsupported", m[2],
                               f"{sname}::{m[1]} impl Vec return")
-        hoisted = []
+        if info.get("ret") is not None and \
+                info["ret"][0] in CONT_PREFIX:
+            raise Rt2Sa3Error(
+                CONT_PREFIX[info["ret"][0]] + "ReturnUnsupported",
+                m[2],
+                f"{sname}::{m[1]} impl "
+                f"{CONT_PREFIX[info['ret'][0]]} return")
+        hoisted, wb = [], []
+        frame = self._new_call_frame()
         if info["self_kind"] is not None:
             self.expect("(")
-            recv_e = self.expr(pre)
-            self.check_scalar(recv_e, m[2], "method receiver")
-            recv = recv_e.strip().strip("()")
-            is_self = recv == "__rt_self" and \
-                self.self_info is not None and \
-                self.self_info[0] == sname
-            if not is_self and self.ty_of(recv) != sname:
-                raise Rt2Sa3Error("MethodReceiverUnsupported", m[2],
-                                  recv)
-            for field, _ in self.structs[sname]:
-                tmp = self.fresh()
-                if is_self:
-                    pre.append(
-                        f"let {tmp} = "
-                        f"{self.self_info[2][field]} + 0")
-                else:
-                    pre.append(f"let {tmp} = {recv}.{field}")
-                hoisted.append(tmp)
+            hoisted, wb, _ty = self.qualified_receiver(
+                pre, info["self_kind"], sname, m[2],
+                f"{sname}::{m[1]}", frame)
             sig = info.get("sig") or [("scalar",)] * info["arity"]
             if sig:
                 if not self.accept(","):
                     raise Rt2Sa3Error("CallArity", m[2], m[1])
-                # rewind one token: call_args expects '('; fake it
-                # by parsing remaining args through a shim sig
-                args, closures = self._call_args_rest(
-                    pre, sig, m[2], f"{sname}::{m[1]}")
+                args, closures, arg_wb = self._call_args_rest(
+                    pre, sig, m[2], f"{sname}::{m[1]}", frame)
             else:
                 self.accept(",")
                 self.expect(")")
-                args, closures = [], []
+                args, closures, arg_wb = [], [], []
+            wb += arg_wb
         else:
             sig = info.get("sig") or [("scalar",)] * info["arity"]
-            args, closures = self.call_args(pre, sig, m[2],
-                                            f"{sname}::{m[1]}")
+            args, closures, wb = self.call_args(
+                pre, sig, m[2], f"{sname}::{m[1]}", frame)
         if closures:
             raise Rt2Sa3Error("ClosureParamUnsupported", m[2],
                               "closure param of impl method")
@@ -3882,12 +6636,13 @@ class Parser:
         if want_payload:
             ename = info["ret"][1]
             return ename, self.payload_call_lines(
-                pre, info["mangled"], ename, hoisted)
+                pre, info["mangled"], ename, hoisted, wb)
         # scalar context: call_result_text materialises the
         # aggregate base; atom()/reject_agg_scalar reject it
         # loudly (PayloadValueUnsupported for Option/Result)
-        return self.call_result_text(pre, info["mangled"], hoisted,
-                                     info.get("ret"))
+        return self.call_result_text(pre, info["mangled"],
+                                     hoisted, info.get("ret"),
+                                     wb)
 
     def free_call(self, pre, t, want_payload=False):
         """Call a defined free fn; cursor is just after the name,
@@ -3907,7 +6662,8 @@ class Parser:
             raise Rt2Sa3Error("CallUndeclared", t[2], name)
         sig = self.fn_sigs.get(name) or \
             [("scalar",)] * self.fns[name]
-        hoisted, closures = self.call_args(pre, sig, t[2], name)
+        hoisted, closures, wb = self.call_args(
+            pre, sig, t[2], name)
         mangled = name
         if name in self.closure_fns:
             if len(closures) != 1:
@@ -3925,16 +6681,17 @@ class Parser:
         if want_payload:
             ename = self.fn_ret[name][1]
             return ename, self.payload_call_lines(
-                pre, mangled, ename, hoisted)
+                pre, mangled, ename, hoisted, wb)
         # fam-ret: scalar context materialises the aggregate
         # base; atom()/reject_agg_scalar reject it loudly
         return self.call_result_text(pre, mangled, hoisted,
-                                     self.fn_ret.get(name))
+                                     self.fn_ret.get(name), wb)
 
     def trait_call(self, pre, name_tok, want_payload=False):
         """Trait::method(recv, args): qualified static dispatch,
         resolves same-name methods from several traits. The
-        receiver is by value (borrow form stays loud). An
+        receiver follows the method self kind (&mut place /
+        &place or plain / plain). An
         associated fn has no receiver to pick an impl from, so
         Trait::assoc(...) is loud, not guessed. Aggregate
         returns travel the unified fam-ret ABI (info["ret"]),
@@ -3951,37 +6708,26 @@ class Parser:
                 "TraitAssocCallUnsupported", m[2],
                 f"{trait}::{m[1]}: call Struct::{m[1]}(...)")
         self.expect("(")
-        recv_e = self.expr(pre)
-        recv = recv_e.strip().strip("()")
-        is_self = recv == "__rt_self" and self.self_info is not None
-        ty = self.self_info[0] if is_self else self.ty_of(recv)
-        if ty is None:
-            raise Rt2Sa3Error("TraitReceiverUnsupported", m[2],
-                              recv)
+        frame = self._new_call_frame()
+        hoisted, wb, ty = self.qualified_receiver(
+            pre, tmethod["sig"]["self_kind"], None, m[2],
+            f"{trait}::{m[1]}", frame)
         impl = self.trait_impls.get((trait, ty))
         if impl is None:
             raise Rt2Sa3Error("TraitNotImplemented", m[2],
                               f"{ty} does not implement {trait}")
         info = impl["methods"][m[1]]
-        hoisted = []
-        for field, _ in self.structs[ty]:
-            tmp = self.fresh()
-            if is_self:
-                pre.append(
-                    f"let {tmp} = {self.self_info[2][field]} + 0")
-            else:
-                pre.append(f"let {tmp} = {recv}.{field}")
-            hoisted.append(tmp)
         sig = info.get("sig") or [("scalar",)] * info["arity"]
         if sig:
             if not self.accept(","):
                 raise Rt2Sa3Error("CallArity", m[2], m[1])
-            args, closures = self._call_args_rest(
-                pre, sig, m[2], f"{trait}::{m[1]}")
+            args, closures, arg_wb = self._call_args_rest(
+                pre, sig, m[2], f"{trait}::{m[1]}", frame)
         else:
             self.accept(",")
             self.expect(")")
-            args, closures = [], []
+            args, closures, arg_wb = [], [], []
+        wb += arg_wb
         if closures:
             raise Rt2Sa3Error("ClosureParamUnsupported", m[2],
                               "closure param of trait method")
@@ -3989,59 +6735,41 @@ class Parser:
         if info.get("ret") == ("vec", "i64"):
             raise Rt2Sa3Error("VecReturnUnsupported", m[2],
                               f"{trait}::{m[1]} impl Vec return")
+        if info.get("ret") is not None and \
+                info["ret"][0] in CONT_PREFIX:
+            raise Rt2Sa3Error(
+                CONT_PREFIX[info["ret"][0]] + "ReturnUnsupported",
+                m[2],
+                f"{trait}::{m[1]} impl "
+                f"{CONT_PREFIX[info['ret'][0]]} return")
         if want_payload:
             ename = info["ret"][1]
             return ename, self.payload_call_lines(
-                pre, info["mangled"], ename, hoisted)
-        return self.call_result_text(pre, info["mangled"], hoisted,
-                                     info.get("ret"))
+                pre, info["mangled"], ename, hoisted, wb)
+        return self.call_result_text(pre, info["mangled"],
+                                     hoisted, info.get("ret"),
+                                     wb)
 
-    def _call_args_rest(self, pre, sig, line, fname):
+    def _call_args_rest(self, pre, sig, line, fname,
+                        frame=None):
         """call_args without the opening '(' (already consumed,
         first separator consumed too)."""
-        hoisted, closures = [], []
+        hoisted, closures, writebacks = [], [], []
+        frame = frame if frame is not None else \
+            self._new_call_frame()
         for idx, kind in enumerate(sig):
             if idx:
                 if not self.accept(","):
                     raise Rt2Sa3Error("CallArity", line, fname)
-            if kind[0] == "closure":
-                closures.append((idx,
-                                 self.closure_arg(line, fname, pre)))
-            elif kind[0] == "struct":
-                hoisted += self.hoist_args(
-                    pre, self.struct_arg_elems(pre, kind[1], line,
-                                               fname))
-            elif kind[0] == "payload":
-                _en, slots = self.payload_value_elems(
-                    pre, kind[1], line, fname)
-                hoisted += self.hoist_args(pre, slots)
-            elif kind[0] == "string":
-                base = self.parse_string_expr(pre, kind[1], line,
-                                              fname)
-                hoisted += self.hoist_args(
-                    pre, self.string_slots(base))
-            elif kind[0] == "vec":
-                slots = self.vec_value_slots(pre, line, fname)
-                hoisted += self.hoist_args(pre, slots)
-            elif kind[0] in ("tuple", "array"):
-                raise Rt2Sa3Error(
-                    kind[0].capitalize() + "ParamUnsupported", line,
-                    fname)
-            else:
-                e = self.expr(pre)
-                self.check_scalar(e, line, fname)
-                if self.ty_of(e) is not None:
-                    raise Rt2Sa3Error("StructArgUnsupported", line,
-                                      fname)
-                ak = self.agg_kind_of_text(e)
-                if ak is not None:
-                    raise Rt2Sa3Error(
-                        ak[0].capitalize() + "ArgUnsupported", line,
-                        fname)
-                hoisted += self.hoist_args(pre, [e])
+            slots, closure, wb = self._call_arg_one(
+                pre, kind, line, fname, frame)
+            hoisted += slots
+            writebacks += wb
+            if closure is not None:
+                closures.append((idx, closure))
         self.accept(",")
         self.expect(")")
-        return hoisted, closures
+        return hoisted, closures, writebacks
 
     def primary(self, pre):
         t = self.next()
@@ -4060,7 +6788,12 @@ class Parser:
             self.expect(")")
             return f"({e})"
         if t[0] == "[":
-            raise Rt2Sa3Error("ArrayUnsupported", t[2])
+            self.i -= 1
+            if not self.agg_literal_ahead():
+                raise Rt2Sa3Error("ArrayUnsupported", t[2])
+            elems = self.agg_elems(pre, "array", t[2])
+            return self.materialize_agg(
+                pre, ("array", len(elems)), elems)
         if t[0] == "<" and self.peek()[0] == "ID" and \
                 self.type_like(self.peek()[1]):
             # <T as Trait>::foo() qualified-self generic path; an
@@ -4141,6 +6874,15 @@ class Parser:
                                   t[2], name)
             if self.peek()[0] == "!":
                 if name == "vec" and self.vec_builtin:
+                    # vec![..].iter()/.len()/[i]: materialised
+                    # Vec temp, atom postfix reads it
+                    if self.peek(1)[0] == "[" and \
+                            self.toks[self._match_bracket(
+                                self.i + 1) + 1][0] == ".":
+                        self.i -= 1
+                        slots = self.vec_macro_slots(pre, t[2])
+                        return self.materialize_agg(
+                            pre, ("vec", "i64"), slots)
                     raise Rt2Sa3Error(
                         "VecValueUnsupported", t[2],
                         "vec![..] only as let/assign/arg/return/"
@@ -4152,12 +6894,30 @@ class Parser:
                 save = self.i
                 self.i -= 1
                 ctor = self.vec_ctor_ahead()
+                cctor = self.cont_ctor_ahead()
                 self.i = save
                 if ctor is not None:
+                    # Vec::new().iter()/.len(): materialised
+                    # Vec temp, atom postfix reads it
+                    j = save
+                    while self.toks[j][0] != "(":
+                        j += 1
+                    if self.toks[self._match_bracket(j) + 1][0] \
+                            == ".":
+                        self.i -= 1
+                        slots = self.vec_ctor_slots(pre, ctor)
+                        return self.materialize_agg(
+                            pre, ("vec", "i64"), slots)
                     raise Rt2Sa3Error(
                         "VecValueUnsupported", t[2],
                         f"Vec::{ctor} only as let/assign/arg/"
                         "return/for value")
+                if cctor is not None:
+                    raise Rt2Sa3Error(
+                        CONT_PREFIX[cctor[0]] + "ValueUnsupported",
+                        t[2],
+                        f"{CONT_PREFIX[cctor[0]]}::{cctor[1]} only "
+                        "as let/assign/arg/return/for value")
                 if self.peek(1)[0] == "<":
                     if name in self.generic_fns:
                         return self.generic_call(pre, t, turbofish=True)
@@ -4217,7 +6977,7 @@ class Parser:
             if self.peek()[0] == "(":
                 cinfo = self.resolve_closure(name)
                 if cinfo is not None:
-                    hoisted, closures = self.call_args(
+                    hoisted, closures, wb = self.call_args(
                         pre, cinfo["sig"], t[2], name)
                     if closures:
                         raise Rt2Sa3Error(
@@ -4226,7 +6986,7 @@ class Parser:
                         pre, self.closure_capture_args(cinfo, t[2]))
                     return self.call_result_text(
                         pre, cinfo["mangled"], caps + hoisted,
-                        cinfo.get("ret"))
+                        cinfo.get("ret"), wb)
                 if self.lookup_local(name) is not None:
                     raise Rt2Sa3Error("CallShadowedByBinding", t[2], name)
                 if name not in self.fns and name in self.enums:
@@ -4247,6 +7007,25 @@ class Parser:
             self.check_for_scope(name, t[2])
             local = self.lookup_local(name)
             if local is not None:
+                if local in self.refs:
+                    info = self.refs[local]
+                    self.ref_usable(name, local, info, t[2])
+                    if self.peek()[0] == "." and \
+                            info["kind"] in ("refstruct",
+                                             "refmutstruct"):
+                        return local  # field/method in atom
+                    raise Rt2Sa3Error(
+                        "BorrowEscapeUnsupported", t[2],
+                        f"{name}: reference value escapes; "
+                        f"use *{name} or pass it as a borrow")
+                if any(e["mut"] and self._borrow_live(e) and
+                       self._root_eq(e["root"],
+                                     self.root_of(name))
+                       for e in self.live_borrows):
+                    raise Rt2Sa3Error(
+                        "BorrowAliasUnsupported", t[2],
+                        f"{name}: read while a &mut borrow of "
+                        "it is live in this scope")
                 if local in self.closure_defs:
                     raise Rt2Sa3Error(
                         "ClosureValueUnsupported", t[2],
@@ -4278,17 +7057,39 @@ class Parser:
                     if self.peek()[0] in (".", "[", "?"):
                         return local  # method/index in atom
                     raise Rt2Sa3Error(
-                        "VecValueUnsupported", t[2],
-                        f"{name}: Vec only as let/assign/arg/"
+                        "SliceValueUnsupported"
+                        if local in self.slices
+                        else "VecValueUnsupported", t[2],
+                        f"{name}: "
+                        f"{'&[i64] slice' if local in self.slices else 'Vec'}"
+                        " only as let/assign/arg/"
                         "return/for value or method/index "
                         "receiver")
+                if local in self.conts:
+                    ckind = self.conts[local]
+                    if self.closure_stack and \
+                            self.scope_index(name) < \
+                            self.closure_stack[-1]["scope_depth"]:
+                        raise Rt2Sa3Error(
+                            "ClosureCaptureUnsupported", t[2],
+                            f"{name}: {CONT_PREFIX[ckind]} "
+                            "capture not modelled")
+                    if self.peek()[0] in (".", "[", "?"):
+                        return local  # method/index in atom
+                    raise Rt2Sa3Error(
+                        CONT_PREFIX[ckind] + "ValueUnsupported",
+                        t[2],
+                        f"{name}: {CONT_PREFIX[ckind]} only as "
+                        "let/assign/arg/return/for value or "
+                        "method/index receiver")
                 if self.closure_stack and \
                         self.scope_index(name) < \
                         self.closure_stack[-1]["scope_depth"]:
                     if local in self.struct_bases or \
                             local in self.tuples or \
                             local in self.arrays or \
-                            local in self.vecs:
+                            local in self.vecs or \
+                            local in self.conts:
                         raise Rt2Sa3Error(
                             "ClosureCaptureUnsupported", t[2],
                             f"{name}: aggregate capture not "
@@ -4306,6 +7107,10 @@ class Parser:
                     "scrutinee value")
             if name in self.enums:
                 raise Rt2Sa3Error("EnumTypeAsValue", t[2], name)
+            if name in CONT_PREFIX.values() and \
+                    self.cont_builtin[name]:
+                raise Rt2Sa3Error(
+                    name + "TypeAsValueUnsupported", t[2], name)
             # bare variant: known only; unknown names pass through
             return name
         raise Rt2Sa3Error("BadExpression", t[2], repr(t[1]))
@@ -4414,7 +7219,7 @@ class Parser:
                 lines.append(f"{pad}let {self.fresh()} = ({e}) + 0")
                 continue
             self.env_stack[-1][pt[1]] = None
-            emitted = self.declare(pt[1], pt[2])
+            emitted = self.declare(pt[1], pt[2], pmut)
             kw = "let mut" if pmut else "let"
             lines.append(f"{pad}{kw} {emitted} = ({e}) + 0")
         return lines
@@ -4437,7 +7242,9 @@ class Parser:
             # `let ref r`, `let ref mut r`, `let mut ref r`
             bt = self.peek()
             if bt[0] in ("&", "&&"):
-                raise Rt2Sa3Error("BorrowUnsupported", bt[2], bt[0])
+                raise Rt2Sa3Error(
+                    "BorrowPatternUnsupported", bt[2],
+                    "reference binding pattern")
             if bt[0] == "ID" and bt[1] == "ref":
                 raise Rt2Sa3Error("RefUnsupported", bt[2], "ref")
             if bt[0] in ("(", "["):
@@ -4450,6 +7257,55 @@ class Parser:
             annot = self.ty() if self.accept(":") else None
             self.expect("=")
             kw = "let mut" if mut else "let"
+            # batch6: borrow binding let r = &x / &mut x / &p /
+            # s (copy shared, move &mut) / &*s; &str flat copy
+            # keeps the batch5 string path below
+            if annot is not None and annot[0] in REF_KINDS:
+                return self.borrow_bind_lines(
+                    pad, name[1], name[2], mut, annot)
+            if self.peek()[0] in ("&", "&&") and not \
+                    self._str_ahead_at(self.i + 1) and not \
+                    self.slice_value_ahead() and not \
+                    (annot is not None and annot[0] == "slice"):
+                # &v/&a/&[..]/&v[lo..hi] is a fam-cont-b slice
+                # snapshot binding, not a borrow alias; the
+                # aggregate path below claims it (annot mismatch
+                # included). &v[idx] stays a borrow-place reject.
+                return self.borrow_bind_lines(
+                    pad, name[1], name[2], mut, annot)
+            if self.peek()[0] == "ID" and \
+                    self.peek(1)[0] == ";" and \
+                    self.lookup_ref(self.peek()[1])[0] is not None:
+                return self.borrow_bind_lines(
+                    pad, name[1], name[2], mut, annot)
+            if self.peek()[0] == "*" and \
+                    self.peek(1)[0] == "ID" and \
+                    self.peek(2)[0] == ";":
+                _m, _info = self.lookup_ref(self.peek(1)[1])
+                if _info is not None and _info["kind"] in (
+                        "refstruct", "refmutstruct"):
+                    if annot is not None and annot != (
+                            "struct", _info["sname"]):
+                        raise Rt2Sa3Error(
+                            "BorrowTypeMismatch", name[2],
+                            name[1])
+                    self.next()
+                    src = self.next()
+                    self.expect(";")
+                    self.ref_usable(src[1], _m, _info, src[2])
+                    pre = []
+                    slots = self.struct_fields_read(
+                        pre, _info["target"], _info["sname"])
+                    slots = self.hoist_args(pre, slots)
+                    emitted = self.declare_struct(
+                        name[1], name[2], _info["sname"], mut)
+                    inner = ", ".join(
+                        f"{f}: {v}" for (f, _), v in zip(
+                            self.structs[_info["sname"]],
+                            slots))
+                    return [pad + l for l in pre] + [
+                        f"{pad}{kw} {emitted} = "
+                        f"{_info['sname']} {{ {inner} }}"]
             # batch4: closure literal binding
             if self.peek()[0] in ("|", "||") or \
                     (self.at_kw("move") and
@@ -4499,9 +7355,24 @@ class Parser:
                 raise Rt2Sa3Error("VecTypeMismatch", name[2],
                                   f"{name[1]}: {annot[0]} "
                                   "annot vs Vec value")
+            for _ck in CONT_PREFIX:
+                if annot is not None and annot[0] != _ck and \
+                        self.cont_value_terminator(_ck) == ";":
+                    raise Rt2Sa3Error(
+                        CONT_PREFIX[_ck] + "TypeMismatch",
+                        name[2],
+                        f"{name[1]}: {annot[0]} annot vs "
+                        f"{CONT_PREFIX[_ck]} value")
+            if annot is not None and annot[0] != "slice" and \
+                    self.slice_value_terminator() == ";":
+                raise Rt2Sa3Error("SliceTypeMismatch", name[2],
+                                  f"{name[1]}: {annot[0]} "
+                                  "annot vs &[i64] value")
             ahead = self.agg_call_ahead()
             if (annot is not None and annot[0] in self.AGG_KINDS) or \
                     self.vec_value_terminator() == ";" or \
+                    self.cont_value_terminator() == ";" or \
+                    self.slice_value_terminator() == ";" or \
                     (ahead is not None and
                      self.toks[ahead[1]][0] == ";"):
                 if annot is not None and \
@@ -4510,7 +7381,9 @@ class Parser:
                         {"payload": "PayloadTypeMismatch",
                          "struct": "StructTypeMismatch",
                          "string": "StringTypeMismatch",
-                         "vec": "VecTypeMismatch"}.get(
+                         "vec": "VecTypeMismatch",
+                         "hashmap": "HashMapTypeMismatch",
+                         "hashset": "HashSetTypeMismatch"}.get(
                             ahead[0][0] if ahead else "",
                             "AggTypeMismatch"),
                         name[2],
@@ -4571,7 +7444,7 @@ class Parser:
                                               name[1])
                 self.expect(";")
                 emitted = self.declare_struct(name[1], name[2],
-                                              sname)
+                                              sname, mut)
                 inner = ", ".join(
                     f"{f}: {v}" for (f, _), v in
                     zip(self.structs[sname], elems))
@@ -4613,7 +7486,7 @@ class Parser:
                 lines, result, _ = self.loop_lines(indent, demand_value=True)
                 self.expect(";")
                 self.env_stack[-1][name[1]] = None
-                emitted = self.declare(name[1], name[2])
+                emitted = self.declare(name[1], name[2], mut)
                 return lines + [f"{pad}{kw} {emitted} = ({result} + 0)"]
             pre = []
             if self.at_struct_literal():
@@ -4622,7 +7495,8 @@ class Parser:
                 if annot is not None and annot != ("struct", sname):
                     raise Rt2Sa3Error("StructTypeMismatch", name[2],
                                       f"{name[1]}: {annot[1]} vs {sname}")
-                emitted = self.declare_struct(name[1], name[2], sname)
+                emitted = self.declare_struct(name[1], name[2],
+                                              sname, mut)
                 return [pad + l for l in pre] + \
                     [f"{pad}{kw} {emitted} = {lit}"]
             e = self.expr(pre)   # initializer sees the outer binding
@@ -4632,7 +7506,14 @@ class Parser:
                 raise Rt2Sa3Error("PayloadValueUnsupported",
                                   name[2], e)
             if self.vec_of_text(e):
-                raise Rt2Sa3Error("VecValueUnsupported", name[2], e)
+                raise Rt2Sa3Error(
+                    "SliceValueUnsupported"
+                    if self.vec_of_text(e) in self.slices
+                    else "VecValueUnsupported", name[2], e)
+            if self.cont_of_text(e) is not None:
+                raise Rt2Sa3Error(
+                    CONT_PREFIX[self.cont_of_text(e)] +
+                    "ValueUnsupported", name[2], e)
             ety = self.ty_of(e)
             if annot is not None and \
                (annot[0] == "struct") != (ety is not None) or \
@@ -4644,7 +7525,8 @@ class Parser:
                 core = m.group(1) if m else None
                 if core and self.temp_ty.get(core) == ety and pre and \
                    pre[-1].startswith(f"let {core} = {ety} {{"):
-                    emitted = self.declare_struct(name[1], name[2], ety)
+                    emitted = self.declare_struct(
+                        name[1], name[2], ety, mut)
                     pre[-1] = f"{kw} {emitted} = " + \
                         pre[-1][len(core) + 7:]
                     return [pad + l for l in pre]
@@ -4654,7 +7536,7 @@ class Parser:
                                   f"{name[1]}: aggregate value "
                                   "bound as scalar")
             self.env_stack[-1][name[1]] = None
-            emitted = self.declare(name[1], name[2])
+            emitted = self.declare(name[1], name[2], mut)
             if pre and re.fullmatch(r"__rt_t\d+", e) and \
                pre[-1].startswith(f"let {e} = "):
                 pre[-1] = f"{kw} {emitted} = " + pre[-1][len(e) + 7:]
@@ -4677,12 +7559,32 @@ class Parser:
                                       name[2])
                 if akind == "vec":
                     raise Rt2Sa3Error("VecConstUnsupported", name[2])
+                if akind in CONT_PREFIX:
+                    raise Rt2Sa3Error(
+                        CONT_PREFIX[akind] + "ConstUnsupported",
+                        name[2])
+                if akind == "slice":
+                    raise Rt2Sa3Error("SliceConstUnsupported",
+                                      name[2])
                 if akind == "payload":
                     raise Rt2Sa3Error("PayloadConstUnsupported",
                                       name[2])
+                if akind in REF_KINDS:
+                    raise Rt2Sa3Error(
+                        "BorrowConstUnsupported", name[2],
+                        "const reference")
             self.expect("=")
+            if self.peek()[0] in ("&", "&&"):
+                raise Rt2Sa3Error(
+                    "BorrowConstUnsupported", name[2],
+                    "const borrow initializer")
             if self.vec_value_terminator() == ";":
                 raise Rt2Sa3Error("VecConstUnsupported", name[2])
+            for _ck in CONT_PREFIX:
+                if self.cont_value_terminator(_ck) == ";":
+                    raise Rt2Sa3Error(
+                        CONT_PREFIX[_ck] + "ConstUnsupported",
+                        name[2])
             pre = []
             sc_before = self.sc_count
             nm = self.match_count
@@ -4703,7 +7605,7 @@ class Parser:
             if re.fullmatch(r"-?\d+", e.strip()):
                 self.const_vals[name[1]] = int(e.strip())
             self.env_stack[-1][name[1]] = None
-            emitted = self.declare(name[1], name[2])
+            emitted = self.declare(name[1], name[2], False)
             q = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\."
                              r"([A-Za-z_][A-Za-z0-9_]*)", e)
             if q and q.group(1) in self.enums:
@@ -4730,6 +7632,9 @@ class Parser:
                         if rctx["kind"][0] == "string"
                         else "VecReturnUnsupported"
                         if rctx["kind"][0] == "vec"
+                        else CONT_PREFIX[rctx["kind"][0]] +
+                        "ReturnUnsupported"
+                        if rctx["kind"][0] in CONT_PREFIX
                         else "ReturnTypeMismatch", t[2],
                         f"bare return in "
                         f"{self.agg_kind_name(rctx['kind'])}-"
@@ -4740,10 +7645,30 @@ class Parser:
                 raise Rt2Sa3Error("VecReturnUnsupported", t[2],
                                   "Vec return outside a "
                                   "Vec-returning fn")
+            for _ck in CONT_PREFIX:
+                if self.cont_value_terminator(_ck) == ";" and \
+                        (rctx is None or
+                         rctx["kind"] != (_ck, "i64")):
+                    raise Rt2Sa3Error(
+                        CONT_PREFIX[_ck] + "ReturnUnsupported",
+                        t[2],
+                        f"{CONT_PREFIX[_ck]} return outside a "
+                        f"{CONT_PREFIX[_ck]}-returning fn")
+            if self.slice_value_terminator() == ";":
+                raise Rt2Sa3Error(
+                    "SliceReturnUnsupported", t[2],
+                    "&[i64] return not modelled")
             if self.peek()[0] in ("|", "||") or \
                     (self.at_kw("move") and
                      self.peek(1)[0] in ("|", "||")):
                 raise Rt2Sa3Error("ClosureReturnUnsupported", t[2])
+            if self.peek()[0] in ("&", "&&") or (
+                    self.peek()[0] == "ID" and
+                    self.lookup_ref(self.peek()[1])[0]
+                    is not None and self.peek(1)[0] == ";"):
+                raise Rt2Sa3Error(
+                    "BorrowReturnUnsupported", t[2],
+                    "reference return is frozen")
             if rctx is not None and rctx["kind"] is not None:
                 # aggregate return (struct/payload/tuple/array/
                 # string, incl. Option/Result ctor/var/call/
@@ -4960,6 +7885,47 @@ class Parser:
                 lines.append(f"{pad} let {trap} = 1 / 0")
                 lines.append(f"{pad}}}")
                 return lines
+        # batch6: cont index write m[k] op= e is loud (use
+        # insert); m.clear(); / s.clear(); statement
+        if t[0] == "ID" and self.peek(1)[0] == "[" and \
+                self.lookup_cont_var(t[1])[0]:
+            depth, j = 0, self.i + 1
+            while j < len(self.toks):
+                if self.toks[j][0] == "[":
+                    depth += 1
+                elif self.toks[j][0] == "]":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            if self.toks[j + 1][0] in ("=",) + COMPOUND_ALL:
+                _b, _k = self.lookup_cont_var(t[1])
+                raise Rt2Sa3Error(
+                    CONT_PREFIX[_k] + "IndexWriteUnsupported",
+                    t[2],
+                    f"{t[1]}[..] write; use insert(..)")
+        if t[0] == "ID" and self.peek(1)[0] == "." and \
+                self.peek(2)[0] == "ID" and \
+                self.peek(2)[1] == "clear" and \
+                self.peek(3)[0] == "(" and \
+                self.lookup_cont_var(t[1])[0]:
+            base, _k = self.lookup_cont_var(t[1])
+            self.check_cont_mut(base, t[2], "clear")
+            if self.closure_stack and \
+                    self.scope_index(t[1]) < \
+                    self.closure_stack[-1]["scope_depth"]:
+                raise Rt2Sa3Error(
+                    "ClosureCaptureUnsupported", t[2],
+                    f"{t[1]}: {CONT_PREFIX[_k]} capture not "
+                    "modelled")
+            self.next(); self.next(); self.next()
+            self.expect("("); self.expect(")")
+            self.expect(";")
+            lines = [f"{pad}{base}_0 = 0"]
+            for i in range(CONT_CAP):
+                occ, _key, _v = self._cont_slots(i)
+                lines.append(f"{pad}{base}_{occ} = 0")
+            return lines
         # batch5: Vec mutating method statements push/clear/pop
         if t[0] == "ID" and self.peek(1)[0] == "." and \
                 self.peek(2)[0] == "ID" and \
@@ -5002,6 +7968,47 @@ class Parser:
             slots = self.vec_pop_slots(pre)
             self.expect(";")
             return [pad + l for l in pre]
+        # batch6 deref write: *r op= e / (*r) op= e
+        if (t[0] == "*" and self.peek(1)[0] == "ID" and
+                self.peek(2)[0] in ("=",) + COMPOUND_ALL) or \
+                (t[0] == "(" and
+                           self.peek(1)[0] == "*" and
+                           self.peek(2)[0] == "ID" and
+                           self.peek(3)[0] == ")" and
+                           self.peek(4)[0] in
+                           ("=",) + COMPOUND_ALL):
+            paren = t[0] == "("
+            if paren:
+                self.next()
+            self.next()  # *
+            name_tok = self.expect("ID")
+            if paren:
+                self.expect(")")
+            op = self.next()[0]
+            marker, info = self.lookup_ref(name_tok[1])
+            if info is None:
+                raise Rt2Sa3Error(
+                    "DerefUnsupported", t[2],
+                    f"*{name_tok[1]} is not a reference")
+            self.ref_usable(name_tok[1], marker, info, t[2])
+            if info["kind"] in ("refstruct", "refmutstruct"):
+                raise Rt2Sa3Error(
+                    "BorrowValueUnsupported", t[2],
+                    f"*{name_tok[1]} = struct value; write "
+                    f"{name_tok[1]}.field")
+            if not info["mut_borrow"]:
+                raise Rt2Sa3Error(
+                    "BorrowMutateUnsupported", t[2],
+                    f"*{name_tok[1]} writes through a shared "
+                    "reference")
+            pre = []
+            e = self.expr(pre)
+            self.check_scalar(e, t[2], "deref assign")
+            self.expect(";")
+            lines = self.scalar_write_lines(
+                pre, info["target"], e, op, t[2])
+            return [pad + l for l in pre] + \
+                [pad + l for l in lines]
         # batch3 component writes: t.0 op= e / a[idx] op= e /
         # self.field op= e (impl value-self local copies)
         if t[0] == "ID" and t[1] == "self" and self.self_info \
@@ -5009,7 +8016,8 @@ class Parser:
                 and self.peek(3)[0] in ("=",) + COMPOUND_ALL:
             sname, skind, fields = self.self_info
             if skind == "ref":
-                raise Rt2Sa3Error("SelfMutateUnsupported", t[2],
+                raise Rt2Sa3Error("BorrowMutateUnsupported",
+                                  t[2],
                                   "&self method writes self field")
             self.next(); self.next()
             field = self.next()
@@ -5021,12 +8029,10 @@ class Parser:
             e = self.expr(pre)
             self.check_scalar(e, field[2], "struct field")
             self.expect(";")
-            target = fields[field[1]]
-            if op in COMPOUND_EXPAND:
-                return [pad + l for l in pre] + \
-                    [f"{pad}{target} = {target} "
-                     f"{COMPOUND_EXPAND[op]} ({e})"]
-            return [pad + l for l in pre] + [f"{pad}{target} {op} {e}"]
+            lines = self.scalar_write_lines(
+                pre, ("selffield", field[1]), e, op, field[2])
+            return [pad + l for l in pre] + \
+                [pad + l for l in lines]
         if t[0] == "ID" and self.peek(1)[0] == "." and \
                 self.peek(2)[0] == "INT" and \
                 self.peek(3)[0] in ("=",) + COMPOUND_ALL:
@@ -5136,7 +8142,39 @@ class Parser:
             self.next()  # .
             field = self.next()
             op = self.next()[0]
+            rmarker, rinfo = self.lookup_ref(recv[1])
+            if rinfo is not None:
+                if rinfo["kind"] not in ("refstruct",
+                                         "refmutstruct"):
+                    raise Rt2Sa3Error(
+                        "StructFieldOnScalar", field[2],
+                        recv[1])
+                self.ref_usable(recv[1], rmarker, rinfo,
+                                recv[2])
+                if not rinfo["mut_borrow"]:
+                    raise Rt2Sa3Error(
+                        "BorrowMutateUnsupported", field[2],
+                        f"{recv[1]}.{field[1]} writes through "
+                        "a shared reference")
+                sname = rinfo["sname"]
+                if field[1] not in [x for x, _ in
+                                    self.structs[sname]]:
+                    raise Rt2Sa3Error(
+                        "StructUnknownField", field[2],
+                        f"{sname}.{field[1]}")
+                pre = []
+                e = self.expr(pre)
+                self.check_scalar(e, field[2], "struct field")
+                self.expect(";")
+                lines = self.struct_field_write_lines(
+                    pre, rinfo["target"], sname, field[1], e,
+                    op, field[2])
+                return [pad + l for l in pre] + \
+                    [pad + l for l in lines]
             self.check_field(recv[1], field[1], field[2])
+            self.check_no_live_borrow(
+                self.root_of(recv[1]), field[2],
+                f"{recv[1]}.{field[1]}")
             emitted = self.lookup_local(recv[1]) or recv[1]
             pre = []
             e = self.expr(pre)
@@ -5183,6 +8221,16 @@ class Parser:
             if local is None and name in self.enums:
                 raise Rt2Sa3Error("EnumTypeAssign", t[2], name)
             found, vty = self.lookup_var(name)
+            if local is not None and local in self.refs:
+                if op != "=":
+                    raise Rt2Sa3Error(
+                        "BorrowMutateUnsupported", t[2],
+                        f"{name} {op}: compound assign on a "
+                        "reference binding")
+                return self.borrow_assign_lines(
+                    pad, name, t[2], local, self.refs[local])
+            self.check_no_live_borrow(self.root_of(name), t[2],
+                                      name)
             if self.closure_stack and \
                     self.scope_index(name) >= 0 and \
                     self.scope_index(name) < \
@@ -5225,9 +8273,12 @@ class Parser:
             # aggregate-return call/if/match/loop value)
             _pb, _pe, _pn = self.lookup_payload_var(name)
             _ab, _ak, _an = self.lookup_agg(name)
+            _cb, _ck2 = self.lookup_cont_var(name)
             target_kind = ("payload", _pe) if _pb is not None else \
                 ("struct", vty) if vty is not None else \
+                ("slice", "i64") if self.lookup_slice_var(name) else \
                 ("vec", "i64") if self.lookup_vec_var(name) else \
+                (_ck2, "i64") if _cb is not None else \
                 (_ak, _an) if _ak is not None else None
             ahead = self.agg_call_ahead()
             if op == "=" and (target_kind is not None or
@@ -5237,7 +8288,12 @@ class Parser:
                     raise Rt2Sa3Error(
                         "VecTypeMismatch"
                         if ahead is not None and
-                        ahead[0][0] == "vec" else "AggTypeMismatch",
+                        ahead[0][0] == "vec"
+                        else CONT_PREFIX[ahead[0][0]] +
+                        "TypeMismatch"
+                        if ahead is not None and
+                        ahead[0][0] in CONT_PREFIX
+                        else "AggTypeMismatch",
                         t[2],
                         f"{name} is not an aggregate binding")
                 pre = []
@@ -5257,13 +8313,33 @@ class Parser:
                 return self.agg_store_lines(pad, base, pre, slots,
                                             name_tok[2])
             if self.lookup_vec_var(name):
-                raise Rt2Sa3Error("VecValueUnsupported", t[2],
-                                  f"{name} {op}: compound assign "
-                                  "on a Vec")
+                raise Rt2Sa3Error(
+                    "SliceValueUnsupported"
+                    if self.lookup_slice_var(name)
+                    else "VecValueUnsupported", t[2],
+                    f"{name} {op}: compound assign on a "
+                    f"{'slice' if self.lookup_slice_var(name) else 'Vec'}")
+            if _cb is not None:
+                raise Rt2Sa3Error(
+                    CONT_PREFIX[_ck2] + "ValueUnsupported", t[2],
+                    f"{name} {op}: compound assign on a "
+                    f"{CONT_PREFIX[_ck2]}")
             if op == "=" and \
                     self.vec_value_terminator() == ";":
                 raise Rt2Sa3Error("VecTypeMismatch", t[2],
                                   f"{name} is not a Vec binding")
+            if op == "=":
+                for _ck in CONT_PREFIX:
+                    if self.cont_value_terminator(_ck) == ";":
+                        raise Rt2Sa3Error(
+                            CONT_PREFIX[_ck] + "TypeMismatch",
+                            t[2],
+                            f"{name} is not a "
+                            f"{CONT_PREFIX[_ck]} binding")
+            if op == "=" and \
+                    self.slice_value_terminator() == ";":
+                raise Rt2Sa3Error("SliceTypeMismatch", t[2],
+                                  f"{name} is not a &[i64] binding")
             if op == "=" and self.ctor_ahead() is not None:
                 raise Rt2Sa3Error("PayloadTypeMismatch", t[2],
                                   f"{name} is not a payload "
@@ -5379,13 +8455,19 @@ class Parser:
             rctx["kind"] if rctx is not None else None
         ahead = self.agg_call_ahead()
         vec_form = self.vec_value_terminator() in (";", "}")
+        cont_form = self.cont_value_terminator() in (";", "}")
+        slice_form = self.slice_value_terminator() in (";", "}")
         if (ahead is not None and
                 self.toks[ahead[1]][0] in (";", "}")) or \
                 (want_kind is not None and
-                 self.agg_form_ahead(want_kind)) or vec_form:
+                 self.agg_form_ahead(want_kind)) or vec_form or \
+                cont_form or slice_form:
             discard = (ahead is not None and
                        self.toks[ahead[1]][0] == ";") or \
-                (vec_form and want_kind != ("vec", "i64"))
+                (vec_form and want_kind != ("vec", "i64")) or \
+                (cont_form and (want_kind is None or
+                                want_kind[0] not in CONT_PREFIX)) or \
+                (slice_form and want_kind != ("slice", "i64"))
             pre = []
             kind, slots = self.agg_value_elems(
                 pre, None if discard else want_kind, t[2], "tail")
@@ -5402,6 +8484,12 @@ class Parser:
             if self.arm_tail is not None and kind[0] == "vec":
                 raise Rt2Sa3Error("VecValueUnsupported", t[2],
                                   "Vec match-arm value")
+            if self.arm_tail is not None and \
+                    kind[0] in CONT_PREFIX:
+                raise Rt2Sa3Error(
+                    CONT_PREFIX[kind[0]] + "ValueUnsupported",
+                    t[2],
+                    f"{CONT_PREFIX[kind[0]]} match-arm value")
             if kind != want_kind:
                 raise Rt2Sa3Error(
                     self.agg_return_reject_name(kind),
@@ -5459,7 +8547,11 @@ class Parser:
         if want_kind is not None:
             raise Rt2Sa3Error(
                 "VecReturnUnsupported"
-                if want_kind[0] == "vec" else "ReturnTypeMismatch",
+                if want_kind[0] == "vec"
+                else CONT_PREFIX[want_kind[0]] +
+                "ReturnUnsupported"
+                if want_kind[0] in CONT_PREFIX
+                else "ReturnTypeMismatch",
                 t[2],
                 f"scalar tail in "
                 f"{self.agg_kind_name(want_kind)}-returning fn")
@@ -5545,19 +8637,59 @@ class Parser:
         t = self.next()  # for
         mut = bool(self.accept("ID", "mut"))
         pt = self.peek()
-        if pt[0] in ("(", "&", "[") or self.at_kw("ref"):
-            raise Rt2Sa3Error("ForPatternUnsupported", pt[2],
-                              "only `for [mut] name` / `for _` patterns")
-        name_tok = self.expect("ID")
-        name = name_tok[1]
-        if name in REJECT_KW or name in (
-                "in", "loop", "for", "while", "if", "else", "let", "match",
-                "mut", "fn", "return", "break", "continue", "const",
-                "true", "false") or (mut and name == "_"):
-            raise Rt2Sa3Error("ForPatternUnsupported", name_tok[2], name)
-        if name in self.fns:
-            raise Rt2Sa3Error("ForVarShadowsFnUnsupported", name_tok[2],
-                              name)
+        pat = None  # batch6: [(name, mut), (name, mut)] tuple pat
+        if pt[0] == "(":
+            self.next()
+            pat = []
+            while self.peek()[0] != ")":
+                pmut = mut or bool(self.accept("ID", "mut"))
+                if self.peek()[0] in ("(", "[", "&") or \
+                        self.at_kw("ref"):
+                    raise Rt2Sa3Error(
+                        "ForPatternUnsupported", self.peek()[2],
+                        "only plain [mut] name / _ in a "
+                        "(k, v) pattern")
+                ptok = self.expect("ID")
+                if ptok[1] in REJECT_KW or ptok[1] in (
+                        "in", "loop", "for", "while", "if", "else",
+                        "let", "match", "mut", "fn", "return",
+                        "break", "continue", "const", "true",
+                        "false") or (pmut and ptok[1] == "_"):
+                    raise Rt2Sa3Error("ForPatternUnsupported",
+                                      ptok[2], ptok[1])
+                if ptok[1] in self.fns:
+                    raise Rt2Sa3Error(
+                        "ForVarShadowsFnUnsupported", ptok[2],
+                        ptok[1])
+                pat.append((ptok[1], pmut))
+                if not self.accept(","):
+                    break
+                if self.peek()[0] == ")":
+                    break
+            self.expect(")")
+            if len(pat) != 2:
+                raise Rt2Sa3Error(
+                    "ForPatternUnsupported", pt[2],
+                    "(k, v) pattern needs exactly 2 names")
+            name = None
+        else:
+            if pt[0] in ("&", "[") or self.at_kw("ref"):
+                raise Rt2Sa3Error(
+                    "ForPatternUnsupported", pt[2],
+                    "only `for [mut] name` / `for _` / "
+                    "`for (k, v)` patterns")
+            name_tok = self.expect("ID")
+            name = name_tok[1]
+            if name in REJECT_KW or name in (
+                    "in", "loop", "for", "while", "if", "else",
+                    "let", "match", "mut", "fn", "return", "break",
+                    "continue", "const", "true", "false") or \
+                    (mut and name == "_"):
+                raise Rt2Sa3Error("ForPatternUnsupported",
+                                  name_tok[2], name)
+            if name in self.fns:
+                raise Rt2Sa3Error("ForVarShadowsFnUnsupported",
+                                  name_tok[2], name)
         if not self.accept("ID", "in"):
             raise Rt2Sa3Error("ForHeaderUnsupported", self.peek()[2],
                               "expected `in`")
@@ -5621,12 +8753,34 @@ class Parser:
                 bytes_head = [pad + l for l in pre]
         vec_base = None
         vec_end = None
-        if bytes_base is None and (self.vec_value_ahead() or
+        # batch6: for x in &v / &a / &v[lo..hi] / v.iter() /
+        # a.iter() / s.iter() / into_iter forms -- same snapshot
+        # copy as for x in v. map/filter in a for header stays
+        # ForIteratorUnsupported below (no terminal to eat it).
+        iter_for = bytes_base is None and (
+            self.slice_value_terminator() == "{" or
+            (self.peek()[0] == "ID" and
+             self._slice_src(self.peek()[1]) is not None and
+             self.peek(1)[0] == "." and
+             self.peek(2)[0] == "ID" and
+             self.peek(2)[1] in ("iter", "into_iter") and
+             self.peek(3)[0] == "(" and self.peek(4)[0] == ")" and
+             self.peek(5)[0] == "{"))
+        if bytes_base is None and (iter_for or
+                self.vec_value_ahead() or
                 (self.peek()[0] == "ID" and
                  self.lookup_vec_var(self.peek()[1]) and
                  self.peek(1)[0] == "{")):
             pre = []
-            slots = self.vec_value_slots(pre, t[2], "for")
+            if iter_for and self.slice_value_ahead():
+                slots = self.slice_value_slots(pre, t[2], "for")
+            elif iter_for:
+                recv = self.next()
+                self.next(); self.next()  # . iter
+                self.expect("("); self.expect(")")
+                slots = self._slice_whole_slots(recv[1], recv[2])
+            else:
+                slots = self.vec_value_slots(pre, t[2], "for")
             if self.peek()[0] == ".":
                 raise Rt2Sa3Error("ForIteratorUnsupported",
                                   self.peek()[2],
@@ -5639,6 +8793,134 @@ class Parser:
                  for i, s in enumerate(slots)]
             vec_end = self.fresh()
             bytes_head.append(f"{pad}let {vec_end} = {vec_base}_0 + 0")
+        # batch6: for (k, v) in m / &m / m.iter() and
+        # for x in s / &s / s.iter() (snapshot copy, slot order;
+        # body mutation of the source cannot change iteration,
+        # and the source stays usable -- stated residuals, as
+        # with Vec for). Occupied slots only run the body.
+        cont_candidate = False
+        _save = self.i
+        if self.peek()[0] == "&":
+            self.i += 1
+        if self.cont_value_ahead() or (
+                self.peek()[0] == "ID" and
+                self.lookup_cont_var(self.peek()[1])[0] and
+                self.peek(1)[0] == "." and
+                self.peek(2)[0] == "ID" and
+                self.peek(2)[1] == "iter" and
+                self.peek(3)[0] == "("):
+            cont_candidate = True
+        self.i = _save
+        if cont_candidate:
+            self.accept("&")  # &m / &s flat snapshot, & erased
+            pre = []
+            if self.peek()[0] == "ID" and \
+                    self.lookup_cont_var(self.peek()[1])[0] and \
+                    self.peek(1)[0] == ".":
+                src = self.next()
+                base0, ckind = self.lookup_cont_var(src[1])
+                if self.closure_stack and \
+                        self.scope_index(src[1]) < \
+                        self.closure_stack[-1]["scope_depth"]:
+                    raise Rt2Sa3Error(
+                        "ClosureCaptureUnsupported", src[2],
+                        f"{src[1]}: {CONT_PREFIX[ckind]} "
+                        "capture not modelled")
+                self.next()  # .
+                meth = self.expect("ID")
+                if meth[1] != "iter":
+                    raise Rt2Sa3Error(
+                        "ForIteratorUnsupported", meth[2],
+                        f"{CONT_PREFIX[ckind]}.{meth[1]}() "
+                        "iterable; only .iter()")
+                self.expect("("); self.expect(")")
+                slots = [f"{base0}_{i}"
+                         for i in range(CONT_SLOTS)]
+            else:
+                _kind, slots = self.cont_value_slots(
+                    pre, t[2], "for")
+                ckind = _kind[0]
+                if self.peek()[0] == ".":
+                    self.next()
+                    meth = self.expect("ID")
+                    if meth[1] != "iter":
+                        raise Rt2Sa3Error(
+                            "ForIteratorUnsupported", meth[2],
+                            f"{CONT_PREFIX[ckind]}.{meth[1]}() "
+                            "iterable; only .iter()")
+                    self.expect("("); self.expect(")")
+            if ckind == "hashmap" and pat is None and \
+                    name != "_":
+                raise Rt2Sa3Error(
+                    "ForPatternUnsupported", t[2],
+                    "HashMap iteration yields (k, v); use "
+                    "`for (k, v) in m`")
+            if ckind == "hashset" and pat is not None:
+                raise Rt2Sa3Error(
+                    "ForPatternUnsupported", t[2],
+                    "HashSet iteration yields one value; use "
+                    "`for x in s`")
+            snap = self.fresh().replace("__rt_t", "__rt_u")
+            self.conts[snap] = ckind
+            self.agg_mut[snap] = False
+            head = [pad + l for l in pre] + \
+                [f"{pad}let {snap}_{i} = ({v}) + 0"
+                 for i, v in enumerate(slots)]
+            counter = self.fresh()
+            occv, kv, vv = (self.fresh(), self.fresh(),
+                            self.fresh())
+            head.append(f"{pad}let mut {counter} = 0")
+            head.append(f"{pad}let mut {occv} = 0")
+            head.append(f"{pad}let mut {kv} = 0")
+            head.append(f"{pad}let mut {vv} = 0")
+
+            def inc_cont(ind, counter=counter):
+                return [" " * ind + f"{counter} += 1"]
+
+            binds = []
+            if pat is not None:
+                binds = [(pat[0][0], pat[0][1], kv),
+                         (pat[1][0], pat[1][1], vv)]
+            elif name != "_":
+                binds = [(name, mut, kv)]
+            seed = {}
+            bind_vals = []
+            for bname, bmut, srcv in binds:
+                if bname == "_":
+                    continue
+                bval = self.fresh()
+                bind_vals.append((bname, bmut, bval, srcv))
+                seed[bname] = (bval, "for_mut" if bmut
+                               else "for_immut")
+            self.ctx.append({"kind": "for", "inc": inc_cont})
+            body = self.block(indent + 1, seed=seed)
+            self.ctx.pop()
+            for bname, _bm, _bv, _sv in bind_vals:
+                self.expired_for.add(bname)
+            lines = head + \
+                [f"{pad}while {counter} < {CONT_CAP} {{"]
+            for i in range(CONT_CAP):
+                occ, key, vslot = self._cont_slots(i)
+                lines.append(f"{pad} if {counter} == {i} {{")
+                lines.append(f"{pad}  {occv} = {snap}_{occ} + 0")
+                lines.append(f"{pad}  {kv} = {snap}_{key} + 0")
+                lines.append(f"{pad}  {vv} = {snap}_{vslot} + 0")
+                lines.append(f"{pad} }}")
+            lines.append(f"{pad} if {occv} != 0 {{")
+            for bname, bmut, bval, srcv in bind_vals:
+                kw = "let mut" if bmut else "let"
+                lines.append(f"{pad}  {kw} {bval} = {srcv} + 0")
+            # body lines are indented for indent+1; nest one
+            # more level inside the occupied check
+            lines += [" " + l if l.strip() else l for l in body]
+            lines.append(f"{pad} }}")
+            lines += inc_cont(indent + 1)
+            lines.append(f"{pad}}}")
+            return lines
+        if pat is not None:
+            raise Rt2Sa3Error(
+                "ForPatternUnsupported", t[2],
+                "(k, v) pattern only over a HashMap")
         if bytes_base is not None or vec_base is not None:
             counter = self.fresh()
             val = self.fresh() if name != "_" else None
@@ -5856,6 +9138,10 @@ class Parser:
         return lines
 
     def ret_lines(self, pad, pre, e, agg=False):
+        if e.strip().strip("()") in self.refs:
+            raise Rt2Sa3Error(
+                "BorrowReturnUnsupported", self.peek()[2],
+                "reference tail return is frozen")
         if self.cur_ret is not None and not agg:
             # scalar return/tail value in an Option/Result fn
             # would leave the caller's out buffer unwritten
@@ -6403,7 +9689,7 @@ class Parser:
             else:
                 bname, bmut, expr_text = entry
                 kw = "let mut" if bmut else "let"
-                emitted = self.declare(bname, 0)
+                emitted = self.declare(bname, 0, bmut)
                 self.env_stack[-1][bname] = None
                 lines.append(
                     f"{pad}{kw} {emitted} = ({expr_text}) + 0")
@@ -6445,6 +9731,9 @@ class Parser:
                         if rctx["kind"][0] == "string"
                         else "VecReturnUnsupported"
                         if rctx["kind"][0] == "vec"
+                        else CONT_PREFIX[rctx["kind"][0]] +
+                        "ReturnUnsupported"
+                        if rctx["kind"][0] in CONT_PREFIX
                         else "ReturnTypeMismatch", rt[2],
                         "bare return in aggregate-"
                         "returning fn")
@@ -6455,6 +9744,17 @@ class Parser:
                 raise Rt2Sa3Error("VecReturnUnsupported", rt[2],
                                   "Vec return outside a "
                                   "Vec-returning fn")
+            elif self.cont_value_terminator() in (",", "}") and \
+                    (rctx is None or
+                     rctx["kind"][0] not in CONT_PREFIX):
+                _ck = "hashmap" if \
+                    self.cont_value_terminator("hashmap") in \
+                    (",", "}") else "hashset"
+                raise Rt2Sa3Error(
+                    CONT_PREFIX[_ck] + "ReturnUnsupported",
+                    rt[2],
+                    f"{CONT_PREFIX[_ck]} return outside a "
+                    f"{CONT_PREFIX[_ck]}-returning fn")
             elif rctx is not None and rctx["kind"] is not None:
                 pre = []
                 _k, slots = self.agg_value_elems(
@@ -6549,19 +9849,44 @@ class Parser:
             _pb, _pe, _pn = self.lookup_payload_var(name)
             _ab, _ak, _an = self.lookup_agg(name)
             _vty = self.lookup_var(name)[1]
+            _cb, _ck2 = self.lookup_cont_var(name)
             target_kind = ("payload", _pe) if _pb is not None else \
                 ("struct", _vty) if _vty is not None else \
+                ("slice", "i64") if self.lookup_slice_var(name) else \
                 ("vec", "i64") if self.lookup_vec_var(name) else \
+                (_ck2, "i64") if _cb is not None else \
                 (_ak, _an) if _ak is not None else None
             if self.lookup_vec_var(name) and op != "=":
-                raise Rt2Sa3Error("VecValueUnsupported",
-                                  name_tok[2],
-                                  f"{name} {op}: compound assign "
-                                  "on a Vec")
+                raise Rt2Sa3Error(
+                    "SliceValueUnsupported"
+                    if self.lookup_slice_var(name)
+                    else "VecValueUnsupported",
+                    name_tok[2],
+                    f"{name} {op}: compound assign on a "
+                    f"{'slice' if self.lookup_slice_var(name) else 'Vec'}")
+            if _cb is not None and op != "=":
+                raise Rt2Sa3Error(
+                    CONT_PREFIX[_ck2] + "ValueUnsupported",
+                    name_tok[2],
+                    f"{name} {op}: compound assign on a "
+                    f"{CONT_PREFIX[_ck2]}")
             if op == "=" and not self.lookup_vec_var(name) and \
                     self.vec_value_terminator() in (",", "}"):
                 raise Rt2Sa3Error("VecTypeMismatch", name_tok[2],
                                   f"{name} is not a Vec binding")
+            if op == "=" and _cb is None:
+                for _ck in CONT_PREFIX:
+                    if self.cont_value_terminator(_ck) in \
+                            (",", "}"):
+                        raise Rt2Sa3Error(
+                            CONT_PREFIX[_ck] + "TypeMismatch",
+                            name_tok[2],
+                            f"{name} is not a "
+                            f"{CONT_PREFIX[_ck]} binding")
+            if op == "=" and not self.lookup_slice_var(name) and \
+                    self.slice_value_terminator() in (",", "}"):
+                raise Rt2Sa3Error("SliceTypeMismatch", name_tok[2],
+                                  f"{name} is not a &[i64] binding")
             pre = []
             if op == "=" and target_kind is not None:
                 _k, slots = self.agg_value_elems(
@@ -6641,8 +9966,23 @@ class Parser:
                 (self.peek()[0] == "ID" and
                  self.lookup_vec_var(self.peek()[1]) and
                  self.peek(1)[0] == "{")):
-            raise Rt2Sa3Error("VecValueUnsupported", kw[2],
-                              "match on a Vec value")
+            raise Rt2Sa3Error(
+                "SliceValueUnsupported"
+                if self.peek()[0] == "ID" and
+                self.lookup_slice_var(self.peek()[1])
+                else "VecValueUnsupported", kw[2],
+                "match on a Vec/slice value")
+        if not self.cont_option_ahead() and \
+                (self.cont_value_terminator() == "{" or
+                (self.peek()[0] == "ID" and
+                 self.lookup_cont_var(self.peek()[1])[0] and
+                 self.peek(1)[0] == "{")):
+            _ck = self.lookup_cont_var(self.peek()[1])[1] \
+                if self.peek()[0] == "ID" else None
+            raise Rt2Sa3Error(
+                (CONT_PREFIX[_ck] if _ck else "HashMap") +
+                "ValueUnsupported", kw[2],
+                "match on a container value")
         ahead = self.agg_call_ahead()
         if self.ctor_ahead() is not None or \
                 (ahead is not None and ahead[0][0] == "payload" and
@@ -6862,7 +10202,8 @@ class Parser:
 
     def ty(self):
         """Return ('scalar', sa3 type), ('struct', name),
-        ('enum', name), ('tuple', arity) or ('array', length)."""
+        ('enum', name), ('tuple', arity), ('array', length),
+        or a batch6 reference kind (REF_KINDS)."""
         t = self.peek()
         if t[0] == "(":
             self.next()
@@ -6870,6 +10211,10 @@ class Parser:
             if self.peek()[0] != ")":
                 while True:
                     k = self.ty()[0]
+                    if k in REF_KINDS:
+                        raise Rt2Sa3Error(
+                            "BorrowContainerUnsupported", t[2],
+                            "reference in a tuple type")
                     if k not in ("scalar", "enum"):
                         raise Rt2Sa3Error("TupleElemTypeUnsupported",
                                           t[2], k)
@@ -6882,7 +10227,16 @@ class Parser:
             return "tuple", n
         if t[0] == "[":
             self.next()
+            et = self.peek()
             k = self.ty()[0]
+            if k in REF_KINDS:
+                raise Rt2Sa3Error(
+                    "BorrowContainerUnsupported", t[2],
+                    "reference in an array type")
+            if self.peek()[0] == "]":
+                raise Rt2Sa3Error(
+                    "SliceTypeUnsupported", t[2],
+                    "bare [i64] is unsized; use &[i64]")
             if k not in ("scalar", "enum"):
                 raise Rt2Sa3Error("ArrayElemTypeUnsupported", t[2], k)
             self.expect(";")
@@ -6929,18 +10283,89 @@ class Parser:
                 return "struct", target
             raise Rt2Sa3Error("TypeAliasUnsupported", t[2], t[1])
         if t[0] == "&":
-            # batch5: &str / &String only (flat copy, no write-back);
-            # &mut String and every other borrow stay loud.
+            # batch6: &T / &mut T scalar, &P / &mut P struct.
+            # &str / &String stays the batch5 flat string copy;
+            # &mut String, container refs and nested refs loud.
+            mut = bool(self.accept("ID", "mut"))
             nt = self.peek()
+            if nt[0] in ("&", "&&"):
+                raise Rt2Sa3Error("BorrowNestedUnsupported",
+                                  nt[2], "& &T")
+            if nt[0] == "[":
+                if mut:
+                    raise Rt2Sa3Error(
+                        "BorrowUnsupported", t[2],
+                        "&mut [i64]")
+            if nt[0] == "[":
+                self.next()
+                et = self.peek()
+                k = self.ty()[0]
+                if k != "scalar" or et[1] != "i64":
+                    raise Rt2Sa3Error(
+                        "SliceElemTypeUnsupported", et[2],
+                        f"&[{et[1]}]: only &[i64] in this "
+                        "prototype")
+                if self.peek()[0] == ";":
+                    raise Rt2Sa3Error(
+                        "SliceTypeUnsupported", t[2],
+                        "&[i64; n] array borrow; use &[i64]")
+                self.expect("]")
+                return "slice", "i64"
             if nt[0] == "ID" and nt[1] in ("str", "String"):
+                if mut:
+                    raise Rt2Sa3Error("BorrowUnsupported", t[2],
+                                      "&mut String")
                 self.next()
                 if self.peek()[0] in ("<", "::"):
                     raise Rt2Sa3Error("GenericUnsupported", t[2],
                                       "&" + nt[1])
                 return "string", "str"
-            raise Rt2Sa3Error("BorrowUnsupported", t[2], "&")
+            if nt[0] in ("(", "["):
+                raise Rt2Sa3Error(
+                    "BorrowContainerUnsupported", nt[2],
+                    "reference to a tuple/array")
+            if nt[0] != "ID":
+                raise Rt2Sa3Error("BorrowUnsupported", t[2], "&")
+            self.next()
+            name = nt[1]
+            if name == "dyn":
+                raise Rt2Sa3Error("DynUnsupported", nt[2],
+                                  "&dyn Trait")
+            if name in ("Vec", "Option", "Result") or \
+                    name in self.payload_enums or \
+                    name in self.builtins:
+                raise Rt2Sa3Error(
+                    "BorrowContainerUnsupported", nt[2],
+                    f"&{name} container reference")
+            if name == "Self":
+                impl = self.current_impl or self.cur_impl_struct
+                if impl is None:
+                    raise Rt2Sa3Error("SelfUnsupported", nt[2],
+                                      "&Self outside impl")
+                return ("refmutstruct" if mut else "refstruct",
+                        impl)
+            target = self._resolve_alias(name)
+            if target in TYPES:
+                return ("refmut" if mut else "ref",
+                        TYPES[target])
+            if target in self.enums and \
+                    target not in self.payload_enums:
+                return ("refmut" if mut else "ref", "i64")
+            if target in self.structs:
+                return ("refmutstruct" if mut else "refstruct",
+                        target)
+            if name in self.type_params:
+                return ("refmut" if mut else "ref", "i64")
+            if target == "String":
+                if mut:
+                    raise Rt2Sa3Error("BorrowUnsupported", t[2],
+                                      "&mut String")
+                return "string", "str"
+            raise Rt2Sa3Error("BorrowUnsupported", nt[2],
+                              "&" + name)
         if t[0] == "&&":
-            raise Rt2Sa3Error("BorrowUnsupported", t[2], "&&")
+            raise Rt2Sa3Error("BorrowNestedUnsupported", t[2],
+                              "&&T")
         if t[0] == "ID" and t[1] == "String":
             if self.peek()[0] in ("<", "::"):
                 raise Rt2Sa3Error("GenericUnsupported", t[2],
@@ -6949,18 +10374,66 @@ class Parser:
         if t[0] == "ID" and t[1] == "str":
             raise Rt2Sa3Error("StringTypeUnsupported", t[2],
                               "bare str is unsized; use &str")
-        if t[0] == "ID" and self.vec_builtin and (
-                t[1] == "Vec" or
-                (t[1] in ("std", "alloc") and
+        if t[0] == "ID" and (
+                (t[1] in CONT_PREFIX.values() and
+                 self.cont_builtin[t[1]]) or
+                (t[1] in ("std", "collections") and
                  self.peek()[0] == "::")):
-            # Vec<i64> / std::vec::Vec<i64> (batch5, i64 only)
+            # HashMap<i64, i64> / HashSet<i64> /
+            # std::collections::HashMap<..> (batch6, i64 only).
+            # A std:: path that is not a container falls through
+            # to the Vec branch only if it names Vec; anything
+            # else is the path reject it is (tokens consumed).
             segs = [t[1]]
             while self.peek()[0] == "::" and \
                     self.peek(1)[0] == "ID":
                 self.next()
                 segs.append(self.next()[1])
-            if segs[-1] == "Vec" and segs[:-1] in (
-                    [], ["std", "vec"], ["alloc", "vec"], ["vec"]):
+            if segs[-1] in CONT_PREFIX.values() and \
+                    self.cont_builtin[segs[-1]] and \
+                    segs[:-1] in ([], ["std", "collections"],
+                                  ["collections"]):
+                kind = "hashmap" if segs[-1] == "HashMap" \
+                    else "hashset"
+                prefix = segs[-1]
+                if self.peek()[0] != "<":
+                    raise Rt2Sa3Error(
+                        "GenericUnsupported", t[2],
+                        prefix + (" needs <i64, i64>"
+                                  if kind == "hashmap"
+                                  else " needs <i64>"))
+                self.next()
+                args = []
+                while True:
+                    at = self.peek()
+                    k, _v = self.ty()
+                    args.append((at, k))
+                    if not self.accept(","):
+                        break
+                self.expect_gt()
+                want_n = 2 if kind == "hashmap" else 1
+                if len(args) != want_n:
+                    raise Rt2Sa3Error(
+                        prefix + "TypeUnsupported", t[2],
+                        f"{prefix}<...> wants {want_n} type "
+                        "args (hasher arg not modelled)")
+                for idx, (at, k) in enumerate(args):
+                    if k != "scalar" or at[1] != "i64":
+                        name = prefix + (
+                            "KeyTypeUnsupported" if idx == 0
+                            and kind == "hashmap" else
+                            "ValueTypeUnsupported" if kind ==
+                            "hashmap" else "ElemTypeUnsupported")
+                        raise Rt2Sa3Error(
+                            name, at[2],
+                            f"{prefix}<{at[1]}...>: only i64 "
+                            "in this prototype")
+                return kind, "i64"
+            if segs[-1] == "Vec" and self.vec_builtin and \
+                    segs[:-1] in (["std", "vec"], ["alloc", "vec"],
+                                  ["vec"]):
+                # std::vec::Vec<i64>: rewind is impossible, parse
+                # the <i64> here exactly like the Vec branch
                 if self.peek()[0] != "<":
                     raise Rt2Sa3Error("GenericUnsupported", t[2],
                                       "Vec needs <i64>")
@@ -6972,6 +10445,37 @@ class Parser:
                         "VecElemTypeUnsupported", et[2],
                         f"Vec<{et[1]}>: only Vec<i64> in this "
                         "prototype")
+                self.expect_gt()
+                return "vec", "i64"
+            raise Rt2Sa3Error("PathUnsupported", t[2],
+                              "::".join(segs))
+        if t[0] == "ID" and self.vec_builtin and (
+                t[1] == "Vec" or
+                (t[1] in ("std", "alloc") and
+                 self.peek()[0] == "::")):
+            # Vec<T> / std::vec::Vec<T>, T scalar (batch6:
+            # corpus Vec<i32>/Vec<u8>/Vec<u64> first wall;
+            # every scalar type is one i64 word here, TYPES,
+            # so the element type is erased exactly like a
+            # scalar binding / Option<T> payload slot)
+            segs = [t[1]]
+            while self.peek()[0] == "::" and \
+                    self.peek(1)[0] == "ID":
+                self.next()
+                segs.append(self.next()[1])
+            if segs[-1] == "Vec" and segs[:-1] in (
+                    [], ["std", "vec"], ["alloc", "vec"], ["vec"]):
+                if self.peek()[0] != "<":
+                    raise Rt2Sa3Error("GenericUnsupported", t[2],
+                                      "Vec needs <scalar>")
+                self.next()
+                et = self.peek()
+                k, _ = self.ty()
+                if k != "scalar":
+                    raise Rt2Sa3Error(
+                        "VecElemTypeUnsupported", et[2],
+                        f"Vec<{et[1]}>: only scalar-element "
+                        "Vec<T> in this prototype")
                 self.expect_gt()
                 return "vec", "i64"
             # not a Vec path: fall through is impossible (tokens
@@ -6988,6 +10492,10 @@ class Parser:
             n = 0
             while True:
                 k = self.ty()[0]
+                if k in REF_KINDS:
+                    raise Rt2Sa3Error(
+                        "BorrowContainerUnsupported", t[2],
+                        f"reference in {t[1]}<...>")
                 if k not in ("scalar", "enum"):
                     raise Rt2Sa3Error("EnumPayloadTypeUnsupported",
                                       t[2], f"{t[1]}<{k}>")
@@ -7122,7 +10630,8 @@ class Parser:
                 if self.toks[i][0] == "<":
                     raise Rt2Sa3Error("GenericUnsupported", t[2], "*...<...>")
                 i += 1
-            raise Rt2Sa3Error("TypeUnsupported", t[2], repr(t[1]))
+            raise Rt2Sa3Error("DerefUnsupported", t[2],
+                              "*const/*mut raw pointer type")
         if t[0] == "<":
             # <T as Trait>::Item qualified-self type
             raise Rt2Sa3Error("GenericUnsupported", t[2], "<... as ...>::")
@@ -7251,6 +10760,8 @@ class Parser:
             nt = tok(j + 1)
             if nt[0] == "ID" and nt[1] in ("str", "String"):
                 return "string", "str"
+            if nt[0] == "[":
+                return "slice", "i64"
             return None
         if t[0] == "[":
             # [T; n]
@@ -7273,6 +10784,13 @@ class Parser:
                                   ["alloc", "vec"], ["vec"]) and \
                     tok(k)[0] == "<":
                 return "vec", "i64"
+            if segs and segs[-1] in CONT_PREFIX.values() and \
+                    self.cont_builtin[segs[-1]] and \
+                    segs[:-1] in ([], ["std", "collections"],
+                                  ["collections"]) and \
+                    tok(k)[0] == "<":
+                return ("hashmap" if segs[-1] == "HashMap"
+                        else "hashset"), "i64"
             name = t[1]
             if name == "Self" and impl_struct is not None:
                 return "struct", impl_struct
@@ -7380,9 +10898,7 @@ class Parser:
                 elif vals == ["&", "self"]:
                     self_kind = "ref"
                 elif vals == ["&", "mut", "self"]:
-                    raise Rt2Sa3Error(
-                        "BorrowUnsupported", seg[0][2],
-                        "&mut self: write-back not modelled")
+                    self_kind = "refmut"
                 else:
                     raise Rt2Sa3Error("SelfUnsupported", seg[0][2],
                                       "typed self")
@@ -7447,6 +10963,31 @@ class Parser:
             seen.add(name); name = self.aliases[name]
         return name
 
+    def _ref_kind_of_vals(self, vals, struct_name=None):
+        """Reference param kind from type token values, or
+        None. Classification only; ty() in fn_item is the loud
+        checker for malformed/container forms."""
+        vals = list(vals)
+        if not vals or vals[0] != "&":
+            return None
+        rest, mut = vals[1:], False
+        if rest and rest[0] == "mut":
+            mut, rest = True, rest[1:]
+        if len(rest) != 1:
+            return None
+        head = self._resolve_alias(rest[0])
+        if head in ("str", "String"):
+            return None if mut else ("string", "str")
+        if head == "Self" and struct_name is not None:
+            return ("refmutstruct" if mut else "refstruct",
+                    struct_name)
+        if head in self.structs:
+            return ("refmutstruct" if mut else "refstruct",
+                    head)
+        if head in TYPES:
+            return ("refmut" if mut else "ref", TYPES[head])
+        return ("refmut" if mut else "ref", "i64")
+
     def validate_trait_type(self, vals, line, is_return=False,
                             slot=False):
         """A trait method param/return type must be lowerable by
@@ -7460,10 +11001,52 @@ class Parser:
         if "dyn" in vals:
             raise Rt2Sa3Error("DynUnsupported", line, "dyn Trait")
         if vals[0] in ("&", "&&"):
-            # &str / &String flat copy, param or return (fam-string
-            # + fam-ret); every other borrow stays loud
-            if not slot and vals[0] == "&" and len(vals) == 2 \
-                    and vals[1] in ("str", "String"):
+            # &str / &String flat copy, param or return;
+            # &T/&mut T/&P/&mut P params (fam-borrow); &[i64]
+            # slice param only (fam-cont-b); reference return
+            # and container/nested refs stay loud
+            if vals[0] == "&&" or \
+                    (len(vals) > 1 and vals[1] == "&"):
+                raise Rt2Sa3Error("BorrowNestedUnsupported",
+                                  line, "&&T")
+            if vals[0] == "&" and len(vals) >= 2 and \
+                    vals[1] == "[":
+                if vals != ["&", "[", "i64", "]"]:
+                    raise Rt2Sa3Error(
+                        "SliceElemTypeUnsupported", line,
+                        "&[" + " ".join(vals[2:-1]) +
+                        "]: only &[i64] in this prototype")
+                if is_return:
+                    raise Rt2Sa3Error(
+                        "SliceReturnUnsupported", line,
+                        "&[i64] return not modelled")
+                if slot:
+                    raise Rt2Sa3Error(
+                        "EnumPayloadTypeUnsupported", line,
+                        "&[i64] payload slot")
+                return
+            if slot:
+                raise Rt2Sa3Error(
+                    "BorrowContainerUnsupported", line,
+                    "reference in a container slot")
+            if vals == ["&", "str"] or vals == ["&", "String"]:
+                return
+            if vals[:2] == ["&", "mut"] and len(vals) == 3 and \
+                    vals[2] in ("str", "String"):
+                raise Rt2Sa3Error("BorrowUnsupported", line,
+                                  "&mut String")
+            if is_return:
+                raise Rt2Sa3Error(
+                    "BorrowReturnUnsupported", line,
+                    "reference return")
+            if len(vals) >= 2 and vals[-1] in (
+                    "Vec", "Option", "Result") or \
+                    any(v in self.payload_enums or
+                        v in self.builtins for v in vals):
+                raise Rt2Sa3Error(
+                    "BorrowContainerUnsupported", line,
+                    "container reference")
+            if self._ref_kind_of_vals(vals, "Self") is not None:
                 return
             raise Rt2Sa3Error("BorrowUnsupported", line, vals[0])
         if vals[0] == "*":
@@ -7478,11 +11061,26 @@ class Parser:
             # std::vec::Vec<i64> path form (fam-vec), param or
             # return; other paths stay loud
             if not slot and self.vec_builtin and \
-                    vals[-4:] == ["Vec", "<", "i64", ">"] and \
+                    len(vals) >= 4 and vals[-4] == "Vec" and \
+                    vals[-3] == "<" and vals[-2] in TYPES and \
+                    vals[-1] == ">" and \
                     vals[:-4] in (["std", "::", "vec", "::"],
                                    ["alloc", "::", "vec", "::"],
                                    ["vec", "::"]):
                 return
+            # std::collections::HashMap<i64, i64> /
+            # HashSet<i64> path form (fam-cont-a)
+            if not slot and (
+                    (vals[-6:] == ["HashMap", "<", "i64", ",",
+                                   "i64", ">"] or
+                     vals[-4:] == ["HashSet", "<", "i64", ">"])
+                    and vals[:4] in (["std", "::", "collections",
+                                      "::"],
+                                     ["collections", "::"])):
+                _head = "HashMap" if "HashMap" in vals \
+                    else "HashSet"
+                if self.cont_builtin[_head]:
+                    return
             raise Rt2Sa3Error("PathUnsupported", line,
                               "::".join(vals))
         if vals[0] == "impl":
@@ -7525,6 +11123,10 @@ class Parser:
                         " ".join(part))
             return
         if vals[0] == "[":
+            if len(vals) == 3 and vals[2] == "]":
+                raise Rt2Sa3Error(
+                    "SliceTypeUnsupported", line,
+                    "bare [i64] is unsized; use &[i64]")
             if not is_return or slot:
                 raise Rt2Sa3Error("ArrayParamUnsupported", line,
                                   "array")
@@ -7541,6 +11143,52 @@ class Parser:
             return
         head = self._resolve_alias(vals[0])
         if len(vals) > 1 and vals[1] == "<":
+            if vals[0] in CONT_PREFIX.values() and \
+                    self.cont_builtin[vals[0]]:
+                # HashMap<i64, i64> / HashSet<i64> param by
+                # value; return registers the kind and stays
+                # loud at impl/call sites like Vec
+                if slot:
+                    raise Rt2Sa3Error(
+                        "EnumPayloadTypeUnsupported", line,
+                        vals[0] + "<...>")
+                want = ["HashMap", "<", "i64", ",", "i64", ">"] \
+                    if vals[0] == "HashMap" else \
+                    ["HashSet", "<", "i64", ">"]
+                if vals != want:
+                    # name the first non-i64 arg position
+                    inner = vals[2:-1] if vals[-1] == ">" \
+                        else vals[2:]
+                    parts, depth, start = [], 0, 0
+                    for i2, v2 in enumerate(inner):
+                        if v2 in ("<", "(", "["):
+                            depth += 1
+                        elif v2 in (">", ")", "]", ">>"):
+                            depth -= 2 if v2 == ">>" else 1
+                        elif v2 == "," and depth == 0:
+                            parts.append(inner[start:i2])
+                            start = i2 + 1
+                    parts.append(inner[start:])
+                    for idx, part in enumerate(parts):
+                        if part != ["i64"]:
+                            nm = vals[0] + (
+                                "KeyTypeUnsupported"
+                                if idx == 0 and
+                                vals[0] == "HashMap" else
+                                "ValueTypeUnsupported"
+                                if vals[0] == "HashMap" else
+                                "ElemTypeUnsupported")
+                            raise Rt2Sa3Error(
+                                nm, line,
+                                vals[0] + "<" +
+                                " ".join(part) +
+                                "...>: only i64 in this "
+                                "prototype")
+                    raise Rt2Sa3Error(
+                        vals[0] + "TypeUnsupported", line,
+                        " ".join(vals) +
+                        " (hasher arg not modelled)")
+                return
             if self.vec_builtin and vals[0] == "Vec":
                 # Vec<i64> param by value; Vec return registers
                 # ("vec", "i64") and stays loud at impl/call
@@ -7549,11 +11197,13 @@ class Parser:
                     raise Rt2Sa3Error(
                         "EnumPayloadTypeUnsupported", line,
                         vals[0] + "<...>")
-                if vals != ["Vec", "<", "i64", ">"]:
+                if len(vals) != 4 or vals[2] not in TYPES or \
+                        vals[3] != ">":
                     raise Rt2Sa3Error(
                         "VecElemTypeUnsupported", line,
                         "Vec<" + " ".join(vals[2:-1]) +
-                        ">: only Vec<i64> in this prototype")
+                        ">: only scalar-element Vec<T> in "
+                        "this prototype")
                 return
             if head not in self.builtins:
                 raise Rt2Sa3Error("GenericUnsupported", line,
@@ -7656,18 +11306,34 @@ class Parser:
         if vals[0] == "&":
             if len(vals) == 2 and vals[1] in ("str", "String"):
                 return "string", "str"
+            if vals == ["&", "[", "i64", "]"]:
+                return "slice", "i64"
             return None
         if vals[0] == "[":
             if len(vals) == 5 and vals[2] == ";" and \
                     vals[3].isdigit():
                 return "array", int(vals[3])
             return None
-        if self.vec_builtin and vals[-4:] == \
-                ["Vec", "<", "i64", ">"] and \
+        if self.vec_builtin and len(vals) >= 4 and \
+                vals[-4] == "Vec" and vals[-3] == "<" and \
+                vals[-2] in TYPES and vals[-1] == ">" and \
                 vals[:-4] in ([], ["std", "::", "vec", "::"],
                                ["alloc", "::", "vec", "::"],
                                ["vec", "::"]):
             return "vec", "i64"
+        if vals[-6:] == ["HashMap", "<", "i64", ",", "i64",
+                         ">"] and \
+                vals[:-6] in ([], ["std", "::", "collections",
+                                   "::"],
+                              ["collections", "::"]) and \
+                self.cont_builtin["HashMap"]:
+            return "hashmap", "i64"
+        if vals[-4:] == ["HashSet", "<", "i64", ">"] and \
+                vals[:-4] in ([], ["std", "::", "collections",
+                                   "::"],
+                              ["collections", "::"]) and \
+                self.cont_builtin["HashSet"]:
+            return "hashset", "i64"
         name = vals[0]
         if name == "Self" and struct_name is not None:
             return "struct", struct_name
@@ -7687,9 +11353,14 @@ class Parser:
         vals = list(vals)
         if not vals:
             return ("scalar",)
+        rk = self._ref_kind_of_vals(vals, struct_name)
+        if rk is not None:
+            return rk
         if vals[0] == "&" and len(vals) == 2 and \
                 vals[1] in ("str", "String"):
             return ("string", "str")
+        if vals == ["&", "[", "i64", "]"]:
+            return ("slice", "i64")
         head = self._resolve_alias(vals[0])
         if head == "Self":
             return ("struct", struct_name)
@@ -7699,9 +11370,16 @@ class Parser:
             return ("string", "str")
         if head in self.structs:
             return ("struct", head)
-        if self.vec_builtin and vals[-4:] == \
-                ["Vec", "<", "i64", ">"]:
+        if self.vec_builtin and len(vals) >= 4 and \
+                vals[-4] == "Vec" and vals[-3] == "<" and \
+                vals[-2] in TYPES and vals[-1] == ">":
             return ("vec", "i64")
+        if vals[-6:] == ["HashMap", "<", "i64", ",", "i64",
+                         ">"] and self.cont_builtin["HashMap"]:
+            return ("hashmap", "i64")
+        if vals[-4:] == ["HashSet", "<", "i64", ">"] and \
+                self.cont_builtin["HashSet"]:
+            return ("hashset", "i64")
         if head in self.payload_enums or head in self.builtins:
             return ("payload", head)
         if head == "fn" or (head == "impl" and len(vals) > 1 and
@@ -7957,12 +11635,16 @@ class Parser:
                     # default body emits: flattened self/param
                     # slots (string/vec included) plus the
                     # hidden out ptr for aggregate returns
-                    slots = len(self.structs[dummy]) \
+                    slots = 1 if sig["self_kind"] == "refmut" \
+                        else len(self.structs[dummy]) \
                         if sig["self_kind"] else 0
                     for kind in kinds:
                         if kind[0] in self.AGG_KINDS or \
                                 kind[0] == "vec":
                             slots += self.agg_slot_count(kind)
+                        elif kind[0] == "refstruct":
+                            slots += len(
+                                self.structs[kind[1]])
                         else:
                             slots += 1
                     ps = [f"__rt_tp{i}: i64" for i in range(slots)]
@@ -8211,6 +11893,14 @@ class Parser:
             if colon is None:
                 kinds.append(("scalar",)); continue
             tyseg = seg[colon + 1:]
+            rk = self._ref_kind_of_vals(
+                [x[1] for x in tyseg], self_struct)
+            if rk is not None:
+                kinds.append(rk)
+                continue
+            if len(tyseg) >= 2 and tyseg[0][0] == "&" and \
+                    tyseg[1][0] == "[":
+                kinds.append(("slice", "i64")); continue
             head = next((x[1] for x in tyseg if x[0] == "ID"), None)
             # alias resolve
             seen = set()
@@ -8224,6 +11914,15 @@ class Parser:
                 kinds.append(("struct", self_struct))
             elif head in self.structs:
                 kinds.append(("struct", head))
+            elif head in ("HashMap", "HashSet", "std",
+                          "collections") and \
+                    any(x[1] in CONT_PREFIX.values() and
+                        self.cont_builtin[x[1]]
+                        for x in tyseg if x[0] == "ID"):
+                _hn = next(x[1] for x in tyseg
+                           if x[1] in CONT_PREFIX.values())
+                kinds.append(("hashmap" if _hn == "HashMap"
+                              else "hashset", "i64"))
             elif self.vec_builtin and \
                     head in ("Vec", "std", "alloc") and \
                     "Vec" in [x[1] for x in tyseg
@@ -8297,6 +11996,10 @@ class Parser:
         if "Vec" in self.structs or "Vec" in self.enums or \
                 "Vec" in self.aliases:
             self.vec_builtin = False
+        for _cn in CONT_PREFIX.values():
+            if _cn in self.structs or _cn in self.enums or \
+                    _cn in self.aliases:
+                self.cont_builtin[_cn] = False
         self.prescan_traits()
         self.prescan_generics_impls()
         self.validate_trait_impls()
@@ -8452,12 +12155,19 @@ class Parser:
             self.expect(":")
             ft = self.next()
             if ft[0] == "&":
+                if self.peek()[0] == "[":
+                    raise Rt2Sa3Error(
+                        "SliceFieldUnsupported", ft[2],
+                        f"{name[1]}.{f[1]}: &[i64] field not "
+                        "flattened in this prototype")
                 if self.peek()[0] == "ID" and \
                         self.peek()[1] in ("str", "String"):
                     raise Rt2Sa3Error(
                         "StringFieldUnsupported", ft[2],
                         f"{name[1]}.{f[1]}: &str field")
-                raise Rt2Sa3Error("BorrowUnsupported", ft[2])
+                raise Rt2Sa3Error(
+                    "BorrowFieldUnsupported", ft[2],
+                    f"{name[1]}.{f[1]}: reference field")
             if ft[0] == "ID" and ft[1] in ("String", "str"):
                 raise Rt2Sa3Error(
                     "StringFieldUnsupported", ft[2],
@@ -8470,6 +12180,12 @@ class Parser:
                     raise Rt2Sa3Error(
                         "VecFieldUnsupported", ft[2],
                         f"{name[1]}.{f[1]}: Vec field not "
+                        "flattened in this prototype")
+                if ft[1] in CONT_PREFIX.values() and \
+                        self.cont_builtin[ft[1]]:
+                    raise Rt2Sa3Error(
+                        ft[1] + "FieldUnsupported", ft[2],
+                        f"{name[1]}.{f[1]}: {ft[1]} field not "
                         "flattened in this prototype")
                 raise Rt2Sa3Error("GenericUnsupported", ft[2], ft[1])
             target = ft[1]
@@ -8532,6 +12248,7 @@ class Parser:
         self.scopes.append({})
         self.binding_kinds.append({})
         self_kind, self_fields, prologue = None, {}, []
+        fn_self_ptr = None
         if self.peek()[0] != ")":
             while True:
                 bt = self.peek()
@@ -8544,24 +12261,53 @@ class Parser:
                     is_mut = bool(self.accept("ID", "mut"))
                     if self.at_kw("self"):
                         self.next()
-                        if is_ref and is_mut:
+                        if self.peek()[0] == ":":
                             raise Rt2Sa3Error(
-                                "BorrowUnsupported", bt[2],
-                                "&mut self: write-back not modelled")
-                        self_kind = "ref" if is_ref else "value"
-                        for field, _ in self.structs[impl_struct]:
-                            pname = f"__rt_selfp_{field}"
-                            params.append(f"{pname}: i64")
-                            local = f"__rt_self_{field}"
-                            self_fields[field] = local
-                            prologue.append(
-                                f" let mut {local} = {pname} + 0")
+                                "SelfUnsupported", bt[2],
+                                "typed self")
+                        self_kind = "refmut" if is_ref and \
+                            is_mut else "ref" if is_ref else \
+                            "value"
+                        if self_kind == "refmut":
+                            fn_self_ptr = self._unique_name(
+                                "__rt_selfp_ptr")
+                            params.append(
+                                f"{fn_self_ptr}: ptr")
+                            for i, (field, _) in enumerate(
+                                    self.structs[impl_struct]):
+                                local = f"__rt_self_{field}"
+                                self_fields[field] = local
+                                prologue.append(
+                                    f" let mut {local} = load "
+                                    f"{fn_self_ptr}+{i * 8} "
+                                    "as i64")
+                            self.register_borrow(
+                                ("self",), True,
+                                "__rt_self_borrow")
+                        else:
+                            for field, _ in \
+                                    self.structs[impl_struct]:
+                                pname = f"__rt_selfp_{field}"
+                                params.append(f"{pname}: i64")
+                                local = f"__rt_self_{field}"
+                                self_fields[field] = local
+                                prologue.append(
+                                    f" let mut {local} = "
+                                    f"{pname} + 0")
                         if not self.accept(","): break
                         if self.peek()[0] == ")": break
                         continue
                     self.i = save
                 if bt[0] in ("&", "&&"):
-                    raise Rt2Sa3Error("BorrowUnsupported", bt[2], bt[0])
+                    if self.peek(1)[1] == "self" or \
+                            (self.peek(1)[1] == "mut" and
+                             self.peek(2)[1] == "self"):
+                        raise Rt2Sa3Error(
+                            "SelfUnsupported", bt[2],
+                            "self receiver outside impl")
+                    raise Rt2Sa3Error(
+                        "BorrowPatternUnsupported", bt[2],
+                        "reference parameter pattern")
                 if bt[0] == "ID" and bt[1] == "ref":
                     raise Rt2Sa3Error("RefUnsupported", bt[2], "ref")
                 pmut = False
@@ -8570,7 +12316,9 @@ class Parser:
                     self.next()
                     bt = self.peek()
                     if bt[0] in ("&", "&&"):
-                        raise Rt2Sa3Error("BorrowUnsupported", bt[2], bt[0])
+                        raise Rt2Sa3Error(
+                            "BorrowPatternUnsupported", bt[2],
+                            "reference parameter pattern")
                     if bt[0] == "ID" and bt[1] == "ref":
                         raise Rt2Sa3Error("RefUnsupported", bt[2], "ref")
                 p = self.expect("ID")
@@ -8585,7 +12333,8 @@ class Parser:
                     # the callee; caller mutations are not seen and
                     # callee field writes do not write back (Rust
                     # value semantics for this scalar-field subset)
-                    emitted = self.declare_struct(p[1], p[2], pty)
+                    emitted = self.declare_struct(
+                        p[1], p[2], pty, pmut)
                     param_env[p[1]] = pty
                     param_env[emitted] = pty
                     vals = []
@@ -8616,14 +12365,31 @@ class Parser:
                         params.append(f"{pname}: i64")
                         prologue.append(
                             f" {kw} {base}_{i} = {pname} + 0")
-                elif kind == "vec":
+                elif kind in ("vec", "slice"):
                     # by value: len+elem slots in, rebuilt in the
-                    # callee; callee push/write never writes back
-                    base = self.declare_vec(p[1], p[2], pmut)
+                    # callee; callee push/write never writes back.
+                    # A slice param is the same slots marked
+                    # read-only (snapshot at the borrow point).
+                    base = self.declare_vec(p[1], p[2], pmut) \
+                        if kind == "vec" else \
+                        self.declare_slice(p[1], p[2], pmut)
                     param_env[p[1]] = None
                     kw = "let mut" if pmut else "let"
                     for i in range(VEC_SLOTS):
                         pname = f"__rt_vp_{p[1]}_{i}"
+                        params.append(f"{pname}: i64")
+                        prologue.append(
+                            f" {kw} {base}_{i} = {pname} + 0")
+                elif kind in CONT_PREFIX:
+                    # by value: 49 slots in, rebuilt in the
+                    # callee; callee insert/remove never writes
+                    # back to the caller
+                    base = self.declare_cont(p[1], p[2], kind,
+                                             pmut)
+                    param_env[p[1]] = None
+                    kw = "let mut" if pmut else "let"
+                    for i in range(CONT_SLOTS):
+                        pname = f"__rt_cp2_{p[1]}_{i}"
                         params.append(f"{pname}: i64")
                         prologue.append(
                             f" {kw} {base}_{i} = {pname} + 0")
@@ -8649,21 +12415,27 @@ class Parser:
                     raise Rt2Sa3Error(
                         kind.capitalize() + "ParamUnsupported", p[2],
                         f"{p[1]}: {kind} {pty}")
+                elif kind in REF_KINDS:
+                    param_env[p[1]] = None
+                    self.bind_ref_param(p[1], p[2], pmut, kind,
+                                        pty, params, prologue)
                 else:
                     param_env[p[1]] = None
                     params.append(
-                        f"{self.declare(p[1], p[2])}: {pty}")
+                        f"{self.declare(p[1], p[2], pmut)}: {pty}")
                 if not self.accept(","): break
                 if self.peek()[0] == ")": break
         self.expect(")")
         if self.at_kw("where"):
             raise Rt2Sa3Error("WhereUnsupported", self.peek()[2], name)
         ret, ret_kind = "i64", None
+        void_ret = True
         if self.accept("->"):
             if self.peek()[0] == "(" and self.peek(1)[0] == ")":
                 self.next(); self.next()
                 ret = "i64"
             else:
+                void_ret = False
                 tyv = self.ty()
                 kind, ret = tyv[0], tyv[1]
                 if kind in self.AGG_KINDS:
@@ -8675,6 +12447,18 @@ class Parser:
                 elif kind == "closure":
                     raise Rt2Sa3Error("ClosureReturnUnsupported",
                                       self.peek()[2])
+                elif kind in REF_KINDS:
+                    raise Rt2Sa3Error(
+                        "BorrowReturnUnsupported",
+                        self.peek()[2],
+                        "reference return is frozen; only "
+                        "&str flat copy returns")
+                if kind == "slice":
+                    raise Rt2Sa3Error(
+                        "SliceReturnUnsupported",
+                        self.peek()[2],
+                        "&[i64] return not modelled (snapshot "
+                        "slice has no lifetime to return)")
                 if kind == "vec" and (
                         impl_struct is not None or
                         generic_params is not None or
@@ -8687,6 +12471,16 @@ class Parser:
                         "VecReturnUnsupported",
                         self.peek()[2],
                         "Vec return only from a plain free fn")
+                if kind in CONT_PREFIX and (
+                        impl_struct is not None or
+                        generic_params is not None or
+                        closure_subst is not None or
+                        name_tok[1] == "main"):
+                    raise Rt2Sa3Error(
+                        CONT_PREFIX[kind] + "ReturnUnsupported",
+                        self.peek()[2],
+                        f"{CONT_PREFIX[kind]} return only from "
+                        "a plain free fn")
         if self.at_kw("where"):
             raise Rt2Sa3Error("WhereUnsupported", self.peek()[2], name)
         if name == "main":
@@ -8715,7 +12509,10 @@ class Parser:
         self.loops = []
         self.expired_for = set()
         saved_self = self.self_info
+        saved_self_ptr = self.self_ptr
         self.self_info = (impl_struct, self_kind, self_fields) \
+            if impl_struct is not None else None
+        self.self_ptr = fn_self_ptr \
             if impl_struct is not None else None
         self.ret_ctx_stack.append(
             {"kind": ret_kind, "out": out_name, "name": name})
@@ -8729,14 +12526,21 @@ class Parser:
         finally:
             self.ret_ctx_stack.pop()
             self.self_info = saved_self
+            self.self_ptr = saved_self_ptr
             self.type_params = saved_tp
             self.current_impl = saved_impl
             self.cur_ret, self.cur_out = saved_ret, saved_out
         self.scopes.pop()
         self.binding_kinds.pop()
-        if ret_kind == ("vec", "i64"):
-            # falloff trap: reaching the end of a Vec fn without
-            # returning a Vec panics; the label keeps
+        if void_ret:
+            trap = self.fresh()
+            body = body + [f"L_RT_VOID_{trap[6:]}:",
+                           " return 0"]
+        if ret_kind == ("vec", "i64") or \
+                (ret_kind is not None and
+                 ret_kind[0] in CONT_PREFIX):
+            # falloff trap: reaching the end of a Vec/container
+            # fn without returning one panics; the label keeps
             # it legal SA after a terminating return/if-else
             trap = self.fresh()
             body = body + [f"L_RT_VEC_FALLOFF_{trap[6:]}:",
@@ -8896,20 +12700,58 @@ class Parser:
         if self.at_kw("use"):
             self.next()
             segs = [self.expect("ID")[1]]
+            grouped = None
             while self.accept("::"):
                 if self.peek()[0] == "*":
                     raise Rt2Sa3Error("UseUnsupported", self.peek()[2],
                                       "glob use")
                 if self.peek()[0] == "{":
-                    raise Rt2Sa3Error("UseUnsupported", self.peek()[2],
-                                      "grouped use")
+                    # grouped use of builtins / defined names:
+                    # use std::collections::{HashMap, HashSet};
+                    self.next()
+                    grouped = []
+                    while self.peek()[0] != "}":
+                        grouped.append(self.expect("ID")[1])
+                        if self.at_kw("as"):
+                            raise Rt2Sa3Error(
+                                "UseUnsupported", self.peek()[2],
+                                "grouped rename use")
+                        if not self.accept(","):
+                            break
+                        if self.peek()[0] == "}":
+                            break
+                    self.expect("}")
+                    break
                 segs.append(self.expect("ID")[1])
             alias = None
-            if self.accept("ID", "as"):
+            if grouped is None and self.accept("ID", "as"):
                 alias = self.expect("ID")[1]
             self.expect(";")
+            if grouped is not None:
+                for last in grouped:
+                    if last == "Vec" and self.vec_builtin:
+                        continue
+                    if last in CONT_PREFIX.values() and \
+                            self.cont_builtin[last]:
+                        continue
+                    if last in self.structs or \
+                            last in self.enums or \
+                            last in self.aliases or \
+                            last in TYPES or last == "String" or \
+                            last in self.fns or \
+                            last in self.generic_fns or \
+                            last in self.traits:
+                        continue
+                    raise Rt2Sa3Error(
+                        "UseUnsupported", t[2],
+                        "::".join(segs) + "::{" + last +
+                        "} (not defined in this file)")
+                return
             last = segs[-1]
             if last == "Vec" and self.vec_builtin and not alias:
+                return
+            if last in CONT_PREFIX.values() and \
+                    self.cont_builtin[last] and not alias:
                 return
             if last in self.structs or last in self.enums or \
                     last in self.aliases or last in TYPES or \
@@ -9059,7 +12901,7 @@ class Parser:
         raise Rt2Sa3Error("ItemUnsupported", t[2], repr(t[1]))
 
 def transpile(src):
-    return Parser(lex(src)).program()
+    return Parser(desugar_let_patterns(lex(src))).program()
 
 if __name__ == "__main__":
     src = open(sys.argv[1]).read() if len(sys.argv) > 1 else sys.stdin.read()
