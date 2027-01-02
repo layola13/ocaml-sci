@@ -353,6 +353,82 @@ pub fn ec_body_ac(name: &str, n: usize) -> Option<String> {
             "  return (uint64_t)(sa_cx_proc_try_wait_arm((int64_t)(uintptr_t)sa_p0, 1, (void *)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, 0));",
         "sa_std_process_wait_raw" if n >= 2 =>
             "  return (uint64_t)(sa_cx_proc_wait2((int64_t)(uintptr_t)sa_p0, 1, (void *)(uintptr_t)sa_p1, 0));",
+        "sa_fs_metadata_accessed_ms" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 19));",
+        "sa_fs_metadata_blksize" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 15));",
+        "sa_fs_metadata_blocks" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 16));",
+        "sa_fs_metadata_changed_ms" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 20));",
+        "sa_fs_metadata_created_ms" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 18));",
+        "sa_fs_metadata_dev" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 12));",
+        "sa_fs_metadata_gid" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 10));",
+        "sa_fs_metadata_ino" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 11));",
+        "sa_fs_metadata_is_block_device" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 3));",
+        "sa_fs_metadata_is_char_device" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 4));",
+        "sa_fs_metadata_is_directory" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 1));",
+        "sa_fs_metadata_is_fifo" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 5));",
+        "sa_fs_metadata_is_file" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 0));",
+        "sa_fs_metadata_is_socket" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 6));",
+        "sa_fs_metadata_is_symlink" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 2));",
+        "sa_fs_metadata_json" if n >= 2 =>
+            "  struct sa_fallible sa_fr = sa_cx_fs_meta_fallible((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 0, 1);\n  return (uint64_t)(sa_fr.value);",
+        "sa_fs_metadata_len" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 7));",
+        "sa_fs_metadata_mode" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 8));",
+        "sa_fs_metadata_modified_ms" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 17));",
+        "sa_fs_metadata_nlink" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 13));",
+        "sa_fs_metadata_rdev" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 14));",
+        "sa_fs_metadata_st_atime" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 21));",
+        "sa_fs_metadata_st_atime_nsec" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 22));",
+        "sa_fs_metadata_st_blksize" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 15));",
+        "sa_fs_metadata_st_blocks" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 16));",
+        "sa_fs_metadata_st_ctime" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 25));",
+        "sa_fs_metadata_st_ctime_nsec" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 26));",
+        "sa_fs_metadata_st_dev" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 12));",
+        "sa_fs_metadata_st_gid" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 10));",
+        "sa_fs_metadata_st_ino" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 11));",
+        "sa_fs_metadata_st_mode" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 8));",
+        "sa_fs_metadata_st_mtime" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 23));",
+        "sa_fs_metadata_st_mtime_nsec" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 24));",
+        "sa_fs_metadata_st_nlink" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 13));",
+        "sa_fs_metadata_st_rdev" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 14));",
+        "sa_fs_metadata_st_size" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 7));",
+        "sa_fs_metadata_st_uid" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 9));",
+        "sa_fs_metadata_uid" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 9));",
         _ => return None,
     };
     Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
@@ -1238,6 +1314,306 @@ done:
   free(chr);
   free(groups);
   return rc;
+}
+"#)
+}
+
+// ruili-sart meta1: fs_metadata field/json helpers,
+// ported from OCaml emit_c generated C (head b0c908d);
+// field find adapted to sart sa_cx2_meta table,
+// sa_cx_fs_stat_t->struct stat, LSTAT/STAT macros
+// -> lstat/stat (see DESIGN).
+pub fn ec_helpers_ag() -> String {
+    String::from(r#"typedef struct sa_cx_fs_meta {
+  uint64_t h;
+  int64_t size;
+  int64_t perm;
+  int64_t uid;
+  int64_t gid;
+  uint64_t ino;
+  int64_t nlink;
+  uint64_t dev;
+  double atime;
+  double mtime;
+  double ctime;
+  int is_file;
+  int is_dir;
+  int is_symlink;
+  int is_fifo;
+  int is_socket;
+  int is_block;
+  int is_char;
+  int64_t blksize;
+  int64_t blocks;
+} sa_cx_fs_meta;
+static SA_UNUSED long sa_cx_fs_stat_nsec(
+    const struct stat *st, int which) {
+#if defined(_WIN32)
+  (void)st;
+  (void)which;
+  return 0;
+#else
+  long nsec;
+  size_t off = which == 0 ? offsetof(struct stat, st_atime)
+               : which == 1 ? offsetof(struct stat, st_mtime)
+                            : offsetof(struct stat, st_ctime);
+  memcpy(&nsec, (const char *)st + off + sizeof(long),
+         sizeof nsec);
+  return nsec >= 0 && nsec < 1000000000L ? nsec : 0;
+#endif
+}
+static SA_UNUSED double sa_cx_fs_floor_d(double x) {
+  /* floor without libm (math.h is only emitted for the
+     sa_math names); outside int64 range (and NaN/inf)
+     floor is the identity, and the bare cast would be
+     UB (overflow96, muse 99881) */
+  int64_t i;
+  if (!(x >= -9223372036854775808.0 &&
+        x < 9223372036854775808.0))
+    return x;
+  i = (int64_t)x;
+  return (double)i > x ? (double)(i - 1) : (double)i;
+}
+static SA_UNUSED int32_t sa_cx_fs_meta_fill(const char *path,
+                                            sa_cx_fs_meta *m) {
+  /* interpreter fs_meta_of_stat over Unix.lstat */
+  struct stat st;
+  unsigned mode;
+  if (lstat(path, &st) != 0) return sa_cx_fs_err();
+  mode = (unsigned)st.st_mode;
+  memset(m, 0, sizeof *m);
+  m->size = (int64_t)st.st_size;
+  m->perm = (int64_t)(mode & 07777);
+  m->uid = (int64_t)st.st_uid;
+  m->gid = (int64_t)st.st_gid;
+  m->ino = (uint64_t)st.st_ino;
+  m->nlink = (int64_t)st.st_nlink;
+  m->dev = (uint64_t)st.st_dev;
+#if defined(_WIN32)
+  m->atime = (double)st.st_atime;
+  m->mtime = (double)st.st_mtime;
+  m->ctime = (double)st.st_ctime;
+  m->blksize = 4096;
+  m->blocks = 0;
+#else
+  /* strict C99 hides the st_atim timespec members, but
+     st_atime/st_mtime/st_ctime are the seconds halves of
+     the POSIX timespec pairs, so the nanoseconds half
+     follows each in memory (glibc/musl/BSD layout); an
+     out-of-range read falls back to whole seconds */
+  m->atime = (double)st.st_atime
+             + (double)sa_cx_fs_stat_nsec(&st, 0)
+                   / 1000000000.0;
+  m->mtime = (double)st.st_mtime
+             + (double)sa_cx_fs_stat_nsec(&st, 1)
+                   / 1000000000.0;
+  m->ctime = (double)st.st_ctime
+             + (double)sa_cx_fs_stat_nsec(&st, 2)
+                   / 1000000000.0;
+  {
+    /* interpreter fs_blksize_blocks shells out to
+       stat -c '%o %b' (following symlinks) and falls
+       back to 4096/0 on any failure */
+    struct stat fst;
+    if (stat(path, &fst) == 0) {
+      m->blksize = (int64_t)fst.st_blksize;
+      m->blocks = (int64_t)fst.st_blocks;
+    } else {
+      m->blksize = 4096;
+      m->blocks = 0;
+    }
+  }
+#endif
+  m->is_file = (mode & 0170000) == 0100000;
+  m->is_dir = (mode & 0170000) == 0040000;
+  m->is_symlink = (mode & 0170000) == 0120000;
+  m->is_fifo = (mode & 0170000) == 0010000;
+  m->is_socket = (mode & 0170000) == 0140000;
+  m->is_block = (mode & 0170000) == 0060000;
+  m->is_char = (mode & 0170000) == 0020000;
+  return 0;
+}
+static SA_UNUSED int64_t sa_cx_fs_meta_field(int64_t h, int field) {
+  /* sart adaptation: handles live in the existing
+     sa_cx2_meta table (stat, symlink followed), so
+     is_symlink reads 0 here; OCaml meta table is
+     lstat-based.  Deviation registered, alignment
+     pending (fallible-loss true type). */
+  uint64_t i;
+  int64_t hi = sa_cx_i63(h);
+  sa_cx_fs_meta mm;
+  sa_cx_fs_meta *m = &mm;
+  if (hi < 0) return 0;
+  for (i = 0; i < sa_cx2_meta_n; i++)
+    if (sa_cx2_meta[i].h == (uint64_t)hi
+        && sa_cx2_meta[i].live)
+      break;
+  if (i >= sa_cx2_meta_n) return 0;
+  {
+    const struct stat *st = &sa_cx2_meta[i].st;
+    unsigned mode = (unsigned)st->st_mode;
+    memset(m, 0, sizeof *m);
+    m->size = (int64_t)st->st_size;
+    m->perm = (int64_t)(mode & 07777);
+    m->uid = (int64_t)st->st_uid;
+    m->gid = (int64_t)st->st_gid;
+    m->ino = (uint64_t)st->st_ino;
+    m->nlink = (int64_t)st->st_nlink;
+    m->dev = (uint64_t)st->st_dev;
+#if defined(_WIN32)
+    m->atime = (double)st->st_atime;
+    m->mtime = (double)st->st_mtime;
+    m->ctime = (double)st->st_ctime;
+    m->blksize = 4096;
+    m->blocks = 0;
+#else
+    m->atime = (double)st->st_atime
+               + (double)sa_cx_fs_stat_nsec(st, 0)
+                     / 1000000000.0;
+    m->mtime = (double)st->st_mtime
+               + (double)sa_cx_fs_stat_nsec(st, 1)
+                     / 1000000000.0;
+    m->ctime = (double)st->st_ctime
+               + (double)sa_cx_fs_stat_nsec(st, 2)
+                     / 1000000000.0;
+    m->blksize = (int64_t)st->st_blksize;
+    m->blocks = (int64_t)st->st_blocks;
+#endif
+    m->is_file = (mode & 0170000) == 0100000;
+    m->is_dir = (mode & 0170000) == 0040000;
+    m->is_symlink = (mode & 0170000) == 0120000;
+    m->is_fifo = (mode & 0170000) == 0010000;
+    m->is_socket = (mode & 0170000) == 0140000;
+    m->is_block = (mode & 0170000) == 0060000;
+    m->is_char = (mode & 0170000) == 0020000;
+  }
+  switch (field) {
+    case 0: return m->is_file;
+    case 1: return m->is_dir;
+    case 2: return m->is_symlink;
+    case 3: return m->is_block;
+    case 4: return m->is_char;
+    case 5: return m->is_fifo;
+    case 6: return m->is_socket;
+    case 7: return m->size;
+    case 8: return m->perm;
+    case 9: return m->uid;
+    case 10: return m->gid;
+    case 11: return (int64_t)m->ino;
+    case 12: return (int64_t)m->dev;
+    case 13: return m->nlink;
+    case 14: return 0; /* interpreter fm_rdev is always 0 */
+    case 15: return m->blksize;
+    case 16: return m->blocks;
+    case 17: return (int64_t)(m->mtime * 1000.0);
+    case 18: return (int64_t)(m->ctime * 1000.0);
+    case 19: return (int64_t)(m->atime * 1000.0);
+    case 20: return (int64_t)(m->ctime * 1000.0);
+    case 21: return (int64_t)sa_cx_fs_floor_d(m->atime);
+    case 22:
+      return (int64_t)((m->atime - sa_cx_fs_floor_d(m->atime))
+                       * 1000000000.0);
+    case 23: return (int64_t)sa_cx_fs_floor_d(m->mtime);
+    case 24:
+      return (int64_t)((m->mtime - sa_cx_fs_floor_d(m->mtime))
+                       * 1000000000.0);
+    case 25: return (int64_t)sa_cx_fs_floor_d(m->ctime);
+    case 26:
+      return (int64_t)((m->ctime - sa_cx_fs_floor_d(m->ctime))
+                       * 1000000000.0);
+    default: return 0;
+  }
+}
+static SA_UNUSED uint64_t sa_cx_fs_meta_json_handle(
+    const sa_cx_fs_meta *m) {
+  /* interpreter fs_metadata_json_ext: json timestamps
+     floor where the *_ms field arms truncate */
+  char tmp[512];
+  int tl = snprintf(
+      tmp, sizeof tmp,
+      "{\"createdAtMs\":%lld,\"isDirectory\":%s,"
+      "\"isFile\":%s,\"isSymlink\":%s,\"modifiedAtMs\":%lld,"
+      "\"accessedAtMs\":%lld,\"changedAtMs\":%lld,"
+      "\"size\":%lld,\"mode\":%lld,\"uid\":%lld,\"gid\":%lld,"
+      "\"dev\":%llu,\"ino\":%llu,\"nlink\":%lld,\"rdev\":0,"
+      "\"blksize\":%lld,\"blocks\":%lld}",
+      (long long)(int64_t)sa_cx_fs_floor_d(m->ctime * 1000.0),
+      m->is_dir ? "true" : "false",
+      m->is_file ? "true" : "false",
+      m->is_symlink ? "true" : "false",
+      (long long)(int64_t)sa_cx_fs_floor_d(m->mtime * 1000.0),
+      (long long)(int64_t)sa_cx_fs_floor_d(m->atime * 1000.0),
+      (long long)(int64_t)sa_cx_fs_floor_d(m->ctime * 1000.0),
+      (long long)m->size, (long long)m->perm,
+      (long long)m->uid, (long long)m->gid,
+      (unsigned long long)m->dev,
+      (unsigned long long)m->ino, (long long)m->nlink,
+      (long long)m->blksize, (long long)m->blocks);
+  return sa_fmt_new(tmp, (uint64_t)tl);
+}
+/* kind: 0 metadata, 1 metadata_json; sart port keeps
+   kind<=1 only (read_dir kinds land with fs family) */
+static SA_UNUSED struct sa_fallible sa_cx_fs_meta_fallible(
+    void *p, int64_t plen, int64_t maxe, int kind) {
+  struct sa_fallible r;
+  int32_t perr;
+  char *path = sa_cx_fs_path(p, plen, &perr);
+  (void)maxe;
+  r.status = 0;
+  r.value = 0;
+  if (!path) {
+    r.status = (uint64_t)perr;
+    return r;
+  }
+  {
+    sa_cx_fs_meta m;
+    int32_t rc = sa_cx_fs_meta_fill(path, &m);
+    free(path);
+    if (rc) {
+      r.status = (uint64_t)rc;
+      return r;
+    }
+    if (kind == 0) {
+      /* register into the sart cx2 table so field arms
+         see the handle */
+      sa_cx2_meta_ent *e = 0;
+      uint64_t i;
+      struct stat st;
+      for (i = 0; i < sa_cx2_meta_n; i++)
+        if (!sa_cx2_meta[i].live) { e = &sa_cx2_meta[i]; break; }
+      if (!e) {
+        sa_cx2_meta = realloc(sa_cx2_meta,
+            (sa_cx2_meta_n + 1) * sizeof(sa_cx2_meta_ent));
+        e = &sa_cx2_meta[sa_cx2_meta_n++];
+      }
+      memset(&st, 0, sizeof st);
+      st.st_size = m.size;
+      st.st_mode = (mode_t)(m.perm
+          | (m.is_file ? 0100000 : m.is_dir ? 0040000
+             : m.is_symlink ? 0120000 : m.is_fifo ? 0010000
+             : m.is_socket ? 0140000 : m.is_block ? 0060000
+             : m.is_char ? 0020000 : 0));
+      st.st_uid = (uid_t)m.uid;
+      st.st_gid = (gid_t)m.gid;
+      st.st_ino = (ino_t)m.ino;
+      st.st_nlink = (nlink_t)m.nlink;
+      st.st_dev = (dev_t)m.dev;
+      st.st_atime = (time_t)sa_cx_fs_floor_d(m.atime);
+      st.st_mtime = (time_t)sa_cx_fs_floor_d(m.mtime);
+      st.st_ctime = (time_t)sa_cx_fs_floor_d(m.ctime);
+#if !defined(_WIN32)
+      st.st_blksize = (blksize_t)m.blksize;
+      st.st_blocks = (blkcnt_t)m.blocks;
+#endif
+      e->h = sa_fs_alloc();
+      e->st = st;
+      e->live = 1;
+      r.value = e->h;
+    } else {
+      r.value = sa_cx_fs_meta_json_handle(&m);
+    }
+    return r;
+  }
 }
 "#)
 }
