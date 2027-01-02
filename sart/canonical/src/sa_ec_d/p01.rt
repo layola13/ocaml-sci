@@ -861,6 +861,14 @@ pub fn ec_body_ac(name: &str, n: usize) -> Option<String> {
             "  return (uint64_t)(sa_cx_net_unix_addr_path_len((int64_t)(uintptr_t)sa_p0));",
         "sa_net_unix_addr_path_ptr" if n >= 1 =>
             "  return (uint64_t)((uint64_t)(uintptr_t)sa_cx_net_unix_addr_path_ptr((int64_t)(uintptr_t)sa_p0));",
+        "sa_env_buffer_data" if n >= 1 =>
+            "  return (uint64_t)((uint64_t)(uintptr_t)sa_cx_env_buffer_data((uint64_t)sa_p0));",
+        "sa_env_buffer_free" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_env_buffer_free((uint64_t)sa_p0));",
+        "sa_env_buffer_len" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_env_buffer_len((uint64_t)sa_p0));",
+        "sa_env_get" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_env_get_an((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1));",
         "sa_env_current_dir" if n >= 0 =>
             "  return (uint64_t)(sa_cx_env_current_dir());",
         "sa_env_current_exe" if n >= 0 =>
@@ -8151,7 +8159,8 @@ static SA_UNUSED int32_t sa_cx_hs_stream_write(int64_t h, void *bp,
 // (sart shapes differ), addr_ent nested a;
 // all registered.
 pub fn ec_helpers_an() -> String {
-    String::from(r#"#ifndef SA_CX_ENV_GETCWD
+    String::from(r#"static SA_UNUSED void sa_reg_add(void *, uint64_t);
+#ifndef SA_CX_ENV_GETCWD
 #define SA_CX_ENV_GETCWD getcwd
 #endif
 #ifndef SA_CX_ENV_CHDIR
@@ -8170,8 +8179,28 @@ static SA_UNUSED uint64_t sa_cx_desc_new(const char *data, uint64_t len) {
   sa_cx_descs = (void **)realloc(sa_cx_descs,
                                  (sa_cx_descs_n + 1) * sizeof(void *));
   sa_cx_descs[sa_cx_descs_n++] = d;
-  /* sart: no sa_reg registry (registered) */
+  sa_reg_add(d, len + 16);
   return (uint64_t)(uintptr_t)d;
+}
+static SA_UNUSED int sa_cx_desc_is(uint64_t h) {
+  uint64_t i;
+  for (i = 0; i < sa_cx_descs_n; i++)
+    if ((uint64_t)(uintptr_t)sa_cx_descs[i] == h) return 1;
+  return 0;
+}
+static SA_UNUSED void *sa_cx_env_buffer_data(uint64_t h) {
+  if (sa_cx_desc_is(h)) return (void *)((char *)(uintptr_t)h + 16);
+  return sa_fmt_data(h);
+}
+static SA_UNUSED uint64_t sa_cx_env_buffer_len(uint64_t h) {
+  if (sa_cx_desc_is(h)) {
+    uint64_t len; memcpy(&len, (char *)(uintptr_t)h, 8); return len;
+  }
+  return sa_fmt_len(h);
+}
+static SA_UNUSED int32_t sa_cx_env_buffer_free(uint64_t h) {
+  if (sa_cx_desc_is(h)) return 0;
+  return sa_fmt_free(h);
 }
 /* growable byte buffer for JSON building */
 typedef struct {
@@ -8349,6 +8378,16 @@ static SA_UNUSED int sa_cx_env_hex4(const unsigned char *s, int *out) {
   if (digits == 0) return 0;
   *out = v;
   return 1;
+}
+static SA_UNUSED uint64_t sa_cx_env_get_an(void *k, int64_t klen) {
+  sa_cx_env_slice ks = sa_cx_env_in(k, klen);
+  char *key; const char *val; int64_t vlen; uint64_t h;
+  if (sa_cx_env_key_bad(ks)) return 0;
+  key = sa_cx_env_dup(ks.p, ks.n);
+  if (!sa_cx_env_lookup(key, &val, &vlen)) { free(key); return 0; }
+  h = sa_cx_desc_new(val, (uint64_t)vlen);
+  free(key);
+  return h;
 }
 static SA_UNUSED uint64_t sa_cx_env_home_dir(void) {
   const char *val;
@@ -12850,10 +12889,43 @@ pub fn ec_helpers_at() -> String {
    sart has no allocation registry or glock (prior
    segments); lookup unknown (-1), derived none,
    lock no-op. Wild/null guards still loud. */
+/* ruili-sart diff24: allocation registry (linear table).
+   Registered: @const arrays, Alloc sites, descriptors.
+   lookup returns interior remainder, -1 unknown-foreign;
+   derived = inside a registered block incl. one-past. */
+typedef struct { void *base; uint64_t size; } sa_cx_reg_ent;
+static sa_cx_reg_ent *sa_cx_reg_tab SA_UNUSED;
+static uint64_t sa_cx_reg_n SA_UNUSED;
+static uint64_t sa_cx_reg_cap SA_UNUSED;
+static SA_UNUSED void sa_reg_add(void *base, uint64_t size) {
+  uint64_t i;
+  if (!base) return;
+  for (i = 0; i < sa_cx_reg_n; i++)
+    if (sa_cx_reg_tab[i].base == base) {
+      sa_cx_reg_tab[i].size = size; return;
+    }
+  if (sa_cx_reg_n >= sa_cx_reg_cap) {
+    sa_cx_reg_cap = sa_cx_reg_cap ? sa_cx_reg_cap * 2 : 256;
+    sa_cx_reg_tab = (sa_cx_reg_ent *)realloc(
+        sa_cx_reg_tab, (size_t)sa_cx_reg_cap * sizeof(sa_cx_reg_ent));
+  }
+  sa_cx_reg_tab[sa_cx_reg_n].base = base;
+  sa_cx_reg_tab[sa_cx_reg_n].size = size;
+  sa_cx_reg_n++;
+}
 static SA_UNUSED int64_t sa_reg_lookup(void *p) {
-  (void)p; return -1;
+  uint64_t i; uintptr_t a = (uintptr_t)p;
+  if (!p) return -1;
+  for (i = 0; i < sa_cx_reg_n; i++) {
+    uintptr_t b = (uintptr_t)sa_cx_reg_tab[i].base;
+    if (a >= b && a <= b + sa_cx_reg_tab[i].size)
+      return (int64_t)(sa_cx_reg_tab[i].size - (a - b));
+  }
+  return -1;
 }
 static SA_UNUSED int sa_derived_find(void *p) {
+  /* OCaml derived = recorded ptr_add results, not any
+     registered block; sart records none (diff24). */
   (void)p; return 0;
 }
 static SA_UNUSED void sa_cx_glock(void) {}

@@ -624,15 +624,15 @@ pub fn ec_body_c1(name: &str, n: usize) -> Option<String> {
         sa_base::__INTERN_228 if n >= 4 =>
             "  const unsigned char *sa_h = (const unsigned char *)sa_p0; for (uint64_t sa_i = sa_p2; sa_h && sa_i < sa_p1; sa_i++) if (sa_h[sa_i] == (unsigned char)sa_p3) return (uint64_t)sa_i; return (uint64_t)-1;",
         sa_base::__INTERN_1886 if n >= 2 =>
-            "  return sa_cx2_env_get_desc(sa_p0, sa_p1);",
+            "  return (void *)(uintptr_t)sa_cx_env_get_an((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1);",
         sa_base::__INTERN_1422 if n >= 0 =>
             "  return (uint64_t)sa_argc_g;",
         sa_base::__INTERN_1324 | sa_base::__INTERN_156 if n >= 1 =>
-            sa_base::__INTERN_121,
+            "  return sa_cx_env_buffer_data((uint64_t)sa_p0);",
         sa_base::__INTERN_1384 | sa_base::__INTERN_188 if n >= 1 =>
-            sa_base::__INTERN_117,
+            "  return (uint64_t)sa_cx_env_buffer_len((uint64_t)sa_p0);",
         sa_base::__INTERN_1325 if n >= 1 =>
-            sa_base::__INTERN_447,
+            "  return (uint64_t)sa_cx_env_buffer_free((uint64_t)sa_p0);",
         sa_base::__INTERN_261 if n >= 1 =>
             "  return (uint64_t)(int64_t)(sa_fmt_valid(sa_p0) ? (sa_fmt_free(sa_p0), sa_cx_finish_std(0)) : sa_cx_finish_std(2));",
         sa_base::__INTERN_683 if n >= 1 =>

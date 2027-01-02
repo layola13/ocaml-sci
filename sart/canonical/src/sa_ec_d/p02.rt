@@ -350,20 +350,26 @@ pub fn ec_inst(m: &syntax::Module, s: &syntax::FuncSig,
     let out = match b {
         Alloc { dst, size, stack, arena: _, nozero } => {
             let sz = ec_value(size);
+            let sz_guard = format!(
+                "  if ((int64_t)({}) < 0 || (int64_t)({}) > 1073741824LL) sa_panic(107);\n",
+                sz, sz);
+            let sz_reg = format!(
+                "  sa_reg_add((void *)(uintptr_t){}, (uint64_t)({}));\n",
+                ec_reg(dst), sz);
             if *stack {
                 if *nozero {
-                    format!("  {} = (uint64_t)(uintptr_t)SA_ALLOCA({});\n",
-                        ec_reg(dst), sz)
+                    format!("{}  {} = (uint64_t)(uintptr_t)SA_ALLOCA({});\n{}",
+                        sz_guard, ec_reg(dst), sz, sz_reg)
                 } else {
-                    format!("  {} = (uint64_t)(uintptr_t)SA_ALLOCA({});\n  memset((void *)(uintptr_t){}, 0, {});\n",
-                        ec_reg(dst), sz, ec_reg(dst), sz)
+                    format!("{}  {} = (uint64_t)(uintptr_t)SA_ALLOCA({});\n  memset((void *)(uintptr_t){}, 0, {});\n{}",
+                        sz_guard, ec_reg(dst), sz, ec_reg(dst), sz, sz_reg)
                 }
             } else if *nozero {
-                format!("  {} = (uint64_t)(uintptr_t)calloc(1, ({} ? {} : 1) + 64);\n",
-                    ec_reg(dst), sz, sz)
+                format!("{}  {} = (uint64_t)(uintptr_t)calloc(1, ({} ? {} : 1) + 64);\n{}",
+                    sz_guard, ec_reg(dst), sz, sz, sz_reg)
             } else {
-                format!("  {} = (uint64_t)(uintptr_t)calloc(1, ({} ? {} : 1) + 64);\n",
-                    ec_reg(dst), sz, sz)
+                format!("{}  {} = (uint64_t)(uintptr_t)calloc(1, ({} ? {} : 1) + 64);\n{}",
+                    sz_guard, ec_reg(dst), sz, sz, sz_reg)
             }
         }
         // Null base is defined panic 105 (interpreter/oracle
@@ -1150,6 +1156,24 @@ extern int *__errno_location(void);\n\
     if let Some(main_sig) = ec_find_sig(m, sa_base::__INTERN_1458) {
         if syntax::has_body(main_sig) {
             rest.push_str("int main(int argc, char **argv) {\n  sa_argc_g = argc; sa_argv_g = argv;\n  sa_reg_init();\n");
+            {
+                let mut ci: usize = 0;
+                while ci < m.consts.len() {
+                    let c = &m.consts[ci];
+                    let csz: i64 = match c.ckind {
+                        syntax::ConstKind::VTable =>
+                            (c.vtable_slots.len() as i64) * 8,
+                        syntax::ConstKind::Repeat =>
+                            match c.crepeat_count {
+                                Some(n) => n, None => 0 },
+                        _ => c.cbytes.len() as i64,
+                    };
+                    rest.push_str(&format!(
+                        "  sa_reg_add((void *){}, {}ULL);\n",
+                        ec_const_name(&c.cname), csz));
+                    ci += 1;
+                }
+            }
             let mut margs: Vec<String> = Vec::new();
             let mut mi: usize = 0;
             while mi < main_sig.params.len() {
