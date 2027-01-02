@@ -18271,6 +18271,58 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       | "sa_std_process_spawn_stream_command_ext_groups"
         when n >= 15 ->
           Some ([ "sa_cx_proc_arm" ], false)
+      (* segment230 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_process_spawn_stream_command_ext_pidfd/
+         sa_std_process_spawn_stream_command_ext_uid_gid/
+         sa_std_process_spawn_stream_cwd/
+         sa_std_process_try_wait/
+         sa_std_process_try_wait_raw/
+         sa_std_process_user_id/
+         sa_std_process_wait/
+         sa_std_process_wait_raw/
+         sa_std_quic_buffer_data/
+         sa_std_quic_buffer_free
+         (10 names, residual order after
+         sa_std_process_spawn_stream_command_ext_groups),
+         the segment164-229 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core /
+         proc_ext_call generic arm. *)
+      | "sa_std_process_spawn_stream_command_ext_pidfd"
+        when n >= 13 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_spawn_stream_command_ext_uid_gid"
+        when n >= 16 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_spawn_stream_cwd"
+        when n >= 7 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_try_wait"
+        when n >= 3 ->
+          Some ([ "sa_cx_proc_try_wait_arm" ], false)
+      | "sa_std_process_try_wait_raw"
+        when n >= 3 ->
+          Some ([ "sa_cx_proc_try_wait_arm" ], false)
+      | "sa_std_process_user_id"
+        when n >= 0 ->
+          Some ([ "sa_cx_proc_id_field" ], false)
+      | "sa_std_process_wait"
+        when n >= 2 ->
+          Some ([ "sa_cx_proc_wait" ], false)
+      | "sa_std_process_wait_raw"
+        when n >= 2 ->
+          Some ([ "sa_cx_proc_wait" ], false)
+      | "sa_std_quic_buffer_data"
+        when n >= 1 ->
+          Some ([ "sa_cx_probe_data" ], false)
+      | "sa_std_quic_buffer_free"
+        when n >= 1 ->
+          Some ([ "sa_cx_probe_free" ], false)
       | _ -> None
     in
     match arm with
