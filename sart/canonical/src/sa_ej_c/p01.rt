@@ -965,11 +965,20 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool, lib: bool)
     // result is converted back to a pattern (or pair).
     let main_wrap = "typeof sa_fn_main === \"function\" ? (...a) => { const r = sa_fn_main(...a.map(x => typeof x === \"bigint\" ? sa_dual(x & SA_MASK) : x)); return Array.isArray(r) ? [sa_big(r[0]), sa_big(r[1])] : sa_big(r); } : null";
     if lib {
-        // Export all defined functions by SA name.
+        // @export bare-name surface when present; else
+        // defined functions excluding main.
+        let mut any_export = false;
+        let mut ei: usize = 0;
+        while ei < m.sigs.len() {
+            if m.sigs[ei].fkind == sa_types::FuncKind::Exported { any_export = true; }
+            ei += 1;
+        }
         let mut li: usize = 0;
         while li < m.sigs.len() {
             let s = &m.sigs[li];
-            if syntax::has_body(s) {
+            if syntax::has_body(s)
+                && s.fname != "main"
+                && (!any_export || s.fkind == sa_types::FuncKind::Exported) {
                 let jsname = ej_fn_name(&s.fname);
                 // Typed host mapping: i32/u32/f32/f64 and
                 // narrower ints cross as JS number; i64/u64
@@ -983,8 +992,11 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool, lib: bool)
                     } else if pty == sa_types::PrimType::F32 {
                         "typeof x === \"number\" ? (() => { const b = new ArrayBuffer(4); new DataView(b).setFloat32(0, x, true); return new DataView(b).getUint32(0, true); })() : x"
                     } else if pty == sa_types::PrimType::I64
-                        || pty == sa_types::PrimType::U64 {
+                        || pty == sa_types::PrimType::U64
+                        || pty == sa_types::PrimType::Ptr {
                         "typeof x === \"bigint\" ? sa_dual(x & SA_MASK) : x"
+                    } else if pty == sa_types::PrimType::I1 {
+                        "x ? 1 : 0"
                     } else {
                         "typeof x === \"number\" ? (x | 0) : x"
                     };
@@ -996,8 +1008,11 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool, lib: bool)
                 } else if s.return_ty == sa_types::PrimType::F32 {
                     "(() => { const b = new ArrayBuffer(4); new DataView(b).setUint32(0, Number(sa_big(r) & 4294967295n), true); return new DataView(b).getFloat32(0, true); })()"
                 } else if s.return_ty == sa_types::PrimType::I64
-                    || s.return_ty == sa_types::PrimType::U64 {
+                    || s.return_ty == sa_types::PrimType::U64
+                    || s.return_ty == sa_types::PrimType::Ptr {
                     "sa_big(r)"
+                } else if s.return_ty == sa_types::PrimType::I1 {
+                    "sa_big(r) !== 0n"
                 } else if s.return_ty == sa_types::PrimType::Void {
                     "undefined"
                 } else {
