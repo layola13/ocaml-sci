@@ -4708,8 +4708,9 @@ pub fn lower_arg(packed: Option<Box<bool>>, stable_return: Option<bool>, ctx: &m
     });
     let mut p_pre_norm = p.clone();
     let mut p = norm_param((p).clone());
+    let mut str_coerced = Box::new(false);
     let mut arg = match arg.edesc.clone() {
-        Ref(inner) if sla_error::is_rattle_compat() && p.pstr => {
+        Ref(inner) if sla_error::is_rattle_compat() && (p.pstr || ((p.pty).clone() == Prim(PrimType::Ptr) && !p.pref && !p.pborrow)) => {
             fn is_string(__arg: Box<Ty>) -> bool { match (*__arg).clone() {
                 /* [&str] is normalised to a borrowed (ptr,len) ABI, not a
            pref slot. Rattle's explicit [&String] spelling borrows
@@ -4737,13 +4738,30 @@ pub fn lower_arg(packed: Option<Box<bool>>, stable_return: Option<bool>, ctx: &m
                     }
                 }
             }
-            string_place(ctx, env, (*inner).clone())
+            if p.pstr {
+                string_place(ctx, env, (*inner).clone())
+            } else if match static_ty(ctx, env.clone(), &*inner) {
+                Some(ty) => is_string(Box::new(ty)),
+                None => false,
+            } {
+                /* batch23 (epoch124 increment): [&Box<String>] /
+                   [&String] against an owned [String] parameter is
+                   deref coercion downgraded in compat: the borrowed
+                   bytes are copied into a fresh owned buffer for the
+                   callee (see the Prim Ptr argument arm), the owner
+                   stays live, and the downgrade warns.  Native and
+                   non-string ref arguments keep the plain veto. */
+                sla_error::warn(arg.espan, format!("ref argument for owned String parameter '{}' is downgraded to a copied String in the slabob subset (downgrade: deref coercion copies the borrowed bytes; proof omitted)", (p.pname).clone()));
+                *str_coerced = true;
+                string_place(ctx, env, (*inner).clone())
+            } else {
+                (*arg).clone()
+            }
         }
         _ => {
             (*arg).clone()
         }
     };
-    let mut str_coerced = Box::new(false);
     let arg = (arg).clone(); let p = (p).clone(); let mut texts = if p.pref && (match (p.pty).clone() {
         /* Ref arguments | Ref_mut arguments (unit 21 slice S2): a [&] parameter takes a
      [&place] argument, or a [&] parameter of the current
@@ -5284,7 +5302,15 @@ pub fn lower_arg(packed: Option<Box<bool>>, stable_return: Option<bool>, ctx: &m
                  scalar/aggregate mismatches still use the normal gate.
 */
                                     (Struct_ty(__sn), Int_lit(_, Some(_))) if matches!(__sn.as_str(), "u128" | "i128") => {
-                                        aggregate_home(None, ctx, env, &arg)
+                                        // batch23: an explicitly typed
+                                        // scalar literal ([42i32])
+                                        // against a [u128] parameter
+                                        // gets the argument diagnostic,
+                                        // not the generic aggregate one.
+                                        match static_ty(ctx, env.clone(), &arg) {
+                                            Some(Prim(__pt)) => err(arg.espan, format!("argument for '{}' has type {}, expected {}", (p.pname).clone(), ty_name(Prim(__pt)), __sn.clone())),
+                                            _ => aggregate_home(None, ctx, env, &arg),
+                                        }
                                     }
                                     _ => {
                                         aggregate_home(Some((p.pty).clone()), ctx, env, &arg)
@@ -5432,12 +5458,20 @@ pub fn lower_arg(packed: Option<Box<bool>>, stable_return: Option<bool>, ctx: &m
                             }
                         };
                         let ((t, l)) = string_operand(ctx, env, &*(arg));
+                        let ((t, l)) = if *str_coerced && !p.pstr {
+                            let mut hb = str_buf_alloc(ctx, "alloc".to_string(), (l).clone());
+                            copy_string_into(ctx, (hb).clone(), ((t).clone(), (l).clone()));
+                            ctx.str_durable.insert((hb).clone(), true);
+                            (hb, l)
+                        } else {
+                            (t, l)
+                        };
                         (match arg.edesc.clone() {
                             /* Unit 18: a by-value String argument transfers
          ownership to the callee.  A [&str] parameter only
          borrows the pair, so the argument stays live.
 */
-                            Ident(name) if !p.pstr && !p.pref && !(sla_error::is_rattle_compat() && (p.pname).clone() == "self".to_string()) => {
+                            Ident(name) if !p.pstr && !p.pref && !*str_coerced && !(sla_error::is_rattle_compat() && (p.pname).clone() == "self".to_string()) => {
                                 let mut source = match env.iter().find(|(__k, _)| *__k == name).map(|(_, __v)| __v.clone()) {
                                     /* slabob bob-feed: an [impl Piece for &String]
               [self] parameter borrows the pair ([name] in

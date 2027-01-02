@@ -2830,6 +2830,9 @@ pub fn infer_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr) -> Op
                 let mut tname = match assoc_mangled(ctx, subst, e.espan, tname.clone()) {
                     Some(mangled) => mangled,
                     None => match slabob_prim_of_name(tname.clone()) {
+                        // batch23: keep written [char] for
+                        // [char::from_u32] (native char family).
+                        Some(_) if tname.as_str() == "char" && mname.as_str() == "from_u32" && !ctx.methods.contains_key(&(tname.clone(), mname.clone())) => tname.clone(),
                         Some(t) if !ctx.methods.contains_key(&(tname.clone(), mname.clone())) => sa_types::prim_type_name(t).to_string(),
                         _ => tname.clone(),
                     },
@@ -2904,7 +2907,11 @@ pub fn infer_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr) -> Op
                     // batch21: [char::from_u32(n)] is [Option<char>]
                     // (payload rides as u32); scrutinee inference
                     // must name it without an annotation.
-                    (("char" | "u32"), "from_u32") if sla_error::is_rattle_compat() => Some(Enum_ty(register_opt(ctx, Prim(sa_types::PrimType::U32)))),
+                    // batch23: native [char::from_u32] too (epoch124
+                    // char family; slafix char_option_native_gate let
+                    // shape), [u32::from_u32] stays compat-only.
+                    ("char", "from_u32") => Some(Enum_ty(register_opt(ctx, Prim(sa_types::PrimType::U32)))),
+                    ("u32", "from_u32") if sla_error::is_rattle_compat() => Some(Enum_ty(register_opt(ctx, Prim(sa_types::PrimType::U32)))),
                     ("f64", "from_bits") => Some(Prim(sa_types::PrimType::F64)),
                     ("f32", "from_bits") => Some(Prim(sa_types::PrimType::F32)),
                     ("f64", "to_bits") => Some(Prim(sa_types::PrimType::U64)),
@@ -3217,6 +3224,12 @@ pub fn block_tail_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, b: Block)
                 Method_call(recv, mname, args) if matches!(mname.as_str(), "push" | "put" | "push_within_capacity") && args.len() == 1 => match recv.edesc.clone() {
                     Ident(name) => match try_catch(|| infer_ty(ctx, subst, &env2, args[0].clone()), |__exn| None) {
                         Some(elem) => {
+                            // batch23: [vec![16, 26]] element
+                            // defaults [i64] (epoch124 caliber).
+                            let mut elem = match (elem.clone(), args[0].edesc.clone()) {
+                                (Prim(sa_types::PrimType::I32), Int_lit(_, None)) if name.as_str() == "__slabob_v" => Prim(sa_types::PrimType::I64),
+                                _ => elem.clone(),
+                            };
                             let mut c = container_elem_ty(ctx, elem);
                             env2 = cons((name, Vec_ty(Box::new(c))), env2);
                         }
@@ -3227,6 +3240,12 @@ pub fn block_tail_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, b: Block)
                 Method_call(recv, mname, args) if mname == "resize" && args.len() == 2 => match recv.edesc.clone() {
                     Ident(name) => match try_catch(|| infer_ty(ctx, subst, &env2, args[1].clone()), |__exn| None) {
                         Some(elem) => {
+                            // batch23: [vec![16, 26]] element
+                            // defaults [i64] (epoch124 caliber).
+                            let mut elem = match (elem.clone(), args[1].edesc.clone()) {
+                                (Prim(sa_types::PrimType::I32), Int_lit(_, None)) if name.as_str() == "__slabob_v" => Prim(sa_types::PrimType::I64),
+                                _ => elem.clone(),
+                            };
                             let mut c = container_elem_ty(ctx, elem);
                             env2 = cons((name, Vec_ty(Box::new(c))), env2);
                         }
@@ -4643,6 +4662,19 @@ pub fn dyn_make_helper(borrow_captures: Option<bool>, ctx: &mut Ctx, subst: &[(S
                     };
                     let (ty, value) = match ty.clone() {
                         Ref_ty(_) | Mut_ref_ty(_) => (ty.clone(), Expr { edesc: Ident(name.clone()), espan: span }),
+                        // batch23 (epoch124 increment): an explicitly
+                        // borrowed closure capturing an owned scalar
+                        // local copies the scalar into the environment
+                        // (capture-copy downgrade + warning), so
+                        // [let f: &dyn Fn = &|| x; Box::new(f)] may
+                        // escape.  Borrow-parameter captures stay
+                        // borrow words above and still reject on
+                        // escape; aggregate/String captures keep the
+                        // borrow shape (copying would alias owners).
+                        Prim(pt) if borrow_captures && pt != sa_types::PrimType::Ptr && pt != sa_types::PrimType::Void => {
+                            sla_error::warn(span, format!("dyn Fn borrowed closure captures a copy of owned scalar '{}' in the slabob subset (downgrade: capture-copy; later writes to the local are not observed; proof omitted)", name.clone()).as_str());
+                            (ty.clone(), Expr { edesc: Ident(name.clone()), espan: span })
+                        }
                         _ if borrow_captures => (Ref_ty(Box::new(ty.clone())), Expr { edesc: Ref(Box::new(Expr { edesc: Ident(name.clone()), espan: span })), espan: span }),
                         _ => (ty.clone(), Expr { edesc: Ident(name.clone()), espan: span }),
                     };
@@ -9597,7 +9629,22 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                         }
                     }
                     match safe_infer(ctx, subst, scan_env, v.clone()) {
-                        Some(elem) => list_iter(|name| record(gen_lets, found, name, Vec_ty(Box::new(container_elem_ty(ctx, elem.clone())))), recv_names((*recv).clone())),
+                        Some(elem) => {
+                            // batch23 (epoch124): an unconstrained
+                            // [vec![16, 26]] element defaults to
+                            // [i64] (smart_vec_slice Box<Vec<i64>>
+                            // caliber), not the [i32] literal
+                            // default.  Only the [vec!] expansion
+                            // binding with unsuffixed integer
+                            // elements; typed/contextual elements
+                            // keep their inferred type (a later
+                            // parameter record still overrides).
+                            let mut elem = match (elem.clone(), v.edesc.clone()) {
+                                (Prim(sa_types::PrimType::I32), Int_lit(_, None)) if recv_names((*recv).clone()).contains(&"__slabob_v".to_string()) => Prim(sa_types::PrimType::I64),
+                                _ => elem.clone(),
+                            };
+                            list_iter(|name| record(gen_lets, found, name, Vec_ty(Box::new(container_elem_ty(ctx, elem.clone())))), recv_names((*recv).clone()))
+                        }
                         None => (),
                     };
                     scan_expr(ctx, subst, expected, outer, gen_lets, scan_env, found, links, assign_tys, try_into_lets, chunk_lets, (*recv).clone());

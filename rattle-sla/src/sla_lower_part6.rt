@@ -39,6 +39,12 @@ pub fn lower_assoc_call(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr
      surface ([MaybeNan::new], float bits, [FloatCast::cast],
      Display/Debug fmt sink) is tried first.
 */
+        Some(t) if tname.as_str() == "char" && mname.as_str() == "from_u32" && !(ctx.methods.contains_key(&(tname.clone(), mname.clone()))) => {
+            // batch23: preserve written [char] identity (native
+            // char family); normalising to [u32] misread it as the
+            // compat-only [u32::from_u32] subset reject.
+            tname
+        }
         Some(t) if !(ctx.methods.contains_key(&(tname.clone(), mname.clone()))) => {
             prim_name(t).to_string()
         }
@@ -544,7 +550,7 @@ pub fn lower_assoc_call(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr
                                 (Reg(r), Prim(t))
                             }
                             (match (mname.clone(), args.clone()) {
-                                (__sl45, __lv44) if sla_error::is_rattle_compat() && __lv44.len() == 1 && __sl45.as_str() == "from_u32" => {
+                                (__sl45, __lv44) if (sla_error::is_rattle_compat() || tname.as_str() == "char") && __lv44.len() == 1 && __sl45.as_str() == "from_u32" => {
                                     let arg = &__lv44[0];
                                     sla_error::warn(e.espan, "char::from_u32 always yields Some in the slabob subset (downgrade: scalar validity not checked)".to_string());
                                     let ((opnd, aty)) = lower_expr(ctx, env, (Some((Prim(t)))), arg);
