@@ -11553,3 +11553,448 @@ pub fn ej_guard_throw(text: &str) -> String {
     out.push_str(&text[pos..n]);
     out
 }
+
+// port43 single-case-strip: 635 dispatch functions on
+// connect42 have a single case 0 left after port36/37
+// case merging, still wrapped in
+// for(;;){switch(V){case 0:BODY}}. The pc param
+// defaults to 0 and generated callers never pass it
+// (port41 proof), so the switch always enters case 0.
+// Strip the skeleton when BODY has no other
+// case/default label, no depth-0 break/continue
+// (they would target the switch/loop), no depth-0
+// let/const/class/function declaration (block scope
+// would change), and BODY provably cannot complete
+// normally: its last statement is return/throw, or
+// an if/else whose branches both terminate
+// recursively, or a block that terminates. A body
+// that completed normally would loop in the original
+// (repeat case 0 or spin on no match), so the
+// termination proof is what makes the strip exact.
+// sim on connect42: 560 stripped, raw -15,143
+// gzip9 -635 brotli11 -547 three-negative, stdout
+// byte-identical, runtime noise. Strings/comments/
+// regex skipped, backtick aborts verbatim.
+// SA_JS_SINGLE_CASE_STRIP=0 restores port42 verbatim.
+pub fn ej_single_case_strip_enabled() -> bool {
+    match std::env::var("SA_JS_SINGLE_CASE_STRIP") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
+// Index just past the '}' matching body[i]=='{',
+// or 0 when unbalanced. Strings/comments skipped;
+// a '/' that can open a regex (prev token tracked
+// crudely: value-ending bytes make it division)
+// skips the regex literal.
+pub fn ej_scs_match_brace(body: &str, start: usize) -> usize {
+    let b = body.as_bytes();
+    let n = b.len();
+    let mut depth: i64 = 0;
+    let mut i = start;
+    let mut prev: u8 = 0;
+    while i < n {
+        let c = b[i];
+        if c == 34 || c == 39 {
+            i = ej_skip_string(b, i);
+            prev = 34;
+            continue;
+        }
+        if c == 47 && i + 1 < n && b[i + 1] == 47 {
+            while i < n && b[i] != 10 {
+                i += 1;
+            }
+            continue;
+        }
+        if c == 47 && i + 1 < n && b[i + 1] == 42 {
+            i += 2;
+            while i + 1 < n && !(b[i] == 42 && b[i + 1] == 47) {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        if c == 47 && prev != 41 && prev != 93 && prev != 34
+            && !ej_is_ident_char(prev)
+        {
+            i = ej_skip_regex(b, i);
+            prev = 34;
+            continue;
+        }
+        if c == 123 {
+            depth += 1;
+        } else if c == 125 {
+            depth -= 1;
+            if depth == 0 {
+                return i + 1;
+            }
+        }
+        if c != 32 && c != 9 && c != 13 && c != 10 {
+            prev = c;
+        }
+        i += 1;
+    }
+    0
+}
+
+// True when body's last top-level statement cannot
+// complete normally (see port43 note). Statement
+// split at depth-0 ';' and at '}' closing to depth 0
+// unless else/catch/finally/while follows.
+pub fn ej_scs_terminates(body: &str, depth: i64) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    let b = body.as_bytes();
+    let n = b.len();
+    let mut last_lo: usize = 0;
+    let mut last_hi: usize = 0;
+    let mut stmt_lo: usize = 0;
+    let mut brace: i64 = 0;
+    let mut paren: i64 = 0;
+    let mut i: usize = 0;
+    let mut prev: u8 = 0;
+    while i < n {
+        let c = b[i];
+        if c == 34 || c == 39 {
+            i = ej_skip_string(b, i);
+            prev = 34;
+            continue;
+        }
+        if c == 47 && i + 1 < n && b[i + 1] == 47 {
+            while i < n && b[i] != 10 {
+                i += 1;
+            }
+            continue;
+        }
+        if c == 47 && i + 1 < n && b[i + 1] == 42 {
+            i += 2;
+            while i + 1 < n && !(b[i] == 42 && b[i + 1] == 47) {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        if c == 47 && prev != 41 && prev != 93 && prev != 34
+            && !ej_is_ident_char(prev)
+        {
+            i = ej_skip_regex(b, i);
+            prev = 34;
+            continue;
+        }
+        if c == 123 {
+            brace += 1;
+        } else if c == 125 {
+            brace -= 1;
+            if brace == 0 && paren == 0 {
+                let mut j = i + 1;
+                while j < n && (b[j] == 32 || b[j] == 10) {
+                    j += 1;
+                }
+                let cont = (j + 4 <= n
+                    && &body[j..j + 4] == "else"
+                    && (j + 4 >= n || !ej_is_ident_char(b[j + 4])))
+                    || (j + 5 <= n && &body[j..j + 5] == "catch")
+                    || (j + 7 <= n && &body[j..j + 7] == "finally")
+                    || (j + 5 <= n && &body[j..j + 5] == "while");
+                if !cont {
+                    last_lo = stmt_lo;
+                    last_hi = i + 1;
+                    stmt_lo = i + 1;
+                }
+            }
+        } else if c == 40 {
+            paren += 1;
+        } else if c == 41 {
+            paren -= 1;
+        } else if c == 59 && brace == 0 && paren == 0 {
+            last_lo = stmt_lo;
+            last_hi = i + 1;
+            stmt_lo = i + 1;
+        }
+        if c != 32 && c != 9 && c != 13 && c != 10 {
+            prev = c;
+        }
+        i += 1;
+    }
+    if stmt_lo < n {
+        let mut only_ws = true;
+        let mut j = stmt_lo;
+        while j < n {
+            if b[j] != 32 && b[j] != 9 && b[j] != 13 && b[j] != 10 {
+                only_ws = false;
+            }
+            j += 1;
+        }
+        if !only_ws {
+            last_lo = stmt_lo;
+            last_hi = n;
+        }
+    }
+    if last_hi <= last_lo {
+        return false;
+    }
+    let mut lo = last_lo;
+    while lo < last_hi && (b[lo] == 32 || b[lo] == 10) {
+        lo += 1;
+    }
+    let last = &body[lo..last_hi];
+    let lb = last.as_bytes();
+    if (last.len() > 6 && &last[0..6] == "return"
+        && !ej_is_ident_char(lb[6]))
+        || (last.len() > 5 && &last[0..5] == "throw"
+            && !ej_is_ident_char(lb[5]))
+    {
+        return true;
+    }
+    if last.len() > 3 && &last[0..3] == "if(" {
+        // Match the condition parens.
+        let mut pd: i64 = 0;
+        let mut p: usize = 2;
+        let mut prev2: u8 = 0;
+        while p < last.len() {
+            let c = lb[p];
+            if c == 34 || c == 39 {
+                p = ej_skip_string(lb, p);
+                prev2 = 34;
+                continue;
+            }
+            if c == 47 && prev2 != 41 && prev2 != 93
+                && prev2 != 34 && !ej_is_ident_char(prev2)
+            {
+                p = ej_skip_regex(lb, p);
+                prev2 = 34;
+                continue;
+            }
+            if c == 40 {
+                pd += 1;
+            } else if c == 41 {
+                pd -= 1;
+                if pd == 0 {
+                    break;
+                }
+            }
+            if c != 32 && c != 10 {
+                prev2 = c;
+            }
+            p += 1;
+        }
+        if p >= last.len() || p + 1 >= last.len()
+            || lb[p + 1] != 123
+        {
+            return false;
+        }
+        let rest = &last[p + 1..];
+        let e = ej_scs_match_brace(rest, 0);
+        if e == 0 || e + 5 > rest.len()
+            || &rest[e..e + 5] != "else{"
+        {
+            return false;
+        }
+        let rb = rest.as_bytes();
+        if rb[rest.len() - 1] != 125 {
+            return false;
+        }
+        let a = &rest[1..e - 1];
+        let bb = &rest[e + 5..rest.len() - 1];
+        return ej_scs_terminates(a, depth + 1)
+            && ej_scs_terminates(bb, depth + 1);
+    }
+    if lb[0] == 123 && lb[last.len() - 1] == 125 {
+        return ej_scs_terminates(
+            &last[1..last.len() - 1], depth + 1);
+    }
+    false
+}
+
+pub fn ej_single_case_strip(text: &str) -> String {
+    let b = text.as_bytes();
+    let n = b.len();
+    let mut i: usize = 0;
+    while i < n {
+        if b[i] == 96 {
+            return text.to_string();
+        }
+        i += 1;
+    }
+    let mut out = String::new();
+    let mut pos: usize = 0;
+    i = 0;
+    let mut last: i64 = 0;
+    let mut last_op: u8 = 0;
+    let mut prev_word = String::new();
+    let mut prev_sig: u8 = 0;
+    let head = "for(;;){switch(";
+    while i < n {
+        let c = b[i];
+        if c == 47 && i + 1 < n && b[i + 1] == 47 {
+            while i < n && b[i] != 10 {
+                i += 1;
+            }
+            continue;
+        }
+        if c == 47 && i + 1 < n && b[i + 1] == 42 {
+            i += 2;
+            while i + 1 < n && !(b[i] == 42 && b[i + 1] == 47) {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        if c == 34 || c == 39 {
+            i = ej_skip_string(b, i);
+            last = 1;
+            last_op = 34;
+            prev_word = String::new();
+            prev_sig = 34;
+            continue;
+        }
+        if c == 47 && ej_regex_allowed(last, last_op, &prev_word) {
+            i = ej_skip_regex(b, i);
+            last = 1;
+            last_op = 47;
+            prev_word = String::new();
+            prev_sig = 47;
+            continue;
+        }
+        // Candidate skeleton at i.
+        if c == 102 && i + head.len() <= n
+            && &text[i..i + head.len()] == head
+            && prev_sig != 46
+            && (i == 0 || !ej_is_ident_char(b[i - 1]))
+        {
+            let v0 = i + head.len();
+            let mut j = v0;
+            while j < n && ej_is_ident_char(b[j]) {
+                j += 1;
+            }
+            let mid = "){case 0:";
+            if j > v0 && j + mid.len() <= n
+                && &text[j..j + mid.len()] == mid
+            {
+                let body_lo = j + mid.len();
+                // Brace-match switch+for (depth 2).
+                let mut depth: i64 = 2;
+                let mut k = body_lo;
+                let mut prev: u8 = 58;
+                let mut ok = true;
+                let mut brace: i64 = 0;
+                while k < n && depth > 0 {
+                    let cc = b[k];
+                    if cc == 34 || cc == 39 {
+                        k = ej_skip_string(b, k);
+                        prev = 34;
+                        continue;
+                    }
+                    if cc == 47 && k + 1 < n && b[k + 1] == 47 {
+                        while k < n && b[k] != 10 {
+                            k += 1;
+                        }
+                        continue;
+                    }
+                    if cc == 47 && k + 1 < n && b[k + 1] == 42 {
+                        k += 2;
+                        while k + 1 < n
+                            && !(b[k] == 42 && b[k + 1] == 47)
+                        {
+                            k += 1;
+                        }
+                        k += 2;
+                        continue;
+                    }
+                    if cc == 47 && prev != 41 && prev != 93
+                        && prev != 34 && !ej_is_ident_char(prev)
+                    {
+                        k = ej_skip_regex(b, k);
+                        prev = 34;
+                        continue;
+                    }
+                    if cc == 123 {
+                        depth += 1;
+                        brace += 1;
+                    } else if cc == 125 {
+                        depth -= 1;
+                        brace -= 1;
+                    } else if brace == 0 && ej_is_ident_start(cc)
+                        && (k == body_lo
+                            || (!ej_is_ident_char(b[k - 1])
+                                && b[k - 1] != 46))
+                    {
+                        // Depth-0 keyword check.
+                        let w0 = k;
+                        let mut w1 = k;
+                        while w1 < n && ej_is_ident_char(b[w1]) {
+                            w1 += 1;
+                        }
+                        let word = &text[w0..w1];
+                        if word == "case" || word == "default"
+                            || word == "break"
+                            || word == "continue"
+                            || word == "let" || word == "const"
+                            || word == "class"
+                            || word == "function"
+                        {
+                            ok = false;
+                        }
+                        k = w1;
+                        prev = 97;
+                        continue;
+                    }
+                    if cc != 32 && cc != 9 && cc != 13
+                        && cc != 10
+                    {
+                        prev = cc;
+                    }
+                    k += 1;
+                }
+                if depth == 0 && ok && k >= body_lo + 2 {
+                    let body = &text[body_lo..k - 2];
+                    if ej_scs_terminates(body, 0) {
+                        out.push_str(&text[pos..i]);
+                        out.push_str(body);
+                        pos = k;
+                        i = k;
+                        last = 2;
+                        last_op = 59;
+                        prev_word = String::new();
+                        prev_sig = 59;
+                        continue;
+                    }
+                }
+                // Rejected: resume scanning inside the
+                // body so nested skeletons still strip.
+                i = body_lo;
+                last = 2;
+                last_op = 58;
+                prev_word = String::new();
+                prev_sig = 58;
+                continue;
+            }
+        }
+        if ej_is_ident_start(c) {
+            let s0 = i;
+            while i < n && ej_is_ident_char(b[i]) {
+                i += 1;
+            }
+            prev_word = text[s0..i].to_string();
+            last = 3;
+            last_op = 97;
+            prev_sig = 97;
+            continue;
+        }
+        if c != 32 && c != 9 && c != 13 && c != 10 {
+            if c == 41 || c == 93 || c == 125 {
+                last = 1;
+            } else {
+                last = 2;
+            }
+            last_op = c;
+            prev_word = String::new();
+            prev_sig = c;
+        }
+        i += 1;
+    }
+    out.push_str(&text[pos..n]);
+    out
+}

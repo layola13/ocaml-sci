@@ -4565,9 +4565,15 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
         comped
     };
     // port42: guard throw-wrap (see sa_ej_b).
-    if ej_guard_throw_enabled() {
-        Ok(ej_guard_throw(&dqaed))
+    let thrown = if ej_guard_throw_enabled() {
+        ej_guard_throw(&dqaed)
     } else {
-        Ok(dqaed)
+        dqaed
+    };
+    // port43: single-case strip (see sa_ej_b).
+    if ej_single_case_strip_enabled() {
+        Ok(ej_single_case_strip(&thrown))
+    } else {
+        Ok(thrown)
     }
 }
