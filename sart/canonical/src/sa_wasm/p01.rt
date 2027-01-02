@@ -38,6 +38,10 @@ use std::collections::HashMap;
         pub results: Vec<u8>,
         pub fallible: bool,
         pub ret_ty: u8,
+        // sort_probe: i32 vs u32 return signedness
+        // (wasm TY_I32 alone cannot tell; mixed
+        // i32+u32 candidates default signed, disclosed)
+        pub ret_unsigned: bool,
     }
 
     pub fn wty(t: PrimType) -> u8 {
