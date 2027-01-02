@@ -3120,11 +3120,11 @@ let test_unit10 () =
     "fn main() -> i32 { let m = HashMap::new(); \
      m.insert(\"a\", 1); let ks = keys(m); return ks.len(); }"
     1;
-  expect_sla_error "reject values iteration"
+  expect_run "values iteration (shardF)"
     "fn main() -> i32 { let m = HashMap::new(); \
-     m.insert(\"a\", 1); let t: i32 = 0; \
+     m.insert(\"a\", 1); m.insert(\"b\", 2); let t: i32 = 0; \
      for v in m.values() { t = t + v; }; return t; }"
-    "for over values";
+    3;
   expect_sla_error "reject keys uninferred"
     "fn main() -> i32 { let m = HashMap::new(); \
      for k in m.keys() { println(\"{}\", k); }; return 0; }"
@@ -3210,10 +3210,11 @@ let test_unit10 () =
     "fn main() -> i32 { let s = HashSet::new(); \
      s.insert(1, 2); return 0; }"
     "exactly one argument";
-  expect_sla_error "reject hashmap assoc"
+  expect_run "hashmap with_capacity (shardF)"
     "fn main() -> i32 { let m = HashMap::with_capacity(4); \
-     return 0; }"
-    "no associated function";
+     m.insert(\"a\", 7); \
+     return m.get(\"a\").copied().unwrap_or_default(); }"
+    7;
   expect_sla_error "reject hashmap new args"
     "fn main() -> i32 { let m = HashMap::new(4); return 0; }"
     "takes no arguments";
@@ -5230,10 +5231,13 @@ let test_s4d () =
   expect_sla_error "s4d btree i32 key field rejected"
     "struct S { m: BTreeMap<i32, i32> } fn main() -> i32 { return 0; }"
     "BTreeMap with i32 keys";
-  expect_sla_error "s4d map value non i32 rejected"
-    "struct S { m: HashMap<string, string> } \
-     fn main() -> i32 { return 0; }"
-    "map values are i32";
+  expect_run "s4d map string value field (shardF)"
+    "@derive(Default) struct S { m: HashMap<string, string> } \
+     fn main() -> i32 { let s = S::default(); \
+     s.m.insert(\"a\", \"hello\"); \
+     let v = s.m.get(\"a\").cloned().unwrap_or(\"x\"); \
+     return v.len(); }"
+    5;
   expect_run_stdout "s4d slice field copy default elems"
     "@derive(Clone, Copy, Debug, PartialEq, Hash, Default) \
      struct S { xs: &[i32], n: i32 } \
@@ -9638,6 +9642,47 @@ let test_slabob_rattle () =
      fn main() -> i32 { let mut s = 38; put!(s, 1, 1); \
        return s + choose!(two); }"
     42;
+  (* rt2sa B1: transcriber typed parameter [$y: f64] (bob real.rt
+     by_call shape, translator ?->* form) is a parameter name
+     metavar plus type tokens, not a fragment specifier. *)
+  expect_run "slabob macro_rules transcriber typed param exit42"
+    "@rattle_compat; \
+     macro_rules! by_call { ($($f:ident($($y:ident)?)),*) => {$( \
+       pub fn $f(self $(, $y: f64)*) -> f64 { self.0 $(+ $y)* } )*}; } \
+     struct S(pub f64); \
+     impl S { by_call!(a(), b(x)); } \
+     fn main() -> i32 { let s = S(40.0); \
+       if s.a() == 40.0 && s.b(2.0) == 42.0 { return 42; }; return 1; }"
+    42;
+  (* rt2sa B1 follow-on: nested fn in a block (by_call far shape)
+     desugars to a let-bound closure; return/recursion reject. *)
+  expect_run "slabob nested fn typed params exit42"
+    "@rattle_compat; \
+     fn main() -> i32 { \
+       #[inline(never)] fn far(x: f64, y: f64) -> f64 { x + y } \
+       if far(40.0, 2.0) == 42.0 { return 42; }; return 1; }"
+    42;
+  expect_run "slabob macro by_call nested far exit42"
+    "@rattle_compat; \
+     macro_rules! by_call { ($($f:ident($($y:ident)?)),*) => {$( \
+       pub fn $f(self $(, $y: f64)*) -> f64 { \
+         #[inline(never)] fn far(x: f64 $(, $y: f64)*) -> f64 { \
+           x $(+ $y)* } \
+         far(self.0 $(, $y)*) } )*}; } \
+     struct S(pub f64); \
+     impl S { by_call!(a(), b(x)); } \
+     fn main() -> i32 { let s = S(40.0); \
+       if s.a() == 40.0 && s.b(2.0) == 42.0 { return 42; }; return 1; }"
+    42;
+  expect_sla_error "slabob nested fn return rejected"
+    "@rattle_compat; \
+     fn main() -> i32 { fn far(x: i32) -> i32 { return x; } \
+       return far(42); }"
+    "closure desugar cannot preserve";
+  expect_sla_error "slabob macro specifier in transcriber rejected"
+    "macro_rules! m { ($v:expr) => { $v:expr }; } \
+     fn main() -> i32 { return m!(42); }"
+    "fragment specifier $v:expr in the transcriber";
   (* slabob P0-F: w! is a builtin stub now; a truly unknown
      macro still rejects loudly. *)
   expect_sla_error "slabob unknown macro rejected"
@@ -10594,6 +10639,82 @@ let test_slabob_rattle () =
        let bump: &dyn Fn() = &|| { *xs.at_mut(0) = 21; }; \
        bump(); return xs[0]; }"
     42;
+  (* shardA (rt2sla sqrequest): [fn(A) -> B] pointer type
+     shares the [dyn Fn] pair representation; fn items
+     coerce bare, the value returns/passes/stores/calls. *)
+  expect_run "shardA fn ptr return match param call exit42"
+    "@rattle_compat; \
+     fn hash_a(data: &[u8]) -> Vec<u8> { \
+       let mut out: Vec<u8> = Vec::new(); \
+       let mut i = 0; \
+       while i < data.len() { out.push(data[i] + 1); i += 1; } \
+       out } \
+     fn hash_b(data: &[u8]) -> Vec<u8> { \
+       let mut out: Vec<u8> = Vec::new(); \
+       let mut i = 0; \
+       while i < data.len() { out.push(data[i] * 2); i += 1; } \
+       out } \
+     fn hash_fn_of_code(code: i64) -> fn(&[u8]) -> Vec<u8> { \
+       match code { 0 => hash_a, _ => hash_b } } \
+     fn random_bytes(n: i64) -> Vec<u8> { \
+       let mut out: Vec<u8> = Vec::new(); \
+       let mut i = 0; \
+       while i < n { out.push((i + 7) as u8); i += 1; } \
+       out } \
+     fn rng_sum(rng: fn(i64) -> Vec<u8>, n: i64) -> i64 { \
+       let v = rng(n); \
+       let mut s: i64 = 0; let mut i = 0; \
+       while i < v.len() { s += v[i] as i64; i += 1; } s } \
+     fn sum_vec(v: &Vec<u8>) -> i64 { \
+       let mut s: i64 = 0; let mut i = 0; \
+       while i < v.len() { s += v[i] as i64; i += 1; } s } \
+     fn main() -> i32 { \
+       let mut msg: Vec<u8> = Vec::new(); \
+       msg.push(10); msg.push(20); msg.push(30); \
+       let digest = hash_fn_of_code(0); \
+       if sum_vec(&digest(&msg)) != 63 { return 1; } \
+       if sum_vec(&hash_fn_of_code(1)(&msg)) != 120 { return 2; } \
+       let f: fn(&[u8]) -> Vec<u8> = hash_b; \
+       if sum_vec(&f(&msg)) != 120 { return 3; } \
+       if rng_sum(random_bytes, 4) != 34 { return 4; } \
+       return 42; }"
+    42;
+  expect_run "shardA fn ptr field reassign nested option vec exit42"
+    "@rattle_compat; \
+     fn inc(x: i64) -> i64 { x + 1 } \
+     fn dbl(x: i64) -> i64 { x * 2 } \
+     fn forty() -> i64 { 40 } \
+     struct Holder { f: fn(i64) -> i64 } \
+     fn pick(flag: bool) -> fn(i64) -> i64 { \
+       if flag { inc } else { dbl } } \
+     fn adder_of(code: i64) -> fn(i64) -> i64 { \
+       match code { 0 => inc, _ => dbl } } \
+     fn apply_twice(f: fn(i64) -> fn(i64) -> i64, x: i64) \
+       -> i64 { let g = f(0); g(x) } \
+     fn main() -> i32 { \
+       let mut g: fn(i64) -> i64 = inc; \
+       if g(10) != 11 { return 1; } \
+       g = dbl; \
+       if g(10) != 20 { return 2; } \
+       let h = Holder { f: inc }; \
+       if (h.f)(41) != 42 { return 3; } \
+       let hf = h.f; \
+       if hf(1) != 2 { return 4; } \
+       let z: fn() -> i64 = forty; \
+       if z() != 40 { return 5; } \
+       if pick(true)(10) != 11 { return 6; } \
+       if pick(false)(10) != 20 { return 7; } \
+       if apply_twice(adder_of, 41) != 42 { return 8; } \
+       let o: Option<fn(i64) -> i64> = Some(inc); \
+       let r = match o { Some(f) => f(41), None => 0 }; \
+       if r != 42 { return 9; } \
+       let mut v: Vec<fn(i64) -> i64> = Vec::new(); \
+       v.push(inc); v.push(dbl); \
+       let first = v[0]; \
+       if first(1) != 2 { return 10; } \
+       if v[1](21) != 42 { return 11; } \
+       return 42; }"
+    42;
   (* Slabob r9d: a [dyn Fn] closure capturing a let-bound
      plain closure (bob mesh.rt [holds] inside the
      [g.first] argument closure) models the capture as an
@@ -10957,6 +11078,48 @@ let test_slabob_rattle () =
      const EPS: Real = rl(40.0); \
      fn main() -> i32 { return (EPS.0 + rl(2.0).0) as i32; }"
     42;
+  (* rt2sa B3: a module-flattening translator mangles the
+     tuple struct [Real] to [__rt2sa_4real_4Real]; const
+     evaluation must recognise the constructor by declared
+     struct name, not by an [A-Z] first letter -- in a top
+     const ([PI]), inside a const fn body ([rl]/[vf]), and
+     in an array const of const-fn calls ([AXES]). *)
+  expect_run "slabob const mangled tuple ctor exit42"
+    "@rattle_compat; \
+     struct __rt2sa_4real_4Real(pub f64); \
+     pub const fn __rt2sa_4real_2rl(x: f64) \
+       -> __rt2sa_4real_4Real { __rt2sa_4real_4Real(x) } \
+     pub const __rt2sa_4real_2PI: __rt2sa_4real_4Real = \
+       __rt2sa_4real_4Real(1.0); \
+     pub const __rt2sa_4real_3EPS: __rt2sa_4real_4Real = \
+       __rt2sa_4real_2rl(38.0); \
+     struct __rt2sa_4math_2V3 { x: __rt2sa_4real_4Real, \
+       y: __rt2sa_4real_4Real, z: __rt2sa_4real_4Real } \
+     pub const fn __rt2sa_4math_2vf(x: f64, y: f64, z: f64) \
+       -> __rt2sa_4math_2V3 { \
+       __rt2sa_4math_2V3 { x: __rt2sa_4real_4Real(x), \
+         y: __rt2sa_4real_4Real(y), \
+         z: __rt2sa_4real_4Real(z) } } \
+     pub const __rt2sa_4math_4AXES: [__rt2sa_4math_2V3; 3] = \
+       [__rt2sa_4math_2vf(1.0, 0.0, 0.0), \
+        __rt2sa_4math_2vf(0.0, 1.0, 0.0), \
+        __rt2sa_4math_2vf(0.0, 0.0, 1.0)]; \
+     fn main() -> i32 { \
+       return (__rt2sa_4real_2PI.0 + __rt2sa_4real_3EPS.0 \
+         + __rt2sa_4math_4AXES[0].x.0 \
+         + __rt2sa_4math_4AXES[1].y.0 \
+         + __rt2sa_4math_4AXES[2].z.0) as i32; }"
+    42;
+  expect_run "slabob const lowercase tuple ctor exit42"
+    "@rattle_compat; struct s(pub f64); \
+     const X: s = s(42.0); \
+     fn main() -> i32 { return X.0 as i32; }"
+    42;
+  expect_sla_error "slabob const unknown underscore call rejected"
+    "@rattle_compat; struct S(pub f64); \
+     const X: S = _nope(42.0); \
+     fn main() -> i32 { return X.0 as i32; }"
+    "not const-evaluable";
   expect_run "slabob r6 match arm assign tuple unit let-else exit42"
     "@rattle_compat; \
      enum Stmt { Assign(String, i32, usize), Other } \
@@ -11256,6 +11419,40 @@ let test_slabob_rattle () =
      fn main() -> i32 { let v = f32x8::splat(1.0); \
        let w = simd_swizzle!(v, [9]); return w.to_array()[0] as i32; }"
     "out of range";
+  expect_run "rt2sla cluster33 simd swizzle two-source unturn exit42"
+    "@rattle_compat; use std::simd::f32x4; \
+     fn main() -> i32 { \
+       let a = f32x4::from_array([1.0, 2.0, 3.0, 4.0]); \
+       let b = f32x4::from_array([10.0, 20.0, 30.0, 40.0]); \
+       let c = f32x4::from_array([100.0, 200.0, 300.0, 400.0]); \
+       let (lo, hi) = (simd_swizzle!(a, b, [0, 4, 1, 5]), \
+         simd_swizzle!(a, b, [2, 6, 3, 7])); \
+       let v = simd_swizzle!(lo, c, [0, 1, 4, 7]) \
+         + simd_swizzle!(lo, c, [2, 3, 5, 7]) \
+         + simd_swizzle!(hi, c, [0, 1, 6, 7]); \
+       return (v.reduce_sum() - 1824.0) as i32; }"
+    42;
+  expect_run "rt2sla cluster33 simd swizzle two-source widen exit42"
+    "@rattle_compat; use std::simd::f32x4; \
+     fn main() -> i32 { \
+       let a = f32x4::from_array([1.0, 2.0, 3.0, 4.0]); \
+       let b = f32x4::from_array([10.0, 20.0, 30.0, 40.0]); \
+       let w = simd_swizzle!(a, b, [0, 4, 1, 5, 2, 6, 3, 7]); \
+       return (w.reduce_sum() - 68.0) as i32; }"
+    42;
+  expect_sla_error "rt2sla cluster33 simd swizzle two-source oob loud"
+    "@rattle_compat; use std::simd::f32x4; \
+     fn main() -> i32 { let a = f32x4::splat(1.0); \
+       let w = simd_swizzle!(a, a, [8, 0, 0, 0]); \
+       return w.to_array()[0] as i32; }"
+    "out of range";
+  expect_sla_error "rt2sla cluster33 simd swizzle two-source mismatch loud"
+    "@rattle_compat; use std::simd::{f32x4, f64x4}; \
+     fn main() -> i32 { let a = f32x4::splat(1.0); \
+       let b = f64x4::splat(1.0); \
+       let w = simd_swizzle!(a, b, [0, 4, 0, 0]); \
+       return w.to_array()[0] as i32; }"
+    "same type";
   expect_run "slabob r7c lifetime generic struct lit exit42"
     "@rattle_compat; struct Near<'a, T> { s: &'a str, v: T } \
      impl<'a, T> Near<'a, T> { fn get(&self) -> usize { self.s.len() } } \
@@ -11528,6 +11725,36 @@ let test_slabob_rattle () =
        let mut args: Vec<String> = Vec::new(); \
        for a in std::env::args() { args.push(a); } \
        return if args.len() >= 1 && args[0].len() > 0 \
+         { 42 } else { 1 }; }"
+    42;
+  (* shardE (rt2sla sqrequest): std::env surface --
+     [var] is a keyword segment in the path, unset is
+     [Err(VarError::NotPresent)], consts::OS is the hosted
+     target, current_exe map/unwrap_or_default, args
+     collect identity. *)
+  expect_run "shardE env var consts current_exe args exit42"
+    "@rattle_compat; \
+     fn main() -> i32 { \
+       let unset = match std::env::var(\"SHARDE_UNSET_XYZ_9\") { \
+         Ok(_) => 0, \
+         Err(std::env::VarError::NotPresent) => 1, \
+         Err(std::env::VarError::NotUnicode(_)) => 0 }; \
+       let empty_key = match std::env::var(\"\") { \
+         Err(std::env::VarError::NotPresent) => 1, _ => 0 }; \
+       let os = match std::env::consts::OS { \
+         \"linux\" => 1, _ => 0 }; \
+       let exe = std::env::current_exe() \
+         .map(|p| p.to_string_lossy().into_owned()) \
+         .unwrap_or_default(); \
+       let argv: Vec<String> = std::env::args().collect(); \
+       let cwd = match std::env::current_dir() { \
+         Ok(p) => if p.to_string_lossy().into_owned().len() > 0 \
+           { 1 } else { 0 }, \
+         Err(_) => 0 }; \
+       let tmp = std::env::temp_dir() \
+         .to_string_lossy().into_owned().len(); \
+       return if unset + empty_key + os + cwd == 4 \
+           && exe.len() > 0 && argv.len() >= 1 && tmp > 0 \
          { 42 } else { 1 }; }"
     42;
   (* slabob r8c-b: thread::scope serial downgrade (bob
@@ -12315,6 +12542,27 @@ let test_slabob_rattle () =
          return u64::from_le_bytes(*x) as i32; } \
        return 0; }"
     42;
+  (* Range pack: [get(lo..hi)]/[get_mut(lo..hi)] on a
+     [Vec<u8>] pack only the range and the readonly copy is
+     freed at the consuming statement (bob uv inflate
+     match-copy leaked a whole-Vec copy per iteration). *)
+  expect_run "rt2sla get range loop exit42"
+    "@rattle_compat; fn main() -> i32 { \
+       let mut v: Vec<u8> = Vec::new(); \
+       let mut i = 0; while i < 40000 { v.push(1); i = i + 1; } \
+       let mut n = 0; let mut sum = 0; \
+       while n + 8 < 40000 { \
+         let x = v.get(n..n + 8).map(|s| s[0] as i32).unwrap_or(0); \
+         sum = sum + x; n = n + 1; } \
+       if sum == 39992 { return 42; } return 0; }"
+    42;
+  expect_run "rt2sla get_mut range offset writeback exit42"
+    "@rattle_compat; fn main() -> i32 { \
+       let mut v: Vec<u8> = Vec::new(); \
+       let mut i = 0; while i < 100 { v.push(0); i = i + 1; } \
+       if let Some(y) = v.get_mut(10..18) { y[0] = 40; y[7] = 2; } \
+       return (v[10] + v[17]) as i32; }"
+    42;
   expect_run "slabob r9n first_chunk annotation short exit42"
     "@rattle_compat; fn main() -> i32 { \
        let b: [u8; 3] = [1, 2, 3]; \
@@ -12755,11 +13003,158 @@ let test_slabob_rattle () =
     "@rattle_compat; fn main() -> i32 { \
        let x: u64 = 5; if x < 0 { 1 } else { 42 } }"
     42;
+  (* rt2sa cluster11: closure shadow [let mut all =
+     all.lock()] inside a dyn Fn closure -- the match binder
+     and the let rebind [all] to the guard local, so field
+     assignment is not FnMut capture write-back; the
+     [Files] alias to [Mutex<(..)>] locks like the
+     expansion. *)
+  expect_run "slabob dyn closure shadow guard assign exit42"
+    "@rattle_compat; use std::sync::Mutex; \
+     fn crew(f: &(dyn Fn(usize) -> bool + Sync)) { f(0); f(1); } \
+     type Files = Mutex<(Vec<i32>, usize)>; \
+     enum Share<'a> { Fetch(&'a Files), Other } \
+     fn among(all: &Share) { \
+       crew(&|i: usize| { \
+         match *all { \
+           Share::Fetch(all) => { \
+             let mut all = all.lock(); \
+             all.0.push(i as i32); \
+             if i < all.1 { all.1 = i; } \
+           } \
+           Share::Other => {} \
+         } \
+         true \
+       }); } \
+     fn main() -> i32 { \
+       let m: Mutex<(Vec<i32>, usize)> = \
+         Mutex::new((Vec::new(), usize::MAX)); \
+       among(&Share::Fetch(&m)); \
+       let n = m.lock().0.len(); let lo = m.lock().1; \
+       if n == 2 && lo == 0 { 42 } else { 1 } }"
+    42;
+  expect_sla_error "slabob dyn closure capture assign rejected"
+    "@rattle_compat; \
+     fn crew(f: &(dyn Fn(usize) -> bool + Sync)) { f(0); } \
+     fn main() -> i32 { let mut x = 0; \
+       crew(&|i: usize| { x = i; true }); x as i32 }"
+    "assigns captured 'x'";
+  (* rt2sa cluster12: ref-iteration arithmetic -- [c : &u32]
+     auto-derefs for Copy prim operands, so [(c >> 24) * ..]
+     is [u32] at the generic [put] argument check. *)
+  expect_run "slabob ref iter arithmetic generic put exit42"
+    "@rattle_compat; \
+     pub trait Put<T> { fn put(&mut self, x: T); } \
+     impl<T> Put<T> for Vec<T> { \
+       fn put(&mut self, x: T) { self.push(x); } } \
+     struct Img { raw: Vec<u32> } \
+     fn main() -> i32 { \
+       let im = Img { raw: vec![0x01000000u32, 0x02000000u32] }; \
+       let mut a = Img { raw: Vec::new() }; \
+       for c in &im.raw { a.raw.put((c >> 24) * 0x1_0101); } \
+       if a.raw[0] == 65793 && a.raw[1] == 131586 \
+         { 42 } else { 1 } }"
+    42;
+  (* rt2sa cluster18: [let mut lay = None] payload from the
+     later [&mut lay] argument against [&mut Option<Lay>]
+     and the tail return against [Option<Lay>]. *)
+  expect_run "slabob none payload from mut arg and tail exit42"
+    "@rattle_compat; type Lay = [f64; 6]; \
+     fn map_it(lay: &mut Option<Lay>) { \
+       let mine: Lay = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]; \
+       if *lay.get_or_insert(mine) != mine { \
+         *lay = None; } } \
+     fn material() -> Option<Lay> { \
+       let mut lay = None; map_it(&mut lay); lay } \
+     fn main() -> i32 { \
+       match material() { \
+         Some(a) => if a[2] == 3.0 { 42 } else { 1 }, \
+         None => 1 } }"
+    42;
   expect_sla_error "slabob r9n vec mut ref store frozen"
     "@rattle_compat; fn main() -> i32 { \
        let x = 1; let v: Vec<&mut i32> = Vec::new(); \
        v.push(&mut x); return *v[0]; }"
-    "Vec of references"
+    "Vec of references";
+  (* pipe20: an or-pattern anywhere sends the whole match
+     through the extended-pattern desugar; over a borrowed
+     scrutinee its cond/extraction matches freed the owner's
+     Box/String interiors (bob reads() over &Expr freed the
+     next statement's AST).  Churn past the quarantine window
+     and re-read the AST. *)
+  expect_run "pipe20 or-pattern borrowed match keeps AST exit42"
+    "@rattle_compat; \
+     #[derive(Drop)] enum Expr { Num(f64), Name(String), \
+       Neg(Box<Expr>), Not(Box<Expr>), \
+       Call(Box<(String, Vec<Expr>)>, usize) } \
+     fn reads(e: &Expr, n: &str) -> bool { \
+       match e { \
+         Expr::Num(_) => false, \
+         Expr::Name(s) => s == n, \
+         Expr::Neg(a) | Expr::Not(a) => reads(a, n), \
+         Expr::Call(it, _) => it.1.iter().any(|x| reads(x, n)) } } \
+     fn main() -> i32 { \
+       let e = Expr::Call(Box::new((String::from(\"box\"), \
+         vec![Expr::Num(1.0), Expr::Num(2.0), Expr::Num(3.0)])), 2); \
+       if reads(&e, \"plate\") { return 1; } \
+       let mut round = 0; \
+       while round < 3000 { \
+         let mut v: Vec<f64> = Vec::new(); \
+         let mut i = 0; \
+         while i < 512 { v.push(-0.46193976625564337); i += 1; } \
+         round += 1; } \
+       match &e { \
+         Expr::Call(it, _) => \
+           if it.0 == \"box\" && it.1.len() == 3 { 42 } else { 2 }, \
+         _ => 3 } }"
+    42;
+  (* pipe20 shard6: f32 literal to_bits + asin NaN sign. *)
+  expect_run "pipe20 f32 literal to_bits exit42"
+    "@rattle_compat; fn main() -> i32 { \
+       if (0.1f32).to_bits() == 1036831949 \
+          && (-0.1f32).to_bits() == 3184315597 \
+          && f32::MIN_POSITIVE.to_bits() == 8388608 { 42 } \
+       else { 1 } }"
+    42;
+  (* pipe20 shard3 B1/B2: field assignment whose RHS reads the
+     overwritten place; Vec remove/retain and whole-array
+     assignment transfer/release element interiors. *)
+  expect_run "pipe20 field assign self-read exit42"
+    "@rattle_compat; \
+     struct Mesh { verts: Vec<i64>, name: String } \
+     fn xform(v: &Vec<i64>) -> Vec<i64> { \
+       let mut out: Vec<i64> = Vec::new(); \
+       for x in v.iter() { out.push(*x + 1); } out } \
+     fn main() -> i32 { \
+       let mut m = Mesh { verts: vec![40, 1], \
+         name: String::from(\"mesh\") }; \
+       m.verts = xform(&m.verts); \
+       if m.verts[0] + m.verts[1] == 43 && m.name == \"mesh\" { 42 } \
+       else { 1 } }"
+    42;
+  expect_run "pipe20 vec remove retain array assign exit42"
+    "@rattle_compat; \
+     struct Mesh { verts: Vec<i64>, name: String } \
+     fn make(t: i64) -> Mesh { \
+       Mesh { verts: vec![t], name: String::from(\"m\") } } \
+     fn main() -> i32 { \
+       let mut v: Vec<Mesh> = Vec::new(); \
+       v.push(make(1)); v.push(make(2)); v.push(make(3)); \
+       let r = v.remove(0); \
+       v.retain(|m| m.verts[0] >= 3); \
+       let mut a: [Mesh; 2] = [make(4), make(5)]; \
+       a = [make(6), make(7)]; \
+       if r.verts[0] == 1 && v.len() == 1 && v[0].verts[0] == 3 \
+          && a[0].verts[0] + a[1].verts[0] == 13 { 42 } else { 1 } }"
+    42;
+  expect_run "pipe20 asin acos nan sign exit42"
+    "@rattle_compat; fn main() -> i32 { \
+       let v = vec![2.5f64]; let x = v[0]; let y = x as f32; \
+       if x.asin().to_bits() == 9221120237041090560 \
+          && x.acos().to_bits() == 9221120237041090560 \
+          && y.asin().to_bits() == 4290772992 { 42 } \
+       else { 1 } }"
+    42
 
 
 

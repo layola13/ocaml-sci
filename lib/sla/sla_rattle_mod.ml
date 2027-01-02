@@ -834,7 +834,7 @@ let rec rename_expr env ~ctx bound (e : expr) : expr =
     | Some_ctor v -> Some_ctor (r v)
     | Ok_ctor v -> Ok_ctor (r v)
     | Err_ctor v -> Err_ctor (r v)
-    | Closure (params, body) ->
+    | Closure (params, _cret, body) ->
         let params =
           List.map
             (fun cp ->
@@ -844,7 +844,10 @@ let rec rename_expr env ~ctx bound (e : expr) : expr =
         let bound' =
           List.fold_left (fun b cp -> cp.cpname :: b) bound params
         in
-        Closure (params, rename_expr env ~ctx bound' body)
+        Closure
+          ( params,
+            Option.map (rename_ty env ~ctx) _cret,
+            rename_expr env ~ctx bound' body )
     | Apply (f, args) -> Apply (r f, List.map r args)
     | Opt_chain (recv, ph, template) ->
         Opt_chain
@@ -910,6 +913,12 @@ and rename_assoc env ~ctx bound e qual member args =
       String.length last > 0
       && last.[0] >= 'A' && last.[0] <= 'Z'
     then Assoc_call (qual, member, args)
+    else if qual = "std::env::consts" then
+      (* shardE: [std::env::consts::OS] keeps its full path
+         for the modelled-std rewrite; collapsing it to a
+         bare [consts] qualifier would collide with a user
+         module of that name. *)
+      Assoc_call (qual, member, args)
     else Assoc_call (last, member, args)
   else if String.contains qual '<' then
     Assoc_call (rename_encoded env ~ctx qual, member, args)

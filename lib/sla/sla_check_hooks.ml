@@ -173,7 +173,7 @@ and walk_expr w shadow (e : expr) =
   | Switch_expr (scrut, cases) ->
       walk_expr w shadow scrut;
       List.iter (fun c -> walk_block w shadow c.sbody) cases
-  | Closure (params, body) ->
+  | Closure (params, _cret, body) ->
       let shadow =
         List.map (fun p -> p.cpname) params @ shadow
       in

@@ -2638,7 +2638,8 @@ let collect_ref_names prog changed_body changed_sig_tys =
         walk_expr b
     | Sla_ast.Go_spawn (_, call) -> walk_expr call
     | Sla_ast.Unsafe_expr b -> walk_block b
-    | Sla_ast.Closure (params, body) ->
+    | Sla_ast.Closure (params, cret, body) ->
+        (match cret with Some ty -> walk_ty ty | None -> ());
         List.iter
           (fun (p : Sla_ast.closure_param) ->
              add p.Sla_ast.cpname;

@@ -20094,8 +20094,20 @@ and call_builtin it name args =
   | "sa_math_sin" -> VFloat (sin (to_float (need 0)))
   | "sa_math_cos" -> VFloat (cos (to_float (need 0)))
   | "sa_math_tan" -> VFloat (tan (to_float (need 0)))
-  | "sa_math_asin" -> VFloat (asin (to_float (need 0)))
-  | "sa_math_acos" -> VFloat (acos (to_float (need 0)))
+  | "sa_math_asin" | "sa_math_acos" as math_name ->
+      (* Mirror the emit_asm/sart x87 template
+         (fpatan over fsqrt(1-x^2)): a domain error yields the
+         x87 indefinite QNaN 0xfff8..., a NaN input propagates.
+         OCaml asin/acos return a positive NaN for both, which
+         broke the f32 asin domain-error sign (pipe20 shard6:
+         frontend canonicalises f64 to positive, f32 keeps the
+         template's negative). *)
+      let x = to_float (need 0) in
+      if Float.is_nan x then VFloat x
+      else if x > 1.0 || x < -1.0 then
+        VFloat (Int64.float_of_bits 0xfff8000000000000L)
+      else if math_name = "sa_math_asin" then VFloat (asin x)
+      else VFloat (acos x)
   | "sa_math_atan" -> VFloat (atan (to_float (need 0)))
   | "sa_math_atan2" -> VFloat (atan2 (to_float (need 0)) (to_float (need 1)))
   | "sa_math_hypot" ->

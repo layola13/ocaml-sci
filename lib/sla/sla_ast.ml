@@ -23,8 +23,23 @@
 type coll_kind = Hash | Btree
 
 (* Collection key type (unit 10): string keys or [i32] keys.
-   Map values are always [i32] in this subset. *)
-type coll_key = Str_key | I32_key
+   Map values are [i32] by default; the [_i64] variants are
+   the same key type with an [i64] map value (shard7 L1:
+   HashMap<String, i64>).  Sets never carry [_i64].
+   rt2sa shardF: [I64_key] is an [i64] key (the sqrequest
+   registry [HashMap<i64, Arc<HostEntry>>]); its map value
+   type rides in [Map_ty]'s third component like every
+   non-legacy-scalar value (see below). *)
+type coll_key = Str_key | I32_key | I64_key | Str_key_i64 | I32_key_i64
+
+let coll_key_base = function
+  | Str_key_i64 -> Str_key
+  | I32_key_i64 -> I32_key
+  | k -> k
+
+let coll_val_is_i64 = function
+  | Str_key_i64 | I32_key_i64 -> true
+  | Str_key | I32_key | I64_key -> false
 
 (* Smart-pointer flavour (BC Rc/Arc/arena line): [Rc] is the
    single-threaded reference-counted handle, [Arc] the atomic
@@ -121,12 +136,21 @@ type ty =
          descriptor over a borrowed Vec home (source home,
          first index, remaining count, step +1/-1); adapters
          rewrite the descriptor, consumers emit the loop *)
-  | Map_ty of coll_kind * coll_key option ref
-      (* [HashMap<K, i32>] / [BTreeMap<K, i32>] (unit 10).  The
-         key type is inferred from the first [insert]/[get]/
-         [contains_key] use, so it starts unresolved ([None])
-         at [HashMap::new()]; B-tree [i32] keys are rejected
-         loudly at resolution (referee gap #30). *)
+  | Map_ty of coll_kind * coll_key option ref * ty option ref
+      (* [HashMap<K, V>] / [BTreeMap<K, V>] (unit 10; rt2sa
+         shardF aggregate values).  The key type is inferred
+         from the first [insert]/[get]/[contains_key] use, so
+         it starts unresolved ([None]) at [HashMap::new()];
+         B-tree [i32] keys are rejected loudly at resolution
+         (referee gap #30).  The third component is the
+         explicit value type: [None] is the legacy scalar
+         value ([i32], or [i64] when the key variant carries
+         [_i64]); [Some v] is any other value type
+         ([Vec<T>], struct/enum, [String], [Arc<T>], ...),
+         stored inline in the entry past the key.  Like the
+         key it starts unresolved at a bare [HashMap::new()]
+         and is fixed by the annotation / expected type or
+         the first aggregate [insert]. *)
   | Set_ty of coll_kind * coll_key option ref
       (* [HashSet<K>] / [BTreeSet<K>] (unit 10); B-tree [i32]
          keys are rejected loudly at resolution (referee
@@ -278,10 +302,20 @@ and expr_desc =
          [is_err] and [value] fields), returning the
          error/None form from the enclosing function on the
          error edge. *)
-  | Closure of closure_param list * expr
+  | Closure of closure_param list * ty option * expr
       (* closure literal [|x: int| body] / [|| body]
          (unit 12); the body is an expression, mirroring the
-         referee parser (block bodies do not parse there) *)
+         referee parser (block bodies do not parse there).
+         The middle component is the written return-type
+         annotation ([|x: i64| -> Option<i64> { .. }],
+         [(|| -> Result<T, E> { .. })()]; shardM2): [None]
+         when unwritten.  When present it is the closure's
+         result type: mono resolves it (type variables,
+         generic [Option]/[Result] instantiation) and
+         rewrites the body against it as the expected type
+         with [cur_ret] set to it, so [return]/[?] inside
+         the body target the closure; lowering takes it as
+         the call result type and body expected type. *)
   | Apply of expr * expr list
       (* call of a closure literal (unit 12):
          [(|x: int| x * 2)(21)] *)
@@ -642,7 +676,8 @@ type func_decl = {
    consults this predicate: the frozen [&mut] rule rejects
    there exactly as before.  Callers combine this with the
    compat gate and a [Self_mut] receiver check. *)
-let mut_return_sourced_from_self (body : block) : bool =
+let mut_return_sourced_from_names (roots : string list)
+    (body : block) : bool =
   (* A written alias is not a stable origin. Conservatively invalidate
      every name assigned anywhere in this body, including conditional
      writes and loop-carried writes, before analysing return paths. *)
@@ -807,7 +842,10 @@ let mut_return_sourced_from_self (body : block) : bool =
     let (names, ok) = scan_stmts names b.stmts in
     ok && (match b.tail with Some e -> expr_returns_ok names e | None -> true)
   in
-  block_value_sourced (stable [ "self" ]) body
+  block_value_sourced (stable roots) body
+
+let mut_return_sourced_from_self (body : block) : bool =
+  mut_return_sourced_from_names [ "self" ] body
 
 type test_decl = {
   tname : string;
@@ -871,6 +909,24 @@ type const_decl = {
   cty : ty;
   cvalue : expr;
   cspan : Sla_error.span;
+  cis_static : bool;
+      (* rt2sa shardB: [static NAME: Ty = expr;] (optionally
+         [pub] / [static mut]).  A static is NOT a const: it
+         has one unique program-wide storage cell, lazily
+         initialised on first reference, and every reference
+         reads/writes that same storage (interior mutability
+         through [Mutex]/[AtomicBool] included).  It rides
+         the [Const] declaration shape so the async transform
+         and monomorphizer rewrite its type/initializer like
+         a const's, but it is never const-folded, never
+         registered with const evaluation, and the lowering
+         materialises it through the [sa_global_u64] cell
+         surface instead of copying a folded value. *)
+  cis_mut : bool;
+      (* [static mut] spelling was written.  Recorded for
+         diagnostics; the slabob subset accepts writes to a
+         static with or without it (a superset of Rust,
+         where a plain static scalar write is rejected). *)
 }
 
 (* User macro declaration (unit 21 S3a): [macro name(p, q: T)
@@ -1024,19 +1080,26 @@ let rec ty_mangle = function
   | Ref_ty elem -> "ref_" ^ ty_mangle elem
   | Mut_ref_ty elem -> "mutref_" ^ ty_mangle elem
   | Iter_ty elem -> "iter_" ^ ty_mangle elem
-  | Map_ty (kind, key) ->
+  | Map_ty (kind, key, valty) ->
       (match kind with Hash -> "hashmap" | Btree -> "btreemap")
       ^ "_"
       ^ (match !key with
          | Some Str_key -> "str"
          | Some I32_key -> "i32"
+         | Some I64_key -> "i64k"
+         | Some Str_key_i64 -> "str_i64"
+         | Some I32_key_i64 -> "i32_i64"
          | None -> "infer")
+      ^ (match !valty with
+         | Some v -> "_v_" ^ ty_mangle v
+         | None -> "")
   | Set_ty (kind, key) ->
       (match kind with Hash -> "hashset" | Btree -> "btreeset")
       ^ "_"
       ^ (match !key with
-         | Some Str_key -> "str"
-         | Some I32_key -> "i32"
+         | Some Str_key | Some Str_key_i64 -> "str"
+         | Some I32_key | Some I32_key_i64 -> "i32"
+         | Some I64_key -> "i64k"
          | None -> "infer")
   | Closure_ty _ -> "closure"
   | Ty_var name -> name
@@ -1101,13 +1164,31 @@ let rec ty_encode = function
        | Some es ->
            Some ("g<" ^ name ^ ";" ^ String.concat ";" es ^ ">")
        | None -> None)
-  | Map_ty (kind, key) -> (
+  | Map_ty (kind, key, valty) -> (
       match !key with
       | Some k ->
-          Some
-            (Printf.sprintf "m<%s,%s>"
-               (match kind with Hash -> "h" | Btree -> "b")
-               (match k with Str_key -> "s" | I32_key -> "i"))
+          let kc =
+            match k with
+            | Str_key -> "s"
+            | I32_key -> "i"
+            | I64_key -> "j"
+            | Str_key_i64 -> "S"
+            | I32_key_i64 -> "I"
+          in
+          (match !valty with
+           | None ->
+               Some
+                 (Printf.sprintf "m<%s,%s>"
+                    (match kind with Hash -> "h" | Btree -> "b")
+                    kc)
+           | Some v -> (
+               match ty_encode v with
+               | Some e ->
+                   Some
+                     (Printf.sprintf "m<%s,%s,%s>"
+                        (match kind with Hash -> "h" | Btree -> "b")
+                        kc e)
+               | None -> None))
       | None -> None)
   | Set_ty (kind, key) -> (
       match !key with
@@ -1115,7 +1196,12 @@ let rec ty_encode = function
           Some
             (Printf.sprintf "n<%s,%s>"
                (match kind with Hash -> "h" | Btree -> "b")
-               (match k with Str_key -> "s" | I32_key -> "i"))
+               (match k with
+                  | Str_key -> "s"
+                  | I32_key -> "i"
+                  | I64_key -> "j"
+                  | Str_key_i64 -> "S"
+                  | I32_key_i64 -> "I"))
       | None -> None)
   | Iter_ty _ | Ref_ty _ | Mut_ref_ty _ | Closure_ty _ | Future_ty _ | Task_ty _ -> None
 
@@ -1211,6 +1297,16 @@ let ty_decode (s : string) : ty option =
           else
             let tc = peek () in
             incr pos;
+            (* shardF: [m<h,s,VALENC>] carries an explicit
+               aggregate value type; [m<h,s>] is legacy. *)
+            let valty =
+              if is_map && peek () = Some ',' then begin
+                incr pos;
+                match go () with
+                | Some v -> Some (Some v)
+                | None -> None
+              end else Some None
+            in
             if not (expect '>') then None
             else
               let kind =
@@ -1223,12 +1319,16 @@ let ty_decode (s : string) : ty option =
                 match tc with
                 | Some 's' -> Some Str_key
                 | Some 'i' -> Some I32_key
+                | Some 'j' -> Some I64_key
+                | Some 'S' -> Some Str_key_i64
+                | Some 'I' -> Some I32_key_i64
                 | _ -> None
               in
-              (match (kind, key) with
-               | Some kind, Some key ->
+              (match (kind, key, valty) with
+               | Some kind, Some key, Some valty ->
                    Some
-                     (if is_map then Map_ty (kind, ref (Some key))
+                     (if is_map then
+                        Map_ty (kind, ref (Some key), ref valty)
                       else Set_ty (kind, ref (Some key)))
                | _ -> None)
     | Some 'g' ->
@@ -1290,6 +1390,19 @@ let builtin_turbofish_ty (tname : string) : (string * ty) option =
                  | "Rc" -> Some (name, Rc_ty (Rc, elem))
                  | "Arc" -> Some (name, Rc_ty (Arc, elem))
                  | "Weak" -> Some (name, Rc_ty (Weak, elem))
+                 | "MaybeNan" -> (
+                     (* rt2sa cluster14: [MaybeNan::<f32>::new(x)]
+                        (bob fall parts/small, 5 sites) is the
+                        identity wrapper over the plain float it
+                        names, like [MaybeNan<f32>] in type
+                        position (parser).  The turbofish type is
+                        the float type itself, so [new] lowers as
+                        the identity at that width and NaN keeps
+                        IEEE partial-order semantics. *)
+                     match elem with
+                     | Prim (Sa_types.F32 | Sa_types.F64) ->
+                         Some (name, elem)
+                     | _ -> None)
                  | _ -> None)
              | None -> None)
          | _ -> None)

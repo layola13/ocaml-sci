@@ -34,6 +34,12 @@ type value =
   | VFloat of float
   | VBool of bool
   | VStr of string
+  (* [s.as_bytes()] of a string const: string-backed so a
+     [place(MESSAGES.as_bytes(), ...)] evaluation (bob [m!],
+     270 sites over an 11,752-byte const) does not allocate a
+     [VArr] of [VInt] per call.  Indexes/length read the
+     string directly; materialisation emits the byte array. *)
+  | VBytes of string
   | VArr of value array
   | VTuple of value list
   | VStruct of string * (string * value) list
@@ -55,6 +61,13 @@ type env = {
   fns : (string, func_decl * string list) Hashtbl.t;
   consts : (string, const_decl * string list) Hashtbl.t;
   const_cache : (string, value) Hashtbl.t;
+  (* struct names known to the parser (seed + own type
+     surface), so a tuple-struct constructor call in const
+     position is recognised even when the translator's
+     module flattening mangled it ([__rt2sa_4text_4Word]
+     does not start uppercase): bob [const NAMES] /
+     [const KEYS = m!(...)] (rt2sa packed const-eval). *)
+  structs : (string, unit) Hashtbl.t;
   mutable steps : int;
   (* the expected array length at a [const] declaration site,
      bound as the const-generic argument of a [first<const N>]
@@ -66,8 +79,30 @@ let create_env () =
   { fns = Hashtbl.create 16;
     consts = Hashtbl.create 16;
     const_cache = Hashtbl.create 16;
+    structs = Hashtbl.create 16;
     steps = 0;
     generic_len = None }
+
+let register_structs env names =
+  List.iter (fun n -> Hashtbl.replace env.structs n ()) names
+
+(* Run one top-level const evaluation with its own step
+   budget.  The budget bounds a single evaluation (a runaway
+   const fn), not the whole file: bob has 1,152 [w!]/[t!]/
+   [p!]/[m!] sites plus 67 [k!], each legitimately scanning
+   packed consts, and a cumulative counter rejects the file
+   partway (rt2sa packed const-eval, 622-site probe hit the
+   64M cap).  Nested evaluations share the outer budget. *)
+let with_fresh_steps env f =
+  let saved = env.steps in
+  env.steps <- 0;
+  match f () with
+  | r ->
+      env.steps <- saved;
+      r
+  | exception exn ->
+      env.steps <- saved;
+      raise exn
 
 (* Merge [src] into [dst]: qualified keys replace, bare names
    keep the existing (own-file) registration. *)
@@ -82,7 +117,8 @@ let merge_env dst src =
        if String.contains k ':' then Hashtbl.replace dst.consts k v
        else if not (Hashtbl.mem dst.consts k) then
          Hashtbl.add dst.consts k v)
-    src.consts
+    src.consts;
+  Hashtbl.iter (fun k () -> Hashtbl.replace dst.structs k ()) src.structs
 
 (* Registration keys for an item [name] declared in module
    [path]: the bare name, the module-qualified path, and the
@@ -336,6 +372,18 @@ let step env span =
 
 let lookup_local locals name = List.assoc_opt name locals
 
+let value_shape = function
+  | VInt _ -> "integer"
+  | VU128 _ -> "u128"
+  | VFloat _ -> "float"
+  | VBool _ -> "bool"
+  | VStr _ -> "string"
+  | VBytes _ -> "bytes"
+  | VArr _ -> "array"
+  | VTuple _ -> "tuple"
+  | VStruct (name, _) -> "struct " ^ name
+  | VUnit -> "unit"
+
 let rec eval_expr env ~home locals (e : expr) : value =
   step env e.espan;
   match e.edesc with
@@ -380,7 +428,7 @@ let rec eval_expr env ~home locals (e : expr) : value =
             hard e.espan "const index %d out of bounds (length %d)" i
               (Array.length a);
           a.(i)
-      | VStr s ->
+      | VStr s | VBytes s ->
           if i < 0 || i >= String.length s then
             hard e.espan "const string index %d out of bounds" i;
           VInt (Int64.of_int (Char.code s.[i]))
@@ -388,7 +436,14 @@ let rec eval_expr env ~home locals (e : expr) : value =
           match List.nth_opt vs i with
           | Some v -> v
           | None -> hard e.espan "const tuple index %d out of bounds" i)
-      | _ -> not_const "const index of a non-array value")
+      | VStruct (_, fields) -> (
+          (* tuple-struct field access ([KEYS.0] in bob
+             read::key) parses as an index, not a field *)
+          match List.assoc_opt (string_of_int i) fields with
+          | Some v -> v
+          | None ->
+              not_const "const tuple-struct field %d not present" i)
+      | _ -> not_const "const index of a %s value" (value_shape t))
   | Field (base, fname) -> (
       let b = eval_expr env ~home locals base in
       match b with
@@ -407,7 +462,7 @@ let rec eval_expr env ~home locals (e : expr) : value =
               | Some v -> v
               | None -> hard e.espan "const tuple field %d out of bounds" i)
           | None -> not_const "const field '%s' on a tuple value" fname)
-      | _ -> not_const "const field access on a non-aggregate value")
+      | _ -> not_const "const field access on a %s value" (value_shape b))
   | Struct_lit (name, fields, update) -> (
       match update with
       | Some _ -> not_const "const struct update (..base) is not modelled"
@@ -491,10 +546,13 @@ let rec eval_expr env ~home locals (e : expr) : value =
               let argv = List.map (eval_expr env ~home locals) args in
               call_const_fn env e.espan f fhome argv ~const_generic_len:None
           | None
-            when String.length name > 0
-                 && name.[0] >= 'A' && name.[0] <= 'Z' ->
+            when Hashtbl.mem env.structs name
+                 || (String.length name > 0
+                     && name.[0] >= 'A' && name.[0] <= 'Z') ->
               (* tuple-struct constructor ([Real(x)] in
-                 [const fn rl]): the parser leaves it a [Call]
+                 [const fn rl], or a module-mangled
+                 [__rt2sa_4text_4Word(x)] registered in
+                 [env.structs]): the parser leaves it a [Call]
                  for the lowering to rewrite, so const
                  evaluation builds the positional struct value
                  directly *)
@@ -545,6 +603,11 @@ and eval_binary env ~home locals (e : expr) op a b : value =
       | Eq -> VBool (x = y)
       | Ne -> VBool (x <> y)
       | _ -> not_const "string operator in const evaluation")
+  | (VBytes x | VStr x), (VBytes y | VStr y) -> (
+      match op with
+      | Eq -> VBool (x = y)
+      | Ne -> VBool (x <> y)
+      | _ -> not_const "byte-string operator in const evaluation")
   | _ when is_u128_value va || is_u128_value vb -> (
       let x = as_u128 va and y = as_u128 vb in
       match op with
@@ -647,15 +710,13 @@ and eval_method env ~home locals (e : expr) recv mname args : value =
   let rv = eval_expr env ~home locals recv in
   let argv () = List.map (eval_expr env ~home locals) args in
   match (mname, rv) with
-  | "as_bytes", VStr s ->
-      VArr
-        (Array.init (String.length s) (fun i ->
-             VInt (Int64.of_int (Char.code s.[i]))))
-  | "as_bytes", VArr _ -> rv
+  | "as_bytes", VStr s -> VBytes s
+  | "as_bytes", (VArr _ | VBytes _) -> rv
   | "as_str", VStr _ -> rv
-  | "len", VStr s -> VInt (Int64.of_int (String.length s))
+  | "as_str", VBytes s -> VStr s
+  | "len", (VStr s | VBytes s) -> VInt (Int64.of_int (String.length s))
   | "len", VArr a -> VInt (Int64.of_int (Array.length a))
-  | "is_empty", VStr s -> VBool (s = "")
+  | "is_empty", (VStr s | VBytes s) -> VBool (s = "")
   | "is_empty", VArr a -> VBool (Array.length a = 0)
   | "clone", _ | "copy", _ -> rv
   | ( "wrapping_add" | "wrapping_sub" | "wrapping_mul"
@@ -952,7 +1013,30 @@ and assign_place env ~home locals span (place : expr) (v : value) : unit =
             hard span "const index %d out of bounds (length %d)" i
               (Array.length a);
           a.(i) <- v
-      | _ -> not_const "const index assignment to a non-array value")
+      | VStruct (sname, fields) -> (
+          (* tuple-struct field assignment through a local *)
+          match target.edesc with
+          | Ident name -> (
+              match lookup_local locals name with
+              | Some r ->
+                  if List.mem_assoc (string_of_int i) fields then
+                    r :=
+                      VStruct
+                        ( sname,
+                          List.map
+                            (fun (fname, fv) ->
+                               if fname = string_of_int i then (fname, v)
+                               else (fname, fv))
+                            fields )
+                  else
+                    not_const "const tuple-struct field %d not present" i
+              | None ->
+                  not_const "const assignment to unknown local '%s'" name)
+          | _ ->
+              not_const
+                "const tuple-struct field assignment needs a local place")
+      | _ ->
+          not_const "const index assignment to a %s value" (value_shape t))
   | Field (base, fname) -> (
       (* struct field assignment needs the place, not a copy:
          only the tuple/array element form is modelled *)
@@ -1035,6 +1119,18 @@ let rec expr_of_value ?ty span (v : value) : expr =
   | VFloat f -> mk (Float_lit (f, None))
   | VBool b -> mk (Bool_lit b)
   | VStr s -> mk (String_lit s)
+  | VBytes s ->
+      let elem_ty =
+        match ty with
+        | Some (Array_ty (elem, _)) -> Some elem
+        | Some (Slice_ty elem) -> Some elem
+        | _ -> None
+      in
+      mk
+        (Array_lit
+           (List.init (String.length s) (fun i ->
+                expr_of_value ?ty:elem_ty span
+                  (VInt (Int64.of_int (Char.code s.[i]))))))
   | VArr a ->
       let elem_ty =
         match ty with

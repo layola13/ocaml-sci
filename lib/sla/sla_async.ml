@@ -165,6 +165,10 @@ let dyn_trait_of = function
    the [rewrite_ty] recursion group below. *)
 let mutex_elem_registry : (string * ty) list ref = ref []
 
+(* shardL: a Condvar type annotation alone (no construction
+   in this program) still needs the __BtCondvar decl. *)
+let bt_condvar_seen = ref false
+
 (* face4: generated pair structs for tuple types
    [(A, B)] (fields ["0"]/["1"]); registered by
    [rewrite_ty], reset per program transform.  slabob P0-C
@@ -346,6 +350,15 @@ and rewrite_ty = function
   | Iter_ty elem -> Iter_ty (rewrite_ty elem)
   | Generic_ty ("Mutex", [ elem ]) ->
       Struct_ty (mutex_struct_name (rewrite_ty elem))
+  | Generic_ty (("Condvar" | "std::sync::Condvar"), _) ->
+      bt_condvar_seen := true;
+      Struct_ty "__BtCondvar"
+  | Generic_ty (("JoinHandle" | "std::thread::JoinHandle"), _) ->
+      i64_ty
+  | Struct_ty ("Condvar" | "std::sync::Condvar") ->
+      bt_condvar_seen := true;
+      Struct_ty "__BtCondvar"
+  | Struct_ty ("JoinHandle" | "std::thread::JoinHandle") -> i64_ty
   | Struct_ty name -> (
       match expand_alias_ty name [] with
       | Some rhs ->
@@ -407,12 +420,13 @@ type vty =
          the reference into [pref], so the binding records it;
          [into_inner] through it rejects loudly) *)
   | VJoin (* BT: thread JoinHandle *)
+  | VCondvar (* shardL: std::sync::Condvar *)
   | VChan of ty (* face4: Chan<payload> handle *)
   | VChanRecv of ty (* face4: (payload, closed) pair *)
   | VGoHandle (* face4: go task handle *)
   | VOther of ty
 
-let vty_of_ty = function
+let rec vty_of_ty = function
   | Future_ty elem -> VFut elem
   | Task_ty elem -> VTask elem
   | Vec_ty (Future_ty elem) -> VVecFut elem
@@ -432,6 +446,11 @@ let vty_of_ty = function
   | Generic_ty ("__SlaTuple", tys) ->
       VOther (tuple_struct_ty (List.map rewrite_ty tys))
   | Generic_ty ("Mutex", [ elem ]) -> VMutex elem
+  | Generic_ty (("Condvar" | "std::sync::Condvar"), _) -> VCondvar
+  | Struct_ty ("Condvar" | "std::sync::Condvar" | "__BtCondvar") ->
+      VCondvar
+  | Generic_ty (("JoinHandle" | "std::thread::JoinHandle"), _) ->
+      VJoin
   | Struct_ty name
     when String.length name > 10
          && String.sub name 0 10 = "__BtMutex_" ->
@@ -456,6 +475,45 @@ let vty_of_ty = function
              | "u64" -> Prim Sa_types.U64
              | "u32" -> Prim Sa_types.U32
              | _ -> i64_ty))
+  (* Alias to a modelled type classifies like the expansion
+     (bob cli [type Files<'a> = Mutex<(..)>]: a match binder
+     or parameter of type [&Files] must lock like
+     [&Mutex<(..)>], not fall to [VOther] and lose the guard
+     payload type at [g.0]). *)
+  | Struct_ty name when expand_alias_ty name [] <> None -> (
+      match expand_alias_ty name [] with
+      | Some rhs ->
+          incr alias_expand_depth;
+          let r =
+            try vty_of_ty rhs
+            with e ->
+              decr alias_expand_depth;
+              raise e
+          in
+          decr alias_expand_depth;
+          r
+      | None -> VOther (Struct_ty name))
+  | Generic_ty (name, args) when expand_alias_ty name args <> None -> (
+      match expand_alias_ty name args with
+      | Some rhs ->
+          incr alias_expand_depth;
+          let r =
+            try vty_of_ty rhs
+            with e ->
+              decr alias_expand_depth;
+              raise e
+          in
+          decr alias_expand_depth;
+          r
+      | None -> VOther (Generic_ty (name, args)))
+  | Ref_ty inner -> (
+      match vty_of_ty inner with
+      | VMutex elem -> VMutexRef elem
+      | _ -> VOther (Ref_ty inner))
+  | Mut_ref_ty inner -> (
+      match vty_of_ty inner with
+      | VMutex elem -> VMutexRef elem
+      | _ -> VOther (Mut_ref_ty inner))
   | Prim _ as ty -> VScalar ty
   | ty -> VOther ty
 
@@ -478,11 +536,22 @@ let ty_of_vty = function
       Generic_ty
         ("Result", [ Struct_ty (guard_struct_name elem); i64_ty ])
   | VJoin -> i64_ty
+  | VCondvar -> Struct_ty "__BtCondvar"
   | VChan _ -> Prim Sa_types.U64
   | VChanRecv elem ->
       Struct_ty ("__SlaChanRecv_" ^ ty_mangle (rewrite_ty elem))
   | VGoHandle -> Prim Sa_types.U64
   | VOther ty -> ty
+
+(* rt2sa shardB: top-level [static] items of the program
+   being transformed, name -> classification of the declared
+   type.  A static reference is not a local binding (no slot,
+   no capture), so [rw_expr]/[infer_ty] fall back to this
+   table when the name is not in [env]: that is what lets
+   [STORE.lock()] classify as [VMutex _] and rewrite to the
+   guard shape, exactly like a let-bound Mutex.  Reset per
+   program transform in [transform_program]. *)
+let static_vtys : (string * vty) list ref = ref []
 
 (* slabob r7e payload place: the element rides in a
    generated holder struct behind [Rc::into_raw] in the
@@ -592,6 +661,8 @@ type ctx = {
   mutable dyn_tag_counter : (string, int) Hashtbl.t;
   (* BT: generated decls (spawn entries/arg structs) *)
   mutable bt_decls : decl list;
+  mutable bt_condvar_used : bool;
+  mutable bt_thread_used : bool;
   mutable bt_mutex_elems : ty list;
   mutable bt_mutex_hint : ty option;
   (* slabob r7f: cross-use-site field type hints for a
@@ -993,12 +1064,12 @@ let subst_ident name repl (body : expr) : expr * int =
                List.map
                  (fun c -> { c with sbody = go_block shadowed c.sbody })
                  cases ))
-    | Closure (params, b) ->
+    | Closure (params, _cret, b) ->
         let sh =
           shadowed
           || List.exists (fun p -> p.cpname = name) params
         in
-        mk (Closure (params, go sh b))
+        mk (Closure (params, _cret, go sh b))
     | Opt_chain (r, ph, template) ->
         mk (Opt_chain (go shadowed r, ph, go shadowed template))
     | Nullish (a, b) -> mk (Nullish (go shadowed a, go shadowed b))
@@ -1103,7 +1174,7 @@ let rec walk_expr f_expr f_stmt (e : expr) =
         arms
   | Switch_expr (s, cases) ->
       w s; List.iter (fun c -> wb c.sbody) cases
-  | Closure (_, b) -> w b
+  | Closure (_, _cret, b) -> w b
   | Opt_chain (r, _, template) -> w r; w template
   | Nullish (a, b) -> w a; w b
   | Unsafe_expr b -> wb b
@@ -1151,10 +1222,19 @@ let match_payload_bindings ctx sv (pat : pattern) =
   let sty = plain_ty (ty_of_vty sv) in
   let enum_fields name targs variant =
     match Hashtbl.find_opt ctx.enums name with
-    | Some ed when List.length ed.etparams = List.length targs -> (
+    | Some ed -> (
         match List.find_opt (fun v -> v.vname = variant) ed.evariants with
         | Some v ->
-            let subst = List.combine ed.etparams targs in
+            (* Lifetime parameters ride in [etparams] with
+               no type argument at the use site ([Share<'a,
+               'b>] match binders, bob render among_all);
+               substitute what pairs up and keep the rest. *)
+            let rec zip_subst ps args =
+              match (ps, args) with
+              | p :: ps, a :: args -> (p, a) :: zip_subst ps args
+              | _ -> []
+            in
+            let subst = zip_subst ed.etparams targs in
             List.map (fun (n, t) -> (n, subst_ty_vars subst t)) v.vfields
         | None -> [])
     | _ -> []
@@ -1225,7 +1305,11 @@ let rec infer_ty ctx env (e : expr) : ty option =
           match b.bvty with
           | VOther ty when ty = i64_ty -> None
           | v -> Some (ty_of_vty v))
-      | None -> None)
+      | None -> (
+          (* rt2sa shardB: static reference (see [rw_expr]). *)
+          match List.assoc_opt name !static_vtys with
+          | Some v -> Some (ty_of_vty v)
+          | None -> None))
   | Call ("__str_slice", base :: _) -> (
       match infer_ty ctx env base with
       | Some (Vec_ty e) -> Some (Slice_ty e)
@@ -1254,9 +1338,12 @@ let rec infer_ty ctx env (e : expr) : ty option =
       Some (Prim Sa_types.Ptr)
   | Assoc_call ("Box", "new", [ a ]) ->
       Option.map (fun t -> Box_ty t) (infer_ty ctx env a)
-  | Assoc_call (("Rc" | "Arc" as k), "new", [ a ]) ->
+  | Assoc_call
+      (("Rc" | "Arc" | "std::rc::Rc" | "std::sync::Arc" as k), "new", [ a ]) ->
       Option.map
-        (fun t -> Rc_ty ((if k = "Arc" then Arc else Rc), t))
+        (fun t ->
+           Rc_ty
+             ((if k = "Arc" || k = "std::sync::Arc" then Arc else Rc), t))
         (infer_ty ctx env a)
   | Assoc_call (tname, "new", [ _ ])
     when atomic_prim_of_name tname <> None ->
@@ -1266,7 +1353,7 @@ let rec infer_ty ctx env (e : expr) : ty option =
         ("Relaxed" | "Acquire" | "Release" | "AcqRel" | "SeqCst"),
         [] ) ->
       Some (Prim Sa_types.U64)
-  | Assoc_call ("Mutex", "new", [ a ]) ->
+  | Assoc_call (("Mutex" | "std::sync::Mutex"), "new", [ a ]) ->
       Option.map
         (fun t -> Generic_ty ("Mutex", [ t ]))
         (infer_ty ctx env a)
@@ -1277,6 +1364,26 @@ let rec infer_ty ctx env (e : expr) : ty option =
       match builtin_turbofish_ty tname with
       | Some (_, ty) -> Some ty
       | None -> None)
+  | Assoc_call
+      ( tname,
+        ("MAX" | "MIN" | "INFINITY" | "NEG_INFINITY" | "NAN"
+        | "EPSILON" | "MIN_POSITIVE"),
+        [] ) ->
+      (* clusters (merged bob-next): primitive assoc consts
+         ([usize::MAX] in bob cli Mutex tuple) carry the
+         prim type. *)
+      (match tname with
+       | "u8" -> Some (Prim Sa_types.U8)
+       | "u16" -> Some (Prim Sa_types.U16)
+       | "u32" -> Some (Prim Sa_types.U32)
+       | "u64" | "usize" -> Some (Prim Sa_types.U64)
+       | "i8" -> Some (Prim Sa_types.I8)
+       | "i16" -> Some (Prim Sa_types.I16)
+       | "i32" -> Some (Prim Sa_types.I32)
+       | "i64" | "isize" -> Some (Prim Sa_types.I64)
+       | "f32" -> Some (Prim Sa_types.F32)
+       | "f64" -> Some (Prim Sa_types.F64)
+       | _ -> None)
   | Assoc_call _ -> None
   | Struct_lit (name, _, _) -> Some (Struct_ty name)
   | Enum_lit (name, _, _) -> Some (Enum_ty name)
@@ -1321,13 +1428,17 @@ let rec infer_ty ctx env (e : expr) : ty option =
         (fun t -> Generic_ty ("Option", [ t ]))
         (known (infer_ty ctx env a))
   | Ok_ctor a ->
+      (* clusters (merged bob-next): [Ok(())] unit is
+         Int_lit 0, so i64 payload is the correct zero-word
+         type; do not filter it. *)
       Option.map
         (fun t -> Generic_ty ("Result", [ t; i64_ty ]))
-        (known (infer_ty ctx env a))
+        (infer_ty ctx env a)
   | Err_ctor a ->
       Option.map
         (fun t -> Generic_ty ("Result", [ i64_ty; t ]))
-        (known (infer_ty ctx env a))
+        (infer_ty ctx env a)
+  | Array_lit [] -> Some (Prim Sa_types.Void)
   | Array_lit elems -> (
       let tys = List.map (infer_ty ctx env) elems in
       if List.exists (fun t -> t = None) tys then None
@@ -1460,12 +1571,68 @@ let rec infer_ty ctx env (e : expr) : ty option =
               | Ref_ty (Slice_ty elem) | Mut_ref_ty (Slice_ty elem) )
             when mname = "at_mut" ->
               Some (Mut_ref_ty elem)
+          | Some
+              ( Vec_ty elem | Slice_ty elem | Array_ty (elem, _)
+              | Ref_ty (Vec_ty elem) | Mut_ref_ty (Vec_ty elem)
+              | Ref_ty (Slice_ty elem) | Mut_ref_ty (Slice_ty elem)
+              | Ref_ty (Array_ty (elem, _))
+              | Mut_ref_ty (Array_ty (elem, _)) )
+            when mname = "get" || mname = "get_mut" ->
+              (* rt2sa bob-next: [jobs.get(i)] over
+                 [&[Half; 2]] binds [job: &Half] in the
+                 let-else, so [job.lock()] classifies as a
+                 guard and [job.1] rewrites to the payload
+                 place (bob render among_all). *)
+              Some
+                (Generic_ty
+                   ( "Option",
+                     [ (if mname = "get_mut" then Mut_ref_ty elem
+                        else Ref_ty elem) ] ))
           | Some (Generic_ty ("Option", [ elem ]))
             when mname = "unwrap" -> Some elem
           | Some (Generic_ty ("Result", [ ok; _ ]))
             when mname = "unwrap" -> Some ok
           | _ -> None))
   | If_expr (_, t, el) -> (
+      (* clusters (merged bob-next): [vec![..]] desugar
+         block tail is the __slabob_v ident (not in env);
+         infer Vec<elem> from the first push/resize value
+         so [Mutex::new(vec![1,2,3])] classifies. *)
+      let vec_block_ty =
+        match t.tail with
+        | Some { edesc = Ident "__slabob_v"; _ } ->
+            let rec scan = function
+              | [] -> None
+              | { sdesc =
+                    Expr_stmt
+                      { edesc =
+                          Method_call
+                            ( { edesc = Ident "__slabob_v"; _ },
+                              "push", [ v ] );
+                        _ };
+                  _ }
+                :: _ ->
+                  Option.map (fun ty -> Vec_ty ty)
+                    (infer_ty ctx env v)
+              | { sdesc =
+                    Expr_stmt
+                      { edesc =
+                          Method_call
+                            ( { edesc = Ident "__slabob_v"; _ },
+                              "resize", [ _; v ] );
+                        _ };
+                  _ }
+                :: _ ->
+                  Option.map (fun ty -> Vec_ty ty)
+                    (infer_ty ctx env v)
+              | _ :: rest -> scan rest
+            in
+            scan t.stmts
+        | _ -> None
+      in
+      match vec_block_ty with
+      | Some _ as ty -> ty
+      | None ->
       let tail_ty b =
         match b.tail with
         | Some x -> infer_ty ctx env x
@@ -1598,11 +1765,19 @@ let mutex_elem_hint ctx name rest : ty option =
     | Rc_ty (_, t) | Box_ty t | Vec_ty t | Ref_ty t
     | Mut_ref_ty t | Slice_ty t | Array_ty (t, _) ->
         find_mutex t
-    | Generic_ty (_, args) -> List.find_map find_mutex args
     | Struct_ty n | Enum_ty n -> (
         match expand_alias_ty n [] with
         | Some rhs -> find_mutex rhs
         | None -> None)
+    | Generic_ty (n, args) -> (
+        (* rt2sa cluster8: a lifetime-only alias application
+           ([Half] / [Files], lifetime params dropped so
+           [args = []]) expands to [Mutex<(..)>]; expansion
+           must be tried before scanning [args], which are
+           empty for such aliases and hid the Mutex. *)
+        match expand_alias_ty n args with
+        | Some rhs -> find_mutex rhs
+        | None -> List.find_map find_mutex args)
     | _ -> None
   in
   let expand_elem elem =
@@ -1626,6 +1801,120 @@ let mutex_elem_hint ctx name rest : ty option =
         n = name
     | _ -> false
   in
+  let add_hint span elem =
+    let elem = expand_elem elem in
+    match !hint with
+    | Some old when old <> elem ->
+        err span
+          "conflicting cross-use Mutex element types in \
+           the async subset (annotate the Mutex element \
+           type)"
+    | Some _ -> ()
+    | None -> hint := Some elem
+  in
+  (* rt2sa cluster8: the binding need not be a direct call
+     argument.  Bob passes it nested in an enum constructor
+     ([among_all(.., &Share::Fetch(.., &all))] /
+     [&Share::Split(&jobs, ..)]), where the variant field
+     type ([&Files] / [&[Half; 2]]) carries the Mutex
+     element.  Walk the argument against its parameter type,
+     descending through borrow / enum / struct / array /
+     tuple / Option / Result constructors, and record the
+     element wherever the binding itself sits.  Positions
+     whose type is unknown contribute no hint (the loud
+     construction-site error stands). *)
+  let rec walk_typed span (e : expr) ty =
+    if is_name_arg e then
+      match find_mutex ty with
+      | Some elem -> add_hint span elem
+      | None -> ()
+    else
+      match e.edesc with
+      | Ref inner | Ref_mut inner | Borrow inner ->
+          let inner_ty =
+            match ty with
+            | Ref_ty t | Mut_ref_ty t -> t
+            | t -> t
+          in
+          walk_typed span inner inner_ty
+      | Enum_lit (ename, vname, fields) ->
+          walk_fields span fields
+            (variant_fields ename [] vname ty)
+      | Generic_enum_lit (ename, targs, vname, fields) ->
+          walk_fields span fields
+            (variant_fields ename targs vname ty)
+      | Struct_lit (sname, fields, _)
+      | Generic_struct_lit (sname, _, fields, _) ->
+          walk_fields span fields (struct_fields sname)
+      | Array_lit elems -> (
+          match ty with
+          | Array_ty (elem, _) | Vec_ty elem | Slice_ty elem ->
+              List.iter
+                (fun el -> walk_typed span el elem)
+                elems
+          | Generic_ty ("__SlaTuple", tys) ->
+              List.iteri
+                (fun i el ->
+                   match List.nth_opt tys i with
+                   | Some t -> walk_typed span el t
+                   | None -> ())
+                elems
+          | _ -> ())
+      | Some_ctor inner -> (
+          match ty with
+          | Generic_ty ("Option", [ t ]) ->
+              walk_typed span inner t
+          | _ -> ())
+      | Ok_ctor inner -> (
+          match ty with
+          | Generic_ty ("Result", [ t; _ ]) ->
+              walk_typed span inner t
+          | _ -> ())
+      | Err_ctor inner -> (
+          match ty with
+          | Generic_ty ("Result", [ _; t ]) ->
+              walk_typed span inner t
+          | _ -> ())
+      | Cast (inner, t) -> walk_typed span inner t
+      | _ -> ()
+  and walk_fields span fields tys =
+    List.iter
+      (fun (fname, fe) ->
+         match List.assoc_opt fname tys with
+         | Some fty -> walk_typed span fe fty
+         | None -> ())
+      fields
+  and variant_fields ename targs vname ty =
+    let targs =
+      match (targs, ty) with
+      | [], Generic_ty (n, args) when n = ename -> args
+      | _ -> targs
+    in
+    match Hashtbl.find_opt ctx.enums ename with
+    | Some ed -> (
+        match
+          List.find_opt
+            (fun v -> v.vname = vname)
+            ed.evariants
+        with
+        | Some v ->
+            let subst =
+              if
+                List.length ed.etparams
+                = List.length targs
+              then List.combine ed.etparams targs
+              else []
+            in
+            List.map
+              (fun (n, t) -> (n, subst_ty_vars subst t))
+              v.vfields
+        | None -> [])
+    | None -> []
+  and struct_fields sname =
+    match Hashtbl.find_opt ctx.structs sname with
+    | Some fields -> fields
+    | None -> []
+  in
   let scan_expr (e : expr) =
     match e.edesc with
     | Call (fname, args) -> (
@@ -1633,24 +1922,9 @@ let mutex_elem_hint ctx name rest : ty option =
         | Some (params, _, _, _) ->
             List.iteri
               (fun i arg ->
-                 if is_name_arg arg then
-                   match List.nth_opt params i with
-                   | Some p -> (
-                       match find_mutex p.pty with
-                       | Some elem ->
-                           let elem = expand_elem elem in
-                           (match !hint with
-                            | Some old when old <> elem ->
-                                err e.espan
-                                  "conflicting cross-use \
-                                   Mutex element types in \
-                                   the async subset \
-                                   (annotate the Mutex \
-                                   element type)"
-                            | Some _ -> ()
-                            | None -> hint := Some elem)
-                       | None -> ())
-                   | None -> ())
+                 match List.nth_opt params i with
+                 | Some p -> walk_typed e.espan arg p.pty
+                 | None -> ())
               args
         | None -> ())
     | _ -> ()
@@ -1662,15 +1936,17 @@ let mutex_elem_hint ctx name rest : ty option =
    fields may need cross-use hints? *)
 let mutex_hint_shape (e : expr) =
   match e.edesc with
-  | Assoc_call ("Mutex", "new", [ _ ]) -> true
+  | Assoc_call (("Mutex" | "std::sync::Mutex"), "new", [ _ ]) -> true
   | Method_call
       ( { edesc = Array_lit _; _ }, "map",
         [ { edesc =
               Closure
-                ( [ p ],
+                ( [ p ], _,
                   { edesc =
                       Assoc_call
-                        ("Mutex", "new", [ { edesc = Ident n; _ } ]);
+                        ( ("Mutex" | "std::sync::Mutex"),
+                          "new",
+                          [ { edesc = Ident n; _ } ] );
                     _ } );
             _ } ] ) ->
       n = p.cpname
@@ -2131,7 +2407,29 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
   | Ident name -> (
       match lookup env name with
       | Some b -> ([], read_binding span b, b.bvty)
-      | None -> ([], e, VOther i64_ty))
+      | None -> (
+          (* rt2sa shardB: a top-level static reference keeps
+             its declared classification (Mutex lock, guard
+             payload, ...); the lowering materialises the
+             unique storage behind the bare name. *)
+          match List.assoc_opt name !static_vtys with
+          | Some v -> ([], e, v)
+          | None
+            when name = "UNIX_EPOCH"
+                 && Sla_error.is_rattle_compat () ->
+              (* shardP: bare [UNIX_EPOCH] (the
+                 [use std::time::UNIX_EPOCH] shape) is the
+                 generated [__SlaSystemTime] at zero unix ns.
+                 A local binding or static of the same name
+                 shadows it above. *)
+              ( [],
+                expr ~span
+                  (Struct_lit
+                     ( "__SlaSystemTime",
+                       [ ("ns", int_lit ~span 0) ],
+                       None )),
+                VOther (Struct_ty "__SlaSystemTime") )
+          | None -> ([], e, VOther i64_ty)))
   | Await inner ->
       if not allow_await then
         err span
@@ -2535,8 +2833,63 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
           ( pre @ [ sleep_stmt span a' ],
             int_lit ~span 0,
             VScalar (Prim Sa_types.Void) )
+      | _ when
+          (not user_defined)
+          && (match lookup env name with
+              | Some { bvty = VGuard _; _ } -> true
+              | _ -> false) ->
+          (* rt2sa shardI: a bound guard called by name
+             ([let g = emit.lock(); g(line)], try_lock's
+             [Ok(guard) => guard(line)]) parses as a plain
+             [Call]; it is the payload callable through
+             DerefMut, like the [Apply] guard callee. *)
+          let elem =
+            match lookup env name with
+            | Some { bvty = VGuard elem; _ } -> elem
+            | _ -> i64_ty
+          in
+          let base =
+            match lookup env name with
+            | Some b -> read_binding span b
+            | None -> ident ~span name
+          in
+          let (pre, args', _) = rw_list args in
+          ( pre,
+            expr ~span
+              (Apply (mutex_payload_place span elem base, args')),
+            VOther i64_ty )
       | _ ->
           let (pre, args', arg_vtys) = rw_list args in
+          (* shardO: the translator's string helpers
+             ([__rt2sa_ends_with_str] etc. from p0d str
+             rewrites) take [&str]; a [Cow<str>] argument
+             ([path.to_string_lossy().ends_with(..)])
+             materialises through [into_owned] first. *)
+          let args' =
+            if
+              String.length name > 8
+              && String.sub name 0 8 = "__rt2sa_"
+            then
+              List.map2
+                (fun a' av ->
+                   match av with
+                   | VOther (Struct_ty "__SlaCowStr") ->
+                       expr ~span
+                         (Method_call (a', "into_owned", []))
+                   | VOther
+                       ( Ref_ty (Struct_ty "__SlaCowStr")
+                       | Mut_ref_ty (Struct_ty "__SlaCowStr") ) ->
+                       let inner =
+                         match a'.edesc with
+                         | Ref i | Ref_mut i | Borrow i -> i
+                         | _ -> a'
+                       in
+                       expr ~span
+                         (Method_call (inner, "into_owned", []))
+                   | _ -> a')
+                args' arg_vtys
+            else args'
+          in
           (* fix7-c (RattleDemos 90/91): coerce concrete
              arguments against [&dyn Trait] / [impl Trait]
              parameters of a known sync fn; see
@@ -2582,7 +2935,7 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
         | "map", [ arg ] -> (
             let closure =
               match arg.edesc with
-              | Closure ([ p ], body) ->
+              | Closure ([ p ], _cret, body) ->
                   (match p.cpty with
                    | Some _ ->
                        Sla_error.warn arg.espan
@@ -2935,6 +3288,63 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
                 match vty_of_ty (Struct_ty name) with
                 | VMutex elem -> (recv', VMutex elem, true)
                 | _ -> (recv', rv, false))
+            (* rt2sa shardI: [Arc<Mutex<T>>.lock()] (sqrequest
+               Channel: [(self.inner.lock().read)(...)], the dyn
+               FnMut field call).  The mutex struct rides inline
+               in the Rc payload, so the guard construction below
+               reads [handle]/[data] through one deref of the
+               handle; the receiver expression is duplicated
+               into those two field reads exactly as a plain
+               [Mutex] receiver already is.  [Weak] is excluded:
+               it must [upgrade] first.  Only [lock]/[try_lock]
+               take this path, so [clone] and the rest of the
+               handle surface keep their [VOther (Rc_ty ..)]
+               classification; [into_inner] through an [Arc]
+               stays a loud error downstream. *)
+            | VOther (Rc_ty ((Rc | Arc), Struct_ty name)),
+              ("lock" | "try_lock")
+              when String.length name > 10
+                   && String.sub name 0 10 = "__BtMutex_" -> (
+                match vty_of_ty (Struct_ty name) with
+                | VMutex elem ->
+                    ( expr ~span (Deref recv'), VMutex elem, true )
+                | _ -> (recv', rv, false))
+            | VOther (Rc_ty ((Rc | Arc), Generic_ty ("Mutex", [ elem ]))),
+              ("lock" | "try_lock") ->
+                (expr ~span (Deref recv'), VMutex elem, true)
+            | VOther
+                ( (Ref_ty (Rc_ty ((Rc | Arc), Struct_ty name))
+                  | Mut_ref_ty (Rc_ty ((Rc | Arc), Struct_ty name))) ),
+              ("lock" | "try_lock")
+              when String.length name > 10
+                   && String.sub name 0 10 = "__BtMutex_" -> (
+                match vty_of_ty (Struct_ty name) with
+                | VMutex elem ->
+                    ( expr ~span
+                        (Deref (expr ~span (Deref recv'))),
+                      VMutex elem, true )
+                | _ -> (recv', rv, false))
+            (* shardL: [Arc<Mutex<T>>.lock()] derefs like Rust
+               Deref; the guard fields read through the Arc
+               handle exactly like the explicit deref form. *)
+            | VOther (Rc_ty (_, Struct_ty name)), ("lock" | "try_lock" | "into_inner")
+              when String.length name > 10
+                   && String.sub name 0 10 = "__BtMutex_" -> (
+                match vty_of_ty (Struct_ty name) with
+                | VMutex elem ->
+                    (expr ~span (Deref recv'), VMutex elem, false)
+                | _ -> (recv', rv, false))
+            | VOther (Rc_ty (_, Generic_ty ("Mutex", [ elem ]))), ("lock" | "try_lock" | "into_inner") ->
+                (expr ~span (Deref recv'), VMutex elem, false)
+            (* shardL: Condvar behind Arc/& (tuple destructure
+               [&*queue] binds [&Condvar]). *)
+            | VOther (Struct_ty "__BtCondvar"), ("wait" | "notify_one" | "notify_all") ->
+                (recv', VCondvar, false)
+            | VOther
+                (Rc_ty (_, Struct_ty "__BtCondvar")
+                | Ref_ty (Struct_ty "__BtCondvar")
+                | Mut_ref_ty (Struct_ty "__BtCondvar")), ("wait" | "notify_one" | "notify_all") ->
+                (recv', VCondvar, false)
             | _ -> (recv', rv, false)
           in
           match (rv, mname) with
@@ -3185,8 +3595,298 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
               ( pre @ pre2,
                 expr ~span (Call ("__bt_thr_join", [ recv' ])),
                 VScalar i64_ty )
+          (* shardL: a JoinHandle stored through
+             [Option<JoinHandle<T>>] (Mutex tuple state) comes
+             back as the bare i64 handle; [join()] on it is the
+             same __bt_thr_join. *)
+          | ((VScalar (Prim Sa_types.I64) | VOther (Prim Sa_types.I64)),
+             "join")
+            when args' = [] && Sla_error.is_rattle_compat () ->
+              ( pre @ pre2,
+                expr ~span (Call ("__bt_thr_join", [ recv' ])),
+                VScalar i64_ty )
+          (* shardL Condvar: [wait(guard)] unlocks the guard's
+             mutex, sleeps 1ms and re-locks, returning the
+             guard.  Notify is a no-op: waiters poll, which is
+             a legal spurious-wakeup model (callers re-check
+             their predicate in a loop, as Rust requires).
+             The returned guard is the same lock acquisition
+             duty as the argument guard: assign it back to
+             the same binding ([g = cv.wait(g)]); binding it
+             to a second live guard name would unlock twice
+             at block exit. *)
+          | (VCondvar, "wait") -> (
+              ctx.bt_condvar_used <- true;
+              match (args', arg_vtys) with
+              | [ g' ], [ VGuard elem ] ->
+                  let gname = fresh ctx "waitguard" in
+                  let handle =
+                    expr ~span (Field (ident ~span gname, "handle"))
+                  in
+                  let pre3 =
+                    [ stmt ~span
+                        (Let
+                           ( gname,
+                             Some
+                               (Struct_ty (guard_struct_name elem)),
+                             g' ));
+                      stmt ~span
+                        (Expr_stmt
+                           (expr ~span
+                              (Call
+                                 ("sa_sync_mutex_unlock", [ handle ]))));
+                      stmt ~span
+                        (Expr_stmt
+                           (expr ~span
+                              (Call
+                                 ( "sa_task_sleep_ns",
+                                   [ int_lit ~span 1000000 ] ))));
+                      stmt ~span
+                        (Expr_stmt
+                           (expr ~span
+                              (Call
+                                 ("sa_sync_mutex_lock", [ handle ])))) ]
+                  in
+                  (pre @ pre2 @ pre3, ident ~span gname, VGuard elem)
+              | _ ->
+                  err span
+                    "Condvar::wait takes one Mutex guard in the \
+                     async subset")
+          | (VCondvar, ("notify_one" | "notify_all")) ->
+              ctx.bt_condvar_used <- true;
+              if args' <> [] then
+                err span "Condvar::notify takes no arguments";
+              ( pre @ pre2,
+                int_lit ~span 0,
+                VScalar (Prim Sa_types.Void) )
+          | (VCondvar, _) ->
+              err span
+                (Printf.sprintf
+                   "Condvar has no method '%s' in the async \
+                    subset (wait/notify_one/notify_all)"
+                   mname)
+          (* shardL thread::current() handle. *)
+          | (VOther (Struct_ty "__BtThread"), "id") ->
+              ( pre @ pre2,
+                expr ~span
+                  (Struct_lit
+                     ( "__BtThreadId",
+                       [ ("id", expr ~span (Field (recv', "id"))) ],
+                       None )),
+                VOther (Struct_ty "__BtThreadId") )
+          | (VOther (Struct_ty "__BtThread"), "name") ->
+              ( pre @ pre2,
+                expr ~span None_ctor,
+                VOther
+                  (Generic_ty ("Option", [ Prim Sa_types.Ptr ])) )
+          (* shardL: [cur.name().is_none()] -- the typed None
+             above has no payload for mono to infer from, so
+             answer the Option query here. *)
+          | ( VOther (Generic_ty ("Option", _)),
+              ("is_none" | "is_some") )
+            when (match recv'.edesc with
+                  | None_ctor | Some_ctor _ -> true
+                  | _ -> false) ->
+              let is_none =
+                match recv'.edesc with None_ctor -> true | _ -> false
+              in
+              ( pre @ pre2,
+                expr ~span
+                  (Bool_lit
+                     (if mname = "is_none" then is_none
+                      else not is_none)),
+                VScalar (Prim Sa_types.I1) )
           | (VScalar _, "unwrap") -> (pre @ pre2, recv', rv)
           | (_, "raw_ns") -> (pre @ pre2, recv', VScalar (Prim Sa_types.U64))
+          (* shardO: modelled std::fs handle/value method
+             classification (the runtime impls are injected
+             after this transform, so [ctx.methods] does not
+             know them; without this a match scrutinee like
+             [f.read_exact(..)] or [m.permissions()] cannot
+             classify), plus the [AsRef<Path>] argument
+             shapes [opts.open(path_buf)] and
+             [path.join(&str)] / [path.push(&str)]. *)
+          | (VOther (Struct_ty "__SlaIoOpenOptions"), "open")
+            when (match arg_vtys with
+                  | [ VOther
+                        ( Struct_ty "__SlaPathBuf"
+                        | Struct_ty "__SlaOsString"
+                        | Ref_ty (Struct_ty "__SlaPathBuf")
+                        | Ref_ty (Struct_ty "__SlaOsString")
+                        | Mut_ref_ty (Struct_ty "__SlaPathBuf")
+                        | Mut_ref_ty (Struct_ty "__SlaOsString") ) ]
+                    -> true
+                  | _ -> false) ->
+              let bytes =
+                match (args', arg_vtys) with
+                | [ a' ],
+                  [ VOther
+                      ( Struct_ty
+                          ("__SlaPathBuf" | "__SlaOsString") ) ] ->
+                    expr ~span
+                      (Ref (expr ~span (Field (a', "bytes"))))
+                | [ a' ], _ ->
+                    expr ~span
+                      (Ref
+                         (expr ~span
+                            (Field
+                               (expr ~span (Deref a'), "bytes"))))
+                | _ -> assert false
+              in
+              ( pre @ pre2,
+                expr ~span
+                  (Method_call (recv', "open_bytes", [ bytes ])),
+                VOther
+                  (Generic_ty
+                     ( "Result",
+                       [ Struct_ty "__SlaIoFile";
+                         Struct_ty "__SlaIoError" ] )) )
+          | ( VOther (Struct_ty "__SlaPathBuf"),
+              ("join" | "push") )
+            when (match arg_vtys with
+                  | [ (VScalar (Prim Sa_types.Ptr)
+                      | VOther (Prim Sa_types.Ptr)
+                      | VOther (Ref_ty (Prim Sa_types.Ptr))
+                      | VOther (Mut_ref_ty (Prim Sa_types.Ptr))) ]
+                    -> true
+                  | _ -> false) ->
+              let wrapped =
+                match args' with
+                | [ a' ] ->
+                    expr ~span
+                      (Call ("__sla_path_buf_from", [ a' ]))
+                | _ -> assert false
+              in
+              ( pre @ pre2,
+                expr ~span
+                  (Method_call (recv', mname, [ wrapped ])),
+                (if mname = "join" then
+                   VOther (Struct_ty "__SlaPathBuf")
+                 else VScalar (Prim Sa_types.Void)) )
+          | ( VOther
+                (Struct_ty
+                   ( "__SlaIoFile" | "__SlaFsMetadata"
+                   | "__SlaFsPermissions" | "__SlaFsFileType"
+                   | "__SlaFsDirEntry" | "__SlaFsReadDir"
+                   | "__SlaPathBuf" | "__SlaSystemTime"
+                   | "__SlaIoOpenOptions" )
+                | Enum_ty "__SlaIoSeekFrom"),
+              _ )
+            when Sla_error.is_rattle_compat () ->
+              let result ty =
+                VOther
+                  (Generic_ty
+                     ("Result", [ ty; Struct_ty "__SlaIoError" ]))
+              in
+              let v =
+                match (rv, mname) with
+                | ( VOther (Struct_ty "__SlaIoOpenOptions"),
+                    ( "read" | "write" | "create" | "truncate"
+                    | "append" | "create_new" | "custom_flags"
+                    | "mode" ) ) ->
+                    VOther (Struct_ty "__SlaIoOpenOptions")
+                | (_, mname) -> (
+                match mname with
+                | "read" | "write" | "read_to_end"
+                | "read_to_string" | "seek"
+                | "stream_position" ->
+                    result (Prim Sa_types.U64)
+                | "read_exact" | "write_all" | "flush"
+                | "sync_all" | "sync_data" | "set_len"
+                | "rewind" ->
+                    result (Prim Sa_types.Void)
+                | "metadata" | "symlink_metadata" ->
+                    result (Struct_ty "__SlaFsMetadata")
+                | "try_clone" | "open" | "open_bytes" ->
+                    result (Struct_ty "__SlaIoFile")
+                | "canonicalize" ->
+                    result (Struct_ty "__SlaPathBuf")
+                | "read_dir" ->
+                    result (Struct_ty "__SlaFsReadDir")
+                | "file_type" ->
+                    result (Struct_ty "__SlaFsFileType")
+                | "try_exists" -> result bool_ty
+                | "duration_since" | "elapsed" ->
+                    VOther
+                      (Generic_ty
+                         ( "Result",
+                           [ Struct_ty "__SlaDuration";
+                             Struct_ty "__SlaSystemTimeError" ] ))
+                | "checked_add" | "checked_sub" ->
+                    VOther
+                      (Generic_ty
+                         ( "Option",
+                           [ Struct_ty "__SlaSystemTime" ] ))
+                | "modified" | "accessed" | "created" ->
+                    result (Struct_ty "__SlaSystemTime")
+                | "next" ->
+                    VOther
+                      (Generic_ty
+                         ( "Option",
+                           [ Generic_ty
+                               ( "Result",
+                                 [ Struct_ty "__SlaFsDirEntry";
+                                   Struct_ty "__SlaIoError" ] )
+                           ] ))
+                | "collect" ->
+                    VOther
+                      (Vec_ty
+                         (Generic_ty
+                            ( "Result",
+                              [ Struct_ty "__SlaFsDirEntry";
+                                Struct_ty "__SlaIoError" ] )))
+                | "at" ->
+                    result (Struct_ty "__SlaFsDirEntry")
+                | "file_name" | "extension" | "file_stem" ->
+                    VOther
+                      (Generic_ty
+                         ( "Option",
+                           [ Struct_ty "__SlaOsString" ] ))
+                | "parent" ->
+                    VOther
+                      (Generic_ty
+                         ( "Option",
+                           [ Struct_ty "__SlaPathBuf" ] ))
+                | "to_str" ->
+                    VOther
+                      (Generic_ty
+                         ("Option", [ Prim Sa_types.Ptr ]))
+                | "to_string_lossy" ->
+                    VOther (Struct_ty "__SlaCowStr")
+                | "into_os_string" | "as_os_str" ->
+                    VOther (Struct_ty "__SlaOsString")
+                | "permissions" ->
+                    VOther (Struct_ty "__SlaFsPermissions")
+                | "path" | "join" | "with_file_name"
+                | "with_extension" | "to_path_buf" ->
+                    VOther (Struct_ty "__SlaPathBuf")
+                | "clone" -> rv
+                | "mode" -> VScalar (Prim Sa_types.U32)
+                | "len" | "dev" | "ino" | "nlink" | "rdev"
+                | "blksize" | "blocks" | "count" ->
+                    VScalar (Prim Sa_types.U64)
+                | "uid" | "gid" ->
+                    VScalar (Prim Sa_types.U32)
+                | "atime" | "atime_nsec" | "mtime"
+                | "mtime_nsec" | "ctime" | "ctime_nsec" ->
+                    VScalar i64_ty
+                | "as_raw_fd" | "into_raw_fd" ->
+                    VScalar (Prim Sa_types.I32)
+                | "is_file" | "is_dir" | "is_symlink"
+                | "is_block_device" | "is_char_device"
+                | "is_fifo" | "is_socket" | "exists"
+                | "is_absolute" | "is_relative" | "readonly"
+                | "pop" | "set_extension" ->
+                    VScalar bool_ty
+                | "debug" | "display" -> VOther (Prim Sa_types.Ptr)
+                | "push" | "set_file_name" | "set_readonly"
+                | "set_mode" ->
+                    VScalar (Prim Sa_types.Void)
+                | _ -> VOther i64_ty)
+              in
+              ( pre @ pre2,
+                expr ~span (Method_call (recv', mname, args')),
+                v )
           | _ ->
               let v =
                 match (rv, mname) with
@@ -3225,6 +3925,26 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
                     VOther (Generic_ty ("__SlaTuple", [ half; half ]))
                 | (VOther (Vec_ty elem), "pop") ->
                     VOther (Generic_ty ("Option", [ elem ]))
+                | ( VOther
+                      ( Vec_ty elem | Slice_ty elem
+                      | Array_ty (elem, _)
+                      | Ref_ty (Vec_ty elem)
+                      | Mut_ref_ty (Vec_ty elem)
+                      | Ref_ty (Slice_ty elem)
+                      | Mut_ref_ty (Slice_ty elem)
+                      | Ref_ty (Array_ty (elem, _))
+                      | Mut_ref_ty (Array_ty (elem, _)) ),
+                    ("get" | "get_mut") ) ->
+                    (* rt2sa bob-next: classification twin of
+                       the infer_ty get arm, so a let-else
+                       binder over [jobs.get(i)] keeps
+                       [&Half] and [job.lock()] is a guard. *)
+                    VOther
+                      (Generic_ty
+                         ( "Option",
+                           [ (if mname = "get_mut"
+                              then Mut_ref_ty elem
+                              else Ref_ty elem) ] ))
                 | (VOther (Generic_ty ("Option", [ elem ])), "unwrap") ->
                     vty_of_ty elem
                 | (VOther (Rc_ty (kind, elem)), "clone") ->
@@ -3407,9 +4127,68 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
   | Binary ((And | Or) as op, a, b) ->
       let (pre, a', _) = rw a in
       let (pre2, b', _) = rw_noawait b in
-      if pre2 <> [] then
-        err span "await in a short-circuit operand is not in the async subset";
-      (pre, expr ~span (Binary (op, a', b')), VScalar bool_ty)
+      if pre2 = [] then
+        (pre, expr ~span (Binary (op, a', b')), VScalar bool_ty)
+      else
+        (match mode with
+         | Async _ ->
+             err span
+               "await in a short-circuit operand is not in the async subset"
+         | Sync ->
+             (* rt2sa bob-next: the RHS pre is not an await
+                (rw_noawait already rejects those loudly); it
+                is sync pre such as a Mutex lock guard
+                ([lines || !all.lock().0.iter().any(..)],
+                bob cli among_all).  Hoisting it would lock
+                unconditionally, so desugar to an if-expr
+                that runs the pre only on the evaluated
+                edge, materialises the bool, then unlocks
+                any temporary guard the pre created. *)
+             let unlocks =
+               List.filter_map
+                 (fun (s : stmt) ->
+                    match s.sdesc with
+                    | Let
+                        ( gname,
+                          Some (Struct_ty tname),
+                          { edesc = Struct_lit (lname, _, _); _ } )
+                      when tname = lname
+                           && String.length tname > 10
+                           && String.sub tname 0 10 = "__BtGuard_" ->
+                        Some
+                          (stmt ~span
+                             (Expr_stmt
+                                (expr ~span
+                                   (Call
+                                      ( "sa_sync_mutex_unlock",
+                                        [ expr ~span
+                                            (Field
+                                               ( ident ~span gname,
+                                                 "handle" )) ] )))))
+                    | _ -> None)
+                 pre2
+             in
+             let tmp = fresh ctx "sc" in
+             let rhs_block =
+               { stmts =
+                   pre2
+                   @ [ stmt ~span (Let (tmp, None, b')) ]
+                   @ unlocks;
+                 tail = Some (ident ~span tmp) }
+             in
+             let lit v =
+               { stmts = [];
+                 tail =
+                   Some (expr ~span (Bool_lit v)) }
+             in
+             let (then_b, else_b) =
+               match op with
+               | Or -> (lit true, rhs_block)
+               | _ -> (rhs_block, lit false)
+             in
+             ( pre,
+               expr ~span (If_expr (a', then_b, Some else_b)),
+               VScalar bool_ty ))
   | Binary (op, a, b) ->
       let (pre, a', av) = rw a in
       let (pre2, b', _) = rw b in
@@ -3431,7 +4210,19 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
       let (pre, cond', _) = rw cond in
       let then_b' = rw_block ctx mode env then_b in
       let else_b' = Option.map (rw_block ctx mode env) else_b in
-      (pre, expr ~span (If_expr (cond', then_b', else_b')), VOther i64_ty)
+      (* rt2sa bob-next: classify the if value from its
+         branch tails ([jobs.get(i)] desugars to an if
+         yielding [Some(&Half)] / [None]); returning the
+         i64 placeholder lost the let-else binder type, so
+         [job.lock()] never classified as a guard and
+         [job.1] reached lowering unrewritten (bob render
+         among_all). *)
+      let v =
+        match infer_ty ctx env e with
+        | Some ty -> vty_of_ty ty
+        | None -> VOther i64_ty
+      in
+      (pre, expr ~span (If_expr (cond', then_b', else_b')), v)
   | Array_lit elems ->
       let (pre, elems', vtys) = rw_list elems in
       (* slabob r7f: an array of tuple literals classifies
@@ -3539,9 +4330,39 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
                  | Some ty -> vty_of_ty ty
                  | None -> VOther i64_ty)
              | VOther (Slice_ty elem) -> vty_of_ty elem
-             | VOther (Ref_ty (Slice_ty elem))
-             | VOther (Mut_ref_ty (Slice_ty elem)) ->
+             | VOther
+                 ( Ref_ty
+                     (Slice_ty elem | Vec_ty elem
+                     | Array_ty (elem, _))
+                 | Mut_ref_ty
+                     (Slice_ty elem | Vec_ty elem
+                     | Array_ty (elem, _)) ) ->
                  vty_of_ty elem
+             (* shardL: tuple index through Arc/& classifies
+                by the tuple field type ([queue[1]] Condvar,
+                destructure tmp[0] Mutex). *)
+             | VOther
+                 ( Rc_ty (_, Generic_ty ("__SlaTuple", tys))
+                 | Ref_ty (Generic_ty ("__SlaTuple", tys))
+                 | Mut_ref_ty (Generic_ty ("__SlaTuple", tys)) ) -> (
+                 match List.nth_opt tys (int_of_string lexeme) with
+                 | Some ty -> vty_of_ty ty
+                 | None -> VOther i64_ty)
+             | VOther
+                 ( Rc_ty (_, Struct_ty tname)
+                 | Ref_ty (Struct_ty tname)
+                 | Mut_ref_ty (Struct_ty tname) ) -> (
+                 let fields =
+                   match Hashtbl.find_opt ctx.structs tname with
+                   | Some fields -> Some fields
+                   | None -> List.assoc_opt tname !pair_structs
+                 in
+                 match fields with
+                 | Some fields -> (
+                     match List.assoc_opt lexeme fields with
+                     | Some ty -> vty_of_ty ty
+                     | None -> VOther i64_ty)
+                 | None -> VOther i64_ty)
              | _ -> VOther i64_ty) ))
   | Index (a, i) ->
       let (pre, a', av) = rw a in
@@ -3560,8 +4381,51 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
         | VOther (Vec_ty elem) -> vty_of_ty elem
         | VOther (Array_ty (elem, _)) -> vty_of_ty elem
         | VOther (Slice_ty elem) -> vty_of_ty elem
-        | VOther (Ref_ty (Slice_ty elem))
-        | VOther (Mut_ref_ty (Slice_ty elem)) -> vty_of_ty elem
+        | VOther
+            ( Ref_ty
+                (Slice_ty elem | Vec_ty elem | Array_ty (elem, _))
+            | Mut_ref_ty
+                (Slice_ty elem | Vec_ty elem | Array_ty (elem, _)) )
+          ->
+            (* rt2sa bob-next: the let-else get desugar binds
+               [&jobs[idx]] over [&[Half; 2]]; classifying
+               the index element keeps [job] a Mutex
+               reference so [job.lock()] is a guard (bob
+               render among_all). *)
+            vty_of_ty elem
+        (* shardL: tuple index through Arc/& ([queue[1]]
+           Condvar, destructure [&tmp[0]] Mutex) classifies
+           by the tuple field type. *)
+        | VOther
+            ( Rc_ty (_, Generic_ty ("__SlaTuple", tys))
+            | Ref_ty (Generic_ty ("__SlaTuple", tys))
+            | Mut_ref_ty (Generic_ty ("__SlaTuple", tys))
+            | Generic_ty ("__SlaTuple", tys) ) -> (
+            match i.edesc with
+            | Int_lit (n, _) -> (
+                match List.nth_opt tys (int_of_string n) with
+                | Some ty -> vty_of_ty ty
+                | None -> VOther i64_ty)
+            | _ -> VOther i64_ty)
+        | VOther
+            ( Rc_ty (_, Struct_ty tname)
+            | Ref_ty (Struct_ty tname)
+            | Mut_ref_ty (Struct_ty tname)
+            | Struct_ty tname ) -> (
+            match i.edesc with
+            | Int_lit (n, _) -> (
+                let fields =
+                  match Hashtbl.find_opt ctx.structs tname with
+                  | Some fields -> Some fields
+                  | None -> List.assoc_opt tname !pair_structs
+                in
+                match fields with
+                | Some fields -> (
+                    match List.assoc_opt n fields with
+                    | Some ty -> vty_of_ty ty
+                    | None -> VOther i64_ty)
+                | None -> VOther i64_ty)
+            | _ -> VOther i64_ty)
         | _ -> VOther i64_ty
       in
       (pre @ pre2, expr ~span (Index (a', i')), v)
@@ -3569,7 +4433,21 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
       let (pre, fields') =
         List.fold_left
           (fun (pre, fields') (fname, fe) ->
+             (* shardL: a Mutex field initializer
+                ([close_fn: Mutex::new(None)]) takes its
+                element hint from the declared field type. *)
+             let saved_hint = ctx.bt_mutex_hint in
+             (match Hashtbl.find_opt ctx.structs name with
+              | Some decl_fields -> (
+                  match List.assoc_opt fname decl_fields with
+                  | Some (Generic_ty ("Mutex", [ elem ])) ->
+                      ctx.bt_mutex_hint <- Some elem
+                  | Some (Rc_ty (_, Generic_ty ("Mutex", [ elem ]))) ->
+                      ctx.bt_mutex_hint <- Some elem
+                  | _ -> ())
+              | None -> ());
              let (p, fe', _) = rw fe in
+             ctx.bt_mutex_hint <- saved_hint;
              (pre @ p, fields' @ [ (fname, fe') ]))
           ([], []) fields
       in
@@ -3733,7 +4611,7 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
   | Try a ->
       let (pre, a', av) = rw a in
       (pre, expr ~span (Try a'), av)
-  | Closure (params, body) ->
+  | Closure (params, _cret, body) ->
       let env' =
         List.map
           (fun p ->
@@ -3764,12 +4642,54 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
                  (fun p ->
                     { p with cpty = Option.map rewrite_ty p.cpty })
                  params,
+               Option.map rewrite_ty _cret,
                body' )),
         bv )
   | Apply (f, args) ->
-      let (pre, f', _) = rw f in
+      let (pre, f', fv) = rw f in
+      (* rt2sa shardI: a guard itself as callee
+         ([(emit.lock())(line)], [Mutex<Box<dyn FnMut..>>])
+         calls through DerefMut to the payload callable, so
+         the callee becomes the payload place and mono's dyn
+         dispatch sees the [Box<dyn Fn>] type.  A non-callable
+         payload still fails mono's dyn-callee check loudly. *)
+      let f' =
+        match fv with
+        | VGuard elem -> mutex_payload_place span elem f'
+        | _ -> f'
+      in
       let (pre2, args', _) = rw_list args in
       (pre @ pre2, expr ~span (Apply (f', args')), VOther i64_ty)
+  | Generic_call (("None" | "Some" | "Ok" | "Err") as name, targs, args) ->
+      (* shardL: ctor turbofish; keep the payload type in the
+         classification so [Mutex::new(None::<String>)]
+         infers its element. *)
+      let (pre, args', _) = rw_list args in
+      let elem =
+        match targs with [ t ] -> rewrite_ty t | _ -> i64_ty
+      in
+      let (e', v) =
+        match (name, args') with
+        | "None", [] ->
+            ( expr ~span None_ctor,
+              VOther (Generic_ty ("Option", [ elem ])) )
+        | "Some", [ a' ] ->
+            ( expr ~span (Some_ctor a'),
+              VOther (Generic_ty ("Option", [ elem ])) )
+        | "Ok", [ a' ] ->
+            ( expr ~span (Ok_ctor a'),
+              VOther (Generic_ty ("Result", [ elem; i64_ty ])) )
+        | "Err", [ a' ] ->
+            ( expr ~span (Err_ctor a'),
+              VOther (Generic_ty ("Result", [ i64_ty; elem ])) )
+        | _ ->
+            err span
+              (Printf.sprintf
+                 "%s turbofish constructor takes %s argument(s)"
+                 name
+                 (if name = "None" then "no" else "one"))
+      in
+      (pre, e', v)
   | Generic_call (name, targs, args) ->
       let (pre, args', _) = rw_list args in
       ( pre,
@@ -3854,6 +4774,17 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
     | None -> (member, None)
   in
   let (member, turbo) = split_turbo member in
+  (* shardL: qualified std::sync names classify like the bare
+     imported names (sqrequest writes [std::sync::Mutex::new]
+     / [std::sync::Arc::ptr_eq] everywhere). *)
+  let tname =
+    match tname with
+    | "std::sync::Arc" -> "Arc"
+    | "std::sync::Mutex" -> "Mutex"
+    | "std::sync::Condvar" -> "Condvar"
+    | "std::rc::Rc" -> "Rc"
+    | other -> other
+  in
   let turbo_elem () =
     match turbo with
     | Some "i32" -> Prim Sa_types.I32
@@ -3866,6 +4797,38 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
           (Printf.sprintf
              "future::pending::<%s> is not in the async subset" other)
     | None -> i64_ty
+  in
+  (* shardO: a path argument ([AsRef<Path>] in Rust)
+     becomes path bytes for the generated fs runtime:
+     [&str]/[String] through [.as_bytes()], a
+     [PathBuf]/[OsString] through its byte field, so
+     non-UTF-8 paths survive. *)
+  let rw_path a =
+    let (pre, a', v) = rw a in
+    let bytes =
+      match v with
+      | VOther (Struct_ty ("__SlaPathBuf" | "__SlaOsString")) ->
+          expr ~span (Ref (expr ~span (Field (a', "bytes"))))
+      | VOther
+          ( Ref_ty (Struct_ty ("__SlaPathBuf" | "__SlaOsString"))
+          | Mut_ref_ty
+              (Struct_ty ("__SlaPathBuf" | "__SlaOsString")) ) ->
+          expr ~span
+            (Ref
+               (expr ~span
+                  (Field (expr ~span (Deref a'), "bytes"))))
+      | _ -> (
+          match a'.edesc with
+          | Method_call (_, "as_bytes", []) -> a'
+          | Ref inner | Ref_mut inner | Borrow inner ->
+              expr ~span (Method_call (inner, "as_bytes", []))
+          | _ -> expr ~span (Method_call (a', "as_bytes", [])))
+    in
+    (pre, bytes)
+  in
+  let fs_result ty =
+    VOther
+      (Generic_ty ("Result", [ ty; Struct_ty "__SlaIoError" ]))
   in
   match (tname, member) with
   | (("std::io" | "io"), ("stdin" | "stdout" | "stderr"))
@@ -3887,8 +4850,11 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
           err span
             (Printf.sprintf "std::io::%s takes no arguments"
                member))
-  | (("std::fs::OpenOptions" | "fs::OpenOptions"), "new")
-    when Sla_error.is_rattle_compat () -> (
+  | ( ( "std::fs::OpenOptions" | "fs::OpenOptions"
+      | "OpenOptions" ),
+      "new" )
+    when Sla_error.is_rattle_compat ()
+         && not (List.mem "OpenOptions" !declared_ty_names) -> (
       match args with
       | [] ->
           ( [],
@@ -3896,6 +4862,84 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
               (Assoc_call ("__SlaIoOpenOptions", "new", [])),
             VOther (Struct_ty "__SlaIoOpenOptions") )
       | _ -> err span "OpenOptions::new takes no arguments")
+  | ( ( "std::fs::File" | "fs::File" | "File" ),
+      (("open" | "create") as member) )
+    when Sla_error.is_rattle_compat ()
+         && not (List.mem "File" !declared_ty_names) -> (
+      (* shardO: [File::open]/[File::create] over the
+         generated OpenOptions runtime (read-only /
+         write+create+truncate), path as bytes. *)
+      match args with
+      | [ path ] ->
+          let (pre, path') = rw_path path in
+          ( pre,
+            expr ~span
+              (Call
+                 ( "__sla_fs_file_" ^ member ^ "_bytes",
+                   [ path' ] )),
+            fs_result (Struct_ty "__SlaIoFile") )
+      | _ ->
+          err span
+            (Printf.sprintf
+               "std::fs::File::%s takes a path in the \
+                slabob subset"
+               member))
+  | (("std::fs::File" | "fs::File" | "File"), "options")
+    when Sla_error.is_rattle_compat ()
+         && not (List.mem "File" !declared_ty_names) -> (
+      match args with
+      | [] ->
+          ( [],
+            expr ~span
+              (Assoc_call ("__SlaIoOpenOptions", "new", [])),
+            VOther (Struct_ty "__SlaIoOpenOptions") )
+      | _ -> err span "File::options takes no arguments")
+  | (("std::fs::File" | "fs::File" | "File"), "from_raw_fd")
+    when Sla_error.is_rattle_compat ()
+         && not (List.mem "File" !declared_ty_names) -> (
+      match args with
+      | [ a ] ->
+          let (pre, a', _) = rw a in
+          ( pre,
+            expr ~span
+              (Assoc_call ("__SlaIoFile", "from_raw_fd", [ a' ])),
+            VOther (Struct_ty "__SlaIoFile") )
+      | _ -> err span "File::from_raw_fd takes one argument")
+  | ( ( "std::io::SeekFrom" | "io::SeekFrom" | "SeekFrom" ),
+      (("Start" | "End" | "Current") as variant) )
+    when Sla_error.is_rattle_compat ()
+         && not (List.mem "SeekFrom" !declared_ty_names) -> (
+      match args with
+      | [ a ] ->
+          let (pre, a', _) = rw a in
+          ( pre,
+            expr ~span
+              (Enum_lit
+                 ("__SlaIoSeekFrom", variant, [ ("0", a') ])),
+            VOther (Enum_ty "__SlaIoSeekFrom") )
+      | _ ->
+          err span
+            (Printf.sprintf
+               "SeekFrom::%s takes one argument" variant))
+  | ( ( "std::time::SystemTime" | "time::SystemTime"
+      | "SystemTime" ),
+      (("UNIX_EPOCH" | "now") as member) )
+    when Sla_error.is_rattle_compat ()
+         && not (List.mem "SystemTime" !declared_ty_names) -> (
+      match args with
+      | [] ->
+          ( [],
+            expr ~span
+              (Call
+                 ( (if member = "now" then
+                      "__sla_system_time_now"
+                    else "__sla_system_time_epoch"),
+                   [] )),
+            VOther (Struct_ty "__SlaSystemTime") )
+      | _ ->
+          err span
+            (Printf.sprintf
+               "SystemTime::%s takes no arguments" member))
   | (("std::io::ErrorKind" | "io::ErrorKind"), variant)
     when Sla_error.is_rattle_compat () -> (
       match args with
@@ -3909,8 +4953,11 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
             "std::io::ErrorKind variants take no arguments in \
              the slabob subset")
   | ( ( "std::io::Write" | "io::Write" | "Write" | "std::io::Read"
-        | "io::Read" | "Read" ),
-      ("write_all" | "read_to_end" | "flush") )
+        | "io::Read" | "Read" | "std::io::Seek" | "io::Seek"
+        | "Seek" ),
+      ( "write_all" | "write" | "read_to_end"
+      | "read_to_string" | "read" | "read_exact" | "flush"
+      | "seek" | "stream_position" | "rewind" ) )
     when Sla_error.is_rattle_compat () -> (
       (* slabob r8a: trait-qualified [Write::write_all(&mut
          w, bytes)] / [Read::read_to_end(&mut r, buf)] is the
@@ -3934,18 +4981,10 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
           in
           let v =
             match member with
-            | "read_to_end" ->
-                VOther
-                  (Generic_ty
-                     ( "Result",
-                       [ Prim Sa_types.U64;
-                         Struct_ty "__SlaIoError" ] ))
-            | _ ->
-                VOther
-                  (Generic_ty
-                     ( "Result",
-                       [ Prim Sa_types.Void;
-                         Struct_ty "__SlaIoError" ] ))
+            | "read_to_end" | "read_to_string" | "read"
+            | "write" | "seek" | "stream_position" ->
+                fs_result (Prim Sa_types.U64)
+            | _ -> fs_result (Prim Sa_types.Void)
           in
           ignore rv;
           ( pre @ pre2,
@@ -3955,70 +4994,155 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
           err span
             (Printf.sprintf
                "std::io trait call %s needs a receiver" member))
-  | (("std::fs" | "fs"), "write")
+  | ((("std::fs" | "fs") as tname), member)
     when Sla_error.is_rattle_compat () -> (
-      (* gapfix-a: [std::fs::write(path, contents)] free
-         function over the generated io runtime helper
-         (real open with write/create/truncate +
-         write_all; errors carry errno/kind like
-         [OpenOptions::open]).  [contents] is Rust
-         [AsRef<[u8]>]: a string value goes through
-         [.as_bytes()], byte buffers pass as written.
-         [fs::read]/[read_to_string] are modelled below
-         (work-a 61/65) over the same runtime. *)
-      match args with
-      | [ path; contents ] ->
-          let contents =
-            match contents.edesc with
-            | Method_call (_, "as_bytes", []) -> contents
-            | _ -> (
-                match infer_ty ctx env contents with
-                | Some (Prim Sa_types.Ptr) ->
-                    expr ~span
-                      (Method_call (contents, "as_bytes", []))
-                | _ -> contents)
-          in
-          let (pre, path', _) = rw path in
-          let (pre2, contents', _) = rw contents in
-          ( pre @ pre2,
-            expr ~span
-              (Call ("__sla_fs_write", [ path'; contents' ])),
-            VOther
-              (Generic_ty
-                 ( "Result",
-                   [ Prim Sa_types.Void;
-                     Struct_ty "__SlaIoError" ] )) )
-      | _ ->
-          err span
-            "std::fs::write takes a path and contents in \
-             the slabob subset")
-  | (("std::fs" | "fs"), ("read" | "read_to_string" as member))
-    when Sla_error.is_rattle_compat () -> (
-      (* work-a 61/65: [std::fs::read] / [read_to_string]
-         free functions over the generated io runtime
-         (real open-read + read_to_end via sa_fd_read;
-         errors carry errno/kind, a missing file is
-         Err(NotFound), never a silent empty read;
-         invalid UTF-8 in read_to_string is
-         Err(InvalidData)). *)
-      match args with
-      | [ path ] ->
-          let (pre, path', _) = rw path in
-          ( pre,
-            expr ~span
-              (Call ("__sla_fs_" ^ member, [ path' ])),
-            VOther
-              (Generic_ty
-                 ( "Result",
-                   [ (if member = "read" then
-                        Vec_ty (Prim Sa_types.U8)
-                      else Prim Sa_types.Ptr);
-                     Struct_ty "__SlaIoError" ] )) )
+      (* shardO: the modelled std::fs free-function
+         surface over the generated io runtime.  Paths go
+         as bytes ([rw_path]); errors carry errno/kind.
+         [metadata] follows symlinks (the sart lstat
+         handle does not), [remove_dir_all] recurses in
+         the runtime (the sart extern deletes plain
+         files, Rust errors), [copy] returns the
+         destination length.  Unknown members stay loud. *)
+      let one_path helper result_ty =
+        match args with
+        | [ path ] ->
+            let (pre, path') = rw_path path in
+            ( pre,
+              expr ~span (Call (helper, [ path' ])),
+              fs_result result_ty )
+        | _ ->
+            err span
+              (Printf.sprintf
+                 "%s::%s takes a path in the slabob subset"
+                 tname member)
+      in
+      let two_paths helper result_ty =
+        match args with
+        | [ a; b ] ->
+            let (pre, a') = rw_path a in
+            let (pre2, b') = rw_path b in
+            ( pre @ pre2,
+              expr ~span (Call (helper, [ a'; b' ])),
+              fs_result result_ty )
+        | _ ->
+            err span
+              (Printf.sprintf
+                 "%s::%s takes two paths in the slabob \
+                  subset"
+                 tname member)
+      in
+      match member with
+      | "read" ->
+          one_path "__sla_fs_read_bytes"
+            (Vec_ty (Prim Sa_types.U8))
+      | "read_to_string" ->
+          one_path "__sla_fs_read_to_string_bytes"
+            (Prim Sa_types.Ptr)
+      | "metadata" ->
+          one_path "__sla_fs_metadata_bytes"
+            (Struct_ty "__SlaFsMetadata")
+      | "symlink_metadata" ->
+          one_path "__sla_fs_symlink_metadata_bytes"
+            (Struct_ty "__SlaFsMetadata")
+      | "canonicalize" ->
+          one_path "__sla_fs_canonicalize_bytes"
+            (Struct_ty "__SlaPathBuf")
+      | "read_link" ->
+          one_path "__sla_fs_read_link_bytes"
+            (Struct_ty "__SlaPathBuf")
+      | "read_dir" ->
+          one_path "__sla_fs_read_dir_bytes"
+            (Struct_ty "__SlaFsReadDir")
+      | "exists" ->
+          one_path "__sla_fs_exists_bytes"
+            (Prim Sa_types.I1)
+      | "create_dir" ->
+          one_path "__sla_fs_create_dir_bytes"
+            (Prim Sa_types.Void)
+      | "create_dir_all" ->
+          one_path "__sla_fs_create_dir_all_bytes"
+            (Prim Sa_types.Void)
+      | "remove_file" ->
+          one_path "__sla_fs_remove_file_bytes"
+            (Prim Sa_types.Void)
+      | "remove_dir" ->
+          one_path "__sla_fs_remove_dir_bytes"
+            (Prim Sa_types.Void)
+      | "remove_dir_all" ->
+          one_path "__sla_fs_remove_dir_all_bytes"
+            (Prim Sa_types.Void)
+      | "rename" ->
+          two_paths "__sla_fs_rename_bytes"
+            (Prim Sa_types.Void)
+      | "hard_link" ->
+          two_paths "__sla_fs_hard_link_bytes"
+            (Prim Sa_types.Void)
+      | "copy" ->
+          two_paths "__sla_fs_copy_bytes"
+            (Prim Sa_types.U64)
+      | "write" -> (
+          (* gapfix-a contents handling: [AsRef<[u8]>], a
+             string value goes through [.as_bytes()]. *)
+          match args with
+          | [ path; contents ] ->
+              let contents =
+                match contents.edesc with
+                | Method_call (_, "as_bytes", []) -> contents
+                | _ -> (
+                    match infer_ty ctx env contents with
+                    | Some (Prim Sa_types.Ptr) ->
+                        expr ~span
+                          (Method_call
+                             (contents, "as_bytes", []))
+                    | _ -> contents)
+              in
+              let (pre, path') = rw_path path in
+              let (pre2, contents', _) = rw contents in
+              ( pre @ pre2,
+                expr ~span
+                  (Call
+                     ( "__sla_fs_write_bytes",
+                       [ path'; contents' ] )),
+                fs_result (Prim Sa_types.Void) )
+          | _ ->
+              err span
+                "std::fs::write takes a path and contents \
+                 in the slabob subset")
+      | "set_permissions" -> (
+          match args with
+          | [ path; perm ] ->
+              let (pre, path') = rw_path path in
+              let (pre2, perm', _) = rw perm in
+              ( pre @ pre2,
+                expr ~span
+                  (Call
+                     ( "__sla_fs_set_permissions_bytes",
+                       [ path'; perm' ] )),
+                fs_result (Prim Sa_types.Void) )
+          | _ ->
+              err span
+                "std::fs::set_permissions takes a path and \
+                 Permissions in the slabob subset")
       | _ ->
           err span
             (Printf.sprintf
-               "std::fs::%s takes a path in the slabob subset"
-               member))
+               "%s::%s is not modelled in the slabob subset"
+               tname member))
+  | (("std::os::unix::fs" | "os::unix::fs"), "symlink")
+    when Sla_error.is_rattle_compat () -> (
+      match args with
+      | [ a; b ] ->
+          let (pre, a') = rw_path a in
+          let (pre2, b') = rw_path b in
+          ( pre @ pre2,
+            expr ~span
+              (Call ("__sla_fs_symlink_bytes", [ a'; b' ])),
+            fs_result (Prim Sa_types.Void) )
+      | _ ->
+          err span
+            "std::os::unix::fs::symlink takes two paths in \
+             the slabob subset")
   | (("std::env" | "env"), "args")
     when Sla_error.is_rattle_compat () -> (
       (* slabob r8c-b: [std::env::args()] materialises the
@@ -4033,6 +5157,168 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
             expr ~span (Call ("__sla_env_args", [])),
             VOther (Vec_ty (Prim Sa_types.Ptr)) )
       | _ -> err span "std::env::args takes no arguments")
+  | (("std::env" | "env"), ("var" | "var_os" as member))
+    when Sla_error.is_rattle_compat () -> (
+      (* shardE: [std::env::var(key)] over the generated
+         runtime helper ([sa_env_get] buffer surface):
+         unset is [Err(NotPresent)], a non-UTF-8 value is
+         [Err(NotUnicode(OsString))] with the raw bytes
+         preserved, an empty value is [Ok("")].  [var_os]
+         is the same lookup without the UTF-8 check. *)
+      match args with
+      | [ key ] ->
+          let (pre, key', _) = rw key in
+          ( pre,
+            expr ~span
+              (Call ("__sla_env_" ^ member, [ key' ])),
+            VOther
+              (if member = "var" then
+                 Generic_ty
+                   ( "Result",
+                     [ Prim Sa_types.Ptr;
+                       Enum_ty "__SlaVarError" ] )
+               else
+                 Generic_ty
+                   ("Option", [ Struct_ty "__SlaOsString" ])) )
+      | _ ->
+          err span
+            (Printf.sprintf
+               "std::env::%s takes one key argument in the \
+                slabob subset"
+               member))
+  | ( ("std::env" | "env"),
+      ("current_exe" | "current_dir" | "temp_dir" | "home_dir"
+       as member) )
+    when Sla_error.is_rattle_compat () -> (
+      (* shardE: [current_exe]/[current_dir] are
+         [io::Result<PathBuf>], [temp_dir] a plain
+         [PathBuf] (TMPDIR, else /tmp), [home_dir] an
+         [Option<PathBuf>] over [$HOME] only -- the
+         getpwuid fallback of the deprecated Rust
+         [home_dir] is not modelled, so an unset HOME is
+         [None] here where Rattle returns the passwd
+         entry (warned, not silent). *)
+      if member = "home_dir" then
+        Sla_error.warn span
+          "std::env::home_dir reads $HOME only in the \
+           slabob subset (no getpwuid fallback; unset \
+           HOME is None)";
+      match args with
+      | [] ->
+          ( [],
+            expr ~span
+              (Call ("__sla_env_" ^ member, [])),
+            VOther
+              (match member with
+               | "temp_dir" -> Struct_ty "__SlaPathBuf"
+               | "home_dir" ->
+                   Generic_ty
+                     ("Option", [ Struct_ty "__SlaPathBuf" ])
+               | _ ->
+                   Generic_ty
+                     ( "Result",
+                       [ Struct_ty "__SlaPathBuf";
+                         Struct_ty "__SlaIoError" ] )) )
+      | _ ->
+          err span
+            (Printf.sprintf
+               "std::env::%s takes no arguments" member))
+  | (("std::env::consts" | "env::consts"), member)
+    when Sla_error.is_rattle_compat () -> (
+      (* shardE: [std::env::consts::*] for the one hosted
+         target (linux/x86_64, as the sqrequest source
+         itself notes: this std only hosts linux).  An
+         unknown const is loud, never a guessed value. *)
+      let value =
+        match member with
+        | "OS" -> Some "linux"
+        | "FAMILY" -> Some "unix"
+        | "ARCH" -> Some "x86_64"
+        | "EXE_SUFFIX" | "EXE_EXTENSION" -> Some ""
+        | "DLL_PREFIX" -> Some "lib"
+        | "DLL_SUFFIX" -> Some ".so"
+        | "DLL_EXTENSION" -> Some "so"
+        | _ -> None
+      in
+      match (value, args) with
+      | Some v, [] ->
+          ([], expr ~span (String_lit v), VOther (Prim Sa_types.Ptr))
+      | Some _, _ ->
+          err span
+            (Printf.sprintf
+               "std::env::consts::%s is a constant, not a \
+                function"
+               member)
+      | None, _ ->
+          err span
+            (Printf.sprintf
+               "std::env::consts::%s is not modelled in the \
+                slabob subset (OS/FAMILY/ARCH/EXE_SUFFIX/\
+                EXE_EXTENSION/DLL_PREFIX/DLL_SUFFIX/\
+                DLL_EXTENSION are)"
+               member))
+  | (("std::env::VarError" | "env::VarError"), member)
+    when Sla_error.is_rattle_compat () -> (
+      (* shardE: [VarError] variant construction reads as
+         the generated [__SlaVarError] enum literal. *)
+      match (member, args) with
+      | "NotPresent", [] ->
+          ( [],
+            expr ~span
+              (Enum_lit ("__SlaVarError", "NotPresent", [])),
+            VOther (Enum_ty "__SlaVarError") )
+      | "NotUnicode", [ a ] ->
+          let (pre, a', _) = rw a in
+          ( pre,
+            expr ~span
+              (Enum_lit
+                 ("__SlaVarError", "NotUnicode", [ ("0", a') ])),
+            VOther (Enum_ty "__SlaVarError") )
+      | _ ->
+          err span
+            (Printf.sprintf
+               "std::env::VarError has no constructor '%s' \
+                in the slabob subset (NotPresent and \
+                NotUnicode(OsString) are the variants)"
+               member))
+  | ( ( "std::path::PathBuf" | "path::PathBuf" | "PathBuf"
+      | "std::ffi::OsString" | "ffi::OsString" | "OsString" ),
+      ("from" | "new" as member) )
+    when Sla_error.is_rattle_compat () -> (
+      (* shardE: [PathBuf::from(s)] / [OsString::from(s)]
+         copy the string bytes into the generated
+         byte-string struct.  [new] takes no argument in
+         Rust and yields the empty value. *)
+      let is_path =
+        match tname with
+        | "std::path::PathBuf" | "path::PathBuf" | "PathBuf" ->
+            true
+        | _ -> false
+      in
+      let helper =
+        if is_path then "__sla_path_buf_from"
+        else "__sla_os_string_from"
+      in
+      let ty =
+        Struct_ty
+          (if is_path then "__SlaPathBuf" else "__SlaOsString")
+      in
+      match (member, args) with
+      | "from", [ a ] ->
+          let (pre, a', _) = rw a in
+          (pre, expr ~span (Call (helper, [ a' ])), VOther ty)
+      | "new", [] ->
+          ( [],
+            expr ~span
+              (Call (helper, [ expr ~span (String_lit "") ])),
+            VOther ty )
+      | _ ->
+          err span
+            (Printf.sprintf
+               "%s::%s takes %s in the slabob subset" tname
+               member
+               (if member = "from" then "one string argument"
+                else "no arguments")))
   | (("std::thread" | "thread"), "available_parallelism")
     when Sla_error.is_rattle_compat () ->
       ( [],
@@ -4047,17 +5333,238 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
       ( [],
         expr ~span (Call ("__sla_instant_now", [])),
         VOther (Struct_ty "__SlaInstant") )
-  | ( ("std::time::Duration" | "time::Duration" | "Duration"),
-      ("from_millis" | "from_secs" | "from_micros" | "from_nanos") )
+  | ( ("std::time::SystemTime" | "time::SystemTime"
+      | "SystemTime"),
+      "now" )
+    when Sla_error.is_rattle_compat () ->
+      (* shardP: wall clock over [sa_time_unix_ns] (the
+         sqrequest [now_unix]/[gettimeofday] shape). *)
+      ( [],
+        expr ~span (Call ("__sla_system_time_now", [])),
+        VOther (Struct_ty "__SlaSystemTime") )
+  | ( ("std::time::SystemTime" | "time::SystemTime"
+      | "SystemTime"),
+      "default" )
+    when Sla_error.is_rattle_compat () -> (
+      (* Rust [SystemTime::default()] is [UNIX_EPOCH]. *)
+      match args with
+      | [] ->
+          ( [],
+            expr ~span
+              (Struct_lit
+                 ("__SlaSystemTime", [ ("ns", int_lit ~span 0) ], None)),
+            VOther (Struct_ty "__SlaSystemTime") )
+      | _ -> err span "SystemTime::default takes no arguments")
+  | (("std::time" | "time"), "UNIX_EPOCH")
     when Sla_error.is_rattle_compat () -> (
       match args with
-      | [ a ] ->
+      | [] ->
+          ( [],
+            expr ~span
+              (Struct_lit
+                 ("__SlaSystemTime", [ ("ns", int_lit ~span 0) ], None)),
+            VOther (Struct_ty "__SlaSystemTime") )
+      | _ ->
+          err span
+            "std::time::UNIX_EPOCH is a constant, not a function")
+  | ( ("std::time::Duration" | "time::Duration" | "Duration"),
+      ( "from_millis" | "from_secs" | "from_micros" | "from_nanos"
+      | "from_secs_f64" | "from_secs_f32" | "new" | "ZERO" | "MAX"
+      | "default" ) )
+    when Sla_error.is_rattle_compat () -> (
+      (* shardP: [new(secs, nanos)], the [ZERO]/[MAX] assoc
+         constants and [default()] join the from_* family.
+         [MAX] is the u64-ns representation ceiling (about
+         584 years), not Rust's secs+nanos pair maximum. *)
+      match (member, args) with
+      | ("ZERO" | "default"), [] ->
+          ( [],
+            expr ~span
+              (Struct_lit
+                 ("__SlaDuration", [ ("ns", int_lit ~span 0) ], None)),
+            VOther (Struct_ty "__SlaDuration") )
+      | "MAX", [] ->
+          ( [],
+            expr ~span
+              (Struct_lit
+                 ( "__SlaDuration",
+                   [ ( "ns",
+                       expr ~span
+                         (Int_lit
+                            ( "18446744073709551615",
+                              Some Sa_types.U64 )) ) ],
+                   None )),
+            VOther (Struct_ty "__SlaDuration") )
+      | ("ZERO" | "MAX" | "default"), _ ->
+          err span
+            (Printf.sprintf
+               "Duration::%s takes no arguments" member)
+      | "new", [ a; b ] ->
+          let (pre, a', _) = rw a in
+          let (pre2, b', _) = rw b in
+          ( pre @ pre2,
+            expr ~span
+              (Assoc_call ("__SlaDuration", "new", [ a'; b' ])),
+            VOther (Struct_ty "__SlaDuration") )
+      | "new", _ ->
+          err span "Duration::new takes (secs, nanos)"
+      | _, [ a ] ->
           let (pre, a', _) = rw a in
           ( pre,
             expr ~span
               (Assoc_call ("__SlaDuration", member, [ a' ])),
             VOther (Struct_ty "__SlaDuration") )
       | _ -> err span "Duration constructor takes one argument")
+  | ( ("std::net::Shutdown" | "net::Shutdown" | "Shutdown"),
+      (("Read" | "Write" | "Both") as variant) )
+    when Sla_error.is_rattle_compat () -> (
+      (* shardJ: [std::net::Shutdown::Both] is the generated
+         [__SlaNetShutdown] enum literal. *)
+      match args with
+      | [] ->
+          ( [],
+            expr ~span (Enum_lit ("__SlaNetShutdown", variant, [])),
+            VOther (Enum_ty "__SlaNetShutdown") )
+      | _ -> err span "Shutdown variants take no arguments")
+  | ( ("std::net::IpAddr" | "net::IpAddr" | "IpAddr"),
+      (("V4" | "V6") as variant) )
+    when Sla_error.is_rattle_compat () -> (
+      (* shardJ: [IpAddr::V4(ipv4)] wraps the modelled
+         [__SlaNetIpv4Addr] into the translator's
+         [__Rt2saIpAddr] value enum. *)
+      match args with
+      | [ a ] ->
+          let (pre, a', _) = rw a in
+          ( pre,
+            expr ~span
+              (Call
+                 ( (if variant = "V4" then "__sla_net_ip_from_v4"
+                    else "__sla_net_ip_from_v6"),
+                   [ a' ] )),
+            VOther (Enum_ty "__Rt2saIpAddr") )
+      | _ -> err span "IpAddr::V4/V6 take one argument")
+  | ( ( "std::net::TcpStream" | "net::TcpStream" | "TcpStream"
+      | "std::net::TcpListener" | "net::TcpListener"
+      | "TcpListener" | "std::net::UdpSocket" | "net::UdpSocket"
+      | "UdpSocket" | "std::net::SocketAddr" | "net::SocketAddr"
+      | "SocketAddr" | "std::net::Ipv4Addr" | "net::Ipv4Addr"
+      | "Ipv4Addr" | "std::net::Ipv6Addr" | "net::Ipv6Addr"
+      | "Ipv6Addr" ),
+      _ )
+    when Sla_error.is_rattle_compat () -> (
+      (* shardJ: associated constructors of the modelled
+         std::net types rewrite to the generated
+         [__SlaNet*] struct's impl.  [connect]/[bind] pick
+         the [SocketAddr] or [&str] arm by the argument's
+         rewritten type; other [ToSocketAddrs] shapes
+         (tuple, slice) stay loud. *)
+      let base =
+        match String.rindex_opt tname ':' with
+        | Some i ->
+            String.sub tname (i + 1) (String.length tname - i - 1)
+        | None -> tname
+      in
+      let gen = "__SlaNet" ^ base in
+      let result_ty =
+        Generic_ty
+          ("Result", [ Struct_ty gen; Struct_ty "__SlaIoError" ])
+      in
+      let rw_args () =
+        List.fold_left
+          (fun (pre, args', vtys) a ->
+             let (p, a', v) = rw a in
+             (pre @ p, args' @ [ a' ], vtys @ [ v ]))
+          ([], [], []) args
+      in
+      match (base, member) with
+      | ( ("TcpStream" | "TcpListener" | "UdpSocket"),
+          ("connect" | "bind") ) -> (
+          match args with
+          | [ a ] ->
+              let (pre, a', v) = rw a in
+              let m =
+                match v with
+                | VOther (Struct_ty "__SlaNetSocketAddr") -> member
+                | VOther (Prim Sa_types.Ptr)
+                | VScalar (Prim Sa_types.Ptr) ->
+                    member ^ "_str"
+                | _ ->
+                    err span
+                      (Printf.sprintf
+                         "%s::%s takes a SocketAddr or &str in \
+                          the slabob subset"
+                         base member)
+              in
+              ( pre,
+                expr ~span (Assoc_call (gen, m, [ a' ])),
+                VOther result_ty )
+          | _ ->
+              err span
+                (Printf.sprintf "%s::%s takes one argument" base
+                   member))
+      | "TcpStream", "connect_timeout" -> (
+          match args with
+          | [ a; d ] ->
+              let (pre, a', v) = rw a in
+              let (pre2, d', _) = rw d in
+              let m =
+                match v with
+                | VOther (Struct_ty "__SlaNetSocketAddr") ->
+                    "connect_timeout"
+                | VOther (Prim Sa_types.Ptr)
+                | VScalar (Prim Sa_types.Ptr) ->
+                    "connect_timeout_str"
+                | _ ->
+                    err span
+                      "TcpStream::connect_timeout takes a \
+                       SocketAddr or &str in the slabob subset"
+              in
+              ( pre @ pre2,
+                expr ~span (Assoc_call (gen, m, [ a'; d' ])),
+                VOther result_ty )
+          | _ ->
+              err span
+                "TcpStream::connect_timeout takes an address \
+                 and a Duration")
+      | ( ("TcpStream" | "TcpListener" | "UdpSocket"),
+          "from_raw_fd" ) -> (
+          match args with
+          | [ a ] ->
+              let (pre, a', _) = rw a in
+              ( pre,
+                expr ~span
+                  (Assoc_call (gen, "from_raw_fd", [ a' ])),
+                VOther (Struct_ty gen) )
+          | _ -> err span "from_raw_fd takes one argument")
+      | "SocketAddr", "new" -> (
+          match args with
+          | [ ip; port ] ->
+              let (pre, ip', _) = rw ip in
+              let (pre2, port', _) = rw port in
+              ( pre @ pre2,
+                expr ~span
+                  (Assoc_call (gen, "new", [ ip'; port' ])),
+                VOther (Struct_ty gen) )
+          | _ -> err span "SocketAddr::new takes an IpAddr and a port")
+      | ("Ipv4Addr" | "Ipv6Addr"), "new" ->
+          let (pre, args', _) = rw_args () in
+          ( pre,
+            expr ~span (Assoc_call (gen, "new", args')),
+            VOther (Struct_ty gen) )
+      | ("Ipv4Addr" | "Ipv6Addr"), ("LOCALHOST" | "UNSPECIFIED" | "BROADCAST") ->
+          let (pre, args', _) = rw_args () in
+          ( pre,
+            expr ~span
+              (Assoc_call
+                 ( gen,
+                   String.lowercase_ascii member,
+                   args' )),
+            VOther (Struct_ty gen) )
+      | _ ->
+          err span
+            (Printf.sprintf
+               "%s::%s is not modelled in the slabob subset"
+               base member))
   | (("std::mem" | "mem"), ("size_of" | "align_of"))
     when Sla_error.is_rattle_compat () -> (
       (* demo-95: mem::size_of::<T>() / align_of::<T>() for
@@ -4085,23 +5592,37 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
   | ( ("std::cmp::Ordering" | "cmp::Ordering" | "Ordering"),
       ("Less" | "Equal" | "Greater") )
     when Sla_error.is_rattle_compat () ->
-      (* demo-95: cmp::Ordering as an i64 tag (-1/0/1). *)
+      (* demo-95: cmp::Ordering as an i64 tag (-1/0/1).
+         shardP: [Less] must be a unary negation, not the
+         int literal "-1": mono/lower read that literal's
+         magnitude only, so [Ordering::Less] evaluated to
+         1 whenever the async transform ran (measured with
+         a Duration in the same program; without the
+         transform the lower assoc arm's Imm "-1" was
+         correct). *)
       ( [],
-        expr ~span
-          (Int_lit
-             ( (match member with
-                | "Less" -> "-1" | "Greater" -> "1" | _ -> "0"),
-               None )),
+        (match member with
+         | "Less" ->
+             expr ~span (Unary (Neg, int_lit ~span 1))
+         | "Greater" -> int_lit ~span 1
+         | _ -> int_lit ~span 0),
         VOther i64_ty )
   | (("std::path::Path" | "path::Path" | "Path"), "new")
-    when Sla_error.is_rattle_compat () -> (
-      (* demo-95: Path::new(s) is the string view itself. *)
+    when Sla_error.is_rattle_compat ()
+         && not (List.mem "Path" !declared_ty_names) -> (
+      (* shardO: [Path::new(s)] is the modelled
+         [__SlaPathBuf] byte string (was the bare string
+         view with Path methods unmodelled); the Path
+         method surface (exists/is_file/metadata/
+         canonicalize/join/parent/file_name/...) lives
+         on the generated struct. *)
       match args with
       | [ a ] ->
-          Sla_error.warn span
-            "Path::new is modelled as the underlying string              view; Path methods are not modelled (downgrade)";
-          let (pre, a', v) = rw a in
-          (pre, a', v)
+          let (pre, a') = rw_path a in
+          ( pre,
+            expr ~span
+              (Call ("__sla_path_buf_from_bytes", [ a' ])),
+            VOther (Struct_ty "__SlaPathBuf") )
       | _ -> err span "Path::new takes one argument")
   | (("std::thread" | "thread"), "sleep") when Sla_error.is_rattle_compat () -> (
       match args with
@@ -4446,10 +5967,16 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
                     expr ~span (Assoc_call ("Box", "new", [ a' ])),
                     VOther (Box_ty (ty_of_vty av)) )))
       | _ -> err span "Box::new takes one argument")
-  | (("Rc" | "Arc"), "new") -> (
+  | (("Rc" | "Arc" | "std::rc::Rc" | "std::sync::Arc"), "new") -> (
       match args with
       | [ a ] -> (
-          let kind = if tname = "Rc" then Rc else Arc in
+          (* rt2sa shardI: qualified spellings read as the bare
+             builtin, and the emitted Assoc_call is normalised
+             to the bare name mono/lowering already resolve. *)
+          let kind =
+            if tname = "Rc" || tname = "std::rc::Rc" then Rc else Arc
+          in
+          let tname = if kind = Rc then "Rc" else "Arc" in
           match (a.edesc, infer_ty ctx env a) with
           | Array_lit elems, Some (Generic_ty ("__SlaTuple", tys))
             when List.length elems = List.length tys ->
@@ -4510,7 +6037,31 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
             expr ~span (Assoc_call ("String", "new", [])),
             VScalar (Prim Sa_types.Ptr) )
       | _ -> err span "String::new takes no arguments")
-  | ("Mutex", "new") -> (
+  | ("Condvar", "new") ->
+      ctx.bt_condvar_used <- true;
+      if args <> [] then err span "Condvar::new takes no arguments";
+      ( [],
+        expr ~span
+          (Struct_lit ("__BtCondvar", [ ("gen", int_lit ~span 0) ], None)),
+        VCondvar )
+  | (("std::thread" | "thread"), "current")
+    when Sla_error.is_rattle_compat () ->
+      ctx.bt_thread_used <- true;
+      if args <> [] then
+        err span "thread::current takes no arguments";
+      ( [],
+        expr ~span
+          (Struct_lit
+             ( "__BtThread",
+               [ ( "id",
+                   expr ~span
+                     (Cast
+                        ( expr ~span
+                            (Call ("sa_thread_current_id", [])),
+                          i64_ty )) ) ],
+               None )),
+        VOther (Struct_ty "__BtThread") )
+  | (("Mutex" | "std::sync::Mutex"), "new") -> (
       match args with
       | [ a ] ->
           (* slabob r7e: Mutex<T> for non-scalar T.  The
@@ -4527,6 +6078,8 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
             | VScalar ty -> ty
             | VOther ty when ty <> i64_ty -> ty
             | VMutex e -> Generic_ty ("Mutex", [ e ])
+            | VJoin -> i64_ty
+            | VCondvar -> Struct_ty "__BtCondvar"
             | VChan e -> Generic_ty ("Chan", [ e ])
             | VDyn t -> Struct_ty ("__BtDyn_" ^ t)
             | _ ->
@@ -4653,6 +6206,15 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
                           field_err
                             "an empty Vec/None carries no \
                              element type")
+                  | Some_ctor { edesc = Ident n; _ }
+                    when (match lookup env n with
+                          | Some b -> b.bvty = VJoin
+                          | None -> false) ->
+                      (* shardL: [Some(worker)] JoinHandle field
+                         of a Mutex tuple state: the handle is
+                         the bare i64. *)
+                      let (pre, e', _) = rw e in
+                      (pre, e', Generic_ty ("Option", [ i64_ty ]))
                   | Some_ctor _ | Ok_ctor _ | Err_ctor _
                     when infer_ty ctx env e = None -> (
                       match hint with
@@ -4818,16 +6380,23 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
                    None )),
             VMutex elem )
       | _ -> err span "Mutex::new takes one argument")
-  | ("thread", "spawn")
+  | (("thread" | "std::thread"), "spawn")
     when (match args with
           | [ { edesc = Borrow { edesc = Closure _; _ }; _ } ] -> true
+          (* shardL: rattle-compat [std::thread::spawn(move ||
+             ...)] is a real OS thread, not the lower serial
+             model (which stays for native [thread::spawn(||)]
+             without the move marker). *)
+          | [ { edesc = Closure _; _ } ]
+            when Sla_error.is_rattle_compat () ->
+              true
           | _ -> false) -> (
       match args with
       | [ clo ] ->
           let (cparams, cbody) =
             match clo.edesc with
-            | Closure (ps, body) -> (ps, body)
-            | Borrow { edesc = Closure (ps, body); _ } -> (ps, body)
+            | Closure (ps, _cret, body) -> (ps, body)
+            | Borrow { edesc = Closure (ps, _cret, body); _ } -> (ps, body)
             | _ ->
                 err span
                   "thread::spawn takes a move closure \
@@ -4835,41 +6404,100 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
           in
           if cparams <> [] then
             err span "thread::spawn closure takes no parameters";
-          (* Captures: idents in the body bound in [env]. *)
+          (* Captures: idents in the body bound in [env].
+             shardL: walk every expr/stmt shape (block bodies,
+             match arms, nested closures, apply callees); the
+             old walker only saw tails, so a compat block body
+             captured nothing and its captures were undefined
+             in the entry fn.  Names declared inside the body
+             that shadow an outer binding are still captured
+             (pre-existing boundary). *)
           let rec idents (e : expr) acc =
             match e.edesc with
             | Ident n -> if List.mem n acc then acc else n :: acc
-            | Call (_, es) | Apply (_, es) ->
+            | Call (_, es) | Assoc_call (_, _, es)
+            | Generic_call (_, _, es) ->
                 List.fold_left (fun a x -> idents x a) acc es
+            | Apply (f, es) ->
+                List.fold_left (fun a x -> idents x a) (idents f acc) es
             | Method_call (r, _, es) ->
                 List.fold_left (fun a x -> idents x a) (idents r acc) es
-            | Assoc_call (_, _, es) ->
-                List.fold_left (fun a x -> idents x a) acc es
             | Binary (_, a, b) -> idents b (idents a acc)
             | Unary (_, a) | Cast (a, _) | Ref a | Ref_mut a | Borrow a
             | Deref a | Try a | Await a | Some_ctor a | Ok_ctor a
-            | Err_ctor a -> idents a acc
+            | Err_ctor a | Array_repeat (a, _) -> idents a acc
             | Field (a, _) -> idents a acc
             | Index (a, i) -> idents i (idents a acc)
-            | Struct_lit (_, fs, u) ->
+            | Struct_lit (_, fs, u) | Generic_struct_lit (_, _, fs, u) ->
                 let acc =
                   List.fold_left (fun a (_, x) -> idents x a) acc fs
                 in
                 (match u with Some u -> idents u acc | None -> acc)
+            | Enum_lit (_, _, fs) | Generic_enum_lit (_, _, _, fs) ->
+                List.fold_left (fun a (_, x) -> idents x a) acc fs
             | Array_lit es ->
                 List.fold_left (fun a x -> idents x a) acc es
             | If_expr (c, t, el) ->
-                let acc = idents c acc in
-                let acc =
-                  match t.tail with Some x -> idents x acc | None -> acc
-                in
+                let acc = idents_block t (idents c acc) in
                 (match el with
-                 | Some b -> (
-                     match b.tail with
-                     | Some x -> idents x acc
-                     | None -> acc)
+                 | Some b -> idents_block b acc
                  | None -> acc)
-            | _ -> acc
+            | Match_expr (s, arms) ->
+                List.fold_left
+                  (fun a (arm : match_arm) ->
+                     let a =
+                       match arm.guard with
+                       | Some g -> idents g a
+                       | None -> a
+                     in
+                     idents_block arm.body a)
+                  (idents s acc) arms
+            | Switch_expr (s, cases) ->
+                List.fold_left
+                  (fun a c -> idents_block c.sbody a)
+                  (idents s acc) cases
+            | Closure (_, _cret, body) -> idents body acc
+            | Opt_chain (r, _, template) ->
+                idents template (idents r acc)
+            | Nullish (a, b) -> idents b (idents a acc)
+            | Unsafe_expr b -> idents_block b acc
+            | Go_spawn (_, call) -> idents call acc
+            | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _
+            | None_ctor ->
+                acc
+          and idents_block (b : block) acc =
+            let acc =
+              List.fold_left (fun a s -> idents_stmt s a) acc b.stmts
+            in
+            match b.tail with Some t -> idents t acc | None -> acc
+          and idents_stmt (s : stmt) acc =
+            match s.sdesc with
+            | Let (_, _, e) | Let_const (_, _, e) | Expr_stmt e
+            | Defer e ->
+                idents e acc
+            | Place_assign (p, _, v) -> idents v (idents p acc)
+            | Nullish_assign (p, v) -> idents v (idents p acc)
+            | Return (Some e) -> idents e acc
+            | Block_stmt b | Arena_block b -> idents_block b acc
+            | While (c, b) -> idents_block b (idents c acc)
+            | For (_, lo, hi, b) ->
+                idents_block b (idents hi (idents lo acc))
+            | For_keys (_, recv, b) -> idents_block b (idents recv acc)
+            | Select_stmt arms ->
+                List.fold_left
+                  (fun a (arm : select_arm) ->
+                     let a =
+                       match arm.skind with
+                       | Sel_recv (ch, _) -> idents ch a
+                       | Sel_send (ch, v) -> idents v (idents ch a)
+                       | Sel_timeout ns -> idents ns a
+                       | Sel_default -> a
+                     in
+                     idents_block arm.selbody a)
+                  acc arms
+            | Return None | Break | Continue | Handle_fails _
+            | Using_stmt _ ->
+                acc
           in
           let caps =
             List.filter_map
@@ -4895,8 +6523,44 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
           let entry_env =
             List.map (fun b -> { b with bloc = LPlain }) caps
           in
-          let (body_pre, body', _) =
+          let (body_pre, body', body_vty) =
             rw_expr ctx Sync entry_env ~allow_await:false cbody
+          in
+          (* shardL: an integer closure result rides the join
+             handle back ([h.join()] is that i64); a unit/other
+             result joins as 0. *)
+          let body_tail_ty =
+            let tail =
+              match cbody.edesc with
+              | If_expr (_, t, None) -> t.tail
+              | Unsafe_expr b -> b.tail
+              | _ -> Some cbody
+            in
+            match tail with
+            | Some te -> infer_ty ctx entry_env te
+            | None -> None
+          in
+          let (body_stmts, entry_tail) =
+            match (body_vty, body_tail_ty) with
+            | ( VScalar
+                  (Prim
+                     ( Sa_types.I8 | Sa_types.I16 | Sa_types.I32
+                     | Sa_types.I64 | Sa_types.U8 | Sa_types.U16
+                     | Sa_types.U32 | Sa_types.U64 | Sa_types.I1 )),
+                _ )
+            | ( _,
+                Some
+                  (Prim
+                     ( Sa_types.I8 | Sa_types.I16 | Sa_types.I32
+                     | Sa_types.I64 | Sa_types.U8 | Sa_types.U16
+                     | Sa_types.U32 | Sa_types.U64 | Sa_types.I1 )) ) ->
+                ( [ stmt ~span
+                      (Let
+                         ( "__bt_result",
+                           Some i64_ty,
+                           expr ~span (Cast (body', i64_ty)) )) ],
+                  ident ~span "__bt_result" )
+            | _ -> ([ stmt ~span (Expr_stmt body') ], int_lit ~span 0)
           in
           let entry_stmts =
             [ stmt ~span
@@ -4918,8 +6582,7 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
                                (ident ~span "__bt_packed",
                                 "cap_" ^ b.bname)) )))
                 caps
-            @ body_pre
-            @ [ stmt ~span (Expr_stmt body') ]
+            @ body_pre @ body_stmts
           in
           ctx.bt_decls <-
             Func
@@ -4929,8 +6592,7 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
                       pborrow = false; pref = false; pmut = false; pstr = false } ];
                 ret_ty = i64_ty; ret_borrow_origin = None;
                 body =
-                  { stmts = entry_stmts;
-                    tail = Some (int_lit ~span 0) };
+                  { stmts = entry_stmts; tail = Some entry_tail };
                 is_extern = false; is_proto = false;
                 is_variadic = false; va_name = None; fcaps = None;
                 ffails = None; is_async = false; fpub = false; fno_mangle = false; fspan = span }
@@ -5590,9 +7252,102 @@ and rw_block ctx mode env (b : block) : block =
                 into a binding; run it as a statement, then
                 unlock.  This is the guard-block shape
                 [{ let g = m.lock(); if c { return; } }]. *)
-             (match t'.edesc with
-              | If_expr (_, _, None) -> true
-              | _ -> tv = VScalar (Prim Sa_types.Void))
+             (let rec void_block (b : block) =
+                match b.tail with
+                | None -> true
+                | Some x -> void_expr x
+              and void_expr (x : expr) =
+                match x.edesc with
+                | If_expr (_, then_b, None) -> void_block then_b
+                | If_expr (_, then_b, Some else_b) ->
+                    void_block then_b && void_block else_b
+                | Match_expr (_, arms) ->
+                    List.for_all
+                      (fun (a : match_arm) -> void_block a.body)
+                      arms
+                | Switch_expr (_, cases) ->
+                    List.for_all
+                      (fun c -> void_block c.sbody)
+                      cases
+                | Unsafe_expr b -> void_block b
+                | Call (("panic" | "abort"), _) -> true
+                | Call (name, _) -> (
+                    match Hashtbl.find_opt ctx.fns name with
+                    | Some { sync_ret = VScalar (Prim Sa_types.Void); _ } ->
+                        true
+                    | _ -> false)
+                | Method_call (recv, mname, _) ->
+                    List.mem mname
+                      [ "push"; "insert"; "extend"; "clear";
+                        "truncate"; "sort"; "sort_by";
+                        "sort_unstable"; "sort_unstable_by";
+                        "retain"; "fill"; "swap"; "reverse";
+                        "dedup"; "send"; "close"; "destroy" ]
+                    || (let infos =
+                          Hashtbl.fold
+                            (fun (_, m) info acc ->
+                               if m = mname then info :: acc
+                               else acc)
+                            ctx.methods []
+                        in
+                        infos <> []
+                        && List.for_all
+                             (fun info ->
+                                info.sync_ret
+                                = VScalar (Prim Sa_types.Void))
+                             infos)
+                    || (match infer_ty ctx env' recv with
+                        | Some ty ->
+                            let rec tname_of = function
+                              | Struct_ty n | Enum_ty n -> Some n
+                              | Ref_ty t | Mut_ref_ty t
+                              | Box_ty t | Rc_ty (_, t)
+                              | Refcell_ty t -> tname_of t
+                              | Generic_ty (n, _) -> Some n
+                              | _ -> None
+                            in
+                            (match tname_of ty with
+                             | Some tname ->
+                                 let void_info info =
+                                   info.sync_ret
+                                   = VScalar (Prim Sa_types.Void)
+                                 in
+                                 (match
+                                    Hashtbl.find_opt ctx.methods
+                                      (tname, mname)
+                                  with
+                                  | Some info -> void_info info
+                                  | None ->
+                                      Hashtbl.fold
+                                        (fun (tt, m) info acc ->
+                                           acc
+                                           || (tt = tname
+                                               && String.length m
+                                                  > String.length
+                                                      mname
+                                                    + 1
+                                               && String.sub m
+                                                    (String.length m
+                                                     - String.length
+                                                         mname
+                                                     - 1)
+                                                    (String.length
+                                                       mname
+                                                     + 1)
+                                                  = "_" ^ mname
+                                               && void_info info))
+                                        ctx.methods false)
+                             | None -> false)
+                        | None -> false)
+                | _ -> false
+              in
+              (* rt2sa bob-next: an if/match whose branches
+                 are all void is void too, even when the
+                 light typing classified it i64 (bob render
+                 guard blocks ending in a void if/match). *)
+              tv = VScalar (Prim Sa_types.Void)
+              || void_expr t'
+              || infer_ty ctx env' t = Some (Prim Sa_types.Void))
            then
              { stmts =
                  stmts @ pre @ [ stmt (Expr_stmt t') ] @ unlocks;
@@ -5707,8 +7462,20 @@ and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
                      | Rc_ty (_, t) | Box_ty t | Vec_ty t | Ref_ty t
                      | Mut_ref_ty t | Slice_ty t | Array_ty (t, _) ->
                          find_mutex t
-                     | Generic_ty (_, args) ->
-                         List.find_map find_mutex args
+                     | Struct_ty n | Enum_ty n -> (
+                         (* rt2sa cluster8: an alias annotation
+                            ([let all: Files = Mutex::new(..)])
+                            carries the element through the
+                            alias expansion, like the explicit
+                            [Mutex<(..)>] spelling. *)
+                         match expand_alias_ty n [] with
+                         | Some rhs -> find_mutex rhs
+                         | None -> None)
+                     | Generic_ty (n, args) -> (
+                         match expand_alias_ty n args with
+                         | Some rhs -> find_mutex rhs
+                         | None ->
+                             List.find_map find_mutex args)
                      | _ -> None
                    in
                    let saved_hint = ctx.bt_mutex_hint in
@@ -6282,6 +8049,33 @@ and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
                   (Place_assign (ident ~span pname, None, fr'))
                 :: List.rev_append pre acc)
                rest
+         | Expr_stmt
+             { edesc = Call ("drop", [ { edesc = Ident gname; _ } ]); _ }
+           when (match lookup env gname with
+                 | Some b ->
+                     (match b.bvty with VGuard _ -> true | _ -> false)
+                     && b.bloc = LPlain
+                 | None -> false) ->
+             (* shardL: explicit [drop(guard)] unlocks here and
+                cancels the block-exit unlock duty. *)
+             let env' =
+               List.map
+                 (fun b ->
+                    if b.bname = gname then { b with bloc = LGuardAlias }
+                    else b)
+                 env
+             in
+             go env'
+               (stmt ~span
+                  (Expr_stmt
+                     (expr ~span
+                        (Call
+                           ( "sa_sync_mutex_unlock",
+                             [ expr ~span
+                                 (Field (ident ~span gname, "handle")) ]
+                           ))))
+                :: acc)
+               rest
          | Expr_stmt e ->
              let (pre, e', _) = rw_expr ctx mode env ~allow_await e in
              go env
@@ -6402,6 +8196,32 @@ and rw_field ctx mode env ~allow_await span a fname =
             match List.assoc_opt fname fields with
             | Some ty -> vty_of_ty ty
             | None -> VOther i64_ty)
+        | None -> VOther i64_ty)
+    (* shardL: field of an Arc/& struct or tuple
+       ([queue.1] Condvar, [self.inner] Arc<Mutex<T>>,
+       [entry.close_fn] Mutex) classifies by the declared
+       field type, not the i64 placeholder. *)
+    | ( VOther
+          ( Rc_ty (_, Struct_ty tname)
+          | Ref_ty (Struct_ty tname)
+          | Mut_ref_ty (Struct_ty tname) ),
+        _ ) -> (
+        let fields =
+          match Hashtbl.find_opt ctx.structs tname with
+          | Some fields -> Some fields
+          | None -> List.assoc_opt tname !pair_structs
+        in
+        match fields with
+        | Some fields -> (
+            match List.assoc_opt fname fields with
+            | Some ty -> vty_of_ty ty
+            | None -> VOther i64_ty)
+        | None -> VOther i64_ty)
+    | (VOther (Rc_ty (_, Generic_ty ("__SlaTuple", tys))), fname)
+      when String.length fname > 0
+           && String.for_all (fun c -> c >= '0' && c <= '9') fname -> (
+        match List.nth_opt tys (int_of_string fname) with
+        | Some ty -> vty_of_ty ty
         | None -> VOther i64_ty)
     | _ -> VOther i64_ty
   in
@@ -6662,7 +8482,7 @@ let idents_of_stmts stmts =
         (match update with Some u -> go_e u | None -> ())
     | Generic_enum_lit (_, _, _, fields) ->
         List.iter (fun (_, fe) -> go_e fe) fields
-    | Closure (_, body) -> go_e body
+    | Closure (_, _cret, body) -> go_e body
     | Opt_chain (recv, _, template) -> go_e recv; go_e template
     | Go_spawn (_, call) -> go_e call
     | Nullish (a, b) -> go_e a; go_e b
@@ -7635,17 +9455,28 @@ let runtime_helpers async_kinds =
    and errors carry the raw errno from [sa_last_errno]
    plus the [ErrorKind] discriminant (0 code = a library
    error with no OS number, e.g. WriteZero/InvalidInput).
-   Builder methods return [Self] by value: the Rust
-   [&mut Self] return is frozen in SLA, and bob only uses
-   the chained form, which reads identically.  A discarded
-   builder statement ([opts.read(true);]) does not mutate
-   [opts] here (known downgrade; bob has no such site). *)
+   Builder methods return [Self] by value over a shared
+   [Rc] inner (shardO): the Rust [&mut Self] return is
+   frozen in SLA, and both the chained form and the
+   statement form ([opts.read(true);]) mutate the shared
+   inner, so both read as Rust; [clone] copies it. *)
 let io_ty_name name =
   (String.length name > 7 && String.sub name 0 7 = "__SlaIo")
+  || (String.length name > 7 && String.sub name 0 7 = "__SlaFs")
+  || (String.length name > 8 && String.sub name 0 8 = "__SlaNet")
   || List.mem name
-       [ "__SlaInstant"; "__SlaDuration"; "__SlaNonZeroUsize";
+       [ "__SlaInstant"; "__SlaDuration"; "__SlaSystemTime";
+         "__SlaSystemTimeError"; "__SlaNonZeroUsize";
          "__SlaUtf8Error"; "__SlaTryFromSliceError";
-         "__SlaTryFromIntError"; "__SlaInfallible" ]
+         "__SlaTryFromIntError"; "__SlaInfallible";
+         (* shardE: std::env modelled types *)
+         "__SlaVarError"; "__SlaOsString"; "__SlaPathBuf";
+         "__SlaCowStr"; "__SlaSystemTime";
+         "__SlaSystemTimeError";
+         (* shardJ: std::net::IpAddr is the translator's
+            value enum; the io runtime carries its methods
+            and (when absent) its declaration. *)
+         "__Rt2saIpAddr" ]
 
 (* The modelled-std runtime is spliced in when the program
    uses that surface.  The io/fs surface is rattle-only, but
@@ -7676,10 +9507,44 @@ let program_uses_io (prog : program) =
             | "std::fs" | "fs"
             | "std::thread" | "thread" | "std::time::Instant"
             | "time::Instant" | "Instant" | "std::time::Duration"
-            | "time::Duration" | "Duration" | "std::process"
+            | "time::Duration" | "Duration"
+            (* shardP: std::time wall-clock surface;
+               [std::time::UNIX_EPOCH] arrives as the assoc
+               form below, bare [UNIX_EPOCH] as an Ident. *)
+            | "std::time::SystemTime" | "time::SystemTime"
+            | "SystemTime" | "std::time" | "time"
+            | "std::process"
             | "process" | "std::env" | "env" | "std::str" | "str"
+            (* shardE: std::env modelled surface *)
+            | "std::env::VarError" | "env::VarError"
+            | "std::path::PathBuf" | "path::PathBuf" | "PathBuf"
+            | "std::ffi::OsString" | "ffi::OsString" | "OsString"
             | "std::os::linux" | "os::linux" | "linux"
-            | "std::os" | "os" ),
+            | "std::os" | "os"
+            (* shardJ: std::net modelled surface *)
+            | "std::net::TcpStream" | "net::TcpStream"
+            | "TcpStream" | "std::net::TcpListener"
+            | "net::TcpListener" | "TcpListener"
+            | "std::net::UdpSocket" | "net::UdpSocket"
+            | "UdpSocket" | "std::net::SocketAddr"
+            | "net::SocketAddr" | "SocketAddr"
+            | "std::net::IpAddr" | "net::IpAddr" | "IpAddr"
+            | "std::net::Ipv4Addr" | "net::Ipv4Addr"
+            | "Ipv4Addr" | "std::net::Ipv6Addr"
+            | "net::Ipv6Addr" | "Ipv6Addr"
+            | "std::net::Shutdown" | "net::Shutdown"
+            | "Shutdown" | "std::net" | "net"
+            (* shardO: std::fs modelled surface (bare
+               [use]d names included) *)
+            | "File" | "OpenOptions" | "Metadata"
+            | "FileType" | "Permissions" | "ReadDir"
+            | "DirEntry" | "std::fs::Metadata"
+            | "fs::Metadata" | "std::io::SeekFrom"
+            | "io::SeekFrom" | "SeekFrom"
+            | "std::io::Seek" | "io::Seek" | "Seek"
+            | "std::path::Path"
+            | "path::Path" | "Path"
+            | "std::os::unix::fs" | "os::unix::fs" ),
             _,
             _ ) ->
           rattle
@@ -7742,17 +9607,19 @@ let program_uses_io (prog : program) =
       | Switch_expr (s, cases) ->
           expr_uses s
           || List.exists (fun c -> block_uses c.sbody) cases
-      | Closure (ps, body) ->
+      | Closure (ps, _cret, body) ->
           List.exists
             (fun p ->
                Option.fold ~none:false ~some:ty_uses p.cpty)
             ps
+          || Option.fold ~none:false ~some:ty_uses _cret
           || expr_uses body
       | Opt_chain (recv, _, template) ->
           expr_uses recv || expr_uses template
       | Nullish (a, b) -> expr_uses a || expr_uses b
       | Unsafe_expr b -> block_uses b
       | Go_spawn (_, call) -> expr_uses call
+      | Ident "UNIX_EPOCH" -> rattle
       | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _
       | Ident _ | None_ctor ->
           false
@@ -7818,6 +9685,11 @@ let uses_async_surface_inner (prog : program) =
     | Future_ty _ | Task_ty _ -> true
     | Struct_ty name when is_dyn_struct (Struct_ty name) -> true
     | Generic_ty ("Mutex", _) -> true
+    | Generic_ty
+        (("Condvar" | "std::sync::Condvar" | "JoinHandle"
+         | "std::thread::JoinHandle"), _) ->
+        true
+    | Struct_ty ("Condvar" | "std::sync::Condvar") -> true
     | Generic_ty ("Chan", _) -> true
     | Generic_ty ("__SlaTuple", _) -> true
     (* slabob P0-C: element-position fixed arrays rewrite to
@@ -7849,7 +9721,12 @@ let uses_async_surface_inner (prog : program) =
           | "done_signal" | "is_done" | "sa_task_trap_info" ),
           _ ) ->
         true
-    | Assoc_call (("thread" | "Duration" | "Mutex" | "Instant"), _, args) ->
+    | Assoc_call
+        ( ("thread" | "std::thread" | "Duration" | "Mutex"
+          | "std::sync::Mutex" | "Condvar" | "std::sync::Condvar"
+          | "Instant"),
+          _,
+          args ) ->
         ignore args; true
     | Call
         ( ( "delay_ms" | "thread_sleep" | "stack_alloc" | "PIN_MUT_NEW"
@@ -7888,13 +9765,14 @@ let uses_async_surface_inner (prog : program) =
     | Switch_expr (s, cases) ->
         expr_uses s
         || List.exists (fun c -> block_uses c.sbody) cases
+    | Generic_call (("None" | "Some" | "Ok" | "Err"), _, _) -> true
     | Generic_call (_, _, args) -> List.exists expr_uses args
     | Generic_struct_lit (_, _, fields, update) ->
         List.exists (fun (_, fe) -> expr_uses fe) fields
         || (match update with Some u -> expr_uses u | None -> false)
     | Generic_enum_lit (_, _, _, fields) ->
         List.exists (fun (_, fe) -> expr_uses fe) fields
-    | Closure (_, body) -> expr_uses body
+    | Closure (_, _cret, body) -> expr_uses body
     | Opt_chain (recv, _, template) ->
         expr_uses recv || expr_uses template
     | Nullish (a, b) -> expr_uses a || expr_uses b
@@ -8040,11 +9918,12 @@ let bt_generic_async (prog : program) : program =
                 List.map
                   (fun c -> { c with sbody = subst_block subst c.sbody })
                   cases )
-        | Closure (ps, body) ->
+        | Closure (ps, _cret, body) ->
             Closure
               ( List.map
                   (fun p -> { p with cpty = Option.map (subst_ty subst) p.cpty })
                   ps,
+                Option.map (subst_ty subst) _cret,
                 go body )
         | Apply (f, args) -> Apply (go f, List.map go args)
         | Some_ctor a -> Some_ctor (go a)
@@ -8196,7 +10075,7 @@ let bt_generic_async (prog : program) : program =
                 List.map
                   (fun c -> { c with sbody = rw_block_calls env c.sbody })
                   cases )
-        | Closure (ps, body) -> Closure (ps, go body)
+        | Closure (ps, _cret, body) -> Closure (ps, _cret, go body)
         | Apply (f, args) -> Apply (go f, List.map go args)
         | Some_ctor a -> Some_ctor (go a)
         | Ok_ctor a -> Ok_ctor (go a)
@@ -8652,13 +10531,60 @@ enum __SlaIoErrorKind {
     NotSeekable, QuotaExceeded, FileTooLarge, ResourceBusy,
     ExecutableFileBusy, Deadlock, CrossesDevices, TooManyLinks,
     InvalidFilename, ArgumentListTooLong, Interrupted,
-    Unsupported, UnexpectedEof, OutOfMemory, Other
+    Unsupported, UnexpectedEof, OutOfMemory, Other,
+    Uncategorized
 }
-struct __SlaIoFile { fd: i64 }
+// shardO: [File] wraps its fd in an [Rc] payload so SLA
+// copy semantics share ownership and the last drop closes
+// the fd (release hook in sla_lower, like the net
+// handles); [into_raw_fd] disarms by storing -1.
+// [OpenOptions] likewise: builder methods mutate the
+// shared inner and return [self], so both the chained
+// form and the Rust statement form ([opts.read(true);])
+// take effect; [clone] copies the inner.
+struct __SlaIoFileFd { fd: i64 }
+struct __SlaIoFile { inner: Rc<__SlaIoFileFd> }
 struct __SlaIoStdin { fd: i64 }
 struct __SlaIoStdout { fd: i64 }
 struct __SlaIoStderr { fd: i64 }
-struct __SlaIoOpenOptions { flags: u32, custom: u32, mode: u32 }
+struct __SlaIoOpenOptionsInner {
+    flags: u32, custom: u32, mode: u32
+}
+struct __SlaIoOpenOptions {
+    inner: Rc<__SlaIoOpenOptionsInner>
+}
+enum __SlaIoSeekFrom {
+    Start(u64), End(i64), Current(i64)
+}
+impl __SlaIoSeekFrom {
+    fn debug(self) -> String {
+        match self {
+            __SlaIoSeekFrom::Start(n) => {
+                let out: Vec<u8> = Vec::new();
+                __sla_push_bytes(&mut out, "Start(".as_bytes());
+                __sla_fs_push_u64(&mut out, n);
+                out.push(41);
+                return __sla_str_from_bytes(&out);
+            },
+            __SlaIoSeekFrom::End(n) => {
+                let out: Vec<u8> = Vec::new();
+                __sla_push_bytes(&mut out, "End(".as_bytes());
+                __sla_fs_push_i64(&mut out, n);
+                out.push(41);
+                return __sla_str_from_bytes(&out);
+            },
+            __SlaIoSeekFrom::Current(n) => {
+                let out: Vec<u8> = Vec::new();
+                __sla_push_bytes(
+                    &mut out, "Current(".as_bytes());
+                __sla_fs_push_i64(&mut out, n);
+                out.push(41);
+                return __sla_str_from_bytes(&out);
+            },
+        };
+        return "Start(0)";
+    }
+}
 
 fn __sla_io_kind_of(code: i32) -> i32 {
     match code {
@@ -8669,7 +10595,7 @@ fn __sla_io_kind_of(code: i32) -> i32 {
         116 => 19, 22 => 20, 110 => 22, 28 => 24, 29 => 25,
         122 => 26, 27 => 27, 16 => 28, 26 => 29, 35 => 30,
         18 => 31, 31 => 32, 36 => 33, 7 => 34, 4 => 35,
-        95 => 36, 12 => 38, _ => 39,
+        95 => 36, 12 => 38, _ => 40,
     }
 }
 
@@ -8747,6 +10673,79 @@ fn __sla_io_stderr() -> __SlaIoStderr {
 }
 
 impl __SlaIoError {
+    fn debug(self) -> String {
+        // shardE: [{:?}] on an io error (e.g. the Err arm
+        // of env::current_dir).  Shape follows Rust
+        // [Os { code, kind, message }] minus the OS
+        // message text, which this runtime does not carry.
+        let kind_name = match self.kind {
+            0 => "NotFound",
+            1 => "PermissionDenied",
+            2 => "ConnectionRefused",
+            3 => "ConnectionReset",
+            4 => "HostUnreachable",
+            5 => "NetworkUnreachable",
+            6 => "ConnectionAborted",
+            7 => "NotConnected",
+            8 => "AddrInUse",
+            9 => "AddrNotAvailable",
+            10 => "NetworkDown",
+            11 => "BrokenPipe",
+            12 => "AlreadyExists",
+            13 => "WouldBlock",
+            14 => "NotADirectory",
+            15 => "IsADirectory",
+            16 => "DirectoryNotEmpty",
+            17 => "ReadOnlyFilesystem",
+            18 => "FilesystemLoop",
+            19 => "StaleNetworkFileHandle",
+            20 => "InvalidInput",
+            21 => "InvalidData",
+            22 => "TimedOut",
+            23 => "WriteZero",
+            24 => "StorageFull",
+            25 => "NotSeekable",
+            26 => "QuotaExceeded",
+            27 => "FileTooLarge",
+            28 => "ResourceBusy",
+            29 => "ExecutableFileBusy",
+            30 => "Deadlock",
+            31 => "CrossesDevices",
+            32 => "TooManyLinks",
+            33 => "InvalidFilename",
+            34 => "ArgumentListTooLong",
+            35 => "Interrupted",
+            36 => "Unsupported",
+            37 => "UnexpectedEof",
+            38 => "OutOfMemory",
+            39 => "Other",
+            _ => "Uncategorized",
+        };
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(&mut out, "Os { code: ".as_bytes());
+        let code = self.code as i64;
+        if code < 0 {
+            out.push(45);
+            code = 0 - code;
+        };
+        let digits: Vec<u8> = Vec::new();
+        if code == 0 {
+            digits.push(48);
+        };
+        while code > 0 {
+            digits.push((48 + (code % 10)) as u8);
+            code = code / 10;
+        }
+        let di = digits.len() as i64 - 1;
+        while di >= 0 {
+            out.push(digits[di as usize]);
+            di = di - 1;
+        }
+        __sla_push_bytes(&mut out, ", kind: ".as_bytes());
+        __sla_push_bytes(&mut out, kind_name.as_bytes());
+        __sla_push_bytes(&mut out, " }".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
     fn raw_os_error(self) -> Option<i32> {
         if self.code == 0 { return None; };
         return Some(self.code);
@@ -8792,29 +10791,400 @@ impl __SlaIoError {
             36 => __SlaIoErrorKind::Unsupported,
             37 => __SlaIoErrorKind::UnexpectedEof,
             38 => __SlaIoErrorKind::OutOfMemory,
-            _ => __SlaIoErrorKind::Other,
+            39 => __SlaIoErrorKind::Other,
+            _ => __SlaIoErrorKind::Uncategorized,
         }
     }
 }
 
+impl __SlaIoErrorKind {
+    fn debug(self) -> String {
+        match self {
+            __SlaIoErrorKind::NotFound => { return "NotFound".to_string(); },
+            __SlaIoErrorKind::PermissionDenied => { return "PermissionDenied".to_string(); },
+            __SlaIoErrorKind::ConnectionRefused => { return "ConnectionRefused".to_string(); },
+            __SlaIoErrorKind::ConnectionReset => { return "ConnectionReset".to_string(); },
+            __SlaIoErrorKind::HostUnreachable => { return "HostUnreachable".to_string(); },
+            __SlaIoErrorKind::NetworkUnreachable => { return "NetworkUnreachable".to_string(); },
+            __SlaIoErrorKind::ConnectionAborted => { return "ConnectionAborted".to_string(); },
+            __SlaIoErrorKind::NotConnected => { return "NotConnected".to_string(); },
+            __SlaIoErrorKind::AddrInUse => { return "AddrInUse".to_string(); },
+            __SlaIoErrorKind::AddrNotAvailable => { return "AddrNotAvailable".to_string(); },
+            __SlaIoErrorKind::NetworkDown => { return "NetworkDown".to_string(); },
+            __SlaIoErrorKind::BrokenPipe => { return "BrokenPipe".to_string(); },
+            __SlaIoErrorKind::AlreadyExists => { return "AlreadyExists".to_string(); },
+            __SlaIoErrorKind::WouldBlock => { return "WouldBlock".to_string(); },
+            __SlaIoErrorKind::NotADirectory => { return "NotADirectory".to_string(); },
+            __SlaIoErrorKind::IsADirectory => { return "IsADirectory".to_string(); },
+            __SlaIoErrorKind::DirectoryNotEmpty => { return "DirectoryNotEmpty".to_string(); },
+            __SlaIoErrorKind::ReadOnlyFilesystem => { return "ReadOnlyFilesystem".to_string(); },
+            __SlaIoErrorKind::FilesystemLoop => { return "FilesystemLoop".to_string(); },
+            __SlaIoErrorKind::StaleNetworkFileHandle => { return "StaleNetworkFileHandle".to_string(); },
+            __SlaIoErrorKind::InvalidInput => { return "InvalidInput".to_string(); },
+            __SlaIoErrorKind::InvalidData => { return "InvalidData".to_string(); },
+            __SlaIoErrorKind::TimedOut => { return "TimedOut".to_string(); },
+            __SlaIoErrorKind::WriteZero => { return "WriteZero".to_string(); },
+            __SlaIoErrorKind::StorageFull => { return "StorageFull".to_string(); },
+            __SlaIoErrorKind::NotSeekable => { return "NotSeekable".to_string(); },
+            __SlaIoErrorKind::QuotaExceeded => { return "QuotaExceeded".to_string(); },
+            __SlaIoErrorKind::FileTooLarge => { return "FileTooLarge".to_string(); },
+            __SlaIoErrorKind::ResourceBusy => { return "ResourceBusy".to_string(); },
+            __SlaIoErrorKind::ExecutableFileBusy => { return "ExecutableFileBusy".to_string(); },
+            __SlaIoErrorKind::Deadlock => { return "Deadlock".to_string(); },
+            __SlaIoErrorKind::CrossesDevices => { return "CrossesDevices".to_string(); },
+            __SlaIoErrorKind::TooManyLinks => { return "TooManyLinks".to_string(); },
+            __SlaIoErrorKind::InvalidFilename => { return "InvalidFilename".to_string(); },
+            __SlaIoErrorKind::ArgumentListTooLong => { return "ArgumentListTooLong".to_string(); },
+            __SlaIoErrorKind::Interrupted => { return "Interrupted".to_string(); },
+            __SlaIoErrorKind::Unsupported => { return "Unsupported".to_string(); },
+            __SlaIoErrorKind::UnexpectedEof => { return "UnexpectedEof".to_string(); },
+            __SlaIoErrorKind::OutOfMemory => { return "OutOfMemory".to_string(); },
+            __SlaIoErrorKind::Other => { return "Other".to_string(); },
+            __SlaIoErrorKind::Uncategorized => { return "Uncategorized".to_string(); },
+        };
+        return "Other".to_string();
+    }
+}
+
 impl __SlaIoFile {
+    fn open(path: &str) -> Result<__SlaIoFile, __SlaIoError> {
+        return __SlaIoOpenOptions::new().read(true).open(path);
+    }
+    fn create(path: &str) -> Result<__SlaIoFile, __SlaIoError> {
+        return __SlaIoOpenOptions::new().write(true)
+            .create(true).truncate(true).open(path);
+    }
+    fn options() -> __SlaIoOpenOptions {
+        return __SlaIoOpenOptions::new();
+    }
+    fn from_raw_fd(fd: i32) -> __SlaIoFile {
+        return __SlaIoFile {
+            inner: Rc::new(__SlaIoFileFd { fd: fd as i64 })
+        };
+    }
+    fn raw_fd_val(self) -> i64 {
+        return (*self.inner).fd;
+    }
     fn write_all(self, buf: &[u8]) -> Result<(), __SlaIoError> {
-        return __sla_io_write_all(self.fd, buf);
+        return __sla_io_write_all(self.raw_fd_val(), buf);
+    }
+    fn write(self, buf: &[u8]) -> Result<u64, __SlaIoError> {
+        if buf.len() == 0 {
+            return Ok(0);
+        };
+        let n = sa_fd_write(
+            self.raw_fd_val() as i32, buf.as_ptr(),
+            buf.len() as u64);
+        if n < 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(n as u64);
+    }
+    fn read(self, buf: &mut [u8]) -> Result<u64, __SlaIoError> {
+        if buf.len() == 0 {
+            return Ok(0);
+        };
+        let n = sa_fd_read(
+            self.raw_fd_val() as i32, buf.as_ptr(),
+            buf.len() as u64);
+        if n < 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(n as u64);
+    }
+    fn read_exact(
+        self, buf: &mut [u8]
+    ) -> Result<(), __SlaIoError> {
+        let off: u64 = 0;
+        let total = buf.len() as u64;
+        while off < total {
+            let rest = buf[off as usize..];
+            match self.read(&mut rest) {
+                Ok(0) => {
+                    return Err(__SlaIoError {
+                        code: 0, kind: 37
+                    });
+                },
+                Ok(n) => {
+                    off = off + n;
+                },
+                Err(e) => {
+                    if e.kind != 35 {
+                        return Err(e);
+                    };
+                },
+            };
+        }
+        return Ok(());
     }
     fn read_to_end(self, buf: &mut Vec<u8>) -> Result<u64, __SlaIoError> {
-        return __sla_io_read_to_end(self.fd, buf);
+        return __sla_io_read_to_end(self.raw_fd_val(), buf);
+    }
+    fn read_to_string(
+        self, buf: &mut String
+    ) -> Result<u64, __SlaIoError> {
+        let bytes: Vec<u8> = Vec::new();
+        match self.read_to_end(&mut bytes) {
+            Ok(n) => {
+                match __sla_from_utf8(&bytes) {
+                    Ok(s) => {
+                        buf.push_str(s.as_str());
+                        return Ok(n);
+                    },
+                    Err(_) => {
+                        return Err(__SlaIoError {
+                            code: 0, kind: 21
+                        });
+                    },
+                };
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        return Err(__SlaIoError { code: 0, kind: 21 });
     }
     fn flush(self) -> Result<(), __SlaIoError> {
         return Ok(());
     }
-    fn as_raw_fd(self) -> i32 {
-        return self.fd as i32;
+    fn sync_all(self) -> Result<(), __SlaIoError> {
+        let fd = self.raw_fd_val();
+        if fd < 0 {
+            return Err(__SlaIoError { code: 9, kind: 39 });
+        };
+        return __sla_fs_status(
+            sa_fs_file_sync((fd + 1000000) as u64));
     }
+    fn sync_data(self) -> Result<(), __SlaIoError> {
+        let fd = self.raw_fd_val();
+        if fd < 0 {
+            return Err(__SlaIoError { code: 9, kind: 39 });
+        };
+        return __sla_fs_status(
+            sa_fs_file_sync_data((fd + 1000000) as u64));
+    }
+    fn set_len(self, n: u64) -> Result<(), __SlaIoError> {
+        let fd = self.raw_fd_val();
+        if fd < 0 {
+            return Err(__SlaIoError { code: 9, kind: 39 });
+        };
+        return __sla_fs_status(sa_fs_file_truncate(
+            (fd + 1000000) as u64, n));
+    }
+    fn seek(
+        self, pos: __SlaIoSeekFrom
+    ) -> Result<u64, __SlaIoError> {
+        let fd = self.raw_fd_val();
+        if fd < 0 {
+            return Err(__SlaIoError { code: 9, kind: 39 });
+        };
+        let whence: u32 = 0;
+        let off: i64 = 0;
+        match pos {
+            __SlaIoSeekFrom::Start(n) => {
+                whence = 0;
+                off = n as i64;
+            },
+            __SlaIoSeekFrom::Current(n) => {
+                whence = 1;
+                off = n;
+            },
+            __SlaIoSeekFrom::End(n) => {
+                whence = 2;
+                off = n;
+            },
+        };
+        let out: u64 = 0;
+        let rc = sa_std_fs_file_seek(
+            (fd + 1000000) as u64, whence, off, &out);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(out);
+    }
+    fn stream_position(self) -> Result<u64, __SlaIoError> {
+        return self.seek(__SlaIoSeekFrom::Current(0));
+    }
+    fn rewind(self) -> Result<(), __SlaIoError> {
+        match self.seek(__SlaIoSeekFrom::Start(0)) {
+            Ok(_) => { return Ok(()); },
+            Err(e) => { return Err(e); },
+        };
+        return Ok(());
+    }
+    fn metadata(
+        self
+    ) -> Result<__SlaFsMetadata, __SlaIoError> {
+        let fd = self.raw_fd_val();
+        if fd < 0 {
+            return Err(__SlaIoError { code: 9, kind: 39 });
+        };
+        let buf: [u8; 144] = [0; 144];
+        let rc = unsafe { sa_fstat(fd as i32, buf.as_ptr()) };
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        // x86-64 struct stat layout (measured: mode at
+        // 24, size at 48, ino at 8).
+        let mode = buf[24] as u32
+            | ((buf[25] as u32) << 8)
+            | ((buf[26] as u32) << 16)
+            | ((buf[27] as u32) << 24);
+        let kind: u32 = 0;
+        match mode & 61440 {
+            32768 => { kind = 1; },
+            16384 => { kind = 2; },
+            40960 => { kind = 3; },
+            24576 => { kind = 4; },
+            8192 => { kind = 5; },
+            4096 => { kind = 6; },
+            49152 => { kind = 7; },
+            _ => { kind = 0; },
+        };
+        return Ok(__SlaFsMetadata {
+            kind: kind,
+            mode: mode,
+            len: __sla_fs_stat_u64(&buf, 48),
+            ino: __sla_fs_stat_u64(&buf, 8),
+            nlink: __sla_fs_stat_u64(&buf, 16),
+            uid: buf[28] as u32 | ((buf[29] as u32) << 8)
+                | ((buf[30] as u32) << 16)
+                | ((buf[31] as u32) << 24),
+            gid: buf[32] as u32 | ((buf[33] as u32) << 8)
+                | ((buf[34] as u32) << 16)
+                | ((buf[35] as u32) << 24),
+            dev: __sla_fs_stat_u64(&buf, 0),
+            rdev: __sla_fs_stat_u64(&buf, 40),
+            blksize: __sla_fs_stat_u64(&buf, 56),
+            blocks: __sla_fs_stat_u64(&buf, 64),
+            atime: __sla_fs_stat_u64(&buf, 72) as i64,
+            atime_nsec: __sla_fs_stat_u64(&buf, 80) as i64,
+            mtime: __sla_fs_stat_u64(&buf, 88) as i64,
+            mtime_nsec: __sla_fs_stat_u64(&buf, 96) as i64,
+            ctime: __sla_fs_stat_u64(&buf, 104) as i64,
+            ctime_nsec: __sla_fs_stat_u64(&buf, 112) as i64,
+            btime_ms: 0
+        });
+    }
+    fn try_clone(self) -> Result<__SlaIoFile, __SlaIoError> {
+        let fd = self.raw_fd_val();
+        if fd < 0 {
+            return Err(__SlaIoError { code: 9, kind: 39 });
+        };
+        let h: u64 = 0;
+        let rc = sa_std_fd_dup((fd + 1000000) as u64, &h);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(__SlaIoFile {
+            inner: Rc::new(__SlaIoFileFd {
+                fd: h as i64 - 1000000
+            })
+        });
+    }
+    fn as_raw_fd(self) -> i32 {
+        return self.raw_fd_val() as i32;
+    }
+    fn into_raw_fd(self) -> i32 {
+        let fd = (*self.inner).fd;
+        (*self.inner).fd = -1;
+        return fd as i32;
+    }
+    fn debug(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(&mut out, "File { fd: ".as_bytes());
+        __sla_fs_push_i64(&mut out, self.raw_fd_val());
+        __sla_push_bytes(&mut out, ", .. }".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
+}
+fn __sla_fs_stat_u64(buf: &[u8], off: u64) -> u64 {
+    let v: u64 = 0;
+    let i: u64 = 0;
+    while i < 8 {
+        v = v | ((buf[(off + i) as usize] as u64) << (8 * i));
+        i = i + 1;
+    }
+    return v;
+}
+fn __sla_io_file_close_fd(fd: i64) {
+    if fd >= 0 {
+        let rc = sa_fd_close(fd as i32);
+        if rc != 0 {
+            // drop-close is best-effort, like Rust Drop
+        };
+    };
 }
 
 impl __SlaIoStdin {
     fn read_to_end(self, buf: &mut Vec<u8>) -> Result<u64, __SlaIoError> {
         return __sla_io_read_to_end(self.fd, buf);
+    }
+    fn read(self, buf: &mut [u8]) -> Result<u64, __SlaIoError> {
+        if buf.len() == 0 {
+            return Ok(0);
+        };
+        let n = sa_fd_read(
+            self.fd as i32, buf.as_ptr(), buf.len() as u64);
+        if n < 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(n as u64);
+    }
+    fn read_exact(
+        self, buf: &mut [u8]
+    ) -> Result<(), __SlaIoError> {
+        let off: u64 = 0;
+        let total = buf.len() as u64;
+        while off < total {
+            let rest = buf[off as usize..];
+            match self.read(&mut rest) {
+                Ok(0) => {
+                    return Err(__SlaIoError {
+                        code: 0, kind: 37
+                    });
+                },
+                Ok(n) => {
+                    off = off + n;
+                },
+                Err(e) => {
+                    if e.kind != 35 {
+                        return Err(e);
+                    };
+                },
+            };
+        }
+        return Ok(());
+    }
+    fn read_to_string(
+        self, buf: &mut String
+    ) -> Result<u64, __SlaIoError> {
+        let bytes: Vec<u8> = Vec::new();
+        match self.read_to_end(&mut bytes) {
+            Ok(n) => {
+                match __sla_from_utf8(&bytes) {
+                    Ok(s) => {
+                        buf.push_str(s.as_str());
+                        return Ok(n);
+                    },
+                    Err(_) => {
+                        return Err(__SlaIoError {
+                            code: 0, kind: 21
+                        });
+                    },
+                };
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        return Err(__SlaIoError { code: 0, kind: 21 });
+    }
+    fn lock(self) -> __SlaIoStdin {
+        // shardJ: the modelled handle is a by-copy fd
+        // struct; locking is the identity (no other
+        // modelled code interleaves on the fd).
+        return self;
     }
     fn as_raw_fd(self) -> i32 {
         return self.fd as i32;
@@ -8825,8 +11195,22 @@ impl __SlaIoStdout {
     fn write_all(self, buf: &[u8]) -> Result<(), __SlaIoError> {
         return __sla_io_write_all(self.fd, buf);
     }
+    fn write(self, buf: &[u8]) -> Result<u64, __SlaIoError> {
+        if buf.len() == 0 {
+            return Ok(0);
+        };
+        let n = sa_fd_write(
+            self.fd as i32, buf.as_ptr(), buf.len() as u64);
+        if n < 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(n as u64);
+    }
     fn flush(self) -> Result<(), __SlaIoError> {
         return Ok(());
+    }
+    fn lock(self) -> __SlaIoStdout {
+        return self;
     }
     fn as_raw_fd(self) -> i32 {
         return self.fd as i32;
@@ -8837,8 +11221,22 @@ impl __SlaIoStderr {
     fn write_all(self, buf: &[u8]) -> Result<(), __SlaIoError> {
         return __sla_io_write_all(self.fd, buf);
     }
+    fn write(self, buf: &[u8]) -> Result<u64, __SlaIoError> {
+        if buf.len() == 0 {
+            return Ok(0);
+        };
+        let n = sa_fd_write(
+            self.fd as i32, buf.as_ptr(), buf.len() as u64);
+        if n < 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(n as u64);
+    }
     fn flush(self) -> Result<(), __SlaIoError> {
         return Ok(());
+    }
+    fn lock(self) -> __SlaIoStderr {
+        return self;
     }
     fn as_raw_fd(self) -> i32 {
         return self.fd as i32;
@@ -8847,89 +11245,1010 @@ impl __SlaIoStderr {
 
 impl __SlaIoOpenOptions {
     fn new() -> __SlaIoOpenOptions {
-        return __SlaIoOpenOptions { flags: 0, custom: 0, mode: 438 };
+        return __SlaIoOpenOptions {
+            inner: Rc::new(__SlaIoOpenOptionsInner {
+                flags: 0, custom: 0, mode: 438
+            })
+        };
     }
     fn read(self, on: bool) -> __SlaIoOpenOptions {
-        let o = self;
-        if on { o.flags = o.flags | 1; } else { o.flags = o.flags & 4294967294; };
-        return o;
+        if on {
+            (*self.inner).flags = (*self.inner).flags | 1;
+        } else {
+            (*self.inner).flags =
+                (*self.inner).flags & 4294967294;
+        };
+        return self;
     }
     fn write(self, on: bool) -> __SlaIoOpenOptions {
-        let o = self;
-        if on { o.flags = o.flags | 2; } else { o.flags = o.flags & 4294967293; };
-        return o;
+        if on {
+            (*self.inner).flags = (*self.inner).flags | 2;
+        } else {
+            (*self.inner).flags =
+                (*self.inner).flags & 4294967293;
+        };
+        return self;
     }
     fn create(self, on: bool) -> __SlaIoOpenOptions {
-        let o = self;
-        if on { o.flags = o.flags | 4; } else { o.flags = o.flags & 4294967291; };
-        return o;
+        if on {
+            (*self.inner).flags = (*self.inner).flags | 4;
+        } else {
+            (*self.inner).flags =
+                (*self.inner).flags & 4294967291;
+        };
+        return self;
     }
     fn truncate(self, on: bool) -> __SlaIoOpenOptions {
-        let o = self;
-        if on { o.flags = o.flags | 8; } else { o.flags = o.flags & 4294967287; };
-        return o;
+        if on {
+            (*self.inner).flags = (*self.inner).flags | 8;
+        } else {
+            (*self.inner).flags =
+                (*self.inner).flags & 4294967287;
+        };
+        return self;
     }
     fn append(self, on: bool) -> __SlaIoOpenOptions {
-        let o = self;
-        if on { o.flags = o.flags | 16; } else { o.flags = o.flags & 4294967279; };
-        return o;
+        if on {
+            (*self.inner).flags = (*self.inner).flags | 16;
+        } else {
+            (*self.inner).flags =
+                (*self.inner).flags & 4294967279;
+        };
+        return self;
     }
     fn create_new(self, on: bool) -> __SlaIoOpenOptions {
-        let o = self;
         if on {
-            o.flags = o.flags | 4;
-            o.custom = o.custom | 128;
+            (*self.inner).flags = (*self.inner).flags | 32;
         } else {
-            o.custom = o.custom & 4294967167;
+            (*self.inner).flags =
+                (*self.inner).flags & 4294967263;
         };
-        return o;
+        return self;
     }
     fn custom_flags(self, flags: i32) -> __SlaIoOpenOptions {
-        let o = self;
-        o.custom = flags as u32;
-        return o;
+        (*self.inner).custom = flags as u32;
+        return self;
     }
     fn mode(self, mode: u32) -> __SlaIoOpenOptions {
-        let o = self;
-        o.mode = mode;
-        return o;
+        (*self.inner).mode = mode;
+        return self;
+    }
+    fn clone(self) -> __SlaIoOpenOptions {
+        return __SlaIoOpenOptions {
+            inner: Rc::new(__SlaIoOpenOptionsInner {
+                flags: (*self.inner).flags,
+                custom: (*self.inner).custom,
+                mode: (*self.inner).mode
+            })
+        };
+    }
+    fn debug(self) -> String {
+        let f = (*self.inner).flags;
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(
+            &mut out, "OpenOptions { read: ".as_bytes());
+        __sla_fs_push_bool(&mut out, (f & 1) != 0);
+        __sla_push_bytes(&mut out, ", write: ".as_bytes());
+        __sla_fs_push_bool(&mut out, (f & 2) != 0);
+        __sla_push_bytes(&mut out, ", append: ".as_bytes());
+        __sla_fs_push_bool(&mut out, (f & 16) != 0);
+        __sla_push_bytes(&mut out, ", truncate: ".as_bytes());
+        __sla_fs_push_bool(&mut out, (f & 8) != 0);
+        __sla_push_bytes(&mut out, ", create: ".as_bytes());
+        __sla_fs_push_bool(&mut out, (f & 4) != 0);
+        __sla_push_bytes(&mut out, ", create_new: ".as_bytes());
+        __sla_fs_push_bool(&mut out, (f & 32) != 0);
+        __sla_push_bytes(&mut out, ", mode: ".as_bytes());
+        __sla_fs_push_u64(&mut out, (*self.inner).mode as u64);
+        __sla_push_bytes(&mut out, ", custom: ".as_bytes());
+        __sla_fs_push_u64(
+            &mut out, (*self.inner).custom as u64);
+        __sla_push_bytes(&mut out, " }".as_bytes());
+        return __sla_str_from_bytes(&out);
     }
     fn open(self, path: &str) -> Result<__SlaIoFile, __SlaIoError> {
-        let bytes = path.as_bytes();
-        let i: u64 = 0;
-        while i < bytes.len() as u64 {
-            if bytes[i as usize] == 0 {
-                return Err(__SlaIoError { code: 0, kind: 20 });
-            };
-            i = i + 1;
-        }
-        if bytes.len() > 4095 {
-            return Err(__SlaIoError { code: 36, kind: 33 });
+        return self.open_bytes(path.as_bytes());
+    }
+    fn open_bytes(
+        self, bytes: &[u8]
+    ) -> Result<__SlaIoFile, __SlaIoError> {
+        match __sla_fs_check_path(bytes) {
+            Ok(()) => {},
+            Err(e) => return Err(e),
+        };
+        let flags = (*self.inner).flags;
+        let custom = (*self.inner).custom;
+        if (flags & 32) != 0 {
+            // create_new rides its own bit so [create] and
+            // [create_new] stay independent like Rust; the
+            // sart surface wants create + O_EXCL custom.
+            flags = (flags & 4294967263) | 4;
+            custom = custom | 128;
         };
         let h: u64 = 0;
         let rc = sa_std_fs_open_options(
-            STR_PTR(path), bytes.len() as u64,
-            self.flags, self.mode, self.custom, &h);
+            bytes.as_ptr(), bytes.len() as u64,
+            flags, (*self.inner).mode, custom, &h);
         if rc != 0 {
             return Err(__sla_io_last_error());
         };
-        return Ok(__SlaIoFile { fd: h as i64 - 1000000 });
+        return Ok(__SlaIoFile {
+            inner: Rc::new(__SlaIoFileFd {
+                fd: h as i64 - 1000000
+            })
+        });
     }
 }
 
-fn __sla_fs_write(path: &str, contents: &[u8])
-    -> Result<(), __SlaIoError> {
+// ---- shardO: modelled std::fs surface ----
+// Free functions take path bytes ([&[u8]]): [rw_assoc]
+// turns [&str]/[String] into [.as_bytes()] and a
+// [PathBuf]/[OsString] into its byte field, so non-UTF-8
+// paths survive.  The sart [sa_std_fs_metadata] handle is
+// an [lstat] (measured: a symlink reports [is_symlink]
+// and the target-path length), so [fs::metadata] follows
+// links itself (read_link + lexical resolve, 40 hops,
+// then ELOOP) and [symlink_metadata] is the raw lstat.
+// [sa_fs_remove_dir_all] deletes a plain file (measured),
+// where Rust errors [NotADirectory], so remove_dir_all
+// recurses here over [read_dir] instead.  Status externs
+// return 0 on success and a nonzero category otherwise;
+// the raw errno is in [sa_last_errno] either way.
+fn __sla_fs_push_u64(out: &mut Vec<u8>, v: u64) {
+    if v == 0 {
+        out.push(48);
+        return;
+    };
+    let digits: Vec<u8> = Vec::new();
+    let n = v;
+    while n > 0 {
+        digits.push((48 + (n % 10)) as u8);
+        n = n / 10;
+    }
+    let i = digits.len() as i64 - 1;
+    while i >= 0 {
+        out.push(digits[i as usize]);
+        i = i - 1;
+    }
+}
+fn __sla_fs_push_i64(out: &mut Vec<u8>, v: i64) {
+    if v < 0 {
+        out.push(45);
+        __sla_fs_push_u64(out, (0 - v) as u64);
+    } else {
+        __sla_fs_push_u64(out, v as u64);
+    };
+}
+fn __sla_fs_push_bool(out: &mut Vec<u8>, v: bool) {
+    if v {
+        __sla_push_bytes(out, "true".as_bytes());
+    } else {
+        __sla_push_bytes(out, "false".as_bytes());
+    };
+}
+fn __sla_fs_check_path(bytes: &[u8]) -> Result<(), __SlaIoError> {
+    let i: u64 = 0;
+    while i < bytes.len() as u64 {
+        if bytes[i as usize] == 0 {
+            return Err(__SlaIoError { code: 0, kind: 20 });
+        };
+        i = i + 1;
+    }
+    if bytes.len() > 4095 {
+        return Err(__SlaIoError { code: 36, kind: 33 });
+    };
+    return Ok(());
+}
+fn __sla_fs_status(rc: i32) -> Result<(), __SlaIoError> {
+    if rc == 0 {
+        return Ok(());
+    };
+    return Err(__sla_io_last_error());
+}
+fn __sla_fs_buf_bytes(h: u64) -> Vec<u8> {
+    let p = sa_fs_read_buffer_data(h);
+    let n = sa_fs_read_buffer_len(h);
+    let bytes: Vec<u8> = Vec::new();
+    let i: u64 = 0;
+    while i < n {
+        bytes.push(unsafe { PTR_BYTE_AT(p, i as i64) });
+        i = i + 1;
+    }
+    let fr = sa_fs_read_buffer_free(h);
+    if fr != 0 {
+        // buffer release is best-effort; the bytes are
+        // already copied out
+    };
+    return bytes;
+}
+struct __SlaFsFileType { kind: u32 }
+impl __SlaFsFileType {
+    fn is_file(self) -> bool { return self.kind == 1; }
+    fn is_dir(self) -> bool { return self.kind == 2; }
+    fn is_symlink(self) -> bool { return self.kind == 3; }
+    fn is_block_device(self) -> bool { return self.kind == 4; }
+    fn is_char_device(self) -> bool { return self.kind == 5; }
+    fn is_fifo(self) -> bool { return self.kind == 6; }
+    fn is_socket(self) -> bool { return self.kind == 7; }
+    fn debug(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(&mut out, "FileType { is_file: ".as_bytes());
+        __sla_fs_push_bool(&mut out, self.is_file());
+        __sla_push_bytes(&mut out, ", is_dir: ".as_bytes());
+        __sla_fs_push_bool(&mut out, self.is_dir());
+        __sla_push_bytes(&mut out, ", is_symlink: ".as_bytes());
+        __sla_fs_push_bool(&mut out, self.is_symlink());
+        __sla_push_bytes(&mut out, ", .. }".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
+}
+struct __SlaFsPermissions { mode: u32 }
+impl __SlaFsPermissions {
+    fn readonly(self) -> bool {
+        return (self.mode & 146) == 0;
+    }
+    fn set_readonly(&mut self, on: bool) {
+        if on {
+            self.mode = self.mode & 4294967149;
+        } else {
+            self.mode = self.mode | 146;
+        };
+    }
+    fn mode(self) -> u32 { return self.mode; }
+    fn set_mode(&mut self, mode: u32) { self.mode = mode; }
+    fn clone(self) -> __SlaFsPermissions {
+        return __SlaFsPermissions { mode: self.mode };
+    }
+    fn debug(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(&mut out, "Permissions { mode: ".as_bytes());
+        __sla_fs_push_u64(&mut out, self.mode as u64);
+        __sla_push_bytes(&mut out, " }".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
+}
+struct __SlaSystemTime { secs: i64, nanos: u32 }
+struct __SlaSystemTimeError { secs: i64, nanos: u32 }
+impl __SlaSystemTimeError {
+    fn duration(self) -> __SlaDuration {
+        return __SlaDuration {
+            ns: (self.secs as u64) * 1000000000
+                + self.nanos as u64
+        };
+    }
+    fn debug(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(
+            &mut out, "SystemTimeError(".as_bytes());
+        __sla_fs_push_i64(&mut out, self.secs);
+        __sla_push_bytes(&mut out, ".".as_bytes());
+        __sla_fs_push_u64(&mut out, self.nanos as u64);
+        __sla_push_bytes(&mut out, "s)".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
+}
+fn __sla_system_time_epoch() -> __SlaSystemTime {
+    return __SlaSystemTime { secs: 0, nanos: 0 };
+}
+fn __sla_system_time_now() -> __SlaSystemTime {
+    let ns = sa_time_unix_ns();
+    return __SlaSystemTime {
+        secs: ns / 1000000000,
+        nanos: (ns % 1000000000) as u32
+    };
+}
+impl __SlaSystemTime {
+    fn duration_since(
+        self, earlier: __SlaSystemTime
+    ) -> Result<__SlaDuration, __SlaSystemTimeError> {
+        let d = (self.secs - earlier.secs) * 1000000000
+            + (self.nanos as i64 - earlier.nanos as i64);
+        if d < 0 {
+            let a = 0 - d;
+            return Err(__SlaSystemTimeError {
+                secs: a / 1000000000,
+                nanos: (a % 1000000000) as u32
+            });
+        };
+        return Ok(__SlaDuration { ns: d as u64 });
+    }
+    fn elapsed(self) -> Result<__SlaDuration, __SlaSystemTimeError> {
+        return __sla_system_time_now().duration_since(self);
+    }
+    fn checked_add(
+        self, d: __SlaDuration
+    ) -> Option<__SlaSystemTime> {
+        let total = self.nanos as u64 + (d.ns % 1000000000);
+        return Some(__SlaSystemTime {
+            secs: self.secs + (d.ns / 1000000000) as i64
+                + (total / 1000000000) as i64,
+            nanos: (total % 1000000000) as u32
+        });
+    }
+    fn checked_sub(
+        self, d: __SlaDuration
+    ) -> Option<__SlaSystemTime> {
+        let total = self.secs * 1000000000
+            + self.nanos as i64 - d.ns as i64;
+        if total < 0 {
+            return None;
+        };
+        return Some(__SlaSystemTime {
+            secs: total / 1000000000,
+            nanos: (total % 1000000000) as u32
+        });
+    }
+    fn clone(self) -> __SlaSystemTime {
+        return __SlaSystemTime {
+            secs: self.secs, nanos: self.nanos
+        };
+    }
+    fn debug(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(
+            &mut out, "SystemTime { tv_sec: ".as_bytes());
+        __sla_fs_push_i64(&mut out, self.secs);
+        __sla_push_bytes(&mut out, ", tv_nsec: ".as_bytes());
+        __sla_fs_push_u64(&mut out, self.nanos as u64);
+        __sla_push_bytes(&mut out, " }".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
+}
+struct __SlaFsMetadata {
+    kind: u32, mode: u32, len: u64, ino: u64, nlink: u64,
+    uid: u32, gid: u32, dev: u64, rdev: u64, blksize: u64,
+    blocks: u64, atime: i64, atime_nsec: i64, mtime: i64,
+    mtime_nsec: i64, ctime: i64, ctime_nsec: i64,
+    btime_ms: i64
+}
+fn __sla_fs_kind_type_bits(kind: u32) -> u32 {
+    match kind {
+        1 => { return 32768; },
+        2 => { return 16384; },
+        3 => { return 40960; },
+        4 => { return 24576; },
+        5 => { return 8192; },
+        6 => { return 4096; },
+        7 => { return 49152; },
+        _ => { return 0; },
+    };
+    return 0;
+}
+fn __sla_fs_metadata_from_handle(h: u64) -> __SlaFsMetadata {
+    let kind: u32 = 0;
+    if sa_fs_metadata_is_file(h) != 0 {
+        kind = 1;
+    } else if sa_fs_metadata_is_directory(h) != 0 {
+        kind = 2;
+    } else if sa_fs_metadata_is_symlink(h) != 0 {
+        kind = 3;
+    } else if sa_fs_metadata_is_block_device(h) != 0 {
+        kind = 4;
+    } else if sa_fs_metadata_is_char_device(h) != 0 {
+        kind = 5;
+    } else if sa_fs_metadata_is_fifo(h) != 0 {
+        kind = 6;
+    } else if sa_fs_metadata_is_socket(h) != 0 {
+        kind = 7;
+    };
+    // The sart mode getters report permission bits only
+    // (measured 0o660 for a regular file); synthesise the
+    // file-type bits Rust's st_mode carries.
+    let perm = sa_fs_metadata_mode(h) & 4095;
+    return __SlaFsMetadata {
+        kind: kind,
+        mode: __sla_fs_kind_type_bits(kind) | perm,
+        len: sa_fs_metadata_len(h),
+        ino: sa_fs_metadata_ino(h),
+        nlink: sa_fs_metadata_nlink(h),
+        uid: sa_fs_metadata_uid(h),
+        gid: sa_fs_metadata_gid(h),
+        dev: sa_fs_metadata_dev(h),
+        rdev: sa_fs_metadata_rdev(h),
+        blksize: sa_fs_metadata_blksize(h),
+        blocks: sa_fs_metadata_blocks(h),
+        atime: sa_fs_metadata_st_atime(h),
+        atime_nsec: sa_fs_metadata_st_atime_nsec(h),
+        mtime: sa_fs_metadata_st_mtime(h),
+        mtime_nsec: sa_fs_metadata_st_mtime_nsec(h),
+        ctime: sa_fs_metadata_st_ctime(h),
+        ctime_nsec: sa_fs_metadata_st_ctime_nsec(h),
+        btime_ms: sa_fs_metadata_created_ms(h)
+    };
+}
+fn __sla_fs_lstat_bytes(
+    bytes: &[u8]
+) -> Result<__SlaFsMetadata, __SlaIoError> {
+    match __sla_fs_check_path(bytes) {
+        Ok(()) => {},
+        Err(e) => return Err(e),
+    };
+    let h: u64 = 0;
+    let rc = sa_std_fs_metadata(
+        bytes.as_ptr(), bytes.len() as u64, &h);
+    if rc != 0 {
+        return Err(__sla_io_last_error());
+    };
+    let m = __sla_fs_metadata_from_handle(h);
+    let fr = sa_std_fs_metadata_free(h);
+    if fr != 0 {
+        // best-effort release, values already copied out
+    };
+    return Ok(m);
+}
+fn __sla_fs_parent_bytes(bytes: &[u8]) -> Vec<u8> {
+    let n = bytes.len() as u64;
+    let end = n;
+    while end > 1 && bytes[(end - 1) as usize] == 47 {
+        end = end - 1;
+    }
+    let i = end;
+    while i > 0 && bytes[(i - 1) as usize] != 47 {
+        i = i - 1;
+    }
+    if i == 0 {
+        return __sla_bytes_of_str(".");
+    };
+    if i == 1 {
+        return __sla_bytes_of_str("/");
+    };
+    let out: Vec<u8> = Vec::new();
+    let j: u64 = 0;
+    while j < i - 1 {
+        out.push(bytes[j as usize]);
+        j = j + 1;
+    }
+    return out;
+}
+fn __sla_fs_join_bytes(dir: &[u8], name: &[u8]) -> Vec<u8> {
+    if name.len() > 0 && name[0] == 47 {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(&mut out, name);
+        return out;
+    };
+    let out: Vec<u8> = Vec::new();
+    __sla_push_bytes(&mut out, dir);
+    if dir.len() == 0
+        || dir[(dir.len() as u64 - 1) as usize] != 47 {
+        out.push(47);
+    };
+    __sla_push_bytes(&mut out, name);
+    return out;
+}
+fn __sla_fs_read_link_bytes(
+    bytes: &[u8]
+) -> Result<__SlaPathBuf, __SlaIoError> {
+    match __sla_fs_check_path(bytes) {
+        Ok(()) => {},
+        Err(e) => return Err(e),
+    };
+    let h: u64 = 0;
+    let rc = sa_std_fs_read_link(
+        bytes.as_ptr(), bytes.len() as u64, &h);
+    if rc != 0 {
+        return Err(__sla_io_last_error());
+    };
+    return Ok(__SlaPathBuf { bytes: __sla_fs_buf_bytes(h) });
+}
+fn __sla_fs_stat_bytes(
+    bytes: &[u8]
+) -> Result<__SlaFsMetadata, __SlaIoError> {
+    let cur: Vec<u8> = Vec::new();
+    __sla_push_bytes(&mut cur, bytes);
+    let hops: u64 = 0;
+    while hops <= 40 {
+        let m = match __sla_fs_lstat_bytes(&cur) {
+            Ok(m) => m,
+            Err(e) => return Err(e),
+        };
+        if m.kind != 3 {
+            return Ok(m);
+        };
+        let target = match __sla_fs_read_link_bytes(&cur) {
+            Ok(t) => t,
+            Err(e) => return Err(e),
+        };
+        let parent = __sla_fs_parent_bytes(&cur);
+        cur = __sla_fs_join_bytes(&parent, &target.bytes);
+        hops = hops + 1;
+    }
+    return Err(__SlaIoError { code: 40, kind: 18 });
+}
+impl __SlaFsMetadata {
+    fn len(self) -> u64 { return self.len; }
+    fn is_file(self) -> bool { return self.kind == 1; }
+    fn is_dir(self) -> bool { return self.kind == 2; }
+    fn is_symlink(self) -> bool { return self.kind == 3; }
+    fn file_type(self) -> __SlaFsFileType {
+        return __SlaFsFileType { kind: self.kind };
+    }
+    fn permissions(self) -> __SlaFsPermissions {
+        return __SlaFsPermissions { mode: self.mode };
+    }
+    fn modified(
+        self
+    ) -> Result<__SlaSystemTime, __SlaIoError> {
+        return Ok(__SlaSystemTime {
+            secs: self.mtime,
+            nanos: self.mtime_nsec as u32
+        });
+    }
+    fn accessed(
+        self
+    ) -> Result<__SlaSystemTime, __SlaIoError> {
+        return Ok(__SlaSystemTime {
+            secs: self.atime,
+            nanos: self.atime_nsec as u32
+        });
+    }
+    fn created(
+        self
+    ) -> Result<__SlaSystemTime, __SlaIoError> {
+        if self.btime_ms <= 0 {
+            return Err(__SlaIoError { code: 0, kind: 36 });
+        };
+        return Ok(__SlaSystemTime {
+            secs: self.btime_ms / 1000,
+            nanos: ((self.btime_ms % 1000) * 1000000) as u32
+        });
+    }
+    fn dev(self) -> u64 { return self.dev; }
+    fn ino(self) -> u64 { return self.ino; }
+    fn mode(self) -> u32 { return self.mode; }
+    fn nlink(self) -> u64 { return self.nlink; }
+    fn uid(self) -> u32 { return self.uid; }
+    fn gid(self) -> u32 { return self.gid; }
+    fn rdev(self) -> u64 { return self.rdev; }
+    fn blksize(self) -> u64 { return self.blksize; }
+    fn blocks(self) -> u64 { return self.blocks; }
+    fn atime(self) -> i64 { return self.atime; }
+    fn atime_nsec(self) -> i64 { return self.atime_nsec; }
+    fn mtime(self) -> i64 { return self.mtime; }
+    fn mtime_nsec(self) -> i64 { return self.mtime_nsec; }
+    fn ctime(self) -> i64 { return self.ctime; }
+    fn ctime_nsec(self) -> i64 { return self.ctime_nsec; }
+    fn clone(self) -> __SlaFsMetadata { return self; }
+    fn debug(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(
+            &mut out, "Metadata { file_type: ".as_bytes());
+        __sla_push_bytes(
+            &mut out, self.file_type().debug().as_bytes());
+        __sla_push_bytes(
+            &mut out, ", permissions: ".as_bytes());
+        __sla_push_bytes(
+            &mut out, self.permissions().debug().as_bytes());
+        __sla_push_bytes(&mut out, ", len: ".as_bytes());
+        __sla_fs_push_u64(&mut out, self.len);
+        __sla_push_bytes(&mut out, ", .. }".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
+}
+fn __sla_fs_metadata_bytes(
+    bytes: &[u8]
+) -> Result<__SlaFsMetadata, __SlaIoError> {
+    return __sla_fs_stat_bytes(bytes);
+}
+fn __sla_fs_symlink_metadata_bytes(
+    bytes: &[u8]
+) -> Result<__SlaFsMetadata, __SlaIoError> {
+    return __sla_fs_lstat_bytes(bytes);
+}
+fn __sla_fs_canonicalize_bytes(
+    bytes: &[u8]
+) -> Result<__SlaPathBuf, __SlaIoError> {
+    match __sla_fs_check_path(bytes) {
+        Ok(()) => {},
+        Err(e) => return Err(e),
+    };
+    // shardO: sart canonicalize reports success on a
+    // missing path; Rust errors.  A follow-stat first
+    // gives the right error for missing/dangling/loop.
+    match __sla_fs_metadata_bytes(bytes) {
+        Ok(_) => {},
+        Err(e) => return Err(e),
+    };
+    let h: u64 = 0;
+    let rc = sa_std_fs_canonicalize(
+        bytes.as_ptr(), bytes.len() as u64, &h);
+    if rc != 0 {
+        return Err(__sla_io_last_error());
+    };
+    return Ok(__SlaPathBuf { bytes: __sla_fs_buf_bytes(h) });
+}
+fn __sla_fs_exists_bytes(
+    bytes: &[u8]
+) -> Result<bool, __SlaIoError> {
+    match __sla_fs_stat_bytes(bytes) {
+        Ok(_) => { return Ok(true); },
+        Err(e) => {
+            if e.code == 2 {
+                return Ok(false);
+            };
+            return Err(e);
+        },
+    };
+    return Ok(false);
+}
+fn __sla_fs_create_dir_bytes(
+    bytes: &[u8]
+) -> Result<(), __SlaIoError> {
+    match __sla_fs_check_path(bytes) {
+        Ok(()) => {},
+        Err(e) => return Err(e),
+    };
+    return __sla_fs_status(sa_fs_create_dir(
+        bytes.as_ptr(), bytes.len() as u64));
+}
+fn __sla_fs_create_dir_all_bytes(
+    bytes: &[u8]
+) -> Result<(), __SlaIoError> {
+    if bytes.len() == 0 {
+        return Ok(());
+    };
+    match __sla_fs_create_dir_bytes(bytes) {
+        Ok(()) => { return Ok(()); },
+        Err(e) => {
+            if e.code == 17 {
+                match __sla_fs_stat_bytes(bytes) {
+                    Ok(m) => {
+                        if m.is_dir() {
+                            return Ok(());
+                        };
+                        return Err(e);
+                    },
+                    Err(_) => { return Err(e); },
+                };
+            };
+            if e.code != 2 {
+                return Err(e);
+            };
+        },
+    };
+    let parent = __sla_fs_parent_bytes(bytes);
+    if parent.len() == bytes.len() {
+        return Err(__SlaIoError { code: 2, kind: 0 });
+    };
+    match __sla_fs_create_dir_all_bytes(&parent) {
+        Ok(()) => {},
+        Err(e) => return Err(e),
+    };
+    match __sla_fs_create_dir_bytes(bytes) {
+        Ok(()) => { return Ok(()); },
+        Err(e) => {
+            if e.code == 17 {
+                match __sla_fs_stat_bytes(bytes) {
+                    Ok(m) => {
+                        if m.is_dir() {
+                            return Ok(());
+                        };
+                        return Err(e);
+                    },
+                    Err(_) => { return Err(e); },
+                };
+            };
+            return Err(e);
+        },
+    };
+    return Ok(());
+}
+fn __sla_fs_remove_file_bytes(
+    bytes: &[u8]
+) -> Result<(), __SlaIoError> {
+    match __sla_fs_check_path(bytes) {
+        Ok(()) => {},
+        Err(e) => return Err(e),
+    };
+    return __sla_fs_status(sa_fs_remove_file(
+        bytes.as_ptr(), bytes.len() as u64));
+}
+fn __sla_fs_remove_dir_bytes(
+    bytes: &[u8]
+) -> Result<(), __SlaIoError> {
+    match __sla_fs_check_path(bytes) {
+        Ok(()) => {},
+        Err(e) => return Err(e),
+    };
+    return __sla_fs_status(sa_fs_remove_dir(
+        bytes.as_ptr(), bytes.len() as u64));
+}
+struct __SlaFsDirEntry {
+    path_bytes: Vec<u8>, name_bytes: Vec<u8>,
+    kind: u32, ino: u64
+}
+impl __SlaFsDirEntry {
+    fn path(self) -> __SlaPathBuf {
+        return __SlaPathBuf { bytes: self.path_bytes };
+    }
+    fn file_name(self) -> __SlaOsString {
+        return __SlaOsString { bytes: self.name_bytes };
+    }
+    fn file_type(
+        self
+    ) -> Result<__SlaFsFileType, __SlaIoError> {
+        if self.kind != 0 {
+            return Ok(__SlaFsFileType { kind: self.kind });
+        };
+        match __sla_fs_lstat_bytes(&self.path_bytes) {
+            Ok(m) => {
+                return Ok(__SlaFsFileType { kind: m.kind });
+            },
+            Err(e) => { return Err(e); },
+        };
+        return Err(__SlaIoError { code: 0, kind: 39 });
+    }
+    fn metadata(
+        self
+    ) -> Result<__SlaFsMetadata, __SlaIoError> {
+        // DirEntry::metadata does not traverse symlinks.
+        return __sla_fs_lstat_bytes(&self.path_bytes);
+    }
+    fn ino(self) -> u64 { return self.ino; }
+    fn clone(self) -> __SlaFsDirEntry { return self; }
+    fn debug(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(&mut out, "DirEntry(".as_bytes());
+        __sla_push_bytes(
+            &mut out, __sla_os_debug(&self.path_bytes).as_bytes());
+        out.push(41);
+        return __sla_str_from_bytes(&out);
+    }
+}
+struct __SlaFsReadDirInner {
+    entries: Vec<Result<__SlaFsDirEntry, __SlaIoError>>,
+    idx: u64, for_base: u64, dir_bytes: Vec<u8>
+}
+struct __SlaFsReadDir { inner: Rc<__SlaFsReadDirInner> }
+impl __SlaFsReadDir {
+    fn next(
+        self
+    ) -> Option<Result<__SlaFsDirEntry, __SlaIoError>> {
+        let i = (*self.inner).idx;
+        if i >= (*self.inner).entries.len() as u64 {
+            return None;
+        };
+        (*self.inner).idx = i + 1;
+        return Some((*self.inner).entries[i as usize]);
+    }
+    fn len(self) -> u64 {
+        // For-loop desugar bound: remaining entries, and
+        // the base the index reads below are relative to.
+        (*self.inner).for_base = (*self.inner).idx;
+        return (*self.inner).entries.len() as u64
+            - (*self.inner).idx;
+    }
+    fn at(
+        self, i: u64
+    ) -> Result<__SlaFsDirEntry, __SlaIoError> {
+        let pos = (*self.inner).for_base + i;
+        (*self.inner).idx = pos + 1;
+        return (*self.inner).entries[pos as usize];
+    }
+    fn collect(
+        self
+    ) -> Vec<Result<__SlaFsDirEntry, __SlaIoError>> {
+        let out: Vec<Result<__SlaFsDirEntry, __SlaIoError>>
+            = Vec::new();
+        let done: bool = false;
+        while !done {
+            match self.next() {
+                Some(e) => { out.push(e); },
+                None => { done = true; },
+            };
+        }
+        return out;
+    }
+    fn count(self) -> u64 {
+        let n = (*self.inner).entries.len() as u64
+            - (*self.inner).idx;
+        (*self.inner).idx =
+            (*self.inner).entries.len() as u64;
+        return n;
+    }
+    fn debug(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(&mut out, "ReadDir(".as_bytes());
+        __sla_push_bytes(
+            &mut out,
+            __sla_os_debug(&(*self.inner).dir_bytes).as_bytes());
+        out.push(41);
+        return __sla_str_from_bytes(&out);
+    }
+}
+fn __sla_fs_read_dir_bytes(
+    bytes: &[u8]
+) -> Result<__SlaFsReadDir, __SlaIoError> {
+    match __sla_fs_check_path(bytes) {
+        Ok(()) => {},
+        Err(e) => return Err(e),
+    };
+    let h: u64 = 0;
+    let rc = sa_std_fs_read_dir_entries(
+        bytes.as_ptr(), bytes.len() as u64, 1048576, &h);
+    if rc != 0 {
+        return Err(__sla_io_last_error());
+    };
+    let n = sa_fs_dir_entries_len(h);
+    let entries: Vec<Result<__SlaFsDirEntry, __SlaIoError>>
+        = Vec::new();
+    let i: u64 = 0;
+    while i < n {
+        let en: u64 = 0;
+        let grc = sa_std_fs_dir_entries_get(h, i, &en);
+        if grc != 0 {
+            entries.push(Err(__sla_io_last_error()));
+        } else {
+            let np = sa_fs_dir_entry_file_name_ptr(en);
+            let nn = sa_fs_dir_entry_file_name_len(en);
+            let name: Vec<u8> = Vec::new();
+            let j: u64 = 0;
+            while j < nn {
+                name.push(unsafe { PTR_BYTE_AT(np, j as i64) });
+                j = j + 1;
+            }
+            let kind = sa_fs_dir_entry_kind(en);
+            let ino = sa_fs_dir_entry_ino(en);
+            let fr = sa_fs_dir_entry_free(en);
+            if fr != 0 {
+                // best-effort release
+            };
+            entries.push(Ok(__SlaFsDirEntry {
+                path_bytes: __sla_fs_join_bytes(bytes, &name),
+                name_bytes: name,
+                kind: kind,
+                ino: ino
+            }));
+        };
+        i = i + 1;
+    }
+    let fr = sa_fs_dir_entries_free(h);
+    if fr != 0 {
+        // best-effort release
+    };
+    let dir_copy: Vec<u8> = Vec::new();
+    __sla_push_bytes(&mut dir_copy, bytes);
+    return Ok(__SlaFsReadDir {
+        inner: Rc::new(__SlaFsReadDirInner {
+            entries: entries, idx: 0, for_base: 0,
+            dir_bytes: dir_copy
+        })
+    });
+}
+fn __sla_fs_remove_dir_all_bytes(
+    bytes: &[u8]
+) -> Result<(), __SlaIoError> {
+    let m = match __sla_fs_lstat_bytes(bytes) {
+        Ok(m) => m,
+        Err(e) => return Err(e),
+    };
+    if m.kind != 2 {
+        return Err(__SlaIoError { code: 20, kind: 14 });
+    };
+    let rd = match __sla_fs_read_dir_bytes(bytes) {
+        Ok(r) => r,
+        Err(e) => return Err(e),
+    };
+    let done: bool = false;
+    while !done {
+        match rd.next() {
+            Some(Ok(en)) => {
+                if en.kind == 2 {
+                    match __sla_fs_remove_dir_all_bytes(
+                        &en.path_bytes) {
+                        Ok(()) => {},
+                        Err(e) => return Err(e),
+                    };
+                } else {
+                    match __sla_fs_remove_file_bytes(
+                        &en.path_bytes) {
+                        Ok(()) => {},
+                        Err(e) => return Err(e),
+                    };
+                };
+            },
+            Some(Err(e)) => { return Err(e); },
+            None => { done = true; },
+        };
+    }
+    return __sla_fs_remove_dir_bytes(bytes);
+}
+fn __sla_fs_rename_bytes(
+    a: &[u8], b: &[u8]
+) -> Result<(), __SlaIoError> {
+    match __sla_fs_check_path(a) {
+        Ok(()) => {},
+        Err(e) => return Err(e),
+    };
+    match __sla_fs_check_path(b) {
+        Ok(()) => {},
+        Err(e) => return Err(e),
+    };
+    return __sla_fs_status(sa_fs_rename(
+        a.as_ptr(), a.len() as u64,
+        b.as_ptr(), b.len() as u64));
+}
+fn __sla_fs_copy_bytes(
+    a: &[u8], b: &[u8]
+) -> Result<u64, __SlaIoError> {
+    match __sla_fs_check_path(a) {
+        Ok(()) => {},
+        Err(e) => return Err(e),
+    };
+    match __sla_fs_check_path(b) {
+        Ok(()) => {},
+        Err(e) => return Err(e),
+    };
+    let rc = sa_fs_copy_file(
+        a.as_ptr(), a.len() as u64,
+        b.as_ptr(), b.len() as u64);
+    if rc != 0 {
+        return Err(__sla_io_last_error());
+    };
+    // The extern reports no byte count; the destination
+    // length after the copy is the count Rust returns
+    // (copy onto itself truncates first, yielding 0).
+    match __sla_fs_lstat_bytes(b) {
+        Ok(m) => { return Ok(m.len); },
+        Err(e) => { return Err(e); },
+    };
+    return Ok(0);
+}
+fn __sla_fs_hard_link_bytes(
+    a: &[u8], b: &[u8]
+) -> Result<(), __SlaIoError> {
+    match __sla_fs_check_path(a) {
+        Ok(()) => {},
+        Err(e) => return Err(e),
+    };
+    match __sla_fs_check_path(b) {
+        Ok(()) => {},
+        Err(e) => return Err(e),
+    };
+    return __sla_fs_status(sa_fs_hard_link(
+        a.as_ptr(), a.len() as u64,
+        b.as_ptr(), b.len() as u64));
+}
+fn __sla_fs_symlink_bytes(
+    a: &[u8], b: &[u8]
+) -> Result<(), __SlaIoError> {
+    match __sla_fs_check_path(a) {
+        Ok(()) => {},
+        Err(e) => return Err(e),
+    };
+    match __sla_fs_check_path(b) {
+        Ok(()) => {},
+        Err(e) => return Err(e),
+    };
+    return __sla_fs_status(sa_fs_symlink(
+        a.as_ptr(), a.len() as u64,
+        b.as_ptr(), b.len() as u64));
+}
+fn __sla_fs_set_permissions_bytes(
+    bytes: &[u8], perm: __SlaFsPermissions
+) -> Result<(), __SlaIoError> {
+    match __sla_fs_check_path(bytes) {
+        Ok(()) => {},
+        Err(e) => return Err(e),
+    };
+    return __sla_fs_status(sa_fs_set_permissions(
+        bytes.as_ptr(), bytes.len() as u64,
+        perm.mode & 4095));
+}
+fn __sla_fs_write_bytes(
+    bytes: &[u8], contents: &[u8]
+) -> Result<(), __SlaIoError> {
     let f = match __SlaIoOpenOptions::new().write(true)
-        .create(true).truncate(true).open(path) {
+        .create(true).truncate(true).open_bytes(bytes) {
         Ok(f) => f,
         Err(e) => return Err(e),
     };
     return f.write_all(contents);
 }
-fn __sla_fs_read(path: &str)
-    -> Result<Vec<u8>, __SlaIoError> {
+fn __sla_fs_read_bytes(
+    bytes: &[u8]
+) -> Result<Vec<u8>, __SlaIoError> {
     let f = match __SlaIoOpenOptions::new().read(true)
-        .open(path) {
+        .open_bytes(bytes) {
         Ok(f) => f,
         Err(e) => return Err(e),
     };
@@ -8940,17 +12259,38 @@ fn __sla_fs_read(path: &str)
     };
     return Ok(buf);
 }
-fn __sla_fs_read_to_string(path: &str)
-    -> Result<String, __SlaIoError> {
-    let bytes = match __sla_fs_read(path) {
+fn __sla_fs_read_to_string_bytes(
+    bytes: &[u8]
+) -> Result<String, __SlaIoError> {
+    let data = match __sla_fs_read_bytes(bytes) {
         Ok(b) => b,
         Err(e) => return Err(e),
     };
-    match __sla_from_utf8(&bytes) {
+    match __sla_from_utf8(&data) {
         Ok(s) => return Ok(s),
         Err(_) => return Err(__SlaIoError { code: 0, kind: 21 }),
     };
     return Err(__SlaIoError { code: 0, kind: 21 });
+}
+fn __sla_fs_file_open_bytes(
+    bytes: &[u8]
+) -> Result<__SlaIoFile, __SlaIoError> {
+    return __SlaIoOpenOptions::new().read(true)
+        .open_bytes(bytes);
+}
+fn __sla_fs_file_create_bytes(
+    bytes: &[u8]
+) -> Result<__SlaIoFile, __SlaIoError> {
+    return __SlaIoOpenOptions::new().write(true)
+        .create(true).truncate(true).open_bytes(bytes);
+}
+fn __sla_path_buf_from_bytes(bytes: &[u8]) -> __SlaPathBuf {
+    let out: Vec<u8> = Vec::new();
+    __sla_push_bytes(&mut out, bytes);
+    return __SlaPathBuf { bytes: out };
+}
+fn __sla_path_lossy_string(p: __SlaPathBuf) -> String {
+    return __sla_utf8_lossy(&p.bytes);
 }
 struct __SlaNonZeroUsize { v: u64 }
 impl __SlaNonZeroUsize {
@@ -8958,9 +12298,7 @@ impl __SlaNonZeroUsize {
 }
 fn __sla_available_parallelism()
     -> Result<__SlaNonZeroUsize, __SlaIoError> {
-    let opts = __SlaIoOpenOptions {
-        flags: 1, custom: 0, mode: 438
-    };
+    let opts = __SlaIoOpenOptions::new().read(true);
     let f = match opts.open("/proc/cpuinfo") {
         Ok(f) => f,
         Err(e) => return Err(e),
@@ -8991,25 +12329,326 @@ fn __sla_available_parallelism()
     };
     return Ok(__SlaNonZeroUsize { v: count });
 }
+// shardP: modelled std::time surface.  [__SlaDuration] is a
+// u64 nanosecond count (ceiling about 584 years; Rust's
+// secs+nanos pair goes further, so constructors past the
+// ceiling panic loudly instead of wrapping), [__SlaInstant]
+// an i64 monotonic ns count over [sa_time_instant_ns], and
+// [__SlaSystemTime] an i64 unix ns count over
+// [sa_time_unix_ns] (negative before 1970).  Operator
+// overloads ride the existing mono/lower dispatch:
+// [op_add]/[op_sub]/[op_mul]/[op_div] (mixed-rhs forms
+// under [op_add____SlaDuration] etc.), [eq]/[lt]/[le]/
+// [gt]/[ge] for comparisons, and compound assignment
+// desugars through [op_add]/[op_sub] (no [add_assign], so
+// mono rewrites [a += b] to [a = a + b]).
+fn __sla_duration_max_ns() -> u64 {
+    return 18446744073709551615u64;
+}
+fn __sla_time_checked_add_ns(base: i64, d: u64) -> Option<i64> {
+    if d <= 9223372036854775807 {
+        if base > 9223372036854775807 - d as i64 {
+            return None;
+        };
+        return Some(base + d as i64);
+    };
+    let k = (d - 9223372036854775807 - 1) as i64;
+    if base >= 0 - k { return None; };
+    return Some((base as u64 + d) as i64);
+}
+fn __sla_time_checked_sub_ns(base: i64, d: u64) -> Option<i64> {
+    if d <= 9223372036854775807 {
+        if base < 0 - 9223372036854775807 - 1 + d as i64 {
+            return None;
+        };
+        return Some(base - d as i64);
+    };
+    let k = (d - 9223372036854775807 - 1) as i64;
+    if base < k { return None; };
+    return Some((base as u64 - d) as i64);
+}
+fn __sla_time_push_u64(out: &mut Vec<u8>, v: u64) {
+    let digits: Vec<u8> = Vec::new();
+    if v == 0 { digits.push(48); };
+    while v > 0 {
+        digits.push((48 + (v % 10)) as u8);
+        v = v / 10;
+    }
+    let di = digits.len() as i64 - 1;
+    while di >= 0 {
+        out.push(digits[di as usize]);
+        di = di - 1;
+    }
+}
+fn __sla_time_push_i64(out: &mut Vec<u8>, v: i64) {
+    if v < 0 {
+        out.push(45);
+        __sla_time_push_u64(out, (0 - v) as u64);
+    } else {
+        __sla_time_push_u64(out, v as u64);
+    };
+}
+fn __sla_time_debug(name: &str, ns: i64) -> String {
+    // Rust Instant/SystemTime Debug shape:
+    // [Instant { tv_sec: 937, tv_nsec: 34419481 }]
+    let sec = ns / 1000000000;
+    let rem = ns % 1000000000;
+    if rem < 0 {
+        sec = sec - 1;
+        rem = rem + 1000000000;
+    };
+    let out: Vec<u8> = Vec::new();
+    __sla_push_bytes(&mut out, name.as_bytes());
+    __sla_push_bytes(&mut out, " { tv_sec: ".as_bytes());
+    __sla_time_push_i64(&mut out, sec);
+    __sla_push_bytes(&mut out, ", tv_nsec: ".as_bytes());
+    __sla_time_push_i64(&mut out, rem);
+    __sla_push_bytes(&mut out, " }".as_bytes());
+    return __sla_str_from_bytes(&out);
+}
 struct __SlaDuration { ns: u64 }
 impl __SlaDuration {
+    fn new(secs: u64, nanos: u32) -> __SlaDuration {
+        if secs > 18446744073 { panic(0); };
+        let base = secs * 1000000000;
+        if nanos as u64 > __sla_duration_max_ns() - base {
+            panic(0);
+        };
+        return __SlaDuration { ns: base + nanos as u64 };
+    }
     fn from_millis(ms: u64) -> __SlaDuration {
+        if ms > 18446744073709 { panic(0); };
         return __SlaDuration { ns: ms * 1000000 };
     }
     fn from_secs(secs: u64) -> __SlaDuration {
+        if secs > 18446744073 { panic(0); };
         return __SlaDuration { ns: secs * 1000000000 };
     }
     fn from_micros(us: u64) -> __SlaDuration {
+        if us > 18446744073709551 { panic(0); };
         return __SlaDuration { ns: us * 1000 };
     }
     fn from_nanos(ns: u64) -> __SlaDuration {
         return __SlaDuration { ns: ns };
+    }
+    fn from_secs_f64(secs: f64) -> __SlaDuration {
+        // shardJ: Rust panics on negative, NaN or
+        // overflowing input; keep that loud.
+        if !(secs >= 0.0) || secs > 18446744073.0 {
+            panic(0);
+        };
+        return __SlaDuration {
+            ns: (secs * 1000000000.0) as u64
+        };
+    }
+    fn from_secs_f32(secs: f32) -> __SlaDuration {
+        if !(secs >= 0.0) || secs > 18446744073.0 {
+            panic(0);
+        };
+        return __SlaDuration {
+            ns: (secs as f64 * 1000000000.0) as u64
+        };
+    }
+    fn is_zero(self) -> bool {
+        return self.ns == 0;
     }
     fn as_secs_f64(self) -> f64 {
         return self.ns as f64 / 1000000000.0;
     }
     fn as_millis(self) -> u64 { return self.ns / 1000000; }
     fn as_secs(self) -> u64 { return self.ns / 1000000000; }
+    fn as_micros(self) -> u64 { return self.ns / 1000; }
+    fn as_nanos(self) -> u64 { return self.ns; }
+    fn subsec_millis(self) -> u32 {
+        return ((self.ns / 1000000) % 1000) as u32;
+    }
+    fn subsec_micros(self) -> u32 {
+        return ((self.ns / 1000) % 1000000) as u32;
+    }
+    fn subsec_nanos(self) -> u32 {
+        return (self.ns % 1000000000) as u32;
+    }
+    fn as_secs_f32(self) -> f32 {
+        return (self.ns as f64 / 1000000000.0) as f32;
+    }
+    fn checked_add(self, other: __SlaDuration)
+        -> Option<__SlaDuration> {
+        if other.ns > __sla_duration_max_ns() - self.ns {
+            return None;
+        };
+        return Some(__SlaDuration { ns: self.ns + other.ns });
+    }
+    fn checked_sub(self, other: __SlaDuration)
+        -> Option<__SlaDuration> {
+        if other.ns > self.ns { return None; };
+        return Some(__SlaDuration { ns: self.ns - other.ns });
+    }
+    fn checked_mul(self, rhs: u32) -> Option<__SlaDuration> {
+        if rhs != 0
+            && self.ns > __sla_duration_max_ns() / rhs as u64 {
+            return None;
+        };
+        return Some(__SlaDuration { ns: self.ns * rhs as u64 });
+    }
+    fn checked_div(self, rhs: u32) -> Option<__SlaDuration> {
+        if rhs == 0 { return None; };
+        return Some(__SlaDuration { ns: self.ns / rhs as u64 });
+    }
+    fn saturating_add(self, other: __SlaDuration)
+        -> __SlaDuration {
+        match self.checked_add(other) {
+            Some(v) => { return v; },
+            None => {
+                return __SlaDuration {
+                    ns: __sla_duration_max_ns()
+                };
+            },
+        }
+        return __SlaDuration { ns: 0 };
+    }
+    fn saturating_sub(self, other: __SlaDuration)
+        -> __SlaDuration {
+        if other.ns > self.ns {
+            return __SlaDuration { ns: 0 };
+        };
+        return __SlaDuration { ns: self.ns - other.ns };
+    }
+    fn saturating_mul(self, rhs: u32) -> __SlaDuration {
+        match self.checked_mul(rhs) {
+            Some(v) => { return v; },
+            None => {
+                return __SlaDuration {
+                    ns: __sla_duration_max_ns()
+                };
+            },
+        }
+        return __SlaDuration { ns: 0 };
+    }
+    fn mul_f64(self, rhs: f64) -> __SlaDuration {
+        let v = self.ns as f64 * rhs;
+        if !(v >= 0.0) || v >= 18446744073709551616.0 {
+            panic(0);
+        };
+        return __SlaDuration { ns: v as u64 };
+    }
+    fn div_f64(self, rhs: f64) -> __SlaDuration {
+        let v = self.ns as f64 / rhs;
+        if !(v >= 0.0) || v >= 18446744073709551616.0 {
+            panic(0);
+        };
+        return __SlaDuration { ns: v as u64 };
+    }
+    fn mul_f32(self, rhs: f32) -> __SlaDuration {
+        return self.mul_f64(rhs as f64);
+    }
+    fn div_f32(self, rhs: f32) -> __SlaDuration {
+        return self.div_f64(rhs as f64);
+    }
+    fn op_add(self, other: __SlaDuration) -> __SlaDuration {
+        match self.checked_add(other) {
+            Some(v) => { return v; },
+            None => { panic(0); },
+        }
+        return __SlaDuration { ns: 0 };
+    }
+    fn op_sub(self, other: __SlaDuration) -> __SlaDuration {
+        match self.checked_sub(other) {
+            Some(v) => { return v; },
+            None => { panic(0); },
+        }
+        return __SlaDuration { ns: 0 };
+    }
+    fn op_mul(self, rhs: u32) -> __SlaDuration {
+        match self.checked_mul(rhs) {
+            Some(v) => { return v; },
+            None => { panic(0); },
+        }
+        return __SlaDuration { ns: 0 };
+    }
+    fn op_div(self, rhs: u32) -> __SlaDuration {
+        match self.checked_div(rhs) {
+            Some(v) => { return v; },
+            None => { panic(0); },
+        }
+        return __SlaDuration { ns: 0 };
+    }
+    fn eq(self, other: __SlaDuration) -> bool {
+        return self.ns == other.ns;
+    }
+    fn lt(self, other: __SlaDuration) -> bool {
+        return self.ns < other.ns;
+    }
+    fn le(self, other: __SlaDuration) -> bool {
+        return self.ns <= other.ns;
+    }
+    fn gt(self, other: __SlaDuration) -> bool {
+        return self.ns > other.ns;
+    }
+    fn ge(self, other: __SlaDuration) -> bool {
+        return self.ns >= other.ns;
+    }
+    fn cmp(self, other: &__SlaDuration) -> i64 {
+        if self.ns < other.ns { return 0 - 1; };
+        if self.ns > other.ns { return 1; };
+        return 0;
+    }
+    fn min(self, other: __SlaDuration) -> __SlaDuration {
+        if other.ns < self.ns { return other; };
+        return self;
+    }
+    fn max(self, other: __SlaDuration) -> __SlaDuration {
+        if other.ns > self.ns { return other; };
+        return self;
+    }
+    fn clone(self) -> __SlaDuration { return self; }
+    fn debug(self) -> String {
+        // Rust Duration Debug: largest unit at or above 1,
+        // fractional part trimmed ([2.5s], [500ms],
+        // [1.5µs], [0ns]).
+        let whole: u64 = 0;
+        let frac: u64 = 0;
+        let digits: u64 = 0;
+        let suffix = "ns";
+        if self.ns >= 1000000000 {
+            whole = self.ns / 1000000000;
+            frac = self.ns % 1000000000;
+            digits = 9;
+            suffix = "s";
+        } else if self.ns >= 1000000 {
+            whole = self.ns / 1000000;
+            frac = self.ns % 1000000;
+            digits = 6;
+            suffix = "ms";
+        } else if self.ns >= 1000 {
+            whole = self.ns / 1000;
+            frac = self.ns % 1000;
+            digits = 3;
+            suffix = "µs";
+        } else {
+            whole = self.ns;
+        };
+        while digits > 0 && frac % 10 == 0 {
+            frac = frac / 10;
+            digits = digits - 1;
+        }
+        let out: Vec<u8> = Vec::new();
+        __sla_time_push_u64(&mut out, whole);
+        if digits > 0 {
+            out.push(46);
+            let div: u64 = 1;
+            let i: u64 = 1;
+            while i < digits {
+                div = div * 10;
+                i = i + 1;
+            }
+            while div > 0 {
+                out.push((48 + (frac / div) % 10) as u8);
+                div = div / 10;
+            }
+        };
+        __sla_push_bytes(&mut out, suffix.as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
 }
 struct __SlaInstant { ns: i64 }
 fn __sla_instant_now() -> __SlaInstant {
@@ -9024,13 +12663,204 @@ impl __SlaInstant {
     }
     fn duration_since(self, earlier: __SlaInstant)
         -> __SlaDuration {
+        // Rattle saturates here (measured: reverse
+        // duration_since is 0, no panic).
         let d = self.ns - earlier.ns;
         if d < 0 { return __SlaDuration { ns: 0 }; };
         return __SlaDuration { ns: d as u64 };
     }
+    fn saturating_duration_since(self, earlier: __SlaInstant)
+        -> __SlaDuration {
+        return self.duration_since(earlier);
+    }
+    fn checked_duration_since(self, earlier: __SlaInstant)
+        -> Option<__SlaDuration> {
+        if self.ns < earlier.ns { return None; };
+        return Some(__SlaDuration {
+            ns: (self.ns - earlier.ns) as u64
+        });
+    }
+    fn checked_add(self, d: __SlaDuration)
+        -> Option<__SlaInstant> {
+        match __sla_time_checked_add_ns(self.ns, d.ns) {
+            Some(v) => {
+                return Some(__SlaInstant { ns: v });
+            },
+            None => { return None; },
+        }
+        return None;
+    }
+    fn checked_sub(self, d: __SlaDuration)
+        -> Option<__SlaInstant> {
+        match __sla_time_checked_sub_ns(self.ns, d.ns) {
+            Some(v) => {
+                return Some(__SlaInstant { ns: v });
+            },
+            None => { return None; },
+        }
+        return None;
+    }
+    fn op_add____SlaDuration(self, d: __SlaDuration)
+        -> __SlaInstant {
+        match self.checked_add(d) {
+            Some(v) => { return v; },
+            None => { panic(0); },
+        }
+        return self;
+    }
+    fn op_sub____SlaDuration(self, d: __SlaDuration)
+        -> __SlaInstant {
+        match self.checked_sub(d) {
+            Some(v) => { return v; },
+            None => { panic(0); },
+        }
+        return self;
+    }
+    fn op_sub(self, earlier: __SlaInstant) -> __SlaDuration {
+        return self.duration_since(earlier);
+    }
+    fn eq(self, other: __SlaInstant) -> bool {
+        return self.ns == other.ns;
+    }
+    fn lt(self, other: __SlaInstant) -> bool {
+        return self.ns < other.ns;
+    }
+    fn le(self, other: __SlaInstant) -> bool {
+        return self.ns <= other.ns;
+    }
+    fn gt(self, other: __SlaInstant) -> bool {
+        return self.ns > other.ns;
+    }
+    fn ge(self, other: __SlaInstant) -> bool {
+        return self.ns >= other.ns;
+    }
+    fn cmp(self, other: &__SlaInstant) -> i64 {
+        if self.ns < other.ns { return 0 - 1; };
+        if self.ns > other.ns { return 1; };
+        return 0;
+    }
+    fn min(self, other: __SlaInstant) -> __SlaInstant {
+        if other.ns < self.ns { return other; };
+        return self;
+    }
+    fn max(self, other: __SlaInstant) -> __SlaInstant {
+        if other.ns > self.ns { return other; };
+        return self;
+    }
+    fn clone(self) -> __SlaInstant { return self; }
+    fn debug(self) -> String {
+        return __sla_time_debug("Instant", self.ns);
+    }
+}
+struct __SlaSystemTimeError { dur: __SlaDuration }
+impl __SlaSystemTimeError {
+    fn duration(self) -> __SlaDuration { return self.dur; }
+    fn clone(self) -> __SlaSystemTimeError { return self; }
+    fn debug(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(
+            &mut out, "SystemTimeError(".as_bytes());
+        __sla_push_bytes(
+            &mut out, self.dur.debug().as_bytes());
+        __sla_push_bytes(&mut out, ")".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
+}
+struct __SlaSystemTime { ns: i64 }
+fn __sla_system_time_now() -> __SlaSystemTime {
+    return __SlaSystemTime { ns: sa_time_unix_ns() };
+}
+impl __SlaSystemTime {
+    fn duration_since(self, earlier: __SlaSystemTime)
+        -> Result<__SlaDuration, __SlaSystemTimeError> {
+        if self.ns >= earlier.ns {
+            return Ok(__SlaDuration {
+                ns: (self.ns - earlier.ns) as u64
+            });
+        };
+        return Err(__SlaSystemTimeError {
+            dur: __SlaDuration {
+                ns: (earlier.ns - self.ns) as u64
+            }
+        });
+    }
+    fn elapsed(self)
+        -> Result<__SlaDuration, __SlaSystemTimeError> {
+        return __sla_system_time_now().duration_since(self);
+    }
+    fn checked_add(self, d: __SlaDuration)
+        -> Option<__SlaSystemTime> {
+        match __sla_time_checked_add_ns(self.ns, d.ns) {
+            Some(v) => {
+                return Some(__SlaSystemTime { ns: v });
+            },
+            None => { return None; },
+        }
+        return None;
+    }
+    fn checked_sub(self, d: __SlaDuration)
+        -> Option<__SlaSystemTime> {
+        match __sla_time_checked_sub_ns(self.ns, d.ns) {
+            Some(v) => {
+                return Some(__SlaSystemTime { ns: v });
+            },
+            None => { return None; },
+        }
+        return None;
+    }
+    fn op_add____SlaDuration(self, d: __SlaDuration)
+        -> __SlaSystemTime {
+        match self.checked_add(d) {
+            Some(v) => { return v; },
+            None => { panic(0); },
+        }
+        return self;
+    }
+    fn op_sub____SlaDuration(self, d: __SlaDuration)
+        -> __SlaSystemTime {
+        match self.checked_sub(d) {
+            Some(v) => { return v; },
+            None => { panic(0); },
+        }
+        return self;
+    }
+    fn eq(self, other: __SlaSystemTime) -> bool {
+        return self.ns == other.ns;
+    }
+    fn lt(self, other: __SlaSystemTime) -> bool {
+        return self.ns < other.ns;
+    }
+    fn le(self, other: __SlaSystemTime) -> bool {
+        return self.ns <= other.ns;
+    }
+    fn gt(self, other: __SlaSystemTime) -> bool {
+        return self.ns > other.ns;
+    }
+    fn ge(self, other: __SlaSystemTime) -> bool {
+        return self.ns >= other.ns;
+    }
+    fn cmp(self, other: &__SlaSystemTime) -> i64 {
+        if self.ns < other.ns { return 0 - 1; };
+        if self.ns > other.ns { return 1; };
+        return 0;
+    }
+    fn min(self, other: __SlaSystemTime) -> __SlaSystemTime {
+        if other.ns < self.ns { return other; };
+        return self;
+    }
+    fn max(self, other: __SlaSystemTime) -> __SlaSystemTime {
+        if other.ns > self.ns { return other; };
+        return self;
+    }
+    fn clone(self) -> __SlaSystemTime { return self; }
+    fn debug(self) -> String {
+        return __sla_time_debug("SystemTime", self.ns);
+    }
 }
 fn __sla_thread_sleep(d: __SlaDuration) {
-    sa_time_sleep_ms(d.ns / 1000000);
+    // shardP: ns precision (was ms truncation, so a
+    // sub-ms sleep slept 0).
+    sa_time_sleep_ns(d.ns);
 }
 fn __sla_process_exit(code: i32) {
     sys_exit(code);
@@ -9054,6 +12884,708 @@ fn __sla_env_args() -> Vec<String> {
         i = i + 1;
     }
     return out;
+}
+// shardE: std::env modelled surface.  [__SlaVarError]
+// mirrors Rust [env::VarError]: [NotPresent] when the
+// variable is unset, [NotUnicode(OsString)] with the raw
+// value bytes when it is not valid UTF-8.  [__SlaOsString]
+// and [__SlaPathBuf] are byte strings; [to_string_lossy]
+// yields the [__SlaCowStr] whose [into_owned] is the
+// lossy String (U+FFFD per maximal invalid subpart, the
+// Rust [String::from_utf8_lossy] rule).  The lookup goes
+// through the SA [sa_env_*] buffer externs: a zero buffer
+// handle is "not present", a present-but-empty value is
+// a live buffer of length 0 (measured on the raw extern
+// surface), so [Ok("")] and [Err(NotPresent)] stay
+// distinct.
+enum __SlaVarError {
+    NotPresent,
+    NotUnicode(__SlaOsString)
+}
+struct __SlaOsString { bytes: Vec<u8> }
+struct __SlaPathBuf { bytes: Vec<u8> }
+struct __SlaCowStr { s: String }
+impl __SlaCowStr {
+    fn display(self) -> String {
+        return self.s;
+    }
+    fn debug(self) -> String {
+        return __sla_os_debug(self.s.as_bytes());
+    }
+    fn into_owned(self) -> String {
+        return self.s;
+    }
+    fn len(self) -> u64 {
+        return self.s.len() as u64;
+    }
+    fn is_empty(self) -> bool {
+        return self.s.len() == 0;
+    }
+}
+fn __sla_utf8_lossy(bytes: &[u8]) -> String {
+    let out: Vec<u8> = Vec::new();
+    let n = bytes.len() as u64;
+    let i: u64 = 0;
+    while i < n {
+        let b = bytes[i as usize] as u32;
+        let need: u64 = 0;
+        let lo2: u32 = 128;
+        let hi2: u32 = 191;
+        if b < 128 {
+            need = 1;
+        } else if b >= 194 && b <= 223 {
+            need = 2;
+        } else if b == 224 {
+            need = 3;
+            lo2 = 160;
+        } else if b >= 225 && b <= 236 {
+            need = 3;
+        } else if b == 237 {
+            need = 3;
+            hi2 = 159;
+        } else if b >= 238 && b <= 239 {
+            need = 3;
+        } else if b == 240 {
+            need = 4;
+            lo2 = 144;
+        } else if b >= 241 && b <= 243 {
+            need = 4;
+        } else if b == 244 {
+            need = 4;
+            hi2 = 143;
+        };
+        if need == 1 {
+            out.push(bytes[i as usize]);
+            i = i + 1;
+        } else if need == 0 {
+            out.push(239);
+            out.push(191);
+            out.push(189);
+            i = i + 1;
+        } else {
+            // maximal subpart: lead plus each following
+            // byte that still fits the sequence shape
+            let ok: u64 = 1;
+            if i + 1 < n {
+                let b2 = bytes[(i + 1) as usize] as u32;
+                if b2 >= lo2 && b2 <= hi2 {
+                    ok = 2;
+                    if need >= 3 && i + 2 < n {
+                        let b3 = bytes[(i + 2) as usize] as u32;
+                        if b3 >= 128 && b3 <= 191 {
+                            ok = 3;
+                            if need == 4 && i + 3 < n {
+                                let b4 =
+                                    bytes[(i + 3) as usize] as u32;
+                                if b4 >= 128 && b4 <= 191 {
+                                    ok = 4;
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+            if ok == need {
+                let k: u64 = 0;
+                while k < need {
+                    out.push(bytes[(i + k) as usize]);
+                    k = k + 1;
+                }
+                i = i + need;
+            } else {
+                out.push(239);
+                out.push(191);
+                out.push(189);
+                i = i + ok;
+            };
+        };
+    }
+    return __sla_str_from_bytes(&out);
+}
+impl __SlaOsString {
+    fn debug(self) -> String {
+        return __sla_os_debug(&self.bytes);
+    }
+    fn to_string_lossy(self) -> __SlaCowStr {
+        return __SlaCowStr { s: __sla_utf8_lossy(&self.bytes) };
+    }
+    fn into_string(self) -> Result<String, __SlaOsString> {
+        match __sla_from_utf8(&self.bytes) {
+            Ok(s) => { return Ok(s); },
+            Err(_) => {
+                return Err(__SlaOsString { bytes: self.bytes });
+            },
+        };
+        return Err(__SlaOsString { bytes: self.bytes });
+    }
+    fn len(self) -> u64 {
+        return self.bytes.len() as u64;
+    }
+    fn is_empty(self) -> bool {
+        return self.bytes.len() == 0;
+    }
+}
+impl __SlaPathBuf {
+    fn debug(self) -> String {
+        return __sla_os_debug(&self.bytes);
+    }
+    fn to_string_lossy(self) -> __SlaCowStr {
+        return __SlaCowStr { s: __sla_utf8_lossy(&self.bytes) };
+    }
+    fn to_str(self) -> Option<String> {
+        match __sla_from_utf8(&self.bytes) {
+            Ok(s) => { return Some(s); },
+            Err(_) => { return None; },
+        };
+        return None;
+    }
+    fn into_os_string(self) -> __SlaOsString {
+        return __SlaOsString { bytes: self.bytes };
+    }
+    fn as_os_str(self) -> __SlaOsString {
+        return __SlaOsString { bytes: self.bytes };
+    }
+    fn clone(self) -> __SlaPathBuf {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(&mut out, &self.bytes);
+        return __SlaPathBuf { bytes: out };
+    }
+    fn to_path_buf(self) -> __SlaPathBuf {
+        return self.clone();
+    }
+    fn is_absolute(self) -> bool {
+        return self.bytes.len() > 0 && self.bytes[0] == 47;
+    }
+    fn is_relative(self) -> bool {
+        return !self.is_absolute();
+    }
+    fn exists(self) -> bool {
+        match __sla_fs_stat_bytes(&self.bytes) {
+            Ok(_) => { return true; },
+            Err(_) => { return false; },
+        };
+        return false;
+    }
+    fn try_exists(self) -> Result<bool, __SlaIoError> {
+        return __sla_fs_exists_bytes(&self.bytes);
+    }
+    fn is_file(self) -> bool {
+        match __sla_fs_stat_bytes(&self.bytes) {
+            Ok(m) => { return m.is_file(); },
+            Err(_) => { return false; },
+        };
+        return false;
+    }
+    fn is_dir(self) -> bool {
+        match __sla_fs_stat_bytes(&self.bytes) {
+            Ok(m) => { return m.is_dir(); },
+            Err(_) => { return false; },
+        };
+        return false;
+    }
+    fn is_symlink(self) -> bool {
+        match __sla_fs_lstat_bytes(&self.bytes) {
+            Ok(m) => { return m.is_symlink(); },
+            Err(_) => { return false; },
+        };
+        return false;
+    }
+    fn metadata(self) -> Result<__SlaFsMetadata, __SlaIoError> {
+        return __sla_fs_stat_bytes(&self.bytes);
+    }
+    fn symlink_metadata(
+        self
+    ) -> Result<__SlaFsMetadata, __SlaIoError> {
+        return __sla_fs_lstat_bytes(&self.bytes);
+    }
+    fn canonicalize(self) -> Result<__SlaPathBuf, __SlaIoError> {
+        return __sla_fs_canonicalize_bytes(&self.bytes);
+    }
+    fn read_dir(self) -> Result<__SlaFsReadDir, __SlaIoError> {
+        return __sla_fs_read_dir_bytes(&self.bytes);
+    }
+    fn file_name(self) -> Option<__SlaOsString> {
+        let name = __sla_path_file_name(&self.bytes);
+        match name {
+            Some(b) => {
+                return Some(__SlaOsString { bytes: b });
+            },
+            None => { return None; },
+        };
+        return None;
+    }
+    fn parent(self) -> Option<__SlaPathBuf> {
+        if self.bytes.len() == 0 {
+            return None;
+        };
+        let end = self.bytes.len() as u64;
+        while end > 1 && self.bytes[(end - 1) as usize] == 47 {
+            end = end - 1;
+        }
+        // shardO: a trailing [/.] component is not a
+        // component in Rust ([foo/.] is [foo], whose
+        // parent is the empty path; [/.] is the root).
+        while end > 2
+            && self.bytes[(end - 2) as usize] == 47
+            && self.bytes[(end - 1) as usize] == 46
+        {
+            end = end - 2;
+            while end > 1
+                && self.bytes[(end - 1) as usize] == 47
+            {
+                end = end - 1;
+            }
+        }
+        if end == 2 && self.bytes[0] == 47
+            && self.bytes[1] == 46
+        {
+            return None;
+        };
+        if end == 1 && self.bytes[0] == 47 {
+            return None;
+        };
+        let i = end;
+        while i > 0 && self.bytes[(i - 1) as usize] != 47 {
+            i = i - 1;
+        }
+        if i == 0 {
+            return Some(__SlaPathBuf {
+                bytes: Vec::new()
+            });
+        };
+        let pend = i - 1;
+        while pend > 1 && self.bytes[(pend - 1) as usize] == 47 {
+            pend = pend - 1;
+        }
+        let out: Vec<u8> = Vec::new();
+        let j: u64 = 0;
+        while j < pend {
+            out.push(self.bytes[j as usize]);
+            j = j + 1;
+        }
+        if out.len() == 0 && self.bytes[0] == 47 {
+            out.push(47);
+        };
+        return Some(__SlaPathBuf { bytes: out });
+    }
+    fn extension(self) -> Option<__SlaOsString> {
+        match __sla_path_file_name(&self.bytes) {
+            Some(name) => {
+                let dot = __sla_path_ext_dot(&name);
+                if dot < 0 {
+                    return None;
+                };
+                let out: Vec<u8> = Vec::new();
+                let j = dot as u64 + 1;
+                while j < name.len() as u64 {
+                    out.push(name[j as usize]);
+                    j = j + 1;
+                }
+                return Some(__SlaOsString { bytes: out });
+            },
+            None => { return None; },
+        };
+        return None;
+    }
+    fn file_stem(self) -> Option<__SlaOsString> {
+        match __sla_path_file_name(&self.bytes) {
+            Some(name) => {
+                let dot = __sla_path_ext_dot(&name);
+                let stop = name.len() as u64;
+                if dot >= 0 {
+                    stop = dot as u64;
+                };
+                let out: Vec<u8> = Vec::new();
+                let j: u64 = 0;
+                while j < stop {
+                    out.push(name[j as usize]);
+                    j = j + 1;
+                }
+                return Some(__SlaOsString { bytes: out });
+            },
+            None => { return None; },
+        };
+        return None;
+    }
+    fn join(self, other: __SlaPathBuf) -> __SlaPathBuf {
+        if other.is_absolute() {
+            return other;
+        };
+        if other.bytes.len() == 0 {
+            return self.clone();
+        };
+        if self.bytes.len() == 0 {
+            return other;
+        };
+        return __SlaPathBuf {
+            bytes: __sla_fs_join_bytes(
+                &self.bytes, &other.bytes)
+        };
+    }
+    fn push(&mut self, other: __SlaPathBuf) {
+        let joined = self.clone().join(other);
+        self.bytes = joined.bytes;
+    }
+    fn pop(&mut self) -> bool {
+        match self.clone().parent() {
+            Some(p) => {
+                if p.bytes.len() == self.bytes.len() {
+                    return false;
+                };
+                self.bytes = p.bytes;
+                return true;
+            },
+            None => { return false; },
+        };
+        return false;
+    }
+    fn set_file_name(&mut self, name: &str) {
+        let base = match self.clone().parent() {
+            Some(p) => p,
+            None => __SlaPathBuf { bytes: Vec::new() },
+        };
+        self.bytes = base.join(
+            __sla_path_buf_from(name)).bytes;
+    }
+    fn with_file_name(self, name: &str) -> __SlaPathBuf {
+        let out = self.clone();
+        out.set_file_name(name);
+        return out;
+    }
+    fn set_extension(&mut self, ext: &str) -> bool {
+        match __sla_path_file_name(&self.bytes) {
+            Some(name) => {
+                let dot = __sla_path_ext_dot(&name);
+                let stem_len = name.len() as u64;
+                if dot >= 0 {
+                    stem_len = dot as u64;
+                };
+                let parent = match self.clone().parent() {
+                    Some(p) => p,
+                    None => __SlaPathBuf {
+                        bytes: Vec::new()
+                    },
+                };
+                let stem: Vec<u8> = Vec::new();
+                let j: u64 = 0;
+                while j < stem_len {
+                    stem.push(name[j as usize]);
+                    j = j + 1;
+                }
+                if ext.len() > 0 {
+                    stem.push(46);
+                    __sla_push_bytes(&mut stem, ext.as_bytes());
+                };
+                self.bytes = parent.join(
+                    __SlaPathBuf { bytes: stem }).bytes;
+                return true;
+            },
+            None => { return false; },
+        };
+        return false;
+    }
+    fn with_extension(self, ext: &str) -> __SlaPathBuf {
+        let out = self.clone();
+        let ok = out.set_extension(ext);
+        if ok {
+            return out;
+        };
+        return self.clone();
+    }
+}
+fn __sla_path_file_name(bytes: &[u8]) -> Option<Vec<u8>> {
+    let end = bytes.len() as u64;
+    while end > 0 && bytes[(end - 1) as usize] == 47 {
+        end = end - 1;
+    }
+    if end == 0 {
+        return None;
+    };
+    let i = end;
+    while i > 0 && bytes[(i - 1) as usize] != 47 {
+        i = i - 1;
+    }
+    // A trailing [.] component names the parent directory
+    // itself in Rust ([foo/.] has file_name [foo]).
+    if end - i == 1 && bytes[i as usize] == 46 {
+        if i == 0 {
+            return None;
+        };
+        let head: Vec<u8> = Vec::new();
+        let j: u64 = 0;
+        while j < i - 1 {
+            head.push(bytes[j as usize]);
+            j = j + 1;
+        }
+        return __sla_path_file_name(&head);
+    };
+    if end - i == 2 && bytes[i as usize] == 46
+        && bytes[(i + 1) as usize] == 46 {
+        return None;
+    };
+    let out: Vec<u8> = Vec::new();
+    let j = i;
+    while j < end {
+        out.push(bytes[j as usize]);
+        j = j + 1;
+    }
+    return Some(out);
+}
+fn __sla_path_ext_dot(name: &[u8]) -> i64 {
+    let i = name.len() as i64 - 1;
+    while i > 0 {
+        if name[i as usize] == 46 {
+            return i;
+        };
+        i = i - 1;
+    }
+    return -1;
+}
+
+fn __sla_push_bytes(dst: &mut Vec<u8>, src: &[u8]) {
+    let i: u64 = 0;
+    while i < src.len() as u64 {
+        dst.push(src[i as usize]);
+        i = i + 1;
+    }
+}
+fn __sla_os_debug(bytes: &[u8]) -> String {
+    // Rust OsString/PathBuf Debug: quoted, valid UTF-8
+    // printed as-is (quote/backslash/control escaped),
+    // each invalid byte as \xNN with uppercase hex.
+    let out: Vec<u8> = Vec::new();
+    out.push(34);
+    let n = bytes.len() as u64;
+    let i: u64 = 0;
+    while i < n {
+        let b = bytes[i as usize] as u32;
+        let need: u64 = 0;
+        let lo2: u32 = 128;
+        let hi2: u32 = 191;
+        if b < 128 {
+            need = 1;
+        } else if b >= 194 && b <= 223 {
+            need = 2;
+        } else if b == 224 {
+            need = 3;
+            lo2 = 160;
+        } else if b >= 225 && b <= 236 {
+            need = 3;
+        } else if b == 237 {
+            need = 3;
+            hi2 = 159;
+        } else if b >= 238 && b <= 239 {
+            need = 3;
+        } else if b == 240 {
+            need = 4;
+            lo2 = 144;
+        } else if b >= 241 && b <= 243 {
+            need = 4;
+        } else if b == 244 {
+            need = 4;
+            hi2 = 143;
+        };
+        let ok: u64 = 0;
+        if need >= 1 {
+            ok = 1;
+            if need >= 2 && i + 1 < n {
+                let b2 = bytes[(i + 1) as usize] as u32;
+                if b2 >= lo2 && b2 <= hi2 {
+                    ok = 2;
+                    if need >= 3 && i + 2 < n {
+                        let b3 = bytes[(i + 2) as usize] as u32;
+                        if b3 >= 128 && b3 <= 191 {
+                            ok = 3;
+                            if need == 4 && i + 3 < n {
+                                let b4 =
+                                    bytes[(i + 3) as usize] as u32;
+                                if b4 >= 128 && b4 <= 191 {
+                                    ok = 4;
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        if need == 0 || ok != need {
+            let hex = "0123456789ABCDEF".as_bytes();
+            out.push(92);
+            out.push(120);
+            out.push(hex[(b / 16) as usize]);
+            out.push(hex[(b % 16) as usize]);
+            i = i + 1;
+        } else if need == 1 && b == 34 {
+            out.push(92);
+            out.push(34);
+            i = i + 1;
+        } else if need == 1 && b == 92 {
+            out.push(92);
+            out.push(92);
+            i = i + 1;
+        } else if need == 1 && b == 10 {
+            out.push(92);
+            out.push(110);
+            i = i + 1;
+        } else if need == 1 && b == 13 {
+            out.push(92);
+            out.push(114);
+            i = i + 1;
+        } else if need == 1 && b == 9 {
+            out.push(92);
+            out.push(116);
+            i = i + 1;
+        } else if need == 1 && (b < 32 || b == 127) {
+            let hex = "0123456789ABCDEF".as_bytes();
+            out.push(92);
+            out.push(117);
+            out.push(123);
+            if b >= 16 {
+                out.push(hex[(b / 16) as usize]);
+            };
+            out.push(hex[(b % 16) as usize]);
+            out.push(125);
+            i = i + 1;
+        } else {
+            let k: u64 = 0;
+            while k < need {
+                out.push(bytes[(i + k) as usize]);
+                k = k + 1;
+            }
+            i = i + need;
+        };
+    }
+    out.push(34);
+    return __sla_str_from_bytes(&out);
+}
+impl __SlaVarError {
+    fn debug(self) -> String {
+        match self {
+            __SlaVarError::NotPresent => {
+                return "NotPresent";
+            },
+            __SlaVarError::NotUnicode(s) => {
+                let out: Vec<u8> = Vec::new();
+                __sla_push_bytes(
+                    &mut out, "NotUnicode(".as_bytes());
+                __sla_push_bytes(
+                    &mut out, s.debug().as_bytes());
+                out.push(41);
+                return __sla_str_from_bytes(&out);
+            },
+        };
+        return "NotPresent";
+    }
+}
+fn __sla_bytes_of_str(s: &str) -> Vec<u8> {
+    let src = s.as_bytes();
+    let out: Vec<u8> = Vec::new();
+    let i: u64 = 0;
+    while i < src.len() as u64 {
+        out.push(src[i as usize]);
+        i = i + 1;
+    }
+    return out;
+}
+fn __sla_path_buf_from(s: &str) -> __SlaPathBuf {
+    return __SlaPathBuf { bytes: __sla_bytes_of_str(s) };
+}
+fn __sla_os_string_from(s: &str) -> __SlaOsString {
+    return __SlaOsString { bytes: __sla_bytes_of_str(s) };
+}
+fn __sla_env_buf_bytes(buf: u64) -> Option<Vec<u8>> {
+    if buf == 0 {
+        return None;
+    };
+    let p = sa_env_buffer_data(buf);
+    let n = sa_env_buffer_len(buf);
+    let bytes: Vec<u8> = Vec::new();
+    let j: i64 = 0;
+    while j < n as i64 {
+        bytes.push(unsafe { PTR_BYTE_AT(p, j) });
+        j = j + 1;
+    }
+    let fr = sa_env_buffer_free(buf);
+    if fr != 0 {
+        // buffer release is best-effort; the bytes are
+        // already copied out
+    };
+    return Some(bytes);
+}
+fn __sla_env_var(key: &str) -> Result<String, __SlaVarError> {
+    match __sla_env_buf_bytes(
+        sa_env_get(STR_PTR(key), key.len() as u64)) {
+        None => { return Err(__SlaVarError::NotPresent); },
+        Some(bytes) => {
+            match __sla_from_utf8(&bytes) {
+                Ok(s) => { return Ok(s); },
+                Err(_) => {
+                    return Err(__SlaVarError::NotUnicode(
+                        __SlaOsString { bytes: bytes }));
+                },
+            };
+        },
+    };
+    return Err(__SlaVarError::NotPresent);
+}
+fn __sla_env_var_os(key: &str) -> Option<__SlaOsString> {
+    match __sla_env_buf_bytes(
+        sa_env_get(STR_PTR(key), key.len() as u64)) {
+        None => { return None; },
+        Some(bytes) => {
+            return Some(__SlaOsString { bytes: bytes });
+        },
+    };
+    return None;
+}
+fn __sla_env_current_exe()
+    -> Result<__SlaPathBuf, __SlaIoError> {
+    match __sla_env_buf_bytes(sa_env_current_exe()) {
+        None => {
+            return Err(__SlaIoError { code: 0, kind: 39 });
+        },
+        Some(bytes) => {
+            return Ok(__SlaPathBuf { bytes: bytes });
+        },
+    };
+    return Err(__SlaIoError { code: 0, kind: 39 });
+}
+fn __sla_env_current_dir()
+    -> Result<__SlaPathBuf, __SlaIoError> {
+    match __sla_env_buf_bytes(sa_env_current_dir()) {
+        None => {
+            return Err(__SlaIoError { code: 0, kind: 39 });
+        },
+        Some(bytes) => {
+            return Ok(__SlaPathBuf { bytes: bytes });
+        },
+    };
+    return Err(__SlaIoError { code: 0, kind: 39 });
+}
+fn __sla_env_temp_dir() -> __SlaPathBuf {
+    match __sla_env_buf_bytes(sa_env_temp_dir()) {
+        None => {
+            return __SlaPathBuf {
+                bytes: __sla_bytes_of_str("/tmp")
+            };
+        },
+        Some(bytes) => {
+            return __SlaPathBuf { bytes: bytes };
+        },
+    };
+    return __SlaPathBuf { bytes: __sla_bytes_of_str("/tmp") };
+}
+fn __sla_env_home_dir() -> Option<__SlaPathBuf> {
+    match __sla_env_buf_bytes(sa_env_home_dir()) {
+        None => { return None; },
+        Some(bytes) => {
+            if bytes.len() == 0 {
+                return None;
+            };
+            return Some(__SlaPathBuf { bytes: bytes });
+        },
+    };
+    return None;
 }
 fn __sla_fstat(fd: u32, buf: &[u8]) -> i32 {
     if buf.len() < 144 { return -22; };
@@ -9115,6 +13647,1906 @@ fn __sla_from_utf8(buf: &[u8])
         i = i + adv;
     }
     return Ok(__sla_str_from_bytes(buf));
+}
+// ---- shardJ: modelled std::net surface ----
+// Handle types wrap the sart sa_std_net_* runtime handles
+// (heap handles over real fds; as_raw_fd recovers the fd for
+// the ocsh_* C shim).  The handle lives behind an Rc payload
+// struct so SLA copy semantics share ownership and the last
+// drop closes the socket (release hook in sla_lower calls
+// __sla_net_close_* on the payload).  Errors are the modelled
+// io error: the externs return a nonzero status and leave the
+// raw errno in sa_last_errno.  Read/write timeouts go through
+// setsockopt(SO_RCVTIMEO/SO_SNDTIMEO) because the runtime's
+// set_*_timeout externs only record the value without
+// applying it to the fd (measured: a 100ms read timeout set
+// that way never fired; the setsockopt form fires with
+// EAGAIN, which is also what Rust reports as WouldBlock).
+enum __Rt2saIpAddr {
+    V4(u8, u8, u8, u8),
+    V6(u16, u16, u16, u16, u16, u16, u16, u16)
+}
+enum __SlaNetShutdown { Read, Write, Both }
+struct __SlaNetIpv4Addr { a: u8, b: u8, c: u8, d: u8 }
+struct __SlaNetIpv6Addr {
+    g0: u16, g1: u16, g2: u16, g3: u16,
+    g4: u16, g5: u16, g6: u16, g7: u16
+}
+struct __SlaNetSocketAddr { ip: __Rt2saIpAddr, port: u16 }
+struct __SlaNetStreamFd {
+    handle: u64, fd: i32, ttl: u32, read_timeout_ns: u64, write_timeout_ns: u64
+}
+struct __SlaNetListenerFd { handle: u64, fd: i32, ttl: u32 }
+struct __SlaNetUdpFd {
+    handle: u64, fd: i32, ttl: u32, read_timeout_ns: u64, write_timeout_ns: u64
+}
+struct __SlaNetTcpStream { inner: Rc<__SlaNetStreamFd> }
+struct __SlaNetTcpListener { inner: Rc<__SlaNetListenerFd> }
+struct __SlaNetUdpSocket { inner: Rc<__SlaNetUdpFd> }
+
+fn __sla_net_close_stream(handle: u64) {
+    if handle != 0 {
+        let rc = sa_net_tcp_stream_close(handle);
+        if rc != 0 {
+            // close on drop is best-effort, as in Rust
+        };
+    };
+}
+fn __sla_net_close_listener(handle: u64) {
+    if handle != 0 {
+        let rc = sa_net_tcp_listener_close(handle);
+        if rc != 0 {
+        };
+    };
+}
+fn __sla_net_close_udp(handle: u64) {
+    if handle != 0 {
+        let rc = sa_net_udp_close(handle);
+        if rc != 0 {
+        };
+    };
+}
+fn __sla_net_invalid_input() -> __SlaIoError {
+    return __SlaIoError { code: 0, kind: 20 };
+}
+fn __sla_net_not_connected() -> __SlaIoError {
+    return __SlaIoError { code: 107, kind: 7 };
+}
+fn __sla_net_status(rc: i32) -> Result<(), __SlaIoError> {
+    if rc == 0 {
+        return Ok(());
+    };
+    return Err(__sla_io_last_error());
+}
+fn __sla_net_push_u64(out: &mut Vec<u8>, v: u64) {
+    if v == 0 {
+        out.push(48);
+        return;
+    };
+    let digits: Vec<u8> = Vec::new();
+    let n = v;
+    while n > 0 {
+        digits.push((48 + (n % 10)) as u8);
+        n = n / 10;
+    }
+    let i = digits.len() as i64 - 1;
+    while i >= 0 {
+        out.push(digits[i as usize]);
+        i = i - 1;
+    }
+}
+fn __sla_net_push_hex16(out: &mut Vec<u8>, v: u16) {
+    let hex = "0123456789abcdef".as_bytes();
+    let n = v as u32;
+    if n == 0 {
+        out.push(48);
+        return;
+    };
+    let started: bool = false;
+    let shift: i64 = 12;
+    while shift >= 0 {
+        let d = (n >> (shift as u32)) & 15;
+        if d != 0 || started {
+            out.push(hex[d as usize]);
+            started = true;
+        };
+        shift = shift - 4;
+    }
+}
+fn __sla_net_push_ipv6(out: &mut Vec<u8>, g: &[u16]) {
+    // Rust Ipv6Addr Display: lowercase hex, the longest run
+    // of two or more zero groups (first on a tie) becomes
+    // "::".
+    let best_start: i64 = -1;
+    let best_len: i64 = 0;
+    let cur_start: i64 = -1;
+    let cur_len: i64 = 0;
+    let i: i64 = 0;
+    while i < 8 {
+        if g[i as usize] == 0 {
+            if cur_start < 0 {
+                cur_start = i;
+                cur_len = 1;
+            } else {
+                cur_len = cur_len + 1;
+            };
+            if cur_len > best_len {
+                best_len = cur_len;
+                best_start = cur_start;
+            };
+        } else {
+            cur_start = -1;
+            cur_len = 0;
+        };
+        i = i + 1;
+    }
+    if best_len < 2 {
+        best_start = -1;
+    };
+    i = 0;
+    let suppress_sep: bool = false;
+    while i < 8 {
+        if i == best_start {
+            out.push(58);
+            out.push(58);
+            suppress_sep = true;
+            i = i + best_len;
+            if i >= 8 {
+                return;
+            };
+        } else {
+            if i > 0 && !suppress_sep {
+                out.push(58);
+            };
+            suppress_sep = false;
+            __sla_net_push_hex16(out, g[i as usize]);
+            i = i + 1;
+        };
+    }
+}
+fn __sla_net_push_ip(out: &mut Vec<u8>, ip: __Rt2saIpAddr) {
+    match ip {
+        __Rt2saIpAddr::V4(a, b, c, d) => {
+            __sla_net_push_u64(out, a as u64);
+            out.push(46);
+            __sla_net_push_u64(out, b as u64);
+            out.push(46);
+            __sla_net_push_u64(out, c as u64);
+            out.push(46);
+            __sla_net_push_u64(out, d as u64);
+        },
+        __Rt2saIpAddr::V6(g0, g1, g2, g3, g4, g5, g6, g7) => {
+            let g: Vec<u16> = Vec::new();
+            g.push(g0);
+            g.push(g1);
+            g.push(g2);
+            g.push(g3);
+            g.push(g4);
+            g.push(g5);
+            g.push(g6);
+            g.push(g7);
+            __sla_net_push_ipv6(out, &g);
+        },
+    };
+}
+fn __sla_net_ip_string(ip: __Rt2saIpAddr) -> String {
+    let out: Vec<u8> = Vec::new();
+    __sla_net_push_ip(&mut out, ip);
+    return __sla_str_from_bytes(&out);
+}
+fn __sla_net_parse_ipv4_bytes(
+    b: &[u8], lo: u64, hi: u64
+) -> Result<__Rt2saIpAddr, __SlaIoError> {
+    let parts: Vec<u64> = Vec::new();
+    let i = lo;
+    while i < hi {
+        let start = i;
+        let v: u64 = 0;
+        while i < hi && b[i as usize] >= 48 && b[i as usize] <= 57 {
+            v = v * 10 + (b[i as usize] as u64 - 48);
+            if v > 255 {
+                return Err(__sla_net_invalid_input());
+            };
+            i = i + 1;
+        }
+        if i == start {
+            return Err(__sla_net_invalid_input());
+        };
+        if i - start > 1 && b[start as usize] == 48 {
+            // Rust rejects leading zeros in IPv4 parts
+            return Err(__sla_net_invalid_input());
+        };
+        parts.push(v);
+        if i < hi {
+            if b[i as usize] != 46 {
+                return Err(__sla_net_invalid_input());
+            };
+            i = i + 1;
+            if i >= hi {
+                return Err(__sla_net_invalid_input());
+            };
+        };
+    }
+    if parts.len() != 4 {
+        return Err(__sla_net_invalid_input());
+    };
+    return Ok(__Rt2saIpAddr::V4(
+        parts[0] as u8, parts[1] as u8,
+        parts[2] as u8, parts[3] as u8));
+}
+fn __sla_net_parse_v6_side(
+    b: &[u8], lo: u64, hi: u64, out: &mut Vec<u16>
+) -> bool {
+    if lo >= hi {
+        return true;
+    };
+    let i = lo;
+    while i < hi {
+        let start = i;
+        let has_dot: bool = false;
+        while i < hi && b[i as usize] != 58 {
+            if b[i as usize] == 46 {
+                has_dot = true;
+            };
+            i = i + 1;
+        }
+        if has_dot {
+            // embedded IPv4 tail counts as two groups and
+            // must end the address
+            if i != hi {
+                return false;
+            };
+            match __sla_net_parse_ipv4_bytes(b, start, i) {
+                Ok(__Rt2saIpAddr::V4(a, bb, c, d)) => {
+                    out.push(((a as u16) << 8) | (bb as u16));
+                    out.push(((c as u16) << 8) | (d as u16));
+                },
+                _ => {
+                    return false;
+                },
+            };
+            return true;
+        };
+        if i == start || i - start > 4 {
+            return false;
+        };
+        let v: u32 = 0;
+        let j = start;
+        while j < i {
+            let c = b[j as usize];
+            let d: u32 = 0;
+            if c >= 48 && c <= 57 {
+                d = c as u32 - 48;
+            } else if c >= 97 && c <= 102 {
+                d = c as u32 - 87;
+            } else if c >= 65 && c <= 70 {
+                d = c as u32 - 55;
+            } else {
+                return false;
+            };
+            v = (v << 4) | d;
+            j = j + 1;
+        }
+        out.push(v as u16);
+        if i < hi {
+            i = i + 1;
+            if i >= hi {
+                return false;
+            };
+        };
+    }
+    return true;
+}
+fn __sla_net_parse_ip(s: &str) -> Result<__Rt2saIpAddr, __SlaIoError> {
+    let b = s.as_bytes();
+    let n = b.len() as u64;
+    let has_colon: bool = false;
+    let dc: i64 = -1;
+    let i: u64 = 0;
+    while i < n {
+        if b[i as usize] == 58 {
+            has_colon = true;
+            if dc < 0 && i + 1 < n && b[i as usize + 1] == 58 {
+                dc = i as i64;
+            };
+        };
+        i = i + 1;
+    }
+    if !has_colon {
+        return __sla_net_parse_ipv4_bytes(b, 0, n);
+    };
+    let head: Vec<u16> = Vec::new();
+    let tail: Vec<u16> = Vec::new();
+    if dc < 0 {
+        if !__sla_net_parse_v6_side(b, 0, n, &mut head) {
+            return Err(__sla_net_invalid_input());
+        };
+        if head.len() != 8 {
+            return Err(__sla_net_invalid_input());
+        };
+    } else {
+        if !__sla_net_parse_v6_side(
+            b, 0, dc as u64, &mut head) {
+            return Err(__sla_net_invalid_input());
+        };
+        if !__sla_net_parse_v6_side(
+            b, dc as u64 + 2, n, &mut tail) {
+            return Err(__sla_net_invalid_input());
+        };
+        if head.len() + tail.len() > 7 {
+            return Err(__sla_net_invalid_input());
+        };
+    };
+    let g: Vec<u16> = Vec::new();
+    let k: u64 = 0;
+    while k < head.len() as u64 {
+        g.push(head[k as usize]);
+        k = k + 1;
+    }
+    let zeros = 8 - head.len() - tail.len();
+    let z: u64 = 0;
+    while z < zeros as u64 {
+        g.push(0);
+        z = z + 1;
+    }
+    k = 0;
+    while k < tail.len() as u64 {
+        g.push(tail[k as usize]);
+        k = k + 1;
+    }
+    return Ok(__Rt2saIpAddr::V6(
+        g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7]));
+}
+fn __sla_net_parse_socket_addr(
+    s: &str
+) -> Result<__SlaNetSocketAddr, __SlaIoError> {
+    let b = s.as_bytes();
+    let n = b.len() as u64;
+    if n == 0 {
+        return Err(__sla_net_invalid_input());
+    };
+    if b[0] == 91 {
+        // [v6]:port
+        let close: i64 = -1;
+        let i: u64 = 1;
+        while i < n {
+            if b[i as usize] == 93 {
+                close = i as i64;
+                i = n;
+            } else {
+                i = i + 1;
+            };
+        }
+        if close < 0 || close as u64 + 1 >= n
+            || b[close as usize + 1] != 58 {
+            return Err(__sla_net_invalid_input());
+        };
+        let ip_str = __sla_str_from_bytes(&__sla_net_slice_bytes(
+            b, 1, close as u64));
+        let port = __sla_net_parse_port(
+            b, close as u64 + 2, n);
+        if port < 0 {
+            return Err(__sla_net_invalid_input());
+        };
+        match __sla_net_parse_ip(&ip_str) {
+            Ok(ip) => {
+                return Ok(__SlaNetSocketAddr {
+                    ip: ip, port: port as u16
+                });
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+    };
+    let colon: i64 = -1;
+    let i: u64 = 0;
+    while i < n {
+        if b[i as usize] == 58 {
+            colon = i as i64;
+        };
+        i = i + 1;
+    }
+    if colon <= 0 {
+        return Err(__sla_net_invalid_input());
+    };
+    let ip_str = __sla_str_from_bytes(
+        &__sla_net_slice_bytes(b, 0, colon as u64));
+    let port = __sla_net_parse_port(b, colon as u64 + 1, n);
+    if port < 0 {
+        return Err(__sla_net_invalid_input());
+    };
+    match __sla_net_parse_ip(&ip_str) {
+        Ok(ip) => {
+            return Ok(__SlaNetSocketAddr {
+                ip: ip, port: port as u16
+            });
+        },
+        Err(e) => {
+            return Err(e);
+        },
+    };
+    return Err(__sla_net_invalid_input());
+}
+fn __sla_net_slice_bytes(b: &[u8], lo: u64, hi: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec::new();
+    let i = lo;
+    while i < hi {
+        out.push(b[i as usize]);
+        i = i + 1;
+    }
+    return out;
+}
+fn __sla_net_parse_port(b: &[u8], lo: u64, hi: u64) -> i64 {
+    if lo >= hi {
+        return -1;
+    };
+    let v: u64 = 0;
+    let i = lo;
+    while i < hi {
+        let c = b[i as usize];
+        if c < 48 || c > 57 {
+            return -1;
+        };
+        v = v * 10 + (c as u64 - 48);
+        if v > 65535 {
+            return -1;
+        };
+        i = i + 1;
+    }
+    return v as i64;
+}
+// Split a "host:port" / "[v6]:port" string for the *_str
+// arms, which hand the host part to the runtime externs
+// (so hostnames resolve in the runtime, as Rust's
+// ToSocketAddrs for &str does).
+fn __sla_net_split_host_port(
+    s: &str
+) -> Result<(String, u32), __SlaIoError> {
+    let b = s.as_bytes();
+    let n = b.len() as u64;
+    if n == 0 {
+        return Err(__sla_net_invalid_input());
+    };
+    if b[0] == 91 {
+        let close: i64 = -1;
+        let i: u64 = 1;
+        while i < n {
+            if b[i as usize] == 93 {
+                close = i as i64;
+                i = n;
+            } else {
+                i = i + 1;
+            };
+        }
+        if close < 0 || close as u64 + 1 >= n
+            || b[close as usize + 1] != 58 {
+            return Err(__sla_net_invalid_input());
+        };
+        let port = __sla_net_parse_port(
+            b, close as u64 + 2, n);
+        if port < 0 {
+            return Err(__sla_net_invalid_input());
+        };
+        let host = __sla_str_from_bytes(
+            &__sla_net_slice_bytes(b, 1, close as u64));
+        return Ok((host, port as u32));
+    };
+    let colon: i64 = -1;
+    let i: u64 = 0;
+    while i < n {
+        if b[i as usize] == 58 {
+            colon = i as i64;
+        };
+        i = i + 1;
+    }
+    if colon <= 0 {
+        return Err(__sla_net_invalid_input());
+    };
+    let port = __sla_net_parse_port(b, colon as u64 + 1, n);
+    if port < 0 {
+        return Err(__sla_net_invalid_input());
+    };
+    let host = __sla_str_from_bytes(
+        &__sla_net_slice_bytes(b, 0, colon as u64));
+    return Ok((host, port as u32));
+}
+fn __sla_net_addr_from_handle(
+    h: u64
+) -> Result<__SlaNetSocketAddr, __SlaIoError> {
+    if h == 0 {
+        return Err(__sla_net_invalid_input());
+    };
+    let port = sa_net_addr_port(h);
+    let p = sa_net_addr_host(h);
+    let n = sa_net_addr_host_len(h);
+    let bytes: Vec<u8> = Vec::new();
+    let j: i64 = 0;
+    while j < n as i64 {
+        bytes.push(unsafe { PTR_BYTE_AT(p, j) });
+        j = j + 1;
+    }
+    let host = __sla_str_from_bytes(&bytes);
+    let frc = sa_net_addr_free(h);
+    if frc != 0 {
+    };
+    match __sla_net_parse_ip(&host) {
+        Ok(ip) => {
+            return Ok(__SlaNetSocketAddr {
+                ip: ip, port: port as u16
+            });
+        },
+        Err(e) => {
+            return Err(e);
+        },
+    };
+    return Err(__sla_net_invalid_input());
+}
+fn __sla_net_set_timeout(
+    handle: u64, optname: u32, timeout: Option<__SlaDuration>
+) -> Result<(), __SlaIoError> {
+    if handle == 0 {
+        return Err(__sla_net_not_connected());
+    };
+    let sec: i64 = 0;
+    let usec: i64 = 0;
+    match timeout {
+        Some(d) => {
+            if d.ns == 0 {
+                // Rust: a zero timeout is InvalidInput
+                return Err(__sla_net_invalid_input());
+            };
+            sec = (d.ns / 1000000000) as i64;
+            usec = ((d.ns % 1000000000) / 1000) as i64;
+        },
+        None => {
+        },
+    };
+    let tv: [i64; 2] = [sec, usec];
+    let rc = sa_std_net_socket_setsockopt(
+        handle, 1, optname, tv.as_ptr(), 16);
+    return __sla_net_status(rc);
+}
+fn __sla_net_timeout_ns(
+    timeout: Option<__SlaDuration>
+) -> u64 {
+    match timeout {
+        Some(d) => {
+            return d.ns;
+        },
+        None => {
+            return 0;
+        },
+    };
+    return 0;
+}
+fn __sla_net_as_raw(handle: u64) -> i32 {
+    if handle == 0 {
+        return -1;
+    };
+    let raw: i32 = -1;
+    let rc = sa_std_fd_as_raw(handle, &raw);
+    if rc != 0 {
+        return -1;
+    };
+    return raw;
+}
+fn __sla_net_ip_from_v4(a: __SlaNetIpv4Addr) -> __Rt2saIpAddr {
+    return __Rt2saIpAddr::V4(a.a, a.b, a.c, a.d);
+}
+fn __sla_net_ip_from_v6(a: __SlaNetIpv6Addr) -> __Rt2saIpAddr {
+    return __Rt2saIpAddr::V6(
+        a.g0, a.g1, a.g2, a.g3, a.g4, a.g5, a.g6, a.g7);
+}
+impl __SlaNetShutdown {
+    fn debug(self) -> String {
+        match self {
+            __SlaNetShutdown::Read => {
+                return "Read";
+            },
+            __SlaNetShutdown::Write => {
+                return "Write";
+            },
+            __SlaNetShutdown::Both => {
+                return "Both";
+            },
+        };
+        return "Both";
+    }
+}
+impl __SlaNetIpv4Addr {
+    fn new(a: u8, b: u8, c: u8, d: u8) -> __SlaNetIpv4Addr {
+        return __SlaNetIpv4Addr { a: a, b: b, c: c, d: d };
+    }
+    fn localhost() -> __SlaNetIpv4Addr {
+        return __SlaNetIpv4Addr { a: 127, b: 0, c: 0, d: 1 };
+    }
+    fn unspecified() -> __SlaNetIpv4Addr {
+        return __SlaNetIpv4Addr { a: 0, b: 0, c: 0, d: 0 };
+    }
+    fn broadcast() -> __SlaNetIpv4Addr {
+        return __SlaNetIpv4Addr {
+            a: 255, b: 255, c: 255, d: 255
+        };
+    }
+    fn octets(self) -> [u8; 4] {
+        return [self.a, self.b, self.c, self.d];
+    }
+    fn is_loopback(self) -> bool {
+        return self.a == 127;
+    }
+    fn is_unspecified(self) -> bool {
+        return self.a == 0 && self.b == 0
+            && self.c == 0 && self.d == 0;
+    }
+    fn is_private(self) -> bool {
+        if self.a == 10 {
+            return true;
+        };
+        if self.a == 172 && self.b >= 16 && self.b <= 31 {
+            return true;
+        };
+        if self.a == 192 && self.b == 168 {
+            return true;
+        };
+        return false;
+    }
+    fn is_broadcast(self) -> bool {
+        return self.a == 255 && self.b == 255
+            && self.c == 255 && self.d == 255;
+    }
+    fn is_multicast(self) -> bool {
+        return self.a >= 224 && self.a <= 239;
+    }
+    fn display(self) -> String {
+        return __sla_net_ip_string(
+            __Rt2saIpAddr::V4(self.a, self.b, self.c, self.d));
+    }
+    fn debug(self) -> String {
+        return self.display();
+    }
+    fn to_string(self) -> String {
+        return self.display();
+    }
+}
+impl __SlaNetIpv6Addr {
+    fn new(
+        g0: u16, g1: u16, g2: u16, g3: u16,
+        g4: u16, g5: u16, g6: u16, g7: u16
+    ) -> __SlaNetIpv6Addr {
+        return __SlaNetIpv6Addr {
+            g0: g0, g1: g1, g2: g2, g3: g3,
+            g4: g4, g5: g5, g6: g6, g7: g7
+        };
+    }
+    fn localhost() -> __SlaNetIpv6Addr {
+        return __SlaNetIpv6Addr {
+            g0: 0, g1: 0, g2: 0, g3: 0,
+            g4: 0, g5: 0, g6: 0, g7: 1
+        };
+    }
+    fn unspecified() -> __SlaNetIpv6Addr {
+        return __SlaNetIpv6Addr {
+            g0: 0, g1: 0, g2: 0, g3: 0,
+            g4: 0, g5: 0, g6: 0, g7: 0
+        };
+    }
+    fn segments(self) -> [u16; 8] {
+        return [
+            self.g0, self.g1, self.g2, self.g3,
+            self.g4, self.g5, self.g6, self.g7
+        ];
+    }
+    fn is_loopback(self) -> bool {
+        return self.g0 == 0 && self.g1 == 0 && self.g2 == 0
+            && self.g3 == 0 && self.g4 == 0 && self.g5 == 0
+            && self.g6 == 0 && self.g7 == 1;
+    }
+    fn is_unspecified(self) -> bool {
+        return self.g0 == 0 && self.g1 == 0 && self.g2 == 0
+            && self.g3 == 0 && self.g4 == 0 && self.g5 == 0
+            && self.g6 == 0 && self.g7 == 0;
+    }
+    fn is_multicast(self) -> bool {
+        return (self.g0 & 65280) == 65280;
+    }
+    fn display(self) -> String {
+        return __sla_net_ip_string(__Rt2saIpAddr::V6(
+            self.g0, self.g1, self.g2, self.g3,
+            self.g4, self.g5, self.g6, self.g7));
+    }
+    fn debug(self) -> String {
+        return self.display();
+    }
+    fn to_string(self) -> String {
+        return self.display();
+    }
+}
+impl __Rt2saIpAddr {
+    fn is_ipv4(self) -> bool {
+        match self {
+            __Rt2saIpAddr::V4(a, b, c, d) => {
+                return true;
+            },
+            __Rt2saIpAddr::V6(g0, g1, g2, g3, g4, g5, g6, g7) => {
+                return false;
+            },
+        };
+        return false;
+    }
+    fn is_ipv6(self) -> bool {
+        return !self.is_ipv4();
+    }
+    fn is_loopback(self) -> bool {
+        match self {
+            __Rt2saIpAddr::V4(a, b, c, d) => {
+                return a == 127;
+            },
+            __Rt2saIpAddr::V6(g0, g1, g2, g3, g4, g5, g6, g7) => {
+                return g0 == 0 && g1 == 0 && g2 == 0 && g3 == 0
+                    && g4 == 0 && g5 == 0 && g6 == 0 && g7 == 1;
+            },
+        };
+        return false;
+    }
+    fn is_unspecified(self) -> bool {
+        match self {
+            __Rt2saIpAddr::V4(a, b, c, d) => {
+                return a == 0 && b == 0 && c == 0 && d == 0;
+            },
+            __Rt2saIpAddr::V6(g0, g1, g2, g3, g4, g5, g6, g7) => {
+                return g0 == 0 && g1 == 0 && g2 == 0 && g3 == 0
+                    && g4 == 0 && g5 == 0 && g6 == 0 && g7 == 0;
+            },
+        };
+        return false;
+    }
+    fn is_multicast(self) -> bool {
+        match self {
+            __Rt2saIpAddr::V4(a, b, c, d) => {
+                return a >= 224 && a <= 239;
+            },
+            __Rt2saIpAddr::V6(g0, g1, g2, g3, g4, g5, g6, g7) => {
+                return (g0 & 65280) == 65280;
+            },
+        };
+        return false;
+    }
+    fn display(self) -> String {
+        return __sla_net_ip_string(self);
+    }
+    fn debug(self) -> String {
+        return self.display();
+    }
+    fn to_string(self) -> String {
+        return self.display();
+    }
+}
+impl __SlaNetSocketAddr {
+    fn new(ip: __Rt2saIpAddr, port: u16) -> __SlaNetSocketAddr {
+        return __SlaNetSocketAddr { ip: ip, port: port };
+    }
+    fn ip(self) -> __Rt2saIpAddr {
+        return self.ip;
+    }
+    fn port(self) -> u16 {
+        return self.port;
+    }
+    fn set_ip(&mut self, ip: __Rt2saIpAddr) {
+        self.ip = ip;
+    }
+    fn set_port(&mut self, port: u16) {
+        self.port = port;
+    }
+    fn is_ipv4(self) -> bool {
+        return self.ip.is_ipv4();
+    }
+    fn is_ipv6(self) -> bool {
+        return self.ip.is_ipv6();
+    }
+    fn display(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        if self.ip.is_ipv6() {
+            out.push(91);
+            __sla_net_push_ip(&mut out, self.ip);
+            out.push(93);
+        } else {
+            __sla_net_push_ip(&mut out, self.ip);
+        };
+        out.push(58);
+        __sla_net_push_u64(&mut out, self.port as u64);
+        return __sla_str_from_bytes(&out);
+    }
+    fn debug(self) -> String {
+        return self.display();
+    }
+    fn to_string(self) -> String {
+        return self.display();
+    }
+}
+impl __SlaIoError {
+    fn display(self) -> String {
+        // Rust io::Error Display for an OS error:
+        // "<strerror> (os error <errno>)".  The modelled
+        // error carries no custom message, so library
+        // errors (code 0) render by kind.
+        let msg = "";
+        if self.code == 0 {
+            match self.kind {
+                20 => {
+                    msg = "invalid input parameter";
+                },
+                21 => {
+                    msg = "invalid data";
+                },
+                23 => {
+                    msg = "failed to write whole buffer";
+                },
+                37 => {
+                    msg = "failed to fill whole buffer";
+                },
+                _ => {
+                    msg = "other error";
+                },
+            };
+            return msg;
+        };
+        match self.code {
+            1 => { msg = "Operation not permitted"; },
+            2 => { msg = "No such file or directory"; },
+            4 => { msg = "Interrupted system call"; },
+            5 => { msg = "Input/output error"; },
+            9 => { msg = "Bad file descriptor"; },
+            11 => { msg = "Resource temporarily unavailable"; },
+            13 => { msg = "Permission denied"; },
+            17 => { msg = "File exists"; },
+            22 => { msg = "Invalid argument"; },
+            24 => { msg = "Too many open files"; },
+            32 => { msg = "Broken pipe"; },
+            36 => { msg = "File name too long"; },
+            39 => { msg = "Directory not empty"; },
+            40 => { msg = "Too many levels of symbolic links"; },
+            61 => { msg = "No data available"; },
+            89 => { msg = "Destination address required"; },
+            95 => { msg = "Operation not supported"; },
+            98 => { msg = "Address already in use"; },
+            99 => { msg = "Cannot assign requested address"; },
+            100 => { msg = "Network is down"; },
+            101 => { msg = "Network is unreachable"; },
+            103 => {
+                msg = "Software caused connection abort";
+            },
+            104 => { msg = "Connection reset by peer"; },
+            107 => {
+                msg = "Transport endpoint is not connected";
+            },
+            110 => { msg = "Connection timed out"; },
+            111 => { msg = "Connection refused"; },
+            113 => { msg = "No route to host"; },
+            _ => { msg = "OS error"; },
+        };
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(&mut out, msg.as_bytes());
+        __sla_push_bytes(&mut out, " (os error ".as_bytes());
+        if self.code < 0 {
+            out.push(45);
+            __sla_net_push_u64(
+                &mut out, (0 - self.code) as u64);
+        } else {
+            __sla_net_push_u64(&mut out, self.code as u64);
+        };
+        out.push(41);
+        return __sla_str_from_bytes(&out);
+    }
+    fn to_string(self) -> String {
+        return self.display();
+    }
+}
+impl __SlaNetTcpStream {
+    fn connect(
+        addr: __SlaNetSocketAddr
+    ) -> Result<__SlaNetTcpStream, __SlaIoError> {
+        let host = __sla_net_ip_string(addr.ip);
+        let h: u64 = 0;
+        let rc = sa_std_net_tcp_connect(
+            STR_PTR(host), host.len() as u64,
+            addr.port as u32, &h);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(__SlaNetTcpStream {
+            inner: Rc::new(__SlaNetStreamFd {
+                handle: h, fd: __sla_net_as_raw(h), ttl: 64,
+                read_timeout_ns: 0,
+                write_timeout_ns: 0
+            })
+        });
+    }
+    fn connect_str(
+        s: &str
+    ) -> Result<__SlaNetTcpStream, __SlaIoError> {
+        match __sla_net_split_host_port(s) {
+            Ok((host, port)) => {
+                let h: u64 = 0;
+                let rc = sa_std_net_tcp_connect(
+                    STR_PTR(host), host.len() as u64,
+                    port, &h);
+                if rc != 0 {
+                    return Err(__sla_io_last_error());
+                };
+                return Ok(__SlaNetTcpStream {
+                    inner: Rc::new(__SlaNetStreamFd {
+                        handle: h, fd: __sla_net_as_raw(h), ttl: 64,
+                        read_timeout_ns: 0,
+                        write_timeout_ns: 0
+                    })
+                });
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        return Err(__sla_net_invalid_input());
+    }
+    fn connect_timeout(
+        addr: __SlaNetSocketAddr, timeout: __SlaDuration
+    ) -> Result<__SlaNetTcpStream, __SlaIoError> {
+        let host = __sla_net_ip_string(addr.ip);
+        let h: u64 = 0;
+        let rc = sa_std_net_tcp_connect_timeout(
+            STR_PTR(host), host.len() as u64,
+            addr.port as u32, timeout.ns, &h);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(__SlaNetTcpStream {
+            inner: Rc::new(__SlaNetStreamFd {
+                handle: h, fd: __sla_net_as_raw(h), ttl: 64,
+                read_timeout_ns: 0,
+                write_timeout_ns: 0
+            })
+        });
+    }
+    fn connect_timeout_str(
+        s: &str, timeout: __SlaDuration
+    ) -> Result<__SlaNetTcpStream, __SlaIoError> {
+        match __sla_net_split_host_port(s) {
+            Ok((host, port)) => {
+                let h: u64 = 0;
+                let rc = sa_std_net_tcp_connect_timeout(
+                    STR_PTR(host), host.len() as u64,
+                    port, timeout.ns, &h);
+                if rc != 0 {
+                    return Err(__sla_io_last_error());
+                };
+                return Ok(__SlaNetTcpStream {
+                    inner: Rc::new(__SlaNetStreamFd {
+                        handle: h, fd: __sla_net_as_raw(h), ttl: 64,
+                        read_timeout_ns: 0,
+                        write_timeout_ns: 0
+                    })
+                });
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        return Err(__sla_net_invalid_input());
+    }
+    fn from_raw_fd(fd: i32) -> __SlaNetTcpStream {
+        let h: u64 = 0;
+        let rc = sa_std_net_tcp_stream_from_raw_fd(fd, &h);
+        if rc != 0 {
+            h = 0;
+        };
+        return __SlaNetTcpStream {
+            inner: Rc::new(__SlaNetStreamFd {
+                handle: h, fd: fd, ttl: 64,
+                read_timeout_ns: 0,
+                write_timeout_ns: 0
+            })
+        };
+    }
+    fn as_raw_fd(&self) -> i32 {
+        let raw = __sla_net_as_raw((*self.inner).handle); if raw < 0 { return (*self.inner).fd; }; return raw;
+    }
+    fn into_raw_fd(&self) -> i32 {
+        let fd = self.as_raw_fd();
+        (*self.inner).handle = 0;
+        return fd;
+    }
+    fn try_clone(
+        &self
+    ) -> Result<__SlaNetTcpStream, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let h: u64 = 0;
+        let rc = sa_std_net_tcp_stream_try_clone(handle, &h);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(__SlaNetTcpStream {
+            inner: Rc::new(__SlaNetStreamFd {
+                handle: h, fd: __sla_net_as_raw(h), ttl: 64,
+                read_timeout_ns: (*self.inner).read_timeout_ns,
+                write_timeout_ns: (*self.inner).write_timeout_ns
+            })
+        });
+    }
+    fn read(
+        &self, buf: &mut [u8]
+    ) -> Result<u64, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        if buf.len() == 0 {
+            return Ok(0);
+        };
+        let n: u64 = 0;
+        let rc = sa_std_net_tcp_stream_read(
+            handle, buf.as_ptr(), buf.len() as u64, &n);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(n);
+    }
+    fn peek(
+        &self, buf: &mut [u8]
+    ) -> Result<u64, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        if buf.len() == 0 {
+            return Ok(0);
+        };
+        let n: u64 = 0;
+        let rc = sa_std_net_tcp_stream_peek(
+            handle, buf.as_ptr(), buf.len() as u64, &n);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(n);
+    }
+    fn read_exact(
+        &self, buf: &mut [u8]
+    ) -> Result<(), __SlaIoError> {
+        let off: u64 = 0;
+        let total = buf.len() as u64;
+        while off < total {
+            let rest = buf[off as usize..];
+            match self.read(&mut rest) {
+                Ok(0) => {
+                    return Err(__SlaIoError {
+                        code: 0, kind: 37
+                    });
+                },
+                Ok(n) => {
+                    off = off + n;
+                },
+                Err(e) => {
+                    if e.kind != 35 {
+                        return Err(e);
+                    };
+                },
+            };
+        }
+        return Ok(());
+    }
+    fn read_to_end(
+        &self, buf: &mut Vec<u8>
+    ) -> Result<u64, __SlaIoError> {
+        let start = buf.len() as u64;
+        let chunk: [u8; 8192] = [0; 8192];
+        let done: bool = false;
+        while !done {
+            match self.read(&mut chunk) {
+                Ok(0) => {
+                    done = true;
+                },
+                Ok(n) => {
+                    let j: u64 = 0;
+                    while j < n {
+                        buf.push(chunk[j as usize]);
+                        j = j + 1;
+                    }
+                },
+                Err(e) => {
+                    if e.kind != 35 {
+                        return Err(e);
+                    };
+                },
+            };
+        }
+        return Ok(buf.len() as u64 - start);
+    }
+    fn write(
+        &self, buf: &[u8]
+    ) -> Result<u64, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        if buf.len() == 0 {
+            return Ok(0);
+        };
+        let n: u64 = 0;
+        let rc = sa_std_net_tcp_stream_write(
+            handle, buf.as_ptr(), buf.len() as u64, &n);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(n);
+    }
+    fn write_all(
+        &self, buf: &[u8]
+    ) -> Result<(), __SlaIoError> {
+        let off: u64 = 0;
+        let total = buf.len() as u64;
+        while off < total {
+            let rest = buf[off as usize..];
+            match self.write(rest) {
+                Ok(0) => {
+                    return Err(__SlaIoError {
+                        code: 0, kind: 23
+                    });
+                },
+                Ok(n) => {
+                    off = off + n;
+                },
+                Err(e) => {
+                    if e.kind != 35 {
+                        return Err(e);
+                    };
+                },
+            };
+        }
+        return Ok(());
+    }
+    fn flush(&self) -> Result<(), __SlaIoError> {
+        return Ok(());
+    }
+    fn shutdown(
+        &self, how: __SlaNetShutdown
+    ) -> Result<(), __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let code: u32 = 2;
+        match how {
+            __SlaNetShutdown::Read => {
+                code = 0;
+            },
+            __SlaNetShutdown::Write => {
+                code = 1;
+            },
+            __SlaNetShutdown::Both => {
+                code = 2;
+            },
+        };
+        let rc = sa_net_tcp_stream_shutdown(handle, code);
+        return __sla_net_status(rc);
+    }
+    fn set_nonblocking(
+        &self, nonblocking: bool
+    ) -> Result<(), __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let on: i32 = 0;
+        if nonblocking {
+            on = 1;
+        };
+        let rc = sa_std_net_tcp_stream_set_nonblocking(
+            handle, on);
+        return __sla_net_status(rc);
+    }
+    fn set_read_timeout(
+        &self, timeout: Option<__SlaDuration>
+    ) -> Result<(), __SlaIoError> {
+        let handle = (*self.inner).handle;
+        match __sla_net_set_timeout(handle, 20, timeout) {
+            Ok(()) => {
+                (*self.inner).read_timeout_ns =
+                    __sla_net_timeout_ns(timeout);
+                return Ok(());
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        return Ok(());
+    }
+    fn set_write_timeout(
+        &self, timeout: Option<__SlaDuration>
+    ) -> Result<(), __SlaIoError> {
+        let handle = (*self.inner).handle;
+        match __sla_net_set_timeout(handle, 21, timeout) {
+            Ok(()) => {
+                (*self.inner).write_timeout_ns =
+                    __sla_net_timeout_ns(timeout);
+                return Ok(());
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        return Ok(());
+    }
+    fn read_timeout(
+        &self
+    ) -> Result<Option<__SlaDuration>, __SlaIoError> {
+        let ns = (*self.inner).read_timeout_ns;
+        if ns == 0 {
+            return Ok(None);
+        };
+        return Ok(Some(__SlaDuration { ns: ns }));
+    }
+    fn write_timeout(
+        &self
+    ) -> Result<Option<__SlaDuration>, __SlaIoError> {
+        let ns = (*self.inner).write_timeout_ns;
+        if ns == 0 {
+            return Ok(None);
+        };
+        return Ok(Some(__SlaDuration { ns: ns }));
+    }
+    fn set_nodelay(
+        &self, nodelay: bool
+    ) -> Result<(), __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let on: i32 = 0;
+        if nodelay {
+            on = 1;
+        };
+        let rc = sa_std_net_tcp_stream_set_nodelay(handle, on);
+        return __sla_net_status(rc);
+    }
+    fn nodelay(&self) -> Result<bool, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let enabled: i32 = 0;
+        let rc = sa_std_net_tcp_stream_nodelay(
+            handle, &enabled);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(enabled != 0);
+    }
+    fn set_ttl(&self, ttl: u32) -> Result<(), __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let rc = sa_std_net_tcp_stream_set_ttl(handle, ttl); if rc == 0 { (*self.inner).ttl = ttl; };
+        return __sla_net_status(rc);
+    }
+    fn ttl(&self) -> Result<u32, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        return Ok((*self.inner).ttl);
+    }
+    fn peer_addr(
+        &self
+    ) -> Result<__SlaNetSocketAddr, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let h: u64 = 0;
+        let rc = sa_std_net_tcp_stream_peer_addr(handle, &h);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return __sla_net_addr_from_handle(h);
+    }
+    fn local_addr(
+        &self
+    ) -> Result<__SlaNetSocketAddr, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let h: u64 = 0;
+        let rc = sa_std_net_tcp_stream_local_addr(handle, &h);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return __sla_net_addr_from_handle(h);
+    }
+    fn take_error(
+        &self
+    ) -> Result<Option<__SlaIoError>, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let code: i32 = 0;
+        let rc = sa_std_net_tcp_stream_take_error(
+            handle, &code);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        if code == 0 {
+            return Ok(None);
+        };
+        return Ok(Some(__SlaIoError {
+            code: code, kind: __sla_io_kind_of(code)
+        }));
+    }
+    fn debug(&self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(
+            &mut out, "TcpStream { addr: ".as_bytes());
+        match self.local_addr() {
+            Ok(a) => {
+                __sla_push_bytes(
+                    &mut out, a.display().as_bytes());
+            },
+            Err(e) => {
+                __sla_push_bytes(&mut out, "?".as_bytes());
+            },
+        };
+        __sla_push_bytes(&mut out, ", peer: ".as_bytes());
+        match self.peer_addr() {
+            Ok(a) => {
+                __sla_push_bytes(
+                    &mut out, a.display().as_bytes());
+            },
+            Err(e) => {
+                __sla_push_bytes(&mut out, "?".as_bytes());
+            },
+        };
+        __sla_push_bytes(&mut out, " }".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
+}
+impl __SlaNetTcpListener {
+    fn bind(
+        addr: __SlaNetSocketAddr
+    ) -> Result<__SlaNetTcpListener, __SlaIoError> {
+        let host = __sla_net_ip_string(addr.ip);
+        let h: u64 = 0;
+        let bound: u32 = 0;
+        let rc = sa_std_net_tcp_listen(
+            STR_PTR(host), host.len() as u64,
+            addr.port as u32, &h, &bound);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(__SlaNetTcpListener {
+            inner: Rc::new(__SlaNetListenerFd { handle: h, fd: __sla_net_as_raw(h), ttl: 64 })
+        });
+    }
+    fn bind_str(
+        s: &str
+    ) -> Result<__SlaNetTcpListener, __SlaIoError> {
+        match __sla_net_split_host_port(s) {
+            Ok((host, port)) => {
+                let h: u64 = 0;
+                let bound: u32 = 0;
+                let rc = sa_std_net_tcp_listen(
+                    STR_PTR(host), host.len() as u64,
+                    port, &h, &bound);
+                if rc != 0 {
+                    return Err(__sla_io_last_error());
+                };
+                return Ok(__SlaNetTcpListener {
+                    inner: Rc::new(
+                        __SlaNetListenerFd { handle: h, fd: __sla_net_as_raw(h), ttl: 64 })
+                });
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        return Err(__sla_net_invalid_input());
+    }
+    fn from_raw_fd(fd: i32) -> __SlaNetTcpListener {
+        let h: u64 = 0;
+        let rc = sa_std_net_tcp_listener_from_raw_fd(fd, &h);
+        if rc != 0 {
+            h = 0;
+        };
+        return __SlaNetTcpListener {
+            inner: Rc::new(__SlaNetListenerFd { handle: h, fd: fd, ttl: 64 })
+        };
+    }
+    fn as_raw_fd(&self) -> i32 {
+        let raw = __sla_net_as_raw((*self.inner).handle); if raw < 0 { return (*self.inner).fd; }; return raw;
+    }
+    fn into_raw_fd(&self) -> i32 {
+        let fd = self.as_raw_fd();
+        (*self.inner).handle = 0;
+        return fd;
+    }
+    fn try_clone(
+        &self
+    ) -> Result<__SlaNetTcpListener, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let h: u64 = 0;
+        let rc = sa_std_net_tcp_listener_try_clone(handle, &h);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(__SlaNetTcpListener {
+            inner: Rc::new(__SlaNetListenerFd { handle: h, fd: __sla_net_as_raw(h), ttl: 64 })
+        });
+    }
+    fn accept(
+        &self
+    ) -> Result<
+        (__SlaNetTcpStream, __SlaNetSocketAddr), __SlaIoError
+    > {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let h: u64 = 0;
+        let rc = sa_std_net_tcp_accept(handle, &h);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        let stream = __SlaNetTcpStream {
+            inner: Rc::new(__SlaNetStreamFd {
+                handle: h, fd: __sla_net_as_raw(h), ttl: 64,
+                read_timeout_ns: 0,
+                write_timeout_ns: 0
+            })
+        };
+        match stream.peer_addr() {
+            Ok(peer) => {
+                return Ok((stream, peer));
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        return Err(__sla_net_not_connected());
+    }
+    fn local_addr(
+        &self
+    ) -> Result<__SlaNetSocketAddr, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let h: u64 = 0;
+        let rc = sa_std_net_tcp_listener_local_addr(
+            handle, &h);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return __sla_net_addr_from_handle(h);
+    }
+    fn set_nonblocking(
+        &self, nonblocking: bool
+    ) -> Result<(), __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let on: i32 = 0;
+        if nonblocking {
+            on = 1;
+        };
+        let rc = sa_std_net_tcp_listener_set_nonblocking(
+            handle, on);
+        return __sla_net_status(rc);
+    }
+    fn set_ttl(&self, ttl: u32) -> Result<(), __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let rc = sa_std_net_tcp_listener_set_ttl(handle, ttl);
+        if rc == 0 {
+            (*self.inner).ttl = ttl;
+        };
+        return __sla_net_status(rc);
+    }
+    fn ttl(&self) -> Result<u32, __SlaIoError> {
+        // sart listener ttl getter returns 0; the stored
+        // value (default 64, updated by set_ttl) is the
+        // modelled reading.
+        if (*self.inner).handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        return Ok((*self.inner).ttl);
+    }
+    fn debug(&self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(
+            &mut out, "TcpListener { addr: ".as_bytes());
+        match self.local_addr() {
+            Ok(a) => {
+                __sla_push_bytes(
+                    &mut out, a.display().as_bytes());
+            },
+            Err(e) => {
+                __sla_push_bytes(&mut out, "?".as_bytes());
+            },
+        };
+        __sla_push_bytes(&mut out, " }".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
+}
+impl __SlaNetUdpSocket {
+    fn bind(
+        addr: __SlaNetSocketAddr
+    ) -> Result<__SlaNetUdpSocket, __SlaIoError> {
+        let host = __sla_net_ip_string(addr.ip);
+        let h: u64 = 0;
+        let rc = sa_std_net_udp_bind(
+            STR_PTR(host), host.len() as u64,
+            addr.port as u32, &h);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(__SlaNetUdpSocket {
+            inner: Rc::new(__SlaNetUdpFd {
+                handle: h, fd: __sla_net_as_raw(h), ttl: 64,
+                read_timeout_ns: 0,
+                write_timeout_ns: 0
+            })
+        });
+    }
+    fn bind_str(
+        s: &str
+    ) -> Result<__SlaNetUdpSocket, __SlaIoError> {
+        match __sla_net_split_host_port(s) {
+            Ok((host, port)) => {
+                let h: u64 = 0;
+                let rc = sa_std_net_udp_bind(
+                    STR_PTR(host), host.len() as u64,
+                    port, &h);
+                if rc != 0 {
+                    return Err(__sla_io_last_error());
+                };
+                return Ok(__SlaNetUdpSocket {
+                    inner: Rc::new(__SlaNetUdpFd {
+                        handle: h, fd: __sla_net_as_raw(h), ttl: 64,
+                        read_timeout_ns: 0,
+                        write_timeout_ns: 0
+                    })
+                });
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        return Err(__sla_net_invalid_input());
+    }
+    fn from_raw_fd(fd: i32) -> __SlaNetUdpSocket {
+        let h: u64 = 0;
+        let rc = sa_std_net_udp_from_raw_fd(fd, &h);
+        if rc != 0 {
+            h = 0;
+        };
+        return __SlaNetUdpSocket {
+            inner: Rc::new(__SlaNetUdpFd {
+                handle: h, fd: fd, ttl: 64,
+                read_timeout_ns: 0,
+                write_timeout_ns: 0
+            })
+        };
+    }
+    fn as_raw_fd(&self) -> i32 {
+        let raw = __sla_net_as_raw((*self.inner).handle); if raw < 0 { return (*self.inner).fd; }; return raw;
+    }
+    fn into_raw_fd(&self) -> i32 {
+        let fd = self.as_raw_fd();
+        (*self.inner).handle = 0;
+        return fd;
+    }
+    fn try_clone(
+        &self
+    ) -> Result<__SlaNetUdpSocket, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let h: u64 = 0;
+        let rc = sa_std_net_udp_try_clone(handle, &h);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(__SlaNetUdpSocket {
+            inner: Rc::new(__SlaNetUdpFd {
+                handle: h, fd: __sla_net_as_raw(h), ttl: 64,
+                read_timeout_ns: (*self.inner).read_timeout_ns,
+                write_timeout_ns: (*self.inner).write_timeout_ns
+            })
+        });
+    }
+    fn connect(
+        &self, addr: __SlaNetSocketAddr
+    ) -> Result<(), __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let host = __sla_net_ip_string(addr.ip);
+        let rc = sa_std_net_udp_connect(
+            handle, STR_PTR(host), host.len() as u64,
+            addr.port as u32);
+        return __sla_net_status(rc);
+    }
+    fn send(
+        &self, buf: &[u8]
+    ) -> Result<u64, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let n: u64 = 0;
+        let rc = sa_std_net_udp_send(
+            handle, buf.as_ptr(), buf.len() as u64, &n);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(n);
+    }
+    fn recv(
+        &self, buf: &mut [u8]
+    ) -> Result<u64, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let n: u64 = 0;
+        let rc = sa_std_net_udp_recv(
+            handle, buf.as_ptr(), buf.len() as u64, &n);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(n);
+    }
+    fn peek(
+        &self, buf: &mut [u8]
+    ) -> Result<u64, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let n: u64 = 0;
+        let rc = sa_std_net_udp_peek(
+            handle, buf.as_ptr(), buf.len() as u64, &n);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(n);
+    }
+    fn send_to(
+        &self, buf: &[u8], addr: __SlaNetSocketAddr
+    ) -> Result<u64, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let host = __sla_net_ip_string(addr.ip);
+        let n: u64 = 0;
+        let rc = sa_std_net_udp_send_to(
+            handle, buf.as_ptr(), buf.len() as u64,
+            STR_PTR(host), host.len() as u64,
+            addr.port as u32, &n);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(n);
+    }
+    fn recv_from(
+        &self, buf: &mut [u8]
+    ) -> Result<(u64, __SlaNetSocketAddr), __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let n: u64 = 0;
+        let h: u64 = 0;
+        let rc = sa_std_net_udp_recv_from(
+            handle, buf.as_ptr(), buf.len() as u64, &n, &h);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        match __sla_net_addr_from_handle(h) {
+            Ok(addr) => {
+                return Ok((n, addr));
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        return Err(__sla_net_invalid_input());
+    }
+    fn peek_from(
+        &self, buf: &mut [u8]
+    ) -> Result<(u64, __SlaNetSocketAddr), __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let n: u64 = 0;
+        let h: u64 = 0;
+        let rc = sa_std_net_udp_peek_from(
+            handle, buf.as_ptr(), buf.len() as u64, &n, &h);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        match __sla_net_addr_from_handle(h) {
+            Ok(addr) => {
+                return Ok((n, addr));
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        return Err(__sla_net_invalid_input());
+    }
+    fn local_addr(
+        &self
+    ) -> Result<__SlaNetSocketAddr, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let h: u64 = 0;
+        let rc = sa_std_net_udp_local_addr(handle, &h);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return __sla_net_addr_from_handle(h);
+    }
+    fn peer_addr(
+        &self
+    ) -> Result<__SlaNetSocketAddr, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let h: u64 = 0;
+        let rc = sa_std_net_udp_peer_addr(handle, &h);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return __sla_net_addr_from_handle(h);
+    }
+    fn set_nonblocking(
+        &self, nonblocking: bool
+    ) -> Result<(), __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let on: i32 = 0;
+        if nonblocking {
+            on = 1;
+        };
+        let rc = sa_std_net_udp_set_nonblocking(handle, on);
+        return __sla_net_status(rc);
+    }
+    fn set_read_timeout(
+        &self, timeout: Option<__SlaDuration>
+    ) -> Result<(), __SlaIoError> {
+        let handle = (*self.inner).handle;
+        match __sla_net_set_timeout(handle, 20, timeout) {
+            Ok(()) => {
+                (*self.inner).read_timeout_ns =
+                    __sla_net_timeout_ns(timeout);
+                return Ok(());
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        return Ok(());
+    }
+    fn set_write_timeout(
+        &self, timeout: Option<__SlaDuration>
+    ) -> Result<(), __SlaIoError> {
+        let handle = (*self.inner).handle;
+        match __sla_net_set_timeout(handle, 21, timeout) {
+            Ok(()) => {
+                (*self.inner).write_timeout_ns =
+                    __sla_net_timeout_ns(timeout);
+                return Ok(());
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        return Ok(());
+    }
+    fn read_timeout(
+        &self
+    ) -> Result<Option<__SlaDuration>, __SlaIoError> {
+        let ns = (*self.inner).read_timeout_ns;
+        if ns == 0 {
+            return Ok(None);
+        };
+        return Ok(Some(__SlaDuration { ns: ns }));
+    }
+    fn write_timeout(
+        &self
+    ) -> Result<Option<__SlaDuration>, __SlaIoError> {
+        let ns = (*self.inner).write_timeout_ns;
+        if ns == 0 {
+            return Ok(None);
+        };
+        return Ok(Some(__SlaDuration { ns: ns }));
+    }
+    fn set_broadcast(
+        &self, broadcast: bool
+    ) -> Result<(), __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let on: i32 = 0;
+        if broadcast {
+            on = 1;
+        };
+        let rc = sa_std_net_udp_set_broadcast(handle, on);
+        return __sla_net_status(rc);
+    }
+    fn broadcast(&self) -> Result<bool, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let enabled: i32 = 0;
+        let rc = sa_std_net_udp_broadcast(handle, &enabled);
+        if rc != 0 {
+            return Err(__sla_io_last_error());
+        };
+        return Ok(enabled != 0);
+    }
+    fn set_ttl(&self, ttl: u32) -> Result<(), __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        let rc = sa_std_net_udp_set_ttl(handle, ttl); if rc == 0 { (*self.inner).ttl = ttl; };
+        return __sla_net_status(rc);
+    }
+    fn ttl(&self) -> Result<u32, __SlaIoError> {
+        let handle = (*self.inner).handle;
+        if handle == 0 {
+            return Err(__sla_net_not_connected());
+        };
+        return Ok((*self.inner).ttl);
+    }
+    fn debug(&self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(
+            &mut out, "UdpSocket { addr: ".as_bytes());
+        match self.local_addr() {
+            Ok(a) => {
+                __sla_push_bytes(
+                    &mut out, a.display().as_bytes());
+            },
+            Err(e) => {
+                __sla_push_bytes(&mut out, "?".as_bytes());
+            },
+        };
+        __sla_push_bytes(&mut out, " }".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
 }
 |}
 
@@ -9321,7 +15753,9 @@ let validate_supertraits (prog : program) =
 
 let transform_program (prog : program) : program =
   pair_structs := [];
+  static_vtys := [];
   mutex_elem_registry := [];
+  bt_condvar_seen := false;
   type_aliases := [];
   declared_ty_names := [];
   struct_enum_names := [];
@@ -9349,6 +15783,16 @@ let transform_program (prog : program) : program =
         | Enum e -> Some e.ename
         | _ -> None)
       prog.decls;
+  (* rt2sa shardB: register statics for reference
+     classification (after [type_aliases], so an alias-typed
+     static classifies through its expansion). *)
+  static_vtys :=
+    List.filter_map
+      (function
+        | Const c when c.cis_static ->
+            Some (c.cname, vty_of_ty c.cty)
+        | _ -> None)
+      prog.decls;
   supervised_seen := false;
   if not (uses_async_surface prog) then prog
   else begin
@@ -9357,6 +15801,7 @@ let transform_program (prog : program) : program =
         structs = Hashtbl.create 16; enums = Hashtbl.create 16; fresh = 0;
         traits = Hashtbl.create 8; dyn_tags = Hashtbl.create 16;
         dyn_tag_counter = Hashtbl.create 8; bt_decls = [];
+        bt_condvar_used = false; bt_thread_used = false;
         bt_mutex_elems = []; bt_mutex_hint = None;
         bt_mutex_field_hints = []; bt_dyn_used = [];
         trait_supers = Hashtbl.create 8; bt_dyn_upcasts = [];
@@ -9576,9 +16021,20 @@ let transform_program (prog : program) : program =
         (fun (p : param) ->
            { bname = p.pname;
              bvty =
-               (match p.pty with
-                | Generic_ty ("Mutex", [ elem ])
+               (match
+                  ( p.pty,
+                    match p.pty with
+                    | Struct_ty n -> expand_alias_ty n []
+                    | Generic_ty (n, args) ->
+                        expand_alias_ty n args
+                    | _ -> None )
+                with
+                | Generic_ty ("Mutex", [ elem ]), _
                   when p.pref || p.pborrow ->
+                    VMutexRef elem
+                | _, Some (Generic_ty ("Mutex", [ elem ]))
+                  when p.pref || p.pborrow ->
+                    (* [&Files] with [type Files = Mutex<T>] *)
                     VMutexRef elem
                 | _ -> vty_of_ty p.pty);
              bloc = LPlain })
@@ -9743,8 +16199,7 @@ let transform_program (prog : program) : program =
           List.for_all alias_rhs_declared ps
           && alias_rhs_declared r
     in
-    let decls =
-      List.filter_map
+    let transform_decl =
         (function
           | Impl im
             when String.length im.itype > 10
@@ -9781,8 +16236,39 @@ let transform_program (prog : program) : program =
                                v.vfields })
                       e.evariants })
           | Const c ->
-              let (_, value', _) =
+              (* rt2sa shardB: a static initializer is runtime
+                 code.  Its declared type is the annotation a
+                 let-bound construction would carry, so it
+                 seeds the Mutex element hint ([Mutex::new(None)]
+                 has no inferable element otherwise), and the
+                 rewrite's [pre] statements (the
+                 [sa_sync_mutex_new] handle creation) must run
+                 at initialisation time instead of being
+                 discarded like a const's: they ride inside an
+                 [unsafe { .. }] block expression that the
+                 lowering evaluates once, lazily. *)
+              let saved_hint = ctx.bt_mutex_hint in
+              if c.cis_static then
+                ctx.bt_mutex_hint <-
+                  (match c.cty with
+                   | Generic_ty ("Mutex", [ elem ]) -> Some elem
+                   | Struct_ty n -> (
+                       match expand_alias_ty n [] with
+                       | Some (Generic_ty ("Mutex", [ elem ])) ->
+                           Some elem
+                       | _ -> None)
+                   | _ -> None);
+              let (pre, value', _) =
                 rw_expr ctx Sync [] ~allow_await:false c.cvalue
+              in
+              ctx.bt_mutex_hint <- saved_hint;
+              let value' =
+                if c.cis_static && pre <> [] then
+                  { edesc =
+                      Unsafe_expr
+                        { stmts = pre; tail = Some value' };
+                    espan = c.cvalue.espan }
+                else value'
               in
               Some (Const { c with cty = rewrite_ty c.cty; cvalue = value' })
           | Macro m ->
@@ -9801,8 +16287,8 @@ let transform_program (prog : program) : program =
                       { ad with arhs = rewrite_ty ad.arhs }
                     else ad))
           | Check_hook _ as d -> Some d)
-        prog.decls
     in
+    let decls = List.filter_map transform_decl prog.decls in
     (* BE: time externs for the delay_ms timer and blocking
        sleep.  Skipped when the program already declares the
        name (e.g. via the modelled sa_std/time.sai surface),
@@ -9830,6 +16316,12 @@ let transform_program (prog : program) : program =
         [ mk_extern "sa_time_instant_ns" [] (Prim Sa_types.U64);
           mk_extern "sa_time_sleep_ms"
             [ mk_param "ms" (Prim Sa_types.U64) ]
+            (Prim Sa_types.I32);
+          (* shardP: wall clock + ns-precision sleep for the
+             modelled std::time surface. *)
+          mk_extern "sa_time_unix_ns" [] i64_ty;
+          mk_extern "sa_time_sleep_ns"
+            [ mk_param "ns" (Prim Sa_types.U64) ]
             (Prim Sa_types.I32) ]
     in
     let bt_externs =
@@ -9838,9 +16330,16 @@ let transform_program (prog : program) : program =
            match d with
            | Func f -> not (List.mem f.fname existing)
            | _ -> true)
-        (if ctx.bt_mutex_elems = [] then []
+        (if
+           ctx.bt_mutex_elems = [] && not ctx.bt_condvar_used
+           && not ctx.bt_thread_used
+         then []
          else
-           [ mk_extern "sa_sync_mutex_new"
+           [ mk_extern "sa_task_sleep_ns"
+               [ mk_param "ns" (Prim Sa_types.U64) ]
+               (Prim Sa_types.I32);
+             mk_extern "sa_thread_current_id" [] (Prim Sa_types.U64);
+             mk_extern "sa_sync_mutex_new"
                [ { pname = "out"; pty = i64_ty; pborrow = false;
                    pref = true; pmut = false; pstr = false } ]
                (Prim Sa_types.I32);
@@ -10146,6 +16645,22 @@ let transform_program (prog : program) : program =
                elem
            end)
         ctx.bt_mutex_elems
+      @ (if ctx.bt_condvar_used || !bt_condvar_seen then
+           [ Struct
+               { sname = "__BtCondvar"; stparams = []; sopaque = false;
+                 sunion = false; sfields = [ ("gen", i64_ty) ];
+                 sspan = dummy } ]
+         else [])
+      @ (if ctx.bt_thread_used then
+           [ Struct
+               { sname = "__BtThread"; stparams = []; sopaque = false;
+                 sunion = false; sfields = [ ("id", i64_ty) ];
+                 sspan = dummy };
+             Struct
+               { sname = "__BtThreadId"; stparams = [];
+                 sopaque = false; sunion = false;
+                 sfields = [ ("id", i64_ty) ]; sspan = dummy } ]
+         else [])
     in
     let go_chan_externs =
       List.filter
@@ -10249,6 +16764,15 @@ let transform_program (prog : program) : program =
     let io_decls =
       if not (program_uses_io prog) then []
       else
+        (* shardJ: out-parameter shapes for the net externs
+           below (the runtime passes [&local]). *)
+        let out_param pname pty =
+          { pname; pty; pborrow = false; pref = true;
+            pmut = false; pstr = false }
+        in
+        let u64p = Prim Sa_types.U64 in
+        let u32p = Prim Sa_types.U32 in
+        let i32p = Prim Sa_types.I32 in
         let externs =
           List.filter
             (fun d ->
@@ -10279,6 +16803,28 @@ let transform_program (prog : program) : program =
                 [ mk_param "fd" (Prim Sa_types.I32);
                   mk_param "buf" Raw_ptr ]
                 (Prim Sa_types.I32);
+              (* shardE: std::env buffer surface.  A zero
+                 handle is "not present"; a present empty
+                 value is a live zero-length buffer. *)
+              mk_extern "sa_env_get"
+                [ mk_param "key" Raw_ptr;
+                  mk_param "key_len" (Prim Sa_types.U64) ]
+                (Prim Sa_types.U64);
+              mk_extern "sa_env_current_exe" []
+                (Prim Sa_types.U64);
+              mk_extern "sa_env_current_dir" []
+                (Prim Sa_types.U64);
+              mk_extern "sa_env_home_dir" [] (Prim Sa_types.U64);
+              mk_extern "sa_env_temp_dir" [] (Prim Sa_types.U64);
+              mk_extern "sa_env_buffer_data"
+                [ mk_param "buffer" (Prim Sa_types.U64) ]
+                Raw_ptr;
+              mk_extern "sa_env_buffer_len"
+                [ mk_param "buffer" (Prim Sa_types.U64) ]
+                (Prim Sa_types.U64);
+              mk_extern "sa_env_buffer_free"
+                [ mk_param "buffer" (Prim Sa_types.U64) ]
+                (Prim Sa_types.I32);
               mk_extern "sa_std_fs_open_options"
                 [ mk_param "path" Raw_ptr;
                   mk_param "path_len" (Prim Sa_types.U64);
@@ -10289,15 +16835,390 @@ let transform_program (prog : program) : program =
                     pty = Prim Sa_types.U64; pborrow = false;
                     pref = true; pmut = false; pstr = false } ]
                 (Prim Sa_types.I32);
+              (* shardO: std::fs handle surface.  Shapes
+                 mirror sla_import's modelled
+                 [sa_std/fs.sai] signatures; status externs
+                 return 0 on success and leave the raw
+                 errno in [sa_last_errno] on failure, buffer
+                 handles read through
+                 [sa_fs_read_buffer_data/len/free], and the
+                 metadata handle is an lstat whose getters
+                 report permission bits only (all measured
+                 against sart). *)
+              mk_extern "sa_std_fs_metadata"
+                [ mk_param "path" Raw_ptr;
+                  mk_param "path_len" u64p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_std_fs_metadata_free"
+                [ mk_param "metadata" u64p ] i32p;
+              mk_extern "sa_fs_metadata_is_file"
+                [ mk_param "metadata" u64p ]
+                (Prim Sa_types.U8);
+              mk_extern "sa_fs_metadata_is_directory"
+                [ mk_param "metadata" u64p ]
+                (Prim Sa_types.U8);
+              mk_extern "sa_fs_metadata_is_symlink"
+                [ mk_param "metadata" u64p ]
+                (Prim Sa_types.U8);
+              mk_extern "sa_fs_metadata_is_block_device"
+                [ mk_param "metadata" u64p ]
+                (Prim Sa_types.U8);
+              mk_extern "sa_fs_metadata_is_char_device"
+                [ mk_param "metadata" u64p ]
+                (Prim Sa_types.U8);
+              mk_extern "sa_fs_metadata_is_fifo"
+                [ mk_param "metadata" u64p ]
+                (Prim Sa_types.U8);
+              mk_extern "sa_fs_metadata_is_socket"
+                [ mk_param "metadata" u64p ]
+                (Prim Sa_types.U8);
+              mk_extern "sa_fs_metadata_len"
+                [ mk_param "metadata" u64p ] u64p;
+              mk_extern "sa_fs_metadata_mode"
+                [ mk_param "metadata" u64p ] u32p;
+              mk_extern "sa_fs_metadata_uid"
+                [ mk_param "metadata" u64p ] u32p;
+              mk_extern "sa_fs_metadata_gid"
+                [ mk_param "metadata" u64p ] u32p;
+              mk_extern "sa_fs_metadata_ino"
+                [ mk_param "metadata" u64p ] u64p;
+              mk_extern "sa_fs_metadata_dev"
+                [ mk_param "metadata" u64p ] u64p;
+              mk_extern "sa_fs_metadata_nlink"
+                [ mk_param "metadata" u64p ] u64p;
+              mk_extern "sa_fs_metadata_rdev"
+                [ mk_param "metadata" u64p ] u64p;
+              mk_extern "sa_fs_metadata_blksize"
+                [ mk_param "metadata" u64p ] u64p;
+              mk_extern "sa_fs_metadata_blocks"
+                [ mk_param "metadata" u64p ] u64p;
+              mk_extern "sa_fs_metadata_created_ms"
+                [ mk_param "metadata" u64p ] i64_ty;
+              mk_extern "sa_fs_metadata_st_atime"
+                [ mk_param "metadata" u64p ] i64_ty;
+              mk_extern "sa_fs_metadata_st_atime_nsec"
+                [ mk_param "metadata" u64p ] i64_ty;
+              mk_extern "sa_fs_metadata_st_mtime"
+                [ mk_param "metadata" u64p ] i64_ty;
+              mk_extern "sa_fs_metadata_st_mtime_nsec"
+                [ mk_param "metadata" u64p ] i64_ty;
+              mk_extern "sa_fs_metadata_st_ctime"
+                [ mk_param "metadata" u64p ] i64_ty;
+              mk_extern "sa_fs_metadata_st_ctime_nsec"
+                [ mk_param "metadata" u64p ] i64_ty;
+              mk_extern "sa_std_fs_canonicalize"
+                [ mk_param "path" Raw_ptr;
+                  mk_param "path_len" u64p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_std_fs_read_link"
+                [ mk_param "path" Raw_ptr;
+                  mk_param "path_len" u64p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_fs_read_buffer_data"
+                [ mk_param "buffer" u64p ] Raw_ptr;
+              mk_extern "sa_fs_read_buffer_len"
+                [ mk_param "buffer" u64p ] u64p;
+              mk_extern "sa_fs_read_buffer_free"
+                [ mk_param "buffer" u64p ] i32p;
+              mk_extern "sa_fs_create_dir"
+                [ mk_param "path" Raw_ptr;
+                  mk_param "path_len" u64p ] i32p;
+              mk_extern "sa_fs_remove_file"
+                [ mk_param "path" Raw_ptr;
+                  mk_param "path_len" u64p ] i32p;
+              mk_extern "sa_fs_remove_dir"
+                [ mk_param "path" Raw_ptr;
+                  mk_param "path_len" u64p ] i32p;
+              mk_extern "sa_fs_rename"
+                [ mk_param "from_path" Raw_ptr;
+                  mk_param "from_len" u64p;
+                  mk_param "to_path" Raw_ptr;
+                  mk_param "to_len" u64p ] i32p;
+              mk_extern "sa_fs_copy_file"
+                [ mk_param "from_path" Raw_ptr;
+                  mk_param "from_len" u64p;
+                  mk_param "to_path" Raw_ptr;
+                  mk_param "to_len" u64p ] i32p;
+              mk_extern "sa_fs_hard_link"
+                [ mk_param "from_path" Raw_ptr;
+                  mk_param "from_len" u64p;
+                  mk_param "to_path" Raw_ptr;
+                  mk_param "to_len" u64p ] i32p;
+              mk_extern "sa_fs_symlink"
+                [ mk_param "target_path" Raw_ptr;
+                  mk_param "target_len" u64p;
+                  mk_param "link_path" Raw_ptr;
+                  mk_param "link_len" u64p ] i32p;
+              mk_extern "sa_fs_set_permissions"
+                [ mk_param "path" Raw_ptr;
+                  mk_param "path_len" u64p;
+                  mk_param "mode" u32p ] i32p;
+              mk_extern "sa_std_fs_read_dir_entries"
+                [ mk_param "path" Raw_ptr;
+                  mk_param "path_len" u64p;
+                  mk_param "max_entries" u64p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_fs_dir_entries_len"
+                [ mk_param "entries" u64p ] u64p;
+              mk_extern "sa_std_fs_dir_entries_get"
+                [ mk_param "entries" u64p;
+                  mk_param "index" u64p;
+                  out_param "out_entry" u64p ] i32p;
+              mk_extern "sa_fs_dir_entry_file_name_ptr"
+                [ mk_param "entry" u64p ] Raw_ptr;
+              mk_extern "sa_fs_dir_entry_file_name_len"
+                [ mk_param "entry" u64p ] u64p;
+              mk_extern "sa_fs_dir_entry_kind"
+                [ mk_param "entry" u64p ] u32p;
+              mk_extern "sa_fs_dir_entry_ino"
+                [ mk_param "entry" u64p ] u64p;
+              mk_extern "sa_fs_dir_entry_free"
+                [ mk_param "entry" u64p ] i32p;
+              mk_extern "sa_fs_dir_entries_free"
+                [ mk_param "entries" u64p ] i32p;
+              mk_extern "sa_std_fs_file_seek"
+                [ mk_param "file" u64p;
+                  mk_param "whence" u32p;
+                  mk_param "offset" i64_ty;
+                  out_param "out_pos" u64p ] i32p;
+              mk_extern "sa_fs_file_sync"
+                [ mk_param "file" u64p ] i32p;
+              mk_extern "sa_fs_file_sync_data"
+                [ mk_param "file" u64p ] i32p;
+              mk_extern "sa_fs_file_truncate"
+                [ mk_param "file" u64p;
+                  mk_param "new_size" u64p ] i32p;
+              mk_extern "sa_std_fd_dup"
+                [ mk_param "handle" u64p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_fd_close"
+                [ mk_param "fd" i32p ] i32p;
+              (* sa_time_unix_ns is already injected
+                 unconditionally by time_externs above;
+                 redeclaring it here made every io-surface
+                 program fail monomorphization with a
+                 duplicate-function error (epoch121
+                 integration fix). *)
+              (* shardJ: std::net handle surface.  Shapes
+                 mirror sla_import's modelled
+                 [sa_std/net/socket/net.sai] signatures;
+                 every call returns a status (0 = ok) and
+                 leaves the raw errno in [sa_last_errno] on
+                 failure (measured against sart). *)
+              mk_extern "sa_std_net_tcp_connect"
+                [ mk_param "host" Raw_ptr; mk_param "host_len" u64p;
+                  mk_param "port" u32p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_std_net_tcp_connect_timeout"
+                [ mk_param "host" Raw_ptr; mk_param "host_len" u64p;
+                  mk_param "port" u32p;
+                  mk_param "timeout_ns" u64p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_std_net_tcp_listen"
+                [ mk_param "host" Raw_ptr; mk_param "host_len" u64p;
+                  mk_param "port" u32p;
+                  out_param "out_handle" u64p;
+                  out_param "out_bound_port" u32p ] i32p;
+              mk_extern "sa_std_net_tcp_accept"
+                [ mk_param "listener" u64p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_std_net_tcp_stream_read"
+                [ mk_param "stream" u64p; mk_param "buf" Raw_ptr;
+                  mk_param "cap" u64p;
+                  out_param "out_read" u64p ] i32p;
+              mk_extern "sa_std_net_tcp_stream_peek"
+                [ mk_param "stream" u64p; mk_param "buf" Raw_ptr;
+                  mk_param "cap" u64p;
+                  out_param "out_read" u64p ] i32p;
+              mk_extern "sa_std_net_tcp_stream_write"
+                [ mk_param "stream" u64p; mk_param "buf" Raw_ptr;
+                  mk_param "len" u64p;
+                  out_param "out_written" u64p ] i32p;
+              mk_extern "sa_std_net_tcp_stream_set_nonblocking"
+                [ mk_param "stream" u64p;
+                  mk_param "enabled" i32p ] i32p;
+              mk_extern "sa_std_net_tcp_listener_set_nonblocking"
+                [ mk_param "listener" u64p;
+                  mk_param "enabled" i32p ] i32p;
+              mk_extern "sa_std_net_udp_set_nonblocking"
+                [ mk_param "socket" u64p;
+                  mk_param "enabled" i32p ] i32p;
+              mk_extern "sa_std_net_tcp_stream_set_nodelay"
+                [ mk_param "stream" u64p;
+                  mk_param "enabled" i32p ] i32p;
+              mk_extern "sa_std_net_tcp_stream_nodelay"
+                [ mk_param "stream" u64p;
+                  out_param "out_enabled" i32p ] i32p;
+              mk_extern "sa_std_net_tcp_stream_set_ttl"
+                [ mk_param "stream" u64p;
+                  mk_param "ttl" u32p ] i32p;
+              mk_extern "sa_std_net_tcp_stream_ttl"
+                [ mk_param "stream" u64p;
+                  out_param "out_ttl" u32p ] i32p;
+              mk_extern "sa_std_net_tcp_listener_set_ttl"
+                [ mk_param "listener" u64p;
+                  mk_param "ttl" u32p ] i32p;
+              mk_extern "sa_std_net_tcp_listener_ttl"
+                [ mk_param "listener" u64p;
+                  out_param "out_ttl" u32p ] i32p;
+              mk_extern "sa_std_net_tcp_stream_take_error"
+                [ mk_param "stream" u64p;
+                  out_param "out_error" i32p ] i32p;
+              mk_extern "sa_std_net_tcp_stream_peer_addr"
+                [ mk_param "stream" u64p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_std_net_tcp_stream_local_addr"
+                [ mk_param "stream" u64p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_std_net_tcp_listener_local_addr"
+                [ mk_param "listener" u64p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_std_net_tcp_stream_from_raw_fd"
+                [ mk_param "fd" i32p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_std_net_tcp_listener_from_raw_fd"
+                [ mk_param "fd" i32p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_std_net_udp_from_raw_fd"
+                [ mk_param "fd" i32p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_std_net_tcp_stream_try_clone"
+                [ mk_param "stream" u64p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_std_net_tcp_listener_try_clone"
+                [ mk_param "listener" u64p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_std_net_udp_try_clone"
+                [ mk_param "socket" u64p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_std_fd_as_raw"
+                [ mk_param "handle" u64p;
+                  out_param "out_fd" i32p ] i32p;
+              mk_extern "sa_net_tcp_stream_shutdown"
+                [ mk_param "stream" u64p;
+                  mk_param "how" u32p ] i32p;
+              mk_extern "sa_net_tcp_stream_close"
+                [ mk_param "stream" u64p ] i32p;
+              mk_extern "sa_net_tcp_listener_close"
+                [ mk_param "listener" u64p ] i32p;
+              mk_extern "sa_net_udp_close"
+                [ mk_param "socket" u64p ] i32p;
+              mk_extern "sa_std_net_socket_setsockopt"
+                [ mk_param "handle" u64p;
+                  mk_param "level" i32p;
+                  mk_param "optname" u32p;
+                  mk_param "value" Raw_ptr;
+                  mk_param "value_len" u64p ] i32p;
+              mk_extern "sa_net_addr_port"
+                [ mk_param "addr" u64p ] u32p;
+              mk_extern "sa_net_addr_family"
+                [ mk_param "addr" u64p ] u32p;
+              mk_extern "sa_net_addr_host"
+                [ mk_param "addr" u64p ] Raw_ptr;
+              mk_extern "sa_net_addr_host_len"
+                [ mk_param "addr" u64p ] u64p;
+              mk_extern "sa_net_addr_free"
+                [ mk_param "addr" u64p ] i32p;
+              mk_extern "sa_std_net_udp_bind"
+                [ mk_param "host" Raw_ptr; mk_param "host_len" u64p;
+                  mk_param "port" u32p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_std_net_udp_local_addr"
+                [ mk_param "socket" u64p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_std_net_udp_peer_addr"
+                [ mk_param "socket" u64p;
+                  out_param "out_handle" u64p ] i32p;
+              mk_extern "sa_std_net_udp_connect"
+                [ mk_param "socket" u64p;
+                  mk_param "host" Raw_ptr; mk_param "host_len" u64p;
+                  mk_param "port" u32p ] i32p;
+              mk_extern "sa_std_net_udp_send"
+                [ mk_param "socket" u64p; mk_param "buf" Raw_ptr;
+                  mk_param "len" u64p;
+                  out_param "out_written" u64p ] i32p;
+              mk_extern "sa_std_net_udp_recv"
+                [ mk_param "socket" u64p; mk_param "buf" Raw_ptr;
+                  mk_param "cap" u64p;
+                  out_param "out_read" u64p ] i32p;
+              mk_extern "sa_std_net_udp_peek"
+                [ mk_param "socket" u64p; mk_param "buf" Raw_ptr;
+                  mk_param "cap" u64p;
+                  out_param "out_read" u64p ] i32p;
+              mk_extern "sa_std_net_udp_send_to"
+                [ mk_param "socket" u64p; mk_param "buf" Raw_ptr;
+                  mk_param "len" u64p;
+                  mk_param "host" Raw_ptr; mk_param "host_len" u64p;
+                  mk_param "port" u32p;
+                  out_param "out_written" u64p ] i32p;
+              mk_extern "sa_std_net_udp_recv_from"
+                [ mk_param "socket" u64p; mk_param "buf" Raw_ptr;
+                  mk_param "cap" u64p;
+                  out_param "out_read" u64p;
+                  out_param "out_addr" u64p ] i32p;
+              mk_extern "sa_std_net_udp_peek_from"
+                [ mk_param "socket" u64p; mk_param "buf" Raw_ptr;
+                  mk_param "cap" u64p;
+                  out_param "out_read" u64p;
+                  out_param "out_addr" u64p ] i32p;
+              mk_extern "sa_std_net_udp_set_broadcast"
+                [ mk_param "socket" u64p;
+                  mk_param "enabled" i32p ] i32p;
+              mk_extern "sa_std_net_udp_broadcast"
+                [ mk_param "socket" u64p;
+                  out_param "out_enabled" i32p ] i32p;
+              mk_extern "sa_std_net_udp_set_ttl"
+                [ mk_param "socket" u64p;
+                  mk_param "ttl" u32p ] i32p;
+              mk_extern "sa_std_net_udp_ttl"
+                [ mk_param "socket" u64p;
+                  out_param "out_ttl" u32p ] i32p;
               ]
         in
-        externs
-        @ (Sla_parser.parse_source io_runtime_src).decls
+        (* shardJ: the io runtime decls go through the same
+           decl transform as the program's, so tuple types
+           in the net surface ([accept] returning
+           [(TcpStream, SocketAddr)], [recv_from] returning
+           [(usize, SocketAddr)]) rewrite to the generated
+           pair structs; pair structs first registered by
+           the runtime are emitted here (the program's own
+           were already emitted with [go_chan_decls]). *)
+        let pair_before = !pair_structs in
+        let runtime_decls =
+          List.filter_map transform_decl
+            (Sla_parser.parse_source io_runtime_src).decls
+        in
+        let new_pair_decls =
+          List.filter_map
+            (fun (name, fields) ->
+               if List.mem_assoc name pair_before then None
+               else
+                 Some
+                   (Struct
+                      { sname = name; stparams = [];
+                        sopaque = false; sunion = false;
+                        sfields = fields; sspan = dummy }))
+            !pair_structs
+        in
+        externs @ new_pair_decls @ runtime_decls
     in
     { decls =
         runtime_structs @ time_externs @ bt_externs
         @ go_chan_externs @ go_chan_decls @ io_decls
         @ runtime_helpers (List.rev !async_kinds)
         @ List.map (fun f -> Func f) (List.rev !seg_decls)
-        @ bt_dyn_decls @ bt_upcast_decls @ bt_mutex_decls @ ctx.bt_decls @ decls }
+        @ bt_dyn_decls @ bt_upcast_decls @ bt_mutex_decls @ ctx.bt_decls
+        @ (if io_decls = [] then decls
+           else
+             (* shardJ: the io runtime declares
+                [__Rt2saIpAddr] itself (its source is parsed
+                standalone); drop the program's identical
+                declaration (the translator's
+                [parse::<IpAddr>()] helper enum) so the
+                merged program has exactly one. *)
+             List.filter
+               (function
+                 | Enum e -> e.ename <> "__Rt2saIpAddr"
+                 | _ -> true)
+               decls) }
   end

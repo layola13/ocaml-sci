@@ -178,6 +178,15 @@ let build_ctx target (prog : program) =
                  Hashtbl.replace ctx.methods (im.itype, m.fname)
                    (m, has_self))
             im.imethods
+      | Const c when c.cis_static ->
+          (* rt2sa shardB: the JS/C/WASM subset backends have
+             no global-storage emission; treating a static as
+             a const would silently copy it per use. *)
+          unsupported
+            "static declaration `%s` at %d:%d is outside the \
+             %s CLI subset (no global storage emission; \
+             refusing to lower it as a const)"
+            c.cname c.cspan.line c.cspan.col (target_name target)
       | Const c -> Hashtbl.replace ctx.consts c.cname c
       | Shader sh ->
           (* z3 (audit P0-3): the JS/C/WASM subset backends

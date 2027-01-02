@@ -119,7 +119,7 @@ let output_untouched ~alias_safe ~container_projection ~string_projection ~proje
     | Enum_lit (_, _, fields) -> List.for_all (fun (_, v) -> expr v) fields
     | Array_lit vs -> List.for_all expr vs
     | Array_repeat (v, _) -> expr v
-    | Closure (_, b) -> expr b
+    | Closure (_, _cret, b) -> expr b
     | Unsafe_expr b -> block b
     | Int_lit _ | Float_lit _ | Bool_lit _ | String_lit _ | None_ctor -> true
     | _ -> false

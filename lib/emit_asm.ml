@@ -4358,12 +4358,14 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
                 emit_fresh ctx "    jne " "alloc_slow" l_slow "";
                 emit ctx "    cmp r8d, r11d";
                 emit_fresh ctx "    jne " "alloc_slow" l_slow "";
-                emit ctx "    mov rcx, qword ptr [rax]";
+                emit ctx "    mov rcx, qword ptr [rax-8]";
                 emit ctx "    mov rdx, rax";
                 emit ctx "    shr rdx, 12";
                 emit ctx "    xor rcx, rdx";
                 emit ctx "    lea r9, [rip + sa_heap_freelist]";
                 emit ctx "    mov qword ptr [r9+rsi*8], rcx";
+                emit ctx "    sub qword ptr [rip + sa_heap_free_bytes], r11";
+                emit ctx "    add qword ptr [rip + sa_stat_core_live], r11";
                 emit ctx "    lea rcx, [rip + sa_heap]";
                 emit ctx "    mov r8, rax";
                 emit ctx "    sub r8, rcx";
@@ -4402,6 +4404,7 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
               emit ctx "    or rcx, r11";
               emit ctx "    mov qword ptr [rax-16], rcx";
               emit ctx "    mov qword ptr [rax-8], r10";
+              emit ctx "    add qword ptr [rip + sa_stat_core_live], r11";
               zero_dyn ();
               emit_fresh ctx "    jmp " "alloc_done" l_done "";
               emit_fresh ctx "" "alloc_slow" l_slow ":"
@@ -4444,13 +4447,15 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
                 emit_fresh ctx "    jne " "alloc_slow" l_slow "";
                 emit_imm_sfx ctx "    cmp r8d, " cls "";
                 emit_fresh ctx "    jne " "alloc_slow" l_slow "";
-                emit ctx "    mov rcx, qword ptr [rax]";
+                emit ctx "    mov rcx, qword ptr [rax-8]";
                 emit ctx "    mov rdx, rax";
                 emit ctx "    shr rdx, 12";
                 emit ctx "    xor rcx, rdx";
                 emit_imm_sfx ctx
                   "    mov qword ptr [rip + sa_heap_freelist+" (idx * 8)
                   "], rcx";
+                emit_imm_sfx ctx "    sub qword ptr [rip + sa_heap_free_bytes], " cls "";
+                emit_imm_sfx ctx "    add qword ptr [rip + sa_stat_core_live], " cls "";
                 emit ctx "    lea rcx, [rip + sa_heap]";
                 emit ctx "    mov r8, rax";
                 emit ctx "    sub r8, rcx";
@@ -4486,6 +4491,7 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
                 (Printf.sprintf "    mov rcx, 0xA110C001%08x" cls);
               emit ctx "    mov qword ptr [rax-16], rcx";
               emit_imm_sfx ctx "    mov qword ptr [rax-8], " n "";
+              emit_imm_sfx ctx "    add qword ptr [rip + sa_stat_core_live], " cls "";
               zero_fixed cls;
               emit_fresh ctx "    jmp " "alloc_done" l_done "";
               emit_fresh ctx "" "alloc_slow" l_slow ":"
@@ -9120,14 +9126,16 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     mov rdx, 0xFEEE000100000000
     or rax, rdx
     mov [rdi-16], rax
+    sub [rip + sa_stat_core_live], rcx
     cmp rcx, 134217728
     ja .Lsa_hfr_done
+    add [rip + sa_heap_free_bytes], rcx
     lea rdx, [rip + sa_heap_freelist]
     mov rcx, [rdx+r10*8]
     mov r8, rdi
     shr r8, 12
     xor rcx, r8
-    mov [rdi], rcx
+    mov [rdi-8], rcx
     mov [rdx+r10*8], rdi
 .Lsa_hfr_done:
     cmp qword ptr [rip + sa_heap_mt], 0
@@ -9850,6 +9858,9 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     or rcx, r10
     mov [rbx-16], rcx
     mov [rbx-8], r9
+    mov rcx, r13
+    sub rcx, r12
+    add [rip + sa_stat_core_live], rcx
     lea rax, [rip + sa_heap]
     mov rcx, rbx
     sub rcx, rax
@@ -10283,9 +10294,97 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     e "    syscall";
     e "    ret"
   end;
+  (* integBC f32: Cody-Waite quadrant reduction for sin/cos/tan.
+     x87 fsin/fcos/fptan reduce with a coarse internal pi, so near
+     multiples of pi/2 the f64 result itself is wrong (sin(pi)
+     rel err -3.3e-5, visible as zeroed low f32 mantissa bits in
+     plate/flange GLB).  For |x| <= 256: k = nearbyint(x*2/pi)
+     via the 1.5*2^52 magic, r = ((x - k*pio2_hi) - k*pio2_lo
+     - k*pio2_lo2) - k*pio2_lo3 (fdlibm split: pio2_hi =
+     0x3ff921fb54400000 low 21 mantissa bits zero so k*hi exact,
+     pio2_lo = 0x3dd0b4611a600000, pio2_lo2 = 0x3ba3198a2e000000,
+     pio2_lo3 = 0x397b839a252049c1; invpio2 = 0x3fe45f306dc9c883),
+     then fsin/fcos/fptan on
+     |r| <= pi/4 by quadrant (tan odd quadrant: -1/fptan(r)).
+     pipe20 shard5: the four multiply-subtracts run on the x87
+     80-bit stack and r feeds fsin/fcos/fptan from st(0) without
+     landing in f64 -- single-f64 r quantisation (0.30-0.45
+     ulp(r)) put tan(1)/sin(10)/tan(10)/cos(100)/tan(100) 1ulp
+     off oracle; k*c is exact in 80-bit (k <= 163, c mantissa
+     <= 53 bits) and k=0 keeps r=x exact.
+     |x| > 256, inf and nan keep the old x87 path.  The sart
+     blob templates id19/id20 and its tan block carry the
+     identical text; keep them in sync. *)
   if declared "sa_math_sin" && not (defined "sa_math_sin") then begin
     e {|sa_math_sin:
     movq xmm0, rdi
+    mov rax, rdi
+    mov rcx, 0x7fffffffffffffff
+    and rax, rcx
+    mov rcx, 0x4070000000000000
+    cmp rax, rcx
+    ja .Lsa_sin_old
+    mov rax, 0x3fe45f306dc9c883
+    movq xmm1, rax
+    mulsd xmm1, xmm0
+    mov rax, 0x4338000000000000
+    movq xmm2, rax
+    addsd xmm1, xmm2
+    subsd xmm1, xmm2
+    cvttsd2si r8d, xmm1
+    sub rsp, 16
+    movq [rsp], xmm0
+    movq [rsp+8], xmm1
+    fld qword ptr [rsp]
+    mov rax, 0x3ff921fb54400000
+    movq [rsp], rax
+    fld qword ptr [rsp]
+    fld qword ptr [rsp+8]
+    fmulp st(1), st(0)
+    fsubp st(1), st(0)
+    mov rax, 0x3dd0b4611a600000
+    movq [rsp], rax
+    fld qword ptr [rsp]
+    fld qword ptr [rsp+8]
+    fmulp st(1), st(0)
+    fsubp st(1), st(0)
+    mov rax, 0x3ba3198a2e000000
+    movq [rsp], rax
+    fld qword ptr [rsp]
+    fld qword ptr [rsp+8]
+    fmulp st(1), st(0)
+    fsubp st(1), st(0)
+    mov rax, 0x397b839a252049c1
+    movq [rsp], rax
+    fld qword ptr [rsp]
+    fld qword ptr [rsp+8]
+    fmulp st(1), st(0)
+    fsubp st(1), st(0)
+    and r8d, 3
+    cmp r8d, 1
+    je .Lsa_sin_q1
+    cmp r8d, 2
+    je .Lsa_sin_q2
+    cmp r8d, 3
+    je .Lsa_sin_q3
+    fsin
+    jmp .Lsa_sin_done
+.Lsa_sin_q1:
+    fcos
+    jmp .Lsa_sin_done
+.Lsa_sin_q2:
+    fsin
+    fchs
+    jmp .Lsa_sin_done
+.Lsa_sin_q3:
+    fcos
+    fchs
+.Lsa_sin_done:
+    fstp qword ptr [rsp]
+    movq xmm0, [rsp]
+    add rsp, 16
+    ret
+.Lsa_sin_old:
     sub rsp, 8
     movq [rsp], xmm0
     fld qword ptr [rsp]
@@ -10298,6 +10397,73 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
   if declared "sa_math_cos" && not (defined "sa_math_cos") then begin
     e {|sa_math_cos:
     movq xmm0, rdi
+    mov rax, rdi
+    mov rcx, 0x7fffffffffffffff
+    and rax, rcx
+    mov rcx, 0x4070000000000000
+    cmp rax, rcx
+    ja .Lsa_cos_old
+    mov rax, 0x3fe45f306dc9c883
+    movq xmm1, rax
+    mulsd xmm1, xmm0
+    mov rax, 0x4338000000000000
+    movq xmm2, rax
+    addsd xmm1, xmm2
+    subsd xmm1, xmm2
+    cvttsd2si r8d, xmm1
+    sub rsp, 16
+    movq [rsp], xmm0
+    movq [rsp+8], xmm1
+    fld qword ptr [rsp]
+    mov rax, 0x3ff921fb54400000
+    movq [rsp], rax
+    fld qword ptr [rsp]
+    fld qword ptr [rsp+8]
+    fmulp st(1), st(0)
+    fsubp st(1), st(0)
+    mov rax, 0x3dd0b4611a600000
+    movq [rsp], rax
+    fld qword ptr [rsp]
+    fld qword ptr [rsp+8]
+    fmulp st(1), st(0)
+    fsubp st(1), st(0)
+    mov rax, 0x3ba3198a2e000000
+    movq [rsp], rax
+    fld qword ptr [rsp]
+    fld qword ptr [rsp+8]
+    fmulp st(1), st(0)
+    fsubp st(1), st(0)
+    mov rax, 0x397b839a252049c1
+    movq [rsp], rax
+    fld qword ptr [rsp]
+    fld qword ptr [rsp+8]
+    fmulp st(1), st(0)
+    fsubp st(1), st(0)
+    and r8d, 3
+    cmp r8d, 1
+    je .Lsa_cos_q1
+    cmp r8d, 2
+    je .Lsa_cos_q2
+    cmp r8d, 3
+    je .Lsa_cos_q3
+    fcos
+    jmp .Lsa_cos_done
+.Lsa_cos_q1:
+    fsin
+    fchs
+    jmp .Lsa_cos_done
+.Lsa_cos_q2:
+    fcos
+    fchs
+    jmp .Lsa_cos_done
+.Lsa_cos_q3:
+    fsin
+.Lsa_cos_done:
+    fstp qword ptr [rsp]
+    movq xmm0, [rsp]
+    add rsp, 16
+    ret
+.Lsa_cos_old:
     sub rsp, 8
     movq [rsp], xmm0
     fld qword ptr [rsp]
@@ -10454,8 +10620,79 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
       e "    ret"
     end
   in
-  math1 "sa_math_tan"
-    [ "    fld qword ptr [rsp]"; "    fptan"; "    fstp st(0)" ];
+  if declared "sa_math_tan" && not (defined "sa_math_tan") then begin
+    e {|sa_math_tan:
+    movq xmm0, rdi
+    mov rax, rdi
+    mov rcx, 0x7fffffffffffffff
+    and rax, rcx
+    mov rcx, 0x4070000000000000
+    cmp rax, rcx
+    ja .Lsa_tan_old
+    mov rax, 0x3fe45f306dc9c883
+    movq xmm1, rax
+    mulsd xmm1, xmm0
+    mov rax, 0x4338000000000000
+    movq xmm2, rax
+    addsd xmm1, xmm2
+    subsd xmm1, xmm2
+    cvttsd2si r8d, xmm1
+    sub rsp, 16
+    movq [rsp], xmm0
+    movq [rsp+8], xmm1
+    fld qword ptr [rsp]
+    mov rax, 0x3ff921fb54400000
+    movq [rsp], rax
+    fld qword ptr [rsp]
+    fld qword ptr [rsp+8]
+    fmulp st(1), st(0)
+    fsubp st(1), st(0)
+    mov rax, 0x3dd0b4611a600000
+    movq [rsp], rax
+    fld qword ptr [rsp]
+    fld qword ptr [rsp+8]
+    fmulp st(1), st(0)
+    fsubp st(1), st(0)
+    mov rax, 0x3ba3198a2e000000
+    movq [rsp], rax
+    fld qword ptr [rsp]
+    fld qword ptr [rsp+8]
+    fmulp st(1), st(0)
+    fsubp st(1), st(0)
+    mov rax, 0x397b839a252049c1
+    movq [rsp], rax
+    fld qword ptr [rsp]
+    fld qword ptr [rsp+8]
+    fmulp st(1), st(0)
+    fsubp st(1), st(0)
+    test r8d, 1
+    jnz .Lsa_tan_odd
+    fptan
+    fstp st(0)
+    jmp .Lsa_tan_done
+.Lsa_tan_odd:
+    fptan
+    fstp st(0)
+    fld1
+    fdiv st(0), st(1)
+    fchs
+    fstp st(1)
+.Lsa_tan_done:
+    fstp qword ptr [rsp]
+    movq xmm0, [rsp]
+    add rsp, 16
+    ret
+.Lsa_tan_old:
+    sub rsp, 8
+    movq [rsp], xmm0
+    fld qword ptr [rsp]
+    fptan
+    fstp st(0)
+    fstp qword ptr [rsp]
+    movq xmm0, [rsp]
+    add rsp, 8
+    ret|}
+  end;
   math1 "sa_math_atan"
     [ "    fld qword ptr [rsp]"; "    fld1"; "    fpatan" ];
   math1 "sa_math_asin"
@@ -144671,11 +144908,11 @@ let emit_asm ?(link = Static) ?(mode = Whole) ?crate_namespace ?dce m =
     cmp r10, 32
     jbe .Lsa_ao_cls
     mov r11d, 64
-    mov ecx, 1
+    mov ecx, 2
     cmp r10, 64
     jbe .Lsa_ao_cls
     mov r11d, 128
-    mov ecx, 2
+    mov ecx, 4
     jmp .Lsa_ao_cls
 .Lsa_ao_fixed:
     cmp qword ptr [rip + sa_heap_mt], 0
@@ -144713,12 +144950,13 @@ let emit_asm ?(link = Static) ?(mode = Whole) ?crate_namespace ?dce m =
     jne .Lsa_ao_slow
     cmp r8d, r11d
     jne .Lsa_ao_slow
-    mov rdx, qword ptr [rax]
+    mov rdx, qword ptr [rax-8]
     mov r9, rax
     shr r9, 12
     xor rdx, r9
     lea r9, [rip + sa_heap_freelist]
     mov qword ptr [r9+rcx*8], rdx
+    sub [rip + sa_heap_free_bytes], r11
     lea rdx, [rip + sa_heap]
     mov r8, rax
     sub r8, rdx
@@ -144752,6 +144990,7 @@ let emit_asm ?(link = Static) ?(mode = Whole) ?crate_namespace ?dce m =
     mov qword ptr [rax-16], rdx
     mov qword ptr [rax-8], r10
 .Lsa_ao_zero:
+    add [rip + sa_stat_core_live], r11
     test esi, 2
     jnz .Lsa_ao_done
     xorps xmm0, xmm0

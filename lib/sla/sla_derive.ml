@@ -133,12 +133,27 @@ let rec supported ctx derive ty =
          the element; the other derives recurse. *)
       derive = "Copy" || derive = "Default"
       || supported ctx derive elem
-  | Map_ty (kind, key) | Set_ty (kind, key) ->
+  | Map_ty (kind, key, valty) ->
+      (* shardF: an aggregate-valued map field derives
+         Default (empty map) only here; Clone is synthesised
+         through the map clone method, and Eq/Debug/Hash
+         over aggregate values stay a loud derive rejection
+         (the entry intrinsics read scalar values only). *)
+      derive <> "Copy"
+      && (derive = "Default" || !valty = None)
+      &&
+      (match !key with
+       | Some I32_key | Some I32_key_i64 | Some I64_key ->
+           kind = Hash
+       | Some Str_key | Some Str_key_i64 -> true
+       | None -> false)
+  | Set_ty (kind, key) ->
       derive <> "Copy"
       &&
       (match !key with
-       | Some I32_key -> kind = Hash
-       | Some Str_key -> true
+       | Some I32_key | Some I32_key_i64 | Some I64_key ->
+           kind = Hash
+       | Some Str_key | Some Str_key_i64 -> true
        | None -> false)
   | Ref_ty _ | Mut_ref_ty _ ->
       (* slabob R6: a shared-reference field
@@ -152,13 +167,13 @@ let rec supported ctx derive ty =
    [supported] has already rejected unresolved and B-tree
    [i32] keys before synthesis. *)
 let coll_key_of = function
-  | Map_ty (_, key) | Set_ty (_, key) -> (
+  | Map_ty (_, key, _) | Set_ty (_, key) -> (
       match !key with Some k -> k | None -> Str_key)
   | _ -> Str_key
 
 let coll_name = function
-  | Map_ty (Hash, _) -> "HashMap"
-  | Map_ty (Btree, _) -> "BTreeMap"
+  | Map_ty (Hash, _, _) -> "HashMap"
+  | Map_ty (Btree, _, _) -> "BTreeMap"
   | Set_ty (Hash, _) -> "HashSet"
   | Set_ty (Btree, _) -> "BTreeSet"
   | _ -> "HashMap"
@@ -297,8 +312,9 @@ let rec gen_eq g ty a b : stmt list * expr =
       let i = fresh g "e" in
       let key_call =
         match coll_key_of ty with
-        | Str_key -> "__derive_coll_key_str"
-        | I32_key -> "__derive_coll_key_i32"
+        | Str_key | Str_key_i64 -> "__derive_coll_key_str"
+        | I32_key | I32_key_i64 -> "__derive_coll_key_i32"
+        | I64_key -> "__derive_coll_key_i64"
       in
       let key = expr g (Call (key_call, [ a; ident g i ])) in
       let contains =
@@ -497,26 +513,27 @@ let rec gen_debug g ty a : expr =
       let helper = fresh g "debug_" in
       let key_call =
         match coll_key_of ty with
-        | Str_key -> "__derive_coll_key_str"
-        | I32_key -> "__derive_coll_key_i32"
+        | Str_key | Str_key_i64 -> "__derive_coll_key_str"
+        | I32_key | I32_key_i64 -> "__derive_coll_key_i32"
+        | I64_key -> "__derive_coll_key_i64"
       in
       let key =
         expr g (Call (key_call, [ ident g "m"; ident g "i" ]))
       in
       let entry =
         match (is_map_ty ty, coll_key_of ty) with
-        | true, Str_key ->
+        | true, Str_key | true, Str_key_i64 ->
             format_call g "\"{}\": {}"
               [ key;
                 expr g
                   (Call ("__derive_coll_val", [ ident g "m"; ident g "i" ])) ]
-        | true, I32_key ->
+        | true, I32_key | true, I32_key_i64 | true, I64_key ->
             format_call g "{}: {}"
               [ key;
                 expr g
                   (Call ("__derive_coll_val", [ ident g "m"; ident g "i" ])) ]
-        | false, Str_key -> format_call g "\"{}\"" [ key ]
-        | false, I32_key -> format_call g "{}" [ key ]
+        | false, Str_key | false, Str_key_i64 -> format_call g "\"{}\"" [ key ]
+        | false, I32_key | false, I32_key_i64 | false, I64_key -> format_call g "{}" [ key ]
       in
       let recurse =
         expr g
@@ -775,8 +792,9 @@ let rec gen_hash g ty a : stmt list * expr =
       let i = fresh g "h" in
       let (key_ty, key_call) =
         match coll_key_of ty with
-        | Str_key -> (Prim Sa_types.Ptr, "__derive_coll_key_str")
-        | I32_key -> (Prim Sa_types.I32, "__derive_coll_key_i32")
+        | Str_key | Str_key_i64 -> (Prim Sa_types.Ptr, "__derive_coll_key_str")
+        | I32_key | I32_key_i64 -> (Prim Sa_types.I32, "__derive_coll_key_i32")
+        | I64_key -> (Prim Sa_types.I64, "__derive_coll_key_i64")
       in
       let key = expr g (Call (key_call, [ a; ident g i ])) in
       let (key_stmts, key_h) = gen_hash g key_ty key in

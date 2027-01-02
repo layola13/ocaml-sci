@@ -109,10 +109,21 @@ type state = {
   mutable last_const_tparams : string list;
   mutable saw_u128 : bool;
   mutable saw_i128 : bool;
-  (* demo-98: loop-value / labeled-loop desugar state *)
+  (* demo-98: loop-value / labeled-loop desugar state.
+     [loop_val_stack] entries are (result binding, saw
+     [break v], saw plain [break]) for a [loop], or
+     [(None, ..)] as a barrier for while/for/closure bodies
+     (a [break v] there must not assign an outer loop's
+     result).  [label_stack] carries the same entry triple
+     so [break 'label v] assigns the labeled loop's result
+     and marks its saw-flags, not the innermost loop's. *)
   mutable loop_depth : int;
-  mutable loop_val_stack : string list;
-  mutable label_stack : (string * int * string * string) list;
+  mutable loop_val_stack :
+    (string option * bool ref * bool ref) list;
+  mutable label_stack :
+    (string * int * string * string
+     * (string option * bool ref * bool ref))
+    list;
 }
 
 let cur st = st.toks.(st.pos)
@@ -303,7 +314,15 @@ let parse_trait_path_fwd st =
 
 (* Array length: a plain decimal literal (underscores allowed).
    The cap keeps whole-array copy unrolling bounded; referee
-   fixed arrays in the corpus are far below it. *)
+   fixed arrays in the corpus are far below it.
+   rt2sa bob-next: under rattle_compat an arithmetic const
+   expression over atoms ([MANY / 8 * 3] array type,
+   [[0.0; 8]; MANY / 8 * 3] repeat, [[7; B * 3]] with a
+   local const B) parses with Rust precedence
+   (mul/div/rem over add/sub over shifts) and evaluates
+   here, so the
+   translator no longer hoists a top-level alias const
+   (which broke local consts and vec! repeat counts). *)
 let parse_array_len st =
   let check_len name n =
     if n >= 0 && n <= 8192 then n
@@ -314,6 +333,7 @@ let parse_array_len st =
             unit 7 subset (length 0..8192)"
            name n)
   in
+  let atom () =
   match kind st with
   | Sla_lexer.Ident name -> (
       let peek off =
@@ -422,6 +442,98 @@ let parse_array_len st =
       err st
         (Printf.sprintf "expected an array length, found %s"
            (Sla_lexer.describe (cur st)))
+  in
+  if not st.rattle_compat then atom ()
+  else if
+    (* plain const-generic length [[T; N]] keeps the -1
+       sentinel; arithmetic over it rejects in primary. *)
+    (match kind st with
+     | Sla_lexer.Ident name ->
+         List.mem name st.const_tparams
+         && st.toks.(min (st.pos + 1) (Array.length st.toks - 1))
+              .Sla_lexer.kind
+            = Sla_lexer.Symbol Sla_lexer.R_bracket
+     | _ -> false)
+  then atom ()
+  else begin
+    let rec primary () =
+      match kind st with
+      | Sla_lexer.Symbol Sla_lexer.L_paren ->
+          advance st;
+          let n = shift () in
+          expect_sym st Sla_lexer.R_paren "')' in array length";
+          n
+      | Sla_lexer.Symbol Sla_lexer.Minus ->
+          advance st; - primary ()
+      | Sla_lexer.Symbol Sla_lexer.Plus ->
+          advance st; primary ()
+      | _ ->
+          let n = atom () in
+          if n < 0 then
+            err st
+              "array length arithmetic over a const generic \
+               parameter is not in the slabob subset"
+          else n
+    and mul () =
+      let rec go lhs =
+        match kind st with
+        | Sla_lexer.Symbol
+            (Sla_lexer.Asterisk | Sla_lexer.Slash
+            | Sla_lexer.Percent) ->
+            let op = kind st in
+            advance st;
+            let rhs = primary () in
+            let v =
+              match op with
+              | Sla_lexer.Symbol Sla_lexer.Asterisk -> lhs * rhs
+              | Sla_lexer.Symbol Sla_lexer.Slash ->
+                  if rhs = 0 then
+                    err st "array length division by zero"
+                  else lhs / rhs
+              | _ ->
+                  if rhs = 0 then
+                    err st "array length remainder by zero"
+                  else lhs mod rhs
+            in
+            go v
+        | _ -> lhs
+      in
+      go (primary ())
+    and add () =
+      let rec go lhs =
+        match kind st with
+        | Sla_lexer.Symbol (Sla_lexer.Plus | Sla_lexer.Minus) ->
+            let op = kind st in
+            advance st;
+            let rhs = mul () in
+            go
+              (match op with
+               | Sla_lexer.Symbol Sla_lexer.Plus -> lhs + rhs
+               | _ -> lhs - rhs)
+        | _ -> lhs
+      in
+      go (mul ())
+    and shift () =
+      let rec go lhs =
+        match kind st with
+        | Sla_lexer.Symbol
+            (Sla_lexer.Less_less | Sla_lexer.Greater_greater) ->
+            let op = kind st in
+            advance st;
+            let rhs = add () in
+            if rhs < 0 || rhs > 30 then
+              err st "array length shift out of range";
+            go
+              (match op with
+               | Sla_lexer.Symbol Sla_lexer.Less_less ->
+                   lhs lsl rhs
+               | _ -> lhs asr rhs)
+        | _ -> lhs
+      in
+      go (add ())
+    in
+    check_len "expr" (shift ())
+  end
 
 (* Slabob R6 const-eval at a [const] declaration site: try to
    evaluate [value] with the known const fns/consts and the
@@ -431,7 +543,8 @@ let parse_array_len st =
    [Not_const] is [None] (the caller decides whether a
    fallback is legal), a hard const failure (assert/div0/
    bounds) is a loud parse error at its span. *)
-let try_const_eval st ann (value : expr) : Sla_const_eval.value option =
+let try_const_eval st ann (value : expr)
+    : Sla_const_eval.value option * string option =
   let env = st.const_env in
   let saved_len = env.Sla_const_eval.generic_len in
   env.Sla_const_eval.generic_len <-
@@ -441,11 +554,18 @@ let try_const_eval st ann (value : expr) : Sla_const_eval.value option =
   let locals =
     List.map (fun (n, v) -> (n, ref v)) st.const_locals
   in
+  (* Fresh step budget per declaration site: the cap bounds
+     one evaluation, not the file (bob's 1,152 packed-text
+     macro sites each scan a packed const).  The [Not_const]
+     reason is kept so a loud rejection names the exact
+     unsupported shape instead of a generic subset message. *)
   let result =
-    try Some (Sla_const_eval.eval_expr env ~home:[] locals value)
-    with
-    | Sla_const_eval.Not_const _ -> None
-    | Sla_const_eval.Const_error (sp, msg) -> Sla_error.error sp msg
+    Sla_const_eval.with_fresh_steps env (fun () ->
+        try
+          (Some (Sla_const_eval.eval_expr env ~home:[] locals value), None)
+        with
+        | Sla_const_eval.Not_const msg -> (None, Some msg)
+        | Sla_const_eval.Const_error (sp, msg) -> Sla_error.error sp msg)
   in
   env.Sla_const_eval.generic_len <- saved_len;
   result
@@ -455,6 +575,11 @@ let try_const_eval st ann (value : expr) : Sla_const_eval.value option =
    applications ([Vec<Vec<T>>], [Option<Vec<T>>]) close one
    bracket at a time. *)
 let expect_gt st what =
+  (* rt2sa shardI: a trailing comma before [>] is ordinary
+     Rust/Rattle ([Box<dyn FnMut(..) + Send + Drop,>] in
+     sqrequest Source/Callbacks); single-argument builtin
+     containers reach here directly after the element type. *)
+  ignore (accept_sym st Sla_lexer.Comma);
   match kind st with
   | Sla_lexer.Symbol Sla_lexer.Greater_than -> advance st
   | Sla_lexer.Symbol Sla_lexer.Greater_greater ->
@@ -650,10 +775,12 @@ and parse_ty_primary ?(sugar_ok = true) st =
     when not (Hashtbl.mem st.struct_names name)
          && not (Hashtbl.mem st.enum_names name) ->
       (* Builtin collection types (unit 21 S4d field derive):
-         [HashMap<K, i32>] / [BTreeMap<K, i32>] /
+         [HashMap<K, V>] / [BTreeMap<K, V>] /
          [HashSet<K>] / [BTreeSet<K>] with [K] = [string] /
-         [str] / [i32] (map values are always [i32] in this
-         subset; B-tree [i32] keys stay the loud referee
+         [str] / [i32] / [i64] (rt2sa shardF: [V] is any
+         value type, stored inline in the entry; the legacy
+         [i32]/[i64] scalar values keep their compact
+         encoding; B-tree integer keys stay the loud referee
          gate).  A user-declared type with one of these names
          keeps the named-type route below. *)
       advance st;
@@ -682,27 +809,52 @@ and parse_ty_primary ?(sugar_ok = true) st =
                         name
                         (if is_map then "HashMap" else "HashSet"));
                  I32_key
+             | Sla_lexer.Ident ("i64" | "u64" | "usize" | "isize") ->
+                 advance st;
+                 if coll_kind = Btree then
+                   err st
+                     (Printf.sprintf
+                        "%s with i64 keys is not in the sla unit \
+                         10 subset (the referee gates B-tree \
+                         integer keys loudly, gaps #30/#16; use \
+                         %s for i64 keys)"
+                        name
+                        (if is_map then "HashMap" else "HashSet"));
+                 I64_key
              | _ ->
                  err st
                    (Printf.sprintf
-                      "%s keys must be str or i32 in sla unit 10 \
-                       (write %s<string%s> or %s<i32%s>)"
+                      "%s keys must be str, i32 or i64 in sla \
+                       unit 10 (write %s<string%s>, %s<i32%s> or \
+                       %s<i64%s>)"
                       name name
-                      (if is_map then ", i32" else "")
-                      name
-                      (if is_map then ", i32" else ""))
+                      (if is_map then ", V" else "") name
+                      (if is_map then ", V" else "") name
+                      (if is_map then ", V" else ""))
            in
-           if is_map then begin
-             expect_sym st Sla_lexer.Comma "',' in map type";
-             (match kind st with
-              | Sla_lexer.Ident "i32" -> advance st
-              | _ ->
-                  err st
-                    "map values are i32 in sla unit 10 (write \
-                     HashMap<K, i32> / BTreeMap<K, i32>)")
-           end;
+           let (key, valty) =
+             if is_map then begin
+               expect_sym st Sla_lexer.Comma "',' in map type";
+               match kind st with
+               | Sla_lexer.Ident "i32" ->
+                   advance st;
+                   (key, None)
+               | Sla_lexer.Ident "i64" ->
+                   advance st;
+                   (match key with
+                    | Str_key -> (Str_key_i64, None)
+                    | I32_key -> (I32_key_i64, None)
+                    | k -> (k, Some (Prim Sa_types.I64)))
+               | _ ->
+                   (* shardF: aggregate / non-legacy value type,
+                      parsed as a full type. *)
+                   let v = parse_ty ~sugar_ok st in
+                   (key, Some v)
+             end else (key, None)
+           in
            expect_gt st (Printf.sprintf "%s type arguments" name);
-           if is_map then Map_ty (coll_kind, ref (Some key))
+           if is_map then
+             Map_ty (coll_kind, ref (Some key), ref valty)
            else Set_ty (coll_kind, ref (Some key))
        | _ ->
            err st
@@ -728,6 +880,53 @@ and parse_ty_primary ?(sugar_ok = true) st =
              (Printf.sprintf
                 "bare '%s' without an element type is not in the \
                  sla async subset (write %s<T>)" name name))
+  | Sla_lexer.Keyword "fn" ->
+      (* shardA (rt2sla sqrequest): function-pointer type
+         [fn(A, ...) -> B] / [fn(A, ...)] (void result).
+         A bare fn item coerces to it, and the value is
+         callable, copyable, passable, returnable and
+         storable exactly like a [dyn Fn] value, so it
+         shares the closure type and the mono (fn, env)
+         pair representation (env = null for fn items).
+         Because the type is shared with [dyn Fn], a
+         capturing closure literal against a [fn] type is
+         accepted as a permissive downgrade (with the
+         capture warning) where Rust/Rattle reject it;
+         translated programs are already type-checked, so
+         this only widens the accepted surface, it never
+         changes a valid program's meaning.  [unsafe fn] /
+         [extern
+         "C" fn] types are not accepted here: they stay
+         loud parse errors rather than silently claiming
+         this ABI. *)
+      advance st;
+      expect_sym st Sla_lexer.L_paren "'(' after 'fn' in fn type";
+      let args =
+        match kind st with
+        | Sla_lexer.Symbol Sla_lexer.R_paren ->
+            advance st; []
+        | _ ->
+            let rec loop acc =
+              let arg = parse_ty ~sugar_ok st in
+              if accept_sym st Sla_lexer.Comma then
+                match kind st with
+                | Sla_lexer.Symbol Sla_lexer.R_paren ->
+                    advance st; List.rev (arg :: acc)
+                | _ -> loop (arg :: acc)
+              else begin
+                expect_sym st Sla_lexer.R_paren
+                  "')' after fn type argument types";
+                List.rev (arg :: acc)
+              end
+            in
+            loop []
+      in
+      let ret =
+        if accept_sym st Sla_lexer.Arrow then
+          parse_ty ~sugar_ok st
+        else Prim Sa_types.Void
+      in
+      Closure_ty (args, ret)
   | Sla_lexer.Keyword ("dyn" | "impl") ->
       (* BT: [dyn Trait] trait object, desugared to the
          generated fat-pointer struct [__BtDyn_<Trait>]
@@ -991,7 +1190,9 @@ and parse_ty_primary ?(sugar_ok = true) st =
       let (name, path) =
         let segs = ref [ name ] in
         while accept_sym st Sla_lexer.Double_colon do
-          segs := expect_ident st "a type path segment" :: !segs
+          (* shardE: a type path segment after [::] may be
+             an SLA keyword, as in expression paths. *)
+          segs := expect_name st "a type path segment" :: !segs
         done;
         (List.hd !segs, List.rev !segs)
       in
@@ -1030,14 +1231,20 @@ and parse_ty_primary ?(sugar_ok = true) st =
         Generic_ty ("Result", [ elem; Struct_ty "__SlaIoError" ])
       end else if
         st.rattle_compat
-        && (match path with
-            | [ "std"; "io"; _ ] | [ "io"; _ ]
-            | [ "std"; "fs"; _ ] ->
-                true
-            | _ -> false)
         && List.mem name
              [ "Error"; "ErrorKind"; "Stdin"; "Stdout"; "Stderr";
                "File"; "OpenOptions" ]
+        && (match path with
+            | [ "std"; "io"; _ ] | [ "io"; _ ]
+            | [ "std"; "fs"; _ ] | [ "fs"; _ ] ->
+                true
+            | [ _ ] ->
+                (* shardO: bare [File]/[OpenOptions] from a
+                   [use std::fs::{..}] import, when the
+                   program declares no type of that name. *)
+                not (Hashtbl.mem st.struct_names name)
+                && not (Hashtbl.mem st.enum_names name)
+            | _ -> false)
       then
         (* slabob r8a: modelled std io/fs handle types read as
            the generated [__SlaIo*] structs/enum (Sla_async
@@ -1048,12 +1255,119 @@ and parse_ty_primary ?(sugar_ok = true) st =
         else Struct_ty ("__SlaIo" ^ name)
       else if
         st.rattle_compat
-        && (path = [ "std"; "time"; "Instant" ]
-            || path = [ "std"; "time"; "Duration" ]
+        && List.mem name
+             [ "Metadata"; "FileType"; "Permissions"; "ReadDir";
+               "DirEntry" ]
+        && ((path = [ "std"; "fs"; name ] || path = [ "fs"; name ])
+            || (path = [ name ]
+                && not (Hashtbl.mem st.struct_names name)
+                && not (Hashtbl.mem st.enum_names name)))
+      then
+        (* shardO: modelled std::fs value types read as the
+           generated [__SlaFs*] structs (Sla_async injects
+           the declarations and method impls); a bare name
+           only reads as the std type when the program does
+           not declare its own type of that name (the [use]
+           import shape). *)
+        Struct_ty ("__SlaFs" ^ name)
+      else if
+        st.rattle_compat
+        && ((path = [ "std"; "io"; "SeekFrom" ]
+             || path = [ "io"; "SeekFrom" ]
+             || path = [ "SeekFrom" ])
+            && not (Hashtbl.mem st.struct_names "SeekFrom")
+            && not (Hashtbl.mem st.enum_names "SeekFrom"))
+      then
+        (* shardO: [std::io::SeekFrom] is the generated
+           [__SlaIoSeekFrom] enum. *)
+        Enum_ty "__SlaIoSeekFrom"
+      else if
+        st.rattle_compat
+        && ((path = [ "std"; "time"; "SystemTime" ]
+             || path = [ "time"; "SystemTime" ]
+             || path = [ "SystemTime" ])
+            && not (Hashtbl.mem st.struct_names "SystemTime")
+            && not (Hashtbl.mem st.enum_names "SystemTime"))
+      then
+        (* shardO: [std::time::SystemTime] is the generated
+           [__SlaSystemTime] struct (metadata timestamps). *)
+        Struct_ty "__SlaSystemTime"
+      else if
+        st.rattle_compat
+        && List.mem name
+             [ "TcpStream"; "TcpListener"; "UdpSocket";
+               "SocketAddr"; "Ipv4Addr"; "Ipv6Addr"; "Shutdown";
+               "IpAddr" ]
+        && (path = [ "std"; "net"; name ]
+            || path = [ "net"; name ]
+            || (path = [ name ]
+                && not (Hashtbl.mem st.struct_names name)
+                && not (Hashtbl.mem st.enum_names name)))
+      then
+        (* shardJ: modelled std::net surface.  The handle
+           types are generated [__SlaNet*] structs over the
+           sart [sa_std_net_*] runtime handles (Sla_async
+           injects declarations, method impls and externs);
+           [IpAddr] reads as the translator's [__Rt2saIpAddr]
+           value enum (the [parse::<IpAddr>()] helper's
+           return type), injected by Sla_async when the
+           program does not already define it.  A bare name
+           only reads as the std type when the program does
+           not declare its own type of that name (the [use]
+           import shape); the qualified path always does. *)
+        if name = "Shutdown" then Enum_ty "__SlaNetShutdown"
+        else if name = "IpAddr" then Enum_ty "__Rt2saIpAddr"
+        else Struct_ty ("__SlaNet" ^ name)
+      else if
+        st.rattle_compat
+        && ((List.mem name
+               [ "Instant"; "Duration"; "SystemTime";
+                 "SystemTimeError" ]
+             && (path = [ "std"; "time"; name ]
+                 || path = [ "time"; name ]
+                 || (path = [ name ]
+                     && not (Hashtbl.mem st.struct_names name)
+                     && not (Hashtbl.mem st.enum_names name))))
             || path = [ "std"; "num"; "NonZeroUsize" ])
       then
-        (* slabob r8a: modelled std time/num value types. *)
+        (* slabob r8a + shardP: modelled std time/num value
+           types.  The bare name (the [use std::time::{..}]
+           shape) only reads as the std type when the program
+           does not declare its own type of that name; the
+           qualified path always does.  Sla_async injects the
+           generated [__Sla*] declarations and method impls. *)
         Struct_ty ("__Sla" ^ name)
+      else if
+        st.rattle_compat
+        && (path = [ "std"; "env"; "VarError" ]
+            || path = [ "env"; "VarError" ])
+      then
+        (* shardE: [std::env::VarError] is the generated
+           [__SlaVarError] enum (NotPresent /
+           NotUnicode(OsString)), injected by Sla_async. *)
+        Enum_ty "__SlaVarError"
+      else if
+        st.rattle_compat
+        && ((path = [ "std"; "path"; "PathBuf" ]
+             || path = [ "path"; "PathBuf" ]
+             || path = [ "PathBuf" ])
+            && not (Hashtbl.mem st.struct_names "PathBuf"))
+      then
+        (* shardE: [PathBuf] is the generated byte-string
+           [__SlaPathBuf] struct (env::current_exe /
+           current_dir / temp_dir / home_dir results). *)
+        Struct_ty "__SlaPathBuf"
+      else if
+        st.rattle_compat
+        && ((path = [ "std"; "ffi"; "OsString" ]
+             || path = [ "ffi"; "OsString" ]
+             || path = [ "OsString" ])
+            && not (Hashtbl.mem st.struct_names "OsString"))
+      then
+        (* shardE: [OsString] is the generated byte-string
+           [__SlaOsString] struct (VarError::NotUnicode
+           payload, env::var_os result). *)
+        Struct_ty "__SlaOsString"
       else if name = "ManuallyDrop"
          && not (Hashtbl.mem st.struct_names name)
          && not (Hashtbl.mem st.enum_names name)
@@ -1088,13 +1402,20 @@ and parse_ty_primary ?(sugar_ok = true) st =
       end else if
         st.rattle_compat && List.length path > 1
         && (name = "Rc" || name = "Arc" || name = "Weak"
-            || name = "Box" || name = "RefCell" || name = "Cell")
+            || name = "Box" || name = "RefCell" || name = "Cell"
+            || name = "Mutex")
         && not (Hashtbl.mem st.struct_names name)
       then begin
         (* slabob r7 merge: qualified builtin handle types
            ([std::rc::Rc<T>], [std::sync::Arc<T>], bob
            lang.rt) read as the same builtin as the bare
-           spelling; the path head is not a module type. *)
+           spelling; the path head is not a module type.
+           rt2sa shardI: [std::sync::Mutex<T>] likewise (the
+           sqrequest Channel field is
+           [Arc<std::sync::Mutex<ChannelInner>>]); without
+           this it read as an undeclared generic struct and
+           neither the async-surface scan nor the Mutex
+           rewrite ever saw it. *)
         expect_sym st Sla_lexer.Less_than
           ("'<' after " ^ name);
         let elem = parse_ty ~sugar_ok st in
@@ -1104,6 +1425,7 @@ and parse_ty_primary ?(sugar_ok = true) st =
         | "Arc" -> Rc_ty (Arc, elem)
         | "Weak" -> Rc_ty (Weak, elem)
         | "Box" -> Box_ty elem
+        | "Mutex" -> Generic_ty ("Mutex", [ elem ])
         | _ -> Refcell_ty elem
       end else if name = "Vec" || name = "VecDeque"
                   || (name = "GrowVec"
@@ -1381,9 +1703,15 @@ and parse_ty_args ?(sugar_ok = true) st =
   in
   let rec rest acc =
     if accept_sym st Sla_lexer.Comma then
-      match one () with
-      | Some ty -> rest (ty :: acc)
-      | None -> List.rev acc
+      (* trailing comma: [Foo<T, U,>] (rt2sa shardI) *)
+      match kind st with
+      | Sla_lexer.Symbol
+          (Sla_lexer.Greater_than | Sla_lexer.Greater_greater) ->
+          List.rev acc
+      | _ -> (
+          match one () with
+          | Some ty -> rest (ty :: acc)
+          | None -> List.rev acc)
     else List.rev acc
   in
   match one () with
@@ -1536,7 +1864,12 @@ let parse_using_path st =
    directly, so heterogeneous literals work) and then one
    let per leaf over the [tmp[i]] index form, which reads
    pair/arr struct fields and fixed-array elements alike. *)
-type binder = BName of string * bool | BTuple of binder list
+type binder =
+  | BName of string * bool
+  | BTuple of binder list
+  | BCtor of string * binder
+    (* clusters (merged bob-next): [Some(x)]/[Ok(x)]
+       element binder in a tuple let-else (kernel arrange) *)
 
 let rec parse_binder st =
   (* slabob R6: ref-pattern binder ([for &(x, y) in p],
@@ -1596,6 +1929,15 @@ let rec parse_binder st =
             loop (b :: acc)
       in
       loop []
+  | Sla_lexer.Ident (("Some" | "Ok" | "Err") as ctor)
+    when st.toks.(min (st.pos + 1) (Array.length st.toks - 1))
+           .Sla_lexer.kind
+         = Sla_lexer.Symbol Sla_lexer.L_paren ->
+      advance st;
+      expect_sym st Sla_lexer.L_paren "'(' in ctor binder";
+      let inner = parse_binder st in
+      expect_sym st Sla_lexer.R_paren "')' in ctor binder";
+      BCtor (ctor, inner)
   | _ ->
       let is_mut = accept_kw st "mut" in
       let name =
@@ -1617,6 +1959,10 @@ let destructure_stmts sp ~immutable binder value =
               (if imm then Let_const (name, None, value)
                else Let (name, None, value));
             sspan = sp } ]
+    | BCtor (_, inner) ->
+        go inner
+          { edesc = Method_call (value, "unwrap", []);
+            espan = sp }
     | BTuple binders -> (
         match value.edesc with
         | Array_lit elems when List.length elems = List.length binders ->
@@ -1730,10 +2076,32 @@ let desugar_vec_stmt (e : expr) : stmt list option =
           stmt
             (Expr_stmt
                (method_call recv "truncate" [ ident nname ])) ])
-  | Method_call (recv, ("sort" | "sort_unstable"), [])
-    when (match recv.edesc with
+  | Method_call (recv, sort_mname, args)
+    when List.mem sort_mname
+           [ "sort"; "sort_unstable"; "sort_by";
+             "sort_unstable_by"; "sort_by_key" ]
+         && (match args with
+          | [] -> true
+          | [ { edesc = Closure _; _ } ] -> true
+          | _ -> false)
+         && (match recv.edesc with
           | Ident _ | Field _ | Index _ -> true
+          | Method_call
+              (inner, ("make_contiguous" | "as_mut_slice"), []) ->
+              (* shardN: [q.make_contiguous().sort()] sorts
+                 the deque itself (the carrier is already
+                 contiguous, the view is the whole deque). *)
+              (match inner.edesc with
+               | Ident _ | Field _ | Index _ -> true
+               | _ -> false)
           | _ -> false) ->
+      let recv =
+        match recv.edesc with
+        | Method_call
+            (inner, ("make_contiguous" | "as_mut_slice"), []) ->
+            inner
+        | _ -> recv
+      in
       let iname = uniq "sort_i" in
       let jname = uniq "sort_j" in
       let tname = uniq "sort_t" in
@@ -1743,8 +2111,44 @@ let desugar_vec_stmt (e : expr) : stmt list option =
             Index (recv, bin Sub (ident jname) (int 1));
           espan = sp }
       in
+      (* shardN: [sort_by]/[sort_by_key] bind the closure
+         once; the swap condition is [cmp(&prev, &cur) ==
+         Ordering::Greater] (the i64 tag) resp.
+         [key(&prev) > key(&cur)].  Insertion sort is
+         stable, so [sort_by] stability holds. *)
+      let cmpname = uniq "sort_cmp" in
+      let cmp_stmts, swap_cond =
+        match args with
+        | [ closure ] ->
+            let call1 a =
+              { edesc =
+                  Call
+                    ( cmpname,
+                      [ { edesc = Ref a; espan = sp } ] );
+                espan = sp }
+            in
+            let cond =
+              if sort_mname = "sort_by_key" then
+                bin Gt (call1 idx_prev) (call1 (idx jname))
+              else
+                bin Eq
+                  { edesc =
+                      Call
+                        ( cmpname,
+                          [ { edesc = Ref idx_prev; espan = sp };
+                            { edesc = Ref (idx jname);
+                              espan = sp } ] );
+                    espan = sp }
+                  { edesc =
+                      Int_lit ("1", Some Sa_types.I64);
+                    espan = sp }
+            in
+            ([ stmt (Let (cmpname, None, closure)) ], cond)
+        | _ -> ([], bin Gt idx_prev (idx jname))
+      in
       Some
-        [ stmt (Let (iname, None, int 1));
+        (cmp_stmts
+         @ [ stmt (Let (iname, None, int 1));
           stmt
             (While
                ( bin Lt (ident iname) (method_call recv "len" []),
@@ -1754,7 +2158,7 @@ let desugar_vec_stmt (e : expr) : stmt list option =
                          (While
                             ( bin And
                                 (bin Gt (ident jname) (int 0))
-                                (bin Gt idx_prev (idx jname)),
+                                swap_cond,
                               { stmts =
                                   [ stmt (Let (tname, None, idx_prev));
                                     stmt
@@ -1772,7 +2176,7 @@ let desugar_vec_stmt (e : expr) : stmt list option =
                        stmt
                          (Place_assign (ident iname, Some Add, int 1))
                      ];
-                   tail = None } )) ]
+                   tail = None } )) ])
   | Method_call (recv, "extend_from_slice", [ arg ])
     when (match recv.edesc with
           | Ident _ | Field _ | Index _ -> true
@@ -1915,7 +2319,34 @@ and parse_nullish st =
     | Sla_lexer.Symbol Sla_lexer.Range when not st.no_range_expr ->
         let sp = span st in
         advance st;
-        let hi = parse_binary st 0 in
+        (* shardN: full range [..] ([q.drain(..)]) and
+           inclusive prefix [..=hi] ([q.drain(..=0)]) join
+           the prefix form [..hi]. *)
+        let inclusive =
+          match kind st with
+          | Sla_lexer.Symbol Sla_lexer.Equal ->
+              if not st.rattle_compat then
+                unsupported st "inclusive ranges (..=)";
+              advance st; true
+          | _ -> false
+        in
+        let hi =
+          match kind st with
+          | Sla_lexer.Symbol
+              (Sla_lexer.R_paren | Sla_lexer.R_bracket
+              | Sla_lexer.Comma | Sla_lexer.Semicolon
+              | Sla_lexer.R_brace) ->
+              { edesc = Call ("__sla_range_end", []); espan = sp }
+          | _ -> parse_binary st 0
+        in
+        let hi =
+          if inclusive then
+            { edesc =
+                Binary (Add, hi,
+                        { edesc = Int_lit ("1", None); espan = sp });
+              espan = sp }
+          else hi
+        in
         { edesc =
             Call
               ( "__sla_range",
@@ -2553,7 +2984,7 @@ and parse_field_inits st ~allow_update =
         expect_sym st Sla_lexer.R_brace "'}' after struct update"
     | _ ->
         let fspan = span st in
-        let name = expect_ident st "a field name" in
+        let name = expect_name st "a field name" in
         (* slabob P0-H: field shorthand [P { x, y }] is
            [P { x: x, y: y }] (Rattle/Rust). *)
         let value =
@@ -2624,22 +3055,281 @@ and parse_closure_params st =
   in
   loop [] []
 
+(* shardN: [loop { ... break v; }] as a value (sqrequest:
+   [let one_at = loop { break Some(i) / break None }],
+   [let (status, text) = loop { break (status, text) }],
+   the Condvar-queue [let chunk = { loop { break
+   Some(chunk) } }]).  Desugars to a synthetic result
+   binding assigned by [break v] and read as the block
+   tail.  The binding is the deferred-let placeholder
+   ([__sla_uninit], like [let x;]): mono types it from the
+   [break v] assignments and zero-initialises at that type,
+   so Option/tuple/String/Vec results work -- the old
+   [= 0] initialiser pinned it to i32 and every aggregate
+   [break v] rejected.  A plain [break] mixed with
+   [break v] in one loop is a loud error (Rust type
+   mismatch); a loop with only plain breaks keeps the
+   i64 zero placeholder as its (unit) value.  Returns the
+   expression and whether any [break v] targeted it, so a
+   statement-position loop can reject a discarded value
+   like Rattle ([loop { break 5; }] is [expected ()]).
+   [label] is the ['outer] of ['outer: loop { .. }]:
+   [break 'outer v] from an inner loop assigns this
+   binding and sets the break flag the checks after each
+   inner loop test (the demo-98 labeled-loop shape). *)
+and parse_loop_expr st sp label =
+  advance st;
+  let vname =
+    Printf.sprintf "__sla_loop_val_%d" sp.Sla_error.start
+  in
+  let saw_value = ref false in
+  let saw_plain = ref false in
+  let entry = (Some vname, saw_value, saw_plain) in
+  let bflag =
+    Printf.sprintf "__sla_lbl_break_%d" sp.Sla_error.start
+  in
+  let cflag =
+    Printf.sprintf "__sla_lbl_cont_%d" sp.Sla_error.start
+  in
+  st.loop_val_stack <- entry :: st.loop_val_stack;
+  st.loop_depth <- st.loop_depth + 1;
+  (match label with
+   | Some name ->
+       st.label_stack <-
+         (name, st.loop_depth, bflag, cflag, entry)
+         :: st.label_stack
+   | None -> ());
+  let body = parse_block st in
+  (match label with
+   | Some _ -> st.label_stack <- List.tl st.label_stack
+   | None -> ());
+  st.loop_depth <- st.loop_depth - 1;
+  st.loop_val_stack <- List.tl st.loop_val_stack;
+  if !saw_value && !saw_plain then
+    Sla_error.error sp
+      "loop mixes [break] and [break <value>] (the loop \
+       value type does not unify)";
+  let ident n = { edesc = Ident n; espan = sp } in
+  let int n =
+    { edesc = Int_lit (string_of_int n, None); espan = sp }
+  in
+  let body =
+    match label with
+    | None -> body
+    | Some _ ->
+        let check_stmts =
+          let if_stmt flag b =
+            { sdesc =
+                Expr_stmt
+                  { edesc =
+                      If_expr
+                        ( { edesc = Binary (Eq, ident flag, int 1);
+                            espan = sp },
+                          b, None );
+                    espan = sp };
+              sspan = sp }
+          in
+          [ if_stmt cflag
+              { stmts =
+                  [ { sdesc =
+                        Place_assign (ident cflag, None, int 0);
+                      sspan = sp };
+                    { sdesc = Continue; sspan = sp } ];
+                tail = None };
+            if_stmt bflag
+              { stmts = [ { sdesc = Break; sspan = sp } ];
+                tail = None } ]
+        in
+        let rec xform_block (b : block) : block =
+          { stmts =
+              List.concat_map xform_stmt b.stmts;
+            tail =
+              (match b.tail with
+               | Some
+                   { edesc = If_expr (c, t, el); espan } ->
+                   Some
+                     { edesc =
+                         If_expr
+                           ( c, xform_block t,
+                             Option.map xform_block el );
+                       espan }
+               | other -> other) }
+        and xform_stmt (stmt : stmt) : stmt list =
+          match stmt.sdesc with
+          | While (c, b) ->
+              [ { stmt with sdesc = While (c, xform_block b) } ]
+              @ check_stmts
+          | For (v, lo, hi, b) ->
+              [ { stmt with
+                  sdesc = For (v, lo, hi, xform_block b) } ]
+              @ check_stmts
+          | For_keys (v, recv, b) ->
+              [ { stmt with
+                  sdesc = For_keys (v, recv, xform_block b) } ]
+              @ check_stmts
+          | Block_stmt b ->
+              [ { stmt with sdesc = Block_stmt (xform_block b) } ]
+          | Expr_stmt
+              { edesc = If_expr (c, t, el); espan } ->
+              [ { stmt with
+                  sdesc =
+                    Expr_stmt
+                      { edesc =
+                          If_expr
+                            ( c, xform_block t,
+                              Option.map xform_block el );
+                        espan } } ]
+          | _ -> [ stmt ]
+        in
+        xform_block body
+  in
+  let flag_lets =
+    match label with
+    | None -> []
+    | Some _ ->
+        [ { sdesc = Let (bflag, None, int 0); sspan = sp };
+          { sdesc = Let (cflag, None, int 0); sspan = sp } ]
+  in
+  ( { edesc =
+        If_expr
+          ( { edesc = Bool_lit true; espan = sp },
+            { stmts =
+                flag_lets
+                @ [ { sdesc =
+                        Let
+                          ( vname, None,
+                            if !saw_value then
+                              { edesc =
+                                  Call ("__sla_uninit", []);
+                                espan = sp }
+                            else int 0 );
+                      sspan = sp };
+                    { sdesc =
+                        While
+                          ( { edesc = Bool_lit true; espan = sp },
+                            body );
+                      sspan = sp } ];
+              tail = Some (ident vname) },
+            None );
+      espan = sp },
+    !saw_value )
+
+(* shardN: a [break]/[continue] statement or match-arm
+   body ([break], [break v], [break 'label],
+   [break 'label v], [continue], [continue 'label]).
+   The current token is the keyword; [arm] selects the
+   match-arm terminator (optional [;], then [,]/[}])
+   instead of the statement one ([;] or block [}]).
+   A labeled break/continue to an outer loop sets its
+   flag and breaks the innermost loop (the labeled loop
+   checks the flag after each inner loop); a value
+   assigns the target loop's result binding and marks
+   its saw-flags (see [parse_loop_expr]). *)
+and parse_break_stmts st sp is_break ~arm =
+  advance st;
+  let label =
+    match kind st with
+    | Sla_lexer.Ident name
+      when st.rattle_compat && is_lifetime_name name ->
+        advance st; Some name
+    | _ -> None
+  in
+  let at_end =
+    match kind st with
+    | Sla_lexer.Symbol
+        (Sla_lexer.Semicolon | Sla_lexer.R_brace) -> true
+    | Sla_lexer.Symbol Sla_lexer.Comma when arm -> true
+    | _ -> false
+  in
+  let value =
+    if at_end then None
+    else if not is_break then
+      err st "continue cannot take a value"
+    else if st.rattle_compat then Some (parse_expr st)
+    else None
+  in
+  if arm then ignore (accept_sym st Sla_lexer.Semicolon)
+  else if kind st <> Sla_lexer.Symbol Sla_lexer.R_brace then
+    expect_sym st Sla_lexer.Semicolon
+      (if is_break then "';' after break"
+       else "';' after continue");
+  let assign name v =
+    { sdesc =
+        Place_assign ({ edesc = Ident name; espan = sp }, None, v);
+      sspan = sp }
+  in
+  let int1 = { edesc = Int_lit ("1", None); espan = sp } in
+  let brk = { sdesc = Break; sspan = sp } in
+  let cont = { sdesc = Continue; sspan = sp } in
+  (* Resolve the target loop: its value entry, and the
+     flag to set when it is not the innermost loop. *)
+  let target =
+    match label with
+    | Some name -> (
+        match
+          List.find_opt (fun (n, _, _, _, _) -> n = name)
+            st.label_stack
+        with
+        | Some (_, depth, bflag, cflag, entry) ->
+            Some
+              ( entry,
+                if depth = st.loop_depth then None
+                else Some (if is_break then bflag else cflag) )
+        | None ->
+            err st (Printf.sprintf "unknown loop label %s" name))
+    | None -> (
+        match st.loop_val_stack with
+        | entry :: _ -> Some (entry, None)
+        | [] -> None)
+  in
+  let base =
+    match target with
+    | Some (_, Some flag) -> [ assign flag int1; brk ]
+    | _ -> [ if is_break then brk else cont ]
+  in
+  match (is_break, value, target) with
+  | true, Some v, Some ((Some vname, saw_value, _), _) ->
+      saw_value := true;
+      assign vname v :: base
+  | true, Some _, _ ->
+      err st
+        "break with a value outside a value loop (only \
+         [loop] takes a break value, not while/for)"
+  | true, None, Some ((_, _, saw_plain), _) ->
+      saw_plain := true;
+      base
+  | _ -> base
+
+(* shardN: push a break-value barrier around [f] (a
+   while/for/closure body): a [break v] inside must not
+   assign an enclosing [loop]'s result binding. *)
+and with_break_barrier : type a. state -> (unit -> a) -> a =
+ fun st f ->
+  st.loop_val_stack <-
+    (None, ref false, ref false) :: st.loop_val_stack;
+  let r = f () in
+  st.loop_val_stack <- List.tl st.loop_val_stack;
+  r
+
 (* A closure body is an expression (unit 12), as in the
    referee parser; block bodies do not parse there and are
    rejected loudly here. *)
 and parse_closure_body st =
-  match kind st with
-  | Sla_lexer.Symbol Sla_lexer.L_brace ->
-      (* slabob P0-H: closure block body [|x| { ... }] is the
-         block value, via the [if true { ... }] shape (no
-         unsafe scope is granted). *)
-      let sp = span st in
-      let b = parse_block st in
-      { edesc =
-          If_expr
-            ({ edesc = Bool_lit true; espan = sp }, b, None);
-        espan = sp }
-  | _ -> parse_expr st
+  (* shardN: a [break] inside a closure belongs to a loop
+     inside the closure, never to an enclosing [loop]. *)
+  with_break_barrier st (fun () ->
+      match kind st with
+      | Sla_lexer.Symbol Sla_lexer.L_brace ->
+          (* slabob P0-H: closure block body [|x| { ... }] is the
+             block value, via the [if true { ... }] shape (no
+             unsafe scope is granted). *)
+          let sp = span st in
+          let b = parse_block st in
+          { edesc =
+              If_expr
+                ({ edesc = Bool_lit true; espan = sp }, b, None);
+            espan = sp }
+      | _ -> parse_expr st)
 
 and parse_primary st =
   let sp = span st in
@@ -2683,37 +3373,24 @@ and parse_primary st =
          && st.toks.(min (st.pos + 1) (Array.length st.toks - 1))
               .Sla_lexer.kind
             = Sla_lexer.Symbol Sla_lexer.L_brace ->
-      (* demo-98: [loop { ... break v; }] as a value:
-         desugars to a synthetic result binding assigned by
-         [break v] (see the break statement), read as the
-         block tail. *)
+      (* demo-98/shardN: [loop { ... break v; }] as a value
+         (see [parse_loop_expr]). *)
+      fst (parse_loop_expr st sp None)
+  | Sla_lexer.Ident name
+    when st.rattle_compat && is_lifetime_name name
+         && (let tok i =
+               st.toks.(
+                 min (st.pos + i) (Array.length st.toks - 1))
+                 .Sla_lexer.kind
+             in
+             tok 1 = Sla_lexer.Symbol Sla_lexer.Colon
+             && tok 2 = Sla_lexer.Ident "loop"
+             && tok 3 = Sla_lexer.Symbol Sla_lexer.L_brace) ->
+      (* shardN: labeled value loop in expression position
+         ([let y = 'outer: loop { break 'outer 7; }]). *)
       advance st;
-      let vname =
-        Printf.sprintf "__sla_loop_val_%d" sp.Sla_error.start
-      in
-      st.loop_val_stack <- vname :: st.loop_val_stack;
-      st.loop_depth <- st.loop_depth + 1;
-      let body = parse_block st in
-      st.loop_depth <- st.loop_depth - 1;
-      st.loop_val_stack <- List.tl st.loop_val_stack;
-      let ident n = { edesc = Ident n; espan = sp } in
-      { edesc =
-          If_expr
-            ( { edesc = Bool_lit true; espan = sp },
-              { stmts =
-                  [ { sdesc =
-                        Let (vname, None,
-                             { edesc = Int_lit ("0", None);
-                               espan = sp });
-                      sspan = sp };
-                    { sdesc =
-                        While
-                          ({ edesc = Bool_lit true; espan = sp },
-                           body);
-                      sspan = sp } ];
-                tail = Some (ident vname) },
-              None );
-        espan = sp }
+      advance st;
+      fst (parse_loop_expr st sp (Some name))
   | Sla_lexer.Ident "true" -> advance st; { edesc = Bool_lit true; espan = sp }
   | Sla_lexer.Ident "false" -> advance st; { edesc = Bool_lit false; espan = sp }
   | Sla_lexer.Ident name ->
@@ -2818,6 +3495,32 @@ and parse_primary st =
            let args = parse_args st in
            expect_sym st Sla_lexer.R_paren "')'";
            { edesc = Generic_call (name, targs, args); espan = sp }
+       | Sla_lexer.Symbol Sla_lexer.Double_colon
+         when List.mem name [ "None"; "Some"; "Ok"; "Err" ]
+              && (match
+                    st.toks.(
+                      min (st.pos + 2) (Array.length st.toks - 1))
+                      .Sla_lexer.kind
+                  with
+                  | Sla_lexer.Symbol Sla_lexer.Less_than -> true
+                  | _ -> false) ->
+           (* shardL: ctor turbofish ([None::<String>] in
+              [Mutex::new(None::<String>)], sqrequest): the
+              type argument rides a Generic_call so the async
+              transform can classify the Option/Result. *)
+           advance st;
+           advance st;
+           advance st;
+           let targs = parse_ty_args st in
+           expect_gt st "ctor turbofish type arguments";
+           let args =
+             if accept_sym st Sla_lexer.L_paren then begin
+               let args = parse_args st in
+               expect_sym st Sla_lexer.R_paren "')'";
+               args
+             end else []
+           in
+           { edesc = Generic_call (name, targs, args); espan = sp }
        | Sla_lexer.Symbol Sla_lexer.Double_colon ->
            (* [E::V] enum literal or [T::m(...)] associated call *)
            advance st;
@@ -2846,7 +3549,13 @@ and parse_primary st =
                name ^ "<" ^ String.concat ";" encoded ^ ">"
              end else name
            in
-           let member = expect_ident st "a variant or associated function name" in
+           (* shardE: the member after [::] may be an SLA
+              keyword ([std::env::var], [env::var]): the
+              position is unambiguous, so read it as a name
+              (P0-H precedent).  Without this the path walk
+              below stopped at [::var] and the turbofish arm
+              reported "expected '<' after '::'". *)
+           let member = expect_name st "a variant or associated function name" in
            if Hashtbl.mem st.enum_names name then begin
              let vkind : [ `Unit | `Struct | `Tuple | `Unknown ] =
                match
@@ -2895,7 +3604,11 @@ and parse_primary st =
                        .Sla_lexer.kind
                    in
                    (match peek1 with
-                    | Sla_lexer.Ident seg ->
+                    (* shardE: a path segment may be an SLA
+                       keyword ([std::env::var] -- [var] lexes
+                       as a keyword, so an Ident-only peek left
+                       [::var] for the turbofish arm). *)
+                    | Sla_lexer.Ident seg | Sla_lexer.Keyword seg ->
                         advance st;
                         advance st;
                         qualifier := !qualifier ^ "::" ^ !member;
@@ -2993,7 +3706,7 @@ and parse_primary st =
                   in
                   { edesc =
                       Closure
-                        ( [ { cpname = param; cpty = None } ],
+                        ( [ { cpname = param; cpty = None } ], None,
                           { edesc =
                               Assoc_call
                                 ( !qualifier, member,
@@ -3189,7 +3902,7 @@ and parse_primary st =
            let arg = { edesc = Ident param; espan = sp } in
            { edesc =
                Closure
-                 ( [ { cpname = param; cpty = None } ],
+                 ( [ { cpname = param; cpty = None } ], None,
                    { edesc =
                        (match name with
                         | "Some" -> Some_ctor arg
@@ -3256,10 +3969,18 @@ and parse_primary st =
                 expect_sym st Sla_lexer.R_bracket "']' after array literal";
                 { edesc = Array_lit elems; espan = sp }))
   | Sla_lexer.Symbol Sla_lexer.Pipe_pipe ->
-      (* [|| body]: zero-parameter closure (unit 12). *)
+      (* [|| body]: zero-parameter closure (unit 12).
+         shardM2: [(|| -> Result<T, E> { .. })()] carries a
+         return annotation after [||] (sqrequest census: 7
+         sites, all immediately called); record it like the
+         parameterised form below. *)
       advance st;
+      let ret =
+        if accept_sym st Sla_lexer.Arrow then Some (parse_ty st)
+        else None
+      in
       let body = parse_closure_body st in
-      { edesc = Closure ([], body); espan = sp }
+      { edesc = Closure ([], ret, body); espan = sp }
   | Sla_lexer.Symbol Sla_lexer.Pipe ->
       (* [|params| body] closure literal (unit 12).  In
          primary position a leading [|] can only start a
@@ -3268,11 +3989,14 @@ and parse_primary st =
       advance st;
       let (params, pre_stmts) = parse_closure_params st in
       expect_sym st Sla_lexer.Pipe "'|' after closure parameters";
-      (* slabob R6: closure return annotation
-         ([|i: usize| -> bool { ... }], csg.rt) is recorded
-         nowhere; the body type is inferred as before. *)
-      if accept_sym st Sla_lexer.Arrow then
-        ignore (parse_ty st);
+      (* Closure return annotation ([|i: usize| -> bool
+         { ... }]): recorded on the AST (shardM2; slabob R6
+         parsed and dropped it, which lost the [None]/[Err]
+         payload and [?] target types). *)
+      let ret =
+        if accept_sym st Sla_lexer.Arrow then Some (parse_ty st)
+        else None
+      in
       let body = parse_closure_body st in
       let body =
         match pre_stmts with
@@ -3285,7 +4009,7 @@ and parse_primary st =
                     None );
               espan = sp }
       in
-      { edesc = Closure (params, body); espan = sp }
+      { edesc = Closure (params, ret, body); espan = sp }
   | Sla_lexer.Keyword "go" when st.rattle_compat ->
       (* slabob R6: in Rattle source [go] is an ordinary
          name (render.rt binder), not a goroutine spawn. *)
@@ -3445,7 +4169,10 @@ and desugar_get_match sp scrut arms =
     Some (binder, some_body), Some none_body
     when (match recv.edesc with
           | Ident _ | Field _ | Index _ | Deref _ -> true
-          | _ -> false) ->
+          | _ -> false)
+         && (match idx.edesc with
+             | Ref _ | Ref_mut _ | String_lit _ -> false
+             | _ -> true) ->
       let iname = Printf.sprintf "__sla_get_idx%d" sp.Sla_error.start in
       let ident name = { edesc = Ident name; espan = sp } in
       let len_expr =
@@ -3751,13 +4478,53 @@ and parse_ext_pat_atom st =
              advance st;
              let segs = ref [ name ] in
              while accept_sym st Sla_lexer.Double_colon do
-               segs := expect_ident st "a variant name" :: !segs
+               segs := expect_name st "a variant name" :: !segs
              done;
              let segs = List.rev !segs in
              let (ename, variant) =
                match List.rev segs with
                | v :: rest ->
-                   (String.concat "::" (List.rev rest), v)
+                   let ename =
+                     String.concat "::" (List.rev rest)
+                   in
+                   (* shardE: modelled-std enum patterns with
+                      a payload ([std::env::VarError::
+                      NotUnicode(s)]) read as the generated
+                      enum, exactly as the no-payload path in
+                      [parse_pattern] already did for
+                      [std::io::ErrorKind::InvalidData];
+                      without this the payload binder was
+                      never bound. *)
+                   ( (if
+                        st.rattle_compat
+                        && (ename = "std::io::ErrorKind"
+                            || ename = "io::ErrorKind")
+                      then "__SlaIoErrorKind"
+                      else if
+                        st.rattle_compat
+                        && (ename = "std::env::VarError"
+                            || ename = "env::VarError")
+                      then "__SlaVarError"
+                      else if
+                        st.rattle_compat
+                        && (ename = "std::net::Shutdown"
+                            || ename = "net::Shutdown"
+                            || ename = "Shutdown")
+                      then "__SlaNetShutdown"
+                      else if
+                        st.rattle_compat
+                        && (ename = "std::net::IpAddr"
+                            || ename = "net::IpAddr"
+                            || ename = "IpAddr")
+                      then "__Rt2saIpAddr"
+                      else if
+                        st.rattle_compat
+                        && (ename = "std::io::SeekFrom"
+                            || ename = "io::SeekFrom"
+                            || ename = "SeekFrom")
+                      then "__SlaIoSeekFrom"
+                      else ename),
+                     v )
                | [] -> assert false
              in
              let finish inners =
@@ -3813,7 +4580,7 @@ and parse_ext_pat_atom st =
                           every field)"
                    | _ ->
                        let _field =
-                         expect_ident st "a variant field name"
+                         expect_name st "a variant field name"
                        in
                        let p =
                          if accept_sym st Sla_lexer.Colon then
@@ -3840,7 +4607,14 @@ and parse_ext_pat_atom st =
              maybe_range (lit_expr ())
            else if
              String.length name > 0
-             && name.[0] >= 'A' && name.[0] <= 'Z'
+             && ((name.[0] >= 'A' && name.[0] <= 'Z')
+                 || (st.rattle_compat
+                     && (try
+                           ignore
+                             (Sla_const_eval.eval_const_name
+                                st.const_env ~home:[] (span st) name);
+                           true
+                         with Sla_const_eval.Not_const _ -> false)))
            then
              (* uppercase: const pattern (JOIN, OP_EQ..=OP_GE);
                 a bare unit variant name also lands here and
@@ -3910,6 +4684,18 @@ and desugar_ext_match sp scrut arms fallback =
     { pat with pdesc }
   in
   let match_bool value pat =
+    (* pipe20 root fix: a pattern test binds nothing.  Keeping
+       the payload binders here made the arm-end binder release
+       free borrowed interiors (a [String] payload buffer, a
+       [Box] block) of a scrutinee the match only borrows --
+       bob [reads] over [&Expr] freed the next statement's AST
+       before CSG churn reused it.  Extraction is
+       [extract_expr]/[bind_stmts_of]'s job, once, on the
+       taken edge. *)
+    let pat =
+      pat_with_binders pat
+        (List.map (fun _ -> "_") (pat_binders pat))
+    in
     { edesc =
         Match_expr
           ( value,
@@ -4423,7 +5209,7 @@ and desugar_ext_match sp scrut arms fallback =
                       List.fold_left
                         (fun acc (_, v) -> go_e acc v)
                         acc fields
-                  | Closure (_, body) -> go_e acc body
+                  | Closure (_, _cret, body) -> go_e acc body
                   | Apply (f, args) ->
                       List.fold_left go_e (go_e acc f) args
                   | _ -> acc
@@ -4534,14 +5320,41 @@ and tuple_assign_stmts sp targets value =
     match e.edesc with
     | Ident n -> n :: acc
     | Field (b, _) | Deref b | Ref b | Ref_mut b | Borrow b
-    | Unary (_, b) | Cast (b, _) | Try b ->
+    | Unary (_, b) | Cast (b, _) | Try b | Await b
+    (* cl2-21: [Some]/[Ok]/[Err] payloads read their
+       idents like any other subexpression; without this
+       [(g.1, g.2) = (i, Err(e))] fell to the evaluate-once
+       temporary, whose heterogeneous tuple type cannot
+       name the [Err] ok type. *)
+    | Some_ctor b | Ok_ctor b | Err_ctor b
+    | Array_repeat (b, _) ->
         idents_of b acc
-    | Index (a, b) | Binary (_, a, b) ->
+    | Index (a, b) | Binary (_, a, b) | Opt_chain (a, _, b) ->
         idents_of a (idents_of b acc)
-    | Call (_, args) | Method_call (_, _, args)
-    | Assoc_call (_, _, args) | Array_lit args ->
+    | Call (_, args) | Assoc_call (_, _, args)
+    | Array_lit args ->
         List.fold_left (fun acc a -> idents_of a acc) acc args
-    | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ -> acc
+    | Method_call (recv, _, args) ->
+        List.fold_left (fun acc a -> idents_of a acc)
+          (idents_of recv acc) args
+    | Struct_lit (_, fields, update)
+    | Generic_struct_lit (_, _, fields, update) ->
+        let acc =
+          List.fold_left
+            (fun acc (_, a) -> idents_of a acc)
+            acc fields
+        in
+        (match update with
+         | Some a -> idents_of a acc
+         | None -> acc)
+    | Enum_lit (_, _, fields)
+    | Generic_enum_lit (_, _, _, fields) ->
+        List.fold_left
+          (fun acc (_, a) -> idents_of a acc)
+          acc fields
+    | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _
+    | None_ctor ->
+        acc
     | _ -> "\x00unknown" :: acc
   in
   let rec go targets value =
@@ -4733,7 +5546,7 @@ and parse_pattern st =
               whole-program module resolver. *)
            let segs = ref [ name ] in
            while accept_sym st Sla_lexer.Double_colon do
-             segs := expect_ident st "a variant name" :: !segs
+             segs := expect_name st "a variant name" :: !segs
            done;
            let segs = List.rev !segs in
            let (name, variant) =
@@ -4748,6 +5561,35 @@ and parse_pattern st =
                       && (ename = "std::io::ErrorKind"
                           || ename = "io::ErrorKind")
                     then "__SlaIoErrorKind"
+                    else if
+                      st.rattle_compat
+                      && (ename = "std::env::VarError"
+                          || ename = "env::VarError")
+                    then
+                      (* shardE: [std::env::VarError::NotPresent]
+                         pattern is the generated enum. *)
+                      "__SlaVarError"
+                    else if
+                      st.rattle_compat
+                      && (ename = "std::net::Shutdown"
+                          || ename = "net::Shutdown"
+                          || ename = "Shutdown")
+                    then
+                      (* shardJ: [std::net::Shutdown::Both]
+                         pattern is the generated enum. *)
+                      "__SlaNetShutdown"
+                    else if
+                      st.rattle_compat
+                      && (ename = "std::net::IpAddr"
+                          || ename = "net::IpAddr"
+                          || ename = "IpAddr")
+                    then "__Rt2saIpAddr"
+                    else if
+                      st.rattle_compat
+                      && (ename = "std::io::SeekFrom"
+                          || ename = "io::SeekFrom"
+                          || ename = "SeekFrom")
+                    then "__SlaIoSeekFrom"
                     else ename),
                    v )
              | [] -> assert false
@@ -4881,12 +5723,13 @@ and parse_match st =
               { stmts = [ { sdesc = Return value; sspan = sp } ];
                 tail = None }
           | Sla_lexer.Keyword ("break" | "continue") ->
+              (* shardN: diverging arm with a value/label
+                 ([1 => break 10,], [None => break 'outer v,]
+                 inside a value loop; sqrequest's plain
+                 [None => break,] keeps its shape). *)
               let sp = span st in
               let is_break = kind st = Sla_lexer.Keyword "break" in
-              advance st;
-              { stmts =
-                  [ { sdesc = (if is_break then Break else Continue);
-                      sspan = sp } ];
+              { stmts = parse_break_stmts st sp is_break ~arm:true;
                 tail = None }
           | _ ->
               (* slabob P0-B: Rust-style expression arm
@@ -5173,6 +6016,210 @@ and parse_block st =
                { sdesc = Expr_stmt match_expr; sspan = sp }
                :: saved_stmts;
              tail := None)
+    | Sla_lexer.Keyword "fn" when st.rattle_compat ->
+        (* rt2sa B1 follow-on: a nested [fn] item in a block
+           (bob real.rt by_call transcriber expands to a method
+           whose body holds [#[inline(never)] fn far(...)];
+           the translator hoists source-level nested fns but
+           cannot reach inside a macro transcriber).  A nested
+           fn captures nothing in Rattle/Rust, so it desugars
+           to an immutable let-bound closure with the same
+           typed parameters and block body.  Shapes the
+           desugar cannot preserve reject loudly: generics,
+           pattern/self parameters, contract clauses, and a
+           body containing [return]/[break]/[continue] or a
+           recursive call (token scan of the body; a nested
+           item inside the body with those tokens also
+           rejects, which is loud rather than wrong).  Use
+           before the definition point is not modelled (the
+           binding scopes from here, like [let]). *)
+        let sp = span st in
+        advance st;
+        let name = expect_name st "a nested function name" in
+        if kind st = Sla_lexer.Symbol Sla_lexer.Less_than then
+          err st
+            (Printf.sprintf
+               "generic nested fn '%s' is not in the slabob subset"
+               name);
+        expect_sym st Sla_lexer.L_paren
+          "'(' after nested fn name";
+        let rec params acc =
+          match kind st with
+          | Sla_lexer.Symbol Sla_lexer.R_paren ->
+              advance st; List.rev acc
+          | _ ->
+              ignore (accept_kw st "mut");
+              let pspan = span st in
+              let cpname =
+                expect_ident st "a nested fn parameter name"
+              in
+              expect_sym st Sla_lexer.Colon
+                "':' after nested fn parameter name";
+              let cpty = Some (parse_ty st) in
+              let acc = ({ cpname; cpty }, pspan) :: acc in
+              if accept_sym st Sla_lexer.Comma then params acc
+              else begin
+                expect_sym st Sla_lexer.R_paren
+                  "')' after nested fn parameters";
+                List.rev acc
+              end
+        in
+        let cparams_spans = params [] in
+        (* Macro hygiene for duplicate parameter names (bob
+           by_call!(atan2(x)) expands the transcriber
+           [fn far(x: f64, $y: f64)] to [far(x: f64, x: f64)]:
+           the definition-site [x] and the invocation-site [x]
+           are different identifiers in Rattle/Rust, and the
+           body [x.atan2(x)] reads each from its own site).
+           Expansion stamps every transcriber-literal token
+           with the invocation span [sp] and captured tokens
+           keep their own spans, so a duplicate name with
+           exactly one [sp]-stamped parameter renames that
+           parameter and its [sp]-stamped body references
+           (not field/method positions) to a fresh name.
+           Any other duplicate is a loud error, matching the
+           source-language duplicate-parameter rule. *)
+        let cparams =
+          List.map
+            (fun ((p : closure_param), pspan) ->
+               let dups =
+                 List.filter
+                   (fun ((q : closure_param), _) ->
+                      q.cpname = p.cpname)
+                   cparams_spans
+               in
+               if List.length dups <= 1 then p
+               else if
+                 pspan = sp
+                 && List.length
+                      (List.filter (fun (_, s) -> s = sp) dups)
+                    = 1
+               then begin
+                 let fresh =
+                   Printf.sprintf "__slabob_nested_%d_%s"
+                     sp.Sla_error.start p.cpname
+                 in
+                 (* rename [sp]-stamped body references: scan
+                    to the body brace, then its balanced extent *)
+                 let n = Array.length st.toks in
+                 let rec find_body i =
+                   if i >= n then n
+                   else if
+                     st.toks.(i).Sla_lexer.kind
+                     = Sla_lexer.Symbol Sla_lexer.L_brace
+                   then i
+                   else find_body (i + 1)
+                 in
+                 let b0 = find_body st.pos in
+                 let rec extent i depth =
+                   if i >= n then n
+                   else
+                     match st.toks.(i).Sla_lexer.kind with
+                     | Sla_lexer.Symbol Sla_lexer.L_brace ->
+                         extent (i + 1) (depth + 1)
+                     | Sla_lexer.Symbol Sla_lexer.R_brace ->
+                         if depth = 1 then i + 1
+                         else extent (i + 1) (depth - 1)
+                     | _ -> extent (i + 1) depth
+                 in
+                 let b1 = extent b0 0 in
+                 for i = b0 to b1 - 1 do
+                   let t = st.toks.(i) in
+                   if
+                     t.Sla_lexer.kind = Sla_lexer.Ident p.cpname
+                     && t.Sla_lexer.span = sp
+                     && (i = 0
+                         || (st.toks.(i - 1).Sla_lexer.kind
+                             <> Sla_lexer.Symbol Sla_lexer.Dot
+                             && st.toks.(i - 1).Sla_lexer.kind
+                                <> Sla_lexer.Symbol
+                                     Sla_lexer.Double_colon))
+                   then
+                     st.toks.(i) <-
+                       { t with
+                         Sla_lexer.kind = Sla_lexer.Ident fresh;
+                         lexeme = fresh }
+                 done;
+                 { p with cpname = fresh }
+               end
+               else if
+                 List.exists (fun (_, s) -> s = sp) dups
+                 && pspan <> sp
+                 && List.length
+                      (List.filter (fun (_, s) -> s = sp) dups)
+                    = 1
+               then p
+               else
+                 err st
+                   (Printf.sprintf
+                      "nested fn '%s' has duplicate parameter \
+                       '%s'"
+                      name p.cpname))
+            cparams_spans
+        in
+        let ret_ty =
+          if accept_sym st Sla_lexer.Arrow then parse_ty st
+          else Prim Sa_types.Void
+        in
+        (match kind st with
+         | Sla_lexer.Ident ("ensures" | "requires") ->
+             err st
+               (Printf.sprintf
+                  "nested fn '%s' with a contract clause is not \
+                   in the slabob subset"
+                  name)
+         | _ -> ());
+        let body_start = st.pos in
+        let body = parse_block st in
+        for i = body_start to st.pos - 1 do
+          match st.toks.(i).Sla_lexer.kind with
+          | Sla_lexer.Keyword ("return" | "break" | "continue") ->
+              err st
+                (Printf.sprintf
+                   "nested fn '%s' body contains \
+                    return/break/continue, which the closure \
+                    desugar cannot preserve"
+                   name)
+          | Sla_lexer.Ident n
+            when n = name && i + 1 < st.pos
+                 && st.toks.(i + 1).Sla_lexer.kind
+                    = Sla_lexer.Symbol Sla_lexer.L_paren
+                 && (i = body_start
+                     || (st.toks.(i - 1).Sla_lexer.kind
+                         <> Sla_lexer.Symbol Sla_lexer.Dot
+                         && st.toks.(i - 1).Sla_lexer.kind
+                            <> Sla_lexer.Symbol
+                                 Sla_lexer.Double_colon)) ->
+              err st
+                (Printf.sprintf
+                   "recursive nested fn '%s' is not in the \
+                    slabob subset"
+                   name)
+          | _ -> ()
+        done;
+        if ret_ty <> Prim Sa_types.Void && body.tail = None then
+          err st
+            (Printf.sprintf
+               "nested fn '%s' declares a return type but its \
+                body has no tail expression"
+               name);
+        let closure =
+          { edesc =
+              Closure
+                ( cparams,
+                  (if ret_ty = Prim Sa_types.Void then None
+                   else Some ret_ty),
+                  { edesc =
+                      If_expr
+                        ( { edesc = Bool_lit true; espan = sp },
+                          body, None );
+                    espan = sp } );
+            espan = sp }
+        in
+        stmts :=
+          { sdesc = Let_const (name, None, closure); sspan = sp }
+          :: !stmts;
+        loop ()
     | Sla_lexer.Keyword ("let" | "const") ->
         stmts := List.rev_append (parse_let st) !stmts; loop ()
     | Sla_lexer.Keyword "return" ->
@@ -5236,79 +6283,17 @@ and parse_block st =
         stmts := parse_select st :: !stmts; loop ()
     | Sla_lexer.Keyword "while" ->
         st.loop_depth <- st.loop_depth + 1;
-        let s = parse_while st in
+        let s = with_break_barrier st (fun () -> parse_while st) in
         st.loop_depth <- st.loop_depth - 1;
         stmts := s :: !stmts; loop ()
     | Sla_lexer.Keyword "for" ->
         st.loop_depth <- st.loop_depth + 1;
-        let s = parse_for st in
+        let s = with_break_barrier st (fun () -> parse_for st) in
         st.loop_depth <- st.loop_depth - 1;
         stmts := s :: !stmts; loop ()
     | Sla_lexer.Keyword "break" ->
         let sp = span st in
-        advance st;
-        (* demo-98: [break 'label;] / [break 'label v;] /
-           [break v;].  A label at this loop depth is a plain
-           break; a label on an outer loop sets its break
-           flag and breaks the innermost loop (the labeled
-           loop checks the flag after each inner loop). *)
-        let label =
-          match kind st with
-          | Sla_lexer.Ident name
-            when st.rattle_compat && is_lifetime_name name ->
-              advance st; Some name
-          | _ -> None
-        in
-        let value =
-          match kind st with
-          | Sla_lexer.Symbol (Sla_lexer.Semicolon | Sla_lexer.R_brace) ->
-              None
-          | _ when st.rattle_compat -> Some (parse_expr st)
-          | _ -> None
-        in
-        if kind st <> Sla_lexer.Symbol Sla_lexer.R_brace then
-          expect_sym st Sla_lexer.Semicolon "';' after break";
-        let assign name v =
-          { sdesc =
-              Place_assign
-                ({ edesc = Ident name; espan = sp }, None, v);
-            sspan = sp }
-        in
-        let int1 = { edesc = Int_lit ("1", None); espan = sp } in
-        let brk = { sdesc = Break; sspan = sp } in
-        let new_stmts =
-          match label with
-          | Some name -> (
-              match
-                List.find_opt (fun (n, _, _, _) -> n = name)
-                  st.label_stack
-              with
-              | Some (_, depth, bflag, _) ->
-                  let base =
-                    if depth = st.loop_depth then [ brk ]
-                    else [ assign bflag int1; brk ]
-                  in
-                  (match value with
-                   | Some v -> (
-                       match st.loop_val_stack with
-                       | vname :: _ -> assign vname v :: base
-                       | [] ->
-                           err st
-                             "break with a value outside a                               value loop")
-                   | None -> base)
-              | None ->
-                  err st
-                    (Printf.sprintf "unknown loop label %s" name))
-          | None -> (
-              match value with
-              | Some v -> (
-                  match st.loop_val_stack with
-                  | vname :: _ -> [ assign vname v; brk ]
-                  | [] ->
-                      err st
-                        "break with a value outside a value loop")
-              | None -> [ brk ])
-        in
+        let new_stmts = parse_break_stmts st sp true ~arm:false in
         stmts := List.rev_append new_stmts !stmts; loop ()
     | Sla_lexer.Symbol Sla_lexer.At ->
         let sp = span st in
@@ -5331,165 +6316,273 @@ and parse_block st =
          | _ -> err st "expected @handle(...) statement")
     | Sla_lexer.Keyword "continue" ->
         let sp = span st in
-        advance st;
-        (* demo-98: [continue 'label;] (see break). *)
-        let label =
-          match kind st with
-          | Sla_lexer.Ident name
-            when st.rattle_compat && is_lifetime_name name ->
-              advance st; Some name
-          | _ -> None
-        in
-        if kind st <> Sla_lexer.Symbol Sla_lexer.R_brace then
-          expect_sym st Sla_lexer.Semicolon "';' after continue";
-        let new_stmts =
-          match label with
-          | Some name -> (
-              match
-                List.find_opt (fun (n, _, _, _) -> n = name)
-                  st.label_stack
-              with
-              | Some (_, depth, _, cflag) ->
-                  if depth = st.loop_depth then
-                    [ { sdesc = Continue; sspan = sp } ]
-                  else
-                    [ { sdesc =
-                          Place_assign
-                            ( { edesc = Ident cflag; espan = sp },
-                              None,
-                              { edesc = Int_lit ("1", None);
-                                espan = sp } );
-                        sspan = sp };
-                      { sdesc = Break; sspan = sp } ]
-              | None ->
-                  err st
-                    (Printf.sprintf "unknown loop label %s" name))
-          | None -> [ { sdesc = Continue; sspan = sp } ]
-        in
+        let new_stmts = parse_break_stmts st sp false ~arm:false in
         stmts := List.rev_append new_stmts !stmts; loop ()
     | Sla_lexer.Ident name
       when st.rattle_compat && is_lifetime_name name
            && st.toks.(min (st.pos + 1) (Array.length st.toks - 1))
                 .Sla_lexer.kind
               = Sla_lexer.Symbol Sla_lexer.Colon ->
-        (* demo-98: labeled loop ['outer: for/while/loop].
-           [break]/[continue] to the label from an inner loop
-           set a flag and break the innermost loop; checks
-           inserted after each inner loop (and recursively in
-           nested blocks) continue/break this loop. *)
+        (* demo-98/shardN: labeled loop ['outer: for/while/loop].
+           A labeled [loop] goes through [parse_loop_expr] so
+           [break 'outer v] assigns its result binding; in
+           tail position with a break value it is the block
+           value, as a statement a break value rejects like
+           Rattle.  Labeled while/for keep the flag/check
+           desugar with a break-value barrier entry. *)
         let sp = span st in
-        advance st; advance st;
-        let bflag =
-          Printf.sprintf "__sla_lbl_break_%d" sp.Sla_error.start
+        let tok i =
+          st.toks.(min (st.pos + i) (Array.length st.toks - 1))
+            .Sla_lexer.kind
         in
-        let cflag =
-          Printf.sprintf "__sla_lbl_cont_%d" sp.Sla_error.start
-        in
-        st.label_stack <-
-          (name, st.loop_depth + 1, bflag, cflag) :: st.label_stack;
-        st.loop_depth <- st.loop_depth + 1;
-        let loop_stmt =
-          match kind st with
-          | Sla_lexer.Keyword "while" -> parse_while st
-          | Sla_lexer.Keyword "for" -> parse_for st
-          | Sla_lexer.Ident "loop" ->
-              advance st;
-              let body = parse_block st in
-              ignore (accept_sym st Sla_lexer.Semicolon);
-              { sdesc =
-                  While ({ edesc = Bool_lit true; espan = sp }, body);
-                sspan = sp }
-          | _ -> err st "a label must precede a loop"
-        in
-        st.loop_depth <- st.loop_depth - 1;
-        st.label_stack <- List.tl st.label_stack;
-        let ident n = { edesc = Ident n; espan = sp } in
-        let int n =
-          { edesc = Int_lit (string_of_int n, None); espan = sp }
-        in
-        let check_stmts =
-          let if_stmt flag body =
-            { sdesc =
-                Expr_stmt
-                  { edesc =
-                      If_expr
-                        ( { edesc = Binary (Eq, ident flag, int 1);
-                            espan = sp },
-                          body, None );
-                    espan = sp };
-              sspan = sp }
+        if tok 2 = Sla_lexer.Ident "loop"
+           && tok 3 = Sla_lexer.Symbol Sla_lexer.L_brace
+        then begin
+          (* Operator/postfix after the loop body: the loop
+             is an operand, parse the whole expression. *)
+          let rec follow i depth =
+            if i >= Array.length st.toks then Sla_lexer.Eof
+            else
+              match st.toks.(i).Sla_lexer.kind with
+              | Sla_lexer.Symbol Sla_lexer.L_brace ->
+                  follow (i + 1) (depth + 1)
+              | Sla_lexer.Symbol Sla_lexer.R_brace ->
+                  if depth = 1 then
+                    st.toks.(
+                      min (i + 1) (Array.length st.toks - 1))
+                      .Sla_lexer.kind
+                  else follow (i + 1) (depth - 1)
+              | _ -> follow (i + 1) depth
           in
-          [ if_stmt cflag
-              { stmts =
-                  [ { sdesc =
-                        Place_assign (ident cflag, None, int 0);
-                      sspan = sp };
-                    { sdesc = Continue; sspan = sp } ];
-                tail = None };
-            if_stmt bflag
-              { stmts = [ { sdesc = Break; sspan = sp } ];
-                tail = None } ]
-        in
-        let rec xform_block (b : block) : block =
-          { b with stmts = List.concat_map xform_stmt b.stmts }
-        and xform_stmt (stmt : stmt) : stmt list =
-          match stmt.sdesc with
-          | While (c, body) ->
-              [ { stmt with
-                  sdesc = While (c, xform_block body) } ]
-              @ check_stmts
-          | For (v, lo, hi, body) ->
-              [ { stmt with
-                  sdesc = For (v, lo, hi, xform_block body) } ]
-              @ check_stmts
-          | For_keys (v, recv, body) ->
-              [ { stmt with
-                  sdesc = For_keys (v, recv, xform_block body) } ]
-              @ check_stmts
-          | Block_stmt b ->
-              [ { stmt with sdesc = Block_stmt (xform_block b) } ]
-          | _ -> [ stmt ]
-        in
-        let loop_stmt =
-          match loop_stmt.sdesc with
-          | While (c, body) ->
-              { loop_stmt with sdesc = While (c, xform_block body) }
-          | For (v, lo, hi, body) ->
-              { loop_stmt with
-                sdesc = For (v, lo, hi, xform_block body) }
-          | For_keys (v, recv, body) ->
-              { loop_stmt with
-                sdesc = For_keys (v, recv, xform_block body) }
-          | _ -> loop_stmt
-        in
-        let flag_let n =
-          { sdesc = Let (n, None, int 0); sspan = sp }
-        in
-        stmts :=
-          { sdesc =
-              Block_stmt
+          match follow (st.pos + 3) 0 with
+          | Sla_lexer.Symbol
+              ( Sla_lexer.Plus | Sla_lexer.Minus | Sla_lexer.Slash
+              | Sla_lexer.Percent | Sla_lexer.Equal_equal
+              | Sla_lexer.Bang_equal | Sla_lexer.Less_than
+              | Sla_lexer.Greater_than | Sla_lexer.Less_equal
+              | Sla_lexer.Greater_equal | Sla_lexer.Pipe
+              | Sla_lexer.Caret | Sla_lexer.Less_less
+              | Sla_lexer.Greater_greater | Sla_lexer.Amp_amp
+              | Sla_lexer.Pipe_pipe | Sla_lexer.Question_question
+              | Sla_lexer.Dot | Sla_lexer.L_bracket
+              | Sla_lexer.Question_mark ) ->
+              let e = parse_expr st in
+              if accept_sym st Sla_lexer.Semicolon then begin
+                stmts :=
+                  { sdesc = Expr_stmt e; sspan = e.espan } :: !stmts;
+                loop ()
+              end else
+                (match kind st with
+                 | Sla_lexer.Symbol Sla_lexer.R_brace ->
+                     tail := Some e; advance st
+                 | _ ->
+                     err st
+                       (Printf.sprintf
+                          "expected ';' or '}', found %s"
+                          (Sla_lexer.describe (cur st))))
+          | _ ->
+              advance st; advance st;
+              let (e, saw_value) =
+                parse_loop_expr st sp (Some name)
+              in
+              (match kind st with
+               | Sla_lexer.Symbol Sla_lexer.R_brace when saw_value ->
+                   tail := Some e; advance st
+               | _ ->
+                   if saw_value then
+                     Sla_error.error sp
+                       "break with a value in a loop used as a \
+                        statement (expected ())";
+                   ignore (accept_sym st Sla_lexer.Semicolon);
+                   stmts :=
+                     { sdesc = Expr_stmt e; sspan = sp } :: !stmts;
+                   loop ())
+        end else begin
+          advance st; advance st;
+          let bflag =
+            Printf.sprintf "__sla_lbl_break_%d" sp.Sla_error.start
+          in
+          let cflag =
+            Printf.sprintf "__sla_lbl_cont_%d" sp.Sla_error.start
+          in
+          let entry = (None, ref false, ref false) in
+          st.label_stack <-
+            (name, st.loop_depth + 1, bflag, cflag, entry)
+            :: st.label_stack;
+          st.loop_val_stack <- entry :: st.loop_val_stack;
+          st.loop_depth <- st.loop_depth + 1;
+          let loop_stmt =
+            match kind st with
+            | Sla_lexer.Keyword "while" -> parse_while st
+            | Sla_lexer.Keyword "for" -> parse_for st
+            | _ -> err st "a label must precede a loop"
+          in
+          st.loop_depth <- st.loop_depth - 1;
+          st.loop_val_stack <- List.tl st.loop_val_stack;
+          st.label_stack <- List.tl st.label_stack;
+          let ident n = { edesc = Ident n; espan = sp } in
+          let int n =
+            { edesc = Int_lit (string_of_int n, None); espan = sp }
+          in
+          let check_stmts =
+            let if_stmt flag body =
+              { sdesc =
+                  Expr_stmt
+                    { edesc =
+                        If_expr
+                          ( { edesc =
+                                Binary (Eq, ident flag, int 1);
+                              espan = sp },
+                            body, None );
+                      espan = sp };
+                sspan = sp }
+            in
+            [ if_stmt cflag
                 { stmts =
-                    [ flag_let bflag; flag_let cflag; loop_stmt ];
+                    [ { sdesc =
+                          Place_assign (ident cflag, None, int 0);
+                        sspan = sp };
+                      { sdesc = Continue; sspan = sp } ];
                   tail = None };
-            sspan = sp }
-          :: !stmts;
-        loop ()
+              if_stmt bflag
+                { stmts = [ { sdesc = Break; sspan = sp } ];
+                  tail = None } ]
+          in
+          let rec xform_block (b : block) : block =
+            { b with stmts = List.concat_map xform_stmt b.stmts }
+          and xform_stmt (stmt : stmt) : stmt list =
+            match stmt.sdesc with
+            | While (c, body) ->
+                [ { stmt with
+                    sdesc = While (c, xform_block body) } ]
+                @ check_stmts
+            | For (v, lo, hi, body) ->
+                [ { stmt with
+                    sdesc = For (v, lo, hi, xform_block body) } ]
+                @ check_stmts
+            | For_keys (v, recv, body) ->
+                [ { stmt with
+                    sdesc = For_keys (v, recv, xform_block body) } ]
+                @ check_stmts
+            | Block_stmt b ->
+                [ { stmt with sdesc = Block_stmt (xform_block b) } ]
+            | Expr_stmt { edesc = If_expr (c, t, el); espan } ->
+                [ { stmt with
+                    sdesc =
+                      Expr_stmt
+                        { edesc =
+                            If_expr
+                              ( c, xform_block t,
+                                Option.map xform_block el );
+                          espan } } ]
+            | _ -> [ stmt ]
+          in
+          let loop_stmt =
+            match loop_stmt.sdesc with
+            | While (c, body) ->
+                { loop_stmt with sdesc = While (c, xform_block body) }
+            | For (v, lo, hi, body) ->
+                { loop_stmt with
+                  sdesc = For (v, lo, hi, xform_block body) }
+            | For_keys (v, recv, body) ->
+                { loop_stmt with
+                  sdesc = For_keys (v, recv, xform_block body) }
+            | _ -> loop_stmt
+          in
+          let flag_let n =
+            { sdesc = Let (n, None, int 0); sspan = sp }
+          in
+          stmts :=
+            { sdesc =
+                Block_stmt
+                  { stmts =
+                      [ flag_let bflag; flag_let cflag; loop_stmt ];
+                    tail = None };
+              sspan = sp }
+            :: !stmts;
+          loop ()
+        end
     | Sla_lexer.Ident "loop"
       when st.toks.(min (st.pos + 1) (Array.length st.toks - 1)).Sla_lexer.kind
            = Sla_lexer.Symbol Sla_lexer.L_brace ->
-        (* slabob P0-H: [loop { ... }] is [while true { ... }]. *)
+        (* slabob P0-H/shardN: [loop { ... }] in statement or
+           tail position.  Under rattle-compat it parses as
+           the value loop ([parse_loop_expr]): with a
+           [break v] and the block [}] next it is the block
+           tail value ([{ loop { break Some(x) } }], fn/if
+           tails -- sqrequest's queue consumer); with a
+           [break v] in statement position it rejects like
+           Rattle; plain-break loops keep statement shape.
+           An operator after the body makes it an operand. *)
         let sp = span st in
-        advance st;
-        st.loop_depth <- st.loop_depth + 1;
-        let body = parse_block st in
-        st.loop_depth <- st.loop_depth - 1;
-        ignore (accept_sym st Sla_lexer.Semicolon);
-        stmts :=
-          { sdesc =
-              While ({ edesc = Bool_lit true; espan = sp }, body);
-            sspan = sp }
-          :: !stmts;
-        loop ()
+        if not st.rattle_compat then begin
+          advance st;
+          st.loop_depth <- st.loop_depth + 1;
+          let body = parse_block st in
+          st.loop_depth <- st.loop_depth - 1;
+          ignore (accept_sym st Sla_lexer.Semicolon);
+          stmts :=
+            { sdesc =
+                While ({ edesc = Bool_lit true; espan = sp }, body);
+              sspan = sp }
+            :: !stmts;
+          loop ()
+        end else begin
+          let rec follow i depth =
+            if i >= Array.length st.toks then Sla_lexer.Eof
+            else
+              match st.toks.(i).Sla_lexer.kind with
+              | Sla_lexer.Symbol Sla_lexer.L_brace ->
+                  follow (i + 1) (depth + 1)
+              | Sla_lexer.Symbol Sla_lexer.R_brace ->
+                  if depth = 1 then
+                    st.toks.(
+                      min (i + 1) (Array.length st.toks - 1))
+                      .Sla_lexer.kind
+                  else follow (i + 1) (depth - 1)
+              | _ -> follow (i + 1) depth
+          in
+          match follow (st.pos + 1) 0 with
+          | Sla_lexer.Symbol
+              ( Sla_lexer.Plus | Sla_lexer.Minus | Sla_lexer.Slash
+              | Sla_lexer.Percent | Sla_lexer.Equal_equal
+              | Sla_lexer.Bang_equal | Sla_lexer.Less_than
+              | Sla_lexer.Greater_than | Sla_lexer.Less_equal
+              | Sla_lexer.Greater_equal | Sla_lexer.Pipe
+              | Sla_lexer.Caret | Sla_lexer.Less_less
+              | Sla_lexer.Greater_greater | Sla_lexer.Amp_amp
+              | Sla_lexer.Pipe_pipe | Sla_lexer.Question_question
+              | Sla_lexer.Dot | Sla_lexer.L_bracket
+              | Sla_lexer.Question_mark ) ->
+              let e = parse_expr st in
+              if accept_sym st Sla_lexer.Semicolon then begin
+                stmts :=
+                  { sdesc = Expr_stmt e; sspan = e.espan } :: !stmts;
+                loop ()
+              end else
+                (match kind st with
+                 | Sla_lexer.Symbol Sla_lexer.R_brace ->
+                     tail := Some e; advance st
+                 | _ ->
+                     err st
+                       (Printf.sprintf
+                          "expected ';' or '}', found %s"
+                          (Sla_lexer.describe (cur st))))
+          | _ ->
+              let (e, saw_value) = parse_loop_expr st sp None in
+              (match kind st with
+               | Sla_lexer.Symbol Sla_lexer.R_brace when saw_value ->
+                   tail := Some e; advance st
+               | _ ->
+                   if saw_value then
+                     Sla_error.error sp
+                       "break with a value in a loop used as a \
+                        statement (expected ())";
+                   ignore (accept_sym st Sla_lexer.Semicolon);
+                   stmts :=
+                     { sdesc = Expr_stmt e; sspan = sp } :: !stmts;
+                   loop ())
+        end
     | Sla_lexer.Ident "arena"
       when st.toks.(min (st.pos + 1) (Array.length st.toks - 1)).Sla_lexer.kind
            = Sla_lexer.Symbol Sla_lexer.L_brace ->
@@ -5504,8 +6597,14 @@ and parse_block st =
            = Sla_lexer.Symbol Sla_lexer.L_brace ->
         unsupported st "do-while loops"
     | Sla_lexer.Symbol Sla_lexer.L_brace ->
+        (* rt2sa bob-next: a block statement may carry the
+           statement semicolon ([{ eprintln!(..);
+           panic!("abort") };], the p0z abort_never shape);
+           without consuming it the next loop turn parsed
+           [;] as an expression start. *)
         let sp = span st in
         let b = parse_block st in
+        ignore (accept_sym st Sla_lexer.Semicolon);
         stmts := { sdesc = Block_stmt b; sspan = sp } :: !stmts;
         loop ()
     | Sla_lexer.Keyword ("if" | "match" | "switch") ->
@@ -5808,6 +6907,80 @@ and parse_let st =
       ignore (accept_sym st Sla_lexer.Semicolon);
       (match (ann, else_block) with
        | None, None -> destructure_stmts sp ~immutable binder value
+       | None, Some else_block
+         when (match (binder, value.edesc) with
+               | BTuple bs, Array_lit elems ->
+                   List.length bs = List.length elems
+                   && List.exists
+                        (function BCtor _ -> true | _ -> false)
+                        bs
+               | _ -> false) ->
+           (* clusters (merged bob-next): tuple let-else
+              over a tuple literal ([let (Some(at),
+              Some(end)) = (next.get(v), ends.get(v)) else
+              { break }], kernel arrange): bind each element
+              once, guard ctor elements, destructure
+              element-wise. *)
+           let (bs, elems) =
+             match (binder, value.edesc) with
+             | BTuple bs, Array_lit elems -> (bs, elems)
+             | _ -> ([], [])
+           in
+           let tmps =
+             List.mapi
+               (fun i _ ->
+                  Printf.sprintf "__sla_letelse%d_%d"
+                    sp.Sla_error.start i)
+               elems
+           in
+           let tmp_exprs =
+             List.map
+               (fun t -> { edesc = Ident t; espan = sp })
+               tmps
+           in
+           let conds =
+             List.concat
+               (List.map2
+                  (fun b t ->
+                     match b with
+                     | BCtor (ctor, _) ->
+                         let check =
+                           if ctor = "Ok" then "is_err"
+                           else "is_none"
+                         in
+                         [ { edesc =
+                               Method_call
+                                 ( { edesc = Ident t; espan = sp },
+                                   check, [] );
+                             espan = sp } ]
+                     | _ -> [])
+                  bs tmps)
+           in
+           let guard =
+             match conds with
+             | [] -> []
+             | c :: rest ->
+                 let cond =
+                   List.fold_left
+                     (fun acc c ->
+                        { edesc = Binary (Or, acc, c);
+                          espan = sp })
+                     c rest
+                 in
+                 [ { sdesc =
+                       Expr_stmt
+                         { edesc =
+                             If_expr (cond, else_block, None);
+                           espan = sp };
+                     sspan = sp } ]
+           in
+           List.map2
+             (fun t e ->
+                { sdesc = Let (t, None, e); sspan = sp })
+             tmps elems
+           @ guard
+           @ destructure_stmts sp ~immutable binder
+               { edesc = Array_lit tmp_exprs; espan = sp }
        | _, Some else_block ->
            let tmp =
              Printf.sprintf "__sla_letelse%d" sp.Sla_error.start
@@ -5818,7 +6991,7 @@ and parse_let st =
                let n =
                  match binder with
                  | BTuple bs -> List.length bs
-                 | BName _ -> 0
+                 | BName _ | BCtor _ -> 0
                in
                [ { sdesc =
                      Expr_stmt
@@ -5961,7 +7134,10 @@ and parse_let st =
          when ctor = "Some"
               && (match recv.edesc with
                   | Ident _ | Field _ | Index _ -> true
-                  | _ -> false) ->
+                  | _ -> false)
+              && (match idx.edesc with
+                  | Ref _ | Ref_mut _ | String_lit _ -> false
+                  | _ -> true) ->
            let iname =
              Printf.sprintf "__sla_get_idx%d" sp.Sla_error.start
            in
@@ -6060,17 +7236,20 @@ and parse_let st =
                change the constant's meaning.  Other values
                keep the ordinary runtime form. *)
             match try_const_eval st ann value with
-            | Some v ->
+            | Some v, _ ->
                 st.const_locals <- (name, v) :: st.const_locals;
                 Sla_const_eval.expr_of_value ?ty:ann sp v
-            | None ->
+            | None, reason ->
                 if Sla_const_eval.mentions_const_fn st.const_env value
                 then
                   err st
                     (Printf.sprintf
                        "const '%s' calls a const fn but is not \
-                        const-evaluable in the slabob subset"
-                       name)
+                        const-evaluable in the slabob subset: %s"
+                       name
+                       (match reason with
+                        | Some r -> r
+                        | None -> "unknown shape"))
                 else value
           end else value
         in
@@ -6185,7 +7364,7 @@ and parse_while st =
         match binder with
         | BName (name, _) ->
             ( { pdesc = PSome [ name ]; pspan = sp }, [] )
-        | BTuple _ ->
+        | BTuple _ | BCtor _ ->
             let tmp =
               Printf.sprintf "__sla_whilelet%d" sp.Sla_error.start
             in
@@ -6239,7 +7418,7 @@ and parse_for st =
   let plain_name () =
     match binder with
     | BName (name, _) -> name
-    | BTuple _ ->
+    | BTuple _ | BCtor _ ->
         err st
           "tuple binder in a range/key for loop is not in the \
            sla subset (tuple binders iterate collections)"
@@ -6320,13 +7499,11 @@ and parse_for st =
         | Call ("keys", _) ->
             err st "keys(...) takes exactly one map/set argument"
         | Borrow inner | Ref inner | Ref_mut inner -> keys_receiver inner
-        | Method_call (_, "values", []) | Call ("values", [ _ ]) ->
-            (* slabob R6: [self.values(k, 3)] (read.rt) is an
-               ordinary method returning a collection, not
-               map [values()] iteration. *)
-            unsupported st
-              "for over values (only key iteration 'for k in \
-               m.keys()' / 'for k in keys(m)')"
+        (* shardF: [for v in m.values()] falls through to the
+           generic collection iteration below: [values()]
+           lowers to a fresh [Vec<V>] (deep copies), which
+           iterates like any Vec.  A user [values()] method
+           returning a collection iterates the same way. *)
         | _ -> None
       in
       (match keys_receiver lo with
@@ -7213,7 +8390,7 @@ let parse_aggregate_decl st is_union =
         loop ()
     | _ ->
         ignore (accept_kw st "pub");
-        let fname = expect_ident st "a field name" in
+        let fname = expect_name st "a field name" in
         expect_sym st Sla_lexer.Colon "':' after field name";
         (match written_char_depth st with
          | Some depth -> Hashtbl.replace char_field_names (sname, fname) depth
@@ -7688,6 +8865,27 @@ let parse_trait_path st =
       (* slabob r8a: impl target [std::fs::File] is the
          generated handle struct, as in type position. *)
       "__SlaIo" ^ name
+  | [ "std"; "net"; name ]
+    when st.rattle_compat
+         && List.mem name
+              [ "TcpStream"; "TcpListener"; "UdpSocket";
+                "SocketAddr"; "Ipv4Addr"; "Ipv6Addr" ] ->
+      (* shardJ: impl target [std::net::TcpStream] is the
+         generated handle struct, as in type position. *)
+      "__SlaNet" ^ name
+  | [ "std"; "fs"; name ]
+    when st.rattle_compat
+         && List.mem name
+              [ "Metadata"; "FileType"; "Permissions"; "ReadDir";
+                "DirEntry" ] ->
+      (* shardO: impl target [std::fs::Metadata] etc. is
+         the generated [__SlaFs*] struct, as in type
+         position. *)
+      "__SlaFs" ^ name
+  | [ "std"; "io"; "SeekFrom" ] when st.rattle_compat ->
+      "__SlaIoSeekFrom"
+  | [ "std"; "time"; "SystemTime" ] when st.rattle_compat ->
+      "__SlaSystemTime"
   | _ ->
       if
         st.rattle_compat && List.length segs > 1
@@ -8171,6 +9369,49 @@ let parse_trait_decl st =
       itype_args = [];
       imethods = super_markers @ List.rev !methods; ispan = sp }
 
+(* Whether the lowering's unit-8 const fold owns this
+   written form (literals, earlier consts, arithmetic over
+   them, [T::MAX]/[T::MIN], literal arrays).  A const value
+   outside it that the const evaluator *can* evaluate --
+   [TIGHT.len()], [STARTS[1]], [POOL.as_bytes().len()],
+   a macro block over a const fn -- is materialised as the
+   evaluated literal instead of being left for the unit-8
+   fold to reject (rt2sa packed const-eval).  Foldable
+   forms keep their written form so the fold's overflow
+   checks still own them. *)
+let rec const_expr_unit8_foldable (e : expr) : bool =
+  match e.edesc with
+  | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _ -> true
+  | Unary (_, a) | Cast (a, _) | Ref a | Ref_mut a | Borrow a | Deref a ->
+      const_expr_unit8_foldable a
+  | Binary (_, a, b) ->
+      const_expr_unit8_foldable a && const_expr_unit8_foldable b
+  | Array_lit elems -> List.for_all const_expr_unit8_foldable elems
+  | Array_repeat (a, _) -> const_expr_unit8_foldable a
+  | Assoc_call (_, ("MAX" | "MIN"), []) -> true
+  | _ -> false
+
+(* Values whose materialised literal form the lowering
+   accepts in const position.  Plain string/byte/array
+   values keep their written form (the lowering owns slice
+   and string consts, including the >=0x80 byte shape);
+   aggregates containing structs/tuples/u128 materialise. *)
+let rec const_value_materialisable (v : Sla_const_eval.value) : bool =
+  match v with
+  | Sla_const_eval.VInt _ | Sla_const_eval.VBool _
+  | Sla_const_eval.VFloat _ | Sla_const_eval.VU128 _
+  | Sla_const_eval.VStruct _ | Sla_const_eval.VTuple _ -> true
+  | Sla_const_eval.VArr a ->
+      Array.exists const_value_materialisable a
+      && Array.exists
+           (function
+             | Sla_const_eval.VStruct _ | Sla_const_eval.VTuple _
+             | Sla_const_eval.VU128 _ -> true
+             | _ -> false)
+           a
+  | Sla_const_eval.VStr _ | Sla_const_eval.VBytes _
+  | Sla_const_eval.VUnit -> false
+
 let parse_const_decl st =
   let sp = span st in
   expect_kw st "const";
@@ -8191,7 +9432,8 @@ let parse_const_decl st =
          form so the existing fold (with its overflow
          checks) still owns them. *)
       Sla_const_eval.register_const st.const_env ~path:[]
-        { cname; cty; cvalue; cspan = sp };
+        { cname; cty; cvalue; cspan = sp;
+          cis_static = false; cis_mut = false };
       let needs_materialise =
         Sla_const_eval.mentions_const_fn st.const_env cvalue
         ||
@@ -8200,22 +9442,49 @@ let parse_const_decl st =
         | _ -> false
       in
       match try_const_eval st (Some cty) cvalue with
-      | Some v ->
+      | Some v, _ ->
           st.const_locals <- (cname, v) :: st.const_locals;
-          if needs_materialise then
-            Sla_const_eval.expr_of_value ~ty:cty sp v
+          if
+            needs_materialise
+            || ((not (const_expr_unit8_foldable cvalue))
+                && const_value_materialisable v)
+          then Sla_const_eval.expr_of_value ~ty:cty sp v
           else cvalue
-      | None ->
+      | None, reason ->
           if needs_materialise then
             err st
               (Printf.sprintf
                  "const '%s' is not const-evaluable in the \
-                  slabob subset"
-                 cname)
+                  slabob subset: %s"
+                 cname
+                 (match reason with
+                  | Some r -> r
+                  | None -> "unknown shape"))
           else cvalue
     end else cvalue
   in
-  Const { cname; cty; cvalue; cspan = sp }
+  Const
+    { cname; cty; cvalue; cspan = sp;
+      cis_static = false; cis_mut = false }
+
+(* rt2sa shardB: [static NAME: Ty = expr;] and
+   [static mut NAME: Ty = expr;] ([static] is an identifier
+   token, not a keyword, so lifetimes keep working).  The
+   caller has positioned [st] on the [static] token.  No
+   const-evaluation registration: a static initializer is
+   runtime code evaluated once, lazily, on first reference
+   (see [Sla_ast.const_decl.cis_static]). *)
+let parse_static_decl st =
+  let sp = span st in
+  advance st;
+  let cis_mut = accept_kw st "mut" in
+  let cname = expect_ident st "a static name" in
+  expect_sym st Sla_lexer.Colon "':' after static name";
+  let cty = parse_ty st in
+  expect_sym st Sla_lexer.Equal "'=' in static declaration";
+  let cvalue = parse_expr st in
+  expect_sym st Sla_lexer.Semicolon "';' after static declaration";
+  Const { cname; cty; cvalue; cspan = sp; cis_static = true; cis_mut }
 
 (* After [extern]: an optional ABI string (["C"] and
    ["C-unwind"], face8: the referee accepts any ABI name and
@@ -8689,6 +9958,30 @@ let parse_derive_decl st =
   ignore (accept_sym st Sla_lexer.R_bracket);
   if !raw_names = [] then
     err st "@derive() with no derive name is not in the sla unit 21 S4d subset";
+  (* Stacked attributes after #[derive(...)] (bob fall.rt:
+     #[derive(Clone, Copy)] #[repr(C)] struct Body).  Layout
+     attrs are not modelled; skip balanced #[...] groups. *)
+  let rec skip_attrs () =
+    match kind st with
+    | Sla_lexer.Symbol Sla_lexer.Hash ->
+        advance st;
+        if accept_sym st Sla_lexer.L_bracket then begin
+          let depth = ref 1 in
+          while !depth > 0 do
+            match kind st with
+            | Sla_lexer.Symbol Sla_lexer.L_bracket ->
+                incr depth; advance st
+            | Sla_lexer.Symbol Sla_lexer.R_bracket ->
+                decr depth; advance st
+            | Sla_lexer.Eof ->
+                err st "unterminated attribute after @derive(...)"
+            | _ -> advance st
+          done;
+          skip_attrs ()
+        end
+    | _ -> ()
+  in
+  skip_attrs ();
   ignore (accept_kw st "pub");
   let names =
     (* S4c app bodies spell it @derive(copy): a sole lowercase
@@ -8887,10 +10180,14 @@ let rec parse_mod_decl st prefix : decl list =
     | Sla_lexer.Keyword "pub"
       when peek1 () = Sla_lexer.Keyword "type" ->
         advance st; add [ parse_type_alias_decl st ]; loop ()
-    | Sla_lexer.Ident "static" -> skip_to_semi "static"; loop ()
+    | Sla_lexer.Ident "static" ->
+        (* rt2sa shardB: a module static is a real decl; [add]
+           mangles its name with the module prefix like a
+           const's. *)
+        add [ parse_static_decl st ]; loop ()
     | Sla_lexer.Keyword "pub"
       when peek1 () = Sla_lexer.Ident "static" ->
-        skip_to_semi "static"; loop ()
+        advance st; add [ parse_static_decl st ]; loop ()
     | Sla_lexer.Ident "ghost" ->
         Sla_error.warn (span st)
           "ghost block is skipped; proofs are not checked \
@@ -9785,9 +11082,7 @@ let rec parse_decl st : decl list =
        | Sla_lexer.Ident "use" ->
            skip_recorded_decl st "pub use";
            parse_decl st
-       | Sla_lexer.Ident "static" ->
-           skip_recorded_decl st "static";
-           parse_decl st
+       | Sla_lexer.Ident "static" -> [ parse_static_decl st ]
        | _ ->
            err st
              (Printf.sprintf
@@ -9832,9 +11127,7 @@ let rec parse_decl st : decl list =
   | Sla_lexer.Ident name when List.mem name st.sublanguages ->
       [parse_shader_decl st]
   | Sla_lexer.Keyword "type" -> [ parse_type_alias_decl st ]
-  | Sla_lexer.Ident "static" ->
-      skip_recorded_decl st "static";
-      parse_decl st
+  | Sla_lexer.Ident "static" -> [ parse_static_decl st ]
   | Sla_lexer.Keyword kw ->
       err st
         (Printf.sprintf
@@ -10210,8 +11503,8 @@ let desugar_defers (prog : program) : program =
                 (fun (case : switch_case) ->
                   { case with sbody = process_block chain case.sbody })
                 cases )
-      | Closure (params, body) ->
-          Closure (params, process_expr [] body)
+      | Closure (params, _cret, body) ->
+          Closure (params, _cret, process_expr [] body)
       | Call (f, args) -> Call (f, List.map pe args)
       | Generic_call (f, tys, args) -> Generic_call (f, tys, List.map pe args)
       | Assoc_call (t, m, args) -> Assoc_call (t, m, List.map pe args)
@@ -10449,9 +11742,31 @@ let rec mr_parse_elems ~matcher ~mname span toks =
                            be followed by *, + or ?"
                           mname)))
        | { Sla_lexer.kind = Sla_lexer.Ident name; _ }
-         :: { Sla_lexer.kind = Sla_lexer.Symbol Sla_lexer.Colon; _ }
-         :: { Sla_lexer.kind = Sla_lexer.Ident frag; _ } :: rest2 ->
-           if not matcher then
+         :: ({ Sla_lexer.kind = Sla_lexer.Symbol Sla_lexer.Colon; _ }
+             as colon_tok)
+         :: ({ Sla_lexer.kind = Sla_lexer.Ident frag; _ } as frag_tok)
+            :: rest2 ->
+           (* B1 (rt2sa conv/real by_call): in the transcriber,
+              [$y: f64] / [$y: Real] is a typed parameter whose name
+              is the metavar, not a fragment specifier -- specifiers
+              exist only in the matcher (Rust macro_rules!; sala
+              09_rust_compare/04_macros fragment types are matcher
+              side).  A following ident that is a known specifier
+              name stays the loud error below; any other ident is
+              the head of a type, emitted as literal tokens after
+              the metavar so [$(, $y: Vec<T>)*] and friends parse
+              as ordinary transcriber tokens. *)
+           if
+             (not matcher)
+             && not
+                  (List.mem frag
+                     [ "expr"; "ty"; "ident"; "literal"; "tt"; "pat";
+                       "pat_param"; "stmt"; "block"; "item"; "meta";
+                       "lifetime"; "vis" ])
+           then
+             Mr_var (name, None) :: Mr_lit colon_tok :: Mr_lit frag_tok
+             :: mr_parse_elems ~matcher ~mname span rest2
+           else if not matcher then
              mr_err span
                (Printf.sprintf
                   "macro_rules! %s: fragment specifier $%s:%s in the \
@@ -11171,6 +12486,33 @@ let mr_builtin_expand ~mname span inner =
          are not modelled, so lowering rejects it loudly
          naming the placeholder instead of a parse wall. *)
       match mr_split_top Sla_lexer.Comma inner with
+      | [ value; value2; bracket ]
+        when value <> [] && value2 <> []
+             && (match bracket with
+                 | { Sla_lexer.kind =
+                       Sla_lexer.Symbol Sla_lexer.L_bracket; _ }
+                   :: _ -> true
+                 | _ -> false) ->
+          (* clusters/簇33: two-source
+             [simd_swizzle!(a, b, [i..])] (bob fall.rt unturn,
+             5 sites): lanes >= N pick from b. *)
+          let indices =
+            match bracket with
+            | { Sla_lexer.kind = Sla_lexer.Symbol Sla_lexer.L_bracket; _ }
+              :: rest -> (
+                match List.rev rest with
+                | { Sla_lexer.kind =
+                      Sla_lexer.Symbol Sla_lexer.R_bracket; _ }
+                  :: rev_rest ->
+                    List.rev rev_rest
+                | _ -> bracket)
+            | _ -> bracket
+          in
+          [ id "__sla_simd_swizzle2"; sym Sla_lexer.L_paren "(" ]
+          @ value
+          @ [ sym Sla_lexer.Comma "," ] @ value2
+          @ [ sym Sla_lexer.Comma "," ] @ indices
+          @ [ sym Sla_lexer.R_paren ")" ]
       | value :: index_parts when value <> [] ->
           let indices =
             List.concat
@@ -11825,6 +13167,10 @@ let rec parse_program ?seed ?const_seed ?(seed_complete = false)
     done
   in
   scan_const_lens ();
+  (* Tuple-struct constructors in const position, including
+     translator-mangled names: seed + own struct surface. *)
+  Sla_const_eval.register_structs st.const_env
+    (seed_structs @ own_structs);
   (* Slabob R6 const-eval prescan (rattle mode only): register
      this file's own const fns/consts first (bare names win),
      then merge the whole-program seed from [Sla_rattle_mod]
@@ -12032,7 +13378,8 @@ and register_const_items ~seed ~path env toks =
              (fun d ->
                 match d with
                 | Func f -> Sla_const_eval.register_fn env ~path f
-                | Const c -> Sla_const_eval.register_const env ~path c
+                | Const c when not c.cis_static ->
+                    Sla_const_eval.register_const env ~path c
                 | _ -> ())
              prog.decls)
     (extract_const_items toks)
