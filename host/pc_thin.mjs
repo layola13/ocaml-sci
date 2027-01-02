@@ -36,6 +36,7 @@ export const ASSET = [
   'assets/models/car-showroom.glb', // 25
   'assets/cubemaps/car-showroom-env-atlas.png', // 26
   'assets/textures/spark.png', // 27
+  'assets/cubemaps/studio-env-atlas.png', // 28
 ];
 // prop ids for pc_set / pc_set3 (component property, f64 / vec3)
 export const PROP = {

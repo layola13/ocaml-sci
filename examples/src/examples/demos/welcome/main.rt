@@ -1,41 +1,34 @@
-// demos/welcome thin .rt entry (scalar protocol form; full welcome
-// scene port pending). Entities: 0 camera, 1 directional light,
-// 2 floor plane, 3 rotating box, 4 floating sphere.
-pub static FRAME: Mutex<i32> = Mutex::new(0);
-pub static YAW: Mutex<f64> = Mutex::new(0.0);
-pub static BOB: Mutex<f64> = Mutex::new(0.0);
+// demos/welcome thin port (floor/backdrop/env/orbit; logo
+// character detail pending). Original: playcanvas/engine
+// examples/src/examples/demos/welcome/example.mjs
+use pc;
+use orbit;
 pub fn init() -> i32 {
-    *FRAME.lock().unwrap() = 0;
-    *YAW.lock().unwrap() = 0.0;
-    *BOB.lock().unwrap() = 0.0;
+    let root: i32 = unsafe { pc_app_root() };
+    unsafe { pc_scene_envAtlas(28, 1.0); }
+    let floor: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_render(floor, 0); }
+    unsafe { pc_set3(floor, 1, 0.9, 0.9, 0.9); }
+    unsafe { pc_setLocalScale(floor, 200.0, 1.0, 200.0); }
+    unsafe { pc_setLocalPosition(floor, 0.0, 0.0 - 0.5, 0.0); }
+    unsafe { pc_addChild(root, floor); }
+    let backdrop: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_render(backdrop, 1); }
+    unsafe { pc_set3(backdrop, 1, 0.15, 0.15, 0.2); }
+    unsafe { pc_setLocalScale(backdrop, 120.0, 120.0, 120.0); }
+    unsafe { pc_setLocalPosition(backdrop, 0.0, 10.0, 0.0 - 40.0); }
+    unsafe { pc_addChild(root, backdrop); }
+    let light: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_light(light, 0); }
+    unsafe { pc_setLocalEulerAngles(light, 45.0, 30.0, 0.0); }
+    unsafe { pc_addChild(root, light); }
+    let camera: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_camera(camera); }
+    unsafe { pc_setLocalPosition(camera, 0.0, 2.0, 8.0); }
+    unsafe { pc_addChild(root, camera); }
+    *ORBIT_PITCH.lock().unwrap() = 10.0;
+    orbit_init(camera, 0.0, 1.0, 0.0, 8.0);
     return 0;
 }
-pub fn tick(dt_micros: i32) -> i32 {
-    *FRAME.lock().unwrap() = *FRAME.lock().unwrap() + 1;
-    *YAW.lock().unwrap() = *YAW.lock().unwrap() + dt_micros as f64 * 0.00003;
-    *BOB.lock().unwrap() = *BOB.lock().unwrap() + dt_micros as f64 * 0.000001;
-    return *FRAME.lock().unwrap();
-}
-pub fn entity_count() -> i32 { return 5; }
-pub fn get_scalar(entity: i32, field: i32) -> f64 {
-    if entity == 3 {
-        if field == 4 { return *YAW.lock().unwrap(); }
-        if field == 9 { return 0.0; }
-    }
-    if entity == 4 {
-        if field == 1 { return 1.0 + *BOB.lock().unwrap(); }
-        if field == 9 { return 1.0; }
-    }
-    if entity == 0 {
-        if field == 9 { return 13.0; }
-        if field == 2 { return 5.0; }
-    }
-    if entity == 1 {
-        if field == 9 { return 10.0; }
-    }
-    if entity == 2 {
-        if field == 9 { return 2.0; }
-    }
-    return 0.0;
-}
+pub fn tick(dt_micros: i32) -> i32 { orbit_tick(); return 1; }
 pub fn main() -> i32 { return 0; }
