@@ -543,6 +543,220 @@ L_DONE:
 
 ";
 
+    // next15: Vec<u8> by value or by reference (the
+    // stage1 substr_sla(bytes,..) shape; bytes is the
+    // HashMap get copy, other sites pass &Vec<u8>)
+    pub fn is_vec_u8(v: &Val) -> bool {
+        (v.ty == TY_VEC
+            && (v.sname == "Vec<u8>"
+                || (v.sname.is_empty() && v.elem == TY_U8)))
+            || (v.ty == TY_REF
+                && (v.sname == "&Vec<u8>"
+                    || v.sname == "&mut Vec<u8>"))
+    }
+
+    impl Lower {
+        // next15 stage1 (prog.sla:1675/2038): true
+        // char/str/Vec<u8> conversions for typed slots.
+        // Rust residue: s.contains('.') arrives as
+        // contains_sla(s, 46) (char code in a string
+        // slot), bytes[off..off+len].to_vec() arrives as
+        // substr_sla(bytes: Vec<u8>, ..) whose string
+        // result lands in a Vec<u8> slot. Conversions:
+        //   int codepoint -> string: one-char UTF-8 via
+        //     @sla_str_push_char on an empty pair
+        //     (invalid codepoint panics 161, as push);
+        //   Vec<u8>/&Vec<u8> -> string: byte-preserving
+        //     copy via @sla_bytes_str (no UTF-8 check,
+        //     exact inverse of into_bytes);
+        //   string/&string -> Vec<u8>: into_bytes copy
+        //     via @sla_str_bytes.
+        // Anything else returns None and the caller's
+        // original type-mismatch error stands. Helpers
+        // are need-gated, so programs not converting
+        // emit identical SA.
+        pub fn coerce_text(&mut self, nd: i64, v: &Val,
+                           ty: i64, sname: &str)
+            -> Option<Val> {
+            if ty == TY_STR && ty_is_int(v.ty) {
+                self.need_str_push = true;
+                let slot = self.fresh();
+                self.emit(&format!(
+                    "{} = stack_alloc 16", slot));
+                self.live_temps.push(slot.clone());
+                self.emit(&format!(
+                    "store {}+0, 0 as i64", slot));
+                self.emit(&format!(
+                    "store {}+8, 0 as i64", slot));
+                self.emit(&format!(
+                    "call @sla_str_push_char({}, {})",
+                    slot, v.reg));
+                self.release_val(v);
+                let p = self.load_word(&slot, 0, TY_PTR);
+                let l = self.load_word(&slot, 1, TY_U64);
+                let mut o = val(p.reg, TY_STR);
+                o.reg2 = l.reg;
+                return Some(o);
+            }
+            if ty == TY_STR && is_vec_u8(v) {
+                self.need_bytes_str = true;
+                let slot = self.fresh();
+                self.emit(&format!(
+                    "{} = stack_alloc 16", slot));
+                self.live_temps.push(slot.clone());
+                self.emit(&format!(
+                    "call @sla_bytes_str({}, {})",
+                    v.reg, slot));
+                self.release_val(v);
+                let p = self.load_word(&slot, 0, TY_PTR);
+                let l = self.load_word(&slot, 1, TY_U64);
+                let mut o = val(p.reg, TY_STR);
+                o.reg2 = l.reg;
+                return Some(o);
+            }
+            if ty == TY_VEC && sname == "Vec<u8>"
+                && (v.ty == TY_STR || is_ref_str(v)) {
+                let s = self.deref_str(v.clone());
+                self.need_str_methods = true;
+                let hdr = self.gen_vec_new(nd);
+                self.emit(&format!(
+                    "call @sla_str_bytes({}, &{}, {})",
+                    hdr.reg, s.reg, s.reg2));
+                self.release_val(&s);
+                let mut o = val(hdr.reg.clone(), TY_VEC);
+                o.sname = String::from("Vec<u8>");
+                o.owned = false;
+                return Some(o);
+            }
+            // &Vec<u8> slot from string/&string and
+            // &string slot from Vec<u8>/&Vec<u8>:
+            // convert, then borrow the temp slot (same
+            // shape as coerce_arg auto-borrow). &mut
+            // never converts: mutating a temp is a lie.
+            if ty == TY_REF
+                && !sname.starts_with("&mut ") {
+                let inner = elem_tstr(sname);
+                let conv = (inner == "Vec<u8>"
+                    && (v.ty == TY_STR || is_ref_str(v)))
+                    || ((inner == "string"
+                         || inner == "str")
+                        && is_vec_u8(v));
+                if conv {
+                    let ity = self.resolve_ty(
+                        ty_of_tstr(&inner), &inner);
+                    let c = self.coerce(
+                        nd, v.clone(), ity, &inner);
+                    let w = self.words_of(
+                        ity, &inner, TY_UNKNOWN, 0);
+                    let slot = self.fresh();
+                    self.emit(&format!(
+                        "{} = stack_alloc {}", slot,
+                        w * 8));
+                    self.live_temps.push(slot.clone());
+                    self.store_val(nd, &slot, 0, c, ity,
+                                   &inner, TY_UNKNOWN, 0);
+                    self.need_noop = true;
+                    self.emit(sa_base::__INTERN_622);
+                    let mut o = val(slot, TY_REF);
+                    o.sname = String::from(sname);
+                    o.owned = false;
+                    return Some(o);
+                }
+            }
+            // Result/Option payload: Ok(substr_sla(..))
+            // is Result<string,i64> in a
+            // Result<Vec<u8>,Flow> slot; without a
+            // payload rewrite the string pair would be
+            // misread as a vec header. Rebuild the enum
+            // slot converting the payload component(s);
+            // adopt-known variants (Ok/Err) convert
+            // statically, otherwise branch on the tag.
+            if (ty == TY_RESULT || ty == TY_OPTION)
+                && v.ty == ty && !sname.is_empty()
+                && !v.sname.is_empty()
+                && !tstr_match(sname, &v.sname) {
+                let sa = tstr_args(&v.sname);
+                let ta = tstr_args(sname);
+                if sa.len() == ta.len()
+                    && (sa.len() == 1 || sa.len() == 2) {
+                    let known = if v.adopt % 256 == 3 {
+                        0
+                    } else if v.adopt % 256 == 4 {
+                        1
+                    } else { -1 };
+                    let mut ok = true;
+                    let mut i: usize = 0;
+                    while i < sa.len() {
+                        if known >= 0
+                            && i as i64 != known {
+                            // placeholder component
+                        } else if !tstr_match(&ta[i],
+                                              &sa[i])
+                            && !text_pair(&sa[i], &ta[i]) {
+                            ok = false;
+                        }
+                        i += 1;
+                    }
+                    if ok {
+                        return Some(self.rebuild_enum_text(
+                            nd, v, ty, sname, &sa, &ta,
+                            known));
+                    }
+                }
+            }
+            None
+        }
+    }
+
+    // Vec<u8> -> string helper (next15): hdr is the vec
+    // header {data,len,cap} with word-per-byte elements;
+    // out receives the (ptr,len) string pair over a fresh
+    // packed copy. Byte-preserving, empty vec included.
+    pub const BYTES_STR_SA: &str = "\
+@sla_bytes_str(hdr: ptr, out: ptr) -> void:
+L_ENTRY:
+    data = load hdr+0 as ptr
+    l = load hdr+8 as i64
+    cap = add l, 1
+    buf = alloc cap
+    !cap
+    store out+0, buf as i64
+    store out+8, l as i64
+    slot = stack_alloc 8
+    store slot+0, 0 as i64
+    jmp L_COND
+L_COND:
+    i = load slot+0 as i64
+    c = ult i, l
+    br c -> L_BODY, L_DONE
+L_BODY:
+    !c
+    off = mul i, 8
+    a = ptr_add data, off
+    !off
+    av = load a+0 as i64
+    !a
+    d = ptr_add buf, i
+    store d+0, av as u8
+    !av
+    !d
+    i2 = add i, 1
+    !i
+    store slot+0, i2 as i64
+    !i2
+    jmp L_COND
+L_DONE:
+    !c
+    !i
+    !slot
+    !hdr
+    !out
+    !data
+    !l
+    return
+
+";
+
     impl Lower {
         // next14 stage1: std::io handle methods. The handle
         // is the raw fd (1 stdout / 2 stderr) with no

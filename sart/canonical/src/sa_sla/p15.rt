@@ -765,8 +765,9 @@ use std::collections::HashMap;
             self.emit(&format!("{} = slt {}, {}", c2, iv.reg,
                                la.reg));
             let l_body = self.fresh_label("EQV_BODY");
+            let l_exit = self.fresh_label("EQV_EXIT");
             self.emit(&format!("br {} -> {}, {}", c2, l_body,
-                               l_join));
+                               l_exit));
             self.emit_label(&l_body);
             self.emit(&format!("!{}", c2));
             let pa = self.vec_elem_ptr(&ha, &iv.reg, ew);
@@ -787,9 +788,11 @@ use std::collections::HashMap;
                                nv));
             self.emit(&format!("!{}", nv));
             self.emit(&format!("jmp {}", l_loop));
-            self.emit_label(&l_join);
+            self.emit_label(&l_exit);
             self.emit(&format!("!{}", c2));
             self.emit(&format!("!{}", iv.reg));
+            self.emit(&format!("jmp {}", l_join));
+            self.emit_label(&l_join);
             self.release_val(&la);
             if ha != ba { self.emit(&format!("!{}", ha)); }
             if hb != bb { self.emit(&format!("!{}", hb)); }

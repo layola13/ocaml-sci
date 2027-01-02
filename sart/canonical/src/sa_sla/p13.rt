@@ -511,3 +511,134 @@ use std::collections::HashMap;
             }
         }
     }
+
+    impl Lower {
+        // next15: aggregate store slots (let/assign/
+        // field/payload) convert text payloads instead
+        // of copying raw words; a text/int source into
+        // a non-matching aggregate slot, or Vec<u8>
+        // into another Vec<T>, is a loud mismatch.
+        // Other aggregate mismatches keep legacy copy.
+        pub fn coerce_agg_text(
+            &mut self, nd: i64, v: Val, ty: i64,
+            sname: &str) -> Val {
+            if let Some(o) = self.coerce_text(
+                nd, &v, ty, sname) {
+                return o;
+            }
+            if v.ty == TY_VEC && ty == TY_VEC
+                && is_vec_u8(&v) && !sname.is_empty()
+                && !tstr_match(sname, "Vec<u8>") {
+                self.fail(nd, format!(
+                    "type mismatch: expected {}, \
+                     found Vec<u8>", sname));
+                return v;
+            }
+            if v.ty == TY_STR || is_ref_str(&v)
+                || is_vec_u8(&v) || ty_is_int(v.ty) {
+                return self.coerce(nd, v, ty, sname);
+            }
+            v
+        }
+        pub fn rebuild_enum_text(
+            &mut self, nd: i64, v: &Val, ty: i64,
+            sname: &str, sa: &Vec<String>,
+            ta: &Vec<String>, known: i64) -> Val {
+            let words = self.enum_words(sname);
+            let alloc_w = if words < 16 { 16 } else { words };
+            let slot = self.fresh();
+            self.emit(&format!(
+                "{} = stack_alloc {}", slot, alloc_w * 8));
+            self.live_temps.push(slot.clone());
+            let mut z: i64 = 0;
+            while z < alloc_w {
+                self.emit(&format!(
+                    "store {}+{}, 0 as i64", slot, z * 8));
+                z += 1;
+            }
+            if known >= 0 {
+                self.emit(&format!(
+                    "store {}+0, {} as i64", slot, known));
+                self.convert_payload(
+                    nd, v, &slot, &sa[known as usize],
+                    &ta[known as usize]);
+            } else {
+                let tag = self.load_word(&v.reg, 0, TY_I64);
+                self.emit(&format!(
+                    "store {}+0, {} as i64", slot, tag.reg));
+                let c = self.fresh();
+                self.emit(&format!(
+                    "{} = eq {}, 0", c, tag.reg));
+                self.release_val(&tag);
+                let l_a = self.fresh_label("TXT_A");
+                let l_b = self.fresh_label("TXT_B");
+                let l_j = self.fresh_label("TXT_J");
+                self.emit(&format!(
+                    "br {} -> {}, {}", c, l_a, l_b));
+                self.emit_label(&l_a);
+                self.emit(&format!("!{}", c));
+                self.convert_payload(
+                    nd, v, &slot, &sa[0], &ta[0]);
+                self.emit(&format!("jmp {}", l_j));
+                self.emit_label(&l_b);
+                self.emit(&format!("!{}", c));
+                if sa.len() > 1 {
+                    self.convert_payload(
+                        nd, v, &slot, &sa[1], &ta[1]);
+                }
+                self.emit(&format!("jmp {}", l_j));
+                self.emit_label(&l_j);
+            }
+            self.need_noop = true;
+            self.emit(sa_base::__INTERN_622);
+            self.release_val(v);
+            let mut o = val(slot, ty);
+            o.sname = String::from(sname);
+            o.owned = false;
+            o
+        }
+        // load payload word-offset 1 as src type,
+        // coerce to dst type, store into slot offset 1
+        pub fn convert_payload(
+            &mut self, nd: i64, v: &Val, slot: &str,
+            src: &str, dst: &str) {
+            let sty = self.resolve_ty(ty_of_tstr(src), src);
+            let p = self.load_val(&v.reg, 1, sty, src,
+                                  TY_UNKNOWN, 0);
+            let dty = self.resolve_ty(ty_of_tstr(dst), dst);
+            let q = self.coerce(nd, p, dty, dst);
+            self.store_val(nd, slot, 1, q, dty, dst,
+                           TY_UNKNOWN, 0);
+        }
+    }
+
+    // payload component pair convertible by coerce_text
+    // (identity handled by tstr_match at the call site)
+    pub fn text_pair(src: &str, dst: &str) -> bool {
+        let s_str = src == "string" || src == "str";
+        let d_str = dst == "string" || dst == "str";
+        if s_str && dst == "Vec<u8>" { return true; }
+        if src == "Vec<u8>" && d_str { return true; }
+        if d_str && ty_is_int(ty_of_tstr(src)) {
+            return true;
+        }
+        let sh = tstr_head(src);
+        if sh == tstr_head(dst)
+            && (sh == "Option" || sh == "Result") {
+            let sa = tstr_args(src);
+            let ta = tstr_args(dst);
+            if sa.len() != ta.len() || sa.is_empty() {
+                return false;
+            }
+            let mut i: usize = 0;
+            while i < sa.len() {
+                if !tstr_match(&ta[i], &sa[i])
+                    && !text_pair(&sa[i], &ta[i]) {
+                    return false;
+                }
+                i += 1;
+            }
+            return true;
+        }
+        false
+    }

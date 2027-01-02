@@ -369,6 +369,7 @@ use std::collections::HashMap;
         pub need_noop: bool,
         pub need_exit: bool,
         pub need_io: bool,
+        pub need_bytes_str: bool,
         pub assoc_bound: Vec<String>,
     }
     impl Lower {
@@ -628,6 +629,11 @@ use std::collections::HashMap;
             } else { v0 };
             let v = if v0.ty == TY_STR || is_agg(v0.ty) { v0 }
                 else { self.materialize(v0) };
+            // next15: char/str/Vec<u8> slots (coerce_text)
+            if let Some(o) = self.coerce_text(nd, &v, ty,
+                                              sname) {
+                return o;
+            }
             if is_agg(ty) || ty == TY_VEC || ty == TY_REF
                 || ty == TY_FUTURE || ty == TY_TASK
                 || ty == TY_POLL || ty == TY_EXECUTOR {
@@ -737,7 +743,8 @@ use std::collections::HashMap;
                             &tstr_of(v0.ty, &v0.sname,
                                      v0.elem, v0.len)))
             } else if ity == TY_STR {
-                v0.ty == TY_STR
+                v0.ty == TY_STR || ty_is_int(v0.ty)
+                    || is_vec_u8(&v0)
             } else if ty_is_int(ity) {
                 ty_is_int(v0.ty)
             } else if ty_is_float(ity) {
@@ -795,7 +802,7 @@ use std::collections::HashMap;
                          elem: i64, len: i64) {
             let ty = self.resolve_ty(ty0, sname);
             if ty == TY_STR {
-                let v = self.deref_str(v);
+                let v = self.coerce(nd, v, TY_STR, "");
                 self.emit(&format!("store {}+{}, {} as i64", base,
                                    off * 8, v.reg));
                 self.emit(&format!("store {}+{}, {} as i64", base,
@@ -804,7 +811,11 @@ use std::collections::HashMap;
                 return;
             }
             if is_agg(ty) {
-                // v.reg is a borrowed slot base; copy words
+                // next15: text payloads convert first
+                // (let v: Vec<u8> = s, Result payloads);
+                // v.reg is then a borrowed slot base
+                let v = self.coerce_agg_text(nd, v, ty,
+                                             sname);
                 let w = self.words_of(ty, sname, elem, len);
                 let src = v.reg.clone();
                 let mut i: i64 = 0;

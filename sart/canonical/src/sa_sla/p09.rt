@@ -365,14 +365,9 @@ use std::collections::HashMap;
                         return val(r, TY_I64);
                     }
                     let a0 = self.gen_expr(node.kids[0]);
-                    let a = self.deref_str(a0);
-                    if a.ty != TY_STR {
-                        self.fail(nd, format!(
-                            "str::{} expects a string \
-                             argument, found {}", node.s,
-                            tstr_of(a.ty, &a.sname, a.elem,
-                                    a.len)));
-                    }
+                    // next15: char/Vec<u8> pattern converts
+                    // like a string slot (contains(46))
+                    let a = self.coerce(nd, a0, TY_STR, "");
                     self.need_str_methods = true;
                     self.need_streq = true;
                     let helper = match node.s.as_str() {

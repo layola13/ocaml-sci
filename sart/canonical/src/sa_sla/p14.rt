@@ -34,10 +34,10 @@ use std::collections::HashMap;
                         k += 1;
                     }
                 } else if pty == TY_STR {
-                    // coerce, not deref_str alone: a non-string
-                    // arg (char literal 46 for contains_sla,
-                    // Vec<u8> for substr_sla in stage1) used
-                    // to emit empty SA operands silently
+                    // coerce, not deref_str alone: char and
+                    // Vec<u8> args convert truly (next15);
+                    // other mismatches fail loudly instead
+                    // of emitting empty SA operands
                     let v = self.coerce(nd, v, TY_STR, "");
                     arg_regs.push(v.reg.clone());
                     arg_regs.push(v.reg2.clone());
