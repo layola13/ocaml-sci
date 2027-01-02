@@ -537,7 +537,10 @@ use std::collections::HashMap;
                 || n == "sa_std_compress_supported"
                 || n == "signal"
                 || n == "dlopen" || n == "dlsym"
-                || n == "dlclose";
+                || n == "dlclose"
+                || n == "sqlite3_prepare"
+                || n == "sqlite3_step"
+                || n == "sqlite3_finalize";
             if has_face {
                 if !fd { g.push(','); }
                 fd = false;
