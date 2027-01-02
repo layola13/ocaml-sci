@@ -2267,11 +2267,17 @@ function __access(pathPtr, pathLen, mode) {
       || !__io_dest_ok(pathPtr, pathLen)))) {
     __last_errno = 14; return -14;
   }
+  /* js260: access(2) mode is only F_OK/R_OK/W_OK/X_OK;
+     anything outside 0..7 is EINVAL before the path lookup
+     (interpreter access_c).  Node accessSync throws
+     ERR_OUT_OF_RANGE there, mapped to -5. */
+  mode = $t(__num(mode));
+  if (mode < 0 || mode > 7) { __last_errno = 22; return -22; }
   const fs = __node_fs();
   if (!fs) return -38;
   try {
     const path = __fs_path(pathPtr, pathLen);
-    fs.accessSync(path, $t(__num(mode)));
+    fs.accessSync(path, mode);
     return 0;
   } catch (e) { return __errno_neg(e); }
 }
@@ -2286,7 +2292,11 @@ function __chmod(pathPtr, pathLen, mode) {
   if (!fs) return -38;
   try {
     const path = __fs_path(pathPtr, pathLen);
-    fs.chmodSync(path, $t(__num(mode)));
+    /* js260: fchmodat masks mode to 0o7777 in the kernel;
+       Node chmodSync asserts IsInt32, so mode >= 2^31
+       aborted the process and mode=-1 threw
+       ERR_OUT_OF_RANGE.  Mask like __fs_set_permissions. */
+    fs.chmodSync(path, $t(__num(mode)) & 0o7777);
     return 0;
   } catch (e) { return __errno_neg(e); }
 }
@@ -2295,7 +2305,7 @@ function __fchmod(fd, mode) {
   if (!fs) return -38;
   try {
     fs.fchmodSync(__fd_resolve($t(__num(fd))).fd,
-      $t(__num(mode)));
+      $t(__num(mode)) & 0o7777);
     return 0;
   } catch (e) { return __errno_neg(e); }
 }
@@ -6565,14 +6575,18 @@ function __fs_mkdir_p_buf(path, mode) {
 }
 function __fs_make_dir(ptr, len, mode) {
   try {
-    __fs_mkdir_p_buf(__fs_path_buf(ptr, len), $t(mode) >>> 0);
+    /* js260: mkdir(2) masks mode to 0o7777 (then umask);
+       >>> 0 handed Node a uint32 whose mode argument
+       asserts IsInt32, aborting the process for
+       mode >= 2^31 / mode=-1. */
+    __fs_mkdir_p_buf(__fs_path_buf(ptr, len), $t(mode) & 0o7777);
     return 0;
   } catch (e) { return __fs_err(e); }
 }
 function __fs_create_dir(ptr, len, mode) {
   try {
     __fs_need().mkdirSync(__fs_path_buf(ptr, len),
-      { mode: $t(mode) >>> 0 });
+      { mode: $t(mode) & 0o7777 });
     return 0;
   } catch (e) { return __fs_err(e); }
 }
