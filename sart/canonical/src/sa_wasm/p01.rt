@@ -3,12 +3,10 @@ use super::*;
 use sa_base::sa_types::*;
 use sa_base::syntax::*;
 use std::collections::HashMap;
-
     pub const TY_I32: u8 = 0x7f;
     pub const TY_I64: u8 = 0x7e;
     pub const TY_F32: u8 = 0x7d;
     pub const TY_F64: u8 = 0x7c;
-
     #[derive(Drop)]
     pub struct Ctx {
         pub func_index: HashMap<String, i64>,
@@ -28,7 +26,6 @@ use std::collections::HashMap;
         pub nhelp: i64,
         pub err: String,
     }
-
     // Resolved call_indirect signature, keyed by global
     // instruction index (resolved before bodies are emitted
     // so type_id can extend ctx.types).
@@ -44,7 +41,6 @@ use std::collections::HashMap;
         // i32+u32 candidates default signed, disclosed)
         pub ret_unsigned: bool,
     }
-
     pub fn wty(t: PrimType) -> u8 {
         match t {
             PrimType::V128 => TY_V128,
@@ -55,7 +51,6 @@ use std::collections::HashMap;
             _ => TY_I64,
         }
     }
-
     pub fn uleb(out: &mut Vec<u8>, mut v: u64) {
         loop {
             let mut b = (v & 0x7f) as u8;
@@ -65,7 +60,6 @@ use std::collections::HashMap;
             if v == 0 { break; }
         }
     }
-
     pub fn sleb(out: &mut Vec<u8>, mut v: i64) {
         loop {
             let mut b = (v & 0x7f) as u8;
@@ -77,21 +71,18 @@ use std::collections::HashMap;
             if done { break; }
         }
     }
-
     pub fn section(out: &mut Vec<u8>, id: u8, body: &Vec<u8>) {
         out.push(id);
         uleb(out, body.len() as u64);
         let mut i: usize = 0;
         while i < body.len() { out.push(body[i]); i += 1; }
     }
-
     pub fn wname(out: &mut Vec<u8>, s: &str) {
         uleb(out, s.len() as u64);
         let b = s.as_bytes();
         let mut i: usize = 0;
         while i < b.len() { out.push(b[i]); i += 1; }
     }
-
     pub fn type_id(ctx: &mut Ctx, params: &Vec<u8>, results: &Vec<u8>) -> i64 {
         let mut i: usize = 0;
         while i < ctx.types.len() {
@@ -103,7 +94,6 @@ use std::collections::HashMap;
         ctx.types.push((params.clone(), results.clone()));
         (ctx.types.len() - 1) as i64
     }
-
     pub fn sig_types(s: &FuncSig) -> (Vec<u8>, Vec<u8>) {
         // family-kit-pc: pc_* extern f64 params cross the
         // wasm import boundary as i64 bits (Kit pc_thin
@@ -127,7 +117,6 @@ use std::collections::HashMap;
         else if s.return_fallible { results.push(TY_I64); }
         (params, results)
     }
-
     // Collect statics (consts + text literals), imports
     // (called externs only, oracle on-demand registry), and
     // the function index space: imports, defined, helpers.
@@ -345,7 +334,6 @@ use std::collections::HashMap;
         }
         true
     }
-
     pub fn put_i64_at(ctx: &mut Ctx, addr: i64, v: i64) {
         let off = (addr - 1024) as usize;
         let mut k: usize = 0;
@@ -354,7 +342,6 @@ use std::collections::HashMap;
             k += 1;
         }
     }
-
     pub fn collect_text(ctx: &mut Ctx, b: &Body, addr: &mut i64) {
         // Only call args / assign / op operands carry Text_lit
         // in the core subset; scan the common shapes.
@@ -376,7 +363,6 @@ use std::collections::HashMap;
             _ => {}
         }
     }
-
     pub fn intern_text(ctx: &mut Ctx, v: &Value, addr: &mut i64) {
         match v {
             Value::Text_lit(t__id) => { let t = &**t__id; 
@@ -420,7 +406,6 @@ use std::collections::HashMap;
         // merge is OR (unsigned wins, never default signed)
         pub reg_unsigned: HashMap<String, bool>,
     }
-
     pub fn prim_unsigned(ty: PrimType) -> bool {
         match ty {
             PrimType::U8 | PrimType::U16 | PrimType::U32
@@ -428,7 +413,6 @@ use std::collections::HashMap;
             _ => false,
         }
     }
-
     pub fn src_unsigned(f: &Fctx, a: &Value) -> bool {
         match a {
             Value::Reg(n__id) => {
@@ -439,11 +423,9 @@ use std::collections::HashMap;
             _ => false,
         }
     }
-
     pub fn reg_type(f: &Fctx, name: &str) -> u8 {
         match f.reg_ty.get(name) { Some(&t) => t, None => TY_I64 }
     }
-
     pub fn src_bits(f: &Fctx, a: &Value) -> i64 {
         match a {
             Value::Reg(n__id) => {
@@ -453,7 +435,6 @@ use std::collections::HashMap;
             _ => 0,
         }
     }
-
     pub fn add_local(f: &mut Fctx, name: &str, ty: u8) -> i64 {
         match f.locals.get(name) {
             Some(&i) => i,
@@ -466,7 +447,6 @@ use std::collections::HashMap;
             }
         }
     }
-
     pub fn convert(out: &mut Vec<u8>, from: u8, to: u8) {
         if from == to || to == 0 { return; }
         if from == TY_I64 && to == TY_F64 { out.push(0xbf); }
@@ -487,7 +467,6 @@ use std::collections::HashMap;
         }
         else if from == TY_I64 && to == TY_I32 { out.push(0xa7); }
     }
-
     // Register value widening: signed i32 regs sign-extend
     // (match-guard classify(-3) slt), unsigned zero-extend.
     // Address paths keep plain convert (zero-extend).
@@ -502,7 +481,6 @@ use std::collections::HashMap;
             convert(out, reg_type(f, name), to);
         }
     }
-
     pub fn emit_value(ctx: &Ctx, f: &mut Fctx, out: &mut Vec<u8>,
                       v: &Value, want: u8) {
         match v {
@@ -585,12 +563,10 @@ use std::collections::HashMap;
             }
         }
     }
-
     pub fn set_dst(f: &mut Fctx, out: &mut Vec<u8>, dst: &str, ty: u8) {
         let idx = add_local(f, dst, ty);
         out.push(0x21); uleb(out, idx as u64);
     }
-
     pub fn addr_of(ctx: &Ctx, f: &mut Fctx, out: &mut Vec<u8>,
                    base: &str) {
         // base may name a @const directly (load VT+0)
@@ -606,7 +582,6 @@ use std::collections::HashMap;
         convert(out, reg_type(f, base), TY_I64);
         out.push(0xa7); // i32.wrap_i64
     }
-
     pub fn memarg(out: &mut Vec<u8>, offset: i64) {
         uleb(out, 0);
         uleb(out, offset as u64);
