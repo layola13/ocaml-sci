@@ -1,34 +1,185 @@
-// demos/welcome thin port (floor/backdrop/env/orbit; logo
-// character detail pending). Original: playcanvas/engine
+// demos/welcome thin port: hopping PlayCanvas cube, all logic
+// in rt. Original: playcanvas/engine
 // examples/src/examples/demos/welcome/example.mjs
 use pc;
 use orbit;
+pub static CUBE: Mutex<i32> = Mutex::new(0);
+pub static BODY: Mutex<i32> = Mutex::new(0);
+pub static EYE_L: Mutex<i32> = Mutex::new(0);
+pub static EYE_R: Mutex<i32> = Mutex::new(0);
+pub static SQUASH: Mutex<f64> = Mutex::new(1.0);
+pub static SQUASH_V: Mutex<f64> = Mutex::new(0.0);
+pub static HOP_T: Mutex<f64> = Mutex::new(0.0);
+pub static REST_T: Mutex<f64> = Mutex::new(0.0);
+pub static REST_D: Mutex<f64> = Mutex::new(1.0);
+pub static HOPS: Mutex<i32> = Mutex::new(0);
+pub static AIR: Mutex<i32> = Mutex::new(0);
+pub static YAW: Mutex<f64> = Mutex::new(0.0);
+pub static START_YAW: Mutex<f64> = Mutex::new(0.0);
+pub static TARGET_YAW: Mutex<f64> = Mutex::new(0.0);
+pub static BLINK_T: Mutex<f64> = Mutex::new(2.0);
+pub static SEED: Mutex<i64> = Mutex::new(424242);
+pub fn rand01() -> f64 {
+    *SEED.lock().unwrap() = (*SEED.lock().unwrap() * 6364136223846793005 + 1442695040888963407) % 1000000007;
+    let v: i64 = *SEED.lock().unwrap();
+    if v < 0 { return (0 - v) as f64 / 1000000007.0; }
+    return v as f64 / 1000000007.0;
+}
+pub fn shape(parent: i32, kind: i32, r: f64, g: f64, b: f64, gloss: f64,
+             x: f64, y: f64, z: f64, sx: f64, sy: f64, sz: f64) -> i32 {
+    let e: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_render(e, kind); }
+    unsafe { pc_set3(e, 1, r, g, b); }
+    unsafe { pc_set(e, 6, gloss); }
+    unsafe { pc_set(e, 8, 1.0); }
+    unsafe { pc_set(e, 5, 0.0); }
+    unsafe { pc_setLocalPosition(e, x, y, z); }
+    unsafe { pc_setLocalScale(e, sx, sy, sz); }
+    unsafe { pc_addChild(parent, e); }
+    return e;
+}
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_app_root() };
-    unsafe { pc_scene_envAtlas(28, 1.0); }
-    let floor: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_addComponent_render(floor, 0); }
-    unsafe { pc_set3(floor, 1, 0.9, 0.9, 0.9); }
-    unsafe { pc_setLocalScale(floor, 200.0, 1.0, 200.0); }
-    unsafe { pc_setLocalPosition(floor, 0.0, 0.0 - 0.5, 0.0); }
-    unsafe { pc_addChild(root, floor); }
-    let backdrop: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_addComponent_render(backdrop, 1); }
-    unsafe { pc_set3(backdrop, 1, 0.15, 0.15, 0.2); }
-    unsafe { pc_setLocalScale(backdrop, 120.0, 120.0, 120.0); }
-    unsafe { pc_setLocalPosition(backdrop, 0.0, 10.0, 0.0 - 40.0); }
-    unsafe { pc_addChild(root, backdrop); }
-    let light: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_addComponent_light(light, 0); }
-    unsafe { pc_setLocalEulerAngles(light, 45.0, 30.0, 0.0); }
-    unsafe { pc_addChild(root, light); }
+    unsafe { pc_scene_envAtlas(28, 0.25); }
+    unsafe { pc_set(root, 44, 0.25); }
+    unsafe { pc_set(root, 47, 3.0); }
+    unsafe { pc_set3(root, 41, 0.149, 0.188, 0.204); }
+    unsafe { pc_set(root, 40, 0.035); }
+    shape(root, 2, 0.149, 0.188, 0.204, 0.93, 0.0, 0.0, 0.0, 200.0, 1.0, 200.0);
+    let backdrop: i32 = shape(root, 1, 0.149, 0.188, 0.204, 0.5, 0.0, 0.0, 0.0, 120.0, 120.0, 120.0);
+    unsafe { pc_set(backdrop, 10, 1.0); }
+    *CUBE.lock().unwrap() = unsafe { pc_new_Entity() };
+    unsafe { pc_addChild(root, *CUBE.lock().unwrap()); }
+    *BODY.lock().unwrap() = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_render(*BODY.lock().unwrap(), 0); }
+    unsafe { pc_set3(*BODY.lock().unwrap(), 1, 1.0, 1.0, 1.0); }
+    unsafe { pc_set(*BODY.lock().unwrap(), 6, 0.75); }
+    unsafe { pc_set(*BODY.lock().unwrap(), 15, 0.6); }
+    unsafe { pc_RoundedBoxGeometry(*BODY.lock().unwrap(), 0.22, 12, 0.5,
+        1.0, 0.671, 0.271, 0.941, 0.396, 0.188); }
+    unsafe { pc_addChild(*CUBE.lock().unwrap(), *BODY.lock().unwrap()); }
+    let body: i32 = *BODY.lock().unwrap();
+    *EYE_L.lock().unwrap() = unsafe { pc_new_Entity() };
+    unsafe { pc_setLocalPosition(*EYE_L.lock().unwrap(), 0.0 - 0.17, 0.6, 0.5); }
+    unsafe { pc_addChild(body, *EYE_L.lock().unwrap()); }
+    shape(*EYE_L.lock().unwrap(), 1, 0.169, 0.133, 0.2, 0.5, 0.0, 0.0, 0.0, 0.12, 0.17, 0.06);
+    shape(*EYE_L.lock().unwrap(), 1, 1.0, 1.0, 1.0, 0.5, 0.02, 0.035, 0.028, 0.035, 0.035, 0.01);
+    *EYE_R.lock().unwrap() = unsafe { pc_new_Entity() };
+    unsafe { pc_setLocalPosition(*EYE_R.lock().unwrap(), 0.17, 0.6, 0.5); }
+    unsafe { pc_addChild(body, *EYE_R.lock().unwrap()); }
+    shape(*EYE_R.lock().unwrap(), 1, 0.169, 0.133, 0.2, 0.5, 0.0, 0.0, 0.0, 0.12, 0.17, 0.06);
+    shape(*EYE_R.lock().unwrap(), 1, 1.0, 1.0, 1.0, 0.5, 0.02, 0.035, 0.028, 0.035, 0.035, 0.01);
+    shape(body, 1, 1.0, 0.435, 0.49, 0.4, 0.0 - 0.3, 0.42, 0.495, 0.13, 0.07, 0.02);
+    shape(body, 1, 1.0, 0.435, 0.49, 0.4, 0.3, 0.42, 0.495, 0.13, 0.07, 0.02);
+    softbox(root, 0.0 - 1.9, 1.3, 0.0 - 1.8, 0.75, 1.0, 0.95);
+    softbox(root, 2.0, 1.3, 0.0 - 1.5, 1.0, 0.86, 0.72);
     let camera: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_addComponent_camera(camera); }
-    unsafe { pc_setLocalPosition(camera, 0.0, 2.0, 8.0); }
+    unsafe { pc_set(camera, 30, 34.0); }
+    unsafe { pc_set(camera, 31, 0.1); }
+    unsafe { pc_set(camera, 32, 100.0); }
+    unsafe { pc_setLocalPosition(camera, 1.1, 1.5, 5.0); }
     unsafe { pc_addChild(root, camera); }
-    *ORBIT_PITCH.lock().unwrap() = 10.0;
-    orbit_init(camera, 0.0, 1.0, 0.0, 8.0);
+    *ORBIT_YAW.lock().unwrap() = 12.4;
+    *ORBIT_PITCH.lock().unwrap() = 11.0;
+    orbit_init(camera, 0.0, 0.5, 0.0, 5.2);
+    unsafe { pc_frame_set(camera, 0, 4.0); }
+    unsafe { pc_frame_set(camera, 1, 0.03); }
+    unsafe { pc_frame_set(camera, 2, 6.0); }
+    unsafe { pc_frame_set(camera, 7, 0.25); }
+    unsafe { pc_frame_set(camera, 4, 0.5); }
+    unsafe { pc_frame_set(camera, 5, 1.4); }
     return 0;
 }
-pub fn tick(dt_micros: i32) -> i32 { orbit_tick(); return 1; }
+pub fn softbox(root: i32, x: f64, y: f64, z: f64, r: f64, g: f64, b: f64) -> i32 {
+    let box_e: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_setLocalPosition(box_e, x, y, z); }
+    unsafe { pc_addChild(root, box_e); }
+    unsafe { pc_lookAt(box_e, 0.0, y, 0.0); }
+    let light: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_light(light, 2); }
+    unsafe { pc_set3(light, 20, r, g, b); }
+    unsafe { pc_set(light, 21, 6.0); }
+    unsafe { pc_set(light, 22, 10.0); }
+    unsafe { pc_set(light, 23, 40.0); }
+    unsafe { pc_set(light, 24, 60.0); }
+    unsafe { pc_set(light, 25, 1.0); }
+    unsafe { pc_setLocalEulerAngles(light, 90.0, 0.0, 0.0); }
+    unsafe { pc_setLocalScale(light, 0.5, 1.0, 2.0); }
+    unsafe { pc_addChild(box_e, light); }
+    let glow: i32 = shape(box_e, 2, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.5, 1.0, 2.0);
+    unsafe { pc_set3(glow, 2, r, g, b); }
+    unsafe { pc_set(glow, 7, 3.0); }
+    unsafe { pc_setLocalEulerAngles(glow, 0.0 - 90.0, 0.0, 0.0); }
+    return 0;
+}
+pub fn tick(dt_micros: i32) -> i32 {
+    orbit_tick();
+    let mut dt: f64 = dt_micros as f64 * 0.000001;
+    if dt > 0.0333333 { dt = 0.0333333; }
+    let mut height: f64 = 0.0;
+    let mut crouching: i32 = 0;
+    if *AIR.lock().unwrap() == 1 {
+        *HOP_T.lock().unwrap() = *HOP_T.lock().unwrap() + dt;
+        let mut t: f64 = *HOP_T.lock().unwrap() / 0.55;
+        if t > 1.0 { t = 1.0; }
+        let spin: i32 = if *HOPS.lock().unwrap() % 4 == 0 { 1 } else { 0 };
+        height = 4.0 * t * (1.0 - t) * 0.55;
+        if spin == 1 { height = height * 2.0; }
+        let turn: f64 = t * t * (3.0 - 2.0 * t);
+        *YAW.lock().unwrap() = *START_YAW.lock().unwrap()
+            + (*TARGET_YAW.lock().unwrap() - *START_YAW.lock().unwrap()) * turn;
+        if spin == 1 { *YAW.lock().unwrap() = *YAW.lock().unwrap() + turn * 360.0; }
+        if t >= 1.0 {
+            *AIR.lock().unwrap() = 0;
+            *REST_T.lock().unwrap() = 0.0;
+            *REST_D.lock().unwrap() = 0.6 + rand01() * 1.2;
+            *YAW.lock().unwrap() = *TARGET_YAW.lock().unwrap();
+            *SQUASH_V.lock().unwrap() = *SQUASH_V.lock().unwrap() - 5.0;
+        }
+    } else {
+        *REST_T.lock().unwrap() = *REST_T.lock().unwrap() + dt;
+        if *REST_T.lock().unwrap() > *REST_D.lock().unwrap() - 0.18 { crouching = 1; }
+        if *REST_T.lock().unwrap() > *REST_D.lock().unwrap() {
+            *AIR.lock().unwrap() = 1;
+            *HOP_T.lock().unwrap() = 0.0;
+            *HOPS.lock().unwrap() = *HOPS.lock().unwrap() + 1;
+            if *HOPS.lock().unwrap() % 4 == 0 {
+                *SQUASH_V.lock().unwrap() = *SQUASH_V.lock().unwrap() + 7.0;
+            } else {
+                *SQUASH_V.lock().unwrap() = *SQUASH_V.lock().unwrap() + 5.0;
+            }
+            *START_YAW.lock().unwrap() = *YAW.lock().unwrap();
+            *TARGET_YAW.lock().unwrap() = *ORBIT_YAW.lock().unwrap() + (rand01() * 60.0 - 30.0);
+        }
+    }
+    let rest: f64 = if crouching == 1 { 0.8 } else { 1.0 };
+    *SQUASH_V.lock().unwrap() = *SQUASH_V.lock().unwrap()
+        + ((rest - *SQUASH.lock().unwrap()) * 320.0 - *SQUASH_V.lock().unwrap() * 14.0) * dt;
+    *SQUASH.lock().unwrap() = *SQUASH.lock().unwrap() + *SQUASH_V.lock().unwrap() * dt;
+    let mut lo: f64 = 0.1;
+    let mut hi: f64 = 2.0;
+    let mut mid: f64 = 1.0;
+    let mut i: i32 = 0;
+    while i < 24 {
+        mid = (lo + hi) * 0.5;
+        if mid * mid < *SQUASH.lock().unwrap() { lo = mid; } else { hi = mid; }
+        i = i + 1;
+    }
+    let width: f64 = 1.0 / mid;
+    unsafe { pc_setLocalScale(*BODY.lock().unwrap(), width, *SQUASH.lock().unwrap(), width); }
+    unsafe { pc_setLocalPosition(*CUBE.lock().unwrap(), 0.0, height, 0.0); }
+    unsafe { pc_setLocalEulerAngles(*CUBE.lock().unwrap(), 0.0, *YAW.lock().unwrap(), 0.0); }
+    *BLINK_T.lock().unwrap() = *BLINK_T.lock().unwrap() - dt;
+    if *BLINK_T.lock().unwrap() < 0.0 { *BLINK_T.lock().unwrap() = 2.0 + rand01() * 3.0; }
+    let mut blink: f64 = 1.0;
+    if *BLINK_T.lock().unwrap() < 0.15 {
+        blink = *BLINK_T.lock().unwrap() / 0.075 - 1.0;
+        if blink < 0.0 { blink = 0.0 - blink; }
+        if blink < 0.1 { blink = 0.1; }
+    }
+    unsafe { pc_setLocalScale(*EYE_L.lock().unwrap(), 1.0, blink, 1.0); }
+    unsafe { pc_setLocalScale(*EYE_R.lock().unwrap(), 1.0, blink, 1.0); }
+    return 1;
+}
 pub fn main() -> i32 { return 0; }

@@ -287,6 +287,23 @@ export function createThinHost(pc, app) {
       o.e.render.meshInstances[0].setInstancing(vb);
       return 0n;
     },
+    // RoundedBoxGeometry link: rt supplies radius/colors
+    pc_RoundedBoxGeometry: ([h, radius, seg, yOff, br, bg, bb, tr, tg, tb]) => {
+      const geo = new pc.RoundedBoxGeometry({ radius: f64(radius), radiusSegments: i32(seg), yOffset: f64(yOff) });
+      const colors = [];
+      for (let i = 1; i < geo.positions.length; i += 3) {
+        const t = geo.positions[i];
+        colors.push((f64(br) + (f64(tr) - f64(br)) * t) * 255,
+                    (f64(bg) + (f64(tg) - f64(bg)) * t) * 255,
+                    (f64(bb) + (f64(tb) - f64(bb)) * t) * 255, 255);
+      }
+      geo.colors = colors;
+      const o = get(h);
+      o.e.addComponent('render', { type: 'asset' });
+      o.mat.diffuseVertexColor = true; o.mat.vertexColorGamma = true; o.mat.update();
+      o.e.render.meshInstances = [new pc.MeshInstance(pc.Mesh.fromGeometry(app.graphicsDevice, geo), o.mat, o.e)];
+      return 0n;
+    },
     pc_log: ([v]) => { console.log('[rt]', i32(v)); return 0n; },
     // load glb container asset, instantiate under entity h
     pc_load_model: ([h, id]) => {

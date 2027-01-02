@@ -57,4 +57,5 @@ unsafe extern "C" {
     fn pc_scene_light_count(h: i32) -> i32;
     fn pc_scene_light_set(h: i32, idx: i32, v: f64) -> i32;
     fn pc_anim_child(h: i32, slot: i32, point: f64, speed: f64) -> i32;
+    fn pc_RoundedBoxGeometry(h: i32, radius: f64, seg: i32, yOff: f64, br: f64, bg: f64, bb: f64, tr: f64, tg: f64, tb: f64) -> i32;
 }
