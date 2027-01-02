@@ -15,8 +15,6 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
         + ptr + " n=" + n + " memory=" + size);
     return [p, len];
   };
-  const fmtBufs = new Map();
-  let fmtNext = 1;
   const libcDefaults = options.defaultHost === false ? {} : {
     memcpy: (dst, src, n) => {
       const [d, len] = range(dst, n, "memcpy dst");
@@ -60,6 +58,9 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
       BigInt(saIndexOf(hay, hlen, ndl, nlen, from, true, false)),
     sa_string_last_index_of: (hay, hlen, ndl, nlen, from) =>
       BigInt(saIndexOf(hay, hlen, ndl, nlen, from, false, true)),
+    // fmt buffer descriptor (guest builtin shape): 64B
+    // struct, +0 kind6|magic, +8 alive=1, +16 data, +24
+    // len; handle is the descriptor ptr itself.
     sa_fmt_u64: (value, base) => {
       const v = BigInt.asUintN(64, BigInt(value));
       const text = Number(base) === 16
@@ -68,21 +69,64 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
       const ptr = instanceRef.exports.sa_wasm_mem_alloc(
         BigInt(Math.max(bytes.length, 1)), 1n);
       memBytes(ptr, bytes.length).set(bytes);
-      const h = fmtNext++;
-      fmtBufs.set(h, { ptr: BigInt(ptr), len: bytes.length });
-      return BigInt(h);
+      const desc = Number(instanceRef.exports
+        .sa_wasm_mem_alloc(64n, 0n));
+      const dv = new DataView(
+        instanceRef.exports.memory.buffer);
+      dv.setBigInt64(desc, 6491657387877859328n | 6n, true);
+      dv.setBigInt64(desc + 8, 1n, true);
+      dv.setBigInt64(desc + 16, BigInt(ptr), true);
+      dv.setBigInt64(desc + 24, BigInt(bytes.length), true);
+      return BigInt(desc);
     },
-    sa_fmt_buffer_data: (buf) => {
-      const e = fmtBufs.get(Number(buf));
-      return e ? e.ptr : 0n;
+    // family-mem: sa_mem_free/mmap/munmap/mprotect.
+    // sa_mem_free returns the block to the pool; null is a
+    // no-op, double/foreign free throws loudly (header
+    // magic 0x5a.., sign bit = already free).
+    sa_mem_free: (ptr) => {
+      if (!ptr) return;
+      checkFree(ptr, "sa_mem_free");
+      instanceRef.exports.sa_wasm_mem_give(BigInt(ptr));
     },
-    sa_fmt_buffer_len: (buf) => {
-      const e = fmtBufs.get(Number(buf));
-      return e ? BigInt(e.len) : 0n;
+    // mmap: anonymous zero-filled allocation only; addr,
+    // prot, flags, fd and offset are not honored (file
+    // mapping stays a missing-extern/fd-family matter).
+    mmap: (addr, len, prot, flags, fd, offset) => {
+      const n = Number(len);
+      if (!Number.isInteger(n) || n <= 0 || n > 1073741824)
+        throw new Error("sa-wasm: mmap bad len: " + len);
+      return instanceRef.exports.sa_wasm_mem_alloc(
+        BigInt(n), 0n);
     },
-    sa_fmt_buffer_free: (buf) =>
-      fmtBufs.delete(Number(buf)) ? 0 : 2,
+    munmap: (addr, len) => {
+      range(addr, len, "munmap");
+      if (!addr) throw new Error("sa-wasm: munmap bad addr: 0");
+      checkFree(addr, "munmap");
+      instanceRef.exports.sa_wasm_mem_give(BigInt(addr));
+      return 0;
+    },
+    // mprotect: disclosed no-op — protection is NOT
+    // enforced (linear memory has no page protection);
+    // bounds still throw loudly. Probe annotates this.
+    mprotect: (addr, len, prot) => {
+      range(addr, len, "mprotect");
+      return 0;
+    },
   };
+  function checkFree(ptr, what) {
+    const p = Number(ptr);
+    const size = instanceRef.exports.memory.buffer.byteLength;
+    if (!Number.isInteger(p) || p < 8 || p >= size)
+      throw new Error("sa-wasm: " + what + " bad ptr: " + ptr);
+    const hdr = new DataView(instanceRef.exports.memory.buffer)
+      .getBigInt64(p - 8, true);
+    if ((hdr & 0x7f00000000000000n) !== 0x5a00000000000000n)
+      throw new Error("sa-wasm: " + what
+        + " foreign ptr: " + ptr);
+    if (hdr < 0n)
+      throw new Error("sa-wasm: " + what
+        + " double free: " + ptr);
+  }
   function saIndexOf(hay, hlen, ndl, nlen, from, fold, last) {
     const hl = Number(hlen), nl = Number(nlen);
     const [hp] = range(hay, hlen, "sa_string_index_of hay");
