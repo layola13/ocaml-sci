@@ -143,7 +143,7 @@ fn tick(dt_micros: i32) -> i32 {
         let t: f64 = HOP_T / 0.55;
         if t > 1.0 { t = 1.0; }
         let spin: i32 = if HOPS % 4 == 0 { 1 } else { 0 };
-        height = 4.0 * t * (1.0 - t) * 1.2;
+        height = 4.0 * t * (1.0 - t) * 0.55;
         if spin == 1 { height = height * 2.0; }
         let turn: f64 = t * t * (3.0 - 2.0 * t);
         YAW = START_YAW
