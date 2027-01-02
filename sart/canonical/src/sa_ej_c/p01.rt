@@ -4541,9 +4541,15 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
         anoned
     };
     // port38: final semi-brace re-run (see sa_ej_b).
-    if ej_semi_brace_late_enabled() {
-        Ok(ej_semi_brace(&merged))
+    let semilate = if ej_semi_brace_late_enabled() {
+        ej_semi_brace(&merged)
     } else {
-        Ok(merged)
+        merged
+    };
+    // port39: guard dedup + brace drop (see sa_ej_b).
+    if ej_guard_dedup_enabled() {
+        Ok(ej_guard_dedup(&semilate))
+    } else {
+        Ok(semilate)
     }
 }

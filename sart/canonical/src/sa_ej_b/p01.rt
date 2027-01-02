@@ -9756,3 +9756,247 @@ pub fn ej_case_merge(text: &str, inline: bool) -> String {
     out.push_str(&text[pos..]);
     out
 }
+
+// port39 guard-dedup: connect38's largest repeated
+// template is the status guard if(_a(a)){return 1}
+// (20,716 sites / 393KB), 6,545 of them exact
+// consecutive duplicates. The callee is a pure load
+// helper identified by definition shape
+// function NAME(P){return A(B(C(P,NUM),8))} (the
+// name itself is rename-pool assigned and unstable:
+// in fib/hello the same name is the address-add
+// helper, so name-only matching would be unsound).
+// A pure load has no side effect and memory cannot
+// change between adjacent identical guards, so a
+// duplicate guard is unreachable-or-false exactly
+// like the first and can be dropped; the remaining
+// guard drops its braces (if(N(a))return 1; -- an
+// else after it still binds to this if, and a guard
+// nested as an unbraced if/else body keeps the same
+// else binding). sim on connect38: raw -138,526
+// gzip9 -4,886 brotli11 -1,712 three-negative
+// (dedup alone is brotli-positive; the stack is
+// three-negative), stdout byte-identical.
+// Strings/comments/regex skipped, backtick aborts
+// verbatim. SA_JS_GUARD_DEDUP=0 restores the
+// port38 output verbatim.
+pub fn ej_guard_dedup_enabled() -> bool {
+    match std::env::var("SA_JS_GUARD_DEDUP") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
+pub fn ej_guard_dedup(text: &str) -> String {
+    let b = text.as_bytes();
+    let n = b.len();
+    let mut i: usize = 0;
+    while i < n {
+        if b[i] == 96 {
+            return text.to_string();
+        }
+        i += 1;
+    }
+    // Collect pure-load helper names by definition
+    // shape function NAME(P){return A(B(C(P,NUM),8))}.
+    let mut pure: Vec<String> = Vec::new();
+    i = 0;
+    while i + 9 < n {
+        if &text[i..i + 9] == "function " {
+            let s0 = i + 9;
+            let mut j = s0;
+            while j < n && ej_is_ident_char(b[j]) {
+                j += 1;
+            }
+            if j > s0 && j < n && b[j] == 40 {
+                // param ident
+                let p0 = j + 1;
+                let mut k = p0;
+                while k < n && ej_is_ident_char(b[k]) {
+                    k += 1;
+                }
+                let param = &text[p0..k];
+                let mid = "){return ";
+                if k > p0 && k + mid.len() <= n
+                    && &text[k..k + mid.len()] == mid {
+                    let mut p = k + mid.len();
+                    let mut ok = true;
+                    let mut depth: i64 = 0;
+                    // A(B(C(param,NUM),8))}
+                    let mut stage: i64 = 0;
+                    while ok && stage < 3 {
+                        let a0 = p;
+                        while p < n && ej_is_ident_char(b[p]) {
+                            p += 1;
+                        }
+                        if p == a0 || p >= n || b[p] != 40 {
+                            ok = false;
+                        } else {
+                            p += 1;
+                            depth += 1;
+                            stage += 1;
+                        }
+                    }
+                    if ok {
+                        // param,NUM),8))}
+                        let tail_a = param;
+                        if p + tail_a.len() < n
+                            && &text[p..p + tail_a.len()] == tail_a
+                            && b[p + tail_a.len()] == 44 {
+                            p += tail_a.len() + 1;
+                            let d0 = p;
+                            while p < n && b[p] >= 48 && b[p] <= 57 {
+                                p += 1;
+                            }
+                            let tail_b = "),8))}";
+                            if p > d0 && p + tail_b.len() <= n
+                                && &text[p..p + tail_b.len()] == tail_b {
+                                pure.push(text[s0..j].to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    if pure.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    i = 0;
+    let mut last: i64 = 0;
+    let mut last_op: u8 = 0;
+    let mut prev_word = String::new();
+    let mut prev_sig: u8 = 0;
+    let mut last_guard = String::new();
+    let mut last_guard_end: usize = 0;
+    let mut have_guard = false;
+    while i < n {
+        let c = b[i];
+        if c == 47 && i + 1 < n && b[i + 1] == 47 {
+            let s0 = i;
+            while i < n && b[i] != 10 {
+                i += 1;
+            }
+            out.push_str(&text[s0..i]);
+            continue;
+        }
+        if c == 47 && i + 1 < n && b[i + 1] == 42 {
+            let s0 = i;
+            i += 2;
+            while i + 1 < n && !(b[i] == 42 && b[i + 1] == 47) {
+                i += 1;
+            }
+            i += 2;
+            out.push_str(&text[s0..i]);
+            continue;
+        }
+        if c == 34 || c == 39 {
+            let s0 = i;
+            i = ej_skip_string(b, i);
+            out.push_str(&text[s0..i]);
+            last = 1;
+            prev_word = String::new();
+            prev_sig = 34;
+            continue;
+        }
+        if c == 47 && ej_regex_allowed(last, last_op, &prev_word) {
+            let s0 = i;
+            i = ej_skip_regex(b, i);
+            out.push_str(&text[s0..i]);
+            last = 1;
+            prev_word = String::new();
+            prev_sig = 47;
+            continue;
+        }
+        // Guard shape at i: if(CALLEE(ARG)){return 1}
+        // or if(CALLEE(ARG))return 1;
+        if c == 105 && i + 3 < n && &text[i..i + 3] == "if("
+            && prev_sig != 46 {
+            let c0 = i + 3;
+            let mut j = c0;
+            while j < n && ej_is_ident_char(b[j]) {
+                j += 1;
+            }
+            let mut guard_end: usize = 0;
+            let mut key = String::new();
+            if j > c0 && j < n && b[j] == 40 {
+                let a0 = j + 1;
+                let mut k = a0;
+                while k < n && ej_is_ident_char(b[k]) {
+                    k += 1;
+                }
+                if k > a0 && k + 2 < n && b[k] == 41
+                    && b[k + 1] == 41 {
+                    let callee = &text[c0..j];
+                    let mut is_pure = false;
+                    let mut pi: usize = 0;
+                    while pi < pure.len() {
+                        if pure[pi].as_str() == callee {
+                            is_pure = true;
+                        }
+                        pi += 1;
+                    }
+                    if is_pure {
+                        let rest = k + 2;
+                        if rest + 10 <= n
+                            && &text[rest..rest + 10] == "{return 1}" {
+                            guard_end = rest + 10;
+                        } else if rest + 9 <= n
+                            && &text[rest..rest + 9] == "return 1;" {
+                            guard_end = rest + 9;
+                        }
+                        if guard_end > 0 {
+                            key = format!("{}({})", callee,
+                                &text[a0..k]);
+                        }
+                    }
+                }
+            }
+            if guard_end > 0 {
+                if have_guard && last_guard_end == i
+                    && last_guard == key {
+                    // exact consecutive duplicate: drop
+                    last_guard_end = guard_end;
+                    i = guard_end;
+                    last = 1;
+                    prev_word = String::new();
+                    prev_sig = 125;
+                    continue;
+                }
+                out.push_str("if(");
+                out.push_str(&key);
+                out.push_str(")return 1;");
+                last_guard = key;
+                last_guard_end = guard_end;
+                have_guard = true;
+                i = guard_end;
+                last = 1;
+                prev_word = String::new();
+                prev_sig = 59;
+                continue;
+            }
+        }
+        if ej_is_ident_start(c) {
+            let s0 = i;
+            while i < n && ej_is_ident_char(b[i]) {
+                i += 1;
+            }
+            out.push_str(&text[s0..i]);
+            prev_word = text[s0..i].to_string();
+            last = 3;
+            prev_sig = 97;
+            continue;
+        }
+        out.push_str(&text[i..i + 1]);
+        if c != 32 && c != 9 && c != 13 && c != 10 {
+            last = 2;
+            last_op = c;
+            prev_word = String::new();
+            prev_sig = c;
+        }
+        i += 1;
+    }
+    out
+}
