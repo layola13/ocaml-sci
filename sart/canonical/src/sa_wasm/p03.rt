@@ -552,7 +552,20 @@ use std::collections::HashMap;
                 || n == "sa_http_client_resp_free"
                 || n == "sa_http_client_body_reader_free"
                 || n == "sa_http_client_req_free"
-                || n == "sa_http_client_free";
+                || n == "sa_http_client_free"
+                || n == "sa_http_server_new"
+                || n == "sa_http_server_start"
+                || n == "sa_http_server_accept"
+                || n == "sa_http_server_req_get_path"
+                || n == "sa_http_server_req_get_header"
+                || n == "sa_http_server_req_get_body"
+                || n == "sa_http_server_resp_stream_new"
+                || n == "sa_http_server_resp_stream_write"
+                || n == "sa_http_server_resp_stream_flush"
+                || n == "sa_http_server_resp_stream_end"
+                || n == "sa_http_server_resp_stream_free"
+                || n == "sa_http_server_req_free"
+                || n == "sa_http_server_free";
             if has_face {
                 if !fd { g.push(','); }
                 fd = false;

@@ -918,6 +918,9 @@ pub const GLUE_TAIL: &str = r#"  const imports = {};
     memFree(ptr) {
       if (ptr) instance.exports.sa_wasm_mem_give(BigInt(ptr));
     },
+    httpServerResponses() {
+      return httpServerResponsesList;
+    },
     hostError() { return null; },
     exitCode() { return null; },
     memoryPages() {
