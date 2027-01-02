@@ -1,0 +1,52 @@
+// graphics/render-asset thin port. Original: playcanvas/engine
+// examples/src/examples/graphics/render-asset/example.mjs
+unsafe extern "C" {
+    fn pc_entity() -> i32;
+    fn pc_root() -> i32;
+    fn pc_add_child(p: i32, c: i32) -> i32;
+    fn pc_add_camera(h: i32) -> i32;
+    fn pc_set_position(h: i32, x: f64, y: f64, z: f64) -> i32;
+    fn pc_set_scale(h: i32, x: f64, y: f64, z: f64) -> i32;
+    fn pc_rotate(h: i32, x: f64, y: f64, z: f64) -> i32;
+    fn pc_set(h: i32, prop: i32, v: f64) -> i32;
+    fn pc_set3(h: i32, prop: i32, x: f64, y: f64, z: f64) -> i32;
+    fn pc_load_model(h: i32, asset: i32) -> i32;
+    fn pc_set_env(asset: i32, intensity: f64) -> i32;
+    fn pc_look_at(h: i32, x: f64, y: f64, z: f64) -> i32;
+}
+pub static CUBE0: Mutex<i32> = Mutex::new(0);
+pub static CUBE1: Mutex<i32> = Mutex::new(0);
+pub static STATUE: Mutex<i32> = Mutex::new(0);
+pub fn init() -> i32 {
+    let root: i32 = unsafe { pc_root() };
+    unsafe { pc_set_env(9, 1.0); }
+    *CUBE0.lock().unwrap() = unsafe { pc_entity() };
+    unsafe { pc_load_model(*CUBE0.lock().unwrap(), 13); }
+    unsafe { pc_set_position(*CUBE0.lock().unwrap(), 7.0, 12.0, 0.0); }
+    unsafe { pc_set_scale(*CUBE0.lock().unwrap(), 3.0, 3.0, 3.0); }
+    unsafe { pc_add_child(root, *CUBE0.lock().unwrap()); }
+    *CUBE1.lock().unwrap() = unsafe { pc_entity() };
+    unsafe { pc_load_model(*CUBE1.lock().unwrap(), 13); }
+    unsafe { pc_set_position(*CUBE1.lock().unwrap(), 0.0 - 7.0, 12.0, 0.0); }
+    unsafe { pc_set_scale(*CUBE1.lock().unwrap(), 3.0, 3.0, 3.0); }
+    unsafe { pc_add_child(root, *CUBE1.lock().unwrap()); }
+    *STATUE.lock().unwrap() = unsafe { pc_entity() };
+    unsafe { pc_load_model(*STATUE.lock().unwrap(), 0); }
+    unsafe { pc_add_child(root, *STATUE.lock().unwrap()); }
+    let camera: i32 = unsafe { pc_entity() };
+    unsafe { pc_add_camera(camera); }
+    unsafe { pc_set3(camera, 33, 0.2, 0.1, 0.1); }
+    unsafe { pc_set(camera, 32, 100.0); }
+    unsafe { pc_set_position(camera, 0.0 - 20.0, 15.0, 20.0); }
+    unsafe { pc_add_child(root, camera); }
+    unsafe { pc_look_at(camera, 0.0, 7.0, 0.0); }
+    return 0;
+}
+pub fn tick(dt_micros: i32) -> i32 {
+    let dt: f64 = dt_micros as f64 * 0.000001;
+    unsafe { pc_rotate(*CUBE0.lock().unwrap(), 3.0 * dt, 10.0 * dt, 6.0 * dt); }
+    unsafe { pc_rotate(*CUBE1.lock().unwrap(), 0.0 - 7.0 * dt, 5.0 * dt, 0.0 - 2.0 * dt); }
+    unsafe { pc_rotate(*STATUE.lock().unwrap(), 0.0, 0.0 - 12.0 * dt, 0.0); }
+    return 1;
+}
+pub fn main() -> i32 { return 0; }

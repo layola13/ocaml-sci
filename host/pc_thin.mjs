@@ -21,6 +21,10 @@ export const ASSET = [
   'assets/models/DiffuseTransmissionTest.glb', // 10
   'assets/cubemaps/table-mountain-env-atlas.png', // 11
   'assets/models/TransmissionRoughnessTest.glb', // 12
+  'assets/models/playcanvas-cube.glb', // 13
+  'assets/models/NormalTangentTest.glb', // 14
+  'assets/models/geometry-camera-light.glb', // 15
+  'assets/models/monkey.obj', // 16
 ];
 // prop ids for pc_set / pc_set3 (component property, f64 / vec3)
 export const PROP = {
@@ -46,6 +50,7 @@ export function createThinHost(pc, app) {
   const objs = [null]; // handle -> {e, mat}
   const put = o => { objs.push(o); return BigInt(objs.length - 1); };
   const get = h => objs[i32(h)];
+  const tracked = [];
   const host = {
     pc_entity: () => put({ e: new pc.Entity() }),
     pc_root: () => put({ e: app.root }),
@@ -74,6 +79,47 @@ export function createThinHost(pc, app) {
       return 0n;
     },
     pc_look_at: ([h, x, y, z]) => { get(h).e.lookAt(f64(x), f64(y), f64(z)); return 0n; },
+    pc_track: ([h]) => { tracked.push(get(h)); return 0n; },
+    pc_set_euler_all: ([x, y, z]) => { for (const o of tracked) o.e.setLocalEulerAngles(f64(x), f64(y), f64(z)); return 0n; },
+    pc_random_color: ([h]) => { const o = get(h); o.mat.diffuse.set(Math.random(), Math.random(), Math.random()); o.mat.update(); return 0n; },
+    pc_rand_kind: () => BigInt(Math.random() < 0.5 ? 0 : 1),
+    // load glb scene, enable its lights, cycle its cameras from rt tick
+    pc_load_scene: ([h, id]) => {
+      const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
+      const asset = new pc.Asset(url, 'container', { url: '/' + url });
+      app.assets.add(asset);
+      asset.ready(a => {
+        const e = a.resource.instantiateRenderEntity();
+        get(h).e.addChild(e);
+        get(h).cameras = e.findComponents('camera');
+        for (const c of get(h).cameras) { c.aspectRatioMode = pc.ASPECT_AUTO; c.aperture = 4; c.shutter = 0.01; c.sensitivity = 500; c.enabled = false; }
+        for (const l of e.findComponents('light')) l.enabled = true;
+        if (get(h).cameras[0]) get(h).cameras[0].enabled = true;
+      });
+      app.assets.load(asset);
+      return 0n;
+    },
+    pc_cycle_camera: ([h, idx]) => {
+      const cams = get(h).cameras || [];
+      cams.forEach((c, i) => c.enabled = i === i32(idx) % Math.max(cams.length, 1));
+      return BigInt(cams.length);
+    },
+    pc_camera_count: ([h]) => BigInt((get(h).cameras || []).length),
+    pc_load_obj: ([h, id]) => {
+      const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
+      if (pc.ObjModelParser) app.loader.getHandler('model').addParser(new pc.ObjModelParser(app.graphicsDevice));
+      app.assets.loadFromUrl('/' + url, 'model', (err, asset) => {
+        if (err) { console.error(err); return; }
+        const e = get(h).e;
+        e.addComponent('model'); e.model.model = asset.resource;
+        for (const mi of e.model.meshInstances) {
+          const m = new pc.StandardMaterial();
+          m.diffuse.set(Math.random(), Math.random(), Math.random()); m.update();
+          mi.material = m;
+        }
+      });
+      return 0n;
+    },
     pc_log: ([v]) => { console.log('[rt]', i32(v)); return 0n; },
     // load glb container asset, instantiate under entity h
     pc_load_model: ([h, id]) => {

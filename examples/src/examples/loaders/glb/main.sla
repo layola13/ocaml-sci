@@ -1,0 +1,32 @@
+// loaders/glb thin port. Original: playcanvas/engine
+// examples/src/examples/loaders/glb/example.mjs
+extern fn pc_entity() -> i32;
+extern fn pc_root() -> i32;
+extern fn pc_add_child(p: i32, c: i32) -> i32;
+extern fn pc_load_scene(h: i32, asset: i32) -> i32;
+extern fn pc_cycle_camera(h: i32, idx: i32) -> i32;
+extern fn pc_camera_count(h: i32) -> i32;
+static mut SCENE: i32 = 0;
+static mut TIME: f64 = 0.0;
+static mut ACTIVE: i32 = 0;
+fn init() -> i32 {
+    let root: i32 = pc_root();
+    SCENE = pc_entity();
+    pc_load_scene(SCENE, 15);
+    pc_add_child(root, SCENE);
+    return 0;
+}
+fn tick(dt_micros: i32) -> i32 {
+    TIME = TIME - dt_micros as f64 * 0.000001;
+    if TIME <= 0.0 {
+        TIME = 2.0;
+        let n: i32 = pc_camera_count(SCENE);
+        if n > 0 {
+            ACTIVE = ACTIVE + 1;
+            if ACTIVE >= n { ACTIVE = 0; }
+            pc_cycle_camera(SCENE, ACTIVE);
+        }
+    }
+    return 1;
+}
+fn main() -> i32 { return 0; }
