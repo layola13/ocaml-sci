@@ -7565,3 +7565,693 @@ pub fn y_builder_finish(parts: OcamlRef<Vec<YPart>>) -> Tval {
     );
     table
 }
+
+// ---- batch 11: ssh/quic/ts missing-name loud leaves (TODO-RS) ----
+// stubs-ssh.rt -- batch11 ssh family loud leaves (fragment only,
+// NOT spliced into src/ by this subtask; coordinator splices).
+//
+// Missing names covered: 25 fns + 1 value = 26
+// (grep ssh_(transport|core)_[a-z0-9_]+ over rattle-sla/src/*.rt;
+// all call sites are in interp_exec.rt:5389-6062, no definition
+// exists anywhere in src/).
+//
+// Assumed splice scope: interp_part1.rt after the opaque aliases
+// (lines 79-83), i.e. Rc/RefCell and SshTransportSession /
+// SshTransportSftp / SshTransportServerBind /
+// SshTransportServerSession / SshTransportChannel
+// (all Rc<RefCell<String>>) already in scope.  If spliced as its
+// own module instead, add:
+//   use std::cell::RefCell; use std::rc::Rc;
+//   use crate::interp_part1::{SshTransportSession, SshTransportSftp,
+//     SshTransportServerBind, SshTransportServerSession,
+//     SshTransportChannel};
+// and re-export through interp_part1 (interp_exec only globs
+// interp_part1..4).  Do NOT glob-import SshCoreError variants:
+// Not_found would collide with OcamlExn::Not_found (globbed in
+// interp_exec).
+//
+// Type basis: OCaml sci/lib/ssh_transport.ml + ssh_core.ml
+// signatures, cross-checked against every interp_exec call site.
+// int/int64 = i64, string = String (part1 convention);
+// 'a Ssh_core.res = Result<T, SshCoreError> (new type below --
+// no ssh error/prims/exec_result/pending_auth type exists in
+// src/ yet, grep-verified).  Every leaf panics loudly; no fake
+// success, including the unit close/disconnect leaves (close
+// paths crash until the real module is transcribed, by design).
+// Sole exception: ssh_core_status_of_error is transcribed for
+// real (pure 8-arm mapping, ssh_core.ml:27-30) -- it is not a
+// stub and must stay correct when transport lands; downgrade to
+// a panic leaf only if the coordinator wants uniform stubs.
+
+// ===== new types (OCaml ssh_core.ml:17-32, ssh_transport.ml:44-62,
+// 838, 2245-2252) =====
+
+#[derive(Clone, Debug, PartialEq, Drop)]
+pub enum SshCoreError {
+    Invalid(String),
+    Bad_handle,
+    Not_found,
+    Access_denied,
+    Io(String),
+    Net(String),
+    Unsupported(String),
+    Truncated,
+}
+
+// OCaml: type exec_result = { stdout; stderr; exit_status : int }
+// Plain struct (not Rc<RefCell<..>>): call site reads
+// result.stdout.clone() / result.exit_status.clone() directly
+// (interp_exec.rt:5728-5730), VInt(..) pins exit_status: i64.
+#[derive(Clone, Debug, PartialEq, Drop)]
+pub struct SshTransportExecResult {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_status: i64,
+}
+
+// OCaml: type pending_auth = { pa_kind : int; pa_user : string;
+// pa_secret : string; pa_state : int; pa_alg : string;
+// pa_blob : string }
+// Plain struct: call site reads pa.pa_kind/pa_user/pa_secret/
+// pa_state .clone() directly (interp_exec.rt:5912-5915);
+// pa_alg/pa_blob unused at the call site but kept (OCaml shape).
+#[derive(Clone, Debug, PartialEq, Drop)]
+pub struct SshTransportPendingAuth {
+    pub pa_kind: i64,
+    pub pa_user: String,
+    pub pa_secret: String,
+    pub pa_state: i64,
+    pub pa_alg: String,
+    pub pa_blob: String,
+}
+
+// OCaml: type prims = { sha256; x25519; aes_gcm_encrypt;
+// aes_gcm_decrypt; random_bytes; ed25519_public_key;
+// ed25519_sign; ed25519_verify } (labelled params flattened
+// positional, part1 convention).  Plain fn pointers (not
+// Rc<dyn Fn>) so the value below can be a const: call sites
+// pass ssh_transport_real_prims as a bare value, never called
+// (interp_exec.rt:5389, 5432, 5465), unlike the thread_local
+// accessor-fn globals elsewhere in part1.  Copy so the same
+// value can be passed to connect/listen/accept repeatedly.
+// 存疑: if Rattle rejects a const struct literal of fn pointers,
+// fallback is an accessor fn ssh_transport_real_prims() ->
+// SshTransportPrims (thread_local cell, part1 precedent) plus
+// adding () at the 3 call sites -- coordinator decides at splice.
+#[derive(Clone, Copy, Drop)]
+pub struct SshTransportPrims {
+    pub sha256: fn(String) -> String,
+    pub x25519: fn(String, String) -> String,
+    pub aes_gcm_encrypt: fn(String, String, String, String) -> (String, String),
+    pub aes_gcm_decrypt: fn(String, String, String, String, String) -> Option<String>,
+    pub random_bytes: fn(i64) -> String,
+    pub ed25519_public_key: fn(String) -> String,
+    pub ed25519_sign: fn(String, String) -> String,
+    pub ed25519_verify: fn(String, String, String) -> bool,
+}
+
+fn ssh_prims_sha256(_s: String) -> String {
+    panic!("TODO-RS: ssh_transport未转录 real_prims.sha256")
+}
+fn ssh_prims_x25519(_scalar: String, _u: String) -> String {
+    panic!("TODO-RS: ssh_transport未转录 real_prims.x25519")
+}
+fn ssh_prims_aes_gcm_encrypt(_key: String, _nonce: String, _aad: String, _plaintext: String) -> (String, String) {
+    panic!("TODO-RS: ssh_transport未转录 real_prims.aes_gcm_encrypt")
+}
+fn ssh_prims_aes_gcm_decrypt(_key: String, _nonce: String, _aad: String, _ciphertext: String, _tag: String) -> Option<String> {
+    panic!("TODO-RS: ssh_transport未转录 real_prims.aes_gcm_decrypt")
+}
+fn ssh_prims_random_bytes(_n: i64) -> String {
+    panic!("TODO-RS: ssh_transport未转录 real_prims.random_bytes")
+}
+fn ssh_prims_ed25519_public_key(_seed: String) -> String {
+    panic!("TODO-RS: ssh_transport未转录 real_prims.ed25519_public_key")
+}
+fn ssh_prims_ed25519_sign(_seed: String, _msg: String) -> String {
+    panic!("TODO-RS: ssh_transport未转录 real_prims.ed25519_sign")
+}
+fn ssh_prims_ed25519_verify(_pub: String, _msg: String, _sig: String) -> bool {
+    panic!("TODO-RS: ssh_transport未转录 real_prims.ed25519_verify")
+}
+
+// OCaml: let real_prims : prims = { sha256 = Tls_server.sha256; .. }
+// (ssh_transport.ml:1284-1292; Tls_server face not transcribed
+// either, so every field is a loud leaf for now.)
+pub const ssh_transport_real_prims: SshTransportPrims = SshTransportPrims {
+    sha256: ssh_prims_sha256,
+    x25519: ssh_prims_x25519,
+    aes_gcm_encrypt: ssh_prims_aes_gcm_encrypt,
+    aes_gcm_decrypt: ssh_prims_aes_gcm_decrypt,
+    random_bytes: ssh_prims_random_bytes,
+    ed25519_public_key: ssh_prims_ed25519_public_key,
+    ed25519_sign: ssh_prims_ed25519_sign,
+    ed25519_verify: ssh_prims_ed25519_verify,
+};
+
+// ===== ssh_core (ssh_core.ml:27-30, real transcription) =====
+
+pub fn ssh_core_status_of_error(e: SshCoreError) -> i64 {
+    match e {
+        SshCoreError::Invalid(_) => 1,
+        SshCoreError::Bad_handle => 2,
+        SshCoreError::Not_found => 3,
+        SshCoreError::Access_denied => 4,
+        SshCoreError::Io(_) => 6,
+        SshCoreError::Net(_) => 7,
+        SshCoreError::Unsupported(_) => 8,
+        SshCoreError::Truncated => 9,
+    }
+}
+
+// ===== ssh_transport client (ssh_transport.ml:685-690, 730-731,
+// 871, 1256-1257, 1313-1314, 1700) =====
+
+// OCaml: client_connect (prims) ~(host) ~(port) ?timeout ()
+//   : session C.res
+// Call site passes (prims, host: String, port: i64, ()):
+// the ?timeout optional was dropped in transcription and the
+// trailing unit kept, so the 4th param is () here.
+// 存疑: restoring the optional would be Option<f64> + () (5
+// params) and needs a call-site edit; timeout's OCaml type is
+// inferred float option (handshake_deadline, ssh_transport.ml:152).
+pub fn ssh_transport_client_connect(_prims: SshTransportPrims, _host: String, _port: i64, _unit: ()) -> Result<SshTransportSession, SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 client_connect")
+}
+
+// OCaml: fingerprint (s : session) : string C.res
+pub fn ssh_transport_fingerprint(_sess: SshTransportSession) -> Result<String, SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 fingerprint")
+}
+
+// OCaml: disconnect (s : session) : unit
+pub fn ssh_transport_disconnect(_sess: SshTransportSession) {
+    panic!("TODO-RS: ssh_transport未转录 disconnect")
+}
+
+// OCaml: client_auth_password (s) ~(user) ~(password) : unit C.res
+pub fn ssh_transport_client_auth_password(_sess: SshTransportSession, _user: String, _password: String) -> Result<(), SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 client_auth_password")
+}
+
+// OCaml: parse_ed25519_private_key_text ?(passphrase = "") (text)
+//   : string C.res  (call site: (passphrase, text), seed out)
+pub fn ssh_transport_parse_ed25519_private_key_text(_passphrase: String, _text: String) -> Result<String, SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 parse_ed25519_private_key_text")
+}
+
+// OCaml: client_auth_publickey_ed25519 (s) ~(user) ~(seed)
+//   : unit C.res  (seed is the String from parse_.. above)
+pub fn ssh_transport_client_auth_publickey_ed25519(_sess: SshTransportSession, _user: String, _seed: String) -> Result<(), SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 client_auth_publickey_ed25519")
+}
+
+// OCaml: client_exec (s) ~(command) : exec_result C.res
+pub fn ssh_transport_client_exec(_sess: SshTransportSession, _command: String) -> Result<SshTransportExecResult, SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 client_exec")
+}
+
+// ===== sftp (ssh_transport.ml:2096, 2132, 2163-2164, 2190) =====
+// sf: SshTransportSftp = client.ssh_sftp payload (part1:1594);
+// ensure_sftp stores Some(sf) then returns Ok(sf), so the type
+// must stay Clone (Rc alias is).
+
+// OCaml: sftp_open_session (s : session) : sftp C.res
+pub fn ssh_transport_sftp_open_session(_sess: SshTransportSession) -> Result<SshTransportSftp, SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 sftp_open_session")
+}
+
+// OCaml: sftp_read_file (sf) ~(path) : string C.res
+pub fn ssh_transport_sftp_read_file(_sf: SshTransportSftp, _path: String) -> Result<String, SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 sftp_read_file")
+}
+
+// OCaml: sftp_write_file (sf) ~(path) ~(data) : unit C.res
+pub fn ssh_transport_sftp_write_file(_sf: SshTransportSftp, _path: String, _data: String) -> Result<(), SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 sftp_write_file")
+}
+
+// OCaml: sftp_stat (sf) ~(path) : (int64 * bool) C.res
+// Call site destructures Ok((size, is_dir)), VInt(size) and
+// if is_dir -- pins (i64, bool).
+pub fn ssh_transport_sftp_stat(_sf: SshTransportSftp, _path: String) -> Result<(i64, bool), SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 sftp_stat")
+}
+
+// ===== server (ssh_transport.ml:2264-2265, 2296, 2299-2300,
+// 2314, 2430, 2449, 2456, 2464, 2571) =====
+// bind/ss/ch types are the part1 opaque aliases backing
+// ssh_binds / ssh_server_sessions / ssh_channels (part1:1632-1634).
+
+// OCaml: server_listen (prims) ~(addr) ~(port) ~(hostkey_path)
+//   : server_bind C.res
+pub fn ssh_transport_server_listen(_prims: SshTransportPrims, _addr: String, _port: i64, _hostkey_path: String) -> Result<SshTransportServerBind, SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 server_listen")
+}
+
+// OCaml: server_bind_close (b : server_bind) : unit
+pub fn ssh_transport_server_bind_close(_bind: SshTransportServerBind) {
+    panic!("TODO-RS: ssh_transport未转录 server_bind_close")
+}
+
+// OCaml: server_accept (prims) (b : server_bind)
+//   : server_session C.res
+pub fn ssh_transport_server_accept(_prims: SshTransportPrims, _bind: SshTransportServerBind) -> Result<SshTransportServerSession, SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 server_accept")
+}
+
+// OCaml: server_auth_next (ss : server_session) : pending_auth C.res
+pub fn ssh_transport_server_auth_next(_ss: SshTransportServerSession) -> Result<SshTransportPendingAuth, SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 server_auth_next")
+}
+
+// OCaml: server_auth_accept (ss) : unit C.res
+pub fn ssh_transport_server_auth_accept(_ss: SshTransportServerSession) -> Result<(), SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 server_auth_accept")
+}
+
+// OCaml: server_auth_deny (ss) : unit C.res
+pub fn ssh_transport_server_auth_deny(_ss: SshTransportServerSession) -> Result<(), SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 server_auth_deny")
+}
+
+// OCaml: server_channel_accept (ss) : channel C.res
+pub fn ssh_transport_server_channel_accept(_ss: SshTransportServerSession) -> Result<SshTransportChannel, SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 server_channel_accept")
+}
+
+// OCaml: server_channel_exec (ss) : (int * string) C.res
+// Call site destructures Ok((kind, command)), kind == 1 --
+// pins (i64, String).
+pub fn ssh_transport_server_channel_exec(_ss: SshTransportServerSession) -> Result<(i64, String), SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 server_channel_exec")
+}
+
+// OCaml: server_session_close (ss : server_session) : unit
+pub fn ssh_transport_server_session_close(_ss: SshTransportServerSession) {
+    panic!("TODO-RS: ssh_transport未转录 server_session_close")
+}
+
+// ===== channel (ssh_transport.ml:2046, 2496-2497, 2534, 2563) =====
+
+// OCaml: channel_write_stream (ch) ~(stream : int) (data)
+//   : int C.res  (call site: Ok(n) -> VInt(n))
+pub fn ssh_transport_channel_write_stream(_ch: SshTransportChannel, _stream: i64, _data: String) -> Result<i64, SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 channel_write_stream")
+}
+
+// OCaml: channel_read_some (ch) ~(cap : int) : string C.res
+pub fn ssh_transport_channel_read_some(_ch: SshTransportChannel, _cap: i64) -> Result<String, SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 channel_read_some")
+}
+
+// OCaml: channel_send_exit (ch) ~(exit_code : int) : unit C.res
+pub fn ssh_transport_channel_send_exit(_ch: SshTransportChannel, _exit_code: i64) -> Result<(), SshCoreError> {
+    panic!("TODO-RS: ssh_transport未转录 channel_send_exit")
+}
+
+// OCaml: channel_close (ch : channel) : unit
+pub fn ssh_transport_channel_close(_ch: SshTransportChannel) {
+    panic!("TODO-RS: ssh_transport未转录 channel_close")
+}
+// stubs-quic.rt -- rattle-sla batch 11 (quic family), fragment only.
+// 23 missing names called from src/interp_exec.rt, none defined in src/.
+// OCaml original: sci/lib/quic.ml/.mli (externals into quic_stubs.c:
+// dlopen ngtcp2 + GnuTLS crypto backend + nghttp3 protocol machine).
+// Type mapping follows the transcription already in interp_exec.rt:
+// OCaml int64 -> i64, OCaml int -> i64 (VInt(i64), to_int64 -> i64),
+// string -> String, bool -> bool, unit -> ().
+// Every leaf panics loudly; no fake success, no fake error code.
+// quic_supported / quic_capabilities_json are capability probes in
+// OCaml (supported_c / probe_c over dlopen'ed libs): they panic too --
+// returning a fabricated false / "supported":false JSON would silently
+// impersonate a real probe result, so it is not done here.
+
+pub fn quic_supported(_u: ()) -> bool {
+    panic!("TODO-RS: quic C面未接 quic_supported (OCaml Quic.supported/sa_quic_supported_c 能力探测, 不返回假false)")
+}
+
+pub fn quic_capabilities_json(_u: ()) -> String {
+    panic!("TODO-RS: quic C面未接 quic_capabilities_json (OCaml Quic.capabilities_json over probe_c, 不伪造JSON)")
+}
+
+pub fn quic_endpoint_create_c(_u: ()) -> (i64, i64) {
+    panic!("TODO-RS: quic C面未接 quic_endpoint_create_c (sa_quic_endpoint_create_c)")
+}
+
+pub fn quic_endpoint_destroy_c(_h: i64) -> i64 {
+    panic!("TODO-RS: quic C面未接 quic_endpoint_destroy_c (sa_quic_endpoint_destroy_c)")
+}
+
+pub fn quic_client_connect_c(_ep: i64, _host: String, _port: i64, _sni: String, _ca: String, _alpn: String) -> (i64, i64) {
+    panic!("TODO-RS: quic C面未接 quic_client_connect_c (sa_quic_client_connect_c)")
+}
+
+pub fn quic_server_listen_c(_ep: i64, _port: i64, _cert: String, _key: String) -> i64 {
+    panic!("TODO-RS: quic C面未接 quic_server_listen_c (sa_quic_server_listen_c)")
+}
+
+pub fn quic_server_poll_c(_ep: i64, _timeout: i64) -> i64 {
+    panic!("TODO-RS: quic C面未接 quic_server_poll_c (sa_quic_server_poll_c)")
+}
+
+pub fn quic_server_accept_c(_ep: i64) -> (i64, i64) {
+    panic!("TODO-RS: quic C面未接 quic_server_accept_c (sa_quic_server_accept_c)")
+}
+
+pub fn quic_conn_poll_c(_h: i64, _timeout: i64) -> i64 {
+    panic!("TODO-RS: quic C面未接 quic_conn_poll_c (sa_quic_conn_poll_c)")
+}
+
+pub fn quic_handshake_c(_h: i64) -> (i64, i64) {
+    panic!("TODO-RS: quic C面未接 quic_handshake_c (sa_quic_handshake_c)")
+}
+
+pub fn quic_conn_close_c(_h: i64) -> i64 {
+    panic!("TODO-RS: quic C面未接 quic_conn_close_c (sa_quic_conn_close_c)")
+}
+
+pub fn quic_stream_open_c(_h: i64) -> (i64, i64) {
+    panic!("TODO-RS: quic C面未接 quic_stream_open_c (sa_quic_stream_open_c)")
+}
+
+pub fn quic_stream_write_c(_h: i64, _sid: i64, _data: String, _fin: i64) -> (i64, i64) {
+    panic!("TODO-RS: quic C面未接 quic_stream_write_c (sa_quic_stream_write_c)")
+}
+
+pub fn quic_stream_read_c(_h: i64, _sid: i64, _cap: i64, _vout: i64) -> (String, i64, i64) {
+    panic!("TODO-RS: quic C面未接 quic_stream_read_c (sa_quic_stream_read_c)")
+}
+
+pub fn quic_h3_create_c(_u: ()) -> (i64, i64) {
+    panic!("TODO-RS: quic C面未接 quic_h3_create_c (sa_http3_session_create_c)")
+}
+
+pub fn quic_h3_bind_c(_s: i64, _conn: i64) -> i64 {
+    panic!("TODO-RS: quic C面未接 quic_h3_bind_c (sa_http3_session_bind_c)")
+}
+
+pub fn quic_h3_destroy_c(_s: i64) -> i64 {
+    panic!("TODO-RS: quic C面未接 quic_h3_destroy_c (sa_http3_session_destroy_c)")
+}
+
+pub fn quic_h3_submit_request_c(_s: i64, _method: String, _authority: String, _path: String, _body: String) -> (i64, i64) {
+    panic!("TODO-RS: quic C面未接 quic_h3_submit_request_c (sa_http3_submit_request_c)")
+}
+
+pub fn quic_h3_next_request_c(_s: i64) -> (i64, i64) {
+    panic!("TODO-RS: quic C面未接 quic_h3_next_request_c (sa_http3_next_request_c)")
+}
+
+pub fn quic_h3_request_field_c(_s: i64, _sid: i64, _name: String, _cap: i64) -> (String, i64, i64) {
+    panic!("TODO-RS: quic C面未接 quic_h3_request_field_c (sa_http3_request_field_c)")
+}
+
+pub fn quic_h3_submit_response_c(_s: i64, _sid: i64, _status: i64, _body: String) -> i64 {
+    panic!("TODO-RS: quic C面未接 quic_h3_submit_response_c (sa_http3_submit_response_c)")
+}
+
+pub fn quic_h3_response_status_c(_s: i64, _sid: i64) -> (i64, i64) {
+    panic!("TODO-RS: quic C面未接 quic_h3_response_status_c (sa_http3_response_status_c)")
+}
+
+pub fn quic_h3_stream_read_c(_s: i64, _sid: i64, _cap: i64, _vout: i64) -> (String, i64, i64) {
+    panic!("TODO-RS: quic C面未接 quic_h3_stream_read_c (sa_http3_stream_read_c)")
+}
+// ---- b11 stubs: ts_* (34 C externals) + ts_valid_name/ts_copy_out
+//      (2 pure helpers) + unix_stdout ----
+// Source of truth: sci/lib/ts.mli + ts.ml (34 `external` over
+// ts_stubs.c dlopen libtree-sitter, plus pure valid_name/copy_out).
+// Call sites: interp_exec.rt sa_ts_* arms (~6071-6472).  Mapping per
+// interp_part1 header: OCaml int/int64 = i64, string = String,
+// bool = bool, unit arg stays explicit `_: ()` (call sites pass ()),
+// labelled params of copy_out positional (text, buf_is_null, cap,
+// write), write thunk = Rc<dyn Fn(String) + Drop> (crate closure
+// convention; see header note 2 on the partial-application site).
+// The 34 externals are LOUD TODO-RS leaves: panic, never a fake
+// status/handle -- in particular ts_available must not fake 0/1
+// (0 would silently claim ERR_UNSUPPORTED semantics downstream,
+// 1 would claim a loaded libtree-sitter).  Real face = dlopen
+// libtree-sitter + grammar .so + handle registries (ts.mli header),
+// pending BEAR FFI/dlopen shape.  valid_name/copy_out are NOT
+// externals in ts.ml, so they are transcribed truly below instead
+// of stubbed (exact ts.ml semantics, incl. copy_out status order).
+// NOTE 1 (unix_stdout): function, not a bare Fd value --
+//   p3_unix_stdout() -> Fd already exists (interp_part3.rt:525) and
+//   3 of 4 interp_exec sites call unix_stdout() (11730 vec of
+//   stdio targets, 24662, 33267, all feeding unix_write(Fd,...) /
+//   p3_unix_write).  Only 2975 passes the bare name
+//   `unix_write(unix_stdout, b, ...)`; that site (like bare
+//   unix_stdin at 6496) is a transcription slip and still needs
+//   `unix_stdout()` from the coordinator -- this fragment cannot
+//   make both shapes typecheck under one name.  unix_stderr() is
+//   likewise only p3_-prefixed today (11716/11730/11754/11765/
+//   11781); out of this subtask's scope, flagged for coordinator.
+// NOTE 2 (ts_copy_out write arg): call sites pass the partial
+//   application `(write_bytes(it, (need(1))))` (6403, 6429), i.e.
+//   OCaml currying of write_bytes(it, out, data).  Rattle does not
+//   curry, so the coordinator must wrap at those two sites, e.g.
+//   Rc::new(move |s: String| write_bytes(it.clone(), need(1), s))
+//   -- need/it capture shape is the coordinator's call; the
+//   signature below only fixes the thunk type.
+pub fn unix_stdout() -> Fd {
+    p3_unix_stdout()
+}
+
+// OCaml Ts.available : unit -> int
+pub fn ts_available(_: ()) -> i64 {
+    panic!("TODO-RS: Ts.available unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.parser_new : unit -> int * int64
+pub fn ts_parser_new(_: ()) -> (i64, i64) {
+    panic!("TODO-RS: Ts.parser_new unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.parser_free : int64 -> int
+pub fn ts_parser_free(_parser: i64) -> i64 {
+    panic!("TODO-RS: Ts.parser_free unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.parser_set_language : int64 -> string -> int
+pub fn ts_parser_set_language(_parser: i64, _name: String) -> i64 {
+    panic!("TODO-RS: Ts.parser_set_language unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.parse : int64 -> string -> int * int64
+pub fn ts_parse(_parser: i64, _src: String) -> (i64, i64) {
+    panic!("TODO-RS: Ts.parse unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.tree_free : int64 -> int
+pub fn ts_tree_free(_tree: i64) -> i64 {
+    panic!("TODO-RS: Ts.tree_free unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.tree_root : int64 -> int * int64
+pub fn ts_tree_root(_tree: i64) -> (i64, i64) {
+    panic!("TODO-RS: Ts.tree_root unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.tree_sexp : int64 -> int * string
+pub fn ts_tree_sexp(_tree: i64) -> (i64, String) {
+    panic!("TODO-RS: Ts.tree_sexp unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.node_free : int64 -> int
+pub fn ts_node_free(_node: i64) -> i64 {
+    panic!("TODO-RS: Ts.node_free unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.node_type : int64 -> int * string
+pub fn ts_node_type(_node: i64) -> (i64, String) {
+    panic!("TODO-RS: Ts.node_type unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.node_text : int64 -> int * string
+pub fn ts_node_text(_node: i64) -> (i64, String) {
+    panic!("TODO-RS: Ts.node_text unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.node_byte_range : int64 -> int * int * int
+pub fn ts_node_byte_range(_node: i64) -> (i64, i64, i64) {
+    panic!("TODO-RS: Ts.node_byte_range unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.node_child_count : int64 -> int * int
+pub fn ts_node_child_count(_node: i64) -> (i64, i64) {
+    panic!("TODO-RS: Ts.node_child_count unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.node_named_child_count : int64 -> int * int
+pub fn ts_node_named_child_count(_node: i64) -> (i64, i64) {
+    panic!("TODO-RS: Ts.node_named_child_count unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.node_child : int64 -> int -> int -> int * int64
+pub fn ts_node_child(_node: i64, _index: i64, _named: i64) -> (i64, i64) {
+    panic!("TODO-RS: Ts.node_child unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.node_child_by_field : int64 -> string -> int * int64
+pub fn ts_node_child_by_field(_node: i64, _field: String) -> (i64, i64) {
+    panic!("TODO-RS: Ts.node_child_by_field unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.node_parent : int64 -> int * int64
+pub fn ts_node_parent(_node: i64) -> (i64, i64) {
+    panic!("TODO-RS: Ts.node_parent unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.node_is_named : int64 -> int * int
+pub fn ts_node_is_named(_node: i64) -> (i64, i64) {
+    panic!("TODO-RS: Ts.node_is_named unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.node_is_missing : int64 -> int * int
+pub fn ts_node_is_missing(_node: i64) -> (i64, i64) {
+    panic!("TODO-RS: Ts.node_is_missing unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.node_has_error : int64 -> int * int
+pub fn ts_node_has_error(_node: i64) -> (i64, i64) {
+    panic!("TODO-RS: Ts.node_has_error unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.node_start_point : int64 -> int * int * int
+pub fn ts_node_start_point(_node: i64) -> (i64, i64, i64) {
+    panic!("TODO-RS: Ts.node_start_point unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.node_end_point : int64 -> int * int * int
+pub fn ts_node_end_point(_node: i64) -> (i64, i64, i64) {
+    panic!("TODO-RS: Ts.node_end_point unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.query_new : string -> string -> int * int64 * int * int
+pub fn ts_query_new(_lang: String, _src: String) -> (i64, i64, i64, i64) {
+    panic!("TODO-RS: Ts.query_new unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.query_free : int64 -> int
+pub fn ts_query_free(_query: i64) -> i64 {
+    panic!("TODO-RS: Ts.query_free unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.query_pattern_count : int64 -> int * int
+pub fn ts_query_pattern_count(_query: i64) -> (i64, i64) {
+    panic!("TODO-RS: Ts.query_pattern_count unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.query_capture_count : int64 -> int * int
+pub fn ts_query_capture_count(_query: i64) -> (i64, i64) {
+    panic!("TODO-RS: Ts.query_capture_count unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.query_capture_name : int64 -> int -> int * string
+pub fn ts_query_capture_name(_query: i64, _index: i64) -> (i64, String) {
+    panic!("TODO-RS: Ts.query_capture_name unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.query_cursor_new : unit -> int * int64
+pub fn ts_query_cursor_new(_: ()) -> (i64, i64) {
+    panic!("TODO-RS: Ts.query_cursor_new unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.query_cursor_free : int64 -> int
+pub fn ts_query_cursor_free(_cursor: i64) -> i64 {
+    panic!("TODO-RS: Ts.query_cursor_free unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.query_exec : int64 -> int64 -> int64 -> int
+pub fn ts_query_exec(_cursor: i64, _query: i64, _node: i64) -> i64 {
+    panic!("TODO-RS: Ts.query_exec unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.query_next_match : int64 -> int * int * int * int
+pub fn ts_query_next_match(_cursor: i64) -> (i64, i64, i64, i64) {
+    panic!("TODO-RS: Ts.query_next_match unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.query_match_capture : int64 -> int -> int * int64 * int
+pub fn ts_query_match_capture(_cursor: i64, _index: i64) -> (i64, i64, i64) {
+    panic!("TODO-RS: Ts.query_match_capture unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.tree_edit : int64 -> int*9 -> int (10 args)
+pub fn ts_tree_edit(_tree: i64, _f1: i64, _f2: i64, _f3: i64, _f4: i64, _f5: i64, _f6: i64, _f7: i64, _f8: i64, _f9: i64) -> i64 {
+    panic!("TODO-RS: Ts.tree_edit unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.parse_incremental : int64 -> int64 -> string -> int * int64
+pub fn ts_parse_incremental(_parser: i64, _old_tree: i64, _src: String) -> (i64, i64) {
+    panic!("TODO-RS: Ts.parse_incremental unmapped C stub (dlopen libtree-sitter, BEAR FFI shape)")
+}
+
+// OCaml Ts.valid_name : string -> bool (pure, ts.ml): 1..64 chars,
+// each [a-z0-9_].  Byte-wise: any non-ASCII byte fails the ranges,
+// same verdict as OCaml String.for_all over bytes.
+pub fn ts_valid_name(s: String) -> bool {
+    let n = s.as_bytes().len() as i64;
+    let mut ok = n >= 1 && n <= 64;
+    for c in s.as_bytes().iter().cloned() {
+        if !((c >= b'a' && c <= b'z') || (c >= b'0' && c <= b'9') || c == b'_') {
+            ok = false;
+        }
+    }
+    ok
+}
+// OCaml Ts.copy_out : text:string -> buf_is_null:bool -> cap:int64
+//   -> write:(string -> unit) -> int * int64 option (pure, ts.ml).
+// sci copyOut order: len > cap (unsigned) -> (9, Some len) buffer
+// untouched; len > 0 && buf null -> (1, Some len); else write, (0,
+// Some len).  (None out_len never arises here; interp checks the
+// out_len slot itself before calling, per ts.mli.)
+pub fn ts_copy_out(text: String, buf_is_null: bool, cap: i64, write: Rc<dyn Fn(String) + Drop>) -> (i64, Option<i64>) {
+    let len = text.as_bytes().len() as i64;
+    if int64_unsigned_compare(len, cap) > 0 {
+        (9, Some(len))
+    } else if len > 0 && buf_is_null {
+        (1, Some(len))
+    } else {
+        if len > 0 {
+            write(text);
+        }
+        (0, Some(len))
+    }
+}
+
+// ---- batch 11b: fd_of_raw + socket/misc missing-name leaves ----
+pub fn fd_of_raw(_raw: i64) -> Fd {
+    panic!("TODO-RS: Obj.magic raw fd number -> File-shaped Fd (socket face, BEAR)");
+}
+pub fn unix_stdin() -> Fd { unix_stdin_fd() }
+pub fn unix_setsockopt(_fd: Fd, _opt: UnixVariant, _v: bool) {
+    panic!("TODO-RS: Unix.setsockopt on File-shaped Fd (socket face, BEAR)");
+}
+pub fn unix_bind(_fd: Fd, _addr: UnixSockaddr) {
+    panic!("TODO-RS: Unix.bind on File-shaped Fd (socket face, BEAR)");
+}
+pub fn unix_listen(_fd: Fd, _backlog: i64) {
+    panic!("TODO-RS: Unix.listen on File-shaped Fd (socket face, BEAR)");
+}
+pub fn unix_accept(_fd: Fd) -> (Fd, UnixSockaddr) {
+    panic!("TODO-RS: Unix.accept on File-shaped Fd (socket face, BEAR)");
+}
+pub fn unix_select(_r: Vec<Fd>, _w: Vec<Fd>, _e: Vec<Fd>, _timeout: f64) -> (Vec<Fd>, Vec<Fd>, Vec<Fd>) {
+    panic!("TODO-RS: Unix.select on File-shaped Fd (socket face, BEAR)");
+}
+pub fn array_iter<T: Clone + Drop, F: Fn(T) + Drop>(f: F, a: Vec<T>) {
+    for x in a.iter() { f(x.clone()); }
+}
+pub fn array_iteri<T: Clone + Drop, F: Fn(i64, T) + Drop>(f: F, a: Vec<T>) {
+    let mut i: i64 = 0;
+    for x in a.iter() { f(i, x.clone()); i = i + 1; }
+}
+pub fn buffer_add_bytes(b: &BufferT, bytes: BytesT) {
+    buffer_add_string(b, &bytes_to_string(&bytes));
+}
+pub fn int64_of_string(s: String) -> i64 { int_of_string(&s) }
+pub const infinity: f64 = f64::INFINITY;
+pub const neg_infinity: f64 = f64::NEG_INFINITY;
+pub const nan: f64 = f64::NAN;

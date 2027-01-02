@@ -8551,3 +8551,281 @@ pub fn parse_scope_zone(mut zone: String) -> Option<i64> {
         }
     }
 }
+
+// ---- batch 11: tls_server missing-name loud leaves (TODO-RS) ----
+// stubs-tls.rt -- rattle-sla batch 11, tls_server_* family (15 names).
+// Loud panic leaves only: the OCaml Tls_server module
+// (sci/lib/tls_server.mli/.ml, native TLS 1.3 server core) is not
+// transcribed into this crate yet.  No fake success anywhere:
+// every leaf panics TODO-RS instead of returning Ok/0/"".
+//
+// Signatures are pinned to the interp_exec.rt call sites plus the
+// .mli shapes, under the crate conventions (int=i64, string=String,
+// labelled params positional, (a, int) result = Result<a, i64>):
+//   ctx  = P3TlsServerCtx     (interp_part3, opaque Rc carrier;
+//                              tls_server_ctxs()/dtls_ctxs() value)
+//   sess = P3TlsServerSession (interp_part3, opaque Rc carrier;
+//                              tls_server_sessions() tuple head)
+//   fd   = Fd                 (interp_part1; net_streams value,
+//                              stored back as (sess, fd))
+// Assumed in scope at the splice point (as in interp_exec.rt's
+// glob imports): P3TlsServerCtx, P3TlsServerSession, Fd.
+// No use lines here, to splice into an existing module file.
+//
+// NOT forwarded to the p3_tls_server_* leaves in interp_part3:
+// those are panic leaves too (no real implementation), and two
+// shapes conflict with the exec call sites --
+// p3_tls_server_create_memory() takes 0 args (exec passes
+// cert_pem/key_pem) and p3_tls_server_random_bytes returns
+// BytesT (mli: int -> string, exec convention String).
+// When the real module lands, replace these leaves wholesale;
+// status_json is the one trivially-real candidate (constant JSON
+// documented in the .mli), left as a loud leaf per batch orders.
+
+// mli: val random_bytes : int -> string
+// Passed as a bare fn value (~rng:Tls_server.random_bytes) to
+// tls_server_accept_fd (interp_exec:4503) and dtls_accept_fd
+// (interp_exec:4299), hence the fn-pointer rng shape below; the
+// dtls family stub must use the same rng type or 4299 breaks.
+// No definition existed anywhere in src/ (grep fn = 0); b14.log
+// shows no "nothing named" for it only because the enclosing
+// accept_fd/dtls_accept_fd names were themselves unresolved.
+pub fn tls_server_random_bytes(_n: i64) -> String {
+    panic!("TODO-RS: Tls_server.random_bytes not in crate")
+}
+
+// mli: val create_files : cert_path:string -> key_path:string ->
+//        (ctx, int) result
+// Call sites: interp_exec:4209 (dtls ctx_create, cert_path/
+// key_path from bytes_of_ptr -> String, Ok(ctx) into dtls_ctxs),
+// interp_exec:4439 (a/b likewise, Ok(ctx) into tls_server_ctxs);
+// Err(code) -> VInt(code) at both.
+pub fn tls_server_create_files(_cert_path: String, _key_path: String) -> Result<P3TlsServerCtx, i64> {
+    panic!("TODO-RS: Tls_server.create_files not in crate")
+}
+
+// mli: val create_memory : cert_pem:string -> key_pem:string ->
+//        (ctx, int) result
+// Call site: interp_exec:4442, sharing the res match with
+// create_files (Ok(ctx) into tls_server_ctxs, Err(code) ->
+// VInt(code)).  Do not forward to p3_tls_server_create_memory:
+// that leaf takes 0 args (see header).
+pub fn tls_server_create_memory(_cert_pem: String, _key_pem: String) -> Result<P3TlsServerCtx, i64> {
+    panic!("TODO-RS: Tls_server.create_memory not in crate")
+}
+
+// mli: val accept_fd : ctx -> Unix.file_descr ->
+//        rng:(int -> string) -> (session, int) result
+// Call site: interp_exec:4503 -- ctx from tls_server_ctxs(),
+// fd from net_streams (Hashtbl<i64, Fd>) or obj_magic(fd_int),
+// rng = bare tls_server_random_bytes; Ok(sess) stored as
+// (sess, fd) in tls_server_sessions(), Err(code) -> VInt(code).
+// rng is a plain fn pointer (sla_lower_part1 precedent:
+// f: fn(i64, i64) -> T), not Rc<dyn Fn..>, so the bare fn name
+// at the call site typechecks without wrapping.
+pub fn tls_server_accept_fd(_ctx: P3TlsServerCtx, _fd: Fd, _rng: fn(i64) -> String) -> Result<P3TlsServerSession, i64> {
+    panic!("TODO-RS: Tls_server.accept_fd not in crate")
+}
+
+// mli: val read : session -> cap:int -> (string, int) result
+// Call site: interp_exec:4624 -- sess from tls_server_sessions(),
+// n = to_int64 (i64); Ok(data) -> write_bytes(it, _, data) and
+// string_length(&data), both pinning data: String.
+pub fn tls_server_read(_sess: P3TlsServerSession, _cap: i64) -> Result<String, i64> {
+    panic!("TODO-RS: Tls_server.read not in crate")
+}
+
+// mli: val write : session -> string -> (int, int) result
+// Call site: interp_exec:4644 -- data from bytes_of_ptr (String)
+// or ""; Ok(written) -> VInt(written), pinning written: i64.
+pub fn tls_server_write(_sess: P3TlsServerSession, _data: String) -> Result<i64, i64> {
+    panic!("TODO-RS: Tls_server.write not in crate")
+}
+
+// mli: val close : session -> int
+// Call site: interp_exec:4763 -- result discarded (let _ = ..);
+// i64 per mli int (dtls_close analogue at interp_exec:4410 is
+// VInt(dtls_close(sess))).
+pub fn tls_server_close(_sess: P3TlsServerSession) -> i64 {
+    panic!("TODO-RS: Tls_server.close not in crate")
+}
+
+// mli: val ctx_set_alpn : ctx -> string -> (unit, int) result
+// Call site: interp_exec:4847 -- ctx from tls_server_ctxs(),
+// protos from bytes_of_ptr (String) or ""; matched Ok(()) /
+// Err(code).
+pub fn tls_server_ctx_set_alpn(_ctx: P3TlsServerCtx, _protos: String) -> Result<(), i64> {
+    panic!("TODO-RS: Tls_server.ctx_set_alpn not in crate")
+}
+
+// mli: val ctx_require_client_cert : ctx ->
+//        ca_pem:string option -> (unit, int) result
+// Call sites: interp_exec:4869 (None) and :4893 (Some(pem),
+// pem: String from tls_read_file -> Option<String> in
+// interp_part3); both matched Ok(()) / Err(code).
+pub fn tls_server_ctx_require_client_cert(_ctx: P3TlsServerCtx, _ca_pem: Option<String>) -> Result<(), i64> {
+    panic!("TODO-RS: Tls_server.ctx_require_client_cert not in crate")
+}
+
+// mli: val ctx_set_version_bounds : ctx -> min_version:int ->
+//        max_version:int -> (unit, int) result
+// Call site: interp_exec:4936 -- mn/mx = to_int64 (i64);
+// matched Ok(()) / Err(code).
+pub fn tls_server_ctx_set_version_bounds(_ctx: P3TlsServerCtx, _min_version: i64, _max_version: i64) -> Result<(), i64> {
+    panic!("TODO-RS: Tls_server.ctx_set_version_bounds not in crate")
+}
+
+// mli: val negotiated_json : session -> string
+// Call site: interp_exec:4966 -- sess from tls_server_sessions();
+// result is the text stored in probe_buffers.
+pub fn tls_server_negotiated_json(_sess: P3TlsServerSession) -> String {
+    panic!("TODO-RS: Tls_server.negotiated_json not in crate")
+}
+
+// mli: val peer_cert_chain_json : session -> string
+// Call site: interp_exec:4968 -- same text slot as above.
+pub fn tls_server_peer_cert_chain_json(_sess: P3TlsServerSession) -> String {
+    panic!("TODO-RS: Tls_server.peer_cert_chain_json not in crate")
+}
+
+// mli: val peer_cert_chain_json_of_ders : string list -> string
+// Call site: interp_exec:5010 -- argument is
+// (conn).borrow().t_certs_der.clone(), Vec<String> per
+// TlsConnInner in interp_part3; result is the probe text.
+pub fn tls_server_peer_cert_chain_json_of_ders(_ders: Vec<String>) -> String {
+    panic!("TODO-RS: Tls_server.peer_cert_chain_json_of_ders not in crate")
+}
+
+// mli: val session_verify_result : session -> int
+// Call site: interp_exec:5038 -- VInt(tls_server_session_verify_result(sess))
+// pins the return to i64.
+pub fn tls_server_session_verify_result(_sess: P3TlsServerSession) -> i64 {
+    panic!("TODO-RS: Tls_server.session_verify_result not in crate")
+}
+
+// mli: val status_json : unit -> string
+// Call site: interp_exec:5132 -- tls_server_status_json(());
+// unit param kept as __unit: () per interp_part3 convention.
+pub fn tls_server_status_json(__unit: ()) -> String {
+    panic!("TODO-RS: Tls_server.status_json not in crate")
+}
+
+// ---- batch 11c: dtls/ja3ja4 loud leaves ----
+// stubs-dtls-ja3.rt -- rattle-sla batch 11, dtls_* + ja3ja4_*
+// families (8 names).  Loud panic leaves only: the OCaml Dtls
+// and Ja3ja4 modules (sci/lib/dtls.mli/.ml, ja3ja4.mli/.ml) are
+// not transcribed into this crate yet.  No fake success
+// anywhere: every leaf panics TODO-RS instead of returning
+// Ok/None/0/"".
+//
+// SPLICE TARGET: interp_part3.rt (NOT part1), appended after
+// the batch-11 tls_server leaves at the end of part3.  Every
+// type these signatures name lives in part3:
+//   ctx   = P3TlsServerCtx  (part3:97, opaque Rc carrier;
+//                            dtls_ctxs() value, part3:5479)
+//   sess  = P3DtlsSession   (part3:99, opaque Rc carrier;
+//                            dtls_sessions() value, part3:5492)
+//   hello = String          (TlsConnInner.t_hello, part3:5425)
+//   rng   = fn(i64) -> String, the tls_server_random_bytes
+//           shape already spliced into part3 (part3:8593);
+//           its header requires this family to reuse it.
+// The one part1 type, fd = Fd (part1:64; net_udps/net_streams
+// value, part1:1696-1697), is already in scope in part3 via
+// `use crate::interp_part1::*;` (part3:87), as the tls_server
+// leaves there rely on.  No use lines here, to splice into an
+// existing module file.
+//
+// Signatures are pinned to the interp_exec.rt call sites plus
+// the .mli shapes, under the crate conventions (int=i64,
+// string=String, labelled params positional,
+// (a, int) result = Result<a, i64>, a option = Option<a>,
+// int * string = (i64, String)).
+// When the real modules land, replace these leaves wholesale;
+// the ja3ja4 four are pure functions and the likeliest first
+// real transcriptions, left as loud leaves per batch orders.
+//
+// CAVEAT for the coordinator (not fixable from this fragment):
+// the fd match at interp_exec:4280-4298 has arms returning Fd
+// (net_udps/net_streams hits) but its fallback arm is
+// obj_magic(fd_int) with fd_int: i64, while obj_magic is
+// p3_obj_magic(Fd) -> i64 (part3:264, re-exported part1:55).
+// That arm mismatches in both argument and result whatever
+// dtls_accept_fd's fd type is; Fd is pinned by the other arms
+// and by dtls.mli (Unix.file_descr).  Expect that arm to stay
+// a bodies error after this splice until the call site itself
+// is repaired (raw fd number -> Fd carrier).
+
+// ---- dtls family (sci/lib/dtls.mli) ----
+
+// mli: val accept_fd : Tls_server.ctx -> Unix.file_descr ->
+//        rng:(int -> string) -> (session, int) result
+// Call site: interp_exec:4299 -- ctx from dtls_ctxs()
+// (Hashtbl<i64, P3TlsServerCtx>), fd from net_udps/net_streams
+// (Hashtbl<i64, Fd>; fallback arm caveat above), rng = bare
+// tls_server_random_bytes; Ok(sess) stored into
+// dtls_sessions() (Hashtbl<i64, P3DtlsSession>), Err(code) ->
+// VInt(code).  rng is a plain fn pointer (same shape as
+// tls_server_accept_fd, part3:8626), not Rc<dyn Fn..>, so the
+// bare fn name at the call site typechecks without wrapping.
+pub fn dtls_accept_fd(_ctx: P3TlsServerCtx, _fd: Fd, _rng: fn(i64) -> String) -> Result<P3DtlsSession, i64> {
+    panic!("TODO-RS: Dtls.accept_fd not in crate")
+}
+
+// mli: val read : session -> cap:int -> (string, int) result
+// Call site: interp_exec:4343 -- sess from dtls_sessions(),
+// n = to_int64 (i64); Ok(data) -> write_bytes(it, _, data) and
+// string_length(&data), both pinning data: String;
+// Err(code) -> VInt(code).
+pub fn dtls_read(_sess: P3DtlsSession, _cap: i64) -> Result<String, i64> {
+    panic!("TODO-RS: Dtls.read not in crate")
+}
+
+// mli: val write : session -> string -> (int, int) result
+// Call site: interp_exec:4363 -- sess from dtls_sessions(),
+// data from bytes_of_ptr (String) or ""; Ok(written) ->
+// VInt(written), pinning written: i64; Err(code) -> VInt(code).
+pub fn dtls_write(_sess: P3DtlsSession, _data: String) -> Result<i64, i64> {
+    panic!("TODO-RS: Dtls.write not in crate")
+}
+
+// mli: val close : session -> int
+// Call site: interp_exec:4411 -- sess from dtls_sessions()
+// (removed from the table first); VInt(dtls_close(sess)) pins
+// the return to i64.
+pub fn dtls_close(_sess: P3DtlsSession) -> i64 {
+    panic!("TODO-RS: Dtls.close not in crate")
+}
+
+// ---- ja3ja4 family (sci/lib/ja3ja4.mli) ----
+// All three *_of_hello leaves share one call-site shape
+// (interp_exec:5063/5066/5068): argument is
+// (conn).borrow().t_hello.clone(), String per TlsConnInner
+// (part3:5425, also compared against "" at interp_exec:5058);
+// the three results feed one `computed` binding matched as
+// None -> VInt(-22) / Some(text) with string_length(&text),
+// pinning Option<String> for each.
+
+// mli: val ja3_of_hello : string -> string option
+pub fn ja3ja4_ja3_of_hello(_hello: String) -> Option<String> {
+    panic!("TODO-RS: Ja3ja4.ja3_of_hello not in crate")
+}
+
+// mli: val ja3_string_of_hello : string -> string option
+pub fn ja3ja4_ja3_string_of_hello(_hello: String) -> Option<String> {
+    panic!("TODO-RS: Ja3ja4.ja3_string_of_hello not in crate")
+}
+
+// mli: val ja4_of_hello : string -> string option
+pub fn ja3ja4_ja4_of_hello(_hello: String) -> Option<String> {
+    panic!("TODO-RS: Ja3ja4.ja4_of_hello not in crate")
+}
+
+// mli: val write_out : cap:int -> bytes:string -> int * string
+// Call site: interp_exec:5088 -- cap = to_int64 (i64), text is
+// the Some(text) String above (labelled params positional, so
+// cap first); let (code, prefix) = .. with prefix compared
+// against "" and passed to write_bytes, VInt(code) returned,
+// pinning (i64, String).
+pub fn ja3ja4_write_out(_cap: i64, _bytes: String) -> (i64, String) {
+    panic!("TODO-RS: Ja3ja4.write_out not in crate")
+}

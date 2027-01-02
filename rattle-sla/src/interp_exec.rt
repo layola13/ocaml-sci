@@ -17,6 +17,7 @@ use crate::syntax::body::*;
 use crate::sa_types::PrimType::*;
 use crate::release_prov::release_prov_extend;
 use crate::interp_part1::PgAuthMethod::*;
+use crate::interp_part1::MyBind::*;
 
 // interp_exec fragment 1: mechanical OCaml -> Rattle transcription
 // Source: lib/interp.ml lines 13784-19000, epoch115 base.
@@ -4009,7 +4010,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     tls_fail(((-22)))
                                 };
                                 // ---- OCaml line 15822 ----
-                                let fd = obj_magic(raw) /* TODO-RS: Obj.magic */;
+                                let fd = fd_of_raw(raw) /* TODO-RS: Obj.magic */;
                                 (match ocaml_try(|| {
                                     unix_setsockopt_float(fd, unix_SO_RCVTIMEO, 15.0);
                                     unix_setsockopt_float(fd, unix_SO_SNDTIMEO, 15.0)
@@ -4117,7 +4118,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 tls_fail(((-22)))
                             };
                             // ---- OCaml line 15875 ----
-                            let fd = obj_magic(raw) /* TODO-RS: Obj.magic */;
+                            let fd = fd_of_raw(raw) /* TODO-RS: Obj.magic */;
                             (match ocaml_try(|| {
                                 unix_setsockopt_float(fd, unix_SO_RCVTIMEO, ((((cfg).tcc_timeout_ms.clone() as f64) / 1000.0)));
                                 unix_setsockopt_float(fd, unix_SO_SNDTIMEO, ((((cfg).tcc_timeout_ms.clone() as f64) / 1000.0)))
@@ -4291,7 +4292,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                         },
                                         // ---- OCaml line 15956 ----
                                         None => {
-                                            obj_magic(fd_int) /* TODO-RS: Obj.magic */
+                                            fd_of_raw(fd_int) /* TODO-RS: Obj.magic */
                                         },
                                     })
                                 },
@@ -4497,7 +4498,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 },
                                 // ---- OCaml line 16056 ----
                                 None => {
-                                    obj_magic(fd_int) /* TODO-RS: Obj.magic */
+                                    fd_of_raw(fd_int) /* TODO-RS: Obj.magic */
                                 },
                             };
                             (match tls_server_accept_fd(ctx, fd, tls_server_random_bytes) {
@@ -6204,7 +6205,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             }
         },
         // ---- OCaml line 17037 ----
-        ts_name @ "sa_ts_tree_root" | "sa_ts_node_parent" => {
+        ts_name @ ("sa_ts_tree_root" | "sa_ts_node_parent") => {
             if (to_int64((need(1))) == 0) {
                 VInt(1)
             } else {
@@ -6222,7 +6223,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             }
         },
         // ---- OCaml line 17050 ----
-        ts_name @ "sa_ts_node_child_count" | "sa_ts_node_named_child_count" | "sa_ts_node_is_named" | "sa_ts_node_is_missing" | "sa_ts_node_has_error" => {
+        ts_name @ ("sa_ts_node_child_count" | "sa_ts_node_named_child_count" | "sa_ts_node_is_named" | "sa_ts_node_is_missing" | "sa_ts_node_has_error") => {
             if (to_int64((need(1))) == 0) {
                 VInt(1)
             } else {
@@ -6257,7 +6258,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             }
         },
         // ---- OCaml line 17071 ----
-        ts_name @ "sa_ts_query_pattern_count" | "sa_ts_query_capture_count" => {
+        ts_name @ ("sa_ts_query_pattern_count" | "sa_ts_query_capture_count") => {
             if (to_int64((need(1))) == 0) {
                 VInt(1)
             } else {
@@ -6275,7 +6276,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             }
         },
         // ---- OCaml line 17085 ----
-        ts_name @ "sa_ts_node_byte_range" | "sa_ts_node_start_point" | "sa_ts_node_end_point" => {
+        ts_name @ ("sa_ts_node_byte_range" | "sa_ts_node_start_point" | "sa_ts_node_end_point") => {
             if ((to_int64((need(1))) == 0) || (to_int64((need(2))) == 0)) {
                 VInt(1)
             } else {
@@ -6377,7 +6378,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         // buffer/copyOut: handle checked first in sci, buffer validated
         //     after; do not add buffer pre-checks here (would invert order)
         // ---- OCaml line 17172 ----
-        ts_name @ "sa_ts_tree_sexp" | "sa_ts_node_type" | "sa_ts_node_text" => {
+        ts_name @ ("sa_ts_tree_sexp" | "sa_ts_node_type" | "sa_ts_node_text") => {
             // ---- OCaml line 17173 ----
             let (status, text) = match ts_name {
                 // ---- OCaml line 17175 ----
@@ -6493,7 +6494,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             VInt(((-22)))
                         } else {
                             // ---- OCaml line 17256 ----
-                            let c = Rc::new(RefCell::new(MyConnInner { my_fd: unix_stdin, my_dead: true, my_seq: 0, my_version: "".to_string(), my_conn_id: 0, my_status: 0, my_errno: 0, my_sqlstate: "00000".to_string(), my_errmsg: "".to_string() }));
+                            let c = Rc::new(RefCell::new(MyConnInner { my_fd: unix_stdin(), my_dead: true, my_seq: 0, my_version: "".to_string(), my_conn_id: 0, my_status: 0, my_errno: 0, my_sqlstate: "00000".to_string(), my_errmsg: "".to_string() }));
                             // ---- OCaml line 17261 ----
                             let h = deref_clone(&(((it).borrow().next_handle.clone())));
                             { let __v = deref_clone(&((it).borrow().next_handle.clone())) + 1; *((it).borrow().next_handle.clone()).borrow_mut() = __v; };
@@ -6651,7 +6652,10 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                         let msgs = ocaml_ref(0);
                                         // ---- OCaml line 17382 ----
                                         // TODO-RS: recursive local closure (BEAR Q7)
-                                        let auth_loop = |_unit| {
+                                        let auth_loop__slot: Rc<RefCell<Option<Rc<dyn Fn(()) -> Tvalue + Drop>>>> = Rc::new(RefCell::new(None));
+                                        let auth_loop__self = auth_loop__slot.clone();
+                                        let auth_loop: Rc<dyn Fn(()) -> Tvalue + Drop> = Rc::new(move |_unit| {
+                                            let auth_loop = auth_loop__self.borrow().clone().unwrap();
                                             { let __v = deref_clone(&(msgs)) + 1; *(msgs).borrow_mut() = __v; };
                                             if (deref_clone(&(msgs)) > 8) {
                                                 panic!("My_proto")
@@ -6741,7 +6745,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                     panic!("My_proto")
                                                 },
                                             }
-                                        };
+                                        });
+                                        *auth_loop__slot.borrow_mut() = Some(auth_loop.clone());
                                         auth_loop(())
                                     }
                                 }
@@ -6755,7 +6760,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                         VInt(((-102)))
                                     },
                                     // ---- OCaml line 17449 ----
-                                    OcamlExn::Unix_error(_) | OcamlExn::End_of_file => {
+                                    OcamlExn::Unix_error(_, _, _) | OcamlExn::End_of_file => {
                                         (c).borrow_mut().my_dead = true;
                                         VInt(((-5)))
                                     },
@@ -6866,7 +6871,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     VInt(((-102)))
                                 },
                                 // ---- OCaml line 17499 ----
-                                OcamlExn::Unix_error(_) | OcamlExn::End_of_file => {
+                                OcamlExn::Unix_error(_, _, _) | OcamlExn::End_of_file => {
                                     (c).borrow_mut().my_dead = true;
                                     VInt(((-5)))
                                 },
@@ -6918,7 +6923,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                 VInt(((-102)))
                                             },
                                             // ---- OCaml line 17525 ----
-                                            OcamlExn::Unix_error(_) | OcamlExn::End_of_file => {
+                                            OcamlExn::Unix_error(_, _, _) | OcamlExn::End_of_file => {
                                                 (c).borrow_mut().my_dead = true;
                                                 VInt(((-5)))
                                             },
@@ -7028,7 +7033,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                 VInt(((-102)))
                                             },
                                             // ---- OCaml line 17600 ----
-                                            OcamlExn::Unix_error(_) | OcamlExn::End_of_file => {
+                                            OcamlExn::Unix_error(_, _, _) | OcamlExn::End_of_file => {
                                                 (c).borrow_mut().my_dead = true;
                                                 VInt(((-5)))
                                             },
@@ -7160,7 +7165,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                             bytes_set(&(bitmap), ((i / 8)), (char_chr(((char_code((bytes_get(&(bitmap), ((i / 8))))) | ((1 << ((i % 8)))))))))
                                         }
                                     }), (st).my_stmt_binds.clone());
-                                    buffer_add_bytes(buf, bitmap);
+                                    buffer_add_bytes(&(buf), bitmap);
                                     buffer_add_char(&(buf), '\u{1}');
                                     array_iter((|b| {
                                         // ---- OCaml line 17672 ----
@@ -7238,7 +7243,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                 VInt(((-102)))
                                             },
                                             // ---- OCaml line 17721 ----
-                                            OcamlExn::Unix_error(_) | OcamlExn::End_of_file => {
+                                            OcamlExn::Unix_error(_, _, _) | OcamlExn::End_of_file => {
                                                 (c).borrow_mut().my_dead = true;
                                                 VInt(((-5)))
                                             },
@@ -7677,25 +7682,29 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                         } else {
                                             // ---- OCaml line 17914 ----
                                             // TODO-RS: recursive local closure (BEAR Q7)
-                                            let tail = |_unit| {
+                                            let c_tail = c.clone();
+                                            let tail__slot: Rc<RefCell<Option<Rc<dyn Fn(()) -> i64 + Drop>>>> = Rc::new(RefCell::new(None));
+                                            let tail__self = tail__slot.clone();
+                                            let tail: Rc<dyn Fn(()) -> i64 + Drop> = Rc::new(move |_unit| {
+                                                let tail = tail__self.borrow().clone().unwrap();
                                                 // ---- OCaml line 17915 ----
-                                                let (kind, body) = pg_read_msg(c);
+                                                let (kind, body) = pg_read_msg(c_tail);
                                                 match kind {
                                                     // ---- OCaml line 17917 ----
                                                     'Z' => {
                                                         if (string_length(&(body)) == 1) {
-                                                            (c).borrow_mut().pg_txn = string_get(&(body), 0)
+                                                            (c_tail).borrow_mut().pg_txn = string_get(&(body), 0)
                                                         };
                                                         0
                                                     },
                                                     // ---- OCaml line 17921 ----
                                                     'S' => {
-                                                        pg_param_status(c, body);
+                                                        pg_param_status(c_tail, body);
                                                         tail(())
                                                     },
                                                     // ---- OCaml line 17922 ----
                                                     'E' => {
-                                                        pg_set_error(c, body);
+                                                        pg_set_error(c_tail, body);
                                                         12
                                                     },
                                                     // ---- OCaml line 17923 ----
@@ -7707,7 +7716,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                         panic!("Pg_proto")
                                                     },
                                                 }
-                                            };
+                                            });
+                                            *tail__slot.borrow_mut() = Some(tail.clone());
                                             // ---- OCaml line 17926 ----
                                             let rc = tail(());
                                             if (rc != 0) {
@@ -7761,7 +7771,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                             VInt(7)
                                         },
                                         // ---- OCaml line 17945 ----
-                                        OcamlExn::Unix_error(_) | OcamlExn::End_of_file => {
+                                        OcamlExn::Unix_error(_, _, _) | OcamlExn::End_of_file => {
                                             VInt(7)
                                         },
                                         // ---- OCaml line 17946 ----
@@ -7978,7 +7988,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                 VInt(7)
                                             },
                                             // ---- OCaml line 18032 ----
-                                            OcamlExn::Unix_error(_) | OcamlExn::End_of_file => {
+                                            OcamlExn::Unix_error(_, _, _) | OcamlExn::End_of_file => {
                                                 (c).borrow_mut().pg_dead = true;
                                                 VInt(6)
                                             },
@@ -8096,7 +8106,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                     VInt(7)
                                                 },
                                                 // ---- OCaml line 18104 ----
-                                                OcamlExn::Unix_error(_) | OcamlExn::End_of_file => {
+                                                OcamlExn::Unix_error(_, _, _) | OcamlExn::End_of_file => {
                                                     (c).borrow_mut().pg_dead = true;
                                                     VInt(7)
                                                 },
@@ -8299,7 +8309,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                 VInt(7)
                                             },
                                             // ---- OCaml line 18222 ----
-                                            OcamlExn::Unix_error(_) | OcamlExn::End_of_file => {
+                                            OcamlExn::Unix_error(_, _, _) | OcamlExn::End_of_file => {
                                                 (c).borrow_mut().pg_dead = true;
                                                 VInt(6)
                                             },
@@ -8644,7 +8654,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             match ocaml_try(|| {
                                 // ---- OCaml line 18392 ----
                                 let addr = if (host == "0.0.0.0".to_string()) {
-                                    unix_inet_addr_any
+                                    "0.0.0.0".to_string()
                                 } else {
                                     (((unix_gethostbyname(host))).h_addr_list.clone())[(0) as usize].clone()
                                 };
@@ -8790,7 +8800,10 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     };
                     // ---- OCaml line 18485 ----
                     // TODO-RS: recursive local closure (BEAR Q7)
-                    let wait_ticket = |_unit| {
+                    let wait_ticket__slot: Rc<RefCell<Option<Rc<dyn Fn(()) -> Option<(i64, i64, i64, i64, String)> + Drop>>>> = Rc::new(RefCell::new(None));
+                    let wait_ticket__self = wait_ticket__slot.clone();
+                    let wait_ticket: Rc<dyn Fn(()) -> Option<(i64, i64, i64, i64, String)> + Drop> = Rc::new(move |_unit| {
+                        let wait_ticket = wait_ticket__self.borrow().clone().unwrap();
                         match deref_clone(&(((it).borrow().netx_queue.clone()))) {
                             // ---- OCaml line 18487 ----
                             [t, rest @ ..] => {
@@ -8926,7 +8939,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 }
                             },
                         }
-                    };
+                    });
+                    *wait_ticket__slot.borrow_mut() = Some(wait_ticket.clone());
                     match wait_ticket(()) {
                         // ---- OCaml line 18562 ----
                         None => {
@@ -9012,13 +9026,18 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             Some((fd, _, _)) => {
                                 // ---- OCaml line 18617 ----
                                 // TODO-RS: recursive local closure (BEAR Q7)
-                                let send_all = |off| {
+                                let data = data.clone();
+                                let send_all__slot: Rc<RefCell<Option<Rc<dyn Fn(i64) -> () + Drop>>>> = Rc::new(RefCell::new(None));
+                                let send_all__self = send_all__slot.clone();
+                                let send_all: Rc<dyn Fn(i64) -> () + Drop> = Rc::new(move |off| {
+                                    let send_all = send_all__self.borrow().clone().unwrap();
                                     if (off < string_length(&(data))) {
                                         // ---- OCaml line 18619 ----
                                         let n = unix_send(fd, (bytes_of_string(&(data))), off, ((string_length(&(data)) - off)), Vec::new());
                                         send_all(((off + n)))
                                     }
-                                };
+                                });
+                                *send_all__slot.borrow_mut() = Some(send_all.clone());
                                 (match ocaml_try(|| {
                                     send_all(0)
                                 }) { /* TODO-RS Q1: exception mechanism */
@@ -18312,7 +18331,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else {
             let mut h = deref_clone(&((it.borrow().fs_next.clone())));
             { let __v = deref_clone(&(it.borrow().fs_next.clone())) + 1; *(it.borrow().fs_next.clone()).borrow_mut() = __v; () };
-            hashtbl_replace(&(it.borrow().net_listeners.clone()), h.clone(), (obj_magic(fdnum.clone()) /* TODO-RS: Obj.magic cast */));
+            hashtbl_replace(&(it.borrow().net_listeners.clone()), h.clone(), (fd_of_raw(fdnum.clone()) /* TODO-RS: Obj.magic cast */));
             mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(((h.clone())))));
             VInt(0)
         }
@@ -18399,7 +18418,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else {
             let mut h = deref_clone(&((it.borrow().fs_next.clone())));
             { let __v = deref_clone(&(it.borrow().fs_next.clone())) + 1; *(it.borrow().fs_next.clone()).borrow_mut() = __v; () };
-            hashtbl_replace(&(it.borrow().net_streams.clone()), h.clone(), (obj_magic(fdnum.clone()) /* TODO-RS: Obj.magic cast */));
+            hashtbl_replace(&(it.borrow().net_streams.clone()), h.clone(), (fd_of_raw(fdnum.clone()) /* TODO-RS: Obj.magic cast */));
             mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(((h.clone())))));
             VInt(0)
         }
@@ -18606,7 +18625,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else {
             let mut h = deref_clone(&((it.borrow().fs_next.clone())));
             { let __v = deref_clone(&(it.borrow().fs_next.clone())) + 1; *(it.borrow().fs_next.clone()).borrow_mut() = __v; () };
-            hashtbl_replace(&(it.borrow().net_udps.clone()), h.clone(), (obj_magic(fdnum.clone()) /* TODO-RS: Obj.magic cast */));
+            hashtbl_replace(&(it.borrow().net_udps.clone()), h.clone(), (fd_of_raw(fdnum.clone()) /* TODO-RS: Obj.magic cast */));
             mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(((h.clone())))));
             VInt(0)
         }
@@ -20650,7 +20669,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else {
             let mut h = deref_clone(&((it.borrow().fs_next.clone())));
             { let __v = deref_clone(&(it.borrow().fs_next.clone())) + 1; *(it.borrow().fs_next.clone()).borrow_mut() = __v; () };
-            hashtbl_replace(&(it.borrow().net_streams.clone()), h.clone(), (obj_magic(fdnum.clone()) /* TODO-RS: Obj.magic cast */));
+            hashtbl_replace(&(it.borrow().net_streams.clone()), h.clone(), (fd_of_raw(fdnum.clone()) /* TODO-RS: Obj.magic cast */));
             mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(((h.clone())))));
             VInt(0)
         }
@@ -20663,7 +20682,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else {
             let mut h = deref_clone(&((it.borrow().fs_next.clone())));
             { let __v = deref_clone(&(it.borrow().fs_next.clone())) + 1; *(it.borrow().fs_next.clone()).borrow_mut() = __v; () };
-            hashtbl_replace(&(it.borrow().net_listeners.clone()), h.clone(), (obj_magic(fdnum.clone()) /* TODO-RS: Obj.magic cast */));
+            hashtbl_replace(&(it.borrow().net_listeners.clone()), h.clone(), (fd_of_raw(fdnum.clone()) /* TODO-RS: Obj.magic cast */));
             mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(((h.clone())))));
             VInt(0)
         }
@@ -23482,7 +23501,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else {
             let mut h = deref_clone(&((it.borrow().fs_next.clone())));
             { let __v = deref_clone(&(it.borrow().fs_next.clone())) + 1; *(it.borrow().fs_next.clone()).borrow_mut() = __v; () };
-            hashtbl_replace(&(it.borrow().net_udps.clone()), h.clone(), (obj_magic(fdnum.clone()) /* TODO-RS: Obj.magic cast */));
+            hashtbl_replace(&(it.borrow().net_udps.clone()), h.clone(), (fd_of_raw(fdnum.clone()) /* TODO-RS: Obj.magic cast */));
             mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(((h.clone())))));
             VInt(0)
         }
@@ -31379,7 +31398,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             VInt(2)
                         } else {
                             /* TODO-RS: exception mechanism BEAR Q1 */ match ocaml_try(|| {
-                                let fd = obj_magic((file_fd));
+                                let fd = fd_of_raw((file_fd));
                                 { let _ = unix_lseek(fd, (offset), unix_SEEK_SET()); };
                                 let ct_line = format!("{}{}", match r.borrow().hsr_ct.clone() {
                                     Some(ct) => {
@@ -32912,7 +32931,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                             OcamlExn::Unix_error(__kind, _, _) if __kind == "EINTR" /* TODO-RS: unix error kind in exception decode */  => {
                                                 PV_Retry
                                             },
-                                            OcamlExn::Unix_error(_) => {
+                                            OcamlExn::Unix_error(_, _, _) => {
                                                 PV_Err
                                             },
                                             /* TODO-RS: unmatched exception re-raise */ _ => panic!("{:?}", __exc)
@@ -33167,7 +33186,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 OcamlExn::Unix_error(__kind, _, _) if __kind == "EBADF" /* TODO-RS: unix error kind in exception decode */  => {
                                     VInt(2)
                                 },
-                                OcamlExn::Unix_error(_) => {
+                                OcamlExn::Unix_error(_, _, _) => {
                                     VInt(6)
                                 },
                                 /* TODO-RS: unmatched exception re-raise */ _ => panic!("{:?}", __exc)
@@ -33192,7 +33211,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 }) {
                     Ok(__v) => __v,
                     Err(__exc) => match __exc {
-                        OcamlExn::Unix_error(_) => {
+                        OcamlExn::Unix_error(_, _, _) => {
                             VInt(6)
                         },
                         /* TODO-RS: unmatched exception re-raise */ _ => panic!("{:?}", __exc)
@@ -33467,7 +33486,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     OcamlExn::Unix_error(__kind, _, _) if __kind == "EINTR" /* TODO-RS: unix error kind in exception decode */  => {
                                         PV_Eintr
                                     },
-                                    OcamlExn::Unix_error(_) => {
+                                    OcamlExn::Unix_error(_, _, _) => {
                                         PV_Ok((Vec::new(), Vec::new(), Vec::new()))
                                     },
                                     /* TODO-RS: unmatched exception re-raise */ _ => panic!("{:?}", __exc)
