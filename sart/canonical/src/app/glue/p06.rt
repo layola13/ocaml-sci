@@ -419,6 +419,38 @@ pub fn wasm_sys_runtime_sigs(m: &mut syntax::Module) {
     }
 }
 
+// S5: threaded spawn host import sig, seeded at
+// func index 0 by sa_wasm prepare. Reserved name;
+// a program declaring it itself keeps its sig.
+pub fn wasm_thread_spawn_sig(m: &mut syntax::Module) {
+    let mut s: usize = 0;
+    while s < m.sigs.len() {
+        if m.sigs[s].fname == "__sa_thread_spawn" {
+            return;
+        }
+        s += 1;
+    }
+    m.sigs.push(syntax::FuncSig {
+        fid: m.sigs.len() as i64,
+        fname: String::from("__sa_thread_spawn"),
+        params: vec![
+            wasm_sys_param("mode",
+                sa_types::PrimType::I32),
+            wasm_sys_param("entry",
+                sa_types::PrimType::I32),
+            wasm_sys_param("arg",
+                sa_types::PrimType::Ptr),
+            wasm_sys_param("handle",
+                sa_types::PrimType::Ptr)],
+        fkind: sa_types::FuncKind::External,
+        return_cap: None,
+        return_ty: sa_types::PrimType::I32,
+        return_nominal: None, return_fallible: false,
+        fails_declared: None, entry: -1,
+        is_variadic: false, ignored: false,
+        should_panic: false });
+}
+
 pub fn do_build_wasm_cmd(opts: &Vec<String>, pos: &Vec<String>) -> i64 {
     let path = file_arg(pos, sa_base::__INTERN_1211);
     let (mut m, _gas) = load_and_verify(&path);
@@ -456,6 +488,7 @@ pub fn do_build_wasm_cmd(opts: &Vec<String>, pos: &Vec<String>) -> i64 {
         }
         Err(_) => false,
     };
+    if threaded { wasm_thread_spawn_sig(&mut m); }
     let out = match opt_value(opts, "o") {
         Some(o) => o,
         None => replace_extension(&path, ".wasm"),

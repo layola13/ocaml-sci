@@ -250,8 +250,8 @@ use std::collections::HashMap;
             };
             let out = match recv.ty {
                 TY_VEC => self.gen_vec_method(nd, node, recv),
-                TY_MAP | TY_SET => self.gen_map_method(
-                    nd, node, recv, node.a),
+                _ if recv.sname == "StdIo" => self.gen_io_method(nd, node, recv),
+                TY_MAP | TY_SET => self.gen_map_method(nd, node, recv, node.a),
                 TY_OPTION | TY_RESULT =>
                     self.gen_opt_method(nd, node, recv),
                 TY_STRUCT | TY_ENUM =>

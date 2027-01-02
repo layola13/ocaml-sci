@@ -191,6 +191,29 @@ use std::collections::HashMap;
                 self.terminated = true; let mut o = val(String::new(), TY_VOID); o.owned = false;
                 return o;
             }
+            if (name == "std_io_stderr"
+                || name == "std_io_stdout")
+                && !self.sig_idx.contains_key(name)
+                && !self.gen_idx.contains_key(name) {
+                // std::io::stderr()/stdout(): an unbuffered
+                // fd handle (2/1). The value rides as TY_PTR
+                // with sname StdIo so it stays opaque (no
+                // i64 arithmetic/coercion); write_all/flush/
+                // clone dispatch in gen_io_method (p10).
+                // User-defined same-name fn wins (guard).
+                if !node.kids.is_empty() {
+                    self.fail(nd, format!(
+                        "{} expects no arguments", name));
+                }
+                let fd = if name == "std_io_stderr" {
+                    2
+                } else { 1 };
+                let r = self.fresh();
+                self.emit(&format!("{} = add {}, 0", r, fd));
+                let mut o = val(r, TY_PTR);
+                o.sname = String::from("StdIo");
+                return o;
+            }
             if name == sa_base::__INTERN_2210 {
                 return self.gen_len_call(nd, node);
             }
@@ -338,7 +361,11 @@ use std::collections::HashMap;
                         k += 1;
                     }
                 } else if pty == TY_STR {
-                    let v = self.deref_str(v);
+                    // coerce, not deref_str alone: a non-string
+                    // arg (char literal 46 for contains_sla,
+                    // Vec<u8> for substr_sla in stage1) used
+                    // to emit empty SA operands silently
+                    let v = self.coerce(nd, v, TY_STR, "");
                     arg_regs.push(v.reg.clone());
                     arg_regs.push(v.reg2.clone());
                     to_release.push(v);
@@ -752,9 +779,12 @@ use std::collections::HashMap;
                 self.fail(nd, String::from(sa_base::__INTERN_1945));
                 return;
             }
-            // same-scope redeclaration is an oracle error
+            // same-scope redeclaration is an oracle error;
+            // let _ is a discard, not a binding (Rust), so
+            // repeated let _ = ... in one scope is fine
+            // (stage1 out_bytes: write_all + flush)
             let mut i: usize = 0;
-            while i < self.vars.len() {
+            while node.s != "_" && i < self.vars.len() {
                 if self.vars[i].0 == node.s
                     && self.vars[i].2 == self.depth {
                     self.fail(nd, format!(
@@ -817,6 +847,9 @@ use std::collections::HashMap;
             self.store_val(nd, &slot.reg, 0, v, slot.ty,
                            &slot.sname.clone(), slot.elem,
                            slot.len);
-            self.vars.push((node.s.clone(), si, self.depth));
+            if node.s != "_" {
+                self.vars.push((node.s.clone(), si,
+                                self.depth));
+            }
         }
     }

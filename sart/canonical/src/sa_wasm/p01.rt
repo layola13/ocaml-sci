@@ -24,6 +24,7 @@ use std::collections::HashMap;
         pub indirect: HashMap<i64, Indirect>,
         pub table_size: i64,
         pub threaded: bool,
+        pub spawn_import: bool,
         pub nhelp: i64,
         pub err: String,
     }
@@ -172,6 +173,29 @@ use std::collections::HashMap;
         }
         ctx.heap_start = (addr + 7) & !7;
         if ctx.heap_start < 1024 { ctx.heap_start = 1024; }
+        // S5: threaded spawn host import occupies
+        // func index 0 (sig synthesized by glue
+        // do_build_wasm_cmd); defined/helper/table
+        // indices shift consistently from here.
+        if ctx.threaded {
+            let mut si2: usize = 0;
+            while si2 < m.sigs.len() {
+                let k = wasm_builtin_kind(
+                    &m.sigs[si2].fname, &m.sigs[si2]);
+                if (k == 12 || k == 32 || k == 33
+                    || k == 34)
+                    && !has_body(&m.sigs[si2]) {
+                    ctx.spawn_import = true;
+                }
+                si2 += 1;
+            }
+        }
+        if ctx.spawn_import {
+            ctx.func_index.insert(
+                String::from("__sa_thread_spawn"), 0);
+            ctx.imports.push(
+                String::from("__sa_thread_spawn"));
+        }
         // called names in first-call order
         let mut called: Vec<String> = Vec::new();
         let mut j: usize = 0;
@@ -197,7 +221,9 @@ use std::collections::HashMap;
                     if (m.sigs[si as usize].fkind == FuncKind::External
                         || m.sigs[si as usize].fkind == FuncKind::Exported_decl)
                         && wasm_builtin_kind(&called[c],
-                            &m.sigs[si as usize]) < 0 {
+                            &m.sigs[si as usize]) < 0
+                        && !ctx.func_index
+                            .contains_key(&called[c]) {
                         ctx.func_index.insert(called[c].clone(),
                                               ctx.imports.len() as i64);
                         ctx.imports.push(called[c].clone());

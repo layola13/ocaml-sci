@@ -5,8 +5,7 @@ use std::collections::HashMap;
 
     // ---- round15: method calls, derive bodies, switch ----
     impl Lower {
-        // call a resolved Sig with already-generated values
-        // (same emission contract as gen_call's tail)
+        // call a resolved Sig with already-generated values (gen_call tail contract)
         pub fn call_sig(&mut self, nd: i64, sig: &Sig,
                         vals: Vec<Val>, display: &str) -> Val {
             if vals.len() != sig.params.len() {
@@ -35,7 +34,11 @@ use std::collections::HashMap;
                         k += 1;
                     }
                 } else if pty == TY_STR {
-                    let v = self.deref_str(v);
+                    // coerce, not deref_str alone: a non-string
+                    // arg (char literal 46 for contains_sla,
+                    // Vec<u8> for substr_sla in stage1) used
+                    // to emit empty SA operands silently
+                    let v = self.coerce(nd, v, TY_STR, "");
                     arg_regs.push(v.reg.clone());
                     arg_regs.push(v.reg2.clone());
                     to_release.push(v);

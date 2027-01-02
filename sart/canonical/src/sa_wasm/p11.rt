@@ -9,7 +9,10 @@
 // malloc_head, 0xa0 malloc_retained (DESIGN 2.4; only
 // init_flag + heap_top are written in S2, the rest are
 // zero-initialised shared memory until S3 moves the
-// authoritative alloc state here).
+// authoritative alloc state here). S5 adds the
+// spawn/join bodies, sa_thread_entry and the glue
+// worker pool; control-block byte 20 is the tid
+// counter (main tid 1).
 use super::*;
 use sa_base::sa_types::*;
 use sa_base::syntax::*;
@@ -111,24 +114,397 @@ use std::collections::HashMap;
         out
     }
 
-    // Threaded glue: GLUE_BODY with three anchored
+    // Escape a name for a JS double-quoted string literal
+    // (round17 line2: @test "t" seq486 emitted a bare quote
+    // into closureTargets and Node could not load the glue).
+    pub fn js_escape(s: &str) -> String {
+        let mut out = String::new();
+        let b = s.as_bytes();
+        let mut i: usize = 0;
+        while i < b.len() {
+            let c = b[i];
+            if c == 34 { out.push_str(sa_base::__INTERN_1866); i += 1; }
+            else if c == 92 { out.push_str(sa_base::__INTERN_1867); i += 1; }
+            else if c == 10 { out.push_str(sa_base::__INTERN_1937); i += 1; }
+            else if c == 13 { out.push_str(sa_base::__INTERN_1938); i += 1; }
+            else if c == 9 { out.push_str(sa_base::__INTERN_1939); i += 1; }
+            else if c < 32 {
+                let hex = sa_base::__INTERN_968.as_bytes();
+                out.push_str(sa_base::__INTERN_2364);
+                out.push(hex[(c >> 4) as usize] as char);
+                out.push(hex[(c & 15) as usize] as char);
+                i += 1;
+            } else if c >= 128 {
+                // copy the whole UTF-8 sequence verbatim
+                let n: usize = if c >= 240 { 4 }
+                    else if c >= 224 { 3 } else { 2 };
+                out.push_str(&s[i..i + n]);
+                i += n;
+            } else {
+                out.push(c as char);
+                i += 1;
+            }
+        }
+        out
+    }
+
+
+    // ---- S5 (2027-01-02): spawn/join true concurrency,
+    // threaded form only (DESIGN 2.5). Spawn bodies call
+    // host import func 0 __sa_thread_spawn(mode, entry,
+    // arg, handle) -> rc; glue starts a real worker
+    // running sa_thread_entry (kind 98) on its own
+    // instance over the shared memory. Handle layout
+    // extends the single-form 64B struct: +16 result,
+    // +24 joined/detached flag, +32 i32 state
+    // (0 running, 1 done, 2 trapped/host-failed).
+    // Join waits on the state word (wait32); browser
+    // main-thread join traps by platform rule, so
+    // threaded programs join from workers there (Node
+    // main thread may wait). Handles are never freed:
+    // corpus semantics allow double join / detach after
+    // join, and the single form leaks handles too.
+    // Trap in a spawned thread marks state=2 and join
+    // returns nonzero (pthread 1, task 2, thr -1);
+    // supervised sink replay stays undecided (DESIGN
+    // P2), sink args are ignored as in single form.
+    pub fn w_state_addr_h(c: &mut Vec<u8>, h: u64) {
+        w_get(c, h); c.push(0xa7); // wrap handle i32
+        c.push(0x41); sleb(c, 32);
+        c.push(0x6a); // i32.add -> &state
+    }
+    pub fn w_state_store_h(c: &mut Vec<u8>, h: u64,
+                           v: i64) {
+        w_state_addr_h(c, h);
+        c.push(0x41); sleb(c, v);
+        c.push(0xfe); uleb(c, 0x17); // i32 atomic store
+        uleb(c, 2); uleb(c, 0);
+    }
+    pub fn w_state_notify_h(c: &mut Vec<u8>, h: u64) {
+        w_state_addr_h(c, h);
+        c.push(0x41); sleb(c, -1); // wake all
+        c.push(0xfe); uleb(c, 0x00); // notify
+        uleb(c, 2); uleb(c, 0);
+        c.push(0x1a); // drop woken count
+    }
+    // wait until state != 0; leaves state in i32 local s
+    pub fn w_state_wait_h(c: &mut Vec<u8>, h: u64,
+                          s: u64) {
+        c.push(0x02); c.push(0x40); // block done
+        c.push(0x03); c.push(0x40); // loop retry
+        w_state_addr_h(c, h);
+        c.push(0xfe); uleb(c, 0x10); // i32 atomic load
+        uleb(c, 2); uleb(c, 0);
+        c.push(0x22); uleb(c, s); // tee state
+        c.push(0x0d); uleb(c, 1); // br_if done (state!=0)
+        w_state_addr_h(c, h);
+        c.push(0x41); sleb(c, 0); // wait while == 0
+        c.push(0x42); sleb(c, -1); // no timeout
+        c.push(0xfe); uleb(c, 0x01); // wait32
+        uleb(c, 2); uleb(c, 0);
+        c.push(0x1a); // drop result
+        c.push(0x0c); uleb(c, 0); // br retry
+        c.push(0x0b); c.push(0x0b);
+    }
+    // host spawn call; leaves i32 rc. mode 0 pthread
+    // (entry i64->i32), 1 task (i64->void), 2 thr
+    // (i64->i64).
+    pub fn w_host_spawn(c: &mut Vec<u8>, mode: i64,
+                        entry: u64, arg: u64, h: u64) {
+        c.push(0x41); sleb(c, mode);
+        w_get(c, entry); c.push(0xa7);
+        w_get(c, arg);
+        w_get(c, h);
+        c.push(0x10); uleb(c, 0); // __sa_thread_spawn
+    }
+    // if rc != 0 mark trapped + notify (join must not
+    // hang on a thread that never started)
+    pub fn w_spawn_rc(c: &mut Vec<u8>, h: u64, rc: u64) {
+        w_get(c, rc);
+        c.push(0x04); c.push(0x40); // if rc != 0
+        w_state_store_h(c, h, 2);
+        w_state_notify_h(c, h);
+        c.push(0x0b);
+    }
+    pub fn bb_pthread_spawn_t(base: i64) -> Vec<u8> {
+        // (entry, arg) -> i32 handle; locals 2,3 i64
+        // handle/entry, 4 i32 rc
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 2);
+        uleb(&mut code, 2); code.push(TY_I64);
+        uleb(&mut code, 1); code.push(TY_I32);
+        w_const(&mut code, 5); w_const(&mut code, 64);
+        code.push(0x10); uleb(&mut code, (base + 79) as u64);
+        w_set(&mut code, 2); // handle
+        w_get(&mut code, 0);
+        code.push(0x10); uleb(&mut code, (base + 77) as u64);
+        w_set(&mut code, 3); // entry index or -1
+        w_get(&mut code, 3); w_const(&mut code, 0);
+        code.push(0x59); // entry >= 0
+        code.push(0x04); code.push(0x40);
+        w_state_store_h(&mut code, 2, 0);
+        w_host_spawn(&mut code, 0, 3, 1, 2);
+        w_set(&mut code, 4);
+        w_spawn_rc(&mut code, 2, 4);
+        code.push(0x05); // else: bad entry, done at once
+        w_state_store_h(&mut code, 2, 1);
+        code.push(0x0b);
+        w_get(&mut code, 2); code.push(0xa7);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    // task/supervised/thr share shape: resolve, alloc,
+    // write handle to out slot, host spawn. out_local
+    // is the out param index; fail_rc returned when the
+    // host refuses (entry invalid also returns 2, as
+    // single form).
+    pub fn bb_spawn_out_t(base: i64, mode: i64,
+                          out_local: u64) -> Vec<u8> {
+        // locals after params: handle, entry i64, rc i32
+        let nparams = out_local + 1;
+        let h = nparams; let e = nparams + 1;
+        let rc = nparams + 2;
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 2);
+        uleb(&mut code, 2); code.push(TY_I64);
+        uleb(&mut code, 1); code.push(TY_I32);
+        w_get(&mut code, 0);
+        code.push(0x10); uleb(&mut code, (base + 77) as u64);
+        w_set(&mut code, e);
+        w_get(&mut code, e); w_const(&mut code, 0);
+        code.push(0x53); // entry < 0
+        code.push(0x04); code.push(0x40);
+        code.push(0x41); sleb(&mut code, 2);
+        code.push(0x0f); // return 2
+        code.push(0x0b);
+        w_const(&mut code, 5); w_const(&mut code, 64);
+        code.push(0x10); uleb(&mut code, (base + 79) as u64);
+        w_set(&mut code, h);
+        w_get(&mut code, out_local); code.push(0x50);
+        code.push(0x45); // out != 0
+        code.push(0x04); code.push(0x40);
+        w_store(&mut code, out_local, 0, h);
+        code.push(0x0b);
+        w_state_store_h(&mut code, h, 0);
+        w_host_spawn(&mut code, mode, e, 1, h);
+        w_set(&mut code, rc);
+        w_spawn_rc(&mut code, h, rc);
+        w_get(&mut code, rc);
+        code.push(0x04); code.push(0x40);
+        code.push(0x41); sleb(&mut code, 2);
+        code.push(0x0f); // return 2 (host refused)
+        code.push(0x0b);
+        code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_pthread_join_t(base: i64) -> Vec<u8> {
+        // (handle i32, out) -> i32; locals 2,3 i64
+        // handle/validated, 4 i32 state, 5 i64 tmp.
+        // Invalid handle returns 0 (single parity); out
+        // is not written (single parity).
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 3);
+        uleb(&mut code, 2); code.push(TY_I64);
+        uleb(&mut code, 1); code.push(TY_I32);
+        uleb(&mut code, 1); code.push(TY_I64);
+        w_get(&mut code, 0); code.push(0xad);
+        w_set(&mut code, 2);
+        w_get(&mut code, 2); w_const(&mut code, 5);
+        code.push(0x10); uleb(&mut code, (base + 78) as u64);
+        w_set(&mut code, 3);
+        w_get(&mut code, 3); code.push(0x50);
+        code.push(0x04); code.push(0x40);
+        code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0f); // return 0
+        code.push(0x0b);
+        w_state_wait_h(&mut code, 3, 4);
+        w_const(&mut code, 2); w_set(&mut code, 5);
+        w_store(&mut code, 3, 24, 5); // joined flag
+        w_get(&mut code, 4);
+        code.push(0x41); sleb(&mut code, 1);
+        code.push(0x46); // state == 1
+        code.push(0x45); // eqz: 0 done, 1 trapped
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_task_join_t(base: i64) -> Vec<u8> {
+        // (handle) -> i32; locals 1 i64 validated,
+        // 2 i32 state, 3 i64 tmp. Invalid returns 0
+        // (single parity), trapped returns 2.
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 3);
+        uleb(&mut code, 1); code.push(TY_I64);
+        uleb(&mut code, 1); code.push(TY_I32);
+        uleb(&mut code, 1); code.push(TY_I64);
+        w_get(&mut code, 0); w_const(&mut code, 5);
+        code.push(0x10); uleb(&mut code, (base + 78) as u64);
+        w_set(&mut code, 1);
+        w_get(&mut code, 1); code.push(0x50);
+        code.push(0x04); code.push(0x40);
+        code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0f);
+        code.push(0x0b);
+        w_state_wait_h(&mut code, 1, 2);
+        w_const(&mut code, 2); w_set(&mut code, 3);
+        w_store(&mut code, 1, 24, 3);
+        code.push(0x41); sleb(&mut code, 0);
+        code.push(0x41); sleb(&mut code, 2);
+        w_get(&mut code, 2);
+        code.push(0x41); sleb(&mut code, 1);
+        code.push(0x46); // state == 1
+        code.push(0x1b); // select
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_thr_join_t(base: i64) -> Vec<u8> {
+        // (handle, out) -> i32; locals 2 i64 validated,
+        // 3 i32 state, 4,5 i64 tmp/result. Invalid
+        // returns -22 (single parity), trapped -1;
+        // result written to out when non-null, also on
+        // double join (state stays done).
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 3);
+        uleb(&mut code, 1); code.push(TY_I64);
+        uleb(&mut code, 1); code.push(TY_I32);
+        uleb(&mut code, 2); code.push(TY_I64);
+        w_get(&mut code, 0); w_const(&mut code, 5);
+        code.push(0x10); uleb(&mut code, (base + 78) as u64);
+        w_set(&mut code, 2);
+        w_get(&mut code, 2); code.push(0x50);
+        code.push(0x04); code.push(0x40);
+        code.push(0x41); sleb(&mut code, -22);
+        code.push(0x0f);
+        code.push(0x0b);
+        w_state_wait_h(&mut code, 2, 3);
+        w_load(&mut code, 2, 16); w_set(&mut code, 5);
+        w_get(&mut code, 1); code.push(0x50);
+        code.push(0x45);
+        code.push(0x04); code.push(0x40);
+        w_store(&mut code, 1, 0, 5);
+        code.push(0x0b);
+        w_const(&mut code, 2); w_set(&mut code, 4);
+        w_store(&mut code, 2, 24, 4);
+        code.push(0x41); sleb(&mut code, 0);
+        code.push(0x41); sleb(&mut code, -1);
+        w_get(&mut code, 3);
+        code.push(0x41); sleb(&mut code, 1);
+        code.push(0x46);
+        code.push(0x1b); // select
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    pub fn bb_sa_thr_self_id_t() -> Vec<u8> {
+        // () -> i64: per-instance tid global24 (main
+        // instance init 1; worker entry overwrites).
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 0);
+        code.push(0x23); uleb(&mut code, 24);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+    // sa_thread_entry(mode, entry, arg, handle, tid)
+    // -> i32, threaded helper kind 98, exported for the
+    // glue worker. Runs the entry via call_indirect on
+    // this worker instance, stores result at handle+16,
+    // marks state=1 and notifies joiners. A trap in the
+    // entry propagates to JS, which marks state=2.
+    pub fn sa_thread_entry_body(ty_i32: i64,
+                                ty_void: i64,
+                                ty_i64: i64) -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        uleb(&mut code, 1); uleb(&mut code, 1);
+        code.push(TY_I64); // local5 result
+        w_get(&mut code, 4);
+        code.push(0x24); uleb(&mut code, 24); // tid
+        w_get(&mut code, 0);
+        code.push(0x45); // mode == 0
+        code.push(0x04); code.push(0x40);
+        w_get(&mut code, 2); w_get(&mut code, 1);
+        code.push(0x11); uleb(&mut code, ty_i32 as u64);
+        uleb(&mut code, 0);
+        code.push(0xac); // extend_i32_s
+        w_set(&mut code, 5);
+        code.push(0x05); // else
+        w_get(&mut code, 0);
+        code.push(0x41); sleb(&mut code, 2);
+        code.push(0x46); // mode == 2
+        code.push(0x04); code.push(0x40);
+        w_get(&mut code, 2); w_get(&mut code, 1);
+        code.push(0x11); uleb(&mut code, ty_i64 as u64);
+        uleb(&mut code, 0);
+        w_set(&mut code, 5);
+        code.push(0x05); // else task void entry
+        w_get(&mut code, 2); w_get(&mut code, 1);
+        code.push(0x11); uleb(&mut code, ty_void as u64);
+        uleb(&mut code, 0);
+        code.push(0x0b); code.push(0x0b);
+        w_store(&mut code, 3, 16, 5); // result
+        w_state_store_h(&mut code, 3, 1);
+        w_state_notify_h(&mut code, 3);
+        code.push(0x41); sleb(&mut code, 0);
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+
+    // Threaded glue: GLUE_BODY with anchored
     // substitutions (shared-memory import + isolation
     // loud check, sa_init after instantiation, threaded
-    // fields on the returned handle). Anchors are exact
+    // fields, S5 worker pool behind the
+    // __sa_thread_spawn host import). Anchors are exact
     // GLUE_BODY lines; if one disappears the replace is
-    // a no-op and the T1 probe fails loudly, never a
-    // silent single-form product.
+    // a no-op and the T1/T4 probes fail loudly, never a
+    // silent single-form product. The spawn import is
+    // seeded via host.__sa_thread_spawn before the
+    // extern-import loop wraps it into imports.sa;
+    // externImports/closureTargets keep its entry
+    // (index 0, cap mask 0), requiredCapabilities is
+    // unchanged (opt-in itself is the authorization).
     pub fn glue_threaded(static_pages: i64) -> String {
         let prelude = r#"  // Threaded form: shared memory imported as
   // env.memory, sa_init runs once after instantiation
   // before any export. S3: alloc state lives in the
-  // shared control block under alloc_lock, so heap
-  // alloc/free/malloc are safe across instances on
-  // this memory. Spawn is still synchronous-inline
-  // until S5 (worker pool + keeper); do not rely on
-  // program-level concurrency yet. Non-isolated
-  // pages fail
-  // loudly, never silently fall back to single form.
+  // shared control block under alloc_lock. S4: atomic
+  // true instructions. S5: pthread/task/thr spawn
+  // starts a real worker (own instance, shared
+  // memory) via the __sa_thread_spawn host import;
+  // join wait32s on the handle state word. Browser
+  // main-thread join traps by platform rule (join
+  // from a worker there; Node main may wait) until
+  // the keeper step moves the main program into a
+  // worker. Spawned-thread externs: sys defaults and
+  // sa_print_bytes run in the worker, other host
+  // externs throw loudly until keeper proxy (S7).
+  // Non-isolated pages fail loudly, never silently
+  // fall back to single form.
   if (typeof SharedArrayBuffer === "undefined")
     throw new Error("sa-wasm threaded: SharedArrayBuffer " +
       "unavailable (need cross-origin isolation COOP/COEP)");
@@ -155,6 +531,210 @@ use std::collections::HashMap;
     initial: saInitialPages, maximum: 16384,
     shared: true });
   const imports = { env: { memory: saThreadMemory } };
+  // S5 worker pool: one real worker per spawn (no
+  // reuse yet), live cap per spawner (options.
+  // maxThreads, default 64; nested spawns cap per
+  // parent thread). Cap refusal returns rc 1 and the
+  // handle is marked trapped so join fails fast
+  // instead of hanging. Tid counter is control-block
+  // i32 at byte 20 (main thread tid 1).
+  const saMaxThreads = options.maxThreads ?? 64;
+  let saLiveThreads = 0;
+  const saWorkerSrc = `
+"use strict";
+// sa-wasm spawned thread (S5): own instance over the
+// shared memory, runs sa_thread_entry, nested spawn
+// creates sub-workers the same way. Trap marks the
+// handle state word 2 and notifies joiners.
+let saMsg = null, saPost = null, saNode = false;
+try {
+  const wt = require("node:worker_threads");
+  saMsg = wt.workerData;
+  saPost = (m) => wt.parentPort.postMessage(m);
+  saNode = true;
+} catch (e) {}
+function saRun(msg) {
+  const memory = msg.memory;
+  const stateIdx = Number(msg.handle) / 4 + 8;
+  const markTrap = () => {
+    const ia = new Int32Array(memory.buffer);
+    Atomics.store(ia, stateIdx, 2);
+    Atomics.notify(ia, stateIdx);
+  };
+  let inst = null;
+  const memBytes = (ptr, len) => new Uint8Array(
+    memory.buffer, Number(ptr), Number(len));
+  const memPath = (ptr, len) => new TextDecoder("utf-8")
+    .decode(memBytes(ptr, len).slice());
+  let fsMod = null;
+  if (saNode) {
+    try { fsMod = require("node:fs"); } catch (e) {}
+  }
+  const sysDefaults = {
+    sys_argc: () => 1n,
+    sys_write_file: (path, pathLen, buf, bufLen) => {
+      if (!fsMod) throw new Error(
+        "sa-wasm: missing host extern: sys_write_file");
+      const data = memBytes(buf, bufLen).slice();
+      fsMod.writeFileSync(memPath(path, pathLen), data);
+      return BigInt(data.length);
+    },
+    sys_read_file: (path, pathLen, lenOut) => {
+      if (!fsMod) throw new Error(
+        "sa-wasm: missing host extern: sys_read_file");
+      let data;
+      try { data = fsMod.readFileSync(
+        memPath(path, pathLen)); }
+      catch (e) {
+        new DataView(memory.buffer)
+          .setBigInt64(Number(lenOut), 0n, true);
+        return 0n;
+      }
+      const ptr = inst.exports.sa_wasm_mem_alloc(
+        BigInt(Math.max(data.length, 1)), 1n);
+      memBytes(ptr, data.length).set(data);
+      new DataView(memory.buffer)
+        .setBigInt64(Number(lenOut),
+          BigInt(data.length), true);
+      return ptr;
+    },
+  };
+  let live = 0;
+  const spawn = (mode, entry, arg, handle) => {
+    if (live >= msg.maxThreads) return 1;
+    const tid = Atomics.add(
+      new Int32Array(memory.buffer), 5, 1) + 2;
+    const sub = { module: msg.module, memory,
+      mode, entry, arg, handle, tid,
+      externs: msg.externs, maxThreads: msg.maxThreads,
+      src: msg.src };
+    let w;
+    try {
+      if (saNode) {
+        const W = require("node:worker_threads").Worker;
+        w = new W(msg.src,
+          { eval: true, workerData: sub });
+      } else if (typeof Worker !== "undefined") {
+        const url = URL.createObjectURL(new Blob(
+          [msg.src], { type: "text/javascript" }));
+        w = new Worker(url, { type: "module" });
+        w.postMessage(sub);
+      } else return 2;
+    } catch (e) { return 2; }
+    live++;
+    let finished = false;
+    const done = (err) => {
+      if (finished) return;
+      finished = true;
+      live--;
+      if (err) {
+        const ia = new Int32Array(memory.buffer);
+        const idx = Number(handle) / 4 + 8;
+        if (Atomics.load(ia, idx) === 0) {
+          Atomics.store(ia, idx, 2);
+          Atomics.notify(ia, idx);
+        }
+      }
+      try { w.terminate(); } catch (e) {}
+    };
+    if (saNode) {
+      w.once("message", () => done(null));
+      w.once("error", done);
+      w.once("exit", (c) => { if (c !== 0) done(c); });
+    } else {
+      w.onmessage = () => done(null);
+      w.onerror = done;
+    }
+    return 0;
+  };
+  const imports = { env: { memory },
+    sa: { __sa_thread_spawn: spawn } };
+  for (const ext of msg.externs) {
+    if (ext.name === "__sa_thread_spawn") continue;
+    let fn = sysDefaults[ext.name];
+    if (!fn && ext.name === "sa_print_bytes")
+      fn = (ptr, len) => {
+        const s = new TextDecoder("utf-8")
+          .decode(memBytes(ptr, len).slice());
+        if (saNode) process.stdout.write(s);
+        else console.log(s);
+      };
+    if (!fn) fn = () => { throw new Error(
+      "sa-wasm threaded: extern " + ext.name +
+      " called in spawned thread; keeper proxy " +
+      "not yet (S7)"); };
+    (imports[ext.module] ??= {})[ext.name] = fn;
+  }
+  try {
+    inst = new WebAssembly.Instance(msg.module, imports);
+    inst.exports.sa_thread_entry(msg.mode, msg.entry,
+      msg.arg, msg.handle, BigInt(msg.tid));
+  } catch (e) { markTrap(); }
+  saPost({ done: true });
+}
+if (saNode) saRun(saMsg);
+else self.onmessage = (ev) => {
+  saPost = (m) => self.postMessage(m);
+  saRun(ev.data);
+};
+`;
+  let saNodeWorker = null;
+  if (saIsNode) {
+    try {
+      saNodeWorker =
+        (await import("node:worker_threads")).Worker;
+    } catch (e) { saNodeWorker = null; }
+  }
+  const saSpawn = (mode, entry, arg, handle) => {
+    if (saLiveThreads >= saMaxThreads) return 1;
+    let tid;
+    try {
+      tid = Atomics.add(
+        new Int32Array(saThreadMemory.buffer), 5, 1) + 2;
+    } catch (e) { return 2; }
+    const msg = { module, memory: saThreadMemory,
+      mode, entry, arg, handle, tid,
+      externs: externImports,
+      maxThreads: saMaxThreads, src: saWorkerSrc };
+    let w;
+    try {
+      if (saNodeWorker) {
+        w = new saNodeWorker(saWorkerSrc,
+          { eval: true, workerData: msg });
+      } else if (typeof Worker !== "undefined") {
+        const url = URL.createObjectURL(new Blob(
+          [saWorkerSrc], { type: "text/javascript" }));
+        w = new Worker(url, { type: "module" });
+        w.postMessage(msg);
+      } else return 2;
+    } catch (e) { return 2; }
+    saLiveThreads++;
+    let finished = false;
+    const done = (err) => {
+      if (finished) return;
+      finished = true;
+      saLiveThreads--;
+      if (err) {
+        const ia = new Int32Array(saThreadMemory.buffer);
+        const idx = Number(handle) / 4 + 8;
+        if (Atomics.load(ia, idx) === 0) {
+          Atomics.store(ia, idx, 2);
+          Atomics.notify(ia, idx);
+        }
+      }
+      try { w.terminate(); } catch (e) {}
+    };
+    if (saNodeWorker) {
+      w.once("message", () => done(null));
+      w.once("error", done);
+      w.once("exit", (c) => { if (c !== 0) done(c); });
+    } else {
+      w.onmessage = () => done(null);
+      w.onerror = done;
+    }
+    return 0;
+  };
+  host.__sa_thread_spawn = saSpawn;
 "#;
         let body = GLUE_BODY.replace(
             "  const imports = {};\n", prelude);
@@ -166,7 +746,7 @@ use std::collections::HashMap;
             "    arenaCheckpoint() { return new DataView(instance.exports.memory.buffer).getInt32(8, true); },");
         let body3 = body2b.replace(
             "    instance,\n    module,\n",
-            "    instance,\n    module,\n    threaded: true,\n    memory: saThreadMemory,\n");
+            "    instance,\n    module,\n    threaded: true,\n    memory: saThreadMemory,\n    liveThreads() { return saLiveThreads; },\n");
         body3.replace("__SA_STATIC_PAGES__",
                       &format!("{}", static_pages))
     }

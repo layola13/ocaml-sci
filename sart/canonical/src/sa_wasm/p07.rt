@@ -192,8 +192,11 @@ use std::collections::HashMap;
     pub fn builtin_body(kind: i64, base: i64,
         table_size: i64, ty_i32: i64,
         ty_void: i64, ty_i64: i64,
-        threaded: bool) -> Vec<u8> {
+        threaded: bool,
+        spawn_import: bool) -> Vec<u8> {
+        if kind == 12 && spawn_import { return bb_pthread_spawn_t(base); }
         if kind == 12 { return bb_pthread_spawn(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 13 && threaded { return bb_sa_pthread_join_t(base); }
         if kind == 13 { return bb_sa_pthread_join(base, table_size, ty_i32, ty_void, ty_i64); }
         if kind == 14 { return bb_pthread_drop(base, table_size, ty_i32, ty_void, ty_i64); }
         if kind == 15 { return bb_sa_chan_make(base, table_size, ty_i32, ty_void, ty_i64); }
@@ -213,12 +216,17 @@ use std::collections::HashMap;
         if kind == 29 { return bb_sa_sync_rwlock_lock(base, table_size, ty_i32, ty_void, ty_i64); }
         if kind == 30 { return bb_sa_sync_rwlock_unlock(base, table_size, ty_i32, ty_void, ty_i64); }
         if kind == 31 { return bb_sa_sync_once_do(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 32 && spawn_import { return bb_spawn_out_t(base, 1, 2); }
         if kind == 32 { return bb_sa_task_spawn(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 33 && spawn_import { return bb_spawn_out_t(base, 1, 4); }
         if kind == 33 { return bb_sa_task_spawn_supervised(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 34 && spawn_import { return bb_spawn_out_t(base, 2, 3); }
         if kind == 34 { return bb_sa_thr_create(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 35 && threaded { return bb_sa_task_join_t(base); }
         if kind == 35 { return bb_sa_task_join(base, table_size, ty_i32, ty_void, ty_i64); }
         if kind == 36 { return bb_sa_task_detach(base, table_size, ty_i32, ty_void, ty_i64); }
         if kind == 37 { return bb_sa_thr_detach(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 38 && threaded { return bb_sa_thr_join_t(base); }
         if kind == 38 { return bb_sa_thr_join(base, table_size, ty_i32, ty_void, ty_i64); }
         if kind == 39 { return bb_sa_task_monitor(base, table_size, ty_i32, ty_void, ty_i64); }
         if kind == 40 { return bb_sa_task_trap_info(base, table_size, ty_i32, ty_void, ty_i64); }
@@ -226,6 +234,7 @@ use std::collections::HashMap;
         if kind == 42 { return bb_sa_task_deadlock_guard_arm(base, table_size, ty_i32, ty_void, ty_i64); }
         if kind == 43 { return bb_sa_task_sleep_ns(base, table_size, ty_i32, ty_void, ty_i64); }
         if kind == 44 { return bb_sa_task_net_wait(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 45 && threaded { return bb_sa_thr_self_id_t(); }
         if kind == 45 { return bb_sa_thr_self_id(base, table_size, ty_i32, ty_void, ty_i64); }
         if kind == 46 { return bb_sa_thr_mutex_init(base, table_size, ty_i32, ty_void, ty_i64); }
         if kind == 47 { return bb_sa_thr_mutex_lock(base, table_size, ty_i32, ty_void, ty_i64); }

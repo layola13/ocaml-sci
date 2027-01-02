@@ -542,3 +542,230 @@ L_DONE:
     return
 
 ";
+
+    impl Lower {
+        // next14 stage1: std::io handle methods. The handle
+        // is the raw fd (1 stdout / 2 stderr) with no
+        // userspace buffer, so flush is a genuine no-op
+        // success and write_all goes straight to the
+        // sa_fd_write runtime extern via @sla_io_write_all
+        // (packs the word-per-byte Vec<u8> into 4KiB stack
+        // chunks, loops over short writes; 0 ok, -1 error).
+        // Result payload is the status word (Ok(0)/Err(-1)):
+        // is_ok/is_err/unwrap read the tag as usual.
+        pub fn gen_io_result(&mut self,
+                             status: Option<String>) -> Val {
+            let slot = self.fresh();
+            self.emit(&format!("{} = stack_alloc 16", slot));
+            self.live_temps.push(slot.clone());
+            match status {
+                Some(st) => {
+                    let tag = self.fresh();
+                    self.emit(&format!(
+                        "{} = ne {}, 0", tag, st));
+                    self.emit(&format!(
+                        "store {}+0, {} as i64", slot, tag));
+                    self.emit(&format!("!{}", tag));
+                    self.emit(&format!(
+                        "store {}+8, {} as i64", slot, st));
+                    self.emit(&format!("!{}", st));
+                }
+                None => {
+                    self.emit(&format!(
+                        "store {}+0, 0 as i64", slot));
+                    self.emit(&format!(
+                        "store {}+8, 0 as i64", slot));
+                }
+            }
+            let mut o = val(slot, TY_RESULT);
+            o.sname = String::from("Result<i64,i64>");
+            o.owned = false;
+            o
+        }
+        pub fn gen_io_method(&mut self, nd: i64,
+                             node: &Node, recv: Val) -> Val {
+            match node.s.as_str() {
+                "write_all" => {
+                    if node.kids.len() != 1 {
+                        self.fail(nd, String::from(
+                            "write_all expects one                              &Vec<u8> argument"));
+                        self.release_val(&recv);
+                        return self.gen_io_result(None);
+                    }
+                    let a = self.gen_expr(node.kids[0]);
+                    let hdr = if a.ty == TY_VEC
+                        && a.sname == "Vec<u8>" {
+                        a.reg.clone()
+                    } else if a.ty == TY_REF
+                        && (a.sname == "&Vec<u8>"
+                            || a.sname == "&mut Vec<u8>") {
+                        a.reg.clone()
+                    } else {
+                        self.fail(nd, format!(
+                            "write_all expects &Vec<u8>,                              found {}",
+                            tstr_of(a.ty, &a.sname, a.elem,
+                                    a.len)));
+                        self.release_val(&a);
+                        self.release_val(&recv);
+                        return self.gen_io_result(None);
+                    };
+                    self.need_io = true;
+                    let st = self.fresh();
+                    self.emit(&format!(
+                        "{} = call @sla_io_write_all({}, {})",
+                        st, recv.reg, hdr));
+                    self.release_val(&a);
+                    self.release_val(&recv);
+                    self.gen_io_result(Some(st))
+                }
+                "flush" => {
+                    if !node.kids.is_empty() {
+                        self.fail(nd, String::from(
+                            "flush expects no arguments"));
+                    }
+                    self.release_val(&recv);
+                    self.gen_io_result(None)
+                }
+                "clone" => {
+                    if !node.kids.is_empty() {
+                        self.fail(nd, String::from(
+                            "clone expects no arguments"));
+                    }
+                    recv
+                }
+                _ => {
+                    self.fail(nd, format!(
+                        "StdIo has no method '{}' in the                          sart build-sla subset (write_all,                          flush, clone)", node.s));
+                    self.release_val(&recv);
+                    self.gen_io_result(None)
+                }
+            }
+        }
+    }
+
+    // @sla_io_write_all(fd, hdr): hdr is a Vec<u8> header
+    // {buf,len,cap} with one word per byte. Pack 4KiB
+    // chunks onto the stack and loop sa_fd_write over
+    // short writes. Returns 0, or -1 on error/zero write
+    // (Rust WriteZero). Slot: +0 pos, +8 chunk, +16 j/w.
+    pub const IO_SA: &str = "\
+@sla_io_write_all(fd: i64, hdr: ptr) -> i64:
+L_ENTRY:
+    buf0 = load hdr+0 as i64
+    len = load hdr+8 as i64
+    tmp = stack_alloc 4096
+    slot = stack_alloc 24
+    store slot+0, 0 as i64
+    jmp L_POS
+L_POS:
+    pos = load slot+0 as i64
+    c = ult pos, len
+    br c -> L_CHUNK, L_OK
+L_OK:
+    !c
+    !pos
+    !slot
+    !tmp
+    !len
+    !buf0
+    !hdr
+    !fd
+    return 0
+L_CHUNK:
+    !c
+    rem = sub len, pos
+    !pos
+    big = ugt rem, 4096
+    br big -> L_FULL, L_PART
+L_FULL:
+    !big
+    !rem
+    store slot+8, 4096 as i64
+    jmp L_PACK0
+L_PART:
+    !big
+    store slot+8, rem as i64
+    !rem
+    jmp L_PACK0
+L_PACK0:
+    store slot+16, 0 as i64
+    jmp L_PACK
+L_PACK:
+    j = load slot+16 as i64
+    chunk = load slot+8 as i64
+    c2 = ult j, chunk
+    !chunk
+    br c2 -> L_PBODY, L_W0
+L_PBODY:
+    !c2
+    pos2 = load slot+0 as i64
+    idx = add pos2, j
+    !pos2
+    off = mul idx, 8
+    !idx
+    src = ptr_add buf0, off
+    !off
+    bv = load src+0 as i64
+    !src
+    dst = ptr_add tmp, j
+    store dst+0, bv as u8
+    !bv
+    !dst
+    j2 = add j, 1
+    !j
+    store slot+16, j2 as i64
+    !j2
+    jmp L_PACK
+L_W0:
+    !c2
+    !j
+    store slot+16, 0 as i64
+    jmp L_WRITE
+L_WRITE:
+    w = load slot+16 as i64
+    chunk2 = load slot+8 as i64
+    c3 = ult w, chunk2
+    br c3 -> L_WBODY, L_NEXT
+L_WBODY:
+    !c3
+    p = ptr_add tmp, w
+    rem2 = sub chunk2, w
+    !chunk2
+    n = call @sa_fd_write(fd, &p, rem2)
+    !p
+    !rem2
+    bad = sle n, 0
+    br bad -> L_ERR, L_ADV
+L_ADV:
+    !bad
+    w2 = add w, n
+    !w
+    !n
+    store slot+16, w2 as i64
+    !w2
+    jmp L_WRITE
+L_ERR:
+    !bad
+    !n
+    !w
+    !slot
+    !tmp
+    !len
+    !buf0
+    !hdr
+    !fd
+    return -1
+L_NEXT:
+    !c3
+    !w
+    !chunk2
+    pos3 = load slot+0 as i64
+    chunk3 = load slot+8 as i64
+    pos4 = add pos3, chunk3
+    !pos3
+    !chunk3
+    store slot+0, pos4 as i64
+    !pos4
+    jmp L_POS
+
+";

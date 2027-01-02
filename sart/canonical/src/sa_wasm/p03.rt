@@ -13,7 +13,8 @@ use std::collections::HashMap;
             types: Vec::new(), func_type: Vec::new(),
             indirect: HashMap::new(), table_size: 0,
             threaded: threaded,
-            nhelp: if threaded { NHELP + 8 } else { NHELP },
+            spawn_import: false,
+            nhelp: if threaded { NHELP + 9 } else { NHELP },
             err: String::new(),
         };
         if !prepare(&mut ctx, m) { return Err(ctx.err.clone()); }
@@ -88,6 +89,12 @@ use std::collections::HashMap;
             helper_tys.push(void1_ty);
             helper_tys.push(alloc_ty);
             helper_tys.push(alloc_ty);
+            // S5: sa_thread_entry kind 98
+            let entry_ty = type_id(&mut ctx,
+                &vec![TY_I32, TY_I32, TY_I64,
+                      TY_I64, TY_I64],
+                &vec![TY_I32]);
+            helper_tys.push(entry_ty);
         }
         let ty_entry_i32 = type_id(&mut ctx,
             &vec![TY_I64], &vec![TY_I32]);
@@ -190,7 +197,9 @@ use std::collections::HashMap;
         }
         // global section
         let mut sec6: Vec<u8> = Vec::new();
-        uleb(&mut sec6, 24); // +22/23 builtin counter (r24l4)
+        // 24 globals; threaded +global24 tid (S5)
+        uleb(&mut sec6,
+             if ctx.threaded { 25 } else { 24 });
         sec6.push(TY_I32); sec6.push(0x01);
         sec6.push(0x41); sleb(&mut sec6, ctx.heap_start);
         sec6.push(0x0b);
@@ -200,6 +209,11 @@ use std::collections::HashMap;
             sec6.push(0x42); sleb(&mut sec6, 0);
             sec6.push(0x0b);
             g += 1;
+        }
+        if ctx.threaded {
+            sec6.push(TY_I64); sec6.push(0x01);
+            sec6.push(0x42); sleb(&mut sec6, 1);
+            sec6.push(0x0b); // tid, main = 1
         }
         section(&mut out, 6, &sec6);
         // export section
@@ -230,6 +244,9 @@ use std::collections::HashMap;
         if ctx.threaded {
             exports.push((String::from("sa_init"), 0x00,
                           helper_base + 90));
+            exports.push((String::from(
+                "sa_thread_entry"), 0x00,
+                helper_base + 98));
         }
         uleb(&mut sec7, exports.len() as u64);
         let mut ei: usize = 0;
@@ -274,6 +291,9 @@ use std::collections::HashMap;
             let hb = if hh == 90 {
                 sa_init_body(ctx.statics.len() as i64,
                              ctx.heap_start)
+            } else if hh == 98 {
+                sa_thread_entry_body(ty_entry_i32,
+                    ty_entry_void, ty_entry_i64)
             } else if hh > 90 {
                 // S3 internal alloc bodies 91..97 map
                 // back to public kinds 0,1,2,8,9,10,11
@@ -288,7 +308,7 @@ use std::collections::HashMap;
             } else {
                 builtin_body(hh, helper_base, ctx.table_size,
                     ty_entry_i32, ty_entry_void, ty_entry_i64,
-                    ctx.threaded)
+                    ctx.threaded, ctx.spawn_import)
             };
             let mut k: usize = 0;
             while k < hb.len() { sec10.push(hb[k]); k += 1; }
@@ -406,6 +426,8 @@ use std::collections::HashMap;
                     "sa_alloc_internal_{}", ai));
                 ai += 1;
             }
+            uleb(&mut sub, (helper_base + 98) as u64);
+            wname(&mut sub, "sa_thread_entry");
         }
         names.push(0x01);
         uleb(&mut names, sub.len() as u64);
@@ -417,40 +439,6 @@ use std::collections::HashMap;
 
 // emit_wasm part 5: JS glue (oracle API shape, core subset).
 // Included inside pub mod emit_wasm by patch.py.
-    // Escape a name for a JS double-quoted string literal
-    // (round17 line2: @test "t" seq486 emitted a bare quote
-    // into closureTargets and Node could not load the glue).
-    pub fn js_escape(s: &str) -> String {
-        let mut out = String::new();
-        let b = s.as_bytes();
-        let mut i: usize = 0;
-        while i < b.len() {
-            let c = b[i];
-            if c == 34 { out.push_str(sa_base::__INTERN_1866); i += 1; }
-            else if c == 92 { out.push_str(sa_base::__INTERN_1867); i += 1; }
-            else if c == 10 { out.push_str(sa_base::__INTERN_1937); i += 1; }
-            else if c == 13 { out.push_str(sa_base::__INTERN_1938); i += 1; }
-            else if c == 9 { out.push_str(sa_base::__INTERN_1939); i += 1; }
-            else if c < 32 {
-                let hex = sa_base::__INTERN_968.as_bytes();
-                out.push_str(sa_base::__INTERN_2364);
-                out.push(hex[(c >> 4) as usize] as char);
-                out.push(hex[(c & 15) as usize] as char);
-                i += 1;
-            } else if c >= 128 {
-                // copy the whole UTF-8 sequence verbatim
-                let n: usize = if c >= 240 { 4 }
-                    else if c >= 224 { 3 } else { 2 };
-                out.push_str(&s[i..i + n]);
-                i += n;
-            } else {
-                out.push(c as char);
-                i += 1;
-            }
-        }
-        out
-    }
-
     pub fn emit_glue(ctx: &Ctx, m: &Module) -> String {
         let mut g = String::new();
         g.push_str("// Generated by sa build-wasm: extern capability glue.\n");

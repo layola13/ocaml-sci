@@ -44,7 +44,7 @@ use std::collections::HashMap;
             trait_methods: HashMap::new(),
             traits: HashMap::new(), impl_nodes: Vec::new(),
             hash_sites: 0, need_dbg: false, need_f64: false,
-            need_noop: false, need_exit: false,
+            need_noop: false, need_exit: false, need_io: false,
             assoc_bound: Vec::new(),
         };
         // collect declarations
@@ -330,6 +330,9 @@ use std::collections::HashMap;
         if lo.need_exit {
             head.push_str("@extern sa_sys_exit(code: i64) -> void\n");
         }
+        if lo.need_io {
+            head.push_str("@extern sa_fd_write(fd: i64, &buf: ptr, len: u64) -> i64\n");
+        }
         let mut ei: usize = 0;
         while ei < lo.sigs.len() {
             let sg = lo.sigs[ei].clone();
@@ -378,6 +381,9 @@ use std::collections::HashMap;
         }
         if lo.need_str_push {
             sa.push_str(STR_PUSH_SA);
+        }
+        if lo.need_io {
+            sa.push_str(IO_SA);
         }
         if lo.need_vec {
             sa.push_str(VEC_SA);
