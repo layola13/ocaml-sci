@@ -1,24 +1,7 @@
 // camera-frame/volumetric-fog thin port (terrain + pillar +
 // volumetric fog; clouds/trees detail pending). Original:
 // playcanvas/engine examples/src/examples/camera-frame/volumetric-fog
-unsafe extern "C" {
-    fn pc_entity() -> i32;
-    fn pc_root() -> i32;
-    fn pc_add_child(p: i32, c: i32) -> i32;
-    fn pc_add_render(h: i32, kind: i32) -> i32;
-    fn pc_add_camera(h: i32) -> i32;
-    fn pc_add_light(h: i32, kind: i32) -> i32;
-    fn pc_set_position(h: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_set_scale(h: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_set(h: i32, prop: i32, v: f64) -> i32;
-    fn pc_set3(h: i32, prop: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_load_model(h: i32, asset: i32) -> i32;
-    fn pc_set_env(asset: i32, intensity: f64) -> i32;
-    fn pc_enable_orbit(h: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_frame_set(h: i32, path: i32, v: f64) -> i32;
-    fn pc_frame_light(h: i32, lh: i32) -> i32;
-    fn pc_frame_tint(h: i32, r: f64, g: f64, b: f64) -> i32;
-}
+use pc;
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_root() };
     unsafe { pc_set_env(9, 1.0); }

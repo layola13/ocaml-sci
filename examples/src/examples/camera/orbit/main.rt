@@ -1,18 +1,7 @@
 // camera/orbit thin port (drag orbit + wheel zoom; attr panel
 // pending). Original: playcanvas/engine
 // examples/src/examples/camera/orbit/example.mjs
-unsafe extern "C" {
-    fn pc_entity() -> i32;
-    fn pc_root() -> i32;
-    fn pc_add_child(p: i32, c: i32) -> i32;
-    fn pc_add_camera(h: i32) -> i32;
-    fn pc_add_light(h: i32, kind: i32) -> i32;
-    fn pc_set_position(h: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_set3(h: i32, prop: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_load_model(h: i32, asset: i32) -> i32;
-    fn pc_set_env(asset: i32, intensity: f64) -> i32;
-    fn pc_enable_orbit(h: i32, x: f64, y: f64, z: f64) -> i32;
-}
+use pc;
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_root() };
     unsafe { pc_set3(root, 42, 0.4, 0.4, 0.4); }

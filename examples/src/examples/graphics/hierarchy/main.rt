@@ -1,22 +1,6 @@
 // graphics/hierarchy thin port. Original: playcanvas/engine
 // examples/src/examples/graphics/hierarchy/example.mjs
-unsafe extern "C" {
-    fn pc_entity() -> i32;
-    fn pc_root() -> i32;
-    fn pc_add_child(p: i32, c: i32) -> i32;
-    fn pc_add_render(h: i32, kind: i32) -> i32;
-    fn pc_add_camera(h: i32) -> i32;
-    fn pc_add_light(h: i32, kind: i32) -> i32;
-    fn pc_set_position(h: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_set_scale(h: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_set(h: i32, prop: i32, v: f64) -> i32;
-    fn pc_set3(h: i32, prop: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_look_at(h: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_track(h: i32) -> i32;
-    fn pc_set_euler_all(x: f64, y: f64, z: f64) -> i32;
-    fn pc_random_color(h: i32) -> i32;
-    fn pc_rand_kind() -> i32;
-}
+use pc;
 pub static TIME: Mutex<f64> = Mutex::new(0.0);
 pub fn create_children(parent: i32, scale: f64, spacing: f64, levels: i32) -> i32 {
     if levels < 0 { return 0; }

@@ -1,17 +1,6 @@
 // loaders/obj thin port. Original: playcanvas/engine
 // examples/src/examples/loaders/obj/example.mjs
-unsafe extern "C" {
-    fn pc_entity() -> i32;
-    fn pc_root() -> i32;
-    fn pc_add_child(p: i32, c: i32) -> i32;
-    fn pc_add_camera(h: i32) -> i32;
-    fn pc_add_light(h: i32, kind: i32) -> i32;
-    fn pc_set_position(h: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_rotate(h: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_set(h: i32, prop: i32, v: f64) -> i32;
-    fn pc_set3(h: i32, prop: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_load_obj(h: i32, asset: i32) -> i32;
-}
+use pc;
 pub static MONKEY: Mutex<i32> = Mutex::new(0);
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_root() };

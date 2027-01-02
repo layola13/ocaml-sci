@@ -29,6 +29,9 @@ export const ASSET = [
   'assets/models/love.glb', // 18
   'assets/cube-luts/lut-blue.png', // 19
   'assets/models/terrain.glb', // 20
+  'assets/models/bitmoji.glb', // 21
+  'assets/animations/bitmoji/idle.glb', // 22
+  'assets/animations/bitmoji/win-dance.glb', // 23
 ];
 // prop ids for pc_set / pc_set3 (component property, f64 / vec3)
 export const PROP = {
@@ -194,6 +197,33 @@ export function createThinHost(pc, app) {
       if (!e._frame) e._frame = new pc.CameraFrame(app, e.camera);
       e._frame.volumetricFog.tint.set(f64(r), f64(g), f64(b));
       e._frame.update();
+      return 0n;
+    },
+    // 1D blend tree: model + two anim clips, rt drives blend 0..1
+    pc_load_blend_anim: ([h, model, a, b]) => {
+      const load = id => new Promise(res => {
+        const url = ASSET[i32(id)];
+        const asset = new pc.Asset(url, 'container', { url: '/' + url });
+        app.assets.add(asset); asset.ready(x => res(x)); app.assets.load(asset);
+      });
+      Promise.all([load(model), load(a), load(b)]).then(([m, ia, ib]) => {
+        const e = m.resource.instantiateRenderEntity();
+        get(h).e.addChild(e); get(h).animEntity = e;
+        e.addComponent('anim', { activate: true });
+        e.anim.loadStateGraph({ layers: [{ name: 'L', states: [
+          { name: 'START' },
+          { name: 'Movement', speed: 1, loop: true, blendTree: { type: '1D', parameter: 'blend',
+            children: [{ name: 'A', point: 0 }, { name: 'B', point: 1, speed: 0.85 }] } }],
+          transitions: [{ from: 'START', to: 'Movement' }] }],
+          parameters: { blend: { name: 'blend', type: 'FLOAT', value: 0 } } });
+        e.anim.baseLayer.assignAnimation('Movement.A', ia.resource.animations[0].resource);
+        e.anim.baseLayer.assignAnimation('Movement.B', ib.resource.animations[0].resource);
+      });
+      return 0n;
+    },
+    pc_anim_blend: ([h, v]) => {
+      const e = get(h).animEntity;
+      if (e && e.anim) e.anim.setFloat('blend', f64(v));
       return 0n;
     },
     pc_log: ([v]) => { console.log('[rt]', i32(v)); return 0n; },

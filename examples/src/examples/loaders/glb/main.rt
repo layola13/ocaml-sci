@@ -1,13 +1,6 @@
 // loaders/glb thin port. Original: playcanvas/engine
 // examples/src/examples/loaders/glb/example.mjs
-unsafe extern "C" {
-    fn pc_entity() -> i32;
-    fn pc_root() -> i32;
-    fn pc_add_child(p: i32, c: i32) -> i32;
-    fn pc_load_scene(h: i32, asset: i32) -> i32;
-    fn pc_cycle_camera(h: i32, idx: i32) -> i32;
-    fn pc_camera_count(h: i32) -> i32;
-}
+use pc;
 pub static SCENE: Mutex<i32> = Mutex::new(0);
 pub static TIME: Mutex<f64> = Mutex::new(0.0);
 pub static ACTIVE: Mutex<i32> = Mutex::new(0);

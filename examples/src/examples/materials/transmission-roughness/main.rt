@@ -1,20 +1,6 @@
 // materials/transmission-roughness thin port (glb + envAtlas template; drag orbit). Original: playcanvas/engine
 // examples/src/examples/materials/transmission-roughness/example.mjs
-unsafe extern "C" {
-    fn pc_entity() -> i32;
-    fn pc_root() -> i32;
-    fn pc_add_child(p: i32, c: i32) -> i32;
-    fn pc_add_camera(h: i32) -> i32;
-    fn pc_add_light(h: i32, kind: i32) -> i32;
-    fn pc_set_position(h: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_set_euler(h: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_set_scale(h: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_set3(h: i32, prop: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_load_model(h: i32, asset: i32) -> i32;
-    fn pc_set_env(asset: i32, intensity: f64) -> i32;
-    fn pc_look_at(h: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_enable_orbit(h: i32, x: f64, y: f64, z: f64) -> i32;
-}
+use pc;
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_root() };
     unsafe { pc_set_env(11, 1.5); }
