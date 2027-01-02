@@ -208,6 +208,10 @@ type ctx = {
          (start)] in render.rt), storage, or a thread
          boundary. *)
   dyn_counter : int ref;
+  cfs_counter : int ref;
+      (* shardCD: unique suffix per range copy_from_slice
+         rewrite, so sites in one function (or nested in a
+         source expression) never share __cfs_* bindings *)
   dyn_subst : (string * (ty list * ty)) list ref;
       (* in-scope [dyn Fn] bindings (parameters, locals,
          helper captures): name -> signature.  A call of
@@ -15029,7 +15033,9 @@ and rewrite_method_call ?(expected : ty option) ctx subst env
   in
   match range_copy with
   | Some (coll, lo, hi, src) ->
-      let ident name = { edesc = Ident name; espan = e.espan } in
+      incr ctx.cfs_counter;
+      let sfx = "_" ^ string_of_int !(ctx.cfs_counter) in
+      let ident name = { edesc = Ident (name ^ sfx); espan = e.espan } in
       let stmt sdesc = { sdesc; sspan = e.espan } in
       let bin op a b = { edesc = Binary (op, a, b); espan = e.espan } in
       let int_lit n =
@@ -15064,24 +15070,24 @@ and rewrite_method_call ?(expected : ty option) ctx subst env
       in
       let block =
         { stmts =
-            [ stmt (Let ("__cfs_src", None, src));
+            [ stmt (Let ("__cfs_src" ^ sfx, None, src));
               stmt
                 (Let
-                   ( "__cfs_lo", None,
+                   ( "__cfs_lo" ^ sfx, None,
                      { edesc = Cast (lo, Prim Sa_types.U64);
                        espan = e.espan } )) ]
             @ (match hi with
                | Some hi ->
                    [ stmt
                        (Let
-                          ( "__cfs_hi", None,
+                          ( "__cfs_hi" ^ sfx, None,
                             { edesc =
                                 Cast (hi, Prim Sa_types.U64);
                               espan = e.espan } )) ]
                | None -> [])
             @ [ stmt
                   (Let
-                     ( "__cfs_n", None,
+                     ( "__cfs_n" ^ sfx, None,
                        { edesc =
                            Method_call
                              (ident "__cfs_src", "len", []);
@@ -15089,7 +15095,7 @@ and rewrite_method_call ?(expected : ty option) ctx subst env
             @ len_check
             @ [ stmt
                   (Let
-                     ( "__cfs_i", Some (Prim Sa_types.U64),
+                     ( "__cfs_i" ^ sfx, Some (Prim Sa_types.U64),
                        int_lit 0 ));
                 stmt
                   (While
@@ -21365,6 +21371,7 @@ let make_ctx (prog : program) ~validate =
       dyn_queue = Queue.create ();
       vec_spec_queue = Queue.create ();
       dyn_counter = ref 0;
+      cfs_counter = ref 0;
       dyn_subst = ref [];
       dyn_invoke_cache = Hashtbl.create 8;
       cur_dyn_ret = None;

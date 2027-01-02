@@ -9396,8 +9396,22 @@ let rec place_root_of_expr (e : expr) : string option =
    root of its data argument's first argument, the
    generated wrapper shape, or of the argument itself).
    Anything else is not a view. *)
-let rec view_origin_of_expr ctx (e : expr) : string option =
-  match e.edesc with
+let rec view_origin_of_expr ctx env (e : expr) : string option =
+  (* shardCD: a scalar copy read out of a view ([s[0]] for
+     [s: &[u8]], a scalar field of a viewed aggregate) is a
+     plain value, not a borrow view: it may be stored,
+     returned, and bound freely.  Only a value whose type
+     can itself view borrowed bytes (slice, [Prim Ptr]
+     str view, aggregate/container/ref) carries an origin.
+     [Prim Ptr] is the [&str] view representation and stays
+     tracked; an unknown static type stays conservative. *)
+  if
+    match static_ty ctx env e with
+    | Some (Prim t) -> t <> Sa_types.Ptr
+    | _ -> false
+  then None
+  else
+    match e.edesc with
   | Ident name -> List.assoc_opt name ctx.view_origins
   | Field (base, _) -> (
       (* A view read out of an aggregate place ([h.s]) keeps
@@ -9414,8 +9428,8 @@ let rec view_origin_of_expr ctx (e : expr) : string option =
               ctx.view_origins
           with
           | Some (_, origin) -> Some origin
-          | None -> view_origin_of_expr ctx base)
-      | None -> view_origin_of_expr ctx base)
+          | None -> view_origin_of_expr ctx env base)
+      | None -> view_origin_of_expr ctx env base)
   | Index (target, _) -> (
       (* A view element read out of a Vec/array place
          ([v[0]], [bag.v[0]]) keeps an origin registered
@@ -9430,8 +9444,8 @@ let rec view_origin_of_expr ctx (e : expr) : string option =
               ctx.view_origins
           with
           | Some (_, origin) -> Some origin
-          | None -> view_origin_of_expr ctx target)
-      | None -> view_origin_of_expr ctx target)
+          | None -> view_origin_of_expr ctx env target)
+      | None -> view_origin_of_expr ctx env target)
   | Call ("__str_slice", base :: _) -> (
       (* A substring/slice view borrows its base: the base's
          own view origin when it is one, else its root
@@ -9439,7 +9453,7 @@ let rec view_origin_of_expr ctx (e : expr) : string option =
       match base.edesc with
       | String_lit _ -> None
       | _ -> (
-          match view_origin_of_expr ctx base with
+          match view_origin_of_expr ctx env base with
           | Some origin -> Some origin
           | None -> place_root_of_expr base))
   | Call (("__slice_view" | "VEC_AS_SLICE"), p :: _) -> (
@@ -9507,7 +9521,7 @@ let invalidate_view_origin ctx (root : string) : unit =
 (* A view may leave the function only through an
    origin-annotated return naming the same root (referee
    BorrowEscape). *)
-let check_return_view_escape ctx (e : expr) : unit =
+let check_return_view_escape ctx env (e : expr) : unit =
   match ctx.cur_ret with
   | Struct_ty _ | Enum_ty _ | Vec_ty _ | Array_ty _
   | Box_ty _ | Refcell_ty _ | Rc_ty _ ->
@@ -9517,7 +9531,7 @@ let check_return_view_escape ctx (e : expr) : unit =
          gate is the borrow-view (slice) return caliber. *)
       ()
   | _ -> (
-      match view_origin_of_expr ctx e with
+      match view_origin_of_expr ctx env e with
       | None -> ()
   | Some origin
     when (match ctx.cur_ret with Struct_ty "Str" -> true | _ -> false)
@@ -23288,11 +23302,10 @@ and str_view_home ctx env (e : expr) =
    origin for a place or substring source, and the
    frame-local sentinel for a computed source. *)
 and str_view_origin_of ctx env (e : expr) : string option =
-  ignore env;
   match e.edesc with
   | String_lit _ -> None
   | _ -> (
-      match view_origin_of_expr ctx e with
+      match view_origin_of_expr ctx env e with
       | Some origin -> Some origin
       | None -> (
           match place_root_of_expr e with
@@ -23876,7 +23889,17 @@ and aggregate_view_origins ctx env (key : string) (e : expr)
   let collapsed origins =
     List.map (fun origin -> (key, origin)) origins
   in
-  match e.edesc with
+  (* shardCD: a scalar copy carries no view origin, however
+     it was read ([let b = s[0]] binds a plain byte, not a
+     view of [s]'s origin); [Prim Ptr] is the [&str] view
+     representation and stays tracked. *)
+  if
+    match static_ty ctx env e with
+    | Some (Prim t) -> t <> Sa_types.Ptr
+    | _ -> false
+  then []
+  else
+    match e.edesc with
   | Struct_lit (name, fields, update) ->
       let sl = struct_layout ctx e.espan name in
       let from_update =
@@ -23977,7 +24000,7 @@ and aggregate_view_origins ctx env (key : string) (e : expr)
             |> List.sort_uniq String.compare)
       | None -> aggregate_view_origins ctx env key target)
   | Call ("__str_slice", _) -> (
-      match view_origin_of_expr ctx e with
+      match view_origin_of_expr ctx env e with
       | Some origin -> [ (key, origin) ]
       | None -> [])
   | Call (name, [ { edesc = Struct_lit (env_name, fields, _); _ } ])
@@ -24037,7 +24060,7 @@ and aggregate_view_origins ctx env (key : string) (e : expr)
               (List.mapi (fun i arg -> (i, arg)) args)
           in
           let annotated =
-            match view_origin_of_expr ctx e with
+            match view_origin_of_expr ctx env e with
             | Some origin -> [ origin ]
             | None -> []
           in
@@ -26244,7 +26267,7 @@ and lower_struct_lit ctx env (e : expr) name fields update : operand * ty =
            (match value.edesc with
             | Ident n -> check_view_read ctx value.espan n
             | _ -> ());
-           (match view_origin_of_expr ctx value with
+           (match view_origin_of_expr ctx env value with
             | Some _
               when not
                      (is_str_view_ty ctx value.espan fty
@@ -26816,7 +26839,7 @@ and lower_arg ?(packed = ref false) ?(stable_return = false) ctx env (p : param)
        | None -> ()));
   (if
      p.pborrow
-     && (view_origin_of_expr ctx arg <> None
+     && (view_origin_of_expr ctx env arg <> None
          || (match place_of_expr arg with
              | Some place -> view_origins_under ctx place <> []
              | None -> false))
@@ -51781,7 +51804,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
          a view of the same origin; a plain let from a
          handle-newtype binding moves the handle (the source
          is dead afterwards) and kills its live views *)
-      (match view_origin_of_expr ctx value with
+      (match view_origin_of_expr ctx env value with
        | Some origin -> ctx.view_origins <- (name, origin) :: ctx.view_origins
        | None -> ());
       (* str_view escape tracking: [let v: Str = <String>]
@@ -51800,7 +51823,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            | _ when List.assoc_opt name ctx.view_origins <> None -> ()
            | _ ->
                let origin =
-                 match view_origin_of_expr ctx value with
+                 match view_origin_of_expr ctx env value with
                  | Some origin -> origin
                  | None -> (
                      match place_root_of_expr value with
@@ -52507,7 +52530,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            (match value.edesc with
             | Ident n -> check_view_read ctx value.espan n
             | _ -> ());
-           match view_origin_of_expr ctx value with
+           match view_origin_of_expr ctx env value with
            | None -> ()
            | Some vorigin -> (
                match place.edesc with
@@ -53847,7 +53870,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            (match e.edesc with
             | Ident n -> check_view_read ctx e.espan n
             | _ -> ());
-           check_return_view_escape ctx e;
+           check_return_view_escape ctx env e;
            check_aggregate_return_escape ctx env e
        | None -> ());
       (match (value, ctx.cur_ret) with
@@ -55922,7 +55945,7 @@ let lower_func_body ctx (f : func_decl) =
            (match t.edesc with
             | Ident n -> check_view_read ctx t.espan n
             | _ -> ());
-           check_return_view_escape ctx t;
+           check_return_view_escape ctx env' t;
            check_aggregate_return_escape ctx env' t
        | None -> ());
       match (body_tail, f.ret_ty) with
