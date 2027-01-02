@@ -4553,9 +4553,15 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
         semilate
     };
     // port40: composition helper (see sa_ej_b).
-    if ej_comp_helper_enabled() {
-        Ok(ej_comp_helper(&guarded))
+    let comped = if ej_comp_helper_enabled() {
+        ej_comp_helper(&guarded)
     } else {
-        Ok(guarded)
+        guarded
+    };
+    // port41: dispatch default:qa() elim (sa_ej_b).
+    if ej_default_qa_elim_enabled() {
+        Ok(ej_default_qa_elim(&comped))
+    } else {
+        Ok(comped)
     }
 }

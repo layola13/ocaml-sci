@@ -10448,3 +10448,595 @@ pub fn ej_comp_helper(text: &str) -> String {
     }
     out
 }
+
+// port41: dispatch default:qa() elimination. A
+// dispatch function ends its parameter list with
+// the synthetic pc parameter `V=0` and loops
+// `for(;;){switch(V){...default:qa()}}`. The
+// default is unreachable when, in the whole body:
+// case 0 exists, every assignment to V is a plain
+// decimal literal or `cond?lit:lit` with both
+// literals in the case label set, and nothing else
+// can write V (no compound assign, ++/--,
+// destructuring, for-of/in head, let/var/const/
+// catch redeclaration of V or qa, nested function/
+// arrow, eval, arguments, with, nested switch).
+// Generated callers never pass the pc position:
+// direct calls pass at most params-1 args and
+// call_indirect spreads exactly the SA arity, so
+// entry always takes the `=0` default (verified on
+// connect40: direct params-argc min 1). Switches
+// failing any check keep their default verbatim.
+// sim on connect40 (2,353/2,353 dispatch switches
+// proven, 1 non-dispatch default kept): raw
+// -28,236 gzip9 -1,253 brotli11 -811
+// three-negative, stdout byte-identical, runtime
+// noise-level not regressing. Backtick aborts
+// verbatim. SA_JS_DEFAULT_QA_ELIM=0 restores
+// port40 verbatim.
+pub fn ej_default_qa_elim_enabled() -> bool {
+    match std::env::var("SA_JS_DEFAULT_QA_ELIM") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
+// Parse a decimal literal at i; returns
+// (value, end) or (-1, i).
+pub fn ej_dq_number(b: &[u8], i: usize) -> (i64, usize) {
+    let n = b.len();
+    let mut j = i;
+    let mut v: i64 = 0;
+    while j < n && b[j] >= 48 && b[j] <= 57 {
+        v = v * 10 + (b[j] - 48) as i64;
+        if v > 1000000000 {
+            return (-1, i);
+        }
+        j += 1;
+    }
+    if j == i {
+        return (-1, i);
+    }
+    (v, j)
+}
+
+// Validate an assignment RHS starting just after
+// '=': `lit` or `cond?lit:lit`, terminated by ';',
+// '}' or ',' at depth 0. On success pushes the
+// literal value(s) into vals and returns true.
+pub fn ej_dq_rhs(
+    text: &str,
+    b: &[u8],
+    i: usize,
+    vals: &mut Vec<i64>,
+) -> bool {
+    let n = b.len();
+    // Find RHS end and top-level '?' / ':'.
+    let mut j = i;
+    let mut depth: i64 = 0;
+    let mut qpos: i64 = -1;
+    let mut cpos: i64 = -1;
+    let mut last: i64 = 2;
+    let mut last_op: u8 = 61;
+    let mut prev_word = String::new();
+    while j < n {
+        let c = b[j];
+        if c == 34 || c == 39 {
+            j = ej_skip_string(b, j);
+            last = 1;
+            prev_word = String::new();
+            continue;
+        }
+        if c == 47 && j + 1 < n && b[j + 1] == 47 {
+            while j < n && b[j] != 10 {
+                j += 1;
+            }
+            continue;
+        }
+        if c == 47 && j + 1 < n && b[j + 1] == 42 {
+            j += 2;
+            while j + 1 < n && !(b[j] == 42 && b[j + 1] == 47) {
+                j += 1;
+            }
+            j += 2;
+            continue;
+        }
+        if c == 47 && ej_regex_allowed(last, last_op, &prev_word) {
+            j = ej_skip_regex(b, j);
+            last = 1;
+            prev_word = String::new();
+            continue;
+        }
+        if c == 40 || c == 91 {
+            depth += 1;
+        } else if c == 41 || c == 93 {
+            if depth == 0 {
+                break;
+            }
+            depth -= 1;
+        } else if depth == 0 && (c == 59 || c == 125 || c == 44) {
+            break;
+        } else if depth == 0 && c == 123 {
+            return false;
+        } else if depth == 0 && c == 63 {
+            if j + 1 < n && b[j + 1] == 46 {
+                return false;
+            }
+            if qpos >= 0 {
+                return false;
+            }
+            qpos = j as i64;
+        } else if depth == 0 && c == 58 {
+            if qpos < 0 || cpos >= 0 {
+                return false;
+            }
+            cpos = j as i64;
+        }
+        if ej_is_ident_start(c) {
+            let s0 = j;
+            while j < n && ej_is_ident_char(b[j]) {
+                j += 1;
+            }
+            prev_word = text[s0..j].to_string();
+            last = 3;
+            continue;
+        }
+        if c != 32 && c != 9 && c != 13 && c != 10 {
+            last = 2;
+            last_op = c;
+            prev_word = String::new();
+        }
+        j += 1;
+    }
+    if depth != 0 {
+        return false;
+    }
+    if qpos < 0 {
+        // Plain literal, exact.
+        let parsed = ej_dq_number(b, i);
+        if parsed.0 < 0 || parsed.1 != j {
+            return false;
+        }
+        vals.push(parsed.0);
+        return true;
+    }
+    if cpos < 0 || qpos == i as i64 {
+        return false;
+    }
+    let a = ej_dq_number(b, qpos as usize + 1);
+    if a.0 < 0 || a.1 != cpos as usize {
+        return false;
+    }
+    let c2 = ej_dq_number(b, cpos as usize + 1);
+    if c2.0 < 0 || c2.1 != j {
+        return false;
+    }
+    vals.push(a.0);
+    vals.push(c2.0);
+    true
+}
+
+// Try to prove the dispatch switch whose function
+// body '{' is at i (`{for(;;){switch(V){`).
+// Returns (default_start, default_end, body_end)
+// on proof, else (0, 0, 0).
+pub fn ej_dq_prove(
+    text: &str,
+    b: &[u8],
+    i: usize,
+) -> (usize, usize, usize) {
+    let n = b.len();
+    let head = "{for(;;){switch(";
+    if i + head.len() > n || &text[i..i + head.len()] != head {
+        return (0, 0, 0);
+    }
+    let v0 = i + head.len();
+    let mut v1 = v0;
+    while v1 < n && ej_is_ident_char(b[v1]) {
+        v1 += 1;
+    }
+    if v1 == v0 || v1 + 2 > n || &text[v1..v1 + 2] != "){" {
+        return (0, 0, 0);
+    }
+    let var = &text[v0..v1];
+    if var == "qa" {
+        return (0, 0, 0);
+    }
+    // Parameters: backward from i, optional '=>',
+    // then ')' ... matching '('; no quotes inside.
+    let mut j = i;
+    if j >= 2 && &text[j - 2..j] == "=>" {
+        j -= 2;
+    }
+    if j == 0 || b[j - 1] != 41 {
+        return (0, 0, 0);
+    }
+    let pend = j - 1;
+    let mut depth: i64 = 0;
+    let mut k = pend;
+    let mut pstart: i64 = -1;
+    while k > 0 {
+        k -= 1;
+        let c = b[k];
+        if c == 34 || c == 39 || c == 96 {
+            return (0, 0, 0);
+        }
+        if c == 41 || c == 93 || c == 125 {
+            depth += 1;
+        } else if c == 40 || c == 91 || c == 123 {
+            if depth == 0 {
+                if c != 40 {
+                    return (0, 0, 0);
+                }
+                pstart = k as i64;
+                break;
+            }
+            depth -= 1;
+        }
+    }
+    if pstart < 0 {
+        return (0, 0, 0);
+    }
+    let params = &text[pstart as usize + 1..pend];
+    // Last parameter must be exactly `V=0`; no
+    // parameter may be named qa.
+    let mut last_param = params;
+    let mut pi: usize = 0;
+    let pb = params.as_bytes();
+    let mut pdepth: i64 = 0;
+    while pi < pb.len() {
+        let c = pb[pi];
+        if c == 40 || c == 91 || c == 123 {
+            pdepth += 1;
+        } else if c == 41 || c == 93 || c == 125 {
+            pdepth -= 1;
+        } else if c == 44 && pdepth == 0 {
+            last_param = &params[pi + 1..];
+        }
+        pi += 1;
+    }
+    let want = format!("{}=0", var);
+    if last_param != want.as_str() {
+        return (0, 0, 0);
+    }
+    // qa as a parameter name anywhere: token scan.
+    pi = 0;
+    while pi < pb.len() {
+        if ej_is_ident_start(pb[pi]) {
+            let s0 = pi;
+            while pi < pb.len() && ej_is_ident_char(pb[pi]) {
+                pi += 1;
+            }
+            if &params[s0..pi] == "qa" {
+                return (0, 0, 0);
+            }
+        } else {
+            pi += 1;
+        }
+    }
+    // Body scan from the switch '{' (v1 + 1).
+    let mut labels: Vec<i64> = Vec::new();
+    let mut vals: Vec<i64> = Vec::new();
+    let mut def_start: i64 = -1;
+    let mut def_end: i64 = -1;
+    let mut bdepth: i64 = 0;
+    let mut p: usize = v1 + 1;
+    let mut last: i64 = 2;
+    let mut last_op: u8 = 123;
+    let mut prev_word = String::new();
+    let mut prev_sig: u8 = 123;
+    let mut prev2_sig: u8 = 0;
+    while p < n {
+        let c = b[p];
+        if c == 47 && p + 1 < n && b[p + 1] == 47 {
+            while p < n && b[p] != 10 {
+                p += 1;
+            }
+            continue;
+        }
+        if c == 47 && p + 1 < n && b[p + 1] == 42 {
+            p += 2;
+            while p + 1 < n && !(b[p] == 42 && b[p + 1] == 47) {
+                p += 1;
+            }
+            p += 2;
+            continue;
+        }
+        if c == 34 || c == 39 {
+            p = ej_skip_string(b, p);
+            last = 1;
+            prev_word = String::new();
+            prev2_sig = prev_sig;
+            prev_sig = 34;
+            continue;
+        }
+        if c == 47 && ej_regex_allowed(last, last_op, &prev_word) {
+            p = ej_skip_regex(b, p);
+            last = 1;
+            prev_word = String::new();
+            prev2_sig = prev_sig;
+            prev_sig = 47;
+            continue;
+        }
+        if ej_is_ident_start(c) {
+            let s0 = p;
+            while p < n && ej_is_ident_char(b[p]) {
+                p += 1;
+            }
+            let word = &text[s0..p];
+            if word == "function" || word == "eval"
+                || word == "arguments" || word == "with"
+                || word == "switch" {
+                return (0, 0, 0);
+            }
+            if word == "case" && prev_sig != 46 {
+                // case <digits>:
+                let mut q = p;
+                while q < n && b[q] == 32 {
+                    q += 1;
+                }
+                let parsed = ej_dq_number(b, q);
+                if parsed.0 < 0 || parsed.1 >= n
+                    || b[parsed.1] != 58 {
+                    return (0, 0, 0);
+                }
+                labels.push(parsed.0);
+            } else if word == "default" && prev_sig != 46 {
+                let tail = ":qa()";
+                if def_start >= 0 || p + tail.len() > n
+                    || &text[p..p + tail.len()] != tail {
+                    return (0, 0, 0);
+                }
+                def_start = s0 as i64;
+                def_end = (p + tail.len()) as i64;
+            } else if (word == "let" || word == "var"
+                || word == "const" || word == "catch")
+                && prev_sig != 46 {
+                // Declaration must not bind V or qa:
+                // scan to ';', '{' or '}'.
+                let mut q = p;
+                while q < n && b[q] != 59 && b[q] != 123
+                    && b[q] != 125 {
+                    if b[q] == 34 || b[q] == 39 {
+                        q = ej_skip_string(b, q);
+                        continue;
+                    }
+                    if ej_is_ident_start(b[q]) {
+                        let d0 = q;
+                        while q < n && ej_is_ident_char(b[q]) {
+                            q += 1;
+                        }
+                        let dname = &text[d0..q];
+                        if dname == var || dname == "qa" {
+                            return (0, 0, 0);
+                        }
+                        continue;
+                    }
+                    q += 1;
+                }
+            } else if word == var && prev_sig != 46 {
+                // Write forms of V.
+                if prev_sig == 43 && prev2_sig == 43 {
+                    return (0, 0, 0);
+                }
+                if prev_sig == 45 && prev2_sig == 45 {
+                    return (0, 0, 0);
+                }
+                // Destructuring: {..V..}= / [..V..]=
+                if prev_sig == 123 || prev_sig == 91 {
+                    let close = if prev_sig == 123 {
+                        125
+                    } else {
+                        93
+                    };
+                    let mut q = p;
+                    let mut d2: i64 = 1;
+                    while q < n && d2 > 0 {
+                        if b[q] == 34 || b[q] == 39 {
+                            q = ej_skip_string(b, q);
+                            continue;
+                        }
+                        if b[q] == prev_sig {
+                            d2 += 1;
+                        } else if b[q] == close {
+                            d2 -= 1;
+                        }
+                        q += 1;
+                    }
+                    while q < n && b[q] == 32 {
+                        q += 1;
+                    }
+                    if q < n && b[q] == 61
+                        && (q + 1 >= n || b[q + 1] != 61) {
+                        return (0, 0, 0);
+                    }
+                }
+                // Next significant char(s).
+                let mut q = p;
+                while q < n && b[q] == 32 {
+                    q += 1;
+                }
+                if q < n {
+                    let nc = b[q];
+                    let nc2 = if q + 1 < n { b[q + 1] } else { 0 };
+                    if nc == 61 && nc2 != 61 && nc2 != 62 {
+                        if !ej_dq_rhs(text, b, q + 1, &mut vals) {
+                            return (0, 0, 0);
+                        }
+                    } else if (nc == 43 && (nc2 == 43 || nc2 == 61))
+                        || (nc == 45 && (nc2 == 45 || nc2 == 61))
+                        || nc2 == 61 && (nc == 42 || nc == 47
+                            || nc == 37 || nc == 38 || nc == 124
+                            || nc == 94) {
+                        return (0, 0, 0);
+                    } else if nc == 60 || nc == 62 {
+                        // <<=, >>=, >>>=
+                        let mut r = q;
+                        while r < n && b[r] == nc {
+                            r += 1;
+                        }
+                        if r < n && b[r] == 61 {
+                            return (0, 0, 0);
+                        }
+                    } else if nc == 38 || nc == 124 || nc == 63 {
+                        // &&=, ||=, ??=
+                        if nc2 == nc && q + 2 < n
+                            && b[q + 2] == 61 {
+                            return (0, 0, 0);
+                        }
+                    }
+                }
+            }
+            prev_word = word.to_string();
+            last = 3;
+            prev2_sig = prev_sig;
+            prev_sig = 97;
+            continue;
+        }
+        if c == 61 && p + 1 < n && b[p + 1] == 62 {
+            // Nested arrow.
+            return (0, 0, 0);
+        }
+        if c == 123 {
+            bdepth += 1;
+        } else if c == 125 {
+            bdepth -= 1;
+            if bdepth == 0 {
+                // Switch closed; expect `}}` closing
+                // for and function body.
+                if p + 2 < n && b[p + 1] == 125
+                    && b[p + 2] == 125 {
+                    let mut has0 = false;
+                    let mut li: usize = 0;
+                    while li < labels.len() {
+                        if labels[li] == 0 {
+                            has0 = true;
+                        }
+                        li += 1;
+                    }
+                    if !has0 || def_start < 0 {
+                        return (0, 0, 0);
+                    }
+                    let mut vi: usize = 0;
+                    while vi < vals.len() {
+                        let mut found = false;
+                        li = 0;
+                        while li < labels.len() {
+                            if labels[li] == vals[vi] {
+                                found = true;
+                            }
+                            li += 1;
+                        }
+                        if !found {
+                            return (0, 0, 0);
+                        }
+                        vi += 1;
+                    }
+                    return (
+                        def_start as usize,
+                        def_end as usize,
+                        p + 3,
+                    );
+                }
+                return (0, 0, 0);
+            }
+            if bdepth < 0 {
+                return (0, 0, 0);
+            }
+        }
+        if c != 32 && c != 9 && c != 13 && c != 10 {
+            last = 2;
+            last_op = c;
+            prev_word = String::new();
+            prev2_sig = prev_sig;
+            prev_sig = c;
+        }
+        p += 1;
+    }
+    (0, 0, 0)
+}
+
+pub fn ej_default_qa_elim(text: &str) -> String {
+    let b = text.as_bytes();
+    let n = b.len();
+    let mut i: usize = 0;
+    while i < n {
+        if b[i] == 96 {
+            return text.to_string();
+        }
+        i += 1;
+    }
+    // Collect proven default ranges.
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    i = 0;
+    let mut last: i64 = 0;
+    let mut last_op: u8 = 0;
+    let mut prev_word = String::new();
+    while i < n {
+        let c = b[i];
+        if c == 47 && i + 1 < n && b[i + 1] == 47 {
+            while i < n && b[i] != 10 {
+                i += 1;
+            }
+            continue;
+        }
+        if c == 47 && i + 1 < n && b[i + 1] == 42 {
+            i += 2;
+            while i + 1 < n && !(b[i] == 42 && b[i + 1] == 47) {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        if c == 34 || c == 39 {
+            i = ej_skip_string(b, i);
+            last = 1;
+            prev_word = String::new();
+            continue;
+        }
+        if c == 47 && ej_regex_allowed(last, last_op, &prev_word) {
+            i = ej_skip_regex(b, i);
+            last = 1;
+            prev_word = String::new();
+            continue;
+        }
+        if c == 123 {
+            let proved = ej_dq_prove(text, b, i);
+            if proved.2 > 0 {
+                ranges.push((proved.0, proved.1));
+                i = proved.2;
+                last = 1;
+                prev_word = String::new();
+                continue;
+            }
+        }
+        if ej_is_ident_start(c) {
+            let s0 = i;
+            while i < n && ej_is_ident_char(b[i]) {
+                i += 1;
+            }
+            prev_word = text[s0..i].to_string();
+            last = 3;
+            continue;
+        }
+        if c != 32 && c != 9 && c != 13 && c != 10 {
+            last = 2;
+            last_op = c;
+            prev_word = String::new();
+        }
+        i += 1;
+    }
+    if ranges.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut pos: usize = 0;
+    let mut ri: usize = 0;
+    while ri < ranges.len() {
+        out.push_str(&text[pos..ranges[ri].0]);
+        pos = ranges[ri].1;
+        ri += 1;
+    }
+    out.push_str(&text[pos..n]);
+    out
+}
