@@ -493,7 +493,11 @@ use std::collections::HashMap;
                 || n == "munmap" || n == "mprotect"
                 || n == "npm_totalmem" || n == "npm_parallelism"
                 || n == "npm_isabs" || n == "npm_ns_isabs"
-                || n == "npm_iseq" || n == "npm_ns_iseq";
+                || n == "npm_iseq" || n == "npm_ns_iseq"
+                || n == "sa_str_trim_ascii_start_index"
+                || n == "sa_str_trim_ascii_end_len"
+                || n == "sa_fmt_i64_into"
+                || n == "sa_string_concat";
             if has_face {
                 if !fd { g.push(','); }
                 fd = false;
