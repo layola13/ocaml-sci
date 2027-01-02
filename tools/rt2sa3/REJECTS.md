@@ -308,7 +308,8 @@ Attribute-derive 两墙，OK 11→17（01/31/37/38/44/84 真 SA
 批8 残余拒绝（响亮，探针 b8dyn-* 覆盖）：
 - 裸 `dyn Fn/Trait` 参数/let/返回 DynUnsupported（unsized）；
   `dyn + bound` DynBoundUnsupported；未知 trait TraitUnknown；
-  generic trait TraitGenericUnsupported。
+  generic trait TraitGenericUnsupported（批9 已吃单标量
+  参数形，见批9 节；残余形仍拒）。
 - `&mut dyn Trait` DynMutUnsupported（字段写不回快照）；
   `Box<dyn Trait>` DynBoxUnsupported；`Vec<dyn Trait>`
   DynUnsupported。
@@ -385,7 +386,8 @@ b8fs-* 49 例。
 
 ## 残余拒绝面
 
-unsafe、mod（#[macro_use] 仅宏定义 mod 批7 解包除外）、async、dyn 残余形（批8 节）、static、
+unsafe 残余形（块/fn 批9 已吃；impl/trait/extern 与裸指针
+解引用仍拒，批9 节）、mod（#[macro_use] 仅宏定义 mod 批7 解包除外）、async、dyn 残余形（批8 节）、static、
 未知宏 MacroUnsupported（format! 等；macro_rules/assert/panic/
 matches 批7 已吃）、
 路径 PathUnsupported（enum 限定变体除外）、方法调用、
@@ -501,3 +503,171 @@ signum、std use 导入、ctor 临时量链方法/运算。
   字段、closure 捕获、const、trait 签名返回、match arm 聚合值
   对 Duration/Path/VecDeque/BTreeMap 一律同名响亮拒
   （*ReturnUnsupported/*FieldUnsupported 等）。
+
+## 批9 fam-traitgeneric 已吃（2027-01-03）
+
+- `trait Get<T>`：恰一个标量类型参数，T 只准裸标量参数/
+  返回形；默认方法（含 T 参数）按 impl struct 生成，
+  dummy 查体带超 trait 方法桩。
+- 单超 trait `trait B<T>: A<T>` / `trait B: A` /
+  `trait B: A<i32>`：链式传递，超 trait 方法经具体值、
+  dyn/bound 接收者与 `B::a(..)` 限定形分发；impl B 义务
+  须有 impl A 且实参匹配。
+- `impl Get<i32> for W`：实参只准标量类型（别名解析后），
+  方法签名按 T:=实参核对。
+- bound 泛型 fn `fn take<T,G:Get<T>>(g:G)->T` 与具体实参形
+  `fn take<G:Get<i32>>`：按具体 struct 特化（同批8 impl
+  Trait 特化口径，字段快照尾随参数），转发/递归/未调用
+  dummy 查体均吃；turbofish `take::<i32,W>` 核对。
+- `impl Get<i32>` / `&dyn Get<i32>` 参数，实参与具体 impl
+  核对。demos 12/60/66 整文件真 SA check 0 run 42。
+
+批9 残余拒绝（响亮，探针 b9tg-* 覆盖）：
+- 多参 trait TraitGenericMultiParamUnsupported；参数
+  bound/默认 TraitGenericUnsupported/GenericBoundUnsupported；
+  const 参数 ConstGenericUnsupported。
+- 非标量实参（struct/String/Vec 等）、缺实参、非泛型
+  trait 带实参、T 进容器（Vec<T>/Option<T>/&T）
+  TraitGenericArgUnsupported；实参不符
+  TraitGenericArgMismatch；同 struct 同 trait 不同实参
+  双 impl TraitImplDuplicate（注册表按 (trait,struct)）。
+- 切片形 `&[T]`/`&mut [T]`（demos 70/76 Span/SpanMut）
+  TraitGenericSliceUnsupported；`impl<T> Span<T> for
+  Vec<T>` ImplGenericUnsupported；`impl Get<i64> for
+  Vec<i64>` TraitImplUnsupported。
+- 超 trait：未知 TraitUnknown、义务缺失
+  TraitSupertraitNotImplemented、环
+  TraitSupertraitCycleUnsupported、与超 trait 同名方法
+  TraitDuplicateMethod、多超 trait `+`
+  TraitBoundUnsupported。
+- bound：未定义 trait / `+` 多 bound
+  GenericBoundUnsupported；where 子句 WhereUnsupported；
+  bound 参数字段 DynFieldUnsupported、非 trait 方法
+  DynMethodUnsupported、返回逃逸
+  ImplTraitReturnUnsupported、`&G` 形 BorrowTypeMismatch；
+  泛型 trait 方法 GenericUnsupported；未实现
+  TraitNotImplemented。
+## 批9 fam-borrowcont 已吃与残余（2027-01-03）
+
+已吃（探针 b9bc-* 59 例，demos 13/79/82 整文件真 SA
+run 42）：&Vec/&mut Vec<scalar/String> 参数+标注绑定+
+转发+临时共享借用、Vec<String> cap4 值面、Vec get/first/
+last Option 拷贝、env::args for/collect/len 真 sys_argv。
+
+口径与偏差（如实登记）：
+- &Vec/&Vec<String> 是扁平槽**快照**非别名（同 &P/&[i64]）：
+  借用后源改动不见；词法借用活着时源改动（任何借用）/
+  源读（&mut 借用）BorrowAliasUnsupported。无标注
+  `let r = &v` 仍绑 slice 快照（&[i64] 语义），&Vec 须标注。
+- Vec<String> cap4：第 5 元素 push / with_capacity 超 cap /
+  env collect argc>4（含程序名）改动前除零陷阱 exit 228，
+  不截断。单 arg 超 String cap32 陷阱（argv[0] 程序路径
+  超 32 字节同陷阱，跑长路径时注意）。
+- Option<&elem>（Vec get/first/last、map get、deque
+  front/back/get）扁平为 elem 拷贝，Some(x) 的 *x 恒等；
+  写穿 *x 不建模（get_mut MethodUnsupported）。
+- &mut Vec 写回靠槽赋值后 store-through：callee 内经槽
+  locals 的改动全覆盖；把 &mut Vec 再借给闭包捕获等逃逸
+  形仍响亮拒（ClosureCaptureUnsupported 等）。
+
+残余响亮拒绝（命名+行号）：
+- 借用冲突 BorrowAliasUnsupported（双 &mut/共享+&mut 同
+  调用、借用活着时源改/读）；共享写 BorrowMutateUnsupported；
+  不可变源 &mut BorrowMutImmutableUnsupported；&mut 临时量
+  BorrowMutTemporaryUnsupported；&Vec 返回
+  BorrowReturnUnsupported（&mut 返回冻结）；&mut Vec
+  retarget BorrowAssignUnsupported；&Vec 字段
+  BorrowFieldUnsupported；嵌套 &&Vec BorrowNestedUnsupported。
+- Vec<String>：Option<String> get/first/last/pop 值位
+  VecMethodUnsupported；iter 链 IteratorUnsupported；
+  struct 字段 VecFieldUnsupported；Option<Vec<String>>
+  EnumPayloadTypeUnsupported；Vec<Vec<String>>
+  VecElemTypeUnsupported；match scrutinee
+  VecValueUnsupported；const VecConstUnsupported（同 Vec）。
+- env：裸 args() 值/args_os/var/current_dir/其余 std::env::*
+  EnvUnsupported；args() 方法链（除 collect/len/count）
+  EnvUnsupported / for 头链 ForIteratorUnsupported。
+## 批9 fam-itemuse 已吃与残余（2027-01-03）
+
+已吃（探针 b9iu-* 75 例，全量 946/946 真 SA check/run；
+demos 整文件含 @rattle_compat; 头真 SA run 42：
+04_ghost_ensures、30_union、53_shader_cap、
+28_atomic_mutex、42_rc_arc_cell_refcell、
+74_simd_clamp_chain；59_shader_no_cap_reject 预期拒改名
+ShaderCapabilityUnsupported；26_simd 子集推进后本体以
+SimdFloat32ArithUnsupported 响亮拒，见下）：
+- ghost { fn .. } 真擦除+注册名；requires/ensures 子句
+  解析并在 prologue 输出降级注释记录（unproved，不证明、
+  不运行时查，用户既定 contract 口径）；@rattle_compat;
+  吃掉；@sublanguage shader; 标记登记；@capability(..)
+  extern fn 仅声明登记不发射；unsafe 块/unsafe fn 透明
+  下降+深度登记（内部操作仍走普通检查）；裸块语句。
+- union：单 i64 槽存完整位模式，标量 int/bool/char 字段；
+  字段写合并低字节保留其余字节（真 union 部分写语义），
+  字段读提取+符号/零扩展；字面量恰一字段、其余字节零填；
+  let/assign/参数/返回/字面量拷贝形。
+- std::simd 局部绑定（elem×2/4/8/16 lane 扁平槽）：
+  splat/from_array、比较 simd_lt/gt/le/ge/eq/ne→mask、
+  mask.select、to_array()[i]/extract/replace、
+  reduce_sum/max/min（整数/f64）、整数 lane 四则/位运算/
+  移位逐 lane 宽度截断、f64 lane 四则、f32 splat/比较/
+  select/取负（f64 中精确）、let 标注/assign/复合 assign/
+  mask 绑定、use 与 std::simd:: 全路径 ctor。
+- Atomic*（Bool/I8..U64/Isize/Usize，无 AtomicPtr）单槽：
+  new/default/load/store/swap/fetch_add/sub/and/or/xor/
+  nand/max/min/compare_exchange(_weak)→Result<old,old>
+  （含 match scrutinee 形）/into_inner；Ordering 参数校验
+  名字。Mutex 单值+锁标志槽、Cell 单槽、RefCell 值+借用
+  状态槽（0 空/>0 共享计数/-1 mut）、Rc/Arc 单槽：
+  new/default/clone（atomic/mutex 除外）、Cell
+  get/set/replace/take/into_inner/swap、RefCell
+  borrow/borrow_mut/into_inner、Mutex lock().unwrap()/
+  expect()/into_inner、*rc/*arc 读、guard 临时解引用读/写、
+  let guard 绑定/移动/drop(g)、参数/返回扁平形、use 路径
+  校验（批9 名错路径 UseUnsupported）。
+
+口径与偏差（如实登记）：
+- contract 子句降级不查：ensures { x > 0 } 传 x=-1 也
+  run 通过（降级注释记录，绝不静默吞）；ghost fn 真实
+  代码调用 GhostCallUnsupported。
+- capability extern 无 GPU/cap 运行时（同 fs 诚实原则）：
+  声明登记、调用 CapabilityExternUnsupported；shader 内
+  无 capability 的 extern ShaderCapabilityUnsupported
+  （demo59 预期拒）；普通 extern/extern "C"/extern 块
+  ExternUnsupported；非 shader sublanguage
+  SublanguageUnsupported；未知 @x AttributeUnsupported。
+- union 未初始化字节零填（Rust 读为 UB，此处确定性 0）；
+  字段读须 unsafe（UnionUnsafeUnsupported），写不要求
+  （Rust 本身安全）；float/聚合/指针字段
+  UnionFieldTypeUnsupported（无 bitcast）；impl union
+  方法仍 ImplUnsupported。
+- SIMD f32 lane 四则/reduce 拒 SimdFloat32ArithUnsupported
+  （SA 浮点 f64 宽度不舍入 f32，同标量 f32 批7 规则；
+  demo26 v+v 因此响亮拒，use/splat/to_array 子集已通，
+  f64xN 四则精确可跑）；参数/返回/struct 字段/closure
+  捕获 SimdParamUnsupported/SimdReturnUnsupported/
+  SimdFieldUnsupported/ClosureCaptureUnsupported；裸
+  f32x8 名无 use 也可用（同 HashMap 裸名宽松口径）；
+  Mask<..> 标注 SimdMaskTypeUnsupported（mask 绑定不
+  标注）；to_array() 裸值 SimdToArrayUnsupported（仅
+  [i] 形）；==/!= SimdCmpUnsupported（用 simd_eq）。
+- 顺序 SA run 且全转写器无线程 spawn 建模，atomic/mutex/
+  Rc/Arc/Cell/RefCell 顺序语义精确；Ordering 值不建模
+  （只校验名字，未知 Ordering::X
+  AtomicOrderingUnsupported）；Mutex 二次 lock 运行时
+  陷阱 exit 228（Rust 死锁的响亮顺序对应）；RefCell
+  借用冲突运行时陷阱（真状态槽）；poison 不可达（panic
+  即整 run 陷阱、无 catch_unwind）。
+- Rc/Arc 无 refcount：clone=扁平拷贝（标量不可变不可
+  区分），strong_count/weak_count/ptr_eq/downgrade/
+  make_mut/get_mut 等 RcMethodUnsupported/
+  ArcMethodUnsupported 不假装；Rc<Cell<..>>/Rc<String>
+  等嵌套元素 RcElemTypeUnsupported（标量元素 only）；
+  *rc 写 RcMutateUnsupported。
+- guard 释放点：临时 guard 解引用后、let guard 所在块
+  fallthrough 末、显式 drop(g)；return/break/continue
+  出块不释放（先 drop，登记限制）；lock() 非
+  unwrap/expect 消费 MutexLockResultUnsupported；
+  try_lock/try_borrow* *MethodUnsupported；guard 标量
+  上下文 GuardValueUnsupported；drop 后用
+  GuardUseAfterDropUnsupported。

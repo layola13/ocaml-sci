@@ -511,6 +511,68 @@ demos 过 2/5：51_io_result_errorkind、73_io_result_chain
 响亮拒（真 fs 待 SA run 有真 IO 或改走 build-asm 原生
 链，届时 cap 限制再议）。探针 b8fs-* 49 例。
 
+## 批9 fam-borrowcont（&Vec/&mut Vec、Vec<String>、env::args）
+
+demos 13_mut_param / 79_cli_env_args_match / 82_option_u64_at
+剥首行 @rattle_compat; 后整文件真 SA check 0、run 全 42
+（13: 206 指令；79: 937；82: 270）。
+
+- `&Vec<scalar>` / `&Vec<String>` 参数与标注绑定：扁平槽
+  **快照** by value（同 &P 字段拷贝/&[i64] slice 口径，明说
+  非别名：借用后源改动不见，源改动在词法借用活着时响亮拒
+  BorrowAliasUnsupported）。len/is_empty/capacity/contains/
+  index 读/get/first/last/for/clone 读面全通；push/clear/pop/
+  index 写 BorrowMutateUnsupported。转发裸 r / &*r、临时
+  &vec![..]/&Vec::new()/&make_vec() 快照 place 可；&mut 转
+  共享 reborrow 可，共享转 &mut 拒。无标注 `let r = &v` 仍是
+  fam-cont-b slice 快照绑定（登记 REJECTS）。
+- `&mut Vec<scalar>` / `&mut Vec<String>` 参数：一根 ptr 到
+  调用方 buffer，callee 槽 locals 从 ptr load，每条槽赋值后
+  store-through 写回（early return / `?` 路径全覆盖，同 &mut
+  struct 字段）。push/clear/pop/index 写全通。调用方 &mut v
+  stack_alloc+存槽+call 后 load 写回；转发 &mut *r / 裸 r
+  ptr 直传+reload。`let r = &mut v` 别名同槽 base（块内写
+  直达源），`let s = r` move（源死），共享标注 retarget
+  r = &w 快照拷贝入槽；&mut retarget BorrowAssignUnsupported。
+  双 &mut / 共享+&mut 同调用、不可变源 &mut、&mut 临时量、
+  &Vec 返回（&mut 返回冻结口径）一律响亮命名拒。
+- `Vec<String>` 值：扁平 **cap4**（len + 4×String cap32 =
+  133 槽，同 BTreeMap<String> cap4 先例）。let/assign/参数
+  按值/plain free fn 返回（fam-ret ABI）/clone/for s in
+  v/&v/v.iter()/push/clear/pop-discard/index 读 String 临时量
+  （OOB 陷阱）/index 写/contains(&str 字节 eq)/len/is_empty/
+  capacity、闭包捕获快照（133 槽）、闭包/generic/impl/trait
+  &Vec 参数全通。**第 5 个元素 push 改动前除零陷阱（exit
+  228），不静默截断**；with_capacity 超 cap4 同陷阱。
+  Option<String> 形 get/first/last/pop 值位 VecMethodUnsupported
+  （用 v[i]/for/contains）；struct 字段 VecFieldUnsupported、
+  &Vec 字段 BorrowFieldUnsupported、Option<Vec<String>>
+  EnumPayloadTypeUnsupported、Vec<Vec<String>>
+  VecElemTypeUnsupported、match Vec<String> VecValueUnsupported。
+- `Vec::get/first/last`（scalar Vec）：Option<&elem> 扁平为
+  Option<elem> 拷贝，越界/负索引 None 不陷阱；Some(x) 绑定
+  的 `*x` 是恒等（demo 82 本体形 Some(x)=>Some(*x)）。map
+  get / deque front/back/get 的 Some(x) *x 同口径。get_mut
+  保持 MethodUnsupported 响亮拒。Vec clone/to_vec 值面补齐。
+- `std::env::args()`：**真读** SA extern sys_argc/sys_argv
+  （argc 含程序名，argv[0] 程序路径，同 Rust）。for a in
+  env::args()、.collect() 成 Vec<String>、.len()/.count()
+  三形吃；collect argc 超 cap4（含程序名）改动前陷阱，单个
+  arg 超 String cap32 陷阱不截断（程序路径超 32 字节亦陷阱，
+  登记）。裸 args() 值、args_os、var、current_dir 等其余
+  env 面 EnvUnsupported 响亮拒，不虚拟化。
+- 顺带修：裸块语句 { stmts }（借用作用域）与 if arm 内
+  v.push(..); 语句分发（批8 既有：块内 push 误报值位）；
+  `let r:&Vec<i32>=&v` 无空格 >= 词法合并在 &Vec 标注扫描
+  正确拆分。
+
+探针新增 b9bc-* 59 例（demos 本体行 run + 拒绝 + cap 陷阱
+exit 228），翻转 b6-vec-string-elem 拒绝为 run；合并探针
+930/930 真 SA check/run（含批1–8 回归 871）。sa3 probe
+同跑全过（展开器未改）。SA_BIN=~/workspace/goals/goal/
+hidden_files/perf-bench-20270102/oc_main.exe（本地 OCaml
+sa，非 BEAR sart，全链等价未宣称）。
+
 ## 响亮拒绝
 
 其余一切响亮命名拒绝（带行号，exit 2），不静默丢弃/近似。
@@ -589,3 +651,47 @@ run 全 42。下一墙 TraitGenericUnsupported 5、Item 4、
 Use 4、BorrowContainer/Fs/Path 各 3。SA_BIN=~/workspace/
 goals/goal/hidden_files/perf-bench-20270102/oc_main.exe
 （本地 OCaml sa，非 BEAR sart，全链等价未宣称）。
+
+批9 fam-traitgeneric（2027-01-03，demos TraitGeneric 墙）：
+`trait Get<T>` 单标量类型参数（T 只准裸标量参数/返回形）、
+单超 trait `trait B<T>: A<T>`（无参 `trait B: A` 同吃）、
+`impl Get<i32> for W`（实参只准标量，签名按 T:=实参核对）、
+bound 泛型 fn `fn take<T,G:Get<T>>(g:G)->T` 按具体 struct
+特化（复用批8 impl Trait 特化，标量参数一字擦除，turbofish
+与具体 impl 实参核对，未调用 dummy 特化查体）、
+`impl Get<i32>`/`&dyn Get<i32>` 参数。超 trait 义务
+（impl B 须有 impl A 且实参匹配）、超 trait 方法经
+dyn/bound/`B::a(..)` 分发、默认体调超 trait 方法均吃。
+demos 整文件（剥 `@rattle_compat;`）12_generic_trait/
+60_generic_trait_default/66_supertrait_generic 真 SA
+check 0、run 全 42。70/76 Span 切片形响亮拒
+TraitGenericSliceUnsupported（`&[T]`/`&mut [T]` 切片槽形
+未建模，登记 REJECTS.md 批9）。探针新增 b9tg-* 48 例
+（20 run + 28 拒绝），翻转旧拒绝 3 例为 run
+（b5-bound-generic/b5-bound-supertrait/b5-trait-generic）；
+全 probe 919/919 真 SA check/run（含批1–8 回归 871）。
+批9 fam-borrowcont 探针 930/930（真 SA check/run，含批1–8
+回归 871；新增 b9bc-* 59 例，翻转 b6-vec-string-elem 为
+run）。demos 13/79/82 整文件真 SA check 0、run 全 42。
+SA_BIN=~/workspace/goals/goal/hidden_files/
+perf-bench-20270102/oc_main.exe（本地 OCaml sa，非 BEAR
+sart，全链等价未宣称）。
+批9 fam-itemuse 探针 946/946（真 SA check/run，含批1–8
+回归 871；新增 b9iu-* 75 例）。demos 整文件（含
+@rattle_compat; 头，不再剥）真 SA run 42：04_ghost_ensures、
+30_union、53_shader_cap、28_atomic_mutex、
+42_rc_arc_cell_refcell、74_simd_clamp_chain；
+59_shader_no_cap_reject 预期拒 ShaderCapabilityUnsupported，
+26_simd 本体 f32x8 v+v 拒 SimdFloat32ArithUnsupported
+（f32 四则不舍入诚实拒，子集已通）。SA_BIN=~/workspace/
+goals/goal/hidden_files/perf-bench-20270102/oc_main.exe
+（本地 OCaml sa，非 BEAR sart，全链等价未宣称）。
+
+批9 三族合并探针 1057/1057（真 SA check/run，含批1–8 回归
+871；b9tg-* 48 + b9bc-* 59 + b9iu-* 75 + 合并 b9m-* 4）。
+demos 整文件 OK 38→50/101，50 文件真 SA check 0、run 全 42。
+下一墙 Fs/Path 各 3，ForIterator/Method/VecElem/Expected/
+Attribute/TraitGenericSlice/TypeAlias 各 2。
+SA_BIN=~/workspace/goals/goal/hidden_files/
+perf-bench-20270102/oc_main.exe（本地 OCaml sa，非 BEAR
+sart，全链等价未宣称，真实语料 bob/sq 未跑）。
