@@ -11,6 +11,46 @@ pub fn ej_compact() -> bool {
     }
 }
 
+// port18 empty-stmt cleanup (user spotted standalone
+// `;` lines in generated code): no-op instructions
+// (Fence, Move/Release/Transfer, contract/cap
+// assertions, Label, nop Native) emitted a bare
+// `;\n` empty statement in non-compact mode --
+// 50,847 standalone `;` lines in the connect raw
+// emission (compact mode already emitted nothing,
+// so the default artifact is unchanged). Emit
+// nothing in both modes; the instructions have no
+// JS-side effect. SA_JS_EMPTY_STMT=0 restores the
+// bare `;` emission in non-compact mode.
+pub fn ej_empty_stmt_drop() -> bool {
+    match std::env::var("SA_JS_EMPTY_STMT") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
+// port18 decl-merge cleanup (user spotted sheets of
+// `let v_tNNN = 0, v_tNNN__status = 0;` lines):
+// non-compact mode declared every register on its own
+// line with a __status twin (connect raw emission:
+// 142,840 such let lines / 3.02MB). Compact mode
+// already merges all registers into one let and
+// declares __status vars only when the body
+// references them (fallible paths). Apply the same
+// declaration form in both modes: initializers are
+// all literal 0 (no side effects, no order
+// dependence, same scope), and an unreferenced
+// __status var is unobservable in generated code
+// (no eval). Default compact artifact unchanged.
+// SA_JS_DECL_MERGE=0 restores per-register lines in
+// non-compact mode.
+pub fn ej_decl_merge() -> bool {
+    match std::env::var("SA_JS_DECL_MERGE") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
 // port14 typeof-guard-helper: the inline Number fast
 // path expands a typeof/bounds guard at every reg-imm
 // op (20,961 sites / 1.28MB in the connect artifact,
@@ -118,7 +158,7 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
                 bytes, ej_ty_signed(t), opc,
                 ej_value(ctx, value))
         }
-        Fence(_) => if compact { String::new() }
+        Fence(_) => if compact || ej_empty_stmt_drop() { String::new() }
             else { String::from(sa_base::__INTERN_2355) },
         Borrow { dst, src, mut_: _ } => format!(
             "{} = {};\n", ej_reg(dst),
@@ -127,7 +167,7 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
                 None => ej_reg(src),
             }),
         Move_inst(_) | Release(_) | Transfer { .. } =>
-            if compact { String::new() }
+            if compact || ej_empty_stmt_drop() { String::new() }
             else { String::from(sa_base::__INTERN_2355) },
         Assign { dst, src } => format!(
             "{} = {};\n", ej_reg(dst), ej_value(ctx, src)),
@@ -390,7 +430,7 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
         Assume_cap { .. } | Assert_cap { .. }
         | Register_contract { .. } | Assume_pred { .. }
         | Handle_fails { .. } =>
-            if compact { String::new() }
+            if compact || ej_empty_stmt_drop() { String::new() }
             else { String::from(sa_base::__INTERN_2355) },
         Memcpy { dst, src, n } => format!(
             "sa_dmemcpy({}, {}, {});\n",
@@ -405,14 +445,14 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
         Rdtsc(dst) => format!(
             "{} = Math.floor(performance.now() * 1000000);\n",
             ej_reg(dst)),
-        Label(_) => if compact { String::new() }
+        Label(_) => if compact || ej_empty_stmt_drop() { String::new() }
             else { String::from(sa_base::__INTERN_2355) },
         Va_op { what, operands: _ } => return Err(format!(
             "emit_js core: unsupported va op {}", what)),
         Native(what) => {
             if what.contains("asm sideeffect \"\"")
                 || what.contains("asm sideeffect \"nop\"") {
-                if compact { String::new() }
+                if compact || ej_empty_stmt_drop() { String::new() }
                 else { String::from(sa_base::__INTERN_2355) }
             } else {
                 return Err(format!(
@@ -558,7 +598,7 @@ pub fn ej_emit_function(ctx0: &EjCtx, m: &syntax::Module,
     }
     let mut out = format!("function {}({}) {{\n",
         ej_fn_name(ctx, &s.fname), params);
-    if compact {
+    if compact || ej_decl_merge() {
         let need_status = body.contains("__status");
         let mut decl = String::from("let ");
         let mut first = true;
