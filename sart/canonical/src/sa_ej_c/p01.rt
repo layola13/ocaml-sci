@@ -3241,6 +3241,376 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
                  return 0n;\n\
                } catch (e) { return sa_fs_err(e); }\n\
              });\n");
+        // port5 (sunny-sart-js): host-behaviour;
+        // see port5-audit/LEDGER.md.
+        out.push_str(
+            "             // port5 (sunny-sart-js): host behaviour (PORT-LIST item 6).\n\
+             // Semantics mirror OCaml emit_js js109 (mmap MAP_FIXED,\n\
+             // port1), js144 (pipe dup reopen), js147/js212 (errno\n\
+             // contract), js170 (WebCrypto, port1), js220 (tui 191),\n\
+             // js221 (cond wait -110); fork ENOSYS loud. Last\n\
+             // definition wins over shard stubs.\n\
+             function sa_p5_s64(x) { return BigInt.asIntN(64, x); }\n\
+             function sa_p5_errno(n) {\n\
+               if (typeof sa_x_errno !== \"undefined\") sa_x_errno = BigInt(n);\n\
+             }\n\
+             function sa_p5_neg(n) { return BigInt(-n) & SA_MASK; }\n\
+             function sa_p5_cp() {\n\
+               try {\n\
+                 return typeof process !== \"undefined\" &&\n\
+                   process.getBuiltinModule\n\
+                   ? process.getBuiltinModule(\"child_process\") : null;\n\
+               } catch (e) { return null; }\n\
+             }\n\
+             // fork (serve prelude, G7 bypassed): loud ENOSYS, errno\n\
+             // recorded (js212 negative-return rule). Base answered\n\
+             // bare -1 with no errno.\n\
+             sa_x_def([\"sa_unix_fork\"], () => {\n\
+               sa_p5_errno(38);\n\
+               return sa_p5_neg(38);\n\
+             });\n\
+             // kill (js212): signal validated 0..64 before any lookup,\n\
+             // -22/errno22; missing pid -3/errno3; other errors carry\n\
+             // the real errno (base folded every error to 3). Self-kill\n\
+             // delegates to the shard watched-signal queue.\n\
+             {\n\
+               const prevKill = SA_X_FNS[\"sa_unix_kill\"];\n\
+               sa_x_def([\"sa_unix_kill\"], (a) => {\n\
+                 const pid = Number(sa_p5_s64(a[0]));\n\
+                 const sig = Number(sa_p5_s64(a[1]));\n\
+                 if (sig < 0 || sig > 64) {\n\
+                   sa_p5_errno(22); return sa_p5_neg(22);\n\
+                 }\n\
+                 const me = typeof process !== \"undefined\"\n\
+                   ? process.pid : 1;\n\
+                 if (pid === me && prevKill) return prevKill(a);\n\
+                 if (pid <= 0) { sa_p5_errno(3); return sa_p5_neg(3); }\n\
+                 try { process.kill(pid, sig); return 0n; }\n\
+                 catch (e) {\n\
+                   const en = e && e.errno ? Math.abs(e.errno) : 3;\n\
+                   sa_p5_errno(en); return sa_p5_neg(en);\n\
+                 }\n\
+               });\n\
+             }\n\
+             // pipe + dup2 (js144): base pipe was fake fds 0/1 (stdin/\n\
+             // stdout!) and dup2 a loud stub. A pipe is a temp fifo\n\
+             // opened at both ends in node and unlinked: real pipe fds,\n\
+             // EOF/EPIPE/wrong-direction are the kernel's. Reopen of a\n\
+             // pipe read end (dup) must not block in open waiting for a\n\
+             // partner (js144 hang): dup2 is an alias table over real\n\
+             // fds, never a /proc reopen. Out slot prechecked, -1 pair\n\
+             // preset, bad flags -22 before creation; raw TMPDIR bytes\n\
+             // (js248). Without python3: -38 loud.\n\
+             const sa_p5_rawfd = new Map();\n\
+             const sa_p5_closed = new Set();\n\
+             let sa_p5_pipe_seq = 0;\n\
+             function sa_p5_register(fd, real) {\n\
+               let sh = sa_p5_rawfd.get(real);\n\
+               if (!sh || sh.real !== real) {\n\
+                 sh = { real: real, refs: 1 };\n\
+                 sa_p5_rawfd.set(real, sh);\n\
+                 if (fd === real) {\n\
+                   sa_p5_closed.delete(fd);\n\
+                   return sh;\n\
+                 }\n\
+               }\n\
+               if (!sa_p5_rawfd.has(fd) || sa_p5_rawfd.get(fd) !== sh) {\n\
+                 sa_p5_rawfd.set(fd, sh);\n\
+                 sh.refs++;\n\
+               }\n\
+               sa_p5_closed.delete(fd);\n\
+               return sh;\n\
+             }\n\
+             function sa_p5_fd_valid(fd) {\n\
+               if (sa_p5_closed.has(fd)) return false;\n\
+               if (sa_p5_rawfd.has(fd)) return true;\n\
+               const fs = sa_node_fs();\n\
+               if (!fs) return false;\n\
+               try { fs.fstatSync(fd); return true; } catch (e) {\n\
+                 return false;\n\
+               }\n\
+             }\n\
+             function sa_p5_resolve(fd) {\n\
+               const sh = sa_p5_rawfd.get(fd);\n\
+               return sh ? sh.real : fd;\n\
+             }\n\
+             sa_x_def([\"sa_pipe\"], (a) => {\n\
+               const out = Number(a[0] & SA_MASK);\n\
+               const flags = Number(sa_p5_s64(a[1]));\n\
+               if (!sa_out_ok(out, 8)) {\n\
+                 sa_p5_errno(14); return sa_p5_neg(14);\n\
+               }\n\
+               sa_dv.setInt32(out, -1, true);\n\
+               sa_dv.setInt32(out + 4, -1, true);\n\
+               if (flags & ~(524288 | 2048)) {\n\
+                 sa_p5_errno(22); return sa_p5_neg(22);\n\
+               }\n\
+               const fs = sa_node_fs(), cp = sa_p5_cp();\n\
+               if (!fs || !cp || !cp.spawnSync) {\n\
+                 sa_p5_errno(38); return sa_p5_neg(38);\n\
+               }\n\
+               let tmpB = null;\n\
+               for (const k of [\"TMPDIR\", \"TMP\", \"TEMP\"]) {\n\
+                 const v = sa_env_lookup_raw(k, false);\n\
+                 if (v !== null && v !== undefined && v.length !== 0) {\n\
+                   tmpB = v; break;\n\
+                 }\n\
+               }\n\
+               if (tmpB === null) tmpB = new TextEncoder().encode(\"/tmp\");\n\
+               const isTmp = tmpB.length === 4 && tmpB[0] === 47 &&\n\
+                 tmpB[1] === 116 && tmpB[2] === 109 && tmpB[3] === 112;\n\
+               const dirs = isTmp ? [tmpB]\n\
+                 : [tmpB, new TextEncoder().encode(\"/tmp\")];\n\
+               const c = fs.constants;\n\
+               let lastErr = 5;\n\
+               for (const dir of dirs) {\n\
+                 for (let attempt = 0; attempt < 8; attempt++) {\n\
+                   const path = Buffer.concat([Buffer.from(dir),\n\
+                     Buffer.from(\"/sa-pipe-\" +\n\
+                       (typeof process !== \"undefined\" ? process.pid : 0) +\n\
+                       \"-\" + (++sa_p5_pipe_seq) + \"-\" +\n\
+                       Math.floor(Math.random() * 0xffffffff)\n\
+                         .toString(16))]);\n\
+                   const mk = cp.spawnSync(\"python3\",\n\
+                     [\"-c\",\n\
+                      \"import base64,os,sys\\n\" +\n\
+                      \"try:\\n os.mkfifo(base64.b64decode(sys.argv[1]),0o600)\\n\" +\n\
+                      \"except OSError as e:\\n print(e.errno)\\n\",\n\
+                      path.toString(\"base64\")],\n\
+                     { encoding: \"utf8\", timeout: 60000 });\n\
+                   if (mk.error || mk.status !== 0) {\n\
+                     lastErr = 38; continue;\n\
+                   }\n\
+                   const mkErr = parseInt(mk.stdout, 10);\n\
+                   if (Number.isFinite(mkErr) && mkErr > 0) {\n\
+                     lastErr = mkErr;\n\
+                     if (mkErr === 17) continue;\n\
+                     break;\n\
+                   }\n\
+                   let r = -1, w = -1;\n\
+                   try {\n\
+                     r = fs.openSync(path, c.O_RDONLY | c.O_NONBLOCK);\n\
+                     w = fs.openSync(path, c.O_WRONLY | c.O_NONBLOCK);\n\
+                   } catch (e) {\n\
+                     lastErr = e && e.errno ? Math.abs(e.errno) : 5;\n\
+                     if (r >= 0) { try { fs.closeSync(r); } catch (e2) {} }\n\
+                     try { fs.unlinkSync(path); } catch (e2) {}\n\
+                     continue;\n\
+                   }\n\
+                   try { fs.unlinkSync(path); } catch (e) {}\n\
+                   if (!(flags & 2048)) {\n\
+                     const clr = cp.spawnSync(\"python3\",\n\
+                       [\"-c\",\n\
+                        \"import fcntl,os\\n\" +\n\
+                        \"for fd in (3,4):\\n\" +\n\
+                        \" fl=fcntl.fcntl(fd,fcntl.F_GETFL)\\n\" +\n\
+                        \" fcntl.fcntl(fd,fcntl.F_SETFL,fl&~os.O_NONBLOCK)\\n\"],\n\
+                       { stdio: [\"ignore\", \"ignore\", \"ignore\", r, w],\n\
+                         timeout: 60000 });\n\
+                     if (clr.error || clr.status !== 0) {\n\
+                       try { fs.closeSync(r); } catch (e) {}\n\
+                       try { fs.closeSync(w); } catch (e) {}\n\
+                       sa_p5_errno(38); return sa_p5_neg(38);\n\
+                     }\n\
+                   }\n\
+                   sa_p5_register(r, r);\n\
+                   sa_p5_register(w, w);\n\
+                   sa_dv.setInt32(out, r, true);\n\
+                   sa_dv.setInt32(out + 4, w, true);\n\
+                   return 0n;\n\
+                 }\n\
+               }\n\
+               sa_p5_errno(lastErr);\n\
+               return sa_p5_neg(lastErr);\n\
+             });\n\
+             sa_x_def([\"sa_dup2\"], (a) => {\n\
+               const oldfd = Number(sa_p5_s64(a[0]));\n\
+               const newfd = Number(sa_p5_s64(a[1]));\n\
+               const flags = Number(sa_p5_s64(a[2]));\n\
+               if (flags !== 0 && flags !== 524288) {\n\
+                 sa_p5_errno(22); return sa_p5_neg(22);\n\
+               }\n\
+               if (newfd < 0 || newfd > 1048575) {\n\
+                 sa_p5_errno(9); return sa_p5_neg(9);\n\
+               }\n\
+               if (!sa_p5_fd_valid(oldfd)) {\n\
+                 sa_p5_errno(9); return sa_p5_neg(9);\n\
+               }\n\
+               if (oldfd === newfd) return BigInt(newfd);\n\
+               const real = sa_p5_resolve(oldfd);\n\
+               const prev = sa_p5_rawfd.get(newfd);\n\
+               if (prev && prev.real !== real) {\n\
+                 sa_p5_rawfd.delete(newfd);\n\
+                 if (--prev.refs <= 0) {\n\
+                   const fs = sa_node_fs();\n\
+                   if (fs) { try { fs.closeSync(prev.real); } catch (e) {} }\n\
+                   sa_p5_rawfd.delete(prev.real);\n\
+                 }\n\
+               } else if (!prev && sa_p5_fd_valid(newfd) &&\n\
+                          newfd > 2) {\n\
+                 // Target number held a real fd of node's own: close it\n\
+                 // so the alias is the only meaning of the number.\n\
+                 const fs = sa_node_fs();\n\
+                 if (fs) { try { fs.closeSync(newfd); } catch (e) {} }\n\
+                 if (typeof sa_fd_pos !== \"undefined\")\n\
+                   sa_fd_pos.delete(newfd);\n\
+               }\n\
+               sa_p5_register(newfd, real);\n\
+               return BigInt(newfd);\n\
+             });\n\
+             // fd read/write/close honor the alias table and closed\n\
+             // numbers (a number closed while an alias still holds the\n\
+             // real fd answers EBADF, errno 9); everything else\n\
+             // delegates to the port1/shard definition unchanged.\n\
+             for (const nm of [\"sa_fd_read\", \"sa_fd_write\"]) {\n\
+               const prev = SA_X_FNS[nm];\n\
+               if (!prev) continue;\n\
+               SA_X_FNS[nm] = (a) => {\n\
+                 const fd = Number(sa_p5_s64(a[0]));\n\
+                 if (sa_p5_closed.has(fd)) {\n\
+                   sa_p5_errno(9); return SA_MASK;\n\
+                 }\n\
+                 const real = sa_p5_resolve(fd);\n\
+                 if (real === fd) return prev(a);\n\
+                 const b = a.slice();\n\
+                 b[0] = BigInt(real);\n\
+                 return prev(b);\n\
+               };\n\
+             }\n\
+             {\n\
+               const prev = SA_X_FNS[\"sa_fd_close\"];\n\
+               sa_x_def([\"sa_fd_close\"], (a) => {\n\
+                 const fd = Number(sa_p5_s64(a[0]));\n\
+                 if (fd < 0 || sa_p5_closed.has(fd)) {\n\
+                   sa_p5_errno(9); return SA_MASK;\n\
+                 }\n\
+                 const sh = sa_p5_rawfd.get(fd);\n\
+                 if (!sh) return prev ? prev(a) : 0n;\n\
+                 sa_p5_rawfd.delete(fd);\n\
+                 if (--sh.refs <= 0) {\n\
+                   sa_p5_rawfd.delete(sh.real);\n\
+                   sa_p5_closed.delete(sh.real);\n\
+                   const fs = sa_node_fs();\n\
+                   if (!fs) return 0n;\n\
+                   try { fs.closeSync(sh.real); return 0n; }\n\
+                   catch (e) {\n\
+                     const en = e && e.errno ? Math.abs(e.errno) : 9;\n\
+                     sa_p5_errno(en); return SA_MASK;\n\
+                   }\n\
+                 }\n\
+                 sa_p5_closed.add(fd);\n\
+                 return 0n;\n\
+               });\n\
+             }\n\
+             // winsize non-tty (js220 family): port4 answered env size\n\
+             // unconditionally; OCaml returns 8 off-tty (out zeroed\n\
+             // first), env rows/cols only on a real tty. Bad handle 2,\n\
+             // bad out 1, as port4.\n\
+             sa_x_def([\"sa_term_winsize\"], (a) => {\n\
+               const out = Number(a[1] & SA_MASK);\n\
+               if (!sa_out_ok(out, 8)) return 1n;\n\
+               sa_dv.setBigUint64(out, 0n, true);\n\
+               const h = Number(sa_p5_s64(a[0]));\n\
+               const fd = h >= 1000000 ? h - 1000000 : h;\n\
+               if (fd < 0 || fd > 65535) return 2n;\n\
+               let isTty = false;\n\
+               try {\n\
+                 const tty = typeof process !== \"undefined\" &&\n\
+                   process.getBuiltinModule\n\
+                   ? process.getBuiltinModule(\"tty\") : null;\n\
+                 isTty = !!(tty && tty.isatty(sa_p5_resolve(fd)));\n\
+               } catch (e) { isTty = false; }\n\
+               if (!isTty) return 8n;\n\
+               const rows = typeof sa_p4_int_env === \"function\"\n\
+                 ? sa_p4_int_env(\"LINES\", 24) : 24n;\n\
+               const cols = typeof sa_p4_int_env === \"function\"\n\
+                 ? sa_p4_int_env(\"COLUMNS\", 80) : 80n;\n\
+               sa_dv.setUint16(out, Number(rows & 65535n), true);\n\
+               sa_dv.setUint16(out + 2, Number(cols & 65535n), true);\n\
+               return 0n;\n\
+             });\n\
+             // tui supported 191 (js220): u32 slot, width-prechecked;\n\
+             // base wrote 8 bytes through sa_x_out, clobbering the\n\
+             // neighbouring word.\n\
+             sa_x_def([\"sa_std_tui_supported\"], (a) => {\n\
+               const out = Number(a[0] & SA_MASK);\n\
+               if (!sa_out_ok(out, 4)) return 1n;\n\
+               sa_dv.setUint32(out, 191, true);\n\
+               return 0n;\n\
+             });\n\
+             // cond wait (js221): bad cond/mutex pointers answer -22\n\
+             // before any wait; a timed wait with no signal answers\n\
+             // -110 (zero timeout immediate). Base slept and answered\n\
+             // -110/0 with no pointer check. Mutex state is shard\n\
+             // Map-based here, no memory word to release/reacquire\n\
+             // (disclosed; OCaml js215 word form not in this base).\n\
+             sa_x_def([\"sa_thr_cond_wait\"], (a) => {\n\
+               if (!sa_out_ok(Number(a[0] & SA_MASK), 8) ||\n\
+                   !sa_out_ok(Number(a[1] & SA_MASK), 16))\n\
+                 return sa_p5_neg(22);\n\
+               const ms = sa_p5_s64(a[2]);\n\
+               if (ms < 0n)\n\
+                 throw new Error(\n\
+                   \"sa-js: sa_thr_cond_wait infinite wait \" +\n\
+                   \"in single-threaded JS\");\n\
+               if (ms > 0n) {\n\
+                 const sab = new SharedArrayBuffer(4);\n\
+                 Atomics.wait(new Int32Array(sab), 0, 0,\n\
+                              Math.min(5000, Number(ms)));\n\
+               }\n\
+               return sa_p5_neg(110);\n\
+             });\n\
+             // errno contract (js147): a status-family failure must\n\
+             // leave a positive errno in the slot. Wrap the fs status\n\
+             // family: if the result is nonzero and the slot was not\n\
+             // touched, fill it from the family code. Success leaves\n\
+             // the slot alone.\n\
+             {\n\
+               const fam = { 1n: 22, 2n: 9, 3n: 2, 4n: 13, 5n: 12,\n\
+                             6n: 5 };\n\
+               const names = [\n\
+                 \"sa_std_fs_try_exists\", \"sa_std_fs_len\",\n\
+                 \"sa_std_fs_metadata\", \"sa_std_fs_metadata_json\",\n\
+                 \"sa_std_fs_canonicalize\", \"sa_std_fs_read_link\",\n\
+                 \"sa_std_fs_exists\", \"sa_std_fs_remove\",\n\
+                 \"sa_std_fs_open_options\", \"sa_std_fs_open_read\",\n\
+                 \"sa_std_fs_open_write\", \"sa_std_fs_file_seek\",\n\
+                 \"sa_fs_remove_file\", \"sa_fs_remove_dir\",\n\
+                 \"sa_fs_create_dir\", \"sa_fs_create_dir_mode\",\n\
+                 \"sa_fs_make_dir\", \"sa_fs_make_dir_mode\",\n\
+                 \"sa_fs_mkdir_p\", \"sa_fs_rename\",\n\
+                 \"sa_fs_file_truncate\", \"sa_fs_metadata\",\n\
+                 \"sa_fs_read_file_view\"];\n\
+               for (const nm of names) {\n\
+                 const prev = SA_X_FNS[nm];\n\
+                 if (!prev) continue;\n\
+                 SA_X_FNS[nm] = (a) => {\n\
+                   const before = typeof sa_x_errno !== \"undefined\"\n\
+                     ? sa_x_errno : 0n;\n\
+                   const r = prev(a);\n\
+                   if (r !== 0n && r !== undefined &&\n\
+                       typeof sa_x_errno !== \"undefined\" &&\n\
+                       sa_x_errno === before) {\n\
+                     let en = fam[r] || (r > 0n && r < 4096n ? 5 : 0);\n\
+                     // Path family: status 1 is ambiguous; a missing\n\
+                     // path is ENOENT 2, not EINVAL (js147 census:\n\
+                     // errno slot holds the real errno).\n\
+                     const pb = sa_bytes_at(a[0], a[1]);\n\
+                     const fs = sa_node_fs();\n\
+                     if (pb !== null && fs) {\n\
+                       try { fs.accessSync(Buffer.from(pb), 0); }\n\
+                       catch (e) {\n\
+                         const m = { ENOENT: 2, EACCES: 13,\n\
+                                     ENOTDIR: 20, ELOOP: 40 };\n\
+                         if (m[e && e.code]) en = m[e.code];\n\
+                       }\n\
+                     }\n\
+                     if (en) sa_x_errno = BigInt(en);\n\
+                   }\n\
+                   return r;\n\
+                 };\n\
+               }\n\
+             }\n");
     }
     i = 0;
     while i < ctx.fn_idx.len() {
