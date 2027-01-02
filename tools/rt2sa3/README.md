@@ -74,6 +74,29 @@ for+match break、loop+match break 值、while match 条件等）在合并
 
 跨族组合（impl+tuple+array+for+generic）在合并探针内。
 
+批4 四族（2027-01-02，逐族小探针真 SA 验）：
+
+1. enum payload：元组变体 `A(i64, i64)` 与 struct 变体
+   `A { x: i64 }`，扁平 tag+payload 槽；构造（限定/裸）、
+   let/赋值/拷贝/参数、match payload 绑定（含 struct 变体
+   字段绑定与 `..`）、穷尽性按变体全覆盖。payload 槽只收
+   标量/enum 一字；payload 返回、字面量/嵌套 payload 模式、
+   or 模式绑定响亮拒。
+2. struct 参数：字段逐槽传参、被调用方重构 struct（按值，
+   字段写不回写调用方）、struct 拷贝 let/赋值、struct 实参
+   字面量/变量/表达式。struct 返回仍拒（一字返回不打包）。
+3. Option/Result 内建：`Option<T>`/`Result<T,E>` 标量槽、
+   Some/None/Ok/Err 构造（含限定形）、match、参数扁平、
+   is_some/is_none/is_ok/is_err/unwrap（错 tag 除零陷阱）/
+   unwrap_or。返回与 `?` 仍响亮拒（PayloadReturnUnsupported /
+   TryUnsupported）。文件自有同名变体/enum 时内建关闭。
+4. 闭包：let 绑定闭包（表达式/块体、标注参数与返回、
+   struct/payload 参数扁平）、标量捕获定义时快照拷贝进生成
+   fn（后改原变量不见、捕获赋值拒、聚合捕获拒、嵌套捕获
+   链式传递）、闭包参数 fn 按闭包特化（fn/impl Fn 形，
+   字面量或 let 闭包实参，递归特化复用）。闭包返回/作值
+   拷贝/多闭包参数响亮拒。
+
 ## 响亮拒绝
 
 其余一切响亮命名拒绝（带行号，exit 2），不静默丢弃/近似。
@@ -91,7 +114,7 @@ python3 tools/rt2sa3/rt2sa3.py in.rt > out.sa3
 未验。
 
 2027-01-02 小猫复跑记录：批1 sa3 probe 50/50、rt2sa3 probe
-15/15；批2 合并探针 73/73、批3 合并探针 100/100（真 SA check/run，
-含批1/2 回归）。SA 口径为本地 OCaml
+15/15；批2 合并探针 73/73、批3 合并探针 100/100、批4 合并探针
+149/149（真 SA check/run，含批1–3 回归）。SA 口径为本地 OCaml
 sa-baseline-ffd5d860（非 BEAR sart sa-cold，全链等价未宣称，
 真实语料 bob/sq 未跑，验收语料与比法待与 BEAR 定）。

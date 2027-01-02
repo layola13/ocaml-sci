@@ -10,7 +10,7 @@
 | 借用/引用 &T、&mut、&self、ref 模式 | 拒（批2 fam5 收紧） | BorrowUnsupported / RefUnsupported / SelfUnsupported |
 | 解引用 *p、*mut/*const | 拒（批2 fam5） | DerefUnsupported |
 | Drop / 所有权移动语义 | 未建模（标量/struct 栈形拷贝） | —（struct 拷贝已拒，见下） |
-| 异常 panic/Result/? | 拒 | MacroUnsupported / TryUnsupported |
+| 异常 panic/? | 拒（Result 值已吃批4，`?` 传播仍拒） | MacroUnsupported / TryUnsupported |
 | cap 计费 | 未建模 | — |
 | defcache | 未建模 | — |
 | 泛型单态化 | 标量 fn 已吃（批3）；bound/const/泛型类型拒 | GenericBoundUnsupported / ConstGenericUnsupported / StructGenericUnsupported / EnumGenericUnsupported |
@@ -44,21 +44,30 @@
 ## 残余拒绝面
 
 trait、unsafe、mod、async、dyn、static、
-闭包 ClosureUnsupported、宏 MacroUnsupported、
+宏 MacroUnsupported、
 路径 PathUnsupported（enum 限定变体除外）、方法调用、
 非数组下标 IndexUnsupported、字符串字面量
 StringLiteralUnsupported、生命周期 CharOrLifetimeUnsupported、浮点
 FloatUnsupported、属性 AttributeUnsupported、const 内调用
 ConstCallUnsupported、未声明调用 CallUndeclared/CallArity。
 
-struct 残余：参数 StructParamUnsupported、返回
-StructReturnUnsupported、拷贝/别名、嵌套 struct 字段、字段链、
-struct 更新语法 `..base` StructUpdateUnsupported、方法。
-enum 残余：payload EnumPayloadUnsupported、判别式非整数字面量、
-跨 enum 同名变体、嵌套 enum。
-match 残余：guard MatchGuardUnsupported、范围模式、payload/
-解构模式 MatchPayloadUnsupported、struct scrutinee、非穷尽
-MatchNonExhaustiveUnsupported。
+struct 残余：返回 StructReturnUnsupported、嵌套 struct 字段
+（含 payload 字段）、字段链、struct 更新语法 `..base`
+StructUpdateUnsupported。（参数/拷贝批4 已吃。）
+enum 残余：payload 返回 PayloadReturnUnsupported、payload
+槽非标量 EnumPayloadTypeUnsupported、判别式非整数字面量/
+payload 判别式、跨 enum 同名变体、嵌套 enum。（payload
+构造/参数/match 绑定批4 已吃。）
+match 残余：guard MatchGuardUnsupported、范围模式、payload
+字面量/嵌套模式、or 模式 payload 绑定、struct scrutinee、
+非穷尽 MatchNonExhaustiveUnsupported。
+闭包残余：返回 ClosureReturnUnsupported、作值拷贝
+ClosureValueUnsupported、捕获赋值
+ClosureCaptureMutateUnsupported、聚合捕获
+ClosureCaptureUnsupported、多闭包参数、闭包参数的闭包/
+泛型/impl 方法。捕获为定义时快照拷贝（非借用语义）。
+Option/Result 残余：返回 PayloadReturnUnsupported、`?`
+TryUnsupported、非标量槽。
 for 残余：数组/迭代器/方法链 ForIteratorUnsupported、缺界范围、
 解构模式 ForPatternUnsupported、for 变量重赋
 ForVarImmutableAssign、循环后引用 ForVarOutOfScope。

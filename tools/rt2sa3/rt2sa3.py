@@ -92,6 +92,16 @@ destructure, for x in arr/[..]); impl methods (associated fn,
 monomorphisation (one i64-word instance, turbofish validated
 then erased, bounds/const generics loud).
 
+batch4 (2027-01-02): enum payload variants (tuple/struct fields,
+flattened tag+payload slots), Option/Result builtins (Some/None/
+Ok/Err, match, is_some/is_none/is_ok/is_err/unwrap/unwrap_or),
+struct parameters (field-wise flattened params, reconstructed
+by-value in the callee) and struct copy, closures (let-bound,
+scalar captures copied at definition into a generated fn,
+closure-parameter fns specialised per closure). Payload/struct/
+closure return and `?` stay loud: SA returns one word here and
+no silent packing is invented.
+
 Everything else is a LOUD named reject (Rt2Sa3Error, with line),
 never silently dropped or approximated. See REJECTS.md registry:
 borrow/ownership, Drop, exceptions, cap, defcache, monomorphisation
@@ -269,6 +279,21 @@ class Parser:
         self.type_params = set()
         self.self_info = None  # (struct, self_kind, {field: param})
         self.mono_done = set()
+        # batch4 state
+        self.enum_payloads = {}  # enum -> {variant: (arity, fields|None)}
+        self.payload_enums = set()  # enums with any payload variant
+        self.builtins = {}     # "Option"/"Result" -> {variant:(tag,arity)}
+        self.payloads = {}     # agg base -> (enum name, nslots)
+        self.fn_sigs = {}      # fn name -> [param kind tuples]
+        self.closure_defs = {} # emitted marker -> closure info dict
+        self.closure_out = []  # generated closure fn lines
+        self.closure_count = 0
+        self.closure_stack = []  # active closure parse contexts
+        self.closure_fns = {}  # fn with closure param -> dict(index,sig)
+        self.closure_spec_done = {}  # (fn, closure mangled) -> mangled
+        self.match_scrut = None  # (kind, enum, base) while parsing arms
+        self.struct_bases = {}  # emitted struct base -> struct name
+        self._pat_binds = []
 
     def peek(self, k=0):
         return self.toks[min(self.i + k, len(self.toks) - 1)]
@@ -313,11 +338,14 @@ class Parser:
         emitted = self.renamed(name) if name in self.variant_of else name
         if self.scopes:
             self.scopes[-1][name] = emitted
+        if self.closure_stack:
+            self.closure_stack[-1]["locals"].add(emitted)
         if self.binding_kinds:
             self.binding_kinds[-1][name] = "plain"
         return emitted
 
     def declare_struct(self, name, line, sname):
+        # registry filled below once emitted name exists
         # Every struct binding gets a fresh emitted name: rebinding
         # a live stack struct under the same SA register is
         # RegisterRedefinition (shadow let), so alpha-rename.
@@ -326,8 +354,11 @@ class Parser:
         emitted = self.fresh().replace("__rt_t", "__rt_s")
         if self.scopes:
             self.scopes[-1][name] = emitted
+        if self.closure_stack:
+            self.closure_stack[-1]["locals"].add(emitted)
         self.env_stack[-1][name] = sname
         self.env_stack[-1][emitted] = sname
+        self.struct_bases[emitted] = sname
         return emitted
 
     # ---------- batch3 aggregates: tuple / fixed array flatten
@@ -339,6 +370,8 @@ class Parser:
         base = self.fresh().replace("__rt_t", "__rt_u")
         if self.scopes:
             self.scopes[-1][name] = base
+        if self.closure_stack:
+            self.closure_stack[-1]["locals"].add(base)
         if self.binding_kinds:
             self.binding_kinds[-1][name] = "plain"
         self.env_stack[-1][name] = None
@@ -436,6 +469,510 @@ class Parser:
             lines.append(f"{pad}{emitted}.{f} = {v}")
         return lines
 
+    # ---------- batch4: payload enums / Option / Result flatten
+    # A payload value is tag slot + payload slots base_0..base_{n-1}
+    # (n = 1 + max variant arity), same agg machinery as tuple/array.
+    def is_payload_enum(self, name):
+        return name in self.payload_enums or name in self.builtins
+
+    def variant_info(self, ename, var):
+        """(tag, arity, fields|None) or None."""
+        if ename in self.builtins:
+            v = self.builtins[ename].get(var)
+            return (v[0], v[1], None) if v else None
+        if ename in self.enums and var in self.enums[ename]:
+            ar, fl = self.enum_payloads[ename][var]
+            return self.enums[ename][var], ar, fl
+        return None
+
+    def payload_slots(self, ename):
+        if ename in self.builtins:
+            return 1 + max(a for _, a in self.builtins[ename].values())
+        return 1 + max(a for a, _ in self.enum_payloads[ename].values())
+
+    def payload_variants(self, ename):
+        if ename in self.builtins:
+            return set(self.builtins[ename])
+        return set(self.enums.get(ename, ()))
+
+    def declare_payload(self, name, line, ename, mut):
+        if name in KEYWORDS:
+            raise Rt2Sa3Error("BindingNameReserved", line, name)
+        base = self.fresh().replace("__rt_t", "__rt_u")
+        if self.scopes:
+            self.scopes[-1][name] = base
+        if self.closure_stack:
+            self.closure_stack[-1]["locals"].add(base)
+        if self.binding_kinds:
+            self.binding_kinds[-1][name] = "plain"
+        self.env_stack[-1][name] = None
+        self.payloads[base] = (ename, self.payload_slots(ename))
+        self.agg_mut[base] = mut
+        return base
+
+    def lookup_payload_var(self, name):
+        emitted = self.lookup_local(name)
+        if emitted is not None and emitted in self.payloads:
+            ename, n = self.payloads[emitted]
+            return emitted, ename, n
+        return None, None, None
+
+    def payload_of_text(self, text):
+        core = text.strip().strip("()")
+        if core in self.payloads:
+            return core, self.payloads[core][0]
+        return None, None
+
+    def ctor_ahead(self):
+        """At a payload constructor / unit variant of a payload
+        enum or Option/Result? Returns (ename, variant) or None.
+        Only consulted in payload contexts (let/assign/arg/match
+        scrutinee/return), where a unit variant means the payload
+        value, not its tag."""
+        t = self.peek()
+        if t[0] != "ID":
+            return None
+        if self.peek(1)[0] == "::" and self.peek(2)[0] == "ID":
+            ename, var = t[1], self.peek(2)[1]
+            if self.is_payload_enum(ename) and \
+                    self.variant_info(ename, var) is not None and \
+                    self.lookup_local(ename) is None:
+                return ename, var
+            return None
+        var = t[1]
+        if self.lookup_local(var) is not None:
+            return None
+        for ename in ("Option", "Result"):
+            if ename in self.builtins and var in self.builtins[ename]:
+                return ename, var
+        if var in self.variant_of:
+            ename = self.variant_of[var][0]
+            if ename in self.payload_enums:
+                return ename, var
+        return None
+
+    def parse_payload_ctor(self, pre):
+        """Parse constructor at cursor; return (ename, slot texts)
+        with tag first, zero-padded to the enum slot count."""
+        ename, var = self.ctor_ahead()
+        line = self.peek()[2]
+        tag, arity, fields = self.variant_info(ename, var)
+        self.next()
+        if self.peek()[0] == "::":
+            self.next(); self.next()
+        elems = []
+        if fields is not None:
+            if self.peek()[0] != "{":
+                raise Rt2Sa3Error("EnumVariantFormUnsupported", line,
+                                  f"{ename}::{var} needs {{..}}")
+            self.next()
+            given = {}
+            while self.peek()[0] != "}":
+                f = self.expect("ID")
+                if f[1] not in fields:
+                    raise Rt2Sa3Error("StructUnknownField", f[2],
+                                      f"{ename}::{var}.{f[1]}")
+                if f[1] in given:
+                    raise Rt2Sa3Error("StructLiteralDuplicateField",
+                                      f[2], f[1])
+                if self.accept(":"):
+                    v = self.expr(pre)
+                else:
+                    self.check_for_scope(f[1], f[2])
+                    v = self.lookup_local(f[1]) or f[1]
+                if self.ty_of(v) is not None or \
+                        self.payload_of_text(v)[0]:
+                    raise Rt2Sa3Error("EnumPayloadTypeUnsupported",
+                                      f[2], f[1])
+                given[f[1]] = v
+                if not self.accept(","): break
+            self.expect("}")
+            missing = [f for f in fields if f not in given]
+            if missing:
+                raise Rt2Sa3Error("StructMissingField", line,
+                                  f"{ename}::{var} missing "
+                                  f"{', '.join(missing)}")
+            elems = [given[f] for f in fields]
+        elif arity:
+            if self.peek()[0] != "(":
+                raise Rt2Sa3Error("EnumVariantFormUnsupported", line,
+                                  f"{ename}::{var} needs (...)")
+            self.next()
+            if self.peek()[0] != ")":
+                while True:
+                    e = self.expr(pre)
+                    if self.ty_of(e) is not None or \
+                            self.payload_of_text(e)[0]:
+                        raise Rt2Sa3Error(
+                            "EnumPayloadTypeUnsupported", line, e)
+                    elems.append(e)
+                    if not self.accept(","): break
+                    if self.peek()[0] == ")": break
+            self.expect(")")
+            if len(elems) != arity:
+                raise Rt2Sa3Error("EnumPayloadArity", line,
+                                  f"{ename}::{var} wants {arity} "
+                                  f"payload values, got {len(elems)}")
+        else:
+            if self.peek()[0] in ("(", "{"):
+                raise Rt2Sa3Error("EnumVariantFormUnsupported", line,
+                                  f"{ename}::{var} is a unit variant")
+        slots = [str(tag)] + elems
+        slots += ["0"] * (self.payload_slots(ename) - len(slots))
+        return ename, slots
+
+    def payload_value_elems(self, pre, want_ename, line, what):
+        """Parse a payload value (ctor / unit / payload var copy)
+        at the cursor in a payload context; return slot texts.
+        want_ename None = infer."""
+        if self.ctor_ahead() is not None:
+            ename, slots = self.parse_payload_ctor(pre)
+            if want_ename is not None and ename != want_ename:
+                raise Rt2Sa3Error("PayloadTypeMismatch", line,
+                                  f"{what}: {ename} vs {want_ename}")
+            return ename, slots
+        t = self.peek()
+        if t[0] == "ID":
+            base, ename, n = self.lookup_payload_var(t[1])
+            if base is not None:
+                self.next()
+                if want_ename is not None and ename != want_ename:
+                    raise Rt2Sa3Error("PayloadTypeMismatch", line,
+                                      f"{what}: {ename} vs "
+                                      f"{want_ename}")
+                if self.closure_stack and \
+                        self.scope_index(t[1]) < \
+                        self.closure_stack[-1]["scope_depth"]:
+                    raise Rt2Sa3Error(
+                        "ClosureCaptureUnsupported", t[2],
+                        f"{t[1]}: payload capture not modelled")
+                return ename, [f"{base}_{i}" for i in range(n)]
+        raise Rt2Sa3Error("PayloadValueUnsupported", t[2],
+                          f"{what}: expected "
+                          f"{want_ename or 'payload'} constructor "
+                          "or variable")
+
+    def scope_index(self, name):
+        for i in range(len(self.scopes) - 1, -1, -1):
+            if name in self.scopes[i]:
+                return i
+        return -1
+
+    # ---------- batch4: closures
+    def capture_value(self, emitted, label, line, scope_idx=None):
+        """Name usable for an outer scalar inside the innermost
+        closure being parsed; registers by-copy capture params,
+        chaining through every enclosing closure whose scope cut
+        is inside the binding's scope (nested closure capturing
+        a grandparent variable makes the parent capture it too).
+        scope_idx None = binding is outside all closures."""
+        if not self.closure_stack:
+            return emitted
+        cur = emitted
+        for ctx in self.closure_stack:
+            if scope_idx is not None and \
+                    ctx["scope_depth"] <= scope_idx:
+                continue
+            if cur in ctx["capture_map"]:
+                cur = ctx["capture_map"][cur]
+                continue
+            param = f"__rt_cap_{label}"
+            k = 1
+            while param in self.all_ids or \
+                    param in ctx["capture_map"].values():
+                k += 1; param = f"__rt_cap_{label}_{k}"
+            ctx["capture_map"][cur] = param
+            ctx["captures"].append((label, cur, param))
+            cur = param
+        return cur
+
+    def resolve_closure(self, name):
+        emitted = self.lookup_local(name)
+        if emitted is not None and emitted in self.closure_defs:
+            return self.closure_defs[emitted]
+        return None
+
+    def closure_capture_args(self, info, line):
+        """Capture argument texts for calling closure info from
+        the current parse context."""
+        args = []
+        for label, emitted, _param in info["captures"]:
+            if len(self.closure_stack) > info["depth"]:
+                args.append(self.capture_value(emitted, label, line))
+            else:
+                args.append(emitted)
+        return args
+
+    def hoist_args(self, pre, texts):
+        out = []
+        for a in texts:
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|-?\d+", a) \
+                    and a not in self.variant_of:
+                out.append(a)
+            else:
+                at = self.fresh()
+                pre.append(f"let {at} = {a}")
+                out.append(at)
+        return out
+
+    def struct_arg_elems(self, pre, sname, line, what):
+        """Field value texts for a struct argument / copy source."""
+        if self.at_struct_literal():
+            name, _lit, given = self.parse_struct_literal(pre)
+            if name != sname:
+                raise Rt2Sa3Error("StructTypeMismatch", line,
+                                  f"{what}: {name} vs {sname}")
+            return [given[f] for f, _ in self.structs[sname]]
+        t = self.peek()
+        if t[0] == "ID" and self.peek(1)[0] in (",", ")", ";", "}"):
+            found, vty = self.lookup_var(t[1])
+            if found and vty is not None:
+                if vty != sname:
+                    raise Rt2Sa3Error("StructTypeMismatch", t[2],
+                                      f"{what}: {vty} vs {sname}")
+                if self.closure_stack and \
+                        self.scope_index(t[1]) < \
+                        self.closure_stack[-1]["scope_depth"]:
+                    raise Rt2Sa3Error(
+                        "ClosureCaptureUnsupported", t[2],
+                        f"{t[1]}: struct capture not modelled")
+                self.next()
+                emitted = self.lookup_local(t[1]) or t[1]
+                elems = []
+                for f, _ in self.structs[sname]:
+                    tmp = self.fresh()
+                    pre.append(f"let {tmp} = {emitted}.{f}")
+                    elems.append(tmp)
+                return elems
+        e = self.expr(pre)
+        ety = self.ty_of(e)
+        if ety is None:
+            raise Rt2Sa3Error("StructArgUnsupported", line,
+                              f"{what}: expected {sname}")
+        if ety != sname:
+            raise Rt2Sa3Error("StructTypeMismatch", line,
+                              f"{what}: {ety} vs {sname}")
+        core = e.strip().strip("()")
+        if core in self.temp_given:
+            return [self.temp_given[core][f]
+                    for f, _ in self.structs[sname]]
+        elems = []
+        for f, _ in self.structs[sname]:
+            tmp = self.fresh()
+            pre.append(f"let {tmp} = {core}.{f}")
+            elems.append(tmp)
+        return elems
+
+    def call_args(self, pre, sig, line, fname):
+        """Parse `(args)` against a param-kind sig, expanding
+        struct/payload args to scalar slots. Returns
+        (hoisted scalar arg texts, [(sig index, closure info)]).
+        Closure args are not in the hoisted list: a closure-param
+        callee is specialised, captures pass as extra args."""
+        self.expect("(")
+        hoisted, closures = [], []
+        for idx, kind in enumerate(sig):
+            if idx:
+                if not self.accept(","):
+                    raise Rt2Sa3Error("CallArity", line,
+                                      f"{fname} wants {len(sig)}")
+                if self.peek()[0] == ")":
+                    raise Rt2Sa3Error("CallArity", line,
+                                      f"{fname} wants {len(sig)}")
+            if kind[0] == "closure":
+                info = self.closure_arg(line, fname, pre)
+                if len(info["sig"]) != kind[1]:
+                    raise Rt2Sa3Error(
+                        "ClosureArity", line,
+                        f"{fname} closure param wants {kind[1]} "
+                        f"params, got {len(info['sig'])}")
+                closures.append((idx, info))
+            elif kind[0] == "struct":
+                elems = self.struct_arg_elems(pre, kind[1], line,
+                                              fname)
+                hoisted += self.hoist_args(pre, elems)
+            elif kind[0] == "payload":
+                _en, slots = self.payload_value_elems(
+                    pre, kind[1], line, fname)
+                hoisted += self.hoist_args(pre, slots)
+            else:
+                e = self.expr(pre)
+                if self.ty_of(e) is not None:
+                    raise Rt2Sa3Error("StructArgUnsupported", line,
+                                      fname)
+                if self.payload_of_text(e)[0]:
+                    raise Rt2Sa3Error("PayloadArgUnsupported", line,
+                                      fname)
+                hoisted += self.hoist_args(pre, [e])
+        if sig:
+            self.accept(",")
+        if self.peek()[0] != ")":
+            raise Rt2Sa3Error("CallArity", line,
+                              f"{fname} wants {len(sig)}")
+        self.expect(")")
+        return hoisted, closures
+
+    def closure_arg(self, line, fname, pre=None):
+        """Closure value in argument position: literal or a
+        let-bound closure name. Anything else loud."""
+        if self.peek()[0] in ("|", "||") or \
+                (self.at_kw("move") and self.peek(1)[0] in ("|", "||")):
+            return self.parse_closure_literal(pre)
+        t = self.peek()
+        if t[0] == "ID":
+            info = self.resolve_closure(t[1])
+            if info is not None:
+                self.next()
+                return info
+        raise Rt2Sa3Error("ClosureArgUnsupported", line,
+                          f"{fname}: expected closure literal or "
+                          "let-bound closure")
+
+    def parse_closure_literal(self, snap_pre=None):
+        """`[move] |params| [-> ty] body` -> closure info; the
+        generated fn (captures as leading params) is appended to
+        closure_out. Scalar captures are copied at definition:
+        later mutation of the captured variable is not seen, and
+        assigning a capture inside is loud (no FnMut write-back)."""
+        line = self.peek()[2]
+        self.accept("ID", "move")
+        self.closure_count += 1
+        mangled = f"__rt_cl_{self.closure_count}"
+        while mangled in self.all_ids:
+            self.closure_count += 1
+            mangled = f"__rt_cl_{self.closure_count}"
+        params_src = []
+        if self.accept("||"):
+            pass
+        else:
+            self.expect("|")
+            if self.peek()[0] != "|":
+                while True:
+                    pmut = bool(self.accept("ID", "mut"))
+                    pt = self.peek()
+                    if pt[0] in ("(", "[", "&", "&&"):
+                        raise Rt2Sa3Error(
+                            "ClosureParamUnsupported", pt[2],
+                            "only plain [mut] name params")
+                    p = self.expect("ID")
+                    if p[1] in ("self", "Self", "ref"):
+                        raise Rt2Sa3Error("ClosureParamUnsupported",
+                                          p[2], p[1])
+                    kind = ("scalar", "i64")
+                    if self.accept(":"):
+                        kind = self.ty()
+                    params_src.append((p, pmut, kind))
+                    if not self.accept(","): break
+                    if self.peek()[0] == "|": break
+            self.expect("|")
+        ret = "i64"
+        if self.accept("->"):
+            kind, ret = self.ty()
+            if kind == "struct":
+                raise Rt2Sa3Error("StructReturnUnsupported", line, ret)
+            if kind == "payload":
+                raise Rt2Sa3Error("PayloadReturnUnsupported", line,
+                                  ret)
+            if kind == "closure":
+                raise Rt2Sa3Error("ClosureReturnUnsupported", line)
+            if kind in ("tuple", "array"):
+                raise Rt2Sa3Error(kind.capitalize() +
+                                  "ReturnUnsupported", line, ret)
+        # parse body in a fresh fn-like scope; outer scopes stay
+        # below for capture detection (scope_depth marks the cut)
+        ctx = {"locals": set(), "captures": [], "capture_map": {},
+               "scope_depth": len(self.scopes),
+               "depth": len(self.closure_stack)}
+        self.scopes.append({})
+        self.binding_kinds.append({})
+        saved_env, saved_ctx = self.env_stack, self.ctx
+        saved_arm, saved_self = self.arm_tail, self.self_info
+        saved_scrut = self.match_scrut
+        self.env_stack = [{}]
+        self.ctx, self.arm_tail, self.self_info = [], None, None
+        self.match_scrut = None
+        self.closure_stack.append(ctx)
+        params, prologue, sig = [], [], []
+        try:
+            for p, pmut, kind in params_src:
+                sig.append(kind if kind[0] in
+                           ("struct", "payload", "closure")
+                           else ("scalar",))
+                if kind[0] == "struct":
+                    emitted = self.declare_struct(p[1], p[2], kind[1])
+                    self.env_stack[-1][p[1]] = kind[1]
+                    self.env_stack[-1][emitted] = kind[1]
+                    vals = []
+                    for f, _ in self.structs[kind[1]]:
+                        pname = f"__rt_cp_{p[1]}_{f}"
+                        params.append(f"{pname}: i64")
+                        vals.append(f"{f}: {pname}")
+                    kw = "let mut" if pmut else "let"
+                    prologue.append(
+                        f" {kw} {emitted} = {kind[1]} "
+                        f"{{ {', '.join(vals)} }}")
+                elif kind[0] == "payload":
+                    base = self.declare_payload(p[1], p[2], kind[1],
+                                                pmut)
+                    n = self.payload_slots(kind[1])
+                    kw = "let mut" if pmut else "let"
+                    for i in range(n):
+                        pname = f"__rt_cp_{p[1]}_{i}"
+                        params.append(f"{pname}: i64")
+                        prologue.append(
+                            f" {kw} {base}_{i} = {pname} + 0")
+                elif kind[0] == "closure":
+                    raise Rt2Sa3Error("ClosureParamUnsupported",
+                                      p[2], "closure param of closure")
+                elif kind[0] in ("tuple", "array"):
+                    raise Rt2Sa3Error(
+                        kind[0].capitalize() + "ParamUnsupported",
+                        p[2], p[1])
+                else:
+                    self.env_stack[-1][p[1]] = None
+                    emitted = self.declare(p[1], p[2])
+                    params.append(f"{emitted}: {kind[1]}")
+            if self.peek()[0] == "{":
+                body = self.block(1, "fn", tail_ok=True)
+            else:
+                if self.at_struct_literal() or \
+                        self.ctor_ahead() is not None:
+                    raise Rt2Sa3Error("ClosureReturnUnsupported",
+                                      line, "aggregate body value")
+                pre = []
+                e = self.expr(pre)
+                if self.ty_of(e) is not None or \
+                        self.payload_of_text(e)[0]:
+                    raise Rt2Sa3Error("ClosureReturnUnsupported",
+                                      line, e)
+                body = self.ret_lines(" ", pre, e)
+        finally:
+            self.closure_stack.pop()
+            self.scopes.pop()
+            self.binding_kinds.pop()
+            self.env_stack, self.ctx = saved_env, saved_ctx
+            self.arm_tail, self.self_info = saved_arm, saved_self
+            self.match_scrut = saved_scrut
+        # snapshot captures at definition (by-copy semantics):
+        # later mutation of the captured variable is not seen
+        if snap_pre is not None:
+            snapped = []
+            for label, emitted, param in ctx["captures"]:
+                snap = self.fresh()
+                snap_pre.append(f"let {snap} = {emitted} + 0")
+                snapped.append((label, snap, param))
+            ctx["captures"] = snapped
+        cap_params = [f"{param}: i64"
+                      for _l, _e, param in ctx["captures"]]
+        self.closure_out.append(
+            f"@{mangled}({', '.join(cap_params + params)}) "
+            f"-> {ret}:")
+        self.closure_out += prologue + body
+        self.closure_out.append("")
+        return {"mangled": mangled, "sig": sig,
+                "captures": ctx["captures"], "depth": ctx["depth"]}
+
+
     def lookup_local(self, name):
         for sc in reversed(self.scopes):
             if name in sc:
@@ -482,9 +1019,74 @@ class Parser:
             if var in seen:
                 raise Rt2Sa3Error("EnumDuplicateVariant", var_line, var)
             seen.add(var)
-            if toks[i][0] in ("(", "{"):
-                raise Rt2Sa3Error("EnumPayloadUnsupported", toks[i][2],
-                                  f"{name}::{var}")
+            arity, fields = 0, None
+            if toks[i][0] == "(":
+                i += 1
+                while toks[i][0] != ")":
+                    tt = toks[i]
+                    if tt[0] in ("&", "&&"):
+                        raise Rt2Sa3Error("BorrowUnsupported", tt[2], tt[0])
+                    if tt[0] != "ID" or (tt[1] not in TYPES and
+                                         tt[1] not in self.enums and
+                                         tt[1] not in self.builtins):
+                        # payload slot is one i64 word; struct/tuple/
+                        # container payload would need nested flatten
+                        raise Rt2Sa3Error(
+                            "EnumPayloadTypeUnsupported", tt[2],
+                            f"{name}::{var} payload {tt[1]!r}")
+                    arity += 1; i += 1
+                    if toks[i][0] == "<":
+                        raise Rt2Sa3Error(
+                            "EnumPayloadTypeUnsupported", toks[i][2],
+                            f"{name}::{var} generic payload")
+                    if toks[i][0] == ",":
+                        i += 1; continue
+                    if toks[i][0] == ")":
+                        break
+                    raise Rt2Sa3Error("EnumMalformed", toks[i][2],
+                                      f"{name}::{var} payload")
+                i += 1  # )
+                if arity == 0:
+                    raise Rt2Sa3Error("EnumPayloadUnsupported", var_line,
+                                      f"{name}::{var}() empty payload")
+            elif toks[i][0] == "{":
+                i += 1
+                fields = []
+                while toks[i][0] != "}":
+                    ft = toks[i]
+                    if ft[0] != "ID":
+                        raise Rt2Sa3Error("EnumMalformed", ft[2],
+                                          f"{name}::{var} field")
+                    fname = ft[1]; i += 1
+                    if fname in fields:
+                        raise Rt2Sa3Error("EnumDuplicateField", ft[2],
+                                          fname)
+                    if toks[i][0] != ":":
+                        raise Rt2Sa3Error("EnumMalformed", toks[i][2],
+                                          f"{name}::{var}.{fname}")
+                    i += 1
+                    tt = toks[i]
+                    if tt[0] != "ID" or (tt[1] not in TYPES and
+                                         tt[1] not in self.enums):
+                        raise Rt2Sa3Error(
+                            "EnumPayloadTypeUnsupported", tt[2],
+                            f"{name}::{var}.{fname} {tt[1]!r}")
+                    fields.append(fname); i += 1
+                    if toks[i][0] == ",":
+                        i += 1; continue
+                    if toks[i][0] == "}":
+                        break
+                    raise Rt2Sa3Error("EnumMalformed", toks[i][2],
+                                      f"{name}::{var} fields")
+                i += 1  # }
+                arity = len(fields)
+                if arity == 0:
+                    raise Rt2Sa3Error("EnumPayloadUnsupported", var_line,
+                                      f"{name}::{var} empty fields")
+            if toks[i][0] == "=" and arity:
+                raise Rt2Sa3Error("EnumDiscriminantUnsupported",
+                                  toks[i][2],
+                                  f"{name}::{var} payload discriminant")
             if toks[i][0] == "=":
                 i += 1
                 sign = -1 if toks[i][0] == "-" else 1
@@ -501,7 +1103,7 @@ class Parser:
             if not I64_MIN <= nxt <= I64_MAX:
                 raise Rt2Sa3Error("EnumDiscriminantOutOfRange",
                                   var_line, f"{name}::{var} = {nxt}")
-            variants.append((var, nxt))
+            variants.append((var, nxt, arity, fields))
             nxt += 1
             if toks[i][0] == ",":
                 i += 1; continue
@@ -537,9 +1139,13 @@ class Parser:
         for name, variants, line in decls:
             if name in self.enums:
                 raise Rt2Sa3Error("EnumRedefinition", line, name)
-            self.enums[name] = dict(variants)
+            self.enums[name] = {v: val for v, val, _, _ in variants}
+            self.enum_payloads[name] = {
+                v: (ar, fl) for v, _, ar, fl in variants}
+            if any(ar for _, _, ar, _ in variants):
+                self.payload_enums.add(name)
             self.enum_order.append(name)
-            for var, val in variants:
+            for var, val, _ar, _fl in variants:
                 if var in enum_names:
                     raise Rt2Sa3Error("EnumVariantCollidesEnum", line, var)
                 if var in ("RESULT_OK", "RESULT_ERR"):
@@ -888,6 +1494,9 @@ class Parser:
             rhs = self.expr(pre, prec[op] + 1, stop_range=stop_range)
             if self.ty_of(lhs) is not None or self.ty_of(rhs) is not None:
                 raise Rt2Sa3Error("StructValueInExprUnsupported", t[2], op)
+            if self.payload_of_text(lhs)[0] or \
+                    self.payload_of_text(rhs)[0]:
+                raise Rt2Sa3Error("PayloadValueUnsupported", t[2], op)
             lhs = f"{lhs} {op} {rhs}" if min_prec == 0 else \
                   f"({lhs} {op} {rhs})"
 
@@ -933,13 +1542,17 @@ class Parser:
             v = self.unary(pre)
             if self.ty_of(v) is not None:
                 raise Rt2Sa3Error("StructValueInExprUnsupported", t[2], t[0])
+            if self.payload_of_text(v)[0]:
+                raise Rt2Sa3Error("PayloadValueUnsupported", t[2], t[0])
             return f"(0 - {v})" if t[0] == "-" else f"({v} == 0)"
         if t[0] in ("&", "&&"):
             raise Rt2Sa3Error("BorrowUnsupported", t[2], t[0])
         if t[0] == "*":
             raise Rt2Sa3Error("DerefUnsupported", t[2])
-        if t[0] == "|":
-            raise Rt2Sa3Error("ClosureUnsupported", t[2])
+        if t[0] in ("|", "||"):
+            raise Rt2Sa3Error("ClosureUnsupported", t[2],
+                              "closure only as let binding or "
+                              "closure-param argument")
         return self.atom(pre)
 
     def atom(self, pre):
@@ -1045,9 +1658,10 @@ class Parser:
         return text
 
     def method_call(self, pre, recv_core, f):
-        """recv.method(args) for an impl method on a struct var.
-        Self fields pass by value (read copy; &mut self rejected
-        at the impl, so no write-back is owed)."""
+        """recv.method(args): impl method on a struct var (self
+        fields by value), or Option/Result/payload tag methods."""
+        if recv_core in self.payloads:
+            return self.payload_method(pre, recv_core, f)
         ty = self.ty_of(recv_core)
         if ty is None or (ty, f[1]) not in self.methods:
             raise Rt2Sa3Error("MethodUnsupported", f[2], f[1])
@@ -1056,35 +1670,64 @@ class Parser:
             raise Rt2Sa3Error("MethodUnsupported", f[2],
                               f[1] + " is an associated fn; call "
                               f"{ty}::{f[1]}(...)")
-        self.expect("(")
-        args = []
-        if self.peek()[0] != ")":
-            while True:
-                args.append(self.expr(pre))
-                if not self.accept(","): break
-        self.expect(")")
-        if len(args) != info["arity"]:
-            raise Rt2Sa3Error("CallArity", f[2],
-                              f"{ty}::{f[1]} wants {info['arity']}")
         hoisted = []
         for field, _ in self.structs[ty]:
             tmp = self.fresh()
             pre.append(f"let {tmp} = {recv_core}.{field}")
             hoisted.append(tmp)
-        for a in args:
-            if self.ty_of(a) is not None:
-                raise Rt2Sa3Error("StructArgUnsupported", f[2], f[1])
-            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|\d+", a) \
-                    and a not in self.variant_of:
-                hoisted.append(a)
-            else:
-                at = self.fresh()
-                pre.append(f"let {at} = {a}")
-                hoisted.append(at)
+        sig = info.get("sig") or [("scalar",)] * info["arity"]
+        args, closures = self.call_args(pre, sig, f[2],
+                                        f"{ty}::{f[1]}")
+        if closures:
+            raise Rt2Sa3Error("ClosureParamUnsupported", f[2],
+                              "closure param of impl method")
+        hoisted += args
         tmp = self.fresh()
         pre.append(f"let {tmp} = call @{info['mangled']}"
                    f"({', '.join(hoisted)})")
         return tmp
+
+    def payload_method(self, pre, base, f):
+        """o.is_some()/is_none()/is_ok()/is_err()/unwrap()/
+        unwrap_or(d) on a flattened payload binding. unwrap on
+        the wrong tag traps (div-by-zero), never a silent 0."""
+        ename, _n = self.payloads[base]
+        meth = f[1]
+        tag_of = {}
+        for var in self.payload_variants(ename):
+            tag_of[var] = self.variant_info(ename, var)[0]
+        if meth in ("is_some", "is_none", "is_ok", "is_err"):
+            want = {"is_some": "Some", "is_none": "None",
+                    "is_ok": "Ok", "is_err": "Err"}[meth]
+            if want not in tag_of:
+                raise Rt2Sa3Error("MethodUnsupported", f[2],
+                                  f"{ename}.{meth}")
+            self.expect("("); self.expect(")")
+            return f"({base}_0 == {tag_of[want]})"
+        if meth in ("unwrap", "unwrap_or"):
+            want = "Some" if ename == "Option" else \
+                "Ok" if ename == "Result" else None
+            if want is None:
+                raise Rt2Sa3Error("MethodUnsupported", f[2],
+                                  f"{ename}.{meth}")
+            self.expect("(")
+            if meth == "unwrap":
+                self.expect(")")
+                trap = self.fresh()
+                pre.append(f"if {base}_0 != {tag_of[want]} {{")
+                pre.append(f" let {trap} = 1 / 0")
+                pre.append("}")
+                return f"({base}_1 + 0)"
+            d = self.expr(pre)
+            self.expect(")")
+            res = self.fresh()
+            pre.append(f"let mut {res} = {base}_1 + 0")
+            pre.append(f"if {base}_0 != {tag_of[want]} {{")
+            pre.append(f" {res} = ({d}) + 0")
+            pre.append("}")
+            return f"({res} + 0)"
+        raise Rt2Sa3Error("MethodUnsupported", f[2],
+                          f"{ename}.{meth}")
 
     def generic_call(self, pre, name_tok, turbofish):
         """Call a generic scalar fn: one monomorphised instance
@@ -1110,28 +1753,13 @@ class Parser:
                 raise Rt2Sa3Error("GenericArity", name_tok[2],
                                   f"{name} wants "
                                   f"{len(info['params'])} type args")
-        self.expect("(")
-        args = []
-        if self.peek()[0] != ")":
-            while True:
-                args.append(self.expr(pre))
-                if not self.accept(","): break
-        self.expect(")")
-        if len(args) != info["arity"]:
-            raise Rt2Sa3Error("CallArity", name_tok[2],
-                              f"{name} wants {info['arity']}")
-        hoisted = []
-        for a in args:
-            if self.ty_of(a) is not None:
-                raise Rt2Sa3Error("StructArgUnsupported",
-                                  name_tok[2], name)
-            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|\d+", a) \
-                    and a not in self.variant_of:
-                hoisted.append(a)
-            else:
-                at = self.fresh()
-                pre.append(f"let {at} = {a}")
-                hoisted.append(at)
+        sig = info.get("sig") or [("scalar",)] * info["arity"]
+        hoisted, closures = self.call_args(pre, sig, name_tok[2],
+                                           name)
+        if closures:
+            raise Rt2Sa3Error("ClosureParamUnsupported",
+                              name_tok[2],
+                              "closure param of generic fn")
         tmp = self.fresh()
         pre.append(f"let {tmp} = call @{info['mangled']}"
                    f"({', '.join(hoisted)})")
@@ -1146,18 +1774,11 @@ class Parser:
             raise Rt2Sa3Error("MethodUnsupported", m[2],
                               f"{sname}::{m[1]}")
         info = self.methods[(sname, m[1])]
-        self.expect("(")
-        args = []
-        if self.peek()[0] != ")":
-            while True:
-                args.append(self.expr(pre))
-                if not self.accept(","): break
-        self.expect(")")
         hoisted = []
         if info["self_kind"] is not None:
-            if not args:
-                raise Rt2Sa3Error("CallArity", m[2], m[1])
-            recv, args = args[0].strip().strip("()"), args[1:]
+            self.expect("(")
+            recv_e = self.expr(pre)
+            recv = recv_e.strip().strip("()")
             if self.ty_of(recv) != sname:
                 raise Rt2Sa3Error("MethodReceiverUnsupported", m[2],
                                   recv)
@@ -1165,23 +1786,59 @@ class Parser:
                 tmp = self.fresh()
                 pre.append(f"let {tmp} = {recv}.{field}")
                 hoisted.append(tmp)
-        if len(args) != info["arity"]:
-            raise Rt2Sa3Error("CallArity", m[2],
-                              f"{sname}::{m[1]} wants {info['arity']}")
-        for a in args:
-            if self.ty_of(a) is not None:
-                raise Rt2Sa3Error("StructArgUnsupported", m[2], m[1])
-            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|\d+", a) \
-                    and a not in self.variant_of:
-                hoisted.append(a)
+            sig = info.get("sig") or [("scalar",)] * info["arity"]
+            if sig:
+                if not self.accept(","):
+                    raise Rt2Sa3Error("CallArity", m[2], m[1])
+                # rewind one token: call_args expects '('; fake it
+                # by parsing remaining args through a shim sig
+                args, closures = self._call_args_rest(
+                    pre, sig, m[2], f"{sname}::{m[1]}")
             else:
-                at = self.fresh()
-                pre.append(f"let {at} = {a}")
-                hoisted.append(at)
+                self.accept(",")
+                self.expect(")")
+                args, closures = [], []
+        else:
+            sig = info.get("sig") or [("scalar",)] * info["arity"]
+            args, closures = self.call_args(pre, sig, m[2],
+                                            f"{sname}::{m[1]}")
+        if closures:
+            raise Rt2Sa3Error("ClosureParamUnsupported", m[2],
+                              "closure param of impl method")
+        hoisted += args
         tmp = self.fresh()
         pre.append(f"let {tmp} = call @{info['mangled']}"
                    f"({', '.join(hoisted)})")
         return tmp
+
+    def _call_args_rest(self, pre, sig, line, fname):
+        """call_args without the opening '(' (already consumed,
+        first separator consumed too)."""
+        hoisted, closures = [], []
+        for idx, kind in enumerate(sig):
+            if idx:
+                if not self.accept(","):
+                    raise Rt2Sa3Error("CallArity", line, fname)
+            if kind[0] == "closure":
+                closures.append((idx,
+                                 self.closure_arg(line, fname, pre)))
+            elif kind[0] == "struct":
+                hoisted += self.hoist_args(
+                    pre, self.struct_arg_elems(pre, kind[1], line,
+                                               fname))
+            elif kind[0] == "payload":
+                _en, slots = self.payload_value_elems(
+                    pre, kind[1], line, fname)
+                hoisted += self.hoist_args(pre, slots)
+            else:
+                e = self.expr(pre)
+                if self.ty_of(e) is not None:
+                    raise Rt2Sa3Error("StructArgUnsupported", line,
+                                      fname)
+                hoisted += self.hoist_args(pre, [e])
+        self.accept(",")
+        self.expect(")")
+        return hoisted, closures
 
     def primary(self, pre):
         t = self.next()
@@ -1279,6 +1936,11 @@ class Parser:
                 if self.peek()[0] == "::":
                     raise Rt2Sa3Error("PathUnsupported", self.peek()[2],
                                       f"{name}::{vt[1]}::")
+                if name in self.payload_enums:
+                    raise Rt2Sa3Error(
+                        "PayloadValueUnsupported", vt[2],
+                        f"{name}::{vt[1]} only as let/assign/arg/"
+                        "match scrutinee value")
                 if self.peek()[0] == "(":
                     raise Rt2Sa3Error("EnumVariantCallUnsupported",
                                       self.peek()[2], f"{name}::{vt[1]}")
@@ -1302,40 +1964,65 @@ class Parser:
                     and self.lookup_local(name) is None:
                 return self.generic_call(pre, t, turbofish=False)
             if self.peek()[0] == "(":
+                cinfo = self.resolve_closure(name)
+                if cinfo is not None:
+                    hoisted, closures = self.call_args(
+                        pre, cinfo["sig"], t[2], name)
+                    if closures:
+                        raise Rt2Sa3Error(
+                            "ClosureParamUnsupported", t[2], name)
+                    caps = self.hoist_args(
+                        pre, self.closure_capture_args(cinfo, t[2]))
+                    tmp = self.fresh()
+                    pre.append(
+                        f"let {tmp} = call @{cinfo['mangled']}"
+                        f"({', '.join(caps + hoisted)})")
+                    return tmp
                 if self.lookup_local(name) is not None:
                     raise Rt2Sa3Error("CallShadowedByBinding", t[2], name)
                 if name not in self.fns and name in self.enums:
                     raise Rt2Sa3Error("EnumTypeAsValue", t[2], name)
                 if name not in self.fns and name in self.variant_of \
                         and self.lookup_local(name) is None:
+                    ename = self.variant_of[name][0]
+                    if self.is_payload_enum(ename):
+                        raise Rt2Sa3Error(
+                            "PayloadValueUnsupported", t[2],
+                            f"{name}(...) only as let/assign/arg/"
+                            "match scrutinee value")
                     raise Rt2Sa3Error("EnumVariantCallUnsupported",
                                       t[2], name)
-                self.next()
-                args = []
-                if self.peek()[0] != ")":
-                    while True:
-                        args.append(self.expr(pre))
-                        if not self.accept(","): break
-                self.expect(")")
                 if name not in self.fns:
+                    # still parse args so the reject is at the call
+                    self.next()
+                    if self.peek()[0] != ")":
+                        while True:
+                            self.expr(pre)
+                            if not self.accept(","): break
+                    self.expect(")")
                     raise Rt2Sa3Error("CallUndeclared", t[2], name)
-                if len(args) != self.fns[name]:
-                    raise Rt2Sa3Error("CallArity", t[2],
-                                      f"{name} wants {self.fns[name]}")
-                if any(self.ty_of(a) is not None for a in args):
-                    raise Rt2Sa3Error("StructArgUnsupported", t[2], name)
-                hoisted = []
-                for a in args:
-                    # bare variant must hoist: sa3 passes call args
-                    # verbatim, its const table does not substitute
-                    # inside `call @f(Green)`.
-                    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|\d+", a) \
-                            and a not in self.variant_of:
-                        hoisted.append(a)
-                    else:
-                        at = self.fresh()
-                        pre.append(f"let {at} = {a}")
-                        hoisted.append(at)
+                sig = self.fn_sigs.get(name) or \
+                    [("scalar",)] * self.fns[name]
+                hoisted, closures = self.call_args(pre, sig, t[2],
+                                                   name)
+                if name in self.closure_fns:
+                    if len(closures) != 1:
+                        raise Rt2Sa3Error(
+                            "ClosureParamUnsupported", t[2],
+                            f"{name}: exactly one closure param")
+                    _idx, cinfo = closures[0]
+                    mangled, _cap_params = \
+                        self.specialise_closure_fn(name, cinfo)
+                    caps = self.hoist_args(
+                        pre, self.closure_capture_args(cinfo, t[2]))
+                    tmp = self.fresh()
+                    pre.append(
+                        f"let {tmp} = call @{mangled}"
+                        f"({', '.join(hoisted + caps)})")
+                    return tmp
+                if closures:
+                    raise Rt2Sa3Error("ClosureParamUnsupported",
+                                      t[2], name)
                 tmp = self.fresh()
                 pre.append(f"let {tmp} = call @{name}({', '.join(hoisted)})")
                 return tmp
@@ -1344,7 +2031,39 @@ class Parser:
             self.check_for_scope(name, t[2])
             local = self.lookup_local(name)
             if local is not None:
+                if local in self.closure_defs:
+                    raise Rt2Sa3Error(
+                        "ClosureValueUnsupported", t[2],
+                        f"{name}: closure only callable or passed "
+                        "to a closure-param fn")
+                if local in self.payloads:
+                    if self.peek()[0] in (".", "?"):
+                        return local  # method in atom / ? in expr
+                    raise Rt2Sa3Error(
+                        "PayloadValueUnsupported", t[2],
+                        f"{name}: payload only as let/assign/arg/"
+                        "match scrutinee/method receiver")
+                if self.closure_stack and \
+                        self.scope_index(name) < \
+                        self.closure_stack[-1]["scope_depth"]:
+                    if local in self.struct_bases or \
+                            local in self.tuples or \
+                            local in self.arrays:
+                        raise Rt2Sa3Error(
+                            "ClosureCaptureUnsupported", t[2],
+                            f"{name}: aggregate capture not "
+                            "modelled")
+                    return self.capture_value(
+                        local, name, t[2],
+                        scope_idx=self.scope_index(name))
                 return local
+            if name in self.variant_of and \
+                    self.is_payload_enum(
+                        self.variant_of[name][0]):
+                raise Rt2Sa3Error(
+                    "PayloadValueUnsupported", t[2],
+                    f"{name} only as let/assign/arg/match "
+                    "scrutinee value")
             if name in self.enums:
                 raise Rt2Sa3Error("EnumTypeAsValue", t[2], name)
             # bare variant: known only; unknown names pass through
@@ -1485,6 +2204,69 @@ class Parser:
             annot = self.ty() if self.accept(":") else None
             self.expect("=")
             kw = "let mut" if mut else "let"
+            # batch4: closure literal binding
+            if self.peek()[0] in ("|", "||") or \
+                    (self.at_kw("move") and
+                     self.peek(1)[0] in ("|", "||")):
+                if annot is not None and annot[0] != "closure":
+                    raise Rt2Sa3Error("ClosureTypeMismatch", name[2],
+                                      name[1])
+                snap_lines = []
+                info = self.parse_closure_literal(snap_lines)
+                self.expect(";")
+                if annot is not None and \
+                        len(info["sig"]) != annot[1]:
+                    raise Rt2Sa3Error("ClosureArity", name[2],
+                                      name[1])
+                marker = self.fresh().replace("__rt_t", "__rt_clv")
+                if self.scopes:
+                    self.scopes[-1][name[1]] = marker
+                if self.binding_kinds:
+                    self.binding_kinds[-1][name[1]] = "plain"
+                self.env_stack[-1][name[1]] = None
+                self.closure_defs[marker] = info
+                return [pad + l for l in snap_lines]
+            if annot is not None and annot[0] == "closure":
+                raise Rt2Sa3Error("ClosureTypeMismatch", name[2],
+                                  name[1] + ": expected closure "
+                                  "literal")
+            # batch4: payload binding (ctor / unit / var copy)
+            if (annot is not None and annot[0] == "payload") or \
+                    self.ctor_ahead() is not None or \
+                    (self.peek()[0] == "ID" and
+                     self.peek(1)[0] == ";" and
+                     self.lookup_payload_var(self.peek()[1])[0]):
+                pre = []
+                want = annot[1] if annot and \
+                    annot[0] == "payload" else None
+                ename, slots = self.payload_value_elems(
+                    pre, want, name[2], name[1])
+                self.expect(";")
+                base = self.declare_payload(name[1], name[2],
+                                            ename, mut)
+                return self.agg_bind_lines(pad, kw, base, pre,
+                                           slots)
+            # batch4: struct copy let q = p;
+            if self.peek()[0] == "ID" and self.peek(1)[0] == ";" and \
+                    self.lookup_var(self.peek()[1])[1] is not None:
+                src = self.peek()
+                sname = self.lookup_var(src[1])[1]
+                if annot is not None and \
+                        annot != ("struct", sname):
+                    raise Rt2Sa3Error("StructTypeMismatch", name[2],
+                                      name[1])
+                pre = []
+                elems = self.struct_arg_elems(pre, sname, name[2],
+                                              name[1])
+                self.expect(";")
+                emitted = self.declare_struct(name[1], name[2],
+                                              sname)
+                inner = ", ".join(
+                    f"{f}: {v}" for (f, _), v in
+                    zip(self.structs[sname], elems))
+                return [pad + l for l in pre] + \
+                    [f"{pad}{kw} {emitted} = {sname} "
+                     f"{{ {inner} }}"]
             if self.peek()[0] in ("(", "[") and \
                     self.agg_literal_ahead():
                 kind = "tuple" if self.peek()[0] == "(" else "array"
@@ -1606,6 +2388,16 @@ class Parser:
                 lines, result, _ = self.loop_lines(indent, demand_value=True)
                 self.expect(";")
                 return lines + [f"{pad}return {result}"]
+            if self.peek()[0] in ("|", "||") or \
+                    (self.at_kw("move") and
+                     self.peek(1)[0] in ("|", "||")):
+                raise Rt2Sa3Error("ClosureReturnUnsupported", t[2])
+            if self.ctor_ahead() is not None or \
+                    (self.peek()[0] == "ID" and
+                     self.lookup_payload_var(self.peek()[1])[0] and
+                     self.peek(1)[0] in (";", "}")):
+                raise Rt2Sa3Error("PayloadReturnUnsupported", t[2],
+                                  self.peek()[1])
             pre = []
             e = self.expr(pre)
             self.expect(";")
@@ -1859,6 +2651,43 @@ class Parser:
             if local is None and name in self.enums:
                 raise Rt2Sa3Error("EnumTypeAssign", t[2], name)
             found, vty = self.lookup_var(name)
+            if self.closure_stack and \
+                    self.scope_index(name) >= 0 and \
+                    self.scope_index(name) < \
+                    self.closure_stack[-1]["scope_depth"]:
+                raise Rt2Sa3Error(
+                    "ClosureCaptureMutateUnsupported", t[2],
+                    f"{name}: captured by copy, no write-back")
+            if op == "=" and (self.peek()[0] in ("|", "||") or
+                              (self.at_kw("move") and
+                               self.peek(1)[0] in ("|", "||"))):
+                raise Rt2Sa3Error("ClosureAssignUnsupported", t[2],
+                                  name)
+            if op == "=" and \
+                    self.lookup_payload_var(name)[0] is not None:
+                base, ename, _n = self.lookup_payload_var(name)
+                pre = []
+                _en, slots = self.payload_value_elems(
+                    pre, ename, name_tok[2], name)
+                self.expect(";")
+                return self.agg_store_lines(pad, base, pre, slots,
+                                            name_tok[2])
+            if op == "=" and self.ctor_ahead() is not None:
+                raise Rt2Sa3Error("PayloadTypeMismatch", t[2],
+                                  f"{name} is not a payload "
+                                  "binding")
+            if op == "=" and vty is not None and \
+                    self.peek()[0] == "ID" and \
+                    self.peek(1)[0] == ";" and \
+                    self.lookup_var(self.peek()[1])[1] is not None:
+                # q = p; field-wise stores (by-value copy)
+                pre = []
+                elems = self.struct_arg_elems(pre, vty, t[2], name)
+                self.expect(";")
+                given = {f: v for (f, _), v in
+                         zip(self.structs[vty], elems)}
+                return self.struct_field_stores(
+                    pad, pre, local or name, vty, given)
             if op == "=" and self.at_kw("loop"):
                 if vty is not None:
                     raise Rt2Sa3Error("StructTypeMismatch", t[2], name)
@@ -2356,6 +3185,97 @@ class Parser:
             raise Rt2Sa3Error("MatchRangeUnsupported", t[2], t[0])
 
     def pattern_atom(self):
+        self._pat_binds = []
+        pat = self._pattern_atom()
+        return pat + (list(self._pat_binds),)
+
+    def _payload_pat_binds(self, ename, var, line):
+        """Parse `(pats)` / `{fields}` after a payload variant
+        pattern; fill self._pat_binds [(name, mut, slot_index)]."""
+        tag, arity, fields = self.variant_info(ename, var)
+        scrut = self.match_scrut
+        if scrut is None or scrut[0] != "payload":
+            raise Rt2Sa3Error("MatchPayloadUnsupported", line,
+                              f"{var}(...) on non-payload "
+                              "scrutinee")
+        if scrut[1] != ename:
+            raise Rt2Sa3Error("MatchPayloadTypeMismatch", line,
+                              f"{ename}::{var} vs {scrut[1]}")
+        binds = []
+        if fields is not None:
+            if self.peek()[0] != "{":
+                raise Rt2Sa3Error("MatchPayloadUnsupported", line,
+                                  f"{ename}::{var} needs {{..}}")
+            self.next()
+            seen = set()
+            while self.peek()[0] != "}":
+                if self.peek()[0] == "..":
+                    self.next()
+                    if not self.accept(","): break
+                    continue
+                f = self.expect("ID")
+                if f[1] not in fields:
+                    raise Rt2Sa3Error("StructUnknownField", f[2],
+                                      f"{ename}::{var}.{f[1]}")
+                if f[1] in seen:
+                    raise Rt2Sa3Error("MatchDuplicateField", f[2],
+                                      f[1])
+                seen.add(f[1])
+                bname, bmut = f[1], False
+                if self.accept(":"):
+                    bmut = bool(self.accept("ID", "mut"))
+                    bt = self.expect("ID")
+                    bname = bt[1]
+                    if bname != "_":
+                        self._check_bind_name(bt)
+                if bname != "_":
+                    binds.append((bname, bmut,
+                                  1 + fields.index(f[1])))
+                if not self.accept(","): break
+            self.expect("}")
+        elif arity:
+            if self.peek()[0] != "(":
+                raise Rt2Sa3Error("MatchPayloadUnsupported", line,
+                                  f"{ename}::{var} needs (...)")
+            self.next()
+            idx = 0
+            if self.peek()[0] != ")":
+                while True:
+                    bmut = bool(self.accept("ID", "mut"))
+                    bt = self.peek()
+                    if bt[0] != "ID":
+                        raise Rt2Sa3Error(
+                            "MatchPayloadLiteralUnsupported",
+                            bt[2], f"{ename}::{var} payload "
+                            "pattern must bind a name or _")
+                    self.next()
+                    if bt[1] in ("ref", "self", "Self"):
+                        raise Rt2Sa3Error(
+                            "MatchRefPatternUnsupported", bt[2],
+                            bt[1])
+                    if self.peek()[0] in ("(", "{", "@"):
+                        raise Rt2Sa3Error(
+                            "MatchPayloadNestedUnsupported",
+                            bt[2], bt[1])
+                    if bt[1] != "_":
+                        self._check_bind_name(bt)
+                        binds.append((bt[1], bmut, 1 + idx))
+                    idx += 1
+                    if not self.accept(","): break
+                    if self.peek()[0] == ")": break
+            self.expect(")")
+            if idx != arity:
+                raise Rt2Sa3Error("EnumPayloadArity", line,
+                                  f"{ename}::{var} wants {arity} "
+                                  f"payload patterns, got {idx}")
+        else:
+            if self.peek()[0] in ("(", "{"):
+                raise Rt2Sa3Error("MatchPayloadUnsupported", line,
+                                  f"{ename}::{var} is unit")
+        self._pat_binds = binds
+        return tag
+
+    def _pattern_atom(self):
         """Return (kind, label, key, bind_name, bind_mut, is_bool).
         kind: 'case' | 'default' | 'binding'."""
         t = self.peek()
@@ -2425,6 +3345,31 @@ class Parser:
             if self.peek()[0] == "::":
                 raise Rt2Sa3Error("MatchPathUnsupported", t[2],
                                   "only Enum::Variant patterns")
+            if name in self.builtins:
+                if self.variant_info(name, v[1]) is None:
+                    raise Rt2Sa3Error("EnumVariantUnknown", v[2],
+                                      f"{name}::{v[1]}")
+                tag = self._payload_pat_binds(name, v[1], t[2])
+                if self.peek()[0] == "@":
+                    raise Rt2Sa3Error("MatchAtPatternUnsupported",
+                                      t[2], "@")
+                self._pat_range_check()
+                return ("case", str(tag), ("int", tag), None,
+                        False, False)
+            if name not in self.enums:
+                raise Rt2Sa3Error("EnumUnknown", t[2], name + "::")
+            if v[1] not in self.enums[name]:
+                raise Rt2Sa3Error("EnumVariantUnknown", v[2],
+                                  f"{name}::{v[1]}")
+            if name in self.payload_enums:
+                tag = self._payload_pat_binds(name, v[1], t[2])
+                if self.peek()[0] == "@":
+                    raise Rt2Sa3Error("MatchAtPatternUnsupported",
+                                      t[2], "@")
+                self._pat_range_check()
+                label = f"{name}.{v[1]}"
+                return ("case", label, ("int", tag), None,
+                        False, False)
             if self.peek()[0] == "(":
                 raise Rt2Sa3Error("MatchPayloadUnsupported", t[2],
                                   f"{name}::{v[1]}(...)")
@@ -2434,14 +3379,21 @@ class Parser:
             if self.peek()[0] == "@":
                 raise Rt2Sa3Error("MatchAtPatternUnsupported", t[2], "@")
             self._pat_range_check()
-            if name not in self.enums:
-                raise Rt2Sa3Error("EnumUnknown", t[2], name + "::")
-            if v[1] not in self.enums[name]:
-                raise Rt2Sa3Error("EnumVariantUnknown", v[2],
-                                  f"{name}::{v[1]}")
             label = f"{name}.{v[1]}"  # sa3 enum-qualified case form
             return ("case", label,
                     ("int", self.enums[name][v[1]]), None, False, False)
+        if name in self.variant_of and \
+                self.lookup_local(name) is None and \
+                self.is_payload_enum(self.variant_of[name][0]):
+            ename = self.variant_of[name][0]
+            tag = self._payload_pat_binds(ename, name, t[2])
+            if self.peek()[0] == "@":
+                raise Rt2Sa3Error("MatchAtPatternUnsupported",
+                                  t[2], "@")
+            self._pat_range_check()
+            label = name if ename in self.enums else str(tag)
+            return ("case", label, ("int", tag), None, False,
+                    False)
         if self.peek()[0] == "(":
             raise Rt2Sa3Error("MatchPayloadUnsupported", t[2], name + "(...)")
         if self.peek()[0] == "{":
@@ -2477,6 +3429,10 @@ class Parser:
         while self.accept("|"):
             pats.append(self.pattern_atom())
         if len(pats) > 1:
+            if any(p[6] for p in pats):
+                raise Rt2Sa3Error("MatchOrBindingUnsupported", arm_line,
+                                  "payload binding inside "
+                                  "or-pattern")
             if any(p[0] == "binding" for p in pats):
                 raise Rt2Sa3Error("MatchOrBindingUnsupported", arm_line,
                                   "binding inside or-pattern")
@@ -2500,11 +3456,21 @@ class Parser:
             self.scopes.pop()
 
     def _arm_body_inner(self, indent, result, bind, scrut, pad, lines):
-        if bind is not None:
-            kw = "let mut" if bind[4] else "let"
-            emitted = self.declare(bind[3], 0)
-            self.env_stack[-1][bind[3]] = None
-            lines.append(f"{pad}{kw} {emitted} = ({scrut}) + 0")
+        for entry in (bind or []):
+            if entry[0] == "__payload_copy":
+                _k, bname, bmut, ename, sbase = entry
+                kw = "let mut" if bmut else "let"
+                base = self.declare_payload(bname, 0, ename, bmut)
+                for i in range(self.payload_slots(ename)):
+                    lines.append(
+                        f"{pad}{kw} {base}_{i} = {sbase}_{i} + 0")
+            else:
+                bname, bmut, expr_text = entry
+                kw = "let mut" if bmut else "let"
+                emitted = self.declare(bname, 0)
+                self.env_stack[-1][bname] = None
+                lines.append(
+                    f"{pad}{kw} {emitted} = ({expr_text}) + 0")
         lo = self.tmp
         has_value = terminates = False
         pending = []
@@ -2612,14 +3578,34 @@ class Parser:
         assert kw[1] == "match"
         self.match_count += 1
         pre = []
-        e = self.expr(pre)
-        if self.ty_of(e) is not None:
-            raise Rt2Sa3Error("MatchStructScrutineeUnsupported", kw[2], e)
-        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|\d+", e):
-            scrut, scrut_lines = e, pre
+        saved_scrut = self.match_scrut
+        scrut_base = scrut_ename = None
+        if self.ctor_ahead() is not None or \
+                (self.peek()[0] == "ID" and
+                 self.lookup_payload_var(self.peek()[1])[0] and
+                 self.peek(1)[0] == "{"):
+            scrut_ename, slots = self.payload_value_elems(
+                pre, None, kw[2], "match scrutinee")
+            scrut_base = self.fresh().replace("__rt_t", "__rt_u")
+            self.payloads[scrut_base] = (
+                scrut_ename, self.payload_slots(scrut_ename))
+            scrut_lines = pre + [
+                f"let mut {scrut_base}_{i} = ({v}) + 0"
+                for i, v in enumerate(slots)]
+            scrut = f"{scrut_base}_0"
+            self.match_scrut = ("payload", scrut_ename,
+                                scrut_base)
         else:
-            scrut = self.fresh()
-            scrut_lines = pre + [f"let {scrut} = {e}"]
+            e = self.expr(pre)
+            if self.ty_of(e) is not None:
+                raise Rt2Sa3Error("MatchStructScrutineeUnsupported",
+                                  kw[2], e)
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|\d+", e):
+                scrut, scrut_lines = e, pre
+            else:
+                scrut = self.fresh()
+                scrut_lines = pre + [f"let {scrut} = {e}"]
+            self.match_scrut = ("scalar", None, scrut)
         self.expect("{")
         result = self.fresh()
         flag = self.fresh_flag() \
@@ -2637,8 +3623,17 @@ class Parser:
                     raise Rt2Sa3Error("MatchGuardUnsupported",
                                       self.peek()[2], "match guard")
                 self.expect("=>")
-                bind = pats[0] if len(pats) == 1 and \
-                    pats[0][0] == "binding" else None
+                bind = []
+                if len(pats) == 1 and pats[0][6]:
+                    bind = [(bn, bm, f"{scrut_base}_{slot}")
+                            for bn, bm, slot in pats[0][6]]
+                elif len(pats) == 1 and pats[0][0] == "binding":
+                    if scrut_ename is not None:
+                        bind = [("__payload_copy", pats[0][3],
+                                 pats[0][4], scrut_ename,
+                                 scrut_base)]
+                    else:
+                        bind = [(pats[0][3], pats[0][4], scrut)]
                 body, has_value, terminates, lo, hi, pending = \
                     self.arm_body(indent, result, bind, scrut)
                 arms.append({"pats": pats, "lines": body,
@@ -2648,6 +3643,7 @@ class Parser:
                              "line": arm_line, "lo": lo, "hi": hi})
         finally:
             self.ctx.pop()
+            self.match_scrut = saved_scrut
         self.expect("}")
         if not arms:
             raise Rt2Sa3Error("MatchEmptyUnsupported", kw[2])
@@ -2680,8 +3676,16 @@ class Parser:
                     en = self.variant_of[p[1]][0]
                     enum_cover.setdefault(en, set()).add(p[1])
         enum_exhaustive = any(
-            en in self.enums and vs == set(self.enums[en])
-            for en, vs in enum_cover.items())
+            vs == self.payload_variants(en)
+            for en, vs in enum_cover.items()
+            if en in self.enums or en in self.builtins)
+        if scrut_ename is not None:
+            covered_tags = {p[2][1] for a in arms for p in a["pats"]
+                            if p[0] == "case" and p[2][0] == "int"}
+            all_tags = {self.variant_info(scrut_ename, v)[0]
+                        for v in self.payload_variants(scrut_ename)}
+            if covered_tags >= all_tags:
+                enum_exhaustive = True
         if not catch_all and bool_vals != {0, 1} and \
                 not enum_exhaustive:
             raise Rt2Sa3Error(
@@ -2813,6 +3817,8 @@ class Parser:
                 target = self.aliases[target]
             if target in TYPES:
                 return "scalar", TYPES[target]
+            if target in self.payload_enums:
+                return "payload", target
             if target in self.enums:
                 return "enum", target
             if target in self.structs:
@@ -2820,11 +3826,39 @@ class Parser:
             raise Rt2Sa3Error("TypeAliasUnsupported", t[2], t[1])
         if t[0] in ("&", "&&"):
             raise Rt2Sa3Error("BorrowUnsupported", t[2], t[0])
+        if t[0] == "ID" and t[1] in self.builtins:
+            # Option<T> / Result<T, E>, scalar slots only
+            want = 1 if t[1] == "Option" else 2
+            if self.peek()[0] != "<":
+                raise Rt2Sa3Error("GenericUnsupported", t[2],
+                                  t[1] + " needs <...>")
+            self.next()
+            n = 0
+            while True:
+                k, _ = self.ty()
+                if k not in ("scalar", "enum"):
+                    raise Rt2Sa3Error("EnumPayloadTypeUnsupported",
+                                      t[2], f"{t[1]}<{k}>")
+                n += 1
+                if not self.accept(","): break
+            # nested >> lexes as one token; only one level is
+            # consumed here, so a >> here means the caller is
+            # inside another generic -- not this subset
+            if self.peek()[0] == ">>":
+                raise Rt2Sa3Error("GenericUnsupported", t[2],
+                                  t[1] + " nested >>")
+            self.expect(">")
+            if n != want:
+                raise Rt2Sa3Error("GenericArity", t[2],
+                                  f"{t[1]} wants {want} type args")
+            return "payload", t[1]
         if t[0] == "ID" and t[1] in self.enums:
             if self.peek()[0] == "<":
                 raise Rt2Sa3Error("GenericUnsupported", t[2], t[1])
             if self.peek()[0] == "::":
                 raise Rt2Sa3Error("PathUnsupported", t[2], t[1] + "::")
+            if t[1] in self.payload_enums:
+                return "payload", t[1]
             return "enum", t[1]
         if t[0] == "ID" and t[1] in TYPES:
             if self.peek()[0] == "<":
@@ -2836,6 +3870,55 @@ class Parser:
             if self.peek()[0] == "::":
                 raise Rt2Sa3Error("PathUnsupported", t[2], t[1] + "::")
             return "struct", t[1]
+        if t[0] == "ID" and t[1] == "fn" and self.peek()[0] == "(":
+            # fn(i64, ...) -> i64 closure parameter type
+            self.next()
+            n = 0
+            if self.peek()[0] != ")":
+                while True:
+                    k, _ = self.ty()
+                    if k not in ("scalar", "enum"):
+                        raise Rt2Sa3Error("ClosureParamUnsupported",
+                                          t[2], k)
+                    n += 1
+                    if not self.accept(","): break
+                    if self.peek()[0] == ")": break
+            self.expect(")")
+            if self.accept("->"):
+                k, _ = self.ty()
+                if k not in ("scalar", "enum"):
+                    raise Rt2Sa3Error("ClosureReturnUnsupported",
+                                      t[2], k)
+            return "closure", n
+        if t[0] == "ID" and t[1] == "impl" and \
+                self.peek()[0] == "ID" and \
+                self.peek()[1] in ("Fn", "FnMut", "FnOnce"):
+            self.next()  # Fn
+            if self.peek()[0] == "(":
+                self.next()
+                n = 0
+                if self.peek()[0] != ")":
+                    while True:
+                        k, _ = self.ty()
+                        if k not in ("scalar", "enum"):
+                            raise Rt2Sa3Error(
+                                "ClosureParamUnsupported", t[2], k)
+                        n += 1
+                        if not self.accept(","): break
+                        if self.peek()[0] == ")": break
+                self.expect(")")
+                if self.accept("->"):
+                    k, _ = self.ty()
+                    if k not in ("scalar", "enum"):
+                        raise Rt2Sa3Error(
+                            "ClosureReturnUnsupported", t[2], k)
+                return "closure", n
+            if self.peek()[0] == "<":
+                raise Rt2Sa3Error("ClosureParamUnsupported", t[2],
+                                  "impl Fn<...> parenthesised form "
+                                  "only")
+            raise Rt2Sa3Error("ImplTraitUnsupported", t[2],
+                              "impl Trait")
         if t[0] == "ID":
             if t[1] == "impl":
                 raise Rt2Sa3Error("ImplTraitUnsupported", t[2], "impl Trait")
@@ -3001,7 +4084,8 @@ class Parser:
                     k += 1; mangled = f"__rt_mono_{name}_{k}"
                 self.generic_fns[name] = {
                     "params": params, "index": i, "arity": arity,
-                    "mangled": mangled}
+                    "mangled": mangled,
+                    "sig": self.param_kinds_at(j + 1)}
                 i = j
             elif depth == 0 and t[0] == "ID" and t[1] == "impl" and \
                     toks[i+1][0] == "ID" and toks[i+2][0] == "{":
@@ -3035,16 +4119,106 @@ class Parser:
                             mangled = f"__rt_impl_{sname}_{mname}_{k}"
                         self.methods[(sname, mname)] = {
                             "mangled": mangled, "arity": arity,
-                            "self_kind": self_kind}
+                            "self_kind": self_kind,
+                            "sig": self.param_kinds_at(j + 2)}
                         j = close
                     j += 1
                 i = j - 1
             i += 1
 
+    def param_kinds_at(self, open_idx):
+        """Classify fn params at token '(' index for call-site
+        expansion: [(kind, ...)] skipping a self receiver.
+        Classification only; fn_item's ty() is the loud checker."""
+        toks = self.toks
+        # split top-level commas inside the parens
+        parts, depth, start, j = [], 0, open_idx + 1, open_idx
+        while j < len(toks):
+            k = toks[j][0]
+            if k in ("(", "[", "<"):
+                depth += 1
+            elif k in (")", "]", ">"):
+                depth -= 1
+                if depth == 0:
+                    if start < j:
+                        parts.append((start, j))
+                    break
+            elif k == ">>":
+                depth -= 2
+            elif k == "<<" :
+                depth += 2
+            elif k == "," and depth == 1:
+                parts.append((start, j)); start = j + 1
+            j += 1
+        kinds = []
+        for a, b in parts:
+            seg = toks[a:b]
+            ids = [x[1] for x in seg if x[0] == "ID"]
+            if "self" in ids and not any(x[0] == ":" for x in seg):
+                continue  # receiver, expanded by method lowering
+            colon = next((i for i, x in enumerate(seg)
+                          if x[0] == ":"), None)
+            if colon is None:
+                kinds.append(("scalar",)); continue
+            tyseg = seg[colon + 1:]
+            head = next((x[1] for x in tyseg if x[0] == "ID"), None)
+            # alias resolve
+            seen = set()
+            while head in self.aliases and head not in seen:
+                seen.add(head); head = self.aliases[head]
+            if head in self.structs:
+                kinds.append(("struct", head))
+            elif head in self.payload_enums or head in self.builtins:
+                kinds.append(("payload", head))
+            elif head == "fn" or (head == "impl" and len(ids) > 1
+                                  and any(x in ("Fn", "FnMut",
+                                                "FnOnce")
+                                          for x in ids)):
+                # arity = commas at depth1 inside fn(...)
+                ar, d, seen_paren = 0, 0, False
+                for x in tyseg:
+                    if x[0] == "(":
+                        d += 1; seen_paren = True
+                    elif x[0] == ")":
+                        d -= 1
+                        if d == 0: break
+                    elif x[0] == "," and d == 1:
+                        ar += 1
+                inner = [x for x in tyseg if x[0] not in ("(", ")")]
+                kinds.append(("closure",
+                              ar + 1 if seen_paren and
+                              any(x[0] == "ID" for x in tyseg[1:])
+                              and not (len(tyseg) >= 2 and
+                                       tyseg[1][0] == "(" and
+                                       tyseg[2][0] == ")") else 0))
+            elif tyseg and tyseg[0][0] == "(":
+                kinds.append(("tuple", 0))
+            elif tyseg and tyseg[0][0] == "[":
+                kinds.append(("array", 0))
+            else:
+                kinds.append(("scalar",))
+        return kinds
+
+    def register_builtins(self):
+        # Option/Result prelude, unless the file shadows a variant
+        # name or the type name with its own enum (then that
+        # builtin stays off and its surface rejects as before).
+        for ename, variants in (
+                ("Option", {"None": (0, 0), "Some": (1, 1)}),
+                ("Result", {"Ok": (0, 1), "Err": (1, 1)})):
+            if ename in self.enums or ename in self.structs:
+                continue
+            if any(v in self.variant_of for v in variants):
+                continue
+            self.builtins[ename] = variants
+            for v, (tag, _ar) in variants.items():
+                self.variant_of[v] = (ename, tag)
+
     def program(self):
         self.prescan_enums()
         self.prescan_structs()
         self.prescan_aliases()
+        self.register_builtins()
         self.prescan_generics_impls()
         # pass 1: collect free fn signatures (arity), top level
         # only; impl methods / generic fns registered above.
@@ -3057,6 +4231,11 @@ class Parser:
                     toks[i+2][0] == "(":
                 arity, _ = self._arity_at(i + 2)
                 self.fns[toks[i+1][1]] = arity
+                sig = self.param_kinds_at(i + 2)
+                self.fn_sigs[toks[i+1][1]] = sig
+                if any(k[0] == "closure" for k in sig):
+                    self.closure_fns[toks[i+1][1]] = {
+                        "index": i, "sig": sig, "arity": arity}
         # hoist enum decls first: sa3 registers variants/types
         # sequentially, so every fn header/body must come after.
         # Values are emitted explicitly (auto-inc already computed).
@@ -3068,6 +4247,35 @@ class Parser:
             self.out.append("")
         while self.peek()[0] != "EOF":
             self.item()
+        # closure specialisations requested during item parsing
+        # append their bodies to closure_out via fn_item; drain
+        # until stable (a specialisation may request another)
+        while self.closure_out:
+            out, self.closure_out = self.closure_out, []
+            self.out += out
+        # closure-param fns never called: specialise once with a
+        # dummy closure so body rejects are loud, not skipped
+        for name, info in list(self.closure_fns.items()):
+            if not any(k[0] == name
+                       for k in self.closure_spec_done):
+                dummy = {"mangled": "__rt_cl_dummy", "sig":
+                         [("scalar",)] * max(
+                             k[1] for k in info["sig"]
+                             if k[0] == "closure"),
+                         "captures": [], "depth": 0}
+                if "__rt_cl_dummy" not in \
+                        [l.split("(")[0] for l in self.out]:
+                    ar = len(dummy["sig"])
+                    ps = ", ".join(f"__rt_d{i}: i64"
+                                   for i in range(ar))
+                    self.out.append(
+                        f"@__rt_cl_dummy({ps}) -> i64:")
+                    self.out.append(" return 0")
+                    self.out.append("")
+                self.specialise_closure_fn(name, dummy)
+        while self.closure_out:
+            out, self.closure_out = self.closure_out, []
+            self.out += out
         # monomorphised generic instances, always emitted (even
         # if uncalled) so body rejects are loud, not skipped.
         for name, info in self.generic_fns.items():
@@ -3157,6 +4365,11 @@ class Parser:
             target = ft[1]
             while target in self.aliases:
                 target = self.aliases[target]
+            if target in self.payload_enums or \
+                    target in self.builtins:
+                raise Rt2Sa3Error(
+                    "StructNestedFieldUnsupported", ft[2],
+                    f"{name[1]}.{f[1]}: {ft[1]} payload field")
             if target in TYPES or target in self.enums:
                 fields.append((f[1], "i64"))
             elif target in self.structs:
@@ -3178,7 +4391,8 @@ class Parser:
         self.decl_out.append(f"struct {name[1]} {{ {inner} }}")
 
     def fn_item(self, name_override=None, type_params=None,
-                generic_params=None, impl_struct=None):
+                generic_params=None, impl_struct=None,
+                closure_subst=None, extra_params=None):
         """Parse one fn (free / generic instance / impl method)."""
         self.skip_attrs_pub()
         self.expect("ID")  # fn (caller checked; mono reparse too)
@@ -3200,6 +4414,7 @@ class Parser:
             self.type_params = type_params
         self.expect("(")
         params, param_names = [], []
+        param_env = {}
         self.scopes.append({})
         self.binding_kinds.append({})
         self_kind, self_fields, prologue = None, {}, []
@@ -3235,7 +4450,9 @@ class Parser:
                     raise Rt2Sa3Error("BorrowUnsupported", bt[2], bt[0])
                 if bt[0] == "ID" and bt[1] == "ref":
                     raise Rt2Sa3Error("RefUnsupported", bt[2], "ref")
+                pmut = False
                 if self.at_kw("mut"):
+                    pmut = True
                     self.next()
                     bt = self.peek()
                     if bt[0] in ("&", "&&"):
@@ -3247,15 +4464,53 @@ class Parser:
                     raise Rt2Sa3Error("SelfUnsupported", p[2])
                 self.expect(":")
                 kind, pty = self.ty()
+                param_names.append(p[1])
                 if kind == "struct":
-                    raise Rt2Sa3Error("StructParamUnsupported", p[2],
-                                      f"{p[1]}: {pty}")
-                if kind in ("tuple", "array"):
+                    # by-value: field slots in, struct rebuilt in
+                    # the callee; caller mutations are not seen and
+                    # callee field writes do not write back (Rust
+                    # value semantics for this scalar-field subset)
+                    emitted = self.declare_struct(p[1], p[2], pty)
+                    param_env[p[1]] = pty
+                    param_env[emitted] = pty
+                    vals = []
+                    for f, _ in self.structs[pty]:
+                        pname = f"__rt_sp_{p[1]}_{f}"
+                        params.append(f"{pname}: i64")
+                        vals.append(f"{f}: {pname}")
+                    kw = "let mut" if pmut else "let"
+                    prologue.append(
+                        f" {kw} {emitted} = {pty} "
+                        f"{{ {', '.join(vals)} }}")
+                elif kind == "payload":
+                    base = self.declare_payload(p[1], p[2], pty, pmut)
+                    param_env[p[1]] = None
+                    kw = "let mut" if pmut else "let"
+                    for i in range(self.payload_slots(pty)):
+                        pname = f"__rt_pp_{p[1]}_{i}"
+                        params.append(f"{pname}: i64")
+                        prologue.append(
+                            f" {kw} {base}_{i} = {pname} + 0")
+                elif kind == "closure":
+                    param_env[p[1]] = None
+                    if closure_subst is None or \
+                            p[1] not in closure_subst:
+                        raise Rt2Sa3Error(
+                            "ClosureParamUnsupported", p[2],
+                            f"{p[1]}: closure param only via "
+                            "specialised call")
+                    marker = self.fresh().replace("__rt_t",
+                                                  "__rt_clv")
+                    self.scopes[-1][p[1]] = marker
+                    self.closure_defs[marker] = closure_subst[p[1]]
+                elif kind in ("tuple", "array"):
                     raise Rt2Sa3Error(
                         kind.capitalize() + "ParamUnsupported", p[2],
                         f"{p[1]}: {kind} {pty}")
-                param_names.append(p[1])
-                params.append(f"{self.declare(p[1], p[2])}: {pty}")
+                else:
+                    param_env[p[1]] = None
+                    params.append(
+                        f"{self.declare(p[1], p[2])}: {pty}")
                 if not self.accept(","): break
                 if self.peek()[0] == ")": break
         self.expect(")")
@@ -3271,6 +4526,12 @@ class Parser:
                 if kind == "struct":
                     raise Rt2Sa3Error("StructReturnUnsupported",
                                       self.peek()[2], ret)
+                if kind == "payload":
+                    raise Rt2Sa3Error("PayloadReturnUnsupported",
+                                      self.peek()[2], ret)
+                if kind == "closure":
+                    raise Rt2Sa3Error("ClosureReturnUnsupported",
+                                      self.peek()[2])
                 if kind in ("tuple", "array"):
                     raise Rt2Sa3Error(
                         kind.capitalize() + "ReturnUnsupported",
@@ -3279,7 +4540,9 @@ class Parser:
             raise Rt2Sa3Error("WhereUnsupported", self.peek()[2], name)
         if name == "main":
             ret = "i32"
-        self.env_stack = [{p: None for p in param_names}]
+        if extra_params:
+            params += [f"{ep}: i64" for ep in extra_params]
+        self.env_stack = [param_env]
         self.temp_ty = {}
         self.temp_given = {}
         self.ctx = []
@@ -3298,6 +4561,91 @@ class Parser:
         self.out.append(f"@{name}({', '.join(params)}) -> {ret}:")
         self.out += prologue + body
         self.out.append("")
+
+    def specialise_closure_fn(self, name, closure_info,
+                              extra_capture_params=None):
+        """Emit (once per closure) a copy of closure-param fn
+        `name` with the closure substituted; captures of the
+        closure become trailing params of the specialisation.
+        Returns (mangled, capture param names in order)."""
+        key = (name, closure_info["mangled"])
+        if key in self.closure_spec_done:
+            return self.closure_spec_done[key]
+        info = self.closure_fns[name]
+        mangled = f"__rt_cspec_{name}_{closure_info['mangled']}"
+        k = 1
+        while mangled in self.all_ids:
+            k += 1
+            mangled = f"__rt_cspec_{name}_{closure_info['mangled']}_{k}"
+        cap_params = []
+        subst_info = dict(closure_info)
+        new_caps = []
+        for label, _emitted, _param in closure_info["captures"]:
+            cp = f"__rt_scap_{label}"
+            j = 1
+            while cp in self.all_ids or cp in cap_params:
+                j += 1; cp = f"__rt_scap_{label}_{j}"
+            cap_params.append(cp)
+            new_caps.append((label, cp, cp))
+        subst_info["captures"] = new_caps
+        subst_info["depth"] = 0
+        # closure param name(s) from the sig position: recover
+        # names by scanning the header tokens
+        subst = {}
+        toks, i = self.toks, info["index"]
+        # fn name ( params ) -- split params like param_kinds_at
+        open_idx = i + 2
+        parts, depth, start, j = [], 0, open_idx + 1, open_idx
+        while j < len(toks):
+            kk = toks[j][0]
+            if kk in ("(", "[", "<"):
+                depth += 1
+            elif kk in (")", "]", ">"):
+                depth -= 1
+                if depth == 0:
+                    if start < j: parts.append((start, j))
+                    break
+            elif kk == ">>":
+                depth -= 2
+            elif kk == "<<":
+                depth += 2
+            elif kk == "," and depth == 1:
+                parts.append((start, j)); start = j + 1
+            j += 1
+        for (a, b), kind in zip(parts, info["sig"]):
+            if kind[0] == "closure":
+                pname = next(x[1] for x in toks[a:b]
+                             if x[0] == "ID" and x[1] != "mut")
+                subst[pname] = subst_info
+        if len(subst) > 1:
+            raise Rt2Sa3Error("ClosureParamUnsupported", toks[i][2],
+                              f"{name}: multiple closure params")
+        # isolate caller parse state; fn_item resets several
+        saved = (self.i, self.scopes, self.binding_kinds,
+                 self.env_stack, self.ctx, self.loops,
+                 self.expired_for, self.arm_tail, self.self_info,
+                 self.temp_ty, self.temp_given, self.match_scrut,
+                 self.closure_stack)
+        self.i = info["index"]
+        self.scopes, self.binding_kinds = [], []
+        self.ctx, self.loops = [], []
+        self.arm_tail, self.self_info = None, None
+        self.match_scrut = None
+        self.closure_stack = []
+        # register before parsing: recursive call with same
+        # closure resolves to this specialisation
+        self.closure_spec_done[key] = (mangled, cap_params)
+        try:
+            self.fn_item(name_override=mangled,
+                         closure_subst=subst,
+                         extra_params=cap_params)
+        finally:
+            (self.i, self.scopes, self.binding_kinds,
+             self.env_stack, self.ctx, self.loops,
+             self.expired_for, self.arm_tail, self.self_info,
+             self.temp_ty, self.temp_given, self.match_scrut,
+             self.closure_stack) = saved
+        return mangled, cap_params
 
     def item(self):
         self.skip_attrs_pub()
@@ -3404,6 +4752,24 @@ class Parser:
             self.decl_out += lines
             return
         if self.at_kw("fn"):
+            if self.peek(1)[0] == "ID" and \
+                    self.peek(1)[1] in self.closure_fns and \
+                    self.peek(2)[0] == "(":
+                # closure-param fn: specialised per closure at
+                # call sites; an uncalled one is still checked by
+                # specialising with a dummy closure at program end
+                depth = 0
+                while True:
+                    k = self.next()[0]
+                    if k == "{":
+                        depth += 1
+                    elif k == "}":
+                        depth -= 1
+                        if depth == 0: break
+                    elif k == "EOF":
+                        raise Rt2Sa3Error("UnterminatedBlock",
+                                          self.peek()[2])
+                return
             if self.peek(1)[0] == "ID" and self.peek(2)[0] == "<":
                 # generic fn: skip here, mono instance at end
                 depth = 0
