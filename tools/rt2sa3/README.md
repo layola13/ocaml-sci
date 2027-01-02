@@ -56,7 +56,7 @@ for+match break、loop+match break 值、while match 条件等）在合并
 1. 表面：pub/pub(crate)（fn/struct/字段/enum/const/type）、
    type 别名（标量/enum/struct 目标与别名链）、use 本文件已定义
    名（未知 use 响亮拒）、#[allow/inline/cold/must_use]、
-   顶层 const。derive/cfg 属性仍拒。
+   顶层 const。derive 批7 部分已吃（见下），cfg 属性仍拒。
 2. 字面量：char/byte 字面量作码点（转义/\x/\u{..}）、
    0x/0b/0o 与整数后缀（5i64/1_000u64）。生命周期仍拒。
 3. tuple 扁平：let/标注/拷贝/解构/t.0 读与写（不可变拒）；
@@ -233,8 +233,132 @@ Array 1。挑最高频可安全吃两墙：
    for_each/next/enumerate/zip/rev 等终端、裸 .iter() 值、
    无终端 map/filter、range/字符串链响亮拒 IteratorUnsupported
    （range 链 RangeUnsupported）。
-3. 嵌套容器本批不吃：Vec<Vec<i64>>/Vec<struct>/Option<Vec<i64>>/
-   Vec<Option<i64>> 响亮拒并登记 REJECTS.md。
+3. 嵌套容器本批不吃（批7 fam-nested 已吃三形，见下；
+   Vec<struct> 仍拒）。
+
+批7 fam-nested（2027-01-03，嵌套容器）：
+
+- `Vec<Vec<scalar>>` 扁平定长：外 cap8 × 内 cap8 = 73 槽
+  （外 len + 8×(内 len+8 元素)）。**cap 论证**：按既有
+  cap16×17 槽直乘是 273 槽，拷贝/参数/返回每处 273 个
+  标量槽、SA 代码量与 stack_alloc 缓冲同步膨胀；嵌套形
+  取外8×内8 把槽数压到 73（约 1/4），语义面与既有 Vec
+  一致、超 cap 响亮陷阱不静默丢，登记为原型 cap 限制。
+- `Vec<Option<scalar>>` cap16 = 33 槽（len+16×tag/val）；
+  `Option<Vec<scalar>>` = 18 槽（tag+内 Vec len/cap16 元素）。
+- 面：Vec::new/with_capacity（超嵌套 cap 陷阱）、
+  vec![vec![..]]/vec![Some(..), None]/vec![e; n]、
+  Some(vec![..])/None、let/拷贝/赋值/参数按值/返回扁平
+  （仅 plain free fn，同 Vec 口径）、push/pop/clear/len/
+  is_empty/capacity、下标读/写、v[i][j] 读/写/复合写、
+  v[i].push/pop/clear 真回写、for inner in v/&v/v.iter()、
+  for o in w、o.is_some/is_none/unwrap/unwrap_or、
+  vecvec pop→Option<Vec<..>>、match v[i]（vecopt 元素）。
+- **快照/拷贝语义明说**：下标读 v[i] 是内层 Vec/Option 的
+  扁平拷贝快照（let inner = v[i] 后改 inner 不回写源；
+  语句形 v[i]=../v[i][j] op=../v[i].push(..) 才回写）；
+  for 先整容器快照、每轮元素绑定是拷贝（for mut inner
+  改的是拷贝）；拷贝/参数/返回全槽拷贝无别名，无
+  Drop/所有权建模（同全转写器口径）。
+- 超 cap push/内层 push/长内层（>8）push、下标越界、
+  unwrap None：改动前除零陷阱，绝不静默丢弃/截断；
+  宏字面量超 cap 编译期 NestedCapExceeded。
+- 残余响亮拒：更深嵌套 Vec<Vec<Vec<..>>>、
+  Vec<Result<..>>/Result<Vec<..>>/Option<Option<..>>、
+  match/if-let 嵌套容器（含 Option<Vec<..>> Some(v) 绑定）
+  NestedMatchUnsupported、Vec<Option<..>>.pop() 值形
+  NestedPopUnsupported（语句 pop 丢弃可）、? 于
+  Option<Vec<..>>、迭代器链、字段/const/捕获/闭包参数·
+  返回/trait 签名/impl·generic·main 返回、turbofish 嵌套
+  ctor。探针 b7n-* 46 例 + 旧 b5-vec-nested-vec/b6-opt-vec/
+  b6-vec-opt/b6-vec-vec/b6-some-vec/b6-vec-vec-macro
+  6 例翻转 run。
+
+批7 fam-demos（2027-01-03，demos 第一墙续吃）：基线 demos
+OK 11，墙 Dyn 7 / Method 6 / EnumUnknown(std::) 6 /
+Attribute 5 / TraitGeneric·Float·Path 各 5。dyn 与 std::
+fs/env/thread 无诚实 lowering，保持响亮拒；吃 Method 墙 +
+Attribute 的 derive 部分：
+
+1. Method：Option/Result `.map(闭包)`（闭包只在 Some/Ok
+   跑，另一 tag 原样透传，捕获定义时快照；37 本体形）、
+   Option `.copied()/.cloned()`（标量 payload 拷贝）、
+   String `.starts_with(pat)`（扁平槽字节前缀，38）、
+   Vec `.try_reserve(n)/.try_reserve_exact(n)` → Result
+   （cap16 内 Ok(0)；超 cap/负数 Err(1)——容量失败本就是
+   该 API 契约，不静默扩容，44/84）、标量 `.clone()/.into()`
+   恒等与 `.try_into()` → Ok(值)（一字标量口径，目标宽度
+   不建模、无截断，44/84 的 `v[0].try_into().unwrap()`）。
+   `get_mut`（50/103 Option<&mut 元素/切片> 写回）仍
+   MethodUnsupported 响亮拒。
+2. Attribute derive：`#[derive(Clone/Copy/PartialEq/Eq/
+   PartialOrd/Ord)]` 仅 struct（预扫描登记，item 顺序
+   自由）：Clone 字段级拷贝临时量（用户 impl clone 优先，
+   01）、Ord 等比较按声明序字段字典序（字段 i64 类，
+   31 的 `if P{x:1}<P{x:42}` 条件内字面量比较形放行，
+   裸字面量作整个条件仍拒）。其他 derive trait
+   （Debug/Serialize…）、derive 在 fn/enum/字段上、
+   cfg/macro_use/unconfined 仍 AttributeUnsupported；
+   无 derive 的 struct 比较 DeriveCmpUnsupported。
+
+吃后 demos 整文件 transpile OK 11→17（新增 01/31/37/38/
+44/84，六文件原文真 SA check/run 均 42）；Method 残 2
+（get_mut×2）、Attribute 残 3（macro_use/unconfined/cfg）；
+bob 小文件第一墙不变（float/$ 宏在前）。
+
+批7 fam-floatmacro（2027-01-03，浮点/宏）：
+
+1. 浮点真吃（SA 有真浮点指令）：查证路径——sa3 展开器
+   `tools/sa3/sa3_expand.py` 词法对 `\d+\.\d+` 抛
+   FloatOutOfScope、OPS 全整数（sa3 探针 float 例同），但 SA
+   本体有 fadd/fsub/fmul/fdiv/fneg/fcmp_eq/ne/lt/le/gt/ge/
+   sitofp/uitofp/fptosi（SA 源码 syntax.ml Op_fadd 等 +
+   sa-baseline-ffd5d860 小探针逐指令 check/run 真验；frem/
+   fptoui/lit 后缀 f32 是假通 check 过 run 0，不用）。转写器
+   经 sa3 的 `@sa:` 原样块发浮点指令，结果 temp 登记宽度。
+   吃下：f64 字面量（1.5/1.5f64/1e3/1.5e-3/1./42f64）、
+   f64/f32 标注（let/参数/返回/方法/trait/type 别名）、
+   四则、比较（NaN != 自身真）、一元 -、复合赋值、cast
+   （int->f64 sitofp、float->int fptosi+宽度掩码、f32->f64）。
+   SA 浮点单宽度 f64（f32 参数不舍入，真验），故 f32 只吃
+   编译期舍入可精确的面：f32 字面量（先舍入再以 f64 精确
+   表示）、f32 绑定/参数/返回、f32 比较、f32->f64 cast；
+   f32 四则与 f64->f32 cast 响亮拒（Float32ArithUnsupported/
+   CastFloat32Unsupported），绝不拿 f64 近似冒充。无后缀
+   字面量 flex 推断（f32 上下文按字面量重舍入）。% 无 SA
+   指令 FloatRemUnsupported；.5 非 rt 语法
+   FloatLiteralUnsupported；f16/f128 FloatWidthUnsupported；
+   struct 浮点字段/Vec<f64>/Option<f64>/const/&f64/闭包/
+   if-match-loop 浮点值响亮拒（见 REJECTS.md 批7）。
+2. 宏：macro_rules! 简单形 token 级展开（单/多臂、
+   $x:expr/$x:ident/$x:literal/$x:ty/$x:tt、$(...)*/+/?
+   重复含嵌套与分隔符、trailing $(,)?、item 生成、
+   #[macro_use] mod 仅宏定义时解包、#[macro_export]）；
+   卫生子集：$x:expr 捕获加括号防优先级捕获、宏体引入的
+   let/const/for 绑定 alpha-rename 防捕获/碰撞，$x:expr
+   用两次即求值两次（与 Rust 文本展开一致，探针覆盖）；
+   宏体自由名仍在调用点解析（与 Rust 卫生偏差，登记）。
+   内建：assert!/debug_assert! 条件求值一次、假陷阱；
+   assert_eq!/assert_ne! 两边各一次（浮点走 fcmp）；
+   panic!/todo!/unimplemented! 响亮陷阱（除零习语 exit 228，
+   消息/格式参数不求值不打印，登记）；matches!(e, pat)
+   desugar 到 match（scrutinee 一次，Some(42) 字面量 payload
+   变换为绑定+等值）；never 返回 -> !（falloff 陷阱）；
+   块表达式 { stmts; tail }。format! 等未知宏仍
+   MacroUnsupported。
+3. 真实语料第一墙：demos 整文件 OK 11→18（新增 05_never/
+   09_panic_macro/10_macro_rules/16_float_suffix/
+   32_imported_macro/92_vec_assert_matches/
+   97_numeric_suffixes，七文件原文真 SA check/run 均 42）；
+   Float 第一墙 5→0（75 转 FloatFieldUnsupported），Macro
+   3→1（18 format!）。bob 小 .rt 11：Float 6 与 BadChar($)
+   3 两墙全消，推进到下一墙（UseUnsupported 5、
+   TraitImplUnsupported 2、CharOrLifetime/LetElsePattern/
+   Expected(#![targets])/ConstCall 各 1），OK 仍 0。
+   探针新增 b7f-* 71 例，旧 cast-float 拒绝探针翻转 run；
+   合并探针 630/630 真 SA check/run（含批1–6 回归）。
+   SA_BIN=~/workspace/goals/goal/hidden_files/
+   cold99-tonight-20261226/cold33-work/sa-baseline-ffd5d860。
 
 ## 响亮拒绝
 
@@ -265,3 +389,23 @@ sa-baseline-ffd5d860（非 BEAR sart sa-cold，全链等价未宣称，
 回归；新增 22 探针取真实语料行形状，b5-vec-elem-type
 改真实聚合元素形）。SA 口径同上 oc_main.exe，全链等价
 未宣称。
+批7 fam-demos 合并探针 583/583（真 SA check/run，含批1–6
+回归；新增 b7d-* 24 例取 demos 01/31/37/38/44/84 本体形，
+旧探针无翻转——b3-derive 的 derive(Debug) 仍拒）。
+SA_BIN=~/workspace/goals/goal/hidden_files/perf-bench-20270102/oc_main.exe
+（本地 OCaml sa，check/run；非 BEAR sart，全链等价未宣称）。
+批7 fam-nested 探针 605/605（真 SA check/run，含批1–6
+回归 559；新增 b7n-* 46 例、翻转旧嵌套拒绝 6 例为 run）。
+SA_BIN=~/workspace/goals/goal/hidden_files/perf-bench-20270102/oc_main.exe
+（本地 OCaml sa-baseline 口径现成产物），SA3_DIR 指向
+批7 tools/sa3。全链等价未宣称。
+
+批7 三族合并探针 704/704（真 SA check/run，含批1–6 回归；
+fam-demos b7d-* 24 + fam-nested b7n-* 46 + fam-floatmacro
+b7f-* 71 + 合并 b7m-* 4）。demos 整文件 OK 11→24/101，
+24 文件真 SA check 0、run 全 42（含 85_operators：合入复验
+抓到批6 既有静默错——`!1` 整数位非被误作逻辑非，已修
+整数字面量操作数走位非；`!int_var` 仍读逻辑非，登记
+REJECTS.md）。bob 小 .rt 第一墙推进到 UseUnsupported 5 等。
+SA_BIN=~/workspace/goals/goal/hidden_files/perf-bench-20270102/oc_main.exe
+（本地 OCaml sa，非 BEAR sart，全链等价未宣称）。

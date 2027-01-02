@@ -10,7 +10,7 @@
 | 借用/引用 &T、&mut、&self、ref 模式 | 安全子集已吃批6（见下）；&str 批5、&[i64] 切片批6 扁平快照拷贝例外；残余形拒 | Borrow*Unsupported（下）/ RefUnsupported / SelfUnsupported |
 | 解引用 *p、*mut/*const | *r 引用解引用已吃批6；非引用解引用/裸指针类型拒 | DerefUnsupported |
 | Drop / 所有权移动语义 | 未建模（标量/struct 栈形拷贝） | —（struct 拷贝已拒，见下） |
-| 异常 panic/? | `?` 传播已吃批5（同种 Option/Result）；panic 宏拒 | MacroUnsupported / TryUnsupported（标量返回 fn）/ TryTypeMismatch |
+| 异常 panic/? | `?` 传播已吃批5；panic!/todo!/unimplemented! 陷阱、assert 家族批7 已吃（消息不打印，见批7） | MacroUnsupported（format! 等未知宏）/ TryUnsupported / TryTypeMismatch |
 | cap 计费 | 未建模 | — |
 | defcache | 未建模 | — |
 | 泛型单态化 | 标量 fn 已吃（批3）；bound/const/泛型类型拒 | GenericBoundUnsupported / ConstGenericUnsupported / StructGenericUnsupported / EnumGenericUnsupported |
@@ -32,7 +32,7 @@
 
 - 表面：pub/pub(crate)、type 别名（标量/enum/struct）、
   use 本文件已定义名、#[allow/inline/cold/must_use/deprecated]、
-  顶层 const（derive/cfg/未知 use 仍拒）
+  顶层 const（derive 批7 部分已吃见下；cfg/未知 use 仍拒）
 - char/byte 字面量码点、0x/0b/0o/后缀整数（生命周期仍拒）
 - tuple 扁平 let/拷贝/解构/t.N 读+写（参数/返回/嵌套仍拒）
 - 定长 array 扁平 let/拷贝/解构/索引读写/.len()/for-in
@@ -166,20 +166,132 @@ OK 11，Method 升至 7（get_mut×2、iter、try_reserve_exact×2
   enumerate/zip/rev/skip/take 等、裸 iter 值、无终端 map/filter
   IteratorUnsupported；闭包非一参一标量 IteratorClosureUnsupported；
   range 链 RangeUnsupported；for 头 map/filter ForIteratorUnsupported。
-- 嵌套容器本批不吃（登记待后续批）：Vec<Vec<i64>>/Vec<Option<i64>>/
-  Vec<struct> VecElemTypeUnsupported、Option<Vec<i64>>
-  EnumPayloadTypeUnsupported、Some(vec![..])/vec![vec![..]]
-  VecValueUnsupported。理由：payload/vec 两 kind 槽形交叉
-  （tag+17 槽 / 每元素多槽）需动 agg kind 全链，本批先吃
-  切片+迭代链两组可安全落地的。
+- 嵌套容器本批不吃（批7 fam-nested 已吃三形，见下；
+  Vec<struct> 仍 VecElemTypeUnsupported）。
+
+## 批7 fam-nested 已吃（原拒，现支持）
+
+- Vec<Vec<scalar>> 外 cap8×内 cap8=73 槽（非 16×17=273，
+  嵌套 cap 故意更小并登记）、Vec<Option<scalar>> cap16=
+  33 槽、Option<Vec<scalar>> 18 槽：ctor/macro/Some/None、
+  let/拷贝/赋值/参数/返回扁平（仅 plain free fn）、push/
+  pop/clear/len/is_empty/capacity、下标读写、v[i][j] 读写、
+  v[i].push/pop/clear 回写、for 快照、unwrap/unwrap_or、
+  vecvec pop→Option<Vec<..>>、match v[i]。下标读/for/拷贝
+  均为扁平快照拷贝（改拷贝不回写，语句写形才回写）。
+  超 cap/OOB/unwrap-None 改动前除零陷阱；宏超 cap
+  NestedCapExceeded。探针 b7n-* 46 例，旧
+  b5-vec-nested-vec/b6-opt-vec/b6-vec-opt/b6-vec-vec/
+  b6-some-vec/b6-vec-vec-macro 翻转 run。
+- 残余拒：Vec<Vec<Vec<..>>>/Vec<Result<..>>/Vec<struct>/
+  Vec<String> VecElemTypeUnsupported、Result<Vec<..>>/
+  Option<Option<..>> EnumPayloadTypeUnsupported、match/
+  if-let 嵌套容器 NestedMatchUnsupported、
+  Vec<Option<..>>.pop() 值 NestedPopUnsupported（语句丢弃
+  可）、? 于 Option<Vec<..>> TryUnsupported、字段
+  VecFieldUnsupported、const NestedConstUnsupported、捕获
+  ClosureCaptureUnsupported、闭包参数 NestedParamUnsupported/
+  返回 NestedReturnUnsupported、trait 签名
+  NestedTraitUnsupported、impl/generic/main 返回
+  NestedReturnUnsupported、借用 &v BorrowPlaceUnsupported、
+  迭代器链 IteratorUnsupported、标量上下文
+  NestedValueUnsupported、类型不符 NestedTypeMismatch、
+  turbofish 嵌套 ctor NestedCtorUnsupported、contains/clone/
+  get/sort 等未列方法 MethodUnsupported。
+
+## 批7 fam-demos 已吃（demos 第一墙续，2027-01-03）
+
+基线 demos OK 11 / Dyn 7 / Method 6 / EnumUnknown(std::) 6 /
+Attribute 5 / TraitGeneric·Float·Path 各 5。吃 Method +
+Attribute-derive 两墙，OK 11→17（01/31/37/38/44/84 真 SA
+42）；dyn、std:: fs/env/thread 无诚实 lowering 不吃。
+
+- Option/Result `.map(闭包)`（Some/Ok 才跑闭包，None/Err
+  透传；闭包一标量参一标量返，否则 MethodUnsupported）、
+  Option `.copied()/.cloned()`、String `.starts_with(pat)`
+  （字节串/str 混用 StringTypeMismatch；ends_with 未吃仍
+  MethodUnsupported）、Vec `.try_reserve(_exact)(n)` →
+  Result（cap16 内 Ok(0)，超 cap/负数 Err(1)，不可变
+  ImmutableAssign，切片 SliceMethodUnsupported）、标量
+  `.clone()/.into()` 恒等、`.try_into()` → Ok(值)（一字
+  口径无宽度截断）。残余 Method 墙：`Vec.get_mut`
+  （50 元素/103 范围切片写回）MethodUnsupported；
+  and_then/map_err/unwrap_or_else/Vec.clone/get/sort 等
+  未吃仍 MethodUnsupported。
+- `#[derive(Clone/Copy/PartialEq/Eq/PartialOrd/Ord)]` 仅
+  struct：clone 字段拷贝（无 derive 时 clone 仍
+  MethodUnsupported，用户 impl 优先）、比较字典序（无
+  对应 derive 时 DeriveCmpUnsupported；PartialEq 单独
+  不给 <）。残余 Attribute 墙：derive 其他 trait
+  （Debug/Serialize/Default/Hash…）、derive 在 fn/enum/
+  字段/语句上、#[cfg]/#[macro_use]/#[unconfined] 一律
+  AttributeUnsupported（32/55/93 仍此墙）。条件内 struct
+  字面量仅比较/字段/方法操作数形放行，裸字面量整条件
+  StructLiteralInCondUnsupported。
+
+## 批7 fam-floatmacro 已吃（原拒，现支持，2027-01-03）
+
+- 浮点（SA 真指令 fadd/fsub/fmul/fdiv/fneg/fcmp_*/sitofp/
+  fptosi 经 sa3 `@sa:` 块；sa3 本身 FloatOutOfScope 不变）：
+  f64 字面量/标注/四则/比较/复合赋值/cast、f32 字面量
+  （编译期舍入）/标注/参数/返回/比较/f32->f64 cast。
+  demos OK 11→18，bob 小文件 Float 6 + BadChar($) 3 两墙消。
+- 宏：macro_rules! 单/多臂、$x:expr/ident/literal/ty/tt、
+  $(...)*/+/? 重复（含嵌套/分隔/trailing $(,)?）、item 生成、
+  #[macro_use] mod 解包；assert!/debug_assert!/assert_eq!/
+  assert_ne!（假陷阱）、panic!/todo!/unimplemented!（陷阱
+  exit 228）、matches!、never 返回 -> !、块表达式。
+  探针 b7f-* 71 例 + cast-float 翻转，合并 630/630 真 SA。
+
+批7 残余拒绝名（响亮命名，不静默近似）：
+
+- Float32ArithUnsupported f32 四则（SA 浮点 f64 宽度不舍入，
+  须显式 cast f64）；CastFloat32Unsupported f64/int->f32
+  运行时舍入；FloatWidthUnsupported f16/f128；
+  FloatLiteralUnsupported .5/畸形指数；FloatLiteralOutOfRange
+  字面量溢出（SA 无 inf 字面量）；FloatRemUnsupported %（SA
+  无 frem，真验 frem 为假通）；FloatOpUnsupported !/位运算；
+  FloatTypeMismatch 浮点与整数混算/标注/参数/返回不符；
+  FloatCondUnsupported 浮点作条件；FloatFieldUnsupported
+  struct 浮点字段（sa3 字段类型 i64 类，demo 75）；
+  FloatConstUnsupported const 浮点；BorrowFloatUnsupported
+  &f64/&mut f64 参数；FloatClosureUnsupported 闭包浮点
+  参数/返回、FloatCaptureUnsupported 浮点捕获；
+  FloatValueUnsupported if/match/loop 浮点值、容器浮点元素；
+  FloatMatchUnsupported 浮点 scrutinee；
+  FloatMainReturnUnsupported main 返回浮点。Vec<f64>/
+  Option<f64>/tuple/array 浮点元素沿用 VecElemTypeUnsupported/
+  EnumPayloadTypeUnsupported/FloatValueUnsupported。
+  语义登记：float->int cast 走 SA fptosi，不饱和（Rust 饱和，
+  超界结果与 Rust 不同）；int->f64 走 sitofp，u64 大于
+  i64::MAX 的值与全转写器一字模型一致不区分。
+- MacroNoArmMatch 无臂匹配；MacroFragmentUnsupported
+  $x:pat/stmt/block/path/vis/meta/lifetime 等未吃片段；
+  MacroPatternUnsupported/MacroDefinitionUnsupported/
+  MacroBodyUnsupported（语句体在表达式位、块表达式无尾值）；
+  MacroRepeatUnsupported 重复变量裸用/非重复量词；
+  MacroVariableUnknown $y 未绑定；MacroDollarUnsupported
+  宏外 $；MacroRedefinitionUnsupported 同名重定义；
+  MacroUseModUnsupported #[macro_use] mod 含非宏 item；
+  MacroMatchesUnsupported matches! 畸形；
+  MacroRecursionUnsupported 展开深度 >64；
+  MacroMatchUnsupported 匹配预算超限。未知宏（含 format!/
+  println!）仍 MacroUnsupported。
+  语义登记：宏体自由名在调用点解析（Rust 卫生下宏体不能
+  看见调用方局部变量，此处可捕获，偏差明说）；宏定义
+  全文件收集后展开，使用可先于定义（宽松）；panic/assert
+  消息与格式参数不求值不打印（assert 成功路径与 Rust
+  一致不求值，失败时只陷阱无消息）；debug_assert 按
+  assert 检查（保守，不静默放过假条件）。
 
 ## 残余拒绝面
 
-unsafe、mod、async、dyn、static、
-宏 MacroUnsupported、
+unsafe、mod（#[macro_use] 仅宏定义 mod 批7 解包除外）、async、dyn、static、
+未知宏 MacroUnsupported（format! 等；macro_rules/assert/panic/
+matches 批7 已吃）、
 路径 PathUnsupported（enum 限定变体除外）、方法调用、
-非数组下标 IndexUnsupported、生命周期 CharOrLifetimeUnsupported、浮点
-FloatUnsupported、属性 AttributeUnsupported、const 内调用
+非数组下标 IndexUnsupported、生命周期 CharOrLifetimeUnsupported、
+属性 AttributeUnsupported、const 内调用
 ConstCallUnsupported、未声明调用 CallUndeclared/CallArity。
 
 struct 残余：嵌套 struct 字段
@@ -202,7 +314,7 @@ for 残余：map/filter 等方法链 ForIteratorUnsupported（&v/v.iter()/
 子切片批6 已吃）、缺界范围、
 解构模式 ForPatternUnsupported、for 变量重赋
 ForVarImmutableAssign、循环后引用 ForVarOutOfScope。
-cast 残余：f32/f64 CastFloatUnsupported、指针/引用 cast。
+cast 残余：f64->f32/int->f32 CastFloat32Unsupported（SA 无运行时舍入）、f16/f128 FloatWidthUnsupported、指针/引用 cast。
 泛型残余：bound/const/泛型 struct/enum/impl（上表）；
 已知启发式误拒大写变量比较
 `a<B>(c)`（按泛型调用形拒，宁误拒不静默误读）。
@@ -225,3 +337,11 @@ cast 残余：f32/f64 CastFloatUnsupported、指针/引用 cast。
 - call 实参逐字透传，表达式实参须先 hoist 临时量。
 - `let x = <call 临时量>` 的拷贝触发 SA move 双放
   （UseAfterMove），转写器把临时量定义直接改名为 x。
+
+## 批7 合并已知限制（2027-01-03）
+
+- `!int_var` 读逻辑非：一字标量模型不跟踪 bool 类型，
+  整数字面量操作数（`!1`/`!(5)`/`!-1`）已修为位非
+  （demos 85_operators 静默错根修，探针 b7m-*）；变量
+  操作数保持逻辑非，整数变量取位非请写 `!1 & x` 形或
+  `0 - x - 1`。bool 变量 `!sc` 正确。
