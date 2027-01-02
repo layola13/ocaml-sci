@@ -604,15 +604,15 @@ pub fn ec_body_c1(name: &str, n: usize) -> Option<String> {
         sa_base::__INTERN_927 if n >= 0 =>
             "  return (uint64_t)getpid();",
         sa_base::__INTERN_330 if n >= 3 =>
-            "  return (uint64_t)(int64_t)sa_cx_global_u64_get(sa_p0, sa_p1, sa_p2);",
+            "  return (uint64_t)(sa_cx_st_global_u64_get((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2));",
         sa_base::__INTERN_550 if n >= 3 =>
-            "  return (uint64_t)(int64_t)sa_cx_global_u64_set(sa_p0, sa_p1, sa_p2, 0, 0);",
+            "  return (uint64_t)(sa_cx_st_global_u64_set((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (uint64_t)(uintptr_t)sa_p2));",
         sa_base::__INTERN_311 if n >= 4 =>
-            "  return (uint64_t)(int64_t)sa_cx_global_u64_set(sa_p0, sa_p1, sa_p2, sa_p3, 1);",
+            "  return (uint64_t)(sa_cx_st_global_u64_set_once((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (uint64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3));",
         sa_base::__INTERN_419 if n >= 4 =>
-            "  return (uint64_t)(int64_t)sa_cx_global_bytes_set(sa_p0, sa_p1, sa_p2, sa_p3);",
+            "  return (uint64_t)(sa_cx_st_global_bytes_set((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3));",
         sa_base::__INTERN_788 if n >= 5 =>
-            "  return (uint64_t)(int64_t)sa_cx_global_bytes_get(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+            "  return (uint64_t)(sa_cx_st_global_bytes_get((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3, (void *)(uintptr_t)sa_p4));",
         sa_base::__INTERN_348 if n >= 4 =>
             "  return sa_p3 <= sa_p1 && (sa_p3 == 0 || (sa_p0 && sa_p2 && memcmp(sa_p0, sa_p2, (size_t)sa_p3) == 0)) ? 1 : 0;",
         sa_base::__INTERN_439 if n >= 4 =>

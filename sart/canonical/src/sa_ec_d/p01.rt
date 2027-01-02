@@ -2819,8 +2819,9 @@ pub fn ec_to_c(ty: sa_types::PrimType, e: &str) -> String {
             format!("(void *)(uintptr_t)({})", e),
         sa_types::PrimType::F64 => format!("sa_f64({})", e),
         sa_types::PrimType::F32 => format!("sa_f32({})", e),
-        sa_types::PrimType::U64 => format!("(uint64_t)({})", e),
-        _ => format!("({})({})", ec_c_type(ty), e),
+        // diff25: OCaml reads the full u64 slot and ignores
+        // the declared integer width at extern calls.
+        _ => format!("(uint64_t)({})", e),
     }
 }
 
@@ -12423,6 +12424,87 @@ static SA_UNUSED int32_t sa_cx_st_global_u64_add(void *k, int64_t klen,
   g->v += delta;
   sa_cx_slot64(out, g->v);
   return 0;
+}
+static SA_UNUSED int32_t sa_cx_st_global_u64_set(void *k, int64_t klen,
+                                                 uint64_t v) {
+  sa_cx_st_slice key = sa_cx_st_in(k, klen);
+  sa_cx_st_global *g;
+  if (key.bad) return 1;
+  g = sa_cx_st_global_ensure(&sa_cx_st_globals_u64,
+                             &sa_cx_st_globals_u64_n, key);
+  g->v = v;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_st_global_u64_set_once(void *k, int64_t klen,
+                                                      uint64_t v, void *out) {
+  sa_cx_st_slice key = sa_cx_st_in(k, klen);
+  sa_cx_st_global *g;
+  if (key.bad) return 1;
+  sa_cx_guard_store_out(out);
+  g = sa_cx_st_global_find(sa_cx_st_globals_u64, sa_cx_st_globals_u64_n,
+                           key);
+  if (g) {
+    sa_cx_slot64(out, 1);
+  } else {
+    g = sa_cx_st_global_ensure(&sa_cx_st_globals_u64,
+                               &sa_cx_st_globals_u64_n, key);
+    g->v = v;
+    sa_cx_slot64(out, 0);
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_st_global_u64_get(void *k, int64_t klen,
+                                                 void *out) {
+  sa_cx_st_slice key = sa_cx_st_in(k, klen);
+  sa_cx_st_global *g;
+  if (key.bad) return 1;
+  sa_cx_guard_store_out(out);
+  g = sa_cx_st_global_find(sa_cx_st_globals_u64, sa_cx_st_globals_u64_n,
+                           key);
+  if (!g) {
+    sa_cx_slot64(out, 0);
+    return 3;
+  }
+  sa_cx_slot64(out, g->v);
+  return 0;
+}
+static sa_cx_st_global *sa_cx_st_globals_bytes SA_UNUSED;
+static uint64_t sa_cx_st_globals_bytes_n SA_UNUSED;
+static SA_UNUSED int32_t sa_cx_st_global_bytes_set(void *k, int64_t klen,
+                                                   void *v, int64_t vlen) {
+  sa_cx_st_slice key = sa_cx_st_in(k, klen);
+  sa_cx_st_slice val;
+  sa_cx_st_global *g;
+  if (key.bad) return 1;
+  val = sa_cx_st_in(v, vlen);
+  if (val.bad) return 1;
+  g = sa_cx_st_global_ensure(&sa_cx_st_globals_bytes,
+                             &sa_cx_st_globals_bytes_n, key);
+  free(g->bv);
+  g->bv = (char *)malloc((size_t)(val.n > 0 ? val.n : 1));
+  if (val.n) memcpy(g->bv, val.p, (size_t)val.n);
+  g->bvlen = val.n;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_st_global_bytes_get(void *k, int64_t klen,
+                                                   void *out, int64_t cap,
+                                                   void *olen) {
+  sa_cx_st_slice key = sa_cx_st_in(k, klen);
+  sa_cx_st_global *g;
+  int64_t to_copy;
+  if (key.bad) return 1;
+  sa_cx_guard_store_out(olen);
+  g = sa_cx_st_global_find(sa_cx_st_globals_bytes,
+                           sa_cx_st_globals_bytes_n, key);
+  if (!g) {
+    sa_cx_slot64(olen, 0);
+    return 3;
+  }
+  cap = sa_cx_st_i63(cap);
+  sa_cx_slot64(olen, (uint64_t)g->bvlen);
+  to_copy = cap < g->bvlen ? cap : g->bvlen;
+  if (to_copy > 0 && out) memcpy(out, g->bv, (size_t)to_copy);
+  return cap < g->bvlen ? 9 : 0;
 }
 static SA_UNUSED sa_cx_st_gv *sa_cx_st_gv_check(void *gvp,
                                                 const char *name) {

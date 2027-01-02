@@ -248,9 +248,9 @@ pub fn ec_body_l(name: &str, n: usize) -> Option<String> {
         sa_base::__INTERN_1714 if n >= 2 =>
             "  return (uint64_t)sa_cx2_munmap(sa_p0, sa_p1);",
         sa_base::__INTERN_718 if n >= 3 =>
-            "  return (uint64_t)sa_cx2_fd_read(sa_p0, sa_p1, sa_p2);",
+            "  if ((int64_t)sa_p2 < 0) { sa_cx2_errno = 22; return (uint64_t)-1; } return (uint64_t)sa_cx2_fd_read(sa_p0, sa_p1, sa_p2);",
         sa_base::__INTERN_577 if n >= 3 =>
-            "  return (uint64_t)sa_cx2_fd_write(sa_p0, sa_p1, sa_p2);",
+            "  if ((int64_t)sa_p2 < 0) { sa_cx2_errno = 22; return (uint64_t)-1; } return (uint64_t)sa_cx2_fd_write(sa_p0, sa_p1, sa_p2);",
         sa_base::__INTERN_576 if n >= 1 =>
             "  return (uint64_t)sa_cx2_fd_close(sa_p0);",
         sa_base::__INTERN_903 if n >= 0 =>
