@@ -5423,6 +5423,110 @@ pub fn let_qualified(st: &State) -> bool {
     }
   }
 
+/* Komodo B1: a nested [fn] item inside a block (including a
+   follow-on block after other statements) desugars to a
+   let-bound closure: [fn add(a: i64, b: i64) -> i64 { a + b }]
+   becomes [let add = |a: i64, b: i64| { a + b };].  The return
+   annotation is recorded nowhere, like a closure's.  Two forms
+   stay loud rejects, scanned over the body tokens before the
+   body parses: [return] (a closure body has no return channel;
+   use the block tail value) and recursion (the let-bound
+   closure cannot call itself).  Generic/variadic/borrow/self
+   parameters likewise reject loudly instead of being dropped. */
+pub fn parse_nested_fn(st: &mut State) -> Stmt {
+  let sp = span(st);
+  expect_kw(st, "fn");
+  let fname = expect_name(st, "a nested function name");
+  if kind(st) == Symbol(Less_than) {
+    err(st, format!("generic nested fn '{}' is not in the sla subset", fname.clone()))
+  };
+  let (params, variadic, prologue) = parse_params(st);
+  if variadic.is_some() {
+    err(st, format!("variadic nested fn '{}' is not in the sla subset", fname.clone()))
+  };
+  let cparams = ocaml_list::map(
+    |p: Param| {
+      if p.pname == "self" || p.pborrow || p.pstr {
+        err(st, format!("nested fn '{}': self/borrow parameters are not in the sla subset", fname.clone()))
+      };
+      let cpty =
+        if p.pmut { Mut_ref_ty(Box::new(p.pty.clone())) }
+        else if p.pref { Ref_ty(Box::new(p.pty.clone())) }
+        else { p.pty.clone() };
+      sla_ast::ClosureParam { cpname: p.pname.clone(), cpty: Some(cpty) }
+    },
+    params.clone());
+  if accept_sym(st, Arrow) {
+    ignore(parse_ty(false, st))
+  };
+  skip_contract_clauses(true, true, st);
+  if kind(st) != Symbol(L_brace) {
+    err(st, format!("expected '{{' to start the body of nested fn '{}', found {}",
+                    fname.clone(), sla_lexer::describe(&(cur(st)))))
+  };
+  /* Token scan of the balanced body: [return] and self-reference
+     reject loudly at their own spans.  A same-name parameter or
+     [let] binder shadows the fn name; field/assoc/field-label
+     positions are not references. */
+  let mut shadow = ocaml_list::exists(
+    |p: Param| p.pname == fname.clone(), params.clone());
+  let mut depth: i64 = 0;
+  let mut i = st.pos;
+  let ntoks = ocaml_array::length(&st.toks);
+  while i < ntoks {
+    let t = st.toks[i as usize].clone();
+    match t.kind.clone() {
+     Symbol(L_brace) => { depth += 1 },
+     Symbol(R_brace) => {
+        depth -= 1;
+        if depth == 0 { break }
+     },
+     Keyword(k) if k == "return" => {
+        sla_error::error(t.span,
+          format!("return in nested fn '{}' is not in the sla subset (nested fn desugars to a let-bound closure; use the block tail value)",
+                  fname.clone()))
+     },
+     sla_lexer::Kind::Ident(n) if n == fname.clone() && !shadow => {
+        let prev = if i > st.pos {
+          st.toks[(i - 1) as usize].kind.clone()
+        } else { Eof };
+        let next = if i + 1 < ntoks {
+          st.toks[(i + 1) as usize].kind.clone()
+        } else { Eof };
+        let binder = match prev.clone() {
+         Keyword(k) if k == "let" || k == "const" => { shadow = true; true },
+         Keyword(k) if k == "fn" || k == "mut" => { true },
+         _ => { false },
+        };
+        if !binder
+           && prev != Symbol(Dot)
+           && prev != Symbol(Double_colon)
+           && next != Symbol(Colon) {
+          sla_error::error(t.span,
+            format!("recursive nested fn '{}' is not in the sla subset (nested fn desugars to a let-bound closure, which cannot call itself)",
+                    fname.clone()))
+        }
+     },
+     _ => { () },
+    }
+    i += 1;
+  }
+  let body = parse_block(st);
+  let body_block = sla_ast::Block {
+    stmts: append_list(prologue.clone(), body.stmts.clone()),
+    tail: body.tail.clone(),
+  };
+  let closure = sla_ast::Expr {
+    edesc: Closure(cparams,
+      sla_ast::Expr {
+        edesc: If_expr(
+          sla_ast::Expr { edesc: Bool_lit(true), espan: sp },
+          body_block, None),
+        espan: sp }),
+    espan: sp };
+  sla_ast::Stmt { sdesc: Let(fname.clone(), None, closure), sspan: sp }
+}
+
 pub fn parse_block(st: &mut State) -> Block {   
   expect_sym( st , L_brace , "'{'");
   let stmts = std::cell::RefCell::new( Vec::new()) ;
@@ -5490,6 +5594,10 @@ pub fn parse_block(st: &mut State) -> Block {
         { let __rs_v = ocaml_list::rev_append( (parse_let( st)) , stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; }; loop_(stmts, tail, st) },
      Keyword(__s) if (__s == "return") => {
         { let __rs_v = cons(parse_return( st) , stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; }; loop_(stmts, tail, st) },
+     Keyword(__s) if (__s == "fn") => {
+        /* Komodo B1: nested fn item, desugared to a let-bound
+           closure by parse_nested_fn. */
+        { let __rs_v = cons(parse_nested_fn( st) , stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; }; loop_(stmts, tail, st) },
      Keyword(__s) if (__s == "defer") => {
         let sp = span( st) ;
         st.saw_defer = true;
@@ -10909,11 +11017,26 @@ pub fn mr_parse_elems(matcher: bool, mname: String, span: sla_error::Span, toks:
 }) },
 }) },
 [t0, t1, t2, rest2 @ ..] if (match t0.kind.clone() { sla_lexer::Kind::Ident(_) => true, _ => false }) && t1.kind.clone() == Symbol(Colon) && (match t2.kind.clone() { sla_lexer::Kind::Ident(_) => true, _ => false }) => { let name = match t0.kind.clone() { sla_lexer::Kind::Ident(n) => n.clone(), _ => "".to_string() }; let frag = match t2.kind.clone() { sla_lexer::Kind::Ident(n) => n.clone(), _ => "".to_string() }; let rest2 = rest2.to_vec();
-           if ! matcher {
+           if ! matcher
+              && ocaml_list::mem(frag.clone(), vec!["expr".to_string(), "ty".to_string(), "ident".to_string(), "literal".to_string(), "tt".to_string()])
+           {
+             /* Known fragment specifier in the transcriber:
+                still a loud reject (Komodo B1 keeps this). */
              mr_err( span
                , (format!(
                   "macro_rules! {}: fragment specifier ${}:{} in the transcriber is not in the slabob subset (write ${})"
                   , mname , name , frag , name)))
+           } else if ! matcher {
+             /* Komodo B1: [$name:frag] in the transcriber where
+                [frag] is not a known fragment specifier is not
+                a specifier at all -- it is the metavar [$name]
+                followed by the literal tokens [: frag] (e.g.
+                [let $n: i64 = 42;] declares the bound name with
+                a written type).  Emit exactly that. */
+             cons(Mr_var(name.clone(), None),
+               cons(Mr_lit(t1.clone()),
+                 cons(Mr_lit(t2.clone()),
+                   mr_parse_elems(matcher, mname.clone(), span, rest2.clone()))))
            } else { if
              !
                (ocaml_list::mem(frag.clone(), vec!["expr".to_string(), "ty".to_string(), "ident".to_string(), "literal".to_string(), "tt".to_string()]))
