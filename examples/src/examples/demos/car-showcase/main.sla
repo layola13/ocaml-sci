@@ -101,6 +101,7 @@ fn init() -> i32 {
     pc_frame_set(camera, 2, 7.0);
     pc_frame_set(camera, 1, 0.04);
     pc_frame_set(camera, 0, 1.0);
+    pc_frame_set(camera, 7, 0.3);
     return 0;
 }
 static mut CAR: i32 = 0;
