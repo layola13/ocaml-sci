@@ -62,7 +62,7 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
   const jsReadStr = (p, len, what) => {
     const [ptr, n] = range(p, len, what);
     return new TextDecoder("utf-8").decode(
-      memView().subarray(ptr, ptr + n));
+      memView().slice(ptr, ptr + n));
   };
   // family-signal: per-instance synthetic registration
   // table (OCaml cluster15 shape). No OS signal is
@@ -96,7 +96,7 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
       throw new Error("sa-wasm: " + what
         + " no NUL before memory end");
     return new TextDecoder("utf-8").decode(
-      m.subarray(start, end));
+      m.slice(start, end));
   };
   const libcDefaults = options.defaultHost === false ? {} : {
     memcpy: (dst, src, n) => {
@@ -311,7 +311,7 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
         throw new Error("sa-wasm: fd_open no NUL before "
           + "memory end");
       const name = new TextDecoder("utf-8").decode(
-        m.subarray(Number(path), end));
+        m.slice(Number(path), end));
       if (name === "/dev/null") return fdAlloc("null");
       if (name === "/dev/zero") return fdAlloc("zero");
       return -1;
