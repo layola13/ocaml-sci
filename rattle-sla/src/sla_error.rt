@@ -295,9 +295,15 @@ pub fn install_panic_hook() {
 
 // Batch19 profile probe (env SLA_PROFILE=1): phase RSS to stderr.
 static PROFILE_T0: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+// Batch24: nested speculative parses (register_const_items
+// slices) suppress profile printing so the main parse points
+// stay readable; set_phase still runs for panic localization.
+static PROFILE_SUPPRESS: Mutex<i64> = Mutex::new(0);
+pub fn profile_suppress_inc() { *PROFILE_SUPPRESS.lock() += 1; }
+pub fn profile_suppress_dec() { *PROFILE_SUPPRESS.lock() -= 1; }
 pub fn profile(phase: &str) {
     set_phase(phase);
-    if std::env::var("SLA_PROFILE").is_ok() {
+    if std::env::var("SLA_PROFILE").is_ok() && *PROFILE_SUPPRESS.lock() == 0 {
         let st = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
         let mut rss = "?".to_string();
         let mut hwm = "?".to_string();

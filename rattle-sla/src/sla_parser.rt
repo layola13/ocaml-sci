@@ -11986,9 +11986,14 @@ pub fn mr_expand_tokens(toks: Vec<sla_lexer::Token>) -> Vec<sla_lexer::Token> {
 
 pub static const_prescan_depth: std::sync::Mutex<i64> = std::sync::Mutex::new(    0);
 
-pub fn extract_const_items(toks: Vec<sla_lexer::Token>) -> Vec<Vec<sla_lexer::Token>> {     
-        
-  let arr = ocaml_array::of_list(toks.clone()) ;
+pub fn extract_const_items(toks: Vec<sla_lexer::Token>) -> Vec<Vec<sla_lexer::Token>> {
+  // Batch24: toks is owned; the transcribed toks.clone() +
+  // sub(arr.clone(), ..) per item deep-cloned the whole token
+  // array per const item, and cons(.., slices.clone())
+  // deep-cloned every accumulated slice per item -- both
+  // O(items * toks) (compatcf1000 register segment 857ms,
+  // 4x per doubling).  Slice directly, push in order.
+  let arr = toks ;
   let n = ocaml_array::length(&arr) ;
   fn kind_at(arr: &Vec<sla_lexer::Token>, n: i64, i: i64) -> sla_lexer::Kind {
     if i < n { arr[i as usize].kind.clone() } else { Eof } }
@@ -12064,7 +12069,7 @@ pub fn extract_const_items(toks: Vec<sla_lexer::Token>) -> Vec<Vec<sla_lexer::To
         ;
         let e = if is_fn { fn_slice_end(&arr, n, s) } else { const_slice_end(&arr, n, s) } ;
         if e > s {
-          { let __rs_v = cons(ocaml_array::to_list(ocaml_array::sub(arr.clone(), s, e - s)) , slices.borrow().clone()) ; *slices.borrow_mut() = __rs_v; }};
+          slices.borrow_mut().push(arr[s as usize..e as usize].to_vec()); };
         *i.borrow_mut() = max( e , (s + 1)) },
      None => {
         ({ let __rs_scr = kind_at(&arr, n, i.borrow().clone()) ; match __rs_scr {
@@ -12075,7 +12080,7 @@ pub fn extract_const_items(toks: Vec<sla_lexer::Token>) -> Vec<Vec<sla_lexer::To
         *i.borrow_mut() += 1 },
 }
   };
-  ocaml_list::rev( slices.borrow().clone())
+  slices.borrow().clone()
 }
 
 /* AX: [seed_complete] is the caller's proof that the
@@ -12094,9 +12099,10 @@ pub fn extract_const_items(toks: Vec<sla_lexer::Token>) -> Vec<Vec<sla_lexer::To
    Definitions inside a function/impl body are not exported:
    only brace depth zero counts, matching Rust's textual
    scoping for the un-annotated form. */
-pub fn macro_def_tokens(toks: Vec<sla_lexer::Token>) -> Vec<(String, bool, Vec<sla_lexer::Token>)> {     
-            
-  let arr = ocaml_array::of_list(toks.clone()) ;
+pub fn macro_def_tokens(toks: Vec<sla_lexer::Token>) -> Vec<(String, bool, Vec<sla_lexer::Token>)> {
+  // Batch24: same whole-array + cons-accumulation deep-clone
+  // family as extract_const_items; slice directly, push.
+  let arr = toks ;
   let n = ocaml_array::length(&arr) ;
   fn kind_at(arr: &Vec<sla_lexer::Token>, n: i64, i: i64) -> sla_lexer::Kind {
     if i < n { arr[i as usize].kind.clone() } else { Eof } }
@@ -12140,9 +12146,7 @@ pub fn macro_def_tokens(toks: Vec<sla_lexer::Token>) -> Vec<(String, bool, Vec<s
              };
              if kind_at(&arr, n, j.borrow().clone()) == Symbol(Semicolon)
              { *j.borrow_mut() += 1 };
-             { let __rs_v =
-               cons((mname.clone(), exported.borrow().clone(), ocaml_array::to_list(ocaml_array::sub(arr.clone(), i.borrow().clone(), j.borrow().clone() - i.borrow().clone())))
-               , defs.borrow().clone()); *defs.borrow_mut() = __rs_v; };
+             defs.borrow_mut().push((mname.clone(), exported.borrow().clone(), arr[i.borrow().clone() as usize..j.borrow().clone() as usize].to_vec()));
              *exported.borrow_mut() = false;
              { let __rs_v = j.borrow().clone() ; *i.borrow_mut() = __rs_v; }},
           _ => {
@@ -12156,7 +12160,7 @@ pub fn macro_def_tokens(toks: Vec<sla_lexer::Token>) -> Vec<(String, bool, Vec<s
          *i.borrow_mut() += 1 },
 } })
   };
-  ocaml_list::rev( defs.borrow().clone())
+  defs.borrow().clone()
 }
 
 /* NOTE-RS: signature of parse_program verified against call sites in batch2 (interface+bodies pass) (OCaml line 11596) */
@@ -12249,7 +12253,7 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
       if i < n { toks[i as usize].kind.clone() } else { Eof }
     }
     fn eval(st: &State, toks_slice: Vec<sla_lexer::Token>) -> Option<i64> {
-      let arr = ocaml_array::of_list(toks_slice.clone());
+      let arr = toks_slice;
       let pos = std::cell::RefCell::new(0);
       fn peek(arr: &Vec<sla_lexer::Token>, pos: &RefCell<i64>) -> sla_lexer::Kind {
         if pos.borrow().clone() < ocaml_array::length(arr) { arr[pos.borrow().clone() as usize].kind.clone() }
@@ -12367,8 +12371,14 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
                  } };
                  *k.borrow_mut() += 1
                };
-               let slice = ocaml_array::to_list(ocaml_array::sub(toks.clone(), j.borrow().clone() + 1, k.borrow().clone() - j.borrow().clone() - 1));
-               match eval(st, slice.clone()) {
+               // Batch24: sub(toks.clone(), ..) deep-cloned the
+               // whole token array per const declaration (and
+               // per pass for unregistered consts): the
+               // parse_before_const_lens segment was strictly
+               // quadratic (250/500/1000/2000 consts =
+               // 50/203/780/3040ms).  Copy only the slice.
+               let slice = toks[(j.borrow().clone() + 1) as usize..k.borrow().clone() as usize].to_vec();
+               match eval(st, slice) {
                  Some(v) => { st.const_lens.insert(name.clone(), v); () },
                  None => { () },
                };
@@ -12380,6 +12390,7 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
       }
     }
   }
+  crate::sla_error::profile("parse_after_registries");
   crate::sla_error::profile("parse_before_const_lens");
   scan_const_lens(&mut st, &toks);
   crate::sla_error::profile("parse_after_const_lens");
@@ -12390,6 +12401,7 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
      directive is a token in the stream at this point. */
   let rattle_file = ocaml_array::exists(
       |t: sla_lexer::Token| t.kind.clone() == sla_lexer::Kind::Ident("rattle_compat".to_string()), toks.clone()) ;
+  crate::sla_error::profile("parse_before_register_const_items");
   if rattle_file && (*const_prescan_depth.lock()) == 0 { {
     let seed_surface =
       (append_list(seed_structs.clone(), own_structs.clone()), append_list(seed_enums.clone(), own_enums.clone()), append_list(seed_generic_fns.clone(), own_generic_fns.clone()), append_list(seed_variants.clone(), own_variants.clone()))
@@ -12400,6 +12412,7 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
      None => { () },
 }
   } };
+  crate::sla_error::profile("parse_after_register_const_items");
   // Batch19: extend in order; the transcribed rev_append(acc.clone())
   // deep-cloned every accumulated decl per new decl (O(n^2) AST
   // clones, 664ms of 1.13s on 1000 functions).  Order identical:
@@ -12550,6 +12563,7 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
       } else { decls }
     } }
   ;
+  crate::sla_error::profile("parse_after_compat_inject");
   let prog = sla_ast::Program { decls: decls.clone() } ;
   if st.saw_defer { desugar_defers(prog.clone()) } else { prog.clone() }
 }
@@ -12563,7 +12577,14 @@ pub fn register_const_items(seed: TypeSurface, path: Vec<String>, env: &mut sla_
   let compat_toks = ocaml_list::filter(
     |t: sla_lexer::Token| t.kind.clone() != Eof,
     sla_lexer::tokenize("@rattle_compat;"));
-  for slice in extract_const_items(toks.clone()) {
+  let slices = extract_const_items(toks);
+  crate::sla_error::profile("register_const_items_extracted");
+  // Batch24: per-slice parse_program profile points flooded
+  // SLA_PROFILE (5 lines per const item, obscuring the main
+  // parse); suppress printing inside slice parses, phase
+  // registry still updates for the panic hook.
+  crate::sla_error::profile_suppress_inc();
+  for slice in slices {
     // Batch22: speculative const-item parse; a panic inside
     // cannot be recovered (Q1), so record phase + the item's
     // own line first for the panic hook.
@@ -12591,6 +12612,8 @@ pub fn register_const_items(seed: TypeSurface, path: Vec<String>, env: &mut sla_
       },
     }
   }
+  crate::sla_error::profile_suppress_dec();
+  crate::sla_error::profile("register_const_items_done");
 }
 
 pub fn parse_source(seed: Option<TypeSurface>, const_seed: Option<sla_const_eval::Env>, seed_complete: Option<bool>, src: String) -> Program {
