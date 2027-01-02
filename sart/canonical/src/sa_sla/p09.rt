@@ -126,13 +126,13 @@ use std::collections::HashMap;
             o.owned = off != 0 || extra.contains(&addr);
             o
         }
-        pub fn gen_deref(&mut self, nd: i64,
-                         node: &Node) -> Val {
+        pub fn gen_deref(&mut self, nd: i64, node: &Node)
+            -> Val {
             let v = self.gen_expr(node.a);
             if v.ty != TY_REF {
-                self.fail(nd, format!(
-                    "dereference of a non-reference value of \
-                     type {}", ty_name(v.ty)));
+                // *value identity (deref_ok); rest rc2
+                if deref_ok(v.ty) { return v; }
+                self.fail(nd, format!("dereference of a non-reference value of type {}", ty_name(v.ty)));
                 self.release_val(&v);
                 let r = self.fresh();
                 self.emit(&format!("{} = add 0, 0", r));

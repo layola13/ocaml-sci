@@ -12,6 +12,31 @@ use std::collections::HashMap;
             let mut extra: Vec<String> = Vec::new();
             match node.kind {
                 K_DEREF => {
+                    if self.is_place(node.a) {
+                        // *place: reference place derefs
+                        // through its pointer; plain-value
+                        // place is itself (deref coercion);
+                        // other types stay loud rc2 below
+                        let (base, off, ty, sname, elem,
+                             len, ex) =
+                            self.gen_target(nd, node.a);
+                        extra = ex;
+                        if ty == TY_REF {
+                            let inner = elem_tstr(&sname);
+                            let ity = self.resolve_ty(
+                                ty_of_tstr(&inner), &inner);
+                            let ptr = self.load_word(
+                                &base, off, TY_PTR);
+                            return (ptr.reg, 0, ity, inner,
+                                    TY_UNKNOWN, 0, extra);
+                        }
+                        if !deref_ok(ty) {
+                            self.fail(nd, String::from(
+                                "dereference assignment on a                              non-reference value"));
+                        }
+                        return (base, off, ty, sname, elem,
+                                len, extra);
+                    }
                     let v = self.gen_expr(node.a);
                     if v.ty != TY_REF {
                         self.fail(nd, String::from(

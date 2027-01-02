@@ -957,3 +957,11 @@ L_NO1:
             || ty == TY_RESULT || ty == TY_ARRAY || ty == TY_VEC
             || ty == TY_MAP || ty == TY_SET || ty == TY_TUPLE
     }
+    // deref coercion (next10, stage1 translation residue:
+    // map get returns a copy, *reserve remains): *e on a
+    // plain value is identity. Scalars/bool/str and
+    // aggregates qualify; void/ptr/closure/future/task/
+    // poll/executor/unknown stay loud rc2.
+    pub fn deref_ok(ty: i64) -> bool {
+        (ty >= TY_BOOL && ty <= TY_STR) || is_agg(ty)
+    }
