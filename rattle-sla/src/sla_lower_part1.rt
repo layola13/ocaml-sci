@@ -7760,6 +7760,12 @@ pub fn static_ty(ctx: &mut Ctx, env: Vec<(String, (String, Ty, bool))>, e: &Expr
                                 "as_mut" if sla_error::is_rattle_compat() => {
                                     Some(Enum_ty(opt_enum_name(&Mut_ref_ty(Box::new(payload.clone())))))
                                 }
+                                "as_deref" if sla_error::is_rattle_compat() => {
+                                    match as_deref_payload_ty(payload.clone()) {
+                                        Some(t) => Some(Enum_ty(opt_enum_name(&t))),
+                                        None => None,
+                                    }
+                                }
                                 "filter" if sla_error::is_rattle_compat() => {
                                     Some((Enum_ty(tname)))
                                 }

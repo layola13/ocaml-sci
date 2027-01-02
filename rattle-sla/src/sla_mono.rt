@@ -2901,6 +2901,10 @@ pub fn infer_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr) -> Op
                     struct's associated functions. */
                     Some(Prim(sa_types::PrimType::U64)),
                     (("u128" | "i128"), ("MAX" | "MIN" | "from_le_bytes" | "from_be_bytes")) => Some(Struct_ty(tname)),
+                    // batch21: [char::from_u32(n)] is [Option<char>]
+                    // (payload rides as u32); scrutinee inference
+                    // must name it without an annotation.
+                    (("char" | "u32"), "from_u32") if sla_error::is_rattle_compat() => Some(Enum_ty(register_opt(ctx, Prim(sa_types::PrimType::U32)))),
                     ("f64", "from_bits") => Some(Prim(sa_types::PrimType::F64)),
                     ("f32", "from_bits") => Some(Prim(sa_types::PrimType::F32)),
                     ("f64", "to_bits") => Some(Prim(sa_types::PrimType::U64)),
@@ -3582,6 +3586,7 @@ pub fn infer_method_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr
                                                                                     "expect" if sla_error::is_rattle_compat() => Some(payload.clone()),
                                                                                     "as_ref" if sla_error::is_rattle_compat() => Some(Enum_ty(register_opt(ctx, Ref_ty(Box::new(payload.clone()))))),
                                                                                     "as_mut" if sla_error::is_rattle_compat() => Some(Enum_ty(register_opt(ctx, Mut_ref_ty(Box::new(payload.clone()))))),
+                                                                                    "as_deref" if sla_error::is_rattle_compat() => Some(Enum_ty(register_opt(ctx, match as_deref_payload_ty(payload.clone()) { Some(__t) => __t, None => payload.clone() }))),
                                                                                     "filter" if sla_error::is_rattle_compat() => Some(ty.clone()),
                                                                                     "is_some_and" | "is_none_or" if sla_error::is_rattle_compat() => Some(Prim(sa_types::PrimType::I1)),
                                                                                     "take" if sla_error::is_rattle_compat() => Some(ty.clone()),
@@ -6781,7 +6786,13 @@ pub fn rewrite_expr(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected: 
                                     }
                                     _ => (None, None),
                                 };
-                                mk(e.espan, Binary(op.clone(), Box::new(rewrite_expr(ctx, subst, env, ea.clone(), (*a).clone())), Box::new(rewrite_expr(ctx, subst, env, eb.clone(), (*b).clone()))))
+                                // OCaml tuple evaluation is right-to-left:
+                                // rewrite rhs before lhs so diagnostics
+                                // (smart_vec_slice deref warnings) order
+                                // as epoch124.
+                                let mut __b = rewrite_expr(ctx, subst, env, eb.clone(), (*b).clone());
+                                let mut __a = rewrite_expr(ctx, subst, env, ea.clone(), (*a).clone());
+                                mk(e.espan, Binary(op.clone(), Box::new(__a), Box::new(__b)))
                             }
                         }
                     }
@@ -8638,6 +8649,10 @@ pub fn rewrite_method_call(expected: Option<Ty>, ctx: &mut Ctx, subst: &[(String
                                                                                                         }
                                                                                                         ("as_mut", []) if sla_error::is_rattle_compat() => {
                                                                                                             ignore(register_opt(ctx, Mut_ref_ty(Box::new(payload.clone()))));
+                                                                                                            vec![]
+                                                                                                        }
+                                                                                                        ("as_deref", []) if sla_error::is_rattle_compat() => {
+                                                                                                            ignore(register_opt(ctx, match as_deref_payload_ty(payload.clone()) { Some(__t) => __t, None => payload.clone() }));
                                                                                                             vec![]
                                                                                                         }
                                                                                                         _ => list_map(|__a0| rewrite_expr(ctx, subst, env, None, __a0), args.clone()),

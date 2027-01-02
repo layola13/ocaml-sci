@@ -7834,6 +7834,46 @@ pub fn lower_option_method(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, tnam
             emit_label(ctx, l_end);
             (Reg((result_home).clone()), Enum_ty(((rname).clone()).clone()))
         }
+        // rt2sla cluster26 (batch21 transplant):
+        // [Option<Box<T>>.as_deref()] -> [Option<&T>] (bob cli
+        // whole.as_deref()); [String] -> [&str] and [Vec<T>] ->
+        // [&[T]] ride the ptr+len pair at the payload home.
+        // Other payloads reject loudly.
+        "as_deref" if args.is_empty() && sla_error::is_rattle_compat() => {
+            let mut rty = match as_deref_payload_ty(payload.clone()) {
+                Some(t) => t,
+                None => err(e.espan, format!("Option<{}>.as_deref is not modelled in the slabob subset (Box/Rc/Arc/String/Vec payloads only)", ty_name(payload.clone()))),
+            };
+            let mut rname = opt_enum_name(&rty);
+            let mut rel = enum_layout(ctx, e.espan, (rname).clone());
+            let ((_, rdisc, rfields, _)) = rel.el_variants.iter().find(|__x| ((|((n, _, _, _))| {
+                n == "Some".to_string()
+            }))( (*__x).clone())).cloned().expect("Not_found");
+            let mut r_off = match rfields.as_slice() { [(_, _, off)] => *off, _ => 8 };
+            let mut result_home = aggregate_alloc(ctx, rel.el_size);
+            let ((l_some, l_none, l_end)) = branch_on_tag(ctx, &home, some_disc);
+            emit_label(ctx, l_some);
+            match payload.clone() {
+                Prim(sa_types::PrimType::Ptr) | Vec_ty(_) => {
+                    let mut __dst = addr_of(ctx, (result_home).clone(), r_off);
+                    let mut __src = addr_of(ctx, (home).clone(), payload_off);
+                    copy_bytes(ctx, __dst, __src, 16);
+                }
+                _ => {
+                    let mut p = fresh_reg(ctx);
+                    emit(ctx, (format!("{} = load {}+{} as ptr", p, (home).clone(), payload_off)));
+                    emit(ctx, (format!("store {}+{}, {} as ptr", (result_home).clone(), r_off, p)));
+                }
+            }
+            emit(ctx, (format!("store {}+0, {} as i64", (result_home).clone(), rdisc)));
+            emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), l_end)));
+            restore_table(&mut ctx.char_vars, saved_chars.clone());
+            emit_label(ctx, l_none);
+            emit(ctx, (format!("store {}+0, 0 as i64", (result_home).clone())));
+            emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), l_end)));
+            emit_label(ctx, l_end);
+            (Reg((result_home).clone()), Enum_ty(((rname).clone()).clone()))
+        }
         "filter" if args.len() == 1 && sla_error::is_rattle_compat() => { let c = &args[0];
             let ((params, body, denv)) = opt_closure(ctx, env, c);
             let mut pname = match params.as_slice() {

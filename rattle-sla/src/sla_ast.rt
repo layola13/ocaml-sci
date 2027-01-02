@@ -1733,6 +1733,20 @@ pub fn opt_enum_name(payload: &Ty) -> String {
     format!("__sla_opt_{}", ty_mangle(payload))
 }
 
+// rt2sla cluster26 (batch21 transplant): [Option<T>.as_deref()]
+// payload type, mirroring [Sla_mono.as_deref_payload_ty].
+// [None] for payloads with no modelled deref target.
+pub fn as_deref_payload_ty(payload: Ty) -> Option<Ty> {
+    match payload {
+        Ty::Box_ty(t) => Some(Ty::Ref_ty(t)),
+        Ty::Rc_ty(_, t) => Some(Ty::Ref_ty(t)),
+        Ty::Prim(PrimType::Ptr) => Some(Ty::Prim(PrimType::Ptr)),
+        Ty::Vec_ty(t) => Some(Ty::Slice_ty(t)),
+        Ty::Ref_ty(t) => Some(Ty::Ref_ty(t)),
+        _ => None,
+    }
+}
+
 pub fn is_opt_enum_name(name: &str) -> bool {
     let prefix = "__sla_opt_";
     name.len() > prefix.len()

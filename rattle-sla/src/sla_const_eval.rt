@@ -472,6 +472,22 @@ pub fn lookup_local(locals: &Locals, name: &str) -> Option<Rc<RefCell<Value>>> {
 locals.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())
 }
 
+// batch21 transplant (epoch119): shape name for const
+// index/field diagnostics ([const index of a u128 value]).
+pub fn value_shape(v: &Value) -> String {
+    match v {
+        Value::VInt(_) => "integer".to_string(),
+        Value::VU128(_, _) => "u128".to_string(),
+        Value::VFloat(_) => "float".to_string(),
+        Value::VBool(_) => "bool".to_string(),
+        Value::VStr(_) => "string".to_string(),
+        Value::VArr(_) => "array".to_string(),
+        Value::VTuple(_) => "tuple".to_string(),
+        Value::VStruct(name, _) => format!("struct {}", name),
+        Value::VUnit => "unit".to_string(),
+    }
+}
+
 pub fn eval_expr(env: &mut Env, home: Vec<String>, locals: Locals, e: Expr) -> Value {
 if env.flow.is_some() {
     drop(home);
@@ -556,7 +572,14 @@ step(env, e.espan);
           })
 
       }
-      _ => {not_const("const index of a non-array value".to_string())
+      Value::VStruct(_,fields) => {(match fields.iter().find(|(__k,_)| *__k==format!("{}", i)).map(|(_,__v)| __v.clone()) {
+          Some(v) => {v
+          }
+          None => {not_const(format!("const tuple-struct field {} not present", i))
+          }
+          })
+      }
+      _ => {not_const(format!("const index of a {} value", value_shape(&t)))
       }
       }}
 
@@ -593,7 +616,7 @@ step(env, e.espan);
           })
 
       }
-      _ => {not_const("const field access on a non-aggregate value".to_string())
+      _ => {not_const(format!("const field access on a {} value", value_shape(&b)))
       }
       }}
 
