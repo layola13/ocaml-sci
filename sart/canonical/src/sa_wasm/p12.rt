@@ -829,7 +829,8 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
     return -1;
   }
 "#;
-pub const GLUE_TAIL: &str = r#"  const imports = {};
+pub const GLUE_TAIL: &str = r#"  const jspiNames = saJspiPlan(options);
+  const imports = {};
   for (const ext of externImports) {
     let fn = typeof host[ext.name] === "function"
       ? host[ext.name]
@@ -862,13 +863,24 @@ pub const GLUE_TAIL: &str = r#"  const imports = {};
     }
     if (typeof fn !== "function")
       throw new Error("sa-wasm: missing host extern: " + ext.name);
-    (imports[ext.module] ??= {})[ext.name] = (...args) => {
+    const wrapped = (...args) => {
       try { return fn(...args); }
       catch (e) {
-        throw new Error("sa extern " + ext.name + " threw: " +
-          (e && e.message ? e.message : String(e)), { cause: e });
+        // BEAR ruling: pass e.code/e.status (and errno)
+        // through the wrapper, cause chain kept, so
+        // SA_FETCH_* shapes stay readable by the caller.
+        const err = new Error("sa extern " + ext.name
+          + " threw: " + (e && e.message ? e.message
+            : String(e)), { cause: e });
+        if (e && e.code !== undefined) err.code = e.code;
+        if (e && e.status !== undefined) err.status = e.status;
+        if (e && e.errno !== undefined) err.errno = e.errno;
+        throw err;
       }
     };
+    (imports[ext.module] ??= {})[ext.name] =
+      jspiNames && jspiNames.includes(ext.name)
+        ? new WebAssembly.Suspending(wrapped) : wrapped;
   }
   const src = await saWasmSourceBytes(source);
   let module, instance;
@@ -928,6 +940,25 @@ pub const GLUE_TAIL: &str = r#"  const imports = {};
       return sqliteG7.opfsFlush(path, options);
     },
     sqliteInfo() { return sqliteG7.info(); },
+    // JSPI parking shape; see jspiSupport/saJspiPlan.
+    jspiSupport() { return jspiSupport(); },
+    jspiExterns() { return jspiNames ? [...jspiNames] : []; },
+    asyncDelayMs(ms) { return asyncDelayMs(ms); },
+    async callAsync(name, ...args) {
+      const f = instance.exports[name];
+      if (typeof f !== "function") {
+        const e = new Error("sa-wasm: callAsync unknown export "
+          + name);
+        e.code = "EINVAL"; e.errno = 1; throw e;
+      }
+      if (!jspiSupport().promising) {
+        const e = new Error("sa-wasm: JSPI unavailable in this "
+          + "engine (WebAssembly.promising missing)");
+        e.code = "SA_JSPI_UNAVAILABLE"; throw e;
+      }
+      return WebAssembly.promising(f)(...args);
+    },
+    mainAsync(...args) { return this.callAsync("main", ...args); },
     hostError() { return null; },
     exitCode() { return null; },
     memoryPages() {

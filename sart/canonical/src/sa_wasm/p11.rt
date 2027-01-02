@@ -97,6 +97,15 @@ use std::collections::HashMap;
   if (saInitialPages > 16384)
     throw new Error("sa-wasm threaded: initialPages " +
       saInitialPages + " exceeds maximum 16384");
+  // JSPI cut: single-form first (BEAR ruling); the
+  // threaded form has no JSPI face yet and refuses
+  // options.jspi loudly instead of silently ignoring.
+  if (options.jspi !== undefined && options.jspi !== false) {
+    const e = new Error("sa-wasm: JSPI not available on "
+      + "the threaded form yet (single-form first); "
+      + "refusing silent ignore");
+    e.code = "SA_JSPI_UNAVAILABLE"; throw e;
+  }
   const saThreadMemory = new WebAssembly.Memory({
     initial: saInitialPages, maximum: 16384,
     shared: true });
@@ -146,6 +155,97 @@ export async function compileSaWasmModule(source) {
   const src = await saWasmSourceBytes(source);
   if (src instanceof WebAssembly.Module) return src;
   return WebAssembly.compile(src);
+}
+// JSPI parking shape (BEAR nine rulings, JSPI cut):
+// a host extern that must wait returns a Promise and
+// is wrapped in WebAssembly.Suspending; the entry is
+// wrapped in WebAssembly.promising (api.callAsync /
+// api.mainAsync), so the wasm stack parks instead of
+// freezing the page or busy-waiting. Opt-in via
+// options.jspi: true wraps every extern,
+// {externs:[names]} wraps only those (unknown name,
+// unknown option key, empty array: loud EINVAL).
+// Default off: imports and the sync entry unchanged.
+// Requesting JSPI where the engine lacks
+// Suspending/promising throws SA_JSPI_UNAVAILABLE,
+// never a silent sync fallback. Disclosed limits:
+// suspension only unwinds to the promising entry (a
+// suspending extern called from a plain sync export
+// traps if it actually suspends); reentrancy across a
+// suspension is the caller's contract; in-program
+// sleep faces keep their sync model unless the caller
+// supplies a suspending host. asyncDelayMs is the
+// long-delay parking primitive; no syncDelay api is
+// introduced on the WASM side (short waits stay the
+// guest sleep faces with their 50ms cap). JSPI itself
+// carries no capability; extern caps are unchanged.
+// Fetch coupling (BEAR ruling): a program importing
+// sa_fetch_start/sa_fetch_read must list both in
+// options.jspi externs, validated at instantiate --
+// the fetch faces land in the next cut, but the bad
+// shape is already loud here, never in the guest.
+export function jspiSupport() {
+  const suspending = typeof WebAssembly !== "undefined"
+    && typeof WebAssembly.Suspending === "function";
+  const promising = typeof WebAssembly !== "undefined"
+    && typeof WebAssembly.promising === "function";
+  return { suspending, promising,
+    available: suspending && promising };
+}
+export function asyncDelayMs(ms) {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) {
+    const e = new Error("sa-wasm: asyncDelay ms must be a "
+      + "finite number >= 0, got " + ms);
+    e.code = "EINVAL"; e.errno = 1; throw e;
+  }
+  const t0 = typeof performance !== "undefined"
+    && performance.now ? performance.now() : Date.now();
+  return new Promise((resolve) => setTimeout(() => {
+    const t1 = typeof performance !== "undefined"
+      && performance.now ? performance.now() : Date.now();
+    resolve({ requestedMs: ms, waitedMs: t1 - t0,
+      method: "async-timer" });
+  }, ms));
+}
+function saJspiPlan(options) {
+  const bad = (msg) => {
+    const e = new Error("sa-wasm: jspi " + msg);
+    e.code = "EINVAL"; e.errno = 1; return e;
+  };
+  const o = options.jspi;
+  let names = null;
+  if (o === undefined || o === false) names = null;
+  else if (o === true)
+    names = externImports.map((e) => e.name);
+  else if (o && typeof o === "object" && !Array.isArray(o)) {
+    for (const k of Object.keys(o))
+      if (k !== "externs") throw bad("unknown option " + k);
+    if (!Array.isArray(o.externs) || !o.externs.length)
+      throw bad("externs must be a non-empty array of names");
+    names = [];
+    for (const n of o.externs) {
+      if (typeof n !== "string"
+          || !externImports.some((e) => e.name === n))
+        throw bad("unknown extern " + n);
+      if (!names.includes(n)) names.push(n);
+    }
+  } else throw bad("options.jspi must be true or {externs:[...]}");
+  for (const need of ["sa_fetch_start", "sa_fetch_read"]) {
+    if (externImports.some((e) => e.name === need)
+        && !(names && names.includes(need)))
+      throw bad("program imports " + need
+        + " but options.jspi externs does not list it"
+        + " (fetch faces must park via JSPI)");
+  }
+  if (names && !jspiSupport().available) {
+    const e = new Error("sa-wasm: JSPI unavailable in this "
+      + "engine (WebAssembly.Suspending/promising missing); "
+      + "blocking net/long delay cannot park synchronously "
+      + "without SAB -- use the async turn shape or a "
+      + "JSPI-capable engine");
+    e.code = "SA_JSPI_UNAVAILABLE"; throw e;
+  }
+  return names;
 }
 export async function instantiateSaWasm(source, host = {}, grants = [],
     options = {}) {
