@@ -67,7 +67,7 @@ pub struct YView {
         pub yv_col: i64,
         pub yv_physical: bool,
 }
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct YParser {
         pub yp_lines: Vec<YLine>,
         pub yp_end: i64,
@@ -249,7 +249,7 @@ pub fn y_parse_block_node(p: YParser, min_indent: i64, anchor: Option<String>, p
         };
         match first.clone() {
             None => {
-                y_null(())
+                y_null()
             }, Some(first) => {
                 {
                     let mut content = y_strip_comment((first.clone()).yv_content.clone());
@@ -263,8 +263,8 @@ pub fn y_parse_block_node(p: YParser, min_indent: i64, anchor: Option<String>, p
                                 y_skip_blank(p.clone());
                                 if (deref_clone(&((p.clone()).yp_pos.clone())) >= (p.clone()).yp_end.clone()) {
                                     {
-                                        y_register(p.clone(), pfx_anchor.clone(), y_null(()));
-                                        y_null(())
+                                        y_register(p.clone(), pfx_anchor.clone(), y_null());
+                                        y_null()
                                     }
                                 }
                                 else {
@@ -272,8 +272,8 @@ pub fn y_parse_block_node(p: YParser, min_indent: i64, anchor: Option<String>, p
                                         let mut nv = y_peek_view(p.clone());
                                         if ((nv.clone()).yv_ind.clone() < (first.clone()).yv_ind.clone()) {
                                             {
-                                                y_register(p.clone(), pfx_anchor.clone(), y_null(()));
-                                                y_null(())
+                                                y_register(p.clone(), pfx_anchor.clone(), y_null());
+                                                y_null()
                                             }
                                         }
                                         else {
@@ -322,8 +322,8 @@ pub fn y_parse_nested_value(p: YParser, key_indent: i64, anchor: Option<String>,
         y_skip_blank(p.clone());
         if (deref_clone(&((p.clone()).yp_pos.clone())) >= (p.clone()).yp_end.clone()) {
             {
-                y_register(p.clone(), anchor.clone(), y_null(()));
-                y_null(())
+                y_register(p.clone(), anchor.clone(), y_null());
+                y_null()
             }
         }
         else {
@@ -348,8 +348,8 @@ pub fn y_parse_nested_value(p: YParser, key_indent: i64, anchor: Option<String>,
                                 }
                                 else {
                                     {
-                                        y_register(p.clone(), anchor.clone(), y_null(()));
-                                        y_null(())
+                                        y_register(p.clone(), anchor.clone(), y_null());
+                                        y_null()
                                     }
                                 }
                             }
@@ -357,8 +357,8 @@ pub fn y_parse_nested_value(p: YParser, key_indent: i64, anchor: Option<String>,
                     }
                     else {
                         {
-                            y_register(p.clone(), anchor.clone(), y_null(()));
-                            y_null(())
+                            y_register(p.clone(), anchor.clone(), y_null());
+                            y_null()
                         }
                     }
                 }
@@ -648,7 +648,11 @@ pub fn y_parse_quoted_gathered(p: YParser, first_text: String, line_no: i64, col
     {
         let mut buf = ocaml_ref(first_text.clone());
         {
-            /* TODO-RS: recursive local closure (BEAR Q7) */  let loop_ = |_unit| {
+            /* TODO-RS: recursive local closure (BEAR Q7) */
+            let loop___slot: Rc<RefCell<Option<Rc<dyn Fn(()) -> String + Drop>>>> = Rc::new(RefCell::new(None));
+            let loop___self = loop___slot.clone();
+            let loop_: Rc<dyn Fn(()) -> String + Drop> = Rc::new(move |_unit| {
+                let loop_ = loop___self.borrow().clone().unwrap();
                 {
                     let mut cur = Rc::new(RefCell::new(YCursorInner {
                         yc_buf: deref_clone(&(buf.clone())), yc_i: 0, yc_line: line_no.clone(), yc_col: col.clone()
@@ -695,7 +699,8 @@ pub fn y_parse_quoted_gathered(p: YParser, first_text: String, line_no: i64, col
                         }
                     }
                 }
-            };
+            });
+            *loop___slot.borrow_mut() = Some(loop_.clone());
             loop_(())
         }
     }
@@ -1472,7 +1477,7 @@ pub fn y_flow_parse_pair_value(p: YParser, cur: YCursor) -> Tval {
         y_flow_skip_ws(cur.clone());
         match y_peek(cur.clone()) {
             None | Some(',') | Some('}') | Some(']') => {
-                y_null(())
+                y_null()
             }, Some(_) => {
                 y_flow_parse_node(p.clone(), cur.clone())
             }
@@ -1659,7 +1664,7 @@ pub fn y_flow_parse_mapping(p: YParser, cur: YCursor) -> (Tval, Option<String>) 
                                                             }
                                                         }
                                                         else {
-                                                            y_null(())
+                                                            y_null()
                                                         };
                                                         {
                                                             if (key.clone() == "<<".to_string()) {
@@ -1720,7 +1725,7 @@ pub fn y_parse_root(p: YParser) -> Tval {
     {
         y_skip_blank(p.clone());
         if (deref_clone(&((p.clone()).yp_pos.clone())) >= (p.clone()).yp_end.clone()) {
-            y_null(())
+            y_null()
         }
         else {
             {
@@ -1745,10 +1750,10 @@ pub fn yaml_parse_document(src: String, index: Option<i64>) -> Result<Tval, Stri
             let (lines, ranges) = y_split_documents(src.clone());
             match index.clone() {
                 Some(which) if (which.clone() >= list_length(&(ranges.clone()))) => {
-                    Error(format!("yaml: document index {} out of range ({} document(s) in stream)", which.clone(), list_length(&(ranges.clone()))))
+                    Err(format!("yaml: document index {} out of range ({} document(s) in stream)", which.clone(), list_length(&(ranges.clone()))))
                 }, _ => {
                     if (ranges.clone() == Vec::new()) {
-                        Ok(y_null(()))
+                        Ok(y_null())
                     }
                     else {
                         {
@@ -1773,7 +1778,7 @@ pub fn yaml_parse_document(src: String, index: Option<i64>) -> Result<Tval, Stri
     }) {
         Ok(__v) => __v, Err(__e) => match __e {
             OcamlExn::Yaml_fail(msg) => {
-                Error(msg.clone())
+                Err(msg.clone())
             }
         }
     }
@@ -1787,7 +1792,7 @@ pub fn yaml_count_documents(src: String) -> Result<i64, String> {
     }) {
         Ok(__v) => __v, Err(__e) => match __e {
             OcamlExn::Yaml_fail(msg) => {
-                Error(msg.clone())
+                Err(msg.clone())
             }
         }
     }
@@ -1871,10 +1876,10 @@ pub fn yaml_resolve(root: Tval, path: String) -> Option<Tval> {
 }
 pub fn yaml_register(it: Interp, root: Tval) -> i64 {
     {
-        let mut h = deref_clone(&((it.clone()).next_handle.clone()));
+        let mut h = deref_clone(&(it.borrow().next_handle.clone()));
         {
-            *((it.clone()).next_handle.clone()).borrow_mut() += 1;
-            hashtbl_replace(&((it.clone()).yaml_docs.clone()), h.clone(), TomlDoc {
+            *(it.borrow().next_handle.clone()).borrow_mut() += 1;
+            hashtbl_replace(&(it.borrow().yaml_docs.clone()), h.clone(), TomlDoc {
                 td_root: root.clone(), td_ser: ocaml_ref("".to_string())
             });
             h.clone()
@@ -1882,7 +1887,7 @@ pub fn yaml_register(it: Interp, root: Tval) -> i64 {
     }
 }
 pub fn yaml_doc_of(it: Interp, h: i64) -> Option<TomlDoc> {
-    hashtbl_find_opt(&((it.clone()).yaml_docs.clone()), &(h.clone()))
+    hashtbl_find_opt(&(it.borrow().yaml_docs.clone()), &(h.clone()))
 }
 // sa_yaml write side: new/set/push/remove/stringify/to_json mirroring
 // sa_yaml.zig y05. Path segments split on plain dots; set creates
@@ -1933,11 +1938,11 @@ pub fn yaml_walk_parent(root: Tval, segs: Vec<String>) -> Result<Tval, i64> {
                     }
                 }, &(segs.clone()));
                 if (deref_clone(&(status.clone())) != 0) {
-                    Error(deref_clone(&(status.clone())))
+                    Err(deref_clone(&(status.clone())))
                 }
                 else {
                     if ((deref_clone(&(cursor.clone()))).borrow().tk.clone() != 7) {
-                        Error(1)
+                        Err(1)
                     }
                     else {
                         Ok(deref_clone(&(cursor.clone())))
@@ -1961,7 +1966,7 @@ pub fn yaml_set_value(doc: TomlDoc, path: String, value: Tval) -> i64 {
         {
             let mut segs = string_split_on_char('.', &(path.clone()));
             match yaml_walk_parent((doc.clone()).td_root.clone(), yaml_parent_segs(segs.clone())) {
-                Error(code) => {
+                Err(code) => {
                     code.clone()
                 }, Ok(parent) => {
                     {
@@ -2009,7 +2014,7 @@ pub fn yaml_push_value(doc: TomlDoc, path: String, value: Tval) -> i64 {
                 {
                     let mut segs = string_split_on_char('.', &(path.clone()));
                     match yaml_walk_parent((doc.clone()).td_root.clone(), yaml_parent_segs(segs.clone())) {
-                        Error(code) => {
+                        Err(code) => {
                             code.clone()
                         }, Ok(parent) => {
                             {
@@ -2338,7 +2343,7 @@ pub fn yaml_emit_mapping(buf: BufferT, table: Tval, indent: i64) {
             buffer_add_char(&(buf.clone()), ':');
             match (v.clone()).borrow().tk.clone() {
                 7 => {
-                    if (deref_clone(&((v.clone()).borrow().ttab.clone())) == Vec::new()) {
+                    if (deref_clone(&((v.clone()).borrow().ttab.clone())).is_empty()) {
                         buffer_add_string(&(buf.clone()), &(" {}\n".to_string()))
                     }
                     else {
@@ -2348,7 +2353,7 @@ pub fn yaml_emit_mapping(buf: BufferT, table: Tval, indent: i64) {
                         }
                     }
                 }, 6 => {
-                    if (deref_clone(&((v.clone()).borrow().ta.clone())) == Vec::new()) {
+                    if (deref_clone(&((v.clone()).borrow().ta.clone())).is_empty()) {
                         buffer_add_string(&(buf.clone()), &(" []\n".to_string()))
                     }
                     else {
@@ -2374,7 +2379,7 @@ pub fn yaml_emit_sequence(buf: BufferT, arr: Tval, indent: i64) {
             buffer_add_string(&(buf.clone()), &(string_make(indent.clone(), ' ')));
             match (item.clone()).borrow().tk.clone() {
                 7 => {
-                    if (deref_clone(&((item.clone()).borrow().ttab.clone())) == Vec::new()) {
+                    if (deref_clone(&((item.clone()).borrow().ttab.clone())).is_empty()) {
                         buffer_add_string(&(buf.clone()), &("- {}\n".to_string()))
                     }
                     else {
@@ -2384,7 +2389,7 @@ pub fn yaml_emit_sequence(buf: BufferT, arr: Tval, indent: i64) {
                         }
                     }
                 }, 6 => {
-                    if (deref_clone(&((item.clone()).borrow().ta.clone())) == Vec::new()) {
+                    if (deref_clone(&((item.clone()).borrow().ta.clone())).is_empty()) {
                         buffer_add_string(&(buf.clone()), &("- []\n".to_string()))
                     }
                     else {
@@ -2412,14 +2417,14 @@ pub fn yaml_stringify_doc(doc: TomlDoc) -> String {
             {
                 match (root.clone()).borrow().tk.clone() {
                     7 => {
-                        if (deref_clone(&((root.clone()).borrow().ttab.clone())) == Vec::new()) {
+                        if (deref_clone(&((root.clone()).borrow().ttab.clone())).is_empty()) {
                             buffer_add_string(&(buf.clone()), &("{}\n".to_string()))
                         }
                         else {
                             yaml_emit_mapping(buf.clone(), root.clone(), 0)
                         }
                     }, 6 => {
-                        if (deref_clone(&((root.clone()).borrow().ta.clone())) == Vec::new()) {
+                        if (deref_clone(&((root.clone()).borrow().ta.clone())).is_empty()) {
                             buffer_add_string(&(buf.clone()), &("[]\n".to_string()))
                         }
                         else {
@@ -2539,7 +2544,7 @@ pub fn yaml_to_json_doc(doc: TomlDoc) -> Result<String, ()> {
         }) {
             Ok(__v) => __v, Err(__e) => match __e {
                 OcamlExn::Yaml_nonfinite => {
-                    Error(())
+                    Err(())
                 }
             }
         }
@@ -3473,7 +3478,11 @@ pub fn bn_gen_prime(half_bits: i64) -> Vec<i64> {
             {
                 let mut l = (((half_bits.clone() + 29) / 30) + 1);
                 {
-                    /* TODO-RS: recursive local closure (BEAR Q7) */  let loop_ = |_unit| {
+                    /* TODO-RS: recursive local closure (BEAR Q7) */
+                    let loop___slot: Rc<RefCell<Option<Rc<dyn Fn(()) -> Vec<i64> + Drop>>>> = Rc::new(RefCell::new(None));
+                    let loop___self = loop___slot.clone();
+                    let loop_: Rc<dyn Fn(()) -> Vec<i64> + Drop> = Rc::new(move |_unit| {
+                        let loop_ = loop___self.borrow().clone().unwrap();
                         {
                             let mut buf = rsa_random_bytes(nbytes.clone());
                             {
@@ -3490,7 +3499,8 @@ pub fn bn_gen_prime(half_bits: i64) -> Vec<i64> {
                                 }
                             }
                         }
-                    };
+                    });
+                    *loop___slot.borrow_mut() = Some(loop_.clone());
                     loop_(())
                 }
             }
@@ -3501,7 +3511,11 @@ pub fn rsa_generate_keypair(bits: i64) -> (String, String) {
     {
         let mut half = (bits.clone() / 2);
         {
-            /* TODO-RS: recursive local closure (BEAR Q7) */  let attempt = |_unit| {
+            /* TODO-RS: recursive local closure (BEAR Q7) */
+            let attempt__slot: Rc<RefCell<Option<Rc<dyn Fn(()) -> (String, String) + Drop>>>> = Rc::new(RefCell::new(None));
+            let attempt__self = attempt__slot.clone();
+            let attempt: Rc<dyn Fn(()) -> (String, String) + Drop> = Rc::new(move |_unit| {
+                let attempt = attempt__self.borrow().clone().unwrap();
                 {
                     let mut p = bn_gen_prime(half.clone());
                     {
@@ -3531,7 +3545,11 @@ pub fn rsa_generate_keypair(bits: i64) -> (String, String) {
                                                         }
                                                         else {
                                                             {
-                                                                /* TODO-RS: recursive local closure (BEAR Q7) */  let egcd = |a, b| {
+                                                                /* TODO-RS: recursive local closure (BEAR Q7) */
+                                                                let egcd__slot: Rc<RefCell<Option<Rc<dyn Fn(i64, i64) -> (i64, i64, i64) + Drop>>>> = Rc::new(RefCell::new(None));
+                                                                let egcd__self = egcd__slot.clone();
+                                                                let egcd: Rc<dyn Fn(i64, i64) -> (i64, i64, i64) + Drop> = Rc::new(move |a, b| {
+                                                                    let egcd = egcd__self.borrow().clone().unwrap();
                                                                     if (b.clone() == 0) {
                                                                         (a.clone(), 1, 0)
                                                                     }
@@ -3541,7 +3559,8 @@ pub fn rsa_generate_keypair(bits: i64) -> (String, String) {
                                                                             (g.clone(), y.clone(), (x.clone() - ((a.clone() / b.clone()) * y.clone())))
                                                                         }
                                                                     }
-                                                                };
+                                                                });
+                                                                *egcd__slot.borrow_mut() = Some(egcd.clone());
                                                                 {
                                                                     let (_, inv, _) = egcd(lam_mod_e.clone(), 65537);
                                                                     {
@@ -3602,7 +3621,8 @@ pub fn rsa_generate_keypair(bits: i64) -> (String, String) {
                         }
                     }
                 }
-            };
+            });
+            *attempt__slot.borrow_mut() = Some(attempt.clone());
             attempt(())
         }
     }
@@ -3756,7 +3776,7 @@ pub fn x509_subject_cn(subject: DerElem) -> Option<Result<String, ()>> {
                         };
                     };
                     if deref_clone(&(bad.clone())) {
-                        Some(Error(()))
+                        Some(Err(()))
                     }
                     else {
                         deref_clone(&(result.clone()))
@@ -6190,20 +6210,24 @@ pub fn http_do_request(req: HttpReq) -> HttpResp {
         {
             let mut idempotent = !(list_mem(&((req.clone()).hr_method.clone()), &(vec![2, 6, 9])));
             {
-                /* TODO-RS: recursive local closure (BEAR Q7) */  let attempt = |n| {
+                /* TODO-RS: recursive local closure (BEAR Q7) */
+                let attempt__slot: Rc<RefCell<Option<Rc<dyn Fn(i64) -> HttpResp + Drop>>>> = Rc::new(RefCell::new(None));
+                let attempt__self = attempt__slot.clone();
+                let attempt: Rc<dyn Fn(i64) -> HttpResp + Drop> = Rc::new(move |n| {
+                    let attempt = attempt__self.borrow().clone().unwrap();
                     match match ocaml_try(|| {
                         Ok(http_do_request_once(req.clone()))
                     }) {
                         Ok(__v) => __v, Err(__e) => match __e {
                             e => {
-                                Error(e.clone())
+                                Err(e.clone())
                             }
                         }
                     }
                     {
-                        Error(OcamlExn::Http_bad_upstream) => {
+                        Err(OcamlExn::Http_bad_upstream) => {
                             panic!("Http_bad_upstream")
-                        }, Error(e) => {
+                        }, Err(e) => {
                             if (idempotent.clone() && (n.clone() < 5)) {
                                 {
                                     std::thread::sleep(std::time::Duration::from_secs_f64(((1 << ocaml_min(n.clone(), 4)) as f64)));
@@ -6231,7 +6255,8 @@ pub fn http_do_request(req: HttpReq) -> HttpResp {
                             }
                         }
                     }
-                };
+                });
+                *attempt__slot.borrow_mut() = Some(attempt.clone());
                 attempt(0)
             }
         }
@@ -6256,7 +6281,7 @@ pub fn env_opt(k: String) -> Option<String> {
     }
 }
 pub fn env_lookup(it: Interp, k: String) -> Option<String> {
-    match hashtbl_find_opt(&((it.clone()).env_overrides.clone()), &(k.clone())) {
+    match hashtbl_find_opt(&(it.borrow().env_overrides.clone()), &(k.clone())) {
         Some(v) => {
             v.clone()
         }, None => {
@@ -6306,7 +6331,11 @@ pub fn proc_self_args(_unit: ()) -> Vec<String> {
                     {
                         let mut chunk = bytes_create(4096);
                         {
-                            /* TODO-RS: recursive local closure (BEAR Q7) */  let loop_ = |_unit| {
+                            /* TODO-RS: recursive local closure (BEAR Q7) */
+                            let loop___slot: Rc<RefCell<Option<Rc<dyn Fn(()) -> () + Drop>>>> = Rc::new(RefCell::new(None));
+                            let loop___self = loop___slot.clone();
+                            let loop_: Rc<dyn Fn(()) -> () + Drop> = Rc::new(move |_unit| {
+                                let loop_ = loop___self.borrow().clone().unwrap();
                                 {
                                     let mut n = unix_read(fd.clone(), chunk.clone(), 0, 4096);
                                     if (n.clone() > 0) {
@@ -6316,7 +6345,8 @@ pub fn proc_self_args(_unit: ()) -> Vec<String> {
                                         };
                                     }
                                 }
-                            };
+                            });
+                            *loop___slot.borrow_mut() = Some(loop_.clone());
                             {
                                 loop_(());
                                 unix_close(fd.clone());
@@ -6367,7 +6397,11 @@ pub fn split_keep_empty(s: String, sep: char) -> Vec<String> {
     {
         let mut n = string_length(&(s.clone()));
         {
-            /* TODO-RS: recursive local closure (BEAR Q7) */  let loop_ = |i, acc| {
+            /* TODO-RS: recursive local closure (BEAR Q7) */
+            let loop___slot: Rc<RefCell<Option<Rc<dyn Fn(i64, Vec<String>) -> Vec<String> + Drop>>>> = Rc::new(RefCell::new(None));
+            let loop___self = loop___slot.clone();
+            let loop_: Rc<dyn Fn(i64, Vec<String>) -> Vec<String> + Drop> = Rc::new(move |i, acc| {
+                let loop_ = loop___self.borrow().clone().unwrap();
                 if (i.clone() > n.clone()) {
                     list_rev(&(acc.clone()))
                 }
@@ -6390,7 +6424,8 @@ pub fn split_keep_empty(s: String, sep: char) -> Vec<String> {
                         }
                     }
                 }
-            };
+            });
+            *loop___slot.borrow_mut() = Some(loop_.clone());
             loop_(0, Vec::new())
         }
     }
@@ -6591,7 +6626,8 @@ pub fn parse_json_string_array(s: String) -> Option<Vec<String>> {
                                 *(pos.clone()).borrow_mut() += 1;
                                 skip_ws(());
                                 {
-                                    /* TODO-RS: recursive local closure (BEAR Q7) */  let loop_ = |acc| {
+                                    /* recursive local closure: nested fn, captures explicit (BEAR Q7 cell shape cannot move the borrowing parse_string/skip_ws closures) */
+                                    fn loop_<F: Fn(()) -> Option<String> + Drop, G: Fn(()) -> () + Drop>(acc: Vec<String>, s: String, n: i64, pos: OcamlRef<i64>, parse_string: &F, skip_ws: &G) -> Option<Vec<String>> {
                                         if ((deref_clone(&(pos.clone())) < n.clone()) && (string_get(&(s.clone()), deref_clone(&(pos.clone()))) == ']')) {
                                             {
                                                 *(pos.clone()).borrow_mut() += 1;
@@ -6609,7 +6645,7 @@ pub fn parse_json_string_array(s: String) -> Option<Vec<String>> {
                                                             {
                                                                 *(pos.clone()).borrow_mut() += 1;
                                                                 skip_ws(());
-                                                                loop_(cons(item.clone(), acc.clone()))
+                                                                loop_(cons(item.clone(), acc.clone()), s.clone(), n.clone(), pos.clone(), parse_string, skip_ws)
                                                             }
                                                         }
                                                         else {
@@ -6627,8 +6663,8 @@ pub fn parse_json_string_array(s: String) -> Option<Vec<String>> {
                                                 }
                                             }
                                         }
-                                    };
-                                    loop_(Vec::new())
+                                    }
+                                    loop_(Vec::new(), s.clone(), n.clone(), pos.clone(), &parse_string, &skip_ws)
                                 }
                             }
                         }

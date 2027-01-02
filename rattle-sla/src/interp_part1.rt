@@ -51,7 +51,7 @@ use crate::interp_part2::*;
 use crate::interp_exec::*;
 use crate::interp_part3::*;
 use crate::interp_part4::*;
-pub use crate::duck_db_part1::{string_get, char_code, array_length};
+pub use crate::duck_db_part1::{string_get, char_code, array_length, array_make, char_chr, array_sub};
 
 // ===== OCaml runtime compatibility prelude (interp) =====
 pub type OcamlRef<T> = Rc<RefCell<T>>;
@@ -640,7 +640,7 @@ pub fn make_mp_builder(mb_boundary: String, mb_body: String, mb_finished: bool) 
 }
 // ---- OCaml line 46 ----
 pub type HttpReq = Rc<RefCell<HttpReqInner>>;
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct HttpReqInner {
     pub hr_method: i64,
     pub hr_url: String,
@@ -662,7 +662,7 @@ pub struct HttpResp {
 }
 // ---- OCaml line 62 ----
 pub type HttpReader = Rc<RefCell<HttpReaderInner>>;
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct HttpReaderInner {
     pub hrd_resp: HttpResp,
     pub hrd_pos: OcamlRef<i64>,
@@ -672,7 +672,7 @@ pub fn make_http_reader(hrd_resp: HttpResp, hrd_pos: OcamlRef<i64>) -> HttpReade
 }
 // ---- OCaml line 67 ----
 pub type HttpServerObj = Rc<RefCell<HttpServerObjInner>>;
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct HttpServerObjInner {
     pub hs_fd: Option<Fd>,
     pub hs_max_body: i64,
@@ -685,7 +685,7 @@ pub fn make_http_server_obj(hs_fd: Option<Fd>, hs_max_body: i64, hs_stopped: boo
 }
 // ---- OCaml line 75 ----
 pub type HttpSreq = Rc<RefCell<HttpSreqInner>>;
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct HttpSreqInner {
     pub hsq_fd: Fd,
     pub hsq_method: String,
@@ -703,7 +703,7 @@ pub fn make_http_sreq(hsq_fd: Fd, hsq_method: String, hsq_path: String, hsq_targ
 }
 // ---- OCaml line 88 ----
 pub type HttpSresp = Rc<RefCell<HttpSrespInner>>;
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct HttpSrespInner {
     pub hsr_fd: Fd,
     pub hsr_status: i64,
@@ -755,7 +755,7 @@ pub struct NetAddr {
 }
 // ---- OCaml line 133 ----
 pub type NetAddrList = Rc<RefCell<NetAddrListInner>>;
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct NetAddrListInner {
     pub nal_addrs: Vec<NetAddr>,
     pub nal_idx: OcamlRef<i64>,
@@ -765,7 +765,7 @@ pub fn make_net_addr_list(nal_addrs: Vec<NetAddr>, nal_idx: OcamlRef<i64>) -> Ne
 }
 // ---- OCaml line 138 ----
 pub type ProcSt = Rc<RefCell<ProcStInner>>;
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct ProcStInner {
     pub pp_pid: i64,
     pub pp_pgid: i64, // -1 = none
@@ -782,7 +782,7 @@ pub fn make_proc_st(pp_pid: i64, pp_pgid: i64, pp_pidfd: OcamlRef<i64>, pp_in: O
 // sa_pty session: the caller owns the master side; the child owns
 // the slave as its controlling terminal.  Handles start at 1 and
 // are never reused, mirroring sci's sa_pty register.
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct PtySt {
     pub pt_master: Fd,
     pub pt_pid: i64,
@@ -941,7 +941,7 @@ pub fn dlcodec_close_c(_a: i64) -> i64 {
 
 // ---- OCaml line 224 ----
 pub type Jval = Rc<RefCell<JvalInner>>;
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct JvalInner {
     pub jk: i64,
     pub jb: bool,
@@ -956,7 +956,7 @@ pub fn make_jval(jk: i64, jb: bool, ji: i64, jf: f64, js: String, ja: OcamlRef<V
 }
 // ---- OCaml line 234 ----
 pub type Jwriter = Rc<RefCell<JwriterInner>>;
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct JwriterInner {
     pub jw_buf: OcamlRef<String>,
     pub jw_ws: i64,
@@ -999,14 +999,14 @@ pub fn make_cookie(ck_name: String, ck_value: String, ck_domain: Option<String>,
 // ---- OCaml line 268 ----
 // sa_cookie jar layer: entries in creation order; the entry cookie
 // always has domain/path set and max_age resolved away.
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct JarEntry {
     pub je_cookie: Cookie,
     pub je_seq: i64,
 }
 // ---- OCaml line 270 ----
 pub type CookieJar = Rc<RefCell<CookieJarInner>>;
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct CookieJarInner {
     pub jar_policy: i64, // 0 accept-all, 1 accept-none, 2 host-only
     pub jar_entries: Vec<JarEntry>,
@@ -1022,7 +1022,7 @@ pub fn make_cookie_jar(jar_policy: i64, jar_entries: Vec<JarEntry>, jar_next_seq
 // 0 implicit / 1 dotted / 2 header / 3 inline_table so duplicate keys
 // and table redefinitions are hard parse errors, never last-wins.
 pub type Tval = Rc<RefCell<TvalInner>>;
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct TvalInner {
     pub tk: i64,
     pub tb: bool,
@@ -1039,13 +1039,13 @@ pub fn make_tval(tk: i64, tb: bool, ti: i64, tf: f64, ts: String, ta: OcamlRef<V
     Rc::new(RefCell::new(TvalInner { tk, tb, ti, tf, ts, ta, ttab, t_aot, t_created, t_header }))
 }
 // ---- OCaml line 294 ----
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct TomlDoc {
     pub td_root: Tval,
     pub td_ser: OcamlRef<String>,
 }
 // ---- OCaml line 296 ----
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub enum RxAst {
     Rx_empty,
     Rx_char(char),
@@ -1061,7 +1061,7 @@ pub enum RxAst {
     Rx_wb(i64), // 0=\b 1=\B 2=\< 3=\>
 }
 // ---- OCaml line 310 ----
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub enum RxInst {
     Ri_char(char),
     Ri_any(bool),
@@ -1076,7 +1076,7 @@ pub enum RxInst {
     Ri_wb(i64),
 }
 // ---- OCaml line 323 ----
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct RxProg {
     pub rp_insts: Vec<RxInst>,
     pub rp_ngroups: i64,
@@ -1139,7 +1139,7 @@ pub fn make_tls_cfg(tc_server_name: Option<String>, tc_ca_files: Vec<String>, tc
 // OCaml line 371: exception Pg_server
 // ---- OCaml line 373 ----
 pub type PgConn = Rc<RefCell<PgConnInner>>;
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct PgConnInner {
     pub pg_fd: Fd,
     pub pg_dead: bool,
@@ -1167,7 +1167,7 @@ pub struct PgStmt {
 // OCaml line 395: exception My_unsupported
 // ---- OCaml line 397 ----
 pub type MyConn = Rc<RefCell<MyConnInner>>;
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct MyConnInner {
     pub my_fd: Fd,
     pub my_dead: bool,
@@ -1217,7 +1217,7 @@ pub fn make_my_result(my_res_conn: i64, my_res_cols: Vec<(String, i64, i64)>, my
 }
 // ---- OCaml line 434 ----
 pub type SshClient = Rc<RefCell<SshClientInner>>;
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct SshClientInner {
     pub ssh_sess: SshTransportSession,
     pub ssh_sftp: Option<SshTransportSftp>,
@@ -5459,7 +5459,7 @@ pub fn toml_out_str(
 // array when free, remove deletes a key or array element, stringify
 // emits TOML that parse reads back. Mirrors sa_toml.zig builder.
 // ---- OCaml line 2818 ----
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub enum TomlWalk {
     Walk_ok(Tval),
     Walk_not_found,
@@ -7084,7 +7084,7 @@ pub fn y_split_documents(
     )
 }
 // ---- OCaml line 3787 ----
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub enum YPart {
     Y_entry(String, Tval),
     Y_merge(Tval),

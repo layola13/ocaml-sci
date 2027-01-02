@@ -5394,7 +5394,7 @@ if (!(eku_ok(leaf.clone()))) {
 }
 // ---- OCaml line 9758 ----
 pub type TlsConn = Rc<RefCell<TlsConnInner>>;
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct TlsConnInner {
     pub t_fd: Fd,
     pub t_dead: bool,
@@ -5731,7 +5731,7 @@ pub fn p256_ecdh_shared(mut priv_: String, mut server_point: String) -> Option<S
 }
 }
 // ---- OCaml line 9908 ----
-#[derive(Clone, Debug, PartialEq, Drop)]
+#[derive(Clone, Debug, Drop)]
 pub struct TlsClientCfg {
     pub tcc_server_name: String,
     pub tcc_verify_host: String,
@@ -6937,7 +6937,7 @@ pub fn tls13_handshake(mut fd: Fd, mut cfg: TlsClientCfg) -> TlsConn {
                 // (Tls_server.random_bytes fn) dropped to align, unmapped.
                 match p3_tls_server_build_client_certificate_verify(ctx.clone(), sigalg.clone(), th_cv.clone()) {
     Ok(cv) => { (cert_msg.clone(), cv.clone()) },
-    Error(_) => { tls_fail((-(5))) },
+    Err(_) => { tls_fail((-(5))) },
     _ => panic!("Failure: match"),
 } } } },
     None => {
@@ -7267,7 +7267,7 @@ pub fn tls_shaped_cfg(mut host: String, mut profile: String) -> TlsClientCfg {
     _ => panic!("Failure: match"),
 } }; match { let _ = (read(cert_path.clone()), read(key_path.clone())); p3_tls_server_create_memory() } { // TODO-RS: stub def takes 0 args; cert/key reads preserved, dropped to align, unmapped
     Ok(ctx) => { Some(ctx.clone()) },
-    Error(_) => { tls_fail((-(5))) },
+    Err(_) => { tls_fail((-(5))) },
     _ => panic!("Failure: match"),
 } } },
     _ => { tls_fail((-(22))) },
@@ -7501,12 +7501,12 @@ pub fn ws_connect_handle(mut it : Interp, mut url : String, mut headers : Vec <(
     {
         let mut scheme_end = find_sub(url.clone(), "://".to_string(), 0);
         if ((scheme_end.clone()) <(0)) {
-            Error((-(5)))
+            Err((-(5)))
         } else {
             {
                 let mut scheme = string_sub(&(url.clone()), 0, scheme_end.clone());
                 if ((((((((scheme.clone()) !=("ws".to_string()))) &&(((scheme.clone()) !=("http".to_string()))))) &&(((scheme.clone()) !=("wss".to_string()))))) &&(((scheme.clone()) !=("https".to_string())))) {
-                    Error((-(5)))
+                    Err((-(5)))
                 } else {
                     {
                         let mut rest_start =((scheme_end.clone()) +(3));
@@ -7551,7 +7551,7 @@ pub fn ws_connect_handle(mut it : Interp, mut url : String, mut headers : Vec <(
     _ => panic!("Failure: match"),
 };
 if ((host.clone()) ==("".to_string())) {
-    Error((-(5)))
+    Err((-(5)))
 } else {
     match ocaml_try(|| {
         {
@@ -7748,7 +7748,7 @@ match ocaml_try(|| {
 if ((((((((code.clone()) !=(101))) ||((!(upgrade_ok.clone()))))) ||((!(connection_ok.clone()))))) ||((!(accept_ok.clone())))) {
     {
         ((wt.clone()).borrow().wt_close.clone())(());
-        Error((-(5)))
+        Err((-(5)))
     }
 } else {
     {
@@ -7786,8 +7786,8 @@ if ((((((((code.clone()) !=(101))) ||((!(upgrade_ok.clone()))))) ||((!(connectio
     Ok(__v) => __v, Err(__e) => match __e {
     e => { { ((wt.clone()).borrow().wt_close.clone())(()); panic!("Failure: {:?}", e.clone()) } },
 } } } } }) { Ok(__v) => __v, Err(__e) => match __e {
-    OcamlExn::Tls_fail(code) => { Error(code.clone()) },
-    _ => { Error((-(5))) },
+    OcamlExn::Tls_fail(code) => { Err(code.clone()) },
+    _ => { Err((-(5))) },
 } } } } } } } } } } } } }
 }
 // ---- OCaml line 11061 ----

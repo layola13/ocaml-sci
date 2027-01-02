@@ -396,6 +396,12 @@ pub fn array_blit<T: Clone + Drop>(src: &Vec<T>, src_off: i64, dst: &mut Vec<T>,
         dst[(dst_off + i) as usize] = src[(src_off + i) as usize].clone();
     }
 }
+pub fn array_sub<T: Clone + Drop>(xs: &Vec<T>, start: i64, len: i64) -> Vec<T>  {
+    if start < 0 || len < 0 || start + len > xs.len() as i64  {
+        panic!("Invalid_argument: Array.sub");
+    }
+    xs[start as usize..(start + len) as usize].to_vec()
+}
 // ---- strings / chars (byte semantics, lossy: see header) ----
 pub fn string_length(s: &String) -> i64  {
     s.len() as i64
