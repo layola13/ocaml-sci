@@ -122,7 +122,7 @@ pub fn init() -> i32 {
     unsafe { pc_frame_set(camera, 28, 1.0); }
     unsafe { pc_frame_set(camera, 29, 16.0); }
     unsafe { pc_frame_set(camera, 22, 0.5); }
-    unsafe { pc_frame_set(camera, 30, 0.24); }
+    unsafe { pc_frame_set(camera, 30, 2.0); }
     return 0;
 }
 pub static CAR: Mutex<i32> = Mutex::new(0);
