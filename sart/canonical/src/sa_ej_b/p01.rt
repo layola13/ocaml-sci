@@ -380,7 +380,7 @@ pub fn ej_call_expr(ctx: &EjCtx, m: &syntax::Module, func: &str,
         }
     };
     if syntax::has_body(sig) {
-        return Ok((format!("{}({})", ej_fn_name(func),
+        return Ok((format!("{}({})", ej_fn_name(ctx, func),
             argv.join(sa_base::__INTERN_92)), sig.return_fallible,
             sig.return_ty == sa_types::PrimType::Void));
     }

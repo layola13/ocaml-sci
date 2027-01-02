@@ -41,6 +41,9 @@ pub struct EjCtx {
     pub const_off: Vec<(String, i64)>,
     pub text_off: Vec<(String, i64)>,
     pub fn_idx: Vec<(String, i64)>,
+    // port7: (fname, short JS name) for defined fns,
+    // sorted by fname; empty when rename is off.
+    pub fn_short: Vec<(String, String)>,
     pub heap_start: i64,
     pub mem_init: i64,
     pub fallible_regs: Vec<String>,
@@ -694,7 +697,53 @@ pub fn ej_reg(r: &str) -> String {
     format!("v_{}", ej_sanitize(r))
 }
 
-pub fn ej_fn_name(fname: &str) -> String {
+// port7 (sunny-sart-js) fn-rename: defined program fns get
+// short $-names by call frequency (connect name bytes were
+// ~0.92MB of 14.2MB). SA_JS_FN_RENAME=0 restores sa_fn_*
+// verbatim. The $ pool cannot collide with host sa_*/v_*
+// identifiers or SA regs.
+pub fn ej_fn_rename() -> bool {
+    match std::env::var("SA_JS_FN_RENAME") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
+pub fn ej_short_name(rank: i64) -> String {
+    let alpha = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let alnum = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    let mut out = String::from("$");
+    if rank < 52 {
+        out.push(alpha[rank as usize] as char);
+    } else if rank < 52 + 52 * 62 {
+        let r = rank - 52;
+        out.push(alpha[(r / 62) as usize] as char);
+        out.push(alnum[(r % 62) as usize] as char);
+    } else {
+        let r = rank - 52 - 52 * 62;
+        out.push(alpha[(r / (62 * 62)) as usize] as char);
+        out.push(alnum[((r / 62) % 62) as usize] as char);
+        out.push(alnum[(r % 62) as usize] as char);
+    }
+    out
+}
+
+pub fn ej_fn_name(ctx: &EjCtx, fname: &str) -> String {
+    // fn_short is stored sorted by fname (rank lives in the
+    // short name itself); binary search keeps build-js fast
+    // on connect-scale modules (37k call sites).
+    let mut lo: usize = 0;
+    let mut hi: usize = ctx.fn_short.len();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if ctx.fn_short[mid].0.as_str() < fname {
+            lo = mid + 1;
+        } else if ctx.fn_short[mid].0.as_str() > fname {
+            hi = mid;
+        } else {
+            return ctx.fn_short[mid].1.clone();
+        }
+    }
     format!("sa_fn_{}", ej_sanitize(fname))
 }
 
