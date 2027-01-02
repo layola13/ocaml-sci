@@ -52,6 +52,7 @@ use crate::interp_part2::*;
 use crate::interp_exec::*;
 use crate::interp_part3::*;
 use crate::interp_part4::*;
+pub use crate::interp_part3::{p3_obj_magic as obj_magic, p3_unix_write as unix_write};
 pub use crate::duck_db_part1::{string_get, char_code, array_length, array_make, char_chr, array_sub, array_for_all, string_init, array_blit, unix_openfile, unix_read, unix_close, list_filter_map, UnixOpenFlag};
 
 // ===== OCaml runtime compatibility prelude (interp) =====
@@ -269,6 +270,68 @@ pub fn ocaml_min<T: PartialOrd + Drop>(a: T, b: T) -> T {
 pub fn ocaml_max<T: PartialOrd + Drop>(a: T, b: T) -> T {
     if a > b { a } else { b }
 }
+
+// Batch 10 missing-name family (interp_exec call sites): OCaml
+// min/max, Int32/Int64 bit helpers (int32 values ride in i64 in
+// this transcription, sign-extended), List.nth_opt,
+// String.index_from_opt/for_all, Bytes int64 LE accessors,
+// really_input, Unix._exit, Pg auth method polymorphic variants.
+pub fn min<T: PartialOrd + Drop>(a: T, b: T) -> T { ocaml_min(a, b) }
+pub fn max<T: PartialOrd + Drop>(a: T, b: T) -> T { ocaml_max(a, b) }
+pub fn int32_of_int(n: i64) -> i64 { (n << 32) >> 32 }
+pub fn int32_to_int(n: i64) -> i64 { (n << 32) >> 32 }
+pub fn int32_logor(a: i64, b: i64) -> i64 { ((a | b) << 32) >> 32 }
+pub fn int32_shift_left(a: i64, n: i64) -> i64 { ((a << n) << 32) >> 32 }
+pub fn int32_float_of_bits(n: i64) -> f64 { f32::from_bits(n as u32) as f64 }
+pub fn int64_float_of_bits(n: i64) -> f64 { f64::from_bits(n as u64) }
+pub fn list_nth_opt<T: Clone + Drop>(xs: &Vec<T>, i: i64) -> Option<T> {
+    if i < 0 { None } else { xs.get(i as usize).cloned() }
+}
+pub fn string_index_from_opt(s: &String, start: i64, c: char) -> Option<i64> {
+    let bytes = s.as_bytes();
+    if start < 0 || start as usize > bytes.len() {
+        panic!("Invalid_argument: String.index_from_opt");
+    }
+    let mut i = start as usize;
+    while i < bytes.len() {
+        if bytes[i] == c as u8 { return Some(i as i64); }
+        i += 1;
+    }
+    None
+}
+pub fn string_for_all<F: FnMut(char) -> bool + Drop>(mut f: F, s: &String) -> bool {
+    s.as_bytes().iter().all(|b| f(*b as char))
+}
+pub fn bytes_get_int64_le(b: &BytesT, i: i64) -> i64 {
+    let bytes = b.borrow();
+    let mut v: u64 = 0;
+    for k in 0..8 {
+        v |= (bytes[(i + k) as usize] as u64) << (8 * k);
+    }
+    v as i64
+}
+pub fn bytes_set_int64_le(b: &BytesT, i: i64, v: i64) {
+    let mut out = b.borrow_mut();
+    for k in 0..8 {
+        out[(i + k) as usize] = ((v >> (8 * k)) & 0xFF) as u8;
+    }
+}
+pub fn really_input(ic: InChannel, buf: BytesT, off: i64, len: i64) {
+    // OCaml really_input: exactly len bytes or End_of_file.
+    let mut got: i64 = 0;
+    while got < len {
+        let chunk = unix_read(ic.clone(), buf.clone(), off + got, len - got);
+        if chunk == 0 {
+            panic!("End_of_file");
+        }
+        got += chunk;
+    }
+}
+pub fn unix__exit(code: i64) -> ! {
+    std::process::exit(code as i32)
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum PgAuthMethod { Poly_None, Poly_Clear, Poly_Md5, Poly_Sasl }
 pub fn string_of_int(n: i64) -> String {
     format!("{}", n)
 }

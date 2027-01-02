@@ -25,6 +25,7 @@ pub mod interp_part2;
 pub mod interp_part3;
 pub mod interp_part4;
 pub mod interp_exec;
+pub mod release_prov;
 // duck_db's 4 parts, declared at crate root (flat src/ layout,
 // sla_lower precedent); duck_db.rt is the re-export shim.
 pub mod duck_db_part1;

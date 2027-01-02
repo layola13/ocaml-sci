@@ -2889,7 +2889,7 @@ pub fn rx_exec(prog: RxProg, text: String, range_start: i64,
         } else {
             match insts[pc as usize].clone() {
                 Ri_char(c) => sp < range_end
-                    && rx_char_eq(prog.rp_icase, p4_byte(text, sp), c)
+                    && rx_char_eq(prog.rp_icase, p4_byte(text, sp), char_code(c))
                     && run(prog, insts, text, ntext, range_start, range_end,
                         caps, steps, pc + 1, sp + 1),
                 Ri_any(incl) => sp < range_end

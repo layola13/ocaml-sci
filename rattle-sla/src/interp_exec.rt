@@ -15,6 +15,8 @@ use crate::interp_part1::{Tvalue::*, OcamlExn::*};
 use crate::syntax::value::*;
 use crate::syntax::body::*;
 use crate::sa_types::PrimType::*;
+use crate::release_prov::release_prov_extend;
+use crate::interp_part1::PgAuthMethod::*;
 
 // interp_exec fragment 1: mechanical OCaml -> Rattle transcription
 // Source: lib/interp.ml lines 13784-19000, epoch115 base.
@@ -86,7 +88,7 @@ pub fn exec(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
 // ---- OCaml line 13799 ----
 pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
     // ---- OCaml line 13800 ----
-    let m = (it).borrow().m.clone();
+    let m = (it.clone()).borrow().m.clone();
     // ---- OCaml line 13801 ----
     let (lo, hi) = func_range(&m, &fsig);
     // ---- OCaml line 13802 ----
@@ -105,17 +107,17 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
     // ---- OCaml line 13811 ----
     let drop_stack_blocks = |_unit| {
         hashtbl_iter((|_, id| {
-            (match hashtbl_find_opt(&((it).borrow().blocks.clone()), &(id)) {
+            (match hashtbl_find_opt(&((it.clone()).borrow().blocks.clone()), &(id)) {
                 // ---- OCaml line 13815 ----
                 Some(bytes) => {
-                    clear_overlay_range(it, id, 0, (bytes_length(&(bytes))))
+                    clear_overlay_range(it.clone(), id, 0, (bytes_length(&(bytes))))
                 },
                 // ---- OCaml line 13817 ----
                 None => {
                     ()
                 },
             });
-            block_remove(it, id)
+            block_remove(it.clone(), id)
         }), &(stack_blocks));
         hashtbl_clear(&(stack_blocks))
     };
@@ -164,11 +166,11 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
         } else {
             VInt(0)
         };
-        set_reg(frame, (p).pname.clone(), v);
+        set_reg(frame.clone(), (p).pname.clone(), v);
         set_ty((p).pname.clone(), (p).pty.clone())
     }), &((fsig).params.clone()));
     // ---- OCaml line 13838 ----
-    let labels = match hashtbl_find_opt(&((it).borrow().labels.clone()), &((fsig).fname.clone())) {
+    let labels = match hashtbl_find_opt(&((it.clone()).borrow().labels.clone()), &((fsig).fname.clone())) {
         // ---- OCaml line 13840 ----
         Some(t) => {
             t
@@ -196,12 +198,12 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
         if (fsig).return_fallible.clone() {
             (match v {
                 // ---- OCaml line 13850 ----
-                VFallible(_) => {
+                VFallible(_, _) => {
                     v
                 },
                 // ---- OCaml line 13850 ----
                 _ => {
-                    VFallible(0, v)
+                    VFallible(0, Box::new(v))
                 },
             })
         } else {
@@ -217,7 +219,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
         let defs = hashtbl_create(32);
         // ---- OCaml line 13858 ----
         let bump_def = |r| {
-            hashtbl_replace(&(defs), r, (((match hashtbl_find_opt(&(defs), &(r)) {
+            hashtbl_replace(&(defs), r.clone(), (((match hashtbl_find_opt(&(defs), &(r)) {
                 // ---- OCaml line 13860 ----
                 Some(n) => {
                     n
@@ -282,10 +284,10 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
     // ---- OCaml line 13889 ----
     let finished = ocaml_ref(None);
     // ---- OCaml line 13890 ----
-    let trace = (sys_getenv_opt("SA_TRACE".to_string()) != None);
+    let trace = (sys_getenv_opt(&"SA_TRACE".to_string()) != None);
     (match ocaml_try(|| {
         while ((deref_clone(&(finished)) == None) && (deref_clone(&(pc)) < hi)) {
-            step_gas(it);
+            step_gas(it.clone());
             // ---- OCaml line 13894 ----
             let inst = ((m).insts.clone())[(deref_clone(&(pc))) as usize].clone();
             if trace {
@@ -295,7 +297,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                 // ---- OCaml line 13898 ----
                 Alloc { dst, size, stack, nozero, .. } => {
                     // ---- OCaml line 13899 ----
-                    let n64 = to_int64((eval_value(it, frame, size)));
+                    let n64 = to_int64((eval_value(it.clone(), frame.clone(), size)));
                     if ((int64_compare(n64, 0) < 0) || (int64_compare(n64, 0x40000000) > 0)) {
                         panic!("Panic_exn: {}: {}", 107, "allocation size out of range".to_string())
                     };
@@ -309,22 +311,22 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                     } {
                         // ---- OCaml line 13905 ----
                         Some(id) => {
-                            (match hashtbl_find_opt(&((it).borrow().blocks.clone()), &(id)) {
+                            (match hashtbl_find_opt(&((it.clone()).borrow().blocks.clone()), &(id)) {
                                 // ---- OCaml line 13907 ----
                                 Some(bytes) if (bytes_length(&(bytes)) >= n) => {
                                     bytes_fill(&(bytes), 0, (bytes_length(&(bytes))), '\0');
-                                    clear_overlay_range(it, id, 0, (bytes_length(&(bytes))));
+                                    clear_overlay_range(it.clone(), id, 0, (bytes_length(&(bytes))));
                                     id
                                 },
                                 // ---- OCaml line 13911 ----
                                 Some(bytes) => {
-                                    clear_overlay_range(it, id, 0, (bytes_length(&(bytes))));
-                                    block_put(it, id, (bytes_make(n, '\0')));
+                                    clear_overlay_range(it.clone(), id, 0, (bytes_length(&(bytes))));
+                                    block_put(it.clone(), id, (bytes_make(n, '\0')));
                                     id
                                 },
                                 // ---- OCaml line 13915 ----
                                 None => {
-                                    block_put(it, id, (bytes_make(n, '\0')));
+                                    block_put(it.clone(), id, (bytes_make(n, '\0')));
                                     id
                                 },
                             })
@@ -332,9 +334,9 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                         // ---- OCaml line 13919 ----
                         None => {
                             // ---- OCaml line 13920 ----
-                            let id = deref_clone(&(((it).borrow().next_block.clone())));
-                            { let __v = deref_clone(&((it).borrow().next_block.clone())) + 1; *((it).borrow().next_block.clone()).borrow_mut() = __v; };
-                            block_put(it, id, (bytes_make(n, (if (nozero && (!stack)) {
+                            let id = deref_clone(&(((it.clone()).borrow().next_block.clone())));
+                            { let __v = deref_clone(&((it.clone()).borrow().next_block.clone())) + 1; *((it.clone()).borrow().next_block.clone()).borrow_mut() = __v; };
+                            block_put(it.clone(), id, (bytes_make(n, (if (nozero && (!stack)) {
                                 '\u{a5}'
                             } else {
                                 '\0'
@@ -346,24 +348,24 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                         },
                     };
                     if (!stack) {
-                        hashtbl_replace(&((it).borrow().heap_blocks.clone()), id, ())
+                        hashtbl_replace(&((it.clone()).borrow().heap_blocks.clone()), id, ())
                     };
-                    set_reg(frame, dst, (VPtr((id, 0))));
+                    set_reg(frame.clone(), dst.clone(), (VPtr((id, 0))));
                     set_ty(dst, Ptr);
                     { let __v = deref_clone(&(pc)) + 1; *(pc).borrow_mut() = __v; }
                 },
                 // ---- OCaml line 13933 ----
                 Load { dst, base, offset, ty, is_take } => {
                     // ---- OCaml line 13934 ----
-                    let bv = eval_value(it, frame, (Reg(base)));
+                    let bv = eval_value(it.clone(), frame.clone(), (Reg(base)));
                     (match bv {
                         // ---- OCaml line 13936 ----
                         VFallible(st, v) => {
-                            set_reg(frame, dst, (if (offset == 0) {
+                            set_reg(frame.clone(), dst.clone(), (if (offset == 0) {
                                 VInt(st)
                             } else {
                                 if (offset == 8) {
-                                    v
+                                    *v
                                 } else {
                                     VInt(0)
                                 }
@@ -372,14 +374,14 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                             { let __v = deref_clone(&(pc)) + 1; *(pc).borrow_mut() = __v; }
                         },
                         // ---- OCaml line 13942 ----
-                        _ if (decode_ptr(it, bv) != None) => {
+                        _ if (decode_ptr(it.clone(), bv) != None) => {
                             // ---- OCaml line 13943 ----
-                            let (b, o) = option_get((decode_ptr(it, bv)));
+                            let (b, o) = option_get((decode_ptr(it.clone(), bv)));
                             // ---- OCaml line 13944 ----
                             let ptr = VPtr((b, (o + offset)));
-                            set_reg(frame, dst, (mem_load(it, ptr, ty)));
+                            set_reg(frame.clone(), dst.clone(), (mem_load(it.clone(), ptr, ty)));
                             if is_take {
-                                mem_store(it, ptr, ty, (VInt(0)))
+                                mem_store(it.clone(), ptr, ty, (VInt(0)))
                             };
                             set_ty(dst, ty);
                             { let __v = deref_clone(&(pc)) + 1; *(pc).borrow_mut() = __v; }
@@ -393,9 +395,9 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                 // ---- OCaml line 13950 ----
                 Store { base, offset, value, ty, .. } => {
                     // ---- OCaml line 13951 ----
-                    let bv = eval_value(it, frame, (Reg(base)));
+                    let bv = eval_value(it.clone(), frame.clone(), (Reg(base)));
                     // ---- OCaml line 13952 ----
-                    let ptr = match decode_ptr(it, bv) {
+                    let ptr = match decode_ptr(it.clone(), bv) {
                         // ---- OCaml line 13954 ----
                         Some((b, o)) => {
                             VPtr((b, (o + offset)))
@@ -406,7 +408,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                         },
                     };
                     // ---- OCaml line 13957 ----
-                    let v = eval_value(it, frame, value);
+                    let v = eval_value(it.clone(), frame.clone(), value);
                     // ---- OCaml line 13958 ----
                     let sty = match ty {
                         // ---- OCaml line 13958 ----
@@ -418,17 +420,17 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                             infer_store_ty(v)
                         },
                     };
-                    mem_store(it, ptr, sty, v);
+                    mem_store(it.clone(), ptr, sty, v);
                     { let __v = deref_clone(&(pc)) + 1; *(pc).borrow_mut() = __v; }
                 },
                 // ---- OCaml line 13961 ----
                 Atomic_load { dst, base, offset, ty, ordering: _ } => {
                     // ---- OCaml line 13962 ----
-                    let bv = eval_value(it, frame, (Reg(base)));
-                    (match decode_ptr(it, bv) {
+                    let bv = eval_value(it.clone(), frame.clone(), (Reg(base)));
+                    (match decode_ptr(it.clone(), bv) {
                         // ---- OCaml line 13964 ----
                         Some((b, o)) => {
-                            set_reg(frame, dst, (mem_load(it, (VPtr((b, (o + offset)))), ty)));
+                            set_reg(frame.clone(), dst.clone(), (mem_load(it.clone(), (VPtr((b, (o + offset)))), ty)));
                             set_ty(dst, ty)
                         },
                         // ---- OCaml line 13967 ----
@@ -441,12 +443,12 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                 // ---- OCaml line 13969 ----
                 Atomic_store { base, offset, value, ordering: _, ty, .. } => {
                     // ---- OCaml line 13970 ----
-                    let bv = eval_value(it, frame, (Reg(base)));
-                    (match decode_ptr(it, bv) {
+                    let bv = eval_value(it.clone(), frame.clone(), (Reg(base)));
+                    (match decode_ptr(it.clone(), bv) {
                         // ---- OCaml line 13972 ----
                         Some((b, o)) => {
                             // ---- OCaml line 13973 ----
-                            let v = eval_value(it, frame, value);
+                            let v = eval_value(it.clone(), frame.clone(), value);
                             // ---- OCaml line 13974 ----
                             let sty = match ty {
                                 // ---- OCaml line 13974 ----
@@ -458,7 +460,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                                     infer_store_ty(v)
                                 },
                             };
-                            mem_store(it, (VPtr((b, (o + offset)))), sty, v)
+                            mem_store(it.clone(), (VPtr((b, (o + offset)))), sty, v)
                         },
                         // ---- OCaml line 13976 ----
                         None => {
@@ -470,8 +472,8 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                 // ---- OCaml line 13978 ----
                 Cmpxchg { dst, ok, base, offset, expected, new_value, ty, .. } => {
                     // ---- OCaml line 13979 ----
-                    let bv = eval_value(it, frame, (Reg(base)));
-                    (match decode_ptr(it, bv) {
+                    let bv = eval_value(it.clone(), frame.clone(), (Reg(base)));
+                    (match decode_ptr(it.clone(), bv) {
                         // ---- OCaml line 13981 ----
                         Some((b, o)) => {
                             // ---- OCaml line 13982 ----
@@ -488,20 +490,20 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                                 },
                             };
                             // ---- OCaml line 13984 ----
-                            let cur = mem_load(it, ptr, cty);
+                            let cur = mem_load(it.clone(), ptr, cty);
                             // ---- OCaml line 13985 ----
-                            let exp = eval_value(it, frame, expected);
+                            let exp = eval_value(it.clone(), frame.clone(), expected);
                             // ---- OCaml line 13986 ----
                             let is_eq = int64_equal((((to_int64(cur)) & (width_mask(cty)))), (((to_int64(exp)) & (width_mask(cty)))));
                             if is_eq {
-                                mem_store(it, ptr, cty, (eval_value(it, frame, new_value)))
+                                mem_store(it.clone(), ptr, cty, (eval_value(it.clone(), frame.clone(), new_value)))
                             };
-                            set_reg(frame, dst, cur);
+                            set_reg(frame.clone(), dst.clone(), cur);
                             set_ty(dst, cty);
                             (match ok {
                                 // ---- OCaml line 13994 ----
                                 Some(o) => {
-                                    set_reg(frame, o, (VInt((if is_eq {
+                                    set_reg(frame.clone(), o, (VInt((if is_eq {
                                         1
                                     } else {
                                         0
@@ -524,8 +526,8 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                 // ---- OCaml line 14000 ----
                 Atomic_rmw { dst, base, offset, value, rmw_op, ty, .. } => {
                     // ---- OCaml line 14001 ----
-                    let bv = eval_value(it, frame, (Reg(base)));
-                    (match decode_ptr(it, bv) {
+                    let bv = eval_value(it.clone(), frame.clone(), (Reg(base)));
+                    (match decode_ptr(it.clone(), bv) {
                         // ---- OCaml line 14003 ----
                         Some((b, o)) => {
                             // ---- OCaml line 14004 ----
@@ -542,9 +544,9 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                                 },
                             };
                             // ---- OCaml line 14006 ----
-                            let cur = mem_load(it, ptr, cty);
+                            let cur = mem_load(it.clone(), ptr, cty);
                             // ---- OCaml line 14007 ----
-                            let operand = eval_value(it, frame, value);
+                            let operand = eval_value(it.clone(), frame.clone(), value);
                             // ---- OCaml line 14008 ----
                             let nv = {
                                 // ---- OCaml line 14011 ----
@@ -633,8 +635,8 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                                     },
                                 }))
                             };
-                            mem_store(it, ptr, cty, nv);
-                            set_reg(frame, dst, cur);
+                            mem_store(it.clone(), ptr, cty, nv);
+                            set_reg(frame.clone(), dst.clone(), cur);
                             set_ty(dst, cty)
                         },
                         // ---- OCaml line 14033 ----
@@ -651,14 +653,14 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                 // ---- OCaml line 14036 ----
                 Borrow { dst, src, mut_: _ } => {
                     // ---- OCaml line 14037 ----
-                    let v = match hashtbl_find_opt(&(frame), &(src)) {
+                    let v = match hashtbl_find_opt(&(frame.clone()), &(src)) {
                         // ---- OCaml line 14039 ----
                         Some(x) => {
                             x
                         },
                         // ---- OCaml line 14040 ----
                         None => {
-                            (match hashtbl_find_opt(&((it).borrow().const_ids.clone()), &(src)) {
+                            (match hashtbl_find_opt(&((it.clone()).borrow().const_ids.clone()), &(src)) {
                                 // ---- OCaml line 14042 ----
                                 Some(id) => {
                                     VPtr((id, 0))
@@ -670,8 +672,8 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                             })
                         },
                     };
-                    set_reg(frame, dst, v);
-                    set_ty(dst, (if hashtbl_mem(&((it).borrow().const_ids.clone()), &(src)) {
+                    set_reg(frame.clone(), dst.clone(), v);
+                    set_ty(dst, (if hashtbl_mem(&((it.clone()).borrow().const_ids.clone()), &(src)) {
                         Ptr
                     } else {
                         ty_of_reg(src)
@@ -685,13 +687,13 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                 // ---- OCaml line 14049 ----
                 Release(r) => {
                     if hashtbl_mem(&(alloc_roots), &(r)) {
-                        match hashtbl_find_opt(&(frame), &(r)) {
+                        match hashtbl_find_opt(&(frame.clone()), &(r)) {
                             // ---- OCaml line 14055 ----
                             Some(v) => {
-                                (match decode_ptr(it, v) {
+                                (match decode_ptr(it.clone(), v) {
                                     // ---- OCaml line 14057 ----
                                     Some((b, 0)) if (b > 0) => {
-                                        block_remove(it, b)
+                                        block_remove(it.clone(), b)
                                     },
                                     // ---- OCaml line 14058 ----
                                     _ => {
@@ -709,14 +711,14 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                 },
                 // ---- OCaml line 14062 ----
                 Assign { dst, src } => {
-                    set_reg(frame, dst, (eval_value(it, frame, src)));
+                    set_reg(frame.clone(), dst.clone(), (eval_value(it.clone(), frame.clone(), src)));
                     set_ty(dst, (value_ty(src)));
                     { let __v = deref_clone(&(pc)) + 1; *(pc).borrow_mut() = __v; }
                 },
                 // ---- OCaml line 14066 ----
                 Op { dst, op, a, b, c, target_ty } => {
                     // ---- OCaml line 14067 ----
-                    let av = eval_value(it, frame, a);
+                    let av = eval_value(it.clone(), frame.clone(), a);
                     // ---- OCaml line 14068 ----
                     let bv = option_map((|x| eval_value(it.clone(), frame.clone(), x)), b);
                     // ---- OCaml line 14069 ----
@@ -733,7 +735,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                                 F64
                             },
                             // ---- OCaml line 14075 ----
-                            Op_sitofp | Op_uitofp => {
+                            OpKind::Op_sitofp | OpKind::Op_uitofp => {
                                 (match target_ty {
                                     // ---- OCaml line 14076 ----
                                     Some(t) => {
@@ -796,20 +798,20 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                             }
                         }
                     };
-                    set_reg(frame, dst, (eval_op(op, av, bv, cv, target_ty, (value_ty(a)))));
+                    set_reg(frame.clone(), dst.clone(), (eval_op(op, av, bv, cv, target_ty, (value_ty(a)))));
                     set_ty(dst, dst_ty);
                     { let __v = deref_clone(&(pc)) + 1; *(pc).borrow_mut() = __v; }
                 },
                 // ---- OCaml line 14091 ----
                 Ptr_add { dst, base, off } => {
                     // ---- OCaml line 14092 ----
-                    let bv = eval_value(it, frame, (Reg(base)));
+                    let bv = eval_value(it.clone(), frame.clone(), (Reg(base)));
                     // ---- OCaml line 14093 ----
-                    let delta = to_int64((eval_value(it, frame, off)));
-                    (match decode_ptr(it, bv) {
+                    let delta = to_int64((eval_value(it.clone(), frame.clone(), off)));
+                    (match decode_ptr(it.clone(), bv) {
                         // ---- OCaml line 14095 ----
                         Some((b, o)) => {
-                            set_reg(frame, dst, (VPtr((b, (o + delta)))));
+                            set_reg(frame.clone(), dst.clone(), (VPtr((b, (o + delta)))));
                             set_ty(dst, Ptr)
                         },
                         // ---- OCaml line 14098 ----
@@ -817,7 +819,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                             (match bv {
                                 // ---- OCaml line 14100 ----
                                 VInt(n) => {
-                                    set_reg(frame, dst, (VInt(((n + delta)))))
+                                    set_reg(frame.clone(), dst.clone(), (VInt(((n + delta)))))
                                 },
                                 // ---- OCaml line 14101 ----
                                 _ => {
@@ -835,7 +837,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                 // ---- OCaml line 14104 ----
                 Br { cond, then_label, else_label } => {
                     // ---- OCaml line 14105 ----
-                    let cv = eval_value(it, frame, (Reg(cond)));
+                    let cv = eval_value(it.clone(), frame.clone(), (Reg(cond)));
                     *(pc).borrow_mut() = jump_target((if (is_null(cv) || (to_int64(cv) == 0)) {
                         else_label
                     } else {
@@ -845,7 +847,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                 // ---- OCaml line 14107 ----
                 Br_null { reg, null_label, notnull_label } => {
                     // ---- OCaml line 14108 ----
-                    let rv = eval_value(it, frame, (Reg(reg)));
+                    let rv = eval_value(it.clone(), frame.clone(), (Reg(reg)));
                     *(pc).borrow_mut() = jump_target((if is_null(rv) {
                         null_label
                     } else {
@@ -856,15 +858,15 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                 Call { dst, func, args } => {
                     // ---- OCaml line 14111 ----
                     let argvals = list_map((|a| {
-                        eval_value(it, frame, (a).aval.clone())
+                        eval_value(it.clone(), frame.clone(), (a).aval.clone())
                     }), &(args));
                     // ---- OCaml line 14112 ----
-                    let rv = call_by_name(it, func, argvals);
+                    let rv = call_by_name(it.clone(), func, argvals);
                     (match dst {
                         // ---- OCaml line 14114 ----
                         Some(d) => {
-                            set_reg(frame, d, rv);
-                            (match find_sig((it).borrow().m.clone(), func) {
+                            set_reg(frame.clone(), d.clone(), rv);
+                            (match find_sig(&(it.clone()).borrow().m.clone(), func.as_str()) {
                                 // ---- OCaml line 14117 ----
                                 Some(cs) => {
                                     set_ty(d, (cs).return_ty.clone());
@@ -888,16 +890,16 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                 // ---- OCaml line 14124 ----
                 Call_indirect { dst, fn_, args, carried_sig: _ } => {
                     // ---- OCaml line 14125 ----
-                    let fv = eval_value(it, frame, fn_);
+                    let fv = eval_value(it.clone(), frame.clone(), fn_);
                     // ---- OCaml line 14126 ----
                     let argvals = list_map((|a| {
-                        eval_value(it, frame, (a).aval.clone())
+                        eval_value(it.clone(), frame.clone(), (a).aval.clone())
                     }), &(args));
                     // ---- OCaml line 14127 ----
                     let rv = match fv {
                         // ---- OCaml line 14129 ----
                         VFn(name) => {
-                            call_by_name(it, name, argvals)
+                            call_by_name(it.clone(), name, argvals)
                         },
                         // ---- OCaml line 14130 ----
                         _ => {
@@ -907,7 +909,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                     (match dst {
                         // ---- OCaml line 14132 ----
                         Some(d) => {
-                            set_reg(frame, d, rv);
+                            set_reg(frame.clone(), d.clone(), rv);
                             set_ty(d, I64)
                         },
                         // ---- OCaml line 14132 ----
@@ -920,7 +922,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                 // ---- OCaml line 14134 ----
                 Try_bare(src) => {
                     // ---- OCaml line 14135 ----
-                    let sv = eval_value(it, frame, (Reg(src)));
+                    let sv = eval_value(it.clone(), frame.clone(), (Reg(src)));
                     (match sv {
                         // ---- OCaml line 14137 ----
                         VFallible(st, _) => {
@@ -939,14 +941,14 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                 // ---- OCaml line 14140 ----
                 Try_op { dst, src } => {
                     // ---- OCaml line 14141 ----
-                    let sv = eval_value(it, frame, (Reg(src)));
+                    let sv = eval_value(it.clone(), frame.clone(), (Reg(src)));
                     (match sv {
                         // ---- OCaml line 14143 ----
                         VFallible(st, v) => {
                             if (st != 0) {
                                 *(finished).borrow_mut() = Some(sv)
                             } else {
-                                set_reg(frame, dst, v);
+                                set_reg(frame.clone(), dst.clone(), *v);
                                 set_ty(dst, (match hashtbl_find_opt(&(fallible_payload), &(src)) {
                                     // ---- OCaml line 14149 ----
                                     Some(t) => {
@@ -968,24 +970,24 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                 },
                 // ---- OCaml line 14154 ----
                 Early_return => {
-                    *(finished).borrow_mut() = Some((VFallible(1, VVoid)))
+                    *(finished).borrow_mut() = Some((VFallible(1, Box::new(VVoid))))
                 },
                 // ---- OCaml line 14155 ----
                 Panic(code) => {
                     // ---- OCaml line 14156 ----
-                    let c = (to_int64((eval_value(it, frame, code))));
+                    let c = (to_int64((eval_value(it.clone(), frame.clone(), code))));
                     panic!("Panic_exn: {}: {}", c, "panic".to_string())
                 },
                 // ---- OCaml line 14158 ----
                 Panic_msg { code, msg, len } => {
                     // ---- OCaml line 14159 ----
-                    let c = (to_int64((eval_value(it, frame, code))));
+                    let c = (to_int64((eval_value(it.clone(), frame.clone(), code))));
                     // ---- OCaml line 14160 ----
                     let text = match (msg, len) {
                         // ---- OCaml line 14162 ----
                         (Some(mv), Some(lv)) => {
                             (match ocaml_try(|| {
-                                bytes_of_ptr(it, (eval_value(it, frame, mv)), ((to_int64((eval_value(it, frame, lv))))))
+                                bytes_of_ptr(it.clone(), (eval_value(it.clone(), frame.clone(), mv)), ((to_int64((eval_value(it.clone(), frame.clone(), lv))))))
                             }) { /* TODO-RS Q1: exception mechanism */
                                 Ok(__v) => __v,
                                 Err(__e) => match __e {
@@ -1013,35 +1015,35 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                         },
                         // ---- OCaml line 14172 ----
                         Some(vv) => {
-                            eval_value(it, frame, vv)
+                            eval_value(it.clone(), frame.clone(), vv)
                         },
                     };
                     *(finished).borrow_mut() = Some((wrap_result(rv)))
                 },
                 // ---- OCaml line 14175 ----
                 Raw_cast { dst, src } | Assume_safe { dst, src } => {
-                    set_reg(frame, dst, (eval_value(it, frame, (Reg(src)))));
+                    set_reg(frame.clone(), dst.clone(), (eval_value(it.clone(), frame.clone(), (Reg(src)))));
                     set_ty(dst, Ptr);
                     { let __v = deref_clone(&(pc)) + 1; *(pc).borrow_mut() = __v; }
                 },
                 // ---- OCaml line 14179 ----
                 Assume_borrow { dst, src, mut_: _ } => {
-                    set_reg(frame, dst, (eval_value(it, frame, (Reg(src)))));
+                    set_reg(frame.clone(), dst.clone(), (eval_value(it.clone(), frame.clone(), (Reg(src)))));
                     set_ty(dst, Ptr);
                     { let __v = deref_clone(&(pc)) + 1; *(pc).borrow_mut() = __v; }
                 },
                 // ---- OCaml line 14183 ----
-                Transfer(_) | Assume_cap(_) | Assert_cap(_) | Register_contract(_) | Assume_pred(_) | Handle_fails(_) => {
+                Transfer { .. } | Assume_cap { .. } | Assert_cap { .. } | Register_contract { .. } | Assume_pred { .. } | Handle_fails { .. } => {
                     { let __v = deref_clone(&(pc)) + 1; *(pc).borrow_mut() = __v; }
                 },
                 // ---- OCaml line 14185 ----
                 Assert_pred { reg, op, bound } => {
                     // ---- OCaml line 14186 ----
-                    let x = to_int64((eval_value(it, frame, (Reg(reg)))));
+                    let x = to_int64((eval_value(it.clone(), frame.clone(), (Reg(reg)))));
                     // ---- OCaml line 14187 ----
-                    let y = to_int64((eval_value(it, frame, bound)));
+                    let y = to_int64((eval_value(it.clone(), frame.clone(), bound)));
                     // ---- OCaml line 14188 ----
-                    let ok = match op {
+                    let ok = match op.as_str() {
                         // ---- OCaml line 14190 ----
                         "lt" => {
                             (x < y)
@@ -1075,18 +1077,18 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                 // ---- OCaml line 14198 ----
                 Memcpy { dst, src, n } | Memmove { dst, src, n } => {
                     // ---- OCaml line 14199 ----
-                    let dv = eval_value(it, frame, dst);
+                    let dv = eval_value(it.clone(), frame.clone(), dst);
                     // ---- OCaml line 14200 ----
-                    let sv = eval_value(it, frame, src);
+                    let sv = eval_value(it.clone(), frame.clone(), src);
                     // ---- OCaml line 14201 ----
-                    let nv = (to_int64((eval_value(it, frame, n))));
-                    (match (decode_ptr(it, dv), decode_ptr(it, sv)) {
+                    let nv = (to_int64((eval_value(it.clone(), frame.clone(), n))));
+                    (match (decode_ptr(it.clone(), dv), decode_ptr(it.clone(), sv)) {
                         // ---- OCaml line 14203 ----
                         (Some((db, doff)), Some((sb, soff))) => {
                             // ---- OCaml line 14204 ----
-                            let dbytes = check_bounds(it, (db, doff), nv);
+                            let dbytes = check_bounds(it.clone(), (db, doff), nv);
                             // ---- OCaml line 14205 ----
-                            let sbytes = check_bounds(it, (sb, soff), nv);
+                            let sbytes = check_bounds(it.clone(), (sb, soff), nv);
                             // ---- OCaml line 14206 ----
                             let tmp = bytes_sub(&(sbytes), (soff), nv);
                             // ---- OCaml line 14208 ----
@@ -1095,10 +1097,10 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                                 if (((bb == sb) && (int64_compare(oo, soff) >= 0)) && (int64_compare(oo, ((soff + (nv)))) < 0)) {
                                     *(entries).borrow_mut() = cons(((oo - soff), v), deref_clone(&(entries)))
                                 }
-                            }), &((it).borrow().overlay.clone()));
+                            }), &((it.clone()).borrow().overlay.clone()));
                             bytes_blit(&(tmp), 0, &(dbytes), (doff), nv);
                             list_iter((|(rel, v)| {
-                                hashtbl_replace(&((it).borrow().overlay.clone()), (db, (doff + rel)), v)
+                                hashtbl_replace(&((it.clone()).borrow().overlay.clone()), (db, (doff + rel)), v)
                             }), &(deref_clone(&(entries))))
                         },
                         // ---- OCaml line 14219 ----
@@ -1111,20 +1113,20 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                 // ---- OCaml line 14221 ----
                 Memset { dst, val_byte, n } => {
                     // ---- OCaml line 14222 ----
-                    let dv = eval_value(it, frame, dst);
+                    let dv = eval_value(it.clone(), frame.clone(), dst);
                     // ---- OCaml line 14223 ----
-                    let byte = char_chr((((to_int64((eval_value(it, frame, val_byte)))) & 0xFF)));
+                    let byte = char_chr((((to_int64((eval_value(it.clone(), frame.clone(), val_byte)))) & 0xFF)));
                     // ---- OCaml line 14224 ----
-                    let nv = (to_int64((eval_value(it, frame, n))));
-                    (match decode_ptr(it, dv) {
+                    let nv = (to_int64((eval_value(it.clone(), frame.clone(), n))));
+                    (match decode_ptr(it.clone(), dv) {
                         // ---- OCaml line 14226 ----
                         Some((db, doff)) => {
                             // ---- OCaml line 14227 ----
-                            let dbytes = check_bounds(it, (db, doff), nv);
+                            let dbytes = check_bounds(it.clone(), (db, doff), nv);
                             for i in 0..=(nv - 1) {
                                 bytes_set(&(dbytes), ((doff + i)), byte)
                             };
-                            clear_overlay_range(it, db, doff, nv)
+                            clear_overlay_range(it.clone(), db, doff, nv)
                         },
                         // ---- OCaml line 14232 ----
                         _ => {
@@ -1135,12 +1137,12 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                 },
                 // ---- OCaml line 14234 ----
                 Rdtsc(dst) => {
-                    set_reg(frame, dst, (VInt(((((unix_gettimeofday() * 1e6)) as i64)))));
+                    set_reg(frame.clone(), dst.clone(), (VInt(((((unix_gettimeofday() * 1e6)) as i64)))));
                     set_ty(dst, U64);
                     { let __v = deref_clone(&(pc)) + 1; *(pc).borrow_mut() = __v; }
                 },
                 // ---- OCaml line 14239 ----
-                Va_op(_) => {
+                Va_op { .. } => {
                     panic!("Runtime_error: {}", "variadic va_* not supported by the interpreter".to_string())
                 },
                 // ---- OCaml line 14240 ----
@@ -1229,7 +1231,7 @@ pub fn infer_store_ty(v: Tvalue) -> PrimType {
         },
         // ---- OCaml line 14270 ----
         VFallible(_, v) => {
-            infer_store_ty(v)
+            infer_store_ty(*v)
         },
         // ---- OCaml line 14271 ----
         VVoid => {
@@ -1240,14 +1242,14 @@ pub fn infer_store_ty(v: Tvalue) -> PrimType {
 
 // ---- OCaml line 14273 ----
 pub fn call_by_name(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
-    match find_sig((it).borrow().m.clone(), name) {
+    match find_sig(&{ let __m = (it.clone()).borrow().m.clone(); __m }, name.as_str()) {
         // ---- OCaml line 14275 ----
-        Some(fsig) if has_body(fsig) => {
-            exec(it, fsig, args)
+        Some(fsig) if has_body(&fsig) => {
+            exec(it.clone(), fsig, args)
         },
         // ---- OCaml line 14276 ----
         Some(_) | None => {
-            call_builtin(it, name, args)
+            call_builtin(it.clone(), name, args)
         },
     }
 }
@@ -1277,17 +1279,17 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     };
     // ---- OCaml line 14287 ----
     let wrap_fallible = |v| {
-        match find_sig((it).borrow().m.clone(), name) {
+        match find_sig(&{ let __m = (it).borrow().m.clone(); __m }, name.as_str()) {
             // ---- OCaml line 14289 ----
             Some(fsig) if (fsig).return_fallible.clone() => {
                 (match v {
                     // ---- OCaml line 14290 ----
-                    VFallible(_) => {
+                    VFallible(_, _) => {
                         v
                     },
                     // ---- OCaml line 14290 ----
                     _ => {
-                        VFallible(0, v)
+                        VFallible(0, Box::new(v))
                     },
                 })
             },
@@ -1360,7 +1362,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         }
     };
     // ---- OCaml line 14320 ----
-    let ck_register = |it, c| {
+    let ck_register = |it: Interp, c| {
         // ---- OCaml line 14321 ----
         let h = deref_clone(&(((it).borrow().next_handle.clone())));
         { let __v = deref_clone(&((it).borrow().next_handle.clone())) + 1; *((it).borrow().next_handle.clone()).borrow_mut() = __v; };
@@ -1372,7 +1374,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         if ((to_int64(out_ptr) == 0) || (to_int64(out_len) == 0)) {
             VInt(1)
         } else {
-            mem_store(it, out_ptr, Ptr, null_ptr);
+            mem_store(it, out_ptr, Ptr, null_ptr());
             mem_store(it, out_len, U64, (VInt(0)));
             match v {
                 // ---- OCaml line 14332 ----
@@ -1459,7 +1461,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         if ((to_int64(out_ptr_v) == 0) || (to_int64(out_len_v) == 0)) {
             VInt(1)
         } else {
-            mem_store(it, out_ptr_v, Ptr, null_ptr);
+            mem_store(it, out_ptr_v, Ptr, null_ptr());
             mem_store(it, out_len_v, U64, (VInt(0)));
             // ---- OCaml line 14375 ----
             let h = (to_int64(jar_v));
@@ -1650,8 +1652,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     // ---- OCaml line 14463 ----
     let my_write_packet = |c, payload| {
         // ---- OCaml line 14464 ----
-        // TODO-RS: recursive local closure (BEAR Q7)
-        let go = |rest| {
+        let mut rest = payload;
+        loop {
             // ---- OCaml line 14465 ----
             let chunk = min((string_length(&(rest))), 0xFFFFFF);
             // ---- OCaml line 14466 ----
@@ -1679,20 +1681,18 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             my_write_all((c).borrow().my_fd.clone(), hdr);
             my_write_all((c).borrow().my_fd.clone(), (string_sub(&(rest), 0, chunk)));
             // ---- OCaml line 14477 ----
-            let rest = string_sub(&(rest), chunk, ((string_length(&(rest)) - chunk)));
-            if (chunk == 0xFFFFFF) {
-                go(rest)
+            rest = string_sub(&(rest), chunk, ((string_length(&(rest)) - chunk)));
+            if chunk != 0xFFFFFF {
+                break;
             }
-        };
-        go(payload)
+        }
     };
     // ---- OCaml line 14482 ----
     let my_read_packet = |c| {
         // ---- OCaml line 14483 ----
         let buf = buffer_create(256);
         // ---- OCaml line 14484 ----
-        // TODO-RS: recursive local closure (BEAR Q7)
-        let go = |_unit| {
+        loop {
             // ---- OCaml line 14485 ----
             let hdr = my_read_exact((c).borrow().my_fd.clone(), 4);
             // ---- OCaml line 14486 ----
@@ -1703,11 +1703,10 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             };
             (c).borrow_mut().my_seq = ((((c).borrow().my_seq.clone() + 1)) & 0xFF);
             buffer_add_string(&(buf), &((my_read_exact((c).borrow().my_fd.clone(), len))));
-            if (len == 0xFFFFFF) {
-                go(())
+            if len != 0xFFFFFF {
+                break;
             }
-        };
-        go(());
+        }
         buffer_contents(&(buf))
     };
     // ---- OCaml line 14502 ----
@@ -1925,15 +1924,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 // ---- OCaml line 14655 ----
                 let s = format!(".{:06}", micros);
                 // ---- OCaml line 14656 ----
-                // TODO-RS: recursive local closure (BEAR Q7)
-                let trim = |i| {
-                    if ((i > 1) && (string_get(&(s), (i - 1)) == '0')) {
-                        trim(((i - 1)))
-                    } else {
-                        i
-                    }
-                };
-                string_sub(&(s), 0, (trim((string_length(&(s))))))
+                let mut i = string_length(&(s));
+                while (i > 1) && (string_get(&(s), (i - 1)) == '0') {
+                    i -= 1;
+                }
+                string_sub(&(s), 0, i)
             }
         };
         match type_code {
@@ -2213,18 +2208,13 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let r = my_read_result(c, first, binary_rows);
         (r).borrow_mut().my_res_conn = conn_handle;
         // ---- OCaml line 14859 ----
-        // TODO-RS: recursive local closure (BEAR Q7)
-        let drain_more = |_unit| {
-            if (((r).borrow().my_res_status.clone() & 0x0008) != 0) {
+        while ((r).borrow().my_res_status.clone() & 0x0008) != 0 {
                 // ---- OCaml line 14861 ----
                 let first = my_read_packet(c);
                 // ---- OCaml line 14862 ----
                 let extra = my_read_result(c, first, binary_rows);
                 (r).borrow_mut().my_res_status = (extra).borrow().my_res_status.clone();
-                drain_more(())
-            }
-        };
-        drain_more(());
+        }
         // ---- OCaml line 14868 ----
         let h = deref_clone(&(((it).borrow().next_handle.clone())));
         { let __v = deref_clone(&((it).borrow().next_handle.clone())) + 1; *((it).borrow().next_handle.clone()).borrow_mut() = __v; };
@@ -2970,7 +2960,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         loop_(0)
     };
     // ---- OCaml line 15266 ----
-    let result = match name {
+    let result = match name.as_str() {
         // ---- OCaml line 15268 ----
         "sa_print_bytes" | "sys_print" => {
             // ---- OCaml line 15269 ----
@@ -2979,7 +2969,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             let len = (to_int64((need(1))));
             // ---- OCaml line 15271 ----
             let s = bytes_of_ptr(it, ptr, len);
-            if deref_clone(&(unix_fork_child)) {
+            if deref_clone(&(unix_fork_child())) {
                 // ---- OCaml line 15273 ----
                 let b = bytes_of_string(&(s));
                 { let _ = (unix_write(unix_stdout, b, 0, (bytes_length(&(b))))); }
@@ -2992,7 +2982,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         "sys_exit" | "sa_sys_exit" => {
             // ---- OCaml line 15278 ----
             let code = (to_int64((need(0))));
-            if deref_clone(&(unix_fork_child)) {
+            if deref_clone(&(unix_fork_child())) {
                 unix__exit(code)
             } else {
                 panic!("Exit_exn: {}", code)
@@ -3048,7 +3038,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 // ---- OCaml line 15300 ----
                 None if (hashtbl_length(&((it).borrow().modstate.clone())) >= 64) => {
                     if (name == "sa_modstate_slot".to_string()) {
-                        null_ptr
+                        null_ptr()
                     } else {
                         VInt(5)
                     }
@@ -3093,14 +3083,14 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         "sa_deno_btoa" => {
             // ---- OCaml line 15321 ----
             let len = (to_int64((need(1))));
-            fmt_new(it, (base64_encode((bytes_of_ptr(it, (need(0)), len)))))
+            fmt_new(&it, (base64_encode((bytes_of_ptr(it, (need(0)), len)))))
         },
         // ---- OCaml line 15323 ----
         "sa_deno_atob" => {
             // ---- OCaml line 15324 ----
             let len = (to_int64((need(1))));
             (match ocaml_try(|| {
-                fmt_new(it, (base64_decode_exn((bytes_of_ptr(it, (need(0)), len)))))
+                fmt_new(&it, (base64_decode_exn((bytes_of_ptr(it, (need(0)), len)))))
             }) { /* TODO-RS Q1: exception mechanism */
                 Ok(__v) => __v,
                 Err(__e) => match __e {
@@ -3547,7 +3537,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             // ---- OCaml line 15540 ----
             let h = to_int64((need(0)));
             // ---- OCaml line 15541 ----
-            let code = match name {
+            let code = match name.as_str() {
                 // ---- OCaml line 15543 ----
                 "sa_std_quic_endpoint_destroy" => {
                     quic_endpoint_destroy_c(h)
@@ -3948,7 +3938,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         // ---- OCaml line 15785 ----
         "sa_std_tls_client_connect" | "sa_std_tls_client_connect_config" | "sa_std_tls_client_start_tls" => {
             // ---- OCaml line 15787 ----
-            let out_idx = match name {
+            let out_idx = match name.as_str() {
                 // ---- OCaml line 15788 ----
                 "sa_std_tls_client_connect" => {
                     3
@@ -3964,7 +3954,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 mem_store(it, (need(out_idx)), U64, (VInt(0)));
                 (match ocaml_try(|| {
                     // ---- OCaml line 15794 ----
-                    let host_idx = match name {
+                    let host_idx = match name.as_str() {
                         // ---- OCaml line 15795 ----
                         "sa_std_tls_client_start_tls" => {
                             1
@@ -3982,7 +3972,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         // ---- OCaml line 15803 ----
                         let host = bytes_of_ptr(it, (need(host_idx)), host_len);
                         // ---- OCaml line 15804 ----
-                        let config_h = match name {
+                        let config_h = match name.as_str() {
                             // ---- OCaml line 15806 ----
                             "sa_std_tls_client_connect" => {
                                 0
@@ -4010,7 +4000,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         // ---- OCaml line 15816 ----
                         let cfg = tls_effective_cfg(host, cfg_opt);
                         // ---- OCaml line 15817 ----
-                        let fd = match name {
+                        let fd = match name.as_str() {
                             // ---- OCaml line 15819 ----
                             "sa_std_tls_client_start_tls" => {
                                 // ---- OCaml line 15820 ----
@@ -4041,7 +4031,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 if ((port <= 0) || (port > 65535)) {
                                     tls_fail(((-22)))
                                 };
-                                tls_dial(host, port)
+                                tls_dial(15000, host, port)
                             },
                         };
                         (match ocaml_try(|| {
@@ -4050,7 +4040,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             // ---- OCaml line 15835 ----
                             let h = deref_clone(&(((it).borrow().fs_next.clone())));
                             { let __v = deref_clone(&((it).borrow().fs_next.clone())) + 1; *((it).borrow().fs_next.clone()).borrow_mut() = __v; };
-                            hashtbl_replace(&(tls_conns), h, conn);
+                            hashtbl_replace(&(tls_conns()), h, conn);
                             mem_store(it, (need(out_idx)), U64, (VInt((h))));
                             VInt(0)
                         }) { /* TODO-RS Q1: exception mechanism */
@@ -4155,7 +4145,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             // ---- OCaml line 15891 ----
                             let h = deref_clone(&(((it).borrow().fs_next.clone())));
                             { let __v = deref_clone(&((it).borrow().fs_next.clone())) + 1; *((it).borrow().fs_next.clone()).borrow_mut() = __v; };
-                            hashtbl_replace(&(tls_conns), h, conn);
+                            hashtbl_replace(&(tls_conns()), h, conn);
                             mem_store(it, (need(5)), U64, (VInt((h))));
                             VInt(0)
                         }) { /* TODO-RS Q1: exception mechanism */
@@ -4226,7 +4216,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 // ---- OCaml line 15922 ----
                                 let h = deref_clone(&(((it).borrow().fs_next.clone())));
                                 { let __v = deref_clone(&((it).borrow().fs_next.clone())) + 1; *((it).borrow().fs_next.clone()).borrow_mut() = __v; };
-                                hashtbl_replace(&(dtls_ctxs), h, ctx);
+                                hashtbl_replace(&(dtls_ctxs()), h, ctx);
                                 mem_store(it, (need(4)), U64, (VInt((h))));
                                 VInt(0)
                             },
@@ -4256,8 +4246,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             if (h64 == 0) {
                 VInt(0)
             } else {
-                if hashtbl_mem(&(dtls_ctxs), &(h)) {
-                    hashtbl_remove(&(dtls_ctxs), &(h));
+                if hashtbl_mem(&(dtls_ctxs()), &(h)) {
+                    hashtbl_remove(&(dtls_ctxs()), &(h));
                     VInt(0)
                 } else {
                     VInt(((-22)))
@@ -4272,7 +4262,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 mem_store(it, (need(2)), U64, (VInt(0)));
                 // ---- OCaml line 15941 ----
                 let h = (to_int64((need(0))));
-                (match hashtbl_find_opt(&(dtls_ctxs), &(h)) {
+                (match hashtbl_find_opt(&(dtls_ctxs()), &(h)) {
                     // ---- OCaml line 15943 ----
                     None => {
                         VInt(((-22)))
@@ -4316,7 +4306,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     // ---- OCaml line 15963 ----
                                     let sh = deref_clone(&(((it).borrow().fs_next.clone())));
                                     { let __v = deref_clone(&((it).borrow().fs_next.clone())) + 1; *((it).borrow().fs_next.clone()).borrow_mut() = __v; };
-                                    hashtbl_replace(&(dtls_sessions), sh, sess);
+                                    hashtbl_replace(&(dtls_sessions()), sh, sess);
                                     mem_store(it, (need(2)), U64, (VInt((sh))));
                                     VInt(0)
                                 },
@@ -4334,7 +4324,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 mem_store(it, (need(3)), U64, (VInt(0)));
                 // ---- OCaml line 15973 ----
                 let h = (to_int64((need(0))));
-                (match hashtbl_find_opt(&(dtls_sessions), &(h)) {
+                (match hashtbl_find_opt(&(dtls_sessions()), &(h)) {
                     // ---- OCaml line 15975 ----
                     None => {
                         VInt(((-22)))
@@ -4410,14 +4400,14 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             if (h64 == 0) {
                 VInt(0)
             } else {
-                (match hashtbl_find_opt(&(dtls_sessions), &(h)) {
+                (match hashtbl_find_opt(&(dtls_sessions()), &(h)) {
                     // ---- OCaml line 16008 ----
                     None => {
                         VInt(((-22)))
                     },
                     // ---- OCaml line 16009 ----
                     Some(sess) => {
-                        hashtbl_remove(&(dtls_sessions), &(h));
+                        hashtbl_remove(&(dtls_sessions()), &(h));
                         VInt(((dtls_close(sess))))
                     },
                 })
@@ -4461,7 +4451,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 // ---- OCaml line 16033 ----
                                 let h = deref_clone(&(((it).borrow().fs_next.clone())));
                                 { let __v = deref_clone(&((it).borrow().fs_next.clone())) + 1; *((it).borrow().fs_next.clone()).borrow_mut() = __v; };
-                                hashtbl_replace(&(tls_server_ctxs), h, ctx);
+                                hashtbl_replace(&(tls_server_ctxs()), h, ctx);
                                 mem_store(it, (need(4)), U64, (VInt((h))));
                                 VInt(0)
                             },
@@ -4486,7 +4476,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 mem_store(it, (need(2)), U64, (VInt(0)));
                 // ---- OCaml line 16044 ----
                 let h = (to_int64((need(0))));
-                (match hashtbl_find_opt(&(tls_server_ctxs), &(h)) {
+                (match hashtbl_find_opt(&(tls_server_ctxs()), &(h)) {
                     // ---- OCaml line 16046 ----
                     None => {
                         VInt(((-22)))
@@ -4520,7 +4510,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     // ---- OCaml line 16063 ----
                                     let sh = deref_clone(&(((it).borrow().fs_next.clone())));
                                     { let __v = deref_clone(&((it).borrow().fs_next.clone())) + 1; *((it).borrow().fs_next.clone()).borrow_mut() = __v; };
-                                    hashtbl_replace(&(tls_server_sessions), sh, (sess, fd));
+                                    hashtbl_replace(&(tls_server_sessions()), sh, (sess, fd));
                                     mem_store(it, (need(2)), U64, (VInt((sh))));
                                     VInt(0)
                                 },
@@ -4538,7 +4528,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 mem_store(it, (need(3)), U64, (VInt(0)));
                 // ---- OCaml line 16074 ----
                 let h = (to_int64((need(0))));
-                (match hashtbl_find_opt(&(tls_conns), &(h)) {
+                (match hashtbl_find_opt(&(tls_conns()), &(h)) {
                     // ---- OCaml line 16076 ----
                     None => {
                         VInt(((-22)))
@@ -4615,7 +4605,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 mem_store(it, (need(3)), U64, (VInt(0)));
                 // ---- OCaml line 16118 ----
                 let h = (to_int64((need(0))));
-                (match hashtbl_find_opt(&(tls_server_sessions), &(h)) {
+                (match hashtbl_find_opt(&(tls_server_sessions()), &(h)) {
                     // ---- OCaml line 16120 ----
                     None => {
                         VInt(((-22)))
@@ -4691,14 +4681,14 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             if (h64 == 0) {
                 VInt(0)
             } else {
-                (match hashtbl_find_opt(&(tls_conns), &(h)) {
+                (match hashtbl_find_opt(&(tls_conns()), &(h)) {
                     // ---- OCaml line 16153 ----
                     None => {
                         VInt(((-22)))
                     },
                     // ---- OCaml line 16154 ----
                     Some(conn) => {
-                        hashtbl_remove(&(tls_conns), &(h));
+                        hashtbl_remove(&(tls_conns()), &(h));
                         (match ocaml_try(|| {
                             if (!(conn).borrow().t_dead.clone()) {
                                 tls_write_all((conn).borrow().t_fd.clone(), (tls_encrypt_record((conn).borrow().t_suite.clone(), (conn).borrow().t_key_w.clone(), (conn).borrow().t_iv_w.clone(), (conn).borrow().t_seq_w.clone(), 21, "\x01\x00".to_string())))
@@ -4741,8 +4731,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             if (h64 == 0) {
                 VInt(0)
             } else {
-                if hashtbl_mem(&(tls_server_ctxs), &(h)) {
-                    hashtbl_remove(&(tls_server_ctxs), &(h));
+                if hashtbl_mem(&(tls_server_ctxs()), &(h)) {
+                    hashtbl_remove(&(tls_server_ctxs()), &(h));
                     VInt(0)
                 } else {
                     VInt(((-22)))
@@ -4762,14 +4752,14 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             if (h64 == 0) {
                 VInt(0)
             } else {
-                (match hashtbl_find_opt(&(tls_server_sessions), &(h)) {
+                (match hashtbl_find_opt(&(tls_server_sessions()), &(h)) {
                     // ---- OCaml line 16178 ----
                     None => {
                         VInt(((-22)))
                     },
                     // ---- OCaml line 16179 ----
                     Some((sess, fd)) => {
-                        hashtbl_remove(&(tls_server_sessions), &(h));
+                        hashtbl_remove(&(tls_server_sessions()), &(h));
                         { let _ = (tls_server_close(sess)); };
                         (match ocaml_try(|| {
                             unix_close(fd)
@@ -4810,7 +4800,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 if (tls_pem_certs(pem) == Vec::new()) {
                                     VInt(((-5)))
                                 } else {
-                                    *(tls_global_ca_files).borrow_mut() = list_append(deref_clone(&(tls_global_ca_files)), vec![path]);
+                                    *(tls_global_ca_files()).borrow_mut() = list_append(deref_clone(&(tls_global_ca_files())), vec![path]);
                                     VInt(0)
                                 }
                             },
@@ -4831,7 +4821,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         "sa_std_tls_server_ctx_set_alpn" | "sa_std_tls_server_ctx_require_client_cert" => {
             // ---- OCaml line 16203 ----
             let h = (to_int64((need(0))));
-            (match hashtbl_find_opt(&(tls_server_ctxs), &(h)) {
+            (match hashtbl_find_opt(&(tls_server_ctxs()), &(h)) {
                 // ---- OCaml line 16205 ----
                 None => {
                     VInt(((-22)))
@@ -4932,7 +4922,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         "sa_std_tls_server_ctx_set_version_bounds" => {
             // ---- OCaml line 16239 ----
             let h = (to_int64((need(0))));
-            (match hashtbl_find_opt(&(tls_server_ctxs), &(h)) {
+            (match hashtbl_find_opt(&(tls_server_ctxs()), &(h)) {
                 // ---- OCaml line 16241 ----
                 None => {
                     VInt(((-22)))
@@ -4964,7 +4954,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 mem_store(it, (need(1)), U64, (VInt(0)));
                 // ---- OCaml line 16256 ----
                 let h = (to_int64((need(0))));
-                (match hashtbl_find_opt(&(tls_server_sessions), &(h)) {
+                (match hashtbl_find_opt(&(tls_server_sessions()), &(h)) {
                     // ---- OCaml line 16258 ----
                     None => {
                         VInt(((-22)))
@@ -4995,7 +4985,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 mem_store(it, (need(1)), U64, (VInt(0)));
                 // ---- OCaml line 16277 ----
                 let h = (to_int64((need(0))));
-                (match hashtbl_find_opt(&(tls_conns), &(h)) {
+                (match hashtbl_find_opt(&(tls_conns()), &(h)) {
                     // ---- OCaml line 16279 ----
                     None => {
                         VInt(((-22)))
@@ -5038,7 +5028,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 mem_store(it, (need(1)), U32, (VInt(0)));
                 // ---- OCaml line 16307 ----
                 let h = (to_int64((need(0))));
-                (match hashtbl_find_opt(&(tls_server_sessions), &(h)) {
+                (match hashtbl_find_opt(&(tls_server_sessions()), &(h)) {
                     // ---- OCaml line 16309 ----
                     None => {
                         VInt(((-22)))
@@ -5058,7 +5048,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             } else {
                 // ---- OCaml line 16319 ----
                 let h = (to_int64((need(0))));
-                (match hashtbl_find_opt(&(tls_conns), &(h)) {
+                (match hashtbl_find_opt(&(tls_conns()), &(h)) {
                     // ---- OCaml line 16321 ----
                     None => {
                         VInt(((-22)))
@@ -5116,7 +5106,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             } else {
                 mem_store(it, (need(0)), U64, (VInt(0)));
                 // ---- OCaml line 16358 ----
-                let (fam, text) = match name {
+                let (fam, text) = match name.as_str() {
                     // ---- OCaml line 16360 ----
                     "sa_std_quic_capabilities_json" => {
                         ("quic".to_string(), quic_capabilities_json(()))
@@ -5182,7 +5172,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         // ---- OCaml line 16405 ----
         "sa_std_quic_buffer_data" | "sa_std_dtls_buffer_data" | "sa_std_tls_server_buffer_data" | "sa_std_http2_buffer_data" | "sa_std_ws_client_buffer_data" | "sa_std_tls_client_buffer_data" | "sa_std_tls_shaped_buffer_data" | "sa_std_ssh_buffer_data" => {
             // ---- OCaml line 16409 ----
-            let fam = match name {
+            let fam = match name.as_str() {
                 // ---- OCaml line 16411 ----
                 "sa_std_quic_buffer_data" => {
                     "quic".to_string()
@@ -5231,14 +5221,14 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 },
                 // ---- OCaml line 16424 ----
                 _ => {
-                    null_ptr
+                    null_ptr()
                 },
             })
         },
         // ---- OCaml line 16425 ----
         "sa_std_quic_buffer_len" | "sa_std_dtls_buffer_len" | "sa_std_tls_server_buffer_len" | "sa_std_http2_buffer_len" | "sa_std_ws_client_buffer_len" | "sa_std_tls_client_buffer_len" | "sa_std_tls_shaped_buffer_len" | "sa_std_ssh_buffer_len" => {
             // ---- OCaml line 16429 ----
-            let fam = match name {
+            let fam = match name.as_str() {
                 // ---- OCaml line 16431 ----
                 "sa_std_quic_buffer_len" => {
                     "quic".to_string()
@@ -5294,7 +5284,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         // ---- OCaml line 16445 ----
         "sa_std_quic_buffer_free" | "sa_std_dtls_buffer_free" | "sa_std_tls_server_buffer_free" | "sa_std_http2_buffer_free" | "sa_std_ws_client_buffer_free" | "sa_std_tls_client_buffer_free" | "sa_std_tls_shaped_buffer_free" => {
             // ---- OCaml line 16449 ----
-            let fam = match name {
+            let fam = match name.as_str() {
                 // ---- OCaml line 16451 ----
                 "sa_std_quic_buffer_free" => {
                     "quic".to_string()
@@ -5580,7 +5570,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         hashtbl_replace(&((it).borrow().probe_buffers.clone()), h, ("ssh".to_string(), text));
                         h
                     };
-                    (match name {
+                    (match name.as_str() {
                         // ---- OCaml line 16626 ----
                         "sa_std_ssh_hostkey_fingerprint" => {
                             if (to_int64((need(3))) == 0) {
@@ -5906,7 +5896,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             hashtbl_replace(&((it).borrow().probe_buffers.clone()), bh, ("ssh".to_string(), text));
                             bh
                         };
-                        match name {
+                        match name.as_str() {
                             // ---- OCaml line 16821 ----
                             "sa_std_ssh_server_auth_next" => {
                                 if ((((to_int64((need(1))) == 0) || (to_int64((need(2))) == 0)) || (to_int64((need(3))) == 0)) || (to_int64((need(4))) == 0)) {
@@ -5999,7 +5989,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 },
                 // ---- OCaml line 16885 ----
                 Some(ch) => {
-                    (match name {
+                    (match name.as_str() {
                         // ---- OCaml line 16887 ----
                         "sa_std_ssh_channel_write" => {
                             if ((to_int64((need(2))) == 0) || (to_int64((need(4))) == 0)) {
@@ -7071,7 +7061,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         VInt(((-22)))
                     } else {
                         // ---- OCaml line 17614 ----
-                        let binding = match name {
+                        let binding = match name.as_str() {
                             // ---- OCaml line 17616 ----
                             "sa_mysql_stmt_bind_null" => {
                                 Some(My_bind_null)
@@ -8192,7 +8182,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         VInt(1)
                     } else {
                         // ---- OCaml line 18150 ----
-                        let value = match name {
+                        let value = match name.as_str() {
                             // ---- OCaml line 18152 ----
                             "sa_pg_bind_null" => {
                                 Some(None)
@@ -8507,7 +8497,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             } else {
                                 // ---- OCaml line 18307 ----
                                 let t = string_trim(&(s));
-                                match name {
+                                match name.as_str() {
                                     // ---- OCaml line 18309 ----
                                     "sa_pg_cell_i64" => {
                                         (match int64_of_string_opt(t) {
@@ -10399,7 +10389,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else {
             let path = bytes_of_ptr(it, (need(0)), plen);
             if sys_file_exists(path) {
-                *(tls_global_ca_files).borrow_mut() = list_append((tls_global_ca_files).borrow().clone(), vec![path]);
+                *(tls_global_ca_files()).borrow_mut() = list_append((tls_global_ca_files()).borrow().clone(), vec![path]);
                 VInt(0)
             } else {
                 VInt((-22))
@@ -10921,7 +10911,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sys_argv" => {
         let idx = ((to_int64((need(0)))));
         if (idx < 0) || (idx >= list_length(&(it.borrow().argv))) {
-            null_ptr
+            null_ptr()
         } else {
             intern_text(it, (list_nth(&(it.borrow().argv), idx)))
         }
@@ -11156,7 +11146,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         // interp's existing mmap-failure convention.
         let n64 = to_int64((need(1)));
         if (ocaml_compare(n64, 0) < 0) || (ocaml_compare(n64, 0x4000000000) > 0) {
-            null_ptr
+            null_ptr()
         } else {
             let id = ((it.borrow().next_block)).borrow().clone();
             *(it.borrow().next_block).borrow_mut() += 1;
@@ -11368,7 +11358,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         VFloat(((to_float((need(0)))).powf(to_float((need(1))))))
     },
     "sa_math_random" => {
-        VFloat((random_state_float(rand_state, 1.0)))
+        VFloat((random_state_float(rand_state(), 1.0)))
     },
     "pthread_spawn" => {
         // synchronous model: run the entry now; its writes through the
@@ -11404,13 +11394,13 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let out = need(3);
         (match entry {
             VFn(name) if (stack_bytes >= 0) && (stack_bytes <= 1073741824) => {
-                let saved_tls = (thr_tls_state).borrow().clone();
-                let saved_errno = (last_errno_state).borrow().clone();
-                let saved_tid = (thr_current_tid).borrow().clone();
-                *(thr_next_tid).borrow_mut() += 1;
-                *(thr_current_tid).borrow_mut() = (thr_next_tid).borrow().clone();
-                *(thr_tls_state).borrow_mut() = 0;
-                *(last_errno_state).borrow_mut() = 0;
+                let saved_tls = (thr_tls_state()).borrow().clone();
+                let saved_errno = (last_errno_state()).borrow().clone();
+                let saved_tid = (thr_current_tid()).borrow().clone();
+                *(thr_next_tid()).borrow_mut() += 1;
+                *(thr_current_tid()).borrow_mut() = (thr_next_tid()).borrow().clone();
+                *(thr_tls_state()).borrow_mut() = 0;
+                *(last_errno_state()).borrow_mut() = 0;
                 let result = match ocaml_try(|| {
                     to_int64((call_by_name(it, name, vec![arg])))
                 }) {
@@ -11420,12 +11410,12 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     },
                     Err(__exn) => ocaml_raise(__exn),
                 };
-                *(thr_tls_state).borrow_mut() = saved_tls;
-                *(last_errno_state).borrow_mut() = saved_errno;
-                *(thr_current_tid).borrow_mut() = saved_tid;
+                *(thr_tls_state()).borrow_mut() = saved_tls;
+                *(last_errno_state()).borrow_mut() = saved_errno;
+                *(thr_current_tid()).borrow_mut() = saved_tid;
                 let h = ((it.borrow().next_handle)).borrow().clone();
                 *(it.borrow().next_handle).borrow_mut() += 1;
-                hashtbl_replace(&(thr_registry), h, (result, ocaml_ref(false)));
+                hashtbl_replace(&(thr_registry()), h, (result, ocaml_ref(false)));
                 mem_store(it, out, PrimType::I64, (VInt(((h)))));
                 VInt(0)
             },
@@ -11444,7 +11434,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_thr_join" => {
         let h = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(thr_registry), &(h)) {
+        (match hashtbl_find_opt(&(thr_registry()), &(h)) {
             Some((result, claimed)) if (!(claimed).borrow().clone()) => {
                 *(claimed).borrow_mut() = true;
                 if to_int64((need(1))) != 0 {
@@ -11459,7 +11449,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_thr_detach" => {
         let h = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(thr_registry), &(h)) {
+        (match hashtbl_find_opt(&(thr_registry()), &(h)) {
             Some((_, claimed)) if (!(claimed).borrow().clone()) => {
                 *(claimed).borrow_mut() = true;
                 VInt(0)
@@ -11471,29 +11461,29 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_thr_exit" => {
         let r = to_int64((need(0)));
-        if (thr_current_tid).borrow().clone() == thr_main_tid {
+        if (thr_current_tid()).borrow().clone() == thr_main_tid() {
             panic!("Exit_exn: {}", ((r) & 255))
         } else {
             panic!("Thr_exit: {:?}", (r))
         }
     },
     "sa_thr_self_id" => {
-        VInt((((thr_current_tid).borrow().clone())))
+        VInt((((thr_current_tid()).borrow().clone())))
     },
     "sa_thr_yield" => {
         VInt(0)
     },
     "sa_thr_tls_get" => {
-        VInt((thr_tls_state).borrow().clone())
+        VInt((thr_tls_state()).borrow().clone())
     },
     "sa_thr_tls_set" => {
-        *(thr_tls_state).borrow_mut() = to_int64((need(0)));
+        *(thr_tls_state()).borrow_mut() = to_int64((need(0)));
         VInt(0)
     },
     "sa_thr_after_fork_child" => {
-        *(thr_tls_state).borrow_mut() = 0;
-        *(last_errno_state).borrow_mut() = 0;
-        *(thr_current_tid).borrow_mut() = unix_getpid();
+        *(thr_tls_state()).borrow_mut() = 0;
+        *(last_errno_state()).borrow_mut() = 0;
+        *(thr_current_tid()).borrow_mut() = unix_getpid();
         VInt(0)
     },
     "sa_unix_fork" => {
@@ -11501,11 +11491,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             flush_all(());
             (match unix_fork(()) {
                 0 => {
-                    *(unix_fork_child).borrow_mut() = true;
+                    *(unix_fork_child()).borrow_mut() = true;
                     signal_clear_c(());
-                    *(thr_tls_state).borrow_mut() = 0;
-                    *(last_errno_state).borrow_mut() = 0;
-                    *(thr_current_tid).borrow_mut() = unix_getpid();
+                    *(thr_tls_state()).borrow_mut() = 0;
+                    *(last_errno_state()).borrow_mut() = 0;
+                    *(thr_current_tid()).borrow_mut() = unix_getpid();
                     VInt(0)
                 },
                 pid => {
@@ -11516,7 +11506,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             Ok(__v) => __v,
             Err(OcamlExn::Unix_error(code, _, _)) => {
                 let e = errno_of_unix_error(code);
-                *(last_errno_state).borrow_mut() = (e);
+                *(last_errno_state()).borrow_mut() = (e);
                 VInt(((((-e)))))
             },
             Err(__exn) => ocaml_raise(__exn),
@@ -11527,7 +11517,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let argv_len = ((to_int64((need(3)))));
         let envp_len = ((to_int64((need(5)))));
         if (path == "".to_string()) || (argv_len <= 0) {
-            *(last_errno_state).borrow_mut() = 22;
+            *(last_errno_state()).borrow_mut() = 22;
             VInt((-22))
         } else {
             let argv = proc_parse_argv(it, (need(2)), argv_len);
@@ -11540,7 +11530,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 (a + string_length(&(x))) + 1
             }), (string_length(&(path)) + 1), &((list_append(argv, envp))));
             if total > 1048576 {
-                *(last_errno_state).borrow_mut() = 7;
+                *(last_errno_state()).borrow_mut() = 7;
                 VInt((-7))
             } else {
                 (match ocaml_try(|| {
@@ -11550,7 +11540,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     Ok(__v) => __v,
                     Err(OcamlExn::Unix_error(code, _, _)) => {
                         let e = errno_of_unix_error(code);
-                        *(last_errno_state).borrow_mut() = (e);
+                        *(last_errno_state()).borrow_mut() = (e);
                         VInt(((((-e)))))
                     },
                     Err(__exn) => ocaml_raise(__exn),
@@ -11601,7 +11591,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     mem_load(it, (VPtr((b, (o).wrapping_add(16)))), PrimType::Ptr)
                 },
                 None => {
-                    null_ptr
+                    null_ptr()
                 },
             }), (((cfg_off(24, PrimType::U64)))))))
         } else {
@@ -11624,11 +11614,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     mem_load(it, (VPtr((b, (o).wrapping_add(40)))), PrimType::Ptr)
                 },
                 None => {
-                    null_ptr
+                    null_ptr()
                 },
             })
         } else {
-            null_ptr
+            null_ptr()
         };
         let close_fds = if ((close_len > 0) && (close_len <= 65536)) && (to_int64(close_ptr_v) != 0) {
             list_init(close_len, (|i| {
@@ -11648,7 +11638,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             f < -3
         }), stdio);
         if ((((((((((path == "".to_string()) || (argv_len <= 0)) || bad_stdio) || ((flags & (lnot(31))) != 0)) || reserved_bad) || (close_len < 0)) || (close_len > 65536)) || ((close_len > 0) && (to_int64(close_ptr_v) == 0))) || (((flags & 8) != 0) && (string_length(&(path)) > 1024))) || (((flags & 1) != 0) && (pgid != 0))) || ((has_cfg && (cfg_off(16, PrimType::Ptr) == 0)) && (cfg_off(24, PrimType::U64) != 0)) {
-            *(last_errno_state).borrow_mut() = 22;
+            *(last_errno_state()).borrow_mut() = 22;
             VInt((-22))
         } else {
             let argv = proc_parse_argv(it, (need(2)), argv_len);
@@ -11710,7 +11700,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 envp
             })))));
             if total > 1048576 {
-                *(last_errno_state).borrow_mut() = 7;
+                *(last_errno_state()).borrow_mut() = 7;
                 VInt((-7))
             } else {
                 let (xerr_r, xerr_w) = unix_pipe(());
@@ -11993,7 +11983,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                         ()
                                     },
                                 });
-                                *(last_errno_state).borrow_mut() = (e);
+                                *(last_errno_state()).borrow_mut() = (e);
                                 VInt(((((-e)))))
                             } else {
                                 VInt(((pid)))
@@ -12020,7 +12010,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             },
                         });
                         let e = errno_of_unix_error(code);
-                        *(last_errno_state).borrow_mut() = (e);
+                        *(last_errno_state()).borrow_mut() = (e);
                         VInt(((((-e)))))
                     },
                     Err(__exn) => ocaml_raise(__exn),
@@ -12032,12 +12022,12 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let pid = ((to_int64((need(0)))));
         let options = ((to_int64((need(2)))));
         if (options & (lnot(11))) != 0 {
-            *(last_errno_state).borrow_mut() = 22;
+            *(last_errno_state()).borrow_mut() = 22;
             VInt((-22))
         } else {
             let (ret, status) = unix_waitpid_raw(pid, options);
             if ret < 0 {
-                *(last_errno_state).borrow_mut() = (((-ret)))
+                *(last_errno_state()).borrow_mut() = (((-ret)))
             } else if (ret > 0) && (to_int64((need(1))) != 0) {
                 mem_store(it, (need(1)), PrimType::I32, (VInt(((status)))))
             };
@@ -12054,7 +12044,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             Ok(__v) => __v,
             Err(OcamlExn::Unix_error(code, _, _)) => {
                 let e = errno_of_unix_error(code);
-                *(last_errno_state).borrow_mut() = (e);
+                *(last_errno_state()).borrow_mut() = (e);
                 VInt(((((-e)))))
             },
             Err(__exn) => ocaml_raise(__exn),
@@ -12067,7 +12057,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             Ok(__v) => __v,
             Err(OcamlExn::Unix_error(code, _, _)) => {
                 let e = errno_of_unix_error(code);
-                *(last_errno_state).borrow_mut() = (e);
+                *(last_errno_state()).borrow_mut() = (e);
                 VInt(((((-e)))))
             },
             Err(__exn) => ocaml_raise(__exn),
@@ -12076,27 +12066,27 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_unix_setpgid" => {
         let ret = unix_setpgid((((to_int64((need(0)))))), (((to_int64((need(1)))))));
         if ret < 0 {
-            *(last_errno_state).borrow_mut() = (((-ret)))
+            *(last_errno_state()).borrow_mut() = (((-ret)))
         };
         VInt(((ret)))
     },
     "sa_unix_getpgid" => {
         let ret = unix_getpgid((((to_int64((need(0)))))));
         if ret < 0 {
-            *(last_errno_state).borrow_mut() = (((-ret)))
+            *(last_errno_state()).borrow_mut() = (((-ret)))
         };
         VInt(((ret)))
     },
     "sa_unix_getsid" => {
         let ret = unix_getsid((((to_int64((need(0)))))));
         if ret < 0 {
-            *(last_errno_state).borrow_mut() = (((-ret)))
+            *(last_errno_state()).borrow_mut() = (((-ret)))
         };
         VInt(((ret)))
     },
     "sa_unix_exit" => {
         let code = ((to_int64((need(0)))));
-        if (unix_fork_child).borrow().clone() {
+        if (unix_fork_child()).borrow().clone() {
             unix__exit(code)
         } else {
             panic!("Exit_exn: {}", code)
@@ -12116,7 +12106,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         };
         let ret = f((((to_int64((need(0)))))));
         if ret < 0 {
-            *(last_errno_state).borrow_mut() = (((-ret)))
+            *(last_errno_state()).borrow_mut() = (((-ret)))
         };
         VInt(((ret)))
     },
@@ -12133,7 +12123,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             bytes_to_ptr(it, (need(2)), buf, 8)
         };
         if ret < 0 {
-            *(last_errno_state).borrow_mut() = (((-ret)))
+            *(last_errno_state()).borrow_mut() = (((-ret)))
         };
         VInt(((ret)))
     },
@@ -12149,19 +12139,19 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             r
         };
         if ret < 0 {
-            *(last_errno_state).borrow_mut() = (((-ret)))
+            *(last_errno_state()).borrow_mut() = (((-ret)))
         };
         VInt(((ret)))
     },
     "sa_alarm" => {
         let ms = to_int64((need(0)));
         if (ms < 0) || (ms > 86400000) {
-            *(last_errno_state).borrow_mut() = 22;
+            *(last_errno_state()).borrow_mut() = 22;
             VInt((-22))
         } else {
             let ret = alarm_c(((ms)));
             if ret < 0 {
-                *(last_errno_state).borrow_mut() = (((-ret)))
+                *(last_errno_state()).borrow_mut() = (((-ret)))
             };
             VInt(((ret)))
         }
@@ -12184,7 +12174,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             }
         };
         if ret < 0 {
-            *(last_errno_state).borrow_mut() = (((-ret)))
+            *(last_errno_state()).borrow_mut() = (((-ret)))
         };
         VInt(((ret)))
     },
@@ -12203,7 +12193,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             r
         };
         if ret < 0 {
-            *(last_errno_state).borrow_mut() = (((-ret)))
+            *(last_errno_state()).borrow_mut() = (((-ret)))
         };
         VInt(((ret)))
     },
@@ -12233,7 +12223,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             -22
         };
         if ret < 0 {
-            *(last_errno_state).borrow_mut() = (((-ret)))
+            *(last_errno_state()).borrow_mut() = (((-ret)))
         };
         VInt(((ret)))
     },
@@ -12246,7 +12236,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let len = ((to_int64((need(2)))));
         let cmds = vec![UNIX_F_ULOCK, UNIX_F_LOCK, UNIX_F_TLOCK, UNIX_F_TEST, UNIX_F_RLOCK, UNIX_F_TRLOCK];
         if (cmd < 0) || (cmd > 5) {
-            *(last_errno_state).borrow_mut() = 22;
+            *(last_errno_state()).borrow_mut() = 22;
             VInt((-22))
         } else {
             (match ocaml_try(|| {
@@ -12256,7 +12246,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 Ok(__v) => __v,
                 Err(OcamlExn::Unix_error(code, _, _)) => {
                     let e = errno_of_unix_error(code);
-                    *(last_errno_state).borrow_mut() = (e);
+                    *(last_errno_state()).borrow_mut() = (e);
                     VInt(((((-e)))))
                 },
                 Err(__exn) => ocaml_raise(__exn),
@@ -12279,7 +12269,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             }
         };
         if ret < 0 {
-            *(last_errno_state).borrow_mut() = (((-ret)))
+            *(last_errno_state()).borrow_mut() = (((-ret)))
         };
         VInt(((ret)))
     },
@@ -12291,7 +12281,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             dup2_c((((to_int64((need(0)))))), (((to_int64((need(1)))))), flags)
         };
         if ret < 0 {
-            *(last_errno_state).borrow_mut() = (((-ret)))
+            *(last_errno_state()).borrow_mut() = (((-ret)))
         };
         VInt(((ret)))
     },
@@ -12303,7 +12293,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             fcntl_c((((to_int64((need(0)))))), cmd, (((to_int64((need(2)))))))
         };
         if ret < 0 {
-            *(last_errno_state).borrow_mut() = (((-ret)))
+            *(last_errno_state()).borrow_mut() = (((-ret)))
         };
         VInt(((ret)))
     },
@@ -12331,7 +12321,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             r
         };
         if ret < 0 {
-            *(last_errno_state).borrow_mut() = (((-ret)))
+            *(last_errno_state()).borrow_mut() = (((-ret)))
         };
         VInt(((ret)))
     },
@@ -12347,7 +12337,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             r
         };
         if ret < 0 {
-            *(last_errno_state).borrow_mut() = (((-ret)))
+            *(last_errno_state()).borrow_mut() = (((-ret)))
         };
         VInt(((ret)))
     },
@@ -12367,14 +12357,14 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             }))((bytes_of_ptr(it, (need(0)), plen)), (((to_int64((need(2)))))))
         };
         if ret < 0 {
-            *(last_errno_state).borrow_mut() = (((-ret)))
+            *(last_errno_state()).borrow_mut() = (((-ret)))
         };
         VInt(((ret)))
     },
     "sa_fchmod" => {
         let ret = fchmod_c((((to_int64((need(0)))))), (((to_int64((need(1)))))));
         if ret < 0 {
-            *(last_errno_state).borrow_mut() = (((-ret)))
+            *(last_errno_state()).borrow_mut() = (((-ret)))
         };
         VInt(((ret)))
     },
@@ -12405,7 +12395,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             mem_store(it, (need(0)), PrimType::I64, (VInt(1)));
             (match need(0) {
                 VPtr((b, o)) => {
-                    mem_store(it, (VPtr((b, (o).wrapping_add(8)))), PrimType::I64, (VInt((((thr_current_tid).borrow().clone())))))
+                    mem_store(it, (VPtr((b, (o).wrapping_add(8)))), PrimType::I64, (VInt((((thr_current_tid()).borrow().clone())))))
                 },
                 _ => {
                     ()
@@ -12422,7 +12412,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             mem_store(it, (need(0)), PrimType::I64, (VInt(1)));
             (match need(0) {
                 VPtr((b, o)) => {
-                    mem_store(it, (VPtr((b, (o).wrapping_add(8)))), PrimType::I64, (VInt((((thr_current_tid).borrow().clone())))))
+                    mem_store(it, (VPtr((b, (o).wrapping_add(8)))), PrimType::I64, (VInt((((thr_current_tid()).borrow().clone())))))
                 },
                 _ => {
                     ()
@@ -12474,7 +12464,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         mem_store(it, (need(1)), PrimType::I64, (VInt(1)));
         (match need(1) {
             VPtr((b, o)) => {
-                mem_store(it, (VPtr((b, (o).wrapping_add(8)))), PrimType::I64, (VInt((((thr_current_tid).borrow().clone())))))
+                mem_store(it, (VPtr((b, (o).wrapping_add(8)))), PrimType::I64, (VInt((((thr_current_tid()).borrow().clone())))))
             },
             _ => {
                 ()
@@ -12512,7 +12502,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let fdnum = ((to_int64((need(0)))));
         let cap = ((to_int64((need(2)))));
         if cap < 0 {
-            *(last_errno_state).borrow_mut() = 22;
+            *(last_errno_state()).borrow_mut() = 22;
             VInt((-1))
         } else {
             (match ocaml_try(|| {
@@ -12531,7 +12521,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let fdnum = ((to_int64((need(0)))));
         let len = ((to_int64((need(2)))));
         if len < 0 {
-            *(last_errno_state).borrow_mut() = 22;
+            *(last_errno_state()).borrow_mut() = 22;
             VInt((-1))
         } else {
             (match ocaml_try(|| {
@@ -13956,7 +13946,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         }) {
             Ok(__v) => __v,
             Err(_) => {
-                null_ptr
+                null_ptr()
             },
         })
     },
@@ -14720,17 +14710,17 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             let content = fs_read_all_fd(fd, maxb);
             unix_close(fd);
             if string_length(&(content)) > maxb {
-                VFallible(6, VInt(0))
+                VFallible(6, Box::new(VInt(0)))
             } else {
                 fmt_new(it, content)
             }
         }) {
             Ok(__v) => __v,
             Err(e) if matches!(e, OcamlExn::Unix_error(..)) => {
-                VFallible(((fs_err_code(e))), VInt(0))
+                VFallible(((fs_err_code(e))), Box::new(VInt(0)))
             },
             Err(_) => {
-                VFallible(6, VInt(0))
+                VFallible(6, Box::new(VInt(0)))
             },
         })
     },
@@ -14743,19 +14733,19 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             let content = fs_read_all_fd(fd, maxb);
             unix_close(fd);
             if string_length(&(content)) > maxb {
-                VFallible(6, VInt(0))
+                VFallible(6, Box::new(VInt(0)))
             } else if (!(utf8_validate_strict(content))) {
-                VFallible(1, VInt(0))
+                VFallible(1, Box::new(VInt(0)))
             } else {
                 fmt_new(it, content)
             }
         }) {
             Ok(__v) => __v,
             Err(e) if matches!(e, OcamlExn::Unix_error(..)) => {
-                VFallible(((fs_err_code(e))), VInt(0))
+                VFallible(((fs_err_code(e))), Box::new(VInt(0)))
             },
             Err(_) => {
-                VFallible(6, VInt(0))
+                VFallible(6, Box::new(VInt(0)))
             },
         })
     },
@@ -14768,17 +14758,17 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             let content = fs_read_all_fd(fd, maxb);
             unix_close(fd);
             if string_length(&(content)) > maxb {
-                VFallible(6, VInt(0))
+                VFallible(6, Box::new(VInt(0)))
             } else {
-                fmt_new(it, (base64_encode(content)))
+                fmt_new(&it, (base64_encode(content)))
             }
         }) {
             Ok(__v) => __v,
             Err(e) if matches!(e, OcamlExn::Unix_error(..)) => {
-                VFallible(((fs_err_code(e))), VInt(0))
+                VFallible(((fs_err_code(e))), Box::new(VInt(0)))
             },
             Err(_) => {
-                VFallible(6, VInt(0))
+                VFallible(6, Box::new(VInt(0)))
             },
         })
     },
@@ -14839,7 +14829,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_fs_read_file_view" => {
         let plen = ((to_int64((need(1)))));
         let maxb = ((to_int64((need(2)))));
-        mem_store(it, (need(3)), PrimType::Ptr, null_ptr);
+        mem_store(it, (need(3)), PrimType::Ptr, null_ptr());
         mem_store(it, (need(4)), PrimType::U64, (VInt(0)));
         (match ocaml_try(|| {
             let path = bytes_of_ptr(it, (need(0)), plen);
@@ -14884,7 +14874,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 intern_text(it, s)
             },
             None => {
-                null_ptr
+                null_ptr()
             },
         })
     },
@@ -14958,10 +14948,10 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         }) {
             Ok(__v) => __v,
             Err(e) if matches!(e, OcamlExn::Unix_error(..)) => {
-                VFallible(((fs_err_code(e))), VInt(0))
+                VFallible(((fs_err_code(e))), Box::new(VInt(0)))
             },
             Err(_) => {
-                VFallible(6, VInt(0))
+                VFallible(6, Box::new(VInt(0)))
             },
         })
     },
@@ -14972,7 +14962,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 intern_text(it, s)
             },
             None => {
-                null_ptr
+                null_ptr()
             },
         })
     },
@@ -15031,10 +15021,10 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         }) {
             Ok(__v) => __v,
             Err(e) if matches!(e, OcamlExn::Unix_error(..)) => {
-                VFallible(((fs_err_code(e))), VInt(0))
+                VFallible(((fs_err_code(e))), Box::new(VInt(0)))
             },
             Err(_) => {
-                VFallible(6, VInt(0))
+                VFallible(6, Box::new(VInt(0)))
             },
         })
     },
@@ -15082,12 +15072,12 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         intern_text(it, n)
                     },
                     [] => {
-                        null_ptr
+                        null_ptr()
                     },
                 })
             },
             None => {
-                null_ptr
+                null_ptr()
             },
         })
     },
@@ -15141,10 +15131,10 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         }) {
             Ok(__v) => __v,
             Err(e) if matches!(e, OcamlExn::Unix_error(..)) => {
-                VFallible(((fs_err_code(e))), VInt(0))
+                VFallible(((fs_err_code(e))), Box::new(VInt(0)))
             },
             Err(_) => {
-                VFallible(6, VInt(0))
+                VFallible(6, Box::new(VInt(0)))
             },
         })
     },
@@ -15157,10 +15147,10 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         }) {
             Ok(__v) => __v,
             Err(e) if matches!(e, OcamlExn::Unix_error(..)) => {
-                VFallible(((fs_err_code(e))), VInt(0))
+                VFallible(((fs_err_code(e))), Box::new(VInt(0)))
             },
             Err(_) => {
-                VFallible(6, VInt(0))
+                VFallible(6, Box::new(VInt(0)))
             },
         })
     },
@@ -15954,7 +15944,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         }
     },
     "sa_test_fallible_i32_value" => {
-        VFallible(0, VInt((to_int64((need(0))))))
+        VFallible(0, Box::new(VInt((to_int64((need(0)))))))
     },
     "sa_std_net_sha256_hex" => {
         let ilen = ((to_int64((need(1)))));
@@ -18270,7 +18260,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
 // as in source.  Unix.* -> unix_* helpers + UnixDomain/
 // UnixSocketType/UnixSockaddr/UnixMsgFlag/UnixShutdown/
 // UnixSeek/UnixSockopt/UnixErrorKind enums (prelude owed).
-// Global refs (std_last_error_state) via accessor fn returning
+// Global refs (std_last_error_state()) via accessor fn returning
 // the shared OcamlRef.  String match scrutinee .as_str(),
 // list match scrutinee .as_slice() with [x, rest @ ..] cons.
 // TODO-RS: exception mechanism BEAR Q1 (per try site),
@@ -18336,7 +18326,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             },
             Some(fd) => {
                 (match ocaml_try(|| {
-                    let mut (kind, bytes) = net_unix_of_sockaddr((unix_getsockname(fd.clone())));
+                    let (kind, bytes) = net_unix_of_sockaddr((unix_getsockname(fd.clone())));
                     let mut ah = net_unix_alloc_addr(it.clone(), kind.clone(), bytes.clone());
                     mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(((ah.clone())))));
                     VInt(0)
@@ -18360,7 +18350,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             },
             Some(fd) => {
                 (match ocaml_try(|| {
-                    let mut (kind, bytes) = net_unix_of_sockaddr((unix_getpeername(fd.clone())));
+                    let (kind, bytes) = net_unix_of_sockaddr((unix_getpeername(fd.clone())));
                     let mut ah = net_unix_alloc_addr(it.clone(), kind.clone(), bytes.clone());
                     mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(((ah.clone())))));
                     VInt(0)
@@ -18510,7 +18500,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         mem_store(it.clone(), (need(0)), PrimType::U64, (VInt(0)));
         mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(0)));
         (match ocaml_try(|| {
-            let mut (fd1, fd2) = unix_socketpair(UnixDomain::PF_UNIX, UnixSocketType::SOCK_DGRAM, 0);
+            let (mut fd1, mut fd2) = unix_socketpair(UnixDomain::PF_UNIX, UnixSocketType::SOCK_DGRAM, 0);
             let mut h1 = deref_clone(&((it.borrow().fs_next.clone())));
             { let __v = deref_clone(&(it.borrow().fs_next.clone())) + 1; *(it.borrow().fs_next.clone()).borrow_mut() = __v; () };
             hashtbl_replace(&(it.borrow().net_udps.clone()), h1.clone(), fd1.clone());
@@ -18630,7 +18620,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             },
             Some(fd) => {
                 (match ocaml_try(|| {
-                    let mut (kind, bytes) = net_unix_of_sockaddr((unix_getsockname(fd.clone())));
+                    let (kind, bytes) = net_unix_of_sockaddr((unix_getsockname(fd.clone())));
                     let mut ah = net_unix_alloc_addr(it.clone(), kind.clone(), bytes.clone());
                     mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(((ah.clone())))));
                     VInt(0)
@@ -18654,7 +18644,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             },
             Some(fd) => {
                 (match ocaml_try(|| {
-                    let mut (kind, bytes) = net_unix_of_sockaddr((unix_getpeername(fd.clone())));
+                    let (kind, bytes) = net_unix_of_sockaddr((unix_getpeername(fd.clone())));
                     let mut ah = net_unix_alloc_addr(it.clone(), kind.clone(), bytes.clone());
                     mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(((ah.clone())))));
                     VInt(0)
@@ -18775,12 +18765,12 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             Some(fd) => {
                 (match ocaml_try(|| {
                     let mut buf = bytes_create(cap.clone());
-                    let mut (n, peer) = unix_recvfrom(fd.clone(), buf.clone(), 0, cap.clone(), Vec::new());
+                    let (mut n, mut peer) = unix_recvfrom(fd.clone(), buf.clone(), 0, cap.clone(), Vec::new());
                     if (n.clone() > 0) {
                         mem_copy_in(it.clone(), (need(1)), (bytes_sub_string(&(buf.clone()), 0, n.clone())))
                     };
                     mem_store(it.clone(), (need(3)), PrimType::U64, (VInt(((n.clone())))));
-                    let mut (kind, bytes) = net_unix_of_sockaddr(peer.clone());
+                    let (kind, bytes) = net_unix_of_sockaddr(peer.clone());
                     let mut ah = net_unix_alloc_addr(it.clone(), kind.clone(), bytes.clone());
                     mem_store(it.clone(), (need(4)), PrimType::U64, (VInt(((ah.clone())))));
                     VInt(0)
@@ -18805,12 +18795,12 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             Some(fd) => {
                 (match ocaml_try(|| {
                     let mut buf = bytes_create(cap.clone());
-                    let mut (n, peer) = unix_recvfrom(fd.clone(), buf.clone(), 0, cap.clone(), vec![UnixMsgFlag::MSG_PEEK]);
+                    let (mut n, mut peer) = unix_recvfrom(fd.clone(), buf.clone(), 0, cap.clone(), vec![UnixMsgFlag::MSG_PEEK]);
                     if (n.clone() > 0) {
                         mem_copy_in(it.clone(), (need(1)), (bytes_sub_string(&(buf.clone()), 0, n.clone())))
                     };
                     mem_store(it.clone(), (need(3)), PrimType::U64, (VInt(((n.clone())))));
-                    let mut (kind, bytes) = net_unix_of_sockaddr(peer.clone());
+                    let (kind, bytes) = net_unix_of_sockaddr(peer.clone());
                     let mut ah = net_unix_alloc_addr(it.clone(), kind.clone(), bytes.clone());
                     mem_store(it.clone(), (need(4)), PrimType::U64, (VInt(((ah.clone())))));
                     VInt(0)
@@ -18904,9 +18894,9 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let mut ah = ((to_int64((need(0)))));
         if hashtbl_mem(&(it.borrow().net_unix_addrs.clone()), &(ah.clone())) {
             hashtbl_remove(&(it.borrow().net_unix_addrs.clone()), &(ah.clone()));
-            VFallible(0, VInt(0))
+            VFallible(0, Box::new(VInt(0)))
         } else {
-            VFallible(2, VInt(0))
+            VFallible(2, Box::new(VInt(0)))
         }
     },
     "sa_net_addr_host" => {
@@ -18982,10 +18972,10 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         if hashtbl_mem(&(it.borrow().net_addrs.clone()), &(ah.clone())) {
             hashtbl_remove(&(it.borrow().net_addrs.clone()), &(ah.clone()));
             *(std_last_error_state()).borrow_mut() = 0;
-            VFallible(0, VInt(0))
+            VFallible(0, Box::new(VInt(0)))
         } else {
             *(std_last_error_state()).borrow_mut() = 2;
-            VFallible(2, VInt(0))
+            VFallible(2, Box::new(VInt(0)))
         }
     },
     "sa_std_net_addr_format" => {
@@ -19217,7 +19207,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             let mut bufv = mem_load(it.clone(), base.clone(), PrimType::Ptr);
                             let mut blen = ((to_int64((mem_load(it.clone(), (ptr_add(base.clone(), 8)), PrimType::U64)))));
                             let mut buf = bytes_create(blen.clone());
-                            let mut (n, p) = unix_recvfrom(fd.clone(), buf.clone(), 0, blen.clone(), Vec::new());
+                            let (mut n, mut p) = unix_recvfrom(fd.clone(), buf.clone(), 0, blen.clone(), Vec::new());
                             if (n.clone() > 0) {
                                 mem_copy_in(it.clone(), bufv.clone(), (bytes_sub_string(&(buf.clone()), 0, n.clone())))
                             };
@@ -19850,7 +19840,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             },
             Some(lfd) => {
                 (match ocaml_try(|| {
-                    let mut (fd, _) = unix_accept(lfd.clone());
+                    let (mut fd, _) = unix_accept(lfd.clone());
                     let mut h = deref_clone(&((it.borrow().fs_next.clone())));
                     { let __v = deref_clone(&(it.borrow().fs_next.clone())) + 1; *(it.borrow().fs_next.clone()).borrow_mut() = __v; () };
                     hashtbl_replace(&(it.borrow().net_streams.clone()), h.clone(), fd.clone());
@@ -19881,7 +19871,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             },
             Some(lfd) => {
                 (match ocaml_try(|| {
-                    let mut (fd, peer) = unix_accept(lfd.clone());
+                    let (mut fd, mut peer) = unix_accept(lfd.clone());
                     let mut h = deref_clone(&((it.borrow().fs_next.clone())));
                     { let __v = deref_clone(&(it.borrow().fs_next.clone())) + 1; *(it.borrow().fs_next.clone()).borrow_mut() = __v; () };
                     hashtbl_replace(&(it.borrow().net_streams.clone()), h.clone(), fd.clone());
@@ -20149,24 +20139,24 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let mut len = ((to_int64((need(2)))));
         (match hashtbl_find_opt(&(it.borrow().net_streams.clone()), &(sh.clone())) {
             None => {
-                VFallible(2, VInt(0))
+                VFallible(2, Box::new(VInt(0)))
             },
             Some(fd) => {
                 (match ocaml_try(|| {
                     let mut data = bytes_of_ptr(it.clone(), (need(1)), len.clone());
                     (match fs_write_all_fd(fd.clone(), (bytes_of_string(&(data.clone())))) {
                         Some(_) => {
-                            VFallible(0, VInt(0))
+                            VFallible(0, Box::new(VInt(0)))
                         },
                         None => {
-                            VFallible(6, VInt(0))
+                            VFallible(6, Box::new(VInt(0)))
                         },
                     })
                 }) {
                     Ok(__v) => __v,
                     Err(__exc) => match __exc {
                         _ => {
-                            VFallible(6, VInt(0))
+                            VFallible(6, Box::new(VInt(0)))
                         },
                     }
                 } /* TODO-RS: OCaml line 25108 exception via catch_unwind, BEAR Q1 */)
@@ -20178,7 +20168,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let mut len = ((to_int64((need(2)))));
         (match hashtbl_find_opt(&(it.borrow().net_streams.clone()), &(sh.clone())) {
             None => {
-                VFallible(2, VInt(0))
+                VFallible(2, Box::new(VInt(0)))
             },
             Some(fd) => {
                 (match ocaml_try(|| {
@@ -20192,12 +20182,12 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         *(got.clone()).borrow_mut() = (deref_clone(&(got.clone())) + n.clone());
                     };
                     mem_copy_in(it.clone(), (need(1)), (bytes_sub_string(&(buf.clone()), 0, len.clone())));
-                    VFallible(0, VInt(0))
+                    VFallible(0, Box::new(VInt(0)))
                 }) {
                     Ok(__v) => __v,
                     Err(__exc) => match __exc {
                         _ => {
-                            VFallible(6, VInt(0))
+                            VFallible(6, Box::new(VInt(0)))
                         },
                     }
                 } /* TODO-RS: OCaml line 25120 exception via catch_unwind, BEAR Q1 */)
@@ -20342,7 +20332,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let mut sh = ((to_int64((need(0)))));
         (match hashtbl_find_opt(&(it.borrow().net_streams.clone()), &(sh.clone())) {
             None => {
-                VFallible(2, VInt(0))
+                VFallible(2, Box::new(VInt(0)))
             },
             Some(fd) => {
                 hashtbl_remove(&(it.borrow().net_streams.clone()), &(sh.clone()));
@@ -20356,7 +20346,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         },
                     }
                 } /* TODO-RS: OCaml line 25208 exception via catch_unwind, BEAR Q1 */);
-                VFallible(0, VInt(0))
+                VFallible(0, Box::new(VInt(0)))
             },
         })
     },
@@ -20364,7 +20354,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let mut lh = ((to_int64((need(0)))));
         (match hashtbl_find_opt(&(it.borrow().net_listeners.clone()), &(lh.clone())) {
             None => {
-                VFallible(2, VInt(0))
+                VFallible(2, Box::new(VInt(0)))
             },
             Some(fd) => {
                 hashtbl_remove(&(it.borrow().net_listeners.clone()), &(lh.clone()));
@@ -20378,7 +20368,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         },
                     }
                 } /* TODO-RS: OCaml line 25216 exception via catch_unwind, BEAR Q1 */);
-                VFallible(0, VInt(0))
+                VFallible(0, Box::new(VInt(0)))
             },
         })
     },
@@ -20411,16 +20401,16 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             let mut h = deref_clone(&((it.borrow().fs_next.clone())));
             { let __v = deref_clone(&(it.borrow().fs_next.clone())) + 1; *(it.borrow().fs_next.clone()).borrow_mut() = __v; () };
             hashtbl_replace(&(it.borrow().net_listeners.clone()), h.clone(), fd.clone());
-            VFallible(0, VInt(((h.clone()))))
+            VFallible(0, Box::new(VInt(((h.clone())))))
         }) {
             Ok(__v) => __v,
             Err(__exc) => match __exc {
                 OcamlExn::Unix_error(..) => {
                     let mut e = __exc.clone();
-                    VFallible(((fs_err_code(e.clone()))), VInt(0))
+                    VFallible(((fs_err_code(e.clone()))), Box::new(VInt(0)))
                 },
                 _ => {
-                    VFallible(6, VInt(0))
+                    VFallible(6, Box::new(VInt(0)))
                 },
             }
         } /* TODO-RS: OCaml line 25221 exception via catch_unwind, BEAR Q1 */)
@@ -20429,24 +20419,24 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let mut lh = ((to_int64((need(0)))));
         (match hashtbl_find_opt(&(it.borrow().net_listeners.clone()), &(lh.clone())) {
             None => {
-                VFallible(2, VInt(0))
+                VFallible(2, Box::new(VInt(0)))
             },
             Some(lfd) => {
                 (match ocaml_try(|| {
-                    let mut (fd, _) = unix_accept(lfd.clone());
+                    let (mut fd, _) = unix_accept(lfd.clone());
                     let mut h = deref_clone(&((it.borrow().fs_next.clone())));
                     { let __v = deref_clone(&(it.borrow().fs_next.clone())) + 1; *(it.borrow().fs_next.clone()).borrow_mut() = __v; () };
                     hashtbl_replace(&(it.borrow().net_streams.clone()), h.clone(), fd.clone());
-                    VFallible(0, VInt(((h.clone()))))
+                    VFallible(0, Box::new(VInt(((h.clone())))))
                 }) {
                     Ok(__v) => __v,
                     Err(__exc) => match __exc {
                         OcamlExn::Unix_error(..) => {
                             let mut e = __exc.clone();
-                            VFallible(((fs_err_code(e.clone()))), VInt(0))
+                            VFallible(((fs_err_code(e.clone()))), Box::new(VInt(0)))
                         },
                         _ => {
-                            VFallible(6, VInt(0))
+                            VFallible(6, Box::new(VInt(0)))
                         },
                     }
                 } /* TODO-RS: OCaml line 25248 exception via catch_unwind, BEAR Q1 */)
@@ -20457,17 +20447,17 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let mut lh = ((to_int64((need(0)))));
         (match hashtbl_find_opt(&(it.borrow().net_listeners.clone()), &(lh.clone())) {
             None => {
-                VFallible(2, VInt(0))
+                VFallible(2, Box::new(VInt(0)))
             },
             Some(lfd) => {
                 (match ocaml_try(|| {
                     let mut ah = net_alloc_addr(it.clone(), (net_addr_of_unix((unix_getsockname(lfd.clone())))));
-                    VFallible(0, VInt(((ah.clone()))))
+                    VFallible(0, Box::new(VInt(((ah.clone())))))
                 }) {
                     Ok(__v) => __v,
                     Err(__exc) => match __exc {
                         _ => {
-                            VFallible(6, VInt(0))
+                            VFallible(6, Box::new(VInt(0)))
                         },
                     }
                 } /* TODO-RS: OCaml line 25261 exception via catch_unwind, BEAR Q1 */)
@@ -20481,7 +20471,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             let mut host = bytes_of_ptr(it.clone(), (need(0)), hlen.clone());
             (match net_resolve(host.clone(), port.clone()) {
                 None => {
-                    VFallible(6, VInt(0))
+                    VFallible(6, Box::new(VInt(0)))
                 },
                 Some(na) => {
                     let mut dom = if na.na_v6.clone() {
@@ -20494,7 +20484,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     let mut h = deref_clone(&((it.borrow().fs_next.clone())));
                     { let __v = deref_clone(&(it.borrow().fs_next.clone())) + 1; *(it.borrow().fs_next.clone()).borrow_mut() = __v; () };
                     hashtbl_replace(&(it.borrow().net_streams.clone()), h.clone(), fd.clone());
-                    VFallible(0, VInt(((h.clone()))))
+                    VFallible(0, Box::new(VInt(((h.clone())))))
                 },
             })
         }) {
@@ -20502,10 +20492,10 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             Err(__exc) => match __exc {
                 OcamlExn::Unix_error(..) => {
                     let mut e = __exc.clone();
-                    VFallible(((fs_err_code(e.clone()))), VInt(0))
+                    VFallible(((fs_err_code(e.clone()))), Box::new(VInt(0)))
                 },
                 _ => {
-                    VFallible(6, VInt(0))
+                    VFallible(6, Box::new(VInt(0)))
                 },
             }
         } /* TODO-RS: OCaml line 25268 exception via catch_unwind, BEAR Q1 */)
@@ -20515,17 +20505,17 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let mut cap = ((to_int64((need(2)))));
         (match hashtbl_find_opt(&(it.borrow().net_streams.clone()), &(sh.clone())) {
             None => {
-                VFallible(2, VInt(0))
+                VFallible(2, Box::new(VInt(0)))
             },
             Some(fd) => {
                 (match ocaml_try(|| {
                     let mut n = fs_read_into(it.clone(), fd.clone(), (need(1)), cap.clone());
-                    VFallible(0, VInt(((n.clone()))))
+                    VFallible(0, Box::new(VInt(((n.clone())))))
                 }) {
                     Ok(__v) => __v,
                     Err(__exc) => match __exc {
                         _ => {
-                            VFallible(6, VInt(0))
+                            VFallible(6, Box::new(VInt(0)))
                         },
                     }
                 } /* TODO-RS: OCaml line 25288 exception via catch_unwind, BEAR Q1 */)
@@ -20962,7 +20952,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             Some(fd) => {
                 (match ocaml_try(|| {
                     let mut buf = bytes_create(cap.clone());
-                    let mut (n, peer) = unix_recvfrom(fd.clone(), buf.clone(), 0, cap.clone(), Vec::new());
+                    let (mut n, mut peer) = unix_recvfrom(fd.clone(), buf.clone(), 0, cap.clone(), Vec::new());
                     if (n.clone() > 0) {
                         mem_copy_in(it.clone(), (need(1)), (bytes_sub_string(&(buf.clone()), 0, n.clone())))
                     };
@@ -21109,7 +21099,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         if ((idx.clone() < 0) || (idx.clone() >= list_length(&(obj.clone())))) {
                             VInt(3)
                         } else {
-                            let mut (key, _) = list_nth(&(obj.clone()), idx.clone());
+                            let (mut key, _) = list_nth(&(obj.clone()), idx.clone());
                             mem_store(it.clone(), (need(2)), PrimType::Ptr, (intern_text(it.clone(), key.clone())));
                             mem_store(it.clone(), (need(3)), PrimType::U64, (VInt((((string_length(&(key.clone()))))))));
                             VInt(0)
@@ -22180,7 +22170,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     VInt(2)
                 },
                 Some(sc) => {
-                    let mut (kind, slice, newpos, status) = json_scan_token((sc.clone()).borrow().js_text.clone(), (sc.clone()).borrow().js_pos.clone(), (sc.clone()).borrow().js_ended.clone());
+                    let (mut kind, mut slice, mut newpos, mut status) = json_scan_token((sc.clone()).borrow().js_text.clone(), (sc.clone()).borrow().js_pos.clone(), (sc.clone()).borrow().js_ended.clone());
                     if (status.clone() == 1) {
                         VInt(9)
                     } else {
@@ -22243,7 +22233,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 VInt(4294967295)
             },
             Some(sc) => {
-                let mut (kind, slice, newpos, status) = json_scan_token((sc.clone()).borrow().js_text.clone(), (sc.clone()).borrow().js_pos.clone(), true);
+                let (mut kind, mut slice, mut newpos, mut status) = json_scan_token((sc.clone()).borrow().js_text.clone(), (sc.clone()).borrow().js_pos.clone(), true);
                 if (status.clone() != 0) {
                     VInt(4294967295)
                 } else {
@@ -22877,14 +22867,14 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 Some(fd) => {
                     (match ocaml_try(|| {
                         let mut big = bytes_create(70000);
-                        let mut (pn, peer) = unix_recvfrom(fd.clone(), big.clone(), 0, 70000, vec![UnixMsgFlag::MSG_PEEK]);
+                        let (mut pn, mut peer) = unix_recvfrom(fd.clone(), big.clone(), 0, 70000, vec![UnixMsgFlag::MSG_PEEK]);
                         let mut flags = if (pn.clone() > cap.clone()) {
                             8
                         } else {
                             0
                         };
                         let mut buf = bytes_create(cap.clone());
-                        let mut (n, _) = if (cap.clone() == 0) {
+                        let (mut n, _) = if (cap.clone() == 0) {
                             (0, peer.clone())
                         } else {
                             unix_recvfrom(fd.clone(), buf.clone(), 0, cap.clone(), Vec::new())
@@ -22961,7 +22951,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                             };
                                             if ready.clone() {
                                                 let mut buf = bytes_create(slot.clone());
-                                                let mut (n, peer) = unix_recvfrom(fd.clone(), buf.clone(), 0, slot.clone(), Vec::new());
+                                                let (mut n, mut peer) = unix_recvfrom(fd.clone(), buf.clone(), 0, slot.clone(), Vec::new());
                                                 if (n.clone() > 0) {
                                                     mem_copy_in(it.clone(), (ptr_add((need(1)), ((deref_clone(&(count.clone())) * slot.clone())))), (bytes_sub_string(&(buf.clone()), 0, n.clone())))
                                                 };
@@ -23069,7 +23059,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 } /* TODO-RS: OCaml line 26686 exception via catch_unwind, BEAR Q1 */
                             };
                             /* TODO-RS: recursive closure do_select cell idiom owed, BEAR Q7 */
-                            let mut (rr, ww, _) = (do_select.clone())(());
+                            let (mut rr, mut ww, _) = (do_select.clone())(());
                             let mut ready_total = ocaml_ref(0);
                             array_iteri((|i, (fd, _)| {
                                 let mut mask = ocaml_ref(0);
@@ -23293,7 +23283,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             Some(fd) => {
                 (match ocaml_try(|| {
                     let mut buf = bytes_create(cap.clone());
-                    let mut (n, peer) = unix_recvfrom(fd.clone(), buf.clone(), 0, cap.clone(), vec![UnixMsgFlag::MSG_PEEK]);
+                    let (mut n, mut peer) = unix_recvfrom(fd.clone(), buf.clone(), 0, cap.clone(), vec![UnixMsgFlag::MSG_PEEK]);
                     if (n.clone() > 0) {
                         mem_copy_in(it.clone(), (need(1)), (bytes_sub_string(&(buf.clone()), 0, n.clone())))
                     };
@@ -23864,7 +23854,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     } else {
                         Vec::new()
                     };
-                    let mut (n, peer) = unix_recvfrom(fd.clone(), buf.clone(), 0, cap.clone(), flags.clone());
+                    let (mut n, mut peer) = unix_recvfrom(fd.clone(), buf.clone(), 0, cap.clone(), flags.clone());
                     if (n.clone() > 0) {
                         mem_copy_in(it.clone(), (need(1)), (bytes_sub_string(&(buf.clone()), 0, n.clone())))
                     };
@@ -24297,35 +24287,35 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         }
     },
     "sa_time_get_full_year" => {
-        let mut (y, _, _, _, _, _, _, _) = civil_parts((to_int64((need(0)))));
+        let (mut y, _, _, _, _, _, _, _) = civil_parts((to_int64((need(0)))));
         VInt(y.clone())
     },
     "sa_time_get_month" => {
-        let mut (_, m, _, _, _, _, _, _) = civil_parts((to_int64((need(0)))));
+        let (_, mut m, _, _, _, _, _, _) = civil_parts((to_int64((need(0)))));
         VInt(((m.clone() - 1)))
     },
     "sa_time_get_date" => {
-        let mut (_, _, d, _, _, _, _, _) = civil_parts((to_int64((need(0)))));
+        let (_, _, mut d, _, _, _, _, _) = civil_parts((to_int64((need(0)))));
         VInt(d.clone())
     },
     "sa_time_get_hours" => {
-        let mut (_, _, _, h, _, _, _, _) = civil_parts((to_int64((need(0)))));
+        let (_, _, _, mut h, _, _, _, _) = civil_parts((to_int64((need(0)))));
         VInt(h.clone())
     },
     "sa_time_get_minutes" => {
-        let mut (_, _, _, _, m, _, _, _) = civil_parts((to_int64((need(0)))));
+        let (_, _, _, _, mut m, _, _, _) = civil_parts((to_int64((need(0)))));
         VInt(m.clone())
     },
     "sa_time_get_seconds" => {
-        let mut (_, _, _, _, _, s, _, _) = civil_parts((to_int64((need(0)))));
+        let (_, _, _, _, _, mut s, _, _) = civil_parts((to_int64((need(0)))));
         VInt(s.clone())
     },
     "sa_time_get_milliseconds" => {
-        let mut (_, _, _, _, _, _, ms', _) = civil_parts((to_int64((need(0)))));
-        VInt(ms'.clone())
+        let (_, _, _, _, _, _, ms_prime, _) = civil_parts((to_int64((need(0)))));
+        VInt(ms_prime.clone())
     },
     "sa_time_get_day" => {
-        let mut (_, _, _, _, _, _, _, days) = civil_parts((to_int64((need(0)))));
+        let (_, _, _, _, _, _, _, mut days) = civil_parts((to_int64((need(0)))));
         VInt((mod_floor_i64(((days.clone() + 4)), 7)))
     },
     "sa_time_set_field" => {
@@ -24353,7 +24343,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else {
             let mut now_ns = (((unix_gettimeofday() * 1000000000.0)) as i64);
             let mut now_ms = div_floor_i64(now_ns.clone(), 1000000);
-            let mut (y, mo, d, h, mi, sec, milli, _days) = civil_parts(now_ms.clone());
+            let (mut y, mut mo, mut d, mut h, mut mi, mut sec, mut milli, mut _days) = civil_parts(now_ms.clone());
             let mut outp = need(0);
             mem_store(it.clone(), outp.clone(), PrimType::I64, (VInt(now_ms.clone())));
             mem_store(it.clone(), (ptr_add(outp.clone(), 8)), PrimType::I64, (VInt(now_ns.clone())));
@@ -26046,7 +26036,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                             if ((idx.clone() < 0) || (idx.clone() >= ((list_length(&(deref_clone(&(((v.clone()).borrow().ttab.clone()))))))))) {
                                                 VInt(3)
                                             } else {
-                                                let mut (key, _) = list_nth(&(deref_clone(&(((v.clone()).borrow().ttab.clone())))), ((idx.clone())));
+                                                let (mut key, _) = list_nth(&(deref_clone(&(((v.clone()).borrow().ttab.clone())))), ((idx.clone())));
                                                 toml_out_str(it.clone(), (need(4)), (need(5)), key.clone());
                                                 VInt(0)
                                             }
@@ -26436,14 +26426,14 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             (match ocaml_try(|| {
                 let mut priv_bytes = bytes_of_ptr(it.clone(), (need(0)), 32);
                 let mut msg = bytes_of_ptr(it.clone(), (need(1)), mlen.clone());
-                let mut priv = p256_of_be(priv_bytes.clone(), 0);
-                if (p256_is_zero(priv.clone()) || (p256_cmp(priv.clone(), p256_n.clone()) >= 0)) {
+                let mut priv_key = p256_of_be(priv_bytes.clone(), 0);
+                if (p256_is_zero(priv_key.clone()) || (p256_cmp(priv_key.clone(), p256_n().clone()) >= 0)) {
                     VInt(1)
                 } else {
                     let mut digest = sha256_digest(msg.clone());
                     let mut e0 = p256_of_be(digest.clone(), 0);
-                    let mut e = if (p256_cmp(e0.clone(), p256_n.clone()) >= 0) {
-                        fst((p256_sub_raw(e0.clone(), p256_n.clone())))
+                    let mut e = if (p256_cmp(e0.clone(), p256_n().clone()) >= 0) {
+                        fst((p256_sub_raw(e0.clone(), p256_n().clone())))
                     } else {
                         e0.clone()
                     };
@@ -26462,22 +26452,22 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         *(v.clone()).borrow_mut() = (hmac.clone())(deref_clone(&(k.clone())), deref_clone(&(v.clone())));
                         {
                             let mut nonce = p256_of_be(deref_clone(&(v.clone())), 0);
-                            if (p256_is_zero(nonce.clone()) || (p256_cmp(nonce.clone(), p256_n.clone()) >= 0)) {
+                            if (p256_is_zero(nonce.clone()) || (p256_cmp(nonce.clone(), p256_n().clone()) >= 0)) {
                                 *(k.clone()).borrow_mut() = (hmac.clone())(deref_clone(&(k.clone())), (format!("{}{}", deref_clone(&(v.clone())), "\u{0}".to_string())));
                                 *(v.clone()).borrow_mut() = (hmac.clone())(deref_clone(&(k.clone())), deref_clone(&(v.clone())))
                             } else {
-                                let mut pt = p256_mul_pt(nonce.clone(), (p256_gx.clone(), p256_gy.clone(), p256_one.clone()));
+                                let mut pt = p256_mul_pt(nonce.clone(), (p256_gx().clone(), p256_gy().clone(), p256_one().clone()));
                                 (match pt.clone() {
                                     (_, _, z) if p256_is_zero(z.clone()) => {
                                         *(k.clone()).borrow_mut() = (hmac.clone())(deref_clone(&(k.clone())), (format!("{}{}", deref_clone(&(v.clone())), "\u{0}".to_string())));
                                         *(v.clone()).borrow_mut() = (hmac.clone())(deref_clone(&(k.clone())), deref_clone(&(v.clone())))
                                     },
                                     (x, _, z) => {
-                                        let mut p_minus_2 = fst((p256_sub_raw(p256_p.clone(), (p256_of_hex("0000000000000000000000000000000000000000000000000000000000000002".to_string())))));
-                                        let mut zinv = p256_powmod_m(p256_p.clone(), z.clone(), p_minus_2.clone());
+                                        let mut p_minus_2 = fst((p256_sub_raw(p256_p().clone(), (p256_of_hex("0000000000000000000000000000000000000000000000000000000000000002".to_string())))));
+                                        let mut zinv = p256_powmod_m(p256_p().clone(), z.clone(), p_minus_2.clone());
                                         let mut x_aff = p256_mulmod(x.clone(), (p256_mulmod(zinv.clone(), zinv.clone())));
-                                        let mut r = if (p256_cmp(x_aff.clone(), p256_n.clone()) >= 0) {
-                                            fst((p256_sub_raw(x_aff.clone(), p256_n.clone())))
+                                        let mut r = if (p256_cmp(x_aff.clone(), p256_n().clone()) >= 0) {
+                                            fst((p256_sub_raw(x_aff.clone(), p256_n().clone())))
                                         } else {
                                             x_aff.clone()
                                         };
@@ -26485,9 +26475,9 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                             *(k.clone()).borrow_mut() = (hmac.clone())(deref_clone(&(k.clone())), (format!("{}{}", deref_clone(&(v.clone())), "\u{0}".to_string())));
                                             *(v.clone()).borrow_mut() = (hmac.clone())(deref_clone(&(k.clone())), deref_clone(&(v.clone())))
                                         } else {
-                                            let mut n_minus_2 = fst((p256_sub_raw(p256_n.clone(), (p256_of_hex("0000000000000000000000000000000000000000000000000000000000000002".to_string())))));
-                                            let mut kinv = p256_powmod_m(p256_n.clone(), nonce.clone(), n_minus_2.clone());
-                                            let mut s = p256_mulmod_m(p256_n.clone(), kinv.clone(), (p256_addmod_m(p256_n.clone(), e.clone(), (p256_mulmod_m(p256_n.clone(), r.clone(), priv.clone())))));
+                                            let mut n_minus_2 = fst((p256_sub_raw(p256_n().clone(), (p256_of_hex("0000000000000000000000000000000000000000000000000000000000000002".to_string())))));
+                                            let mut kinv = p256_powmod_m(p256_n().clone(), nonce.clone(), n_minus_2.clone());
+                                            let mut s = p256_mulmod_m(p256_n().clone(), kinv.clone(), (p256_addmod_m(p256_n().clone(), e.clone(), (p256_mulmod_m(p256_n().clone(), r.clone(), priv_key.clone())))));
                                             if p256_is_zero(s.clone()) {
                                                 *(k.clone()).borrow_mut() = (hmac.clone())(deref_clone(&(k.clone())), (format!("{}{}", deref_clone(&(v.clone())), "\u{0}".to_string())));
                                                 *(v.clone()).borrow_mut() = (hmac.clone())(deref_clone(&(k.clone())), deref_clone(&(v.clone())))
@@ -26554,13 +26544,13 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 let mut aad = bytes_of_ptr(it.clone(), (need(3)), alen.clone());
                                 let mut data = bytes_of_ptr(it.clone(), (need(5)), dlen.clone());
                                 if encrypt.clone() {
-                                    let mut (ct, tag) = aes_gcm_crypt(key.clone(), nonce.clone(), aad.clone(), data.clone(), true);
+                                    let (mut ct, mut tag) = aes_gcm_crypt(key.clone(), nonce.clone(), aad.clone(), data.clone(), true);
                                     write_bytes(it.clone(), (need(7)), (format!("{}{}", ct.clone(), tag.clone())));
                                     VInt(0)
                                 } else {
                                     let mut body = string_sub(&(data.clone()), 0, ((dlen.clone())((-(16)))));
                                     let mut want_tag = string_sub(&(data.clone()), ((dlen.clone())((-(16)))), 16);
-                                    let mut (pt, tag) = aes_gcm_crypt(key.clone(), nonce.clone(), aad.clone(), body.clone(), false);
+                                    let (mut pt, mut tag) = aes_gcm_crypt(key.clone(), nonce.clone(), aad.clone(), body.clone(), false);
                                     if (tag.clone() != want_tag.clone()) {
                                         VInt(4)
                                     } else {
@@ -26839,7 +26829,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 VInt(1)
             } else {
                 (match ocaml_try(|| {
-                    let mut (spki, pkcs8) = rsa_generate_keypair(bits.clone());
+                    let (mut spki, mut pkcs8) = rsa_generate_keypair(bits.clone());
                     mem_store(it.clone(), (need(3)), PrimType::U64, (VInt((((string_length(&(spki.clone()))))))));
                     mem_store(it.clone(), (need(6)), PrimType::U64, (VInt((((string_length(&(pkcs8.clone()))))))));
                     if ((string_length(&(spki.clone())) > ((to_int64((need(2)))))) || (string_length(&(pkcs8.clone())) > ((to_int64((need(5))))))) {
@@ -26882,7 +26872,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         // sci uses the no-pad decoder: '=' is invalid here
                         (Some(n_raw), Some(e_raw)) if ((string_length(&(n_raw.clone())) > 0) && (string_length(&(e_raw.clone())) > 0)) => {
                             let mut pkcs1 = der_tlv(0x30, (format!("{}{}", der_tlv(0x02, (der_int_content(n_raw.clone()))), der_tlv(0x02, (der_int_content(e_raw.clone()))))));
-                            let mut alg = der_tlv(0x30, (format!("{}{}", der_tlv(0x06, oid_rsa_encryption.clone()), der_tlv(0x05, "".to_string()))));
+                            let mut alg = der_tlv(0x30, (format!("{}{}", der_tlv(0x06, oid_rsa_encryption().clone()), der_tlv(0x05, "".to_string()))));
                             let mut spki = der_tlv(0x30, (format!("{}{}", alg.clone(), der_tlv(0x03, (format!("{}{}", "\u{0}".to_string(), pkcs1.clone()))))));
                             mem_store(it.clone(), (need(6)), PrimType::U64, (VInt((((string_length(&(spki.clone()))))))));
                             if (string_length(&(spki.clone())) > cap.clone()) {
@@ -27164,7 +27154,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 Some([alg, bits, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
                                     match der_children(alg) {
                                         Some([oid1, oid2, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
-                                            if !((der_oid_is(oid1, oid_ec_public_key) && der_oid_is(oid2, "\u{2a}\u{86}\u{48}\u{ce}\u{3d}\u{3}\u{1}\u{7}".to_string()))) {
+                                            if !((der_oid_is(oid1, oid_ec_public_key()) && der_oid_is(oid2, "\u{2a}\u{86}\u{48}\u{ce}\u{3d}\u{3}\u{1}\u{7}".to_string()))) {
                                                 VInt(1)
                                             } else if (((bits.de_tag.clone() != 0x03) || (string_length(&(bits.de_content.clone())) == 0)) || (string_get(&(bits.de_content.clone()), 0) != '\u{0}')) {
                                                 VInt(1)
@@ -27221,7 +27211,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 Some([alg, bits, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
                                     match der_children(alg) {
                                         Some([oid, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
-                                            if !(der_oid_is(oid, oid_ed25519)) {
+                                            if !(der_oid_is(oid, oid_ed25519())) {
                                                 VInt(1)
                                             } else if (((bits.de_tag.clone() != 0x03) || (string_length(&(bits.de_content.clone())) != 33)) || (string_get(&(bits.de_content.clone()), 0) != '\u{0}')) {
                                                 VInt(1)
@@ -27271,7 +27261,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 Some([_version, alg, oct, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
                                     match der_children(alg) {
                                         Some([oid, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
-                                            if !(der_oid_is(oid, oid_ed25519)) {
+                                            if !(der_oid_is(oid, oid_ed25519())) {
                                                 VInt(1)
                                             } else if (oct.de_tag.clone() != 0x04) {
                                                 VInt(1)
@@ -27374,13 +27364,13 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 Some([alg, bits, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
                                     match der_children(alg) {
                                         Some([oid, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
-                                            let algo = if der_oid_is(oid, oid_rsa_encryption) {
+                                            let algo = if der_oid_is(oid, oid_rsa_encryption()) {
                                                 1
-                                            } else if der_oid_is(oid, oid_ec_public_key) {
+                                            } else if der_oid_is(oid, oid_ec_public_key()) {
                                                 2
-                                            } else if der_oid_is(oid, oid_ed25519) {
+                                            } else if der_oid_is(oid, oid_ed25519()) {
                                                 3
-                                            } else if der_oid_is(oid, oid_rsa_pss) {
+                                            } else if der_oid_is(oid, oid_rsa_pss()) {
                                                 4
                                             } else {
                                                 0
@@ -27564,7 +27554,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         if ((to_int64(need(0)) == 0) || (to_int64(need(1)) == 0)) {
             VInt(1)
         } else if (deref_clone(&(it.borrow().toml_err.clone())) == "".to_string()) {
-            mem_store(it, need(0), PrimType::Ptr, null_ptr);
+            mem_store(it, need(0), PrimType::Ptr, null_ptr());
             mem_store(it, need(1), PrimType::U64, VInt(0));
             VInt(3)
         } else {
@@ -27625,7 +27615,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         if ((to_int64(need(3)) == 0) || (to_int64(need(4)) == 0)) {
             VInt(1)
         } else {
-            mem_store(it, need(3), PrimType::Ptr, null_ptr);
+            mem_store(it, need(3), PrimType::Ptr, null_ptr());
             mem_store(it, need(4), PrimType::U64, VInt(0));
             let h = (to_int64(need(0)));
             match toml_doc_of(it, h) {
@@ -27669,7 +27659,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         if (to_int64(need(3)) == 0) {
             VInt(1)
         } else {
-            match name {
+            match name.as_str() {
                 "sa_toml_get_f64" => {
                     mem_store(it, need(3), PrimType::F64, VFloat(0.0))
                 },
@@ -27701,7 +27691,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                         VInt(3)
                                     },
                                     Some(v) => {
-                                        match name {
+                                        match name.as_str() {
                                             "sa_toml_get_i64" => {
                                                 if (v.borrow().tk.clone() != 2) {
                                                     VInt(1)
@@ -27767,7 +27757,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         if ((to_int64(need(4)) == 0) || (to_int64(need(5)) == 0)) {
             VInt(1)
         } else {
-            mem_store(it, need(4), PrimType::Ptr, null_ptr);
+            mem_store(it, need(4), PrimType::Ptr, null_ptr());
             mem_store(it, need(5), PrimType::U64, VInt(0));
             let h = (to_int64(need(0)));
             match toml_doc_of(it, h) {
@@ -27874,7 +27864,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         if ((to_int64(need(4)) == 0) || (to_int64(need(5)) == 0)) {
             VInt(1)
         } else {
-            mem_store(it, need(4), PrimType::Ptr, null_ptr);
+            mem_store(it, need(4), PrimType::Ptr, null_ptr());
             mem_store(it, need(5), PrimType::U64, VInt(0));
             let h = (to_int64(need(0)));
             match toml_doc_of(it, h) {
@@ -28125,7 +28115,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         if ((to_int64(need(1)) == 0) || (to_int64(need(2)) == 0)) {
             VInt(1)
         } else {
-            mem_store(it, need(1), PrimType::Ptr, null_ptr);
+            mem_store(it, need(1), PrimType::Ptr, null_ptr());
             mem_store(it, need(2), PrimType::U64, VInt(0));
             let h = (to_int64(need(0)));
             match toml_doc_of(it, h) {
@@ -28754,8 +28744,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             } else {
                 if (ca_len > 0) {
                     let ca_path = bytes_of_ptr(it, need(1), ca_len);
-                    if !(list_mem(&(ca_path), &(deref_clone(&(tls_global_ca_files))))) {
-                        *(tls_global_ca_files).borrow_mut() = list_append(deref_clone(&(tls_global_ca_files)), vec![ca_path])
+                    if !(list_mem(&(ca_path), &(deref_clone(&(tls_global_ca_files()))))) {
+                        *(tls_global_ca_files()).borrow_mut() = list_append(deref_clone(&(tls_global_ca_files())), vec![ca_path])
                     }
                 };
                 let h = deref_clone(&(it.borrow().next_handle.clone()));
@@ -30088,7 +30078,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 intern_text(it, r.hrp_body.clone())
             },
             None => {
-                null_ptr
+                null_ptr()
             }
         }
     },
@@ -32260,7 +32250,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 intern_text(it, cs)
             },
             None => {
-                null_ptr
+                null_ptr()
             }
         }
     },
@@ -32367,7 +32357,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 intern_text(it, cs)
             },
             None => {
-                null_ptr
+                null_ptr()
             }
         }
     },
@@ -32840,7 +32830,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         }
     },
     "sa_pty_spawn" => {
-        pty_spawn(it, need(0), (to_int64(need(1))), need(2), (to_int64(need(3))), ((to_int64(need(4)) & 0xFFFF)), ((to_int64(need(5)) & 0xFFFF)), null_ptr, 0, need(6))
+        pty_spawn(it, need(0), (to_int64(need(1))), need(2), (to_int64(need(3))), ((to_int64(need(4)) & 0xFFFF)), ((to_int64(need(5)) & 0xFFFF)), null_ptr(), 0, need(6))
     },
     "sa_pty_spawn_cwd" => {
         pty_spawn(it, need(0), (to_int64(need(1))), need(2), (to_int64(need(3))), ((to_int64(need(4)) & 0xFFFF)), ((to_int64(need(5)) & 0xFFFF)), need(6), (to_int64(need(7))), need(8))
@@ -33239,15 +33229,15 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         };
         match saved {
             Some(o) => {
-                *(term_restore_state).borrow_mut() = Some((unix_getpid(), seq, Some(o)))
+                *(term_restore_state()).borrow_mut() = Some((unix_getpid(), seq, Some(o)))
             },
             None => {
-                match deref_clone(&(term_restore_state)) {
+                match deref_clone(&(term_restore_state())) {
                     Some(_, _, Some(o)) => {
-                        *(term_restore_state).borrow_mut() = Some((unix_getpid(), seq, Some(o)))
+                        *(term_restore_state()).borrow_mut() = Some((unix_getpid(), seq, Some(o)))
                     },
                     _ => {
-                        *(term_restore_state).borrow_mut() = Some((unix_getpid(), seq, None))
+                        *(term_restore_state()).borrow_mut() = Some((unix_getpid(), seq, None))
                     }
                 }
             }
@@ -33270,9 +33260,9 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             } else {
                 15
             };
-            match deref_clone(&(term_restore_state)) {
-                Some((owner, seq, saved)) if (deref_clone(&(term_restore_active)) && (unix_getpid() == owner)) => {
-                    *(term_restore_active).borrow_mut() = false;
+            match deref_clone(&(term_restore_state())) {
+                Some((owner, seq, saved)) if (deref_clone(&(term_restore_active())) && (unix_getpid() == owner)) => {
+                    *(term_restore_active()).borrow_mut() = false;
                     /* TODO-RS: exception mechanism BEAR Q1 */ match ocaml_try(|| {
                         { let _ = unix_write(unix_stdout(), bytes_of_string(&(seq)), 0, string_length(&(seq))); }
                     }) {
@@ -33313,7 +33303,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         VInt(0)
     },
     "sa_term_restore_set_active" => {
-        *(term_restore_active).borrow_mut() = (to_int64(need(0)) != 0);
+        *(term_restore_active()).borrow_mut() = (to_int64(need(0)) != 0);
         VInt(0)
     },
     "sa_term_winsize" => {
@@ -33485,7 +33475,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             };
                             match sel {
                                 PV_Eintr => {
-                                    *(last_errno_state).borrow_mut() = 4;
+                                    *(last_errno_state()).borrow_mut() = 4;
                                     VInt(4)
                                 },
                                 PV_Ok(rready, wready, _) => {
@@ -34352,15 +34342,15 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let gi = (to_int64(need(1)));
         match hashtbl_find_opt(&(it.borrow().regex_matches.clone()), &(mh)) {
             None => {
-                null_ptr
+                null_ptr()
             },
             Some(md) => {
                 if ((gi < 0) || (gi >= array_length(&(md.rm_groups.clone())))) {
-                    null_ptr
+                    null_ptr()
                 } else {
                     match md.rm_groups.clone()[(gi) as usize].clone() {
                         None => {
-                            null_ptr
+                            null_ptr()
                         },
                         Some((a, b)) => {
                             intern_text(it, string_sub(&(md.rm_text.clone()), a, (b - a)))
@@ -34557,7 +34547,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let bh = (to_int64(need(0)));
         match hashtbl_find_opt(&(it.borrow().regex_buffers.clone()), &(bh)) {
             None => {
-                null_ptr
+                null_ptr()
             },
             Some(r) => {
                 intern_text(it, deref_clone(&(r)))
@@ -34633,15 +34623,15 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let idx = (to_int64(need(1)));
         match hashtbl_find_opt(&(it.borrow().regex_splits.clone()), &(lh)) {
             None => {
-                null_ptr
+                null_ptr()
             },
             Some(sd) => {
                 if ((idx < 0) || (idx >= array_length(&(sd.rsd_pieces.clone())))) {
-                    null_ptr
+                    null_ptr()
                 } else {
                     match sd.rsd_pieces.clone()[(idx) as usize].clone() {
                         None => {
-                            null_ptr
+                            null_ptr()
                         },
                         Some((a, b)) => {
                             intern_text(it, string_sub(&(sd.rsd_text.clone()), a, (b - a)))
@@ -34869,7 +34859,7 @@ pub fn fmt_new(it: &Interp, s: String) -> Tvalue {
 pub fn int_of_value(v: Tvalue) -> i64 {
     match v {
         VInt(n) => n,
-        VFallible(_, v) => int_of_value(v),
+        VFallible(_, v) => int_of_value(*v),
         v => to_int64(v),
     }
 }
@@ -34879,7 +34869,7 @@ pub fn string_of_value(v: Tvalue) -> String {
         VInt(n) => string_of_int(n),
         VFloat(f) => string_of_float(f),
         VVoid => "".to_string(),
-        VFallible(_, v) => string_of_value(v),
+        VFallible(_, v) => string_of_value(*v),
         VPtr(_) => "<ptr>".to_string(),
         VFn(n) => n,
     }
@@ -34892,7 +34882,7 @@ pub fn exit_code_of_result(v: Tvalue) -> i64 {
             if st != 0 {
                 st
             } else {
-                exit_code_of_result(inner)
+                exit_code_of_result(*inner)
             }
         }
         _ => 0,
@@ -34902,12 +34892,27 @@ pub fn exit_code_of_result(v: Tvalue) -> i64 {
 // OCaml: run_module m ~argv ~gas_limit ~stdout ~stderr.
 // Signature aligned with sla_frontend.rt run_main call site and
 // the assemble.sh diag placeholder (argv=args, gas_limit=limit).
+// Callback adaptation: create stores Rc<dyn Fn(String)>; the
+// &mut FnMut(&str) entry points cannot lend their borrow into
+// that stored shape, so output is buffered during execution and
+// replayed to the caller's callbacks on return.
+// TODO-RS: stdout/stderr interleaving order is lost in replay.
+fn buffered_cb() -> (Rc<RefCell<String>>, Rc<dyn Fn(String) + Drop>) {
+    let buf = Rc::new(RefCell::new(String::new()));
+    let b2 = buf.clone();
+    (buf, Rc::new(move |s: String| {
+        b2.borrow_mut().push_str(&s);
+    }))
+}
+
 pub fn run_module<A: FnMut(&str) + Drop, B: FnMut(&str) + Drop>(m: &crate::syntax::Module, args: &[String], limit: Option<i64>, stdout: &mut A, stderr: &mut B) -> i64 {
     // TODO-RS: callback storage -- OCaml create stores
     // stdout_cb/stderr_cb (string -> unit) in the interp record;
     // adapting &mut FnMut(&str) into the stored callback shape
     // chosen in frag 1 is fix-phase work.
-    let it = create(args.to_vec(), limit, stdout, stderr, m);
+    let (out_buf, out_cb) = buffered_cb();
+    let (err_buf, err_cb) = buffered_cb();
+    let it = create(args.to_vec(), limit, out_cb, err_cb, m.clone());
     let main_sig = {
         let mut found = None;
         for s in m.sigs.iter() {
@@ -34918,11 +34923,11 @@ pub fn run_module<A: FnMut(&str) + Drop, B: FnMut(&str) + Drop>(m: &crate::synta
         }
         found
     };
-    match main_sig {
+    let __code = match main_sig {
         None => panic!("Runtime_error: {}", "no @main function found".to_string()),
         Some(fsig) => {
             /* TODO-RS: exception mechanism BEAR Q1 */ match ocaml_try(|| {
-                exec(&it, &fsig, Vec::new())
+                exec(it.clone(), fsig, Vec::new())
             }) {
                 Ok(rv) => exit_code_of_result(rv),
                 Err(__exc) => match __exc {
@@ -34935,15 +34940,31 @@ pub fn run_module<A: FnMut(&str) + Drop, B: FnMut(&str) + Drop>(m: &crate::synta
                 },
             }
         }
+    };
+    if !out_buf.borrow().is_empty() {
+        stdout(&out_buf.borrow().clone());
     }
+    if !err_buf.borrow().is_empty() {
+        stderr(&err_buf.borrow().clone());
+    }
+    __code
 }
 
 // OCaml: call_named m name args ~stdout ~stderr ~gas_limit
 // (labelled args positional in written order).
 pub fn call_named<A: FnMut(&str) + Drop, B: FnMut(&str) + Drop>(m: &crate::syntax::Module, name: &str, args: Vec<Tvalue>, stdout: &mut A, stderr: &mut B, gas_limit: Option<i64>) -> Tvalue {
     // TODO-RS: callback storage, as in run_module above.
-    let it = create(Vec::new(), gas_limit, stdout, stderr, m);
-    call_by_name(&it, name, args)
+    let (out_buf, out_cb) = buffered_cb();
+    let (err_buf, err_cb) = buffered_cb();
+    let it = create(Vec::new(), gas_limit, out_cb, err_cb, m.clone());
+    let __rv = call_by_name(it, name.to_string(), args);
+    if !out_buf.borrow().is_empty() {
+        stdout(&out_buf.borrow().clone());
+    }
+    if !err_buf.borrow().is_empty() {
+        stderr(&err_buf.borrow().clone());
+    }
+    __rv
 }
 
 // OCaml: call_function m name args ~stdout ~stderr.
