@@ -2,9 +2,10 @@
 // BEAR nine rulings, fetch cut: need_fetch-gated splice
 // (p03 splices GLUE_FETCH only when the program imports
 // a sa_fetch_* face; no import, glue bytes unchanged).
-// Single-form first: the threaded form splices no fetch
-// face and refuses options.fetchTransport loudly
-// (p11 prelude), disclosed. Coexists with the p14
+// Threaded form splices it too (threaded JSPI/fetch
+// cut): main-thread face same semantics; spawned-
+// thread fetch calls keeper-proxy loud (S7, p11
+// prelude disclosure). Coexists with the p14
 // sa_http_client_* synchronous 12-face surface, which
 // is untouched (differential 301 exact rides on it).
 use super::*;

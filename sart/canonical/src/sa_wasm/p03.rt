@@ -603,13 +603,28 @@ use std::collections::HashMap;
             pi2 += 1;
         }
         g.push_str("];\n");
+        // family-fetch need_fetch gate (BEAR ruling:
+        // fetch transport gated, JSPI shape
+        // unconditional): splice GLUE_FETCH only when
+        // the program imports a sa_fetch_* face, so
+        // glue bytes for non-fetch programs are
+        // unchanged. Threaded form splices it too
+        // (threaded JSPI/fetch cut, main-thread face).
+        let mut need_fetch = false;
+        let mut nf: usize = 0;
+        while nf < ctx.imports.len() {
+            if ctx.imports[nf].starts_with("sa_fetch_") {
+                need_fetch = true;
+            }
+            nf += 1;
+        }
         if ctx.threaded {
             // S2: single glue carries no threaded line
             g.push_str("export const threaded = true;\n");
             let send = 1024 + ctx.statics.len() as i64;
             let mut spages = (send + 65535) / 65536;
             if spages < 1 { spages = 1; }
-            g.push_str(&glue_threaded(spages));
+            g.push_str(&glue_threaded(spages, need_fetch));
         } else {
             g.push_str(GLUE_HEAD);
             g.push_str(GLUE_SYS);
@@ -617,21 +632,6 @@ use std::collections::HashMap;
             g.push_str(GLUE_HTTP);
             g.push_str(GLUE_SQLITE);
             g.push_str(GLUE_FDWRITE);
-            // family-fetch need_fetch gate (BEAR ruling:
-            // fetch transport gated, JSPI shape
-            // unconditional): splice GLUE_FETCH only when
-            // the program imports a sa_fetch_* face, so
-            // glue bytes for non-fetch programs are
-            // unchanged. Threaded form splices no fetch
-            // face (single-form first, disclosed).
-            let mut need_fetch = false;
-            let mut nf: usize = 0;
-            while nf < ctx.imports.len() {
-                if ctx.imports[nf].starts_with("sa_fetch_") {
-                    need_fetch = true;
-                }
-                nf += 1;
-            }
             if need_fetch { g.push_str(GLUE_FETCH); }
             g.push_str(GLUE_TAIL);
         }

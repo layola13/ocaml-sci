@@ -496,7 +496,8 @@ use std::collections::HashMap;
     // externImports/closureTargets keep its entry
     // (index 0, cap mask 0), requiredCapabilities is
     // unchanged (opt-in itself is the authorization).
-    pub fn glue_threaded(static_pages: i64) -> String {
+    pub fn glue_threaded(static_pages: i64,
+                         need_fetch: bool) -> String {
         let prelude = r#"  // Threaded form: shared memory imported as
   // env.memory, sa_init runs once after instantiation
   // before any export. S3: alloc state lives in the
@@ -535,26 +536,18 @@ use std::collections::HashMap;
   if (saInitialPages > 16384)
     throw new Error("sa-wasm threaded: initialPages " +
       saInitialPages + " exceeds maximum 16384");
-  // JSPI cut: single-form first (BEAR ruling); the
-  // threaded form has no JSPI face yet and refuses
-  // options.jspi loudly instead of silently ignoring.
-  if (options.jspi !== undefined && options.jspi !== false) {
-    const e = new Error("sa-wasm: JSPI not available on "
-      + "the threaded form yet (single-form first); "
-      + "refusing silent ignore");
-    e.code = "SA_JSPI_UNAVAILABLE"; throw e;
-  }
-  // Fetch cut: single-form first (BEAR ruling); the
-  // threaded form splices no GLUE_FETCH face and refuses
-  // options.fetchTransport loudly, disclosed -- a guest
-  // sa_fetch_* import there is missing-host loud (and
-  // the JSPI coupling above already refuses parking).
-  if (options.fetchTransport !== undefined) {
-    const e = new Error("sa-wasm: fetch transport not "
-      + "available on the threaded form yet "
-      + "(single-form first); refusing silent ignore");
-    e.code = "SA_FETCH_UNAVAILABLE"; throw e;
-  }
+  // Threaded JSPI/fetch cut (BEAR approved): the
+  // main-thread instance carries the same JSPI/fetch
+  // face as single form -- options.jspi Suspending
+  // wrap + api.callAsync/mainAsync (TAIL), fetch
+  // transport closure spliced need_fetch-gated,
+  // apiKey host-injected. Spawned-thread externs
+  // still keeper-proxy loud (S7): fetch/JSPI host
+  // faces called in a child thread throw there,
+  // disclosed -- fetchImpl/apiKey do not serialize
+  // into workers, no silent keyless child fetch.
+  // sa_init runs sync; a suspending extern inside
+  // init traps (disclosed).
   const saThreadMemory = new WebAssembly.Memory({
     initial: saInitialPages, maximum: 16384,
     shared: true });
@@ -801,13 +794,10 @@ else self.onmessage = (ev) => {
         whole.push_str(GLUE_HTTP);
         whole.push_str(GLUE_SQLITE);
         whole.push_str(GLUE_FDWRITE);
+        // threaded JSPI/fetch: same need_fetch gate
+        // as single form (p03 computes it).
+        if need_fetch { whole.push_str(GLUE_FETCH); }
         whole.push_str(GLUE_TAIL);
-        // fetch-guest refusal must precede saJspiPlan
-        // (TAIL first line), else the JSPI-coupling
-        // EINVAL masks the threaded fetch disclosure.
-        let whole = whole.replace(
-            "  const jspiNames = saJspiPlan(options);\n",
-            "  if (externImports.some((e) =>\n      e.name.startsWith(\"sa_fetch_\"))) {\n    const e = new Error(\"sa-wasm: fetch faces not \"\n      + \"available on the threaded form yet \"\n      + \"(single-form first); guest sa_fetch_* import \"\n      + \"refused, no fake transport\");\n    e.code = \"SA_FETCH_UNAVAILABLE\"; throw e;\n  }\n  const jspiNames = saJspiPlan(options);\n");
         let body = whole.replace(
             "  const imports = {};\n", prelude);
         let body2 = body.replace(
