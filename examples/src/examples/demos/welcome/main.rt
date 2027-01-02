@@ -60,17 +60,17 @@ pub fn init() -> i32 {
     unsafe { pc_addChild(*CUBE.lock().unwrap(), *BODY.lock().unwrap()); }
     let body: i32 = *BODY.lock().unwrap();
     *EYE_L.lock().unwrap() = unsafe { pc_new_Entity() };
-    unsafe { pc_setLocalPosition(*EYE_L.lock().unwrap(), 0.0 - 0.17, 0.6, 0.5); }
+    unsafe { pc_setLocalPosition(*EYE_L.lock().unwrap(), 0.0 - 0.17, 0.1, 0.5); }
     unsafe { pc_addChild(body, *EYE_L.lock().unwrap()); }
     shape(*EYE_L.lock().unwrap(), 1, 0.169, 0.133, 0.2, 0.5, 0.0, 0.0, 0.0, 0.12, 0.17, 0.06);
     shape(*EYE_L.lock().unwrap(), 1, 1.0, 1.0, 1.0, 0.5, 0.02, 0.035, 0.028, 0.035, 0.035, 0.01);
     *EYE_R.lock().unwrap() = unsafe { pc_new_Entity() };
-    unsafe { pc_setLocalPosition(*EYE_R.lock().unwrap(), 0.17, 0.6, 0.5); }
+    unsafe { pc_setLocalPosition(*EYE_R.lock().unwrap(), 0.17, 0.1, 0.5); }
     unsafe { pc_addChild(body, *EYE_R.lock().unwrap()); }
     shape(*EYE_R.lock().unwrap(), 1, 0.169, 0.133, 0.2, 0.5, 0.0, 0.0, 0.0, 0.12, 0.17, 0.06);
     shape(*EYE_R.lock().unwrap(), 1, 1.0, 1.0, 1.0, 0.5, 0.02, 0.035, 0.028, 0.035, 0.035, 0.01);
-    shape(body, 1, 1.0, 0.435, 0.49, 0.4, 0.0 - 0.3, 0.42, 0.495, 0.13, 0.07, 0.02);
-    shape(body, 1, 1.0, 0.435, 0.49, 0.4, 0.3, 0.42, 0.495, 0.13, 0.07, 0.02);
+    shape(body, 1, 1.0, 0.435, 0.49, 0.4, 0.0 - 0.3, 0.0 - 0.08, 0.495, 0.13, 0.07, 0.02);
+    shape(body, 1, 1.0, 0.435, 0.49, 0.4, 0.3, 0.0 - 0.08, 0.495, 0.13, 0.07, 0.02);
     softbox(root, 0.0 - 1.9, 1.3, 0.0 - 1.8, 0.75, 1.0, 0.95);
     softbox(root, 2.0, 1.3, 0.0 - 1.5, 1.0, 0.86, 0.72);
     let camera: i32 = unsafe { pc_new_Entity() };
@@ -84,7 +84,7 @@ pub fn init() -> i32 {
     *ORBIT_PITCH.lock().unwrap() = 11.0;
     orbit_init(camera, 0.0, 0.5, 0.0, 5.2);
     unsafe { pc_frame_set(camera, 0, 4.0); }
-    unsafe { pc_frame_set(camera, 1, 0.03); }
+    unsafe { pc_frame_set(camera, 1, 0.15); }
     unsafe { pc_frame_set(camera, 2, 6.0); }
     unsafe { pc_frame_set(camera, 7, 0.25); }
     unsafe { pc_frame_set(camera, 4, 0.5); }
@@ -167,7 +167,10 @@ pub fn tick(dt_micros: i32) -> i32 {
         i = i + 1;
     }
     let width: f64 = 1.0 / mid;
+    if *SQUASH.lock().unwrap() < 0.55 { *SQUASH.lock().unwrap() = 0.55; }
+    if *SQUASH.lock().unwrap() > 1.35 { *SQUASH.lock().unwrap() = 1.35; }
     unsafe { pc_setLocalScale(*BODY.lock().unwrap(), width, *SQUASH.lock().unwrap(), width); }
+    unsafe { pc_setLocalPosition(*BODY.lock().unwrap(), 0.0, *SQUASH.lock().unwrap() * 0.5, 0.0); }
     unsafe { pc_setLocalPosition(*CUBE.lock().unwrap(), 0.0, height, 0.0); }
     unsafe { pc_setLocalEulerAngles(*CUBE.lock().unwrap(), 0.0, *YAW.lock().unwrap(), 0.0); }
     *BLINK_T.lock().unwrap() = *BLINK_T.lock().unwrap() - dt;
