@@ -613,7 +613,8 @@ use std::collections::HashMap;
         let mut need_fetch = false;
         let mut nf: usize = 0;
         while nf < ctx.imports.len() {
-            if ctx.imports[nf].starts_with("sa_fetch_") {
+            if ctx.imports[nf].starts_with("sa_fetch_")
+                || ctx.imports[nf].starts_with("ocaml_sa_fetch_") {
                 need_fetch = true;
             }
             nf += 1;

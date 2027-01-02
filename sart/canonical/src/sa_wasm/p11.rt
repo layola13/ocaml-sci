@@ -911,7 +911,9 @@ function saJspiPlan(options) {
       if (!names.includes(n)) names.push(n);
     }
   } else throw bad("options.jspi must be true or {externs:[...]}");
-  for (const need of ["sa_fetch_start", "sa_fetch_read"]) {
+  for (const need of ["sa_fetch_start", "sa_fetch_read",
+      "ocaml_sa_fetch_start", "ocaml_sa_fetch_read",
+      "ocaml_sa_fetch_close"]) {
     if (externImports.some((e) => e.name === need)
         && !(names && names.includes(need)))
       throw bad("program imports " + need
