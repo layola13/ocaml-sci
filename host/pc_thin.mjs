@@ -136,6 +136,7 @@ export function createThinHost(pc, app) {
       const key = P[i32(path)]; if (!key) throw new Error('pc-thin: bad frame path ' + path);
       const parts = key.split('.'); let o = e._frame;
       for (let i = 0; i < parts.length - 1; i++) o = o[parts[i]];
+      if (!o) throw new Error('pc-thin: frame path missing ' + key);
       o[parts.at(-1)] = f64(v);
       e._frame.update();
       return 0n;
