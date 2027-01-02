@@ -983,7 +983,8 @@ pub fn ec_emit_module(m: &syntax::Module, shrink: bool)
     // (struct timeval) and gives declared libc externs their
     // system prototypes at every call site.
     let mut out = String::from(
-        "#ifndef _GNU_SOURCE\n#define _GNU_SOURCE 1\n#endif\n\
+        "#undef _FORTIFY_SOURCE\n#define _FORTIFY_SOURCE 0\n\
+#ifndef _GNU_SOURCE\n#define _GNU_SOURCE 1\n#endif\n\
 #ifndef _DEFAULT_SOURCE\n#define _DEFAULT_SOURCE 1\n#endif\n\
 #ifndef _POSIX_C_SOURCE\n#define _POSIX_C_SOURCE 200809L\n#endif\n");
     out.push_str(EC_PRELUDE);

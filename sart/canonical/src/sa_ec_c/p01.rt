@@ -132,7 +132,7 @@ pub fn ec_body_j(name: &str, n: usize) -> Option<String> {
         sa_base::__INTERN_1103 if n >= 2 =>
             "  return (uint64_t)sa_cx2_str_is_ascii(sa_p0, sa_p1);",
         sa_base::__INTERN_921 if n >= 5 =>
-            "  return (uint64_t)(int64_t)sa_cx2_fmt_bytes_into(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+            "  return (uint64_t)(sa_fmt_into((const char *)sa_p0, ((int64_t)sa_p1 > 0 ? (uint64_t)sa_p1 : 0), sa_p2, (int64_t)sa_p3, sa_p4));",
         sa_base::__INTERN_84 if n >= 2 =>
             "  return (uint64_t)(int64_t)sa_cx2_fmt_write_to(sa_p0, sa_p1);",
         sa_base::__INTERN_255 if n >= 0 =>

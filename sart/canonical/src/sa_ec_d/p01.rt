@@ -1032,9 +1032,9 @@ pub fn ec_body_ac(name: &str, n: usize) -> Option<String> {
         "sa_fmt_bool_into" if n >= 4 =>
             "  return (uint64_t)(sa_fmt_into((sa_p0 ? \"true\" : \"false\"), (uint64_t)(sa_p0 ? 4 : 5), sa_p1, (int64_t)sa_p2, sa_p3));",
         "sa_fmt_f64_into" if n >= 5 =>
-            "  return (uint64_t)(sa_fmt_f64_into_cap(sa_f64((uint64_t)sa_p0), (int64_t)sa_p1, sa_p2, (int64_t)sa_p3, sa_p4));",
+            "  return (uint64_t)(sa_fmt_f64_into_cap(sa_p0, (int64_t)sa_p1, sa_p2, (int64_t)sa_p3, sa_p4));",
         "sa_fmt_f64_shortest_into" if n >= 4 =>
-            "  char sa_tmp[128]; int sa_tl;\n  sa_tl = sa_fmt_shortest(sa_tmp, sizeof sa_tmp, sa_f64((uint64_t)sa_p0));\n  return (uint64_t)(sa_fmt_into(sa_tmp, (uint64_t)sa_tl, sa_p1, (int64_t)sa_p2, sa_p3));",
+            "  char sa_tmp[128]; int sa_tl;\n  sa_tl = sa_fmt_shortest(sa_tmp, sizeof sa_tmp, sa_p0);\n  return (uint64_t)(sa_fmt_into(sa_tmp, (uint64_t)sa_tl, sa_p1, (int64_t)sa_p2, sa_p3));",
         "sa_fmt_i64_into" if n >= 5 =>
             "  char sa_tmp[128]; int sa_tl;\n  if ((int64_t)sa_p1 == 16) sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%llx\", (unsigned long long)sa_p0); else sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%lld\", (long long)sa_p0);\n  return (uint64_t)(sa_fmt_into(sa_tmp, (uint64_t)sa_tl, sa_p2, (int64_t)sa_p3, sa_p4));",
         "sa_fmt_u64_into" if n >= 5 =>
@@ -3292,6 +3292,19 @@ pub fn ec_call_expr(m: &syntax::Module, s: &syntax::FuncSig,
         format!("sa_cx_guard_fgets((void *)(uintptr_t)({}), (int)({}), (void *)(uintptr_t)({}))",
             ec_r18_a(args, 0), ec_r18_a(args, 1),
             ec_r18_a(args, 2))
+    } else if func == "sin" || func == "cos" || func == "tan" {
+        // diff23: libm does not set errno on inf; OCaml
+        // shape folds with EDOM store. Wrapper sets it.
+        format!("sa_cx_math_{}({})", func,
+            conv.join(sa_base::__INTERN_92))
+    } else if func == "calloc" {
+        // diff23: overflow/negative -> NULL+ENOMEM like
+        // direct libc calloc, not panic107.
+        format!("sa_cx_libc_calloc_checked({})",
+            conv.join(sa_base::__INTERN_92))
+    } else if func == "pow" {
+        format!("sa_cx_math_pow({})",
+            conv.join(sa_base::__INTERN_92))
     } else if func == "realpath" {
         format!("sa_cx_guard_realpath((void *)(uintptr_t)({}), (void *)(uintptr_t)({}))",
             ec_r18_a(args, 0), ec_r18_a(args, 1))
@@ -14209,6 +14222,50 @@ static SA_UNUSED void sa_cx_guard_stat_buf(const char *name,
 static SA_UNUSED void sa_cx_guard_truncate(const void *path,
                                            int64_t length) {
   if (length >= 0) sa_cx_guard_null_string("truncate", path);
+}
+
+/* ruili-sart diff23 math errno wrappers: glibc libm
+   leaves errno untouched for sin/cos/tan(inf) and
+   pow pole; C99/OCaml-folded shape sets EDOM/ERANGE.
+   NaN input leaves errno alone. */
+static SA_UNUSED double sa_cx_math_sin(double x) {
+  double r = sin(x);
+  if (x != x) return r;
+  if (x > 1.7976931348623157e308 || x < -1.7976931348623157e308)
+    *__errno_location() = 33;
+  return r;
+}
+static SA_UNUSED double sa_cx_math_cos(double x) {
+  double r = cos(x);
+  if (x != x) return r;
+  if (x > 1.7976931348623157e308 || x < -1.7976931348623157e308)
+    *__errno_location() = 33;
+  return r;
+}
+static SA_UNUSED double sa_cx_math_tan(double x) {
+  double r = tan(x);
+  if (x != x) return r;
+  if (x > 1.7976931348623157e308 || x < -1.7976931348623157e308)
+    *__errno_location() = 33;
+  return r;
+}
+static SA_UNUSED double sa_cx_math_pow(double x, double y) {
+  double r = pow(x, y);
+  if (x == 0.0 && y < 0.0) *__errno_location() = 34;
+  else if (x < 0.0 && y == y && y != (double)(int64_t)y
+           && y < 9.0e18 && y > -9.0e18)
+    *__errno_location() = 33;
+  return r;
+}
+static SA_UNUSED void *sa_cx_libc_calloc_checked(uint64_t count,
+                                                 uint64_t size) {
+  int64_t c = (int64_t)count;
+  int64_t z = (int64_t)size;
+  if (c < 0 || z < 0 || (c > 0 && z > INT64_MAX / c)) {
+    *__errno_location() = 12;
+    return (void *)0;
+  }
+  return sa_cx2_libc_calloc(count, size);
 }
 "#)
 }
