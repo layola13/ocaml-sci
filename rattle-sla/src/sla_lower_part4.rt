@@ -1882,6 +1882,12 @@ pub fn prim_convert_copy(ctx: &mut Ctx, span: Span, dst: String, src: String, st
             let mut dl = struct_layout(ctx, span, dname);
             if dl.sl_fields.len() as i64 != sn {
                 err(span, "prim convert copy arity mismatch".to_string());
+            }
+            {
+                // Batch29: the fieldwise copy was nested inside
+                // the arity-mismatch branch (dead after err), so
+                // a tuple argument bound to an annotated tuple
+                // closure parameter copied nothing and read 0.
                 let mut ss = array_elem_stride(ctx, span, (*(se)).clone());
                 for (__i, __x) in dl.sl_fields.iter().enumerate() { ((|i, ((_, dfty, doff))| {
                     { let __d = addr_of(ctx, (dst).clone(), doff); let __s = addr_of(ctx, (src).clone(), (i * ss)); prim_convert_copy(ctx, span, __d, __s, (*(se)).clone(), dfty) }
@@ -1892,6 +1898,8 @@ pub fn prim_convert_copy(ctx: &mut Ctx, span: Span, dst: String, src: String, st
             let mut sl = struct_layout(ctx, span, sname);
             if sl.sl_fields.len() as i64 != dn {
                 err(span, "prim convert copy arity mismatch".to_string());
+            }
+            {
                 let mut ds = array_elem_stride(ctx, span, (*(de)).clone());
                 for (__i, __x) in sl.sl_fields.iter().enumerate() { ((|i, ((_, sfty, soff))| {
                     { let __d = addr_of(ctx, (dst).clone(), (i * ds)); let __s = addr_of(ctx, (src).clone(), soff); prim_convert_copy(ctx, span, __d, __s, sfty, (*(de)).clone()) }
@@ -6419,6 +6427,13 @@ pub fn validate_closure_params(span: Span, params: Vec<ClosureParam>) {
             Some(__t) if sla_error::is_rattle_compat() && (match &__t { Ref_ty(inner) | Mut_ref_ty(inner) => matches!(**inner, Struct_ty(_) | Enum_ty(_) | Vec_ty(_) | Slice_ty(_) | Array_ty(_, _)), Slice_ty(_) => true, _ => false }) => {
                 ()
             }
+            Some(__t) if sla_error::is_rattle_compat() && (match &__t { Ref_ty(inner) | Mut_ref_ty(inner) => matches!(**inner, Prim(_)), Box_ty(_) | Rc_ty(_, _) | Refcell_ty(_) => true, _ => false }) => {
+                // Batch29 (sq.sla:8022): annotated closure
+                // parameters [&i64]/[&mut i64]/[Box<T>]/[Rc<T>]/
+                // [Arc<T>] -- the borrow word / smart-pointer
+                // block binds directly in bind_param below.
+                ()
+            }
             Some(ty) => {
                 err(span, (format!("closure parameter '{}' has type {}; closure \
                  parameters are integer/bool/float/string in \
@@ -6535,23 +6550,31 @@ pub fn lower_closure_call(ctx: &mut Ctx, env: &Env, e: &Expr, params: Vec<Closur
                                 ((p.cpname).clone(), (addr, pty, false))
                             }
                         } else {
-                            if sla_error::is_rattle_compat() && (match static_ty(ctx, (env).clone(), &arg) {
+                            if sla_error::is_rattle_compat() && ((match static_ty(ctx, (env).clone(), &arg) {
                                 Some(__t) if (match &__t { Ref_ty(inner) | Mut_ref_ty(inner) => matches!(**inner, Prim(_)), _ => false }) => {
                                     true
                                 }
                                 _ => {
                                     false
                                 }
-                            }) {
+                            }) || (match p.cpty.clone() {
+                                // Batch29: annotated [&i64] called with
+                                // [&42] (static type is the literal's
+                                // i32, ref-transparent) still binds
+                                // the borrow slot.
+                                Some(__t) if (match &__t { Ref_ty(inner) | Mut_ref_ty(inner) => matches!(**inner, Prim(_)), _ => false }) => true,
+                                _ => false,
+                            })) {
                                 {
-                                    let mut elem = match static_ty(ctx, (env).clone(), &arg) {
-                                        /* [partition_point(|x| *x < from)]: [&u64] closure
-         parameter binds the element slot.
-*/
-                                        Some((Ref_ty(t) | Mut_ref_ty(t))) => {
-                                            t
-                                        }
-                                        _ => { assert!(false); Box::new(Prim(PrimType::U8)) }
+                                    let mut elem = match p.cpty.clone() {
+                                        // Batch29: annotated [&i64] binds at
+                                        // the annotated width, not the
+                                        // argument literal's inferred i32.
+                                        Some((Ref_ty(t) | Mut_ref_ty(t))) => t,
+                                        _ => match static_ty(ctx, (env).clone(), &arg) {
+                                            Some((Ref_ty(t) | Mut_ref_ty(t))) => t,
+                                            _ => { assert!(false); Box::new(Prim(PrimType::U8)) }
+                                        },
                                     };
                                     let mut addr = match arg.edesc.clone() {
                                         Ref(inner) | Ref_mut(inner) => {
@@ -6581,7 +6604,36 @@ pub fn lower_closure_call(ctx: &mut Ctx, env: &Env, e: &Expr, params: Vec<Closur
                                         ((p.cpname).clone(), (addr, pty, false))
                                     }
                                 } else {
-                                    if (match p.cpty.clone() {
+                                    if sla_error::is_rattle_compat() && (match p.cpty.clone() {
+                                        Some((Vec_ty(_))) => true,
+                                        _ => false,
+                                    }) {
+                                        {
+                                            // Batch29: [|v: Vec<T>|] -- copy the
+                                            // 32-byte Vec header into a fresh
+                                            // home (same shape as a Vec closure
+                                            // result slot); body reads/mutates
+                                            // through the shared buffer.
+                                            let mut pty = p.cpty.clone().expect("Option.get");
+                                            let ((src, _elem)) = lower_vec_value(ctx, env, match pty.clone() { Vec_ty(e) => Some((*e).clone()), _ => None }, arg);
+                                            let mut home = aggregate_alloc(ctx, 32);
+                                            copy_bytes(ctx, home.clone(), src, 32);
+                                            ((p.cpname).clone(), (home, pty, true))
+                                        }
+                                    } else if sla_error::is_rattle_compat() && (match p.cpty.clone() {
+                                        Some((Box_ty(_))) | Some((Rc_ty(_, _))) | Some((Refcell_ty(_))) => true,
+                                        _ => false,
+                                    }) {
+                                        {
+                                            // Batch29: [|x: Box<T>|]/[Rc<T>] --
+                                            // the block pointer word binds
+                                            // directly; [*x]/method surface
+                                            // reads through it as a binding.
+                                            let mut pty = p.cpty.clone().expect("Option.get");
+                                            let ((opnd, _aty)) = lower_expr(ctx, env, Some(pty.clone()), arg);
+                                            ((p.cpname).clone(), (operand_text(opnd), pty, false))
+                                        }
+                                    } else                                     if (match p.cpty.clone() {
                                         Some((Struct_ty(sname))) => {
                                             is_builtin_lane_ty_name(&sname) || sla_error::is_rattle_compat()
                                         }
@@ -6907,6 +6959,22 @@ pub fn lower_closure_call(ctx: &mut Ctx, env: &Env, e: &Expr, params: Vec<Closur
                     })
                 }
             };
+            // Batch29: a fresh temporary Box/Rc/Vec argument to
+            // an annotated closure parameter has no caller owner
+            // to release it (the inline expansion bypasses the
+            // call-site temp cleanup); release it after the body,
+            // unless the result is that very value.  An Ident
+            // argument stays caller-owned/released as before.
+            for ((p, arg), (_, (reg, pty, _))) in params.iter().zip(args.iter()).zip(body_env.iter()) {
+                if fresh_value_kind(arg) && result.1 != *pty {
+                    match pty.clone() {
+                        Box_ty(elem) | Refcell_ty(elem) => release_box_base(ctx, reg.clone(), (*elem).clone()),
+                        Rc_ty(kind, elem) => rc_drop_base(ctx, kind, reg.clone(), (*elem).clone()),
+                        Vec_ty(_) => release_at(ctx, reg.clone(), pty.clone()),
+                        _ => (),
+                    }
+                }
+            }
             for (name, saved) in saved_moved.iter() {
                 match saved.clone() {
                     Some(how) => {

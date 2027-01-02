@@ -2915,6 +2915,11 @@ pub fn iter_param_bind_ty(span: Span, mname: String, elem: Ty, cpty: Option<Ty>)
         Some(Raw_ptr) if elem == Prim(PrimType::Ptr) => {
             elem
         }
+        Some(Ref_ty(inner)) | Some(Mut_ref_ty(inner)) => {
+            // Batch29: borrowed-element annotation ([|x: &i64|]
+            // over [iter()]); bind the element as unannotated.
+            iter_param_bind_ty(span, mname, elem, Some(*inner))
+        }
         Some(t) => {
             err(span, (format!("iterator {} closure parameter has type {}, \
             expected {}", mname, (ty_name(t)), (ty_name(elem.clone())))))
@@ -3470,6 +3475,8 @@ pub fn iter_filter(ctx: &mut Ctx, env: &Env, e: &Expr, src: String, elem: Ty, c:
             if pty != Prim(PrimType::I1) {
                 err(body.espan, (format!("iterator filter closure returns {}; it must return \
               bool in sla unit 20", (ty_name(pty)))));
+            }
+            {
                 let mut l_push = fresh_label(ctx, "IFILTER_PUSH".to_string());
                 let mut l_next = fresh_label(ctx, "IFILTER_NEXT".to_string());
                 emit_terminator(ctx, (format!("{}{}", "br ".to_string(), format!("{}{}", (operand_text(popnd)), format!("{}{}", " -> ".to_string(), format!("{}{}", (l_push), format!("{}{}", ", ".to_string(), (l_next))))))));

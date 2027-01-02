@@ -1567,6 +1567,16 @@ pub fn resolve_ty(ctx: &mut Ctx, subst: &[(String, Ty)], span: Span, ty: Ty) -> 
             }
             _ => err(span, format!("Result takes exactly two type arguments, got {}", args.len() as i64)),
         },
+        Generic_ty(name, args) if name == "__SlaTuple" => {
+            // Batch29 (sq.sla:8022 closure annotated parameter):
+            // a tuple type annotation ([|p: (i64, i64)|], also
+            // let/field positions) resolves to the registered
+            // tuple struct, like a tuple value does; it used to
+            // fall into the generic arm and die "__SlaTuple is
+            // not declared".
+            let tys = list_map(|a| { let r = resolve_ty(ctx, subst, span, a); container_elem_ty(ctx, r) }, args);
+            Struct_ty(register_tuple(ctx, tys))
+        },
         Generic_ty(name, args) if name == "Option" => match (args).as_slice() {
             /* list pattern (sla_mono.ml:1146) */ [t] => {
                 let mut payload_r = resolve_ty(ctx, subst, span, t.clone()); let mut payload = container_elem_ty(ctx, payload_r);
@@ -8795,6 +8805,7 @@ pub fn rewrite_method_call(expected: Option<Ty>, ctx: &mut Ctx, subst: &[(String
                                                                                                     let mut args_ = match ty.clone() {
                                                                                                         Iter_ty(elem) => match (mname.as_str(), args.as_slice()) {
                                                                                                             ("find", /* list pattern (sla_mono.ml:10050) */ [c]) => vec![rewrite_iter_closure(ctx, subst, env, e.clone(), c.clone(), (*elem).clone())],
+                                            ("filter", [c]) if sla_error::is_rattle_compat() => vec![rewrite_iter_closure(ctx, subst, env, e.clone(), c.clone(), (*elem).clone())],
                                                                                                             ("map", /* list pattern (sla_mono.ml:10052) */ [c]) => vec![rewrite_iter_map_closure(ctx, subst, env, e.clone(), c.clone(), (*elem).clone())],
                                                                                                             ("fold", /* list pattern (sla_mono.ml:10054) */ [init, c]) => {
                                                                                                                 match c.edesc.clone() {
@@ -8875,14 +8886,34 @@ pub fn rewrite_method_call(expected: Option<Ty>, ctx: &mut Ctx, subst: &[(String
     }
 }
 
+pub fn iter_param_ty_ok(t: Ty, elem: Ty) -> bool {
+    // Batch29 (sq.sla:8022): an iterator closure parameter may
+    // annotate the borrowed element form ([|x: &i64|] over
+    // [iter()], the Rust shape); the binder still binds the
+    // element value/slot exactly as the unannotated form.
+    ty_equiv(t.clone(), elem.clone()) || match t {
+        Ref_ty(inner) | Mut_ref_ty(inner) => ty_equiv(*inner, elem),
+        _ => false,
+    }
+}
+
 pub fn rewrite_iter_closure(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr, c: Expr, elem: Ty) -> Expr {
     match c.edesc.clone() {
         Closure(params, body) => {
             let mut params_ = list_map(|p: ClosureParam| ClosureParam { cpty: p.cpty.clone().map(|t| resolve_ty(ctx, subst, e.espan, t)), ..(p).clone() }, params.clone());
+            // Batch29: normalise a borrowed-element annotation
+            // ([|x: &i64|]) to the element type so downstream
+            // result inference does not see a &T element.
+            for __p in params_.iter_mut() {
+                match __p.cpty.clone() {
+                    Some(Ref_ty(inner)) | Some(Mut_ref_ty(inner)) if ty_equiv((*inner).clone(), elem.clone()) => { __p.cpty = Some(elem.clone()); },
+                    _ => {},
+                }
+            }
             if params_.len() == 1 {
                 let p = params_[0].clone();
                 match p.cpty.clone() {
-                    Some(t) if !ty_equiv(t.clone(), elem.clone()) => err(e.espan, format!("iterator find closure parameter has type {}, expected {}", ty_name_of(t.clone()), ty_name_of(elem.clone()))),
+                    Some(t) if !iter_param_ty_ok(t.clone(), elem.clone()) => err(e.espan, format!("iterator find closure parameter has type {}, expected {}", ty_name_of(t.clone()), ty_name_of(elem.clone()))),
                     _ => (),
                 };
                 let mut env_ = cons((p.cpname.clone(), elem.clone()), env.clone());
@@ -8909,10 +8940,19 @@ pub fn rewrite_iter_map_closure(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env
     match c.edesc.clone() {
         Closure(params, body) => {
             let mut params_ = list_map(|p: ClosureParam| ClosureParam { cpty: p.cpty.clone().map(|t| resolve_ty(ctx, subst, e.espan, t)), ..(p).clone() }, params.clone());
+            // Batch29: normalise a borrowed-element annotation
+            // ([|x: &i64|]) to the element type so downstream
+            // result inference does not see a &T element.
+            for __p in params_.iter_mut() {
+                match __p.cpty.clone() {
+                    Some(Ref_ty(inner)) | Some(Mut_ref_ty(inner)) if ty_equiv((*inner).clone(), elem.clone()) => { __p.cpty = Some(elem.clone()); },
+                    _ => {},
+                }
+            }
             if params_.len() == 1 {
                 let p = params_[0].clone();
                 match p.cpty.clone() {
-                    Some(t) if !ty_equiv(t.clone(), elem.clone()) => err(e.espan, format!("iterator map closure parameter has type {}, expected {}", ty_name_of(t.clone()), ty_name_of(elem.clone()))),
+                    Some(t) if !iter_param_ty_ok(t.clone(), elem.clone()) => err(e.espan, format!("iterator map closure parameter has type {}, expected {}", ty_name_of(t.clone()), ty_name_of(elem.clone()))),
                     _ => (),
                 };
                 let mut env_ = cons((p.cpname.clone(), elem.clone()), env.clone());
@@ -8930,7 +8970,7 @@ pub fn rewrite_iter_map_closure(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env
             match list_assoc_opt(name.clone(), env.clone()) {
                 Some(Closure_ty(pts, _)) if pts.len() == 1 => {
                     let pt = pts[0].clone();
-                    if !ty_equiv(pt.clone(), elem.clone()) {
+                    if !iter_param_ty_ok(pt.clone(), elem.clone()) {
                         err(e.espan, format!("iterator map closure parameter has type {}, expected {}", ty_name_of(pt.clone()), ty_name_of(elem.clone())));
                     };
                     c.clone()
@@ -8947,6 +8987,15 @@ pub fn rewrite_iter_fold_closure(ctx: &mut Ctx, subst: &[(String, Ty)], env: &En
     match c.edesc.clone() {
         Closure(params, body) => {
             let mut params_ = list_map(|p: ClosureParam| ClosureParam { cpty: p.cpty.clone().map(|t| resolve_ty(ctx, subst, e.espan, t)), ..(p).clone() }, params.clone());
+            // Batch29: normalise a borrowed-element annotation
+            // ([|x: &i64|]) to the element type so downstream
+            // result inference does not see a &T element.
+            for __p in params_.iter_mut() {
+                match __p.cpty.clone() {
+                    Some(Ref_ty(inner)) | Some(Mut_ref_ty(inner)) if ty_equiv((*inner).clone(), elem.clone()) => { __p.cpty = Some(elem.clone()); },
+                    _ => {},
+                }
+            }
             if params_.len() == 2 {
                 let pa = params_[0].clone();
                 let px = params_[1].clone();
@@ -8955,7 +9004,7 @@ pub fn rewrite_iter_fold_closure(ctx: &mut Ctx, subst: &[(String, Ty)], env: &En
                     _ => (),
                 };
                 match px.cpty.clone() {
-                    Some(t) if !ty_equiv(t.clone(), elem.clone()) => err(e.espan, format!("iterator fold closure parameter has type {}, expected {}", ty_name_of(t.clone()), ty_name_of(elem.clone()))),
+                    Some(t) if !iter_param_ty_ok(t.clone(), elem.clone()) => err(e.espan, format!("iterator fold closure parameter has type {}, expected {}", ty_name_of(t.clone()), ty_name_of(elem.clone()))),
                     _ => (),
                 };
                 let mut env_ = cons((pa.cpname.clone(), acc_ty.clone()), cons((px.cpname.clone(), elem.clone()), env.clone()));
@@ -8977,7 +9026,7 @@ pub fn rewrite_iter_fold_closure(ctx: &mut Ctx, subst: &[(String, Ty)], env: &En
                     if !ty_equiv(at.clone(), acc_ty.clone()) {
                         err(e.espan, format!("iterator fold accumulator parameter has type {}, expected {}", ty_name_of(at.clone()), ty_name_of(acc_ty.clone())));
                     };
-                    if !ty_equiv(pt.clone(), elem.clone()) {
+                    if !iter_param_ty_ok(pt.clone(), elem.clone()) {
                         err(e.espan, format!("iterator fold closure parameter has type {}, expected {}", ty_name_of(pt.clone()), ty_name_of(elem.clone())));
                     };
                     c.clone()

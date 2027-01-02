@@ -702,7 +702,7 @@ pub fn parse_array_len(st: &mut State) -> i64 {
                     } else if st.const_env.consts.contains_key(&name) {
                       let sp = span(st);
                       Some(sla_const_eval::eval_const_name(
-                        &mut st.const_env, Vec::new(), sp, name.clone()))
+                        &mut st.const_env, Rc::new(Vec::new()), sp, name.clone()))
                     } else { None };
                     match evaluated {
                      Some (VInt (n)) => {
@@ -761,7 +761,7 @@ pub fn try_const_eval(st: &mut State, ann: Option<Ty>, value: Expr) -> Option<sl
     ocaml_list::map(|(n, v)| (n, Rc::new(RefCell::new(v))), st.const_locals.clone())
   ;
   let result =
-    /* NOTE-RS: try/with -> catch_unwind, handler payload downcast shape verified in batch2 bodies pass; exception channel semantics still BEAR Q1 (catch_unwind cannot catch panic_any under --unproved) (OCaml line 445) */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { Some( (sla_const_eval::eval_expr(&mut st.const_env, Vec::new(), locals, value)))
+    /* NOTE-RS: try/with -> catch_unwind, handler payload downcast shape verified in batch2 bodies pass; exception channel semantics still BEAR Q1 (catch_unwind cannot catch panic_any under --unproved) (OCaml line 445) */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { Some( (sla_const_eval::eval_expr(&mut st.const_env, Rc::new(Vec::new()), Rc::new(locals), value)))
     })) { Ok(__v) => __v, Err(__e) => {
        match __e.downcast::<sla_const_eval::Const_error>() { Ok(__ce) => sla_error::error(__ce.0, __ce.1.clone()), Err(_) => None } } }
   ;

@@ -60,6 +60,17 @@ pub enum Value {
     // 20k 24s, 40k timeout).  Writes copy-on-write at the
     // assign_place site, preserving copy semantics.
     VStr(Rc<String>),
+    // Batch29 (bob.sla:36938 place): [s.as_bytes()] is a byte
+    // VIEW over the shared string (offset, len), not a fresh
+    // Vec<Value> materialisation per call -- place() over a
+    // 60k POOL, called once per interned string, rebuilt the
+    // whole 60k-element array on every call, and slicing it
+    // ([all[i..]]) copied the remainder again.  Index/len/
+    // slice/eq/starts_with read through the view; a write
+    // materialises a private VArr copy (assign_place), and
+    // expr_of_value materialises the literal only where a
+    // const declaration actually needs it.
+    VBytes(Rc<String>, i64, i64),
     VArr(Rc<Vec<Value>>),
     VTuple(Vec<Value>),
     VStruct(String, Vec<(String, Value)>),
@@ -101,6 +112,7 @@ pub fn const_arg_note(params: &Vec<crate::sla_ast::Param>, argv: &Vec<Value>) ->
                 Value::VFloat(x) => format!("{}", x),
                 Value::VBool(b) => format!("{}", b),
                 Value::VStr(s) => format!("str(len={})", s.len()),
+                Value::VBytes(_, _, n) => format!("arr(len={})", n),
                 Value::VArr(a) => format!("arr(len={})", a.len()),
                 Value::VTuple(a) => format!("tuple(len={})", a.len()),
                 Value::VStruct(n, _) => format!("struct {}", n),
@@ -526,7 +538,13 @@ pub fn count_ones64(v: i64) -> i64 {
 }
 
 // ---- the interpreter ----
-pub type Locals = Vec<(String, Rc<RefCell<Value>>)>;
+// Batch29: Rc-shared locals/home -- eval_expr clones both at
+// every node, and a place() scan over a 60k POOL runs tens of
+// millions of nodes; deep-cloning the (String, cell) list and
+// the home path per node dominated the scan.  Consing a let
+// binding still copies the list once, as before.
+pub type Locals = Rc<Vec<(String, Rc<RefCell<Value>>)>>;
+pub type Home = Rc<Vec<String>>;
 
 // Internal control flow, formerly the OCaml Return_value/Break_loop/
 // Continue_loop exceptions. Explicit slot on Env instead of
@@ -558,6 +576,7 @@ pub fn value_shape(v: &Value) -> String {
         Value::VFloat(_) => "float".to_string(),
         Value::VBool(_) => "bool".to_string(),
         Value::VStr(_) => "string".to_string(),
+        Value::VBytes(_, _, _) => "array".to_string(),
         Value::VArr(_) => "array".to_string(),
         Value::VTuple(_) => "tuple".to_string(),
         Value::VStruct(name, _) => format!("struct {}", name),
@@ -565,7 +584,7 @@ pub fn value_shape(v: &Value) -> String {
     }
 }
 
-pub fn eval_expr(env: &mut Env, home: Vec<String>, locals: Locals, e: Expr) -> Value {
+pub fn eval_expr(env: &mut Env, home: Home, locals: Locals, e: Expr) -> Value {
 if env.flow.is_some() {
     drop(home);
     drop(locals);
@@ -641,6 +660,12 @@ step(env, e.espan);
           }
           Value::VInt(((((s.as_bytes()[i as usize] as i64)) as i64)))
       }
+      Value::VBytes(s, off, n) => {
+          if i<0||i>=n {
+            hard(e.espan, format!("const index {} out of bounds (length {})", i, n));
+          }
+          Value::VInt(s.as_bytes()[(off + i) as usize] as i64)
+      }
       Value::VTuple(vs) => {(match vs.get(i as usize).cloned() {
           Some(v) => {v
           }
@@ -673,6 +698,14 @@ step(env, e.espan);
       }
       Value::VArr(a) => {(match fname.parse::<i64>().ok() {
           Some(i) if i>=0&&i<(a.len() as i64) => {a[i as usize].clone()
+          }
+          _ => {not_const(format!("const field '{}' on an array/tuple value", fname))
+          }
+          })
+
+      }
+      Value::VBytes(s, off, n) => {(match fname.parse::<i64>().ok() {
+          Some(i) if i>=0&&i<n => {Value::VInt(s.as_bytes()[(off + i) as usize] as i64)
           }
           _ => {not_const(format!("const field '{}' on an array/tuple value", fname))
           }
@@ -819,6 +852,7 @@ step(env, e.espan);
           let lo = as_int(args[1].espan, eval_expr(env, home.clone(), locals.clone(), args[1].clone()));
           let base_len = match &base {
               Value::VStr(s) => s.len() as i64,
+              Value::VBytes(_, _, n) => *n,
               Value::VArr(a) => a.len() as i64,
               Value::VTuple(vs) => vs.len() as i64,
               _ => not_const_at(e.espan, format!("const slice of a {} value", value_shape(&base))),
@@ -838,6 +872,7 @@ step(env, e.espan);
                   }
                   vstr(s[lo as usize..hi as usize].to_string())
               }
+              Value::VBytes(s, off, _) => Value::VBytes(s, off + lo, hi - lo),
               Value::VArr(a) => varr(a[lo as usize..hi as usize].to_vec()),
               Value::VTuple(vs) => Value::VTuple(vs[lo as usize..hi as usize].to_vec()),
               _ => unreachable!(),
@@ -863,7 +898,7 @@ step(env, e.espan);
       _ => {(match env.fns.get(&name).cloned() {
           Some((f,fhome)) => {
               let argv =args.into_iter().map(|__x| eval_expr(env, home.clone(), locals.clone(), __x)).collect::<Vec<_>>();
-              call_const_fn(env, e.espan, f, fhome, argv, None)
+              call_const_fn(env, e.espan, f, Rc::new(fhome), argv, None)
           }
           None if (name.len() as i64)>0
                  &&name.as_bytes()[0]>=b'A'&&name.as_bytes()[0]<=b'Z' => {
@@ -890,7 +925,7 @@ step(env, e.espan);
       match env.fns.get(&key).cloned() {
       Some((f,fhome)) => {
           let argv =args.into_iter().map(|__x| eval_expr(env, home.clone(), locals.clone(), __x)).collect::<Vec<_>>();
-          call_const_fn(env, e.espan, f, fhome, argv, None)
+          call_const_fn(env, e.espan, f, Rc::new(fhome), argv, None)
       }
       None => {(// associated const ([crate::packed::MESSAGES])
 
@@ -915,7 +950,7 @@ step(env, e.espan);
   }
 }
 
-pub fn eval_binary(env: &mut Env, home: Vec<String>, locals: Locals, span: crate::sla_error::Span, op: Binop, a: Expr, b: Expr) -> Value {
+pub fn eval_binary(env: &mut Env, home: Home, locals: Locals, span: crate::sla_error::Span, op: Binop, a: Expr, b: Expr) -> Value {
 let a_span = a.espan;
   let b_span = b.espan;
   let va = eval_expr(env, home.clone(), locals.clone(), a);
@@ -1026,6 +1061,19 @@ let a_span = a.espan;
   // ([&POOL.as_bytes()[i..i+s.len()] == s.as_bytes()], the
   // place-scan shape); previously fell into as_int and died
   // "expected an integer value".
+  (Value::VBytes(xs, xo, xn), Value::VBytes(ys, yo, yn)) => {(match op {
+      Binop::Eq => {Value::VBool(xn == yn && xs.as_bytes()[xo as usize..(xo + xn) as usize] == ys.as_bytes()[yo as usize..(yo + yn) as usize])}
+      Binop::Ne => {Value::VBool(!(xn == yn && xs.as_bytes()[xo as usize..(xo + xn) as usize] == ys.as_bytes()[yo as usize..(yo + yn) as usize]))}
+      _ => {not_const("array operator in const evaluation".to_string())}
+      })}
+  (Value::VBytes(xs, xo, xn), Value::VArr(y)) => {(match op {
+      Binop::Eq | Binop::Ne => {let eq = xn == y.len() as i64 && (0..xn).all(|i| matches!(y[i as usize], Value::VInt(v) if v == xs.as_bytes()[(xo + i) as usize] as i64)); Value::VBool(if op == Binop::Eq { eq } else { !eq })}
+      _ => {not_const("array operator in const evaluation".to_string())}
+      })}
+  (Value::VArr(x), Value::VBytes(ys, yo, yn)) => {(match op {
+      Binop::Eq | Binop::Ne => {let eq = yn == x.len() as i64 && (0..yn).all(|i| matches!(x[i as usize], Value::VInt(v) if v == ys.as_bytes()[(yo + i) as usize] as i64)); Value::VBool(if op == Binop::Eq { eq } else { !eq })}
+      _ => {not_const("array operator in const evaluation".to_string())}
+      })}
   (Value::VArr(x), Value::VArr(y)) => {(match op {
       Binop::Eq => {Value::VBool((*x)==(*y))}
       Binop::Ne => {Value::VBool((*x)!=(*y))}
@@ -1092,7 +1140,7 @@ let a_span = a.espan;
   }
 }
 
-pub fn eval_cast(env: &mut Env, home: Vec<String>, locals: Locals, span: crate::sla_error::Span, inner: Expr, ty: Ty) -> Value {
+pub fn eval_cast(env: &mut Env, home: Home, locals: Locals, span: crate::sla_error::Span, inner: Expr, ty: Ty) -> Value {
 if env.flow.is_some() {
     drop(home);
     drop(locals);
@@ -1157,7 +1205,7 @@ let inner_span = inner.espan;
   }
 }
 
-pub fn eval_method(env: &mut Env, home: Vec<String>, locals: Locals, span: crate::sla_error::Span, recv: Expr, mname: String, args: Vec<Expr>) -> Value {
+pub fn eval_method(env: &mut Env, home: Home, locals: Locals, span: crate::sla_error::Span, recv: Expr, mname: String, args: Vec<Expr>) -> Value {
 let rv =eval_expr(env, home.clone(), locals.clone(), recv);
   if env.flow.is_some() {
       drop(rv);
@@ -1171,8 +1219,9 @@ let rv =eval_expr(env, home.clone(), locals.clone(), recv);
   let mut argv = || args.clone().into_iter().map(|__x| eval_expr(env, home.clone(), locals.clone(), __x)).collect::<Vec<_>>();
   match (mname.as_str(), &rv) {
   ("as_bytes",Value::VStr(s)) => {
-      varr(((0..((s.len() as i64))).map(|i| Value::VInt(s.as_bytes()[i as usize] as i64)).collect::<Vec<_>>()))
-
+      Value::VBytes(s.clone(), 0, s.len() as i64)
+  }
+  ("as_bytes",Value::VBytes(_, _, _)) => {rv.clone()
   }
   ("as_bytes",Value::VArr(_)) => {rv.clone()
   }
@@ -1180,9 +1229,13 @@ let rv =eval_expr(env, home.clone(), locals.clone(), recv);
   }
   ("len",Value::VStr(s)) => {Value::VInt(((((s.len() as i64)) as i64)))
   }
+  ("len",Value::VBytes(_, _, n)) => {Value::VInt(*n)
+  }
   ("len",Value::VArr(a)) => {Value::VInt(((((a.len() as i64)) as i64)))
   }
   ("is_empty",Value::VStr(s)) => {Value::VBool(s.is_empty())
+  }
+  ("is_empty",Value::VBytes(_, _, n)) => {Value::VBool(*n == 0)
   }
   ("is_empty",Value::VArr(a)) => {Value::VBool(((a.len() as i64)==0))
   }
@@ -1193,24 +1246,46 @@ let rv =eval_expr(env, home.clone(), locals.clone(), recv);
   // Batch28: [POOL[i..].starts_with(s)] place-scan shape.
   ("starts_with" | "ends_with", _) => {(match argv().as_slice() {
       [arg] => {
-          let (hay, needle): (Vec<i64>, Vec<i64>) = match (&rv, arg) {
-              (Value::VStr(h), Value::VStr(n)) => {
-                  (h.as_bytes().iter().map(|b| *b as i64).collect(),
-                   n.as_bytes().iter().map(|b| *b as i64).collect()) }
-              (Value::VArr(h), Value::VArr(n)) => {
-                  (h.iter().map(|v| as_int(span, v.clone())).collect(),
-                   n.iter().map(|v| as_int(span, v.clone())).collect()) }
-              (Value::VArr(h), Value::VStr(n)) => {
-                  (h.iter().map(|v| as_int(span, v.clone())).collect(),
-                   n.as_bytes().iter().map(|b| *b as i64).collect()) }
-              (Value::VStr(h), Value::VArr(n)) => {
-                  (h.as_bytes().iter().map(|b| *b as i64).collect(),
-                   n.iter().map(|v| as_int(span, v.clone())).collect()) }
+          // Batch29: compare in place; collecting the whole
+          // hay (a 60k POOL) into a Vec<i64> per starts_with
+          // call inside a place scan is the same materialisation
+          // wall as as_bytes.  Only the needle is walked.
+          fn byte_at(v: &Value, i: i64) -> Option<i64> {
+              match v {
+                  Value::VStr(h) => h.as_bytes().get(i as usize).map(|b| *b as i64),
+                  Value::VBytes(h, off, n) => {
+                      if i >= 0 && i < *n { Some(h.as_bytes()[(off + i) as usize] as i64) } else { None }
+                  }
+                  Value::VArr(h) => match h.get(i as usize) {
+                      Some(Value::VInt(x)) => Some(*x),
+                      _ => None,
+                  },
+                  _ => None,
+              }
+          }
+          fn byte_len(v: &Value) -> Option<i64> {
+              match v {
+                  Value::VStr(h) => Some(h.len() as i64),
+                  Value::VBytes(_, _, n) => Some(*n),
+                  Value::VArr(h) => Some(h.len() as i64),
+                  _ => None,
+              }
+          }
+          let (hay_len, needle_len) = match (byte_len(&rv), byte_len(arg)) {
+              (Some(h), Some(n)) => (h, n),
               _ => { not_const(format!("const {} on a {} value", mname, value_shape(&rv))) }
           };
-          let ok = if needle.len() > hay.len() { false }
-              else if mname == "starts_with" { hay[..needle.len()] == needle[..] }
-              else { hay[hay.len()-needle.len()..] == needle[..] };
+          // Non-integer array elements keep the old loud shape:
+          // as_int on the needle elements actually compared.
+          let base = if mname == "starts_with" { 0 } else { hay_len - needle_len };
+          let ok = needle_len <= hay_len && (0..needle_len).all(|i| {
+              let hv = byte_at(&rv, base + i);
+              let nv = match arg {
+                  Value::VArr(n) => Some(as_int(span, n[i as usize].clone())),
+                  _ => byte_at(arg, i),
+              };
+              hv.is_some() && hv == nv
+          });
           Value::VBool(ok)
       }
       _ => {not_const(format!("const {} arity", mname))}
@@ -1364,7 +1439,7 @@ let rv =eval_expr(env, home.clone(), locals.clone(), recv);
   }
 }
 
-pub fn eval_const_name(env: &mut Env, home: Vec<String>, span: crate::sla_error::Span, name: String) -> Value {
+pub fn eval_const_name(env: &mut Env, home: Home, span: crate::sla_error::Span, name: String) -> Value {
     if env.flow.is_some() {
         drop(home);
         drop(span);
@@ -1374,7 +1449,7 @@ pub fn eval_const_name(env: &mut Env, home: Vec<String>, span: crate::sla_error:
     let candidates = if home.is_empty() {
         vec![name.clone()]
     } else {
-        let mut q = home.clone();
+        let mut q = (*home).clone();
         q.push(name.clone());
         let q = q.join("::");
         vec![q.clone(), "crate::".to_string() + &q, name.clone()]
@@ -1397,7 +1472,7 @@ pub fn eval_const_name(env: &mut Env, home: Vec<String>, span: crate::sla_error:
                 // Const_error still panic_any (BEAR question), so
                 // their placeholder cleanup is not reachable yet.
                 env.const_cache.insert(key.clone(), Value::VUnit);
-                let v = eval_expr(env, chome, vec![], c.cvalue);
+                let v = eval_expr(env, Rc::new(chome), Rc::new(vec![]), c.cvalue);
                 if env.flow.is_some() {
                     env.const_cache.remove(&key);
                     drop(v);
@@ -1414,7 +1489,7 @@ pub fn eval_const_name(env: &mut Env, home: Vec<String>, span: crate::sla_error:
     }
 }
 
-pub fn call_const_fn(env: &mut Env, span: crate::sla_error::Span, f: FuncDecl, fhome: Vec<String>, argv: Vec<Value>, const_generic_len: Option<i64>) -> Value {
+pub fn call_const_fn(env: &mut Env, span: crate::sla_error::Span, f: FuncDecl, fhome: Home, argv: Vec<Value>, const_generic_len: Option<i64>) -> Value {
     if env.flow.is_some() {
         drop(span);
         drop(f);
@@ -1430,16 +1505,16 @@ pub fn call_const_fn(env: &mut Env, span: crate::sla_error::Span, f: FuncDecl, f
     let call_args = const_arg_note(&f.params, &argv);
     let call_span = span;
     let FuncDecl { params, ftparams, body, .. } = f;
-    let mut locals: Locals = params.into_iter().zip(argv).map(|(p, v)| (p.pname, Rc::new(RefCell::new(v)))).collect();
+    let mut locals_vec: Vec<(String, Rc<RefCell<Value>>)> = params.into_iter().zip(argv).map(|(p, v)| (p.pname, Rc::new(RefCell::new(v)))).collect();
     let const_generic_len = match const_generic_len {
         Some(n) => Some(n),
         None => env.generic_len,
     };
     if let Some(n) = const_generic_len {
-        let mut pre: Locals = ftparams.into_iter().map(|tp| (tp, Rc::new(RefCell::new(Value::VInt(n))))).collect();
+        let mut pre: Vec<(String, Rc<RefCell<Value>>)> = ftparams.into_iter().map(|tp| (tp, Rc::new(RefCell::new(Value::VInt(n))))).collect();
         pre.push(("__sla_const_generic_len".to_string(), Rc::new(RefCell::new(Value::VInt(n)))));
-        pre.extend(locals);
-        locals = pre;
+        pre.extend(locals_vec);
+        locals_vec = pre;
     }
     // OCaml: try eval_block with Return_value v -> v. Break/Continue
     // escaping the fn body were uncaught exceptions there; here they
@@ -1447,6 +1522,7 @@ pub fn call_const_fn(env: &mut Env, span: crate::sla_error::Span, f: FuncDecl, f
     CONST_CALL_STACK
         .lock()
         .push((call_name, call_args, call_span.line, call_span.col));
+    let locals: Locals = Rc::new(locals_vec);
     let v = eval_block(env, fhome, locals, body);
     CONST_CALL_STACK.lock().pop();
     match env.flow.take() {
@@ -1470,7 +1546,7 @@ pub fn call_const_fn(env: &mut Env, span: crate::sla_error::Span, f: FuncDecl, f
     }
 }
 
-pub fn eval_block(env: &mut Env, home: Vec<String>, locals: Locals, b: Block) -> Value {
+pub fn eval_block(env: &mut Env, home: Home, locals: Locals, b: Block) -> Value {
     let mut locals = locals;
     for s in b.stmts {
         if env.flow.is_some() {
@@ -1491,7 +1567,7 @@ pub fn eval_block(env: &mut Env, home: Vec<String>, locals: Locals, b: Block) ->
     }
 }
 
-pub fn eval_stmt(env: &mut Env, home: Vec<String>, locals: Locals, s: Stmt) -> Locals {
+pub fn eval_stmt(env: &mut Env, home: Home, locals: Locals, s: Stmt) -> Locals {
 if env.flow.is_some() {
     drop(home);
     drop(s);
@@ -1501,7 +1577,7 @@ step(env, s.sspan);
   match s.sdesc {
   StmtDesc::Let(name,_,value)|StmtDesc::Let_const(name,_,value) => {
       let v =eval_expr(env, home.clone(), locals.clone(), *value);
-      list_cons((name, Rc::new(RefCell::new(v))), locals)
+      Rc::new(list_cons((name, Rc::new(RefCell::new(v))), (*locals).clone()))
   }
   StmtDesc::Place_assign(place,op,value) => {
       let v =eval_expr(env, home.clone(), locals.clone(), *value);
@@ -1664,7 +1740,7 @@ step(env, s.sspan);
       let mut i = lo;
       while env.flow.is_none() && i < hi {
           step(env, s.sspan);
-          let locals_prime = list_cons((name.clone(), Rc::new(RefCell::new(Value::VInt(i)))), locals.clone());
+          let locals_prime = Rc::new(list_cons((name.clone(), Rc::new(RefCell::new(Value::VInt(i)))), (*locals).clone()));
           drop(eval_block(env, home.clone(), locals_prime, body.clone()));
           i = i.wrapping_add(1i64);
           match env.flow.take() {
@@ -1699,7 +1775,7 @@ step(env, s.sspan);
   }
 }
 
-pub fn assign_place(env: &mut Env, home: Vec<String>, locals: Locals, span: crate::sla_error::Span, place: Expr, v: Value) {
+pub fn assign_place(env: &mut Env, home: Home, locals: Locals, span: crate::sla_error::Span, place: Expr, v: Value) {
 if env.flow.is_some() {
     drop(home);
     drop(locals);
@@ -1736,6 +1812,14 @@ match place.edesc {
                   a[i as usize]=v;
                   *r.borrow_mut() = varr(a);
               }
+              Value::VBytes(bs, off, n) => {
+                  if i<0||i>=n {
+                    hard(span, format!("const index {} out of bounds (length {})", i, n));
+                  }
+                  let mut a: Vec<Value> = (0..n).map(|j| Value::VInt(bs.as_bytes()[(off + j) as usize] as i64)).collect();
+                  a[i as usize]=v;
+                  *r.borrow_mut() = varr(a);
+              }
               _ => {not_const("const index assignment to a non-array value".to_string())
               }
               } }) }
@@ -1759,6 +1843,14 @@ match place.edesc {
                     hard(span, format!("const tuple field {} out of bounds", i));
                   }
                   let mut a = (*a).clone();
+                  a[i as usize]=v.clone();
+                  *r.borrow_mut() = varr(a);
+              }
+              Value::VBytes(bs, off, n) => {
+                  if i<0||i>=n {
+                    hard(span, format!("const tuple field {} out of bounds", i));
+                  }
+                  let mut a: Vec<Value> = (0..n).map(|j| Value::VInt(bs.as_bytes()[(off + j) as usize] as i64)).collect();
                   a[i as usize]=v.clone();
                   *r.borrow_mut() = varr(a);
               }
@@ -1876,6 +1968,19 @@ let mk = |edesc: ExprDesc| Expr { edesc, espan: span };
   Value::VBool(b) => {mk(ExprDesc::Bool_lit(b))
   }
   Value::VStr(s) => {mk(ExprDesc::String_lit((*s).clone()))
+  }
+  Value::VBytes(bs, off, n) => {
+      let elem_ty =
+        match ty {
+        Some(Ty::Array_ty(elem, _)) => {Some(*elem)
+        }
+        Some(Ty::Slice_ty(elem)) => {Some(*elem)
+        }
+        _ => {None
+        }
+        }
+      ;
+      mk(ExprDesc::Array_lit((0..n).map(|j| expr_of_value(elem_ty.clone(), span, Value::VInt(bs.as_bytes()[(off + j) as usize] as i64))).collect::<Vec<_>>()))
   }
   Value::VArr(a) => {
       let elem_ty =
