@@ -96,6 +96,10 @@ pub fn init() -> i32 {
     *ORBIT_YAW.lock().unwrap() = 46.1;
     *ORBIT_PITCH.lock().unwrap() = 16.5;
     orbit_init(camera, 0.0, 0.6, 0.15, 7.55);
+    unsafe { pc_frame_set(camera, 9, 5.0); }
+    unsafe { pc_frame_set(camera, 2, 7.0); }
+    unsafe { pc_frame_set(camera, 1, 0.04); }
+    unsafe { pc_frame_set(camera, 0, 1.0); }
     return 0;
 }
 pub static CAR: Mutex<i32> = Mutex::new(0);

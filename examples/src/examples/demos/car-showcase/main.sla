@@ -97,6 +97,10 @@ fn init() -> i32 {
     ORBIT_YAW = 46.1;
     ORBIT_PITCH = 16.5;
     orbit_init(camera, 0.0, 0.6, 0.15, 7.55);
+    pc_frame_set(camera, 9, 5.0);
+    pc_frame_set(camera, 2, 7.0);
+    pc_frame_set(camera, 1, 0.04);
+    pc_frame_set(camera, 0, 1.0);
     return 0;
 }
 static mut CAR: i32 = 0;
