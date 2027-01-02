@@ -35,7 +35,7 @@ const inv = await (await fetch('./examples-inventory.json')).json();
 const done = new Set(['animation/blend-trees-1d','camera-frame/hdr','camera-frame/volumetric-fog','camera/orbit','demos/car-showcase','demos/welcome','graphics/hierarchy','graphics/instancing-basic','graphics/model-asset','graphics/model-textured-box','graphics/render-asset','loaders/glb','loaders/obj','materials/anisotropy-disc','materials/anisotropy-lamp','materials/anisotropy-rotation','materials/anisotropy-strength','materials/clear-coat','materials/diffuse-transmission','materials/dispersion','materials/normals-and-tangents','materials/transmission-roughness','misc/hello-thin','misc/hello-world','particles/spark']);
 const list = document.getElementById('list'), frame = document.getElementById('frame'),
       code = document.getElementById('code'), count = document.getElementById('count');
-let cur = 'misc/hello-world', curFile = 'main.rt';
+let cur = 'demos/welcome', curFile = 'main.rt';
 const total = Object.values(inv).reduce((a,b)=>a+b.length,0);
 count.textContent = done.size + ' / ' + total + ' examples ported';
 function highlight(src){
