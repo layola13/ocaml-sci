@@ -4400,9 +4400,14 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     } else {
         renamed
     };
-    if ej_scope_rename_enabled() {
-        Ok(ej_scope_rename(&compacted))
+    let scoped = if ej_scope_rename_enabled() {
+        ej_scope_rename(&compacted)
     } else {
-        Ok(compacted)
+        compacted
+    };
+    if ej_cond_inline_enabled() {
+        Ok(ej_cond_inline(&scoped))
+    } else {
+        Ok(scoped)
     }
 }
