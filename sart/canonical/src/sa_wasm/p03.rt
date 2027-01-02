@@ -885,11 +885,19 @@ use std::collections::HashMap;
                         Body::Load { dst, ty, .. }
                         | Body::Atomic_load { dst, ty, .. } => {
                             if dst == name {
+                                // trap290: i32/u32 load
+                                // carries TY_I32 (Call arm
+                                // shape); TY_I64 hint made
+                                // taken ladder miss and
+                                // generic pick ptr decoy
                                 return if *ty == PrimType::V128 {
                                     TY_V128
                                 } else if *ty == PrimType::F64
                                     || *ty == PrimType::F32 {
-                                    TY_F64 } else { TY_I64 };
+                                    TY_F64
+                                } else if *ty == PrimType::I32
+                                    || *ty == PrimType::U32 {
+                                    TY_I32 } else { TY_I64 };
                             }
                         }
                         Body::Op { dst, op, .. } => {
