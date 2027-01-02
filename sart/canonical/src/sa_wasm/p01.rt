@@ -688,20 +688,33 @@ use std::collections::HashMap;
         };
         let want = if is_float { TY_F64 } else { TY_I64 };
         match op {
-            OpKind::Op_neg => {
-                out.push(0x42); sleb(out, 0);
-                emit_value(ctx, f, out, a, TY_I64);
-                out.push(0x7d);
+            OpKind::Op_neg | OpKind::Op_not => {
+                // width-mask (354 residual, BEAR approved):
+                // interp trunc / ASM trunc_op mask the
+                // result to target_ty width (`neg y as u8`
+                // -> 251); no target keeps 64-bit (354).
+                if op == OpKind::Op_neg {
+                    out.push(0x42); sleb(out, 0);
+                    emit_value(ctx, f, out, a, TY_I64);
+                    out.push(0x7d);
+                } else {
+                    emit_value(ctx, f, out, a, TY_I64);
+                    out.push(0x42); sleb(out, -1);
+                    out.push(0x85);
+                }
+                let bits = match target_ty {
+                    Some(t) => prim_type_bits(t), None => 64 };
+                if bits > 0 && bits < 64 {
+                    out.push(0x42);
+                    sleb(out, (1i64 << bits) - 1);
+                    out.push(0x83); // i64.and mask
+                }
+                f.reg_bits.insert(String::from(dst), bits);
                 f.reg_unsigned.insert(String::from(dst),
-                                      src_unsigned(f, a));
-                set_dst(f, out, dst, TY_I64);
-            }
-            OpKind::Op_not => {
-                emit_value(ctx, f, out, a, TY_I64);
-                out.push(0x42); sleb(out, -1);
-                out.push(0x85);
-                f.reg_unsigned.insert(String::from(dst),
-                                      src_unsigned(f, a));
+                    match target_ty {
+                        Some(t) => prim_unsigned(t),
+                        None => src_unsigned(f, a),
+                    });
                 set_dst(f, out, dst, TY_I64);
             }
             OpKind::Op_fneg => {
