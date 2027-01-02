@@ -19,7 +19,7 @@ use std::collections::HashMap;
             let mut o = val(r, TY_VEC);
             o.sname = String::from(sa_base::__INTERN_2362);
             o.owned = false;
-            o
+            o.adopt = 2; o
         }
         pub fn vec_bounds(&mut self, hdr: &str, idx: &str) {
             let len = self.load_word(hdr, 1, TY_I64);

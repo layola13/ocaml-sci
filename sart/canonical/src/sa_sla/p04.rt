@@ -95,8 +95,11 @@ use std::collections::HashMap;
         }
         pub fn gen_var(&mut self, nd: i64, name: &str) -> Val {
             if name == sa_base::__INTERN_1313 && self.lookup_var(name) < 0 {
-                return self.gen_enum_ctor(nd, "Option<i64>",
-                                          sa_base::__INTERN_1313, Vec::new());
+                let mut o = self.gen_enum_ctor(
+                    nd, "Option<i64>",
+                    sa_base::__INTERN_1313, Vec::new());
+                o.adopt = 1;
+                return o;
             }
             if self.lookup_closure(name) >= 0
                 && self.lookup_var(name) < 0 {

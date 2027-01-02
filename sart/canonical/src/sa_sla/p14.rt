@@ -40,7 +40,7 @@ use std::collections::HashMap;
                     arg_regs.push(v.reg2.clone());
                     to_release.push(v);
                 } else {
-                    let v2 = self.coerce(nd, v, pty, &p.sname);
+                    let v2 = self.coerce_arg(nd, v, pty, &p.sname);
                     let v2 = self.materialize(v2);
                     arg_regs.push(v2.reg.clone());
                     to_release.push(v2);

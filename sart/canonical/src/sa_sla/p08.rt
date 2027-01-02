@@ -509,6 +509,7 @@ use std::collections::HashMap;
                 vals.push(self.gen_expr(node.kids[i]));
                 i += 1;
             }
+            let mut adopt: i64 = 0;
             // generic enum template head: infer type args
             // from payload argument types
             let mut etstr = head.clone();
@@ -539,20 +540,30 @@ use std::collections::HashMap;
                             }
                             vi += 1;
                         }
+                        let mut mask: i64 = 0;
+                        let mut bit: i64 = 1;
                         let mut bi: usize = 0;
                         while bi < bindings.len() {
                             if bindings[bi].is_empty() {
                                 bindings[bi] =
                                     String::from(sa_base::__INTERN_572);
+                                mask += bit;
                             }
+                            bit *= 2;
                             bi += 1;
+                        }
+                        if mask > 0 {
+                            adopt = 5 + mask * 256;
                         }
                         etstr = format!("{}<{}>", head,
                                         bindings.join(","));
                     }
                 }
             }
-            self.gen_enum_ctor(nd, &etstr, &variant, vals)
+            let mut o = self.gen_enum_ctor(nd, &etstr,
+                                           &variant, vals);
+            o.adopt = adopt;
+            o
         }
         pub fn gen_match(&mut self, nd: i64,
                          node: &Node) -> Val {

@@ -214,13 +214,104 @@ use std::collections::HashMap;
         pub reg: String, pub reg2: String, pub ty: i64,
         pub sname: String, pub elem: i64, pub len: i64,
         pub owned: bool, pub imm: String,
+        pub adopt: i64,
     }
     pub fn val(reg: String, ty: i64) -> Val {
         Val { reg: reg, reg2: String::new(), ty: ty,
               sname: String::new(), elem: TY_UNKNOWN, len: 0,
-              owned: true, imm: String::new() }
+              owned: true, imm: String::new(),
+              adopt: 0 }
     }
 
+
+    // next9: type-string match for auto-borrow. "?" is the
+    // placeholder component (HashMap<?,?> convention);
+    // "string" and "str" are the same type (annotation vs
+    // inferred spelling), spacing is not significant.
+    pub fn norm_tstr(s: &str) -> String {
+        let t = s.replace(" ", "");
+        if t == "string" { return String::from("str"); }
+        t.replace("<string>", "<str>")
+            .replace("<string,", "<str,")
+            .replace(",string>", ",str>")
+            .replace(",string,", ",str,")
+            .replace("(string,", "(str,")
+            .replace("(string)", "(str)")
+            .replace("[string;", "[str;")
+    }
+    pub fn tstr_match(pat: &str, act: &str) -> bool {
+        if pat == "?" || act == "?" { return true; }
+        if norm_tstr(pat) == norm_tstr(act) { return true; }
+        if pat.starts_with('&') && act.starts_with('&') {
+            return tstr_match(&elem_tstr(pat),
+                              &elem_tstr(act));
+        }
+        if pat.starts_with('(') && act.starts_with('(') {
+            let pe = tuple_elems(pat);
+            let ae = tuple_elems(act);
+            if pe.len() != ae.len() { return false; }
+            let mut i: usize = 0;
+            while i < pe.len() {
+                if !tstr_match(&pe[i], &ae[i]) {
+                    return false;
+                }
+                i += 1;
+            }
+            return true;
+        }
+        if tstr_head(pat) != tstr_head(act) { return false; }
+        let pa = tstr_args(pat);
+        let aa = tstr_args(act);
+        if pa.len() != aa.len() || pa.is_empty() {
+            return false;
+        }
+        let mut j: usize = 0;
+        while j < pa.len() {
+            if !tstr_match(&pa[j], &aa[j]) { return false; }
+            j += 1;
+        }
+        true
+    }
+    // next9: placeholder-typed constructor values carry an
+    // adopt code in Val (1 None, 2 Vec::new, 3 Ok, 4 Err,
+    // 5 generic enum ctor with unbound type args in the
+    // mask above bit 8): the unknown component adopts the
+    // expected type, known components must still match,
+    // so Ok(42) does not pass as &Result<string, string>.
+    pub fn adopt_match(inner: &str, adopt: i64,
+                       sname: &str) -> bool {
+        let code = adopt % 256;
+        if code == 1 || code == 2 { return true; }
+        let ia = tstr_args(inner);
+        let sa = tstr_args(sname);
+        if ia.len() != sa.len() { return false; }
+        if code == 3 {
+            return ia.len() == 2
+                && tstr_match(&ia[0], &sa[0]);
+        }
+        if code == 4 {
+            return ia.len() == 2
+                && tstr_match(&ia[1], &sa[1]);
+        }
+        if code == 5 {
+            if tstr_head(inner) != tstr_head(sname) {
+                return false;
+            }
+            let mask = adopt / 256;
+            let mut bit: i64 = 1;
+            let mut i: usize = 0;
+            while i < ia.len() {
+                if mask / bit % 2 == 0
+                    && !tstr_match(&ia[i], &sa[i]) {
+                    return false;
+                }
+                bit *= 2;
+                i += 1;
+            }
+            return true;
+        }
+        false
+    }
     #[derive(Drop)]
     pub struct Lower {
         pub nodes: Vec<Node>,
@@ -532,6 +623,90 @@ use std::collections::HashMap;
                 "type mismatch: expected {}, found {}",
                 ty_name(ty), ty_name(v.ty)));
             v
+        }
+
+        // next9: call-argument auto-borrow. Expected &T and
+        // the argument is a T value (translation residue:
+        // opt_str(&Some(f.clone())) arrives as
+        // opt_str(Some(f))): borrow it for the call.
+        // Aggregate Val reg already points at its words
+        // (place slot, temp slot, heap copy), so the
+        // borrow is that address with no copy; the temp
+        // lives in live_temps until the branch join / fn
+        // exit, past the call. Scalar/string values are
+        // materialized into a fresh temp slot exactly like
+        // an explicit &(expr) temporary (gen_ref); a scalar
+        // place therefore snapshots (callee reads through
+        // & only, so the only observable difference from
+        // &place is a later argument mutating the place).
+        // &mut never auto-borrows, a true type mismatch
+        // keeps the original coerce error, and non-call
+        // positions (let/assign/return/store) still use
+        // coerce directly, so no &T escapes the call.
+        pub fn coerce_arg(&mut self, nd: i64, v0: Val,
+                          ty: i64, sname: &str) -> Val {
+            let rty = self.resolve_ty(ty, sname);
+            if rty != TY_REF || v0.ty == TY_REF
+                || sname.is_empty()
+                || sname.starts_with(sa_base::__INTERN_2066)
+            {
+                return self.coerce(nd, v0, ty, sname);
+            }
+            let inner = elem_tstr(sname);
+            let ity = self.resolve_ty(ty_of_tstr(&inner),
+                                      &inner);
+            let vt = self.resolve_ty(v0.ty, &v0.sname);
+            let ok = if is_agg(ity) {
+                (vt == ity
+                    || (ity == TY_OPTION
+                        && v0.ty == TY_OPTION)
+                    || (ity == TY_RESULT
+                        && v0.ty == TY_RESULT))
+                    && ((v0.adopt != 0
+                            && adopt_match(&inner, v0.adopt,
+                                           &v0.sname))
+                        || v0.sname.is_empty()
+                        || tstr_match(
+                            &inner,
+                            &tstr_of(v0.ty, &v0.sname,
+                                     v0.elem, v0.len)))
+            } else if ity == TY_STR {
+                v0.ty == TY_STR
+            } else if ty_is_int(ity) {
+                ty_is_int(v0.ty)
+            } else if ty_is_float(ity) {
+                ty_is_float(v0.ty) || ty_is_int(v0.ty)
+            } else if ity == TY_BOOL {
+                v0.ty == TY_BOOL
+            } else if ity == TY_PTR {
+                v0.ty == TY_PTR
+            } else {
+                false
+            };
+            if !ok {
+                return self.coerce(nd, v0, ty, sname);
+            }
+            if is_agg(ity) {
+                let mut o = val(v0.reg.clone(), TY_REF);
+                o.sname = String::from(sname);
+                o.owned = false;
+                return o;
+            }
+            let v = self.coerce(nd, v0, ity, &inner);
+            let w = self.words_of(ity, &inner,
+                                  TY_UNKNOWN, 0);
+            let slot = self.fresh();
+            self.emit(&format!("{} = stack_alloc {}", slot,
+                               if w < 1 { 8 } else { w * 8 }));
+            self.live_temps.push(slot.clone());
+            self.store_val(nd, &slot, 0, v, ity, &inner,
+                           TY_UNKNOWN, 0);
+            self.need_noop = true;
+            self.emit(sa_base::__INTERN_622);
+            let mut o = val(slot, TY_REF);
+            o.sname = String::from(sname);
+            o.owned = false;
+            o
         }
         pub fn store_word(&mut self, base: &str, off: i64,
                           v: &Val) {
