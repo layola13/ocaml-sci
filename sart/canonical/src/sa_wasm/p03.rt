@@ -488,7 +488,9 @@ use std::collections::HashMap;
                 || n == "sa_fmt_u64"
                 || n == "sa_fmt_buffer_data"
                 || n == "sa_fmt_buffer_len"
-                || n == "sa_fmt_buffer_free";
+                || n == "sa_fmt_buffer_free"
+                || n == "sa_mem_free" || n == "mmap"
+                || n == "munmap" || n == "mprotect";
             if has_face {
                 if !fd { g.push(','); }
                 fd = false;
