@@ -531,7 +531,7 @@ pub fn net_stream_opt_get(it: Interp, sh: i64, key: String) -> i64 {
 }
 
 // ---- OCaml line 11647 ----
-pub fn net_try_setsockopt_int(_it: Interp, _sh: i64, _opt: i64, _v: i64) {}
+pub fn net_try_setsockopt_int(_it: Interp, _sh: i64, _opt: UnixVariant, _v: i64) {}
 
 // ---- OCaml line 11649 ----
 pub fn proc_os_signal_of_ocaml(s: i64) -> i64 {

@@ -100,6 +100,44 @@ pub struct UnixSockaddr {
 #[derive(Clone, Debug, PartialEq, Drop)]
 pub struct UnixTerminalIo {
     pub tio_raw: String,
+    pub c_ignbrk: bool,
+    pub c_brkint: bool,
+    pub c_ignpar: bool,
+    pub c_parmrk: bool,
+    pub c_inpck: bool,
+    pub c_istrip: bool,
+    pub c_inlcr: bool,
+    pub c_igncr: bool,
+    pub c_icrnl: bool,
+    pub c_ixon: bool,
+    pub c_ixoff: bool,
+    pub c_opost: bool,
+    pub c_obaud: i64,
+    pub c_ibaud: i64,
+    pub c_csize: i64,
+    pub c_cstopb: bool,
+    pub c_cread: bool,
+    pub c_parenb: bool,
+    pub c_parodd: bool,
+    pub c_hupcl: bool,
+    pub c_clocal: bool,
+    pub c_isig: bool,
+    pub c_icanon: bool,
+    pub c_noflsh: bool,
+    pub c_echo: bool,
+    pub c_echoe: bool,
+    pub c_echok: bool,
+    pub c_echonl: bool,
+    pub c_vintr: i64,
+    pub c_vquit: i64,
+    pub c_verase: i64,
+    pub c_vkill: i64,
+    pub c_veof: i64,
+    pub c_veol: i64,
+    pub c_vmin: i64,
+    pub c_vtime: i64,
+    pub c_vstart: i64,
+    pub c_vstop: i64,
 }
 // TODO-RS: Ssh_transport / Tui modules not transcribed into this
 // crate; opaque identity carriers only.
@@ -108,7 +146,19 @@ pub type SshTransportSftp = Rc<RefCell<String>>;
 pub type SshTransportServerBind = Rc<RefCell<String>>;
 pub type SshTransportServerSession = Rc<RefCell<String>>;
 pub type SshTransportChannel = Rc<RefCell<String>>;
-pub type TuiSession = Rc<RefCell<String>>;
+pub type TuiSession = Rc<RefCell<TuiSessionInner>>;
+#[derive(Clone, Debug, Drop)]
+pub struct TuiCell { pub cp: i64, pub fg: i64, pub bg: i64, pub attrs: i64 }
+#[derive(Clone, Debug, Drop)]
+pub struct TuiSessionInner {
+    pub cols: i64,
+    pub rows: i64,
+    pub cur: Vec<TuiCell>,
+    pub prev: Vec<TuiCell>,
+    pub entered: bool,
+    pub queue: String,
+    pub cursor: Option<(i64, i64, bool)>,
+}
 
 #[derive(Clone, Debug, PartialEq, Drop)]
 pub enum OcamlExn {
@@ -150,7 +200,7 @@ pub enum UnixErrorCode {
     ENOTEMPTY, ELOOP, EOPNOTSUPP, EAFNOSUPPORT, EADDRINUSE,
     EADDRNOTAVAIL, ECONNRESET, ETIMEDOUT, ECONNREFUSED, EDEADLK,
     ENOTSOCK, EMSGSIZE, ENOPROTOOPT, EPROTONOSUPPORT,
-    ENETUNREACH, ECONNABORTED, EISCONN, ENOTCONN, ESHUTDOWN,
+    ENETUNREACH, ECONNABORTED, EISCONN, ENOTCONN, ESHUTDOWN, ENOTTY,
     EHOSTUNREACH, EALREADY, EINPROGRESS, EUNKNOWN,
 }
 pub fn ocaml_ref<T: Drop>(v: T) -> OcamlRef<T> {
@@ -162,7 +212,7 @@ pub fn deref_clone<T: Clone + Drop>(r: &OcamlRef<T>) -> T {
 // TODO-RS: exception mechanism pending BEAR Q1.
 
 // Unix.process_status (OCaml stdlib shape; batch4 assembly alignment)
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Drop)]
 pub enum UnixProcessStatus { WEXITED(i64), WSIGNALED(i64), WSTOPPED(i64) }
 
 pub fn ocaml_try<T: Drop, F: FnOnce() -> T + Drop>(f: F) -> Result<T, OcamlExn> {
@@ -740,7 +790,7 @@ pub fn string_rindex_opt(s: &String, c: char) -> Option<i64> {
 // setsockopt_float are loud leaves, never fake success.
 // gethostbyname/inet_addr_of_string are true std::net lookups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Drop)]
-pub enum UnixVariant { PF_INET, PF_INET6, PF_UNIX, SOCK_STREAM, SOCK_DGRAM, SO_RCVTIMEO, SO_SNDTIMEO, SO_REUSEADDR }
+pub enum UnixVariant { PF_INET, PF_INET6, PF_UNIX, SOCK_STREAM, SOCK_DGRAM, SOCK_RAW, SO_RCVTIMEO, SO_SNDTIMEO, SO_REUSEADDR, TCP_NODELAY }
 pub const unix_PF_INET: UnixVariant = UnixVariant::PF_INET;
 pub const unix_SOCK_STREAM: UnixVariant = UnixVariant::SOCK_STREAM;
 pub const unix_SO_RCVTIMEO: UnixVariant = UnixVariant::SO_RCVTIMEO;
@@ -2348,6 +2398,7 @@ pub fn errno_of_unix_error(code: UnixErrorCode) -> i64 {
         UnixErrorCode::EHOSTUNREACH => 113,
         UnixErrorCode::EALREADY => 114,
         UnixErrorCode::EINPROGRESS => 115,
+        UnixErrorCode::ENOTTY => 25,
         _ => 5,
     }
 }
@@ -8651,3 +8702,247 @@ fn proc_status_id(key: &str) -> i64 {
 pub fn unix_getuid() -> i64 { proc_status_id("Uid:") }
 pub fn unix_getgid() -> i64 { proc_status_id("Gid:") }
 pub fn unix_getppid() -> i64 { proc_status_id("PPid:") }
+
+// ---- batch 13: missing-name family 3 (local single-point) ----
+// Real: UnixSockopt alias, array_to_list/array_init, rm_tree,
+// unix_string_of_inet_addr (inet addr is String here),
+// unix_error_is_eintr, unix_gethostname (/proc), unix_getcwd,
+// unix_time, sys_time (/proc/self/stat ticks), open_out_bin/
+// output_string/close_out (File), mlkem768 sizes.
+// Loud TODO-RS leaves (socket face / reverse DNS / ML-KEM crypto
+// not in crate, never fake success): unix_set_nonblock,
+// unix_clear_nonblock, unix_gethostbyaddr, mlkem_keygen/encaps/decaps.
+pub type UnixSockopt = UnixVariant;
+pub fn array_to_list<T: Clone + Drop>(xs: &Vec<T>) -> Vec<T> { xs.clone() }
+pub fn array_init<T: Drop, F: FnMut(i64) -> T + Drop>(n: i64, mut f: F) -> Vec<T> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n { out.push(f(i)); i = i + 1; }
+    out
+}
+pub fn rm_tree(p: String) {
+    let st = unix_lstat(p.clone());
+    if st.st_kind == UnixFileKind::S_DIR {
+        let dh = unix_opendir(p.clone());
+        match ocaml_try(|| {
+            loop {
+                let n = unix_readdir(dh.clone());
+                if n != ".".to_string() && n != "..".to_string() {
+                    rm_tree(filename_concat(p.clone(), n));
+                }
+            }
+        }) {
+            Ok(__v) => __v,
+            Err(OcamlExn::End_of_file) => (),
+            Err(__exn) => ocaml_raise(__exn),
+        }
+        unix_closedir(dh);
+        unix_rmdir(p);
+    } else {
+        unix_unlink(p);
+    }
+}
+pub fn unix_string_of_inet_addr(addr: String) -> String { addr }
+pub fn unix_error_is_eintr(e: &OcamlExn) -> bool {
+    match e {
+        OcamlExn::Unix_error(UnixErrorCode::EINTR, _, _) => true,
+        _ => false,
+    }
+}
+pub fn unix_gethostname() -> String {
+    match std::fs::read_to_string("/proc/sys/kernel/hostname") {
+        Ok(s) => s.trim().to_string(),
+        Err(e) => panic!("Unix_error: gethostname: {}", e),
+    }
+}
+pub fn unix_getcwd() -> String {
+    match std::env::current_dir() {
+        Ok(p) => p.to_string_lossy().into_owned(),
+        Err(e) => panic!("Unix_error: getcwd: {}", e),
+    }
+}
+pub fn unix_time() -> f64 { unix_gettimeofday() }
+pub fn sys_time() -> f64 {
+    // /proc/self/stat fields 14/15 (utime/stime, clock ticks);
+    // USER_HZ=100 on Linux.  comm may contain spaces/parens, so
+    // split after the last ')'.
+    let s = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    let rest = match s.rfind(')') {
+        Some(i) => s[i + 1..].to_string(),
+        None => s.clone(),
+    };
+    let fields: Vec<&str> = rest.split_whitespace().collect();
+    // fields[0] is state (field 3); utime is field 14 -> index 11.
+    let ticks = |idx: usize| fields.get(idx).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+    (ticks(11) + ticks(12)) as f64 / 100.0
+}
+pub type OutChannel = Fd;
+pub fn open_out_bin(path: String) -> OutChannel {
+    match std::fs::File::create(&path) {
+        Ok(f) => Rc::new(RefCell::new(f)),
+        Err(e) => panic!("Sys_error: {}: {}", path, e),
+    }
+}
+pub fn output_string(oc: OutChannel, s: String) {
+    use std::io::Write;
+    if let Err(e) = oc.borrow_mut().write_all(s.as_bytes()) {
+        panic!("Sys_error: output_string: {}", e);
+    }
+}
+pub fn close_out(oc: OutChannel) {
+    use std::io::Write;
+    let _ = oc.borrow_mut().flush();
+}
+pub fn unix_set_nonblock(_fd: Fd) {
+    panic!("TODO-RS: Unix.set_nonblock on File-shaped Fd (socket face, BEAR)");
+}
+pub fn unix_clear_nonblock(_fd: Fd) {
+    panic!("TODO-RS: Unix.clear_nonblock on File-shaped Fd (socket face, BEAR)");
+}
+pub fn unix_gethostbyaddr(_addr: String) -> UnixHostEntry {
+    panic!("TODO-RS: Unix.gethostbyaddr reverse DNS unmapped (no std resolver)");
+}
+pub fn mlkem_ek_len() -> i64 { 1184 }
+pub fn mlkem_dk_len() -> i64 { 2400 }
+pub fn mlkem_ct_len() -> i64 { 1088 }
+pub fn mlkem_keygen(_d: String, _z: String) -> (String, String) {
+    panic!("TODO-RS: Mlkem.keygen not in crate");
+}
+pub fn mlkem_encaps(_ek: String, _m: String) -> (String, String) {
+    panic!("TODO-RS: Mlkem.encaps not in crate");
+}
+pub fn mlkem_decaps(_dk: String, _ct: String) -> String {
+    panic!("TODO-RS: Mlkem.decaps not in crate");
+}
+
+// ---- batch 13b: option_value/list_find_opt/fd_list_mem/PollValue ----
+pub fn option_value<T: Drop>(o: Option<T>, default: T) -> T {
+    match o { Some(v) => v, None => default }
+}
+pub fn list_find_opt<T: Clone + Drop, F: FnMut(T) -> bool + Drop>(mut f: F, xs: &Vec<T>) -> Option<T> {
+    for x in xs.iter() {
+        if f((*x).clone()) { return Some((*x).clone()); }
+    }
+    None
+}
+pub fn fd_list_mem(fd: &Fd, xs: &Vec<Fd>) -> bool {
+    xs.iter().any(|f| Rc::ptr_eq(f, fd))
+}
+// Polymorphic-variant poll results (`Ok/`Timeout/`Retry/`Err/
+// `Eintr/`N) transcribed as PV_* in interp_exec.
+#[derive(Clone, Debug, Drop)]
+pub enum PollValue<T> { PV_Ok(T), PV_Timeout, PV_Retry, PV_Err, PV_Eintr, PV_N(i64) }
+
+// ---- batch 13c: option_join/util_ends_with/sys_getenv/tc* + tui ----
+// Real: option_join, util_ends_with, sys_getenv, tui session
+// bookkeeping (max 512/256/16 per lib/tui.ml, create/resize/
+// clear/invalidate/set_cell/set_cursor).  Loud TODO-RS leaves:
+// unix_tcgetattr/tcsetattr (termios, C shim), tui enter/leave/
+// render/render_peek/flush/feed/poll_event/write_text (diff
+// renderer + event parser not transcribed, never fake success).
+pub fn option_join<T: Drop>(o: Option<Option<T>>) -> Option<T> {
+    match o { Some(inner) => inner, None => None }
+}
+pub fn util_ends_with(s: String, suffix: String) -> bool {
+    s.ends_with(suffix.as_str())
+}
+pub fn sys_getenv(name: String) -> String {
+    match std::env::var(&name) {
+        Ok(v) => v,
+        Err(_) => panic!("Not_found"),
+    }
+}
+pub const UNIX_ENOTTY: UnixErrorCode = UnixErrorCode::ENOTTY;
+pub const UNIX_WNOHANG: i64 = 1;
+pub const UNIX_TCSANOW: i64 = 0;
+pub const UNIX_TCSAFLUSH: i64 = 2;
+pub fn unix_tcgetattr(_fd: Fd) -> UnixTerminalIo {
+    panic!("TODO-RS: Unix.tcgetattr unmapped (termios, C shim)");
+}
+pub fn unix_tcsetattr(_fd: Fd, _when: i64, _tio: UnixTerminalIo) {
+    panic!("TODO-RS: Unix.tcsetattr unmapped (termios, C shim)");
+}
+pub fn tui_max_cols() -> i64 { 512 }
+pub fn tui_max_rows() -> i64 { 256 }
+pub fn tui_max_sessions() -> i64 { 16 }
+pub fn tui_default_cell() -> TuiCell { TuiCell { cp: 32, fg: 4294967295, bg: 4294967295, attrs: 0 } }
+pub fn tui_invalid_cell() -> TuiCell { TuiCell { cp: -1, fg: 0, bg: 0, attrs: 0 } }
+pub fn tui_create_session(cols: i64, rows: i64) -> TuiSession {
+    let n = (cols * rows) as usize;
+    Rc::new(RefCell::new(TuiSessionInner {
+        cols, rows,
+        cur: vec![tui_default_cell(); n],
+        prev: vec![tui_invalid_cell(); n],
+        entered: false, queue: "".to_string(), cursor: None,
+    }))
+}
+pub fn tui_resize(s: TuiSession, cols: i64, rows: i64) {
+    let mut sess = s.borrow_mut();
+    let mut cur = vec![tui_default_cell(); (cols * rows) as usize];
+    let w = if cols < sess.cols { cols } else { sess.cols };
+    let h = if rows < sess.rows { rows } else { sess.rows };
+    let mut y = 0;
+    while y < h {
+        let mut x = 0;
+        while x < w {
+            cur[(y * cols + x) as usize] = sess.cur[(y * sess.cols + x) as usize].clone();
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    sess.cols = cols;
+    sess.rows = rows;
+    sess.cur = cur;
+    sess.prev = vec![tui_invalid_cell(); (cols * rows) as usize];
+}
+pub fn tui_clear(s: TuiSession) {
+    let mut sess = s.borrow_mut();
+    for c in sess.cur.iter_mut() { *c = tui_default_cell(); }
+}
+pub fn tui_invalidate(s: TuiSession) {
+    let mut sess = s.borrow_mut();
+    for c in sess.prev.iter_mut() { *c = tui_invalid_cell(); }
+}
+pub fn tui_set_cell(s: TuiSession, x: i64, y: i64, cp: i64, fg: i64, bg: i64, attrs: i64) -> i64 {
+    let mut sess = s.borrow_mut();
+    if x < 0 || x >= sess.cols || y < 0 || y >= sess.rows {
+        3
+    } else if cp < 0 || cp > 1114111 || (cp >= 55296 && cp <= 57343) {
+        1
+    } else {
+        let cp = if cp == 0 { 32 } else { cp };
+        let idx = (y * sess.cols + x) as usize;
+        sess.cur[idx] = TuiCell { cp, fg, bg, attrs: attrs & 127 };
+        0
+    }
+}
+pub fn tui_set_cursor(s: TuiSession, x: i64, y: i64, visible: bool) -> i64 {
+    s.borrow_mut().cursor = Some((x, y, visible));
+    0
+}
+pub fn tui_enter(_s: TuiSession) -> i64 {
+    panic!("TODO-RS: Tui.enter not transcribed (raw/alt-screen session)");
+}
+pub fn tui_leave(_s: TuiSession) -> i64 {
+    panic!("TODO-RS: Tui.leave not transcribed (raw/alt-screen session)");
+}
+pub fn tui_write_text(_s: TuiSession, _x: i64, _y: i64, _text: String, _fg: i64, _bg: i64, _attrs: i64) -> (i64, i64) {
+    panic!("TODO-RS: Tui.write_text not transcribed");
+}
+pub fn tui_render_peek(_s: TuiSession) -> String {
+    panic!("TODO-RS: Tui.render_peek not transcribed (diff renderer)");
+}
+pub fn tui_render(_s: TuiSession) -> String {
+    panic!("TODO-RS: Tui.render not transcribed (diff renderer)");
+}
+pub fn tui_flush(_s: TuiSession) -> i64 {
+    panic!("TODO-RS: Tui.flush not transcribed");
+}
+pub fn tui_feed(_s: TuiSession, _bytes: String) -> i64 {
+    panic!("TODO-RS: Tui.feed not transcribed (event parser)");
+}
+#[derive(Clone, Debug, Drop)]
+pub struct TuiEvent { pub kind: i64, pub code: i64, pub x: i64, pub y: i64, pub mods: i64, pub button: i64 }
+pub fn tui_poll_event(_s: TuiSession, _timeout_ms: i64) -> (i64, TuiEvent) {
+    panic!("TODO-RS: Tui.poll_event not transcribed (event parser)");
+}
