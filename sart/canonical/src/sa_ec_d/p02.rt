@@ -1059,6 +1059,22 @@ pub fn ec_emit_module(m: &syntax::Module, shrink: bool)
 #include <sys/mman.h>\n\
 extern int *__errno_location(void);\n\
 #endif\n");
+    // ruili-sart diff27: _getpid is the Windows name;
+    // OCaml emits a POSIX shim when the program declares
+    // it extern. Internal helper uses are _WIN32-only.
+    {
+        let mut i: usize = 0;
+        while i < m.sigs.len() {
+            let s = &m.sigs[i];
+            if s.fname == "_getpid" && !syntax::has_body(s) {
+                out.push_str(
+                    "#if !defined(_WIN32)\n\
+static int _getpid(void) { return getpid(); }\n\
+#endif\n");
+            }
+            i += 1;
+        }
+    }
     // Forward declarations for defined fns (vtable consts name them).
     let mut i: usize = 0;
     while i < m.sigs.len() {

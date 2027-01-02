@@ -256,7 +256,7 @@ pub fn ec_body_l(name: &str, n: usize) -> Option<String> {
         sa_base::__INTERN_903 if n >= 0 =>
             "  return (uint64_t)(int64_t)sa_cx2_errno;",
         sa_base::__INTERN_806 if n >= 2 =>
-            "/*raw-fallible*/  return sa_cx2_fs_metadata(sa_p0, sa_p1);",
+            "/*raw-fallible*/  return sa_cx_fs_meta_fallible(sa_p0, (int64_t)(uintptr_t)sa_p1, 0, 0);",
         sa_base::__INTERN_418 if n >= 1 =>
             "/*raw-fallible*/  return sa_cx2_fs_metadata_free(sa_p0);",
         sa_base::__INTERN_831 if n >= 4 =>

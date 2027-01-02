@@ -3353,7 +3353,43 @@ pub fn ec_return_stmt(m: &syntax::Module, s: &syntax::FuncSig,
 
 pub fn ec_extern_def(s: &syntax::FuncSig) -> Option<String> {
     let raw = ec_extern_body(&s.fname, s.params.len())?;
-    let body = if raw.contains("/*raw-fallible*/") {
+    let body = if raw.contains("/*raw-fallible*/")
+        && !s.return_fallible {
+        // ruili-sart diff27: BEAR ruling, non-fallible
+        // wrapper must not silently drop status (OCaml
+        // takes .value); error is a loud panic(105),
+        // never a garbage uint64.
+        let marker = "/*raw-fallible*/  return ";
+        let rb = raw.as_bytes();
+        let mb = marker.as_bytes();
+        let mut at: usize = 0;
+        let mut found = false;
+        while at + mb.len() <= rb.len() && !found {
+            let mut k: usize = 0;
+            while k < mb.len() && rb[at + k] == mb[k] {
+                k += 1;
+            }
+            if k == mb.len() { found = true; }
+            else { at += 1; }
+        }
+        let mut call = String::new();
+        if found {
+            let mut j = at + mb.len();
+            while j < rb.len() && rb[j] != 59 {
+                call.push(rb[j] as char);
+                j += 1;
+            }
+        }
+        let mut head = String::new();
+        let mut j: usize = 0;
+        while j < at {
+            head.push(rb[j] as char);
+            j += 1;
+        }
+        format!("{}  struct sa_fallible sa_fr = {};\n  \
+if (sa_fr.status) sa_panic(105);\n  return sa_fr.value;",
+            head, call)
+    } else if raw.contains("/*raw-fallible*/") {
         raw.clone()
     } else {
         ec_wrap_body(&raw, s.return_fallible,
