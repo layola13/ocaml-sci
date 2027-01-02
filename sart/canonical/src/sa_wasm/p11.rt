@@ -736,7 +736,13 @@ else self.onmessage = (ev) => {
   };
   host.__sa_thread_spawn = saSpawn;
 "#;
-        let body = GLUE_BODY.replace(
+        // replay: GLUE_BODY split into HEAD/SYS/LIBC/TAIL
+        let mut whole = String::new();
+        whole.push_str(GLUE_HEAD);
+        whole.push_str(GLUE_SYS);
+        whole.push_str(GLUE_LIBC);
+        whole.push_str(GLUE_TAIL);
+        let body = whole.replace(
             "  const imports = {};\n", prelude);
         let body2 = body.replace(
             "  instanceRef = instance;\n",
