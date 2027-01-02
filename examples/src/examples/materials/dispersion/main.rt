@@ -1,7 +1,71 @@
 // materials/dispersion thin port (glb + envAtlas template; drag orbit). Original: playcanvas/engine
 // examples/src/examples/materials/dispersion/example.mjs
 use pc;
-use orbit;
+// orbit camera logic in rt (CameraControls thin form).
+// JS side only links mouse/wheel input + Math sin/cos.
+pub static ORBIT_CAM: Mutex<i32> = Mutex::new(0);
+pub static ORBIT_FX: Mutex<f64> = Mutex::new(0.0);
+pub static ORBIT_FY: Mutex<f64> = Mutex::new(0.0);
+pub static ORBIT_FZ: Mutex<f64> = Mutex::new(0.0);
+pub static ORBIT_YAW: Mutex<f64> = Mutex::new(0.0);
+pub static ORBIT_PITCH: Mutex<f64> = Mutex::new(20.0);
+pub static ORBIT_DIST: Mutex<f64> = Mutex::new(10.0);
+pub fn orbit_init(cam: i32, fx: f64, fy: f64, fz: f64, dist: f64) -> i32 {
+    *ORBIT_CAM.lock().unwrap() = cam;
+    *ORBIT_FX.lock().unwrap() = fx;
+    *ORBIT_FY.lock().unwrap() = fy;
+    *ORBIT_FZ.lock().unwrap() = fz;
+    *ORBIT_DIST.lock().unwrap() = dist;
+    return orbit_apply();
+}
+pub fn orbit_apply() -> i32 {
+    let y: f64 = *ORBIT_YAW.lock().unwrap() * 0.017453292519943295;
+    let p: f64 = *ORBIT_PITCH.lock().unwrap() * 0.017453292519943295;
+    let d: f64 = *ORBIT_DIST.lock().unwrap();
+    let x: f64 = *ORBIT_FX.lock().unwrap() + d * rt_sin(y) * rt_cos(p);
+    let yy: f64 = *ORBIT_FY.lock().unwrap() + d * rt_sin(p);
+    let z: f64 = *ORBIT_FZ.lock().unwrap() + d * rt_cos(y) * rt_cos(p);
+    unsafe { pc_setLocalPosition(*ORBIT_CAM.lock().unwrap(), x, yy, z); }
+    unsafe { pc_lookAt(*ORBIT_CAM.lock().unwrap(), *ORBIT_FX.lock().unwrap(), *ORBIT_FY.lock().unwrap(), *ORBIT_FZ.lock().unwrap()); }
+    return 0;
+}
+pub fn orbit_tick() -> i32 {
+    let dx: i32 = unsafe { pc_mouse_dx() };
+    let dy: i32 = unsafe { pc_mouse_dy() };
+    let wheel: i32 = unsafe { pc_wheel() };
+    if dx != 0 {
+        *ORBIT_YAW.lock().unwrap() = *ORBIT_YAW.lock().unwrap() - dx as f64 * 0.3;
+    }
+    if dy != 0 {
+        *ORBIT_PITCH.lock().unwrap() = *ORBIT_PITCH.lock().unwrap() + dy as f64 * 0.3;
+        if *ORBIT_PITCH.lock().unwrap() > 89.0 { *ORBIT_PITCH.lock().unwrap() = 89.0; }
+        if *ORBIT_PITCH.lock().unwrap() < 0.0 - 89.0 { *ORBIT_PITCH.lock().unwrap() = 0.0 - 89.0; }
+    }
+    if wheel != 0 {
+        if wheel > 0 {
+            *ORBIT_DIST.lock().unwrap() = *ORBIT_DIST.lock().unwrap() * 1.1;
+        } else {
+            *ORBIT_DIST.lock().unwrap() = *ORBIT_DIST.lock().unwrap() * 0.9;
+        }
+        if *ORBIT_DIST.lock().unwrap() < 0.1 { *ORBIT_DIST.lock().unwrap() = 0.1; }
+    }
+    if dx != 0 { return orbit_apply(); }
+    if dy != 0 { return orbit_apply(); }
+    if wheel != 0 { return orbit_apply(); }
+    return 0;
+}
+
+pub fn rt_sin(x: f64) -> f64 {
+    let mut v: f64 = x;
+    while v > 3.141592653589793 { v = v - 6.283185307179586; }
+    while v < 0.0 - 3.141592653589793 { v = v + 6.283185307179586; }
+    let x2: f64 = v * v;
+    return v * (1.0 - x2 / 6.0 + x2 * x2 / 120.0 - x2 * x2 * x2 / 5040.0 + x2 * x2 * x2 * x2 / 362880.0);
+}
+pub fn rt_cos(x: f64) -> f64 {
+    return rt_sin(x + 1.5707963267948966);
+}
+
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_app_root() };
     unsafe { pc_scene_envAtlas(9, 1.0); }
