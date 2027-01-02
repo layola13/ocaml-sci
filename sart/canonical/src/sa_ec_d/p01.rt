@@ -12511,8 +12511,13 @@ static SA_UNUSED void *sa_cx_rx_split_ptr(uint64_t s, int64_t idx) {
 }
 static uint64_t sa_cx_sig_mask SA_UNUSED;
 static SA_UNUSED void sa_cx_sig_handler(int sig) {
-  if (sig >= 0 && sig < 64)
-    __atomic_fetch_or(&sa_cx_sig_mask, (uint64_t)1 << sig,
+  /* seg41: pending bit is sig-1 (consumer
+     signal_poll closure index sig-1, interp
+     r11 handler same); was 1<<sig, off by
+     one, SIGTERM/SIGINT closures never hit */
+  if (sig >= 1 && sig <= 64)
+    __atomic_fetch_or(&sa_cx_sig_mask,
+                      (uint64_t)1 << (sig - 1),
                       __ATOMIC_SEQ_CST);
 }
 static int sa_cx_sig_installed SA_UNUSED;
