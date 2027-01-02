@@ -222,6 +222,7 @@ export function createThinHost(pc, app) {
       app.assets.load(asset);
       return 0n;
     },
+    pc_aspect_milli: () => BigInt(Math.round(innerWidth / innerHeight * 1000)),
     pc_mouse_dx: () => { const v = input.dx; input.dx = 0; return BigInt(v); },
     pc_mouse_dy: () => { const v = input.dy; input.dy = 0; return BigInt(v); },
     pc_wheel: () => { const v = input.wheel; input.wheel = 0; return BigInt(v); },

@@ -7,6 +7,7 @@ pub static BODY: Mutex<i32> = Mutex::new(0);
 pub static EYE_L: Mutex<i32> = Mutex::new(0);
 pub static EYE_R: Mutex<i32> = Mutex::new(0);
 pub static REFL: Mutex<i32> = Mutex::new(0);
+pub static CAMERA: Mutex<i32> = Mutex::new(0);
 pub static SQUASH: Mutex<f64> = Mutex::new(1.0);
 pub static SQUASH_V: Mutex<f64> = Mutex::new(0.0);
 pub static HOP_T: Mutex<f64> = Mutex::new(0.0);
@@ -98,19 +99,19 @@ pub fn init() -> i32 {
     softbox(root, 2.0, 0.0 - 1.3, 0.0 - 1.5, 1.0, 0.86, 0.72);
     let camera: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_addComponent_camera(camera); }
-    unsafe { pc_set(camera, 30, 34.0); }
-    unsafe { pc_set(camera, 31, 0.1); }
-    unsafe { pc_set(camera, 32, 100.0); }
+    unsafe { pc_set(*CAMERA.lock().unwrap(), 30, 34.0); }
+    unsafe { pc_set(*CAMERA.lock().unwrap(), 31, 0.1); }
+    unsafe { pc_set(*CAMERA.lock().unwrap(), 32, 100.0); }
     unsafe { pc_setLocalPosition(camera, 1.1, 1.5, 5.0); }
     unsafe { pc_addChild(root, camera); }
-    unsafe { pc_lookAt(camera, 0.0, 0.5, 0.0); }
-    unsafe { pc_frame_set(camera, 0, 4.0); }
-    unsafe { pc_frame_set(camera, 9, 5.0); }
-    unsafe { pc_frame_set(camera, 1, 0.03); }
-    unsafe { pc_frame_set(camera, 2, 6.0); }
-    unsafe { pc_frame_set(camera, 7, 0.25); }
-    unsafe { pc_frame_set(camera, 4, 0.5); }
-    unsafe { pc_frame_set(camera, 5, 1.4); }
+    unsafe { pc_lookAt(*CAMERA.lock().unwrap(), 0.0, 0.5, 0.0); }
+    unsafe { pc_frame_set(*CAMERA.lock().unwrap(), 0, 4.0); }
+    unsafe { pc_frame_set(*CAMERA.lock().unwrap(), 9, 5.0); }
+    unsafe { pc_frame_set(*CAMERA.lock().unwrap(), 1, 0.03); }
+    unsafe { pc_frame_set(*CAMERA.lock().unwrap(), 2, 6.0); }
+    unsafe { pc_frame_set(*CAMERA.lock().unwrap(), 7, 0.25); }
+    unsafe { pc_frame_set(*CAMERA.lock().unwrap(), 4, 0.5); }
+    unsafe { pc_frame_set(*CAMERA.lock().unwrap(), 5, 1.4); }
     return 0;
 }
 pub fn softbox(root: i32, x: f64, y: f64, z: f64, r: f64, g: f64, b: f64) -> i32 {
@@ -139,6 +140,9 @@ pub fn softbox(root: i32, x: f64, y: f64, z: f64, r: f64, g: f64, b: f64) -> i32
     return 0;
 }
 pub fn tick(dt_micros: i32) -> i32 {
+    let aspect: f64 = unsafe { pc_aspect_milli() } as f64 / 1000.0;
+    let fit: f64 = 40.0 / aspect;
+    if fit > 34.0 { unsafe { pc_set(*CAMERA.lock().unwrap(), 30, fit); } }
     let mut dt: f64 = dt_micros as f64 * 0.000001;
     if dt > 0.0333333 { dt = 0.0333333; }
     let mut height: f64 = 0.0;
