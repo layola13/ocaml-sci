@@ -328,7 +328,7 @@ export function createThinHost(pc, app) {
     pc_model_material: ([h, nameId]) => {
       const names = ['Glass'];
       const a = get(h).asset; if (!a) return -3n;
-      const m = a.resource.materials.find(x => x.name === names[i32(nameId)]);
+      const found = a.resource.materials.find(x => x.resource.name === names[i32(nameId)]); const m = found && found.resource;
       if (!m) return -3n;
       return put({ mat: m });
     },
