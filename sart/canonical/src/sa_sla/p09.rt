@@ -420,9 +420,15 @@ use std::collections::HashMap;
                         // single-word element by value (a
                         // mid-function stack_alloc spill slot
                         // trips a backend slot miscompile when
-                        // several let slots coexist)
+                        // several let slots coexist); aggregate
+                        // Val reg is a slot base (unit enum tag
+                        // word / 1-word struct), so push the
+                        // word in the slot, not its address
+                        // (next6 Trap all(): Vec<Trap> tag lost)
                         let v2 = self.coerce(nd, v, ety, &et);
-                        let v2 = self.materialize(v2);
+                        let v2 = if is_agg(ety) {
+                            self.load_word(&v2.reg, 0, TY_I64)
+                        } else { self.materialize(v2) };
                         self.emit(&format!(
                             "call @sla_vec_push1({}, {})",
                             hdr, v2.reg));
