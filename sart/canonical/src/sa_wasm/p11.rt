@@ -130,6 +130,12 @@ use std::collections::HashMap;
         whole.push_str(GLUE_HTTP);
         whole.push_str(GLUE_SQLITE);
         whole.push_str(GLUE_TAIL);
+        // fetch-guest refusal must precede saJspiPlan
+        // (TAIL first line), else the JSPI-coupling
+        // EINVAL masks the threaded fetch disclosure.
+        let whole = whole.replace(
+            "  const jspiNames = saJspiPlan(options);\n",
+            "  if (externImports.some((e) =>\n      e.name.startsWith(\"sa_fetch_\"))) {\n    const e = new Error(\"sa-wasm: fetch faces not \"\n      + \"available on the threaded form yet \"\n      + \"(single-form first); guest sa_fetch_* import \"\n      + \"refused, no fake transport\");\n    e.code = \"SA_FETCH_UNAVAILABLE\"; throw e;\n  }\n  const jspiNames = saJspiPlan(options);\n");
         let body = whole.replace(
             "  const imports = {};\n", prelude);
         let body2 = body.replace(
