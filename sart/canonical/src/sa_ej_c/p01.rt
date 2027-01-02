@@ -866,6 +866,20 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
         // used externs + helper closure (src/55), not all
         // ~296KB of shards A-K.
         out.push_str(&ej_select_runtime(m));
+        // port1 (sunny-sart-js): host contract overrides,
+        // last definition wins over shard stubs.
+        // mmap: OCaml emit_js __mmap semantics -- MAP_FIXED
+        // remap zeroes and returns same addr; otherwise bump
+        // through the resizable reserve (GC 2GiB cap +
+        // shadow/marker stacks must not fail at 16MiB).
+        // sa_out_ok: out-slot width precheck skeleton
+        // (emit_js __out_ok); fs-meta pilot wraps slot
+        // arg before delegating, family error 1, no write.
+        out.push_str(
+            "function sa_out_ok(out, len) { const p = typeof out === \"number\" ? out : Number(out & SA_MASK); return p !== 0 && p > 0 && p + len <= sa_mem.length; }\n\
+             sa_x_def([\"mmap\"], (a) => { const len = Number(a[1] & SA_MASK); if (!(len >= 0)) return 0n; const addr = Number(a[0] & SA_MASK); if (addr && (Number(a[3] & 16n) !== 0)) { sa_mem.fill(0, addr, Math.min(addr + len, sa_mem.length)); return BigInt(addr); } return sa_alloc(BigInt(Math.max(1, len))); });\n\
+             for (const [nm, idx] of [[\"sa_std_fs_try_exists\",2],[\"sa_std_fs_len\",2],[\"sa_std_fs_metadata\",2],[\"sa_std_fs_metadata_json\",2],[\"sa_std_fs_canonicalize\",2],[\"sa_std_fs_read_link\",2],[\"sa_std_fs_read_file\",3],[\"sa_std_fs_read_to_string\",3],[\"sa_std_fs_read_file_base64\",3]]) { const prev = SA_X_FNS[nm]; if (prev) SA_X_FNS[nm] = (a) => sa_out_ok(a[idx], 8) ? prev(a) : 1n; }\n\
+             { const prev = SA_X_FNS[\"sa_fs_read_file_view\"]; if (prev) SA_X_FNS[\"sa_fs_read_file_view\"] = (a) => (sa_out_ok(a[3], 8) && sa_out_ok(a[4], 8)) ? prev(a) : 1n; }\n");
     }
     i = 0;
     while i < ctx.fn_idx.len() {
