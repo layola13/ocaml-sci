@@ -1,0 +1,589 @@
+// Transcribed from lib/util.ml (302 lines) -- batch 18A, 2027-01-02.
+// Mapping: int -> i64, char -> u8 byte, string -> &str/String,
+// 'a list -> Vec<T> (by value), closures FnMut + Drop (duck_db
+// precedent).  OCaml argument order preserved.
+// Byte-string debt: OCaml strings are byte strings and every scan
+// below is byte-indexed (as_bytes()); substrings go through
+// String::from_utf8_lossy, so a slice cutting a multi-byte UTF-8
+// sequence (or non-UTF-8 input bytes, already lossy at the read
+// boundary) yields U+FFFD where OCaml would keep the raw bytes.
+// For the ASCII-shaped SA/SLA text this pipeline handles the
+// results are byte-identical.  Out-of-range indices panic loudly,
+// mirroring OCaml Invalid_argument from String.sub / s.[i].
+
+// Small string/list helpers shared by the pipeline stages.
+
+// Tail-recursive list traversals for whole-file-scale lists.
+// OCaml 4.14 Stdlib List.map/mapi/filter/filter_map/concat_map/map2
+// and (@) recurse once per element, so a ~180k-line .sa overflows
+// the default 8MiB stack in the flattener (komodo report 60702).
+// These preserve element order and left-to-right evaluation.
+// (Rattle Vec iteration is already iterative; same order kept.)
+pub fn map<T: Drop, U: Drop, F: FnMut(T) -> U + Drop>(mut f: F, xs: Vec<T>) -> Vec<U> {
+    let mut out = Vec::with_capacity(xs.len());
+    for x in xs {
+        out.push(f(x));
+    }
+    out
+}
+
+pub fn mapi<T: Drop, U: Drop, F: FnMut(i64, T) -> U + Drop>(
+    mut f: F,
+    xs: Vec<T>,
+) -> Vec<U> {
+    let mut out = Vec::with_capacity(xs.len());
+    let mut i: i64 = 0;
+    for x in xs {
+        out.push(f(i, x));
+        i += 1;
+    }
+    out
+}
+
+// OCaml filter p xs: p sees each element, kept elements are the
+// originals -- predicate takes &T so T needs no Clone bound.
+pub fn filter<T: Drop, F: FnMut(&T) -> bool + Drop>(mut p: F, xs: Vec<T>) -> Vec<T> {
+    let mut out = Vec::new();
+    for x in xs {
+        if p(&x) {
+            out.push(x);
+        }
+    }
+    out
+}
+
+pub fn filter_map<T: Drop, U: Drop, F: FnMut(T) -> Option<U> + Drop>(
+    mut f: F,
+    xs: Vec<T>,
+) -> Vec<U> {
+    let mut out = Vec::new();
+    for x in xs {
+        if let Some(y) = f(x) {
+            out.push(y);
+        }
+    }
+    out
+}
+
+pub fn concat_map<T: Drop, U: Drop, F: FnMut(T) -> Vec<U> + Drop>(
+    mut f: F,
+    xs: Vec<T>,
+) -> Vec<U> {
+    let mut out = Vec::new();
+    for x in xs {
+        out.extend(f(x));
+    }
+    out
+}
+
+// OCaml raises Invalid_argument "Util.map2" on length mismatch.
+pub fn map2<T: Drop, U: Drop, V: Drop, F: FnMut(T, U) -> V + Drop>(
+    mut f: F,
+    xs: Vec<T>,
+    ys: Vec<U>,
+) -> Vec<V> {
+    if xs.len() != ys.len() {
+        panic!("Invalid_argument: Util.map2");
+    }
+    let mut out = Vec::with_capacity(xs.len());
+    let mut ys = ys.into_iter();
+    for x in xs {
+        match ys.next() {
+            Some(y) => out.push(f(x, y)),
+            None => panic!("Invalid_argument: Util.map2"),
+        }
+    }
+    out
+}
+
+pub fn append<T: Drop>(xs: Vec<T>, ys: Vec<T>) -> Vec<T> {
+    let mut out = xs;
+    out.extend(ys);
+    out
+}
+
+pub fn concat<T: Drop>(xss: Vec<Vec<T>>) -> Vec<T> {
+    concat_map(|xs| xs, xss)
+}
+
+pub fn drop<T: Drop>(n: i64, xs: Vec<T>) -> Vec<T> {
+    if n <= 0 {
+        return xs;
+    }
+    let mut out = Vec::new();
+    let mut i: i64 = 0;
+    for x in xs {
+        if i >= n {
+            out.push(x);
+        }
+        i += 1;
+    }
+    out
+}
+
+pub fn take<T: Drop>(n: i64, xs: Vec<T>) -> Vec<T> {
+    let mut out = Vec::new();
+    if n <= 0 {
+        return out;
+    }
+    let mut i: i64 = 0;
+    for x in xs {
+        if i >= n {
+            break;
+        }
+        out.push(x);
+        i += 1;
+    }
+    out
+}
+
+// Byte substring s[a..b), OCaml String.sub s a (b - a) shape.
+fn sub(s: &str, a: i64, b: i64) -> String {
+    let bytes = s.as_bytes();
+    String::from_utf8_lossy(&bytes[a as usize..b as usize]).into_owned()
+}
+
+// Allocation-free prefix/suffix tests: these run per source line in
+// the flattener and per emitted symbol in the ASM backend, so the
+// old String.sub comparison allocated on every call.
+pub fn starts_with(s: &str, prefix: &str) -> bool {
+    let (s, prefix) = (s.as_bytes(), prefix.as_bytes());
+    if s.len() < prefix.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < prefix.len() {
+        if s[i] != prefix[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn ends_with(s: &str, suffix: &str) -> bool {
+    let (s, suffix) = (s.as_bytes(), suffix.as_bytes());
+    if s.len() < suffix.len() {
+        return false;
+    }
+    let off = s.len() - suffix.len();
+    let mut i = 0;
+    while i < suffix.len() {
+        if s[off + i] != suffix[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn split_on_char(sep: u8, s: &str) -> Vec<String> {
+    let bytes = s.as_bytes();
+    let n = bytes.len() as i64;
+    let mut parts: Vec<String> = Vec::new();
+    let mut start: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n {
+        if bytes[i as usize] == sep {
+            parts.push(sub(s, start, i));
+            start = i + 1;
+        }
+        i += 1;
+    }
+    parts.push(sub(s, start, n));
+    parts
+}
+
+// Split on runs of space/tab/CR, dropping empty fields.
+pub fn split_ws(s: &str) -> Vec<String> {
+    let bytes = s.as_bytes();
+    let n = bytes.len() as i64;
+    let mut parts: Vec<String> = Vec::new();
+    let mut start: i64 = -1;
+    let mut i: i64 = 0;
+    while i < n {
+        let c = bytes[i as usize];
+        if c == b' ' || c == b'\t' || c == b'\r' {
+            if start >= 0 {
+                parts.push(sub(s, start, i));
+                start = -1;
+            }
+        } else if start < 0 {
+            start = i;
+        }
+        i += 1;
+    }
+    if start >= 0 {
+        parts.push(sub(s, start, n));
+    }
+    parts
+}
+
+// First whitespace-delimited word, or "" if none.  Avoids splitting
+// the whole line when only the head token is inspected.
+pub fn first_word(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let n = bytes.len() as i64;
+    let mut i: i64 = 0;
+    while i < n
+        && (bytes[i as usize] == b' '
+            || bytes[i as usize] == b'\t'
+            || bytes[i as usize] == b'\r')
+    {
+        i += 1;
+    }
+    let start = i;
+    while i < n
+        && bytes[i as usize] != b' '
+        && bytes[i as usize] != b'\t'
+        && bytes[i as usize] != b'\r'
+    {
+        i += 1;
+    }
+    if i == start {
+        String::new()
+    } else {
+        sub(s, start, i)
+    }
+}
+
+pub fn contains(s: &str, sub_: &str) -> bool {
+    let (s, sub_) = (s.as_bytes(), sub_.as_bytes());
+    let (n, m) = (s.len(), sub_.len());
+    if m == 0 {
+        return true;
+    }
+    let mut i = 0;
+    while i + m <= n {
+        let mut j = 0;
+        while j < m && s[i + j] == sub_[j] {
+            j += 1;
+        }
+        if j >= m {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+// Split [s] at the first occurrence of [sep] (a single char that is
+// not inside double quotes); returns (before, Some after) or
+// (s, None).  NOTE: OCaml shape is (String, Option<String>), not
+// Option<(String, String)> -- transcribed as OCaml.
+pub fn split_once_outside_quotes(s: &str, sep: u8) -> (String, Option<String>) {
+    let bytes = s.as_bytes();
+    let n = bytes.len() as i64;
+    let mut i: i64 = 0;
+    let mut in_q = false;
+    let mut esc = false;
+    while i < n {
+        let c = bytes[i as usize];
+        if esc {
+            esc = false;
+        } else if c == b'\\' && in_q {
+            esc = true;
+        } else if c == b'"' {
+            in_q = !in_q;
+        } else if c == sep && !in_q {
+            return (sub(s, 0, i), Some(sub(s, i + 1, n)));
+        }
+        i += 1;
+    }
+    (s.to_string(), None)
+}
+
+// Split on [sep] at paren depth 0 and outside quotes (for call args
+// and parameter lists; nominal types contain parens).
+pub fn split_top_level(s: &str, sep: u8) -> Vec<String> {
+    let bytes = s.as_bytes();
+    let n = bytes.len() as i64;
+    let mut parts: Vec<String> = Vec::new();
+    let mut depth: i64 = 0;
+    let mut in_q = false;
+    let mut esc = false;
+    let mut start: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n {
+        let c = bytes[i as usize];
+        if esc {
+            esc = false;
+        } else if c == b'\\' && in_q {
+            esc = true;
+        } else if c == b'"' {
+            in_q = !in_q;
+        } else if !in_q {
+            if c == b'(' {
+                depth += 1;
+            } else if c == b')' {
+                depth -= 1;
+            } else if c == sep && depth == 0 {
+                parts.push(sub(s, start, i));
+                start = i + 1;
+            }
+        }
+        i += 1;
+    }
+    parts.push(sub(s, start, n));
+    parts
+}
+
+// String.trim whitespace set: space, tab, LF, CR, form feed.
+fn is_ws(c: u8) -> bool {
+    c == b' ' || c == b'\t' || c == b'\n' || c == b'\r' || c == 0x0c
+}
+
+// split_top_level with each segment trimmed in the same pass.
+// State machine identical to split_top_level (negative depth,
+// quote/escape handling, final segment always emitted); only
+// segment edges are trimmed, quoted interiors untouched.
+pub fn split_top_level_trimmed(s: &str, sep: u8) -> Vec<String> {
+    let bytes = s.as_bytes();
+    let n = bytes.len() as i64;
+    let mut parts: Vec<String> = Vec::new();
+    let mut depth: i64 = 0;
+    let mut in_q = false;
+    let mut esc = false;
+    let mut start: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n {
+        let c = bytes[i as usize];
+        if esc {
+            esc = false;
+        } else if c == b'\\' && in_q {
+            esc = true;
+        } else if c == b'"' {
+            in_q = !in_q;
+        } else if !in_q {
+            if c == b'(' {
+                depth += 1;
+            } else if c == b')' {
+                depth -= 1;
+            } else if c == sep && depth == 0 {
+                parts.push(sub_trimmed(s, start, i));
+                start = i + 1;
+            }
+        }
+        i += 1;
+    }
+    parts.push(sub_trimmed(s, start, n));
+    parts
+}
+
+// Trimmed substring of s[a..b) with one copy.  Whitespace set
+// matches String.trim.
+pub fn sub_trimmed(s: &str, a: i64, b: i64) -> String {
+    let bytes = s.as_bytes();
+    let (mut a, mut b) = (a, b);
+    while a < b && is_ws(bytes[a as usize]) {
+        a += 1;
+    }
+    while b > a && is_ws(bytes[(b - 1) as usize]) {
+        b -= 1;
+    }
+    sub(s, a, b)
+}
+
+// Quote-aware comment cut: first // outside a string literal.
+// [#def] values and string literals may contain //.
+// Returns the cut index (line length when there is no comment).
+fn strip_cut(line: &str) -> i64 {
+    let bytes = line.as_bytes();
+    let n = bytes.len() as i64;
+    let mut i: i64 = 0;
+    let mut in_q = false;
+    let mut esc = false;
+    while i < n {
+        let c = bytes[i as usize];
+        if esc {
+            esc = false;
+        } else if c == b'\\' && in_q {
+            esc = true;
+        } else if c == b'"' {
+            in_q = !in_q;
+        } else if !in_q && c == b'/' && i + 1 < n && bytes[(i + 1) as usize] == b'/' {
+            return i;
+        }
+        i += 1;
+    }
+    n
+}
+
+pub fn strip_comment(line: &str) -> String {
+    let n = line.len() as i64;
+    let cut = strip_cut(line);
+    if cut == n {
+        line.to_string()
+    } else {
+        sub(line, 0, cut)
+    }
+}
+
+// Bounds form: (a, b) such that strip_comment_trim line is
+// String.sub line a (b - a), without copying.  Hot classify
+// path parses in place over [a, b).  OCaml first probes with
+// String.index_from_opt (C-speed scan) and falls back to the
+// quote-aware scan; the result is identical either way, so only
+// the exact scan is transcribed.
+pub fn strip_comment_trim_bounds(line: &str) -> (i64, i64) {
+    let bytes = line.as_bytes();
+    let cut = strip_cut(line);
+    let mut a: i64 = 0;
+    while a < cut && is_ws(bytes[a as usize]) {
+        a += 1;
+    }
+    let mut b = cut;
+    while b > a && is_ws(bytes[(b - 1) as usize]) {
+        b -= 1;
+    }
+    (a, b)
+}
+
+pub fn strip_comment_trim(line: &str) -> String {
+    let (a, b) = strip_comment_trim_bounds(line);
+    sub(line, a, b)
+}
+
+// OCaml: let trim = String.trim (whitespace set above; Rust
+// str::trim is Unicode-aware and would differ, so byte-trim here).
+pub fn trim(s: &str) -> String {
+    sub_trimmed(s, 0, s.len() as i64)
+}
+
+// String.trim allocates a fresh copy even when nothing is
+// trimmed; hot parse paths pass already-trimmed tokens.  (The
+// no-copy fast path cannot alias through String; result equal.)
+pub fn trim_fast(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let n = bytes.len();
+    if n == 0 || (!is_ws(bytes[0]) && !is_ws(bytes[n - 1])) {
+        s.to_string()
+    } else {
+        trim(s)
+    }
+}
+
+pub fn is_ident_start(c: u8) -> bool {
+    (c >= b'A' && c <= b'Z') || (c >= b'a' && c <= b'z') || c == b'_'
+}
+
+pub fn is_ident_char(c: u8) -> bool {
+    is_ident_start(c) || (c >= b'0' && c <= b'9')
+}
+
+pub fn is_ident(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || !is_ident_start(bytes[0]) {
+        return false;
+    }
+    let mut i = 1;
+    while i < bytes.len() {
+        if !is_ident_char(bytes[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// is_ident over s[a..b) without copying the slice.
+pub fn is_ident_range(s: &str, a: i64, b: i64) -> bool {
+    let bytes = s.as_bytes();
+    if b <= a || !is_ident_start(bytes[a as usize]) {
+        return false;
+    }
+    let mut i = a + 1;
+    while i < b {
+        if !is_ident_char(bytes[i as usize]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// issue7 #20: cap whole-file reads of compiler inputs so a huge .sa
+// (or include/.sab) cannot OOM the compiler before any other budget
+// applies.  Default 64 MiB (largest corpus .sa is ~1.7 MB);
+// SA_MAX_SOURCE_BYTES overrides with a positive byte count.
+pub fn max_source_bytes() -> i64 {
+    match std::env::var("SA_MAX_SOURCE_BYTES") {
+        Ok(s) => match parse_ocaml_int(&trim(&s)) {
+            Some(n) if n > 0 => n,
+            _ => 64 * 1024 * 1024,
+        },
+        Err(_) => 64 * 1024 * 1024,
+    }
+}
+
+// OCaml int_of_string_opt: optional sign, 0x/0o/0b prefixes and
+// underscores between digits are accepted.  (Debt: OCaml also
+// rejects a leading/trailing/double underscore; this accepts and
+// strips them -- only reachable via the env override above.)
+fn parse_ocaml_int(s: &str) -> Option<i64> {
+    let mut t = String::new();
+    for c in s.chars() {
+        if c != '_' {
+            t.push(c);
+        }
+    }
+    let (sign, digits) = if let Some(rest) = t.strip_prefix('-') {
+        (-1i64, rest)
+    } else if let Some(rest) = t.strip_prefix('+') {
+        (1i64, rest)
+    } else {
+        (1i64, t.as_str())
+    };
+    let (radix, digits) = if let Some(rest) = digits.strip_prefix("0x") {
+        (16, rest)
+    } else if let Some(rest) = digits.strip_prefix("0o") {
+        (8, rest)
+    } else if let Some(rest) = digits.strip_prefix("0b") {
+        (2, rest)
+    } else {
+        (10, digits)
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    match i64::from_str_radix(digits, radix) {
+        Ok(n) => Some(sign * n),
+        Err(_) => None,
+    }
+}
+
+// OCaml: read_channel_capped ic path -- length from the channel,
+// Sys_error when over the cap, else really_input_string.
+// Rattle shape (batch-18 contract): read the file at path
+// directly; over-cap and read errors panic loudly with the OCaml
+// Sys_error message text (no catchable channel under --unproved).
+// Non-UTF-8 file bytes are lossy-converted (byte-string debt).
+pub fn read_channel_capped(path: &str) -> String {
+    let cap = max_source_bytes();
+    match std::fs::metadata(path) {
+        Ok(md) => {
+            let len = md.len() as i64;
+            if len > cap {
+                panic!(
+                    "Sys_error: '{}' is {} bytes, over the {}-byte source cap (SA_MAX_SOURCE_BYTES)",
+                    path, len, cap
+                );
+            }
+        }
+        Err(e) => panic!("Sys_error: {}: {}", path, e),
+    }
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            if bytes.len() as i64 > cap {
+                panic!(
+                    "Sys_error: '{}' is {} bytes, over the {}-byte source cap (SA_MAX_SOURCE_BYTES)",
+                    path,
+                    bytes.len(),
+                    cap
+                );
+            }
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+        Err(e) => panic!("Sys_error: {}: {}", path, e),
+    }
+}

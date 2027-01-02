@@ -16,6 +16,12 @@
 
 pub mod sa_types;
 pub mod syntax;
+pub mod util;
+pub mod trap;
+pub mod capability;
+pub mod cap_contract;
+pub mod flattener;
+pub mod referee;
 pub mod compile;
 pub mod compiler_version;
 pub mod duck_db;

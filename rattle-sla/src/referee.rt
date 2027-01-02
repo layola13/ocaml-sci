@@ -1,0 +1,4126 @@
+// Transcribed from lib/referee.ml (2162 lines) -- batch 18C,
+// 2027-01-02.  Linear-scan ownership verification with the O(1)
+// capability bitmask (sci capability + referee/table semantics).
+//
+// Strategy (OCaml header): each function's instruction stream is
+// split into basic blocks at labels; a forward dataflow pass
+// propagates register-mask states from the entry block.  Join
+// points merge predecessor states (join_states_go for the exact
+// compatibility rules).  Blocks unreachable from the entry are
+// skipped, matching sci.  Borrow mutability is inferred the sci
+// way: [&r] creates a shared view; a store through the view
+// upgrades it (and the parent) to Locked_Mut.  [&mut r] creates
+// the exclusive view immediately.  Registers are interned to
+// integer ids per function.
+//
+// Mapping: int/int64=i64, string=String, list/array=Vec,
+// IntMap=BTreeMap<i64, Row> and IntSet=BTreeSet<i64> (OCaml Map/Set
+// are ordered; leak/early-leak name order and the first phi
+// conflict depend on ascending-id iteration, so order is kept),
+// Hashtbl=HashMap, mutable record state=Rc<RefCell<StateInner>>,
+// ref globals=Mutex statics (compile.rt precedent).  Side tables
+// (locks/atomics/children/taken) keep the OCaml copy-on-write
+// sharing: clone_state shares the Rc tables and marks both states
+// shared; ensure_owned copies all four on first mutation.  Rows
+// are copied on clone (OCaml shares the persistent IntMap; rows
+// are immutable records replaced wholesale, so this is a perf
+// difference only, not a semantic one).
+// Optional/labelled OCaml arguments are positional; bind's many
+// optional flags travel in BindOpts (defaults = OCaml defaults).
+//
+// Dependencies (batch-18 contract): crate::capability masks +
+// mask_name, crate::trap::{TrapKind, Report, make, raise_report}
+// (make positional in OCaml labelled order: trap, message, file,
+// line, source_line, register, registers, func, is_ffi_wrapper,
+// expected_mask, actual_mask, hint, upstream_file, upstream_line,
+// upstream_col), crate::util::starts_with, crate::syntax::*,
+// crate::sa_types::*.  Util.map is spelled as a local loop at its
+// three sites (order-preserving, same semantics) because the
+// generic helper's exact signature is not in the contract.
+// verify also calls crate::cap_contract::check exactly where
+// OCaml does (referee.ml:2116, lib/cap_contract.ml): that module
+// is a separate transcription and must land for integration;
+// dropping the call would fake success on cap-contract
+// violations, so it is kept loud.
+//
+// SA_PROFILE: read once per verify into prof_cached (OCaml
+// referee.ml:39-40, 2112-2113), not per clone/join/block;
+// toggling between verify calls still takes effect.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
+use std::sync::Mutex;
+
+use crate::capability;
+use crate::sa_types::*;
+use crate::sa_types::PrimType::*;
+use crate::sa_types::cap::*;
+use crate::syntax::*;
+use crate::syntax::body::*;
+use crate::syntax::value::*;
+use crate::trap::TrapKind;
+use crate::util;
+
+// ---- profile / statistics globals (referee.ml:39-61) ----
+// SA_PROFILE read once per verify, not per clone/join/block:
+// getenv in those hot paths cost a libc env scan each.
+static PROF_CACHED: Mutex<bool> = Mutex::new(false);
+static TM_CLONE: Mutex<f64> = Mutex::new(0.0);
+static TM_JOIN: Mutex<f64> = Mutex::new(0.0);
+static TM_PROCESS: Mutex<f64> = Mutex::new(0.0);
+static STAT_CLONES: Mutex<i64> = Mutex::new(0);
+static STAT_JOINS: Mutex<i64> = Mutex::new(0);
+static STAT_BLOCKS: Mutex<i64> = Mutex::new(0);
+// Join cost counters (SA_PROFILE): gate for any future join
+// pruning work.  Recon 2026-12-18: at true-chunk scale join is
+// not the bottleneck; only revisit if merge_rows/joins and join
+// time say otherwise on real units.
+static STAT_JOIN_FAST: Mutex<i64> = Mutex::new(0);
+static STAT_JOIN_MERGE_ROWS: Mutex<i64> = Mutex::new(0);
+static STAT_JOIN_CHANGED: Mutex<i64> = Mutex::new(0);
+// rows that triggered mask_changed during join (not strictly
+// merged-mask <> a-side: the locked<-active branch keeps the
+// a-side row yet must re-enqueue to merge side tables, so it
+// counts; flags-only / mb=0 / ephemeral-flag rows do not)
+static STAT_JOIN_DIFF_ROWS: Mutex<i64> = Mutex::new(0);
+
+fn prof_on() -> bool {
+    *PROF_CACHED.lock()
+}
+
+fn stat_incr(cell: &Mutex<i64>) {
+    let mut g = cell.lock();
+    *g += 1;
+}
+
+fn stat_add_time(cell: &Mutex<f64>, dt: f64) {
+    let mut g = cell.lock();
+    *g += dt;
+}
+
+fn unix_gettimeofday() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+// flag bits (referee.ml:64-69)
+const f_ephemeral: i64 = 1;
+const f_stack: i64 = 2;
+const f_view_mut: i64 = 4;
+const f_alloc_root: i64 = 8;
+const f_moved: i64 = 16;
+const f_arena: i64 = 32;
+
+// origin kinds (referee.ml:72-75)
+const o_none: i64 = 0;
+const o_reg: i64 = 1;
+const o_const: i64 = 2;
+const o_param: i64 = 3;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Row {
+    mask: i64,
+    flags: i64,
+    okind: i64,
+    oid: i64,
+    iparent: i64,
+    fty: i64,
+}
+
+fn zero_row() -> Row {
+    Row { mask: 0, flags: 0, okind: o_none, oid: 0, iparent: -1, fty: -1 }
+}
+
+#[derive(Drop)]
+struct StateInner {
+    rows: BTreeMap<i64, Row>,
+    // ids whose row may carry f_alloc_root: a superset maintained
+    // by bind (exact there) and unioned at joins, so
+    // early_leak_check walks only alloc roots instead of every row
+    // on each '?'.  Candidates are re-filtered against the row
+    // flag/mask, so a superset is sound; missing a flagged id
+    // would not be.
+    roots: BTreeSet<i64>,
+    // side tables are copy-on-write: clone shares them and sets
+    // [shared] on both states; the first mutation through
+    // [ensure_owned] copies all four.  Most blocks never touch
+    // locks/atomics/children/taken.
+    shared: bool,
+    locks: Rc<RefCell<HashMap<i64, i64>>>,
+    atomics: Rc<RefCell<HashMap<(i64, i64), AtomicOrdering>>>,
+    children: Rc<RefCell<HashMap<i64, Vec<i64>>>>,
+    // slots emptied by take: (canonical base id, offset).  A second
+    // take/load of a taken slot aliases the moved-out value
+    // (double-free); store/atomic_store refill clears it.  Joins
+    // take the union: taken on any predecessor path is taken after.
+    taken: Rc<RefCell<HashMap<(i64, i64), ()>>>,
+}
+
+type State = Rc<RefCell<StateInner>>;
+
+fn new_state() -> State {
+    Rc::new(RefCell::new(StateInner {
+        rows: BTreeMap::new(),
+        roots: BTreeSet::new(),
+        shared: false,
+        locks: Rc::new(RefCell::new(HashMap::new())),
+        atomics: Rc::new(RefCell::new(HashMap::new())),
+        children: Rc::new(RefCell::new(HashMap::new())),
+        taken: Rc::new(RefCell::new(HashMap::new())),
+    }))
+}
+
+fn ensure_owned(st: &State) {
+    let (locks, atomics, children, taken) = {
+        let g = st.borrow();
+        if !g.shared {
+            return;
+        }
+        (
+            Rc::new(RefCell::new(g.locks.borrow().clone())),
+            Rc::new(RefCell::new(g.atomics.borrow().clone())),
+            Rc::new(RefCell::new(g.children.borrow().clone())),
+            Rc::new(RefCell::new(g.taken.borrow().clone())),
+        )
+    };
+    let mut g = st.borrow_mut();
+    g.locks = locks;
+    g.atomics = atomics;
+    g.children = children;
+    g.taken = taken;
+    g.shared = false;
+}
+
+fn clone_state_go(st: &State) -> State {
+    let (rows, roots, locks, atomics, children, taken) = {
+        let g = st.borrow();
+        (
+            g.rows.clone(),
+            g.roots.clone(),
+            g.locks.clone(),
+            g.atomics.clone(),
+            g.children.clone(),
+            g.taken.clone(),
+        )
+    };
+    st.borrow_mut().shared = true;
+    Rc::new(RefCell::new(StateInner {
+        rows,
+        roots,
+        shared: true,
+        locks,
+        atomics,
+        children,
+        taken,
+    }))
+}
+
+fn clone_state(st: &State) -> State {
+    stat_incr(&STAT_CLONES);
+    if prof_on() {
+        let t_ = unix_gettimeofday();
+        let r = clone_state_go(st);
+        stat_add_time(&TM_CLONE, unix_gettimeofday() - t_);
+        r
+    } else {
+        clone_state_go(st)
+    }
+}
+
+fn row_opt(st: &State, id: i64) -> Option<Row> {
+    st.borrow().rows.get(&id).copied()
+}
+
+fn row_of(st: &State, id: i64) -> Row {
+    match row_opt(st, id) {
+        Some(r) => r,
+        None => {
+            let r = zero_row();
+            st.borrow_mut().rows.insert(id, r);
+            r
+        }
+    }
+}
+
+fn set_mask(st: &State, id: i64, v: i64) {
+    let r = match row_opt(st, id) {
+        Some(r) => Row { mask: v, ..r },
+        None => Row { mask: v, ..zero_row() },
+    };
+    st.borrow_mut().rows.insert(id, r);
+}
+
+fn mask_of(st: &State, id: i64) -> i64 {
+    match row_opt(st, id) {
+        Some(r) => r.mask,
+        None => 0,
+    }
+}
+
+fn flags_of(st: &State, id: i64) -> i64 {
+    match row_opt(st, id) {
+        Some(r) => r.flags,
+        None => 0,
+    }
+}
+
+fn okind_of(st: &State, id: i64) -> i64 {
+    match row_opt(st, id) {
+        Some(r) => r.okind,
+        None => o_none,
+    }
+}
+
+fn oid_of(st: &State, id: i64) -> i64 {
+    match row_opt(st, id) {
+        Some(r) => r.oid,
+        None => 0,
+    }
+}
+
+fn iparent_of(st: &State, id: i64) -> i64 {
+    match row_opt(st, id) {
+        Some(r) => r.iparent,
+        None => -1,
+    }
+}
+
+fn fty_of(st: &State, id: i64) -> i64 {
+    match row_opt(st, id) {
+        Some(r) => r.fty,
+        None => -1,
+    }
+}
+
+fn has_flag(st: &State, id: i64, bit: i64) -> bool {
+    flags_of(st, id) & bit != 0
+}
+
+fn set_flag(st: &State, id: i64, bit: i64) {
+    let r = match row_opt(st, id) {
+        Some(r) => Row { flags: r.flags | bit, ..r },
+        None => Row { flags: bit, ..zero_row() },
+    };
+    st.borrow_mut().rows.insert(id, r);
+}
+
+fn clear_flag(st: &State, id: i64, bit: i64) {
+    if let Some(r) = row_opt(st, id) {
+        st.borrow_mut()
+            .rows
+            .insert(id, Row { flags: r.flags & !bit, ..r });
+    }
+}
+
+// Row-direct access: row_or_zero reads once; update_row folds a
+// read-modify-write into one find + one insert.  Semantics match
+// the accessor pairs exactly, including creating a zero row where
+// set_mask/set_flag would have.
+fn row_or_zero(st: &State, id: i64) -> Row {
+    match row_opt(st, id) {
+        Some(r) => r,
+        None => zero_row(),
+    }
+}
+
+fn update_row<F: Fn(Row) -> Row + Drop>(st: &State, id: i64, f: F) {
+    let r = row_or_zero(st, id);
+    st.borrow_mut().rows.insert(id, f(r));
+}
+
+fn set_mask_flag(st: &State, id: i64, v: i64, bit: i64) {
+    update_row(st, id, |r| Row { mask: v, flags: r.flags | bit, ..r });
+}
+
+fn set_mask_clear_flag(st: &State, id: i64, v: i64, bit: i64) {
+    update_row(st, id, |r| Row { mask: v, flags: r.flags & !bit, ..r });
+}
+
+fn insert_row(st: &State, id: i64, r: Row) {
+    st.borrow_mut().rows.insert(id, r);
+}
+
+// ---- per-function context (referee.ml:225-239) ----
+#[derive(Drop)]
+struct Fctx<'a> {
+    module_: &'a Module,
+    sig_: &'a FuncSig,
+    lo: i64,
+    hi: i64,
+    reg_names: Vec<String>,
+    reg_id: HashMap<String, i64>,
+    const_index: Rc<HashMap<String, i64>>,
+    released_anywhere: Vec<bool>,
+    loop_locals: Vec<bool>,
+    // per-instruction callee resolved by precheck_calls, indexed
+    // by absolute instruction index; None for non-Call and for
+    // declared sys_* calls (rechecked in do_call per visit)
+    callees: Rc<Vec<Option<(FuncSig, i64)>>>,
+}
+
+fn fail(
+    fctx: &Fctx,
+    inst: &instruction,
+    t: TrapKind,
+    msg: String,
+    reg: Option<String>,
+    hint: Option<String>,
+    expected: Option<i64>,
+    actual: Option<i64>,
+) -> ! {
+    let (up_file, up_line, up_col) = match &inst.upstream {
+        Some(u) => (Some(u.ufile.clone()), u.uline, u.ucol),
+        None => (None, 0, 0),
+    };
+    crate::trap::raise_report(crate::trap::make(
+        t,
+        msg,
+        Some(inst.origin_file.clone()),
+        inst.expanded_line,
+        inst.source_line,
+        reg,
+        Vec::new(),
+        Some(write_header(fctx.sig_)),
+        Some(is_ffi_wrapper(fctx.sig_)),
+        expected,
+        actual,
+        hint,
+        up_file,
+        up_line,
+        up_col,
+    ))
+}
+
+fn rid(fctx: &Fctx, inst: &instruction, name: &str) -> i64 {
+    match fctx.reg_id.get(name) {
+        Some(id) => *id,
+        None => fail(
+            fctx,
+            inst,
+            TrapKind::Unknown_register,
+            format!("unknown register '{}'", name),
+            Some(name.to_string()),
+            None,
+            None,
+            None,
+        ),
+    }
+}
+
+fn is_const_name(fctx: &Fctx, name: &str) -> bool {
+    fctx.const_index.contains_key(name) && !fctx.reg_id.contains_key(name)
+}
+
+fn is_consumed_mask(m: i64) -> bool {
+    m == capability::mask_consumed
+}
+
+fn is_live_mask(m: i64) -> bool {
+    m != 0 && !is_consumed_mask(m) && m != capability::mask_untracked
+}
+
+fn canon_base_id(st: &State, bid: i64) -> i64 {
+    let r = row_or_zero(st, bid);
+    if r.okind == o_reg {
+        r.oid
+    } else {
+        bid
+    }
+}
+
+// same, reusing a row the caller already read for [bid]
+fn canon_of_row(bid: i64, r: Row) -> i64 {
+    if r.okind == o_reg {
+        r.oid
+    } else {
+        bid
+    }
+}
+
+fn taken_clear_base(st: &State, id: i64) {
+    let taken = st.borrow().taken.clone();
+    if taken.borrow().len() > 0 {
+        let mut dead: Vec<(i64, i64)> = Vec::new();
+        for k in taken.borrow().keys() {
+            if k.0 == id {
+                dead.push(*k);
+            }
+        }
+        if !dead.is_empty() {
+            ensure_owned(st);
+            let taken2 = st.borrow().taken.clone();
+            let mut g = taken2.borrow_mut();
+            for k in dead {
+                g.remove(&k);
+            }
+        }
+    }
+}
+
+// bind's optional arguments (referee.ml:290-294), defaults as in
+// OCaml: okind=o_none, oid=0, stack/mut/ephemeral/alloc_root/
+// moved_in/replace_alloc/arena=false, iparent=-1, fallible_ty=None.
+#[derive(Clone, Copy)]
+struct BindOpts {
+    okind: i64,
+    oid: i64,
+    stack: bool,
+    mut_: bool,
+    iparent: i64,
+    ephemeral: bool,
+    fallible_ty: Option<PrimType>,
+    alloc_root: bool,
+    moved_in: bool,
+    replace_alloc: bool,
+    arena: bool,
+}
+
+fn bind_opts() -> BindOpts {
+    BindOpts {
+        okind: o_none,
+        oid: 0,
+        stack: false,
+        mut_: false,
+        iparent: -1,
+        ephemeral: false,
+        fallible_ty: None,
+        alloc_root: false,
+        moved_in: false,
+        replace_alloc: false,
+        arena: false,
+    }
+}
+
+fn bind(
+    st: &State,
+    fctx: &Fctx,
+    inst: &instruction,
+    id: i64,
+    mask: i64,
+    o: BindOpts,
+) -> i64 {
+    let prev = row_or_zero(st, id);
+    taken_clear_base(st, id);
+    if is_live_mask(prev.mask)
+        && prev.flags & f_ephemeral == 0
+        && !fctx.loop_locals[id as usize]
+        && !(o.replace_alloc && prev.flags & f_alloc_root != 0)
+    {
+        fail(
+            fctx,
+            inst,
+            TrapKind::Register_redefinition,
+            format!("register '{}' is still live", fctx.reg_names[id as usize]),
+            Some(fctx.reg_names[id as usize].clone()),
+            Some(
+                "release (!r) or move (^r) it first, or use a fresh name"
+                    .to_string(),
+            ),
+            None,
+            None,
+        );
+    }
+    let flags = (if o.ephemeral { f_ephemeral } else { 0 })
+        | (if o.stack { f_stack } else { 0 })
+        | (if o.mut_ { f_view_mut } else { 0 })
+        | (if o.alloc_root { f_alloc_root } else { 0 })
+        | (if o.moved_in { f_moved } else { 0 })
+        | (if o.arena { f_arena } else { 0 });
+    insert_row(
+        st,
+        id,
+        Row {
+            mask,
+            flags,
+            okind: o.okind,
+            oid: o.oid,
+            iparent: o.iparent,
+            fty: match o.fallible_ty {
+                Some(t) => prim_type_tag(t),
+                None => -1,
+            },
+        },
+    );
+    // early_leak_check exempts registers released anywhere in the
+    // function, so they never need to enter the candidate set
+    {
+        let mut g = st.borrow_mut();
+        if o.alloc_root && !fctx.released_anywhere[id as usize] {
+            g.roots.insert(id);
+        } else {
+            g.roots.remove(&id);
+        }
+    }
+    if o.iparent >= 0 {
+        let children = st.borrow().children.clone();
+        let cur = match children.borrow().get(&o.iparent) {
+            Some(l) => l.clone(),
+            None => Vec::new(),
+        };
+        ensure_owned(st);
+        let children2 = st.borrow().children.clone();
+        let mut kids = vec![id];
+        kids.extend(cur);
+        children2.borrow_mut().insert(o.iparent, kids);
+    }
+    id
+}
+
+fn unknown_or_moved_row(fctx: &Fctx, inst: &instruction, id: i64, m: i64) {
+    let name = fctx.reg_names[id as usize].clone();
+    if m == 0 {
+        fail(
+            fctx,
+            inst,
+            TrapKind::Unknown_register,
+            format!("unknown register '{}'", name),
+            Some(name),
+            None,
+            None,
+            None,
+        );
+    } else if is_consumed_mask(m) {
+        fail(
+            fctx,
+            inst,
+            TrapKind::Use_after_move,
+            format!("register '{}' was already consumed", name),
+            Some(name),
+            Some("a moved/released register cannot be used again".to_string()),
+            None,
+            None,
+        );
+    }
+}
+
+fn unknown_or_moved(st: &State, fctx: &Fctx, inst: &instruction, id: i64) {
+    unknown_or_moved_row(fctx, inst, id, mask_of(st, id));
+}
+
+fn read_check_row(st: &State, fctx: &Fctx, inst: &instruction, id: i64) -> Row {
+    let r0 = row_or_zero(st, id);
+    if !(r0.flags & f_ephemeral != 0 && is_consumed_mask(r0.mask)) {
+        unknown_or_moved_row(fctx, inst, id, r0.mask);
+    }
+    let m = r0.mask;
+    let name = fctx.reg_names[id as usize].clone();
+    if m & capability::mask_borrow_view != 0 {
+        // ok
+    } else if m & capability::mask_locked_mut != 0
+        && m != capability::mask_untracked
+    {
+        fail(
+            fctx,
+            inst,
+            TrapKind::Borrow_conflict,
+            format!("register '{}' is mutably borrowed", name),
+            Some(name),
+            Some("release the live borrow first (!view)".to_string()),
+            Some(capability::mask_active),
+            Some(m),
+        );
+    }
+    r0
+}
+
+fn read_check(st: &State, fctx: &Fctx, inst: &instruction, id: i64) {
+    let _ = read_check_row(st, fctx, inst, id);
+}
+
+fn is_const_origin(st: &State, id: i64) -> bool {
+    okind_of(st, id) == o_const
+}
+
+fn write_check_row(st: &State, fctx: &Fctx, inst: &instruction, id: i64) -> Row {
+    let r0 = row_or_zero(st, id);
+    unknown_or_moved_row(fctx, inst, id, r0.mask);
+    let m = r0.mask;
+    let name = fctx.reg_names[id as usize].clone();
+    if m & capability::mask_immutable != 0
+        && m & capability::mask_borrow_view == 0
+    {
+        fail(
+            fctx,
+            inst,
+            TrapKind::Const_mutation,
+            format!("cannot store through immutable '{}'", name),
+            Some(name.clone()),
+            Some("@const values are read-only".to_string()),
+            None,
+            None,
+        );
+    }
+    if m & capability::mask_borrow_view != 0 {
+        if r0.okind == o_const {
+            fail(
+                fctx,
+                inst,
+                TrapKind::Const_mutation,
+                format!("cannot store through a borrow of @const '{}'", name),
+                Some(name.clone()),
+                Some("@const values are read-only".to_string()),
+                None,
+                None,
+            );
+        }
+        // stores through FFI borrows are the airlock's business
+        if m & capability::mask_ffi_borrow != 0 && r0.flags & f_view_mut == 0 {
+            insert_row(
+                st,
+                id,
+                Row {
+                    mask: m | capability::mask_locked_mut,
+                    flags: r0.flags | f_view_mut,
+                    ..r0
+                },
+            );
+        }
+    } else if m & capability::mask_locked_read != 0
+        && m & capability::mask_locked_mut == 0
+    {
+        fail(
+            fctx,
+            inst,
+            TrapKind::Read_write_conflict,
+            format!("register '{}' is borrowed for reading", name),
+            Some(name.clone()),
+            Some(
+                "take the borrow through a view (&r) so it can be upgraded, or release it"
+                    .to_string(),
+            ),
+            None,
+            None,
+        );
+    } else if m & capability::mask_locked_mut != 0 {
+        fail(
+            fctx,
+            inst,
+            TrapKind::Borrow_conflict,
+            format!("register '{}' is mutably borrowed", name),
+            Some(name.clone()),
+            Some("store through the borrow view instead".to_string()),
+            None,
+            None,
+        );
+    }
+    // current row: the FFI-borrow branch above rewrote it
+    if m & capability::mask_borrow_view != 0
+        && m & capability::mask_ffi_borrow != 0
+        && r0.flags & f_view_mut == 0
+    {
+        Row {
+            mask: m | capability::mask_locked_mut,
+            flags: r0.flags | f_view_mut,
+            ..r0
+        }
+    } else {
+        r0
+    }
+}
+
+fn write_check(st: &State, fctx: &Fctx, inst: &instruction, id: i64) {
+    let _ = write_check_row(st, fctx, inst, id);
+}
+
+fn upgrade_view_to_mut(
+    row: Option<Row>,
+    st: &State,
+    fctx: &Fctx,
+    inst: &instruction,
+    view_id: i64,
+) {
+    let vr = match row {
+        Some(r) => r,
+        None => row_or_zero(st, view_id),
+    };
+    if vr.flags & f_view_mut != 0 {
+        return;
+    }
+    if vr.okind == o_reg {
+        let parent = vr.oid;
+        let locks = st.borrow().locks.clone();
+        let refs = match locks.borrow().get(&parent) {
+            Some(n) => *n,
+            None => 0,
+        };
+        if refs > 1 {
+            fail(
+                fctx,
+                inst,
+                TrapKind::Read_write_conflict,
+                format!(
+                    "cannot make borrow '{}' mutable while {} borrows are live",
+                    fctx.reg_names[view_id as usize], refs
+                ),
+                Some(fctx.reg_names[view_id as usize].clone()),
+                Some("release the other borrows first".to_string()),
+                None,
+                None,
+            );
+        }
+        // parent = view_id alias: the old two-step update read the
+        // view mask back after writing the parent, so base the
+        // merged update on the parent write in that case
+        let pr = if parent == view_id {
+            vr
+        } else {
+            row_or_zero(st, parent)
+        };
+        let vmask = if pr.mask & capability::mask_borrow_view == 0 {
+            insert_row(
+                st,
+                parent,
+                Row { mask: capability::mask_locked_mut, ..pr },
+            );
+            if parent == view_id {
+                capability::mask_locked_mut
+            } else {
+                vr.mask | capability::mask_locked_mut
+            }
+        } else {
+            vr.mask | capability::mask_locked_mut
+        };
+        // parent = view alias: base on the parent write just made
+        let vbase = if parent == view_id {
+            Row { mask: vmask, ..vr }
+        } else {
+            vr
+        };
+        insert_row(
+            st,
+            view_id,
+            Row { mask: vmask, flags: vbase.flags | f_view_mut, ..vbase },
+        );
+    } else {
+        insert_row(
+            st,
+            view_id,
+            Row {
+                mask: vr.mask | capability::mask_locked_mut,
+                flags: vr.flags | f_view_mut,
+                ..vr
+            },
+        );
+    }
+}
+
+fn unlock_view(st: &State, view_id: i64) {
+    let vr = row_or_zero(st, view_id);
+    if vr.okind == o_reg {
+        let parent = vr.oid;
+        let locks = st.borrow().locks.clone();
+        let refs0 = match locks.borrow().get(&parent) {
+            Some(n) => *n,
+            None => 0,
+        };
+        let refs = if refs0 - 1 > 0 { refs0 - 1 } else { 0 };
+        ensure_owned(st);
+        let locks2 = st.borrow().locks.clone();
+        locks2.borrow_mut().insert(parent, refs);
+        if refs == 0 {
+            let pr = if parent == view_id {
+                vr
+            } else {
+                row_or_zero(st, parent)
+            };
+            if pr.mask & capability::mask_borrow_view == 0
+                && (pr.mask
+                    & (capability::mask_locked_read
+                        | capability::mask_locked_mut)
+                    != 0)
+            {
+                insert_row(
+                    st,
+                    parent,
+                    Row {
+                        mask: (pr.mask
+                            & !(capability::mask_locked_read
+                                | capability::mask_locked_mut))
+                            | capability::mask_active,
+                        ..pr
+                    },
+                );
+            }
+        }
+    }
+    // okind survives the parent-mask write and kid detach above
+    if vr.okind != o_const {
+        let children = st.borrow().children.clone();
+        let kids_opt = children.borrow().get(&view_id).cloned();
+        if let Some(kids) = kids_opt {
+            // derived addresses (ptr loads / ptr_adds from the view)
+            // outlive the view as raw pointers: detach instead of
+            // consuming
+            for kid in kids {
+                let kr = row_or_zero(st, kid);
+                if kr.iparent == view_id {
+                    update_row(st, kid, |r| Row {
+                        mask: r.mask & !capability::mask_interior_ptr,
+                        iparent: -1,
+                        flags: r.flags | f_ephemeral,
+                        ..r
+                    });
+                }
+            }
+            ensure_owned(st);
+            let children2 = st.borrow().children.clone();
+            children2.borrow_mut().remove(&view_id);
+        }
+    }
+    set_mask(st, view_id, 0);
+}
+
+fn move_check(
+    st: &State,
+    fctx: &Fctx,
+    inst: &instruction,
+    id: i64,
+    escape_stack: bool,
+) {
+    let r0 = row_or_zero(st, id);
+    unknown_or_moved_row(fctx, inst, id, r0.mask);
+    let m = r0.mask;
+    let name = fctx.reg_names[id as usize].clone();
+    if m & capability::mask_ffi_borrow != 0 {
+        fail(
+            fctx,
+            inst,
+            TrapKind::Ffi_ownership_violation,
+            format!("cannot move FFI borrow '{}'", name),
+            Some(name.clone()),
+            Some(
+                "FFI borrows are views; the foreign owner frees the memory"
+                    .to_string(),
+            ),
+            None,
+            None,
+        );
+    }
+    if m & capability::mask_immutable != 0 && r0.okind != o_const {
+        fail(
+            fctx,
+            inst,
+            TrapKind::Const_mutation,
+            format!("cannot move immutable '{}'", name),
+            Some(name.clone()),
+            None,
+            None,
+            None,
+        );
+    }
+    if m & capability::mask_borrow_view != 0 {
+        // sci: moving a borrow view ends the view (end_view
+        // disposition), equivalent to releasing it
+        unlock_view(st, id);
+    } else if m
+        & (capability::mask_locked_read | capability::mask_locked_mut)
+        != 0
+        && fctx.sig_.fkind != FuncKind::Test_func
+    {
+        fail(
+            fctx,
+            inst,
+            TrapKind::Borrow_conflict,
+            format!("cannot move '{}' while it is borrowed", name),
+            Some(name.clone()),
+            Some("release the live borrow first (!view)".to_string()),
+            Some(capability::mask_active),
+            Some(m),
+        );
+    }
+    if escape_stack && r0.flags & f_stack != 0 {
+        fail(
+            fctx,
+            inst,
+            TrapKind::Stack_escape,
+            format!("stack allocation '{}' escapes the function", name),
+            Some(name.clone()),
+            Some(
+                "stack slots die at return; heap-allocate (alloc) escaping values"
+                    .to_string(),
+            ),
+            None,
+            None,
+        );
+    }
+    if m != capability::mask_untracked {
+        if m & capability::mask_borrow_view != 0 {
+            // unlock_view rewrote the row; preserve its other fields
+            set_mask(st, id, capability::mask_consumed);
+        } else {
+            insert_row(st, id, Row { mask: capability::mask_consumed, ..r0 });
+        }
+    }
+}
+
+fn root_escapes(st: &State, returned_id: Option<i64>, id: i64) -> bool {
+    let mut cur = row_or_zero(st, id).iparent;
+    if cur < 0 {
+        return false;
+    }
+    let mut depth: i64 = 0;
+    loop {
+        if depth > 32 || cur < 0 {
+            return false;
+        } else if returned_id == Some(cur) {
+            return true;
+        } else {
+            let r = row_or_zero(st, cur);
+            if r.mask == capability::mask_untracked {
+                return true;
+            }
+            cur = r.iparent;
+            depth += 1;
+        }
+    }
+}
+
+fn leak_check(
+    st: &State,
+    fctx: &Fctx,
+    inst: &instruction,
+    trap: TrapKind,
+    returned_id: Option<i64>,
+) {
+    if fctx.sig_.fkind != FuncKind::Test_func {
+        let mut leaked: Vec<String> = Vec::new();
+        // BTreeMap iteration visits ids in ascending order (OCaml
+        // IntMap.iter); names are consed and reversed below
+        let rows_snapshot: Vec<(i64, Row)> = st
+            .borrow()
+            .rows
+            .iter()
+            .map(|(id, row)| (*id, *row))
+            .collect();
+        for (id, row) in rows_snapshot {
+            let m = row.mask;
+            let exempt = returned_id == Some(id)
+                || row.flags & f_ephemeral != 0
+                || fctx.loop_locals[id as usize]
+                || m == 0
+                || is_consumed_mask(m)
+                || m == capability::mask_untracked
+                || row.flags & f_stack != 0
+                || row.flags & f_arena != 0
+                || (m & capability::mask_immutable != 0)
+                || (m & capability::mask_interior_ptr != 0
+                    && root_escapes(st, returned_id, id));
+            if !exempt
+                && m != 0
+                && !is_consumed_mask(m)
+                && m != capability::mask_untracked
+            {
+                leaked.insert(0, fctx.reg_names[id as usize].clone());
+            }
+        }
+        if !leaked.is_empty() {
+            let reg = leaked[0].clone();
+            let mut names = leaked.clone();
+            names.reverse();
+            fail(
+                fctx,
+                inst,
+                trap,
+                format!("live register(s) at exit: {}", names.join(", ")),
+                Some(reg),
+                Some(
+                    "release every owned register with !r before returning (SA has no implicit drops)"
+                        .to_string(),
+                ),
+                None,
+                None,
+            );
+        }
+    }
+}
+
+fn value_id(fctx: &Fctx, v: &value) -> Option<i64> {
+    match v {
+        Reg(name) => match fctx.reg_id.get(name) {
+            Some(id) => Some(*id),
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+fn check_value_read(st: &State, fctx: &Fctx, inst: &instruction, v: &value) {
+    if let Some(id) = value_id(fctx, v) {
+        read_check(st, fctx, inst, id);
+    }
+}
+
+// returns (id, row) for a register value so Store/Atomic_store can
+// reuse the row read_check just fetched instead of re-finding it
+fn check_value_read_row(
+    st: &State,
+    fctx: &Fctx,
+    inst: &instruction,
+    v: &value,
+) -> Option<(i64, Row)> {
+    match value_id(fctx, v) {
+        Some(id) => Some((id, read_check_row(st, fctx, inst, id))),
+        None => None,
+    }
+}
+
+fn do_borrow(
+    st: &State,
+    fctx: &Fctx,
+    inst: &instruction,
+    dst_id: i64,
+    src_name: &str,
+    mut_: bool,
+) {
+    if is_const_name(fctx, src_name) {
+        let cidx = *fctx.const_index.get(src_name).unwrap();
+        let mut o = bind_opts();
+        o.okind = o_const;
+        o.oid = cidx;
+        o.mut_ = mut_;
+        o.ephemeral = true;
+        let _ = bind(
+            st,
+            fctx,
+            inst,
+            dst_id,
+            capability::mask_active
+                | capability::mask_borrow_view
+                | capability::mask_immutable,
+            o,
+        );
+    } else {
+        let sid = rid(fctx, inst, src_name);
+        let sr = row_or_zero(st, sid);
+        unknown_or_moved_row(fctx, inst, sid, sr.mask);
+        let parent_mask = sr.mask;
+        let src_is_view = parent_mask & capability::mask_borrow_view != 0;
+        if sr.okind == o_const && src_is_view {
+            let mut o = bind_opts();
+            o.okind = o_const;
+            o.oid = sr.oid;
+            o.mut_ = false;
+            o.ephemeral = sr.flags & f_ephemeral != 0;
+            let _ = bind(st, fctx, inst, dst_id, sr.mask, o);
+        } else {
+            if !src_is_view {
+                if parent_mask & capability::mask_locked_mut != 0 {
+                    if mut_ {
+                        fail(
+                            fctx,
+                            inst,
+                            TrapKind::Double_mutable_borrow,
+                            format!(
+                                "register '{}' is already mutably borrowed",
+                                src_name
+                            ),
+                            Some(src_name.to_string()),
+                            None,
+                            Some(capability::mask_active),
+                            Some(parent_mask),
+                        );
+                    }
+                    fail(
+                        fctx,
+                        inst,
+                        TrapKind::Borrow_conflict,
+                        format!(
+                            "register '{}' is mutably borrowed",
+                            src_name
+                        ),
+                        Some(src_name.to_string()),
+                        Some("release the mutable borrow first".to_string()),
+                        Some(capability::mask_active),
+                        Some(parent_mask),
+                    );
+                }
+                if parent_mask & capability::mask_locked_read != 0 && mut_ {
+                    fail(
+                        fctx,
+                        inst,
+                        TrapKind::Read_write_conflict,
+                        format!(
+                            "register '{}' has live read borrows",
+                            src_name
+                        ),
+                        Some(src_name.to_string()),
+                        Some(
+                            "release the read borrows before taking a mutable borrow"
+                                .to_string(),
+                        ),
+                        Some(capability::mask_active),
+                        Some(parent_mask),
+                    );
+                }
+                if mut_ {
+                    insert_row(
+                        st,
+                        sid,
+                        Row { mask: capability::mask_locked_mut, ..sr },
+                    );
+                } else if parent_mask & capability::mask_locked_read == 0
+                    && parent_mask != capability::mask_untracked
+                {
+                    insert_row(
+                        st,
+                        sid,
+                        Row { mask: capability::mask_locked_read, ..sr },
+                    );
+                }
+            }
+            let view_mask = capability::mask_active
+                | capability::mask_borrow_view
+                | (if mut_ { capability::mask_locked_mut } else { 0 });
+            let mut o = bind_opts();
+            o.okind = o_reg;
+            o.oid = sid;
+            o.mut_ = mut_;
+            let _ = bind(st, fctx, inst, dst_id, view_mask, o);
+            ensure_owned(st);
+            let locks = st.borrow().locks.clone();
+            let cur = match locks.borrow().get(&sid) {
+                Some(n) => *n,
+                None => 0,
+            };
+            locks.borrow_mut().insert(sid, cur + 1);
+        }
+    }
+}
+
+fn do_release(st: &State, fctx: &Fctx, inst: &instruction, id: i64) {
+    let name = fctx.reg_names[id as usize].clone();
+    let r0 = row_or_zero(st, id);
+    let m = r0.mask;
+    if m == 0 {
+        fail(
+            fctx,
+            inst,
+            TrapKind::Unknown_register,
+            format!("unknown register '{}'", name),
+            Some(name.clone()),
+            None,
+            None,
+            None,
+        );
+    }
+    if is_consumed_mask(m) {
+        fail(
+            fctx,
+            inst,
+            TrapKind::Use_after_move,
+            format!(
+                "register '{}' was already released/moved (double free)",
+                name
+            ),
+            Some(name.clone()),
+            None,
+            None,
+            None,
+        );
+    }
+    if m & capability::mask_borrow_view != 0 {
+        unlock_view(st, id);
+    } else if m & capability::mask_immutable != 0 {
+        fail(
+            fctx,
+            inst,
+            TrapKind::Const_mutation,
+            format!("cannot release immutable '{}'", name),
+            Some(name),
+            None,
+            None,
+            None,
+        );
+    } else if m
+        & (capability::mask_locked_read | capability::mask_locked_mut)
+        != 0
+        && m != capability::mask_untracked
+    {
+        fail(
+            fctx,
+            inst,
+            TrapKind::Borrow_conflict,
+            format!("cannot release '{}' while it is borrowed", name),
+            Some(name),
+            Some(
+                "release the borrow view (!view); the owner is released separately"
+                    .to_string(),
+            ),
+            None,
+            None,
+        );
+    } else {
+        insert_row(st, id, Row { mask: capability::mask_consumed, ..r0 });
+    }
+}
+
+fn ordering_strength(o: AtomicOrdering) -> i64 {
+    match o {
+        AtomicOrdering::Relaxed => 0,
+        AtomicOrdering::Acquire => 1,
+        AtomicOrdering::Release => 2,
+        AtomicOrdering::Acq_rel => 3,
+        AtomicOrdering::Seq_cst => 4,
+    }
+}
+
+// Precondition: verify ran precheck_calls first, which already
+// trapped unknown callees, arity and capability-prefix
+// mismatches for every non-sys_ call in instruction order.
+// [callee_info] carries that resolution, so do_call skips the
+// repeated find_sig / length / cap re-check per visit (blocks
+// reprocess on join changes, so the multiplier is the visit
+// count, not 1).  Ownership handling below is unchanged,
+// including the variadic asymmetry: extra args only get
+// check_value_read, never interior/ownership transfer.
+//
+// Synthesized signature for an undeclared sys_* call: params
+// mirror the call-site caps exactly, so the arity/cap checks
+// in do_call can never fire for it -- which is why precheck
+// may pre-fill the callee slot (prechecked=true) without
+// changing any trap text or priority.  Per call site, never
+// cached by name: caps/arity vary between sites.  (precheck
+// shares syntheses by (name, cap pattern); sigs are immutable.)
+fn synth_sys_sig(func: &str, args: &Vec<CallArg>) -> (FuncSig, i64) {
+    // OCaml Util.map, order-preserving local spelling
+    let mut params: Vec<param> = Vec::new();
+    for a in args {
+        params.push(param {
+            pname: "arg".to_string(),
+            pty: I64,
+            pcap: a.acap,
+            pnominal: None,
+        });
+    }
+    let s = FuncSig {
+        fid: -1,
+        fname: func.to_string(),
+        params,
+        fkind: FuncKind::External,
+        return_cap: None,
+        return_ty: I64,
+        return_nominal: None,
+        return_fallible: false,
+        fails_declared: None,
+        entry: 0,
+        is_variadic: false,
+        ignored: false,
+        should_panic: false,
+    };
+    let n = args.len() as i64;
+    (s, n)
+}
+
+fn do_call(
+    st: &State,
+    fctx: &Fctx,
+    inst: &instruction,
+    dst: &Option<String>,
+    func: &str,
+    args: &Vec<CallArg>,
+    callee_info: Option<(FuncSig, i64)>,
+) {
+    let (callee, nparams, prechecked) = match callee_info {
+        Some((s, np)) => (s, np, true),
+        None => match find_sig(fctx.module_, func) {
+            Some(s) => {
+                let np = s.params.len() as i64;
+                (s, np, false)
+            }
+            None => {
+                if util::starts_with(func, "sys_") {
+                    let (s, np) = synth_sys_sig(func, args);
+                    (s, np, false)
+                } else {
+                    fail(
+                        fctx,
+                        inst,
+                        TrapKind::Capability_mismatch,
+                        format!("call to unknown function '@{}'", func),
+                        None,
+                        Some(
+                            "declare it with @extern, define it, or import its .sai"
+                                .to_string(),
+                        ),
+                        None,
+                        None,
+                    )
+                }
+            }
+        },
+    };
+    let nargs = args.len() as i64;
+    if !prechecked && !callee.is_variadic && nargs != nparams {
+        fail(
+            fctx,
+            inst,
+            TrapKind::Capability_mismatch,
+            format!(
+                "call to '@{}' has {} arguments, signature declares {}",
+                func, nargs, nparams
+            ),
+            None,
+            None,
+            None,
+            None,
+        );
+    }
+    // zip params/args in one pass: nth + length per arg made wide
+    // calls O(arity^2) in verify
+    let boundary =
+        is_extern(&callee) || is_export_decl(&callee) || is_ffi_wrapper(&callee);
+    let mut idx: i64 = 0;
+    for arg in args {
+        if idx >= callee.params.len() as i64 {
+            check_value_read(st, fctx, inst, &arg.aval);
+        } else {
+            let p = &callee.params[idx as usize];
+            let const_arg_ok = match &arg.aval {
+                Const_ref(_) => {
+                    (arg.acap == Borrow || arg.acap == By_value)
+                        && (p.pcap == Borrow || p.pcap == By_value)
+                        && p.pty == Ptr
+                }
+                _ => {
+                    arg.acap == Borrow && p.pcap == By_value && p.pty == Ptr
+                }
+            };
+            if !prechecked && arg.acap != p.pcap && !const_arg_ok {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Capability_mismatch,
+                    format!(
+                        "argument {} of '@{}': prefix '{}' does not match parameter '{}' ({})",
+                        idx + 1,
+                        func,
+                        cap_text(arg.acap),
+                        p.pname,
+                        cap_text(p.pcap)
+                    ),
+                    Some(p.pname.clone()),
+                    Some(
+                        "call-site prefixes must match the signature exactly: & borrow, ^ move, * raw"
+                            .to_string(),
+                    ),
+                    None,
+                    None,
+                );
+            }
+            // interior pointers cannot cross the extern/ffi boundary
+            if arg.acap != Borrow && boundary {
+                if let Reg(rname) = &arg.aval {
+                    if let Some(rid0) = fctx.reg_id.get(rname).copied() {
+                        let r0 = row_or_zero(st, rid0);
+                        if r0.mask & capability::mask_interior_ptr != 0 {
+                            let mut cur = rid0;
+                            let mut r = r0;
+                            let mut depth: i64 = 0;
+                            let mut escapes = false;
+                            loop {
+                                if depth > 32 || cur < 0 {
+                                    break;
+                                } else if r.mask
+                                    & capability::mask_borrow_view
+                                    != 0
+                                {
+                                    escapes = true;
+                                    break;
+                                } else if r.okind == o_param {
+                                    escapes = true;
+                                    break;
+                                } else {
+                                    let nxt = r.iparent;
+                                    r = row_or_zero(st, nxt);
+                                    cur = nxt;
+                                    depth += 1;
+                                }
+                            }
+                            if escapes {
+                                fail(
+                                    fctx,
+                                    inst,
+                                    TrapKind::Interior_ptr_escape,
+                                    format!(
+                                        "interior pointer '{}' cannot cross the {} boundary",
+                                        rname,
+                                        if is_ffi_wrapper(&callee) {
+                                            "ffi_wrapper"
+                                        } else {
+                                            "extern"
+                                        }
+                                    ),
+                                    Some(rname.clone()),
+                                    None,
+                                    None,
+                                    None,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            match (arg.acap, &arg.aval) {
+                (Borrow, Reg(rname)) => {
+                    let id = rid(fctx, inst, rname);
+                    let ir = read_check_row(st, fctx, inst, id);
+                    if ir.mask & capability::mask_locked_mut != 0
+                        && ir.mask & capability::mask_borrow_view == 0
+                    {
+                        fail(
+                            fctx,
+                            inst,
+                            TrapKind::Borrow_conflict,
+                            format!(
+                                "cannot borrow '{}' for call while mutably borrowed",
+                                rname
+                            ),
+                            Some(rname.clone()),
+                            None,
+                            None,
+                            None,
+                        );
+                    }
+                    // handed across a call boundary: settled in caller
+                    if ir.mask & capability::mask_borrow_view == 0
+                        && ir.mask & capability::mask_interior_ptr == 0
+                        && ir.flags & f_alloc_root != 0
+                    {
+                        insert_row(
+                            st,
+                            id,
+                            Row { mask: capability::mask_untracked, ..ir },
+                        );
+                    }
+                }
+                (Borrow, Const_ref(_)) => {}
+                (Borrow, Imm(_)) | (Borrow, Imm_u(_)) => {}
+                (Borrow, _) => {
+                    fail(
+                        fctx,
+                        inst,
+                        TrapKind::Capability_mismatch,
+                        format!(
+                            "borrow argument {} of '@{}' must be a register or @const",
+                            idx + 1,
+                            func
+                        ),
+                        None,
+                        None,
+                        None,
+                        None,
+                    );
+                }
+                (Move, Reg(rname)) => {
+                    move_check(st, fctx, inst, rid(fctx, inst, rname), true);
+                }
+                (Move, Const_ref(c)) => {
+                    fail(
+                        fctx,
+                        inst,
+                        TrapKind::Const_mutation,
+                        format!("cannot move @const '{}'", c),
+                        Some(c.clone()),
+                        None,
+                        None,
+                        None,
+                    );
+                }
+                (Move, _) => {
+                    fail(
+                        fctx,
+                        inst,
+                        TrapKind::Capability_mismatch,
+                        format!(
+                            "move argument {} of '@{}' must be a register",
+                            idx + 1,
+                            func
+                        ),
+                        None,
+                        None,
+                        None,
+                        None,
+                    );
+                }
+                (Raw, Reg(rname)) => {
+                    read_check(st, fctx, inst, rid(fctx, inst, rname));
+                }
+                (Raw, Const_ref(_)) => {}
+                (Raw, _) => {}
+                (By_value, v) => match v {
+                    Reg(rname) => {
+                        if let Some(id) = fctx.reg_id.get(rname).copied() {
+                            let ir = read_check_row(st, fctx, inst, id);
+                            if ir.mask & capability::mask_active != 0
+                                && ir.mask & capability::mask_borrow_view
+                                    == 0
+                            {
+                                insert_row(
+                                    st,
+                                    id,
+                                    Row {
+                                        mask: capability::mask_untracked,
+                                        ..ir
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    _ => check_value_read(st, fctx, inst, v),
+                },
+            }
+        }
+        idx += 1;
+    }
+    match dst {
+        Some(dname) => {
+            let did = rid(fctx, inst, dname);
+            if callee.return_ty == Void && callee.return_cap.is_none() {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Capability_mismatch,
+                    format!(
+                        "'@{}' returns void but a destination register was given",
+                        func
+                    ),
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+            }
+            let mask = if is_extern(&callee) || is_export_decl(&callee) {
+                let base = match callee.return_cap {
+                    Some(Move) => capability::mask_active,
+                    Some(Borrow) => {
+                        capability::mask_active
+                            | capability::mask_borrow_view
+                    }
+                    _ => {
+                        if callee.return_ty == Ptr
+                            || callee.return_ty == Blob_handle
+                        {
+                            capability::mask_untracked
+                        } else {
+                            capability::mask_active
+                        }
+                    }
+                };
+                base | (if callee.return_fallible {
+                    capability::mask_fallible
+                } else {
+                    0
+                })
+            } else if callee.return_ty == Ptr
+                && callee.return_cap != Some(Move)
+            {
+                (capability::mask_active | capability::mask_interior_ptr)
+                    | (if callee.return_fallible {
+                        capability::mask_fallible
+                    } else {
+                        0
+                    })
+            } else {
+                capability::mask_active
+                    | (if callee.return_fallible {
+                        capability::mask_fallible
+                    } else {
+                        0
+                    })
+            };
+            let mut o = bind_opts();
+            o.ephemeral = (is_scalar(callee.return_ty)
+                && !callee.return_fallible)
+                || (callee.return_ty == Ptr
+                    && callee.return_cap != Some(Move));
+            o.alloc_root =
+                callee.return_cap == Some(Move) && callee.return_ty == Ptr;
+            o.fallible_ty = if callee.return_fallible {
+                Some(callee.return_ty)
+            } else {
+                None
+            };
+            let _ = bind(st, fctx, inst, did, mask, o);
+        }
+        None => {
+            if callee.return_fallible {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Fallible_contract_mismatch,
+                    format!(
+                        "fallible result of '@{}' discarded without '?'",
+                        func
+                    ),
+                    None,
+                    Some(
+                        "bind the result and propagate it with ? or handle the status"
+                            .to_string(),
+                    ),
+                    None,
+                    None,
+                );
+            }
+        }
+    }
+}
+
+fn early_leak_check(st: &State, fctx: &Fctx, inst: &instruction, src_id: i64) {
+    if fctx.sig_.return_fallible && fctx.sig_.fkind != FuncKind::Test_func {
+        let mut roots: Vec<String> = Vec::new();
+        let root_ids: Vec<i64> =
+            st.borrow().roots.iter().copied().collect();
+        for id in root_ids {
+            if id != src_id && !fctx.released_anywhere[id as usize] {
+                if let Some(row) = row_opt(st, id) {
+                    if row.flags & f_alloc_root != 0 && is_live_mask(row.mask)
+                    {
+                        roots.insert(0, fctx.reg_names[id as usize].clone());
+                    }
+                }
+            }
+        }
+        if !roots.is_empty() {
+            let reg = roots[0].clone();
+            let mut names = roots.clone();
+            names.reverse();
+            fail(
+                fctx,
+                inst,
+                TrapKind::Early_return_leak,
+                format!(
+                    "heap register(s) would leak on the '?' early-return path: {}",
+                    names.join(", ")
+                ),
+                Some(reg),
+                Some(
+                    "release heap allocations before using ?, or handle the error manually"
+                        .to_string(),
+                ),
+                None,
+                None,
+            );
+        }
+    }
+}
+
+// Store / Atomic_store value ownership transfer (the OCaml text
+// is duplicated at both sites; factored here verbatim): plain
+// value downgrades to untracked, ^reg consumes the source.
+fn store_value_transfer(
+    st: &State,
+    fctx: &Fctx,
+    inst: &instruction,
+    value: &value,
+    move_: bool,
+    value_row: Option<(i64, Row)>,
+) {
+    match value {
+        Reg(rname) if move_ => {
+            // store base+off, ^reg: ownership moves into memory;
+            // src is consumed (stack_alloc src escapes -> trap)
+            if is_const_name(fctx, rname) {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Const_mutation,
+                    format!("cannot move @const '{}'", rname),
+                    Some(rname.clone()),
+                    None,
+                    None,
+                    None,
+                );
+            }
+            move_check(st, fctx, inst, rid(fctx, inst, rname), true);
+        }
+        Reg(_) => {
+            if let Some((vid, vr)) = value_row {
+                if vr.mask & capability::mask_active != 0
+                    && (vr.mask & capability::mask_borrow_view == 0
+                        || vr.okind == o_none)
+                {
+                    insert_row(
+                        st,
+                        vid,
+                        Row { mask: capability::mask_untracked, ..vr },
+                    );
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn taken_refill(st: &State, tkey: (i64, i64)) {
+    let taken = st.borrow().taken.clone();
+    if taken.borrow().contains_key(&tkey) {
+        ensure_owned(st);
+        let taken2 = st.borrow().taken.clone();
+        taken2.borrow_mut().remove(&tkey);
+    }
+}
+
+fn process_inst(st: &State, fctx: &Fctx, idx: i64) {
+    let inst = &fctx.module_.insts[idx as usize];
+    match &inst.body {
+        Alloc { dst, stack, arena, .. } => {
+            let mut o = bind_opts();
+            o.stack = *stack;
+            o.arena = *arena;
+            o.alloc_root = !*stack && !*arena && !inst.from_macro;
+            o.ephemeral = inst.from_macro;
+            let _ = bind(
+                st,
+                fctx,
+                inst,
+                rid(fctx, inst, dst),
+                capability::mask_active,
+                o,
+            );
+        }
+        Load { dst, base, offset, ty, is_take } => {
+            if *is_take && is_const_name(fctx, base) {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Const_mutation,
+                    format!("cannot take from @const '{}'", base),
+                    Some(base.clone()),
+                    None,
+                    None,
+                    None,
+                );
+            }
+            let bid = rid(fctx, inst, base);
+            let br = read_check_row(st, fctx, inst, bid);
+            let tkey = (canon_of_row(bid, br), *offset);
+            let taken = st.borrow().taken.clone();
+            if taken.borrow().contains_key(&tkey) {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Use_after_move,
+                    format!(
+                        "slot '{}+{}' was already taken; the moved-out value cannot be read again",
+                        base, offset
+                    ),
+                    Some(base.clone()),
+                    Some(
+                        "store a fresh value into the slot before taking/loading it again"
+                            .to_string(),
+                    ),
+                    None,
+                    None,
+                );
+            }
+            if *is_take {
+                ensure_owned(st);
+                let taken2 = st.borrow().taken.clone();
+                taken2.borrow_mut().insert(tkey, ());
+            }
+            let interior = *ty == Ptr;
+            let parent = if br.mask & capability::mask_borrow_view != 0 {
+                bid
+            } else if br.iparent >= 0 {
+                br.iparent
+            } else {
+                bid
+            };
+            let mask = if *ty == Ptr
+                && br.mask == capability::mask_untracked
+            {
+                capability::mask_untracked
+            } else if interior {
+                capability::mask_active | capability::mask_interior_ptr
+            } else {
+                capability::mask_active
+            };
+            let mut o = bind_opts();
+            o.iparent = if interior { parent } else { -1 };
+            o.ephemeral = (is_scalar(*ty) && !interior)
+                || (interior && br.flags & f_ephemeral != 0)
+                || *ty == Ptr;
+            let _ = bind(st, fctx, inst, rid(fctx, inst, dst), mask, o);
+        }
+        Store { base, offset, value, move_, .. } => {
+            if is_const_name(fctx, base) {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Const_mutation,
+                    format!("cannot store into @const '{}'", base),
+                    Some(base.clone()),
+                    Some("@const values are read-only".to_string()),
+                    None,
+                    None,
+                );
+            }
+            let bid = rid(fctx, inst, base);
+            let br = write_check_row(st, fctx, inst, bid);
+            taken_refill(st, (canon_of_row(bid, br), *offset));
+            if br.mask & capability::mask_borrow_view != 0
+                && br.okind != o_const
+            {
+                upgrade_view_to_mut(Some(br), st, fctx, inst, bid);
+            }
+            let value_row = check_value_read_row(st, fctx, inst, value);
+            store_value_transfer(st, fctx, inst, value, *move_, value_row);
+        }
+        Atomic_load { dst, base, ty, .. } => {
+            let bid = rid(fctx, inst, base);
+            read_check(st, fctx, inst, bid);
+            let mut o = bind_opts();
+            o.ephemeral = is_scalar(*ty);
+            let _ = bind(
+                st,
+                fctx,
+                inst,
+                rid(fctx, inst, dst),
+                capability::mask_active,
+                o,
+            );
+        }
+        Atomic_store { base, offset, value, move_, .. } => {
+            let bid = rid(fctx, inst, base);
+            let br = write_check_row(st, fctx, inst, bid);
+            taken_refill(st, (canon_of_row(bid, br), *offset));
+            let value_row = check_value_read_row(st, fctx, inst, value);
+            // ownership transfer mirrors Store
+            store_value_transfer(st, fctx, inst, value, *move_, value_row);
+        }
+        Cmpxchg { dst, ok, base, expected, new_value, .. } => {
+            let bid = rid(fctx, inst, base);
+            write_check(st, fctx, inst, bid);
+            check_value_read(st, fctx, inst, expected);
+            check_value_read(st, fctx, inst, new_value);
+            let mut o = bind_opts();
+            o.ephemeral = true;
+            o.replace_alloc = true;
+            let _ = bind(
+                st,
+                fctx,
+                inst,
+                rid(fctx, inst, dst),
+                capability::mask_active,
+                o,
+            );
+            if let Some(ok_name) = ok {
+                let mut o2 = bind_opts();
+                o2.ephemeral = true;
+                let _ = bind(
+                    st,
+                    fctx,
+                    inst,
+                    rid(fctx, inst, ok_name),
+                    capability::mask_active,
+                    o2,
+                );
+            }
+        }
+        Atomic_rmw { dst, base, offset, value, ordering, ty, .. } => {
+            let bid = rid(fctx, inst, base);
+            write_check(st, fctx, inst, bid);
+            check_value_read(st, fctx, inst, value);
+            let key = (bid, *offset);
+            let atomics = st.borrow().atomics.clone();
+            let prev = atomics.borrow().get(&key).copied();
+            match prev {
+                Some(prev_ord)
+                    if prev_ord != *ordering
+                        && prev_ord != AtomicOrdering::Seq_cst
+                        && *ordering != AtomicOrdering::Seq_cst =>
+                {
+                    fail(
+                        fctx,
+                        inst,
+                        TrapKind::Atomic_ordering_mismatch,
+                        format!(
+                            "conflicting atomic orderings on the same address ({} vs {})",
+                            ordering_name(prev_ord),
+                            ordering_name(*ordering)
+                        ),
+                        Some(base.clone()),
+                        None,
+                        None,
+                        None,
+                    );
+                }
+                _ => {
+                    ensure_owned(st);
+                    let atomics2 = st.borrow().atomics.clone();
+                    atomics2.borrow_mut().insert(key, *ordering);
+                }
+            }
+            let mut o = bind_opts();
+            o.ephemeral = true;
+            let _ = bind(
+                st,
+                fctx,
+                inst,
+                rid(fctx, inst, dst),
+                capability::mask_active,
+                o,
+            );
+            let _ = ty;
+        }
+        Fence(_) => {}
+        body::Borrow { dst, src, mut_ } => {
+            do_borrow(st, fctx, inst, rid(fctx, inst, dst), src, *mut_);
+        }
+        Move_inst(rname) => {
+            if is_const_name(fctx, rname) {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Const_mutation,
+                    format!("cannot move @const '{}'", rname),
+                    Some(rname.clone()),
+                    None,
+                    None,
+                    None,
+                );
+            }
+            move_check(st, fctx, inst, rid(fctx, inst, rname), true);
+        }
+        Release(rname) => {
+            if is_const_name(fctx, rname) {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Const_mutation,
+                    format!("cannot release @const '{}'", rname),
+                    Some(rname.clone()),
+                    Some("@const values are read-only".to_string()),
+                    None,
+                    None,
+                );
+            }
+            do_release(st, fctx, inst, rid(fctx, inst, rname));
+        }
+        Assign { dst, src } => {
+            let did = rid(fctx, inst, dst);
+            match src {
+                Reg(rname) => {
+                    let sid = rid(fctx, inst, rname);
+                    let sr = row_or_zero(st, sid);
+                    unknown_or_moved_row(fctx, inst, sid, sr.mask);
+                    let smask = sr.mask;
+                    let sflags = sr.flags;
+                    let sok = sr.okind;
+                    let soid = sr.oid;
+                    let sip = sr.iparent;
+                    let sfty = sr.fty;
+                    let fallible_ty = if sfty >= 0 {
+                        prim_type_of_tag(sfty)
+                    } else {
+                        None
+                    };
+                    if smask & capability::mask_borrow_view != 0 {
+                        let mut o = bind_opts();
+                        o.okind = sok;
+                        o.oid = soid;
+                        o.stack = sflags & f_stack != 0;
+                        o.mut_ = sflags & f_view_mut != 0;
+                        o.iparent = sip;
+                        o.ephemeral = sflags & f_ephemeral != 0;
+                        o.fallible_ty = fallible_ty;
+                        o.alloc_root = sflags & f_alloc_root != 0;
+                        o.arena = sflags & f_arena != 0;
+                        o.moved_in = true;
+                        o.replace_alloc = true;
+                        let _ = bind(st, fctx, inst, did, smask, o);
+                        // View Assign is a move, not a copy: the lock
+                        // count transfers with the view (no locks++),
+                        // and src is consumed so a second live alias
+                        // cannot store through the same borrow.
+                        // Consume only after bind succeeds, so a
+                        // redefinition error leaves src live.
+                        // Derived children and taken-slot keys
+                        // follow the view to dst.  Self-assign is a
+                        // no-op.
+                        if did != sid {
+                            ensure_owned(st);
+                            let children = st.borrow().children.clone();
+                            let kids_opt =
+                                children.borrow().get(&sid).cloned();
+                            if let Some(kids) = kids_opt {
+                                children.borrow_mut().remove(&sid);
+                                let cur = match children
+                                    .borrow()
+                                    .get(&did)
+                                {
+                                    Some(l) => l.clone(),
+                                    None => Vec::new(),
+                                };
+                                let mut merged = kids.clone();
+                                merged.extend(cur);
+                                children.borrow_mut().insert(did, merged);
+                                for kid in kids {
+                                    let kr = row_or_zero(st, kid);
+                                    if kr.iparent == sid {
+                                        update_row(st, kid, |r| Row {
+                                            iparent: did,
+                                            ..r
+                                        });
+                                    }
+                                }
+                            }
+                            let taken = st.borrow().taken.clone();
+                            if taken.borrow().len() > 0 {
+                                let mut moved: Vec<((i64, i64), i64, ())> =
+                                    Vec::new();
+                                for (k, v) in taken.borrow().iter() {
+                                    if k.0 == sid {
+                                        moved.push((*k, k.1, *v));
+                                    }
+                                }
+                                let mut g = taken.borrow_mut();
+                                for (k, off, v) in moved {
+                                    g.remove(&k);
+                                    g.insert((did, off), v);
+                                }
+                            }
+                            set_mask(st, sid, capability::mask_consumed);
+                        }
+                    } else {
+                        move_check(st, fctx, inst, sid, false);
+                        let dmask = if smask == capability::mask_untracked
+                        {
+                            capability::mask_untracked
+                        } else if smask & capability::mask_locked_mut != 0 {
+                            capability::mask_locked_mut
+                        } else if smask & capability::mask_locked_read != 0
+                        {
+                            capability::mask_locked_read
+                        } else {
+                            capability::mask_active
+                                | (smask & capability::mask_interior_ptr)
+                                | (smask & capability::mask_immutable)
+                        };
+                        let mut o = bind_opts();
+                        o.okind = sok;
+                        o.oid = soid;
+                        o.stack = sflags & f_stack != 0;
+                        o.mut_ = sflags & f_view_mut != 0;
+                        o.iparent = sip;
+                        o.ephemeral = sflags & f_ephemeral != 0;
+                        o.fallible_ty = fallible_ty;
+                        o.alloc_root = sflags & f_alloc_root != 0;
+                        o.arena = sflags & f_arena != 0;
+                        o.moved_in = true;
+                        o.replace_alloc = true;
+                        let _ = bind(st, fctx, inst, did, dmask, o);
+                    }
+                }
+                Const_ref(_) => {
+                    let mut o = bind_opts();
+                    o.replace_alloc = true;
+                    let _ = bind(
+                        st,
+                        fctx,
+                        inst,
+                        did,
+                        capability::mask_active
+                            | capability::mask_immutable,
+                        o,
+                    );
+                }
+                v => {
+                    check_value_read(st, fctx, inst, v);
+                    let mut o = bind_opts();
+                    o.ephemeral = true;
+                    o.replace_alloc = true;
+                    let _ = bind(
+                        st,
+                        fctx,
+                        inst,
+                        did,
+                        capability::mask_active,
+                        o,
+                    );
+                }
+            }
+        }
+        Op { dst, a, b, c, .. } => {
+            check_value_read(st, fctx, inst, a);
+            if let Some(bv) = b {
+                check_value_read(st, fctx, inst, bv);
+            }
+            if let Some(cv) = c {
+                check_value_read(st, fctx, inst, cv);
+            }
+            let mut o = bind_opts();
+            o.ephemeral = true;
+            o.replace_alloc = true;
+            let _ = bind(
+                st,
+                fctx,
+                inst,
+                rid(fctx, inst, dst),
+                capability::mask_active,
+                o,
+            );
+        }
+        Ptr_add { dst, base, off } => {
+            let bid = rid(fctx, inst, base);
+            read_check(st, fctx, inst, bid);
+            check_value_read(st, fctx, inst, off);
+            let br = row_or_zero(st, bid);
+            let parent = if br.mask & capability::mask_borrow_view != 0 {
+                bid
+            } else {
+                br.iparent
+            };
+            let mut o = bind_opts();
+            o.iparent = parent;
+            o.stack = br.flags & f_stack != 0;
+            o.arena = br.flags & f_arena != 0;
+            o.ephemeral =
+                br.flags & (f_ephemeral | f_stack | f_arena) != 0;
+            let _ = bind(
+                st,
+                fctx,
+                inst,
+                rid(fctx, inst, dst),
+                if br.mask == capability::mask_untracked {
+                    capability::mask_untracked
+                } else {
+                    capability::mask_active
+                        | capability::mask_interior_ptr
+                },
+                o,
+            );
+        }
+        Jmp(_) | Br { .. } | Br_null { .. } | Label(_) => {}
+        Call { dst, func, args } => {
+            let callee_info =
+                fctx.callees[idx as usize].clone();
+            do_call(st, fctx, inst, dst, func, args, callee_info);
+        }
+        Call_indirect { dst, fn_, args, .. } => {
+            check_value_read(st, fctx, inst, fn_);
+            for arg in args {
+                match (arg.acap, &arg.aval) {
+                    (Borrow, Reg(rname)) => {
+                        read_check(st, fctx, inst, rid(fctx, inst, rname));
+                    }
+                    (Borrow, _) => {}
+                    (Move, Reg(rname)) => {
+                        move_check(
+                            st,
+                            fctx,
+                            inst,
+                            rid(fctx, inst, rname),
+                            true,
+                        );
+                    }
+                    (Move, _) => {}
+                    (Raw, Reg(rname)) => {
+                        if !is_ffi_wrapper(fctx.sig_) {
+                            fail(
+                                fctx,
+                                inst,
+                                TrapKind::Illegal_unsafe_context,
+                                format!(
+                                    "raw argument '{}' outside @ffi_wrapper",
+                                    rname
+                                ),
+                                Some(rname.clone()),
+                                None,
+                                None,
+                                None,
+                            );
+                        }
+                        read_check(st, fctx, inst, rid(fctx, inst, rname));
+                    }
+                    (Raw, _) => {}
+                    (By_value, v) => {
+                        check_value_read(st, fctx, inst, v);
+                        if let Reg(rname) = v {
+                            if let Some(vid) =
+                                fctx.reg_id.get(rname).copied()
+                            {
+                                let vr = row_or_zero(st, vid);
+                                if vr.mask & capability::mask_active != 0
+                                    && vr.mask
+                                        & capability::mask_borrow_view
+                                        == 0
+                                {
+                                    set_mask(
+                                        st,
+                                        vid,
+                                        capability::mask_untracked,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(d) = dst {
+                let _ = bind(
+                    st,
+                    fctx,
+                    inst,
+                    rid(fctx, inst, d),
+                    capability::mask_active,
+                    bind_opts(),
+                );
+            }
+        }
+        Try_op { dst, src } => {
+            let sid = rid(fctx, inst, src);
+            let tag = fty_of(st, sid);
+            let payload_ty = if tag >= 0 {
+                prim_type_of_tag(tag)
+            } else {
+                None
+            };
+            let m = mask_of(st, sid);
+            if m & capability::mask_fallible == 0 {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Fallible_contract_mismatch,
+                    format!(
+                        "'?' applied to non-fallible register '{}'",
+                        src
+                    ),
+                    Some(src.clone()),
+                    Some(
+                        "? is only for results of fallible (T!) functions"
+                            .to_string(),
+                    ),
+                    Some(capability::mask_fallible),
+                    Some(m),
+                );
+            }
+            early_leak_check(st, fctx, inst, sid);
+            let scalar_payload = match payload_ty {
+                Some(t) => is_scalar(t),
+                None => false,
+            };
+            if scalar_payload {
+                set_mask_flag(
+                    st,
+                    sid,
+                    m & !capability::mask_fallible,
+                    f_ephemeral,
+                );
+            } else {
+                set_mask(st, sid, m & !capability::mask_fallible);
+            }
+            let mut o = bind_opts();
+            o.ephemeral = scalar_payload;
+            let _ = bind(
+                st,
+                fctx,
+                inst,
+                rid(fctx, inst, dst),
+                capability::mask_active,
+                o,
+            );
+        }
+        Try_bare(src) => {
+            let sid = rid(fctx, inst, src);
+            let m = mask_of(st, sid);
+            if m & capability::mask_fallible == 0 {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Fallible_contract_mismatch,
+                    format!(
+                        "'?' applied to non-fallible register '{}'",
+                        src
+                    ),
+                    Some(src.clone()),
+                    None,
+                    Some(capability::mask_fallible),
+                    Some(m),
+                );
+            }
+            early_leak_check(st, fctx, inst, sid);
+            set_mask_clear_flag(
+                st,
+                sid,
+                m & !capability::mask_fallible,
+                f_ephemeral,
+            );
+        }
+        Early_return => {
+            leak_check(
+                st,
+                fctx,
+                inst,
+                TrapKind::Early_return_leak,
+                None,
+            );
+        }
+        Panic(_) => {}
+        Panic_msg { .. } => {}
+        Return(v) => {
+            if let Some(Reg(rname)) = v {
+                if let Some(rid0) = fctx.reg_id.get(rname).copied() {
+                    if has_flag(st, rid0, f_stack) {
+                        fail(
+                            fctx,
+                            inst,
+                            TrapKind::Stack_escape,
+                            format!(
+                                "stack allocation '{}' cannot be returned",
+                                rname
+                            ),
+                            Some(rname.clone()),
+                            Some(
+                                "copy the value out or heap-allocate (alloc ^ptr)"
+                                    .to_string(),
+                            ),
+                            None,
+                            None,
+                        );
+                    }
+                }
+            }
+            let returned_id = match v {
+                Some(Reg(rname)) => fctx.reg_id.get(rname).copied(),
+                _ => None,
+            };
+            match v {
+                None => {}
+                Some(Reg(rname)) => {
+                    let id = rid(fctx, inst, rname);
+                    if fctx.sig_.return_cap == Some(Move) {
+                        move_check(st, fctx, inst, id, true);
+                    } else {
+                        read_check(st, fctx, inst, id);
+                    }
+                }
+                Some(Const_ref(_)) => {}
+                Some(_) => {}
+            }
+            leak_check(
+                st,
+                fctx,
+                inst,
+                TrapKind::Memory_leak,
+                returned_id,
+            );
+        }
+        Raw_cast { dst, src } => {
+            if !is_ffi_wrapper(fctx.sig_) {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Illegal_unsafe_context,
+                    format!("raw cast '*{}' outside @ffi_wrapper", src),
+                    Some(src.clone()),
+                    Some(
+                        "move unsafe pointer work into an @ffi_wrapper (airlock) function"
+                            .to_string(),
+                    ),
+                    None,
+                    None,
+                );
+            }
+            let sid = rid(fctx, inst, src);
+            if mask_of(st, sid) == 0 {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Unknown_register,
+                    format!("unknown register '{}'", src),
+                    Some(src.clone()),
+                    None,
+                    None,
+                    None,
+                );
+            }
+            let _ = bind(
+                st,
+                fctx,
+                inst,
+                rid(fctx, inst, dst),
+                capability::mask_untracked,
+                bind_opts(),
+            );
+        }
+        Assume_safe { dst, src } => {
+            if !is_ffi_wrapper(fctx.sig_) {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Illegal_unsafe_context,
+                    "assume_safe outside @ffi_wrapper".to_string(),
+                    Some(src.clone()),
+                    Some("assume_* is airlock-only".to_string()),
+                    None,
+                    None,
+                );
+            }
+            let sid = rid(fctx, inst, src);
+            if mask_of(st, sid) == 0 {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Unknown_register,
+                    format!("unknown register '{}'", src),
+                    Some(src.clone()),
+                    None,
+                    None,
+                    None,
+                );
+            }
+            let mut o = bind_opts();
+            o.ephemeral = has_flag(st, sid, f_ephemeral);
+            let _ = bind(
+                st,
+                fctx,
+                inst,
+                rid(fctx, inst, dst),
+                capability::mask_active,
+                o,
+            );
+        }
+        Assume_borrow { dst, src, mut_ } => {
+            if !is_ffi_wrapper(fctx.sig_) {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Illegal_unsafe_context,
+                    "assume_borrow outside @ffi_wrapper".to_string(),
+                    Some(src.clone()),
+                    Some("assume_* is airlock-only".to_string()),
+                    None,
+                    None,
+                );
+            }
+            let sid = rid(fctx, inst, src);
+            if mask_of(st, sid) == 0 {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Unknown_register,
+                    format!("unknown register '{}'", src),
+                    Some(src.clone()),
+                    None,
+                    None,
+                    None,
+                );
+            }
+            let mask = capability::mask_active
+                | capability::mask_borrow_view
+                | capability::mask_ffi_borrow
+                | (if *mut_ {
+                    capability::mask_locked_mut
+                } else {
+                    capability::mask_locked_read
+                });
+            let mut o = bind_opts();
+            o.okind = o_reg;
+            o.oid = sid;
+            o.mut_ = *mut_;
+            let _ = bind(st, fctx, inst, rid(fctx, inst, dst), mask, o);
+            ensure_owned(st);
+            let locks = st.borrow().locks.clone();
+            let cur = match locks.borrow().get(&sid) {
+                Some(n) => *n,
+                None => 0,
+            };
+            locks.borrow_mut().insert(sid, cur + 1);
+        }
+        Transfer { container, value_reg } => {
+            let cid = rid(fctx, inst, container);
+            let cm = mask_of(st, cid);
+            if cm & capability::mask_borrow_view != 0
+                || cm & capability::mask_interior_ptr != 0
+            {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Transfer_into_borrow,
+                    format!(
+                        "transfer target '{}' is not a live owned container",
+                        container
+                    ),
+                    Some(container.clone()),
+                    None,
+                    Some(capability::mask_active),
+                    Some(cm),
+                );
+            }
+            if cm & capability::mask_immutable != 0 {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Transfer_into_immutable,
+                    format!(
+                        "transfer target '{}' is immutable",
+                        container
+                    ),
+                    Some(container.clone()),
+                    None,
+                    Some(capability::mask_active),
+                    Some(cm),
+                );
+            }
+            if cm
+                & (capability::mask_locked_read
+                    | capability::mask_locked_mut)
+                != 0
+            {
+                fail(
+                    fctx,
+                    inst,
+                    TrapKind::Borrow_conflict,
+                    format!(
+                        "transfer target '{}' is borrowed",
+                        container
+                    ),
+                    Some(container.clone()),
+                    None,
+                    None,
+                    None,
+                );
+            }
+            move_check(
+                st,
+                fctx,
+                inst,
+                rid(fctx, inst, value_reg),
+                true,
+            );
+            set_mask(st, cid, cm | capability::mask_owns_children);
+        }
+        Memcpy { dst, src, n } | Memmove { dst, src, n } => {
+            check_value_read(st, fctx, inst, dst);
+            check_value_read(st, fctx, inst, src);
+            check_value_read(st, fctx, inst, n);
+            if let Reg(rname) = dst {
+                if let Some(id) = fctx.reg_id.get(rname).copied() {
+                    if is_const_origin(st, id) {
+                        fail(
+                            fctx,
+                            inst,
+                            TrapKind::Const_mutation,
+                            format!(
+                                "memcpy into @const borrow '{}'",
+                                rname
+                            ),
+                            Some(rname.clone()),
+                            None,
+                            None,
+                            None,
+                        );
+                    }
+                }
+            }
+        }
+        Memset { dst, val_byte, n } => {
+            check_value_read(st, fctx, inst, dst);
+            check_value_read(st, fctx, inst, val_byte);
+            check_value_read(st, fctx, inst, n);
+        }
+        Va_op { .. } => {}
+        Rdtsc(dst) => {
+            let mut o = bind_opts();
+            o.ephemeral = true;
+            let _ = bind(
+                st,
+                fctx,
+                inst,
+                rid(fctx, inst, dst),
+                capability::mask_active,
+                o,
+            );
+        }
+        Native(_) => {}
+        Assume_cap { .. }
+        | Assert_cap { .. }
+        | Register_contract { .. }
+        | Assume_pred { .. }
+        | Assert_pred { .. }
+        | Handle_fails { .. } => {}
+    }
+}
+
+// Join of two predecessor states at a phi point.
+enum JoinResult {
+    Join_ok(State, bool),
+    Join_conflict(i64, i64, i64),
+}
+
+fn join_states_go(a: &State, b: &State) -> JoinResult {
+    stat_incr(&STAT_JOINS);
+    // Fast path: field-equal rows can neither conflict nor change a
+    // mask (every merge branch with ma = mb keeps ra), and the sole
+    // caller discards the merged state when no mask changed, so
+    // returning [a] is unobservable.
+    let a_taken = a.borrow().taken.clone();
+    let b_taken = b.borrow().taken.clone();
+    let mut taken_new = false;
+    for k in b_taken.borrow().keys() {
+        if !a_taken.borrow().contains_key(k) {
+            taken_new = true;
+        }
+    }
+    let rows_equal = a.borrow().rows == b.borrow().rows;
+    if !taken_new && rows_equal {
+        stat_incr(&STAT_JOIN_FAST);
+        return JoinResult::Join_ok(a.clone(), false);
+    }
+    let mut conflict: Option<(i64, i64, i64)> = None;
+    let mut mask_changed = taken_new;
+    // IntMap.merge over ascending ids; BTreeMap union walk in the
+    // same order, so the first recorded conflict is the same id.
+    let a_rows = a.borrow().rows.clone();
+    let b_rows = b.borrow().rows.clone();
+    let mut keys: BTreeSet<i64> = BTreeSet::new();
+    for k in a_rows.keys() {
+        keys.insert(*k);
+    }
+    for k in b_rows.keys() {
+        keys.insert(*k);
+    }
+    let mut rows: BTreeMap<i64, Row> = BTreeMap::new();
+    for i in keys {
+        stat_incr(&STAT_JOIN_MERGE_ROWS);
+        let rao = a_rows.get(&i).copied();
+        let rbo = b_rows.get(&i).copied();
+        let merged_row: Option<Row> = match (rao, rbo) {
+            (Some(ra), Some(rb)) => {
+                let ma = ra.mask;
+                let mb = rb.mask;
+                if ma == mb {
+                    Some(ra)
+                } else if ma == 0 {
+                    if mb != 0 {
+                        mask_changed = true;
+                        stat_incr(&STAT_JOIN_DIFF_ROWS);
+                    }
+                    Some(rb)
+                } else if mb == 0 {
+                    Some(ra)
+                } else if ra.flags & f_ephemeral != 0
+                    || rb.flags & f_ephemeral != 0
+                {
+                    let nm = if ma == capability::mask_consumed {
+                        mb
+                    } else {
+                        ma
+                    };
+                    if nm != ma {
+                        mask_changed = true;
+                        stat_incr(&STAT_JOIN_DIFF_ROWS);
+                    }
+                    Some(Row {
+                        mask: nm,
+                        flags: ra.flags | f_ephemeral,
+                        ..ra
+                    })
+                } else if ma == capability::mask_untracked
+                    || mb == capability::mask_untracked
+                {
+                    if capability::mask_untracked != ma {
+                        mask_changed = true;
+                        stat_incr(&STAT_JOIN_DIFF_ROWS);
+                    }
+                    Some(Row {
+                        mask: capability::mask_untracked,
+                        ..ra
+                    })
+                } else if ma & capability::mask_borrow_view != 0
+                    && mb & capability::mask_borrow_view != 0
+                    && ma & capability::mask_active != 0
+                    && mb & capability::mask_active != 0
+                {
+                    if ma & mb != ma {
+                        mask_changed = true;
+                        stat_incr(&STAT_JOIN_DIFF_ROWS);
+                    }
+                    Some(Row { mask: ma & mb, ..ra })
+                } else if ma & !capability::mask_immutable
+                    == capability::mask_active
+                    && mb
+                        & (capability::mask_locked_read
+                            | capability::mask_locked_mut)
+                        != 0
+                    && mb & capability::mask_active == 0
+                {
+                    if mb != ma {
+                        mask_changed = true;
+                        stat_incr(&STAT_JOIN_DIFF_ROWS);
+                    }
+                    Some(rb)
+                } else if mb & !capability::mask_immutable
+                    == capability::mask_active
+                    && ma
+                        & (capability::mask_locked_read
+                            | capability::mask_locked_mut)
+                        != 0
+                    && ma & capability::mask_active == 0
+                {
+                    if ma != mb {
+                        mask_changed = true;
+                        stat_incr(&STAT_JOIN_DIFF_ROWS);
+                    }
+                    Some(ra)
+                } else if ra.flags & f_moved != 0
+                    || rb.flags & f_moved != 0
+                {
+                    let nm = if ma == capability::mask_consumed {
+                        mb
+                    } else {
+                        ma
+                    };
+                    if nm != ma {
+                        mask_changed = true;
+                        stat_incr(&STAT_JOIN_DIFF_ROWS);
+                    }
+                    Some(Row { mask: nm, ..ra })
+                } else {
+                    if conflict.is_none() {
+                        conflict = Some((i, ma, mb));
+                    }
+                    Some(ra)
+                }
+            }
+            (Some(ra), None) => Some(ra),
+            (None, Some(rb)) => {
+                if rb.mask != 0 {
+                    mask_changed = true;
+                    stat_incr(&STAT_JOIN_DIFF_ROWS);
+                }
+                Some(rb)
+            }
+            (None, None) => None,
+        };
+        if let Some(r) = merged_row {
+            rows.insert(i, r);
+        }
+    }
+    // The merged state is only kept by the caller when a mask
+    // changed; on conflict or no-change it is discarded, so defer
+    // the clone and the side-table merges until they are needed.
+    match conflict {
+        Some((reg_id, ma, mb)) => JoinResult::Join_conflict(reg_id, ma, mb),
+        None => {
+            if !mask_changed {
+                JoinResult::Join_ok(a.clone(), false)
+            } else {
+                stat_incr(&STAT_JOIN_CHANGED);
+                let merged = clone_state(a);
+                {
+                    let mut g = merged.borrow_mut();
+                    g.rows = rows;
+                    let b_roots = b.borrow().roots.clone();
+                    for id in b_roots {
+                        g.roots.insert(id);
+                    }
+                }
+                let b_locks = b.borrow().locks.clone();
+                let b_lock_entries: Vec<(i64, i64)> =
+                    b_locks.borrow().iter().map(|(k, v)| (*k, *v)).collect();
+                for (k, v) in b_lock_entries {
+                    let m_locks = merged.borrow().locks.clone();
+                    let cur = match m_locks.borrow().get(&k) {
+                        Some(n) => *n,
+                        None => 0,
+                    };
+                    if v > cur {
+                        ensure_owned(&merged);
+                        let m_locks2 = merged.borrow().locks.clone();
+                        m_locks2.borrow_mut().insert(k, v);
+                    }
+                }
+                let b_children = b.borrow().children.clone();
+                let b_child_entries: Vec<(i64, Vec<i64>)> = b_children
+                    .borrow()
+                    .iter()
+                    .map(|(k, v)| (*k, v.clone()))
+                    .collect();
+                for (k, v) in b_child_entries {
+                    let m_children = merged.borrow().children.clone();
+                    if !m_children.borrow().contains_key(&k) {
+                        ensure_owned(&merged);
+                        let m_children2 = merged.borrow().children.clone();
+                        m_children2.borrow_mut().insert(k, v);
+                    }
+                }
+                // atomic-ordering history from either predecessor
+                // must survive the join, else a later conflicting
+                // ordering is missed
+                let b_atomics = b.borrow().atomics.clone();
+                let b_atomic_entries: Vec<((i64, i64), AtomicOrdering)> =
+                    b_atomics
+                        .borrow()
+                        .iter()
+                        .map(|(k, v)| (*k, *v))
+                        .collect();
+                for (k, v) in b_atomic_entries {
+                    let m_atomics = merged.borrow().atomics.clone();
+                    if !m_atomics.borrow().contains_key(&k) {
+                        ensure_owned(&merged);
+                        let m_atomics2 = merged.borrow().atomics.clone();
+                        m_atomics2.borrow_mut().insert(k, v);
+                    }
+                }
+                let b_taken_entries: Vec<(i64, i64)> =
+                    b_taken.borrow().keys().copied().collect();
+                for k in b_taken_entries {
+                    let m_taken = merged.borrow().taken.clone();
+                    if !m_taken.borrow().contains_key(&k) {
+                        ensure_owned(&merged);
+                        let m_taken2 = merged.borrow().taken.clone();
+                        m_taken2.borrow_mut().insert(k, ());
+                    }
+                }
+                JoinResult::Join_ok(merged, true)
+            }
+        }
+    }
+}
+
+fn join_states(a: &State, b: &State) -> JoinResult {
+    if prof_on() {
+        let t_ = unix_gettimeofday();
+        let r = join_states_go(a, b);
+        stat_add_time(&TM_JOIN, unix_gettimeofday() - t_);
+        r
+    } else {
+        join_states_go(a, b)
+    }
+}
+
+fn successors(fctx: &Fctx, idx: i64) -> Vec<String> {
+    match &fctx.module_.insts[idx as usize].body {
+        Jmp(l) => vec![l.clone()],
+        Br { then_label, else_label, .. } => {
+            vec![then_label.clone(), else_label.clone()]
+        }
+        Br_null { null_label, notnull_label, .. } => {
+            vec![null_label.clone(), notnull_label.clone()]
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn fail_at_label(
+    module_: &Module,
+    fsig: &FuncSig,
+    idx: i64,
+    t: TrapKind,
+    msg: String,
+    reg: &str,
+    expected: Option<i64>,
+    actual: Option<i64>,
+    func_name: Option<String>,
+    is_ffi: Option<bool>,
+) -> ! {
+    let inst = &module_.insts[idx as usize];
+    let (up_file, up_line, up_col) = match &inst.upstream {
+        Some(u) => (Some(u.ufile.clone()), u.uline, u.ucol),
+        None => (None, 0, 0),
+    };
+    crate::trap::raise_report(crate::trap::make(
+        t,
+        msg,
+        Some(inst.origin_file.clone()),
+        inst.expanded_line,
+        inst.source_line,
+        if reg.is_empty() {
+            None
+        } else {
+            Some(reg.to_string())
+        },
+        Vec::new(),
+        Some(match func_name {
+            Some(f) => f,
+            None => write_header(fsig),
+        }),
+        is_ffi,
+        expected,
+        actual,
+        None,
+        up_file,
+        up_line,
+        up_col,
+    ))
+}
+
+// One fused setup pass (compile perf): register collection
+// (discovery order is reg_id order), released-anywhere name set,
+// label table + duplicate check, loop-region inputs, leaders,
+// and the first fallthrough trap candidate.  Trap order is
+// preserved exactly: a duplicate label anywhere traps during
+// this pass, before the recorded fallthrough / unknown-label
+// candidate is raised after it; fallthrough vs unknown keeps
+// the old per-index order, fallthrough first at the same index;
+// the end-of-body terminator check still runs after both.
+// Released names are resolved through reg_id by the caller, so
+// names that are not registers (e.g. consts) are ignored exactly
+// as before.
+struct Setup {
+    reg_names: Vec<String>,
+    reg_id: HashMap<String, i64>,
+    released_names: HashMap<String, ()>,
+    labels: HashMap<String, i64>,
+    leaders: Vec<bool>,
+    jump_targets: Vec<(i64, String)>,
+    alloc_sites: Vec<(i64, String)>,
+    first_fallthrough: Option<i64>,
+}
+
+fn setup_add(
+    seen: &mut HashMap<String, bool>,
+    order: &mut Vec<String>,
+    name: &str,
+) {
+    if !name.is_empty() && !seen.contains_key(name) {
+        seen.insert(name.to_string(), true);
+        order.insert(0, name.to_string());
+    }
+}
+
+fn setup_add_value(
+    seen: &mut HashMap<String, bool>,
+    order: &mut Vec<String>,
+    v: &value,
+) {
+    if let Reg(r) = v {
+        setup_add(seen, order, r);
+    }
+}
+
+fn setup_add_base(
+    m: &Module,
+    seen: &mut HashMap<String, bool>,
+    order: &mut Vec<String>,
+    name: &str,
+) {
+    if find_const(m, name).is_none() {
+        setup_add(seen, order, name);
+    }
+}
+
+fn collect_setup(m: &Module, fsig: &FuncSig, lo: i64, hi: i64) -> Setup {
+    let mut seen: HashMap<String, bool> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    let mut released_names: HashMap<String, ()> = HashMap::new();
+    let mut labels: HashMap<String, i64> = HashMap::new();
+    let n = if hi - lo > 0 { hi - lo } else { 0 };
+    let mut leaders: Vec<bool> = vec![false; n as usize];
+    if hi > lo {
+        leaders[0] = true;
+    }
+    let mut jump_targets: Vec<(i64, String)> = Vec::new();
+    let mut alloc_sites: Vec<(i64, String)> = Vec::new();
+    let mut first_fallthrough: Option<i64> = None;
+    for p in &fsig.params {
+        setup_add(&mut seen, &mut order, &p.pname);
+    }
+    let mut i = lo;
+    while i < hi {
+        let body = &m.insts[i as usize].body;
+        match body {
+            Release(r) => {
+                released_names.insert(r.clone(), ());
+            }
+            Move_inst(r) => {
+                released_names.insert(r.clone(), ());
+            }
+            Return(Some(Reg(r))) => {
+                released_names.insert(r.clone(), ());
+            }
+            Assign { src: Reg(r), .. } => {
+                released_names.insert(r.clone(), ());
+            }
+            Transfer { value_reg, .. } => {
+                released_names.insert(value_reg.clone(), ());
+            }
+            Call { args, .. } | Call_indirect { args, .. } => {
+                for a in args {
+                    if a.acap == Move {
+                        if let Reg(r) = &a.aval {
+                            released_names.insert(r.clone(), ());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        match body {
+            Label(name) => {
+                leaders[(i - lo) as usize] = true;
+                if labels.contains_key(name) {
+                    fail_at_label(
+                        m,
+                        fsig,
+                        i,
+                        TrapKind::Duplicate_label,
+                        format!("duplicate label '{}'", name),
+                        name,
+                        None,
+                        None,
+                        None,
+                        None,
+                    );
+                }
+                labels.insert(name.clone(), i);
+            }
+            Alloc { dst, .. } => {
+                alloc_sites.insert(0, (i, dst.clone()));
+            }
+            Jmp(l) => {
+                jump_targets.insert(0, (i, l.clone()));
+            }
+            Br { then_label, else_label, .. } => {
+                jump_targets.insert(0, (i, else_label.clone()));
+                jump_targets.insert(0, (i, then_label.clone()));
+            }
+            Br_null { null_label, notnull_label, .. } => {
+                jump_targets.insert(0, (i, notnull_label.clone()));
+                jump_targets.insert(0, (i, null_label.clone()));
+            }
+            _ => {}
+        }
+        if is_terminator(body) && i + 1 < hi {
+            leaders[(i + 1 - lo) as usize] = true;
+        }
+        // fallthrough candidate (panic-exempt); falling through
+        // into a label is legal.  Unknown-label candidates are
+        // recorded after the pass, when the label table is
+        // complete, in the original jump order; merging the two
+        // candidate streams by index (fallthrough first at equal
+        // index) is done by the caller.
+        match body {
+            Label(_) => {}
+            _ => {
+                if i > lo && is_terminator(&m.insts[(i - 1) as usize].body)
+                {
+                    let prev_panic = match &m.insts[(i - 1) as usize].body
+                    {
+                        Panic(_) | Panic_msg { .. } => true,
+                        _ => false,
+                    };
+                    if !prev_panic && first_fallthrough.is_none() {
+                        first_fallthrough = Some(i);
+                    }
+                }
+            }
+        }
+        match body {
+            Alloc { dst, size, .. } => {
+                setup_add(&mut seen, &mut order, dst);
+                setup_add_value(&mut seen, &mut order, size);
+            }
+            Load { dst, base, .. } => {
+                setup_add(&mut seen, &mut order, dst);
+                setup_add_base(m, &mut seen, &mut order, base);
+            }
+            Store { base, value, .. } => {
+                setup_add_base(m, &mut seen, &mut order, base);
+                setup_add_value(&mut seen, &mut order, value);
+            }
+            Atomic_load { dst, base, .. } => {
+                setup_add(&mut seen, &mut order, dst);
+                setup_add_base(m, &mut seen, &mut order, base);
+            }
+            Atomic_store { base, value, .. } => {
+                setup_add_base(m, &mut seen, &mut order, base);
+                setup_add_value(&mut seen, &mut order, value);
+            }
+            Cmpxchg { dst, ok, base, expected, new_value, .. } => {
+                setup_add(&mut seen, &mut order, dst);
+                if let Some(o) = ok {
+                    setup_add(&mut seen, &mut order, o);
+                }
+                setup_add_base(m, &mut seen, &mut order, base);
+                setup_add_value(&mut seen, &mut order, expected);
+                setup_add_value(&mut seen, &mut order, new_value);
+            }
+            Atomic_rmw { dst, base, value, .. } => {
+                setup_add(&mut seen, &mut order, dst);
+                setup_add_base(m, &mut seen, &mut order, base);
+                setup_add_value(&mut seen, &mut order, value);
+            }
+            body::Borrow { dst, src, .. } => {
+                setup_add(&mut seen, &mut order, dst);
+                if find_const(m, src).is_none() {
+                    setup_add(&mut seen, &mut order, src);
+                }
+            }
+            Move_inst(r) => {
+                setup_add_base(m, &mut seen, &mut order, r);
+            }
+            Release(r) => {
+                setup_add_base(m, &mut seen, &mut order, r);
+            }
+            Assign { dst, src } => {
+                setup_add(&mut seen, &mut order, dst);
+                setup_add_value(&mut seen, &mut order, src);
+            }
+            Op { dst, a, b, c, .. } => {
+                setup_add(&mut seen, &mut order, dst);
+                setup_add_value(&mut seen, &mut order, a);
+                if let Some(bv) = b {
+                    setup_add_value(&mut seen, &mut order, bv);
+                }
+                if let Some(cv) = c {
+                    setup_add_value(&mut seen, &mut order, cv);
+                }
+            }
+            Ptr_add { dst, base, off } => {
+                setup_add(&mut seen, &mut order, dst);
+                setup_add_base(m, &mut seen, &mut order, base);
+                setup_add_value(&mut seen, &mut order, off);
+            }
+            Br { cond, .. } => {
+                setup_add(&mut seen, &mut order, cond);
+            }
+            Br_null { reg, .. } => {
+                setup_add(&mut seen, &mut order, reg);
+            }
+            Call { dst, args, .. } => {
+                if let Some(d) = dst {
+                    setup_add(&mut seen, &mut order, d);
+                }
+                for a in args {
+                    setup_add_value(&mut seen, &mut order, &a.aval);
+                }
+            }
+            Call_indirect { dst, fn_, args, .. } => {
+                if let Some(d) = dst {
+                    setup_add(&mut seen, &mut order, d);
+                }
+                setup_add_value(&mut seen, &mut order, fn_);
+                for a in args {
+                    setup_add_value(&mut seen, &mut order, &a.aval);
+                }
+            }
+            Try_op { dst, src } => {
+                setup_add(&mut seen, &mut order, dst);
+                setup_add(&mut seen, &mut order, src);
+            }
+            Try_bare(src) => {
+                setup_add(&mut seen, &mut order, src);
+            }
+            Return(Some(v)) => {
+                setup_add_value(&mut seen, &mut order, v);
+            }
+            Return(None) => {}
+            Panic(v) => {
+                setup_add_value(&mut seen, &mut order, v);
+            }
+            Panic_msg { code, msg, len } => {
+                setup_add_value(&mut seen, &mut order, code);
+                if let Some(mv) = msg {
+                    setup_add_value(&mut seen, &mut order, mv);
+                }
+                if let Some(lv) = len {
+                    setup_add_value(&mut seen, &mut order, lv);
+                }
+            }
+            Raw_cast { dst, src }
+            | Assume_safe { dst, src }
+            | Assume_borrow { dst, src, .. } => {
+                setup_add(&mut seen, &mut order, dst);
+                setup_add(&mut seen, &mut order, src);
+            }
+            Transfer { container, value_reg } => {
+                setup_add(&mut seen, &mut order, container);
+                setup_add(&mut seen, &mut order, value_reg);
+            }
+            Memcpy { dst, src, n } | Memmove { dst, src, n } => {
+                setup_add_value(&mut seen, &mut order, dst);
+                setup_add_value(&mut seen, &mut order, src);
+                setup_add_value(&mut seen, &mut order, n);
+            }
+            Memset { dst, val_byte, n } => {
+                setup_add_value(&mut seen, &mut order, dst);
+                setup_add_value(&mut seen, &mut order, val_byte);
+                setup_add_value(&mut seen, &mut order, n);
+            }
+            Va_op { operands, .. } => {
+                for op in operands {
+                    setup_add(&mut seen, &mut order, op);
+                }
+            }
+            Rdtsc(dst) => {
+                setup_add(&mut seen, &mut order, dst);
+            }
+            Fence(_) | Jmp(_) | Early_return | Label(_) | Native(_) => {}
+            Assume_cap { .. }
+            | Assert_cap { .. }
+            | Register_contract { .. }
+            | Assume_pred { .. }
+            | Assert_pred { .. }
+            | Handle_fails { .. } => {}
+        }
+        i += 1;
+    }
+    order.reverse();
+    let reg_names = order;
+    let mut reg_id: HashMap<String, i64> = HashMap::new();
+    let mut j: i64 = 0;
+    for name in &reg_names {
+        reg_id.insert(name.clone(), j);
+        j += 1;
+    }
+    Setup {
+        reg_names,
+        reg_id,
+        released_names,
+        labels,
+        leaders,
+        jump_targets,
+        alloc_sites,
+        first_fallthrough,
+    }
+}
+
+fn block_end_of(block_starts: &Vec<i64>, hi: i64, b: i64) -> i64 {
+    if b + 1 < block_starts.len() as i64 {
+        block_starts[(b + 1) as usize]
+    } else {
+        hi
+    }
+}
+
+// binary search: greatest block start <= idx (block_starts is
+// sorted and starts at lo <= idx for every in-function idx)
+fn block_of_idx(block_starts: &Vec<i64>, idx: i64) -> i64 {
+    let mut lo_b: i64 = 0;
+    let mut hi_b: i64 = block_starts.len() as i64;
+    while lo_b + 1 < hi_b {
+        let mid = (lo_b + hi_b) / 2;
+        if block_starts[mid as usize] <= idx {
+            lo_b = mid;
+        } else {
+            hi_b = mid;
+        }
+    }
+    lo_b
+}
+
+fn walk_chain(
+    in_chain: &mut Vec<bool>,
+    succs_of: &Vec<Vec<i64>>,
+    pred_counts: &Vec<i64>,
+    b: i64,
+) {
+    if !in_chain[b as usize] {
+        in_chain[b as usize] = true;
+        let succs = &succs_of[b as usize];
+        if succs.len() == 1 {
+            let nxt = succs[0];
+            if pred_counts[nxt as usize] == 1 {
+                walk_chain(in_chain, succs_of, pred_counts, nxt);
+            }
+        }
+    }
+}
+
+// worklist min-heap by block index (see verify_func): capacity-
+// doubling buffer, sift comparisons/order exactly as OCaml.
+fn heap_enqueue(
+    heap: &mut Vec<i64>,
+    heap_size: &mut i64,
+    inqueue: &mut Vec<bool>,
+    b: i64,
+) {
+    if !inqueue[b as usize] {
+        inqueue[b as usize] = true;
+        if *heap_size == heap.len() as i64 {
+            let cap = heap.len();
+            let mut h2: Vec<i64> = vec![0; 2 * cap];
+            let mut k: i64 = 0;
+            while k < *heap_size {
+                h2[k as usize] = heap[k as usize];
+                k += 1;
+            }
+            *heap = h2;
+        }
+        let n = *heap_size;
+        heap[n as usize] = b;
+        *heap_size = n + 1;
+        let mut i = n;
+        while i > 0 {
+            let par = (i - 1) / 2;
+            if heap[par as usize] <= heap[i as usize] {
+                i = -1;
+            } else {
+                let t = heap[par as usize];
+                heap[par as usize] = heap[i as usize];
+                heap[i as usize] = t;
+                i = par;
+            }
+        }
+    }
+}
+
+fn heap_down(heap: &mut Vec<i64>, n: i64, i: i64) {
+    let l = 2 * i + 1;
+    let r = l + 1;
+    let mut smallest = i;
+    if l < n - 1 && heap[l as usize] < heap[smallest as usize] {
+        smallest = l;
+    }
+    if r < n - 1 && heap[r as usize] < heap[smallest as usize] {
+        smallest = r;
+    }
+    if smallest != i {
+        let t = heap[i as usize];
+        heap[i as usize] = heap[smallest as usize];
+        heap[smallest as usize] = t;
+        heap_down(heap, n, smallest);
+    }
+}
+
+fn heap_dequeue(heap: &mut Vec<i64>, heap_size: &mut i64) -> i64 {
+    let n = *heap_size;
+    let top = heap[0];
+    *heap_size = n - 1;
+    if n > 1 {
+        // replicate the old copy-based dequeue array shape exactly:
+        // shift left, last element to root (duplicated at the tail
+        // slot).  A textbook heap removal changes block processing
+        // order and flips order-dependent join/trap outcomes
+        // (lockf UseAfterMove), so order is preserved verbatim;
+        // the win is no allocation, memmove only.
+        let last = heap[(n - 1) as usize];
+        let mut k: i64 = 0;
+        while k < n - 1 {
+            heap[k as usize] = heap[(k + 1) as usize];
+            k += 1;
+        }
+        heap[0] = last;
+        heap_down(heap, n, 0);
+    }
+    top
+}
+
+fn verify_func(
+    module_: &Module,
+    const_index: Rc<HashMap<String, i64>>,
+    callees: Rc<Vec<Option<(FuncSig, i64)>>>,
+    fsig: &FuncSig,
+) -> i64 {
+    let (lo, hi) = func_range(module_, fsig);
+    let setup = collect_setup(module_, fsig, lo, hi);
+    let reg_names = setup.reg_names;
+    let reg_id = setup.reg_id;
+    let released_names = setup.released_names;
+    let labels = setup.labels;
+    let leaders = setup.leaders;
+    let jump_targets = setup.jump_targets;
+    let alloc_sites = setup.alloc_sites;
+    let first_fallthrough = setup.first_fallthrough;
+    let nregs = reg_names.len() as i64;
+    let mut released_anywhere: Vec<bool> = vec![false; nregs as usize];
+    for name in released_names.keys() {
+        if let Some(id) = reg_id.get(name) {
+            released_anywhere[*id as usize] = true;
+        }
+    }
+    let mut loop_locals: Vec<bool> = vec![false; nregs as usize];
+    // loop-local allocation regions (leak-check exemption) via a
+    // difference array over region intervals: the old per-alloc
+    // exists over regions was O(allocs * regions)
+    {
+        let mut max_back: HashMap<String, i64> = HashMap::new();
+        for (i, name) in &jump_targets {
+            if let Some(head_idx) = labels.get(name) {
+                if *i > *head_idx {
+                    let cur = match max_back.get(name) {
+                        Some(mm) => {
+                            if *mm > *i {
+                                *mm
+                            } else {
+                                *i
+                            }
+                        }
+                        None => *i,
+                    };
+                    max_back.insert(name.clone(), cur);
+                }
+            }
+        }
+        if !max_back.is_empty() && !alloc_sites.is_empty() {
+            let mut diff: Vec<i64> = vec![0; (hi - lo + 1) as usize];
+            for (name, b) in &max_back {
+                if let Some(head_idx) = labels.get(name) {
+                    diff[(head_idx - lo) as usize] += 1;
+                    if b + 1 - lo < diff.len() as i64 {
+                        diff[(b + 1 - lo) as usize] -= 1;
+                    }
+                }
+            }
+            let cover_n = if hi - lo > 0 { hi - lo } else { 0 };
+            let mut cover: Vec<bool> = vec![false; cover_n as usize];
+            let mut depth: i64 = 0;
+            let mut k: i64 = 0;
+            while k < hi - lo {
+                depth += diff[k as usize];
+                cover[k as usize] = depth > 0;
+                k += 1;
+            }
+            for (i, dst) in &alloc_sites {
+                if cover[(i - lo) as usize] {
+                    if let Some(id) = reg_id.get(dst) {
+                        loop_locals[*id as usize] = true;
+                    }
+                }
+            }
+        }
+    }
+    let fctx = Fctx {
+        module_,
+        sig_: fsig,
+        lo,
+        hi,
+        reg_names,
+        reg_id,
+        const_index,
+        released_anywhere,
+        loop_locals,
+        callees,
+    };
+    // unknown-label candidates in original order, merged with the
+    // fallthrough candidate by index
+    let mut unknown_trap: Option<(i64, String)> = None;
+    {
+        let mut rev_targets = jump_targets.clone();
+        rev_targets.reverse();
+        for (i, l) in rev_targets {
+            if !labels.contains_key(&l) {
+                unknown_trap = Some((i, l));
+                break;
+            }
+        }
+    }
+    match (first_fallthrough, &unknown_trap) {
+        (Some(fi), Some((ui, ul))) => {
+            if fi <= *ui {
+                fail_at_label(
+                    module_,
+                    fsig,
+                    fi,
+                    TrapKind::Fallthrough_forbidden,
+                    "instruction after terminator without an intervening label"
+                        .to_string(),
+                    "",
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+            } else {
+                fail_at_label(
+                    module_,
+                    fsig,
+                    *ui,
+                    TrapKind::Forbidden_syntax,
+                    format!("unknown label '{}'", ul),
+                    ul,
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+            }
+        }
+        (Some(fi), None) => {
+            fail_at_label(
+                module_,
+                fsig,
+                fi,
+                TrapKind::Fallthrough_forbidden,
+                "instruction after terminator without an intervening label"
+                    .to_string(),
+                "",
+                None,
+                None,
+                None,
+                None,
+            );
+        }
+        (None, Some((ui, ul))) => {
+            fail_at_label(
+                module_,
+                fsig,
+                *ui,
+                TrapKind::Forbidden_syntax,
+                format!("unknown label '{}'", ul),
+                ul,
+                None,
+                None,
+                None,
+                None,
+            );
+        }
+        (None, None) => {}
+    }
+    if hi > lo && !is_terminator(&module_.insts[(hi - 1) as usize].body) {
+        fail_at_label(
+            module_,
+            fsig,
+            hi - 1,
+            TrapKind::Fallthrough_forbidden,
+            "function body ends without a terminator (jmp/br/return/panic)"
+                .to_string(),
+            "",
+            None,
+            None,
+            None,
+            None,
+        );
+    }
+    // basic blocks from the leaders bool array: already sorted
+    let mut block_starts: Vec<i64> = Vec::new();
+    {
+        let mut k = hi - lo - 1;
+        while k >= 0 {
+            if leaders[k as usize] {
+                block_starts.insert(0, lo + k);
+            }
+            k -= 1;
+        }
+    }
+    let nblocks = block_starts.len() as i64;
+    // entry state from params
+    let entry_state = new_state();
+    for p in &fsig.params {
+        let id = *fctx.reg_id.get(&p.pname).unwrap();
+        let (mask, okind, oid) = match p.pcap {
+            By_value => {
+                if p.pty == Ptr {
+                    (capability::mask_untracked, o_none, 0)
+                } else {
+                    (capability::mask_active, o_none, 0)
+                }
+            }
+            Move => (capability::mask_active, o_none, 0),
+            Borrow => (
+                capability::mask_active
+                    | capability::mask_borrow_view
+                    | capability::mask_locked_read,
+                o_param,
+                id,
+            ),
+            Raw => (capability::mask_untracked, o_none, 0),
+        };
+        insert_row(
+            &entry_state,
+            id,
+            Row {
+                mask,
+                flags: if is_scalar(p.pty) || p.pcap == Borrow {
+                    f_ephemeral
+                } else {
+                    0
+                },
+                okind,
+                oid,
+                iparent: -1,
+                fty: -1,
+            },
+        );
+    }
+    let mut in_states: Vec<Option<State>> =
+        vec![None; nblocks as usize];
+    if nblocks > 0 {
+        in_states[0] = Some(entry_state);
+    }
+    // Predecessor counts for the straight-line chain walk below:
+    // a block with exactly one predecessor on a sole-successor
+    // edge from the entry may be processed in place on its input
+    // state without cloning.
+    let mut pred_counts: Vec<i64> = vec![0; nblocks as usize];
+    let mut succs_of: Vec<Vec<i64>> = vec![Vec::new(); nblocks as usize];
+    // Rich successor cache (compile perf): (block, target idx,
+    // label) per edge, built once here; the worklist loop used to
+    // recompute successors + label lookup + block_of_idx on every
+    // block visit (join blocks are visited repeatedly).  Edge
+    // order is identical: jump successors in successors order,
+    // then the fallthrough edge.
+    let mut succs_rich: Vec<Vec<(i64, i64, String)>> =
+        vec![Vec::new(); nblocks as usize];
+    let mut b: i64 = 0;
+    while b < nblocks {
+        let start = block_starts[b as usize];
+        let stop = block_end_of(&block_starts, hi, b);
+        let mut rich: Vec<(i64, i64, String)> = Vec::new();
+        if stop > start {
+            // OCaml Util.map over successors, order-preserving
+            for lname in successors(&fctx, stop - 1) {
+                let target_idx = *labels.get(&lname).unwrap();
+                rich.push((
+                    block_of_idx(&block_starts, target_idx),
+                    target_idx,
+                    lname,
+                ));
+            }
+        }
+        if stop > start
+            && stop < hi
+            && !is_terminator(&module_.insts[(stop - 1) as usize].body)
+        {
+            let lname = match &module_.insts[stop as usize].body {
+                Label(n) => n.clone(),
+                _ => String::new(),
+            };
+            rich.push((block_of_idx(&block_starts, stop), stop, lname));
+        }
+        // OCaml Util.map over rich, order-preserving
+        let mut succ_blocks: Vec<i64> = Vec::new();
+        for (sb, _, _) in &rich {
+            succ_blocks.push(*sb);
+        }
+        for sb in &succ_blocks {
+            pred_counts[*sb as usize] += 1;
+        }
+        succs_of[b as usize] = succ_blocks;
+        succs_rich[b as usize] = rich;
+        b += 1;
+    }
+    // Straight-line chains from the entry block: blocks reachable
+    // by following sole-successor edges where every block has
+    // exactly one predecessor.  Their state object is uniquely
+    // owned, so they may be processed in place; everything else
+    // clones.
+    let mut in_chain: Vec<bool> = vec![false; nblocks as usize];
+    if nblocks > 0 && pred_counts[0] == 0 {
+        walk_chain(&mut in_chain, &succs_of, &pred_counts, 0);
+    }
+    // worklist as a min-heap by block index: processing in
+    // near-topological order prevents join blocks from being
+    // evaluated before all forward predecessors have arrived
+    // (structured if/else joins)
+    let mut heap: Vec<i64> = vec![0; 16];
+    let mut heap_size: i64 = 0;
+    let mut inqueue: Vec<bool> = vec![false; nblocks as usize];
+    if nblocks > 0 {
+        heap_enqueue(&mut heap, &mut heap_size, &mut inqueue, 0);
+    }
+    while heap_size > 0 {
+        let b = heap_dequeue(&mut heap, &mut heap_size);
+        inqueue[b as usize] = false;
+        stat_incr(&STAT_BLOCKS);
+        let in_st_opt = in_states[b as usize].clone();
+        if let Some(in_st) = in_st_opt {
+            let st = if in_chain[b as usize] {
+                in_st
+            } else {
+                clone_state(&in_st)
+            };
+            let start = block_starts[b as usize];
+            let stop = block_end_of(&block_starts, hi, b);
+            let mut bi = start;
+            let mut stop_processing = false;
+            let tp_ = if prof_on() {
+                unix_gettimeofday()
+            } else {
+                0.0
+            };
+            while bi < stop && !stop_processing {
+                process_inst(&st, &fctx, bi);
+                match &module_.insts[bi as usize].body {
+                    Panic(_) | Panic_msg { .. } => {
+                        stop_processing = true;
+                    }
+                    _ => {}
+                }
+                bi += 1;
+            }
+            if prof_on() {
+                stat_add_time(&TM_PROCESS, unix_gettimeofday() - tp_);
+            }
+            let succs = succs_rich[b as usize].clone();
+            let single = succs.len() == 1;
+            let last_idx = succs.len() as i64 - 1;
+            let mut sidx: i64 = 0;
+            for (sb, target_idx, lname) in succs {
+                let move_ = single || sidx == last_idx;
+                // propagate ~move sb target_idx lname
+                match in_states[sb as usize].clone() {
+                    None => {
+                        in_states[sb as usize] = Some(if move_ {
+                            st.clone()
+                        } else {
+                            clone_state(&st)
+                        });
+                        heap_enqueue(
+                            &mut heap,
+                            &mut heap_size,
+                            &mut inqueue,
+                            sb,
+                        );
+                    }
+                    Some(existing) => {
+                        match join_states(&existing, &st) {
+                            JoinResult::Join_conflict(
+                                reg_id,
+                                exp_mask,
+                                act_mask,
+                            ) => {
+                                fail_at_label(
+                                    module_,
+                                    fsig,
+                                    target_idx,
+                                    TrapKind::Phi_state_conflict,
+                                    format!(
+                                        "phi state conflict for '{}' at label '{}'",
+                                        fctx.reg_names[reg_id as usize],
+                                        lname
+                                    ),
+                                    &fctx.reg_names[reg_id as usize].clone(),
+                                    Some(exp_mask),
+                                    Some(act_mask),
+                                    Some(fsig.fname.clone()),
+                                    Some(is_ffi_wrapper(fsig)),
+                                );
+                            }
+                            JoinResult::Join_ok(merged, mask_changed) => {
+                                if mask_changed {
+                                    in_states[sb as usize] =
+                                        Some(merged);
+                                    heap_enqueue(
+                                        &mut heap,
+                                        &mut heap_size,
+                                        &mut inqueue,
+                                        sb,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                sidx += 1;
+            }
+        }
+    }
+    hi - lo
+}
+
+fn precheck_fail(inst: &instruction, msg: String) -> ! {
+    crate::trap::raise_report(crate::trap::make(
+        TrapKind::Capability_mismatch,
+        msg,
+        Some(inst.origin_file.clone()),
+        inst.expanded_line,
+        inst.source_line,
+        None,
+        Vec::new(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        0,
+        0,
+    ))
+}
+
+fn precheck_calls(
+    module_: &Module,
+) -> Vec<Option<(FuncSig, i64)>> {
+    // sci validates call shapes during metadata collection,
+    // before per-body ownership checks: unknown callees, arg
+    // counts and capability-prefix mismatches trap here first
+    // callee + param count cached per func name: find_sig and
+    // params length repeated at every call site
+    let mut cache: HashMap<String, Option<(FuncSig, i64)>> =
+        HashMap::new();
+    // synthesized sys_* sigs shared by (name, cap pattern):
+    // sigs are immutable, and retaining one fresh sig per site
+    // in the callees array costs more major-GC than the
+    // transient per-visit synthesis it replaces
+    let mut synth_cache: HashMap<String, (FuncSig, i64)> = HashMap::new();
+    // resolved callee per instruction index, handed to do_call
+    // so verify-body does not redo find_sig/arity/cap per visit
+    let mut callees: Vec<Option<(FuncSig, i64)>> =
+        vec![None; module_.insts.len()];
+    let mut idx: i64 = 0;
+    for inst in &module_.insts {
+        if let Call { func, args, .. } = &inst.body {
+            if util::starts_with(func, "sys_") {
+                // undeclared sys_*: pre-synthesize the slot once
+                // instead of re-synthesizing per block revisit.
+                // Declared sys_* keeps None: do_call rechecks
+                // arity/cap per visit, and filling Some here
+                // would drop those traps or move them into
+                // precheck order (unreachable blocks included).
+                let hit = match cache.get(func) {
+                    Some(hit) => hit.clone(),
+                    None => {
+                        let hit = match find_sig(module_, func) {
+                            None => None,
+                            Some(callee) => {
+                                let np = callee.params.len() as i64;
+                                Some((callee, np))
+                            }
+                        };
+                        cache.insert(func.clone(), hit.clone());
+                        hit
+                    }
+                };
+                match hit {
+                    Some(_) => {}
+                    None => {
+                        // synth_cached: key = func, NUL, one cap
+                        // char per arg (& ^ * v)
+                        let mut key = func.clone();
+                        key.push('\0');
+                        for a in args {
+                            key.push(match a.acap {
+                                Borrow => '&',
+                                Move => '^',
+                                Raw => '*',
+                                By_value => 'v',
+                            });
+                        }
+                        let synth = match synth_cache.get(&key) {
+                            Some(hit) => hit.clone(),
+                            None => {
+                                let hit = synth_sys_sig(func, args);
+                                synth_cache.insert(key, hit.clone());
+                                hit
+                            }
+                        };
+                        callees[idx as usize] = Some(synth);
+                    }
+                }
+            } else {
+                let hit = match cache.get(func) {
+                    Some(hit) => hit.clone(),
+                    None => {
+                        let hit = match find_sig(module_, func) {
+                            None => None,
+                            Some(callee) => {
+                                let np = callee.params.len() as i64;
+                                Some((callee, np))
+                            }
+                        };
+                        cache.insert(func.clone(), hit.clone());
+                        hit
+                    }
+                };
+                match hit {
+                    None => {
+                        precheck_fail(
+                            inst,
+                            format!(
+                                "call to unknown function '@{}'",
+                                func
+                            ),
+                        );
+                    }
+                    Some((callee, nparams)) => {
+                        callees[idx as usize] =
+                            Some((callee.clone(), nparams));
+                        let nargs = args.len() as i64;
+                        if !callee.is_variadic && nargs != nparams {
+                            precheck_fail(
+                                inst,
+                                format!(
+                                    "call to '@{}' has {} arguments, signature declares {}",
+                                    func, nargs, nparams
+                                ),
+                            );
+                        }
+                        // one-pass zip: nth+length per arg was
+                        // O(arity^2)
+                        let mut aidx: i64 = 0;
+                        for arg in args {
+                            if aidx >= callee.params.len() as i64 {
+                                break;
+                            }
+                            let prm = &callee.params[aidx as usize];
+                            let const_ok = match &arg.aval {
+                                Const_ref(_) => {
+                                    (arg.acap == Borrow
+                                        || arg.acap == By_value)
+                                        && (prm.pcap == Borrow
+                                            || prm.pcap == By_value)
+                                        && prm.pty == Ptr
+                                }
+                                _ => {
+                                    arg.acap == Borrow
+                                        && prm.pcap == By_value
+                                        && prm.pty == Ptr
+                                }
+                            };
+                            if arg.acap != prm.pcap && !const_ok {
+                                precheck_fail(
+                                    inst,
+                                    format!(
+                                        "argument {} of '@{}': prefix '{}' does not match parameter '{}' ({})",
+                                        aidx + 1,
+                                        func,
+                                        cap_text(arg.acap),
+                                        prm.pname,
+                                        cap_text(prm.pcap)
+                                    ),
+                                );
+                            }
+                            aidx += 1;
+                        }
+                    }
+                }
+            }
+        }
+        idx += 1;
+    }
+    callees
+}
+
+// Fn-size guard, calibrated to the sci policy restated by the
+// user (komodo relay 60217): warn above 2_000 flattened
+// instructions in one function, reject above 5_000.  The point
+// is deliberate: a single function must not grow too long and
+// has to be split, so there is no disable switch -- a threshold
+// of 0 (or negative) is invalid, not "off".  Frontends are
+// expected to outline/split generated code under the warn tier
+// (ocaml-sa sweep max is 1704).  The earlier 1_000_000 default
+// with --fn-size-error 0 disabling is withdrawn.
+pub const default_fn_size_warn: i64 = 2000;
+pub const default_fn_size_limit: i64 = 5000;
+
+static FN_SIZE_WARN: Mutex<i64> = Mutex::new(default_fn_size_warn);
+static FN_SIZE_LIMIT: Mutex<i64> = Mutex::new(default_fn_size_limit);
+
+pub fn fn_size_warn() -> i64 {
+    *FN_SIZE_WARN.lock()
+}
+
+pub fn fn_size_limit() -> i64 {
+    *FN_SIZE_LIMIT.lock()
+}
+
+// Thresholds must be positive: 0 does not disable the guard
+// (compile.rt set_* semantics; OCaml invalid_arg -> panic).
+pub fn set_fn_size_warn(n: i64) {
+    if n <= 0 {
+        panic!("fn-size warn threshold must be positive");
+    }
+    *FN_SIZE_WARN.lock() = n;
+}
+
+pub fn set_fn_size_limit(n: i64) {
+    if n <= 0 {
+        panic!("fn-size error threshold must be positive");
+    }
+    *FN_SIZE_LIMIT.lock() = n;
+}
+
+pub fn verify(m: &Module) -> i64 {
+    *STAT_CLONES.lock() = 0;
+    *STAT_JOINS.lock() = 0;
+    *STAT_BLOCKS.lock() = 0;
+    *STAT_JOIN_FAST.lock() = 0;
+    *STAT_JOIN_MERGE_ROWS.lock() = 0;
+    *STAT_JOIN_CHANGED.lock() = 0;
+    *STAT_JOIN_DIFF_ROWS.lock() = 0;
+    *TM_CLONE.lock() = 0.0;
+    *TM_JOIN.lock() = 0.0;
+    *TM_PROCESS.lock() = 0.0;
+    // SA_PROFILE read once per verify (prof_cached), not per
+    // clone/join/block; toggling between verify calls still
+    // takes effect.  OCaml: Sys.getenv_opt "SA_PROFILE" <> None.
+    let profile = std::env::var_os("SA_PROFILE").is_some();
+    *PROF_CACHED.lock() = profile;
+    let t_pre = if profile { unix_gettimeofday() } else { 0.0 };
+    crate::cap_contract::check(m);
+    let callees = Rc::new(precheck_calls(m));
+    // verify-body clock starts after precheck: the old single t0
+    // counted precheck in both segments, inflating verify-body
+    let t0 = if profile { unix_gettimeofday() } else { 0.0 };
+    if profile {
+        eprintln!("[profile] precheck {:.3}s", t0 - t_pre);
+    }
+    let mut total: i64 = 0;
+    // const name -> index, built once per module: rebuilding it
+    // in every verify_func made const-heavy chunks
+    // O(functions*consts).  Last duplicate wins, matching the
+    // old per-function build.
+    let mut const_index_map: HashMap<String, i64> = HashMap::new();
+    let mut ci: i64 = 0;
+    for c in &m.consts {
+        const_index_map.insert(c.cname.clone(), ci);
+        ci += 1;
+    }
+    let const_index = Rc::new(const_index_map);
+    for fsig in &m.sigs {
+        if has_body(fsig) {
+            let (lo, hi) = func_range(m, fsig);
+            let size = hi - lo;
+            if size > fn_size_limit() {
+                let inst = &m.insts[lo as usize];
+                crate::trap::raise_report(crate::trap::make(
+                    TrapKind::Fn_size_limit_exceeded,
+                    format!(
+                        "fn-size-guard: error: function '{}' has {} instructions (limit {}; effective thresholds warn={}/error={})",
+                        fsig.fname,
+                        size,
+                        fn_size_limit(),
+                        fn_size_warn(),
+                        fn_size_limit()
+                    ),
+                    Some(inst.origin_file.clone()),
+                    inst.expanded_line,
+                    inst.source_line,
+                    None,
+                    Vec::new(),
+                    Some(write_header(fsig)),
+                    None,
+                    None,
+                    None,
+                    Some(
+                        "split the function into smaller units, or replace mechanical repetition with a loop or a shared helper"
+                            .to_string(),
+                    ),
+                    None,
+                    0,
+                    0,
+                ));
+            } else if size > fn_size_warn() {
+                eprintln!(
+                    "fn-size-guard: warning: function '{}' has {} instructions (limit {}; effective thresholds warn={}/error={}); split the function into smaller units",
+                    fsig.fname,
+                    size,
+                    fn_size_warn(),
+                    fn_size_warn(),
+                    fn_size_limit()
+                );
+            }
+            total += verify_func(
+                m,
+                const_index.clone(),
+                callees.clone(),
+                fsig,
+            );
+        }
+    }
+    if profile {
+        eprintln!(
+            "[profile] verify-body total {:.3}s clones={} joins={} join_fast={} join_merge_rows={} join_changed={} join_diff_rows={} blocks={} clone={:.2}s join={:.2}s process={:.2}s",
+            unix_gettimeofday() - t0,
+            *STAT_CLONES.lock(),
+            *STAT_JOINS.lock(),
+            *STAT_JOIN_FAST.lock(),
+            *STAT_JOIN_MERGE_ROWS.lock(),
+            *STAT_JOIN_CHANGED.lock(),
+            *STAT_JOIN_DIFF_ROWS.lock(),
+            *STAT_BLOCKS.lock(),
+            *TM_CLONE.lock(),
+            *TM_JOIN.lock(),
+            *TM_PROCESS.lock()
+        );
+    }
+    total
+}

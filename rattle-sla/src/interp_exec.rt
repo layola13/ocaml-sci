@@ -34959,7 +34959,15 @@ pub fn run_module<A: FnMut(&str) + Drop, B: FnMut(&str) + Drop>(m: &crate::synta
         found
     };
     let __code = match main_sig {
-        None => panic!("Runtime_error: {}", "no @main function found".to_string()),
+        // Batch 18: OCaml raises Runtime_error; catch_unwind
+        // cannot catch panic under --unproved (Q1), so perform
+        // the bin/main run handler here: error[Runtime] + exit 1
+        // shape, returned as code (stdout/stderr buffers flush
+        // below).  In-process callers see code 1, not an exception.
+        None => {
+            stderr("error[Runtime]: no @main function found\n");
+            1
+        }
         Some(fsig) => {
             /* TODO-RS: exception mechanism BEAR Q1 */ match ocaml_try(|| {
                 exec(it.clone(), fsig, Vec::new())

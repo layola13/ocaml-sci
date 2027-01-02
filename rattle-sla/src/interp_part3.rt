@@ -48,9 +48,8 @@
 // covers it (openfile/read/write/close/stat/lstat/realpath/
 // mkdir/socket/connect/gethostbyname/inet_addr_of_string/time/
 // stdio/open_process_in via std::fs/std::net/std::process);
-// setsockopt_float has no std equivalent on the File-shaped Fd:
-// the branch is transcribed and the leaf is a loud
-// panic!("TODO-RS: ...") -- never a dropped branch/fake success.
+// setsockopt_float/connect (batch18d): real via pending
+// SO_*TIMEO + TcpStream/UnixStream adoption into the Fd cell.
 // Unmapped module faces (not in this crate; loud panic leaves,
 // branch structure transcribed in full): Tls_server.* (client
 // certificate build/verify, create_memory, ctx_chain_ders,
@@ -69,15 +68,17 @@
 // >= 128 widens to 2-byte UTF-8; physical equality approximated
 // by ==; OCaml mod sign for negatives vs Rust %; Printf.sprintf
 // format specs approximated by format! {}; Obj.magic fd in
-// fs_alloc_file mapped to p3_obj_magic (raw fd number has no
-// File-shaped equivalent -- loud TODO-RS, handle arithmetic
-// transcribed); Unix.stats carried as P3UnixStat (part1 has no
+// fs_alloc_file mapped to p3_obj_magic (batch18d: dup fd
+// number cached per Fd cell -- a dup, not the original
+// descriptor); Unix.stats carried as P3UnixStat (part1 has no
 // full stats shape yet); Unix.sockaddr via part1 UnixSockaddr
-// text form; socket Fd is File-shaped (part1 debt), connect/
-// read/write on sockets go through p3_unix_* std::net where
-// possible; signature types for internal helpers are heuristic
+// text form; socket Fd is File-shaped (part1 debt) but
+// p3_unix_connect adopts the real socket into the cell
+// (batch18d), so read/write hit the socket; signature types
+// for internal helpers are heuristic
 // where OCaml inference was not transcribed; array/list element
-// mutation through a cloned Vec alias forks (OCaml shares);
+// mutation through a cloned Vec alias forks (OCaml shares;
+// p3_array_blit/sort take &mut since batch18d);
 // unit params kept as __unit: () to match mechanical call sites.
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -206,14 +207,22 @@ pub fn p3_array_fold_left <T : Clone + Drop, A : Drop, F : FnMut(A, T) -> A + Dr
     for x in xs.iter().cloned() { acc = f(acc, x); }
     acc
 }
-pub fn p3_array_blit <T : Clone + Drop >(src : &Vec <T >, src_off : i64, dst : &Vec <T >, dst_off : i64, len : i64) {
-    // TODO-RS: dst is a cloned Vec alias; element writes fork
-    // (OCaml array shares).  Coordinator fix phase.
-    let _ = (src, src_off, dst, dst_off, len);
-    panic!("TODO-RS: Array.blit through cloned Vec alias")
+pub fn p3_array_blit <T : Clone + Drop >(src : &Vec <T >, src_off : i64, dst : &mut Vec <T >, dst_off : i64, len : i64) {
+    // batch18d: dst is &mut (sole call site passes its local);
+    // OCaml Array.blit bounds -> Invalid_argument.  Snapshot
+    // first so overlapping src/dst copies as OCaml does.
+    if src_off < 0 || dst_off < 0 || len < 0
+        || src_off + len > src.len() as i64
+        || dst_off + len > dst.len() as i64 {
+        panic!("Invalid_argument: Array.blit");
+    }
+    let snap: Vec<T> = src[src_off as usize..(src_off + len) as usize].to_vec();
+    dst[dst_off as usize..(dst_off + len) as usize].clone_from_slice(&snap);
 }
-pub fn p3_array_sort<T: Clone + Drop, F: FnMut(T, T) -> i64 + Drop>(_cmp: F, _xs: &Vec<T>) {
-    panic!("TODO-RS: Array.sort through cloned Vec alias")
+pub fn p3_array_sort<T: Clone + Drop, F: FnMut(T, T) -> i64 + Drop>(mut cmp: F, xs: &mut Vec<T>) {
+    // batch18d: &mut (no call sites yet); OCaml Array.sort is
+    // in-place, stability unspecified (sort_by is stable).
+    xs.sort_by(|a, b| cmp(a.clone(), b.clone()).cmp(&0));
 }
 pub fn p3_bytes_map<F: FnMut(char) -> char + Drop>(mut f: F, b: &BytesT) -> BytesT {
     let v: Vec<u8> = b.borrow().iter().map(|x| f(*x as char) as u8).collect();
@@ -261,10 +270,36 @@ pub fn p3_raise_tls_fail(code: i64) -> ! {
     // TODO-RS BEAR Q1: OcamlExn has no Tls_fail variant yet.
     panic!("Tls_fail: {}", code)
 }
-pub fn p3_obj_magic(_fd: Fd) -> i64 {
-    // TODO-RS: Obj.magic file_descr -> raw fd number; Fd is
-    // File-shaped in this crate, no raw number available.
-    panic!("TODO-RS: Obj.magic Unix.file_descr raw fd")
+thread_local! {
+    // batch18d: Fd cell identity -> dup'd raw fd number handed
+    // out by p3_obj_magic (stable per cell, see below).
+    static P3_RAW_FD_CACHE: RefCell<HashMap<usize, i64>> =
+        RefCell::new(HashMap::new());
+    // SO_RCVTIMEO/SO_SNDTIMEO set before connect (tls_dial
+    // order), applied by p3_unix_connect once a real socket
+    // exists; keyed by Fd cell identity.
+    static P3_PENDING_SOCKOPT: RefCell<HashMap<usize, (Option<f64>, Option<f64>)>> =
+        RefCell::new(HashMap::new());
+}
+pub fn p3_obj_magic(fd: Fd) -> i64 {
+    // batch18d: std File has FromRawFd/IntoRawFd but no
+    // AsRawFd.  try_clone (dup) + into_raw_fd yields a real
+    // fd number for the same open file description; cached
+    // per Fd cell so repeated calls return the same number
+    // (OCaml Obj.magic identity).  Debt: the number is a dup,
+    // not the original descriptor, and the dup stays open
+    // for the process lifetime (one per Fd cell asked).
+    use std::os::fd::IntoRawFd;
+    let key = Rc::as_ptr(&fd) as usize;
+    if let Some(v) = P3_RAW_FD_CACHE.with(|c| c.borrow().get(&key).cloned()) {
+        return v;
+    }
+    let raw = match fd.borrow().try_clone() {
+        Ok(clone) => clone.into_raw_fd() as i64,
+        Err(e) => panic!("Unix_error: obj_magic dup: {}", e),
+    };
+    P3_RAW_FD_CACHE.with(|c| { c.borrow_mut().insert(key, raw); });
+    raw
 }
 // Unicode_data tables are not in this crate (TODO-RS unmapped).
 pub fn p3_uni_ccc_entries() -> Vec <i64 > {
@@ -490,8 +525,42 @@ pub fn p3_unix_socket(_domain: i64, _ty: i64, _proto: i64) -> Fd {
         Err(e) => panic!("Unix_error: socket placeholder: {}", e),
     }
 }
-pub fn p3_unix_connect(_fd: Fd, _addr: UnixSockaddr) {
-    panic!("TODO-RS: Unix.connect on File-shaped Fd (socket face)")
+pub fn p3_unix_connect(fd: Fd, addr: UnixSockaddr) {
+    // batch18d: the placeholder File from p3_unix_socket is
+    // replaced in its cell by a File adopted from the real
+    // connected socket (TcpStream/UnixStream into_raw_fd ->
+    // File::from_raw_fd), so later p3_unix_read/write on the
+    // same Fd hit the socket.  Pending SO_*TIMEO recorded by
+    // p3_unix_setsockopt_float is applied before adoption.
+    use std::os::fd::{FromRawFd, IntoRawFd};
+    let key = Rc::as_ptr(&fd) as usize;
+    let pending = P3_PENDING_SOCKOPT.with(|p| p.borrow_mut().remove(&key));
+    let (rcv, snd) = pending.unwrap_or((None, None));
+    let rcv_d = rcv.map(|v| std::time::Duration::from_secs_f64(v));
+    let snd_d = snd.map(|v| std::time::Duration::from_secs_f64(v));
+    let raw = if addr.sa_family == 1 {
+        match std::os::unix::net::UnixStream::connect(&addr.sa_addr) {
+            Ok(stream) => {
+                let _ = stream.set_read_timeout(rcv_d);
+                let _ = stream.set_write_timeout(snd_d);
+                stream.into_raw_fd()
+            }
+            Err(e) => panic!("Unix_error: connect {}: {}", addr.sa_addr, e),
+        }
+    } else {
+        match std::net::TcpStream::connect((addr.sa_addr.as_str(), addr.sa_port as u16)) {
+            Ok(stream) => {
+                let _ = stream.set_read_timeout(rcv_d);
+                let _ = stream.set_write_timeout(snd_d);
+                stream.into_raw_fd()
+            }
+            Err(e) => panic!("Unix_error: connect {}:{}: {}", addr.sa_addr, addr.sa_port, e),
+        }
+    };
+    *fd.borrow_mut() = unsafe { std::fs::File::from_raw_fd(raw) };
+    // Cell now wraps a different descriptor; any raw number
+    // handed out for the placeholder is stale.
+    P3_RAW_FD_CACHE.with(|c| { c.borrow_mut().remove(&key); });
 }
 pub fn p3_unix_gethostbyname(host: String) -> P3UnixHostEntry {
     use std::net::ToSocketAddrs;
@@ -508,8 +577,37 @@ pub fn p3_unix_gethostbyname(host: String) -> P3UnixHostEntry {
     }
 }
 pub fn p3_unix_inet_addr_of_string(s: String) -> String { s }
-pub fn p3_unix_setsockopt_float(_fd: Fd, _opt: OcamlUnknown, _v: f64) {
-    panic!("TODO-RS: Unix.setsockopt_float on File-shaped Fd")
+pub fn p3_unix_setsockopt_float(fd: Fd, opt: OcamlUnknown, v: f64) {
+    // batch18d: SO_RCVTIMEO/SO_SNDTIMEO only (the transcribed
+    // call sites).  Recorded as pending for p3_unix_connect
+    // (tls_dial sets them on the placeholder before connect)
+    // and applied immediately when the cell already wraps a
+    // socket, via a dup adopted as TcpStream (set_*_timeout
+    // is setsockopt SO_*TIMEO; ENOTSOCK on the placeholder is
+    // ignored, the pending record carries it).  OCaml 0.0
+    // means no timeout.  Other options stay loud.
+    use std::os::fd::{FromRawFd, IntoRawFd};
+    if opt != "SO_RCVTIMEO" && opt != "SO_SNDTIMEO" {
+        panic!("TODO-RS: Unix.setsockopt_float option {}", opt);
+    }
+    let dur = if v <= 0.0 { None } else { Some(v) };
+    let key = Rc::as_ptr(&fd) as usize;
+    P3_PENDING_SOCKOPT.with(|p| {
+        let mut m = p.borrow_mut();
+        let e = m.entry(key).or_insert((None, None));
+        if opt == "SO_RCVTIMEO" { e.0 = dur; } else { e.1 = dur; }
+    });
+    if let Ok(clone) = fd.borrow().try_clone() {
+        let stream = unsafe { std::net::TcpStream::from_raw_fd(clone.into_raw_fd()) };
+        let d = dur.map(|secs| std::time::Duration::from_secs_f64(secs));
+        let _ = if opt == "SO_RCVTIMEO" {
+            stream.set_read_timeout(d)
+        } else {
+            stream.set_write_timeout(d)
+        };
+        // Close the dup; timeouts live on the socket itself.
+        drop(unsafe { std::fs::File::from_raw_fd(stream.into_raw_fd()) });
+    }
 }
 pub fn p3_unix_time() -> f64 {
     std::time::SystemTime::now()
@@ -4919,7 +5017,7 @@ pub fn tls_rsa_verify(mut spki : String, mut sig_bytes : String, mut digest : St
                         {
                             let mut s = p3_array_make(p3_array_length(&(n.clone())), 0);
                             {
-                                p3_array_blit(&(s_raw.clone()), 0, &(s.clone()), 0, ocaml_min(p3_array_length(&(s_raw.clone())),
+                                p3_array_blit(&(s_raw.clone()), 0, &mut s, 0, ocaml_min(p3_array_length(&(s_raw.clone())),
                                 p3_array_length(&(n.clone()))));
                                 if ((bn_cmp(s.clone(), n.clone())) >=(0)) {
                                     false

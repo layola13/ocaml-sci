@@ -1,0 +1,527 @@
+// Transcribed from lib/trap.ml (412 lines) -- batch 18A, 2027-01-02.
+// Mapping: OCaml type t -> TrapKind (aliases T/t kept), report ->
+// Report (alias report), int -> i64, string option -> Option<String>,
+// string list -> Vec<String>.  Variant order, names and codes are
+// copied 1:1 from sci/src/common/trap.zig via the OCaml table; do
+// not reorder (tests assert the well-known anchors).
+// exception Trap_exn: catch_unwind cannot catch panic under
+// --unproved (batch17 probe), so raise_report performs the OCaml
+// bin/main.ml top-level handler itself: print + exit 1 (every
+// Trap_exn handler in bin/main.ml returns/sets 1; verified
+// 2027-01-02 at lines 1619/1967/2143/3128/3566/3903).
+// Byte-string debt: OCaml strings are byte strings; String here is
+// UTF-8, so non-UTF-8 bytes in messages/registers cannot round-trip
+// (lossy at the read boundary, see util::read_channel_capped).
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Drop)]
+pub enum TrapKind {
+    Forbidden_syntax,
+    Duplicate_def,
+    Duplicate_label,
+    Unsupported_type,
+    Import_resolution_failed,
+    Macro_recursion_limit,
+    Fn_size_limit_exceeded,
+    Register_redefinition,
+    Unknown_register,
+    Borrow_conflict,
+    Use_after_move,
+    Double_mutable_borrow,
+    Read_write_conflict,
+    Memory_leak,
+    Capability_mismatch,
+    Fallthrough_forbidden,
+    Phi_state_conflict,
+    Gas_exceeded,
+    Arena_oom,
+    Snapshot_version_mismatch,
+    Illegal_unsafe_context,
+    Ffi_ownership_violation,
+    Unsupported_sys_intrinsic,
+    Interior_ptr_escape,
+    Const_mutation,
+    Vtable_signature_mismatch,
+    Stack_escape,
+    Unauthorized_primitive,
+    Upstream_sha_mismatch,
+    Early_return_leak,
+    Fallible_contract_mismatch,
+    Invalid_atomic_ordering,
+    Atomic_ordering_mismatch,
+    Test_func_signature_mismatch,
+    Db_capability_escalation,
+    Db_memory_guard_violation,
+    Db_blob_arena_oom,
+    Db_concurrency_conflict,
+    Db_schema_mismatch,
+    Db_cursor_overflow,
+    Db_column_type_mismatch,
+    Db_query_hash_unknown,
+    Db_blob_handle_invalid,
+    Db_snapshot_corrupted,
+    Db_duplicate_register,
+    Db_forbidden_sql_string,
+    Sax_state_leak,
+    Sax_event_escape,
+    Sax_render_outside_handler,
+    Sax_invalid_interpolation,
+    Sax_state_write_from_outside,
+    Sax_unknown_tag,
+    Sax_unknown_event,
+    Machine_code_hash_mismatch,
+    Blocked_risk_unconfirmed,
+    Missing_tty_for_confirmation,
+    Forbidden_global_config,
+    Sum_hash_mismatch,
+    Corrupted_signature,
+    Gpu_subset_violation,
+    Undefined_macro,
+    Transfer_into_borrow,
+    Transfer_into_immutable,
+}
+
+pub type T = TrapKind;
+pub type t = TrapKind;
+
+pub fn all() -> Vec<TrapKind> {
+    vec![
+        TrapKind::Forbidden_syntax,
+        TrapKind::Duplicate_def,
+        TrapKind::Duplicate_label,
+        TrapKind::Unsupported_type,
+        TrapKind::Import_resolution_failed,
+        TrapKind::Macro_recursion_limit,
+        TrapKind::Fn_size_limit_exceeded,
+        TrapKind::Register_redefinition,
+        TrapKind::Unknown_register,
+        TrapKind::Borrow_conflict,
+        TrapKind::Use_after_move,
+        TrapKind::Double_mutable_borrow,
+        TrapKind::Read_write_conflict,
+        TrapKind::Memory_leak,
+        TrapKind::Capability_mismatch,
+        TrapKind::Fallthrough_forbidden,
+        TrapKind::Phi_state_conflict,
+        TrapKind::Gas_exceeded,
+        TrapKind::Arena_oom,
+        TrapKind::Snapshot_version_mismatch,
+        TrapKind::Illegal_unsafe_context,
+        TrapKind::Ffi_ownership_violation,
+        TrapKind::Unsupported_sys_intrinsic,
+        TrapKind::Interior_ptr_escape,
+        TrapKind::Const_mutation,
+        TrapKind::Vtable_signature_mismatch,
+        TrapKind::Stack_escape,
+        TrapKind::Unauthorized_primitive,
+        TrapKind::Upstream_sha_mismatch,
+        TrapKind::Early_return_leak,
+        TrapKind::Fallible_contract_mismatch,
+        TrapKind::Invalid_atomic_ordering,
+        TrapKind::Atomic_ordering_mismatch,
+        TrapKind::Test_func_signature_mismatch,
+        TrapKind::Db_capability_escalation,
+        TrapKind::Db_memory_guard_violation,
+        TrapKind::Db_blob_arena_oom,
+        TrapKind::Db_concurrency_conflict,
+        TrapKind::Db_schema_mismatch,
+        TrapKind::Db_cursor_overflow,
+        TrapKind::Db_column_type_mismatch,
+        TrapKind::Db_query_hash_unknown,
+        TrapKind::Db_blob_handle_invalid,
+        TrapKind::Db_snapshot_corrupted,
+        TrapKind::Db_duplicate_register,
+        TrapKind::Db_forbidden_sql_string,
+        TrapKind::Sax_state_leak,
+        TrapKind::Sax_event_escape,
+        TrapKind::Sax_render_outside_handler,
+        TrapKind::Sax_invalid_interpolation,
+        TrapKind::Sax_state_write_from_outside,
+        TrapKind::Sax_unknown_tag,
+        TrapKind::Sax_unknown_event,
+        TrapKind::Machine_code_hash_mismatch,
+        TrapKind::Blocked_risk_unconfirmed,
+        TrapKind::Missing_tty_for_confirmation,
+        TrapKind::Forbidden_global_config,
+        TrapKind::Sum_hash_mismatch,
+        TrapKind::Corrupted_signature,
+        TrapKind::Gpu_subset_violation,
+        TrapKind::Undefined_macro,
+        TrapKind::Transfer_into_borrow,
+        TrapKind::Transfer_into_immutable,
+    ]
+}
+
+pub fn name(t: TrapKind) -> &'static str {
+    match t {
+        TrapKind::Forbidden_syntax => "ForbiddenSyntax",
+        TrapKind::Duplicate_def => "DuplicateDef",
+        TrapKind::Duplicate_label => "DuplicateLabel",
+        TrapKind::Unsupported_type => "UnsupportedType",
+        TrapKind::Import_resolution_failed => "ImportResolutionFailed",
+        TrapKind::Macro_recursion_limit => "MacroRecursionLimit",
+        TrapKind::Fn_size_limit_exceeded => "FnSizeLimitExceeded",
+        TrapKind::Register_redefinition => "RegisterRedefinition",
+        TrapKind::Unknown_register => "UnknownRegister",
+        TrapKind::Borrow_conflict => "BorrowConflict",
+        TrapKind::Use_after_move => "UseAfterMove",
+        TrapKind::Double_mutable_borrow => "DoubleMutableBorrow",
+        TrapKind::Read_write_conflict => "ReadWriteConflict",
+        TrapKind::Memory_leak => "MemoryLeak",
+        TrapKind::Capability_mismatch => "CapabilityMismatch",
+        TrapKind::Fallthrough_forbidden => "FallthroughForbidden",
+        TrapKind::Phi_state_conflict => "PhiStateConflict",
+        TrapKind::Gas_exceeded => "GasExceeded",
+        TrapKind::Arena_oom => "ArenaOOM",
+        TrapKind::Snapshot_version_mismatch => "SnapshotVersionMismatch",
+        TrapKind::Illegal_unsafe_context => "IllegalUnsafeContext",
+        TrapKind::Ffi_ownership_violation => "FfiOwnershipViolation",
+        TrapKind::Unsupported_sys_intrinsic => "UnsupportedSysIntrinsic",
+        TrapKind::Interior_ptr_escape => "InteriorPtrEscape",
+        TrapKind::Const_mutation => "ConstMutation",
+        TrapKind::Vtable_signature_mismatch => "VTableSignatureMismatch",
+        TrapKind::Stack_escape => "StackEscape",
+        TrapKind::Unauthorized_primitive => "UnauthorizedPrimitive",
+        TrapKind::Upstream_sha_mismatch => "UpstreamShaMismatch",
+        TrapKind::Early_return_leak => "EarlyReturnLeak",
+        TrapKind::Fallible_contract_mismatch => "FallibleContractMismatch",
+        TrapKind::Invalid_atomic_ordering => "InvalidAtomicOrdering",
+        TrapKind::Atomic_ordering_mismatch => "AtomicOrderingMismatch",
+        TrapKind::Test_func_signature_mismatch => "TestFuncSignatureMismatch",
+        TrapKind::Db_capability_escalation => "DbCapabilityEscalation",
+        TrapKind::Db_memory_guard_violation => "DbMemoryGuardViolation",
+        TrapKind::Db_blob_arena_oom => "DbBlobArenaOOM",
+        TrapKind::Db_concurrency_conflict => "DbConcurrencyConflict",
+        TrapKind::Db_schema_mismatch => "DbSchemaMismatch",
+        TrapKind::Db_cursor_overflow => "DbCursorOverflow",
+        TrapKind::Db_column_type_mismatch => "DbColumnTypeMismatch",
+        TrapKind::Db_query_hash_unknown => "DbQueryHashUnknown",
+        TrapKind::Db_blob_handle_invalid => "DbBlobHandleInvalid",
+        TrapKind::Db_snapshot_corrupted => "DbSnapshotCorrupted",
+        TrapKind::Db_duplicate_register => "DbDuplicateRegister",
+        TrapKind::Db_forbidden_sql_string => "DbForbiddenSqlString",
+        TrapKind::Sax_state_leak => "SaxStateLeak",
+        TrapKind::Sax_event_escape => "SaxEventEscape",
+        TrapKind::Sax_render_outside_handler => "SaxRenderOutsideHandler",
+        TrapKind::Sax_invalid_interpolation => "SaxInvalidInterpolation",
+        TrapKind::Sax_state_write_from_outside => "SaxStateWriteFromOutside",
+        TrapKind::Sax_unknown_tag => "SaxUnknownTag",
+        TrapKind::Sax_unknown_event => "SaxUnknownEvent",
+        TrapKind::Machine_code_hash_mismatch => "MachineCodeHashMismatch",
+        TrapKind::Blocked_risk_unconfirmed => "BlockedRiskUnconfirmed",
+        TrapKind::Missing_tty_for_confirmation => "MissingTtyForConfirmation",
+        TrapKind::Forbidden_global_config => "ForbiddenGlobalConfig",
+        TrapKind::Sum_hash_mismatch => "SumHashMismatch",
+        TrapKind::Corrupted_signature => "CorruptedSignature",
+        TrapKind::Gpu_subset_violation => "GpuSubsetViolation",
+        TrapKind::Undefined_macro => "UndefinedMacro",
+        TrapKind::Transfer_into_borrow => "TransferIntoBorrow",
+        TrapKind::Transfer_into_immutable => "TransferIntoImmutable",
+    }
+}
+
+pub fn code(t: TrapKind) -> i64 {
+    match t {
+        TrapKind::Forbidden_syntax => 1001,
+        TrapKind::Duplicate_def => 1002,
+        TrapKind::Duplicate_label => 1003,
+        TrapKind::Unsupported_type => 1004,
+        TrapKind::Import_resolution_failed => 1050,
+        TrapKind::Macro_recursion_limit => 1005,
+        TrapKind::Fn_size_limit_exceeded => 1063,
+        TrapKind::Register_redefinition => 1006,
+        TrapKind::Unknown_register => 1007,
+        TrapKind::Borrow_conflict => 1008,
+        TrapKind::Use_after_move => 1009,
+        TrapKind::Double_mutable_borrow => 1010,
+        TrapKind::Read_write_conflict => 1011,
+        TrapKind::Memory_leak => 1012,
+        TrapKind::Capability_mismatch => 1013,
+        TrapKind::Fallthrough_forbidden => 1014,
+        TrapKind::Phi_state_conflict => 1015,
+        TrapKind::Gas_exceeded => 1016,
+        TrapKind::Arena_oom => 1017,
+        TrapKind::Snapshot_version_mismatch => 1018,
+        TrapKind::Illegal_unsafe_context => 1019,
+        TrapKind::Ffi_ownership_violation => 1020,
+        TrapKind::Unsupported_sys_intrinsic => 1021,
+        TrapKind::Interior_ptr_escape => 1022,
+        TrapKind::Const_mutation => 1023,
+        TrapKind::Vtable_signature_mismatch => 1024,
+        TrapKind::Stack_escape => 1025,
+        TrapKind::Unauthorized_primitive => 1043,
+        TrapKind::Upstream_sha_mismatch => 1044,
+        TrapKind::Early_return_leak => 1026,
+        TrapKind::Fallible_contract_mismatch => 1027,
+        TrapKind::Invalid_atomic_ordering => 1028,
+        TrapKind::Atomic_ordering_mismatch => 1029,
+        TrapKind::Test_func_signature_mismatch => 1030,
+        TrapKind::Db_capability_escalation => 1031,
+        TrapKind::Db_memory_guard_violation => 1032,
+        TrapKind::Db_blob_arena_oom => 1033,
+        TrapKind::Db_concurrency_conflict => 1034,
+        TrapKind::Db_schema_mismatch => 1035,
+        TrapKind::Db_cursor_overflow => 1036,
+        TrapKind::Db_column_type_mismatch => 1037,
+        TrapKind::Db_query_hash_unknown => 1038,
+        TrapKind::Db_blob_handle_invalid => 1039,
+        TrapKind::Db_snapshot_corrupted => 1040,
+        TrapKind::Db_duplicate_register => 1041,
+        TrapKind::Db_forbidden_sql_string => 1042,
+        TrapKind::Sax_state_leak => 1045,
+        TrapKind::Sax_event_escape => 1046,
+        TrapKind::Sax_render_outside_handler => 1047,
+        TrapKind::Sax_invalid_interpolation => 1048,
+        TrapKind::Sax_state_write_from_outside => 1049,
+        TrapKind::Sax_unknown_tag => 1051,
+        TrapKind::Sax_unknown_event => 1052,
+        TrapKind::Machine_code_hash_mismatch => 1053,
+        TrapKind::Blocked_risk_unconfirmed => 1054,
+        TrapKind::Missing_tty_for_confirmation => 1055,
+        TrapKind::Forbidden_global_config => 1056,
+        TrapKind::Sum_hash_mismatch => 1057,
+        TrapKind::Corrupted_signature => 1058,
+        TrapKind::Gpu_subset_violation => 1059,
+        TrapKind::Undefined_macro => 1060,
+        TrapKind::Transfer_into_borrow => 1061,
+        TrapKind::Transfer_into_immutable => 1062,
+    }
+}
+
+pub fn of_name(n: &str) -> Option<TrapKind> {
+    for t in all() {
+        if name(t) == n {
+            return Some(t);
+        }
+    }
+    None
+}
+
+pub fn explain(t: TrapKind) -> String {
+    let body: &str = match t {
+        TrapKind::Forbidden_syntax => "SA is a flat language: blocks, if/else/while/for keywords, braces and property chains (a.b.c) are forbidden. Express control flow with labels plus jmp/br/br_null, and structs with #def offsets.",
+        TrapKind::Duplicate_def => "A #def constant was defined twice with different values.",
+        TrapKind::Duplicate_label => "A label name is defined twice in the same function.",
+        TrapKind::Unsupported_type => "A type name is not one of the 15 primitive SA types (void i1 i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 ptr blob_handle v128).",
+        TrapKind::Import_resolution_failed => "An @import path could not be resolved relative to the importing file, SA_PATH entries, or the sa_std search path.",
+        TrapKind::Macro_recursion_limit => "Macro expansion exceeded the recursion limit (a macro expanding itself, directly or indirectly).",
+        TrapKind::Fn_size_limit_exceeded => "A function body exceeds the fn-size guard limit.",
+        TrapKind::Register_redefinition => "A register name was bound again while its previous value is still live. Release (!r) or move (^r) it first, or pick a fresh name.",
+        TrapKind::Unknown_register => "A register is used that was never defined in this function (check for typos, and remember param names are registers).",
+        TrapKind::Borrow_conflict => "The register is borrowed (locked) and cannot be moved, freed, or mutably borrowed in this state. Release the live borrow first (!view).",
+        TrapKind::Use_after_move => "The register was already moved (^), released (!), or consumed; it no longer holds a live value. This is also the double-free trap.",
+        TrapKind::Double_mutable_borrow => "Two mutable (&mut) borrows of the same register overlap. Release the first borrow before taking the next.",
+        TrapKind::Read_write_conflict => "A mutable (&mut) borrow was taken while a shared borrow is live, or a store goes through a shared borrow. Release the shared borrow first.",
+        TrapKind::Memory_leak => "A register is still Active/BorrowView at return. SA never inserts implicit drops: release every owned register with !r before return (and return owned-heap pointers with a ^ return type).",
+        TrapKind::Capability_mismatch => "A call argument's capability prefix does not match the callee parameter: plain = by-value, &r = borrow, ^r = move, *r = raw (ffi_wrapper only). Also fired for arg-count / type mismatches.",
+        TrapKind::Fallthrough_forbidden => "Every basic block must end with jmp, br, br_null, return, panic or another terminator; falling through into the next label is forbidden.",
+        TrapKind::Phi_state_conflict => "All edges into a label must arrive with identical ownership masks for every register. Release/move the differing registers on each incoming path so the join states agree.",
+        TrapKind::Gas_exceeded => "Execution exceeded the configured gas budget.",
+        TrapKind::Arena_oom => "The compiler ran out of memory while flattening/verifying.",
+        TrapKind::Snapshot_version_mismatch => "A persisted snapshot has an incompatible version.",
+        TrapKind::Illegal_unsafe_context => "Raw pointer operations (*r raw cast, assume_safe, assume_borrow) are only legal inside @ffi_wrapper functions (the airlock).",
+        TrapKind::Ffi_ownership_violation => "An FFI borrow was moved (^) or freed (!). FFI borrows are views into foreign memory; the owner elsewhere is responsible for freeing.",
+        TrapKind::Unsupported_sys_intrinsic => "The @sys_* intrinsic is not implemented by this backend/runtime.",
+        TrapKind::Interior_ptr_escape => "An interior pointer (ptr_add result) escaped its owner's lifetime.",
+        TrapKind::Const_mutation => "A store (or take) goes through a borrow of an @const global, which is immutable. @const values are read-only.",
+        TrapKind::Vtable_signature_mismatch => "A vtable slot signature does not match its declaration.",
+        TrapKind::Stack_escape => "A stack_alloc address escapes the function (returned, stored into heap memory, or moved out). Stack slots die at return.",
+        TrapKind::Unauthorized_primitive => "A @sys_* primitive is used without a matching grant in sa.mod / permissions.",
+        TrapKind::Upstream_sha_mismatch => "The upstream source hash does not match the pinned hash.",
+        TrapKind::Early_return_leak => "The ? operator early-returns on error, but other owned registers are still live at that point and would leak. Release them (or handle the error manually) before using ?.",
+        TrapKind::Fallible_contract_mismatch => "The ? operator was applied to a non-fallible value, or a fallible function is called/used without ?. Fallible returns have type T!.",
+        TrapKind::Invalid_atomic_ordering => "Unknown atomic ordering word; expected relaxed|acquire|release|acq_rel|seq_cst.",
+        TrapKind::Atomic_ordering_mismatch => "Conflicting atomic orderings for the same address (e.g. cmpxchg success/failure ordering pair that cannot happen-before).",
+        TrapKind::Test_func_signature_mismatch => "An @test function has an invalid signature.",
+        TrapKind::Undefined_macro => "EXPAND names a macro that was never defined with [MACRO].",
+        TrapKind::Transfer_into_borrow => "transfer target is a borrow view, not a live owned container.",
+        TrapKind::Transfer_into_immutable => "transfer target is an immutable binding.",
+        _ => "See sci/docs/errorcode.md for the full trap catalog.",
+    };
+    format!("{} (SA-{}): {}", name(t), code(t), body)
+}
+
+#[derive(Clone, Debug, PartialEq, Drop)]
+pub struct Report {
+    pub trap: TrapKind,
+    pub file: Option<String>,
+    pub line: i64,
+    pub source_line: i64,
+    pub upstream_file: Option<String>,
+    pub upstream_line: i64,
+    pub upstream_col: i64,
+    pub register: Option<String>,
+    pub registers: Vec<String>,
+    pub func: Option<String>,
+    pub is_ffi_wrapper: Option<bool>,
+    pub expected_mask: Option<i64>,
+    pub actual_mask: Option<i64>,
+    pub message: String,
+    pub hint: Option<String>,
+}
+
+pub type report = Report;
+
+// OCaml: let make trap ~message ?file ?(line=0) ?(source_line=0)
+//   ?register ?(registers=[]) ?func ?is_ffi_wrapper ?expected_mask
+//   ?actual_mask ?hint ?upstream_file ?(upstream_line=0)
+//   ?(upstream_col=0) () -- parameter order preserved; callers pass
+//   None/0/Vec::new() for the OCaml defaults.
+#[allow(clippy::too_many_arguments)]
+pub fn make(
+    trap: TrapKind,
+    message: String,
+    file: Option<String>,
+    line: i64,
+    source_line: i64,
+    register: Option<String>,
+    registers: Vec<String>,
+    func: Option<String>,
+    is_ffi_wrapper: Option<bool>,
+    expected_mask: Option<i64>,
+    actual_mask: Option<i64>,
+    hint: Option<String>,
+    upstream_file: Option<String>,
+    upstream_line: i64,
+    upstream_col: i64,
+) -> Report {
+    Report {
+        trap,
+        file,
+        line,
+        source_line,
+        upstream_file,
+        upstream_line,
+        upstream_col,
+        register,
+        registers,
+        func,
+        is_ffi_wrapper,
+        expected_mask,
+        actual_mask,
+        message,
+        hint,
+    }
+}
+
+// OCaml: exception Trap_exn of report; let raise_report r =
+// raise (Trap_exn r).  No unwind channel exists under --unproved
+// (batch17), so this performs the bin/main.ml handler: print the
+// report to stderr and exit 1.  Format note: bin/main print_trap
+// prints trap_json in json mode, else "error[<Name>]: <message>"
+// plus register/hint lines (some sites prefix "<path>: "); the
+// batch-18 contract fixes trap_human here -- flag for the parent
+// if byte-identical print_trap output is required instead.
+// Residual debt (loud): OCaml try/with sites that recover from
+// Trap_exn (e.g. bin/main 3128 returns (1,false) and continues)
+// cannot recover; raise now exits the process.
+pub fn raise_report(r: Report) -> ! {
+    eprintln!("{}", trap_human(&r));
+    std::process::exit(1)
+}
+
+pub fn json_escape(s: &str) -> String {
+    let mut b = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        match c {
+            '"' => b.push_str("\\\""),
+            '\\' => b.push_str("\\\\"),
+            '\n' => b.push_str("\\n"),
+            '\r' => b.push_str("\\r"),
+            '\t' => b.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                b.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => b.push(c),
+        }
+    }
+    b
+}
+
+pub fn opt_str(v: &Option<String>) -> String {
+    match v {
+        None => "null".to_string(),
+        Some(s) => format!("\"{}\"", json_escape(s)),
+    }
+}
+
+pub fn opt_int(v: Option<i64>) -> String {
+    match v {
+        None => "null".to_string(),
+        Some(n) => format!("{}", n),
+    }
+}
+
+pub fn opt_bool(v: Option<bool>) -> String {
+    match v {
+        None => "null".to_string(),
+        Some(b) => if b { "true".to_string() } else { "false".to_string() },
+    }
+}
+
+pub fn trap_json(r: &Report) -> String {
+    let regs = if r.registers.is_empty() {
+        match &r.register {
+            None => "[]".to_string(),
+            Some(x) => format!("[\"{}\"]", json_escape(x)),
+        }
+    } else {
+        let parts: Vec<String> = r
+            .registers
+            .iter()
+            .map(|x| format!("\"{}\"", json_escape(x)))
+            .collect();
+        format!("[{}]", parts.join(", "))
+    };
+    let upstream = match &r.upstream_file {
+        None => "null".to_string(),
+        Some(f) => format!(
+            "{{\"file\":{},\"line\":{},\"col\":{}}}",
+            opt_str(&Some(f.clone())),
+            r.upstream_line,
+            r.upstream_col
+        ),
+    };
+    format!(
+        "{{\"trap\":\"{}\",\"code\":{},\"trap_code\":{},\"file\":{},\"line\":{},\"source_line\":{},\"upstream_loc\":{},\"register\":{},\"registers\":{},\"function\":{},\"is_ffi_wrapper\":{},\"expected_mask\":{},\"actual_mask\":{},\"message\":\"{}\",\"hint\":{}}}",
+        name(r.trap),
+        code(r.trap),
+        code(r.trap),
+        opt_str(&r.file),
+        r.line,
+        r.source_line,
+        upstream,
+        opt_str(&r.register),
+        regs,
+        opt_str(&r.func),
+        opt_bool(r.is_ffi_wrapper),
+        opt_int(r.expected_mask),
+        opt_int(r.actual_mask),
+        json_escape(&r.message),
+        opt_str(&r.hint)
+    )
+}
+
+pub fn trap_human(r: &Report) -> String {
+    let loc = match &r.file {
+        Some(f) if r.source_line > 0 => format!("{}:{}", f, r.source_line),
+        Some(f) => f.clone(),
+        None => format!("<line {}>", r.source_line),
+    };
+    let reg = match &r.register {
+        Some(x) => format!(" [{}]", x),
+        None => String::new(),
+    };
+    let hint = match &r.hint {
+        Some(h) => format!("\n  hint: {}", h),
+        None => String::new(),
+    };
+    format!(
+        "error[{}-{}]: {}: {}{}{}",
+        name(r.trap),
+        code(r.trap),
+        loc,
+        r.message,
+        reg,
+        hint
+    )
+}

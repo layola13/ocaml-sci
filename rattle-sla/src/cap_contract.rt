@@ -1,0 +1,1964 @@
+// Transcribed from lib/cap_contract.ml (1419 lines) -- batch 18E,
+// 2027-01-02.  Capability contract, FS/NET strict boundary (user
+// ruling 2026-12-23: check is default-on for every module, no
+// opt-in switch; legacy SA must all pass).  The model comment in
+// the OCaml header (cap_contract.ml:1-82) is the specification;
+// this file mirrors it branch for branch.
+//
+// Mapping: int/int64=i64, string=String, list/array=Vec,
+// Hashtbl=HashMap, Queue=VecDeque, Buffer=String, mutable record
+// finfo/dump_info=Rc<RefCell<Inner>> (shared through the infos
+// table, the infos_list order list and callers_of, exactly the
+// OCaml sharing).  OCaml cons-built lists (call_sites, callees,
+// fails_sites, fails_edges, callers_of entries) are stored
+// push-ordered and iterated in reverse at every order-sensitive
+// site (strict per-site check, fails_chain direct find and BFS
+// edge order), so the first reported failure and the chosen
+// chain match OCaml head-first iteration; the @ [x]-appended
+// dump lists are push-ordered and iterated forward, as in OCaml.
+// fs_prefixes/net_prefixes are functions returning the list
+// (capability::truth_table precedent).  syntax::fails_kind_bits
+// is likewise a function in the transcribed syntax.rt and is
+// called as such.  Trap.make's OCaml labelled/optional arguments
+// are positional in trap.rt order; cap_contract passes only
+// message/file/line/source_line/func, the rest are the OCaml
+// defaults (None/0/[]), including is_ffi_wrapper=None.
+// raise_report exits the process (trap.rt: no unwind channel
+// under --unproved), so a contract violation is loud, never a
+// fake success; OCaml try/with recovery around Trap_exn is the
+// trap.rt residual debt, inherited here.
+//
+// Literal-string note: three registration diagnostics in the
+// OCaml source contain literal 20-space runs (cap_contract.ml
+// 429/436/441, collapsed line continuations in the source as
+// committed); they are transcribed byte-for-byte, not cleaned
+// up.  All other multi-line Printf strings use OCaml \-newline
+// continuation, which drops the newline and leading whitespace,
+// leaving the single space before the backslash.
+//
+// Byte-string debt: OCaml strings are byte strings; String here
+// is UTF-8 (trap.rt note).  Prefix/substring tests run on bytes;
+// the sa_f_ strip slices at byte 5, a char boundary because the
+// matched prefix is ASCII.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
+
+use crate::sa_types::FuncKind;
+use crate::syntax::*;
+use crate::trap::TrapKind;
+
+pub const cap_fs_bit: i64 = 1;
+pub const cap_net_bit: i64 = 2;
+pub const cap_all: i64 = cap_fs_bit | cap_net_bit;
+
+pub fn cap_name(bit: i64) -> &'static str {
+    if bit == cap_fs_bit {
+        "cap_fs"
+    } else {
+        "cap_net"
+    }
+}
+
+pub fn mask_names(mask: i64) -> String {
+    let mut parts: Vec<&'static str> = Vec::new();
+    if mask & cap_fs_bit != 0 {
+        parts.push("cap_fs");
+    }
+    if mask & cap_net_bit != 0 {
+        parts.push("cap_net");
+    }
+    if parts.is_empty() {
+        "none".to_string()
+    } else {
+        parts.join("+")
+    }
+}
+
+pub fn starts_with(s: &str, p: &str) -> bool {
+    let n = p.len();
+    s.len() >= n && &s.as_bytes()[..n] == p.as_bytes()
+}
+
+// FS/NET extern classification table (prefix rules over the sa_*
+// extern surface; cross-unit sa_f_ references are unwrapped).
+pub fn fs_prefixes() -> Vec<&'static str> {
+    vec!["sa_fs_", "sa_std_fs_", "sa_fd_"]
+}
+
+pub fn net_prefixes() -> Vec<&'static str> {
+    vec![
+        "sa_net_",
+        "sa_netx_",
+        "sa_http_",
+        "sa_std_ws_",
+        "sa_std_http",
+        "sa_std_tls_",
+        "sa_std_dtls_",
+        "sa_std_quic_",
+        "sa_std_ssh_",
+        "sa_std_net_",
+        "sa_ws_",
+        "sa_mysql_",
+        "sa_pg_",
+    ]
+}
+
+fn strip_sa_f(name: &str) -> &str {
+    if starts_with(name, "sa_f_") {
+        &name[5..]
+    } else {
+        name
+    }
+}
+
+pub fn extern_cap_mask(name: &str) -> i64 {
+    let name = strip_sa_f(name);
+    let mut mask: i64 = 0;
+    if fs_prefixes().iter().any(|p| starts_with(name, p)) {
+        mask |= cap_fs_bit;
+    }
+    if net_prefixes().iter().any(|p| starts_with(name, p)) {
+        mask |= cap_net_bit;
+    }
+    mask
+}
+
+pub fn contains_sub(s: &str, sub: &str) -> bool {
+    let (s, sub) = (s.as_bytes(), sub.as_bytes());
+    let (n, m) = (s.len(), sub.len());
+    if m == 0 {
+        return true;
+    }
+    let mut i: usize = 0;
+    while i + m <= n {
+        if &s[i..i + m] == sub {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+// Backend extern failure table (unit 3 layer (a)).  Conservative:
+// only clear families are classified; an unclassified extern is
+// [unknown] (top), so a [fails none] claim over it shows up as
+// unhandled in the dump instead of being silently believed.
+// Pure libc memory/string primitives are the one explicit
+// failure-free family.
+pub fn extern_fails_mask(name: &str) -> i64 {
+    let name = strip_sa_f(name);
+    if [
+        "free", "memcpy", "memset", "memmove", "memcmp", "strlen", "strcmp",
+        "strncmp",
+    ]
+    .contains(&name)
+    {
+        0
+    } else {
+        let mut mask: i64 = 0;
+        if fs_prefixes().iter().any(|p| starts_with(name, p))
+            || [
+                "sa_io_",
+                "sa_std_io_",
+                "sa_print",
+                "sa_write",
+                "sa_read",
+                "sa_proc_",
+                "sa_spawn",
+                "sa_exec",
+                "sa_pty_",
+            ]
+            .iter()
+            .any(|p| starts_with(name, p))
+        {
+            mask |= fails_io_bit;
+        }
+        if net_prefixes().iter().any(|p| starts_with(name, p)) {
+            mask |= fails_net_bit;
+        }
+        if ["malloc", "calloc", "realloc", "strdup"].contains(&name)
+            || contains_sub(name, "_alloc")
+            || starts_with(name, "sa_alloc")
+            || starts_with(name, "ocaml_alloc")
+        {
+            mask |= fails_oom_bit;
+        }
+        if contains_sub(name, "_parse") || starts_with(name, "sa_parse") {
+            mask |= fails_parse_bit;
+        }
+        if starts_with(name, "sa_math_") {
+            mask |= fails_arith_bit;
+        }
+        if mask == 0 {
+            fails_unknown_bit
+        } else {
+            mask
+        }
+    }
+}
+
+pub fn cap_of_nominal(nominal: &Option<String>) -> Option<(i64, bool)> {
+    match nominal.as_deref() {
+        Some("cap_fs") => Some((cap_fs_bit, true)),
+        Some("cap_net") => Some((cap_net_bit, true)),
+        Some("cap_fs_none") => Some((cap_fs_bit, false)),
+        Some("cap_net_none") => Some((cap_net_bit, false)),
+        _ => None,
+    }
+}
+
+// (annotated, declared-held mask, explicit-none mask)
+pub fn declared_caps(s: &FuncSig) -> (bool, i64, i64) {
+    let mut annotated = false;
+    let mut held: i64 = 0;
+    let mut none_: i64 = 0;
+    for p in &s.params {
+        match cap_of_nominal(&p.pnominal) {
+            Some((bit, true)) => {
+                annotated = true;
+                held |= bit;
+            }
+            Some((bit, false)) => {
+                annotated = true;
+                none_ |= bit;
+            }
+            None => {}
+        }
+    }
+    (annotated, held, none_)
+}
+
+pub fn is_root(s: &FuncSig) -> bool {
+    s.fname == "main"
+        || matches!(
+            s.fkind,
+            FuncKind::Exported | FuncKind::Test_func | FuncKind::Ffi_wrapper
+        )
+}
+
+pub fn fail_at(s: &FuncSig, inst: &instruction, msg: String) -> ! {
+    crate::trap::raise_report(crate::trap::make(
+        TrapKind::Capability_mismatch,
+        msg,
+        Some(inst.origin_file.clone()),
+        inst.expanded_line,
+        inst.source_line,
+        None,
+        Vec::new(),
+        Some(write_header(s)),
+        None,
+        None,
+        None,
+        None,
+        None,
+        0,
+        0,
+    ))
+}
+
+pub fn cap_bit_of_name(s: &FuncSig, inst: &instruction, cap: &str) -> i64 {
+    match cap {
+        "cap_fs" => cap_fs_bit,
+        "cap_net" => cap_net_bit,
+        other => fail_at(
+            s,
+            inst,
+            format!(
+                "cap-contract: unknown capability '{}' in function '{}' (want cap_fs or cap_net)",
+                other, s.fname
+            ),
+        ),
+    }
+}
+
+pub fn fail_inst(inst: &instruction, msg: String) -> ! {
+    crate::trap::raise_report(crate::trap::make(
+        TrapKind::Capability_mismatch,
+        msg,
+        Some(inst.origin_file.clone()),
+        inst.expanded_line,
+        inst.source_line,
+        None,
+        Vec::new(),
+        Some("<contract>".to_string()),
+        None,
+        None,
+        None,
+        None,
+        None,
+        0,
+        0,
+    ))
+}
+
+// Difference constraints: edge (u, v, w) means v - u <= w; the
+// empty name is the constant 0 node.
+pub type pred_edge = (String, String, i64);
+
+pub fn pred_edges(reg: &str, op: &str, bound: &value) -> Option<Vec<pred_edge>> {
+    let impossible: Vec<pred_edge> = vec![(reg.to_string(), reg.to_string(), -1)];
+    match bound {
+        value::Reg(y) => match op {
+            "le" => Some(vec![(y.clone(), reg.to_string(), 0)]),
+            "lt" => Some(vec![(y.clone(), reg.to_string(), -1)]),
+            "ge" => Some(vec![(reg.to_string(), y.clone(), 0)]),
+            "gt" => Some(vec![(reg.to_string(), y.clone(), -1)]),
+            "eq" => Some(vec![
+                (y.clone(), reg.to_string(), 0),
+                (reg.to_string(), y.clone(), 0),
+            ]),
+            _ => None,
+        },
+        value::Imm(c) | value::Imm_u(c) => {
+            let c = *c;
+            match op {
+                "le" => Some(if c == i64::MAX {
+                    Vec::new()
+                } else {
+                    vec![(String::new(), reg.to_string(), c)]
+                }),
+                "lt" => Some(if c == i64::MIN {
+                    impossible
+                } else {
+                    vec![(String::new(), reg.to_string(), c - 1)]
+                }),
+                "ge" => Some(if c == i64::MIN {
+                    Vec::new()
+                } else {
+                    vec![(reg.to_string(), String::new(), c.wrapping_neg())]
+                }),
+                "gt" => Some(if c == i64::MAX {
+                    impossible
+                } else {
+                    vec![(reg.to_string(), String::new(), (c + 1).wrapping_neg())]
+                }),
+                "eq" => {
+                    let mut edges = vec![(String::new(), reg.to_string(), c)];
+                    if c != i64::MIN {
+                        edges.push((reg.to_string(), String::new(), c.wrapping_neg()));
+                    }
+                    Some(edges)
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+// All-pairs tightest bounds; None when inconsistent.
+pub fn pred_closure(
+    edges: &[pred_edge],
+) -> Option<(HashMap<String, i64>, Vec<Vec<Option<i64>>>)> {
+    // OCaml conses each new node onto the head, u before v.
+    let mut nodes: Vec<String> = vec![String::new()];
+    for (u, v, _) in edges {
+        if !nodes.contains(u) {
+            nodes.insert(0, u.clone());
+        }
+        if !nodes.contains(v) {
+            nodes.insert(0, v.clone());
+        }
+    }
+    let n = nodes.len();
+    let mut idx: HashMap<String, i64> = HashMap::new();
+    for (i, s) in nodes.iter().enumerate() {
+        idx.insert(s.clone(), i as i64);
+    }
+    let mut d: Vec<Vec<Option<i64>>> = vec![vec![None; n]; n];
+    for i in 0..n {
+        d[i][i] = Some(0);
+    }
+    for (u, v, w) in edges {
+        let i = idx[u] as usize;
+        let j = idx[v] as usize;
+        match d[i][j] {
+            Some(w0) if w0 <= *w => {}
+            _ => d[i][j] = Some(*w),
+        }
+    }
+    fn add_sat(a: i64, b: i64) -> i64 {
+        if a > 0 && b > i64::MAX - a {
+            i64::MAX
+        } else if a < 0 && b < i64::MIN - a {
+            i64::MIN
+        } else {
+            a + b
+        }
+    }
+    for k in 0..n {
+        for i in 0..n {
+            if let Some(dik) = d[i][k] {
+                for j in 0..n {
+                    if let Some(dkj) = d[k][j] {
+                        let via = add_sat(dik, dkj);
+                        match d[i][j] {
+                            Some(cur) if cur <= via => {}
+                            _ => d[i][j] = Some(via),
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut inconsistent = false;
+    for i in 0..n {
+        if let Some(w) = d[i][i] {
+            if w < 0 {
+                inconsistent = true;
+            }
+        }
+    }
+    if inconsistent {
+        None
+    } else {
+        Some((idx, d))
+    }
+}
+
+pub fn pred_consistent(edges: &[pred_edge]) -> bool {
+    pred_closure(edges).is_some()
+}
+
+fn pred_want_entailed(edges: &[pred_edge], want: &[pred_edge]) -> bool {
+    match pred_closure(edges) {
+        // inconsistent assumes entail anything; the assume site
+        // itself is rejected first
+        None => true,
+        Some((idx, d)) => want.iter().all(|(u, v, w)| {
+            match (idx.get(u), idx.get(v)) {
+                (Some(&i), Some(&j)) => match d[i as usize][j as usize] {
+                    Some(cur) => cur <= *w,
+                    None => false,
+                },
+                _ => false,
+            }
+        }),
+    }
+}
+
+// Is [reg op bound] entailed by [edges]?
+pub fn pred_entailed(edges: &[pred_edge], reg: &str, op: &str, bound: &value) -> bool {
+    match pred_edges(reg, op, bound) {
+        // ne: entailed when lt or gt is
+        None => pred_entailed_ne(edges, reg, bound),
+        Some(want) => pred_want_entailed(edges, &want),
+    }
+}
+
+fn pred_entailed_ne(edges: &[pred_edge], reg: &str, bound: &value) -> bool {
+    let lt = pred_edges(reg, "lt", bound);
+    let gt = pred_edges(reg, "gt", bound);
+    let ent = |want: &Option<Vec<pred_edge>>| match want {
+        Some(want) => pred_want_entailed(edges, want),
+        None => false,
+    };
+    ent(&lt) || ent(&gt)
+}
+
+pub fn pred_contradicts(edges: &[pred_edge], reg: &str, op: &str, bound: &value) -> bool {
+    if op == "ne" {
+        pred_entailed(edges, reg, "eq", bound)
+    } else {
+        match pred_edges(reg, op, bound) {
+            Some(want) => {
+                let mut all: Vec<pred_edge> = edges.to_vec();
+                all.extend(want);
+                !pred_consistent(&all)
+            }
+            None => false,
+        }
+    }
+}
+
+pub fn dst_of(b: &body) -> Option<String> {
+    match b {
+        body::Alloc { dst, .. }
+        | body::Load { dst, .. }
+        | body::Atomic_load { dst, .. }
+        | body::Cmpxchg { dst, .. }
+        | body::Atomic_rmw { dst, .. }
+        | body::Borrow { dst, .. }
+        | body::Assign { dst, .. }
+        | body::Op { dst, .. }
+        | body::Ptr_add { dst, .. }
+        | body::Try_op { dst, .. }
+        | body::Raw_cast { dst, .. }
+        | body::Assume_safe { dst, .. }
+        | body::Assume_borrow { dst, .. }
+        | body::Rdtsc(dst) => Some(dst.clone()),
+        body::Call { dst, .. } | body::Call_indirect { dst, .. } => dst.clone(),
+        _ => None,
+    }
+}
+
+// OCaml int_of_string_opt: optional sign, 0x/0o/0b prefixes,
+// underscores between digits, 63-bit int range (overflow is
+// None, never a wrapped value).
+fn int_of_string_opt(s: &str) -> Option<i64> {
+    let bytes = s.as_bytes();
+    let mut i: usize = 0;
+    let mut neg = false;
+    if i < bytes.len() && (bytes[i] == b'-' || bytes[i] == b'+') {
+        neg = bytes[i] == b'-';
+        i += 1;
+    }
+    let mut radix: i64 = 10;
+    if i + 1 < bytes.len()
+        && bytes[i] == b'0'
+        && matches!(bytes[i + 1], b'x' | b'X' | b'o' | b'O' | b'b' | b'B')
+    {
+        radix = match bytes[i + 1] {
+            b'x' | b'X' => 16,
+            b'o' | b'O' => 8,
+            _ => 2,
+        };
+        i += 2;
+    }
+    // magnitude bound: OCaml max_int = 2^62-1, min_int = -2^62
+    let limit: i64 = if neg { 1 << 62 } else { (1 << 62) - 1 };
+    let mut acc: i64 = 0;
+    let mut digits: i64 = 0;
+    let mut last_digit = false;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b'_' {
+            if digits == 0 {
+                return None;
+            }
+            last_digit = false;
+            i += 1;
+            continue;
+        }
+        let d = match c {
+            b'0'..=b'9' => (c - b'0') as i64,
+            b'a'..=b'f' => (c - b'a') as i64 + 10,
+            b'A'..=b'F' => (c - b'A') as i64 + 10,
+            _ => return None,
+        };
+        if d >= radix {
+            return None;
+        }
+        if acc > (limit - d) / radix {
+            return None;
+        }
+        acc = acc * radix + d;
+        digits += 1;
+        last_digit = true;
+        i += 1;
+    }
+    if digits == 0 || !last_digit {
+        None
+    } else if neg {
+        Some(-acc)
+    } else {
+        Some(acc)
+    }
+}
+
+fn contract_source_ok(
+    registry: &HashMap<String, (String, i64)>,
+    source: &str,
+    want_kind: &str,
+) -> bool {
+    let parts = crate::util::split_on_char(b':', source);
+    if parts.len() == 3 && parts[0] == "contract" {
+        match (registry.get(&parts[1]), int_of_string_opt(&parts[2])) {
+            (Some((kind, line)), Some(n)) => kind == want_kind && *line == n,
+            _ => false,
+        }
+    } else {
+        false
+    }
+}
+
+#[derive(Drop)]
+struct FinfoInner {
+    sig_: FuncSig,
+    annotated: bool,
+    declared: i64,
+    required: i64,    // inferred requirement charged to callers
+    entry_grant: i64, // entry-policy assume grants (roots)
+    // direct call sites with held mask at the site (push order;
+    // OCaml cons order is the reverse, see header)
+    call_sites: Vec<(instruction, String, i64)>,
+    callees: Vec<String>,
+    // fails effect (unit 4 enforcement, mirrors dump derivation)
+    fails_base: i64, // direct extern/indirect kinds minus handles
+    fails_required: i64,
+    // (inst, mask, handled-at-site, source) direct failure sites
+    fails_sites: Vec<(instruction, i64, i64, String)>,
+    // (inst, callee, handled-at-site)
+    fails_edges: Vec<(instruction, String, i64)>,
+}
+
+type Finfo = Rc<RefCell<FinfoInner>>;
+
+fn finfo_fname(info: &Finfo) -> String {
+    info.borrow().sig_.fname.clone()
+}
+
+fn enqueue(
+    queue: &mut VecDeque<Finfo>,
+    in_queue: &mut HashMap<String, ()>,
+    info: &Finfo,
+) {
+    let fname = finfo_fname(info);
+    if !in_queue.contains_key(&fname) {
+        in_queue.insert(fname, ());
+        queue.push_back(info.clone());
+    }
+}
+
+pub fn check(m: &Module) {
+    // first definition wins, matching Syntax.find_sig
+    let mut infos: HashMap<String, Finfo> = HashMap::new();
+    let mut order: Vec<Finfo> = Vec::new();
+    for s in &m.sigs {
+        if has_body(s) && !infos.contains_key(&s.fname) {
+            let (annotated, declared, none_) = declared_caps(s);
+            if declared & none_ != 0 {
+                let (lo, _) = func_range(m, s);
+                let synthetic;
+                let inst: &instruction = if lo < m.insts.len() as i64 {
+                    &m.insts[lo as usize]
+                } else {
+                    synthetic = instruction {
+                        body: body::Label(String::new()),
+                        source_line: 0,
+                        expanded_line: 0,
+                        upstream: None,
+                        origin_file: String::new(),
+                        raw_text: String::new(),
+                        from_macro: false,
+                    };
+                    &synthetic
+                };
+                fail_at(
+                    s,
+                    inst,
+                    format!(
+                        "cap-contract: function '{}' both holds and renounces {}",
+                        s.fname,
+                        mask_names(declared & none_)
+                    ),
+                );
+            }
+            let info: Finfo = Rc::new(RefCell::new(FinfoInner {
+                sig_: s.clone(),
+                annotated,
+                declared,
+                required: 0,
+                entry_grant: 0,
+                call_sites: Vec::new(),
+                callees: Vec::new(),
+                fails_base: 0,
+                fails_required: 0,
+                fails_sites: Vec::new(),
+                fails_edges: Vec::new(),
+            }));
+            infos.insert(s.fname.clone(), info.clone());
+            order.push(info);
+        }
+    }
+    let infos_list = order;
+    // contract registration provenance: top-level registrations
+    // before any function body, unique id, never macro-generated
+    let mut registry: HashMap<String, (String, i64)> = HashMap::new();
+    let body_ranges: Vec<(i64, i64)> = infos_list
+        .iter()
+        .map(|info| func_range(m, &info.borrow().sig_))
+        .collect();
+    for (i, inst) in m.insts.iter().enumerate() {
+        if let body::Register_contract { id, kind, line } = &inst.body {
+            let i = i as i64;
+            if inst.from_macro {
+                fail_inst(
+                    inst,
+                    format!(
+                        "cap-contract: macro-generated contract registration                    '{}' is forbidden (user macros cannot register                    contracts)",
+                        id
+                    ),
+                );
+            } else if body_ranges.iter().any(|(lo, hi)| i >= *lo && i < *hi) {
+                fail_inst(
+                    inst,
+                    format!(
+                        "cap-contract: contract '{}' registered inside a                    function body; registrations belong before any                    function",
+                        id
+                    ),
+                );
+            } else if registry.contains_key(id) {
+                fail_inst(
+                    inst,
+                    format!(
+                        "cap-contract: contract '{}' registered twice                    (provenance must be unique)",
+                        id
+                    ),
+                );
+            } else {
+                registry.insert(id.clone(), (kind.clone(), *line));
+            }
+        }
+    }
+    // extern / cross-unit declarations may register their failure
+    // set in the signature; that declaration wins over the backend
+    // classification table (same rule as dump)
+    let mut extern_fails_declared: HashMap<String, i64> = HashMap::new();
+    for s in &m.sigs {
+        if let Some(mask) = s.fails_declared {
+            if !has_body(s) && !extern_fails_declared.contains_key(&s.fname) {
+                extern_fails_declared.insert(s.fname.clone(), mask);
+            }
+        }
+    }
+    // single scan per function: direct extern requirements, call
+    // edges, assume/assert, token linearity, indirect calls.
+    // The scan accumulates into locals and writes the finfo back
+    // at the end of the function; nothing reads the finfo during
+    // its own scan in OCaml either (the fixpoints run after), and
+    // a fail_at exits the process, so this is unobservable.
+    let mut callers_of: HashMap<String, Vec<Finfo>> = HashMap::new();
+    for info in &infos_list {
+        let (s, annotated, declared) = {
+            let g = info.borrow();
+            (g.sig_.clone(), g.annotated, g.declared)
+        };
+        let (lo, hi) = func_range(m, &s);
+        let token_params: Vec<String> = s
+            .params
+            .iter()
+            .filter_map(|p| match cap_of_nominal(&p.pnominal) {
+                Some((_, true)) => Some(p.pname.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut token_uses: HashMap<String, i64> = HashMap::new();
+        let mut defined: HashMap<String, ()> = HashMap::new();
+        for p in &s.params {
+            defined.insert(p.pname.clone(), ());
+        }
+        let mut i = lo;
+        while i < hi {
+            if let Some(d) = dst_of(&m.insts[i as usize].body) {
+                defined.insert(d, ());
+            }
+            i += 1;
+        }
+        let mut grant: i64 = 0; // assume grants seen so far, in order
+        let mut handled: i64 = 0; // valid fails handles seen so far
+        let mut pred: Vec<pred_edge> = Vec::new();
+        let mut required: i64 = 0;
+        let mut entry_grant: i64 = 0;
+        let mut fails_base: i64 = 0;
+        let mut call_sites: Vec<(instruction, String, i64)> = Vec::new();
+        let mut callees: Vec<String> = Vec::new();
+        let mut fails_sites: Vec<(instruction, i64, i64, String)> = Vec::new();
+        let mut fails_edges: Vec<(instruction, String, i64)> = Vec::new();
+        let mut i = lo;
+        while i < hi {
+            let inst = &m.insts[i as usize];
+            match &inst.body {
+                body::Call { func, args, .. } => {
+                    call_sites.push((inst.clone(), func.clone(), declared | grant));
+                    for a in args {
+                        if let value::Reg(r) = &a.aval {
+                            if token_params.contains(r) {
+                                let n = token_uses.get(r).copied().unwrap_or(0);
+                                if n >= 1 {
+                                    fail_at(
+                                        &s,
+                                        inst,
+                                        format!(
+                                            "cap-contract: capability token '{}' in function '{}' used more than once (tokens are linear, move-only)",
+                                            r, s.fname
+                                        ),
+                                    );
+                                }
+                                token_uses.insert(r.clone(), n + 1);
+                            }
+                        }
+                    }
+                    if infos.contains_key(func) {
+                        callees.push(func.clone());
+                        fails_edges.push((inst.clone(), func.clone(), handled));
+                        callers_of
+                            .entry(func.clone())
+                            .or_default()
+                            .push(info.clone());
+                    } else {
+                        // extern / cross-unit: charge its classified mask
+                        required |= extern_cap_mask(func);
+                        let fmask = match extern_fails_declared.get(func) {
+                            Some(mask) => *mask,
+                            None => extern_fails_mask(func),
+                        };
+                        fails_sites.push((inst.clone(), fmask, handled, func.clone()));
+                        fails_base |= fmask & !handled;
+                    }
+                }
+                body::Call_indirect { .. } => {
+                    // unknown callee, unknown failure set: charge top
+                    fails_sites.push((
+                        inst.clone(),
+                        fails_unknown_bit,
+                        handled,
+                        "indirect call".to_string(),
+                    ));
+                    fails_base |= fails_unknown_bit & !handled;
+                    if annotated && declared | grant != cap_all {
+                        fail_at(
+                            &s,
+                            inst,
+                            format!(
+                                "cap-contract: annotated function '{}' holds {} but makes an indirect call whose FS/NET requirement cannot be proven",
+                                s.fname,
+                                mask_names(declared | grant)
+                            ),
+                        );
+                    }
+                }
+                body::Assume_cap { cap, source } => {
+                    let bit = cap_bit_of_name(&s, inst, cap);
+                    if inst.from_macro {
+                        fail_at(
+                            &s,
+                            inst,
+                            format!(
+                                "cap-contract: macro-generated assume_cap {} in function '{}' is forbidden (user macros cannot mint capability assumes)",
+                                cap, s.fname
+                            ),
+                        );
+                    } else if source == "entry_policy" && is_root(&s) {
+                        grant |= bit;
+                        entry_grant |= bit;
+                    } else if contract_source_ok(&registry, source, cap) {
+                        grant |= bit;
+                    } else {
+                        fail_at(
+                            &s,
+                            inst,
+                            format!(
+                                "cap-contract: forged assume_cap {} from '{}' in function '{}': source does not trace to entry policy or a registered contract",
+                                cap, source, s.fname
+                            ),
+                        );
+                    }
+                }
+                body::Assert_cap { cap } => {
+                    let bit = cap_bit_of_name(&s, inst, cap);
+                    if annotated {
+                        if (declared | grant) & bit == 0 {
+                            fail_at(
+                                &s,
+                                inst,
+                                format!(
+                                    "cap-contract: assert_cap {} in function '{}' which holds {}",
+                                    cap,
+                                    s.fname,
+                                    mask_names(declared)
+                                ),
+                            );
+                        }
+                    } else {
+                        required |= bit;
+                    }
+                }
+                body::Handle_fails { mask, source } => {
+                    if inst.from_macro {
+                        fail_at(
+                            &s,
+                            inst,
+                            format!(
+                                "cap-contract: macro-generated handle fails={} in function '{}' is forbidden (user macros cannot mint failure handles)",
+                                fails_mask_csv(*mask),
+                                s.fname
+                            ),
+                        );
+                    } else if !((source == "entry_policy" && is_root(&s))
+                        || contract_source_ok(&registry, source, "fails"))
+                    {
+                        fail_at(
+                            &s,
+                            inst,
+                            format!(
+                                "cap-contract: forged handle fails={} from '{}' in function '{}': source does not trace to entry policy or a registered fails contract",
+                                fails_mask_csv(*mask),
+                                source,
+                                s.fname
+                            ),
+                        );
+                    } else {
+                        handled |= *mask;
+                    }
+                }
+                body::Assume_pred {
+                    reg,
+                    op,
+                    bound,
+                    source,
+                } => {
+                    if !defined.contains_key(reg) {
+                        fail_at(
+                            &s,
+                            inst,
+                            format!(
+                                "cap-contract: assume_pred on undefined register '{}' in function '{}'",
+                                reg, s.fname
+                            ),
+                        );
+                    } else if token_params.contains(reg) {
+                        fail_at(
+                            &s,
+                            inst,
+                            format!(
+                                "cap-contract: assume_pred on capability token '{}' in function '{}'",
+                                reg, s.fname
+                            ),
+                        );
+                    } else if inst.from_macro {
+                        fail_at(
+                            &s,
+                            inst,
+                            format!(
+                                "cap-contract: macro-generated assume_pred in function '{}' is forbidden (user macros cannot mint predicate assumes)",
+                                s.fname
+                            ),
+                        );
+                    } else if !((source == "entry_policy" && is_root(&s))
+                        || contract_source_ok(&registry, source, "pred"))
+                    {
+                        fail_at(
+                            &s,
+                            inst,
+                            format!(
+                                "cap-contract: forged assume_pred from '{}' in function '{}': source does not trace to entry policy or a registered pred contract",
+                                source, s.fname
+                            ),
+                        );
+                    } else {
+                        match pred_edges(reg, op, bound) {
+                            None => fail_at(
+                                &s,
+                                inst,
+                                format!(
+                                    "cap-contract: assume_pred {} {} in function '{}' is not a linear constraint (ne cannot be assumed)",
+                                    reg, op, s.fname
+                                ),
+                            ),
+                            Some(edges) => {
+                                let mut all = pred.clone();
+                                all.extend(edges.iter().cloned());
+                                if !pred_consistent(&all) {
+                                    fail_at(
+                                        &s,
+                                        inst,
+                                        format!(
+                                            "cap-contract: assume_pred {} {} in function '{}' contradicts earlier assumed predicates",
+                                            reg, op, s.fname
+                                        ),
+                                    );
+                                } else {
+                                    pred = all;
+                                }
+                            }
+                        }
+                    }
+                }
+                body::Assert_pred { reg, op, bound } => {
+                    if !defined.contains_key(reg) {
+                        fail_at(
+                            &s,
+                            inst,
+                            format!(
+                                "cap-contract: assert_pred on undefined register '{}' in function '{}'",
+                                reg, s.fname
+                            ),
+                        );
+                    } else if token_params.contains(reg) {
+                        fail_at(
+                            &s,
+                            inst,
+                            format!(
+                                "cap-contract: assert_pred on capability token '{}' in function '{}'",
+                                reg, s.fname
+                            ),
+                        );
+                    } else if pred_contradicts(&pred, reg, op, bound) {
+                        fail_at(
+                            &s,
+                            inst,
+                            format!(
+                                "cap-contract: assert_pred {} {} in function '{}' contradicts the assumed predicates",
+                                reg, op, s.fname
+                            ),
+                        );
+                    }
+                    // otherwise: runtime check, proven or not
+                }
+                body::Assign { src, .. } => {
+                    forbid_token_copy(&s, inst, &token_params, src);
+                }
+                body::Op { a, b, c, .. } => {
+                    forbid_token_copy(&s, inst, &token_params, a);
+                    if let Some(b) = b {
+                        forbid_token_copy(&s, inst, &token_params, b);
+                    }
+                    if let Some(c) = c {
+                        forbid_token_copy(&s, inst, &token_params, c);
+                    }
+                }
+                body::Store { value, .. } => {
+                    forbid_token_copy(&s, inst, &token_params, value);
+                }
+                body::Return(Some(v)) => {
+                    forbid_token_copy(&s, inst, &token_params, v);
+                }
+                _ => {}
+            }
+            // writing a register drops predicate facts about it
+            if !pred.is_empty() {
+                if let Some(d) = dst_of(&inst.body) {
+                    pred.retain(|(u, v, _)| u != &d && v != &d);
+                }
+            }
+            i += 1;
+        }
+        // annotated functions require exactly their declared set
+        // from callers; legacy functions require what they use
+        if annotated {
+            required = declared & !entry_grant;
+        }
+        let mut g = info.borrow_mut();
+        g.required = required;
+        g.entry_grant = entry_grant;
+        g.call_sites = call_sites;
+        g.callees = callees;
+        g.fails_base = fails_base;
+        g.fails_sites = fails_sites;
+        g.fails_edges = fails_edges;
+    }
+    // fixpoint: propagate inferred requirements to legacy callers
+    let mut queue: VecDeque<Finfo> = VecDeque::new();
+    let mut in_queue: HashMap<String, ()> = HashMap::new();
+    for info in &infos_list {
+        enqueue(&mut queue, &mut in_queue, info);
+    }
+    while let Some(info) = queue.pop_front() {
+        in_queue.remove(&finfo_fname(&info));
+        let (annotated, before, callees) = {
+            let g = info.borrow();
+            (g.annotated, g.required, g.callees.clone())
+        };
+        if !annotated {
+            let mut required = before;
+            for callee in &callees {
+                if let Some(ci) = infos.get(callee) {
+                    required |= ci.borrow().required;
+                }
+            }
+            if required != before {
+                info.borrow_mut().required = required;
+                if let Some(callers) = callers_of.get(&finfo_fname(&info)) {
+                    for caller in callers.clone() {
+                        enqueue(&mut queue, &mut in_queue, &caller);
+                    }
+                }
+            }
+        }
+    }
+    // strict check for annotated functions, per call site, with the
+    // held mask as of that site (assume grants are not retroactive).
+    // OCaml iterates the cons list head-first, i.e. reverse program
+    // order; .rev() preserves which violation is reported first.
+    for info in &infos_list {
+        let (s, annotated, call_sites) = {
+            let g = info.borrow();
+            (g.sig_.clone(), g.annotated, g.call_sites.clone())
+        };
+        if annotated {
+            for (inst, func, held) in call_sites.iter().rev() {
+                let need = match infos.get(func) {
+                    Some(ci) => ci.borrow().required,
+                    None => extern_cap_mask(func),
+                };
+                if need & !held != 0 {
+                    fail_at(
+                        &s,
+                        inst,
+                        format!(
+                            "cap-contract: function '{}' holds {} but calls '{}' which requires {} (FS/NET boundary)",
+                            s.fname,
+                            mask_names(*held),
+                            func,
+                            mask_names(need)
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    // fails fixpoint (unit 4): required = direct sites plus each
+    // callee's required, each minus the handles in effect at that
+    // call site.  Masks only grow (6 kinds), so the worklist
+    // settles in a few rounds even on recursive call graphs.
+    for info in &infos_list {
+        let base = info.borrow().fails_base;
+        info.borrow_mut().fails_required = base;
+    }
+    for info in &infos_list {
+        enqueue(&mut queue, &mut in_queue, info);
+    }
+    while let Some(info) = queue.pop_front() {
+        in_queue.remove(&finfo_fname(&info));
+        let (fails_base, fails_edges, fails_required) = {
+            let g = info.borrow();
+            (g.fails_base, g.fails_edges.clone(), g.fails_required)
+        };
+        let mut want = fails_base;
+        for (_, callee, handled_at) in &fails_edges {
+            if let Some(ci) = infos.get(callee) {
+                want |= ci.borrow().fails_required & !handled_at;
+            }
+        }
+        if want != fails_required {
+            info.borrow_mut().fails_required = want;
+            if let Some(callers) = callers_of.get(&finfo_fname(&info)) {
+                for caller in callers.clone() {
+                    enqueue(&mut queue, &mut in_queue, &caller);
+                }
+            }
+        }
+    }
+    // declared-set / narrowed-entry enforcement: an explicit
+    // [fails] declaration is a ceiling, entry policy never widens
+    // it; no declaration means propagate (helper) or accept-all
+    // (legacy root), which keeps the stock corpus passing.
+    for info in &infos_list {
+        let (s, fails_required) = {
+            let g = info.borrow();
+            (g.sig_.clone(), g.fails_required)
+        };
+        if let Some(accepted) = s.fails_declared {
+            let unhandled = fails_required & !accepted;
+            if unhandled != 0 {
+                let bit = match fails_kind_bits()
+                    .iter()
+                    .find(|(_, b)| unhandled & b != 0)
+                {
+                    Some((_, b)) => *b,
+                    None => unhandled,
+                };
+                let (chain, inst) = match fails_chain(&infos, info, bit) {
+                    Some((chain, Some(inst))) => (chain, inst),
+                    Some((chain, None)) => {
+                        let (lo, _) = func_range(m, &s);
+                        (chain, m.insts[lo as usize].clone())
+                    }
+                    None => {
+                        let (lo, _) = func_range(m, &s);
+                        (vec![s.fname.clone()], m.insts[lo as usize].clone())
+                    }
+                };
+                fail_at(
+                    &s,
+                    &inst,
+                    format!(
+                        "cap-contract: function '{}' declares fails {} but requires fails {} (unhandled {}; source: {}){}",
+                        s.fname,
+                        fails_mask_names(accepted),
+                        fails_mask_names(fails_required),
+                        fails_mask_names(unhandled),
+                        chain.join(" -> "),
+                        if is_root(&s) {
+                            "; entry policy does not widen a declared fails set"
+                        } else {
+                            ""
+                        }
+                    ),
+                );
+            }
+        }
+    }
+}
+
+fn forbid_token_copy(
+    s: &FuncSig,
+    inst: &instruction,
+    token_params: &[String],
+    v: &value,
+) {
+    if let value::Reg(r) = v {
+        if token_params.contains(r) {
+            fail_at(
+                s,
+                inst,
+                format!(
+                    "cap-contract: capability token '{}' in function '{}' may not be copied (tokens are linear, move-only)",
+                    r, s.fname
+                ),
+            );
+        }
+    }
+}
+
+// Shortest chain sourcing fails kind [bit] for [start], with the
+// contributing call site in [start] for the diagnostic.  OCaml
+// fails_sites/fails_edges are cons lists scanned head-first
+// (reverse program order); .rev() preserves the chosen chain.
+fn fails_chain(
+    infos: &HashMap<String, Finfo>,
+    start: &Finfo,
+    bit: i64,
+) -> Option<(Vec<String>, Option<instruction>)> {
+    let mut queue: VecDeque<(Finfo, Vec<String>, Option<instruction>)> =
+        VecDeque::new();
+    let mut seen: HashMap<String, ()> = HashMap::new();
+    queue.push_back((start.clone(), vec![finfo_fname(start)], None));
+    seen.insert(finfo_fname(start), ());
+    let mut found: Option<(Vec<String>, Option<instruction>)> = None;
+    while found.is_none() {
+        let (info, path, first_inst) = match queue.pop_front() {
+            Some(x) => x,
+            None => break,
+        };
+        let (fails_sites, fails_edges) = {
+            let g = info.borrow();
+            (g.fails_sites.clone(), g.fails_edges.clone())
+        };
+        let direct = fails_sites
+            .iter()
+            .rev()
+            .find(|(_, mask, handled_at, _)| {
+                mask & bit != 0 && handled_at & bit == 0
+            })
+            .cloned();
+        match direct {
+            Some((inst, _, _, src)) => {
+                let mut chain = path.clone();
+                chain.push(src);
+                let first = match first_inst {
+                    Some(_) => first_inst,
+                    None => Some(inst),
+                };
+                found = Some((chain, first));
+            }
+            None => {
+                for (inst, callee, handled_at) in fails_edges.iter().rev() {
+                    if let Some(ci) = infos.get(callee) {
+                        if !seen.contains_key(callee)
+                            && handled_at & bit == 0
+                            && ci.borrow().fails_required & bit != 0
+                        {
+                            seen.insert(callee.clone(), ());
+                            let mut chain = path.clone();
+                            chain.push(callee.clone());
+                            let first = match &first_inst {
+                                Some(_) => first_inst.clone(),
+                                None => Some(inst.clone()),
+                            };
+                            queue.push_back((ci.clone(), chain, first));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+// ------------------------------------------------------------------
+// dump-cap: capability statistics (muse 84809, user request).
+// Per function: declared/renounced/granted/direct/required/used
+// capability sets, the shortest call chain that sources each
+// required capability, and the entry-declaration coverage verdict.
+// Rendered human-readable (text) and machine-readable (JSON,
+// schema sa.cap-dump/1; a later fails effect can join the same
+// table as a sibling field per function).
+//
+// Dump is an analysis, not the gate: it mirrors [check]'s masks
+// (same classification/declared/root helpers) but reports an
+// uncovered annotated function as verdict=uncovered instead of
+// trapping, so the table stays printable for a failing module.
+// Forged/macro assumes are not counted as grants and are listed
+// in [invalid_assumes].  [check] in Referee.verify remains the
+// enforcement path for build-asm/interp.
+
+#[derive(Clone, Drop, PartialEq, Eq, Debug)]
+pub struct dump_row {
+    pub d_name: String,
+    pub d_annotated: bool,
+    pub d_entry: bool,
+    pub d_declared: i64,
+    pub d_renounced: i64,
+    pub d_grant: i64,
+    pub d_direct: i64,
+    pub d_required: i64, // charged to callers
+    pub d_used: i64,     // direct + callees' required
+    pub d_missing: i64,
+    pub d_verdict: String,
+    pub d_entry_coverage: Option<bool>,
+    pub d_callees: Vec<String>,
+    pub d_sources: Vec<(String, Vec<String>)>,
+    pub d_invalid_assumes: Vec<String>,
+    // fails effect (unit 3): declared = signature clause if any;
+    // direct = extern/indirect kinds at own call sites before
+    // handles; required = derived set charged upward after valid
+    // handles at each site; accepted = declared set, or all for a
+    // legacy root, else none; unhandled is only charged where a
+    // declaration or root exists (legacy helpers propagate).
+    pub d_fails_declared: Option<i64>,
+    pub d_fails_direct: i64,
+    pub d_fails_required: i64,
+    pub d_fails_handled: i64,
+    pub d_fails_accepted: i64,
+    pub d_fails_unhandled: i64,
+    pub d_fails_verdict: String,
+    pub d_fails_sources: Vec<(String, Vec<String>)>,
+}
+
+pub type DumpRow = dump_row;
+
+pub fn fails_list(mask: i64) -> Vec<&'static str> {
+    fails_kind_bits()
+        .iter()
+        .filter_map(|(kind, bit)| {
+            if mask & bit != 0 {
+                Some(*kind)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+pub fn cap_list(mask: i64) -> Vec<&'static str> {
+    let mut parts: Vec<&'static str> = Vec::new();
+    if mask & cap_fs_bit != 0 {
+        parts.push("cap_fs");
+    }
+    if mask & cap_net_bit != 0 {
+        parts.push("cap_net");
+    }
+    parts
+}
+
+#[derive(Drop)]
+struct DumpInfoInner {
+    di_sig: FuncSig,
+    di_annotated: bool,
+    di_declared: i64,
+    di_renounced: i64,
+    di_grant: i64,
+    di_entry_grant: i64,
+    di_direct: i64,
+    di_asserted: i64,
+    di_required: i64,
+    di_callees: Vec<String>,
+    di_direct_sources: Vec<(i64, String)>,
+    di_invalid: Vec<String>,
+    di_fails_direct: i64,
+    di_fails_handled: i64,
+    di_fails_required: i64,
+    // (mask, handled-at-site, source) direct failure sites
+    di_fails_sites: Vec<(i64, i64, String)>,
+    // (callee, handled-at-site) edges
+    di_fails_edges: Vec<(String, i64)>,
+}
+
+type DumpInfo = Rc<RefCell<DumpInfoInner>>;
+
+pub fn dump_rows(m: &Module) -> Vec<dump_row> {
+    let mut infos: HashMap<String, DumpInfo> = HashMap::new();
+    let mut order: Vec<DumpInfo> = Vec::new();
+    for s in &m.sigs {
+        if has_body(s) && !infos.contains_key(&s.fname) {
+            let (annotated, declared, renounced) = declared_caps(s);
+            let info: DumpInfo = Rc::new(RefCell::new(DumpInfoInner {
+                di_sig: s.clone(),
+                di_annotated: annotated,
+                di_declared: declared,
+                di_renounced: renounced,
+                di_grant: 0,
+                di_entry_grant: 0,
+                di_direct: 0,
+                di_asserted: 0,
+                di_required: 0,
+                di_callees: Vec::new(),
+                di_direct_sources: Vec::new(),
+                di_invalid: Vec::new(),
+                di_fails_direct: 0,
+                di_fails_handled: 0,
+                di_fails_required: 0,
+                di_fails_sites: Vec::new(),
+                di_fails_edges: Vec::new(),
+            }));
+            infos.insert(s.fname.clone(), info.clone());
+            order.push(info);
+        }
+    }
+    let infos_list = order;
+    let mut registry: HashMap<String, (String, i64)> = HashMap::new();
+    let body_ranges: Vec<(i64, i64)> = infos_list
+        .iter()
+        .map(|info| func_range(m, &info.borrow().di_sig))
+        .collect();
+    for (i, inst) in m.insts.iter().enumerate() {
+        if let body::Register_contract { id, kind, line } = &inst.body {
+            let i = i as i64;
+            if !inst.from_macro
+                && !body_ranges.iter().any(|(lo, hi)| i >= *lo && i < *hi)
+                && !registry.contains_key(id)
+            {
+                registry.insert(id.clone(), (kind.clone(), *line));
+            }
+        }
+    }
+    // extern / cross-unit declarations may register their failure
+    // set in the signature (unit 3 layer (b)); that declaration
+    // wins over the backend classification table
+    let mut extern_fails_declared: HashMap<String, i64> = HashMap::new();
+    for s in &m.sigs {
+        if let Some(mask) = s.fails_declared {
+            if !has_body(s) && !extern_fails_declared.contains_key(&s.fname) {
+                extern_fails_declared.insert(s.fname.clone(), mask);
+            }
+        }
+    }
+    for info in &infos_list {
+        let s = info.borrow().di_sig.clone();
+        let (lo, hi) = func_range(m, &s);
+        let mut handled: i64 = 0; // valid handles seen so far
+        let mut i = lo;
+        while i < hi {
+            let inst = &m.insts[i as usize];
+            match &inst.body {
+                body::Call { func, .. } => {
+                    if infos.contains_key(func) {
+                        let mut g = info.borrow_mut();
+                        g.di_fails_edges.push((func.clone(), handled));
+                        if !g.di_callees.contains(func) {
+                            g.di_callees.push(func.clone());
+                        }
+                    } else {
+                        let fmask = match extern_fails_declared.get(func) {
+                            Some(mask) => *mask,
+                            None => extern_fails_mask(func),
+                        };
+                        let mask = extern_cap_mask(func);
+                        let mut g = info.borrow_mut();
+                        g.di_fails_direct |= fmask;
+                        g.di_fails_sites.push((fmask, handled, func.clone()));
+                        g.di_direct |= mask;
+                        for bit in [cap_fs_bit, cap_net_bit] {
+                            if mask & bit != 0 {
+                                g.di_direct_sources.push((bit, func.clone()));
+                            }
+                        }
+                    }
+                }
+                body::Call_indirect { .. } => {
+                    let mut g = info.borrow_mut();
+                    g.di_fails_direct |= fails_unknown_bit;
+                    g.di_fails_sites.push((
+                        fails_unknown_bit,
+                        handled,
+                        "indirect call".to_string(),
+                    ));
+                }
+                body::Handle_fails { mask, source } => {
+                    if inst.from_macro {
+                        info.borrow_mut().di_invalid.push(format!(
+                            "handle fails={} from {}",
+                            fails_mask_csv(*mask),
+                            source
+                        ));
+                    } else if source == "entry_policy" && is_root(&s) {
+                        handled |= *mask;
+                        info.borrow_mut().di_fails_handled |= *mask;
+                    } else if contract_source_ok(&registry, source, "fails") {
+                        handled |= *mask;
+                        info.borrow_mut().di_fails_handled |= *mask;
+                    } else {
+                        info.borrow_mut().di_invalid.push(format!(
+                            "handle fails={} from {}",
+                            fails_mask_csv(*mask),
+                            source
+                        ));
+                    }
+                }
+                body::Assume_cap { cap, source } => {
+                    let bit = match cap.as_str() {
+                        "cap_fs" => cap_fs_bit,
+                        "cap_net" => cap_net_bit,
+                        _ => 0,
+                    };
+                    if bit == 0 || inst.from_macro {
+                        info.borrow_mut()
+                            .di_invalid
+                            .push(format!("assume_cap {} from {}", cap, source));
+                    } else if source == "entry_policy" && is_root(&s) {
+                        let mut g = info.borrow_mut();
+                        g.di_grant |= bit;
+                        g.di_entry_grant |= bit;
+                    } else if contract_source_ok(&registry, source, cap) {
+                        info.borrow_mut().di_grant |= bit;
+                    } else {
+                        info.borrow_mut()
+                            .di_invalid
+                            .push(format!("assume_cap {} from {}", cap, source));
+                    }
+                }
+                body::Assert_cap { cap } => {
+                    let bit = match cap.as_str() {
+                        "cap_fs" => cap_fs_bit,
+                        "cap_net" => cap_net_bit,
+                        _ => 0,
+                    };
+                    if bit != 0 && !info.borrow().di_annotated {
+                        let mut g = info.borrow_mut();
+                        g.di_asserted |= bit;
+                        g.di_direct_sources
+                            .push((bit, format!("assert_cap {}", cap)));
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    // fixpoint, same charging rule as [check]
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for info in &infos_list {
+            let (annotated, declared, entry_grant, direct, asserted, callees, required) = {
+                let g = info.borrow();
+                (
+                    g.di_annotated,
+                    g.di_declared,
+                    g.di_entry_grant,
+                    g.di_direct,
+                    g.di_asserted,
+                    g.di_callees.clone(),
+                    g.di_required,
+                )
+            };
+            let want = if annotated {
+                declared & !entry_grant
+            } else {
+                let mut acc = direct | asserted;
+                for callee in &callees {
+                    if let Some(ci) = infos.get(callee) {
+                        acc |= ci.borrow().di_required;
+                    }
+                }
+                acc
+            };
+            if want != required {
+                info.borrow_mut().di_required = want;
+                changed = true;
+            }
+        }
+    }
+    // fails fixpoint: required = direct sites and callees' required,
+    // each minus the handles in effect at that call site
+    let mut fchanged = true;
+    while fchanged {
+        fchanged = false;
+        for info in &infos_list {
+            let (fails_sites, fails_edges, fails_required) = {
+                let g = info.borrow();
+                (
+                    g.di_fails_sites.clone(),
+                    g.di_fails_edges.clone(),
+                    g.di_fails_required,
+                )
+            };
+            let mut want: i64 = 0;
+            for (mask, handled_at, _) in &fails_sites {
+                want |= mask & !handled_at;
+            }
+            for (callee, handled_at) in &fails_edges {
+                if let Some(ci) = infos.get(callee) {
+                    want |= ci.borrow().di_fails_required & !handled_at;
+                }
+            }
+            if want != fails_required {
+                info.borrow_mut().di_fails_required = want;
+                fchanged = true;
+            }
+        }
+    }
+    let mut rows: Vec<dump_row> = Vec::new();
+    for info in &infos_list {
+        let used = used_of(&infos, info);
+        let (s, annotated, declared, renounced, grant, direct, required, callees, invalid) = {
+            let g = info.borrow();
+            (
+                g.di_sig.clone(),
+                g.di_annotated,
+                g.di_declared,
+                g.di_renounced,
+                g.di_grant,
+                g.di_direct,
+                g.di_required,
+                g.di_callees.clone(),
+                g.di_invalid.clone(),
+            )
+        };
+        let entry = is_root(&s);
+        let available = if annotated {
+            declared | grant
+        } else if entry {
+            cap_all
+        } else {
+            used // legacy non-root: requirement propagates up
+        };
+        let missing = used & !available;
+        let verdict = if missing != 0 {
+            "uncovered"
+        } else if annotated {
+            "covered"
+        } else if entry {
+            "covered_entry_policy"
+        } else {
+            "propagated_to_caller"
+        };
+        let mut sources: Vec<(String, Vec<String>)> = Vec::new();
+        for bit in [cap_fs_bit, cap_net_bit] {
+            if required & bit == 0 && used & bit == 0 {
+                continue;
+            }
+            match source_chain(&infos, info, bit) {
+                Some(chain) => sources.push((cap_name(bit).to_string(), chain)),
+                None => sources.push((cap_name(bit).to_string(), vec![s.fname.clone()])),
+            }
+        }
+        let (fails_direct, fails_required, fails_handled) = {
+            let g = info.borrow();
+            (g.di_fails_direct, g.di_fails_required, g.di_fails_handled)
+        };
+        let fails_declared = s.fails_declared;
+        let fails_accepted = match fails_declared {
+            Some(mask) => mask,
+            None => {
+                if entry {
+                    fails_all
+                } else {
+                    0
+                }
+            }
+        };
+        let fails_unhandled = if fails_declared.is_some() || entry {
+            fails_required & !fails_accepted
+        } else {
+            0
+        };
+        let fails_verdict = if fails_unhandled != 0 {
+            "fails_unhandled"
+        } else if fails_declared.is_some() {
+            "fails_covered"
+        } else if entry {
+            "fails_covered_entry_policy"
+        } else {
+            "fails_propagated_to_caller"
+        };
+        let mut fails_sources: Vec<(String, Vec<String>)> = Vec::new();
+        for (kind, bit) in fails_kind_bits() {
+            if fails_required & bit == 0 {
+                continue;
+            }
+            match fails_source_chain(&infos, info, bit) {
+                Some(chain) => fails_sources.push((kind.to_string(), chain)),
+                None => fails_sources.push((kind.to_string(), vec![s.fname.clone()])),
+            }
+        }
+        rows.push(dump_row {
+            d_name: s.fname.clone(),
+            d_annotated: annotated,
+            d_entry: entry,
+            d_declared: declared,
+            d_renounced: renounced,
+            d_grant: grant,
+            d_direct: direct,
+            d_required: required,
+            d_used: used,
+            d_missing: missing,
+            d_verdict: verdict.to_string(),
+            d_entry_coverage: if entry { Some(missing == 0) } else { None },
+            d_callees: callees,
+            d_sources: sources,
+            d_invalid_assumes: invalid,
+            d_fails_declared: fails_declared,
+            d_fails_direct: fails_direct,
+            d_fails_required: fails_required,
+            d_fails_handled: fails_handled,
+            d_fails_accepted: fails_accepted,
+            d_fails_unhandled: fails_unhandled,
+            d_fails_verdict: fails_verdict.to_string(),
+            d_fails_sources: fails_sources,
+        });
+    }
+    rows
+}
+
+fn used_of(infos: &HashMap<String, DumpInfo>, info: &DumpInfo) -> i64 {
+    let (direct, asserted, callees) = {
+        let g = info.borrow();
+        (g.di_direct, g.di_asserted, g.di_callees.clone())
+    };
+    let mut acc = direct | asserted;
+    for callee in &callees {
+        if let Some(ci) = infos.get(callee) {
+            acc |= ci.borrow().di_required;
+        }
+    }
+    acc
+}
+
+// Shortest call chain sourcing fails kind [bit] for [start].
+fn fails_source_chain(
+    infos: &HashMap<String, DumpInfo>,
+    start: &DumpInfo,
+    bit: i64,
+) -> Option<Vec<String>> {
+    let mut queue: VecDeque<(DumpInfo, Vec<String>)> = VecDeque::new();
+    let mut seen: HashMap<String, ()> = HashMap::new();
+    let start_name = start.borrow().di_sig.fname.clone();
+    queue.push_back((start.clone(), vec![start_name.clone()]));
+    seen.insert(start_name, ());
+    let mut found: Option<Vec<String>> = None;
+    while found.is_none() {
+        let (info, path) = match queue.pop_front() {
+            Some(x) => x,
+            None => break,
+        };
+        let (fails_sites, fails_edges) = {
+            let g = info.borrow();
+            (g.di_fails_sites.clone(), g.di_fails_edges.clone())
+        };
+        let direct = fails_sites
+            .iter()
+            .find(|(mask, handled_at, _)| mask & bit != 0 && handled_at & bit == 0)
+            .cloned();
+        match direct {
+            Some((_, _, src)) => {
+                let mut chain = path.clone();
+                chain.push(src);
+                found = Some(chain);
+            }
+            None => {
+                for (callee, handled_at) in &fails_edges {
+                    if let Some(ci) = infos.get(callee) {
+                        if !seen.contains_key(callee)
+                            && handled_at & bit == 0
+                            && ci.borrow().di_fails_required & bit != 0
+                        {
+                            seen.insert(callee.clone(), ());
+                            let mut chain = path.clone();
+                            chain.push(callee.clone());
+                            queue.push_back((ci.clone(), chain));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+// Shortest call chain sourcing [bit] for [start].
+fn source_chain(
+    infos: &HashMap<String, DumpInfo>,
+    start: &DumpInfo,
+    bit: i64,
+) -> Option<Vec<String>> {
+    let mut queue: VecDeque<(DumpInfo, Vec<String>)> = VecDeque::new();
+    let mut seen: HashMap<String, ()> = HashMap::new();
+    let start_name = start.borrow().di_sig.fname.clone();
+    queue.push_back((start.clone(), vec![start_name.clone()]));
+    seen.insert(start_name, ());
+    let mut found: Option<Vec<String>> = None;
+    while found.is_none() {
+        let (info, path) = match queue.pop_front() {
+            Some(x) => x,
+            None => break,
+        };
+        let (direct_sources, annotated, required, callees) = {
+            let g = info.borrow();
+            (
+                g.di_direct_sources.clone(),
+                g.di_annotated,
+                g.di_required,
+                g.di_callees.clone(),
+            )
+        };
+        let direct = direct_sources
+            .iter()
+            .find(|(b, _)| *b == bit)
+            .cloned();
+        match direct {
+            Some((_, src)) => {
+                let mut chain = path.clone();
+                chain.push(src);
+                found = Some(chain);
+            }
+            None => {
+                if !Rc::ptr_eq(&info, start) && annotated && required & bit != 0 {
+                    let mut chain = path.clone();
+                    chain.push(format!("{} token parameter", cap_name(bit)));
+                    found = Some(chain);
+                } else {
+                    for callee in &callees {
+                        if let Some(ci) = infos.get(callee) {
+                            if !seen.contains_key(callee) {
+                                seen.insert(callee.clone(), ());
+                                let mut chain = path.clone();
+                                chain.push(callee.clone());
+                                queue.push_back((ci.clone(), chain));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+pub fn dump_has_uncovered(rows: &[dump_row]) -> bool {
+    rows.iter().any(|r| {
+        r.d_missing != 0 || !r.d_invalid_assumes.is_empty() || r.d_fails_unhandled != 0
+    })
+}
+
+pub fn dump_text(rows: &[dump_row]) -> String {
+    let mut buf = String::new();
+    let uncovered = rows.iter().filter(|r| r.d_verdict == "uncovered").count();
+    buf.push_str(&format!(
+        "cap-dump: {} functions, {} entry, {} uncovered\n",
+        rows.len(),
+        rows.iter().filter(|r| r.d_entry).count(),
+        uncovered
+    ));
+    for r in rows {
+        buf.push_str(&format!(
+            "{}{}{} declared={} renounced={} grant={} direct={} required={} used={} missing={} verdict={} entry_coverage={}\n",
+            r.d_name,
+            if r.d_annotated { " annotated" } else { " legacy" },
+            if r.d_entry { " entry" } else { "" },
+            mask_names(r.d_declared),
+            mask_names(r.d_renounced),
+            mask_names(r.d_grant),
+            mask_names(r.d_direct),
+            mask_names(r.d_required),
+            mask_names(r.d_used),
+            mask_names(r.d_missing),
+            r.d_verdict,
+            match r.d_entry_coverage {
+                Some(true) => "covered",
+                Some(false) => "uncovered",
+                None => "-",
+            }
+        ));
+        if !r.d_callees.is_empty() {
+            buf.push_str(&format!("  callees: {}\n", r.d_callees.join(", ")));
+        }
+        for (cap, chain) in &r.d_sources {
+            buf.push_str(&format!("  {} source: {}\n", cap, chain.join(" -> ")));
+        }
+        buf.push_str(&format!(
+            "  fails_declared={} fails_direct={} fails_required={} fails_handled={} fails_accepted={} fails_unhandled={} fails_verdict={}\n",
+            match r.d_fails_declared {
+                Some(mask) => fails_mask_names(mask),
+                None => "-".to_string(),
+            },
+            fails_mask_names(r.d_fails_direct),
+            fails_mask_names(r.d_fails_required),
+            fails_mask_names(r.d_fails_handled),
+            fails_mask_names(r.d_fails_accepted),
+            fails_mask_names(r.d_fails_unhandled),
+            r.d_fails_verdict
+        ));
+        for (kind, chain) in &r.d_fails_sources {
+            buf.push_str(&format!("  fails {} source: {}\n", kind, chain.join(" -> ")));
+        }
+        for bad in &r.d_invalid_assumes {
+            buf.push_str(&format!("  invalid_assume: {}\n", bad));
+        }
+    }
+    buf
+}
+
+pub fn dump_json(rows: &[dump_row]) -> String {
+    fn q(s: &str) -> String {
+        format!("\"{}\"", crate::trap::json_escape(s))
+    }
+    fn caps(mask: i64) -> String {
+        let parts: Vec<String> = cap_list(mask).iter().map(|c| q(c)).collect();
+        format!("[{}]", parts.join(","))
+    }
+    fn fails(mask: i64) -> String {
+        let parts: Vec<String> = fails_list(mask).iter().map(|c| q(c)).collect();
+        format!("[{}]", parts.join(","))
+    }
+    fn strs(xs: &[String]) -> String {
+        let parts: Vec<String> = xs.iter().map(|x| q(x)).collect();
+        format!("[{}]", parts.join(","))
+    }
+    fn row_json(r: &dump_row) -> String {
+        let sources: Vec<String> = r
+            .d_sources
+            .iter()
+            .map(|(cap, chain)| format!("{}:{}", q(cap), strs(chain)))
+            .collect();
+        let fails_sources: Vec<String> = r
+            .d_fails_sources
+            .iter()
+            .map(|(kind, chain)| format!("{}:{}", q(kind), strs(chain)))
+            .collect();
+        format!(
+            "{{\"name\":{},\"annotated\":{},\"entry\":{},\"declared\":{},\"renounced\":{},\"grant\":{},\"direct\":{},\"required\":{},\"used\":{},\"missing\":{},\"verdict\":{},\"entry_coverage\":{},\"callees\":{},\"sources\":{{{}}},\"invalid_assumes\":{},\"fails_declared\":{},\"fails_direct\":{},\"fails_required\":{},\"fails_handled\":{},\"fails_accepted\":{},\"fails_unhandled\":{},\"fails_verdict\":{},\"fails_sources\":{{{}}}}}",
+            q(&r.d_name),
+            r.d_annotated,
+            r.d_entry,
+            caps(r.d_declared),
+            caps(r.d_renounced),
+            caps(r.d_grant),
+            caps(r.d_direct),
+            caps(r.d_required),
+            caps(r.d_used),
+            caps(r.d_missing),
+            q(&r.d_verdict),
+            match r.d_entry_coverage {
+                Some(b) => b.to_string(),
+                None => "null".to_string(),
+            },
+            strs(&r.d_callees),
+            sources.join(","),
+            strs(&r.d_invalid_assumes),
+            match r.d_fails_declared {
+                Some(mask) => fails(mask),
+                None => "null".to_string(),
+            },
+            fails(r.d_fails_direct),
+            fails(r.d_fails_required),
+            fails(r.d_fails_handled),
+            fails(r.d_fails_accepted),
+            fails(r.d_fails_unhandled),
+            q(&r.d_fails_verdict),
+            fails_sources.join(",")
+        )
+    }
+    let row_strs: Vec<String> = rows.iter().map(row_json).collect();
+    format!(
+        "{{\"schema\":\"sa.cap-dump/1\",\"functions\":[{}],\"summary\":{{\"functions\":{},\"entry\":{},\"uncovered\":{}}}}}\n",
+        row_strs.join(","),
+        rows.len(),
+        rows.iter().filter(|r| r.d_entry).count(),
+        rows.iter().filter(|r| r.d_verdict == "uncovered").count()
+    )
+}

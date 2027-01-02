@@ -816,11 +816,19 @@ pub fn ADDR_UNIX(path: String) -> UnixSockaddr {
 pub fn unix_ADDR_INET(addr_port: (String, i64)) -> UnixSockaddr {
     UnixSockaddr { sa_family: 2, sa_addr: addr_port.0, sa_port: addr_port.1 }
 }
-pub fn unix_connect(_fd: Fd, _addr: UnixSockaddr) {
-    panic!("TODO-RS: Unix.connect on File-shaped Fd (socket face, BEAR)");
+pub fn unix_connect(fd: Fd, addr: UnixSockaddr) {
+    // batch18d: real connect, part3 adoption implementation.
+    crate::interp_part3::p3_unix_connect(fd, addr)
 }
-pub fn unix_setsockopt_float(_fd: Fd, _opt: UnixVariant, _v: f64) {
-    panic!("TODO-RS: Unix.setsockopt_float on File-shaped Fd (socket face, BEAR)");
+pub fn unix_setsockopt_float(fd: Fd, opt: UnixVariant, v: f64) {
+    // batch18d: SO_RCVTIMEO/SO_SNDTIMEO real via part3
+    // pending+apply; other float options stay loud.
+    let name = match opt {
+        UnixVariant::SO_RCVTIMEO => "SO_RCVTIMEO",
+        UnixVariant::SO_SNDTIMEO => "SO_SNDTIMEO",
+        _ => panic!("TODO-RS: Unix.setsockopt_float option {:?}", opt),
+    };
+    crate::interp_part3::p3_unix_setsockopt_float(fd, name.to_string(), v)
 }
 pub fn unix_inet_addr_of_string(s: String) -> String {
     match s.parse::<std::net::IpAddr>() {
@@ -8868,11 +8876,27 @@ pub fn close_out(oc: OutChannel) {
     use std::io::Write;
     let _ = oc.borrow_mut().flush();
 }
-pub fn unix_set_nonblock(_fd: Fd) {
-    panic!("TODO-RS: Unix.set_nonblock on File-shaped Fd (socket face, BEAR)");
-}
-pub fn unix_clear_nonblock(_fd: Fd) {
-    panic!("TODO-RS: Unix.clear_nonblock on File-shaped Fd (socket face, BEAR)");
+pub fn unix_set_nonblock(fd: Fd) { unix_set_nonblocking(fd, true) }
+pub fn unix_clear_nonblock(fd: Fd) { unix_set_nonblocking(fd, false) }
+pub fn unix_set_nonblocking(fd: Fd, on: bool) {
+    // batch18d: O_NONBLOCK is a property of the open file
+    // description, so toggling it through a dup (try_clone)
+    // adopted as TcpStream (set_nonblocking = fcntl F_SETFL)
+    // affects the original Fd; works for sockets, pipes and
+    // files alike.  The dup is closed afterwards by
+    // re-adopting it as File and dropping it; O_NONBLOCK
+    // lives on the shared open file description, not the dup.
+    use std::os::fd::{FromRawFd, IntoRawFd};
+    let clone = match fd.borrow().try_clone() {
+        Ok(c) => c,
+        Err(e) => panic!("Unix_error: set_nonblock dup: {}", e),
+    };
+    let stream = unsafe { std::net::TcpStream::from_raw_fd(clone.into_raw_fd()) };
+    let r = stream.set_nonblocking(on);
+    drop(unsafe { std::fs::File::from_raw_fd(stream.into_raw_fd()) });
+    if let Err(e) = r {
+        panic!("Unix_error: set_nonblock: {}", e);
+    }
 }
 pub fn unix_gethostbyaddr(_addr: String) -> UnixHostEntry {
     panic!("TODO-RS: Unix.gethostbyaddr reverse DNS unmapped (no std resolver)");

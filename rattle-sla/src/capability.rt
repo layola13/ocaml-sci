@@ -1,0 +1,115 @@
+// Transcribed from lib/capability.ml (75 lines) -- batch 18A,
+// 2027-01-02.  Mapping: int -> i64, cap_op -> CapOp (alias cap_op),
+// transition -> Transition (alias transition), Trap.t option ->
+// Option<crate::trap::TrapKind>.  OCaml truth_table is a value;
+// here truth_table() builds it (batch-18 contract).
+
+// CapabilityMask bits and the canonical transition truth table.
+// Copied 1:1 from sci/src/common/capability.zig: the mask is a u16,
+// bit values are part of the public contract (TrapReport carries
+// expected/actual masks), and TRUTH_TABLE is the normative
+// specification the Referee implements imperatively.
+
+pub const mask_uninitialized: i64 = 0x0000;
+pub const mask_active: i64 = 0x0001;
+pub const mask_locked_read: i64 = 0x0002;
+pub const mask_locked_mut: i64 = 0x0004;
+pub const mask_consumed: i64 = 0x0008;
+pub const mask_borrow_view: i64 = 0x0010;
+pub const mask_ffi_borrow: i64 = 0x0020;
+pub const mask_untracked: i64 = 0x0040;
+pub const mask_fallible: i64 = 0x0080;
+pub const mask_immutable: i64 = 0x0100;
+pub const mask_interior_ptr: i64 = 0x0200;
+pub const mask_owns_children: i64 = 0x0400;
+
+pub fn mask_name(m: i64) -> &'static str {
+    match m {
+        0x0000 => "Uninitialized",
+        0x0001 => "Active",
+        0x0002 => "Locked_Read",
+        0x0004 => "Locked_Mut",
+        0x0008 => "Consumed",
+        0x0010 => "BorrowView",
+        0x0020 => "FfiBorrow",
+        0x0040 => "Untracked",
+        0x0080 => "Fallible",
+        0x0100 => "Immutable",
+        0x0200 => "InteriorPtr",
+        0x0400 => "OwnsChildren",
+        _ => "Composite",
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Drop)]
+pub enum CapOp {
+    Op_alloc,
+    Op_borrow_read,
+    Op_borrow_mut,
+    Op_borrow_read_again,
+    Op_move,
+    Op_release_borrow,
+    Op_release_own,
+    Op_ffi_raw_cast,
+    Op_ffi_assume_safe,
+    Op_ffi_assume_borrow,
+    Op_transfer_own,
+}
+
+pub type cap_op = CapOp;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Drop)]
+pub struct Transition {
+    pub prev_mask: i64,
+    pub op: CapOp,
+    pub legal: bool,
+    pub new_mask: i64,
+    pub trap: Option<crate::trap::TrapKind>,
+}
+
+pub type transition = Transition;
+
+fn tr(
+    prev_mask: i64,
+    op: CapOp,
+    legal: bool,
+    new_mask: i64,
+    trap: Option<crate::trap::TrapKind>,
+) -> Transition {
+    Transition { prev_mask, op, legal, new_mask, trap }
+}
+
+pub fn truth_table() -> Vec<Transition> {
+    use crate::trap::TrapKind;
+    vec![
+        tr(0x00, CapOp::Op_alloc, true, 0x01, None),
+        tr(0x01, CapOp::Op_borrow_read, true, 0x02, None),
+        tr(0x01, CapOp::Op_borrow_mut, true, 0x04, None),
+        tr(0x02, CapOp::Op_borrow_read_again, true, 0x02, None),
+        tr(0x02, CapOp::Op_borrow_mut, false, 0x00, Some(TrapKind::Read_write_conflict)),
+        tr(0x04, CapOp::Op_borrow_read, false, 0x00, Some(TrapKind::Borrow_conflict)),
+        tr(0x04, CapOp::Op_borrow_mut, false, 0x00, Some(TrapKind::Double_mutable_borrow)),
+        tr(0x04, CapOp::Op_move, false, 0x00, Some(TrapKind::Borrow_conflict)),
+        tr(0x01, CapOp::Op_move, true, 0x08, None),
+        tr(0x08, CapOp::Op_alloc, false, 0x00, Some(TrapKind::Use_after_move)),
+        tr(0x11, CapOp::Op_release_borrow, true, 0x01, None),
+        tr(0x01, CapOp::Op_release_own, true, 0x08, None),
+        tr(0x40, CapOp::Op_ffi_raw_cast, true, 0x40, None),
+        tr(0x40, CapOp::Op_ffi_assume_safe, true, 0x01, None),
+        tr(0x40, CapOp::Op_ffi_assume_borrow, true, 0x33, None),
+        tr(0x100, CapOp::Op_alloc, true, 0x100, None),
+        tr(0x200, CapOp::Op_move, true, 0x200, None),
+        tr(0x01, CapOp::Op_transfer_own, true, 0x08, None),
+        tr(0x10, CapOp::Op_transfer_own, false, 0x00, Some(TrapKind::Transfer_into_borrow)),
+        tr(0x101, CapOp::Op_transfer_own, false, 0x00, Some(TrapKind::Transfer_into_immutable)),
+    ]
+}
+
+pub fn lookup(prev: i64, op: CapOp) -> Option<Transition> {
+    for t in truth_table() {
+        if t.prev_mask == prev && t.op == op {
+            return Some(t);
+        }
+    }
+    None
+}
