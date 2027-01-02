@@ -1119,10 +1119,10 @@ pub fn emit_label(ctx: &mut Ctx, label: String) {
     let mut blen = ctx.out.len() as i64;
     if blen >= tlen && ctx.out[(blen - tlen) as usize..((blen - tlen) + tlen) as usize].to_string() == tail {
         ctx.out.truncate((blen - tlen) as usize);
-        ctx.out.push_str(&label);
-        ctx.out.push_str(&":\n".to_string());
-        ctx.diverged = false
     }
+    ctx.out.push_str(&label);
+    ctx.out.push_str(&":\n".to_string());
+    ctx.diverged = false
 }
 
 /* AY sa-volume: a [jmp] to the label that immediately

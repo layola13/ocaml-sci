@@ -62,9 +62,9 @@ use crate::interp_part1::MyBind::*;
 // unmapped shapes panic loudly with TODO-RS.
 // ---- OCaml line 13784 ----
 pub fn exec(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
-    *((it).borrow().depth.clone()).borrow_mut() = (deref_clone(&(((it).borrow().depth.clone()))) + 1);
+    { let __rs_v = (deref_clone(&(((it).borrow().depth.clone()))) + 1); *((it).borrow().depth.clone()).borrow_mut() = __rs_v; };
     if (deref_clone(&(((it).borrow().depth.clone()))) > 1024) {
-        *((it).borrow().depth.clone()).borrow_mut() = (deref_clone(&(((it).borrow().depth.clone()))) - 1);
+        { let __rs_v = (deref_clone(&(((it).borrow().depth.clone()))) - 1); *((it).borrow().depth.clone()).borrow_mut() = __rs_v; };
         panic!("Panic_exn: {}: {}", 108, "call stack overflow".to_string())
     };
     // ---- OCaml line 13790 ----
@@ -78,12 +78,12 @@ pub fn exec(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
         Err(__e) => match __e {
             // ---- OCaml line 13792 ----
             exn => {
-                *((it).borrow().depth.clone()).borrow_mut() = (deref_clone(&(((it).borrow().depth.clone()))) - 1);
+                { let __rs_v = (deref_clone(&(((it).borrow().depth.clone()))) - 1); *((it).borrow().depth.clone()).borrow_mut() = __rs_v; };
                 panic!("{:?}", exn) /* TODO-RS: re-raise */
             },
         },
     };
-    *((it).borrow().depth.clone()).borrow_mut() = (deref_clone(&(((it).borrow().depth.clone()))) - 1);
+    { let __rs_v = (deref_clone(&(((it).borrow().depth.clone()))) - 1); *((it).borrow().depth.clone()).borrow_mut() = __rs_v; };
     result
 }
 
@@ -5539,7 +5539,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 mem_store(it.clone(), (need(1)), U64, (VInt(0)));
                 // ---- OCaml line 16555 ----
                 let h = (to_int64((need(0))));
-                (match hashtbl_find_opt(&((it).borrow().ssh_binds.clone()), &(h)) {
+                ({ let __rs_scr = hashtbl_find_opt(&((it).borrow().ssh_binds.clone()), &(h)) ; match __rs_scr {
                     // ---- OCaml line 16557 ----
                     None => {
                         VInt(2)
@@ -5562,7 +5562,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             },
                         })
                     },
-                })
+                } })
             }
         },
         // ---- OCaml line 16570 ----
@@ -5573,7 +5573,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 mem_store(it.clone(), (need(1)), U64, (VInt(0)));
                 // ---- OCaml line 16574 ----
                 let h = (to_int64((need(0))));
-                (match hashtbl_find_opt(&((it).borrow().ssh_server_sessions.clone()), &(h)) {
+                ({ let __rs_scr = hashtbl_find_opt(&((it).borrow().ssh_server_sessions.clone()), &(h)) ; match __rs_scr {
                     // ---- OCaml line 16576 ----
                     None => {
                         VInt(2)
@@ -5596,7 +5596,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             },
                         })
                     },
-                })
+                } })
             }
         },
         // ---- OCaml line 16588 ----
@@ -5606,7 +5606,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             //         fingerprint truncation -> 9 with out_len set)
             // ---- OCaml line 16595 ----
             let ssh_handle = (to_int64((need(0))));
-            (match hashtbl_find_opt(&((it).borrow().ssh_sessions.clone()), &(ssh_handle)) {
+            ({ let __rs_scr = hashtbl_find_opt(&((it).borrow().ssh_sessions.clone()), &(ssh_handle)) ; match __rs_scr {
                 // ---- OCaml line 16597 ----
                 None => {
                     VInt(2)
@@ -5625,14 +5625,14 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     };
                     // ---- OCaml line 16607 ----
                     let ensure_sftp = |_unit| {
-                        match (client).borrow().ssh_sftp.clone() {
+                        { let __rs_scr = (client).borrow().ssh_sftp.clone() ; match __rs_scr {
                             // ---- OCaml line 16609 ----
                             Some(sf) => {
                                 Ok(sf)
                             },
                             // ---- OCaml line 16610 ----
                             None => {
-                                (match ssh_transport_sftp_open_session((client).borrow().ssh_sess.clone()) {
+                                ({ let __rs_scr = ssh_transport_sftp_open_session((client).borrow().ssh_sess.clone()) ; match __rs_scr {
                                     // ---- OCaml line 16614 ----
                                     Ok(sf) => {
                                         (client).borrow_mut().ssh_sftp = Some(sf.clone());
@@ -5642,9 +5642,9 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     e @ Err(_) => {
                                         e
                                     },
-                                })
+                                } })
                             },
-                        }
+                        } }
                     };
                     // ---- OCaml line 16619 ----
                     let register_ssh_buffer = |text: String| {
@@ -5937,7 +5937,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         },
                     })
                 },
-            })
+            } })
         },
         // sa_std_ssh_session_close
         // ---- OCaml line 16796 ----
@@ -5964,7 +5964,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             //         -> 1, wire io -> 6
             // ---- OCaml line 16810 ----
             let h = (to_int64((need(0))));
-            (match hashtbl_find_opt(&((it).borrow().ssh_server_sessions.clone()), &(h)) {
+            ({ let __rs_scr = hashtbl_find_opt(&((it).borrow().ssh_server_sessions.clone()), &(h)) ; match __rs_scr {
                 // ---- OCaml line 16812 ----
                 None => {
                     VInt(2)
@@ -6059,7 +6059,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         }
                     }
                 },
-            })
+            } })
         },
         // sa_std_ssh_server_session_close
         // ---- OCaml line 16880 ----
@@ -6584,7 +6584,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             hashtbl_replace(&((it).borrow().my_conns.clone()), h, c.clone());
                             mem_store(it.clone(), (need(9)), U64, (VInt((h))));
                             let c_err = c.clone();
-                            match ocaml_try(|| {
+                            { let __rs_scr = ocaml_try(|| {
                                 // ---- OCaml line 17266 ----
                                 let addr = match ocaml_try(|| {
                                     unix_inet_addr_of_string(host.clone())
@@ -6834,7 +6834,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                         auth_loop(())
                                     }
                                 }
-                            }) { /* TODO-RS Q1: exception mechanism */
+                            }) ; match __rs_scr { /* TODO-RS Q1: exception mechanism */
                                 Ok(__v) => __v,
                                 Err(__e) => match __e {
                                     // parse HandshakeV10
@@ -6850,7 +6850,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     },
                                                                     __other => ocaml_reraise(__other),
 },
-                            }
+                            } }
                         }
                     },
                     // ---- OCaml line 17453 ----
@@ -6930,7 +6930,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         VInt(((-102)))
                     } else {
                         my_clear_error(c.clone());
-                        match ocaml_try(|| {
+                        { let __rs_scr = ocaml_try(|| {
                             (c).borrow_mut().my_seq = 0;
                             my_write_packet(c.clone(), "\x0e".to_string());
                             // ---- OCaml line 17487 ----
@@ -6946,7 +6946,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     VInt(0)
                                 }
                             }
-                        }) { /* TODO-RS Q1: exception mechanism */
+                        }) ; match __rs_scr { /* TODO-RS Q1: exception mechanism */
                             Ok(__v) => __v,
                             Err(__e) => match __e {
                                 // ---- OCaml line 17498 ----
@@ -6961,7 +6961,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 },
                                                             __other => ocaml_reraise(__other),
 },
-                        }
+                        } }
                     }
                 },
             })
@@ -7044,7 +7044,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             match my_slice((need(1)), (need(2))) {
                                 // ---- OCaml line 17539 ----
                                 Some(sql) if (sql != "".to_string()) => {
-                                    (match ocaml_try(|| {
+                                    ({ let __rs_scr = ocaml_try(|| {
                                         my_clear_error(c.clone());
                                         (c).borrow_mut().my_seq = 0;
                                         my_write_packet(c.clone(), (format!("{}{}", "\x16".to_string(), sql.clone())));
@@ -7104,7 +7104,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                         hashtbl_replace(&((it).borrow().my_stmts.clone()), h, st);
                                         mem_store(it.clone(), (need(3)), U64, (VInt((h))));
                                         VInt(0)
-                                    }) { /* TODO-RS Q1: exception mechanism */
+                                    }) ; match __rs_scr { /* TODO-RS Q1: exception mechanism */
                                         Ok(__v) => __v,
                                         Err(__e) => match __e {
                                             // ---- OCaml line 17598 ----
@@ -7123,7 +7123,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                             },
                                                                                     __other => ocaml_reraise(__other),
 },
-                                    })
+                                    } })
                                 },
                                 // ---- OCaml line 17602 ----
                                 _ => {
@@ -7222,7 +7222,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     },
                     // ---- OCaml line 17644 ----
                     Some(st) => {
-                        (match hashtbl_find_opt(&((it).borrow().my_conns.clone()), &((st).my_stmt_conn.clone())) {
+                        ({ let __rs_scr = hashtbl_find_opt(&((it).borrow().my_conns.clone()), &((st).my_stmt_conn.clone())) ; match __rs_scr {
                             // ---- OCaml line 17646 ----
                             None => {
                                 VInt(((-22)))
@@ -7336,7 +7336,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     }
                                 }
                             },
-                        })
+                        } })
                     },
                 }
             }
@@ -7350,7 +7350,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 },
                 // ---- OCaml line 17728 ----
                 Some(st) => {
-                    (match hashtbl_find_opt(&((it).borrow().my_conns.clone()), &((st).my_stmt_conn.clone())) {
+                    ({ let __rs_scr = hashtbl_find_opt(&((it).borrow().my_conns.clone()), &((st).my_stmt_conn.clone())) ; match __rs_scr {
                         // ---- OCaml line 17730 ----
                         Some(c) if (!(c).borrow().my_dead) => {
                             (c).borrow_mut().my_seq = 0;
@@ -7378,7 +7378,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         _ => {
                             ()
                         },
-                    });
+                    } });
                     hashtbl_remove(&((it).borrow().my_stmts.clone()), &(((to_int64((need(0)))))));
                     VInt(0)
                 },
@@ -8060,10 +8060,10 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     (c).borrow_mut().pg_rows = Vec::new();
                                     (c).borrow_mut().pg_tag = "".to_string();
                                     (c).borrow_mut().pg_has_result = false;
-                                    match ocaml_try(|| {
+                                    { let __rs_scr = ocaml_try(|| {
                                         pg_send((c).borrow().pg_fd.clone(), (Some('Q')), (format!("{}{}", sql.clone(), "\0".to_string())));
                                         VInt(((pg_drain(c.clone(), true))))
-                                    }) { /* TODO-RS Q1: exception mechanism */
+                                    }) ; match __rs_scr { /* TODO-RS Q1: exception mechanism */
                                         Ok(__v) => __v,
                                         Err(__e) => match __e {
                                             // ---- OCaml line 18029 ----
@@ -8078,7 +8078,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                             },
                                                                                     __other => ocaml_reraise(__other),
 },
-                                    }
+                                    } }
                                 }
                             },
                         })
@@ -8119,7 +8119,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                         // ---- OCaml line 18053 ----
                                         let sname = format!("sa_pg_{}", (c).borrow().pg_stmt_counter);
                                         let c_err = c.clone();
-                                        match ocaml_try(|| {
+                                        { let __rs_scr = ocaml_try(|| {
                                             pg_send((c).borrow().pg_fd.clone(), (Some('P')), (format!("{}{}", sname.clone(), format!("{}{}", "\0".to_string(), format!("{}{}", sql.clone(), "\0\0\0".to_string())))));
                                             pg_send((c).borrow().pg_fd.clone(), (Some('D')), (format!("{}{}", "S".to_string(), format!("{}{}", sname.clone(), "\0".to_string()))));
                                             pg_send((c).borrow().pg_fd.clone(), (Some('S')), "".to_string());
@@ -8184,7 +8184,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                 mem_store(it.clone(), (need(3)), U64, (VInt((sid))));
                                                 VInt(0)
                                             }
-                                        }) { /* TODO-RS Q1: exception mechanism */
+                                        }) ; match __rs_scr { /* TODO-RS Q1: exception mechanism */
                                             Ok(__v) => __v,
                                             Err(__e) => match __e {
                                                 // ---- OCaml line 18101 ----
@@ -8199,7 +8199,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                 },
                                                                                             __other => ocaml_reraise(__other),
 },
-                                        }
+                                        } }
                                     }
                                 },
                             })
@@ -8230,7 +8230,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         "sa_pg_stmt_free" => {
             // ---- OCaml line 18123 ----
             let sid = (to_int64((need(0))));
-            (match hashtbl_find_opt(&((it).borrow().pg_stmts.clone()), &(sid)) {
+            ({ let __rs_scr = hashtbl_find_opt(&((it).borrow().pg_stmts.clone()), &(sid)) ; match __rs_scr {
                 // ---- OCaml line 18125 ----
                 None => {
                     VInt(2)
@@ -8238,14 +8238,14 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 // ---- OCaml line 18126 ----
                 Some(st) => {
                     hashtbl_remove(&((it).borrow().pg_stmts.clone()), &(sid));
-                    (match hashtbl_find_opt(&((it).borrow().pg_conns.clone()), &((st).pg_stmt_conn.clone())) {
+                    ({ let __rs_scr = hashtbl_find_opt(&((it).borrow().pg_conns.clone()), &((st).pg_stmt_conn.clone())) ; match __rs_scr {
                         // ---- OCaml line 18129 ----
                         Some(c) if (!(c).borrow().pg_dead) => {
-                            (match ocaml_try(|| {
+                            ({ let __rs_scr = ocaml_try(|| {
                                 pg_send((c).borrow().pg_fd.clone(), (Some('C')), (format!("{}{}", "S".to_string(), format!("{}{}", (st).pg_stmt_name.clone(), "\0".to_string()))));
                                 pg_send((c).borrow().pg_fd.clone(), (Some('S')), "".to_string());
                                 { let _ = (pg_drain(c.clone(), false)); }
-                            }) { /* TODO-RS Q1: exception mechanism */
+                            }) ; match __rs_scr { /* TODO-RS Q1: exception mechanism */
                                 Ok(__v) => __v,
                                 Err(__e) => match __e {
                                     // ---- OCaml line 18135 ----
@@ -8253,16 +8253,16 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                         (c).borrow_mut().pg_dead = true
                                     },
                                 },
-                            })
+                            } })
                         },
                         // ---- OCaml line 18136 ----
                         _ => {
                             ()
                         },
-                    });
+                    } });
                     VInt(0)
                 },
-            })
+            } })
         },
         // ---- OCaml line 18138 ----
         "sa_pg_bind_null" | "sa_pg_bind_text" | "sa_pg_bind_i64" | "sa_pg_bind_f64" | "sa_pg_bind_bool" => {
@@ -8338,7 +8338,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 },
                 // ---- OCaml line 18177 ----
                 Some(c) => {
-                    (match hashtbl_find_opt(&((it).borrow().pg_stmts.clone()), &(((to_int64((need(1))))))) {
+                    ({ let __rs_scr = hashtbl_find_opt(&((it).borrow().pg_stmts.clone()), &(((to_int64((need(1))))))) ; match __rs_scr {
                         // ---- OCaml line 18182 ----
                         None => {
                             VInt(2)
@@ -8356,7 +8356,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     (c).borrow_mut().pg_rows = Vec::new();
                                     (c).borrow_mut().pg_tag = "".to_string();
                                     (c).borrow_mut().pg_has_result = false;
-                                    match ocaml_try(|| {
+                                    { let __rs_scr = ocaml_try(|| {
                                         // ---- OCaml line 18195 ----
                                         let buf = buffer_create(128);
                                         buffer_add_char(&(buf), '\0');
@@ -8387,7 +8387,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                         pg_send((c).borrow().pg_fd.clone(), (Some('E')), (buffer_contents(&(ebuf))));
                                         pg_send((c).borrow().pg_fd.clone(), (Some('S')), "".to_string());
                                         VInt(((pg_drain(c.clone(), true))))
-                                    }) { /* TODO-RS Q1: exception mechanism */
+                                    }) ; match __rs_scr { /* TODO-RS Q1: exception mechanism */
                                         Ok(__v) => __v,
                                         Err(__e) => match __e {
                                             // ---- OCaml line 18219 ----
@@ -8402,11 +8402,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                             },
                                                                                     __other => ocaml_reraise(__other),
 },
-                                    }
+                                    } }
                                 }
                             }
                         },
-                    })
+                    } })
                 },
             })
         },
@@ -8780,8 +8780,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     // ---- OCaml line 18412 ----
                     let it_enqueue = it.clone();
                     let enqueue: Rc<dyn Fn((i64, i64, i64, i64, String)) -> () + Drop> = Rc::new(move |t| {
-                        *((it_enqueue).borrow().netx_queue.clone()).borrow_mut() = list_append(deref_clone(&(((it_enqueue).borrow().netx_queue.clone()))), vec![t])
-                    });
+                        { let __rs_v = list_append(deref_clone(&(((it_enqueue).borrow().netx_queue.clone()))), vec![t])
+                    ; *((it_enqueue).borrow().netx_queue.clone()).borrow_mut() = __rs_v; }});
                     // ---- OCaml line 18413 ----
                     let classify: Rc<dyn Fn(i64, OcamlRef<i64>, String) -> (i64, i64, i64, String, String) + Drop> = Rc::new(move |_slot, proto_ref, buf| {
                         // ---- OCaml line 18414 ----
@@ -8906,7 +8906,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 } else {
                                     // ---- OCaml line 18493 ----
                                     let fds = ocaml_ref(Vec::new());
-                                    (match deref_clone(&(((it).borrow().netx_listener.clone()))) {
+                                    ({ let __rs_scr = deref_clone(&(((it).borrow().netx_listener.clone()))) ; match __rs_scr {
                                         // ---- OCaml line 18495 ----
                                         Some(fd) => {
                                             *(fds).borrow_mut() = cons(fd.clone(), deref_clone(&(fds)))
@@ -8915,7 +8915,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                         None => {
                                             ()
                                         },
-                                    });
+                                    } });
                                     hashtbl_iter((|_, (fd, _, _)| {
                                         *(fds).borrow_mut() = cons(fd.clone(), deref_clone(&(fds)))
                                     }), &((it).borrow().netx_slots.clone()));
@@ -8935,7 +8935,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                             },
                                         };
                                         list_iter((|fd| {
-                                            match deref_clone(&(((it).borrow().netx_listener.clone()))) {
+                                            { let __rs_scr = deref_clone(&(((it).borrow().netx_listener.clone()))) ; match __rs_scr {
                                                 // ---- OCaml line 18508 ----
                                                 Some(lfd) if Rc::ptr_eq(&fd, &lfd) => {
                                                     (match ocaml_try(|| {
@@ -9021,7 +9021,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                         },
                                                     })
                                                 },
-                                            }
+                                            } }
                                         }), &(ready));
                                         wait_ticket(())
                                     }
@@ -9106,7 +9106,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     // ---- OCaml line 18611 ----
                     let bad = ocaml_ref(false);
                     list_iter((|slot| {
-                        match hashtbl_find_opt(&((it).borrow().netx_slots.clone()), &(slot)) {
+                        { let __rs_scr = hashtbl_find_opt(&((it).borrow().netx_slots.clone()), &(slot)) ; match __rs_scr {
                             // ---- OCaml line 18615 ----
                             None => {
                                 *(bad).borrow_mut() = true
@@ -9139,7 +9139,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     },
                                 })
                             },
-                        }
+                        } }
                     }), &(slots));
                     if deref_clone(&(bad)) {
                         VInt(2)
@@ -9854,8 +9854,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
 
     // OCaml `in`: body of let binding opened in frag1 follows
     *(frames).borrow_mut() += 1;
-    *(block).borrow_mut() = format!("{}{}", (block).borrow().clone(), cpayload)
-    }; // closes OCaml `done` from frag1 (line 19004)
+    { let __rs_v = format!("{}{}", (block).borrow().clone(), cpayload)
+    ; *(block).borrow_mut() = __rs_v; }}; // closes OCaml `done` from frag1 (line 19004)
     if sid == 1 {
         let fields = hpack_decode_block(decoder.clone(), (block).borrow().clone());
         list_iter((|(n, v)| {
@@ -9869,8 +9869,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     },
                 })
             } else if (string_length(&(n)) == 0) || (string_get(&(n), 0) != ':') {
-                *(headers).borrow_mut() = list_cons((n, v.clone()), (headers).borrow().clone())
-            }
+                { let __rs_v = list_cons((n, v.clone()), (headers).borrow().clone())
+            ; *(headers).borrow_mut() = __rs_v; }}
         }), &(fields));
         if (flags & 0x1) != 0 {
             *(done_).borrow_mut() = true
@@ -9893,7 +9893,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 panic!("End_of_file")
             };
             buffer_add_string(&(resp_body), &((string_sub(&(payload), (off).borrow().clone(), ((flen - (off).borrow().clone()) - (pad).borrow().clone())))));
-            *(data_since_wu).borrow_mut() = (data_since_wu).borrow().clone() + flen;
+            { let __rs_v = (data_since_wu).borrow().clone() + flen; *(data_since_wu).borrow_mut() = __rs_v; };
             if (data_since_wu).borrow().clone() >= 32768 {
                 let inc = (data_since_wu).borrow().clone();
                 *(data_since_wu).borrow_mut() = 0;
@@ -10137,41 +10137,41 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     let value = (((char_code(string_get(&(buf), (i).borrow().clone() + 2)) << 24) | (char_code(string_get(&(buf), (i).borrow().clone() + 3)) << 16)) | (char_code(string_get(&(buf), (i).borrow().clone() + 4)) << 8)) | char_code(string_get(&(buf), (i).borrow().clone() + 5));
                     (match id {
                         1 => {
-                            *(fields).borrow_mut() = list_cons(format!("\"headerTableSize\":{}", value.clone()), (fields).borrow().clone())
-                        },
+                            { let __rs_v = list_cons(format!("\"headerTableSize\":{}", value.clone()), (fields).borrow().clone())
+                        ; *(fields).borrow_mut() = __rs_v; }},
                         2 => {
-                            *(fields).borrow_mut() = list_cons(format!("\"enablePush\":{}", (if value != 0 {
+                            { let __rs_v = list_cons(format!("\"enablePush\":{}", (if value != 0 {
                                 "true".to_string()
                             } else {
                                 "false".to_string()
                             })), (fields).borrow().clone())
-                        },
+                        ; *(fields).borrow_mut() = __rs_v; }},
                         3 => {
-                            *(fields).borrow_mut() = list_cons(format!("\"maxConcurrentStreams\":{}", value.clone()), (fields).borrow().clone())
-                        },
+                            { let __rs_v = list_cons(format!("\"maxConcurrentStreams\":{}", value.clone()), (fields).borrow().clone())
+                        ; *(fields).borrow_mut() = __rs_v; }},
                         4 => {
-                            *(fields).borrow_mut() = list_cons(format!("\"initialWindowSize\":{}", value.clone()), (fields).borrow().clone())
-                        },
+                            { let __rs_v = list_cons(format!("\"initialWindowSize\":{}", value.clone()), (fields).borrow().clone())
+                        ; *(fields).borrow_mut() = __rs_v; }},
                         5 => {
-                            *(fields).borrow_mut() = list_cons(format!("\"maxFrameSize\":{}", value.clone()), (fields).borrow().clone())
-                        },
+                            { let __rs_v = list_cons(format!("\"maxFrameSize\":{}", value.clone()), (fields).borrow().clone())
+                        ; *(fields).borrow_mut() = __rs_v; }},
                         6 => {
-                            *(fields).borrow_mut() = list_cons(format!("\"maxHeaderSize\":{}", value.clone()), (fields).borrow().clone());
-                            *(fields).borrow_mut() = list_cons(format!("\"maxHeaderListSize\":{}", value.clone()), (fields).borrow().clone())
-                        },
+                            { let __rs_v = list_cons(format!("\"maxHeaderSize\":{}", value.clone()), (fields).borrow().clone()); *(fields).borrow_mut() = __rs_v; };
+                            { let __rs_v = list_cons(format!("\"maxHeaderListSize\":{}", value.clone()), (fields).borrow().clone())
+                        ; *(fields).borrow_mut() = __rs_v; }},
                         8 => {
-                            *(fields).borrow_mut() = list_cons(format!("\"enableConnectProtocol\":{}", (if value != 0 {
+                            { let __rs_v = list_cons(format!("\"enableConnectProtocol\":{}", (if value != 0 {
                                 "true".to_string()
                             } else {
                                 "false".to_string()
                             })), (fields).borrow().clone())
-                        },
+                        ; *(fields).borrow_mut() = __rs_v; }},
                         _ => {
-                            *(custom).borrow_mut() = list_cons((id, value.clone()), (custom).borrow().clone())
-                        },
+                            { let __rs_v = list_cons((id, value.clone()), (custom).borrow().clone())
+                        ; *(custom).borrow_mut() = __rs_v; }},
                     });
-                    *(i).borrow_mut() = (i).borrow().clone() + 6
-                };
+                    { let __rs_v = (i).borrow().clone() + 6
+                ; *(i).borrow_mut() = __rs_v; }};
                 let fields = list_rev(&((fields).borrow().clone()));
                 let fields = if (custom).borrow().clone() == Vec::new() {
                     fields
@@ -10229,41 +10229,41 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     let value = (((char_code(string_get(&(buf), (i).borrow().clone() + 2)) << 24) | (char_code(string_get(&(buf), (i).borrow().clone() + 3)) << 16)) | (char_code(string_get(&(buf), (i).borrow().clone() + 4)) << 8)) | char_code(string_get(&(buf), (i).borrow().clone() + 5));
                                     (match id {
                                         1 => {
-                                            *(fields).borrow_mut() = list_cons(format!("\"headerTableSize\":{}", value.clone()), (fields).borrow().clone())
-                                        },
+                                            { let __rs_v = list_cons(format!("\"headerTableSize\":{}", value.clone()), (fields).borrow().clone())
+                                        ; *(fields).borrow_mut() = __rs_v; }},
                                         2 => {
-                                            *(fields).borrow_mut() = list_cons(format!("\"enablePush\":{}", (if value != 0 {
+                                            { let __rs_v = list_cons(format!("\"enablePush\":{}", (if value != 0 {
                                                 "true".to_string()
                                             } else {
                                                 "false".to_string()
                                             })), (fields).borrow().clone())
-                                        },
+                                        ; *(fields).borrow_mut() = __rs_v; }},
                                         3 => {
-                                            *(fields).borrow_mut() = list_cons(format!("\"maxConcurrentStreams\":{}", value.clone()), (fields).borrow().clone())
-                                        },
+                                            { let __rs_v = list_cons(format!("\"maxConcurrentStreams\":{}", value.clone()), (fields).borrow().clone())
+                                        ; *(fields).borrow_mut() = __rs_v; }},
                                         4 => {
-                                            *(fields).borrow_mut() = list_cons(format!("\"initialWindowSize\":{}", value.clone()), (fields).borrow().clone())
-                                        },
+                                            { let __rs_v = list_cons(format!("\"initialWindowSize\":{}", value.clone()), (fields).borrow().clone())
+                                        ; *(fields).borrow_mut() = __rs_v; }},
                                         5 => {
-                                            *(fields).borrow_mut() = list_cons(format!("\"maxFrameSize\":{}", value.clone()), (fields).borrow().clone())
-                                        },
+                                            { let __rs_v = list_cons(format!("\"maxFrameSize\":{}", value.clone()), (fields).borrow().clone())
+                                        ; *(fields).borrow_mut() = __rs_v; }},
                                         6 => {
-                                            *(fields).borrow_mut() = list_cons(format!("\"maxHeaderSize\":{}", value.clone()), (fields).borrow().clone());
-                                            *(fields).borrow_mut() = list_cons(format!("\"maxHeaderListSize\":{}", value.clone()), (fields).borrow().clone())
-                                        },
+                                            { let __rs_v = list_cons(format!("\"maxHeaderSize\":{}", value.clone()), (fields).borrow().clone()); *(fields).borrow_mut() = __rs_v; };
+                                            { let __rs_v = list_cons(format!("\"maxHeaderListSize\":{}", value.clone()), (fields).borrow().clone())
+                                        ; *(fields).borrow_mut() = __rs_v; }},
                                         8 => {
-                                            *(fields).borrow_mut() = list_cons(format!("\"enableConnectProtocol\":{}", (if value != 0 {
+                                            { let __rs_v = list_cons(format!("\"enableConnectProtocol\":{}", (if value != 0 {
                                                 "true".to_string()
                                             } else {
                                                 "false".to_string()
                                             })), (fields).borrow().clone())
-                                        },
+                                        ; *(fields).borrow_mut() = __rs_v; }},
                                         _ => {
-                                            *(custom).borrow_mut() = list_cons((id, value.clone()), (custom).borrow().clone())
-                                        },
+                                            { let __rs_v = list_cons((id, value.clone()), (custom).borrow().clone())
+                                        ; *(custom).borrow_mut() = __rs_v; }},
                                     });
-                                    *(i).borrow_mut() = (i).borrow().clone() + 6
-                                };
+                                    { let __rs_v = (i).borrow().clone() + 6
+                                ; *(i).borrow_mut() = __rs_v; }};
                                 let fields = list_rev(&((fields).borrow().clone()));
                                 let fields = if (custom).borrow().clone() == Vec::new() {
                                     fields
@@ -10492,7 +10492,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else {
             let path = bytes_of_ptr(it.clone(), (need(0)), plen.clone());
             if sys_file_exists(path.clone()) {
-                *(tls_global_ca_files()).borrow_mut() = list_append((tls_global_ca_files()).borrow().clone(), vec![path.clone()]);
+                { let __rs_v = list_append((tls_global_ca_files()).borrow().clone(), vec![path.clone()]); *(tls_global_ca_files()).borrow_mut() = __rs_v; };
                 VInt(0)
             } else {
                 VInt((-22))
@@ -10593,7 +10593,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else {
             mem_store(it.clone(), (need(1)), PrimType::U32, (VInt(0)));
             mem_store(it.clone(), (need(2)), PrimType::U64, (VInt(0)));
-            (match hashtbl_find_opt(&(it.clone().borrow().http_ws), &(h)) {
+            ({ let __rs_scr = hashtbl_find_opt(&(it.clone().borrow().http_ws), &(h)) ; match __rs_scr {
                 None => {
                     VInt((-22))
                 },
@@ -10604,10 +10604,10 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             if chunk == "".to_string() {
                                 panic!("End_of_file")
                             };
-                            *(buf).borrow_mut() = format!("{}{}", (buf).borrow().clone(), chunk.clone())
-                        };
+                            { let __rs_v = format!("{}{}", (buf).borrow().clone(), chunk.clone())
+                        ; *(buf).borrow_mut() = __rs_v; }};
                         let out = string_sub(&((buf).borrow().clone()), 0, n.clone());
-                        *(buf).borrow_mut() = string_sub(&((buf).borrow().clone()), n.clone(), (string_length(&((buf).borrow().clone())) - n));
+                        { let __rs_v = string_sub(&((buf).borrow().clone()), n.clone(), (string_length(&((buf).borrow().clone())) - n)); *(buf).borrow_mut() = __rs_v; };
                         out
                     });
                     let send_frame: Rc<dyn Fn(i64, String) -> () + Drop> = Rc::new(move |opcode, payload| {
@@ -10650,8 +10650,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             let e = read_exact(8);
                             let raw = ocaml_ref(0);
                             for i in (0)..=(7) {
-                                *(raw).borrow_mut() = ((((raw).borrow().clone() << 8)) | (((char_code(string_get(&(e), i.clone()))))))
-                            };
+                                { let __rs_v = ((((raw).borrow().clone() << 8)) | (((char_code(string_get(&(e), i.clone()))))))
+                            ; *(raw).borrow_mut() = __rs_v; }};
                             if ((raw).borrow().clone() < 0) || ((raw).borrow().clone() > 16777216) {
                                 panic!("End_of_file")
                             };
@@ -10720,7 +10720,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         },
                     }
                 },
-            })
+            } })
         }
     },
     "sa_std_ws_client_close" => {
@@ -10971,7 +10971,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         if (cap <= 0) || (to_int64((need(1))) == 0) {
             VInt(0)
         } else {
-            (match hashtbl_find_opt(&(it.borrow().fs_entries), &(h)) {
+            ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().fs_entries), &(h)) ; match __rs_scr {
                 None => {
                     VInt(0)
                 },
@@ -11005,7 +11005,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     };
                     VInt(((n)))
                 },
-            })
+            } })
         }
     },
     "sys_argc" => {
@@ -11216,7 +11216,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let nsize = alloc_size_checked(1704, (to_int64((need(1)))));
         (match decode_ptr(it.clone(), p.clone()) {
             Some((b, 0)) => {
-                (match hashtbl_find_opt(&(it.borrow().blocks), &(b)) {
+                ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().blocks), &(b)) ; match __rs_scr {
                     Some(old) => {
                         let nb = bytes_make(nsize, '\u{0}');
                         bytes_blit(&(old), 0, &(nb), 0, (ocaml_min((bytes_length(&(old))), nsize)));
@@ -11230,7 +11230,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         block_put(it.clone(), id, (bytes_make(nsize, '\u{0}')));
                         VPtr((id, 0))
                     },
-                })
+                } })
             },
             _ => {
                 let id = ((it.borrow().next_block)).borrow().clone();
@@ -11298,7 +11298,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let nsize = alloc_size_checked(1704, (to_int64((need(1)))));
         (match p {
             VPtr((b, 0)) if b > 0 => {
-                (match hashtbl_find_opt(&(it.borrow().blocks), &(b)) {
+                ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().blocks), &(b)) ; match __rs_scr {
                     Some(old) => {
                         let nb = bytes_make(nsize, '\u{0}');
                         bytes_blit(&(old), 0, &(nb), 0, (ocaml_min((bytes_length(&(old))), nsize)));
@@ -11312,7 +11312,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         block_put(it.clone(), id, (bytes_make(nsize, '\u{0}')));
                         VPtr((id, 0))
                     },
-                })
+                } })
             },
             _ => {
                 let id = ((it.borrow().next_block)).borrow().clone();
@@ -11501,7 +11501,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 let saved_errno = (last_errno_state()).borrow().clone();
                 let saved_tid = (thr_current_tid()).borrow().clone();
                 *(thr_next_tid()).borrow_mut() += 1;
-                *(thr_current_tid()).borrow_mut() = (thr_next_tid()).borrow().clone();
+                { let __rs_v = (thr_next_tid()).borrow().clone(); *(thr_current_tid()).borrow_mut() = __rs_v; };
                 *(thr_tls_state()).borrow_mut() = 0;
                 *(last_errno_state()).borrow_mut() = 0;
                 let result = match ocaml_try(|| {
@@ -11590,7 +11590,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         VInt(0)
     },
     "sa_unix_fork" => {
-        (match ocaml_try(|| {
+        ({ let __rs_scr = ocaml_try(|| {
             flush_all(());
             (match unix_fork(()) {
                 0 => {
@@ -11605,7 +11605,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     VInt(((pid)))
                 },
             })
-        }) {
+        }) ; match __rs_scr {
             Ok(__v) => __v,
             Err(OcamlExn::Unix_error(code, _, _)) => {
                 let e = errno_of_unix_error(code);
@@ -11613,7 +11613,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 VInt(((((-e)))))
             },
             Err(__exn) => ocaml_raise(__exn),
-        })
+        } })
     },
     "sa_unix_execve" => {
         let path = bytes_of_ptr(it.clone(), (need(0)), (((to_int64((need(1)))))));
@@ -11804,7 +11804,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 let (xerr_r, xerr_w) = unix_pipe(());
                 unix_set_close_on_exec(xerr_w.clone());
                 unix_set_close_on_exec(xerr_r.clone());
-                (match ocaml_try(|| {
+                ({ let __rs_scr = ocaml_try(|| {
                     flush_all(());
                     match unix_fork(()) {
                         0 => {
@@ -11990,7 +11990,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                         0
                                                     },
                                                 };
-                                                (match (best).borrow().clone() {
+                                                ({ let __rs_scr = (best).borrow().clone() ; match __rs_scr {
                                                     Some(b) if prio(b) >= prio(code) => {
                                                         ()
                                                     },
@@ -12000,7 +12000,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                     _ => {
                                                         ()
                                                     },
-                                                });
+                                                } });
                                                 ()
                                             },
                                             Err(__exn) => ocaml_raise(__exn),
@@ -12084,7 +12084,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             }
                         },
                     }
-                }) {
+                }) ; match __rs_scr {
                     Ok(__v) => __v,
                     Err(OcamlExn::Unix_error(code, _, _)) => {
                         (match ocaml_try(|| {
@@ -12108,7 +12108,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         VInt(((((-e)))))
                     },
                     Err(__exn) => ocaml_raise(__exn),
-                })
+                } })
             }
         }
     },
@@ -12815,7 +12815,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         }), &(listeners));
         let fired = ocaml_ref(0);
         list_iter((|(_, cb)| {
-            match hashtbl_find_opt(&(it.borrow().cb_handles), &(cb)) {
+            { let __rs_scr = hashtbl_find_opt(&(it.borrow().cb_handles), &(cb)) ; match __rs_scr {
                 Some(fnv) => {
                     queue_add((fnv, arg), &(it.borrow().cb_queue));
                     *(fired).borrow_mut() += 1
@@ -12823,7 +12823,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 None => {
                     ()
                 },
-            }
+            } }
         }), &(matching));
         VInt((((fired).borrow().clone())))
     },
@@ -13505,7 +13505,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 while ((i).borrow().clone() + nl) <= hl {
                     if (string_sub(&(hay), (i).borrow().clone(), nl) == ndl) && (all || (!(replaced).borrow().clone())) {
                         buffer_add_string(&(buf), &(rep));
-                        *(i).borrow_mut() = (i).borrow().clone() + nl;
+                        { let __rs_v = (i).borrow().clone() + nl; *(i).borrow_mut() = __rs_v; };
                         *(replaced).borrow_mut() = true
                     } else {
                         buffer_add_char(&(buf), string_get(&(hay), (i).borrow().clone()));
@@ -13805,8 +13805,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         if n <= 0 {
                             panic!("End_of_file")
                         };
-                        *(got).borrow_mut() = (got).borrow().clone() + n
-                    };
+                        { let __rs_v = (got).borrow().clone() + n
+                    ; *(got).borrow_mut() = __rs_v; }};
                     mem_copy_in(it.clone(), (need(1)), (bytes_sub_string(&(buf), 0, len)));
                     VInt(0)
                 }) {
@@ -14088,8 +14088,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             let path = bytes_of_ptr(it.clone(), (need(0)), plen.clone());
             let fl = ocaml_ref(vec![UnixOpenFlag::O_RDWR, UnixOpenFlag::O_CREAT]);
             if trunc {
-                *(fl).borrow_mut() = list_cons(UnixOpenFlag::O_TRUNC, (fl).borrow().clone())
-            };
+                { let __rs_v = list_cons(UnixOpenFlag::O_TRUNC, (fl).borrow().clone())
+            ; *(fl).borrow_mut() = __rs_v; }};
             let fd = unix_openfile(path.clone(), (fl).borrow().clone(), 0o666);
             let h = fs_alloc_file(it.clone(), fd.clone(), path.clone());
             mem_store(it.clone(), (need(3)), PrimType::U64, (VInt(((h)))));
@@ -14233,8 +14233,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         if n <= 0 {
                             panic!("End_of_file")
                         };
-                        *(got).borrow_mut() = (got).borrow().clone() + n
-                    };
+                        { let __rs_v = (got).borrow().clone() + n
+                    ; *(got).borrow_mut() = __rs_v; }};
                     ocaml_ignore((unix_lseek(fd.clone(), cur, UNIX_SEEK_SET)));
                     mem_copy_in(it.clone(), (need(1)), (bytes_sub_string(&(buf), 0, len)));
                     VInt(0)
@@ -14554,8 +14554,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 while list_length(&((names).borrow().clone())) < maxe {
                     let n = unix_readdir(dh.clone());
                     if (n != ".".to_string()) && (n != "..".to_string()) {
-                        *(names).borrow_mut() = list_cons(n.clone(), (names).borrow().clone())
-                    }
+                        { let __rs_v = list_cons(n.clone(), (names).borrow().clone())
+                    ; *(names).borrow_mut() = __rs_v; }}
                 }
             }) {
                 Ok(__v) => __v,
@@ -14627,8 +14627,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 (255, 0)
                             },
                         };
-                        *(entries).borrow_mut() = list_cons((n, kind.clone(), ino.clone()), (entries).borrow().clone())
-                    }
+                        { let __rs_v = list_cons((n, kind.clone(), ino.clone()), (entries).borrow().clone())
+                    ; *(entries).borrow_mut() = __rs_v; }}
                 }
             }) {
                 Ok(__v) => __v,
@@ -14657,7 +14657,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_std_fs_dir_entries_get" => {
         let eh = ((to_int64((need(0)))));
         let idx = ((to_int64((need(1)))));
-        (match hashtbl_find_opt(&(it.borrow().fs_entries), &(eh)) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().fs_entries), &(eh)) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -14672,7 +14672,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             Some(_) => {
                 VInt(3)
             },
-        })
+        } })
     },
     "sa_std_fs_metadata_json" => {
         let plen = ((to_int64((need(1)))));
@@ -14991,8 +14991,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 while list_length(&((names).borrow().clone())) < maxe {
                     let n = unix_readdir(dh.clone());
                     if (n != ".".to_string()) && (n != "..".to_string()) {
-                        *(names).borrow_mut() = list_cons(n.clone(), (names).borrow().clone())
-                    }
+                        { let __rs_v = list_cons(n.clone(), (names).borrow().clone())
+                    ; *(names).borrow_mut() = __rs_v; }}
                 }
             }) {
                 Ok(__v) => __v,
@@ -15088,8 +15088,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 (255, 0)
                             },
                         };
-                        *(entries).borrow_mut() = list_cons((n, kind.clone(), ino.clone()), (entries).borrow().clone())
-                    }
+                        { let __rs_v = list_cons((n, kind.clone(), ino.clone()), (entries).borrow().clone())
+                    ; *(entries).borrow_mut() = __rs_v; }}
                 }
             }) {
                 Ok(__v) => __v,
@@ -16090,8 +16090,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 } else {
                     let raw = ocaml_ref(0);
                     for i in (0)..=(7) {
-                        *(raw).borrow_mut() = ((((raw).borrow().clone() << 8)) | (((char_code(string_get(&(data), 2 + i))))))
-                    };
+                        { let __rs_v = ((((raw).borrow().clone() << 8)) | (((char_code(string_get(&(data), 2 + i))))))
+                    ; *(raw).borrow_mut() = __rs_v; }};
                     if ((raw).borrow().clone() < 0) || ((raw).borrow().clone() > (100000000)) {
                         (-1, -1)
                     } else {
@@ -16346,7 +16346,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 *(ok).borrow_mut() = false
                             } else {
                                 *(digits).borrow_mut() += 1;
-                                *(v).borrow_mut() = ((v).borrow().clone() * 10) + (char_code(ch) - 48);
+                                { let __rs_v = ((v).borrow().clone() * 10) + (char_code(ch) - 48); *(v).borrow_mut() = __rs_v; };
                                 if (v).borrow().clone() > 65535 {
                                     *(ok).borrow_mut() = false
                                 };
@@ -16497,8 +16497,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             let bytes = bytes_of_ptr(it.clone(), (need(1)), 4);
             let packed: OcamlRef<i64> = ocaml_ref(0);
             for i in (0)..=(3) {
-                *(packed).borrow_mut() = ((packed).borrow().clone()).wrapping_add((((((char_code(string_get(&(bytes), i.clone()))))) << (8 * i))))
-            };
+                { let __rs_v = ((packed).borrow().clone()).wrapping_add((((((char_code(string_get(&(bytes), i.clone()))))) << (8 * i))))
+            ; *(packed).borrow_mut() = __rs_v; }};
             net_stream_opt_set(it.clone(), sh, "mif4".to_string(), (packed).borrow().clone());
             VInt(0)
         }) {
@@ -16881,7 +16881,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_std_process_pidfd" | "sa_std_process_into_pidfd" => {
         let h = ((to_int64((need(0)))));
         mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(0)));
-        (match hashtbl_find_opt(&(it.borrow().proc_procs), &(h)) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().proc_procs), &(h)) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -16901,7 +16901,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(((pf)))));
                 VInt(0)
             },
-        })
+        } })
     },
     "sa_std_pidfd_kill" => {
         let pf = ((to_int64((need(0)))));
@@ -18073,7 +18073,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_std_net_unix_accept" => {
         let lh = ((to_int64((need(0)))));
         mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(0)));
-        (match hashtbl_find_opt(&(it.borrow().net_listeners), &(lh)) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_listeners), &(lh)) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -18095,13 +18095,13 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     },
                 })
             },
-        })
+        } })
     },
     "sa_std_net_unix_accept_addr" => {
         let lh = ((to_int64((need(0)))));
         mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(0)));
         mem_store(it.clone(), (need(2)), PrimType::U64, (VInt(0)));
-        (match hashtbl_find_opt(&(it.borrow().net_listeners), &(lh)) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_listeners), &(lh)) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -18126,7 +18126,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     },
                 })
             },
-        })
+        } })
     },
     "sa_std_net_unix_connect" => {
         let plen = ((to_int64((need(1)))));
@@ -18265,7 +18265,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_std_net_unix_listener_local_addr" => {
         let lh = (to_int64(need(0)));
         mem_store(it.clone(), need(1), PrimType::U64, VInt(0));
-        match hashtbl_find_opt(&(it.borrow().net_listeners), &(lh)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().net_listeners), &(lh)) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -18313,12 +18313,12 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     },
                 } /* TODO-RS: OCaml line 24002 exception via catch_unwind, BEAR Q1 */
             },
-        }
+        } }
     },
     "sa_std_net_unix_listener_try_clone" => {
         let mut lh = ((to_int64((need(0)))));
         mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(0)));
-        (match hashtbl_find_opt(&(it.borrow().net_listeners.clone()), &(lh.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_listeners.clone()), &(lh.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -18339,7 +18339,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 } /* TODO-RS: OCaml line 24009 exception via catch_unwind, BEAR Q1 */)
             },
-        })
+        } })
     },
     "sa_std_net_unix_listener_from_raw_fd" => {
         let mut fdnum = ((to_int64((need(0)))));
@@ -18405,7 +18405,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_std_net_unix_stream_try_clone" => {
         let mut sh = ((to_int64((need(0)))));
         mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(0)));
-        (match hashtbl_find_opt(&(it.borrow().net_streams.clone()), &(sh.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_streams.clone()), &(sh.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -18426,7 +18426,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 } /* TODO-RS: OCaml line 24058 exception via catch_unwind, BEAR Q1 */)
             },
-        })
+        } })
     },
     "sa_std_net_unix_stream_from_raw_fd" => {
         let mut fdnum = ((to_int64((need(0)))));
@@ -18612,7 +18612,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_std_net_unix_datagram_try_clone" => {
         let mut sh = ((to_int64((need(0)))));
         mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(0)));
-        (match hashtbl_find_opt(&(it.borrow().net_udps.clone()), &(sh.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_udps.clone()), &(sh.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -18633,7 +18633,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 } /* TODO-RS: OCaml line 24173 exception via catch_unwind, BEAR Q1 */)
             },
-        })
+        } })
     },
     "sa_std_net_unix_datagram_from_raw_fd" => {
         let mut fdnum = ((to_int64((need(0)))));
@@ -18938,7 +18938,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_net_addr_host" => {
         let mut ah = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().net_addrs.clone()), &(ah.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_addrs.clone()), &(ah.clone())) ; match __rs_scr {
             Some(na) => {
                 intern_text(it.clone(), (net_addr_host_text(na.clone())))
             },
@@ -18946,11 +18946,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 *(std_last_error_state()).borrow_mut() = 2;
                 null_ptr()
             },
-        })
+        } })
     },
     "sa_net_addr_host_len" => {
         let mut ah = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().net_addrs.clone()), &(ah.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_addrs.clone()), &(ah.clone())) ; match __rs_scr {
             Some(na) => {
                 VInt((((string_length(&((net_addr_host_text(na.clone()))))))))
             },
@@ -18958,11 +18958,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 *(std_last_error_state()).borrow_mut() = 2;
                 VInt(0)
             },
-        })
+        } })
     },
     "sa_net_addr_port" => {
         let mut ah = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().net_addrs.clone()), &(ah.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_addrs.clone()), &(ah.clone())) ; match __rs_scr {
             Some(na) => {
                 VInt(((na.na_port.clone())))
             },
@@ -18970,11 +18970,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 *(std_last_error_state()).borrow_mut() = 2;
                 VInt(0)
             },
-        })
+        } })
     },
     "sa_net_addr_family" => {
         let mut ah = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().net_addrs.clone()), &(ah.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_addrs.clone()), &(ah.clone())) ; match __rs_scr {
             Some(na) => {
                 VInt((((if na.na_v6.clone() {
                     10
@@ -18986,11 +18986,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 *(std_last_error_state()).borrow_mut() = 2;
                 VInt(0)
             },
-        })
+        } })
     },
     "sa_net_addr_scope_id" => {
         let mut ah = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().net_addrs.clone()), &(ah.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_addrs.clone()), &(ah.clone())) ; match __rs_scr {
             Some(na) => {
                 VInt((if na.na_v6.clone() {
                     na.na_scope.clone()
@@ -19002,7 +19002,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 *(std_last_error_state()).borrow_mut() = 2;
                 VInt(0)
             },
-        })
+        } })
     },
     "sa_net_addr_free" => {
         let mut ah = ((to_int64((need(0)))));
@@ -19122,7 +19122,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             });
             VInt(1)
         } else {
-            (match hashtbl_find_opt(&(it.borrow().net_udps.clone()), &(sh.clone())) {
+            ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_udps.clone()), &(sh.clone())) ; match __rs_scr {
                 None => {
                     VInt(2)
                 },
@@ -19156,7 +19156,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         }
                     } /* TODO-RS: OCaml line 24457 exception via catch_unwind, BEAR Q1 */)
                 },
-            })
+            } })
         }
     },
     "sa_std_net_udp_send_to_vectored" => {
@@ -19176,7 +19176,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else {
             let mut hlen = ((to_int64((need(4)))));
             let mut port = ((to_int64((need(5)))));
-            (match hashtbl_find_opt(&(it.borrow().net_udps.clone()), &(sh.clone())) {
+            ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_udps.clone()), &(sh.clone())) ; match __rs_scr {
                 None => {
                     VInt(2)
                 },
@@ -19212,7 +19212,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         }
                     } /* TODO-RS: OCaml line 24487 exception via catch_unwind, BEAR Q1 */)
                 },
-            })
+            } })
         }
     },
     "sa_std_net_udp_recv_from_vectored" => {
@@ -19230,7 +19230,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             });
             VInt(1)
         } else {
-            (match hashtbl_find_opt(&(it.borrow().net_udps.clone()), &(sh.clone())) {
+            ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_udps.clone()), &(sh.clone())) ; match __rs_scr {
                 None => {
                     VInt(2)
                 },
@@ -19276,7 +19276,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         }
                     } /* TODO-RS: OCaml line 24520 exception via catch_unwind, BEAR Q1 */)
                 },
-            })
+            } })
         }
     },
     "sa_std_net_udp_join_multicast_v4" | "sa_std_net_udp_leave_multicast_v4" | "sa_std_net_udp_join_multicast_v6" | "sa_std_net_udp_leave_multicast_v6" => {
@@ -19764,7 +19764,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_std_net_addr_list_next" => {
         let mut lh = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().net_addr_lists.clone()), &(lh.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_addr_lists.clone()), &(lh.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -19782,7 +19782,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     VInt(0)
                 }
             },
-        })
+        } })
     },
     "sa_std_net_addr_list_remaining" => {
         let mut lh = ((to_int64((need(0)))));
@@ -19798,7 +19798,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_std_net_addr_list_reset" => {
         let mut lh = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().net_addr_lists.clone()), &(lh.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_addr_lists.clone()), &(lh.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -19806,7 +19806,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 *(lst.borrow().nal_idx.clone()).borrow_mut() = 0;
                 VInt(0)
             },
-        })
+        } })
     },
     "sa_std_net_addr_list_free" => {
         let mut lh = ((to_int64((need(0)))));
@@ -19871,7 +19871,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_std_net_tcp_accept" => {
         let mut lh = ((to_int64((need(0)))));
         mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(0)));
-        (match hashtbl_find_opt(&(it.borrow().net_listeners.clone()), &(lh.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_listeners.clone()), &(lh.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -19896,13 +19896,13 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 } /* TODO-RS: OCaml line 24957 exception via catch_unwind, BEAR Q1 */)
             },
-        })
+        } })
     },
     "sa_std_net_tcp_accept_addr" => {
         let mut lh = ((to_int64((need(0)))));
         mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(0)));
         mem_store(it.clone(), (need(2)), PrimType::U64, (VInt(0)));
-        (match hashtbl_find_opt(&(it.borrow().net_listeners.clone()), &(lh.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_listeners.clone()), &(lh.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -19929,7 +19929,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 } /* TODO-RS: OCaml line 24973 exception via catch_unwind, BEAR Q1 */)
             },
-        })
+        } })
     },
     "sa_std_net_tcp_listener_local_addr" => {
         let mut lh = ((to_int64((need(0)))));
@@ -20203,7 +20203,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_net_tcp_stream_read_exact" => {
         let mut sh = ((to_int64((need(0)))));
         let mut len = ((to_int64((need(2)))));
-        (match hashtbl_find_opt(&(it.borrow().net_streams.clone()), &(sh.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_streams.clone()), &(sh.clone())) ; match __rs_scr {
             None => {
                 VFallible(2, Box::new(VInt(0)))
             },
@@ -20229,7 +20229,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 } /* TODO-RS: OCaml line 25120 exception via catch_unwind, BEAR Q1 */)
             },
-        })
+        } })
     },
     "sa_std_net_tcp_stream_read_vectored" => {
         let mut sh = ((to_int64((need(0)))));
@@ -20246,7 +20246,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             });
             VInt(1)
         } else {
-            (match hashtbl_find_opt(&(it.borrow().net_streams.clone()), &(sh.clone())) {
+            ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_streams.clone()), &(sh.clone())) ; match __rs_scr {
                 None => {
                     VInt(2)
                 },
@@ -20277,7 +20277,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         }
                     } /* TODO-RS: OCaml line 25143 exception via catch_unwind, BEAR Q1 */)
                 },
-            })
+            } })
         }
     },
     "sa_std_net_tcp_stream_write_vectored" => {
@@ -20295,7 +20295,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             });
             VInt(1)
         } else {
-            (match hashtbl_find_opt(&(it.borrow().net_streams.clone()), &(sh.clone())) {
+            ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_streams.clone()), &(sh.clone())) ; match __rs_scr {
                 None => {
                     VInt(2)
                 },
@@ -20329,7 +20329,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         }
                     } /* TODO-RS: OCaml line 25170 exception via catch_unwind, BEAR Q1 */)
                 },
-            })
+            } })
         }
     },
     "sa_net_tcp_stream_shutdown" => {
@@ -20454,7 +20454,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_net_tcp_listener_accept" => {
         let mut lh = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().net_listeners.clone()), &(lh.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_listeners.clone()), &(lh.clone())) ; match __rs_scr {
             None => {
                 VFallible(2, Box::new(VInt(0)))
             },
@@ -20478,7 +20478,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 } /* TODO-RS: OCaml line 25248 exception via catch_unwind, BEAR Q1 */)
             },
-        })
+        } })
     },
     "sa_net_tcp_listener_local_addr" => {
         let mut lh = ((to_int64((need(0)))));
@@ -20630,7 +20630,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_std_net_tcp_stream_try_clone" => {
         let mut sh = ((to_int64((need(0)))));
         mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(0)));
-        (match hashtbl_find_opt(&(it.borrow().net_streams.clone()), &(sh.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_streams.clone()), &(sh.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -20651,12 +20651,12 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 } /* TODO-RS: OCaml line 25330 exception via catch_unwind, BEAR Q1 */)
             },
-        })
+        } })
     },
     "sa_std_net_tcp_listener_try_clone" => {
         let mut lh = ((to_int64((need(0)))));
         mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(0)));
-        (match hashtbl_find_opt(&(it.borrow().net_listeners.clone()), &(lh.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_listeners.clone()), &(lh.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -20677,7 +20677,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 } /* TODO-RS: OCaml line 25344 exception via catch_unwind, BEAR Q1 */)
             },
-        })
+        } })
     },
     "sa_std_net_tcp_stream_from_raw_fd" => {
         let mut fdnum = ((to_int64((need(0)))));
@@ -21058,7 +21058,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 2
             }))), PrimType::U64, (VInt(0)));
             let mut nh = ((to_int64((need(0)))));
-            (match hashtbl_find_opt(&(it.borrow().json_nodes.clone()), &(nh.clone())) {
+            ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().json_nodes.clone()), &(nh.clone())) ; match __rs_scr {
                 None => {
                     VInt(2)
                 },
@@ -21073,7 +21073,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 if (klen.clone() == 0) {
                                     VInt(1)
                                 } else {
-                                    (match list_assoc_opt(&(key.clone()), &(deref_clone(&(((v.clone()).borrow().jo.clone()))))) {
+                                    ({ let __rs_scr = list_assoc_opt(&(key.clone()), &(deref_clone(&(((v.clone()).borrow().jo.clone()))))) ; match __rs_scr {
                                         None => {
                                             VInt(3)
                                         },
@@ -21084,7 +21084,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                             mem_store(it.clone(), (need(3)), PrimType::U64, (VInt(((h.clone())))));
                                             VInt(0)
                                         },
-                                    })
+                                    } })
                                 }
                             }) {
                                 Ok(__v) => __v,
@@ -21113,7 +21113,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         }
                     }
                 },
-            })
+            } })
         }
     },
     "sa_json_object_key_at" => {
@@ -21469,7 +21469,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 VInt(1)
             } else {
                 let mut key = bytes_of_ptr(it.clone(), (need(1)), klen.clone());
-                match hashtbl_find_opt(&(it.borrow().json_nodes.clone()), &(nh.clone())) {
+                { let __rs_scr = hashtbl_find_opt(&(it.borrow().json_nodes.clone()), &(nh.clone())) ; match __rs_scr {
                     None => {
                         VInt(2)
                     },
@@ -21515,25 +21515,25 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     }
                                 }
                             };
-                            (match list_assoc_opt(&(key.clone()), &(deref_clone(&(((root.clone()).borrow().jo.clone()))))) {
+                            ({ let __rs_scr = list_assoc_opt(&(key.clone()), &(deref_clone(&(((root.clone()).borrow().jo.clone()))))) ; match __rs_scr {
                                 Some(_) => {
-                                    *((root.clone()).borrow().jo.clone()).borrow_mut() = list_map((|(k, old)| {
+                                    { let __rs_v = list_map((|(k, old)| {
                                         if (k.clone() == key.clone()) {
                                             (k.clone(), child.clone())
                                         } else {
                                             (k.clone(), old.clone())
                                         }
-                                    }), &(deref_clone(&(((root.clone()).borrow().jo.clone())))));
+                                    }), &(deref_clone(&(((root.clone()).borrow().jo.clone()))))); *((root.clone()).borrow().jo.clone()).borrow_mut() = __rs_v; };
                                     VInt(0)
                                 },
                                 None => {
-                                    *((root.clone()).borrow().jo.clone()).borrow_mut() = list_append(deref_clone(&(((root.clone()).borrow().jo.clone()))), vec![(key.clone(), child.clone())]);
+                                    { let __rs_v = list_append(deref_clone(&(((root.clone()).borrow().jo.clone()))), vec![(key.clone(), child.clone())]); *((root.clone()).borrow().jo.clone()).borrow_mut() = __rs_v; };
                                     VInt(0)
                                 },
-                            })
+                            } })
                         }
                     },
-                }
+                } }
             }
         }) {
             Ok(__v) => __v,
@@ -21555,7 +21555,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 VInt(1)
             } else {
                 let mut key = bytes_of_ptr(it.clone(), (need(1)), klen.clone());
-                (match hashtbl_find_opt(&(it.borrow().json_nodes.clone()), &(nh.clone())) {
+                ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().json_nodes.clone()), &(nh.clone())) ; match __rs_scr {
                     None => {
                         VInt(2)
                     },
@@ -21564,16 +21564,16 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             VInt(2)
                         } else {
                             if list_mem_assoc(&(key.clone()), &(deref_clone(&(((root.clone()).borrow().jo.clone()))))) {
-                                *((root.clone()).borrow().jo.clone()).borrow_mut() = list_filter((|(k, _)| {
+                                { let __rs_v = list_filter((|(k, _)| {
                                     (k.clone() != key.clone())
-                                }), &(deref_clone(&(((root.clone()).borrow().jo.clone())))));
+                                }), &(deref_clone(&(((root.clone()).borrow().jo.clone()))))); *((root.clone()).borrow().jo.clone()).borrow_mut() = __rs_v; };
                                 VInt(0)
                             } else {
                                 VInt(3)
                             }
                         }
                     },
-                })
+                } })
             }
         }) {
             Ok(__v) => __v,
@@ -21587,7 +21587,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_json_array_push_string" | "sa_json_array_push_i64" | "sa_json_array_push_f64" | "sa_json_array_push_bool" | "sa_json_array_push_null" | "sa_json_array_push_node" => {
         let mut nh = ((to_int64((need(0)))));
         (match ocaml_try(|| {
-            (match hashtbl_find_opt(&(it.borrow().json_nodes.clone()), &(nh.clone())) {
+            ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().json_nodes.clone()), &(nh.clone())) ; match __rs_scr {
                 None => {
                     VInt(2)
                 },
@@ -21633,11 +21633,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 }
                             }
                         };
-                        *((root.clone()).borrow().ja.clone()).borrow_mut() = list_append(deref_clone(&(((root.clone()).borrow().ja.clone()))), vec![child.clone()]);
+                        { let __rs_v = list_append(deref_clone(&(((root.clone()).borrow().ja.clone()))), vec![child.clone()]); *((root.clone()).borrow().ja.clone()).borrow_mut() = __rs_v; };
                         VInt(0)
                     }
                 },
-            })
+            } })
         }) {
             Ok(__v) => __v,
             Err(__exc) => match __exc {
@@ -21713,7 +21713,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else {
             mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(0)));
             let mut nh = ((to_int64((need(0)))));
-            (match hashtbl_find_opt(&(it.borrow().json_nodes.clone()), &(nh.clone())) {
+            ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().json_nodes.clone()), &(nh.clone())) ; match __rs_scr {
                 None => {
                     VInt(2)
                 },
@@ -21729,7 +21729,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         VInt(1)
                     }
                 },
-            })
+            } })
         }
     },
     "sa_json_buffer_data" => {
@@ -21804,12 +21804,12 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         } else {
                             "[".to_string()
                         }));
-                        *((w.clone()).borrow().jw_stack.clone()).borrow_mut() = cons((if (name.clone() == "sa_json_writer_begin_object".to_string()) {
+                        { let __rs_v = cons((if (name.clone() == "sa_json_writer_begin_object".to_string()) {
                             7
                         } else {
                             6
-                        }), deref_clone(&(((w.clone()).borrow().jw_stack.clone()))));
-                        *((w.clone()).borrow().jw_counts.clone()).borrow_mut() = cons(0, deref_clone(&(((w.clone()).borrow().jw_counts.clone()))));
+                        }), deref_clone(&(((w.clone()).borrow().jw_stack.clone())))); *((w.clone()).borrow().jw_stack.clone()).borrow_mut() = __rs_v; };
+                        { let __rs_v = cons(0, deref_clone(&(((w.clone()).borrow().jw_counts.clone())))); *((w.clone()).borrow().jw_counts.clone()).borrow_mut() = __rs_v; };
                         (w.clone()).borrow_mut().jw_started = true;
                         (w.clone()).borrow_mut().jw_complete = false;
                         if (has_parent.clone() && consumed.clone()) {
@@ -21931,7 +21931,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 _ => panic!("Failure: match"),
                             };
                             *((w.clone()).borrow().jw_stack.clone()).borrow_mut() = rest.clone();
-                            *((w.clone()).borrow().jw_counts.clone()).borrow_mut() = (match (deref_clone(&(((w.clone()).borrow().jw_counts.clone())))).as_slice() {
+                            { let __rs_v = (match (deref_clone(&(((w.clone()).borrow().jw_counts.clone())))).as_slice() {
                                 [_, r @ ..] => {
                                     let mut r = r.to_vec();
                                     r.clone()
@@ -21940,7 +21940,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     Vec::new()
                                 },
                                 _ => panic!("Failure: match"),
-                            });
+                            }); *((w.clone()).borrow().jw_counts.clone()).borrow_mut() = __rs_v; };
                             if (((w.clone()).borrow().jw_ws.clone() != 0) && (count.clone() > 0)) {
                                 jw_append(w.clone(), "\n".to_string());
                                 let mut depth = list_length(&(rest.clone()));
@@ -22143,7 +22143,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_json_scanner_feed" => {
         let mut h = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().json_scanners.clone()), &(h.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().json_scanners.clone()), &(h.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -22169,11 +22169,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     } /* TODO-RS: OCaml line 26159 exception via catch_unwind, BEAR Q1 */
                 }
             },
-        })
+        } })
     },
     "sa_json_scanner_end_input" => {
         let mut h = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().json_scanners.clone()), &(h.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().json_scanners.clone()), &(h.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -22181,7 +22181,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 (sc.clone()).borrow_mut().js_ended = true;
                 VInt(0)
             },
-        })
+        } })
     },
     "sa_json_scanner_next" => {
         if (to_int64((need(1))) == 0) {
@@ -22202,7 +22202,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             mem_store(it.clone(), ((at.clone())(8)), PrimType::Ptr, null_ptr());
             mem_store(it.clone(), ((at.clone())(16)), PrimType::U64, (VInt(0)));
             let mut h = ((to_int64((need(0)))));
-            match hashtbl_find_opt(&(it.borrow().json_scanners.clone()), &(h.clone())) {
+            { let __rs_scr = hashtbl_find_opt(&(it.borrow().json_scanners.clone()), &(h.clone())) ; match __rs_scr {
                 None => {
                     VInt(2)
                 },
@@ -22230,7 +22230,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         }
                     }
                 },
-            }
+            } }
         }
     },
     "sa_json_scanner_free" => {
@@ -22265,7 +22265,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_json_stream_next" => {
         let mut h = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().json_streams.clone()), &(h.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().json_streams.clone()), &(h.clone())) ; match __rs_scr {
             None => {
                 VInt(4294967295)
             },
@@ -22279,7 +22279,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     VInt(kind.clone())
                 }
             },
-        })
+        } })
     },
     "sa_json_stream_get_slice_ptr" => {
         let mut h = ((to_int64((need(0)))));
@@ -22339,7 +22339,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_thread_local_slot" => {
         let mut key = to_int64((need(0)));
-        (match hashtbl_find_opt(&(it.borrow().tl_cells.clone()), &(key.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().tl_cells.clone()), &(key.clone())) ; match __rs_scr {
             Some(v) => {
                 v.clone()
             },
@@ -22351,7 +22351,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 hashtbl_replace(&(it.borrow().tl_cells.clone()), key.clone(), v.clone());
                 v.clone()
             },
-        })
+        } })
     },
     name @ ("sa_md5" | "sa_sha1" | "sa_sha256" | "sa_sha384" | "sa_sha512") => {
         let mut dlen = ((to_int64((need(1)))));
@@ -22709,7 +22709,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_bytes_buffer_append" => {
         let mut h = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().bytes_buffers.clone()), &(h.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().bytes_buffers.clone()), &(h.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -22727,11 +22727,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 } /* TODO-RS: OCaml line 26476 exception via catch_unwind, BEAR Q1 */)
             },
-        })
+        } })
     },
     "sa_bytes_buffer_append_byte" => {
         let mut h = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().bytes_buffers.clone()), &(h.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().bytes_buffers.clone()), &(h.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -22739,7 +22739,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 *(r.clone()).borrow_mut() = format!("{}{}", deref_clone(&(r.clone())), string_make(1, (char_chr(((((to_int64((need(1))))) & 0xFF))))));
                 VInt(0)
             },
-        })
+        } })
     },
     "sa_bytes_buffer_data" => {
         let mut h = ((to_int64((need(0)))));
@@ -22765,7 +22765,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_bytes_buffer_clear" => {
         let mut h = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().bytes_buffers.clone()), &(h.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().bytes_buffers.clone()), &(h.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -22773,7 +22773,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 *(r.clone()).borrow_mut() = "".to_string();
                 VInt(0)
             },
-        })
+        } })
     },
     "sa_bytes_buffer_free" => {
         let mut h = ((to_int64((need(0)))));
@@ -22962,7 +22962,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         if (buf_cap.clone() < (slot.clone() * max_msgs.clone())) {
                             VInt(1)
                         } else {
-                            (match hashtbl_find_opt(&(it.borrow().net_udps.clone()), &(sh.clone())) {
+                            ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_udps.clone()), &(sh.clone())) ; match __rs_scr {
                                 None => {
                                     VInt(2)
                                 },
@@ -23010,7 +23010,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                         }
                                     } /* TODO-RS: OCaml line 26613 exception via catch_unwind, BEAR Q1 */)
                                 },
-                            })
+                            } })
                         }
                     }
                 }
@@ -23480,7 +23480,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_std_net_udp_try_clone" => {
         let mut sh = ((to_int64((need(0)))));
         mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(0)));
-        (match hashtbl_find_opt(&(it.borrow().net_udps.clone()), &(sh.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().net_udps.clone()), &(sh.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -23501,7 +23501,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 } /* TODO-RS: OCaml line 26890 exception via catch_unwind, BEAR Q1 */)
             },
-        })
+        } })
     },
     "sa_std_net_udp_from_raw_fd" => {
         let mut fdnum = ((to_int64((need(0)))));
@@ -25036,7 +25036,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             *(it.borrow().cookie_err.clone()).borrow_mut() = "cookie: null bytes with nonzero length".to_string();
             VInt(0)
         } else {
-            (match ocaml_try(|| {
+            ({ let __rs_scr = ocaml_try(|| {
                 let mut raw = bytes_of_ptr(it.clone(), (need(0)), len.clone());
                 (match ck_parse_set_cookie(raw.clone()) {
                     None => {
@@ -25047,7 +25047,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         VInt((((ck_register(it.clone(), c.clone())))))
                     },
                 })
-            }) {
+            }) ; match __rs_scr {
                 Ok(__v) => __v,
                 Err(__exc) => match __exc {
                     _ => {
@@ -25055,7 +25055,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         VInt(0)
                     },
                 }
-            } /* TODO-RS: OCaml line 27760 exception via catch_unwind, BEAR Q1 */)
+            } } /* TODO-RS: OCaml line 27760 exception via catch_unwind, BEAR Q1 */)
         }
     },
     "sa_cookie_new" => {
@@ -25216,7 +25216,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_cookie_set_domain" => {
         let mut h = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().cookies.clone()), &(h.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().cookies.clone()), &(h.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -25247,11 +25247,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     } /* TODO-RS: OCaml line 27866 exception via catch_unwind, BEAR Q1 */)
                 }
             },
-        })
+        } })
     },
     "sa_cookie_set_path" => {
         let mut h = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().cookies.clone()), &(h.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().cookies.clone()), &(h.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -25284,11 +25284,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     } /* TODO-RS: OCaml line 27883 exception via catch_unwind, BEAR Q1 */)
                 }
             },
-        })
+        } })
     },
     "sa_cookie_set_expires" | "sa_cookie_set_max_age" => {
         let mut h = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().cookies.clone()), &(h.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().cookies.clone()), &(h.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -25300,11 +25300,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 };
                 VInt(0)
             },
-        })
+        } })
     },
     "sa_cookie_clear_expiry" => {
         let mut h = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().cookies.clone()), &(h.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().cookies.clone()), &(h.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -25313,11 +25313,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 (c.clone()).borrow_mut().ck_max_age = None;
                 VInt(0)
             },
-        })
+        } })
     },
     "sa_cookie_set_secure" | "sa_cookie_set_http_only" | "sa_cookie_set_partitioned" => {
         let mut h = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().cookies.clone()), &(h.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().cookies.clone()), &(h.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -25336,11 +25336,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 });
                 VInt(0)
             },
-        })
+        } })
     },
     "sa_cookie_set_same_site" => {
         let mut h = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().cookies.clone()), &(h.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().cookies.clone()), &(h.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -25353,7 +25353,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     VInt(0)
                 }
             },
-        })
+        } })
     },
     "sa_cookie_is_expired" => {
         if (to_int64((need(2))) == 0) {
@@ -25521,7 +25521,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_cookie_jar_set_policy" => {
         let mut h = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().cookie_jars.clone()), &(h.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().cookie_jars.clone()), &(h.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -25534,7 +25534,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     VInt(0)
                 }
             },
-        })
+        } })
     },
     "sa_cookie_jar_policy" => {
         if (to_int64((need(1))) == 0) {
@@ -25578,7 +25578,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_cookie_jar_at" => {
         let mut h = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().cookie_jars.clone()), &(h.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().cookie_jars.clone()), &(h.clone())) ; match __rs_scr {
             None => {
                 VInt(0)
             },
@@ -25593,11 +25593,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     VInt((((ck_register(it.clone(), copy.clone())))))
                 }
             },
-        })
+        } })
     },
     "sa_cookie_jar_clear" => {
         let mut h = ((to_int64((need(0)))));
-        (match hashtbl_find_opt(&(it.borrow().cookie_jars.clone()), &(h.clone())) {
+        ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().cookie_jars.clone()), &(h.clone())) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -25605,7 +25605,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 (jar.clone()).borrow_mut().jar_entries = Vec::new();
                 VInt(0)
             },
-        })
+        } })
     },
     "sa_cookie_jar_evict_expired" => {
         if (to_int64((need(2))) == 0) {
@@ -25684,7 +25684,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else {
             mem_store(it.clone(), (need(3)), PrimType::U64, (VInt(0)));
             let mut h = ((to_int64((need(0)))));
-            (match hashtbl_find_opt(&(it.borrow().cookie_jars.clone()), &(h.clone())) {
+            ({ let __rs_scr = hashtbl_find_opt(&(it.borrow().cookie_jars.clone()), &(h.clone())) ; match __rs_scr {
                 None => {
                     VInt(2)
                 },
@@ -25749,7 +25749,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         }
                     }
                 },
-            })
+            } })
         }
     },
     "sa_cookie_jar_request_header" => {
@@ -28070,7 +28070,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                         match toml_walk_parent(doc.td_root.clone(), parent_segs.clone(), true) {
                                             TomlWalk::Walk_ok(parent) => {
                                                 let key = toml_last_seg(segs.clone());
-                                                match list_assoc_opt(&(key), &(deref_clone(&(parent.borrow().ttab.clone())))) {
+                                                { let __rs_scr = list_assoc_opt(&(key), &(deref_clone(&(parent.borrow().ttab.clone())))) ; match __rs_scr {
                                                     Some(existing) => {
                                                         if (existing.borrow().tk.clone() != 7) {
                                                             VInt(1)
@@ -28081,11 +28081,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                     },
                                                     None => {
                                                         let t = toml_new_table(1);
-                                                        *(parent.borrow().ttab.clone()).borrow_mut() = list_append(deref_clone(&(parent.borrow().ttab.clone())), vec![(key, t)]);
+                                                        { let __rs_v = list_append(deref_clone(&(parent.borrow().ttab.clone())), vec![(key, t)]); *(parent.borrow().ttab.clone()).borrow_mut() = __rs_v; };
                                                         *(doc.td_ser.clone()).borrow_mut() = "".to_string();
                                                         VInt(0)
                                                     }
-                                                }
+                                                } }
                                             },
                                             _ => {
                                                 VInt(1)
@@ -28354,7 +28354,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_http_client_req_add_openai_auth" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -28364,30 +28364,30 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 } else {
                     let key = bytes_of_ptr(it.clone(), need(1), (to_int64(need(2))));
                     if (key != "".to_string()) {
-                        *(req.borrow().hr_headers.clone()).borrow_mut() = list_cons(("x-api-key".to_string(), key.clone()), list_cons(("authorization".to_string(), format!("{}{}", "Bearer ".to_string(), key.clone())), deref_clone(&(req.borrow().hr_headers.clone()))))
-                    };
+                        { let __rs_v = list_cons(("x-api-key".to_string(), key.clone()), list_cons(("authorization".to_string(), format!("{}{}", "Bearer ".to_string(), key.clone())), deref_clone(&(req.borrow().hr_headers.clone()))))
+                    ; *(req.borrow().hr_headers.clone()).borrow_mut() = __rs_v; }};
                     VInt(0)
                 }
             }
-        }
+        } }
     },
     "sa_http_client_req_add_header" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(2)
             },
             Some(req) => {
                 let klen = (to_int64(need(2)));
                 let vlen = (to_int64(need(4)));
-                *(req.borrow().hr_headers.clone()).borrow_mut() = list_cons((bytes_of_ptr(it.clone(), need(1), klen), bytes_of_ptr(it.clone(), need(3), vlen)), deref_clone(&(req.borrow().hr_headers.clone())));
+                { let __rs_v = list_cons((bytes_of_ptr(it.clone(), need(1), klen), bytes_of_ptr(it.clone(), need(3), vlen)), deref_clone(&(req.borrow().hr_headers.clone()))); *(req.borrow().hr_headers.clone()).borrow_mut() = __rs_v; };
                 VInt(0)
             }
-        }
+        } }
     },
     "sa_http_client_req_set_body" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -28396,11 +28396,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 *(req.borrow().hr_body.clone()).borrow_mut() = bytes_of_ptr(it.clone(), need(1), blen);
                 VInt(0)
             }
-        }
+        } }
     },
     "sa_http_client_req_send" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -28421,13 +28421,13 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     },
                 }
             }
-        }
+        } }
     },
     // synchronous model: execute now, op is immediately done;
     // a transport failure yields a done op with no response
     "sa_http_client_req_send_async" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -28456,7 +28456,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     VInt(0)
                 }
             }
-        }
+        } }
     },
     "sa_http_client_async_poll" => {
         let h = (to_int64(need(0)));
@@ -28586,7 +28586,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     // ping -> pong, same payload
     "sa_http_websocket_read" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.clone().borrow().http_ws.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.clone().borrow().http_ws.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -28720,7 +28720,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 }
             }
-        }
+        } }
     },
     "sa_http_websocket_free" => {
         let h = (to_int64(need(0)));
@@ -28782,7 +28782,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_http_client_req_add_header_v2" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(5)
             },
@@ -28812,16 +28812,16 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     if (!(name_ok) || !(value_ok)) {
                         VInt(5)
                     } else {
-                        *(req.borrow().hr_headers.clone()).borrow_mut() = list_cons((key, value.clone()), deref_clone(&(req.borrow().hr_headers.clone())));
+                        { let __rs_v = list_cons((key, value.clone()), deref_clone(&(req.borrow().hr_headers.clone()))); *(req.borrow().hr_headers.clone()).borrow_mut() = __rs_v; };
                         VInt(0)
                     }
                 }
             }
-        }
+        } }
     },
     "sa_http_client_req_set_body_v2" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(5)
             },
@@ -28838,11 +28838,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     VInt(0)
                 }
             }
-        }
+        } }
     },
     "sa_http_client_req_set_timeout_v2" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(5)
             },
@@ -28850,11 +28850,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 *(req.borrow().hr_timeout_ms.clone()).borrow_mut() = (to_int64(need(1)));
                 VInt(0)
             }
-        }
+        } }
     },
     "sa_http_client_req_set_max_response_bytes_v2" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(5)
             },
@@ -28867,7 +28867,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     VInt(0)
                 }
             }
-        }
+        } }
     },
     "sa_http_client_req_send_v2" => {
         if (to_int64(need(1)) == 0) {
@@ -28875,7 +28875,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else {
             mem_store(it.clone(), need(1), PrimType::U64, VInt(0));
             let h = (to_int64(need(0)));
-            match hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) {
+            { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) ; match __rs_scr {
                 None => {
                     VInt(5)
                 },
@@ -28903,7 +28903,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         },
                     }
                 }
-            }
+            } }
         }
     },
     "sa_http_client_req_send_async_v2" => {
@@ -28912,7 +28912,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else {
             mem_store(it.clone(), need(1), PrimType::U64, VInt(0));
             let h = (to_int64(need(0)));
-            match hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) {
+            { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_reqs.clone()), &(h)) ; match __rs_scr {
                 None => {
                     VInt(5)
                 },
@@ -28944,7 +28944,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     mem_store(it.clone(), need(1), PrimType::U64, VInt((op)));
                     VInt(0)
                 }
-            }
+            } }
         }
     },
     "sa_http_client_async_poll_v2" => {
@@ -29141,7 +29141,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_http_client_sse_read" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_sse.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_sse.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(1)
             },
@@ -29166,7 +29166,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 }
             }
-        }
+        } }
     },
     "sa_http_client_sse_poll" => {
         let h = (to_int64(need(0)));
@@ -29686,7 +29686,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     // ping -> pong, same payload
     "sa_http_websocket_read_v2" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.clone().borrow().http_ws.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.clone().borrow().http_ws.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(5)
             },
@@ -29820,7 +29820,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 }
             }
-        }
+        } }
     },
     "sa_http_websocket_poll_v2" => {
         if (to_int64(need(3)) == 0) {
@@ -30063,7 +30063,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_http_client_resp_body_reader" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_resps.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_resps.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -30074,11 +30074,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 mem_store(it.clone(), need(1), PrimType::U64, VInt((rh)));
                 VInt(0)
             }
-        }
+        } }
     },
     "sa_http_client_resp_read_chunk" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_readers.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_readers.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -30095,7 +30095,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 mem_store(it.clone(), need(3), PrimType::U64, VInt((n)));
                 VInt(0)
             }
-        }
+        } }
     },
     "sa_http_client_resp_body_ptr" => {
         let h = (to_int64(need(0)));
@@ -30295,7 +30295,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         if (v2 && ((hlen == 0) || (to_int64(need(1)) == 0))) {
             VInt(5)
         } else {
-            match hashtbl_find_opt(&(it.borrow().http_servers.clone()), &(h)) {
+            { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_servers.clone()), &(h)) ; match __rs_scr {
                 None => {
                     if v2 {
                         VInt(5)
@@ -30334,7 +30334,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         },
                     }
                 }
-            }
+            } }
         }
     },
     // http_read_body may over-read pipelined
@@ -30364,7 +30364,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             if v2 {
                 mem_store(it.clone(), out_arg.clone(), PrimType::U64, VInt(0))
             };
-            match hashtbl_find_opt(&(it.borrow().http_servers.clone()), &(h)) {
+            { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_servers.clone()), &(h)) ; match __rs_scr {
                 None => {
                     if v2 {
                         VInt(5)
@@ -30557,7 +30557,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         }
                     }
                 }
-            }
+            } }
         }
     },
     "sa_http_server_req_get_method" => {
@@ -30654,11 +30654,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_http_server_req_free" | "sa_http_server_req_free_v2" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_sreqs.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_sreqs.clone()), &(h)) ; match __rs_scr {
             Some(q) => {
                 hashtbl_remove(&(it.borrow().http_sreqs.clone()), &(h));
                 if (q.borrow().hsq_done.clone() && q.borrow().hsq_keep.clone()) {
-                    match q.borrow().hsq_srv.clone() {
+                    { let __rs_scr = q.borrow().hsq_srv.clone() ; match __rs_scr {
                         Some(srv) => {
                             if (list_length(&(srv.borrow().hs_pool.clone())) < 16) {
                                 srv.borrow_mut().hs_pool = list_append(srv.borrow().hs_pool.clone(), vec![(q.borrow().hsq_fd.clone(), q.borrow().hsq_leftover.clone())])
@@ -30687,7 +30687,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 },
                             }
                         }
-                    };
+                    } };
                     VInt(0)
                 } else {
                     if !(q.borrow().hsq_done.clone()) {
@@ -30712,7 +30712,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     VInt(2)
                 }
             }
-        }
+        } }
     },
     "sa_http_server_resp_stream_new" | "sa_http_server_resp_stream_new_v2" => {
         let h = (to_int64(need(0)));
@@ -30724,7 +30724,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             if v2 {
                 mem_store(it.clone(), need(2), PrimType::U64, VInt(0))
             };
-            match hashtbl_find_opt(&(it.borrow().http_sreqs.clone()), &(h)) {
+            { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_sreqs.clone()), &(h)) ; match __rs_scr {
                 None => {
                     if v2 {
                         VInt(5)
@@ -30739,7 +30739,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     mem_store(it.clone(), need(2), PrimType::U64, VInt((rh)));
                     VInt(0)
                 }
-            }
+            } }
         }
     },
     "sa_http_server_resp_new" | "sa_http_server_resp_new_v2" => {
@@ -30752,7 +30752,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             if v2 {
                 mem_store(it.clone(), need(2), PrimType::U64, VInt(0))
             };
-            match hashtbl_find_opt(&(it.borrow().http_sreqs.clone()), &(h)) {
+            { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_sreqs.clone()), &(h)) ; match __rs_scr {
                 None => {
                     if v2 {
                         VInt(5)
@@ -30767,7 +30767,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     mem_store(it.clone(), need(2), PrimType::U64, VInt((rh)));
                     VInt(0)
                 }
-            }
+            } }
         }
     },
     "sa_http_server_resp_add_header_v2" | "sa_http_server_resp_stream_add_header_v2" => {
@@ -30777,7 +30777,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         if (((nlen == 0) || (to_int64(need(1)) == 0)) || ((vlen > 0) && (to_int64(need(3)) == 0))) {
             VInt(5)
         } else {
-            match hashtbl_find_opt(&(it.borrow().http_sresps.clone()), &(h)) {
+            { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_sresps.clone()), &(h)) ; match __rs_scr {
                 None => {
                     VInt(5)
                 },
@@ -30811,12 +30811,12 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         }
                     }
                 }
-            }
+            } }
         }
     },
     "sa_http_server_resp_send_head_v2" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_sresps.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_sresps.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(5)
             },
@@ -30851,11 +30851,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 }
             }
-        }
+        } }
     },
     "sa_http_server_resp_set_content_type" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_sresps.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_sresps.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -30864,7 +30864,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 r.borrow_mut().hsr_ct = Some(bytes_of_ptr(it.clone(), need(1), clen));
                 VInt(0)
             }
-        }
+        } }
     },
     "sa_http_server_resp_stream_write" | "sa_http_server_resp_stream_write_v2" => {
         let h = (to_int64(need(0)));
@@ -30875,7 +30875,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else if ((v2 && (blen > 0)) && (to_int64(need(1)) == 0)) {
             VInt(5)
         } else {
-            match hashtbl_find_opt(&(it.borrow().http_sresps.clone()), &(h)) {
+            { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_sresps.clone()), &(h)) ; match __rs_scr {
                 None => {
                     if v2 {
                         VInt(5)
@@ -30895,12 +30895,12 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         VInt(0)
                     }
                 }
-            }
+            } }
         }
     },
     "sa_http_server_resp_stream_flush" | "sa_http_server_resp_stream_flush_v2" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_sresps.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_sresps.clone()), &(h)) ; match __rs_scr {
             None => {
                 if util_ends_with(name.clone(), "_v2".to_string()) {
                     VInt(5)
@@ -30951,11 +30951,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 }
             }
-        }
+        } }
     },
     "sa_http_server_resp_stream_end" | "sa_http_server_resp_stream_end_v2" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_sresps.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_sresps.clone()), &(h)) ; match __rs_scr {
             None => {
                 if util_ends_with(name.clone(), "_v2".to_string()) {
                     VInt(5)
@@ -31011,14 +31011,14 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 }
             }
-        }
+        } }
     },
     // stream_abort: already-sent head/partial body, then close
     // without the terminal chunk so downstream sees truncation
     // (bad-upstream differential), never a fake-complete body.
     "sa_http_server_resp_stream_abort" | "sa_http_server_resp_stream_abort_v2" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_sresps.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_sresps.clone()), &(h)) ; match __rs_scr {
             None => {
                 if util_ends_with(name.clone(), "_v2".to_string()) {
                     VInt(5)
@@ -31036,7 +31036,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     VInt(0)
                 }
             }
-        }
+        } }
     },
     "sa_http_server_resp_send" | "sa_http_server_resp_send_v2" => {
         let h = (to_int64(need(0)));
@@ -31121,7 +31121,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_http_server_free" | "sa_http_server_free_v2" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_servers.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_servers.clone()), &(h)) ; match __rs_scr {
             None => {
                 if (name == "sa_http_server_free_v2".to_string()) {
                     VInt(5)
@@ -31164,12 +31164,12 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 }
             }
-        }
+        } }
     },
     "sa_http_server_set_max_body_bytes" => {
         let h = (to_int64(need(0)));
         let maxb = to_int64(need(1));
-        match hashtbl_find_opt(&(it.borrow().http_servers.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_servers.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -31181,11 +31181,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     VInt(0)
                 }
             }
-        }
+        } }
     },
     "sa_http_server_stop_serving" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().http_servers.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_servers.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -31210,7 +31210,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 }
             }
-        }
+        } }
     },
     // synchronous model: single accept loop invoking the handler
     // inline; num_threads is accepted and clamped per spec but does
@@ -31219,7 +31219,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_http_server_serve_threaded" => {
         let h = (to_int64(need(0)));
         let max_requests = to_int64(need(4));
-        match (hashtbl_find_opt(&(it.borrow().http_servers.clone()), &(h)), need(2)) {
+        { let __rs_scr = (hashtbl_find_opt(&(it.borrow().http_servers.clone()), &(h)), need(2)) ; match __rs_scr {
             (Some(srv), VFn(fname)) => {
                 let hs_fd = srv.borrow().hs_fd.clone(); match hs_fd {
                     None => {
@@ -31333,7 +31333,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             _ => {
                 VInt(2)
             }
-        }
+        } }
     },
     "sa_http_server_req_peer_addr_v2" => {
         let h = (to_int64(need(0)));
@@ -31393,7 +31393,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             if ((file_fd < 0) || (file_fd > 2147483647)) {
                 VInt(5)
             } else {
-                match hashtbl_find_opt(&(it.borrow().http_sresps.clone()), &(h)) {
+                { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_sresps.clone()), &(h)) ; match __rs_scr {
                     None => {
                         VInt(5)
                     },
@@ -31451,7 +31451,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             }
                         }
                     }
-                }
+                } }
             }
         }
     },
@@ -31469,7 +31469,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             if v2 {
                 mem_store(it.clone(), need(1), PrimType::U64, VInt(0))
             };
-            match hashtbl_find_opt(&(it.borrow().http_sreqs.clone()), &(h)) {
+            { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_sreqs.clone()), &(h)) ; match __rs_scr {
                 None => {
                     fail
                 },
@@ -31547,7 +31547,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         }
                     }
                 }
-            }
+            } }
         }
     },
     "sa_http_server_websocket_read" | "sa_http_server_websocket_read_v2" => {
@@ -31565,7 +31565,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 mem_store(it.clone(), need(3), PrimType::U64, VInt(0));
                 mem_store(it.clone(), need(4), PrimType::U64, VInt(0))
             };
-            match hashtbl_find_opt(&(it.clone().borrow().http_sws.clone()), &(h)) {
+            { let __rs_scr = hashtbl_find_opt(&(it.clone().borrow().http_sws.clone()), &(h)) ; match __rs_scr {
                 None => {
                     if v2 {
                         VInt(5)
@@ -31765,7 +31765,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         }
                     }
                 }
-            }
+            } }
         }
     },
     "sa_http_server_websocket_write" | "sa_http_server_websocket_write_v2" => {
@@ -31942,7 +31942,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else if ((rlen > 0) && (to_int64(need(2)) == 0)) {
             VInt(5)
         } else {
-            match hashtbl_find_opt(&(it.borrow().http_sws.clone()), &(h)) {
+            { let __rs_scr = hashtbl_find_opt(&(it.borrow().http_sws.clone()), &(h)) ; match __rs_scr {
                 None => {
                     VInt(5)
                 },
@@ -31988,7 +31988,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         }
                     }
                 }
-            }
+            } }
         }
     },
     "sa_http_server_websocket_free" | "sa_http_server_websocket_free_v2" => {
@@ -32186,7 +32186,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_std_multipart_builder_add_field" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().mp_builders.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().mp_builders.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -32202,11 +32202,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     VInt(0)
                 }
             }
-        }
+        } }
     },
     "sa_std_multipart_builder_add_file" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().mp_builders.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().mp_builders.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -32226,7 +32226,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     VInt(0)
                 }
             }
-        }
+        } }
     },
     "sa_std_multipart_builder_boundary" => {
         let h = (to_int64(need(0)));
@@ -32253,7 +32253,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_std_multipart_builder_finish" => {
         let h = (to_int64(need(0)));
         mem_store(it.clone(), need(1), PrimType::U64, VInt(0));
-        match hashtbl_find_opt(&(it.borrow().mp_builders.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().mp_builders.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(2)
             },
@@ -32270,7 +32270,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     VInt(0)
                 }
             }
-        }
+        } }
     },
     "sa_std_multipart_buffer_data" => {
         let h = (to_int64(need(0)));
@@ -32714,26 +32714,26 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_sync_waitgroup_add" => {
         let h = (to_int64(need(0)));
         let delta = (to_int64(need(1)));
-        match hashtbl_find_opt(&(it.borrow().waitgroups.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().waitgroups.clone()), &(h)) ; match __rs_scr {
             Some(r) => {
                 *(r).borrow_mut() = max(0, (deref_clone(&(r)) + delta))
             },
             None => {
                 hashtbl_replace(&(it.borrow().waitgroups.clone()), h, ocaml_ref(max(0, delta.clone())))
             }
-        };
+        } };
         VInt(0)
     },
     "sa_sync_waitgroup_done" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().waitgroups.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().waitgroups.clone()), &(h)) ; match __rs_scr {
             Some(r) => {
                 *(r).borrow_mut() = max(0, (deref_clone(&(r)) - 1))
             },
             None => {
                 ()
             }
-        };
+        } };
         VInt(0)
     },
     "sa_sync_waitgroup_wait" => {
@@ -32767,7 +32767,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_sync_rwlock_rlock" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().rwlocks.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().rwlocks.clone()), &(h)) ; match __rs_scr {
             Some(r) => {
                 if (deref_clone(&(r)) >= 0) {
                     { let __r = r.clone(); *__r.borrow_mut() += 1; }
@@ -32777,11 +32777,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(3)
             }
-        }
+        } }
     },
     "sa_sync_rwlock_runlock" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().rwlocks.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().rwlocks.clone()), &(h)) ; match __rs_scr {
             Some(r) => {
                 if (deref_clone(&(r)) > 0) {
                     { let __r = r.clone(); *__r.borrow_mut() -= 1; }
@@ -32791,11 +32791,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(3)
             }
-        }
+        } }
     },
     "sa_sync_rwlock_lock" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().rwlocks.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().rwlocks.clone()), &(h)) ; match __rs_scr {
             Some(r) => {
                 *(r).borrow_mut() = -1;
                 VInt(0)
@@ -32803,11 +32803,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(3)
             }
-        }
+        } }
     },
     "sa_sync_rwlock_unlock" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().rwlocks.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().rwlocks.clone()), &(h)) ; match __rs_scr {
             Some(r) => {
                 *(r).borrow_mut() = 0;
                 VInt(0)
@@ -32815,7 +32815,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(3)
             }
-        }
+        } }
     },
     "sa_sync_once_new" => {
         let h = deref_clone(&(it.borrow().next_handle.clone()));
@@ -32826,7 +32826,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_sync_once_do" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().onces.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().onces.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(3)
             },
@@ -32846,7 +32846,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     }
                 }
             }
-        }
+        } }
     },
     "sa_sync_destroy" => {
         let h = (to_int64(need(0)));
@@ -33464,7 +33464,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 if (max_events <= 0) {
                     VInt(1)
                 } else {
-                    match hashtbl_find_opt(&(it.borrow().epolls.clone()), &(ep)) {
+                    { let __rs_scr = hashtbl_find_opt(&(it.borrow().epolls.clone()), &(ep)) ; match __rs_scr {
                         None => {
                             VInt(2)
                         },
@@ -33546,7 +33546,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                 _ => panic!("TODO-RS: unreachable PollValue in epoll wait")
                             }
                         }
-                    }
+                    } }
                 }
             }
         }
@@ -34334,7 +34334,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_regex_match" => {
         let rh = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().regexes.clone()), &(rh)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().regexes.clone()), &(rh)) ; match __rs_scr {
             None => {
                 VInt(0)
             },
@@ -34370,7 +34370,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     },
                 }
             }
-        }
+        } }
     },
     "sa_regex_group_ptr" => {
         let mh = (to_int64(need(0)));
@@ -34472,7 +34472,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_regex_match_all" => {
         let rh = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().regexes.clone()), &(rh)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().regexes.clone()), &(rh)) ; match __rs_scr {
             None => {
                 VInt(0)
             },
@@ -34501,7 +34501,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     },
                 }
             }
-        }
+        } }
     },
     "sa_regex_match_list_count" => {
         let lh = (to_int64(need(0)));
@@ -34517,7 +34517,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_regex_match_list_at" => {
         let lh = (to_int64(need(0)));
         let idx = (to_int64(need(1)));
-        match hashtbl_find_opt(&(it.borrow().regex_lists.clone()), &(lh)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().regex_lists.clone()), &(lh)) ; match __rs_scr {
             None => {
                 VInt(0)
             },
@@ -34531,7 +34531,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     VInt((h))
                 }
             }
-        }
+        } }
     },
     "sa_regex_match_list_free" => {
         let h = (to_int64(need(0)));
@@ -34544,7 +34544,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_regex_replace" | "sa_regex_replace_all" => {
         let rh = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().regexes.clone()), &(rh)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().regexes.clone()), &(rh)) ; match __rs_scr {
             None => {
                 VInt(0)
             },
@@ -34576,7 +34576,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     },
                 }
             }
-        }
+        } }
     },
     "sa_regex_buffer_data" => {
         let bh = (to_int64(need(0)));
@@ -34611,7 +34611,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_regex_split" => {
         let rh = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().regexes.clone()), &(rh)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().regexes.clone()), &(rh)) ; match __rs_scr {
             None => {
                 VInt(0)
             },
@@ -34640,7 +34640,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     },
                 }
             }
-        }
+        } }
     },
     "sa_regex_split_count" => {
         let lh = (to_int64(need(0)));
@@ -34729,7 +34729,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_std_tls_client_config_set_server_name" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().tls_cfgs.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().tls_cfgs.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(-22)
             },
@@ -34754,11 +34754,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     },
                 }
             }
-        }
+        } }
     },
     "sa_std_tls_client_config_add_ca_file" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().tls_cfgs.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().tls_cfgs.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(-22)
             },
@@ -34785,11 +34785,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     },
                 }
             }
-        }
+        } }
     },
     "sa_std_tls_client_config_add_ca_memory" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().tls_cfgs.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().tls_cfgs.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(-22)
             },
@@ -34816,11 +34816,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     },
                 }
             }
-        }
+        } }
     },
     "sa_std_tls_client_config_set_insecure_no_verification" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().tls_cfgs.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().tls_cfgs.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(-22)
             },
@@ -34828,11 +34828,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 cfg.borrow_mut().tc_insecure = (to_int64(need(1)) != 0);
                 VInt(0)
             }
-        }
+        } }
     },
     "sa_std_tls_client_config_set_verify_self_signed" => {
         let h = (to_int64(need(0)));
-        match hashtbl_find_opt(&(it.borrow().tls_cfgs.clone()), &(h)) {
+        { let __rs_scr = hashtbl_find_opt(&(it.borrow().tls_cfgs.clone()), &(h)) ; match __rs_scr {
             None => {
                 VInt(-22)
             },
@@ -34840,7 +34840,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 cfg.borrow_mut().tc_verify_ss = (to_int64(need(1)) != 0);
                 VInt(0)
             }
-        }
+        } }
     },
     "sa_std_tls_client_supported" => {
         if (to_int64(need(0)) == 0) {

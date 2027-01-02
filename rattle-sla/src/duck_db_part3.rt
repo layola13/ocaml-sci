@@ -936,7 +936,7 @@ pub fn apply_single_op(db: Db, payload: String) -> i64  {
                                                 panic!("Corrupt: {}", "too many rows".to_string())
                                             };
                                         };
-                                        match (t.clone()).borrow().snap.clone()  {
+                                        { let __rs_scr = (t.clone()).borrow().snap.clone()  ; match __rs_scr {
                                             Some(_) =>  {
                                                 {
                                                     let __v = cons(row.clone(), (t.clone()).borrow().ov_inserted.clone());
@@ -956,7 +956,7 @@ pub fn apply_single_op(db: Db, payload: String) -> i64  {
                                                     }
                                                 }
                                             },
-                                        };
+                                        } };
                                         {
                                             let __v = (((t.clone()).borrow().row_count.clone()) + (1));
                                             (t.clone()).borrow_mut().row_count = __v;
@@ -1519,7 +1519,7 @@ pub fn parse_segment(payload: String, n_cols: i64, expected_rows: i64) -> (Vec<V
 }
 // ---- OCaml line 6580 ----
 pub fn materialize_impl(t: Table) -> Result<(), String>  {
-    match (t.clone()).borrow().snap.clone()  {
+    { let __rs_scr = (t.clone()).borrow().snap.clone()  ; match __rs_scr {
         None =>  {
             Ok(())
         },
@@ -1538,7 +1538,7 @@ pub fn materialize_impl(t: Table) -> Result<(), String>  {
                                     {
                                         array_iteri(|i, seg|  {
                                             {
-                                                let (rows, spans) = (match ((st.clone()).borrow().st_cache.clone())[(i.clone()) as usize].clone()  {
+                                                let (rows, spans) = ({ let __rs_scr = ((st.clone()).borrow().st_cache.clone())[(i.clone()) as usize].clone()  ; match __rs_scr {
                                                     Some(cached) =>  {
                                                         cached.clone()
                                                     },
@@ -1559,7 +1559,7 @@ pub fn materialize_impl(t: Table) -> Result<(), String>  {
                                                             }
                                                         }
                                                     },
-                                                })
+                                                } })
                                                 .clone();
                                                 {
                                                     let folded = list_filter_map(|__p0|  {
@@ -1645,7 +1645,7 @@ pub fn materialize_impl(t: Table) -> Result<(), String>  {
             }
             /* Q1@6584 */
         },
-    }
+    } }
 }
 //  phase 27: fold the overlay by row offset
 // ---- OCaml line 6634 ----
@@ -2101,7 +2101,7 @@ pub fn find_index(db: Db, table: String, column: String) -> Option<KeyIndex>  {
 }
 // ---- OCaml line 6832 ----
 pub fn base_fd(db: Db, path: String) -> Fd  {
-    match (db.clone()).borrow().snap_fd.clone()  {
+    { let __rs_scr = (db.clone()).borrow().snap_fd.clone()  ; match __rs_scr {
         Some((p, fd)) if ((p.clone()) == (path.clone())) =>  {
             fd.clone()
         },
@@ -2117,7 +2117,7 @@ pub fn base_fd(db: Db, path: String) -> Fd  {
                 }
             }
         },
-    }
+    } }
 }
 //  Phase 31 reused cold-read buffer.  [ensure_read_buf]
 //    grows geometrically up to the caller's need (callers cap
@@ -2418,7 +2418,7 @@ pub fn parse_sorted_header(data: String, ki: KeyIndex, total_len: i64) -> (Sorte
 //    (the full-parse path raises the honest error).
 // ---- OCaml line 6985 ----
 pub fn sorted_descriptor(db: Db, ki: KeyIndex, path: String, offset: i64, len: i64) -> Option<SortedIndex>  {
-    match (ki.clone()).borrow().ki_sorted.clone()  {
+    { let __rs_scr = (ki.clone()).borrow().ki_sorted.clone()  ; match __rs_scr {
         Some(si) =>  {
             Some(si.clone())
         },
@@ -2500,7 +2500,7 @@ pub fn sorted_descriptor(db: Db, ki: KeyIndex, path: String, offset: i64, len: i
                 }
             }
         },
-    }
+    } }
 }
 //  measure header+directory, then read exactly that
 //  Verify a block view in full before it is searched
@@ -4525,7 +4525,7 @@ pub fn probe_block_gen(want_meta: bool, si: SortedIndex, blk: SortedBlock, key: 
                                 };
                                 {
                                     let packed_offsets = if (si.clone()).borrow().si_packed.clone()  {
-                                        match (view.clone()).borrow().bv_offsets.clone()  {
+                                        { let __rs_scr = (view.clone()).borrow().bv_offsets.clone()  ; match __rs_scr {
                                             Some(offsets) =>  {
                                                 offsets.clone()
                                             },
@@ -4572,7 +4572,7 @@ pub fn probe_block_gen(want_meta: bool, si: SortedIndex, blk: SortedBlock, key: 
                                                     }
                                                 }
                                             },
-                                        }
+                                        } }
                                     }
                                     else  {
                                         Vec::new()
@@ -4714,7 +4714,7 @@ pub fn sorted_probe(want_meta: bool, db: Db, path: String, frame_offset: i64, si
 //    the persisted segment.
 // ---- OCaml line 8169 ----
 pub fn index_cache(db: Db, ki: KeyIndex, t: Table, col: i64) -> Result<Hashtbl<Value, IndexEntry>, String>  {
-    match (ki.clone()).borrow().ki_cache.clone()  {
+    { let __rs_scr = (ki.clone()).borrow().ki_cache.clone()  ; match __rs_scr {
         Some(cache) =>  {
             Ok(cache.clone())
         },
@@ -4760,7 +4760,7 @@ pub fn index_cache(db: Db, ki: KeyIndex, t: Table, col: i64) -> Result<Hashtbl<V
                                         }
                                     };
                                 };
-                                match ((ki.clone()).borrow().ki_snap.clone(), (db.clone()).borrow().base_path.clone())  {
+                                { let __rs_scr = ((ki.clone()).borrow().ki_snap.clone(), (db.clone()).borrow().base_path.clone())  ; match __rs_scr {
                                     (Some((offset, len)), Some(path)) if (!((t.clone()).borrow().snap_stale.clone())) =>  {
                                         {
                                             let fd = base_fd(db.clone(), path.clone());
@@ -5229,7 +5229,7 @@ pub fn index_cache(db: Db, ki: KeyIndex, t: Table, col: i64) -> Result<Hashtbl<V
                                         }
                                     },
                                     _ =>  {
-                                        match (t.clone()).borrow().snap.clone()  {
+                                        { let __rs_scr = (t.clone()).borrow().snap.clone()  ; match __rs_scr {
                                             Some(st) =>  {
                                                 {
                                                     let fd = base_fd(db.clone(), (st.clone()).borrow().st_path.clone());
@@ -5345,9 +5345,9 @@ pub fn index_cache(db: Db, ki: KeyIndex, t: Table, col: i64) -> Result<Hashtbl<V
                                                 },
                                                 &(list_rev(&((t.clone()).borrow().rows.clone()))))
                                             },
-                                        }
+                                        } }
                                     },
-                                };
+                                } };
                                 if ((t.clone()).borrow().snap.clone()).is_some()  {
                                     let _ =  {
                                         list_iter(|row|  {
@@ -5386,7 +5386,7 @@ pub fn index_cache(db: Db, ki: KeyIndex, t: Table, col: i64) -> Result<Hashtbl<V
             }
             /* Q1@8173 */
         },
-    }
+    } }
 }
 //  multiple bindings per key, newest first;
 //            [lookup_by] reverses find_all to insertion order

@@ -1183,12 +1183,12 @@ pub fn derive_instantiation(ctx: &mut Ctx, span: Span, name: String, mangled: St
                 ctx.methods.insert((mangled.clone(), m.fname.clone()), (full, has_self));
             }, methods.clone());
             if concrete && methods != vec![] {
-                *ctx.inst_impls.borrow_mut() = cons(ImplDecl {
+                { let __rs_v = cons(ImplDecl {
                     itype: mangled.clone(),
                     itype_args: vec![],
                     imethods: methods,
                     ispan: span,
-                }, ctx.inst_impls.borrow().clone());
+                }, ctx.inst_impls.borrow().clone()); *ctx.inst_impls.borrow_mut() = __rs_v; };
             }
         }
     }
@@ -1225,13 +1225,13 @@ pub fn derive_enum_instantiation(ctx: &mut Ctx, span: Span, name: String, mangle
                 ctx.methods.insert((mangled.clone(), m.fname.clone()), (full, has_self));
             }, methods.clone());
             if concrete && methods != vec![] {
-                *ctx.inst_impls.borrow_mut() = cons(ImplDecl {
+                { let __rs_v = cons(ImplDecl {
                     itype: mangled,
                     itype_args: vec![],
                     imethods: methods,
                     ispan: span,
                 }, ctx.inst_impls.borrow().clone())
-            }
+            ; *ctx.inst_impls.borrow_mut() = __rs_v; }}
         }
     }
 }
@@ -1655,11 +1655,11 @@ pub fn gen_impl_instantiation(ctx: &mut Ctx, span: Span, name: String, mangled: 
                     let mut matches = RefCell::new(true);
                     list_iter2(|targ, arg| {
                         match targ {
-                            Ty_var(n) => match list_assoc_opt(n.clone(), subst.borrow().clone()) {
+                            Ty_var(n) => { let __rs_scr = list_assoc_opt(n.clone(), subst.borrow().clone()) ; match __rs_scr {
                                 Some(prev) if prev != arg.clone() => *matches.borrow_mut() = false,
                                 Some(_) => (),
-                                None => *subst.borrow_mut() = cons((n, arg.clone()), subst.borrow().clone()),
-                            },
+                                None => { let __rs_v = cons((n, arg.clone()), subst.borrow().clone()); *subst.borrow_mut() = __rs_v; },
+                            } },
                             _ => if resolve_ty(ctx, &[], span, targ) != arg {
                                 *matches.borrow_mut() = false
                             },
@@ -1695,7 +1695,7 @@ pub fn gen_impl_instantiation(ctx: &mut Ctx, span: Span, name: String, mangled: 
                             }
                         }, im.imethods.clone());
                         if concrete && im.imethods != vec![] {
-                            *ctx.pending_gen_impls.borrow_mut() = cons((mangled.clone(), self_ty.clone(), subst.borrow().clone(), im.clone()), ctx.pending_gen_impls.borrow().clone());
+                            { let __rs_v = cons((mangled.clone(), self_ty.clone(), subst.borrow().clone(), im.clone()), ctx.pending_gen_impls.borrow().clone()); *ctx.pending_gen_impls.borrow_mut() = __rs_v; };
                         }
                     }
                 }
@@ -2007,14 +2007,14 @@ pub fn int_lit_fits_i32(lexeme: String) -> bool {
                     -1
                 };
                 if d >= 0 {
-                    *acc.borrow_mut() = ((acc.borrow().clone() * 16) + d)
-                }
+                    { let __rs_v = ((acc.borrow().clone() * 16) + d)
+                ; *acc.borrow_mut() = __rs_v; }}
             }, &string_sub(&clean, 2, clean.len() as i64 - 2))
         } else {
             string_iter(|c| {
                 if c >= '0' && c <= '9' {
-                    *acc.borrow_mut() = ((acc.borrow().clone() * 10) + (c as i64) - ('0' as i64))
-                }
+                    { let __rs_v = ((acc.borrow().clone() * 10) + (c as i64) - ('0' as i64))
+                ; *acc.borrow_mut() = __rs_v; }}
             }, &clean)
         };
         acc.borrow().clone()
@@ -2129,13 +2129,13 @@ pub fn bt_candidate(ctx: &mut Ctx, span: Span, recv_ty: Ty, mname: String, trait
 
 pub fn soft_unify(subst_ref: &RefCell<Vec<(String, Ty)>>, pat: Ty, aty: Ty) -> bool {
     match pat {
-        Ty_var(n) => match list_assoc_opt(n.clone(), subst_ref.borrow().clone()) {
+        Ty_var(n) => { let __rs_scr = list_assoc_opt(n.clone(), subst_ref.borrow().clone()) ; match __rs_scr {
             Some(bound) => bound == aty,
             None => {
-                *subst_ref.borrow_mut() = cons((n, aty), subst_ref.borrow().clone());
+                { let __rs_v = cons((n, aty), subst_ref.borrow().clone()); *subst_ref.borrow_mut() = __rs_v; };
                 true
             }
-        },
+        } },
         Vec_ty(p) => match aty {
             Vec_ty(at) => soft_unify(subst_ref, *p, *at),
             _ => false,
@@ -3967,7 +3967,7 @@ pub fn infer_generic_targs(expected: Option<Option<Ty>>, ctx: &mut Ctx, subst: &
                 };
                 unify(ctx, e.espan, name.clone(), &subst_ref, p.pty.clone(), aty, a.clone())
             }
-            None => *deferred.borrow_mut() = cons((p, a), deferred.borrow().clone()),
+            None => { let __rs_v = cons((p, a), deferred.borrow().clone()); *deferred.borrow_mut() = __rs_v; },
         }
     }, template.params.clone(), args.clone());
     list_iter(|(p, a)| {
@@ -4074,10 +4074,10 @@ pub fn instantiate_inferred(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e:
 
 pub fn unify(ctx: &mut Ctx, span: Span, fname: String, subst_ref: &RefCell<Vec<(String, Ty)>>, pat: Ty, aty: Ty, a: Expr) -> () {
     match pat.clone() {
-        Ty_var(n) => match list_assoc_opt(n.clone(), subst_ref.borrow().clone()) {
+        Ty_var(n) => { let __rs_scr = list_assoc_opt(n.clone(), subst_ref.borrow().clone()) ; match __rs_scr {
             Some(bound) => check_compat(ctx, span, fname.clone(), bound, aty.clone(), a.clone()),
-            None => *subst_ref.borrow_mut() = cons((n, aty), subst_ref.borrow().clone()),
-        },
+            None => { let __rs_v = cons((n, aty), subst_ref.borrow().clone()); *subst_ref.borrow_mut() = __rs_v; },
+        } },
         Generic_ty(name, pargs) => {
             let mut inst = match aty.clone() {
                 Struct_ty(m) | Enum_ty(m) => ctx.inst_info.get(&m).cloned(),
@@ -4812,7 +4812,7 @@ pub fn instantiate_gmethod(expected: Option<Ty>, ctx: &mut Ctx, subst: &[(String
                 list_iter2(|p: Param, a| {
                     match infer_ty(ctx, subst, env, a.clone()) {
                         Some(aty) => unify(ctx, e.espan, mname.clone(), &subst_ref, p.pty.clone(), aty, a.clone()),
-                        None => *deferred.borrow_mut() = cons((p, a), deferred.borrow().clone()),
+                        None => { let __rs_v = cons((p, a), deferred.borrow().clone()); *deferred.borrow_mut() = __rs_v; },
                     }
                 }, template.params.clone(), unify_args.clone());
                 list_iter(|(p, a)| {
@@ -5188,7 +5188,7 @@ pub fn binder_use_tys(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, binder: 
     let mut aliases = RefCell::new(vec![binder.clone()]);
     fn record(found: &RefCell<Vec<Ty>>, ty: Ty) {
         if !ty_mentions_ty_var(ty.clone()) && !(found.borrow().clone()).contains(&ty) {
-            *found.borrow_mut() = cons(ty, found.borrow().clone());
+            { let __rs_v = cons(ty, found.borrow().clone()); *found.borrow_mut() = __rs_v; };
         }
     }
     fn param_ty(p: Param) -> Option<Ty> {
@@ -5272,7 +5272,7 @@ pub fn binder_use_tys(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, binder: 
                         Some(ty) => record(found, Ref_ty(Box::new(ty))),
                         None => (),
                     },
-                    (None, Ident(n)) if (aliases.borrow().clone()).contains(&n) => *aliases.borrow_mut() = cons(name.clone(), aliases.borrow().clone()),
+                    (None, Ident(n)) if (aliases.borrow().clone()).contains(&n) => { let __rs_v = cons(name.clone(), aliases.borrow().clone()); *aliases.borrow_mut() = __rs_v; },
                     _ => (),
                 };
                 scan_expr(ctx, subst, env, &*binder, &*aliases, &*found, *v);
@@ -5731,7 +5731,7 @@ pub fn vec_spec_clone(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, f: FuncD
                         let t = match *inner { Prim(t) => t, _ => sa_types::PrimType::U8 };
                         match infer_ty(ctx, subst, env, a.clone()) {
                             Some(aty) if vec_spec_arg_matches(aty.clone(), t) => {
-                                *mask.borrow_mut() = cons(i, mask.borrow().clone());
+                                { let __rs_v = cons(i, mask.borrow().clone()); *mask.borrow_mut() = __rs_v; };
                                 Param { pty: Vec_ty(Box::new(Prim(t))), pref: true, ..(p).clone() }
                             }
                             _ => p.clone(),
@@ -9125,7 +9125,7 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
         let mut found = RefCell::new(vec![]);
         fn record(ctx: &mut Ctx, found: &RefCell<Vec<(String, Ty)>>, name: String, payload: Ty) {
             if !list_mem_assoc(name.clone(), found.borrow().clone()) {
-                *found.borrow_mut() = cons((name.clone(), Enum_ty(register_opt(ctx, payload))), found.borrow().clone());
+                { let __rs_v = cons((name.clone(), Enum_ty(register_opt(ctx, payload))), found.borrow().clone()); *found.borrow_mut() = __rs_v; };
             }
         }
         let mut scan_env = RefCell::new(env.clone());
@@ -9167,7 +9167,7 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                             }),
                     };
                     match ty {
-                        Some(t) => *scan_env.borrow_mut() = cons((name.clone(), t), scan_env.borrow().clone()),
+                        Some(t) => { let __rs_v = cons((name.clone(), t), scan_env.borrow().clone()); *scan_env.borrow_mut() = __rs_v; },
                         None => (),
                     }
                 }
@@ -9221,8 +9221,8 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
             }
         }
         scan_block(ctx, subst, &scan_env, &found, b.clone());
-        *ctx.none_anns.borrow_mut() = list_append(found.borrow().clone(), saved_none_anns.clone())
-    };
+        { let __rs_v = list_append(found.borrow().clone(), saved_none_anns.clone())
+    ; *ctx.none_anns.borrow_mut() = __rs_v; }};
     /* slabob r8a: [let mut out = room(n)] -- a generic call
     whose type parameter only appears in the return type
     gets its annotation from later uses in this block:
@@ -9278,7 +9278,7 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                 Vec_ty(_) => false,
                 _ => true,
             })) && (gen_lets.contains(&name) || list_exists(|g| name.len() as i64 > g.len() as i64 && string_sub(&name, 0, g.len() as i64) == g.clone(), gen_lets.clone())) && !list_mem_assoc(name.clone(), found.borrow().clone()) {
-                *found.borrow_mut() = cons((name.clone(), ty.clone()), found.borrow().clone());
+                { let __rs_v = cons((name.clone(), ty.clone()), found.borrow().clone()); *found.borrow_mut() = __rs_v; };
             }
         }
         /* slabob r9h: a slice parameter is a borrow coercion
@@ -9299,7 +9299,7 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                     reads as an array element). */
                     let mut ty = pp.pty.clone();
                     if gen_lets.contains(&name) || list_exists(|g| name.len() as i64 > g.len() as i64 && string_sub(&name, 0, g.len() as i64) == g.clone(), gen_lets.clone()) {
-                        *found.borrow_mut() = cons((name.clone(), ty.clone()), list_remove_assoc(name.clone(), found.borrow().clone()));
+                        { let __rs_v = cons((name.clone(), ty.clone()), list_remove_assoc(name.clone(), found.borrow().clone())); *found.borrow_mut() = __rs_v; };
                     }
                 }
             }
@@ -9339,7 +9339,7 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                             Vec_ty(_) => false,
                             _ => true,
                         })) {
-                            *found.borrow_mut() = cons((name.clone(), ty.clone()), list_remove_assoc(name.clone(), found.borrow().clone()));
+                            { let __rs_v = cons((name.clone(), ty.clone()), list_remove_assoc(name.clone(), found.borrow().clone())); *found.borrow_mut() = __rs_v; };
                         }
                     }
                     Some(ty) => record(gen_lets, found, match tail_e.edesc.clone() { Ident(n) => n, _ => "".to_string() }, ty.clone()),
@@ -9356,16 +9356,16 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                         Index(ix, iy) => (match ix.edesc.clone() { Ident(t) => t, _ => "".to_string() }, match iy.edesc.clone() { Int_lit(l, _) => l, _ => "".to_string() }),
                         _ => ("".to_string(), "".to_string()),
                     };
-                    *links.borrow_mut() = cons((name.clone(), tmp, lex), links.borrow().clone());
+                    { let __rs_v = cons((name.clone(), tmp, lex), links.borrow().clone()); *links.borrow_mut() = __rs_v; };
                 }
                 Let(name, ann, v) | Let_const(name, ann, v) => {
                     match v.edesc.clone() {
                         Method_call(recv, mname, ma) if ma.len() == 0 && ann.clone() == None && try_into_is_name(mname.clone()) && gen_lets.contains(&name) => if !list_mem_assoc(name.clone(), try_into_lets.borrow().clone()) {
-                            *try_into_lets.borrow_mut() = cons((name.clone(), *recv), try_into_lets.borrow().clone())
-                        },
+                            { let __rs_v = cons((name.clone(), *recv), try_into_lets.borrow().clone())
+                        ; *try_into_lets.borrow_mut() = __rs_v; }},
                         _ if ann.clone() == None && expr_has_unbound_chunk((*v).clone()) && gen_lets.contains(&name) => if !(chunk_lets.borrow().clone()).contains(&name) {
-                            *chunk_lets.borrow_mut() = cons(name.clone(), chunk_lets.borrow().clone())
-                        },
+                            { let __rs_v = cons(name.clone(), chunk_lets.borrow().clone())
+                        ; *chunk_lets.borrow_mut() = __rs_v; }},
                         Ident(other) if ann.clone() != None => match ann.clone() {
                             Some(t) => match /* try/with (sla_mono.ml:11191) */ try_catch(|| {
                                     Some(resolve_ty(ctx, subst, s.sspan, t.clone()))
@@ -9393,7 +9393,7 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                             }),
                     };
                     match ty {
-                        Some(t) => *scan_env.borrow_mut() = cons((name.clone(), t), scan_env.borrow().clone()),
+                        Some(t) => { let __rs_v = cons((name.clone(), t), scan_env.borrow().clone()); *scan_env.borrow_mut() = __rs_v; },
                         None => (),
                     }
                 }
@@ -9412,10 +9412,10 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                     scan_expr(ctx, subst, expected, outer, gen_lets, scan_env, found, links, assign_tys, try_into_lets, chunk_lets, (*recv).clone());
                     let mut saved = scan_env.borrow().clone();
                     match safe_infer(ctx, subst, scan_env, (*recv).clone()) {
-                        Some(Iter_ty(elem)) => *scan_env.borrow_mut() = cons((name.clone(), *elem), scan_env.borrow().clone()),
-                        Some(Vec_ty(elem)) => *scan_env.borrow_mut() = cons((name.clone(), Ref_ty(elem.clone())), scan_env.borrow().clone()),
-                        Some(Ref_ty(inner)) | Some(Mut_ref_ty(inner)) if matches!(*inner, Vec_ty(_)) => *scan_env.borrow_mut() = cons((name.clone(), Ref_ty(match *inner { Vec_ty(elem) => elem, _ => Box::new(Prim(sa_types::PrimType::Void)) })), scan_env.borrow().clone()),
-                        Some(Slice_ty(elem)) => *scan_env.borrow_mut() = cons((name.clone(), Ref_ty(elem.clone())), scan_env.borrow().clone()),
+                        Some(Iter_ty(elem)) => { let __rs_v = cons((name.clone(), *elem), scan_env.borrow().clone()); *scan_env.borrow_mut() = __rs_v; },
+                        Some(Vec_ty(elem)) => { let __rs_v = cons((name.clone(), Ref_ty(elem.clone())), scan_env.borrow().clone()); *scan_env.borrow_mut() = __rs_v; },
+                        Some(Ref_ty(inner)) | Some(Mut_ref_ty(inner)) if matches!(*inner, Vec_ty(_)) => { let __rs_v = cons((name.clone(), Ref_ty(match *inner { Vec_ty(elem) => elem, _ => Box::new(Prim(sa_types::PrimType::Void)) })), scan_env.borrow().clone()); *scan_env.borrow_mut() = __rs_v; },
+                        Some(Slice_ty(elem)) => { let __rs_v = cons((name.clone(), Ref_ty(elem.clone())), scan_env.borrow().clone()); *scan_env.borrow_mut() = __rs_v; },
                         _ => (),
                     };
                     scan_block(ctx, subst, expected, outer, gen_lets, scan_env, found, links, assign_tys, try_into_lets, chunk_lets, blk);
@@ -9448,8 +9448,8 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                         Some(ty) => {
                             record(gen_lets, found, name.clone(), ty.clone());
                             if !list_mem_assoc(name.clone(), assign_tys.borrow().clone()) {
-                                *assign_tys.borrow_mut() = cons((name.clone(), ty.clone()), assign_tys.borrow().clone())
-                            }
+                                { let __rs_v = cons((name.clone(), ty.clone()), assign_tys.borrow().clone())
+                            ; *assign_tys.borrow_mut() = __rs_v; }}
                         }
                         None => (),
                     };
@@ -9646,7 +9646,7 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
         scan_block(ctx, subst, &expected, &b, &gen_lets, &scan_env, &found, &links, &assign_tys, &try_into_lets, &chunk_lets, b.clone());
         /* second pass: inner room/Vec lets resolved in pass 1
         seed the scan env so outer puts infer */
-        *scan_env.borrow_mut() = list_append(found.borrow().clone(), env.clone());
+        { let __rs_v = list_append(found.borrow().clone(), env.clone()); *scan_env.borrow_mut() = __rs_v; };
         scan_block(ctx, subst, &expected, &b, &gen_lets, &scan_env, &found, &links, &assign_tys, &try_into_lets, &chunk_lets, b.clone());
         list_iter(|(name, tmp, lex)| {
             match list_assoc_opt(name.clone(), assign_tys.borrow().clone()) {
@@ -9654,8 +9654,8 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                 None => (),
             }
         }, links.borrow().clone());
-        *ctx.gen_anns.borrow_mut() = list_append(found.borrow().clone(), saved_gen_anns.clone())
-    };
+        { let __rs_v = list_append(found.borrow().clone(), saved_gen_anns.clone())
+    ; *ctx.gen_anns.borrow_mut() = __rs_v; }};
     let (stmts_, env_) = list_fold_left(|(acc, env), s| {
         let (s_, env_) = rewrite_stmt(ctx, subst, &env, s);
         (cons(s_, acc), env_)
@@ -9931,19 +9931,19 @@ pub fn rewrite_stmt(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, s: Stmt) -
                     }, (*value).clone()),
                 },
             };
-            match (dyn_resolved.borrow().clone(), closure_lit.clone()) {
+            { let __rs_scr = (dyn_resolved.borrow().clone(), closure_lit.clone()) ; match __rs_scr {
                 (Some(sig_), _) => {
-                    *ctx.dyn_subst.borrow_mut() = cons((name.clone(), sig_.clone()), ctx.dyn_subst.borrow().clone());
-                    *ctx.closure_env.borrow_mut() = cons((name.clone(), None), ctx.closure_env.borrow().clone())
-                }
-                (None, Some((params, body))) => *ctx.closure_env.borrow_mut() = cons((name.clone(), Some(ClosureBinding {
+                    { let __rs_v = cons((name.clone(), sig_.clone()), ctx.dyn_subst.borrow().clone()); *ctx.dyn_subst.borrow_mut() = __rs_v; };
+                    { let __rs_v = cons((name.clone(), None), ctx.closure_env.borrow().clone())
+                ; *ctx.closure_env.borrow_mut() = __rs_v; }}
+                (None, Some((params, body))) => { let __rs_v = cons((name.clone(), Some(ClosureBinding {
                     cb_params: params.clone(),
                     cb_body: body.clone(),
                     cb_env: env.clone(),
                     cb_scope: ctx.closure_env.borrow().clone(),
-                })), ctx.closure_env.borrow().clone()),
-                (None, None) => *ctx.closure_env.borrow_mut() = cons((name.clone(), None), ctx.closure_env.borrow().clone()),
-            };
+                })), ctx.closure_env.borrow().clone()); *ctx.closure_env.borrow_mut() = __rs_v; },
+                (None, None) => { let __rs_v = cons((name.clone(), None), ctx.closure_env.borrow().clone()); *ctx.closure_env.borrow_mut() = __rs_v; },
+            } };
             let mut ty = match dyn_resolved.borrow().clone() {
                 Some((ps, r)) if dyn_boxed.borrow().clone() => Box_ty(Box::new(Closure_ty(ps.clone(), Box::new(r.clone())))),
                 Some((ps, r)) => Closure_ty(ps.clone(), Box::new(r.clone())),
@@ -9968,7 +9968,7 @@ pub fn rewrite_stmt(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, s: Stmt) -
             };
             /* The initializer still sees the old parameter; the new
             binding shadows its borrow metadata only afterwards. */
-            *ctx.borrow_params.borrow_mut() = list_remove_assoc(name.clone(), ctx.borrow_params.borrow().clone());
+            { let __rs_v = list_remove_assoc(name.clone(), ctx.borrow_params.borrow().clone()); *ctx.borrow_params.borrow_mut() = __rs_v; };
             (mk(s.sspan, if is_const {
                 Let_const(name.clone(), ann_.clone(), Box::new(value_.clone()))
             } else {
@@ -10143,7 +10143,7 @@ pub fn rewrite_stmt(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, s: Stmt) -
         Continue => (s.clone(), env.clone()),
         Handle_fails(_) => (s.clone(), env.clone()),
         Using_stmt(prefix) => {
-            *ctx.using_scopes.borrow_mut() = cons(prefix.clone(), ctx.using_scopes.borrow().clone());
+            { let __rs_v = cons(prefix.clone(), ctx.using_scopes.borrow().clone()); *ctx.using_scopes.borrow_mut() = __rs_v; };
             (s.clone(), env.clone())
         }
         Select_stmt(_) => sla_error::error(s.sspan, "select survived the async transform (internal error)".to_string()),
@@ -10179,7 +10179,7 @@ pub fn outline_chain_arms(ctx: &mut Ctx, subst: &[(String, Ty)], f: FuncDecl, re
         let mut bad = RefCell::new(false);
         fn note(free: &RefCell<Vec<String>>, bound: &Vec<String>, name: String) {
             if !bound.contains(&name) && !(free.borrow().clone()).contains(&name) {
-                *free.borrow_mut() = cons(name.clone(), free.borrow().clone());
+                { let __rs_v = cons(name.clone(), free.borrow().clone()); *free.borrow_mut() = __rs_v; };
             }
         }
         fn walk_block(nodes: &RefCell<i64>, free: &RefCell<Vec<String>>, bad: &RefCell<bool>, depth: i64, bound: Vec<String>, b: Block) {
@@ -10974,11 +10974,11 @@ pub fn make_ctx(prog: Program, validate: bool) -> Ctx {
                 let mut ret_ty = resolve_ty(&mut ctx, &vec![], f.fspan, f.ret_ty.clone());
                 let mut resolved = FuncDecl { params: params.clone(), ret_ty: ret_ty.clone(), ..(f).clone() };
                 match concrete_group_tbl.get(&f.fname).cloned() {
-                    Some(cell) => *cell.borrow_mut() = cons(resolved.clone(), cell.borrow().clone()),
+                    Some(cell) => { let __rs_v = cons(resolved.clone(), cell.borrow().clone()); *cell.borrow_mut() = __rs_v; },
                     None => {
                         ignore(concrete_group_tbl.insert(f.fname.clone(), RefCell::new(vec![resolved.clone()])));
-                        *concrete_group_order.borrow_mut() = cons(f.fname.clone(), concrete_group_order.borrow().clone())
-                    }
+                        { let __rs_v = cons(f.fname.clone(), concrete_group_order.borrow().clone())
+                    ; *concrete_group_order.borrow_mut() = __rs_v; }}
                 }
             }
             _ => (),
@@ -10994,10 +10994,10 @@ pub fn make_ctx(prog: Program, validate: bool) -> Ctx {
         let mut classes: RefCell<Vec<(String, RefCell<Vec<FuncDecl>>)>> = RefCell::new(vec![]);
         for f in members.clone() {
             let mut key = ov_member_key(name.clone(), f.params.clone(), f.is_variadic);
-            match list_assoc_opt(key.clone(), classes.borrow().clone()) {
-                Some(c) => *c.borrow_mut() = cons(f.clone(), c.borrow().clone()),
-                None => *classes.borrow_mut() = cons((key.clone(), RefCell::new(vec![f.clone()])), classes.borrow().clone()),
-            }
+            { let __rs_scr = list_assoc_opt(key.clone(), classes.borrow().clone()) ; match __rs_scr {
+                Some(c) => { let __rs_v = cons(f.clone(), c.borrow().clone()); *c.borrow_mut() = __rs_v; },
+                None => { let __rs_v = cons((key.clone(), RefCell::new(vec![f.clone()])), classes.borrow().clone()); *classes.borrow_mut() = __rs_v; },
+            } }
         }
         let mut classes = list_rev_map(|(key, c)| (key.clone(), list_rev(c.borrow().clone())), classes.borrow().clone());
         let mut redeclaration = |f: FuncDecl, prev: FuncDecl| {
@@ -11237,12 +11237,12 @@ pub fn monomorphize(prog: Program) -> Program {
                 }
             }
             if methods.len() != 0 {
-                *ctx.inst_impls.borrow_mut() = cons(ImplDecl {
+                { let __rs_v = cons(ImplDecl {
                     itype: mangled.clone(),
                     itype_args: vec![],
                     imethods: methods.clone(),
                     ispan: im.ispan,
-                }, ctx.inst_impls.borrow().clone());
+                }, ctx.inst_impls.borrow().clone()); *ctx.inst_impls.borrow_mut() = __rs_v; };
             }
         }, list_rev(pending.clone()));
         while !ctx.gmethod_queue.is_empty() {
@@ -11253,12 +11253,12 @@ pub fn monomorphize(prog: Program) -> Program {
                 rewrite_func(ctx, &subst, None, template.clone())
             };
             let mut decl = FuncDecl { fname: mangled.clone(), ftparams: vec![], ..decl.clone() };
-            *ctx.inst_impls.borrow_mut() = cons(ImplDecl {
+            { let __rs_v = cons(ImplDecl {
                 itype: target.clone(),
                 itype_args: vec![],
                 imethods: vec![(decl.clone(), kind.clone())],
                 ispan: template.fspan,
-            }, ctx.inst_impls.borrow().clone());
+            }, ctx.inst_impls.borrow().clone()); *ctx.inst_impls.borrow_mut() = __rs_v; };
         }
         while !ctx.vec_spec_queue.is_empty() {
             let (clone_name, orig, clone) = ctx.vec_spec_queue.pop_front().unwrap();

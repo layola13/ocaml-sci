@@ -768,8 +768,14 @@ pub fn unix_realpath(p: &String) -> String {
         Err(e) => panic!("Unix_error realpath {}: {}", p, e),
     }
 }
-pub fn unix_utimes(_p: &String, _atime: f64, _mtime: f64) {
-    panic!("unix_utimes: no std equivalent; needs shim")
+pub fn unix_utimes(p: &String, _atime: f64, mtime: f64) {
+    // std has no utimes; File::set_modified covers mtime (atime
+    // not settable). Missing file: OCaml raises ENOENT and every
+    // caller here swallows it, so do nothing.
+    if let Ok(f) = std::fs::OpenOptions::new().write(true).open(p) {
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(mtime.max(0.0));
+        let _ = f.set_modified(t);
+    }
 }
 pub fn unix_openfile(path: String, flags: Vec<UnixOpenFlag>, _perm: i64) -> std::fs::File {
     let mut opts = std::fs::OpenOptions::new();
@@ -800,8 +806,23 @@ pub fn unix_openfile(path: String, flags: Vec<UnixOpenFlag>, _perm: i64) -> std:
     }
     opts.open(&path).unwrap_or_else(|e| panic!("Unix_error openfile {}: {}", path, e))
 }
-pub fn unix_lockf(_fd: &std::fs::File, _cmd: i64, _len: i64) {
-    panic!("unix_lockf: flock needs shim")
+pub fn unix_lockf(fd: &std::fs::File, cmd: i64, _len: i64) {
+    // OCaml Unix.lockf: F_ULOCK=0, F_LOCK=1, F_TLOCK=2, F_TEST=3.
+    // catch_unwind cannot catch in --unproved builds (Q1), so the
+    // EAGAIN retry the caller expects is folded in here: TLOCK
+    // retries until the lock is held (caller deadline not honoured).
+    match cmd {
+        0 => { let _ = fd.unlock(); },
+        1 => { let _ = fd.lock(); },
+        _ => {
+            loop {
+                match fd.try_lock() {
+                    Ok(()) => break,
+                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
+                }
+            }
+        },
+    }
 }
 pub fn marshal_to_channel<W, T>(_w: &mut W, _v: &T) {
     panic!("marshal_to_channel: OCaml Marshal format not reproduced")
@@ -1623,12 +1644,7 @@ pub fn split_definitions_uncached(source: &String) -> Vec<Def> {
     list_map(|__p0| {
         let (off, upto, name, kind) = __p0;
         let section = string_sub(&(source), off, ((upto) - (off)));
-        let count = match ocaml_try(|| { hashtbl_find(&(seen), &(name)) }) { Ok(__v) => __v, Err(__exc) => match __exc {
-            OcamlExn::Not_found => {
-                0
-            },
-                _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
-    } } /* Q1@396 */;
+        let count = match hashtbl_find_opt(&(seen), &(name)) { Some(__v) => __v, None => { 0 } } /* Q1@396 */;
         hashtbl_replace(&(seen), name.clone(), ((count) + (1)));
         let name = if ((count) == (0)) {
             name
@@ -1951,12 +1967,7 @@ pub fn extract_edges(defs: &Vec<Def>) -> Vec<Edge> {
     let by_base: Hashtbl<String, Vec<String>> = hashtbl_create(16);
     let by_method: Hashtbl<String, Vec<String>> = hashtbl_create(16);
     let add_to = |tbl: &Hashtbl<String, Vec<String>>, key: &String, name: &String| {
-        let cur = match ocaml_try(|| { hashtbl_find(&(tbl), &(key)) }) { Ok(__v) => __v, Err(__exc) => match __exc {
-            OcamlExn::Not_found => {
-                Vec::new()
-            },
-                _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
-    } } /* Q1@633 */;
+        let cur = match hashtbl_find_opt(&(tbl), &(key)) { Some(__v) => __v, None => { Vec::new() } } /* Q1@633 */;
         if !(list_mem(name, &cur)) {
             hashtbl_replace(tbl, key.clone(), cons(name.clone(), cur))
         }
@@ -2095,12 +2106,7 @@ pub fn plan(stored: &Vec<(String, String)>, stored_edges: &Vec<Edge>, source: &S
     };
     let dependents: Hashtbl<String, Vec<String>> = hashtbl_create(16);
     list_iter(|e| {
-        let cur = match ocaml_try(|| { hashtbl_find(&(dependents), &((e).dst)) }) { Ok(__v) => __v, Err(__exc) => match __exc {
-            OcamlExn::Not_found => {
-                Vec::new()
-            },
-                _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
-    } } /* Q1@727 */;
+        let cur = match hashtbl_find_opt(&(dependents), &((e).dst)) { Some(__v) => __v, None => { Vec::new() } } /* Q1@727 */;
         if !(list_mem(&((e).src), &(cur))) {
             hashtbl_replace(&(dependents), (e).dst.clone(), cons((e).src.clone(), cur))
         }
@@ -2115,12 +2121,7 @@ pub fn plan(stored: &Vec<(String, String)>, stored_edges: &Vec<Edge>, source: &S
     }, &(list_append(changed.clone(), deleted.clone())));
     while !(queue_is_empty(&(queue))) {
         let n = queue_pop(&(queue));
-        let deps = match ocaml_try(|| { hashtbl_find(&(dependents), &(n)) }) { Ok(__v) => __v, Err(__exc) => match __exc {
-            OcamlExn::Not_found => {
-                Vec::new()
-            },
-                _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
-    } } /* Q1@743 */;
+        let deps = match hashtbl_find_opt(&(dependents), &(n)) { Some(__v) => __v, None => { Vec::new() } } /* Q1@743 */;
         list_iter(|src| {
             if !(hashtbl_mem(&(visited), &(src))) {
                 hashtbl_replace(&(visited), src.clone(), ());
@@ -7567,11 +7568,7 @@ pub fn cache_entry_files(dir: &String) -> Vec<CacheEntryFile> {
         } else {
             filename_concat(dir, &sub)
         };
-        match match ocaml_try(|| { Some(sys_readdir(&(d))) }) { Ok(__v) => __v, Err(__exc) => match __exc {
-            _ => {
-                None
-            },
-        } } /* Q1@4746 */ {
+        match if std::path::Path::new(&d).exists() { Some(sys_readdir(&(d))) } else { None } {
             None => {
                 Vec::new()
             },
@@ -7687,11 +7684,7 @@ pub fn evict_interval_of_env(_unit: ()) -> i64 {
 pub fn evict_due(dir: &String, marker_name: &String) -> bool {
     let interval = evict_interval_of_env(());
     let marker = filename_concat(&(dir), &(marker_name));
-    let due = ((((interval) == (0))) || (match match ocaml_try(|| { Some(unix_stat(&(marker))) }) { Ok(__v) => __v, Err(__exc) => match __exc {
-        _ => {
-            None
-        },
-    } } /* Q1@4836 */ {
+    let due = ((((interval) == (0))) || (match if std::path::Path::new(&marker).exists() { Some(unix_stat(&(marker))) } else { None } {
         None => {
             true
         },
@@ -7735,11 +7728,8 @@ pub fn evict_due(dir: &String, marker_name: &String) -> bool {
 // speaking, not a malfunction.
 // ---- OCaml lines 4870-4874 ----
 pub fn duck_store_bytes(dir: &String) -> i64 {
-    match ocaml_try(|| { (unix_stat(&(filename_concat(&(dir), &("sla_defcache.duck".to_string()))))).st_size }) { Ok(__v) => __v, Err(__exc) => match __exc {
-        _ => {
-            0
-        },
-    } } /* Q1@4871 */
+    let p = filename_concat(&(dir), &("sla_defcache.duck".to_string()));
+    if std::path::Path::new(&p).exists() { (unix_stat(&(p))).st_size } else { 0 }
 }
 
 // ---- OCaml lines 4876-4887 ----

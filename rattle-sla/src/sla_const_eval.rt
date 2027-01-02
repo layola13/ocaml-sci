@@ -1546,7 +1546,7 @@ match place.edesc {
 
       match (base.edesc,fname.parse::<i64>().ok()) {
       (ExprDesc::Ident(name), Some(i)) => {(match lookup_local(&locals, &name) {
-          Some(r) => {(match r.borrow().clone() {
+          Some(r) => {({ let __rs_scr = r.borrow().clone() ; match __rs_scr {
               Value::VArr(mut a) => {
                   if i<0||i>=(a.len() as i64) {
                     hard(span, format!("const tuple field {} out of bounds", i));
@@ -1561,7 +1561,7 @@ match place.edesc {
               }
               _ => {not_const("const field assignment on a non-tuple value".to_string())
               }
-              })
+              } })
 
           }
           None => {not_const(format!("const assignment to unknown local '{}'", name))

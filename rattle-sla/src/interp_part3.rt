@@ -406,7 +406,7 @@ pub fn p3_unix_close(_fd: Fd) {
 pub fn p3_unix_read(fd: Fd, buf: BytesT, off: i64, len: i64) -> i64 {
     use std::io::Read;
     let mut tmp = vec![0u8; len.max(0) as usize];
-    match fd.borrow_mut().read(&mut tmp) {
+    { let __rs_scr = fd.borrow_mut().read(&mut tmp) ; match __rs_scr {
         Ok(n) => {
             let mut b = buf.borrow_mut();
             for i in 0..n {
@@ -416,7 +416,7 @@ pub fn p3_unix_read(fd: Fd, buf: BytesT, off: i64, len: i64) -> i64 {
             n as i64
         }
         Err(e) => panic!("Unix_error: read: {}", e),
-    }
+    } }
 }
 pub fn p3_unix_write(fd: Fd, buf: BytesT, off: i64, len: i64) -> i64 {
     use std::io::Write;

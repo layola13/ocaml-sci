@@ -1284,8 +1284,8 @@ pub fn expect_gt(st: &mut State, what: impl Into<String>) { let what: String = w
       let (name, path) = {
         let segs = std::cell::RefCell::new( vec![ name ]) ;
         while accept_sym( st , Double_colon) {
-          *segs.borrow_mut() = cons(expect_ident( st , "a type path segment") , segs.borrow().clone())
-        };
+          { let __rs_v = cons(expect_ident( st , "a type path segment") , segs.borrow().clone())
+        ; *segs.borrow_mut() = __rs_v; }};
         (ocaml_list::hd(segs.borrow().clone()), ocaml_list::rev(segs.borrow().clone())) };
 
       let is_fmt_path =
@@ -1815,7 +1815,7 @@ pub fn parse_attr_kinds(st: &mut State, attr: String, allowed: Vec<String>) -> V
            , attr.clone(), k.clone(), (ocaml_string::concat( ", " , allowed.clone()))))) };
     if ocaml_list::mem(k.clone(), kinds.borrow().clone()) {
       err( st , (format!("duplicate @{} kind '{}'", attr.clone(), k.clone()))) };
-    *kinds.borrow_mut() = cons(k , kinds.borrow().clone());
+    { let __rs_v = cons(k , kinds.borrow().clone()); *kinds.borrow_mut() = __rs_v; };
     if accept_sym( st , Comma) { loop_(allowed, attr, kinds, st,  ()) } }
   
   loop_(&allowed, &attr, &kinds, st,  ());
@@ -2379,7 +2379,7 @@ pub fn parse_binary(st: &mut State, min_prec: i64) -> Expr {
                                    sla_ast::Block { stmts : Vec::new(),
                                      tail: Some(Box::new(ordering( 0))) }) ))))) }) )))
         ;
-        *lhs.borrow_mut() =
+        { let __rs_v =
           mk(
             (If_expr(
                 mk( (Bool_lit( true))),
@@ -2389,7 +2389,7 @@ pub fn parse_binary(st: &mut State, min_prec: i64) -> Expr {
                        sla_ast::Stmt { sdesc : Let("__cmp_rhs".to_string(), None, rhs),
                          sspan : sp } ],
                    tail: Some(Box::new(tail)) },
-                 None )));
+                 None ))); *lhs.borrow_mut() = __rs_v; };
         loop_(lhs, min_prec, st) },
      _ => { (
         match binop_of( st) {
@@ -2397,7 +2397,7 @@ pub fn parse_binary(st: &mut State, min_prec: i64) -> Expr {
             let sp = span( st) ;
             advance( st);
             let rhs = parse_binary( st , (prec + 1)) ;
-            *lhs.borrow_mut() = sla_ast::Expr { edesc : Binary( op, lhs.borrow().clone(), rhs), espan : sp };
+            { let __rs_v = sla_ast::Expr { edesc : Binary( op, lhs.borrow().clone(), rhs), espan : sp }; *lhs.borrow_mut() = __rs_v; };
             loop_(lhs, min_prec, st) },
          _ => { () },
 }) },
@@ -2902,7 +2902,7 @@ pub fn parse_field_inits(st: &mut State, allow_update: bool) -> (Vec<(String, Ex
           if accept_sym( st , Colon) { parse_expr( st)
           } else { sla_ast::Expr { edesc: ExprDesc::Ident(name.clone()), espan: fspan } }
         ;
-        *fields.borrow_mut() = cons((name, value) , fields.borrow().clone());
+        { let __rs_v = cons((name, value) , fields.borrow().clone()); *fields.borrow_mut() = __rs_v; };
         ignore( (accept_sym( st , Comma)));
         loop_(allow_update, fields, st, update,  ()) },
 } }
@@ -3246,7 +3246,7 @@ _ => {
                      sla_lexer::Kind::Ident(seg) => {
                         advance( st);
                         advance( st);
-                        *qualifier.borrow_mut() = format!("{}{}",format!("{}{}",qualifier.borrow().clone() , "::") , member.borrow().clone());
+                        { let __rs_v = format!("{}{}",format!("{}{}",qualifier.borrow().clone() , "::") , member.borrow().clone()); *qualifier.borrow_mut() = __rs_v; };
                         *member.borrow_mut() = seg;
                         path(member, qualifier, st,  ()) },
                      _ => { () },
@@ -3761,7 +3761,7 @@ pub fn parse_template(st: &mut State) -> Expr {
         let e = parse_expr( st) ;
         expect_sym( st , R_brace , "'}' after template interpolation");
         fmt.borrow_mut().push_str("{}");
-        *args.borrow_mut() = cons(e , args.borrow().clone());
+        { let __rs_v = cons(e , args.borrow().clone()); *args.borrow_mut() = __rs_v; };
         loop_(args, fmt, plain, st) },
      Template_end => { advance( st) },
      Invalid => { err( st , "unterminated template literal") },
@@ -4136,8 +4136,8 @@ pats => { let pats = pats.to_vec();  XTuple( pats) },
              advance( st);
              let segs = std::cell::RefCell::new( vec![ name ]) ;
              while accept_sym( st , Double_colon) {
-               *segs.borrow_mut() = cons(expect_ident( st , "a variant name") , segs.borrow().clone())
-             };
+               { let __rs_v = cons(expect_ident( st , "a variant name") , segs.borrow().clone())
+             ; *segs.borrow_mut() = __rs_v; }};
              let segs = ocaml_list::rev( segs.borrow().clone()) ;
              let (ename, variant) =
                match (ocaml_list::rev( segs)).as_slice() {
@@ -5024,8 +5024,8 @@ pub fn parse_pattern(st: &mut State) -> Pattern {
               whole-program module resolver. */
            let segs = std::cell::RefCell::new( vec![ name ]) ;
            while accept_sym( st , Double_colon) {
-             *segs.borrow_mut() = cons(expect_ident( st , "a variant name") , segs.borrow().clone())
-           };
+             { let __rs_v = cons(expect_ident( st , "a variant name") , segs.borrow().clone())
+           ; *segs.borrow_mut() = __rs_v; }};
            let segs = ocaml_list::rev( segs.borrow().clone()) ;
            let (name, variant) =
              match (ocaml_list::rev( segs)).as_slice() {
@@ -5251,7 +5251,7 @@ pub fn parse_match(st: &mut State) -> Expr {
                                     err( st
                                       , "assignment target must be a variable, a field path, or an array index") },
 });
-                               *targets.borrow_mut() = cons(value.borrow().clone() , targets.borrow().clone());
+                               { let __rs_v = cons(value.borrow().clone() , targets.borrow().clone()); *targets.borrow_mut() = __rs_v; };
                                advance( st);
                                *value.borrow_mut() = parse_expr( st)
                              };
@@ -5298,7 +5298,7 @@ _ => {
 }) },
 }
         ;
-        *arms.borrow_mut() = cons((pat, guard, body) , arms.borrow().clone());
+        { let __rs_v = cons((pat, guard, body) , arms.borrow().clone()); *arms.borrow_mut() = __rs_v; };
         ignore( (accept_sym( st , Comma)));
         loop_(arms, st) },
 } }
@@ -5384,7 +5384,7 @@ pub fn parse_switch(st: &mut State) -> Expr {
                 , "switch case bodies must be blocks in sla unit 7") },
 }
         ;
-        *cases.borrow_mut() = cons(sla_ast::SwitchCase { spat, sbody: body }, cases.borrow().clone());
+        { let __rs_v = cons(sla_ast::SwitchCase { spat, sbody: body }, cases.borrow().clone()); *cases.borrow_mut() = __rs_v; };
         ignore( (accept_sym( st , Comma)));
         loop_(cases, st,  ()) },
 } }
@@ -5480,9 +5480,9 @@ pub fn parse_block(st: &mut State) -> Block {
              *tail.borrow_mut() = None },
         } },
      Keyword(__s) if (__s == "let" || __s == "const") => {
-        *stmts.borrow_mut() = ocaml_list::rev_append( (parse_let( st)) , stmts.borrow().clone()); loop_(stmts, tail, st) },
+        { let __rs_v = ocaml_list::rev_append( (parse_let( st)) , stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; }; loop_(stmts, tail, st) },
      Keyword(__s) if (__s == "return") => {
-        *stmts.borrow_mut() = cons(parse_return( st) , stmts.borrow().clone()); loop_(stmts, tail, st) },
+        { let __rs_v = cons(parse_return( st) , stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; }; loop_(stmts, tail, st) },
      Keyword(__s) if (__s == "defer") => {
         let sp = span( st) ;
         st.saw_defer = true;
@@ -5493,13 +5493,13 @@ pub fn parse_block(st: &mut State) -> Block {
           _ => { err( st , "defer operand is not a call expression") },
 });
         expect_sym( st , Semicolon , "';' after defer call");
-        *stmts.borrow_mut() = cons(sla_ast::Stmt { sdesc : Defer( call), sspan : sp } , stmts.borrow().clone()); loop_(stmts, tail, st) },
+        { let __rs_v = cons(sla_ast::Stmt { sdesc : Defer( call), sspan : sp } , stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; }; loop_(stmts, tail, st) },
      Keyword(__s) if (__s == "using") => {
         let sp = span( st) ;
         advance( st);
         let prefix = parse_using_path( st) ;
         ignore( (accept_sym( st , Semicolon)));
-        *stmts.borrow_mut() = cons(sla_ast::Stmt { sdesc : Using_stmt( prefix), sspan : sp } , stmts.borrow().clone());
+        { let __rs_v = cons(sla_ast::Stmt { sdesc : Using_stmt( prefix), sspan : sp } , stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; };
         loop_(stmts, tail, st) },
      Symbol (Hash) if st.rattle_compat => {
         /* slabob R5-B: a statement attribute from a crate
@@ -5542,17 +5542,17 @@ pub fn parse_block(st: &mut State) -> Block {
         skip(&depth, st);
         loop_(stmts, tail, st) },
      Keyword(__s) if (__s == "select") => {
-        *stmts.borrow_mut() = cons(parse_select( st) , stmts.borrow().clone()); loop_(stmts, tail, st) },
+        { let __rs_v = cons(parse_select( st) , stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; }; loop_(stmts, tail, st) },
      Keyword(__s) if (__s == "while") => {
         st.loop_depth = st.loop_depth + 1;
         let s = parse_while( st) ;
         st.loop_depth = st.loop_depth - 1;
-        *stmts.borrow_mut() = cons(s , stmts.borrow().clone()); loop_(stmts, tail, st) },
+        { let __rs_v = cons(s , stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; }; loop_(stmts, tail, st) },
      Keyword(__s) if (__s == "for") => {
         st.loop_depth = st.loop_depth + 1;
         let s = parse_for( st) ;
         st.loop_depth = st.loop_depth - 1;
-        *stmts.borrow_mut() = cons(s , stmts.borrow().clone()); loop_(stmts, tail, st) },
+        { let __rs_v = cons(s , stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; }; loop_(stmts, tail, st) },
      Keyword(__s) if (__s == "break") => {
         let sp = span(st);
         advance(st);
@@ -5605,7 +5605,7 @@ pub fn parse_block(st: &mut State) -> Block {
                None => { vec![brk.clone()] },
               } },
         };
-        *stmts.borrow_mut() = ocaml_list::rev_append(new_stmts.clone(), stmts.borrow().clone());
+        { let __rs_v = ocaml_list::rev_append(new_stmts.clone(), stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; };
         loop_(stmts, tail, st) },
      Symbol (At) => {
         let sp = span( st) ;
@@ -5618,7 +5618,7 @@ pub fn parse_block(st: &mut State) -> Block {
                  , vec!["io".to_string(), "net".to_string(), "oom".to_string(), "parse".to_string(), "arith".to_string(), "unknown".to_string()])
              ;
              expect_sym( st , Semicolon , "';' after @handle(...)");
-             *stmts.borrow_mut() = cons(sla_ast::Stmt { sdesc : Handle_fails( kinds), sspan : sp } , stmts.borrow().clone());
+             { let __rs_v = cons(sla_ast::Stmt { sdesc : Handle_fails( kinds), sspan : sp } , stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; };
              loop_(stmts, tail, st) },
           sla_lexer::Kind::Ident(other) => {
              err( st
@@ -5659,7 +5659,7 @@ pub fn parse_block(st: &mut State) -> Block {
               } },
            None => { vec![sla_ast::Stmt { sdesc: StmtDesc::Continue, sspan: sp }] },
         };
-        *stmts.borrow_mut() = ocaml_list::rev_append(new_stmts.clone(), stmts.borrow().clone());
+        { let __rs_v = ocaml_list::rev_append(new_stmts.clone(), stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; };
         loop_(stmts, tail, st) },
      sla_lexer::Kind::Ident(name)
       if st.rattle_compat && is_lifetime_name(&name)
@@ -5764,14 +5764,14 @@ pub fn parse_block(st: &mut State) -> Block {
         fn flag_let(sp: sla_error::Span, n: String) -> Stmt {
           sla_ast::Stmt { sdesc: Let(n.clone(), None, int(sp, 0)), sspan: sp } }
 
-        *stmts.borrow_mut() =
+        { let __rs_v =
           cons(sla_ast::Stmt { sdesc :
               Block_stmt(
                 sla_ast::Block { stmts :
                     vec![flag_let(sp, bflag.clone()), flag_let(sp, cflag.clone()), loop_stmt.clone()],
                   tail : None }),
             sspan : sp }
-          , stmts.borrow().clone());
+          , stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; };
         loop_(stmts, tail, st) },
      sla_lexer::Kind::Ident(__s) if (__s == "loop") && (st.toks[min( (st.pos + 1) , (ocaml_array::length(&st.toks) - 1)) as usize].kind
            == Symbol( L_brace)) => {
@@ -5782,11 +5782,11 @@ pub fn parse_block(st: &mut State) -> Block {
         let body = parse_block( st) ;
         st.loop_depth = st.loop_depth - 1;
         ignore( (accept_sym( st , Semicolon)));
-        *stmts.borrow_mut() =
+        { let __rs_v =
           cons(sla_ast::Stmt { sdesc :
               While( sla_ast::Expr { edesc : Bool_lit( true), espan : sp }, body),
             sspan : sp }
-          , stmts.borrow().clone());
+          , stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; };
         loop_(stmts, tail, st) },
      sla_lexer::Kind::Ident(__s) if (__s == "arena") && (st.toks[min( (st.pos + 1) , (ocaml_array::length(&st.toks) - 1)) as usize].kind
            == Symbol( L_brace)) => {
@@ -5794,7 +5794,7 @@ pub fn parse_block(st: &mut State) -> Block {
         advance( st);
         let mut b = parse_block( st) ;
         ignore( (accept_sym( st , Semicolon)));
-        *stmts.borrow_mut() = cons(sla_ast::Stmt { sdesc : Arena_block( b), sspan : sp } , stmts.borrow().clone());
+        { let __rs_v = cons(sla_ast::Stmt { sdesc : Arena_block( b), sspan : sp } , stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; };
         loop_(stmts, tail, st) },
      sla_lexer::Kind::Ident(__s) if (__s == "do") && (st.toks[min( (st.pos + 1) , (ocaml_array::length(&st.toks) - 1)) as usize].kind
            == Symbol( L_brace)) => {
@@ -5802,7 +5802,7 @@ pub fn parse_block(st: &mut State) -> Block {
      Symbol (L_brace) => {
         let sp = span( st) ;
         let mut b = parse_block( st) ;
-        *stmts.borrow_mut() = cons(sla_ast::Stmt { sdesc : Block_stmt( b), sspan : sp } , stmts.borrow().clone());
+        { let __rs_v = cons(sla_ast::Stmt { sdesc : Block_stmt( b), sspan : sp } , stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; };
         loop_(stmts, tail, st) },
      Keyword(__s) if (__s == "if" || __s == "match" || __s == "switch") => {
         let save = st.pos;
@@ -5815,7 +5815,7 @@ pub fn parse_block(st: &mut State) -> Block {
           Symbol(__sym) if matches!(__sym, Plus | Minus | Slash | Percent | Equal_equal | Bang_equal | Less_than | Greater_than | Less_equal | Greater_equal | Pipe | Caret | Less_less | Greater_greater | Amp_amp | Pipe_pipe | Question_question | Dot) => {
              let e = parse_expr(st);
              if accept_sym(st, Semicolon) {
-               *stmts.borrow_mut() = cons(sla_ast::Stmt { sdesc: Expr_stmt(e.clone()), sspan: e.espan }, stmts.borrow().clone());
+               { let __rs_v = cons(sla_ast::Stmt { sdesc: Expr_stmt(e.clone()), sspan: e.espan }, stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; };
                loop_(stmts, tail, st)
              } else {
                match kind(st) {
@@ -5829,7 +5829,7 @@ pub fn parse_block(st: &mut State) -> Block {
              *tail.borrow_mut() = Some(e.clone()); advance(st) },
           _ => {
              ignore(accept_sym(st, Semicolon));
-             *stmts.borrow_mut() = cons(sla_ast::Stmt { sdesc: Expr_stmt(e.clone()), sspan: e.espan }, stmts.borrow().clone());
+             { let __rs_v = cons(sla_ast::Stmt { sdesc: Expr_stmt(e.clone()), sspan: e.espan }, stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; };
              loop_(stmts, tail, st) },
         } },
      _ => {
@@ -5837,7 +5837,7 @@ pub fn parse_block(st: &mut State) -> Block {
         match (kind(st), desugar_vec_stmt(e.clone())) {
          (Symbol(Semicolon), Some(stmts_prime)) => {
             advance(st);
-            *stmts.borrow_mut() = ocaml_list::rev_append(stmts_prime.clone(), stmts.borrow().clone());
+            { let __rs_v = ocaml_list::rev_append(stmts_prime.clone(), stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; };
             loop_(stmts, tail, st) },
          _ => {
            match kind(st) {
@@ -5847,9 +5847,9 @@ pub fn parse_block(st: &mut State) -> Block {
                    advance(st);
                    let value = parse_expr(st);
                    expect_semi_or_brace(st);
-                   *stmts.borrow_mut() =
+                   { let __rs_v =
                      cons(sla_ast::Stmt { sdesc: Nullish_assign(e.clone(), value.clone()),
-                       sspan: e.espan }, stmts.borrow().clone());
+                       sspan: e.espan }, stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; };
                    loop_(stmts, tail, st) },
                 _ => {
                    err(st, "??= target must be a variable, a field path, or an array index holding an Option (an optional chain is not assignable)") },
@@ -5864,9 +5864,9 @@ pub fn parse_block(st: &mut State) -> Block {
                      match op.clone() {
                       Some(_) => {
                          expect_semi_or_brace(st);
-                         *stmts.borrow_mut() =
+                         { let __rs_v =
                            cons(sla_ast::Stmt { sdesc: Place_assign(e.clone(), op.clone(), value.clone()),
-                             sspan: e.espan }, stmts.borrow().clone()) },
+                             sspan: e.espan }, stmts.borrow().clone()) ; *stmts.borrow_mut() = __rs_v; }},
                       None => {
                          let targets = std::cell::RefCell::new(vec![e.clone()]);
                          let value = std::cell::RefCell::new(value.clone());
@@ -5876,16 +5876,16 @@ pub fn parse_block(st: &mut State) -> Block {
                             _ => {
                                err(st, "assignment target must be a variable, a field path, or an array index in sla unit 7") },
                            }
-                           *targets.borrow_mut() = cons(value.borrow().clone(), targets.borrow().clone());
+                           { let __rs_v = cons(value.borrow().clone(), targets.borrow().clone()); *targets.borrow_mut() = __rs_v; };
                            advance(st);
                            *value.borrow_mut() = parse_expr(st)
                          }
                          expect_semi_or_brace(st);
                          match targets.borrow().clone().as_slice() {
                           [_] => {
-                             *stmts.borrow_mut() =
+                             { let __rs_v =
                                cons(sla_ast::Stmt { sdesc: Place_assign(e.clone(), op.clone(), value.borrow().clone()),
-                                 sspan: e.espan }, stmts.borrow().clone()) },
+                                 sspan: e.espan }, stmts.borrow().clone()) ; *stmts.borrow_mut() = __rs_v; }},
                           _ => {
                              let tmp = format!("__chain{}", st.pos);
                              let tmp_expr =
@@ -5900,9 +5900,9 @@ pub fn parse_block(st: &mut State) -> Block {
                                sla_ast::Block { stmts:
                                    cons(sla_ast::Stmt { sdesc: Let(tmp.clone(), None, value.borrow().clone()), sspan: e.espan }, assigns.clone()),
                                  tail: None };
-                             *stmts.borrow_mut() =
+                             { let __rs_v =
                                cons(sla_ast::Stmt { sdesc: Block_stmt(chain_block.clone()),
-                                 sspan: e.espan }, stmts.borrow().clone()) },
+                                 sspan: e.espan }, stmts.borrow().clone()) ; *stmts.borrow_mut() = __rs_v; }},
                          } },
                      }
                      loop_(stmts, tail, st) },
@@ -5910,17 +5910,17 @@ pub fn parse_block(st: &mut State) -> Block {
                      advance(st);
                      let value = parse_expr(st);
                      expect_semi_or_brace(st);
-                     *stmts.borrow_mut() =
+                     { let __rs_v =
                        ocaml_list::rev_append(
                          tuple_assign_stmts(e.espan, targets.clone(), value.clone()),
-                         stmts.borrow().clone());
+                         stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; };
                      loop_(stmts, tail, st) },
                   _ => {
                      err(st, "assignment target must be a variable, a field path, or an array index in sla unit 7") },
                  } },
                None => {
                   if accept_sym(st, Semicolon) {
-                    *stmts.borrow_mut() = cons(sla_ast::Stmt { sdesc: Expr_stmt(e.clone()), sspan: e.espan }, stmts.borrow().clone());
+                    { let __rs_v = cons(sla_ast::Stmt { sdesc: Expr_stmt(e.clone()), sspan: e.espan }, stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; };
                     loop_(stmts, tail, st)
                   } else {
                     match kind(st) {
@@ -5929,8 +5929,8 @@ pub fn parse_block(st: &mut State) -> Block {
                      _ => {
                         match e.edesc.clone() {
                          ExprDesc::If_expr(..) | ExprDesc::Match_expr(..) | ExprDesc::Switch_expr(..) | ExprDesc::Unsafe_expr(..) => {
-                            *stmts.borrow_mut() =
-                              cons(sla_ast::Stmt { sdesc: Expr_stmt(e.clone()), sspan: e.espan }, stmts.borrow().clone());
+                            { let __rs_v =
+                              cons(sla_ast::Stmt { sdesc: Expr_stmt(e.clone()), sspan: e.espan }, stmts.borrow().clone()); *stmts.borrow_mut() = __rs_v; };
                             loop_(stmts, tail, st) },
                          _ => {
                             err(st, format!("expected ';' or '}}', found {}", sla_lexer::describe(&cur(st)))) },
@@ -5959,7 +5959,7 @@ pub fn parse_select(st: &mut State) -> Stmt {
      sla_lexer::Kind::Ident(__s) if (__s == "default") => {
         advance( st);
         let body = parse_block( st) ;
-        *arms.borrow_mut() = cons(sla_ast::SelectArm { skind: SelectKind::Sel_default, selbody: body }, arms.borrow().clone());
+        { let __rs_v = cons(sla_ast::SelectArm { skind: SelectKind::Sel_default, selbody: body }, arms.borrow().clone()); *arms.borrow_mut() = __rs_v; };
         loop_(arms, st) },
      sla_lexer::Kind::Ident(__s) if (__s == "timeout") => {
         advance( st);
@@ -5967,7 +5967,7 @@ pub fn parse_select(st: &mut State) -> Stmt {
         let ns = parse_expr( st) ;
         expect_sym( st , R_paren , "')' after timeout budget");
         let body = parse_block( st) ;
-        *arms.borrow_mut() = cons(sla_ast::SelectArm { skind: SelectKind::Sel_timeout(Box::new(ns)), selbody: body }, arms.borrow().clone());
+        { let __rs_v = cons(sla_ast::SelectArm { skind: SelectKind::Sel_timeout(Box::new(ns)), selbody: body }, arms.borrow().clone()); *arms.borrow_mut() = __rs_v; };
         loop_(arms, st) },
      sla_lexer::Kind::Ident(__s) if (__s == "case") => {
         advance( st);
@@ -6020,7 +6020,7 @@ _ => {
 }
         ;
         let body = parse_block( st) ;
-        *arms.borrow_mut() = cons(sla_ast::SelectArm { skind, selbody: body }, arms.borrow().clone());
+        { let __rs_v = cons(sla_ast::SelectArm { skind, selbody: body }, arms.borrow().clone()); *arms.borrow_mut() = __rs_v; };
         loop_(arms, st) },
      _ => {
         err( st
@@ -6157,7 +6157,7 @@ pub fn parse_let(st: &mut State) -> Vec<Stmt> {
               if accept_sym( st , Colon) { parse_binder( st)
               } else { BName(field.clone(), false) }
             ;
-            *fields.borrow_mut() = cons((field, binder) , fields.borrow().clone());
+            { let __rs_v = cons((field, binder) , fields.borrow().clone()); *fields.borrow_mut() = __rs_v; };
             ignore( (accept_sym( st , Comma)));
             loop_(fields, st) },
 } }
@@ -7155,15 +7155,15 @@ pub fn parse_param_list(st: &mut State) -> (Vec<Param>, Option<Option<String>>, 
                      t => { (t, pref0, false) },
 }
                   ;
-                  *params.borrow_mut() =
+                  { let __rs_v =
                     cons(sla_ast::Param { pname: pname.clone(), pty, pborrow, pref, pmut, pstr },
-                      params.borrow().clone());
+                      params.borrow().clone()); *params.borrow_mut() = __rs_v; };
                   (match binder {
                     Some (binder) => {
-                       *prologue.borrow_mut() =
+                       { let __rs_v =
                          append_list(prologue.borrow().clone()
                          , destructure_stmts(psp, st.rattle_compat, binder,
-                             sla_ast::Expr { edesc: ExprDesc::Ident(pname.clone()), espan: psp })) },
+                             sla_ast::Expr { edesc: ExprDesc::Ident(pname.clone()), espan: psp })) ; *prologue.borrow_mut() = __rs_v; }},
                     None => { () },
 });
                   if accept_sym( st , Comma) {
@@ -7355,7 +7355,7 @@ pub fn parse_tparams(st: &mut State) -> Vec<String> {
           Symbol (Greater_than) => {
              if angle.borrow().clone() > 0 { *angle.borrow_mut() -= 1 }; advance( st); skip(angle, paren, st) },
           Symbol (Greater_greater) => {
-             *angle.borrow_mut() = max( 0 , (angle.borrow().clone() - 2)); advance( st); skip(angle, paren, st) },
+             { let __rs_v = max( 0 , (angle.borrow().clone() - 2)); *angle.borrow_mut() = __rs_v; }; advance( st); skip(angle, paren, st) },
           Symbol (L_paren) => {
              *paren.borrow_mut() += 1; advance( st); skip(angle, paren, st) },
           Symbol (R_paren) => {
@@ -7457,7 +7457,7 @@ pub fn parse_aggregate_decl(st: &mut State, is_union: bool) -> Decl {
               None => { () },
 });
             let fty = parse_ty(false, st) ;
-            *fields.borrow_mut() = cons((ocaml_string_of_int( idx.borrow().clone()), fty) , fields.borrow().clone());
+            { let __rs_v = cons((ocaml_string_of_int( idx.borrow().clone()), fty) , fields.borrow().clone()); *fields.borrow_mut() = __rs_v; };
             *idx.borrow_mut() += 1;
             ignore( (accept_sym( st , Comma)));
             loop_(fields, idx, sname, st) },
@@ -7511,7 +7511,7 @@ pub fn parse_aggregate_decl(st: &mut State, is_union: bool) -> Decl {
           None => { () },
 });
         let fty = parse_ty(false, st) ;
-        *fields.borrow_mut() = cons((fname.clone(), fty), fields.borrow().clone());
+        { let __rs_v = cons((fname.clone(), fty), fields.borrow().clone()); *fields.borrow_mut() = __rs_v; };
         ignore( (accept_sym( st , Comma)));
         loop_(fields, sname, st) },
 } }
@@ -7610,7 +7610,7 @@ pub fn parse_enum_decl(st: &mut State) -> Decl {
                     let fname = expect_ident( st , "a payload field name") ;
                     expect_sym( st , Colon , "':' after field name");
                     let fty = parse_ty(false, st) ;
-                    *fields.borrow_mut() = cons((fname.clone(), fty), fields.borrow().clone());
+                    { let __rs_v = cons((fname.clone(), fty), fields.borrow().clone()); *fields.borrow_mut() = __rs_v; };
                     ignore( (accept_sym( st , Comma)));
                     floop(fields, st) },
 } }
@@ -7626,7 +7626,7 @@ pub fn parse_enum_decl(st: &mut State) -> Decl {
                  Symbol (R_paren) => { advance( st) },
                  _ => {
                     let fty = parse_ty(false, st) ;
-                    *fields.borrow_mut() = cons((ocaml_string_of_int( idx.borrow().clone()), fty) , fields.borrow().clone());
+                    { let __rs_v = cons((ocaml_string_of_int( idx.borrow().clone()), fty) , fields.borrow().clone()); *fields.borrow_mut() = __rs_v; };
                     *idx.borrow_mut() += 1;
                     ignore( (accept_sym( st , Comma)));
                     floop(fields, idx, st) },
@@ -7637,8 +7637,8 @@ pub fn parse_enum_decl(st: &mut State) -> Decl {
            _ => { (Vec::new(), false) },
 }
         ;
-        *variants.borrow_mut() =
-          cons(sla_ast::EnumVariant { vname, vfields, vtuple, vdisc, vspan: vsp }, variants.borrow().clone());
+        { let __rs_v =
+          cons(sla_ast::EnumVariant { vname, vfields, vtuple, vdisc, vspan: vsp }, variants.borrow().clone()); *variants.borrow_mut() = __rs_v; };
         ignore( (accept_sym( st , Comma)));
         loop_(st, variants) },
 } }
@@ -7847,7 +7847,7 @@ pub fn accept_hint_attrs(st: &mut State) {
           Symbol (Greater_than) => {
              if angle.borrow().clone() > 0 { *angle.borrow_mut() -= 1 }; advance( st); skip(angle, paren, st) },
           Symbol (Greater_greater) => {
-             *angle.borrow_mut() = max( 0 , (angle.borrow().clone() - 2)); advance( st); skip(angle, paren, st) },
+             { let __rs_v = max( 0 , (angle.borrow().clone() - 2)); *angle.borrow_mut() = __rs_v; }; advance( st); skip(angle, paren, st) },
           Symbol (L_paren) => {
              *paren.borrow_mut() += 1; advance( st); skip(angle, paren, st) },
           Symbol (R_paren) => {
@@ -7991,8 +7991,8 @@ pub fn accept_assoc_item(st: &mut State) -> Option<(FuncDecl, SelfKind)> {
 pub fn parse_trait_path(st: &mut State) -> String {   
   let segs = std::cell::RefCell::new( vec![ expect_ident( st , "a trait name") ]) ;
   while accept_sym( st , Double_colon) {
-    *segs.borrow_mut() = cons(expect_ident( st , "a trait path segment") , segs.borrow().clone())
-  };
+    { let __rs_v = cons(expect_ident( st , "a trait path segment") , segs.borrow().clone())
+  ; *segs.borrow_mut() = __rs_v; }};
   let segs = ocaml_list::rev( segs.borrow().clone()) ;
   /* slabob R5-B: in rattle mode keep the full path encoded
      ([crate::conv::Strict] trait, [crate::mesh::Mesh] impl
@@ -8109,10 +8109,10 @@ pub fn parse_impl_decl(st: &mut State) -> Vec<Decl> {
                 ([&'a std::io::Error], text.rt). */
              let name = std::cell::RefCell::new( name) ;
              while accept_sym( st , Double_colon) {
-               *name.borrow_mut() =
+               { let __rs_v =
                  format!("{}{}",format!("{}{}",name.borrow().clone() , "::")
                  , expect_ident( st , "an impl target path segment"))
-             };
+             ; *name.borrow_mut() = __rs_v; }};
              ( (if mut_ { "__SlabobBuiltin_RefMut".to_string()
                 } else { "__SlabobBuiltin_Ref".to_string() }),
                vec![ (if name.borrow().clone() == "String" { Struct_ty("String".to_string())
@@ -8254,7 +8254,7 @@ pub fn parse_impl_decl(st: &mut State) -> Vec<Decl> {
      _ => {
         (match accept_assoc_item( st) {
           Some (marker) => {
-             *methods.borrow_mut() = cons(marker.clone(), methods.borrow().clone());
+             { let __rs_v = cons(marker.clone(), methods.borrow().clone()); *methods.borrow_mut() = __rs_v; };
              loop_(generic_trait_impl, impl_tparams, methods, st, trait_name) },
           None => {
           let (m, has_self) =
@@ -8289,7 +8289,7 @@ pub fn parse_impl_decl(st: &mut State) -> Vec<Decl> {
                         , m.ftparams.clone())) , ..m.clone()} },
 }
           ;
-          *methods.borrow_mut() = cons((m.clone(), has_self.clone()), methods.borrow().clone());
+          { let __rs_v = cons((m.clone(), has_self.clone()), methods.borrow().clone()); *methods.borrow_mut() = __rs_v; };
           ignore( (accept_sym( st , Semicolon)));
           loop_(generic_trait_impl, impl_tparams, methods, st, trait_name) },
 }) },
@@ -8413,7 +8413,7 @@ pub fn parse_trait_decl(st: &mut State) -> Vec<Decl> {
                   "supertrait '{}' type arguments are not checked against impls yet (trait name recorded only)"
                   , super_name)))
            } };
-           *supers.borrow_mut() = cons(super_name , supers.borrow().clone()) },
+           { let __rs_v = cons(super_name , supers.borrow().clone()) ; *supers.borrow_mut() = __rs_v; }},
 });
       if accept_sym( st , Plus) { bounds(sp, st, supers) } }
     
@@ -8430,7 +8430,7 @@ pub fn parse_trait_decl(st: &mut State) -> Vec<Decl> {
      _ => {
         (match accept_assoc_item( st) {
           Some (marker) => {
-             *methods.borrow_mut() = cons(marker.clone(), methods.borrow().clone());
+             { let __rs_v = cons(marker.clone(), methods.borrow().clone()); *methods.borrow_mut() = __rs_v; };
              loop_(methods, st, tparams) },
           None => {
           let (m, has_self) =
@@ -8442,7 +8442,7 @@ pub fn parse_trait_decl(st: &mut State) -> Vec<Decl> {
                 parse_method( true , true , st) },
 }
           ;
-          *methods.borrow_mut() =
+          { let __rs_v =
             cons(( sla_ast::FuncDecl {  
                 ftparams :
                   append_list(tparams.clone()
@@ -8450,7 +8450,7 @@ pub fn parse_trait_decl(st: &mut State) -> Vec<Decl> {
                       |tp: String| !ocaml_list::mem(tp, tparams.clone())
                       , m.ftparams.clone())) , ..m.clone()},
               has_self )
-            , methods.borrow().clone());
+            , methods.borrow().clone()); *methods.borrow_mut() = __rs_v; };
           ignore( (accept_sym( st , Semicolon)));
           loop_(methods, st, tparams) },
 }) },
@@ -8595,7 +8595,7 @@ pub fn parse_const_decl(st: &mut State) -> Decl {
             if ! f.is_proto {
               err( st
                 , "definitions are not allowed inside an extern block (prototypes only)") };
-            *decls.borrow_mut() = cons(Func( f) , decls.borrow().clone());
+            { let __rs_v = cons(Func( f) , decls.borrow().clone()); *decls.borrow_mut() = __rs_v; };
             loop_(decls, st) },
          Keyword(__s) if (__s == "pub") => {
             advance( st);
@@ -8603,14 +8603,14 @@ pub fn parse_const_decl(st: &mut State) -> Decl {
             if ! f.is_proto {
               err( st
                 , "definitions are not allowed inside an extern block (prototypes only)") };
-            *decls.borrow_mut() = cons(Func( f) , decls.borrow().clone());
+            { let __rs_v = cons(Func( f) , decls.borrow().clone()); *decls.borrow_mut() = __rs_v; };
             loop_(decls, st) },
          Keyword(__s) if (__s == "fn") => {
             let f = parse_func(None, None, false, false, st, true, false, ());
             if ! f.is_proto {
               err( st
                 , "definitions are not allowed inside an extern block (prototypes only)") };
-            *decls.borrow_mut() = cons(Func( f) , decls.borrow().clone());
+            { let __rs_v = cons(Func( f) , decls.borrow().clone()); *decls.borrow_mut() = __rs_v; };
             loop_(decls, st) },
          _ => {
             err( st
@@ -8721,14 +8721,14 @@ _ => {
         let body =
           sla_ast::Block {   stmts : append_list(prologue.clone(), body.stmts.clone()) , ..body.clone()}
         ;
-        *methods.borrow_mut() =
+        { let __rs_v =
           cons((sla_ast::FuncDecl { fname, ftparams : Vec::new(), params, ret_ty, ret_borrow_origin,
              body, fpub : false,
              is_extern : false, is_proto : false, fno_mangle : false,
              is_variadic : false, va_name : None,
              fcaps, ffails, is_async : false, fspan : msp },
            has_self)
-          , methods.borrow().clone());
+          , methods.borrow().clone()); *methods.borrow_mut() = __rs_v; };
         ignore( (accept_sym( st , Semicolon)));
         loop_(itype, itype_args, methods, st) },
 } }
@@ -8772,7 +8772,7 @@ pub fn parse_macro_decl(st: &mut State) -> Decl {
              Some( (parse_ty( false , st)))
            } else { None }
          ;
-         *params.borrow_mut() = cons(sla_ast::MacroParam { mpname, mpty, mpspan: psp }, params.borrow().clone());
+         { let __rs_v = cons(sla_ast::MacroParam { mpname, mpty, mpspan: psp }, params.borrow().clone()); *params.borrow_mut() = __rs_v; };
          if accept_sym( st , Comma) {
            (match kind( st) {
              Symbol (R_paren) => { () },
@@ -8863,38 +8863,38 @@ pub fn derive_marker_impl(sp: sla_error::Span, tparams: Vec<String>, type_name: 
   ;
   let methods = std::cell::RefCell::new( Vec::new()) ;
   if sla_derive::wants_eq(&names) {
-    *methods.borrow_mut() =
+    { let __rs_v =
       cons(marker( "__derive_eq"
         , vec![ sla_ast::Param { pname: "other".to_string(), pty: self_ty.clone(),
             pborrow : false, pref : false, pmut : false, pstr : false } ]
         , (Prim( I1)) , (expr( (Bool_lit( true)))) , Self_copy)
-      , methods.borrow().clone()) };
+      , methods.borrow().clone()) ; *methods.borrow_mut() = __rs_v; }};
   if ocaml_list::mem("Debug".to_string(), names.clone()) {
-    *methods.borrow_mut() =
+    { let __rs_v =
       cons(marker( "__derive_debug" , Vec::new() , (Prim( Ptr))
         , (expr( (String_lit( "")))) , Self_copy)
-      , methods.borrow().clone()) };
+      , methods.borrow().clone()) ; *methods.borrow_mut() = __rs_v; }};
   if ocaml_list::mem("Hash".to_string(), names.clone()) {
-    *methods.borrow_mut() =
+    { let __rs_v =
       cons(marker( "__derive_hash" , Vec::new() , (Prim( I64))
         , (expr( (ExprDesc::Int_lit("0".to_string(), None)))) , Self_copy)
-      , methods.borrow().clone()) };
+      , methods.borrow().clone()) ; *methods.borrow_mut() = __rs_v; }};
   if ocaml_list::mem("Default".to_string(), names.clone()) {
-    *methods.borrow_mut() =
+    { let __rs_v =
       cons(marker( "__derive_default" , Vec::new() , self_ty.clone(), default_tail, No_self)
-      , methods.borrow().clone()) };
+      , methods.borrow().clone()) ; *methods.borrow_mut() = __rs_v; }};
   if ocaml_list::mem("PartialOrd".to_string(), names.clone()) {
-    *methods.borrow_mut() =
+    { let __rs_v =
       cons(marker( "__derive_partialord"
         , vec![ sla_ast::Param { pname: "other".to_string(), pty: self_ty.clone(),
             pborrow : false, pref : false, pmut : false, pstr : false } ]
         , (Prim( I1)) , (expr( (Bool_lit( true)))) , Self_copy)
-      , methods.borrow().clone()) };
+      , methods.borrow().clone()) ; *methods.borrow_mut() = __rs_v; }};
   if ocaml_list::mem("Copy".to_string(), names.clone()) {
-    *methods.borrow_mut() =
+    { let __rs_v =
       cons(marker( "__derive_copy" , Vec::new() , (Prim( Void))
         , (expr( (ExprDesc::Int_lit("0".to_string(), None)))) , Self_copy)
-      , methods.borrow().clone()) };
+      , methods.borrow().clone()) ; *methods.borrow_mut() = __rs_v; }};
   match methods.borrow().clone().as_slice() {
    [] => { Vec::new() },
    ms => { vec![Impl(sla_ast::ImplDecl { itype: type_name.clone(), itype_args : Vec::new(), imethods: ocaml_list::rev(ms.to_vec()), ispan: sp })] },
@@ -9006,7 +9006,7 @@ pub fn parse_derive_decl(st: &mut State) -> Vec<Decl> {
      Symbol (R_paren) => { advance( st) },
      sla_lexer::Kind::Ident(name) => {
         advance( st);
-        *raw_names.borrow_mut() = cons(name.clone(), raw_names.borrow().clone());
+        { let __rs_v = cons(name.clone(), raw_names.borrow().clone()); *raw_names.borrow_mut() = __rs_v; };
         (match canonical(name.clone()) {
           Some (canon) => {
              if ocaml_list::mem(canon.clone(), names.borrow().clone()) {
@@ -9014,7 +9014,7 @@ pub fn parse_derive_decl(st: &mut State) -> Vec<Decl> {
                  , (format!(
                     "Redeclaration: duplicate @derive({}) in sla unit 21 S4d"
                     , name))) };
-             *names.borrow_mut() = cons(canon.clone(), names.borrow().clone()) },
+             { let __rs_v = cons(canon.clone(), names.borrow().clone()) ; *names.borrow_mut() = __rs_v; }},
           None => { () },
 });
         ignore( (accept_sym( st , Comma)));
@@ -9196,22 +9196,22 @@ pub fn parse_mod_decl(st: &mut State, prefix: Option<String>) -> Vec<Decl> {
     }
   }
   fn add(decls: &RefCell<Vec<Decl>>, prefix: &String, ds: Vec<Decl>) {
-    *decls.borrow_mut() = ocaml_list::rev_append(
+    { let __rs_v = ocaml_list::rev_append(
       ocaml_list::map(|d: Decl| mangle_decl(prefix, d), ds), decls.borrow().clone())
-  }
+  ; *decls.borrow_mut() = __rs_v; }}
   fn loop_(decls: &RefCell<Vec<Decl>>, prefix: &String, st: &mut State) {
     match kind( st) {
      Symbol (R_brace) => { advance( st) },
      Symbol (Semicolon) => { advance( st); loop_(decls, prefix, st) },
      Keyword(__s) if (__s == "mod") => {
-        *decls.borrow_mut() =
-          ocaml_list::rev_append( (parse_mod_decl( st , (Some( prefix.clone())))) , decls.borrow().clone());
+        { let __rs_v =
+          ocaml_list::rev_append( (parse_mod_decl( st , (Some( prefix.clone())))) , decls.borrow().clone()); *decls.borrow_mut() = __rs_v; };
         ignore( (accept_sym( st , Semicolon)));
         loop_(decls, prefix, st) },
      Keyword(__s) if (__s == "pub") && (peek1(st) == Keyword("mod".to_string())) => {
         advance( st);
-        *decls.borrow_mut() =
-          ocaml_list::rev_append( (parse_mod_decl( st , (Some( prefix.clone())))) , decls.borrow().clone());
+        { let __rs_v =
+          ocaml_list::rev_append( (parse_mod_decl( st , (Some( prefix.clone())))) , decls.borrow().clone()); *decls.borrow_mut() = __rs_v; };
         ignore( (accept_sym( st , Semicolon)));
         loop_(decls, prefix, st) },
      sla_lexer::Kind::Ident(__s) if (__s == "use") => { skip_to_semi(st, "use"); loop_(decls, prefix, st) },
@@ -9485,7 +9485,7 @@ pub fn parse_shader_binary(st: &mut State, min_prec: i64) -> ShaderExpr {
      Some ((op, prec)) if prec >= min_prec => {
         advance( st);
         let rhs = parse_shader_binary( st , (prec + 1)) ;
-        *lhs.borrow_mut() = Sh_binary(op, Box::new(lhs.borrow().clone()), Box::new(rhs));
+        { let __rs_v = Sh_binary(op, Box::new(lhs.borrow().clone()), Box::new(rhs)); *lhs.borrow_mut() = __rs_v; };
         loop_(lhs, min_prec, st) },
      _ => { () },
 } }
@@ -9514,9 +9514,9 @@ pub fn parse_shader_postfix(st: &mut State) -> ShaderExpr {
       advance( st);
       let uv = parse_shader_expr( st) ;
       expect_sym( st , R_paren , "')' after sampler coordinates");
-      *expr.borrow_mut() = Sh_sample(Box::new(expr.borrow().clone()), Box::new(uv))
-    } } else {
-      *expr.borrow_mut() = Sh_member(Box::new(expr.borrow().clone()), field) }
+      { let __rs_v = Sh_sample(Box::new(expr.borrow().clone()), Box::new(uv))
+    ; *expr.borrow_mut() = __rs_v; }} } else {
+      { let __rs_v = Sh_member(Box::new(expr.borrow().clone()), field) ; *expr.borrow_mut() = __rs_v; }}
   };
   expr.borrow().clone()
 }
@@ -9548,7 +9548,7 @@ pub fn parse_shader_primary(st: &mut State) -> ShaderExpr {
         let args = std::cell::RefCell::new( Vec::new()) ;
         if kind( st) != Symbol( R_paren) { {
           fn collect(args: &RefCell<Vec<ShaderExpr>>, st: &mut State) {    
-            *args.borrow_mut() = cons(parse_shader_expr( st) , args.borrow().clone());
+            { let __rs_v = cons(parse_shader_expr( st) , args.borrow().clone()); *args.borrow_mut() = __rs_v; };
             if accept_sym( st , Comma) { collect(args, st) } }
           
           collect(&args, st)
@@ -9588,8 +9588,8 @@ pub fn parse_shader_block(st: &mut State) -> Vec<ShaderStmt> {
   while kind( st) != Symbol( R_brace)
         && kind( st) != Eof
   {
-    *stmts.borrow_mut() = cons(parse_shader_stmt( st) , stmts.borrow().clone())
-  };
+    { let __rs_v = cons(parse_shader_stmt( st) , stmts.borrow().clone())
+  ; *stmts.borrow_mut() = __rs_v; }};
   expect_sym( st , R_brace , "'}' to close a shader stage block");
   ocaml_list::rev( stmts.borrow().clone())
 }
@@ -9619,9 +9619,9 @@ pub fn parse_shader_decl(st: &mut State) -> Decl {
           expect_sym( st , Equal , "'=' in shader @const");
           let shcvalue = parse_shader_literal( st) ;
           expect_sym( st , Semicolon , "';' after shader @const");
-          *consts.borrow_mut() =
+          { let __rs_v =
             cons(sla_ast::ShaderConst { shcname: field.shfname.clone(), shcty: field.shfty.clone(), shcvalue },
-            consts.borrow().clone());
+            consts.borrow().clone()); *consts.borrow_mut() = __rs_v; };
         } } else { {
           let qual = expect_ident( st , "a shader qualifier after '@'") ;
           match qual.as_str() {
@@ -9636,20 +9636,20 @@ pub fn parse_shader_decl(st: &mut State) -> Decl {
               while kind( st) != Symbol( R_brace)
                     && kind( st) != Eof
               {
-                *fields.borrow_mut() = cons(parse_shader_field( st) , fields.borrow().clone());
+                { let __rs_v = cons(parse_shader_field( st) , fields.borrow().clone()); *fields.borrow_mut() = __rs_v; };
                 expect_sym( st , Semicolon
                   , "';' after shader @global field")
               };
               expect_sym( st , R_brace
                 , "'}' after shader @global struct");
-              *globals.borrow_mut() =
-                cons(sla_ast::ShaderGlobal { shgname: shgname.clone(), shgfields: ocaml_list::rev(fields.borrow().clone()) }, globals.borrow().clone()); },
+              { let __rs_v =
+                cons(sla_ast::ShaderGlobal { shgname: shgname.clone(), shgfields: ocaml_list::rev(fields.borrow().clone()) }, globals.borrow().clone()); *globals.borrow_mut() = __rs_v; }; },
            "input" => {
-              *inputs.borrow_mut() = cons(parse_shader_field( st) , inputs.borrow().clone());
+              { let __rs_v = cons(parse_shader_field( st) , inputs.borrow().clone()); *inputs.borrow_mut() = __rs_v; };
               expect_sym( st , Semicolon
                 , "';' after shader @input") },
            "param" => {
-              *params.borrow_mut() = cons(parse_shader_field( st) , params.borrow().clone());
+              { let __rs_v = cons(parse_shader_field( st) , params.borrow().clone()); *params.borrow_mut() = __rs_v; };
               expect_sym( st , Semicolon
                 , "';' after shader @param") },
            other => {
@@ -9661,7 +9661,7 @@ pub fn parse_shader_decl(st: &mut State) -> Decl {
         } } },
      Keyword(__s) if (__s == "var") => {
         advance( st);
-        *vars.borrow_mut() = cons(parse_shader_field( st) , vars.borrow().clone());
+        { let __rs_v = cons(parse_shader_field( st) , vars.borrow().clone()); *vars.borrow_mut() = __rs_v; };
         expect_sym( st , Semicolon , "';' after shader var") },
      sla_lexer::Kind::Ident(__s) if (__s == "priority") => {
         advance( st);
@@ -9675,13 +9675,13 @@ pub fn parse_shader_decl(st: &mut State) -> Decl {
         expect_sym( st , Semicolon , "';' after shader priority") },
      sla_lexer::Kind::Ident(__s) if (__s == "init") => {
         advance( st);
-        *init.borrow_mut() = append_list(init.borrow().clone() , parse_shader_block( st)) },
+        { let __rs_v = append_list(init.borrow().clone() , parse_shader_block( st)) ; *init.borrow_mut() = __rs_v; }},
      sla_lexer::Kind::Ident(__s) if (__s == "vertex") => {
         advance( st);
-        *vertex.borrow_mut() = append_list(vertex.borrow().clone() , parse_shader_block( st)) },
+        { let __rs_v = append_list(vertex.borrow().clone() , parse_shader_block( st)) ; *vertex.borrow_mut() = __rs_v; }},
      sla_lexer::Kind::Ident(__s) if (__s == "fragment") => {
         advance( st);
-        *fragment.borrow_mut() = append_list(fragment.borrow().clone() , parse_shader_block( st)) },
+        { let __rs_v = append_list(fragment.borrow().clone() , parse_shader_block( st)) ; *fragment.borrow_mut() = __rs_v; }},
      _ => {
         err( st
           , (format!(
@@ -9810,17 +9810,17 @@ pub fn parse_decl(st: &mut State) -> Vec<Decl> {
                  Eof => {
                     err( st , "unterminated cfg arguments") },
                  Symbol (L_paren) => {
-                    *depth.borrow_mut() += 1; *toks.borrow_mut() = cons("(".to_string(), toks.borrow().clone()) },
+                    *depth.borrow_mut() += 1; { let __rs_v = cons("(".to_string(), toks.borrow().clone()) ; *toks.borrow_mut() = __rs_v; }},
                  Symbol (R_paren) => {
                     *depth.borrow_mut() -= 1;
-                    if depth.borrow().clone() > 0 { *toks.borrow_mut() = cons(")".to_string(), toks.borrow().clone()) } },
+                    if depth.borrow().clone() > 0 { { let __rs_v = cons(")".to_string(), toks.borrow().clone()) ; *toks.borrow_mut() = __rs_v; }} },
                  sla_lexer::Kind::Ident(n) | Keyword (n) => {
-                    *toks.borrow_mut() = cons(n , toks.borrow().clone()) },
-                 sla_lexer::Kind::String_lit(lit) => { *toks.borrow_mut() = cons(lit , toks.borrow().clone()) },
+                    { let __rs_v = cons(n , toks.borrow().clone()) ; *toks.borrow_mut() = __rs_v; }},
+                 sla_lexer::Kind::String_lit(lit) => { { let __rs_v = cons(lit , toks.borrow().clone()) ; *toks.borrow_mut() = __rs_v; }},
                  Symbol (Equal) => {
-                    *toks.borrow_mut() = cons("=".to_string(), toks.borrow().clone()) },
+                    { let __rs_v = cons("=".to_string(), toks.borrow().clone()) ; *toks.borrow_mut() = __rs_v; }},
                  Symbol (Comma) => {
-                    *toks.borrow_mut() = cons(",".to_string(), toks.borrow().clone()) },
+                    { let __rs_v = cons(",".to_string(), toks.borrow().clone()) ; *toks.borrow_mut() = __rs_v; }},
                  _ => { () },
 });
                advance( st)
@@ -10298,13 +10298,13 @@ pub fn scan_type_surface_array(toks: Vec<sla_lexer::Token>) -> TypeSurface {
           ;
           (match kind_at(toks, n, i) {
             Symbol (L_brace) => {
-               *variant_kinds.borrow_mut() = cons((ename.clone(), vname, PayloadKind::Struct) , variant_kinds.borrow().clone());
+               { let __rs_v = cons((ename.clone(), vname, PayloadKind::Struct) , variant_kinds.borrow().clone()); *variant_kinds.borrow_mut() = __rs_v; };
                variants(toks, ename, n, variant_kinds, skip_balanced(toks, n, i, L_brace, R_brace, 0)) },
             Symbol (L_paren) => {
-               *variant_kinds.borrow_mut() = cons((ename.clone(), vname, PayloadKind::Tuple) , variant_kinds.borrow().clone());
+               { let __rs_v = cons((ename.clone(), vname, PayloadKind::Tuple) , variant_kinds.borrow().clone()); *variant_kinds.borrow_mut() = __rs_v; };
                variants(toks, ename, n, variant_kinds, skip_balanced(toks, n, i, L_paren, R_paren, 0)) },
             _ => {
-               *variant_kinds.borrow_mut() = cons((ename.clone(), vname, PayloadKind::Unit) , variant_kinds.borrow().clone());
+               { let __rs_v = cons((ename.clone(), vname, PayloadKind::Unit) , variant_kinds.borrow().clone()); *variant_kinds.borrow_mut() = __rs_v; };
                variants(toks, ename, n, variant_kinds, i) },
 }) },
        Symbol (Comma) => { variants(toks, ename, n, variant_kinds, i + 1) },
@@ -10323,13 +10323,13 @@ pub fn scan_type_surface_array(toks: Vec<sla_lexer::Token>) -> TypeSurface {
                 (toks[(i + 1) as usize].kind.clone(), toks[(i + 2) as usize].kind.clone())
               {
                (sla_lexer::Kind::Ident(nm), Symbol (Less_than)) => {
-                  *generic_fn_names.borrow_mut() = cons(nm , generic_fn_names.borrow().clone()) },
+                  { let __rs_v = cons(nm , generic_fn_names.borrow().clone()) ; *generic_fn_names.borrow_mut() = __rs_v; }},
                _ => { () },
 }) } },
         Keyword(__s) if (__s == "struct" || __s == "union") => {
            if i + 1 < n {
              (match toks[(i + 1) as usize].kind.clone() {
-               sla_lexer::Kind::Ident(nm) => { *struct_names.borrow_mut() = cons(nm , struct_names.borrow().clone()) },
+               sla_lexer::Kind::Ident(nm) => { { let __rs_v = cons(nm , struct_names.borrow().clone()) ; *struct_names.borrow_mut() = __rs_v; }},
                _ => { () },
 }) } },
         Keyword(__s) if (__s == "type") => {
@@ -10338,14 +10338,14 @@ pub fn scan_type_surface_array(toks: Vec<sla_lexer::Token>) -> TypeSurface {
               [skip_recorded_decl]). */
            if i + 1 < n {
              (match toks[(i + 1) as usize].kind.clone() {
-               sla_lexer::Kind::Ident(nm) => { *struct_names.borrow_mut() = cons(nm , struct_names.borrow().clone()) },
+               sla_lexer::Kind::Ident(nm) => { { let __rs_v = cons(nm , struct_names.borrow().clone()) ; *struct_names.borrow_mut() = __rs_v; }},
                _ => { () },
 }) } },
         Keyword(__s) if (__s == "enum") => {
            if i + 1 < n {
              (match toks[(i + 1) as usize].kind.clone() {
                sla_lexer::Kind::Ident(nm) => {
-                  *enum_names.borrow_mut() = cons(nm.clone(), enum_names.borrow().clone());
+                  { let __rs_v = cons(nm.clone(), enum_names.borrow().clone()); *enum_names.borrow_mut() = __rs_v; };
                   scan_enum_variants(&toks, n, &variant_kinds, nm.clone(), i + 2) },
                _ => { () },
 }) } },
@@ -10472,7 +10472,7 @@ pub fn desugar_defers(prog: Program) -> Program {
     let own : std::cell::RefCell<Vec<Expr>>    = std::cell::RefCell::new( Vec::new()) ;
     let chain0 = chain.clone(); 
     let out : std::cell::RefCell<Vec<Stmt>>    = std::cell::RefCell::new( Vec::new()) ;
-    let push = |s: Stmt| { *out.borrow_mut() = cons(s, out.borrow().clone()) }; 
+    let push = |s: Stmt| { { let __rs_v = cons(s, out.borrow().clone()) ; *out.borrow_mut() = __rs_v; }}; 
     let push_all = |ss: Vec<Stmt>| { ocaml_list::iter(|s: Stmt| push(s), ss) }; 
     let last_was_exit = std::cell::RefCell::new( false) ;
     ocaml_list::iter(
@@ -10481,7 +10481,7 @@ pub fn desugar_defers(prog: Program) -> Program {
         match stmt.sdesc.clone() {
          StmtDesc::Defer(call) => {
             let template = snapshot_call(counter, &out, append_list(chain0.clone(), vec![own.borrow().clone()]), (*call).clone());
-            *own.borrow_mut() = append_list(own.borrow().clone() , vec![ template ]) },
+            { let __rs_v = append_list(own.borrow().clone() , vec![ template ]) ; *own.borrow_mut() = __rs_v; }},
          StmtDesc::Return (value) => {
             let value = ocaml_option::map(|__v: Expr| process_expr(counter, append_list(chain0.clone(), vec![own.borrow().clone()]), __v), value.map(|__bx| (*__bx).clone()));
             let ch = append_list(chain0.clone(), vec![own.borrow().clone()]);
@@ -10528,7 +10528,7 @@ pub fn desugar_defers(prog: Program) -> Program {
         |arg: Expr| {
           let arg = process_expr(counter, chain.clone(), arg);
           let name = fresh(counter, "__dfa_");
-          *out.borrow_mut() = cons(sla_ast::Stmt { sdesc: Let(name.clone(), None, arg.clone()), sspan: arg.espan }, out.borrow().clone());
+          { let __rs_v = cons(sla_ast::Stmt { sdesc: Let(name.clone(), None, arg.clone()), sspan: arg.espan }, out.borrow().clone()); *out.borrow_mut() = __rs_v; };
           ident(arg.espan, name) },
         args)
     }
@@ -11879,14 +11879,14 @@ pub fn extract_const_items(toks: Vec<sla_lexer::Token>) -> Vec<Vec<sla_lexer::To
         ;
         let e = if is_fn { fn_slice_end(&arr, n, s) } else { const_slice_end(&arr, n, s) } ;
         if e > s {
-          *slices.borrow_mut() = cons(ocaml_array::to_list(ocaml_array::sub(arr.clone(), s, e - s)) , slices.borrow().clone()) };
+          { let __rs_v = cons(ocaml_array::to_list(ocaml_array::sub(arr.clone(), s, e - s)) , slices.borrow().clone()) ; *slices.borrow_mut() = __rs_v; }};
         *i.borrow_mut() = max( e , (s + 1)) },
      None => {
-        (match kind_at(&arr, n, i.borrow().clone()) {
+        ({ let __rs_scr = kind_at(&arr, n, i.borrow().clone()) ; match __rs_scr {
           k if is_open(k.clone()) => { *depth.borrow_mut() += 1 },
           k if is_close(k.clone()) => { *depth.borrow_mut() -= 1 },
           _ => { () },
-});
+} });
         *i.borrow_mut() += 1 },
 }
   };
@@ -11929,47 +11929,47 @@ pub fn macro_def_tokens(toks: Vec<sla_lexer::Token>) -> Vec<(String, bool, Vec<s
   let depth = std::cell::RefCell::new( 0) ;
   let exported = std::cell::RefCell::new( false) ;
   while i.borrow().clone() < n {
-    (match
+    ({ let __rs_scr =
        (kind_at(&arr, n, i.borrow().clone()), kind_at(&arr, n, i.borrow().clone() + 1), kind_at(&arr, n, i.borrow().clone() + 2),
         kind_at(&arr, n, i.borrow().clone() + 3))
-     {
+     ; match __rs_scr {
       (Symbol(Hash), Symbol(L_bracket), sla_lexer::Kind::Ident(__me), Symbol(R_bracket)) if __me == "macro_export" && depth.borrow().clone() == 0 => {
          *exported.borrow_mut() = true;
-         *i.borrow_mut() = i.borrow().clone() + 4 },
+         { let __rs_v = i.borrow().clone() + 4 ; *i.borrow_mut() = __rs_v; }},
       (sla_lexer::Kind::Ident(__mr), Symbol(Bang), sla_lexer::Kind::Ident(mname), _) if __mr == "macro_rules" && depth.borrow().clone() == 0 => { {
          let j = std::cell::RefCell::new( (i.borrow().clone() + 3)) ;
-         match kind_at(&arr, n, j.borrow().clone()) {
+         { let __rs_scr = kind_at(&arr, n, j.borrow().clone()) ; match __rs_scr {
           Symbol
              (L_brace | L_paren
              | L_bracket) => {
              let d = std::cell::RefCell::new( 0) ;
              let started = std::cell::RefCell::new( false) ;
              while j.borrow().clone() < n && (! started.borrow().clone() || d.borrow().clone() > 0) {
-               (match kind_at(&arr, n, j.borrow().clone()) {
+               ({ let __rs_scr = kind_at(&arr, n, j.borrow().clone()) ; match __rs_scr {
                  k if is_open(k.clone()) => { *d.borrow_mut() += 1;
                     *started.borrow_mut() = true },
                  k if is_close(k.clone()) => { *d.borrow_mut() -= 1 },
                  _ => { () },
-});
+} });
                *j.borrow_mut() += 1
              };
              if kind_at(&arr, n, j.borrow().clone()) == Symbol(Semicolon)
              { *j.borrow_mut() += 1 };
-             *defs.borrow_mut() =
+             { let __rs_v =
                cons((mname.clone(), exported.borrow().clone(), ocaml_array::to_list(ocaml_array::sub(arr.clone(), i.borrow().clone(), j.borrow().clone() - i.borrow().clone())))
-               , defs.borrow().clone());
+               , defs.borrow().clone()); *defs.borrow_mut() = __rs_v; };
              *exported.borrow_mut() = false;
-             *i.borrow_mut() = j.borrow().clone() },
+             { let __rs_v = j.borrow().clone() ; *i.borrow_mut() = __rs_v; }},
           _ => {
              *exported.borrow_mut() = false;
              *i.borrow_mut() += 1 },
-}} },
+} }} },
       (k, _, _, _) => {
          if is_open(k.clone()) { *depth.borrow_mut() += 1 } else if is_close(k.clone()) { *depth.borrow_mut() -= 1 };
          if k.clone() != Symbol(Hash) {
            *exported.borrow_mut() = false };
          *i.borrow_mut() += 1 },
-})
+} })
   };
   ocaml_list::rev( defs.borrow().clone())
 }
@@ -12149,7 +12149,7 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
     for _pass in 1..=4 {
       let i = std::cell::RefCell::new(0);
       while i.borrow().clone() < n {
-        match (kind_at(toks, n, i.borrow().clone()), kind_at(toks, n, i.borrow().clone() + 1)) {
+        { let __rs_scr = (kind_at(toks, n, i.borrow().clone()), kind_at(toks, n, i.borrow().clone() + 1)) ; match __rs_scr {
           (Keyword(__kw), sla_lexer::Kind::Ident(name)) if __kw == "const" && !st.const_lens.contains_key(&name) => {
              let j = std::cell::RefCell::new(i.borrow().clone() + 2);
              while j.borrow().clone() < n
@@ -12162,11 +12162,11 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
                while k.borrow().clone() < n
                  && !(depth.borrow().clone() == 0 && kind_at(toks, n, k.borrow().clone()) == Symbol(Semicolon))
                {
-                 match kind_at(toks, n, k.borrow().clone()) {
+                 { let __rs_scr = kind_at(toks, n, k.borrow().clone()) ; match __rs_scr {
                    Symbol(L_paren | L_bracket | L_brace) => { *depth.borrow_mut() += 1 },
                    Symbol(R_paren | R_bracket | R_brace) => { *depth.borrow_mut() -= 1 },
                    _ => { () },
-                 };
+                 } };
                  *k.borrow_mut() += 1
                };
                let slice = ocaml_array::to_list(ocaml_array::sub(toks.clone(), j.borrow().clone() + 1, k.borrow().clone() - j.borrow().clone() - 1));
@@ -12174,10 +12174,10 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
                  Some(v) => { st.const_lens.insert(name.clone(), v); () },
                  None => { () },
                };
-               *i.borrow_mut() = k.borrow().clone()
-             } },
+               { let __rs_v = k.borrow().clone()
+             ; *i.borrow_mut() = __rs_v; }} },
           _ => { () },
-        };
+        } };
         *i.borrow_mut() += 1
       }
     }
@@ -12202,8 +12202,8 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
   } };
   let decls = std::cell::RefCell::new( Vec::new()) ;
   while kind(&st) != Eof {
-    *decls.borrow_mut() = ocaml_list::rev_append(parse_decl(&mut st), decls.borrow().clone())
-  };
+    { let __rs_v = ocaml_list::rev_append(parse_decl(&mut st), decls.borrow().clone())
+  ; *decls.borrow_mut() = __rs_v; }};
   let decls = ocaml_list::rev( decls.borrow().clone()) ;
   let decls =
     if st.rattle_compat { {
@@ -12261,7 +12261,7 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
               sla_lexer::Kind::Ident(name)
                if simd_lane_ty(&name) != None
                     && !ocaml_list::mem(name.clone(), seen.borrow().clone()) => {
-                 *seen.borrow_mut() = cons(name.clone(), seen.borrow().clone()) },
+                 { let __rs_v = cons(name.clone(), seen.borrow().clone()) ; *seen.borrow_mut() = __rs_v; }},
               _ => { () },
              } },
           st.toks.clone());
@@ -12298,7 +12298,7 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
               sla_lexer::Kind::Ident(name)
                if atomic_prim_of_name(&name) != None
                     && !ocaml_list::mem(name.clone(), seen.borrow().clone()) => {
-                 *seen.borrow_mut() = cons(name.clone(), seen.borrow().clone()) },
+                 { let __rs_v = cons(name.clone(), seen.borrow().clone()) ; *seen.borrow_mut() = __rs_v; }},
               _ => { () },
              } },
           st.toks.clone());

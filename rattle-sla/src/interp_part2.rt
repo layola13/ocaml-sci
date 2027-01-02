@@ -657,7 +657,7 @@ pub fn y_parse_quoted_gathered(p: YParser, first_text: String, line_no: i64, col
                     let mut cur = Rc::new(RefCell::new(YCursorInner {
                         yc_buf: deref_clone(&(buf.clone())), yc_i: 0, yc_line: line_no.clone(), yc_col: col.clone()
                     }));
-                    match ocaml_try(|| {
+                    { let __rs_scr = ocaml_try(|| {
                         {
                             let mut text = if (quote.clone() == '\'') {
                                 y_parse_single(cur.clone())
@@ -684,7 +684,7 @@ pub fn y_parse_quoted_gathered(p: YParser, first_text: String, line_no: i64, col
                                 }
                             }
                         }
-                    }) {
+                    }) ; match __rs_scr {
                         Ok(__v) => __v, Err(__e) => match __e {
                             OcamlExn::Yaml_unterminated => {
                                 {
@@ -698,7 +698,7 @@ pub fn y_parse_quoted_gathered(p: YParser, first_text: String, line_no: i64, col
                             }, __other => ocaml_reraise(__other)
                         
 }
-                    }
+                    } }
                 }
             });
             *loop___slot.borrow_mut() = Some(loop_.clone());
@@ -1854,14 +1854,14 @@ pub fn yaml_resolve(root: Tval, path: String) -> Option<Tval> {
                             ()
                         }, Some(v) => {
                             if ((v.clone()).borrow().tk.clone() == 7) {
-                                *(cursor.clone()).borrow_mut() = list_assoc_opt(&(seg.clone()), &(deref_clone(&((v.clone()).borrow().ttab.clone()))))
-                            }
+                                { let __rs_v = list_assoc_opt(&(seg.clone()), &(deref_clone(&((v.clone()).borrow().ttab.clone()))))
+                            ; *(cursor.clone()).borrow_mut() = __rs_v; }}
                             else {
                                 if ((v.clone()).borrow().tk.clone() == 6) {
                                     match yaml_parse_index(seg.clone()) {
                                         Some(idx) if (idx.clone() < (list_length(&(deref_clone(&((v.clone()).borrow().ta.clone())))))) => {
-                                            *(cursor.clone()).borrow_mut() = Some(list_nth(&(deref_clone(&((v.clone()).borrow().ta.clone()))), (idx.clone())))
-                                        }, _ => {
+                                            { let __rs_v = Some(list_nth(&(deref_clone(&((v.clone()).borrow().ta.clone()))), (idx.clone())))
+                                        ; *(cursor.clone()).borrow_mut() = __rs_v; }}, _ => {
                                             *(cursor.clone()).borrow_mut() = None
                                         }
                                     }
@@ -1906,19 +1906,19 @@ pub fn yaml_walk_parent(root: Tval, segs: Vec<String>) -> Result<Tval, i64> {
                 list_iter(|seg| {
                     if (deref_clone(&(status.clone())) == 0) {
                         if ((deref_clone(&(cursor.clone()))).borrow().tk.clone() == 7) {
-                            match list_assoc_opt(&(seg.clone()), &(deref_clone(&((deref_clone(&(cursor.clone()))).borrow().ttab.clone())))) {
+                            { let __rs_scr = list_assoc_opt(&(seg.clone()), &(deref_clone(&((deref_clone(&(cursor.clone()))).borrow().ttab.clone())))) ; match __rs_scr {
                                 Some(v) => {
                                     *(cursor.clone()).borrow_mut() = v.clone()
                                 }, None => {
                                     {
                                         let mut t = new_tval(7);
                                         {
-                                            *((deref_clone(&(cursor.clone()))).borrow().ttab.clone()).borrow_mut() = list_append(deref_clone(&((deref_clone(&(cursor.clone()))).borrow().ttab.clone())), vec![(seg.clone(), t.clone())]);
+                                            { let __rs_v = list_append(deref_clone(&((deref_clone(&(cursor.clone()))).borrow().ttab.clone())), vec![(seg.clone(), t.clone())]); *((deref_clone(&(cursor.clone()))).borrow().ttab.clone()).borrow_mut() = __rs_v; };
                                             *(cursor.clone()).borrow_mut() = t.clone()
                                         }
                                     }
                                 }
-                            }
+                            } }
                         }
                         else {
                             if ((deref_clone(&(cursor.clone()))).borrow().tk.clone() == 6) {
@@ -1930,8 +1930,8 @@ pub fn yaml_walk_parent(root: Tval, segs: Vec<String>) -> Result<Tval, i64> {
                                             *(status.clone()).borrow_mut() = 3
                                         }
                                         else {
-                                            *(cursor.clone()).borrow_mut() = list_nth(&(deref_clone(&((deref_clone(&(cursor.clone()))).borrow().ta.clone()))), (idx.clone()))
-                                        }
+                                            { let __rs_v = list_nth(&(deref_clone(&((deref_clone(&(cursor.clone()))).borrow().ta.clone()))), (idx.clone()))
+                                        ; *(cursor.clone()).borrow_mut() = __rs_v; }}
                                     }
                                 }
                             }
@@ -1977,7 +1977,7 @@ pub fn yaml_set_value(doc: TomlDoc, path: String, value: Tval) -> i64 {
                         let mut key = yaml_last_seg(segs.clone());
                         {
                             if list_mem_assoc(&(key.clone()), &(deref_clone(&((parent.clone()).borrow().ttab.clone())))) {
-                                *((parent.clone()).borrow().ttab.clone()).borrow_mut() = list_map(|(k, v)| {
+                                { let __rs_v = list_map(|(k, v)| {
                                     if (k.clone() == key.clone()) {
                                         (k.clone(), value.clone())
                                     }
@@ -1985,10 +1985,10 @@ pub fn yaml_set_value(doc: TomlDoc, path: String, value: Tval) -> i64 {
                                         (k.clone(), v.clone())
                                     }
                                 }, &(deref_clone(&((parent.clone()).borrow().ttab.clone()))))
-                            }
+                            ; *((parent.clone()).borrow().ttab.clone()).borrow_mut() = __rs_v; }}
                             else {
-                                *((parent.clone()).borrow().ttab.clone()).borrow_mut() = list_append(deref_clone(&((parent.clone()).borrow().ttab.clone())), vec![(key.clone(), value.clone())])
-                            };
+                                { let __rs_v = list_append(deref_clone(&((parent.clone()).borrow().ttab.clone())), vec![(key.clone(), value.clone())])
+                            ; *((parent.clone()).borrow().ttab.clone()).borrow_mut() = __rs_v; }};
                             *((doc.clone()).td_ser.clone()).borrow_mut() = "".to_string();
                             0
                         }
@@ -2024,19 +2024,19 @@ pub fn yaml_push_value(doc: TomlDoc, path: String, value: Tval) -> i64 {
                             {
                                 let mut key = yaml_last_seg(segs.clone());
                                 {
-                                    match list_assoc_opt(&(key.clone()), &(deref_clone(&((parent.clone()).borrow().ttab.clone())))) {
+                                    { let __rs_scr = list_assoc_opt(&(key.clone()), &(deref_clone(&((parent.clone()).borrow().ttab.clone())))) ; match __rs_scr {
                                         Some(arr) => {
-                                            *((arr.clone()).borrow().ta.clone()).borrow_mut() = list_append(deref_clone(&((arr.clone()).borrow().ta.clone())), vec![value.clone()])
-                                        }, None => {
+                                            { let __rs_v = list_append(deref_clone(&((arr.clone()).borrow().ta.clone())), vec![value.clone()])
+                                        ; *((arr.clone()).borrow().ta.clone()).borrow_mut() = __rs_v; }}, None => {
                                             {
                                                 let mut arr = new_tval(6);
                                                 {
                                                     *((arr.clone()).borrow().ta.clone()).borrow_mut() = vec![value.clone()];
-                                                    *((parent.clone()).borrow().ttab.clone()).borrow_mut() = list_append(deref_clone(&((parent.clone()).borrow().ttab.clone())), vec![(key.clone(), arr.clone())])
-                                                }
+                                                    { let __rs_v = list_append(deref_clone(&((parent.clone()).borrow().ttab.clone())), vec![(key.clone(), arr.clone())])
+                                                ; *((parent.clone()).borrow().ttab.clone()).borrow_mut() = __rs_v; }}
                                             }
                                         }
-                                    };
+                                    } };
                                     *((doc.clone()).td_ser.clone()).borrow_mut() = "".to_string();
                                     0
                                 }
@@ -2063,13 +2063,13 @@ pub fn yaml_remove_at(doc: TomlDoc, path: String) -> i64 {
                         list_iter(|seg| {
                             if (deref_clone(&(status.clone())) == 0) {
                                 if ((deref_clone(&(cursor.clone()))).borrow().tk.clone() == 7) {
-                                    match list_assoc_opt(&(seg.clone()), &(deref_clone(&((deref_clone(&(cursor.clone()))).borrow().ttab.clone())))) {
+                                    { let __rs_scr = list_assoc_opt(&(seg.clone()), &(deref_clone(&((deref_clone(&(cursor.clone()))).borrow().ttab.clone())))) ; match __rs_scr {
                                         Some(v) => {
                                             *(cursor.clone()).borrow_mut() = v.clone()
                                         }, None => {
                                             *(status.clone()).borrow_mut() = 3
                                         }
-                                    }
+                                    } }
                                 }
                                 else {
                                     if ((deref_clone(&(cursor.clone()))).borrow().tk.clone() == 6) {
@@ -2081,8 +2081,8 @@ pub fn yaml_remove_at(doc: TomlDoc, path: String) -> i64 {
                                                     *(status.clone()).borrow_mut() = 3
                                                 }
                                                 else {
-                                                    *(cursor.clone()).borrow_mut() = list_nth(&(deref_clone(&((deref_clone(&(cursor.clone()))).borrow().ta.clone()))), (idx.clone()))
-                                                }
+                                                    { let __rs_v = list_nth(&(deref_clone(&((deref_clone(&(cursor.clone()))).borrow().ta.clone()))), (idx.clone()))
+                                                ; *(cursor.clone()).borrow_mut() = __rs_v; }}
                                             }
                                         }
                                     }
@@ -2101,9 +2101,9 @@ pub fn yaml_remove_at(doc: TomlDoc, path: String) -> i64 {
                                 if ((deref_clone(&(cursor.clone()))).borrow().tk.clone() == 7) {
                                     if list_mem_assoc(&(last.clone()), &(deref_clone(&((deref_clone(&(cursor.clone()))).borrow().ttab.clone())))) {
                                         {
-                                            *((deref_clone(&(cursor.clone()))).borrow().ttab.clone()).borrow_mut() = list_filter(|(k, _)| {
+                                            { let __rs_v = list_filter(|(k, _)| {
                                                 (k.clone() != last.clone())
-                                            }, &(deref_clone(&((deref_clone(&(cursor.clone()))).borrow().ttab.clone()))));
+                                            }, &(deref_clone(&((deref_clone(&(cursor.clone()))).borrow().ttab.clone())))); *((deref_clone(&(cursor.clone()))).borrow().ttab.clone()).borrow_mut() = __rs_v; };
                                             *((doc.clone()).td_ser.clone()).borrow_mut() = "".to_string();
                                             0
                                         }
@@ -2123,9 +2123,9 @@ pub fn yaml_remove_at(doc: TomlDoc, path: String) -> i64 {
                                                 }
                                                 else {
                                                     {
-                                                        *((deref_clone(&(cursor.clone()))).borrow().ta.clone()).borrow_mut() = list_filteri(|k, _| {
+                                                        { let __rs_v = list_filteri(|k, _| {
                                                             (k.clone() != (idx.clone()))
-                                                        }, &(deref_clone(&((deref_clone(&(cursor.clone()))).borrow().ta.clone()))));
+                                                        }, &(deref_clone(&((deref_clone(&(cursor.clone()))).borrow().ta.clone())))); *((deref_clone(&(cursor.clone()))).borrow().ta.clone()).borrow_mut() = __rs_v; };
                                                         *((doc.clone()).td_ser.clone()).borrow_mut() = "".to_string();
                                                         0
                                                     }
@@ -5413,7 +5413,7 @@ pub fn http_conn_header(keep: bool) -> String {
 pub fn http_resp_finish(r: HttpSresp) {
     {
         (r.clone()).borrow_mut().hsr_ended = true;
-        match (r.clone()).borrow().hsr_req.clone() {
+        { let __rs_scr = (r.clone()).borrow().hsr_req.clone() ; match __rs_scr {
             Some(q) => {
                 {
                     (q.clone()).borrow_mut().hsq_done = true;
@@ -5424,7 +5424,7 @@ pub fn http_resp_finish(r: HttpSresp) {
             }, None => {
                 ()
             }
-        };
+        } };
         if !((r.clone()).borrow().hsr_keep.clone()) {
             {
                 match ocaml_try(|| {
@@ -5893,7 +5893,7 @@ pub fn http_is_chunked(hdrs: Vec<(String, String)>) -> bool {
     }
 }
 pub fn http_do_request_once(req: HttpReq) -> HttpResp {
-    match http_parse_url((req.clone()).borrow().hr_url.clone()) {
+    { let __rs_scr = http_parse_url((req.clone()).borrow().hr_url.clone()) ; match __rs_scr {
         None => {
             panic!("End_of_file")
         }, Some((host, port, path)) => {
@@ -6256,7 +6256,7 @@ pub fn http_do_request_once(req: HttpReq) -> HttpResp {
                 }
             }
         }
-    }
+    } }
 }
 // Skip interim 1xx heads (except 101); validate every head.
 // Bytes already buffered past an interim head are the start

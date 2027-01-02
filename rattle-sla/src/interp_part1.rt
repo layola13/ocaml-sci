@@ -698,14 +698,14 @@ pub fn unix_recv(fd: Fd, buf: BytesT, off: i64, len: i64,
         panic!("Invalid_argument: Unix.recv");
     }
     let mut tmp = vec![0u8; len as usize];
-    match fd.borrow_mut().read(&mut tmp) {
+    { let __rs_scr = fd.borrow_mut().read(&mut tmp) ; match __rs_scr {
         Ok(n) => {
             let mut out = buf.borrow_mut();
             for i in 0..n { out[off as usize + i] = tmp[i]; }
             n as i64
         }
         Err(e) => panic!("Unix_error: recv: {}", e),
-    }
+    } }
 }
 // Unix.shutdown has no File shape: loud, never a fake no-op success.
 // Every call site already wraps it in ocaml_try (ignore or VInt(6)).
@@ -1847,8 +1847,8 @@ pub fn block_remove(it: Interp, id: i64) {
     let live_block_bytes = it.borrow().live_block_bytes.clone();
     match hashtbl_find_opt(&blocks, &id) {
         Some(b) => {
-            *live_block_bytes.borrow_mut() =
-                *live_block_bytes.borrow() - bytes_length(&b);
+            { let __rs_v =
+                *live_block_bytes.borrow() - bytes_length(&b); *live_block_bytes.borrow_mut() = __rs_v; };
             // seg80: overlay entries keyed by this block are dead once
             // the block is gone (ids are never reused).  Clearing here
             // covers every release path (Release instruction, free /
@@ -2075,7 +2075,7 @@ pub fn create(
 // ---- OCaml line 775 ----
 pub fn step_gas(it: Interp) {
     let gas = it.borrow().gas.clone();
-    *gas.borrow_mut() = *gas.borrow() + 1;
+    { let __rs_v = *gas.borrow() + 1; *gas.borrow_mut() = __rs_v; };
     match it.borrow().gas_limit {
         Some(lim) if *gas.borrow() > lim => {
             // OCaml: Trap.raise_report (Trap.make Trap.Gas_exceeded
@@ -2130,7 +2130,7 @@ pub fn f32_of_u64(v: i64) -> f64 {
     } else {
         let e: OcamlRef<i64> = ocaml_ref(63);
         while v & (1i64.wrapping_shl(*e.borrow() as u32)) == 0 {
-            *e.borrow_mut() = *e.borrow() - 1;
+            { let __rs_v = *e.borrow() - 1; *e.borrow_mut() = __rs_v; };
         }
         if *e.borrow() <= 23 {
             v as f64
@@ -2141,11 +2141,11 @@ pub fn f32_of_u64(v: i64) -> f64 {
             let rem = v & ((1i64.wrapping_shl(shift as u32)).wrapping_sub(1));
             let half = 1i64.wrapping_shl((shift - 1) as u32);
             if rem > half || (rem == half && *mant.borrow() & 1 == 1) {
-                *mant.borrow_mut() = mant.borrow().wrapping_add(1);
+                { let __rs_v = mant.borrow().wrapping_add(1); *mant.borrow_mut() = __rs_v; };
             }
             if *mant.borrow() == 16777216 {
-                *mant.borrow_mut() = ((*mant.borrow() as u64) >> 1) as i64;
-                *e.borrow_mut() = *e.borrow() + 1;
+                { let __rs_v = ((*mant.borrow() as u64) >> 1) as i64; *mant.borrow_mut() = __rs_v; };
+                { let __rs_v = *e.borrow() + 1; *e.borrow_mut() = __rs_v; };
             }
             let bits = (((*e.borrow() + 127) as i64).wrapping_shl(23))
                 | (*mant.borrow() & 0x7FFFFF);
@@ -2533,8 +2533,8 @@ pub fn read_bytes_le(bytes: BytesT, off: i64, width: i64) -> i64 {
     let acc: OcamlRef<i64> = ocaml_ref(0);
     let mut i = width - 1;
     while i >= 0 {
-        *acc.borrow_mut() = acc.borrow().wrapping_shl(8)
-            | (bytes_get(&bytes, off + i) as u8 as i64);
+        { let __rs_v = acc.borrow().wrapping_shl(8)
+            | (bytes_get(&bytes, off + i) as u8 as i64); *acc.borrow_mut() = __rs_v; };
         i -= 1;
     }
     *acc.borrow()
@@ -3343,28 +3343,28 @@ pub fn json_escape_append(buf: BufferT, s: String, escape_unicode: bool) -> bool
         let c = sbyte(&s, *i.borrow()) as u8 as i64;
         if c == 34 {
             buffer_add_string(&buf, &"\\\"".to_string());
-            *i.borrow_mut() = *i.borrow() + 1;
+            { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
         } else if c == 92 {
             buffer_add_string(&buf, &"\\\\".to_string());
-            *i.borrow_mut() = *i.borrow() + 1;
+            { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
         } else if c == 10 {
             buffer_add_string(&buf, &"\\n".to_string());
-            *i.borrow_mut() = *i.borrow() + 1;
+            { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
         } else if c == 13 {
             buffer_add_string(&buf, &"\\r".to_string());
-            *i.borrow_mut() = *i.borrow() + 1;
+            { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
         } else if c == 9 {
             buffer_add_string(&buf, &"\\t".to_string());
-            *i.borrow_mut() = *i.borrow() + 1;
+            { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
         } else if c == 8 {
             buffer_add_string(&buf, &"\\b".to_string());
-            *i.borrow_mut() = *i.borrow() + 1;
+            { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
         } else if c == 12 {
             buffer_add_string(&buf, &"\\f".to_string());
-            *i.borrow_mut() = *i.borrow() + 1;
+            { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
         } else if c < 32 {
             add_u(&buf, c);
-            *i.borrow_mut() = *i.borrow() + 1;
+            { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
         } else if escape_unicode && c >= 128 {
             if c >= 240 && *i.borrow() + 3 < n {
                 let c1 = sbyte(&s, *i.borrow() + 1) as u8 as i64;
@@ -3382,7 +3382,7 @@ pub fn json_escape_append(buf: BufferT, s: String, escape_unicode: bool) -> bool
                     } else {
                         add_u(&buf, cp);
                     }
-                    *i.borrow_mut() = *i.borrow() + 4;
+                    { let __rs_v = *i.borrow() + 4; *i.borrow_mut() = __rs_v; };
                 } else {
                     *fail.borrow_mut() = true;
                 }
@@ -3394,7 +3394,7 @@ pub fn json_escape_append(buf: BufferT, s: String, escape_unicode: bool) -> bool
                         &buf,
                         ((c & 15) << 12) | ((c1 & 63) << 6) | (c2 & 63),
                     );
-                    *i.borrow_mut() = *i.borrow() + 3;
+                    { let __rs_v = *i.borrow() + 3; *i.borrow_mut() = __rs_v; };
                 } else {
                     *fail.borrow_mut() = true;
                 }
@@ -3402,7 +3402,7 @@ pub fn json_escape_append(buf: BufferT, s: String, escape_unicode: bool) -> bool
                 let c1 = sbyte(&s, *i.borrow() + 1) as u8 as i64;
                 if c1 & 192 == 128 {
                     add_u(&buf, ((c & 31) << 6) | (c1 & 63));
-                    *i.borrow_mut() = *i.borrow() + 2;
+                    { let __rs_v = *i.borrow() + 2; *i.borrow_mut() = __rs_v; };
                 } else {
                     *fail.borrow_mut() = true;
                 }
@@ -3411,7 +3411,7 @@ pub fn json_escape_append(buf: BufferT, s: String, escape_unicode: bool) -> bool
             }
         } else {
             buffer_add_char(&buf, sbyte(&s, *i.borrow()));
-            *i.borrow_mut() = *i.borrow() + 1;
+            { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
         }
     }
     buffer_add_char(&buf, '"');
@@ -3419,7 +3419,7 @@ pub fn json_escape_append(buf: BufferT, s: String, escape_unicode: bool) -> bool
 }
 // ---- OCaml line 1544 ----
 pub fn json_stringify_to(buf: BufferT, escape_unicode: bool, v: Jval) -> bool {
-    match v.borrow().jk {
+    { let __rs_scr = v.borrow().jk ; match __rs_scr {
         0 => {
             buffer_add_string(&buf, &"null".to_string());
             true
@@ -3514,7 +3514,7 @@ pub fn json_stringify_to(buf: BufferT, escape_unicode: bool, v: Jval) -> bool {
             *ok.borrow()
         }
         _ => false,
-    }
+    } }
 }
 // ---- OCaml line 1585 ----
 pub fn json_clone(v: Jval) -> Jval {
@@ -3525,13 +3525,13 @@ pub fn json_clone(v: Jval) -> Jval {
     c.borrow_mut().js = v.borrow().js.clone();
     let ja = v.borrow().ja.clone();
     let c_ja = c.borrow().ja.clone();
-    *c_ja.borrow_mut() = list_map(|el: Jval| json_clone(el), &ja.borrow().clone());
+    { let __rs_v = list_map(|el: Jval| json_clone(el), &ja.borrow().clone()); *c_ja.borrow_mut() = __rs_v; };
     let jo = v.borrow().jo.clone();
     let c_jo = c.borrow().jo.clone();
-    *c_jo.borrow_mut() = list_map(
+    { let __rs_v = list_map(
         |k_el: (String, Jval)| (k_el.0.clone(), json_clone(k_el.1.clone())),
         &jo.borrow().clone(),
-    );
+    ); *c_jo.borrow_mut() = __rs_v; };
     c
 }
 
@@ -3553,7 +3553,7 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
                 || sbyte(s, *i.borrow()) == '\n'
                 || sbyte(s, *i.borrow()) == '\r')
         {
-            *i.borrow_mut() = *i.borrow() + 1;
+            { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
         }
     }
     fn parse_string(
@@ -3565,7 +3565,7 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
         if peek(s, n, i) != 34 {
             None
         } else {
-            *i.borrow_mut() = *i.borrow() + 1;
+            { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
             let buf = buffer_create(32);
             fn hexval(ch: i64) -> i64 {
                 if ch >= 48 && ch <= 57 {
@@ -3596,14 +3596,14 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
                         if h < 0 {
                             *bad.borrow_mut() = true;
                         } else {
-                            *v.borrow_mut() = *v.borrow() * 16 + h;
+                            { let __rs_v = *v.borrow() * 16 + h; *v.borrow_mut() = __rs_v; };
                         }
                         k += 1;
                     }
                     if *bad.borrow() {
                         -1
                     } else {
-                        *i.borrow_mut() = *i.borrow() + 4;
+                        { let __rs_v = *i.borrow() + 4; *i.borrow_mut() = __rs_v; };
                         *v.borrow()
                     }
                 }
@@ -3647,14 +3647,14 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
                 } else {
                     let c = sbyte(s, *i.borrow()) as u8 as i64;
                     if c == 34 {
-                        *i.borrow_mut() = *i.borrow() + 1;
+                        { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                     } else if c == 92 {
-                        *i.borrow_mut() = *i.borrow() + 1;
+                        { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                         if *i.borrow() >= n {
                             *failed.borrow_mut() = true;
                         } else {
                             let e = sbyte(s, *i.borrow());
-                            *i.borrow_mut() = *i.borrow() + 1;
+                            { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                             match e {
                                 '"' => {
                                     buffer_add_char(buf, '"');
@@ -3698,8 +3698,8 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
                                             && sbyte(s, *i.borrow() + 1)
                                                 == 'u'
                                         {
-                                            *i.borrow_mut() =
-                                                *i.borrow() + 2;
+                                            { let __rs_v =
+                                                *i.borrow() + 2; *i.borrow_mut() = __rs_v; };
                                             let lo = read_hex4(s, n, i);
                                             if lo >= 56320 && lo <= 57343 {
                                                 add_utf8(
@@ -3732,7 +3732,7 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
                         *failed.borrow_mut() = true;
                     } else {
                         buffer_add_char(buf, sbyte(s, *i.borrow()));
-                        *i.borrow_mut() = *i.borrow() + 1;
+                        { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                         loop_(s, n, i, failed, buf);
                     }
                 }
@@ -3792,12 +3792,12 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
             && (sbyte(s, *i.borrow()) == 'e' || sbyte(s, *i.borrow()) == 'E')
         {
             *is_float.borrow_mut() = true;
-            *i.borrow_mut() = *i.borrow() + 1;
+            { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
             if *i.borrow() < n
                 && (sbyte(s, *i.borrow()) == '+'
                     || sbyte(s, *i.borrow()) == '-')
             {
-                *i.borrow_mut() = *i.borrow() + 1;
+                { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
             }
             if *i.borrow() >= n
                 || sbyte(s, *i.borrow()) < '0'
@@ -3809,7 +3809,7 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
                     && sbyte(s, *i.borrow()) >= '0'
                     && sbyte(s, *i.borrow()) <= '9'
                 {
-                    *i.borrow_mut() = *i.borrow() + 1;
+                    { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                 }
                 finish_number(s, i, start, *is_float.borrow())
             }
@@ -3824,7 +3824,7 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
     ) -> Option<Jval> {
         let start = *i.borrow();
         if peek(s, n, i) == 45 {
-            *i.borrow_mut() = *i.borrow() + 1;
+            { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
         }
         if *i.borrow() >= n
             || sbyte(s, *i.borrow()) < '0'
@@ -3833,19 +3833,19 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
             None
         } else {
             if sbyte(s, *i.borrow()) == '0' {
-                *i.borrow_mut() = *i.borrow() + 1;
+                { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
             } else {
                 while *i.borrow() < n
                     && sbyte(s, *i.borrow()) >= '0'
                     && sbyte(s, *i.borrow()) <= '9'
                 {
-                    *i.borrow_mut() = *i.borrow() + 1;
+                    { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                 }
             }
             let is_float: OcamlRef<bool> = ocaml_ref(false);
             if *i.borrow() < n && sbyte(s, *i.borrow()) == '.' {
                 *is_float.borrow_mut() = true;
-                *i.borrow_mut() = *i.borrow() + 1;
+                { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                 if *i.borrow() >= n
                     || sbyte(s, *i.borrow()) < '0'
                     || sbyte(s, *i.borrow()) > '9'
@@ -3856,7 +3856,7 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
                         && sbyte(s, *i.borrow()) >= '0'
                         && sbyte(s, *i.borrow()) <= '9'
                     {
-                        *i.borrow_mut() = *i.borrow() + 1;
+                        { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                     }
                     parse_exp(s, n, i, start, &is_float)
                 }
@@ -3881,11 +3881,11 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
             } else {
                 let c = sbyte(s, *i.borrow());
                 if c == '{' {
-                    *i.borrow_mut() = *i.borrow() + 1;
+                    { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                     let v = new_jval(7);
                     skip_ws(s, n, i);
                     if *i.borrow() < n && sbyte(s, *i.borrow()) == '}' {
-                        *i.borrow_mut() = *i.borrow() + 1;
+                        { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                         Some(v)
                     } else {
                         fn loop_obj(
@@ -3906,7 +3906,7 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
                                     {
                                         false
                                     } else {
-                                        *i.borrow_mut() = *i.borrow() + 1;
+                                        { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                                         match parse_value(
                                             s,
                                             n,
@@ -3918,15 +3918,15 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
                                             Some(el) => {
                                                 let jo =
                                                     v.borrow().jo.clone();
-                                                match list_assoc_opt(
+                                                { let __rs_scr = list_assoc_opt(
                                                     &key,
                                                     &jo.borrow().clone(),
-                                                ) {
+                                                ) ; match __rs_scr {
                                                     Some(_) => {
                                                         let key2 =
                                                             key.clone();
                                                         let el2 = el.clone();
-                                                        *jo.borrow_mut() =
+                                                        { let __rs_v =
                                                             list_map(
                                                                 |k_old: (
                                                                     String,
@@ -3948,10 +3948,10 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
                                                                 },
                                                                 &jo.borrow()
                                                                     .clone(),
-                                                            );
+                                                            ); *jo.borrow_mut() = __rs_v; };
                                                     }
                                                     None => {
-                                                        *jo.borrow_mut() =
+                                                        { let __rs_v =
                                                             list_append(
                                                                 jo.borrow()
                                                                     .clone(),
@@ -3959,16 +3959,16 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
                                                                     key.clone(),
                                                                     el.clone(),
                                                                 )],
-                                                            );
+                                                            ); *jo.borrow_mut() = __rs_v; };
                                                     }
-                                                }
+                                                } }
                                                 skip_ws(s, n, i);
                                                 if *i.borrow() < n
                                                     && sbyte(s, *i.borrow())
                                                         == ','
                                                 {
-                                                    *i.borrow_mut() =
-                                                        *i.borrow() + 1;
+                                                    { let __rs_v =
+                                                        *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                                                     loop_obj(
                                                         s, n, i, failed,
                                                         depth, v,
@@ -3977,8 +3977,8 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
                                                     && sbyte(s, *i.borrow())
                                                         == '}'
                                                 {
-                                                    *i.borrow_mut() =
-                                                        *i.borrow() + 1;
+                                                    { let __rs_v =
+                                                        *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                                                     true
                                                 } else {
                                                     false
@@ -3996,11 +3996,11 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
                         }
                     }
                 } else if c == '[' {
-                    *i.borrow_mut() = *i.borrow() + 1;
+                    { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                     let v = new_jval(6);
                     skip_ws(s, n, i);
                     if *i.borrow() < n && sbyte(s, *i.borrow()) == ']' {
-                        *i.borrow_mut() = *i.borrow() + 1;
+                        { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                         Some(v)
                     } else {
                         fn loop_arr(
@@ -4015,20 +4015,20 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
                                 None => false,
                                 Some(el) => {
                                     let ja = v.borrow().ja.clone();
-                                    *ja.borrow_mut() = list_append(
+                                    { let __rs_v = list_append(
                                         ja.borrow().clone(),
                                         vec![el.clone()],
-                                    );
+                                    ); *ja.borrow_mut() = __rs_v; };
                                     skip_ws(s, n, i);
                                     if *i.borrow() < n
                                         && sbyte(s, *i.borrow()) == ','
                                     {
-                                        *i.borrow_mut() = *i.borrow() + 1;
+                                        { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                                         loop_arr(s, n, i, failed, depth, v)
                                     } else if *i.borrow() < n
                                         && sbyte(s, *i.borrow()) == ']'
                                     {
-                                        *i.borrow_mut() = *i.borrow() + 1;
+                                        { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                                         true
                                     } else {
                                         false
@@ -4055,7 +4055,7 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
                     if *i.borrow() + 4 <= n
                         && string_sub(s, *i.borrow(), 4) == "true"
                     {
-                        *i.borrow_mut() = *i.borrow() + 4;
+                        { let __rs_v = *i.borrow() + 4; *i.borrow_mut() = __rs_v; };
                         let v = new_jval(1);
                         v.borrow_mut().jb = true;
                         Some(v)
@@ -4066,7 +4066,7 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
                     if *i.borrow() + 5 <= n
                         && string_sub(s, *i.borrow(), 5) == "false"
                     {
-                        *i.borrow_mut() = *i.borrow() + 5;
+                        { let __rs_v = *i.borrow() + 5; *i.borrow_mut() = __rs_v; };
                         Some(new_jval(1))
                     } else {
                         None
@@ -4075,7 +4075,7 @@ pub fn json_parse_document(s: String) -> Option<Jval> {
                     if *i.borrow() + 4 <= n
                         && string_sub(s, *i.borrow(), 4) == "null"
                     {
-                        *i.borrow_mut() = *i.borrow() + 4;
+                        { let __rs_v = *i.borrow() + 4; *i.borrow_mut() = __rs_v; };
                         Some(new_jval(0))
                     } else {
                         None
@@ -4188,13 +4188,13 @@ pub fn jw_after_value(w: Jwriter, consumed_pending: bool) {
         _ => {
             if consumed_pending {
                 let jw_counts = w.borrow().jw_counts.clone();
-                match jw_counts.borrow().clone().split_first() {
+                { let __rs_counts = jw_counts.borrow().clone(); match __rs_counts.split_first() {
                     Some((c, rest)) => {
                         *jw_counts.borrow_mut() =
                             cons(c + 1, rest.to_vec());
                     }
                     None => {}
-                }
+                } }
             }
         }
     }
@@ -4272,7 +4272,7 @@ pub fn json_stringify_pretty_to(
     v: Jval,
     depth: i64,
 ) -> bool {
-    match v.borrow().jk {
+    { let __rs_scr = v.borrow().jk ; match __rs_scr {
         0 => {
             buffer_add_string(&buf, &"null".to_string());
             true
@@ -4433,7 +4433,7 @@ pub fn json_stringify_pretty_to(
             *ok.borrow()
         }
         _ => false,
-    }
+    } }
 }
 // ---- OCaml line 1965 ----
 pub fn jw_object_field(w: Jwriter, key: String) -> bool {
@@ -4472,13 +4472,13 @@ pub fn jw_object_field(w: Jwriter, key: String) -> bool {
                             .to_string(),
                     );
                     w.borrow_mut().jw_pending = true;
-                    match jw_counts.borrow().clone().split_first() {
+                    { let __rs_counts = jw_counts.borrow().clone(); match __rs_counts.split_first() {
                         Some((c, rest)) => {
                             *jw_counts.borrow_mut() =
                                 cons(c + 1, rest.to_vec());
                         }
                         None => {}
-                    }
+                    } }
                     true
                 }
             }
@@ -4553,10 +4553,10 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
         let mut i = 0;
         while i <= ocaml_min(*st.pos.borrow(), st.n) - 1 {
             if sbyte(&st.src, i) == '\n' {
-                *line.borrow_mut() = *line.borrow() + 1;
+                { let __rs_v = *line.borrow() + 1; *line.borrow_mut() = __rs_v; };
                 *col.borrow_mut() = 1;
             } else {
-                *col.borrow_mut() = *col.borrow() + 1;
+                { let __rs_v = *col.borrow() + 1; *col.borrow_mut() = __rs_v; };
             }
             i += 1;
         }
@@ -4584,7 +4584,7 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
             && (sbyte(&st.src, *st.pos.borrow()) == ' '
                 || sbyte(&st.src, *st.pos.borrow()) == '\t')
         {
-            *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+            { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
         }
     }
     fn skip_comment(st: &TomlParseState) {
@@ -4592,7 +4592,7 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
             while *st.pos.borrow() < st.n
                 && sbyte(&st.src, *st.pos.borrow()) != '\n'
             {
-                *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
             }
         }
     }
@@ -4601,7 +4601,7 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
         while *go.borrow() && *st.pos.borrow() < st.n {
             let c = sbyte(&st.src, *st.pos.borrow());
             if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
-                *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
             } else if c == '#' {
                 skip_comment(st);
             } else {
@@ -4614,12 +4614,12 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
         skip_comment(st);
         if *st.pos.borrow() < st.n {
             if sbyte(&st.src, *st.pos.borrow()) == '\r' {
-                *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
             }
             if *st.pos.borrow() < st.n
                 && sbyte(&st.src, *st.pos.borrow()) == '\n'
             {
-                *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
             } else {
                 fail(st, false, "expected end of line".to_string());
             }
@@ -4646,7 +4646,7 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
         match peek(st) {
             None => fail(st, false, "dangling escape".to_string()),
             Some(c) => {
-                *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                 match c {
                     'b' => buffer_add_char(buf, '\u{8}'),
                     't' => buffer_add_char(buf, '\t'),
@@ -4671,7 +4671,7 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                                 fail(st, false, "bad unicode escape".to_string())
                             }
                         };
-                        *st.pos.borrow_mut() = *st.pos.borrow() + digits;
+                        { let __rs_v = *st.pos.borrow() + digits; *st.pos.borrow_mut() = __rs_v; };
                         if cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) {
                             fail(
                                 st,
@@ -4696,10 +4696,10 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
         let buf = buffer_create(32);
         if multiline {
             if peek(st) == Some('\r') {
-                *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
             }
             if peek(st) == Some('\n') {
-                *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
             }
         }
         let done_: OcamlRef<bool> = ocaml_ref(false);
@@ -4708,21 +4708,21 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                 None => fail(st, false, "unterminated string".to_string()),
                 Some(c) => {
                     if multiline && starts_with(st, &"\"\"\"".to_string()) {
-                        *st.pos.borrow_mut() = *st.pos.borrow() + 3;
+                        { let __rs_v = *st.pos.borrow() + 3; *st.pos.borrow_mut() = __rs_v; };
                         let extra: OcamlRef<i64> = ocaml_ref(0);
                         while *extra.borrow() < 2 && peek(st) == Some('"') {
                             buffer_add_char(&buf, '"');
-                            *st.pos.borrow_mut() = *st.pos.borrow() + 1;
-                            *extra.borrow_mut() = *extra.borrow() + 1;
+                            { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
+                            { let __rs_v = *extra.borrow() + 1; *extra.borrow_mut() = __rs_v; };
                         }
                         *done_.borrow_mut() = true;
                     } else if !multiline && c == '"' {
-                        *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                        { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                         *done_.borrow_mut() = true;
                     } else if !multiline && c == '\n' {
                         fail(st, false, "newline in string".to_string());
                     } else if c == '\\' {
-                        *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                        { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                         let trimmed: OcamlRef<bool> = ocaml_ref(false);
                         if multiline {
                             let p: OcamlRef<i64> =
@@ -4735,10 +4735,10 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                                     || sbyte(&st.src, *p.borrow()) == '\r')
                             {
                                 *saw_ws.borrow_mut() = true;
-                                *p.borrow_mut() = *p.borrow() + 1;
+                                { let __rs_v = *p.borrow() + 1; *p.borrow_mut() = __rs_v; };
                             }
                             if *saw_ws.borrow() {
-                                *st.pos.borrow_mut() = *p.borrow();
+                                { let __rs_v = *p.borrow(); *st.pos.borrow_mut() = __rs_v; };
                                 *trimmed.borrow_mut() = true;
                             }
                         }
@@ -4747,7 +4747,7 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                         }
                     } else {
                         buffer_add_char(&buf, c);
-                        *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                        { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                     }
                 }
             }
@@ -4758,10 +4758,10 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
         let buf = buffer_create(32);
         if multiline {
             if peek(st) == Some('\r') {
-                *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
             }
             if peek(st) == Some('\n') {
-                *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
             }
         }
         let done_: OcamlRef<bool> = ocaml_ref(false);
@@ -4772,16 +4772,16 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                 }
                 Some(c) => {
                     if multiline && starts_with(st, &"'''".to_string()) {
-                        *st.pos.borrow_mut() = *st.pos.borrow() + 3;
+                        { let __rs_v = *st.pos.borrow() + 3; *st.pos.borrow_mut() = __rs_v; };
                         let extra: OcamlRef<i64> = ocaml_ref(0);
                         while *extra.borrow() < 2 && peek(st) == Some('\'') {
                             buffer_add_char(&buf, '\'');
-                            *st.pos.borrow_mut() = *st.pos.borrow() + 1;
-                            *extra.borrow_mut() = *extra.borrow() + 1;
+                            { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
+                            { let __rs_v = *extra.borrow() + 1; *extra.borrow_mut() = __rs_v; };
                         }
                         *done_.borrow_mut() = true;
                     } else if !multiline && c == '\'' {
-                        *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                        { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                         *done_.borrow_mut() = true;
                     } else if !multiline && c == '\n' {
                         fail(
@@ -4791,7 +4791,7 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                         );
                     } else {
                         buffer_add_char(&buf, c);
-                        *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                        { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                     }
                 }
             }
@@ -4803,11 +4803,11 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
         match peek(st) {
             None => fail(st, false, "expected key".to_string()),
             Some('"') => {
-                *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                 parse_basic_string(st, false)
             }
             Some('\'') => {
-                *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                 parse_literal_string(st, false)
             }
             Some(_) => {
@@ -4822,7 +4822,7 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                             || c == '-'
                     }
                 {
-                    *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                    { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                 }
                 if *st.pos.borrow() == start {
                     fail(st, false, "expected key".to_string());
@@ -4841,7 +4841,7 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
             *segs.borrow_mut() = cur;
             skip_inline_ws(st);
             if peek(st) == Some('.') {
-                *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
             } else {
                 *go.borrow_mut() = false;
             }
@@ -4885,10 +4885,10 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                     None => {
                         let t = toml_new_table(flavor);
                         let ttab = current.borrow().ttab.clone();
-                        *ttab.borrow_mut() = list_append(
+                        { let __rs_v = list_append(
                             ttab.borrow().clone(),
                             vec![(seg.clone(), t.clone())],
-                        );
+                        ); *ttab.borrow_mut() = __rs_v; };
                         t
                     }
                 }
@@ -4907,8 +4907,8 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
             fail(st, true, key.clone());
         }
         let ttab = table.borrow().ttab.clone();
-        *ttab.borrow_mut() =
-            list_append(ttab.borrow().clone(), vec![(key, value)]);
+        { let __rs_v =
+            list_append(ttab.borrow().clone(), vec![(key, value)]); *ttab.borrow_mut() = __rs_v; };
     }
     fn parse_bare_token(st: &TomlParseState) -> String {
         let start = *st.pos.borrow();
@@ -4925,7 +4925,7 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                     && c != '#'
             }
         {
-            *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+            { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
         }
         string_sub(&st.src, start, *st.pos.borrow() - start)
     }
@@ -4958,21 +4958,21 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
             }
             let base: OcamlRef<i64> = ocaml_ref(10);
             if *i.borrow() + 1 < m && sbyte(cleaned, *i.borrow()) == '0' {
-                match sbyte(cleaned, *i.borrow() + 1) {
+                { let __rs_scr = sbyte(cleaned, *i.borrow() + 1) ; match __rs_scr {
                     'x' => {
                         *base.borrow_mut() = 16;
-                        *i.borrow_mut() = *i.borrow() + 2;
+                        { let __rs_v = *i.borrow() + 2; *i.borrow_mut() = __rs_v; };
                     }
                     'o' => {
                         *base.borrow_mut() = 8;
-                        *i.borrow_mut() = *i.borrow() + 2;
+                        { let __rs_v = *i.borrow() + 2; *i.borrow_mut() = __rs_v; };
                     }
                     'b' => {
                         *base.borrow_mut() = 2;
-                        *i.borrow_mut() = *i.borrow() + 2;
+                        { let __rs_v = *i.borrow() + 2; *i.borrow_mut() = __rs_v; };
                     }
                     _ => {}
-                }
+                } }
             }
             if *i.borrow() >= m {
                 None
@@ -5005,11 +5005,11 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                         {
                             *ok.borrow_mut() = false;
                         } else {
-                            *acc.borrow_mut() = acc
+                            { let __rs_v = acc
                                 .borrow()
                                 .wrapping_mul(b)
-                                .wrapping_add(d);
-                            *i.borrow_mut() = *i.borrow() + 1;
+                                .wrapping_add(d); *acc.borrow_mut() = __rs_v; };
+                            { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                         }
                     }
                 }
@@ -5041,17 +5041,17 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
         } else {
             let digits: OcamlRef<i64> = ocaml_ref(0);
             while *i.borrow() < m && is_digit(sbyte(cleaned, *i.borrow())) {
-                *i.borrow_mut() = *i.borrow() + 1;
-                *digits.borrow_mut() = *digits.borrow() + 1;
+                { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
+                { let __rs_v = *digits.borrow() + 1; *digits.borrow_mut() = __rs_v; };
             }
             let frac_digits: OcamlRef<i64> = ocaml_ref(0);
             if *i.borrow() < m && sbyte(cleaned, *i.borrow()) == '.' {
-                *i.borrow_mut() = *i.borrow() + 1;
+                { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                 while *i.borrow() < m
                     && is_digit(sbyte(cleaned, *i.borrow()))
                 {
-                    *i.borrow_mut() = *i.borrow() + 1;
-                    *frac_digits.borrow_mut() = *frac_digits.borrow() + 1;
+                    { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
+                    { let __rs_v = *frac_digits.borrow() + 1; *frac_digits.borrow_mut() = __rs_v; };
                 }
             }
             if *digits.borrow() == 0 && *frac_digits.borrow() == 0 {
@@ -5061,19 +5061,19 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                     && (sbyte(cleaned, *i.borrow()) == 'e'
                         || sbyte(cleaned, *i.borrow()) == 'E')
                 {
-                    *i.borrow_mut() = *i.borrow() + 1;
+                    { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                     if *i.borrow() < m
                         && (sbyte(cleaned, *i.borrow()) == '+'
                             || sbyte(cleaned, *i.borrow()) == '-')
                     {
-                        *i.borrow_mut() = *i.borrow() + 1;
+                        { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                     }
                     let edigits: OcamlRef<i64> = ocaml_ref(0);
                     while *i.borrow() < m
                         && is_digit(sbyte(cleaned, *i.borrow()))
                     {
-                        *i.borrow_mut() = *i.borrow() + 1;
-                        *edigits.borrow_mut() = *edigits.borrow() + 1;
+                        { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
+                        { let __rs_v = *edigits.borrow() + 1; *edigits.borrow_mut() = __rs_v; };
                     }
                     if *edigits.borrow() == 0 {
                         *i.borrow_mut() = -1;
@@ -5198,7 +5198,7 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                     if j < m && sbyte(token, j) == '.' {
                         let k: OcamlRef<i64> = ocaml_ref(j + 1);
                         while digit_at(*k.borrow()) {
-                            *k.borrow_mut() = *k.borrow() + 1;
+                            { let __rs_v = *k.borrow() + 1; *k.borrow_mut() = __rs_v; };
                         }
                         if *k.borrow() == j + 1 {
                             None
@@ -5350,7 +5350,7 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                             && (sbyte(token, *k.borrow()) == '+'
                                 || sbyte(token, *k.borrow()) == '-')
                         {
-                            *k.borrow_mut() = *k.borrow() + 1;
+                            { let __rs_v = *k.borrow() + 1; *k.borrow_mut() = __rs_v; };
                         }
                         let (count, k2) =
                             digits_us(token, m, *k.borrow(), &is_digit);
@@ -5434,10 +5434,10 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
             None => fail(st, false, "expected value".to_string()),
             Some('"') => {
                 let s = if starts_with(st, &"\"\"\"".to_string()) {
-                    *st.pos.borrow_mut() = *st.pos.borrow() + 3;
+                    { let __rs_v = *st.pos.borrow() + 3; *st.pos.borrow_mut() = __rs_v; };
                     parse_basic_string(st, true)
                 } else {
-                    *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                    { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                     parse_basic_string(st, false)
                 };
                 let v = new_tval(1);
@@ -5446,10 +5446,10 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
             }
             Some('\'') => {
                 let s = if starts_with(st, &"'''".to_string()) {
-                    *st.pos.borrow_mut() = *st.pos.borrow() + 3;
+                    { let __rs_v = *st.pos.borrow() + 3; *st.pos.borrow_mut() = __rs_v; };
                     parse_literal_string(st, true)
                 } else {
-                    *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                    { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                     parse_literal_string(st, false)
                 };
                 let v = new_tval(1);
@@ -5457,13 +5457,13 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                 v
             }
             Some('[') => {
-                *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                 let items: OcamlRef<Vec<Tval>> = ocaml_ref(Vec::new());
                 let go: OcamlRef<bool> = ocaml_ref(true);
                 while *go.borrow() {
                     skip_trivia(st);
                     if peek(st) == Some(']') {
-                        *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                        { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                         *go.borrow_mut() = false;
                     } else {
                         let item = parse_value(st);
@@ -5472,9 +5472,9 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                         *items.borrow_mut() = cur;
                         skip_trivia(st);
                         if peek(st) == Some(',') {
-                            *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                            { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                         } else if peek(st) == Some(']') {
-                            *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                            { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                             *go.borrow_mut() = false;
                         } else {
                             fail(
@@ -5487,25 +5487,25 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                 }
                 let v = new_tval(6);
                 let ta = v.borrow().ta.clone();
-                *ta.borrow_mut() = list_rev(&items.borrow().clone());
+                { let __rs_v = list_rev(&items.borrow().clone()); *ta.borrow_mut() = __rs_v; };
                 v
             }
             Some('{') => {
-                *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                 let table = toml_new_table(3);
                 let go: OcamlRef<bool> = ocaml_ref(true);
                 while *go.borrow() {
                     skip_inline_ws(st);
                     if peek(st) == Some('}') {
-                        *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                        { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                         *go.borrow_mut() = false;
                     } else {
                         parse_keyval_into(st, table.clone());
                         skip_inline_ws(st);
                         if peek(st) == Some(',') {
-                            *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                            { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                         } else if peek(st) == Some('}') {
-                            *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                            { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                             *go.borrow_mut() = false;
                         } else {
                             fail(
@@ -5530,7 +5530,7 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                     && string_length(&token) >= 10
                     && peek(st) == Some(' ')
                 {
-                    *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                    { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                     let tail_start = *st.pos.borrow();
                     while *st.pos.borrow() < st.n
                         && {
@@ -5544,7 +5544,7 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                                 && c != '#'
                         }
                     {
-                        *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+                        { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
                     }
                     let tail = string_sub(
                         &st.src,
@@ -5562,14 +5562,14 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                         *st.pos.borrow_mut() = tail_start - 1;
                     }
                 }
-                match joined.borrow().clone() {
+                { let __rs_scr = joined.borrow().clone() ; match __rs_scr {
                     Some(text) => {
                         let v = new_tval(5);
                         v.borrow_mut().ts = text;
                         v
                     }
                     None => parse_scalar_token(st, token),
-                }
+                } }
             }
         }
     }
@@ -5579,7 +5579,7 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
         if peek(st) != Some('=') {
             fail(st, false, "expected '='".to_string());
         }
-        *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+        { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
         let value = parse_value(st);
         let parent = navigate(
             st,
@@ -5590,23 +5590,23 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
         insert_value(st, &parent, list_hd(&list_rev(&segs)), value);
     }
     fn parse_header(st: &TomlParseState, root: Tval) -> Tval {
-        *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+        { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
         let is_array: OcamlRef<bool> = ocaml_ref(false);
         if peek(st) == Some('[') {
             *is_array.borrow_mut() = true;
-            *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+            { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
         }
         let segs = parse_dotted_key(st);
         skip_inline_ws(st);
         if peek(st) != Some(']') {
             fail(st, false, "expected ']'".to_string());
         }
-        *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+        { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
         if *is_array.borrow() {
             if peek(st) != Some(']') {
                 fail(st, false, "expected ']]'".to_string());
             }
-            *st.pos.borrow_mut() = *st.pos.borrow() + 1;
+            { let __rs_v = *st.pos.borrow() + 1; *st.pos.borrow_mut() = __rs_v; };
         }
         expect_eol(st);
         let parent = navigate(
@@ -5630,8 +5630,8 @@ pub fn toml_parse_document(src: String) -> Result<Tval, String> {
                     let t = toml_new_table(2);
                     t.borrow_mut().t_header = true;
                     let ta = entry.borrow().ta.clone();
-                    *ta.borrow_mut() =
-                        list_append(ta.borrow().clone(), vec![t.clone()]);
+                    { let __rs_v =
+                        list_append(ta.borrow().clone(), vec![t.clone()]); *ta.borrow_mut() = __rs_v; };
                     t
                 }
                 None => {
@@ -5715,7 +5715,7 @@ pub fn toml_split_path(path: String) -> Vec<String> {
     let i: OcamlRef<i64> = ocaml_ref(0);
     while *i.borrow() < n {
         if sbyte(&path, *i.borrow()) == '.' {
-            *i.borrow_mut() = *i.borrow() + 1;
+            { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
         } else if sbyte(&path, *i.borrow()) == '"'
             || sbyte(&path, *i.borrow()) == '\''
         {
@@ -5723,20 +5723,20 @@ pub fn toml_split_path(path: String) -> Vec<String> {
             let start = *i.borrow() + 1;
             let j: OcamlRef<i64> = ocaml_ref(start);
             while *j.borrow() < n && sbyte(&path, *j.borrow()) != quote {
-                *j.borrow_mut() = *j.borrow() + 1;
+                { let __rs_v = *j.borrow() + 1; *j.borrow_mut() = __rs_v; };
             }
             let mut cur = segs.borrow().clone();
             cur.insert(0, string_sub(&path, start, *j.borrow() - start));
             *segs.borrow_mut() = cur;
-            *i.borrow_mut() = if *j.borrow() < n {
+            { let __rs_v = if *j.borrow() < n {
                 *j.borrow() + 1
             } else {
                 *j.borrow()
-            };
+            }; *i.borrow_mut() = __rs_v; };
         } else {
             let start = *i.borrow();
             while *i.borrow() < n && sbyte(&path, *i.borrow()) != '.' {
-                *i.borrow_mut() = *i.borrow() + 1;
+                { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
             }
             let mut cur = segs.borrow().clone();
             cur.insert(
@@ -5769,9 +5769,9 @@ pub fn toml_parse_index(seg: String) -> Option<i64> {
                 if *acc.borrow() > (i64::MAX - d) / 10 {
                     *ok.borrow_mut() = false;
                 } else {
-                    *acc.borrow_mut() =
-                        acc.borrow().wrapping_mul(10).wrapping_add(d);
-                    *i.borrow_mut() = *i.borrow() + 1;
+                    { let __rs_v =
+                        acc.borrow().wrapping_mul(10).wrapping_add(d); *acc.borrow_mut() = __rs_v; };
+                    { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                 }
             }
         }
@@ -5795,22 +5795,22 @@ pub fn toml_resolve(root: Tval, path: String) -> Option<Tval> {
             list_iter(
                 |seg: String| {
                     if !*failed.borrow() {
-                        match current_table.borrow().clone() {
+                        { let __rs_scr = current_table.borrow().clone() ; match __rs_scr {
                             Some(t) => {
                                 let ttab = t.borrow().ttab.clone();
-                                match list_assoc_opt(
+                                { let __rs_scr = list_assoc_opt(
                                     &seg,
                                     &ttab.borrow().clone(),
-                                ) {
+                                ) ; match __rs_scr {
                                     Some(v) => {
                                         *current.borrow_mut() = Some(v);
                                     }
                                     None => {
                                         *failed.borrow_mut() = true;
                                     }
-                                }
+                                } }
                             }
-                            None => match current.borrow().clone() {
+                            None => { let __rs_scr = current.borrow().clone() ; match __rs_scr {
                                 Some(v) if v.borrow().tk == 6 => {
                                     let ta = v.borrow().ta.clone();
                                     match toml_parse_index(seg.clone()) {
@@ -5821,12 +5821,12 @@ pub fn toml_resolve(root: Tval, path: String) -> Option<Tval> {
                                                         &ta.borrow().clone(),
                                                     ) =>
                                         {
-                                            *current.borrow_mut() = Some(
+                                            { let __rs_v = Some(
                                                 list_nth(
                                                     &ta.borrow().clone(),
                                                     idx,
                                                 ),
-                                            );
+                                            ); *current.borrow_mut() = __rs_v; };
                                         }
                                         _ => {
                                             *failed.borrow_mut() = true;
@@ -5836,16 +5836,16 @@ pub fn toml_resolve(root: Tval, path: String) -> Option<Tval> {
                                 _ => {
                                     *failed.borrow_mut() = true;
                                 }
-                            },
-                        }
+                            } },
+                        } }
                         if !*failed.borrow() {
-                            *current_table.borrow_mut() =
+                            { let __rs_v =
                                 match current.borrow().clone() {
                                     Some(v) if v.borrow().tk == 7 => {
                                         Some(v)
                                     }
                                     _ => None,
-                                };
+                                }; *current_table.borrow_mut() = __rs_v; };
                         }
                     }
                 },
@@ -5927,27 +5927,27 @@ pub fn toml_walk_parent(
     while result.borrow().is_none() && *i.borrow() < n {
         let seg = list_nth(&segs, *i.borrow());
         let ttab = table.borrow().borrow().ttab.clone();
-        match list_assoc_opt(&seg, &ttab.borrow().clone()) {
+        { let __rs_scr = list_assoc_opt(&seg, &ttab.borrow().clone()) ; match __rs_scr {
             None => {
                 if !create {
                     *result.borrow_mut() = Some(TomlWalk::Walk_not_found);
                 } else {
                     let t = toml_new_table(1);
-                    *ttab.borrow_mut() = list_append(
+                    { let __rs_v = list_append(
                         ttab.borrow().clone(),
                         vec![(seg.clone(), t.clone())],
-                    );
+                    ); *ttab.borrow_mut() = __rs_v; };
                     *table.borrow_mut() = t;
-                    *i.borrow_mut() = *i.borrow() + 1;
+                    { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                 }
             }
             Some(entry) => {
                 if entry.borrow().tk == 6 && *i.borrow() + 1 < n {
                     let ta = entry.borrow().ta.clone();
-                    match toml_parse_index(list_nth(
+                    { let __rs_scr = toml_parse_index(list_nth(
                         &segs,
                         *i.borrow() + 1,
-                    )) {
+                    )) ; match __rs_scr {
                         Some(idx)
                             if idx >= 0
                                 && idx
@@ -5960,22 +5960,22 @@ pub fn toml_walk_parent(
                                     Some(TomlWalk::Walk_invalid);
                             } else {
                                 *table.borrow_mut() = elem;
-                                *i.borrow_mut() = *i.borrow() + 2;
+                                { let __rs_v = *i.borrow() + 2; *i.borrow_mut() = __rs_v; };
                             }
                         }
                         _ => {
                             *result.borrow_mut() =
                                 Some(TomlWalk::Walk_invalid);
                         }
-                    }
+                    } }
                 } else if entry.borrow().tk == 7 {
                     *table.borrow_mut() = entry;
-                    *i.borrow_mut() = *i.borrow() + 1;
+                    { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                 } else {
                     *result.borrow_mut() = Some(TomlWalk::Walk_invalid);
                 }
             }
-        }
+        } }
     }
     match result.borrow().clone() {
         Some(r) => r,
@@ -6015,7 +6015,7 @@ pub fn toml_set_value(doc: TomlDoc, path: String, value: Tval) -> i64 {
                         if list_mem_assoc(&key, &ttab.borrow().clone()) {
                             let key2 = key.clone();
                             let value2 = value.clone();
-                            *ttab.borrow_mut() = list_map(
+                            { let __rs_v = list_map(
                                 |k_v: (String, Tval)| {
                                     if k_v.0 == key2 {
                                         (k_v.0.clone(), value2.clone())
@@ -6024,12 +6024,12 @@ pub fn toml_set_value(doc: TomlDoc, path: String, value: Tval) -> i64 {
                                     }
                                 },
                                 &ttab.borrow().clone(),
-                            );
+                            ); *ttab.borrow_mut() = __rs_v; };
                         } else {
-                            *ttab.borrow_mut() = list_append(
+                            { let __rs_v = list_append(
                                 ttab.borrow().clone(),
                                 vec![(key.clone(), value.clone())],
-                            );
+                            ); *ttab.borrow_mut() = __rs_v; };
                         }
                         *doc.td_ser.borrow_mut() = String::new();
                         0
@@ -6077,28 +6077,28 @@ pub fn toml_push_value(
                         TomlWalk::Walk_ok(parent) => {
                             let key = toml_last_seg(segs.clone());
                             let ttab = parent.borrow().ttab.clone();
-                            match list_assoc_opt(
+                            { let __rs_scr = list_assoc_opt(
                                 &key,
                                 &ttab.borrow().clone(),
-                            ) {
+                            ) ; match __rs_scr {
                                 Some(arr) => {
                                     let ta = arr.borrow().ta.clone();
-                                    *ta.borrow_mut() = list_append(
+                                    { let __rs_v = list_append(
                                         ta.borrow().clone(),
                                         vec![value.clone()],
-                                    );
+                                    ); *ta.borrow_mut() = __rs_v; };
                                 }
                                 None => {
                                     let arr = new_tval(6);
                                     arr.borrow_mut().t_aot = is_table;
                                     let ta = arr.borrow().ta.clone();
                                     *ta.borrow_mut() = vec![value.clone()];
-                                    *ttab.borrow_mut() = list_append(
+                                    { let __rs_v = list_append(
                                         ttab.borrow().clone(),
                                         vec![(key.clone(), arr)],
-                                    );
+                                    ); *ttab.borrow_mut() = __rs_v; };
                                 }
-                            }
+                            } }
                             *doc.td_ser.borrow_mut() = String::new();
                             0
                         }
@@ -6122,20 +6122,20 @@ pub fn toml_remove_at(doc: TomlDoc, path: String) -> i64 {
         while result.borrow().is_none() && *i.borrow() + 1 < n {
             let seg = list_nth(&segs, *i.borrow());
             let ttab = table.borrow().borrow().ttab.clone();
-            match list_assoc_opt(&seg, &ttab.borrow().clone()) {
+            { let __rs_scr = list_assoc_opt(&seg, &ttab.borrow().clone()) ; match __rs_scr {
                 None => {
                     *result.borrow_mut() = Some(3);
                 }
                 Some(entry) => {
                     if entry.borrow().tk == 7 {
                         *table.borrow_mut() = entry;
-                        *i.borrow_mut() = *i.borrow() + 1;
+                        { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                     } else if entry.borrow().tk == 6 {
                         let ta = entry.borrow().ta.clone();
-                        match toml_parse_index(list_nth(
+                        { let __rs_scr = toml_parse_index(list_nth(
                             &segs,
                             *i.borrow() + 1,
-                        )) {
+                        )) ; match __rs_scr {
                             Some(idx)
                                 if idx >= 0
                                     && idx
@@ -6144,10 +6144,10 @@ pub fn toml_remove_at(doc: TomlDoc, path: String) -> i64 {
                                         ) =>
                             {
                                 if *i.borrow() + 2 == n {
-                                    *ta.borrow_mut() = list_filteri(
+                                    { let __rs_v = list_filteri(
                                         |k: i64, _x: Tval| k != idx,
                                         &ta.borrow().clone(),
-                                    );
+                                    ); *ta.borrow_mut() = __rs_v; };
                                     *doc.td_ser.borrow_mut() =
                                         String::new();
                                     *result.borrow_mut() = Some(0);
@@ -6160,39 +6160,39 @@ pub fn toml_remove_at(doc: TomlDoc, path: String) -> i64 {
                                         *result.borrow_mut() = Some(3);
                                     } else {
                                         *table.borrow_mut() = elem;
-                                        *i.borrow_mut() =
-                                            *i.borrow() + 2;
+                                        { let __rs_v =
+                                            *i.borrow() + 2; *i.borrow_mut() = __rs_v; };
                                     }
                                 }
                             }
                             _ => {
                                 *result.borrow_mut() = Some(3);
                             }
-                        }
+                        } }
                     } else {
                         *result.borrow_mut() = Some(3);
                     }
                 }
-            }
+            } }
         }
-        match *result.borrow() {
+        { let __rs_scr = *result.borrow() ; match __rs_scr {
             Some(code) => code,
             None => {
                 let key = toml_last_seg(segs.clone());
                 let ttab = table.borrow().borrow().ttab.clone();
                 if list_mem_assoc(&key, &ttab.borrow().clone()) {
                     let key2 = key.clone();
-                    *ttab.borrow_mut() = list_filter(
+                    { let __rs_v = list_filter(
                         |k_v: (String, Tval)| k_v.0 != key2,
                         &ttab.borrow().clone(),
-                    );
+                    ); *ttab.borrow_mut() = __rs_v; };
                     *doc.td_ser.borrow_mut() = String::new();
                     0
                 } else {
                     3
                 }
             }
-        }
+        } }
     }
 }
 // ---- OCaml line 2965 ----
@@ -6454,7 +6454,7 @@ pub fn y_rtrim(s: String) -> String {
             || sbyte(&s, *e.borrow() - 1) == '\t'
             || sbyte(&s, *e.borrow() - 1) == '\r')
     {
-        *e.borrow_mut() = *e.borrow() - 1;
+        { let __rs_v = *e.borrow() - 1; *e.borrow_mut() = __rs_v; };
     }
     string_sub(&s, 0, *e.borrow())
 }
@@ -6465,7 +6465,7 @@ pub fn y_trim(s: String) -> String {
     while *i.borrow() < n
         && (sbyte(&s, *i.borrow()) == ' ' || sbyte(&s, *i.borrow()) == '\t')
     {
-        *i.borrow_mut() = *i.borrow() + 1;
+        { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
     }
     y_rtrim(string_sub(&s, *i.borrow(), n - *i.borrow()))
 }
@@ -6489,7 +6489,7 @@ pub fn y_is_comment(s: String) -> bool {
     while *i.borrow() < n
         && (sbyte(&s, *i.borrow()) == ' ' || sbyte(&s, *i.borrow()) == '\t')
     {
-        *i.borrow_mut() = *i.borrow() + 1;
+        { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
     }
     *i.borrow() < n && sbyte(&s, *i.borrow()) == '#'
 }
@@ -6505,30 +6505,30 @@ pub fn y_strip_comment(s: String) -> String {
             if c == '\'' {
                 if *i.borrow() + 1 < n && sbyte(&s, *i.borrow() + 1) == '\''
                 {
-                    *i.borrow_mut() = *i.borrow() + 2;
+                    { let __rs_v = *i.borrow() + 2; *i.borrow_mut() = __rs_v; };
                 } else {
                     *quote.borrow_mut() = '\0';
-                    *i.borrow_mut() = *i.borrow() + 1;
+                    { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                 }
             } else {
-                *i.borrow_mut() = *i.borrow() + 1;
+                { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
             }
         } else if *quote.borrow() == '"' {
             if c == '\\' {
-                *i.borrow_mut() = *i.borrow() + 2;
+                { let __rs_v = *i.borrow() + 2; *i.borrow_mut() = __rs_v; };
             } else {
                 if c == '"' {
                     *quote.borrow_mut() = '\0';
                 }
-                *i.borrow_mut() = *i.borrow() + 1;
+                { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
             }
         } else if c == '#'
             && (*i.borrow() == 0
                 || sbyte(&s, *i.borrow() - 1) == ' '
                 || sbyte(&s, *i.borrow() - 1) == '\t')
         {
-            *result.borrow_mut() =
-                Some(y_rtrim(string_sub(&s, 0, *i.borrow())));
+            { let __rs_v =
+                Some(y_rtrim(string_sub(&s, 0, *i.borrow()))); *result.borrow_mut() = __rs_v; };
         } else {
             if (c == '\'' || c == '"')
                 && (*i.borrow() == 0
@@ -6541,7 +6541,7 @@ pub fn y_strip_comment(s: String) -> String {
             {
                 *quote.borrow_mut() = c;
             }
-            *i.borrow_mut() = *i.borrow() + 1;
+            { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
         }
     }
     match result.borrow().clone() {
@@ -6609,7 +6609,7 @@ pub fn y_consume_newline_run(cur: YCursor) -> i64 {
     let n: OcamlRef<i64> = ocaml_ref(0);
     while y_peek(cur.clone()) == Some('\n') {
         let _ = y_bump(cur.clone());
-        *n.borrow_mut() = *n.borrow() + 1;
+        { let __rs_v = *n.borrow() + 1; *n.borrow_mut() = __rs_v; };
         while y_peek(cur.clone()) == Some(' ')
             || y_peek(cur.clone()) == Some('\t')
         {
@@ -6638,7 +6638,7 @@ pub fn y_spaces_before_newline(cur: YCursor) -> bool {
         && (sbyte(&cur.borrow().yc_buf.clone(), *j.borrow()) == ' '
             || sbyte(&cur.borrow().yc_buf.clone(), *j.borrow()) == '\t')
     {
-        *j.borrow_mut() = *j.borrow() + 1;
+        { let __rs_v = *j.borrow() + 1; *j.borrow_mut() = __rs_v; };
     }
     *j.borrow() < n && sbyte(&cur.borrow().yc_buf.clone(), *j.borrow()) == '\n'
 }
@@ -6825,8 +6825,8 @@ pub fn y_parse_double(cur: YCursor) -> String {
                                                     "invalid hex digit in escape sequence".to_string(),
                                                 )
                                             };
-                                            *cp.borrow_mut() =
-                                                *cp.borrow() * 16 + d;
+                                            { let __rs_v =
+                                                *cp.borrow() * 16 + d; *cp.borrow_mut() = __rs_v; };
                                             let _ = y_bump(cur.clone());
                                         }
                                     }
@@ -6984,8 +6984,8 @@ pub fn y_parse_int_exact(syn: (bool, i64, String)) -> Option<i64> {
                 if (*mag.borrow() as u64) > limit {
                     *overflow.borrow_mut() = true;
                 } else {
-                    *mag.borrow_mut() =
-                        mag.borrow().wrapping_mul(b).wrapping_add(d);
+                    { let __rs_v =
+                        mag.borrow().wrapping_mul(b).wrapping_add(d); *mag.borrow_mut() = __rs_v; };
                 }
             }
         },
@@ -7014,8 +7014,8 @@ pub fn y_float_from_int(syn: (bool, i64, String)) -> f64 {
     string_iter(
         |c: char| {
             if c != '_' {
-                *v.borrow_mut() =
-                    (*v.borrow() * (base as f64)) + (y_digit_val(c) as f64);
+                { let __rs_v =
+                    (*v.borrow() * (base as f64)) + (y_digit_val(c) as f64); *v.borrow_mut() = __rs_v; };
             }
         },
         &digits,
@@ -7189,14 +7189,14 @@ pub fn y_clone(v: Tval) -> Tval {
     out.borrow_mut().ts = v.borrow().ts.clone();
     let ta = v.borrow().ta.clone();
     let out_ta = out.borrow().ta.clone();
-    *out_ta.borrow_mut() =
-        list_map(|x: Tval| y_clone(x), &ta.borrow().clone());
+    { let __rs_v =
+        list_map(|x: Tval| y_clone(x), &ta.borrow().clone()); *out_ta.borrow_mut() = __rs_v; };
     let ttab = v.borrow().ttab.clone();
     let out_ttab = out.borrow().ttab.clone();
-    *out_ttab.borrow_mut() = list_map(
+    { let __rs_v = list_map(
         |k_x: (String, Tval)| (k_x.0.clone(), y_clone(k_x.1.clone())),
         &ttab.borrow().clone(),
-    );
+    ); *out_ttab.borrow_mut() = __rs_v; };
     out
 }
 // ---- OCaml line 3612 ----
@@ -7230,7 +7230,7 @@ pub fn y_scan_block_key(
                 let j: OcamlRef<i64> = ocaml_ref(cur.borrow().yc_i);
                 while *j.borrow() < n && sbyte(&content, *j.borrow()) == ' '
                 {
-                    *j.borrow_mut() = *j.borrow() + 1;
+                    { let __rs_v = *j.borrow() + 1; *j.borrow_mut() = __rs_v; };
                 }
                 if *j.borrow() < n
                     && sbyte(&content, *j.borrow()) == ':'
@@ -7262,7 +7262,7 @@ pub fn y_scan_block_key(
                     let key =
                         y_rtrim(string_sub(&content, 0, *i.borrow()));
                     if key != "" {
-                        *found.borrow_mut() = Some((key, *i.borrow()));
+                        { let __rs_v = Some((key, *i.borrow())); *found.borrow_mut() = __rs_v; };
                     } else {
                         *i.borrow_mut() = n;
                     }
@@ -7272,7 +7272,7 @@ pub fn y_scan_block_key(
                 {
                     *i.borrow_mut() = n;
                 } else {
-                    *i.borrow_mut() = *i.borrow() + 1;
+                    { let __rs_v = *i.borrow() + 1; *i.borrow_mut() = __rs_v; };
                 }
             }
             found.borrow().clone()
@@ -7418,8 +7418,8 @@ pub fn y_split_documents(
                         }
                         *doc_open.borrow_mut() = true;
                         *after_end.borrow_mut() = false;
-                        *cur_start.borrow_mut() =
-                            list_length(&lines.borrow().clone());
+                        { let __rs_v =
+                            list_length(&lines.borrow().clone()); *cur_start.borrow_mut() = __rs_v; };
                         let trimmed = y_trim(rest.clone());
                         if trimmed != "" && !y_is_comment(rest.clone()) {
                             let off: OcamlRef<i64> = ocaml_ref(0);
@@ -7428,9 +7428,9 @@ pub fn y_split_documents(
                                     || sbyte(&rest, *off.borrow())
                                         == '\t')
                             {
-                                *off.borrow_mut() = *off.borrow() + 1;
+                                { let __rs_v = *off.borrow() + 1; *off.borrow_mut() = __rs_v; };
                             }
-                            *lines.borrow_mut() = list_append(
+                            { let __rs_v = list_append(
                                 lines.borrow().clone(),
                                 vec![YLine {
                                     yl_no: line_no,
@@ -7442,7 +7442,7 @@ pub fn y_split_documents(
                                     ),
                                     yl_col0: 4 + *off.borrow(),
                                 }],
-                            );
+                            ); *lines.borrow_mut() = __rs_v; };
                         }
                     }
                     None => {}
@@ -7491,26 +7491,26 @@ pub fn y_split_documents(
                     if significant {
                         *doc_open.borrow_mut() = true;
                         *after_end.borrow_mut() = false;
-                        *cur_start.borrow_mut() =
-                            list_length(&lines.borrow().clone());
-                        *lines.borrow_mut() = list_append(
+                        { let __rs_v =
+                            list_length(&lines.borrow().clone()); *cur_start.borrow_mut() = __rs_v; };
+                        { let __rs_v = list_append(
                             lines.borrow().clone(),
                             vec![YLine {
                                 yl_no: line_no,
                                 yl_raw: raw.clone(),
                                 yl_col0: 0,
                             }],
-                        );
+                        ); *lines.borrow_mut() = __rs_v; };
                     }
                 } else {
-                    *lines.borrow_mut() = list_append(
+                    { let __rs_v = list_append(
                         lines.borrow().clone(),
                         vec![YLine {
                             yl_no: line_no,
                             yl_raw: raw.clone(),
                             yl_col0: 0,
                         }],
-                    );
+                    ); *lines.borrow_mut() = __rs_v; };
                 }
             }
         },
@@ -7557,10 +7557,10 @@ pub fn y_builder_add(
         },
         &parts.borrow().clone(),
     );
-    *parts.borrow_mut() = list_append(
+    { let __rs_v = list_append(
         parts.borrow().clone(),
         vec![YPart::Y_entry(key, value)],
-    );
+    ); *parts.borrow_mut() = __rs_v; };
 }
 // ---- OCaml line 3797 ----
 pub fn y_builder_merge(
@@ -7570,10 +7570,10 @@ pub fn y_builder_merge(
     col: i64,
 ) {
     if value.borrow().tk == 7 {
-        *parts.borrow_mut() = list_append(
+        { let __rs_v = list_append(
             parts.borrow().clone(),
             vec![YPart::Y_merge(value.clone())],
-        );
+        ); *parts.borrow_mut() = __rs_v; };
     } else if value.borrow().tk == 6 {
         let ta = value.borrow().ta.clone();
         list_iter(
@@ -7585,10 +7585,10 @@ pub fn y_builder_merge(
                         "merge key value must be a mapping or a sequence of mappings".to_string(),
                     );
                 }
-                *parts.borrow_mut() = list_append(
+                { let __rs_v = list_append(
                     parts.borrow().clone(),
                     vec![YPart::Y_merge(item.clone())],
-                );
+                ); *parts.borrow_mut() = __rs_v; };
             },
             &ta.borrow().clone(),
         );
@@ -7617,8 +7617,8 @@ pub fn y_builder_finish(parts: OcamlRef<Vec<YPart>>) -> Tval {
         |part: YPart| match part {
             YPart::Y_entry(k, v) => {
                 let ttab = table.borrow().ttab.clone();
-                *ttab.borrow_mut() =
-                    list_append(ttab.borrow().clone(), vec![(k, v)]);
+                { let __rs_v =
+                    list_append(ttab.borrow().clone(), vec![(k, v)]); *ttab.borrow_mut() = __rs_v; };
             }
             YPart::Y_merge(m) => {
                 let m_ttab = m.borrow().ttab.clone();
@@ -7629,10 +7629,10 @@ pub fn y_builder_finish(parts: OcamlRef<Vec<YPart>>) -> Tval {
                         if !list_mem_assoc(&k, &ttab.borrow().clone())
                             && !has_explicit(&k)
                         {
-                            *ttab.borrow_mut() = list_append(
+                            { let __rs_v = list_append(
                                 ttab.borrow().clone(),
                                 vec![(k.clone(), v.clone())],
-                            );
+                            ); *ttab.borrow_mut() = __rs_v; };
                         }
                     },
                     &m_ttab.borrow().clone(),

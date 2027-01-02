@@ -759,7 +759,7 @@ pub fn unix_lseek(fd: Fd, offset: i64, whence: i64) -> i64  {
 pub fn unix_read(fd: Fd, buf: BytesT, off: i64, len: i64) -> i64  {
     let mut tmp = vec![0u8;
     len.max(0) as usize];
-    match fd.borrow_mut().read(&mut tmp)  {
+    { let __rs_scr = fd.borrow_mut().read(&mut tmp)  ; match __rs_scr {
         Ok(n) =>  {
             let mut out = buf.borrow_mut();
             for i in 0..n  {
@@ -768,7 +768,7 @@ pub fn unix_read(fd: Fd, buf: BytesT, off: i64, len: i64) -> i64  {
             n as i64
         },
         Err(e) => panic!("Unix_error: read: {}", e),
-    }
+    } }
 }
 pub fn unix_write_substring(fd: Fd, s: String, off: i64, len: i64) -> i64  {
     let bytes = s.as_bytes();
@@ -2007,7 +2007,7 @@ pub fn index_note_insert(db: Db, t: Table, cells: Vec<Value>) -> ()  {
     list_iter(|ki|  {
         if (((ki.clone()).borrow().ki_table.clone()) == ((t.clone()).borrow().name.clone()))  {
             let _ =  {
-                match ((ki.clone()).borrow().ki_cache.clone(), column_index((t.clone()).borrow().columns.clone(), (ki.clone()).borrow().ki_column.clone()))  {
+                { let __rs_scr = ((ki.clone()).borrow().ki_cache.clone(), column_index((t.clone()).borrow().columns.clone(), (ki.clone()).borrow().ki_column.clone()))  ; match __rs_scr {
                     (Some(cache), Some(i)) =>  {
                         match list_nth_opt(&(cells.clone()), i.clone())  {
                             Some(key) =>  {
@@ -2034,7 +2034,7 @@ pub fn index_note_insert(db: Db, t: Table, cells: Vec<Value>) -> ()  {
                             };
                         }
                     },
-                }
+                } }
             };
         }
     },
@@ -2488,7 +2488,7 @@ pub fn fk_cascade_one(db: Db, parent_name: String, parent_columns: Vec<String>, 
     if (((fk.clone()).fk_parent.clone()) == (parent_name.clone()))  {
         match (column_index(parent_columns.clone(), (fk.clone()).fk_parent_column.clone()), find_table(db.clone(), (fk.clone()).fk_child.clone()))  {
             (Some(pi), Some(child)) =>  {
-                match column_index((child.clone()).borrow().columns.clone(), (fk.clone()).fk_column.clone())  {
+                { let __rs_scr = column_index((child.clone()).borrow().columns.clone(), (fk.clone()).fk_column.clone())  ; match __rs_scr {
                     None =>  {
                         Ok(())
                     },
@@ -2591,7 +2591,7 @@ pub fn fk_cascade_one(db: Db, parent_name: String, parent_columns: Vec<String>, 
                             }
                         })
                     },
-                }
+                } }
             },
             _ =>  {
                 Ok(())
@@ -2669,10 +2669,10 @@ pub fn insert(db: Db, name: String, cells: Vec<Value>) -> Result<(), String>  {
                     Err(format!("{}{}", "over ".to_string(), format!("{}{}", string_of_int(max_rows()), " rows".to_string())))
                 }
                 else  {
-                    match result_bind(check_cells(cells.clone()), |_unit|  {
+                    { let __rs_scr = result_bind(check_cells(cells.clone()), |_unit|  {
                         fk_check_row(db.clone(), name.clone(), (t.clone()).borrow().columns.clone(), None, cells.clone())
                     })
-                    {
+                    ; match __rs_scr {
                         Err(__payload) =>  {
                             {
                                 let e = Err(__payload.clone());
@@ -2681,7 +2681,7 @@ pub fn insert(db: Db, name: String, cells: Vec<Value>) -> Result<(), String>  {
                         },
                         Ok(()) =>  {
                             {
-                                match (t.clone()).borrow().snap.clone()  {
+                                { let __rs_scr = (t.clone()).borrow().snap.clone()  ; match __rs_scr {
                                     Some(_) =>  {
                                         {
                                             let __v = cons(cells.clone(), (t.clone()).borrow().ov_inserted.clone());
@@ -2700,7 +2700,7 @@ pub fn insert(db: Db, name: String, cells: Vec<Value>) -> Result<(), String>  {
                                             }
                                         }
                                     },
-                                };
+                                } };
                                 {
                                     let __v = (((t.clone()).borrow().row_count.clone()) + (1));
                                     (t.clone()).borrow_mut().row_count = __v;
@@ -2710,7 +2710,7 @@ pub fn insert(db: Db, name: String, cells: Vec<Value>) -> Result<(), String>  {
                                 Ok(())
                             }
                         },
-                    }
+                    } }
                 }
             }
         },
@@ -3789,7 +3789,7 @@ pub fn session_message_all(db: Db) -> Vec<SessionMessageRow>  {
 }
 // ---- OCaml line 1752 ----
 pub fn session_message_index(db: Db) -> (Hashtbl<String, Vec<Value>>, Hashtbl<String, i64>)  {
-    match (db.clone()).borrow().sm_index.clone()  {
+    { let __rs_scr = (db.clone()).borrow().sm_index.clone()  ; match __rs_scr {
         Some(index) =>  {
             index.clone()
         },
@@ -3827,7 +3827,7 @@ pub fn session_message_index(db: Db) -> (Hashtbl<String, Vec<Value>>, Hashtbl<St
                 }
             }
         },
-    }
+    } }
 }
 // ---- OCaml line 1772 ----
 pub fn session_message_index_add(db: Db, row: SessionMessageRow) -> ()  {
@@ -4074,7 +4074,7 @@ pub fn session_message_update(db: Db, session_id: String, id: String, type_: Str
                     {
                         let found = ocaml_ref(false);
                         let found_c = found.clone();
-                        match map_rows_journal(db.clone(), t.clone(), Rc::new(move |cells|  {
+                        { let __rs_scr = map_rows_journal(db.clone(), t.clone(), Rc::new(move |cells|  {
                             match session_message_row_of_cells(cells.clone())  {
                                 Some(r) if (((((r.clone()).sm_id.clone()) == (id.clone()))) && ((((r.clone()).sm_session_id.clone()) == (session_id.clone())))) =>  {
                                     {
@@ -4096,7 +4096,7 @@ pub fn session_message_update(db: Db, session_id: String, id: String, type_: Str
                                 },
                             }
                         }))
-                        {
+                        ; match __rs_scr {
                             Err(__payload) =>  {
                                 {
                                     let e = Err(__payload.clone());
@@ -4116,7 +4116,7 @@ pub fn session_message_update(db: Db, session_id: String, id: String, type_: Str
                                     Ok(deref_clone(&(found.clone())))
                                 }
                             },
-                        }
+                        } }
                     }
                 },
             }

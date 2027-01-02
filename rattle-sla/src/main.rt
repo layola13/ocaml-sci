@@ -79,8 +79,45 @@ pub use sla_packed_borrow as Sla_packed_borrow;
 pub use sla_sublanguage as Sla_sublanguage;
 
 fn main() {
-    // TODO-RS: crate root entry -- OCaml bin/main.ml is not part of
-    // the 19-module transcription; sla_cli holds the CLI surface.
-    // Wire main to sla_cli once its entry signature settles.
-    println!("rattle-sla: SLA compiler transcribed to Rattle (see STATUS-20270101.md)");
+    // Batch 14: minimal real entry so build/link codegens the
+    // compiler, not just a banner.  OCaml bin/main.ml (3,922
+    // lines, full CLI dispatch) is not part of the 19-module
+    // transcription yet; this wires the two sla_frontend entry
+    // points only.  TODO-RS: transcribe bin/main.ml dispatch.
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() == 3 && args[1] == "compile" {
+        let path = &args[2];
+        match std::fs::read_to_string(path) {
+            Ok(src) => {
+                let sa = sla_frontend::compile_to_sa(
+                    Some(path.as_str()),
+                    sla_decl_target::Target::Native,
+                    &src,
+                );
+                print!("{}", sa);
+            }
+            Err(e) => {
+                eprintln!("rattle-sla: cannot read {}: {}", path, e);
+                std::process::exit(2);
+            }
+        }
+    } else if args.len() == 3 && args[1] == "run" {
+        let path = &args[2];
+        match std::fs::read_to_string(path) {
+            Ok(src) => {
+                let (code, out) = sla_frontend::run_main(path.as_str(), &src);
+                print!("{}", out);
+                std::process::exit(code as i32);
+            }
+            Err(e) => {
+                eprintln!("rattle-sla: cannot read {}: {}", path, e);
+                std::process::exit(2);
+            }
+        }
+
+    } else {
+        println!("rattle-sla: SLA compiler transcribed to Rattle (see STATUS-20270101.md)");
+        println!("usage: rattle_sla_rt compile <file.sla>   # SLA source -> SA text on stdout");
+        println!("       rattle_sla_rt run <file.sla>       # compile, verify, interpret main");
+    }
 }

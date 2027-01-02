@@ -2638,11 +2638,11 @@ pub fn mutex_field_hints(ctx: &mut Ctx, env: Vec<Binding>, name: String, rest: V
             Let(g, _, init) | Let_const(g, _, init) => {
                 (match (*init).clone().edesc {
                         Method_call(recv, __m, __args) if __m == "lock" && __args.is_empty() && is_mutex_place((*recv).clone()) => {
-                            *guards_c.borrow_mut() = cons(g, guards_c.borrow().clone())
-                        },
+                            { let __rs_v = cons(g, guards_c.borrow().clone())
+                        ; *guards_c.borrow_mut() = __rs_v; }},
                         Ident(src) if list_mem(src.clone(), guards_c.borrow().clone()) => {
-                            *guards_c.borrow_mut() = cons(g, guards_c.borrow().clone())
-                        },
+                            { let __rs_v = cons(g, guards_c.borrow().clone())
+                        ; *guards_c.borrow_mut() = __rs_v; }},
                         _ => {
                             ()
                         }
@@ -2662,8 +2662,8 @@ pub fn mutex_field_hints(ctx: &mut Ctx, env: Vec<Binding>, name: String, rest: V
         let mut collect_ann = |s: Stmt| -> () {
             match s.sdesc {
                 Let(n, Some(ty), _) | Let_const(n, Some(ty), _) if ((lookup(env_c.clone(), n.clone()) == None) && (!(list_exists((|b| (b.bname == n.clone())), extra_env_c.borrow().clone())))) => {
-                    *extra_env_c.borrow_mut() = cons(Binding { bname: n.clone(), bvty: vty_of_ty(ty), bloc: LPlain }, extra_env_c.borrow().clone())
-                },
+                    { let __rs_v = cons(Binding { bname: n.clone(), bvty: vty_of_ty(ty), bloc: LPlain }, extra_env_c.borrow().clone())
+                ; *extra_env_c.borrow_mut() = __rs_v; }},
                 _ => {
                     ()
                 }
@@ -2676,7 +2676,7 @@ pub fn mutex_field_hints(ctx: &mut Ctx, env: Vec<Binding>, name: String, rest: V
             let hints: Rc<RefCell<Vec<(i64, Ty)>>> = Rc::new(RefCell::new(Vec::new()));
             let hints_c = hints.clone();
             let add_hint = |span: Span, idx: i64, ty: Ty| -> () {
-                match list_assoc_opt(idx, hints_c.borrow().clone()) {
+                { let __rs_scr = list_assoc_opt(idx, hints_c.borrow().clone()) ; match __rs_scr {
                     Some(old) if (old != ty) => {
                         err(span, "conflicting cross-use types for a Mutex tuple field in the async subset (annotate the Mutex element type)".to_string())
                     },
@@ -2684,9 +2684,9 @@ pub fn mutex_field_hints(ctx: &mut Ctx, env: Vec<Binding>, name: String, rest: V
                         ()
                     },
                     None => {
-                        *hints_c.borrow_mut() = cons((idx, ty), hints_c.borrow().clone())
-                    }
-                }
+                        { let __rs_v = cons((idx, ty), hints_c.borrow().clone())
+                    ; *hints_c.borrow_mut() = __rs_v; }}
+                } }
             };
             let numeric_field = |fname: String| -> Option<i64> {
                 if ((string_length(fname.clone()) > 0) && string_for_all((|c| ((c >= '0') && (c <= '9'))), fname.clone())) {
@@ -2886,7 +2886,7 @@ pub fn mutex_elem_hint(ctx: &mut Ctx, name: String, rest: Vec<Stmt>) -> Option<T
                                                     (match find_mutex(p.pty) {
                                                             Some(elem) => {
                                                                 let elem = expand_elem(elem.clone());
-                                                                (match hint_c.borrow().clone() {
+                                                                ({ let __rs_scr = hint_c.borrow().clone() ; match __rs_scr {
                                                                 Some(old) if (old != elem) => {
                                                                 err(
                                                                 e.espan,
@@ -2899,7 +2899,7 @@ pub fn mutex_elem_hint(ctx: &mut Ctx, name: String, rest: Vec<Stmt>) -> Option<T
                                                                 None => {
                                                                 *hint_c.borrow_mut() = Some(elem.clone())
                                                                 }
-                                                                })
+                                                                } })
                                                             },
                                                             None => {
                                                                 ()
@@ -11439,7 +11439,7 @@ pub fn mono_clone_for(clones: &Rc<RefCell<Vec<FuncDecl>>>, f: FuncDecl, subst: V
     {
         let name = format!("{}{}", f.fname, format!("{}{}", "__bt_", string_concat("_".to_string(), (list_map((|t| ty_mangle(&(list_assoc(t.clone(), subst.clone())))), f.ftparams.clone())))));
         if (!(list_exists((|c: FuncDecl| (c.fname == name.clone())), clones.borrow().clone()))) {
-            *clones.borrow_mut() = cons(FuncDecl { fname: name.clone(), ftparams: Vec::new(), params: list_map((|p| Param { pty: subst_ty_vars(subst.clone(), p.pty), ..p }), f.params.clone()), ret_ty: subst_ty_vars(subst.clone(), f.ret_ty.clone()), body: mono_subst_block(subst.clone(), f.body.clone()), ..f.clone() }, clones.borrow().clone());
+            { let __rs_v = cons(FuncDecl { fname: name.clone(), ftparams: Vec::new(), params: list_map((|p| Param { pty: subst_ty_vars(subst.clone(), p.pty), ..p }), f.params.clone()), ret_ty: subst_ty_vars(subst.clone(), f.ret_ty.clone()), body: mono_subst_block(subst.clone(), f.body.clone()), ..f.clone() }, clones.borrow().clone()); *clones.borrow_mut() = __rs_v; };
         };
         name
     }
@@ -11632,8 +11632,8 @@ pub fn mono_rw_block_calls(clones: &Rc<RefCell<Vec<FuncDecl>>>, generics: Vec<Fu
                             let e_p = mono_rw_calls(&clones_c, generics_c.clone(), env_c.borrow().clone(), (*e).clone());
                             (match ann.clone() {
                                     Some(ty) => {
-                                        *env_c.borrow_mut() = cons(Binding { bname: n.clone(), bvty: vty_of_ty(ty), bloc: LPlain }, env_c.borrow().clone())
-                                    },
+                                        { let __rs_v = cons(Binding { bname: n.clone(), bvty: vty_of_ty(ty), bloc: LPlain }, env_c.borrow().clone())
+                                    ; *env_c.borrow_mut() = __rs_v; }},
                                     None => {
                                         ()
                                     }
@@ -13283,7 +13283,7 @@ pub fn transform_program(prog: Program) -> Program {
                                                     false
                                                 } else {
                                                     {
-                                                        *seen.borrow_mut() = cons(mname.clone(), seen.borrow().clone());
+                                                        { let __rs_v = cons(mname.clone(), seen.borrow().clone()); *seen.borrow_mut() = __rs_v; };
                                                         true
                                                     }
                                                 }

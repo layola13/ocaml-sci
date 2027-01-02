@@ -167,14 +167,14 @@ pub fn p4_unix_close(fd: Fd) {
 }
 pub fn p4_unix_read(fd: Fd, buf: BytesT, off: i64, len: i64) -> i64 {
     let mut tmp = vec![0u8; len as usize];
-    match fd.borrow_mut().read(&mut tmp) {
+    { let __rs_scr = fd.borrow_mut().read(&mut tmp) ; match __rs_scr {
         Ok(n) => {
             let mut b = buf.borrow_mut();
             for i in 0..n { b[off as usize + i] = tmp[i]; }
             n as i64
         }
         Err(e) => panic!("Unix_error: read: {}", e),
-    }
+    } }
 }
 pub fn p4_unix_write(fd: Fd, buf: BytesT, off: i64, len: i64) -> i64 {
     let data: Vec<u8> = buf.borrow()[off as usize..(off + len) as usize].to_vec();

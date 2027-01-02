@@ -430,12 +430,12 @@ pub fn verified_chunk(db: Db, fd: Fd, seg: SnapSegment, idx: i64) -> (String, i6
                             }
                         },
                         Some(cache_key) =>  {
-                            match (db.clone()).borrow().last_chunk.clone()  {
+                            { let __rs_scr = (db.clone()).borrow().last_chunk.clone()  ; match __rs_scr {
                                 Some((k, view)) if ((k.clone()) == (cache_key.clone())) =>  {
                                     view.clone()
                                 },
                                 _ =>  {
-                                    match hashtbl_find_opt(&((db.clone()).borrow().chunk_cache.clone()), &(cache_key.clone()))  {
+                                    { let __rs_scr = hashtbl_find_opt(&((db.clone()).borrow().chunk_cache.clone()), &(cache_key.clone()))  ; match __rs_scr {
                                         Some(view) =>  {
                                             {
                                                 {
@@ -541,9 +541,9 @@ pub fn verified_chunk(db: Db, fd: Fd, seg: SnapSegment, idx: i64) -> (String, i6
                                                 }
                                             }
                                         },
-                                    }
+                                    } }
                                 },
-                            }
+                            } }
                         },
                     }
                 }
@@ -2112,7 +2112,7 @@ pub fn lookup_many_by(db: Db, table: String, column: String, keys: Vec<Value>) -
             Err(format!("{}{}", "no such table: ".to_string(), table.clone()))
         },
         Some(t) =>  {
-            match column_index((t.clone()).borrow().columns.clone(), column.clone())  {
+            { let __rs_scr = column_index((t.clone()).borrow().columns.clone(), column.clone())  ; match __rs_scr {
                 None =>  {
                     Err(format!("{}{}", "no such column: ".to_string(), format!("{}{}", table.clone(), format!("{}{}", ".".to_string(), column.clone()))))
                 },
@@ -2460,7 +2460,7 @@ pub fn lookup_many_by(db: Db, table: String, column: String, keys: Vec<Value>) -
                         },
                     }
                 },
-            }
+            } }
         },
     }
 }
@@ -2847,7 +2847,7 @@ pub fn keyed_maintain_caches(db: Db, t: Table, prepared: Vec<KeyedPrepared>) -> 
 // ---- OCaml line 10536 ----
 pub fn keyed_apply(db: Db, t: Table, col: i64, prepared: Vec<KeyedPrepared>) -> ()  {
     {
-        match (t.clone()).borrow().snap.clone()  {
+        { let __rs_scr = (t.clone()).borrow().snap.clone()  ; match __rs_scr {
             Some(_) =>  {
                 list_iter(|kp|  {
                     match (kp.clone()).kp_identity.clone()  {
@@ -2933,7 +2933,7 @@ pub fn keyed_apply(db: Db, t: Table, col: i64, prepared: Vec<KeyedPrepared>) -> 
                     }
                 }
             },
-        };
+        } };
         {
             let deleted = list_length(&(list_filter(|kp|  {
                 ((kp.clone()).kp_new.clone()).is_none()
@@ -3521,7 +3521,7 @@ pub fn entry_hash(db: Db, t: Table, col: i64, key: Value, __arg: IndexEntry) -> 
 //    Raises [Corrupt] / [Unix_error].
 // ---- OCaml line 10863 ----
 pub fn existing_key_hashes(db: Db, ki: KeyIndex, t: Table, col: i64) -> Vec<(Value, i64)>  {
-    match (ki.clone()).borrow().ki_cache.clone()  {
+    { let __rs_scr = (ki.clone()).borrow().ki_cache.clone()  ; match __rs_scr {
         Some(cache) =>  {
             hashtbl_fold(|key, entry, acc|  {
                 cons((key.clone(), entry_hash(db.clone(), t.clone(), col.clone(), key.clone(), entry.clone())), acc.clone())
@@ -3529,7 +3529,7 @@ pub fn existing_key_hashes(db: Db, ki: KeyIndex, t: Table, col: i64) -> Vec<(Val
             &(cache.clone()), Vec::new())
         },
         None =>  {
-            match ((ki.clone()).borrow().ki_snap.clone(), (db.clone()).borrow().base_path.clone())  {
+            { let __rs_scr = ((ki.clone()).borrow().ki_snap.clone(), (db.clone()).borrow().base_path.clone())  ; match __rs_scr {
                 (Some((offset, len)), Some(path)) if (!((t.clone()).borrow().snap_stale.clone())) =>  {
                     match sorted_descriptor(db.clone(), ki.clone(), path.clone(), offset.clone(), len.clone())  {
                         Some(si) =>  {
@@ -3544,7 +3544,7 @@ pub fn existing_key_hashes(db: Db, ki: KeyIndex, t: Table, col: i64) -> Vec<(Val
                                                     let (key, entry) = __p0.clone();
                                                     match entry.clone()  {
                                                         Snap_row(row_offset, _, _) =>  {
-                                                            match hashtbl_find_opt(&((t.clone()).borrow().ov_replaced.clone()), &(row_offset.clone()))  {
+                                                            { let __rs_scr = hashtbl_find_opt(&((t.clone()).borrow().ov_replaced.clone()), &(row_offset.clone()))  ; match __rs_scr {
                                                                 Some(Some(row)) =>  {
                                                                     match list_nth_opt(&(row.clone()), col.clone())  {
                                                                         Some(new_key) =>  {
@@ -3567,7 +3567,7 @@ pub fn existing_key_hashes(db: Db, ki: KeyIndex, t: Table, col: i64) -> Vec<(Val
                                                                         *acc.borrow_mut() = __v;
                                                                     }
                                                                 },
-                                                            }
+                                                            } }
                                                         },
                                                         Live_row(_) | Overlay_row(_, _) =>  {
                                                             {
@@ -3628,9 +3628,9 @@ pub fn existing_key_hashes(db: Db, ki: KeyIndex, t: Table, col: i64) -> Vec<(Val
                         },
                     }
                 },
-            }
+            } }
         },
-    }
+    } }
 }
 // ---- OCaml line 10933 ----
 pub fn sync_rows_gen(db: Db, table: String, key_column: String, candidates: Vec<Vec<Value>>, full: bool) -> Result<KeyedChangeSet, String>  {
@@ -3639,7 +3639,7 @@ pub fn sync_rows_gen(db: Db, table: String, key_column: String, candidates: Vec<
             Err(format!("{}{}", "no such table: ".to_string(), table.clone()))
         },
         Some(t) =>  {
-            match column_index((t.clone()).borrow().columns.clone(), key_column.clone())  {
+            { let __rs_scr = column_index((t.clone()).borrow().columns.clone(), key_column.clone())  ; match __rs_scr {
                 None =>  {
                     Err(format!("{}{}", "no such column: ".to_string(), format!("{}{}", table.clone(), format!("{}{}", ".".to_string(), key_column.clone()))))
                 },
@@ -3892,7 +3892,7 @@ pub fn sync_rows_gen(db: Db, table: String, key_column: String, candidates: Vec<
                         },
                     }
                 },
-            }
+            } }
         },
     }
 }
@@ -4158,7 +4158,7 @@ pub fn save_snapshot(db: Db, path: String) -> Result<(), String>  {
                                 let __v = 0;
                                 (db.clone()).borrow_mut().journal_base_frames = __v;
                             };
-                            match (db.clone()).borrow().snap_fd.clone()  {
+                            { let __rs_scr = (db.clone()).borrow().snap_fd.clone()  ; match __rs_scr {
                                 Some((_, fd)) =>  {
                                     {
                                         match ocaml_try(||  {
@@ -4182,7 +4182,7 @@ pub fn save_snapshot(db: Db, path: String) -> Result<(), String>  {
                                 None =>  {
                                     ()
                                 },
-                            };
+                            } };
                             list_iter(|t|  {
                                 {
                                     let __v = false;

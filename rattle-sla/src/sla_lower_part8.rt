@@ -168,7 +168,7 @@ pub struct VecInferScan {
         st.tenv = { let mut v = vec![(name.clone(), ("".to_string(), ty, false))]; v.extend(st.tenv.iter().filter(|(__k, _)| *__k != name).cloned().collect::<Vec<_>>()); v };
     }
     fn vi_refine(st: &mut VecInferScan, r: VecInferRec, elem: Ty) {
-            match r.vi_elem.borrow().clone() {
+            { let __rs_scr = r.vi_elem.borrow().clone() ; match __rs_scr {
                 /* (name, record, boxed): [boxed] marks a
        [let v = Box::new(Vec::new())] binding, whose
        refined type is [Box<Vec<elem>>] (slabob r8c GHA
@@ -189,7 +189,7 @@ pub struct VecInferScan {
                         }
                     }
                 }
-            }
+            } }
     }
     fn vi_record_of(st: &VecInferScan, name: String) -> Option<VecInferRec> {
         st.records.iter().find(|(n, _, _)| *n == name).map(|(_, r, _)| r.clone())
@@ -393,7 +393,7 @@ pub struct VecInferScan {
                                 Some(r) => {
                                     (match vec_push_arg_ty(ctx, st.tenv.clone(), &arg) {
                                         Some(t) => {
-                                            (match r.vi_elem.borrow().clone() {
+                                            ({ let __rs_scr = r.vi_elem.borrow().clone() ; match __rs_scr {
                                                 /* The first refinement concretizes
                             the element type; a later push of
                             a differently-typed value is the
@@ -438,7 +438,7 @@ pub struct VecInferScan {
                                                 _ => {
                                                     vi_refine(st, r.clone(), t.clone())
                                                 }
-                                            })
+                                            } })
                                         }
                                         None => {
                                             ()
@@ -1796,7 +1796,8 @@ pub fn lower_func_body(ctx: &mut Ctx, f: &FuncDecl) {
                 }
             }))(__x.clone()) }
         };
-        if f.is_proto {
+    }
+    if f.is_proto {
             {
                 ctx.out.push_str(&(format!("{}{}", "@extern ".to_string(), format!("{}{}", (f.fname), format!("{}{}", "(".to_string(), format!("{}{}", (param_text), format!("{}{}", ") -> ".to_string(), format!("{}{}", (sa_ret_name), format!("{}{}", ((fails_suffix(f))), "\n\n".to_string())))))))))
             }
@@ -2310,7 +2311,6 @@ pub fn lower_func_body(ctx: &mut Ctx, f: &FuncDecl) {
                     ctx.out.push('\n')
                 }
             }
-        }
     }
 }
 
@@ -4241,7 +4241,8 @@ pub fn lower_program(prog: Program) -> String {
     fresh_home_seq().clear();
     *fresh_home_ctr() = 0;
     *vgrow_used() = false;
-    let mut prog = sla_mono::monomorphize((sla_async::transform_program(prog)));
+    let prog = sla_async::transform_program(prog);
+    let mut prog = sla_mono::monomorphize(prog);
     let ((structs, enums)) = build_layouts(prog.clone());
     let mut ndecls = prog.decls.len() as i64;
     let mut sigs: HashMap<String, FuncDecl> = HashMap::new();
