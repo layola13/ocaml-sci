@@ -4589,10 +4589,16 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
         paired
     };
     // port46: triple helper + wide pair repeat.
-    if ej_triple_helper_enabled() {
-        Ok(ej_pair_helper_wide_repeat(
-            &ej_triple_helper(&wide_done)))
+    let triple_done = if ej_triple_helper_enabled() {
+        ej_pair_helper_wide_repeat(
+            &ej_triple_helper(&wide_done))
     } else {
-        Ok(wide_done)
+        wide_done
+    };
+    // port47: assign-call pair helper (sa_ej_b).
+    if ej_assign_pair_enabled() {
+        Ok(ej_assign_pair(&triple_done))
+    } else {
+        Ok(triple_done)
     }
 }
