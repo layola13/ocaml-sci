@@ -5003,13 +5003,13 @@ pub fn make_u128(ctx: &mut Ctx, name: String, lo: String, hi: String) -> (Operan
 pub fn u128_op_parts(signed: Option<bool>, ctx: &mut Ctx, span: Span, op: Binop, ((alo, ahi)): (String, String), ((blo, bhi)): (String, String)) -> (String, String) {
         match op {
         Bit_and => {
-            (u128_emit_op(ctx, "and".to_string(), alo, blo), u128_emit_op(ctx, "and".to_string(), ahi, bhi))
+            { let hi = u128_emit_op(ctx, "and".to_string(), ahi, bhi); let lo = u128_emit_op(ctx, "and".to_string(), alo, blo); (lo, hi) }
         }
         Bit_or => {
-            (u128_emit_op(ctx, "or".to_string(), alo, blo), u128_emit_op(ctx, "or".to_string(), ahi, bhi))
+            { let hi = u128_emit_op(ctx, "or".to_string(), ahi, bhi); let lo = u128_emit_op(ctx, "or".to_string(), alo, blo); (lo, hi) }
         }
         Bit_xor => {
-            (u128_emit_op(ctx, "xor".to_string(), alo, blo), u128_emit_op(ctx, "xor".to_string(), ahi, bhi))
+            { let hi = u128_emit_op(ctx, "xor".to_string(), ahi, bhi); let lo = u128_emit_op(ctx, "xor".to_string(), alo, blo); (lo, hi) }
         }
         Add => {
             let lo = u128_emit_op(ctx, "add".to_string(), alo.clone(), blo.clone());
@@ -5030,8 +5030,11 @@ pub fn u128_op_parts(signed: Option<bool>, ctx: &mut Ctx, span: Span, op: Binop,
                 let shifted = if i == 0 { x } else { u128_emit_op(ctx, "lshr".to_string(), x, (32 * i).to_string()) };
                 u128_emit_op(ctx, "and".to_string(), shifted, "4294967295".to_string())
             }
-            let a = vec![limb(ctx, alo.clone(), 0), limb(ctx, alo.clone(), 1), limb(ctx, ahi.clone(), 0), limb(ctx, ahi.clone(), 1)];
-            let b = vec![limb(ctx, blo.clone(), 0), limb(ctx, blo.clone(), 1), limb(ctx, bhi.clone(), 0), limb(ctx, bhi.clone(), 1)];
+            // OCaml array literal evaluates right-to-left
+            let a3 = limb(ctx, ahi.clone(), 1); let a2 = limb(ctx, ahi.clone(), 0); let a1 = limb(ctx, alo.clone(), 1); let a0 = limb(ctx, alo.clone(), 0);
+            let a = vec![a0, a1, a2, a3];
+            let b3 = limb(ctx, bhi.clone(), 1); let b2 = limb(ctx, bhi.clone(), 0); let b1 = limb(ctx, blo.clone(), 1); let b0 = limb(ctx, blo.clone(), 0);
+            let b = vec![b0, b1, b2, b3];
             let mut out = vec!["0".to_string(); 4 as usize];
             for i in 0..=3 {
                 let mut carry = Box::new("0".to_string());
@@ -5046,8 +5049,8 @@ pub fn u128_op_parts(signed: Option<bool>, ctx: &mut Ctx, span: Span, op: Binop,
             };
             let lo_hi = u128_emit_op(ctx, "shl".to_string(), out[1 as usize].clone(), "32".to_string());
             let hi_hi = u128_emit_op(ctx, "shl".to_string(), out[3 as usize].clone(), "32".to_string());
-            let lo = u128_emit_op(ctx, "or".to_string(), lo_hi, out[0 as usize].clone());
             let hi = u128_emit_op(ctx, "or".to_string(), hi_hi, out[2 as usize].clone());
+            let lo = u128_emit_op(ctx, "or".to_string(), lo_hi, out[0 as usize].clone());
             (lo, hi)
         }
         // low 128 bits via 32-bit limbs
@@ -5084,9 +5087,9 @@ pub fn u128_op_parts(signed: Option<bool>, ctx: &mut Ctx, span: Span, op: Binop,
                 let sign = u128_emit_op(ctx, "ashr".to_string(), ahi.clone(), "63".to_string());
                 let ge64 = u128_emit_op(ctx, "eq".to_string(), lt64.clone(), "0".to_string());
                 let mask_ge = u128_emit_op(ctx, "sub".to_string(), "0".to_string(), ge64);
+                let fill = u128_emit_op(ctx, "and".to_string(), sign, mask_ge);
                 let sh = u128_emit_op(ctx, "ashr".to_string(), ahi.clone(), n63.clone());
                 let masked = u128_emit_op(ctx, "and".to_string(), sh, mask_hi.clone());
-                let fill = u128_emit_op(ctx, "and".to_string(), sign, mask_ge);
                 u128_emit_op(ctx, "or".to_string(), masked, fill)
             } else {
                 let sh = u128_emit_op(ctx, "lshr".to_string(), ahi.clone(), n63.clone());
@@ -5124,8 +5127,8 @@ pub fn u128_op_parts(signed: Option<bool>, ctx: &mut Ctx, span: Span, op: Binop,
 pub fn u128_select(ctx: &mut Ctx, cond: String, a: String, b: String) -> String {
     let mask = u128_emit_op(ctx, "sub".to_string(), "0".to_string(), cond);
     let nmask = u128_emit_op(ctx, "xor".to_string(), mask.clone(), "-1".to_string());
-    let a_part = u128_emit_op(ctx, "and".to_string(), a.clone(), mask.clone());
     let b_part = u128_emit_op(ctx, "and".to_string(), b, nmask);
+    let a_part = u128_emit_op(ctx, "and".to_string(), a.clone(), mask.clone());
     u128_emit_op(ctx, "or".to_string(), a_part, b_part)
 }
 
@@ -5166,8 +5169,8 @@ pub fn u128_divmod(ctx: &mut Ctx, ((alo, ahi)): (String, String), ((blo, bhi)): 
             let sh = u128_emit_op(ctx, "and".to_string(), i.clone(), "63".to_string());
             let word_sh = u128_emit_op(ctx, "lshr".to_string(), word, sh);
             let bit = u128_emit_op(ctx, "and".to_string(), word_sh, "1".to_string());
-            let rhi_sh = u128_emit_op(ctx, "shl".to_string(), rhi.clone(), "1".to_string());
             let rlo_sh63 = u128_emit_op(ctx, "lshr".to_string(), rlo.clone(), "63".to_string());
+            let rhi_sh = u128_emit_op(ctx, "shl".to_string(), rhi.clone(), "1".to_string());
             let rhi1 = u128_emit_op(ctx, "or".to_string(), rhi_sh, rlo_sh63);
             let rlo_sh = u128_emit_op(ctx, "shl".to_string(), rlo.clone(), "1".to_string());
             let rlo1 = u128_emit_op(ctx, "or".to_string(), rlo_sh, bit);
@@ -5193,7 +5196,7 @@ pub fn u128_divmod(ctx: &mut Ctx, ((alo, ahi)): (String, String), ((blo, bhi)): 
                 emit(ctx, (format!("{}{}", r, format!("{}{}", " = load ".to_string(), format!("{}{}", home, format!("{}{}", "+".to_string(), format!("{}{}", off.to_string(), " as u64".to_string())))))));
                 r
             };
-            ((load2_word(ctx, home.clone(), 0), load2_word(ctx, home.clone(), 8)), (load2_word(ctx, home.clone(), 16), load2_word(ctx, home.clone(), 24)))
+            { let rhi = load2_word(ctx, home.clone(), 24); let rlo = load2_word(ctx, home.clone(), 16); let qhi = load2_word(ctx, home.clone(), 8); let qlo = load2_word(ctx, home.clone(), 0); ((qlo, qhi), (rlo, rhi)) }
         }
     }
 }
@@ -5232,19 +5235,19 @@ pub fn u128_divmod_signed(ctx: &mut Ctx, name: String, pa: (String, String), pb:
             let neg_b = u128_emit_op(ctx, "lshr".to_string(), pb.1.clone(), "63".to_string());
             fn abs_parts(ctx: &mut Ctx, neg: String, p: (String, String)) -> (String, String) {
                 let (nlo, nhi) = u128_op_parts(None, ctx, sla_error::dummy_span(), Sub, ("0".to_string(), "0".to_string()), p.clone());
-                (u128_select(ctx, neg.clone(), nlo, p.0.clone()), u128_select(ctx, neg, nhi, p.1.clone()))
+                { let hi = u128_select(ctx, neg.clone(), nhi, p.1.clone()); let lo = u128_select(ctx, neg, nlo, p.0.clone()); (lo, hi) }
             }
-            let aa = abs_parts(ctx, neg_a.clone(), pa.clone());
             let ab = abs_parts(ctx, neg_b.clone(), pb.clone());
+            let aa = abs_parts(ctx, neg_a.clone(), pa.clone());
             let ((q, r)) = u128_divmod(ctx, aa, ab);
             let neg_q = u128_emit_op(ctx, "xor".to_string(), neg_a.clone(), neg_b);
             let mut q = abs_parts(ctx, neg_q, q);
             let mut r = abs_parts(ctx, neg_a, r);
-            let a_min_lo = u128_emit_op(ctx, "eq".to_string(), pa.0.clone(), "0".to_string());
             let a_min_hi = u128_emit_op(ctx, "eq".to_string(), pa.1.clone(), "-9223372036854775808".to_string());
+            let a_min_lo = u128_emit_op(ctx, "eq".to_string(), pa.0.clone(), "0".to_string());
             let a_min = u128_emit_op(ctx, "and".to_string(), a_min_lo, a_min_hi);
-            let b_neg1_lo = u128_emit_op(ctx, "eq".to_string(), pb.0.clone(), "-1".to_string());
             let b_neg1_hi = u128_emit_op(ctx, "eq".to_string(), pb.1.clone(), "-1".to_string());
+            let b_neg1_lo = u128_emit_op(ctx, "eq".to_string(), pb.0.clone(), "-1".to_string());
             let b_neg1 = u128_emit_op(ctx, "and".to_string(), b_neg1_lo, b_neg1_hi);
             (q, r, u128_emit_op(ctx, "and".to_string(), a_min, b_neg1))
         }
@@ -5572,7 +5575,7 @@ pub fn lower_u128_method(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, mname:
                                         let mut sa = u128_emit_op(ctx, "lshr".to_string(), pa.1.clone(), "63".to_string());
                                         let mut sb = u128_emit_op(ctx, "lshr".to_string(), pb.1.clone(), "63".to_string());
                                         let mut sr = u128_emit_op(ctx, "lshr".to_string(), r.1.clone(), "63".to_string());
-                                        { let eq = u128_emit_op(ctx, "eq".to_string(), sa.clone(), sb); let ne = u128_emit_op(ctx, "ne".to_string(), sr, sa); u128_emit_op(ctx, "and".to_string(), eq, ne) }
+                                        { let ne = u128_emit_op(ctx, "ne".to_string(), sr, sa.clone()); let eq = u128_emit_op(ctx, "eq".to_string(), sa, sb); u128_emit_op(ctx, "and".to_string(), eq, ne) }
                                     }
                                 } else {
                                     u128_emit_op(ctx, "ult".to_string(), r.1.clone(), pa.1.clone())
@@ -5592,7 +5595,7 @@ pub fn lower_u128_method(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, mname:
                                         let mut sa = u128_emit_op(ctx, "lshr".to_string(), pa.1.clone(), "63".to_string());
                                         let mut sb = u128_emit_op(ctx, "lshr".to_string(), pb.1.clone(), "63".to_string());
                                         let mut sr = u128_emit_op(ctx, "lshr".to_string(), r.1.clone(), "63".to_string());
-                                        { let ne1 = u128_emit_op(ctx, "ne".to_string(), sa.clone(), sb); let ne2 = u128_emit_op(ctx, "ne".to_string(), sr, sa); u128_emit_op(ctx, "and".to_string(), ne1, ne2) }
+                                        { let ne2 = u128_emit_op(ctx, "ne".to_string(), sr, sa.clone()); let ne1 = u128_emit_op(ctx, "ne".to_string(), sa, sb); u128_emit_op(ctx, "and".to_string(), ne1, ne2) }
                                     }
                                 } else {
                                     {
@@ -5610,8 +5613,8 @@ pub fn lower_u128_method(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, mname:
                                 err(e.espan, "i128 checked/saturating mul overflow is not in the slabob subset yet".to_string()); }
                                 let r = u128_op_parts(None, ctx, e.espan, Mul, pa.clone(), pb.clone());
                                 let ((q, _)) = u128_divmod(ctx, r.clone(), pa.clone());
-                                let q_lo_eq = u128_emit_op(ctx, "eq".to_string(), q.0.clone(), pb.0.clone());
                                 let q_hi_eq = u128_emit_op(ctx, "eq".to_string(), q.1.clone(), pb.1.clone());
+                                let q_lo_eq = u128_emit_op(ctx, "eq".to_string(), q.0.clone(), pb.0.clone());
                                 let q_eq_b = u128_emit_op(ctx, "and".to_string(), q_lo_eq, q_hi_eq);
                                 let pa_zero = u128_is_zero(ctx, pa.clone());
                                 let ok = u128_emit_op(ctx, "or".to_string(), pa_zero, q_eq_b);
@@ -5622,9 +5625,9 @@ pub fn lower_u128_method(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, mname:
                         "checked_div" | "checked_rem" | "wrapping_div" | "wrapping_rem" | "saturating_div" | "saturating_rem" => {
                             let mut want_rem = mname.as_str() == "checked_rem" || mname.as_str() == "wrapping_rem" || mname.as_str() == "saturating_rem";
                             let ((q, r, overflow)) = u128_divmod_signed(ctx, name.clone(), pa.clone(), pb.clone());
+                            let ov_ok = u128_emit_op(ctx, "eq".to_string(), overflow, "0".to_string());
                             let pb_zero = u128_is_zero(ctx, pb.clone());
                             let nz_ok = u128_emit_op(ctx, "eq".to_string(), pb_zero, "0".to_string());
-                            let ov_ok = u128_emit_op(ctx, "eq".to_string(), overflow, "0".to_string());
                             let ok = u128_emit_op(ctx, "and".to_string(), nz_ok, ov_ok);
                             ((if want_rem {
                                 r
@@ -6706,7 +6709,7 @@ pub fn tagged_content_eq(ctx: &mut Ctx, span: Span, ha: String, hb: String, enam
             }
             Some(ty) => {
                 let off = match fields.as_slice() { [(_, _, off)] => *off, _ => 8 };
-                { let aa = addr_of(ctx, ha.clone(), off); let ab = addr_of(ctx, hb.clone(), off); vec_elem_eq(ctx, span, aa, ab, ty.clone()) }
+                { let ab = addr_of(ctx, hb.clone(), off); let aa = addr_of(ctx, ha.clone(), off); vec_elem_eq(ctx, span, aa, ab, ty.clone()) }
             }
         };
         emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", slot.clone(), format!("{}{}", "+0, ".to_string(), format!("{}{}", equal, " as i1".to_string()))))));
@@ -7084,8 +7087,8 @@ Some(Ref_ty(t)) | Some(Mut_ref_ty(t)) => match *t { Struct_ty(n) => Some(n), _ =
                                     let mut sl = struct_layout(ctx, e.espan, n.clone());
                                     let mut result: Option<String> = None;
                                     for (_, fty, off) in sl.sl_fields.iter() {
-                                        let aa = addr_of(ctx, ha.clone(), *off);
                                         let ab = addr_of(ctx, hb.clone(), *off);
+                                        let aa = addr_of(ctx, ha.clone(), *off);
                                         let feq = vec_elem_eq(ctx, e.espan, aa, ab, fty.clone());
                                         result = match result {
                                             None => Some(feq),
@@ -7726,7 +7729,7 @@ pub fn lower_binary_rest(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Exp
            included.
 */
                                         (Prim(pa), Prim(pb)) if is_float(pa) && is_float(pb) => {
-                                            (convert(ctx, a.espan, oa, pa, PrimType::F64), convert(ctx, b.espan, ob, pb, PrimType::F64))
+                                            { let ob = convert(ctx, b.espan, ob, pb, PrimType::F64); let oa = convert(ctx, a.espan, oa, pa, PrimType::F64); (oa, ob) }
                                         }
                                         _ => {
                                             err(e.espan, "comparison operand type mismatch (float \
@@ -8010,7 +8013,7 @@ pub fn lower_binary_rest(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Exp
                                     let ((ob, tb)) = lower_expr(ctx, env, (Some((Prim(result_ty)))), b);
                                     let ((oa, ob)) = match (ta, tb) {
                                         (Prim(pa), Prim(pb)) if is_any_float(pa) && is_any_float(pb) => {
-                                            (convert(ctx, a.espan, oa, pa, PrimType::F64), convert(ctx, b.espan, ob, pb, PrimType::F64))
+                                            { let ob = convert(ctx, b.espan, ob, pb, PrimType::F64); let oa = convert(ctx, a.espan, oa, pa, PrimType::F64); (oa, ob) }
                                         }
                                         _ => {
                                             err(e.espan, "arithmetic operand type mismatch (float arithmetic \
