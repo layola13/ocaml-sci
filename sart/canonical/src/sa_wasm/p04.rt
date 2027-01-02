@@ -565,7 +565,8 @@ use std::collections::HashMap;
             sa_base::__INTERN_1844, sa_base::__INTERN_1731, sa_base::__INTERN_2036, sa_base::__INTERN_956,
             sa_base::__INTERN_2258, sa_base::__INTERN_1143, sa_base::__INTERN_495,
             sa_base::__INTERN_503, sa_base::__INTERN_832, sa_base::__INTERN_1433,
-            "sa_ws_", sa_base::__INTERN_1958, sa_base::__INTERN_2224]) {
+            "sa_ws_", sa_base::__INTERN_1958, sa_base::__INTERN_2224,
+            "sa_fetch_"]) {
             mask = mask | 2;
         }
         mask
