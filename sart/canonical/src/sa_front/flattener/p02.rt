@@ -574,6 +574,19 @@ pub fn parse_value_atom(ctx: &Ctx, tok: &str, file: &str,
     if byte_at(tok, 0) == b'"' {
         return Value::Text_lit(Box::new(decode_string_literal(file, lineno, tok)));
     }
+    // ruili-sart diff26: multi-word atom is never a legal value
+    // (cast/borrow forms strip in parse_value); trap loudly like
+    // OCaml instead of silently becoming a Text_lit pointer.
+    {
+        let mut i: i64 = 0;
+        while i < slen(tok) {
+            if byte_at(tok, i) == b' ' || byte_at(tok, i) == b'\t' {
+                trap_msg(Trap::Forbidden_syntax, file, lineno,
+                         &format!("multi-word operand '{}'", tok));
+            }
+            i += 1;
+        }
+    }
     if util::is_ident(tok) {
         if ctx.consts.contains_key(tok) {
             return Value::Const_ref(sa_base::syntax::name_intern(tok));

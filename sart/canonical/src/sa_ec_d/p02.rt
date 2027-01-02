@@ -983,6 +983,55 @@ fn ec_chunk_defs(chunk: &str) -> Vec<String> {
 
 pub fn ec_emit_module(m: &syntax::Module, shrink: bool)
     -> Result<String, String> {
+    // ruili-sart diff26: C symbol collision check, OCaml
+    // emit_c emitted_symbols calibre (always-emitted prelude
+    // helpers + non-libc extern C names + defined fn names +
+    // const names; builtin externs are the intended sys_* defs).
+    {
+        let mut seen: Vec<String> = Vec::new();
+        let prelude = ["sa_bits", "sa_bits32", "sa_cx_addr",
+            "sa_f32", "sa_f64", "sa_panic", "sa_panic_user",
+            "sa_print_bytes", "sa_reg_init", "sa_sdiv", "sa_sext",
+            "sa_srem", "sa_udiv", "sa_urem", "sys_argc",
+            "sys_argv", "sys_exit"];
+        let mut i: usize = 0;
+        while i < prelude.len() {
+            seen.push(String::from(prelude[i]));
+            i += 1;
+        }
+        i = 0;
+        while i < m.sigs.len() {
+            let s = &m.sigs[i];
+            let sym = if syntax::has_body(s) {
+                Some(ec_fn_name(&s.fname))
+            } else if ec_is_libc_extern(&s.fname)
+                || ec_is_builtin_extern(&s.fname) {
+                None
+            } else {
+                Some(s.fname.clone())
+            };
+            if let Some(sym) = sym {
+                if seen.contains(&sym) {
+                    return Err(format!(
+                        "emit_c: C symbol {} would be emitted more than once (extern/defined/const/helper name collision)",
+                        sym));
+                }
+                seen.push(sym);
+            }
+            i += 1;
+        }
+        i = 0;
+        while i < m.consts.len() {
+            let sym = ec_const_name(&m.consts[i].cname);
+            if seen.contains(&sym) {
+                return Err(format!(
+                    "emit_c: C symbol {} would be emitted more than once (extern/defined/const/helper name collision)",
+                    sym));
+            }
+            seen.push(sym);
+            i += 1;
+        }
+    }
     // ruili-sart diff21: feature macros + unified include block
     // hoisted ahead of every shard (shard-local includes stay,
     // include guards make them no-ops). Fixes include-after-use

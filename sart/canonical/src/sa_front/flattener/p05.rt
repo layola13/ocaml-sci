@@ -206,6 +206,23 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
                                      ln.lineno, sa_base::__INTERN_1516),
                 }
             };
+            // ruili-sart diff26: repeat range checks at parse
+            // time, OCaml flattener wording.
+            if count < 0 {
+                trap_msg(Trap::Forbidden_syntax,
+                         &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
+                         "repeat count must be >= 0");
+            }
+            if count > 1073741824 {
+                trap_msg(Trap::Forbidden_syntax,
+                         &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
+                         "repeat count must be <= 1073741824");
+            }
+            if byte < 0 || byte > 255 {
+                trap_msg(Trap::Forbidden_syntax,
+                         &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
+                         "repeat byte must be in 0..255");
+            }
             repeat_info = Some((count, byte));
             (ConstKind::Repeat, String::new(), Vec::new())
         } else if util::starts_with(&lit, "vtable") {
