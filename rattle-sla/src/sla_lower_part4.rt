@@ -6424,6 +6424,11 @@ pub fn validate_closure_params(span: Span, params: Vec<ClosureParam>) {
             Some((Struct_ty(_) | Enum_ty(_) | Array_ty(_, _) | Vec_ty(_))) if sla_error::is_rattle_compat() => {
                 ()
             }
+            // Batch30: double-borrow annotation [|t: &&Ticket|]
+            // binds like the single-borrow form.
+            Some(__t) if sla_error::is_rattle_compat() && (match &__t { Ref_ty(inner) | Mut_ref_ty(inner) => match &**inner { Ref_ty(inner2) | Mut_ref_ty(inner2) => matches!(**inner2, Struct_ty(_) | Enum_ty(_) | Vec_ty(_) | Slice_ty(_) | Array_ty(_, _) | Prim(_)), _ => false }, _ => false }) => {
+                ()
+            }
             Some(__t) if sla_error::is_rattle_compat() && (match &__t { Ref_ty(inner) | Mut_ref_ty(inner) => matches!(**inner, Struct_ty(_) | Enum_ty(_) | Vec_ty(_) | Slice_ty(_) | Array_ty(_, _)), Slice_ty(_) => true, _ => false }) => {
                 ()
             }

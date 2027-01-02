@@ -582,7 +582,14 @@ pub fn decode_string(st: &mut State, raw: String) -> String {
       i += 1;
     }
   }
-  String::from_utf8_lossy(&buf).into_owned()
+  // Batch30 (bob text::PAIRS/squeeze): OCaml strings are byte
+  // strings; a byte string with bytes >= 128 is not valid UTF-8
+  // and from_utf8_lossy rewrote each such byte as U+FFFD, so
+  // PAIRS (256 bytes) measured the wrong length and every high
+  // byte read back wrong.  Keep the raw bytes in the String
+  // (byte consumers -- len/as_bytes/bytes/index -- are exact;
+  // valid UTF-8 literals are unchanged).
+  unsafe { String::from_utf8_unchecked(buf) }
 }
 
 pub fn prim_of_name(__arg: String) -> Option<sa_types::PrimType> { match __arg.as_str() {   
@@ -658,11 +665,45 @@ pub fn parse_array_len(st: &mut State) -> i64 {
                        "array length '{}.{}' is not an integer field of an evaluated const tuple"
                        , name , lexeme))) },
 }} },
+           None if (*const_prescan_depth.lock()) > 0 => {
+              // Batch30: prescan slice parse of this decl alone
+              // ([const B: [u8; S.1] = ..] extracted without S):
+              // consume the length with a placeholder, the main
+              // parse re-parses it with S evaluated (batch26
+              // call/name length shape).
+              advance( st); advance( st); advance( st); 0 },
            None => {
-              err( st
-                , (format!(
-                   "array length '{}.{}': '{}' is not an evaluated const in scope"
-                   , name , lexeme , name))) },
+              // Batch30: a top-level tuple const ([const S:
+              // ([u8; 256], usize) = squeeze(..)] then [const B:
+              // [u8; S.1]]) is registered in const_env but not
+              // in const_locals at the next top-level decl;
+              // evaluate it there (prescan slices keep the loud
+              // error, their const_env is empty).
+              let evaluated = if (*const_prescan_depth.lock()) == 0
+                && st.const_env.consts.contains_key(&name) {
+                let sp = span(st);
+                Some(sla_const_eval::eval_const_name(
+                  &mut st.const_env, Rc::new(Vec::new()), sp, name.clone()))
+              } else { None };
+              match evaluated {
+               Some (VTuple (vs)) => {
+                  match ocaml_int_of_string_opt(lexeme.clone())
+                    .and_then(|i| ocaml_list::nth_opt(vs, i)) {
+                   Some (VInt (n)) => {
+                      advance( st); advance( st); advance( st);
+                      check_len(st, (format!("{}{}", format!("{}{}", name.clone(), "."), lexeme.clone())) , ( (n))) },
+                   _ => {
+                      err( st
+                        , (format!(
+                           "array length '{}.{}' is not an integer field of an evaluated const tuple"
+                           , name , lexeme))) },
+                  } },
+               _ => {
+                  err( st
+                    , (format!(
+                       "array length '{}.{}': '{}' is not an evaluated const in scope"
+                       , name , lexeme , name))) },
+              } },
 }) },
        _ => { (
           /* slabob R5-D: [[T; STACK]] / [[0; KEPT]] array
@@ -1675,6 +1716,13 @@ _ => { false },
                 "expected ';' in array type or ']' in slice type, found {}"
                 , (sla_lexer::describe( &(cur( st))))))) },
 }) },
+   Symbol (Amp_amp) if st.rattle_compat => {
+      // Batch30 (sq closure [|t: &&Ticket|], the Rust
+      // filter/find borrowed-element shape): [&&] lexes as
+      // one token; a double borrow type.
+      advance( st);
+      ignore( (accept_lifetime( st)));
+      Ref_ty(Box::new(Ref_ty(Box::new(parse_ty(sugar_ok, st))))) },
    Symbol (Ampersand) => {
       advance( st);
       ignore( (accept_lifetime( st)));

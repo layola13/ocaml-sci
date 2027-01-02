@@ -3980,6 +3980,73 @@ pub fn eval_const_int(ctx: &mut Ctx, ty: PrimType, e: &Expr) -> i64 {
                 }
             })
         }
+        // Batch30: tuple-const projection in an integer const
+        // ([const N: usize = S.1] after [const S: ([u8; 256],
+        // usize) = squeeze(..)]); the tuple const folds to a
+        // Struct value whose fields are positional.
+        Field(inner, fname) => {
+            let bad = |ctx: &mut Ctx| -> i64 {
+                err(e.espan, format!("const projection '.{}' is not an integer field of an evaluated const tuple", fname))
+            };
+            match inner.edesc.clone() {
+                Ident(name) => {
+                    match (const_lookup(ctx, e.espan, name.clone())).cv_val {
+                        ConstVal::Struct(fields) => {
+                            let idx = fname.parse::<usize>().ok();
+                            let picked = fields.iter().find(|(k, _)| *k == fname)
+                                .map(|(_, v)| v.clone())
+                                .or_else(|| idx.and_then(|i| fields.get(i).map(|(_, v)| v.clone())));
+                            match picked {
+                                Some(cv) => match cv.cv_val {
+                                    Int(v) => w(v),
+                                    _ => bad(ctx),
+                                },
+                                None => bad(ctx),
+                            }
+                        }
+                        _ => bad(ctx),
+                    }
+                }
+                _ => bad(ctx),
+            }
+        }
+        // Batch30: [S.1] parses as Index(S, 1); same tuple /
+        // array const projection as the Field form above.
+        Index(inner, idx) => {
+            let i = eval_const_int(ctx, PrimType::I64, &idx);
+            match inner.edesc.clone() {
+                Ident(name) => {
+                    match (const_lookup(ctx, e.espan, name.clone())).cv_val {
+                        ConstVal::Struct(fields) => {
+                            match fields.get(i as usize) {
+                                Some((_, cv)) => match cv.clone().cv_val {
+                                    Int(v) => w(v),
+                                    _ => err(e.espan, format!("const projection '.{}' is not an integer field of an evaluated const tuple", i)),
+                                },
+                                None => err(e.espan, format!("const projection '.{}' is not an integer field of an evaluated const tuple", i)),
+                            }
+                        }
+                        Arr(els) => {
+                            match els.get(i as usize) {
+                                Some(ConstScalar::Int(v)) => w(*v),
+                                _ => err(e.espan, format!("const index {} is not an integer element of an evaluated const array", i)),
+                            }
+                        }
+                        ArrV(els) => {
+                            match els.get(i as usize) {
+                                Some(cv) => match cv.clone().cv_val {
+                                    Int(v) => w(v),
+                                    _ => err(e.espan, format!("const index {} is not an integer element of an evaluated const array", i)),
+                                },
+                                None => err(e.espan, format!("const index {} is not an integer element of an evaluated const array", i)),
+                            }
+                        }
+                        _ => err(e.espan, format!("const index {} of a non-array/tuple const", i)),
+                    }
+                }
+                _ => err(e.espan, "const index base is not an evaluated const".to_string()),
+            }
+        }
         Unary(Neg, inner) => {
             let mut x = eval_const_int(ctx, ty, &inner);
             if checked64 && x == i64::MIN {
@@ -4576,6 +4643,14 @@ pub fn eval_const_value(ctx: &mut Ctx, ty: Ty, e: &Expr) -> ConstValue {
                 ConstValue { cv_ty: ty.clone(), cv_val: ArrV((0..n).map(|_| cv.clone()).collect()) }
             }
             Ident(other) => const_lookup(ctx, e.espan, other.clone()),
+            // Batch30: [u8; N] = b"..." in nested const value
+            // position, byte-preserving like build_consts.
+            String_lit(bytes) => {
+                if bytes.len() as i64 != n {
+                    err(e.espan, "byte string const length does not match the declared array type".to_string());
+                }
+                ConstValue { cv_ty: ty.clone(), cv_val: ArrV(bytes.bytes().map(|b| ConstValue { cv_ty: Prim(PrimType::U8), cv_val: Int(b as i64) }).collect()) }
+            }
             _ => err(e.espan, "array const values in the slabob subset are array literals, repeats, or earlier array consts".to_string()),
         },
         Struct_ty(name) => {
@@ -4689,6 +4764,17 @@ pub fn build_consts(ctx: &mut Ctx, prog: Program) {
                             }
                             _ => err(cd.cvalue.espan, format!("const '{}' is not an array const", other)),
                         },
+                        // Batch30: value-form byte string const
+                        // ([const PAIRS: [u8; 256] = b"..."]),
+                        // same materialisation as the &[u8; N]
+                        // form; bytes are raw (decode_string is
+                        // byte-preserving).
+                        String_lit(bytes) if elem == PrimType::U8 => {
+                            if bytes.len() as i64 != n {
+                                err(cd.cvalue.espan, "byte string const length does not match the declared array type".to_string());
+                            }
+                            bytes.bytes().map(|b| ConstScalar::Int(b as i64)).collect()
+                        }
                         _ => err(cd.cvalue.espan, "array const values in sla unit 17 are array literals, repeats, or earlier array consts".to_string()),
                     };
                     ConstValue { cv_ty: cd.cty.clone(), cv_val: Arr(elems) }

@@ -4162,6 +4162,29 @@ pub fn lower_method_call_rest(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, m
                                                                             "copy_from_slice" if args.len() == 1 && sla_error::is_rattle_compat() => { 
                                                                                 err(e.espan, "copy_from_slice needs a slice/array receiver in               the slabob subset (a Vec slice view is a packed               copy for narrow elements, so the write would               not land)".to_string())
                                                                             }
+                                                                            // Batch30: iterator chain over a
+                                                                            // materialised map/filter Vec
+                                                                            // ([iter().filter(|t: &Ticket| ..)
+                                                                            // .map(..).sum()], sq shape): the
+                                                                            // adaptor receiver is the fresh
+                                                                            // Vec home, walk it as an iterator.
+                                                                            _ if sla_error::is_rattle_compat() && matches!(mname.as_str(), "map" | "filter" | "find" | "any" | "all" | "position" | "rposition" | "take_while" | "fold" | "count" | "sum") => {
+                                                                                let ((ptr, len, _e)) = vec_slice_pair(ctx, home.clone(), elem.clone());
+                                                                                let __st = slice_elem_stride(ctx, e.espan, elem.clone());
+                                                                                let desc = packed_iter_make(None, ctx, e.espan, ptr.clone(), len.clone(), elem.clone(), __st);
+                                                                                match mname.as_str() {
+                                                                                    "map" if args.len() == 1 => iter_map(ctx, env, e, desc.clone(), elem.clone(), &args[0]),
+                                                                                    "filter" if args.len() == 1 => iter_filter(ctx, env, e, desc.clone(), elem.clone(), &args[0]),
+                                                                                    "find" if args.len() == 1 => iter_find(ctx, env, e, desc.clone(), elem.clone(), &args[0]),
+                                                                                    "any" | "all" if args.len() == 1 => iter_any_all(ctx, env, e, desc.clone(), elem.clone(), mname.clone(), &args[0]),
+                                                                                    "position" | "rposition" if args.len() == 1 => iter_position(Some(mname == "rposition".to_string()), ctx, env, e, desc.clone(), elem.clone(), &args[0]),
+                                                                                    "take_while" if args.len() == 1 => iter_take_while(ctx, env, e, desc.clone(), elem.clone(), &args[0]),
+                                                                                    "fold" if args.len() == 2 => iter_fold(ctx, env, e, desc.clone(), elem.clone(), &args[0], &args[1]),
+                                                                                    "count" if args.is_empty() => iter_count(ctx, e, desc.clone()),
+                                                                                    "sum" if args.is_empty() => iter_sum(ctx, e, desc.clone(), elem.clone()),
+                                                                                    _ => err(e.espan, format!("iterator {} takes a closure argument in sla unit 20", mname.clone())),
+                                                                                }
+                                                                            }
                                                                             _ => {
                                                                                 err(e.espan, (format!("Vec has no method '{}' in sla unit 8 (the Vec \
                  method surface is push, len, capacity, \

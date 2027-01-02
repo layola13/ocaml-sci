@@ -8891,8 +8891,10 @@ pub fn iter_param_ty_ok(t: Ty, elem: Ty) -> bool {
     // annotate the borrowed element form ([|x: &i64|] over
     // [iter()], the Rust shape); the binder still binds the
     // element value/slot exactly as the unannotated form.
+    // Batch30: [&&Ticket] (filter/find over iter()) strips
+    // both borrow layers to the element type.
     ty_equiv(t.clone(), elem.clone()) || match t {
-        Ref_ty(inner) | Mut_ref_ty(inner) => ty_equiv(*inner, elem),
+        Ref_ty(inner) | Mut_ref_ty(inner) => iter_param_ty_ok(*inner, elem),
         _ => false,
     }
 }
@@ -8906,7 +8908,7 @@ pub fn rewrite_iter_closure(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e:
             // result inference does not see a &T element.
             for __p in params_.iter_mut() {
                 match __p.cpty.clone() {
-                    Some(Ref_ty(inner)) | Some(Mut_ref_ty(inner)) if ty_equiv((*inner).clone(), elem.clone()) => { __p.cpty = Some(elem.clone()); },
+                    Some(__t) if iter_param_ty_ok(__t.clone(), elem.clone()) && !ty_equiv(__t.clone(), elem.clone()) => { __p.cpty = Some(elem.clone()); },
                     _ => {},
                 }
             }
@@ -8945,7 +8947,7 @@ pub fn rewrite_iter_map_closure(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env
             // result inference does not see a &T element.
             for __p in params_.iter_mut() {
                 match __p.cpty.clone() {
-                    Some(Ref_ty(inner)) | Some(Mut_ref_ty(inner)) if ty_equiv((*inner).clone(), elem.clone()) => { __p.cpty = Some(elem.clone()); },
+                    Some(__t) if iter_param_ty_ok(__t.clone(), elem.clone()) && !ty_equiv(__t.clone(), elem.clone()) => { __p.cpty = Some(elem.clone()); },
                     _ => {},
                 }
             }
@@ -8992,7 +8994,7 @@ pub fn rewrite_iter_fold_closure(ctx: &mut Ctx, subst: &[(String, Ty)], env: &En
             // result inference does not see a &T element.
             for __p in params_.iter_mut() {
                 match __p.cpty.clone() {
-                    Some(Ref_ty(inner)) | Some(Mut_ref_ty(inner)) if ty_equiv((*inner).clone(), elem.clone()) => { __p.cpty = Some(elem.clone()); },
+                    Some(__t) if iter_param_ty_ok(__t.clone(), elem.clone()) && !ty_equiv(__t.clone(), elem.clone()) => { __p.cpty = Some(elem.clone()); },
                     _ => {},
                 }
             }
