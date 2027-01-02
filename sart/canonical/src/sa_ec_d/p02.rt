@@ -1069,7 +1069,9 @@ pub fn ec_emit_function(m: &syntax::Module, s: &syntax::FuncSig)
     -> Result<String, String> {
     ec_tracked_check(m, s)?;
     let (lo, hi) = syntax::func_range(m, s);
-    let mut out = format!("static {} {}({}) {{\n",
+    // ruili-sart xunit31: external linkage so @export
+    // references from other units resolve at link.
+    let mut out = format!("{} {}({}) {{\n",
         ec_ret_type(s), ec_fn_name(&s.fname), ec_sig_params(s));
     let regs = ec_collect_regs(m, lo, hi, s);
     let mut i: usize = 0;
@@ -1403,7 +1405,8 @@ fn ec_chunk_defs(chunk: &str) -> Vec<String> {
     defs
 }
 
-pub fn ec_emit_module(m: &syntax::Module, shrink: bool)
+pub fn ec_emit_module(m: &syntax::Module, shrink: bool,
+                      provider: bool)
     -> Result<String, String> {
     // ruili-sart diff26: C symbol collision check, OCaml
     // emit_c emitted_symbols calibre (always-emitted prelude
@@ -1497,12 +1500,18 @@ static int _getpid(void) { return getpid(); }\n\
             i += 1;
         }
     }
-    // Forward declarations for defined fns (vtable consts name them).
+    // Forward declarations for defined fns (vtable consts
+    // name them); @export decls are cross-unit defined fns
+    // (xunit31: extern decl, no weak stub).
     let mut i: usize = 0;
     while i < m.sigs.len() {
         let s = &m.sigs[i];
         if syntax::has_body(s) {
-            out.push_str(&format!("static {} {}({});\n",
+            out.push_str(&format!("{} {}({});\n",
+                ec_ret_type(s), ec_fn_name(&s.fname),
+                ec_sig_params(s)));
+        } else if syntax::is_export_decl(s) {
+            out.push_str(&format!("extern {} {}({});\n",
                 ec_ret_type(s), ec_fn_name(&s.fname),
                 ec_sig_params(s)));
         }
@@ -1555,6 +1564,7 @@ static int _getpid(void) { return getpid(); }\n\
         ec_helpers_ar(),
         ec_helpers_as(),
         ec_helpers_at(),
+        ec_helpers_au(),
     ];
     let mut rest = String::new();
     // Extern declarations / builtin defs / extern shard /
@@ -1564,7 +1574,7 @@ static int _getpid(void) { return getpid(); }\n\
     i = 0;
     while i < m.sigs.len() {
         let s = &m.sigs[i];
-        if !syntax::has_body(s) {
+        if !syntax::has_body(s) && !syntax::is_export_decl(s) {
             if ec_is_builtin_extern(&s.fname) {
                 let alias = ec_builtin_c_name(&s.fname);
                 let cname = if alias.is_empty() {
@@ -1580,7 +1590,7 @@ static int _getpid(void) { return getpid(); }\n\
                 // to a shard helper that already defines it.
             } else if !extern_done.contains(&s.fname) {
                 extern_done.push(s.fname.clone());
-                match ec_extern_def(s) {
+                match ec_extern_def(s, provider) {
                     Some(def) => {
                         rest.push_str(&def);
                     }
@@ -1626,6 +1636,35 @@ static int _getpid(void) { return getpid(); }\n\
             }
         }
         i += 1;
+    }
+    // ruili-sart xunit31: const VT slots naming a fn not
+    // defined/declared in this TU need an extern decl or
+    // the initializer fails cc (stress30: 38 units).
+    {
+        let mut declared: Vec<String> = Vec::new();
+        i = 0;
+        while i < m.consts.len() {
+            let c = &m.consts[i];
+            let mut j: usize = 0;
+            while j < c.vtable_slots.len() {
+                let slot_fn = c.vtable_slots[j].1
+                    .trim_start_matches('@');
+                let covered = match ec_find_sig(m, slot_fn) {
+                    Some(sig) => syntax::has_body(sig)
+                        || syntax::is_export_decl(sig),
+                    None => false,
+                };
+                if !covered
+                    && !declared.contains(&String::from(slot_fn)) {
+                    declared.push(String::from(slot_fn));
+                    rest.push_str(&format!(
+                        "extern uint64_t {}();\n",
+                        ec_fn_name(slot_fn)));
+                }
+                j += 1;
+            }
+            i += 1;
+        }
     }
     i = 0;
     while i < m.consts.len() {
@@ -1792,4 +1831,393 @@ static int _getpid(void) { return getpid(); }\n\
     }
     out.push_str(&rest);
     Ok(out)
+}
+
+// ruili-sart xunit31: segment145 provider helpers
+// ported from OCaml emit_c (head b0c908d), POSIX shapes
+// are the komodo runtime.sa call-site contracts.
+pub fn ec_helpers_au() -> String {
+    String::from(r#"#if !defined(_WIN32)
+extern char **environ;
+static SA_UNUSED int32_t sa_cx_prov_neg(void) {
+  int e = errno;
+  return -(e ? e : 5);
+}
+static SA_UNUSED char *sa_cx_prov_path(const void *p, uint64_t len) {
+  char *r;
+  if (!p || (int64_t)len < 0 || len > 1048576) {
+    errno = 22; return (char *)0; }
+  if (memchr(p, 0, (size_t)len)) {
+    errno = 22; return (char *)0; }
+  r = (char *)malloc((size_t)len + 1);
+  if (!r) { errno = 12; return (char *)0; }
+  memcpy(r, p, (size_t)len);
+  r[len] = 0;
+  return r;
+}
+static SA_UNUSED int32_t sa_cx_prov_stat_fill(int kind,
+    const char *path, int fd, void *out) {
+  struct stat st;
+  unsigned char *o = (unsigned char *)out;
+  int r;
+  if (!out) { errno = 22; return sa_cx_prov_neg(); }
+  r = kind == 0 ? stat(path, &st)
+      : kind == 1 ? lstat(path, &st)
+      : fstat(fd, &st);
+  if (r != 0) return sa_cx_prov_neg();
+  memset(o, 0, 144);
+  memcpy(o + 0, &st.st_dev, 8);
+  memcpy(o + 8, &st.st_ino, 8);
+  memcpy(o + 16, &st.st_nlink, 8);
+  memcpy(o + 24, &st.st_mode, 4);
+  memcpy(o + 28, &st.st_uid, 4);
+  memcpy(o + 32, &st.st_gid, 4);
+  memcpy(o + 40, &st.st_rdev, 8);
+  memcpy(o + 48, &st.st_size, 8);
+  memcpy(o + 56, &st.st_blksize, 8);
+  memcpy(o + 64, &st.st_blocks, 8);
+  memcpy(o + 72, &st.st_atime, 8);
+  memcpy(o + 80, &st.st_atim.tv_nsec, 8);
+  memcpy(o + 88, &st.st_mtime, 8);
+  memcpy(o + 96, &st.st_mtim.tv_nsec, 8);
+  memcpy(o + 104, &st.st_ctime, 8);
+  memcpy(o + 112, &st.st_ctim.tv_nsec, 8);
+  return 0;
+}
+static SA_UNUSED char **sa_cx_prov_vec(const void *v, uint64_t n, int *bad) {
+  char **r = (char **)malloc(((size_t)n + 1) * sizeof(char *));
+  uint64_t i;
+  if (!r) { *bad = 12; return (char **)0; }
+  for (i = 0; i < n; i++) {
+    const unsigned char *e = (const unsigned char *)v + i * 16;
+    uint64_t sp; uint64_t sl;
+    memcpy(&sp, e, 8);
+    memcpy(&sl, e + 8, 8);
+    r[i] = sa_cx_prov_path((const void *)(uintptr_t)sp, sl);
+    if (!r[i]) { *bad = errno; return r; }
+  }
+  r[n] = (char *)0;
+  return r;
+}
+static SA_UNUSED int32_t sa_cx_prov_execve(const void *path, uint64_t plen,
+    const void *argv, uint64_t an, const void *envp, uint64_t en) {
+  char *p = sa_cx_prov_path(path, plen);
+  char **av; char **ev; int bad = 0;
+  if (!p) return sa_cx_prov_neg();
+  if (an > 65536 || en > 65536) {
+    free(p); errno = 7; return sa_cx_prov_neg(); }
+  av = sa_cx_prov_vec(argv, an, &bad);
+  if (bad) { free(p); errno = bad; return sa_cx_prov_neg(); }
+  ev = envp ? sa_cx_prov_vec(envp, en, &bad) : environ;
+  if (bad) { free(p); errno = bad; return sa_cx_prov_neg(); }
+  execve(p, av, ev);
+  return sa_cx_prov_neg();
+}
+static SA_UNUSED int64_t sa_cx_prov_alarm(int64_t ms) {
+  long it[4]; long old[4]; int64_t prev;
+#if defined(__linux__) && defined(__x86_64__)
+  const long nr = 38;
+#elif defined(__linux__) && (defined(__aarch64__) || defined(__riscv))
+  const long nr = 103;
+#else
+  (void)ms; return -38;
+#endif
+  memset(it, 0, sizeof it);
+  memset(old, 0, sizeof old);
+  if (ms > 0) {
+    it[2] = ms / 1000;
+    it[3] = (ms % 1000) * 1000;
+  }
+  if (syscall(nr, 0, it, old) != 0)
+    return (int64_t)sa_cx_prov_neg();
+  prev = (int64_t)old[2] * 1000 + old[3] / 1000;
+  if (prev == 0 && old[3] % 1000) prev = 1;
+  return prev;
+}
+static char sa_cx_prov_restore_seq[256] SA_UNUSED;
+static uint64_t sa_cx_prov_restore_len SA_UNUSED;
+static int sa_cx_prov_restore_active SA_UNUSED;
+static int sa_cx_prov_restore_pid SA_UNUSED;
+static int sa_cx_prov_restore_have_termios SA_UNUSED;
+static struct termios sa_cx_prov_restore_termios SA_UNUSED;
+static SA_UNUSED void sa_cx_prov_restore_handler(int sig) {
+  if (sa_cx_prov_restore_active
+      && getpid() == sa_cx_prov_restore_pid) {
+    long w = write(1, sa_cx_prov_restore_seq,
+                   (unsigned long)sa_cx_prov_restore_len);
+    (void)w;
+    if (sa_cx_prov_restore_have_termios)
+      tcsetattr(0, 0, &sa_cx_prov_restore_termios);
+  }
+  signal(sig, (void *)0);
+  kill(getpid(), sig);
+}
+static SA_UNUSED int32_t sa_cx_prov_term_restore_install(
+    const void *seq, uint64_t len) {
+  static const int sigs[] = { 1, 2, 3, 6, 15 };
+  size_t i;
+  if (len > 255) len = 255;
+  if (seq && len) memcpy(sa_cx_prov_restore_seq, seq, (size_t)len);
+  sa_cx_prov_restore_len = seq ? len : 0;
+  sa_cx_prov_restore_pid = getpid();
+  sa_cx_prov_restore_have_termios =
+    tcgetattr(0, &sa_cx_prov_restore_termios) == 0;
+  for (i = 0; i < sizeof sigs / sizeof sigs[0]; i++)
+    signal(sigs[i], (void *)(uintptr_t)sa_cx_prov_restore_handler);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_prov_term_restore_set_active(
+    int64_t active) {
+  sa_cx_prov_restore_active = active != 0;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_prov_pty_spawn_cwd(const void *file,
+    uint64_t file_len, const void *argv, uint64_t argv_len,
+    uint16_t cols, uint16_t rows, const void *cwd,
+    uint64_t cwd_len, void *out) {
+  char *cfile; char **cargv; char *ccwd = 0;
+  int master, slave, pid, bad = 0;
+  unsigned int ptsn = 0; int unlock = 0;
+  char pts_path[64];
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  if (!file || file_len == 0 || !argv
+      || argv_len == 0 || argv_len > 65536)
+    return 1;
+  cfile = sa_cx_prov_path(file, file_len);
+  if (!cfile) return 1;
+  cargv = sa_cx_prov_vec(argv, argv_len, &bad);
+  if (bad) { free(cfile); return 1; }
+  if (cwd && cwd_len) {
+    ccwd = sa_cx_prov_path(cwd, cwd_len);
+    if (!ccwd) { free(cfile); return 1; }
+  }
+  master = open("/dev/ptmx", 02 | 040000, 0);
+  if (master < 0) { free(cfile); return 6; }
+  if (ioctl(master, 0x80045430UL, &ptsn) != 0
+      || ioctl(master, 0x40045431UL, &unlock) != 0) {
+    close(master); free(cfile); return 6; }
+  snprintf(pts_path, sizeof pts_path, "/dev/pts/%u", ptsn);
+  slave = open(pts_path, 02 | 040000, 0);
+  if (slave < 0) {
+    close(master); free(cfile); return 6; }
+  if (sa_cx_tm_ioctl_winsz(master, 1, cols, rows, 0, 0) != 0) {
+    close(slave); close(master);
+    free(cfile); return 6; }
+  pid = fork();
+  if (pid < 0) {
+    close(slave); close(master);
+    free(cfile); return 6; }
+  if (pid == 0) {
+    close(master);
+    (void)setsid();
+    if (dup2(slave, 0) < 0 || dup2(slave, 1) < 0
+        || dup2(slave, 2) < 0)
+      _exit(127);
+    if (slave > 2) close(slave);
+    (void)ioctl(0, 0x540EUL, 0);
+    if (ccwd && chdir(ccwd) != 0) _exit(127);
+    execve(cfile, cargv, environ);
+    _exit(127);
+  }
+  close(slave);
+  sa_cx_ptys = (sa_cx_pty_ent *)realloc(
+      sa_cx_ptys, (sa_cx_ptys_n + 1) * sizeof(sa_cx_pty_ent));
+  sa_cx_ptys[sa_cx_ptys_n].h = sa_fs_alloc();
+  sa_cx_ptys[sa_cx_ptys_n].master = master;
+  sa_cx_ptys[sa_cx_ptys_n].pid = pid;
+  *(uint64_t *)out = sa_cx_ptys[sa_cx_ptys_n].h;
+  sa_cx_ptys_n++;
+  free(cfile); free(ccwd);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_prov_open_options(const void *p,
+    uint64_t plen, uint64_t flags, uint64_t cmode, uint64_t custom,
+    void *out) {
+  char *path; int fl; int fd;
+  if (!out) { errno = 22; return 1; }
+  *(uint64_t *)out = 0;
+  path = sa_cx_prov_path(p, plen);
+  if (!path) return 1;
+  fl = (flags & 1) && (flags & 18) ? 02
+       : (flags & 18) ? 01 : 0;
+  if (flags & 4) fl |= 0100;
+  if (flags & 8) fl |= 01000;
+  if (flags & 16) fl |= 02000;
+  fl |= (int)custom & (02000000 | 02000 |
+   04000 | 010000 | 0200 | 040000 | 0100000 |
+   0200000 | 0400000 | 01000000 | 020000000);
+  fd = open(path, fl, (int)cmode);
+  free(path);
+  if (fd < 0) return 1;
+  *(uint64_t *)out = (uint64_t)fd + 1000000;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_prov_file_seek(uint64_t file,
+    uint64_t whence, uint64_t off, void *out) {
+  long r = lseek((int)file, (long)off, (int)whence);
+  if (r < 0) return 1;
+  if (out) *(uint64_t *)out = (uint64_t)r;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_prov_file_sync(uint64_t file) {
+  return fsync((int)file) == 0 ? 0 : 1;
+}
+static SA_UNUSED int32_t sa_cx_prov_file_truncate(uint64_t file,
+    uint64_t size) {
+  return ftruncate((int)file, (long)size) == 0 ? 0 : 1;
+}
+static SA_UNUSED int32_t sa_cx_prov_fd_dup_raw(uint64_t fd,
+    void *out) {
+  int d;
+  if (!out) { errno = 22; return 1; }
+  *(uint64_t *)out = 0;
+  d = dup((int)fd);
+  if (d < 0) return 1;
+  *(uint64_t *)out = (uint64_t)d + 1000000;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_prov_fd_is_terminal(uint64_t h,
+    void *out) {
+  int fd = (int)((int64_t)h - 1000000);
+  if (out) *(uint64_t *)out =
+    (fd >= 0 && isatty(fd)) ? 1 : 0;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_prov_term_winsize(uint64_t h,
+    void *out) {
+  int fd = (int)((int64_t)h - 1000000);
+  unsigned short ws[4];
+  if (!out) return 1;
+  memset(out, 0, 8);
+  memset(ws, 0, sizeof ws);
+  if (fd < 0 || ioctl(fd, 0x5413UL, ws) != 0)
+    return errno == 9 ? 2 : 8;
+  ((unsigned short *)out)[0] = ws[0];
+  ((unsigned short *)out)[1] = ws[1];
+  return 0;
+}
+struct sa_cx_prov_raw_sess {
+  int fd; struct termios orig; };
+static SA_UNUSED int32_t sa_cx_prov_term_raw_enter(uint64_t h,
+    void *out) {
+  int fd = (int)((int64_t)h - 1000000);
+  struct sa_cx_prov_raw_sess *s;
+  struct termios raw;
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  s = (struct sa_cx_prov_raw_sess *)malloc(sizeof *s);
+  if (!s) return 6;
+  if (tcgetattr(fd, &s->orig) != 0) {
+    free(s); return errno == 9 ? 2 : 8; }
+  raw = s->orig;
+  raw.c_iflag &= ~(unsigned)(0000001 |
+   0000002 | 0000020 | 0000040 | 0000400);
+  raw.c_oflag &= ~(unsigned)0000001;
+  raw.c_lflag &= ~(unsigned)(0000010 |
+   0000002 | 0000001 | 0100000);
+  raw.c_cflag &= ~(unsigned)(0000400 | 0000060);
+  raw.c_cflag |= 0000060;
+  raw.c_cc[6] = 1; raw.c_cc[5] = 0;
+  if (tcsetattr(fd, 0, &raw) != 0) {
+    free(s); return 6; }
+  s->fd = fd;
+  *(uint64_t *)out = (uint64_t)(uintptr_t)s;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_prov_term_raw_leave(uint64_t sess) {
+  struct sa_cx_prov_raw_sess *s =
+    (struct sa_cx_prov_raw_sess *)(uintptr_t)sess;
+  int r;
+  if (!s) return 1;
+  r = tcsetattr(s->fd, 0, &s->orig);
+  free(s);
+  return r == 0 ? 0 : 6;
+}
+static SA_UNUSED int32_t sa_cx_prov_epoll_create(uint64_t flags,
+    void *out) {
+  long r;
+  if (!out) { errno = 22; return 1; }
+  *(uint64_t *)out = 0;
+#if defined(__linux__) && defined(__x86_64__)
+  r = syscall(291, (int)flags & 02000000);
+#elif defined(__linux__) && (defined(__aarch64__) || defined(__riscv))
+  r = syscall(20, (int)flags & 02000000);
+#else
+  r = -1; errno = 38;
+#endif
+  if (r < 0) return 1;
+  *(uint64_t *)out = (uint64_t)r + 1000000;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_prov_epoll_ctl(uint64_t ep,
+    uint64_t op, uint64_t target, uint64_t events, uint64_t data) {
+  unsigned char ev[16]; long r;
+  int epfd = (int)((int64_t)ep - 1000000);
+  int fd = (int)((int64_t)target - 1000000);
+  memset(ev, 0, sizeof ev);
+  *(uint32_t *)ev = (uint32_t)events;
+  memcpy(ev + 4, &data, 8);
+#if defined(__linux__) && defined(__x86_64__)
+  r = syscall(233, epfd, (int)op, fd, ev);
+#elif defined(__linux__) && (defined(__aarch64__) || defined(__riscv))
+  r = syscall(21, epfd, (int)op, fd, ev);
+#else
+  r = -1; errno = 38;
+#endif
+  if (r == 0) return 0;
+  return errno == 9 ? 2 : 6;
+}
+static SA_UNUSED int32_t sa_cx_prov_epoll_wait(uint64_t ep,
+    void *events, uint64_t max_events, uint64_t timeout_ms,
+    void *out) {
+  int epfd = (int)((int64_t)ep - 1000000);
+  unsigned char *ev; long r; long i;
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  if (!events || max_events == 0 || max_events > 65536) return 1;
+  ev = (unsigned char *)malloc((size_t)max_events * 16);
+  if (!ev) return 6;
+#if defined(__linux__) && defined(__x86_64__)
+  r = syscall(232, epfd, ev, (int)max_events,
+              (int)(int64_t)timeout_ms);
+#elif defined(__linux__) && (defined(__aarch64__) || defined(__riscv))
+  r = syscall(22, epfd, ev, (int)max_events,
+              (int)(int64_t)timeout_ms, (void *)0, (unsigned long)0);
+#else
+  r = -1; errno = 38;
+#endif
+  if (r < 0) {
+    free(ev);
+    return errno == 4 ? 0 : 6; }
+  for (i = 0; i < r; i++) {
+    unsigned char *d = (unsigned char *)events + i * 16;
+    memset(d, 0, 16);
+    memcpy(d, ev + i * 12, 4);
+    memcpy(d + 8, ev + i * 12 + 4, 8);
+  }
+  free(ev);
+  *(uint64_t *)out = (uint64_t)r;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_prov_epoll_close(uint64_t ep) {
+  int epfd = (int)((int64_t)ep - 1000000);
+  return close(epfd) == 0 ? 0 : 1;
+}
+static SA_UNUSED int32_t sa_cx_prov_shutdown(uint64_t h,
+    uint64_t how) {
+  int fd = (int)((int64_t)h - 1000000);
+  return shutdown(fd, (int)how) == 0 ? 0 : 1;
+}
+static SA_UNUSED int32_t sa_cx_prov_set_nonblocking(uint64_t h,
+    uint64_t enabled) {
+  int fd = (int)((int64_t)h - 1000000);
+  int fl = fcntl(fd, 3, 0L);
+  if (fl < 0) return 1;
+  fl = enabled ? fl | 04000 : fl & ~04000;
+  return fcntl(fd, 4, (long)fl) == 0 ? 0 : 1;
+}
+
+#endif
+"#)
 }

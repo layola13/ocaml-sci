@@ -37,7 +37,11 @@ pub fn ec_body_aa(name: &str, n: usize) -> Option<String> {
         sa_base::__INTERN_435 if n >= 2 =>
             "  return (uint64_t)(int64_t)sa_cx2_process_wait(sa_p0, sa_p1);",
         sa_base::__INTERN_410 if n >= 4 =>
-            "  { sa_cx2_thr_ctx *sa_ctx = malloc(sizeof *sa_ctx); sa_ctx->entry = (uint64_t (*)(void *))(uintptr_t)sa_p0; sa_ctx->arg = (void *)(uintptr_t)sa_p1; pthread_t sa_t; int sa_rc = pthread_create(&sa_t, 0, sa_cx2_thr_main, sa_ctx); if (sa_rc == 0) pthread_detach(sa_t); else free(sa_ctx); if (sa_p3) sa_cx_slot64(sa_p3, sa_rc == 0 ? 1 : 0); return sa_rc == 0 ? 0 : 6; }",
+            // ruili-sart xunit31: OCaml sa_cx_thr_create
+            // shape -- joinable, out slot = tid (was
+            // detach + slot=1, bootstrap pthread_join(1)
+            // segfaulted), stack_bytes attr, -rc on fail.
+            "  { extern int pthread_attr_init(void *); extern int pthread_attr_setstacksize(void *, unsigned long); extern int pthread_attr_destroy(void *); if (!sa_p0 || !sa_p3) return (uint64_t)(int64_t)-22; sa_cx2_thr_ctx *sa_ctx = malloc(sizeof *sa_ctx); if (!sa_ctx) return (uint64_t)(int64_t)-12; sa_ctx->entry = (uint64_t (*)(void *))(uintptr_t)sa_p0; sa_ctx->arg = (void *)(uintptr_t)sa_p1; unsigned long sa_tid = 0; uint64_t sa_stack = sa_p2 ? sa_p2 : 8388608; int sa_rc; if (sa_stack >= 16384) { union { void *p; unsigned char b[128]; } sa_attr; sa_rc = pthread_attr_init(&sa_attr); if (sa_rc == 0) sa_rc = pthread_attr_setstacksize(&sa_attr, (unsigned long)sa_stack); if (sa_rc == 0) sa_rc = pthread_create(&sa_tid, &sa_attr, sa_cx2_thr_main, sa_ctx); pthread_attr_destroy(&sa_attr); } else { sa_rc = pthread_create(&sa_tid, 0, sa_cx2_thr_main, sa_ctx); } if (sa_rc != 0) { free(sa_ctx); return (uint64_t)(int64_t)-sa_rc; } sa_cx_slot64(sa_p3, (uint64_t)sa_tid); return 0; }",
         sa_base::__INTERN_753 =>
             sa_base::__INTERN_1653,
         _ => return None,
@@ -1159,6 +1163,31 @@ pub fn ec_body_ac(name: &str, n: usize) -> Option<String> {
             "  return (uint64_t)(sa_cx_js_value_release((uint64_t)(uintptr_t)sa_p0));",
         "sa_math_random" if n >= 0 =>
             "  return (uint64_t)(sa_cx_js_random());",
+        // ruili-sart xunit31: OCaml math_direct_externs
+        // (20 names forward to libm; was weak stub fatal
+        // at ococ194 --version bootstrap).
+        "sa_math_floor" if n >= 1 => "  return floor(sa_p0);",
+        "sa_math_ceil" if n >= 1 => "  return ceil(sa_p0);",
+        "sa_math_sqrt" if n >= 1 => "  return sqrt(sa_p0);",
+        "sa_math_sin" if n >= 1 => "  return sin(sa_p0);",
+        "sa_math_cos" if n >= 1 => "  return cos(sa_p0);",
+        "sa_math_tan" if n >= 1 => "  return tan(sa_p0);",
+        "sa_math_asin" if n >= 1 => "  return asin(sa_p0);",
+        "sa_math_acos" if n >= 1 => "  return acos(sa_p0);",
+        "sa_math_atan" if n >= 1 => "  return atan(sa_p0);",
+        "sa_math_atan2" if n >= 2 =>
+            "  return atan2(sa_p0, sa_p1);",
+        "sa_math_sinh" if n >= 1 => "  return sinh(sa_p0);",
+        "sa_math_cosh" if n >= 1 => "  return cosh(sa_p0);",
+        "sa_math_tanh" if n >= 1 => "  return tanh(sa_p0);",
+        "sa_math_exp" if n >= 1 => "  return exp(sa_p0);",
+        "sa_math_log" if n >= 1 => "  return log(sa_p0);",
+        "sa_math_log10" if n >= 1 => "  return log10(sa_p0);",
+        "sa_math_expm1" if n >= 1 => "  return expm1(sa_p0);",
+        "sa_math_log1p" if n >= 1 => "  return log1p(sa_p0);",
+        "sa_math_frexp" if n >= 2 =>
+            "  return frexp(sa_p0, (int *)(uintptr_t)sa_p1);",
+        "sa_math_pow" if n >= 2 => "  return pow(sa_p0, sa_p1);",
         "sa_mfind_u32" if n >= 3 =>
             "  return (uint64_t)(sa_cx_mfind_u32((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (uint32_t)(uint64_t)(uintptr_t)sa_p2));",
         "sa_mfind_u8" if n >= 4 =>
@@ -3184,6 +3213,116 @@ pub fn ec_collect_regs(m: &syntax::Module, lo: i64, hi: i64,
     out
 }
 
+
+// ruili-sart xunit31: segment145 provider arms (29 of
+// 31; fd_close/fd_read already armed), OCaml emit_c
+// provider bodies, POSIX contract shapes.
+pub fn ec_body_ae(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        "sa_access" if n >= 3 =>
+            "  char *p = sa_cx_prov_path(sa_p0, sa_p1); int r; if (!p) return (uint64_t)(int64_t)sa_cx_prov_neg(); r = access(p, (int)sa_p2); free(p); return (uint64_t)(int64_t)(r == 0 ? 0 : sa_cx_prov_neg());",
+        "sa_chmod" if n >= 3 =>
+            "  char *p = sa_cx_prov_path(sa_p0, sa_p1); int r; if (!p) return (uint64_t)(int64_t)sa_cx_prov_neg(); r = chmod(p, (unsigned int)sa_p2); free(p); return (uint64_t)(int64_t)(r == 0 ? 0 : sa_cx_prov_neg());",
+        "sa_fchmod" if n >= 2 =>
+            "  return (uint64_t)(int64_t)(fchmod((int)sa_p0, (unsigned int)sa_p1) == 0 ? 0 : sa_cx_prov_neg());",
+        "sa_dup2" if n >= 3 =>
+            "  int r = (sa_p2 & 524288) ? dup3((int)sa_p0, (int)sa_p1, 524288) : dup2((int)sa_p0, (int)sa_p1); return (uint64_t)(int64_t)(r < 0 ? sa_cx_prov_neg() : r);",
+        "sa_fcntl" if n >= 3 =>
+            "  int r = fcntl((int)sa_p0, (int)sa_p1, (long)sa_p2); return (uint64_t)(int64_t)(r < 0 ? sa_cx_prov_neg() : r);",
+        "sa_ioctl" if n >= 3 =>
+            "  int r = ioctl((int)sa_p0, (unsigned long)sa_p1, (long)sa_p2); return (uint64_t)(int64_t)(r < 0 ? sa_cx_prov_neg() : r);",
+        "sa_pipe" if n >= 2 =>
+            "  int fds[2]; int fl = (int)sa_p1 & (524288 | 2048); if (!sa_p0) { errno = 22; return (uint64_t)(int64_t)sa_cx_prov_neg(); } if (pipe2(fds, fl) != 0) return (uint64_t)(int64_t)sa_cx_prov_neg(); ((int32_t *)sa_p0)[0] = fds[0]; ((int32_t *)sa_p0)[1] = fds[1]; return 0;",
+        "sa_stat" if n >= 3 =>
+            "  char *p = sa_cx_prov_path(sa_p0, sa_p1); int r; if (!p) return (uint64_t)(int64_t)sa_cx_prov_neg(); r = sa_cx_prov_stat_fill(0, p, -1, sa_p2); free(p); return (uint64_t)(int64_t)r;",
+        "sa_lstat" if n >= 3 =>
+            "  char *p = sa_cx_prov_path(sa_p0, sa_p1); int r; if (!p) return (uint64_t)(int64_t)sa_cx_prov_neg(); r = sa_cx_prov_stat_fill(1, p, -1, sa_p2); free(p); return (uint64_t)(int64_t)r;",
+        "sa_fstat" if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx_prov_stat_fill(2, (const char *)0, (int)sa_p0, sa_p1);",
+        "sa_signal_watch" if n >= 1 =>
+            "  return (uint64_t)(int64_t)(signal((int)sa_p0, (void *)(uintptr_t)sa_cx_sig_handler) == (void *)(uintptr_t)-1 ? sa_cx_prov_neg() : 0);",
+        "sa_signal_ignore" if n >= 1 =>
+            "  return (uint64_t)(int64_t)(signal((int)sa_p0, (void *)(uintptr_t)1) == (void *)(uintptr_t)-1 ? sa_cx_prov_neg() : 0);",
+        "sa_signal_default" if n >= 1 =>
+            "  return (uint64_t)(int64_t)(signal((int)sa_p0, (void *)0) == (void *)(uintptr_t)-1 ? sa_cx_prov_neg() : 0);",
+        "sa_alarm" if n >= 1 =>
+            "  return (uint64_t)sa_cx_prov_alarm((int64_t)sa_p0);",
+        "sa_thr_detach" if n >= 1 =>
+            "  int r = pthread_detach((unsigned long)sa_p0); return (uint64_t)(int64_t)(r == 0 ? 0 : -r);",
+        "sa_thr_exit" if n >= 1 =>
+            "  pthread_exit((void *)(uintptr_t)sa_p0); return 0;",
+        "sa_unix_fork" if n >= 0 =>
+            "  int r = fork(); return (uint64_t)(int64_t)(r < 0 ? sa_cx_prov_neg() : r);",
+        "sa_unix_execve" if n >= 6 =>
+            "  return (uint64_t)(int64_t)sa_cx_prov_execve(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5);",
+        "sa_unix_waitpid" if n >= 3 =>
+            "  int st = 0; int r = waitpid((int)sa_p0, &st, (int)sa_p2); if (r < 0) return (uint64_t)(int64_t)sa_cx_prov_neg(); if (sa_p1) *(int32_t *)sa_p1 = st; return (uint64_t)(int64_t)r;",
+        "sa_unix_kill" if n >= 2 =>
+            "  return (uint64_t)(int64_t)(kill((int)sa_p0, (int)sa_p1) == 0 ? 0 : sa_cx_prov_neg());",
+        "sa_unix_setsid" if n >= 0 =>
+            "  int r = setsid(); return (uint64_t)(int64_t)(r < 0 ? sa_cx_prov_neg() : r);",
+        "sa_unix_setpgid" if n >= 2 =>
+            "  return (uint64_t)(int64_t)(setpgid((int)sa_p0, (int)sa_p1) == 0 ? 0 : sa_cx_prov_neg());",
+        "sa_unix_getpgid" if n >= 1 =>
+            "  int r = getpgid((int)sa_p0); return (uint64_t)(int64_t)(r < 0 ? sa_cx_prov_neg() : r);",
+        "sa_unix_getsid" if n >= 1 =>
+            "  int r = getsid((int)sa_p0); return (uint64_t)(int64_t)(r < 0 ? sa_cx_prov_neg() : r);",
+        "sa_unix_lockf" if n >= 3 =>
+            "  return (uint64_t)(int64_t)(lockf((int)sa_p0, (int)sa_p1, (long)sa_p2) == 0 ? 0 : sa_cx_prov_neg());",
+        "sa_pty_master_fd" if n >= 2 =>
+            "  sa_cx_pty_ent *e = sa_cx_pty_find((uint64_t)sa_p0); if (!sa_p1) return 1; if (!e) return 2; *(int64_t *)sa_p1 = e->master; return 0;",
+        "sa_pty_spawn_cwd" if n >= 9 =>
+            "  return (uint64_t)(int64_t)sa_cx_prov_pty_spawn_cwd(sa_p0, sa_p1, sa_p2, sa_p3, (uint16_t)sa_p4, (uint16_t)sa_p5, sa_p6, sa_p7, sa_p8);",
+        "sa_term_restore_install" if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx_prov_term_restore_install(sa_p0, sa_p1);",
+        "sa_term_restore_set_active" if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx_prov_term_restore_set_active((int64_t)sa_p0);",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n#if defined(_WIN32)\n  return (uint64_t)(int64_t)-38;\n#else\n{}\n#endif", n, s))
+}
+
+
+// ruili-sart xunit31: bear-shape fd-handle overrides,
+// provider mode only (OCaml stream145 override set);
+// default core mirror bytes unchanged.
+pub fn ec_body_af(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        "sa_std_fs_open_options" if n >= 6 =>
+            "  return (uint64_t)sa_cx_prov_open_options(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5);",
+        "sa_std_fs_file_seek" if n >= 4 =>
+            "  return (uint64_t)sa_cx_prov_file_seek(sa_p0, sa_p1, sa_p2, sa_p3);",
+        "sa_fs_file_sync" if n >= 1 =>
+            "  return (uint64_t)sa_cx_prov_file_sync(sa_p0);",
+        "sa_fs_file_truncate" if n >= 2 =>
+            "  return (uint64_t)sa_cx_prov_file_truncate(sa_p0, sa_p1);",
+        "sa_std_fd_dup_raw" if n >= 2 =>
+            "  return (uint64_t)sa_cx_prov_fd_dup_raw(sa_p0, sa_p1);",
+        "sa_std_fd_is_terminal" if n >= 2 =>
+            "  return (uint64_t)sa_cx_prov_fd_is_terminal(sa_p0, sa_p1);",
+        "sa_term_winsize" if n >= 2 =>
+            "  return (uint64_t)sa_cx_prov_term_winsize(sa_p0, sa_p1);",
+        "sa_term_raw_enter" if n >= 2 =>
+            "  return (uint64_t)sa_cx_prov_term_raw_enter(sa_p0, sa_p1);",
+        "sa_term_raw_leave" if n >= 1 =>
+            "  return (uint64_t)sa_cx_prov_term_raw_leave(sa_p0);",
+        "sa_term_epoll_create" if n >= 2 =>
+            "  return (uint64_t)sa_cx_prov_epoll_create(sa_p0, sa_p1);",
+        "sa_term_epoll_ctl" if n >= 5 =>
+            "  return (uint64_t)sa_cx_prov_epoll_ctl(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        "sa_term_epoll_wait" if n >= 5 =>
+            "  return (uint64_t)sa_cx_prov_epoll_wait(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        "sa_term_epoll_close" if n >= 1 =>
+            "  return (uint64_t)sa_cx_prov_epoll_close(sa_p0);",
+        "sa_net_tcp_stream_shutdown" if n >= 2 =>
+            "  return (uint64_t)sa_cx_prov_shutdown(sa_p0, sa_p1);",
+        "sa_std_net_tcp_stream_set_nonblocking" if n >= 2 =>
+            "  return (uint64_t)sa_cx_prov_set_nonblocking(sa_p0, sa_p1);",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n#if defined(_WIN32)\n  return (uint64_t)(int64_t)-38;\n#else\n{}\n#endif", n, s))
+}
+
 pub fn ec_extern_body(name: &str, n: usize) -> Option<String> {
     let a = ec_body_a(name, n);
     if a.is_some() { return a; }
@@ -3239,6 +3378,8 @@ pub fn ec_extern_body(name: &str, n: usize) -> Option<String> {
     if raa.is_some() { return raa; }
     let rac = ec_body_ac(name, n);
     if rac.is_some() { return rac; }
+    let rae = ec_body_ae(name, n);
+    if rae.is_some() { return rae; }
     ec_body_ab(name, n)
 }
 
@@ -3270,7 +3411,9 @@ pub fn ec_call_expr(m: &syntax::Module, s: &syntax::FuncSig,
         argv.push(ec_value(&args[i].aval));
         i += 1;
     }
-    if syntax::has_body(sig) {
+    if syntax::has_body(sig) || syntax::is_export_decl(sig) {
+        // ruili-sart xunit31: @export decl is a cross-unit
+        // defined fn (sa_<name>, slot args), not an extern.
         return Ok((format!("{}({})", ec_fn_name(func),
             argv.join(sa_base::__INTERN_92)), sig.return_fallible));
     }
@@ -3351,8 +3494,16 @@ pub fn ec_return_stmt(m: &syntax::Module, s: &syntax::FuncSig,
     format!("  return {};\n", v)
 }
 
-pub fn ec_extern_def(s: &syntax::FuncSig) -> Option<String> {
-    let raw = ec_extern_body(&s.fname, s.params.len())?;
+pub fn ec_extern_def(s: &syntax::FuncSig, provider: bool)
+    -> Option<String> {
+    let raw = if provider {
+        match ec_body_af(&s.fname, s.params.len()) {
+            Some(b) => b,
+            None => ec_extern_body(&s.fname, s.params.len())?,
+        }
+    } else {
+        ec_extern_body(&s.fname, s.params.len())?
+    };
     let body = if raw.contains("/*raw-fallible*/")
         && !s.return_fallible {
         // ruili-sart diff27: BEAR ruling, non-fallible

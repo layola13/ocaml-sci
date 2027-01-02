@@ -639,12 +639,20 @@ pub fn do_build_c_cmd(opts: &Vec<String>, flags: &Vec<String>,
         "SA_EMIT_C_SHRINK");
     let _constpool = ec_opt_on(flags, sa_base::__INTERN_2312, sa_base::__INTERN_2214,
         "SA_EMIT_C_CONSTPOOL");
+    // provider (xunit31): bear-shape fd handles for
+    // multi-unit runtime contract; default off like
+    // OCaml stream145 shadow gating.
+    let provider = flags.contains(&String::from("provider"))
+        || match std::env::var("SA_EMIT_C_PROVIDER") {
+            Ok(v) => v != "0",
+            Err(_) => false,
+        };
     let (m, _gas) = load_and_verify(&path);
     let out = match opt_value(opts, "o") {
         Some(o) => o,
         None => replace_extension(&path, ".c"),
     };
-    match ec_emit_module(&m, shrink) {
+    match ec_emit_module(&m, shrink, provider) {
         Ok(text) => write_out(&out, &text),
         Err(msg) => {
             eprintln!("error: build-c: {}", msg);
