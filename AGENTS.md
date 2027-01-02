@@ -31,3 +31,9 @@
   extern 仅直通 PlayCanvas 接口；thin_js 仅最底层引擎代码；
   所有 demo 共享一份 host/pc_thin.mjs；pc_thin 简练、不写死形状、不带镜头逻辑。
 - 按官网原组织方式 examples/src/examples/<类>/<例>/，支持所有 demos，先完成底层薄映射。
+
+## thin 去除令（2027-01-02 17:32 用户令）
+- 去掉 rt 薄包装口径，全部用 RT 写，去掉 pc_thin。内核不许藏 JS：
+  thin 439 行藏了资产表/prop表/frame路径表/area light/planar反射等逻辑，
+  rt 只剩少量代码。改：JS 只留 import 转发（import playcanvas + 注册 extern），
+  逻辑全进 rt；extern 一一对应 PlayCanvas 原 API，参数在 rt 里逐项写。
