@@ -2887,6 +2887,7 @@ pub fn infer_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr) -> Op
                     (("std::time::Duration" | "time::Duration" | "Duration"), _) => Some(Struct_ty("__SlaDuration".to_string())),
                     (("std::thread" | "thread"), "sleep") | (("std::process" | "process"), "exit") => Some(Prim(sa_types::PrimType::Void)),
                     (("std::env" | "env"), "args") => Some(Vec_ty(Box::new(Prim(sa_types::PrimType::Ptr)))),
+                    (("std::env" | "env"), "var") => Some(Generic_ty("Result".to_string(), vec![Prim(sa_types::PrimType::Ptr), Struct_ty("__SlaVarError".to_string())])),
                     (("std::thread" | "thread"), "scope") => /* serial downgrade: the scope result is the
                     closure body result */
                     if args.len() >= 1 {
@@ -6562,6 +6563,14 @@ pub fn rewrite_expr(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected: 
                                         become empty strings there. */
                                         sla_error::warn(e.espan, ("std::env::args is materialised as a Vec<String> in the slabob subset (non-UTF-8 arguments become empty strings)".to_string()).as_str());
                                         mk(e.espan, Call("__sla_env_args".to_string(), vec![]))
+                                    }
+                                    (("std::env" | "env"), "var", [key]) if sla_error::is_rattle_compat() => {
+                                        /* Batch27: [std::env::var(key)] (sq.sla:4678)
+                                        over the SA [sa_env_get] extern through the
+                                        generated helper; [Err] is the modelled
+                                        [__SlaVarError] (code 0 = not present,
+                                        1 = not unicode). */
+                                        mk(e.espan, Call("__sla_env_var".to_string(), vec![rewrite_expr(ctx, subst, env, None, key.clone())]))
                                     }
                                     (("std::thread" | "thread"), "scope", /* list pattern (sla_mono.ml:7098) */ [clo]) if sla_error::is_rattle_compat() => {
                                         /* slabob r8c-b: [thread::scope] serial downgrade.

@@ -68,6 +68,28 @@ pub struct Not_const(pub String);
 #[derive(Clone, Drop, Debug)]
 pub struct Const_error(pub crate::sla_error::Span, pub String);
 
+// Batch27: const-fn call-site chain for diagnostics.  A hard
+// const failure (assert!/bounds/div0) inside a const fn body
+// reports the assert site (panic hook position) -- bob's wall
+// was at the const declaration call site (bob.sla:36938), so
+// the chain of call sites is appended to the message.
+static CONST_CALL_STACK: std::sync::Mutex<Vec<(String, i64, i64)>> =
+    std::sync::Mutex::new(Vec::new());
+
+pub fn const_call_site_note() -> String {
+    let stack = CONST_CALL_STACK.lock();
+    if stack.is_empty() {
+        String::new()
+    } else {
+        let parts: Vec<String> = stack
+            .iter()
+            .rev()
+            .map(|(name, line, col)| format!("{} at {}:{}", name, line, col))
+            .collect();
+        format!(" (const call site: {})", parts.join(" <- "))
+    }
+}
+
 pub fn not_const_at(span: crate::sla_error::Span, msg: String) -> ! {
     // Batch26: record the raise site so the panic hook
     // prints the call/name position, not 1:1 / decl start.
@@ -78,7 +100,7 @@ pub fn not_const_at(span: crate::sla_error::Span, msg: String) -> ! {
 pub fn not_const(msg: String) -> ! {
     // Batch22: was panic_any(Not_const) -- non-string payload
     // reached the panic hook as "Box<dyn Any>" with no message.
-    crate::sla_error::panic_loc(format!("Not_const: {}", msg))
+    crate::sla_error::panic_loc(format!("Not_const: {}{}", msg, const_call_site_note()))
 }
 
 pub fn hard(span: crate::sla_error::Span, msg: String) -> ! {
@@ -86,7 +108,7 @@ pub fn hard(span: crate::sla_error::Span, msg: String) -> ! {
     // the span in the position registry so the panic hook
     // prints this file:line:col, not the last phase position.
     crate::sla_error::set_span_pos(span);
-    crate::sla_error::panic_loc(format!("Const_error: {}", msg))
+    crate::sla_error::panic_loc(format!("Const_error: {}{}", msg, const_call_site_note()))
 }
 
 // A const-fn / const declaration plus the module path it was
@@ -740,6 +762,45 @@ step(env, e.espan);
   
   }
   ExprDesc::Call(name,args) => {(match name.as_str() {
+      "__str_slice" => {
+          // Batch27: slice semantics in const evaluation
+          // ([s.as_bytes()[lo..hi]], [s[lo..]], bob.sla:36938
+          // assert wall): the parser desugars a range index to
+          // [__str_slice(base, lo[, hi])]; evaluate it over the
+          // string bytes / array elements with hard bounds
+          // errors, so [len]/index/[as_bytes] on the slice see
+          // the sliced value, not the whole base.
+          if args.len() < 2 || args.len() > 3 {
+              not_const_at(e.espan, "const slice arity".to_string());
+          }
+          let base = eval_expr(env, home.clone(), locals.clone(), args[0].clone());
+          let lo = as_int(args[1].espan, eval_expr(env, home.clone(), locals.clone(), args[1].clone()));
+          let base_len = match &base {
+              Value::VStr(s) => s.len() as i64,
+              Value::VArr(a) => a.len() as i64,
+              Value::VTuple(vs) => vs.len() as i64,
+              _ => not_const_at(e.espan, format!("const slice of a {} value", value_shape(&base))),
+          };
+          let hi = if args.len() == 3 {
+              as_int(args[2].espan, eval_expr(env, home.clone(), locals.clone(), args[2].clone()))
+          } else {
+              base_len
+          };
+          if lo < 0 || hi < lo || hi > base_len {
+              hard(e.espan, format!("const slice {}..{} out of bounds (length {})", lo, hi, base_len));
+          }
+          match base {
+              Value::VStr(s) => {
+                  if !s.is_char_boundary(lo as usize) || !s.is_char_boundary(hi as usize) {
+                      hard(e.espan, format!("const slice {}..{} is not on a char boundary", lo, hi));
+                  }
+                  Value::VStr(s[lo as usize..hi as usize].to_string())
+              }
+              Value::VArr(a) => Value::VArr(a[lo as usize..hi as usize].to_vec()),
+              Value::VTuple(vs) => Value::VTuple(vs[lo as usize..hi as usize].to_vec()),
+              _ => unreachable!(),
+          }
+      }
       "panic" => {
           let msg =
             match args.as_slice() {
@@ -1062,6 +1123,10 @@ let rv =eval_expr(env, home.clone(), locals.clone(), recv);
   }
   ("is_empty",Value::VArr(a)) => {Value::VBool(((a.len() as i64)==0))
   }
+  ("len",Value::VTuple(vs)) => {Value::VInt(vs.len() as i64)
+  }
+  ("is_empty",Value::VTuple(vs)) => {Value::VBool(vs.is_empty())
+  }
   ("clone", _) | ("copy", _) => {rv.clone()
   }
   ("wrapping_add" | "wrapping_sub" | "wrapping_mul" | "wrapping_div" | "wrapping_rem", _) => {
@@ -1273,6 +1338,8 @@ pub fn call_const_fn(env: &mut Env, span: crate::sla_error::Span, f: FuncDecl, f
     if argv.len() != f.params.len() {
         not_const(format!("const fn '{}' called with {} argument(s), takes {}", f.fname, argv.len(), f.params.len()));
     }
+    let call_name = f.fname.clone();
+    let call_span = span;
     let FuncDecl { params, ftparams, body, .. } = f;
     let mut locals: Locals = params.into_iter().zip(argv).map(|(p, v)| (p.pname, Rc::new(RefCell::new(v)))).collect();
     let const_generic_len = match const_generic_len {
@@ -1288,7 +1355,11 @@ pub fn call_const_fn(env: &mut Env, span: crate::sla_error::Span, f: FuncDecl, f
     // OCaml: try eval_block with Return_value v -> v. Break/Continue
     // escaping the fn body were uncaught exceptions there; here they
     // are a hard Const_error (loud, same failure class).
+    CONST_CALL_STACK
+        .lock()
+        .push((call_name, call_span.line, call_span.col));
     let v = eval_block(env, fhome, locals, body);
+    CONST_CALL_STACK.lock().pop();
     match env.flow.take() {
         Some(Flow::Return(rv)) => {
             drop(span);
@@ -1745,6 +1816,54 @@ let mk = |edesc: ExprDesc| Expr { edesc, espan: span };
 // (so a const declaration over it must evaluate or fail
 // loudly, never fall back to a runtime call of a function
 // whose body may not lower).
+// Batch27: surface only const evaluation models (method calls
+// like [s.as_bytes().len()], range slices [__str_slice]): a
+// const declaration using it must materialise the evaluated
+// literal, the lowering unit-8 fold rejects the written form.
+pub fn mentions_const_only_surface(e: Expr) -> bool {
+    match e.edesc {
+        ExprDesc::Method_call(_, _, _) => true,
+        ExprDesc::Call(name, args) => {
+            name == "__str_slice"
+                || args.into_iter().any(mentions_const_only_surface)
+        }
+        ExprDesc::Assoc_call(_, _, args) => {
+            args.into_iter().any(mentions_const_only_surface)
+        }
+        ExprDesc::Binary(_, a, b) => {
+            mentions_const_only_surface(*a) || mentions_const_only_surface(*b)
+        }
+        ExprDesc::Unary(_, a)
+        | ExprDesc::Cast(a, _)
+        | ExprDesc::Ref(a)
+        | ExprDesc::Ref_mut(a)
+        | ExprDesc::Borrow(a)
+        | ExprDesc::Deref(a)
+        | ExprDesc::Try(a)
+        | ExprDesc::Some_ctor(a)
+        | ExprDesc::Ok_ctor(a)
+        | ExprDesc::Err_ctor(a)
+        | ExprDesc::Await(a) => mentions_const_only_surface(*a),
+        ExprDesc::Index(a, b) => {
+            mentions_const_only_surface(*a) || mentions_const_only_surface(*b)
+        }
+        ExprDesc::Field(a, _) => mentions_const_only_surface(*a),
+        ExprDesc::Array_lit(elems) => elems.into_iter().any(mentions_const_only_surface),
+        ExprDesc::Array_repeat(a, _) => mentions_const_only_surface(*a),
+        ExprDesc::Struct_lit(_, fields, update) => {
+            fields.into_iter().any(|(_, fe)| mentions_const_only_surface(fe))
+                || match update {
+                    Some(u) => mentions_const_only_surface(*u),
+                    None => false,
+                }
+        }
+        ExprDesc::Enum_lit(_, _, fields) => {
+            fields.into_iter().any(|(_, fe)| mentions_const_only_surface(fe))
+        }
+        _ => false,
+    }
+}
+
 pub fn mentions_const_fn(env: &Env, e: Expr) -> bool {
 match e.edesc {
   ExprDesc::Call(name,args) => {

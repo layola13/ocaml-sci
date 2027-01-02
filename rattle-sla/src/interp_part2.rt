@@ -6352,18 +6352,12 @@ pub fn http_do_request(req: HttpReq) -> HttpResp {
 // have applied side effects and must not replay.  Idempotent
 // methods keep the full sci retry policy.
 pub fn env_opt(k: String) -> Option<String> {
-    match ocaml_try(|| {
-        Some(match std::env::var(&(k.clone())) {
-            Ok(__v) => __v, Err(_) => panic!("Not_found")
-        })
-    }) {
-        Ok(__v) => __v, Err(__e) => match __e {
-            OcamlExn::Not_found => {
-                None
-            }, __other => ocaml_reraise(__other)
-        
-}
-    }
+    // Batch27: was OCaml Sys.getenv_opt transcribed as
+    // panic!("Not_found") inside ocaml_try -- panic! traps
+    // SIGILL under --unproved and cannot be caught (Q1), so a
+    // missing variable killed the interpreter (std::env::var
+    // Err path).  Direct .ok() is the same semantics.
+    std::env::var(&k).ok()
 }
 pub fn env_lookup(it: Interp, k: String) -> Option<String> {
     match hashtbl_find_opt(&(it.borrow().env_overrides.clone()), &(k.clone())) {

@@ -6116,6 +6116,21 @@ pub fn rw_assoc(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool,
                     }
                 })
         },
+        (("std::env" | "env"), "var") if sla_error::is_rattle_compat() => {
+            (match args.as_slice() {
+                    [key] => {
+                        let (pre, key_p, _) = rw_expr(&mut *ctx, mode.clone(), env.clone(), allow_await, key.clone());
+                        (
+                            pre.clone(),
+                            expr(/*span=*/span, (Call("__sla_env_var".to_string(), vec![key_p]))),
+                            VOther((Generic_ty("Result".to_string(), vec![Prim(sa_types::PrimType::Ptr), Struct_ty("__SlaVarError".to_string())])))
+                        )
+                    },
+                    _ => {
+                        err(span, "std::env::var takes a key in the slabob subset".to_string())
+                    }
+                })
+        },
         (("std::thread" | "thread"), "available_parallelism") if sla_error::is_rattle_compat() => {
             (
                 Vec::new(),
@@ -10797,7 +10812,8 @@ pub fn io_ty_name(name: String) -> bool {
                 "__SlaUtf8Error".to_string(),
                 "__SlaTryFromSliceError".to_string(),
                 "__SlaTryFromIntError".to_string(),
-                "__SlaInfallible".to_string()
+                "__SlaInfallible".to_string(),
+                "__SlaVarError".to_string()
             ]
         ))
 }
@@ -12543,6 +12559,27 @@ fn __sla_env_args() -> Vec<String> {
     }
     return out;
 }
+struct __SlaVarError { code: u64 }
+fn __sla_env_var(key: &str) -> Result<String, __SlaVarError> {
+    let h = sa_env_get(STR_PTR(key), key.len() as u64);
+    if h == 0 {
+        return Err(__SlaVarError { code: 0 });
+    }
+    let p = sa_env_buffer_data(h);
+    let n = sa_env_buffer_len(h);
+    let bytes: Vec<u8> = Vec::new();
+    let j: i64 = 0;
+    while j < n as i64 {
+        bytes.push(unsafe { PTR_BYTE_AT(p, j) });
+        j = j + 1;
+    }
+    sa_env_buffer_free(h);
+    match __sla_from_utf8(&bytes) {
+        Ok(s) => { return Ok(s); },
+        Err(_) => { return Err(__SlaVarError { code: 1 }); },
+    };
+    return Err(__SlaVarError { code: 1 });
+}
 fn __sla_fstat(fd: u32, buf: &[u8]) -> i32 {
     if buf.len() < 144 { return -22; };
     return unsafe { sa_fstat(fd as i32, buf.as_ptr()) };
@@ -14058,6 +14095,14 @@ pub fn transform_program(prog: Program) -> Program {
                                                 ),
                                                 mk_extern("sys_argc".to_string(), Vec::new(), i64_ty()),
                                                 mk_extern("sys_argv".to_string(), vec![mk_param("i".to_string(), i64_ty())], Raw_ptr),
+                                                mk_extern(
+                                                    "sa_env_get".to_string(),
+                                                    vec![mk_param("key".to_string(), Raw_ptr), mk_param("key_len".to_string(), (Prim(sa_types::PrimType::U64)))],
+                                                    (Prim(sa_types::PrimType::U64))
+                                                ),
+                                                mk_extern("sa_env_buffer_data".to_string(), vec![mk_param("buffer".to_string(), (Prim(sa_types::PrimType::U64)))], Raw_ptr),
+                                                mk_extern("sa_env_buffer_len".to_string(), vec![mk_param("buffer".to_string(), (Prim(sa_types::PrimType::U64)))], (Prim(sa_types::PrimType::U64))),
+                                                mk_extern("sa_env_buffer_free".to_string(), vec![mk_param("buffer".to_string(), (Prim(sa_types::PrimType::U64)))], (Prim(sa_types::PrimType::I32))),
                                                 mk_extern(
                                                     "sa_fstat".to_string(),
                                                     vec![mk_param("fd".to_string(), (Prim(sa_types::PrimType::I32))), mk_param("buf".to_string(), Raw_ptr)],

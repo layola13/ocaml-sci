@@ -3290,7 +3290,10 @@ _ => {
                format!("{}{}",format!("{}{}",format!("{}{}",name.clone(), "<") , ocaml_string::concat( ";" , encoded)) , ">")
              } } else { name.clone() }
            ;
-           let member = expect_ident( st , "a variant or associated function name") ;
+           // Batch27: a path segment may be an SLA keyword
+           // ([std::env::var], sq.sla:4678 -- [var] lexes as a
+           // keyword); after [::] the position is unambiguous.
+           let member = expect_name( st , "a variant or associated function name") ;
            if  st.enum_names.contains_key(name.as_str()) { {
              let vkind : PayloadKind          =
                match
@@ -3341,7 +3344,7 @@ _ => {
                        .kind.clone()
                    ;
                    (match peek1 {
-                     sla_lexer::Kind::Ident(seg) => {
+                     sla_lexer::Kind::Ident(seg) | Keyword(seg) => {
                         advance( st);
                         advance( st);
                         { let __rs_v = format!("{}{}",format!("{}{}",qualifier.borrow().clone() , "::") , member.borrow().clone()); *qualifier.borrow_mut() = __rs_v; };
@@ -8822,7 +8825,11 @@ pub fn parse_const_decl(st: &mut State) -> Decl {
       match try_const_eval(st, Some(cty.clone()), cvalue.clone()) {
        Some (v) => {
           st.const_locals = cons((cname.clone(), v.clone()), st.const_locals.clone());
-          if needs_materialise {
+          // Batch27: [const N: usize = S.as_bytes().len()] /
+          // slice consts evaluate here but the lowering fold
+          // rejects the written method/slice form.
+          if needs_materialise
+            || sla_const_eval::mentions_const_only_surface(cvalue.clone()) {
             sla_const_eval::expr_of_value(Some(cty.clone()), sp, v.clone())
           } else { cvalue } },
        None => {
