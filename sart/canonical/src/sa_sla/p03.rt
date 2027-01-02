@@ -554,12 +554,77 @@ use std::collections::HashMap;
             self.release_val(&v);
             val(r1, ty)
         }
+        // next13: &T where T expected (translation strips
+        // .clone(), so block_put(id, data.clone()) and
+        // push((data.clone(), v)) arrive with data:&Vec<u8>
+        // in a Vec<u8> slot, stage1 prog.sla:2067).
+        // deref_ref converts &T/&mut T to the T value:
+        // aggregate/Vec/Map/Set headers already ride a slot
+        // base, so the value is that base with owned=false
+        // (store_val copies the header words, exactly the
+        // header-copy semantics clone-strip already gives
+        // everywhere else); scalars load through the
+        // reference; &string loads ptr+len. Non-ref values
+        // and refs to void/ptr/closure/future/task/poll/
+        // executor pass through unchanged (coerce then
+        // reports the original mismatch).
+        pub fn deref_ref(&mut self, v: Val) -> Val {
+            if v.ty != TY_REF { return v; }
+            if is_ref_str(&v) { return self.deref_str(v); }
+            let inner = elem_tstr(&v.sname);
+            let ity = self.resolve_ty(ty_of_tstr(&inner),
+                                      &inner);
+            if is_agg(ity) {
+                let mut o = val(v.reg.clone(), ity);
+                o.sname = inner;
+                o.owned = false;
+                return o;
+            }
+            if ty_is_int(ity) || ty_is_float(ity)
+                || ity == TY_BOOL {
+                let o = self.load_val(&v.reg, 0, ity,
+                                      &inner, TY_UNKNOWN, 0);
+                self.release_val(&v);
+                return o;
+            }
+            v
+        }
         pub fn coerce(&mut self, nd: i64, v0: Val, ty: i64,
                       sname: &str) -> Val {
             let ty = self.resolve_ty(ty, sname);
             if ty == TY_STR && is_ref_str(&v0) {
                 return self.deref_str(v0);
             }
+            // next13: &T in a T slot derefs when the inner
+            // type matches the expected type (category, and
+            // sname when both are known); a true mismatch
+            // (&Vec<u8> for Vec<string>, &Vec for i64) keeps
+            // the original error below.
+            let v0 = if v0.ty == TY_REF && ty != TY_REF
+                && ty != TY_UNKNOWN {
+                let inner = elem_tstr(&v0.sname);
+                let ity = self.resolve_ty(
+                    ty_of_tstr(&inner), &inner);
+                let cat_ok = ity == ty
+                    || (ty == TY_OPTION
+                        && ity == TY_OPTION)
+                    || (ty == TY_RESULT
+                        && ity == TY_RESULT)
+                    || (ty_is_int(ty) && ty_is_int(ity))
+                    || (ty_is_float(ty)
+                        && (ty_is_float(ity)
+                            || ty_is_int(ity)));
+                let name_ok = sname.is_empty()
+                    || inner.is_empty()
+                    || tstr_match(sname, &inner)
+                    || (ty_is_int(ty) && ty_is_int(ity))
+                    || (ty_is_float(ty)
+                        && (ty_is_float(ity)
+                            || ty_is_int(ity)));
+                if cat_ok && name_ok {
+                    self.deref_ref(v0)
+                } else { v0 }
+            } else { v0 };
             let v = if v0.ty == TY_STR || is_agg(v0.ty) { v0 }
                 else { self.materialize(v0) };
             if is_agg(ty) || ty == TY_VEC || ty == TY_REF

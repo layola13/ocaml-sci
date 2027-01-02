@@ -744,15 +744,16 @@ use std::collections::HashMap;
         out
     }
     pub fn bi_resolve_entry(base: i64, table_size: i64,
-        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        ty_i32: i64, ty_void: i64, ty_i64: i64,
+        threaded: bool)
         -> Vec<u8> {
         let mut code: Vec<u8> = Vec::new();
         uleb(&mut code, 1); uleb(&mut code, 2); code.push(TY_I64);
             w_get(&mut code, 0); w_const(&mut code, 1024); code.push(0x54); code.push(0x04); code.push(0x40);
             w_get(&mut code, 0); w_const(&mut code, table_size); code.push(0x54); code.push(0x04); code.push(0x40);
             w_get(&mut code, 0); code.push(0x0f); code.push(0x0b); w_const(&mut code, -1);
-            code.push(0x0f); code.push(0x0b); w_get(&mut code, 0); code.push(0x23); uleb(&mut code, 0);
-            code.push(0xad); code.push(0x5a); code.push(0x04); code.push(0x40); w_const(&mut code, -1);
+            code.push(0x0f); code.push(0x0b); w_get(&mut code, 0); w_heap_top_i64(&mut code, threaded);
+            code.push(0x5a); code.push(0x04); code.push(0x40); w_const(&mut code, -1);
             code.push(0x0f); code.push(0x0b); w_get(&mut code, 0); w_set(&mut code, 1);
             w_load(&mut code, 1, 0); w_set(&mut code, 2); w_get(&mut code, 2); w_const(&mut code, 0);
             code.push(0x53); w_get(&mut code, 2); w_const(&mut code, table_size); code.push(0x59);
@@ -766,13 +767,14 @@ use std::collections::HashMap;
         out
     }
     pub fn bi_validate(base: i64, table_size: i64,
-        ty_i32: i64, ty_void: i64, ty_i64: i64)
+        ty_i32: i64, ty_void: i64, ty_i64: i64,
+        threaded: bool)
         -> Vec<u8> {
         let mut code: Vec<u8> = Vec::new();
         uleb(&mut code, 1); uleb(&mut code, 3); code.push(TY_I64);
             w_get(&mut code, 0); w_const(&mut code, 1024); code.push(0x54); code.push(0x04); code.push(0x40);
             w_const(&mut code, 0); code.push(0x0f); code.push(0x0b); w_get(&mut code, 0);
-            code.push(0x23); uleb(&mut code, 0); code.push(0xad); code.push(0x5a); code.push(0x04); code.push(0x40);
+            w_heap_top_i64(&mut code, threaded); code.push(0x5a); code.push(0x04); code.push(0x40);
             w_const(&mut code, 0); code.push(0x0f); code.push(0x0b); w_get(&mut code, 0);
             w_const(&mut code, 7); code.push(0x83); w_set(&mut code, 2); w_get(&mut code, 2);
             code.push(0x50); code.push(0x45); code.push(0x04); code.push(0x40); w_const(&mut code, 0);

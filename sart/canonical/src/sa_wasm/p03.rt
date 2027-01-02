@@ -13,7 +13,7 @@ use std::collections::HashMap;
             types: Vec::new(), func_type: Vec::new(),
             indirect: HashMap::new(), table_size: 0,
             threaded: threaded,
-            nhelp: if threaded { NHELP + 1 } else { NHELP },
+            nhelp: if threaded { NHELP + 8 } else { NHELP },
             err: String::new(),
         };
         if !prepare(&mut ctx, m) { return Err(ctx.err.clone()); }
@@ -75,10 +75,19 @@ use std::collections::HashMap;
             helper_tys.push(btys[bti]); bti += 1;
         }
         if threaded {
-            // S2: sa_init helper kind 90, () -> ()
+            // S2: sa_init helper kind 90, () -> ();
+            // S3: internal alloc bodies 91..97 with
+            // the public kinds' signatures
             let void0_ty = type_id(&mut ctx,
                 &Vec::new(), &Vec::new());
             helper_tys.push(void0_ty);
+            helper_tys.push(alloc_ty);
+            helper_tys.push(void1_ty);
+            helper_tys.push(void1_ty);
+            helper_tys.push(take_ty);
+            helper_tys.push(void1_ty);
+            helper_tys.push(alloc_ty);
+            helper_tys.push(alloc_ty);
         }
         let ty_entry_i32 = type_id(&mut ctx,
             &vec![TY_I64], &vec![TY_I32]);
@@ -265,11 +274,21 @@ use std::collections::HashMap;
             let hb = if hh == 90 {
                 sa_init_body(ctx.statics.len() as i64,
                              ctx.heap_start)
+            } else if hh > 90 {
+                // S3 internal alloc bodies 91..97 map
+                // back to public kinds 0,1,2,8,9,10,11
+                let ik = match hh {
+                    91 => 0, 92 => 1, 93 => 2, 94 => 8,
+                    95 => 9, 96 => 10, _ => 11,
+                };
+                helper_body(ik, helper_base, true, true)
             } else if hh < 12 {
-                helper_body(hh, helper_base)
+                helper_body(hh, helper_base, ctx.threaded,
+                            false)
             } else {
                 builtin_body(hh, helper_base, ctx.table_size,
-                    ty_entry_i32, ty_entry_void, ty_entry_i64)
+                    ty_entry_i32, ty_entry_void, ty_entry_i64,
+                    ctx.threaded)
             };
             let mut k: usize = 0;
             while k < hb.len() { sec10.push(hb[k]); k += 1; }
@@ -379,6 +398,14 @@ use std::collections::HashMap;
         if ctx.threaded {
             uleb(&mut sub, (helper_base + 90) as u64);
             wname(&mut sub, "sa_init");
+            let mut ai: i64 = 0;
+            while ai < 7 {
+                uleb(&mut sub,
+                     (helper_base + 91 + ai) as u64);
+                wname(&mut sub, &format!(
+                    "sa_alloc_internal_{}", ai));
+                ai += 1;
+            }
         }
         names.push(0x01);
         uleb(&mut names, sub.len() as u64);

@@ -20,7 +20,16 @@ use std::collections::HashMap;
         out.push(0x42); sleb(out, 16); out.push(0x53); // lt_s
         out.push(0x1c); uleb(out, 1); out.push(TY_I64);
         out.push(0x21); uleb(out, f.tmp as u64);
-        out.push(0x23); uleb(out, 0); out.push(0xad);
+        // S3: threaded stack/arena bump takes the
+        // alloc lock and bumps the shared control-block
+        // heap_top (per-instance global0 would collide
+        // across instances); single bytes unchanged.
+        // Zero-fill below runs under the lock
+        // (correctness first; arena_restore rewinding
+        // the shared heap remains a program-level
+        // hazard until per-thread regions, DESIGN 2.6).
+        if ctx.threaded { w_lock(out); }
+        w_heap_top_i64(out, ctx.threaded);
         out.push(0x21); uleb(out, f.tmp2 as u64);
         // grow delta=max(exact,min(cur,256p)): doubling
         // while cur<256p, then 16MiB steps so excess
@@ -140,10 +149,12 @@ use std::collections::HashMap;
             out.push(0x20); uleb(out, f.tmp as u64); out.push(0xa7);
             out.push(0xfc); uleb(out, 11); out.push(0x00);
         }
+        w_state_addr(out, ctx.threaded, 0);
         out.push(0x20); uleb(out, f.tmp2 as u64);
         out.push(0x20); uleb(out, f.tmp as u64); out.push(0x7c);
         out.push(0xa7);
-        out.push(0x24); uleb(out, 0);
+        w_state_store(out, ctx.threaded, 0);
+        if ctx.threaded { w_unlock(out); }
         out.push(0x20); uleb(out, f.tmp2 as u64);
         set_dst(f, out, dst, TY_I64);
     }
@@ -221,12 +232,34 @@ use std::collections::HashMap;
                 emit_store(ctx, f, out, base, *offset, value, *ty);
             }
             Body::Atomic_load { dst, base, offset, ty, .. } => {
-                emit_load(ctx, f, out, dst, base, *offset, *ty);
+                // S4: threaded true atomic instruction;
+                // single plain lowering (G0). v128 has
+                // no atomic form, stays plain.
+                if ctx.threaded && *ty != PrimType::V128 {
+                    emit_atomic_load(ctx, f, out, dst,
+                                     base, *offset, *ty);
+                } else {
+                    emit_load(ctx, f, out, dst, base,
+                              *offset, *ty);
+                }
             }
             Body::Atomic_store { base, offset, value, ty, .. } => {
-                emit_store(ctx, f, out, base, *offset, value, *ty);
+                let t = match ty {
+                    Some(v) => *v, None => PrimType::I64 };
+                if ctx.threaded && t != PrimType::V128 {
+                    emit_atomic_store(ctx, f, out, base,
+                                      *offset, value, t);
+                } else {
+                    emit_store(ctx, f, out, base, *offset,
+                               value, *ty);
+                }
             }
-            Body::Fence(_) => {}
+            Body::Fence(_) => {
+                if ctx.threaded {
+                    out.push(0xfe); uleb(out, 0x03);
+                    out.push(0x00); // atomic.fence
+                }
+            }
             Body::Borrow { dst, src, .. } => copy_reg(ctx, f, out, dst, src),
             Body::Move_inst(_) => {}
             Body::Release(r) => {
@@ -391,6 +424,19 @@ use std::collections::HashMap;
             }
             Body::Atomic_rmw { dst, base, offset, value, rmw_op,
                                ty, .. } => {
+                // S4: threaded integer rmw is a true
+                // atomic instruction / cmpxchg loop;
+                // float/v128 keep plain lowering.
+                let t4 = match ty {
+                    Some(v) => *v, None => PrimType::I64 };
+                if ctx.threaded
+                    && t4 != PrimType::F32
+                    && t4 != PrimType::F64
+                    && t4 != PrimType::V128 {
+                    emit_atomic_rmw(ctx, f, out, dst, base,
+                                    *offset, value,
+                                    *rmw_op, t4);
+                } else {
                 // plain lowering (non-shared memory, oracle
                 // parity): load, normalise operand to the
                 // atomic width (mask + sign-extend signed
@@ -442,10 +488,26 @@ use std::collections::HashMap;
                 let nv = Value::Reg(sa_base::syntax::name_intern(sa_base::__INTERN_413));
                 emit_store(ctx, f, out, base, *offset, &nv, *ty);
                 copy_reg(ctx, f, out, dst, sa_base::__INTERN_709);
+                }
             }
             Body::Cmpxchg { dst, ok, base, offset, expected,
                             new_value, meta, .. } => { let ty_owned = sa_base::syntax::cmpxchg_ty(*meta); let ty = &ty_owned;
                 let t = match ty { Some(v) => *v, None => PrimType::I64 };
+                // S4: threaded integer cmpxchg is the
+                // true instruction; float/v128 plain.
+                if ctx.threaded
+                    && t != PrimType::F32
+                    && t != PrimType::F64
+                    && t != PrimType::V128 {
+                    let okname = match sa_base::syntax::name_opt_str(*ok) {
+                        Some(n) => Some(String::from(n)),
+                        None => None,
+                    };
+                    emit_atomic_cmpxchg(ctx, f, out, dst,
+                                        &okname, base,
+                                        *offset, expected,
+                                        new_value, t);
+                } else {
                 emit_load(ctx, f, out, sa_base::__INTERN_709, base, *offset, t);
                 // expected normalised to atomic width
                 // before compare (oracle masks both sides)
@@ -469,6 +531,7 @@ use std::collections::HashMap;
                     None => {}
                 }
                 copy_reg(ctx, f, out, dst, sa_base::__INTERN_709);
+                }
             }
             Body::Call_indirect { dst, fn_, args, .. } => {
                 emit_call_indirect(ctx, f, out, dst, fn_, args,

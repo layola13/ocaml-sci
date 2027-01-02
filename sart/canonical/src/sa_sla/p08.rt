@@ -646,6 +646,8 @@ use std::collections::HashMap;
             let mut rsname = String::new();
             let mut relem = TY_UNKNOWN;
             let mut rlen: i64 = 0;
+            let mut radopty: i64 = 0;
+            let mut rset = false;
             let mut any_fall = false;
             let mut i: usize = 0;
             while i < node.kids.len() {
@@ -677,9 +679,10 @@ use std::collections::HashMap;
                     self.gen_match_arm(nd, &arm, &scrut,
                                        &payload, &slot,
                                        &l_join, &l_next,
-                                       i == 0, &mut rty,
-                                       &mut rsname, &mut relem,
-                                       &mut rlen, &mut any_fall);
+                                       &mut rty, &mut rsname,
+                                       &mut relem, &mut rlen,
+                                       &mut radopty, &mut rset,
+                                       &mut any_fall);
                 } else {
                     if vidx < 0 {
                         self.fail(nd, format!(
@@ -698,9 +701,10 @@ use std::collections::HashMap;
                     self.gen_match_arm(nd, &arm, &scrut,
                                        &payload, &slot,
                                        &l_join, &l_next,
-                                       i == 0, &mut rty,
-                                       &mut rsname, &mut relem,
-                                       &mut rlen, &mut any_fall);
+                                       &mut rty, &mut rsname,
+                                       &mut relem, &mut rlen,
+                                       &mut radopty, &mut rset,
+                                       &mut any_fall);
                     self.emit_label(&l_cnext);
                     self.emit(&format!("!{}", cmp));
                     self.emit(&format!("jmp {}", l_next));
@@ -720,6 +724,7 @@ use std::collections::HashMap;
                 let mut o = val(String::new(), rty);
                 o.sname = rsname;
                 o.owned = false;
+                o.adopt = radopty;
                 return o;
             }
             self.emit_label(&l_join);
@@ -727,13 +732,15 @@ use std::collections::HashMap;
             self.forget_exit(&slot);
             self.forget_exit(&tag.reg);
             if is_agg(rty) {
-                let o = self.copy_agg_out(&slot, rty, &rsname,
-                                          relem, rlen);
+                let mut o = self.copy_agg_out(&slot, rty,
+                                          &rsname, relem, rlen);
+                o.adopt = radopty;
                 self.emit(&format!("!{}", slot));
                 return o;
             }
-            let o = self.load_val(&slot, 0, rty, &rsname,
-                                  relem, rlen);
+            let mut o = self.load_val(&slot, 0, rty,
+                                      &rsname, relem, rlen);
+            o.adopt = radopty;
             self.emit(&format!("!{}", slot));
             o
         }
@@ -741,9 +748,10 @@ use std::collections::HashMap;
                              scrut: &Val,
                              payload: &Vec<String>,
                              slot: &str, l_join: &str,
-                             l_next: &str, first: bool,
+                             l_next: &str,
                              rty: &mut i64, rsname: &mut String,
                              relem: &mut i64, rlen: &mut i64,
+                             radopty: &mut i64, rset: &mut bool,
                              any_fall: &mut bool) {
             let tmark = self.live_temps.len();
             let mark = self.vars.len();
@@ -804,15 +812,36 @@ use std::collections::HashMap;
             let v = self.gen_block_value(arm.a);
             self.vars.truncate(mark);
             let term = self.terminated;
-            if first {
-                *rty = v.ty;
-                *rsname = v.sname.clone();
-                *relem = v.elem;
-                *rlen = v.len;
+            if !term {
+                if !*rset {
+                    // first fallthrough arm sets the join
+                    // type (a terminating first arm no
+                    // longer poisons it); placeholder
+                    // arms zero the slot for a wider
+                    // concrete arm joining later
+                    *rty = v.ty;
+                    *rsname = v.sname.clone();
+                    *relem = v.elem;
+                    *rlen = v.len;
+                    *radopty = v.adopt;
+                    *rset = true;
+                    if v.adopt != 0 {
+                        self.zero_join_slot(slot);
+                    }
+                } else {
+                    let mut cur = val(String::new(), *rty);
+                    cur.sname = rsname.clone();
+                    cur.elem = *relem; cur.len = *rlen;
+                    cur.adopt = *radopty;
+                    let u = unify_branch(&cur, &v);
+                    *rty = u.0; *rsname = u.1;
+                    *relem = u.2; *rlen = u.3;
+                    *radopty = u.4;
+                }
             }
             if !term {
                 *any_fall = true;
-                self.store_val(nd, slot, 0, v, *rty,
+                self.store_branch_val(nd, slot, v, *rty,
                                &rsname.clone(), *relem, *rlen);
                 self.release_temps_from(tmark);
                 self.emit(&format!("jmp {}", l_join));

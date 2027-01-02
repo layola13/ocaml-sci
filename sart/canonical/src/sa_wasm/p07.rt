@@ -191,7 +191,8 @@ use std::collections::HashMap;
     }
     pub fn builtin_body(kind: i64, base: i64,
         table_size: i64, ty_i32: i64,
-        ty_void: i64, ty_i64: i64) -> Vec<u8> {
+        ty_void: i64, ty_i64: i64,
+        threaded: bool) -> Vec<u8> {
         if kind == 12 { return bb_pthread_spawn(base, table_size, ty_i32, ty_void, ty_i64); }
         if kind == 13 { return bb_sa_pthread_join(base, table_size, ty_i32, ty_void, ty_i64); }
         if kind == 14 { return bb_pthread_drop(base, table_size, ty_i32, ty_void, ty_i64); }
@@ -257,8 +258,8 @@ use std::collections::HashMap;
         if kind == 74 { return bb_sa_std_multipart_builder_content_type(base, table_size, ty_i32, ty_void, ty_i64); }
         if kind == 75 { return bb_sa_std_multipart_builder_finish(base, table_size, ty_i32, ty_void, ty_i64); }
         if kind == 76 { return bb_sa_std_multipart_builder_free(base, table_size, ty_i32, ty_void, ty_i64); }
-        if kind == 77 { return bi_resolve_entry(base, table_size, ty_i32, ty_void, ty_i64); }
-        if kind == 78 { return bi_validate(base, table_size, ty_i32, ty_void, ty_i64); }
+        if kind == 77 { return bi_resolve_entry(base, table_size, ty_i32, ty_void, ty_i64, threaded); }
+        if kind == 78 { return bi_validate(base, table_size, ty_i32, ty_void, ty_i64, threaded); }
         if kind == 79 { return bi_alloc_struct(base, table_size, ty_i32, ty_void, ty_i64); }
         if kind == 80 { return bi_copy(base, table_size, ty_i32, ty_void, ty_i64); }
         if kind == 81 { return bi_buffer_new(base, table_size, ty_i32, ty_void, ty_i64); }

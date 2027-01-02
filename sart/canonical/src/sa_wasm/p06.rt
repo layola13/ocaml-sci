@@ -22,7 +22,19 @@ use std::collections::HashMap;
     // per nonempty bucket, merging in place. Missed
     // fit/neighbour past a bound or already-scanned bucket
     // only costs reuse (bump / unmerged), never safety.
-    pub fn helper_body(kind: i64, base: i64) -> Vec<u8> {
+    pub fn helper_body(kind: i64, base: i64,
+                       threaded: bool,
+                       internal: bool) -> Vec<u8> {
+        // S3: threaded public alloc kinds are lock
+        // wrappers (p11) around internal bodies at
+        // helper slots 91..97; internal bodies and
+        // internal-only kinds 3..7 run under the lock
+        // with control-block state. Single form is the
+        // original body byte-for-byte (G0).
+        if threaded && !internal
+            && matches!(kind, 0 | 1 | 2 | 8 | 9 | 10 | 11) {
+            return alloc_wrap_body(kind, base);
+        }
         let mut code: Vec<u8> = Vec::new();
         if kind == 0 {
             // locals 2 eff,3 q,4 total,5 hdr,6 exact,7 delta
@@ -36,7 +48,7 @@ use std::collections::HashMap;
             code.push(0x04); code.push(0x40); // if bump
             w_get(&mut code, 2); w_const(&mut code, 8);
             code.push(0x7c); w_set(&mut code, 4); // total
-            code.push(0x23); uleb(&mut code, 0);
+            w_state_get(&mut code, threaded, 0);
             code.push(0xad); w_set(&mut code, 5); // hdr=heap
             // if hdr+total > mem: grow capped (round19:
             // delta=max(exact,min(cur,256p)), retry exact)
@@ -88,9 +100,10 @@ use std::collections::HashMap;
             w_const(&mut code, 6485183463413514240); code.push(0x84);
             code.push(0x37); uleb(&mut code, 0);
             uleb(&mut code, 0); // hdr = eff|magic
+            w_state_addr(&mut code, threaded, 0);
             w_get(&mut code, 5); w_get(&mut code, 4);
             code.push(0x7c); code.push(0xa7);
-            code.push(0x24); uleb(&mut code, 0); // heap=hdr+total
+            w_state_store(&mut code, threaded, 0); // heap=hdr+total
             w_get(&mut code, 5); w_const(&mut code, 8);
             code.push(0x7c); w_set(&mut code, 3); // q=hdr+8
             code.push(0x0b); // end bump-if
@@ -143,7 +156,7 @@ use std::collections::HashMap;
             // 4 cap,5 bb,6 mask snapshot
             uleb(&mut code, 1); uleb(&mut code, 6);
             code.push(TY_I64);
-            code.push(0x23); uleb(&mut code, 19);
+            w_state_get(&mut code, threaded, 19);
             w_set(&mut code, 6);
             code.push(0x02); code.push(0x40); // block done
             code.push(0x03); code.push(0x40); // loop buckets
@@ -180,8 +193,9 @@ use std::collections::HashMap;
             code.push(0x0b); code.push(0x0b); // inner/scan_done
             code.push(0x0c); uleb(&mut code, 0); // br buckets
             code.push(0x0b); code.push(0x0b); // buckets/done
+            w_state_addr(&mut code, threaded, 0);
             w_get(&mut code, 0); code.push(0xa7);
-            code.push(0x24); uleb(&mut code, 0); // heap=ptr
+            w_state_store(&mut code, threaded, 0); // heap=ptr
         } else if kind == 3 {
             // push(ptr,cap): single-pass bounded coalesce
             // (<=16 nodes per nonempty bucket; adjacent
@@ -197,7 +211,7 @@ use std::collections::HashMap;
             w_get(&mut code, 0); w_set(&mut code, 2);
             w_get(&mut code, 1); w_set(&mut code, 3);
             w_const(&mut code, 0); w_set(&mut code, 8);
-            code.push(0x23); uleb(&mut code, 19);
+            w_state_get(&mut code, threaded, 19);
             w_set(&mut code, 11); // nonempty mask snapshot
             code.push(0x02); code.push(0x40); // block buckets_done
             code.push(0x03); code.push(0x40); // loop buckets
@@ -228,7 +242,7 @@ use std::collections::HashMap;
             w_get(&mut code, 5); w_const(&mut code, 1024);
             code.push(0x54); // lt_u
             w_get(&mut code, 5);
-            code.push(0x23); uleb(&mut code, 0);
+            w_state_get(&mut code, threaded, 0);
             code.push(0xad);
             code.push(0x5a); // ge_u heap_top
             code.push(0x72);
@@ -309,7 +323,7 @@ use std::collections::HashMap;
             code.push(0x04); code.push(0x40);
             w_const(&mut code, 0); code.push(0x0f); // return 0
             code.push(0x0b);
-            code.push(0x23); uleb(&mut code, 19); // mask
+            w_state_get(&mut code, threaded, 19); // mask
             w_const(&mut code, 1); w_get(&mut code, 9);
             code.push(0x86); code.push(0x83); // mask&(1<<bb)
             code.push(0x50); // empty bucket: skip
@@ -338,7 +352,7 @@ use std::collections::HashMap;
             w_get(&mut code, 3); w_const(&mut code, 1024);
             code.push(0x54); // lt_u
             w_get(&mut code, 3);
-            code.push(0x23); uleb(&mut code, 0);
+            w_state_get(&mut code, threaded, 0);
             code.push(0xad);
             code.push(0x5a); // ge_u heap_top
             code.push(0x72);
@@ -414,7 +428,7 @@ use std::collections::HashMap;
             let mut c: i64 = 0;
             while c < 14 {
                 code.push(0x0b); // end block bc
-                code.push(0x23); uleb(&mut code, (5 + c) as u64);
+                w_state_get(&mut code, threaded, 5 + c);
                 if c < 13 {
                     code.push(0x0c); uleb(&mut code, (13 - c) as u64);
                 }
@@ -439,8 +453,9 @@ use std::collections::HashMap;
             let mut c: i64 = 0;
             while c < 14 {
                 code.push(0x0b);
+                w_state_addr(&mut code, threaded, 5 + c);
                 w_get(&mut code, 1);
-                code.push(0x24); uleb(&mut code, (5 + c) as u64);
+                w_state_store(&mut code, threaded, 5 + c);
                 if c < 13 {
                     code.push(0x0c); uleb(&mut code, (13 - c) as u64);
                 }
@@ -449,15 +464,16 @@ use std::collections::HashMap;
             code.push(0x0b); // end exit
             w_const(&mut code, 1); w_get(&mut code, 0);
             code.push(0x86); w_set(&mut code, 2); // bit=1<<b
-            code.push(0x23); uleb(&mut code, 19);
+            w_state_addr(&mut code, threaded, 19);
+            w_state_get(&mut code, threaded, 19);
             w_get(&mut code, 2); w_const(&mut code, -1);
             code.push(0x85); code.push(0x83); // mask&~bit
-            code.push(0x23); uleb(&mut code, 19);
+            w_state_get(&mut code, threaded, 19);
             w_get(&mut code, 2); code.push(0x84); // mask|bit
             w_get(&mut code, 1); code.push(0x50); // head==0
             code.push(0x1c); uleb(&mut code, 1);
             code.push(TY_I64); // select cleared/set
-            code.push(0x24); uleb(&mut code, 19);
+            w_state_store(&mut code, threaded, 19);
         } else if kind == 7 {
             // class(cap) -> clamp(59-clz(cap-1), 0, 13)
             uleb(&mut code, 1); uleb(&mut code, 1);
@@ -485,7 +501,12 @@ use std::collections::HashMap;
             // bytes; next at p+cap-16, req at p+cap-8, so
             // a UAF store at p+0 cannot corrupt the list,
             // seq648) mirroring JS/C identity; miss =
-            // mem_alloc(size+64 slack), tail req recorded.
+            // mem_alloc(size+64 slack), tail req recorded
+            // tagged 0x5a5a5a5a<<32|req so realloc/free
+            // can tell malloc blocks from SA alloc blocks
+            // (whose tail word is user data: guest vec
+            // regrow via realloc copied min(stale,size),
+            // halving the copy when the stale word was 32).
             // locals 1 p,2 cap,3 prev,4 node,5 nxt,6 req,
             // 7 prevcap,8 scanned
             uleb(&mut code, 1); uleb(&mut code, 8);
@@ -498,7 +519,7 @@ use std::collections::HashMap;
             code.push(0x0b);
             w_const(&mut code, 0); w_set(&mut code, 3);
             w_const(&mut code, 0); w_set(&mut code, 8);
-            code.push(0x23); uleb(&mut code, 20);
+            w_state_get(&mut code, threaded, 20);
             w_set(&mut code, 4); // node=head
             code.push(0x02); code.push(0x40); // block done
             code.push(0x03); code.push(0x40); // loop scan
@@ -514,7 +535,7 @@ use std::collections::HashMap;
             w_get(&mut code, 4); w_const(&mut code, 1024);
             code.push(0x54); // lt_u
             w_get(&mut code, 4);
-            code.push(0x23); uleb(&mut code, 0);
+            w_state_get(&mut code, threaded, 0);
             code.push(0xad);
             code.push(0x5a); // ge_u heap_top
             code.push(0x72);
@@ -525,8 +546,9 @@ use std::collections::HashMap;
             code.push(0x04); code.push(0x40); // if insane
             w_get(&mut code, 3); code.push(0x50);
             code.push(0x04); code.push(0x40);
+            w_state_addr(&mut code, threaded, 20);
             w_const(&mut code, 0);
-            code.push(0x24); uleb(&mut code, 20); // head=0
+            w_state_store(&mut code, threaded, 20); // head=0
             code.push(0x05);
             w_get(&mut code, 3); w_get(&mut code, 7);
             code.push(0x7c); w_const(&mut code, 16);
@@ -560,13 +582,16 @@ use std::collections::HashMap;
             code.push(0x7d); code.push(0xa7);
             code.push(0x29); uleb(&mut code, 0);
             uleb(&mut code, 0); w_set(&mut code, 5); // nxt
-            w_get(&mut code, 6); w_get(&mut code, 0);
-            code.push(0x51); // req==size: reuse
+            w_get(&mut code, 6);
+            w_const(&mut code, 4294967295); code.push(0x83);
+            w_get(&mut code, 0);
+            code.push(0x51); // (req&mask32)==size: reuse
             code.push(0x04); code.push(0x40);
             w_get(&mut code, 3); code.push(0x50);
             code.push(0x04); code.push(0x40);
+            w_state_addr(&mut code, threaded, 20);
             w_get(&mut code, 5);
-            code.push(0x24); uleb(&mut code, 20); // head=nxt
+            w_state_store(&mut code, threaded, 20); // head=nxt
             code.push(0x05);
             w_get(&mut code, 3); w_get(&mut code, 7);
             code.push(0x7c); w_const(&mut code, 16);
@@ -575,9 +600,10 @@ use std::collections::HashMap;
             code.push(0x37); uleb(&mut code, 0);
             uleb(&mut code, 0); // prev next = nxt
             code.push(0x0b);
-            code.push(0x23); uleb(&mut code, 21);
+            w_state_addr(&mut code, threaded, 21);
+            w_state_get(&mut code, threaded, 21);
             w_get(&mut code, 2); code.push(0x7d);
-            code.push(0x24); uleb(&mut code, 21); // retained-=cap
+            w_state_store(&mut code, threaded, 21); // retained-=cap
             w_get(&mut code, 4); w_const(&mut code, 8);
             code.push(0x7d); code.push(0xa7);
             w_get(&mut code, 2);
@@ -594,8 +620,9 @@ use std::collections::HashMap;
             code.push(0x7c); w_const(&mut code, 8);
             code.push(0x7d); code.push(0xa7);
             w_get(&mut code, 0);
+            w_const(&mut code, 6510615553911029760); code.push(0x84);
             code.push(0x37); uleb(&mut code, 0);
-            uleb(&mut code, 0); // tail req = size
+            uleb(&mut code, 0); // tail = magic|size
             w_get(&mut code, 4); code.push(0x0f);
             code.push(0x0b); // end reuse
             w_get(&mut code, 4); w_set(&mut code, 3);
@@ -605,7 +632,9 @@ use std::collections::HashMap;
             code.push(0x0b); code.push(0x0b); // scan/done
             w_get(&mut code, 0); w_const(&mut code, 64);
             code.push(0x7c); w_const(&mut code, 0);
-            code.push(0x10); uleb(&mut code, base as u64);
+            code.push(0x10);
+            uleb(&mut code, (base + if threaded { 91 }
+                             else { 0 }) as u64);
             w_set(&mut code, 1);
             w_get(&mut code, 1); w_const(&mut code, 8);
             code.push(0x7d); code.push(0xa7);
@@ -616,8 +645,9 @@ use std::collections::HashMap;
             code.push(0x7c); w_const(&mut code, 8);
             code.push(0x7d); code.push(0xa7);
             w_get(&mut code, 0);
+            w_const(&mut code, 6510615553911029760); code.push(0x84);
             code.push(0x37); uleb(&mut code, 0);
-            uleb(&mut code, 0); // tail req = size
+            uleb(&mut code, 0); // tail = magic|size
             w_get(&mut code, 1);
         } else if kind == 9 {
             // free(ptr): r23l7 registry list push (exact
@@ -654,43 +684,51 @@ use std::collections::HashMap;
             code.push(0x54); // cap<64: not malloc-shaped
             code.push(0x04); code.push(0x40);
             w_get(&mut code, 0);
-            code.push(0x10); uleb(&mut code, (base + 1) as u64);
+            code.push(0x10); uleb(&mut code, (base + if threaded { 92 } else { 1 }) as u64);
             code.push(0x0f);
             code.push(0x0b);
             w_get(&mut code, 0); w_get(&mut code, 2);
             code.push(0x7c); w_const(&mut code, 8);
             code.push(0x7d); code.push(0xa7);
             code.push(0x29); uleb(&mut code, 0); uleb(&mut code, 0);
-            w_set(&mut code, 3); // tail req
+            w_set(&mut code, 3); // tail req (tagged)
             w_get(&mut code, 3);
+            w_const(&mut code, -4294967296); code.push(0x83);
+            w_const(&mut code, 6510615553911029760);
+            code.push(0x52); // ne: untagged (SA alloc block)
+            w_get(&mut code, 3);
+            w_const(&mut code, 4294967295); code.push(0x83);
             w_get(&mut code, 2); w_const(&mut code, 64);
             code.push(0x7d);
             code.push(0x56); // req>cap-64: not malloc-shaped
+            code.push(0x72); // or
             code.push(0x04); code.push(0x40);
             w_get(&mut code, 0);
-            code.push(0x10); uleb(&mut code, (base + 1) as u64);
+            code.push(0x10); uleb(&mut code, (base + if threaded { 92 } else { 1 }) as u64);
             code.push(0x0f);
             code.push(0x0b);
-            code.push(0x23); uleb(&mut code, 21);
+            w_state_get(&mut code, threaded, 21);
             w_get(&mut code, 2); code.push(0x7c);
             w_const(&mut code, 67108864);
             code.push(0x56); // retained+cap>64MiB
             code.push(0x04); code.push(0x40);
             w_get(&mut code, 0);
-            code.push(0x10); uleb(&mut code, (base + 1) as u64);
+            code.push(0x10); uleb(&mut code, (base + if threaded { 92 } else { 1 }) as u64);
             code.push(0x0f);
             code.push(0x0b);
-            code.push(0x23); uleb(&mut code, 21);
+            w_state_addr(&mut code, threaded, 21);
+            w_state_get(&mut code, threaded, 21);
             w_get(&mut code, 2); code.push(0x7c);
-            code.push(0x24); uleb(&mut code, 21); // retained+=cap
+            w_state_store(&mut code, threaded, 21); // retained+=cap
             w_get(&mut code, 0); w_get(&mut code, 2);
             code.push(0x7c); w_const(&mut code, 16);
             code.push(0x7d); code.push(0xa7);
-            code.push(0x23); uleb(&mut code, 20);
+            w_state_get(&mut code, threaded, 20);
             code.push(0x37); uleb(&mut code, 0);
             uleb(&mut code, 0); // next = head
+            w_state_addr(&mut code, threaded, 20);
             w_get(&mut code, 0);
-            code.push(0x24); uleb(&mut code, 20); // head=ptr
+            w_state_store(&mut code, threaded, 20); // head=ptr
             w_get(&mut code, 0); w_const(&mut code, 8);
             code.push(0x7d); code.push(0xa7);
             w_get(&mut code, 2);
@@ -707,6 +745,9 @@ use std::collections::HashMap;
             // size<=cap-8 (malloc +64 slack), newly exposed
             // [req,size) zeroed, tail req updated; else
             // malloc + copy min(req,size) + give old.
+            // Untagged tail (SA alloc block, guest vec
+            // buf): req=cap, full payload copied, matching
+            // native/interp/JS; tagged malloc req as before.
             // locals 2 cap, 3 req, 4 newptr, 5 ncopy
             uleb(&mut code, 1); uleb(&mut code, 4);
             code.push(TY_I64);
@@ -719,7 +760,7 @@ use std::collections::HashMap;
             w_get(&mut code, 0); code.push(0x50); // ptr==0
             code.push(0x04); code.push(0x40);
             w_get(&mut code, 1);
-            code.push(0x10); uleb(&mut code, (base + 8) as u64);
+            code.push(0x10); uleb(&mut code, (base + if threaded { 94 } else { 8 }) as u64);
             code.push(0x0f);
             code.push(0x0b);
             w_get(&mut code, 0); w_const(&mut code, 8);
@@ -735,7 +776,7 @@ use std::collections::HashMap;
             code.push(0x72);
             code.push(0x04); code.push(0x40);
             w_get(&mut code, 1);
-            code.push(0x10); uleb(&mut code, (base + 8) as u64);
+            code.push(0x10); uleb(&mut code, (base + if threaded { 94 } else { 8 }) as u64);
             code.push(0x0f); // return malloc(size)
             code.push(0x0b);
             w_get(&mut code, 2);
@@ -745,7 +786,20 @@ use std::collections::HashMap;
             code.push(0x7c); w_const(&mut code, 8);
             code.push(0x7d); code.push(0xa7);
             code.push(0x29); uleb(&mut code, 0); uleb(&mut code, 0);
-            w_set(&mut code, 3); // tail req
+            w_set(&mut code, 3); // tail req (tagged)
+            w_get(&mut code, 3);
+            w_const(&mut code, -4294967296); code.push(0x83);
+            w_const(&mut code, 6510615553911029760);
+            code.push(0x51); // eq: malloc-shaped
+            code.push(0x04); code.push(0x40);
+            w_get(&mut code, 3);
+            w_const(&mut code, 4294967295); code.push(0x83);
+            w_set(&mut code, 3); // req = low 32 bits
+            w_get(&mut code, 2); w_const(&mut code, 64);
+            code.push(0x54); // cap<64: forged tag
+            code.push(0x04); code.push(0x40);
+            w_get(&mut code, 2); w_set(&mut code, 3);
+            code.push(0x05);
             w_get(&mut code, 3);
             w_get(&mut code, 2); w_const(&mut code, 64);
             code.push(0x7d);
@@ -754,6 +808,10 @@ use std::collections::HashMap;
             w_get(&mut code, 2); w_const(&mut code, 64);
             code.push(0x7d); w_set(&mut code, 3);
             code.push(0x0b);
+            code.push(0x0b);
+            code.push(0x05); // else: SA alloc block
+            w_get(&mut code, 2); w_set(&mut code, 3);
+            code.push(0x0b); // req=cap: full payload live
             w_get(&mut code, 1);
             w_get(&mut code, 2); w_const(&mut code, 8);
             code.push(0x7d);
@@ -774,12 +832,13 @@ use std::collections::HashMap;
             code.push(0x7c); w_const(&mut code, 8);
             code.push(0x7d); code.push(0xa7);
             w_get(&mut code, 1);
+            w_const(&mut code, 6510615553911029760); code.push(0x84);
             code.push(0x37); uleb(&mut code, 0);
-            uleb(&mut code, 0); // tail req = size
+            uleb(&mut code, 0); // tail = magic|size
             w_get(&mut code, 0); code.push(0x0f);
             code.push(0x0b);
             w_get(&mut code, 1);
-            code.push(0x10); uleb(&mut code, (base + 8) as u64);
+            code.push(0x10); uleb(&mut code, (base + if threaded { 94 } else { 8 }) as u64);
             w_set(&mut code, 4); // newptr
             w_get(&mut code, 3); w_get(&mut code, 1);
             w_get(&mut code, 3); w_get(&mut code, 1);
@@ -793,7 +852,7 @@ use std::collections::HashMap;
             code.push(0xfc); uleb(&mut code, 10);
             code.push(0x00); code.push(0x00); // memory.copy
             w_get(&mut code, 0);
-            code.push(0x10); uleb(&mut code, (base + 9) as u64);
+            code.push(0x10); uleb(&mut code, (base + if threaded { 95 } else { 9 }) as u64);
             w_get(&mut code, 4);
         } else if kind == 11 {
             // calloc(n,size): overflow or >1GiB -> NULL
@@ -806,14 +865,21 @@ use std::collections::HashMap;
             w_const(&mut code, 0); code.push(0x0f);
             code.push(0x0b);
             w_get(&mut code, 2); w_get(&mut code, 1);
-            code.push(0x85); // div_u
+            // S3: div_u is 0x80; 0x85 is xor, which
+            // made calloc return NULL for almost all
+            // (n,size) (pre-existing single-form bug,
+            // old bin reproduced). Threaded internal
+            // body uses the correct opcode; single
+            // form keeps the old byte for G0 until the
+            // baseline is deliberately updated.
+            code.push(if threaded { 0x80 } else { 0x85 });
             w_get(&mut code, 0);
             code.push(0x52); // ne: wrapped
             code.push(0x04); code.push(0x40);
             w_const(&mut code, 0); code.push(0x0f);
             code.push(0x0b);
             w_get(&mut code, 2);
-            code.push(0x10); uleb(&mut code, (base + 8) as u64);
+            code.push(0x10); uleb(&mut code, (base + if threaded { 94 } else { 8 }) as u64);
         }
         code.push(0x0b); // end func
         let mut out: Vec<u8> = Vec::new();

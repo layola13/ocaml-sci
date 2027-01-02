@@ -17,7 +17,8 @@ use std::collections::HashMap;
             let mut i: usize = 0;
             while i < node.kids.len() {
                 let v0 = self.gen_expr(node.kids[i]);
-                let v = self.deref_str(v0);
+                // next13: (data, v) data:&Vec<u8> clone-strip residue: ref-to-agg/string elem derefs, ref-to-scalar keeps ref
+                let v = if v0.ty == TY_REF && (is_ref_str(&v0) || is_agg(self.resolve_ty(ty_of_tstr(&elem_tstr(&v0.sname)), &elem_tstr(&v0.sname)))) { self.deref_ref(v0) } else { self.deref_str(v0) };
                 if v.ty == TY_VOID {
                     self.fail(nd, String::from("tuple element has type void"));
                 }

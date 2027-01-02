@@ -29,6 +29,350 @@ use std::collections::HashMap;
         w_set(c, eff);
     }
 
+
+    // ---- S3 (2027-01-02): alloc lock + control block.
+    // Threaded form moves authoritative alloc state out
+    // of per-instance globals into shared control block
+    // (layout in p11 header): heap_top i32 @0x08,
+    // bucket_head[14] i64 @0x20, bucket_mask @0x90,
+    // malloc_head @0x98, malloc_retained @0xa0. State
+    // accessors emit the exact single-form global
+    // get/set bytes when threaded=false (G0), and
+    // atomic load/store on the control block when
+    // threaded. Sets need the address pushed before
+    // the value (w_state_addr, a no-op single-form).
+    // Lock word i32 @0x00: cmpxchg 0->1 acquire with
+    // memory.atomic.wait32 on contention, atomic store
+    // 0 + notify release. Non-reentrant: public alloc
+    // kinds lock in their wrapper (p11) and call the
+    // internal bodies; alloc-internal calls retarget
+    // to those internal bodies, never re-lock. Holding
+    // the lock across extern calls is forbidden
+    // (DESIGN 2.7); alloc helpers call no externs.
+    // Note: wait32 on a browser main thread traps, so
+    // contended lock acquisition must happen on
+    // workers (spawn is S5; S3 probe is worker-side).
+    pub fn w_lock(c: &mut Vec<u8>) {
+        c.push(0x02); c.push(0x40); // block done
+        c.push(0x03); c.push(0x40); // loop retry
+        c.push(0x41); sleb(c, 0); // addr
+        c.push(0x41); sleb(c, 0); // expected
+        c.push(0x41); sleb(c, 1); // replacement
+        c.push(0xfe); uleb(c, 0x48); // cmpxchg
+        uleb(c, 2); uleb(c, 0);
+        c.push(0x45); // eqz: acquired
+        c.push(0x0d); uleb(c, 1); // br_if done
+        c.push(0x41); sleb(c, 0);
+        c.push(0x41); sleb(c, 1); // wait while ==1
+        c.push(0x42); sleb(c, -1); // no timeout
+        c.push(0xfe); uleb(c, 0x01); // wait32
+        uleb(c, 2); uleb(c, 0);
+        c.push(0x1a); // drop result
+        c.push(0x0c); uleb(c, 0); // br retry
+        c.push(0x0b); c.push(0x0b);
+        // grow-0 refresh: make other threads' grows
+        // visible before touching heap (DESIGN 2.4)
+        c.push(0x41); sleb(c, 0);
+        c.push(0x40); c.push(0x00); // memory.grow 0
+        c.push(0x1a);
+    }
+    pub fn w_unlock(c: &mut Vec<u8>) {
+        c.push(0x41); sleb(c, 0);
+        c.push(0x41); sleb(c, 0);
+        c.push(0xfe); uleb(c, 0x17); // atomic store
+        uleb(c, 2); uleb(c, 0);
+        c.push(0x41); sleb(c, 0);
+        c.push(0x41); sleb(c, 1); // wake one
+        c.push(0xfe); uleb(c, 0x00); // notify
+        uleb(c, 2); uleb(c, 0);
+        c.push(0x1a);
+    }
+    pub fn w_state_off(g: i64) -> i64 {
+        if g == 0 { 8 }
+        else if g >= 5 && g <= 18 { 32 + 8 * (g - 5) }
+        else if g == 19 { 144 }
+        else if g == 20 { 152 }
+        else { 160 }
+    }
+    pub fn w_state_addr(c: &mut Vec<u8>, threaded: bool,
+                        g: i64) {
+        if threaded {
+            c.push(0x41); sleb(c, w_state_off(g));
+        }
+    }
+    pub fn w_state_get(c: &mut Vec<u8>, threaded: bool,
+                       g: i64) {
+        if !threaded {
+            c.push(0x23); uleb(c, g as u64);
+            return;
+        }
+        w_state_addr(c, true, g);
+        c.push(0xfe);
+        uleb(c, if g == 0 { 0x10 } else { 0x11 });
+        uleb(c, if g == 0 { 2 } else { 3 });
+        uleb(c, 0);
+    }
+    pub fn w_state_store(c: &mut Vec<u8>,
+                         threaded: bool, g: i64) {
+        if !threaded {
+            c.push(0x24); uleb(c, g as u64);
+            return;
+        }
+        c.push(0xfe);
+        uleb(c, if g == 0 { 0x17 } else { 0x18 });
+        uleb(c, if g == 0 { 2 } else { 3 });
+        uleb(c, 0);
+    }
+    // heap_top as i64 (single: global0 extend, exact
+    // old bytes; threaded: control-block atomic load)
+    pub fn w_heap_top_i64(c: &mut Vec<u8>,
+                          threaded: bool) {
+        w_state_get(c, threaded, 0);
+        c.push(0xad); // i64.extend_i32_u
+    }
+
+
+    // ---- S4 (2027-01-02): atomic true instructions,
+    // threaded form only (DESIGN 2.8). Single form keeps
+    // plain lowering (p02) byte-for-byte, G0-proven.
+    // i64 atomic forms for every width; memarg align is
+    // the natural alignment, so an unaligned atomic
+    // address traps in threaded form (wasm spec; SA
+    // atomic pointers are expected naturally aligned,
+    // probe T3 records the trap). Signed narrow results
+    // sign-extend with i64.extend8/16/32_s (0xc2/c3/c4);
+    // note normalize_atomic's I32 arm pushes 0xc2
+    // (extend8_s) in the single plain path -- left
+    // untouched for oracle parity, not reused here.
+    // Float load/store ride reinterpret bits; float and
+    // v128 rmw/cmpxchg have no wasm atomic instruction
+    // and keep the plain lowering in both forms.
+    // min/max/umin/umax have no instruction either:
+    // cmpxchg loop on the normalized old value.
+    pub fn w_atomic_align(t: PrimType) -> u64 {
+        match t {
+            PrimType::I1 | PrimType::I8
+            | PrimType::U8 => 0,
+            PrimType::I16 | PrimType::U16 => 1,
+            PrimType::I32 | PrimType::U32
+            | PrimType::F32 => 2,
+            _ => 3,
+        }
+    }
+    pub fn w_atomic_load_op(t: PrimType) -> u64 {
+        match t {
+            PrimType::I1 | PrimType::I8
+            | PrimType::U8 => 0x14,
+            PrimType::I16 | PrimType::U16 => 0x15,
+            PrimType::I32 | PrimType::U32
+            | PrimType::F32 => 0x16,
+            _ => 0x11,
+        }
+    }
+    pub fn w_atomic_store_op(t: PrimType) -> u64 {
+        match t {
+            PrimType::I1 | PrimType::I8
+            | PrimType::U8 => 0x1b,
+            PrimType::I16 | PrimType::U16 => 0x1c,
+            PrimType::I32 | PrimType::U32
+            | PrimType::F32 => 0x1d,
+            _ => 0x18,
+        }
+    }
+    // index inside an rmw/cmpxchg opcode group for the
+    // i64 form of this width (group layout: i32, i64,
+    // i32_8u, i32_16u, i64_8u, i64_16u, i64_32u)
+    pub fn w_atomic_idx(t: PrimType) -> u64 {
+        match t {
+            PrimType::I1 | PrimType::I8
+            | PrimType::U8 => 4,
+            PrimType::I16 | PrimType::U16 => 5,
+            PrimType::I32 | PrimType::U32 => 6,
+            _ => 1,
+        }
+    }
+    pub fn w_atomic_norm(out: &mut Vec<u8>, t: PrimType) {
+        match t {
+            PrimType::I1 => {
+                out.push(0x42); sleb(out, 1);
+                out.push(0x83);
+            }
+            PrimType::I8 => { out.push(0xc2); }
+            PrimType::I16 => { out.push(0xc3); }
+            PrimType::I32 => { out.push(0xc4); }
+            _ => {}
+        }
+    }
+    pub fn w_atomic_memarg(out: &mut Vec<u8>,
+                           t: PrimType, offset: i64) {
+        uleb(out, w_atomic_align(t));
+        uleb(out, offset as u64);
+    }
+    pub fn emit_atomic_load(ctx: &Ctx, f: &mut Fctx,
+                            out: &mut Vec<u8>, dst: &str,
+                            base: &str, offset: i64,
+                            t: PrimType) {
+        addr_of(ctx, f, out, base);
+        out.push(0xfe);
+        uleb(out, w_atomic_load_op(t));
+        w_atomic_memarg(out, t, offset);
+        match t {
+            PrimType::F64 => {
+                out.push(0xbf); // f64.reinterpret_i64
+                set_dst(f, out, dst, TY_F64);
+            }
+            PrimType::F32 => {
+                out.push(0xa7); // i32.wrap_i64
+                out.push(0xbe); // f32.reinterpret_i32
+                out.push(0xbb); // f64.promote_f32
+                set_dst(f, out, dst, TY_F64);
+            }
+            _ => {
+                w_atomic_norm(out, t);
+                set_dst(f, out, dst, TY_I64);
+            }
+        }
+    }
+    pub fn emit_atomic_store(ctx: &Ctx, f: &mut Fctx,
+                             out: &mut Vec<u8>,
+                             base: &str, offset: i64,
+                             value: &Value,
+                             t: PrimType) {
+        addr_of(ctx, f, out, base);
+        match t {
+            PrimType::F64 => {
+                emit_value(ctx, f, out, value, TY_F64);
+                out.push(0xbd); // i64.reinterpret_f64
+            }
+            PrimType::F32 => {
+                emit_value(ctx, f, out, value, TY_F64);
+                out.push(0xb6); // f32.demote_f64
+                out.push(0xbc); // i32.reinterpret_f32
+                out.push(0xad); // i64.extend_i32_u
+            }
+            _ => {
+                emit_value(ctx, f, out, value, TY_I64);
+            }
+        }
+        out.push(0xfe);
+        uleb(out, w_atomic_store_op(t));
+        w_atomic_memarg(out, t, offset);
+    }
+    pub fn emit_atomic_rmw(ctx: &Ctx, f: &mut Fctx,
+                           out: &mut Vec<u8>, dst: &str,
+                           base: &str, offset: i64,
+                           value: &Value,
+                           op: AtomicRmwOp, t: PrimType) {
+        let direct: i64 = match op {
+            AtomicRmwOp::Rmw_add => 0x1e,
+            AtomicRmwOp::Rmw_sub => 0x25,
+            AtomicRmwOp::Rmw_and => 0x2c,
+            AtomicRmwOp::Rmw_or => 0x33,
+            AtomicRmwOp::Rmw_xor => 0x3a,
+            AtomicRmwOp::Rmw_xchg => 0x41,
+            _ => -1,
+        };
+        if direct >= 0 {
+            addr_of(ctx, f, out, base);
+            emit_value(ctx, f, out, value, TY_I64);
+            out.push(0xfe);
+            uleb(out, direct as u64 + w_atomic_idx(t));
+            w_atomic_memarg(out, t, offset);
+            w_atomic_norm(out, t);
+            set_dst(f, out, dst, TY_I64);
+            return;
+        }
+        // min/max/umin/umax: cmpxchg loop. tmp = old
+        // (normalized), tmp2 = operand (normalized, the
+        // plain path's operand semantics), dst = cmpxchg
+        // result (normalized) until it equals old.
+        emit_value(ctx, f, out, value, TY_I64);
+        normalize_atomic(out, t);
+        // normalize_atomic I32 arm is extend8_s (see
+        // header note); redo I32 operand correctly:
+        // value was masked to 32 bits then extend8, so
+        // re-masking cannot recover bits 8..31. Emit the
+        // operand again for I32 with the right extend.
+        if t == PrimType::I32 {
+            out.push(0x1a); // drop wrong-norm operand
+            emit_value(ctx, f, out, value, TY_I64);
+            out.push(0xc4); // i64.extend32_s
+        }
+        out.push(0x21); uleb(out, f.tmp2 as u64);
+        out.push(0x02); out.push(0x40); // block done
+        out.push(0x03); out.push(0x40); // loop retry
+        addr_of(ctx, f, out, base);
+        out.push(0xfe);
+        uleb(out, w_atomic_load_op(t));
+        w_atomic_memarg(out, t, offset);
+        w_atomic_norm(out, t);
+        out.push(0x21); uleb(out, f.tmp as u64);
+        addr_of(ctx, f, out, base);
+        out.push(0x20); uleb(out, f.tmp as u64);
+        // new = select(old, operand, old cmp operand)
+        out.push(0x20); uleb(out, f.tmp as u64);
+        out.push(0x20); uleb(out, f.tmp2 as u64);
+        out.push(0x20); uleb(out, f.tmp as u64);
+        out.push(0x20); uleb(out, f.tmp2 as u64);
+        out.push(match op {
+            AtomicRmwOp::Rmw_min => 0x53,
+            AtomicRmwOp::Rmw_max => 0x55,
+            AtomicRmwOp::Rmw_umin => 0x54,
+            _ => 0x56,
+        });
+        out.push(0x1c); uleb(out, 1); out.push(TY_I64);
+        out.push(0xfe);
+        uleb(out, 0x48 + w_atomic_idx(t));
+        w_atomic_memarg(out, t, offset);
+        w_atomic_norm(out, t);
+        set_dst(f, out, dst, TY_I64);
+        let didx = add_local(f, dst, TY_I64);
+        out.push(0x20); uleb(out, didx as u64);
+        out.push(0x20); uleb(out, f.tmp as u64);
+        out.push(0x51); // eq: cmpxchg won
+        out.push(0x0d); uleb(out, 1); // br_if done
+        out.push(0x0c); uleb(out, 0); // br retry
+        out.push(0x0b); out.push(0x0b);
+        out.push(0x20); uleb(out, f.tmp as u64);
+        set_dst(f, out, dst, TY_I64);
+    }
+    pub fn emit_atomic_cmpxchg(ctx: &Ctx, f: &mut Fctx,
+                               out: &mut Vec<u8>,
+                               dst: &str,
+                               ok: &Option<String>,
+                               base: &str, offset: i64,
+                               expected: &Value,
+                               new_value: &Value,
+                               t: PrimType) {
+        emit_value(ctx, f, out, expected, TY_I64);
+        normalize_atomic(out, t);
+        if t == PrimType::I32 {
+            out.push(0x1a);
+            emit_value(ctx, f, out, expected, TY_I64);
+            out.push(0xc4);
+        }
+        out.push(0x21); uleb(out, f.tmp2 as u64);
+        addr_of(ctx, f, out, base);
+        out.push(0x20); uleb(out, f.tmp2 as u64);
+        emit_value(ctx, f, out, new_value, TY_I64);
+        out.push(0xfe);
+        uleb(out, 0x48 + w_atomic_idx(t));
+        w_atomic_memarg(out, t, offset);
+        w_atomic_norm(out, t);
+        set_dst(f, out, dst, TY_I64);
+        match ok {
+            Some(okname) => {
+                let didx = add_local(f, dst, TY_I64);
+                out.push(0x20); uleb(out, didx as u64);
+                out.push(0x20); uleb(out, f.tmp2 as u64);
+                out.push(0x51);
+                out.push(0xad);
+                set_dst(f, out, okname, TY_I64);
+            }
+            None => {}
+        }
+    }
+
     // Provenance roots for one function (oracle
     // alloc_roots_of): defs counted with params as defs,
     // roots = single-def heap Alloc, then the shared

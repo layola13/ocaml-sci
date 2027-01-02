@@ -61,6 +61,56 @@ use std::collections::HashMap;
         out
     }
 
+
+    // S3: threaded public alloc wrapper. Kinds
+    // 0,1,2,8,9,10,11 at their public helper slots
+    // lock, call the internal body at slot 91+index
+    // (same signature), unlock, return. Internal
+    // bodies hold all alloc logic with control-block
+    // state; alloc-internal calls between them
+    // retarget to internal slots so the non-reentrant
+    // lock is taken exactly once per public entry.
+    pub fn alloc_wrap_body(kind: i64, base: i64)
+        -> Vec<u8> {
+        let (nparams, has_result, slot) = match kind {
+            0 => (2, true, 91),
+            1 => (1, false, 92),
+            2 => (1, false, 93),
+            8 => (1, true, 94),
+            9 => (1, false, 95),
+            10 => (2, true, 96),
+            _ => (2, true, 97),
+        };
+        let mut code: Vec<u8> = Vec::new();
+        if has_result {
+            uleb(&mut code, 1); uleb(&mut code, 1);
+            code.push(TY_I64); // result local
+        } else {
+            uleb(&mut code, 0);
+        }
+        w_lock(&mut code);
+        let mut i: i64 = 0;
+        while i < nparams {
+            w_get(&mut code, i as u64);
+            i += 1;
+        }
+        code.push(0x10);
+        uleb(&mut code, (base + slot) as u64);
+        if has_result {
+            w_set(&mut code, nparams as u64);
+        }
+        w_unlock(&mut code);
+        if has_result {
+            w_get(&mut code, nparams as u64);
+        }
+        code.push(0x0b);
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut j: usize = 0;
+        while j < code.len() { out.push(code[j]); j += 1; }
+        out
+    }
+
     // Threaded glue: GLUE_BODY with three anchored
     // substitutions (shared-memory import + isolation
     // loud check, sa_init after instantiation, threaded
@@ -69,11 +119,15 @@ use std::collections::HashMap;
     // a no-op and the T1 probe fails loudly, never a
     // silent single-form product.
     pub fn glue_threaded(static_pages: i64) -> String {
-        let prelude = r#"  // S2 threaded form: shared memory imported as
+        let prelude = r#"  // Threaded form: shared memory imported as
   // env.memory, sa_init runs once after instantiation
-  // before any export. Spawn is still synchronous-
-  // inline until S5 (worker pool + keeper); do not
-  // rely on concurrency yet. Non-isolated pages fail
+  // before any export. S3: alloc state lives in the
+  // shared control block under alloc_lock, so heap
+  // alloc/free/malloc are safe across instances on
+  // this memory. Spawn is still synchronous-inline
+  // until S5 (worker pool + keeper); do not rely on
+  // program-level concurrency yet. Non-isolated
+  // pages fail
   // loudly, never silently fall back to single form.
   if (typeof SharedArrayBuffer === "undefined")
     throw new Error("sa-wasm threaded: SharedArrayBuffer " +
@@ -107,7 +161,10 @@ use std::collections::HashMap;
         let body2 = body.replace(
             "  instanceRef = instance;\n",
             "  instanceRef = instance;\n  instance.exports.sa_init();\n");
-        let body3 = body2.replace(
+        let body2b = body2.replace(
+            "    arenaCheckpoint() { return instance.exports.sa_heap_ptr.value; },",
+            "    arenaCheckpoint() { return new DataView(instance.exports.memory.buffer).getInt32(8, true); },");
+        let body3 = body2b.replace(
             "    instance,\n    module,\n",
             "    instance,\n    module,\n    threaded: true,\n    memory: saThreadMemory,\n");
         body3.replace("__SA_STATIC_PAGES__",
