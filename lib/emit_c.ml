@@ -18476,6 +18476,57 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       | "sa_std_tui_write_text"
         when n >= 9 ->
           Some ([ "sa_cx_tui_write_text" ], false)
+      (* segment234 (user release 2026-12-31 18:30):
+         merged small families
+         sa_string_code_point_at/
+         sa_string_concat/
+         sa_string_ends_with/
+         sa_string_from_bytes/
+         sa_string_from_char_code/
+         sa_string_from_code_point/
+         sa_string_index_byte/
+         sa_string_index_of/
+         sa_string_index_of_fold/
+         sa_string_index_rel
+         (10 names, residual order after
+         sa_std_tui_write_text),
+         the segment164-233 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core. *)
+      | "sa_string_code_point_at"
+        when n >= 3 ->
+          Some ([ "sa_cx_st_code_point_at" ], false)
+      | "sa_string_concat"
+        when n >= 4 ->
+          Some ([ "sa_cx_st_concat" ], false)
+      | "sa_string_ends_with"
+        when n >= 4 ->
+          Some ([ "sa_cx_st_ends_with" ], false)
+      | "sa_string_from_bytes"
+        when n >= 2 ->
+          Some ([ "sa_cx_st_from_bytes" ], false)
+      | "sa_string_from_char_code"
+        when n >= 1 ->
+          Some ([ "sa_cx_st_from_char_code" ], false)
+      | "sa_string_from_code_point"
+        when n >= 1 ->
+          Some ([ "sa_cx_st_from_code_point" ], false)
+      | "sa_string_index_byte"
+        when n >= 4 ->
+          Some ([ "sa_cx_st_index_byte" ], false)
+      | "sa_string_index_of"
+        when n >= 5 ->
+          Some ([ "sa_cx_st_index_of" ], false)
+      | "sa_string_index_of_fold"
+        when n >= 5 ->
+          Some ([ "sa_cx_st_index_of" ], false)
+      | "sa_string_index_rel"
+        when n >= 6 ->
+          Some ([ "sa_cx_st_index_rel" ], false)
       | _ -> None
     in
     match arm with
