@@ -575,7 +575,7 @@ use std::collections::HashMap;
     // 13): true-host surface cap-dump leaves unclassified.
     pub fn wasm_cap_mask(name: &str) -> i64 {
         let mut mask: i64 = 0;
-        if cap_starts(name, "fd_") || cap_starts(name, sa_base::__INTERN_2041)
+        if cap_starts(name, "fd_") || cap_starts(name, "sa_sqlite_") || cap_starts(name, sa_base::__INTERN_2041)
             || cap_name_in(name, &vec![
                 sa_base::__INTERN_1519, sa_base::__INTERN_1676, sa_base::__INTERN_1365,
                 sa_base::__INTERN_656, sa_base::__INTERN_975, sa_base::__INTERN_1598, sa_base::__INTERN_1327,

@@ -1,0 +1,524 @@
+// glue family-sqlite-g7 real engine (new part: p12 full).
+// Synthetic sqlite3_prepare/step/finalize in p12 stay as
+// disclosed; the real-database claim hangs ONLY on the
+// sa_sqlite_open/run/read/close faces below (BEAR ruling
+// B coexist). cap_fs gate applies to all four including
+// :memory: (sa_sqlite_ prefix in wasm_cap_mask).
+use super::*;
+pub const GLUE_SQLITE: &str = r#"  // family-sqlite-g7: node:sqlite / caller-injected
+  // sql.js lazy-loaded only when a sa_sqlite_* face is
+  // imported without a host override. sql.js is NOT
+  // packaged in the glue (caller injects
+  // options.sqliteWasm); web without engine: open
+  // returns ENOSYS loudly. Host overrides win;
+  // defaultHost:false disables.
+  let sqliteNodeMod = null;
+  let sqliteFsMod = null;
+  const needSqlite = externImports.some((e) =>
+    e.name.startsWith("sa_sqlite_")
+    && typeof host[e.name] !== "function");
+  if (needSqlite && options.defaultHost !== false) {
+    try { sqliteNodeMod = await import("node:sqlite"); }
+    catch (e) { sqliteNodeMod = null; }
+    try { sqliteFsMod = await import("node:fs"); }
+    catch (e) { sqliteFsMod = null; }
+  }
+  // G7 sqlite extern engine (komodo contract shape;
+  // BEAR four rulings 2027-01-02: B coexist, real-db
+  // claim only on these four faces, sql.js caller-
+  // inject not packaged, :memory: under cap_fs): the four externs
+  // sa_sqlite_open/run/read/close over a real
+  // SQLite engine.  Node: node:sqlite DatabaseSync on a
+  // real file (owner-only create), WAL attempted at open
+  // and wal_exempt=0 when it takes, 1 only when WAL is
+  // truly unavailable (:memory:).  Browser/web: caller-
+  // injected SQLite-WASM in sql.js shape
+  // (options.sqliteWasm = {Database} or the Database
+  // constructor) over an in-memory DB image; OPFS
+  // persistence is image preload/flush outside the sync
+  // externs (api.sqliteOpfsPreload/Flush), and
+  // wal_exempt=1 is disclosed there because the image
+  // model has no WAL.  No engine injected in web mode:
+  // open returns ENOSYS loudly, never a fake success.
+  // Result blob is retained per handle and drained by
+  // read; a fresh run replaces it (never re-runs the
+  // script).  Dot-command minimal face (.bail/.mode
+  // list/.headers/.quit), everything else status 3 and
+  // never reaches the engine.  Deadline
+  // options.sqliteDeadlineMs (default 30000) is checked
+  // between statements and row steps; expiry is status
+  // 2 with the deadline in the blob and handle death.
+  // A single aggregate step cannot be interrupted
+  // synchronously (neither node:sqlite nor sql.js
+  // exposes a progress handler) -- disclosed, not faked.
+  // Any nonzero status kills the handle (js237 case13/
+  // 18): later run answers -9, first close answers 0,
+  // repeat close -9; read still drains the error blob.
+  const sqliteG7 = (() => {
+    const EBADF = 9, EINVAL = 22, ENOENT = 2, EACCES = 13,
+      EIO = 5, ENOSYS = 38;
+    const handles = new Map();
+    let nextSqliteHandle = 1;
+    const images = new Map();
+    const dirtyImages = new Set();
+    let opfsRoot = null;
+    if (options.sqliteImages)
+      for (const [p, b] of Object.entries(options.sqliteImages))
+        images.set(p, b instanceof Uint8Array ? b
+          : new Uint8Array(b));
+    const enc = new TextEncoder();
+    const writeI64 = (ptr, v) => {
+      new DataView(instanceRef.exports.memory.buffer)
+        .setBigInt64(Number(ptr), BigInt(v), true);
+    };
+    const deadlineMs = () => {
+      const v = options.sqliteDeadlineMs;
+      return (typeof v === "number" && Number.isFinite(v)
+        && v > 0) ? v : 30000;
+    };
+    const fmtFloat = (v) => {
+      if (!Number.isFinite(v)) return String(v);
+      let s = v.toPrecision(15);
+      if (s.includes("e") || s.includes("E")) {
+        const [m, e] = s.split(/[eE]/);
+        const mm = m.includes(".")
+          ? m.replace(/0+$/, "").replace(/\.$/, ".0") : m + ".0";
+        const ev = parseInt(e, 10);
+        return mm + "e" + (ev < 0 ? "-" : "+")
+          + String(Math.abs(ev)).padStart(2, "0");
+      }
+      if (s.includes("."))
+        s = s.replace(/0+$/, "").replace(/\.$/, ".0");
+      else s += ".0";
+      return s;
+    };
+    const fmtVal = (v) => {
+      if (v === null || v === undefined) return "";
+      if (typeof v === "bigint") return v.toString();
+      if (typeof v === "number")
+        return Number.isInteger(v) ? String(v) : fmtFloat(v);
+      return String(v);
+    };
+    const errText = (e, line) => {
+      const msg = (e && e.message) ? e.message : String(e);
+      const code = (e && typeof e.errcode === "number")
+        ? (e.errcode & 0xff) : null;
+      if (/constraint/i.test(msg) || code === 19)
+        return "Runtime error near line " + line + ": "
+          + msg + " (19)\n";
+      if (/syntax|no such|no column|ambiguous|unrecognized|incomplete input/i
+          .test(msg))
+        return "Parse error near line " + line + ": "
+          + msg + "\n";
+      return "Runtime error near line " + line + ": " + msg
+        + (code ? " (" + code + ")" : "") + "\n";
+    };
+    const execOne = (st, sql, out, deadline) => {
+      // Returns rows formatted into out (Uint8Array chunks).
+      let cols = [], stmt = null;
+      if (st.kind === "node") {
+        stmt = st.db.prepare(sql);
+        cols = stmt.columns().map((c) => c.name);
+        if (cols.length) {
+          stmt.setReturnArrays(true);
+          try { stmt.setReadBigInts(true); } catch (e) {}
+          let headerDone = false, n = 0;
+          for (const row of stmt.iterate()) {
+            if (!headerDone && st.headers) {
+              out.push(enc.encode(cols.join("|") + "\n"));
+              headerDone = true;
+            }
+            const parts = [];
+            for (const v of row) {
+              if (v instanceof Uint8Array) {
+                if (parts.length)
+                  out.push(enc.encode(parts.join("|") + "|"));
+                out.push(v);
+                parts.length = 0;
+                parts.push("");
+              } else parts.push(fmtVal(v));
+            }
+            out.push(enc.encode(parts.join("|") + "\n"));
+            if ((++n & 511) === 0 && Date.now() > deadline)
+              throw { saSqliteTimeout: true };
+          }
+        } else stmt.run();
+      } else {
+        stmt = st.db.prepare(sql);
+        try {
+          cols = stmt.getColumnNames();
+          let headerDone = false, n = 0;
+          while (stmt.step()) {
+            if (!headerDone && st.headers && cols.length) {
+              out.push(enc.encode(cols.join("|") + "\n"));
+              headerDone = true;
+            }
+            const row = stmt.get();
+            const parts = [];
+            for (const v of row) {
+              if (v instanceof Uint8Array) {
+                if (parts.length)
+                  out.push(enc.encode(parts.join("|") + "|"));
+                out.push(v);
+                parts.length = 0;
+                parts.push("");
+              } else parts.push(fmtVal(v));
+            }
+            out.push(enc.encode(parts.join("|") + "\n"));
+            if ((++n & 511) === 0 && Date.now() > deadline)
+              throw { saSqliteTimeout: true };
+          }
+        } finally { stmt.free(); }
+      }
+      const kw = sql.replace(/^[\s(]+/, "")
+        .match(/^(BEGIN|COMMIT|END|ROLLBACK)\b/i);
+      if (kw) {
+        const k = kw[1].toUpperCase();
+        if (k === "BEGIN") st.inTx = true;
+        else if (!/TO\s+SAVEPOINT/i.test(sql)) st.inTx = false;
+      }
+    };
+    const splitScript = (script) => {
+      // Items: {dot:line,lineNo} | {sql,lineNo} in order.
+      const items = [];
+      let i = 0, line = 1;
+      const n = script.length;
+      const atLineStart = (j) => j === 0 || script[j - 1] === "\n";
+      while (i < n) {
+        // Skip blank lines / whitespace-only between items,
+        // but a dot command must start at column 0.
+        let j = i;
+        while (j < n && (script[j] === " " || script[j] === "\t"
+            || script[j] === "\r")) j++;
+        if (j < n && script[j] === "\n") { i = j + 1; line++; continue; }
+        if (j >= n) break;
+        if (script[j] === "." && atLineStart(j)) {
+          let e = script.indexOf("\n", j);
+          if (e < 0) e = n;
+          items.push({ dot: script.slice(j, e).replace(/\r$/, ""),
+            lineNo: line });
+          i = e < n ? e + 1 : n;
+          line++;
+          continue;
+        }
+        // SQL statement until top-level semicolon.
+        const startLine = line;
+        let k = i, depth = 0, trigger = null, end = n;
+        while (k < n) {
+          const c = script[k];
+          if (c === "'" || c === '"' || c === "`") {
+            k++;
+            while (k < n) {
+              if (script[k] === c) {
+                if (script[k + 1] === c) { k += 2; continue; }
+                k++; break;
+              }
+              if (script[k] === "\n") line++;
+              k++;
+            }
+            continue;
+          }
+          if (c === "[") {
+            while (k < n && script[k] !== "]") {
+              if (script[k] === "\n") line++;
+              k++;
+            }
+            k++; continue;
+          }
+          if (c === "-" && script[k + 1] === "-") {
+            while (k < n && script[k] !== "\n") k++;
+            continue;
+          }
+          if (c === "/" && script[k + 1] === "*") {
+            k += 2;
+            while (k < n && !(script[k] === "*"
+                && script[k + 1] === "/")) {
+              if (script[k] === "\n") line++;
+              k++;
+            }
+            k += 2; continue;
+          }
+          if (c === "\n") { line++; k++; continue; }
+          if (/[A-Za-z_]/.test(c)) {
+            let e = k;
+            while (e < n && /[A-Za-z0-9_]/.test(script[e])) e++;
+            const w = script.slice(k, e).toUpperCase();
+            if (trigger === null)
+              trigger = /^(CREATE|TEMP|TEMPORARY|TRIGGER)$/.test(w)
+                ? (w === "TRIGGER" ? true : "maybe") : false;
+            else if (trigger === "maybe" && w === "TRIGGER")
+              trigger = true;
+            if (trigger === true) {
+              if (w === "BEGIN") depth++;
+              else if (w === "END" && depth > 0) depth--;
+            }
+            k = e; continue;
+          }
+          if (c === ";" && depth === 0) { end = k + 1; break; }
+          k++;
+        }
+        if (k >= n) end = n;
+        const sql = script.slice(i, end);
+        if (sql.replace(/--.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")
+            .trim().replace(/;$/, "").trim())
+          items.push({ sql, lineNo: startLine });
+        i = end;
+      }
+      return items;
+    };
+    const open = (pathPtr, pathLen, outPtr) => {
+      const out = Number(outPtr);
+      if (!out || !Number(pathPtr)) return EINVAL;
+      const len = Number(pathLen);
+      if (!Number.isInteger(len) || len <= 0 || len > 4096)
+        return EINVAL;
+      const path = jsReadStr(pathPtr, len, "sa_sqlite_open path");
+      if (!path || path.includes("\0")) return EINVAL;
+      writeI64(out, -1);
+      writeI64(out + 8, 0);
+      let st = null;
+      try {
+        if (sqliteNodeMod && sqliteNodeMod.DatabaseSync) {
+          const dbPath = path === ":memory:" ? path
+            : (options.sqliteRoot
+              ? String(options.sqliteRoot).replace(/\/$/, "")
+                + "/" + path.replace(/^\//, "")
+              : path);
+          if (dbPath !== ":memory:" && sqliteFsMod) {
+            const fd = sqliteFsMod.openSync(dbPath, "a", 0o600);
+            sqliteFsMod.closeSync(fd);
+          }
+          const db = new sqliteNodeMod.DatabaseSync(dbPath);
+          let walExempt = 1;
+          try {
+            db.exec("PRAGMA journal_mode=WAL");
+            const row = db.prepare("PRAGMA journal_mode").get();
+            const mode = row && Object.values(row)[0];
+            walExempt = (mode === "wal") ? 0 : 1;
+          } catch (e) { walExempt = 1; }
+          st = { kind: "node", db, path, walExempt };
+        } else {
+          const inj = options.sqliteWasm;
+          const Ctor = inj && (inj.Database || inj);
+          if (typeof Ctor !== "function") return ENOSYS;
+          const image = path === ":memory:" ? null
+            : images.get(path);
+          const db = image ? new Ctor(image) : new Ctor();
+          st = { kind: "wasm", db, path, walExempt: 1 };
+        }
+      } catch (e) {
+        const m = (e && e.message) || "";
+        if (/ENOENT|no such file|unable to open/i.test(m))
+          return ENOENT;
+        if (/EACCES|permission/i.test(m)) return EACCES;
+        return EIO;
+      }
+      const h = nextSqliteHandle++;
+      Object.assign(st, { blob: new Uint8Array(0), pos: 0,
+        bail: false, headers: false, dead: false,
+        closed: false, closeAnswered: false, inTx: false,
+        lineBase: 0 });
+      handles.set(h, st);
+      writeI64(out, h);
+      writeI64(out + 8, st.walExempt);
+      return 0;
+    };
+    const run = (handle, scriptPtr, scriptLen, outLenPtr) => {
+      const st = handles.get(Number(handle));
+      if (!st || st.closed) return -EBADF;
+      if (st.dead) return -EBADF;
+      const outLen = Number(outLenPtr);
+      if (!outLen) return -EINVAL;
+      const len = Number(scriptLen);
+      if (!Number.isInteger(len) || len < 0 || len > 67108864)
+        return -EINVAL;
+      const script = len ? jsReadStr(scriptPtr, len, "sa_sqlite_run script") : "";
+      const out = [];
+      let status = 0;
+      const deadline = Date.now() + deadlineMs();
+      const items = splitScript(script);
+      let quit = false;
+      for (const item of items) {
+        if (Date.now() > deadline) {
+          out.push(enc.encode("Error: sqlite3 timed out after "
+            + deadlineMs() + "ms\n"));
+          status = 2;
+          break;
+        }
+        const line = st.lineBase + item.lineNo;
+        if (item.dot !== undefined) {
+          const m = item.dot.match(/^\.([A-Za-z]+)(?:[ \t]+(.*?))?[ \t]*$/);
+          const name = m ? m[1].toLowerCase() : "";
+          const arg = m && m[2] ? m[2].trim().toLowerCase() : "";
+          if (name === "bail" && (arg === "on" || arg === "off"))
+            st.bail = arg === "on";
+          else if (name === "headers"
+              && (arg === "on" || arg === "off"))
+            st.headers = arg === "on";
+          else if (name === "mode" && arg === "list") {}
+          else if (name === "quit" && !arg) { quit = true; break; }
+          else {
+            out.push(enc.encode(
+              "Error: unsupported dot-command: ."
+              + (name || item.dot.slice(1)) + "\n"));
+            status = 3;
+            break;
+          }
+          continue;
+        }
+        try {
+          execOne(st, item.sql, out, deadline);
+        } catch (e) {
+          if (e && e.saSqliteTimeout) {
+            out.push(enc.encode("Error: sqlite3 timed out after "
+              + deadlineMs() + "ms\n"));
+            status = 2;
+            break;
+          }
+          out.push(enc.encode(errText(e, line)));
+          status = 1;
+          if (st.bail) break;
+        }
+      }
+      st.lineBase += (script.match(/\n/g) || []).length;
+      let total = 0;
+      for (const c of out) total += c.length;
+      const blob = new Uint8Array(total);
+      let off = 0;
+      for (const c of out) { blob.set(c, off); off += c.length; }
+      st.blob = blob;
+      st.pos = 0;
+      writeI64(outLen, total);
+      if (st.kind === "wasm" && st.path !== ":memory:")
+        dirtyImages.add(st.path);
+      if (quit) st.dead = true;
+      if (status !== 0) st.dead = true;
+      return status;
+    };
+    const read = (handle, bufPtr, cap) => {
+      const st = handles.get(Number(handle));
+      if (!st || st.closed) return -EBADF;
+      const c = Number(cap);
+      if (!Number.isInteger(c) || c < 0 || c > 2147483647)
+        return -EINVAL;
+      if (c === 0) return 0;
+      if (!Number(bufPtr)) return -EINVAL;
+      const n = Math.min(c, st.blob.length - st.pos);
+      if (n > 0) {
+        memView().set(st.blob.subarray(st.pos, st.pos + n),
+          Number(bufPtr));
+        st.pos += n;
+      }
+      return n;
+    };
+    const close = (handle) => {
+      const st = handles.get(Number(handle));
+      if (!st) return -EBADF;
+      if (st.closed) return -EBADF;
+      if (st.closeAnswered) return -EBADF;
+      st.closeAnswered = true;
+      if (st.dead && !st.closed) {
+        // Death/quit close answers 0 once (js237 case13);
+        // the engine is still torn down below.
+      }
+      try {
+        if (st.inTx) {
+          try { st.db.exec("ROLLBACK"); } catch (e) {}
+          st.inTx = false;
+        }
+        if (st.kind === "wasm" && st.path !== ":memory:") {
+          images.set(st.path, st.db.export());
+          dirtyImages.add(st.path);
+        }
+        st.db.close();
+      } catch (e) { /* teardown best-effort, disclosed */ }
+      st.closed = true;
+      return 0;
+    };
+    const opfsDir = async (options, create) => {
+      let root = (options && options.opfsRoot)
+        || options.opfsRoot || opfsRoot || null;
+      if (!root) {
+        const sm = (options && options.storageManager)
+          || options.storageManager
+          || (globalThis.navigator && navigator.storage);
+        if (!sm || !sm.getDirectory)
+          throw new Error("sa-wasm: OPFS unavailable for "
+            + "sqlite image (navigator.storage.getDirectory "
+            + "missing; inject options.opfsRoot)");
+        root = await sm.getDirectory();
+      }
+      opfsRoot = root;
+      return root;
+    };
+    const opfsNav = async (root, path, create) => {
+      const segs = path.split("/").filter((s) => s && s !== ".");
+      if (segs.some((s) => s === "..") || !segs.length)
+        throw new Error("sa-wasm: bad sqlite OPFS path: " + path);
+      let dir = root;
+      for (const seg of segs.slice(0, -1))
+        dir = await dir.getDirectoryHandle(seg,
+          create ? { create: true } : undefined);
+      return { dir, name: segs[segs.length - 1] };
+    };
+    const opfsPreload = async (path, options = {}) => {
+      const root = await opfsDir(options, false);
+      try {
+        const { dir, name } = await opfsNav(root, String(path),
+          false);
+        const fh = await dir.getFileHandle(name);
+        const buf = new Uint8Array(
+          await (await fh.getFile()).arrayBuffer());
+        images.set(String(path), buf);
+        return { path: String(path), bytes: buf.length,
+          missing: false };
+      } catch (e) {
+        if (e && e.name === "NotFoundError")
+          return { path: String(path), bytes: 0, missing: true };
+        throw e;
+      }
+    };
+    const opfsFlush = async (path, options = {}) => {
+      const root = await opfsDir(options, true);
+      for (const st of handles.values())
+        if (!st.closed && st.kind === "wasm"
+            && st.path !== ":memory:")
+          images.set(st.path, st.db.export());
+      const targets = path ? [String(path)]
+        : [...dirtyImages];
+      const flushed = [];
+      for (const p of targets) {
+        const image = images.get(p);
+        if (!image)
+          throw new Error("sa-wasm: no sqlite image to flush: "
+            + p);
+        const { dir, name } = await opfsNav(root, p, true);
+        const fh = await dir.getFileHandle(name,
+          { create: true });
+        const w = await fh.createWritable();
+        await w.write(image);
+        await w.close();
+        dirtyImages.delete(p);
+        flushed.push({ path: p, bytes: image.length });
+      }
+      return { flushed };
+    };
+    const info = () => ({
+      handles: [...handles.entries()].map(([h, st]) => ({
+        handle: h, path: st.path, kind: st.kind,
+        walExempt: st.walExempt, dead: st.dead,
+        closed: st.closed, blobLen: st.blob.length })),
+      images: [...images.keys()],
+      dirty: [...dirtyImages],
+    });
+    return { open, run, read, close, opfsPreload,
+      opfsFlush, info };
+  })();
+  if (options.defaultHost !== false)
+    Object.assign(libcDefaults, {
+      sa_sqlite_open: sqliteG7.open,
+      sa_sqlite_run: sqliteG7.run,
+      sa_sqlite_read: sqliteG7.read,
+      sa_sqlite_close: sqliteG7.close,
+    });
+"#;
