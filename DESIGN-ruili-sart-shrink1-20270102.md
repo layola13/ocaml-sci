@@ -28,8 +28,8 @@ shard 级可达闭包，shrink 默认开（对齐 OCaml），逃逸
 1. ec_emit_module(m, shrink)：先拼非 helper 文本 rest
    （extern/builtin/unknown/consts/函数/main）与 head
    （prelude+前向声明），顺序不变：head + shards + rest。
-2. 种子 token = head+rest 中全部标识符（[A-Za-z_][A-Za-z0-9_]*，
-   长度>=3）。shard 入选条件：shard 文本中出现任一已需 token
+2. 种子 token = head+rest 中 sa_/SA_ 命名空间标识符
+   （通用 C 词每 shard 都有，纳入会全保留，实测修正）。shard 入选条件：shard 文本中出现任一已需 token
    （保守：引用即入选，不只定义处，假阳性只多发不多删）。
 3. 闭包迭代：入选 shard 的全部 token 加入已需集，重复至不动点。
    跨 shard 依赖（后 shard 用前 shard helper）由此覆盖；

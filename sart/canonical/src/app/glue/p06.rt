@@ -632,9 +632,10 @@ pub fn do_build_c_cmd(opts: &Vec<String>, flags: &Vec<String>,
         eprintln!("error: build-c: {}", msg);
         return 2;
     }
-    // shrink/constpool: last explicit flag wins, else env =0
-    // escape (main.ml opt_on). Accepted; no-op in this core.
-    let _shrink = ec_opt_on(flags, "shrink", sa_base::__INTERN_2322,
+    // shrink: last explicit flag wins, else env =0 escape
+    // (main.ml opt_on); default on, shard closure in emit.
+    // constpool still accepted no-op (registered follow-up).
+    let shrink = ec_opt_on(flags, "shrink", sa_base::__INTERN_2322,
         "SA_EMIT_C_SHRINK");
     let _constpool = ec_opt_on(flags, sa_base::__INTERN_2312, sa_base::__INTERN_2214,
         "SA_EMIT_C_CONSTPOOL");
@@ -643,7 +644,7 @@ pub fn do_build_c_cmd(opts: &Vec<String>, flags: &Vec<String>,
         Some(o) => o,
         None => replace_extension(&path, ".c"),
     };
-    match ec_emit_module(&m) {
+    match ec_emit_module(&m, shrink) {
         Ok(text) => write_out(&out, &text),
         Err(msg) => {
             eprintln!("error: build-c: {}", msg);
