@@ -11,6 +11,21 @@ pub fn ej_compact() -> bool {
     }
 }
 
+// port14 typeof-guard-helper: the inline Number fast
+// path expands a typeof/bounds guard at every reg-imm
+// op (20,961 sites / 1.28MB in the connect artifact,
+// port13 density split). The sa_d* helper it falls
+// back to already performs the identical typeof check
+// and safe-range test, so emit the helper call
+// directly. SA_JS_TYPEOF_HELPER=0 restores the inline
+// guard emission verbatim.
+pub fn ej_typeof_helper() -> bool {
+    match std::env::var("SA_JS_TYPEOF_HELPER") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
 pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
            b: &syntax::Body,
            labels: &Vec<(String, i64)>, compact: bool)
@@ -149,7 +164,9 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
             let b_imm = imm_of(b);
             use sa_base::syntax::OpKind::*;
             let lim: i64 = 9007199254740991;
-            let inline: Option<String> = match (*op, a_reg, b_imm, b_reg, a_imm) {
+            let inline: Option<String> = if ej_typeof_helper() {
+                None
+            } else { match (*op, a_reg, b_imm, b_reg, a_imm) {
                 (Op_add, true, Some(k), _, _) => Some(format!(
                     "{} = (typeof {} === \"number\" && {} <= {} && {} >= {}) ? {} + {} : sa_dadd({}, {});\n",
                     ej_reg(dst), ae, ae, lim - k, ae, -lim - k,
@@ -208,7 +225,7 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
                     "{} = (typeof {} === \"number\" && {} >= 0) ? ({} >= {} ? 1 : 0) : sa_duge({}, {});\n",
                     ej_reg(dst), ae, ae, ae, k, ae, be)),
                 _ => None,
-            };
+            } };
             match inline {
                 Some(s) => s,
                 None => format!("{} = {};\n", ej_reg(dst),
@@ -219,7 +236,8 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
             let be = ej_reg(base);
             match off {
                 syntax::Value::Imm(k) | syntax::Value::Imm_u(k)
-                    if *k >= -2147483648 && *k <= 2147483647 => {
+                    if *k >= -2147483648 && *k <= 2147483647
+                        && !ej_typeof_helper() => {
                     let lim: i64 = 9007199254740991;
                     format!(
                         "{} = (typeof {} === \"number\" && {} <= {} && {} >= {}) ? {} + {} : sa_dadd({}, {});\n",
