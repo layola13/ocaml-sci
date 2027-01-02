@@ -1023,6 +1023,74 @@ pub fn ec_body_ac(name: &str, n: usize) -> Option<String> {
             "  return (uint64_t)(sa_cx_tk_raw_join((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1));",
         "sa_thread_yield_now" if n >= 0 =>
             "  return (uint64_t)(0);",
+        "sa_coop_finish" if n >= 0 =>
+            "  return (uint64_t)(0);",
+        "sa_coop_run_main" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_tk_run_entry((uint64_t)(uintptr_t)sa_p0, (uint64_t)(uintptr_t)sa_p1));",
+        "sa_coop_take_result" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_tk_coop_take_result((void *)(uintptr_t)sa_p0));",
+        "sa_fmt_bool_into" if n >= 4 =>
+            "  return (uint64_t)(sa_fmt_into((sa_p0 ? \"true\" : \"false\"), (uint64_t)(sa_p0 ? 4 : 5), sa_p1, (int64_t)sa_p2, sa_p3));",
+        "sa_fmt_f64_into" if n >= 5 =>
+            "  return (uint64_t)(sa_fmt_f64_into_cap(sa_f64((uint64_t)sa_p0), (int64_t)sa_p1, sa_p2, (int64_t)sa_p3, sa_p4));",
+        "sa_fmt_f64_shortest_into" if n >= 4 =>
+            "  char sa_tmp[128]; int sa_tl;\n  sa_tl = sa_fmt_shortest(sa_tmp, sizeof sa_tmp, sa_f64((uint64_t)sa_p0));\n  return (uint64_t)(sa_fmt_into(sa_tmp, (uint64_t)sa_tl, sa_p1, (int64_t)sa_p2, sa_p3));",
+        "sa_fmt_i64_into" if n >= 5 =>
+            "  char sa_tmp[128]; int sa_tl;\n  if ((int64_t)sa_p1 == 16) sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%llx\", (unsigned long long)sa_p0); else sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%lld\", (long long)sa_p0);\n  return (uint64_t)(sa_fmt_into(sa_tmp, (uint64_t)sa_tl, sa_p2, (int64_t)sa_p3, sa_p4));",
+        "sa_fmt_u64_into" if n >= 5 =>
+            "  char sa_tmp[128]; int sa_tl;\n  if ((int64_t)sa_p1 == 16) sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%llx\", (unsigned long long)sa_p0); else sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%llu\", (unsigned long long)sa_p0);\n  return (uint64_t)(sa_fmt_into(sa_tmp, (uint64_t)sa_tl, sa_p2, (int64_t)sa_p3, sa_p4));",
+        "sa_mem_copy" if n >= 3 =>
+            "  return (uint64_t)((sa_cx_mem_copy((void *)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2), 0));",
+        "sa_mem_copy_nonoverlapping" if n >= 3 =>
+            "  return (uint64_t)((sa_cx_mem_copy((void *)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2), 0));",
+        "sa_mem_realloc" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_mem_realloc((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1));",
+        "sa_mem_set" if n >= 3 =>
+            "  return (uint64_t)((sa_cx_mem_set((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2), 0));",
+        "sa_std_fd_as_raw" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_fd_as_raw((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1));",
+        "sa_std_fd_close_raw" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fd_close_raw((int64_t)(uintptr_t)sa_p0));",
+        "sa_std_fd_dup" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_fd_dup((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1));",
+        "sa_std_fd_dup_raw" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_fd_dup_raw((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1));",
+        "sa_std_fd_from_raw" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_fd_from_raw((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1));",
+        "sa_std_fd_is_terminal" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_fd_is_terminal((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1));",
+        "sa_std_pidfd_kill" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_proc_signal((int64_t)(uintptr_t)sa_p0, 9, 4));",
+        "sa_std_pidfd_send_signal" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_proc_signal((int64_t)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 5));",
+        "sa_std_pidfd_try_wait" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_proc_try_wait_arm((int64_t)(uintptr_t)sa_p0, 0, (void *)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, 1));",
+        "sa_std_pidfd_try_wait_raw" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_proc_try_wait_arm((int64_t)(uintptr_t)sa_p0, 1, (void *)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, 1));",
+        "sa_std_pidfd_wait" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_proc_wait2((int64_t)(uintptr_t)sa_p0, 0, (void *)(uintptr_t)sa_p1, 1));",
+        "sa_std_pidfd_wait_raw" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_proc_wait2((int64_t)(uintptr_t)sa_p0, 1, (void *)(uintptr_t)sa_p1, 1));",
+        "sa_std_ws_accept_key" if n >= 5 =>
+            "  return (uint64_t)(sa_cx_ws_accept_key((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3, (void *)(uintptr_t)sa_p4));",
+        "sa_std_ws_frame_build" if n >= 8 =>
+            "  return (uint64_t)(sa_cx_ws_frame_build((int64_t)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3, (void *)(uintptr_t)sa_p4, 1, (void *)(uintptr_t)sa_p5, (int64_t)(uintptr_t)sa_p6, (void *)(uintptr_t)sa_p7));",
+        "sa_std_ws_frame_build_unmasked" if n >= 7 =>
+            "  return (uint64_t)(sa_cx_ws_frame_build((int64_t)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3, (void *)0, 0, (void *)(uintptr_t)sa_p4, (int64_t)(uintptr_t)sa_p5, (void *)(uintptr_t)sa_p6));",
+        "sa_std_ws_unmask" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_ws_unmask((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2));",
+        "sa_string_code_point_at" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_st_code_point_at((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2));",
+        "sa_string_concat" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_st_concat((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3));",
+        "sa_string_from_bytes" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_st_from_bytes((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1));",
+        "sa_string_from_char_code" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_st_from_char_code((uint64_t)(uintptr_t)sa_p0));",
+        "sa_string_from_code_point" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_st_from_code_point((int64_t)(uintptr_t)sa_p0));",
+        "sa_string_index_rel" if n >= 6 =>
+            "  return (uint64_t)(sa_cx_st_index_rel((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3, (int64_t)(uintptr_t)sa_p4, (uint64_t)(uintptr_t)sa_p5));",
         _ => return None,
     };
     Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
@@ -10373,5 +10441,691 @@ static SA_UNUSED int32_t sa_cx_tk_raw_join(int64_t raw, void *out) {
 }
 
 static SA_UNUSED void *sa_cx_tk_local_slot(int64_t key) { return sa_cx_tk_local_slot_impl(key); }
+"#)
+}
+
+// ruili-sart gap17: fd6+pidfd6+string6+fmt5+mem4+
+// ws4+coop3 arms + helpers_aq shard, ported verbatim
+// from OCaml emit_c generated C (head b0c908d);
+// adaptations: sa_cx_fs_i63 -> sa_cx_i63,
+// SA_CX_DATA_MAX -> 1073741824LL, SA_INLINE/TM_POSIX/
+// FS_CLOSE/DUP/ISATTY prelude, sa_cx_stage removed
+// (identity), sa_cx_out_ok/sa_reg_add/glock removed
+// (sart no reg/shadow/glock).
+pub fn ec_helpers_aq() -> String {
+    String::from(r#"#ifndef SA_INLINE
+#define SA_INLINE inline
+#endif
+#ifndef SA_CX_TM_POSIX
+#if defined(__unix__) || defined(__APPLE__)
+#define SA_CX_TM_POSIX 1
+#else
+#define SA_CX_TM_POSIX 0
+#endif
+#endif
+#ifndef SA_CX_FS_CLOSE
+#define SA_CX_FS_CLOSE close
+#endif
+#ifndef SA_CX_FS_DUP
+#define SA_CX_FS_DUP dup
+#endif
+#ifndef SA_CX_FS_ISATTY
+#define SA_CX_FS_ISATTY isatty
+#endif
+typedef uint64_t (*sa_cx_tk_entry)(uint64_t);
+typedef struct { void *ptr; uint64_t len; int alive; } sa_cx_mem_ent;
+struct sa_shadow_ent { void *base; char *buf; uint64_t cap; };
+#define sa_raw_memcpy memcpy
+#define sa_raw_memmove memmove
+#define sa_raw_memset memset
+static SA_UNUSED struct sa_shadow_ent *sa_shadow_find(void *b) { (void)b; return 0; }
+static SA_UNUSED void sa_shadow_write(void *b, uint64_t s, uint64_t a, const void *src, uint64_t n) { (void)s; (void)a; memcpy((char*)b + a, src, (size_t)n); }
+static SA_UNUSED void sa_shadow_memset(void *b, uint64_t s, uint64_t a, int byte, uint64_t n) { (void)s; (void)a; memset((char*)b + a, byte, (size_t)n); }
+static SA_UNUSED int64_t sa_reg_lookup_ex(void *base, void **blk, uint64_t *sz) { (void)base; (void)blk; (void)sz; return -1; }
+static SA_UNUSED void sa_reg_remove(void *p) { (void)p; }
+static SA_UNUSED int32_t sa_cx_fd_as_raw(int64_t h, void *out) {
+  if (!out) sa_cx_fs_loud_store();
+  sa_cx_fs_ent *e;
+  sa_cx_pidfd_ent *pf;
+  if (out) sa_cx_slot32(out, -1);
+  pf = sa_cx_pidfd_find(h);
+  if (pf) {
+    if (out) sa_cx_slot32(out, (int32_t)pf->proc_h);
+    return 0;
+  }
+  e = sa_cx_fs_find(h);
+  if (e) {
+    if (out) sa_cx_slot32(out, e->fd);
+    return 0;
+  }
+  {
+    sa_cx_net_fd_ent *ne = sa_cx_net_fd_find(h, 2);
+    if (!ne) ne = sa_cx_net_fd_find(h, 1);
+    if (!ne) ne = sa_cx_net_fd_find(h, 3);
+    if (!ne) return 2;
+    if (out) sa_cx_slot32(out, ne->fd);
+    return 0;
+  }
+}
+static SA_UNUSED int32_t sa_cx_fd_close_raw(int64_t fdnum) {
+  int64_t fd = sa_cx_i63(fdnum);
+  if (fd < 0) return 1;
+  SA_CX_FS_CLOSE((int)fd);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_fd_dup(int64_t h, void *out) {
+  if (!out) sa_cx_fs_loud_store();
+  sa_cx_fs_ent *e;
+  sa_cx_net_fd_ent *ne;
+  int fd2;
+  if (out) sa_cx_slot64(out, 0);
+  e = sa_cx_fs_find(h);
+  ne = e ? 0 : sa_cx_net_fd_find(h, 2);
+  if (!e && !ne) ne = sa_cx_net_fd_find(h, 1);
+  if (!e && !ne) ne = sa_cx_net_fd_find(h, 3);
+  if (!e && !ne) return 2;
+  fd2 = SA_CX_FS_DUP(e ? e->fd : ne->fd);
+  if (fd2 < 0) return 6;
+  if (out) sa_cx_slot64(out, sa_cx_fs_add(fd2, ""));
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_fd_dup_raw(int64_t fdnum,
+                                          void *out) {
+  /* fd1 (92426): null out is the interp loud store */
+  if (!out) sa_cx_fs_loud_store();
+  int64_t fd = sa_cx_i63(fdnum);
+  int fd2;
+  sa_cx_pidfd_ent *pf;
+  sa_cx_proc_ent *pe;
+  if (out) sa_cx_slot64(out, 0);
+  if (fd < 0) return 2;
+  /* interpreter: a pidfd/process handle dups to a fresh
+     pidfd handle for the same process */
+  pf = sa_cx_pidfd_find(fd);
+  pe = sa_cx_proc_find(fd);
+  if (pf || pe) {
+    uint64_t nh = sa_cx_pidfd_add(pf ? pf->proc_h : pe->h);
+    if (out) sa_cx_slot64(out, nh);
+    return 0;
+  }
+  fd2 = SA_CX_FS_DUP((int)fd);
+  if (fd2 < 0) return 6;
+  if (out) sa_cx_slot64(out, sa_cx_fs_add(fd2, ""));
+  return 0;
+}
+static sa_cx_pidfd_ent *sa_cx_pidfds SA_UNUSED;
+static uint64_t sa_cx_pidfds_n SA_UNUSED;
+static SA_UNUSED void sa_cx_pidfd_add_at(uint64_t h,
+                                        uint64_t proc_h) {
+  sa_cx_pidfds = realloc(sa_cx_pidfds,
+                         (sa_cx_pidfds_n + 1)
+                             * sizeof(sa_cx_pidfd_ent));
+  sa_cx_pidfds[sa_cx_pidfds_n].h = h;
+  sa_cx_pidfds[sa_cx_pidfds_n].proc_h = proc_h;
+  sa_cx_pidfds_n++;
+}
+static SA_UNUSED int32_t sa_cx_fd_from_raw(int64_t fdnum,
+                                           void *out) {
+  if (!out) sa_cx_fs_loud_store();
+  int64_t fd = sa_cx_i63(fdnum);
+  uint64_t h;
+  sa_cx_pidfd_ent *pf;
+  sa_cx_proc_ent *pe;
+  if (out) sa_cx_slot64(out, 0);
+  if (fd < 0) return 2;
+  h = sa_cx_fs_add((int)fd, "");
+  /* interpreter: from_raw of a pidfd/process handle also
+     registers the file handle as a pidfd for it */
+  pf = sa_cx_pidfd_find(fd);
+  pe = sa_cx_proc_find(fd);
+  if (pf) sa_cx_pidfd_add_at(h, pf->proc_h);
+  else if (pe) sa_cx_pidfd_add_at(h, pe->h);
+  if (out) sa_cx_slot64(out, h);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_fd_is_terminal(int64_t h,
+                                              void *out) {
+  sa_cx_fs_ent *e = sa_cx_fs_find(h);
+  if (!e) return 2;
+  if (!out) sa_cx_fs_loud_store();
+  sa_cx_slot64(out, SA_CX_FS_ISATTY(e->fd) ? 1 : 0);
+  return 0;
+}
+static uint64_t sa_cx_mem_cap SA_UNUSED;
+static uint64_t sa_cx_mem_n SA_UNUSED;
+static sa_cx_mem_ent *sa_cx_mem_tab SA_UNUSED;
+static SA_UNUSED void sa_cx_mem_track(void *ptr, uint64_t len) {
+  if (sa_cx_mem_n == sa_cx_mem_cap) {
+    uint64_t ncap = sa_cx_mem_cap ? sa_cx_mem_cap * 2 : 16;
+    sa_cx_mem_ent *nt =
+      realloc(sa_cx_mem_tab, (size_t)ncap * sizeof *nt);
+    if (!nt) return;
+    sa_cx_mem_tab = nt;
+    sa_cx_mem_cap = ncap;
+  }
+  sa_cx_mem_tab[sa_cx_mem_n].ptr = ptr;
+  sa_cx_mem_tab[sa_cx_mem_n].len = len;
+  sa_cx_mem_tab[sa_cx_mem_n].alive = 1;
+  sa_cx_mem_n++;
+}
+static SA_UNUSED void *sa_cx_mem_block_impl(uint64_t len) {
+  void *ptr = calloc(1, len ? (size_t)len : 1);
+  if (ptr) sa_cx_mem_track(ptr, len);
+  return ptr;
+}
+static SA_UNUSED void * sa_cx_mem_block(uint64_t len) {
+  void * r;
+  /* sart: no glock (registered) */
+  r = sa_cx_mem_block_impl(len);
+  /* sart: no gunlock (registered) */
+  return r;
+}
+static SA_UNUSED int64_t sa_cx_mem_i63(int64_t v) {
+  return (int64_t)((uint64_t)v << 1) >> 1;
+}
+static SA_UNUSED int sa_cx_resolve(void *base, int64_t off,
+                                   int64_t need, void **blk,
+                                   uint64_t *blk_size,
+                                   uint64_t *at) {
+  int64_t avail;
+  if (!base) sa_panic(105);
+  avail = sa_reg_lookup_ex(base, blk, blk_size);
+  if (avail < 0) return 0;
+  if (off < 0 || off > 1073741824LL ||
+      need > 1073741824LL ||
+      off + need > 1073741824LL)
+    sa_panic(101);
+  *at = (*blk_size - (uint64_t)avail) + (uint64_t)off;
+  return 1;
+}
+
+static SA_UNUSED void sa_cx_memcpy_dst_impl(void *dst, const void *src,
+                                       int64_t n) {
+  void *blk;
+  uint64_t blk_size, at;
+  if (n <= 0) return;
+  if (!sa_cx_resolve(dst, 0, n, &blk, &blk_size, &at)) {
+    sa_raw_memmove(dst, src, (size_t)n);
+    return;
+  }
+  /* snapshot when src overlaps this block (real or shadow
+     range): the interpreter copies through a temp buffer */
+  {
+    uintptr_t s = (uintptr_t)src;
+    uintptr_t b = (uintptr_t)blk;
+    struct sa_shadow_ent *e = sa_shadow_find(blk);
+    uint64_t span = blk_size;
+    if (e && e->cap > span) span = e->cap;
+    if (s >= b && s < b + span) {
+      char *tmp = (char *)malloc((size_t)n);
+      if (!tmp) sa_panic(101);
+      sa_raw_memcpy(tmp, src, (size_t)n);
+      sa_shadow_write(blk, blk_size, at, tmp, (uint64_t)n);
+      free(tmp);
+      return;
+    }
+  }
+  sa_shadow_write(blk, blk_size, at, src, (uint64_t)n);
+}
+static SA_UNUSED void sa_cx_memcpy_dst(void *dst, const void *src, int64_t n) {
+  /* sart: no glock (registered) */
+  sa_cx_memcpy_dst_impl(dst, src, n);
+  /* sart: no gunlock (registered) */
+}
+
+static SA_UNUSED void sa_cx_mem_copy_impl(void *dst, void *src,
+                                     int64_t count) {
+  int64_t n = sa_cx_mem_i63(count);
+  if (n <= 0 || !dst || !src) return;
+  /* interpreter bytes_of_ptr + mem_copy_in: past-cap panics
+     101, src overshoot zero-fills, dst overshoot grows
+     (shadow table) */
+  if (n > 1073741824LL) sa_panic(101);
+  sa_cx_memcpy_dst(dst, src, n);
+}
+static SA_UNUSED void sa_cx_mem_copy(void *dst, void *src, int64_t n) {
+  /* sart: no glock (registered) */
+  sa_cx_mem_copy_impl(dst, src, n);
+  /* sart: no gunlock (registered) */
+}
+static SA_UNUSED sa_cx_mem_ent *sa_cx_mem_find(void *ptr) {
+  uint64_t i;
+  for (i = 0; i < sa_cx_mem_n; i++)
+    if (sa_cx_mem_tab[i].alive && sa_cx_mem_tab[i].ptr == ptr)
+      return &sa_cx_mem_tab[i];
+  return 0;
+}
+static SA_UNUSED sa_cx_mem_ent *sa_cx_mem_find_interior(void *ptr) {
+  uint64_t i;
+  for (i = 0; i < sa_cx_mem_n; i++) {
+    char *base = (char *)sa_cx_mem_tab[i].ptr;
+    if (sa_cx_mem_tab[i].alive && (char *)ptr > base
+        && (uint64_t)((char *)ptr - base) < sa_cx_mem_tab[i].len)
+      return &sa_cx_mem_tab[i];
+  }
+  return 0;
+}
+
+
+static SA_UNUSED void *sa_cx_mem_realloc_impl(void *ptr, int64_t size) {
+  int64_t n = sa_cx_mem_i63(size);
+  uint64_t nsize;
+  sa_cx_mem_ent *e;
+  void *np;
+  if (n < 0) {
+    sa_panic(1704);
+    return 0;
+  }
+  nsize = (uint64_t)n;
+  if (!ptr) return sa_cx_mem_block(nsize);
+  e = sa_cx_mem_find(ptr);
+  if (e) {
+    if (nsize <= e->len) {
+      e->len = nsize;
+      return ptr;
+    }
+    np = calloc(1, (size_t)nsize);
+    if (!np) return 0;
+    memcpy(np, ptr, (size_t)e->len);
+    sa_reg_remove(ptr);
+    free(ptr);
+    e->alive = 0;
+    sa_cx_mem_track(np, nsize);
+    return np;
+  }
+  if (sa_cx_mem_find_interior(ptr))
+    return sa_cx_mem_block(nsize);
+  sa_reg_remove(ptr);
+  np = realloc(ptr, nsize ? (size_t)nsize : 1);
+  if (np) sa_cx_mem_track(np, nsize);
+  return np;
+}
+static SA_UNUSED void * sa_cx_mem_realloc(void *ptr, int64_t size) {
+  void * r;
+  /* sart: no glock (registered) */
+  r = sa_cx_mem_realloc_impl(ptr, size);
+  /* sart: no gunlock (registered) */
+  return r;
+}
+static SA_UNUSED void sa_cx_memset_dst_impl(void *dst, int byte,
+                                       int64_t n) {
+  void *blk;
+  uint64_t blk_size, at;
+  if (n <= 0) return;
+  if (!sa_cx_resolve(dst, 0, n, &blk, &blk_size, &at)) {
+    sa_raw_memset(dst, byte, (size_t)n);
+    return;
+  }
+  sa_shadow_memset(blk, blk_size, at, byte, (uint64_t)n);
+}
+static SA_UNUSED void sa_cx_memset_dst(void *dst, int byte, int64_t n) {
+  /* sart: no glock (registered) */
+  sa_cx_memset_dst_impl(dst, byte, n);
+  /* sart: no gunlock (registered) */
+}
+static SA_UNUSED void sa_cx_mem_set_impl(void *dst, int64_t byte,
+                                         int64_t count) {
+  int64_t n = sa_cx_mem_i63(count);
+  if (n <= 0 || !dst) return;
+  if (n > 1073741824LL) sa_panic(101);
+  sa_cx_memset_dst(dst, (int)byte, n);
+}
+static SA_UNUSED void sa_cx_mem_set(void *dst, int64_t byte,
+                                    int64_t n) {
+  /* sart: no glock (registered) */
+  sa_cx_mem_set_impl(dst, byte, n);
+  /* sart: no gunlock (registered) */
+}
+static SA_UNUSED int64_t sa_cx_st_code_point_at(void *p, int64_t len,
+                                                int64_t idx) {
+  sa_cx_st_slice s = sa_cx_st_in(p, len);
+  if (s.bad) return -1;
+  idx = sa_cx_st_i63(idx);
+  if (idx < 0 || idx >= s.n) return -1;
+  return s.p[idx];
+}
+static SA_UNUSED uint64_t sa_cx_st_concat(void *a, int64_t alen,
+                                          void *b, int64_t blen) {
+  sa_cx_st_slice x = sa_cx_st_in(a, alen);
+  sa_cx_st_slice y;
+  char *buf;
+  uint64_t h;
+  if (x.bad) return 0;
+  y = sa_cx_st_in(b, blen);
+  if (y.bad) return 0;
+  buf = (char *)malloc((size_t)(x.n + y.n > 0 ? x.n + y.n : 1));
+  if (x.n) memcpy(buf, x.p, (size_t)x.n);
+  if (y.n) memcpy(buf + x.n, y.p, (size_t)y.n);
+  h = sa_fmt_new(buf, (uint64_t)(x.n + y.n));
+  free(buf);
+  return h;
+}
+static SA_UNUSED uint64_t sa_cx_st_fmt_of(const unsigned char *p, int64_t n) {
+  return sa_fmt_new((const char *)p, (uint64_t)n);
+}
+static SA_UNUSED uint64_t sa_cx_st_from_bytes(void *p, int64_t len) {
+  sa_cx_st_slice s = sa_cx_st_in(p, len);
+  if (s.bad) return 0;
+  return sa_cx_st_fmt_of(s.p, s.n);
+}
+static SA_UNUSED uint64_t sa_cx_st_from_char_code(uint64_t code) {
+  char c = (char)(code & 0xFF);
+  return sa_fmt_new(&c, 1);
+}
+static SA_UNUSED uint64_t sa_cx_st_from_code_point(int64_t code) {
+  char buf[4];
+  int64_t cp = sa_cx_st_i63(code);
+  int n;
+  if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+    cp = 0xFFFD;
+  if (cp < 0x80) {
+    buf[0] = (char)cp;
+    n = 1;
+  } else if (cp < 0x800) {
+    buf[0] = (char)(0xC0 | (cp >> 6));
+    buf[1] = (char)(0x80 | (cp & 0x3F));
+    n = 2;
+  } else if (cp < 0x10000) {
+    buf[0] = (char)(0xE0 | (cp >> 12));
+    buf[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+    buf[2] = (char)(0x80 | (cp & 0x3F));
+    n = 3;
+  } else {
+    buf[0] = (char)(0xF0 | (cp >> 18));
+    buf[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+    buf[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+    buf[3] = (char)(0x80 | (cp & 0x3F));
+    n = 4;
+  }
+  return sa_fmt_new(buf, (uint64_t)n);
+}
+static SA_UNUSED int64_t sa_cx_st_index_of_impl(sa_cx_st_slice hay,
+                                                sa_cx_st_slice ndl,
+                                                int64_t from, int fold) {
+  int64_t start = from < hay.n ? from : hay.n;
+  int64_t i, j;
+  if (ndl.n == 0) return start;
+  if (from < 0) return -1;
+  if (ndl.n > hay.n || start > hay.n - ndl.n) return -1;
+  for (i = start; i <= hay.n - ndl.n; i++) {
+    for (j = 0; j < ndl.n; j++) {
+      unsigned char hc = hay.p[i + j], nc = ndl.p[j];
+      if (fold) {
+        hc = sa_cx_st_fold(hc);
+        nc = sa_cx_st_fold(nc);
+      }
+      if (hc != nc) break;
+    }
+    if (j >= ndl.n) return i;
+  }
+  return -1;
+}
+static SA_UNUSED int64_t sa_cx_st_index_rel(void *h, int64_t hlen, void *n,
+                                            int64_t nlen, int64_t from,
+                                            uint64_t fold) {
+  sa_cx_st_slice hay, ndl;
+  int64_t r;
+  from = sa_cx_st_i63(from);
+  if (from > sa_cx_st_i63(hlen)) return -1;
+  hay = sa_cx_st_in(h, hlen);
+  if (hay.bad) return -1;
+  ndl = sa_cx_st_in(n, nlen);
+  if (ndl.bad) return -1;
+  r = sa_cx_st_index_of_impl(hay, ndl, from, fold != 0);
+  return r < 0 ? -1 : r - from;
+}
+static SA_UNUSED int32_t sa_cx_tk_coop_take_result(void *out) {
+  if (out) sa_cx_slot32(out, 0);
+  return 1;
+}
+static SA_UNUSED int32_t sa_cx_tk_run_entry(uint64_t entry, uint64_t arg) {
+  if (entry) ((sa_cx_tk_entry)(uintptr_t)entry)(arg);
+  return 0;
+}
+static SA_UNUSED int64_t sa_cx_ws_i63(int64_t v) {
+  int64_t r = (int64_t)((uint64_t)v << 1);
+  return r >> 1;
+}
+static SA_UNUSED void sa_cx_ws_loud(const char *msg) {
+  fprintf(stderr, "error[Runtime]: %s\n", msg);
+  exit(1);
+}
+typedef struct {
+  uint32_t h[5];
+  uint64_t len;
+  unsigned char buf[64];
+  size_t n;
+} sa_cx_ws_sha1_ctx;
+static SA_UNUSED uint32_t sa_cx_ws_rol(uint32_t x, int b) {
+  return (x << b) | (x >> (32 - b));
+}
+static SA_UNUSED void sa_cx_ws_sha1_block(sa_cx_ws_sha1_ctx *c,
+                                          const unsigned char *p) {
+  uint32_t w[80];
+  for (int i = 0; i < 16; i++)
+    w[i] = ((uint32_t)p[4*i] << 24) | ((uint32_t)p[4*i+1] << 16) |
+           ((uint32_t)p[4*i+2] << 8) | (uint32_t)p[4*i+3];
+  for (int i = 16; i < 80; i++)
+    w[i] = sa_cx_ws_rol(w[i-3] ^ w[i-8] ^ w[i-14] ^ w[i-16], 1);
+  uint32_t a=c->h[0], b=c->h[1], d=c->h[2], e=c->h[3], f=c->h[4];
+  for (int i = 0; i < 80; i++) {
+    uint32_t fn, k;
+    if (i < 20) { fn = (b & d) | (~b & e); k = 0x5A827999u; }
+    else if (i < 40) { fn = b ^ d ^ e; k = 0x6ED9EBA1u; }
+    else if (i < 60) { fn = (b & d) | (b & e) | (d & e); k = 0x8F1BBCDCu; }
+    else { fn = b ^ d ^ e; k = 0xCA62C1D6u; }
+    uint32_t t = sa_cx_ws_rol(a,5) + fn + f + k + w[i];
+    f = e; e = d; d = sa_cx_ws_rol(b,30); b = a; a = t;
+  }
+  c->h[0]+=a; c->h[1]+=b; c->h[2]+=d; c->h[3]+=e; c->h[4]+=f;
+}
+static SA_UNUSED void sa_cx_ws_sha1_update(sa_cx_ws_sha1_ctx *c,
+                                           const unsigned char *p,
+                                           size_t len) {
+  c->len += len;
+  while (len) {
+    size_t take = 64 - c->n;
+    if (take > len) take = len;
+    memcpy(c->buf + c->n, p, take);
+    c->n += take; p += take; len -= take;
+    if (c->n == 64) { sa_cx_ws_sha1_block(c, c->buf); c->n = 0; }
+  }
+}
+static SA_UNUSED void sa_cx_ws_sha1_final(sa_cx_ws_sha1_ctx *c,
+                                          unsigned char out[20]) {
+  uint64_t bits = c->len * 8;
+  unsigned char pad = 0x80;
+  sa_cx_ws_sha1_update(c, &pad, 1);
+  pad = 0;
+  while (c->n != 56) sa_cx_ws_sha1_update(c, &pad, 1);
+  unsigned char lb[8];
+  for (int i = 0; i < 8; i++) lb[i] = (unsigned char)(bits >> (56 - 8*i));
+  /* feed length without counting it */
+  for (int i = 0; i < 8; i++) {
+    c->buf[c->n++] = lb[i];
+    if (c->n == 64) { sa_cx_ws_sha1_block(c, c->buf); c->n = 0; }
+  }
+  for (int i = 0; i < 5; i++) {
+    out[4*i] = (unsigned char)(c->h[i] >> 24);
+    out[4*i+1] = (unsigned char)(c->h[i] >> 16);
+    out[4*i+2] = (unsigned char)(c->h[i] >> 8);
+    out[4*i+3] = (unsigned char)c->h[i];
+  }
+}
+static SA_UNUSED int32_t sa_cx_ws_accept_key(void *key, int64_t klen,
+                                             void *out, int64_t cap,
+                                             void *olen) {
+  if (!olen) sa_cx_ws_loud("store to non-pointer");
+  sa_cx_slot64(olen, 0);
+  if (sa_cx_ws_i63(cap) < 28) return 9;
+  int64_t n = sa_cx_ws_i63(klen);
+  if (n > 1073741824LL) return 1;
+  if (n > 0 && !key) return 1;
+  const unsigned char *k = (const unsigned char *)key;
+  sa_cx_ws_sha1_ctx c;
+  c.h[0]=0x67452301u; c.h[1]=0xEFCDAB89u; c.h[2]=0x98BADCFEu;
+  c.h[3]=0x10325476u; c.h[4]=0xC3D2E1F0u; c.len=0; c.n=0;
+  if (n > 0) sa_cx_ws_sha1_update(&c, k, (size_t)n);
+  static const char guid[] = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+  sa_cx_ws_sha1_update(&c, (const unsigned char *)guid, 36);
+  unsigned char dig[20];
+  sa_cx_ws_sha1_final(&c, dig);
+  static const char b64[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  char accept[28];
+  for (int i = 0; i < 6; i++) {
+    uint32_t v = ((uint32_t)dig[3*i] << 16) | ((uint32_t)dig[3*i+1] << 8) |
+                 dig[3*i+2];
+    accept[4*i] = b64[(v >> 18) & 63];
+    accept[4*i+1] = b64[(v >> 12) & 63];
+    accept[4*i+2] = b64[(v >> 6) & 63];
+    accept[4*i+3] = b64[v & 63];
+  }
+  uint32_t v = ((uint32_t)dig[18] << 16) | ((uint32_t)dig[19] << 8);
+  accept[24] = b64[(v >> 18) & 63];
+  accept[25] = b64[(v >> 12) & 63];
+  accept[26] = b64[(v >> 6) & 63];
+  accept[27] = '=';
+  if (out) sa_cx_out_copy(out, accept, 28);
+  sa_cx_slot64(olen, 28);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_ws_frame_build(int64_t opcode, int64_t fin,
+                                              void *payload, int64_t plen,
+                                              void *mask, int masked_variant,
+                                              void *out, int64_t cap,
+                                              void *olen) {
+  if (!olen) sa_cx_ws_loud("store to non-pointer");
+  sa_cx_slot64(olen, 0);
+  int64_t n = sa_cx_ws_i63(plen);
+  if (n < 0 || n > 1073741824LL) return 1;
+  if (n > 0 && !payload) return 1;
+  unsigned char mask_bytes[4] = {0, 0, 0, 0};
+  int masked = masked_variant && mask != NULL;
+  if (masked) {
+    const unsigned char *mk =
+      (const unsigned char *)mask;
+    memcpy(mask_bytes, mk, 4);
+  }
+  int64_t hdr = 1 + (n < 126 ? 1 : n <= 65535 ? 3 : 9) + (masked ? 4 : 0);
+  int64_t total = hdr + n;
+  if (total > sa_cx_ws_i63(cap)) return 9;
+  const unsigned char *pay =
+    (const unsigned char *)payload;
+  unsigned char *frame = (unsigned char *)malloc((size_t)total);
+  if (!frame) return 1;
+  int64_t o = 0;
+  frame[o++] = (unsigned char)((fin ? 0x80 : 0) | (opcode & 0x0F));
+  int mbit = masked ? 0x80 : 0;
+  if (n < 126) frame[o++] = (unsigned char)(mbit | n);
+  else if (n <= 65535) {
+    frame[o++] = (unsigned char)(mbit | 126);
+    frame[o++] = (unsigned char)(n >> 8);
+    frame[o++] = (unsigned char)n;
+  } else {
+    frame[o++] = (unsigned char)(mbit | 127);
+    for (int i = 7; i >= 0; i--)
+      frame[o++] = (unsigned char)((uint64_t)n >> (8 * i));
+  }
+  if (masked) {
+    memcpy(frame + o, mask_bytes, 4);
+    o += 4;
+    for (int64_t i = 0; i < n; i++)
+      frame[o + i] = (unsigned char)(pay[i] ^ mask_bytes[i & 3]);
+  } else if (n > 0) {
+    memcpy(frame + o, pay, (size_t)n);
+  }
+  if (out) sa_cx_out_copy(out, frame, total);
+  free(frame);
+  sa_cx_slot64(olen, (uint64_t)total);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_ws_unmask(void *payload, int64_t plen,
+                                         void *mask) {
+  if (!mask) return 1;
+  plen = (int64_t)((uint64_t)plen << 1) >> 1;
+  if (plen < 0 || plen > 1073741824LL) return 1;
+  if (plen > 0 && !payload) return 1;
+  unsigned char *p = (unsigned char *)payload;
+  unsigned char mk[4];
+  memcpy(mk, mask, 4);
+  for (int64_t i = 0; i < plen; i++) p[i] ^= mk[i & 3];
+  return 0;
+}
+static SA_UNUSED char *sa_fmt_f64_text(double v, int64_t prec, uint64_t *out_len) {
+  /* Mirror interpreter Printf "%.*f" prec v: OCaml takes abs of a
+     negative precision (C would treat it as omitted, i.e. 6), and
+     the buffer is sized from snprintf so large precision or large
+     magnitude never truncates.  Precision magnitude above INT_MAX
+     saturates; the interpreter would attempt a multi-GB string. */
+  uint64_t aprec = prec < 0 ? (uint64_t)(-(prec + 1)) + 1 : (uint64_t)prec;
+  int p = aprec > 2147483647ULL ? 2147483647 : (int)aprec;
+  int need = snprintf(0, 0, "%.*f", p, v);
+  char *buf = malloc((size_t)need + 1);
+  snprintf(buf, (size_t)need + 1, "%.*f", p, v);
+  *out_len = (uint64_t)need;
+  return buf;
+}
+
+static SA_UNUSED int32_t sa_fmt_into(const char *data, uint64_t len, void *out, int64_t cap, void *out_len) {
+  if (out_len) sa_cx_slot64(out_len, len);
+  uint64_t n = cap <= 0 ? 0 : ((uint64_t)cap < len ? (uint64_t)cap : len);
+  if (out && n) sa_cx_out_copy(out, data, (int64_t)n);
+  return 0;
+}
+static SA_UNUSED int32_t sa_fmt_f64_into_cap(double v, int64_t prec, void *out, int64_t cap, void *out_len) {
+  uint64_t len; char *text = sa_fmt_f64_text(v, prec, &len);
+  int32_t rc = sa_fmt_into(text, len, out, cap, out_len);
+  free(text);
+  return rc;
+}
+static SA_UNUSED int sa_fmt_shortest(char *buf, size_t cap, double v) {
+  /* Mirror the interpreter f64_shortest_text byte for byte: shortest
+     round-trip digits via %.*e, fixed for -4 <= exp10 < 16 else
+     scientific, ".0" on bare integers, nan sign dropped. */
+  uint64_t bits; memcpy(&bits, &v, sizeof bits);
+  uint64_t mag = bits & 0x7fffffffffffffffULL;
+  if (mag > 0x7ff0000000000000ULL) return snprintf(buf, cap, "nan");
+  if (mag == 0x7ff0000000000000ULL)
+    return snprintf(buf, cap, "%sinf", (bits >> 63) ? "-" : "");
+  double av; memcpy(&av, &mag, sizeof av);
+  char etxt[64]; int ndig = 17;
+  for (int d = 1; d <= 17; d++) {
+    snprintf(etxt, sizeof etxt, "%.*e", d - 1, av);
+    double back = strtod(etxt, 0);
+    uint64_t bb; memcpy(&bb, &back, sizeof bb);
+    if (bb == mag) { ndig = d; break; }
+  }
+  if (ndig == 17) snprintf(etxt, sizeof etxt, "%.16e", av);
+  char digits[24]; int n = 0; const char *p = etxt;
+  while (*p && *p != 'e') { if (*p != '.') digits[n++] = *p; p++; }
+  int exp10 = atoi(p + 1);
+  while (n > 1 && digits[n - 1] == '0') n--;
+  digits[n] = 0;
+  char body[64]; int m = 0;
+  if (exp10 < -4 || exp10 >= 16) {
+    body[m++] = digits[0];
+    if (n > 1) { body[m++] = '.'; for (int i = 1; i < n; i++) body[m++] = digits[i]; }
+    m += snprintf(body + m, sizeof body - (size_t)m, "e%+03d", exp10);
+  } else if (exp10 >= n - 1) {
+    for (int i = 0; i < n; i++) body[m++] = digits[i];
+    for (int i = 0; i < exp10 - (n - 1); i++) body[m++] = '0';
+    body[m] = 0;
+  } else if (exp10 >= 0) {
+    for (int i = 0; i <= exp10; i++) body[m++] = digits[i];
+    body[m++] = '.';
+    for (int i = exp10 + 1; i < n; i++) body[m++] = digits[i];
+    body[m] = 0;
+  } else {
+    body[m++] = '0'; body[m++] = '.';
+    for (int i = 0; i < -exp10 - 1; i++) body[m++] = '0';
+    for (int i = 0; i < n; i++) body[m++] = digits[i];
+    body[m] = 0;
+  }
+  int has_dot = 0;
+  for (int i = 0; i < m; i++) if (body[i] == '.' || body[i] == 'e') has_dot = 1;
+  return snprintf(buf, cap, "%s%s%s", (bits >> 63) ? "-" : "", body,
+                  has_dot ? "" : ".0");
+}
 "#)
 }
