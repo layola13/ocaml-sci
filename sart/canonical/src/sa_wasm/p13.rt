@@ -1,0 +1,256 @@
+// emit-unsigned join dataflow (split from p02, <=1000 lines)
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use std::collections::HashMap;
+
+    // emit-unsigned transfer: mirror emit-time reg_unsigned/
+    // reg_bits updates for join dataflow.
+    pub fn unsigned_transfer(ctx: &Ctx, m: &Module, b: &Body,
+                             uns: &mut HashMap<String, bool>,
+                             bits: &mut HashMap<String, i64>) {
+        let get_u = |uns: &HashMap<String, bool>, a: &Value| -> bool {
+            match a {
+                Value::Reg(n__id) => {
+                    let n = sa_base::syntax::name_str(*n__id);
+                    match uns.get(n) { Some(&u) => u, None => false }
+                }
+                _ => false,
+            }
+        };
+        match b {
+            Body::Load { dst, ty, .. }
+            | Body::Atomic_load { dst, ty, .. } => {
+                uns.insert(dst.clone(), prim_unsigned(*ty));
+                bits.insert(dst.clone(), prim_type_bits(*ty));
+            }
+            Body::Borrow { dst, src, .. } => {
+                let u = match uns.get(src) {
+                    Some(&x) => x, None => false };
+                uns.insert(dst.clone(), u);
+                match bits.get(src) {
+                    Some(&bb) => { bits.insert(dst.clone(), bb); }
+                    None => {}
+                }
+            }
+            Body::Assign { dst, src } => {
+                uns.insert(dst.clone(), get_u(uns, src));
+            }
+            Body::Op { dst, op, a, target_ty: tc, .. } => {
+                let target_ty =
+                    sa_base::syntax::prim_ty_of_code(*tc);
+                let lhs_u = get_u(uns, a);
+                match op {
+                    OpKind::Op_trunc | OpKind::Op_zext
+                    | OpKind::Op_sext => {
+                        uns.insert(dst.clone(), match target_ty {
+                            Some(t) => prim_unsigned(t),
+                            None => lhs_u,
+                        });
+                        bits.insert(dst.clone(), match target_ty {
+                            Some(t) => prim_type_bits(t),
+                            None => 64,
+                        });
+                    }
+                    OpKind::Op_bitcast => {
+                        uns.insert(dst.clone(), match target_ty {
+                            Some(t) => prim_unsigned(t),
+                            None => lhs_u,
+                        });
+                        bits.insert(dst.clone(), match target_ty {
+                            Some(t) => prim_type_bits(t),
+                            None => 64,
+                        });
+                    }
+                    OpKind::Op_eq | OpKind::Op_ne
+                    | OpKind::Op_slt | OpKind::Op_sle
+                    | OpKind::Op_sgt | OpKind::Op_sge
+                    | OpKind::Op_ult | OpKind::Op_ule
+                    | OpKind::Op_ugt | OpKind::Op_uge
+                    | OpKind::Op_lt | OpKind::Op_gt
+                    | OpKind::Op_fcmp_eq | OpKind::Op_fcmp_ne
+                    | OpKind::Op_fcmp_lt | OpKind::Op_fcmp_le
+                    | OpKind::Op_fcmp_gt | OpKind::Op_fcmp_ge => {
+                        uns.insert(dst.clone(), false);
+                        bits.insert(dst.clone(), 1);
+                    }
+                    OpKind::Op_fadd | OpKind::Op_fsub
+                    | OpKind::Op_fmul | OpKind::Op_fdiv
+                    | OpKind::Op_fneg | OpKind::Op_sitofp
+                    | OpKind::Op_uitofp | OpKind::Op_fptrunc
+                    | OpKind::Op_fpext => {
+                        uns.insert(dst.clone(), false);
+                        bits.insert(dst.clone(), 64);
+                    }
+                    _ => {
+                        uns.insert(dst.clone(), lhs_u);
+                        bits.insert(dst.clone(), 64);
+                    }
+                }
+            }
+            Body::Call { dst, func, .. } => {
+                match dst {
+                    Some(d) => {
+                        let mut u = false;
+                        let mut bb: i64 = 64;
+                        match ctx.sig_index.get(func) {
+                            Some(&si) => {
+                                let rt = m.sigs[si as usize]
+                                    .return_ty;
+                                u = prim_unsigned(rt);
+                                bb = prim_type_bits(rt);
+                            }
+                            None => {}
+                        }
+                        uns.insert(d.clone(), u);
+                        bits.insert(d.clone(), bb);
+                    }
+                    None => {}
+                }
+            }
+            Body::Try_op { dst, src } => {
+                let u = match uns.get(src) {
+                    Some(&x) => x, None => false };
+                uns.insert(dst.clone(), u);
+            }
+            Body::Raw_cast { dst, src }
+            | Body::Assume_safe { dst, src }
+            | Body::Assume_borrow { dst, src, .. } => {
+                let u = match uns.get(src) {
+                    Some(&x) => x, None => false };
+                uns.insert(dst.clone(), u);
+            }
+            Body::Alloc { dst, .. } | Body::Ptr_add { dst, .. }
+            | Body::Atomic_rmw { dst, .. } => {
+                uns.insert(dst.clone(), false);
+                bits.insert(dst.clone(), 64);
+            }
+            Body::Cmpxchg { dst, .. } => {
+                uns.insert(dst.clone(), false);
+                bits.insert(dst.clone(), 64);
+            }
+            _ => {}
+        }
+    }
+
+
+    pub fn label_pos(labels: &Vec<String>, name: &str) -> i64 {
+        let mut i: usize = 0;
+        while i < labels.len() {
+            if &labels[i] == name { return i as i64; }
+            i += 1;
+        }
+        0
+    }
+
+    pub fn unsigned_entry_states(ctx: &Ctx, m: &Module,
+        s: &FuncSig, blocks: &Vec<Vec<i64>>,
+        labels: &Vec<String>)
+        -> (Vec<HashMap<String, bool>>,
+            Vec<HashMap<String, i64>>) {
+        // emit-unsigned join dataflow: block entry
+        // unsigned/bits, merge OR (unsigned wins) / min
+        // width; params seed block 0.
+        let mut entry_uns: Vec<HashMap<String, bool>> =
+            Vec::new();
+        let mut entry_bits: Vec<HashMap<String, i64>> =
+            Vec::new();
+        let mut bi0: usize = 0;
+        while bi0 < blocks.len() {
+            entry_uns.push(HashMap::new());
+            entry_bits.push(HashMap::new());
+            bi0 += 1;
+        }
+        let mut pi: usize = 0;
+        while pi < s.params.len() {
+            entry_uns[0].insert(s.params[pi].pname.clone(),
+                prim_unsigned(s.params[pi].pty));
+            entry_bits[0].insert(s.params[pi].pname.clone(),
+                prim_type_bits(s.params[pi].pty));
+            pi += 1;
+        }
+        let mut changed = true;
+        let mut rounds: i64 = 0;
+        while changed && rounds < 10000 {
+            changed = false;
+            rounds += 1;
+            let mut blk: usize = 0;
+            while blk < blocks.len() {
+                let mut uns = entry_uns[blk].clone();
+                let mut bits = entry_bits[blk].clone();
+                let mut ii: usize = 0;
+                while ii < blocks[blk].len() {
+                    let idx = blocks[blk][ii];
+                    unsigned_transfer(ctx, m,
+                        &m.insts[idx as usize].body,
+                        &mut uns, &mut bits);
+                    ii += 1;
+                }
+                // successors
+                let mut succ: Vec<i64> = Vec::new();
+                let mut falls = true;
+                let mut ii2: usize = 0;
+                while ii2 < blocks[blk].len() {
+                    let idx = blocks[blk][ii2];
+                    match &m.insts[idx as usize].body {
+                        Body::Jmp(l) => {
+                            succ.push(label_pos(labels, l));
+                            falls = false;
+                        }
+                        Body::Br { then_label, else_label, .. } => {
+                            succ.push(label_pos(labels, then_label));
+                            succ.push(label_pos(labels, else_label));
+                            falls = false;
+                        }
+                        Body::Br_null { null_label,
+                                        notnull_label, .. } => {
+                            succ.push(label_pos(labels, null_label));
+                            succ.push(label_pos(labels, notnull_label));
+                            falls = false;
+                        }
+                        Body::Return(_) => { falls = false; }
+                        _ => {}
+                    }
+                    ii2 += 1;
+                }
+                if falls && blk + 1 < blocks.len() {
+                    succ.push((blk + 1) as i64);
+                }
+                let mut si: usize = 0;
+                while si < succ.len() {
+                    let t = succ[si] as usize;
+                    if t < blocks.len() {
+                        for (k, v) in uns.iter() {
+                            let cur = match entry_uns[t].get(k) {
+                                Some(&x) => x, None => false };
+                            if *v && !cur {
+                                entry_uns[t].insert(k.clone(),
+                                                    true);
+                                changed = true;
+                            } else if entry_uns[t].get(k).is_none() {
+                                entry_uns[t].insert(k.clone(),
+                                                    *v);
+                                changed = true;
+                            }
+                        }
+                        for (k, v) in bits.iter() {
+                            let cur = match entry_bits[t].get(k) {
+                                Some(&x) => x, None => 0 };
+                            let nv = if cur == 0 { *v }
+                                else if *v == 0 { cur }
+                                else if *v < cur { *v }
+                                else { cur };
+                            if nv != cur {
+                                entry_bits[t].insert(k.clone(),
+                                                     nv);
+                                changed = true;
+                            }
+                        }
+                    }
+                    si += 1;
+                }
+                blk += 1;
+            }
+        }
+        (entry_uns, entry_bits)
+    }
