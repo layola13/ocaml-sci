@@ -960,6 +960,10 @@ pub fn ej_consts_init(ctx: &EjCtx, m: &syntax::Module)
             let x = buf[j];
             if x == 34 {
                 out.push_str("\\\"");
+            } else if x == 96 {
+                // literal backtick would abort the rename
+                // pass (template-literal guard)
+                out.push_str("\\x60");
             } else if x == 92 {
                 out.push_str("\\\\");
             } else if x == 0 {
