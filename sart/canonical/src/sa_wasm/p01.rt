@@ -23,6 +23,8 @@ use std::collections::HashMap;
         pub func_type: Vec<i64>,
         pub indirect: HashMap<i64, Indirect>,
         pub table_size: i64,
+        pub threaded: bool,
+        pub nhelp: i64,
         pub err: String,
     }
 

@@ -4,7 +4,7 @@ use sa_base::sa_types::*;
 use sa_base::syntax::*;
 use std::collections::HashMap;
 
-    pub fn emit(m: &Module) -> Result<(Vec<u8>, String), String> {
+    pub fn emit(m: &Module, threaded: bool) -> Result<(Vec<u8>, String), String> {
         let mut ctx = Ctx {
             func_index: HashMap::new(), sig_index: HashMap::new(),
             const_addr: HashMap::new(), text_addr: HashMap::new(),
@@ -12,6 +12,7 @@ use std::collections::HashMap;
             imports: Vec::new(), defined: Vec::new(),
             types: Vec::new(), func_type: Vec::new(),
             indirect: HashMap::new(), table_size: 0,
+            threaded: threaded, nhelp: NHELP,
             err: String::new(),
         };
         if !prepare(&mut ctx, m) { return Err(ctx.err.clone()); }
@@ -130,14 +131,14 @@ use std::collections::HashMap;
         }
         // function section
         let mut sec3: Vec<u8> = Vec::new();
-        uleb(&mut sec3, (ctx.defined.len() as i64 + NHELP) as u64);
+        uleb(&mut sec3, (ctx.defined.len() as i64 + ctx.nhelp) as u64);
         let mut fi = ctx.imports.len();
         while fi < ctx.func_type.len() {
             uleb(&mut sec3, ctx.func_type[fi] as u64);
             fi += 1;
         }
         let mut h: usize = 0;
-        while (h as i64) < NHELP { uleb(&mut sec3, helper_tys[h] as u64); h += 1; }
+        while (h as i64) < ctx.nhelp { uleb(&mut sec3, helper_tys[h] as u64); h += 1; }
         section(&mut out, 3, &sec3);
         // table section: funcref, one entry per import +
         // defined function (closure code_index space;
@@ -219,7 +220,7 @@ use std::collections::HashMap;
         section(&mut out, 9, &sec9);
         // code section
         let mut sec10: Vec<u8> = Vec::new();
-        uleb(&mut sec10, (bodies.len() as i64 + NHELP) as u64);
+        uleb(&mut sec10, (bodies.len() as i64 + ctx.nhelp) as u64);
         let mut bi: usize = 0;
         while bi < bodies.len() {
             let mut k: usize = 0;
@@ -229,7 +230,7 @@ use std::collections::HashMap;
             bi += 1;
         }
         let mut hh: i64 = 0;
-        while hh < NHELP {
+        while hh < ctx.nhelp {
             let hb = if hh < 12 {
                 helper_body(hh, helper_base)
             } else {
@@ -284,7 +285,7 @@ use std::collections::HashMap;
         wname(&mut names, sa_base::__INTERN_2213);
         let mut sub: Vec<u8> = Vec::new();
         let total = ctx.imports.len() + ctx.defined.len()
-            + NHELP as usize;
+            + ctx.nhelp as usize;
         uleb(&mut sub, total as u64);
         let mut ni: usize = 0;
         while ni < ctx.imports.len() {
