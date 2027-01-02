@@ -1,9 +1,10 @@
 <!doctype html><meta charset="utf-8"><title>blend-trees-1d</title>
 <style>body{margin:0;background:#111}canvas{display:block;width:58%!important;height:100vh!important}</style>
+<script type="importmap">{"imports":{"playcanvas":"../../../../../vendor/playcanvas.mjs"}}</script>
 <script type="module">
 import * as pc from '../../../../../vendor/playcanvas.mjs';
-import * as logic from './logic.mjs?v=20270102bf';
-import { runThin } from '../../../../../host/pc_thin.mjs?v=20270102bf';
+import * as logic from './logic.mjs?v=20270102bg';
+import { runThin } from '../../../../../host/pc_thin.mjs?v=20270102bg';
 import { showSources } from '../../../../../host/demo_page.mjs';
 runThin(pc, logic);
 showSources();
