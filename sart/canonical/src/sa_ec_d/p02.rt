@@ -629,7 +629,32 @@ fn ec_chunk_defs(chunk: &str) -> Vec<String> {
 
 pub fn ec_emit_module(m: &syntax::Module, shrink: bool)
     -> Result<String, String> {
-    let mut out = String::from(EC_PRELUDE);
+    // ruili-sart diff21: feature macros + unified include block
+    // hoisted ahead of every shard (shard-local includes stay,
+    // include guards make them no-ops). Fixes include-after-use
+    // (struct timeval) and gives declared libc externs their
+    // system prototypes at every call site.
+    let mut out = String::from(
+        "#ifndef _GNU_SOURCE\n#define _GNU_SOURCE 1\n#endif\n\
+#ifndef _DEFAULT_SOURCE\n#define _DEFAULT_SOURCE 1\n#endif\n\
+#ifndef _POSIX_C_SOURCE\n#define _POSIX_C_SOURCE 200809L\n#endif\n");
+    out.push_str(EC_PRELUDE);
+    out.push_str(
+        "#include <errno.h>\n#include <limits.h>\n\
+#include <strings.h>\n\
+#if !defined(_WIN32)\n\
+#include <unistd.h>\n#include <fcntl.h>\n#include <dirent.h>\n\
+#include <poll.h>\n#include <regex.h>\n#include <sched.h>\n\
+#include <signal.h>\n#include <termios.h>\n#include <dlfcn.h>\n\
+#include <ifaddrs.h>\n#include <netdb.h>\n#include <net/if.h>\n\
+#include <arpa/inet.h>\n#include <netinet/in.h>\n\
+#include <netinet/tcp.h>\n#include <sys/types.h>\n\
+#include <sys/stat.h>\n#include <sys/time.h>\n\
+#include <sys/socket.h>\n#include <sys/un.h>\n\
+#include <sys/wait.h>\n#include <sys/ioctl.h>\n\
+#include <sys/mman.h>\n\
+extern int *__errno_location(void);\n\
+#endif\n");
     // Forward declarations for defined fns (vtable consts name them).
     let mut i: usize = 0;
     while i < m.sigs.len() {

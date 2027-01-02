@@ -80,13 +80,49 @@ pub fn ec_is_builtin_extern(name: &str) -> bool {
 }
 
 pub fn ec_is_libc_extern(name: &str) -> bool {
-    let libc = [sa_base::__INTERN_1752,
-        "strcmp", "strncmp", "strcpy", "strncpy", "strcat", sa_base::__INTERN_843,
-        sa_base::__INTERN_972, sa_base::__INTERN_655, sa_base::__INTERN_1710, "printf", "fprintf", "sprintf",
-        "snprintf", "puts", "putchar", "fwrite", "fread", "fopen",
-        "fclose", "exit", "_exit", "abort", "getenv", "atoi", "atol",
-        "abs", "labs", "clock", "time", "rand", "srand", "qsort",
-        "isalpha", "isdigit", "isspace", "tolower", "toupper"];
+    // ruili-sart diff21: OCaml libc_externs table (172 names,
+    // lib/emit_c.ml) ported verbatim + sart prior names. A weak
+    // stub under a libc name conflicts with the system prototype
+    // and hijacks libc for the whole program; declared libc
+    // externs resolve against libc/libm via the hoisted includes.
+    let libc = [sa_base::__INTERN_1752, sa_base::__INTERN_843,
+        sa_base::__INTERN_972, sa_base::__INTERN_655,
+        sa_base::__INTERN_1710, "strcmp", "strcpy", "strncpy",
+        "strcat", "atol", "abs", "labs", "clock", "rand", "srand",
+        "qsort", "isalpha", "isdigit", "isspace", "tolower",
+        "toupper",
+        "malloc", "realloc", "free", "memcpy", "memmove", "memset",
+        "memcmp", "strlen", "printf", "exit", "_exit", "_Exit",
+        "abort", "calloc", "putchar", "puts", "fprintf", "fwrite",
+        "fflush", "snprintf", "sprintf", "sscanf", "fscanf", "scanf",
+        "getchar", "fputs", "fputc", "putc", "fgetc", "getc",
+        "fseek", "ftell", "rewind", "feof", "ferror", "clearerr",
+        "fgetpos", "fsetpos", "ungetc", "setvbuf", "setbuf", "tmpfile",
+        "perror", "strerror", "__errno_location", "remove", "fileno", "fdopen",
+        "freopen", "mkstemp", "getline", "getdelim", "atoi", "strtod",
+        "fopen", "fclose", "fread", "time", "getenv", "fgets",
+        "strchr", "strncmp", "getlogin", "readlink", "getcwd", "chdir",
+        "read", "write", "clock_gettime", "nanosleep", "open", "close",
+        "lseek", "fsync", "truncate", "stat", "lstat", "opendir",
+        "readdir", "closedir", "getpid", "unlink", "rmdir", "rename",
+        "mkdir", "chmod", "link", "symlink", "chown", "fchown",
+        "chroot", "mkfifo", "access", "realpath", "dup", "isatty",
+        "utimes", "tcgetattr", "tcsetattr", "poll", "ioctl", "gettimeofday",
+        "_getpid", "fork", "pipe", "dup2", "execvpe", "waitpid",
+        "kill", "setsid", "setgroups", "setgid", "setuid", "getppid",
+        "getuid", "getgid", "fcntl", "socket", "bind", "listen",
+        "accept", "connect", "getsockname", "getpeername", "setsockopt", "getsockopt",
+        "recv", "shutdown", "select", "send", "sendto", "recvfrom",
+        "socketpair", "gethostname", "gethostbyaddr", "getifaddrs", "freeifaddrs", "if_nametoindex",
+        "gethostbyname", "htons", "ntohs", "inet_ntop", "inet_addr", "mmap",
+        "munmap", "mprotect", "signal", "dlopen", "dlsym", "dlclose",
+        "floor", "ceil", "sqrt", "sin", "cos", "tan",
+        "asin", "acos", "atan", "atan2", "hypot", "sinh",
+        "cosh", "tanh", "exp", "log", "log10", "log2",
+        "expm1", "log1p", "frexp", "pow", "strcmp", "strcpy",
+        "strncpy", "strcat", "atol", "abs", "labs", "clock",
+        "rand", "srand", "qsort", "isalpha", "isdigit", "isspace",
+        "tolower", "toupper",];
     let mut i: usize = 0;
     while i < libc.len() {
         if name == libc[i] { return true; }
