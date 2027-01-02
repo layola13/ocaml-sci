@@ -28,8 +28,8 @@
   main.sla 顶部 AUTO-GENERATED 标记，不手改。
 - extern 链接导入：demo main.rt 只 `use pc;`，extern 声明只剩 host 一份。
 - JS 仅允许链接 PlayCanvas 底层引擎，其他不能写壳；逻辑在 rt 里；
-  extern 仅直通 PlayCanvas 接口；logic.mjs 由 RT 生成器
-  tools/gen_js.rt 内联 host/pc.rt 模板生成，无 host 文件（见文末）。
+  extern 仅直通 PlayCanvas 接口；logic.mjs 必须由 sa build-js 从
+  main.sa 生成（正道 RT→SLA→SA→JS，见文末）。
 - 按官网原组织方式 examples/src/examples/<类>/<例>/，支持所有 demos，先完成底层薄映射。
 
 ## thin 去除令（2027-01-02 17:32 用户令，19:00 全部去掉）
@@ -39,9 +39,8 @@
   逻辑全进 rt；extern 一一对应 PlayCanvas 原 API，参数在 rt 里逐项写。
 
 ## 禁止 py 生成器（2027-01-02 18:50 用户令）
-- 禁止出现 py 生成器，用 rt。生成器是 RT 程序 tools/gen_js.rt，
-  编译 rt→sla→sa→js 后由 tools/run_gen_js.mjs 做字节 IO 转发
-  （只读 main.rt/host/pc.rt、写 logic.mjs，无逻辑无模板）。
+- 禁止出现 py 生成器。logic.mjs 不由任何定制生成器产出，
+  只走 sa build-js（见文末正道）。
 
 ## 彻底不要薄包装（2027-01-02 19:12 用户令）
 - JS 里不许藏逻辑表/分发（原 host 模板面）：frame 路径表、light kind
@@ -55,17 +54,16 @@
 - 算术在 RT：roughness→glossiness 换算、emissiveIntensity 倍增
   （milli getter）、顶点色 255 缩放、logo 几何/法线全在 main.rt。
 
-## 不要任何包装（2027-01-02 19:18 用户令）
-- host.mjs 已删，pc_* 转发层已删。包装仅允许在 RT：host/pc.rt 每条
-  extern 带 `// js:` 模板，写明 PlayCanvas 原 API 表达式（$0..$n 为
-  main.rt 里写的实参）；细节全在 main.rt / host/pc.rt，JS 侧 0 包装。
-- tools/gen_js.rt 是 RT 转译器：main.rt -> logic.mjs，调用点内联展开
-  模板，生成 JS 只有直接 PlayCanvas 调用（new pc.Entity()、
-  car.setLocalPosition、app.scene...、mat.diffuse.set...），无 pc_*
-  名、无 host 表、无句柄表；RT 句柄就是 JS 真对象。材质 extern 收
-  材质，实体取材质用 pc_render_material（entity.render.material）；
-  render 组件创建显式传材质 pc_addComponent_render_box(e, mat)。
-- 生成器单遍扫描 pc.rt 建哈希索引（Vec<i64>）；逐调用扫描 pc.rt 会
-  SA 堆泄漏 panic（实测）。byte IO shim tools/run_gen_js.mjs 只读写
-  字节。build-rt.sh 仍跑 rt2sla + build-sla 做 SLA/SA 验证，logic.mjs
-  由 gen_js.rt 生成（不再是 sa build-js 的寄存器机产物）。
+## 正道 RT→SLA→SA→JS（2027-01-02 19:39 用户令）
+- 不能靠定制 gen_js 转译器：tools/gen_js.rt 已删。每次构建走
+  build-rt.sh：main.rt → rt2sla → main.sla → sa build-sla
+  --dump-sa → main.sa → sa build-js --lib → logic.mjs。
+  logic.mjs 首行是 sart emit_js 标记，不是定制生成器产物。
+- 唯一 JS 胶水是 host/pc_host.mjs：链接 PlayCanvas、建
+  Application、把 host/pc.rt 的 210 个 pc_* extern 用
+  sa_set_host 注册到 logic.mjs，每条只转发到 pc.rt 里写的
+  PlayCanvas API 表达式；无逻辑表/分发，逻辑全在 main.rt。
+  句柄是 i32 对象表索引（0=null），f64 参数以 u64 bits 到达。
+- 改 host/pc.rt extern 必须同步 host/pc_host.mjs 注册表并
+  机器核对两边名字集合一致；改 host/logic 后 bump index.html
+  版本后缀。

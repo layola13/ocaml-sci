@@ -9,9 +9,9 @@ Supported subset (loud reject outside it):
 - `*NAME.lock().unwrap()` read/write -> NAME
 - `unsafe { expr }` / `unsafe { stmts }` unwrapped
 - let / let mut, if/else, return, arithmetic, calls, `as` casts
-- Vec<T> locals/params (gen_js.rt template index)
-f64 extern params: SLA extern takes f64; sart js emit passes bits,
-tools/gen_js.rt inlines the host/pc.rt // js: template at each call site.
+- Vec<T> locals/params
+f64 extern params: SLA extern takes f64; sart js emit passes bits to
+the host extern registered via sa_set_host (host/pc_host.mjs).
 """
 import re, sys
 
@@ -36,7 +36,7 @@ def convert(src):
         return "\n".join(out)
     src = re.sub(r'unsafe\s+extern\s+"C"\s*\{(.*?)\}', extern_block, src, flags=re.S)
     # protect string literals: regex lowering must not mangle template
-    # text inside quotes (e.g. "app.assets.load(asset)" in gen_js.rt)
+    # text inside quotes
     strings = []
     def stash(m):
         strings.append(m.group(0))

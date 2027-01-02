@@ -2,7 +2,10 @@
 <style>body{margin:0;background:#111}canvas{display:block;width:58%!important;height:100vh!important}</style>
 <script type="importmap">{"imports":{"playcanvas":"../../../../../vendor/playcanvas.mjs"}}</script>
 <script type="module">
-import './logic.mjs?v=20270102bo';
+import * as pc from '../../../../../vendor/playcanvas.mjs';
+import * as logic from './logic.mjs?v=20270102bp';
+import { run } from '../../../../../host/pc_host.mjs?v=20270102bp';
+run(pc, logic);
 import { showSources } from '../../../../../host/demo_page.mjs';
 showSources();
 </script>

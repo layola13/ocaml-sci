@@ -1,15 +1,15 @@
-// pc externs: the ONLY wrapper layer, and it lives in RT (this file).
-// Each extern is one named PlayCanvas field/method/asset; the trailing
-// // js: template is the exact PlayCanvas API expression ($0..$n are the
-// call arguments written in main.rt). tools/gen_js.rt inlines the
-// template at every call site when generating logic.mjs, so generated
-// JS contains direct PlayCanvas calls only: no pc_* names, no host
-// table, no forwarding functions. Handles are the real PlayCanvas
-// objects (Entity/Material/CameraFrame/Layer/Geometry/Mesh/...);
-// async state that has no PlayCanvas home (loaded asset, anim clips,
-// particle curves) is stored on the entity as __asset/__clips/etc,
-// written out in the template below. Material externs take a material;
-// get one from an entity with pc_render_material (entity.render.material).
+// pc externs: declarations for main.rt (use pc;). Each extern is one
+// named PlayCanvas field/method/asset; the trailing // js: comment is
+// the exact PlayCanvas API expression ($0..$n are the call arguments
+// written in main.rt) that host/pc_host.mjs forwards to when it
+// registers this extern with the sa build-js product via sa_set_host.
+// Chain: main.rt -> rt2sla -> main.sla -> sa build-sla -> main.sa ->
+// sa build-js --lib -> logic.mjs. No custom JS generator. Handles are
+// i32 indices into the host object table (0 = null); async state with
+// no PlayCanvas home (loaded asset, anim clips, particle curves) is
+// stored on the entity as __asset/__clips/etc, written out below.
+// Material externs take a material; get one from an entity with
+// pc_render_material (entity.render.material).
 unsafe extern "C" {
     fn pc_new_Entity() -> i32; // js: new pc.Entity()
     fn pc_new_Entity_ReflectionCamera() -> i32; // js: new pc.Entity('ReflectionCamera')
@@ -203,7 +203,7 @@ unsafe extern "C" {
     fn pc_model_material_Headlight(h: i32) -> i32; // js: (() => { const a = $0.__asset; if (!a) return 0; const f = a.resource.materials.find(x => x.resource.name === 'Headlight'); return f ? f.resource : 0; })()
     fn pc_model_material_Brakelight(h: i32) -> i32; // js: (() => { const a = $0.__asset; if (!a) return 0; const f = a.resource.materials.find(x => x.resource.name === 'Brakelight'); return f ? f.resource : 0; })()
     fn pc_model_material_Dashboard(h: i32) -> i32; // js: (() => { const a = $0.__asset; if (!a) return 0; const f = a.resource.materials.find(x => x.resource.name === 'Dashboard'); return f ? f.resource : 0; })()
-    fn pc_import_PlanarRenderer() -> i32; // js: (() => { import('../../../../../vendor/planar-renderer.mjs').then(m => { planarRenderer = m.PlanarRenderer; }); return 0; })()
+    fn pc_import_PlanarRenderer() -> i32; // js: (() => { import('../vendor/planar-renderer.mjs').then(m => { planarRenderer = m.PlanarRenderer; }); return 0; })()
     fn pc_PlanarRenderer_ready() -> i32; // js: (planarRenderer ? 1 : 0)
     fn pc_scene_layers_getLayerById_WORLD() -> i32; // js: app.scene.layers.getLayerById(pc.LAYERID_WORLD)
     fn pc_new_Layer_Floor() -> i32; // js: new pc.Layer({ name: 'Floor' })

@@ -2,5 +2,3 @@ assets
 vendor/
 *.sa
 *.s
-tools/gen_js.sla
-tools/gen_js.logic.mjs
