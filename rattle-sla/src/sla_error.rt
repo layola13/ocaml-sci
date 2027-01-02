@@ -53,22 +53,32 @@ pub fn dummy_span() -> Span {
 }
 
 // let error span msg = raise (Error (span, msg))
-// Panic payload is the Error value; drivers catch_unwind and
-// downcast_ref::<Error>() to recover (span, msg).
-// NOTE-RS: sla_error.ml:10-14 -- verified 2027-01-01: under
-// rattle --unproved, catch_unwind does NOT catch panic_any (the
-// process traps: "panicked: Box<dyn Any>", SIGILL), so the OCaml
-// try/with Error recovery has no working Rattle equivalent yet.
-// Needs BEAR ruling: Result threading vs setjmp/longjmp C shim vs
-// a panic-hook + error-slot convention.  Shape kept faithful here.
+// Batch17 Q1 (self-attacked, no BEAR wait): under rattle
+// --unproved, catch_unwind does NOT catch panic_any/panic!
+// (verified 2027-01-01 and 2027-01-02 probe: process traps
+// SIGILL), and std exposes no setjmp/longjmp, so the OCaml
+// exception channel has no unwind equivalent.  Equivalent
+// shape adopted: the raise site performs the OCaml top-level
+// handler itself -- bin/main.ml build-sla catches
+// Sla_error.Error (span, msg), prints
+// Sla_error.format ~filename:path (span, msg) to stderr and
+// exits 2.  error() does exactly that (filename = the
+// current compilation file set by compile_to_sa, span-source
+// registry still wins inside format()).
+// Residual Q1 debt (loud, not silent): internal OCaml
+// try/with recovery sites (speculative parse/const-eval)
+// cannot recover an error raised inside them; such a raise
+// now exits 2 with the diagnostic instead of trapping
+// SIGILL.  Reachable speculative sites are converted to
+// pre-check/opt shapes family by family (batch16 parser
+// sites, batch14 def_cache); unconverted sites remain
+// TODO-RS.  In-process library callers of compile_to_sa
+// likewise get process exit, not a catchable Error.
 pub fn error(span: Span, msg: impl Into<String>) -> ! {
     let msg: String = msg.into();
-    // batch16 debug aid: SLA_DEBUG_ERR=1 prints the diagnostic
-    // before the panic_any trap (catch_unwind cannot recover it)
-    if std::env::var("SLA_DEBUG_ERR").is_ok() {
-        eprintln!("{}:{}: {}", span.line, span.col, msg);
-    }
-    std::panic::panic_any(Error { span, msg })
+    let fallback = current_filename();
+    eprintln!("{}", format(&fallback, span, &msg));
+    std::process::exit(2)
 }
 
 // Tokens from different Rattle modules have overlapping byte offsets and

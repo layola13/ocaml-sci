@@ -6551,7 +6551,7 @@ pub fn rewrite_expr(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected: 
                                                 Some(e_) => e_.clone(),
                                                 None => match infer_ty(ctx, subst, env, recv.clone()) {
                                                     Some(ty) if named_ty_name(ty.clone()) != None => rewrite_method_call(None, ctx, subst, env, e.clone(), recv.clone(), mname.clone(), rest.clone()),
-                                                    _ => err(e.espan, format!("qualified trait call '{}::{}' has no impl for this receiver in the slabob subset (recorded blocker)", trait_.clone(), mname.clone())),
+                                                    _ => err(e.espan, format!("qualified trait call '{}::{}' has no                         impl for this receiver in the slabob                         subset (recorded blocker)", trait_.clone(), mname.clone())),
                                                 },
                                             }
                                         }
@@ -7700,7 +7700,7 @@ pub fn bt_self_arg(span: Span, f: FuncDecl, recv: Expr, recv_ty: Ty) -> Expr {
         } else if is_mut_vec(&pt) && is_mut_vec(&rt) {
             recv
         } else if is_mut_vec(&pt) && is_ref_vec(&rt) {
-            err(span, "cannot borrow a &Vec receiver as &mut for this trait method (slabob P0-E: &mut self needs a mutable receiver place)".to_string())
+            err(span, "cannot borrow a &Vec receiver as &mut for this              trait method (slabob P0-E: &mut self needs a              mutable receiver place)".to_string())
         } else if matches!(pt.clone(), Slice_ty(_)) && matches!(rt.clone(), Slice_ty(_)) {
             recv
         } else if matches!(pt.clone(), Slice_ty(_)) && (is_vec(&rt) || matches!(rt.clone(), Array_ty(_, _)) || is_ref_vec(&rt) || is_mut_vec(&rt) || matches!(&rt, Ref_ty(inner) if matches!(&**inner, Array_ty(_, _))) || matches!(&rt, Mut_ref_ty(inner) if matches!(&**inner, Array_ty(_, _)))) {

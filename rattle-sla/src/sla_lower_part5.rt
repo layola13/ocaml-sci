@@ -4164,7 +4164,7 @@ pub fn lower_method_call_rest(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, m
                                                                             }
                                                                             _ => {
                                                                                 err(e.espan, (format!("Vec has no method '{}' in sla unit 8 (the Vec \
-                 method surface is push, len.clone(), capacity, \
+                 method surface is push, len, capacity, \
                  clone, remove, reserve, reserve_exact, \
                  try_reserve, try_reserve_exact, iter and \
                  pop().unwrap())", mname.clone())))
@@ -5689,7 +5689,7 @@ pub fn lower_method_call_rest(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, m
 */
                                                                     _ => {
                                                                         err(e.espan, (format!("array has no method '{}' in the sla subset \
-                 (fill, len.clone(), iter/into_iter and as_ptr are \
+                 (fill, len, iter/into_iter and as_ptr are \
                  modelled)", mname.clone())))
                                                                     }
                                                                 })
@@ -5875,7 +5875,7 @@ let mut synth = Expr { edesc: If_expr(Box::new(Expr { edesc: Bool_lit(true), esp
                                                                     }
                                                                     _ => {
                                                                         err(e.espan, (format!("ptr/string has no method '{}' in the sla subset \
-                 (len.clone(), as_bytes/bytes and as_ptr are modelled)", mname.clone())))
+                 (len, as_bytes/bytes and as_ptr are modelled)", mname.clone())))
                                                                     }
                                                                 })
                                                             }
