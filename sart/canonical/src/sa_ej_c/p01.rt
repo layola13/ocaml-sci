@@ -862,14 +862,17 @@ pub fn ej_const_str() -> bool {
     }
 }
 
-pub fn ej_consts_init(ctx: &EjCtx, m: &syntax::Module)
+pub fn ej_consts_init(ctx: &EjCtx, m: &syntax::Module,
+                      const_live: &Vec<bool>)
     -> String
 {
     if !ej_const_str() {
         let mut out = String::new();
         let mut i: usize = 0;
         while i < m.consts.len() {
-            out.push_str(&ej_const_init(ctx, &m.consts[i]));
+            if const_live[i] {
+                out.push_str(&ej_const_init(ctx, &m.consts[i]));
+            }
             i += 1;
         }
         return out;
@@ -879,6 +882,7 @@ pub fn ej_consts_init(ctx: &EjCtx, m: &syntax::Module)
     let mut i: usize = 0;
     while i < m.consts.len() {
         let c = &m.consts[i];
+        if !const_live[i] { i += 1; continue; }
         match c.ckind {
             syntax::ConstKind::VTable => {}
             syntax::ConstKind::Repeat => {}
@@ -900,7 +904,9 @@ pub fn ej_consts_init(ctx: &EjCtx, m: &syntax::Module)
         let mut out = String::new();
         i = 0;
         while i < m.consts.len() {
-            out.push_str(&ej_const_init(ctx, &m.consts[i]));
+            if const_live[i] {
+                out.push_str(&ej_const_init(ctx, &m.consts[i]));
+            }
             i += 1;
         }
         return out;
@@ -921,7 +927,9 @@ pub fn ej_consts_init(ctx: &EjCtx, m: &syntax::Module)
         let mut out = String::new();
         i = 0;
         while i < m.consts.len() {
-            out.push_str(&ej_const_init(ctx, &m.consts[i]));
+            if const_live[i] {
+                out.push_str(&ej_const_init(ctx, &m.consts[i]));
+            }
             i += 1;
         }
         return out;
@@ -995,6 +1003,7 @@ pub fn ej_consts_init(ctx: &EjCtx, m: &syntax::Module)
     // Vtable/repeat inits after the byte writes.
     i = 0;
     while i < m.consts.len() {
+        if !const_live[i] { i += 1; continue; }
         match m.consts[i].ckind {
             syntax::ConstKind::VTable => {
                 out.push_str(&ej_const_init(ctx, &m.consts[i]));
@@ -1009,8 +1018,282 @@ pub fn ej_consts_init(ctx: &EjCtx, m: &syntax::Module)
     out
 }
 
+// port12 (sunny-sart-js) DCE: joint fn+const reachability
+// from @main. Seeds: main; edges: direct Call callees and
+// Const_ref consts used by a live fn; a live vtable const
+// roots its slot fns (call_indirect targets). SA_FNS index
+// space is unchanged (dead entries become null, indirect
+// call to one stays the existing loud error), const layout
+// offsets unchanged. SA_JS_DCE=0 restores prior emission.
+pub fn ej_dce() -> bool {
+    match std::env::var("SA_JS_DCE") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
+pub fn ej_body_values(b: &syntax::Body,
+                      out: &mut Vec<syntax::Value>) {
+    use sa_base::syntax::Body::*;
+    match b {
+        Alloc { size, .. } => out.push(size.clone()),
+        Store { value, .. } => out.push(value.clone()),
+        Atomic_store { value, .. } => out.push(value.clone()),
+        Cmpxchg { expected, new_value, .. } => {
+            out.push((**expected).clone());
+            out.push((**new_value).clone());
+        }
+        Atomic_rmw { value, .. } => out.push(value.clone()),
+        Assign { src, .. } => out.push(src.clone()),
+        Op { a, b: ob, c, .. } => {
+            out.push(a.clone());
+            if let Some(v) = ob { out.push(v.clone()); }
+            if let Some(v) = c { out.push(v.clone()); }
+        }
+        Ptr_add { off, .. } => out.push(off.clone()),
+        Call { args, .. } => {
+            let mut i: usize = 0;
+            while i < args.len() {
+                out.push(args[i].aval.clone());
+                i += 1;
+            }
+        }
+        Call_indirect { fn_, args, .. } => {
+            out.push(fn_.clone());
+            let mut i: usize = 0;
+            while i < args.len() {
+                out.push(args[i].aval.clone());
+                i += 1;
+            }
+        }
+        Panic(v) => out.push(v.clone()),
+        Panic_msg { code, msg, len } => {
+            out.push(code.clone());
+            if let Some(v) = msg { out.push(v.clone()); }
+            if let Some(v) = len { out.push(v.clone()); }
+        }
+        Return(Some(v)) => out.push(v.clone()),
+        Assume_pred { bound, .. } => out.push(bound.clone()),
+        Assert_pred { bound, .. } => out.push(bound.clone()),
+        Memcpy { dst, src, n } => {
+            out.push(dst.clone());
+            out.push(src.clone());
+            out.push(n.clone());
+        }
+        Memset { dst, val_byte, n } => {
+            out.push(dst.clone());
+            out.push(val_byte.clone());
+            out.push(n.clone());
+        }
+        Memmove { dst, src, n } => {
+            out.push(dst.clone());
+            out.push(src.clone());
+            out.push(n.clone());
+        }
+        _ => {}
+    }
+}
+
+// String fields that may name a const (Borrow src is the
+// `&CONST` form; base/src regs may also carry const names).
+// A register name colliding with a const name only marks
+// that const live -- conservative, never unsound.
+pub fn ej_body_names(b: &syntax::Body,
+                     out: &mut Vec<String>) {
+    use sa_base::syntax::Body::*;
+    match b {
+        Load { base, .. } => out.push(base.clone()),
+        Store { base, .. } => out.push(base.clone()),
+        Atomic_load { base, .. } => out.push(base.clone()),
+        Atomic_store { base, .. } => out.push(base.clone()),
+        Cmpxchg { base, .. } => out.push(base.clone()),
+        Atomic_rmw { base, .. } => out.push(base.clone()),
+        Borrow { src, .. } => out.push(src.clone()),
+        Ptr_add { base, .. } => out.push(base.clone()),
+        Raw_cast { src, .. } => out.push(src.clone()),
+        Assume_safe { src, .. } => out.push(src.clone()),
+        Assume_borrow { src, .. } => out.push(src.clone()),
+        _ => {}
+    }
+}
+
+// Returns (live sigs, live consts); all-live when DCE is
+// off or the module has no defined @main (oracle shape).
+pub fn ej_reachable(m: &syntax::Module)
+    -> (Vec<bool>, Vec<bool>)
+{
+    let mut fn_live: Vec<bool> = Vec::new();
+    let mut i: usize = 0;
+    while i < m.sigs.len() { fn_live.push(false); i += 1; }
+    let mut const_live: Vec<bool> = Vec::new();
+    i = 0;
+    while i < m.consts.len() { const_live.push(false); i += 1; }
+    let mut main_idx: Option<usize> = None;
+    i = 0;
+    while i < m.sigs.len() {
+        if m.sigs[i].fname == sa_base::__INTERN_1458
+            && syntax::has_body(&m.sigs[i]) {
+            main_idx = Some(i);
+            break;
+        }
+        i += 1;
+    }
+    if !ej_dce() || main_idx.is_none() {
+        i = 0;
+        while i < fn_live.len() { fn_live[i] = true; i += 1; }
+        i = 0;
+        while i < const_live.len() {
+            const_live[i] = true;
+            i += 1;
+        }
+        return (fn_live, const_live);
+    }
+    // name -> index, name-sorted for binary search; first
+    // definition wins (ej_find_sig order).
+    let mut sig_by_name: Vec<(String, usize)> = Vec::new();
+    i = 0;
+    while i < m.sigs.len() {
+        sig_by_name.push((m.sigs[i].fname.clone(), i));
+        i += 1;
+    }
+    sig_by_name.sort_by(|x, y| x.0.cmp(&y.0));
+    let mut const_by_name: Vec<(String, usize)> = Vec::new();
+    i = 0;
+    while i < m.consts.len() {
+        const_by_name.push((m.consts[i].cname.clone(), i));
+        i += 1;
+    }
+    const_by_name.sort_by(|x, y| x.0.cmp(&y.0));
+    let find = |tab: &Vec<(String, usize)>, name: &str|
+        -> Option<usize>
+    {
+        let mut lo: usize = 0;
+        let mut hi: usize = tab.len();
+        let mut hit: Option<usize> = None;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if tab[mid].0.as_str() < name {
+                lo = mid + 1;
+            } else if tab[mid].0.as_str() > name {
+                hi = mid;
+            } else {
+                hit = Some(tab[mid].1);
+                hi = mid;
+            }
+        }
+        hit
+    };
+    let mut work: Vec<usize> = Vec::new();
+    if let Some(mi) = main_idx {
+        fn_live[mi] = true;
+        work.push(mi);
+    }
+    while let Some(fi) = work.pop() {
+        let (lo, hi) = syntax::func_range(m, &m.sigs[fi]);
+        let mut k = lo;
+        while k < hi && k < m.insts.len() as i64 {
+            let b = &m.insts[k as usize].body;
+            if let syntax::Body::Call { func, .. } = b {
+                if let Some(ci) = find(&sig_by_name, func) {
+                    if syntax::has_body(&m.sigs[ci])
+                        && !fn_live[ci] {
+                        fn_live[ci] = true;
+                        work.push(ci);
+                    }
+                }
+            }
+            let mut vals: Vec<syntax::Value> = Vec::new();
+            ej_body_values(b, &mut vals);
+            let mut vi: usize = 0;
+            while vi < vals.len() {
+                if let syntax::Value::Const_ref(cid)
+                    = &vals[vi] {
+                    let cname =
+                        sa_base::syntax::name_str(*cid);
+                    if let Some(cix) =
+                        find(&const_by_name, cname) {
+                        if !const_live[cix] {
+                            const_live[cix] = true;
+                            let c = &m.consts[cix];
+                            let mut si: usize = 0;
+                            while si
+                                < c.vtable_slots.len() {
+                                let fname = c
+                                    .vtable_slots[si].1
+                                    .trim_start_matches('@')
+                                    .to_string();
+                                if let Some(six) = find(
+                                    &sig_by_name, &fname) {
+                                    if syntax::has_body(
+                                        &m.sigs[six])
+                                        && !fn_live[six] {
+                                        fn_live[six] = true;
+                                        work.push(six);
+                                    }
+                                }
+                                si += 1;
+                            }
+                        }
+                    }
+                }
+                vi += 1;
+            }
+            let mut names: Vec<String> = Vec::new();
+            ej_body_names(b, &mut names);
+            let mut ni: usize = 0;
+            while ni < names.len() {
+                if let Some(cix) =
+                    find(&const_by_name, &names[ni]) {
+                    if !const_live[cix] {
+                        const_live[cix] = true;
+                        let c = &m.consts[cix];
+                        let mut si: usize = 0;
+                        while si < c.vtable_slots.len() {
+                            let fname = c
+                                .vtable_slots[si].1
+                                .trim_start_matches('@')
+                                .to_string();
+                            if let Some(six) = find(
+                                &sig_by_name, &fname) {
+                                if syntax::has_body(
+                                    &m.sigs[six])
+                                    && !fn_live[six] {
+                                    fn_live[six] = true;
+                                    work.push(six);
+                                }
+                            }
+                            si += 1;
+                        }
+                    }
+                }
+                ni += 1;
+            }
+            k += 1;
+        }
+    }
+    if std::env::var("SA_JS_DCE_DEBUG").is_ok() {
+        let mut lf: i64 = 0;
+        let mut lc: i64 = 0;
+        i = 0;
+        while i < fn_live.len() {
+            if fn_live[i] { lf += 1; }
+            i += 1;
+        }
+        i = 0;
+        while i < const_live.len() {
+            if const_live[i] { lc += 1; }
+            i += 1;
+        }
+        println!("dce live fns {}/{} consts {}/{}",
+            lf, fn_live.len(), lc, const_live.len());
+    }
+    (fn_live, const_live)
+}
+
 pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     -> Result<String, String> {
+    // port12 DCE live sets (all-live when SA_JS_DCE=0).
+    let (fn_live, const_live) = ej_reachable(m);
     // Layout: consts from 1024, 8-aligned; heap after +64 slack.
     let mut ctx = EjCtx {
         const_off: Vec::new(),
@@ -3946,11 +4229,11 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
         }
         i += 1;
     }
-    // Defined functions.
+    // Defined functions (port12 DCE: dead bodies pruned).
     i = 0;
     while i < m.sigs.len() {
         let s = &m.sigs[i];
-        if syntax::has_body(s) {
+        if syntax::has_body(s) && fn_live[i] {
             out.push_str(&ej_emit_function(&ctx, m, s)?);
         }
         i += 1;
@@ -3959,6 +4242,16 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     // [status, value]; indirect callers take the value slot
     // (C core cast to a plain fn ptr the same way).
     out.push_str("const SA_FNS = [");
+    // port12 DCE: name -> sig index for the live check.
+    let mut sig_pos: Vec<(String, usize)> = Vec::new();
+    {
+        let mut k: usize = 0;
+        while k < m.sigs.len() {
+            sig_pos.push((m.sigs[k].fname.clone(), k));
+            k += 1;
+        }
+        sig_pos.sort_by(|x, y| x.0.cmp(&y.0));
+    }
     i = 0;
     while i < ctx.fn_idx.len() {
         if i > 0 { out.push_str(sa_base::__INTERN_92); }
@@ -3967,7 +4260,26 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
             Some(s) => syntax::has_body(s),
             None => false,
         };
+        let mut live = true;
         if defined {
+            let mut lo: usize = 0;
+            let mut hi: usize = sig_pos.len();
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if sig_pos[mid].0.as_str() < name.as_str() {
+                    lo = mid + 1;
+                } else if sig_pos[mid].0.as_str()
+                    > name.as_str() {
+                    hi = mid;
+                } else {
+                    live = fn_live[sig_pos[mid].1];
+                    break;
+                }
+            }
+        }
+        if defined && !live {
+            out.push_str("null");
+        } else if defined {
             out.push_str(&ej_fn_name(&ctx, name));
         } else if ej_is_builtin_extern(name) {
             out.push_str(ej_builtin_js_name(name));
@@ -3988,7 +4300,7 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
          }\n");
     // Const init + argv + main.
     out.push_str("function sa_init_consts() {\n");
-    out.push_str(&ej_consts_init(&ctx, m));
+    out.push_str(&ej_consts_init(&ctx, m, &const_live));
     out.push_str(sa_base::__INTERN_2402);
     out.push_str("sa_init_consts();\nsa_init_argv();\n");
     let mut has_main = false;
