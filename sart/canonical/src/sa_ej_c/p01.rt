@@ -4559,9 +4559,15 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
         guarded
     };
     // port41: dispatch default:qa() elim (sa_ej_b).
-    if ej_default_qa_elim_enabled() {
-        Ok(ej_default_qa_elim(&comped))
+    let dqaed = if ej_default_qa_elim_enabled() {
+        ej_default_qa_elim(&comped)
     } else {
-        Ok(comped)
+        comped
+    };
+    // port42: guard throw-wrap (see sa_ej_b).
+    if ej_guard_throw_enabled() {
+        Ok(ej_guard_throw(&dqaed))
+    } else {
+        Ok(dqaed)
     }
 }
