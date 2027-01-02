@@ -451,9 +451,52 @@ pub fn wasm_thread_spawn_sig(m: &mut syntax::Module) {
         should_panic: false });
 }
 
+// Cut3 (BEAR ruling 2027-01-02): build-wasm routes
+// .sla through the spliced SLA frontend in memory
+// (sla_expand -> sla_front::compile -> SA text ->
+// parse_string -> verify, same as do_build_sla_one),
+// no temp .sa file. build/build-js .sla routing is a
+// later cut; those stay loud unspliced.
+pub fn load_sla_wasm_module(path: &str)
+    -> Result<(syntax::Module, i64), i64> {
+    let src = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(_) => {
+            eprintln!("error: cannot open '{}': {}: No such file or directory",
+                      path, path);
+            return Err(1);
+        }
+    };
+    let expanded = match sla_expand(path, &src, 0) {
+        Ok(e) => e,
+        Err(msg) => { eprintln!("{}", msg); return Err(2); }
+    };
+    let sa = match sla_front::compile(&expanded) {
+        Ok(s) => s,
+        Err(msg) => {
+            eprintln!("{}:{}", path, msg);
+            return Err(2);
+        }
+    };
+    let extra: Vec<String> = Vec::new();
+    let m = flattener::parse_string(
+        &replace_sla_ext(path, sa_base::__INTERN_1626),
+        &extra, &sa);
+    let gas = referee::verify(&m);
+    Ok((m, gas))
+}
+
 pub fn do_build_wasm_cmd(opts: &Vec<String>, pos: &Vec<String>) -> i64 {
     let path = file_arg(pos, sa_base::__INTERN_1211);
-    let (mut m, _gas) = load_and_verify(&path);
+    let (mut m, _gas) =
+        if path.ends_with(sa_base::__INTERN_1584) {
+            match load_sla_wasm_module(&path) {
+                Ok(v) => v,
+                Err(c) => return c,
+            }
+        } else {
+            load_and_verify(&path)
+        };
     wasm_sys_runtime_sigs(&mut m);
     match std::env::var("SA_WASM_EXN") {
         Ok(v) if v == "try_table" => {}
@@ -491,7 +534,11 @@ pub fn do_build_wasm_cmd(opts: &Vec<String>, pos: &Vec<String>) -> i64 {
     if threaded { wasm_thread_spawn_sig(&mut m); }
     let out = match opt_value(opts, "o") {
         Some(o) => o,
-        None => replace_extension(&path, ".wasm"),
+        None => if path.ends_with(sa_base::__INTERN_1584) {
+            replace_sla_ext(&path, ".wasm")
+        } else {
+            replace_extension(&path, ".wasm")
+        },
     };
     match emit_wasm::emit(&m, threaded) {
         Ok((bytes, glue)) => {
@@ -614,7 +661,10 @@ pub fn sla_build_target(cmd: &str, args: &Vec<String>) -> i64 {
             }
         }
     };
-    if path.ends_with(sa_base::__INTERN_1626) && cmd != sa_base::__INTERN_2078 {
+    if (path.ends_with(sa_base::__INTERN_1626)
+        || cmd == sa_base::__INTERN_1211
+            && path.ends_with(sa_base::__INTERN_1584))
+        && cmd != sa_base::__INTERN_2078 {
         let pos = vec![path];
         let empty: Vec<String> = Vec::new();
         if cmd == sa_base::__INTERN_1455 {
