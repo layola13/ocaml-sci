@@ -4490,10 +4490,15 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     } else {
         qaed
     };
-    let relabeled = if ej_case_relabel_enabled() {
-        ej_case_relabel(&letped)
+    let aliased = if ej_alias_case_elim_enabled() {
+        ej_alias_case_elim(&letped)
     } else {
         letped
+    };
+    let relabeled = if ej_case_relabel_enabled() {
+        ej_case_relabel(&aliased)
+    } else {
+        aliased
     };
     if ej_semi_brace_enabled() {
         Ok(ej_semi_brace(&relabeled))
