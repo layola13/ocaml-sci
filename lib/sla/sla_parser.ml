@@ -3228,7 +3228,9 @@ and parse_postfix st =
      as one chain (the JS grouping), while a further [?.]
      starts a fresh chain over the previous chain's [Option]
      result ([e?.a?.b]).  Casts, try [?], and plain calls end
-     the absorption and apply to the [Option] result. *)
+     the absorption and apply to the [Option] result.  Under
+     [@rattle_compat;] there is no optional chaining: [?.],
+     [?[] and [?(] are all try-then-step (shardBW). *)
   let ph_name sp = Printf.sprintf "__sla_optchain#%d" sp.Sla_error.start in
   (* One [.field] / [.method(args)] / [.N] step as a builder
      over its base; the dot itself is already consumed. *)
@@ -3521,15 +3523,34 @@ and parse_postfix st =
         if ternary_ok then e
         else begin
           advance st;
-          match kind st with
-          | Sla_lexer.Symbol Sla_lexer.L_bracket ->
-              advance st;
-              opt_step sp (parse_bracket_step sp)
-          | Sla_lexer.Symbol Sla_lexer.L_paren ->
-              let args = parse_call_args () in
-              opt_step sp (fun base ->
-                  { edesc = Apply (base, args); espan = sp })
-          | _ -> loop { edesc = Try e; espan = sp } None
+          if Sla_error.is_rattle_compat () && absorb = None then
+            (* shardBW: Rattle [e?[idx]] / [e?(args)] is
+               try-then-index/call ([read_exactly(1)?[0]]),
+               not optional chaining -- the same reading the
+               [?.] branch above already gives [e?.[idx]] /
+               [e?.(args)] under [@rattle_compat;].  Native
+               sla keeps the optional index/call. *)
+            let try_e = { edesc = Try e; espan = sp } in
+            (match kind st with
+             | Sla_lexer.Symbol Sla_lexer.L_bracket ->
+                 advance st;
+                 loop (parse_bracket_step sp try_e) None
+             | Sla_lexer.Symbol Sla_lexer.L_paren ->
+                 let args = parse_call_args () in
+                 loop
+                   { edesc = Apply (try_e, args); espan = sp }
+                   None
+             | _ -> loop try_e None)
+          else
+            match kind st with
+            | Sla_lexer.Symbol Sla_lexer.L_bracket ->
+                advance st;
+                opt_step sp (parse_bracket_step sp)
+            | Sla_lexer.Symbol Sla_lexer.L_paren ->
+                let args = parse_call_args () in
+                opt_step sp (fun base ->
+                    { edesc = Apply (base, args); espan = sp })
+            | _ -> loop { edesc = Try e; espan = sp } None
         end
     | _ -> e
   in
