@@ -971,9 +971,41 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool, lib: bool)
             let s = &m.sigs[li];
             if syntax::has_body(s) {
                 let jsname = ej_fn_name(&s.fname);
+                // Typed host mapping: i32/u32/f32/f64 and
+                // narrower ints cross as JS number; i64/u64
+                // keep BigInt pattern. f64 bits via DataView.
+                let mut convs: Vec<String> = Vec::new();
+                let mut pi: usize = 0;
+                while pi < s.params.len() {
+                    let pty = s.params[pi].pty;
+                    let c = if pty == sa_types::PrimType::F64 {
+                        "typeof x === \"number\" ? (() => { const b = new ArrayBuffer(8); new DataView(b).setFloat64(0, x, true); return sa_dual(new DataView(b).getBigUint64(0, true)); })() : x"
+                    } else if pty == sa_types::PrimType::F32 {
+                        "typeof x === \"number\" ? (() => { const b = new ArrayBuffer(4); new DataView(b).setFloat32(0, x, true); return new DataView(b).getUint32(0, true); })() : x"
+                    } else if pty == sa_types::PrimType::I64
+                        || pty == sa_types::PrimType::U64 {
+                        "typeof x === \"bigint\" ? sa_dual(x & SA_MASK) : x"
+                    } else {
+                        "typeof x === \"number\" ? (x | 0) : x"
+                    };
+                    convs.push(format!("a[{}] === undefined ? 0 : (x => {}) (a[{}])", pi, c, pi));
+                    pi += 1;
+                }
+                let ret = if s.return_ty == sa_types::PrimType::F64 {
+                    "(() => { const b = new ArrayBuffer(8); new DataView(b).setBigUint64(0, sa_big(r), true); return new DataView(b).getFloat64(0, true); })()"
+                } else if s.return_ty == sa_types::PrimType::F32 {
+                    "(() => { const b = new ArrayBuffer(4); new DataView(b).setUint32(0, Number(sa_big(r) & 4294967295n), true); return new DataView(b).getFloat32(0, true); })()"
+                } else if s.return_ty == sa_types::PrimType::I64
+                    || s.return_ty == sa_types::PrimType::U64 {
+                    "sa_big(r)"
+                } else if s.return_ty == sa_types::PrimType::Void {
+                    "undefined"
+                } else {
+                    "Number(BigInt.asIntN(32, sa_big(r)))"
+                };
                 let wrap = format!(
-                    "typeof {} === \"function\" ? (...a) => {{ const r = {}(...a.map(x => typeof x === \"bigint\" ? sa_dual(x & SA_MASK) : x)); return Array.isArray(r) ? [sa_big(r[0]), sa_big(r[1])] : sa_big(r); }} : null",
-                    jsname, jsname);
+                    "typeof {} === \"function\" ? (...a) => {{ const r = {}({}); return Array.isArray(r) ? [sa_big(r[0]), sa_big(r[1])] : {}; }} : null",
+                    jsname, jsname, convs.join(", "), ret);
                 if cjs {
                     out.push_str(&format!(
                         "if (typeof module !== \"undefined\" && module.exports) module.exports.{} = {};\n",
