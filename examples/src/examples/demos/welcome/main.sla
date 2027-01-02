@@ -106,6 +106,7 @@ fn init() -> i32 {
     pc_addChild(root, camera);
     pc_lookAt(camera, 0.0, 0.5, 0.0);
     pc_frame_set(camera, 0, 4.0);
+    pc_frame_set(camera, 9, 6.0);
     pc_frame_set(camera, 1, 0.03);
     pc_frame_set(camera, 2, 6.0);
     pc_frame_set(camera, 7, 0.25);
