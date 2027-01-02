@@ -2039,9 +2039,14 @@ function __stat_write(st, out) {
     w32(24, st.mode); w32(28, st.uid); w32(32, st.gid);
     w64(40, st.rdev); w64(48, st.size); w64(56, st.blksize);
     w64(64, st.blocks);
-    w64(72, st.atimeNs / 1000000000n); w64(80, st.atimeNs % 1000000000n);
-    w64(88, st.mtimeNs / 1000000000n); w64(96, st.mtimeNs % 1000000000n);
-    w64(104, st.ctimeNs / 1000000000n); w64(112, st.ctimeNs % 1000000000n);
+    /* js259: BigInt division truncates toward zero, so a
+       pre-epoch sub-second time (-1.5005s) wrote sec=-1,
+       nsec=-500500000 where the interpreter's stat_c
+       kernel struct stat is floor-normalized (sec=-2,
+       nsec=499500000).  Reuse the metadata floor split. */
+    w64(72, __ns_sec(st.atimeNs)); w64(80, __ns_nsec(st.atimeNs));
+    w64(88, __ns_sec(st.mtimeNs)); w64(96, __ns_nsec(st.mtimeNs));
+    w64(104, __ns_sec(st.ctimeNs)); w64(112, __ns_nsec(st.ctimeNs));
 }
 function __cpu_ns() {
   if (typeof process !== "undefined" && process.cpuUsage) {
