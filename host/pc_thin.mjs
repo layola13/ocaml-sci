@@ -304,6 +304,41 @@ export function createThinHost(pc, app) {
       o.e.render.meshInstances = [new pc.MeshInstance(pc.Mesh.fromGeometry(app.graphicsDevice, geo), o.mat, o.e)];
       return 0n;
     },
+    // logo chevron mesh link: rt supplies points via pc_logo_point
+    pc_logo_point: ([h, idx, x, y]) => {
+      const o = get(h); o.logoPts = o.logoPts || []; o.logoPts[i32(idx)] = [f64(x), f64(y)];
+      return 0n;
+    },
+    pc_logo_mesh: ([h, size, depth]) => {
+      const pts = get(h).logoPts; if (!pts) return -3n;
+      const positions = [], normals = [], indices = [];
+      for (const sign of [1, -1]) {
+        const pp = pts.map(([x, y]) => [sign * x * f64(size) / 512, sign * y * f64(size) / 512]);
+        const front = positions.length / 3;
+        pp.forEach(([x, y]) => { positions.push(x, y, f64(depth)); normals.push(0, 0, 1); });
+        [0,4,1,0,5,4,1,3,2,1,4,3].forEach(i => indices.push(front + i));
+        pp.forEach(([x0, y0], i) => {
+          const [x1, y1] = pp[(i + 1) % pp.length];
+          const len = Math.hypot(x1 - x0, y1 - y0), wall = positions.length / 3;
+          positions.push(x0, y0, 0, x1, y1, 0, x1, y1, f64(depth), x0, y0, f64(depth));
+          for (let j = 0; j < 4; j++) normals.push((y0 - y1) / len, (x1 - x0) / len, 0);
+          indices.push(wall, wall + 2, wall + 1, wall, wall + 3, wall + 2);
+        });
+      }
+      const geo = new pc.Geometry();
+      geo.positions = positions; geo.normals = normals; geo.indices = indices;
+      get(h).logoMesh = pc.Mesh.fromGeometry(app.graphicsDevice, geo);
+      return 0n;
+    },
+    pc_logo_place: ([h, x, y, z, ex, ey, ez]) => {
+      const src = get(h), e = new pc.Entity();
+      e.addComponent('render', { type: 'asset' });
+      e.render.meshInstances = [new pc.MeshInstance(src.logoMesh, src.mat, e)];
+      e.setLocalPosition(f64(x), f64(y), f64(z));
+      e.setLocalEulerAngles(f64(ex), f64(ey), f64(ez));
+      src.e.addChild(e);
+      return 0n;
+    },
     pc_log: ([v]) => { console.log('[rt]', i32(v)); return 0n; },
     // load glb container asset, instantiate under entity h
     pc_load_model: ([h, id]) => {
