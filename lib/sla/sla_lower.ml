@@ -34196,7 +34196,16 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
           | _ -> false) ->
       lower_method_call ctx env e
         { recv with edesc = Deref recv } mname args
-  | _ when mname = "is_empty" && args = [] ->
+  | _ when mname = "is_empty" && args = []
+           (* shardBM: a receiver type with its own
+              [is_empty] impl method (the modelled
+              [__SlaCStr], which has no [len]) dispatches
+              to that method below; the [len() == 0]
+              desugar is only for receivers without one. *)
+           && (match static_ty ctx env recv with
+               | Some (Struct_ty n) | Some (Enum_ty n) ->
+                   not (Hashtbl.mem ctx.methods (n, mname))
+               | _ -> true) ->
       lower_expr ctx env ~expected:(Some (Prim Sa_types.I1))
         { edesc =
             Binary

@@ -3370,6 +3370,56 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
            Some (Struct_ty "__SlaPathBuf")
        | ( "std::ffi::OsString" | "ffi::OsString" | "OsString" ), _ ->
            Some (Struct_ty "__SlaOsString")
+       | ( ("std::ffi::CString" | "ffi::CString" | "CString"),
+           "new" )
+         when Sla_error.is_rattle_compat ()
+              && (tname <> "CString"
+                  || (not (Hashtbl.mem ctx.plain_structs "CString")
+                      && not (Hashtbl.mem ctx.plain_enums "CString"))) ->
+           (* shardBM: modelled std::ffi C-string surface
+              (see Sla_async [rw_assoc] / io runtime).
+              [CString::new] is [Result<CString, NulError>];
+              this arm names the scrutinee type before the
+              async rewrite (and for programs that reach
+              mono with the assoc form intact). *)
+           Some
+             (Enum_ty
+                (register_res ctx (Struct_ty "__SlaCString")
+                   (Struct_ty "__SlaNulError")))
+       | ( ("std::ffi::CString" | "ffi::CString" | "CString"),
+           ("from_vec_unchecked" | "from_raw") )
+         when Sla_error.is_rattle_compat ()
+              && (tname <> "CString"
+                  || (not (Hashtbl.mem ctx.plain_structs "CString")
+                      && not (Hashtbl.mem ctx.plain_enums "CString"))) ->
+           Some (Struct_ty "__SlaCString")
+       | ( ("std::ffi::CStr" | "ffi::CStr" | "CStr"),
+           "from_bytes_with_nul" )
+         when Sla_error.is_rattle_compat ()
+              && (tname <> "CStr"
+                  || (not (Hashtbl.mem ctx.plain_structs "CStr")
+                      && not (Hashtbl.mem ctx.plain_enums "CStr"))) ->
+           Some
+             (Enum_ty
+                (register_res ctx (Struct_ty "__SlaCStr")
+                   (Struct_ty "__SlaFromBytesWithNulError")))
+       | ( ("std::ffi::CStr" | "ffi::CStr" | "CStr"),
+           "from_bytes_until_nul" )
+         when Sla_error.is_rattle_compat ()
+              && (tname <> "CStr"
+                  || (not (Hashtbl.mem ctx.plain_structs "CStr")
+                      && not (Hashtbl.mem ctx.plain_enums "CStr"))) ->
+           Some
+             (Enum_ty
+                (register_res ctx (Struct_ty "__SlaCStr")
+                   (Struct_ty "__SlaFromBytesUntilNulError")))
+       | ( ("std::ffi::CStr" | "ffi::CStr" | "CStr"),
+           ("from_ptr" | "from_bytes_with_nul_unchecked") )
+         when Sla_error.is_rattle_compat ()
+              && (tname <> "CStr"
+                  || (not (Hashtbl.mem ctx.plain_structs "CStr")
+                      && not (Hashtbl.mem ctx.plain_enums "CStr"))) ->
+           Some (Struct_ty "__SlaCStr")
        | ("std::thread" | "thread"), "scope" -> (
            (* serial downgrade: the scope result is the
               closure body result *)
@@ -12093,6 +12143,189 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
                       "__sla_path_buf_from"
                   | _ -> "__sla_os_string_from"),
                  [ { edesc = String_lit ""; espan = e.espan } ] ))
+      | ( ("std::ffi::CString" | "ffi::CString" | "CString"),
+          member,
+          args )
+        when Sla_error.is_rattle_compat ()
+             && (tname <> "CString"
+                 || (not (Hashtbl.mem ctx.plain_structs "CString")
+                     && not
+                          (Hashtbl.mem ctx.plain_enums "CString")))
+        -> (
+          (* shardBM: covers [CString::new] reaching mono
+             with the assoc form intact (the async
+             transform could not classify the argument, or
+             the program skipped it); classification here
+             sees the instantiated argument type.  An
+             argument that is none of the modelled
+             [Into<Vec<u8>>] shapes rejects loud. *)
+          match (member, args) with
+          | "new", [ a ] -> (
+              let helper =
+                match
+                  (try infer_ty ctx subst env a
+                   with _ -> None)
+                with
+                | Some (Prim Sa_types.Ptr) ->
+                    Some "__sla_cstring_new_str"
+                | Some (Vec_ty (Prim Sa_types.U8)) ->
+                    Some "__sla_cstring_new_bytes"
+                | Some
+                    (Vec_ty
+                       (Prim
+                          ( Sa_types.I8 | Sa_types.I16
+                          | Sa_types.I32 | Sa_types.I64
+                          | Sa_types.U16 | Sa_types.U32
+                          | Sa_types.U64 ))) ->
+                    (* A [vec![103u8, 0]] argument against a
+                       generic [T: Into<Vec<u8>>] parameter
+                       infers [Vec<i32>] here (the element
+                       width default); the slots are 8-byte
+                       either way, so read the low byte of
+                       each slot with the usual integer-width
+                       downgrade warning. *)
+                    Sla_error.warn e.espan
+                      "CString::new argument Vec<integer> \
+                       element width reinterpreted as Vec<u8> \
+                       in the slabob subset (downgrade)";
+                    Some "__sla_cstring_new_bytes"
+                | Some
+                    ( Slice_ty (Prim Sa_types.U8)
+                    | Ref_ty (Slice_ty (Prim Sa_types.U8))
+                    | Mut_ref_ty (Slice_ty (Prim Sa_types.U8))
+                    | Ref_ty (Vec_ty (Prim Sa_types.U8))
+                    | Mut_ref_ty (Vec_ty (Prim Sa_types.U8)) )
+                  ->
+                    Some "__sla_cstring_new_slice"
+                | Some
+                    ( Slice_ty
+                        (Prim
+                           ( Sa_types.I8 | Sa_types.I16
+                           | Sa_types.I32 | Sa_types.I64
+                           | Sa_types.U16 | Sa_types.U32
+                           | Sa_types.U64 ))
+                    | Ref_ty
+                        (Slice_ty
+                           (Prim
+                              ( Sa_types.I8 | Sa_types.I16
+                              | Sa_types.I32 | Sa_types.I64
+                              | Sa_types.U16 | Sa_types.U32
+                              | Sa_types.U64 )))
+                    | Mut_ref_ty
+                        (Slice_ty
+                           (Prim
+                              ( Sa_types.I8 | Sa_types.I16
+                              | Sa_types.I32 | Sa_types.I64
+                              | Sa_types.U16 | Sa_types.U32
+                              | Sa_types.U64 ))) ) ->
+                    Sla_error.warn e.espan
+                      "CString::new argument slice<integer> \
+                       element width reinterpreted as &[u8] \
+                       in the slabob subset (downgrade)";
+                    Some "__sla_cstring_new_slice"
+                | _ -> (
+                    match a.edesc with
+                    | String_lit _ | Call ("format", _) ->
+                        Some "__sla_cstring_new_str"
+                    | Method_call (_, "to_string", []) ->
+                        Some "__sla_cstring_new_str"
+                    | _ -> None)
+              in
+              match helper with
+              | Some h ->
+                  mk
+                    (Call
+                       ( h,
+                         [ rewrite_expr ctx subst env
+                             ~expected:None a ] ))
+              | None
+                when ctx.validate
+                     && (match
+                           try infer_ty ctx subst env a
+                           with _ -> None
+                         with
+                         | Some t -> ty_mentions_ty_var t
+                         | None -> false) ->
+                  (* Generic-template validation under the
+                     identity substitution: the argument is
+                     still a type variable ([T: Into<Vec<u8>>]
+                     bound dropped at parse); the concrete
+                     instantiation rewrites the body again
+                     and classifies (or rejects) there. *)
+                  mk
+                    (Assoc_call
+                       ( tname, member,
+                         [ rewrite_expr ctx subst env
+                             ~expected:None a ] ))
+              | None ->
+                  err e.espan
+                    "CString::new argument is not a modelled \
+                     Into<Vec<u8>> shape in the slabob \
+                     subset (String/&str, Vec<u8> and &[u8] \
+                     are)")
+          | "from_vec_unchecked", [ a ] ->
+              mk
+                (Call
+                   ( "__sla_cstring_from_vec_unchecked",
+                     [ rewrite_expr ctx subst env
+                         ~expected:None a ] ))
+          | "from_raw", [ a ] ->
+              mk
+                (Call
+                   ( "__sla_cstring_from_raw",
+                     [ rewrite_expr ctx subst env
+                         ~expected:None a ] ))
+          | "default", [] ->
+              mk (Call ("__sla_cstring_default", []))
+          | _ ->
+              err e.espan
+                (Printf.sprintf
+                   "std::ffi::CString::%s is not modelled in \
+                    the slabob subset (new/\
+                    from_vec_unchecked/from_raw/default are)"
+                   member))
+      | (("std::ffi::CStr" | "ffi::CStr" | "CStr"), member, args)
+        when Sla_error.is_rattle_compat ()
+             && (tname <> "CStr"
+                 || (not (Hashtbl.mem ctx.plain_structs "CStr")
+                     && not (Hashtbl.mem ctx.plain_enums "CStr")))
+        -> (
+          match (member, args) with
+          | "from_bytes_with_nul", [ a ] ->
+              mk
+                (Call
+                   ( "__sla_cstr_from_bytes_with_nul",
+                     [ rewrite_expr ctx subst env
+                         ~expected:None a ] ))
+          | "from_bytes_until_nul", [ a ] ->
+              mk
+                (Call
+                   ( "__sla_cstr_from_bytes_until_nul",
+                     [ rewrite_expr ctx subst env
+                         ~expected:None a ] ))
+          | "from_bytes_with_nul_unchecked", [ a ] ->
+              mk
+                (Call
+                   ( "__sla_cstr_from_bytes_with_nul_unchecked",
+                     [ rewrite_expr ctx subst env
+                         ~expected:None a ] ))
+          | "from_ptr", [ a ] ->
+              mk
+                (Call
+                   ( "__sla_cstr_from_ptr",
+                     [ rewrite_expr ctx subst env
+                         ~expected:None a ] ))
+          | "default", [] ->
+              mk (Call ("__sla_cstr_default", []))
+          | _ ->
+              err e.espan
+                (Printf.sprintf
+                   "std::ffi::CStr::%s is not modelled in the \
+                    slabob subset (from_bytes_with_nul/\
+                    from_bytes_until_nul/\
+                    from_bytes_with_nul_unchecked/from_ptr/\
+                    default are)"
+                   member))
       | ("std::thread" | "thread"), "scope", [ clo ]
         when Sla_error.is_rattle_compat () -> (
           (* slabob r8c-b: [thread::scope] serial downgrade.
@@ -19827,6 +20060,33 @@ let outline_chain_arms ctx subst (f : func_decl) resolved_params
         List.filter (fun b -> b <> "_") bs
     | PWildcard | PNone -> []
   in
+  (* Environment types at the tail: params, self, and locals
+     bound by preceding statements (annotation or inferred).
+     Computed before [analyze_bound] so its walk can tell a
+     call of a local closure binding from a call of a global
+     function (shardBN). *)
+  let env0 =
+    List.map (fun (p : param) -> (p.pname, p.pty)) resolved_params
+  in
+  let env0 =
+    match self_ty with
+    | Some t -> ("self", t) :: env0
+    | None -> env0
+  in
+  let env =
+    List.fold_left
+      (fun env (s : stmt) ->
+         match s.sdesc with
+         | Let (n, ann, v) | Let_const (n, ann, v) -> (
+             match ann with
+             | Some t -> (n, resolve_ty ctx subst s.sspan t) :: env
+             | None -> (
+                 match infer_ty ctx subst env v with
+                 | Some t -> (n, t) :: env
+                 | None -> env))
+         | _ -> env)
+      env0 body.stmts
+  in
   (* (node count, free idents, bad flag) for a block; [bound]
      holds names bound inside the arm. *)
   let analyze_bound bound0 (b : block) =
@@ -19901,7 +20161,27 @@ let outline_chain_arms ctx subst (f : func_decl) resolved_params
       | Ident name -> note bound name
       | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _
       | None_ctor -> ()
-      | Call (_, args) | Assoc_call (_, _, args)
+      | Call (name, args) ->
+          (* shardBN: a call whose callee is a local closure
+             binding ([let mk = |..| ..; vec![mk(..)]]) reads
+             that binding, so it is a free variable of the
+             outlined region exactly like an [Ident] use.
+             Without this the vec-element / match-arm /
+             if-chain outlining below judged [mk(..)] closed
+             (its arguments mention no locals) and moved it
+             into a synthesized helper with no [mk] in scope,
+             where lowering reported an undefined function.
+             A global function name is not a capture and
+             stays unnoted, so closed elements still outline.
+             [note] itself suppresses names bound inside the
+             region (a closure let inside the arm travels
+             with its calls). *)
+          (match List.assoc_opt name env with
+           | Some t when dyn_ty_mentions_closure t ->
+               note bound name
+           | _ -> ());
+          List.iter (walk_expr depth bound) args
+      | Assoc_call (_, _, args)
       | Array_lit args | Generic_call (_, _, args) ->
           List.iter (walk_expr depth bound) args
       | Binary (_, a, b) ->
@@ -19969,30 +20249,6 @@ let outline_chain_arms ctx subst (f : func_decl) resolved_params
     (!nodes, List.rev !free, !bad)
   in
   let analyze b = analyze_bound [] b in
-  (* Environment types at the tail: params, self, and locals
-     bound by preceding statements (annotation or inferred). *)
-  let env0 =
-    List.map (fun (p : param) -> (p.pname, p.pty)) resolved_params
-  in
-  let env0 =
-    match self_ty with
-    | Some t -> ("self", t) :: env0
-    | None -> env0
-  in
-  let env =
-    List.fold_left
-      (fun env (s : stmt) ->
-         match s.sdesc with
-         | Let (n, ann, v) | Let_const (n, ann, v) -> (
-             match ann with
-             | Some t -> (n, resolve_ty ctx subst s.sspan t) :: env
-             | None -> (
-                 match infer_ty ctx subst env v with
-                 | Some t -> (n, t) :: env
-                 | None -> env))
-         | _ -> env)
-      env0 body.stmts
-  in
   let param_of_free name =
     (* (helper param, call argument) or None to stay inline *)
     match List.find_opt (fun (p : param) -> p.pname = name)
@@ -20028,6 +20284,11 @@ let outline_chain_arms ctx subst (f : func_decl) resolved_params
           | None -> None
         else
           match List.assoc_opt name env with
+          | Some t when dyn_ty_mentions_closure t ->
+              (* shardBN: a closure binding (or a borrow/box
+                 of one) cannot travel into a helper as a
+                 parameter in this subset; stay inline. *)
+              None
           | Some (Prim _ as t) ->
               Some
                 ( { pname = name;
@@ -20298,13 +20559,17 @@ let outline_chain_arms ctx subst (f : func_decl) resolved_params
               let free =
                 (* Top-level consts and function names are
                    globals the helper references directly, not
-                   captures. *)
+                   captures -- unless a local binding shadows
+                   the name (shardBN: a closure let named like
+                   a global function is still a capture, and
+                   [param_of_free] then keeps the arm inline). *)
                 List.filter
                   (fun n ->
                      n <> scrut_name
-                     && not (Hashtbl.mem ctx.const_tys n)
-                     && not (Hashtbl.mem ctx.fn_sigs n)
-                     && not (Hashtbl.mem ctx.inst_fns n))
+                     && (List.mem_assoc n env
+                         || (not (Hashtbl.mem ctx.const_tys n)
+                             && not (Hashtbl.mem ctx.fn_sigs n)
+                             && not (Hashtbl.mem ctx.inst_fns n))))
                   free
               in
               let params_args =
@@ -20544,7 +20809,17 @@ let rec outline_vec_literal ctx subst (f : func_decl) ret_ty
       | Ident n -> n = "__slabob_v"
       | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _
       | None_ctor -> true
-      | Call (_, args) | Assoc_call (_, _, args)
+      | Call (name, args) ->
+          (* shardBN: the callee name itself can be a local
+             (a closure parameter here, since this outline
+             only fires on a statement-free body); such an
+             element is not closed and stays inline. *)
+          not
+            (List.exists
+               (fun (p : param) -> p.pname = name)
+               f.params)
+          && List.for_all go args
+      | Assoc_call (_, _, args)
       | Array_lit args | Generic_call (_, _, args) ->
           List.for_all go args
       | Binary (_, a, b) -> go a && go b

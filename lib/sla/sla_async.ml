@@ -6658,6 +6658,173 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
                member
                (if member = "from" then "one string argument"
                 else "no arguments")))
+  | ( ("std::ffi::CString" | "ffi::CString" | "CString"),
+      member )
+    when Sla_error.is_rattle_compat ()
+         && (tname <> "CString"
+             || not (List.mem "CString" !declared_ty_names)) -> (
+      (* shardBM: modelled std::ffi C-string surface.
+         [CString::new] is [Result<CString, NulError>];
+         the argument classification picks the prelude
+         helper ([&str]/[String], [Vec<u8>] and [&[u8]]
+         are the [Into<Vec<u8>>] shapes modelled).  An
+         argument whose type is not yet known here (a
+         generic parameter, an unclassified computed
+         value) keeps the assoc form for mono, which
+         classifies it at instantiation and rejects loud
+         if it still cannot.  Unknown members reject
+         loud, never a guessed constructor. *)
+      let res_ty =
+        VOther
+          (Generic_ty
+             ( "Result",
+               [ Struct_ty "__SlaCString";
+                 Struct_ty "__SlaNulError" ] ))
+      in
+      match (member, args) with
+      | "new", [ a ] -> (
+          let (pre, a', v) = rw a in
+          let helper =
+            match v with
+            | VScalar (Prim Sa_types.Ptr)
+            | VOther (Prim Sa_types.Ptr) ->
+                Some "__sla_cstring_new_str"
+            | VOther (Vec_ty (Prim Sa_types.U8)) ->
+                Some "__sla_cstring_new_bytes"
+            | VOther
+                (Vec_ty
+                   (Prim
+                      ( Sa_types.I8 | Sa_types.I16
+                      | Sa_types.I32 | Sa_types.I64
+                      | Sa_types.U16 | Sa_types.U32
+                      | Sa_types.U64 ))) ->
+                Sla_error.warn span
+                  "CString::new argument Vec<integer> element \
+                   width reinterpreted as Vec<u8> in the \
+                   slabob subset (downgrade)";
+                Some "__sla_cstring_new_bytes"
+            | VOther
+                ( Slice_ty (Prim Sa_types.U8)
+                | Ref_ty (Slice_ty (Prim Sa_types.U8))
+                | Mut_ref_ty (Slice_ty (Prim Sa_types.U8))
+                | Ref_ty (Vec_ty (Prim Sa_types.U8))
+                | Mut_ref_ty (Vec_ty (Prim Sa_types.U8)) ) ->
+                Some "__sla_cstring_new_slice"
+            | _ -> (
+                match a'.edesc with
+                | String_lit _ | Call ("format", _) ->
+                    Some "__sla_cstring_new_str"
+                | Method_call (_, "to_string", []) ->
+                    Some "__sla_cstring_new_str"
+                | _ -> None)
+          in
+          match helper with
+          | Some h ->
+              (pre, expr ~span (Call (h, [ a' ])), res_ty)
+          | None ->
+              ( pre,
+                expr ~span (Assoc_call (tname, member, [ a' ])),
+                res_ty ))
+      | "from_vec_unchecked", [ a ] ->
+          let (pre, a', _) = rw a in
+          ( pre,
+            expr ~span
+              (Call ("__sla_cstring_from_vec_unchecked", [ a' ])),
+            VOther (Struct_ty "__SlaCString") )
+      | "from_raw", [ a ] ->
+          let (pre, a', _) = rw a in
+          ( pre,
+            expr ~span
+              (Call ("__sla_cstring_from_raw", [ a' ])),
+            VOther (Struct_ty "__SlaCString") )
+      | "default", [] ->
+          ( [],
+            expr ~span (Call ("__sla_cstring_default", [])),
+            VOther (Struct_ty "__SlaCString") )
+      | _ ->
+          err span
+            (Printf.sprintf
+               "std::ffi::CString::%s is not modelled in the \
+                slabob subset (new/from_vec_unchecked/\
+                from_raw/default are)"
+               member))
+  | (("std::ffi::CStr" | "ffi::CStr" | "CStr"), member)
+    when Sla_error.is_rattle_compat ()
+         && (tname <> "CStr"
+             || not (List.mem "CStr" !declared_ty_names)) -> (
+      (* shardBM: [CStr::from_bytes_with_nul] is
+         [Result<&CStr, FromBytesWithNulError>] and
+         [from_bytes_until_nul] is
+         [Result<&CStr, FromBytesUntilNulError>]; the
+         borrowed result reads as an owned copy. *)
+      match (member, args) with
+      | "from_bytes_with_nul", [ a ] ->
+          let (pre, a', _) = rw a in
+          ( pre,
+            expr ~span
+              (Call ("__sla_cstr_from_bytes_with_nul", [ a' ])),
+            VOther
+              (Generic_ty
+                 ( "Result",
+                   [ Struct_ty "__SlaCStr";
+                     Struct_ty "__SlaFromBytesWithNulError" ] ))
+          )
+      | "from_bytes_until_nul", [ a ] ->
+          let (pre, a', _) = rw a in
+          ( pre,
+            expr ~span
+              (Call ("__sla_cstr_from_bytes_until_nul", [ a' ])),
+            VOther
+              (Generic_ty
+                 ( "Result",
+                   [ Struct_ty "__SlaCStr";
+                     Struct_ty
+                       "__SlaFromBytesUntilNulError" ] )) )
+      | "from_bytes_with_nul_unchecked", [ a ] ->
+          let (pre, a', _) = rw a in
+          ( pre,
+            expr ~span
+              (Call
+                 ( "__sla_cstr_from_bytes_with_nul_unchecked",
+                   [ a' ] )),
+            VOther (Struct_ty "__SlaCStr") )
+      | "from_ptr", [ a ] ->
+          let (pre, a', _) = rw a in
+          ( pre,
+            expr ~span (Call ("__sla_cstr_from_ptr", [ a' ])),
+            VOther (Struct_ty "__SlaCStr") )
+      | "default", [] ->
+          ( [],
+            expr ~span (Call ("__sla_cstr_default", [])),
+            VOther (Struct_ty "__SlaCStr") )
+      | _ ->
+          err span
+            (Printf.sprintf
+               "std::ffi::CStr::%s is not modelled in the \
+                slabob subset (from_bytes_with_nul/\
+                from_bytes_until_nul/\
+                from_bytes_with_nul_unchecked/from_ptr/\
+                default are)"
+               member))
+  | ( ( "std::ffi::NulError" | "ffi::NulError" | "NulError"
+      | "std::ffi::FromBytesWithNulError"
+      | "ffi::FromBytesWithNulError"
+      | "FromBytesWithNulError"
+      | "std::ffi::FromBytesUntilNulError"
+      | "ffi::FromBytesUntilNulError"
+      | "FromBytesUntilNulError"
+      | "std::ffi::IntoStringError"
+      | "ffi::IntoStringError" | "IntoStringError" ),
+      member )
+    when Sla_error.is_rattle_compat ()
+         && not (List.mem tname !declared_ty_names) ->
+      (* shardBM: the ffi error types have no public
+         constructors; an assoc call on them is loud. *)
+      err span
+        (Printf.sprintf
+           "std::ffi error type %s has no constructor '%s' \
+            in the slabob subset"
+           tname member)
   | (("std::thread" | "thread"), "available_parallelism")
     when Sla_error.is_rattle_compat () ->
       ( [],
@@ -11427,6 +11594,11 @@ let io_ty_name name =
          "__SlaTryFromIntError"; "__SlaInfallible";
          (* shardE: std::env modelled types *)
          "__SlaVarError"; "__SlaOsString"; "__SlaPathBuf";
+         (* shardBM: std::ffi C-string modelled types *)
+         "__SlaCString"; "__SlaCStr"; "__SlaCStringInner";
+         "__SlaNulError"; "__SlaFromBytesWithNulError";
+         "__SlaFromBytesUntilNulError";
+         "__SlaIntoStringError";
          "__SlaCowStr"; "__SlaSystemTime";
          "__SlaSystemTimeError";
          (* shardJ: std::net::IpAddr is the translator's
@@ -11567,6 +11739,11 @@ let program_uses_io (prog : program) =
             | "std::env::VarError" | "env::VarError"
             | "std::path::PathBuf" | "path::PathBuf" | "PathBuf"
             | "std::ffi::OsString" | "ffi::OsString" | "OsString"
+            (* shardBM: std::ffi C-string modelled surface *)
+            | "std::ffi::CString" | "ffi::CString" | "CString"
+            | "std::ffi::CStr" | "ffi::CStr" | "CStr"
+            | "std::ffi::NulError" | "ffi::NulError"
+            | "NulError"
             | "std::os::linux" | "os::linux" | "linux"
             | "std::os" | "os"
             (* shardJ: std::net modelled surface *)
@@ -17045,6 +17222,584 @@ enum __SlaVarError {
 struct __SlaOsString { bytes: Vec<u8> }
 struct __SlaPathBuf { bytes: Vec<u8> }
 struct __SlaCowStr { s: String }
+// shardBM: modelled std::ffi C-string surface.
+// [__SlaCString]/[__SlaCStr] share an [Rc] inner whose
+// [bytes] include the trailing NUL and contain no interior
+// NUL (the Rust invariant); [ptr] caches the packed
+// [Vec<u8>.as_ptr] copy so repeated [as_ptr] calls and
+// [as_c_str().as_ptr()] name the same address while the
+// value lives (the copy is not freed, like every
+// [Vec<u8>.as_ptr] snapshot in this frontend).  The error
+// types carry the rejected bytes / position so
+// [NulError::into_vec] / [nul_position] and the
+// Display/Debug forms match Rust exactly.  Borrowed
+// results ([&CStr], [&[u8]], [&str]) read as owned copies,
+// the [as_os_str] precedent.  [as_ptr]/[into_raw] return
+// the untyped [ptr] (Raw_ptr) surface -- the runtime
+// source is parsed without rattle-compat, where
+// [*const i8] is outside the subset; user code casts the
+// result to [*const u8] as sq.sla:10386 does.
+struct __SlaCStringInner { bytes: Vec<u8>, ptr: u64 }
+struct __SlaCString { inner: Rc<__SlaCStringInner> }
+struct __SlaCStr { inner: Rc<__SlaCStringInner> }
+struct __SlaNulError { pos: u64, bytes: Vec<u8> }
+struct __SlaFromBytesWithNulError { kind: u64, pos: u64 }
+struct __SlaFromBytesUntilNulError { code: u64 }
+struct __SlaIntoStringError {
+    bytes: Vec<u8>, valid_up_to: u64, error_len_code: u64
+}
+fn __sla_vec_u8_copy(v: &[u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec::new();
+    __sla_push_bytes(&mut out, v);
+    return out;
+}
+fn __sla_vec_u8_prefix(v: &[u8], n: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec::new();
+    let i: u64 = 0;
+    while i < n {
+        out.push(v[i as usize]);
+        i = i + 1;
+    }
+    return out;
+}
+fn __sla_bytes_cmp(
+    a: &[u8], an: u64, b: &[u8], bn: u64
+) -> i64 {
+    let n = an;
+    if bn < n { n = bn; };
+    let i: u64 = 0;
+    while i < n {
+        if a[i as usize] < b[i as usize] {
+            return 0 - 1;
+        };
+        if a[i as usize] > b[i as usize] {
+            return 1;
+        };
+        i = i + 1;
+    }
+    if an < bn { return 0 - 1; };
+    if an > bn { return 1; };
+    return 0;
+}
+fn __sla_utf8_seq_len(bytes: &[u8], i: u64) -> u64 {
+    // Valid UTF-8 sequence length at [i], or 0 when the
+    // byte at [i] does not start a valid sequence (the
+    // core second-byte ranges, as in [__sla_from_utf8]).
+    let n = bytes.len() as u64;
+    let b = bytes[i as usize] as u32;
+    let need: u64 = 0;
+    let lo2: u32 = 128;
+    let hi2: u32 = 191;
+    if b < 128 {
+        need = 1;
+    } else if b >= 194 && b <= 223 {
+        need = 2;
+    } else if b == 224 {
+        need = 3; lo2 = 160;
+    } else if b >= 225 && b <= 236 {
+        need = 3;
+    } else if b == 237 {
+        need = 3; hi2 = 159;
+    } else if b >= 238 && b <= 239 {
+        need = 3;
+    } else if b == 240 {
+        need = 4; lo2 = 144;
+    } else if b >= 241 && b <= 243 {
+        need = 4;
+    } else if b == 244 {
+        need = 4; hi2 = 143;
+    };
+    if need == 0 || i + need > n {
+        return 0;
+    };
+    if need >= 2 {
+        let b2 = bytes[(i + 1) as usize] as u32;
+        if b2 < lo2 || b2 > hi2 {
+            return 0;
+        };
+    };
+    if need >= 3 {
+        let b3 = bytes[(i + 2) as usize] as u32;
+        if b3 < 128 || b3 > 191 {
+            return 0;
+        };
+    };
+    if need >= 4 {
+        let b4 = bytes[(i + 3) as usize] as u32;
+        if b4 < 128 || b4 > 191 {
+            return 0;
+        };
+    };
+    return need;
+}
+fn __sla_cstr_debug(body: &[u8]) -> String {
+    // Rust CString/CStr Debug: quoted, valid UTF-8
+    // printed as-is, quote/backslash/control escaped
+    // ([escape_ascii] shape: [\xNN] with lowercase hex
+    // for control and invalid bytes alike).
+    let out: Vec<u8> = Vec::new();
+    out.push(34);
+    let n = body.len() as u64;
+    let i: u64 = 0;
+    while i < n {
+        let b = body[i as usize] as u32;
+        let need = __sla_utf8_seq_len(body, i);
+        if need == 0 {
+            let hex = "0123456789abcdef".as_bytes();
+            out.push(92);
+            out.push(120);
+            out.push(hex[(b / 16) as usize]);
+            out.push(hex[(b % 16) as usize]);
+            i = i + 1;
+        } else if need == 1 && b == 34 {
+            out.push(92);
+            out.push(34);
+            i = i + 1;
+        } else if need == 1 && b == 92 {
+            out.push(92);
+            out.push(92);
+            i = i + 1;
+        } else if need == 1 && b == 10 {
+            out.push(92);
+            out.push(110);
+            i = i + 1;
+        } else if need == 1 && b == 13 {
+            out.push(92);
+            out.push(114);
+            i = i + 1;
+        } else if need == 1 && b == 9 {
+            out.push(92);
+            out.push(116);
+            i = i + 1;
+        } else if need == 1 && (b < 32 || b == 127) {
+            let hex = "0123456789abcdef".as_bytes();
+            out.push(92);
+            out.push(120);
+            out.push(hex[(b / 16) as usize]);
+            out.push(hex[(b % 16) as usize]);
+            i = i + 1;
+        } else {
+            let k: u64 = 0;
+            while k < need {
+                out.push(body[(i + k) as usize]);
+                k = k + 1;
+            }
+            i = i + need;
+        };
+    }
+    out.push(34);
+    return __sla_str_from_bytes(&out);
+}
+fn __sla_cstring_wrap(bytes: Vec<u8>) -> __SlaCString {
+    return __SlaCString {
+        inner: Rc::new(__SlaCStringInner {
+            bytes: bytes, ptr: 0
+        })
+    };
+}
+fn __sla_cstr_wrap(bytes: Vec<u8>) -> __SlaCStr {
+    return __SlaCStr {
+        inner: Rc::new(__SlaCStringInner {
+            bytes: bytes, ptr: 0
+        })
+    };
+}
+fn __sla_cstring_new_bytes(
+    v: Vec<u8>
+) -> Result<__SlaCString, __SlaNulError> {
+    let i: u64 = 0;
+    while i < v.len() as u64 {
+        if v[i as usize] == 0 {
+            return Err(__SlaNulError { pos: i, bytes: v });
+        };
+        i = i + 1;
+    }
+    v.push(0);
+    return Ok(__sla_cstring_wrap(v));
+}
+fn __sla_cstring_new_slice(
+    v: &[u8]
+) -> Result<__SlaCString, __SlaNulError> {
+    return __sla_cstring_new_bytes(__sla_vec_u8_copy(v));
+}
+fn __sla_cstring_new_str(
+    s: &str
+) -> Result<__SlaCString, __SlaNulError> {
+    return __sla_cstring_new_bytes(__sla_bytes_of_str(s));
+}
+fn __sla_cstring_from_vec_unchecked(
+    v: Vec<u8>
+) -> __SlaCString {
+    // Unsafe contract (caller): no interior NUL and no
+    // trailing NUL; the terminator is appended here.
+    v.push(0);
+    return __sla_cstring_wrap(v);
+}
+fn __sla_cstring_default() -> __SlaCString {
+    let bytes: Vec<u8> = Vec::new();
+    bytes.push(0);
+    return __sla_cstring_wrap(bytes);
+}
+fn __sla_cstr_default() -> __SlaCStr {
+    let bytes: Vec<u8> = Vec::new();
+    bytes.push(0);
+    return __sla_cstr_wrap(bytes);
+}
+fn __sla_cstr_from_bytes_with_nul(
+    v: &[u8]
+) -> Result<__SlaCStr, __SlaFromBytesWithNulError> {
+    let n = v.len() as u64;
+    if n == 0 || v[(n - 1) as usize] != 0 {
+        return Err(__SlaFromBytesWithNulError {
+            kind: 1, pos: 0
+        });
+    };
+    let i: u64 = 0;
+    while i + 1 < n {
+        if v[i as usize] == 0 {
+            return Err(__SlaFromBytesWithNulError {
+                kind: 0, pos: i
+            });
+        };
+        i = i + 1;
+    }
+    return Ok(__sla_cstr_wrap(__sla_vec_u8_copy(v)));
+}
+fn __sla_cstr_from_bytes_until_nul(
+    v: &[u8]
+) -> Result<__SlaCStr, __SlaFromBytesUntilNulError> {
+    let i: u64 = 0;
+    while i < v.len() as u64 {
+        if v[i as usize] == 0 {
+            return Ok(__sla_cstr_wrap(
+                __sla_vec_u8_prefix(v, i + 1)));
+        };
+        i = i + 1;
+    }
+    return Err(__SlaFromBytesUntilNulError { code: 0 });
+}
+fn __sla_cstr_from_bytes_with_nul_unchecked(
+    v: &[u8]
+) -> __SlaCStr {
+    // Unsafe contract (caller): exactly one NUL, at the end.
+    return __sla_cstr_wrap(__sla_vec_u8_copy(v));
+}
+fn __sla_cstr_read_ptr(p: ptr) -> Vec<u8> {
+    if ((p as ptr) as u64) == 0 {
+        panic(0);
+    };
+    let bytes: Vec<u8> = Vec::new();
+    let j: i64 = 0;
+    while unsafe { PTR_BYTE_AT(p as ptr, j) } != 0 {
+        bytes.push(unsafe { PTR_BYTE_AT(p as ptr, j) });
+        j = j + 1;
+    }
+    bytes.push(0);
+    return bytes;
+}
+fn __sla_cstr_from_ptr(p: ptr) -> __SlaCStr {
+    return __sla_cstr_wrap(__sla_cstr_read_ptr(p));
+}
+fn __sla_cstring_from_raw(p: ptr) -> __SlaCString {
+    return __sla_cstring_wrap(
+        __sla_cstr_read_ptr(p as ptr));
+}
+impl __SlaCString {
+    fn clone(self) -> __SlaCString {
+        return __sla_cstring_wrap(
+            __sla_vec_u8_copy(&(*self.inner).bytes));
+    }
+    fn debug(self) -> String {
+        let n = (*self.inner).bytes.len() as u64;
+        let body = __sla_vec_u8_prefix(
+            &(*self.inner).bytes, n - 1);
+        return __sla_cstr_debug(&body);
+    }
+    fn eq(self, other: __SlaCString) -> bool {
+        return __sla_bytes_cmp(
+            &(*self.inner).bytes,
+            (*self.inner).bytes.len() as u64,
+            &(*other.inner).bytes,
+            (*other.inner).bytes.len() as u64) == 0;
+    }
+    fn cmp(self, other: &__SlaCString) -> i64 {
+        return __sla_bytes_cmp(
+            &(*self.inner).bytes,
+            (*self.inner).bytes.len() as u64 - 1,
+            &(*other.inner).bytes,
+            (*other.inner).bytes.len() as u64 - 1);
+    }
+    fn lt(self, other: __SlaCString) -> bool {
+        return self.cmp(&other) < 0;
+    }
+    fn le(self, other: __SlaCString) -> bool {
+        return self.cmp(&other) <= 0;
+    }
+    fn gt(self, other: __SlaCString) -> bool {
+        return self.cmp(&other) > 0;
+    }
+    fn ge(self, other: __SlaCString) -> bool {
+        return self.cmp(&other) >= 0;
+    }
+    fn min(self, other: __SlaCString) -> __SlaCString {
+        if other.cmp(&self) < 0 { return other; };
+        return self;
+    }
+    fn max(self, other: __SlaCString) -> __SlaCString {
+        if other.cmp(&self) > 0 { return other; };
+        return self;
+    }
+    fn as_c_str(self) -> __SlaCStr {
+        return __SlaCStr { inner: self.inner.clone() };
+    }
+    fn as_bytes(self) -> Vec<u8> {
+        let n = (*self.inner).bytes.len() as u64;
+        return __sla_vec_u8_prefix(
+            &(*self.inner).bytes, n - 1);
+    }
+    fn as_bytes_with_nul(self) -> Vec<u8> {
+        return __sla_vec_u8_copy(&(*self.inner).bytes);
+    }
+    fn into_bytes(self) -> Vec<u8> {
+        // Not [self.as_bytes()]: the borrow-escape check
+        // reads that name as a view of the receiver.
+        let n = (*self.inner).bytes.len() as u64;
+        return __sla_vec_u8_prefix(
+            &(*self.inner).bytes, n - 1);
+    }
+    fn into_bytes_with_nul(self) -> Vec<u8> {
+        return self.as_bytes_with_nul();
+    }
+    fn to_str(self) -> Result<String, __SlaUtf8Error> {
+        let body = self.as_bytes();
+        return __sla_from_utf8(&body);
+    }
+    fn to_string_lossy(self) -> __SlaCowStr {
+        let body = self.as_bytes();
+        return __SlaCowStr {
+            s: __sla_utf8_lossy(&body)
+        };
+    }
+    fn into_string(
+        self
+    ) -> Result<String, __SlaIntoStringError> {
+        let body = self.as_bytes();
+        match __sla_from_utf8(&body) {
+            Ok(s) => { return Ok(s); },
+            Err(e) => {
+                return Err(__SlaIntoStringError {
+                    bytes: __sla_vec_u8_copy(
+                        &(*self.inner).bytes),
+                    valid_up_to: e.valid_up_to(),
+                    error_len_code: e.error_len_code
+                });
+            },
+        };
+        return Err(__SlaIntoStringError {
+            bytes: __sla_vec_u8_copy(&(*self.inner).bytes),
+            valid_up_to: 0, error_len_code: 0
+        });
+    }
+    fn as_ptr(self) -> ptr {
+        if (*self.inner).ptr == 0 {
+            (*self.inner).ptr =
+                (((*self.inner).bytes.as_ptr() as ptr)
+                    as u64);
+        };
+        return ((*self.inner).ptr as ptr) as ptr;
+    }
+    fn into_raw(self) -> ptr {
+        return self.as_ptr() as ptr;
+    }
+}
+impl __SlaCStr {
+    fn clone(self) -> __SlaCStr {
+        return __sla_cstr_wrap(
+            __sla_vec_u8_copy(&(*self.inner).bytes));
+    }
+    fn debug(self) -> String {
+        let n = (*self.inner).bytes.len() as u64;
+        let body = __sla_vec_u8_prefix(
+            &(*self.inner).bytes, n - 1);
+        return __sla_cstr_debug(&body);
+    }
+    fn eq(self, other: __SlaCStr) -> bool {
+        return __sla_bytes_cmp(
+            &(*self.inner).bytes,
+            (*self.inner).bytes.len() as u64,
+            &(*other.inner).bytes,
+            (*other.inner).bytes.len() as u64) == 0;
+    }
+    fn cmp(self, other: &__SlaCStr) -> i64 {
+        return __sla_bytes_cmp(
+            &(*self.inner).bytes,
+            (*self.inner).bytes.len() as u64 - 1,
+            &(*other.inner).bytes,
+            (*other.inner).bytes.len() as u64 - 1);
+    }
+    fn lt(self, other: __SlaCStr) -> bool {
+        return self.cmp(&other) < 0;
+    }
+    fn le(self, other: __SlaCStr) -> bool {
+        return self.cmp(&other) <= 0;
+    }
+    fn gt(self, other: __SlaCStr) -> bool {
+        return self.cmp(&other) > 0;
+    }
+    fn ge(self, other: __SlaCStr) -> bool {
+        return self.cmp(&other) >= 0;
+    }
+    fn to_owned(self) -> __SlaCString {
+        return __sla_cstring_wrap(
+            __sla_vec_u8_copy(&(*self.inner).bytes));
+    }
+    fn to_bytes(self) -> Vec<u8> {
+        let n = (*self.inner).bytes.len() as u64;
+        return __sla_vec_u8_prefix(
+            &(*self.inner).bytes, n - 1);
+    }
+    fn to_bytes_with_nul(self) -> Vec<u8> {
+        return __sla_vec_u8_copy(&(*self.inner).bytes);
+    }
+    fn count_bytes(self) -> u64 {
+        return (*self.inner).bytes.len() as u64 - 1;
+    }
+    fn is_empty(self) -> bool {
+        return (*self.inner).bytes.len() <= 1;
+    }
+    fn to_str(self) -> Result<String, __SlaUtf8Error> {
+        let body = self.to_bytes();
+        return __sla_from_utf8(&body);
+    }
+    fn to_string_lossy(self) -> __SlaCowStr {
+        let body = self.to_bytes();
+        return __SlaCowStr {
+            s: __sla_utf8_lossy(&body)
+        };
+    }
+    fn as_ptr(self) -> ptr {
+        if (*self.inner).ptr == 0 {
+            (*self.inner).ptr =
+                (((*self.inner).bytes.as_ptr() as ptr)
+                    as u64);
+        };
+        return ((*self.inner).ptr as ptr) as ptr;
+    }
+}
+impl __SlaNulError {
+    fn clone(self) -> __SlaNulError {
+        return __SlaNulError {
+            pos: self.pos,
+            bytes: __sla_vec_u8_copy(&self.bytes)
+        };
+    }
+    fn nul_position(self) -> u64 {
+        return self.pos;
+    }
+    fn into_vec(self) -> Vec<u8> {
+        return self.bytes;
+    }
+    fn display(self) -> String {
+        return format!(
+            "nul byte found in provided data at position: {}",
+            self.pos);
+    }
+    fn debug(self) -> String {
+        // Manual byte-list rendering: [{:?}] on a
+        // [Vec<u8>] is outside the native subset, and
+        // this runtime also splices into native
+        // [try_into] programs.
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(&mut out, "NulError(".as_bytes());
+        __sla_fs_push_u64(&mut out, self.pos);
+        __sla_push_bytes(&mut out, ", [".as_bytes());
+        let i: u64 = 0;
+        while i < self.bytes.len() as u64 {
+            if i > 0 {
+                __sla_push_bytes(&mut out, ", ".as_bytes());
+            };
+            __sla_fs_push_u64(
+                &mut out, self.bytes[i as usize] as u64);
+            i = i + 1;
+        }
+        __sla_push_bytes(&mut out, "])".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
+    fn eq(self, other: __SlaNulError) -> bool {
+        return self.pos == other.pos
+            && __sla_bytes_cmp(
+                &self.bytes, self.bytes.len() as u64,
+                &other.bytes,
+                other.bytes.len() as u64) == 0;
+    }
+}
+impl __SlaFromBytesWithNulError {
+    fn clone(self) -> __SlaFromBytesWithNulError {
+        return self;
+    }
+    fn display(self) -> String {
+        if self.kind == 0 {
+            return format!(
+                "data provided contains an interior nul byte at byte position {}",
+                self.pos);
+        };
+        return "data provided is not nul terminated";
+    }
+    fn debug(self) -> String {
+        if self.kind == 0 {
+            return format!(
+                "InteriorNul {{ position: {} }}", self.pos);
+        };
+        return "NotNulTerminated";
+    }
+    fn eq(
+        self, other: __SlaFromBytesWithNulError
+    ) -> bool {
+        return self.kind == other.kind
+            && self.pos == other.pos;
+    }
+}
+impl __SlaFromBytesUntilNulError {
+    fn clone(self) -> __SlaFromBytesUntilNulError {
+        return self;
+    }
+    fn display(self) -> String {
+        return "data provided does not contain a nul";
+    }
+    fn debug(self) -> String {
+        return "FromBytesUntilNulError(())";
+    }
+    fn eq(
+        self, other: __SlaFromBytesUntilNulError
+    ) -> bool {
+        return true;
+    }
+}
+impl __SlaIntoStringError {
+    fn display(self) -> String {
+        return "C string contained non-utf8 bytes";
+    }
+    fn debug(self) -> String {
+        let n = self.bytes.len() as u64;
+        let body = __sla_vec_u8_prefix(&self.bytes, n - 1);
+        let err = __SlaUtf8Error {
+            valid_up_to: self.valid_up_to,
+            error_len_code: self.error_len_code
+        };
+        return format!(
+            "IntoStringError {{ inner: {}, error: {} }}",
+            __sla_cstr_debug(&body), err.debug());
+    }
+    fn into_cstring(self) -> __SlaCString {
+        return __sla_cstring_wrap(self.bytes);
+    }
+    fn utf8_error(self) -> __SlaUtf8Error {
+        return __SlaUtf8Error {
+            valid_up_to: self.valid_up_to,
+            error_len_code: self.error_len_code
+        };
+    }
+}
 impl __SlaCowStr {
     fn display(self) -> String {
         return self.s;
@@ -18086,57 +18841,127 @@ fn __sla_fstat(fd: u32, buf: &[u8]) -> i32 {
 struct __SlaTryFromSliceError { code: u64 }
 struct __SlaTryFromIntError { code: u64 }
 struct __SlaInfallible { code: u64 }
-struct __SlaUtf8Error { valid_up_to: u64 }
+struct __SlaUtf8Error {
+    valid_up_to: u64, error_len_code: u64
+}
 impl __SlaUtf8Error {
     fn valid_up_to(self) -> u64 { return self.valid_up_to; }
+    fn error_len(self) -> Option<u64> {
+        // shardBM: [error_len_code] 0 encodes Rust
+        // [error_len() == None] (incomplete sequence at
+        // the end of input); a nonzero code is the
+        // [Some(n)] invalid-sequence length.
+        if self.error_len_code == 0 {
+            return None;
+        };
+        return Some(self.error_len_code);
+    }
+    fn display(self) -> String {
+        if self.error_len_code == 0 {
+            return format!(
+                "incomplete utf-8 byte sequence from index {}",
+                self.valid_up_to);
+        };
+        return format!(
+            "invalid utf-8 sequence of {} bytes from index {}",
+            self.error_len_code, self.valid_up_to);
+    }
+    fn debug(self) -> String {
+        if self.error_len_code == 0 {
+            return format!(
+                "Utf8Error {{ valid_up_to: {}, error_len: None }}",
+                self.valid_up_to);
+        };
+        return format!(
+            "Utf8Error {{ valid_up_to: {}, error_len: Some({}) }}",
+            self.valid_up_to, self.error_len_code);
+    }
+    fn clone(self) -> __SlaUtf8Error { return self; }
+    fn eq(self, other: __SlaUtf8Error) -> bool {
+        return self.valid_up_to == other.valid_up_to
+            && self.error_len_code == other.error_len_code;
+    }
 }
 fn __sla_from_utf8(buf: &[u8])
     -> Result<String, __SlaUtf8Error> {
+    // shardBM: the core UTF-8 validation table, so
+    // [valid_up_to] and [error_len] match Rust exactly
+    // (second-byte ranges exclude overlong forms,
+    // surrogates and values past U+10FFFF; a truncated
+    // valid prefix at the end of input is the
+    // [error_len() == None] case, an invalid byte after
+    // a valid prefix reports the prefix length).
     let i: u64 = 0;
     let n = buf.len() as u64;
     while i < n {
         let b = buf[i as usize] as u32;
-        let cp: u32 = 0;
-        let adv: u64 = 0;
+        let need: u64 = 0;
+        let lo2: u32 = 128;
+        let hi2: u32 = 191;
         if b < 128 {
-            cp = b; adv = 1;
-        } else if b >= 194 && b < 224 && i + 1 < n
-            && buf[(i + 1) as usize] >= 128
-            && buf[(i + 1) as usize] < 192 {
-            cp = ((b & 31) << 6)
-                | (buf[(i + 1) as usize] as u32 & 63);
-            adv = 2;
-        } else if b >= 224 && b < 240 && i + 2 < n
-            && buf[(i + 1) as usize] >= 128
-            && buf[(i + 1) as usize] < 192
-            && buf[(i + 2) as usize] >= 128
-            && buf[(i + 2) as usize] < 192 {
-            cp = ((b & 15) << 12)
-                | ((buf[(i + 1) as usize] as u32 & 63) << 6)
-                | (buf[(i + 2) as usize] as u32 & 63);
-            adv = 3;
-            if cp < 2048 || (cp >= 55296 && cp < 57344) {
-                return Err(__SlaUtf8Error { valid_up_to: i });
-            };
-        } else if b >= 240 && b < 245 && i + 3 < n
-            && buf[(i + 1) as usize] >= 128
-            && buf[(i + 1) as usize] < 192
-            && buf[(i + 2) as usize] >= 128
-            && buf[(i + 2) as usize] < 192
-            && buf[(i + 3) as usize] >= 128
-            && buf[(i + 3) as usize] < 192 {
-            cp = ((b & 7) << 18)
-                | ((buf[(i + 1) as usize] as u32 & 63) << 12)
-                | ((buf[(i + 2) as usize] as u32 & 63) << 6)
-                | (buf[(i + 3) as usize] as u32 & 63);
-            adv = 4;
-            if cp < 65536 || cp > 1114111 {
-                return Err(__SlaUtf8Error { valid_up_to: i });
-            };
-        } else {
-            return Err(__SlaUtf8Error { valid_up_to: i });
+            need = 1;
+        } else if b >= 194 && b <= 223 {
+            need = 2;
+        } else if b == 224 {
+            need = 3; lo2 = 160;
+        } else if b >= 225 && b <= 236 {
+            need = 3;
+        } else if b == 237 {
+            need = 3; hi2 = 159;
+        } else if b >= 238 && b <= 239 {
+            need = 3;
+        } else if b == 240 {
+            need = 4; lo2 = 144;
+        } else if b >= 241 && b <= 243 {
+            need = 4;
+        } else if b == 244 {
+            need = 4; hi2 = 143;
         };
-        i = i + adv;
+        if need == 0 {
+            return Err(__SlaUtf8Error {
+                valid_up_to: i, error_len_code: 1
+            });
+        };
+        if need >= 2 {
+            if i + 1 >= n {
+                return Err(__SlaUtf8Error {
+                    valid_up_to: i, error_len_code: 0
+                });
+            };
+            let b2 = buf[(i + 1) as usize] as u32;
+            if b2 < lo2 || b2 > hi2 {
+                return Err(__SlaUtf8Error {
+                    valid_up_to: i, error_len_code: 1
+                });
+            };
+        };
+        if need >= 3 {
+            if i + 2 >= n {
+                return Err(__SlaUtf8Error {
+                    valid_up_to: i, error_len_code: 0
+                });
+            };
+            let b3 = buf[(i + 2) as usize] as u32;
+            if b3 < 128 || b3 > 191 {
+                return Err(__SlaUtf8Error {
+                    valid_up_to: i, error_len_code: 2
+                });
+            };
+        };
+        if need >= 4 {
+            if i + 3 >= n {
+                return Err(__SlaUtf8Error {
+                    valid_up_to: i, error_len_code: 0
+                });
+            };
+            let b4 = buf[(i + 3) as usize] as u32;
+            if b4 < 128 || b4 > 191 {
+                return Err(__SlaUtf8Error {
+                    valid_up_to: i, error_len_code: 3
+                });
+            };
+        };
+        i = i + need;
     }
     return Ok(__sla_str_from_bytes(buf));
 }
