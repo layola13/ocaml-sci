@@ -286,6 +286,35 @@ export function createThinHost(pc, app) {
       o.e.render.meshInstances = [new pc.MeshInstance(pc.Mesh.fromGeometry(app.graphicsDevice, geo), o.mat, o.e)];
       return 0n;
     },
+    pc_logo_point: ([h, idx, x, y]) => { const o=get(h); o.logoPts=o.logoPts||[]; o.logoPts[i32(idx)]=[f64(x),f64(y)]; return 0n; },
+    pc_logo_mesh: ([h, size, depth]) => {
+      const pts=get(h).logoPts; if(!pts) return -3n;
+      const P=[],N=[],I=[];
+      for(const sign of [1,-1]){
+        const pp=pts.map(([x,y])=>[sign*x*f64(size)/512,sign*y*f64(size)/512]);
+        const front=P.length/3;
+        pp.forEach(([x,y])=>{P.push(x,y,f64(depth));N.push(0,0,1);});
+        [0,4,1,0,5,4,1,3,2,1,4,3].forEach(i=>I.push(front+i));
+        pp.forEach(([x0,y0],i)=>{ const [x1,y1]=pp[(i+1)%pp.length];
+          const len=Math.hypot(x1-x0,y1-y0), w=P.length/3;
+          P.push(x0,y0,0,x1,y1,0,x1,y1,f64(depth),x0,y0,f64(depth));
+          for(let j=0;j<4;j++) N.push((y0-y1)/len,(x1-x0)/len,0);
+          I.push(w,w+2,w+1,w,w+3,w+2); });
+      }
+      const geo=new pc.Geometry(); geo.positions=P; geo.normals=N; geo.indices=I;
+      get(h).logoMesh=pc.Mesh.fromGeometry(app.graphicsDevice,geo); return 0n;
+    },
+    pc_logo_place: ([h,x,y,z,ex,ey,ez]) => {
+      const src=get(h), e=new pc.Entity();
+      e.addComponent('render',{type:'asset'});
+      const lm=new pc.StandardMaterial();
+      lm.diffuse.set(1,0.98,0.96); lm.emissive.set(1,0.949,0.902);
+      lm.emissiveIntensity=8; lm.glossiness=0.7; lm.update();
+      e.render.meshInstances=[new pc.MeshInstance(src.logoMesh,lm,e)];
+      e.setLocalPosition(f64(x),f64(y),f64(z));
+      e.setLocalEulerAngles(f64(ex),f64(ey),f64(ez));
+      src.e.addChild(e); return 0n;
+    },
     pc_log: ([v]) => { console.log('[rt]', i32(v)); return 0n; },
     pc_load_model: ([h, id]) => {
       const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
