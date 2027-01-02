@@ -4547,9 +4547,15 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
         merged
     };
     // port39: guard dedup + brace drop (see sa_ej_b).
-    if ej_guard_dedup_enabled() {
-        Ok(ej_guard_dedup(&semilate))
+    let guarded = if ej_guard_dedup_enabled() {
+        ej_guard_dedup(&semilate)
     } else {
-        Ok(semilate)
+        semilate
+    };
+    // port40: composition helper (see sa_ej_b).
+    if ej_comp_helper_enabled() {
+        Ok(ej_comp_helper(&guarded))
+    } else {
+        Ok(guarded)
     }
 }
