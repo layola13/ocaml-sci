@@ -4943,6 +4943,25 @@ pub fn ej_semi_brace(text: &str) -> String {
     out
 }
 
+// port38 semi-brace-late: the port26 semi-brace pass
+// runs mid-pipeline; the passes after it (g-offset /
+// const-arg / store-offset spec, dead-temp inline,
+// anon-table, case-merge/inline) reintroduce ";}"
+// sites (connect37: 31,165). Re-running the same
+// lexical drop as the final pass removes them (ASI
+// terminates the statement at "}"; strings/comments/
+// regex skipped, backtick aborts verbatim, so the
+// transform is semantics-preserving). sim on
+// connect37: raw -31,165 gzip9 -671 brotli11 -486
+// three-negative. SA_JS_SEMI_BRACE_LATE=0 restores
+// the port37 output verbatim (early pass unchanged).
+pub fn ej_semi_brace_late_enabled() -> bool {
+    match std::env::var("SA_JS_SEMI_BRACE_LATE") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
 // port27 case-relabel: dispatch case labels are
 // sequential by block order, but jump targets are
 // referenced far more often than the label itself

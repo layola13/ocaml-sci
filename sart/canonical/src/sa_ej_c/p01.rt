@@ -4535,9 +4535,15 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     } else {
         dtemped
     };
-    if ej_case_merge_enabled() {
-        Ok(ej_case_merge(&anoned, ej_case_inline_enabled()))
+    let merged = if ej_case_merge_enabled() {
+        ej_case_merge(&anoned, ej_case_inline_enabled())
     } else {
-        Ok(anoned)
+        anoned
+    };
+    // port38: final semi-brace re-run (see sa_ej_b).
+    if ej_semi_brace_late_enabled() {
+        Ok(ej_semi_brace(&merged))
+    } else {
+        Ok(merged)
     }
 }
