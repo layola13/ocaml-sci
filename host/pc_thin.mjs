@@ -332,6 +332,28 @@ export function createThinHost(pc, app) {
       if (!m) return -3n;
       return put({ mat: m });
     },
+    pc_planar_reflection: ([cam, room]) => {
+      import('../../vendor/planar-renderer.mjs').then(({ PlanarRenderer }) => {
+        const world = app.scene.layers.getLayerById(pc.LAYERID_WORLD);
+        const floor = new pc.Layer({ name: 'Floor' });
+        app.scene.layers.insert(floor, 1);
+        const roomE = get(room).e;
+        ['Floor','PlatformTop'].forEach(n => { const e = roomE.findByName(n); if (e && e.render) e.render.layers = [floor.id]; });
+        const mainCam = get(cam).e;
+        if (mainCam.camera) mainCam.camera.layers = [world.id, floor.id, pc.LAYERID_UI];
+        const refl = new pc.Entity('ReflectionCamera');
+        refl.addComponent('camera', { layers: [world.id], priority: -1 });
+        refl.addComponent('script');
+        const pr = refl.script.create(PlanarRenderer, { properties: { sceneCameraEntity: mainCam, mipmaps: true, hdr: true, scale: 1, planePoint: new pc.Vec3(0, 0.12, 0), planeNormal: new pc.Vec3(0, 1, 0) } });
+        app.root.addChild(refl);
+        app.on('update', () => {
+          const tex = pr.frameUpdate();
+          const a = get(room).asset; if (!a) return;
+          ['Floor','PlatformTop'].forEach(n => { const x = a.resource.materials.find(y => y.resource.name === n); if (x) { x.resource.planarReflectionMap = tex; x.resource.planarReflectionMatrix = pr.viewProjectionMatrix; x.resource.update(); } });
+        });
+      });
+      return 0n;
+    },
     pc_material_diffuseMap: ([h, id]) => {
       const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
       const asset = new pc.Asset(url, 'texture', { url: '/' + url });

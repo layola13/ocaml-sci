@@ -135,6 +135,7 @@ pub fn tick(dt_micros: i32) -> i32 {
         let g: i32 = unsafe { pc_model_material(*CAR.lock().unwrap(), 0) };
         let fl: i32 = unsafe { pc_model_material(*ROOM.lock().unwrap(), 1) };
         if g > 0 && fl > 0 {
+            unsafe { pc_planar_reflection(*ORBIT_CAM.lock().unwrap(), *ROOM.lock().unwrap()); }
             let pt: i32 = unsafe { pc_model_material(*ROOM.lock().unwrap(), 2) };
             unsafe { pc_set3(fl, 1, 0.5, 0.5, 0.52); }
             unsafe { pc_set(fl, 5, 0.7); }

@@ -43,6 +43,7 @@ unsafe extern "C" {
     fn pc_log(v: i32) -> i32;
     fn pc_bind_mesh_asset(h: i32, asset: i32) -> i32;
     fn pc_model_material(h: i32, name_id: i32) -> i32;
+    fn pc_planar_reflection(cam: i32, room: i32) -> i32;
     fn pc_mouse_dx() -> i32;
     fn pc_aspect_milli() -> i32;
     fn pc_mouse_dy() -> i32;

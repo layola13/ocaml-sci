@@ -136,6 +136,7 @@ fn tick(dt_micros: i32) -> i32 {
         let g: i32 = pc_model_material(CAR, 0);
         let fl: i32 = pc_model_material(ROOM, 1);
         if g > 0 && fl > 0 {
+            pc_planar_reflection(ORBIT_CAM, ROOM);
             let pt: i32 = pc_model_material(ROOM, 2);
             pc_set3(fl, 1, 0.5, 0.5, 0.52);
             pc_set(fl, 5, 0.7);
