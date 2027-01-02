@@ -377,8 +377,8 @@ use std::collections::HashMap;
         // (handle, out) -> i32; locals 2 i64 validated,
         // 3 i32 state, 4,5 i64 tmp/result. Invalid
         // returns -22 (single parity), trapped -1;
-        // result written to out when non-null, also on
-        // double join (state stays done).
+        // result written to out when non-null; double
+        // claim returns -22 (claim-once, 464).
         let mut code: Vec<u8> = Vec::new();
         uleb(&mut code, 3);
         uleb(&mut code, 1); code.push(TY_I64);
@@ -388,6 +388,14 @@ use std::collections::HashMap;
         code.push(0x10); uleb(&mut code, (base + 78) as u64);
         w_set(&mut code, 2);
         w_get(&mut code, 2); code.push(0x50);
+        code.push(0x04); code.push(0x40);
+        code.push(0x41); sleb(&mut code, -22);
+        code.push(0x0f);
+        code.push(0x0b);
+        // claim-once: +24 nonzero -> -EINVAL (464;
+        // non-atomic check, race disclosed).
+        w_load(&mut code, 2, 24); code.push(0x50);
+        code.push(0x45);
         code.push(0x04); code.push(0x40);
         code.push(0x41); sleb(&mut code, -22);
         code.push(0x0f);
@@ -590,8 +598,37 @@ function saRun(msg) {
   if (saNode) {
     try { fsMod = require("node:fs"); } catch (e) {}
   }
+  // family-tls cut2 worker faces: per-thread closure
+  // state; virtual fd table main-only (worker close
+  // of a virtual fd -1/EBADF, disclosed).
+  let saWorkerTls = 0n, saWorkerErrno = 0;
   const sysDefaults = {
     sys_argc: () => 1n,
+    sa_thr_tls_get: () => saWorkerTls,
+    sa_thr_tls_set: (v) => { saWorkerTls = BigInt(v); return 0; },
+    sa_thr_yield: () => {
+      try { Atomics.wait(new Int32Array(
+        new SharedArrayBuffer(4)), 0, 0, 1); }
+      catch (e) {}
+      return 0;
+    },
+    sa_last_errno: () => saWorkerErrno,
+    sa_fd_close: (fd) => { saWorkerErrno = 9; return -1; },
+    sa_fd_write: (fd, buf, len) => {
+      const f = Number(fd), n = Number(len);
+      if (!Number.isInteger(n) || n < 0) {
+        saWorkerErrno = 22; return -1n;
+      }
+      const bytes = memBytes(buf, n).slice();
+      if (f === 1 || f === 2) {
+        if (saNode) (f === 1 ? process.stdout
+          : process.stderr).write(bytes);
+        else console.log(new TextDecoder("utf-8")
+          .decode(bytes));
+        return BigInt(n);
+      }
+      saWorkerErrno = 9; return -1n;
+    },
     sys_write_file: (path, pathLen, buf, bufLen) => {
       if (!fsMod) throw new Error(
         "sa-wasm: missing host extern: sys_write_file");
