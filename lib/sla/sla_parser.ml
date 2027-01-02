@@ -255,6 +255,37 @@ let expect_ident st what =
         (Printf.sprintf "expected %s, found %s" what
            (Sla_lexer.describe (cur st)))
 
+(* shardBV: a match payload binder may carry the Rust
+   [ref] / [ref mut] / [mut] prefix ([JArr(ref items)],
+   [Some(ref n)]).  The value is handed over by value in
+   this frontend, so [ref] is accepted and dropped with
+   the same downgrade warning [parse_binder] gives let/for
+   binders; before this, [ref] read as a binder name of
+   its own, the real binder became a second payload, and
+   monomorphization crashed in [List.fold_left2] instead
+   of binding or rejecting loudly.  A lone [ref] with no
+   binder after it keeps reading as a plain binder name. *)
+let expect_payload_binder st =
+  let peek1 =
+    st.toks.(min (st.pos + 1) (Array.length st.toks - 1))
+      .Sla_lexer.kind
+  in
+  (match kind st with
+   | Sla_lexer.Ident "ref"
+     when st.rattle_compat
+          && (match peek1 with
+              | Sla_lexer.Ident _ | Sla_lexer.Keyword "mut" ->
+                  true
+              | _ -> false) ->
+       advance st;
+       ignore (accept_kw st "mut");
+       Sla_error.warn (span st)
+         "ref binder is downgraded to a by-value binding \
+          (writes through it do not reach the place)"
+   | Sla_lexer.Keyword "mut" -> advance st
+   | _ -> ());
+  expect_ident st "a payload binding name"
+
 (* slabob P0-H: a name in fn/method/field position may be an
    SLA keyword ([fn go(...)], [x.go()], [s.union(..)]): the
    position is unambiguous, so the keyword reads as the name. *)
@@ -284,7 +315,7 @@ let parse_variant_brace_binders st ename variant =
         let field = expect_name st "a variant field name" in
         let binder =
           if accept_sym st Sla_lexer.Colon then
-            let b = expect_ident st "a payload binding name" in
+            let b = expect_payload_binder st in
             if b = "_" || b = field then b else field ^ "\x00" ^ b
           else field
         in
@@ -5023,6 +5054,28 @@ and parse_ext_pat_atom st =
             else loop acc rest (p :: post)
       in
       loop [] None []
+  | Sla_lexer.Ident "ref"
+    when st.rattle_compat
+         && (match
+               st.toks.(
+                 min (st.pos + 1) (Array.length st.toks - 1))
+                 .Sla_lexer.kind
+             with
+             | Sla_lexer.Ident _ | Sla_lexer.Keyword "mut" ->
+                 true
+             | _ -> false) ->
+      (* shardBV: [ref x] / [ref mut x] payload binder,
+         mirroring [expect_payload_binder]: accepted and
+         dropped (by-value downgrade, warned), so the
+         binder itself is the pattern. *)
+      advance st;
+      ignore (accept_kw st "mut");
+      Sla_error.warn (span st)
+        "ref binder is downgraded to a by-value binding \
+         (writes through it do not reach the place)";
+      (match parse_ext_pat_atom st with
+       | XBind _ as p -> p
+       | _ -> err st "'ref' in a pattern needs a binder name")
   | Sla_lexer.Keyword "mut" ->
       advance st;
       (match parse_ext_pat_atom st with
@@ -6214,7 +6267,7 @@ and parse_pattern st =
                    | Sla_lexer.Symbol Sla_lexer.R_paren ->
                        advance st; List.rev acc
                    | _ ->
-                       let b = expect_ident st "a payload binding name" in
+                       let b = expect_payload_binder st in
                        ignore (accept_sym st Sla_lexer.Comma);
                        go (b :: acc)
                  in
@@ -6304,7 +6357,7 @@ and parse_pattern st =
                    | Sla_lexer.Symbol Sla_lexer.R_paren ->
                        advance st; List.rev acc
                    | _ ->
-                       let b = expect_ident st "a payload binding name" in
+                       let b = expect_payload_binder st in
                        ignore (accept_sym st Sla_lexer.Comma);
                        go (b :: acc)
                  in
@@ -6323,7 +6376,7 @@ and parse_pattern st =
                    | Sla_lexer.Symbol Sla_lexer.R_paren ->
                        advance st; List.rev acc
                    | _ ->
-                       let b = expect_ident st "a payload binding name" in
+                       let b = expect_payload_binder st in
                        ignore (accept_sym st Sla_lexer.Comma);
                        go (b :: acc)
                  in
@@ -6349,7 +6402,7 @@ and parse_pattern st =
                    | Sla_lexer.Symbol Sla_lexer.R_paren ->
                        advance st; List.rev acc
                    | _ ->
-                       let b = expect_ident st "a payload binding name" in
+                       let b = expect_payload_binder st in
                        ignore (accept_sym st Sla_lexer.Comma);
                        go (b :: acc)
                  in

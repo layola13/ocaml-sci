@@ -4393,11 +4393,20 @@ and closure_result_ty ctx subst env name _args =
   | _ -> None
 
 and arm_env ctx _subst env sty (arm : match_arm) : env =
-  let sty =
-    match sty with
-    | Some (Ref_ty t | Mut_ref_ty t) -> Some t
+  (* shardBV: match ergonomics peel every reference layer,
+     not one.  [let pair = &x] over an iterator binder
+     [x: &Json] makes the scrutinee [&&Json] (sq
+     json_headers [JArr(items) if items.len() == 2]);
+     peeling one layer left [&Json], no pattern branch
+     matched, and the binder never entered the guard/body
+     environment (undefined variable 'items').  The binder
+     type stays the payload type, exactly as the
+     single-reference scrutinee already bound it. *)
+  let rec peel = function
+    | Some (Ref_ty t | Mut_ref_ty t) -> peel (Some t)
     | other -> other
   in
+  let sty = peel sty in
   match (arm.pat.pdesc, sty) with
   | PSome [ b ], Some sty' ->
       (match opt_payload_of ctx sty' with
@@ -4453,7 +4462,20 @@ and arm_env ctx _subst env sty (arm : match_arm) : env =
                   | Some i -> String.sub b 0 i
                   | None -> b
                 in
-                if v.vtuple then
+                if v.vtuple then begin
+                  (* shardBV: more binders than payload fields
+                     is a loud arity error (mirroring the
+                     Some/Ok arms and lowering), not a
+                     [List.fold_left2] crash. *)
+                  if List.length bindings > List.length v.vfields
+                  then
+                    err arm.pat.pspan
+                      (Printf.sprintf
+                         "pattern for variant '%s' binds %d \
+                          payload value(s) but the variant has \
+                          %d (use _ to skip)"
+                         pv (List.length bindings)
+                         (List.length v.vfields));
                   List.fold_left2
                     (fun env b (_, fty) ->
                        if b = "_" then env
@@ -4464,7 +4486,7 @@ and arm_env ctx _subst env sty (arm : match_arm) : env =
                          (max 0 (List.length v.vfields - List.length bindings))
                          (fun _ -> "_"))
                     v.vfields
-                else
+                end else
                   List.fold_left
                     (fun env b ->
                        (* [_] skips a field, exactly as in the
@@ -4485,8 +4507,30 @@ and arm_env ctx _subst env sty (arm : match_arm) : env =
                                    field '%s' to bind"
                                   pv (field_of b)))
                     env bindings
-            | None -> env)
+            | None ->
+                (* shardBV: a binder-bearing pattern naming a
+                   variant the scrutinee enum does not have
+                   used to bind nothing, so the guard/body
+                   then reported the binder as an undefined
+                   variable; name the real cause. *)
+                if bindings = [] then env
+                else
+                  err arm.pat.pspan
+                    (Printf.sprintf
+                       "enum '%s' has no variant '%s'" ename
+                       pv))
        | None -> env)
+  | PEnum (pe, _pv, bindings), Some (Enum_ty ename)
+    when bindings <> [] && pe <> "Option" && pe <> "Result" ->
+      (* shardBV: same diagnostic for a pattern naming a
+         different enum than the (reference-peeled)
+         scrutinee; lowering already rejects this shape,
+         but the unbound binder reported first. *)
+      err arm.pat.pspan
+        (Printf.sprintf
+           "pattern names enum '%s' but the scrutinee has \
+            type '%s'"
+           pe ename)
   | _ -> env
 
 (* rt2sa bob-next: iterator spine rooted at [iter_mut]
@@ -17585,12 +17629,24 @@ and rewrite_res_closure ?expected ctx subst env (e : expr) (c : expr)
 
 and rewrite_arm ctx subst env sty expected ?(scrut_shape = "...")
     (arm : match_arm) : match_arm =
+  (* shardBV: peel every reference layer before naming an
+     Option/Result scrutinee, mirroring [arm_env]: a
+     [&&Option<T>] / [&&Result<T, E>] scrutinee (a let-bound
+     reference taken by reference again) is the same match
+     ergonomics shape as [&Option<T>], and peeling one
+     layer left the pattern rejecting its own scrutinee
+     type.  Non-Option/Result scrutinees keep their type:
+     the enum branches below read it through [arm_env]. *)
   let sty =
+    let rec peel = function
+      | Ref_ty t | Mut_ref_ty t -> peel t
+      | t -> t
+    in
     match sty with
-    | Some (Ref_ty t | Mut_ref_ty t)
-      when opt_payload_of ctx t <> None
-           || res_payloads_of ctx t <> None ->
-        Some t
+    | Some t
+      when opt_payload_of ctx (peel t) <> None
+           || res_payloads_of ctx (peel t) <> None ->
+        Some (peel t)
     | other -> other
   in
   let opt_mangled () =
