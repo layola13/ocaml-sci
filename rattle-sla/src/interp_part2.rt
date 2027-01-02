@@ -1054,7 +1054,7 @@ pub fn y_parse_block_scalar(p: YParser, header: String, line_no: i64, col: i64, 
                                                                                         {
                                                                                             let mut text = buffer_contents(&(buf.clone()));
                                                                                             {
-                                                                                                let strip_nl = |s| {
+                                                                                                let strip_nl = |s: String| {
                                                                                                     {
                                                                                                         let mut e = ocaml_ref(string_length(&(s.clone())));
                                                                                                         {
@@ -5826,7 +5826,7 @@ pub fn http_content_length(hdrs: Vec<(String, String)>) -> Option<i64> {
                 {
                     let first = first.clone();
                     let rest = rest.to_vec();
-                    let parse = |v| {
+                    let parse = |v: String| {
                         {
                             if (v.clone() == "".to_string()) {
                                 panic!("Http_bad_upstream");
@@ -6956,7 +6956,7 @@ pub fn parse_iso_ms(s: String) -> Option<i64> {
                     }
                 };
                 {
-                    let expect = |ch| {
+                    let expect = |ch: char| {
                         if ((deref_clone(&(pos.clone())) < n.clone()) && (string_get(&(s.clone()), deref_clone(&(pos.clone()))) == ch.clone())) {
                             {
                                 *(pos.clone()).borrow_mut() += 1;

@@ -90,6 +90,7 @@ use crate::interp_part2::*;
 use crate::interp_part4::*;
 
 pub type OcamlUnknown = String;
+pub type HashFn = Rc<dyn Fn(String) -> String + Drop>;
 // TODO-RS: Tls_server/Dtls modules not transcribed into this
 // crate; opaque identity carriers only (part1 Ssh_transport
 // precedent).
@@ -310,7 +311,7 @@ pub fn p3_tls_server_negotiate_sigalg(_a : Vec <i64 >, _b : Vec <i64 >) -> Optio
 pub fn p3_chacha_aead_encrypt(_key : String, _nonce : String, _aad : String, _data : String) ->(String, String) {
     panic !("TODO-RS: Chacha.aead_encrypt not in crate")
 }
-pub fn p3_chacha_aead_decrypt(_key : String, _nonce : String, _aad : String, _data : String) -> Option <String > {
+pub fn p3_chacha_aead_decrypt(_key : String, _nonce : String, _aad : String, _data : String) -> (String, String) {
     panic !("TODO-RS: Chacha.aead_decrypt not in crate")
 }
 pub fn p3_mlkem_keygen(_seed : String) ->(String, String) {
@@ -350,6 +351,15 @@ pub fn p3_unix_const(name: &str) -> i64 {
 }
 pub fn p3_unix_addr_inet(addr: String, port: i64) -> UnixSockaddr {
     UnixSockaddr { sa_family: 2, sa_addr: addr, sa_port: port }
+}
+pub fn p3_unix_ADDR_INET(addr_port: (String, i64)) -> UnixSockaddr {
+    UnixSockaddr { sa_family: 2, sa_addr: addr_port.0, sa_port: addr_port.1 }
+}
+pub fn p3_unix_ADDR_UNIX(path: String) -> UnixSockaddr {
+    UnixSockaddr { sa_family: 1, sa_addr: path, sa_port: 0 }
+}
+pub fn p3_unix_Unix_error(e: (UnixErrorCode, String, String)) -> OcamlExn {
+    OcamlExn::Unix_error(e.0, e.1, e.2)
 }
 pub fn p3_unix_addr_unix(path: String) -> UnixSockaddr {
     UnixSockaddr { sa_family: 1, sa_addr: path, sa_port: 0 }
@@ -542,7 +552,7 @@ pub fn utf8_validate_strict(mut s: String) -> bool {
                     true
                 } else {
                     match utf8_scalar_at(s.clone(), i.clone()) {
-    Some(_, w) => { loop_(n.clone(), s.clone(), ((i.clone()) + (w.clone()))) },
+    Some((_, w)) => { loop_(n.clone(), s.clone(), ((i.clone()) + (w.clone()))) },
     None => { false },
     _ => panic!("Failure: match"),
 } } } loop_(n.clone(), s.clone(), 0) } }
@@ -1450,7 +1460,7 @@ pub fn sha256_digest(mut data: String) -> String {
                             {
                                 let mut w = p3_array_make(64, 0i32);
                                 {
-                                    let be32 = |b, i |{
+                                    let be32 = |b: BytesT, i: i64|{
                                         ((((((((((((p3_char_code(bytes_get(&(b.clone()), i.clone()))) <<((24) as u32))) |(((p3_char_code(bytes_get(&(b.clone()),
                                         ((i.clone()) +(1))))) <<((16) as u32))))) |(((p3_char_code(bytes_get(&(b.clone()),
                                         ((i.clone()) +(2))))) <<((8) as u32))))) |(p3_char_code(bytes_get(&(b.clone()),
@@ -1673,7 +1683,7 @@ pub fn md5_digest(mut data: String) -> String {
                                 let mut c0 = ocaml_ref((0x98badcfeu32 as i32));
                                 let mut d0 = ocaml_ref(0x10325476i32);
                                 {
-                                    let le32 = |b, i |{
+                                    let le32 = |b: BytesT, i: i64|{
                                         ((((((((((p3_char_code(bytes_get(&(b.clone()), i.clone()))) |(((p3_char_code(bytes_get(&(b.clone()),
                                         ((i.clone()) +(1))))) <<((8) as u32))))) |(((p3_char_code(bytes_get(&(b.clone()),
                                         ((i.clone()) +(2))))) <<((16) as u32))))) |(((p3_char_code(bytes_get(&(b.clone()),
@@ -1836,7 +1846,7 @@ pub fn sha1_digest(mut data: String) -> String {
                             let mut h3 = ocaml_ref(0x10325476i32);
                             let mut h4 = ocaml_ref((0xC3D2E1F0u32 as i32));
                             {
-                                let be32 = |b, i |{
+                                let be32 = |b: BytesT, i: i64|{
                                     ((((((((((((p3_char_code(bytes_get(&(b.clone()), i.clone()))) <<((24) as u32))) |(((p3_char_code(bytes_get(&(b.clone()),
                                     ((i.clone()) +(1))))) <<((16) as u32))))) |(((p3_char_code(bytes_get(&(b.clone()),
                                     ((i.clone()) +(2))))) <<((8) as u32))))) |(p3_char_code(bytes_get(&(b.clone()),
@@ -2054,7 +2064,7 @@ pub fn sha512_digest_gen(mut h0: Vec<i64>, mut out_words: i64, mut data: String)
                             {
                                 let mut w = p3_array_make(80, 0);
                                 {
-                                    let be64 = |b, i |{
+                                    let be64 = |b: BytesT, i: i64|{
                                         {
                                             let mut v = ocaml_ref(0);
                                             {
@@ -2414,7 +2424,7 @@ pub fn aes_encrypt_block(__arg0: (String, i64), mut input: String) -> String {
                 p3_char_code(sbyte(&(input.clone()), i.clone()))
             });
             {
-                let add_rk = |round |{
+                let add_rk = |round: i64|{
                     {
                         let mut i = 0;
                         let __hi = 15;
@@ -2522,7 +2532,7 @@ pub fn aes_encrypt_block(__arg0: (String, i64), mut input: String) -> String {
 // ---- OCaml line 8400 ----
 pub fn ghash_mul(mut x: String, mut h: String) -> String {
     {
-        let get64 = |s, off |{
+        let get64 = |s: String, off: i64|{
             {
                 let mut r = ocaml_ref(0);
                 {
@@ -2631,7 +2641,7 @@ pub fn ghash(mut h: String, mut aad: String, mut ct: String) -> String {
     {
         let mut y = ocaml_ref(string_make(16, '\u{0}'));
         {
-            let feed = |data |{
+            let feed = |data: String|{
                 {
                     let mut len = string_length(&(data.clone()));
                     {
@@ -2649,7 +2659,7 @@ pub fn ghash(mut h: String, mut aad: String, mut ct: String) -> String {
                                             0, n.clone());
                                             {
                                                 let mut x = p3_string_init(16, |i |{
-                                                    p3_char_chr(((p3_char_code(deref_clone(&(sbyte(&(y.clone()),
+                                                    p3_char_chr(((p3_char_code(sbyte(&(deref_clone(&(y.clone()))),
                                                     i.clone()))))) ^(p3_char_code(bytes_get(&(blk.clone()), i.clone())))))
                                                 });
                                                 {
@@ -2687,7 +2697,7 @@ pub fn ghash(mut h: String, mut aad: String, mut ct: String) -> String {
                             put64(8,((string_length(&(ct.clone()))) *(8)));
                             {
                                 let mut x = p3_string_init(16, |i |{
-                                    p3_char_chr(((p3_char_code(deref_clone(&(sbyte(&(y.clone()), i.clone()))))) ^(p3_char_code(bytes_get(&(lens.clone()),
+                                    p3_char_chr(((p3_char_code(sbyte(&(deref_clone(&(y.clone()))), i.clone()))))) ^(p3_char_code(bytes_get(&(lens.clone()),
                                     i.clone())))))
                                 });
                                 ghash_mul(x.clone(), h.clone())
@@ -3193,7 +3203,7 @@ pub fn pbkdf2_hmac_sha256(mut pw : String, mut salt : String, mut iterations : i
                                                     let __hi = 31;
                                                     while i <= __hi {
                                                         bytes_set(&(t.clone()), i.clone(), p3_char_chr(((p3_char_code(bytes_get(&(t.clone()),
-                                                        i.clone()))) ^(p3_char_code(deref_clone(&(sbyte(&(u.clone()),
+                                                        i.clone()))) ^(p3_char_code(sbyte(&(deref_clone(&(u.clone()))),
                                                         i.clone()))))))));
                                                         i += 1;
                                                     }
@@ -3464,7 +3474,7 @@ pub fn base64url_decode(mut data: String) -> Option<String> {
             None
         } else {
             {
-                let valof = |ch |{
+                let valof = |ch: char|{
                     match ch.clone() {
     __c @ 'A'..='Z' => { ((p3_char_code(ch.clone())) - (65)) },
     __c @ 'a'..='z' => { ((p3_char_code(ch.clone())) - (71)) },
@@ -3645,7 +3655,7 @@ pub fn base64_encode(mut s: String) -> String {
 }
 // ---- OCaml line 8859 ----
 pub fn base64_decode_exn(mut s: String) -> String {
-    { let val_of = |c| { match c.clone() {
+    { let val_of = |c: char| { match c.clone() {
     __c @ 'A'..='Z' => { ((p3_char_code(c.clone())) - (65)) },
     __c @ 'a'..='z' => { ((p3_char_code(c.clone())) - (71)) },
     __c @ '0'..='9' => { ((p3_char_code(c.clone())) + (4)) },
@@ -3822,7 +3832,7 @@ pub fn x25519(mut scalar: String, mut u_bytes: String) -> String {
                     {
                         bytes_set(&(u_b.clone()), 31, p3_char_chr(((p3_char_code(bytes_get(&(u_b.clone()), 31))) &(127))));
                         {
-                            let rev = |s |{
+                            let rev = |s: String|{
                                 p3_string_init(string_length(&(s.clone())), |i |{
                                     sbyte(&(s.clone()),((((string_length(&(s.clone()))) -(1))) -(i.clone())))
                                 })
@@ -4061,7 +4071,7 @@ pub fn p384_of_hex(mut h: String) -> Vec<i64> {
         {
             let mut b = bytes_create(n.clone());
             {
-                let nib = |c |{
+                let nib = |c: char|{
                     if ((((c.clone()) >=('0'))) &&(((c.clone()) <=('9')))) {
                         ((p3_char_code(c.clone())) -(48))
                     } else {
@@ -4117,17 +4127,17 @@ pub fn p384_one() -> Vec<i64> {
     bn_of_int(1, 13)
 }
 // ---- OCaml line 9020 ----
-pub fn p384_ecdsa_verify(mut pk_xy: String, mut digest: String, mut sig_rs: String) -> bool {
+pub fn p384_ecdsa_verify(mut pk_xy: String, mut digest: String, mut sig_rs: String) -> Option<bool> {
     {
-        let fmul = |a, b |{
+        let fmul = |a: Vec<i64>, b: Vec<i64>|{
             bn_mulmod(a.clone(), b.clone(), p384_p())
         };
         {
-            let fadd = |a, b |{
+            let fadd = |a: Vec<i64>, b: Vec<i64>|{
                 bn_addmod(a.clone(), b.clone(), p384_p())
             };
             {
-                let fsub = |a, b |{
+                let fsub = |a: Vec<i64>, b: Vec<i64>|{
                     bn_submod(a.clone(), b.clone(), p384_p())
                 };
                 {
@@ -4225,8 +4235,8 @@ pub fn p384_ecdsa_verify(mut pk_xy: String, mut digest: String, mut sig_rs: Stri
         }
     },
     _ => panic!("Failure: match"),
-} }; { let add_pt = |__arg, __arg| { match __arg.clone() {
-    (x2, y2, z2) => { match __arg.clone() {
+} }; { let add_pt = |__arg1: (Vec<i64>, Vec<i64>, Vec<i64>), __arg2: (Vec<i64>, Vec<i64>, Vec<i64>)| { match __arg2.clone() {
+    (x2, y2, z2) => { match __arg1.clone() {
     (x1, y1, z1) => {
         if bn_is_zero(z1.clone()) {
             (x2.clone(), y2.clone(), z2.clone())
@@ -4369,7 +4379,7 @@ pub fn p384_ecdsa_verify(mut pk_xy: String, mut digest: String, mut sig_rs: Stri
 } } } } } } } } } } } } } } } } } } } } }
 }
 // ---- OCaml line 9140 ----
-pub fn tls_hmac(mut hash: i64, mut block: i64, mut key: String, mut msg: String) -> String {
+pub fn tls_hmac(mut hash: HashFn, mut block: i64, mut key: String, mut msg: String) -> String {
     {
         let mut key = if ((string_length(&(key.clone()))) >(block.clone())) {
             hash(key.clone())
@@ -4396,7 +4406,7 @@ pub fn tls_hmac(mut hash: i64, mut block: i64, mut key: String, mut msg: String)
     }
 }
 // ---- OCaml line 9154 ----
-pub fn tls_hkdf_expand(mut hash : i64, mut block : i64, mut prk : String, mut info : String, mut out_len : i64) -> String {
+pub fn tls_hkdf_expand(mut hash : HashFn, mut block : i64, mut prk : String, mut info : String, mut out_len : i64) -> String {
     {
         // TODO-RS: OCaml curried partial application; closure aligns
         // the 4-arg tls_hmac definition (key/msg supplied at use site).
@@ -4431,7 +4441,7 @@ pub fn tls_hkdf_expand(mut hash : i64, mut block : i64, mut prk : String, mut in
     }
 }
 // ---- OCaml line 9166 ----
-pub fn tls_expand_label2(mut hash : i64, mut block : i64, mut secret : String, mut label : String, mut context : String,
+pub fn tls_expand_label2(mut hash : HashFn, mut block : i64, mut secret : String, mut label : String, mut context : String,
 mut out_len : i64) -> String {
     {
         let mut full_label = format !("{}{}", "tls13 ".to_string(), label.clone());
@@ -4445,7 +4455,7 @@ mut out_len : i64) -> String {
     }
 }
 // ---- OCaml line 9178 ----
-pub fn tls_hkdf_extract(mut hash : i64, mut block : i64, mut hlen : i64, mut salt : String, mut ikm : String) -> String {
+pub fn tls_hkdf_extract(mut hash : HashFn, mut block : i64, mut hlen : i64, mut salt : String, mut ikm : String) -> String {
     {
         let mut salt = if ((salt.clone()) ==("".to_string())) {
             string_make(hlen.clone(), '\u{0}')
@@ -4510,13 +4520,13 @@ if deref_clone(&(ok.clone())) {
 pub fn tls_parse_cert(mut der: String) -> Option<TlsCert> {
     match der_top(der.clone(), 0x30) {
     None => { None },
-    Some(outer) => { match (der_children(outer.clone())).as_slice() {
+    Some(outer) => { match der_children(outer.clone()).as_deref() {
     Some([tbs, alg, sigbits]) => {
         {
             let tbs = tbs.clone();
             let alg = alg.clone();
             let sigbits = sigbits.clone();
-            match (der_children(alg.clone()), der_children(tbs.clone())) {
+            match (der_children(alg.clone()).as_deref(), der_children(tbs.clone())) {
     (Some([alg_oid, alg_rest @ ..]), Some(kids)) if (((((((sigbits.clone()).de_tag.clone()) ==(0x03))) &&(((string_length(&((sigbits.clone()).de_content.clone()))) >(0))))) &&(((sbyte(&((sigbits.clone()).de_content.clone()),
     0)) ==('\u{0}')))) => {
         {
@@ -4536,7 +4546,7 @@ pub fn tls_parse_cert(mut der: String) -> Option<TlsCert> {
     [_serial, _tbsalg, issuer, validity, subject, spki, rest @ ..] => {
         {
             let _serial = _serial.clone();
-            match (der_children(validity.clone())).as_slice() {
+            match der_children(validity.clone()).as_deref() {
     Some([nb, na]) => {
         {
             let nb = nb.clone();
@@ -4562,9 +4572,9 @@ pub fn tls_parse_cert(mut der: String) -> Option<TlsCert> {
                                         {
                                             list_iter(|e |{
                                                 if (((e.clone()).de_tag.clone()) ==(0xA3)) {
-                                                    match (der_children_of_content((e.clone()).de_content.clone())).as_slice() {
-    Some([exts]) => { { let exts = exts.clone(); match der_children(exts.clone()) {
-    Some(ext_list) => { list_iter(|ext| { match (der_children(ext.clone())).as_slice() {
+                                                    match der_children_of_content((e.clone()).de_content.clone()).as_deref() {
+    Some([exts]) => { { let exts = exts.clone(); match der_children(exts.clone()).as_deref() {
+    Some(ext_list) => { list_iter(|ext| { match der_children(ext.clone()).as_deref() {
     Some([oid, vals @ ..]) => {
         {
             let oid = oid.clone();
@@ -4579,7 +4589,7 @@ pub fn tls_parse_cert(mut der: String) -> Option<TlsCert> {
     Some(v) => {
         if (((oid.clone()).de_content.clone()) ==("U\u{1d}\u{11}".to_string())) {
             match der_top((v.clone()).de_content.clone(), 0x30) {
-    Some(seq) => { match der_children(seq.clone()) {
+    Some(seq) => { match der_children(seq.clone()).as_deref() {
     Some(names) => {
         list_iter(|gn |{
             if (((gn.clone()).de_tag.clone()) ==(0x82)) {
@@ -4596,7 +4606,7 @@ pub fn tls_parse_cert(mut der: String) -> Option<TlsCert> {
                 }
             }
         },
-        &(names.clone()))
+        &(names.to_vec()))
     },
     None => { () },
     _ => panic!("Failure: match"),
@@ -4618,7 +4628,7 @@ pub fn tls_parse_cert(mut der: String) -> Option<TlsCert> {
                 *(seen_bc).borrow_mut() = __v;
             };
             match der_top((v.clone()).de_content.clone(), 0x30) {
-    Some(seq) => { match der_children(seq.clone()) {
+    Some(seq) => { match der_children(seq.clone()).as_deref() {
     Some(kids) => {
         list_iter(|k |{
             if (((k.clone()).de_tag.clone()) ==(0x01)) {
@@ -4662,7 +4672,7 @@ pub fn tls_parse_cert(mut der: String) -> Option<TlsCert> {
                 }
             }
         },
-        &(kids.clone()))
+        &(kids.to_vec()))
     },
     None => { { let __v = true; *(ext_bad).borrow_mut() = __v; } },
     _ => panic!("Failure: match"),
@@ -4685,16 +4695,16 @@ pub fn tls_parse_cert(mut der: String) -> Option<TlsCert> {
                 *(seen_eku).borrow_mut() = __v;
             };
             match der_top((v.clone()).de_content.clone(), 0x30) {
-    Some(seq) => { match der_children(seq.clone()) {
-    Some(oids @[_, _ @ ..]) if list_for_all(|o |{
+    Some(seq) => { match der_children(seq.clone()).as_deref() {
+    Some(oids @[_, ..]) if list_for_all(|o |{
         (((o.clone()).de_tag.clone()) ==(0x06))
     },
-    &(oids.clone())) => {
+    &(oids.to_vec())) => {
         {
             let __v = Some(list_map(|o |{
                 (o.clone()).de_content.clone()
             },
-            &(oids.clone())));
+            &(oids.to_vec())));
             *(eku).borrow_mut() = __v;
         }
     },
@@ -4706,7 +4716,7 @@ pub fn tls_parse_cert(mut der: String) -> Option<TlsCert> {
     _ => panic!("Failure: match"),
 } } } },
     _ => { () },
-} }, &(ext_list.clone())) },
+} }, &(ext_list.to_vec())) },
     None => { () },
     _ => panic!("Failure: match"),
 } } },
@@ -4714,7 +4724,7 @@ pub fn tls_parse_cert(mut der: String) -> Option<TlsCert> {
 };
 }
 },
-&(rest.clone()));
+&(rest.to_vec()));
 Some(TlsCert {
     tc_der : der.clone(), tc_tbs :(tbs.clone()).de_full.clone(), tc_subject :(subject.clone()).de_full.clone(),
     tc_issuer :(issuer.clone()).de_full.clone(), tc_spki :(spki.clone()).de_full.clone(), tc_sig_alg :(alg_oid.clone()).de_content.clone(),
@@ -4758,12 +4768,12 @@ pub fn tls_pem_certs(mut pem: String) -> Vec<String> {
         {
             let mut end_marker = "-----END CERTIFICATE-----".to_string();
             {
-                let find_from = |s, sub, start |{
+                let find_from = |s: String, sub: String, start: i64|{
                     {
                         let mut n = string_length(&(s.clone()));
                         let mut m = string_length(&(sub.clone()));
                         {
-                            fn go(m : i64, n : i64, s : String, sub : i64, i : i64) -> Option <i64 > {
+                            fn go(m : i64, n : i64, s : String, sub : String, i : i64) -> Option <i64 > {
                                 if ((((i.clone()) +(m.clone()))) >(n.clone())) {
                                     None
                                 } else {
@@ -4885,7 +4895,7 @@ pub fn tls_load_system_anchors(__unit: ()) -> Vec<TlsCert> {
 pub fn tls_rsa_verify(mut spki : String, mut sig_bytes : String, mut digest : String, mut hash_code : i64, mut pss : bool) -> bool {
     match rsa_parse_public(spki.clone()) {
     None => { false },
-    Some(n_bytes, e_bytes) => {
+    Some((n_bytes, e_bytes)) => {
         {
             let mut k = string_length(&(n_bytes.clone()));
             if ((((k.clone()) >(512))) ||(((string_length(&(sig_bytes.clone()))) !=(k.clone())))) {
@@ -4909,11 +4919,11 @@ pub fn tls_rsa_verify(mut spki : String, mut sig_bytes : String, mut digest : St
                                         if (!(pss.clone())) {
                                             match rsa_hash_alg(hash_code.clone()) {
     None => { false },
-    Some(_, prefix) => {
+    Some((_, prefix)) => {
         ((em.clone()) ==(rsa_emsa_encode(k.clone(), prefix.clone(), digest.clone())))
     },
     _ => panic!("Failure: match"),
-} } else { { let (hash, hlen) = match hash_code.clone() {
+} } else { { let (hash, hlen): (HashFn, i64) = match hash_code.clone() {
     0 => { (Rc::new(sha256_digest), 32) },
     1 => { (Rc::new(sha384_digest), 48) },
     _ => { (Rc::new(sha512_digest), 64) },
@@ -5051,16 +5061,16 @@ if ((((string_length(&(digest.clone()))) !=(hlen.clone()))) ||(((k.clone()) <(((
 }
 // ---- OCaml line 9521 ----
 pub fn tls_verify_sig(mut spki : String, mut alg_oid : String, mut alg_params : String, mut msg : String, mut sig_bytes : String) -> bool {
-    { let mut hash_of_code = |__arg| { match __arg {
+    { let mut hash_of_code = |__arg: i64| -> HashFn { match __arg {
     0 => { Rc::new(sha256_digest) },
     1 => { Rc::new(sha384_digest) },
     _ => { Rc::new(sha512_digest) },
 } }; { let mut spki_alg = match der_top(spki.clone(), 0x30) {
-    Some(outer) => { match (der_children(outer.clone())).as_slice() {
-    Some([alg, bits, _ @ ..]) => {
+    Some(outer) => { match der_children(outer.clone()).as_deref() {
+    Some([alg, bits, ..]) => {
         {
             let alg = alg.clone();
-            match (der_children(alg.clone())).as_slice() {
+            match der_children(alg.clone()).as_deref() {
     Some([oid, params @ ..]) => {
         {
             let oid = oid.clone();
@@ -5085,7 +5095,7 @@ if (((((bits.clone()).de_tag.clone()) ==(0x03))) &&(((string_length(&((bits.clon
     _ => panic!("Failure: match"),
 }; match spki_alg.clone() {
     None => { false },
-    Some(key_oid, key_params, key_bits) => {
+    Some((key_oid, key_params, key_bits)) => {
         if ((alg_oid.clone()) ==("*\u{86}H\u{86}\u{f7}\u{d}\u{1}\u{1}\u{b}".to_string())) {
             tls_rsa_verify(spki.clone(), sig_bytes.clone(), sha256_digest(msg.clone()), 0, false)
         } else {
@@ -5098,16 +5108,16 @@ if (((((bits.clone()).de_tag.clone()) ==(0x03))) &&(((string_length(&((bits.clon
                     if ((alg_oid.clone()) ==(oid_rsa_pss())) {
                         {
                             let mut code = match der_top(alg_params.clone(), 0x30) {
-    Some(seq) => { match der_children(seq.clone()) {
+    Some(seq) => { match der_children(seq.clone()).as_deref() {
     Some(fields) => {
         {
             let mut found = ocaml_ref((-(1)));
             {
                 list_iter(|f |{
                     if (((f.clone()).de_tag.clone()) ==(0xA0)) {
-                        match (der_children_of_content((f.clone()).de_content.clone())).as_slice() {
-    Some([halg]) => { { let halg = halg.clone(); match (der_children(halg.clone())).as_slice() {
-    Some([oid, _ @ ..]) => {
+                        match der_children_of_content((f.clone()).de_content.clone()).as_deref() {
+    Some([halg]) => { { let halg = halg.clone(); match der_children(halg.clone()).as_deref() {
+    Some([oid, ..]) => {
         {
             let oid = oid.clone();
             if (((oid.clone()).de_content.clone()) ==("`\u{86}H\u{1}e\u{3}\u{4}\u{2}\u{1}".to_string())) {
@@ -5135,7 +5145,7 @@ if (((((bits.clone()).de_tag.clone()) ==(0x03))) &&(((string_length(&((bits.clon
     _ => { () },
 } } },
     _ => { () },
-}; } }, &(fields.clone())); deref_clone(&(found.clone())) } } },
+}; } }, &(fields.to_vec())); deref_clone(&(found.to_vec())) } } },
     None => { (-(1)) },
     _ => panic!("Failure: match"),
 } },
@@ -5207,9 +5217,9 @@ pub fn tls_hostname_match(mut pattern: String, mut host: String) -> bool {
     }
 }
 // ---- OCaml line 9625 ----
-pub fn tls_cert_cn(mut subject_full: String) -> String {
+pub fn tls_cert_cn(mut subject_full: String) -> Option<String> {
     match der_top(subject_full.clone(), 0x30) {
-    Some(seq) => { match der_children(seq.clone()) {
+    Some(seq) => { match der_children(seq.clone()).as_deref() {
     Some(rdns) => {
         {
             let mut cn = ocaml_ref(None);
@@ -5217,7 +5227,7 @@ pub fn tls_cert_cn(mut subject_full: String) -> String {
                 list_iter(|rdn |{
                     if (((rdn.clone()).de_tag.clone()) ==(0x31)) {
                         match der_children_of_content((rdn.clone()).de_content.clone()) {
-    Some(atvs) => { list_iter(|atv| { match (der_children(atv.clone())).as_slice() {
+    Some(atvs) => { list_iter(|atv| { match der_children(atv.clone()).as_deref() {
     Some([oid, value]) if (((oid.clone()).de_content.clone()) ==(oid_cn())) => {
         {
             let oid = oid.clone();
@@ -5232,7 +5242,7 @@ pub fn tls_cert_cn(mut subject_full: String) -> String {
 } }, &(atvs.clone())) },
     None => { () },
     _ => panic!("Failure: match"),
-}; } }, &(rdns.clone())); deref_clone(&(cn.clone())) } } },
+}; } }, &(rdns.to_vec())); deref_clone(&(cn.to_vec())) } } },
     None => { None },
     _ => panic!("Failure: match"),
 } },
@@ -5242,7 +5252,7 @@ pub fn tls_cert_cn(mut subject_full: String) -> String {
 }
 // ---- OCaml line 9650 ----
 pub fn tls_ip_bytes(mut host: String) -> Option<String> {
-    match (string_split_on_char_host).as_slice() {
+    match (string_split_on_char('.', &(host.clone()))).as_slice() {
     [a, b, c, d] => {
         {
             let a = a.clone();
@@ -5250,7 +5260,7 @@ pub fn tls_ip_bytes(mut host: String) -> Option<String> {
             let c = c.clone();
             let d = d.clone();
             {
-                let parse = |s |{
+                let parse = |s: String|{
                     if ((((s.clone()) ==("".to_string()))) ||(((string_length(&(s.clone()))) >(3)))) {
                         None
                     } else {
@@ -5282,7 +5292,7 @@ pub fn tls_verify_chain(mut anchors : Vec <TlsCert >, mut verify_ss : bool, mut 
     {
         let mut now =((p3_unix_time()) as i64);
         {
-            let valid = |c |{
+            let valid = |c: TlsCert|{
                 (((((c.clone()).tc_not_before.clone()) <=(now.clone()))) &&(((now.clone()) <=((c.clone()).tc_not_after.clone()))))
             };
             match (certs.clone()).as_slice() {
@@ -5314,7 +5324,7 @@ if (!(host_ok.clone())) {
     false
 } else {
     {
-        let eku_ok = |c |{
+        let eku_ok = |c: TlsCert|{
             (((!((c.clone()).tc_ext_bad.clone()))) &&(match (c.clone()).tc_eku.clone() {
     None => { true },
     Some(oids) => {
@@ -5590,8 +5600,8 @@ pub fn tls_nonce(mut iv: String, mut seq: i64) -> String {
     }
 }
 // ---- OCaml line 9832 ----
-pub fn tls_decrypt_record(mut suite : i64, mut key : String, mut iv : String, mut seq : i64, mut hdr : String, mut payload : String) -> Option <(i64,
-String) > {
+pub fn tls_decrypt_record(mut suite : i64, mut key : String, mut iv : String, mut seq : i64, mut hdr : String, mut payload : String) -> (i64,
+String) {
     {
         let mut plen = string_length(&(payload.clone()));
         {
@@ -5662,7 +5672,7 @@ mut plaintext : String) -> String {
     }
 }
 // ---- OCaml line 9867 ----
-pub fn p256_affine(__arg0: (Vec<i64>, Vec<i64>, Vec<i64>)) -> (Vec<i64>, Vec<i64>) {
+pub fn p256_affine(__arg0: (Vec<i64>, Vec<i64>, Vec<i64>)) -> Option<(String, String)> {
     match __arg0.clone() {
     (x, y, z) => {
         if p256_is_zero(z.clone()) {
@@ -5702,7 +5712,7 @@ pub fn p256_ecdh_keygen(__unit: ()) -> (String, String) {
         } {
             let mut d = gen_(());
             match p256_affine(p256_mul_pt(p256_of_be(d.clone(), 0),(p256_gx(), p256_gy(), p256_one()))) {
-    Some(x, y) => {
+    Some((x, y)) => {
         (d.clone(), format !("{}{}", "\u{4}".to_string(), format !("{}{}", x.clone(), y.clone())))
     },
     None => { tls_fail((-(5))) },
@@ -5719,7 +5729,7 @@ pub fn p256_ecdh_shared(mut priv_: String, mut server_point: String) -> Option<S
             {
                 let mut qy = p256_of_be(xy.clone(), 32);
                 match p256_affine(p256_mul_pt(p256_of_be(priv_.clone(), 0),(qx.clone(), qy.clone(), p256_one()))) {
-    Some(x, _) => { x.clone() },
+    Some((x, _)) => { x.clone() },
     None => { tls_fail((-(5))) },
     _ => panic!("Failure: match"),
 } } } },
@@ -5786,12 +5796,12 @@ pub fn tls13_handshake(mut fd: Fd, mut cfg: TlsClientCfg) -> TlsConn {
                         {
                             let mut session_id = bytes_to_string(&(rsa_random_bytes(32)));
                             {
-                                let u16 = |v |{
+                                let u16 = |v: i64|{
                                     format !("{}{}", string_make(1, p3_char_chr((((v.clone()) as u64) >>((8) as u32)) as i64)),
                                     string_make(1, p3_char_chr(((v.clone()) &(0xff)))))
                                 };
                                 {
-                                    let ext = |typ, data |{
+                                    let ext = |typ: i64, data: String|{
                                         format !("{}{}", u16(typ.clone()), format !("{}{}", u16(string_length(&(data.clone()))),
                                         data.clone()))
                                     };
@@ -5846,7 +5856,7 @@ pub fn tls13_handshake(mut fd: Fd, mut cfg: TlsClientCfg) -> TlsConn {
                                                                                 };
                                                                                 if ((g.clone()) ==(0x11ec)) {
                                                                                     match hybrid.clone() {
-    Some(_, hpub, ek, _) => {
+    Some((_, hpub, ek, _)) => {
         Some(format !("{}{}", u16(0x11ec), format !("{}{}", u16(((1184) +(32))), format !("{}{}", ek.clone(), hpub.clone()))))
     },
     None => { None },
@@ -6005,7 +6015,7 @@ pub fn tls13_handshake(mut fd: Fd, mut cfg: TlsClientCfg) -> TlsConn {
                                                                                         tls_fail((-(5)));
                                                                                     };
                                                                                     {
-                                                                                        let(hrr_hash, hrr_hlen) = if ((((hrr_suite.clone()) ==(0x1301))) ||(((hrr_suite.clone()) ==(0x1303)))) {
+                                                                                        let(hrr_hash, hrr_hlen): (HashFn, i64) = if ((((hrr_suite.clone()) ==(0x1301))) ||(((hrr_suite.clone()) ==(0x1303)))) {
                                                                                             (Rc::new(sha256_digest),
                                                                                             32)
                                                                                         } else {
@@ -6098,7 +6108,7 @@ pub fn tls13_handshake(mut fd: Fd, mut cfg: TlsClientCfg) -> TlsConn {
             } else {
                 if ((group.clone()) ==(0x11ec)) {
                     match hybrid.clone() {
-    Some(_, hpub, ek, _) => {
+    Some((_, hpub, ek, _)) => {
         format !("{}{}", u16(group.clone()), format !("{}{}", u16(((1184) +(32))), format !("{}{}", ek.clone(),
         hpub.clone())))
     },
@@ -6205,7 +6215,7 @@ pub fn tls13_handshake(mut fd: Fd, mut cfg: TlsClientCfg) -> TlsConn {
                                 tls_fail((-(5)));
                             };
                             {
-                                let(hash, hlen, key_len, block) = if ((suite.clone()) ==(0x1301)) {
+                                let(hash, hlen, key_len, block): (HashFn, i64, i64, i64) = if ((suite.clone()) ==(0x1301)) {
                                     (Rc::new(sha256_digest), 32, 16, 64)
                                 } else {
                                     if ((suite.clone()) ==(0x1302)) {
@@ -6332,7 +6342,7 @@ pub fn tls13_handshake(mut fd: Fd, mut cfg: TlsClientCfg) -> TlsConn {
                                                             };
                                                             {
                                                                 let mut shared = match deref_clone(&(server_pub.clone())) {
-    Some(0x001d, server_pub) => {
+    Some((0x001d, server_pub)) => {
         {
             let mut s = x25519(priv_.clone(), server_pub.clone());
             {
@@ -6343,8 +6353,8 @@ pub fn tls13_handshake(mut fd: Fd, mut cfg: TlsClientCfg) -> TlsConn {
             }
         }
     },
-    Some(0x11ec, payload) => { match hybrid.clone() {
-    Some(hpriv, _, _, dk) => {
+    Some((0x11ec, payload)) => { match hybrid.clone() {
+    Some((hpriv, _, _, dk)) => {
         {
             let mut ct = string_sub(&(payload.clone()), 0, 1088);
             {
@@ -6364,8 +6374,8 @@ pub fn tls13_handshake(mut fd: Fd, mut cfg: TlsClientCfg) -> TlsConn {
     None => { tls_fail((-(5))) },
     _ => panic!("Failure: match"),
 } },
-    Some(0x0017, server_point) => { match deref_clone(&(hrr_ec_priv.clone())) {
-    Some(0x0017, d) => { p256_ecdh_shared(d.clone(), server_point.clone()) },
+    Some((0x0017, server_point)) => { match deref_clone(&(hrr_ec_priv.clone())) {
+    Some((0x0017, d)) => { p256_ecdh_shared(d.clone(), server_point.clone()) },
     _ => { tls_fail((-(5))) },
 } },
     _ => { tls_fail((-(5))) },
@@ -6829,8 +6839,8 @@ pub fn tls13_handshake(mut fd: Fd, mut cfg: TlsClientCfg) -> TlsConn {
                 deref_clone(&(certs.clone()))))) {
                     tls_fail((-(100)));
                 };
-                match (deref_clone(&(cert_verify.clone())), deref_clone(&(certs.clone()))) {
-    (Some(alg, sig_bytes),[leaf, _ @ ..]) => {
+                match (deref_clone(&(cert_verify.clone())), deref_clone(&(certs.clone())).as_slice()) {
+    (Some((alg, sig_bytes)),[leaf, ..]) => {
         {
             let leaf = leaf.clone();
             {
@@ -6918,7 +6928,7 @@ pub fn tls13_handshake(mut fd: Fd, mut cfg: TlsClientCfg) -> TlsConn {
                                     {
                                         let mut client_flight = match deref_clone(&(cert_request.clone())) {
     None => { "".to_string() },
-    Some(context, offered) => {
+    Some((context, offered)) => {
         {
             let(cert_msg, cv_msg) = match (cfg.clone()).tcc_client_cert.clone() {
     Some(ctx) => { match p3_tls_server_negotiate_sigalg(ctx.clone(), offered.clone()) {
@@ -7468,8 +7478,8 @@ pub fn tls_dial(timeout_ms: Option<i64>, mut host: String, mut port: i64) -> Opt
     {
         match ocaml_try(|| {
             {
-                p3_unix_setsockopt_float(fd.clone(), p3_unix_SO_RCVTIMEO,((float_of_int(timeout_ms.clone())) /(1000.0)));
-                p3_unix_setsockopt_float(fd.clone(), p3_unix_SO_SNDTIMEO,((float_of_int(timeout_ms.clone())) /(1000.0)));
+                p3_unix_setsockopt_float(fd.clone(), "SO_RCVTIMEO".to_string(),((p3_float_of_int(timeout_ms.clone())) /(1000.0)));
+                p3_unix_setsockopt_float(fd.clone(), "SO_SNDTIMEO".to_string(),((p3_float_of_int(timeout_ms.clone())) /(1000.0)));
                 p3_unix_connect(fd.clone(), p3_unix_ADDR_INET((addr.clone(), port.clone())))
             }
         }) {
@@ -7807,7 +7817,7 @@ pub fn net_fd_of_handle(mut it: Interp, mut h: i64) -> Option<Fd> {
     {
         let mut hi =(h.clone());
         match hashtbl_find_opt(&((it.clone()).borrow().fs_files.clone()), &(hi.clone())) {
-    Some(fd, _) => { Some(fd.clone()) },
+    Some((fd, _)) => { Some(fd.clone()) },
     None => { match hashtbl_find_opt(&((it.clone()).borrow().net_streams.clone()), &(hi.clone())) {
     Some(fd) => { Some(fd.clone()) },
     None => {
@@ -7893,7 +7903,7 @@ pub fn fs_metadata_json_ext(mut m: FsMeta) -> String {
         let ts_ms = |t |{
             ((floor(((t.clone()) *(1000.0)))) as i64)
         };
-        format !("{\"createdAtMs\":{}d,\"isDirectory\":{},\"isFile\":{},\"isSymlink\":{},\"modifiedAtMs\":{}d,\"accessedAtMs\":{}d,\"changedAtMs\":{}d,\"size\":{}d,\"mode\":{},\"uid\":{},\"gid\":{},\"dev\":{}d,\"ino\":{}d,\"nlink\":{},\"rdev\":{}d,\"blksize\":{}d,\"blocks\":{}d}",
+        format !("{\"createdAtMs\":{},\"isDirectory\":{},\"isFile\":{},\"isSymlink\":{},\"modifiedAtMs\":{},\"accessedAtMs\":{},\"changedAtMs\":{},\"size\":{},\"mode\":{},\"uid\":{},\"gid\":{},\"dev\":{},\"ino\":{},\"nlink\":{},\"rdev\":{},\"blksize\":{},\"blocks\":{}}",
         ts_ms((m.clone()).fm_ctime.clone()), if (m.clone()).fm_is_dir.clone() {
             "true".to_string()
         } else {
@@ -7936,7 +7946,7 @@ pub fn fs_read_into(mut it: Interp, mut fd: Fd, mut bufv: Tvalue, mut cap: i64) 
 }
 // ---- OCaml line 11142 ----
 pub fn parse_ipv4_ascii(mut s: String) -> Option<String> {
-    { let mut parts = string_split_on_char_s; match (parts.clone()).as_slice() {
+    { let mut parts = string_split_on_char('.', &(s.clone())); match (parts.clone()).as_slice() {
     [a, b, c, d] => {
         {
             let a = a.clone();

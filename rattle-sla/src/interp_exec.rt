@@ -10393,7 +10393,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt((-22))
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 if (len < 0) || ((len > 0) && (to_int64((need(1))) == 0)) {
                     VInt((-22))
                 } else if (name == "sa_std_ws_client_ping".to_string()) && (len > 125) {
@@ -10484,7 +10484,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 None => {
                     VInt((-22))
                 },
-                Some(fd, buf) => {
+                Some((fd, buf)) => {
                     let read_exact = |n| {
                         while string_length(&((buf).borrow().clone())) < n {
                             let chunk = (fd.wt_recv)(());
@@ -10616,7 +10616,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt((-22))
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 let code = ((to_int64((need(1))))) & 0xFFFF;
                 let rlen = ((to_int64((need(3)))));
                 (match ocaml_try(|| {
@@ -10882,7 +10882,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         }))));
                         mem_store(it, (VPtr(rec_id, 16)), PrimType::I64, (VInt(((kind)))));
                         (match decode_ptr(it, (need(1))) {
-                            Some(b, off) => {
+                            Some((b, off)) => {
                                 mem_store(it, (VPtr(b, (off).wrapping_add((((i * 8)))))), PrimType::Ptr, (VPtr(rec_id, 0)))
                             },
                             None => {
@@ -11045,7 +11045,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let to_copy = ocaml_min(cap, slen);
         if to_copy > 0 {
             (match decode_ptr(it, outv) {
-                Some(b, off) => {
+                Some((b, off)) => {
                     let bytes = block_bytes(it, (b, off));
                     bytes_blit_string(text, 0, bytes, ((off)), to_copy)
                 },
@@ -11102,7 +11102,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let p = need(0);
         let nsize = alloc_size_checked(1704, (to_int64((need(1)))));
         (match decode_ptr(it, p) {
-            Some(b, 0) => {
+            Some((b, 0)) => {
                 (match hashtbl_find_opt(&(it.borrow().blocks), &(b)) {
                     Some(old) => {
                         let nb = bytes_make(nsize, '\u{0}');
@@ -11148,7 +11148,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "munmap" => {
         (match decode_ptr(it, (need(0))) {
-            Some(b, _) => {
+            Some((b, _)) => {
                 block_remove(it, b)
             },
             None => {
@@ -11425,7 +11425,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_thr_join" => {
         let h = ((to_int64((need(0)))));
         (match hashtbl_find_opt(&(thr_registry), &(h)) {
-            Some(result, claimed) if (!(claimed).borrow().clone()) => {
+            Some((result, claimed)) if (!(claimed).borrow().clone()) => {
                 *(claimed).borrow_mut() = true;
                 if to_int64((need(1))) != 0 {
                     mem_store(it, (need(1)), PrimType::I64, (VInt(result)))
@@ -11440,7 +11440,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     "sa_thr_detach" => {
         let h = ((to_int64((need(0)))));
         (match hashtbl_find_opt(&(thr_registry), &(h)) {
-            Some(_, claimed) if (!(claimed).borrow().clone()) => {
+            Some((_, claimed)) if (!(claimed).borrow().clone()) => {
                 *(claimed).borrow_mut() = true;
                 VInt(0)
             },
@@ -11556,7 +11556,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let cfg_v = need(6);
         let cfg_off = |off, ty| {
             match decode_ptr(it, cfg_v) {
-                Some(b, o) => {
+                Some((b, o)) => {
                     to_int64((mem_load(it, (VPtr(b, (o).wrapping_add(((off))))), ty)))
                 },
                 None => {
@@ -11577,7 +11577,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         };
         let cwd = if has_cfg && (cfg_off(16, PrimType::Ptr) != 0) {
             Some((bytes_of_ptr(it, (match decode_ptr(it, cfg_v) {
-                Some(b, o) => {
+                Some((b, o)) => {
                     mem_load(it, (VPtr(b, (o).wrapping_add(16))), PrimType::Ptr)
                 },
                 None => {
@@ -11600,7 +11600,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         };
         let close_ptr_v = if has_cfg {
             (match decode_ptr(it, cfg_v) {
-                Some(b, o) => {
+                Some((b, o)) => {
                     mem_load(it, (VPtr(b, (o).wrapping_add(40))), PrimType::Ptr)
                 },
                 None => {
@@ -11613,7 +11613,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         let close_fds = if ((close_len > 0) && (close_len <= 65536)) && (to_int64(close_ptr_v) != 0) {
             list_init(close_len, (|i| {
                 match decode_ptr(it, close_ptr_v) {
-                    Some(b, o) => {
+                    Some((b, o)) => {
                         ((to_int64((mem_load(it, (VPtr(b, (o).wrapping_add((((i * 4)))))), PrimType::I32)))))
                     },
                     None => {
@@ -12791,7 +12791,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         } else {
             let bufv = need(1);
             (match decode_ptr(it, bufv) {
-                Some(b, off) => {
+                Some((b, off)) => {
                     let bytes = block_bytes(it, (b, off));
                     bytes_blit_string(uname, 0, bytes, ((off)), len)
                 },
@@ -12897,7 +12897,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     Some(acc)
                 } else {
                     match utf8_scalar_at(s, i) {
-                        Some(_, w) => {
+                        Some((_, w)) => {
                             loop_((i + w), (acc + 1))
                         },
                         None => {
@@ -12956,7 +12956,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         None => {
                             None
                         },
-                        Some(cp, w) => {
+                        Some((cp, w)) => {
                             if cur == cidx {
                                 Some(cp)
                             } else {
@@ -12991,7 +12991,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
         (match ocaml_try(|| {
             let s = bytes_of_ptr(it, (need(0)), len);
             (match utf8_scalar_at(s, bidx) {
-                Some(cp, w) => {
+                Some((cp, w)) => {
                     mem_store(it, (need(3)), PrimType::U64, (VInt(((cp)))));
                     mem_store(it, (need(4)), PrimType::U64, (VInt(((w)))));
                     VInt(0)
@@ -13022,7 +13022,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 VInt(1)
             } else {
                 (match utf8_scalar_at(s, bidx) {
-                    Some(cp, w) => {
+                    Some((cp, w)) => {
                         mem_store(it, (need(3)), PrimType::U64, (VInt(((cp)))));
                         mem_store(it, (need(4)), PrimType::U64, (VInt(((w)))));
                         VInt(0)
@@ -13060,9 +13060,9 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         None => {
                             None
                         },
-                        Some(_, w) => {
+                        Some((_, w)) => {
                             if cur == cidx {
-                                Some(i, w)
+                                Some((i, w))
                             } else {
                                 loop_((i + w), (cur + 1))
                             }
@@ -13072,7 +13072,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             });
             *loop___slot.borrow_mut() = Some(loop_.clone());
             (match loop_(0, 0) {
-                Some(st, w) => {
+                Some((st, w)) => {
                     mem_store(it, (need(3)), PrimType::U64, (VInt(((st)))));
                     mem_store(it, (need(4)), PrimType::U64, (VInt(((w)))));
                     VInt(0)
@@ -13596,7 +13596,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 let isatty = match ocaml_try(|| {
                     unix_isatty(fd)
                 }) {
@@ -13677,7 +13677,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 (match ocaml_try(|| {
                     ocaml_ignore((fs_read_into(it, fd, (need(1)), cap)));
                     VInt(0)
@@ -13700,7 +13700,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 (match ocaml_try(|| {
                     let buf = bytes_create(len);
                     let got = ocaml_ref(0);
@@ -13729,7 +13729,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 (match ocaml_try(|| {
                     let data = bytes_of_ptr(it, (need(1)), len);
                     (match fs_write_all_fd(fd, (bytes_of_string(data))) {
@@ -13758,7 +13758,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 (match ocaml_try(|| {
                     unix_fsync(fd);
                     VInt(0)
@@ -13778,7 +13778,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(_, path) if path != "".to_string() => {
+            Some((_, path)) if path != "".to_string() => {
                 (match ocaml_try(|| {
                     unix_truncate(path, new_size);
                     VInt(0)
@@ -13805,7 +13805,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 (match ocaml_try(|| {
                     let w = match whence {
                         0 => {
@@ -13948,7 +13948,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 (match ocaml_try(|| {
                     let n = fs_read_into(it, fd, (need(1)), cap);
                     mem_store(it, (need(3)), PrimType::U64, (VInt(((n)))));
@@ -14065,7 +14065,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 (match ocaml_try(|| {
                     let n = fs_read_into(it, fd, (need(1)), cap);
                     (match arg(3) {
@@ -14094,7 +14094,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 (match ocaml_try(|| {
                     let cur = unix_lseek(fd, 0, UNIX_SEEK_CUR);
                     ocaml_ignore((unix_lseek(fd, offset, UNIX_SEEK_SET)));
@@ -14126,7 +14126,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 (match ocaml_try(|| {
                     let cur = unix_lseek(fd, 0, UNIX_SEEK_CUR);
                     ocaml_ignore((unix_lseek(fd, offset, UNIX_SEEK_SET)));
@@ -14158,7 +14158,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 (match ocaml_try(|| {
                     let data = bytes_of_ptr(it, (need(1)), len);
                     let n = unix_write(fd, (bytes_of_string(data)), 0, len);
@@ -14188,7 +14188,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 (match ocaml_try(|| {
                     let data = bytes_of_ptr(it, (need(1)), len);
                     let cur = unix_lseek(fd, 0, UNIX_SEEK_CUR);
@@ -14221,7 +14221,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 (match ocaml_try(|| {
                     let data = bytes_of_ptr(it, (need(1)), len);
                     let cur = unix_lseek(fd, 0, UNIX_SEEK_CUR);
@@ -14252,7 +14252,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 (match ocaml_try(|| {
                     let w = match whence {
                         0 => {
@@ -14322,7 +14322,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             VInt(0)
         } else {
             (match hashtbl_find_opt(&(it.borrow().fs_files), &(h)) {
-                Some(fd, _) => {
+                Some((fd, _)) => {
                     hashtbl_remove(&(it.borrow().fs_files), &(h));
                     (match ocaml_try(|| {
                         unix_close(fd)
@@ -15825,7 +15825,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 (match ocaml_try(|| {
                     unix_fchown(fd, (if has_uid {
                         uid
@@ -27141,9 +27141,9 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         },
                         Some(outer) => {
                             match der_children(outer) {
-                                Some([alg, bits, _ @ ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
+                                Some([alg, bits, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
                                     match der_children(alg) {
-                                        Some([oid1, oid2, _ @ ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
+                                        Some([oid1, oid2, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
                                             if !((der_oid_is(oid1, oid_ec_public_key) && der_oid_is(oid2, "\u{2a}\u{86}\u{48}\u{ce}\u{3d}\u{3}\u{1}\u{7}".to_string()))) {
                                                 VInt(1)
                                             } else if (((bits.de_tag.clone() != 0x03) || (string_length(&(bits.de_content.clone())) == 0)) || (string_get(&(bits.de_content.clone()), 0) != '\u{0}')) {
@@ -27198,9 +27198,9 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         },
                         Some(outer) => {
                             match der_children(outer) {
-                                Some([alg, bits, _ @ ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
+                                Some([alg, bits, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
                                     match der_children(alg) {
-                                        Some([oid, _ @ ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
+                                        Some([oid, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
                                             if !(der_oid_is(oid, oid_ed25519)) {
                                                 VInt(1)
                                             } else if (((bits.de_tag.clone() != 0x03) || (string_length(&(bits.de_content.clone())) != 33)) || (string_get(&(bits.de_content.clone()), 0) != '\u{0}')) {
@@ -27248,9 +27248,9 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         },
                         Some(outer) => {
                             match der_children(outer) {
-                                Some([_version, alg, oct, _ @ ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
+                                Some([_version, alg, oct, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
                                     match der_children(alg) {
-                                        Some([oid, _ @ ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
+                                        Some([oid, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
                                             if !(der_oid_is(oid, oid_ed25519)) {
                                                 VInt(1)
                                             } else if (oct.de_tag.clone() != 0x04) {
@@ -27300,7 +27300,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     None => {
                         VInt(1)
                     },
-                    Some(subject, spki, _validity) => {
+                    Some((subject, spki, _validity)) => {
                         if (name == "sa_x509_spki".to_string()) {
                             x509_write_out(it, need(2), need(3), need(4), spki.de_full.clone())
                         } else if (name == "sa_x509_subject".to_string()) {
@@ -27349,11 +27349,11 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         None => {
                             VInt(1)
                         },
-                        Some(_subject, spki, _validity) => {
+                        Some((_subject, spki, _validity)) => {
                             match der_children(spki) {
-                                Some([alg, bits, _ @ ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
+                                Some([alg, bits, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
                                     match der_children(alg) {
-                                        Some([oid, _ @ ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
+                                        Some([oid, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
                                             let algo = if der_oid_is(oid, oid_rsa_encryption) {
                                                 1
                                             } else if der_oid_is(oid, oid_ec_public_key) {
@@ -27410,9 +27410,9 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         None => {
                             VInt(1)
                         },
-                        Some(_s, _spki, validity) => {
+                        Some((_s, _spki, validity)) => {
                             match der_children(validity) {
-                                Some([nb, na, _ @ ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
+                                Some([nb, na, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */ ) => {
                                     match (x509_parse_time(nb), x509_parse_time(na)) {
                                         (Some(a), Some(b)) => {
                                             mem_store(it, need(2), PrimType::I64, VInt(a));
@@ -28504,7 +28504,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 /* TODO-RS: exception mechanism BEAR Q1 */ match ocaml_try(|| {
                     let opcode = ((to_int64(need(1))) & 0x0F);
                     let plen = (to_int64(need(3)));
@@ -28577,7 +28577,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(fd, buf) => {
+            Some((fd, buf)) => {
                 if (((to_int64(need(2)) == 0) || (to_int64(need(3)) == 0)) || (to_int64(need(4)) == 0)) {
                     VInt(2)
                 } else {
@@ -28714,7 +28714,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 hashtbl_remove(&(it.borrow().http_ws.clone()), &(h));
                 fd.wt_close.clone()(());
                 VInt(0)
@@ -29131,7 +29131,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(1)
             },
-            Some(_, body, offset, _) => {
+            Some((_, body, offset, _)) => {
                 if ((to_int64(need(1)) == 0) || (to_int64(need(3)) == 0)) {
                     VInt(1)
                 } else {
@@ -29160,7 +29160,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(1)
             },
-            Some(_, _, _, failed) => {
+            Some((_, _, _, failed)) => {
                 if (to_int64(need(1)) == 0) {
                     VInt(1)
                 } else {
@@ -29180,7 +29180,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(0)
             },
-            Some(status, _, _, _) => {
+            Some((status, _, _, _)) => {
                 VInt((status))
             }
         }
@@ -29393,7 +29393,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                     },
                                                     None => {
                                                         match list_rev(&(deref_clone(&(active)))) {
-                                                            [x, _ @ ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */  => {
+                                                            [x, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */  => {
                                                                 Some(x)
                                                             },
                                                             [] => {
@@ -29403,7 +29403,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                     }
                                                 };
                                                 match (target, jstr(jget(root, "delta".to_string()))) {
-                                                    (Some(_, _, _, args), Some(ds)) => {
+                                                    (Some((_, _, _, args)), Some(ds)) => {
                                                         *(args).borrow_mut() = format!("{}{}", deref_clone(&(args)), ds)
                                                     },
                                                     _ => {
@@ -29484,7 +29484,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                                         },
                                                                         None => {
                                                                             match (find_active(idx), jget(tc, "function".to_string())) {
-                                                                                (Some(_, _, _, args), Some(f)) => {
+                                                                                (Some((_, _, _, args)), Some(f)) => {
                                                                                     match jstr(jget(f, "arguments".to_string())) {
                                                                                         Some(ds) => {
                                                                                             *(args).borrow_mut() = format!("{}{}", deref_clone(&(args)), ds)
@@ -29561,7 +29561,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     go(0)
                                 };
                                 match find_delim(()) {
-                                    Some(pos, dlen) => {
+                                    Some((pos, dlen)) => {
                                         process_event(string_sub(&(s), 0, pos));
                                         split_events(string_sub(&(s), (pos + dlen), ((string_length(&(s)) - pos) - dlen)))
                                     },
@@ -29655,7 +29655,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(5)
             },
-            Some(fd, buf) => {
+            Some((fd, buf)) => {
                 if (((to_int64(need(2)) == 0) || (to_int64(need(3)) == 0)) || (to_int64(need(4)) == 0)) {
                     VInt(5)
                 } else {
@@ -29796,7 +29796,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 None => {
                     VInt(5)
                 },
-                Some(fd, buf) => {
+                Some((fd, buf)) => {
                     let interests = (to_int64(need(1)));
                     let timeout_ms = (to_int64(need(2)));
                     /* TODO-RS: exception mechanism BEAR Q1 */ match ocaml_try(|| {
@@ -29868,7 +29868,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 None => {
                     VInt(5)
                 },
-                Some(fd, _) => {
+                Some((fd, _)) => {
                     let opcode = (to_int64(need(1)));
                     let plen = (to_int64(need(3)));
                     if ((((opcode != 1) && (opcode != 2)) && (opcode != 9)) && (opcode != 10)) {
@@ -29950,7 +29950,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(5)
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 let code = (to_int64(need(1)));
                 let rlen = (to_int64(need(3)));
                 if (rlen > 123) {
@@ -30007,7 +30007,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(5)
             },
-            Some(fd, _) => {
+            Some((fd, _)) => {
                 hashtbl_remove(&(it.borrow().http_ws.clone()), &(h));
                 fd.wt_close.clone()(());
                 VInt(0)
@@ -30383,7 +30383,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     }, &(srv.borrow().hs_pool.clone()));
                                     /* TODO-RS: exception mechanism BEAR Q1 */ match ocaml_try(|| {
                                         let (fd, initial) = match pooled {
-                                            Some(pfd, left) => {
+                                            Some((pfd, left)) => {
                                                 srv.borrow_mut().hs_pool = list_filter(|__arg0| {
                                                     let (f, _) = __arg0;
                                                     (f != pfd)
@@ -30402,7 +30402,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                             [] => {
                                                 "".to_string()
                                             },
-                                            [x, _ @ ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */  => {
+                                            [x, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */  => {
                                                 x
                                             }
                                         };
@@ -30410,7 +30410,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                             (x != "".to_string())
                                         }, &(string_split_on_char(' ', &(trim_ws_t(req_line)))));
                                         let method_ = match parts {
-                                            [m, _ @ ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */  => {
+                                            [m, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */  => {
                                                 m
                                             },
                                             [] => {
@@ -30418,7 +30418,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                             }
                                         };
                                         let target = match parts {
-                                            [_, t, _ @ ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */  => {
+                                            [_, t, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */  => {
                                                 t
                                             },
                                             _ => {
@@ -30426,7 +30426,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                             }
                                         };
                                         let version = match parts {
-                                            [_, _, v, _ @ ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */  => {
+                                            [_, _, v, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */  => {
                                                 let v = trim_ws_t(v);
                                                 if ((string_length(&(v)) > 0) && (string_get(&(v), (string_length(&(v)) - 1)) == '\r')) {
                                                     string_sub(&(v), 0, (string_length(&(v)) - 1))
@@ -31207,7 +31207,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     [] => {
                                         "".to_string()
                                     },
-                                    [x, _ @ ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */  => {
+                                    [x, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */  => {
                                         x
                                     }
                                 };
@@ -31215,7 +31215,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     (x != "".to_string())
                                 }, &(string_split_on_char(' ', &(trim_ws_t(req_line)))));
                                 let method_ = match parts {
-                                    [m, _ @ ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */  => {
+                                    [m, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */  => {
                                         m
                                     },
                                     [] => {
@@ -31223,7 +31223,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     }
                                 };
                                 let target = match parts {
-                                    [_, t, _ @ ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */  => {
+                                    [_, t, ..] /* TODO-RS: cons tail slice vs Vec BEAR Q3 */  => {
                                         t
                                     },
                                     _ => {
@@ -31540,7 +31540,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         VInt(2)
                     }
                 },
-                Some(fd, buf, closed) => {
+                Some((fd, buf, closed)) => {
                     if deref_clone(&(closed)) {
                         VInt(2)
                     } else {
@@ -31756,7 +31756,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             VInt(2)
                         }
                     },
-                    Some(fd, _, closed) => {
+                    Some((fd, _, closed)) => {
                         if deref_clone(&(closed)) {
                             VInt(2)
                         } else {
@@ -31842,7 +31842,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 None => {
                     VInt(5)
                 },
-                Some(fd, buf, closed) => {
+                Some((fd, buf, closed)) => {
                     if deref_clone(&(closed)) {
                         mem_store(it, need(3), PrimType::U32, VInt(4));
                         VInt(2)
@@ -31907,7 +31907,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 None => {
                     VInt(5)
                 },
-                Some(fd, _, closed) => {
+                Some((fd, _, closed)) => {
                     if deref_clone(&(closed)) {
                         VInt(2)
                     } else {
@@ -31962,7 +31962,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     VInt(2)
                 }
             },
-            Some(fd, _, _) => {
+            Some((fd, _, _)) => {
                 hashtbl_remove(&(it.borrow().http_sws.clone()), &(h));
                 /* TODO-RS: exception mechanism BEAR Q1 */ match ocaml_try(|| {
                     unix_close(fd)
@@ -33174,7 +33174,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(2)
             },
-            Some(fd, orig) => {
+            Some((fd, orig)) => {
                 hashtbl_remove(&(it.borrow().term_sessions.clone()), &(h));
                 /* TODO-RS: exception mechanism BEAR Q1 */ match ocaml_try(|| {
                     unix_tcsetattr(fd, unix_TCSAFLUSH(), orig);
@@ -33251,7 +33251,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 15
             };
             match deref_clone(&(term_restore_state)) {
-                Some(owner, seq, saved) if (deref_clone(&(term_restore_active)) && (unix_getpid() == owner)) => {
+                Some((owner, seq, saved)) if (deref_clone(&(term_restore_active)) && (unix_getpid() == owner)) => {
                     *(term_restore_active).borrow_mut() = false;
                     /* TODO-RS: exception mechanism BEAR Q1 */ match ocaml_try(|| {
                         { let _ = unix_write(unix_stdout(), bytes_of_string(&(seq)), 0, string_length(&(seq))); }
@@ -33301,7 +33301,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             None => {
                 VInt(1)
             },
-            Some(b, off) => {
+            Some((b, off)) => {
                 mem_store(it, VPtr((b, off)), PrimType::U64, VInt(0));
                 match term_fd_of_handle(it, to_int64(need(0))) {
                     None => {
@@ -33415,7 +33415,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
             (None, _) | (_, None) => {
                 VInt(1)
             },
-            (Some(b, off), Some(_)) => {
+            (Some((b, off)), Some(_)) => {
                 mem_store(it, need(4), PrimType::U64, VInt(0));
                 if (max_events <= 0) {
                     VInt(1)
@@ -33722,7 +33722,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         } else {
                             { let _ = tui_render(s); };
                             match decode_ptr(it, need(1)) {
-                                Some(b, off) => {
+                                Some((b, off)) => {
                                     string_iteri(|i, ch| {
                                         mem_store(it, VPtr((b, (off + (i)))), PrimType::U8, VInt((char_code(ch))))
                                     }, &(out))
@@ -33778,7 +33778,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     None => {
                         VInt(1)
                     },
-                    Some(b, off) => {
+                    Some((b, off)) => {
                         let timeout_ms = {
                             let v = to_int64(need(1));
                             if (v > 2147483647) {
@@ -33924,7 +33924,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             let to_copy = min(cap, vlen);
                             if (to_copy > 0) {
                                 match decode_ptr(it, need(2)) {
-                                    Some(b, off) => {
+                                    Some((b, off)) => {
                                         let bytes = block_bytes(it, (b, off));
                                         bytes_blit_string(&(v), 0, &(bytes), (off), to_copy)
                                     },
@@ -34219,7 +34219,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 let to_copy = min(cap, vlen);
                 if (to_copy > 0) {
                     match decode_ptr(it, need(2)) {
-                        Some(b, off) => {
+                        Some((b, off)) => {
                             let bytes = block_bytes(it, (b, off));
                             bytes_blit_string(&(v), 0, &(bytes), (off), to_copy)
                         },
@@ -34342,7 +34342,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         None => {
                             null_ptr
                         },
-                        Some(a, b) => {
+                        Some((a, b)) => {
                             intern_text(it, string_sub(&(md.rm_text.clone()), a, (b - a)))
                         }
                     }
@@ -34365,7 +34365,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         None => {
                             VInt(0)
                         },
-                        Some(a, b) => {
+                        Some((a, b)) => {
                             VInt(((b - a)))
                         }
                     }
@@ -34388,7 +34388,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         None => {
                             VInt(0)
                         },
-                        Some(a, _) => {
+                        Some((a, _)) => {
                             VInt((a))
                         }
                     }
@@ -34623,7 +34623,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         None => {
                             null_ptr
                         },
-                        Some(a, b) => {
+                        Some((a, b)) => {
                             intern_text(it, string_sub(&(sd.rsd_text.clone()), a, (b - a)))
                         }
                     }
@@ -34646,7 +34646,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                         None => {
                             VInt(0)
                         },
-                        Some(a, b) => {
+                        Some((a, b)) => {
                             VInt(((b - a)))
                         }
                     }

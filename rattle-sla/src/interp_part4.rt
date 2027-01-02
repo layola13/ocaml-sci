@@ -284,7 +284,7 @@ pub fn net_resolve(host: String, port: i64) -> Option<NetAddr> {
     // is re-parsed exactly as OCaml re-parses string_of_inet_addr.
     let from_addr_info = |sa: UnixSockaddr| -> Option<NetAddr> {
         match sa.clone() {
-            ADDR_INET(addr, _) => {
+            UnixSockaddr { sa_family: 2, sa_addr: addr, .. } => {
                 let packed = addr.clone();
                 if packed.contains(':') {
                     // Unix.is_inet6_addr
@@ -382,7 +382,7 @@ pub fn net_addr_unix(__arg: NetAddr) -> UnixSockaddr {
 // ---- OCaml line 11527 ----
 pub fn net_addr_of_unix(__arg: UnixSockaddr) -> NetAddr {
     match __arg.clone() {
-        ADDR_INET(addr, port) => {
+        UnixSockaddr { sa_family: 2, sa_addr: addr, sa_port: port } => {
             let s = addr.clone(); // Unix.string_of_inet_addr
             if s.contains(':') {
                 // Unix.is_inet6_addr
@@ -435,7 +435,7 @@ pub fn net_unix_alloc_addr(it: Interp, kind: i64, bytes: String) -> i64 {
 // ---- OCaml line 11568 ----
 pub fn net_unix_of_sockaddr(__arg: UnixSockaddr) -> (i64, String) {
     match __arg {
-        ADDR_UNIX(p) => if p.is_empty() { (0, String::new()) } else { (1, p) },
+        UnixSockaddr { sa_family: 1, sa_addr: p, .. } => if p.is_empty() { (0, String::new()) } else { (1, p) },
         _ => (0, String::new()),
     }
 }
@@ -471,11 +471,11 @@ pub fn net_connect_timeout(it: Interp, na: NetAddr, timeout_ns: i64) -> Option<i
     // and EINPROGRESS/select timing not reproduced.
     let sa = net_addr_unix(na.clone());
     let addr_text = match sa {
-        ADDR_INET(ip, p) => {
+        UnixSockaddr { sa_family: 2, sa_addr: ip, sa_port: p } => {
             if ip.contains(':') { format!("[{}]:{}", ip, p) }
             else { format!("{}:{}", ip, p) }
         }
-        ADDR_UNIX(_) => return None,
+        _ => return None,
     };
     let timeout_s = if timeout_ns <= 0 {
         0.0f64

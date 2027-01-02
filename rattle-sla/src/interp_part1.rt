@@ -335,10 +335,10 @@ pub fn unix_getpid() -> i64 {
 // seeded from the same [|42; 2048|] words, xorshift64 state.
 pub type RandState = Rc<RefCell<u64>>;
 pub fn rand_state_make(seed: Vec<i64>) -> RandState {
-    let mut s: u64 = (0x9E3779B97F4A7C15u64 as i64);
+    let mut s: u64 = 0x9E3779B97F4A7C15u64;
     for w in seed {
-        s ^= (w as u64).wrapping_add((0x9E3779B97F4A7C15u64 as i64));
-        s = s.wrapping_mul((0xBF58476D1CE4E5B9u64 as i64));
+        s ^= (w as u64).wrapping_add(0x9E3779B97F4A7C15u64);
+        s = s.wrapping_mul(0xBF58476D1CE4E5B9u64);
         s ^= s >> 27;
     }
     if s == 0 { s = 0x2545F4914F6CDD1D; }
@@ -571,6 +571,113 @@ pub fn unix_recv(fd: Fd, buf: BytesT, off: i64, len: i64,
 // Every call site already wraps it in ocaml_try (ignore or VInt(6)).
 pub fn unix_shutdown(_fd: Fd, _how: UnixShutdown) {
     panic!("Unix_error: shutdown unsupported on File-shaped Fd (TODO-RS socket surface, BEAR)");
+}
+// OCaml Sys.sig* signal numbers (Linux).
+pub fn sys_sighup() -> i64 { 1 }
+pub fn sys_sigint() -> i64 { 2 }
+pub fn sys_sigquit() -> i64 { 3 }
+pub fn sys_sigabrt() -> i64 { 6 }
+pub fn sys_sigkill() -> i64 { 9 }
+pub fn sys_sigpipe() -> i64 { 13 }
+pub fn sys_sigterm() -> i64 { 15 }
+pub fn sys_sigsegv() -> i64 { 11 }
+pub fn sys_sigbus() -> i64 { 7 }
+pub fn sys_sigfpe() -> i64 { 8 }
+// ---- b8 missing names: channel / socket / float / rindex ----
+// OCaml in_channel = File-shaped Fd here; open_in_bin/read/close are
+// true std::fs implementations, End_of_file on short read (OCaml
+// really_input_string raises End_of_file, never pads).
+pub type InChannel = Fd;
+pub fn open_in_bin(path: String) -> InChannel {
+    match std::fs::File::open(&path) {
+        Ok(f) => Rc::new(RefCell::new(f)),
+        Err(e) => panic!("Sys_error: {}: {}", path, e),
+    }
+}
+pub fn close_in(_ic: InChannel) {
+    // Dropping one alias does not invalidate others (Fd precedent).
+}
+pub fn in_channel_length(ic: InChannel) -> i64 {
+    match ic.borrow().metadata() {
+        Ok(md) => md.len() as i64,
+        Err(e) => panic!("Sys_error: in_channel_length: {}", e),
+    }
+}
+pub fn really_input_string(ic: InChannel, len: i64) -> String {
+    if len < 0 { panic!("Invalid_argument: really_input_string"); }
+    let mut buf = vec![0u8; len as usize];
+    match ic.borrow_mut().read_exact(&mut buf) {
+        Ok(()) => String::from_utf8_lossy(&buf).into_owned(),
+        Err(_) => panic!("End_of_file"),
+    }
+}
+pub fn input_line(ic: InChannel) -> String {
+    use std::io::BufRead;
+    let mut line = String::new();
+    let mut reader = std::io::BufReader::new(ic.borrow_mut().try_clone()
+        .unwrap_or_else(|e| panic!("Sys_error: input_line clone: {}", e)));
+    match reader.read_line(&mut line) {
+        Ok(0) => panic!("End_of_file"),
+        Ok(_) => line.trim_end_matches(['\n', '\r']).to_string(),
+        Err(e) => panic!("Sys_error: input_line: {}", e),
+    }
+}
+pub fn float_of_int(n: i64) -> f64 { n as f64 }
+pub fn string_rindex_opt(s: &String, c: char) -> Option<i64> {
+    s.as_bytes().iter().rposition(|b| *b == c as u8).map(|i| i as i64)
+}
+// Unix socket surface on File-shaped Fd (TODO-RS BEAR Fd shape):
+// socket() placeholder handle like p3_unix_socket, connect and
+// setsockopt_float are loud leaves, never fake success.
+// gethostbyname/inet_addr_of_string are true std::net lookups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Drop)]
+pub enum UnixVariant { PF_INET, PF_INET6, PF_UNIX, SOCK_STREAM, SOCK_DGRAM, SO_RCVTIMEO, SO_SNDTIMEO, SO_REUSEADDR }
+pub const unix_PF_INET: UnixVariant = UnixVariant::PF_INET;
+pub const unix_SOCK_STREAM: UnixVariant = UnixVariant::SOCK_STREAM;
+pub const unix_SO_RCVTIMEO: UnixVariant = UnixVariant::SO_RCVTIMEO;
+pub const unix_SO_SNDTIMEO: UnixVariant = UnixVariant::SO_SNDTIMEO;
+pub const unix_SO_REUSEADDR: UnixVariant = UnixVariant::SO_REUSEADDR;
+#[derive(Clone, Debug, PartialEq, Drop)]
+pub struct UnixHostEntry {
+    pub h_name: String,
+    pub h_addr_list: Vec<String>,
+}
+pub fn unix_socket(_domain: UnixVariant, _ty: UnixVariant, _proto: i64) -> Fd {
+    match std::fs::File::open("/dev/null") {
+        Ok(f) => Rc::new(RefCell::new(f)),
+        Err(e) => panic!("Unix_error: socket placeholder: {}", e),
+    }
+}
+pub fn ADDR_INET(addr: String, port: i64) -> UnixSockaddr {
+    UnixSockaddr { sa_family: 2, sa_addr: addr, sa_port: port }
+}
+pub fn ADDR_UNIX(path: String) -> UnixSockaddr {
+    UnixSockaddr { sa_family: 1, sa_addr: path, sa_port: 0 }
+}
+pub fn unix_ADDR_INET(addr_port: (String, i64)) -> UnixSockaddr {
+    UnixSockaddr { sa_family: 2, sa_addr: addr_port.0, sa_port: addr_port.1 }
+}
+pub fn unix_connect(_fd: Fd, _addr: UnixSockaddr) {
+    panic!("TODO-RS: Unix.connect on File-shaped Fd (socket face, BEAR)");
+}
+pub fn unix_setsockopt_float(_fd: Fd, _opt: UnixVariant, _v: f64) {
+    panic!("TODO-RS: Unix.setsockopt_float on File-shaped Fd (socket face, BEAR)");
+}
+pub fn unix_inet_addr_of_string(s: String) -> String {
+    match s.parse::<std::net::IpAddr>() {
+        Ok(ip) => ip.to_string(),
+        Err(_) => panic!("Failure: inet_addr_of_string"),
+    }
+}
+pub fn unix_gethostbyname(host: String) -> UnixHostEntry {
+    use std::net::ToSocketAddrs;
+    match (host.as_str(), 0u16).to_socket_addrs() {
+        Ok(addrs) => UnixHostEntry {
+            h_name: host.clone(),
+            h_addr_list: addrs.map(|a| a.ip().to_string()).collect(),
+        },
+        Err(_) => panic!("Not_found"),
+    }
 }
 // ---- Hashtbl (binding-stack semantics) / Buffer / Bytes / Queue ----
 pub fn hashtbl_create<K: Eq + std::hash::Hash + Drop, V: Drop>(_n: i64) -> Hashtbl<K, V> {
