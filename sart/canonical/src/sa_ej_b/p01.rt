@@ -8076,6 +8076,13 @@ pub fn ej_dead_temp_inline_enabled() -> bool {
     }
 }
 
+pub fn ej_dead_temp_anyarg_enabled() -> bool {
+    match std::env::var("SA_JS_DEAD_TEMP_ANYARG") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
 pub fn ej_dead_temp_inline(text: &str) -> String {
     let b = text.as_bytes();
     let n = b.len();
@@ -8356,6 +8363,7 @@ pub fn ej_dt_try_fn(text: &str, start: usize,
     if unsafe_fn {
         return fn_end;
     }
+    let anyarg = ej_dead_temp_anyarg_enabled();
     // Param ident spans count toward occurrences:
     // recount params from the parameter list text.
     let mut pspans: Vec<(usize, usize)> = Vec::new();
@@ -8419,39 +8427,51 @@ pub fn ej_dt_try_fn(text: &str, start: usize,
         }
         k += 1;
         let rhs0 = k;
+        let mut rhs_is_call = false;
+        let mut rhs_is_const = false;
         if k < n && b[k] == 45 {
             k += 1;
         }
-        if k >= n || !ej_is_ident_start(b[k]) {
-            continue;
-        }
-        while k < n && ej_is_ident_char(b[k]) {
-            k += 1;
-        }
-        if k < n && b[k] == 40 {
-            // call args: plain chars only, balanced
-            let mut d: i64 = 0;
-            let mut ok = true;
-            while k < n {
-                let c = b[k];
-                if c == 40 {
-                    d += 1;
-                } else if c == 41 {
-                    d -= 1;
-                    k += 1;
-                    if d == 0 {
-                        break;
-                    }
-                    continue;
-                } else if !(ej_is_ident_char(c) || c == 44
-                    || c == 46 || c == 45 || c == 32) {
-                    ok = false;
-                    break;
-                }
+        if k < n && b[k] >= 48 && b[k] <= 57 {
+            rhs_is_const = true;
+            while k < n && ((b[k] >= 48 && b[k] <= 57)
+                || b[k] == 110) {
                 k += 1;
             }
-            if !ok || d != 0 {
+        } else {
+            if k >= n || !ej_is_ident_start(b[k]) {
                 continue;
+            }
+            while k < n && ej_is_ident_char(b[k]) {
+                k += 1;
+            }
+            if k < n && b[k] == 40 {
+                rhs_is_call = true;
+                // call args: plain chars only, balanced
+                let mut d: i64 = 0;
+                let mut ok = true;
+                while k < n {
+                    let c = b[k];
+                    if c == 40 {
+                        d += 1;
+                    } else if c == 41 {
+                        d -= 1;
+                        k += 1;
+                        if d == 0 {
+                            break;
+                        }
+                        continue;
+                    } else if !(ej_is_ident_char(c)
+                        || c == 44 || c == 46
+                        || c == 45 || c == 32) {
+                        ok = false;
+                        break;
+                    }
+                    k += 1;
+                }
+                if !ok || d != 0 {
+                    continue;
+                }
             }
         }
         let rhs = &text[rhs0..k];
@@ -8460,44 +8480,122 @@ pub fn ej_dt_try_fn(text: &str, start: usize,
         }
         k += 1;
         let pre0 = k;
-        // optional `target=` or `return `
-        if k + 7 <= n && &text[k..k + 7] == "return " {
-            k += 7;
-        } else if k < n && ej_is_ident_start(b[k]) {
-            let t0 = k;
-            while k < n && ej_is_ident_char(b[k]) {
-                k += 1;
+        // port34: x used once in the next statement
+        // at any call-arg position (preceded by '('
+        // or ',', followed by ',' or ')'), not only
+        // first arg. Prefix whitelist excludes labels,
+        // ternary/?:/&&/|| (conditional evaluation),
+        // strings; a completed call in the prefix
+        // would reorder side effects vs a call RHS,
+        // so that is rejected when RHS is a call.
+        // Plain args before the use are locals/consts
+        // a callee cannot mutate, so order is safe.
+        let mut use0: usize = 0;
+        let mut scan = k;
+        let mut found = false;
+        while scan < n {
+            let c = b[scan];
+            if c == 59 || c == 123 || c == 125 {
+                break;
             }
-            if k < n && b[k] == 61 && k + 1 < n
-                && b[k + 1] != 61 && b[k + 1] != 62 {
-                k += 1;
-            } else {
-                k = t0;
+            if ej_is_ident_start(c) {
+                let s0 = scan;
+                while scan < n
+                    && ej_is_ident_char(b[scan]) {
+                    scan += 1;
+                }
+                if scan - s0 == xlen
+                    && &text[s0..scan] == x {
+                    use0 = s0;
+                    found = true;
+                    break;
+                }
+                continue;
+            }
+            scan += 1;
+        }
+        if !found || use0 == pre0 {
+            continue;
+        }
+        let use_end = use0 + xlen;
+        let pre_c = b[use0 - 1];
+        if pre_c != 40 && pre_c != 44 {
+            continue;
+        }
+        if use_end >= n
+            || (b[use_end] != 44 && b[use_end] != 41) {
+            continue;
+        }
+        if !anyarg {
+            // port33 shape only: optional target= /
+            // return, call name, '(' x; no const RHS.
+            if rhs_is_const || pre_c != 40 {
+                continue;
+            }
+            let mut q = pre0;
+            if q + 7 <= n && &text[q..q + 7] == "return " {
+                q += 7;
+            } else if q < n && ej_is_ident_start(b[q]) {
+                let t0 = q;
+                while q < n && ej_is_ident_char(b[q]) {
+                    q += 1;
+                }
+                if q < n && b[q] == 61 && q + 1 < n
+                    && b[q + 1] != 61 && b[q + 1] != 62 {
+                    q += 1;
+                } else {
+                    q = t0;
+                }
+            }
+            if q >= n || !ej_is_ident_start(b[q]) {
+                continue;
+            }
+            while q < n && ej_is_ident_char(b[q]) {
+                q += 1;
+            }
+            if q + 1 != use0 || b[q] != 40 {
+                continue;
             }
         }
-        // call name
-        if k >= n || !ej_is_ident_start(b[k]) {
+        // '=' allowed only as leading target=.
+        let mut eq_from = pre0;
+        {
+            let mut q = pre0;
+            if q < n && ej_is_ident_start(b[q]) {
+                while q < n && ej_is_ident_char(b[q]) {
+                    q += 1;
+                }
+                if q < n && b[q] == 61 && q + 1 < n
+                    && b[q + 1] != 61 && b[q + 1] != 62 {
+                    eq_from = q + 1;
+                }
+            }
+        }
+        let mut ok = true;
+        let mut p2 = pre0;
+        while p2 < use0 {
+            let c = b[p2];
+            if !(ej_is_ident_char(c) || c == 40
+                || c == 41 || c == 44 || c == 46
+                || c == 45 || c == 32 || c == 61) {
+                ok = false;
+                break;
+            }
+            if c == 61 && p2 >= eq_from {
+                ok = false;
+                break;
+            }
+            if c == 41 && rhs_is_call {
+                ok = false;
+                break;
+            }
+            p2 += 1;
+        }
+        if !ok {
             continue;
         }
-        while k < n && ej_is_ident_char(b[k]) {
-            k += 1;
-        }
-        if k >= n || b[k] != 40 {
-            continue;
-        }
-        k += 1;
-        // first arg is exactly x, then , or )
-        if k + xlen > n || &text[k..k + xlen] != x {
-            continue;
-        }
-        let use_end = k + xlen;
-        if use_end < n && ej_is_ident_char(b[use_end]) {
-            continue;
-        }
-        if use_end >= n || (b[use_end] != 44 && b[use_end] != 41) {
-            continue;
-        }
-        let mut replacement = text[pre0..k].to_string();
+        let mut replacement =
+            text[pre0..use0].to_string();
         replacement.push_str(rhs);
         cands.push((x0, use_end, x.to_string(), replacement));
     }
