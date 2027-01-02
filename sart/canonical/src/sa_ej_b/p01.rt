@@ -11643,7 +11643,7 @@ pub fn ej_scs_match_brace(body: &str, start: usize) -> usize {
 // split at depth-0 ';' and at '}' closing to depth 0
 // unless else/catch/finally/while follows.
 pub fn ej_scs_terminates(body: &str, depth: i64) -> bool {
-    if depth > 8 {
+    if depth > 64 {
         return false;
     }
     let b = body.as_bytes();
