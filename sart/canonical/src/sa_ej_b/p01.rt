@@ -4034,3 +4034,171 @@ pub fn ej_dead_dedup(text: &str) -> String {
     out.push_str(&text[pos..]);
     out
 }
+
+// port23 (sunny-sart-js) init-array: vtable const init
+// emits one sa_dv.setBigUint64(off, valn, true); per
+// slot (connect: 2,139 calls / 73KB, offsets step 8).
+// A run of >= 8 consecutive slots at step-8 offsets
+// becomes one array literal + forEach loop; values are
+// fn indices (safe integers, <= 15 digits enforced).
+// Sim: raw -63,137, gzip9 -6,166, brotli11 -2,997.
+// SA_JS_INIT_ARRAY=0 restores the port22 output
+// verbatim. Backtick aborts the pass verbatim; string
+// contents are skipped while scanning.
+pub fn ej_init_array_enabled() -> bool {
+    match std::env::var("SA_JS_INIT_ARRAY") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
+// Parse "sa_dv.setBigUint64(N, Mn, true);" at i (ws
+// allowed around tokens). Returns (end, off, val) or
+// (0, 0, 0) when the shape does not match.
+pub fn ej_ia_stmt(text: &str, i: usize)
+    -> (usize, i64, i64)
+{
+    let b = text.as_bytes();
+    let n = b.len();
+    let head = "sa_dv.setBigUint64(";
+    if i + head.len() > n
+        || &text[i..i + head.len()] != head {
+        return (0, 0, 0);
+    }
+    let mut j = i + head.len();
+    let mut off: i64 = 0;
+    let mut ndig: i64 = 0;
+    while j < n && b[j] >= 48 && b[j] <= 57 {
+        off = off * 10 + (b[j] - 48) as i64;
+        ndig += 1;
+        j += 1;
+    }
+    if ndig == 0 || ndig > 15 { return (0, 0, 0); }
+    j = ej_scope_skip_ws(b, j);
+    if j >= n || b[j] != 44 { return (0, 0, 0); }
+    j = ej_scope_skip_ws(b, j + 1);
+    let mut val: i64 = 0;
+    ndig = 0;
+    while j < n && b[j] >= 48 && b[j] <= 57 {
+        val = val * 10 + (b[j] - 48) as i64;
+        ndig += 1;
+        j += 1;
+    }
+    if ndig == 0 || ndig > 15 { return (0, 0, 0); }
+    if j >= n || b[j] != 110 { return (0, 0, 0); }
+    j = ej_scope_skip_ws(b, j + 1);
+    if j >= n || b[j] != 44 { return (0, 0, 0); }
+    j = ej_scope_skip_ws(b, j + 1);
+    if j + 6 > n || &text[j..j + 6] != "true);" {
+        return (0, 0, 0);
+    }
+    (j + 6, off, val)
+}
+
+pub fn ej_init_array(text: &str) -> String {
+    let b = text.as_bytes();
+    let n = b.len();
+    let mut i: usize = 0;
+    while i < n {
+        if b[i] == 96 {
+            return text.to_string();
+        }
+        i += 1;
+    }
+    // (start, len, replacement) rewrites.
+    let mut repl: Vec<(usize, usize, String)> = Vec::new();
+    i = 0;
+    while i < n {
+        let c = b[i];
+        if c == 34 || c == 39 {
+            i = ej_skip_string(b, i);
+            continue;
+        }
+        if c == 47 && i + 1 < n && b[i + 1] == 47 {
+            while i < n && b[i] != 10 {
+                i += 1;
+            }
+            continue;
+        }
+        if c == 47 && i + 1 < n && b[i + 1] == 42 {
+            i += 2;
+            while i + 1 < n && !(b[i] == 42 && b[i + 1] == 47) {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        let (e0, off0, val0) = ej_ia_stmt(text, i);
+        if e0 == 0 {
+            i += 1;
+            continue;
+        }
+        // Collect the maximal run of adjacent stmts
+        // (only whitespace between), then split it into
+        // step-8 offset segments.
+        let mut starts: Vec<usize> = Vec::new();
+        let mut ends: Vec<usize> = Vec::new();
+        let mut offs: Vec<i64> = Vec::new();
+        let mut vals: Vec<i64> = Vec::new();
+        starts.push(i);
+        ends.push(e0);
+        offs.push(off0);
+        vals.push(val0);
+        let mut j = e0;
+        loop {
+            let k = ej_scope_skip_ws(b, j);
+            let (e1, off1, val1) = ej_ia_stmt(text, k);
+            if e1 == 0 {
+                break;
+            }
+            starts.push(k);
+            ends.push(e1);
+            offs.push(off1);
+            vals.push(val1);
+            j = e1;
+        }
+        let mut s0: usize = 0;
+        while s0 < starts.len() {
+            let mut s1 = s0;
+            while s1 + 1 < starts.len()
+                && offs[s1 + 1] == offs[s1] + 8 {
+                s1 += 1;
+            }
+            if s1 + 1 - s0 >= 8 {
+                let mut arr = String::from("[");
+                let mut t = s0;
+                while t <= s1 {
+                    if t > s0 {
+                        arr.push_str(",");
+                    }
+                    arr.push_str(&format!("{}", vals[t]));
+                    t += 1;
+                }
+                arr.push_str(&format!(
+                    "].forEach((v,i)=>sa_dv.setBigUint64({}+8*i,BigInt(v),true));",
+                    offs[s0]));
+                repl.push((starts[s0],
+                    ends[s1] - starts[s0], arr));
+            }
+            s0 = s1 + 1;
+        }
+        i = j;
+    }
+    if repl.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut pos: usize = 0;
+    i = 0;
+    while i < repl.len() {
+        if repl[i].0 < pos {
+            return text.to_string();
+        }
+        out.push_str(&text[pos..repl[i].0]);
+        out.push_str(&repl[i].2);
+        pos = repl[i].0 + repl[i].1;
+        i += 1;
+    }
+    out.push_str(&text[pos..]);
+    out
+}

@@ -4438,12 +4438,17 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     } else {
         offed0
     };
-    let renamed = if ej_reg_rename() || ej_d_rename()
-        || ej_nond_rename() {
-        ej_rename_regs(&offed, ej_reg_rename(), ej_d_rename(),
-            ej_nond_rename())
+    let initarr = if ej_init_array_enabled() {
+        ej_init_array(&offed)
     } else {
         offed
+    };
+    let renamed = if ej_reg_rename() || ej_d_rename()
+        || ej_nond_rename() {
+        ej_rename_regs(&initarr, ej_reg_rename(), ej_d_rename(),
+            ej_nond_rename())
+    } else {
+        initarr
     };
     let compacted = if ej_ws_compact_enabled() {
         ej_ws_compact(&renamed)
