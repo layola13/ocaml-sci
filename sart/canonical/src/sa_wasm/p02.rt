@@ -399,7 +399,7 @@ use std::collections::HashMap;
             Body::Assert_pred { reg, op, bound } => {
                 let ridx = add_local(f, reg, TY_I64);
                 out.push(0x20); uleb(out, ridx as u64);
-                convert(out, reg_type(f, reg), TY_I64);
+                convert_reg(f, out, reg, TY_I64);
                 emit_value(ctx, f, out, bound, TY_I64);
                 // SA assert_pred ops are lt/le/gt/ge/eq/ne
                 // (round17: lt/ge/gt fell through to eq and
