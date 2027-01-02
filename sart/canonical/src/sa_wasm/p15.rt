@@ -48,6 +48,22 @@ pub const GLUE_SQLITE: &str = r#"  // family-sqlite-g7: node:sqlite / caller-inj
   // options.sqliteDeadlineMs (default 30000) is checked
   // between statements and row steps; expiry is status
   // 2 with the deadline in the blob and handle death.
+  // Threaded form (BEAR ruling A): these faces run on
+  // the main thread only; a spawned thread calling
+  // sa_sqlite_* hits the keeper-proxy S7 loud throw
+  // (options.sqliteWasm does not serialize into
+  // workers, no silent child-thread database).
+  // Multi-instance OPFS: preload records a fingerprint
+  // of the OPFS image it read (null when missing);
+  // flush re-reads OPFS and loud-rejects with
+  // SA_SQLITE_STALE_FLUSH when the current image no
+  // longer matches that base (another instance wrote,
+  // or this instance never preloaded over an existing
+  // file) -- never last-writer-wins. Recovery is
+  // close, preload again, reopen. Preload while a
+  // handle on the same path is open loud-rejects
+  // (SA_SQLITE_PRELOAD_OPEN): it cannot retroactively
+  // change the open handle's image.
   // A single aggregate step cannot be interrupted
   // synchronously (neither node:sqlite nor sql.js
   // exposes a progress handler) -- disclosed, not faked.
@@ -61,6 +77,24 @@ pub const GLUE_SQLITE: &str = r#"  // family-sqlite-g7: node:sqlite / caller-inj
     let nextSqliteHandle = 1;
     const images = new Map();
     const dirtyImages = new Set();
+    const opfsBase = new Map();
+    const imageFp = async (buf) => {
+      if (!buf) return null;
+      try {
+        const d = await crypto.subtle.digest("SHA-256", buf);
+        return buf.length + ":" + [...new Uint8Array(d)]
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join("");
+      } catch (e) {
+        let h1 = 0x811c9dc5, h2 = 0x01000193;
+        for (const b of buf) {
+          h1 = Math.imul(h1 ^ b, 0x01000193);
+          h2 = Math.imul(h2 + b, 0x85ebca6b);
+        }
+        return buf.length + ":fnv" + (h1 >>> 0).toString(16)
+          + "-" + (h2 >>> 0).toString(16);
+      }
+    };
     let opfsRoot = null;
     if (options.sqliteImages)
       for (const [p, b] of Object.entries(options.sqliteImages))
@@ -461,22 +495,36 @@ pub const GLUE_SQLITE: &str = r#"  // family-sqlite-g7: node:sqlite / caller-inj
           create ? { create: true } : undefined);
       return { dir, name: segs[segs.length - 1] };
     };
-    const opfsPreload = async (path, options = {}) => {
-      const root = await opfsDir(options, false);
+    const opfsRead = async (root, path) => {
       try {
-        const { dir, name } = await opfsNav(root, String(path),
-          false);
+        const { dir, name } = await opfsNav(root, path, false);
         const fh = await dir.getFileHandle(name);
-        const buf = new Uint8Array(
+        return new Uint8Array(
           await (await fh.getFile()).arrayBuffer());
-        images.set(String(path), buf);
-        return { path: String(path), bytes: buf.length,
-          missing: false };
       } catch (e) {
-        if (e && e.name === "NotFoundError")
-          return { path: String(path), bytes: 0, missing: true };
+        if (e && e.name === "NotFoundError") return null;
         throw e;
       }
+    };
+    const opfsPreload = async (path, options = {}) => {
+      const p = String(path);
+      for (const st of handles.values())
+        if (!st.closed && st.kind === "wasm" && st.path === p) {
+          const e = new Error("sa-wasm: sqlite OPFS preload "
+            + "while handle open: " + p
+            + " (close, preload, reopen)");
+          e.code = "SA_SQLITE_PRELOAD_OPEN";
+          throw e;
+        }
+      const root = await opfsDir(options, false);
+      const buf = await opfsRead(root, p);
+      if (!buf) {
+        opfsBase.set(p, null);
+        return { path: p, bytes: 0, missing: true };
+      }
+      images.set(p, buf);
+      opfsBase.set(p, await imageFp(buf));
+      return { path: p, bytes: buf.length, missing: false };
     };
     const opfsFlush = async (path, options = {}) => {
       const root = await opfsDir(options, true);
@@ -486,12 +534,32 @@ pub const GLUE_SQLITE: &str = r#"  // family-sqlite-g7: node:sqlite / caller-inj
           images.set(st.path, st.db.export());
       const targets = path ? [String(path)]
         : [...dirtyImages];
-      const flushed = [];
+      // Stale check for every target before writing any:
+      // current OPFS image must match the fingerprint
+      // this instance preloaded (or still be missing).
+      const plan = [];
       for (const p of targets) {
         const image = images.get(p);
         if (!image)
           throw new Error("sa-wasm: no sqlite image to flush: "
             + p);
+        const cur = await opfsRead(root, p);
+        const curFp = await imageFp(cur);
+        const base = opfsBase.has(p) ? opfsBase.get(p)
+          : undefined;
+        if (base === undefined ? curFp !== null
+            : base !== curFp) {
+          const e = new Error("sa-wasm: sqlite OPFS stale "
+            + "flush rejected: " + p + " (OPFS image changed "
+            + "since preload or was never preloaded; close, "
+            + "preload, reopen -- not last-writer-wins)");
+          e.code = "SA_SQLITE_STALE_FLUSH";
+          throw e;
+        }
+        plan.push({ p, image });
+      }
+      const flushed = [];
+      for (const { p, image } of plan) {
         const { dir, name } = await opfsNav(root, p, true);
         const fh = await dir.getFileHandle(name,
           { create: true });
@@ -499,6 +567,7 @@ pub const GLUE_SQLITE: &str = r#"  // family-sqlite-g7: node:sqlite / caller-inj
         await w.write(image);
         await w.close();
         dirtyImages.delete(p);
+        opfsBase.set(p, await imageFp(image));
         flushed.push({ path: p, bytes: image.length });
       }
       return { flushed };
@@ -510,6 +579,7 @@ pub const GLUE_SQLITE: &str = r#"  // family-sqlite-g7: node:sqlite / caller-inj
         closed: st.closed, blobLen: st.blob.length })),
       images: [...images.keys()],
       dirty: [...dirtyImages],
+      opfsBase: [...opfsBase.keys()],
     });
     return { open, run, read, close, opfsPreload,
       opfsFlush, info };
