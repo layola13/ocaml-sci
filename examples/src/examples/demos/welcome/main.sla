@@ -105,8 +105,9 @@ fn shape(parent: i32, kind: i32, r: f64, g: f64, b: f64, gloss: f64,
 }
 fn init() -> i32 {
     let root: i32 = pc_app_root();
-    pc_scene_envAtlas(28, 0.25);
-    pc_set(root, 44, 0.25);
+    pc_scene_envAtlas(28, 1.0);
+    pc_set(root, 44, 1.0);
+    pc_set3(root, 42, 0.35, 0.4, 0.45);
     pc_set(root, 47, 3.0);
     pc_set3(root, 41, 0.149, 0.188, 0.204);
     pc_set(root, 40, 0.035);
