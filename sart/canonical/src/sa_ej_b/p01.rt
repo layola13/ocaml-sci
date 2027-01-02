@@ -564,6 +564,26 @@ pub fn ej_nond_rename() -> bool {
     }
 }
 
+// port19 single-helper: the two hottest _-pool names
+// (connect: sa_dst64 94,224 and sa_dld64 59,563
+// occurrences, renamed _a/_b since port9) take the
+// single-char names _ and $ instead, the rest of the
+// pool shifting one rank earlier. This pass runs
+// before ej_scope_rename, whose candidate check skips
+// any name a dispatch fn already references, so scope
+// locals never capture _/$. A slot is skipped if _ or
+// $ already appears as an identifier anywhere in the
+// module (host locals/params included: conservative).
+// Connect sim: raw -153,787, gzip9 -9,255, brotli11
+// -2,405. SA_JS_SINGLE_HELPER=0 restores the port18
+// output verbatim.
+pub fn ej_single_helper() -> bool {
+    match std::env::var("SA_JS_SINGLE_HELPER") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
 pub fn ej_reg_short_name(rank: i64, prefix: &str) -> String {
     let alpha = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
     let alnum = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
@@ -598,6 +618,7 @@ pub fn ej_rename_regs(text: &str, reg: bool, d: bool, nond: bool) -> String {
     let mut spans: Vec<(usize, usize, bool)> = Vec::new();
     let mut taken: Vec<String> = Vec::new();
     let mut taken_q: Vec<String> = Vec::new();
+    let mut seen_single: Vec<String> = Vec::new();
     let mut excluded: Vec<String> = Vec::new();
     i = 0;
     let mut last: i64 = 0;
@@ -643,6 +664,11 @@ pub fn ej_rename_regs(text: &str, reg: bool, d: bool, nond: bool) -> String {
                 i += 1;
             }
             let word = &text[s0..i];
+            if (word == "_" || word == "$")
+                && !seen_single.contains(&word.to_string())
+            {
+                seen_single.push(word.to_string());
+            }
             let is_reg = reg && word.len() > 2
                 && word.starts_with("v_");
             let is_d = d && word.len() > 4
@@ -810,6 +836,15 @@ pub fn ej_rename_regs(text: &str, reg: bool, d: bool, nond: bool) -> String {
     let mut shorts: Vec<String> = vec![String::new(); distinct.len()];
     let mut rank: i64 = 0;
     let mut rank_q: i64 = 0;
+    let mut single_slots: Vec<String> = Vec::new();
+    if ej_single_helper() {
+        if !seen_single.contains(&"_".to_string()) {
+            single_slots.push("_".to_string());
+        }
+        if !seen_single.contains(&"$".to_string()) {
+            single_slots.push("$".to_string());
+        }
+    }
     i = 0;
     while i < ranked.len() {
         if distinct[ranked[i]].3 {
@@ -820,6 +855,8 @@ pub fn ej_rename_regs(text: &str, reg: bool, d: bool, nond: bool) -> String {
                 rank_q += 1;
             }
             shorts[ranked[i]] = cand;
+        } else if !single_slots.is_empty() {
+            shorts[ranked[i]] = single_slots.remove(0);
         } else {
             let mut cand = ej_reg_short_name(rank, "_");
             rank += 1;
@@ -1911,7 +1948,10 @@ pub fn ej_cond_try_fn(text: &str, start: usize,
                 let t2 = toks[t + 2];
                 let t3 = toks[t + 3];
                 if t1.2 == 2 && b[t1.0] == 61
-                    && t2.2 == 0 && !t2.3 && b[t2.0] == 95
+                    && t2.2 == 0 && !t2.3
+                    && (b[t2.0] == 95
+                        || (b[t2.0] == 36
+                            && ej_single_helper()))
                     && t3.2 == 2 && b[t3.0] == 40 {
                     // matching close paren, args clean
                     let mut d: i64 = 0;
