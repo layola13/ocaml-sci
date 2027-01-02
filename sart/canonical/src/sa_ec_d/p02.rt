@@ -2,6 +2,348 @@
 use super::*;
 use sa_base::{sa_types, syntax};
 
+// ruili-sart diff22: r18 loud guards at extern call
+// sites, ported from OCaml emit_c r18_guard/r18_post
+// match (head b0c908d). Raw slot args, missing = 0.
+pub fn ec_r18_a(args: &Vec<syntax::CallArg>, i: usize) -> String {
+    if i < args.len() { ec_value(&args[i].aval) }
+    else { String::from("0") }
+}
+
+pub fn ec_reg_float(m: &syntax::Module, s: &syntax::FuncSig,
+                    reg: &str, depth: usize) -> bool {
+    // Flow-insensitive may-set approximation of OCaml
+    // tracked types: float iff some definition seen and
+    // every definition is F32/F64 (params included).
+    if depth > 4 { return false; }
+    let mut seen = false;
+    let mut i: usize = 0;
+    while i < s.params.len() {
+        if s.params[i].pname == reg {
+            seen = true;
+            if s.params[i].pty != sa_types::PrimType::F32
+                && s.params[i].pty != sa_types::PrimType::F64 {
+                return false;
+            }
+        }
+        i += 1;
+    }
+    let (lo, hi) = syntax::func_range(m, s);
+    let mut idx = lo;
+    while idx < hi && idx < m.insts.len() as i64 {
+        let b = &m.insts[idx as usize].body;
+        let ty: Option<sa_types::PrimType> = match b {
+            syntax::Body::Alloc { dst, .. }
+            | syntax::Body::Borrow { dst, .. }
+            | syntax::Body::Ptr_add { dst, .. } => {
+                if dst == reg { Some(sa_types::PrimType::Ptr) }
+                else { None }
+            }
+            syntax::Body::Load { dst, ty, .. }
+            | syntax::Body::Atomic_load { dst, ty, .. } => {
+                if dst == reg { Some(*ty) } else { None }
+            }
+            syntax::Body::Op { dst, target_ty, .. } => {
+                if dst == reg {
+                    Some(sa_base::syntax::prim_ty_of_code(*target_ty).unwrap_or(sa_types::PrimType::U64))
+                } else { None }
+            }
+            syntax::Body::Call { dst, func, .. } => {
+                match dst {
+                    Some(d) if d == reg => {
+                        match ec_find_sig(m, func) {
+                            Some(cs) => Some(cs.return_ty),
+                            None => Some(sa_types::PrimType::U64),
+                        }
+                    }
+                    _ => None,
+                }
+            }
+            syntax::Body::Assign { dst, src } => {
+                if dst == reg {
+                    if ec_value_float(m, s, src, depth + 1) {
+                        Some(sa_types::PrimType::F64)
+                    } else { Some(sa_types::PrimType::U64) }
+                } else { None }
+            }
+            syntax::Body::Raw_cast { dst, src }
+            | syntax::Body::Assume_safe { dst, src } => {
+                if dst == reg {
+                    if ec_reg_float(m, s, src, depth + 1) {
+                        Some(sa_types::PrimType::F64)
+                    } else { Some(sa_types::PrimType::U64) }
+                } else { None }
+            }
+            syntax::Body::Try_op { dst, src } => {
+                if dst == reg {
+                    if ec_reg_float(m, s, src, depth + 1) {
+                        Some(sa_types::PrimType::F64)
+                    } else { Some(sa_types::PrimType::U64) }
+                } else { None }
+            }
+            _ => None,
+        };
+        if let Some(t) = ty {
+            seen = true;
+            if t != sa_types::PrimType::F32
+                && t != sa_types::PrimType::F64 {
+                return false;
+            }
+        }
+        idx += 1;
+    }
+    seen
+}
+
+pub fn ec_value_float(m: &syntax::Module, s: &syntax::FuncSig,
+                      v: &syntax::Value, depth: usize) -> bool {
+    match v {
+        syntax::Value::Float_lit(_) => true,
+        syntax::Value::Reg(id) => {
+            let r = sa_base::syntax::name_str(*id);
+            ec_reg_float(m, s, r, depth)
+        }
+        _ => false,
+    }
+}
+
+// Variadic extra in C variadic form: float slot must go
+// through sa_f64 or %f reads XMM garbage (silent class).
+pub fn ec_variadic_arg(m: &syntax::Module, s: &syntax::FuncSig,
+                       v: &syntax::Value, e: &str) -> String {
+    if ec_value_float(m, s, v, 0) {
+        format!("sa_f64({})", e)
+    } else { String::from(e) }
+}
+
+pub fn ec_r18_guard(m: &syntax::Module, s: &syntax::FuncSig,
+                    func: &str, args: &Vec<syntax::CallArg>)
+    -> String {
+    let sig = match ec_find_sig(m, func) {
+        Some(x) => x,
+        None => return String::new(),
+    };
+    if syntax::has_body(sig) { return String::new(); }
+    let a = |i: usize| ec_r18_a(args, i);
+    let n = args.len();
+    let extras = |from: usize| -> String {
+        let mut out = String::new();
+        let mut i = from;
+        while i < n {
+            out.push_str(", ");
+            out.push_str(&ec_variadic_arg(m, s, &args[i].aval,
+                                          &a(i)));
+            i += 1;
+        }
+        out
+    };
+    let dests = |from: usize| -> String {
+        let mut out = String::new();
+        let mut i = from;
+        while i < n {
+            out.push_str(&format!(", (uint64_t)({})", a(i)));
+            i += 1;
+        }
+        out
+    };
+    let dest_arr = |from: usize| -> String {
+        if n <= from { return String::from("(uint64_t *)0"); }
+        let mut parts: Vec<String> = Vec::new();
+        let mut i = from;
+        while i < n {
+            parts.push(format!("(uint64_t)({})", a(i)));
+            i += 1;
+        }
+        format!("(uint64_t[]){{{}}}", parts.join(", "))
+    };
+    let g = match func {
+        "send" => format!(
+            "sa_cx_guard_cap(\"send\", (void *)(uintptr_t)({}), (uint64_t)({}), (int)({}), 0); ",
+            a(1), a(2), a(0)),
+        "sendto" => format!(
+            "sa_cx_guard_cap(\"sendto\", (void *)(uintptr_t)({}), (uint64_t)({}), (int)({}), 0); if (({}) && (int)({}) >= 1 && (int)({}) <= 128 && sa_cx_guard_wild((void *)(uintptr_t)({}))) sa_cx_guard_loud(\"sendto: bad destination pointer\"); ",
+            a(1), a(2), a(0), a(4), a(5), a(5), a(4)),
+        "write" => format!(
+            "sa_cx_guard_cap(\"write\", (void *)(uintptr_t)({}), (uint64_t)({}), (int)({}), 1); ",
+            a(1), a(2), a(0)),
+        "fopen" => format!(
+            "sa_cx_guard_null_string(\"fopen\", (void *)(uintptr_t)({})); sa_cx_guard_mode(\"fopen\", (void *)(uintptr_t)({})); ",
+            a(0), a(1)),
+        "fdopen" => format!(
+            "sa_cx_guard_mode(\"fdopen\", (void *)(uintptr_t)({})); ",
+            a(1)),
+        "freopen" => format!(
+            "if (!({}) || sa_cx_guard_wild((void *)(uintptr_t)({}))) sa_cx_guard_loud(\"freopen: null path\"); sa_cx_guard_null_string(\"freopen\", (void *)(uintptr_t)({})); sa_cx_guard_stream(\"freopen\", (void *)(uintptr_t)({})); sa_cx_guard_mode(\"freopen\", (void *)(uintptr_t)({})); ",
+            a(0), a(0), a(1), a(2), a(1)),
+        "socket" => format!(
+            "sa_cx_guard_socket((int)({}), (int)({})); ", a(0), a(1)),
+        "lseek" => format!(
+            "sa_cx_guard_lseek((int)({}), (int)({})); ", a(0), a(2)),
+        "link" | "rename" | "symlink" => format!(
+            "sa_cx_guard_null_string(\"{}\", (void *)(uintptr_t)({})); sa_cx_guard_null_string(\"{}\", (void *)(uintptr_t)({})); ",
+            func, a(0), func, a(1)),
+        "execvpe" => format!(
+            "sa_cx_guard_execvpe((void *)(uintptr_t)({}), (void *)(uintptr_t)({}), (void *)(uintptr_t)({})); ",
+            a(0), a(1), a(2)),
+        "truncate" => format!(
+            "sa_cx_guard_truncate((void *)(uintptr_t)({}), (int64_t)({})); ",
+            a(0), a(1)),
+        "access" => format!(
+            "if (((int)({}) & ~7) == 0) sa_cx_guard_null_string(\"access\", (void *)(uintptr_t)({})); ",
+            a(1), a(0)),
+        "readlink" => format!(
+            "sa_cx_guard_null_string(\"readlink\", (void *)(uintptr_t)({})); sa_cx_guard_readlink((void *)(uintptr_t)({}), (void *)(uintptr_t)({}), (uint64_t)({})); ",
+            a(0), a(0), a(1), a(2)),
+        "chmod" | "chown" | "chroot" | "gethostbyname"
+        | "if_nametoindex" | "inet_addr" | "mkdir" | "mkfifo"
+        | "open" | "remove" | "rmdir" | "unlink" | "chdir"
+        | "utimes" | "mkstemp" => format!(
+            "sa_cx_guard_null_string(\"{}\", (void *)(uintptr_t)({})); ",
+            func, a(0)),
+        "fputs" => format!(
+            "sa_cx_guard_null_string(\"fputs\", (void *)(uintptr_t)({})); sa_cx_guard_stream(\"fputs\", (void *)(uintptr_t)({})); ",
+            a(0), a(1)),
+        "stat" | "lstat" => format!(
+            "sa_cx_guard_null_string(\"{}\", (void *)(uintptr_t)({})); sa_cx_guard_stat_buf(\"{}\", (void *)(uintptr_t)({}), (void *)(uintptr_t)({}), {}); ",
+            func, a(0), func, a(0), a(1),
+            if func == "lstat" { 1 } else { 0 }),
+        "accept" => format!(
+            "sa_cx_guard_accept((void *)(uintptr_t)({}), (void *)(uintptr_t)({})); ",
+            a(1), a(2)),
+        "clock_gettime" => format!(
+            "sa_cx_guard_clock((int)({}), (void *)(uintptr_t)({})); ",
+            a(0), a(1)),
+        "fcntl" => format!(
+            "sa_cx_guard_fcntl((int)({}), (void *)(uintptr_t)({})); ",
+            a(1), a(2)),
+        "ioctl" => format!(
+            "sa_cx_guard_ioctl((int64_t)({}), (void *)(uintptr_t)({})); ",
+            a(1), a(2)),
+        "getline" => format!(
+            "sa_cx_guard_stream(\"getline\", (void *)(uintptr_t)({})); sa_cx_guard_line_slots(\"getline\", (void *)(uintptr_t)({}), (void *)(uintptr_t)({})); ",
+            a(2), a(0), a(1)),
+        "getdelim" => format!(
+            "sa_cx_guard_stream(\"getdelim\", (void *)(uintptr_t)({})); sa_cx_guard_line_slots(\"getdelim\", (void *)(uintptr_t)({}), (void *)(uintptr_t)({})); ",
+            a(3), a(0), a(1)),
+        "poll" => format!(
+            "sa_cx_guard_poll((void *)(uintptr_t)({}), (int64_t)({})); ",
+            a(0), a(1)),
+        "select" => format!(
+            "sa_cx_guard_select((void *)(uintptr_t)({}), (void *)(uintptr_t)({}), (void *)(uintptr_t)({}), (void *)(uintptr_t)({})); ",
+            a(1), a(2), a(3), a(4)),
+        "pipe" => format!(
+            "sa_cx_guard_bad_ptr(\"pipe expects a pointer\", (void *)(uintptr_t)({}), 0); ",
+            a(0)),
+        "waitpid" => format!(
+            "sa_cx_guard_bad_ptr(\"waitpid expects a pointer or NULL\", (void *)(uintptr_t)({}), 1); ",
+            a(1)),
+        "read" => format!(
+            "sa_cx_guard_cap_in(\"read\", (void *)(uintptr_t)({}), (uint64_t)({}), (int)({}), 0); ",
+            a(1), a(2), a(0)),
+        "recv" => format!(
+            "sa_cx_guard_cap_in(\"recv\", (void *)(uintptr_t)({}), (uint64_t)({}), (int)({}), 1); ",
+            a(1), a(2), a(0)),
+        "realpath" => format!(
+            "if (({})) {{ sa_cx_guard_null_string(\"realpath\", (void *)(uintptr_t)({})); if (({}) && sa_cx_guard_wild((void *)(uintptr_t)({}))) sa_cx_guard_loud(\"realpath expects a pointer or null\"); }} ",
+            a(0), a(0), a(1), a(1)),
+        "gethostname" => format!(
+            "if ((int64_t)({}) != 0) sa_cx_guard_bad_ptr(\"gethostname expects a pointer\", (void *)(uintptr_t)({}), 0); sa_cx_guard_gethostname((void *)(uintptr_t)({}), (uint64_t)({})); ",
+            a(1), a(0), a(0), a(1)),
+        "getcwd" => format!(
+            "sa_cx_guard_getcwd((void *)(uintptr_t)({}), (uint64_t)({})); ",
+            a(0), a(1)),
+        "getifaddrs" => format!(
+            "if (!({})) sa_cx_guard_loud(\"getifaddrs: NULL ifap (glibc segfault shape)\"); sa_cx_guard_bad_ptr(\"getifaddrs: non-pointer ifap (glibc segfault shape)\", (void *)(uintptr_t)({}), 0); ",
+            a(0), a(0)),
+        "gethostbyaddr" => format!(
+            "if ((((int)({}) == 0 && (int)({}) == 4) || ((int)({}) == 2 && (int)({}) >= 4) || ((int)({}) == 10 && (int)({}) >= 16)) && (!({}) || (int)({}) > 4096 || sa_cx_guard_wild((void *)(uintptr_t)({})))) sa_cx_guard_loud(\"gethostbyaddr: NULL or oversized address (glibc segfault shape)\"); ",
+            a(2), a(1), a(2), a(1), a(2), a(1), a(0), a(1), a(0)),
+        "inet_ntop" => format!(
+            "if ((int)({}) == 2 || (int)({}) == 10) {{ sa_cx_guard_bad_ptr(\"inet_ntop expects a pointer\", (void *)(uintptr_t)({}), 0); if ((uint32_t)({}) != 0) sa_cx_guard_bad_ptr(\"inet_ntop expects a pointer\", (void *)(uintptr_t)({}), 0); }} ",
+            a(0), a(0), a(1), a(3), a(2)),
+        "setgroups" => format!(
+            "if (({}) && (int)({}) >= 1 && (int)({}) <= 65536 && sa_cx_guard_wild((void *)(uintptr_t)({}))) sa_cx_guard_loud(\"setgroups: bad list pointer\"); ",
+            a(1), a(0), a(0), a(1)),
+        "clearerr" | "feof" | "ferror" | "fgetc" | "getc"
+        | "fileno" | "ftell" | "rewind" | "fseek" | "fgetpos"
+        | "fsetpos" | "setvbuf" | "setbuf" => format!(
+            "sa_cx_guard_stream(\"{}\", (void *)(uintptr_t)({})); ",
+            func, a(0)),
+        "fclose" => format!(
+            "sa_cx_guard_stream(\"fclose\", (void *)(uintptr_t)({})); sa_cx_guard_stream_close((void *)(uintptr_t)({})); ",
+            a(0), a(0)),
+        "fflush" => format!(
+            "if (({})) sa_cx_guard_stream(\"fflush\", (void *)(uintptr_t)({})); ",
+            a(0), a(0)),
+        "fread" => format!(
+            "sa_cx_guard_stream(\"fread\", (void *)(uintptr_t)({})); sa_cx_guard_fread((void *)(uintptr_t)({}), (uint64_t)({}), (uint64_t)({})); ",
+            a(3), a(0), a(1), a(2)),
+        "fwrite" => format!(
+            "sa_cx_guard_stream(\"fwrite\", (void *)(uintptr_t)({})); ",
+            a(3)),
+        "fgets" => format!(
+            "sa_cx_guard_stream(\"fgets\", (void *)(uintptr_t)({})); ",
+            a(2)),
+        "fputc" | "putc" | "ungetc" => format!(
+            "sa_cx_guard_stream(\"{}\", (void *)(uintptr_t)({})); ",
+            func, a(1)),
+        "printf" => format!(
+            "sa_cx_guard_printf_fmt(\"printf\", (void *)(uintptr_t)({}), {}); ",
+            a(0), if n >= 1 { n - 1 } else { 0 }),
+        "fprintf" => format!(
+            "sa_cx_guard_stream(\"fprintf\", (void *)(uintptr_t)({})); sa_cx_guard_printf_fmt(\"fprintf\", (void *)(uintptr_t)({}), {}); ",
+            a(0), a(1), if n >= 2 { n - 2 } else { 0 }),
+        "snprintf" => format!(
+            "sa_cx_guard_snprintf((void *)(uintptr_t)({}), (uint64_t)({}), (void *)(uintptr_t)({}), {}{}); ",
+            a(0), a(1), a(2), if n >= 3 { n - 3 } else { 0 },
+            extras(3)),
+        "sprintf" => format!(
+            "sa_cx_guard_sprintf((void *)(uintptr_t)({}), (void *)(uintptr_t)({}), {}{}); ",
+            a(0), a(1), if n >= 2 { n - 2 } else { 0 }, extras(2)),
+        "sscanf" => format!(
+            "sa_cx_guard_sscanf((void *)(uintptr_t)({}), (void *)(uintptr_t)({}), {}{}); ",
+            a(0), a(1), if n >= 2 { n - 2 } else { 0 }, dests(2)),
+        "scanf" => format!(
+            "sa_cx_guard_scan_stream(\"scanf\", (void *)(uintptr_t)({}), {}, {}); ",
+            a(0), if n >= 1 { n - 1 } else { 0 }, dest_arr(1)),
+        "fscanf" => format!(
+            "sa_cx_guard_stream(\"fscanf\", (void *)(uintptr_t)({})); sa_cx_guard_scan_stream(\"fscanf\", (void *)(uintptr_t)({}), {}, {}); ",
+            a(0), a(1), if n >= 2 { n - 2 } else { 0 },
+            dest_arr(2)),
+        "freeifaddrs" => format!(
+            "sa_cx_guard_freeifaddrs((void *)(uintptr_t)({})); ",
+            a(0)),
+        "closedir" => format!(
+            "sa_cx_guard_dir(\"closedir\", (void *)(uintptr_t)({}), 0); ",
+            a(0)),
+        "readdir" => format!(
+            "sa_cx_guard_dir(\"readdir\", (void *)(uintptr_t)({}), 1); ",
+            a(0)),
+        "abort" => String::from("sa_cx_abort_text(); "),
+        _ => String::new(),
+    };
+    if g.is_empty() { g } else { format!("  {}", g) }
+}
+
+pub fn ec_r18_post(func: &str, dst: &Option<String>,
+                   args: &Vec<syntax::CallArg>) -> String {
+    match dst {
+        None => String::new(),
+        Some(d) => match func {
+            "fopen" | "fdopen" | "tmpfile" => format!(
+                "  sa_cx_guard_stream_open((void *)(uintptr_t){});\n",
+                ec_reg(d)),
+            "freopen" => format!(
+                "  sa_cx_guard_freopen_post((void *)(uintptr_t)({}), (void *)(uintptr_t){});\n",
+                ec_r18_a(args, 2), ec_reg(d)),
+            "getifaddrs" => format!(
+                "  if ((int){} == 0 && ({})) sa_cx_guard_ifaddrs_open(*(void **)(uintptr_t)({}));\n",
+                ec_reg(d), ec_r18_a(args, 0), ec_r18_a(args, 0)),
+            _ => String::new(),
+        },
+    }
+}
+
 pub fn ec_inst(m: &syntax::Module, s: &syntax::FuncSig,
            b: &syntax::Body) -> Result<String, String> {
     use sa_base::syntax::Body::*;
@@ -142,8 +484,10 @@ pub fn ec_inst(m: &syntax::Module, s: &syntax::FuncSig,
             ec_reg(reg), ec_sanitize(null_label),
             ec_sanitize(notnull_label)),
         Call { dst, func, args } => {
-            let (call, fallible) = ec_call_expr(m, func, args)?;
-            match dst {
+            let (call, fallible) = ec_call_expr(m, s, func, args)?;
+            let guard = ec_r18_guard(m, s, func, args);
+            let post = ec_r18_post(func, dst, args);
+            let stmt = match dst {
                 Some(d) => {
                     if fallible {
                         format!("  {{ struct sa_fallible sa_r = {}; {}__slot = sa_r; {}__status = sa_r.status; {} = (uint64_t)(uintptr_t)&{}__slot; }}\n",
@@ -161,7 +505,11 @@ pub fn ec_inst(m: &syntax::Module, s: &syntax::FuncSig,
                         format!("  (void)({});\n", call)
                     }
                 }
-            }
+            };
+            format!("{}{}{}", guard,
+                if guard.is_empty() { stmt } else {
+                    format!("\n{}", stmt)
+                }, post)
         }
         Call_indirect { dst, fn_, args, carried_sig: _ } => {
             let mut params = String::new();
@@ -712,6 +1060,7 @@ extern int *__errno_location(void);\n\
         ec_helpers_aq(),
         ec_helpers_ar(),
         ec_helpers_as(),
+        ec_helpers_at(),
     ];
     let mut rest = String::new();
     // Extern declarations / builtin defs / extern shard /
