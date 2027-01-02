@@ -1218,12 +1218,15 @@ let coll_kind_name is_map = function
   | Hash -> if is_map then "HashMap" else "HashSet"
   | Btree -> if is_map then "BTreeMap" else "BTreeSet"
 
-let coll_key_name = function
+let rec coll_key_name = function
   | Some Str_key -> "str"
   | Some I32_key -> "i32"
   | Some I64_key -> "i64"
   | Some Str_key_i64 -> "str"
   | Some I32_key_i64 -> "i32"
+  | Some (Pair_key (a, b)) ->
+      "(" ^ coll_key_name (Some a) ^ ", "
+      ^ coll_key_name (Some b) ^ ")"
   | None -> "?"
 
 (* shardF: a map's value type -- the explicit third
@@ -2524,12 +2527,14 @@ let scalar_size_align span ty : int * int =
          gate. *)
       (match !key with
        | Some Str_key | Some Str_key_i64 -> ()
-       | Some I32_key | Some I32_key_i64 | Some I64_key ->
+       | Some I32_key | Some I32_key_i64 | Some I64_key
+       | Some (Pair_key _) ->
            if kind = Btree then
              err span
-               "B-tree collections with integer keys are not \
-                in the sla unit 10 subset (the referee gates \
-                B-tree integer keys loudly, gaps #30/#16)"
+               "B-tree collections with integer or tuple keys \
+                are not in the sla subset (the referee gates \
+                B-tree integer keys loudly, gaps #30/#16; \
+                B-tree pair keys are not modelled)"
        | None ->
            err span
              "map/set field key type is not resolved in sla \
@@ -5847,6 +5852,14 @@ and static_ty ctx env (e : expr) : ty option =
   | Call ("__derive_coll_key_str", _) -> Some (Prim Sa_types.Ptr)
   | Call ("__derive_coll_key_i64", _) -> Some (Prim Sa_types.I64)
   | Call ("__derive_coll_key_i32", _) -> Some (Prim Sa_types.I32)
+  | Call ("__derive_coll_key_pair", m :: _) -> (
+      (* shardBH: the pair key read back as a tuple value. *)
+      match static_ty ctx env m with
+      | Some (Map_ty (_, key, _) | Set_ty (_, key)) -> (
+          match !key with
+          | Some k -> Some (coll_key_ty k)
+          | None -> None)
+      | _ -> None)
   | Call (("__derive_coll_val" | "__derive_coll_get"), m :: _) ->
       (* shardAA: aggregate-valued map derive reads the value
          type off the map argument. *)
@@ -7527,10 +7540,8 @@ and static_ty ctx env (e : expr) : ty option =
                 Some
                   (Vec_ty
                      (match !keyref with
-                      | Some I32_key | Some I32_key_i64 ->
-                          Prim Sa_types.I32
-                      | Some I64_key -> Prim Sa_types.I64
-                      | _ -> Prim Sa_types.Ptr))
+                      | Some k -> coll_key_ty k
+                      | None -> Prim Sa_types.Ptr))
             | "values" -> Some (Vec_ty (coll_val_ty keyref valref))
             | _ -> None)
        | Some (Set_ty _ as ty) ->
@@ -21023,6 +21034,44 @@ and coll_val_size ctx span ty =
             (no stored-home model for this value type)"
            (ty_name ty))
 
+(* shardBH: a key component's (size, align) inside an entry:
+   the generated pair struct's field layout, so entry key
+   bytes and a tuple value share one layout. *)
+and coll_key_comp_size_align = function
+  | Str_key -> (16, 8)
+  | I32_key -> (4, 4)
+  | I64_key -> (8, 8)
+  | Str_key_i64 | I32_key_i64 | Pair_key _ ->
+      err Sla_error.dummy_span "internal: coll key component"
+
+(* shardBH: flattened key components with their entry
+   offsets, in order.  A plain key is one component at +0
+   (the legacy layouts below keep their historic value
+   offsets; only pair keys use the full slot). *)
+and coll_key_comp_offsets key =
+  let (_, rev) =
+    List.fold_left
+      (fun (off, acc) comp ->
+         let (size, align) = coll_key_comp_size_align comp in
+         let off = align_up off align in
+         (off + size, (comp, off) :: acc))
+      (0, []) (coll_key_components key)
+  in
+  List.rev rev
+
+(* shardBH: the generated pair struct's size (end of the
+   last component, unaligned -- [build_layouts]' [sl_size]). *)
+and coll_key_pair_size key =
+  match List.rev (coll_key_comp_offsets key) with
+  | (comp, off) :: _ ->
+      let (size, _) = coll_key_comp_size_align comp in
+      off + size
+  | [] -> 0
+
+(* shardBH: the entry bytes a pair key occupies, 8-aligned
+   (the value slot follows it). *)
+and coll_key_slot_size key = align_up (coll_key_pair_size key) 8
+
 and coll_val_off key valty =
   match (!valty, key) with
   | None, (Str_key | Str_key_i64) -> 16
@@ -21031,21 +21080,63 @@ and coll_val_off key valty =
   | None, I64_key -> 8
   | Some _, (Str_key | Str_key_i64) -> 16
   | Some _, (I32_key | I32_key_i64 | I64_key) -> 8
+  | _, Pair_key _ -> coll_key_slot_size key
 
 and coll_stride ctx span is_map key valty =
   if not is_map then
     match key with
     | Str_key | Str_key_i64 -> 16
     | I32_key | I32_key_i64 | I64_key -> 8
+    | Pair_key _ -> coll_key_slot_size key
   else
     match !valty with
     | None -> (
         match key with
         | Str_key | Str_key_i64 -> 24
         | I32_key -> 8
-        | I32_key_i64 | I64_key -> 16)
+        | I32_key_i64 | I64_key -> 16
+        | Pair_key _ -> coll_key_slot_size key + 8)
     | Some vty ->
         coll_val_off key valty + coll_val_size ctx span vty
+
+(* shardBH: register the generated pair struct layout(s) a
+   pair key names, when mono never emitted the declaration
+   (the key type arrived only through this collection).
+   Field offsets are [coll_key_comp_offsets] of each pair
+   level, matching [build_layouts] on the mono-registered
+   declaration when that exists. *)
+and coll_ensure_pair_layout ctx span key =
+  match key with
+  | Pair_key (a, b) ->
+      coll_ensure_pair_layout ctx span a;
+      coll_ensure_pair_layout ctx span b;
+      let name = coll_key_mangle key in
+      if not (Hashtbl.mem ctx.structs name) then begin
+        let off_a = 0 in
+        let (size_a, _) =
+          match a with
+          | Pair_key _ -> (coll_key_pair_size a, 8)
+          | comp -> coll_key_comp_size_align comp
+        in
+        let align_b =
+          match b with
+          | Pair_key _ -> 8
+          | comp -> snd (coll_key_comp_size_align comp)
+        in
+        let size_b =
+          match b with
+          | Pair_key _ -> coll_key_pair_size b
+          | comp -> fst (coll_key_comp_size_align comp)
+        in
+        let off_b = align_up (off_a + size_a) align_b in
+        Hashtbl.add ctx.structs name
+          { sl_fields =
+              [ ("0", coll_key_ty a, off_a);
+                ("1", coll_key_ty b, off_b) ];
+            sl_size = off_b + size_b; sl_union = false }
+      end;
+      ignore span
+  | _ -> ()
 
 (* Map value type/offset by key variant (shard7 L1): the
    string-key entry is 24 bytes (ptr+len+value slot), so an
@@ -21083,9 +21174,7 @@ and coll_release_entries ctx addr ty ~dup =
   | None -> ()
   | Some key ->
       let vty = if is_map then Some (coll_val_ty (ref (Some key)) valty) else None in
-      let str_key =
-        match key with Str_key | Str_key_i64 -> true | _ -> false
-      in
+      let str_key = coll_key_has_str key in
       let val_releasable =
         match vty with
         | Some v ->
@@ -21116,13 +21205,20 @@ and coll_release_entries ctx addr ty ~dup =
           ((off) ^ " = mul " ^ (i) ^ ", " ^ string_of_int stride);
         let slot = fresh_reg ctx in
         emit ctx ((slot) ^ " = ptr_add " ^ (buf0) ^ ", " ^ (off));
-        if str_key then begin
-          let kp = fresh_reg ctx in
-          emit ctx ((kp) ^ " = load " ^ (slot) ^ "+0 as ptr");
-          ctx.need_mem_free_extern <- true;
-          emit ctx ("call @sa_mem_free(" ^ (kp) ^ ")");
-          emit ctx ("!" ^ (kp))
-        end;
+        (* shardBH: free every string component's bytes
+           (one for a plain string key, at its entry offset). *)
+        List.iter
+          (fun (comp, coff) ->
+             if comp = Str_key then begin
+               let kp = fresh_reg ctx in
+               emit ctx
+                 ((kp) ^ " = load " ^ (slot) ^ "+"
+                  ^ string_of_int coff ^ " as ptr");
+               ctx.need_mem_free_extern <- true;
+               emit ctx ("call @sa_mem_free(" ^ (kp) ^ ")");
+               emit ctx ("!" ^ (kp))
+             end)
+          (coll_key_comp_offsets key);
         (match vty with
          | Some v when val_releasable ->
              let vaddr = addr_of ctx slot (coll_val_off key valty) in
@@ -21138,67 +21234,139 @@ and coll_release_entries ctx addr ty ~dup =
 (* The key type a key expression carries, before lowering:
    string-typed expressions give [Str_key], [i32] integer
    expressions and bare integer literals give [I32_key],
-   [i64]-family expressions give [I64_key] (shardF). *)
-and coll_key_of_expr ctx env (e : expr) : coll_key =
+   [i64]-family expressions give [I64_key] (shardF), and a
+   tuple literal / pair-typed expression gives [Pair_key]
+   (shardBH).  The second result flags, per flattened
+   component, a bare integer literal (which adopts an
+   already-fixed [i64] component, like the plain key). *)
+and coll_key_of_expr ctx env (e : expr) : coll_key * bool list =
   match e.edesc with
   | Ref inner | Ref_mut inner when Sla_error.is_rattle_compat () ->
       (* demo-94: Rust [get(&k)] / [contains(&k)] borrow form *)
       coll_key_of_expr ctx env inner
-  | Int_lit (_, Some Sa_types.I32) | Int_lit (_, None) -> I32_key
+  | Method_call (recv, "clone", [])
+    when Sla_error.is_rattle_compat () ->
+      (* shardBH: [insert(key.clone(), v)] -- a tuple
+         binding's clone carries the key type even when
+         [static_ty] cannot name the tuple. *)
+      coll_key_of_expr ctx env recv
+  | Int_lit (_, Some Sa_types.I32) -> (I32_key, [ false ])
+  | Int_lit (_, None) -> (I32_key, [ true ])
   | Int_lit
       ( _,
         Some
           (Sa_types.I64 | Sa_types.U64 | Sa_types.U32) ) ->
-      I64_key
+      (I64_key, [ false ])
   | Int_lit _ ->
       err e.espan
-        "map/set keys must be str or i32 or i64 in sla unit \
-         10 (this literal carries another integer suffix)"
+        "map/set keys must be str or i32 or i64 or a tuple of \
+         those in the sla subset (this literal carries \
+         another integer suffix)"
+  | Array_lit [ a; b ] when Sla_error.is_rattle_compat () ->
+      (* shardBH: tuple literal key [(k1, k2)]. *)
+      let (ka, fa) = coll_key_of_expr ctx env a in
+      let (kb, fb) = coll_key_of_expr ctx env b in
+      (Pair_key (ka, kb), fa @ fb)
+  | Struct_lit (name, fields, _)
+    when coll_key_of_pair_struct_name name <> None -> (
+      (* shardBH: tuple literal already converted to its
+         pair struct literal by mono; read the components
+         off the fields so bare literals keep their flag,
+         falling back to the struct name's components. *)
+      match
+        (List.assoc_opt "0" fields, List.assoc_opt "1" fields)
+      with
+      | Some a, Some b -> (
+          try
+            let (ka, fa) = coll_key_of_expr ctx env a in
+            let (kb, fb) = coll_key_of_expr ctx env b in
+            (Pair_key (ka, kb), fa @ fb)
+          with _ ->
+            let k =
+              match coll_key_of_pair_struct_name name with
+              | Some k -> k
+              | None -> assert false
+            in
+            (k, List.map (fun _ -> false) (coll_key_components k)))
+      | _ ->
+          let k =
+            match coll_key_of_pair_struct_name name with
+            | Some k -> k
+            | None -> assert false
+          in
+          (k, List.map (fun _ -> false) (coll_key_components k)))
   | _ ->
+      let rec key_of_ty = function
+        | Prim Sa_types.Ptr -> Some Str_key
+        | Prim Sa_types.I32 -> Some I32_key
+        | Prim (Sa_types.I64 | Sa_types.U64) -> Some I64_key
+        | Ref_ty inner | Mut_ref_ty inner -> key_of_ty inner
+        | Struct_ty name -> coll_key_of_pair_struct_name name
+        | Generic_ty ("__SlaTuple", [ a; b ]) -> (
+            match (key_of_ty a, key_of_ty b) with
+            | Some ka, Some kb -> Some (Pair_key (ka, kb))
+            | _ -> None)
+        | Array_ty (elem, 2) -> (
+            (* shardBH: an unannotated tuple literal binding
+               ([let key = (a, b)]) is typed as a 2-array in
+               this frontend; its layout is the pair layout,
+               so it reads as a pair key. *)
+            match key_of_ty elem with
+            | Some k -> Some (Pair_key (k, k))
+            | None -> None)
+        | _ -> None
+      in
       (match static_ty ctx env e with
-       | Some (Prim Sa_types.Ptr) -> Str_key
-       | Some (Prim Sa_types.I32) -> I32_key
-       | Some (Prim (Sa_types.I64 | Sa_types.U64)) -> I64_key
-       | Some (Ref_ty (Prim Sa_types.Ptr)) -> Str_key
-       | Some (Ref_ty (Prim Sa_types.I32)) -> I32_key
-       | Some (Ref_ty (Prim (Sa_types.I64 | Sa_types.U64))) ->
-           I64_key
-       | Some (Prim t) when is_integer_ty t ->
-           err e.espan
-             (Printf.sprintf
-                "map/set keys must be str or i32 or i64 in sla \
-                 unit 10, got %s (cast with 'as i64' if \
-                 intended)"
-                (prim_name t))
-       | Some ty ->
-           err e.espan
-             (Printf.sprintf
-                "map/set keys must be str or i32 or i64 in sla \
-                 unit 10, got %s"
-                (ty_name ty))
+       | Some ty -> (
+           match key_of_ty ty with
+           | Some k ->
+               (k, List.map (fun _ -> false) (coll_key_components k))
+           | None -> (
+               match ty with
+               | Prim t when is_integer_ty t ->
+                   err e.espan
+                     (Printf.sprintf
+                        "map/set keys must be str or i32 or i64 or \
+                         a tuple of those in the sla subset, \
+                         got %s (cast with 'as i64' if \
+                         intended)"
+                        (prim_name t))
+               | _ ->
+                   err e.espan
+                     (Printf.sprintf
+                        "map/set keys must be str or i32 or i64 or \
+                         a tuple of those in the sla subset, \
+                         got %s"
+                        (ty_name ty))))
        | None ->
            err e.espan
              "cannot infer the map/set key type of this \
-              expression in sla unit 10 (keys must be str or \
-              i32 or i64)")
+              expression in the sla subset (keys must be str, \
+              i32, i64 or a tuple of those)")
 
 (* Resolve (or check) a collection's key type against a key
    expression.  The first key use fixes the type; B-tree
-   integer keys are rejected loudly (referee gaps #30/#16).
-   A bare integer literal adopts an already-fixed [i64] key
-   type (shardF: [reg.get(&10)] on a [HashMap<i64, _>]). *)
+   integer/tuple keys are rejected loudly (referee gaps
+   #30/#16, shardBH).  A bare integer literal adopts an
+   already-fixed [i64] key/component type (shardF:
+   [reg.get(&10)] on a [HashMap<i64, _>], [memo.get(&(1, 2))]
+   on a [HashMap<(i64, i64), _>]). *)
 and coll_resolve_key ctx env is_map kind keyref (e : expr) : coll_key =
-  let inferred = coll_key_of_expr ctx env e in
-  let bare_lit =
-    match e.edesc with
-    | Int_lit (_, None) -> true
-    | Ref { edesc = Int_lit (_, None); _ } -> true
-    | _ -> false
-  in
+  let (inferred, bare_flags) = coll_key_of_expr ctx env e in
   match !keyref with
   | Some k ->
-      if coll_key_base k = inferred then k
-      else if bare_lit && coll_key_base k = I64_key then k
+      let fixed_comps = coll_key_components k in
+      let inferred_comps = coll_key_components inferred in
+      let compatible =
+        List.length fixed_comps = List.length inferred_comps
+        && List.for_all2
+             (fun (fixed, inferred) bare ->
+                fixed = inferred
+                || (bare && inferred = I32_key && fixed = I64_key))
+             (List.combine fixed_comps inferred_comps)
+             bare_flags
+      in
+      if compatible then k
       else
         err e.espan
           (Printf.sprintf
@@ -21211,18 +21379,112 @@ and coll_resolve_key ctx env is_map kind keyref (e : expr) : coll_key =
       if kind = Btree && inferred <> Str_key then
         err e.espan
           (Printf.sprintf
-             "%s with %s keys is not in the sla unit 10 subset \
+             "%s with %s keys is not in the sla subset \
               (the referee gates B-tree integer keys loudly, \
-              gaps #30/#16; use %s for integer keys)"
+              gaps #30/#16, and B-tree pair keys are not \
+              modelled; use %s for integer/tuple keys)"
              (coll_kind_name is_map kind)
              (coll_key_name (Some inferred))
              (coll_kind_name is_map Hash));
       keyref := Some inferred;
       inferred
 
-(* Materialise a key expression: [`Str (ptr_text, len_text)],
-   [`I32 operand_text] or [`I64 operand_text].  Resolves the
-   key type first; returns the resolved key with the
+(* Materialise one key component expression. *)
+and coll_key_mat_comp ctx env comp (e : expr) =
+  match comp with
+  | Str_key ->
+      let (ptr, len) = string_operand ctx env e in
+      `Str (ptr, len)
+  | I32_key ->
+      let (opnd, ty) =
+        lower_expr ctx env ~expected:(Some (Prim Sa_types.I32)) e
+      in
+      let opnd = coerce ctx e.espan opnd ty (Prim Sa_types.I32) in
+      `I32 (operand_text (wrap ctx e.espan opnd Sa_types.I32))
+  | I64_key ->
+      let (opnd, ty) =
+        lower_expr ctx env ~expected:(Some (Prim Sa_types.I64)) e
+      in
+      let opnd = coerce ctx e.espan opnd ty (Prim Sa_types.I64) in
+      `I64 (operand_text (wrap ctx e.espan opnd Sa_types.I64))
+  | Str_key_i64 | I32_key_i64 | Pair_key _ ->
+      err e.espan "internal: coll key component"
+
+(* Materialise a key expression into its flattened
+   component materialisations, in entry order (shardBH):
+   a plain key is a one-component list, a pair key reads
+   its tuple literal / pair struct literal fields, or
+   loads the components out of a pair-typed value's home
+   (a binding, a call result, a field).  String components
+   are borrowed (ptr, len) here; [coll_append] copies the
+   bytes into the entry, so a stored key never aliases. *)
+and coll_key_mat_expr ctx env key (e : expr) =
+  match key with
+  | Pair_key (a, b) -> (
+      let e =
+        match e.edesc with
+        | Ref inner | Ref_mut inner
+          when Sla_error.is_rattle_compat () ->
+            inner
+        | _ -> e
+      in
+      match e.edesc with
+      | Method_call (recv, "clone", [])
+        when Sla_error.is_rattle_compat () ->
+          (* [insert(key.clone(), v)]: reading the receiver's
+             components is the clone, since [coll_append]
+             copies string bytes into the entry. *)
+          coll_key_mat_expr ctx env key recv
+      | Array_lit [ ea; eb ] ->
+          coll_key_mat_expr ctx env a ea
+          @ coll_key_mat_expr ctx env b eb
+      | Struct_lit (_, fields, _)
+        when List.mem_assoc "0" fields
+             && List.mem_assoc "1" fields ->
+          coll_key_mat_expr ctx env a (List.assoc "0" fields)
+          @ coll_key_mat_expr ctx env b (List.assoc "1" fields)
+      | _ ->
+          coll_ensure_pair_layout ctx e.espan key;
+          let (opnd, _ty) =
+            lower_expr ctx env ~expected:(Some (coll_key_ty key)) e
+          in
+          let home = operand_text opnd in
+          List.map
+            (fun (comp, off) ->
+               match comp with
+               | Str_key ->
+                   let kp = fresh_reg ctx in
+                   emit ctx
+                     ((kp) ^ " = load " ^ (home) ^ "+"
+                      ^ string_of_int off ^ " as ptr");
+                   let kl = fresh_reg ctx in
+                   emit ctx
+                     ((kl) ^ " = load " ^ (home) ^ "+"
+                      ^ string_of_int (off + 8) ^ " as u64");
+                   Hashtbl.replace ctx.str_lens kp kl;
+                   Hashtbl.replace ctx.str_durable kp true;
+                   `Str (kp, kl)
+               | I32_key ->
+                   let kv = fresh_reg ctx in
+                   emit ctx
+                     ((kv) ^ " = load " ^ (home) ^ "+"
+                      ^ string_of_int off ^ " as i32");
+                   `I32 kv
+               | I64_key ->
+                   let kv = fresh_reg ctx in
+                   emit ctx
+                     ((kv) ^ " = load " ^ (home) ^ "+"
+                      ^ string_of_int off ^ " as i64");
+                   `I64 kv
+               | Str_key_i64 | I32_key_i64 | Pair_key _ ->
+                   err e.espan "internal: coll key component")
+            (coll_key_comp_offsets key))
+  | _ -> [ coll_key_mat_comp ctx env (coll_key_base key) e ]
+
+(* Materialise a key expression: the flattened component
+   list ([`Str (ptr_text, len_text)], [`I32 operand_text],
+   [`I64 operand_text] per component).  Resolves the key
+   type first; returns the resolved key with the
    materialisation. *)
 and coll_key_materialise ctx env is_map kind keyref (e : expr) =
   let e =
@@ -21232,27 +21494,7 @@ and coll_key_materialise ctx env is_map kind keyref (e : expr) =
     | _ -> e
   in
   let key = coll_resolve_key ctx env is_map kind keyref e in
-  let mat =
-    match coll_key_base key with
-    | Str_key ->
-        let (ptr, len) = string_operand ctx env e in
-        `Str (ptr, len)
-    | I32_key ->
-        let (opnd, ty) =
-          lower_expr ctx env ~expected:(Some (Prim Sa_types.I32)) e
-        in
-        let opnd = coerce ctx e.espan opnd ty (Prim Sa_types.I32) in
-        `I32 (operand_text (wrap ctx e.espan opnd Sa_types.I32))
-    | I64_key ->
-        let (opnd, ty) =
-          lower_expr ctx env ~expected:(Some (Prim Sa_types.I64)) e
-        in
-        let opnd = coerce ctx e.espan opnd ty (Prim Sa_types.I64) in
-        `I64 (operand_text (wrap ctx e.espan opnd Sa_types.I64))
-    | Str_key_i64 | I32_key_i64 ->
-        err e.espan "internal: coll key base"
-  in
-  (key, mat)
+  (key, coll_key_mat_expr ctx env key e)
 
 (* Linear-scan lookup.  Emits the scan loop; [hit] receives
    the entry address register (live: the callback must emit
@@ -21281,31 +21523,55 @@ and coll_lookup ctx span home is_map key valty keymat hit miss =
   emit ctx ((off) ^ " = mul " ^ (i) ^ ", " ^ string_of_int (stride));
   let ep = fresh_reg ctx in
   emit ctx ((ep) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
+  (* shardBH: componentwise equality (one component for a
+     plain key, every pair component at its entry offset). *)
   let eqr =
-    match (coll_key_base key, keymat) with
-    | Str_key, `Str (qptr, qlen) ->
-        ctx.need_str_eq_helper <- true;
-        let kp = fresh_reg ctx in
-        emit ctx ((kp) ^ " = load " ^ (ep) ^ "+0 as ptr");
-        let kl = fresh_reg ctx in
-        emit ctx ((kl) ^ " = load " ^ (ep) ^ "+8 as u64");
-        let r = fresh_reg ctx in
-        emit ctx
-          ((r) ^ " = call @__sla_str_eq(" ^ ((borrow_text kp)) ^ ", " ^ (kl) ^ ", " ^ ((borrow_text qptr)) ^ ", " ^ (qlen) ^ ")");
-        r
-    | I32_key, `I32 q ->
-        let kv = fresh_reg ctx in
-        emit ctx ((kv) ^ " = load " ^ (ep) ^ "+0 as i32");
-        let r = fresh_reg ctx in
-        emit ctx ((r) ^ " = eq " ^ (kv) ^ ", " ^ (q));
-        r
-    | I64_key, `I64 q ->
-        let kv = fresh_reg ctx in
-        emit ctx ((kv) ^ " = load " ^ (ep) ^ "+0 as i64");
-        let r = fresh_reg ctx in
-        emit ctx ((r) ^ " = eq " ^ (kv) ^ ", " ^ (q));
-        r
-    | _ -> err Sla_error.dummy_span "internal: coll key shape"
+    let comp_eq ((comp, coff), mat) =
+      match (comp, mat) with
+      | Str_key, `Str (qptr, qlen) ->
+          ctx.need_str_eq_helper <- true;
+          let kp = fresh_reg ctx in
+          emit ctx
+            ((kp) ^ " = load " ^ (ep) ^ "+"
+             ^ string_of_int coff ^ " as ptr");
+          let kl = fresh_reg ctx in
+          emit ctx
+            ((kl) ^ " = load " ^ (ep) ^ "+"
+             ^ string_of_int (coff + 8) ^ " as u64");
+          let r = fresh_reg ctx in
+          emit ctx
+            ((r) ^ " = call @__sla_str_eq(" ^ ((borrow_text kp)) ^ ", " ^ (kl) ^ ", " ^ ((borrow_text qptr)) ^ ", " ^ (qlen) ^ ")");
+          r
+      | I32_key, `I32 q ->
+          let kv = fresh_reg ctx in
+          emit ctx
+            ((kv) ^ " = load " ^ (ep) ^ "+"
+             ^ string_of_int coff ^ " as i32");
+          let r = fresh_reg ctx in
+          emit ctx ((r) ^ " = eq " ^ (kv) ^ ", " ^ (q));
+          r
+      | I64_key, `I64 q ->
+          let kv = fresh_reg ctx in
+          emit ctx
+            ((kv) ^ " = load " ^ (ep) ^ "+"
+             ^ string_of_int coff ^ " as i64");
+          let r = fresh_reg ctx in
+          emit ctx ((r) ^ " = eq " ^ (kv) ^ ", " ^ (q));
+          r
+      | _ -> err Sla_error.dummy_span "internal: coll key shape"
+    in
+    match
+      List.map comp_eq
+        (List.combine (coll_key_comp_offsets key) keymat)
+    with
+    | [] -> err Sla_error.dummy_span "internal: coll key shape"
+    | first :: rest ->
+        List.fold_left
+          (fun acc r ->
+             let both = fresh_reg ctx in
+             emit ctx ((both) ^ " = and " ^ (acc) ^ ", " ^ (r));
+             both)
+          first rest
   in
   emit_terminator ctx
     ("br " ^ (eqr) ^ " -> " ^ (l_hit) ^ ", " ^ (l_next));
@@ -21395,7 +21661,7 @@ and coll_append ctx span home is_map kind key valty keymat staging =
   let pos = fresh_reg ctx in
   emit ctx ((pos) ^ " = " ^ (len));
   (match (kind, coll_key_base key, keymat) with
-   | Btree, Str_key, `Str (qptr, qlen) ->
+   | Btree, Str_key, [ `Str (qptr, qlen) ] ->
        ctx.need_str_cmp_helper <- true;
        ctx.need_str_build <- true;
        let i = fresh_reg ctx in
@@ -21473,16 +21739,30 @@ and coll_append ctx span home is_map kind key valty keymat staging =
   emit ctx ((off) ^ " = mul " ^ (pos) ^ ", " ^ string_of_int (stride));
   let addr = fresh_reg ctx in
   emit ctx ((addr) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
-  (match (coll_key_base key, keymat) with
-   | Str_key, `Str (ptr, klen) ->
-       let (kp, kl) = coll_copy_key_bytes ctx ptr klen in
-       emit ctx ("store " ^ (addr) ^ "+0, " ^ (kp) ^ " as ptr");
-       emit ctx ("store " ^ (addr) ^ "+8, " ^ (kl) ^ " as u64")
-   | I32_key, `I32 q ->
-       emit ctx ("store " ^ (addr) ^ "+0, " ^ (q) ^ " as i32")
-   | I64_key, `I64 q ->
-       emit ctx ("store " ^ (addr) ^ "+0, " ^ (q) ^ " as i64")
-   | _ -> err span "internal: coll append key shape");
+  (* shardBH: store every key component at its entry
+     offset; string components copy their bytes into fresh
+     heap allocations, like a plain string key. *)
+  List.iter
+    (fun ((comp, coff), mat) ->
+       match (comp, mat) with
+       | Str_key, `Str (ptr, klen) ->
+           let (kp, kl) = coll_copy_key_bytes ctx ptr klen in
+           emit ctx
+             ("store " ^ (addr) ^ "+" ^ string_of_int coff
+              ^ ", " ^ (kp) ^ " as ptr");
+           emit ctx
+             ("store " ^ (addr) ^ "+" ^ string_of_int (coff + 8)
+              ^ ", " ^ (kl) ^ " as u64")
+       | I32_key, `I32 q ->
+           emit ctx
+             ("store " ^ (addr) ^ "+" ^ string_of_int coff
+              ^ ", " ^ (q) ^ " as i32")
+       | I64_key, `I64 q ->
+           emit ctx
+             ("store " ^ (addr) ^ "+" ^ string_of_int coff
+              ^ ", " ^ (q) ^ " as i64")
+       | _ -> err span "internal: coll append key shape")
+    (List.combine (coll_key_comp_offsets key) keymat);
   if is_map then
     (match staging with
      | Some st ->
@@ -21577,6 +21857,21 @@ and coll_insert ctx env (e : expr) home is_map kind keyref valref args
   let (key, keymat) =
     coll_key_materialise ctx env is_map kind keyref key_e
   in
+  (* shardBH: [insert] takes the key by value, so a tuple
+     literal key's owned components move like a plain
+     string key binding does (the dispatch's
+     [consume_place_expr] on the whole argument only sees
+     the literal, not its elements). *)
+  let rec consume_key e =
+    match e.edesc with
+    | Array_lit elems -> List.iter consume_key elems
+    | Struct_lit (_, fields, _) ->
+        List.iter (fun (_, fe) -> consume_key fe) fields
+    | _ ->
+        consume_place_expr ctx env e "by the insert"
+          ~record_loop_ident:true
+  in
+  consume_key key_e;
   if not is_map then begin
     let inserted_slot = fresh_reg ctx in
     emit ctx ((inserted_slot) ^ " = 0 as i1");
@@ -21956,14 +22251,19 @@ and coll_swap_remove ctx span home is_map kind key valty ep =
 
 (* Free a removed entry's string key bytes (shardF). *)
 and coll_free_key ctx ep key =
-  match coll_key_base key with
-  | Str_key ->
-      let kp = fresh_reg ctx in
-      emit ctx ((kp) ^ " = load " ^ (ep) ^ "+0 as ptr");
-      ctx.need_mem_free_extern <- true;
-      emit ctx ("call @sa_mem_free(" ^ (kp) ^ ")");
-      emit ctx ("!" ^ (kp))
-  | _ -> ()
+  (* shardBH: every string component frees. *)
+  List.iter
+    (fun (comp, coff) ->
+       if comp = Str_key then begin
+         let kp = fresh_reg ctx in
+         emit ctx
+           ((kp) ^ " = load " ^ (ep) ^ "+"
+            ^ string_of_int coff ^ " as ptr");
+         ctx.need_mem_free_extern <- true;
+         emit ctx ("call @sa_mem_free(" ^ (kp) ^ ")");
+         emit ctx ("!" ^ (kp))
+       end)
+    (coll_key_comp_offsets key)
 
 (* [m.remove(k)] for aggregate values (shardF):
    [Option<V>] with the removed value byte-moved out of
@@ -22097,6 +22397,52 @@ and coll_clear ctx span home ty =
   ignore span;
   (Imm "0", Prim Sa_types.Void)
 
+(* shardBH: deep-copy a stored key's components from entry
+   [src] to [dst] at the same offsets (string components
+   re-copy their bytes, so the destination key never
+   aliases the source entry).  Serves collection copy,
+   [keys()] and the derive pair-key intrinsic, whose
+   destination layouts all share the entry offsets. *)
+and coll_copy_key_comps ctx span dst src key =
+  List.iter
+    (fun (comp, coff) ->
+       match comp with
+       | Str_key ->
+           let kp = fresh_reg ctx in
+           emit ctx
+             ((kp) ^ " = load " ^ (src) ^ "+"
+              ^ string_of_int coff ^ " as ptr");
+           let kl = fresh_reg ctx in
+           emit ctx
+             ((kl) ^ " = load " ^ (src) ^ "+"
+              ^ string_of_int (coff + 8) ^ " as u64");
+           let (nkp, nkl) = coll_copy_key_bytes ctx kp kl in
+           emit ctx
+             ("store " ^ (dst) ^ "+" ^ string_of_int coff
+              ^ ", " ^ (nkp) ^ " as ptr");
+           emit ctx
+             ("store " ^ (dst) ^ "+" ^ string_of_int (coff + 8)
+              ^ ", " ^ (nkl) ^ " as u64")
+       | I32_key ->
+           let k = fresh_reg ctx in
+           emit ctx
+             ((k) ^ " = load " ^ (src) ^ "+"
+              ^ string_of_int coff ^ " as i32");
+           emit ctx
+             ("store " ^ (dst) ^ "+" ^ string_of_int coff
+              ^ ", " ^ (k) ^ " as i32")
+       | I64_key ->
+           let k = fresh_reg ctx in
+           emit ctx
+             ((k) ^ " = load " ^ (src) ^ "+"
+              ^ string_of_int coff ^ " as i64");
+           emit ctx
+             ("store " ^ (dst) ^ "+" ^ string_of_int coff
+              ^ ", " ^ (k) ^ " as i64")
+       | Str_key_i64 | I32_key_i64 | Pair_key _ ->
+           err span "internal: coll copy key component")
+    (coll_key_comp_offsets key)
+
 (* Deep-copy the collection at [src] home into [dst] (fresh
    buffer; string keys are re-copied and aggregate values
    deep-copied, so no aliasing escapes). *)
@@ -22146,25 +22492,7 @@ and coll_copy_into ctx span dst src (ty : ty) =
   emit ctx ((sp) ^ " = ptr_add " ^ (src_buf) ^ ", " ^ (off));
   let dp = fresh_reg ctx in
   emit ctx ((dp) ^ " = ptr_add " ^ (dst_buf) ^ ", " ^ (off));
-  (match coll_key_base key with
-   | Str_key ->
-       let kp = fresh_reg ctx in
-       emit ctx ((kp) ^ " = load " ^ (sp) ^ "+0 as ptr");
-       let kl = fresh_reg ctx in
-       emit ctx ((kl) ^ " = load " ^ (sp) ^ "+8 as u64");
-       let (nkp, nkl) = coll_copy_key_bytes ctx kp kl in
-       emit ctx ("store " ^ (dp) ^ "+0, " ^ (nkp) ^ " as ptr");
-       emit ctx ("store " ^ (dp) ^ "+8, " ^ (nkl) ^ " as u64")
-   | I32_key ->
-       let k = fresh_reg ctx in
-       emit ctx ((k) ^ " = load " ^ (sp) ^ "+0 as i32");
-       emit ctx ("store " ^ (dp) ^ "+0, " ^ (k) ^ " as i32")
-   | I64_key ->
-       let k = fresh_reg ctx in
-       emit ctx ((k) ^ " = load " ^ (sp) ^ "+0 as i64");
-       emit ctx ("store " ^ (dp) ^ "+0, " ^ (k) ^ " as i64")
-   | Str_key_i64 | I32_key_i64 ->
-       err span "internal: coll copy key base");
+  coll_copy_key_comps ctx span dp sp key;
   if is_map then
     (match !valty with
      | Some vty ->
@@ -22224,7 +22552,10 @@ and coll_keys_values ctx span home is_map kind keyref valref which =
     match !keyref with Some k -> k | None -> Str_key
   in
   let src =
-    if which = `Keys && kind = Btree && !keyref <> None then begin
+    if kind = Btree && !keyref <> None then begin
+      (* shardBI: [values()] sorts the snapshot too, so
+         BTreeMap values come out in key order aligned
+         with [keys()] (entry order is insertion order). *)
       let tmp = vec_home_alloc ctx in
       coll_copy_into ctx span tmp home
         (if is_map then Map_ty (kind, keyref, valref)
@@ -22237,13 +22568,10 @@ and coll_keys_values ctx span home is_map kind keyref valref which =
   let elem =
     match which with
     | `Values -> coll_val_ty keyref valref
-    | `Keys -> (
-        match coll_key_base key with
-        | Str_key -> Prim Sa_types.Ptr
-        | I32_key -> Prim Sa_types.I32
-        | I64_key -> Prim Sa_types.I64
-        | Str_key_i64 | I32_key_i64 ->
-            err span "internal: coll keys key base")
+    | `Keys ->
+        (* shardBH: pair keys read back as tuple values. *)
+        coll_ensure_pair_layout ctx span key;
+        coll_key_ty key
   in
   let vstride =
     match which with
@@ -22276,26 +22604,7 @@ and coll_keys_values ctx span home is_map kind keyref valref which =
   let dp = fresh_reg ctx in
   emit ctx ((dp) ^ " = ptr_add " ^ (dst_buf) ^ ", " ^ (doff));
   (match which with
-   | `Keys -> (
-       match coll_key_base key with
-       | Str_key ->
-           let kp = fresh_reg ctx in
-           emit ctx ((kp) ^ " = load " ^ (sp) ^ "+0 as ptr");
-           let kl = fresh_reg ctx in
-           emit ctx ((kl) ^ " = load " ^ (sp) ^ "+8 as u64");
-           let (nkp, nkl) = coll_copy_key_bytes ctx kp kl in
-           emit ctx ("store " ^ (dp) ^ "+0, " ^ (nkp) ^ " as ptr");
-           emit ctx ("store " ^ (dp) ^ "+8, " ^ (nkl) ^ " as u64")
-       | I32_key ->
-           let k = fresh_reg ctx in
-           emit ctx ((k) ^ " = load " ^ (sp) ^ "+0 as i32");
-           emit ctx ("store " ^ (dp) ^ "+0, " ^ (k) ^ " as i32")
-       | I64_key ->
-           let k = fresh_reg ctx in
-           emit ctx ((k) ^ " = load " ^ (sp) ^ "+0 as i64");
-           emit ctx ("store " ^ (dp) ^ "+0, " ^ (k) ^ " as i64")
-       | Str_key_i64 | I32_key_i64 ->
-           err span "internal: coll keys key base")
+   | `Keys -> coll_copy_key_comps ctx span dp sp key
    | `Values -> (
        match !valref with
        | Some vty ->
@@ -22367,24 +22676,36 @@ and coll_union ctx env (e : expr) home kind keyref other_e =
           ^ string_of_int (stride));
        let ep = fresh_reg ctx in
        emit ctx ((ep) ^ " = ptr_add " ^ (obuf) ^ ", " ^ (off));
+       (* shardBH: load every key component. *)
        let keymat =
-         match coll_key_base key with
-         | Str_key ->
-             let kp = fresh_reg ctx in
-             emit ctx ((kp) ^ " = load " ^ (ep) ^ "+0 as ptr");
-             let kl = fresh_reg ctx in
-             emit ctx ((kl) ^ " = load " ^ (ep) ^ "+8 as u64");
-             `Str (kp, kl)
-         | I32_key ->
-             let k = fresh_reg ctx in
-             emit ctx ((k) ^ " = load " ^ (ep) ^ "+0 as i32");
-             `I32 k
-         | I64_key ->
-             let k = fresh_reg ctx in
-             emit ctx ((k) ^ " = load " ^ (ep) ^ "+0 as i64");
-             `I64 k
-         | Str_key_i64 | I32_key_i64 ->
-             err e.espan "internal: coll union key base"
+         List.map
+           (fun (comp, coff) ->
+              match comp with
+              | Str_key ->
+                  let kp = fresh_reg ctx in
+                  emit ctx
+                    ((kp) ^ " = load " ^ (ep) ^ "+"
+                     ^ string_of_int coff ^ " as ptr");
+                  let kl = fresh_reg ctx in
+                  emit ctx
+                    ((kl) ^ " = load " ^ (ep) ^ "+"
+                     ^ string_of_int (coff + 8) ^ " as u64");
+                  `Str (kp, kl)
+              | I32_key ->
+                  let k = fresh_reg ctx in
+                  emit ctx
+                    ((k) ^ " = load " ^ (ep) ^ "+"
+                     ^ string_of_int coff ^ " as i32");
+                  `I32 k
+              | I64_key ->
+                  let k = fresh_reg ctx in
+                  emit ctx
+                    ((k) ^ " = load " ^ (ep) ^ "+"
+                     ^ string_of_int coff ^ " as i64");
+                  `I64 k
+              | Str_key_i64 | I32_key_i64 | Pair_key _ ->
+                  err e.espan "internal: coll union key component")
+           (coll_key_comp_offsets key)
        in
        coll_lookup ctx e.espan dst false key (ref None) keymat
          (fun hep l_e ->
@@ -22408,7 +22729,7 @@ and coll_union ctx env (e : expr) home kind keyref other_e =
    is a valid hash iteration order. *)
 and coll_sort_snapshot ctx home is_map key valty =
   match coll_key_base key with
-  | I32_key | I64_key -> ()
+  | I32_key | I64_key | Pair_key _ -> ()
   | Str_key ->
       let stride =
         coll_stride ctx Sla_error.dummy_span is_map key valty
@@ -25670,7 +25991,49 @@ and store_value_at ctx env span home off fty (value : expr) =
                "&mut fields are frozen (the unified &mut \
                 rule: &mut never escapes the call)"
        | _ -> ());
-      let (opnd, vty) = lower_expr ctx env ~expected:(Some fty) value in
+      let (opnd, vty) =
+        (* shardBJ: a [&mut scalar] stored into a field
+           (the dyn Fn env slot of an assigned FnMut
+           capture) must not ride the [stack_alloc] borrow
+           slot [ref_value_addr] mints: sart promotes that
+           slot and stores its (stale) contents instead of
+           its address into the env home, so the helper
+           dereferences the scalar value (segfault,
+           mutcap probe).  A heap slot's address is an
+           ordinary alloc result and stores verbatim; the
+           pending writeback reloads the caller's register
+           after the call like the stack slot did.  The
+           8-byte slot is leaked (a stored closure may
+           outlive the writeback drain; freeing here would
+           dangle its env word). *)
+        match (elem, value.edesc) with
+        | Prim p, Ref_mut { edesc = Ident name; _ }
+          when Sla_error.is_rattle_compat ()
+               && p <> Sa_types.Ptr && p <> Sa_types.Void
+               && (match List.assoc_opt name env with
+                   | Some (_, Prim p', _) -> p' = p
+                   | _ -> false)
+               && not (Hashtbl.mem ctx.ref_params name) ->
+            let (reg, _ty, _pinned) =
+              lookup_env value.espan env name
+            in
+            let slot = fresh_reg ctx in
+            emit ctx (slot ^ " = alloc 8");
+            emit ctx
+              ("store " ^ slot ^ "+0, " ^ reg ^ " as "
+               ^ prim_name p);
+            ctx.pending_writebacks <-
+              (fun () ->
+                 let v = fresh_reg ctx in
+                 emit ctx
+                   (v ^ " = load " ^ slot ^ "+0 as "
+                    ^ prim_name p);
+                 if v <> reg then
+                   emit ctx (reg ^ " = " ^ v))
+              :: ctx.pending_writebacks;
+            (Reg slot, Mut_ref_ty elem)
+        | _ -> lower_expr ctx env ~expected:(Some fty) value
+      in
       (match vty with
        | Ref_ty e | Mut_ref_ty e when e = elem -> ()
        | e
@@ -32816,6 +33179,7 @@ and coll_debug_expr ctx (e : expr) recv ty : expr =
     | Some (Str_key | Str_key_i64) -> "__derive_coll_key_str"
     | Some (I32_key | I32_key_i64) -> "__derive_coll_key_i32"
     | Some I64_key -> "__derive_coll_key_i64"
+    | Some (Pair_key _) -> "__derive_coll_key_pair"
     | None ->
         err sp
           "{:?} on a map/set whose key type is not yet \
@@ -32935,6 +33299,7 @@ and coll_eq_expr ctx (e : expr) op a b ty : expr =
     | Some (Str_key | Str_key_i64) -> "__derive_coll_key_str"
     | Some (I32_key | I32_key_i64) -> "__derive_coll_key_i32"
     | Some I64_key -> "__derive_coll_key_i64"
+    | Some (Pair_key _) -> "__derive_coll_key_pair"
     | None ->
         err sp
           "== on a map/set whose key type is not yet \
@@ -34145,7 +34510,7 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
            coll_keys_values ctx e.espan home true kind keyref valref `Keys
        | "keys", _ -> err e.espan "keys takes no arguments"
        | "values", [] ->
-           if kind = Btree then
+           if kind = Btree && not (Sla_error.is_rattle_compat ()) then
              err e.espan
                "BTreeMap has no values() in the sla subset \
                 (the referee surface is HashMap.values() and \
@@ -40491,15 +40856,42 @@ and lower_fmt_arg ?(debug = false) ctx env (a : expr) =
       let (lo, hi) = lower_u128_parts ctx env a in
       ctx.need_i128_fmt <- true;
       `I128 (lo, hi, name = "i128")
-  | Some (Prim Sa_types.F64)
-    when (not debug) && Sla_error.is_rattle_compat () ->
-      (* shardAW: Rust [Display] for f64 ([3] not [3.0],
-         full decimal for [1e21]) via the prelude
-         transform of the shortest form; [{:?}] keeps the
-         shortest form below. *)
+  | Some
+      ( Prim (Sa_types.F64 | Sa_types.F32)
+      | Ref_ty (Prim (Sa_types.F64 | Sa_types.F32))
+      | Mut_ref_ty (Prim (Sa_types.F64 | Sa_types.F32)) as ty )
+    when Sla_error.is_rattle_compat ()
+         && not
+              (List.mem ctx.cur_fname
+                 [ "__sla_f64_display"; "__sla_f64_debug";
+                   "__sla_f32_display"; "__sla_f32_debug" ]) ->
+      (* shardAW/BK: Rust [Display]/[Debug] for f64/f32
+         ([3] vs [3.0], [1000000000000000000000] vs [1e21],
+         [0.00001] vs [1e-5], [NaN]) via the prelude
+         transform of the runtime shortest form.  The
+         helpers themselves read the raw shortest form
+         through [{:?}], so they are exempt by name (the
+         [__sla_] namespace is reserved).  Native SLA keeps
+         the shortest form below ([1e+19], [nan]). *)
+      let (is_f32, arg) =
+        match ty with
+        | Prim Sa_types.F32 -> (true, a)
+        | Ref_ty (Prim Sa_types.F32)
+        | Mut_ref_ty (Prim Sa_types.F32) ->
+            (true, { edesc = Deref a; espan = a.espan })
+        | Ref_ty _ | Mut_ref_ty _ ->
+            (false, { edesc = Deref a; espan = a.espan })
+        | _ -> (false, a)
+      in
+      let helper =
+        match (is_f32, debug) with
+        | false, false -> "__sla_f64_display"
+        | false, true -> "__sla_f64_debug"
+        | true, false -> "__sla_f32_display"
+        | true, true -> "__sla_f32_debug"
+      in
       let call =
-        { edesc = Call ("__sla_f64_display", [ a ]);
-          espan = a.espan }
+        { edesc = Call (helper, [ arg ]); espan = a.espan }
       in
       let (t, l) = string_operand ctx env call in
       `Str (t, l)
@@ -42336,7 +42728,10 @@ and lower_call ctx env ~expected (e : expr) name args =
     | [ a ] -> (
         match static_ty ctx env a with
         | Some (Map_ty (kind, keyref, valref)) ->
-            if name = "values" && kind = Btree then
+            if
+              name = "values" && kind = Btree
+              && not (Sla_error.is_rattle_compat ())
+            then
               err e.espan
                 "BTreeMap has no values() in the sla subset \
                  (the referee surface is HashMap.values() and \
@@ -42450,7 +42845,7 @@ and lower_call ctx env ~expected (e : expr) name args =
   end else if
     List.mem name
       [ "__derive_coll_key_str"; "__derive_coll_key_i32";
-        "__derive_coll_key_i64";
+        "__derive_coll_key_i64"; "__derive_coll_key_pair";
         "__derive_coll_val"; "__derive_coll_contains";
         "__derive_coll_get" ]
   then begin
@@ -42532,6 +42927,16 @@ and lower_call ctx env ~expected (e : expr) name args =
                       (coll_val_size ctx e.espan vty) )
             | _ -> None
           in
+          (* shardBH: pair key copy home, filled on the hit
+             edge below (deep component copy, like [keys()]). *)
+          let pair_home =
+            match (name, key) with
+            | "__derive_coll_key_pair", Pair_key _ ->
+                coll_ensure_pair_layout ctx e.espan key;
+                Some
+                  (aggregate_alloc ctx (coll_key_slot_size key))
+            | _ -> None
+          in
           emit_terminator ctx
             ("br " ^ (inb) ^ " -> " ^ (l_hit) ^ ", " ^ (l_miss));
           emit_label ctx l_hit;
@@ -42559,6 +42964,13 @@ and lower_call ctx env ~expected (e : expr) name args =
                let kv = fresh_reg ctx in
                emit ctx ((kv) ^ " = load " ^ (ep) ^ "+0 as i64");
                emit ctx ((result) ^ " = " ^ (kv))
+           | "__derive_coll_key_pair", Pair_key _ -> (
+               match pair_home with
+               | Some dst ->
+                   coll_copy_key_comps ctx e.espan dst ep key
+               | None ->
+                   err e.espan
+                     "internal: derive pair key home")
            | "__derive_coll_val", _ -> (
                if not is_map then
                  err e.espan "__derive_coll_val needs a map argument";
@@ -42589,7 +43001,12 @@ and lower_call ctx env ~expected (e : expr) name args =
             Hashtbl.replace ctx.str_lens result result_len;
             Hashtbl.replace ctx.str_durable result true;
             (Reg result, Prim Sa_types.Ptr)
-          end else if agg_home <> None then
+          end else if pair_home <> None then
+            let dst =
+              match pair_home with Some x -> x | None -> assert false
+            in
+            (Reg dst, coll_key_ty key)
+          else if agg_home <> None then
             let (vty, dst) =
               match agg_home with Some x -> x | None -> assert false
             in
@@ -53717,6 +54134,13 @@ and lower_stmt ctx env (s : stmt) : env * bool =
       in
       let key =
         match !keyref with
+        | Some (Pair_key _) ->
+            (* shardBH: native for-keys binds a scalar key
+               register; pair keys iterate through [keys()]
+               (the compat iteration shape). *)
+            err recv.espan
+              "for-keys iteration over tuple keys is not in \
+               the sla subset (iterate m.keys() instead)"
         | Some k -> k
         | None ->
             err recv.espan
@@ -53743,6 +54167,8 @@ and lower_stmt ctx env (s : stmt) : env * bool =
         | Str_key | Str_key_i64 -> Prim Sa_types.Ptr
         | I32_key | I32_key_i64 -> Prim Sa_types.I32
         | I64_key -> Prim Sa_types.I64
+        | Pair_key _ ->
+            err s.sspan "internal: for-keys pair key"
       in
       (match key with
        | Str_key | Str_key_i64 ->
@@ -53754,7 +54180,9 @@ and lower_stmt ctx env (s : stmt) : env * bool =
        | I32_key | I32_key_i64 ->
            emit ctx (Printf.sprintf "%s = 0 as i32" var_reg)
        | I64_key ->
-           emit ctx (Printf.sprintf "%s = 0 as i64" var_reg));
+           emit ctx (Printf.sprintf "%s = 0 as i64" var_reg)
+       | Pair_key _ ->
+           err s.sspan "internal: for-keys pair key");
       let carried = collect_carried env body in
       let env' = pin_carried_strings ctx (pin_env env carried) carried in
       ctx.reg_counter <- ctx.reg_counter + 1;
@@ -53796,7 +54224,9 @@ and lower_stmt ctx env (s : stmt) : env * bool =
        | I64_key ->
            let kv = fresh_reg ctx in
            emit ctx (Printf.sprintf "%s = load %s+0 as i64" kv ep);
-           emit ctx (Printf.sprintf "%s = %s" var_reg kv));
+           emit ctx (Printf.sprintf "%s = %s" var_reg kv)
+       | Pair_key _ ->
+           err s.sspan "internal: for-keys pair key");
       emit ctx (Printf.sprintf "!%s" ep);
       let body_env = (name, (var_reg, var_ty, true)) :: env' in
       ctx.loops <- (l_end, l_step) :: ctx.loops;
@@ -54545,10 +54975,8 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
             (match static_ty ctx !tenv recv with
              | Some (Map_ty (_, key, _)) | Some (Set_ty (_, key)) -> (
                  match !key with
-                 | Some I32_key | Some I32_key_i64 -> Prim Sa_types.I32
-                 | Some I64_key -> Prim Sa_types.I64
-                 | Some Str_key | Some Str_key_i64 | None ->
-                     Prim Sa_types.Ptr)
+                 | Some k -> coll_key_ty k
+                 | None -> Prim Sa_types.Ptr)
              | _ -> Prim Sa_types.Ptr);
           List.iter walk_stmt b.stmts;
           (match b.tail with Some t -> walk_expr t | None -> ());
@@ -55372,7 +55800,21 @@ let lower_func_body ctx (f : func_decl) =
           let (src, sty, fresh) =
             match str_view_return_home ctx env' t.espan ret t with
             | Some home -> (home, ret, false)
-            | None -> aggregate_home_mv ctx env' t
+            | None ->
+                (* shardBF: pass the declared return type as
+                   the tail's expected type, like the
+                   return-statement arm above.  Without it a
+                   match/if tail infers its result slot from
+                   the first statically-typed arm tail; a
+                   large match outlined by mono into
+                   single-arm helpers (bob eval_inner) leaves
+                   helpers whose only arm tail is an
+                   [Ok(..)]/[Err(..)] constructor (no static
+                   type) or a let-bound [r], so the slot
+                   fell back to [void] and the tail was
+                   rejected against the declared
+                   [Result<..>] return. *)
+                aggregate_home_mv ~expected:ret ctx env' t
           in
           if sty <> ret then
             if

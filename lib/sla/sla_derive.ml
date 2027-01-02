@@ -184,7 +184,8 @@ let rec supported ctx derive ty =
                   | None -> true)))
       &&
       (match !key with
-       | Some I32_key | Some I32_key_i64 | Some I64_key ->
+       | Some I32_key | Some I32_key_i64 | Some I64_key
+       | Some (Pair_key _) ->
            kind = Hash
        | Some Str_key | Some Str_key_i64 -> true
        | None -> false)
@@ -192,7 +193,8 @@ let rec supported ctx derive ty =
       derive <> "Copy"
       &&
       (match !key with
-       | Some I32_key | Some I32_key_i64 | Some I64_key ->
+       | Some I32_key | Some I32_key_i64 | Some I64_key
+       | Some (Pair_key _) ->
            kind = Hash
        | Some Str_key | Some Str_key_i64 -> true
        | None -> false)
@@ -211,6 +213,24 @@ let coll_key_of = function
   | Map_ty (_, key, _) | Set_ty (_, key) -> (
       match !key with Some k -> k | None -> Str_key)
   | _ -> Str_key
+
+(* shardBH: the entry intrinsic that reads a key of this
+   variant back out of a collection, pair keys included. *)
+let coll_key_call = function
+  | Str_key | Str_key_i64 -> "__derive_coll_key_str"
+  | I32_key | I32_key_i64 -> "__derive_coll_key_i32"
+  | I64_key -> "__derive_coll_key_i64"
+  | Pair_key _ -> "__derive_coll_key_pair"
+
+(* shardBH: a pair key's type in the spelling derive
+   synthesis recurses over fieldwise (the parser's
+   [tuple_fields] reads [__SlaTuple]; mono's also reads the
+   generated pair struct). *)
+let rec coll_key_derive_ty = function
+  | Pair_key (a, b) ->
+      Generic_ty
+        ("__SlaTuple", [ coll_key_derive_ty a; coll_key_derive_ty b ])
+  | k -> coll_key_ty k
 
 let coll_name = function
   | Map_ty (Hash, _, _) -> "HashMap"
@@ -373,12 +393,7 @@ let rec gen_eq g ty a b : stmt list * expr =
          intrinsics (there is no source-level iteration). *)
       let ok = fresh g "e" in
       let i = fresh g "e" in
-      let key_call =
-        match coll_key_of ty with
-        | Str_key | Str_key_i64 -> "__derive_coll_key_str"
-        | I32_key | I32_key_i64 -> "__derive_coll_key_i32"
-        | I64_key -> "__derive_coll_key_i64"
-      in
+      let key_call = coll_key_call (coll_key_of ty) in
       let key = expr g (Call (key_call, [ a; ident g i ])) in
       let contains =
         expr g (Call ("__derive_coll_contains", [ b; key ]))
@@ -550,6 +565,13 @@ let rec gen_debug g ty a : expr =
       if Sla_error.is_rattle_compat () then
         expr g (Call ("__sla_str_debug", [ a ]))
       else a
+  | Prim (Sa_types.F64 | Sa_types.F32)
+    when Sla_error.is_rattle_compat () ->
+      (* shardBK: a float field renders through [{:?}]
+         (Rust Debug [1e21]/[3.0]), not [{}] (Display
+         [1000000000000000000000]/[3]).  Native keeps [{}]
+         below, where both holes are the shortest form. *)
+      format_call g "{:?}" [ a ]
   | Prim _ | Raw_ptr | Ty_var _ -> format_call g "{}" [ a ]
   | Struct_ty _ | Enum_ty _ | Generic_ty _ -> (
       match g.ctx.opt_payload ty with
@@ -634,12 +656,7 @@ let rec gen_debug g ty a : expr =
          recursive assoc helper over the entry intrinsics,
          like the [Vec] debug helper. *)
       let helper = fresh g "debug_" in
-      let key_call =
-        match coll_key_of ty with
-        | Str_key | Str_key_i64 -> "__derive_coll_key_str"
-        | I32_key | I32_key_i64 -> "__derive_coll_key_i32"
-        | I64_key -> "__derive_coll_key_i64"
-      in
+      let key_call = coll_key_call (coll_key_of ty) in
       let key =
         expr g (Call (key_call, [ ident g "m"; ident g "i" ]))
       in
@@ -671,11 +688,14 @@ let rec gen_debug g ty a : expr =
             else format_call g "\"{}\": {}" [ key; val_arg ]
         | true, I32_key | true, I32_key_i64 | true, I64_key ->
             format_call g "{}: {}" [ key; val_arg ]
+        | true, Pair_key _ ->
+            format_call g "{:?}: {}" [ key; val_arg ]
         | false, Str_key | false, Str_key_i64 ->
             if Sla_error.is_rattle_compat () then
               format_call g "{:?}" [ key ]
             else format_call g "\"{}\"" [ key ]
         | false, I32_key | false, I32_key_i64 | false, I64_key -> format_call g "{}" [ key ]
+        | false, Pair_key _ -> format_call g "{:?}" [ key ]
       in
       let recurse =
         expr g
@@ -718,6 +738,11 @@ let rec gen_debug g ty a : expr =
 and gen_debug_arg g ty a : expr =
   match ty with
   | Prim Sa_types.Ptr -> gen_debug g ty a
+  | Prim (Sa_types.F64 | Sa_types.F32)
+    when Sla_error.is_rattle_compat () ->
+      (* shardBK: see [gen_debug]; the outer hole is [{}],
+         so the float must pre-render as a Debug string. *)
+      gen_debug g ty a
   | Prim _ | Raw_ptr -> a
   | _ -> gen_debug g ty a
 
@@ -953,12 +978,9 @@ let rec gen_hash g ty a : stmt list * expr =
          whatever their insertion order. *)
       let acc = fresh g "h" in
       let i = fresh g "h" in
-      let (key_ty, key_call) =
-        match coll_key_of ty with
-        | Str_key | Str_key_i64 -> (Prim Sa_types.Ptr, "__derive_coll_key_str")
-        | I32_key | I32_key_i64 -> (Prim Sa_types.I32, "__derive_coll_key_i32")
-        | I64_key -> (Prim Sa_types.I64, "__derive_coll_key_i64")
-      in
+      let key_variant = coll_key_of ty in
+      let key_ty = coll_key_derive_ty key_variant in
+      let key_call = coll_key_call key_variant in
       let key = expr g (Call (key_call, [ a; ident g i ])) in
       let (key_stmts, key_h) = gen_hash g key_ty key in
       (* shardBA: an aggregate value hashes through

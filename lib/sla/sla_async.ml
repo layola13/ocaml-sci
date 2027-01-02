@@ -753,6 +753,14 @@ type ctx = {
      Saved/restored per [rw_block] and reset per function
      body, mirroring mono's [closure_env]. *)
   mutable bt_closure_sigs : (string * closure_payload) list;
+  (* shardBL: closure bindings consumed by [thread::spawn]
+     in this function body; a later reference rejects
+     loudly (the env moved to the entry). Cleared by a
+     shadowing let and at function boundaries. Branch
+     precision is not modelled: a spawn in one branch
+     conservatively taints the name for the rest of the
+     body. *)
+  mutable bt_spawned_closures : string list;
   mutable bt_dyn_used : string list;
   (* Z1 supertraits: trait -> direct supertraits, and the
      (sub, super) dyn upcast pairs used in this program *)
@@ -2793,6 +2801,17 @@ let rec coerce_dyn_ret ctx span env trait ~borrowed (e : expr)
        | Some fat -> fat
        | None -> e)
 
+(* shardBL: a closure binding consumed by [thread::spawn]
+   must not be referenced or called again in this body. *)
+let check_not_spawned ctx span name =
+  if List.mem name ctx.bt_spawned_closures then
+    err span
+      (Printf.sprintf
+         "closure '%s' used after thread::spawn consumed \
+          it (the closure environment moved to the spawned \
+          thread)"
+         name)
+
 let rec rw_expr ctx mode env ~allow_await (e : expr) :
     stmt list * expr * vty =
   let span = e.espan in
@@ -2816,6 +2835,7 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
   | String_lit _ -> ([], e, VScalar (Prim Sa_types.Ptr))
   | Bool_lit _ -> ([], e, VScalar bool_ty)
   | Ident name -> (
+      check_not_spawned ctx span name;
       match lookup env name with
       | Some b -> ([], read_binding span b, b.bvty)
       | None -> (
@@ -2870,6 +2890,9 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
   | Go_spawn (supervised, call) ->
       rw_go_spawn ctx mode env span supervised call
   | Call (name, args) -> (
+      (* A let-bound closure call is a plain [Call] node;
+         the callee name is not an [Ident] subexpression. *)
+      check_not_spawned ctx span name;
       let user_defined = Hashtbl.mem ctx.fns name in
       match (name, args) with
       | ("monitor", [ h ]) when not user_defined ->
@@ -5495,6 +5518,32 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
       let (pre, a', av) = rw a in
       (pre, expr ~span (Try a'), av)
   | Closure (params, _cret, body) ->
+      (* shardBE: the parser eta-expands an associated fn
+         value ([.unwrap_or_else(String::new)]) to a
+         one-argument closure because the arity is unknown
+         there; for a known zero-argument associated fn the
+         synthetic parameter is dropped here, before the
+         [Assoc_call] arity checks below reject the call.
+         A one-argument combinator then fails mono's arity
+         check loudly, as it should.  User associated fns
+         are left to mono's zero-argument rebind. *)
+      let (params, body) =
+        match (params, body.edesc) with
+        | ( [ { cpname = param; _ } ],
+            Assoc_call (qual, member, [ { edesc = Ident p; _ } ]) )
+          when p = param
+               && String.length param > 13
+               && String.sub param 0 13 = "__sla_assocfn"
+               && (member = "default"
+                   || List.mem (qual, member)
+                        [ ("String", "new"); ("Vec", "new");
+                          ("VecDeque", "new"); ("HashMap", "new");
+                          ("HashSet", "new"); ("BTreeMap", "new");
+                          ("BTreeSet", "new"); ("Condvar", "new") ]) ->
+            ( [],
+              { body with edesc = Assoc_call (qual, member, []) } )
+        | _ -> (params, body)
+      in
       let env' =
         List.map
           (fun p ->
@@ -7952,17 +8001,117 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
           | _ -> false) -> (
       match args with
       | [ clo ] ->
-          let (cparams, cbody) =
+          (* shardBL: classify an Ident argument. A name bound
+             in [env] is a closure binding / closure parameter
+             forwarded into the thread (shardAW); a name not
+             bound but declared is a fn item, whose entry body
+             is a plain call with no captures (the old Apply
+             shape reached mono as a non-dyn callee and
+             rejected). [ident_ret] is the callable's result
+             type when known, so an integer result rides the
+             join handle instead of being dropped (Apply
+             rewrites as [VOther i64], which the result logic
+             below cannot distinguish from unit). [ident_cap]
+             overrides the SpawnArg field type for a let-bound
+             closure: its binding classification carries the
+             closure *body* result type, so the cap field must
+             be typed as the [dyn Fn] pair explicitly or
+             the entry's [f()] is not a dyn call (a bare
+             [Closure_ty] field: mono stores the pair and
+             the field's expected type drives the let-bound
+             closure coercion at the packing site). A parameter
+             already typed [Closure_ty]/[Box<dyn Fn>] keeps
+             its existing cap type (the shardAW shape). *)
+          let (cparams, cbody, ident_ret, ident_cap,
+               ident_moved) =
             match clo.edesc with
-            | Closure (ps, _cret, body) -> (ps, body)
-            | Borrow { edesc = Closure (ps, _cret, body); _ } -> (ps, body)
-            | Ident name ->
-                ( [],
-                  { edesc =
-                      Apply
-                        ( { edesc = Ident name; espan = clo.espan },
-                          [] );
-                    espan = clo.espan } )
+            | Closure (ps, _cret, body) ->
+                (ps, body, None, None, None)
+            | Borrow { edesc = Closure (ps, _cret, body); _ } ->
+                (ps, body, None, None, None)
+            | Ident name -> (
+                match lookup env name with
+                | None -> (
+                    match Hashtbl.find_opt ctx.fn_sigs name with
+                    | Some (params, ret, is_async, _is_extern) ->
+                        if is_async then
+                          err span
+                            "thread::spawn of an async fn is \
+                             not in the async subset";
+                        if params <> [] then
+                          err span
+                            "thread::spawn fn item takes no \
+                             parameters";
+                        ( [],
+                          { edesc = Call (name, []);
+                            espan = clo.espan },
+                          Some ret, None, None )
+                    | None ->
+                        ( [],
+                          { edesc =
+                              Apply
+                                ( { edesc = Ident name;
+                                    espan = clo.espan },
+                                  [] );
+                            espan = clo.espan },
+                          None, None, None ))
+                | Some b ->
+                    let (ret, cap) =
+                      match closure_payload_of ctx env clo with
+                      | Closure_sig (ps, r)
+                      | Closure_boxed (ps, r) ->
+                          if ps <> [] then
+                            err span
+                              "thread::spawn closure takes \
+                               no parameters";
+                          let cap =
+                            match b.bvty with
+                            | VOther
+                                (Closure_ty _
+                                | Box_ty (Closure_ty _)) ->
+                                None
+                            | _ ->
+                                Some (name, Closure_ty (ps, r))
+                          in
+                          (Some r, cap)
+                      | Closure_unannotated ->
+                          err span
+                            "thread::spawn closure takes no \
+                             parameters"
+                      | Not_closure -> (None, None)
+                    in
+                    (* spawn consumes the closure: tombstone
+                       its signature so a later container
+                       coercion does not treat the moved
+                       binding as a live closure. The parent
+                       binding itself is forgotten after
+                       packing (below), modelling the env
+                       ownership transfer to the entry. *)
+                    ctx.bt_closure_sigs <-
+                      (name, Not_closure) :: ctx.bt_closure_sigs;
+                    (* Forget after packing only when the
+                       parent binding is a plain pair value:
+                       a let-bound literal cannot be forgotten
+                       (above), and an owned handle
+                       ([Box]/[Rc]/[RefCell]) is already moved
+                       by the SpawnArg struct-literal fill, so
+                       forgetting it would be a use-after-move. *)
+                    let forget_ok =
+                      cap = None
+                      &&
+                      match b.bvty with
+                      | VOther (Box_ty _ | Rc_ty _ | Refcell_ty _) ->
+                          false
+                      | _ -> true
+                    in
+                    ( [],
+                      { edesc =
+                          Apply
+                            ( { edesc = Ident name;
+                                espan = clo.espan },
+                              [] );
+                        espan = clo.espan },
+                      ret, cap, Some (name, forget_ok) ))
             | _ ->
                 err span
                   "thread::spawn takes a move closure \
@@ -8075,11 +8224,13 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
           in
           let entry = fresh ctx "spawn_entry" in
           let arg_struct = fresh ctx "SpawnArg" in
+          let cap_ty b =
+            match ident_cap with
+            | Some (n, ty) when n = b.bname -> rewrite_ty ty
+            | _ -> rewrite_ty (ty_of_vty b.bvty)
+          in
           let cap_fields =
-            List.map
-              (fun b ->
-                 ("cap_" ^ b.bname, rewrite_ty (ty_of_vty b.bvty)))
-              caps
+            List.map (fun b -> ("cap_" ^ b.bname, cap_ty b)) caps
           in
           ctx.bt_decls <-
             Struct
@@ -8087,7 +8238,16 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
                 sfields = cap_fields; sspan = span }
             :: ctx.bt_decls;
           let entry_env =
-            List.map (fun b -> { b with bloc = LPlain }) caps
+            List.map
+              (fun b ->
+                 { b with
+                   bloc = LPlain;
+                   bvty =
+                     (match ident_cap with
+                      | Some (n, ty) when n = b.bname ->
+                          VOther ty
+                      | _ -> b.bvty) })
+              caps
           in
           let (body_pre, body', body_vty) =
             rw_expr ctx Sync entry_env ~allow_await:false cbody
@@ -8107,14 +8267,24 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
             | None -> None
           in
           let (body_stmts, entry_tail) =
-            match (body_vty, body_tail_ty) with
+            match (body_vty, body_tail_ty, ident_ret) with
             | ( VScalar
                   (Prim
                      ( Sa_types.I8 | Sa_types.I16 | Sa_types.I32
                      | Sa_types.I64 | Sa_types.U8 | Sa_types.U16
                      | Sa_types.U32 | Sa_types.U64 | Sa_types.I1 )),
-                _ )
+                _, _ )
             | ( _,
+                Some
+                  (Prim
+                     ( Sa_types.I8 | Sa_types.I16 | Sa_types.I32
+                     | Sa_types.I64 | Sa_types.U8 | Sa_types.U16
+                     | Sa_types.U32 | Sa_types.U64 | Sa_types.I1 )),
+                _ )
+            (* shardBL: Ident callable with a known integer
+               result (fn item / closure binding / closure
+               parameter signature). *)
+            | ( _, _,
                 Some
                   (Prim
                      ( Sa_types.I8 | Sa_types.I16 | Sa_types.I32
@@ -8142,7 +8312,7 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
                    stmt ~span
                      (Let
                         ( b.bname,
-                          Some (rewrite_ty (ty_of_vty b.bvty)),
+                          Some (cap_ty b),
                           expr ~span
                             (Field
                                (ident ~span "__bt_packed",
@@ -8174,6 +8344,13 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
                  ("cap_" ^ b.bname, e'))
               caps
           in
+          (* shardBL: recorded only now, after the packing
+             site's own reference to the binding. *)
+          (match ident_moved with
+           | Some (name, _) ->
+               ctx.bt_spawned_closures <-
+                 name :: ctx.bt_spawned_closures
+           | None -> ());
           let pre =
             [ stmt ~span
                 (Let
@@ -8185,6 +8362,30 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
                             [ expr ~span
                                 (Struct_lit (arg_struct, cap_exprs, None)) ] )) ));
               ]
+            @
+            (* shardBL env ownership: the closure pair was
+               copied into SpawnArg and the entry owns that
+               copy (its extracted binding drops the env
+               after the call). Forget the parent binding so
+               it does not drop the same env a second time;
+               lower marks the place moved, so a later use
+               of the spawned closure rejects loudly instead
+               of calling through a freed env. A let-bound
+               closure literal is exempt: its pair env is
+               built fresh by the coercion at the packing
+               site (captures copied in), the parent binding
+               is not a pair value lower can forget (it
+               rejects closure bindings used as values), and
+               its own drop is the capture originals' drop. *)
+            (match ident_moved with
+             | Some (name, true) ->
+                 [ stmt ~span
+                     (Expr_stmt
+                        (expr ~span
+                           (Assoc_call
+                              ( "mem", "forget",
+                                [ ident ~span name ] )))) ]
+             | _ -> [])
           in
           ( pre,
             expr ~span
@@ -9368,6 +9569,12 @@ and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
                 construction payload; a non-closure binding
                 tombstones any outer closure of the same
                 name. *)
+             (* shardBL: a fresh binding shadows any spawned
+                closure of the same name. *)
+             ctx.bt_spawned_closures <-
+               List.filter
+                 (fun n -> n <> name)
+                 ctx.bt_spawned_closures;
              ctx.bt_closure_sigs <-
                ( name,
                  match ann with
@@ -10701,6 +10908,7 @@ let transform_async_body ctx ~kind_id ~seg_prefix ~params ~ret_ty
     ~body ~self_fields span =
   (* shardY: see [rw_sync_body]. *)
   ctx.bt_closure_sigs <- [];
+  ctx.bt_spawned_closures <- [];
   check_elem span ret_ty;
   let ast =
     { actx = ctx; afname = seg_prefix; aret = ret_ty;
@@ -11236,11 +11444,14 @@ let io_ty_name name =
    modelled-std runtime for every [println!("{}", x)] made
    hello2 grow 33,240B -> 74,520B (the helpers are not in
    fact dead-code eliminated downstream), while only an
-   [f64] Display hole needs [__sla_f64_display]. *)
-let program_mentions_f64 (prog : program) =
+   [f64] Display hole needs [__sla_f64_display].  shardBK:
+   [f32] counts too, and [{:?}] holes as well as [{}] (the
+   Rust-form float helpers [__sla_f64_debug] /
+   [__sla_f32_display] / [__sla_f32_debug]). *)
+let program_mentions_float (prog : program) =
   let found = ref false in
   let rec ty_has = function
-    | Prim Sa_types.F64 -> true
+    | Prim (Sa_types.F64 | Sa_types.F32) -> true
     | Vec_ty t | Slice_ty t | Ref_ty t | Mut_ref_ty t
     | Box_ty t | Refcell_ty t | Future_ty t | Task_ty t
     | Iter_ty t | Array_ty (t, _) ->
@@ -11257,7 +11468,7 @@ let program_mentions_f64 (prog : program) =
     match e.edesc with
     | Float_lit _ -> found := true
     | Cast (_, ty) -> check_ty ty
-    | Assoc_call ("f64", _, _) -> found := true
+    | Assoc_call (("f64" | "f32"), _, _) -> found := true
     | Generic_call (_, targs, _) -> List.iter check_ty targs
     | Generic_struct_lit (_, targs, _, _)
     | Generic_enum_lit (_, targs, _, _) ->
@@ -11315,7 +11526,7 @@ let program_mentions_f64 (prog : program) =
    detection is not gated on rattle-compat. *)
 let program_uses_io (prog : program) =
     let rattle = Sla_error.is_rattle_compat () in
-    let mentions_f64 = lazy (program_mentions_f64 prog) in
+    let mentions_float = lazy (program_mentions_float prog) in
     let rec ty_uses = function
       | Struct_ty name | Enum_ty name -> io_ty_name name
       | Vec_ty t | Slice_ty t | Ref_ty t | Mut_ref_ty t
@@ -11403,6 +11614,16 @@ let program_uses_io (prog : program) =
           ignore args;
           rattle
       | Call
+          ( ( "__sla_f64_display" | "__sla_f64_debug"
+            | "__sla_f32_display" | "__sla_f32_debug" ),
+            _ ) ->
+          (* shardBK: derive-synthesised debug bodies and
+             lowering syntheses call the float helpers
+             directly; the call itself must splice the
+             runtime (the [__sla_str_debug] precedent in
+             [program_uses_char]). *)
+          rattle
+      | Call
           ( ("format" | "println" | "print" | "eprintln" | "write"
             | "writeln"),
             { edesc = String_lit fmt; _ } :: _ )
@@ -11412,13 +11633,19 @@ let program_uses_io (prog : program) =
              the runtime when the program mentions f64 at
              all (shardBC: the unconditioned splice bloated
              every Display-hole program, hello2 included;
-             unused helpers are not eliminated downstream). *)
+             unused helpers are not eliminated downstream).
+             shardBK: [{:?}] holes and [f32] count too. *)
           let rec has_hole i =
             i + 1 < String.length fmt
-            && ((fmt.[i] = '{' && fmt.[i + 1] = '}')
+            && ((fmt.[i] = '{'
+                 && (fmt.[i + 1] = '}'
+                     || (i + 3 < String.length fmt
+                         && fmt.[i + 1] = ':'
+                         && fmt.[i + 2] = '?'
+                         && fmt.[i + 3] = '}')))
                 || has_hole (i + 1))
           in
-          has_hole 0 && Lazy.force mentions_f64
+          has_hole 0 && Lazy.force mentions_float
       | Call (_, args) | Apply (_, args) | Assoc_call (_, _, args)
       | Generic_call (_, _, args) ->
           List.exists expr_uses args
@@ -17066,75 +17293,122 @@ fn __sla_str_escape_default(s: &str) -> String {
     }
     return out;
 }
-fn __sla_f64_display(v: f64) -> String {
-    // shardAW: Rust [Display] for f64 differs from the
-    // shortest/Debug form the runtime renders: no trailing
-    // [.0] ([3] not [3.0]) and never exponent notation
-    // ([1e21] prints in full).  Transform the Debug text.
-    let s = format!("{:?}", v);
+fn __sla_float_rust(s: String, debug: bool) -> String {
+    // shardBK: render the runtime shortest text [s] of an
+    // f32/f64 in Rust form.  Display: never exponent, no
+    // trailing [.0] ([3], [1000000000000000000000],
+    // [0.00001]).  Debug: exponent iff the decimal exponent
+    // is >= 16 or <= -5 ([1e21], [1.5e-5]), plain with a
+    // trailing [.0] for integers otherwise ([3.0],
+    // [0.0001]).  [NaN]/[inf]/[-inf] in both.  The input
+    // may be plain (possibly fully expanded, [1000...0.0],
+    // [0.000...005]) or exponent form ([1e+21], [1e-45]).
     let sb = s.as_bytes();
     let n: u64 = sb.len() as u64;
-    let ei: u64 = n;
-    let i: u64 = 0;
-    while i < n {
-        if sb[i as usize] == 101 {
-            ei = i;
-        };
-        i = i + 1;
-    }
-    if ei == n {
-        if n >= 2 && sb[(n - 2) as usize] == 46
-            && sb[(n - 1) as usize] == 48
-        {
-            let out: Vec<u8> = Vec::new();
-            let k: u64 = 0;
-            while k < n - 2 {
-                out.push(sb[k as usize]);
-                k = k + 1;
-            }
-            return __sla_str_from_bytes(&out);
-        };
-        return s;
-    };
     let start: u64 = 0;
-    let neg: bool = sb[0] == 45;
+    let neg: bool = n > 0 && sb[0] == 45;
     if neg {
         start = 1;
+    };
+    if start >= n || sb[start as usize] < 48
+        || sb[start as usize] > 57
+    {
+        // [nan]/[NaN]/[inf]/[-inf]
+        if start < n && (sb[start as usize] == 110
+            || sb[start as usize] == 78)
+        {
+            return String::from("NaN");
+        };
+        return s;
     };
     let digits: Vec<u8> = Vec::new();
     let int_digits: i64 = 0;
     let seen_dot: bool = false;
+    let exp: i64 = 0;
     let j: u64 = start;
-    while j < ei {
+    while j < n {
         let c = sb[j as usize];
         if c == 46 {
             seen_dot = true;
+            j = j + 1;
+        } else if c == 101 || c == 69 {
+            let esign: i64 = 1;
+            j = j + 1;
+            if j < n && sb[j as usize] == 43 {
+                j = j + 1;
+            } else if j < n && sb[j as usize] == 45 {
+                esign = -1;
+                j = j + 1;
+            };
+            while j < n {
+                exp = exp * 10 + (sb[j as usize] - 48) as i64;
+                j = j + 1;
+            }
+            exp = esign * exp;
         } else {
             digits.push(c);
             if !seen_dot {
                 int_digits = int_digits + 1;
             };
+            j = j + 1;
         };
-        j = j + 1;
     }
-    let exp: i64 = 0;
-    let esign: i64 = 1;
-    let k: u64 = ei + 1;
-    if k < n && sb[k as usize] == 43 {
-        k = k + 1;
-    } else if k < n && sb[k as usize] == 45 {
-        esign = -1;
-        k = k + 1;
-    };
-    while k < n {
-        exp = exp * 10 + (sb[k as usize] - 48) as i64;
-        k = k + 1;
+    let point: i64 = int_digits + exp;
+    // Strip leading zeros (point moves with them) and
+    // trailing zeros; an all-zero digit string is zero.
+    let lo: u64 = 0;
+    let dlen0: u64 = digits.len() as u64;
+    while lo < dlen0 && digits[lo as usize] == 48 {
+        lo = lo + 1;
+        point = point - 1;
     }
-    let point: i64 = int_digits + esign * exp;
-    let dlen: i64 = digits.len() as i64;
+    let hi: u64 = dlen0;
+    while hi > lo && digits[(hi - 1) as usize] == 48 {
+        hi = hi - 1;
+    }
     let out: Vec<u8> = Vec::new();
     if neg {
         out.push(45);
+    };
+    if lo >= hi {
+        out.push(48);
+        if debug {
+            out.push(46);
+            out.push(48);
+        };
+        return __sla_str_from_bytes(&out);
+    };
+    let dlen: i64 = (hi - lo) as i64;
+    if debug && (point - 1 >= 16 || point - 1 <= -5) {
+        out.push(digits[lo as usize]);
+        if dlen > 1 {
+            out.push(46);
+            let d: u64 = lo + 1;
+            while d < hi {
+                out.push(digits[d as usize]);
+                d = d + 1;
+            }
+        };
+        out.push(101);
+        let e: i64 = point - 1;
+        if e < 0 {
+            out.push(45);
+            e = -e;
+        };
+        let ebuf: Vec<u8> = Vec::new();
+        if e == 0 {
+            ebuf.push(48);
+        };
+        while e > 0 {
+            ebuf.push((48 + e % 10) as u8);
+            e = e / 10;
+        }
+        let k: u64 = ebuf.len() as u64;
+        while k > 0 {
+            k = k - 1;
+            out.push(ebuf[k as usize]);
+        }
+        return __sla_str_from_bytes(&out);
     };
     if point <= 0 {
         out.push(48);
@@ -17144,14 +17418,14 @@ fn __sla_f64_display(v: f64) -> String {
             out.push(48);
             z = z + 1;
         }
-        let d: i64 = 0;
-        while d < dlen {
+        let d: u64 = lo;
+        while d < hi {
             out.push(digits[d as usize]);
             d = d + 1;
         }
     } else if point >= dlen {
-        let d: i64 = 0;
-        while d < dlen {
+        let d: u64 = lo;
+        while d < hi {
             out.push(digits[d as usize]);
             d = d + 1;
         }
@@ -17160,29 +17434,35 @@ fn __sla_f64_display(v: f64) -> String {
             out.push(48);
             z = z + 1;
         }
+        if debug {
+            out.push(46);
+            out.push(48);
+        };
     } else {
         let d: i64 = 0;
         while d < point {
-            out.push(digits[d as usize]);
+            out.push(digits[(lo as i64 + d) as usize]);
             d = d + 1;
         }
         out.push(46);
         while d < dlen {
-            out.push(digits[d as usize]);
+            out.push(digits[(lo as i64 + d) as usize]);
             d = d + 1;
         }
-        while out.len() > 0
-            && out[(out.len() - 1) as usize] == 48
-        {
-            out.pop();
-        }
-        if out.len() > 0
-            && out[(out.len() - 1) as usize] == 46
-        {
-            out.pop();
-        };
     };
     return __sla_str_from_bytes(&out);
+}
+fn __sla_f64_display(v: f64) -> String {
+    return __sla_float_rust(format!("{:?}", v), false);
+}
+fn __sla_f64_debug(v: f64) -> String {
+    return __sla_float_rust(format!("{:?}", v), true);
+}
+fn __sla_f32_display(v: f32) -> String {
+    return __sla_float_rust(format!("{:?}", v), false);
+}
+fn __sla_f32_debug(v: f32) -> String {
+    return __sla_float_rust(format!("{:?}", v), true);
 }
 impl __SlaOsString {
     fn default() -> __SlaOsString {
@@ -21931,6 +22211,7 @@ let transform_program (prog : program) : program =
         bt_condvar_used = false; bt_thread_used = false;
         bt_mutex_elems = []; bt_mutex_hint = None;
         bt_mutex_field_hints = []; bt_closure_sigs = [];
+        bt_spawned_closures = [];
         bt_dyn_used = [];
         trait_supers = Hashtbl.create 8; bt_dyn_upcasts = [];
         fn_sigs = Hashtbl.create 16;
@@ -22188,7 +22469,9 @@ let transform_program (prog : program) : program =
          boundaries; [dyn Fn] parameters classify through
          their binding type instead. *)
       let saved_closure_sigs = ctx.bt_closure_sigs in
+      let saved_spawned = ctx.bt_spawned_closures in
       ctx.bt_closure_sigs <- [];
+      ctx.bt_spawned_closures <- [];
       ctx.loop_guard_envs <- [];
       ctx.cur_ret_dyn <-
         (match (f.ret_ty, f.ret_borrow_origin) with
@@ -22204,6 +22487,7 @@ let transform_program (prog : program) : program =
       ctx.ret_tail_armed <- saved_armed;
       ctx.loop_guard_envs <- saved_loop_guards;
       ctx.bt_closure_sigs <- saved_closure_sigs;
+      ctx.bt_spawned_closures <- saved_spawned;
       body
     in
     let transform_func (f : func_decl) =

@@ -978,6 +978,51 @@ and parse_ty_primary ?(sugar_ok = true) st =
                         name
                         (if is_map then "HashMap" else "HashSet"));
                  Some I64_key
+             | Sla_lexer.Symbol Sla_lexer.L_paren ->
+                 (* shardBH: tuple/pair key
+                    ([HashMap<(String, String), V>],
+                    [HashMap<(i64, i64), V>]); components are
+                    str/i32/i64 or nested pairs.  Hash only:
+                    B-tree pair keys reject loudly, the same
+                    gate as B-tree integer keys. *)
+                 if coll_kind = Btree then
+                   err st
+                     (Printf.sprintf
+                        "%s with tuple keys is not in the sla \
+                         subset (B-tree pair keys are not \
+                         modelled; use %s for tuple keys)"
+                        name
+                        (if is_map then "HashMap" else "HashSet"));
+                 let rec comp () =
+                   match kind st with
+                   | Sla_lexer.Symbol Sla_lexer.L_paren ->
+                       advance st;
+                       let a = comp () in
+                       expect_sym st Sla_lexer.Comma
+                         "',' in tuple key type";
+                       let b = comp () in
+                       expect_sym st Sla_lexer.R_paren
+                         "')' after tuple key type";
+                       Pair_key (a, b)
+                   | Sla_lexer.Ident ("string" | "String" | "str") ->
+                       advance st;
+                       Str_key
+                   | Sla_lexer.Ident "i32" ->
+                       advance st;
+                       I32_key
+                   | Sla_lexer.Ident
+                       ("i64" | "u64" | "usize" | "isize") ->
+                       advance st;
+                       I64_key
+                   | _ ->
+                       err st
+                         (Printf.sprintf
+                            "%s tuple key components must be \
+                             str or i32 or i64 or a nested tuple \
+                             in the sla subset"
+                            name)
+                 in
+                 Some (comp ())
              | Sla_lexer.Ident kname when List.mem kname st.tparams ->
                  (* shardAW (L5b whole json): generic key
                     [HashMap<K, V>] in a template (the rt_*
@@ -996,7 +1041,7 @@ and parse_ty_primary ?(sugar_ok = true) st =
              | _ ->
                  err st
                    (Printf.sprintf
-                      "%s keys must be str, i32 or i64 in sla \
+                      "%s keys must be str or i32 or i64 or a tuple of those in sla \
                        unit 10 (write %s<string%s>, %s<i32%s> or \
                        %s<i64%s>)"
                       name name
@@ -1749,7 +1794,37 @@ and parse_ty_primary ?(sugar_ok = true) st =
           else Hash
         in
         let key_var = ref None in
-        let key_of = function
+        let rec key_of = function
+          | Generic_ty ("__SlaTuple", [ a; b ]) -> (
+              (* shardBH: tuple/pair key, hash only (see the
+                 bare-spelling branch). *)
+              if coll_kind = Btree then
+                err st
+                  (Printf.sprintf
+                     "%s with tuple keys is not in the sla \
+                      subset (B-tree pair keys are not \
+                      modelled)"
+                     name);
+              match (key_of a, key_of b) with
+              | Some ka, Some kb -> Some (Pair_key (ka, kb))
+              | _ ->
+                  err st
+                    (Printf.sprintf
+                       "%s tuple key components must be str, \
+                        i32, i64 or a nested tuple in the sla \
+                        subset (generic tuple key components \
+                        are not modelled)"
+                       name))
+          | Struct_ty sname
+            when coll_key_of_pair_struct_name sname <> None -> (
+              if coll_kind = Btree then
+                err st
+                  (Printf.sprintf
+                     "%s with tuple keys is not in the sla \
+                      subset (B-tree pair keys are not \
+                      modelled)"
+                     name);
+              coll_key_of_pair_struct_name sname)
           | Prim Sa_types.Ptr -> Some Str_key
           | Prim Sa_types.I32 ->
               if coll_kind = Btree then
@@ -1778,7 +1853,7 @@ and parse_ty_primary ?(sugar_ok = true) st =
           | _ ->
               err st
                 (Printf.sprintf
-                   "%s keys must be str, i32 or i64 in sla unit 10"
+                   "%s keys must be str or i32 or i64 or a tuple of those in sla unit 10"
                    name)
         in
         match (is_map, args) with
@@ -3872,18 +3947,39 @@ and parse_primary st =
            advance st;
            let member = expect_ident st "an Option constructor name" in
            (match member with
-            | "Some" ->
-                expect_sym st Sla_lexer.L_paren "'(' after Option::Some";
-                let args = parse_args st in
-                expect_sym st Sla_lexer.R_paren "')'";
-                (match args with
-                 | [ v ] -> { edesc = Some_ctor v; espan = sp }
-                 | _ ->
-                     err st
-                       (Printf.sprintf
-                          "Option::Some takes exactly one argument, \
-                           got %d"
-                          (List.length args)))
+            | "Some" -> (
+                match kind st with
+                | Sla_lexer.Symbol Sla_lexer.L_paren ->
+                    advance st;
+                    let args = parse_args st in
+                    expect_sym st Sla_lexer.R_paren "')'";
+                    (match args with
+                     | [ v ] -> { edesc = Some_ctor v; espan = sp }
+                     | _ ->
+                         err st
+                           (Printf.sprintf
+                              "Option::Some takes exactly one \
+                               argument, got %d"
+                              (List.length args)))
+                | _ ->
+                    (* shardBE: [Option::Some] as a function
+                       value ([.and_then(Option::Some)]), the
+                       qualified spelling of the bare [Some]
+                       eta below. *)
+                    let param =
+                      Printf.sprintf "__sla_ctor%d"
+                        sp.Sla_error.start
+                    in
+                    { edesc =
+                        Closure
+                          ( [ { cpname = param; cpty = None } ],
+                            None,
+                            { edesc =
+                                Some_ctor
+                                  { edesc = Ident param;
+                                    espan = sp };
+                              espan = sp } );
+                      espan = sp })
             | "None" ->
                 (match kind st with
                  | Sla_lexer.Symbol Sla_lexer.L_paren ->
@@ -3905,23 +4001,43 @@ and parse_primary st =
            advance st;
            let member = expect_ident st "a Result constructor name" in
            (match member with
-            | "Ok" | "Err" ->
-                expect_sym st Sla_lexer.L_paren
-                  (Printf.sprintf "'(' after Result::%s" member);
-                let args = parse_args st in
-                expect_sym st Sla_lexer.R_paren "')'";
-                (match args with
-                 | [ v ] ->
-                     { edesc =
-                         (if member = "Ok" then Ok_ctor v
-                          else Err_ctor v);
-                       espan = sp }
-                 | _ ->
-                     err st
-                       (Printf.sprintf
-                          "Result::%s takes exactly one argument, \
-                           got %d"
-                          member (List.length args)))
+            | "Ok" | "Err" -> (
+                match kind st with
+                | Sla_lexer.Symbol Sla_lexer.L_paren ->
+                    advance st;
+                    let args = parse_args st in
+                    expect_sym st Sla_lexer.R_paren "')'";
+                    (match args with
+                     | [ v ] ->
+                         { edesc =
+                             (if member = "Ok" then Ok_ctor v
+                              else Err_ctor v);
+                           espan = sp }
+                     | _ ->
+                         err st
+                           (Printf.sprintf
+                              "Result::%s takes exactly one \
+                               argument, got %d"
+                              member (List.length args)))
+                | _ ->
+                    (* shardBE: [Result::Ok]/[Result::Err] as
+                       a function value, the qualified
+                       spelling of the bare [Ok]/[Err] eta
+                       below. *)
+                    let param =
+                      Printf.sprintf "__sla_ctor%d"
+                        sp.Sla_error.start
+                    in
+                    let arg = { edesc = Ident param; espan = sp } in
+                    { edesc =
+                        Closure
+                          ( [ { cpname = param; cpty = None } ],
+                            None,
+                            { edesc =
+                                (if member = "Ok" then Ok_ctor arg
+                                 else Err_ctor arg);
+                              espan = sp } );
+                      espan = sp })
             | _ ->
                 err st
                   (Printf.sprintf

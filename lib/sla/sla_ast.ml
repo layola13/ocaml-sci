@@ -30,7 +30,26 @@ type coll_kind = Hash | Btree
    registry [HashMap<i64, Arc<HostEntry>>]); its map value
    type rides in [Map_ty]'s third component like every
    non-legacy-scalar value (see below). *)
-type coll_key = Str_key | I32_key | I64_key | Str_key_i64 | I32_key_i64
+type coll_key =
+  | Str_key
+  | I32_key
+  | I64_key
+  | Str_key_i64
+  | I32_key_i64
+  | Pair_key of coll_key * coll_key
+      (* shardBH: a tuple/pair key ([HashMap<(String, String), V>],
+         [HashMap<(i64, i64), V>], [HashSet<(String, String)>] in
+         ococrt).  Components are base keys ([Str_key]/[I32_key]/
+         [I64_key]) or nested pairs; the [_i64] legacy-value
+         variants never appear inside a pair (a pair-key map with
+         an [i64] value carries the explicit value type).  The
+         entry stores the components inline at the generated
+         pair struct's field offsets (string component = owned
+         ptr+len copy, like a plain string key), so lookup is a
+         componentwise equality scan.  Hash collections only:
+         B-tree pair keys reject loudly at parse/resolution, the
+         same gate as B-tree integer keys (no B-tree pair key in
+         the ococrt census). *)
 
 let coll_key_base = function
   | Str_key_i64 -> Str_key
@@ -39,7 +58,17 @@ let coll_key_base = function
 
 let coll_val_is_i64 = function
   | Str_key_i64 | I32_key_i64 -> true
-  | Str_key | I32_key | I64_key -> false
+  | Str_key | I32_key | I64_key | Pair_key _ -> false
+
+(* The flattened base components of a key, in entry order:
+   a plain key is its own single component, a pair key
+   flattens recursively. *)
+let rec coll_key_components = function
+  | Pair_key (a, b) -> coll_key_components a @ coll_key_components b
+  | k -> [ coll_key_base k ]
+
+let coll_key_has_str k =
+  List.exists (fun c -> c = Str_key) (coll_key_components k)
 
 (* shardAW (L5b whole json): a generic collection key
    ([HashMap<K, V>] in the rt_hashtbl_* prelude) has no
@@ -251,6 +280,68 @@ type ty =
          a declared generic struct, or the builtin
          [Option<T>]; monomorphization resolves it to a
          concrete struct/enum type before lowering *)
+
+(* shardBH: the value type a collection key carries.  A pair
+   key's type is the generated pair struct, under the same
+   name mono/async give a written tuple type
+   ([__SlaPair2_<a>_<b>] over [ty_mangle] of the component
+   types, string = [ptr]), so a key read back through
+   [keys()]/iteration/derive is an ordinary tuple value. *)
+let rec coll_key_mangle = function
+  | Str_key | Str_key_i64 -> "ptr"
+  | I32_key | I32_key_i64 -> "i32"
+  | I64_key -> "i64"
+  | Pair_key (a, b) ->
+      "__SlaPair2_" ^ coll_key_mangle a ^ "_" ^ coll_key_mangle b
+
+let coll_key_ty = function
+  | Str_key | Str_key_i64 -> Prim Sa_types.Ptr
+  | I32_key | I32_key_i64 -> Prim Sa_types.I32
+  | I64_key -> Prim Sa_types.I64
+  | Pair_key _ as k -> Struct_ty (coll_key_mangle k)
+
+(* shardBH: read a pair key back out of a generated pair
+   struct name ([__SlaPair2_ptr_i64], nested pairs recurse).
+   Component mangles are [ptr]/[i32]/[i64] (no underscore),
+   so the parse is deterministic.  [None] for any other
+   struct name or a pair over non-key component types. *)
+let coll_key_of_pair_struct_name (name : string) : coll_key option =
+  let n = String.length name in
+  let prefix = "__SlaPair2_" in
+  let plen = String.length prefix in
+  let rec parse_comp pos =
+    if pos + plen <= n && String.sub name pos plen = prefix then
+      parse_pair (pos + plen)
+    else begin
+      let start = pos in
+      let pos = ref pos in
+      while
+        !pos < n
+        && (let c = name.[!pos] in
+            (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+      do
+        incr pos
+      done;
+      let tok = String.sub name start (!pos - start) in
+      match tok with
+      | "ptr" -> Some (Str_key, !pos)
+      | "i32" -> Some (I32_key, !pos)
+      | "i64" | "u64" -> Some (I64_key, !pos)
+      | _ -> None
+    end
+  and parse_pair pos =
+    match parse_comp pos with
+    | Some (a, pos) when pos < n && name.[pos] = '_' -> (
+        match parse_comp (pos + 1) with
+        | Some (b, pos) -> Some (Pair_key (a, b), pos)
+        | None -> None)
+    | _ -> None
+  in
+  if n > plen && String.sub name 0 plen = prefix then
+    match parse_pair plen with
+    | Some (k, pos) when pos = n -> Some k
+    | _ -> None
+  else None
 
 type binop =
   | Add | Sub | Mul | Div | Rem
@@ -1118,6 +1209,7 @@ let rec ty_mangle = function
          | Some I64_key -> "i64k"
          | Some Str_key_i64 -> "str_i64"
          | Some I32_key_i64 -> "i32_i64"
+         | Some (Pair_key _ as k) -> "pair_" ^ coll_key_mangle k
          | None -> "infer")
       ^ (match !valty with
          | Some v -> "_v_" ^ ty_mangle v
@@ -1129,6 +1221,7 @@ let rec ty_mangle = function
          | Some Str_key | Some Str_key_i64 -> "str"
          | Some I32_key | Some I32_key_i64 -> "i32"
          | Some I64_key -> "i64k"
+         | Some (Pair_key _ as k) -> "pair_" ^ coll_key_mangle k
          | None -> "infer")
   | Closure_ty (ps, r) ->
       (* shardY: the signature is part of the identity --
@@ -1153,6 +1246,16 @@ let rec ty_mangle = function
    monomorphization decodes, instantiates, and rewrites to
    the mangled name.  [None] for types with no encoding
    (map/set/iter/ref/closure type arguments). *)
+(* shardBH: reversible key code for [ty_encode]: the legacy
+   single letters, [p] plus two component codes for a pair. *)
+let rec coll_key_encode = function
+  | Str_key -> "s"
+  | I32_key -> "i"
+  | I64_key -> "j"
+  | Str_key_i64 -> "S"
+  | I32_key_i64 -> "I"
+  | Pair_key (a, b) -> "p" ^ coll_key_encode a ^ coll_key_encode b
+
 let rec ty_encode = function
   | Prim t -> Some (Printf.sprintf "p%d" (Sa_types.prim_type_tag t))
   | Raw_ptr -> Some "r"
@@ -1204,14 +1307,7 @@ let rec ty_encode = function
   | Map_ty (kind, key, valty) -> (
       match !key with
       | Some k ->
-          let kc =
-            match k with
-            | Str_key -> "s"
-            | I32_key -> "i"
-            | I64_key -> "j"
-            | Str_key_i64 -> "S"
-            | I32_key_i64 -> "I"
-          in
+          let kc = coll_key_encode k in
           (match !valty with
            | None ->
                Some
@@ -1233,12 +1329,7 @@ let rec ty_encode = function
           Some
             (Printf.sprintf "n<%s,%s>"
                (match kind with Hash -> "h" | Btree -> "b")
-               (match k with
-                  | Str_key -> "s"
-                  | I32_key -> "i"
-                  | I64_key -> "j"
-                  | Str_key_i64 -> "S"
-                  | I32_key_i64 -> "I"))
+               (coll_key_encode k))
       | None -> None)
   | Iter_ty _ | Ref_ty _ | Mut_ref_ty _ | Closure_ty _ | Future_ty _ | Task_ty _ -> None
 
@@ -1332,8 +1423,26 @@ let ty_decode (s : string) : ty option =
           incr pos;
           if not (expect ',') then None
           else
-            let tc = peek () in
-            incr pos;
+            (* shardBH: recursive key code ([p] + two
+               component codes for a pair key). *)
+            let rec key_code () =
+              match peek () with
+              | Some 's' -> incr pos; Some Str_key
+              | Some 'i' -> incr pos; Some I32_key
+              | Some 'j' -> incr pos; Some I64_key
+              | Some 'S' -> incr pos; Some Str_key_i64
+              | Some 'I' -> incr pos; Some I32_key_i64
+              | Some 'p' -> (
+                  incr pos;
+                  match key_code () with
+                  | Some a -> (
+                      match key_code () with
+                      | Some b -> Some (Pair_key (a, b))
+                      | None -> None)
+                  | None -> None)
+              | _ -> None
+            in
+            let key = key_code () in
             (* shardF: [m<h,s,VALENC>] carries an explicit
                aggregate value type; [m<h,s>] is legacy. *)
             let valty =
@@ -1350,15 +1459,6 @@ let ty_decode (s : string) : ty option =
                 match kc with
                 | Some 'h' -> Some Hash
                 | Some 'b' -> Some Btree
-                | _ -> None
-              in
-              let key =
-                match tc with
-                | Some 's' -> Some Str_key
-                | Some 'i' -> Some I32_key
-                | Some 'j' -> Some I64_key
-                | Some 'S' -> Some Str_key_i64
-                | Some 'I' -> Some I32_key_i64
                 | _ -> None
               in
               (match (kind, key, valty) with
