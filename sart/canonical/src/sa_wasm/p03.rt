@@ -535,7 +535,9 @@ use std::collections::HashMap;
                 || n == "hash_new" || n == "hash_update"
                 || n == "hash_digest" || n == "buf_length"
                 || n == "sa_std_compress_supported"
-                || n == "signal";
+                || n == "signal"
+                || n == "dlopen" || n == "dlsym"
+                || n == "dlclose";
             if has_face {
                 if !fd { g.push(','); }
                 fd = false;

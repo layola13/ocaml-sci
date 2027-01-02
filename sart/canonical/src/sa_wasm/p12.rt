@@ -69,6 +69,27 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
   // delivered and the handler is never invoked;
   // registration shape only, disclosed.
   const sigHandlers = new Map();
+  // family-dlopen: per-instance synthetic handle table.
+  // No library is loaded and symbols are not callable;
+  // handles are high synthetic ids that never alias
+  // guest memory. cap_fs gate applies.
+  const dlHandles = new Map();
+  let dlNextHandle = 0xd1000000;
+  let dlNextSymbol = 0xd2000000;
+  const dlReadCStr = (ptr, what) => {
+    const m = memView();
+    let end = Number(ptr);
+    if (!Number.isInteger(end) || end < 0 || end > m.length)
+      throw new Error("sa-wasm: " + what
+        + " out of bounds ptr=" + ptr);
+    const start = end;
+    while (end < m.length && m[end] !== 0) end++;
+    if (end >= m.length)
+      throw new Error("sa-wasm: " + what
+        + " no NUL before memory end");
+    return new TextDecoder("utf-8").decode(
+      m.subarray(start, end));
+  };
   const libcDefaults = options.defaultHost === false ? {} : {
     memcpy: (dst, src, n) => {
       const [d, len] = range(dst, n, "memcpy dst");
@@ -614,6 +635,37 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
         return -1;
       sigHandlers.set(n, handler);
       return n;
+    },
+    // family-dlopen: synthetic handles only. dlopen
+    // reads the path C string (bounds loud) and ignores
+    // flags; no library is loaded. dlsym on a bad or
+    // closed handle throws loudly (disclosed deviation
+    // from interp unconditional fresh pointer) and
+    // returns a fresh synthetic symbol id that is not
+    // callable. dlclose removes the handle and returns
+    // 0; unknown or double close throws loudly
+    // (disclosed deviation from interp unconditional 0).
+    // cap_fs gate applies.
+    dlopen: (path, flags) => {
+      const name = dlReadCStr(path, "dlopen path");
+      const h = dlNextHandle++;
+      dlHandles.set(h, name);
+      return BigInt(h);
+    },
+    dlsym: (handle, symbol) => {
+      const h = Number(handle);
+      if (!dlHandles.has(h))
+        throw new Error("sa-wasm: dlsym bad handle: "
+          + handle);
+      dlReadCStr(symbol, "dlsym symbol");
+      return BigInt(dlNextSymbol++);
+    },
+    dlclose: (handle) => {
+      const h = Number(handle);
+      if (!dlHandles.delete(h))
+        throw new Error("sa-wasm: dlclose bad/unknown"
+          + " or closed handle: " + handle);
+      return 0;
     },
   };
   const wgTable = new Map();
