@@ -12030,9 +12030,32 @@ pub fn ej_pair_helper_enabled() -> bool {
     }
 }
 
-pub fn ej_ph_shape_name(word: &str) -> bool {
+pub fn ej_ph_shape_name(word: &str, wide: bool) -> bool {
     let b = word.as_bytes();
-    word.len() >= 2 && (b[0] == 95 || b[0] == 36 || b[0] == 113)
+    word.len() >= 2
+        && (wide || b[0] == 95 || b[0] == 36 || b[0] == 113)
+}
+
+// port45: second pair-helper pass with wide shape
+// names (any len>=2 defined, never-bound name;
+// port44 limited callees to [_$q].. and missed
+// f$/h1/h2/q2 pairs). Same statement-position,
+// defined+unshadowed and short-arg proofs as
+// port44; selection count>=100, cap 40 shapes.
+// Arrow-param frame cap raised 64->512 in wide
+// mode (dispatch arrows carry 300+ params;
+// overflow abort made the wide pass a no-op,
+// found on first build). sim on connect44
+// (40 shapes): raw -71,087
+// gzip9 -7,787 brotli11 -2,307 three-negative,
+// stdout byte-identical, runtime median not
+// regressing. SA_JS_PAIR_HELPER_WIDE=0 restores
+// port44 verbatim.
+pub fn ej_pair_helper_wide_enabled() -> bool {
+    match std::env::var("SA_JS_PAIR_HELPER_WIDE") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
 }
 
 pub fn ej_ph_push_unique(names: &mut Vec<String>, name: &str) {
@@ -12069,13 +12092,14 @@ pub fn ej_ph_parse_call(
     b: &[u8],
     i: usize,
     vars: &mut Vec<String>,
+    wide: bool,
 ) -> (usize, usize, String, usize, usize) {
     let n = b.len();
     let mut j = i;
     while j < n && ej_is_ident_char(b[j]) {
         j += 1;
     }
-    if j == i || !ej_ph_shape_name(&text[i..j]) {
+    if j == i || !ej_ph_shape_name(&text[i..j], wide) {
         return (0, 0, String::new(), 0, 0);
     }
     let name_hi = j;
@@ -12177,9 +12201,10 @@ pub fn ej_ph_parse(
     text: &str,
     b: &[u8],
     i: usize,
+    wide: bool,
 ) -> (String, String, String, Vec<String>, usize, usize) {
     let mut vars: Vec<String> = Vec::new();
-    let p1 = ej_ph_parse_call(text, b, i, &mut vars);
+    let p1 = ej_ph_parse_call(text, b, i, &mut vars, wide);
     if p1.4 == 0 {
         return (String::new(), String::new(), String::new(),
             vars, 0, 0);
@@ -12192,7 +12217,7 @@ pub fn ej_ph_parse(
         return (String::new(), String::new(), String::new(),
             vars, 0, 0);
     }
-    let p2 = ej_ph_parse_call(text, b, j, &mut vars);
+    let p2 = ej_ph_parse_call(text, b, j, &mut vars, wide);
     if p2.4 == 0 {
         return (String::new(), String::new(), String::new(),
             vars, 0, 0);
@@ -12216,6 +12241,7 @@ pub fn ej_ph_declarators(
     b: &[u8],
     start: usize,
     shadowed: &mut Vec<String>,
+    wide: bool,
 ) {
     let n = b.len();
     let mut i = start;
@@ -12232,7 +12258,7 @@ pub fn ej_ph_declarators(
                 i += 1;
             }
             let word = &text[s0..i];
-            if ej_ph_shape_name(word) {
+            if ej_ph_shape_name(word, wide) {
                 ej_ph_push_unique(shadowed, word);
             }
         } else if b[i] == 123 || b[i] == 91 {
@@ -12260,7 +12286,7 @@ pub fn ej_ph_declarators(
                         i += 1;
                     }
                     let word = &text[s0..i];
-                    if ej_ph_shape_name(word) {
+                    if ej_ph_shape_name(word, wide) {
                         ej_ph_push_unique(shadowed, word);
                     }
                     continue;
@@ -12360,7 +12386,7 @@ pub fn ej_ph_declarators(
 // Scan 1: 2-char idents present, function-defined
 // shape names, bound (shadowed) shape names.
 // Returns (all2, defined, shadowed, abort).
-pub fn ej_ph_scan1(text: &str)
+pub fn ej_ph_scan1(text: &str, wide: bool)
     -> (Vec<String>, Vec<String>, Vec<String>, bool) {
     let b = text.as_bytes();
     let n = b.len();
@@ -12446,9 +12472,9 @@ pub fn ej_ph_scan1(text: &str)
             if word.len() == 2 {
                 ej_ph_push_unique(&mut all2, word);
             }
-            if ej_ph_shape_name(word) && !frames.is_empty() {
+            if ej_ph_shape_name(word, wide) && !frames.is_empty() {
                 let fi = frames.len() - 1;
-                if frames[fi].0.len() < 64 {
+                if frames[fi].0.len() < if wide { 512 } else { 64 } {
                     let w = word.to_string();
                     frames[fi].0.push(w);
                 } else {
@@ -12472,7 +12498,7 @@ pub fn ej_ph_scan1(text: &str)
                         j += 1;
                     }
                     let dname = &text[d0..j];
-                    if ej_ph_shape_name(dname) {
+                    if ej_ph_shape_name(dname, wide) {
                         ej_ph_push_unique(&mut defined, dname);
                     }
                     while j < n && b[j] == 32 {
@@ -12501,7 +12527,7 @@ pub fn ej_ph_scan1(text: &str)
                                 p += 1;
                             }
                             let pname = &text[q0..p];
-                            if ej_ph_shape_name(pname) {
+                            if ej_ph_shape_name(pname, wide) {
                                 ej_ph_push_unique(
                                     &mut shadowed, pname);
                             }
@@ -12513,7 +12539,7 @@ pub fn ej_ph_scan1(text: &str)
             } else if word == "let" || word == "var"
                 || word == "const"
             {
-                ej_ph_declarators(text, b, i, &mut shadowed);
+                ej_ph_declarators(text, b, i, &mut shadowed, wide);
             } else if word == "catch" {
                 let mut j = i;
                 while j < n && b[j] == 32 {
@@ -12530,7 +12556,7 @@ pub fn ej_ph_scan1(text: &str)
                             j += 1;
                         }
                         let dname = &text[d0..j];
-                        if ej_ph_shape_name(dname) {
+                        if ej_ph_shape_name(dname, wide) {
                             ej_ph_push_unique(&mut shadowed, dname);
                         }
                     }
@@ -12546,13 +12572,13 @@ pub fn ej_ph_scan1(text: &str)
                         j += 1;
                     }
                     let dname = &text[d0..j];
-                    if ej_ph_shape_name(dname) {
+                    if ej_ph_shape_name(dname, wide) {
                         ej_ph_push_unique(&mut shadowed, dname);
                     }
                 }
             }
             // Single-ident arrow param: word =>
-            if ej_ph_shape_name(word) {
+            if ej_ph_shape_name(word, wide) {
                 let mut j = i;
                 while j < n && b[j] == 32 {
                     j += 1;
@@ -12589,6 +12615,7 @@ pub fn ej_ph_walk(
     shadowed: &Vec<String>,
     selected: &Vec<(String, String)>,
     rewrite: bool,
+    wide: bool,
 ) -> (String, Vec<String>) {
     let b = text.as_bytes();
     let n = b.len();
@@ -12657,7 +12684,7 @@ pub fn ej_ph_walk(
                 fi += 1;
             }
             if stmt_pos && !in_for {
-                let parsed = ej_ph_parse(text, b, i);
+                let parsed = ej_ph_parse(text, b, i, wide);
                 if parsed.4 > 0
                     && ej_ph_contains_sorted(defined, &parsed.0)
                     && ej_ph_contains_sorted(defined, &parsed.1)
@@ -12806,6 +12833,19 @@ pub fn ej_ph_walk(
 }
 
 pub fn ej_pair_helper(text: &str) -> String {
+    ej_ph_run(text, false, 12, 400)
+}
+
+pub fn ej_pair_helper_wide(text: &str) -> String {
+    ej_ph_run(text, true, 40, 100)
+}
+
+pub fn ej_ph_run(
+    text: &str,
+    wide: bool,
+    cap: usize,
+    min_count: i64,
+) -> String {
     let b = text.as_bytes();
     let n = b.len();
     let mut i: usize = 0;
@@ -12815,7 +12855,7 @@ pub fn ej_pair_helper(text: &str) -> String {
         }
         i += 1;
     }
-    let scan = ej_ph_scan1(text);
+    let scan = ej_ph_scan1(text, wide);
     if scan.3 {
         return text.to_string();
     }
@@ -12827,7 +12867,8 @@ pub fn ej_pair_helper(text: &str) -> String {
     shadowed.sort_by(|x, y| x.cmp(y));
     let empty_sel: Vec<(String, String)> = Vec::new();
     let counted = ej_ph_walk(
-        text, &defined, &shadowed, &empty_sel, false);
+        text, &defined, &shadowed, &empty_sel, false,
+        wide);
     let mut keys = counted.1.clone();
     if keys.is_empty() {
         return text.to_string();
@@ -12855,8 +12896,8 @@ pub fn ej_pair_helper(text: &str) -> String {
     // names absent from the text.
     let mut selected: Vec<(String, String)> = Vec::new();
     let mut ci: usize = 0;
-    while ci < counts.len() && selected.len() < 12 {
-        if counts[ci].0 < 400 {
+    while ci < counts.len() && selected.len() < cap {
+        if counts[ci].0 < min_count {
             break;
         }
         let mut name = String::new();
@@ -12902,7 +12943,8 @@ pub fn ej_pair_helper(text: &str) -> String {
         return text.to_string();
     }
     let rewritten = ej_ph_walk(
-        text, &defined, &shadowed, &selected, true);
+        text, &defined, &shadowed, &selected, true,
+        wide);
     let mut out = rewritten.0.clone();
     // Append helper definitions.
     out.push_str("\n");

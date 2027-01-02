@@ -4577,9 +4577,15 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
         thrown
     };
     // port44: adjacent call-pair helper (sa_ej_b).
-    if ej_pair_helper_enabled() {
-        Ok(ej_pair_helper(&stripped))
+    let paired = if ej_pair_helper_enabled() {
+        ej_pair_helper(&stripped)
     } else {
-        Ok(stripped)
+        stripped
+    };
+    // port45: wide-name pair helper (see sa_ej_b).
+    if ej_pair_helper_wide_enabled() {
+        Ok(ej_pair_helper_wide(&paired))
+    } else {
+        Ok(paired)
     }
 }
