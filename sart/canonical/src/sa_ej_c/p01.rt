@@ -4348,10 +4348,16 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
         out.push_str(&format!(
             "export const main = {};\n", main_wrap));
     }
-    if ej_reg_rename() || ej_d_rename() || ej_nond_rename() {
-        Ok(ej_rename_regs(&out, ej_reg_rename(), ej_d_rename(),
-            ej_nond_rename()))
+    let renamed = if ej_reg_rename() || ej_d_rename()
+        || ej_nond_rename() {
+        ej_rename_regs(&out, ej_reg_rename(), ej_d_rename(),
+            ej_nond_rename())
     } else {
-        Ok(out)
+        out
+    };
+    if ej_ws_compact_enabled() {
+        Ok(ej_ws_compact(&renamed))
+    } else {
+        Ok(renamed)
     }
 }

@@ -844,3 +844,113 @@ pub fn ej_rename_regs(text: &str, reg: bool, d: bool, nond: bool) -> String {
     out.push_str(&text[pos..]);
     out
 }
+
+// port13 codegen-density: whitespace is 1.53MB of the
+// 8.68MB connect artifact (17.6%). Collapse every
+// whitespace run outside strings/comments/regex to
+// nothing, keeping one space only where removal would
+// merge tokens (word-word, + +, - -, / /, digit-dot).
+// Backtick aborts verbatim (template literal).
+// SA_JS_WS_COMPACT=0 restores prior emission verbatim.
+pub fn ej_ws_compact_enabled() -> bool {
+    match std::env::var("SA_JS_WS_COMPACT") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
+pub fn ej_ws_compact(text: &str) -> String {
+    let b = text.as_bytes();
+    let n = b.len();
+    let mut i: usize = 0;
+    while i < n {
+        if b[i] == 96 {
+            return text.to_string();
+        }
+        i += 1;
+    }
+    let mut out = String::new();
+    i = 0;
+    let mut prev: u8 = 0;
+    let mut last: i64 = 0;
+    let mut last_op: u8 = 0;
+    let mut prev_word = String::new();
+    while i < n {
+        let c = b[i];
+        if c == 47 && i + 1 < n && b[i + 1] == 47 {
+            while i < n && b[i] != 10 {
+                i += 1;
+            }
+            continue;
+        }
+        if c == 47 && i + 1 < n && b[i + 1] == 42 {
+            i += 2;
+            while i + 1 < n && !(b[i] == 42 && b[i + 1] == 47) {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        if c == 34 || c == 39 {
+            let j = ej_skip_string(b, i);
+            out.push_str(&text[i..j]);
+            prev = 34;
+            last = 1;
+            prev_word = String::new();
+            i = j;
+            continue;
+        }
+        if c == 47 && ej_regex_allowed(last, last_op, &prev_word) {
+            let j = ej_skip_regex(b, i);
+            out.push_str(&text[i..j]);
+            prev = 47;
+            last = 1;
+            prev_word = String::new();
+            i = j;
+            continue;
+        }
+        if c == 32 || c == 9 || c == 13 || c == 10 {
+            let mut j = i;
+            while j < n && (b[j] == 32 || b[j] == 9
+                || b[j] == 13 || b[j] == 10) {
+                j += 1;
+            }
+            if prev != 0 && j < n {
+                let nxt = b[j];
+                let keep = (ej_is_ident_char(prev)
+                    && ej_is_ident_char(nxt))
+                    || (prev == 43 && nxt == 43)
+                    || (prev == 45 && nxt == 45)
+                    || (prev == 47 && (nxt == 47 || nxt == 42))
+                    || (prev >= 48 && prev <= 57 && nxt == 46);
+                if keep {
+                    out.push(' ');
+                }
+            }
+            i = j;
+            continue;
+        }
+        if ej_is_ident_start(c) {
+            let s0 = i;
+            while i < n && ej_is_ident_char(b[i]) {
+                i += 1;
+            }
+            out.push_str(&text[s0..i]);
+            prev = b[i - 1];
+            prev_word = text[s0..i].to_string();
+            last = 1;
+            continue;
+        }
+        out.push(c as char);
+        prev = c;
+        if c >= 48 && c <= 57 {
+            last = 1;
+        } else {
+            last = 2;
+            last_op = c;
+        }
+        prev_word = String::new();
+        i += 1;
+    }
+    out
+}
