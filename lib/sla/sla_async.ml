@@ -1423,6 +1423,22 @@ let rec map_value_ty_of_ty = function
       | None -> None)
   | _ -> None
 
+(* shardBZ: a borrow of a Mutex guard is a borrow of the
+   payload place (Rust [Deref]/[DerefMut] coercion:
+   [read_line(&mut stdin_reader.lock())] against
+   [&mut Reader], sq 14205).  The guard struct itself is
+   an internal modelling shape -- no source type names it
+   -- so [&guard] / [&mut guard] / [&*guard] all read as
+   [&payload] / [&mut payload], exactly like the
+   [guard.field] / [guard.method()] / [*guard] places
+   above.  [None] when [ty] is not a registered guard. *)
+let guard_payload_ty_of_ty = function
+  | Struct_ty name
+    when String.length name > 10
+         && String.sub name 0 10 = "__BtGuard_" ->
+      List.assoc_opt name !mutex_elem_registry
+  | _ -> None
+
 (* Light type inference for cross-use hint values and
    tuple field classification. [None] is "not inferable
    here" (the [VOther i64] placeholder convention); it
@@ -1599,9 +1615,24 @@ let rec infer_ty ctx env (e : expr) : ty option =
          slice value itself (the parser desugar already
          yields the borrow pair), not a borrow of a slice. *)
       infer_ty ctx env a
-  | Ref a -> Option.map (fun t -> Ref_ty t) (infer_ty ctx env a)
+  | Ref a ->
+      (* shardBZ: [&guard] infers [&payload] (see
+         [guard_payload_ty_of_ty]). *)
+      Option.map
+        (fun t ->
+           Ref_ty
+             (match guard_payload_ty_of_ty t with
+              | Some elem -> elem
+              | None -> t))
+        (infer_ty ctx env a)
   | Ref_mut a ->
-      Option.map (fun t -> Mut_ref_ty t) (infer_ty ctx env a)
+      Option.map
+        (fun t ->
+           Mut_ref_ty
+             (match guard_payload_ty_of_ty t with
+              | Some elem -> elem
+              | None -> t))
+        (infer_ty ctx env a)
   | Borrow a -> infer_ty ctx env a
   | Deref a -> (
       match infer_ty ctx env a with
@@ -5568,13 +5599,45 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
                           ("data", expr ~span (Field (inner', "data"))) ],
                         None )),
                  VDyn t )
+           | VGuard elem ->
+               (* shardBZ: [&*guard] is [&payload-place],
+                  the same place [*guard] reads (sq 14205
+                  family; [&mut *guard] already rode the
+                  [Deref] arm below). *)
+               ( pre,
+                 expr ~span
+                   (Ref (mutex_payload_place span elem inner')),
+                 vty_of_ty elem )
            | _ -> (pre, expr ~span (Ref (expr ~span (Deref inner'))), iv))
-      | _ ->
+      | _ -> (
           let (pre, a', av) = rw a in
-          (pre, expr ~span (Ref a'), av))
-  | Ref_mut a ->
+          match av with
+          | VGuard elem ->
+              (* shardBZ: [&guard] is [&payload-place]
+                 (Deref coercion, sq 14205): the guard
+                 temporary bound in [pre] stays alive for
+                 the enclosing statement exactly as the
+                 [guard.field] place keeps it. *)
+              ( pre,
+                expr ~span
+                  (Ref (mutex_payload_place span elem a')),
+                vty_of_ty elem )
+          | _ -> (pre, expr ~span (Ref a'), av)))
+  | Ref_mut a -> (
       let (pre, a', av) = rw a in
-      (pre, expr ~span (Ref_mut a'), av)
+      match av with
+      | VGuard elem ->
+          (* shardBZ: [&mut guard] is [&mut payload-place]
+             (DerefMut coercion; sq 14205
+             [read_line(&mut stdin_reader.lock())] against
+             [&mut Reader]).  A bound guard
+             ([let mut g = m.lock(); f(&mut g)]) and a
+             temporary guard ride the same place. *)
+          ( pre,
+            expr ~span
+              (Ref_mut (mutex_payload_place span elem a')),
+            vty_of_ty elem )
+      | _ -> (pre, expr ~span (Ref_mut a'), av))
   | Borrow a ->
       let (pre, a', av) = rw a in
       (pre, expr ~span (Borrow a'), av)
