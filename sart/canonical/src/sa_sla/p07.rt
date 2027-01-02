@@ -22,7 +22,7 @@ use std::collections::HashMap;
         let mut lo = Lower {
             nodes: p.nodes.clone(), sigs: Vec::new(),
             sig_idx: HashMap::new(), structs: Vec::new(),
-            struct_idx: HashMap::new(), consts: HashMap::new(),
+            struct_idx: HashMap::new(), consts: HashMap::new(), statics: HashMap::new(), need_global: false,
             out: String::new(), strs: Vec::new(),
             err: String::new(), eline: 1, ecol: 1, tmp: 0,
             label: 0, slots: Vec::new(),
@@ -102,6 +102,9 @@ use std::collections::HashMap;
                 }
                 K_CONST => {
                     lo.consts.insert(node.s.clone(), nd);
+                }
+                K_STATIC => {
+                    lo.statics.insert(node.s.clone(), nd);
                 }
                 K_FN | K_EXTERN => {
                     let nparams = if node.kind == K_EXTERN {
@@ -329,6 +332,11 @@ use std::collections::HashMap;
         }
         if lo.need_exit {
             head.push_str("@extern sa_sys_exit(code: i64) -> void\n");
+        }
+        if lo.need_global {
+            head.push_str("@extern sa_global_u64_get(&name: ptr, len: u64, &out: ptr) -> i64\n");
+            head.push_str("@extern sa_global_u64_set(&name: ptr, len: u64, value: u64) -> i64\n");
+            head.push_str("@extern sa_global_u64_add(&name: ptr, len: u64, delta: u64, &out: ptr) -> i64\n");
         }
         let mut ei: usize = 0;
         while ei < lo.sigs.len() {

@@ -166,6 +166,17 @@ use std::collections::HashMap;
                 }
                 if self.at("impl") { let id = self.parse_impl(); self.items.push(id); continue; }
                 if self.at("trait") { let id = self.parse_trait(); self.items.push(id); continue; }
+                if self.at("static") {
+                    self.bump(); let _ = self.eat("mut");
+                    let name = self.ident("a static name");
+                    let mut ty = TY_UNKNOWN;
+                    if self.eat(":") { let (a, _sn, _el, _ln) = self.parse_type(); ty = a; }
+                    self.expect("="); let v = self.parse_expr();
+                    self.expect(";"); let mut nd = node(K_STATIC, t.line, t.col);
+                    nd.s = name; nd.ty = ty; nd.a = v;
+                    { let id = self.add(nd); self.items.push(id); }
+                    continue;
+                }
                 if self.at(sa_base::__INTERN_2399) || self.at(sa_base::__INTERN_1044) {
                     self.fail(format!("'{}' declarations are outside the sart build-sla core subset", t.s)); break; }
                 self.fail(format!(
@@ -320,6 +331,8 @@ use std::collections::HashMap;
         pub structs: Vec<StructInfo>,
         pub struct_idx: HashMap<String, i64>,
         pub consts: HashMap<String, i64>,
+        pub statics: HashMap<String, i64>,
+        pub need_global: bool,
         pub out: String,
         pub strs: Vec<String>,
         pub err: String,

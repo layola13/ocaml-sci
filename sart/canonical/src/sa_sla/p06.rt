@@ -187,7 +187,55 @@ use std::collections::HashMap;
                 }
             }
         }
+        pub fn gen_static_load(&mut self, name: &str, ty: i64) -> Val {
+            self.need_global = true;
+            let (cname, len) = self.str_const(&format!("sla_static_{}", name));
+            let out = self.fresh();
+            self.emit(&format!("{} = stack_alloc 8", out));
+            let st = self.fresh();
+            self.emit(&format!("{} = call @sa_global_u64_get(&{}, {}, &{})", st, cname, len, out));
+            self.emit(&format!("!{}", st));
+            let r = self.fresh();
+            let sty = if ty_is_float(ty) { "f64" } else { "i64" };
+            self.emit(&format!("{} = load {} as {}", r, out, sty));
+            self.emit(&format!("!{}", out));
+            self.wrap(val(r, ty), ty)
+        }
+        pub fn gen_static_store(&mut self, nd: i64, name: &str, ty: i64, v0: Val) {
+            self.need_global = true;
+            let v = self.coerce(nd, v0, ty, "");
+            let v = self.materialize(v);
+            let (cname, len) = self.str_const(&format!("sla_static_{}", name));
+            let st = self.fresh();
+            self.emit(&format!("{} = call @sa_global_u64_set(&{}, {}, {})", st, cname, len, v.reg));
+            self.emit(&format!("!{}", st));
+            self.release_val(&v);
+        }
         pub fn gen_assign(&mut self, nd: i64, node: &Node) {
+            let tgt0 = self.nodes[node.a as usize].clone();
+            if tgt0.kind == K_VAR && self.lookup_var(&tgt0.s) < 0
+                && self.statics.contains_key(&tgt0.s) {
+                let snode = self.nodes[*self.statics.get(&tgt0.s).unwrap() as usize].clone();
+                if node.s == "=" {
+                    let v = self.gen_expr(node.b);
+                    self.gen_static_store(nd, &tgt0.s.clone(), snode.ty, v);
+                } else {
+                    let cur = self.gen_static_load(&tgt0.s.clone(), snode.ty);
+                    let rhs0 = self.gen_expr(node.b);
+                    let rhs = self.materialize(rhs0);
+                    let op = &node.s[0..1];
+                    let sa_op = if ty_is_float(snode.ty) {
+                        match op { "+" => "fadd", "-" => "fsub", "*" => "fmul", "/" => "fdiv", _ => "fadd" }
+                    } else {
+                        match op { "+" => "add", "-" => "sub", "*" => "mul", _ => "add" }
+                    };
+                    let r = self.fresh();
+                    self.emit(&format!("{} = {} {}, {}", r, sa_op, cur.reg, rhs.reg));
+                    self.release_val(&cur); self.release_val(&rhs);
+                    self.gen_static_store(nd, &tgt0.s.clone(), snode.ty, val(r, snode.ty));
+                }
+                return;
+            }
             let tgt = self.nodes[node.a as usize].clone();
             if tgt.kind == K_VAR
                 && self.lookup_closure(&tgt.s) >= 0

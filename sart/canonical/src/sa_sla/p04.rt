@@ -118,6 +118,10 @@ use std::collections::HashMap;
                                      &slot.sname, slot.elem,
                                      slot.len);
             }
+            if self.statics.contains_key(name) {
+                let snode = self.nodes[*self.statics.get(name).unwrap() as usize].clone();
+                return self.gen_static_load(name, snode.ty);
+            }
             match self.consts.get(name) {
                 Some(cn) => {
                     let cnode = self.nodes[*cn as usize].clone();

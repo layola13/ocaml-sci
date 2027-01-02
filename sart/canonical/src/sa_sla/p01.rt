@@ -79,6 +79,7 @@ use std::collections::HashMap;
     pub const K_EXTERN: i64 = 2;
     pub const K_STRUCT: i64 = 3;
     pub const K_CONST: i64 = 4;
+    pub const K_STATIC: i64 = 60;
     pub const K_TEST: i64 = 5;
     pub const K_PARAM: i64 = 6;
     pub const K_BLOCK: i64 = 7;
