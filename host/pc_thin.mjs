@@ -333,7 +333,7 @@ export function createThinHost(pc, app) {
       return put({ mat: m });
     },
     pc_planar_reflection: ([cam, room]) => {
-      import('../../vendor/planar-renderer.mjs').then(({ PlanarRenderer }) => {
+      import('../vendor/planar-renderer.mjs').then(({ PlanarRenderer }) => {
         const world = app.scene.layers.getLayerById(pc.LAYERID_WORLD);
         const floor = new pc.Layer({ name: 'Floor' });
         app.scene.layers.insert(floor, 1);
