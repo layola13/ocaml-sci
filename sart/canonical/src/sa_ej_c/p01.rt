@@ -4475,9 +4475,14 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     } else {
         let0ed
     };
-    if ej_const_pool_enabled() {
-        Ok(ej_const_pool(&deduped))
+    let pooled = if ej_const_pool_enabled() {
+        ej_const_pool(&deduped)
     } else {
-        Ok(deduped)
+        deduped
+    };
+    if ej_qa_default_enabled() {
+        Ok(ej_qa_default(&pooled))
+    } else {
+        Ok(pooled)
     }
 }
