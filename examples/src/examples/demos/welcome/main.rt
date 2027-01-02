@@ -7,6 +7,7 @@ pub static CUBE: Mutex<i32> = Mutex::new(0);
 pub static BODY: Mutex<i32> = Mutex::new(0);
 pub static EYE_L: Mutex<i32> = Mutex::new(0);
 pub static EYE_R: Mutex<i32> = Mutex::new(0);
+pub static REFL: Mutex<i32> = Mutex::new(0);
 pub static SQUASH: Mutex<f64> = Mutex::new(1.0);
 pub static SQUASH_V: Mutex<f64> = Mutex::new(0.0);
 pub static HOP_T: Mutex<f64> = Mutex::new(0.0);
@@ -83,6 +84,9 @@ pub fn init() -> i32 {
     shape(*EYE_R.lock().unwrap(), 1, 1.0, 1.0, 1.0, 0.5, 0.02, 0.035, 0.028, 0.035, 0.035, 0.01);
     shape(body, 1, 1.0, 0.435, 0.49, 0.4, 0.0 - 0.3, 0.0 - 0.08, 0.495, 0.13, 0.07, 0.02);
     shape(body, 1, 1.0, 0.435, 0.49, 0.4, 0.3, 0.0 - 0.08, 0.495, 0.13, 0.07, 0.02);
+    *REFL.lock().unwrap() = shape(root, 0, 0.85, 0.38, 0.16, 0.75, 0.0, 0.0 - 0.5, 0.0, 1.0, 1.0, 1.0);
+    unsafe { pc_set(*REFL.lock().unwrap(), 4, 0.35); }
+    unsafe { pc_set(*REFL.lock().unwrap(), 9, 2.0); }
     softbox(root, 0.0 - 1.9, 1.3, 0.0 - 1.8, 0.75, 1.0, 0.95);
     softbox(root, 2.0, 1.3, 0.0 - 1.5, 1.0, 0.86, 0.72);
     let camera: i32 = unsafe { pc_new_Entity() };
@@ -96,7 +100,7 @@ pub fn init() -> i32 {
     *ORBIT_PITCH.lock().unwrap() = 11.0;
     orbit_init(camera, 0.0, 0.5, 0.0, 5.2);
     unsafe { pc_frame_set(camera, 0, 4.0); }
-    unsafe { pc_frame_set(camera, 1, 0.15); }
+    unsafe { pc_frame_set(camera, 1, 0.03); }
     unsafe { pc_frame_set(camera, 2, 6.0); }
     unsafe { pc_frame_set(camera, 7, 0.25); }
     unsafe { pc_frame_set(camera, 4, 0.5); }
@@ -185,6 +189,9 @@ pub fn tick(dt_micros: i32) -> i32 {
     unsafe { pc_setLocalPosition(*BODY.lock().unwrap(), 0.0, *SQUASH.lock().unwrap() * 0.5, 0.0); }
     unsafe { pc_setLocalPosition(*CUBE.lock().unwrap(), 0.0, height, 0.0); }
     unsafe { pc_setLocalEulerAngles(*CUBE.lock().unwrap(), 0.0, *YAW.lock().unwrap(), 0.0); }
+    unsafe { pc_setLocalPosition(*REFL.lock().unwrap(), 0.0, 0.0 - height - *SQUASH.lock().unwrap() * 0.5, 0.0); }
+    unsafe { pc_setLocalScale(*REFL.lock().unwrap(), width, *SQUASH.lock().unwrap(), width); }
+    unsafe { pc_setLocalEulerAngles(*REFL.lock().unwrap(), 0.0, *YAW.lock().unwrap(), 0.0); }
     *BLINK_T.lock().unwrap() = *BLINK_T.lock().unwrap() - dt;
     if *BLINK_T.lock().unwrap() < 0.0 { *BLINK_T.lock().unwrap() = 2.0 + rand01() * 3.0; }
     let mut blink: f64 = 1.0;

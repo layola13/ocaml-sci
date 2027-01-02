@@ -72,6 +72,7 @@ static mut CUBE: i32 = 0;
 static mut BODY: i32 = 0;
 static mut EYE_L: i32 = 0;
 static mut EYE_R: i32 = 0;
+static mut REFL: i32 = 0;
 static mut SQUASH: f64 = 1.0;
 static mut SQUASH_V: f64 = 0.0;
 static mut HOP_T: f64 = 0.0;
@@ -148,6 +149,9 @@ fn init() -> i32 {
     shape(EYE_R, 1, 1.0, 1.0, 1.0, 0.5, 0.02, 0.035, 0.028, 0.035, 0.035, 0.01);
     shape(body, 1, 1.0, 0.435, 0.49, 0.4, 0.0 - 0.3, 0.0 - 0.08, 0.495, 0.13, 0.07, 0.02);
     shape(body, 1, 1.0, 0.435, 0.49, 0.4, 0.3, 0.0 - 0.08, 0.495, 0.13, 0.07, 0.02);
+    REFL = shape(root, 0, 0.85, 0.38, 0.16, 0.75, 0.0, 0.0 - 0.5, 0.0, 1.0, 1.0, 1.0);
+    pc_set(REFL, 4, 0.35);
+    pc_set(REFL, 9, 2.0);
     softbox(root, 0.0 - 1.9, 1.3, 0.0 - 1.8, 0.75, 1.0, 0.95);
     softbox(root, 2.0, 1.3, 0.0 - 1.5, 1.0, 0.86, 0.72);
     let camera: i32 = pc_new_Entity();
@@ -161,7 +165,7 @@ fn init() -> i32 {
     ORBIT_PITCH = 11.0;
     orbit_init(camera, 0.0, 0.5, 0.0, 5.2);
     pc_frame_set(camera, 0, 4.0);
-    pc_frame_set(camera, 1, 0.15);
+    pc_frame_set(camera, 1, 0.03);
     pc_frame_set(camera, 2, 6.0);
     pc_frame_set(camera, 7, 0.25);
     pc_frame_set(camera, 4, 0.5);
@@ -250,6 +254,9 @@ fn tick(dt_micros: i32) -> i32 {
     pc_setLocalPosition(BODY, 0.0, SQUASH * 0.5, 0.0);
     pc_setLocalPosition(CUBE, 0.0, height, 0.0);
     pc_setLocalEulerAngles(CUBE, 0.0, YAW, 0.0);
+    pc_setLocalPosition(REFL, 0.0, 0.0 - height - SQUASH * 0.5, 0.0);
+    pc_setLocalScale(REFL, width, SQUASH, width);
+    pc_setLocalEulerAngles(REFL, 0.0, YAW, 0.0);
     BLINK_T = BLINK_T - dt;
     if BLINK_T < 0.0 { BLINK_T = 2.0 + rand01() * 3.0; }
     let blink: f64 = 1.0;

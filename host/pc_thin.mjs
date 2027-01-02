@@ -94,7 +94,7 @@ export function createThinHost(pc, app) {
       const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
       const asset = new pc.Asset(url, 'texture', { url: '/' + url }, { type: pc.TEXTURETYPE_RGBP, mipmaps: false });
       app.assets.add(asset);
-      asset.ready(a => { app.scene.envAtlas = a.resource; app.scene.skyboxIntensity = f64(intensity); });
+      asset.ready(a => { app.scene.envAtlas = a.resource; app.scene.skybox = null; app.scene.skyboxIntensity = f64(intensity); });
       app.assets.load(asset);
       return 0n;
     },
