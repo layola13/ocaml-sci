@@ -4510,9 +4510,14 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     } else {
         semied
     };
-    if ej_const_arg_spec_enabled() {
-        Ok(ej_const_arg_spec(&gspeced))
+    let cspeced = if ej_const_arg_spec_enabled() {
+        ej_const_arg_spec(&gspeced)
     } else {
-        Ok(gspeced)
+        gspeced
+    };
+    if ej_const_arg3_spec_enabled() {
+        Ok(ej_const_arg3_spec(&cspeced))
+    } else {
+        Ok(cspeced)
     }
 }
