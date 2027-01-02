@@ -26,6 +26,21 @@ pub fn ej_typeof_helper() -> bool {
     }
 }
 
+// port15 case-brace-drop: dispatch case bodies carry a
+// brace pair each (50,822 cases in connect, ~102KB).
+// ej_inst emits no lexical declarations, so the braces
+// scope nothing; drop them in compact mode.
+// SA_JS_CASE_BRACE=0 restores the braced emission
+// verbatim. (Decl destructuring from a shared zero
+// array measured raw -252KB but runtime +35% on
+// connect -- iterator protocol per call -- rejected.)
+pub fn ej_case_brace_drop() -> bool {
+    match std::env::var("SA_JS_CASE_BRACE") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
 pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
            b: &syntax::Body,
            labels: &Vec<(String, i64)>, compact: bool)
@@ -508,10 +523,15 @@ pub fn ej_emit_function(ctx0: &EjCtx, m: &syntax::Module,
     // Body first: compact mode declares __status vars only
     // when the emitted body references them (fallible paths);
     // otherwise the decls are dead (connect: 140k lines).
+    let brace_drop = compact && ej_case_brace_drop();
     let mut body = String::new();
     let mut bi: usize = 0;
     while bi < blocks.len() {
-        body.push_str(&format!("case {}: {{\n", bi));
+        if brace_drop {
+            body.push_str(&format!("case {}:\n", bi));
+        } else {
+            body.push_str(&format!("case {}: {{\n", bi));
+        }
         let mut j: usize = 0;
         while j < blocks[bi].len() {
             let ii = blocks[bi][j];
@@ -531,7 +551,9 @@ pub fn ej_emit_function(ctx0: &EjCtx, m: &syntax::Module,
         } else {
             body.push_str("return 0;\n");
         }
-        body.push_str(sa_base::__INTERN_2402);
+        if !brace_drop {
+            body.push_str(sa_base::__INTERN_2402);
+        }
         bi += 1;
     }
     let mut out = format!("function {}({}) {{\n",
