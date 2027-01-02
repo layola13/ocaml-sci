@@ -4428,10 +4428,15 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
         out.push_str(&format!(
             "export const main = {};\n", main_wrap));
     }
-    let offed = if ej_off_helper_enabled() {
+    let offed0 = if ej_off_helper_enabled() {
         ej_off_helper(&out)
     } else {
         out
+    };
+    let offed = if ej_const_helper_enabled() {
+        ej_const_helper(&offed0)
+    } else {
+        offed0
     };
     let renamed = if ej_reg_rename() || ej_d_rename()
         || ej_nond_rename() {
