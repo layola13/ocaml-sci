@@ -37,3 +37,10 @@
   thin 439 行藏了资产表/prop表/frame路径表/area light/planar反射等逻辑，
   rt 只剩少量代码。改：JS 只留 import 转发（import playcanvas + 注册 extern），
   逻辑全进 rt；extern 一一对应 PlayCanvas 原 API，参数在 rt 里逐项写。
+
+## 禁止 py 生成器（2027-01-02 18:50 用户令）
+- 禁止出现 py，用 rt。host.mjs 生成器是 RT 程序 tools/gen_host_js.rt
+  （解析 main.rt 用到的 pc_* extern、模板表、loud-fail 全在 RT），
+  编译 rt→sla→sa→js 后由 tools/run_gen_host_js.mjs 做字节 IO 转发
+  （只读 main.rt/host/pc.rt、写 host.mjs，无逻辑无模板）。
+  tools/gen_host_js.py 已删，build-rt.sh 不再调用它。

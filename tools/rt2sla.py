@@ -34,6 +34,13 @@ def convert(src):
             out.append(f"extern fn {name}({args}) -> {ret};")
         return "\n".join(out)
     src = re.sub(r'unsafe\s+extern\s+"C"\s*\{(.*?)\}', extern_block, src, flags=re.S)
+    # protect string literals: regex lowering must not mangle template
+    # text inside quotes (e.g. "app.assets.load(asset)" in gen_host_js.rt)
+    strings = []
+    def stash(m):
+        strings.append(m.group(0))
+        return f'__RT_STR_{len(strings) - 1}__'
+    src = re.sub(r'"(?:\\.|[^"\\])*"', stash, src)
     # statics
     src = re.sub(r'pub\s+static\s+(\w+)\s*:\s*Mutex<([\w]+)>\s*=\s*Mutex::new\(([^)]*)\);',
                  r'static mut \1: \2 = \3;', src)
@@ -62,6 +69,8 @@ def convert(src):
                       (r'#\[', 'attribute'), (r'\buse\s+', 'use')]:
         if re.search(pat, src):
             reject(f"unsupported construct: {what}")
+    for i, s in enumerate(strings):
+        src = src.replace(f'__RT_STR_{i}__', s)
     return src
 
 if __name__ == "__main__":

@@ -1,0 +1,534 @@
+// gen_host_js.rt - RT generator: main.rt + host/pc.rt -> host.mjs.
+// User rule (2027-01-02): no py, RT only. This program is compiled
+// rt -> sla -> sa -> js and run by tools/run_gen_host_js.mjs, which
+// only provides byte IO externs (read main.rt / host/pc.rt, write
+// host.mjs, stderr). All parsing, template selection and loud-fail
+// checks live here in RT. Templates are direct PlayCanvas
+// passthroughs; logic stays in each example's main.rt.
+unsafe extern "C" {
+    fn io_read_byte(file: i32, idx: i32) -> i32;
+    fn io_write_byte(b: i32) -> i32;
+    fn io_err_byte(b: i32) -> i32;
+}
+pub static TOK_START: Mutex<i32> = Mutex::new(0);
+pub static TOK_LEN: Mutex<i32> = Mutex::new(0);
+pub fn tpl_count() -> i32 { return 69; }
+pub fn is_ident(b: i32) -> i32 {
+    if b >= 97 && b <= 122 { return 1; }
+    if b >= 65 && b <= 90 { return 1; }
+    if b >= 48 && b <= 57 { return 1; }
+    if b == 95 { return 1; }
+    return 0;
+}
+pub fn next_token(file: i32, pos: i32) -> i32 {
+    let p: i32 = pos;
+    let b: i32 = unsafe { io_read_byte(file, p) };
+    while b != 0 - 1 && is_ident(b) == 0 {
+        p = p + 1;
+        b = unsafe { io_read_byte(file, p) };
+    }
+    if b == 0 - 1 { *TOK_LEN.lock().unwrap() = 0; return 0 - 1; }
+    *TOK_START.lock().unwrap() = p;
+    while b != 0 - 1 && is_ident(b) == 1 {
+        p = p + 1;
+        b = unsafe { io_read_byte(file, p) };
+    }
+    *TOK_LEN.lock().unwrap() = p - *TOK_START.lock().unwrap();
+    return p;
+}
+pub fn emit_bytes(s: i32) -> i32 { return s; }
+
+pub fn emit_name(id: i32) -> i32 {
+    let s = "";
+    if id == 0 { s = "pc_addChild"; }
+    else if id == 1 { s = "pc_addComponent_camera"; }
+    else if id == 2 { s = "pc_addComponent_light"; }
+    else if id == 3 { s = "pc_addComponent_render_box"; }
+    else if id == 4 { s = "pc_addComponent_render_capsule"; }
+    else if id == 5 { s = "pc_addComponent_render_cone"; }
+    else if id == 6 { s = "pc_addComponent_render_cylinder"; }
+    else if id == 7 { s = "pc_addComponent_render_plane"; }
+    else if id == 8 { s = "pc_addComponent_render_sphere"; }
+    else if id == 9 { s = "pc_addComponent_render_torus"; }
+    else if id == 10 { s = "pc_app_root"; }
+    else if id == 11 { s = "pc_aspect_milli"; }
+    else if id == 12 { s = "pc_camera_farClip"; }
+    else if id == 13 { s = "pc_camera_fov"; }
+    else if id == 14 { s = "pc_camera_nearClip"; }
+    else if id == 15 { s = "pc_frame_set"; }
+    else if id == 16 { s = "pc_geo_index"; }
+    else if id == 17 { s = "pc_geo_mesh"; }
+    else if id == 18 { s = "pc_geo_vertex"; }
+    else if id == 19 { s = "pc_light_castShadows"; }
+    else if id == 20 { s = "pc_light_color"; }
+    else if id == 21 { s = "pc_light_innerConeAngle"; }
+    else if id == 22 { s = "pc_light_intensity"; }
+    else if id == 23 { s = "pc_light_outerConeAngle"; }
+    else if id == 24 { s = "pc_light_range"; }
+    else if id == 25 { s = "pc_light_volumetricScattering"; }
+    else if id == 26 { s = "pc_load_model_car_concept"; }
+    else if id == 27 { s = "pc_load_model_car_showroom"; }
+    else if id == 28 { s = "pc_logo_mesh"; }
+    else if id == 29 { s = "pc_logo_place"; }
+    else if id == 30 { s = "pc_logo_point"; }
+    else if id == 31 { s = "pc_lookAt"; }
+    else if id == 32 { s = "pc_material_alphaTest"; }
+    else if id == 33 { s = "pc_material_ambientBlack"; }
+    else if id == 34 { s = "pc_material_anisotropy"; }
+    else if id == 35 { s = "pc_material_blendType"; }
+    else if id == 36 { s = "pc_material_clearCoat"; }
+    else if id == 37 { s = "pc_material_clearCoatGlossiness"; }
+    else if id == 38 { s = "pc_material_cull"; }
+    else if id == 39 { s = "pc_material_depthTest"; }
+    else if id == 40 { s = "pc_material_depthWrite"; }
+    else if id == 41 { s = "pc_material_diffuse"; }
+    else if id == 42 { s = "pc_material_emissive"; }
+    else if id == 43 { s = "pc_material_emissiveIntensity"; }
+    else if id == 44 { s = "pc_material_emissiveIntensityMul"; }
+    else if id == 45 { s = "pc_material_glossiness"; }
+    else if id == 46 { s = "pc_material_metalness"; }
+    else if id == 47 { s = "pc_material_opacity"; }
+    else if id == 48 { s = "pc_material_refraction"; }
+    else if id == 49 { s = "pc_material_refractionIndex"; }
+    else if id == 50 { s = "pc_material_roughness"; }
+    else if id == 51 { s = "pc_material_specular"; }
+    else if id == 52 { s = "pc_material_useLighting"; }
+    else if id == 53 { s = "pc_material_useMetalness"; }
+    else if id == 54 { s = "pc_model_material"; }
+    else if id == 55 { s = "pc_mouse_dx"; }
+    else if id == 56 { s = "pc_mouse_dy"; }
+    else if id == 57 { s = "pc_new_Entity"; }
+    else if id == 58 { s = "pc_planar_reflection"; }
+    else if id == 59 { s = "pc_scene_envAtlas_car_showroom"; }
+    else if id == 60 { s = "pc_scene_envAtlas_studio"; }
+    else if id == 61 { s = "pc_scene_fogColor"; }
+    else if id == 62 { s = "pc_scene_fogDensity"; }
+    else if id == 63 { s = "pc_scene_fogType"; }
+    else if id == 64 { s = "pc_scene_skyboxIntensity"; }
+    else if id == 65 { s = "pc_setLocalEulerAngles"; }
+    else if id == 66 { s = "pc_setLocalPosition"; }
+    else if id == 67 { s = "pc_setLocalScale"; }
+    else if id == 68 { s = "pc_wheel"; }
+    let b = s.as_bytes();
+    let i: i64 = 0;
+    while i < s.len() as i64 {
+        unsafe { io_write_byte(b[i as u64] as i32); }
+        i = i + 1;
+    }
+    return 0;
+}
+pub fn name_len(id: i32) -> i32 {
+    if id == 0 { return 11; }
+    else if id == 1 { return 22; }
+    else if id == 2 { return 21; }
+    else if id == 3 { return 26; }
+    else if id == 4 { return 30; }
+    else if id == 5 { return 27; }
+    else if id == 6 { return 31; }
+    else if id == 7 { return 28; }
+    else if id == 8 { return 29; }
+    else if id == 9 { return 28; }
+    else if id == 10 { return 11; }
+    else if id == 11 { return 15; }
+    else if id == 12 { return 17; }
+    else if id == 13 { return 13; }
+    else if id == 14 { return 18; }
+    else if id == 15 { return 12; }
+    else if id == 16 { return 12; }
+    else if id == 17 { return 11; }
+    else if id == 18 { return 13; }
+    else if id == 19 { return 20; }
+    else if id == 20 { return 14; }
+    else if id == 21 { return 23; }
+    else if id == 22 { return 18; }
+    else if id == 23 { return 23; }
+    else if id == 24 { return 14; }
+    else if id == 25 { return 29; }
+    else if id == 26 { return 25; }
+    else if id == 27 { return 26; }
+    else if id == 28 { return 12; }
+    else if id == 29 { return 13; }
+    else if id == 30 { return 13; }
+    else if id == 31 { return 9; }
+    else if id == 32 { return 21; }
+    else if id == 33 { return 24; }
+    else if id == 34 { return 22; }
+    else if id == 35 { return 21; }
+    else if id == 36 { return 21; }
+    else if id == 37 { return 31; }
+    else if id == 38 { return 16; }
+    else if id == 39 { return 21; }
+    else if id == 40 { return 22; }
+    else if id == 41 { return 19; }
+    else if id == 42 { return 20; }
+    else if id == 43 { return 29; }
+    else if id == 44 { return 32; }
+    else if id == 45 { return 22; }
+    else if id == 46 { return 21; }
+    else if id == 47 { return 19; }
+    else if id == 48 { return 22; }
+    else if id == 49 { return 27; }
+    else if id == 50 { return 21; }
+    else if id == 51 { return 20; }
+    else if id == 52 { return 23; }
+    else if id == 53 { return 24; }
+    else if id == 54 { return 17; }
+    else if id == 55 { return 11; }
+    else if id == 56 { return 11; }
+    else if id == 57 { return 13; }
+    else if id == 58 { return 20; }
+    else if id == 59 { return 30; }
+    else if id == 60 { return 24; }
+    else if id == 61 { return 17; }
+    else if id == 62 { return 19; }
+    else if id == 63 { return 16; }
+    else if id == 64 { return 24; }
+    else if id == 65 { return 22; }
+    else if id == 66 { return 19; }
+    else if id == 67 { return 16; }
+    else if id == 68 { return 8; }
+    return 0;
+}
+pub fn name_byte(id: i32, i: i32) -> i32 {
+    let s = "";
+    if id == 0 { s = "pc_addChild"; }
+    else if id == 1 { s = "pc_addComponent_camera"; }
+    else if id == 2 { s = "pc_addComponent_light"; }
+    else if id == 3 { s = "pc_addComponent_render_box"; }
+    else if id == 4 { s = "pc_addComponent_render_capsule"; }
+    else if id == 5 { s = "pc_addComponent_render_cone"; }
+    else if id == 6 { s = "pc_addComponent_render_cylinder"; }
+    else if id == 7 { s = "pc_addComponent_render_plane"; }
+    else if id == 8 { s = "pc_addComponent_render_sphere"; }
+    else if id == 9 { s = "pc_addComponent_render_torus"; }
+    else if id == 10 { s = "pc_app_root"; }
+    else if id == 11 { s = "pc_aspect_milli"; }
+    else if id == 12 { s = "pc_camera_farClip"; }
+    else if id == 13 { s = "pc_camera_fov"; }
+    else if id == 14 { s = "pc_camera_nearClip"; }
+    else if id == 15 { s = "pc_frame_set"; }
+    else if id == 16 { s = "pc_geo_index"; }
+    else if id == 17 { s = "pc_geo_mesh"; }
+    else if id == 18 { s = "pc_geo_vertex"; }
+    else if id == 19 { s = "pc_light_castShadows"; }
+    else if id == 20 { s = "pc_light_color"; }
+    else if id == 21 { s = "pc_light_innerConeAngle"; }
+    else if id == 22 { s = "pc_light_intensity"; }
+    else if id == 23 { s = "pc_light_outerConeAngle"; }
+    else if id == 24 { s = "pc_light_range"; }
+    else if id == 25 { s = "pc_light_volumetricScattering"; }
+    else if id == 26 { s = "pc_load_model_car_concept"; }
+    else if id == 27 { s = "pc_load_model_car_showroom"; }
+    else if id == 28 { s = "pc_logo_mesh"; }
+    else if id == 29 { s = "pc_logo_place"; }
+    else if id == 30 { s = "pc_logo_point"; }
+    else if id == 31 { s = "pc_lookAt"; }
+    else if id == 32 { s = "pc_material_alphaTest"; }
+    else if id == 33 { s = "pc_material_ambientBlack"; }
+    else if id == 34 { s = "pc_material_anisotropy"; }
+    else if id == 35 { s = "pc_material_blendType"; }
+    else if id == 36 { s = "pc_material_clearCoat"; }
+    else if id == 37 { s = "pc_material_clearCoatGlossiness"; }
+    else if id == 38 { s = "pc_material_cull"; }
+    else if id == 39 { s = "pc_material_depthTest"; }
+    else if id == 40 { s = "pc_material_depthWrite"; }
+    else if id == 41 { s = "pc_material_diffuse"; }
+    else if id == 42 { s = "pc_material_emissive"; }
+    else if id == 43 { s = "pc_material_emissiveIntensity"; }
+    else if id == 44 { s = "pc_material_emissiveIntensityMul"; }
+    else if id == 45 { s = "pc_material_glossiness"; }
+    else if id == 46 { s = "pc_material_metalness"; }
+    else if id == 47 { s = "pc_material_opacity"; }
+    else if id == 48 { s = "pc_material_refraction"; }
+    else if id == 49 { s = "pc_material_refractionIndex"; }
+    else if id == 50 { s = "pc_material_roughness"; }
+    else if id == 51 { s = "pc_material_specular"; }
+    else if id == 52 { s = "pc_material_useLighting"; }
+    else if id == 53 { s = "pc_material_useMetalness"; }
+    else if id == 54 { s = "pc_model_material"; }
+    else if id == 55 { s = "pc_mouse_dx"; }
+    else if id == 56 { s = "pc_mouse_dy"; }
+    else if id == 57 { s = "pc_new_Entity"; }
+    else if id == 58 { s = "pc_planar_reflection"; }
+    else if id == 59 { s = "pc_scene_envAtlas_car_showroom"; }
+    else if id == 60 { s = "pc_scene_envAtlas_studio"; }
+    else if id == 61 { s = "pc_scene_fogColor"; }
+    else if id == 62 { s = "pc_scene_fogDensity"; }
+    else if id == 63 { s = "pc_scene_fogType"; }
+    else if id == 64 { s = "pc_scene_skyboxIntensity"; }
+    else if id == 65 { s = "pc_setLocalEulerAngles"; }
+    else if id == 66 { s = "pc_setLocalPosition"; }
+    else if id == 67 { s = "pc_setLocalScale"; }
+    else if id == 68 { s = "pc_wheel"; }
+    return s.as_bytes()[i as u64] as i32;
+}
+pub fn emit_lit(id: i32) -> i32 {
+    let s = "";
+    if id == 0 { s = "// AUTO-GENERATED by tools/gen_host_js.rt (RT) from main.rt + host/pc.rt - do not edit.\n// Full-RT: no shared thin host. Only the pc_* externs this example's RT uses,\n// each a direct PlayCanvas passthrough. All logic is in main.rt.\nconst f64 = bits => { const b = new ArrayBuffer(8); new DataView(b).setBigUint64(0, BigInt.asUintN(64, bits), true); return new DataView(b).getFloat64(0, true); };\nconst i32 = v => Number(BigInt.asIntN(32, v));\nexport function run(pc, logic) {\n  const canvas = document.createElement('canvas');\n  document.body.append(canvas);\n  pc.WasmModule.setConfig('DracoDecoderModule', { glueUrl: '../../../../../assets/wasm/draco/draco.wasm.js', wasmUrl: '../../../../../assets/wasm/draco/draco.wasm.wasm', fallbackUrl: '../../../../../assets/wasm/draco/draco.js' });\n  const app = new pc.Application(canvas, {});\n  app.scene.clusteredLightingEnabled = true;\n  app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW);\n  app.setCanvasResolution(pc.RESOLUTION_AUTO);\n  const objs = [null];\n  const input = { dx: 0, dy: 0, wheel: 0 };\n  let drag = null;\n  addEventListener('mousedown', e => drag = [e.clientX, e.clientY]);\n  addEventListener('mouseup', () => drag = null);\n  addEventListener('mousemove', e => { if (drag) { input.dx += e.clientX - drag[0]; input.dy += e.clientY - drag[1]; drag = [e.clientX, e.clientY]; } });\n  addEventListener('wheel', e => input.wheel += Math.sign(e.deltaY));\n  const put = o => { objs.push(o); return BigInt(objs.length - 1); };\n  const get = h => objs[i32(h)];\n  const envAtlas = (url, intensity) => { const asset = new pc.Asset(url, 'texture', { url: '/' + url }, { type: pc.TEXTURETYPE_RGBP, mipmaps: false }); app.assets.add(asset); asset.ready(a => { app.scene.envAtlas = a.resource; app.scene.skybox = null; app.scene.skyboxIntensity = f64(intensity); }); app.assets.load(asset); return 0n; };\n  const loadModel = (h, url) => { const asset = new pc.Asset(url, 'container', { url: '/' + url }); app.assets.add(asset); asset.on('error', e => console.error('host asset error', url, e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); }); app.assets.load(asset); return 0n; };\n  const host = {\n"; }
+    else if id == 1 { s = "  };\n  for (const [name, fn] of Object.entries(host)) { logic.sa_set_host(name, fn); logic.sa_set_host(name + '__rt2sa_bits', fn); }\n  logic.init();\n  app.on('update', dt => logic.tick(Math.round(dt * 1000000)));\n  app.start();\n  return app;\n}\n"; }
+    else if id == 2 { s = "([p, c]) => { get(p).e.addChild(get(c).e); return 0n; }"; }
+    else if id == 3 { s = "([h]) => { get(h).e.addComponent('camera'); return 0n; }"; }
+    else if id == 4 { s = "([h, kind]) => {\n      if (i32(kind) === 3) {\n        fetch('/assets/json/area-light-luts.json').then(r => r.json()).then(luts => {\n          app.setAreaLightLuts(luts.LTC_MAT_1, luts.LTC_MAT_2);\n          app.scene.lighting.areaLightsEnabled = true;\n          app.scene.lighting.areaLightDiskEnabled = false;\n          app.scene.lighting.areaLightSphereEnabled = false;\n          app.scene.lighting.shadowsEnabled = false;\n        });\n        get(h).e.addComponent('light', { type: 'omni', shape: pc.LIGHTSHAPE_RECT, falloffMode: pc.LIGHTFALLOFF_INVERSESQUARED });\n      } else if (i32(kind) === 2) get(h).e.addComponent('light', { type: 'spot', falloffMode: pc.LIGHTFALLOFF_INVERSESQUARED });\n      else get(h).e.addComponent('light', { type: ['directional', 'point', 'spot'][i32(kind)] });\n      return 0n;\n    }"; }
+    else if id == 5 { s = "([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'box', material: o.mat }); return 0n; }"; }
+    else if id == 6 { s = "([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'capsule', material: o.mat }); return 0n; }"; }
+    else if id == 7 { s = "([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'cone', material: o.mat }); return 0n; }"; }
+    else if id == 8 { s = "([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'cylinder', material: o.mat }); return 0n; }"; }
+    else if id == 9 { s = "([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'plane', material: o.mat }); return 0n; }"; }
+    else if id == 10 { s = "([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'sphere', material: o.mat }); return 0n; }"; }
+    else if id == 11 { s = "([h]) => { const o = get(h); o.mat = new pc.StandardMaterial(); o.e.addComponent('render', { type: 'torus', material: o.mat }); return 0n; }"; }
+    else if id == 12 { s = "() => put({ e: app.root })"; }
+    else if id == 13 { s = "() => BigInt(Math.round(innerWidth / innerHeight * 1000))"; }
+    else if id == 14 { s = "([h, v]) => { get(h).e.camera.farClip = f64(v); return 0n; }"; }
+    else if id == 15 { s = "([h, v]) => { get(h).e.camera.fov = f64(v); return 0n; }"; }
+    else if id == 16 { s = "([h, v]) => { get(h).e.camera.nearClip = f64(v); return 0n; }"; }
+    else if id == 17 { s = "([h, path, v]) => {\n      const e = get(h).e;\n      if (!e._frame) e._frame = new pc.CameraFrame(app, e.camera);\n      const P = ['rendering.samples', 'bloom.intensity', 'bloom.blurLevel', 'bloom.threshold',\n        'vignette.inner', 'vignette.outer', 'vignette.curvature', 'vignette.intensity',\n        'colorLUT.intensity', 'rendering.toneMapping', 'bloom.enabled', 'enabled',\n        'taa.enabled', 'ssao.enabled', 'ssao.intensity', 'dof.enabled', 'dof.focusDistance', 'dof.focusRange',\n        'volumetricFog.enabled', 'volumetricFog.density', 'volumetricFog.heightBase', 'volumetricFog.heightFalloff',\n        'volumetricFog.anisotropy', 'volumetricFog.intensity', 'volumetricFog.ambientIntensity',\n        'volumetricFog.maxDistance', 'volumetricFog.steps', 'volumetricFog.scale',\n        'volumetricFog.localSpotLights', 'volumetricFog.localSteps', 'volumetricFog.localIntensity'];\n      const key = P[i32(path)]; if (!key) throw new Error('host: bad frame path ' + path);\n      const parts = key.split('.'); let o = e._frame;\n      for (let i = 0; i < parts.length - 1; i++) o = o[parts[i]];\n      if (!o) throw new Error('host: frame path missing ' + key);\n      o[parts.at(-1)] = f64(v);\n      e._frame.update();\n      return 0n;\n    }"; }
+    else if id == 18 { s = "([h, a, b, c]) => { get(h).geo.i.push(i32(a), i32(b), i32(c)); return 0n; }"; }
+    else if id == 19 { s = "([h]) => {\n      const o = get(h), geo = new pc.Geometry();\n      geo.positions = o.geo.p; geo.normals = o.geo.n;\n      geo.colors = o.geo.c; geo.indices = o.geo.i;\n      o.e.addComponent('render', { type: 'asset' });\n      o.mat.diffuseVertexColor = true; o.mat.vertexColorGamma = true; o.mat.update();\n      o.e.render.meshInstances = [new pc.MeshInstance(pc.Mesh.fromGeometry(app.graphicsDevice, geo), o.mat, o.e)];\n      return 0n;\n    }"; }
+    else if id == 20 { s = "([h, x, y, z, nx, ny, nz, r, g, b]) => {\n      const o = get(h); o.geo = o.geo || { p: [], n: [], c: [], i: [] };\n      o.geo.p.push(f64(x), f64(y), f64(z));\n      o.geo.n.push(f64(nx), f64(ny), f64(nz));\n      o.geo.c.push(f64(r) * 255, f64(g) * 255, f64(b) * 255, 255);\n      return 0n;\n    }"; }
+    else if id == 21 { s = "([h, v]) => { get(h).e.light.castShadows = !!f64(v); return 0n; }"; }
+    else if id == 22 { s = "([h, x, y, z]) => { get(h).e.light.color.set(f64(x), f64(y), f64(z)); return 0n; }"; }
+    else if id == 23 { s = "([h, v]) => { get(h).e.light.innerConeAngle = f64(v); return 0n; }"; }
+    else if id == 24 { s = "([h, v]) => { get(h).e.light.intensity = f64(v); return 0n; }"; }
+    else if id == 25 { s = "([h, v]) => { get(h).e.light.outerConeAngle = f64(v); return 0n; }"; }
+    else if id == 26 { s = "([h, v]) => { get(h).e.light.range = f64(v); return 0n; }"; }
+    else if id == 27 { s = "([h, v]) => { get(h).e.light.volumetricScattering = f64(v); return 0n; }"; }
+    else if id == 28 { s = "([h]) => loadModel(h, 'assets/models/car-concept.glb')"; }
+    else if id == 29 { s = "([h]) => loadModel(h, 'assets/models/car-showroom.glb')"; }
+    else if id == 30 { s = "([h, size, depth]) => {\n      const pts = get(h).logoPts; if (!pts) return -3n;\n      const P = [], N = [], I = [];\n      for (const sign of [1, -1]) {\n        const pp = pts.map(([x, y]) => [sign * x * f64(size) / 512, sign * y * f64(size) / 512]);\n        const front = P.length / 3;\n        pp.forEach(([x, y]) => { P.push(x, y, f64(depth)); N.push(0, 0, 1); });\n        [0, 4, 1, 0, 5, 4, 1, 3, 2, 1, 4, 3].forEach(i => I.push(front + i));\n        pp.forEach(([x0, y0], i) => { const [x1, y1] = pp[(i + 1) % pp.length];\n          const len = Math.hypot(x1 - x0, y1 - y0), w = P.length / 3;\n          P.push(x0, y0, 0, x1, y1, 0, x1, y1, f64(depth), x0, y0, f64(depth));\n          for (let j = 0; j < 4; j++) N.push((y0 - y1) / len, (x1 - x0) / len, 0);\n          I.push(w, w + 2, w + 1, w, w + 3, w + 2); });\n      }\n      const geo = new pc.Geometry(); geo.positions = P; geo.normals = N; geo.indices = I;\n      get(h).logoMesh = pc.Mesh.fromGeometry(app.graphicsDevice, geo); return 0n;\n    }"; }
+    else if id == 31 { s = "([h, x, y, z, ex, ey, ez]) => {\n      const src = get(h), e = new pc.Entity();\n      e.addComponent('render', { type: 'asset' });\n      const lm = new pc.StandardMaterial();\n      lm.diffuse.set(1, 0.98, 0.96); lm.emissive.set(1, 0.949, 0.902);\n      lm.emissiveIntensity = 8; lm.glossiness = 0.7; lm.update();\n      e.render.meshInstances = [new pc.MeshInstance(src.logoMesh, lm, e)];\n      e.setLocalPosition(f64(x), f64(y), f64(z));\n      e.setLocalEulerAngles(f64(ex), f64(ey), f64(ez));\n      src.e.addChild(e); return 0n;\n    }"; }
+    else if id == 32 { s = "([h, idx, x, y]) => { const o = get(h); o.logoPts = o.logoPts || []; o.logoPts[i32(idx)] = [f64(x), f64(y)]; return 0n; }"; }
+    else if id == 33 { s = "([h, x, y, z]) => { get(h).e.lookAt(f64(x), f64(y), f64(z)); return 0n; }"; }
+    else if id == 34 { s = "([h, v]) => { const o = get(h); o.mat.alphaTest = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 35 { s = "([h, v]) => { const o = get(h); o.mat.ambient.set(0, 0, 0); o.mat.update(); return 0n; }"; }
+    else if id == 36 { s = "([h, v]) => { const o = get(h); o.mat.anisotropy = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 37 { s = "([h, v]) => { const o = get(h); o.mat.blendType = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 38 { s = "([h, v]) => { const o = get(h); o.mat.clearCoat = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 39 { s = "([h, v]) => { const o = get(h); o.mat.clearCoatGlossiness = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 40 { s = "([h, v]) => { const o = get(h); o.mat.cull = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 41 { s = "([h, v]) => { const o = get(h); o.mat.depthTest = !!f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 42 { s = "([h, v]) => { const o = get(h); o.mat.depthWrite = !!f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 43 { s = "([h, x, y, z]) => { const o = get(h); o.mat.diffuse.set(f64(x), f64(y), f64(z)); o.mat.update(); return 0n; }"; }
+    else if id == 44 { s = "([h, x, y, z]) => { const o = get(h); o.mat.emissive.set(f64(x), f64(y), f64(z)); o.mat.update(); return 0n; }"; }
+    else if id == 45 { s = "([h, v]) => { const o = get(h); o.mat.emissiveIntensity = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 46 { s = "([h, v]) => { const o = get(h); o.mat.emissiveIntensity *= f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 47 { s = "([h, v]) => { const o = get(h); o.mat.glossiness = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 48 { s = "([h, v]) => { const o = get(h); o.mat.metalness = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 49 { s = "([h, v]) => { const o = get(h); o.mat.opacity = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 50 { s = "([h, v]) => { const o = get(h); o.mat.refraction = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 51 { s = "([h, v]) => { const o = get(h); o.mat.refractionIndex = f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 52 { s = "([h, v]) => { const o = get(h); o.mat.glossiness = 1 - f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 53 { s = "([h, x, y, z]) => { const o = get(h); o.mat.specular.set(f64(x), f64(y), f64(z)); o.mat.update(); return 0n; }"; }
+    else if id == 54 { s = "([h, v]) => { const o = get(h); o.mat.useLighting = !!f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 55 { s = "([h, v]) => { const o = get(h); o.mat.useMetalness = !!f64(v); o.mat.update(); return 0n; }"; }
+    else if id == 56 { s = "([h, nameId]) => {\n      const names = ['Glass', 'Floor', 'PlatformTop', 'Wall', 'Ceiling', 'Panel', 'LightStrip', 'Headlight', 'Brakelight', 'Dashboard'];\n      const a = get(h).asset; if (!a) return -3n;\n      const found = a.resource.materials.find(x => x.resource.name === names[i32(nameId)]);\n      const m = found && found.resource;\n      if (!m) return -3n;\n      return put({ mat: m });\n    }"; }
+    else if id == 57 { s = "() => { const v = input.dx; input.dx = 0; return BigInt(v); }"; }
+    else if id == 58 { s = "() => { const v = input.dy; input.dy = 0; return BigInt(v); }"; }
+    else if id == 59 { s = "() => put({ e: new pc.Entity() })"; }
+    else if id == 60 { s = "([cam, room]) => {\n      import('../../../../../vendor/planar-renderer.mjs').then(({ PlanarRenderer }) => {\n        const world = app.scene.layers.getLayerById(pc.LAYERID_WORLD);\n        const floor = new pc.Layer({ name: 'Floor' });\n        app.scene.layers.insert(floor, 1);\n        const roomE = get(room).e;\n        ['Floor', 'PlatformTop'].forEach(n => { const e = roomE.findByName(n); if (e && e.render) e.render.layers = [floor.id]; });\n        const mainCam = get(cam).e;\n        if (mainCam.camera) mainCam.camera.layers = [world.id, floor.id, pc.LAYERID_UI];\n        const refl = new pc.Entity('ReflectionCamera');\n        refl.addComponent('camera', { layers: [world.id], priority: -1 });\n        refl.addComponent('script');\n        const pr = refl.script.create(PlanarRenderer, { properties: { sceneCameraEntity: mainCam, mipmaps: true, hdr: true, scale: 1, planePoint: new pc.Vec3(0, 0.12, 0), planeNormal: new pc.Vec3(0, 1, 0) } });\n        app.root.addChild(refl);\n        app.on('update', () => {\n          const tex = pr.frameUpdate();\n          const a = get(room).asset; if (!a) return;\n          ['Floor', 'PlatformTop'].forEach(n => { const x = a.resource.materials.find(y => y.resource.name === n); if (x) { x.resource.planarReflectionMap = tex; x.resource.planarReflectionMatrix = pr.viewProjectionMatrix; x.resource.update(); } });\n        });\n      });\n      return 0n;\n    }"; }
+    else if id == 61 { s = "([intensity]) => envAtlas('assets/cubemaps/car-showroom-env-atlas.png', intensity)"; }
+    else if id == 62 { s = "([intensity]) => envAtlas('assets/cubemaps/studio-env-atlas.png', intensity)"; }
+    else if id == 63 { s = "([h, x, y, z]) => { app.scene.fog.color.set(f64(x), f64(y), f64(z)); return 0n; }"; }
+    else if id == 64 { s = "([h, v]) => { app.scene.fog.density = f64(v); return 0n; }"; }
+    else if id == 65 { s = "([h, v]) => { app.scene.fog.type = ['none', 'linear', 'exp', 'exp2'][f64(v)] || 'none'; return 0n; }"; }
+    else if id == 66 { s = "([h, v]) => { app.scene.skyboxIntensity = f64(v); return 0n; }"; }
+    else if id == 67 { s = "([h, x, y, z]) => { get(h).e.setLocalEulerAngles(f64(x), f64(y), f64(z)); return 0n; }"; }
+    else if id == 68 { s = "([h, x, y, z]) => { get(h).e.setLocalPosition(f64(x), f64(y), f64(z)); return 0n; }"; }
+    else if id == 69 { s = "([h, x, y, z]) => { get(h).e.setLocalScale(f64(x), f64(y), f64(z)); return 0n; }"; }
+    else if id == 70 { s = "() => { const v = input.wheel; input.wheel = 0; return BigInt(v); }"; }
+    let b = s.as_bytes();
+    let i: i64 = 0;
+    while i < s.len() as i64 {
+        unsafe { io_write_byte(b[i as u64] as i32); }
+        i = i + 1;
+    }
+    return 0;
+}
+
+pub fn err_lit(id: i32) -> i32 {
+    let s = "";
+    if id == 0 { s = "gen_host_js: REJECT used but not declared in host/pc.rt: "; }
+    else if id == 1 { s = "gen_host_js: REJECT no passthrough template for: "; }
+    else if id == 2 { s = "\n"; }
+    let b = s.as_bytes();
+    let i: i64 = 0;
+    while i < s.len() as i64 {
+        unsafe { io_err_byte(b[i as u64] as i32); }
+        i = i + 1;
+    }
+    return 0;
+}
+pub fn err_token(file: i32, start: i32, len: i32) -> i32 {
+    let i: i32 = 0;
+    while i < len {
+        unsafe { io_err_byte(io_read_byte(file, start + i)); }
+        i = i + 1;
+    }
+    err_lit(2);
+    return 0;
+}
+pub fn tok_eq_name(file: i32, id: i32) -> i32 {
+    if *TOK_LEN.lock().unwrap() != name_len(id) { return 0; }
+    let i: i32 = 0;
+    while i < *TOK_LEN.lock().unwrap() {
+        if unsafe { io_read_byte(file, *TOK_START.lock().unwrap() + i) } != name_byte(id, i) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+pub fn tok_is_pc(file: i32) -> i32 {
+    if *TOK_LEN.lock().unwrap() <= 3 { return 0; }
+    if unsafe { io_read_byte(file, *TOK_START.lock().unwrap()) } != 112 { return 0; }
+    if unsafe { io_read_byte(file, *TOK_START.lock().unwrap() + 1) } != 99 { return 0; }
+    if unsafe { io_read_byte(file, *TOK_START.lock().unwrap() + 2) } != 95 { return 0; }
+    return 1;
+}
+pub static USED0: Mutex<i64> = Mutex::new(0);
+pub static USED1: Mutex<i64> = Mutex::new(0);
+pub static DECL0: Mutex<i64> = Mutex::new(0);
+pub static DECL1: Mutex<i64> = Mutex::new(0);
+pub fn mark_used(id: i32) -> i32 {
+    if id < 63 { *USED0.lock().unwrap() = *USED0.lock().unwrap() | ((1 as i64) << (id as i64)); }
+    else { *USED1.lock().unwrap() = *USED1.lock().unwrap() | ((1 as i64) << ((id - 63) as i64)); }
+    return 0;
+}
+pub fn is_used(id: i32) -> i32 {
+    if id < 63 {
+        if *USED0.lock().unwrap() & ((1 as i64) << (id as i64)) != 0 { return 1; }
+        return 0;
+    }
+    if *USED1.lock().unwrap() & ((1 as i64) << ((id - 63) as i64)) != 0 { return 1; }
+    return 0;
+}
+pub fn mark_decl(id: i32) -> i32 {
+    if id < 63 { *DECL0.lock().unwrap() = *DECL0.lock().unwrap() | ((1 as i64) << (id as i64)); }
+    else { *DECL1.lock().unwrap() = *DECL1.lock().unwrap() | ((1 as i64) << ((id - 63) as i64)); }
+    return 0;
+}
+pub fn is_decl(id: i32) -> i32 {
+    if id < 63 {
+        if *DECL0.lock().unwrap() & ((1 as i64) << (id as i64)) != 0 { return 1; }
+        return 0;
+    }
+    if *DECL1.lock().unwrap() & ((1 as i64) << ((id - 63) as i64)) != 0 { return 1; }
+    return 0;
+}
+pub fn find_id(file: i32) -> i32 {
+    let start: i32 = *TOK_START.lock().unwrap();
+    let len: i32 = *TOK_LEN.lock().unwrap();
+    let id: i32 = 0;
+    while id < tpl_count() {
+        *TOK_START.lock().unwrap() = start;
+        *TOK_LEN.lock().unwrap() = len;
+        if tok_eq_name(file, id) == 1 { return id; }
+        id = id + 1;
+    }
+    *TOK_START.lock().unwrap() = start;
+    *TOK_LEN.lock().unwrap() = len;
+    return 0 - 1;
+}
+
+pub fn token_declared(start: i32, len: i32) -> i32 {
+    let pos: i32 = next_token(1, 0);
+    let prev_start: i32 = 0;
+    let prev_len: i32 = 0;
+    while pos != 0 - 1 {
+        if *TOK_LEN.lock().unwrap() == len && prev_len == 2
+            && unsafe { io_read_byte(1, prev_start) } == 102
+            && unsafe { io_read_byte(1, prev_start + 1) } == 110 {
+            let same: i32 = 1;
+            let i: i32 = 0;
+            while i < len {
+                if unsafe { io_read_byte(1, *TOK_START.lock().unwrap() + i) }
+                    != unsafe { io_read_byte(0, start + i) } { same = 0; }
+                i = i + 1;
+            }
+            if same == 1 { return 1; }
+        }
+        prev_start = *TOK_START.lock().unwrap();
+        prev_len = *TOK_LEN.lock().unwrap();
+        pos = next_token(1, pos);
+    }
+    return 0;
+}
+pub fn scan_used() -> i32 {
+    let pos: i32 = next_token(0, 0);
+    while pos != 0 - 1 {
+        if tok_is_pc(0) == 1 {
+            let start: i32 = *TOK_START.lock().unwrap();
+            let len: i32 = *TOK_LEN.lock().unwrap();
+            let id: i32 = find_id(0);
+            if id == 0 - 1 {
+                if token_declared(start, len) == 1 { err_lit(1); }
+                else { err_lit(0); }
+                err_token(0, start, len);
+                return 1;
+            }
+            mark_used(id);
+            *TOK_START.lock().unwrap() = start;
+            *TOK_LEN.lock().unwrap() = len;
+        }
+        pos = next_token(0, pos);
+    }
+    return 0;
+}
+pub fn scan_declared() -> i32 {
+    let pos: i32 = next_token(1, 0);
+    let prev_start: i32 = 0;
+    let prev_len: i32 = 0;
+    while pos != 0 - 1 {
+        if tok_is_pc(1) == 1 && prev_len == 2
+            && unsafe { io_read_byte(1, prev_start) } == 102
+            && unsafe { io_read_byte(1, prev_start + 1) } == 110 {
+            let p: i32 = pos;
+            let b: i32 = unsafe { io_read_byte(1, p) };
+            while b == 32 || b == 9 { p = p + 1; b = unsafe { io_read_byte(1, p) }; }
+            if b == 40 {
+                let id: i32 = find_id(1);
+                if id != 0 - 1 { mark_decl(id); }
+            }
+        }
+        prev_start = *TOK_START.lock().unwrap();
+        prev_len = *TOK_LEN.lock().unwrap();
+        pos = next_token(1, pos);
+    }
+    return 0;
+}
+pub fn generate() -> i32 {
+    if scan_used() != 0 { return 1; }
+    scan_declared();
+    let id: i32 = 0;
+    while id < tpl_count() {
+        if is_used(id) == 1 && is_decl(id) == 0 {
+            err_lit(0);
+            let i: i32 = 0;
+            while i < name_len(id) {
+                unsafe { io_err_byte(name_byte(id, i)); }
+                i = i + 1;
+            }
+            err_lit(2);
+            return 1;
+        }
+        id = id + 1;
+    }
+    emit_lit(0);
+    id = 0;
+    let count: i32 = 0;
+    while id < tpl_count() {
+        if is_used(id) == 1 {
+            count = count + 1;
+            unsafe { io_write_byte(32); }
+            unsafe { io_write_byte(32); }
+            unsafe { io_write_byte(32); }
+            unsafe { io_write_byte(32); }
+            emit_name(id);
+            unsafe { io_write_byte(58); }
+            unsafe { io_write_byte(32); }
+            emit_lit(id + 2);
+            unsafe { io_write_byte(44); }
+            unsafe { io_write_byte(10); }
+        }
+        id = id + 1;
+    }
+    emit_lit(1);
+    return 0 - count;
+}

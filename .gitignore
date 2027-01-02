@@ -3,3 +3,5 @@ vendor/
 *.sa
 *.s
 logic.mjs
+tools/gen_host_js.sla
+tools/gen_host_js.logic.mjs
