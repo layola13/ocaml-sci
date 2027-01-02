@@ -6173,7 +6173,16 @@ function __fs_metadata_json(ptr, len) {
   if (!__fs_dir_args_ok(ptr, len, 0)) return [1, 0];
   try {
     const m = __fs_meta_of(__fs_path(ptr, len));
-    const ms = function (ns) { return Number(ns / 1000000n); };
+    /* js258: BigInt division truncates toward zero, so a
+       pre-epoch sub-ms time (-1500.5ms) answered -1500
+       where the interpreter's fs_metadata_json_ext floors
+       t *. 1000 and answers -1501.  Floor-divide here;
+       the *_ms field accessors keep truncating, matching
+       the interpreter's Int64.of_float there. */
+    const ms = function (ns) {
+      const q = ns / 1000000n;
+      return Number(ns % 1000000n < 0n ? q - 1n : q);
+    };
     const json = "{\"createdAtMs\":" + ms(m.ctimeNs)
       + ",\"isDirectory\":" + m.isDir
       + ",\"isFile\":" + m.isFile
