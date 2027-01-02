@@ -55,7 +55,8 @@ verification / audit merge pending.
 41. hash-sha1 cut: hash_new sha1 pure-JS digest (p17 saSha1, p12 dispatch), audit index mock-gate entry (muse 114564)
 42. hash-md5 cut: hash_new md5 pure-JS digest (p17 saMd5 RFC1321, p12 dispatch), probe 10/10 vs node:crypto
 43. hash-sha512 cut: hash_new sha512 pure-JS digest (p17 saSha512 FIPS180-4 BigInt, p12 dispatch), probe 10/10 vs node:crypto
-44. hash-sha384 cut (this commit): hash_new sha384 pure-JS digest (p17 saSha512 is384 IV+48B truncate, p12 dispatch), probe 10/10 vs node:crypto
+44. hash-sha384 cut: hash_new sha384 pure-JS digest (p17 saSha512 is384 IV+48B truncate, p12 dispatch), probe 10/10 vs node:crypto
+45. hash-sha224 cut (this commit): hash_new sha224 pure-JS digest (p12 saSha256 is224 IV+28B truncate, dispatch), probe 10/10 vs node:crypto
 
 ## Exact-1924 evidence (fullstack-package2, 2027-01-02)
 - Cold build 17/17, 5.762s, bin 11274592B, sha256 a4732d45fb037f226795a2e2baee6bdaf46a40960f290833745adc2f3abf0925, --version rc0

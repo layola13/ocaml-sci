@@ -581,7 +581,7 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
       return 0;
     },
     // node:crypto createHash shape,
-    // sha256+sha1+md5+sha512+sha384,
+    // sha256+sha1+md5+sha512+sha384+sha224,
     // pure JS digest (no node:crypto, browser-safe;
     // saSha1 in p17, p12 full). Other algorithms
     // throw loudly. update returns a fresh handle
@@ -590,7 +590,7 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
       const alg = jsReadStr(algPtr, algLen, "hash_new alg");
       if (alg !== "sha256" && alg !== "sha1"
           && alg !== "md5" && alg !== "sha512"
-          && alg !== "sha384")
+          && alg !== "sha384" && alg !== "sha224")
         throw new Error("sa-wasm: hash_new unsupported"
           + " alg: " + alg);
       return jsNewHandle({ kind: "hash", alg,
@@ -619,6 +619,7 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
           : h.alg === "sha512" ? saSha512(all)
           : h.alg === "md5" ? saMd5(all)
           : h.alg === "sha1" ? saSha1(all)
+          : h.alg === "sha224" ? saSha256(all, true)
           : saSha256(all) });
     },
     buf_length: (self) => {
@@ -741,9 +742,10 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
     while (performance.now() < end) { /* busy-wait */ }
   }
 
-  // Pure-JS SHA-256 (FIPS 180-4), browser-safe; used
-  // by hash_digest so no node:crypto is needed.
-  function saSha256(bytes) {
+  // Pure-JS SHA-256/SHA-224 (FIPS 180-4; is224
+  // selects the SHA-224 IV, truncates to 28 bytes),
+  // browser-safe; hash_digest, no node:crypto.
+  function saSha256(bytes, is224) {
     const K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,
       0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,
       0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,
@@ -757,8 +759,11 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
       0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,
       0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,
       0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
-    let h = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
-      0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    let h = is224
+      ? [0xc1059ed8,0x367cd507,0x3070dd17,0xf70e5939,
+        0xffc00b31,0x68581511,0x64f98fa7,0xbefa4fa4]
+      : [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
+        0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
     const bitLen = bytes.length * 8;
     const total = (((bytes.length + 9 + 63) >> 6) << 6);
     const msg = new Uint8Array(total);
@@ -795,7 +800,7 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
     const out = new Uint8Array(32);
     const odv = new DataView(out.buffer);
     h.forEach((v, i) => odv.setUint32(4 * i, v >>> 0));
-    return out;
+    return is224 ? out.slice(0, 28) : out;
   }
   function checkFree(ptr, what) {
     const p = Number(ptr);
