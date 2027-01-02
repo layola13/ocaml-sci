@@ -763,6 +763,7 @@ else self.onmessage = (ev) => {
         whole.push_str(GLUE_LIBC);
         whole.push_str(GLUE_HTTP);
         whole.push_str(GLUE_SQLITE);
+        whole.push_str(GLUE_FDWRITE);
         whole.push_str(GLUE_TAIL);
         // fetch-guest refusal must precede saJspiPlan
         // (TAIL first line), else the JSPI-coupling

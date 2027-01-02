@@ -1,0 +1,46 @@
+// glue family-fdwrite/tls (new part: p12 full).
+// Cut1 sa_fd_write default host face + sa_last_errno
+// single slot (success does not clear; OCaml glue
+// shape). Bare-fd semantics (interp/ASM): byte count
+// on success, -1 with raw errno in the slot on
+// failure. fd1 stdout / fd2 stderr (Node raw bytes;
+// browser console text, disclosed not a raw channel);
+// virtual fdTable null/zero writes discard; fd0 and
+// unknown fds -1/EBADF 9 (no throw, bare-fd shape);
+// len<0 -1/EINVAL 22; buf out of bounds throws loudly
+// via range() (libc family ruling, BEAR approved).
+// cap_fs via sa_fd_ contract prefix. Host override
+// wins; defaultHost:false disables (missing loud).
+use super::*;
+pub const GLUE_FDWRITE: &str = r#"  // family-fdwrite: see p17 header. State is
+  // per-instance; threaded worker faces land in the
+  // tls cut with per-thread closure state.
+  let saLastErrno = 0;
+  if (options.defaultHost !== false)
+    Object.assign(libcDefaults, {
+    sa_last_errno: () => saLastErrno,
+    sa_fd_write: (fd, buf, len) => {
+      const f = Number(fd), n = Number(len);
+      if (!Number.isInteger(n) || n < 0) {
+        saLastErrno = 22; return -1n;
+      }
+      const [p] = range(buf, n, "sa_fd_write");
+      const bytes = memView().slice(p, p + n);
+      if (f === 1 || f === 2) {
+        if (typeof process !== "undefined"
+            && process.stdout && process.stderr) {
+          (f === 1 ? process.stdout
+            : process.stderr).write(bytes);
+        } else {
+          const s = new TextDecoder("utf-8")
+            .decode(bytes);
+          if (f === 1) console.log(s);
+          else console.error(s);
+        }
+        return BigInt(n);
+      }
+      if (fdTable.has(f)) return BigInt(n);
+      saLastErrno = 9; return -1n;
+    },
+    });
+"#;
