@@ -64,6 +64,11 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
     return new TextDecoder("utf-8").decode(
       memView().subarray(ptr, ptr + n));
   };
+  // family-signal: per-instance synthetic registration
+  // table (OCaml cluster15 shape). No OS signal is
+  // delivered and the handler is never invoked;
+  // registration shape only, disclosed.
+  const sigHandlers = new Map();
   const libcDefaults = options.defaultHost === false ? {} : {
     memcpy: (dst, src, n) => {
       const [d, len] = range(dst, n, "memcpy dst");
@@ -596,6 +601,19 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
       new DataView(instanceRef.exports.memory.buffer)
         .setBigUint64(p, isNode ? 1n : 0n, true);
       return 0;
+    },
+    // family-signal: synthetic registration only.
+    // Returns sig itself (interp identity); sig outside
+    // 1..64 returns -1 (disclosed deviation from interp
+    // unconditional identity). Handler is stored and
+    // replaced on re-register, never called; no OS
+    // signal delivery. cap_host gate applies.
+    signal: (sig, handler) => {
+      const n = Number(sig);
+      if (!Number.isInteger(n) || n < 1 || n > 64)
+        return -1;
+      sigHandlers.set(n, handler);
+      return n;
     },
   };
   const wgTable = new Map();
