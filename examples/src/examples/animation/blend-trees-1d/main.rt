@@ -10,6 +10,8 @@ pub fn init() -> i32 {
     *MODEL.lock().unwrap() = unsafe { pc_new_Entity() };
     unsafe { pc_anim_clip(*MODEL.lock().unwrap(), 0, 22); }
     unsafe { pc_anim_clip(*MODEL.lock().unwrap(), 1, 23); }
+    unsafe { pc_anim_child(*MODEL.lock().unwrap(), 0, 0.0, 1.0); }
+    unsafe { pc_anim_child(*MODEL.lock().unwrap(), 1, 1.0, 0.85); }
     unsafe { pc_anim_model(*MODEL.lock().unwrap(), 21); }
     unsafe { pc_addChild(root, *MODEL.lock().unwrap()); }
     let camera: i32 = unsafe { pc_new_Entity() };

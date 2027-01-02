@@ -11,6 +11,8 @@ fn init() -> i32 {
     MODEL = pc_new_Entity();
     pc_anim_clip(MODEL, 0, 22);
     pc_anim_clip(MODEL, 1, 23);
+    pc_anim_child(MODEL, 0, 0.0, 1.0);
+    pc_anim_child(MODEL, 1, 1.0, 0.85);
     pc_anim_model(MODEL, 21);
     pc_addChild(root, MODEL);
     let camera: i32 = pc_new_Entity();

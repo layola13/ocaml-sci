@@ -1,9 +1,9 @@
-// pc-thin bottom layer: generic thin mapping rt/sla -> PlayCanvas.
-// rt code mirrors the original example structure; every pc.*
-// operation crosses as one extern call with handle + prop id.
-// Handles are small ints; strings cross as ptr/len into SA memory
-// is NOT available to host, so string-valued props use id tables
-// (mesh kind, light type, ...) defined here, mirroring pc names.
+// thin_js: BOTTOM-LEVEL ENGINE LINK ONLY. No demo logic here.
+// Every extern is one direct PlayCanvas API call; all decisions,
+// loops, math, curves, matrices and state live in rt.
+// Remaining JS is only what cannot cross the extern boundary:
+// async asset loading, pc object construction (Curve/VertexBuffer/
+// CameraFrame/state-graph), and id tables for string-valued fields.
 export const MESH = ['box','sphere','plane','capsule','cylinder','cone','torus'];
 export const LIGHT = ['directional','point','spot'];
 // asset id table: rt passes id, host resolves URL (relative to site root)
@@ -192,13 +192,18 @@ export function createThinHost(pc, app) {
         e.anim.loadStateGraph({ layers: [{ name: 'L', states: [
           { name: 'START' },
           { name: 'Movement', speed: 1, loop: true, blendTree: { type: '1D', parameter: 'blend',
-            children: [{ name: 'A', point: 0 }, { name: 'B', point: 1, speed: 0.85 }] } }],
+            children: get(h).animChildren } }],
           transitions: [{ from: 'START', to: 'Movement' }] }],
           parameters: { blend: { name: 'blend', type: 'FLOAT', value: 0 } } });
         for (const [slot, clip] of Object.entries(get(h).clips || {}))
           e.anim.baseLayer.assignAnimation('Movement.' + slot, clip);
       });
       app.assets.load(asset);
+      return 0n;
+    },
+    pc_anim_child: ([h, slot, point, speed]) => {
+      const o = get(h); o.animChildren = o.animChildren || [];
+      o.animChildren[i32(slot)] = { name: ['A','B'][i32(slot)], point: f64(point), speed: f64(speed) };
       return 0n;
     },
     pc_anim_clip: ([h, slot, id]) => {

@@ -44,3 +44,4 @@ extern fn pc_anim_clip(h: i32, slot: i32, asset: i32) -> i32;
 extern fn pc_scene_camera_set(h: i32, idx: i32, prop: i32, v: f64) -> i32;
 extern fn pc_scene_light_count(h: i32) -> i32;
 extern fn pc_scene_light_set(h: i32, idx: i32, v: f64) -> i32;
+extern fn pc_anim_child(h: i32, slot: i32, point: f64, speed: f64) -> i32;
