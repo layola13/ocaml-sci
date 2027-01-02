@@ -74,16 +74,14 @@ pub fn init() -> i32 {
     unsafe { pc_scene_clusteredLightingEnabled(1.0); }
     unsafe { pc_scene_ambientLight(root, 0.2, 0.2, 0.2); }
     *BOX.lock().unwrap() = unsafe { pc_new_Entity() };
-    unsafe { pc_bind_material(*BOX.lock().unwrap(), pc_new_StandardMaterial()); }
-    unsafe { pc_addComponent_render_box(*BOX.lock().unwrap()); }
-    unsafe { pc_material_diffuseMap_clouds(*BOX.lock().unwrap()); }
+    unsafe { pc_addComponent_render_box(*BOX.lock().unwrap(), pc_new_StandardMaterial()); }
+    unsafe { pc_material_diffuseMap_clouds(pc_render_material(*BOX.lock().unwrap())); }
     unsafe { pc_addChild(root, *BOX.lock().unwrap()); }
     *LIGHT.lock().unwrap() = unsafe { pc_new_Entity() };
     unsafe { pc_addComponent_light_point(*LIGHT.lock().unwrap()); }
     unsafe { pc_light_color(*LIGHT.lock().unwrap(), 1.0, 0.0, 0.0); }
     unsafe { pc_light_range(*LIGHT.lock().unwrap(), 10.0); }
-    unsafe { pc_bind_material(*LIGHT.lock().unwrap(), pc_new_StandardMaterial()); }
-    unsafe { pc_addComponent_render_sphere(*LIGHT.lock().unwrap()); }
+    unsafe { pc_addComponent_render_sphere(*LIGHT.lock().unwrap(), pc_new_StandardMaterial()); }
     unsafe { pc_setLocalScale(*LIGHT.lock().unwrap(), 0.1, 0.1, 0.1); }
     unsafe { pc_addChild(root, *LIGHT.lock().unwrap()); }
     let camera: i32 = unsafe { pc_new_Entity() };

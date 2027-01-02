@@ -160,9 +160,9 @@ pub fn tick(dt_micros: i32) -> i32 {
         let floor_layer: i32 = unsafe { pc_new_Layer_Floor() };
         unsafe { pc_scene_layers_insert(floor_layer, 1); }
         let floor_e: i32 = unsafe { pc_entity_findByName_Floor(*ROOM.lock().unwrap()) };
-        if floor_e > 0 { unsafe { pc_render_layers_set(floor_e, floor_layer); } }
+        if floor_e != 0 { unsafe { pc_render_layers_set(floor_e, floor_layer); } }
         let plat_e: i32 = unsafe { pc_entity_findByName_PlatformTop(*ROOM.lock().unwrap()) };
-        if plat_e > 0 { unsafe { pc_render_layers_set(plat_e, floor_layer); } }
+        if plat_e != 0 { unsafe { pc_render_layers_set(plat_e, floor_layer); } }
         unsafe { pc_camera_layers_set3(*ORBIT_CAM.lock().unwrap(), world, floor_layer, pc_LAYERID_UI()); }
         let refl: i32 = unsafe { pc_new_Entity_ReflectionCamera() };
         unsafe { pc_addComponent_camera_layers_priority(refl, world, 0 - 1); }
@@ -185,7 +185,7 @@ pub fn tick(dt_micros: i32) -> i32 {
     if *GLASS_DONE.lock().unwrap() == 0 {
         let g: i32 = unsafe { pc_model_material_Glass(*CAR.lock().unwrap()) };
         let fl: i32 = unsafe { pc_model_material_Floor(*ROOM.lock().unwrap()) };
-        if g > 0 && fl > 0 {
+        if g != 0 && fl != 0 {
             let pt: i32 = unsafe { pc_model_material_PlatformTop(*ROOM.lock().unwrap()) };
             *FLOOR_MAT.lock().unwrap() = fl;
             *PLATFORM_MAT.lock().unwrap() = pt;

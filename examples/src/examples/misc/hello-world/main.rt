@@ -7,8 +7,7 @@ pub fn init() -> i32 {
     let root: i32 = unsafe { pc_app_root() };
     unsafe { pc_scene_clusteredLightingEnabled(1.0); }
     *BOX.lock().unwrap() = unsafe { pc_new_Entity() };
-    unsafe { pc_bind_material(*BOX.lock().unwrap(), pc_new_StandardMaterial()); }
-    unsafe { pc_addComponent_render_box(*BOX.lock().unwrap()); }
+    unsafe { pc_addComponent_render_box(*BOX.lock().unwrap(), pc_new_StandardMaterial()); }
     unsafe { pc_addChild(root, *BOX.lock().unwrap()); }
     let camera: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_addComponent_camera(camera); }

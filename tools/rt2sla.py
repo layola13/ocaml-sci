@@ -9,8 +9,9 @@ Supported subset (loud reject outside it):
 - `*NAME.lock().unwrap()` read/write -> NAME
 - `unsafe { expr }` / `unsafe { stmts }` unwrapped
 - let / let mut, if/else, return, arithmetic, calls, `as` casts
+- Vec<T> locals/params (gen_js.rt template index)
 f64 extern params: SLA extern takes f64; sart js emit passes bits,
-generated host.mjs registers name and name__rt2sa_bits.
+tools/gen_js.rt inlines the host/pc.rt // js: template at each call site.
 """
 import re, sys
 
@@ -35,7 +36,7 @@ def convert(src):
         return "\n".join(out)
     src = re.sub(r'unsafe\s+extern\s+"C"\s*\{(.*?)\}', extern_block, src, flags=re.S)
     # protect string literals: regex lowering must not mangle template
-    # text inside quotes (e.g. "app.assets.load(asset)" in gen_host_js.rt)
+    # text inside quotes (e.g. "app.assets.load(asset)" in gen_js.rt)
     strings = []
     def stash(m):
         strings.append(m.group(0))
@@ -49,6 +50,8 @@ def convert(src):
     src = re.sub(r'pub\s+static\s+(\w+)\s*:\s*AtomicBool\s*=\s*AtomicBool::new\(([^)]*)\);',
                  r'static mut \1: bool = \2;', src)
     src = re.sub(r'pub\s+static\s+mut\s+', 'static mut ', src)
+    # Vec globals: static mut NAME: Vec<T> = Vec::new(); -> drop type
+    src = re.sub(r'static\s+mut\s+(\w+)\s*:\s*Vec<\w+>\s*=', r'static mut \1 =', src)
     # mutex access
     src = re.sub(r'\*\s*(\w+)\.lock\(\)\.unwrap\(\)', r'\1', src)
     src = re.sub(r'(\w+)\.load\([^)]*\)', r'\1', src)
@@ -65,7 +68,7 @@ def convert(src):
     # loud rejects for unsupported constructs in pc examples
     for pat, what in [(r'\bimpl\b', 'impl'), (r'\btrait\b', 'trait'),
                       (r'\bmatch\b', 'match'), (r'\bfor\s+\w+\s+in\b', 'for-in'),
-                      (r'\bVec<', 'Vec'), (r'\bString\b', 'String'),
+                      (r'\bString\b', 'String'),
                       (r'#\[', 'attribute'), (r'\buse\s+', 'use')]:
         if re.search(pat, src):
             reject(f"unsupported construct: {what}")

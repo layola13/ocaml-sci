@@ -18,13 +18,13 @@ export async function showSources() {
     addEventListener('mousemove', move); addEventListener('mouseup', up); };
   panel.append(grip, bar, pre);
   document.body.appendChild(panel);
-  const files = ['main.rt', 'main.sla'];
+  const files = ['main.rt', 'main.sla', 'logic.mjs', '../../../../../host/pc.rt'];
   const texts = {};
   for (const f of files) {
     try { texts[f] = await (await fetch('./' + f)).text(); }
     catch { texts[f] = '(missing ' + f + ')'; }
     const b = document.createElement('button');
-    b.textContent = f;
+    b.textContent = f.split('/').at(-1);
     b.style.cssText = 'background:#333;color:#eee;border:0;padding:4px 12px;cursor:pointer;font:12px monospace';
     b.onclick = () => { pre.innerHTML = highlight(texts[f]); };
     bar.appendChild(b);

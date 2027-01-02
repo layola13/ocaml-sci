@@ -8,8 +8,7 @@ fn init() -> i32 {
     let root: i32 = pc_app_root();
     pc_scene_clusteredLightingEnabled(1.0);
     BOX = pc_new_Entity();
-    pc_bind_material(BOX, pc_new_StandardMaterial());
-    pc_addComponent_render_box(BOX);
+    pc_addComponent_render_box(BOX, pc_new_StandardMaterial());
     pc_addChild(root, BOX);
     let camera: i32 = pc_new_Entity();
     pc_addComponent_camera(camera);

@@ -20,9 +20,9 @@ fn create_children(parent: i32, scale: f64, spacing: f64, levels: i32) -> i32 {
         while y < 2 {
             let e: i32 = pc_new_Entity();
             let kind: i32 = if rand01() < 0.5 { 0 } else { 1 };
-            pc_bind_material(e, pc_new_StandardMaterial());
-            if kind == 0 { pc_addComponent_render_box(e); } else { pc_addComponent_render_sphere(e); }
-            pc_material_diffuse(e, rand01(), rand01(), rand01());
+            let mat: i32 = pc_new_StandardMaterial();
+            if kind == 0 { pc_addComponent_render_box(e, mat); } else { pc_addComponent_render_sphere(e, mat); }
+            pc_material_diffuse(mat, rand01(), rand01(), rand01());
             pc_setLocalPosition(e, x as f64 * spacing - offset, spacing, y as f64 * spacing - offset);
             pc_setLocalScale(e, scale, scale, scale);
             pc_addChild(parent, e);

@@ -80,11 +80,11 @@ fn init() -> i32 {
     pc_setLocalPosition(CAMERA, 0.0, 0.0, 10.0);
     pc_addChild(root, CAMERA);
     let cyl: i32 = pc_new_Entity();
-    pc_bind_material(cyl, pc_new_StandardMaterial());
-    pc_addComponent_render_cylinder(cyl);
-    pc_material_glossiness(cyl, 0.6);
-    pc_material_metalness(cyl, 0.7);
-    pc_material_useMetalness(cyl, 1.0);
+    let cyl_mat: i32 = pc_new_StandardMaterial();
+    pc_addComponent_render_cylinder(cyl, cyl_mat);
+    pc_material_glossiness(cyl_mat, 0.6);
+    pc_material_metalness(cyl_mat, 0.7);
+    pc_material_useMetalness(cyl_mat, 1.0);
     pc_addChild(root, cyl);
     pc_instance_begin(cyl, 1000);
     let i: i32 = 0;

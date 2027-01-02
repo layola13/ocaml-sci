@@ -77,9 +77,8 @@ fn init() -> i32 {
     pc_setLocalScale(terrain, 30.0, 30.0, 30.0);
     pc_addChild(root, terrain);
     let pillar: i32 = pc_new_Entity();
-    pc_bind_material(pillar, pc_new_StandardMaterial());
-    pc_addComponent_render_box(pillar);
-    pc_material_diffuse(pillar, 1.0, 0.5, 0.1);
+    pc_addComponent_render_box(pillar, pc_new_StandardMaterial());
+    pc_material_diffuse(pc_render_material(pillar), 1.0, 0.5, 0.1);
     pc_setLocalScale(pillar, 10.0, 130.0, 10.0);
     pc_setLocalPosition(pillar, 180.0, 50.0, 110.0);
     pc_addChild(root, pillar);

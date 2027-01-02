@@ -79,11 +79,11 @@ pub fn init() -> i32 {
     unsafe { pc_setLocalPosition(*CAMERA.lock().unwrap(), 0.0, 0.0, 10.0); }
     unsafe { pc_addChild(root, *CAMERA.lock().unwrap()); }
     let cyl: i32 = unsafe { pc_new_Entity() };
-    unsafe { pc_bind_material(cyl, pc_new_StandardMaterial()); }
-    unsafe { pc_addComponent_render_cylinder(cyl); }
-    unsafe { pc_material_glossiness(cyl, 0.6); }
-    unsafe { pc_material_metalness(cyl, 0.7); }
-    unsafe { pc_material_useMetalness(cyl, 1.0); }
+    let cyl_mat: i32 = unsafe { pc_new_StandardMaterial() };
+    unsafe { pc_addComponent_render_cylinder(cyl, cyl_mat); }
+    unsafe { pc_material_glossiness(cyl_mat, 0.6); }
+    unsafe { pc_material_metalness(cyl_mat, 0.7); }
+    unsafe { pc_material_useMetalness(cyl_mat, 1.0); }
     unsafe { pc_addChild(root, cyl); }
     unsafe { pc_instance_begin(cyl, 1000); }
     let mut i: i32 = 0;

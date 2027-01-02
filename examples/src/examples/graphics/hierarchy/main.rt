@@ -19,9 +19,9 @@ pub fn create_children(parent: i32, scale: f64, spacing: f64, levels: i32) -> i3
         while y < 2 {
             let e: i32 = unsafe { pc_new_Entity() };
             let kind: i32 = if rand01() < 0.5 { 0 } else { 1 };
-            unsafe { pc_bind_material(e, pc_new_StandardMaterial()); }
-            if kind == 0 { unsafe { pc_addComponent_render_box(e); } } else { unsafe { pc_addComponent_render_sphere(e); } }
-            unsafe { pc_material_diffuse(e, rand01(), rand01(), rand01()); }
+            let mat: i32 = unsafe { pc_new_StandardMaterial() };
+            if kind == 0 { unsafe { pc_addComponent_render_box(e, mat); } } else { unsafe { pc_addComponent_render_sphere(e, mat); } }
+            unsafe { pc_material_diffuse(mat, rand01(), rand01(), rand01()); }
             unsafe { pc_setLocalPosition(e, x as f64 * spacing - offset, spacing, y as f64 * spacing - offset); }
             unsafe { pc_setLocalScale(e, scale, scale, scale); }
             unsafe { pc_addChild(parent, e); }
