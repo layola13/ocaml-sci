@@ -177,6 +177,66 @@ pub fn ec_body_ac(name: &str, n: usize) -> Option<String> {
             "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"ttl\", (void *)(uintptr_t)sa_p1));",
         "sa_std_net_tcp_stream_write_timeout" if n >= 2 =>
             "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"wtime\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_udp_set_broadcast" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"bcast\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_udp_set_multicast_hops_v6" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"mhops6\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_udp_set_multicast_if_v6" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"mif6\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_udp_set_multicast_loop_v4" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"mloop4\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_udp_set_multicast_loop_v6" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"mloop6\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_udp_set_multicast_ttl_v4" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"mttl4\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_udp_set_only_v6" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"onlyv6\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_udp_set_read_timeout" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"rtime\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_udp_set_recv_buffer_size" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"rcvbuf\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_udp_set_send_buffer_size" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"sndbuf\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_udp_set_ttl" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"ttl\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_udp_set_write_timeout" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"wtime\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_unix_datagram_set_mark" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"mark\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_unix_datagram_set_passcred" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"passcred\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_unix_stream_set_mark" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"mark\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_unix_stream_set_passcred" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"passcred\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_udp_broadcast" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"bcast\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_udp_multicast_hops_v6" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"mhops6\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_udp_multicast_loop_v6" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"mloop6\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_udp_only_v6" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"onlyv6\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_udp_read_timeout" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"rtime\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_udp_recv_buffer_size" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"rcvbuf\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_udp_send_buffer_size" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"sndbuf\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_udp_ttl" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"ttl\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_udp_write_timeout" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"wtime\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_unix_datagram_passcred" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"passcred\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_unix_stream_passcred" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"passcred\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_tcp_stream_set_linger" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"linger_on\", (int64_t)(uintptr_t)sa_p1, 0) + sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"linger_ns\", (int64_t)(uintptr_t)sa_p2, 0));",
+        "sa_std_net_tcp_stream_linger" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"linger_on\", (void *)(uintptr_t)sa_p1) + sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"linger_ns\", (void *)(uintptr_t)sa_p2));",
+        "sa_std_net_tcp_stream_set_keepalive_params" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"ka_idle\", (int64_t)(uintptr_t)sa_p1, 0) + sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"ka_intvl\", (int64_t)(uintptr_t)sa_p2, 0) + sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"ka_cnt\", (int64_t)(uintptr_t)sa_p3, 0));",
         _ => return None,
     };
     Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
