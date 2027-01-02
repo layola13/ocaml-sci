@@ -65,6 +65,14 @@ type ctx = {
   none_ctor : ty -> expr_desc;
   ok_ctor : ty -> ty -> expr -> expr_desc;
   err_ctor : ty -> ty -> expr -> expr_desc;
+  tuple_fields : ty -> (string * ty) list option;
+  (* shardAD (L6): fields of a tuple type, which has no
+     declared [eq]/[debug]/[hash] method to dispatch to
+     (parser: [Generic_ty ("__SlaTuple", tys)]; mono: the
+     generated [__SlaPair2_*]/[__SlaTuple*] struct), so
+     derive synthesis recurses fieldwise instead
+     ([Vec<(String, Json)>] payload of a derived enum,
+     ococrt json).  [None] for every non-tuple type. *)
 }
 
 let is_float_prim = function Sa_types.F32 | Sa_types.F64 -> true | _ -> false
@@ -84,15 +92,39 @@ let rec supported ctx derive ty =
        struct/enum/generic fields through their own derived
        [lt]/[eq] (a missing derive there is a loud
        unknown-method error at lowering).
-       Vec/slice/map/set/Box/Rc/RefCell/Option/Result fields
-       stay loud rejections, never a silent annotation. *)
+       shardBA: [Vec]/slice fields order lexicographically
+       elementwise (shorter-is-less on a common prefix, the
+       Rust [Vec] order), [Option] orders [None] below every
+       [Some] and [Result] [Ok] below [Err] (payloads
+       recurse, so [Option<(i64, String)>] pair payloads
+       order), [Box]/[Rc]/[RefCell] order through the
+       deref, and a tuple field recurses over its element
+       types instead of passing unconditionally.
+       Map/set fields stay loud rejections ([HashMap] has
+       no order in Rust; [BTreeMap] ordering is not
+       modelled yet), never a silent annotation. *)
     match ty with
     | Prim (Sa_types.Void | Sa_types.Blob_handle | Sa_types.V128) ->
         false
     | Prim _ | Ty_var _ -> true
     | Array_ty (elem, _) -> supported ctx derive elem
-    | Struct_ty _ | Enum_ty _ | Generic_ty _ ->
-        ctx.opt_payload ty = None && ctx.res_payloads ty = None
+    | Vec_ty elem | Slice_ty elem -> supported ctx derive elem
+    | Box_ty elem | Refcell_ty elem | Rc_ty (_, elem) ->
+        supported ctx derive elem
+    | Struct_ty _ | Enum_ty _ | Generic_ty _ -> (
+        match ctx.opt_payload ty with
+        | Some payload -> supported ctx derive payload
+        | None -> (
+            match ctx.res_payloads ty with
+            | Some (t, e) ->
+                supported ctx derive t && supported ctx derive e
+            | None -> (
+                match ctx.tuple_fields ty with
+                | Some fields ->
+                    List.for_all
+                      (fun (_, fty) -> supported ctx derive fty)
+                      fields
+                | None -> true)))
     | _ -> false
   else
   match ty with
@@ -134,13 +166,22 @@ let rec supported ctx derive ty =
       derive = "Copy" || derive = "Default"
       || supported ctx derive elem
   | Map_ty (kind, key, valty) ->
-      (* shardF: an aggregate-valued map field derives
-         Default (empty map) only here; Clone is synthesised
-         through the map clone method, and Eq/Debug/Hash
-         over aggregate values stay a loud derive rejection
-         (the entry intrinsics read scalar values only). *)
+      (* shardF + shardAA: an aggregate-valued map field
+         derives Default (empty map), Clone (through the map
+         clone method), and now Eq/Debug when the value type
+         itself derives them (the entry intrinsics return a
+         value copy; ococrt media_limit Service).  shardBA:
+         Hash recurses over the aggregate value copy too
+         (the [BTreeMap] Hash shape; scalar-map Hash already
+         derived here). *)
       derive <> "Copy"
-      && (derive = "Default" || !valty = None)
+      && (derive = "Default"
+          || !valty = None
+          || ((derive = "PartialEq" || derive = "Eq"
+               || derive = "Debug" || derive = "Hash")
+              && (match !valty with
+                  | Some v -> supported ctx derive v
+                  | None -> true)))
       &&
       (match !key with
        | Some I32_key | Some I32_key_i64 | Some I64_key ->
@@ -254,7 +295,29 @@ let rec gen_eq g ty a b : stmt list * expr =
       | None -> (
           match g.ctx.res_payloads ty with
           | Some (t, e) -> gen_eq_res g t e a b
-          | None -> ([], expr g (Method_call (a, "eq", [ b ])))))
+          | None -> (
+              match g.ctx.tuple_fields ty with
+              | Some fields ->
+                  let parts =
+                    List.map
+                      (fun (fname, fty) ->
+                         gen_eq g fty
+                           (expr g (Field (a, fname)))
+                           (expr g (Field (b, fname))))
+                      fields
+                  in
+                  let tail =
+                    match List.map snd parts with
+                    | [] -> expr g (Bool_lit true)
+                    | first :: rest ->
+                        List.fold_left
+                          (fun acc e ->
+                             expr g (Binary (And, acc, e)))
+                          first rest
+                  in
+                  (List.concat_map fst parts, tail)
+              | None ->
+                  ([], expr g (Method_call (a, "eq", [ b ]))))))
   | Vec_ty elem | Slice_ty elem ->
       let ok = fresh g "e" in
       let i = fresh g "e" in
@@ -326,18 +389,52 @@ let rec gen_eq g ty a b : stmt list * expr =
             [ assign g ok (expr g (Bool_lit false)) ] ]
       in
       let checks =
-        if is_map_ty ty then
-          checks
-          @ [ if_stmt g
-                (expr g
-                   (Binary
-                      ( Ne,
-                        expr g (Call ("__derive_coll_get", [ b; key ])),
-                        expr g
-                          (Call ("__derive_coll_val", [ a; ident g i ]))
-                      )))
-                [ assign g ok (expr g (Bool_lit false)) ] ]
-        else checks
+        match ty with
+        | Map_ty (_, _, valty) -> (
+            match !valty with
+            | Some vty ->
+                (* shardAA: aggregate value: bind a copy from
+                   [a] and the looked-up copy from [b] (the
+                   default is a second copy of [a]'s value, so
+                   a missing key -- already flagged by the
+                   contains check -- compares equal here and
+                   does not mask it), then recurse. *)
+                let va = fresh g "e" in
+                let vb = fresh g "e" in
+                let val_call () =
+                  expr g (Call ("__derive_coll_val", [ a; ident g i ]))
+                in
+                let (eq_stmts, eq_expr) =
+                  gen_eq g vty (ident g va) (ident g vb)
+                in
+                checks
+                @ [ stmt g (Let (va, None, val_call ()));
+                    stmt g
+                      (Let
+                         ( vb,
+                           None,
+                           expr g
+                             (Call
+                                ( "__derive_coll_get",
+                                  [ b; key; val_call () ] )) )) ]
+                @ eq_stmts
+                @ [ if_stmt g
+                      (expr g (Unary (Not, eq_expr)))
+                      [ assign g ok (expr g (Bool_lit false)) ] ]
+            | None ->
+                checks
+                @ [ if_stmt g
+                      (expr g
+                         (Binary
+                            ( Ne,
+                              expr g
+                                (Call ("__derive_coll_get", [ b; key ])),
+                              expr g
+                                (Call
+                                   ( "__derive_coll_val",
+                                     [ a; ident g i ] )) )))
+                      [ assign g ok (expr g (Bool_lit false)) ] ])
+        | _ -> checks
       in
       let body =
         { stmts = checks @ [ incr g i ]; tail = None }
@@ -445,7 +542,14 @@ and gen_eq_res g t e a b =
    listed post-order). *)
 let rec gen_debug g ty a : expr =
   match ty with
-  | Prim Sa_types.Ptr -> a
+  | Prim Sa_types.Ptr ->
+      (* shardAQ (L6b): String/str Debug is quoted and
+         escaped, not bare ([Some("hi")], not [Some(hi)]).
+         Compat only: the helper lives in the char runtime,
+         which native SLA programs do not splice. *)
+      if Sla_error.is_rattle_compat () then
+        expr g (Call ("__sla_str_debug", [ a ]))
+      else a
   | Prim _ | Raw_ptr | Ty_var _ -> format_call g "{}" [ a ]
   | Struct_ty _ | Enum_ty _ | Generic_ty _ -> (
       match g.ctx.opt_payload ty with
@@ -453,7 +557,26 @@ let rec gen_debug g ty a : expr =
       | None -> (
           match g.ctx.res_payloads ty with
           | Some (t, e) -> gen_debug_res g t e a
-          | None -> expr g (Method_call (a, "debug", []))))
+          | None -> (
+              match g.ctx.tuple_fields ty with
+              | Some fields ->
+                  let fmt =
+                    match fields with
+                    | [] -> "()"
+                    | [ _ ] -> "({},)"
+                    | _ ->
+                        "("
+                        ^ String.concat ", "
+                            (List.map (fun _ -> "{}") fields)
+                        ^ ")"
+                  in
+                  format_call g fmt
+                    (List.map
+                       (fun (fname, fty) ->
+                          gen_debug_arg g fty
+                            (expr g (Field (a, fname))))
+                       fields)
+              | None -> expr g (Method_call (a, "debug", [])))))
   | (Vec_ty elem | Slice_ty elem) as ty ->
       let helper = fresh g "debug_" in
       let elem_debug =
@@ -520,19 +643,38 @@ let rec gen_debug g ty a : expr =
       let key =
         expr g (Call (key_call, [ ident g "m"; ident g "i" ]))
       in
+      (* shardAA: an aggregate value renders through
+         [gen_debug_arg] on the value copy, like a Vec
+         element; the legacy scalar value passes through. *)
+      let val_arg =
+        let raw =
+          expr g
+            (Call ("__derive_coll_val", [ ident g "m"; ident g "i" ]))
+        in
+        match ty with
+        | Map_ty (_, _, valty) -> (
+            match !valty with
+            | Some vty -> gen_debug_arg g vty raw
+            | None -> raw)
+        | _ -> raw
+      in
       let entry =
+        (* shardBA: a string key renders through [{:?}] so
+           quotes/backslashes/control bytes escape like the
+           Rust [Debug] of the key; native SLA [{:?}] on a
+           string is bare, so native keeps the quoted [{}]
+           spelling. *)
         match (is_map_ty ty, coll_key_of ty) with
         | true, Str_key | true, Str_key_i64 ->
-            format_call g "\"{}\": {}"
-              [ key;
-                expr g
-                  (Call ("__derive_coll_val", [ ident g "m"; ident g "i" ])) ]
+            if Sla_error.is_rattle_compat () then
+              format_call g "{:?}: {}" [ key; val_arg ]
+            else format_call g "\"{}\": {}" [ key; val_arg ]
         | true, I32_key | true, I32_key_i64 | true, I64_key ->
-            format_call g "{}: {}"
-              [ key;
-                expr g
-                  (Call ("__derive_coll_val", [ ident g "m"; ident g "i" ])) ]
-        | false, Str_key | false, Str_key_i64 -> format_call g "\"{}\"" [ key ]
+            format_call g "{}: {}" [ key; val_arg ]
+        | false, Str_key | false, Str_key_i64 ->
+            if Sla_error.is_rattle_compat () then
+              format_call g "{:?}" [ key ]
+            else format_call g "\"{}\"" [ key ]
         | false, I32_key | false, I32_key_i64 | false, I64_key -> format_call g "{}" [ key ]
       in
       let recurse =
@@ -575,6 +717,7 @@ let rec gen_debug g ty a : expr =
    render through [gen_debug]. *)
 and gen_debug_arg g ty a : expr =
   match ty with
+  | Prim Sa_types.Ptr -> gen_debug g ty a
   | Prim _ | Raw_ptr -> a
   | _ -> gen_debug g ty a
 
@@ -741,7 +884,27 @@ let rec gen_hash g ty a : stmt list * expr =
                            (pat (g.ctx.err_pat t e x))
                            { stmts = err_stmts;
                              tail = Some (combine err_h 2) } ] )) )
-          | None -> ([], expr g (Method_call (a, "hash", [])))))
+          | None -> (
+              match g.ctx.tuple_fields ty with
+              | Some fields ->
+                  let parts =
+                    List.map
+                      (fun (fname, fty) ->
+                         gen_hash g fty
+                           (expr g (Field (a, fname))))
+                      fields
+                  in
+                  let tail =
+                    match List.map snd parts with
+                    | [] -> int_lit g 0
+                    | first :: rest ->
+                        List.fold_left
+                          (fun acc h -> combine g acc 31 h)
+                          first rest
+                  in
+                  (List.concat_map fst parts, tail)
+              | None ->
+                  ([], expr g (Method_call (a, "hash", []))))))
   | Vec_ty elem | Slice_ty elem ->
       let acc = fresh g "h" in
       let i = fresh g "h" in
@@ -798,18 +961,34 @@ let rec gen_hash g ty a : stmt list * expr =
       in
       let key = expr g (Call (key_call, [ a; ident g i ])) in
       let (key_stmts, key_h) = gen_hash g key_ty key in
-      let entry_h =
-        if is_map_ty ty then
-          combine g key_h 31
-            (expr g
-               (Cast
-                  ( expr g (Call ("__derive_coll_val", [ a; ident g i ])),
-                    Prim Sa_types.I64 )))
-        else key_h
+      (* shardBA: an aggregate value hashes through
+         [gen_hash] on the entry copy, like a Vec element;
+         the legacy scalar value casts to i64. *)
+      let (val_stmts, entry_h) =
+        match ty with
+        | Map_ty (_, _, valty) -> (
+            match !valty with
+            | Some vty ->
+                let (v_stmts, v_h) =
+                  gen_hash g vty
+                    (expr g
+                       (Call ("__derive_coll_val", [ a; ident g i ])))
+                in
+                (v_stmts, combine g key_h 31 v_h)
+            | None ->
+                ( [],
+                  combine g key_h 31
+                    (expr g
+                       (Cast
+                          ( expr g
+                              (Call
+                                 ("__derive_coll_val", [ a; ident g i ])),
+                            Prim Sa_types.I64 ))) ))
+        | _ -> ([], key_h)
       in
       let body =
         { stmts =
-            key_stmts
+            key_stmts @ val_stmts
             @ [ assign g acc
                   (expr g (Binary (Add, ident g acc, entry_h)));
                 incr g i ];
@@ -842,7 +1021,19 @@ let rec gen_default g ty : expr =
           match g.ctx.res_payloads ty with
           | Some (t, e) ->
               expr g (g.ctx.ok_ctor t e (gen_default g t))
-          | None -> expr g (Assoc_call (name, "default", []))))
+          | None -> (
+              match g.ctx.tuple_fields ty with
+              | Some fields ->
+                  expr g
+                    (Struct_lit
+                       ( name,
+                         List.map
+                           (fun (fname, fty) ->
+                              (fname, gen_default g fty))
+                           fields,
+                         None ))
+              | None ->
+                  expr g (Assoc_call (name, "default", [])))))
   | Generic_ty _ -> (
       match g.ctx.opt_payload ty with
       | Some payload -> expr g (g.ctx.none_ctor payload)
@@ -850,8 +1041,17 @@ let rec gen_default g ty : expr =
           match g.ctx.res_payloads ty with
           | Some (t, e) ->
               expr g (g.ctx.ok_ctor t e (gen_default g t))
-          | None ->
-              expr g (Assoc_call (ty_mangle ty, "default", []))))
+          | None -> (
+              match g.ctx.tuple_fields ty with
+              | Some fields ->
+                  expr g
+                    (Array_lit
+                       (List.map
+                          (fun (_, fty) -> gen_default g fty)
+                          fields))
+              | None ->
+                  expr g
+                    (Assoc_call (ty_mangle ty, "default", [])))))
   | Vec_ty _ -> expr g (Assoc_call ("Vec", "new", []))
   | Array_ty (elem, n) -> expr g (Array_repeat (gen_default g elem, n))
   | Box_ty elem ->
@@ -903,39 +1103,203 @@ let wants_eq names = List.mem "PartialEq" names || List.mem "Eq" names
    is [strict f0 || (f0 == o0 && rest)], with the last field
    taking the operator itself; a NaN float field makes both
    the strict test and the equality false, so every derived
-   comparison is false, as in Rust.  [gen_eq] under the
-   PartialOrd-supported field types never emits statements
-   (only Vec/map/set eq does, and those fields are rejected
-   by [supported]), so the fold is expression-only. *)
+   comparison is false, as in Rust.  shardBA: the fold is
+   statement-collecting like [gen_eq], because [Vec]/slice
+   ordering (and [Vec] equality inside the fold) needs a
+   loop; every collected statement is a pure read with
+   length-guarded indices, so running them ahead of the
+   fold expression does not change the result. *)
 let ord_method_name = function
   | Lt -> "lt" | Le -> "le" | Gt -> "gt" | Ge -> "ge"
   | _ -> assert false
 
-let rec gen_ord g op ty a b =
+let rec gen_ord g op ty a b : stmt list * expr =
+  let strict = match op with Lt | Le -> Lt | _ -> Gt in
   match ty with
+  | Vec_ty elem | Slice_ty elem ->
+      (* Lexicographic: the first differing element decides
+         by the strict operator; a common prefix falls back
+         to the length comparison under [op] itself
+         (shorter is less). *)
+      let res = fresh g "o" in
+      let i = fresh g "o" in
+      let done_ = fresh g "o" in
+      let idx v = expr g (Index (v, ident g i)) in
+      let (eq_stmts, elem_eq) = gen_eq g elem (idx a) (idx b) in
+      let (ord_stmts, elem_ord) =
+        gen_ord g strict elem (idx a) (idx b)
+      in
+      let cond =
+        expr g
+          (Binary
+             ( And,
+               expr g (Binary (And, lt_len g i a, lt_len g i b)),
+               expr g (Unary (Not, ident g done_)) ))
+      in
+      let body =
+        { stmts =
+            eq_stmts
+            @ [ if_stmt g
+                  (expr g (Unary (Not, elem_eq)))
+                  (ord_stmts
+                   @ [ assign g res elem_ord;
+                       assign g done_ (expr g (Bool_lit true)) ]);
+                incr g i ];
+          tail = None }
+      in
+      let stmts =
+        [ stmt g
+            (Let
+               ( res,
+                 None,
+                 expr g (Binary (op, len_call g a, len_call g b)) ));
+          stmt g (Let (i, None, int_lit g 0));
+          stmt g (Let (done_, None, expr g (Bool_lit false)));
+          stmt g (While (cond, body)) ]
+      in
+      (stmts, ident g res)
   | Array_ty (elem, n) ->
       gen_ord_fields g op
         (List.init n (fun i ->
              ( elem,
                expr g (Index (a, int_lit g i)),
                expr g (Index (b, int_lit g i)) )))
-  | Struct_ty _ | Enum_ty _ | Generic_ty _ ->
-      expr g (Method_call (a, ord_method_name op, [ b ]))
-  | _ -> expr g (Binary (op, a, b))
+  | Box_ty elem -> gen_ord g op elem (expr g (Deref a)) (expr g (Deref b))
+  | Rc_ty (_, elem) ->
+      gen_ord g op elem (expr g (Deref a)) (expr g (Deref b))
+  | Refcell_ty elem ->
+      let borrow v =
+        expr g (Deref (expr g (Method_call (v, "borrow", []))))
+      in
+      gen_ord g op elem (borrow a) (borrow b)
+  | Struct_ty _ | Enum_ty _ | Generic_ty _ -> (
+      match g.ctx.opt_payload ty with
+      | Some payload ->
+          (* [None] below every [Some]; payloads recurse. *)
+          let x = fresh g "o" in
+          let y = fresh g "o" in
+          let (stmts, inner_ord) =
+            gen_ord g op payload (ident g x) (ident g y)
+          in
+          let arm pat body = { pat; guard = None; body } in
+          let pat desc = { pdesc = desc; pspan = g.span } in
+          let const_arm desc value =
+            arm (pat desc)
+              { stmts = []; tail = Some (expr g (Bool_lit value)) }
+          in
+          let inner =
+            expr g
+              (Match_expr
+                 ( b,
+                   [ arm
+                       (pat (g.ctx.some_pat payload y))
+                       { stmts; tail = Some inner_ord };
+                     const_arm (g.ctx.none_pat payload)
+                       (op = Gt || op = Ge) ] ))
+          in
+          ( [],
+            expr g
+              (Match_expr
+                 ( a,
+                   [ arm
+                       (pat (g.ctx.some_pat payload x))
+                       { stmts = []; tail = Some inner };
+                     arm
+                       (pat (g.ctx.none_pat payload))
+                       { stmts = [];
+                         tail =
+                           Some
+                             (expr g
+                                (Match_expr
+                                   ( b,
+                                     [ const_arm
+                                         (g.ctx.some_pat payload y)
+                                         (op = Lt || op = Le);
+                                       const_arm
+                                         (g.ctx.none_pat payload)
+                                         (op = Le || op = Ge) ] ))) }
+                   ] )) )
+      | None -> (
+          match g.ctx.res_payloads ty with
+          | Some (t, e) ->
+              (* [Ok] below [Err] (the Rust [Result] order);
+                 payloads recurse per arm. *)
+              let x = fresh g "o" in
+              let y = fresh g "o" in
+              let (ok_stmts, ok_ord) =
+                gen_ord g op t (ident g x) (ident g y)
+              in
+              let (err_stmts, err_ord) =
+                gen_ord g op e (ident g x) (ident g y)
+              in
+              let arm pat body = { pat; guard = None; body } in
+              let pat desc = { pdesc = desc; pspan = g.span } in
+              let const_arm desc value =
+                arm (pat desc)
+                  { stmts = []; tail = Some (expr g (Bool_lit value)) }
+              in
+              let inner_ok =
+                expr g
+                  (Match_expr
+                     ( b,
+                       [ arm
+                           (pat (g.ctx.ok_pat t e y))
+                           { stmts = ok_stmts; tail = Some ok_ord };
+                         const_arm (g.ctx.err_pat t e y)
+                           (op = Lt || op = Le) ] ))
+              in
+              let inner_err =
+                expr g
+                  (Match_expr
+                     ( b,
+                       [ const_arm (g.ctx.ok_pat t e y)
+                           (op = Gt || op = Ge);
+                         arm
+                           (pat (g.ctx.err_pat t e y))
+                           { stmts = err_stmts; tail = Some err_ord }
+                       ] ))
+              in
+              ( [],
+                expr g
+                  (Match_expr
+                     ( a,
+                       [ arm
+                           (pat (g.ctx.ok_pat t e x))
+                           { stmts = []; tail = Some inner_ok };
+                         arm
+                           (pat (g.ctx.err_pat t e x))
+                           { stmts = []; tail = Some inner_err } ] )) )
+          | None -> (
+              match g.ctx.tuple_fields ty with
+              | Some fields ->
+                  gen_ord_fields g op
+                    (List.map
+                       (fun (fname, fty) ->
+                          ( fty,
+                            expr g (Field (a, fname)),
+                            expr g (Field (b, fname)) ))
+                       fields)
+              | None ->
+                  ( [],
+                    expr g
+                      (Method_call (a, ord_method_name op, [ b ])) ))))
+  | _ -> ([], expr g (Binary (op, a, b)))
 
-and gen_ord_fields g op fields =
+and gen_ord_fields g op fields : stmt list * expr =
   match fields with
-  | [] -> expr g (Bool_lit (op = Le || op = Ge))
+  | [] -> ([], expr g (Bool_lit (op = Le || op = Ge)))
   | [ (ty, a, b) ] -> gen_ord g op ty a b
   | (ty, a, b) :: rest ->
       let strict = match op with Lt | Le -> Lt | _ -> Gt in
-      let (_stmts, field_eq) = gen_eq g ty a b in
-      expr g
-        (Binary
-           ( Or,
-             gen_ord g strict ty a b,
-             expr g
-               (Binary (And, field_eq, gen_ord_fields g op rest)) ))
+      let (eq_stmts, field_eq) = gen_eq g ty a b in
+      let (ord_stmts, strict_ord) = gen_ord g strict ty a b in
+      let (rest_stmts, rest_ord) = gen_ord_fields g op rest in
+      ( eq_stmts @ ord_stmts @ rest_stmts,
+        expr g
+          (Binary
+             ( Or,
+               strict_ord,
+               expr g (Binary (And, field_eq, rest_ord)) )) )
 
 let synthesize_struct ctx span ~validate ~display ~self_name ~self_ty
     ~fields names =
@@ -971,7 +1335,7 @@ let synthesize_struct ctx span ~validate ~display ~self_name ~self_ty
   if List.mem "PartialOrd" names then
     List.iter
       (fun op ->
-         let body =
+         let (ord_stmts, body) =
            gen_ord_fields g op
              (List.map
                 (fun (fname, fty) ->
@@ -982,7 +1346,7 @@ let synthesize_struct ctx span ~validate ~display ~self_name ~self_ty
            mk_method g (ord_method_name op)
              [ param "other" self_ty ]
              (Prim Sa_types.I1)
-             { stmts = []; tail = Some body }
+             { stmts = ord_stmts; tail = Some body }
              Self_copy
            :: !methods)
       [ Lt; Le; Gt; Ge ];
@@ -1190,7 +1554,7 @@ let synthesize_enum ctx ?(validate = true) ?display ?self_name
        same-variant arm reads payloads.  Payload field types
        were validated by [supported] (string payloads order
        lexicographically; Vec/Option/Result payloads stay
-       loud). *)
+       loud; shardBA lifts Vec/Option/Result payloads). *)
     List.iter
       (fun op ->
          let arm i (v : enum_variant) =
@@ -1215,11 +1579,11 @@ let synthesize_enum ctx ?(validate = true) ?display ?self_name
            in
            let inner_arm j (w : enum_variant) =
              let b_binds = bindings "b" w in
-             let tail =
+             let (ord_stmts, tail) =
                if j < i then
-                 expr g (Bool_lit (op = Gt || op = Ge))
+                 ([], expr g (Bool_lit (op = Gt || op = Ge)))
                else if j > i then
-                 expr g (Bool_lit (op = Lt || op = Le))
+                 ([], expr g (Bool_lit (op = Lt || op = Le)))
                else
                  gen_ord_fields g op
                    (List.mapi
@@ -1231,7 +1595,7 @@ let synthesize_enum ctx ?(validate = true) ?display ?self_name
                       v.vfields)
              in
              { pat = pat w b_binds; guard = None;
-               body = { stmts = []; tail = Some tail } }
+               body = { stmts = ord_stmts; tail = Some tail } }
            in
            let inner =
              expr g

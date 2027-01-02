@@ -41,6 +41,30 @@ let coll_val_is_i64 = function
   | Str_key_i64 | I32_key_i64 -> true
   | Str_key | I32_key | I64_key -> false
 
+(* shardAW (L5b whole json): a generic collection key
+   ([HashMap<K, V>] in the rt_hashtbl_* prelude) has no
+   [coll_key] variant until instantiation, and [Map_ty]
+   carries no key type, so the parser records the key type
+   variable's name against the key ref's physical identity
+   (the [char_param_names] side-table precedent below).
+   Monomorphization reads it in [resolve_ty] (fix the key
+   variant from the substitution) and in [unify] (bind [K]
+   from an argument map whose key variant is resolved,
+   e.g. [rt_hashtbl_length(&tbl)] where [K] appears nowhere
+   else). *)
+let map_key_var_names : (coll_key option ref * string) list ref =
+  ref []
+
+let register_map_key_var keyref name =
+  map_key_var_names := (keyref, name) :: !map_key_var_names
+
+let map_key_var_of keyref =
+  match
+    List.find_opt (fun (r, _) -> r == keyref) !map_key_var_names
+  with
+  | Some (_, name) -> Some name
+  | None -> None
+
 (* Smart-pointer flavour (BC Rc/Arc/arena line): [Rc] is the
    single-threaded reference-counted handle, [Arc] the atomic
    one, [Weak] the non-owning weak handle produced by
@@ -63,6 +87,11 @@ let char_param_names : (string * string, int) Hashtbl.t =
 
 let char_field_names : (string * string, int) Hashtbl.t =
   Hashtbl.create 16
+
+(* shardX: written char identity of const/static declarations,
+   keyed by written name (a local binding of the same name
+   shadows it in lowering). *)
+let char_const_names : (string, int) Hashtbl.t = Hashtbl.create 16
 
 (* Physical spans distinguish equal offsets in different modules. *)
 module Char_cast_spans = Hashtbl.Make (struct
@@ -1101,7 +1130,15 @@ let rec ty_mangle = function
          | Some I32_key | Some I32_key_i64 -> "i32"
          | Some I64_key -> "i64k"
          | None -> "infer")
-  | Closure_ty _ -> "closure"
+  | Closure_ty (ps, r) ->
+      (* shardY: the signature is part of the identity --
+         [Mutex<Box<dyn Fn(..)>>] payload holders for
+         different signatures must not collide on one
+         generated struct name (sqrequest carries three
+         closure signatures in mutexes). *)
+      "closure_"
+      ^ String.concat "_" (List.map ty_mangle ps)
+      ^ "_ret_" ^ ty_mangle r
   | Ty_var name -> name
   | Future_ty elem -> "future_" ^ ty_mangle elem
   | Task_ty elem -> "task_" ^ ty_mangle elem

@@ -191,9 +191,36 @@ let tuple_struct_name tys =
       Printf.sprintf "__SlaTuple%d_%s" (List.length tys)
         (String.concat "_" (List.map ty_mangle tys))
 
+(* shardAB (L3): see [rewrite_ty] below -- a numeric-field
+   struct whose fields mention a type variable must never be
+   registered as a decl: mono resolves decls with an empty
+   substitution and fails on the variable, and the mangled
+   name ([__SlaPair2_i64_V]) hides the variable from
+   unification.  Such types stay generic until mono
+   instantiates them. *)
+let rec ty_mentions_ty_var = function
+  | Ty_var _ -> true
+  | Generic_ty (_, args) -> List.exists ty_mentions_ty_var args
+  | Vec_ty t | Slice_ty t | Ref_ty t | Mut_ref_ty t
+  | Box_ty t | Refcell_ty t | Future_ty t | Task_ty t
+  | Iter_ty t | Array_ty (t, _) | Rc_ty (_, t) ->
+      ty_mentions_ty_var t
+  | Closure_ty (ps, r) ->
+      List.exists ty_mentions_ty_var ps || ty_mentions_ty_var r
+  | Map_ty (_, _, valty) -> (
+      match !valty with
+      | Some v -> ty_mentions_ty_var v
+      | None -> false)
+  | Prim _ | Raw_ptr | Struct_ty _ | Enum_ty _ | Set_ty _ -> false
+
 let register_numeric_struct name fields =
-  if not (List.mem_assoc name !pair_structs) then
-    pair_structs := (name, fields) :: !pair_structs;
+  if
+    (not (List.mem_assoc name !pair_structs))
+    && not
+         (List.exists
+            (fun (_, t) -> ty_mentions_ty_var t)
+            fields)
+  then pair_structs := (name, fields) :: !pair_structs;
   Struct_ty name
 
 let tuple_struct_ty tys =
@@ -315,13 +342,20 @@ and guard_struct_name elem =
     mutex_elem_registry := (name, elem) :: !mutex_elem_registry;
   name
 
+(* shardAB (L3): keep tuple / fixed-array element types
+   mentioning a type variable in generic form here; mono
+   resolves them to the concrete numeric struct at
+   instantiation ([resolve_ty] / [unify] in sla_mono). *)
 and rewrite_ty = function
   | Generic_ty ("Chan", [ _elem ]) -> Prim Sa_types.U64
+  | Generic_ty ("__SlaTuple", tys)
+    when List.exists ty_mentions_ty_var tys ->
+      Generic_ty ("__SlaTuple", List.map rewrite_ty tys)
   | Generic_ty ("__SlaTuple", tys) ->
       tuple_struct_ty (List.map rewrite_ty tys)
   | Future_ty elem -> check_elem dummy elem; fut_struct_ty
   | Task_ty elem -> check_elem dummy elem; task_struct_ty
-  | Vec_ty (Array_ty (elem, n)) ->
+  | Vec_ty (Array_ty (elem, n)) when not (ty_mentions_ty_var elem) ->
       Vec_ty (arr_struct_ty (rewrite_ty elem) n)
   | Vec_ty elem -> Vec_ty (rewrite_ty elem)
   | Array_ty (elem, n) -> Array_ty (rewrite_ty elem, n)
@@ -330,19 +364,19 @@ and rewrite_ty = function
          representation (drop decrements the count; the
          concrete payload behind [data] is not dropped). *)
       Rc_ty (Rc, elem)
-  | Box_ty (Array_ty (elem, n)) ->
+  | Box_ty (Array_ty (elem, n)) when not (ty_mentions_ty_var elem) ->
       Box_ty (arr_struct_ty (rewrite_ty elem) n)
   | Box_ty elem -> Box_ty (rewrite_ty elem)
-  | Rc_ty (kind, Array_ty (elem, n)) ->
+  | Rc_ty (kind, Array_ty (elem, n)) when not (ty_mentions_ty_var elem) ->
       Rc_ty (kind, arr_struct_ty (rewrite_ty elem) n)
   | Rc_ty (kind, elem) -> Rc_ty (kind, rewrite_ty elem)
-  | Refcell_ty (Array_ty (elem, n)) ->
+  | Refcell_ty (Array_ty (elem, n)) when not (ty_mentions_ty_var elem) ->
       Refcell_ty (arr_struct_ty (rewrite_ty elem) n)
   | Refcell_ty elem -> Refcell_ty (rewrite_ty elem)
-  | Slice_ty (Array_ty (elem, n)) ->
+  | Slice_ty (Array_ty (elem, n)) when not (ty_mentions_ty_var elem) ->
       Slice_ty (arr_struct_ty (rewrite_ty elem) n)
   | Slice_ty elem -> Slice_ty (rewrite_ty elem)
-  | Mut_ref_ty (Slice_ty (Array_ty (elem, n))) ->
+  | Mut_ref_ty (Slice_ty (Array_ty (elem, n))) when not (ty_mentions_ty_var elem) ->
       Mut_ref_ty (Slice_ty (arr_struct_ty (rewrite_ty elem) n))
   | Mut_ref_ty elem -> Mut_ref_ty (rewrite_ty elem)
   | Ref_ty elem when is_dyn_struct elem -> elem
@@ -391,11 +425,25 @@ and rewrite_ty = function
         ( name,
           List.map
             (function
-             | Array_ty (elem, n) -> arr_struct_ty (rewrite_ty elem) n
+             | Array_ty (elem, n)
+               when not (ty_mentions_ty_var elem) ->
+                 arr_struct_ty (rewrite_ty elem) n
              | t -> rewrite_ty t)
             args )
   | Closure_ty (params, ret) ->
       Closure_ty (List.map rewrite_ty params, rewrite_ty ret)
+  | Map_ty (_, _, valty) as ty ->
+      (* shardAA: the explicit map value type rides in a ref;
+         rewrite it in place so tuple/array element shapes
+         inside it register their generated structs (ococrt
+         media_limit [HashMap<String, Vec<(Kind, Window)>>]
+         otherwise reaches mono as an undeclared
+         [__SlaTuple]).  Idempotent: a rewritten value
+         rewrites to itself. *)
+      (match !valty with
+       | Some v -> valty := Some (rewrite_ty v)
+       | None -> ());
+      ty
   | ty -> ty
 
 (* Value classification for the transform's light typing. *)
@@ -426,6 +474,22 @@ type vty =
   | VGoHandle (* face4: go task handle *)
   | VOther of ty
 
+(* shardY: closure-payload classification for container
+   construction ([Mutex::new(f)], [Box::new(f)],
+   [Arc::new(Mutex::new(f))]).  A closure value has no
+   first-class element type in this subset; the modelled
+   storage is the [Box<dyn Fn(..)>] pair, exactly the
+   annotated [Mutex<Box<dyn Fn(..)>>] shape. *)
+type closure_payload =
+  | Not_closure
+  | Closure_sig of (ty list * ty)
+      (* bare closure: storage wraps it in [Box::new] *)
+  | Closure_boxed of (ty list * ty)
+      (* already a [Box<dyn Fn>] value: store as-is *)
+  | Closure_unannotated
+      (* closure literal with an unannotated parameter:
+         no signature to store it under *)
+
 let rec vty_of_ty = function
   | Future_ty elem -> VFut elem
   | Task_ty elem -> VTask elem
@@ -443,6 +507,11 @@ let rec vty_of_ty = function
       VDyn (dyn_trait_of (Struct_ty name))
   | Ref_ty elem when is_dyn_struct elem -> VDyn (dyn_trait_of elem)
   | Generic_ty ("Chan", [ elem ]) -> VChan elem
+  | Generic_ty ("__SlaTuple", tys)
+    when List.exists ty_mentions_ty_var tys ->
+      (* shardAB (L3): do not materialise the pair struct
+         for a generic tuple (see [register_numeric_struct]) *)
+      VOther (Generic_ty ("__SlaTuple", List.map rewrite_ty tys))
   | Generic_ty ("__SlaTuple", tys) ->
       VOther (tuple_struct_ty (List.map rewrite_ty tys))
   | Generic_ty ("Mutex", [ elem ]) -> VMutex elem
@@ -674,6 +743,16 @@ type ctx = {
      tuple field index.  Set only while rewriting that
      let's initializer. *)
   mutable bt_mutex_field_hints : (int * ty) list;
+  (* shardY: let-bound closure signatures in scope, so a
+     [Mutex::new(f)] / [Arc::new(Mutex::new(f))] payload
+     whose value is a closure variable (direct literal or
+     block-tail literal, the sqrequest [send_frame] shape)
+     infers a [Box<dyn Fn(..)>] element instead of falling
+     to the uninferrable-element error.  [Not_closure]
+     tombstones a shadowing non-closure binding.
+     Saved/restored per [rw_block] and reset per function
+     body, mirroring mono's [closure_env]. *)
+  mutable bt_closure_sigs : (string * closure_payload) list;
   mutable bt_dyn_used : string list;
   (* Z1 supertraits: trait -> direct supertraits, and the
      (sub, super) dyn upcast pairs used in this program *)
@@ -1292,6 +1371,40 @@ let rec infer_ty ctx env (e : expr) : ty option =
     | Some ty when ty <> i64_ty -> Some ty
     | _ -> None
   in
+  (* shardY: a closure value's inferred type is its
+     [dyn Fn] signature (the binding classification alone
+     carries the closure body's result type).  The full
+     classification is [closure_payload_of] below; this
+     hint covers the registry and annotated literals. *)
+  let closure_sig_hint (a : expr) =
+    let rec go (a : expr) =
+      match a.edesc with
+      | Ident name -> (
+          match List.assoc_opt name ctx.bt_closure_sigs with
+          | Some (Closure_sig sig_) -> Some sig_
+          | _ -> None)
+      | Closure (params, cret, body)
+        when List.for_all (fun p -> p.cpty <> None) params ->
+          Some
+            ( List.map (fun p -> Option.get p.cpty) params,
+              match cret with
+              | Some ty -> ty
+              | None -> (
+                  match body.edesc with
+                  | If_expr
+                      ({ edesc = Bool_lit true; _ }, b, None)
+                  | Unsafe_expr b
+                    when b.tail = None ->
+                      Prim Sa_types.Void
+                  | _ -> Ty_var "__dyn_ret") )
+      | Borrow inner | Ref inner | Ref_mut inner -> go inner
+      | If_expr ({ edesc = Bool_lit true; _ }, b, None)
+      | Unsafe_expr b -> (
+          match b.tail with Some tail -> go tail | None -> None)
+      | _ -> None
+    in
+    go a
+  in
   match e.edesc with
   | Int_lit (_, Some p) -> Some (Prim p)
   | Int_lit _ -> Some i64_ty
@@ -1300,6 +1413,9 @@ let rec infer_ty ctx env (e : expr) : ty option =
   | String_lit _ -> Some (Prim Sa_types.Ptr)
   | Bool_lit _ -> Some bool_ty
   | Ident name -> (
+      match closure_sig_hint e with
+      | Some (ps, r) -> Some (Closure_ty (ps, r))
+      | None -> (
       match lookup env name with
       | Some b -> (
           match b.bvty with
@@ -1309,7 +1425,7 @@ let rec infer_ty ctx env (e : expr) : ty option =
           (* rt2sa shardB: static reference (see [rw_expr]). *)
           match List.assoc_opt name !static_vtys with
           | Some v -> Some (ty_of_vty v)
-          | None -> None))
+          | None -> None)))
   | Call ("__str_slice", base :: _) -> (
       match infer_ty ctx env base with
       | Some (Vec_ty e) -> Some (Slice_ty e)
@@ -1336,15 +1452,23 @@ let rec infer_ty ctx env (e : expr) : ty option =
          type and [Box::new] fell back to an array reading
          that expected the [40] to be a string. *)
       Some (Prim Sa_types.Ptr)
-  | Assoc_call ("Box", "new", [ a ]) ->
-      Option.map (fun t -> Box_ty t) (infer_ty ctx env a)
+  | Assoc_call ("Box", "new", [ a ]) -> (
+      match closure_sig_hint a with
+      | Some (ps, r) -> Some (Box_ty (Closure_ty (ps, r)))
+      | None ->
+          Option.map (fun t -> Box_ty t) (infer_ty ctx env a))
   | Assoc_call
       (("Rc" | "Arc" | "std::rc::Rc" | "std::sync::Arc" as k), "new", [ a ]) ->
-      Option.map
-        (fun t ->
-           Rc_ty
-             ((if k = "Arc" || k = "std::sync::Arc" then Arc else Rc), t))
-        (infer_ty ctx env a)
+      let kind =
+        if k = "Arc" || k = "std::sync::Arc" then Arc else Rc
+      in
+      (match closure_sig_hint a with
+       | Some (ps, r) ->
+           Some (Rc_ty (kind, Box_ty (Closure_ty (ps, r))))
+       | None ->
+           Option.map
+             (fun t -> Rc_ty (kind, t))
+             (infer_ty ctx env a))
   | Assoc_call (tname, "new", [ _ ])
     when atomic_prim_of_name tname <> None ->
       Some (Struct_ty tname)
@@ -1353,10 +1477,16 @@ let rec infer_ty ctx env (e : expr) : ty option =
         ("Relaxed" | "Acquire" | "Release" | "AcqRel" | "SeqCst"),
         [] ) ->
       Some (Prim Sa_types.U64)
-  | Assoc_call (("Mutex" | "std::sync::Mutex"), "new", [ a ]) ->
-      Option.map
-        (fun t -> Generic_ty ("Mutex", [ t ]))
-        (infer_ty ctx env a)
+  | Assoc_call (("Mutex" | "std::sync::Mutex"), "new", [ a ]) -> (
+      match closure_sig_hint a with
+      | Some (ps, r) ->
+          Some
+            (Generic_ty
+               ("Mutex", [ Box_ty (Closure_ty (ps, r)) ]))
+      | None ->
+          Option.map
+            (fun t -> Generic_ty ("Mutex", [ t ]))
+            (infer_ty ctx env a))
   | Assoc_call (tname, ("new" | "with_capacity"), _) -> (
       (* slabob r9j: builtin container turbofish
          ([Vec::<u8>::new()], bob render.rt:5394) names
@@ -1424,9 +1554,15 @@ let rec infer_ty ctx env (e : expr) : ty option =
           | None -> None)
       | _ -> None)
   | Some_ctor a ->
+      (* shardU2: do not filter an [i64] payload (twin of
+         the [Ok_ctor] note below): [infer_ty] returns
+         [None] for the unknown placeholder, so a [Some]
+         [i64] here is a genuine scalar payload and
+         [Some(2718i64)] / [Some(total)] must keep
+         [Option<i64>] for the match binder. *)
       Option.map
         (fun t -> Generic_ty ("Option", [ t ]))
-        (known (infer_ty ctx env a))
+        (infer_ty ctx env a)
   | Ok_ctor a ->
       (* clusters (merged bob-next): [Ok(())] unit is
          Int_lit 0, so i64 payload is the correct zero-word
@@ -1440,6 +1576,42 @@ let rec infer_ty ctx env (e : expr) : ty option =
         (infer_ty ctx env a)
   | Array_lit [] -> Some (Prim Sa_types.Void)
   | Array_lit elems -> (
+      (* shardAA: array of heterogeneous tuples
+         ([[(10i64, Some(20i64), 5i64), (10, None, 8)]],
+         ococrt media_limit driver) -- element type is the
+         first tuple's type; the second tuple alone would
+         infer through its [None] default. *)
+      let array_of_tuples =
+        match elems with
+        | { edesc = Array_lit first_fields; _ } :: _
+          when List.length first_fields >= 2
+               && List.for_all
+                    (fun el ->
+                       match el.edesc with
+                       | Array_lit fs ->
+                           List.length fs
+                           = List.length first_fields
+                       | _ -> false)
+                    elems -> (
+            let ftys =
+              List.map (infer_ty ctx env) first_fields
+            in
+            if List.exists (fun t -> t = None) ftys then None
+            else
+              let ftys = List.map Option.get ftys in
+              match ftys with
+              | t :: rest
+                when List.exists (fun u -> u <> t) rest ->
+                  Some
+                    (Array_ty
+                       ( Generic_ty ("__SlaTuple", ftys),
+                         List.length elems ))
+              | _ -> None)
+        | _ -> None
+      in
+      match array_of_tuples with
+      | Some _ as t -> t
+      | None ->
       let tys = List.map (infer_ty ctx env) elems in
       if List.exists (fun t -> t = None) tys then None
       else
@@ -1508,11 +1680,12 @@ let rec infer_ty ctx env (e : expr) : ty option =
                | None -> None)
            | _ -> None)
       | _ -> None)
-  | Method_call (recv, mname, _) -> (
+  | Method_call (recv, mname, margs) -> (
       match mname with
       | "clone" -> infer_ty ctx env recv
       | "len" -> Some (Prim Sa_types.U64)
-      | "is_empty" | "is_ok" | "is_err" | "is_some" | "is_none" ->
+      | "is_empty" | "is_ok" | "is_err" | "is_some" | "is_none"
+      | "is_ok_and" | "is_err_and" | "is_some_and" ->
           Some bool_ty
       | "into_inner" -> (
           match infer_ty ctx env recv with
@@ -1523,10 +1696,35 @@ let rec infer_ty ctx env (e : expr) : ty option =
               List.assoc_opt name !mutex_elem_registry
           | _ -> None)
       | "lock" | "try_lock" -> (
+          (* shardAK: the mutex element rides through any
+             borrow / Rc / Arc deref chain, not only a bare
+             [Mutex<T>] receiver.  A closure parameter
+             [&Arc<Mutex<HashMap<..>>>] (sqrequest [finish])
+             classifies as [Ref_ty (Rc_ty (Arc, Generic_ty
+             ("Mutex", ..)))] because closure [cpty] keeps
+             the [&] (a fn parameter's [&] is split into
+             [pref], so the fn shape already worked); the
+             guard type must still name the map element or
+             the later [guard.get(..)] match scrutinee has
+             no inferable Option payload in mono.  [Weak]
+             is excluded: it must [upgrade] first. *)
+          let rec mutex_elem = function
+            | Generic_ty ("Mutex", [ elem ]) -> Some elem
+            | Struct_ty name
+              when String.length name > 10
+                   && String.sub name 0 10 = "__BtMutex_" ->
+                List.assoc_opt name !mutex_elem_registry
+            | Rc_ty ((Rc | Arc), inner) -> mutex_elem inner
+            | Ref_ty inner | Mut_ref_ty inner -> mutex_elem inner
+            | _ -> None
+          in
           match infer_ty ctx env recv with
-          | Some (Generic_ty ("Mutex", [ elem ])) ->
-              Some (Struct_ty (guard_struct_name elem))
-          | _ -> None)
+          | Some ty -> (
+              match mutex_elem ty with
+              | Some elem ->
+                  Some (Struct_ty (guard_struct_name elem))
+              | None -> None)
+          | None -> None)
       | "split_at_mut" -> (
           match infer_ty ctx env recv with
           | Some
@@ -1589,9 +1787,80 @@ let rec infer_ty ctx env (e : expr) : ty option =
                      [ (if mname = "get_mut" then Mut_ref_ty elem
                         else Ref_ty elem) ] ))
           | Some (Generic_ty ("Option", [ elem ]))
-            when mname = "unwrap" -> Some elem
+            when mname = "unwrap" || mname = "expect"
+                 || mname = "unwrap_or"
+                 || mname = "unwrap_or_else" ->
+              Some elem
           | Some (Generic_ty ("Result", [ ok; _ ]))
-            when mname = "unwrap" -> Some ok
+            when mname = "unwrap" || mname = "expect"
+                 || mname = "unwrap_or"
+                 || mname = "unwrap_or_else" ->
+              Some ok
+          | Some (Generic_ty ("Result", [ _; error ]))
+            when mname = "unwrap_err" -> Some error
+          (* shardU2: Option/Result payload combinators keep
+             the payload type, so a match binder over
+             [parse_i64(cl).ok()] binds [total: i64] as
+             [VScalar i64] instead of losing the
+             classification to the [VOther i64] placeholder
+             (sqrequest content-length [Mutex::new(total)]).
+             Scalar payloads are the point: an [i64] payload
+             is genuine here because an unknown receiver
+             infers [None] above, never a guessed [i64]. *)
+          | Some (Generic_ty ("Result", [ ok; _ ]))
+            when mname = "ok" ->
+              Some (Generic_ty ("Option", [ ok ]))
+          | Some (Generic_ty ("Result", [ _; error ]))
+            when mname = "err" ->
+              Some (Generic_ty ("Option", [ error ]))
+          | Some (Generic_ty ("Option", [ elem ]))
+            when mname = "as_ref" ->
+              Some (Generic_ty ("Option", [ Ref_ty elem ]))
+          | Some (Generic_ty ("Option", [ elem ]))
+            when mname = "as_mut" ->
+              Some (Generic_ty ("Option", [ Mut_ref_ty elem ]))
+          | Some (Generic_ty ("Result", [ ok; error ]))
+            when mname = "as_ref" ->
+              Some
+                (Generic_ty
+                   ("Result", [ Ref_ty ok; Ref_ty error ]))
+          | Some (Generic_ty ("Result", [ ok; error ]))
+            when mname = "as_mut" ->
+              Some
+                (Generic_ty
+                   ( "Result",
+                     [ Mut_ref_ty ok; Mut_ref_ty error ] ))
+          | Some (Generic_ty ("Option", [ _ ]) as ty)
+            when mname = "filter" -> Some ty
+          | Some
+              (Generic_ty
+                 ("Option", [ Generic_ty ("Option", [ elem ]) ]))
+            when mname = "flatten" ->
+              Some (Generic_ty ("Option", [ elem ]))
+          | Some
+              (Generic_ty
+                 ( "Option",
+                   [ (Ref_ty elem | Mut_ref_ty elem) ] ))
+            when mname = "cloned" || mname = "copied" ->
+              Some (Generic_ty ("Option", [ elem ]))
+          | Some
+              (Generic_ty
+                 ( "Option",
+                   [ Generic_ty ("Result", [ ok; error ]) ] ))
+            when mname = "transpose" ->
+              Some
+                (Generic_ty
+                   ( "Result",
+                     [ Generic_ty ("Option", [ ok ]); error ] ))
+          | Some (Generic_ty ("Option", [ elem ]))
+            when mname = "ok_or" -> (
+              match margs with
+              | [ arg ] ->
+                  Option.map
+                    (fun error ->
+                       Generic_ty ("Result", [ elem; error ]))
+                    (infer_ty ctx env arg)
+              | _ -> None)
           | _ -> None))
   | If_expr (_, t, el) -> (
       (* clusters (merged bob-next): [vec![..]] desugar
@@ -1638,10 +1907,26 @@ let rec infer_ty ctx env (e : expr) : ty option =
         | Some x -> infer_ty ctx env x
         | None -> None
       in
-      match known (tail_ty t) with
-      | Some _ as ty -> ty
-      | None -> (
-          match el with Some b -> tail_ty b | None -> None))
+      (* shardU2: join both branch tails.  The old
+         [known] filter dropped a genuine [i64] (or
+         [Option<i64>] whose payload is scalar) then-tail
+         whenever the else tail was [None] (which infers
+         [None]), losing the match binder payload in
+         [match if valid { parse(cl).ok() } else { None }].
+         Equal tails keep the type; a single inferable
+         tail wins; differing tails keep the old
+         preference for the non-[i64] side. *)
+      let then_ty = tail_ty t in
+      let else_ty =
+        match el with Some b -> tail_ty b | None -> None
+      in
+      (match (then_ty, else_ty) with
+       | Some a, Some b when a = b -> Some a
+       | Some a, None -> Some a
+       | None, Some b -> Some b
+       | Some a, Some b ->
+           if a = i64_ty then Some b else Some a
+       | None, None -> None))
   | _ -> None
 
 (* Cross-use-site hints for a let-bound Mutex construction:
@@ -1952,6 +2237,70 @@ let mutex_hint_shape (e : expr) =
       n = p.cpname
   | _ -> false
 
+(* shardY: the signature comes from the literal's
+   parameter/return annotations, from a let-bound closure
+   registry entry, or from a [dyn Fn] / [Box<dyn Fn>]
+   binding type.  An unwritten return is inferred from
+   the body (a tail-less block is unit, the sqrequest
+   [emit] / ws [send_frame] shape; otherwise [infer_ty]
+   over the parameter bindings), falling back to mono's
+   [__dyn_ret] placeholder, which mono resolves at
+   coercion and rejects loudly at a call site. *)
+let closure_sig_of_literal ctx env params cret body =
+  if List.exists (fun p -> p.cpty = None) params then
+    Closure_unannotated
+  else
+    let ret =
+      match cret with
+      | Some ty -> ty
+      | None -> (
+          match body.edesc with
+          | If_expr ({ edesc = Bool_lit true; _ }, b, None)
+          | Unsafe_expr b
+            when b.tail = None ->
+              Prim Sa_types.Void
+          | _ -> (
+              let env' =
+                List.map
+                  (fun p ->
+                     { bname = p.cpname;
+                       bvty = vty_of_ty (Option.get p.cpty);
+                       bloc = LPlain })
+                  params
+                @ env
+              in
+              match infer_ty ctx env' body with
+              | Some ty -> ty
+              | None -> Ty_var "__dyn_ret"))
+    in
+    Closure_sig (List.map (fun p -> Option.get p.cpty) params, ret)
+
+let rec closure_payload_of ctx env (e : expr) =
+  match e.edesc with
+  | Closure (params, cret, body) ->
+      closure_sig_of_literal ctx env params cret body
+  | Borrow inner | Ref inner | Ref_mut inner ->
+      closure_payload_of ctx env inner
+  | If_expr ({ edesc = Bool_lit true; _ }, b, None)
+  | Unsafe_expr b -> (
+      (* block-tail closure: [{ let c = ..; move |..| .. }],
+         the sqrequest [send_frame] / [emit] shape *)
+      match b.tail with
+      | Some tail -> closure_payload_of ctx env tail
+      | None -> Not_closure)
+  | Ident name -> (
+      match List.assoc_opt name ctx.bt_closure_sigs with
+      | Some payload -> payload
+      | None -> (
+          match lookup env name with
+          | Some { bvty = VOther (Closure_ty (ps, r)); _ } ->
+              Closure_sig (ps, r)
+          | Some
+              { bvty = VOther (Box_ty (Closure_ty (ps, r))); _ } ->
+              Closure_boxed (ps, r)
+          | _ -> Not_closure))
+  | _ -> Not_closure
+
 let child_field_name = function 0 -> "child" | _ -> "child2"
 
 (* Read a binding as an expression.  [in_async] reads go
@@ -2187,6 +2536,68 @@ let dyn_coerce_payload ctx span trait payload payload_vty ~borrowed :
                                   [ expr ~span
                                       (Assoc_call
                                          ("Rc", "new", [ payload ])) ] )),
+                           i64_ty )) ) ],
+                None )))
+  | VOther
+      ( Vec_ty (Prim Sa_types.U8)
+      | Mut_ref_ty (Vec_ty (Prim Sa_types.U8))
+      | Ref_ty (Vec_ty (Prim Sa_types.U8)) )
+    when trait = "Write"
+         && Sla_error.is_rattle_compat () ->
+      (* shardT: [Vec<u8>] is an io::Write.  A borrowed
+         coercion carries the Vec place address in the
+         wrapper so writes alias the caller's Vec; an
+         owned coercion moves it behind an Rc. *)
+      let concrete =
+        if borrowed then "__SlaIoVecWriterRef"
+        else "__SlaIoVecWriter"
+      in
+      let tag =
+        match Hashtbl.find_opt ctx.dyn_tags (trait, concrete) with
+        | Some tag -> tag
+        | None ->
+            err span
+              (Printf.sprintf
+                 "no impl %s for %s (dyn/impl Trait coercion                   needs a declared trait and impl)"
+                 trait concrete)
+      in
+      if not (List.mem trait ctx.bt_dyn_used) then
+        ctx.bt_dyn_used <- trait :: ctx.bt_dyn_used;
+      let wrapper =
+        if borrowed then
+          expr ~span
+            (Struct_lit
+               ( concrete,
+                 [ ( "place",
+                     expr ~span (Ref_mut payload) ) ],
+                 None ))
+        else
+          expr ~span
+            (Struct_lit
+               ( concrete,
+                 [ ( "inner",
+                     expr ~span
+                       (Assoc_call
+                          ("Rc", "new", [ payload ])) ) ],
+                 None ))
+      in
+      Some
+        (expr ~span
+           (Struct_lit
+              ( "__BtDyn_" ^ trait,
+                [ ("tag", int_lit ~span tag);
+                  ( "data",
+                    expr ~span
+                      (Cast
+                         ( expr ~span
+                             (Assoc_call
+                                ( "Rc",
+                                  "into_raw",
+                                  [ expr ~span
+                                      (Assoc_call
+                                         ( "Rc",
+                                           "new",
+                                           [ wrapper ] )) ] )),
                            i64_ty )) ) ],
                 None )))
   | VOther (Enum_ty _ | Generic_ty _) | VScalar _ ->
@@ -2497,6 +2908,66 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
             ident ~span chname, VChan elem )
       | ("monitor", _) when not user_defined ->
           err span "monitor takes one go task handle"
+      | (("stdin" | "stdout" | "stderr") as member, [])
+        when not user_defined
+             && Sla_error.is_rattle_compat () ->
+          (* shardT: bare [use std::io::{stdin, stdout}]
+             handle constructors. *)
+          ( [],
+            expr ~span (Call ("__sla_io_" ^ member, [])),
+            VOther
+              (Struct_ty
+                 ("__SlaIo"
+                  ^ String.capitalize_ascii member)) )
+      | ("__rt2sa_write_str", [ dst; s ])
+        when Sla_error.is_rattle_compat () -> (
+          (* shardT: [write!(dst, ...)] desugars in the
+             translator to [__rt2sa_write_str(&mut dst,
+             format!(...))], whose appended helper only
+             accepts a [String] (fmt::Write).  An io::Write
+             destination (stdout/stderr lock, File,
+             TcpStream, Vec<u8>, BufWriter, Cursor, Sink,
+             generic W) routes to [write_all] over the
+             formatted bytes and yields the io::Result;
+             a String destination keeps the fmt::Write
+             helper. *)
+          let (pre, dst', dv) = rw dst in
+          let (pre2, s', _sv) = rw s in
+          let inner_ty =
+            match dv with
+            | VOther (Mut_ref_ty t) -> Some t
+            | VOther (Ref_ty t) -> Some t
+            | VOther t -> Some t
+            | VScalar t -> Some t
+            | _ -> None
+          in
+          match inner_ty with
+          | Some (Prim Sa_types.Ptr) ->
+              ( pre @ pre2,
+                expr ~span (Call (name, [ dst'; s' ])),
+                VOther
+                  (Generic_ty
+                     ("Result", [ i64_ty; i64_ty ])) )
+          | _ ->
+              let recv =
+                match dst'.edesc with
+                | Ref_mut inner | Ref inner | Borrow inner ->
+                    inner
+                | _ -> dst'
+              in
+              ( pre @ pre2,
+                expr ~span
+                  (Method_call
+                     ( recv,
+                       "write_all",
+                       [ expr ~span
+                           (Method_call
+                              (s', "as_bytes", [])) ] )),
+                VOther
+                  (Generic_ty
+                     ( "Result",
+                       [ Prim Sa_types.Void;
+                         Struct_ty "__SlaIoError" ] )) ))
       | ("sched_block_on_timeout", [ fut; ms ]) when not user_defined ->
           let (pre, fut', fv) = rw fut in
           let elem = elem_of_vty span fv in
@@ -3214,6 +3685,30 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
       | None -> (
       let (pre, recv', rv) = rw recv in
       let (pre2, args', arg_vtys) = rw_list args in
+      (* shardR: an already-rewritten string-ish argument
+         ([&str]/[String]/[PathBuf]/[OsString], the
+         [AsRef<OsStr>] shapes) as path bytes for the
+         generated process runtime, mirroring [rw_path]
+         in [rw_assoc]. *)
+      let proc_bytes_of a' v =
+        match v with
+        | VOther (Struct_ty ("__SlaPathBuf" | "__SlaOsString")) ->
+            expr ~span (Ref (expr ~span (Field (a', "bytes"))))
+        | VOther
+            ( Ref_ty (Struct_ty ("__SlaPathBuf" | "__SlaOsString"))
+            | Mut_ref_ty
+                (Struct_ty ("__SlaPathBuf" | "__SlaOsString")) ) ->
+            expr ~span
+              (Ref
+                 (expr ~span
+                    (Field (expr ~span (Deref a'), "bytes"))))
+        | _ -> (
+            match a'.edesc with
+            | Method_call (_, "as_bytes", []) -> a'
+            | Ref inner | Ref_mut inner | Borrow inner ->
+                expr ~span (Method_call (inner, "as_bytes", []))
+            | _ -> expr ~span (Method_call (a', "as_bytes", [])))
+      in
       (* BT dyn dispatch: [obj.m()] on a fat pointer, an
          [Rc<dyn T>] or a [Box<dyn T>] (same representation)
          calls the generated dispatch fn with (tag, data). *)
@@ -3324,6 +3819,31 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
                         (Deref (expr ~span (Deref recv'))),
                       VMutex elem, true )
                 | _ -> (recv', rv, false))
+            (* shardAK: the same [&Arc<Mutex<T>>] receiver
+               before [rewrite_ty] has turned the mutex into
+               its [__BtMutex_*] struct -- a closure
+               parameter annotation (sqrequest [finish:
+               &Arc<Mutex<HashMap<i64, Arc<HostEntry>>>>])
+               or an annotated let keeps the [&] in the
+               binding type, unlike a fn parameter whose
+               [&] the parser splits into [pref].  Without
+               this arm [lock] stayed an unclassified method
+               call, the guard binding carried no element
+               type, and mono rejected the [guard.get(..)]
+               match scrutinee as uninferable.  [Weak] is
+               excluded, as in the struct arm above. *)
+            | VOther
+                ( (Ref_ty
+                     (Rc_ty
+                        ((Rc | Arc), Generic_ty ("Mutex", [ elem ])))
+                  | Mut_ref_ty
+                      (Rc_ty
+                         ((Rc | Arc),
+                          Generic_ty ("Mutex", [ elem ])))) ),
+              ("lock" | "try_lock") ->
+                ( expr ~span
+                    (Deref (expr ~span (Deref recv'))),
+                  VMutex elem, true )
             (* shardL: [Arc<Mutex<T>>.lock()] derefs like Rust
                Deref; the guard fields read through the Arc
                handle exactly like the explicit deref form. *)
@@ -3698,6 +4218,176 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
                 VScalar (Prim Sa_types.I1) )
           | (VScalar _, "unwrap") -> (pre @ pre2, recv', rv)
           | (_, "raw_ns") -> (pre @ pre2, recv', VScalar (Prim Sa_types.U64))
+          (* shardR: modelled std::process::Command builder
+             methods.  String-ish arguments become path
+             bytes for the generated runtime (the builder
+             itself is an [Rc]-shared inner like
+             [OpenOptions], so chained and statement forms
+             both mutate it); [args]/[envs] array literals
+             expand to per-element builder calls bound once
+             to a temporary. *)
+          | ( VOther (Struct_ty "__SlaProcCommand"),
+              (("arg" | "env_remove" | "current_dir") as mname) )
+            when Sla_error.is_rattle_compat () -> (
+              match (args', arg_vtys) with
+              | [ a' ], [ v ] ->
+                  let runtime_mname =
+                    match mname with
+                    | "arg" -> "arg_bytes"
+                    | "env_remove" -> "env_remove_bytes"
+                    | _ -> "current_dir_bytes"
+                  in
+                  ( pre @ pre2,
+                    expr ~span
+                      (Method_call
+                         ( recv', runtime_mname,
+                           [ proc_bytes_of a' v ] )),
+                    VOther (Struct_ty "__SlaProcCommand") )
+              | _ ->
+                  err span
+                    (Printf.sprintf
+                       "Command::%s takes one argument" mname))
+          | (VOther (Struct_ty "__SlaProcCommand"), "env")
+            when Sla_error.is_rattle_compat () -> (
+              match (args', arg_vtys) with
+              | [ k'; v' ], [ kv; vv ] ->
+                  ( pre @ pre2,
+                    expr ~span
+                      (Method_call
+                         ( recv', "env_bytes",
+                           [ proc_bytes_of k' kv;
+                             proc_bytes_of v' vv ] )),
+                    VOther (Struct_ty "__SlaProcCommand") )
+              | _ -> err span "Command::env takes two arguments")
+          | (VOther (Struct_ty "__SlaProcCommand"), "args")
+            when Sla_error.is_rattle_compat () -> (
+              match args' with
+              | [ { edesc = Array_lit elems; _ } ] ->
+                  let tmp = fresh ctx "proccmd" in
+                  let steps =
+                    List.map
+                      (fun elem ->
+                         stmt ~span
+                           (Expr_stmt
+                              (expr ~span
+                                 (Method_call
+                                    ( ident ~span tmp,
+                                      "arg_bytes",
+                                      [ proc_bytes_of elem
+                                          (VOther i64_ty) ] )))))
+                      elems
+                  in
+                  ( pre @ pre2
+                    @ [ stmt ~span
+                          (Let
+                             ( tmp,
+                               Some
+                                 (Struct_ty "__SlaProcCommand"),
+                               recv' )) ]
+                    @ steps,
+                    ident ~span tmp,
+                    VOther (Struct_ty "__SlaProcCommand") )
+              | [ a' ] -> (
+                  match arg_vtys with
+                  | [ VOther (Vec_ty (Prim Sa_types.Ptr)) ] ->
+                      ( pre @ pre2,
+                        expr ~span
+                          (Method_call
+                             (recv', "args_string_vec", [ a' ])),
+                        VOther (Struct_ty "__SlaProcCommand") )
+                  | _ ->
+                      err span
+                        "Command::args takes an array literal \
+                         or Vec<String> in the slabob subset")
+              | _ -> err span "Command::args takes one argument")
+          | (VOther (Struct_ty "__SlaProcCommand"), "envs")
+            when Sla_error.is_rattle_compat () -> (
+              match args' with
+              | [ { edesc = Array_lit elems; _ } ] ->
+                  let tmp = fresh ctx "proccmd" in
+                  let steps =
+                    List.map
+                      (fun elem ->
+                         match elem.edesc with
+                         (* tuple literals desugar to array
+                            literals in the parser *)
+                         | Array_lit [ k; v ] ->
+                             stmt ~span
+                               (Expr_stmt
+                                  (expr ~span
+                                     (Method_call
+                                        ( ident ~span tmp,
+                                          "env_bytes",
+                                          [ proc_bytes_of k
+                                              (VOther i64_ty);
+                                            proc_bytes_of v
+                                              (VOther i64_ty) ] ))))
+                         | _ ->
+                             err span
+                               "Command::envs array elements \
+                                must be (key, value) tuples in \
+                                the slabob subset")
+                      elems
+                  in
+                  ( pre @ pre2
+                    @ [ stmt ~span
+                          (Let
+                             ( tmp,
+                               Some
+                                 (Struct_ty "__SlaProcCommand"),
+                               recv' )) ]
+                    @ steps,
+                    ident ~span tmp,
+                    VOther (Struct_ty "__SlaProcCommand") )
+              | _ ->
+                  err span
+                    "Command::envs takes an array literal of \
+                     (key, value) tuples in the slabob subset")
+          | ( VOther (Struct_ty "__SlaProcCommand"),
+              (("stdin" | "stdout" | "stderr") as mname) )
+            when Sla_error.is_rattle_compat () -> (
+              match (args', arg_vtys) with
+              | [ a' ], [ v ] ->
+                  let cfg =
+                    match v with
+                    | VOther (Struct_ty "__SlaProcStdio") -> a'
+                    | VOther
+                        (Struct_ty
+                           ( "__SlaIoFile"
+                           | "__SlaProcChildStdin"
+                           | "__SlaProcChildStdout"
+                           | "__SlaProcChildStderr" )) ->
+                        expr ~span
+                          (Call
+                             ( "__sla_proc_stdio_from_fd",
+                               [ expr ~span
+                                   (Method_call
+                                      (a', "as_raw_fd", [])) ] ))
+                    | VOther
+                        (Struct_ty
+                           ( "__SlaIoStdin" | "__SlaIoStdout"
+                           | "__SlaIoStderr" )) ->
+                        expr ~span
+                          (Call
+                             ( "__sla_proc_stdio_from_fd",
+                               [ expr ~span (Field (a', "fd")) ]
+                             ))
+                    | _ ->
+                        err span
+                          (Printf.sprintf
+                             "Command::%s takes a Stdio, File \
+                              or child stdio handle in the \
+                              slabob subset"
+                             mname)
+                  in
+                  ( pre @ pre2,
+                    expr ~span
+                      (Method_call (recv', mname, [ cfg ])),
+                    VOther (Struct_ty "__SlaProcCommand") )
+              | _ ->
+                  err span
+                    (Printf.sprintf
+                       "Command::%s takes one argument" mname))
           (* shardO: modelled std::fs handle/value method
              classification (the runtime impls are injected
              after this transform, so [ctx.methods] does not
@@ -3769,7 +4459,14 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
                    | "__SlaFsPermissions" | "__SlaFsFileType"
                    | "__SlaFsDirEntry" | "__SlaFsReadDir"
                    | "__SlaPathBuf" | "__SlaSystemTime"
-                   | "__SlaIoOpenOptions" )
+                   | "__SlaIoOpenOptions"
+                   (* shardR: std::process modelled types *)
+                   | "__SlaProcCommand" | "__SlaProcChild"
+                   | "__SlaProcExitStatus" | "__SlaProcOutput"
+                   | "__SlaProcStdio" | "__SlaProcChildStdin"
+                   | "__SlaProcChildStdout"
+                   | "__SlaProcChildStderr"
+                   | "__SlaProcExitCode" )
                 | Enum_ty "__SlaIoSeekFrom"),
               _ )
             when Sla_error.is_rattle_compat () ->
@@ -3785,6 +4482,69 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
                     | "append" | "create_new" | "custom_flags"
                     | "mode" ) ) ->
                     VOther (Struct_ty "__SlaIoOpenOptions")
+                | ( VOther (Struct_ty "__SlaProcCommand"),
+                    ( "arg" | "args" | "env" | "envs"
+                    | "env_remove" | "env_clear" | "current_dir"
+                    | "stdin" | "stdout" | "stderr" ) ) ->
+                    VOther (Struct_ty "__SlaProcCommand")
+                | ( VOther (Struct_ty "__SlaProcCommand"),
+                    "spawn" ) ->
+                    result (Struct_ty "__SlaProcChild")
+                | ( VOther (Struct_ty "__SlaProcCommand"),
+                    "output" ) ->
+                    result (Struct_ty "__SlaProcOutput")
+                | ( VOther (Struct_ty "__SlaProcCommand"),
+                    "status" )
+                | ( VOther (Struct_ty "__SlaProcChild"), "wait" )
+                  ->
+                    result (Struct_ty "__SlaProcExitStatus")
+                | ( VOther (Struct_ty "__SlaProcChild"),
+                    "try_wait" ) ->
+                    result
+                      (Generic_ty
+                         ( "Option",
+                           [ Struct_ty "__SlaProcExitStatus" ] ))
+                | ( VOther (Struct_ty "__SlaProcChild"),
+                    "wait_with_output" ) ->
+                    result (Struct_ty "__SlaProcOutput")
+                | ( VOther (Struct_ty "__SlaProcChild"), "kill" )
+                  ->
+                    result (Prim Sa_types.Void)
+                | ( VOther (Struct_ty "__SlaProcChild"), "id" ) ->
+                    VScalar (Prim Sa_types.U32)
+                | ( VOther (Struct_ty "__SlaProcCommand"),
+                    "get_program" ) ->
+                    VOther (Struct_ty "__SlaOsString")
+                | ( VOther (Struct_ty "__SlaProcCommand"),
+                    "get_args" ) ->
+                    VOther
+                      (Vec_ty (Struct_ty "__SlaOsString"))
+                | ( VOther (Struct_ty "__SlaProcCommand"),
+                    "get_envs" ) ->
+                    VOther
+                      (Vec_ty
+                         (Generic_ty
+                            ( "__SlaTuple",
+                              [ Struct_ty "__SlaOsString";
+                                Generic_ty
+                                  ( "Option",
+                                    [ Struct_ty "__SlaOsString" ]
+                                  ) ] )))
+                | ( VOther (Struct_ty "__SlaProcCommand"),
+                    "get_current_dir" ) ->
+                    VOther
+                      (Generic_ty
+                         ( "Option",
+                           [ Struct_ty "__SlaPathBuf" ] ))
+                | ( VOther (Struct_ty "__SlaProcExitStatus"),
+                    ( "success" | "core_dumped" | "continued" )
+                  ) ->
+                    VScalar bool_ty
+                | ( VOther (Struct_ty "__SlaProcExitStatus"),
+                    ( "code" | "signal" | "stopped_signal" ) ) ->
+                    VOther
+                      (Generic_ty
+                         ("Option", [ Prim Sa_types.I32 ]))
                 | (_, mname) -> (
                 match mname with
                 | "read" | "write" | "read_to_end"
@@ -3947,6 +4707,88 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
                               else Ref_ty elem) ] ))
                 | (VOther (Generic_ty ("Option", [ elem ])), "unwrap") ->
                     vty_of_ty elem
+                (* shardU2: classification twin of the
+                   [infer_ty] payload-combinator arms, so a
+                   let-bound [let o = parse(cl).ok()] and a
+                   direct match scrutinee both keep
+                   [Option<i64>] and the [Some(total)]
+                   binder classifies [VScalar i64] for
+                   [Mutex::new(total)]. *)
+                | ( VOther (Generic_ty ("Result", [ ok; _ ])),
+                    "ok" ) ->
+                    VOther (Generic_ty ("Option", [ ok ]))
+                | ( VOther (Generic_ty ("Result", [ _; error ])),
+                    "err" ) ->
+                    VOther (Generic_ty ("Option", [ error ]))
+                | ( VOther (Generic_ty ("Result", [ ok; _ ])),
+                    ( "unwrap" | "expect" | "unwrap_or"
+                    | "unwrap_or_else" ) ) ->
+                    vty_of_ty ok
+                | ( VOther (Generic_ty ("Result", [ _; error ])),
+                    "unwrap_err" ) ->
+                    vty_of_ty error
+                | ( VOther (Generic_ty ("Option", [ elem ])),
+                    ("expect" | "unwrap_or" | "unwrap_or_else") )
+                  ->
+                    vty_of_ty elem
+                | (VOther (Generic_ty ("Option", [ elem ])), "as_ref")
+                  ->
+                    VOther
+                      (Generic_ty ("Option", [ Ref_ty elem ]))
+                | (VOther (Generic_ty ("Option", [ elem ])), "as_mut")
+                  ->
+                    VOther
+                      (Generic_ty ("Option", [ Mut_ref_ty elem ]))
+                | ( VOther (Generic_ty ("Result", [ ok; error ])),
+                    "as_ref" ) ->
+                    VOther
+                      (Generic_ty
+                         ("Result", [ Ref_ty ok; Ref_ty error ]))
+                | ( VOther (Generic_ty ("Result", [ ok; error ])),
+                    "as_mut" ) ->
+                    VOther
+                      (Generic_ty
+                         ( "Result",
+                           [ Mut_ref_ty ok; Mut_ref_ty error ] ))
+                | (VOther (Generic_ty ("Option", [ _ ])), "filter") ->
+                    rv
+                | ( VOther
+                      (Generic_ty
+                         ( "Option",
+                           [ Generic_ty ("Option", [ elem ]) ] )),
+                    "flatten" ) ->
+                    VOther (Generic_ty ("Option", [ elem ]))
+                | ( VOther
+                      (Generic_ty
+                         ( "Option",
+                           [ (Ref_ty elem | Mut_ref_ty elem) ] )),
+                    ("cloned" | "copied") ) ->
+                    VOther (Generic_ty ("Option", [ elem ]))
+                | ( VOther
+                      (Generic_ty
+                         ( "Option",
+                           [ Generic_ty ("Result", [ ok; error ]) ]
+                         )),
+                    "transpose" ) ->
+                    VOther
+                      (Generic_ty
+                         ( "Result",
+                           [ Generic_ty ("Option", [ ok ]); error ]
+                         ))
+                | (VOther (Generic_ty ("Option", [ elem ])), "ok_or")
+                  -> (
+                    match arg_vtys with
+                    | [ VOther ty ] when ty = i64_ty ->
+                        (* Unknown error payload: keep the
+                           placeholder on the Err side only;
+                           the Ok binder stays exact. *)
+                        VOther
+                          (Generic_ty ("Result", [ elem; i64_ty ]))
+                    | [ av ] ->
+                        VOther
+                          (Generic_ty
+                             ("Result", [ elem; ty_of_vty av ]))
+                    | _ -> VOther i64_ty)
                 | (VOther (Rc_ty (kind, elem)), "clone") ->
                     VOther (Rc_ty (kind, elem))
                 | (VOther (Rc_ty (_, elem)), "downgrade") ->
@@ -4031,7 +4873,28 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
                 in
                 match concrete_tname with
                 | Some tname
-                  when not (Hashtbl.mem ctx.methods (tname, mname)) ->
+                  when not (Hashtbl.mem ctx.methods (tname, mname))
+                       (* shardT: modelled io handles carry
+                          inherent Read/Write methods in the
+                          injected runtime, which [ctx.methods]
+                          does not see; renaming those calls
+                          to the injected dyn trait impl would
+                          recurse through its delegate. *)
+                       && not
+                            (List.mem tname
+                               [ "__SlaIoCursor"; "__SlaIoFile";
+                                 "__SlaNetTcpStream";
+                                 "__SlaIoStdin"; "__SlaIoStdout";
+                                 "__SlaIoStderr"; "__SlaIoRepeat";
+                                 "__SlaIoEmpty"; "__SlaIoSink";
+                                 "__SlaIoVecWriter";
+                                 "__SlaIoVecWriterRef" ]
+                             && List.mem mname
+                                  [ "read"; "read_exact";
+                                    "read_to_end";
+                                    "read_to_string"; "read_line";
+                                    "write"; "write_all";
+                                    "flush" ]) ->
                     (* Slabob P0-D: rename only a unique trait
                        candidate (canonical primitive name
                        first, then its [usize]/[isize] alias);
@@ -4483,11 +5346,31 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
          [Option<future<T>>] (the while-let queue drain) is
          future-typed in the arm, so [name.await] resolves;
          scalar Option binders keep their element type. *)
+      (* shardU2: binder payload propagation.  When the
+         rewritten scrutinee classification fell to the
+         [VOther i64] placeholder (an if/else tail, a
+         combinator chain, any shape [rw] does not
+         classify), recover the scrutinee type with
+         [infer_ty] on the original expression before
+         binding the arm payloads; otherwise
+         [Some(total)] over [Option<i64>] binds nothing
+         and [total] later reads as unknown [VOther i64],
+         which [Mutex::new] rightly rejects.  [infer_ty]
+         never guesses: unknown stays unknown and the
+         loud boundary stands. *)
+      let binder_sv =
+        match sv with
+        | VOther ty when ty = i64_ty -> (
+            match infer_ty ctx env scrut with
+            | Some ty -> vty_of_ty ty
+            | None -> sv)
+        | _ -> sv
+      in
       let arm_bindings (arm : match_arm) =
-        match (sv, arm.pat.pdesc) with
+        match (binder_sv, arm.pat.pdesc) with
         | VOptFut elem, PSome [ name ] when name <> "_" ->
             [ { bname = name; bvty = VFut elem; bloc = LPlain } ]
-        | _ -> match_payload_bindings ctx sv arm.pat
+        | _ -> match_payload_bindings ctx binder_sv arm.pat
       in
       let arms' =
         List.map
@@ -4626,6 +5509,13 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
       let saved_ret_dyn = ctx.cur_ret_dyn in
       let saved_armed = ctx.ret_tail_armed in
       let saved_loop_guards = ctx.loop_guard_envs in
+      (* shardY: closure parameters shadow any outer
+         closure binding of the same name; outer closure
+         signatures stay visible for captures. *)
+      let saved_closure_sigs = ctx.bt_closure_sigs in
+      ctx.bt_closure_sigs <-
+        List.map (fun p -> (p.cpname, Not_closure)) params
+        @ ctx.bt_closure_sigs;
       ctx.cur_ret_dyn <- None;
       ctx.ret_tail_armed <- false;
       ctx.loop_guard_envs <- [];
@@ -4635,6 +5525,7 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
       ctx.cur_ret_dyn <- saved_ret_dyn;
       ctx.ret_tail_armed <- saved_armed;
       ctx.loop_guard_envs <- saved_loop_guards;
+      ctx.bt_closure_sigs <- saved_closure_sigs;
       ( [],
         expr ~span
           (Closure
@@ -4669,18 +5560,23 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
         match targs with [ t ] -> rewrite_ty t | _ -> i64_ty
       in
       let (e', v) =
+        (* shardAW: keep the turbofish in the AST
+           ([Generic_call]) so mono can bind a generic
+           parameter from [None::<i64>] alone
+           ([rt_option_is_none(&None::<i64>)]); the plain
+           ctor node dropped the payload type here. *)
         match (name, args') with
         | "None", [] ->
-            ( expr ~span None_ctor,
+            ( expr ~span (Generic_call (name, [ elem ], [])),
               VOther (Generic_ty ("Option", [ elem ])) )
-        | "Some", [ a' ] ->
-            ( expr ~span (Some_ctor a'),
+        | "Some", [ _ ] ->
+            ( expr ~span (Generic_call (name, [ elem ], args')),
               VOther (Generic_ty ("Option", [ elem ])) )
-        | "Ok", [ a' ] ->
-            ( expr ~span (Ok_ctor a'),
+        | "Ok", [ _ ] ->
+            ( expr ~span (Generic_call (name, [ elem ], args')),
               VOther (Generic_ty ("Result", [ elem; i64_ty ])) )
-        | "Err", [ a' ] ->
-            ( expr ~span (Err_ctor a'),
+        | "Err", [ _ ] ->
+            ( expr ~span (Generic_call (name, [ elem ], args')),
               VOther (Generic_ty ("Result", [ i64_ty; elem ])) )
         | _ ->
             err span
@@ -4940,8 +5836,10 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
           err span
             (Printf.sprintf
                "SystemTime::%s takes no arguments" member))
-  | (("std::io::ErrorKind" | "io::ErrorKind"), variant)
-    when Sla_error.is_rattle_compat () -> (
+  | (("std::io::ErrorKind" | "io::ErrorKind" | "ErrorKind"),
+     variant)
+    when Sla_error.is_rattle_compat ()
+         && not (List.mem "ErrorKind" !declared_ty_names) -> (
       match args with
       | [] ->
           ( [],
@@ -4952,12 +5850,358 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
           err span
             "std::io::ErrorKind variants take no arguments in \
              the slabob subset")
+  | ( ( "std::io::Cursor" | "io::Cursor" | "Cursor" ), "new" )
+    when Sla_error.is_rattle_compat ()
+         && not (List.mem "Cursor" !declared_ty_names) -> (
+      (* shardT: [Cursor::new(bytes)] over the generated
+         shared-Vec cursor; the argument shape picks the
+         constructor helper (Vec moves in, slice/str copy). *)
+      match args with
+      | [ a ] ->
+          let (pre, a', v) = rw a in
+          let (pre, a', helper) =
+            match a.edesc with
+            | Assoc_call ("Vec", "new", []) ->
+                (* [Cursor::new(Vec::new())]: element type
+                   is bytes by construction. *)
+                let name = fresh ctx "cursor_inner" in
+                ( pre
+                  @ [ stmt ~span
+                        (Let
+                           ( name,
+                             Some
+                               (Vec_ty (Prim Sa_types.U8)),
+                             a' )) ],
+                  ident ~span name,
+                  "__sla_io_cursor_new_vec" )
+            | _ ->
+                let helper =
+                  match v with
+                  | VOther (Vec_ty _) ->
+                      "__sla_io_cursor_new_vec"
+                  | VOther (Prim Sa_types.Ptr) ->
+                      "__sla_io_cursor_new_str"
+                  | VOther (Ref_ty (Prim Sa_types.Ptr)) ->
+                      "__sla_io_cursor_new_str"
+                  | _ -> "__sla_io_cursor_new_slice"
+                in
+                (pre, a', helper)
+          in
+          ( pre,
+            expr ~span (Call (helper, [ a' ])),
+            VOther (Struct_ty "__SlaIoCursor") )
+      | _ -> err span "Cursor::new takes one argument")
+  | (("std::io::IoSlice" | "io::IoSlice" | "IoSlice"), "new")
+    when Sla_error.is_rattle_compat ()
+         && not (List.mem "IoSlice" !declared_ty_names) -> (
+      match args with
+      | [ a ] ->
+          let (pre, a', _) = rw a in
+          ( pre,
+            expr ~span (Call ("__sla_io_slice_new", [ a' ])),
+            VOther (Struct_ty "__SlaIoSlice") )
+      | _ -> err span "IoSlice::new takes one argument")
+  | ( ( "std::io::IoSliceMut" | "io::IoSliceMut"
+      | "IoSliceMut" ),
+      "new" )
+    when Sla_error.is_rattle_compat ()
+         && not (List.mem "IoSliceMut" !declared_ty_names) -> (
+      match args with
+      | [ a ] ->
+          let (pre, a', _) = rw a in
+          ( pre,
+            expr ~span
+              (Struct_lit
+                 ( "__SlaIoSliceMut",
+                   [ ( "place",
+                       expr ~span
+                         (Call ("__sla_io_mut_slice", [ a' ])) )
+                   ],
+                   None )),
+            VOther (Struct_ty "__SlaIoSliceMut") )
+      | _ -> err span "IoSliceMut::new takes one argument")
+  | ( ( "std::io::BufReader" | "io::BufReader" | "BufReader"
+      | "std::io::BufWriter" | "io::BufWriter" | "BufWriter" ),
+      (("new" | "with_capacity") as member) )
+    when Sla_error.is_rattle_compat ()
+         && not (List.mem "BufReader" !declared_ty_names)
+         && not (List.mem "BufWriter" !declared_ty_names) -> (
+      (* shardT: buffered adapters keep the inner type;
+         construction goes through a generic runtime helper
+         so the adapter struct literal carries the concrete
+         inner type. *)
+      let is_reader =
+        String.length tname >= 9
+        && String.sub tname (String.length tname - 9) 9
+           = "BufReader"
+      in
+      let base =
+        if is_reader then "buf_reader" else "buf_writer"
+      in
+      let result_ty inner_ty =
+        VOther
+          (Generic_ty
+             ( (if is_reader then "__SlaIoBufReader"
+                else "__SlaIoBufWriter"),
+               [ inner_ty ] ))
+      in
+      let fix_inner inner =
+        (* [BufWriter::new(Vec::new())]: the inner Vec
+           element is only inferred from later writes in
+           Rust; the modelled writer is over bytes, so
+           bind it as [Vec<u8>] explicitly. *)
+        match inner.edesc with
+        | Assoc_call ("Vec", "new", []) when not is_reader ->
+            let name = fresh ctx "bw_inner" in
+            let (pre, inner', _v) = rw inner in
+            ( pre
+              @ [ stmt ~span
+                    (Let
+                       ( name,
+                         Some (Vec_ty (Prim Sa_types.U8)),
+                         inner' )) ],
+              ident ~span name,
+              Vec_ty (Prim Sa_types.U8) )
+        | _ ->
+            let (pre, inner', v) = rw inner in
+            let inner_ty =
+              match v with
+              | VOther ty -> ty
+              | _ -> Prim Sa_types.I64
+            in
+            (pre, inner', inner_ty)
+      in
+      match (member, args) with
+      | "new", [ inner ] ->
+          let (pre, inner', inner_ty) = fix_inner inner in
+          ( pre,
+            expr ~span
+              (Call ("__sla_io_" ^ base ^ "_new", [ inner' ])),
+            result_ty inner_ty )
+      | "with_capacity", [ cap; inner ] ->
+          let (pre, cap', _) = rw cap in
+          let (pre2, inner', inner_ty) = fix_inner inner in
+          ( pre @ pre2,
+            expr ~span
+              (Call
+                 ( "__sla_io_" ^ base ^ "_with_capacity",
+                   [ cap'; inner' ] )),
+            result_ty inner_ty )
+      | _ ->
+          err span
+            (Printf.sprintf
+               "%s::%s argument count in the slabob subset"
+               tname member))
+  | (("std::io" | "io"), ("copy" | "sink" | "empty" | "repeat"))
+    when Sla_error.is_rattle_compat () -> (
+      (* shardT: [io::copy] generic over reader/writer,
+         [io::sink]/[io::empty]/[io::repeat] adapters. *)
+      match (member, args) with
+      | "copy", [ r; w ] ->
+          let strip a =
+            match a.edesc with
+            | Ref_mut inner | Ref inner | Borrow inner -> inner
+            | _ -> a
+          in
+          let (pre, r', rv) = rw (strip r) in
+          let (pre2, w', wv) = rw (strip w) in
+          (* The generic copy helper takes its endpoints by
+             value; clone the modelled handles (shared Rc
+             state) so the caller's places stay usable,
+             like the [&mut] Rust signature. *)
+          let clone_handle e v =
+            match v with
+            | VOther (Struct_ty name)
+              when String.length name >= 7
+                   && (String.sub name 0 7 = "__SlaIo"
+                       || name = "__SlaNetTcpStream") ->
+                expr ~span (Method_call (e, "clone", []))
+            | _ -> e
+          in
+          let r' = clone_handle r' rv in
+          let w' = clone_handle w' wv in
+          (* A [Vec<u8>] destination must be written
+             through its place: a by-value header copy
+             loses the length updates.  A [&[u8]] source
+             advances its slice place by the copied
+             count. *)
+          let call =
+            match (rv, wv) with
+            | ( VOther
+                  ( Slice_ty (Prim Sa_types.U8)
+                  | Ref_ty (Slice_ty (Prim Sa_types.U8))
+                  | Mut_ref_ty
+                      (Slice_ty (Prim Sa_types.U8))
+                  | Prim Sa_types.Ptr ),
+                VOther (Vec_ty (Prim Sa_types.U8)) ) ->
+                let tmp = fresh ctx "copy_slice" in
+                expr ~span
+                  (Unsafe_expr
+                     { stmts =
+                         [ stmt ~span
+                             (Let
+                                ( tmp,
+                                  None,
+                                  expr ~span
+                                    (Call
+                                       ( "__sla_io_copy_from_slice_to_vec",
+                                         [ r';
+                                           expr ~span
+                                             (Ref_mut w') ] ))
+                                ));
+                           stmt ~span
+                             (Place_assign
+                                ( r',
+                                  None,
+                                  expr ~span
+                                    (Call
+                                       ( "__str_slice",
+                                         [ r';
+                                           expr ~span
+                                             (Field
+                                                ( ident ~span
+                                                    tmp,
+                                                  "1" ));
+                                           expr ~span
+                                             (Method_call
+                                                ( r',
+                                                  "len",
+                                                  [] )) ] )) ))
+                         ];
+                       tail =
+                         Some
+                           (expr ~span
+                              (Field (ident ~span tmp, "0"))) })
+            | VOther
+                  ( Slice_ty (Prim Sa_types.U8)
+                  | Ref_ty (Slice_ty (Prim Sa_types.U8))
+                  | Mut_ref_ty
+                      (Slice_ty (Prim Sa_types.U8))
+                  | Prim Sa_types.Ptr ),
+                _ ->
+                let tmp = fresh ctx "copy_slice" in
+                expr ~span
+                  (Unsafe_expr
+                     { stmts =
+                         [ stmt ~span
+                             (Let
+                                ( tmp,
+                                  None,
+                                  expr ~span
+                                    (Call
+                                       ( "__sla_io_copy_from_slice",
+                                         [ r'; w' ] )) ));
+                           stmt ~span
+                             (Place_assign
+                                ( r',
+                                  None,
+                                  expr ~span
+                                    (Call
+                                       ( "__str_slice",
+                                         [ r';
+                                           expr ~span
+                                             (Field
+                                                ( ident ~span
+                                                    tmp,
+                                                  "1" ));
+                                           expr ~span
+                                             (Method_call
+                                                ( r',
+                                                  "len",
+                                                  [] )) ] )) ))
+                         ];
+                       tail =
+                         Some
+                           (expr ~span
+                              (Field (ident ~span tmp, "0"))) })
+            | _, VOther (Vec_ty (Prim Sa_types.U8)) ->
+                expr ~span
+                  (Call
+                     ( "__sla_io_copy_to_vec",
+                       [ r';
+                         expr ~span (Ref_mut w') ] ))
+            | _ ->
+                expr ~span
+                  (Call ("__sla_io_copy", [ r'; w' ]))
+          in
+          (pre @ pre2, call, fs_result (Prim Sa_types.U64))
+      | "sink", [] ->
+          ( [],
+            expr ~span
+              (Struct_lit ("__SlaIoSink", [], None)),
+            VOther (Struct_ty "__SlaIoSink") )
+      | "empty", [] ->
+          ( [],
+            expr ~span
+              (Struct_lit ("__SlaIoEmpty", [], None)),
+            VOther (Struct_ty "__SlaIoEmpty") )
+      | "repeat", [ b ] ->
+          let (pre, b', _) = rw b in
+          ( pre,
+            expr ~span (Call ("__sla_io_repeat", [ b' ])),
+            VOther (Struct_ty "__SlaIoRepeat") )
+      | _ ->
+          err span
+            (Printf.sprintf
+               "std::io::%s argument count in the slabob \
+                subset"
+               member))
+  | ( ( "std::io::Error" | "io::Error" | "Error" ),
+      (("new" | "from" | "from_raw_os_error" | "last_os_error")
+       as member) )
+    when Sla_error.is_rattle_compat ()
+         && not (List.mem "Error" !declared_ty_names) -> (
+      (* shardT: [io::Error] constructors over the generated
+         error struct (kind discriminant + message). *)
+      match (member, args) with
+      | "new", [ kind; msg ] ->
+          let (pre, kind', _) = rw kind in
+          let (pre2, msg', mv) = rw msg in
+          (match mv with
+           | VOther (Prim Sa_types.Ptr)
+           | VScalar (Prim Sa_types.Ptr)
+           | VOther (Ref_ty (Prim Sa_types.Ptr)) -> ()
+           | _ ->
+               err span
+                 "io::Error::new message must be a string \
+                  in the slabob subset");
+          ( pre @ pre2,
+            expr ~span
+              (Call ("__sla_io_error_new", [ kind'; msg' ])),
+            VOther (Struct_ty "__SlaIoError") )
+      | "from", [ kind ] ->
+          let (pre, kind', _) = rw kind in
+          ( pre,
+            expr ~span
+              (Call ("__sla_io_error_from_kind", [ kind' ])),
+            VOther (Struct_ty "__SlaIoError") )
+      | "from_raw_os_error", [ code ] ->
+          let (pre, code', _) = rw code in
+          ( pre,
+            expr ~span
+              (Call
+                 ("__sla_io_error_from_raw_os_error", [ code' ])),
+            VOther (Struct_ty "__SlaIoError") )
+      | "last_os_error", [] ->
+          ( [],
+            expr ~span (Call ("__sla_io_last_error", [])),
+            VOther (Struct_ty "__SlaIoError") )
+      | _ ->
+          err span
+            (Printf.sprintf
+               "std::io::Error::%s argument count in the \
+                slabob subset"
+               member))
   | ( ( "std::io::Write" | "io::Write" | "Write" | "std::io::Read"
         | "io::Read" | "Read" | "std::io::Seek" | "io::Seek"
-        | "Seek" ),
+        | "Seek" | "std::io::BufRead" | "io::BufRead"
+        | "BufRead" | "std::io::IsTerminal" | "io::IsTerminal"
+        | "IsTerminal" ),
       ( "write_all" | "write" | "read_to_end"
       | "read_to_string" | "read" | "read_exact" | "flush"
-      | "seek" | "stream_position" | "rewind" ) )
+      | "seek" | "stream_position" | "rewind" | "read_line"
+      | "lines" | "take" | "chain" | "bytes" | "by_ref"
+      | "is_terminal" ) )
     when Sla_error.is_rattle_compat () -> (
       (* slabob r8a: trait-qualified [Write::write_all(&mut
          w, bytes)] / [Read::read_to_end(&mut r, buf)] is the
@@ -4979,14 +6223,35 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
                  (pre @ p, args' @ [ a' ], vtys @ [ v ]))
               ([], [], []) rest
           in
+          let recv_ty =
+            match rv with
+            | VOther ty -> ty
+            | _ -> Prim Sa_types.I64
+          in
           let v =
             match member with
             | "read_to_end" | "read_to_string" | "read"
-            | "write" | "seek" | "stream_position" ->
+            | "write" | "seek" | "stream_position"
+            | "read_line" ->
                 fs_result (Prim Sa_types.U64)
+            | "is_terminal" -> VOther (Prim Sa_types.I1)
+            | "by_ref" -> VOther recv_ty
+            | "lines" ->
+                VOther
+                  (Generic_ty ("__SlaIoLines", [ recv_ty ]))
+            | "bytes" ->
+                VOther
+                  (Generic_ty ("__SlaIoBytes", [ recv_ty ]))
+            | "take" ->
+                VOther
+                  (Generic_ty ("__SlaIoTake", [ recv_ty ]))
+            | "chain" ->
+                VOther
+                  (Generic_ty
+                     ( "__SlaIoChain",
+                       [ recv_ty; Prim Sa_types.I64 ] ))
             | _ -> fs_result (Prim Sa_types.Void)
           in
-          ignore rv;
           ( pre @ pre2,
             expr ~span (Method_call (recv', member, rest')),
             v )
@@ -5185,6 +6450,31 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
             (Printf.sprintf
                "std::env::%s takes one key argument in the \
                 slabob subset"
+               member))
+  | (("std::env" | "env"), ("set_var" | "remove_var" as member))
+    when Sla_error.is_rattle_compat () -> (
+      (* shardR: [std::env::set_var]/[remove_var] over
+         the generated runtime helpers; needed to state
+         Command env override/restore behaviour. *)
+      match (member, args) with
+      | ("set_var", [ key; value ]) ->
+          let (pre1, key', _) = rw key in
+          let (pre2, value', _) = rw value in
+          ( pre1 @ pre2,
+            expr ~span
+              (Call ("__sla_env_set_var", [ key'; value' ])),
+            VOther (Prim Sa_types.Void) )
+      | ("remove_var", [ key ]) ->
+          let (pre, key', _) = rw key in
+          ( pre,
+            expr ~span
+              (Call ("__sla_env_remove_var", [ key' ])),
+            VOther (Prim Sa_types.Void) )
+      | _ ->
+          err span
+            (Printf.sprintf
+               "std::env::%s argument shape in the slabob \
+                subset"
                member))
   | ( ("std::env" | "env"),
       ("current_exe" | "current_dir" | "temp_dir" | "home_dir"
@@ -5640,6 +6930,160 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
             expr ~span (Call ("__sla_process_exit", [ a' ])),
             VScalar (Prim Sa_types.Void) )
       | _ -> err span "process::exit takes one argument")
+  | (("std::process" | "process"), "id")
+    when Sla_error.is_rattle_compat () -> (
+      match args with
+      | [] ->
+          ( [],
+            expr ~span (Call ("__sla_process_id", [])),
+            VScalar (Prim Sa_types.U32) )
+      | _ -> err span "process::id takes no arguments")
+  | (("std::process" | "process"), "abort")
+    when Sla_error.is_rattle_compat () -> (
+      match args with
+      | [] ->
+          ( [],
+            expr ~span (Call ("__sla_process_abort", [])),
+            VScalar (Prim Sa_types.Void) )
+      | _ -> err span "process::abort takes no arguments")
+  | ( ( "std::process::Command" | "process::Command"
+      | "Command" ),
+      "new" )
+    when Sla_error.is_rattle_compat ()
+         && (tname <> "Command"
+         || not (List.mem "Command" !declared_ty_names)) -> (
+      match args with
+      | [ program ] ->
+          let (pre, bytes) = rw_path program in
+          ( pre,
+            expr ~span
+              (Call ("__sla_proc_command_new", [ bytes ])),
+            VOther (Struct_ty "__SlaProcCommand") )
+      | _ -> err span "Command::new takes one argument")
+  | ( ( "std::process::Stdio" | "process::Stdio" | "Stdio" ),
+      (("piped" | "null" | "inherit") as member) )
+    when Sla_error.is_rattle_compat ()
+         && (tname <> "Stdio"
+         || not (List.mem "Stdio" !declared_ty_names)) -> (
+      match args with
+      | [] ->
+          let kind =
+            match member with
+            | "piped" -> 1
+            | "null" -> 2
+            | _ -> 0
+          in
+          ( [],
+            expr ~span
+              (Call
+                 ( "__sla_proc_stdio_kind",
+                   [ int_lit ~span kind ] )),
+            VOther (Struct_ty "__SlaProcStdio") )
+      | _ ->
+          err span
+            (Printf.sprintf "Stdio::%s takes no arguments"
+               member))
+  | ( ( "std::process::Stdio" | "process::Stdio" | "Stdio" ),
+      "from" )
+    when Sla_error.is_rattle_compat ()
+         && (tname <> "Stdio"
+         || not (List.mem "Stdio" !declared_ty_names)) -> (
+      (* Stdio::from(File / ChildStdout / ChildStderr /
+         io::Stdout ..): the generated runtime dups the
+         fd so the config stays valid if the source handle
+         drops before spawn (the dup is leaked, one fd per
+         [from], documented in the shard report). *)
+      match args with
+      | [ a ] ->
+          let (pre, a', v) = rw a in
+          let fd_expr =
+            match v with
+            | VOther
+                (Struct_ty
+                   ( "__SlaIoFile" | "__SlaProcChildStdin"
+                   | "__SlaProcChildStdout"
+                   | "__SlaProcChildStderr" )) ->
+                expr ~span (Method_call (a', "as_raw_fd", []))
+            | VOther
+                (Struct_ty
+                   ("__SlaIoStdin" | "__SlaIoStdout"
+                   | "__SlaIoStderr")) ->
+                expr ~span (Field (a', "fd"))
+            | VScalar _ ->
+                err span
+                  "Stdio::from takes a File, ChildStdin/\
+                   ChildStdout/ChildStderr or io handle in \
+                   the slabob subset"
+            | _ ->
+                (* Untracked value class (e.g. the
+                   [unwrap] of [File::create], whose
+                   Result payload class is not tracked
+                   through unwrap): every modelled fd
+                   owner has [as_raw_fd], and a wrong
+                   receiver fails loudly in mono. *)
+                expr ~span (Method_call (a', "as_raw_fd", []))
+          in
+          ( pre,
+            expr ~span
+              (Call ("__sla_proc_stdio_from_fd", [ fd_expr ])),
+            VOther (Struct_ty "__SlaProcStdio") )
+      | _ -> err span "Stdio::from takes one argument")
+  | ( ( "std::process::ExitCode" | "process::ExitCode"
+      | "ExitCode" ),
+      (("SUCCESS" | "FAILURE") as member) )
+    when Sla_error.is_rattle_compat ()
+         && (tname <> "ExitCode"
+         || not (List.mem "ExitCode" !declared_ty_names)) -> (
+      match args with
+      | [] ->
+          ( [],
+            expr ~span
+              (Struct_lit
+                 ( "__SlaProcExitCode",
+                   [ ( "code",
+                       int_lit ~span
+                         (if member = "SUCCESS" then 0 else 1) )
+                   ],
+                   None )),
+            VOther (Struct_ty "__SlaProcExitCode") )
+      | _ ->
+          err span
+            (Printf.sprintf
+               "ExitCode::%s takes no arguments" member))
+  | ( ( "std::process::ExitCode" | "process::ExitCode"
+      | "ExitCode" ),
+      "from" )
+    when Sla_error.is_rattle_compat ()
+         && (tname <> "ExitCode"
+         || not (List.mem "ExitCode" !declared_ty_names)) -> (
+      match args with
+      | [ a ] ->
+          let (pre, a', _) = rw a in
+          ( pre,
+            expr ~span
+              (Struct_lit
+                 ( "__SlaProcExitCode", [ ("code", a') ], None )),
+            VOther (Struct_ty "__SlaProcExitCode") )
+      | _ -> err span "ExitCode::from takes one argument")
+  | (("std::process" | "process"), _)
+    when Sla_error.is_rattle_compat () ->
+      err span
+        (Printf.sprintf
+           "std::process::%s is not modelled in the slabob \
+            subset (exit/id/abort/Command/Stdio/ExitCode \
+            are)"
+           member)
+  | ( ( "std::process::Command" | "process::Command"
+      | "std::process::Stdio" | "process::Stdio"
+      | "std::process::Child" | "process::Child"
+      | "std::process::ExitStatus" | "process::ExitStatus"
+      | "std::process::Output" | "process::Output" ),
+      _ )
+    when Sla_error.is_rattle_compat () ->
+      err span
+        (Printf.sprintf
+           "%s::%s is not modelled in the slabob subset"
+           tname member)
   | ("future", ("ready" | "defer_ready")) -> (
       match args with
       | [ a ] ->
@@ -5963,9 +7407,23 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
                      out). *)
                   (pre, a', VBoxFut elem)
               | _ ->
+                  (* shardY: [Box::new(closure)] is
+                     [Box<dyn Fn(..)>]; classify it so an
+                     unannotated binding / a later
+                     [Mutex::new(b)] sees the signature
+                     instead of the closure body's result
+                     type.  An unannotated-parameter
+                     closure keeps the old classification:
+                     an expected [dyn Fn] signature at the
+                     use site still coerces it in mono. *)
+                  let elem =
+                    match closure_payload_of ctx env a with
+                    | Closure_sig (ps, r) -> Closure_ty (ps, r)
+                    | _ -> ty_of_vty av
+                  in
                   ( pre,
                     expr ~span (Assoc_call ("Box", "new", [ a' ])),
-                    VOther (Box_ty (ty_of_vty av)) )))
+                    VOther (Box_ty elem) )))
       | _ -> err span "Box::new takes one argument")
   | (("Rc" | "Arc" | "std::rc::Rc" | "std::sync::Arc"), "new") -> (
       match args with
@@ -6002,11 +7460,29 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
                                   elems',
                                 None )) ] )),
                 VOther (Rc_ty (kind, tuple_struct_ty tys')) )
-          | _ ->
+          | _ -> (
               let (pre, a', av) = rw a in
-              ( pre,
-                expr ~span (Assoc_call (tname, "new", [ a' ])),
-                VOther (Rc_ty (kind, rewrite_ty (ty_of_vty av))) ))
+              (* shardY: [Arc::new(closure)] stores the
+                 [Box<dyn Fn(..)>] pair like the Mutex
+                 payload; [Arc::new(Mutex::new(closure))]
+                 already arrives here as a mutex struct. *)
+              match closure_payload_of ctx env a with
+              | Closure_sig (ps, r) ->
+                  ( pre,
+                    expr ~span
+                      (Assoc_call
+                         ( tname, "new",
+                           [ expr ~span
+                               (Assoc_call
+                                  ("Box", "new", [ a' ])) ] )),
+                    VOther
+                      (Rc_ty
+                         (kind, Box_ty (Closure_ty (ps, r)))) )
+              | _ ->
+                  ( pre,
+                    expr ~span (Assoc_call (tname, "new", [ a' ])),
+                    VOther
+                      (Rc_ty (kind, rewrite_ty (ty_of_vty av))) )))
       | _ -> err span (tname ^ "::new takes one argument"))
   | ("Chan", "new") -> (
       match args with
@@ -6227,27 +7703,51 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
                              not inferable")
                   | _ ->
                       let (pre, e', v) = rw e in
-                      let ty =
-                        match v with
-                        | VScalar ty -> ty
-                        | VOther ty when ty <> i64_ty -> ty
-                        | VMutex elem ->
-                            Generic_ty ("Mutex", [ elem ])
-                        | VChan elem -> Generic_ty ("Chan", [ elem ])
-                        | VDyn t -> Struct_ty ("__BtDyn_" ^ t)
-                        | _ -> (
-                            match infer_ty ctx env e with
-                            | Some ty when ty <> i64_ty -> ty
-                            | _ -> (
-                                match hint with
-                                | Some ty -> ty
-                                | None ->
-                                    field_err
-                                      "the field value type is \
-                                       not inferable; \
-                                       future/task/guard \
-                                       elements are not \
-                                       modelled"))
+                      (* shardY: a closure tuple field stores
+                         as [Box<dyn Fn(..)>], like the direct
+                         element. *)
+                      let (e', ty) =
+                        match
+                          (closure_payload_of ctx env e, hint)
+                        with
+                        | Closure_sig (ps, r), _ ->
+                            ( expr ~span
+                                (Assoc_call
+                                   ("Box", "new", [ e' ])),
+                              Box_ty (Closure_ty (ps, r)) )
+                        | Closure_boxed (ps, r), _ ->
+                            (e', Box_ty (Closure_ty (ps, r)))
+                        | Closure_unannotated, _ ->
+                            field_err
+                              "the closure field signature \
+                               is not inferable (annotate \
+                               the closure parameters)"
+                        | Not_closure, _ ->
+                            ( e',
+                              match v with
+                              | VScalar ty -> ty
+                              | VOther ty when ty <> i64_ty -> ty
+                              | VMutex elem ->
+                                  Generic_ty ("Mutex", [ elem ])
+                              | VChan elem ->
+                                  Generic_ty ("Chan", [ elem ])
+                              | VDyn t ->
+                                  Struct_ty ("__BtDyn_" ^ t)
+                              | _ -> (
+                                  match infer_ty ctx env e with
+                                  | Some ty when ty <> i64_ty ->
+                                      ty
+                                  | _ -> (
+                                      match hint with
+                                      | Some ty -> ty
+                                      | None ->
+                                          field_err
+                                            "the field value \
+                                             type is not \
+                                             inferable; \
+                                             future/task/guard \
+                                             elements are not \
+                                             modelled")) )
                       in
                       (* slabob r8c GHA fix round 2: the
                          [rw] classification of a [&]/[&mut]
@@ -6286,6 +7786,58 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
                            elems',
                          None )),
                   Generic_ty ("__SlaTuple", tys) )
+            | Some (Closure_ty (ps, r)), _
+            | Some (Box_ty (Closure_ty (ps, r))), _ ->
+                (* shardY: annotated [Mutex<dyn Fn(..)>] /
+                   [Mutex<Box<dyn Fn(..)>>] (or a cross-use
+                   [&Mutex<dyn Fn(..)>] hint): the storage
+                   element is [Box<dyn Fn(..)>]; a bare
+                   closure payload wraps in [Box::new], an
+                   already-boxed payload stores as-is. *)
+                let (pre, a', _) = rw a in
+                let a' =
+                  match
+                    (closure_payload_of ctx env a, a.edesc)
+                  with
+                  | Closure_boxed _, _ -> a'
+                  | _, Assoc_call ("Box", "new", [ _ ]) -> a'
+                  | _ ->
+                      (* a bare closure, annotated or not:
+                         mono coerces it against the hint
+                         signature *)
+                      expr ~span
+                        (Assoc_call ("Box", "new", [ a' ]))
+                in
+                (pre, a', Box_ty (Closure_ty (ps, r)))
+            | None, _
+              when closure_payload_of ctx env a <> Not_closure ->
+                (* shardY: unannotated closure payload
+                   ([let f = move |..| ..; Mutex::new(f)],
+                   the sqrequest [send_frame] shape, also
+                   under [Arc::new]): infer the element as
+                   [Box<dyn Fn(..)>] from the closure
+                   signature and wrap the payload, so
+                   [(m.lock())(args)] dispatches through
+                   mono's dyn Fn pair exactly like the
+                   annotated shape. *)
+                (match closure_payload_of ctx env a with
+                 | Closure_sig (ps, r) ->
+                     let (pre, a', _) = rw a in
+                     ( pre,
+                       expr ~span
+                         (Assoc_call ("Box", "new", [ a' ])),
+                       Box_ty (Closure_ty (ps, r)) )
+                 | Closure_boxed (ps, r) ->
+                     let (pre, a', _) = rw a in
+                     (pre, a', Box_ty (Closure_ty (ps, r)))
+                 | Closure_unannotated ->
+                     err span
+                       "cannot infer the Mutex closure \
+                        element signature in the async \
+                        subset (annotate the closure \
+                        parameters, e.g. Mutex::new(|x: i64| \
+                        x + 1))"
+                 | Not_closure -> assert false)
             | Some hint, _ ->
                 let (pre, a', _) = rw a in
                 (pre, a', hint)
@@ -6390,6 +7942,13 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
           | [ { edesc = Closure _; _ } ]
             when Sla_error.is_rattle_compat () ->
               true
+          | [ { edesc = Ident _; _ } ]
+            when Sla_error.is_rattle_compat () ->
+              (* shardAW: forwarding a closure parameter
+                 ([rt_thread_create(f)] -> [thread::spawn(f)],
+                 the prelude shape in every ococrt module);
+                 the entry body calls the captured closure. *)
+              true
           | _ -> false) -> (
       match args with
       | [ clo ] ->
@@ -6397,6 +7956,13 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
             match clo.edesc with
             | Closure (ps, _cret, body) -> (ps, body)
             | Borrow { edesc = Closure (ps, _cret, body); _ } -> (ps, body)
+            | Ident name ->
+                ( [],
+                  { edesc =
+                      Apply
+                        ( { edesc = Ident name; espan = clo.espan },
+                          [] );
+                    espan = clo.espan } )
             | _ ->
                 err span
                   "thread::spawn takes a move closure \
@@ -7184,6 +8750,10 @@ and rw_loop_block ctx mode outer_env body_env body =
     (fun () -> rw_block ctx mode body_env body)
 
 and rw_block ctx mode env (b : block) : block =
+  (* shardY: closure-signature registrations are
+     block-scoped, like mono's [closure_env]. *)
+  let saved_closure_sigs = ctx.bt_closure_sigs in
+  let result =
   match mode with
   | Async _ ->
       (* Plain (await-free) block inside a segment: rewrite
@@ -7359,6 +8929,111 @@ and rw_block ctx mode env (b : block) : block =
                  @ [ stmt (Let (tname, None, t')) ] @ unlocks;
                tail = Some (ident tname) }
        | None -> { stmts = stmts @ unlocks; tail = None })
+  in
+  ctx.bt_closure_sigs <- saved_closure_sigs;
+  result
+
+(* shardY: hoist a block-tail closure let's own lets
+   ([let f = { let c = x.clone(); move |..| .. }]) into
+   renamed plain lets before the closure binding, so the
+   captures are ordinary in-scope bindings at any later
+   coercion site ([Mutex::new(f)]).  Without this the
+   capture name resolves to the outer binding it shadowed
+   (the sqrequest [stdout_mutex] clone) and the
+   environment fill moves that outer value.  Only
+   all-let blocks hoist; other block shapes keep the
+   existing path. *)
+and hoist_block_tail_closure ctx (s : stmt) : stmt list option =
+  match s.sdesc with
+  | Let (name, ann, init) | Let_const (name, ann, init) -> (
+      let block =
+        match init.edesc with
+        | If_expr ({ edesc = Bool_lit true; _ }, b, None)
+        | Unsafe_expr b ->
+            Some b
+        | _ -> None
+      in
+      match block with
+      | Some b
+        when b.stmts <> []
+             && List.for_all
+                  (fun (st : stmt) ->
+                     match st.sdesc with
+                     | Let _ | Let_const _ -> true
+                     | _ -> false)
+                  b.stmts -> (
+          let tail_closure =
+            match b.tail with
+            | Some
+                ({ edesc =
+                     Closure (params, cret, body); _ } as tail) ->
+                Some (tail, params, cret, body, false)
+            | Some
+                ({ edesc =
+                     Borrow
+                       { edesc =
+                           Closure (params, cret, body); _ };
+                   _ } as tail) ->
+                Some (tail, params, cret, body, true)
+            | _ -> None
+          in
+          match tail_closure with
+          | None -> None
+          | Some (tail, params, cret, body, borrowed) ->
+              (* Rename each block let to a fresh name.
+                 Renames apply newest-first so a shadowed
+                 name resolves to its latest binding. *)
+              let apply_renames renames e =
+                List.fold_left
+                  (fun e (n, fresh_name, span) ->
+                     fst
+                       (subst_ident n
+                          (ident ~span fresh_name) e))
+                  e renames
+              in
+              let (stmts, renames) =
+                List.fold_left
+                  (fun (stmts, renames) (st : stmt) ->
+                     match st.sdesc with
+                     | Let (n, a, v) | Let_const (n, a, v) ->
+                         let fresh_name =
+                           fresh ctx ("cap_" ^ n)
+                         in
+                         let v = apply_renames renames v in
+                         ( stmts
+                           @ [ { st with
+                                 sdesc =
+                                   (match st.sdesc with
+                                    | Let_const _ ->
+                                        Let_const
+                                          (fresh_name, a, v)
+                                    | _ ->
+                                        Let (fresh_name, a, v)) } ],
+                           (n, fresh_name, st.sspan)
+                           :: renames )
+                     | _ -> (stmts, renames))
+                  ([], []) b.stmts
+              in
+              let body = apply_renames renames body in
+              let closure =
+                expr ~span:tail.espan
+                  (Closure (params, cret, body))
+              in
+              let closure =
+                if borrowed then
+                  expr ~span:tail.espan (Borrow closure)
+                else closure
+              in
+              Some
+                (stmts
+                @ [ { s with
+                      sdesc =
+                        (match s.sdesc with
+                         | Let_const _ ->
+                             Let_const (name, ann, closure)
+                         | _ -> Let (name, ann, closure)) } ]))
+      | _ -> None)
+  | _ -> None
 
 (* Rewrite a statement list in a plain context: sync code, or
    an await-free region of an async segment.  Returns the
@@ -7369,7 +9044,10 @@ and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
     | [] -> (List.rev acc, env)
     | (s : stmt) :: rest ->
         let span = s.sspan in
-        (match s.sdesc with
+        (match hoist_block_tail_closure ctx s with
+         | Some stmts -> go env acc (stmts @ rest)
+         | None -> (
+        match s.sdesc with
          | Let (name, ann, init) | Let_const (name, ann, init) ->
              (* BT dyn construction: [let o: Rc<dyn T> =
                 Rc::new(Concrete { ... })] (Box<dyn T> same,
@@ -7397,22 +9075,67 @@ and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
              let (pre, init', iv) =
                match dyn_ctor with
                | Some (outer_kind, trait, payload) ->
-                   let concrete =
-                     match payload.edesc with
-                     | Struct_lit (n, _, _) -> n
-                     | Generic_struct_lit (n, _, _, _) -> n
-                     | Ident n -> (
-                         match lookup env n with
-                         | Some { bvty = VOther (Struct_ty sn); _ } -> sn
+                   (* shardT: the payload may be a constructor
+                      call ([Box::new(Cursor::new(..))]) or a
+                      [Vec<u8>] writer, not only a struct
+                      literal / local: classify the rewritten
+                      payload. *)
+                   let (pre, payload', pv) =
+                     rw_expr ctx mode env ~allow_await:false payload
+                   in
+                   let (concrete, payload') =
+                     match pv with
+                     | VOther (Struct_ty sn) -> (sn, payload')
+                     | VOther (Vec_ty (Prim Sa_types.U8))
+                       when trait = "Write" ->
+                         ( "__SlaIoVecWriter",
+                           expr ~span
+                             (Struct_lit
+                                ( "__SlaIoVecWriter",
+                                  [ ( "inner",
+                                      expr ~span
+                                        (Assoc_call
+                                           ( "Rc",
+                                             "new",
+                                             [ payload' ] )) )
+                                  ],
+                                  None )) )
+                     | _ -> (
+                         match payload.edesc with
+                         | Struct_lit (n, _, _) -> (n, payload')
+                         | Generic_struct_lit (n, _, _, _) ->
+                             (n, payload')
+                         | Assoc_call ("Vec", "new", [])
+                           when trait = "Write" ->
+                             ( "__SlaIoVecWriter",
+                               expr ~span
+                                 (Struct_lit
+                                    ( "__SlaIoVecWriter",
+                                      [ ( "inner",
+                                          expr ~span
+                                            (Assoc_call
+                                               ( "Rc",
+                                                 "new",
+                                                 [ payload' ] ))
+                                        ) ],
+                                      None )) )
+                         | Ident n -> (
+                             match lookup env n with
+                             | Some
+                                 { bvty =
+                                     VOther (Struct_ty sn);
+                                   _ } ->
+                                 (sn, payload')
+                             | _ ->
+                                 err span
+                                   "dyn construction payload \
+                                    type is not a known struct \
+                                    in the async subset")
                          | _ ->
                              err span
-                               "dyn construction payload type is \
-                                not a known struct in the async \
-                                subset")
-                     | _ ->
-                         err span
-                           "dyn construction payload is not a \
-                            struct value in the async subset"
+                               "dyn construction payload is \
+                                not a struct value in the \
+                                async subset")
                    in
                    let tag =
                      match Hashtbl.find_opt ctx.dyn_tags (trait, concrete) with
@@ -7426,9 +9149,7 @@ and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
                    in
                    if not (List.mem trait ctx.bt_dyn_used) then
                      ctx.bt_dyn_used <- trait :: ctx.bt_dyn_used;
-                   let (pre, payload', _) =
-                     rw_expr ctx mode env ~allow_await:false payload
-                   in
+                   let pre = pre in
                    ( pre,
                      expr ~span
                        (Assoc_call
@@ -7641,6 +9362,29 @@ and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
                | Some ty -> vty_of_ty ty
                | None -> iv
              in
+             (* shardY: record the closure signature of this
+                binding (literal / block-tail literal / alias /
+                [dyn Fn] annotation) for a later container
+                construction payload; a non-closure binding
+                tombstones any outer closure of the same
+                name. *)
+             ctx.bt_closure_sigs <-
+               ( name,
+                 match ann with
+                 | Some (Closure_ty (ps, r)) -> Closure_sig (ps, r)
+                 | Some (Box_ty (Closure_ty (ps, r))) ->
+                     Closure_boxed (ps, r)
+                 | _ -> (
+                     match closure_payload_of ctx env init with
+                     | Not_closure -> (
+                         match bvty with
+                         | VOther (Closure_ty (ps, r)) ->
+                             Closure_sig (ps, r)
+                         | VOther (Box_ty (Closure_ty (ps, r))) ->
+                             Closure_boxed (ps, r)
+                         | _ -> Not_closure)
+                     | payload -> payload) )
+               :: ctx.bt_closure_sigs;
              (* [let g2 = g] aliases a guard: [g] keeps the
                 unlock duty (see [LGuardAlias]). *)
              let guard_alias =
@@ -8152,7 +9896,7 @@ and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
          | Defer _ ->
              err span
                "internal: defer was not desugared before the \
-                async transform")
+                async transform"))
   in
   go env [] stmts
 
@@ -8955,6 +10699,8 @@ let sanitize name =
    async method. *)
 let transform_async_body ctx ~kind_id ~seg_prefix ~params ~ret_ty
     ~body ~self_fields span =
+  (* shardY: see [rw_sync_body]. *)
+  ctx.bt_closure_sigs <- [];
   check_elem span ret_ty;
   let ast =
     { actx = ctx; afname = seg_prefix; aret = ret_ty;
@@ -9464,6 +11210,8 @@ let io_ty_name name =
   (String.length name > 7 && String.sub name 0 7 = "__SlaIo")
   || (String.length name > 7 && String.sub name 0 7 = "__SlaFs")
   || (String.length name > 8 && String.sub name 0 8 = "__SlaNet")
+  (* shardR: modelled std::process types *)
+  || (String.length name > 9 && String.sub name 0 9 = "__SlaProc")
   || List.mem name
        [ "__SlaInstant"; "__SlaDuration"; "__SlaSystemTime";
          "__SlaSystemTimeError"; "__SlaNonZeroUsize";
@@ -9476,7 +11224,89 @@ let io_ty_name name =
          (* shardJ: std::net::IpAddr is the translator's
             value enum; the io runtime carries its methods
             and (when absent) its declaration. *)
-         "__Rt2saIpAddr" ]
+         "__Rt2saIpAddr";
+         (* shardT: dyn io trait objects need the runtime
+            trait/impl declarations. *)
+         "__BtDyn_Read"; "__BtDyn_Write"; "__BtDyn_BufRead" ]
+
+(* shardBC integration: does the program mention [f64]
+   anywhere an [f64] value could originate (a type, a float
+   literal, a cast, a turbofish, [f64::..])?  Gates shardAW's
+   Display-hole runtime splice below: splicing the whole
+   modelled-std runtime for every [println!("{}", x)] made
+   hello2 grow 33,240B -> 74,520B (the helpers are not in
+   fact dead-code eliminated downstream), while only an
+   [f64] Display hole needs [__sla_f64_display]. *)
+let program_mentions_f64 (prog : program) =
+  let found = ref false in
+  let rec ty_has = function
+    | Prim Sa_types.F64 -> true
+    | Vec_ty t | Slice_ty t | Ref_ty t | Mut_ref_ty t
+    | Box_ty t | Refcell_ty t | Future_ty t | Task_ty t
+    | Iter_ty t | Array_ty (t, _) ->
+        ty_has t
+    | Rc_ty (_, t) -> ty_has t
+    | Generic_ty (_, args) -> List.exists ty_has args
+    | Closure_ty (ps, r) -> List.exists ty_has ps || ty_has r
+    | Map_ty (_, _, valty) ->
+        Option.fold ~none:false ~some:ty_has !valty
+    | _ -> false
+  in
+  let check_ty ty = if ty_has ty then found := true in
+  let check_expr (e : expr) =
+    match e.edesc with
+    | Float_lit _ -> found := true
+    | Cast (_, ty) -> check_ty ty
+    | Assoc_call ("f64", _, _) -> found := true
+    | Generic_call (_, targs, _) -> List.iter check_ty targs
+    | Generic_struct_lit (_, targs, _, _)
+    | Generic_enum_lit (_, targs, _, _) ->
+        List.iter check_ty targs
+    | Closure (ps, cret, _) ->
+        List.iter
+          (fun p -> Option.iter check_ty p.cpty)
+          ps;
+        Option.iter check_ty cret
+    | _ -> ()
+  in
+  let check_stmt (s : stmt) =
+    match s.sdesc with
+    | Let (_, ann, _) | Let_const (_, ann, _) ->
+        Option.iter check_ty ann
+    | _ -> ()
+  in
+  let walk_body b = walk_block check_expr check_stmt b in
+  List.iter
+    (function
+      | Func f ->
+          check_ty f.ret_ty;
+          List.iter (fun p -> check_ty p.pty) f.params;
+          walk_body f.body
+      | Impl im ->
+          List.iter
+            (fun (m, _) ->
+               check_ty m.ret_ty;
+               List.iter (fun p -> check_ty p.pty) m.params;
+               walk_body m.body)
+            im.imethods
+      | Test t -> walk_body t.tbody
+      | Struct s ->
+          List.iter (fun (_, ty) -> check_ty ty) s.sfields
+      | Enum e ->
+          List.iter
+            (fun v ->
+               List.iter (fun (_, ty) -> check_ty ty) v.vfields)
+            e.evariants
+      | Const c ->
+          check_ty c.cty;
+          walk_expr check_expr check_stmt c.cvalue
+      | Macro m -> walk_body m.mbody
+      | Type_alias ad -> check_ty ad.arhs
+      | Import _ | Using _ | Sublanguage_reg _ | Shader _
+      | Check_hook _ ->
+          ())
+    prog.decls;
+  !found
 
 (* The modelled-std runtime is spliced in when the program
    uses that surface.  The io/fs surface is rattle-only, but
@@ -9485,6 +11315,7 @@ let io_ty_name name =
    detection is not gated on rattle-compat. *)
 let program_uses_io (prog : program) =
     let rattle = Sla_error.is_rattle_compat () in
+    let mentions_f64 = lazy (program_mentions_f64 prog) in
     let rec ty_uses = function
       | Struct_ty name | Enum_ty name -> io_ty_name name
       | Vec_ty t | Slice_ty t | Ref_ty t | Mut_ref_ty t
@@ -9514,7 +11345,13 @@ let program_uses_io (prog : program) =
             | "std::time::SystemTime" | "time::SystemTime"
             | "SystemTime" | "std::time" | "time"
             | "std::process"
-            | "process" | "std::env" | "env" | "std::str" | "str"
+            | "process"
+            (* shardR: std::process modelled surface *)
+            | "std::process::Command" | "process::Command"
+            | "Command" | "std::process::Stdio"
+            | "process::Stdio" | "Stdio"
+            | "std::process::ExitCode" | "process::ExitCode"
+            | "ExitCode" | "std::env" | "env" | "std::str" | "str"
             (* shardE: std::env modelled surface *)
             | "std::env::VarError" | "env::VarError"
             | "std::path::PathBuf" | "path::PathBuf" | "PathBuf"
@@ -9542,17 +11379,46 @@ let program_uses_io (prog : program) =
             | "fs::Metadata" | "std::io::SeekFrom"
             | "io::SeekFrom" | "SeekFrom"
             | "std::io::Seek" | "io::Seek" | "Seek"
+            (* shardT: std::io adapter/error/trait surface *)
+            | "std::io::Cursor" | "io::Cursor" | "Cursor"
+            | "std::io::BufReader" | "io::BufReader"
+            | "BufReader" | "std::io::BufWriter"
+            | "io::BufWriter" | "BufWriter"
+            | "std::io::Error" | "io::Error" | "Error"
+            | "ErrorKind" | "Read" | "Write" | "IoSlice"
+            | "IoSliceMut"
+            | "std::io::BufRead" | "io::BufRead" | "BufRead"
+            | "std::io::IsTerminal" | "io::IsTerminal"
+            | "IsTerminal"
             | "std::path::Path"
             | "path::Path" | "Path"
             | "std::os::unix::fs" | "os::unix::fs" ),
             _,
             _ ) ->
           rattle
+      | Call (("stdin" | "stdout" | "stderr"), _) -> rattle
       | Call ("fstat", args) ->
           (* slabob r8c-b: bare [fstat] from [std::os::linux]
              needs the io runtime helper spliced in *)
           ignore args;
           rattle
+      | Call
+          ( ("format" | "println" | "print" | "eprintln" | "write"
+            | "writeln"),
+            { edesc = String_lit fmt; _ } :: _ )
+        when rattle ->
+          (* shardAW: a Display hole may render an f64
+             through the prelude [__sla_f64_display]; splice
+             the runtime when the program mentions f64 at
+             all (shardBC: the unconditioned splice bloated
+             every Display-hole program, hello2 included;
+             unused helpers are not eliminated downstream). *)
+          let rec has_hole i =
+            i + 1 < String.length fmt
+            && ((fmt.[i] = '{' && fmt.[i + 1] = '}')
+                || has_hole (i + 1))
+          in
+          has_hole 0 && Lazy.force mentions_f64
       | Call (_, args) | Apply (_, args) | Assoc_call (_, _, args)
       | Generic_call (_, _, args) ->
           List.exists expr_uses args
@@ -9563,6 +11429,9 @@ let program_uses_io (prog : program) =
           mname = "try_into"
           || (String.length mname > 9
               && String.sub mname 0 9 = "try_into<")
+          (* shardAW: [str::escape_default] lowers to the
+             prelude helper. *)
+          || (rattle && mname = "escape_default")
           || expr_uses r || List.exists expr_uses args
       | Binary (_, a, b) -> expr_uses a || expr_uses b
       | Unary (_, a) | Cast (a, _) | Ref a | Ref_mut a | Borrow a
@@ -9831,8 +11700,70 @@ let uses_async_surface_inner (prog : program) =
       | Import _ | Using _ | Sublanguage_reg _ | Shader _ | Check_hook _ -> false)
        prog.decls)
 
+(* shardX: the char runtime is spliced when the program uses a
+   char/str method the lowering implements through it (Unicode
+   properties, case conversion, escape iterators, to_digit,
+   char::from_digit, str ASCII/full case conversion).  A user
+   method of the same name also triggers the splice; the
+   runtime names are __sla_char_ and __sla_str_ prefixed and unused
+   helpers are dead-code eliminated downstream. *)
+let program_uses_char (prog : program) =
+  let found = ref false in
+  let check (e : expr) =
+    match e.edesc with
+    | Method_call
+        ( _,
+          ( "is_alphabetic" | "is_alphanumeric" | "is_lowercase"
+          | "is_uppercase" | "is_numeric" | "is_whitespace"
+          | "to_lowercase" | "to_uppercase" | "to_ascii_lowercase"
+          | "to_ascii_uppercase" | "to_digit" | "is_digit"
+          | "escape_default"
+          | "escape_debug" | "escape_unicode" | "is_ascii"
+          | "make_ascii_lowercase" | "make_ascii_uppercase"
+          | "encode_utf8" | "encode_utf16" ),
+          _ ) ->
+        found := true
+    | Assoc_call ("char", "from_digit", _) -> found := true
+    | Method_call (_, "debug", _) -> found := true
+    | Call (name, _)
+      when String.starts_with ~prefix:"__sla_str_debug" name
+           || String.starts_with ~prefix:"__sla_char_debug" name ->
+        (* shardBA: derive-synthesised debug bodies call the
+           helper directly with no [{:?}] literal or [.debug()]
+           call in the source (derive Debug never invoked),
+           so the splice trigger must see the call itself. *)
+        found := true
+    | String_lit s
+      when (let rec contains i =
+              i + 4 <= String.length s
+              && (String.sub s i 4 = "{:?}" || contains (i + 1))
+            in
+            contains 0) ->
+        (* shardX: Debug formatting of a char / Option<char> /
+           Vec<char> synthesises escape_debug calls in
+           lowering, so the runtime must be present even when
+           the source names no char method.  Conservative: any
+           Debug format literal splices it (unused helpers are
+           dead-code eliminated downstream). *)
+        found := true
+    | _ -> ()
+  in
+  let walk_body b = walk_block check (fun _ -> ()) b in
+  List.iter
+    (function
+      | Func f -> walk_body f.body
+      | Impl im ->
+          List.iter (fun (f, _) -> walk_body f.body) im.imethods
+      | Test t -> walk_body t.tbody
+      | Const c -> walk_expr check (fun _ -> ()) c.cvalue
+      | Macro m -> walk_body m.mbody
+      | _ -> ())
+    prog.decls;
+  !found
+
 let uses_async_surface (prog : program) =
-  program_uses_io prog || uses_async_surface_inner prog
+  program_uses_io prog || program_uses_char prog
+  || uses_async_surface_inner prog
 
 (* BT generic async: monomorphize [async fn f<T>(...)] per
    call site before the state-machine transform.  Type
@@ -10510,6 +12441,428 @@ fn __sla_monitor_worker(h: u64, ch: u64) {
 }
 |}
 
+(* shardX char runtime (Unicode 17.0 tables, packed
+   byte blobs; generated by gen_char_runtime.pl in the
+   shard workspace from Node ICU Unicode 17.0 data).  Spliced only
+   when the program uses the char method surface. *)
+let char_runtime_src =
+  {|
+// shardX char runtime: Unicode 17.0 property/case tables as packed
+// byte blobs (see gen_char_runtime.pl in the shard workspace for
+// the encoding and definitions), binary-searched here.  Spliced
+// only when the program uses the char method surface.
+fn __sla_char_byte(t: &str, i: i64) -> u32 {
+    return t.as_bytes()[i as usize] as u32;
+}
+fn __sla_char_key(t: &str, off: i64) -> u32 {
+    return __sla_char_byte(t, off)
+        | (__sla_char_byte(t, off + 1) << 8)
+        | (__sla_char_byte(t, off + 2) << 16);
+}
+fn __sla_char_prop_mask(cp: u32) -> u32 {
+    let t: &str = "\x09\x00\x00\x0d\x00\x00\x08\x20\x00\x00\x20\x00\x00\x88\x21\x00\x00\x2f\x00\x00\x80\x30\x00\x00\x39\x00\x00\x90\x3a\x00\x00\x40\x00\x00\x80\x41\x00\x00\x5a\x00\x00\xa5\x5b\x00\x00\x60\x00\x00\x80\x61\x00\x00\x7a\x00\x00\xa3\x7b\x00\x00\x7e\x00\x00\x80\x85\x00\x00\x85\x00\x00\x08\xa0\x00\x00\xa0\x00\x00\x08\xa1\x00\x00\xa9\x00\x00\x80\xaa\x00\x00\xaa\x00\x00\xa3\xab\x00\x00\xac\x00\x00\x80\xae\x00\x00\xb1\x00\x00\x80\xb2\x00\x00\xb3\x00\x00\x90\xb4\x00\x00\xb4\x00\x00\x80\xb5\x00\x00\xb5\x00\x00\xa3\xb6\x00\x00\xb8\x00\x00\x80\xb9\x00\x00\xb9\x00\x00\x90\xba\x00\x00\xba\x00\x00\xa3\xbb\x00\x00\xbb\x00\x00\x80\xbc\x00\x00\xbe\x00\x00\x90\xbf\x00\x00\xbf\x00\x00\x80\xc0\x00\x00\xd6\x00\x00\xa5\xd7\x00\x00\xd7\x00\x00\x80\xd8\x00\x00\xde\x00\x00\xa5\xdf\x00\x00\xf6\x00\x00\xa3\xf7\x00\x00\xf7\x00\x00\x80\xf8\x00\x00\xff\x00\x00\xa3\x00\x01\x00\x00\x01\x00\xa5\x01\x01\x00\x01\x01\x00\xa3\x02\x01\x00\x02\x01\x00\xa5\x03\x01\x00\x03\x01\x00\xa3\x04\x01\x00\x04\x01\x00\xa5\x05\x01\x00\x05\x01\x00\xa3\x06\x01\x00\x06\x01\x00\xa5\x07\x01\x00\x07\x01\x00\xa3\x08\x01\x00\x08\x01\x00\xa5\x09\x01\x00\x09\x01\x00\xa3\x0a\x01\x00\x0a\x01\x00\xa5\x0b\x01\x00\x0b\x01\x00\xa3\x0c\x01\x00\x0c\x01\x00\xa5\x0d\x01\x00\x0d\x01\x00\xa3\x0e\x01\x00\x0e\x01\x00\xa5\x0f\x01\x00\x0f\x01\x00\xa3\x10\x01\x00\x10\x01\x00\xa5\x11\x01\x00\x11\x01\x00\xa3\x12\x01\x00\x12\x01\x00\xa5\x13\x01\x00\x13\x01\x00\xa3\x14\x01\x00\x14\x01\x00\xa5\x15\x01\x00\x15\x01\x00\xa3\x16\x01\x00\x16\x01\x00\xa5\x17\x01\x00\x17\x01\x00\xa3\x18\x01\x00\x18\x01\x00\xa5\x19\x01\x00\x19\x01\x00\xa3\x1a\x01\x00\x1a\x01\x00\xa5\x1b\x01\x00\x1b\x01\x00\xa3\x1c\x01\x00\x1c\x01\x00\xa5\x1d\x01\x00\x1d\x01\x00\xa3\x1e\x01\x00\x1e\x01\x00\xa5\x1f\x01\x00\x1f\x01\x00\xa3\x20\x01\x00\x20\x01\x00\xa5\x21\x01\x00\x21\x01\x00\xa3\x22\x01\x00\x22\x01\x00\xa5\x23\x01\x00\x23\x01\x00\xa3\x24\x01\x00\x24\x01\x00\xa5\x25\x01\x00\x25\x01\x00\xa3\x26\x01\x00\x26\x01\x00\xa5\x27\x01\x00\x27\x01\x00\xa3\x28\x01\x00\x28\x01\x00\xa5\x29\x01\x00\x29\x01\x00\xa3\x2a\x01\x00\x2a\x01\x00\xa5\x2b\x01\x00\x2b\x01\x00\xa3\x2c\x01\x00\x2c\x01\x00\xa5\x2d\x01\x00\x2d\x01\x00\xa3\x2e\x01\x00\x2e\x01\x00\xa5\x2f\x01\x00\x2f\x01\x00\xa3\x30\x01\x00\x30\x01\x00\xa5\x31\x01\x00\x31\x01\x00\xa3\x32\x01\x00\x32\x01\x00\xa5\x33\x01\x00\x33\x01\x00\xa3\x34\x01\x00\x34\x01\x00\xa5\x35\x01\x00\x35\x01\x00\xa3\x36\x01\x00\x36\x01\x00\xa5\x37\x01\x00\x38\x01\x00\xa3\x39\x01\x00\x39\x01\x00\xa5\x3a\x01\x00\x3a\x01\x00\xa3\x3b\x01\x00\x3b\x01\x00\xa5\x3c\x01\x00\x3c\x01\x00\xa3\x3d\x01\x00\x3d\x01\x00\xa5\x3e\x01\x00\x3e\x01\x00\xa3\x3f\x01\x00\x3f\x01\x00\xa5\x40\x01\x00\x40\x01\x00\xa3\x41\x01\x00\x41\x01\x00\xa5\x42\x01\x00\x42\x01\x00\xa3\x43\x01\x00\x43\x01\x00\xa5\x44\x01\x00\x44\x01\x00\xa3\x45\x01\x00\x45\x01\x00\xa5\x46\x01\x00\x46\x01\x00\xa3\x47\x01\x00\x47\x01\x00\xa5\x48\x01\x00\x49\x01\x00\xa3\x4a\x01\x00\x4a\x01\x00\xa5\x4b\x01\x00\x4b\x01\x00\xa3\x4c\x01\x00\x4c\x01\x00\xa5\x4d\x01\x00\x4d\x01\x00\xa3\x4e\x01\x00\x4e\x01\x00\xa5\x4f\x01\x00\x4f\x01\x00\xa3\x50\x01\x00\x50\x01\x00\xa5\x51\x01\x00\x51\x01\x00\xa3\x52\x01\x00\x52\x01\x00\xa5\x53\x01\x00\x53\x01\x00\xa3\x54\x01\x00\x54\x01\x00\xa5\x55\x01\x00\x55\x01\x00\xa3\x56\x01\x00\x56\x01\x00\xa5\x57\x01\x00\x57\x01\x00\xa3\x58\x01\x00\x58\x01\x00\xa5\x59\x01\x00\x59\x01\x00\xa3\x5a\x01\x00\x5a\x01\x00\xa5\x5b\x01\x00\x5b\x01\x00\xa3\x5c\x01\x00\x5c\x01\x00\xa5\x5d\x01\x00\x5d\x01\x00\xa3\x5e\x01\x00\x5e\x01\x00\xa5\x5f\x01\x00\x5f\x01\x00\xa3\x60\x01\x00\x60\x01\x00\xa5\x61\x01\x00\x61\x01\x00\xa3\x62\x01\x00\x62\x01\x00\xa5\x63\x01\x00\x63\x01\x00\xa3\x64\x01\x00\x64\x01\x00\xa5\x65\x01\x00\x65\x01\x00\xa3\x66\x01\x00\x66\x01\x00\xa5\x67\x01\x00\x67\x01\x00\xa3\x68\x01\x00\x68\x01\x00\xa5\x69\x01\x00\x69\x01\x00\xa3\x6a\x01\x00\x6a\x01\x00\xa5\x6b\x01\x00\x6b\x01\x00\xa3\x6c\x01\x00\x6c\x01\x00\xa5\x6d\x01\x00\x6d\x01\x00\xa3\x6e\x01\x00\x6e\x01\x00\xa5\x6f\x01\x00\x6f\x01\x00\xa3\x70\x01\x00\x70\x01\x00\xa5\x71\x01\x00\x71\x01\x00\xa3\x72\x01\x00\x72\x01\x00\xa5\x73\x01\x00\x73\x01\x00\xa3\x74\x01\x00\x74\x01\x00\xa5\x75\x01\x00\x75\x01\x00\xa3\x76\x01\x00\x76\x01\x00\xa5\x77\x01\x00\x77\x01\x00\xa3\x78\x01\x00\x79\x01\x00\xa5\x7a\x01\x00\x7a\x01\x00\xa3\x7b\x01\x00\x7b\x01\x00\xa5\x7c\x01\x00\x7c\x01\x00\xa3\x7d\x01\x00\x7d\x01\x00\xa5\x7e\x01\x00\x80\x01\x00\xa3\x81\x01\x00\x82\x01\x00\xa5\x83\x01\x00\x83\x01\x00\xa3\x84\x01\x00\x84\x01\x00\xa5\x85\x01\x00\x85\x01\x00\xa3\x86\x01\x00\x87\x01\x00\xa5\x88\x01\x00\x88\x01\x00\xa3\x89\x01\x00\x8b\x01\x00\xa5\x8c\x01\x00\x8d\x01\x00\xa3\x8e\x01\x00\x91\x01\x00\xa5\x92\x01\x00\x92\x01\x00\xa3\x93\x01\x00\x94\x01\x00\xa5\x95\x01\x00\x95\x01\x00\xa3\x96\x01\x00\x98\x01\x00\xa5\x99\x01\x00\x9b\x01\x00\xa3\x9c\x01\x00\x9d\x01\x00\xa5\x9e\x01\x00\x9e\x01\x00\xa3\x9f\x01\x00\xa0\x01\x00\xa5\xa1\x01\x00\xa1\x01\x00\xa3\xa2\x01\x00\xa2\x01\x00\xa5\xa3\x01\x00\xa3\x01\x00\xa3\xa4\x01\x00\xa4\x01\x00\xa5\xa5\x01\x00\xa5\x01\x00\xa3\xa6\x01\x00\xa7\x01\x00\xa5\xa8\x01\x00\xa8\x01\x00\xa3\xa9\x01\x00\xa9\x01\x00\xa5\xaa\x01\x00\xab\x01\x00\xa3\xac\x01\x00\xac\x01\x00\xa5\xad\x01\x00\xad\x01\x00\xa3\xae\x01\x00\xaf\x01\x00\xa5\xb0\x01\x00\xb0\x01\x00\xa3\xb1\x01\x00\xb3\x01\x00\xa5\xb4\x01\x00\xb4\x01\x00\xa3\xb5\x01\x00\xb5\x01\x00\xa5\xb6\x01\x00\xb6\x01\x00\xa3\xb7\x01\x00\xb8\x01\x00\xa5\xb9\x01\x00\xba\x01\x00\xa3\xbb\x01\x00\xbb\x01\x00\x81\xbc\x01\x00\xbc\x01\x00\xa5\xbd\x01\x00\xbf\x01\x00\xa3\xc0\x01\x00\xc3\x01\x00\x81\xc4\x01\x00\xc4\x01\x00\xa5\xc5\x01\x00\xc5\x01\x00\xa1\xc6\x01\x00\xc6\x01\x00\xa3\xc7\x01\x00\xc7\x01\x00\xa5\xc8\x01\x00\xc8\x01\x00\xa1\xc9\x01\x00\xc9\x01\x00\xa3\xca\x01\x00\xca\x01\x00\xa5\xcb\x01\x00\xcb\x01\x00\xa1\xcc\x01\x00\xcc\x01\x00\xa3\xcd\x01\x00\xcd\x01\x00\xa5\xce\x01\x00\xce\x01\x00\xa3\xcf\x01\x00\xcf\x01\x00\xa5\xd0\x01\x00\xd0\x01\x00\xa3\xd1\x01\x00\xd1\x01\x00\xa5\xd2\x01\x00\xd2\x01\x00\xa3\xd3\x01\x00\xd3\x01\x00\xa5\xd4\x01\x00\xd4\x01\x00\xa3\xd5\x01\x00\xd5\x01\x00\xa5\xd6\x01\x00\xd6\x01\x00\xa3\xd7\x01\x00\xd7\x01\x00\xa5\xd8\x01\x00\xd8\x01\x00\xa3\xd9\x01\x00\xd9\x01\x00\xa5\xda\x01\x00\xda\x01\x00\xa3\xdb\x01\x00\xdb\x01\x00\xa5\xdc\x01\x00\xdd\x01\x00\xa3\xde\x01\x00\xde\x01\x00\xa5\xdf\x01\x00\xdf\x01\x00\xa3\xe0\x01\x00\xe0\x01\x00\xa5\xe1\x01\x00\xe1\x01\x00\xa3\xe2\x01\x00\xe2\x01\x00\xa5\xe3\x01\x00\xe3\x01\x00\xa3\xe4\x01\x00\xe4\x01\x00\xa5\xe5\x01\x00\xe5\x01\x00\xa3\xe6\x01\x00\xe6\x01\x00\xa5\xe7\x01\x00\xe7\x01\x00\xa3\xe8\x01\x00\xe8\x01\x00\xa5\xe9\x01\x00\xe9\x01\x00\xa3\xea\x01\x00\xea\x01\x00\xa5\xeb\x01\x00\xeb\x01\x00\xa3\xec\x01\x00\xec\x01\x00\xa5\xed\x01\x00\xed\x01\x00\xa3\xee\x01\x00\xee\x01\x00\xa5\xef\x01\x00\xf0\x01\x00\xa3\xf1\x01\x00\xf1\x01\x00\xa5\xf2\x01\x00\xf2\x01\x00\xa1\xf3\x01\x00\xf3\x01\x00\xa3\xf4\x01\x00\xf4\x01\x00\xa5\xf5\x01\x00\xf5\x01\x00\xa3\xf6\x01\x00\xf8\x01\x00\xa5\xf9\x01\x00\xf9\x01\x00\xa3\xfa\x01\x00\xfa\x01\x00\xa5\xfb\x01\x00\xfb\x01\x00\xa3\xfc\x01\x00\xfc\x01\x00\xa5\xfd\x01\x00\xfd\x01\x00\xa3\xfe\x01\x00\xfe\x01\x00\xa5\xff\x01\x00\xff\x01\x00\xa3\x00\x02\x00\x00\x02\x00\xa5\x01\x02\x00\x01\x02\x00\xa3\x02\x02\x00\x02\x02\x00\xa5\x03\x02\x00\x03\x02\x00\xa3\x04\x02\x00\x04\x02\x00\xa5\x05\x02\x00\x05\x02\x00\xa3\x06\x02\x00\x06\x02\x00\xa5\x07\x02\x00\x07\x02\x00\xa3\x08\x02\x00\x08\x02\x00\xa5\x09\x02\x00\x09\x02\x00\xa3\x0a\x02\x00\x0a\x02\x00\xa5\x0b\x02\x00\x0b\x02\x00\xa3\x0c\x02\x00\x0c\x02\x00\xa5\x0d\x02\x00\x0d\x02\x00\xa3\x0e\x02\x00\x0e\x02\x00\xa5\x0f\x02\x00\x0f\x02\x00\xa3\x10\x02\x00\x10\x02\x00\xa5\x11\x02\x00\x11\x02\x00\xa3\x12\x02\x00\x12\x02\x00\xa5\x13\x02\x00\x13\x02\x00\xa3\x14\x02\x00\x14\x02\x00\xa5\x15\x02\x00\x15\x02\x00\xa3\x16\x02\x00\x16\x02\x00\xa5\x17\x02\x00\x17\x02\x00\xa3\x18\x02\x00\x18\x02\x00\xa5\x19\x02\x00\x19\x02\x00\xa3\x1a\x02\x00\x1a\x02\x00\xa5\x1b\x02\x00\x1b\x02\x00\xa3\x1c\x02\x00\x1c\x02\x00\xa5\x1d\x02\x00\x1d\x02\x00\xa3\x1e\x02\x00\x1e\x02\x00\xa5\x1f\x02\x00\x1f\x02\x00\xa3\x20\x02\x00\x20\x02\x00\xa5\x21\x02\x00\x21\x02\x00\xa3\x22\x02\x00\x22\x02\x00\xa5\x23\x02\x00\x23\x02\x00\xa3\x24\x02\x00\x24\x02\x00\xa5\x25\x02\x00\x25\x02\x00\xa3\x26\x02\x00\x26\x02\x00\xa5\x27\x02\x00\x27\x02\x00\xa3\x28\x02\x00\x28\x02\x00\xa5\x29\x02\x00\x29\x02\x00\xa3\x2a\x02\x00\x2a\x02\x00\xa5\x2b\x02\x00\x2b\x02\x00\xa3\x2c\x02\x00\x2c\x02\x00\xa5\x2d\x02\x00\x2d\x02\x00\xa3\x2e\x02\x00\x2e\x02\x00\xa5\x2f\x02\x00\x2f\x02\x00\xa3\x30\x02\x00\x30\x02\x00\xa5\x31\x02\x00\x31\x02\x00\xa3\x32\x02\x00\x32\x02\x00\xa5\x33\x02\x00\x39\x02\x00\xa3\x3a\x02\x00\x3b\x02\x00\xa5\x3c\x02\x00\x3c\x02\x00\xa3\x3d\x02\x00\x3e\x02\x00\xa5\x3f\x02\x00\x40\x02\x00\xa3\x41\x02\x00\x41\x02\x00\xa5\x42\x02\x00\x42\x02\x00\xa3\x43\x02\x00\x46\x02\x00\xa5\x47\x02\x00\x47\x02\x00\xa3\x48\x02\x00\x48\x02\x00\xa5\x49\x02\x00\x49\x02\x00\xa3\x4a\x02\x00\x4a\x02\x00\xa5\x4b\x02\x00\x4b\x02\x00\xa3\x4c\x02\x00\x4c\x02\x00\xa5\x4d\x02\x00\x4d\x02\x00\xa3\x4e\x02\x00\x4e\x02\x00\xa5\x4f\x02\x00\x93\x02\x00\xa3\x94\x02\x00\x95\x02\x00\x81\x96\x02\x00\xb8\x02\x00\xa3\xb9\x02\x00\xbf\x02\x00\x81\xc0\x02\x00\xc1\x02\x00\xa3\xc2\x02\x00\xc5\x02\x00\x80\xc6\x02\x00\xd1\x02\x00\x81\xd2\x02\x00\xdf\x02\x00\x80\xe0\x02\x00\xe4\x02\x00\xa3\xe5\x02\x00\xeb\x02\x00\x80\xec\x02\x00\xec\x02\x00\x81\xed\x02\x00\xed\x02\x00\x80\xee\x02\x00\xee\x02\x00\x81\xef\x02\x00\xff\x02\x00\x80\x00\x03\x00\x44\x03\x00\x40\x45\x03\x00\x45\x03\x00\x63\x46\x03\x00\x62\x03\x00\x40\x63\x03\x00\x6f\x03\x00\x41\x70\x03\x00\x70\x03\x00\xa5\x71\x03\x00\x71\x03\x00\xa3\x72\x03\x00\x72\x03\x00\xa5\x73\x03\x00\x73\x03\x00\xa3\x74\x03\x00\x74\x03\x00\x81\x75\x03\x00\x75\x03\x00\x80\x76\x03\x00\x76\x03\x00\xa5\x77\x03\x00\x77\x03\x00\xa3\x7a\x03\x00\x7d\x03\x00\xa3\x7e\x03\x00\x7e\x03\x00\x80\x7f\x03\x00\x7f\x03\x00\xa5\x84\x03\x00\x85\x03\x00\x80\x86\x03\x00\x86\x03\x00\xa5\x87\x03\x00\x87\x03\x00\x80\x88\x03\x00\x8a\x03\x00\xa5\x8c\x03\x00\x8c\x03\x00\xa5\x8e\x03\x00\x8f\x03\x00\xa5\x90\x03\x00\x90\x03\x00\xa3\x91\x03\x00\xa1\x03\x00\xa5\xa3\x03\x00\xab\x03\x00\xa5\xac\x03\x00\xce\x03\x00\xa3\xcf\x03\x00\xcf\x03\x00\xa5\xd0\x03\x00\xd1\x03\x00\xa3\xd2\x03\x00\xd4\x03\x00\xa5\xd5\x03\x00\xd7\x03\x00\xa3\xd8\x03\x00\xd8\x03\x00\xa5\xd9\x03\x00\xd9\x03\x00\xa3\xda\x03\x00\xda\x03\x00\xa5\xdb\x03\x00\xdb\x03\x00\xa3\xdc\x03\x00\xdc\x03\x00\xa5\xdd\x03\x00\xdd\x03\x00\xa3\xde\x03\x00\xde\x03\x00\xa5\xdf\x03\x00\xdf\x03\x00\xa3\xe0\x03\x00\xe0\x03\x00\xa5\xe1\x03\x00\xe1\x03\x00\xa3\xe2\x03\x00\xe2\x03\x00\xa5\xe3\x03\x00\xe3\x03\x00\xa3\xe4\x03\x00\xe4\x03\x00\xa5\xe5\x03\x00\xe5\x03\x00\xa3\xe6\x03\x00\xe6\x03\x00\xa5\xe7\x03\x00\xe7\x03\x00\xa3\xe8\x03\x00\xe8\x03\x00\xa5\xe9\x03\x00\xe9\x03\x00\xa3\xea\x03\x00\xea\x03\x00\xa5\xeb\x03\x00\xeb\x03\x00\xa3\xec\x03\x00\xec\x03\x00\xa5\xed\x03\x00\xed\x03\x00\xa3\xee\x03\x00\xee\x03\x00\xa5\xef\x03\x00\xf3\x03\x00\xa3\xf4\x03\x00\xf4\x03\x00\xa5\xf5\x03\x00\xf5\x03\x00\xa3\xf6\x03\x00\xf6\x03\x00\x80\xf7\x03\x00\xf7\x03\x00\xa5\xf8\x03\x00\xf8\x03\x00\xa3\xf9\x03\x00\xfa\x03\x00\xa5\xfb\x03\x00\xfc\x03\x00\xa3\xfd\x03\x00\x2f\x04\x00\xa5\x30\x04\x00\x5f\x04\x00\xa3\x60\x04\x00\x60\x04\x00\xa5\x61\x04\x00\x61\x04\x00\xa3\x62\x04\x00\x62\x04\x00\xa5\x63\x04\x00\x63\x04\x00\xa3\x64\x04\x00\x64\x04\x00\xa5\x65\x04\x00\x65\x04\x00\xa3\x66\x04\x00\x66\x04\x00\xa5\x67\x04\x00\x67\x04\x00\xa3\x68\x04\x00\x68\x04\x00\xa5\x69\x04\x00\x69\x04\x00\xa3\x6a\x04\x00\x6a\x04\x00\xa5\x6b\x04\x00\x6b\x04\x00\xa3\x6c\x04\x00\x6c\x04\x00\xa5\x6d\x04\x00\x6d\x04\x00\xa3\x6e\x04\x00\x6e\x04\x00\xa5\x6f\x04\x00\x6f\x04\x00\xa3\x70\x04\x00\x70\x04\x00\xa5\x71\x04\x00\x71\x04\x00\xa3\x72\x04\x00\x72\x04\x00\xa5\x73\x04\x00\x73\x04\x00\xa3\x74\x04\x00\x74\x04\x00\xa5\x75\x04\x00\x75\x04\x00\xa3\x76\x04\x00\x76\x04\x00\xa5\x77\x04\x00\x77\x04\x00\xa3\x78\x04\x00\x78\x04\x00\xa5\x79\x04\x00\x79\x04\x00\xa3\x7a\x04\x00\x7a\x04\x00\xa5\x7b\x04\x00\x7b\x04\x00\xa3\x7c\x04\x00\x7c\x04\x00\xa5\x7d\x04\x00\x7d\x04\x00\xa3\x7e\x04\x00\x7e\x04\x00\xa5\x7f\x04\x00\x7f\x04\x00\xa3\x80\x04\x00\x80\x04\x00\xa5\x81\x04\x00\x81\x04\x00\xa3\x82\x04\x00\x82\x04\x00\x80\x83\x04\x00\x89\x04\x00\x40\x8a\x04\x00\x8a\x04\x00\xa5\x8b\x04\x00\x8b\x04\x00\xa3\x8c\x04\x00\x8c\x04\x00\xa5\x8d\x04\x00\x8d\x04\x00\xa3\x8e\x04\x00\x8e\x04\x00\xa5\x8f\x04\x00\x8f\x04\x00\xa3\x90\x04\x00\x90\x04\x00\xa5\x91\x04\x00\x91\x04\x00\xa3\x92\x04\x00\x92\x04\x00\xa5\x93\x04\x00\x93\x04\x00\xa3\x94\x04\x00\x94\x04\x00\xa5\x95\x04\x00\x95\x04\x00\xa3\x96\x04\x00\x96\x04\x00\xa5\x97\x04\x00\x97\x04\x00\xa3\x98\x04\x00\x98\x04\x00\xa5\x99\x04\x00\x99\x04\x00\xa3\x9a\x04\x00\x9a\x04\x00\xa5\x9b\x04\x00\x9b\x04\x00\xa3\x9c\x04\x00\x9c\x04\x00\xa5\x9d\x04\x00\x9d\x04\x00\xa3\x9e\x04\x00\x9e\x04\x00\xa5\x9f\x04\x00\x9f\x04\x00\xa3\xa0\x04\x00\xa0\x04\x00\xa5\xa1\x04\x00\xa1\x04\x00\xa3\xa2\x04\x00\xa2\x04\x00\xa5\xa3\x04\x00\xa3\x04\x00\xa3\xa4\x04\x00\xa4\x04\x00\xa5\xa5\x04\x00\xa5\x04\x00\xa3\xa6\x04\x00\xa6\x04\x00\xa5\xa7\x04\x00\xa7\x04\x00\xa3\xa8\x04\x00\xa8\x04\x00\xa5\xa9\x04\x00\xa9\x04\x00\xa3\xaa\x04\x00\xaa\x04\x00\xa5\xab\x04\x00\xab\x04\x00\xa3\xac\x04\x00\xac\x04\x00\xa5\xad\x04\x00\xad\x04\x00\xa3\xae\x04\x00\xae\x04\x00\xa5\xaf\x04\x00\xaf\x04\x00\xa3\xb0\x04\x00\xb0\x04\x00\xa5\xb1\x04\x00\xb1\x04\x00\xa3\xb2\x04\x00\xb2\x04\x00\xa5\xb3\x04\x00\xb3\x04\x00\xa3\xb4\x04\x00\xb4\x04\x00\xa5\xb5\x04\x00\xb5\x04\x00\xa3\xb6\x04\x00\xb6\x04\x00\xa5\xb7\x04\x00\xb7\x04\x00\xa3\xb8\x04\x00\xb8\x04\x00\xa5\xb9\x04\x00\xb9\x04\x00\xa3\xba\x04\x00\xba\x04\x00\xa5\xbb\x04\x00\xbb\x04\x00\xa3\xbc\x04\x00\xbc\x04\x00\xa5\xbd\x04\x00\xbd\x04\x00\xa3\xbe\x04\x00\xbe\x04\x00\xa5\xbf\x04\x00\xbf\x04\x00\xa3\xc0\x04\x00\xc1\x04\x00\xa5\xc2\x04\x00\xc2\x04\x00\xa3\xc3\x04\x00\xc3\x04\x00\xa5\xc4\x04\x00\xc4\x04\x00\xa3\xc5\x04\x00\xc5\x04\x00\xa5\xc6\x04\x00\xc6\x04\x00\xa3\xc7\x04\x00\xc7\x04\x00\xa5\xc8\x04\x00\xc8\x04\x00\xa3\xc9\x04\x00\xc9\x04\x00\xa5\xca\x04\x00\xca\x04\x00\xa3\xcb\x04\x00\xcb\x04\x00\xa5\xcc\x04\x00\xcc\x04\x00\xa3\xcd\x04\x00\xcd\x04\x00\xa5\xce\x04\x00\xcf\x04\x00\xa3\xd0\x04\x00\xd0\x04\x00\xa5\xd1\x04\x00\xd1\x04\x00\xa3\xd2\x04\x00\xd2\x04\x00\xa5\xd3\x04\x00\xd3\x04\x00\xa3\xd4\x04\x00\xd4\x04\x00\xa5\xd5\x04\x00\xd5\x04\x00\xa3\xd6\x04\x00\xd6\x04\x00\xa5\xd7\x04\x00\xd7\x04\x00\xa3\xd8\x04\x00\xd8\x04\x00\xa5\xd9\x04\x00\xd9\x04\x00\xa3\xda\x04\x00\xda\x04\x00\xa5\xdb\x04\x00\xdb\x04\x00\xa3\xdc\x04\x00\xdc\x04\x00\xa5\xdd\x04\x00\xdd\x04\x00\xa3\xde\x04\x00\xde\x04\x00\xa5\xdf\x04\x00\xdf\x04\x00\xa3\xe0\x04\x00\xe0\x04\x00\xa5\xe1\x04\x00\xe1\x04\x00\xa3\xe2\x04\x00\xe2\x04\x00\xa5\xe3\x04\x00\xe3\x04\x00\xa3\xe4\x04\x00\xe4\x04\x00\xa5\xe5\x04\x00\xe5\x04\x00\xa3\xe6\x04\x00\xe6\x04\x00\xa5\xe7\x04\x00\xe7\x04\x00\xa3\xe8\x04\x00\xe8\x04\x00\xa5\xe9\x04\x00\xe9\x04\x00\xa3\xea\x04\x00\xea\x04\x00\xa5\xeb\x04\x00\xeb\x04\x00\xa3\xec\x04\x00\xec\x04\x00\xa5\xed\x04\x00\xed\x04\x00\xa3\xee\x04\x00\xee\x04\x00\xa5\xef\x04\x00\xef\x04\x00\xa3\xf0\x04\x00\xf0\x04\x00\xa5\xf1\x04\x00\xf1\x04\x00\xa3\xf2\x04\x00\xf2\x04\x00\xa5\xf3\x04\x00\xf3\x04\x00\xa3\xf4\x04\x00\xf4\x04\x00\xa5\xf5\x04\x00\xf5\x04\x00\xa3\xf6\x04\x00\xf6\x04\x00\xa5\xf7\x04\x00\xf7\x04\x00\xa3\xf8\x04\x00\xf8\x04\x00\xa5\xf9\x04\x00\xf9\x04\x00\xa3\xfa\x04\x00\xfa\x04\x00\xa5\xfb\x04\x00\xfb\x04\x00\xa3\xfc\x04\x00\xfc\x04\x00\xa5\xfd\x04\x00\xfd\x04\x00\xa3\xfe\x04\x00\xfe\x04\x00\xa5\xff\x04\x00\xff\x04\x00\xa3\x00\x05\x00\x00\x05\x00\xa5\x01\x05\x00\x01\x05\x00\xa3\x02\x05\x00\x02\x05\x00\xa5\x03\x05\x00\x03\x05\x00\xa3\x04\x05\x00\x04\x05\x00\xa5\x05\x05\x00\x05\x05\x00\xa3\x06\x05\x00\x06\x05\x00\xa5\x07\x05\x00\x07\x05\x00\xa3\x08\x05\x00\x08\x05\x00\xa5\x09\x05\x00\x09\x05\x00\xa3\x0a\x05\x00\x0a\x05\x00\xa5\x0b\x05\x00\x0b\x05\x00\xa3\x0c\x05\x00\x0c\x05\x00\xa5\x0d\x05\x00\x0d\x05\x00\xa3\x0e\x05\x00\x0e\x05\x00\xa5\x0f\x05\x00\x0f\x05\x00\xa3\x10\x05\x00\x10\x05\x00\xa5\x11\x05\x00\x11\x05\x00\xa3\x12\x05\x00\x12\x05\x00\xa5\x13\x05\x00\x13\x05\x00\xa3\x14\x05\x00\x14\x05\x00\xa5\x15\x05\x00\x15\x05\x00\xa3\x16\x05\x00\x16\x05\x00\xa5\x17\x05\x00\x17\x05\x00\xa3\x18\x05\x00\x18\x05\x00\xa5\x19\x05\x00\x19\x05\x00\xa3\x1a\x05\x00\x1a\x05\x00\xa5\x1b\x05\x00\x1b\x05\x00\xa3\x1c\x05\x00\x1c\x05\x00\xa5\x1d\x05\x00\x1d\x05\x00\xa3\x1e\x05\x00\x1e\x05\x00\xa5\x1f\x05\x00\x1f\x05\x00\xa3\x20\x05\x00\x20\x05\x00\xa5\x21\x05\x00\x21\x05\x00\xa3\x22\x05\x00\x22\x05\x00\xa5\x23\x05\x00\x23\x05\x00\xa3\x24\x05\x00\x24\x05\x00\xa5\x25\x05\x00\x25\x05\x00\xa3\x26\x05\x00\x26\x05\x00\xa5\x27\x05\x00\x27\x05\x00\xa3\x28\x05\x00\x28\x05\x00\xa5\x29\x05\x00\x29\x05\x00\xa3\x2a\x05\x00\x2a\x05\x00\xa5\x2b\x05\x00\x2b\x05\x00\xa3\x2c\x05\x00\x2c\x05\x00\xa5\x2d\x05\x00\x2d\x05\x00\xa3\x2e\x05\x00\x2e\x05\x00\xa5\x2f\x05\x00\x2f\x05\x00\xa3\x31\x05\x00\x56\x05\x00\xa5\x59\x05\x00\x59\x05\x00\x81\x5a\x05\x00\x5f\x05\x00\x80\x60\x05\x00\x88\x05\x00\xa3\x89\x05\x00\x8a\x05\x00\x80\x8d\x05\x00\x8f\x05\x00\x80\x91\x05\x00\xaf\x05\x00\x40\xb0\x05\x00\xbd\x05\x00\x41\xbe\x05\x00\xbe\x05\x00\x80\xbf\x05\x00\xbf\x05\x00\x41\xc0\x05\x00\xc0\x05\x00\x80\xc1\x05\x00\xc2\x05\x00\x41\xc3\x05\x00\xc3\x05\x00\x80\xc4\x05\x00\xc5\x05\x00\x41\xc6\x05\x00\xc6\x05\x00\x80\xc7\x05\x00\xc7\x05\x00\x41\xd0\x05\x00\xea\x05\x00\x81\xef\x05\x00\xf2\x05\x00\x81\xf3\x05\x00\xf4\x05\x00\x80\x06\x06\x00\x0f\x06\x00\x80\x10\x06\x00\x1a\x06\x00\x41\x1b\x06\x00\x1b\x06\x00\x80\x1d\x06\x00\x1f\x06\x00\x80\x20\x06\x00\x4a\x06\x00\x81\x4b\x06\x00\x57\x06\x00\x41\x58\x06\x00\x58\x06\x00\x40\x59\x06\x00\x5f\x06\x00\x41\x60\x06\x00\x69\x06\x00\x90\x6a\x06\x00\x6d\x06\x00\x80\x6e\x06\x00\x6f\x06\x00\x81\x70\x06\x00\x70\x06\x00\x41\x71\x06\x00\xd3\x06\x00\x81\xd4\x06\x00\xd4\x06\x00\x80\xd5\x06\x00\xd5\x06\x00\x81\xd6\x06\x00\xdc\x06\x00\x41\xde\x06\x00\xde\x06\x00\x80\xdf\x06\x00\xe0\x06\x00\x40\xe1\x06\x00\xe4\x06\x00\x41\xe5\x06\x00\xe6\x06\x00\x81\xe7\x06\x00\xe8\x06\x00\x41\xe9\x06\x00\xe9\x06\x00\x80\xea\x06\x00\xec\x06\x00\x40\xed\x06\x00\xed\x06\x00\x41\xee\x06\x00\xef\x06\x00\x81\xf0\x06\x00\xf9\x06\x00\x90\xfa\x06\x00\xfc\x06\x00\x81\xfd\x06\x00\xfe\x06\x00\x80\xff\x06\x00\xff\x06\x00\x81\x00\x07\x00\x0d\x07\x00\x80\x10\x07\x00\x10\x07\x00\x81\x11\x07\x00\x11\x07\x00\x41\x12\x07\x00\x2f\x07\x00\x81\x30\x07\x00\x3f\x07\x00\x41\x40\x07\x00\x4a\x07\x00\x40\x4d\x07\x00\xa5\x07\x00\x81\xa6\x07\x00\xb0\x07\x00\x41\xb1\x07\x00\xb1\x07\x00\x81\xc0\x07\x00\xc9\x07\x00\x90\xca\x07\x00\xea\x07\x00\x81\xeb\x07\x00\xf3\x07\x00\x40\xf4\x07\x00\xf5\x07\x00\x81\xf6\x07\x00\xf9\x07\x00\x80\xfa\x07\x00\xfa\x07\x00\x81\xfd\x07\x00\xfd\x07\x00\x40\xfe\x07\x00\xff\x07\x00\x80\x00\x08\x00\x15\x08\x00\x81\x16\x08\x00\x17\x08\x00\x41\x18\x08\x00\x19\x08\x00\x40\x1a\x08\x00\x1a\x08\x00\x81\x1b\x08\x00\x23\x08\x00\x41\x24\x08\x00\x24\x08\x00\x81\x25\x08\x00\x27\x08\x00\x41\x28\x08\x00\x28\x08\x00\x81\x29\x08\x00\x2c\x08\x00\x41\x2d\x08\x00\x2d\x08\x00\x40\x30\x08\x00\x3e\x08\x00\x80\x40\x08\x00\x58\x08\x00\x81\x59\x08\x00\x5b\x08\x00\x40\x5e\x08\x00\x5e\x08\x00\x80\x60\x08\x00\x6a\x08\x00\x81\x70\x08\x00\x87\x08\x00\x81\x88\x08\x00\x88\x08\x00\x80\x89\x08\x00\x8f\x08\x00\x81\x97\x08\x00\x97\x08\x00\x41\x98\x08\x00\x9f\x08\x00\x40\xa0\x08\x00\xc9\x08\x00\x81\xca\x08\x00\xd3\x08\x00\x40\xd4\x08\x00\xdf\x08\x00\x41\xe0\x08\x00\xe1\x08\x00\x40\xe3\x08\x00\xe9\x08\x00\x41\xea\x08\x00\xef\x08\x00\x40\xf0\x08\x00\x02\x09\x00\x41\x03\x09\x00\x39\x09\x00\x81\x3a\x09\x00\x3a\x09\x00\x41\x3b\x09\x00\x3b\x09\x00\x81\x3c\x09\x00\x3c\x09\x00\x40\x3d\x09\x00\x40\x09\x00\x81\x41\x09\x00\x48\x09\x00\x41\x49\x09\x00\x4c\x09\x00\x81\x4d\x09\x00\x4d\x09\x00\x40\x4e\x09\x00\x50\x09\x00\x81\x51\x09\x00\x54\x09\x00\x40\x55\x09\x00\x57\x09\x00\x41\x58\x09\x00\x61\x09\x00\x81\x62\x09\x00\x63\x09\x00\x41\x64\x09\x00\x65\x09\x00\x80\x66\x09\x00\x6f\x09\x00\x90\x70\x09\x00\x70\x09\x00\x80\x71\x09\x00\x80\x09\x00\x81\x81\x09\x00\x81\x09\x00\x41\x82\x09\x00\x83\x09\x00\x81\x85\x09\x00\x8c\x09\x00\x81\x8f\x09\x00\x90\x09\x00\x81\x93\x09\x00\xa8\x09\x00\x81\xaa\x09\x00\xb0\x09\x00\x81\xb2\x09\x00\xb2\x09\x00\x81\xb6\x09\x00\xb9\x09\x00\x81\xbc\x09\x00\xbc\x09\x00\x40\xbd\x09\x00\xbd\x09\x00\x81\xbe\x09\x00\xbe\x09\x00\x41\xbf\x09\x00\xc0\x09\x00\x81\xc1\x09\x00\xc4\x09\x00\x41\xc7\x09\x00\xc8\x09\x00\x81\xcb\x09\x00\xcc\x09\x00\x81\xcd\x09\x00\xcd\x09\x00\x40\xce\x09\x00\xce\x09\x00\x81\xd7\x09\x00\xd7\x09\x00\x41\xdc\x09\x00\xdd\x09\x00\x81\xdf\x09\x00\xe1\x09\x00\x81\xe2\x09\x00\xe3\x09\x00\x41\xe6\x09\x00\xef\x09\x00\x90\xf0\x09\x00\xf1\x09\x00\x81\xf2\x09\x00\xf3\x09\x00\x80\xf4\x09\x00\xf9\x09\x00\x90\xfa\x09\x00\xfb\x09\x00\x80\xfc\x09\x00\xfc\x09\x00\x81\xfd\x09\x00\xfd\x09\x00\x80\xfe\x09\x00\xfe\x09\x00\x40\x01\x0a\x00\x02\x0a\x00\x41\x03\x0a\x00\x03\x0a\x00\x81\x05\x0a\x00\x0a\x0a\x00\x81\x0f\x0a\x00\x10\x0a\x00\x81\x13\x0a\x00\x28\x0a\x00\x81\x2a\x0a\x00\x30\x0a\x00\x81\x32\x0a\x00\x33\x0a\x00\x81\x35\x0a\x00\x36\x0a\x00\x81\x38\x0a\x00\x39\x0a\x00\x81\x3c\x0a\x00\x3c\x0a\x00\x40\x3e\x0a\x00\x40\x0a\x00\x81\x41\x0a\x00\x42\x0a\x00\x41\x47\x0a\x00\x48\x0a\x00\x41\x4b\x0a\x00\x4c\x0a\x00\x41\x4d\x0a\x00\x4d\x0a\x00\x40\x51\x0a\x00\x51\x0a\x00\x41\x59\x0a\x00\x5c\x0a\x00\x81\x5e\x0a\x00\x5e\x0a\x00\x81\x66\x0a\x00\x6f\x0a\x00\x90\x70\x0a\x00\x71\x0a\x00\x41\x72\x0a\x00\x74\x0a\x00\x81\x75\x0a\x00\x75\x0a\x00\x41\x76\x0a\x00\x76\x0a\x00\x80\x81\x0a\x00\x82\x0a\x00\x41\x83\x0a\x00\x83\x0a\x00\x81\x85\x0a\x00\x8d\x0a\x00\x81\x8f\x0a\x00\x91\x0a\x00\x81\x93\x0a\x00\xa8\x0a\x00\x81\xaa\x0a\x00\xb0\x0a\x00\x81\xb2\x0a\x00\xb3\x0a\x00\x81\xb5\x0a\x00\xb9\x0a\x00\x81\xbc\x0a\x00\xbc\x0a\x00\x40\xbd\x0a\x00\xc0\x0a\x00\x81\xc1\x0a\x00\xc5\x0a\x00\x41\xc7\x0a\x00\xc8\x0a\x00\x41\xc9\x0a\x00\xc9\x0a\x00\x81\xcb\x0a\x00\xcc\x0a\x00\x81\xcd\x0a\x00\xcd\x0a\x00\x40\xd0\x0a\x00\xd0\x0a\x00\x81\xe0\x0a\x00\xe1\x0a\x00\x81\xe2\x0a\x00\xe3\x0a\x00\x41\xe6\x0a\x00\xef\x0a\x00\x90\xf0\x0a\x00\xf1\x0a\x00\x80\xf9\x0a\x00\xf9\x0a\x00\x81\xfa\x0a\x00\xfc\x0a\x00\x41\xfd\x0a\x00\xff\x0a\x00\x40\x01\x0b\x00\x01\x0b\x00\x41\x02\x0b\x00\x03\x0b\x00\x81\x05\x0b\x00\x0c\x0b\x00\x81\x0f\x0b\x00\x10\x0b\x00\x81\x13\x0b\x00\x28\x0b\x00\x81\x2a\x0b\x00\x30\x0b\x00\x81\x32\x0b\x00\x33\x0b\x00\x81\x35\x0b\x00\x39\x0b\x00\x81\x3c\x0b\x00\x3c\x0b\x00\x40\x3d\x0b\x00\x3d\x0b\x00\x81\x3e\x0b\x00\x3f\x0b\x00\x41\x40\x0b\x00\x40\x0b\x00\x81\x41\x0b\x00\x44\x0b\x00\x41\x47\x0b\x00\x48\x0b\x00\x81\x4b\x0b\x00\x4c\x0b\x00\x81\x4d\x0b\x00\x4d\x0b\x00\x40\x55\x0b\x00\x55\x0b\x00\x40\x56\x0b\x00\x57\x0b\x00\x41\x5c\x0b\x00\x5d\x0b\x00\x81\x5f\x0b\x00\x61\x0b\x00\x81\x62\x0b\x00\x63\x0b\x00\x41\x66\x0b\x00\x6f\x0b\x00\x90\x70\x0b\x00\x70\x0b\x00\x80\x71\x0b\x00\x71\x0b\x00\x81\x72\x0b\x00\x77\x0b\x00\x90\x82\x0b\x00\x82\x0b\x00\x41\x83\x0b\x00\x83\x0b\x00\x81\x85\x0b\x00\x8a\x0b\x00\x81\x8e\x0b\x00\x90\x0b\x00\x81\x92\x0b\x00\x95\x0b\x00\x81\x99\x0b\x00\x9a\x0b\x00\x81\x9c\x0b\x00\x9c\x0b\x00\x81\x9e\x0b\x00\x9f\x0b\x00\x81\xa3\x0b\x00\xa4\x0b\x00\x81\xa8\x0b\x00\xaa\x0b\x00\x81\xae\x0b\x00\xb9\x0b\x00\x81\xbe\x0b\x00\xbe\x0b\x00\x41\xbf\x0b\x00\xbf\x0b\x00\x81\xc0\x0b\x00\xc0\x0b\x00\x41\xc1\x0b\x00\xc2\x0b\x00\x81\xc6\x0b\x00\xc8\x0b\x00\x81\xca\x0b\x00\xcc\x0b\x00\x81\xcd\x0b\x00\xcd\x0b\x00\x40\xd0\x0b\x00\xd0\x0b\x00\x81\xd7\x0b\x00\xd7\x0b\x00\x41\xe6\x0b\x00\xf2\x0b\x00\x90\xf3\x0b\x00\xfa\x0b\x00\x80\x00\x0c\x00\x00\x0c\x00\x41\x01\x0c\x00\x03\x0c\x00\x81\x04\x0c\x00\x04\x0c\x00\x41\x05\x0c\x00\x0c\x0c\x00\x81\x0e\x0c\x00\x10\x0c\x00\x81\x12\x0c\x00\x28\x0c\x00\x81\x2a\x0c\x00\x39\x0c\x00\x81\x3c\x0c\x00\x3c\x0c\x00\x40\x3d\x0c\x00\x3d\x0c\x00\x81\x3e\x0c\x00\x40\x0c\x00\x41\x41\x0c\x00\x44\x0c\x00\x81\x46\x0c\x00\x48\x0c\x00\x41\x4a\x0c\x00\x4c\x0c\x00\x41\x4d\x0c\x00\x4d\x0c\x00\x40\x55\x0c\x00\x56\x0c\x00\x41\x58\x0c\x00\x5a\x0c\x00\x81\x5c\x0c\x00\x5d\x0c\x00\x81\x60\x0c\x00\x61\x0c\x00\x81\x62\x0c\x00\x63\x0c\x00\x41\x66\x0c\x00\x6f\x0c\x00\x90\x77\x0c\x00\x77\x0c\x00\x80\x78\x0c\x00\x7e\x0c\x00\x90\x7f\x0c\x00\x7f\x0c\x00\x80\x80\x0c\x00\x80\x0c\x00\x81\x81\x0c\x00\x81\x0c\x00\x41\x82\x0c\x00\x83\x0c\x00\x81\x84\x0c\x00\x84\x0c\x00\x80\x85\x0c\x00\x8c\x0c\x00\x81\x8e\x0c\x00\x90\x0c\x00\x81\x92\x0c\x00\xa8\x0c\x00\x81\xaa\x0c\x00\xb3\x0c\x00\x81\xb5\x0c\x00\xb9\x0c\x00\x81\xbc\x0c\x00\xbc\x0c\x00\x40\xbd\x0c\x00\xbe\x0c\x00\x81\xbf\x0c\x00\xc0\x0c\x00\x41\xc1\x0c\x00\xc1\x0c\x00\x81\xc2\x0c\x00\xc2\x0c\x00\x41\xc3\x0c\x00\xc4\x0c\x00\x81\xc6\x0c\x00\xc8\x0c\x00\x41\xca\x0c\x00\xcc\x0c\x00\x41\xcd\x0c\x00\xcd\x0c\x00\x40\xd5\x0c\x00\xd6\x0c\x00\x41\xdc\x0c\x00\xde\x0c\x00\x81\xe0\x0c\x00\xe1\x0c\x00\x81\xe2\x0c\x00\xe3\x0c\x00\x41\xe6\x0c\x00\xef\x0c\x00\x90\xf1\x0c\x00\xf3\x0c\x00\x81\x00\x0d\x00\x01\x0d\x00\x41\x02\x0d\x00\x0c\x0d\x00\x81\x0e\x0d\x00\x10\x0d\x00\x81\x12\x0d\x00\x3a\x0d\x00\x81\x3b\x0d\x00\x3c\x0d\x00\x40\x3d\x0d\x00\x3d\x0d\x00\x81\x3e\x0d\x00\x3e\x0d\x00\x41\x3f\x0d\x00\x40\x0d\x00\x81\x41\x0d\x00\x44\x0d\x00\x41\x46\x0d\x00\x48\x0d\x00\x81\x4a\x0d\x00\x4c\x0d\x00\x81\x4d\x0d\x00\x4d\x0d\x00\x40\x4e\x0d\x00\x4e\x0d\x00\x81\x4f\x0d\x00\x4f\x0d\x00\x80\x54\x0d\x00\x56\x0d\x00\x81\x57\x0d\x00\x57\x0d\x00\x41\x58\x0d\x00\x5e\x0d\x00\x90\x5f\x0d\x00\x61\x0d\x00\x81\x62\x0d\x00\x63\x0d\x00\x41\x66\x0d\x00\x78\x0d\x00\x90\x79\x0d\x00\x79\x0d\x00\x80\x7a\x0d\x00\x7f\x0d\x00\x81\x81\x0d\x00\x81\x0d\x00\x41\x82\x0d\x00\x83\x0d\x00\x81\x85\x0d\x00\x96\x0d\x00\x81\x9a\x0d\x00\xb1\x0d\x00\x81\xb3\x0d\x00\xbb\x0d\x00\x81\xbd\x0d\x00\xbd\x0d\x00\x81\xc0\x0d\x00\xc6\x0d\x00\x81\xca\x0d\x00\xca\x0d\x00\x40\xcf\x0d\x00\xcf\x0d\x00\x41\xd0\x0d\x00\xd1\x0d\x00\x81\xd2\x0d\x00\xd4\x0d\x00\x41\xd6\x0d\x00\xd6\x0d\x00\x41\xd8\x0d\x00\xde\x0d\x00\x81\xdf\x0d\x00\xdf\x0d\x00\x41\xe6\x0d\x00\xef\x0d\x00\x90\xf2\x0d\x00\xf3\x0d\x00\x81\xf4\x0d\x00\xf4\x0d\x00\x80\x01\x0e\x00\x30\x0e\x00\x81\x31\x0e\x00\x31\x0e\x00\x41\x32\x0e\x00\x33\x0e\x00\x81\x34\x0e\x00\x3a\x0e\x00\x41\x3f\x0e\x00\x3f\x0e\x00\x80\x40\x0e\x00\x46\x0e\x00\x81\x47\x0e\x00\x4c\x0e\x00\x40\x4d\x0e\x00\x4d\x0e\x00\x41\x4e\x0e\x00\x4e\x0e\x00\x40\x4f\x0e\x00\x4f\x0e\x00\x80\x50\x0e\x00\x59\x0e\x00\x90\x5a\x0e\x00\x5b\x0e\x00\x80\x81\x0e\x00\x82\x0e\x00\x81\x84\x0e\x00\x84\x0e\x00\x81\x86\x0e\x00\x8a\x0e\x00\x81\x8c\x0e\x00\xa3\x0e\x00\x81\xa5\x0e\x00\xa5\x0e\x00\x81\xa7\x0e\x00\xb0\x0e\x00\x81\xb1\x0e\x00\xb1\x0e\x00\x41\xb2\x0e\x00\xb3\x0e\x00\x81\xb4\x0e\x00\xb9\x0e\x00\x41\xba\x0e\x00\xba\x0e\x00\x40\xbb\x0e\x00\xbc\x0e\x00\x41\xbd\x0e\x00\xbd\x0e\x00\x81\xc0\x0e\x00\xc4\x0e\x00\x81\xc6\x0e\x00\xc6\x0e\x00\x81\xc8\x0e\x00\xcc\x0e\x00\x40\xcd\x0e\x00\xcd\x0e\x00\x41\xce\x0e\x00\xce\x0e\x00\x40\xd0\x0e\x00\xd9\x0e\x00\x90\xdc\x0e\x00\xdf\x0e\x00\x81\x00\x0f\x00\x00\x0f\x00\x81\x01\x0f\x00\x17\x0f\x00\x80\x18\x0f\x00\x19\x0f\x00\x40\x1a\x0f\x00\x1f\x0f\x00\x80\x20\x0f\x00\x33\x0f\x00\x90\x34\x0f\x00\x34\x0f\x00\x80\x35\x0f\x00\x35\x0f\x00\x40\x36\x0f\x00\x36\x0f\x00\x80\x37\x0f\x00\x37\x0f\x00\x40\x38\x0f\x00\x38\x0f\x00\x80\x39\x0f\x00\x39\x0f\x00\x40\x3a\x0f\x00\x3f\x0f\x00\x80\x40\x0f\x00\x47\x0f\x00\x81\x49\x0f\x00\x6c\x0f\x00\x81\x71\x0f\x00\x7e\x0f\x00\x41\x7f\x0f\x00\x7f\x0f\x00\x81\x80\x0f\x00\x83\x0f\x00\x41\x84\x0f\x00\x84\x0f\x00\x40\x85\x0f\x00\x85\x0f\x00\x80\x86\x0f\x00\x87\x0f\x00\x40\x88\x0f\x00\x8c\x0f\x00\x81\x8d\x0f\x00\x97\x0f\x00\x41\x99\x0f\x00\xbc\x0f\x00\x41\xbe\x0f\x00\xc5\x0f\x00\x80\xc6\x0f\x00\xc6\x0f\x00\x40\xc7\x0f\x00\xcc\x0f\x00\x80\xce\x0f\x00\xda\x0f\x00\x80\x00\x10\x00\x2c\x10\x00\x81\x2d\x10\x00\x30\x10\x00\x41\x31\x10\x00\x31\x10\x00\x81\x32\x10\x00\x36\x10\x00\x41\x37\x10\x00\x37\x10\x00\x40\x38\x10\x00\x38\x10\x00\x81\x39\x10\x00\x3a\x10\x00\x40\x3b\x10\x00\x3c\x10\x00\x81\x3d\x10\x00\x3e\x10\x00\x41\x3f\x10\x00\x3f\x10\x00\x81\x40\x10\x00\x49\x10\x00\x90\x4a\x10\x00\x4f\x10\x00\x80\x50\x10\x00\x57\x10\x00\x81\x58\x10\x00\x59\x10\x00\x41\x5a\x10\x00\x5d\x10\x00\x81\x5e\x10\x00\x60\x10\x00\x41\x61\x10\x00\x70\x10\x00\x81\x71\x10\x00\x74\x10\x00\x41\x75\x10\x00\x81\x10\x00\x81\x82\x10\x00\x82\x10\x00\x41\x83\x10\x00\x84\x10\x00\x81\x85\x10\x00\x86\x10\x00\x41\x87\x10\x00\x8c\x10\x00\x81\x8d\x10\x00\x8d\x10\x00\x41\x8e\x10\x00\x8f\x10\x00\x81\x90\x10\x00\x99\x10\x00\x90\x9a\x10\x00\x9c\x10\x00\x81\x9d\x10\x00\x9d\x10\x00\x41\x9e\x10\x00\x9f\x10\x00\x80\xa0\x10\x00\xc5\x10\x00\xa5\xc7\x10\x00\xc7\x10\x00\xa5\xcd\x10\x00\xcd\x10\x00\xa5\xd0\x10\x00\xfa\x10\x00\xa3\xfb\x10\x00\xfb\x10\x00\x80\xfc\x10\x00\xff\x10\x00\xa3\x00\x11\x00\x5e\x11\x00\x81\x5f\x11\x00\x60\x11\x00\x01\x61\x11\x00\x48\x12\x00\x81\x4a\x12\x00\x4d\x12\x00\x81\x50\x12\x00\x56\x12\x00\x81\x58\x12\x00\x58\x12\x00\x81\x5a\x12\x00\x5d\x12\x00\x81\x60\x12\x00\x88\x12\x00\x81\x8a\x12\x00\x8d\x12\x00\x81\x90\x12\x00\xb0\x12\x00\x81\xb2\x12\x00\xb5\x12\x00\x81\xb8\x12\x00\xbe\x12\x00\x81\xc0\x12\x00\xc0\x12\x00\x81\xc2\x12\x00\xc5\x12\x00\x81\xc8\x12\x00\xd6\x12\x00\x81\xd8\x12\x00\x10\x13\x00\x81\x12\x13\x00\x15\x13\x00\x81\x18\x13\x00\x5a\x13\x00\x81\x5d\x13\x00\x5f\x13\x00\x40\x60\x13\x00\x68\x13\x00\x80\x69\x13\x00\x7c\x13\x00\x90\x80\x13\x00\x8f\x13\x00\x81\x90\x13\x00\x99\x13\x00\x80\xa0\x13\x00\xf5\x13\x00\xa5\xf8\x13\x00\xfd\x13\x00\xa3\x00\x14\x00\x00\x14\x00\x80\x01\x14\x00\x6c\x16\x00\x81\x6d\x16\x00\x6e\x16\x00\x80\x6f\x16\x00\x7f\x16\x00\x81\x80\x16\x00\x80\x16\x00\x08\x81\x16\x00\x9a\x16\x00\x81\x9b\x16\x00\x9c\x16\x00\x80\xa0\x16\x00\xea\x16\x00\x81\xeb\x16\x00\xed\x16\x00\x80\xee\x16\x00\xf0\x16\x00\x91\xf1\x16\x00\xf8\x16\x00\x81\x00\x17\x00\x11\x17\x00\x81\x12\x17\x00\x13\x17\x00\x41\x14\x17\x00\x15\x17\x00\x40\x1f\x17\x00\x31\x17\x00\x81\x32\x17\x00\x33\x17\x00\x41\x34\x17\x00\x34\x17\x00\x40\x35\x17\x00\x36\x17\x00\x80\x40\x17\x00\x51\x17\x00\x81\x52\x17\x00\x53\x17\x00\x41\x60\x17\x00\x6c\x17\x00\x81\x6e\x17\x00\x70\x17\x00\x81\x72\x17\x00\x73\x17\x00\x41\x80\x17\x00\xb3\x17\x00\x81\xb4\x17\x00\xb5\x17\x00\x40\xb6\x17\x00\xb6\x17\x00\x81\xb7\x17\x00\xbd\x17\x00\x41\xbe\x17\x00\xc5\x17\x00\x81\xc6\x17\x00\xc6\x17\x00\x41\xc7\x17\x00\xc8\x17\x00\x81\xc9\x17\x00\xd3\x17\x00\x40\xd4\x17\x00\xd6\x17\x00\x80\xd7\x17\x00\xd7\x17\x00\x81\xd8\x17\x00\xdb\x17\x00\x80\xdc\x17\x00\xdc\x17\x00\x81\xdd\x17\x00\xdd\x17\x00\x40\xe0\x17\x00\xe9\x17\x00\x90\xf0\x17\x00\xf9\x17\x00\x90\x00\x18\x00\x0a\x18\x00\x80\x0b\x18\x00\x0d\x18\x00\x40\x0f\x18\x00\x0f\x18\x00\x40\x10\x18\x00\x19\x18\x00\x90\x20\x18\x00\x78\x18\x00\x81\x80\x18\x00\x84\x18\x00\x81\x85\x18\x00\x86\x18\x00\x41\x87\x18\x00\xa8\x18\x00\x81\xa9\x18\x00\xa9\x18\x00\x41\xaa\x18\x00\xaa\x18\x00\x81\xb0\x18\x00\xf5\x18\x00\x81\x00\x19\x00\x1e\x19\x00\x81\x20\x19\x00\x22\x19\x00\x41\x23\x19\x00\x26\x19\x00\x81\x27\x19\x00\x28\x19\x00\x41\x29\x19\x00\x2b\x19\x00\x81\x30\x19\x00\x31\x19\x00\x81\x32\x19\x00\x32\x19\x00\x41\x33\x19\x00\x38\x19\x00\x81\x39\x19\x00\x3b\x19\x00\x40\x40\x19\x00\x40\x19\x00\x80\x44\x19\x00\x45\x19\x00\x80\x46\x19\x00\x4f\x19\x00\x90\x50\x19\x00\x6d\x19\x00\x81\x70\x19\x00\x74\x19\x00\x81\x80\x19\x00\xab\x19\x00\x81\xb0\x19\x00\xc9\x19\x00\x81\xd0\x19\x00\xda\x19\x00\x90\xde\x19\x00\xff\x19\x00\x80\x00\x1a\x00\x16\x1a\x00\x81\x17\x1a\x00\x18\x1a\x00\x41\x19\x1a\x00\x1a\x1a\x00\x81\x1b\x1a\x00\x1b\x1a\x00\x41\x1e\x1a\x00\x1f\x1a\x00\x80\x20\x1a\x00\x55\x1a\x00\x81\x56\x1a\x00\x56\x1a\x00\x41\x57\x1a\x00\x57\x1a\x00\x81\x58\x1a\x00\x5e\x1a\x00\x41\x60\x1a\x00\x60\x1a\x00\x40\x61\x1a\x00\x61\x1a\x00\x81\x62\x1a\x00\x62\x1a\x00\x41\x63\x1a\x00\x64\x1a\x00\x81\x65\x1a\x00\x6c\x1a\x00\x41\x6d\x1a\x00\x72\x1a\x00\x81\x73\x1a\x00\x74\x1a\x00\x41\x75\x1a\x00\x7c\x1a\x00\x40\x7f\x1a\x00\x7f\x1a\x00\x40\x80\x1a\x00\x89\x1a\x00\x90\x90\x1a\x00\x99\x1a\x00\x90\xa0\x1a\x00\xa6\x1a\x00\x80\xa7\x1a\x00\xa7\x1a\x00\x81\xa8\x1a\x00\xad\x1a\x00\x80\xb0\x1a\x00\xbe\x1a\x00\x40\xbf\x1a\x00\xc0\x1a\x00\x41\xc1\x1a\x00\xcb\x1a\x00\x40\xcc\x1a\x00\xce\x1a\x00\x41\xcf\x1a\x00\xdd\x1a\x00\x40\xe0\x1a\x00\xeb\x1a\x00\x40\x00\x1b\x00\x03\x1b\x00\x41\x04\x1b\x00\x33\x1b\x00\x81\x34\x1b\x00\x34\x1b\x00\x40\x35\x1b\x00\x3d\x1b\x00\x41\x3e\x1b\x00\x41\x1b\x00\x81\x42\x1b\x00\x43\x1b\x00\x41\x44\x1b\x00\x44\x1b\x00\x40\x45\x1b\x00\x4c\x1b\x00\x81\x4e\x1b\x00\x4f\x1b\x00\x80\x50\x1b\x00\x59\x1b\x00\x90\x5a\x1b\x00\x6a\x1b\x00\x80\x6b\x1b\x00\x73\x1b\x00\x40\x74\x1b\x00\x7f\x1b\x00\x80\x80\x1b\x00\x81\x1b\x00\x41\x82\x1b\x00\xa1\x1b\x00\x81\xa2\x1b\x00\xa5\x1b\x00\x41\xa6\x1b\x00\xa7\x1b\x00\x81\xa8\x1b\x00\xa9\x1b\x00\x41\xaa\x1b\x00\xab\x1b\x00\x40\xac\x1b\x00\xad\x1b\x00\x41\xae\x1b\x00\xaf\x1b\x00\x81\xb0\x1b\x00\xb9\x1b\x00\x90\xba\x1b\x00\xe5\x1b\x00\x81\xe6\x1b\x00\xe6\x1b\x00\x40\xe7\x1b\x00\xe7\x1b\x00\x81\xe8\x1b\x00\xe9\x1b\x00\x41\xea\x1b\x00\xec\x1b\x00\x81\xed\x1b\x00\xed\x1b\x00\x41\xee\x1b\x00\xee\x1b\x00\x81\xef\x1b\x00\xf1\x1b\x00\x41\xf2\x1b\x00\xf3\x1b\x00\x40\xfc\x1b\x00\xff\x1b\x00\x80\x00\x1c\x00\x2b\x1c\x00\x81\x2c\x1c\x00\x33\x1c\x00\x41\x34\x1c\x00\x35\x1c\x00\x81\x36\x1c\x00\x36\x1c\x00\x41\x37\x1c\x00\x37\x1c\x00\x40\x3b\x1c\x00\x3f\x1c\x00\x80\x40\x1c\x00\x49\x1c\x00\x90\x4d\x1c\x00\x4f\x1c\x00\x81\x50\x1c\x00\x59\x1c\x00\x90\x5a\x1c\x00\x7d\x1c\x00\x81\x7e\x1c\x00\x7f\x1c\x00\x80\x80\x1c\x00\x88\x1c\x00\xa3\x89\x1c\x00\x89\x1c\x00\xa5\x8a\x1c\x00\x8a\x1c\x00\xa3\x90\x1c\x00\xba\x1c\x00\xa5\xbd\x1c\x00\xbf\x1c\x00\xa5\xc0\x1c\x00\xc7\x1c\x00\x80\xd0\x1c\x00\xd2\x1c\x00\x40\xd3\x1c\x00\xd3\x1c\x00\x80\xd4\x1c\x00\xe0\x1c\x00\x40\xe1\x1c\x00\xe1\x1c\x00\x80\xe2\x1c\x00\xe8\x1c\x00\x40\xe9\x1c\x00\xec\x1c\x00\x81\xed\x1c\x00\xed\x1c\x00\x40\xee\x1c\x00\xf3\x1c\x00\x81\xf4\x1c\x00\xf4\x1c\x00\x40\xf5\x1c\x00\xf6\x1c\x00\x81\xf7\x1c\x00\xf7\x1c\x00\x80\xf8\x1c\x00\xf9\x1c\x00\x40\xfa\x1c\x00\xfa\x1c\x00\x81\x00\x1d\x00\xbf\x1d\x00\xa3\xc0\x1d\x00\xd2\x1d\x00\x40\xd3\x1d\x00\xf4\x1d\x00\x41\xf5\x1d\x00\xff\x1d\x00\x40\x00\x1e\x00\x00\x1e\x00\xa5\x01\x1e\x00\x01\x1e\x00\xa3\x02\x1e\x00\x02\x1e\x00\xa5\x03\x1e\x00\x03\x1e\x00\xa3\x04\x1e\x00\x04\x1e\x00\xa5\x05\x1e\x00\x05\x1e\x00\xa3\x06\x1e\x00\x06\x1e\x00\xa5\x07\x1e\x00\x07\x1e\x00\xa3\x08\x1e\x00\x08\x1e\x00\xa5\x09\x1e\x00\x09\x1e\x00\xa3\x0a\x1e\x00\x0a\x1e\x00\xa5\x0b\x1e\x00\x0b\x1e\x00\xa3\x0c\x1e\x00\x0c\x1e\x00\xa5\x0d\x1e\x00\x0d\x1e\x00\xa3\x0e\x1e\x00\x0e\x1e\x00\xa5\x0f\x1e\x00\x0f\x1e\x00\xa3\x10\x1e\x00\x10\x1e\x00\xa5\x11\x1e\x00\x11\x1e\x00\xa3\x12\x1e\x00\x12\x1e\x00\xa5\x13\x1e\x00\x13\x1e\x00\xa3\x14\x1e\x00\x14\x1e\x00\xa5\x15\x1e\x00\x15\x1e\x00\xa3\x16\x1e\x00\x16\x1e\x00\xa5\x17\x1e\x00\x17\x1e\x00\xa3\x18\x1e\x00\x18\x1e\x00\xa5\x19\x1e\x00\x19\x1e\x00\xa3\x1a\x1e\x00\x1a\x1e\x00\xa5\x1b\x1e\x00\x1b\x1e\x00\xa3\x1c\x1e\x00\x1c\x1e\x00\xa5\x1d\x1e\x00\x1d\x1e\x00\xa3\x1e\x1e\x00\x1e\x1e\x00\xa5\x1f\x1e\x00\x1f\x1e\x00\xa3\x20\x1e\x00\x20\x1e\x00\xa5\x21\x1e\x00\x21\x1e\x00\xa3\x22\x1e\x00\x22\x1e\x00\xa5\x23\x1e\x00\x23\x1e\x00\xa3\x24\x1e\x00\x24\x1e\x00\xa5\x25\x1e\x00\x25\x1e\x00\xa3\x26\x1e\x00\x26\x1e\x00\xa5\x27\x1e\x00\x27\x1e\x00\xa3\x28\x1e\x00\x28\x1e\x00\xa5\x29\x1e\x00\x29\x1e\x00\xa3\x2a\x1e\x00\x2a\x1e\x00\xa5\x2b\x1e\x00\x2b\x1e\x00\xa3\x2c\x1e\x00\x2c\x1e\x00\xa5\x2d\x1e\x00\x2d\x1e\x00\xa3\x2e\x1e\x00\x2e\x1e\x00\xa5\x2f\x1e\x00\x2f\x1e\x00\xa3\x30\x1e\x00\x30\x1e\x00\xa5\x31\x1e\x00\x31\x1e\x00\xa3\x32\x1e\x00\x32\x1e\x00\xa5\x33\x1e\x00\x33\x1e\x00\xa3\x34\x1e\x00\x34\x1e\x00\xa5\x35\x1e\x00\x35\x1e\x00\xa3\x36\x1e\x00\x36\x1e\x00\xa5\x37\x1e\x00\x37\x1e\x00\xa3\x38\x1e\x00\x38\x1e\x00\xa5\x39\x1e\x00\x39\x1e\x00\xa3\x3a\x1e\x00\x3a\x1e\x00\xa5\x3b\x1e\x00\x3b\x1e\x00\xa3\x3c\x1e\x00\x3c\x1e\x00\xa5\x3d\x1e\x00\x3d\x1e\x00\xa3\x3e\x1e\x00\x3e\x1e\x00\xa5\x3f\x1e\x00\x3f\x1e\x00\xa3\x40\x1e\x00\x40\x1e\x00\xa5\x41\x1e\x00\x41\x1e\x00\xa3\x42\x1e\x00\x42\x1e\x00\xa5\x43\x1e\x00\x43\x1e\x00\xa3\x44\x1e\x00\x44\x1e\x00\xa5\x45\x1e\x00\x45\x1e\x00\xa3\x46\x1e\x00\x46\x1e\x00\xa5\x47\x1e\x00\x47\x1e\x00\xa3\x48\x1e\x00\x48\x1e\x00\xa5\x49\x1e\x00\x49\x1e\x00\xa3\x4a\x1e\x00\x4a\x1e\x00\xa5\x4b\x1e\x00\x4b\x1e\x00\xa3\x4c\x1e\x00\x4c\x1e\x00\xa5\x4d\x1e\x00\x4d\x1e\x00\xa3\x4e\x1e\x00\x4e\x1e\x00\xa5\x4f\x1e\x00\x4f\x1e\x00\xa3\x50\x1e\x00\x50\x1e\x00\xa5\x51\x1e\x00\x51\x1e\x00\xa3\x52\x1e\x00\x52\x1e\x00\xa5\x53\x1e\x00\x53\x1e\x00\xa3\x54\x1e\x00\x54\x1e\x00\xa5\x55\x1e\x00\x55\x1e\x00\xa3\x56\x1e\x00\x56\x1e\x00\xa5\x57\x1e\x00\x57\x1e\x00\xa3\x58\x1e\x00\x58\x1e\x00\xa5\x59\x1e\x00\x59\x1e\x00\xa3\x5a\x1e\x00\x5a\x1e\x00\xa5\x5b\x1e\x00\x5b\x1e\x00\xa3\x5c\x1e\x00\x5c\x1e\x00\xa5\x5d\x1e\x00\x5d\x1e\x00\xa3\x5e\x1e\x00\x5e\x1e\x00\xa5\x5f\x1e\x00\x5f\x1e\x00\xa3\x60\x1e\x00\x60\x1e\x00\xa5\x61\x1e\x00\x61\x1e\x00\xa3\x62\x1e\x00\x62\x1e\x00\xa5\x63\x1e\x00\x63\x1e\x00\xa3\x64\x1e\x00\x64\x1e\x00\xa5\x65\x1e\x00\x65\x1e\x00\xa3\x66\x1e\x00\x66\x1e\x00\xa5\x67\x1e\x00\x67\x1e\x00\xa3\x68\x1e\x00\x68\x1e\x00\xa5\x69\x1e\x00\x69\x1e\x00\xa3\x6a\x1e\x00\x6a\x1e\x00\xa5\x6b\x1e\x00\x6b\x1e\x00\xa3\x6c\x1e\x00\x6c\x1e\x00\xa5\x6d\x1e\x00\x6d\x1e\x00\xa3\x6e\x1e\x00\x6e\x1e\x00\xa5\x6f\x1e\x00\x6f\x1e\x00\xa3\x70\x1e\x00\x70\x1e\x00\xa5\x71\x1e\x00\x71\x1e\x00\xa3\x72\x1e\x00\x72\x1e\x00\xa5\x73\x1e\x00\x73\x1e\x00\xa3\x74\x1e\x00\x74\x1e\x00\xa5\x75\x1e\x00\x75\x1e\x00\xa3\x76\x1e\x00\x76\x1e\x00\xa5\x77\x1e\x00\x77\x1e\x00\xa3\x78\x1e\x00\x78\x1e\x00\xa5\x79\x1e\x00\x79\x1e\x00\xa3\x7a\x1e\x00\x7a\x1e\x00\xa5\x7b\x1e\x00\x7b\x1e\x00\xa3\x7c\x1e\x00\x7c\x1e\x00\xa5\x7d\x1e\x00\x7d\x1e\x00\xa3\x7e\x1e\x00\x7e\x1e\x00\xa5\x7f\x1e\x00\x7f\x1e\x00\xa3\x80\x1e\x00\x80\x1e\x00\xa5\x81\x1e\x00\x81\x1e\x00\xa3\x82\x1e\x00\x82\x1e\x00\xa5\x83\x1e\x00\x83\x1e\x00\xa3\x84\x1e\x00\x84\x1e\x00\xa5\x85\x1e\x00\x85\x1e\x00\xa3\x86\x1e\x00\x86\x1e\x00\xa5\x87\x1e\x00\x87\x1e\x00\xa3\x88\x1e\x00\x88\x1e\x00\xa5\x89\x1e\x00\x89\x1e\x00\xa3\x8a\x1e\x00\x8a\x1e\x00\xa5\x8b\x1e\x00\x8b\x1e\x00\xa3\x8c\x1e\x00\x8c\x1e\x00\xa5\x8d\x1e\x00\x8d\x1e\x00\xa3\x8e\x1e\x00\x8e\x1e\x00\xa5\x8f\x1e\x00\x8f\x1e\x00\xa3\x90\x1e\x00\x90\x1e\x00\xa5\x91\x1e\x00\x91\x1e\x00\xa3\x92\x1e\x00\x92\x1e\x00\xa5\x93\x1e\x00\x93\x1e\x00\xa3\x94\x1e\x00\x94\x1e\x00\xa5\x95\x1e\x00\x9d\x1e\x00\xa3\x9e\x1e\x00\x9e\x1e\x00\xa5\x9f\x1e\x00\x9f\x1e\x00\xa3\xa0\x1e\x00\xa0\x1e\x00\xa5\xa1\x1e\x00\xa1\x1e\x00\xa3\xa2\x1e\x00\xa2\x1e\x00\xa5\xa3\x1e\x00\xa3\x1e\x00\xa3\xa4\x1e\x00\xa4\x1e\x00\xa5\xa5\x1e\x00\xa5\x1e\x00\xa3\xa6\x1e\x00\xa6\x1e\x00\xa5\xa7\x1e\x00\xa7\x1e\x00\xa3\xa8\x1e\x00\xa8\x1e\x00\xa5\xa9\x1e\x00\xa9\x1e\x00\xa3\xaa\x1e\x00\xaa\x1e\x00\xa5\xab\x1e\x00\xab\x1e\x00\xa3\xac\x1e\x00\xac\x1e\x00\xa5\xad\x1e\x00\xad\x1e\x00\xa3\xae\x1e\x00\xae\x1e\x00\xa5\xaf\x1e\x00\xaf\x1e\x00\xa3\xb0\x1e\x00\xb0\x1e\x00\xa5\xb1\x1e\x00\xb1\x1e\x00\xa3\xb2\x1e\x00\xb2\x1e\x00\xa5\xb3\x1e\x00\xb3\x1e\x00\xa3\xb4\x1e\x00\xb4\x1e\x00\xa5\xb5\x1e\x00\xb5\x1e\x00\xa3\xb6\x1e\x00\xb6\x1e\x00\xa5\xb7\x1e\x00\xb7\x1e\x00\xa3\xb8\x1e\x00\xb8\x1e\x00\xa5\xb9\x1e\x00\xb9\x1e\x00\xa3\xba\x1e\x00\xba\x1e\x00\xa5\xbb\x1e\x00\xbb\x1e\x00\xa3\xbc\x1e\x00\xbc\x1e\x00\xa5\xbd\x1e\x00\xbd\x1e\x00\xa3\xbe\x1e\x00\xbe\x1e\x00\xa5\xbf\x1e\x00\xbf\x1e\x00\xa3\xc0\x1e\x00\xc0\x1e\x00\xa5\xc1\x1e\x00\xc1\x1e\x00\xa3\xc2\x1e\x00\xc2\x1e\x00\xa5\xc3\x1e\x00\xc3\x1e\x00\xa3\xc4\x1e\x00\xc4\x1e\x00\xa5\xc5\x1e\x00\xc5\x1e\x00\xa3\xc6\x1e\x00\xc6\x1e\x00\xa5\xc7\x1e\x00\xc7\x1e\x00\xa3\xc8\x1e\x00\xc8\x1e\x00\xa5\xc9\x1e\x00\xc9\x1e\x00\xa3\xca\x1e\x00\xca\x1e\x00\xa5\xcb\x1e\x00\xcb\x1e\x00\xa3\xcc\x1e\x00\xcc\x1e\x00\xa5\xcd\x1e\x00\xcd\x1e\x00\xa3\xce\x1e\x00\xce\x1e\x00\xa5\xcf\x1e\x00\xcf\x1e\x00\xa3\xd0\x1e\x00\xd0\x1e\x00\xa5\xd1\x1e\x00\xd1\x1e\x00\xa3\xd2\x1e\x00\xd2\x1e\x00\xa5\xd3\x1e\x00\xd3\x1e\x00\xa3\xd4\x1e\x00\xd4\x1e\x00\xa5\xd5\x1e\x00\xd5\x1e\x00\xa3\xd6\x1e\x00\xd6\x1e\x00\xa5\xd7\x1e\x00\xd7\x1e\x00\xa3\xd8\x1e\x00\xd8\x1e\x00\xa5\xd9\x1e\x00\xd9\x1e\x00\xa3\xda\x1e\x00\xda\x1e\x00\xa5\xdb\x1e\x00\xdb\x1e\x00\xa3\xdc\x1e\x00\xdc\x1e\x00\xa5\xdd\x1e\x00\xdd\x1e\x00\xa3\xde\x1e\x00\xde\x1e\x00\xa5\xdf\x1e\x00\xdf\x1e\x00\xa3\xe0\x1e\x00\xe0\x1e\x00\xa5\xe1\x1e\x00\xe1\x1e\x00\xa3\xe2\x1e\x00\xe2\x1e\x00\xa5\xe3\x1e\x00\xe3\x1e\x00\xa3\xe4\x1e\x00\xe4\x1e\x00\xa5\xe5\x1e\x00\xe5\x1e\x00\xa3\xe6\x1e\x00\xe6\x1e\x00\xa5\xe7\x1e\x00\xe7\x1e\x00\xa3\xe8\x1e\x00\xe8\x1e\x00\xa5\xe9\x1e\x00\xe9\x1e\x00\xa3\xea\x1e\x00\xea\x1e\x00\xa5\xeb\x1e\x00\xeb\x1e\x00\xa3\xec\x1e\x00\xec\x1e\x00\xa5\xed\x1e\x00\xed\x1e\x00\xa3\xee\x1e\x00\xee\x1e\x00\xa5\xef\x1e\x00\xef\x1e\x00\xa3\xf0\x1e\x00\xf0\x1e\x00\xa5\xf1\x1e\x00\xf1\x1e\x00\xa3\xf2\x1e\x00\xf2\x1e\x00\xa5\xf3\x1e\x00\xf3\x1e\x00\xa3\xf4\x1e\x00\xf4\x1e\x00\xa5\xf5\x1e\x00\xf5\x1e\x00\xa3\xf6\x1e\x00\xf6\x1e\x00\xa5\xf7\x1e\x00\xf7\x1e\x00\xa3\xf8\x1e\x00\xf8\x1e\x00\xa5\xf9\x1e\x00\xf9\x1e\x00\xa3\xfa\x1e\x00\xfa\x1e\x00\xa5\xfb\x1e\x00\xfb\x1e\x00\xa3\xfc\x1e\x00\xfc\x1e\x00\xa5\xfd\x1e\x00\xfd\x1e\x00\xa3\xfe\x1e\x00\xfe\x1e\x00\xa5\xff\x1e\x00\x07\x1f\x00\xa3\x08\x1f\x00\x0f\x1f\x00\xa5\x10\x1f\x00\x15\x1f\x00\xa3\x18\x1f\x00\x1d\x1f\x00\xa5\x20\x1f\x00\x27\x1f\x00\xa3\x28\x1f\x00\x2f\x1f\x00\xa5\x30\x1f\x00\x37\x1f\x00\xa3\x38\x1f\x00\x3f\x1f\x00\xa5\x40\x1f\x00\x45\x1f\x00\xa3\x48\x1f\x00\x4d\x1f\x00\xa5\x50\x1f\x00\x57\x1f\x00\xa3\x59\x1f\x00\x59\x1f\x00\xa5\x5b\x1f\x00\x5b\x1f\x00\xa5\x5d\x1f\x00\x5d\x1f\x00\xa5\x5f\x1f\x00\x5f\x1f\x00\xa5\x60\x1f\x00\x67\x1f\x00\xa3\x68\x1f\x00\x6f\x1f\x00\xa5\x70\x1f\x00\x7d\x1f\x00\xa3\x80\x1f\x00\x87\x1f\x00\xa3\x88\x1f\x00\x8f\x1f\x00\xa1\x90\x1f\x00\x97\x1f\x00\xa3\x98\x1f\x00\x9f\x1f\x00\xa1\xa0\x1f\x00\xa7\x1f\x00\xa3\xa8\x1f\x00\xaf\x1f\x00\xa1\xb0\x1f\x00\xb4\x1f\x00\xa3\xb6\x1f\x00\xb7\x1f\x00\xa3\xb8\x1f\x00\xbb\x1f\x00\xa5\xbc\x1f\x00\xbc\x1f\x00\xa1\xbd\x1f\x00\xbd\x1f\x00\x80\xbe\x1f\x00\xbe\x1f\x00\xa3\xbf\x1f\x00\xc1\x1f\x00\x80\xc2\x1f\x00\xc4\x1f\x00\xa3\xc6\x1f\x00\xc7\x1f\x00\xa3\xc8\x1f\x00\xcb\x1f\x00\xa5\xcc\x1f\x00\xcc\x1f\x00\xa1\xcd\x1f\x00\xcf\x1f\x00\x80\xd0\x1f\x00\xd3\x1f\x00\xa3\xd6\x1f\x00\xd7\x1f\x00\xa3\xd8\x1f\x00\xdb\x1f\x00\xa5\xdd\x1f\x00\xdf\x1f\x00\x80\xe0\x1f\x00\xe7\x1f\x00\xa3\xe8\x1f\x00\xec\x1f\x00\xa5\xed\x1f\x00\xef\x1f\x00\x80\xf2\x1f\x00\xf4\x1f\x00\xa3\xf6\x1f\x00\xf7\x1f\x00\xa3\xf8\x1f\x00\xfb\x1f\x00\xa5\xfc\x1f\x00\xfc\x1f\x00\xa1\xfd\x1f\x00\xfe\x1f\x00\x80\x00\x20\x00\x0a\x20\x00\x08\x0c\x20\x00\x0c\x20\x00\x40\x10\x20\x00\x27\x20\x00\x80\x28\x20\x00\x29\x20\x00\x08\x2f\x20\x00\x2f\x20\x00\x08\x30\x20\x00\x5e\x20\x00\x80\x5f\x20\x00\x5f\x20\x00\x08\x70\x20\x00\x70\x20\x00\x90\x71\x20\x00\x71\x20\x00\xa3\x74\x20\x00\x79\x20\x00\x90\x7a\x20\x00\x7e\x20\x00\x80\x7f\x20\x00\x7f\x20\x00\xa3\x80\x20\x00\x89\x20\x00\x90\x8a\x20\x00\x8e\x20\x00\x80\x90\x20\x00\x9c\x20\x00\xa3\xa0\x20\x00\xc1\x20\x00\x80\xd0\x20\x00\xf0\x20\x00\x40\x00\x21\x00\x01\x21\x00\x80\x02\x21\x00\x02\x21\x00\xa5\x03\x21\x00\x06\x21\x00\x80\x07\x21\x00\x07\x21\x00\xa5\x08\x21\x00\x09\x21\x00\x80\x0a\x21\x00\x0a\x21\x00\xa3\x0b\x21\x00\x0d\x21\x00\xa5\x0e\x21\x00\x0f\x21\x00\xa3\x10\x21\x00\x12\x21\x00\xa5\x13\x21\x00\x13\x21\x00\xa3\x14\x21\x00\x14\x21\x00\x80\x15\x21\x00\x15\x21\x00\xa5\x16\x21\x00\x18\x21\x00\x80\x19\x21\x00\x1d\x21\x00\xa5\x1e\x21\x00\x23\x21\x00\x80\x24\x21\x00\x24\x21\x00\xa5\x25\x21\x00\x25\x21\x00\x80\x26\x21\x00\x26\x21\x00\xa5\x27\x21\x00\x27\x21\x00\x80\x28\x21\x00\x28\x21\x00\xa5\x29\x21\x00\x29\x21\x00\x80\x2a\x21\x00\x2d\x21\x00\xa5\x2e\x21\x00\x2e\x21\x00\x80\x2f\x21\x00\x2f\x21\x00\xa3\x30\x21\x00\x33\x21\x00\xa5\x34\x21\x00\x34\x21\x00\xa3\x35\x21\x00\x38\x21\x00\x81\x39\x21\x00\x39\x21\x00\xa3\x3a\x21\x00\x3b\x21\x00\x80\x3c\x21\x00\x3d\x21\x00\xa3\x3e\x21\x00\x3f\x21\x00\xa5\x40\x21\x00\x44\x21\x00\x80\x45\x21\x00\x45\x21\x00\xa5\x46\x21\x00\x49\x21\x00\xa3\x4a\x21\x00\x4d\x21\x00\x80\x4e\x21\x00\x4e\x21\x00\xa3\x4f\x21\x00\x4f\x21\x00\x80\x50\x21\x00\x5f\x21\x00\x90\x60\x21\x00\x6f\x21\x00\xb5\x70\x21\x00\x7f\x21\x00\xb3\x80\x21\x00\x82\x21\x00\x91\x83\x21\x00\x83\x21\x00\xa5\x84\x21\x00\x84\x21\x00\xa3\x85\x21\x00\x88\x21\x00\x91\x89\x21\x00\x89\x21\x00\x90\x8a\x21\x00\x8b\x21\x00\x80\x90\x21\x00\x29\x24\x00\x80\x40\x24\x00\x4a\x24\x00\x80\x60\x24\x00\x9b\x24\x00\x90\x9c\x24\x00\xb5\x24\x00\x80\xb6\x24\x00\xcf\x24\x00\xa5\xd0\x24\x00\xe9\x24\x00\xa3\xea\x24\x00\xff\x24\x00\x90\x00\x25\x00\x75\x27\x00\x80\x76\x27\x00\x93\x27\x00\x90\x94\x27\x00\x73\x2b\x00\x80\x76\x2b\x00\xff\x2b\x00\x80\x00\x2c\x00\x2f\x2c\x00\xa5\x30\x2c\x00\x5f\x2c\x00\xa3\x60\x2c\x00\x60\x2c\x00\xa5\x61\x2c\x00\x61\x2c\x00\xa3\x62\x2c\x00\x64\x2c\x00\xa5\x65\x2c\x00\x66\x2c\x00\xa3\x67\x2c\x00\x67\x2c\x00\xa5\x68\x2c\x00\x68\x2c\x00\xa3\x69\x2c\x00\x69\x2c\x00\xa5\x6a\x2c\x00\x6a\x2c\x00\xa3\x6b\x2c\x00\x6b\x2c\x00\xa5\x6c\x2c\x00\x6c\x2c\x00\xa3\x6d\x2c\x00\x70\x2c\x00\xa5\x71\x2c\x00\x71\x2c\x00\xa3\x72\x2c\x00\x72\x2c\x00\xa5\x73\x2c\x00\x74\x2c\x00\xa3\x75\x2c\x00\x75\x2c\x00\xa5\x76\x2c\x00\x7d\x2c\x00\xa3\x7e\x2c\x00\x80\x2c\x00\xa5\x81\x2c\x00\x81\x2c\x00\xa3\x82\x2c\x00\x82\x2c\x00\xa5\x83\x2c\x00\x83\x2c\x00\xa3\x84\x2c\x00\x84\x2c\x00\xa5\x85\x2c\x00\x85\x2c\x00\xa3\x86\x2c\x00\x86\x2c\x00\xa5\x87\x2c\x00\x87\x2c\x00\xa3\x88\x2c\x00\x88\x2c\x00\xa5\x89\x2c\x00\x89\x2c\x00\xa3\x8a\x2c\x00\x8a\x2c\x00\xa5\x8b\x2c\x00\x8b\x2c\x00\xa3\x8c\x2c\x00\x8c\x2c\x00\xa5\x8d\x2c\x00\x8d\x2c\x00\xa3\x8e\x2c\x00\x8e\x2c\x00\xa5\x8f\x2c\x00\x8f\x2c\x00\xa3\x90\x2c\x00\x90\x2c\x00\xa5\x91\x2c\x00\x91\x2c\x00\xa3\x92\x2c\x00\x92\x2c\x00\xa5\x93\x2c\x00\x93\x2c\x00\xa3\x94\x2c\x00\x94\x2c\x00\xa5\x95\x2c\x00\x95\x2c\x00\xa3\x96\x2c\x00\x96\x2c\x00\xa5\x97\x2c\x00\x97\x2c\x00\xa3\x98\x2c\x00\x98\x2c\x00\xa5\x99\x2c\x00\x99\x2c\x00\xa3\x9a\x2c\x00\x9a\x2c\x00\xa5\x9b\x2c\x00\x9b\x2c\x00\xa3\x9c\x2c\x00\x9c\x2c\x00\xa5\x9d\x2c\x00\x9d\x2c\x00\xa3\x9e\x2c\x00\x9e\x2c\x00\xa5\x9f\x2c\x00\x9f\x2c\x00\xa3\xa0\x2c\x00\xa0\x2c\x00\xa5\xa1\x2c\x00\xa1\x2c\x00\xa3\xa2\x2c\x00\xa2\x2c\x00\xa5\xa3\x2c\x00\xa3\x2c\x00\xa3\xa4\x2c\x00\xa4\x2c\x00\xa5\xa5\x2c\x00\xa5\x2c\x00\xa3\xa6\x2c\x00\xa6\x2c\x00\xa5\xa7\x2c\x00\xa7\x2c\x00\xa3\xa8\x2c\x00\xa8\x2c\x00\xa5\xa9\x2c\x00\xa9\x2c\x00\xa3\xaa\x2c\x00\xaa\x2c\x00\xa5\xab\x2c\x00\xab\x2c\x00\xa3\xac\x2c\x00\xac\x2c\x00\xa5\xad\x2c\x00\xad\x2c\x00\xa3\xae\x2c\x00\xae\x2c\x00\xa5\xaf\x2c\x00\xaf\x2c\x00\xa3\xb0\x2c\x00\xb0\x2c\x00\xa5\xb1\x2c\x00\xb1\x2c\x00\xa3\xb2\x2c\x00\xb2\x2c\x00\xa5\xb3\x2c\x00\xb3\x2c\x00\xa3\xb4\x2c\x00\xb4\x2c\x00\xa5\xb5\x2c\x00\xb5\x2c\x00\xa3\xb6\x2c\x00\xb6\x2c\x00\xa5\xb7\x2c\x00\xb7\x2c\x00\xa3\xb8\x2c\x00\xb8\x2c\x00\xa5\xb9\x2c\x00\xb9\x2c\x00\xa3\xba\x2c\x00\xba\x2c\x00\xa5\xbb\x2c\x00\xbb\x2c\x00\xa3\xbc\x2c\x00\xbc\x2c\x00\xa5\xbd\x2c\x00\xbd\x2c\x00\xa3\xbe\x2c\x00\xbe\x2c\x00\xa5\xbf\x2c\x00\xbf\x2c\x00\xa3\xc0\x2c\x00\xc0\x2c\x00\xa5\xc1\x2c\x00\xc1\x2c\x00\xa3\xc2\x2c\x00\xc2\x2c\x00\xa5\xc3\x2c\x00\xc3\x2c\x00\xa3\xc4\x2c\x00\xc4\x2c\x00\xa5\xc5\x2c\x00\xc5\x2c\x00\xa3\xc6\x2c\x00\xc6\x2c\x00\xa5\xc7\x2c\x00\xc7\x2c\x00\xa3\xc8\x2c\x00\xc8\x2c\x00\xa5\xc9\x2c\x00\xc9\x2c\x00\xa3\xca\x2c\x00\xca\x2c\x00\xa5\xcb\x2c\x00\xcb\x2c\x00\xa3\xcc\x2c\x00\xcc\x2c\x00\xa5\xcd\x2c\x00\xcd\x2c\x00\xa3\xce\x2c\x00\xce\x2c\x00\xa5\xcf\x2c\x00\xcf\x2c\x00\xa3\xd0\x2c\x00\xd0\x2c\x00\xa5\xd1\x2c\x00\xd1\x2c\x00\xa3\xd2\x2c\x00\xd2\x2c\x00\xa5\xd3\x2c\x00\xd3\x2c\x00\xa3\xd4\x2c\x00\xd4\x2c\x00\xa5\xd5\x2c\x00\xd5\x2c\x00\xa3\xd6\x2c\x00\xd6\x2c\x00\xa5\xd7\x2c\x00\xd7\x2c\x00\xa3\xd8\x2c\x00\xd8\x2c\x00\xa5\xd9\x2c\x00\xd9\x2c\x00\xa3\xda\x2c\x00\xda\x2c\x00\xa5\xdb\x2c\x00\xdb\x2c\x00\xa3\xdc\x2c\x00\xdc\x2c\x00\xa5\xdd\x2c\x00\xdd\x2c\x00\xa3\xde\x2c\x00\xde\x2c\x00\xa5\xdf\x2c\x00\xdf\x2c\x00\xa3\xe0\x2c\x00\xe0\x2c\x00\xa5\xe1\x2c\x00\xe1\x2c\x00\xa3\xe2\x2c\x00\xe2\x2c\x00\xa5\xe3\x2c\x00\xe4\x2c\x00\xa3\xe5\x2c\x00\xea\x2c\x00\x80\xeb\x2c\x00\xeb\x2c\x00\xa5\xec\x2c\x00\xec\x2c\x00\xa3\xed\x2c\x00\xed\x2c\x00\xa5\xee\x2c\x00\xee\x2c\x00\xa3\xef\x2c\x00\xf1\x2c\x00\x40\xf2\x2c\x00\xf2\x2c\x00\xa5\xf3\x2c\x00\xf3\x2c\x00\xa3\xf9\x2c\x00\xfc\x2c\x00\x80\xfd\x2c\x00\xfd\x2c\x00\x90\xfe\x2c\x00\xff\x2c\x00\x80\x00\x2d\x00\x25\x2d\x00\xa3\x27\x2d\x00\x27\x2d\x00\xa3\x2d\x2d\x00\x2d\x2d\x00\xa3\x30\x2d\x00\x67\x2d\x00\x81\x6f\x2d\x00\x6f\x2d\x00\x81\x70\x2d\x00\x70\x2d\x00\x80\x7f\x2d\x00\x7f\x2d\x00\x40\x80\x2d\x00\x96\x2d\x00\x81\xa0\x2d\x00\xa6\x2d\x00\x81\xa8\x2d\x00\xae\x2d\x00\x81\xb0\x2d\x00\xb6\x2d\x00\x81\xb8\x2d\x00\xbe\x2d\x00\x81\xc0\x2d\x00\xc6\x2d\x00\x81\xc8\x2d\x00\xce\x2d\x00\x81\xd0\x2d\x00\xd6\x2d\x00\x81\xd8\x2d\x00\xde\x2d\x00\x81\xe0\x2d\x00\xff\x2d\x00\x41\x00\x2e\x00\x2e\x2e\x00\x80\x2f\x2e\x00\x2f\x2e\x00\x81\x30\x2e\x00\x5d\x2e\x00\x80\x80\x2e\x00\x99\x2e\x00\x80\x9b\x2e\x00\xf3\x2e\x00\x80\x00\x2f\x00\xd5\x2f\x00\x80\xf0\x2f\x00\xff\x2f\x00\x80\x00\x30\x00\x00\x30\x00\x08\x01\x30\x00\x04\x30\x00\x80\x05\x30\x00\x06\x30\x00\x81\x07\x30\x00\x07\x30\x00\x91\x08\x30\x00\x20\x30\x00\x80\x21\x30\x00\x29\x30\x00\x91\x2a\x30\x00\x2f\x30\x00\x40\x30\x30\x00\x30\x30\x00\x80\x31\x30\x00\x35\x30\x00\x81\x36\x30\x00\x37\x30\x00\x80\x38\x30\x00\x3a\x30\x00\x91\x3b\x30\x00\x3c\x30\x00\x81\x3d\x30\x00\x3f\x30\x00\x80\x41\x30\x00\x96\x30\x00\x81\x99\x30\x00\x9a\x30\x00\x40\x9b\x30\x00\x9c\x30\x00\x80\x9d\x30\x00\x9f\x30\x00\x81\xa0\x30\x00\xa0\x30\x00\x80\xa1\x30\x00\xfa\x30\x00\x81\xfb\x30\x00\xfb\x30\x00\x80\xfc\x30\x00\xff\x30\x00\x81\x05\x31\x00\x2f\x31\x00\x81\x31\x31\x00\x63\x31\x00\x81\x64\x31\x00\x64\x31\x00\x01\x65\x31\x00\x8e\x31\x00\x81\x90\x31\x00\x91\x31\x00\x80\x92\x31\x00\x95\x31\x00\x90\x96\x31\x00\x9f\x31\x00\x80\xa0\x31\x00\xbf\x31\x00\x81\xc0\x31\x00\xe5\x31\x00\x80\xef\x31\x00\xef\x31\x00\x80\xf0\x31\x00\xff\x31\x00\x81\x00\x32\x00\x1e\x32\x00\x80\x20\x32\x00\x29\x32\x00\x90\x2a\x32\x00\x47\x32\x00\x80\x48\x32\x00\x4f\x32\x00\x90\x50\x32\x00\x50\x32\x00\x80\x51\x32\x00\x5f\x32\x00\x90\x60\x32\x00\x7f\x32\x00\x80\x80\x32\x00\x89\x32\x00\x90\x8a\x32\x00\xb0\x32\x00\x80\xb1\x32\x00\xbf\x32\x00\x90\xc0\x32\x00\xff\x33\x00\x80\x00\x34\x00\xbf\x4d\x00\x81\xc0\x4d\x00\xff\x4d\x00\x80\x00\x4e\x00\x8c\xa4\x00\x81\x90\xa4\x00\xc6\xa4\x00\x80\xd0\xa4\x00\xfd\xa4\x00\x81\xfe\xa4\x00\xff\xa4\x00\x80\x00\xa5\x00\x0c\xa6\x00\x81\x0d\xa6\x00\x0f\xa6\x00\x80\x10\xa6\x00\x1f\xa6\x00\x81\x20\xa6\x00\x29\xa6\x00\x90\x2a\xa6\x00\x2b\xa6\x00\x81\x40\xa6\x00\x40\xa6\x00\xa5\x41\xa6\x00\x41\xa6\x00\xa3\x42\xa6\x00\x42\xa6\x00\xa5\x43\xa6\x00\x43\xa6\x00\xa3\x44\xa6\x00\x44\xa6\x00\xa5\x45\xa6\x00\x45\xa6\x00\xa3\x46\xa6\x00\x46\xa6\x00\xa5\x47\xa6\x00\x47\xa6\x00\xa3\x48\xa6\x00\x48\xa6\x00\xa5\x49\xa6\x00\x49\xa6\x00\xa3\x4a\xa6\x00\x4a\xa6\x00\xa5\x4b\xa6\x00\x4b\xa6\x00\xa3\x4c\xa6\x00\x4c\xa6\x00\xa5\x4d\xa6\x00\x4d\xa6\x00\xa3\x4e\xa6\x00\x4e\xa6\x00\xa5\x4f\xa6\x00\x4f\xa6\x00\xa3\x50\xa6\x00\x50\xa6\x00\xa5\x51\xa6\x00\x51\xa6\x00\xa3\x52\xa6\x00\x52\xa6\x00\xa5\x53\xa6\x00\x53\xa6\x00\xa3\x54\xa6\x00\x54\xa6\x00\xa5\x55\xa6\x00\x55\xa6\x00\xa3\x56\xa6\x00\x56\xa6\x00\xa5\x57\xa6\x00\x57\xa6\x00\xa3\x58\xa6\x00\x58\xa6\x00\xa5\x59\xa6\x00\x59\xa6\x00\xa3\x5a\xa6\x00\x5a\xa6\x00\xa5\x5b\xa6\x00\x5b\xa6\x00\xa3\x5c\xa6\x00\x5c\xa6\x00\xa5\x5d\xa6\x00\x5d\xa6\x00\xa3\x5e\xa6\x00\x5e\xa6\x00\xa5\x5f\xa6\x00\x5f\xa6\x00\xa3\x60\xa6\x00\x60\xa6\x00\xa5\x61\xa6\x00\x61\xa6\x00\xa3\x62\xa6\x00\x62\xa6\x00\xa5\x63\xa6\x00\x63\xa6\x00\xa3\x64\xa6\x00\x64\xa6\x00\xa5\x65\xa6\x00\x65\xa6\x00\xa3\x66\xa6\x00\x66\xa6\x00\xa5\x67\xa6\x00\x67\xa6\x00\xa3\x68\xa6\x00\x68\xa6\x00\xa5\x69\xa6\x00\x69\xa6\x00\xa3\x6a\xa6\x00\x6a\xa6\x00\xa5\x6b\xa6\x00\x6b\xa6\x00\xa3\x6c\xa6\x00\x6c\xa6\x00\xa5\x6d\xa6\x00\x6d\xa6\x00\xa3\x6e\xa6\x00\x6e\xa6\x00\x81\x6f\xa6\x00\x72\xa6\x00\x40\x73\xa6\x00\x73\xa6\x00\x80\x74\xa6\x00\x7b\xa6\x00\x41\x7c\xa6\x00\x7d\xa6\x00\x40\x7e\xa6\x00\x7e\xa6\x00\x80\x7f\xa6\x00\x7f\xa6\x00\x81\x80\xa6\x00\x80\xa6\x00\xa5\x81\xa6\x00\x81\xa6\x00\xa3\x82\xa6\x00\x82\xa6\x00\xa5\x83\xa6\x00\x83\xa6\x00\xa3\x84\xa6\x00\x84\xa6\x00\xa5\x85\xa6\x00\x85\xa6\x00\xa3\x86\xa6\x00\x86\xa6\x00\xa5\x87\xa6\x00\x87\xa6\x00\xa3\x88\xa6\x00\x88\xa6\x00\xa5\x89\xa6\x00\x89\xa6\x00\xa3\x8a\xa6\x00\x8a\xa6\x00\xa5\x8b\xa6\x00\x8b\xa6\x00\xa3\x8c\xa6\x00\x8c\xa6\x00\xa5\x8d\xa6\x00\x8d\xa6\x00\xa3\x8e\xa6\x00\x8e\xa6\x00\xa5\x8f\xa6\x00\x8f\xa6\x00\xa3\x90\xa6\x00\x90\xa6\x00\xa5\x91\xa6\x00\x91\xa6\x00\xa3\x92\xa6\x00\x92\xa6\x00\xa5\x93\xa6\x00\x93\xa6\x00\xa3\x94\xa6\x00\x94\xa6\x00\xa5\x95\xa6\x00\x95\xa6\x00\xa3\x96\xa6\x00\x96\xa6\x00\xa5\x97\xa6\x00\x97\xa6\x00\xa3\x98\xa6\x00\x98\xa6\x00\xa5\x99\xa6\x00\x99\xa6\x00\xa3\x9a\xa6\x00\x9a\xa6\x00\xa5\x9b\xa6\x00\x9d\xa6\x00\xa3\x9e\xa6\x00\x9f\xa6\x00\x41\xa0\xa6\x00\xe5\xa6\x00\x81\xe6\xa6\x00\xef\xa6\x00\x91\xf0\xa6\x00\xf1\xa6\x00\x40\xf2\xa6\x00\xf7\xa6\x00\x80\x00\xa7\x00\x16\xa7\x00\x80\x17\xa7\x00\x1f\xa7\x00\x81\x20\xa7\x00\x21\xa7\x00\x80\x22\xa7\x00\x22\xa7\x00\xa5\x23\xa7\x00\x23\xa7\x00\xa3\x24\xa7\x00\x24\xa7\x00\xa5\x25\xa7\x00\x25\xa7\x00\xa3\x26\xa7\x00\x26\xa7\x00\xa5\x27\xa7\x00\x27\xa7\x00\xa3\x28\xa7\x00\x28\xa7\x00\xa5\x29\xa7\x00\x29\xa7\x00\xa3\x2a\xa7\x00\x2a\xa7\x00\xa5\x2b\xa7\x00\x2b\xa7\x00\xa3\x2c\xa7\x00\x2c\xa7\x00\xa5\x2d\xa7\x00\x2d\xa7\x00\xa3\x2e\xa7\x00\x2e\xa7\x00\xa5\x2f\xa7\x00\x31\xa7\x00\xa3\x32\xa7\x00\x32\xa7\x00\xa5\x33\xa7\x00\x33\xa7\x00\xa3\x34\xa7\x00\x34\xa7\x00\xa5\x35\xa7\x00\x35\xa7\x00\xa3\x36\xa7\x00\x36\xa7\x00\xa5\x37\xa7\x00\x37\xa7\x00\xa3\x38\xa7\x00\x38\xa7\x00\xa5\x39\xa7\x00\x39\xa7\x00\xa3\x3a\xa7\x00\x3a\xa7\x00\xa5\x3b\xa7\x00\x3b\xa7\x00\xa3\x3c\xa7\x00\x3c\xa7\x00\xa5\x3d\xa7\x00\x3d\xa7\x00\xa3\x3e\xa7\x00\x3e\xa7\x00\xa5\x3f\xa7\x00\x3f\xa7\x00\xa3\x40\xa7\x00\x40\xa7\x00\xa5\x41\xa7\x00\x41\xa7\x00\xa3\x42\xa7\x00\x42\xa7\x00\xa5\x43\xa7\x00\x43\xa7\x00\xa3\x44\xa7\x00\x44\xa7\x00\xa5\x45\xa7\x00\x45\xa7\x00\xa3\x46\xa7\x00\x46\xa7\x00\xa5\x47\xa7\x00\x47\xa7\x00\xa3\x48\xa7\x00\x48\xa7\x00\xa5\x49\xa7\x00\x49\xa7\x00\xa3\x4a\xa7\x00\x4a\xa7\x00\xa5\x4b\xa7\x00\x4b\xa7\x00\xa3\x4c\xa7\x00\x4c\xa7\x00\xa5\x4d\xa7\x00\x4d\xa7\x00\xa3\x4e\xa7\x00\x4e\xa7\x00\xa5\x4f\xa7\x00\x4f\xa7\x00\xa3\x50\xa7\x00\x50\xa7\x00\xa5\x51\xa7\x00\x51\xa7\x00\xa3\x52\xa7\x00\x52\xa7\x00\xa5\x53\xa7\x00\x53\xa7\x00\xa3\x54\xa7\x00\x54\xa7\x00\xa5\x55\xa7\x00\x55\xa7\x00\xa3\x56\xa7\x00\x56\xa7\x00\xa5\x57\xa7\x00\x57\xa7\x00\xa3\x58\xa7\x00\x58\xa7\x00\xa5\x59\xa7\x00\x59\xa7\x00\xa3\x5a\xa7\x00\x5a\xa7\x00\xa5\x5b\xa7\x00\x5b\xa7\x00\xa3\x5c\xa7\x00\x5c\xa7\x00\xa5\x5d\xa7\x00\x5d\xa7\x00\xa3\x5e\xa7\x00\x5e\xa7\x00\xa5\x5f\xa7\x00\x5f\xa7\x00\xa3\x60\xa7\x00\x60\xa7\x00\xa5\x61\xa7\x00\x61\xa7\x00\xa3\x62\xa7\x00\x62\xa7\x00\xa5\x63\xa7\x00\x63\xa7\x00\xa3\x64\xa7\x00\x64\xa7\x00\xa5\x65\xa7\x00\x65\xa7\x00\xa3\x66\xa7\x00\x66\xa7\x00\xa5\x67\xa7\x00\x67\xa7\x00\xa3\x68\xa7\x00\x68\xa7\x00\xa5\x69\xa7\x00\x69\xa7\x00\xa3\x6a\xa7\x00\x6a\xa7\x00\xa5\x6b\xa7\x00\x6b\xa7\x00\xa3\x6c\xa7\x00\x6c\xa7\x00\xa5\x6d\xa7\x00\x6d\xa7\x00\xa3\x6e\xa7\x00\x6e\xa7\x00\xa5\x6f\xa7\x00\x78\xa7\x00\xa3\x79\xa7\x00\x79\xa7\x00\xa5\x7a\xa7\x00\x7a\xa7\x00\xa3\x7b\xa7\x00\x7b\xa7\x00\xa5\x7c\xa7\x00\x7c\xa7\x00\xa3\x7d\xa7\x00\x7e\xa7\x00\xa5\x7f\xa7\x00\x7f\xa7\x00\xa3\x80\xa7\x00\x80\xa7\x00\xa5\x81\xa7\x00\x81\xa7\x00\xa3\x82\xa7\x00\x82\xa7\x00\xa5\x83\xa7\x00\x83\xa7\x00\xa3\x84\xa7\x00\x84\xa7\x00\xa5\x85\xa7\x00\x85\xa7\x00\xa3\x86\xa7\x00\x86\xa7\x00\xa5\x87\xa7\x00\x87\xa7\x00\xa3\x88\xa7\x00\x88\xa7\x00\x81\x89\xa7\x00\x8a\xa7\x00\x80\x8b\xa7\x00\x8b\xa7\x00\xa5\x8c\xa7\x00\x8c\xa7\x00\xa3\x8d\xa7\x00\x8d\xa7\x00\xa5\x8e\xa7\x00\x8e\xa7\x00\xa3\x8f\xa7\x00\x8f\xa7\x00\x81\x90\xa7\x00\x90\xa7\x00\xa5\x91\xa7\x00\x91\xa7\x00\xa3\x92\xa7\x00\x92\xa7\x00\xa5\x93\xa7\x00\x95\xa7\x00\xa3\x96\xa7\x00\x96\xa7\x00\xa5\x97\xa7\x00\x97\xa7\x00\xa3\x98\xa7\x00\x98\xa7\x00\xa5\x99\xa7\x00\x99\xa7\x00\xa3\x9a\xa7\x00\x9a\xa7\x00\xa5\x9b\xa7\x00\x9b\xa7\x00\xa3\x9c\xa7\x00\x9c\xa7\x00\xa5\x9d\xa7\x00\x9d\xa7\x00\xa3\x9e\xa7\x00\x9e\xa7\x00\xa5\x9f\xa7\x00\x9f\xa7\x00\xa3\xa0\xa7\x00\xa0\xa7\x00\xa5\xa1\xa7\x00\xa1\xa7\x00\xa3\xa2\xa7\x00\xa2\xa7\x00\xa5\xa3\xa7\x00\xa3\xa7\x00\xa3\xa4\xa7\x00\xa4\xa7\x00\xa5\xa5\xa7\x00\xa5\xa7\x00\xa3\xa6\xa7\x00\xa6\xa7\x00\xa5\xa7\xa7\x00\xa7\xa7\x00\xa3\xa8\xa7\x00\xa8\xa7\x00\xa5\xa9\xa7\x00\xa9\xa7\x00\xa3\xaa\xa7\x00\xae\xa7\x00\xa5\xaf\xa7\x00\xaf\xa7\x00\xa3\xb0\xa7\x00\xb4\xa7\x00\xa5\xb5\xa7\x00\xb5\xa7\x00\xa3\xb6\xa7\x00\xb6\xa7\x00\xa5\xb7\xa7\x00\xb7\xa7\x00\xa3\xb8\xa7\x00\xb8\xa7\x00\xa5\xb9\xa7\x00\xb9\xa7\x00\xa3\xba\xa7\x00\xba\xa7\x00\xa5\xbb\xa7\x00\xbb\xa7\x00\xa3\xbc\xa7\x00\xbc\xa7\x00\xa5\xbd\xa7\x00\xbd\xa7\x00\xa3\xbe\xa7\x00\xbe\xa7\x00\xa5\xbf\xa7\x00\xbf\xa7\x00\xa3\xc0\xa7\x00\xc0\xa7\x00\xa5\xc1\xa7\x00\xc1\xa7\x00\xa3\xc2\xa7\x00\xc2\xa7\x00\xa5\xc3\xa7\x00\xc3\xa7\x00\xa3\xc4\xa7\x00\xc7\xa7\x00\xa5\xc8\xa7\x00\xc8\xa7\x00\xa3\xc9\xa7\x00\xc9\xa7\x00\xa5\xca\xa7\x00\xca\xa7\x00\xa3\xcb\xa7\x00\xcc\xa7\x00\xa5\xcd\xa7\x00\xcd\xa7\x00\xa3\xce\xa7\x00\xce\xa7\x00\xa5\xcf\xa7\x00\xcf\xa7\x00\xa3\xd0\xa7\x00\xd0\xa7\x00\xa5\xd1\xa7\x00\xd1\xa7\x00\xa3\xd2\xa7\x00\xd2\xa7\x00\xa5\xd3\xa7\x00\xd3\xa7\x00\xa3\xd4\xa7\x00\xd4\xa7\x00\xa5\xd5\xa7\x00\xd5\xa7\x00\xa3\xd6\xa7\x00\xd6\xa7\x00\xa5\xd7\xa7\x00\xd7\xa7\x00\xa3\xd8\xa7\x00\xd8\xa7\x00\xa5\xd9\xa7\x00\xd9\xa7\x00\xa3\xda\xa7\x00\xda\xa7\x00\xa5\xdb\xa7\x00\xdb\xa7\x00\xa3\xdc\xa7\x00\xdc\xa7\x00\xa5\xf1\xa7\x00\xf4\xa7\x00\xa3\xf5\xa7\x00\xf5\xa7\x00\xa5\xf6\xa7\x00\xf6\xa7\x00\xa3\xf7\xa7\x00\xf7\xa7\x00\x81\xf8\xa7\x00\xfa\xa7\x00\xa3\xfb\xa7\x00\x01\xa8\x00\x81\x02\xa8\x00\x02\xa8\x00\x41\x03\xa8\x00\x05\xa8\x00\x81\x06\xa8\x00\x06\xa8\x00\x40\x07\xa8\x00\x0a\xa8\x00\x81\x0b\xa8\x00\x0b\xa8\x00\x41\x0c\xa8\x00\x24\xa8\x00\x81\x25\xa8\x00\x26\xa8\x00\x41\x27\xa8\x00\x27\xa8\x00\x81\x28\xa8\x00\x2b\xa8\x00\x80\x2c\xa8\x00\x2c\xa8\x00\x40\x30\xa8\x00\x35\xa8\x00\x90\x36\xa8\x00\x39\xa8\x00\x80\x40\xa8\x00\x73\xa8\x00\x81\x74\xa8\x00\x77\xa8\x00\x80\x80\xa8\x00\xc3\xa8\x00\x81\xc4\xa8\x00\xc4\xa8\x00\x40\xc5\xa8\x00\xc5\xa8\x00\x41\xce\xa8\x00\xcf\xa8\x00\x80\xd0\xa8\x00\xd9\xa8\x00\x90\xe0\xa8\x00\xf1\xa8\x00\x40\xf2\xa8\x00\xf7\xa8\x00\x81\xf8\xa8\x00\xfa\xa8\x00\x80\xfb\xa8\x00\xfb\xa8\x00\x81\xfc\xa8\x00\xfc\xa8\x00\x80\xfd\xa8\x00\xfe\xa8\x00\x81\xff\xa8\x00\xff\xa8\x00\x41\x00\xa9\x00\x09\xa9\x00\x90\x0a\xa9\x00\x25\xa9\x00\x81\x26\xa9\x00\x2a\xa9\x00\x41\x2b\xa9\x00\x2d\xa9\x00\x40\x2e\xa9\x00\x2f\xa9\x00\x80\x30\xa9\x00\x46\xa9\x00\x81\x47\xa9\x00\x51\xa9\x00\x41\x52\xa9\x00\x52\xa9\x00\x81\x53\xa9\x00\x53\xa9\x00\x40\x5f\xa9\x00\x5f\xa9\x00\x80\x60\xa9\x00\x7c\xa9\x00\x81\x80\xa9\x00\x82\xa9\x00\x41\x83\xa9\x00\xb2\xa9\x00\x81\xb3\xa9\x00\xb3\xa9\x00\x40\xb4\xa9\x00\xb5\xa9\x00\x81\xb6\xa9\x00\xb9\xa9\x00\x41\xba\xa9\x00\xbb\xa9\x00\x81\xbc\xa9\x00\xbd\xa9\x00\x41\xbe\xa9\x00\xbf\xa9\x00\x81\xc0\xa9\x00\xc0\xa9\x00\x40\xc1\xa9\x00\xcd\xa9\x00\x80\xcf\xa9\x00\xcf\xa9\x00\x81\xd0\xa9\x00\xd9\xa9\x00\x90\xde\xa9\x00\xdf\xa9\x00\x80\xe0\xa9\x00\xe4\xa9\x00\x81\xe5\xa9\x00\xe5\xa9\x00\x41\xe6\xa9\x00\xef\xa9\x00\x81\xf0\xa9\x00\xf9\xa9\x00\x90\xfa\xa9\x00\xfe\xa9\x00\x81\x00\xaa\x00\x28\xaa\x00\x81\x29\xaa\x00\x2e\xaa\x00\x41\x2f\xaa\x00\x30\xaa\x00\x81\x31\xaa\x00\x32\xaa\x00\x41\x33\xaa\x00\x34\xaa\x00\x81\x35\xaa\x00\x36\xaa\x00\x41\x40\xaa\x00\x42\xaa\x00\x81\x43\xaa\x00\x43\xaa\x00\x41\x44\xaa\x00\x4b\xaa\x00\x81\x4c\xaa\x00\x4c\xaa\x00\x41\x4d\xaa\x00\x4d\xaa\x00\x81\x50\xaa\x00\x59\xaa\x00\x90\x5c\xaa\x00\x5f\xaa\x00\x80\x60\xaa\x00\x76\xaa\x00\x81\x77\xaa\x00\x79\xaa\x00\x80\x7a\xaa\x00\x7b\xaa\x00\x81\x7c\xaa\x00\x7c\xaa\x00\x41\x7d\xaa\x00\xaf\xaa\x00\x81\xb0\xaa\x00\xb0\xaa\x00\x41\xb1\xaa\x00\xb1\xaa\x00\x81\xb2\xaa\x00\xb4\xaa\x00\x41\xb5\xaa\x00\xb6\xaa\x00\x81\xb7\xaa\x00\xb8\xaa\x00\x41\xb9\xaa\x00\xbd\xaa\x00\x81\xbe\xaa\x00\xbe\xaa\x00\x41\xbf\xaa\x00\xbf\xaa\x00\x40\xc0\xaa\x00\xc0\xaa\x00\x81\xc1\xaa\x00\xc1\xaa\x00\x40\xc2\xaa\x00\xc2\xaa\x00\x81\xdb\xaa\x00\xdd\xaa\x00\x81\xde\xaa\x00\xdf\xaa\x00\x80\xe0\xaa\x00\xeb\xaa\x00\x81\xec\xaa\x00\xed\xaa\x00\x41\xee\xaa\x00\xef\xaa\x00\x81\xf0\xaa\x00\xf1\xaa\x00\x80\xf2\xaa\x00\xf5\xaa\x00\x81\xf6\xaa\x00\xf6\xaa\x00\x40\x01\xab\x00\x06\xab\x00\x81\x09\xab\x00\x0e\xab\x00\x81\x11\xab\x00\x16\xab\x00\x81\x20\xab\x00\x26\xab\x00\x81\x28\xab\x00\x2e\xab\x00\x81\x30\xab\x00\x5a\xab\x00\xa3\x5b\xab\x00\x5b\xab\x00\x80\x5c\xab\x00\x69\xab\x00\xa3\x6a\xab\x00\x6b\xab\x00\x80\x70\xab\x00\xbf\xab\x00\xa3\xc0\xab\x00\xe4\xab\x00\x81\xe5\xab\x00\xe5\xab\x00\x41\xe6\xab\x00\xe7\xab\x00\x81\xe8\xab\x00\xe8\xab\x00\x41\xe9\xab\x00\xea\xab\x00\x81\xeb\xab\x00\xec\xab\x00\x80\xed\xab\x00\xed\xab\x00\x40\xf0\xab\x00\xf9\xab\x00\x90\x00\xac\x00\xa3\xd7\x00\x81\xb0\xd7\x00\xc6\xd7\x00\x81\xcb\xd7\x00\xfb\xd7\x00\x81\x00\xf9\x00\x6d\xfa\x00\x81\x70\xfa\x00\xd9\xfa\x00\x81\x00\xfb\x00\x06\xfb\x00\xa3\x13\xfb\x00\x17\xfb\x00\xa3\x1d\xfb\x00\x1d\xfb\x00\x81\x1e\xfb\x00\x1e\xfb\x00\x41\x1f\xfb\x00\x28\xfb\x00\x81\x29\xfb\x00\x29\xfb\x00\x80\x2a\xfb\x00\x36\xfb\x00\x81\x38\xfb\x00\x3c\xfb\x00\x81\x3e\xfb\x00\x3e\xfb\x00\x81\x40\xfb\x00\x41\xfb\x00\x81\x43\xfb\x00\x44\xfb\x00\x81\x46\xfb\x00\xb1\xfb\x00\x81\xb2\xfb\x00\xd2\xfb\x00\x80\xd3\xfb\x00\x3d\xfd\x00\x81\x3e\xfd\x00\x4f\xfd\x00\x80\x50\xfd\x00\x8f\xfd\x00\x81\x90\xfd\x00\x91\xfd\x00\x80\x92\xfd\x00\xc7\xfd\x00\x81\xc8\xfd\x00\xcf\xfd\x00\x80\xf0\xfd\x00\xfb\xfd\x00\x81\xfc\xfd\x00\xff\xfd\x00\x80\x00\xfe\x00\x0f\xfe\x00\x40\x10\xfe\x00\x19\xfe\x00\x80\x20\xfe\x00\x2f\xfe\x00\x40\x30\xfe\x00\x52\xfe\x00\x80\x54\xfe\x00\x66\xfe\x00\x80\x68\xfe\x00\x6b\xfe\x00\x80\x70\xfe\x00\x74\xfe\x00\x81\x76\xfe\x00\xfc\xfe\x00\x81\x01\xff\x00\x0f\xff\x00\x80\x10\xff\x00\x19\xff\x00\x90\x1a\xff\x00\x20\xff\x00\x80\x21\xff\x00\x3a\xff\x00\xa5\x3b\xff\x00\x40\xff\x00\x80\x41\xff\x00\x5a\xff\x00\xa3\x5b\xff\x00\x65\xff\x00\x80\x66\xff\x00\x9d\xff\x00\x81\x9e\xff\x00\x9f\xff\x00\xc1\xa0\xff\x00\xa0\xff\x00\x01\xa1\xff\x00\xbe\xff\x00\x81\xc2\xff\x00\xc7\xff\x00\x81\xca\xff\x00\xcf\xff\x00\x81\xd2\xff\x00\xd7\xff\x00\x81\xda\xff\x00\xdc\xff\x00\x81\xe0\xff\x00\xe6\xff\x00\x80\xe8\xff\x00\xee\xff\x00\x80\xfc\xff\x00\xfd\xff\x00\x80\x00\x00\x01\x0b\x00\x01\x81\x0d\x00\x01\x26\x00\x01\x81\x28\x00\x01\x3a\x00\x01\x81\x3c\x00\x01\x3d\x00\x01\x81\x3f\x00\x01\x4d\x00\x01\x81\x50\x00\x01\x5d\x00\x01\x81\x80\x00\x01\xfa\x00\x01\x81\x00\x01\x01\x02\x01\x01\x80\x07\x01\x01\x33\x01\x01\x90\x37\x01\x01\x3f\x01\x01\x80\x40\x01\x01\x74\x01\x01\x91\x75\x01\x01\x78\x01\x01\x90\x79\x01\x01\x89\x01\x01\x80\x8a\x01\x01\x8b\x01\x01\x90\x8c\x01\x01\x8e\x01\x01\x80\x90\x01\x01\x9c\x01\x01\x80\xa0\x01\x01\xa0\x01\x01\x80\xd0\x01\x01\xfc\x01\x01\x80\xfd\x01\x01\xfd\x01\x01\x40\x80\x02\x01\x9c\x02\x01\x81\xa0\x02\x01\xd0\x02\x01\x81\xe0\x02\x01\xe0\x02\x01\x40\xe1\x02\x01\xfb\x02\x01\x90\x00\x03\x01\x1f\x03\x01\x81\x20\x03\x01\x23\x03\x01\x90\x2d\x03\x01\x40\x03\x01\x81\x41\x03\x01\x41\x03\x01\x91\x42\x03\x01\x49\x03\x01\x81\x4a\x03\x01\x4a\x03\x01\x91\x50\x03\x01\x75\x03\x01\x81\x76\x03\x01\x7a\x03\x01\x41\x80\x03\x01\x9d\x03\x01\x81\x9f\x03\x01\x9f\x03\x01\x80\xa0\x03\x01\xc3\x03\x01\x81\xc8\x03\x01\xcf\x03\x01\x81\xd0\x03\x01\xd0\x03\x01\x80\xd1\x03\x01\xd5\x03\x01\x91\x00\x04\x01\x27\x04\x01\xa5\x28\x04\x01\x4f\x04\x01\xa3\x50\x04\x01\x9d\x04\x01\x81\xa0\x04\x01\xa9\x04\x01\x90\xb0\x04\x01\xd3\x04\x01\xa5\xd8\x04\x01\xfb\x04\x01\xa3\x00\x05\x01\x27\x05\x01\x81\x30\x05\x01\x63\x05\x01\x81\x6f\x05\x01\x6f\x05\x01\x80\x70\x05\x01\x7a\x05\x01\xa5\x7c\x05\x01\x8a\x05\x01\xa5\x8c\x05\x01\x92\x05\x01\xa5\x94\x05\x01\x95\x05\x01\xa5\x97\x05\x01\xa1\x05\x01\xa3\xa3\x05\x01\xb1\x05\x01\xa3\xb3\x05\x01\xb9\x05\x01\xa3\xbb\x05\x01\xbc\x05\x01\xa3\xc0\x05\x01\xf3\x05\x01\x81\x00\x06\x01\x36\x07\x01\x81\x40\x07\x01\x55\x07\x01\x81\x60\x07\x01\x67\x07\x01\x81\x80\x07\x01\x80\x07\x01\xa3\x81\x07\x01\x82\x07\x01\x81\x83\x07\x01\x85\x07\x01\xa3\x87\x07\x01\xb0\x07\x01\xa3\xb2\x07\x01\xba\x07\x01\xa3\x00\x08\x01\x05\x08\x01\x81\x08\x08\x01\x08\x08\x01\x81\x0a\x08\x01\x35\x08\x01\x81\x37\x08\x01\x38\x08\x01\x81\x3c\x08\x01\x3c\x08\x01\x81\x3f\x08\x01\x55\x08\x01\x81\x57\x08\x01\x57\x08\x01\x80\x58\x08\x01\x5f\x08\x01\x90\x60\x08\x01\x76\x08\x01\x81\x77\x08\x01\x78\x08\x01\x80\x79\x08\x01\x7f\x08\x01\x90\x80\x08\x01\x9e\x08\x01\x81\xa7\x08\x01\xaf\x08\x01\x90\xe0\x08\x01\xf2\x08\x01\x81\xf4\x08\x01\xf5\x08\x01\x81\xfb\x08\x01\xff\x08\x01\x90\x00\x09\x01\x15\x09\x01\x81\x16\x09\x01\x1b\x09\x01\x90\x1f\x09\x01\x1f\x09\x01\x80\x20\x09\x01\x39\x09\x01\x81\x3f\x09\x01\x3f\x09\x01\x80\x40\x09\x01\x59\x09\x01\x81\x80\x09\x01\xb7\x09\x01\x81\xbc\x09\x01\xbd\x09\x01\x90\xbe\x09\x01\xbf\x09\x01\x81\xc0\x09\x01\xcf\x09\x01\x90\xd2\x09\x01\xff\x09\x01\x90\x00\x0a\x01\x00\x0a\x01\x81\x01\x0a\x01\x03\x0a\x01\x41\x05\x0a\x01\x06\x0a\x01\x41\x0c\x0a\x01\x0f\x0a\x01\x41\x10\x0a\x01\x13\x0a\x01\x81\x15\x0a\x01\x17\x0a\x01\x81\x19\x0a\x01\x35\x0a\x01\x81\x38\x0a\x01\x3a\x0a\x01\x40\x3f\x0a\x01\x3f\x0a\x01\x40\x40\x0a\x01\x48\x0a\x01\x90\x50\x0a\x01\x58\x0a\x01\x80\x60\x0a\x01\x7c\x0a\x01\x81\x7d\x0a\x01\x7e\x0a\x01\x90\x7f\x0a\x01\x7f\x0a\x01\x80\x80\x0a\x01\x9c\x0a\x01\x81\x9d\x0a\x01\x9f\x0a\x01\x90\xc0\x0a\x01\xc7\x0a\x01\x81\xc8\x0a\x01\xc8\x0a\x01\x80\xc9\x0a\x01\xe4\x0a\x01\x81\xe5\x0a\x01\xe6\x0a\x01\x40\xeb\x0a\x01\xef\x0a\x01\x90\xf0\x0a\x01\xf6\x0a\x01\x80\x00\x0b\x01\x35\x0b\x01\x81\x39\x0b\x01\x3f\x0b\x01\x80\x40\x0b\x01\x55\x0b\x01\x81\x58\x0b\x01\x5f\x0b\x01\x90\x60\x0b\x01\x72\x0b\x01\x81\x78\x0b\x01\x7f\x0b\x01\x90\x80\x0b\x01\x91\x0b\x01\x81\x99\x0b\x01\x9c\x0b\x01\x80\xa9\x0b\x01\xaf\x0b\x01\x90\x00\x0c\x01\x48\x0c\x01\x81\x80\x0c\x01\xb2\x0c\x01\xa5\xc0\x0c\x01\xf2\x0c\x01\xa3\xfa\x0c\x01\xff\x0c\x01\x90\x00\x0d\x01\x23\x0d\x01\x81\x24\x0d\x01\x27\x0d\x01\x41\x30\x0d\x01\x39\x0d\x01\x90\x40\x0d\x01\x49\x0d\x01\x90\x4a\x0d\x01\x4f\x0d\x01\x81\x50\x0d\x01\x65\x0d\x01\xa5\x69\x0d\x01\x69\x0d\x01\x41\x6a\x0d\x01\x6d\x0d\x01\x40\x6e\x0d\x01\x6e\x0d\x01\x80\x6f\x0d\x01\x6f\x0d\x01\x81\x70\x0d\x01\x85\x0d\x01\xa3\x8e\x0d\x01\x8f\x0d\x01\x80\x60\x0e\x01\x7e\x0e\x01\x90\x80\x0e\x01\xa9\x0e\x01\x81\xab\x0e\x01\xac\x0e\x01\x41\xad\x0e\x01\xad\x0e\x01\x80\xb0\x0e\x01\xb1\x0e\x01\x81\xc2\x0e\x01\xc7\x0e\x01\x81\xd0\x0e\x01\xd8\x0e\x01\x80\xfa\x0e\x01\xfc\x0e\x01\x41\xfd\x0e\x01\xff\x0e\x01\x40\x00\x0f\x01\x1c\x0f\x01\x81\x1d\x0f\x01\x26\x0f\x01\x90\x27\x0f\x01\x27\x0f\x01\x81\x30\x0f\x01\x45\x0f\x01\x81\x46\x0f\x01\x50\x0f\x01\x40\x51\x0f\x01\x54\x0f\x01\x90\x55\x0f\x01\x59\x0f\x01\x80\x70\x0f\x01\x81\x0f\x01\x81\x82\x0f\x01\x85\x0f\x01\x40\x86\x0f\x01\x89\x0f\x01\x80\xb0\x0f\x01\xc4\x0f\x01\x81\xc5\x0f\x01\xcb\x0f\x01\x90\xe0\x0f\x01\xf6\x0f\x01\x81\x00\x10\x01\x00\x10\x01\x81\x01\x10\x01\x01\x10\x01\x41\x02\x10\x01\x37\x10\x01\x81\x38\x10\x01\x45\x10\x01\x41\x46\x10\x01\x46\x10\x01\x40\x47\x10\x01\x4d\x10\x01\x80\x52\x10\x01\x6f\x10\x01\x90\x70\x10\x01\x70\x10\x01\x40\x71\x10\x01\x72\x10\x01\x81\x73\x10\x01\x74\x10\x01\x41\x75\x10\x01\x75\x10\x01\x81\x7f\x10\x01\x7f\x10\x01\x40\x80\x10\x01\x81\x10\x01\x41\x82\x10\x01\xb2\x10\x01\x81\xb3\x10\x01\xb6\x10\x01\x41\xb7\x10\x01\xb8\x10\x01\x81\xb9\x10\x01\xba\x10\x01\x40\xbb\x10\x01\xbc\x10\x01\x80\xbe\x10\x01\xc1\x10\x01\x80\xc2\x10\x01\xc2\x10\x01\x41\xd0\x10\x01\xe8\x10\x01\x81\xf0\x10\x01\xf9\x10\x01\x90\x00\x11\x01\x02\x11\x01\x41\x03\x11\x01\x26\x11\x01\x81\x27\x11\x01\x2b\x11\x01\x41\x2c\x11\x01\x2c\x11\x01\x81\x2d\x11\x01\x32\x11\x01\x41\x33\x11\x01\x34\x11\x01\x40\x36\x11\x01\x3f\x11\x01\x90\x40\x11\x01\x43\x11\x01\x80\x44\x11\x01\x47\x11\x01\x81\x50\x11\x01\x72\x11\x01\x81\x73\x11\x01\x73\x11\x01\x40\x74\x11\x01\x75\x11\x01\x80\x76\x11\x01\x76\x11\x01\x81\x80\x11\x01\x81\x11\x01\x41\x82\x11\x01\xb5\x11\x01\x81\xb6\x11\x01\xbe\x11\x01\x41\xbf\x11\x01\xbf\x11\x01\x81\xc0\x11\x01\xc0\x11\x01\x40\xc1\x11\x01\xc4\x11\x01\x81\xc5\x11\x01\xc8\x11\x01\x80\xc9\x11\x01\xcc\x11\x01\x40\xcd\x11\x01\xcd\x11\x01\x80\xce\x11\x01\xce\x11\x01\x81\xcf\x11\x01\xcf\x11\x01\x41\xd0\x11\x01\xd9\x11\x01\x90\xda\x11\x01\xda\x11\x01\x81\xdb\x11\x01\xdb\x11\x01\x80\xdc\x11\x01\xdc\x11\x01\x81\xdd\x11\x01\xdf\x11\x01\x80\xe1\x11\x01\xf4\x11\x01\x90\x00\x12\x01\x11\x12\x01\x81\x13\x12\x01\x2e\x12\x01\x81\x2f\x12\x01\x31\x12\x01\x41\x32\x12\x01\x33\x12\x01\x81\x34\x12\x01\x34\x12\x01\x41\x35\x12\x01\x36\x12\x01\x40\x37\x12\x01\x37\x12\x01\x41\x38\x12\x01\x3d\x12\x01\x80\x3e\x12\x01\x3e\x12\x01\x41\x3f\x12\x01\x40\x12\x01\x81\x41\x12\x01\x41\x12\x01\x41\x80\x12\x01\x86\x12\x01\x81\x88\x12\x01\x88\x12\x01\x81\x8a\x12\x01\x8d\x12\x01\x81\x8f\x12\x01\x9d\x12\x01\x81\x9f\x12\x01\xa8\x12\x01\x81\xa9\x12\x01\xa9\x12\x01\x80\xb0\x12\x01\xde\x12\x01\x81\xdf\x12\x01\xdf\x12\x01\x41\xe0\x12\x01\xe2\x12\x01\x81\xe3\x12\x01\xe8\x12\x01\x41\xe9\x12\x01\xea\x12\x01\x40\xf0\x12\x01\xf9\x12\x01\x90\x00\x13\x01\x01\x13\x01\x41\x02\x13\x01\x03\x13\x01\x81\x05\x13\x01\x0c\x13\x01\x81\x0f\x13\x01\x10\x13\x01\x81\x13\x13\x01\x28\x13\x01\x81\x2a\x13\x01\x30\x13\x01\x81\x32\x13\x01\x33\x13\x01\x81\x35\x13\x01\x39\x13\x01\x81\x3b\x13\x01\x3c\x13\x01\x40\x3d\x13\x01\x3d\x13\x01\x81\x3e\x13\x01\x3e\x13\x01\x41\x3f\x13\x01\x3f\x13\x01\x81\x40\x13\x01\x40\x13\x01\x41\x41\x13\x01\x44\x13\x01\x81\x47\x13\x01\x48\x13\x01\x81\x4b\x13\x01\x4c\x13\x01\x81\x4d\x13\x01\x4d\x13\x01\x40\x50\x13\x01\x50\x13\x01\x81\x57\x13\x01\x57\x13\x01\x41\x5d\x13\x01\x63\x13\x01\x81\x66\x13\x01\x6c\x13\x01\x40\x70\x13\x01\x74\x13\x01\x40\x80\x13\x01\x89\x13\x01\x81\x8b\x13\x01\x8b\x13\x01\x81\x8e\x13\x01\x8e\x13\x01\x81\x90\x13\x01\xb5\x13\x01\x81\xb7\x13\x01\xb7\x13\x01\x81\xb8\x13\x01\xb8\x13\x01\x41\xb9\x13\x01\xba\x13\x01\x81\xbb\x13\x01\xc0\x13\x01\x41\xc2\x13\x01\xc2\x13\x01\x41\xc5\x13\x01\xc5\x13\x01\x41\xc7\x13\x01\xc9\x13\x01\x41\xca\x13\x01\xca\x13\x01\x81\xcc\x13\x01\xcd\x13\x01\x81\xce\x13\x01\xd0\x13\x01\x40\xd1\x13\x01\xd1\x13\x01\x81\xd2\x13\x01\xd2\x13\x01\x40\xd3\x13\x01\xd3\x13\x01\x81\xd4\x13\x01\xd5\x13\x01\x80\xd7\x13\x01\xd8\x13\x01\x80\xe1\x13\x01\xe2\x13\x01\x40\x00\x14\x01\x37\x14\x01\x81\x38\x14\x01\x3f\x14\x01\x41\x40\x14\x01\x41\x14\x01\x81\x42\x14\x01\x42\x14\x01\x40\x43\x14\x01\x44\x14\x01\x41\x45\x14\x01\x45\x14\x01\x81\x46\x14\x01\x46\x14\x01\x40\x47\x14\x01\x4a\x14\x01\x81\x4b\x14\x01\x4f\x14\x01\x80\x50\x14\x01\x59\x14\x01\x90\x5a\x14\x01\x5b\x14\x01\x80\x5d\x14\x01\x5d\x14\x01\x80\x5e\x14\x01\x5e\x14\x01\x40\x5f\x14\x01\x61\x14\x01\x81\x80\x14\x01\xaf\x14\x01\x81\xb0\x14\x01\xb0\x14\x01\x41\xb1\x14\x01\xb2\x14\x01\x81\xb3\x14\x01\xb8\x14\x01\x41\xb9\x14\x01\xb9\x14\x01\x81\xba\x14\x01\xba\x14\x01\x41\xbb\x14\x01\xbc\x14\x01\x81\xbd\x14\x01\xbd\x14\x01\x41\xbe\x14\x01\xbe\x14\x01\x81\xbf\x14\x01\xc0\x14\x01\x41\xc1\x14\x01\xc1\x14\x01\x81\xc2\x14\x01\xc3\x14\x01\x40\xc4\x14\x01\xc5\x14\x01\x81\xc6\x14\x01\xc6\x14\x01\x80\xc7\x14\x01\xc7\x14\x01\x81\xd0\x14\x01\xd9\x14\x01\x90\x80\x15\x01\xae\x15\x01\x81\xaf\x15\x01\xaf\x15\x01\x41\xb0\x15\x01\xb1\x15\x01\x81\xb2\x15\x01\xb5\x15\x01\x41\xb8\x15\x01\xbb\x15\x01\x81\xbc\x15\x01\xbd\x15\x01\x41\xbe\x15\x01\xbe\x15\x01\x81\xbf\x15\x01\xc0\x15\x01\x40\xc1\x15\x01\xd7\x15\x01\x80\xd8\x15\x01\xdb\x15\x01\x81\xdc\x15\x01\xdd\x15\x01\x41\x00\x16\x01\x32\x16\x01\x81\x33\x16\x01\x3a\x16\x01\x41\x3b\x16\x01\x3c\x16\x01\x81\x3d\x16\x01\x3d\x16\x01\x41\x3e\x16\x01\x3e\x16\x01\x81\x3f\x16\x01\x3f\x16\x01\x40\x40\x16\x01\x40\x16\x01\x41\x41\x16\x01\x43\x16\x01\x80\x44\x16\x01\x44\x16\x01\x81\x50\x16\x01\x59\x16\x01\x90\x60\x16\x01\x6c\x16\x01\x80\x80\x16\x01\xaa\x16\x01\x81\xab\x16\x01\xab\x16\x01\x41\xac\x16\x01\xac\x16\x01\x81\xad\x16\x01\xad\x16\x01\x41\xae\x16\x01\xaf\x16\x01\x81\xb0\x16\x01\xb5\x16\x01\x41\xb6\x16\x01\xb7\x16\x01\x40\xb8\x16\x01\xb8\x16\x01\x81\xb9\x16\x01\xb9\x16\x01\x80\xc0\x16\x01\xc9\x16\x01\x90\xd0\x16\x01\xe3\x16\x01\x90\x00\x17\x01\x1a\x17\x01\x81\x1d\x17\x01\x1d\x17\x01\x41\x1e\x17\x01\x1e\x17\x01\x81\x1f\x17\x01\x1f\x17\x01\x41\x20\x17\x01\x21\x17\x01\x81\x22\x17\x01\x25\x17\x01\x41\x26\x17\x01\x26\x17\x01\x81\x27\x17\x01\x2a\x17\x01\x41\x2b\x17\x01\x2b\x17\x01\x40\x30\x17\x01\x3b\x17\x01\x90\x3c\x17\x01\x3f\x17\x01\x80\x40\x17\x01\x46\x17\x01\x81\x00\x18\x01\x2e\x18\x01\x81\x2f\x18\x01\x37\x18\x01\x41\x38\x18\x01\x38\x18\x01\x81\x39\x18\x01\x3a\x18\x01\x40\x3b\x18\x01\x3b\x18\x01\x80\xa0\x18\x01\xbf\x18\x01\xa5\xc0\x18\x01\xdf\x18\x01\xa3\xe0\x18\x01\xf2\x18\x01\x90\xff\x18\x01\x06\x19\x01\x81\x09\x19\x01\x09\x19\x01\x81\x0c\x19\x01\x13\x19\x01\x81\x15\x19\x01\x16\x19\x01\x81\x18\x19\x01\x2f\x19\x01\x81\x30\x19\x01\x30\x19\x01\x41\x31\x19\x01\x35\x19\x01\x81\x37\x19\x01\x38\x19\x01\x81\x3b\x19\x01\x3c\x19\x01\x41\x3d\x19\x01\x3e\x19\x01\x40\x3f\x19\x01\x42\x19\x01\x81\x43\x19\x01\x43\x19\x01\x40\x44\x19\x01\x46\x19\x01\x80\x50\x19\x01\x59\x19\x01\x90\xa0\x19\x01\xa7\x19\x01\x81\xaa\x19\x01\xd3\x19\x01\x81\xd4\x19\x01\xd7\x19\x01\x41\xda\x19\x01\xdb\x19\x01\x41\xdc\x19\x01\xdf\x19\x01\x81\xe0\x19\x01\xe0\x19\x01\x40\xe1\x19\x01\xe1\x19\x01\x81\xe2\x19\x01\xe2\x19\x01\x80\xe3\x19\x01\xe4\x19\x01\x81\x00\x1a\x01\x00\x1a\x01\x81\x01\x1a\x01\x0a\x1a\x01\x41\x0b\x1a\x01\x32\x1a\x01\x81\x33\x1a\x01\x34\x1a\x01\x40\x35\x1a\x01\x38\x1a\x01\x41\x39\x1a\x01\x3a\x1a\x01\x81\x3b\x1a\x01\x3e\x1a\x01\x41\x3f\x1a\x01\x46\x1a\x01\x80\x47\x1a\x01\x47\x1a\x01\x40\x50\x1a\x01\x50\x1a\x01\x81\x51\x1a\x01\x56\x1a\x01\x41\x57\x1a\x01\x58\x1a\x01\x81\x59\x1a\x01\x5b\x1a\x01\x41\x5c\x1a\x01\x89\x1a\x01\x81\x8a\x1a\x01\x96\x1a\x01\x41\x97\x1a\x01\x97\x1a\x01\x81\x98\x1a\x01\x99\x1a\x01\x40\x9a\x1a\x01\x9c\x1a\x01\x80\x9d\x1a\x01\x9d\x1a\x01\x81\x9e\x1a\x01\xa2\x1a\x01\x80\xb0\x1a\x01\xf8\x1a\x01\x81\x00\x1b\x01\x09\x1b\x01\x80\x60\x1b\x01\x60\x1b\x01\x41\x61\x1b\x01\x61\x1b\x01\x81\x62\x1b\x01\x64\x1b\x01\x41\x65\x1b\x01\x65\x1b\x01\x81\x66\x1b\x01\x66\x1b\x01\x41\x67\x1b\x01\x67\x1b\x01\x81\xc0\x1b\x01\xe0\x1b\x01\x81\xe1\x1b\x01\xe1\x1b\x01\x80\xf0\x1b\x01\xf9\x1b\x01\x90\x00\x1c\x01\x08\x1c\x01\x81\x0a\x1c\x01\x2f\x1c\x01\x81\x30\x1c\x01\x36\x1c\x01\x41\x38\x1c\x01\x3d\x1c\x01\x41\x3e\x1c\x01\x3e\x1c\x01\x81\x3f\x1c\x01\x3f\x1c\x01\x40\x40\x1c\x01\x40\x1c\x01\x81\x41\x1c\x01\x45\x1c\x01\x80\x50\x1c\x01\x6c\x1c\x01\x90\x70\x1c\x01\x71\x1c\x01\x80\x72\x1c\x01\x8f\x1c\x01\x81\x92\x1c\x01\xa7\x1c\x01\x41\xa9\x1c\x01\xa9\x1c\x01\x81\xaa\x1c\x01\xb0\x1c\x01\x41\xb1\x1c\x01\xb1\x1c\x01\x81\xb2\x1c\x01\xb3\x1c\x01\x41\xb4\x1c\x01\xb4\x1c\x01\x81\xb5\x1c\x01\xb6\x1c\x01\x41\x00\x1d\x01\x06\x1d\x01\x81\x08\x1d\x01\x09\x1d\x01\x81\x0b\x1d\x01\x30\x1d\x01\x81\x31\x1d\x01\x36\x1d\x01\x41\x3a\x1d\x01\x3a\x1d\x01\x41\x3c\x1d\x01\x3d\x1d\x01\x41\x3f\x1d\x01\x41\x1d\x01\x41\x42\x1d\x01\x42\x1d\x01\x40\x43\x1d\x01\x43\x1d\x01\x41\x44\x1d\x01\x45\x1d\x01\x40\x46\x1d\x01\x46\x1d\x01\x81\x47\x1d\x01\x47\x1d\x01\x41\x50\x1d\x01\x59\x1d\x01\x90\x60\x1d\x01\x65\x1d\x01\x81\x67\x1d\x01\x68\x1d\x01\x81\x6a\x1d\x01\x8e\x1d\x01\x81\x90\x1d\x01\x91\x1d\x01\x41\x93\x1d\x01\x94\x1d\x01\x81\x95\x1d\x01\x95\x1d\x01\x41\x96\x1d\x01\x96\x1d\x01\x81\x97\x1d\x01\x97\x1d\x01\x40\x98\x1d\x01\x98\x1d\x01\x81\xa0\x1d\x01\xa9\x1d\x01\x90\xb0\x1d\x01\xdb\x1d\x01\x81\xe0\x1d\x01\xe9\x1d\x01\x90\xe0\x1e\x01\xf2\x1e\x01\x81\xf3\x1e\x01\xf4\x1e\x01\x41\xf5\x1e\x01\xf6\x1e\x01\x81\xf7\x1e\x01\xf8\x1e\x01\x80\x00\x1f\x01\x01\x1f\x01\x41\x02\x1f\x01\x10\x1f\x01\x81\x12\x1f\x01\x35\x1f\x01\x81\x36\x1f\x01\x3a\x1f\x01\x41\x3e\x1f\x01\x3f\x1f\x01\x81\x40\x1f\x01\x40\x1f\x01\x41\x41\x1f\x01\x42\x1f\x01\x40\x43\x1f\x01\x4f\x1f\x01\x80\x50\x1f\x01\x59\x1f\x01\x90\x5a\x1f\x01\x5a\x1f\x01\x40\xb0\x1f\x01\xb0\x1f\x01\x81\xc0\x1f\x01\xd4\x1f\x01\x90\xd5\x1f\x01\xf1\x1f\x01\x80\xff\x1f\x01\xff\x1f\x01\x80\x00\x20\x01\x99\x23\x01\x81\x00\x24\x01\x6e\x24\x01\x91\x70\x24\x01\x74\x24\x01\x80\x80\x24\x01\x43\x25\x01\x81\x90\x2f\x01\xf0\x2f\x01\x81\xf1\x2f\x01\xf2\x2f\x01\x80\x00\x30\x01\x2f\x34\x01\x81\x40\x34\x01\x40\x34\x01\x40\x41\x34\x01\x46\x34\x01\x81\x47\x34\x01\x55\x34\x01\x40\x60\x34\x01\xfa\x43\x01\x81\x00\x44\x01\x46\x46\x01\x81\x00\x61\x01\x1d\x61\x01\x81\x1e\x61\x01\x29\x61\x01\x41\x2a\x61\x01\x2c\x61\x01\x81\x2d\x61\x01\x2e\x61\x01\x41\x2f\x61\x01\x2f\x61\x01\x40\x30\x61\x01\x39\x61\x01\x90\x00\x68\x01\x38\x6a\x01\x81\x40\x6a\x01\x5e\x6a\x01\x81\x60\x6a\x01\x69\x6a\x01\x90\x6e\x6a\x01\x6f\x6a\x01\x80\x70\x6a\x01\xbe\x6a\x01\x81\xc0\x6a\x01\xc9\x6a\x01\x90\xd0\x6a\x01\xed\x6a\x01\x81\xf0\x6a\x01\xf4\x6a\x01\x40\xf5\x6a\x01\xf5\x6a\x01\x80\x00\x6b\x01\x2f\x6b\x01\x81\x30\x6b\x01\x36\x6b\x01\x40\x37\x6b\x01\x3f\x6b\x01\x80\x40\x6b\x01\x43\x6b\x01\x81\x44\x6b\x01\x45\x6b\x01\x80\x50\x6b\x01\x59\x6b\x01\x90\x5b\x6b\x01\x61\x6b\x01\x90\x63\x6b\x01\x77\x6b\x01\x81\x7d\x6b\x01\x8f\x6b\x01\x81\x40\x6d\x01\x6c\x6d\x01\x81\x6d\x6d\x01\x6f\x6d\x01\x80\x70\x6d\x01\x79\x6d\x01\x90\x40\x6e\x01\x5f\x6e\x01\xa5\x60\x6e\x01\x7f\x6e\x01\xa3\x80\x6e\x01\x96\x6e\x01\x90\x97\x6e\x01\x9a\x6e\x01\x80\xa0\x6e\x01\xb8\x6e\x01\xa5\xbb\x6e\x01\xd3\x6e\x01\xa3\x00\x6f\x01\x4a\x6f\x01\x81\x4f\x6f\x01\x4f\x6f\x01\x41\x50\x6f\x01\x87\x6f\x01\x81\x8f\x6f\x01\x92\x6f\x01\x41\x93\x6f\x01\x9f\x6f\x01\x81\xe0\x6f\x01\xe1\x6f\x01\x81\xe2\x6f\x01\xe2\x6f\x01\x80\xe3\x6f\x01\xe3\x6f\x01\x81\xe4\x6f\x01\xe4\x6f\x01\x40\xf0\x6f\x01\xf1\x6f\x01\x41\xf2\x6f\x01\xf3\x6f\x01\x81\xf4\x6f\x01\xf6\x6f\x01\x91\x00\x70\x01\xd5\x8c\x01\x81\xff\x8c\x01\x1e\x8d\x01\x81\x80\x8d\x01\xf2\x8d\x01\x81\xf0\xaf\x01\xf3\xaf\x01\x81\xf5\xaf\x01\xfb\xaf\x01\x81\xfd\xaf\x01\xfe\xaf\x01\x81\x00\xb0\x01\x22\xb1\x01\x81\x32\xb1\x01\x32\xb1\x01\x81\x50\xb1\x01\x52\xb1\x01\x81\x55\xb1\x01\x55\xb1\x01\x81\x64\xb1\x01\x67\xb1\x01\x81\x70\xb1\x01\xfb\xb2\x01\x81\x00\xbc\x01\x6a\xbc\x01\x81\x70\xbc\x01\x7c\xbc\x01\x81\x80\xbc\x01\x88\xbc\x01\x81\x90\xbc\x01\x99\xbc\x01\x81\x9c\xbc\x01\x9c\xbc\x01\x80\x9d\xbc\x01\x9d\xbc\x01\x40\x9e\xbc\x01\x9e\xbc\x01\x41\x9f\xbc\x01\x9f\xbc\x01\x80\x00\xcc\x01\xef\xcc\x01\x80\xf0\xcc\x01\xf9\xcc\x01\x90\xfa\xcc\x01\xfc\xcc\x01\x80\x00\xcd\x01\xb3\xce\x01\x80\xba\xce\x01\xd0\xce\x01\x80\xe0\xce\x01\xf0\xce\x01\x80\x00\xcf\x01\x2d\xcf\x01\x40\x30\xcf\x01\x46\xcf\x01\x40\x50\xcf\x01\xc3\xcf\x01\x80\x00\xd0\x01\xf5\xd0\x01\x80\x00\xd1\x01\x26\xd1\x01\x80\x29\xd1\x01\x64\xd1\x01\x80\x65\xd1\x01\x69\xd1\x01\x40\x6a\xd1\x01\x6c\xd1\x01\x80\x6d\xd1\x01\x72\xd1\x01\x40\x7b\xd1\x01\x82\xd1\x01\x40\x83\xd1\x01\x84\xd1\x01\x80\x85\xd1\x01\x8b\xd1\x01\x40\x8c\xd1\x01\xa9\xd1\x01\x80\xaa\xd1\x01\xad\xd1\x01\x40\xae\xd1\x01\xea\xd1\x01\x80\x00\xd2\x01\x41\xd2\x01\x80\x42\xd2\x01\x44\xd2\x01\x40\x45\xd2\x01\x45\xd2\x01\x80\xc0\xd2\x01\xd3\xd2\x01\x90\xe0\xd2\x01\xf3\xd2\x01\x90\x00\xd3\x01\x56\xd3\x01\x80\x60\xd3\x01\x78\xd3\x01\x90\x00\xd4\x01\x19\xd4\x01\xa5\x1a\xd4\x01\x33\xd4\x01\xa3\x34\xd4\x01\x4d\xd4\x01\xa5\x4e\xd4\x01\x54\xd4\x01\xa3\x56\xd4\x01\x67\xd4\x01\xa3\x68\xd4\x01\x81\xd4\x01\xa5\x82\xd4\x01\x9b\xd4\x01\xa3\x9c\xd4\x01\x9c\xd4\x01\xa5\x9e\xd4\x01\x9f\xd4\x01\xa5\xa2\xd4\x01\xa2\xd4\x01\xa5\xa5\xd4\x01\xa6\xd4\x01\xa5\xa9\xd4\x01\xac\xd4\x01\xa5\xae\xd4\x01\xb5\xd4\x01\xa5\xb6\xd4\x01\xb9\xd4\x01\xa3\xbb\xd4\x01\xbb\xd4\x01\xa3\xbd\xd4\x01\xc3\xd4\x01\xa3\xc5\xd4\x01\xcf\xd4\x01\xa3\xd0\xd4\x01\xe9\xd4\x01\xa5\xea\xd4\x01\x03\xd5\x01\xa3\x04\xd5\x01\x05\xd5\x01\xa5\x07\xd5\x01\x0a\xd5\x01\xa5\x0d\xd5\x01\x14\xd5\x01\xa5\x16\xd5\x01\x1c\xd5\x01\xa5\x1e\xd5\x01\x37\xd5\x01\xa3\x38\xd5\x01\x39\xd5\x01\xa5\x3b\xd5\x01\x3e\xd5\x01\xa5\x40\xd5\x01\x44\xd5\x01\xa5\x46\xd5\x01\x46\xd5\x01\xa5\x4a\xd5\x01\x50\xd5\x01\xa5\x52\xd5\x01\x6b\xd5\x01\xa3\x6c\xd5\x01\x85\xd5\x01\xa5\x86\xd5\x01\x9f\xd5\x01\xa3\xa0\xd5\x01\xb9\xd5\x01\xa5\xba\xd5\x01\xd3\xd5\x01\xa3\xd4\xd5\x01\xed\xd5\x01\xa5\xee\xd5\x01\x07\xd6\x01\xa3\x08\xd6\x01\x21\xd6\x01\xa5\x22\xd6\x01\x3b\xd6\x01\xa3\x3c\xd6\x01\x55\xd6\x01\xa5\x56\xd6\x01\x6f\xd6\x01\xa3\x70\xd6\x01\x89\xd6\x01\xa5\x8a\xd6\x01\xa5\xd6\x01\xa3\xa8\xd6\x01\xc0\xd6\x01\xa5\xc1\xd6\x01\xc1\xd6\x01\x80\xc2\xd6\x01\xda\xd6\x01\xa3\xdb\xd6\x01\xdb\xd6\x01\x80\xdc\xd6\x01\xe1\xd6\x01\xa3\xe2\xd6\x01\xfa\xd6\x01\xa5\xfb\xd6\x01\xfb\xd6\x01\x80\xfc\xd6\x01\x14\xd7\x01\xa3\x15\xd7\x01\x15\xd7\x01\x80\x16\xd7\x01\x1b\xd7\x01\xa3\x1c\xd7\x01\x34\xd7\x01\xa5\x35\xd7\x01\x35\xd7\x01\x80\x36\xd7\x01\x4e\xd7\x01\xa3\x4f\xd7\x01\x4f\xd7\x01\x80\x50\xd7\x01\x55\xd7\x01\xa3\x56\xd7\x01\x6e\xd7\x01\xa5\x6f\xd7\x01\x6f\xd7\x01\x80\x70\xd7\x01\x88\xd7\x01\xa3\x89\xd7\x01\x89\xd7\x01\x80\x8a\xd7\x01\x8f\xd7\x01\xa3\x90\xd7\x01\xa8\xd7\x01\xa5\xa9\xd7\x01\xa9\xd7\x01\x80\xaa\xd7\x01\xc2\xd7\x01\xa3\xc3\xd7\x01\xc3\xd7\x01\x80\xc4\xd7\x01\xc9\xd7\x01\xa3\xca\xd7\x01\xca\xd7\x01\xa5\xcb\xd7\x01\xcb\xd7\x01\xa3\xce\xd7\x01\xff\xd7\x01\x90\x00\xd8\x01\xff\xd9\x01\x80\x00\xda\x01\x36\xda\x01\x40\x37\xda\x01\x3a\xda\x01\x80\x3b\xda\x01\x6c\xda\x01\x40\x6d\xda\x01\x74\xda\x01\x80\x75\xda\x01\x75\xda\x01\x40\x76\xda\x01\x83\xda\x01\x80\x84\xda\x01\x84\xda\x01\x40\x85\xda\x01\x8b\xda\x01\x80\x9b\xda\x01\x9f\xda\x01\x40\xa1\xda\x01\xaf\xda\x01\x40\x00\xdf\x01\x09\xdf\x01\xa3\x0a\xdf\x01\x0a\xdf\x01\x81\x0b\xdf\x01\x1e\xdf\x01\xa3\x25\xdf\x01\x2a\xdf\x01\xa3\x00\xe0\x01\x06\xe0\x01\x41\x08\xe0\x01\x18\xe0\x01\x41\x1b\xe0\x01\x21\xe0\x01\x41\x23\xe0\x01\x24\xe0\x01\x41\x26\xe0\x01\x2a\xe0\x01\x41\x30\xe0\x01\x6d\xe0\x01\xa3\x8f\xe0\x01\x8f\xe0\x01\x41\x00\xe1\x01\x2c\xe1\x01\x81\x30\xe1\x01\x36\xe1\x01\x40\x37\xe1\x01\x3d\xe1\x01\x81\x40\xe1\x01\x49\xe1\x01\x90\x4e\xe1\x01\x4e\xe1\x01\x81\x4f\xe1\x01\x4f\xe1\x01\x80\x90\xe2\x01\xad\xe2\x01\x81\xae\xe2\x01\xae\xe2\x01\x40\xc0\xe2\x01\xeb\xe2\x01\x81\xec\xe2\x01\xef\xe2\x01\x40\xf0\xe2\x01\xf9\xe2\x01\x90\xff\xe2\x01\xff\xe2\x01\x80\xd0\xe4\x01\xeb\xe4\x01\x81\xec\xe4\x01\xef\xe4\x01\x40\xf0\xe4\x01\xf9\xe4\x01\x90\xd0\xe5\x01\xed\xe5\x01\x81\xee\xe5\x01\xef\xe5\x01\x40\xf0\xe5\x01\xf0\xe5\x01\x81\xf1\xe5\x01\xfa\xe5\x01\x90\xff\xe5\x01\xff\xe5\x01\x80\xc0\xe6\x01\xde\xe6\x01\x81\xe0\xe6\x01\xe2\xe6\x01\x81\xe3\xe6\x01\xe3\xe6\x01\x41\xe4\xe6\x01\xe5\xe6\x01\x81\xe6\xe6\x01\xe6\xe6\x01\x41\xe7\xe6\x01\xed\xe6\x01\x81\xee\xe6\x01\xef\xe6\x01\x41\xf0\xe6\x01\xf4\xe6\x01\x81\xf5\xe6\x01\xf5\xe6\x01\x41\xfe\xe6\x01\xff\xe6\x01\x81\xe0\xe7\x01\xe6\xe7\x01\x81\xe8\xe7\x01\xeb\xe7\x01\x81\xed\xe7\x01\xee\xe7\x01\x81\xf0\xe7\x01\xfe\xe7\x01\x81\x00\xe8\x01\xc4\xe8\x01\x81\xc7\xe8\x01\xcf\xe8\x01\x90\xd0\xe8\x01\xd6\xe8\x01\x40\x00\xe9\x01\x21\xe9\x01\xa5\x22\xe9\x01\x43\xe9\x01\xa3\x44\xe9\x01\x46\xe9\x01\x40\x47\xe9\x01\x47\xe9\x01\x41\x48\xe9\x01\x4a\xe9\x01\x40\x4b\xe9\x01\x4b\xe9\x01\x81\x50\xe9\x01\x59\xe9\x01\x90\x5e\xe9\x01\x5f\xe9\x01\x80\x71\xec\x01\xab\xec\x01\x90\xac\xec\x01\xac\xec\x01\x80\xad\xec\x01\xaf\xec\x01\x90\xb0\xec\x01\xb0\xec\x01\x80\xb1\xec\x01\xb4\xec\x01\x90\x01\xed\x01\x2d\xed\x01\x90\x2e\xed\x01\x2e\xed\x01\x80\x2f\xed\x01\x3d\xed\x01\x90\x00\xee\x01\x03\xee\x01\x81\x05\xee\x01\x1f\xee\x01\x81\x21\xee\x01\x22\xee\x01\x81\x24\xee\x01\x24\xee\x01\x81\x27\xee\x01\x27\xee\x01\x81\x29\xee\x01\x32\xee\x01\x81\x34\xee\x01\x37\xee\x01\x81\x39\xee\x01\x39\xee\x01\x81\x3b\xee\x01\x3b\xee\x01\x81\x42\xee\x01\x42\xee\x01\x81\x47\xee\x01\x47\xee\x01\x81\x49\xee\x01\x49\xee\x01\x81\x4b\xee\x01\x4b\xee\x01\x81\x4d\xee\x01\x4f\xee\x01\x81\x51\xee\x01\x52\xee\x01\x81\x54\xee\x01\x54\xee\x01\x81\x57\xee\x01\x57\xee\x01\x81\x59\xee\x01\x59\xee\x01\x81\x5b\xee\x01\x5b\xee\x01\x81\x5d\xee\x01\x5d\xee\x01\x81\x5f\xee\x01\x5f\xee\x01\x81\x61\xee\x01\x62\xee\x01\x81\x64\xee\x01\x64\xee\x01\x81\x67\xee\x01\x6a\xee\x01\x81\x6c\xee\x01\x72\xee\x01\x81\x74\xee\x01\x77\xee\x01\x81\x79\xee\x01\x7c\xee\x01\x81\x7e\xee\x01\x7e\xee\x01\x81\x80\xee\x01\x89\xee\x01\x81\x8b\xee\x01\x9b\xee\x01\x81\xa1\xee\x01\xa3\xee\x01\x81\xa5\xee\x01\xa9\xee\x01\x81\xab\xee\x01\xbb\xee\x01\x81\xf0\xee\x01\xf1\xee\x01\x80\x00\xf0\x01\x2b\xf0\x01\x80\x30\xf0\x01\x93\xf0\x01\x80\xa0\xf0\x01\xae\xf0\x01\x80\xb1\xf0\x01\xbf\xf0\x01\x80\xc1\xf0\x01\xcf\xf0\x01\x80\xd1\xf0\x01\xf5\xf0\x01\x80\x00\xf1\x01\x0c\xf1\x01\x90\x0d\xf1\x01\x2f\xf1\x01\x80\x30\xf1\x01\x49\xf1\x01\xa5\x4a\xf1\x01\x4f\xf1\x01\x80\x50\xf1\x01\x69\xf1\x01\xa5\x6a\xf1\x01\x6f\xf1\x01\x80\x70\xf1\x01\x89\xf1\x01\xa5\x8a\xf1\x01\xad\xf1\x01\x80\xe6\xf1\x01\x02\xf2\x01\x80\x10\xf2\x01\x3b\xf2\x01\x80\x40\xf2\x01\x48\xf2\x01\x80\x50\xf2\x01\x51\xf2\x01\x80\x60\xf2\x01\x65\xf2\x01\x80\x00\xf3\x01\xd8\xf6\x01\x80\xdc\xf6\x01\xec\xf6\x01\x80\xf0\xf6\x01\xfc\xf6\x01\x80\x00\xf7\x01\xd9\xf7\x01\x80\xe0\xf7\x01\xeb\xf7\x01\x80\xf0\xf7\x01\xf0\xf7\x01\x80\x00\xf8\x01\x0b\xf8\x01\x80\x10\xf8\x01\x47\xf8\x01\x80\x50\xf8\x01\x59\xf8\x01\x80\x60\xf8\x01\x87\xf8\x01\x80\x90\xf8\x01\xad\xf8\x01\x80\xb0\xf8\x01\xbb\xf8\x01\x80\xc0\xf8\x01\xc1\xf8\x01\x80\xd0\xf8\x01\xd8\xf8\x01\x80\x00\xf9\x01\x57\xfa\x01\x80\x60\xfa\x01\x6d\xfa\x01\x80\x70\xfa\x01\x7c\xfa\x01\x80\x80\xfa\x01\x8a\xfa\x01\x80\x8e\xfa\x01\xc6\xfa\x01\x80\xc8\xfa\x01\xc8\xfa\x01\x80\xcd\xfa\x01\xdc\xfa\x01\x80\xdf\xfa\x01\xea\xfa\x01\x80\xef\xfa\x01\xf8\xfa\x01\x80\x00\xfb\x01\x92\xfb\x01\x80\x94\xfb\x01\xef\xfb\x01\x80\xf0\xfb\x01\xf9\xfb\x01\x90\xfa\xfb\x01\xfa\xfb\x01\x80\x00\x00\x02\xdf\xa6\x02\x81\x00\xa7\x02\x1d\xb8\x02\x81\x20\xb8\x02\xad\xce\x02\x81\xb0\xce\x02\xe0\xeb\x02\x81\xf0\xeb\x02\x5d\xee\x02\x81\x00\xf8\x02\x1d\xfa\x02\x81\x00\x00\x03\x4a\x13\x03\x81\x50\x13\x03\x79\x34\x03\x81\x20\x00\x0e\x7f\x00\x0e\x40\x00\x01\x0e\xef\x01\x0e\x40";
+    let mut lo: i64 = 0;
+    let mut hi: i64 = 2997 - 1;
+    let mut ans: i64 = -1;
+    while lo <= hi {
+        let mid: i64 = (lo + hi) / 2;
+        if __sla_char_key(t, mid * 7) <= cp {
+            ans = mid;
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        };
+    };
+    if ans < 0 {
+        return 0;
+    };
+    let off: i64 = ans * 7;
+    if cp > __sla_char_key(t, off + 3) {
+        return 0;
+    };
+    return __sla_char_byte(t, off + 6);
+}
+fn __sla_char_prop(cp: u32, bit: u32) -> bool {
+    return (__sla_char_prop_mask(cp) / bit) % 2 == 1;
+}
+fn __sla_char_is_alphanumeric(cp: u32) -> bool {
+    let mask: u32 = __sla_char_prop_mask(cp);
+    return (mask / 1) % 2 == 1 || (mask / 16) % 2 == 1;
+}
+fn __sla_char_is_digit(cp: u32, radix: u32) -> bool {
+    if radix < 2 || radix > 36 {
+        panic!("the radix is out of range");
+        return false;
+    };
+    let mut d: u32 = 36;
+    if cp >= 48 && cp <= 57 {
+        d = cp - 48;
+    };
+    if cp >= 97 && cp <= 122 {
+        d = cp - 87;
+    };
+    if cp >= 65 && cp <= 90 {
+        d = cp - 55;
+    };
+    return d < radix;
+}
+fn __sla_char_case_search(t: &str, count: i64, stride: i64, cp: u32) -> i64 {
+    let mut lo: i64 = 0;
+    let mut hi: i64 = count - 1;
+    while lo <= hi {
+        let mid: i64 = (lo + hi) / 2;
+        let k: u32 = __sla_char_key(t, mid * stride);
+        if k == cp {
+            return mid;
+        };
+        if k < cp {
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        };
+    };
+    return -1;
+}
+fn __sla_char_case(cp: u32, upper: bool) -> Vec<char> {
+    let mut out: Vec<char> = Vec::new();
+    let single: &str = if upper { "\x61\x00\x00\x41\x00\x00\x62\x00\x00\x42\x00\x00\x63\x00\x00\x43\x00\x00\x64\x00\x00\x44\x00\x00\x65\x00\x00\x45\x00\x00\x66\x00\x00\x46\x00\x00\x67\x00\x00\x47\x00\x00\x68\x00\x00\x48\x00\x00\x69\x00\x00\x49\x00\x00\x6a\x00\x00\x4a\x00\x00\x6b\x00\x00\x4b\x00\x00\x6c\x00\x00\x4c\x00\x00\x6d\x00\x00\x4d\x00\x00\x6e\x00\x00\x4e\x00\x00\x6f\x00\x00\x4f\x00\x00\x70\x00\x00\x50\x00\x00\x71\x00\x00\x51\x00\x00\x72\x00\x00\x52\x00\x00\x73\x00\x00\x53\x00\x00\x74\x00\x00\x54\x00\x00\x75\x00\x00\x55\x00\x00\x76\x00\x00\x56\x00\x00\x77\x00\x00\x57\x00\x00\x78\x00\x00\x58\x00\x00\x79\x00\x00\x59\x00\x00\x7a\x00\x00\x5a\x00\x00\xb5\x00\x00\x9c\x03\x00\xe0\x00\x00\xc0\x00\x00\xe1\x00\x00\xc1\x00\x00\xe2\x00\x00\xc2\x00\x00\xe3\x00\x00\xc3\x00\x00\xe4\x00\x00\xc4\x00\x00\xe5\x00\x00\xc5\x00\x00\xe6\x00\x00\xc6\x00\x00\xe7\x00\x00\xc7\x00\x00\xe8\x00\x00\xc8\x00\x00\xe9\x00\x00\xc9\x00\x00\xea\x00\x00\xca\x00\x00\xeb\x00\x00\xcb\x00\x00\xec\x00\x00\xcc\x00\x00\xed\x00\x00\xcd\x00\x00\xee\x00\x00\xce\x00\x00\xef\x00\x00\xcf\x00\x00\xf0\x00\x00\xd0\x00\x00\xf1\x00\x00\xd1\x00\x00\xf2\x00\x00\xd2\x00\x00\xf3\x00\x00\xd3\x00\x00\xf4\x00\x00\xd4\x00\x00\xf5\x00\x00\xd5\x00\x00\xf6\x00\x00\xd6\x00\x00\xf8\x00\x00\xd8\x00\x00\xf9\x00\x00\xd9\x00\x00\xfa\x00\x00\xda\x00\x00\xfb\x00\x00\xdb\x00\x00\xfc\x00\x00\xdc\x00\x00\xfd\x00\x00\xdd\x00\x00\xfe\x00\x00\xde\x00\x00\xff\x00\x00\x78\x01\x00\x01\x01\x00\x00\x01\x00\x03\x01\x00\x02\x01\x00\x05\x01\x00\x04\x01\x00\x07\x01\x00\x06\x01\x00\x09\x01\x00\x08\x01\x00\x0b\x01\x00\x0a\x01\x00\x0d\x01\x00\x0c\x01\x00\x0f\x01\x00\x0e\x01\x00\x11\x01\x00\x10\x01\x00\x13\x01\x00\x12\x01\x00\x15\x01\x00\x14\x01\x00\x17\x01\x00\x16\x01\x00\x19\x01\x00\x18\x01\x00\x1b\x01\x00\x1a\x01\x00\x1d\x01\x00\x1c\x01\x00\x1f\x01\x00\x1e\x01\x00\x21\x01\x00\x20\x01\x00\x23\x01\x00\x22\x01\x00\x25\x01\x00\x24\x01\x00\x27\x01\x00\x26\x01\x00\x29\x01\x00\x28\x01\x00\x2b\x01\x00\x2a\x01\x00\x2d\x01\x00\x2c\x01\x00\x2f\x01\x00\x2e\x01\x00\x31\x01\x00\x49\x00\x00\x33\x01\x00\x32\x01\x00\x35\x01\x00\x34\x01\x00\x37\x01\x00\x36\x01\x00\x3a\x01\x00\x39\x01\x00\x3c\x01\x00\x3b\x01\x00\x3e\x01\x00\x3d\x01\x00\x40\x01\x00\x3f\x01\x00\x42\x01\x00\x41\x01\x00\x44\x01\x00\x43\x01\x00\x46\x01\x00\x45\x01\x00\x48\x01\x00\x47\x01\x00\x4b\x01\x00\x4a\x01\x00\x4d\x01\x00\x4c\x01\x00\x4f\x01\x00\x4e\x01\x00\x51\x01\x00\x50\x01\x00\x53\x01\x00\x52\x01\x00\x55\x01\x00\x54\x01\x00\x57\x01\x00\x56\x01\x00\x59\x01\x00\x58\x01\x00\x5b\x01\x00\x5a\x01\x00\x5d\x01\x00\x5c\x01\x00\x5f\x01\x00\x5e\x01\x00\x61\x01\x00\x60\x01\x00\x63\x01\x00\x62\x01\x00\x65\x01\x00\x64\x01\x00\x67\x01\x00\x66\x01\x00\x69\x01\x00\x68\x01\x00\x6b\x01\x00\x6a\x01\x00\x6d\x01\x00\x6c\x01\x00\x6f\x01\x00\x6e\x01\x00\x71\x01\x00\x70\x01\x00\x73\x01\x00\x72\x01\x00\x75\x01\x00\x74\x01\x00\x77\x01\x00\x76\x01\x00\x7a\x01\x00\x79\x01\x00\x7c\x01\x00\x7b\x01\x00\x7e\x01\x00\x7d\x01\x00\x7f\x01\x00\x53\x00\x00\x80\x01\x00\x43\x02\x00\x83\x01\x00\x82\x01\x00\x85\x01\x00\x84\x01\x00\x88\x01\x00\x87\x01\x00\x8c\x01\x00\x8b\x01\x00\x92\x01\x00\x91\x01\x00\x95\x01\x00\xf6\x01\x00\x99\x01\x00\x98\x01\x00\x9a\x01\x00\x3d\x02\x00\x9b\x01\x00\xdc\xa7\x00\x9e\x01\x00\x20\x02\x00\xa1\x01\x00\xa0\x01\x00\xa3\x01\x00\xa2\x01\x00\xa5\x01\x00\xa4\x01\x00\xa8\x01\x00\xa7\x01\x00\xad\x01\x00\xac\x01\x00\xb0\x01\x00\xaf\x01\x00\xb4\x01\x00\xb3\x01\x00\xb6\x01\x00\xb5\x01\x00\xb9\x01\x00\xb8\x01\x00\xbd\x01\x00\xbc\x01\x00\xbf\x01\x00\xf7\x01\x00\xc5\x01\x00\xc4\x01\x00\xc6\x01\x00\xc4\x01\x00\xc8\x01\x00\xc7\x01\x00\xc9\x01\x00\xc7\x01\x00\xcb\x01\x00\xca\x01\x00\xcc\x01\x00\xca\x01\x00\xce\x01\x00\xcd\x01\x00\xd0\x01\x00\xcf\x01\x00\xd2\x01\x00\xd1\x01\x00\xd4\x01\x00\xd3\x01\x00\xd6\x01\x00\xd5\x01\x00\xd8\x01\x00\xd7\x01\x00\xda\x01\x00\xd9\x01\x00\xdc\x01\x00\xdb\x01\x00\xdd\x01\x00\x8e\x01\x00\xdf\x01\x00\xde\x01\x00\xe1\x01\x00\xe0\x01\x00\xe3\x01\x00\xe2\x01\x00\xe5\x01\x00\xe4\x01\x00\xe7\x01\x00\xe6\x01\x00\xe9\x01\x00\xe8\x01\x00\xeb\x01\x00\xea\x01\x00\xed\x01\x00\xec\x01\x00\xef\x01\x00\xee\x01\x00\xf2\x01\x00\xf1\x01\x00\xf3\x01\x00\xf1\x01\x00\xf5\x01\x00\xf4\x01\x00\xf9\x01\x00\xf8\x01\x00\xfb\x01\x00\xfa\x01\x00\xfd\x01\x00\xfc\x01\x00\xff\x01\x00\xfe\x01\x00\x01\x02\x00\x00\x02\x00\x03\x02\x00\x02\x02\x00\x05\x02\x00\x04\x02\x00\x07\x02\x00\x06\x02\x00\x09\x02\x00\x08\x02\x00\x0b\x02\x00\x0a\x02\x00\x0d\x02\x00\x0c\x02\x00\x0f\x02\x00\x0e\x02\x00\x11\x02\x00\x10\x02\x00\x13\x02\x00\x12\x02\x00\x15\x02\x00\x14\x02\x00\x17\x02\x00\x16\x02\x00\x19\x02\x00\x18\x02\x00\x1b\x02\x00\x1a\x02\x00\x1d\x02\x00\x1c\x02\x00\x1f\x02\x00\x1e\x02\x00\x23\x02\x00\x22\x02\x00\x25\x02\x00\x24\x02\x00\x27\x02\x00\x26\x02\x00\x29\x02\x00\x28\x02\x00\x2b\x02\x00\x2a\x02\x00\x2d\x02\x00\x2c\x02\x00\x2f\x02\x00\x2e\x02\x00\x31\x02\x00\x30\x02\x00\x33\x02\x00\x32\x02\x00\x3c\x02\x00\x3b\x02\x00\x3f\x02\x00\x7e\x2c\x00\x40\x02\x00\x7f\x2c\x00\x42\x02\x00\x41\x02\x00\x47\x02\x00\x46\x02\x00\x49\x02\x00\x48\x02\x00\x4b\x02\x00\x4a\x02\x00\x4d\x02\x00\x4c\x02\x00\x4f\x02\x00\x4e\x02\x00\x50\x02\x00\x6f\x2c\x00\x51\x02\x00\x6d\x2c\x00\x52\x02\x00\x70\x2c\x00\x53\x02\x00\x81\x01\x00\x54\x02\x00\x86\x01\x00\x56\x02\x00\x89\x01\x00\x57\x02\x00\x8a\x01\x00\x59\x02\x00\x8f\x01\x00\x5b\x02\x00\x90\x01\x00\x5c\x02\x00\xab\xa7\x00\x60\x02\x00\x93\x01\x00\x61\x02\x00\xac\xa7\x00\x63\x02\x00\x94\x01\x00\x64\x02\x00\xcb\xa7\x00\x65\x02\x00\x8d\xa7\x00\x66\x02\x00\xaa\xa7\x00\x68\x02\x00\x97\x01\x00\x69\x02\x00\x96\x01\x00\x6a\x02\x00\xae\xa7\x00\x6b\x02\x00\x62\x2c\x00\x6c\x02\x00\xad\xa7\x00\x6f\x02\x00\x9c\x01\x00\x71\x02\x00\x6e\x2c\x00\x72\x02\x00\x9d\x01\x00\x75\x02\x00\x9f\x01\x00\x7d\x02\x00\x64\x2c\x00\x80\x02\x00\xa6\x01\x00\x82\x02\x00\xc5\xa7\x00\x83\x02\x00\xa9\x01\x00\x87\x02\x00\xb1\xa7\x00\x88\x02\x00\xae\x01\x00\x89\x02\x00\x44\x02\x00\x8a\x02\x00\xb1\x01\x00\x8b\x02\x00\xb2\x01\x00\x8c\x02\x00\x45\x02\x00\x92\x02\x00\xb7\x01\x00\x9d\x02\x00\xb2\xa7\x00\x9e\x02\x00\xb0\xa7\x00\x45\x03\x00\x99\x03\x00\x71\x03\x00\x70\x03\x00\x73\x03\x00\x72\x03\x00\x77\x03\x00\x76\x03\x00\x7b\x03\x00\xfd\x03\x00\x7c\x03\x00\xfe\x03\x00\x7d\x03\x00\xff\x03\x00\xac\x03\x00\x86\x03\x00\xad\x03\x00\x88\x03\x00\xae\x03\x00\x89\x03\x00\xaf\x03\x00\x8a\x03\x00\xb1\x03\x00\x91\x03\x00\xb2\x03\x00\x92\x03\x00\xb3\x03\x00\x93\x03\x00\xb4\x03\x00\x94\x03\x00\xb5\x03\x00\x95\x03\x00\xb6\x03\x00\x96\x03\x00\xb7\x03\x00\x97\x03\x00\xb8\x03\x00\x98\x03\x00\xb9\x03\x00\x99\x03\x00\xba\x03\x00\x9a\x03\x00\xbb\x03\x00\x9b\x03\x00\xbc\x03\x00\x9c\x03\x00\xbd\x03\x00\x9d\x03\x00\xbe\x03\x00\x9e\x03\x00\xbf\x03\x00\x9f\x03\x00\xc0\x03\x00\xa0\x03\x00\xc1\x03\x00\xa1\x03\x00\xc2\x03\x00\xa3\x03\x00\xc3\x03\x00\xa3\x03\x00\xc4\x03\x00\xa4\x03\x00\xc5\x03\x00\xa5\x03\x00\xc6\x03\x00\xa6\x03\x00\xc7\x03\x00\xa7\x03\x00\xc8\x03\x00\xa8\x03\x00\xc9\x03\x00\xa9\x03\x00\xca\x03\x00\xaa\x03\x00\xcb\x03\x00\xab\x03\x00\xcc\x03\x00\x8c\x03\x00\xcd\x03\x00\x8e\x03\x00\xce\x03\x00\x8f\x03\x00\xd0\x03\x00\x92\x03\x00\xd1\x03\x00\x98\x03\x00\xd5\x03\x00\xa6\x03\x00\xd6\x03\x00\xa0\x03\x00\xd7\x03\x00\xcf\x03\x00\xd9\x03\x00\xd8\x03\x00\xdb\x03\x00\xda\x03\x00\xdd\x03\x00\xdc\x03\x00\xdf\x03\x00\xde\x03\x00\xe1\x03\x00\xe0\x03\x00\xe3\x03\x00\xe2\x03\x00\xe5\x03\x00\xe4\x03\x00\xe7\x03\x00\xe6\x03\x00\xe9\x03\x00\xe8\x03\x00\xeb\x03\x00\xea\x03\x00\xed\x03\x00\xec\x03\x00\xef\x03\x00\xee\x03\x00\xf0\x03\x00\x9a\x03\x00\xf1\x03\x00\xa1\x03\x00\xf2\x03\x00\xf9\x03\x00\xf3\x03\x00\x7f\x03\x00\xf5\x03\x00\x95\x03\x00\xf8\x03\x00\xf7\x03\x00\xfb\x03\x00\xfa\x03\x00\x30\x04\x00\x10\x04\x00\x31\x04\x00\x11\x04\x00\x32\x04\x00\x12\x04\x00\x33\x04\x00\x13\x04\x00\x34\x04\x00\x14\x04\x00\x35\x04\x00\x15\x04\x00\x36\x04\x00\x16\x04\x00\x37\x04\x00\x17\x04\x00\x38\x04\x00\x18\x04\x00\x39\x04\x00\x19\x04\x00\x3a\x04\x00\x1a\x04\x00\x3b\x04\x00\x1b\x04\x00\x3c\x04\x00\x1c\x04\x00\x3d\x04\x00\x1d\x04\x00\x3e\x04\x00\x1e\x04\x00\x3f\x04\x00\x1f\x04\x00\x40\x04\x00\x20\x04\x00\x41\x04\x00\x21\x04\x00\x42\x04\x00\x22\x04\x00\x43\x04\x00\x23\x04\x00\x44\x04\x00\x24\x04\x00\x45\x04\x00\x25\x04\x00\x46\x04\x00\x26\x04\x00\x47\x04\x00\x27\x04\x00\x48\x04\x00\x28\x04\x00\x49\x04\x00\x29\x04\x00\x4a\x04\x00\x2a\x04\x00\x4b\x04\x00\x2b\x04\x00\x4c\x04\x00\x2c\x04\x00\x4d\x04\x00\x2d\x04\x00\x4e\x04\x00\x2e\x04\x00\x4f\x04\x00\x2f\x04\x00\x50\x04\x00\x00\x04\x00\x51\x04\x00\x01\x04\x00\x52\x04\x00\x02\x04\x00\x53\x04\x00\x03\x04\x00\x54\x04\x00\x04\x04\x00\x55\x04\x00\x05\x04\x00\x56\x04\x00\x06\x04\x00\x57\x04\x00\x07\x04\x00\x58\x04\x00\x08\x04\x00\x59\x04\x00\x09\x04\x00\x5a\x04\x00\x0a\x04\x00\x5b\x04\x00\x0b\x04\x00\x5c\x04\x00\x0c\x04\x00\x5d\x04\x00\x0d\x04\x00\x5e\x04\x00\x0e\x04\x00\x5f\x04\x00\x0f\x04\x00\x61\x04\x00\x60\x04\x00\x63\x04\x00\x62\x04\x00\x65\x04\x00\x64\x04\x00\x67\x04\x00\x66\x04\x00\x69\x04\x00\x68\x04\x00\x6b\x04\x00\x6a\x04\x00\x6d\x04\x00\x6c\x04\x00\x6f\x04\x00\x6e\x04\x00\x71\x04\x00\x70\x04\x00\x73\x04\x00\x72\x04\x00\x75\x04\x00\x74\x04\x00\x77\x04\x00\x76\x04\x00\x79\x04\x00\x78\x04\x00\x7b\x04\x00\x7a\x04\x00\x7d\x04\x00\x7c\x04\x00\x7f\x04\x00\x7e\x04\x00\x81\x04\x00\x80\x04\x00\x8b\x04\x00\x8a\x04\x00\x8d\x04\x00\x8c\x04\x00\x8f\x04\x00\x8e\x04\x00\x91\x04\x00\x90\x04\x00\x93\x04\x00\x92\x04\x00\x95\x04\x00\x94\x04\x00\x97\x04\x00\x96\x04\x00\x99\x04\x00\x98\x04\x00\x9b\x04\x00\x9a\x04\x00\x9d\x04\x00\x9c\x04\x00\x9f\x04\x00\x9e\x04\x00\xa1\x04\x00\xa0\x04\x00\xa3\x04\x00\xa2\x04\x00\xa5\x04\x00\xa4\x04\x00\xa7\x04\x00\xa6\x04\x00\xa9\x04\x00\xa8\x04\x00\xab\x04\x00\xaa\x04\x00\xad\x04\x00\xac\x04\x00\xaf\x04\x00\xae\x04\x00\xb1\x04\x00\xb0\x04\x00\xb3\x04\x00\xb2\x04\x00\xb5\x04\x00\xb4\x04\x00\xb7\x04\x00\xb6\x04\x00\xb9\x04\x00\xb8\x04\x00\xbb\x04\x00\xba\x04\x00\xbd\x04\x00\xbc\x04\x00\xbf\x04\x00\xbe\x04\x00\xc2\x04\x00\xc1\x04\x00\xc4\x04\x00\xc3\x04\x00\xc6\x04\x00\xc5\x04\x00\xc8\x04\x00\xc7\x04\x00\xca\x04\x00\xc9\x04\x00\xcc\x04\x00\xcb\x04\x00\xce\x04\x00\xcd\x04\x00\xcf\x04\x00\xc0\x04\x00\xd1\x04\x00\xd0\x04\x00\xd3\x04\x00\xd2\x04\x00\xd5\x04\x00\xd4\x04\x00\xd7\x04\x00\xd6\x04\x00\xd9\x04\x00\xd8\x04\x00\xdb\x04\x00\xda\x04\x00\xdd\x04\x00\xdc\x04\x00\xdf\x04\x00\xde\x04\x00\xe1\x04\x00\xe0\x04\x00\xe3\x04\x00\xe2\x04\x00\xe5\x04\x00\xe4\x04\x00\xe7\x04\x00\xe6\x04\x00\xe9\x04\x00\xe8\x04\x00\xeb\x04\x00\xea\x04\x00\xed\x04\x00\xec\x04\x00\xef\x04\x00\xee\x04\x00\xf1\x04\x00\xf0\x04\x00\xf3\x04\x00\xf2\x04\x00\xf5\x04\x00\xf4\x04\x00\xf7\x04\x00\xf6\x04\x00\xf9\x04\x00\xf8\x04\x00\xfb\x04\x00\xfa\x04\x00\xfd\x04\x00\xfc\x04\x00\xff\x04\x00\xfe\x04\x00\x01\x05\x00\x00\x05\x00\x03\x05\x00\x02\x05\x00\x05\x05\x00\x04\x05\x00\x07\x05\x00\x06\x05\x00\x09\x05\x00\x08\x05\x00\x0b\x05\x00\x0a\x05\x00\x0d\x05\x00\x0c\x05\x00\x0f\x05\x00\x0e\x05\x00\x11\x05\x00\x10\x05\x00\x13\x05\x00\x12\x05\x00\x15\x05\x00\x14\x05\x00\x17\x05\x00\x16\x05\x00\x19\x05\x00\x18\x05\x00\x1b\x05\x00\x1a\x05\x00\x1d\x05\x00\x1c\x05\x00\x1f\x05\x00\x1e\x05\x00\x21\x05\x00\x20\x05\x00\x23\x05\x00\x22\x05\x00\x25\x05\x00\x24\x05\x00\x27\x05\x00\x26\x05\x00\x29\x05\x00\x28\x05\x00\x2b\x05\x00\x2a\x05\x00\x2d\x05\x00\x2c\x05\x00\x2f\x05\x00\x2e\x05\x00\x61\x05\x00\x31\x05\x00\x62\x05\x00\x32\x05\x00\x63\x05\x00\x33\x05\x00\x64\x05\x00\x34\x05\x00\x65\x05\x00\x35\x05\x00\x66\x05\x00\x36\x05\x00\x67\x05\x00\x37\x05\x00\x68\x05\x00\x38\x05\x00\x69\x05\x00\x39\x05\x00\x6a\x05\x00\x3a\x05\x00\x6b\x05\x00\x3b\x05\x00\x6c\x05\x00\x3c\x05\x00\x6d\x05\x00\x3d\x05\x00\x6e\x05\x00\x3e\x05\x00\x6f\x05\x00\x3f\x05\x00\x70\x05\x00\x40\x05\x00\x71\x05\x00\x41\x05\x00\x72\x05\x00\x42\x05\x00\x73\x05\x00\x43\x05\x00\x74\x05\x00\x44\x05\x00\x75\x05\x00\x45\x05\x00\x76\x05\x00\x46\x05\x00\x77\x05\x00\x47\x05\x00\x78\x05\x00\x48\x05\x00\x79\x05\x00\x49\x05\x00\x7a\x05\x00\x4a\x05\x00\x7b\x05\x00\x4b\x05\x00\x7c\x05\x00\x4c\x05\x00\x7d\x05\x00\x4d\x05\x00\x7e\x05\x00\x4e\x05\x00\x7f\x05\x00\x4f\x05\x00\x80\x05\x00\x50\x05\x00\x81\x05\x00\x51\x05\x00\x82\x05\x00\x52\x05\x00\x83\x05\x00\x53\x05\x00\x84\x05\x00\x54\x05\x00\x85\x05\x00\x55\x05\x00\x86\x05\x00\x56\x05\x00\xd0\x10\x00\x90\x1c\x00\xd1\x10\x00\x91\x1c\x00\xd2\x10\x00\x92\x1c\x00\xd3\x10\x00\x93\x1c\x00\xd4\x10\x00\x94\x1c\x00\xd5\x10\x00\x95\x1c\x00\xd6\x10\x00\x96\x1c\x00\xd7\x10\x00\x97\x1c\x00\xd8\x10\x00\x98\x1c\x00\xd9\x10\x00\x99\x1c\x00\xda\x10\x00\x9a\x1c\x00\xdb\x10\x00\x9b\x1c\x00\xdc\x10\x00\x9c\x1c\x00\xdd\x10\x00\x9d\x1c\x00\xde\x10\x00\x9e\x1c\x00\xdf\x10\x00\x9f\x1c\x00\xe0\x10\x00\xa0\x1c\x00\xe1\x10\x00\xa1\x1c\x00\xe2\x10\x00\xa2\x1c\x00\xe3\x10\x00\xa3\x1c\x00\xe4\x10\x00\xa4\x1c\x00\xe5\x10\x00\xa5\x1c\x00\xe6\x10\x00\xa6\x1c\x00\xe7\x10\x00\xa7\x1c\x00\xe8\x10\x00\xa8\x1c\x00\xe9\x10\x00\xa9\x1c\x00\xea\x10\x00\xaa\x1c\x00\xeb\x10\x00\xab\x1c\x00\xec\x10\x00\xac\x1c\x00\xed\x10\x00\xad\x1c\x00\xee\x10\x00\xae\x1c\x00\xef\x10\x00\xaf\x1c\x00\xf0\x10\x00\xb0\x1c\x00\xf1\x10\x00\xb1\x1c\x00\xf2\x10\x00\xb2\x1c\x00\xf3\x10\x00\xb3\x1c\x00\xf4\x10\x00\xb4\x1c\x00\xf5\x10\x00\xb5\x1c\x00\xf6\x10\x00\xb6\x1c\x00\xf7\x10\x00\xb7\x1c\x00\xf8\x10\x00\xb8\x1c\x00\xf9\x10\x00\xb9\x1c\x00\xfa\x10\x00\xba\x1c\x00\xfd\x10\x00\xbd\x1c\x00\xfe\x10\x00\xbe\x1c\x00\xff\x10\x00\xbf\x1c\x00\xf8\x13\x00\xf0\x13\x00\xf9\x13\x00\xf1\x13\x00\xfa\x13\x00\xf2\x13\x00\xfb\x13\x00\xf3\x13\x00\xfc\x13\x00\xf4\x13\x00\xfd\x13\x00\xf5\x13\x00\x80\x1c\x00\x12\x04\x00\x81\x1c\x00\x14\x04\x00\x82\x1c\x00\x1e\x04\x00\x83\x1c\x00\x21\x04\x00\x84\x1c\x00\x22\x04\x00\x85\x1c\x00\x22\x04\x00\x86\x1c\x00\x2a\x04\x00\x87\x1c\x00\x62\x04\x00\x88\x1c\x00\x4a\xa6\x00\x8a\x1c\x00\x89\x1c\x00\x79\x1d\x00\x7d\xa7\x00\x7d\x1d\x00\x63\x2c\x00\x8e\x1d\x00\xc6\xa7\x00\x01\x1e\x00\x00\x1e\x00\x03\x1e\x00\x02\x1e\x00\x05\x1e\x00\x04\x1e\x00\x07\x1e\x00\x06\x1e\x00\x09\x1e\x00\x08\x1e\x00\x0b\x1e\x00\x0a\x1e\x00\x0d\x1e\x00\x0c\x1e\x00\x0f\x1e\x00\x0e\x1e\x00\x11\x1e\x00\x10\x1e\x00\x13\x1e\x00\x12\x1e\x00\x15\x1e\x00\x14\x1e\x00\x17\x1e\x00\x16\x1e\x00\x19\x1e\x00\x18\x1e\x00\x1b\x1e\x00\x1a\x1e\x00\x1d\x1e\x00\x1c\x1e\x00\x1f\x1e\x00\x1e\x1e\x00\x21\x1e\x00\x20\x1e\x00\x23\x1e\x00\x22\x1e\x00\x25\x1e\x00\x24\x1e\x00\x27\x1e\x00\x26\x1e\x00\x29\x1e\x00\x28\x1e\x00\x2b\x1e\x00\x2a\x1e\x00\x2d\x1e\x00\x2c\x1e\x00\x2f\x1e\x00\x2e\x1e\x00\x31\x1e\x00\x30\x1e\x00\x33\x1e\x00\x32\x1e\x00\x35\x1e\x00\x34\x1e\x00\x37\x1e\x00\x36\x1e\x00\x39\x1e\x00\x38\x1e\x00\x3b\x1e\x00\x3a\x1e\x00\x3d\x1e\x00\x3c\x1e\x00\x3f\x1e\x00\x3e\x1e\x00\x41\x1e\x00\x40\x1e\x00\x43\x1e\x00\x42\x1e\x00\x45\x1e\x00\x44\x1e\x00\x47\x1e\x00\x46\x1e\x00\x49\x1e\x00\x48\x1e\x00\x4b\x1e\x00\x4a\x1e\x00\x4d\x1e\x00\x4c\x1e\x00\x4f\x1e\x00\x4e\x1e\x00\x51\x1e\x00\x50\x1e\x00\x53\x1e\x00\x52\x1e\x00\x55\x1e\x00\x54\x1e\x00\x57\x1e\x00\x56\x1e\x00\x59\x1e\x00\x58\x1e\x00\x5b\x1e\x00\x5a\x1e\x00\x5d\x1e\x00\x5c\x1e\x00\x5f\x1e\x00\x5e\x1e\x00\x61\x1e\x00\x60\x1e\x00\x63\x1e\x00\x62\x1e\x00\x65\x1e\x00\x64\x1e\x00\x67\x1e\x00\x66\x1e\x00\x69\x1e\x00\x68\x1e\x00\x6b\x1e\x00\x6a\x1e\x00\x6d\x1e\x00\x6c\x1e\x00\x6f\x1e\x00\x6e\x1e\x00\x71\x1e\x00\x70\x1e\x00\x73\x1e\x00\x72\x1e\x00\x75\x1e\x00\x74\x1e\x00\x77\x1e\x00\x76\x1e\x00\x79\x1e\x00\x78\x1e\x00\x7b\x1e\x00\x7a\x1e\x00\x7d\x1e\x00\x7c\x1e\x00\x7f\x1e\x00\x7e\x1e\x00\x81\x1e\x00\x80\x1e\x00\x83\x1e\x00\x82\x1e\x00\x85\x1e\x00\x84\x1e\x00\x87\x1e\x00\x86\x1e\x00\x89\x1e\x00\x88\x1e\x00\x8b\x1e\x00\x8a\x1e\x00\x8d\x1e\x00\x8c\x1e\x00\x8f\x1e\x00\x8e\x1e\x00\x91\x1e\x00\x90\x1e\x00\x93\x1e\x00\x92\x1e\x00\x95\x1e\x00\x94\x1e\x00\x9b\x1e\x00\x60\x1e\x00\xa1\x1e\x00\xa0\x1e\x00\xa3\x1e\x00\xa2\x1e\x00\xa5\x1e\x00\xa4\x1e\x00\xa7\x1e\x00\xa6\x1e\x00\xa9\x1e\x00\xa8\x1e\x00\xab\x1e\x00\xaa\x1e\x00\xad\x1e\x00\xac\x1e\x00\xaf\x1e\x00\xae\x1e\x00\xb1\x1e\x00\xb0\x1e\x00\xb3\x1e\x00\xb2\x1e\x00\xb5\x1e\x00\xb4\x1e\x00\xb7\x1e\x00\xb6\x1e\x00\xb9\x1e\x00\xb8\x1e\x00\xbb\x1e\x00\xba\x1e\x00\xbd\x1e\x00\xbc\x1e\x00\xbf\x1e\x00\xbe\x1e\x00\xc1\x1e\x00\xc0\x1e\x00\xc3\x1e\x00\xc2\x1e\x00\xc5\x1e\x00\xc4\x1e\x00\xc7\x1e\x00\xc6\x1e\x00\xc9\x1e\x00\xc8\x1e\x00\xcb\x1e\x00\xca\x1e\x00\xcd\x1e\x00\xcc\x1e\x00\xcf\x1e\x00\xce\x1e\x00\xd1\x1e\x00\xd0\x1e\x00\xd3\x1e\x00\xd2\x1e\x00\xd5\x1e\x00\xd4\x1e\x00\xd7\x1e\x00\xd6\x1e\x00\xd9\x1e\x00\xd8\x1e\x00\xdb\x1e\x00\xda\x1e\x00\xdd\x1e\x00\xdc\x1e\x00\xdf\x1e\x00\xde\x1e\x00\xe1\x1e\x00\xe0\x1e\x00\xe3\x1e\x00\xe2\x1e\x00\xe5\x1e\x00\xe4\x1e\x00\xe7\x1e\x00\xe6\x1e\x00\xe9\x1e\x00\xe8\x1e\x00\xeb\x1e\x00\xea\x1e\x00\xed\x1e\x00\xec\x1e\x00\xef\x1e\x00\xee\x1e\x00\xf1\x1e\x00\xf0\x1e\x00\xf3\x1e\x00\xf2\x1e\x00\xf5\x1e\x00\xf4\x1e\x00\xf7\x1e\x00\xf6\x1e\x00\xf9\x1e\x00\xf8\x1e\x00\xfb\x1e\x00\xfa\x1e\x00\xfd\x1e\x00\xfc\x1e\x00\xff\x1e\x00\xfe\x1e\x00\x00\x1f\x00\x08\x1f\x00\x01\x1f\x00\x09\x1f\x00\x02\x1f\x00\x0a\x1f\x00\x03\x1f\x00\x0b\x1f\x00\x04\x1f\x00\x0c\x1f\x00\x05\x1f\x00\x0d\x1f\x00\x06\x1f\x00\x0e\x1f\x00\x07\x1f\x00\x0f\x1f\x00\x10\x1f\x00\x18\x1f\x00\x11\x1f\x00\x19\x1f\x00\x12\x1f\x00\x1a\x1f\x00\x13\x1f\x00\x1b\x1f\x00\x14\x1f\x00\x1c\x1f\x00\x15\x1f\x00\x1d\x1f\x00\x20\x1f\x00\x28\x1f\x00\x21\x1f\x00\x29\x1f\x00\x22\x1f\x00\x2a\x1f\x00\x23\x1f\x00\x2b\x1f\x00\x24\x1f\x00\x2c\x1f\x00\x25\x1f\x00\x2d\x1f\x00\x26\x1f\x00\x2e\x1f\x00\x27\x1f\x00\x2f\x1f\x00\x30\x1f\x00\x38\x1f\x00\x31\x1f\x00\x39\x1f\x00\x32\x1f\x00\x3a\x1f\x00\x33\x1f\x00\x3b\x1f\x00\x34\x1f\x00\x3c\x1f\x00\x35\x1f\x00\x3d\x1f\x00\x36\x1f\x00\x3e\x1f\x00\x37\x1f\x00\x3f\x1f\x00\x40\x1f\x00\x48\x1f\x00\x41\x1f\x00\x49\x1f\x00\x42\x1f\x00\x4a\x1f\x00\x43\x1f\x00\x4b\x1f\x00\x44\x1f\x00\x4c\x1f\x00\x45\x1f\x00\x4d\x1f\x00\x51\x1f\x00\x59\x1f\x00\x53\x1f\x00\x5b\x1f\x00\x55\x1f\x00\x5d\x1f\x00\x57\x1f\x00\x5f\x1f\x00\x60\x1f\x00\x68\x1f\x00\x61\x1f\x00\x69\x1f\x00\x62\x1f\x00\x6a\x1f\x00\x63\x1f\x00\x6b\x1f\x00\x64\x1f\x00\x6c\x1f\x00\x65\x1f\x00\x6d\x1f\x00\x66\x1f\x00\x6e\x1f\x00\x67\x1f\x00\x6f\x1f\x00\x70\x1f\x00\xba\x1f\x00\x71\x1f\x00\xbb\x1f\x00\x72\x1f\x00\xc8\x1f\x00\x73\x1f\x00\xc9\x1f\x00\x74\x1f\x00\xca\x1f\x00\x75\x1f\x00\xcb\x1f\x00\x76\x1f\x00\xda\x1f\x00\x77\x1f\x00\xdb\x1f\x00\x78\x1f\x00\xf8\x1f\x00\x79\x1f\x00\xf9\x1f\x00\x7a\x1f\x00\xea\x1f\x00\x7b\x1f\x00\xeb\x1f\x00\x7c\x1f\x00\xfa\x1f\x00\x7d\x1f\x00\xfb\x1f\x00\xb0\x1f\x00\xb8\x1f\x00\xb1\x1f\x00\xb9\x1f\x00\xbe\x1f\x00\x99\x03\x00\xd0\x1f\x00\xd8\x1f\x00\xd1\x1f\x00\xd9\x1f\x00\xe0\x1f\x00\xe8\x1f\x00\xe1\x1f\x00\xe9\x1f\x00\xe5\x1f\x00\xec\x1f\x00\x4e\x21\x00\x32\x21\x00\x70\x21\x00\x60\x21\x00\x71\x21\x00\x61\x21\x00\x72\x21\x00\x62\x21\x00\x73\x21\x00\x63\x21\x00\x74\x21\x00\x64\x21\x00\x75\x21\x00\x65\x21\x00\x76\x21\x00\x66\x21\x00\x77\x21\x00\x67\x21\x00\x78\x21\x00\x68\x21\x00\x79\x21\x00\x69\x21\x00\x7a\x21\x00\x6a\x21\x00\x7b\x21\x00\x6b\x21\x00\x7c\x21\x00\x6c\x21\x00\x7d\x21\x00\x6d\x21\x00\x7e\x21\x00\x6e\x21\x00\x7f\x21\x00\x6f\x21\x00\x84\x21\x00\x83\x21\x00\xd0\x24\x00\xb6\x24\x00\xd1\x24\x00\xb7\x24\x00\xd2\x24\x00\xb8\x24\x00\xd3\x24\x00\xb9\x24\x00\xd4\x24\x00\xba\x24\x00\xd5\x24\x00\xbb\x24\x00\xd6\x24\x00\xbc\x24\x00\xd7\x24\x00\xbd\x24\x00\xd8\x24\x00\xbe\x24\x00\xd9\x24\x00\xbf\x24\x00\xda\x24\x00\xc0\x24\x00\xdb\x24\x00\xc1\x24\x00\xdc\x24\x00\xc2\x24\x00\xdd\x24\x00\xc3\x24\x00\xde\x24\x00\xc4\x24\x00\xdf\x24\x00\xc5\x24\x00\xe0\x24\x00\xc6\x24\x00\xe1\x24\x00\xc7\x24\x00\xe2\x24\x00\xc8\x24\x00\xe3\x24\x00\xc9\x24\x00\xe4\x24\x00\xca\x24\x00\xe5\x24\x00\xcb\x24\x00\xe6\x24\x00\xcc\x24\x00\xe7\x24\x00\xcd\x24\x00\xe8\x24\x00\xce\x24\x00\xe9\x24\x00\xcf\x24\x00\x30\x2c\x00\x00\x2c\x00\x31\x2c\x00\x01\x2c\x00\x32\x2c\x00\x02\x2c\x00\x33\x2c\x00\x03\x2c\x00\x34\x2c\x00\x04\x2c\x00\x35\x2c\x00\x05\x2c\x00\x36\x2c\x00\x06\x2c\x00\x37\x2c\x00\x07\x2c\x00\x38\x2c\x00\x08\x2c\x00\x39\x2c\x00\x09\x2c\x00\x3a\x2c\x00\x0a\x2c\x00\x3b\x2c\x00\x0b\x2c\x00\x3c\x2c\x00\x0c\x2c\x00\x3d\x2c\x00\x0d\x2c\x00\x3e\x2c\x00\x0e\x2c\x00\x3f\x2c\x00\x0f\x2c\x00\x40\x2c\x00\x10\x2c\x00\x41\x2c\x00\x11\x2c\x00\x42\x2c\x00\x12\x2c\x00\x43\x2c\x00\x13\x2c\x00\x44\x2c\x00\x14\x2c\x00\x45\x2c\x00\x15\x2c\x00\x46\x2c\x00\x16\x2c\x00\x47\x2c\x00\x17\x2c\x00\x48\x2c\x00\x18\x2c\x00\x49\x2c\x00\x19\x2c\x00\x4a\x2c\x00\x1a\x2c\x00\x4b\x2c\x00\x1b\x2c\x00\x4c\x2c\x00\x1c\x2c\x00\x4d\x2c\x00\x1d\x2c\x00\x4e\x2c\x00\x1e\x2c\x00\x4f\x2c\x00\x1f\x2c\x00\x50\x2c\x00\x20\x2c\x00\x51\x2c\x00\x21\x2c\x00\x52\x2c\x00\x22\x2c\x00\x53\x2c\x00\x23\x2c\x00\x54\x2c\x00\x24\x2c\x00\x55\x2c\x00\x25\x2c\x00\x56\x2c\x00\x26\x2c\x00\x57\x2c\x00\x27\x2c\x00\x58\x2c\x00\x28\x2c\x00\x59\x2c\x00\x29\x2c\x00\x5a\x2c\x00\x2a\x2c\x00\x5b\x2c\x00\x2b\x2c\x00\x5c\x2c\x00\x2c\x2c\x00\x5d\x2c\x00\x2d\x2c\x00\x5e\x2c\x00\x2e\x2c\x00\x5f\x2c\x00\x2f\x2c\x00\x61\x2c\x00\x60\x2c\x00\x65\x2c\x00\x3a\x02\x00\x66\x2c\x00\x3e\x02\x00\x68\x2c\x00\x67\x2c\x00\x6a\x2c\x00\x69\x2c\x00\x6c\x2c\x00\x6b\x2c\x00\x73\x2c\x00\x72\x2c\x00\x76\x2c\x00\x75\x2c\x00\x81\x2c\x00\x80\x2c\x00\x83\x2c\x00\x82\x2c\x00\x85\x2c\x00\x84\x2c\x00\x87\x2c\x00\x86\x2c\x00\x89\x2c\x00\x88\x2c\x00\x8b\x2c\x00\x8a\x2c\x00\x8d\x2c\x00\x8c\x2c\x00\x8f\x2c\x00\x8e\x2c\x00\x91\x2c\x00\x90\x2c\x00\x93\x2c\x00\x92\x2c\x00\x95\x2c\x00\x94\x2c\x00\x97\x2c\x00\x96\x2c\x00\x99\x2c\x00\x98\x2c\x00\x9b\x2c\x00\x9a\x2c\x00\x9d\x2c\x00\x9c\x2c\x00\x9f\x2c\x00\x9e\x2c\x00\xa1\x2c\x00\xa0\x2c\x00\xa3\x2c\x00\xa2\x2c\x00\xa5\x2c\x00\xa4\x2c\x00\xa7\x2c\x00\xa6\x2c\x00\xa9\x2c\x00\xa8\x2c\x00\xab\x2c\x00\xaa\x2c\x00\xad\x2c\x00\xac\x2c\x00\xaf\x2c\x00\xae\x2c\x00\xb1\x2c\x00\xb0\x2c\x00\xb3\x2c\x00\xb2\x2c\x00\xb5\x2c\x00\xb4\x2c\x00\xb7\x2c\x00\xb6\x2c\x00\xb9\x2c\x00\xb8\x2c\x00\xbb\x2c\x00\xba\x2c\x00\xbd\x2c\x00\xbc\x2c\x00\xbf\x2c\x00\xbe\x2c\x00\xc1\x2c\x00\xc0\x2c\x00\xc3\x2c\x00\xc2\x2c\x00\xc5\x2c\x00\xc4\x2c\x00\xc7\x2c\x00\xc6\x2c\x00\xc9\x2c\x00\xc8\x2c\x00\xcb\x2c\x00\xca\x2c\x00\xcd\x2c\x00\xcc\x2c\x00\xcf\x2c\x00\xce\x2c\x00\xd1\x2c\x00\xd0\x2c\x00\xd3\x2c\x00\xd2\x2c\x00\xd5\x2c\x00\xd4\x2c\x00\xd7\x2c\x00\xd6\x2c\x00\xd9\x2c\x00\xd8\x2c\x00\xdb\x2c\x00\xda\x2c\x00\xdd\x2c\x00\xdc\x2c\x00\xdf\x2c\x00\xde\x2c\x00\xe1\x2c\x00\xe0\x2c\x00\xe3\x2c\x00\xe2\x2c\x00\xec\x2c\x00\xeb\x2c\x00\xee\x2c\x00\xed\x2c\x00\xf3\x2c\x00\xf2\x2c\x00\x00\x2d\x00\xa0\x10\x00\x01\x2d\x00\xa1\x10\x00\x02\x2d\x00\xa2\x10\x00\x03\x2d\x00\xa3\x10\x00\x04\x2d\x00\xa4\x10\x00\x05\x2d\x00\xa5\x10\x00\x06\x2d\x00\xa6\x10\x00\x07\x2d\x00\xa7\x10\x00\x08\x2d\x00\xa8\x10\x00\x09\x2d\x00\xa9\x10\x00\x0a\x2d\x00\xaa\x10\x00\x0b\x2d\x00\xab\x10\x00\x0c\x2d\x00\xac\x10\x00\x0d\x2d\x00\xad\x10\x00\x0e\x2d\x00\xae\x10\x00\x0f\x2d\x00\xaf\x10\x00\x10\x2d\x00\xb0\x10\x00\x11\x2d\x00\xb1\x10\x00\x12\x2d\x00\xb2\x10\x00\x13\x2d\x00\xb3\x10\x00\x14\x2d\x00\xb4\x10\x00\x15\x2d\x00\xb5\x10\x00\x16\x2d\x00\xb6\x10\x00\x17\x2d\x00\xb7\x10\x00\x18\x2d\x00\xb8\x10\x00\x19\x2d\x00\xb9\x10\x00\x1a\x2d\x00\xba\x10\x00\x1b\x2d\x00\xbb\x10\x00\x1c\x2d\x00\xbc\x10\x00\x1d\x2d\x00\xbd\x10\x00\x1e\x2d\x00\xbe\x10\x00\x1f\x2d\x00\xbf\x10\x00\x20\x2d\x00\xc0\x10\x00\x21\x2d\x00\xc1\x10\x00\x22\x2d\x00\xc2\x10\x00\x23\x2d\x00\xc3\x10\x00\x24\x2d\x00\xc4\x10\x00\x25\x2d\x00\xc5\x10\x00\x27\x2d\x00\xc7\x10\x00\x2d\x2d\x00\xcd\x10\x00\x41\xa6\x00\x40\xa6\x00\x43\xa6\x00\x42\xa6\x00\x45\xa6\x00\x44\xa6\x00\x47\xa6\x00\x46\xa6\x00\x49\xa6\x00\x48\xa6\x00\x4b\xa6\x00\x4a\xa6\x00\x4d\xa6\x00\x4c\xa6\x00\x4f\xa6\x00\x4e\xa6\x00\x51\xa6\x00\x50\xa6\x00\x53\xa6\x00\x52\xa6\x00\x55\xa6\x00\x54\xa6\x00\x57\xa6\x00\x56\xa6\x00\x59\xa6\x00\x58\xa6\x00\x5b\xa6\x00\x5a\xa6\x00\x5d\xa6\x00\x5c\xa6\x00\x5f\xa6\x00\x5e\xa6\x00\x61\xa6\x00\x60\xa6\x00\x63\xa6\x00\x62\xa6\x00\x65\xa6\x00\x64\xa6\x00\x67\xa6\x00\x66\xa6\x00\x69\xa6\x00\x68\xa6\x00\x6b\xa6\x00\x6a\xa6\x00\x6d\xa6\x00\x6c\xa6\x00\x81\xa6\x00\x80\xa6\x00\x83\xa6\x00\x82\xa6\x00\x85\xa6\x00\x84\xa6\x00\x87\xa6\x00\x86\xa6\x00\x89\xa6\x00\x88\xa6\x00\x8b\xa6\x00\x8a\xa6\x00\x8d\xa6\x00\x8c\xa6\x00\x8f\xa6\x00\x8e\xa6\x00\x91\xa6\x00\x90\xa6\x00\x93\xa6\x00\x92\xa6\x00\x95\xa6\x00\x94\xa6\x00\x97\xa6\x00\x96\xa6\x00\x99\xa6\x00\x98\xa6\x00\x9b\xa6\x00\x9a\xa6\x00\x23\xa7\x00\x22\xa7\x00\x25\xa7\x00\x24\xa7\x00\x27\xa7\x00\x26\xa7\x00\x29\xa7\x00\x28\xa7\x00\x2b\xa7\x00\x2a\xa7\x00\x2d\xa7\x00\x2c\xa7\x00\x2f\xa7\x00\x2e\xa7\x00\x33\xa7\x00\x32\xa7\x00\x35\xa7\x00\x34\xa7\x00\x37\xa7\x00\x36\xa7\x00\x39\xa7\x00\x38\xa7\x00\x3b\xa7\x00\x3a\xa7\x00\x3d\xa7\x00\x3c\xa7\x00\x3f\xa7\x00\x3e\xa7\x00\x41\xa7\x00\x40\xa7\x00\x43\xa7\x00\x42\xa7\x00\x45\xa7\x00\x44\xa7\x00\x47\xa7\x00\x46\xa7\x00\x49\xa7\x00\x48\xa7\x00\x4b\xa7\x00\x4a\xa7\x00\x4d\xa7\x00\x4c\xa7\x00\x4f\xa7\x00\x4e\xa7\x00\x51\xa7\x00\x50\xa7\x00\x53\xa7\x00\x52\xa7\x00\x55\xa7\x00\x54\xa7\x00\x57\xa7\x00\x56\xa7\x00\x59\xa7\x00\x58\xa7\x00\x5b\xa7\x00\x5a\xa7\x00\x5d\xa7\x00\x5c\xa7\x00\x5f\xa7\x00\x5e\xa7\x00\x61\xa7\x00\x60\xa7\x00\x63\xa7\x00\x62\xa7\x00\x65\xa7\x00\x64\xa7\x00\x67\xa7\x00\x66\xa7\x00\x69\xa7\x00\x68\xa7\x00\x6b\xa7\x00\x6a\xa7\x00\x6d\xa7\x00\x6c\xa7\x00\x6f\xa7\x00\x6e\xa7\x00\x7a\xa7\x00\x79\xa7\x00\x7c\xa7\x00\x7b\xa7\x00\x7f\xa7\x00\x7e\xa7\x00\x81\xa7\x00\x80\xa7\x00\x83\xa7\x00\x82\xa7\x00\x85\xa7\x00\x84\xa7\x00\x87\xa7\x00\x86\xa7\x00\x8c\xa7\x00\x8b\xa7\x00\x91\xa7\x00\x90\xa7\x00\x93\xa7\x00\x92\xa7\x00\x94\xa7\x00\xc4\xa7\x00\x97\xa7\x00\x96\xa7\x00\x99\xa7\x00\x98\xa7\x00\x9b\xa7\x00\x9a\xa7\x00\x9d\xa7\x00\x9c\xa7\x00\x9f\xa7\x00\x9e\xa7\x00\xa1\xa7\x00\xa0\xa7\x00\xa3\xa7\x00\xa2\xa7\x00\xa5\xa7\x00\xa4\xa7\x00\xa7\xa7\x00\xa6\xa7\x00\xa9\xa7\x00\xa8\xa7\x00\xb5\xa7\x00\xb4\xa7\x00\xb7\xa7\x00\xb6\xa7\x00\xb9\xa7\x00\xb8\xa7\x00\xbb\xa7\x00\xba\xa7\x00\xbd\xa7\x00\xbc\xa7\x00\xbf\xa7\x00\xbe\xa7\x00\xc1\xa7\x00\xc0\xa7\x00\xc3\xa7\x00\xc2\xa7\x00\xc8\xa7\x00\xc7\xa7\x00\xca\xa7\x00\xc9\xa7\x00\xcd\xa7\x00\xcc\xa7\x00\xcf\xa7\x00\xce\xa7\x00\xd1\xa7\x00\xd0\xa7\x00\xd3\xa7\x00\xd2\xa7\x00\xd5\xa7\x00\xd4\xa7\x00\xd7\xa7\x00\xd6\xa7\x00\xd9\xa7\x00\xd8\xa7\x00\xdb\xa7\x00\xda\xa7\x00\xf6\xa7\x00\xf5\xa7\x00\x53\xab\x00\xb3\xa7\x00\x70\xab\x00\xa0\x13\x00\x71\xab\x00\xa1\x13\x00\x72\xab\x00\xa2\x13\x00\x73\xab\x00\xa3\x13\x00\x74\xab\x00\xa4\x13\x00\x75\xab\x00\xa5\x13\x00\x76\xab\x00\xa6\x13\x00\x77\xab\x00\xa7\x13\x00\x78\xab\x00\xa8\x13\x00\x79\xab\x00\xa9\x13\x00\x7a\xab\x00\xaa\x13\x00\x7b\xab\x00\xab\x13\x00\x7c\xab\x00\xac\x13\x00\x7d\xab\x00\xad\x13\x00\x7e\xab\x00\xae\x13\x00\x7f\xab\x00\xaf\x13\x00\x80\xab\x00\xb0\x13\x00\x81\xab\x00\xb1\x13\x00\x82\xab\x00\xb2\x13\x00\x83\xab\x00\xb3\x13\x00\x84\xab\x00\xb4\x13\x00\x85\xab\x00\xb5\x13\x00\x86\xab\x00\xb6\x13\x00\x87\xab\x00\xb7\x13\x00\x88\xab\x00\xb8\x13\x00\x89\xab\x00\xb9\x13\x00\x8a\xab\x00\xba\x13\x00\x8b\xab\x00\xbb\x13\x00\x8c\xab\x00\xbc\x13\x00\x8d\xab\x00\xbd\x13\x00\x8e\xab\x00\xbe\x13\x00\x8f\xab\x00\xbf\x13\x00\x90\xab\x00\xc0\x13\x00\x91\xab\x00\xc1\x13\x00\x92\xab\x00\xc2\x13\x00\x93\xab\x00\xc3\x13\x00\x94\xab\x00\xc4\x13\x00\x95\xab\x00\xc5\x13\x00\x96\xab\x00\xc6\x13\x00\x97\xab\x00\xc7\x13\x00\x98\xab\x00\xc8\x13\x00\x99\xab\x00\xc9\x13\x00\x9a\xab\x00\xca\x13\x00\x9b\xab\x00\xcb\x13\x00\x9c\xab\x00\xcc\x13\x00\x9d\xab\x00\xcd\x13\x00\x9e\xab\x00\xce\x13\x00\x9f\xab\x00\xcf\x13\x00\xa0\xab\x00\xd0\x13\x00\xa1\xab\x00\xd1\x13\x00\xa2\xab\x00\xd2\x13\x00\xa3\xab\x00\xd3\x13\x00\xa4\xab\x00\xd4\x13\x00\xa5\xab\x00\xd5\x13\x00\xa6\xab\x00\xd6\x13\x00\xa7\xab\x00\xd7\x13\x00\xa8\xab\x00\xd8\x13\x00\xa9\xab\x00\xd9\x13\x00\xaa\xab\x00\xda\x13\x00\xab\xab\x00\xdb\x13\x00\xac\xab\x00\xdc\x13\x00\xad\xab\x00\xdd\x13\x00\xae\xab\x00\xde\x13\x00\xaf\xab\x00\xdf\x13\x00\xb0\xab\x00\xe0\x13\x00\xb1\xab\x00\xe1\x13\x00\xb2\xab\x00\xe2\x13\x00\xb3\xab\x00\xe3\x13\x00\xb4\xab\x00\xe4\x13\x00\xb5\xab\x00\xe5\x13\x00\xb6\xab\x00\xe6\x13\x00\xb7\xab\x00\xe7\x13\x00\xb8\xab\x00\xe8\x13\x00\xb9\xab\x00\xe9\x13\x00\xba\xab\x00\xea\x13\x00\xbb\xab\x00\xeb\x13\x00\xbc\xab\x00\xec\x13\x00\xbd\xab\x00\xed\x13\x00\xbe\xab\x00\xee\x13\x00\xbf\xab\x00\xef\x13\x00\x41\xff\x00\x21\xff\x00\x42\xff\x00\x22\xff\x00\x43\xff\x00\x23\xff\x00\x44\xff\x00\x24\xff\x00\x45\xff\x00\x25\xff\x00\x46\xff\x00\x26\xff\x00\x47\xff\x00\x27\xff\x00\x48\xff\x00\x28\xff\x00\x49\xff\x00\x29\xff\x00\x4a\xff\x00\x2a\xff\x00\x4b\xff\x00\x2b\xff\x00\x4c\xff\x00\x2c\xff\x00\x4d\xff\x00\x2d\xff\x00\x4e\xff\x00\x2e\xff\x00\x4f\xff\x00\x2f\xff\x00\x50\xff\x00\x30\xff\x00\x51\xff\x00\x31\xff\x00\x52\xff\x00\x32\xff\x00\x53\xff\x00\x33\xff\x00\x54\xff\x00\x34\xff\x00\x55\xff\x00\x35\xff\x00\x56\xff\x00\x36\xff\x00\x57\xff\x00\x37\xff\x00\x58\xff\x00\x38\xff\x00\x59\xff\x00\x39\xff\x00\x5a\xff\x00\x3a\xff\x00\x28\x04\x01\x00\x04\x01\x29\x04\x01\x01\x04\x01\x2a\x04\x01\x02\x04\x01\x2b\x04\x01\x03\x04\x01\x2c\x04\x01\x04\x04\x01\x2d\x04\x01\x05\x04\x01\x2e\x04\x01\x06\x04\x01\x2f\x04\x01\x07\x04\x01\x30\x04\x01\x08\x04\x01\x31\x04\x01\x09\x04\x01\x32\x04\x01\x0a\x04\x01\x33\x04\x01\x0b\x04\x01\x34\x04\x01\x0c\x04\x01\x35\x04\x01\x0d\x04\x01\x36\x04\x01\x0e\x04\x01\x37\x04\x01\x0f\x04\x01\x38\x04\x01\x10\x04\x01\x39\x04\x01\x11\x04\x01\x3a\x04\x01\x12\x04\x01\x3b\x04\x01\x13\x04\x01\x3c\x04\x01\x14\x04\x01\x3d\x04\x01\x15\x04\x01\x3e\x04\x01\x16\x04\x01\x3f\x04\x01\x17\x04\x01\x40\x04\x01\x18\x04\x01\x41\x04\x01\x19\x04\x01\x42\x04\x01\x1a\x04\x01\x43\x04\x01\x1b\x04\x01\x44\x04\x01\x1c\x04\x01\x45\x04\x01\x1d\x04\x01\x46\x04\x01\x1e\x04\x01\x47\x04\x01\x1f\x04\x01\x48\x04\x01\x20\x04\x01\x49\x04\x01\x21\x04\x01\x4a\x04\x01\x22\x04\x01\x4b\x04\x01\x23\x04\x01\x4c\x04\x01\x24\x04\x01\x4d\x04\x01\x25\x04\x01\x4e\x04\x01\x26\x04\x01\x4f\x04\x01\x27\x04\x01\xd8\x04\x01\xb0\x04\x01\xd9\x04\x01\xb1\x04\x01\xda\x04\x01\xb2\x04\x01\xdb\x04\x01\xb3\x04\x01\xdc\x04\x01\xb4\x04\x01\xdd\x04\x01\xb5\x04\x01\xde\x04\x01\xb6\x04\x01\xdf\x04\x01\xb7\x04\x01\xe0\x04\x01\xb8\x04\x01\xe1\x04\x01\xb9\x04\x01\xe2\x04\x01\xba\x04\x01\xe3\x04\x01\xbb\x04\x01\xe4\x04\x01\xbc\x04\x01\xe5\x04\x01\xbd\x04\x01\xe6\x04\x01\xbe\x04\x01\xe7\x04\x01\xbf\x04\x01\xe8\x04\x01\xc0\x04\x01\xe9\x04\x01\xc1\x04\x01\xea\x04\x01\xc2\x04\x01\xeb\x04\x01\xc3\x04\x01\xec\x04\x01\xc4\x04\x01\xed\x04\x01\xc5\x04\x01\xee\x04\x01\xc6\x04\x01\xef\x04\x01\xc7\x04\x01\xf0\x04\x01\xc8\x04\x01\xf1\x04\x01\xc9\x04\x01\xf2\x04\x01\xca\x04\x01\xf3\x04\x01\xcb\x04\x01\xf4\x04\x01\xcc\x04\x01\xf5\x04\x01\xcd\x04\x01\xf6\x04\x01\xce\x04\x01\xf7\x04\x01\xcf\x04\x01\xf8\x04\x01\xd0\x04\x01\xf9\x04\x01\xd1\x04\x01\xfa\x04\x01\xd2\x04\x01\xfb\x04\x01\xd3\x04\x01\x97\x05\x01\x70\x05\x01\x98\x05\x01\x71\x05\x01\x99\x05\x01\x72\x05\x01\x9a\x05\x01\x73\x05\x01\x9b\x05\x01\x74\x05\x01\x9c\x05\x01\x75\x05\x01\x9d\x05\x01\x76\x05\x01\x9e\x05\x01\x77\x05\x01\x9f\x05\x01\x78\x05\x01\xa0\x05\x01\x79\x05\x01\xa1\x05\x01\x7a\x05\x01\xa3\x05\x01\x7c\x05\x01\xa4\x05\x01\x7d\x05\x01\xa5\x05\x01\x7e\x05\x01\xa6\x05\x01\x7f\x05\x01\xa7\x05\x01\x80\x05\x01\xa8\x05\x01\x81\x05\x01\xa9\x05\x01\x82\x05\x01\xaa\x05\x01\x83\x05\x01\xab\x05\x01\x84\x05\x01\xac\x05\x01\x85\x05\x01\xad\x05\x01\x86\x05\x01\xae\x05\x01\x87\x05\x01\xaf\x05\x01\x88\x05\x01\xb0\x05\x01\x89\x05\x01\xb1\x05\x01\x8a\x05\x01\xb3\x05\x01\x8c\x05\x01\xb4\x05\x01\x8d\x05\x01\xb5\x05\x01\x8e\x05\x01\xb6\x05\x01\x8f\x05\x01\xb7\x05\x01\x90\x05\x01\xb8\x05\x01\x91\x05\x01\xb9\x05\x01\x92\x05\x01\xbb\x05\x01\x94\x05\x01\xbc\x05\x01\x95\x05\x01\xc0\x0c\x01\x80\x0c\x01\xc1\x0c\x01\x81\x0c\x01\xc2\x0c\x01\x82\x0c\x01\xc3\x0c\x01\x83\x0c\x01\xc4\x0c\x01\x84\x0c\x01\xc5\x0c\x01\x85\x0c\x01\xc6\x0c\x01\x86\x0c\x01\xc7\x0c\x01\x87\x0c\x01\xc8\x0c\x01\x88\x0c\x01\xc9\x0c\x01\x89\x0c\x01\xca\x0c\x01\x8a\x0c\x01\xcb\x0c\x01\x8b\x0c\x01\xcc\x0c\x01\x8c\x0c\x01\xcd\x0c\x01\x8d\x0c\x01\xce\x0c\x01\x8e\x0c\x01\xcf\x0c\x01\x8f\x0c\x01\xd0\x0c\x01\x90\x0c\x01\xd1\x0c\x01\x91\x0c\x01\xd2\x0c\x01\x92\x0c\x01\xd3\x0c\x01\x93\x0c\x01\xd4\x0c\x01\x94\x0c\x01\xd5\x0c\x01\x95\x0c\x01\xd6\x0c\x01\x96\x0c\x01\xd7\x0c\x01\x97\x0c\x01\xd8\x0c\x01\x98\x0c\x01\xd9\x0c\x01\x99\x0c\x01\xda\x0c\x01\x9a\x0c\x01\xdb\x0c\x01\x9b\x0c\x01\xdc\x0c\x01\x9c\x0c\x01\xdd\x0c\x01\x9d\x0c\x01\xde\x0c\x01\x9e\x0c\x01\xdf\x0c\x01\x9f\x0c\x01\xe0\x0c\x01\xa0\x0c\x01\xe1\x0c\x01\xa1\x0c\x01\xe2\x0c\x01\xa2\x0c\x01\xe3\x0c\x01\xa3\x0c\x01\xe4\x0c\x01\xa4\x0c\x01\xe5\x0c\x01\xa5\x0c\x01\xe6\x0c\x01\xa6\x0c\x01\xe7\x0c\x01\xa7\x0c\x01\xe8\x0c\x01\xa8\x0c\x01\xe9\x0c\x01\xa9\x0c\x01\xea\x0c\x01\xaa\x0c\x01\xeb\x0c\x01\xab\x0c\x01\xec\x0c\x01\xac\x0c\x01\xed\x0c\x01\xad\x0c\x01\xee\x0c\x01\xae\x0c\x01\xef\x0c\x01\xaf\x0c\x01\xf0\x0c\x01\xb0\x0c\x01\xf1\x0c\x01\xb1\x0c\x01\xf2\x0c\x01\xb2\x0c\x01\x70\x0d\x01\x50\x0d\x01\x71\x0d\x01\x51\x0d\x01\x72\x0d\x01\x52\x0d\x01\x73\x0d\x01\x53\x0d\x01\x74\x0d\x01\x54\x0d\x01\x75\x0d\x01\x55\x0d\x01\x76\x0d\x01\x56\x0d\x01\x77\x0d\x01\x57\x0d\x01\x78\x0d\x01\x58\x0d\x01\x79\x0d\x01\x59\x0d\x01\x7a\x0d\x01\x5a\x0d\x01\x7b\x0d\x01\x5b\x0d\x01\x7c\x0d\x01\x5c\x0d\x01\x7d\x0d\x01\x5d\x0d\x01\x7e\x0d\x01\x5e\x0d\x01\x7f\x0d\x01\x5f\x0d\x01\x80\x0d\x01\x60\x0d\x01\x81\x0d\x01\x61\x0d\x01\x82\x0d\x01\x62\x0d\x01\x83\x0d\x01\x63\x0d\x01\x84\x0d\x01\x64\x0d\x01\x85\x0d\x01\x65\x0d\x01\xc0\x18\x01\xa0\x18\x01\xc1\x18\x01\xa1\x18\x01\xc2\x18\x01\xa2\x18\x01\xc3\x18\x01\xa3\x18\x01\xc4\x18\x01\xa4\x18\x01\xc5\x18\x01\xa5\x18\x01\xc6\x18\x01\xa6\x18\x01\xc7\x18\x01\xa7\x18\x01\xc8\x18\x01\xa8\x18\x01\xc9\x18\x01\xa9\x18\x01\xca\x18\x01\xaa\x18\x01\xcb\x18\x01\xab\x18\x01\xcc\x18\x01\xac\x18\x01\xcd\x18\x01\xad\x18\x01\xce\x18\x01\xae\x18\x01\xcf\x18\x01\xaf\x18\x01\xd0\x18\x01\xb0\x18\x01\xd1\x18\x01\xb1\x18\x01\xd2\x18\x01\xb2\x18\x01\xd3\x18\x01\xb3\x18\x01\xd4\x18\x01\xb4\x18\x01\xd5\x18\x01\xb5\x18\x01\xd6\x18\x01\xb6\x18\x01\xd7\x18\x01\xb7\x18\x01\xd8\x18\x01\xb8\x18\x01\xd9\x18\x01\xb9\x18\x01\xda\x18\x01\xba\x18\x01\xdb\x18\x01\xbb\x18\x01\xdc\x18\x01\xbc\x18\x01\xdd\x18\x01\xbd\x18\x01\xde\x18\x01\xbe\x18\x01\xdf\x18\x01\xbf\x18\x01\x60\x6e\x01\x40\x6e\x01\x61\x6e\x01\x41\x6e\x01\x62\x6e\x01\x42\x6e\x01\x63\x6e\x01\x43\x6e\x01\x64\x6e\x01\x44\x6e\x01\x65\x6e\x01\x45\x6e\x01\x66\x6e\x01\x46\x6e\x01\x67\x6e\x01\x47\x6e\x01\x68\x6e\x01\x48\x6e\x01\x69\x6e\x01\x49\x6e\x01\x6a\x6e\x01\x4a\x6e\x01\x6b\x6e\x01\x4b\x6e\x01\x6c\x6e\x01\x4c\x6e\x01\x6d\x6e\x01\x4d\x6e\x01\x6e\x6e\x01\x4e\x6e\x01\x6f\x6e\x01\x4f\x6e\x01\x70\x6e\x01\x50\x6e\x01\x71\x6e\x01\x51\x6e\x01\x72\x6e\x01\x52\x6e\x01\x73\x6e\x01\x53\x6e\x01\x74\x6e\x01\x54\x6e\x01\x75\x6e\x01\x55\x6e\x01\x76\x6e\x01\x56\x6e\x01\x77\x6e\x01\x57\x6e\x01\x78\x6e\x01\x58\x6e\x01\x79\x6e\x01\x59\x6e\x01\x7a\x6e\x01\x5a\x6e\x01\x7b\x6e\x01\x5b\x6e\x01\x7c\x6e\x01\x5c\x6e\x01\x7d\x6e\x01\x5d\x6e\x01\x7e\x6e\x01\x5e\x6e\x01\x7f\x6e\x01\x5f\x6e\x01\xbb\x6e\x01\xa0\x6e\x01\xbc\x6e\x01\xa1\x6e\x01\xbd\x6e\x01\xa2\x6e\x01\xbe\x6e\x01\xa3\x6e\x01\xbf\x6e\x01\xa4\x6e\x01\xc0\x6e\x01\xa5\x6e\x01\xc1\x6e\x01\xa6\x6e\x01\xc2\x6e\x01\xa7\x6e\x01\xc3\x6e\x01\xa8\x6e\x01\xc4\x6e\x01\xa9\x6e\x01\xc5\x6e\x01\xaa\x6e\x01\xc6\x6e\x01\xab\x6e\x01\xc7\x6e\x01\xac\x6e\x01\xc8\x6e\x01\xad\x6e\x01\xc9\x6e\x01\xae\x6e\x01\xca\x6e\x01\xaf\x6e\x01\xcb\x6e\x01\xb0\x6e\x01\xcc\x6e\x01\xb1\x6e\x01\xcd\x6e\x01\xb2\x6e\x01\xce\x6e\x01\xb3\x6e\x01\xcf\x6e\x01\xb4\x6e\x01\xd0\x6e\x01\xb5\x6e\x01\xd1\x6e\x01\xb6\x6e\x01\xd2\x6e\x01\xb7\x6e\x01\xd3\x6e\x01\xb8\x6e\x01\x22\xe9\x01\x00\xe9\x01\x23\xe9\x01\x01\xe9\x01\x24\xe9\x01\x02\xe9\x01\x25\xe9\x01\x03\xe9\x01\x26\xe9\x01\x04\xe9\x01\x27\xe9\x01\x05\xe9\x01\x28\xe9\x01\x06\xe9\x01\x29\xe9\x01\x07\xe9\x01\x2a\xe9\x01\x08\xe9\x01\x2b\xe9\x01\x09\xe9\x01\x2c\xe9\x01\x0a\xe9\x01\x2d\xe9\x01\x0b\xe9\x01\x2e\xe9\x01\x0c\xe9\x01\x2f\xe9\x01\x0d\xe9\x01\x30\xe9\x01\x0e\xe9\x01\x31\xe9\x01\x0f\xe9\x01\x32\xe9\x01\x10\xe9\x01\x33\xe9\x01\x11\xe9\x01\x34\xe9\x01\x12\xe9\x01\x35\xe9\x01\x13\xe9\x01\x36\xe9\x01\x14\xe9\x01\x37\xe9\x01\x15\xe9\x01\x38\xe9\x01\x16\xe9\x01\x39\xe9\x01\x17\xe9\x01\x3a\xe9\x01\x18\xe9\x01\x3b\xe9\x01\x19\xe9\x01\x3c\xe9\x01\x1a\xe9\x01\x3d\xe9\x01\x1b\xe9\x01\x3e\xe9\x01\x1c\xe9\x01\x3f\xe9\x01\x1d\xe9\x01\x40\xe9\x01\x1e\xe9\x01\x41\xe9\x01\x1f\xe9\x01\x42\xe9\x01\x20\xe9\x01\x43\xe9\x01\x21\xe9\x01" } else { "\x41\x00\x00\x61\x00\x00\x42\x00\x00\x62\x00\x00\x43\x00\x00\x63\x00\x00\x44\x00\x00\x64\x00\x00\x45\x00\x00\x65\x00\x00\x46\x00\x00\x66\x00\x00\x47\x00\x00\x67\x00\x00\x48\x00\x00\x68\x00\x00\x49\x00\x00\x69\x00\x00\x4a\x00\x00\x6a\x00\x00\x4b\x00\x00\x6b\x00\x00\x4c\x00\x00\x6c\x00\x00\x4d\x00\x00\x6d\x00\x00\x4e\x00\x00\x6e\x00\x00\x4f\x00\x00\x6f\x00\x00\x50\x00\x00\x70\x00\x00\x51\x00\x00\x71\x00\x00\x52\x00\x00\x72\x00\x00\x53\x00\x00\x73\x00\x00\x54\x00\x00\x74\x00\x00\x55\x00\x00\x75\x00\x00\x56\x00\x00\x76\x00\x00\x57\x00\x00\x77\x00\x00\x58\x00\x00\x78\x00\x00\x59\x00\x00\x79\x00\x00\x5a\x00\x00\x7a\x00\x00\xc0\x00\x00\xe0\x00\x00\xc1\x00\x00\xe1\x00\x00\xc2\x00\x00\xe2\x00\x00\xc3\x00\x00\xe3\x00\x00\xc4\x00\x00\xe4\x00\x00\xc5\x00\x00\xe5\x00\x00\xc6\x00\x00\xe6\x00\x00\xc7\x00\x00\xe7\x00\x00\xc8\x00\x00\xe8\x00\x00\xc9\x00\x00\xe9\x00\x00\xca\x00\x00\xea\x00\x00\xcb\x00\x00\xeb\x00\x00\xcc\x00\x00\xec\x00\x00\xcd\x00\x00\xed\x00\x00\xce\x00\x00\xee\x00\x00\xcf\x00\x00\xef\x00\x00\xd0\x00\x00\xf0\x00\x00\xd1\x00\x00\xf1\x00\x00\xd2\x00\x00\xf2\x00\x00\xd3\x00\x00\xf3\x00\x00\xd4\x00\x00\xf4\x00\x00\xd5\x00\x00\xf5\x00\x00\xd6\x00\x00\xf6\x00\x00\xd8\x00\x00\xf8\x00\x00\xd9\x00\x00\xf9\x00\x00\xda\x00\x00\xfa\x00\x00\xdb\x00\x00\xfb\x00\x00\xdc\x00\x00\xfc\x00\x00\xdd\x00\x00\xfd\x00\x00\xde\x00\x00\xfe\x00\x00\x00\x01\x00\x01\x01\x00\x02\x01\x00\x03\x01\x00\x04\x01\x00\x05\x01\x00\x06\x01\x00\x07\x01\x00\x08\x01\x00\x09\x01\x00\x0a\x01\x00\x0b\x01\x00\x0c\x01\x00\x0d\x01\x00\x0e\x01\x00\x0f\x01\x00\x10\x01\x00\x11\x01\x00\x12\x01\x00\x13\x01\x00\x14\x01\x00\x15\x01\x00\x16\x01\x00\x17\x01\x00\x18\x01\x00\x19\x01\x00\x1a\x01\x00\x1b\x01\x00\x1c\x01\x00\x1d\x01\x00\x1e\x01\x00\x1f\x01\x00\x20\x01\x00\x21\x01\x00\x22\x01\x00\x23\x01\x00\x24\x01\x00\x25\x01\x00\x26\x01\x00\x27\x01\x00\x28\x01\x00\x29\x01\x00\x2a\x01\x00\x2b\x01\x00\x2c\x01\x00\x2d\x01\x00\x2e\x01\x00\x2f\x01\x00\x32\x01\x00\x33\x01\x00\x34\x01\x00\x35\x01\x00\x36\x01\x00\x37\x01\x00\x39\x01\x00\x3a\x01\x00\x3b\x01\x00\x3c\x01\x00\x3d\x01\x00\x3e\x01\x00\x3f\x01\x00\x40\x01\x00\x41\x01\x00\x42\x01\x00\x43\x01\x00\x44\x01\x00\x45\x01\x00\x46\x01\x00\x47\x01\x00\x48\x01\x00\x4a\x01\x00\x4b\x01\x00\x4c\x01\x00\x4d\x01\x00\x4e\x01\x00\x4f\x01\x00\x50\x01\x00\x51\x01\x00\x52\x01\x00\x53\x01\x00\x54\x01\x00\x55\x01\x00\x56\x01\x00\x57\x01\x00\x58\x01\x00\x59\x01\x00\x5a\x01\x00\x5b\x01\x00\x5c\x01\x00\x5d\x01\x00\x5e\x01\x00\x5f\x01\x00\x60\x01\x00\x61\x01\x00\x62\x01\x00\x63\x01\x00\x64\x01\x00\x65\x01\x00\x66\x01\x00\x67\x01\x00\x68\x01\x00\x69\x01\x00\x6a\x01\x00\x6b\x01\x00\x6c\x01\x00\x6d\x01\x00\x6e\x01\x00\x6f\x01\x00\x70\x01\x00\x71\x01\x00\x72\x01\x00\x73\x01\x00\x74\x01\x00\x75\x01\x00\x76\x01\x00\x77\x01\x00\x78\x01\x00\xff\x00\x00\x79\x01\x00\x7a\x01\x00\x7b\x01\x00\x7c\x01\x00\x7d\x01\x00\x7e\x01\x00\x81\x01\x00\x53\x02\x00\x82\x01\x00\x83\x01\x00\x84\x01\x00\x85\x01\x00\x86\x01\x00\x54\x02\x00\x87\x01\x00\x88\x01\x00\x89\x01\x00\x56\x02\x00\x8a\x01\x00\x57\x02\x00\x8b\x01\x00\x8c\x01\x00\x8e\x01\x00\xdd\x01\x00\x8f\x01\x00\x59\x02\x00\x90\x01\x00\x5b\x02\x00\x91\x01\x00\x92\x01\x00\x93\x01\x00\x60\x02\x00\x94\x01\x00\x63\x02\x00\x96\x01\x00\x69\x02\x00\x97\x01\x00\x68\x02\x00\x98\x01\x00\x99\x01\x00\x9c\x01\x00\x6f\x02\x00\x9d\x01\x00\x72\x02\x00\x9f\x01\x00\x75\x02\x00\xa0\x01\x00\xa1\x01\x00\xa2\x01\x00\xa3\x01\x00\xa4\x01\x00\xa5\x01\x00\xa6\x01\x00\x80\x02\x00\xa7\x01\x00\xa8\x01\x00\xa9\x01\x00\x83\x02\x00\xac\x01\x00\xad\x01\x00\xae\x01\x00\x88\x02\x00\xaf\x01\x00\xb0\x01\x00\xb1\x01\x00\x8a\x02\x00\xb2\x01\x00\x8b\x02\x00\xb3\x01\x00\xb4\x01\x00\xb5\x01\x00\xb6\x01\x00\xb7\x01\x00\x92\x02\x00\xb8\x01\x00\xb9\x01\x00\xbc\x01\x00\xbd\x01\x00\xc4\x01\x00\xc6\x01\x00\xc5\x01\x00\xc6\x01\x00\xc7\x01\x00\xc9\x01\x00\xc8\x01\x00\xc9\x01\x00\xca\x01\x00\xcc\x01\x00\xcb\x01\x00\xcc\x01\x00\xcd\x01\x00\xce\x01\x00\xcf\x01\x00\xd0\x01\x00\xd1\x01\x00\xd2\x01\x00\xd3\x01\x00\xd4\x01\x00\xd5\x01\x00\xd6\x01\x00\xd7\x01\x00\xd8\x01\x00\xd9\x01\x00\xda\x01\x00\xdb\x01\x00\xdc\x01\x00\xde\x01\x00\xdf\x01\x00\xe0\x01\x00\xe1\x01\x00\xe2\x01\x00\xe3\x01\x00\xe4\x01\x00\xe5\x01\x00\xe6\x01\x00\xe7\x01\x00\xe8\x01\x00\xe9\x01\x00\xea\x01\x00\xeb\x01\x00\xec\x01\x00\xed\x01\x00\xee\x01\x00\xef\x01\x00\xf1\x01\x00\xf3\x01\x00\xf2\x01\x00\xf3\x01\x00\xf4\x01\x00\xf5\x01\x00\xf6\x01\x00\x95\x01\x00\xf7\x01\x00\xbf\x01\x00\xf8\x01\x00\xf9\x01\x00\xfa\x01\x00\xfb\x01\x00\xfc\x01\x00\xfd\x01\x00\xfe\x01\x00\xff\x01\x00\x00\x02\x00\x01\x02\x00\x02\x02\x00\x03\x02\x00\x04\x02\x00\x05\x02\x00\x06\x02\x00\x07\x02\x00\x08\x02\x00\x09\x02\x00\x0a\x02\x00\x0b\x02\x00\x0c\x02\x00\x0d\x02\x00\x0e\x02\x00\x0f\x02\x00\x10\x02\x00\x11\x02\x00\x12\x02\x00\x13\x02\x00\x14\x02\x00\x15\x02\x00\x16\x02\x00\x17\x02\x00\x18\x02\x00\x19\x02\x00\x1a\x02\x00\x1b\x02\x00\x1c\x02\x00\x1d\x02\x00\x1e\x02\x00\x1f\x02\x00\x20\x02\x00\x9e\x01\x00\x22\x02\x00\x23\x02\x00\x24\x02\x00\x25\x02\x00\x26\x02\x00\x27\x02\x00\x28\x02\x00\x29\x02\x00\x2a\x02\x00\x2b\x02\x00\x2c\x02\x00\x2d\x02\x00\x2e\x02\x00\x2f\x02\x00\x30\x02\x00\x31\x02\x00\x32\x02\x00\x33\x02\x00\x3a\x02\x00\x65\x2c\x00\x3b\x02\x00\x3c\x02\x00\x3d\x02\x00\x9a\x01\x00\x3e\x02\x00\x66\x2c\x00\x41\x02\x00\x42\x02\x00\x43\x02\x00\x80\x01\x00\x44\x02\x00\x89\x02\x00\x45\x02\x00\x8c\x02\x00\x46\x02\x00\x47\x02\x00\x48\x02\x00\x49\x02\x00\x4a\x02\x00\x4b\x02\x00\x4c\x02\x00\x4d\x02\x00\x4e\x02\x00\x4f\x02\x00\x70\x03\x00\x71\x03\x00\x72\x03\x00\x73\x03\x00\x76\x03\x00\x77\x03\x00\x7f\x03\x00\xf3\x03\x00\x86\x03\x00\xac\x03\x00\x88\x03\x00\xad\x03\x00\x89\x03\x00\xae\x03\x00\x8a\x03\x00\xaf\x03\x00\x8c\x03\x00\xcc\x03\x00\x8e\x03\x00\xcd\x03\x00\x8f\x03\x00\xce\x03\x00\x91\x03\x00\xb1\x03\x00\x92\x03\x00\xb2\x03\x00\x93\x03\x00\xb3\x03\x00\x94\x03\x00\xb4\x03\x00\x95\x03\x00\xb5\x03\x00\x96\x03\x00\xb6\x03\x00\x97\x03\x00\xb7\x03\x00\x98\x03\x00\xb8\x03\x00\x99\x03\x00\xb9\x03\x00\x9a\x03\x00\xba\x03\x00\x9b\x03\x00\xbb\x03\x00\x9c\x03\x00\xbc\x03\x00\x9d\x03\x00\xbd\x03\x00\x9e\x03\x00\xbe\x03\x00\x9f\x03\x00\xbf\x03\x00\xa0\x03\x00\xc0\x03\x00\xa1\x03\x00\xc1\x03\x00\xa3\x03\x00\xc3\x03\x00\xa4\x03\x00\xc4\x03\x00\xa5\x03\x00\xc5\x03\x00\xa6\x03\x00\xc6\x03\x00\xa7\x03\x00\xc7\x03\x00\xa8\x03\x00\xc8\x03\x00\xa9\x03\x00\xc9\x03\x00\xaa\x03\x00\xca\x03\x00\xab\x03\x00\xcb\x03\x00\xcf\x03\x00\xd7\x03\x00\xd8\x03\x00\xd9\x03\x00\xda\x03\x00\xdb\x03\x00\xdc\x03\x00\xdd\x03\x00\xde\x03\x00\xdf\x03\x00\xe0\x03\x00\xe1\x03\x00\xe2\x03\x00\xe3\x03\x00\xe4\x03\x00\xe5\x03\x00\xe6\x03\x00\xe7\x03\x00\xe8\x03\x00\xe9\x03\x00\xea\x03\x00\xeb\x03\x00\xec\x03\x00\xed\x03\x00\xee\x03\x00\xef\x03\x00\xf4\x03\x00\xb8\x03\x00\xf7\x03\x00\xf8\x03\x00\xf9\x03\x00\xf2\x03\x00\xfa\x03\x00\xfb\x03\x00\xfd\x03\x00\x7b\x03\x00\xfe\x03\x00\x7c\x03\x00\xff\x03\x00\x7d\x03\x00\x00\x04\x00\x50\x04\x00\x01\x04\x00\x51\x04\x00\x02\x04\x00\x52\x04\x00\x03\x04\x00\x53\x04\x00\x04\x04\x00\x54\x04\x00\x05\x04\x00\x55\x04\x00\x06\x04\x00\x56\x04\x00\x07\x04\x00\x57\x04\x00\x08\x04\x00\x58\x04\x00\x09\x04\x00\x59\x04\x00\x0a\x04\x00\x5a\x04\x00\x0b\x04\x00\x5b\x04\x00\x0c\x04\x00\x5c\x04\x00\x0d\x04\x00\x5d\x04\x00\x0e\x04\x00\x5e\x04\x00\x0f\x04\x00\x5f\x04\x00\x10\x04\x00\x30\x04\x00\x11\x04\x00\x31\x04\x00\x12\x04\x00\x32\x04\x00\x13\x04\x00\x33\x04\x00\x14\x04\x00\x34\x04\x00\x15\x04\x00\x35\x04\x00\x16\x04\x00\x36\x04\x00\x17\x04\x00\x37\x04\x00\x18\x04\x00\x38\x04\x00\x19\x04\x00\x39\x04\x00\x1a\x04\x00\x3a\x04\x00\x1b\x04\x00\x3b\x04\x00\x1c\x04\x00\x3c\x04\x00\x1d\x04\x00\x3d\x04\x00\x1e\x04\x00\x3e\x04\x00\x1f\x04\x00\x3f\x04\x00\x20\x04\x00\x40\x04\x00\x21\x04\x00\x41\x04\x00\x22\x04\x00\x42\x04\x00\x23\x04\x00\x43\x04\x00\x24\x04\x00\x44\x04\x00\x25\x04\x00\x45\x04\x00\x26\x04\x00\x46\x04\x00\x27\x04\x00\x47\x04\x00\x28\x04\x00\x48\x04\x00\x29\x04\x00\x49\x04\x00\x2a\x04\x00\x4a\x04\x00\x2b\x04\x00\x4b\x04\x00\x2c\x04\x00\x4c\x04\x00\x2d\x04\x00\x4d\x04\x00\x2e\x04\x00\x4e\x04\x00\x2f\x04\x00\x4f\x04\x00\x60\x04\x00\x61\x04\x00\x62\x04\x00\x63\x04\x00\x64\x04\x00\x65\x04\x00\x66\x04\x00\x67\x04\x00\x68\x04\x00\x69\x04\x00\x6a\x04\x00\x6b\x04\x00\x6c\x04\x00\x6d\x04\x00\x6e\x04\x00\x6f\x04\x00\x70\x04\x00\x71\x04\x00\x72\x04\x00\x73\x04\x00\x74\x04\x00\x75\x04\x00\x76\x04\x00\x77\x04\x00\x78\x04\x00\x79\x04\x00\x7a\x04\x00\x7b\x04\x00\x7c\x04\x00\x7d\x04\x00\x7e\x04\x00\x7f\x04\x00\x80\x04\x00\x81\x04\x00\x8a\x04\x00\x8b\x04\x00\x8c\x04\x00\x8d\x04\x00\x8e\x04\x00\x8f\x04\x00\x90\x04\x00\x91\x04\x00\x92\x04\x00\x93\x04\x00\x94\x04\x00\x95\x04\x00\x96\x04\x00\x97\x04\x00\x98\x04\x00\x99\x04\x00\x9a\x04\x00\x9b\x04\x00\x9c\x04\x00\x9d\x04\x00\x9e\x04\x00\x9f\x04\x00\xa0\x04\x00\xa1\x04\x00\xa2\x04\x00\xa3\x04\x00\xa4\x04\x00\xa5\x04\x00\xa6\x04\x00\xa7\x04\x00\xa8\x04\x00\xa9\x04\x00\xaa\x04\x00\xab\x04\x00\xac\x04\x00\xad\x04\x00\xae\x04\x00\xaf\x04\x00\xb0\x04\x00\xb1\x04\x00\xb2\x04\x00\xb3\x04\x00\xb4\x04\x00\xb5\x04\x00\xb6\x04\x00\xb7\x04\x00\xb8\x04\x00\xb9\x04\x00\xba\x04\x00\xbb\x04\x00\xbc\x04\x00\xbd\x04\x00\xbe\x04\x00\xbf\x04\x00\xc0\x04\x00\xcf\x04\x00\xc1\x04\x00\xc2\x04\x00\xc3\x04\x00\xc4\x04\x00\xc5\x04\x00\xc6\x04\x00\xc7\x04\x00\xc8\x04\x00\xc9\x04\x00\xca\x04\x00\xcb\x04\x00\xcc\x04\x00\xcd\x04\x00\xce\x04\x00\xd0\x04\x00\xd1\x04\x00\xd2\x04\x00\xd3\x04\x00\xd4\x04\x00\xd5\x04\x00\xd6\x04\x00\xd7\x04\x00\xd8\x04\x00\xd9\x04\x00\xda\x04\x00\xdb\x04\x00\xdc\x04\x00\xdd\x04\x00\xde\x04\x00\xdf\x04\x00\xe0\x04\x00\xe1\x04\x00\xe2\x04\x00\xe3\x04\x00\xe4\x04\x00\xe5\x04\x00\xe6\x04\x00\xe7\x04\x00\xe8\x04\x00\xe9\x04\x00\xea\x04\x00\xeb\x04\x00\xec\x04\x00\xed\x04\x00\xee\x04\x00\xef\x04\x00\xf0\x04\x00\xf1\x04\x00\xf2\x04\x00\xf3\x04\x00\xf4\x04\x00\xf5\x04\x00\xf6\x04\x00\xf7\x04\x00\xf8\x04\x00\xf9\x04\x00\xfa\x04\x00\xfb\x04\x00\xfc\x04\x00\xfd\x04\x00\xfe\x04\x00\xff\x04\x00\x00\x05\x00\x01\x05\x00\x02\x05\x00\x03\x05\x00\x04\x05\x00\x05\x05\x00\x06\x05\x00\x07\x05\x00\x08\x05\x00\x09\x05\x00\x0a\x05\x00\x0b\x05\x00\x0c\x05\x00\x0d\x05\x00\x0e\x05\x00\x0f\x05\x00\x10\x05\x00\x11\x05\x00\x12\x05\x00\x13\x05\x00\x14\x05\x00\x15\x05\x00\x16\x05\x00\x17\x05\x00\x18\x05\x00\x19\x05\x00\x1a\x05\x00\x1b\x05\x00\x1c\x05\x00\x1d\x05\x00\x1e\x05\x00\x1f\x05\x00\x20\x05\x00\x21\x05\x00\x22\x05\x00\x23\x05\x00\x24\x05\x00\x25\x05\x00\x26\x05\x00\x27\x05\x00\x28\x05\x00\x29\x05\x00\x2a\x05\x00\x2b\x05\x00\x2c\x05\x00\x2d\x05\x00\x2e\x05\x00\x2f\x05\x00\x31\x05\x00\x61\x05\x00\x32\x05\x00\x62\x05\x00\x33\x05\x00\x63\x05\x00\x34\x05\x00\x64\x05\x00\x35\x05\x00\x65\x05\x00\x36\x05\x00\x66\x05\x00\x37\x05\x00\x67\x05\x00\x38\x05\x00\x68\x05\x00\x39\x05\x00\x69\x05\x00\x3a\x05\x00\x6a\x05\x00\x3b\x05\x00\x6b\x05\x00\x3c\x05\x00\x6c\x05\x00\x3d\x05\x00\x6d\x05\x00\x3e\x05\x00\x6e\x05\x00\x3f\x05\x00\x6f\x05\x00\x40\x05\x00\x70\x05\x00\x41\x05\x00\x71\x05\x00\x42\x05\x00\x72\x05\x00\x43\x05\x00\x73\x05\x00\x44\x05\x00\x74\x05\x00\x45\x05\x00\x75\x05\x00\x46\x05\x00\x76\x05\x00\x47\x05\x00\x77\x05\x00\x48\x05\x00\x78\x05\x00\x49\x05\x00\x79\x05\x00\x4a\x05\x00\x7a\x05\x00\x4b\x05\x00\x7b\x05\x00\x4c\x05\x00\x7c\x05\x00\x4d\x05\x00\x7d\x05\x00\x4e\x05\x00\x7e\x05\x00\x4f\x05\x00\x7f\x05\x00\x50\x05\x00\x80\x05\x00\x51\x05\x00\x81\x05\x00\x52\x05\x00\x82\x05\x00\x53\x05\x00\x83\x05\x00\x54\x05\x00\x84\x05\x00\x55\x05\x00\x85\x05\x00\x56\x05\x00\x86\x05\x00\xa0\x10\x00\x00\x2d\x00\xa1\x10\x00\x01\x2d\x00\xa2\x10\x00\x02\x2d\x00\xa3\x10\x00\x03\x2d\x00\xa4\x10\x00\x04\x2d\x00\xa5\x10\x00\x05\x2d\x00\xa6\x10\x00\x06\x2d\x00\xa7\x10\x00\x07\x2d\x00\xa8\x10\x00\x08\x2d\x00\xa9\x10\x00\x09\x2d\x00\xaa\x10\x00\x0a\x2d\x00\xab\x10\x00\x0b\x2d\x00\xac\x10\x00\x0c\x2d\x00\xad\x10\x00\x0d\x2d\x00\xae\x10\x00\x0e\x2d\x00\xaf\x10\x00\x0f\x2d\x00\xb0\x10\x00\x10\x2d\x00\xb1\x10\x00\x11\x2d\x00\xb2\x10\x00\x12\x2d\x00\xb3\x10\x00\x13\x2d\x00\xb4\x10\x00\x14\x2d\x00\xb5\x10\x00\x15\x2d\x00\xb6\x10\x00\x16\x2d\x00\xb7\x10\x00\x17\x2d\x00\xb8\x10\x00\x18\x2d\x00\xb9\x10\x00\x19\x2d\x00\xba\x10\x00\x1a\x2d\x00\xbb\x10\x00\x1b\x2d\x00\xbc\x10\x00\x1c\x2d\x00\xbd\x10\x00\x1d\x2d\x00\xbe\x10\x00\x1e\x2d\x00\xbf\x10\x00\x1f\x2d\x00\xc0\x10\x00\x20\x2d\x00\xc1\x10\x00\x21\x2d\x00\xc2\x10\x00\x22\x2d\x00\xc3\x10\x00\x23\x2d\x00\xc4\x10\x00\x24\x2d\x00\xc5\x10\x00\x25\x2d\x00\xc7\x10\x00\x27\x2d\x00\xcd\x10\x00\x2d\x2d\x00\xa0\x13\x00\x70\xab\x00\xa1\x13\x00\x71\xab\x00\xa2\x13\x00\x72\xab\x00\xa3\x13\x00\x73\xab\x00\xa4\x13\x00\x74\xab\x00\xa5\x13\x00\x75\xab\x00\xa6\x13\x00\x76\xab\x00\xa7\x13\x00\x77\xab\x00\xa8\x13\x00\x78\xab\x00\xa9\x13\x00\x79\xab\x00\xaa\x13\x00\x7a\xab\x00\xab\x13\x00\x7b\xab\x00\xac\x13\x00\x7c\xab\x00\xad\x13\x00\x7d\xab\x00\xae\x13\x00\x7e\xab\x00\xaf\x13\x00\x7f\xab\x00\xb0\x13\x00\x80\xab\x00\xb1\x13\x00\x81\xab\x00\xb2\x13\x00\x82\xab\x00\xb3\x13\x00\x83\xab\x00\xb4\x13\x00\x84\xab\x00\xb5\x13\x00\x85\xab\x00\xb6\x13\x00\x86\xab\x00\xb7\x13\x00\x87\xab\x00\xb8\x13\x00\x88\xab\x00\xb9\x13\x00\x89\xab\x00\xba\x13\x00\x8a\xab\x00\xbb\x13\x00\x8b\xab\x00\xbc\x13\x00\x8c\xab\x00\xbd\x13\x00\x8d\xab\x00\xbe\x13\x00\x8e\xab\x00\xbf\x13\x00\x8f\xab\x00\xc0\x13\x00\x90\xab\x00\xc1\x13\x00\x91\xab\x00\xc2\x13\x00\x92\xab\x00\xc3\x13\x00\x93\xab\x00\xc4\x13\x00\x94\xab\x00\xc5\x13\x00\x95\xab\x00\xc6\x13\x00\x96\xab\x00\xc7\x13\x00\x97\xab\x00\xc8\x13\x00\x98\xab\x00\xc9\x13\x00\x99\xab\x00\xca\x13\x00\x9a\xab\x00\xcb\x13\x00\x9b\xab\x00\xcc\x13\x00\x9c\xab\x00\xcd\x13\x00\x9d\xab\x00\xce\x13\x00\x9e\xab\x00\xcf\x13\x00\x9f\xab\x00\xd0\x13\x00\xa0\xab\x00\xd1\x13\x00\xa1\xab\x00\xd2\x13\x00\xa2\xab\x00\xd3\x13\x00\xa3\xab\x00\xd4\x13\x00\xa4\xab\x00\xd5\x13\x00\xa5\xab\x00\xd6\x13\x00\xa6\xab\x00\xd7\x13\x00\xa7\xab\x00\xd8\x13\x00\xa8\xab\x00\xd9\x13\x00\xa9\xab\x00\xda\x13\x00\xaa\xab\x00\xdb\x13\x00\xab\xab\x00\xdc\x13\x00\xac\xab\x00\xdd\x13\x00\xad\xab\x00\xde\x13\x00\xae\xab\x00\xdf\x13\x00\xaf\xab\x00\xe0\x13\x00\xb0\xab\x00\xe1\x13\x00\xb1\xab\x00\xe2\x13\x00\xb2\xab\x00\xe3\x13\x00\xb3\xab\x00\xe4\x13\x00\xb4\xab\x00\xe5\x13\x00\xb5\xab\x00\xe6\x13\x00\xb6\xab\x00\xe7\x13\x00\xb7\xab\x00\xe8\x13\x00\xb8\xab\x00\xe9\x13\x00\xb9\xab\x00\xea\x13\x00\xba\xab\x00\xeb\x13\x00\xbb\xab\x00\xec\x13\x00\xbc\xab\x00\xed\x13\x00\xbd\xab\x00\xee\x13\x00\xbe\xab\x00\xef\x13\x00\xbf\xab\x00\xf0\x13\x00\xf8\x13\x00\xf1\x13\x00\xf9\x13\x00\xf2\x13\x00\xfa\x13\x00\xf3\x13\x00\xfb\x13\x00\xf4\x13\x00\xfc\x13\x00\xf5\x13\x00\xfd\x13\x00\x89\x1c\x00\x8a\x1c\x00\x90\x1c\x00\xd0\x10\x00\x91\x1c\x00\xd1\x10\x00\x92\x1c\x00\xd2\x10\x00\x93\x1c\x00\xd3\x10\x00\x94\x1c\x00\xd4\x10\x00\x95\x1c\x00\xd5\x10\x00\x96\x1c\x00\xd6\x10\x00\x97\x1c\x00\xd7\x10\x00\x98\x1c\x00\xd8\x10\x00\x99\x1c\x00\xd9\x10\x00\x9a\x1c\x00\xda\x10\x00\x9b\x1c\x00\xdb\x10\x00\x9c\x1c\x00\xdc\x10\x00\x9d\x1c\x00\xdd\x10\x00\x9e\x1c\x00\xde\x10\x00\x9f\x1c\x00\xdf\x10\x00\xa0\x1c\x00\xe0\x10\x00\xa1\x1c\x00\xe1\x10\x00\xa2\x1c\x00\xe2\x10\x00\xa3\x1c\x00\xe3\x10\x00\xa4\x1c\x00\xe4\x10\x00\xa5\x1c\x00\xe5\x10\x00\xa6\x1c\x00\xe6\x10\x00\xa7\x1c\x00\xe7\x10\x00\xa8\x1c\x00\xe8\x10\x00\xa9\x1c\x00\xe9\x10\x00\xaa\x1c\x00\xea\x10\x00\xab\x1c\x00\xeb\x10\x00\xac\x1c\x00\xec\x10\x00\xad\x1c\x00\xed\x10\x00\xae\x1c\x00\xee\x10\x00\xaf\x1c\x00\xef\x10\x00\xb0\x1c\x00\xf0\x10\x00\xb1\x1c\x00\xf1\x10\x00\xb2\x1c\x00\xf2\x10\x00\xb3\x1c\x00\xf3\x10\x00\xb4\x1c\x00\xf4\x10\x00\xb5\x1c\x00\xf5\x10\x00\xb6\x1c\x00\xf6\x10\x00\xb7\x1c\x00\xf7\x10\x00\xb8\x1c\x00\xf8\x10\x00\xb9\x1c\x00\xf9\x10\x00\xba\x1c\x00\xfa\x10\x00\xbd\x1c\x00\xfd\x10\x00\xbe\x1c\x00\xfe\x10\x00\xbf\x1c\x00\xff\x10\x00\x00\x1e\x00\x01\x1e\x00\x02\x1e\x00\x03\x1e\x00\x04\x1e\x00\x05\x1e\x00\x06\x1e\x00\x07\x1e\x00\x08\x1e\x00\x09\x1e\x00\x0a\x1e\x00\x0b\x1e\x00\x0c\x1e\x00\x0d\x1e\x00\x0e\x1e\x00\x0f\x1e\x00\x10\x1e\x00\x11\x1e\x00\x12\x1e\x00\x13\x1e\x00\x14\x1e\x00\x15\x1e\x00\x16\x1e\x00\x17\x1e\x00\x18\x1e\x00\x19\x1e\x00\x1a\x1e\x00\x1b\x1e\x00\x1c\x1e\x00\x1d\x1e\x00\x1e\x1e\x00\x1f\x1e\x00\x20\x1e\x00\x21\x1e\x00\x22\x1e\x00\x23\x1e\x00\x24\x1e\x00\x25\x1e\x00\x26\x1e\x00\x27\x1e\x00\x28\x1e\x00\x29\x1e\x00\x2a\x1e\x00\x2b\x1e\x00\x2c\x1e\x00\x2d\x1e\x00\x2e\x1e\x00\x2f\x1e\x00\x30\x1e\x00\x31\x1e\x00\x32\x1e\x00\x33\x1e\x00\x34\x1e\x00\x35\x1e\x00\x36\x1e\x00\x37\x1e\x00\x38\x1e\x00\x39\x1e\x00\x3a\x1e\x00\x3b\x1e\x00\x3c\x1e\x00\x3d\x1e\x00\x3e\x1e\x00\x3f\x1e\x00\x40\x1e\x00\x41\x1e\x00\x42\x1e\x00\x43\x1e\x00\x44\x1e\x00\x45\x1e\x00\x46\x1e\x00\x47\x1e\x00\x48\x1e\x00\x49\x1e\x00\x4a\x1e\x00\x4b\x1e\x00\x4c\x1e\x00\x4d\x1e\x00\x4e\x1e\x00\x4f\x1e\x00\x50\x1e\x00\x51\x1e\x00\x52\x1e\x00\x53\x1e\x00\x54\x1e\x00\x55\x1e\x00\x56\x1e\x00\x57\x1e\x00\x58\x1e\x00\x59\x1e\x00\x5a\x1e\x00\x5b\x1e\x00\x5c\x1e\x00\x5d\x1e\x00\x5e\x1e\x00\x5f\x1e\x00\x60\x1e\x00\x61\x1e\x00\x62\x1e\x00\x63\x1e\x00\x64\x1e\x00\x65\x1e\x00\x66\x1e\x00\x67\x1e\x00\x68\x1e\x00\x69\x1e\x00\x6a\x1e\x00\x6b\x1e\x00\x6c\x1e\x00\x6d\x1e\x00\x6e\x1e\x00\x6f\x1e\x00\x70\x1e\x00\x71\x1e\x00\x72\x1e\x00\x73\x1e\x00\x74\x1e\x00\x75\x1e\x00\x76\x1e\x00\x77\x1e\x00\x78\x1e\x00\x79\x1e\x00\x7a\x1e\x00\x7b\x1e\x00\x7c\x1e\x00\x7d\x1e\x00\x7e\x1e\x00\x7f\x1e\x00\x80\x1e\x00\x81\x1e\x00\x82\x1e\x00\x83\x1e\x00\x84\x1e\x00\x85\x1e\x00\x86\x1e\x00\x87\x1e\x00\x88\x1e\x00\x89\x1e\x00\x8a\x1e\x00\x8b\x1e\x00\x8c\x1e\x00\x8d\x1e\x00\x8e\x1e\x00\x8f\x1e\x00\x90\x1e\x00\x91\x1e\x00\x92\x1e\x00\x93\x1e\x00\x94\x1e\x00\x95\x1e\x00\x9e\x1e\x00\xdf\x00\x00\xa0\x1e\x00\xa1\x1e\x00\xa2\x1e\x00\xa3\x1e\x00\xa4\x1e\x00\xa5\x1e\x00\xa6\x1e\x00\xa7\x1e\x00\xa8\x1e\x00\xa9\x1e\x00\xaa\x1e\x00\xab\x1e\x00\xac\x1e\x00\xad\x1e\x00\xae\x1e\x00\xaf\x1e\x00\xb0\x1e\x00\xb1\x1e\x00\xb2\x1e\x00\xb3\x1e\x00\xb4\x1e\x00\xb5\x1e\x00\xb6\x1e\x00\xb7\x1e\x00\xb8\x1e\x00\xb9\x1e\x00\xba\x1e\x00\xbb\x1e\x00\xbc\x1e\x00\xbd\x1e\x00\xbe\x1e\x00\xbf\x1e\x00\xc0\x1e\x00\xc1\x1e\x00\xc2\x1e\x00\xc3\x1e\x00\xc4\x1e\x00\xc5\x1e\x00\xc6\x1e\x00\xc7\x1e\x00\xc8\x1e\x00\xc9\x1e\x00\xca\x1e\x00\xcb\x1e\x00\xcc\x1e\x00\xcd\x1e\x00\xce\x1e\x00\xcf\x1e\x00\xd0\x1e\x00\xd1\x1e\x00\xd2\x1e\x00\xd3\x1e\x00\xd4\x1e\x00\xd5\x1e\x00\xd6\x1e\x00\xd7\x1e\x00\xd8\x1e\x00\xd9\x1e\x00\xda\x1e\x00\xdb\x1e\x00\xdc\x1e\x00\xdd\x1e\x00\xde\x1e\x00\xdf\x1e\x00\xe0\x1e\x00\xe1\x1e\x00\xe2\x1e\x00\xe3\x1e\x00\xe4\x1e\x00\xe5\x1e\x00\xe6\x1e\x00\xe7\x1e\x00\xe8\x1e\x00\xe9\x1e\x00\xea\x1e\x00\xeb\x1e\x00\xec\x1e\x00\xed\x1e\x00\xee\x1e\x00\xef\x1e\x00\xf0\x1e\x00\xf1\x1e\x00\xf2\x1e\x00\xf3\x1e\x00\xf4\x1e\x00\xf5\x1e\x00\xf6\x1e\x00\xf7\x1e\x00\xf8\x1e\x00\xf9\x1e\x00\xfa\x1e\x00\xfb\x1e\x00\xfc\x1e\x00\xfd\x1e\x00\xfe\x1e\x00\xff\x1e\x00\x08\x1f\x00\x00\x1f\x00\x09\x1f\x00\x01\x1f\x00\x0a\x1f\x00\x02\x1f\x00\x0b\x1f\x00\x03\x1f\x00\x0c\x1f\x00\x04\x1f\x00\x0d\x1f\x00\x05\x1f\x00\x0e\x1f\x00\x06\x1f\x00\x0f\x1f\x00\x07\x1f\x00\x18\x1f\x00\x10\x1f\x00\x19\x1f\x00\x11\x1f\x00\x1a\x1f\x00\x12\x1f\x00\x1b\x1f\x00\x13\x1f\x00\x1c\x1f\x00\x14\x1f\x00\x1d\x1f\x00\x15\x1f\x00\x28\x1f\x00\x20\x1f\x00\x29\x1f\x00\x21\x1f\x00\x2a\x1f\x00\x22\x1f\x00\x2b\x1f\x00\x23\x1f\x00\x2c\x1f\x00\x24\x1f\x00\x2d\x1f\x00\x25\x1f\x00\x2e\x1f\x00\x26\x1f\x00\x2f\x1f\x00\x27\x1f\x00\x38\x1f\x00\x30\x1f\x00\x39\x1f\x00\x31\x1f\x00\x3a\x1f\x00\x32\x1f\x00\x3b\x1f\x00\x33\x1f\x00\x3c\x1f\x00\x34\x1f\x00\x3d\x1f\x00\x35\x1f\x00\x3e\x1f\x00\x36\x1f\x00\x3f\x1f\x00\x37\x1f\x00\x48\x1f\x00\x40\x1f\x00\x49\x1f\x00\x41\x1f\x00\x4a\x1f\x00\x42\x1f\x00\x4b\x1f\x00\x43\x1f\x00\x4c\x1f\x00\x44\x1f\x00\x4d\x1f\x00\x45\x1f\x00\x59\x1f\x00\x51\x1f\x00\x5b\x1f\x00\x53\x1f\x00\x5d\x1f\x00\x55\x1f\x00\x5f\x1f\x00\x57\x1f\x00\x68\x1f\x00\x60\x1f\x00\x69\x1f\x00\x61\x1f\x00\x6a\x1f\x00\x62\x1f\x00\x6b\x1f\x00\x63\x1f\x00\x6c\x1f\x00\x64\x1f\x00\x6d\x1f\x00\x65\x1f\x00\x6e\x1f\x00\x66\x1f\x00\x6f\x1f\x00\x67\x1f\x00\x88\x1f\x00\x80\x1f\x00\x89\x1f\x00\x81\x1f\x00\x8a\x1f\x00\x82\x1f\x00\x8b\x1f\x00\x83\x1f\x00\x8c\x1f\x00\x84\x1f\x00\x8d\x1f\x00\x85\x1f\x00\x8e\x1f\x00\x86\x1f\x00\x8f\x1f\x00\x87\x1f\x00\x98\x1f\x00\x90\x1f\x00\x99\x1f\x00\x91\x1f\x00\x9a\x1f\x00\x92\x1f\x00\x9b\x1f\x00\x93\x1f\x00\x9c\x1f\x00\x94\x1f\x00\x9d\x1f\x00\x95\x1f\x00\x9e\x1f\x00\x96\x1f\x00\x9f\x1f\x00\x97\x1f\x00\xa8\x1f\x00\xa0\x1f\x00\xa9\x1f\x00\xa1\x1f\x00\xaa\x1f\x00\xa2\x1f\x00\xab\x1f\x00\xa3\x1f\x00\xac\x1f\x00\xa4\x1f\x00\xad\x1f\x00\xa5\x1f\x00\xae\x1f\x00\xa6\x1f\x00\xaf\x1f\x00\xa7\x1f\x00\xb8\x1f\x00\xb0\x1f\x00\xb9\x1f\x00\xb1\x1f\x00\xba\x1f\x00\x70\x1f\x00\xbb\x1f\x00\x71\x1f\x00\xbc\x1f\x00\xb3\x1f\x00\xc8\x1f\x00\x72\x1f\x00\xc9\x1f\x00\x73\x1f\x00\xca\x1f\x00\x74\x1f\x00\xcb\x1f\x00\x75\x1f\x00\xcc\x1f\x00\xc3\x1f\x00\xd8\x1f\x00\xd0\x1f\x00\xd9\x1f\x00\xd1\x1f\x00\xda\x1f\x00\x76\x1f\x00\xdb\x1f\x00\x77\x1f\x00\xe8\x1f\x00\xe0\x1f\x00\xe9\x1f\x00\xe1\x1f\x00\xea\x1f\x00\x7a\x1f\x00\xeb\x1f\x00\x7b\x1f\x00\xec\x1f\x00\xe5\x1f\x00\xf8\x1f\x00\x78\x1f\x00\xf9\x1f\x00\x79\x1f\x00\xfa\x1f\x00\x7c\x1f\x00\xfb\x1f\x00\x7d\x1f\x00\xfc\x1f\x00\xf3\x1f\x00\x26\x21\x00\xc9\x03\x00\x2a\x21\x00\x6b\x00\x00\x2b\x21\x00\xe5\x00\x00\x32\x21\x00\x4e\x21\x00\x60\x21\x00\x70\x21\x00\x61\x21\x00\x71\x21\x00\x62\x21\x00\x72\x21\x00\x63\x21\x00\x73\x21\x00\x64\x21\x00\x74\x21\x00\x65\x21\x00\x75\x21\x00\x66\x21\x00\x76\x21\x00\x67\x21\x00\x77\x21\x00\x68\x21\x00\x78\x21\x00\x69\x21\x00\x79\x21\x00\x6a\x21\x00\x7a\x21\x00\x6b\x21\x00\x7b\x21\x00\x6c\x21\x00\x7c\x21\x00\x6d\x21\x00\x7d\x21\x00\x6e\x21\x00\x7e\x21\x00\x6f\x21\x00\x7f\x21\x00\x83\x21\x00\x84\x21\x00\xb6\x24\x00\xd0\x24\x00\xb7\x24\x00\xd1\x24\x00\xb8\x24\x00\xd2\x24\x00\xb9\x24\x00\xd3\x24\x00\xba\x24\x00\xd4\x24\x00\xbb\x24\x00\xd5\x24\x00\xbc\x24\x00\xd6\x24\x00\xbd\x24\x00\xd7\x24\x00\xbe\x24\x00\xd8\x24\x00\xbf\x24\x00\xd9\x24\x00\xc0\x24\x00\xda\x24\x00\xc1\x24\x00\xdb\x24\x00\xc2\x24\x00\xdc\x24\x00\xc3\x24\x00\xdd\x24\x00\xc4\x24\x00\xde\x24\x00\xc5\x24\x00\xdf\x24\x00\xc6\x24\x00\xe0\x24\x00\xc7\x24\x00\xe1\x24\x00\xc8\x24\x00\xe2\x24\x00\xc9\x24\x00\xe3\x24\x00\xca\x24\x00\xe4\x24\x00\xcb\x24\x00\xe5\x24\x00\xcc\x24\x00\xe6\x24\x00\xcd\x24\x00\xe7\x24\x00\xce\x24\x00\xe8\x24\x00\xcf\x24\x00\xe9\x24\x00\x00\x2c\x00\x30\x2c\x00\x01\x2c\x00\x31\x2c\x00\x02\x2c\x00\x32\x2c\x00\x03\x2c\x00\x33\x2c\x00\x04\x2c\x00\x34\x2c\x00\x05\x2c\x00\x35\x2c\x00\x06\x2c\x00\x36\x2c\x00\x07\x2c\x00\x37\x2c\x00\x08\x2c\x00\x38\x2c\x00\x09\x2c\x00\x39\x2c\x00\x0a\x2c\x00\x3a\x2c\x00\x0b\x2c\x00\x3b\x2c\x00\x0c\x2c\x00\x3c\x2c\x00\x0d\x2c\x00\x3d\x2c\x00\x0e\x2c\x00\x3e\x2c\x00\x0f\x2c\x00\x3f\x2c\x00\x10\x2c\x00\x40\x2c\x00\x11\x2c\x00\x41\x2c\x00\x12\x2c\x00\x42\x2c\x00\x13\x2c\x00\x43\x2c\x00\x14\x2c\x00\x44\x2c\x00\x15\x2c\x00\x45\x2c\x00\x16\x2c\x00\x46\x2c\x00\x17\x2c\x00\x47\x2c\x00\x18\x2c\x00\x48\x2c\x00\x19\x2c\x00\x49\x2c\x00\x1a\x2c\x00\x4a\x2c\x00\x1b\x2c\x00\x4b\x2c\x00\x1c\x2c\x00\x4c\x2c\x00\x1d\x2c\x00\x4d\x2c\x00\x1e\x2c\x00\x4e\x2c\x00\x1f\x2c\x00\x4f\x2c\x00\x20\x2c\x00\x50\x2c\x00\x21\x2c\x00\x51\x2c\x00\x22\x2c\x00\x52\x2c\x00\x23\x2c\x00\x53\x2c\x00\x24\x2c\x00\x54\x2c\x00\x25\x2c\x00\x55\x2c\x00\x26\x2c\x00\x56\x2c\x00\x27\x2c\x00\x57\x2c\x00\x28\x2c\x00\x58\x2c\x00\x29\x2c\x00\x59\x2c\x00\x2a\x2c\x00\x5a\x2c\x00\x2b\x2c\x00\x5b\x2c\x00\x2c\x2c\x00\x5c\x2c\x00\x2d\x2c\x00\x5d\x2c\x00\x2e\x2c\x00\x5e\x2c\x00\x2f\x2c\x00\x5f\x2c\x00\x60\x2c\x00\x61\x2c\x00\x62\x2c\x00\x6b\x02\x00\x63\x2c\x00\x7d\x1d\x00\x64\x2c\x00\x7d\x02\x00\x67\x2c\x00\x68\x2c\x00\x69\x2c\x00\x6a\x2c\x00\x6b\x2c\x00\x6c\x2c\x00\x6d\x2c\x00\x51\x02\x00\x6e\x2c\x00\x71\x02\x00\x6f\x2c\x00\x50\x02\x00\x70\x2c\x00\x52\x02\x00\x72\x2c\x00\x73\x2c\x00\x75\x2c\x00\x76\x2c\x00\x7e\x2c\x00\x3f\x02\x00\x7f\x2c\x00\x40\x02\x00\x80\x2c\x00\x81\x2c\x00\x82\x2c\x00\x83\x2c\x00\x84\x2c\x00\x85\x2c\x00\x86\x2c\x00\x87\x2c\x00\x88\x2c\x00\x89\x2c\x00\x8a\x2c\x00\x8b\x2c\x00\x8c\x2c\x00\x8d\x2c\x00\x8e\x2c\x00\x8f\x2c\x00\x90\x2c\x00\x91\x2c\x00\x92\x2c\x00\x93\x2c\x00\x94\x2c\x00\x95\x2c\x00\x96\x2c\x00\x97\x2c\x00\x98\x2c\x00\x99\x2c\x00\x9a\x2c\x00\x9b\x2c\x00\x9c\x2c\x00\x9d\x2c\x00\x9e\x2c\x00\x9f\x2c\x00\xa0\x2c\x00\xa1\x2c\x00\xa2\x2c\x00\xa3\x2c\x00\xa4\x2c\x00\xa5\x2c\x00\xa6\x2c\x00\xa7\x2c\x00\xa8\x2c\x00\xa9\x2c\x00\xaa\x2c\x00\xab\x2c\x00\xac\x2c\x00\xad\x2c\x00\xae\x2c\x00\xaf\x2c\x00\xb0\x2c\x00\xb1\x2c\x00\xb2\x2c\x00\xb3\x2c\x00\xb4\x2c\x00\xb5\x2c\x00\xb6\x2c\x00\xb7\x2c\x00\xb8\x2c\x00\xb9\x2c\x00\xba\x2c\x00\xbb\x2c\x00\xbc\x2c\x00\xbd\x2c\x00\xbe\x2c\x00\xbf\x2c\x00\xc0\x2c\x00\xc1\x2c\x00\xc2\x2c\x00\xc3\x2c\x00\xc4\x2c\x00\xc5\x2c\x00\xc6\x2c\x00\xc7\x2c\x00\xc8\x2c\x00\xc9\x2c\x00\xca\x2c\x00\xcb\x2c\x00\xcc\x2c\x00\xcd\x2c\x00\xce\x2c\x00\xcf\x2c\x00\xd0\x2c\x00\xd1\x2c\x00\xd2\x2c\x00\xd3\x2c\x00\xd4\x2c\x00\xd5\x2c\x00\xd6\x2c\x00\xd7\x2c\x00\xd8\x2c\x00\xd9\x2c\x00\xda\x2c\x00\xdb\x2c\x00\xdc\x2c\x00\xdd\x2c\x00\xde\x2c\x00\xdf\x2c\x00\xe0\x2c\x00\xe1\x2c\x00\xe2\x2c\x00\xe3\x2c\x00\xeb\x2c\x00\xec\x2c\x00\xed\x2c\x00\xee\x2c\x00\xf2\x2c\x00\xf3\x2c\x00\x40\xa6\x00\x41\xa6\x00\x42\xa6\x00\x43\xa6\x00\x44\xa6\x00\x45\xa6\x00\x46\xa6\x00\x47\xa6\x00\x48\xa6\x00\x49\xa6\x00\x4a\xa6\x00\x4b\xa6\x00\x4c\xa6\x00\x4d\xa6\x00\x4e\xa6\x00\x4f\xa6\x00\x50\xa6\x00\x51\xa6\x00\x52\xa6\x00\x53\xa6\x00\x54\xa6\x00\x55\xa6\x00\x56\xa6\x00\x57\xa6\x00\x58\xa6\x00\x59\xa6\x00\x5a\xa6\x00\x5b\xa6\x00\x5c\xa6\x00\x5d\xa6\x00\x5e\xa6\x00\x5f\xa6\x00\x60\xa6\x00\x61\xa6\x00\x62\xa6\x00\x63\xa6\x00\x64\xa6\x00\x65\xa6\x00\x66\xa6\x00\x67\xa6\x00\x68\xa6\x00\x69\xa6\x00\x6a\xa6\x00\x6b\xa6\x00\x6c\xa6\x00\x6d\xa6\x00\x80\xa6\x00\x81\xa6\x00\x82\xa6\x00\x83\xa6\x00\x84\xa6\x00\x85\xa6\x00\x86\xa6\x00\x87\xa6\x00\x88\xa6\x00\x89\xa6\x00\x8a\xa6\x00\x8b\xa6\x00\x8c\xa6\x00\x8d\xa6\x00\x8e\xa6\x00\x8f\xa6\x00\x90\xa6\x00\x91\xa6\x00\x92\xa6\x00\x93\xa6\x00\x94\xa6\x00\x95\xa6\x00\x96\xa6\x00\x97\xa6\x00\x98\xa6\x00\x99\xa6\x00\x9a\xa6\x00\x9b\xa6\x00\x22\xa7\x00\x23\xa7\x00\x24\xa7\x00\x25\xa7\x00\x26\xa7\x00\x27\xa7\x00\x28\xa7\x00\x29\xa7\x00\x2a\xa7\x00\x2b\xa7\x00\x2c\xa7\x00\x2d\xa7\x00\x2e\xa7\x00\x2f\xa7\x00\x32\xa7\x00\x33\xa7\x00\x34\xa7\x00\x35\xa7\x00\x36\xa7\x00\x37\xa7\x00\x38\xa7\x00\x39\xa7\x00\x3a\xa7\x00\x3b\xa7\x00\x3c\xa7\x00\x3d\xa7\x00\x3e\xa7\x00\x3f\xa7\x00\x40\xa7\x00\x41\xa7\x00\x42\xa7\x00\x43\xa7\x00\x44\xa7\x00\x45\xa7\x00\x46\xa7\x00\x47\xa7\x00\x48\xa7\x00\x49\xa7\x00\x4a\xa7\x00\x4b\xa7\x00\x4c\xa7\x00\x4d\xa7\x00\x4e\xa7\x00\x4f\xa7\x00\x50\xa7\x00\x51\xa7\x00\x52\xa7\x00\x53\xa7\x00\x54\xa7\x00\x55\xa7\x00\x56\xa7\x00\x57\xa7\x00\x58\xa7\x00\x59\xa7\x00\x5a\xa7\x00\x5b\xa7\x00\x5c\xa7\x00\x5d\xa7\x00\x5e\xa7\x00\x5f\xa7\x00\x60\xa7\x00\x61\xa7\x00\x62\xa7\x00\x63\xa7\x00\x64\xa7\x00\x65\xa7\x00\x66\xa7\x00\x67\xa7\x00\x68\xa7\x00\x69\xa7\x00\x6a\xa7\x00\x6b\xa7\x00\x6c\xa7\x00\x6d\xa7\x00\x6e\xa7\x00\x6f\xa7\x00\x79\xa7\x00\x7a\xa7\x00\x7b\xa7\x00\x7c\xa7\x00\x7d\xa7\x00\x79\x1d\x00\x7e\xa7\x00\x7f\xa7\x00\x80\xa7\x00\x81\xa7\x00\x82\xa7\x00\x83\xa7\x00\x84\xa7\x00\x85\xa7\x00\x86\xa7\x00\x87\xa7\x00\x8b\xa7\x00\x8c\xa7\x00\x8d\xa7\x00\x65\x02\x00\x90\xa7\x00\x91\xa7\x00\x92\xa7\x00\x93\xa7\x00\x96\xa7\x00\x97\xa7\x00\x98\xa7\x00\x99\xa7\x00\x9a\xa7\x00\x9b\xa7\x00\x9c\xa7\x00\x9d\xa7\x00\x9e\xa7\x00\x9f\xa7\x00\xa0\xa7\x00\xa1\xa7\x00\xa2\xa7\x00\xa3\xa7\x00\xa4\xa7\x00\xa5\xa7\x00\xa6\xa7\x00\xa7\xa7\x00\xa8\xa7\x00\xa9\xa7\x00\xaa\xa7\x00\x66\x02\x00\xab\xa7\x00\x5c\x02\x00\xac\xa7\x00\x61\x02\x00\xad\xa7\x00\x6c\x02\x00\xae\xa7\x00\x6a\x02\x00\xb0\xa7\x00\x9e\x02\x00\xb1\xa7\x00\x87\x02\x00\xb2\xa7\x00\x9d\x02\x00\xb3\xa7\x00\x53\xab\x00\xb4\xa7\x00\xb5\xa7\x00\xb6\xa7\x00\xb7\xa7\x00\xb8\xa7\x00\xb9\xa7\x00\xba\xa7\x00\xbb\xa7\x00\xbc\xa7\x00\xbd\xa7\x00\xbe\xa7\x00\xbf\xa7\x00\xc0\xa7\x00\xc1\xa7\x00\xc2\xa7\x00\xc3\xa7\x00\xc4\xa7\x00\x94\xa7\x00\xc5\xa7\x00\x82\x02\x00\xc6\xa7\x00\x8e\x1d\x00\xc7\xa7\x00\xc8\xa7\x00\xc9\xa7\x00\xca\xa7\x00\xcb\xa7\x00\x64\x02\x00\xcc\xa7\x00\xcd\xa7\x00\xce\xa7\x00\xcf\xa7\x00\xd0\xa7\x00\xd1\xa7\x00\xd2\xa7\x00\xd3\xa7\x00\xd4\xa7\x00\xd5\xa7\x00\xd6\xa7\x00\xd7\xa7\x00\xd8\xa7\x00\xd9\xa7\x00\xda\xa7\x00\xdb\xa7\x00\xdc\xa7\x00\x9b\x01\x00\xf5\xa7\x00\xf6\xa7\x00\x21\xff\x00\x41\xff\x00\x22\xff\x00\x42\xff\x00\x23\xff\x00\x43\xff\x00\x24\xff\x00\x44\xff\x00\x25\xff\x00\x45\xff\x00\x26\xff\x00\x46\xff\x00\x27\xff\x00\x47\xff\x00\x28\xff\x00\x48\xff\x00\x29\xff\x00\x49\xff\x00\x2a\xff\x00\x4a\xff\x00\x2b\xff\x00\x4b\xff\x00\x2c\xff\x00\x4c\xff\x00\x2d\xff\x00\x4d\xff\x00\x2e\xff\x00\x4e\xff\x00\x2f\xff\x00\x4f\xff\x00\x30\xff\x00\x50\xff\x00\x31\xff\x00\x51\xff\x00\x32\xff\x00\x52\xff\x00\x33\xff\x00\x53\xff\x00\x34\xff\x00\x54\xff\x00\x35\xff\x00\x55\xff\x00\x36\xff\x00\x56\xff\x00\x37\xff\x00\x57\xff\x00\x38\xff\x00\x58\xff\x00\x39\xff\x00\x59\xff\x00\x3a\xff\x00\x5a\xff\x00\x00\x04\x01\x28\x04\x01\x01\x04\x01\x29\x04\x01\x02\x04\x01\x2a\x04\x01\x03\x04\x01\x2b\x04\x01\x04\x04\x01\x2c\x04\x01\x05\x04\x01\x2d\x04\x01\x06\x04\x01\x2e\x04\x01\x07\x04\x01\x2f\x04\x01\x08\x04\x01\x30\x04\x01\x09\x04\x01\x31\x04\x01\x0a\x04\x01\x32\x04\x01\x0b\x04\x01\x33\x04\x01\x0c\x04\x01\x34\x04\x01\x0d\x04\x01\x35\x04\x01\x0e\x04\x01\x36\x04\x01\x0f\x04\x01\x37\x04\x01\x10\x04\x01\x38\x04\x01\x11\x04\x01\x39\x04\x01\x12\x04\x01\x3a\x04\x01\x13\x04\x01\x3b\x04\x01\x14\x04\x01\x3c\x04\x01\x15\x04\x01\x3d\x04\x01\x16\x04\x01\x3e\x04\x01\x17\x04\x01\x3f\x04\x01\x18\x04\x01\x40\x04\x01\x19\x04\x01\x41\x04\x01\x1a\x04\x01\x42\x04\x01\x1b\x04\x01\x43\x04\x01\x1c\x04\x01\x44\x04\x01\x1d\x04\x01\x45\x04\x01\x1e\x04\x01\x46\x04\x01\x1f\x04\x01\x47\x04\x01\x20\x04\x01\x48\x04\x01\x21\x04\x01\x49\x04\x01\x22\x04\x01\x4a\x04\x01\x23\x04\x01\x4b\x04\x01\x24\x04\x01\x4c\x04\x01\x25\x04\x01\x4d\x04\x01\x26\x04\x01\x4e\x04\x01\x27\x04\x01\x4f\x04\x01\xb0\x04\x01\xd8\x04\x01\xb1\x04\x01\xd9\x04\x01\xb2\x04\x01\xda\x04\x01\xb3\x04\x01\xdb\x04\x01\xb4\x04\x01\xdc\x04\x01\xb5\x04\x01\xdd\x04\x01\xb6\x04\x01\xde\x04\x01\xb7\x04\x01\xdf\x04\x01\xb8\x04\x01\xe0\x04\x01\xb9\x04\x01\xe1\x04\x01\xba\x04\x01\xe2\x04\x01\xbb\x04\x01\xe3\x04\x01\xbc\x04\x01\xe4\x04\x01\xbd\x04\x01\xe5\x04\x01\xbe\x04\x01\xe6\x04\x01\xbf\x04\x01\xe7\x04\x01\xc0\x04\x01\xe8\x04\x01\xc1\x04\x01\xe9\x04\x01\xc2\x04\x01\xea\x04\x01\xc3\x04\x01\xeb\x04\x01\xc4\x04\x01\xec\x04\x01\xc5\x04\x01\xed\x04\x01\xc6\x04\x01\xee\x04\x01\xc7\x04\x01\xef\x04\x01\xc8\x04\x01\xf0\x04\x01\xc9\x04\x01\xf1\x04\x01\xca\x04\x01\xf2\x04\x01\xcb\x04\x01\xf3\x04\x01\xcc\x04\x01\xf4\x04\x01\xcd\x04\x01\xf5\x04\x01\xce\x04\x01\xf6\x04\x01\xcf\x04\x01\xf7\x04\x01\xd0\x04\x01\xf8\x04\x01\xd1\x04\x01\xf9\x04\x01\xd2\x04\x01\xfa\x04\x01\xd3\x04\x01\xfb\x04\x01\x70\x05\x01\x97\x05\x01\x71\x05\x01\x98\x05\x01\x72\x05\x01\x99\x05\x01\x73\x05\x01\x9a\x05\x01\x74\x05\x01\x9b\x05\x01\x75\x05\x01\x9c\x05\x01\x76\x05\x01\x9d\x05\x01\x77\x05\x01\x9e\x05\x01\x78\x05\x01\x9f\x05\x01\x79\x05\x01\xa0\x05\x01\x7a\x05\x01\xa1\x05\x01\x7c\x05\x01\xa3\x05\x01\x7d\x05\x01\xa4\x05\x01\x7e\x05\x01\xa5\x05\x01\x7f\x05\x01\xa6\x05\x01\x80\x05\x01\xa7\x05\x01\x81\x05\x01\xa8\x05\x01\x82\x05\x01\xa9\x05\x01\x83\x05\x01\xaa\x05\x01\x84\x05\x01\xab\x05\x01\x85\x05\x01\xac\x05\x01\x86\x05\x01\xad\x05\x01\x87\x05\x01\xae\x05\x01\x88\x05\x01\xaf\x05\x01\x89\x05\x01\xb0\x05\x01\x8a\x05\x01\xb1\x05\x01\x8c\x05\x01\xb3\x05\x01\x8d\x05\x01\xb4\x05\x01\x8e\x05\x01\xb5\x05\x01\x8f\x05\x01\xb6\x05\x01\x90\x05\x01\xb7\x05\x01\x91\x05\x01\xb8\x05\x01\x92\x05\x01\xb9\x05\x01\x94\x05\x01\xbb\x05\x01\x95\x05\x01\xbc\x05\x01\x80\x0c\x01\xc0\x0c\x01\x81\x0c\x01\xc1\x0c\x01\x82\x0c\x01\xc2\x0c\x01\x83\x0c\x01\xc3\x0c\x01\x84\x0c\x01\xc4\x0c\x01\x85\x0c\x01\xc5\x0c\x01\x86\x0c\x01\xc6\x0c\x01\x87\x0c\x01\xc7\x0c\x01\x88\x0c\x01\xc8\x0c\x01\x89\x0c\x01\xc9\x0c\x01\x8a\x0c\x01\xca\x0c\x01\x8b\x0c\x01\xcb\x0c\x01\x8c\x0c\x01\xcc\x0c\x01\x8d\x0c\x01\xcd\x0c\x01\x8e\x0c\x01\xce\x0c\x01\x8f\x0c\x01\xcf\x0c\x01\x90\x0c\x01\xd0\x0c\x01\x91\x0c\x01\xd1\x0c\x01\x92\x0c\x01\xd2\x0c\x01\x93\x0c\x01\xd3\x0c\x01\x94\x0c\x01\xd4\x0c\x01\x95\x0c\x01\xd5\x0c\x01\x96\x0c\x01\xd6\x0c\x01\x97\x0c\x01\xd7\x0c\x01\x98\x0c\x01\xd8\x0c\x01\x99\x0c\x01\xd9\x0c\x01\x9a\x0c\x01\xda\x0c\x01\x9b\x0c\x01\xdb\x0c\x01\x9c\x0c\x01\xdc\x0c\x01\x9d\x0c\x01\xdd\x0c\x01\x9e\x0c\x01\xde\x0c\x01\x9f\x0c\x01\xdf\x0c\x01\xa0\x0c\x01\xe0\x0c\x01\xa1\x0c\x01\xe1\x0c\x01\xa2\x0c\x01\xe2\x0c\x01\xa3\x0c\x01\xe3\x0c\x01\xa4\x0c\x01\xe4\x0c\x01\xa5\x0c\x01\xe5\x0c\x01\xa6\x0c\x01\xe6\x0c\x01\xa7\x0c\x01\xe7\x0c\x01\xa8\x0c\x01\xe8\x0c\x01\xa9\x0c\x01\xe9\x0c\x01\xaa\x0c\x01\xea\x0c\x01\xab\x0c\x01\xeb\x0c\x01\xac\x0c\x01\xec\x0c\x01\xad\x0c\x01\xed\x0c\x01\xae\x0c\x01\xee\x0c\x01\xaf\x0c\x01\xef\x0c\x01\xb0\x0c\x01\xf0\x0c\x01\xb1\x0c\x01\xf1\x0c\x01\xb2\x0c\x01\xf2\x0c\x01\x50\x0d\x01\x70\x0d\x01\x51\x0d\x01\x71\x0d\x01\x52\x0d\x01\x72\x0d\x01\x53\x0d\x01\x73\x0d\x01\x54\x0d\x01\x74\x0d\x01\x55\x0d\x01\x75\x0d\x01\x56\x0d\x01\x76\x0d\x01\x57\x0d\x01\x77\x0d\x01\x58\x0d\x01\x78\x0d\x01\x59\x0d\x01\x79\x0d\x01\x5a\x0d\x01\x7a\x0d\x01\x5b\x0d\x01\x7b\x0d\x01\x5c\x0d\x01\x7c\x0d\x01\x5d\x0d\x01\x7d\x0d\x01\x5e\x0d\x01\x7e\x0d\x01\x5f\x0d\x01\x7f\x0d\x01\x60\x0d\x01\x80\x0d\x01\x61\x0d\x01\x81\x0d\x01\x62\x0d\x01\x82\x0d\x01\x63\x0d\x01\x83\x0d\x01\x64\x0d\x01\x84\x0d\x01\x65\x0d\x01\x85\x0d\x01\xa0\x18\x01\xc0\x18\x01\xa1\x18\x01\xc1\x18\x01\xa2\x18\x01\xc2\x18\x01\xa3\x18\x01\xc3\x18\x01\xa4\x18\x01\xc4\x18\x01\xa5\x18\x01\xc5\x18\x01\xa6\x18\x01\xc6\x18\x01\xa7\x18\x01\xc7\x18\x01\xa8\x18\x01\xc8\x18\x01\xa9\x18\x01\xc9\x18\x01\xaa\x18\x01\xca\x18\x01\xab\x18\x01\xcb\x18\x01\xac\x18\x01\xcc\x18\x01\xad\x18\x01\xcd\x18\x01\xae\x18\x01\xce\x18\x01\xaf\x18\x01\xcf\x18\x01\xb0\x18\x01\xd0\x18\x01\xb1\x18\x01\xd1\x18\x01\xb2\x18\x01\xd2\x18\x01\xb3\x18\x01\xd3\x18\x01\xb4\x18\x01\xd4\x18\x01\xb5\x18\x01\xd5\x18\x01\xb6\x18\x01\xd6\x18\x01\xb7\x18\x01\xd7\x18\x01\xb8\x18\x01\xd8\x18\x01\xb9\x18\x01\xd9\x18\x01\xba\x18\x01\xda\x18\x01\xbb\x18\x01\xdb\x18\x01\xbc\x18\x01\xdc\x18\x01\xbd\x18\x01\xdd\x18\x01\xbe\x18\x01\xde\x18\x01\xbf\x18\x01\xdf\x18\x01\x40\x6e\x01\x60\x6e\x01\x41\x6e\x01\x61\x6e\x01\x42\x6e\x01\x62\x6e\x01\x43\x6e\x01\x63\x6e\x01\x44\x6e\x01\x64\x6e\x01\x45\x6e\x01\x65\x6e\x01\x46\x6e\x01\x66\x6e\x01\x47\x6e\x01\x67\x6e\x01\x48\x6e\x01\x68\x6e\x01\x49\x6e\x01\x69\x6e\x01\x4a\x6e\x01\x6a\x6e\x01\x4b\x6e\x01\x6b\x6e\x01\x4c\x6e\x01\x6c\x6e\x01\x4d\x6e\x01\x6d\x6e\x01\x4e\x6e\x01\x6e\x6e\x01\x4f\x6e\x01\x6f\x6e\x01\x50\x6e\x01\x70\x6e\x01\x51\x6e\x01\x71\x6e\x01\x52\x6e\x01\x72\x6e\x01\x53\x6e\x01\x73\x6e\x01\x54\x6e\x01\x74\x6e\x01\x55\x6e\x01\x75\x6e\x01\x56\x6e\x01\x76\x6e\x01\x57\x6e\x01\x77\x6e\x01\x58\x6e\x01\x78\x6e\x01\x59\x6e\x01\x79\x6e\x01\x5a\x6e\x01\x7a\x6e\x01\x5b\x6e\x01\x7b\x6e\x01\x5c\x6e\x01\x7c\x6e\x01\x5d\x6e\x01\x7d\x6e\x01\x5e\x6e\x01\x7e\x6e\x01\x5f\x6e\x01\x7f\x6e\x01\xa0\x6e\x01\xbb\x6e\x01\xa1\x6e\x01\xbc\x6e\x01\xa2\x6e\x01\xbd\x6e\x01\xa3\x6e\x01\xbe\x6e\x01\xa4\x6e\x01\xbf\x6e\x01\xa5\x6e\x01\xc0\x6e\x01\xa6\x6e\x01\xc1\x6e\x01\xa7\x6e\x01\xc2\x6e\x01\xa8\x6e\x01\xc3\x6e\x01\xa9\x6e\x01\xc4\x6e\x01\xaa\x6e\x01\xc5\x6e\x01\xab\x6e\x01\xc6\x6e\x01\xac\x6e\x01\xc7\x6e\x01\xad\x6e\x01\xc8\x6e\x01\xae\x6e\x01\xc9\x6e\x01\xaf\x6e\x01\xca\x6e\x01\xb0\x6e\x01\xcb\x6e\x01\xb1\x6e\x01\xcc\x6e\x01\xb2\x6e\x01\xcd\x6e\x01\xb3\x6e\x01\xce\x6e\x01\xb4\x6e\x01\xcf\x6e\x01\xb5\x6e\x01\xd0\x6e\x01\xb6\x6e\x01\xd1\x6e\x01\xb7\x6e\x01\xd2\x6e\x01\xb8\x6e\x01\xd3\x6e\x01\x00\xe9\x01\x22\xe9\x01\x01\xe9\x01\x23\xe9\x01\x02\xe9\x01\x24\xe9\x01\x03\xe9\x01\x25\xe9\x01\x04\xe9\x01\x26\xe9\x01\x05\xe9\x01\x27\xe9\x01\x06\xe9\x01\x28\xe9\x01\x07\xe9\x01\x29\xe9\x01\x08\xe9\x01\x2a\xe9\x01\x09\xe9\x01\x2b\xe9\x01\x0a\xe9\x01\x2c\xe9\x01\x0b\xe9\x01\x2d\xe9\x01\x0c\xe9\x01\x2e\xe9\x01\x0d\xe9\x01\x2f\xe9\x01\x0e\xe9\x01\x30\xe9\x01\x0f\xe9\x01\x31\xe9\x01\x10\xe9\x01\x32\xe9\x01\x11\xe9\x01\x33\xe9\x01\x12\xe9\x01\x34\xe9\x01\x13\xe9\x01\x35\xe9\x01\x14\xe9\x01\x36\xe9\x01\x15\xe9\x01\x37\xe9\x01\x16\xe9\x01\x38\xe9\x01\x17\xe9\x01\x39\xe9\x01\x18\xe9\x01\x3a\xe9\x01\x19\xe9\x01\x3b\xe9\x01\x1a\xe9\x01\x3c\xe9\x01\x1b\xe9\x01\x3d\xe9\x01\x1c\xe9\x01\x3e\xe9\x01\x1d\xe9\x01\x3f\xe9\x01\x1e\xe9\x01\x40\xe9\x01\x1f\xe9\x01\x41\xe9\x01\x20\xe9\x01\x42\xe9\x01\x21\xe9\x01\x43\xe9\x01" };
+    let scount: i64 = if upper { 1478 } else { 1487 };
+    let si: i64 = __sla_char_case_search(single, scount, 6, cp);
+    if si >= 0 {
+        out.push(__sla_char_key(single, si * 6 + 3) as char);
+        return out;
+    };
+    let multi: &str = if upper { "\xdf\x00\x00\x02\x53\x00\x00\x53\x00\x00\x00\x00\x00\x49\x01\x00\x02\xbc\x02\x00\x4e\x00\x00\x00\x00\x00\xf0\x01\x00\x02\x4a\x00\x00\x0c\x03\x00\x00\x00\x00\x90\x03\x00\x03\x99\x03\x00\x08\x03\x00\x01\x03\x00\xb0\x03\x00\x03\xa5\x03\x00\x08\x03\x00\x01\x03\x00\x87\x05\x00\x02\x35\x05\x00\x52\x05\x00\x00\x00\x00\x96\x1e\x00\x02\x48\x00\x00\x31\x03\x00\x00\x00\x00\x97\x1e\x00\x02\x54\x00\x00\x08\x03\x00\x00\x00\x00\x98\x1e\x00\x02\x57\x00\x00\x0a\x03\x00\x00\x00\x00\x99\x1e\x00\x02\x59\x00\x00\x0a\x03\x00\x00\x00\x00\x9a\x1e\x00\x02\x41\x00\x00\xbe\x02\x00\x00\x00\x00\x50\x1f\x00\x02\xa5\x03\x00\x13\x03\x00\x00\x00\x00\x52\x1f\x00\x03\xa5\x03\x00\x13\x03\x00\x00\x03\x00\x54\x1f\x00\x03\xa5\x03\x00\x13\x03\x00\x01\x03\x00\x56\x1f\x00\x03\xa5\x03\x00\x13\x03\x00\x42\x03\x00\x80\x1f\x00\x02\x08\x1f\x00\x99\x03\x00\x00\x00\x00\x81\x1f\x00\x02\x09\x1f\x00\x99\x03\x00\x00\x00\x00\x82\x1f\x00\x02\x0a\x1f\x00\x99\x03\x00\x00\x00\x00\x83\x1f\x00\x02\x0b\x1f\x00\x99\x03\x00\x00\x00\x00\x84\x1f\x00\x02\x0c\x1f\x00\x99\x03\x00\x00\x00\x00\x85\x1f\x00\x02\x0d\x1f\x00\x99\x03\x00\x00\x00\x00\x86\x1f\x00\x02\x0e\x1f\x00\x99\x03\x00\x00\x00\x00\x87\x1f\x00\x02\x0f\x1f\x00\x99\x03\x00\x00\x00\x00\x88\x1f\x00\x02\x08\x1f\x00\x99\x03\x00\x00\x00\x00\x89\x1f\x00\x02\x09\x1f\x00\x99\x03\x00\x00\x00\x00\x8a\x1f\x00\x02\x0a\x1f\x00\x99\x03\x00\x00\x00\x00\x8b\x1f\x00\x02\x0b\x1f\x00\x99\x03\x00\x00\x00\x00\x8c\x1f\x00\x02\x0c\x1f\x00\x99\x03\x00\x00\x00\x00\x8d\x1f\x00\x02\x0d\x1f\x00\x99\x03\x00\x00\x00\x00\x8e\x1f\x00\x02\x0e\x1f\x00\x99\x03\x00\x00\x00\x00\x8f\x1f\x00\x02\x0f\x1f\x00\x99\x03\x00\x00\x00\x00\x90\x1f\x00\x02\x28\x1f\x00\x99\x03\x00\x00\x00\x00\x91\x1f\x00\x02\x29\x1f\x00\x99\x03\x00\x00\x00\x00\x92\x1f\x00\x02\x2a\x1f\x00\x99\x03\x00\x00\x00\x00\x93\x1f\x00\x02\x2b\x1f\x00\x99\x03\x00\x00\x00\x00\x94\x1f\x00\x02\x2c\x1f\x00\x99\x03\x00\x00\x00\x00\x95\x1f\x00\x02\x2d\x1f\x00\x99\x03\x00\x00\x00\x00\x96\x1f\x00\x02\x2e\x1f\x00\x99\x03\x00\x00\x00\x00\x97\x1f\x00\x02\x2f\x1f\x00\x99\x03\x00\x00\x00\x00\x98\x1f\x00\x02\x28\x1f\x00\x99\x03\x00\x00\x00\x00\x99\x1f\x00\x02\x29\x1f\x00\x99\x03\x00\x00\x00\x00\x9a\x1f\x00\x02\x2a\x1f\x00\x99\x03\x00\x00\x00\x00\x9b\x1f\x00\x02\x2b\x1f\x00\x99\x03\x00\x00\x00\x00\x9c\x1f\x00\x02\x2c\x1f\x00\x99\x03\x00\x00\x00\x00\x9d\x1f\x00\x02\x2d\x1f\x00\x99\x03\x00\x00\x00\x00\x9e\x1f\x00\x02\x2e\x1f\x00\x99\x03\x00\x00\x00\x00\x9f\x1f\x00\x02\x2f\x1f\x00\x99\x03\x00\x00\x00\x00\xa0\x1f\x00\x02\x68\x1f\x00\x99\x03\x00\x00\x00\x00\xa1\x1f\x00\x02\x69\x1f\x00\x99\x03\x00\x00\x00\x00\xa2\x1f\x00\x02\x6a\x1f\x00\x99\x03\x00\x00\x00\x00\xa3\x1f\x00\x02\x6b\x1f\x00\x99\x03\x00\x00\x00\x00\xa4\x1f\x00\x02\x6c\x1f\x00\x99\x03\x00\x00\x00\x00\xa5\x1f\x00\x02\x6d\x1f\x00\x99\x03\x00\x00\x00\x00\xa6\x1f\x00\x02\x6e\x1f\x00\x99\x03\x00\x00\x00\x00\xa7\x1f\x00\x02\x6f\x1f\x00\x99\x03\x00\x00\x00\x00\xa8\x1f\x00\x02\x68\x1f\x00\x99\x03\x00\x00\x00\x00\xa9\x1f\x00\x02\x69\x1f\x00\x99\x03\x00\x00\x00\x00\xaa\x1f\x00\x02\x6a\x1f\x00\x99\x03\x00\x00\x00\x00\xab\x1f\x00\x02\x6b\x1f\x00\x99\x03\x00\x00\x00\x00\xac\x1f\x00\x02\x6c\x1f\x00\x99\x03\x00\x00\x00\x00\xad\x1f\x00\x02\x6d\x1f\x00\x99\x03\x00\x00\x00\x00\xae\x1f\x00\x02\x6e\x1f\x00\x99\x03\x00\x00\x00\x00\xaf\x1f\x00\x02\x6f\x1f\x00\x99\x03\x00\x00\x00\x00\xb2\x1f\x00\x02\xba\x1f\x00\x99\x03\x00\x00\x00\x00\xb3\x1f\x00\x02\x91\x03\x00\x99\x03\x00\x00\x00\x00\xb4\x1f\x00\x02\x86\x03\x00\x99\x03\x00\x00\x00\x00\xb6\x1f\x00\x02\x91\x03\x00\x42\x03\x00\x00\x00\x00\xb7\x1f\x00\x03\x91\x03\x00\x42\x03\x00\x99\x03\x00\xbc\x1f\x00\x02\x91\x03\x00\x99\x03\x00\x00\x00\x00\xc2\x1f\x00\x02\xca\x1f\x00\x99\x03\x00\x00\x00\x00\xc3\x1f\x00\x02\x97\x03\x00\x99\x03\x00\x00\x00\x00\xc4\x1f\x00\x02\x89\x03\x00\x99\x03\x00\x00\x00\x00\xc6\x1f\x00\x02\x97\x03\x00\x42\x03\x00\x00\x00\x00\xc7\x1f\x00\x03\x97\x03\x00\x42\x03\x00\x99\x03\x00\xcc\x1f\x00\x02\x97\x03\x00\x99\x03\x00\x00\x00\x00\xd2\x1f\x00\x03\x99\x03\x00\x08\x03\x00\x00\x03\x00\xd3\x1f\x00\x03\x99\x03\x00\x08\x03\x00\x01\x03\x00\xd6\x1f\x00\x02\x99\x03\x00\x42\x03\x00\x00\x00\x00\xd7\x1f\x00\x03\x99\x03\x00\x08\x03\x00\x42\x03\x00\xe2\x1f\x00\x03\xa5\x03\x00\x08\x03\x00\x00\x03\x00\xe3\x1f\x00\x03\xa5\x03\x00\x08\x03\x00\x01\x03\x00\xe4\x1f\x00\x02\xa1\x03\x00\x13\x03\x00\x00\x00\x00\xe6\x1f\x00\x02\xa5\x03\x00\x42\x03\x00\x00\x00\x00\xe7\x1f\x00\x03\xa5\x03\x00\x08\x03\x00\x42\x03\x00\xf2\x1f\x00\x02\xfa\x1f\x00\x99\x03\x00\x00\x00\x00\xf3\x1f\x00\x02\xa9\x03\x00\x99\x03\x00\x00\x00\x00\xf4\x1f\x00\x02\x8f\x03\x00\x99\x03\x00\x00\x00\x00\xf6\x1f\x00\x02\xa9\x03\x00\x42\x03\x00\x00\x00\x00\xf7\x1f\x00\x03\xa9\x03\x00\x42\x03\x00\x99\x03\x00\xfc\x1f\x00\x02\xa9\x03\x00\x99\x03\x00\x00\x00\x00\x00\xfb\x00\x02\x46\x00\x00\x46\x00\x00\x00\x00\x00\x01\xfb\x00\x02\x46\x00\x00\x49\x00\x00\x00\x00\x00\x02\xfb\x00\x02\x46\x00\x00\x4c\x00\x00\x00\x00\x00\x03\xfb\x00\x03\x46\x00\x00\x46\x00\x00\x49\x00\x00\x04\xfb\x00\x03\x46\x00\x00\x46\x00\x00\x4c\x00\x00\x05\xfb\x00\x02\x53\x00\x00\x54\x00\x00\x00\x00\x00\x06\xfb\x00\x02\x53\x00\x00\x54\x00\x00\x00\x00\x00\x13\xfb\x00\x02\x44\x05\x00\x46\x05\x00\x00\x00\x00\x14\xfb\x00\x02\x44\x05\x00\x35\x05\x00\x00\x00\x00\x15\xfb\x00\x02\x44\x05\x00\x3b\x05\x00\x00\x00\x00\x16\xfb\x00\x02\x4e\x05\x00\x46\x05\x00\x00\x00\x00\x17\xfb\x00\x02\x44\x05\x00\x3d\x05\x00\x00\x00\x00" } else { "\x30\x01\x00\x02\x69\x00\x00\x07\x03\x00\x00\x00\x00" };
+    let mcount: i64 = if upper { 102 } else { 1 };
+    let mi: i64 = __sla_char_case_search(multi, mcount, 13, cp);
+    if mi >= 0 {
+        let off: i64 = mi * 13;
+        let n: u32 = __sla_char_byte(multi, off + 3);
+        let mut i: u32 = 0;
+        while i < n {
+            out.push(__sla_char_key(multi, off + 4 + (i as i64) * 3) as char);
+            i = i + 1;
+        };
+        return out;
+    };
+    out.push(cp as char);
+    return out;
+}
+fn __sla_char_to_digit(cp: u32, radix: u32) -> Option<u32> {
+    if radix < 2 || radix > 36 {
+        panic!("the radix is out of range");
+        return None;
+    };
+    let mut d: u32 = 36;
+    if cp >= 48 && cp <= 57 {
+        d = cp - 48;
+    };
+    if cp >= 97 && cp <= 122 {
+        d = cp - 87;
+    };
+    if cp >= 65 && cp <= 90 {
+        d = cp - 55;
+    };
+    if d < radix {
+        return Some(d);
+    };
+    return None;
+}
+fn __sla_char_from_digit(digit: u32, radix: u32) -> Option<char> {
+    if radix > 36 {
+        panic!("the radix is out of range");
+        return None;
+    };
+    if digit >= radix {
+        return None;
+    };
+    if digit < 10 {
+        return Some((48 + digit) as char);
+    };
+    return Some((87 + digit) as char);
+}
+fn __sla_char_push_hex(out: &mut Vec<char>, cp: u32) {
+    out.push('\\');
+    out.push('u');
+    out.push('{');
+    if cp == 0 {
+        out.push('0');
+    } else {
+        let mut digits: Vec<char> = Vec::new();
+        let mut v: u32 = cp;
+        while v > 0 {
+            let d: u32 = v % 16;
+            if d < 10 {
+                digits.push((48 + d) as char);
+            } else {
+                digits.push((87 + d) as char);
+            };
+            v = v / 16;
+        };
+        let mut i: i64 = digits.len() as i64 - 1;
+        while i >= 0 {
+            out.push(digits[i as usize]);
+            i = i - 1;
+        };
+    };
+    out.push('}');
+}
+fn __sla_char_escape(cp: u32, mode: i64) -> Vec<char> {
+    let mut out: Vec<char> = Vec::new();
+    if mode == 2 {
+        __sla_char_push_hex(&mut out, cp);
+        return out;
+    };
+    if cp == 9 {
+        out.push('\\');
+        out.push('t');
+        return out;
+    };
+    if cp == 13 {
+        out.push('\\');
+        out.push('r');
+        return out;
+    };
+    if cp == 10 {
+        out.push('\\');
+        out.push('n');
+        return out;
+    };
+    if cp == 92 {
+        out.push('\\');
+        out.push('\\');
+        return out;
+    };
+    if cp == 39 {
+        out.push('\\');
+        out.push('\'');
+        return out;
+    };
+    if cp == 34 {
+        out.push('\\');
+        out.push('"');
+        return out;
+    };
+    if mode == 1 && cp == 0 {
+        out.push('\\');
+        out.push('0');
+        return out;
+    };
+    if mode == 0 {
+        if cp >= 32 && cp < 127 {
+            out.push(cp as char);
+            return out;
+        };
+        __sla_char_push_hex(&mut out, cp);
+        return out;
+    };
+    let mask: u32 = __sla_char_prop_mask(cp);
+    if (mask / 128) % 2 == 1 {
+        out.push(cp as char);
+        return out;
+    };
+    __sla_char_push_hex(&mut out, cp);
+    return out;
+}
+fn __sla_char_push_utf8(out: &mut Vec<u8>, cp: u32) {
+    if cp < 128 {
+        out.push(cp as u8);
+    } else if cp < 2048 {
+        out.push((192 | (cp >> 6)) as u8);
+        out.push((128 | (cp & 63)) as u8);
+    } else if cp < 65536 {
+        out.push((224 | (cp >> 12)) as u8);
+        out.push((128 | ((cp >> 6) & 63)) as u8);
+        out.push((128 | (cp & 63)) as u8);
+    } else {
+        out.push((240 | (cp >> 18)) as u8);
+        out.push((128 | ((cp >> 12) & 63)) as u8);
+        out.push((128 | ((cp >> 6) & 63)) as u8);
+        out.push((128 | (cp & 63)) as u8);
+    };
+}
+fn __sla_char_debug(cp: u32) -> String {
+    // Debug for char: single-quoted escape_debug, except a
+    // double quote is not escaped.
+    let mut out: Vec<u8> = Vec::new();
+    out.push(39);
+    if cp == 34 {
+        out.push(34);
+    } else {
+        let esc: Vec<char> = __sla_char_escape(cp, 1);
+        let mut i: usize = 0;
+        while i < esc.len() {
+            __sla_char_push_utf8(&mut out, esc[i] as u32);
+            i = i + 1;
+        };
+    };
+    out.push(39);
+    return __sla_str_from_bytes(&out);
+}
+fn __sla_str_debug(s: &str) -> String {
+    // shardAQ (L6b): Debug for String/str -- double-quoted
+    // escape_debug, except a single quote is not escaped
+    // (mirror of __sla_char_debug).  Derive debug previously
+    // rendered strings bare (Some(hi) for Some("hi")).
+    // epoch124 dedup of the shardAM/shardAP copies: AQ
+    // wiring kept; truncated-sequence bounds guards from
+    // shardAM (invalid bytes render as their byte
+    // codepoint instead of reading past the end).
+    let mut out: Vec<u8> = Vec::new();
+    out.push(34);
+    // Byte-wise UTF-8 decode: [.chars()] is not modelled by
+    // native lowering, and this runtime is spliced into
+    // native programs too (any [.debug()] call triggers it).
+    let sb = s.as_bytes();
+    let mut i: usize = 0;
+    while i < sb.len() {
+        let b0: u32 = sb[i] as u32;
+        let mut cp: u32 = b0;
+        let mut w: usize = 1;
+        if b0 >= 240 && i + 3 < sb.len() {
+            cp = ((b0 & 7) << 18)
+                | (((sb[i + 1] as u32) & 63) << 12)
+                | (((sb[i + 2] as u32) & 63) << 6)
+                | ((sb[i + 3] as u32) & 63);
+            w = 4;
+        } else if b0 >= 224 && i + 2 < sb.len() {
+            cp = ((b0 & 15) << 12)
+                | (((sb[i + 1] as u32) & 63) << 6)
+                | ((sb[i + 2] as u32) & 63);
+            w = 3;
+        } else if b0 >= 192 && i + 1 < sb.len() {
+            cp = ((b0 & 31) << 6) | ((sb[i + 1] as u32) & 63);
+            w = 2;
+        };
+        if cp == 39 {
+            out.push(39);
+        } else {
+            let esc: Vec<char> = __sla_char_escape(cp, 1);
+            let mut j: usize = 0;
+            while j < esc.len() {
+                __sla_char_push_utf8(&mut out, esc[j] as u32);
+                j = j + 1;
+            };
+        };
+        i = i + w;
+    }
+    out.push(34);
+    return __sla_str_from_bytes(&out);
+}
+fn __sla_char_encode_panic() {
+    panic!("the buffer is too small for the character");
+}
+fn __sla_str_is_ascii(s: &str) -> bool {
+    let bytes: &[u8] = s.as_bytes();
+    let mut i: usize = 0;
+    while i < bytes.len() {
+        if bytes[i] >= 128 {
+            return false;
+        };
+        i = i + 1;
+    };
+    return true;
+}
+fn __sla_str_ascii_case(s: &str, upper: bool) -> String {
+    let mut out: Vec<u8> = Vec::new();
+    let bytes: &[u8] = s.as_bytes();
+    let mut i: usize = 0;
+    while i < bytes.len() {
+        let mut b: u8 = bytes[i];
+        if upper {
+            if b >= 97 && b <= 122 {
+                b = b - 32;
+            };
+        } else {
+            if b >= 65 && b <= 90 {
+                b = b + 32;
+            };
+        };
+        out.push(b);
+        i = i + 1;
+    };
+    return __sla_str_from_bytes(&out);
+}
+fn __sla_str_decode(s: &str) -> Vec<u32> {
+    let mut out: Vec<u32> = Vec::new();
+    let bytes: &[u8] = s.as_bytes();
+    let mut i: usize = 0;
+    while i < bytes.len() {
+        let b0: u32 = bytes[i] as u32;
+        if b0 < 128 {
+            out.push(b0);
+            i = i + 1;
+        } else if b0 < 224 {
+            out.push(((b0 & 31) << 6) | ((bytes[i + 1] as u32) & 63));
+            i = i + 2;
+        } else if b0 < 240 {
+            out.push(((b0 & 15) << 12)
+                | (((bytes[i + 1] as u32) & 63) << 6)
+                | ((bytes[i + 2] as u32) & 63));
+            i = i + 3;
+        } else {
+            out.push(((b0 & 7) << 18)
+                | (((bytes[i + 1] as u32) & 63) << 12)
+                | (((bytes[i + 2] as u32) & 63) << 6)
+                | ((bytes[i + 3] as u32) & 63));
+            i = i + 4;
+        };
+    };
+    return out;
+}
+fn __sla_str_case(s: &str, upper: bool) -> String {
+    let cps: Vec<u32> = __sla_str_decode(s);
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < cps.len() {
+        let cp: u32 = cps[i];
+        if !upper && cp == 931 {
+            // Greek capital sigma: final form when preceded by a
+            // cased letter (skipping case-ignorable codepoints in
+            // the grapheme-extend set as an approximation of the
+            // Case_Ignorable property) and not followed by one.
+            let mut before_cased: bool = false;
+            let mut j: i64 = i as i64 - 1;
+            while j >= 0 {
+                let m: u32 = __sla_char_prop_mask(cps[j as usize]);
+                if (m / 64) % 2 == 1 {
+                    j = j - 1;
+                } else {
+                    before_cased = (m / 32) % 2 == 1;
+                    j = -1;
+                };
+            };
+            let mut after_cased: bool = false;
+            let mut k: usize = i + 1;
+            let mut scanning: bool = true;
+            while scanning && k < cps.len() {
+                let m: u32 = __sla_char_prop_mask(cps[k]);
+                if (m / 64) % 2 == 1 {
+                    k = k + 1;
+                } else {
+                    after_cased = (m / 32) % 2 == 1;
+                    scanning = false;
+                };
+            };
+            if before_cased && !after_cased {
+                __sla_char_push_utf8(&mut out, 962);
+            } else {
+                __sla_char_push_utf8(&mut out, 963);
+            };
+        } else {
+            let mapped: Vec<char> = __sla_char_case(cp, upper);
+            let mut m: usize = 0;
+            while m < mapped.len() {
+                __sla_char_push_utf8(&mut out, mapped[m] as u32);
+                m = m + 1;
+            };
+        };
+        i = i + 1;
+    };
+    return __sla_str_from_bytes(&out);
+}
+|}
+
 (* slabob r8a generated std io/fs runtime (native SLA,
    parsed and spliced like [go_chan_runtime_src]; the fd/open
    externs are declared in [transform_program]).  ErrorKind
@@ -10519,7 +12872,9 @@ fn __sla_monitor_worker(h: u64, ch: u64) {
    from an embedded NUL, InvalidData). *)
 let io_runtime_src =
   {|
-struct __SlaIoError { code: i32, kind: i32 }
+struct __SlaIoError {
+    code: i32, kind: i32, msg: String, custom: bool
+}
 enum __SlaIoErrorKind {
     NotFound, PermissionDenied, ConnectionRefused,
     ConnectionReset, HostUnreachable, NetworkUnreachable,
@@ -10601,7 +12956,7 @@ fn __sla_io_kind_of(code: i32) -> i32 {
 
 fn __sla_io_last_error() -> __SlaIoError {
     let c = sa_last_errno();
-    return __SlaIoError { code: c, kind: __sla_io_kind_of(c) };
+    return __SlaIoError { code: c, kind: __sla_io_kind_of(c), msg: "", custom: false };
 }
 
 fn __sla_io_write_all(fd: i64, buf: &[u8]) -> Result<(), __SlaIoError> {
@@ -10615,12 +12970,12 @@ fn __sla_io_write_all(fd: i64, buf: &[u8]) -> Result<(), __SlaIoError> {
         if n > 0 {
             off = off + n as u64;
         } else if n == 0 {
-            return Err(__SlaIoError { code: 0, kind: 23 });
+            return Err(__SlaIoError { code: 0, kind: 23, msg: "failed to write whole buffer", custom: false });
         } else {
             let e = sa_last_errno();
             if e != 4 {
                 return Err(__SlaIoError {
-                    code: e, kind: __sla_io_kind_of(e)
+                    code: e, kind: __sla_io_kind_of(e), msg: "", custom: false
                 });
             };
         };
@@ -10652,7 +13007,7 @@ fn __sla_io_read_to_end(fd: i64, buf: &mut Vec<u8>) -> Result<u64, __SlaIoError>
             let e = sa_last_errno();
             if e != 4 {
                 return Err(__SlaIoError {
-                    code: e, kind: __sla_io_kind_of(e)
+                    code: e, kind: __sla_io_kind_of(e), msg: "", custom: false
                 });
             };
         };
@@ -10721,29 +13076,67 @@ impl __SlaIoError {
             39 => "Other",
             _ => "Uncategorized",
         };
+        // shardT: Rust Debug shapes, oracle-measured:
+        // Os { code, kind, message } / Custom { kind,
+        // error: "msg" } / Error { kind, message: "msg" }
+        // (library message) / Kind(Name) (from kind).
         let out: Vec<u8> = Vec::new();
-        __sla_push_bytes(&mut out, "Os { code: ".as_bytes());
-        let code = self.code as i64;
-        if code < 0 {
-            out.push(45);
-            code = 0 - code;
+        if self.code != 0 {
+            __sla_push_bytes(
+                &mut out, "Os { code: ".as_bytes());
+            let code = self.code as i64;
+            if code < 0 {
+                out.push(45);
+                code = 0 - code;
+            };
+            let digits: Vec<u8> = Vec::new();
+            if code == 0 {
+                digits.push(48);
+            };
+            while code > 0 {
+                digits.push((48 + (code % 10)) as u8);
+                code = code / 10;
+            }
+            let di = digits.len() as i64 - 1;
+            while di >= 0 {
+                out.push(digits[di as usize]);
+                di = di - 1;
+            }
+            __sla_push_bytes(&mut out, ", kind: ".as_bytes());
+            __sla_push_bytes(
+                &mut out, kind_name.as_bytes());
+            __sla_push_bytes(
+                &mut out, ", message: \"".as_bytes());
+            __sla_push_bytes(
+                &mut out,
+                __sla_io_os_message(self.code).as_bytes());
+            __sla_push_bytes(&mut out, "\" }".as_bytes());
+            return __sla_str_from_bytes(&out);
         };
-        let digits: Vec<u8> = Vec::new();
-        if code == 0 {
-            digits.push(48);
+        if self.msg.len() > 0 {
+            if self.custom {
+                __sla_push_bytes(
+                    &mut out, "Custom { kind: ".as_bytes());
+                __sla_push_bytes(
+                    &mut out, kind_name.as_bytes());
+                __sla_push_bytes(
+                    &mut out, ", error: \"".as_bytes());
+            } else {
+                __sla_push_bytes(
+                    &mut out, "Error { kind: ".as_bytes());
+                __sla_push_bytes(
+                    &mut out, kind_name.as_bytes());
+                __sla_push_bytes(
+                    &mut out, ", message: \"".as_bytes());
+            };
+            __sla_push_bytes(
+                &mut out, self.msg.as_bytes());
+            __sla_push_bytes(&mut out, "\" }".as_bytes());
+            return __sla_str_from_bytes(&out);
         };
-        while code > 0 {
-            digits.push((48 + (code % 10)) as u8);
-            code = code / 10;
-        }
-        let di = digits.len() as i64 - 1;
-        while di >= 0 {
-            out.push(digits[di as usize]);
-            di = di - 1;
-        }
-        __sla_push_bytes(&mut out, ", kind: ".as_bytes());
+        __sla_push_bytes(&mut out, "Kind(".as_bytes());
         __sla_push_bytes(&mut out, kind_name.as_bytes());
-        __sla_push_bytes(&mut out, " }".as_bytes());
+        out.push(41);
         return __sla_str_from_bytes(&out);
     }
     fn raw_os_error(self) -> Option<i32> {
@@ -10798,6 +13191,13 @@ impl __SlaIoError {
 }
 
 impl __SlaIoErrorKind {
+    fn display(self) -> String {
+        return __sla_io_kind_message(
+            __sla_io_kind_disc(self));
+    }
+    fn to_string(self) -> String {
+        return self.display();
+    }
     fn debug(self) -> String {
         match self {
             __SlaIoErrorKind::NotFound => { return "NotFound".to_string(); },
@@ -10902,7 +13302,7 @@ impl __SlaIoFile {
             match self.read(&mut rest) {
                 Ok(0) => {
                     return Err(__SlaIoError {
-                        code: 0, kind: 37
+                        code: 0, kind: 37, msg: "failed to fill whole buffer", custom: false
                     });
                 },
                 Ok(n) => {
@@ -10933,7 +13333,7 @@ impl __SlaIoFile {
                     },
                     Err(_) => {
                         return Err(__SlaIoError {
-                            code: 0, kind: 21
+                            code: 0, kind: 21, msg: "stream did not contain valid UTF-8", custom: false
                         });
                     },
                 };
@@ -10942,7 +13342,7 @@ impl __SlaIoFile {
                 return Err(e);
             },
         };
-        return Err(__SlaIoError { code: 0, kind: 21 });
+        return Err(__SlaIoError { code: 0, kind: 21, msg: "stream did not contain valid UTF-8", custom: false });
     }
     fn flush(self) -> Result<(), __SlaIoError> {
         return Ok(());
@@ -10950,7 +13350,7 @@ impl __SlaIoFile {
     fn sync_all(self) -> Result<(), __SlaIoError> {
         let fd = self.raw_fd_val();
         if fd < 0 {
-            return Err(__SlaIoError { code: 9, kind: 39 });
+            return Err(__SlaIoError { code: 9, kind: 39, msg: "", custom: false });
         };
         return __sla_fs_status(
             sa_fs_file_sync((fd + 1000000) as u64));
@@ -10958,7 +13358,7 @@ impl __SlaIoFile {
     fn sync_data(self) -> Result<(), __SlaIoError> {
         let fd = self.raw_fd_val();
         if fd < 0 {
-            return Err(__SlaIoError { code: 9, kind: 39 });
+            return Err(__SlaIoError { code: 9, kind: 39, msg: "", custom: false });
         };
         return __sla_fs_status(
             sa_fs_file_sync_data((fd + 1000000) as u64));
@@ -10966,7 +13366,7 @@ impl __SlaIoFile {
     fn set_len(self, n: u64) -> Result<(), __SlaIoError> {
         let fd = self.raw_fd_val();
         if fd < 0 {
-            return Err(__SlaIoError { code: 9, kind: 39 });
+            return Err(__SlaIoError { code: 9, kind: 39, msg: "", custom: false });
         };
         return __sla_fs_status(sa_fs_file_truncate(
             (fd + 1000000) as u64, n));
@@ -10976,7 +13376,7 @@ impl __SlaIoFile {
     ) -> Result<u64, __SlaIoError> {
         let fd = self.raw_fd_val();
         if fd < 0 {
-            return Err(__SlaIoError { code: 9, kind: 39 });
+            return Err(__SlaIoError { code: 9, kind: 39, msg: "", custom: false });
         };
         let whence: u32 = 0;
         let off: i64 = 0;
@@ -11017,7 +13417,7 @@ impl __SlaIoFile {
     ) -> Result<__SlaFsMetadata, __SlaIoError> {
         let fd = self.raw_fd_val();
         if fd < 0 {
-            return Err(__SlaIoError { code: 9, kind: 39 });
+            return Err(__SlaIoError { code: 9, kind: 39, msg: "", custom: false });
         };
         let buf: [u8; 144] = [0; 144];
         let rc = unsafe { sa_fstat(fd as i32, buf.as_ptr()) };
@@ -11069,7 +13469,7 @@ impl __SlaIoFile {
     fn try_clone(self) -> Result<__SlaIoFile, __SlaIoError> {
         let fd = self.raw_fd_val();
         if fd < 0 {
-            return Err(__SlaIoError { code: 9, kind: 39 });
+            return Err(__SlaIoError { code: 9, kind: 39, msg: "", custom: false });
         };
         let h: u64 = 0;
         let rc = sa_std_fd_dup((fd + 1000000) as u64, &h);
@@ -11096,6 +13496,28 @@ impl __SlaIoFile {
         __sla_fs_push_i64(&mut out, self.raw_fd_val());
         __sla_push_bytes(&mut out, ", .. }".as_bytes());
         return __sla_str_from_bytes(&out);
+    }
+    fn bytes(self) -> __SlaIoBytes<__SlaIoFile> {
+        return __sla_io_bytes(self);
+    }
+    fn take(self, limit: u64) -> __SlaIoTake<__SlaIoFile> {
+        return __sla_io_take(self, limit);
+    }
+    fn chain<U>(
+        self, other: U
+    ) -> __SlaIoChain<__SlaIoFile, U> {
+        return __sla_io_chain(self, other);
+    }
+    fn by_ref(self) -> __SlaIoFile {
+        return self;
+    }
+    fn is_terminal(self) -> bool {
+        return __sla_io_is_terminal(self.raw_fd_val());
+    }
+    fn clone(self) -> __SlaIoFile {
+        return __SlaIoFile {
+            inner: self.inner.clone()
+        };
     }
 }
 fn __sla_fs_stat_u64(buf: &[u8], off: u64) -> u64 {
@@ -11141,7 +13563,7 @@ impl __SlaIoStdin {
             match self.read(&mut rest) {
                 Ok(0) => {
                     return Err(__SlaIoError {
-                        code: 0, kind: 37
+                        code: 0, kind: 37, msg: "failed to fill whole buffer", custom: false
                     });
                 },
                 Ok(n) => {
@@ -11169,7 +13591,7 @@ impl __SlaIoStdin {
                     },
                     Err(_) => {
                         return Err(__SlaIoError {
-                            code: 0, kind: 21
+                            code: 0, kind: 21, msg: "stream did not contain valid UTF-8", custom: false
                         });
                     },
                 };
@@ -11178,7 +13600,7 @@ impl __SlaIoStdin {
                 return Err(e);
             },
         };
-        return Err(__SlaIoError { code: 0, kind: 21 });
+        return Err(__SlaIoError { code: 0, kind: 21, msg: "stream did not contain valid UTF-8", custom: false });
     }
     fn lock(self) -> __SlaIoStdin {
         // shardJ: the modelled handle is a by-copy fd
@@ -11188,6 +13610,37 @@ impl __SlaIoStdin {
     }
     fn as_raw_fd(self) -> i32 {
         return self.fd as i32;
+    }
+    fn read_line(
+        self, buf: &mut String
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_line_gen(self, buf);
+    }
+    fn lines(self) -> __SlaIoLines<__SlaIoStdin> {
+        return __sla_io_lines(self);
+    }
+    fn bytes(self) -> __SlaIoBytes<__SlaIoStdin> {
+        return __sla_io_bytes(self);
+    }
+    fn take(self, limit: u64) -> __SlaIoTake<__SlaIoStdin> {
+        return __sla_io_take(self, limit);
+    }
+    fn chain<U>(
+        self, other: U
+    ) -> __SlaIoChain<__SlaIoStdin, U> {
+        return __sla_io_chain(self, other);
+    }
+    fn by_ref(self) -> __SlaIoStdin {
+        return self;
+    }
+    fn is_terminal(self) -> bool {
+        return __sla_io_is_terminal(self.fd);
+    }
+    fn clone(self) -> __SlaIoStdin {
+        return self;
+    }
+    fn debug(self) -> String {
+        return "Stdin { .. }";
     }
 }
 
@@ -11215,6 +13668,18 @@ impl __SlaIoStdout {
     fn as_raw_fd(self) -> i32 {
         return self.fd as i32;
     }
+    fn by_ref(self) -> __SlaIoStdout {
+        return self;
+    }
+    fn is_terminal(self) -> bool {
+        return __sla_io_is_terminal(self.fd);
+    }
+    fn clone(self) -> __SlaIoStdout {
+        return self;
+    }
+    fn debug(self) -> String {
+        return "Stdout { .. }";
+    }
 }
 
 impl __SlaIoStderr {
@@ -11241,8 +13706,1538 @@ impl __SlaIoStderr {
     fn as_raw_fd(self) -> i32 {
         return self.fd as i32;
     }
+    fn by_ref(self) -> __SlaIoStderr {
+        return self;
+    }
+    fn is_terminal(self) -> bool {
+        return __sla_io_is_terminal(self.fd);
+    }
+    fn clone(self) -> __SlaIoStderr {
+        return self;
+    }
+    fn debug(self) -> String {
+        return "Stderr { .. }";
+    }
 }
 
+// shardT: std::io adapter surface (Cursor, BufReader,
+// BufWriter, Take, Chain, Lines, Bytes, Repeat, Empty,
+// Sink), io::copy, and the io::Error constructors.  Shared
+// state rides in Rc payloads so the by-copy handle structs
+// alias one position/buffer, like the File/net handles.
+fn __sla_io_kind_disc(kind: __SlaIoErrorKind) -> i32 {
+    match kind {
+        __SlaIoErrorKind::NotFound => 0,
+        __SlaIoErrorKind::PermissionDenied => 1,
+        __SlaIoErrorKind::ConnectionRefused => 2,
+        __SlaIoErrorKind::ConnectionReset => 3,
+        __SlaIoErrorKind::HostUnreachable => 4,
+        __SlaIoErrorKind::NetworkUnreachable => 5,
+        __SlaIoErrorKind::ConnectionAborted => 6,
+        __SlaIoErrorKind::NotConnected => 7,
+        __SlaIoErrorKind::AddrInUse => 8,
+        __SlaIoErrorKind::AddrNotAvailable => 9,
+        __SlaIoErrorKind::NetworkDown => 10,
+        __SlaIoErrorKind::BrokenPipe => 11,
+        __SlaIoErrorKind::AlreadyExists => 12,
+        __SlaIoErrorKind::WouldBlock => 13,
+        __SlaIoErrorKind::NotADirectory => 14,
+        __SlaIoErrorKind::IsADirectory => 15,
+        __SlaIoErrorKind::DirectoryNotEmpty => 16,
+        __SlaIoErrorKind::ReadOnlyFilesystem => 17,
+        __SlaIoErrorKind::FilesystemLoop => 18,
+        __SlaIoErrorKind::StaleNetworkFileHandle => 19,
+        __SlaIoErrorKind::InvalidInput => 20,
+        __SlaIoErrorKind::InvalidData => 21,
+        __SlaIoErrorKind::TimedOut => 22,
+        __SlaIoErrorKind::WriteZero => 23,
+        __SlaIoErrorKind::StorageFull => 24,
+        __SlaIoErrorKind::NotSeekable => 25,
+        __SlaIoErrorKind::QuotaExceeded => 26,
+        __SlaIoErrorKind::FileTooLarge => 27,
+        __SlaIoErrorKind::ResourceBusy => 28,
+        __SlaIoErrorKind::ExecutableFileBusy => 29,
+        __SlaIoErrorKind::Deadlock => 30,
+        __SlaIoErrorKind::CrossesDevices => 31,
+        __SlaIoErrorKind::TooManyLinks => 32,
+        __SlaIoErrorKind::InvalidFilename => 33,
+        __SlaIoErrorKind::ArgumentListTooLong => 34,
+        __SlaIoErrorKind::Interrupted => 35,
+        __SlaIoErrorKind::Unsupported => 36,
+        __SlaIoErrorKind::UnexpectedEof => 37,
+        __SlaIoErrorKind::OutOfMemory => 38,
+        __SlaIoErrorKind::Other => 39,
+        __SlaIoErrorKind::Uncategorized => 40,
+    }
+}
+fn __sla_io_error_new(
+    kind: __SlaIoErrorKind, msg: &str
+) -> __SlaIoError {
+    let owned: String = String::new();
+    owned.push_str(msg);
+    return __SlaIoError {
+        code: 0, kind: __sla_io_kind_disc(kind),
+        msg: owned, custom: true
+    };
+}
+fn __sla_io_error_from_kind(
+    kind: __SlaIoErrorKind
+) -> __SlaIoError {
+    return __SlaIoError {
+        code: 0, kind: __sla_io_kind_disc(kind),
+        msg: "", custom: false
+    };
+}
+fn __sla_io_error_from_raw_os_error(code: i32) -> __SlaIoError {
+    return __SlaIoError {
+        code: code, kind: __sla_io_kind_of(code),
+        msg: "", custom: false
+    };
+}
+fn __sla_io_is_terminal(fd: i64) -> bool {
+    let flag: u64 = 0;
+    let rc = sa_std_fd_is_terminal(
+        (fd + 1000000) as u64, &flag);
+    if rc != 0 {
+        return false;
+    };
+    return flag != 0;
+}
+fn __sla_io_read_exact_gen<T>(
+    r: T, buf: &mut [u8]
+) -> Result<(), __SlaIoError> {
+    let off: u64 = 0;
+    let total = buf.len() as u64;
+    while off < total {
+        let rest = buf[off as usize..];
+        let res: Result<u64, __SlaIoError> =
+            r.read(&mut rest);
+        match res {
+            Ok(0) => {
+                return Err(__SlaIoError {
+                    code: 0, kind: 37,
+                    msg: "failed to fill whole buffer",
+                    custom: false
+                });
+            },
+            Ok(n) => {
+                off = off + n;
+            },
+            Err(e) => {
+                if e.kind != 35 {
+                    return Err(e);
+                };
+            },
+        };
+    }
+    return Ok(());
+}
+fn __sla_io_read_to_end_gen<T>(
+    r: T, buf: &mut Vec<u8>
+) -> Result<u64, __SlaIoError> {
+    let start = buf.len() as u64;
+    let chunk: Vec<u8> = vec![0u8; 8192];
+    let done: bool = false;
+    while !done {
+        let res: Result<u64, __SlaIoError> =
+            r.read(&mut chunk[0..8192]);
+        match res {
+            Ok(0) => {
+                done = true;
+            },
+            Ok(n) => {
+                let j: u64 = 0;
+                while j < n {
+                    buf.push(chunk[j as usize]);
+                    j = j + 1;
+                }
+            },
+            Err(e) => {
+                if e.kind != 35 {
+                    return Err(e);
+                };
+            },
+        };
+    }
+    return Ok(buf.len() as u64 - start);
+}
+fn __sla_io_read_to_string_gen<T>(
+    r: T, buf: &mut String
+) -> Result<u64, __SlaIoError> {
+    let bytes: Vec<u8> = Vec::new();
+    match __sla_io_read_to_end_gen(r, &mut bytes) {
+        Ok(n) => {
+            match __sla_from_utf8(&bytes) {
+                Ok(s) => {
+                    buf.push_str(s.as_str());
+                    return Ok(n);
+                },
+                Err(_) => {
+                    return Err(__SlaIoError {
+                        code: 0, kind: 21,
+                        msg: "stream did not contain valid UTF-8",
+                        custom: false
+                    });
+                },
+            };
+        },
+        Err(e) => {
+            return Err(e);
+        },
+    };
+    return Err(__SlaIoError {
+        code: 0, kind: 21,
+        msg: "stream did not contain valid UTF-8",
+        custom: false
+    });
+}
+fn __sla_io_read_line_gen<T>(
+    r: T, buf: &mut String
+) -> Result<u64, __SlaIoError> {
+    // Byte-at-a-time over [read]: never over-reads past the
+    // newline, so an unbuffered reader (stdin lock, File)
+    // keeps its exact position for the next read.  The
+    // collected bytes validate as UTF-8 before appending,
+    // like Rust [read_line] (buf unchanged on error).
+    let bytes: Vec<u8> = Vec::new();
+    let one: Vec<u8> = vec![0u8; 1];
+    let done: bool = false;
+    while !done {
+        let res: Result<u64, __SlaIoError> =
+            r.read(&mut one[0..1]);
+        match res {
+            Ok(0) => {
+                done = true;
+            },
+            Ok(_) => {
+                bytes.push(one[0]);
+                if one[0] == 10 {
+                    done = true;
+                };
+            },
+            Err(e) => {
+                if e.kind != 35 {
+                    return Err(e);
+                };
+            },
+        };
+    }
+    match __sla_from_utf8(&bytes) {
+        Ok(s) => {
+            buf.push_str(s.as_str());
+            return Ok(bytes.len() as u64);
+        },
+        Err(_) => {
+            return Err(__SlaIoError {
+                code: 0, kind: 21,
+                msg: "stream did not contain valid UTF-8",
+                custom: false
+            });
+        },
+    };
+    return Ok(0);
+}
+fn __sla_io_copy<T, U>(
+    r: T, w: U
+) -> Result<u64, __SlaIoError> {
+    let chunk: Vec<u8> = vec![0u8; 8192];
+    let total: u64 = 0;
+    let done: bool = false;
+    while !done {
+        let res: Result<u64, __SlaIoError> =
+            r.read(&mut chunk[0..8192]);
+        match res {
+            Ok(0) => {
+                done = true;
+            },
+            Ok(n) => {
+                let wres: Result<(), __SlaIoError> =
+                    w.write_all(&chunk[0..n as usize]);
+                match wres {
+                    Ok(()) => {
+                        total = total + n;
+                    },
+                    Err(e) => {
+                        return Err(e);
+                    },
+                };
+            },
+            Err(e) => {
+                if e.kind != 35 {
+                    return Err(e);
+                };
+            },
+        };
+    }
+    return Ok(total);
+}
+fn __sla_io_vec_write(
+    v: &mut Vec<u8>, buf: &[u8]
+) -> Result<u64, __SlaIoError> {
+    let i: u64 = 0;
+    while i < buf.len() as u64 {
+        v.push(buf[i as usize]);
+        i = i + 1;
+    }
+    return Ok(buf.len() as u64);
+}
+fn __sla_io_vec_write_all(
+    v: &mut Vec<u8>, buf: &[u8]
+) -> Result<(), __SlaIoError> {
+    match __sla_io_vec_write(v, buf) {
+        Ok(_) => {
+            return Ok(());
+        },
+        Err(e) => {
+            return Err(e);
+        },
+    };
+    return Ok(());
+}
+struct __SlaIoCursorInner { buf: Vec<u8>, pos: u64 }
+struct __SlaIoCursor { inner: Rc<__SlaIoCursorInner> }
+fn __sla_io_cursor_new_vec(buf: Vec<u8>) -> __SlaIoCursor {
+    return __SlaIoCursor {
+        inner: Rc::new(__SlaIoCursorInner { buf: buf, pos: 0 })
+    };
+}
+fn __sla_io_cursor_new_slice(buf: &[u8]) -> __SlaIoCursor {
+    let owned: Vec<u8> = Vec::new();
+    let i: u64 = 0;
+    while i < buf.len() as u64 {
+        owned.push(buf[i as usize]);
+        i = i + 1;
+    }
+    return __sla_io_cursor_new_vec(owned);
+}
+fn __sla_io_cursor_new_str(s: &str) -> __SlaIoCursor {
+    return __sla_io_cursor_new_slice(s.as_bytes());
+}
+impl __SlaIoCursor {
+    fn read(self, buf: &mut [u8]) -> Result<u64, __SlaIoError> {
+        let avail: u64 = 0;
+        if (*self.inner).pos < (*self.inner).buf.len() as u64 {
+            avail = (*self.inner).buf.len() as u64
+                - (*self.inner).pos;
+        };
+        let n = buf.len() as u64;
+        if n > avail {
+            n = avail;
+        };
+        let i: u64 = 0;
+        while i < n {
+            buf[i as usize] = (*self.inner).buf[
+                ((*self.inner).pos + i) as usize];
+            i = i + 1;
+        }
+        (*self.inner).pos = (*self.inner).pos + n;
+        return Ok(n);
+    }
+    fn read_exact(
+        self, buf: &mut [u8]
+    ) -> Result<(), __SlaIoError> {
+        return __sla_io_read_exact_gen(self, buf);
+    }
+    fn read_to_end(
+        self, buf: &mut Vec<u8>
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_to_end_gen(self, buf);
+    }
+    fn read_to_string(
+        self, buf: &mut String
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_to_string_gen(self, buf);
+    }
+    fn read_line(
+        self, buf: &mut String
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_line_gen(self, buf);
+    }
+    fn lines(self) -> __SlaIoLines<__SlaIoCursor> {
+        return __sla_io_lines(self);
+    }
+    fn bytes(self) -> __SlaIoBytes<__SlaIoCursor> {
+        return __sla_io_bytes(self);
+    }
+    fn take(self, limit: u64) -> __SlaIoTake<__SlaIoCursor> {
+        return __sla_io_take(self, limit);
+    }
+    fn chain<U>(
+        self, other: U
+    ) -> __SlaIoChain<__SlaIoCursor, U> {
+        return __sla_io_chain(self, other);
+    }
+    fn by_ref(self) -> __SlaIoCursor {
+        return self;
+    }
+    fn write(self, buf: &[u8]) -> Result<u64, __SlaIoError> {
+        let i: u64 = 0;
+        while i < buf.len() as u64 {
+            let at = (*self.inner).pos + i;
+            if at < (*self.inner).buf.len() as u64 {
+                (*self.inner).buf[at as usize] =
+                    buf[i as usize];
+            } else {
+                while (*self.inner).buf.len() as u64 < at {
+                    (*self.inner).buf.push(0);
+                }
+                (*self.inner).buf.push(buf[i as usize]);
+            };
+            i = i + 1;
+        }
+        (*self.inner).pos =
+            (*self.inner).pos + buf.len() as u64;
+        return Ok(buf.len() as u64);
+    }
+    fn write_all(self, buf: &[u8]) -> Result<(), __SlaIoError> {
+        match self.write(buf) {
+            Ok(_) => {
+                return Ok(());
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        return Ok(());
+    }
+    fn flush(self) -> Result<(), __SlaIoError> {
+        return Ok(());
+    }
+    fn seek(
+        self, pos: __SlaIoSeekFrom
+    ) -> Result<u64, __SlaIoError> {
+        let base: i64 = 0;
+        let off: i64 = 0;
+        match pos {
+            __SlaIoSeekFrom::Start(n) => {
+                base = 0;
+                off = n as i64;
+            },
+            __SlaIoSeekFrom::Current(n) => {
+                base = (*self.inner).pos as i64;
+                off = n;
+            },
+            __SlaIoSeekFrom::End(n) => {
+                base = (*self.inner).buf.len() as i64;
+                off = n;
+            },
+        };
+        if base + off < 0 {
+            return Err(__SlaIoError {
+                code: 0, kind: 20,
+                msg: "invalid seek to a negative position",
+                custom: false
+            });
+        };
+        (*self.inner).pos = (base + off) as u64;
+        return Ok((*self.inner).pos);
+    }
+    fn stream_position(self) -> Result<u64, __SlaIoError> {
+        return Ok((*self.inner).pos);
+    }
+    fn rewind(self) -> Result<(), __SlaIoError> {
+        (*self.inner).pos = 0;
+        return Ok(());
+    }
+    fn position(self) -> u64 {
+        return (*self.inner).pos;
+    }
+    fn set_position(self, pos: u64) {
+        (*self.inner).pos = pos;
+    }
+    fn into_inner(self) -> Vec<u8> {
+        return (*self.inner).buf.clone();
+    }
+    fn get_ref(self) -> Vec<u8> {
+        return (*self.inner).buf.clone();
+    }
+    fn clone(self) -> __SlaIoCursor {
+        return self;
+    }
+    fn debug(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(&mut out, "Cursor { pos: ".as_bytes());
+        __sla_fs_push_u64(&mut out, (*self.inner).pos);
+        __sla_push_bytes(&mut out, ", .. }".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
+}
+struct __SlaIoBufState {
+    data: Vec<u8>, pos: u64, cap: u64
+}
+struct __SlaIoBufReader<T> {
+    inner: T, state: Rc<__SlaIoBufState>
+}
+fn __sla_io_buf_reader_new<T>(
+    inner: T
+) -> __SlaIoBufReader<T> {
+    return __sla_io_buf_reader_with_capacity(8192, inner);
+}
+fn __sla_io_buf_reader_with_capacity<T>(
+    cap: u64, inner: T
+) -> __SlaIoBufReader<T> {
+    return __SlaIoBufReader<T> {
+        inner: inner,
+        state: Rc::new(__SlaIoBufState {
+            data: Vec::new(), pos: 0, cap: cap
+        })
+    };
+}
+impl<T> __SlaIoBufReader<T> {
+    fn clone(self) -> __SlaIoBufReader<T> {
+        return self;
+    }
+    fn fill_buf(self) -> Result<Vec<u8>, __SlaIoError> {
+        if (*self.state).pos
+            >= (*self.state).data.len() as u64
+        {
+            (*self.state).data.truncate(0);
+            (*self.state).pos = 0;
+            let chunk: Vec<u8> =
+                vec![0u8; (*self.state).cap as usize];
+            let res: Result<u64, __SlaIoError> =
+                self.inner.read(
+                    &mut chunk[
+                        0..(*self.state).cap as usize]);
+            match res {
+                Ok(n) => {
+                    let i: u64 = 0;
+                    while i < n {
+                        (*self.state).data.push(
+                            chunk[i as usize]);
+                        i = i + 1;
+                    }
+                },
+                Err(e) => {
+                    return Err(e);
+                },
+            };
+        };
+        let avail: Vec<u8> = Vec::new();
+        let i: u64 = (*self.state).pos;
+        while i < (*self.state).data.len() as u64 {
+            avail.push((*self.state).data[i as usize]);
+            i = i + 1;
+        }
+        return Ok(avail);
+    }
+    fn consume(self, amt: u64) {
+        (*self.state).pos = (*self.state).pos + amt;
+        if (*self.state).pos
+            > (*self.state).data.len() as u64
+        {
+            (*self.state).pos =
+                (*self.state).data.len() as u64;
+        };
+    }
+    fn read(self, buf: &mut [u8]) -> Result<u64, __SlaIoError> {
+        if buf.len() == 0 {
+            return Ok(0);
+        };
+        match self.fill_buf() {
+            Ok(avail) => {
+                let n = buf.len() as u64;
+                if n > avail.len() as u64 {
+                    n = avail.len() as u64;
+                };
+                let i: u64 = 0;
+                while i < n {
+                    buf[i as usize] = avail[i as usize];
+                    i = i + 1;
+                }
+                self.consume(n);
+                return Ok(n);
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        return Ok(0);
+    }
+    fn read_exact(
+        self, buf: &mut [u8]
+    ) -> Result<(), __SlaIoError> {
+        return __sla_io_read_exact_gen(self, buf);
+    }
+    fn read_to_end(
+        self, buf: &mut Vec<u8>
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_to_end_gen(self, buf);
+    }
+    fn read_to_string(
+        self, buf: &mut String
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_to_string_gen(self, buf);
+    }
+    fn read_line(
+        self, buf: &mut String
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_line_gen(self, buf);
+    }
+    fn lines(self) -> __SlaIoLines<__SlaIoBufReader<T>> {
+        return __sla_io_lines(self);
+    }
+    fn bytes(self) -> __SlaIoBytes<__SlaIoBufReader<T>> {
+        return __sla_io_bytes(self);
+    }
+    fn take(
+        self, limit: u64
+    ) -> __SlaIoTake<__SlaIoBufReader<T>> {
+        return __sla_io_take(self, limit);
+    }
+    fn by_ref(self) -> __SlaIoBufReader<T> {
+        return self;
+    }
+    fn into_inner(self) -> T {
+        return self.inner;
+    }
+    fn get_ref(self) -> T {
+        return self.inner;
+    }
+    fn buffer(self) -> Vec<u8> {
+        let avail: Vec<u8> = Vec::new();
+        let i: u64 = (*self.state).pos;
+        while i < (*self.state).data.len() as u64 {
+            avail.push((*self.state).data[i as usize]);
+            i = i + 1;
+        }
+        return avail;
+    }
+    fn capacity(self) -> u64 {
+        return (*self.state).cap;
+    }
+}
+struct __SlaIoBufWriter<T> {
+    inner: T, state: Rc<__SlaIoBufState>
+}
+fn __sla_io_buf_writer_new<T>(
+    inner: T
+) -> __SlaIoBufWriter<T> {
+    return __sla_io_buf_writer_with_capacity(8192, inner);
+}
+fn __sla_io_buf_writer_with_capacity<T>(
+    cap: u64, inner: T
+) -> __SlaIoBufWriter<T> {
+    return __SlaIoBufWriter<T> {
+        inner: inner,
+        state: Rc::new(__SlaIoBufState {
+            data: Vec::new(), pos: 0, cap: cap
+        })
+    };
+}
+impl<T> __SlaIoBufWriter<T> {
+    fn clone(self) -> __SlaIoBufWriter<T> {
+        return self;
+    }
+    fn flush_buf(self) -> Result<(), __SlaIoError> {
+        if (*self.state).data.len() > 0 {
+            let res: Result<(), __SlaIoError> =
+                self.inner.write_all(&(*self.state).data);
+            match res {
+                Ok(()) => {
+                    (*self.state).data.truncate(0);
+                },
+                Err(e) => {
+                    return Err(e);
+                },
+            };
+        };
+        return Ok(());
+    }
+    fn write(self, buf: &[u8]) -> Result<u64, __SlaIoError> {
+        if (*self.state).data.len() as u64
+            + buf.len() as u64
+            > (*self.state).cap
+        {
+            match self.flush_buf() {
+                Ok(()) => {},
+                Err(e) => {
+                    return Err(e);
+                },
+            };
+        };
+        if buf.len() as u64 >= (*self.state).cap {
+            return self.inner.write(buf);
+        };
+        let i: u64 = 0;
+        while i < buf.len() as u64 {
+            (*self.state).data.push(buf[i as usize]);
+            i = i + 1;
+        }
+        return Ok(buf.len() as u64);
+    }
+    fn write_all(self, buf: &[u8]) -> Result<(), __SlaIoError> {
+        let off: u64 = 0;
+        while off < buf.len() as u64 {
+            match self.write(&buf[off as usize..]) {
+                Ok(0) => {
+                    return Err(__SlaIoError {
+                        code: 0, kind: 23,
+                        msg: "failed to write whole buffer",
+                        custom: false
+                    });
+                },
+                Ok(n) => {
+                    off = off + n;
+                },
+                Err(e) => {
+                    if e.kind != 35 {
+                        return Err(e);
+                    };
+                },
+            };
+        }
+        return Ok(());
+    }
+    fn flush(self) -> Result<(), __SlaIoError> {
+        match self.flush_buf() {
+            Ok(()) => {
+                return self.inner.flush();
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        return Ok(());
+    }
+    fn by_ref(self) -> __SlaIoBufWriter<T> {
+        return self;
+    }
+    fn into_inner(self) -> Result<T, __SlaIoError> {
+        match self.flush_buf() {
+            Ok(()) => {
+                return Ok(self.inner);
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        return Ok(self.inner);
+    }
+    fn get_ref(self) -> T {
+        return self.inner;
+    }
+    fn buffer(self) -> Vec<u8> {
+        return (*self.state).data.clone();
+    }
+    fn capacity(self) -> u64 {
+        return (*self.state).cap;
+    }
+}
+struct __SlaIoLimit { left: u64 }
+struct __SlaIoTake<T> {
+    inner: T, limit: Rc<__SlaIoLimit>
+}
+fn __sla_io_take<T>(
+    inner: T, limit: u64
+) -> __SlaIoTake<T> {
+    return __SlaIoTake<T> {
+        inner: inner,
+        limit: Rc::new(__SlaIoLimit { left: limit })
+    };
+}
+impl<T> __SlaIoTake<T> {
+    fn clone(self) -> __SlaIoTake<T> {
+        return self;
+    }
+    fn read(self, buf: &mut [u8]) -> Result<u64, __SlaIoError> {
+        if (*self.limit).left == 0 || buf.len() == 0 {
+            return Ok(0);
+        };
+        let cap = buf.len() as u64;
+        if cap > (*self.limit).left {
+            cap = (*self.limit).left;
+        };
+        let res: Result<u64, __SlaIoError> =
+            self.inner.read(&mut buf[0..cap as usize]);
+        match res {
+            Ok(n) => {
+                (*self.limit).left = (*self.limit).left - n;
+                return Ok(n);
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        return Ok(0);
+    }
+    fn read_exact(
+        self, buf: &mut [u8]
+    ) -> Result<(), __SlaIoError> {
+        return __sla_io_read_exact_gen(self, buf);
+    }
+    fn read_to_end(
+        self, buf: &mut Vec<u8>
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_to_end_gen(self, buf);
+    }
+    fn read_to_string(
+        self, buf: &mut String
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_to_string_gen(self, buf);
+    }
+    fn read_line(
+        self, buf: &mut String
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_line_gen(self, buf);
+    }
+    fn lines(self) -> __SlaIoLines<__SlaIoTake<T>> {
+        return __sla_io_lines(self);
+    }
+    fn bytes(self) -> __SlaIoBytes<__SlaIoTake<T>> {
+        return __sla_io_bytes(self);
+    }
+    fn by_ref(self) -> __SlaIoTake<T> {
+        return self;
+    }
+    fn limit(self) -> u64 {
+        return (*self.limit).left;
+    }
+    fn set_limit(self, limit: u64) {
+        (*self.limit).left = limit;
+    }
+    fn into_inner(self) -> T {
+        return self.inner;
+    }
+    fn get_ref(self) -> T {
+        return self.inner;
+    }
+}
+struct __SlaIoChainState { first_done: bool }
+struct __SlaIoChain<T, U> {
+    first: T, second: U, state: Rc<__SlaIoChainState>
+}
+fn __sla_io_chain<T, U>(
+    first: T, second: U
+) -> __SlaIoChain<T, U> {
+    return __SlaIoChain<T, U> {
+        first: first, second: second,
+        state: Rc::new(__SlaIoChainState {
+            first_done: false
+        })
+    };
+}
+impl<T, U> __SlaIoChain<T, U> {
+    fn clone(self) -> __SlaIoChain<T, U> {
+        return self;
+    }
+    fn read(self, buf: &mut [u8]) -> Result<u64, __SlaIoError> {
+        if buf.len() == 0 {
+            return Ok(0);
+        };
+        if !(*self.state).first_done {
+            let res: Result<u64, __SlaIoError> =
+                self.first.read(buf);
+            match res {
+                Ok(0) => {
+                    (*self.state).first_done = true;
+                },
+                Ok(n) => {
+                    return Ok(n);
+                },
+                Err(e) => {
+                    return Err(e);
+                },
+            };
+        };
+        return self.second.read(buf);
+    }
+    fn read_exact(
+        self, buf: &mut [u8]
+    ) -> Result<(), __SlaIoError> {
+        return __sla_io_read_exact_gen(self, buf);
+    }
+    fn read_to_end(
+        self, buf: &mut Vec<u8>
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_to_end_gen(self, buf);
+    }
+    fn read_to_string(
+        self, buf: &mut String
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_to_string_gen(self, buf);
+    }
+    fn read_line(
+        self, buf: &mut String
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_line_gen(self, buf);
+    }
+    fn lines(self) -> __SlaIoLines<__SlaIoChain<T, U>> {
+        return __sla_io_lines(self);
+    }
+    fn bytes(self) -> __SlaIoBytes<__SlaIoChain<T, U>> {
+        return __sla_io_bytes(self);
+    }
+    fn by_ref(self) -> __SlaIoChain<T, U> {
+        return self;
+    }
+}
+struct __SlaIoLines<T> { inner: T }
+fn __sla_io_lines<T>(inner: T) -> __SlaIoLines<T> {
+    return __SlaIoLines<T> { inner: inner };
+}
+impl<T> __SlaIoLines<T> {
+    fn clone(self) -> __SlaIoLines<T> {
+        return self;
+    }
+    fn next(self) -> Option<Result<String, __SlaIoError>> {
+        let line: String = String::new();
+        let res: Result<u64, __SlaIoError> =
+            self.inner.read_line(&mut line);
+        match res {
+            Ok(0) => {
+                return None;
+            },
+            Ok(_) => {
+                let lb = line.as_bytes();
+                let end = lb.len();
+                if end > 0 && lb[end - 1] == 10 {
+                    end = end - 1;
+                    if end > 0 && lb[end - 1] == 13 {
+                        end = end - 1;
+                    };
+                    line = __sla_str_from_bytes(&lb[0..end]);
+                };
+                return Some(Ok(line));
+            },
+            Err(e) => {
+                return Some(Err(e));
+            },
+        };
+        return None;
+    }
+}
+struct __SlaIoBytes<T> { inner: T }
+fn __sla_io_bytes<T>(inner: T) -> __SlaIoBytes<T> {
+    return __SlaIoBytes<T> { inner: inner };
+}
+impl<T> __SlaIoBytes<T> {
+    fn clone(self) -> __SlaIoBytes<T> {
+        return self;
+    }
+    fn next(self) -> Option<Result<u8, __SlaIoError>> {
+        let one: Vec<u8> = vec![0u8; 1];
+        let done: bool = false;
+        while !done {
+            let res: Result<u64, __SlaIoError> =
+                self.inner.read(&mut one[0..1]);
+            match res {
+                Ok(0) => {
+                    return None;
+                },
+                Ok(_) => {
+                    return Some(Ok(one[0]));
+                },
+                Err(e) => {
+                    if e.kind != 35 {
+                        return Some(Err(e));
+                    };
+                },
+            };
+        }
+        return None;
+    }
+}
+struct __SlaIoRepeat { byte: u8 }
+fn __sla_io_repeat(byte: u8) -> __SlaIoRepeat {
+    return __SlaIoRepeat { byte: byte };
+}
+impl __SlaIoRepeat {
+    fn read_to_string(
+        self, buf: &mut String
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_to_string_gen(self, buf);
+    }
+    fn read(self, buf: &mut [u8]) -> Result<u64, __SlaIoError> {
+        let i: u64 = 0;
+        while i < buf.len() as u64 {
+            buf[i as usize] = self.byte;
+            i = i + 1;
+        }
+        return Ok(buf.len() as u64);
+    }
+    fn read_exact(
+        self, buf: &mut [u8]
+    ) -> Result<(), __SlaIoError> {
+        return __sla_io_read_exact_gen(self, buf);
+    }
+    fn read_to_end(
+        self, buf: &mut Vec<u8>
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_to_end_gen(self, buf);
+    }
+    fn take(self, limit: u64) -> __SlaIoTake<__SlaIoRepeat> {
+        return __sla_io_take(self, limit);
+    }
+    fn chain<U>(
+        self, other: U
+    ) -> __SlaIoChain<__SlaIoRepeat, U> {
+        return __sla_io_chain(self, other);
+    }
+    fn bytes(self) -> __SlaIoBytes<__SlaIoRepeat> {
+        return __sla_io_bytes(self);
+    }
+    fn by_ref(self) -> __SlaIoRepeat {
+        return self;
+    }
+    fn clone(self) -> __SlaIoRepeat {
+        return self;
+    }
+    fn debug(self) -> String {
+        return "Repeat { .. }";
+    }
+}
+struct __SlaIoEmpty { }
+impl __SlaIoEmpty {
+    fn read(self, buf: &mut [u8]) -> Result<u64, __SlaIoError> {
+        return Ok(0);
+    }
+    fn read_exact(
+        self, buf: &mut [u8]
+    ) -> Result<(), __SlaIoError> {
+        return __sla_io_read_exact_gen(self, buf);
+    }
+    fn read_to_end(
+        self, buf: &mut Vec<u8>
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_to_end_gen(self, buf);
+    }
+    fn read_to_string(
+        self, buf: &mut String
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_to_string_gen(self, buf);
+    }
+    fn read_line(
+        self, buf: &mut String
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_line_gen(self, buf);
+    }
+    fn lines(self) -> __SlaIoLines<__SlaIoEmpty> {
+        return __sla_io_lines(self);
+    }
+    fn bytes(self) -> __SlaIoBytes<__SlaIoEmpty> {
+        return __sla_io_bytes(self);
+    }
+    fn take(self, limit: u64) -> __SlaIoTake<__SlaIoEmpty> {
+        return __sla_io_take(self, limit);
+    }
+    fn chain<U>(
+        self, other: U
+    ) -> __SlaIoChain<__SlaIoEmpty, U> {
+        return __sla_io_chain(self, other);
+    }
+    fn by_ref(self) -> __SlaIoEmpty {
+        return self;
+    }
+    fn clone(self) -> __SlaIoEmpty {
+        return self;
+    }
+    fn debug(self) -> String {
+        return "Empty { .. }";
+    }
+}
+struct __SlaIoSink { }
+impl __SlaIoSink {
+    fn write(self, buf: &[u8]) -> Result<u64, __SlaIoError> {
+        return Ok(buf.len() as u64);
+    }
+    fn write_all(self, buf: &[u8]) -> Result<(), __SlaIoError> {
+        return Ok(());
+    }
+    fn flush(self) -> Result<(), __SlaIoError> {
+        return Ok(());
+    }
+    fn by_ref(self) -> __SlaIoSink {
+        return self;
+    }
+    fn clone(self) -> __SlaIoSink {
+        return self;
+    }
+    fn debug(self) -> String {
+        return "Sink { .. }";
+    }
+}
+
+// shardT: a [Vec<u8>] writer header copied by value
+// loses length updates, so [BufWriter<Vec<u8>>] and
+// [io::copy] into a Vec take the destination by
+// [&mut] place instead of through the generic inner.
+fn __sla_io_bw_vec_flush_buf(
+    inner: &mut Vec<u8>, state: Rc<__SlaIoBufState>
+) -> Result<(), __SlaIoError> {
+    if (*state).data.len() > 0 {
+        match __sla_io_vec_write_all(
+            inner, &(*state).data)
+        {
+            Ok(()) => {
+                (*state).data.truncate(0);
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+    };
+    return Ok(());
+}
+fn __sla_io_bw_vec_write(
+    inner: &mut Vec<u8>, state: Rc<__SlaIoBufState>,
+    buf: &[u8]
+) -> Result<u64, __SlaIoError> {
+    if (*state).data.len() as u64 + buf.len() as u64
+        > (*state).cap
+    {
+        match __sla_io_bw_vec_flush_buf(inner, state.clone()) {
+            Ok(()) => {},
+            Err(e) => {
+                return Err(e);
+            },
+        };
+    };
+    if buf.len() as u64 >= (*state).cap {
+        return __sla_io_vec_write(inner, buf);
+    };
+    let i: u64 = 0;
+    while i < buf.len() as u64 {
+        (*state).data.push(buf[i as usize]);
+        i = i + 1;
+    }
+    return Ok(buf.len() as u64);
+}
+fn __sla_io_bw_vec_write_all(
+    inner: &mut Vec<u8>, state: Rc<__SlaIoBufState>,
+    buf: &[u8]
+) -> Result<(), __SlaIoError> {
+    let off: u64 = 0;
+    while off < buf.len() as u64 {
+        let res: Result<u64, __SlaIoError> =
+            __sla_io_bw_vec_write(
+                inner, state.clone(), &buf[off as usize..]);
+        match res {
+            Ok(0) => {
+                return Err(__SlaIoError {
+                    code: 0, kind: 23,
+                    msg: "failed to write whole buffer",
+                    custom: false
+                });
+            },
+            Ok(n) => {
+                off = off + n;
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+    }
+    return Ok(());
+}
+fn __sla_io_bw_vec_flush(
+    inner: &mut Vec<u8>, state: Rc<__SlaIoBufState>
+) -> Result<(), __SlaIoError> {
+    return __sla_io_bw_vec_flush_buf(inner, state.clone());
+}
+fn __sla_io_bw_vec_into_inner(
+    inner: &mut Vec<u8>, state: Rc<__SlaIoBufState>
+) -> Result<Vec<u8>, __SlaIoError> {
+    match __sla_io_bw_vec_flush_buf(inner, state.clone()) {
+        Ok(()) => {
+            return Ok(inner.clone());
+        },
+        Err(e) => {
+            return Err(e);
+        },
+    };
+    return Ok(inner.clone());
+}
+fn __sla_io_copy_to_vec<T>(
+    r: T, w: &mut Vec<u8>
+) -> Result<u64, __SlaIoError> {
+    let chunk: Vec<u8> = vec![0u8; 8192];
+    let total: u64 = 0;
+    let done: bool = false;
+    while !done {
+        let res: Result<u64, __SlaIoError> =
+            r.read(&mut chunk[0..8192]);
+        match res {
+            Ok(0) => {
+                done = true;
+            },
+            Ok(n) => {
+                match __sla_io_vec_write_all(
+                    w, &chunk[0..n as usize])
+                {
+                    Ok(()) => {
+                        total = total + n;
+                    },
+                    Err(e) => {
+                        return Err(e);
+                    },
+                };
+            },
+            Err(e) => {
+                if e.kind != 35 {
+                    return Err(e);
+                };
+            },
+        };
+    }
+    return Ok(total);
+}
+struct __SlaIoVecWriter { inner: Rc<Vec<u8>> }
+impl __SlaIoVecWriter {
+    fn clone(self) -> __SlaIoVecWriter {
+        return __SlaIoVecWriter {
+            inner: self.inner.clone()
+        };
+    }
+    fn write(self, buf: &[u8]) -> Result<u64, __SlaIoError> {
+        let i: u64 = 0;
+        while i < buf.len() as u64 {
+            (*self.inner).push(buf[i as usize]);
+            i = i + 1;
+        }
+        return Ok(buf.len() as u64);
+    }
+    fn write_all(self, buf: &[u8]) -> Result<(), __SlaIoError> {
+        match self.write(buf) {
+            Ok(_) => {
+                return Ok(());
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        return Ok(());
+    }
+    fn flush(self) -> Result<(), __SlaIoError> {
+        return Ok(());
+    }
+}
+struct __SlaIoVecWriterRef { place: &Vec<u8> }
+impl __SlaIoVecWriterRef {
+    // Borrowed [dyn Write] over a [Vec<u8>] place: the
+    // fat pointer carries the place address so writes
+    // alias the caller's Vec (a heap copy would lose
+    // the length updates).
+    fn write(self, buf: &[u8]) -> Result<u64, __SlaIoError> {
+        return __sla_io_vec_write(unsafe { &mut *self.place }, buf);
+    }
+    fn write_all(self, buf: &[u8]) -> Result<(), __SlaIoError> {
+        return __sla_io_vec_write_all(unsafe { &mut *self.place }, buf);
+    }
+    fn flush(self) -> Result<(), __SlaIoError> {
+        return Ok(());
+    }
+}
+struct __SlaIoSlice { data: Vec<u8> }
+fn __sla_io_slice_new(buf: &[u8]) -> __SlaIoSlice {
+    return __SlaIoSlice {
+        data: __sla_io_slice_to_vec(buf)
+    };
+}
+impl __SlaIoSlice {
+    fn len(self) -> u64 {
+        return self.data.len() as u64;
+    }
+    fn is_empty(self) -> bool {
+        return self.data.len() == 0;
+    }
+}
+fn __sla_io_mut_slice(buf: &mut [u8]) -> &[u8] {
+    return buf;
+}
+struct __SlaIoSliceMut { place: &[u8] }
+impl __SlaIoSliceMut {
+    fn len(self) -> u64 {
+        return self.place.len() as u64;
+    }
+    fn is_empty(self) -> bool {
+        return self.place.len() == 0;
+    }
+}
+fn __sla_io_write_vectored<T>(
+    w: T, parts: &[__SlaIoSlice]
+) -> Result<u64, __SlaIoError> {
+    let total: u64 = 0;
+    let i: u64 = 0;
+    while i < parts.len() as u64 {
+        let res: Result<(), __SlaIoError> =
+            w.write_all(&parts[i as usize].data);
+        match res {
+            Ok(()) => {
+                total = total
+                    + parts[i as usize].data.len() as u64;
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        i = i + 1;
+    }
+    return Ok(total);
+}
+fn __sla_io_write_vectored_to_vec(
+    w: &mut Vec<u8>, parts: &[__SlaIoSlice]
+) -> Result<u64, __SlaIoError> {
+    let total: u64 = 0;
+    let i: u64 = 0;
+    while i < parts.len() as u64 {
+        match __sla_io_vec_write_all(
+            w, &parts[i as usize].data)
+        {
+            Ok(()) => {
+                total = total
+                    + parts[i as usize].data.len() as u64;
+            },
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        i = i + 1;
+    }
+    return Ok(total);
+}
+fn __sla_io_read_vectored<T>(
+    r: T, bufs: &mut [__SlaIoSliceMut]
+) -> Result<u64, __SlaIoError> {
+    let total: u64 = 0;
+    let i: u64 = 0;
+    let eof: bool = false;
+    while i < bufs.len() as u64 && !eof {
+        let off: u64 = 0;
+        while off < bufs[i as usize].place.len() as u64
+            && !eof
+        {
+            let res: Result<u64, __SlaIoError> = r.read(
+                &mut bufs[i as usize].place[off as usize..]);
+            match res {
+                Ok(0) => {
+                    eof = true;
+                },
+                Ok(n) => {
+                    off = off + n;
+                    total = total + n;
+                },
+                Err(e) => {
+                    if e.kind != 35 {
+                        return Err(e);
+                    };
+                },
+            };
+        }
+        i = i + 1;
+    }
+    return Ok(total);
+}
+fn __sla_io_copy_from_slice<U>(
+    s: &[u8], w: U
+) -> (Result<u64, __SlaIoError>, u64) {
+    let res: Result<(), __SlaIoError> = w.write_all(s);
+    match res {
+        Ok(()) => {
+            return (Ok(s.len() as u64), s.len() as u64);
+        },
+        Err(e) => {
+            return (Err(e), 0);
+        },
+    };
+    return (Ok(0), 0);
+}
+fn __sla_io_copy_from_slice_to_vec(
+    s: &[u8], w: &mut Vec<u8>
+) -> (Result<u64, __SlaIoError>, u64) {
+    match __sla_io_vec_write_all(w, s) {
+        Ok(()) => {
+            return (Ok(s.len() as u64), s.len() as u64);
+        },
+        Err(e) => {
+            return (Err(e), 0);
+        },
+    };
+    return (Ok(0), 0);
+}
+fn __sla_io_slice_to_vec(s: &[u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec::new();
+    let i: u64 = 0;
+    while i < s.len() as u64 {
+        out.push(s[i as usize]);
+        i = i + 1;
+    }
+    return out;
+}
+fn __sla_io_vec_flush(
+    v: &mut Vec<u8>
+) -> Result<(), __SlaIoError> {
+    return Ok(());
+}
+fn __sla_io_string_write_str(
+    s: &mut String, arg: &str
+) -> Result<(), __SlaIoError> {
+    s.push_str(arg);
+    return Ok(());
+}
+fn __sla_io_string_write_all(
+    s: &mut String, buf: &[u8]
+) -> Result<(), __SlaIoError> {
+    // Only reached through a generic fmt::Write
+    // destination instantiated as String (write! over
+    // formatted bytes, always valid UTF-8).
+    s.push_str(__sla_str_from_bytes(buf).as_str());
+    return Ok(());
+}
+// shardT: [Read] for [&[u8]] advances the slice place.
+// A [&mut &[u8]] helper parameter does not alias the
+// caller's place in this subset, so each helper returns
+// the advanced slice beside the result and the mono
+// intercept assigns it back to the receiver place.
+fn __sla_io_slice_read(
+    s: &[u8], buf: &mut [u8]
+) -> (Result<u64, __SlaIoError>, u64) {
+    let n = buf.len() as u64;
+    if n > s.len() as u64 {
+        n = s.len() as u64;
+    };
+    let i: u64 = 0;
+    while i < n {
+        buf[i as usize] = s[i as usize];
+        i = i + 1;
+    }
+    return (Ok(n), n);
+}
+fn __sla_io_slice_read_exact(
+    s: &[u8], buf: &mut [u8]
+) -> (Result<(), __SlaIoError>, u64) {
+    if s.len() as u64 < buf.len() as u64 {
+        let i: u64 = 0;
+        while i < s.len() as u64 {
+            buf[i as usize] = s[i as usize];
+            i = i + 1;
+        }
+        return (
+            Err(__SlaIoError {
+                code: 0, kind: 37,
+                msg: "failed to fill whole buffer",
+                custom: false
+            }),
+            (s.len() as u64)
+        );
+    };
+    let i: u64 = 0;
+    while i < buf.len() as u64 {
+        buf[i as usize] = s[i as usize];
+        i = i + 1;
+    }
+    return (Ok(()), buf.len() as u64);
+}
+fn __sla_io_slice_read_to_end(
+    s: &[u8], buf: &mut Vec<u8>
+) -> (Result<u64, __SlaIoError>, u64) {
+    let i: u64 = 0;
+    while i < s.len() as u64 {
+        buf.push(s[i as usize]);
+        i = i + 1;
+    }
+    return (Ok(s.len() as u64), s.len() as u64);
+}
+fn __sla_io_slice_read_to_string(
+    s: &[u8], buf: &mut String
+) -> (Result<u64, __SlaIoError>, u64) {
+    match __sla_from_utf8(s) {
+        Ok(text) => {
+            buf.push_str(text.as_str());
+            return (Ok(s.len() as u64), (s.len() as u64));
+        },
+        Err(_) => {
+            return (
+                Err(__SlaIoError {
+                    code: 0, kind: 21,
+                    msg: "stream did not contain valid UTF-8",
+                    custom: false
+                }),
+                (s.len() as u64)
+            );
+        },
+    };
+    return (Ok(0), 0);
+}
+fn __sla_io_slice_read_line(
+    s: &[u8], buf: &mut String
+) -> (Result<u64, __SlaIoError>, u64) {
+    let end: u64 = 0;
+    let done: bool = false;
+    while !done && end < s.len() as u64 {
+        end = end + 1;
+        if s[(end - 1) as usize] == 10 {
+            done = true;
+        };
+    }
+    match __sla_from_utf8(&s[0..end as usize]) {
+        Ok(text) => {
+            buf.push_str(text.as_str());
+            return (Ok(end), end);
+        },
+        Err(_) => {
+            return (
+                Err(__SlaIoError {
+                    code: 0, kind: 21,
+                    msg: "stream did not contain valid UTF-8",
+                    custom: false
+                }),
+                end
+            );
+        },
+    };
+    return (Ok(0), 0);
+}
+// shardT: dyn delegate wrappers (distinct names so
+// the trait-impl bodies do not rename to themselves).
+fn __sla_io_dyn_cursor_read(v: __SlaIoCursor, buf: &mut [u8]) -> Result<u64, __SlaIoError> { return v.read(buf); }
+fn __sla_io_dyn_cursor_read_exact(v: __SlaIoCursor, buf: &mut [u8]) -> Result<(), __SlaIoError> { return v.read_exact(buf); }
+fn __sla_io_dyn_cursor_read_to_end(v: __SlaIoCursor, buf: &mut Vec<u8>) -> Result<u64, __SlaIoError> { return v.read_to_end(buf); }
+fn __sla_io_dyn_cursor_read_to_string(v: __SlaIoCursor, buf: &mut String) -> Result<u64, __SlaIoError> { return v.read_to_string(buf); }
+fn __sla_io_dyn_file_read(v: __SlaIoFile, buf: &mut [u8]) -> Result<u64, __SlaIoError> { return v.read(buf); }
+fn __sla_io_dyn_file_read_exact(v: __SlaIoFile, buf: &mut [u8]) -> Result<(), __SlaIoError> { return v.read_exact(buf); }
+fn __sla_io_dyn_file_read_to_end(v: __SlaIoFile, buf: &mut Vec<u8>) -> Result<u64, __SlaIoError> { return v.read_to_end(buf); }
+fn __sla_io_dyn_file_read_to_string(v: __SlaIoFile, buf: &mut String) -> Result<u64, __SlaIoError> { return v.read_to_string(buf); }
+fn __sla_io_dyn_tcp_read(v: __SlaNetTcpStream, buf: &mut [u8]) -> Result<u64, __SlaIoError> { return v.read(buf); }
+fn __sla_io_dyn_tcp_read_exact(v: __SlaNetTcpStream, buf: &mut [u8]) -> Result<(), __SlaIoError> { return v.read_exact(buf); }
+fn __sla_io_dyn_tcp_read_to_end(v: __SlaNetTcpStream, buf: &mut Vec<u8>) -> Result<u64, __SlaIoError> { return v.read_to_end(buf); }
+fn __sla_io_dyn_tcp_read_to_string(v: __SlaNetTcpStream, buf: &mut String) -> Result<u64, __SlaIoError> { return v.read_to_string(buf); }
+fn __sla_io_dyn_stdin_read(v: __SlaIoStdin, buf: &mut [u8]) -> Result<u64, __SlaIoError> { return v.read(buf); }
+fn __sla_io_dyn_stdin_read_exact(v: __SlaIoStdin, buf: &mut [u8]) -> Result<(), __SlaIoError> { return v.read_exact(buf); }
+fn __sla_io_dyn_stdin_read_to_end(v: __SlaIoStdin, buf: &mut Vec<u8>) -> Result<u64, __SlaIoError> { return v.read_to_end(buf); }
+fn __sla_io_dyn_stdin_read_to_string(v: __SlaIoStdin, buf: &mut String) -> Result<u64, __SlaIoError> { return v.read_to_string(buf); }
+fn __sla_io_dyn_repeat_read(v: __SlaIoRepeat, buf: &mut [u8]) -> Result<u64, __SlaIoError> { return v.read(buf); }
+fn __sla_io_dyn_repeat_read_exact(v: __SlaIoRepeat, buf: &mut [u8]) -> Result<(), __SlaIoError> { return v.read_exact(buf); }
+fn __sla_io_dyn_repeat_read_to_end(v: __SlaIoRepeat, buf: &mut Vec<u8>) -> Result<u64, __SlaIoError> { return v.read_to_end(buf); }
+fn __sla_io_dyn_repeat_read_to_string(v: __SlaIoRepeat, buf: &mut String) -> Result<u64, __SlaIoError> { return v.read_to_string(buf); }
+fn __sla_io_dyn_empty_read(v: __SlaIoEmpty, buf: &mut [u8]) -> Result<u64, __SlaIoError> { return v.read(buf); }
+fn __sla_io_dyn_empty_read_exact(v: __SlaIoEmpty, buf: &mut [u8]) -> Result<(), __SlaIoError> { return v.read_exact(buf); }
+fn __sla_io_dyn_empty_read_to_end(v: __SlaIoEmpty, buf: &mut Vec<u8>) -> Result<u64, __SlaIoError> { return v.read_to_end(buf); }
+fn __sla_io_dyn_empty_read_to_string(v: __SlaIoEmpty, buf: &mut String) -> Result<u64, __SlaIoError> { return v.read_to_string(buf); }
+fn __sla_io_dyn_stdout_write(v: __SlaIoStdout, buf: &[u8]) -> Result<u64, __SlaIoError> { return v.write(buf); }
+fn __sla_io_dyn_stdout_write_all(v: __SlaIoStdout, buf: &[u8]) -> Result<(), __SlaIoError> { return v.write_all(buf); }
+fn __sla_io_dyn_stdout_flush(v: __SlaIoStdout) -> Result<(), __SlaIoError> { return v.flush(); }
+fn __sla_io_dyn_stderr_write(v: __SlaIoStderr, buf: &[u8]) -> Result<u64, __SlaIoError> { return v.write(buf); }
+fn __sla_io_dyn_stderr_write_all(v: __SlaIoStderr, buf: &[u8]) -> Result<(), __SlaIoError> { return v.write_all(buf); }
+fn __sla_io_dyn_stderr_flush(v: __SlaIoStderr) -> Result<(), __SlaIoError> { return v.flush(); }
+fn __sla_io_dyn_file_write(v: __SlaIoFile, buf: &[u8]) -> Result<u64, __SlaIoError> { return v.write(buf); }
+fn __sla_io_dyn_file_write_all(v: __SlaIoFile, buf: &[u8]) -> Result<(), __SlaIoError> { return v.write_all(buf); }
+fn __sla_io_dyn_file_flush(v: __SlaIoFile) -> Result<(), __SlaIoError> { return v.flush(); }
+fn __sla_io_dyn_tcp_write(v: __SlaNetTcpStream, buf: &[u8]) -> Result<u64, __SlaIoError> { return v.write(buf); }
+fn __sla_io_dyn_tcp_write_all(v: __SlaNetTcpStream, buf: &[u8]) -> Result<(), __SlaIoError> { return v.write_all(buf); }
+fn __sla_io_dyn_tcp_flush(v: __SlaNetTcpStream) -> Result<(), __SlaIoError> { return v.flush(); }
+fn __sla_io_dyn_cursor_write(v: __SlaIoCursor, buf: &[u8]) -> Result<u64, __SlaIoError> { return v.write(buf); }
+fn __sla_io_dyn_cursor_write_all(v: __SlaIoCursor, buf: &[u8]) -> Result<(), __SlaIoError> { return v.write_all(buf); }
+fn __sla_io_dyn_cursor_flush(v: __SlaIoCursor) -> Result<(), __SlaIoError> { return v.flush(); }
+fn __sla_io_dyn_sink_write(v: __SlaIoSink, buf: &[u8]) -> Result<u64, __SlaIoError> { return v.write(buf); }
+fn __sla_io_dyn_sink_write_all(v: __SlaIoSink, buf: &[u8]) -> Result<(), __SlaIoError> { return v.write_all(buf); }
+fn __sla_io_dyn_sink_flush(v: __SlaIoSink) -> Result<(), __SlaIoError> { return v.flush(); }
+fn __sla_io_dyn_vecwriter_write(v: __SlaIoVecWriter, buf: &[u8]) -> Result<u64, __SlaIoError> { return v.write(buf); }
+fn __sla_io_dyn_vecwriter_write_all(v: __SlaIoVecWriter, buf: &[u8]) -> Result<(), __SlaIoError> { return v.write_all(buf); }
+fn __sla_io_dyn_vecwriter_flush(v: __SlaIoVecWriter) -> Result<(), __SlaIoError> { return v.flush(); }
+fn __sla_io_dyn_vecwriterref_write(v: __SlaIoVecWriterRef, buf: &[u8]) -> Result<u64, __SlaIoError> { return v.write(buf); }
+fn __sla_io_dyn_vecwriterref_write_all(v: __SlaIoVecWriterRef, buf: &[u8]) -> Result<(), __SlaIoError> { return v.write_all(buf); }
+fn __sla_io_dyn_vecwriterref_flush(v: __SlaIoVecWriterRef) -> Result<(), __SlaIoError> { return v.flush(); }
 impl __SlaIoOpenOptions {
     fn new() -> __SlaIoOpenOptions {
         return __SlaIoOpenOptions {
@@ -11430,12 +15425,12 @@ fn __sla_fs_check_path(bytes: &[u8]) -> Result<(), __SlaIoError> {
     let i: u64 = 0;
     while i < bytes.len() as u64 {
         if bytes[i as usize] == 0 {
-            return Err(__SlaIoError { code: 0, kind: 20 });
+            return Err(__SlaIoError { code: 0, kind: 20, msg: "", custom: false });
         };
         i = i + 1;
     }
     if bytes.len() > 4095 {
-        return Err(__SlaIoError { code: 36, kind: 33 });
+        return Err(__SlaIoError { code: 36, kind: 33, msg: "", custom: false });
     };
     return Ok(());
 }
@@ -11503,93 +15498,6 @@ impl __SlaFsPermissions {
         let out: Vec<u8> = Vec::new();
         __sla_push_bytes(&mut out, "Permissions { mode: ".as_bytes());
         __sla_fs_push_u64(&mut out, self.mode as u64);
-        __sla_push_bytes(&mut out, " }".as_bytes());
-        return __sla_str_from_bytes(&out);
-    }
-}
-struct __SlaSystemTime { secs: i64, nanos: u32 }
-struct __SlaSystemTimeError { secs: i64, nanos: u32 }
-impl __SlaSystemTimeError {
-    fn duration(self) -> __SlaDuration {
-        return __SlaDuration {
-            ns: (self.secs as u64) * 1000000000
-                + self.nanos as u64
-        };
-    }
-    fn debug(self) -> String {
-        let out: Vec<u8> = Vec::new();
-        __sla_push_bytes(
-            &mut out, "SystemTimeError(".as_bytes());
-        __sla_fs_push_i64(&mut out, self.secs);
-        __sla_push_bytes(&mut out, ".".as_bytes());
-        __sla_fs_push_u64(&mut out, self.nanos as u64);
-        __sla_push_bytes(&mut out, "s)".as_bytes());
-        return __sla_str_from_bytes(&out);
-    }
-}
-fn __sla_system_time_epoch() -> __SlaSystemTime {
-    return __SlaSystemTime { secs: 0, nanos: 0 };
-}
-fn __sla_system_time_now() -> __SlaSystemTime {
-    let ns = sa_time_unix_ns();
-    return __SlaSystemTime {
-        secs: ns / 1000000000,
-        nanos: (ns % 1000000000) as u32
-    };
-}
-impl __SlaSystemTime {
-    fn duration_since(
-        self, earlier: __SlaSystemTime
-    ) -> Result<__SlaDuration, __SlaSystemTimeError> {
-        let d = (self.secs - earlier.secs) * 1000000000
-            + (self.nanos as i64 - earlier.nanos as i64);
-        if d < 0 {
-            let a = 0 - d;
-            return Err(__SlaSystemTimeError {
-                secs: a / 1000000000,
-                nanos: (a % 1000000000) as u32
-            });
-        };
-        return Ok(__SlaDuration { ns: d as u64 });
-    }
-    fn elapsed(self) -> Result<__SlaDuration, __SlaSystemTimeError> {
-        return __sla_system_time_now().duration_since(self);
-    }
-    fn checked_add(
-        self, d: __SlaDuration
-    ) -> Option<__SlaSystemTime> {
-        let total = self.nanos as u64 + (d.ns % 1000000000);
-        return Some(__SlaSystemTime {
-            secs: self.secs + (d.ns / 1000000000) as i64
-                + (total / 1000000000) as i64,
-            nanos: (total % 1000000000) as u32
-        });
-    }
-    fn checked_sub(
-        self, d: __SlaDuration
-    ) -> Option<__SlaSystemTime> {
-        let total = self.secs * 1000000000
-            + self.nanos as i64 - d.ns as i64;
-        if total < 0 {
-            return None;
-        };
-        return Some(__SlaSystemTime {
-            secs: total / 1000000000,
-            nanos: (total % 1000000000) as u32
-        });
-    }
-    fn clone(self) -> __SlaSystemTime {
-        return __SlaSystemTime {
-            secs: self.secs, nanos: self.nanos
-        };
-    }
-    fn debug(self) -> String {
-        let out: Vec<u8> = Vec::new();
-        __sla_push_bytes(
-            &mut out, "SystemTime { tv_sec: ".as_bytes());
-        __sla_fs_push_i64(&mut out, self.secs);
-        __sla_push_bytes(&mut out, ", tv_nsec: ".as_bytes());
-        __sla_fs_push_u64(&mut out, self.nanos as u64);
         __sla_push_bytes(&mut out, " }".as_bytes());
         return __sla_str_from_bytes(&out);
     }
@@ -11752,7 +15660,7 @@ fn __sla_fs_stat_bytes(
         cur = __sla_fs_join_bytes(&parent, &target.bytes);
         hops = hops + 1;
     }
-    return Err(__SlaIoError { code: 40, kind: 18 });
+    return Err(__SlaIoError { code: 40, kind: 18, msg: "", custom: false });
 }
 impl __SlaFsMetadata {
     fn len(self) -> u64 { return self.len; }
@@ -11769,27 +15677,24 @@ impl __SlaFsMetadata {
         self
     ) -> Result<__SlaSystemTime, __SlaIoError> {
         return Ok(__SlaSystemTime {
-            secs: self.mtime,
-            nanos: self.mtime_nsec as u32
+            ns: self.mtime * 1000000000 + self.mtime_nsec
         });
     }
     fn accessed(
         self
     ) -> Result<__SlaSystemTime, __SlaIoError> {
         return Ok(__SlaSystemTime {
-            secs: self.atime,
-            nanos: self.atime_nsec as u32
+            ns: self.atime * 1000000000 + self.atime_nsec
         });
     }
     fn created(
         self
     ) -> Result<__SlaSystemTime, __SlaIoError> {
         if self.btime_ms <= 0 {
-            return Err(__SlaIoError { code: 0, kind: 36 });
+            return Err(__SlaIoError { code: 0, kind: 36, msg: "", custom: false });
         };
         return Ok(__SlaSystemTime {
-            secs: self.btime_ms / 1000,
-            nanos: ((self.btime_ms % 1000) * 1000000) as u32
+            ns: self.btime_ms * 1000000
         });
     }
     fn dev(self) -> u64 { return self.dev; }
@@ -11907,7 +15812,7 @@ fn __sla_fs_create_dir_all_bytes(
     };
     let parent = __sla_fs_parent_bytes(bytes);
     if parent.len() == bytes.len() {
-        return Err(__SlaIoError { code: 2, kind: 0 });
+        return Err(__SlaIoError { code: 2, kind: 0, msg: "", custom: false });
     };
     match __sla_fs_create_dir_all_bytes(&parent) {
         Ok(()) => {},
@@ -11975,7 +15880,7 @@ impl __SlaFsDirEntry {
             },
             Err(e) => { return Err(e); },
         };
-        return Err(__SlaIoError { code: 0, kind: 39 });
+        return Err(__SlaIoError { code: 0, kind: 39, msg: "", custom: false });
     }
     fn metadata(
         self
@@ -12122,7 +16027,7 @@ fn __sla_fs_remove_dir_all_bytes(
         Err(e) => return Err(e),
     };
     if m.kind != 2 {
-        return Err(__SlaIoError { code: 20, kind: 14 });
+        return Err(__SlaIoError { code: 20, kind: 14, msg: "", custom: false });
     };
     let rd = match __sla_fs_read_dir_bytes(bytes) {
         Ok(r) => r,
@@ -12268,9 +16173,9 @@ fn __sla_fs_read_to_string_bytes(
     };
     match __sla_from_utf8(&data) {
         Ok(s) => return Ok(s),
-        Err(_) => return Err(__SlaIoError { code: 0, kind: 21 }),
+        Err(_) => return Err(__SlaIoError { code: 0, kind: 21, msg: "stream did not contain valid UTF-8", custom: false }),
     };
-    return Err(__SlaIoError { code: 0, kind: 21 });
+    return Err(__SlaIoError { code: 0, kind: 21, msg: "stream did not contain valid UTF-8", custom: false });
 }
 fn __sla_fs_file_open_bytes(
     bytes: &[u8]
@@ -12325,7 +16230,7 @@ fn __sla_available_parallelism()
         i = i + 1;
     }
     if count < 1 {
-        return Err(__SlaIoError { code: 0, kind: 36 });
+        return Err(__SlaIoError { code: 0, kind: 36, msg: "", custom: false });
     };
     return Ok(__SlaNonZeroUsize { v: count });
 }
@@ -12767,6 +16672,9 @@ impl __SlaSystemTimeError {
     }
 }
 struct __SlaSystemTime { ns: i64 }
+fn __sla_system_time_epoch() -> __SlaSystemTime {
+    return __SlaSystemTime { ns: 0 };
+}
 fn __sla_system_time_now() -> __SlaSystemTime {
     return __SlaSystemTime { ns: sa_time_unix_ns() };
 }
@@ -12862,6 +16770,11 @@ fn __sla_thread_sleep(d: __SlaDuration) {
     // sub-ms sleep slept 0).
     sa_time_sleep_ns(d.ns);
 }
+fn __sla_thread_yield_now() {
+    // shardAD (L6): std::thread::yield_now over the
+    // runtime sched_yield extern.
+    sa_thread_yield_now();
+}
 fn __sla_process_exit(code: i32) {
     sys_exit(code);
 }
@@ -12907,6 +16820,11 @@ struct __SlaPathBuf { bytes: Vec<u8> }
 struct __SlaCowStr { s: String }
 impl __SlaCowStr {
     fn display(self) -> String {
+        return self.s;
+    }
+    fn to_string(self) -> String {
+        // shardAW: Cow<str> Display to_string
+        // (rt_filename_dirname/basename prelude shape).
         return self.s;
     }
     fn debug(self) -> String {
@@ -13002,7 +16920,274 @@ fn __sla_utf8_lossy(bytes: &[u8]) -> String {
     }
     return __sla_str_from_bytes(&out);
 }
+fn __sla_str_replace(s: &str, from: &str, to: &str) -> String {
+    // shardAD (L6): str::replace, byte-wise non-overlapping
+    // search; an empty [from] inserts [to] at every char
+    // boundary including both ends (the Rust rule).
+    let sb = s.as_bytes();
+    let fb = from.as_bytes();
+    let tb = to.as_bytes();
+    let out: Vec<u8> = Vec::new();
+    let n = sb.len() as u64;
+    let m = fb.len() as u64;
+    let i: u64 = 0;
+    if m == 0 {
+        while i < n {
+            if sb[i as usize] < 128 || sb[i as usize] >= 192 {
+                let k: u64 = 0;
+                while k < tb.len() as u64 {
+                    out.push(tb[k as usize]);
+                    k = k + 1;
+                }
+            };
+            out.push(sb[i as usize]);
+            i = i + 1;
+        }
+        let k: u64 = 0;
+        while k < tb.len() as u64 {
+            out.push(tb[k as usize]);
+            k = k + 1;
+        }
+        return __sla_str_from_bytes(&out);
+    };
+    while i < n {
+        let hit: bool = false;
+        if i + m <= n {
+            let k: u64 = 0;
+            hit = true;
+            while k < m {
+                if sb[(i + k) as usize] != fb[k as usize] {
+                    hit = false;
+                };
+                k = k + 1;
+            }
+        };
+        if hit {
+            let k: u64 = 0;
+            while k < tb.len() as u64 {
+                out.push(tb[k as usize]);
+                k = k + 1;
+            }
+            i = i + m;
+        } else {
+            out.push(sb[i as usize]);
+            i = i + 1;
+        };
+    }
+    return __sla_str_from_bytes(&out);
+}
+fn __sla_str_repeat(s: &str, n: u64) -> String {
+    // shardAD (L6): str::repeat as a prelude helper so call
+    // sites stay small (inline loop expansion pushed json
+    // pretty-printing over the fn-size limit).
+    let sb = s.as_bytes();
+    let out: Vec<u8> = Vec::new();
+    let i: u64 = 0;
+    while i < n {
+        let k: u64 = 0;
+        while k < sb.len() as u64 {
+            out.push(sb[k as usize]);
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return __sla_str_from_bytes(&out);
+}
+fn __sla_str_escape_default(s: &str) -> String {
+    // shardAW (L5b whole json): str::escape_default (the
+    // rt_string_escaped prelude shape); Rust semantics:
+    // tab/CR/LF/backslash/quotes escaped, printable ASCII
+    // verbatim, everything else as \u{hex}.  Byte loop
+    // with manual UTF-8 decode: the prelude also splices
+    // into plain (non-rattle) programs via try_into, where
+    // [str::chars] is not modelled.
+    let out: String = String::new();
+    let sb = s.as_bytes();
+    let n: u64 = sb.len() as u64;
+    let i: u64 = 0;
+    while i < n {
+        let b: u32 = sb[i as usize] as u32;
+        let v: u32 = b;
+        let adv: u64 = 1;
+        if b >= 240 {
+            v = ((b & 7) << 18)
+                | ((sb[(i + 1) as usize] as u32 & 63) << 12)
+                | ((sb[(i + 2) as usize] as u32 & 63) << 6)
+                | (sb[(i + 3) as usize] as u32 & 63);
+            adv = 4;
+        } else if b >= 224 {
+            v = ((b & 15) << 12)
+                | ((sb[(i + 1) as usize] as u32 & 63) << 6)
+                | (sb[(i + 2) as usize] as u32 & 63);
+            adv = 3;
+        } else if b >= 192 {
+            v = ((b & 31) << 6)
+                | (sb[(i + 1) as usize] as u32 & 63);
+            adv = 2;
+        };
+        i = i + adv;
+        if v == 9 {
+            out.push_str("\\t");
+        } else if v == 13 {
+            out.push_str("\\r");
+        } else if v == 10 {
+            out.push_str("\\n");
+        } else if v == 92 {
+            out.push_str("\\\\");
+        } else if v == 39 {
+            out.push_str("\\'");
+        } else if v == 34 {
+            out.push_str("\\\"");
+        } else if v >= 32 && v < 127 {
+            out.push(v as u8 as char);
+        } else {
+            out.push_str("\\u{");
+            let digits: String = String::new();
+            let x: u32 = v;
+            if x == 0 {
+                digits.push('0');
+            };
+            while x > 0 {
+                let d: u32 = x % 16;
+                if d < 10 {
+                    digits.push((48 + d) as u8 as char);
+                } else {
+                    digits.push((87 + d) as u8 as char);
+                };
+                x = x / 16;
+            };
+            let j: u64 = digits.len() as u64;
+            while j > 0 {
+                j = j - 1;
+                out.push(digits.as_bytes()[j as usize] as char);
+            };
+            out.push('}');
+        };
+    }
+    return out;
+}
+fn __sla_f64_display(v: f64) -> String {
+    // shardAW: Rust [Display] for f64 differs from the
+    // shortest/Debug form the runtime renders: no trailing
+    // [.0] ([3] not [3.0]) and never exponent notation
+    // ([1e21] prints in full).  Transform the Debug text.
+    let s = format!("{:?}", v);
+    let sb = s.as_bytes();
+    let n: u64 = sb.len() as u64;
+    let ei: u64 = n;
+    let i: u64 = 0;
+    while i < n {
+        if sb[i as usize] == 101 {
+            ei = i;
+        };
+        i = i + 1;
+    }
+    if ei == n {
+        if n >= 2 && sb[(n - 2) as usize] == 46
+            && sb[(n - 1) as usize] == 48
+        {
+            let out: Vec<u8> = Vec::new();
+            let k: u64 = 0;
+            while k < n - 2 {
+                out.push(sb[k as usize]);
+                k = k + 1;
+            }
+            return __sla_str_from_bytes(&out);
+        };
+        return s;
+    };
+    let start: u64 = 0;
+    let neg: bool = sb[0] == 45;
+    if neg {
+        start = 1;
+    };
+    let digits: Vec<u8> = Vec::new();
+    let int_digits: i64 = 0;
+    let seen_dot: bool = false;
+    let j: u64 = start;
+    while j < ei {
+        let c = sb[j as usize];
+        if c == 46 {
+            seen_dot = true;
+        } else {
+            digits.push(c);
+            if !seen_dot {
+                int_digits = int_digits + 1;
+            };
+        };
+        j = j + 1;
+    }
+    let exp: i64 = 0;
+    let esign: i64 = 1;
+    let k: u64 = ei + 1;
+    if k < n && sb[k as usize] == 43 {
+        k = k + 1;
+    } else if k < n && sb[k as usize] == 45 {
+        esign = -1;
+        k = k + 1;
+    };
+    while k < n {
+        exp = exp * 10 + (sb[k as usize] - 48) as i64;
+        k = k + 1;
+    }
+    let point: i64 = int_digits + esign * exp;
+    let dlen: i64 = digits.len() as i64;
+    let out: Vec<u8> = Vec::new();
+    if neg {
+        out.push(45);
+    };
+    if point <= 0 {
+        out.push(48);
+        out.push(46);
+        let z: i64 = 0;
+        while z < -point {
+            out.push(48);
+            z = z + 1;
+        }
+        let d: i64 = 0;
+        while d < dlen {
+            out.push(digits[d as usize]);
+            d = d + 1;
+        }
+    } else if point >= dlen {
+        let d: i64 = 0;
+        while d < dlen {
+            out.push(digits[d as usize]);
+            d = d + 1;
+        }
+        let z: i64 = dlen;
+        while z < point {
+            out.push(48);
+            z = z + 1;
+        }
+    } else {
+        let d: i64 = 0;
+        while d < point {
+            out.push(digits[d as usize]);
+            d = d + 1;
+        }
+        out.push(46);
+        while d < dlen {
+            out.push(digits[d as usize]);
+            d = d + 1;
+        }
+        while out.len() > 0
+            && out[(out.len() - 1) as usize] == 48
+        {
+            out.pop();
+        }
+        if out.len() > 0
+            && out[(out.len() - 1) as usize] == 46
+        {
+            out.pop();
+        };
+    };
+    return __sla_str_from_bytes(&out);
+}
 impl __SlaOsString {
+    fn default() -> __SlaOsString {
+        return __SlaOsString { bytes: Vec::new() };
+    }
     fn debug(self) -> String {
         return __sla_os_debug(&self.bytes);
     }
@@ -13026,6 +17211,11 @@ impl __SlaOsString {
     }
 }
 impl __SlaPathBuf {
+    fn default() -> __SlaPathBuf {
+        // shardAW: PathBuf::default is the empty path
+        // (env::current_dir().unwrap_or_default()).
+        return __SlaPathBuf { bytes: Vec::new() };
+    }
     fn debug(self) -> String {
         return __sla_os_debug(&self.bytes);
     }
@@ -13244,8 +17434,8 @@ impl __SlaPathBuf {
             Some(p) => p,
             None => __SlaPathBuf { bytes: Vec::new() },
         };
-        self.bytes = base.join(
-            __sla_path_buf_from(name)).bytes;
+        let joined = base.join(__sla_path_buf_from(name));
+        self.bytes = joined.bytes;
     }
     fn with_file_name(self, name: &str) -> __SlaPathBuf {
         let out = self.clone();
@@ -13276,8 +17466,9 @@ impl __SlaPathBuf {
                     stem.push(46);
                     __sla_push_bytes(&mut stem, ext.as_bytes());
                 };
-                self.bytes = parent.join(
-                    __SlaPathBuf { bytes: stem }).bytes;
+                let joined = parent.join(
+                    __SlaPathBuf { bytes: stem });
+                self.bytes = joined.bytes;
                 return true;
             },
             None => { return false; },
@@ -13538,29 +17729,50 @@ fn __sla_env_var_os(key: &str) -> Option<__SlaOsString> {
     };
     return None;
 }
+fn __sla_env_set_var(key: &str, value: &str) {
+    // shardR: [std::env::set_var] over [sa_env_set_var];
+    // string-ish arguments arrive as &str through the
+    // async rewrite's bytes conversion at the call site
+    // shape used by [var] (key as &str).  A failed set
+    // (NUL / '=' in key) panics loudly like Rust std,
+    // never a silent no-op.
+    let rc = sa_env_set_var(
+        STR_PTR(key) as u64, key.len() as u64,
+        STR_PTR(value) as u64, value.len() as u64);
+    if rc != 0 {
+        panic(9414);
+    };
+}
+fn __sla_env_remove_var(key: &str) {
+    let rc = sa_env_remove_var(
+        STR_PTR(key) as u64, key.len() as u64);
+    if rc != 0 {
+        panic(9415);
+    };
+}
 fn __sla_env_current_exe()
     -> Result<__SlaPathBuf, __SlaIoError> {
     match __sla_env_buf_bytes(sa_env_current_exe()) {
         None => {
-            return Err(__SlaIoError { code: 0, kind: 39 });
+            return Err(__SlaIoError { code: 0, kind: 39, msg: "", custom: false });
         },
         Some(bytes) => {
             return Ok(__SlaPathBuf { bytes: bytes });
         },
     };
-    return Err(__SlaIoError { code: 0, kind: 39 });
+    return Err(__SlaIoError { code: 0, kind: 39, msg: "", custom: false });
 }
 fn __sla_env_current_dir()
     -> Result<__SlaPathBuf, __SlaIoError> {
     match __sla_env_buf_bytes(sa_env_current_dir()) {
         None => {
-            return Err(__SlaIoError { code: 0, kind: 39 });
+            return Err(__SlaIoError { code: 0, kind: 39, msg: "", custom: false });
         },
         Some(bytes) => {
             return Ok(__SlaPathBuf { bytes: bytes });
         },
     };
-    return Err(__SlaIoError { code: 0, kind: 39 });
+    return Err(__SlaIoError { code: 0, kind: 39, msg: "", custom: false });
 }
 fn __sla_env_temp_dir() -> __SlaPathBuf {
     match __sla_env_buf_bytes(sa_env_temp_dir()) {
@@ -13707,10 +17919,10 @@ fn __sla_net_close_udp(handle: u64) {
     };
 }
 fn __sla_net_invalid_input() -> __SlaIoError {
-    return __SlaIoError { code: 0, kind: 20 };
+    return __SlaIoError { code: 0, kind: 20, msg: "", custom: false };
 }
 fn __sla_net_not_connected() -> __SlaIoError {
-    return __SlaIoError { code: 107, kind: 7 };
+    return __SlaIoError { code: 107, kind: 7, msg: "", custom: false };
 }
 fn __sla_net_status(rc: i32) -> Result<(), __SlaIoError> {
     if rc == 0 {
@@ -14028,7 +18240,7 @@ fn __sla_net_parse_socket_addr(
         if port < 0 {
             return Err(__sla_net_invalid_input());
         };
-        match __sla_net_parse_ip(&ip_str) {
+        match __sla_net_parse_ip(ip_str.as_str()) {
             Ok(ip) => {
                 return Ok(__SlaNetSocketAddr {
                     ip: ip, port: port as u16
@@ -14056,7 +18268,7 @@ fn __sla_net_parse_socket_addr(
     if port < 0 {
         return Err(__sla_net_invalid_input());
     };
-    match __sla_net_parse_ip(&ip_str) {
+    match __sla_net_parse_ip(ip_str.as_str()) {
         Ok(ip) => {
             return Ok(__SlaNetSocketAddr {
                 ip: ip, port: port as u16
@@ -14170,7 +18382,7 @@ fn __sla_net_addr_from_handle(
     let frc = sa_net_addr_free(h);
     if frc != 0 {
     };
-    match __sla_net_parse_ip(&host) {
+    match __sla_net_parse_ip(host.as_str()) {
         Ok(ip) => {
             return Ok(__SlaNetSocketAddr {
                 ip: ip, port: port as u16
@@ -14464,67 +18676,82 @@ impl __SlaNetSocketAddr {
         return self.display();
     }
 }
+fn __sla_io_os_message(code: i32) -> &str {
+    let msg = "";
+    match code {
+        1 => { msg = "Operation not permitted"; },
+        2 => { msg = "No such file or directory"; },
+        4 => { msg = "Interrupted system call"; },
+        5 => { msg = "Input/output error"; },
+        9 => { msg = "Bad file descriptor"; },
+        11 => { msg = "Resource temporarily unavailable"; },
+        13 => { msg = "Permission denied"; },
+        17 => { msg = "File exists"; },
+        22 => { msg = "Invalid argument"; },
+        24 => { msg = "Too many open files"; },
+        32 => { msg = "Broken pipe"; },
+        36 => { msg = "File name too long"; },
+        39 => { msg = "Directory not empty"; },
+        40 => { msg = "Too many levels of symbolic links"; },
+        61 => { msg = "No data available"; },
+        89 => { msg = "Destination address required"; },
+        95 => { msg = "Operation not supported"; },
+        98 => { msg = "Address already in use"; },
+        99 => { msg = "Cannot assign requested address"; },
+        100 => { msg = "Network is down"; },
+        101 => { msg = "Network is unreachable"; },
+        103 => {
+            msg = "Software caused connection abort";
+        },
+        104 => { msg = "Connection reset by peer"; },
+        107 => {
+            msg = "Transport endpoint is not connected";
+        },
+        110 => { msg = "Connection timed out"; },
+        111 => { msg = "Connection refused"; },
+        113 => { msg = "No route to host"; },
+        _ => { msg = "OS error"; },
+    };
+    return msg;
+}
+fn __sla_io_kind_message(kind: i32) -> &str {
+    // Rust ErrorKind Display text (oracle-measured).
+    let msg = "";
+    match kind {
+        0 => { msg = "entity not found"; },
+        1 => { msg = "permission denied"; },
+        2 => { msg = "connection refused"; },
+        3 => { msg = "connection reset"; },
+        6 => { msg = "connection aborted"; },
+        7 => { msg = "not connected"; },
+        8 => { msg = "address in use"; },
+        9 => { msg = "address not available"; },
+        11 => { msg = "broken pipe"; },
+        12 => { msg = "entity already exists"; },
+        13 => { msg = "operation would block"; },
+        20 => { msg = "invalid input parameter"; },
+        21 => { msg = "invalid data"; },
+        22 => { msg = "timed out"; },
+        23 => { msg = "write zero"; },
+        35 => { msg = "operation interrupted"; },
+        37 => { msg = "unexpected end of file"; },
+        _ => { msg = "other error"; },
+    };
+    return msg;
+}
 impl __SlaIoError {
     fn display(self) -> String {
         // Rust io::Error Display for an OS error:
         // "<strerror> (os error <errno>)".  The modelled
         // error carries no custom message, so library
         // errors (code 0) render by kind.
-        let msg = "";
+        if self.msg.len() > 0 {
+            return self.msg.clone();
+        };
         if self.code == 0 {
-            match self.kind {
-                20 => {
-                    msg = "invalid input parameter";
-                },
-                21 => {
-                    msg = "invalid data";
-                },
-                23 => {
-                    msg = "failed to write whole buffer";
-                },
-                37 => {
-                    msg = "failed to fill whole buffer";
-                },
-                _ => {
-                    msg = "other error";
-                },
-            };
-            return msg;
+            return __sla_io_kind_message(self.kind);
         };
-        match self.code {
-            1 => { msg = "Operation not permitted"; },
-            2 => { msg = "No such file or directory"; },
-            4 => { msg = "Interrupted system call"; },
-            5 => { msg = "Input/output error"; },
-            9 => { msg = "Bad file descriptor"; },
-            11 => { msg = "Resource temporarily unavailable"; },
-            13 => { msg = "Permission denied"; },
-            17 => { msg = "File exists"; },
-            22 => { msg = "Invalid argument"; },
-            24 => { msg = "Too many open files"; },
-            32 => { msg = "Broken pipe"; },
-            36 => { msg = "File name too long"; },
-            39 => { msg = "Directory not empty"; },
-            40 => { msg = "Too many levels of symbolic links"; },
-            61 => { msg = "No data available"; },
-            89 => { msg = "Destination address required"; },
-            95 => { msg = "Operation not supported"; },
-            98 => { msg = "Address already in use"; },
-            99 => { msg = "Cannot assign requested address"; },
-            100 => { msg = "Network is down"; },
-            101 => { msg = "Network is unreachable"; },
-            103 => {
-                msg = "Software caused connection abort";
-            },
-            104 => { msg = "Connection reset by peer"; },
-            107 => {
-                msg = "Transport endpoint is not connected";
-            },
-            110 => { msg = "Connection timed out"; },
-            111 => { msg = "Connection refused"; },
-            113 => { msg = "No route to host"; },
-            _ => { msg = "OS error"; },
-        };
+        let msg = __sla_io_os_message(self.code);
         let out: Vec<u8> = Vec::new();
         __sla_push_bytes(&mut out, msg.as_bytes());
         __sla_push_bytes(&mut out, " (os error ".as_bytes());
@@ -14721,7 +18948,7 @@ impl __SlaNetTcpStream {
             match self.read(&mut rest) {
                 Ok(0) => {
                     return Err(__SlaIoError {
-                        code: 0, kind: 37
+                        code: 0, kind: 37, msg: "failed to fill whole buffer", custom: false
                     });
                 },
                 Ok(n) => {
@@ -14791,7 +19018,7 @@ impl __SlaNetTcpStream {
             match self.write(rest) {
                 Ok(0) => {
                     return Err(__SlaIoError {
-                        code: 0, kind: 23
+                        code: 0, kind: 23, msg: "failed to write whole buffer", custom: false
                     });
                 },
                 Ok(n) => {
@@ -14983,7 +19210,7 @@ impl __SlaNetTcpStream {
             return Ok(None);
         };
         return Ok(Some(__SlaIoError {
-            code: code, kind: __sla_io_kind_of(code)
+            code: code, kind: __sla_io_kind_of(code), msg: "", custom: false
         }));
     }
     fn debug(&self) -> String {
@@ -15011,6 +19238,33 @@ impl __SlaNetTcpStream {
         };
         __sla_push_bytes(&mut out, " }".as_bytes());
         return __sla_str_from_bytes(&out);
+    }
+    fn read_to_string(
+        &self, buf: &mut String
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_to_string_gen(
+            (*self).clone(), buf);
+    }
+    fn bytes(&self) -> __SlaIoBytes<__SlaNetTcpStream> {
+        return __sla_io_bytes((*self).clone());
+    }
+    fn take(
+        &self, limit: u64
+    ) -> __SlaIoTake<__SlaNetTcpStream> {
+        return __sla_io_take((*self).clone(), limit);
+    }
+    fn chain<U>(
+        &self, other: U
+    ) -> __SlaIoChain<__SlaNetTcpStream, U> {
+        return __sla_io_chain((*self).clone(), other);
+    }
+    fn by_ref(&self) -> __SlaNetTcpStream {
+        return (*self).clone();
+    }
+    fn clone(&self) -> __SlaNetTcpStream {
+        return __SlaNetTcpStream {
+            inner: self.inner.clone()
+        };
     }
 }
 impl __SlaNetTcpListener {
@@ -15548,6 +19802,1673 @@ impl __SlaNetUdpSocket {
         return __sla_str_from_bytes(&out);
     }
 }
+// shardR: modelled std::process surface.  [Command] is
+// an [Rc]-shared builder inner (chained and statement
+// forms both mutate it, like [OpenOptions]); [Child]
+// carries the pid plus the cached wait status behind an
+// [Rc] and the three pipe ends as [Option] fields whose
+// payload is the [File] fd payload, so the last drop (or
+// an explicit [drop]) closes the fd.  Spawning rides
+// [sa_unix_spawn] (argv/envp (ptr,len) vectors, 64-byte
+// stdio/cwd cfg, PATH search flag, synchronous exec
+// failure as [-errno]) with [sa_pipe] pipe ends;
+// waiting rides [sa_unix_waitpid] so [ExitStatus]
+// carries the raw wait status (code/signal/core).
+// Environment: [env_clear] builds an exact envp;
+// overrides/removals without [env_clear] are applied to
+// the parent environment around the spawn and restored
+// after (the SA surface has no environ enumeration
+// exit, so a concurrent env reader can observe the
+// override during the spawn window -- documented
+// deviation, see the shard report).
+struct __SlaProcStdio { kind: i64, fd: i64 }
+struct __SlaProcExitStatus { raw: i32 }
+struct __SlaProcOutput {
+    status: __SlaProcExitStatus,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>
+}
+struct __SlaProcExitCode { code: u8 }
+struct __SlaProcChildStdin { inner: Rc<__SlaIoFileFd> }
+struct __SlaProcChildStdout { inner: Rc<__SlaIoFileFd> }
+struct __SlaProcChildStderr { inner: Rc<__SlaIoFileFd> }
+struct __SlaProcChildInner {
+    pid: i64, waited: bool, raw: i32
+}
+struct __SlaProcChild {
+    inner: Rc<__SlaProcChildInner>,
+    stdin: Option<__SlaProcChildStdin>,
+    stdout: Option<__SlaProcChildStdout>,
+    stderr: Option<__SlaProcChildStderr>
+}
+struct __SlaProcCommandInner {
+    program: Vec<u8>,
+    args: Vec<Vec<u8>>,
+    env_keys: Vec<Vec<u8>>,
+    env_vals: Vec<Vec<u8>>,
+    env_has_val: Vec<bool>,
+    env_cleared: bool,
+    cwd: Vec<u8>,
+    has_cwd: bool,
+    stdin_kind: i64, stdin_fd: i64, stdin_set: bool,
+    stdout_kind: i64, stdout_fd: i64, stdout_set: bool,
+    stderr_kind: i64, stderr_fd: i64, stderr_set: bool
+}
+struct __SlaProcCommand {
+    inner: Rc<__SlaProcCommandInner>
+}
+fn __sla_process_id() -> u32 {
+    return sa_std_process_id();
+}
+fn __sla_process_abort() {
+    // Rattle [std::process::abort] traps with SIGILL
+    // (oracle rc 132), not Rust's SIGABRT; match the
+    // oracle signal, then exit 132 if it is blocked.
+    let rc = sa_unix_kill(
+        sa_std_process_id() as i32, 4);
+    if rc != 0 {
+        // fall through to the exit below
+    };
+    sys_exit(132);
+}
+fn __sla_proc_bytes_ptr(bytes: &[u8]) -> u64 {
+    // Borrowed slice address.  [vec.as_ptr()] on a
+    // [Vec<u8>] value copies the Vec first in this
+    // frontend, so the pointer would name the copy's
+    // buffer (measured: [sa_pipe] wrote the fds into a
+    // dead copy and the original stayed zeroed).
+    return (bytes.as_ptr() as ptr) as u64;
+}
+fn __sla_proc_copy_bytes(bytes: &[u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec::new();
+    __sla_push_bytes(&mut out, bytes);
+    return out;
+}
+fn __sla_proc_bytes_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    };
+    let i: u64 = 0;
+    while i < a.len() as u64 {
+        if a[i as usize] != b[i as usize] {
+            return false;
+        };
+        i = i + 1;
+    }
+    return true;
+}
+fn __sla_proc_has_nul(bytes: &[u8]) -> bool {
+    let i: u64 = 0;
+    while i < bytes.len() as u64 {
+        if bytes[i as usize] == 0 {
+            return true;
+        };
+        i = i + 1;
+    }
+    return false;
+}
+fn __sla_proc_invalid_input() -> __SlaIoError {
+    return __SlaIoError { code: 0, kind: 20, msg: "", custom: false };
+}
+fn __sla_proc_stdio_kind(kind: i64) -> __SlaProcStdio {
+    return __SlaProcStdio { kind: kind, fd: -1 };
+}
+fn __sla_proc_stdio_from_fd(fd: i64) -> __SlaProcStdio {
+    // Dup so the config outlives the source handle; the
+    // dup is leaked (one fd per [from], no drop hook on
+    // the plain [Stdio] value).
+    if fd < 0 {
+        panic(9411);
+    };
+    // F_DUPFD_CLOEXEC = 1030 (docs/SA_UNIX.md fcntl
+    // whitelist); returns the new fd directly.
+    let dup_fd = sa_fcntl(fd as i32, 1030, 0);
+    if dup_fd < 0 {
+        panic(9411);
+    };
+    return __SlaProcStdio {
+        kind: 3, fd: dup_fd as i64
+    };
+}
+impl __SlaProcStdio {
+    fn clone(self) -> __SlaProcStdio {
+        return self;
+    }
+    fn debug(self) -> String {
+        if self.kind == 1 {
+            return "Stdio::piped".to_string();
+        };
+        if self.kind == 2 {
+            return "Stdio::null".to_string();
+        };
+        if self.kind == 3 {
+            let out: Vec<u8> = Vec::new();
+            __sla_push_bytes(
+                &mut out, "Stdio::from_fd(".as_bytes());
+            __sla_fs_push_i64(&mut out, self.fd);
+            out.push(41);
+            return __sla_str_from_bytes(&out);
+        };
+        return "Stdio::inherit".to_string();
+    }
+}
+impl __SlaProcExitStatus {
+    fn success(self) -> bool {
+        return self.raw == 0;
+    }
+    fn code(self) -> Option<i32> {
+        if (self.raw & 127) == 0 {
+            return Some((self.raw >> 8) & 255);
+        };
+        return None;
+    }
+    fn signal(self) -> Option<i32> {
+        let sig = self.raw & 127;
+        if sig != 0 && sig != 127 {
+            return Some(sig);
+        };
+        return None;
+    }
+    fn core_dumped(self) -> bool {
+        let sig = self.raw & 127;
+        return sig != 0 && sig != 127
+            && (self.raw & 128) != 0;
+    }
+    fn stopped_signal(self) -> Option<i32> {
+        if (self.raw & 255) == 127 {
+            return Some((self.raw >> 8) & 255);
+        };
+        return None;
+    }
+    fn continued(self) -> bool {
+        return self.raw == 65535;
+    }
+    fn clone(self) -> __SlaProcExitStatus {
+        return self;
+    }
+    fn display(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        match self.code() {
+            Some(c) => {
+                __sla_push_bytes(
+                    &mut out, "exit status: ".as_bytes());
+                __sla_fs_push_i64(&mut out, c as i64);
+            },
+            None => {
+                match self.signal() {
+                    Some(sig) => {
+                        __sla_push_bytes(
+                            &mut out, "signal: ".as_bytes());
+                        __sla_fs_push_i64(
+                            &mut out, sig as i64);
+                        let name = __sla_proc_signal_name(sig);
+                        if name.len() > 0 {
+                            __sla_push_bytes(
+                                &mut out, " (".as_bytes());
+                            __sla_push_bytes(
+                                &mut out, name.as_bytes());
+                            out.push(41);
+                        };
+                        if self.core_dumped() {
+                            __sla_push_bytes(
+                                &mut out,
+                                " (core dumped)".as_bytes());
+                        };
+                    },
+                    None => {
+                        __sla_push_bytes(
+                            &mut out,
+                            "exit status: unknown".as_bytes());
+                    },
+                };
+            },
+        };
+        return __sla_str_from_bytes(&out);
+    }
+    fn debug(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(
+            &mut out,
+            "ExitStatus(unix_wait_status(".as_bytes());
+        __sla_fs_push_i64(&mut out, self.raw as i64);
+        __sla_push_bytes(&mut out, "))".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
+    fn to_string(self) -> String {
+        return self.display();
+    }
+}
+fn __sla_proc_signal_name(sig: i32) -> String {
+    match sig {
+        1 => { return "SIGHUP".to_string(); },
+        2 => { return "SIGINT".to_string(); },
+        3 => { return "SIGQUIT".to_string(); },
+        4 => { return "SIGILL".to_string(); },
+        6 => { return "SIGABRT".to_string(); },
+        8 => { return "SIGFPE".to_string(); },
+        9 => { return "SIGKILL".to_string(); },
+        11 => { return "SIGSEGV".to_string(); },
+        13 => { return "SIGPIPE".to_string(); },
+        14 => { return "SIGALRM".to_string(); },
+        15 => { return "SIGTERM".to_string(); },
+        _ => { return "".to_string(); },
+    };
+    return "".to_string();
+}
+impl __SlaProcExitCode {
+    fn clone(self) -> __SlaProcExitCode {
+        return self;
+    }
+    fn debug(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(
+            &mut out,
+            "ExitCode(unix_exit_status(".as_bytes());
+        __sla_fs_push_u64(&mut out, self.code as u64);
+        __sla_push_bytes(&mut out, "))".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
+}
+impl __SlaProcOutput {
+    fn clone(self) -> __SlaProcOutput {
+        return __SlaProcOutput {
+            status: self.status,
+            stdout: __sla_proc_copy_bytes(&self.stdout),
+            stderr: __sla_proc_copy_bytes(&self.stderr)
+        };
+    }
+    fn debug(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(
+            &mut out, "Output { status: ".as_bytes());
+        __sla_push_bytes(
+            &mut out, self.status.debug().as_bytes());
+        __sla_push_bytes(
+            &mut out, ", stdout: ".as_bytes());
+        __sla_push_bytes(
+            &mut out, __sla_os_debug(&self.stdout).as_bytes());
+        __sla_push_bytes(
+            &mut out, ", stderr: ".as_bytes());
+        __sla_push_bytes(
+            &mut out, __sla_os_debug(&self.stderr).as_bytes());
+        __sla_push_bytes(&mut out, " }".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
+}
+impl __SlaProcChildStdin {
+    fn write_all(
+        self, buf: &[u8]
+    ) -> Result<(), __SlaIoError> {
+        return __sla_io_write_all((*self.inner).fd, buf);
+    }
+    fn write(self, buf: &[u8]) -> Result<u64, __SlaIoError> {
+        let f = __SlaIoFile { inner: self.inner };
+        return f.write(buf);
+    }
+    fn flush(self) -> Result<(), __SlaIoError> {
+        return Ok(());
+    }
+    fn as_raw_fd(self) -> i32 {
+        return (*self.inner).fd as i32;
+    }
+    fn into_raw_fd(self) -> i32 {
+        let fd = (*self.inner).fd;
+        (*self.inner).fd = -1;
+        return fd as i32;
+    }
+    fn debug(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(
+            &mut out, "ChildStdin { fd: ".as_bytes());
+        __sla_fs_push_i64(&mut out, (*self.inner).fd);
+        __sla_push_bytes(&mut out, ", .. }".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
+}
+impl __SlaProcChildStdout {
+    fn read(self, buf: &mut [u8]) -> Result<u64, __SlaIoError> {
+        let f = __SlaIoFile { inner: self.inner };
+        return f.read(buf);
+    }
+    fn read_exact(
+        self, buf: &mut [u8]
+    ) -> Result<(), __SlaIoError> {
+        let f = __SlaIoFile { inner: self.inner };
+        return f.read_exact(buf);
+    }
+    fn read_to_end(
+        self, buf: &mut Vec<u8>
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_to_end((*self.inner).fd, buf);
+    }
+    fn read_to_string(
+        self, buf: &mut String
+    ) -> Result<u64, __SlaIoError> {
+        let f = __SlaIoFile { inner: self.inner };
+        return f.read_to_string(buf);
+    }
+    fn as_raw_fd(self) -> i32 {
+        return (*self.inner).fd as i32;
+    }
+    fn into_raw_fd(self) -> i32 {
+        let fd = (*self.inner).fd;
+        (*self.inner).fd = -1;
+        return fd as i32;
+    }
+    fn debug(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(
+            &mut out, "ChildStdout { fd: ".as_bytes());
+        __sla_fs_push_i64(&mut out, (*self.inner).fd);
+        __sla_push_bytes(&mut out, ", .. }".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
+}
+impl __SlaProcChildStderr {
+    fn read(self, buf: &mut [u8]) -> Result<u64, __SlaIoError> {
+        let f = __SlaIoFile { inner: self.inner };
+        return f.read(buf);
+    }
+    fn read_exact(
+        self, buf: &mut [u8]
+    ) -> Result<(), __SlaIoError> {
+        let f = __SlaIoFile { inner: self.inner };
+        return f.read_exact(buf);
+    }
+    fn read_to_end(
+        self, buf: &mut Vec<u8>
+    ) -> Result<u64, __SlaIoError> {
+        return __sla_io_read_to_end((*self.inner).fd, buf);
+    }
+    fn read_to_string(
+        self, buf: &mut String
+    ) -> Result<u64, __SlaIoError> {
+        let f = __SlaIoFile { inner: self.inner };
+        return f.read_to_string(buf);
+    }
+    fn as_raw_fd(self) -> i32 {
+        return (*self.inner).fd as i32;
+    }
+    fn into_raw_fd(self) -> i32 {
+        let fd = (*self.inner).fd;
+        (*self.inner).fd = -1;
+        return fd as i32;
+    }
+    fn debug(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(
+            &mut out, "ChildStderr { fd: ".as_bytes());
+        __sla_fs_push_i64(&mut out, (*self.inner).fd);
+        __sla_push_bytes(&mut out, ", .. }".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
+}
+impl __SlaProcChild {
+    fn id(self) -> u32 {
+        return (*self.inner).pid as u32;
+    }
+    fn wait(
+        self
+    ) -> Result<__SlaProcExitStatus, __SlaIoError> {
+        if (*self.inner).waited {
+            return Ok(__SlaProcExitStatus {
+                raw: (*self.inner).raw
+            });
+        };
+        let done: bool = false;
+        while !done {
+            let raw: i32 = 0;
+            let rc = sa_unix_waitpid(
+                (*self.inner).pid as i32, &raw, 0);
+            if rc > 0 {
+                (*self.inner).waited = true;
+                (*self.inner).raw = raw;
+                done = true;
+            } else if rc == 0 - 4 {
+                // EINTR: retry, like Rust std wait
+            } else {
+                let e = 0 - rc;
+                return Err(__SlaIoError {
+                    code: e, kind: __sla_io_kind_of(e), msg: "", custom: false
+                });
+            };
+        }
+        return Ok(__SlaProcExitStatus {
+            raw: (*self.inner).raw
+        });
+    }
+    fn try_wait(
+        self
+    ) -> Result<Option<__SlaProcExitStatus>, __SlaIoError> {
+        if (*self.inner).waited {
+            return Ok(Some(__SlaProcExitStatus {
+                raw: (*self.inner).raw
+            }));
+        };
+        let raw: i32 = 0;
+        let rc = sa_unix_waitpid(
+            (*self.inner).pid as i32, &raw, 1);
+        if rc > 0 {
+            (*self.inner).waited = true;
+            (*self.inner).raw = raw;
+            return Ok(Some(__SlaProcExitStatus { raw: raw }));
+        };
+        if rc == 0 {
+            return Ok(None);
+        };
+        let e = 0 - rc;
+        return Err(__SlaIoError {
+            code: e, kind: __sla_io_kind_of(e), msg: "", custom: false
+        });
+    }
+    fn kill(self) -> Result<(), __SlaIoError> {
+        if (*self.inner).waited {
+            return Ok(());
+        };
+        let rc = sa_unix_kill((*self.inner).pid as i32, 9);
+        if rc == 0 {
+            return Ok(());
+        };
+        let e = 0 - rc;
+        return Err(__SlaIoError {
+            code: e, kind: __sla_io_kind_of(e), msg: "", custom: false
+        });
+    }
+    fn wait_with_output(
+        self
+    ) -> Result<__SlaProcOutput, __SlaIoError> {
+        // Rust drops the child's stdin first (EOF), then
+        // reads stdout and stderr concurrently; the
+        // drain below polls both nonblocking so a child
+        // filling both pipes cannot deadlock.
+        match self.stdin {
+            Some(s) => {
+                let fd = s.into_raw_fd();
+                if fd >= 0 {
+                    let rc = sa_fd_close(fd);
+                    if rc != 0 {
+                    };
+                };
+            },
+            None => {
+            },
+        };
+        let out_fd: i64 = -1;
+        match self.stdout {
+            Some(s) => { out_fd = s.as_raw_fd() as i64; },
+            None => {
+            },
+        };
+        let err_fd: i64 = -1;
+        match self.stderr {
+            Some(s) => { err_fd = s.as_raw_fd() as i64; },
+            None => {
+            },
+        };
+        let stdout: Vec<u8> = Vec::new();
+        let stderr: Vec<u8> = Vec::new();
+        match __sla_proc_drain2(
+            out_fd, err_fd, &mut stdout, &mut stderr)
+        {
+            Ok(_) => {
+            },
+            Err(e) => { return Err(e); },
+        };
+        match self.wait() {
+            Ok(status) => {
+                return Ok(__SlaProcOutput {
+                    status: status,
+                    stdout: stdout,
+                    stderr: stderr
+                });
+            },
+            Err(e) => { return Err(e); },
+        };
+        return Err(__sla_proc_invalid_input());
+    }
+    fn debug(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(
+            &mut out, "Child { pid: ".as_bytes());
+        __sla_fs_push_i64(&mut out, (*self.inner).pid);
+        __sla_push_bytes(&mut out, ", .. }".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
+}
+fn __sla_proc_set_nonblock(fd: i64) {
+    if fd >= 0 {
+        let fl = sa_fcntl(fd as i32, 3, 0);
+        if fl >= 0 {
+            let rc = sa_fcntl(fd as i32, 4, fl | 2048);
+            if rc != 0 {
+            };
+        };
+    };
+}
+// Read one nonblocking chunk: 1 = bytes appended,
+// 0 = EOF/closed, -1 = would block, -2 = error (errno
+// in [sa_last_errno] via the returned pair's second
+// slot is not modelled; the caller reads the slot).
+fn __sla_proc_drain_step(
+    fd: i64, buf: &mut Vec<u8>
+) -> i64 {
+    if fd < 0 {
+        return 0;
+    };
+    let chunk: [u8; 8192] = [0; 8192];
+    let n = unsafe {
+        sa_fd_read(fd as i32, chunk.as_ptr(), 8192)
+    };
+    if n > 0 {
+        let j: u64 = 0;
+        while j < n as u64 {
+            buf.push(chunk[j as usize]);
+            j = j + 1;
+        }
+        return 1;
+    };
+    if n == 0 {
+        return 0;
+    };
+    let e = sa_last_errno();
+    if e == 11 || e == 4 {
+        return 0 - 1;
+    };
+    return 0 - 2;
+}
+fn __sla_proc_drain2(
+    out_fd: i64, err_fd: i64,
+    stdout: &mut Vec<u8>, stderr: &mut Vec<u8>
+) -> Result<(), __SlaIoError> {
+    __sla_proc_set_nonblock(out_fd);
+    __sla_proc_set_nonblock(err_fd);
+    let out_open: bool = out_fd >= 0;
+    let err_open: bool = err_fd >= 0;
+    while out_open || err_open {
+        let progressed: bool = false;
+        if out_open {
+            let step = __sla_proc_drain_step(out_fd, stdout);
+            if step == 1 {
+                progressed = true;
+            } else if step == 0 {
+                out_open = false;
+            } else if step == 0 - 2 {
+                return Err(__sla_io_last_error());
+            };
+        };
+        if err_open {
+            let step = __sla_proc_drain_step(err_fd, stderr);
+            if step == 1 {
+                progressed = true;
+            } else if step == 0 {
+                err_open = false;
+            } else if step == 0 - 2 {
+                return Err(__sla_io_last_error());
+            };
+        };
+        if !progressed && (out_open || err_open) {
+            let rc = sa_time_sleep_ns(1000000);
+            if rc != 0 {
+            };
+        };
+    }
+    return Ok(());
+}
+fn __sla_proc_command_new(
+    program: &[u8]
+) -> __SlaProcCommand {
+    let empty_args: Vec<Vec<u8>> = Vec::new();
+    let empty_keys: Vec<Vec<u8>> = Vec::new();
+    let empty_vals: Vec<Vec<u8>> = Vec::new();
+    let empty_has: Vec<bool> = Vec::new();
+    let empty_cwd: Vec<u8> = Vec::new();
+    return __SlaProcCommand {
+        inner: Rc::new(__SlaProcCommandInner {
+            program: __sla_proc_copy_bytes(program),
+            args: empty_args,
+            env_keys: empty_keys,
+            env_vals: empty_vals,
+            env_has_val: empty_has,
+            env_cleared: false,
+            cwd: empty_cwd,
+            has_cwd: false,
+            stdin_kind: 0, stdin_fd: -1, stdin_set: false,
+            stdout_kind: 0, stdout_fd: -1,
+            stdout_set: false,
+            stderr_kind: 0, stderr_fd: -1,
+            stderr_set: false
+        })
+    };
+}
+impl __SlaProcCommand {
+    fn arg_bytes(
+        self, arg: &[u8]
+    ) -> __SlaProcCommand {
+        (*self.inner).args.push(
+            __sla_proc_copy_bytes(arg));
+        return self;
+    }
+    fn args_string_vec(
+        self, args: &Vec<String>
+    ) -> __SlaProcCommand {
+        let i: u64 = 0;
+        while i < args.len() as u64 {
+            (*self.inner).args.push(
+                __sla_proc_copy_bytes(
+                    args[i as usize].as_bytes()));
+            i = i + 1;
+        }
+        return self;
+    }
+    fn env_bytes(
+        self, key: &[u8], value: &[u8]
+    ) -> __SlaProcCommand {
+        let i: u64 = 0;
+        let found: bool = false;
+        while i < (*self.inner).env_keys.len() as u64
+            && !found
+        {
+            if __sla_proc_bytes_eq(
+                &(*self.inner).env_keys[i as usize], key)
+            {
+                (*self.inner).env_vals[i as usize] =
+                    __sla_proc_copy_bytes(value);
+                (*self.inner).env_has_val[i as usize] = true;
+                found = true;
+            };
+            i = i + 1;
+        }
+        if !found {
+            (*self.inner).env_keys.push(
+                __sla_proc_copy_bytes(key));
+            (*self.inner).env_vals.push(
+                __sla_proc_copy_bytes(value));
+            (*self.inner).env_has_val.push(true);
+        };
+        return self;
+    }
+    fn env_remove_bytes(
+        self, key: &[u8]
+    ) -> __SlaProcCommand {
+        let i: u64 = 0;
+        let found: bool = false;
+        while i < (*self.inner).env_keys.len() as u64
+            && !found
+        {
+            if __sla_proc_bytes_eq(
+                &(*self.inner).env_keys[i as usize], key)
+            {
+                (*self.inner).env_has_val[i as usize] =
+                    false;
+                found = true;
+            };
+            i = i + 1;
+        }
+        if !found {
+            let empty: Vec<u8> = Vec::new();
+            (*self.inner).env_keys.push(
+                __sla_proc_copy_bytes(key));
+            (*self.inner).env_vals.push(empty);
+            (*self.inner).env_has_val.push(false);
+        };
+        return self;
+    }
+    fn env_clear(self) -> __SlaProcCommand {
+        let empty_keys: Vec<Vec<u8>> = Vec::new();
+        let empty_vals: Vec<Vec<u8>> = Vec::new();
+        let empty_has: Vec<bool> = Vec::new();
+        (*self.inner).env_keys = empty_keys;
+        (*self.inner).env_vals = empty_vals;
+        (*self.inner).env_has_val = empty_has;
+        (*self.inner).env_cleared = true;
+        return self;
+    }
+    fn current_dir_bytes(
+        self, dir: &[u8]
+    ) -> __SlaProcCommand {
+        (*self.inner).cwd = __sla_proc_copy_bytes(dir);
+        (*self.inner).has_cwd = true;
+        return self;
+    }
+    fn stdin(
+        self, cfg: __SlaProcStdio
+    ) -> __SlaProcCommand {
+        (*self.inner).stdin_kind = cfg.kind;
+        (*self.inner).stdin_fd = cfg.fd;
+        (*self.inner).stdin_set = true;
+        return self;
+    }
+    fn stdout(
+        self, cfg: __SlaProcStdio
+    ) -> __SlaProcCommand {
+        (*self.inner).stdout_kind = cfg.kind;
+        (*self.inner).stdout_fd = cfg.fd;
+        (*self.inner).stdout_set = true;
+        return self;
+    }
+    fn stderr(
+        self, cfg: __SlaProcStdio
+    ) -> __SlaProcCommand {
+        (*self.inner).stderr_kind = cfg.kind;
+        (*self.inner).stderr_fd = cfg.fd;
+        (*self.inner).stderr_set = true;
+        return self;
+    }
+    fn clone(self) -> __SlaProcCommand {
+        let out = __sla_proc_command_new(
+            &(*self.inner).program);
+        let i: u64 = 0;
+        while i < (*self.inner).args.len() as u64 {
+            (*out.inner).args.push(__sla_proc_copy_bytes(
+                &(*self.inner).args[i as usize]));
+            i = i + 1;
+        }
+        i = 0;
+        while i < (*self.inner).env_keys.len() as u64 {
+            (*out.inner).env_keys.push(
+                __sla_proc_copy_bytes(
+                    &(*self.inner).env_keys[i as usize]));
+            (*out.inner).env_vals.push(
+                __sla_proc_copy_bytes(
+                    &(*self.inner).env_vals[i as usize]));
+            (*out.inner).env_has_val.push(
+                (*self.inner).env_has_val[i as usize]);
+            i = i + 1;
+        }
+        (*out.inner).env_cleared =
+            (*self.inner).env_cleared;
+        (*out.inner).cwd =
+            __sla_proc_copy_bytes(&(*self.inner).cwd);
+        (*out.inner).has_cwd = (*self.inner).has_cwd;
+        (*out.inner).stdin_kind = (*self.inner).stdin_kind;
+        (*out.inner).stdin_fd = (*self.inner).stdin_fd;
+        (*out.inner).stdin_set = (*self.inner).stdin_set;
+        (*out.inner).stdout_kind =
+            (*self.inner).stdout_kind;
+        (*out.inner).stdout_fd = (*self.inner).stdout_fd;
+        (*out.inner).stdout_set = (*self.inner).stdout_set;
+        (*out.inner).stderr_kind =
+            (*self.inner).stderr_kind;
+        (*out.inner).stderr_fd = (*self.inner).stderr_fd;
+        (*out.inner).stderr_set = (*self.inner).stderr_set;
+        return out;
+    }
+    fn get_program(self) -> __SlaOsString {
+        return __SlaOsString {
+            bytes: __sla_proc_copy_bytes(
+                &(*self.inner).program)
+        };
+    }
+    fn get_args(self) -> Vec<__SlaOsString> {
+        let out: Vec<__SlaOsString> = Vec::new();
+        let i: u64 = 0;
+        while i < (*self.inner).args.len() as u64 {
+            out.push(__SlaOsString {
+                bytes: __sla_proc_copy_bytes(
+                    &(*self.inner).args[i as usize])
+            });
+            i = i + 1;
+        }
+        return out;
+    }
+    fn get_envs(
+        self
+    ) -> Vec<(__SlaOsString, Option<__SlaOsString>)> {
+        let out: Vec<(__SlaOsString, Option<__SlaOsString>)> =
+            Vec::new();
+        let i: u64 = 0;
+        while i < (*self.inner).env_keys.len() as u64 {
+            let key = __SlaOsString {
+                bytes: __sla_proc_copy_bytes(
+                    &(*self.inner).env_keys[i as usize])
+            };
+            if (*self.inner).env_has_val[i as usize] {
+                let value = __SlaOsString {
+                    bytes: __sla_proc_copy_bytes(
+                        &(*self.inner).env_vals[i as usize])
+                };
+                out.push((key, Some(value)));
+            } else {
+                let none_value: Option<__SlaOsString> = None;
+                out.push((key, none_value));
+            };
+            i = i + 1;
+        }
+        return out;
+    }
+    fn get_current_dir(self) -> Option<__SlaPathBuf> {
+        if (*self.inner).has_cwd {
+            return Some(__SlaPathBuf {
+                bytes: __sla_proc_copy_bytes(
+                    &(*self.inner).cwd)
+            });
+        };
+        return None;
+    }
+    fn spawn(
+        self
+    ) -> Result<__SlaProcChild, __SlaIoError> {
+        return __sla_proc_spawn(self, 0);
+    }
+    fn status(
+        self
+    ) -> Result<__SlaProcExitStatus, __SlaIoError> {
+        match __sla_proc_spawn(self, 0) {
+            Ok(child) => { return child.wait(); },
+            Err(e) => { return Err(e); },
+        };
+        return Err(__sla_proc_invalid_input());
+    }
+    fn output(
+        self
+    ) -> Result<__SlaProcOutput, __SlaIoError> {
+        match __sla_proc_spawn(self, 2) {
+            Ok(child) => {
+                return child.wait_with_output();
+            },
+            Err(e) => { return Err(e); },
+        };
+        return Err(__sla_proc_invalid_input());
+    }
+    fn debug(self) -> String {
+        let out: Vec<u8> = Vec::new();
+        __sla_push_bytes(
+            &mut out, "Command { std: ".as_bytes());
+        __sla_push_bytes(&mut out, __sla_os_debug(
+            &(*self.inner).program).as_bytes());
+        let i: u64 = 0;
+        while i < (*self.inner).args.len() as u64 {
+            out.push(32);
+            __sla_push_bytes(&mut out, __sla_os_debug(
+                &(*self.inner).args[i as usize]).as_bytes());
+            i = i + 1;
+        }
+        if (*self.inner).has_cwd {
+            __sla_push_bytes(
+                &mut out, ", cwd: Some(".as_bytes());
+            __sla_push_bytes(&mut out, __sla_os_debug(
+                &(*self.inner).cwd).as_bytes());
+            out.push(41);
+        };
+        __sla_push_bytes(
+            &mut out, ", kill_on_drop: false }".as_bytes());
+        return __sla_str_from_bytes(&out);
+    }
+}
+fn __sla_proc_cfg_u64(
+    buf: &mut [u8; 64], off: u64, v: u64
+) {
+    let i: u64 = 0;
+    while i < 8 {
+        (*buf)[(off + i) as usize] =
+            ((v >> (8 * i)) & 255) as u8;
+        i = i + 1;
+    }
+}
+fn __sla_proc_cfg_i32(
+    buf: &mut [u8; 64], off: u64, v: i32
+) {
+    let w = v as u32 as u64;
+    let i: u64 = 0;
+    while i < 4 {
+        (*buf)[(off + i) as usize] =
+            ((w >> (8 * i)) & 255) as u8;
+        i = i + 1;
+    }
+}
+fn __sla_proc_pipe_pair(pair: &mut Vec<i64>) -> i32 {
+    // A fixed array, not a Vec: [vec.as_ptr()] names a
+    // fresh copy of the Vec in this frontend, so an
+    // extern writing through it (the pipe fds) writes
+    // into a dead copy and the original stays zeroed
+    // (measured).  Array storage is written through.
+    let fds: [i32; 2] = [0 - 1, 0 - 1];
+    let pa = (fds.as_ptr() as ptr) as u64;
+    let rc = sa_pipe(pa + 0, 524288);
+    if rc != 0 {
+        return rc;
+    };
+    // Read back through the address: indexing [fds]
+    // after [as_ptr] is a use-after-move here, and a
+    // bare ptr register is consumed by one read, so
+    // each read recomputes [(pa + 0) as ptr].
+    let read_fd =
+        unsafe { PTR_BYTE_AT((pa + 0) as ptr, 0) } as i32
+        | ((unsafe { PTR_BYTE_AT((pa + 0) as ptr, 1) }
+            as i32) << 8)
+        | ((unsafe { PTR_BYTE_AT((pa + 0) as ptr, 2) }
+            as i32) << 16)
+        | ((unsafe { PTR_BYTE_AT((pa + 0) as ptr, 3) }
+            as i32) << 24);
+    let write_fd =
+        unsafe { PTR_BYTE_AT((pa + 0) as ptr, 4) } as i32
+        | ((unsafe { PTR_BYTE_AT((pa + 0) as ptr, 5) }
+            as i32) << 8)
+        | ((unsafe { PTR_BYTE_AT((pa + 0) as ptr, 6) }
+            as i32) << 16)
+        | ((unsafe { PTR_BYTE_AT((pa + 0) as ptr, 7) }
+            as i32) << 24);
+    pair.push(read_fd as i64);
+    pair.push(write_fd as i64);
+    return 0;
+}
+fn __sla_proc_close_fd(fd: i64) {
+    if fd >= 0 {
+        let rc = sa_fd_close(fd as i32);
+        if rc != 0 {
+        };
+    };
+}
+fn __sla_proc_arena_copy(
+    arena: &mut [u8; 8192], off: u64, bytes: &[u8]
+) {
+    let j: u64 = 0;
+    while j < bytes.len() as u64 {
+        (*arena)[(off + j) as usize] = bytes[j as usize];
+        j = j + 1;
+    }
+}
+fn __sla_proc_json_hex4(
+    json: &[u8], at: u64, out: &mut Vec<u64>
+) -> bool {
+    if at + 4 > json.len() as u64 {
+        return false;
+    };
+    let v: u64 = 0;
+    let j: u64 = 0;
+    while j < 4 {
+        let c = json[(at + j) as usize];
+        let d: u64 = 0;
+        if c >= 48 && c <= 57 {
+            d = (c - 48) as u64;
+        } else if c >= 97 && c <= 102 {
+            d = (c - 97 + 10) as u64;
+        } else if c >= 65 && c <= 70 {
+            d = (c - 65 + 10) as u64;
+        } else {
+            return false;
+        };
+        v = v * 16 + d;
+        j = j + 1;
+    }
+    out.push(v);
+    return true;
+}
+fn __sla_proc_push_utf8(out: &mut Vec<u8>, cp: u64) {
+    if cp < 128 {
+        out.push(cp as u8);
+    } else if cp < 2048 {
+        out.push((192 + cp / 64) as u8);
+        out.push((128 + cp % 64) as u8);
+    } else if cp < 65536 {
+        out.push((224 + cp / 4096) as u8);
+        out.push((128 + (cp / 64) % 64) as u8);
+        out.push((128 + cp % 64) as u8);
+    } else {
+        out.push((240 + cp / 262144) as u8);
+        out.push((128 + (cp / 4096) % 64) as u8);
+        out.push((128 + (cp / 64) % 64) as u8);
+        out.push((128 + cp % 64) as u8);
+    };
+}
+// Parse one JSON string at [pos[0]] (whitespace and a
+// leading colon/comma are the caller's job); appends
+// the unescaped bytes to [out] and advances [pos].
+fn __sla_proc_json_string(
+    json: &[u8], pos: &mut Vec<u64>, out: &mut Vec<u8>
+) -> bool {
+    let i = pos[0];
+    if i >= json.len() as u64
+        || json[i as usize] != 34
+    {
+        return false;
+    };
+    i = i + 1;
+    while i < json.len() as u64 {
+        let c = json[i as usize];
+        if c == 34 {
+            pos[0] = i + 1;
+            return true;
+        };
+        if c == 92 {
+            if i + 1 >= json.len() as u64 {
+                return false;
+            };
+            let e = json[(i + 1) as usize];
+            if e == 34 {
+                out.push(34);
+                i = i + 2;
+            } else if e == 92 {
+                out.push(92);
+                i = i + 2;
+            } else if e == 47 {
+                out.push(47);
+                i = i + 2;
+            } else if e == 98 {
+                out.push(8);
+                i = i + 2;
+            } else if e == 102 {
+                out.push(12);
+                i = i + 2;
+            } else if e == 110 {
+                out.push(10);
+                i = i + 2;
+            } else if e == 114 {
+                out.push(13);
+                i = i + 2;
+            } else if e == 116 {
+                out.push(9);
+                i = i + 2;
+            } else if e == 117 {
+                let hex: Vec<u64> = Vec::new();
+                if !__sla_proc_json_hex4(json, i + 2, &mut hex) {
+                    return false;
+                };
+                let cp = hex[0];
+                i = i + 6;
+                if cp >= 55296 && cp <= 56319
+                    && i + 6 <= json.len() as u64
+                    && json[i as usize] == 92
+                    && json[(i + 1) as usize] == 117
+                {
+                    let hex2: Vec<u64> = Vec::new();
+                    if __sla_proc_json_hex4(
+                        json, i + 2, &mut hex2)
+                        && hex2[0] >= 56320
+                        && hex2[0] <= 57343
+                    {
+                        cp = 65536
+                            + (cp - 55296) * 1024
+                            + (hex2[0] - 56320);
+                        i = i + 6;
+                    };
+                };
+                __sla_proc_push_utf8(out, cp);
+            } else {
+                return false;
+            };
+        } else {
+            out.push(c);
+            i = i + 1;
+        };
+    }
+    return false;
+}
+fn __sla_proc_json_skip_ws(
+    json: &[u8], pos: &mut Vec<u64>
+) {
+    while pos[0] < json.len() as u64 {
+        let c = json[pos[0] as usize];
+        if c == 32 || c == 9 || c == 10 || c == 13 {
+            pos[0] = pos[0] + 1;
+        } else {
+            return;
+        };
+    }
+}
+// Parent environment as parallel key/value lists, via
+// [sa_env_vars_json] ([{"key":..,"value":..},..]).
+// [sa_env_set_var] does NOT putenv (measured: a child
+// spawned with inherited env does not see set_var
+// values), so Command env overrides must build an
+// exact envp from this enumeration; there is no
+// parent-mutation shortcut.
+fn __sla_proc_env_parent(
+    keys: &mut Vec<Vec<u8>>, vals: &mut Vec<Vec<u8>>
+) -> bool {
+    let json: Vec<u8> = Vec::new();
+    match __sla_env_buf_bytes(sa_env_vars_json()) {
+        Some(bytes) => {
+            __sla_push_bytes(&mut json, &bytes);
+        },
+        None => { return false; },
+    };
+    let pos: Vec<u64> = Vec::new();
+    pos.push(0);
+    __sla_proc_json_skip_ws(&json, &mut pos);
+    if pos[0] >= json.len() as u64
+        || json[pos[0] as usize] != 91
+    {
+        return false;
+    };
+    pos[0] = pos[0] + 1;
+    __sla_proc_json_skip_ws(&json, &mut pos);
+    if pos[0] < json.len() as u64
+        && json[pos[0] as usize] == 93
+    {
+        return true;
+    };
+    while pos[0] < json.len() as u64 {
+        // {"key":"K","value":"V"}
+        __sla_proc_json_skip_ws(&json, &mut pos);
+        if pos[0] >= json.len() as u64
+            || json[pos[0] as usize] != 123
+        {
+            return false;
+        };
+        pos[0] = pos[0] + 1;
+        let field: Vec<u8> = Vec::new();
+        __sla_proc_json_skip_ws(&json, &mut pos);
+        if !__sla_proc_json_string(
+            &json, &mut pos, &mut field)
+        {
+            return false;
+        };
+        __sla_proc_json_skip_ws(&json, &mut pos);
+        if pos[0] >= json.len() as u64
+            || json[pos[0] as usize] != 58
+        {
+            return false;
+        };
+        pos[0] = pos[0] + 1;
+        let key: Vec<u8> = Vec::new();
+        __sla_proc_json_skip_ws(&json, &mut pos);
+        if !__sla_proc_json_string(
+            &json, &mut pos, &mut key)
+        {
+            return false;
+        };
+        __sla_proc_json_skip_ws(&json, &mut pos);
+        if pos[0] >= json.len() as u64
+            || json[pos[0] as usize] != 44
+        {
+            return false;
+        };
+        pos[0] = pos[0] + 1;
+        let field2: Vec<u8> = Vec::new();
+        __sla_proc_json_skip_ws(&json, &mut pos);
+        if !__sla_proc_json_string(
+            &json, &mut pos, &mut field2)
+        {
+            return false;
+        };
+        __sla_proc_json_skip_ws(&json, &mut pos);
+        if pos[0] >= json.len() as u64
+            || json[pos[0] as usize] != 58
+        {
+            return false;
+        };
+        pos[0] = pos[0] + 1;
+        let val: Vec<u8> = Vec::new();
+        __sla_proc_json_skip_ws(&json, &mut pos);
+        if !__sla_proc_json_string(
+            &json, &mut pos, &mut val)
+        {
+            return false;
+        };
+        __sla_proc_json_skip_ws(&json, &mut pos);
+        if pos[0] >= json.len() as u64
+            || json[pos[0] as usize] != 125
+        {
+            return false;
+        };
+        pos[0] = pos[0] + 1;
+        keys.push(key);
+        vals.push(val);
+        __sla_proc_json_skip_ws(&json, &mut pos);
+        if pos[0] < json.len() as u64
+            && json[pos[0] as usize] == 44
+        {
+            pos[0] = pos[0] + 1;
+        } else if pos[0] < json.len() as u64
+            && json[pos[0] as usize] == 93
+        {
+            return true;
+        } else {
+            return false;
+        };
+    }
+    return false;
+}
+fn __sla_proc_spawn(
+    cmd: __SlaProcCommand, mode: i64
+) -> Result<__SlaProcChild, __SlaIoError> {
+    let inner = cmd.inner;
+    // Resolve stdio slots: kind 0 inherit, 1 piped,
+    // 2 null, 3 fd.  [output] (mode 2) defaults stdin
+    // to null and stdout/stderr to piped, like Rust.
+    let in_kind: i64 = 0;
+    let in_fd_cfg: i64 = -1;
+    if (*inner).stdin_set {
+        in_kind = (*inner).stdin_kind;
+        in_fd_cfg = (*inner).stdin_fd;
+    } else if mode == 2 {
+        in_kind = 2;
+    };
+    let out_kind: i64 = 0;
+    let out_fd_cfg: i64 = -1;
+    if (*inner).stdout_set {
+        out_kind = (*inner).stdout_kind;
+        out_fd_cfg = (*inner).stdout_fd;
+    } else if mode == 2 {
+        out_kind = 1;
+    };
+    let err_kind: i64 = 0;
+    let err_fd_cfg: i64 = -1;
+    if (*inner).stderr_set {
+        err_kind = (*inner).stderr_kind;
+        err_fd_cfg = (*inner).stderr_fd;
+    } else if mode == 2 {
+        err_kind = 1;
+    };
+    // Validation, like Rust std: NUL bytes and malformed
+    // env keys are InvalidInput at spawn, never a
+    // truncated exec.
+    if __sla_proc_has_nul(&(*inner).program) {
+        return Err(__sla_proc_invalid_input());
+    };
+    let i: u64 = 0;
+    while i < (*inner).args.len() as u64 {
+        if __sla_proc_has_nul(&(*inner).args[i as usize]) {
+            return Err(__sla_proc_invalid_input());
+        };
+        i = i + 1;
+    }
+    if (*inner).has_cwd
+        && __sla_proc_has_nul(&(*inner).cwd)
+    {
+        return Err(__sla_proc_invalid_input());
+    };
+    i = 0;
+    while i < (*inner).env_keys.len() as u64 {
+        let key = &(*inner).env_keys[i as usize];
+        if key.len() == 0 || __sla_proc_has_nul(key) {
+            return Err(__sla_proc_invalid_input());
+        };
+        let j: u64 = 0;
+        while j < key.len() as u64 {
+            if key[j as usize] == 61 {
+                return Err(__sla_proc_invalid_input());
+            };
+            j = j + 1;
+        }
+        if (*inner).env_has_val[i as usize]
+            && __sla_proc_has_nul(
+                &(*inner).env_vals[i as usize])
+        {
+            return Err(__sla_proc_invalid_input());
+        };
+        i = i + 1;
+    }
+    // Pipe ends.  Parent ends stay in this process;
+    // child ends go in the cfg and are closed here
+    // after a successful spawn.
+    let in_parent: i64 = -1;
+    let in_child: i64 = -1;
+    let out_parent: i64 = -1;
+    let out_child: i64 = -1;
+    let err_parent: i64 = -1;
+    let err_child: i64 = -1;
+    if in_kind == 1 {
+        let pair: Vec<i64> = Vec::new();
+        let rc = __sla_proc_pipe_pair(&mut pair);
+        if rc != 0 {
+            let e = 0 - rc;
+            return Err(__SlaIoError {
+                code: e, kind: __sla_io_kind_of(e), msg: "", custom: false
+            });
+        };
+        in_child = pair[0];
+        in_parent = pair[1];
+    };
+    if out_kind == 1 {
+        let pair: Vec<i64> = Vec::new();
+        let rc = __sla_proc_pipe_pair(&mut pair);
+        if rc != 0 {
+            __sla_proc_close_fd(in_parent);
+            __sla_proc_close_fd(in_child);
+            let e = 0 - rc;
+            return Err(__SlaIoError {
+                code: e, kind: __sla_io_kind_of(e), msg: "", custom: false
+            });
+        };
+        out_parent = pair[0];
+        out_child = pair[1];
+    };
+    if err_kind == 1 {
+        let pair: Vec<i64> = Vec::new();
+        let rc = __sla_proc_pipe_pair(&mut pair);
+        if rc != 0 {
+            __sla_proc_close_fd(in_parent);
+            __sla_proc_close_fd(in_child);
+            __sla_proc_close_fd(out_parent);
+            __sla_proc_close_fd(out_child);
+            let e = 0 - rc;
+            return Err(__SlaIoError {
+                code: e, kind: __sla_io_kind_of(e), msg: "", custom: false
+            });
+        };
+        err_parent = pair[0];
+        err_child = pair[1];
+    };
+    // Build the string list: argv strings, then env
+    // strings (exact envp whenever env is touched:
+    // cleared, or overrides applied over the enumerated
+    // parent env), then cwd.  Strings are copied into
+    // fixed 8192-byte arena arrays because a Vec
+    // buffer cannot be addressed stably here
+    // ([vec.as_ptr()] names a fresh copy; measured).
+    // A string is never split across arenas; 16
+    // arenas give 128KiB total.  A single string over
+    // 8192 bytes, more than 512 argv+env entries, or
+    // overflow past 16 arenas fails loudly as
+    // InvalidInput instead of spawning truncated.
+    let strings: Vec<Vec<u8>> = Vec::new();
+    let program: Vec<u8> =
+        __sla_proc_copy_bytes(&(*inner).program);
+    strings.push(__sla_proc_copy_bytes(&program));
+    i = 0;
+    while i < (*inner).args.len() as u64 {
+        strings.push(__sla_proc_copy_bytes(
+            &(*inner).args[i as usize]));
+        i = i + 1;
+    }
+    let argv_len = strings.len() as u64;
+    let env_touched: bool = (*inner).env_cleared
+        || (*inner).env_keys.len() > 0;
+    if env_touched {
+        let ekeys: Vec<Vec<u8>> = Vec::new();
+        let evals: Vec<Vec<u8>> = Vec::new();
+        if !(*inner).env_cleared {
+            if !__sla_proc_env_parent(
+                &mut ekeys, &mut evals)
+            {
+                __sla_proc_close_fd(in_parent);
+                __sla_proc_close_fd(in_child);
+                __sla_proc_close_fd(out_parent);
+                __sla_proc_close_fd(out_child);
+                __sla_proc_close_fd(err_parent);
+                __sla_proc_close_fd(err_child);
+                return Err(__sla_proc_invalid_input());
+            };
+        };
+        // Apply overrides in builder order.
+        i = 0;
+        while i < (*inner).env_keys.len() as u64 {
+            let found: i64 = -1;
+            let j: u64 = 0;
+            while j < ekeys.len() as u64 {
+                if __sla_proc_bytes_eq(
+                    &ekeys[j as usize],
+                    &(*inner).env_keys[i as usize])
+                {
+                    found = j as i64;
+                };
+                j = j + 1;
+            }
+            if (*inner).env_has_val[i as usize] {
+                if found >= 0 {
+                    evals[found as usize] =
+                        __sla_proc_copy_bytes(
+                            &(*inner).env_vals[i as usize]);
+                } else {
+                    ekeys.push(__sla_proc_copy_bytes(
+                        &(*inner).env_keys[i as usize]));
+                    evals.push(__sla_proc_copy_bytes(
+                        &(*inner).env_vals[i as usize]));
+                };
+            } else if found >= 0 {
+                // Mark removed with an empty key; empty
+                // keys are skipped when flattening (a
+                // real empty key cannot occur: validated
+                // for overrides, and parent keys from
+                // environ are non-empty).
+                let empty: Vec<u8> = Vec::new();
+                ekeys[found as usize] = empty;
+            };
+            i = i + 1;
+        }
+        i = 0;
+        while i < ekeys.len() as u64 {
+            if ekeys[i as usize].len() > 0 {
+                let entry: Vec<u8> = Vec::new();
+                __sla_push_bytes(
+                    &mut entry, &ekeys[i as usize]);
+                entry.push(61);
+                __sla_push_bytes(
+                    &mut entry, &evals[i as usize]);
+                strings.push(entry);
+            };
+            i = i + 1;
+        }
+    };
+    let env_len = strings.len() as u64 - argv_len;
+    let cwd: Vec<u8> =
+        __sla_proc_copy_bytes(&(*inner).cwd);
+    strings.push(__sla_proc_copy_bytes(&cwd));
+    if argv_len + env_len > 512 {
+        __sla_proc_close_fd(in_parent);
+        __sla_proc_close_fd(in_child);
+        __sla_proc_close_fd(out_parent);
+        __sla_proc_close_fd(out_child);
+        __sla_proc_close_fd(err_parent);
+        __sla_proc_close_fd(err_child);
+        return Err(__sla_proc_invalid_input());
+    };
+    let a0: [u8; 8192] = [0; 8192];
+    let a1: [u8; 8192] = [0; 8192];
+    let a2: [u8; 8192] = [0; 8192];
+    let a3: [u8; 8192] = [0; 8192];
+    let a4: [u8; 8192] = [0; 8192];
+    let a5: [u8; 8192] = [0; 8192];
+    let a6: [u8; 8192] = [0; 8192];
+    let a7: [u8; 8192] = [0; 8192];
+    let a8: [u8; 8192] = [0; 8192];
+    let a9: [u8; 8192] = [0; 8192];
+    let a10: [u8; 8192] = [0; 8192];
+    let a11: [u8; 8192] = [0; 8192];
+    let a12: [u8; 8192] = [0; 8192];
+    let a13: [u8; 8192] = [0; 8192];
+    let a14: [u8; 8192] = [0; 8192];
+    let a15: [u8; 8192] = [0; 8192];
+    let bases: Vec<u64> = Vec::new();
+    bases.push((a0.as_ptr() as ptr) as u64);
+    bases.push((a1.as_ptr() as ptr) as u64);
+    bases.push((a2.as_ptr() as ptr) as u64);
+    bases.push((a3.as_ptr() as ptr) as u64);
+    bases.push((a4.as_ptr() as ptr) as u64);
+    bases.push((a5.as_ptr() as ptr) as u64);
+    bases.push((a6.as_ptr() as ptr) as u64);
+    bases.push((a7.as_ptr() as ptr) as u64);
+    bases.push((a8.as_ptr() as ptr) as u64);
+    bases.push((a9.as_ptr() as ptr) as u64);
+    bases.push((a10.as_ptr() as ptr) as u64);
+    bases.push((a11.as_ptr() as ptr) as u64);
+    bases.push((a12.as_ptr() as ptr) as u64);
+    bases.push((a13.as_ptr() as ptr) as u64);
+    bases.push((a14.as_ptr() as ptr) as u64);
+    bases.push((a15.as_ptr() as ptr) as u64);
+    let ptrs: Vec<u64> = Vec::new();
+    let chunk: u64 = 0;
+    let off: u64 = 0;
+    let overflow: bool = false;
+    i = 0;
+    while i < strings.len() as u64 {
+        let slen = strings[i as usize].len() as u64;
+        if slen > 8192 {
+            overflow = true;
+        };
+        if off + slen > 8192 {
+            chunk = chunk + 1;
+            off = 0;
+        };
+        if chunk >= 16 {
+            overflow = true;
+            chunk = 15;
+            off = 0;
+        };
+        if chunk == 0 {
+            __sla_proc_arena_copy(
+                &mut a0, off, &strings[i as usize]);
+        } else if chunk == 1 {
+            __sla_proc_arena_copy(
+                &mut a1, off, &strings[i as usize]);
+        } else if chunk == 2 {
+            __sla_proc_arena_copy(
+                &mut a2, off, &strings[i as usize]);
+        } else if chunk == 3 {
+            __sla_proc_arena_copy(
+                &mut a3, off, &strings[i as usize]);
+        } else if chunk == 4 {
+            __sla_proc_arena_copy(
+                &mut a4, off, &strings[i as usize]);
+        } else if chunk == 5 {
+            __sla_proc_arena_copy(
+                &mut a5, off, &strings[i as usize]);
+        } else if chunk == 6 {
+            __sla_proc_arena_copy(
+                &mut a6, off, &strings[i as usize]);
+        } else if chunk == 7 {
+            __sla_proc_arena_copy(
+                &mut a7, off, &strings[i as usize]);
+        } else if chunk == 8 {
+            __sla_proc_arena_copy(
+                &mut a8, off, &strings[i as usize]);
+        } else if chunk == 9 {
+            __sla_proc_arena_copy(
+                &mut a9, off, &strings[i as usize]);
+        } else if chunk == 10 {
+            __sla_proc_arena_copy(
+                &mut a10, off, &strings[i as usize]);
+        } else if chunk == 11 {
+            __sla_proc_arena_copy(
+                &mut a11, off, &strings[i as usize]);
+        } else if chunk == 12 {
+            __sla_proc_arena_copy(
+                &mut a12, off, &strings[i as usize]);
+        } else if chunk == 13 {
+            __sla_proc_arena_copy(
+                &mut a13, off, &strings[i as usize]);
+        } else if chunk == 14 {
+            __sla_proc_arena_copy(
+                &mut a14, off, &strings[i as usize]);
+        } else {
+            __sla_proc_arena_copy(
+                &mut a15, off, &strings[i as usize]);
+        };
+        ptrs.push(bases[chunk as usize] + off);
+        off = off + slen;
+        i = i + 1;
+    }
+    if overflow {
+        __sla_proc_close_fd(in_parent);
+        __sla_proc_close_fd(in_child);
+        __sla_proc_close_fd(out_parent);
+        __sla_proc_close_fd(out_child);
+        __sla_proc_close_fd(err_parent);
+        __sla_proc_close_fd(err_child);
+        return Err(__sla_proc_invalid_input());
+    };
+    let entries: [u64; 1024] = [0; 1024];
+    i = 0;
+    while i < argv_len + env_len {
+        entries[(i * 2) as usize] = ptrs[i as usize];
+        entries[(i * 2 + 1) as usize] =
+            strings[i as usize].len() as u64;
+        i = i + 1;
+    }
+    let entries_base =
+        (entries.as_ptr() as ptr) as u64;
+    let cfg: [u8; 64] = [0; 64];
+    __sla_proc_cfg_i32(&mut cfg, 0, __sla_proc_slot_fd(
+        in_kind, in_child, in_fd_cfg));
+    __sla_proc_cfg_i32(&mut cfg, 4, __sla_proc_slot_fd(
+        out_kind, out_child, out_fd_cfg));
+    __sla_proc_cfg_i32(&mut cfg, 8, __sla_proc_slot_fd(
+        err_kind, err_child, err_fd_cfg));
+    // flags bit 8: PATH search (execvpe-style)
+    __sla_proc_cfg_i32(&mut cfg, 12, 8);
+    if (*inner).has_cwd {
+        __sla_proc_cfg_u64(
+            &mut cfg, 16,
+            ptrs[(strings.len() - 1) as usize]);
+        __sla_proc_cfg_u64(
+            &mut cfg, 24, cwd.len() as u64);
+    };
+    let cfg_base = (cfg.as_ptr() as ptr) as u64;
+    let envp_ptr: u64 = 0;
+    let envp_len: u64 = 0;
+    if env_touched {
+        envp_ptr = entries_base + argv_len * 16;
+        envp_len = env_len;
+    };
+    let pid = sa_unix_spawn(
+        ptrs[0],
+        program.len() as u64,
+        entries_base + 0,
+        argv_len,
+        envp_ptr,
+        envp_len,
+        cfg_base + 0);
+    return __sla_proc_spawn_finish(
+        pid, in_parent, in_child,
+        out_parent, out_child, err_parent, err_child);
+}
+fn __sla_proc_slot_fd(
+    kind: i64, child_fd: i64, cfg_fd: i64
+) -> i32 {
+    if kind == 1 {
+        return child_fd as i32;
+    };
+    if kind == 2 {
+        return 0 - 2;
+    };
+    if kind == 3 {
+        return cfg_fd as i32;
+    };
+    return 0 - 1;
+}
+fn __sla_proc_spawn_finish(
+    pid: i32,
+    in_parent: i64, in_child: i64,
+    out_parent: i64, out_child: i64,
+    err_parent: i64, err_child: i64
+) -> Result<__SlaProcChild, __SlaIoError> {
+    if pid <= 0 {
+        __sla_proc_close_fd(in_parent);
+        __sla_proc_close_fd(in_child);
+        __sla_proc_close_fd(out_parent);
+        __sla_proc_close_fd(out_child);
+        __sla_proc_close_fd(err_parent);
+        __sla_proc_close_fd(err_child);
+        let e = 0 - pid;
+        if e == 0 {
+            return Err(__sla_proc_invalid_input());
+        };
+        return Err(__SlaIoError {
+            code: e, kind: __sla_io_kind_of(e), msg: "", custom: false
+        });
+    };
+    __sla_proc_close_fd(in_child);
+    __sla_proc_close_fd(out_child);
+    __sla_proc_close_fd(err_child);
+    let stdin: Option<__SlaProcChildStdin> = None;
+    if in_parent >= 0 {
+        stdin = Some(__SlaProcChildStdin {
+            inner: Rc::new(__SlaIoFileFd { fd: in_parent })
+        });
+    };
+    let stdout: Option<__SlaProcChildStdout> = None;
+    if out_parent >= 0 {
+        stdout = Some(__SlaProcChildStdout {
+            inner: Rc::new(__SlaIoFileFd { fd: out_parent })
+        });
+    };
+    let stderr: Option<__SlaProcChildStderr> = None;
+    if err_parent >= 0 {
+        stderr = Some(__SlaProcChildStderr {
+            inner: Rc::new(__SlaIoFileFd { fd: err_parent })
+        });
+    };
+    return Ok(__SlaProcChild {
+        inner: Rc::new(__SlaProcChildInner {
+            pid: pid as i64, waited: false, raw: 0
+        }),
+        stdin: stdin,
+        stdout: stdout,
+        stderr: stderr
+    });
+}
 |}
 
 
@@ -15751,6 +21672,211 @@ let validate_supertraits (prog : program) =
       impls
   end
 
+(* shardT: [dyn Read]/[dyn Write]/[dyn BufRead] trait
+   objects over the modelled io handles.  The BT dyn
+   registry only sees trait/impl decls in the program, and
+   the io runtime is injected after it runs, so when a
+   rattle-compat program names one of these trait objects
+   (and does not declare the trait itself) prepend the
+   trait declaration plus impls for the concrete modelled
+   handles, delegating to their inherent methods.  Generic
+   adapters (BufReader<T>, Take<T>, ...) have no single
+   concrete name to register and stay loud. *)
+let inject_io_dyn_traits (prog : program) : program =
+  if not (Sla_error.is_rattle_compat ()) then prog
+  else
+    let used = ref [] in
+    let rec scan_ty = function
+      | Struct_ty name
+        when String.length name > 8
+             && String.sub name 0 8 = "__BtDyn_" ->
+          let t =
+            String.sub name 8 (String.length name - 8)
+          in
+          if
+            List.mem t [ "Read"; "Write"; "BufRead" ]
+            && not (List.mem t !used)
+          then used := t :: !used
+      | Vec_ty t | Array_ty (t, _) | Box_ty t | Slice_ty t
+      | Ref_ty t | Mut_ref_ty t | Future_ty t | Task_ty t
+      | Iter_ty t | Refcell_ty t ->
+          scan_ty t
+      | Rc_ty (_, t) -> scan_ty t
+      | Generic_ty (_, args) -> List.iter scan_ty args
+      | Closure_ty (ps, r) ->
+          List.iter scan_ty ps;
+          scan_ty r
+      | _ -> ()
+    in
+    let scan_func (f : func_decl) =
+      scan_ty f.ret_ty;
+      List.iter (fun (p : param) -> scan_ty p.pty) f.params;
+      walk_block
+        (fun _ -> ())
+        (fun (s : stmt) ->
+           match s.sdesc with
+           | Let (_, Some ty, _) | Let_const (_, Some ty, _) ->
+               scan_ty ty
+           | _ -> ())
+        f.body
+    in
+    List.iter
+      (function
+        | Func f -> scan_func f
+        | Impl im ->
+            List.iter (fun (m, _) -> scan_func m) im.imethods
+        | Struct st ->
+            List.iter (fun (_, ty) -> scan_ty ty) st.sfields
+        | Const c -> scan_ty c.cty
+        | _ -> ())
+      prog.decls;
+    let declared trait =
+      List.exists
+        (function
+          | Impl im -> im.itype = "__BtTrait_" ^ trait
+          | _ -> false)
+        prog.decls
+    in
+    let wanted =
+      List.filter (fun t -> not (declared t)) !used
+    in
+    if wanted = [] then prog
+    else
+      let read_impl (ty, tag) =
+        Printf.sprintf
+          "impl Read for %s {\n\
+          \    fn read(&mut self, buf: &mut [u8])\n\
+          \        -> Result<u64, __SlaIoError> {\n\
+          \        return __sla_io_dyn_%s_read((*self).clone(), buf);\n\
+          \    }\n\
+          \    fn read_exact(&mut self, buf: &mut [u8])\n\
+          \        -> Result<(), __SlaIoError> {\n\
+          \        return __sla_io_dyn_%s_read_exact((*self).clone(), buf);\n\
+          \    }\n\
+          \    fn read_to_end(&mut self, buf: &mut Vec<u8>)\n\
+          \        -> Result<u64, __SlaIoError> {\n\
+          \        return __sla_io_dyn_%s_read_to_end((*self).clone(), buf);\n\
+          \    }\n\
+          \    fn read_to_string(&mut self, buf: &mut String)\n\
+          \        -> Result<u64, __SlaIoError> {\n\
+          \        return __sla_io_dyn_%s_read_to_string((*self).clone(), buf);\n\
+          \    }\n\
+           }\n"
+          ty tag tag tag tag
+      in
+      let write_impl (ty, tag) =
+        let self_expr =
+          if tag = "vecwriterref" then "(*self)"
+          else "(*self).clone()"
+        in
+        Printf.sprintf
+          "impl Write for %s {\n\
+          \    fn write(&mut self, buf: &[u8])\n\
+          \        -> Result<u64, __SlaIoError> {\n\
+          \        return __sla_io_dyn_%s_write(%s, buf);\n\
+          \    }\n\
+          \    fn write_all(&mut self, buf: &[u8])\n\
+          \        -> Result<(), __SlaIoError> {\n\
+          \        return __sla_io_dyn_%s_write_all(%s, buf);\n\
+          \    }\n\
+          \    fn flush(&mut self)\n\
+          \        -> Result<(), __SlaIoError> {\n\
+          \        return __sla_io_dyn_%s_flush(%s);\n\
+          \    }\n\
+           }\n"
+          ty tag self_expr tag self_expr tag self_expr
+      in
+      let src_of = function
+        | "Read" ->
+            "trait Read {\n\
+            \    fn read(&mut self, buf: &mut [u8])\n\
+            \        -> Result<u64, __SlaIoError>;\n\
+            \    fn read_exact(&mut self, buf: &mut [u8])\n\
+            \        -> Result<(), __SlaIoError>;\n\
+            \    fn read_to_end(&mut self, buf: &mut Vec<u8>)\n\
+            \        -> Result<u64, __SlaIoError>;\n\
+            \    fn read_to_string(&mut self,\n\
+            \        buf: &mut String)\n\
+            \        -> Result<u64, __SlaIoError>;\n\
+             }\n"
+            ^ String.concat ""
+                (List.map read_impl
+                   [ ("__SlaIoCursor", "cursor");
+                     ("__SlaIoFile", "file");
+                     ("__SlaNetTcpStream", "tcp");
+                     ("__SlaIoStdin", "stdin");
+                     ("__SlaIoRepeat", "repeat");
+                     ("__SlaIoEmpty", "empty") ])
+        | "Write" ->
+            "trait Write {\n\
+            \    fn write(&mut self, buf: &[u8])\n\
+            \        -> Result<u64, __SlaIoError>;\n\
+            \    fn write_all(&mut self, buf: &[u8])\n\
+            \        -> Result<(), __SlaIoError>;\n\
+            \    fn flush(&mut self)\n\
+            \        -> Result<(), __SlaIoError>;\n\
+             }\n"
+            ^ String.concat ""
+                (List.map write_impl
+                   [ ("__SlaIoStdout", "stdout");
+                     ("__SlaIoStderr", "stderr");
+                     ("__SlaIoFile", "file");
+                     ("__SlaNetTcpStream", "tcp");
+                     ("__SlaIoCursor", "cursor");
+                     ("__SlaIoSink", "sink");
+                     ("__SlaIoVecWriter", "vecwriter");
+                     ("__SlaIoVecWriterRef",
+                      "vecwriterref") ])
+        | "BufRead" ->
+            "trait BufRead {\n\
+            \    fn fill_buf(&mut self)\n\
+            \        -> Result<Vec<u8>, __SlaIoError>;\n\
+            \    fn consume(&mut self, amt: u64);\n\
+            \    fn read_line(&mut self, buf: &mut String)\n\
+            \        -> Result<u64, __SlaIoError>;\n\
+             }\n\
+             impl BufRead for __SlaIoCursor {\n\
+            \    fn fill_buf(&mut self)\n\
+            \        -> Result<Vec<u8>, __SlaIoError> {\n\
+            \        let out: Vec<u8> = Vec::new();\n\
+            \        let pos = (*self).position();\n\
+            \        let all = (*self).get_ref();\n\
+            \        let i: u64 = pos;\n\
+            \        while i < all.len() as u64 {\n\
+            \            out.push(all[i as usize]);\n\
+            \            i = i + 1;\n\
+            \        }\n\
+            \        return Ok(out);\n\
+            \    }\n\
+            \    fn consume(&mut self, amt: u64) {\n\
+            \        (*self).set_position(\n\
+            \            (*self).position() + amt);\n\
+            \    }\n\
+            \    fn read_line(&mut self, buf: &mut String)\n\
+            \        -> Result<u64, __SlaIoError> {\n\
+            \        return (*self).read_line(buf);\n\
+            \    }\n\
+             }\n"
+        | _ -> ""
+      in
+      let injected =
+        List.concat_map
+          (fun t ->
+             (* The stub lets the standalone parse resolve
+                [__SlaIoError] in trait signatures; the real
+                declaration arrives with the io runtime, so
+                drop the stub. *)
+             List.filter
+               (function Struct _ -> false | _ -> true)
+               (Sla_parser.parse_source
+                  ("struct __SlaIoError { code: i32, \
+                    kind: i32, msg: String, custom: bool }\n"
+                   ^ src_of t))
+                 .decls)
+          wanted
+      in
+      { decls = injected @ prog.decls }
+
 let transform_program (prog : program) : program =
   pair_structs := [];
   static_vtys := [];
@@ -15761,6 +21887,7 @@ let transform_program (prog : program) : program =
   struct_enum_names := [];
   alias_expand_depth := 0;
   let prog = bt_generic_async prog in
+  let prog = inject_io_dyn_traits prog in
   validate_supertraits prog;
   type_aliases :=
     List.filter_map
@@ -15803,7 +21930,8 @@ let transform_program (prog : program) : program =
         dyn_tag_counter = Hashtbl.create 8; bt_decls = [];
         bt_condvar_used = false; bt_thread_used = false;
         bt_mutex_elems = []; bt_mutex_hint = None;
-        bt_mutex_field_hints = []; bt_dyn_used = [];
+        bt_mutex_field_hints = []; bt_closure_sigs = [];
+        bt_dyn_used = [];
         trait_supers = Hashtbl.create 8; bt_dyn_upcasts = [];
         fn_sigs = Hashtbl.create 16;
         method_sigs = Hashtbl.create 16;
@@ -16056,6 +22184,11 @@ let transform_program (prog : program) : program =
       let saved = ctx.cur_ret_dyn in
       let saved_armed = ctx.ret_tail_armed in
       let saved_loop_guards = ctx.loop_guard_envs in
+      (* shardY: closure signatures do not cross function
+         boundaries; [dyn Fn] parameters classify through
+         their binding type instead. *)
+      let saved_closure_sigs = ctx.bt_closure_sigs in
+      ctx.bt_closure_sigs <- [];
       ctx.loop_guard_envs <- [];
       ctx.cur_ret_dyn <-
         (match (f.ret_ty, f.ret_borrow_origin) with
@@ -16070,6 +22203,7 @@ let transform_program (prog : program) : program =
       ctx.cur_ret_dyn <- saved;
       ctx.ret_tail_armed <- saved_armed;
       ctx.loop_guard_envs <- saved_loop_guards;
+      ctx.bt_closure_sigs <- saved_closure_sigs;
       body
     in
     let transform_func (f : func_decl) =
@@ -16322,7 +22456,9 @@ let transform_program (prog : program) : program =
           mk_extern "sa_time_unix_ns" [] i64_ty;
           mk_extern "sa_time_sleep_ns"
             [ mk_param "ns" (Prim Sa_types.U64) ]
-            (Prim Sa_types.I32) ]
+            (Prim Sa_types.I32);
+          (* shardAD (L6): std::thread::yield_now. *)
+          mk_extern "sa_thread_yield_now" [] (Prim Sa_types.I32) ]
     in
     let bt_externs =
       List.filter
@@ -16660,6 +22796,14 @@ let transform_program (prog : program) : program =
                { sname = "__BtThreadId"; stparams = [];
                  sopaque = false; sunion = false;
                  sfields = [ ("id", i64_ty) ]; sspan = dummy } ]
+           (* shardAW: [{:?}] on a ThreadId
+              (rt_thread_id) renders [ThreadId(id)] like
+              Rust. *)
+           @ (Sla_parser.parse_source
+                "impl __BtThreadId { fn debug(self) -> String \
+                 { return format!(\"ThreadId({})\", self.id); } \
+                 }")
+               .decls
          else [])
     in
     let go_chan_externs =
@@ -16816,6 +22960,8 @@ let transform_program (prog : program) : program =
                 (Prim Sa_types.U64);
               mk_extern "sa_env_home_dir" [] (Prim Sa_types.U64);
               mk_extern "sa_env_temp_dir" [] (Prim Sa_types.U64);
+              mk_extern "sa_env_vars_json" []
+                (Prim Sa_types.U64);
               mk_extern "sa_env_buffer_data"
                 [ mk_param "buffer" (Prim Sa_types.U64) ]
                 Raw_ptr;
@@ -16993,12 +23139,43 @@ let transform_program (prog : program) : program =
                   out_param "out_handle" u64p ] i32p;
               mk_extern "sa_fd_close"
                 [ mk_param "fd" i32p ] i32p;
-              (* sa_time_unix_ns is already injected
-                 unconditionally by time_externs above;
-                 redeclaring it here made every io-surface
-                 program fail monomorphization with a
-                 duplicate-function error (epoch121
-                 integration fix). *)
+              mk_extern "sa_std_process_id" [] u32p;
+              mk_extern "sa_unix_spawn"
+                [ mk_param "path" u64p;
+                  mk_param "path_len" u64p;
+                  mk_param "argv" u64p;
+                  mk_param "argv_len" u64p;
+                  mk_param "envp" u64p;
+                  mk_param "envp_len" u64p;
+                  mk_param "cfg" u64p ] i32p;
+              mk_extern "sa_unix_waitpid"
+                [ mk_param "pid" i32p;
+                  out_param "out_status" i32p;
+                  mk_param "options" i32p ] i32p;
+              mk_extern "sa_unix_kill"
+                [ mk_param "pid" i32p;
+                  mk_param "sig" i32p ] i32p;
+              mk_extern "sa_pipe"
+                [ mk_param "out_fds" u64p;
+                  mk_param "flags" i32p ] i32p;
+              mk_extern "sa_fcntl"
+                [ mk_param "fd" i32p; mk_param "cmd" i32p;
+                  mk_param "arg" i32p ] i32p;
+              mk_extern "sa_env_set_var"
+                [ mk_param "key" u64p;
+                  mk_param "key_len" u64p;
+                  mk_param "value" u64p;
+                  mk_param "value_len" u64p ] i32p;
+              mk_extern "sa_env_remove_var"
+                [ mk_param "key" u64p;
+                  mk_param "key_len" u64p ] i32p;
+              (* shardT: [IsTerminal] over the fd handle
+                 (handle = fd + 1000000, status + out flag,
+                 mirroring sla_import's modelled shape). *)
+              mk_extern "sa_std_fd_is_terminal"
+                [ mk_param "handle" u64p;
+                  out_param "out_flag" u64p ] i32p;
+              mk_extern "sa_time_unix_ns" [] i64_ty;
               (* shardJ: std::net handle surface.  Shapes
                  mirror sla_import's modelled
                  [sa_std/net/socket/net.sai] signatures;
@@ -17202,12 +23379,43 @@ let transform_program (prog : program) : program =
         in
         externs @ new_pair_decls @ runtime_decls
     in
+    (* shardX: char runtime decls, only when used. *)
+    let char_decls =
+      if not (program_uses_char prog) then []
+      else
+        List.filter_map transform_decl
+          (Sla_parser.parse_source char_runtime_src).decls
+    in
+    (* shardT: the injected extern groups overlap
+       ([sa_time_unix_ns] in both the time and io groups,
+       the mutex/sleep externs in both the thread and
+       go-chan groups); each group only filtered against
+       the program's own declarations, so an io program
+       reached mono with a duplicate extern and failed
+       redeclaration.  Dedupe injected extern prototypes
+       by name, keeping the first; program declarations
+       below are untouched. *)
+    let dedupe_injected_externs decls =
+      let seen = Hashtbl.create 64 in
+      List.filter
+        (function
+          | Func f when f.is_extern && f.is_proto ->
+              if Hashtbl.mem seen f.fname then false
+              else begin
+                Hashtbl.add seen f.fname ();
+                true
+              end
+          | _ -> true)
+        decls
+    in
     { decls =
-        runtime_structs @ time_externs @ bt_externs
-        @ go_chan_externs @ go_chan_decls @ io_decls
-        @ runtime_helpers (List.rev !async_kinds)
-        @ List.map (fun f -> Func f) (List.rev !seg_decls)
-        @ bt_dyn_decls @ bt_upcast_decls @ bt_mutex_decls @ ctx.bt_decls
+        dedupe_injected_externs
+          (runtime_structs @ time_externs @ bt_externs
+           @ go_chan_externs @ go_chan_decls @ io_decls @ char_decls
+           @ runtime_helpers (List.rev !async_kinds)
+           @ List.map (fun f -> Func f) (List.rev !seg_decls)
+           @ bt_dyn_decls @ bt_upcast_decls @ bt_mutex_decls
+           @ ctx.bt_decls)
         @ (if io_decls = [] then decls
            else
              (* shardJ: the io runtime declares

@@ -2576,6 +2576,29 @@ let coalesce (insts : instruction array) lo hi =
       | Borrow r -> Some (Borrow { r with dst })
       | _ -> None
     in
+    (* shardAX: both forms below reason about reaching
+       definitions by linear scan, which is only sound in
+       straight-line code.  A label/branch between the copy
+       and the next definition lets another path read [dst]
+       without passing that definition (the inlined
+       [__sla_i64_len] shape: [v = caller] then [slt v, 0]
+       branching to a block that redefines [v] and a block
+       that reads it; the scan stopped at the redefinition
+       and dropped the copy, leaving the reading block with
+       an uninitialised slot).  Bail on any control-flow
+       instruction in the scanned span. *)
+    let is_control = function
+      | Label _ | Br _ | Jmp _ | Br_null _ | Try_op _ | Try_bare _
+      | Early_return | Return _ | Panic _ | Panic_msg _ | Native _
+      | Va_op _ -> true
+      | _ -> false
+    in
+    let straight_between a b =
+      let rec go k =
+        k >= b || (not (is_control out.(k - lo).body) && go (k + 1))
+      in
+      go (a + 1)
+    in
     for i = lo to hi - 1 do
       match out.(i - lo).body with
       | Assign { dst; src = Reg src } when dst <> src ->
@@ -2583,6 +2606,7 @@ let coalesce (insts : instruction array) lo hi =
             if cnt defs src = 1 && cnt uses src = 1 then
               match Hashtbl.find_opt defidx src with
               | Some d when d < i && i - d <= 32
+                            && straight_between d i
                             && not (touched_between d i dst) ->
                   (match rename_def out.(d - lo).body dst with
                    | Some nb ->
@@ -2606,7 +2630,16 @@ let coalesce (insts : instruction array) lo hi =
             let k = ref (i + 1) in
             while !ok && !u < 0 && !k < hi && !k - i <= 32 do
               let (rs, ws) = inst_reads_writes out.(!k - lo) in
-              if List.mem src ws || List.mem dst ws then ok := false
+              (* shardAX: a label/branch before the use can
+                 enter or leave this span on another path; the
+                 use itself may be a Br/Return reading [dst] *)
+              if is_control out.(!k - lo).body
+                 && not (List.mem dst rs
+                         && (match out.(!k - lo).body with
+                             | Br _ | Return _ -> true
+                             | _ -> false))
+              then ok := false
+              else if List.mem src ws || List.mem dst ws then ok := false
               else if List.mem dst rs then
                 (match out.(!k - lo).body with
                  | Release _ | Move_inst _ -> ()
@@ -2617,7 +2650,11 @@ let coalesce (insts : instruction array) lo hi =
               let k = ref (!u + 1) in
               while !ok && !k < hi && !k - i <= 512 do
                 let (rs, ws) = inst_reads_writes out.(!k - lo) in
-                if List.mem dst ws then k := hi
+                (* shardAX: control flow before the next
+                   definition means a path may read [dst]
+                   without passing it (see above) *)
+                if is_control out.(!k - lo).body then ok := false
+                else if List.mem dst ws then k := hi
                 else begin
                   (match out.(!k - lo).body with
                    | Release _ | Move_inst _ -> ()

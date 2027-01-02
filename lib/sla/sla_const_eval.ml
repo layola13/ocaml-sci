@@ -73,6 +73,15 @@ type env = {
      bound as the const-generic argument of a [first<const N>]
      call evaluated there ([const B: [u8; S.1] = first(&S.0)]) *)
   mutable generic_len : int option;
+  (* shardS: declared integer types of const-fn parameters and
+     annotated [let] bindings currently in scope, innermost
+     first.  Values alone do not carry a width, and the
+     checked/wrapping/saturating family is width-sensitive
+     ([x.wrapping_add(1)] at [i32::MAX] wraps, at [i64] it
+     does not), so the receiver width is read from here when
+     the receiver expression itself does not spell it. *)
+  mutable local_tys :
+    (string * [ `Prim of Sa_types.prim_type | `U128 of bool ]) list;
 }
 
 let create_env () =
@@ -81,7 +90,8 @@ let create_env () =
     const_cache = Hashtbl.create 16;
     structs = Hashtbl.create 16;
     steps = 0;
-    generic_len = None }
+    generic_len = None;
+    local_tys = [] }
 
 let register_structs env names =
   List.iter (fun n -> Hashtbl.replace env.structs n ()) names
@@ -357,6 +367,439 @@ let count_ones64 v =
   in
   go 0 0
 
+(* ---- checked/wrapping/saturating/overflowing integer family
+   (shardS): one pure core shared by const evaluation here and
+   the lowering const fold.  [x] is the receiver value, [y] the
+   argument value when the method takes one; both are wrapped
+   to the receiver width (the argument to its own signedness
+   for the [_signed]/[_unsigned] forms, masked to [u32] for
+   shift/pow counts).  The result is the wrapped value, [ok]
+   is [false] exactly on overflow (or a zero divisor / an
+   over-width shift count for the checked forms), and [bound]
+   is the saturating clamp target.  Division/remainder by
+   zero is a hard const error except for [checked_*], which
+   answers [ok = false].  [None] means the name is not in the
+   family for this receiver signedness (e.g. [saturating_neg]
+   on an unsigned receiver, [saturating_shl] at all), so the
+   caller reports it loudly instead of silently modelling a
+   method the language does not have. ---- *)
+
+type int_family = { if_r : int64; if_ok : bool; if_bound : int64 }
+
+let int_family_parts mname : (string * string) option =
+  let prefixes =
+    [ "checked_"; "wrapping_"; "saturating_"; "overflowing_" ]
+  in
+  let rec go = function
+    | [] -> None
+    | p :: rest ->
+        let n = String.length p in
+        if String.length mname > n && String.sub mname 0 n = p then
+          Some
+            ( String.sub p 0 (n - 1),
+              String.sub mname n (String.length mname - n) )
+        else go rest
+  in
+  go prefixes
+
+let prim_is_signed = function
+  | Sa_types.I8 | Sa_types.I16 | Sa_types.I32 | Sa_types.I64 -> true
+  | _ -> false
+
+let wrap_to_prim t v =
+  let width = Sa_types.prim_type_bits t in
+  if width >= 64 then v
+  else begin
+    let masked =
+      Int64.logand v (Int64.sub (Int64.shift_left 1L width) 1L)
+    in
+    if
+      prim_is_signed t
+      && Int64.logand masked (Int64.shift_left 1L (width - 1)) <> 0L
+    then Int64.logor masked (Int64.shift_left (-1L) width)
+    else masked
+  end
+
+let local_ty_of_ty = function
+  | Prim t -> Some (`Prim t)
+  | Struct_ty "u128" -> Some (`U128 false)
+  | Struct_ty "i128" -> Some (`U128 true)
+  | Ref_ty inner | Mut_ref_ty inner -> (
+      match inner with
+      | Prim t -> Some (`Prim t)
+      | Struct_ty "u128" -> Some (`U128 false)
+      | Struct_ty "i128" -> Some (`U128 true)
+      | _ -> None)
+  | _ -> None
+
+let eval_int_family span (t : Sa_types.prim_type) mname x y :
+    int_family option =
+  match int_family_parts mname with
+  | None -> None
+  | Some (prefix, op) ->
+      let width = Sa_types.prim_type_bits t in
+      let signed = prim_is_signed t in
+      let min_v =
+        if signed then
+          if width >= 64 then Int64.min_int
+          else Int64.neg (Int64.shift_left 1L (width - 1))
+        else 0L
+      in
+      let max_v =
+        if signed then
+          if width >= 64 then Int64.max_int
+          else Int64.sub (Int64.shift_left 1L (width - 1)) 1L
+        else if width >= 64 then -1L
+        else Int64.sub (Int64.shift_left 1L width) 1L
+      in
+      let x = wrap_to_prim t x in
+      let counterpart_signed =
+        match t with
+        | Sa_types.U8 -> Sa_types.I8
+        | Sa_types.U16 -> Sa_types.I16
+        | Sa_types.U32 -> Sa_types.I32
+        | _ -> Sa_types.I64
+      in
+      let counterpart_unsigned =
+        match t with
+        | Sa_types.I8 -> Sa_types.U8
+        | Sa_types.I16 -> Sa_types.U16
+        | Sa_types.I32 -> Sa_types.U32
+        | _ -> Sa_types.U64
+      in
+      let yv =
+        match y with
+        | None -> 0L
+        | Some v -> (
+            match op with
+            | "add_signed" | "sub_signed" ->
+                wrap_to_prim counterpart_signed v
+            | "add_unsigned" | "sub_unsigned" ->
+                wrap_to_prim counterpart_unsigned v
+            | "shl" | "shr" | "pow" -> Int64.logand v 0xffffffffL
+            | _ -> wrap_to_prim t v)
+      in
+      let in_range r =
+        if signed then r >= min_v && r <= max_v
+        else
+          Int64.unsigned_compare r max_v <= 0
+          && Int64.unsigned_compare r min_v >= 0
+      in
+      let mul_core a b =
+        let r = Int64.mul a b in
+        let ok =
+          if width < 64 then in_range r
+          else if signed then
+            a = 0L || b = 0L
+            || not
+                 ((a = -1L && b = Int64.min_int)
+                 || (b = -1L && a = Int64.min_int)
+                 || Int64.div r a <> b)
+          else
+            a = 0L || Int64.unsigned_div r a = b
+        in
+        (wrap_to_prim t r, ok)
+      in
+      let some r ok bound =
+        Some { if_r = wrap_to_prim t r; if_ok = ok; if_bound = bound }
+      in
+      (match op with
+       | "add" | "sub" ->
+           let r = if op = "add" then Int64.add x yv else Int64.sub x yv in
+           let ok =
+             if width < 64 then in_range r
+             else if signed then
+               if op = "add" then
+                 not
+                   ((x > 0L && yv > 0L && r < 0L)
+                   || (x < 0L && yv < 0L && r >= 0L))
+               else
+                 not
+                   ((x >= 0L && yv < 0L && r < 0L)
+                   || (x < 0L && yv > 0L && r >= 0L))
+             else if op = "add" then Int64.unsigned_compare r x >= 0
+             else Int64.unsigned_compare x yv >= 0
+           in
+           let bound =
+             if signed then if x >= 0L then max_v else min_v
+             else if op = "add" then max_v
+             else min_v
+           in
+           some r ok bound
+       | "add_signed" | "sub_signed" when not signed ->
+           let r =
+             if op = "add_signed" then Int64.add x yv
+             else Int64.sub x yv
+           in
+           let ok =
+             if width < 64 then in_range r
+             else if op = "add_signed" then
+               if yv >= 0L then Int64.unsigned_compare r x >= 0
+               else Int64.unsigned_compare x (Int64.neg yv) >= 0
+             else if yv >= 0L then Int64.unsigned_compare x yv >= 0
+             else Int64.unsigned_compare r x >= 0
+           in
+           let bound =
+             if (op = "add_signed") = (yv >= 0L) then max_v else min_v
+           in
+           some r ok bound
+       | "add_unsigned" | "sub_unsigned" when signed ->
+           let r =
+             if op = "add_unsigned" then Int64.add x yv
+             else Int64.sub x yv
+           in
+           let ok =
+             if width < 64 then in_range r
+             else if op = "add_unsigned" then r >= x
+             else r <= x
+           in
+           let bound = if op = "add_unsigned" then max_v else min_v in
+           some r ok bound
+       | "mul" ->
+           let (r, ok) = mul_core x yv in
+           let bound =
+             if signed && (x < 0L) <> (yv < 0L) then min_v else max_v
+           in
+           some r ok bound
+       | "div" | "rem" ->
+           if yv = 0L then begin
+             if prefix = "checked" then some 0L false max_v
+             else hard span "const division by zero"
+           end else if signed && x = min_v && yv = -1L then
+             some
+               (if op = "div" then min_v else 0L)
+               false
+               (if op = "div" then max_v else 0L)
+           else begin
+             let r =
+               match (op, signed) with
+               | "div", true -> Int64.div x yv
+               | "div", false -> Int64.unsigned_div x yv
+               | _, true -> Int64.rem x yv
+               | _, false -> Int64.unsigned_rem x yv
+             in
+             some r true (if op = "div" then max_v else 0L)
+           end
+       | "shl" | "shr" when prefix <> "saturating" ->
+           let ok = Int64.unsigned_compare yv (Int64.of_int width) < 0 in
+           let n =
+             Int64.to_int (Int64.logand yv (Int64.of_int (width - 1)))
+           in
+           let r =
+             if op = "shl" then Int64.shift_left x n
+             else if signed then Int64.shift_right x n
+             else Int64.shift_right_logical x n
+           in
+           some r ok r
+       | "neg" when prefix <> "saturating" || signed ->
+           let ok = if signed then x <> min_v else x = 0L in
+           some (Int64.neg x) ok max_v
+       | "abs" when signed ->
+           let ok = x <> min_v in
+           some (if x < 0L then Int64.neg x else x) ok max_v
+       | "pow" ->
+           let rec go result base exp ok =
+             if exp = 0L then (result, ok)
+             else begin
+               let (result, ok) =
+                 if Int64.logand exp 1L = 1L then begin
+                   let (r, ok1) = mul_core result base in
+                   (r, ok && ok1)
+                 end else (result, ok)
+               in
+               let exp = Int64.shift_right_logical exp 1 in
+               if exp = 0L then (result, ok)
+               else begin
+                 let (base, ok2) = mul_core base base in
+                 go result base exp (ok && ok2)
+               end
+             end
+           in
+           let (r, ok) = go (wrap_to_prim t 1L) x yv true in
+           let bound =
+             if signed && x < 0L && Int64.logand yv 1L = 1L then min_v
+             else max_v
+           in
+           some r ok bound
+       | _ -> None)
+
+(* The [u128]/[i128] counterpart: receiver and argument are
+   [(lo, hi)] bit patterns; [signed] selects [i128].  Same
+   contract as [eval_int_family]. *)
+let eval_u128_family span signed mname (x : int64 * int64)
+    (y : (int64 * int64) option) :
+    ((int64 * int64) * bool * (int64 * int64)) option =
+  match int_family_parts mname with
+  | None -> None
+  | Some (prefix, op) ->
+      let min_v = if signed then (0L, Int64.min_int) else (0L, 0L) in
+      let max_v =
+        if signed then (-1L, Int64.max_int) else (-1L, -1L)
+      in
+      let yv = match y with Some v -> v | None -> (0L, 0L) in
+      let sign p = Int64.shift_right_logical (snd p) 63 = 1L in
+      let is_zero p = p = (0L, 0L) in
+      let ucmp = u128_compare in
+      let mul_core a b =
+        if not signed then begin
+          let r = u128_mul a b in
+          let ok =
+            is_zero a
+            || (let (q, _) = u128_divmod r a in q = b)
+          in
+          (r, ok)
+        end else begin
+          let ma = if sign a then u128_neg a else a in
+          let mb = if sign b then u128_neg b else b in
+          let p = u128_mul ma mb in
+          let limit =
+            if sign a <> sign b then (0L, Int64.min_int)
+            else (-1L, Int64.max_int)
+          in
+          let ok =
+            (is_zero ma
+            || (let (q, _) = u128_divmod p ma in q = mb))
+            && ucmp p limit <= 0
+          in
+          let r = u128_mul a b in
+          (r, ok)
+        end
+      in
+      let some r ok bound = Some (r, ok, bound) in
+      (match op with
+       | "add" | "sub" ->
+           let r = if op = "add" then u128_add x yv else u128_sub x yv in
+           let ok =
+             if signed then
+               if op = "add" then
+                 sign x = sign yv && sign r = sign x
+                 || sign x <> sign yv
+               else
+                 sign x <> sign yv && sign r = sign x
+                 || sign x = sign yv
+             else if op = "add" then ucmp r x >= 0
+             else ucmp x yv >= 0
+           in
+           let bound =
+             if signed then if sign x then min_v else max_v
+             else if op = "add" then max_v
+             else min_v
+           in
+           some r ok bound
+       | "add_signed" | "sub_signed" when not signed ->
+           let r =
+             if op = "add_signed" then u128_add x yv
+             else u128_sub x yv
+           in
+           let ok =
+             if op = "add_signed" then
+               if not (sign yv) then ucmp r x >= 0
+               else ucmp x (u128_neg yv) >= 0
+             else if not (sign yv) then ucmp x yv >= 0
+             else ucmp r x >= 0
+           in
+           let bound =
+             if (op = "add_signed") = not (sign yv) then max_v
+             else min_v
+           in
+           some r ok bound
+       | "add_unsigned" | "sub_unsigned" when signed ->
+           let r =
+             if op = "add_unsigned" then u128_add x yv
+             else u128_sub x yv
+           in
+           (* signed compare via sign flip on the hi word *)
+           let scmp a b =
+             ucmp (fst a, Int64.logxor (snd a) Int64.min_int)
+               (fst b, Int64.logxor (snd b) Int64.min_int)
+           in
+           let ok =
+             if op = "add_unsigned" then scmp r x >= 0
+             else scmp r x <= 0
+           in
+           let bound = if op = "add_unsigned" then max_v else min_v in
+           some r ok bound
+       | "mul" ->
+           let (r, ok) = mul_core x yv in
+           let bound =
+             if signed && sign x <> sign yv then min_v else max_v
+           in
+           some r ok bound
+       | "div" | "rem" ->
+           if is_zero yv then begin
+             if prefix = "checked" then some (0L, 0L) false max_v
+             else hard span "const division by zero"
+           end else if signed && x = min_v && yv = (-1L, -1L) then
+             some
+               (if op = "div" then min_v else (0L, 0L))
+               false
+               (if op = "div" then max_v else (0L, 0L))
+           else begin
+             let (q, r) =
+               if not signed then u128_divmod x yv
+               else begin
+                 let ma = if sign x then u128_neg x else x in
+                 let mb = if sign yv then u128_neg yv else yv in
+                 let (q, r) = u128_divmod ma mb in
+                 ( (if sign x <> sign yv then u128_neg q else q),
+                   if sign x then u128_neg r else r )
+               end
+             in
+             some
+               (if op = "div" then q else r)
+               true
+               (if op = "div" then max_v else (0L, 0L))
+           end
+       | "shl" | "shr" when prefix <> "saturating" ->
+           let count = Int64.logand (fst yv) 0xffffffffL in
+           let ok = Int64.unsigned_compare count 128L < 0 in
+           let n = Int64.to_int (Int64.logand count 127L) in
+           let r =
+             if op = "shl" then u128_shl x n
+             else begin
+               let r = u128_shr x n in
+               if signed && sign x && n > 0 then begin
+                 let fill = u128_shl (-1L, -1L) (128 - n) in
+                 ( Int64.logor (fst r) (fst fill),
+                   Int64.logor (snd r) (snd fill) )
+               end else r
+             end
+           in
+           some r ok r
+       | "neg" when prefix <> "saturating" || signed ->
+           let ok = if signed then x <> min_v else is_zero x in
+           some (u128_neg x) ok max_v
+       | "abs" when signed ->
+           let ok = x <> min_v in
+           some (if sign x then u128_neg x else x) ok max_v
+       | "pow" ->
+           let exp0 = Int64.logand (fst yv) 0xffffffffL in
+           let rec go result base exp ok =
+             if exp = 0L then (result, ok)
+             else begin
+               let (result, ok) =
+                 if Int64.logand exp 1L = 1L then begin
+                   let (r, ok1) = mul_core result base in
+                   (r, ok && ok1)
+                 end else (result, ok)
+               in
+               let exp = Int64.shift_right_logical exp 1 in
+               if exp = 0L then (result, ok)
+               else begin
+                 let (base, ok2) = mul_core base base in
+                 go result base exp (ok && ok2)
+               end
+             end
+           in
+           let (r, ok) = go (1L, 0L) x exp0 true in
+           let bound =
+             if signed && sign x && Int64.logand exp0 1L = 1L then
+               min_v
+             else max_v
+           in
+           some r ok bound
+       | _ -> None)
+
 (* ---- the interpreter ---- *)
 
 type locals = (string * value ref) list
@@ -570,11 +1013,64 @@ let rec eval_expr env ~home locals (e : expr) : value =
           let argv = List.map (eval_expr env ~home locals) args in
           call_const_fn env e.espan f fhome argv ~const_generic_len:None
       | None -> (
-          (* associated const ([crate::packed::MESSAGES]) *)
-          match Hashtbl.find_opt env.consts key with
-          | Some _ when args = [] -> eval_const_name env ~home e.espan key
-          | _ ->
-              not_const "call to '%s' is not a known const fn" key))
+          (* shardS: UFCS family form ([i32::wrapping_add(a, b)],
+             [u128::checked_add(a, b)]): the qualifier spells the
+             receiver width the receiver expression may not. *)
+          let qual_ty =
+            match qual with
+            | "u128" -> Some (`U128 false)
+            | "i128" -> Some (`U128 true)
+            | "i8" -> Some (`Prim Sa_types.I8)
+            | "i16" -> Some (`Prim Sa_types.I16)
+            | "i32" -> Some (`Prim Sa_types.I32)
+            | "i64" | "isize" -> Some (`Prim Sa_types.I64)
+            | "u8" -> Some (`Prim Sa_types.U8)
+            | "u16" -> Some (`Prim Sa_types.U16)
+            | "u32" -> Some (`Prim Sa_types.U32)
+            | "u64" | "usize" -> Some (`Prim Sa_types.U64)
+            | _ -> None
+          in
+          match (qual_ty, int_family_parts member, args) with
+          | Some qt, Some _, recv :: rest ->
+              eval_method ~recv_ty_override:qt env ~home locals e recv
+                member rest
+          | _ when qual = "char" -> (
+              (* shardX: const char associated surface. *)
+              let argv () =
+                List.map (eval_expr env ~home locals) args
+              in
+              match (member, argv ()) with
+              | "MAX", [] -> VInt 1114111L
+              | "MIN", [] -> VInt 0L
+              | "REPLACEMENT_CHARACTER", [] -> VInt 65533L
+              | "from_u32", [ VInt cp ] ->
+                  if
+                    cp >= 0L && cp <= 1114111L
+                    && not (cp >= 55296L && cp <= 57343L)
+                  then VStruct ("Option::Some", [ ("0", VInt cp) ])
+                  else VStruct ("Option::None", [])
+              | "from_digit", [ VInt digit; VInt radix ] ->
+                  if radix > 36L then
+                    hard e.espan "const from_digit radix out of range";
+                  if digit < 0L || digit >= radix then
+                    VStruct ("Option::None", [])
+                  else
+                    VStruct
+                      ( "Option::Some",
+                        [ ( "0",
+                            VInt
+                              (if digit < 10L then
+                                 Int64.add 48L digit
+                               else Int64.add 87L digit) ) ] )
+              | _ ->
+                  not_const "call to '%s' is not a known const fn" key)
+          | _ -> (
+              (* associated const ([crate::packed::MESSAGES]) *)
+              match Hashtbl.find_opt env.consts key with
+              | Some _ when args = [] ->
+                  eval_const_name env ~home e.espan key
+              | _ ->
+                  not_const "call to '%s' is not a known const fn" key)))
   | Method_call (recv, mname, args) ->
       eval_method env ~home locals e recv mname args
   | Match_expr _ -> not_const "match in const evaluation is not modelled"
@@ -706,7 +1202,8 @@ and eval_cast env ~home locals (e : expr) inner ty : value =
       ignore e;
       not_const "cast target is not modelled in const evaluation"
 
-and eval_method env ~home locals (e : expr) recv mname args : value =
+and eval_method ?recv_ty_override env ~home locals (e : expr) recv mname
+    args : value =
   let rv = eval_expr env ~home locals recv in
   let argv () = List.map (eval_expr env ~home locals) args in
   match (mname, rv) with
@@ -719,73 +1216,217 @@ and eval_method env ~home locals (e : expr) recv mname args : value =
   | "is_empty", (VStr s | VBytes s) -> VBool (s = "")
   | "is_empty", VArr a -> VBool (Array.length a = 0)
   | "clone", _ | "copy", _ -> rv
-  | ( "wrapping_add" | "wrapping_sub" | "wrapping_mul"
-    | "wrapping_div" | "wrapping_rem" ), _ -> (
+  | "is_some", VStruct ("Option::Some", _) -> VBool true
+  | "is_some", VStruct ("Option::None", _) -> VBool false
+  | "is_none", VStruct ("Option::Some", _) -> VBool false
+  | "is_none", VStruct ("Option::None", _) -> VBool true
+  | "unwrap", VStruct ("Option::Some", [ (_, v) ]) -> v
+  | "unwrap", VStruct ("Option::None", _) ->
+      hard e.espan "const evaluation unwrapped a None value"
+  | "unwrap_or", VStruct ("Option::Some", [ (_, v) ]) -> v
+  | "unwrap_or", VStruct ("Option::None", _) -> (
       match argv () with
-      | [ arg ] ->
-          let op =
-            match mname with
-            | "wrapping_add" -> Add
-            | "wrapping_sub" -> Sub
-            | "wrapping_div" -> Div
-            | "wrapping_rem" -> Rem
-            | _ -> Mul
+      | [ d ] -> d
+      | _ -> not_const "const unwrap_or arity")
+  | ( "is_ascii" | "is_ascii_alphabetic" | "is_ascii_alphanumeric"
+    | "is_ascii_control" | "is_ascii_digit" | "is_ascii_graphic"
+    | "is_ascii_hexdigit" | "is_ascii_lowercase"
+    | "is_ascii_punctuation" | "is_ascii_uppercase"
+    | "is_ascii_whitespace" | "is_control" | "to_ascii_lowercase"
+    | "to_ascii_uppercase" | "len_utf8" | "len_utf16" ),
+    VInt cp ->
+      (* shardX: const char/u8 ASCII surface. *)
+      if args <> [] then not_const "const %s arity" mname;
+      let in_range lo hi = cp >= lo && cp <= hi in
+      (match mname with
+       | "is_ascii" -> VBool (in_range 0L 127L)
+       | "is_ascii_alphabetic" ->
+           VBool (in_range 97L 122L || in_range 65L 90L)
+       | "is_ascii_alphanumeric" ->
+           VBool
+             (in_range 48L 57L || in_range 97L 122L
+              || in_range 65L 90L)
+       | "is_ascii_control" ->
+           VBool (in_range 0L 31L || cp = 127L)
+       | "is_control" -> VBool (in_range 0L 31L || in_range 127L 159L)
+       | "is_ascii_digit" -> VBool (in_range 48L 57L)
+       | "is_ascii_graphic" -> VBool (in_range 33L 126L)
+       | "is_ascii_hexdigit" ->
+           VBool
+             (in_range 48L 57L || in_range 97L 102L
+              || in_range 65L 70L)
+       | "is_ascii_lowercase" -> VBool (in_range 97L 122L)
+       | "is_ascii_punctuation" ->
+           VBool
+             (in_range 33L 47L || in_range 58L 64L
+              || in_range 91L 96L || in_range 123L 126L)
+       | "is_ascii_uppercase" -> VBool (in_range 65L 90L)
+       | "is_ascii_whitespace" ->
+           VBool (List.mem cp [ 32L; 9L; 10L; 12L; 13L ])
+       | "to_ascii_lowercase" ->
+           VInt (if in_range 65L 90L then Int64.add cp 32L else cp)
+       | "to_ascii_uppercase" ->
+           VInt (if in_range 97L 122L then Int64.sub cp 32L else cp)
+       | "len_utf8" ->
+           VInt
+             (if cp < 128L then 1L
+              else if cp < 2048L then 2L
+              else if cp < 65536L then 3L
+              else 4L)
+       | _ -> VInt (if cp < 65536L then 1L else 2L))
+  | ("to_digit" | "is_digit"), VInt cp -> (
+      match argv () with
+      | [ VInt radix ] ->
+          if radix < 2L || radix > 36L then
+            hard e.espan "const to_digit radix out of range";
+          let d =
+            if cp >= 48L && cp <= 57L then Int64.sub cp 48L
+            else if cp >= 97L && cp <= 122L then Int64.sub cp 87L
+            else if cp >= 65L && cp <= 90L then Int64.sub cp 55L
+            else 36L
           in
-          (match (rv, arg) with
-           | _ when is_u128_value rv || is_u128_value arg ->
-               let x = as_u128 rv and y = as_u128 arg in
-               let (lo, hi) =
-                 match op with
-                 | Add -> u128_add x y
-                 | Sub -> u128_sub x y
-                 | Div | Rem ->
-                     if y = (0L, 0L) then
-                       hard e.espan "const division by zero";
-                     let (q, r) = u128_divmod x y in
-                     if op = Div then q else r
-                 | _ -> u128_mul x y
-               in
-               VU128 (lo, hi)
-           | _ ->
-               let x = as_int e.espan rv and y = as_int e.espan arg in
-               VInt
-                 (match op with
-                  | Add -> Int64.add x y
-                  | Sub -> Int64.sub x y
-                  | Div ->
-                      if y = 0L then
-                        hard e.espan "const division by zero";
-                      Int64.div x y
-                  | Rem ->
-                      if y = 0L then
-                        hard e.espan "const division by zero";
-                      Int64.rem x y
-                  | _ -> Int64.mul x y))
+          if mname = "is_digit" then VBool (d < radix)
+          else if d < radix then
+            VStruct ("Option::Some", [ ("0", VInt d) ])
+          else VStruct ("Option::None", [])
       | _ -> not_const "const %s arity" mname)
-  | "wrapping_neg", _ -> (
-      match rv with
-      | VU128 (lo, hi) ->
-          let (lo, hi) = u128_neg (lo, hi) in
-          VU128 (lo, hi)
-      | _ -> VInt (Int64.neg (as_int e.espan rv)))
-  | ("wrapping_shl" | "wrapping_shr"), _ -> (
+  | "eq_ignore_ascii_case", VInt cp -> (
       match argv () with
-      | [ arg ] ->
-          let n = Int64.to_int (as_int e.espan arg) in
-          (match rv with
-           | VU128 (lo, hi) ->
-               let (lo, hi) =
-                 if mname = "wrapping_shl" then u128_shl (lo, hi) n
-                 else u128_shr (lo, hi) n
-               in
-               VU128 (lo, hi)
-           | _ ->
-               let x = as_int e.espan rv in
-               VInt
-                 (if mname = "wrapping_shl" then
-                    Int64.shift_left x (n land 63)
-                  else Int64.shift_right_logical x (n land 63)))
-      | _ -> not_const "const %s arity" mname)
+      | [ VInt other ] ->
+          let fold x =
+            if x >= 65L && x <= 90L then Int64.add x 32L else x
+          in
+          VBool (fold cp = fold other)
+      | _ -> not_const "const eq_ignore_ascii_case arity")
+  | _ when int_family_parts mname <> None -> (
+      (* shardS: checked/wrapping/saturating/overflowing
+         family at the receiver's declared width. *)
+      let (prefix, op) = Option.get (int_family_parts mname) in
+      let needs_arg = not (List.mem op [ "neg"; "abs" ]) in
+      let arg =
+        match (needs_arg, argv ()) with
+        | true, [ a ] -> Some a
+        | false, [] -> None
+        | _ -> not_const "const %s arity" mname
+      in
+      let prim_of_name = function
+        | "i8" -> Some Sa_types.I8 | "i16" -> Some Sa_types.I16
+        | "i32" -> Some Sa_types.I32
+        | "i64" | "isize" | "int" -> Some Sa_types.I64
+        | "u8" -> Some Sa_types.U8 | "u16" -> Some Sa_types.U16
+        | "u32" | "char" -> Some Sa_types.U32
+        | "u64" | "usize" -> Some Sa_types.U64
+        | _ -> None
+      in
+      let ty_of_decl = local_ty_of_ty in
+      let rec recv_ty (re : expr) =
+        match re.edesc with
+        | Int_lit (lexeme, suf) -> (
+            match split_suffix lexeme with
+            | _, Some "u128" -> `U128 false
+            | _, Some "i128" -> `U128 true
+            | _ -> (
+                match suf with
+                | Some t -> `Prim t
+                | None -> `Prim Sa_types.I64))
+        | Cast (_, ty) -> (
+            match ty_of_decl ty with
+            | Some t -> t
+            | None -> `Prim Sa_types.I64)
+        | Struct_lit ("u128", _, _) -> `U128 false
+        | Struct_lit ("i128", _, _) -> `U128 true
+        | Ident name -> (
+            match List.assoc_opt name env.local_tys with
+            | Some t -> t
+            | None -> (
+                let cands =
+                  match home with
+                  | [] -> [ name ]
+                  | _ ->
+                      [ String.concat "::" (home @ [ name ]); name ]
+                in
+                let rec find = function
+                  | [] -> None
+                  | k :: rest -> (
+                      match Hashtbl.find_opt env.consts k with
+                      | Some (c, _) -> ty_of_decl c.cty
+                      | None -> find rest)
+                in
+                match find cands with
+                | Some t -> t
+                | None ->
+                    if is_u128_value rv then `U128 false
+                    else `Prim Sa_types.I64))
+        | Unary (_, inner) -> recv_ty inner
+        | Ref inner | Ref_mut inner | Borrow inner | Deref inner ->
+            recv_ty inner
+        | Method_call (r, m, _) when int_family_parts m <> None ->
+            recv_ty r
+        | Assoc_call (tname, ("MAX" | "MIN"), []) -> (
+            match tname with
+            | "u128" -> `U128 false
+            | "i128" -> `U128 true
+            | _ -> (
+                match prim_of_name tname with
+                | Some t -> `Prim t
+                | None -> `Prim Sa_types.I64))
+        | _ ->
+            if is_u128_value rv then `U128 false
+            else `Prim Sa_types.I64
+      in
+      let rty =
+        match recv_ty_override with
+        | Some t -> t
+        | None -> recv_ty recv
+      in
+      match rty with
+      | `U128 signed -> (
+          let y =
+            match arg with
+            | None -> None
+            | Some a ->
+                if List.mem op [ "shl"; "shr"; "pow" ] then
+                  Some (as_int e.espan a, 0L)
+                else Some (as_u128 a)
+          in
+          match eval_u128_family e.espan signed mname (as_u128 rv) y with
+          | None ->
+              not_const "method '%s' is not modelled in const evaluation"
+                mname
+          | Some (r, ok, bound) -> (
+              match prefix with
+              | "checked" ->
+                  if ok then
+                    VStruct
+                      ("Option::Some", [ ("0", VU128 (fst r, snd r)) ])
+                  else VStruct ("Option::None", [])
+              | "wrapping" -> VU128 (fst r, snd r)
+              | "saturating" ->
+                  let v = if ok then r else bound in
+                  VU128 (fst v, snd v)
+              | _ -> VTuple [ VU128 (fst r, snd r); VBool (not ok) ]))
+      | `Prim t -> (
+          let y =
+            match arg with
+            | None -> None
+            | Some a -> Some (as_int e.espan a)
+          in
+          match
+            eval_int_family e.espan t mname (as_int e.espan rv) y
+          with
+          | None ->
+              not_const "method '%s' is not modelled in const evaluation"
+                mname
+          | Some fr -> (
+              match prefix with
+              | "checked" ->
+                  if fr.if_ok then
+                    VStruct ("Option::Some", [ ("0", VInt fr.if_r) ])
+                  else VStruct ("Option::None", [])
+              | "wrapping" -> VInt fr.if_r
+              | "saturating" ->
+                  VInt (if fr.if_ok then fr.if_r else fr.if_bound)
+              | _ -> VTuple [ VInt fr.if_r; VBool (not fr.if_ok) ])))
   | "leading_zeros", VU128 (lo, hi) ->
       VInt
         (Int64.of_int
@@ -879,23 +1520,59 @@ and call_const_fn env span (f : func_decl) fhome argv ~const_generic_len :
     | None -> locals
   in
   ignore span;
-  try eval_block env ~home:fhome locals f.body
-  with Return_value v -> v
+  (* shardS: parameter widths for width-sensitive const
+     methods in the body; restored on exit (nested const-fn
+     calls shadow by name, innermost first). *)
+  let saved_tys = env.local_tys in
+  env.local_tys <-
+    List.filter_map
+      (fun (p : param) ->
+         match local_ty_of_ty p.pty with
+         | Some t -> Some (p.pname, t)
+         | None -> None)
+      f.params
+    @ saved_tys;
+  let result =
+    try eval_block env ~home:fhome locals f.body
+    with
+    | Return_value v -> v
+    | exn ->
+        env.local_tys <- saved_tys;
+        raise exn
+  in
+  env.local_tys <- saved_tys;
+  result
 
 and eval_block env ~home locals (b : block) : value =
   let locals = ref locals in
-  List.iter
-    (fun (s : stmt) -> locals := eval_stmt env ~home !locals s)
-    b.stmts;
-  match b.tail with
-  | Some t -> eval_expr env ~home !locals t
-  | None -> VUnit
+  let saved_tys = env.local_tys in
+  let result =
+    try begin
+      List.iter
+        (fun (s : stmt) -> locals := eval_stmt env ~home !locals s)
+        b.stmts;
+      match b.tail with
+      | Some t -> eval_expr env ~home !locals t
+      | None -> VUnit
+    end
+    with exn ->
+      env.local_tys <- saved_tys;
+      raise exn
+  in
+  env.local_tys <- saved_tys;
+  result
 
 and eval_stmt env ~home locals (s : stmt) : locals =
   step env s.sspan;
   match s.sdesc with
-  | Let (name, _, value) | Let_const (name, _, value) ->
+  | Let (name, annot, value) | Let_const (name, annot, value) ->
       let v = eval_expr env ~home locals value in
+      (match annot with
+       | Some ty -> (
+           match local_ty_of_ty ty with
+           | Some t -> env.local_tys <- (name, t) :: env.local_tys
+           | None -> ())
+       | None -> ());
       (name, ref v) :: locals
   | Place_assign (place, op, value) ->
       let v = eval_expr env ~home locals value in
