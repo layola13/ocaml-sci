@@ -140,7 +140,7 @@ pub fn tick(dt_micros: i32) -> i32 {
         let mut t: f64 = *HOP_T.lock().unwrap() / 0.55;
         if t > 1.0 { t = 1.0; }
         let spin: i32 = if *HOPS.lock().unwrap() % 4 == 0 { 1 } else { 0 };
-        height = 4.0 * t * (1.0 - t) * 5.0;
+        height = 4.0 * t * (1.0 - t) * 1.2;
         if spin == 1 { height = height * 2.0; }
         let turn: f64 = t * t * (3.0 - 2.0 * t);
         *YAW.lock().unwrap() = *START_YAW.lock().unwrap()
