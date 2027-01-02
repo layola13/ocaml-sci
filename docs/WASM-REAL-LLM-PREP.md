@@ -51,3 +51,19 @@
 
 披露：real 模式只对注入的模拟端点跑过；真实 upstream/CORS/真
 LLM turn 均未跑，等 host 供给第 1、2 项后按清单执行并报读数。
+
+## 可复跑门（mock 全链 + 失败 loud 留痕）
+
+探针已入仓为可复跑门 `tools/wasm-mock-switch-gate/`
+（guest.sa + switch.mjs + gate.mjs + run.sh）：
+
+```sh
+SA_BIN=/path/to/sa-cold SA_PATH=/path/to/sci-corpus \
+  tools/wasm-mock-switch-gate/run.sh
+```
+
+20/20：mock 全链逐字节、key 不入 guest 内存、real 无 key/坏
+配置响亮拒、real(proxy 模拟端点) origin 切换、模拟 401/500
+guest rc 非零。`ADAPTER_MJS=` 可注入 komodo adapter 本体跑
+同一门。失败 loud 留痕：全程日志 `$GATE_LOG` 保留、尾部打印、
+非零退出。真实 LLM 仍未跑，mock 通过只算 mock。
