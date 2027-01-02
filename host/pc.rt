@@ -38,4 +38,6 @@ unsafe extern "C" {
     fn pc_set_skybox(asset: i32) -> i32;
     fn pc_destroy(h: i32) -> i32;
     fn pc_log(v: i32) -> i32;
+    fn pc_instancing(h: i32, count: i32, radius: f64) -> i32;
+    fn pc_bind_mesh_asset(h: i32, asset: i32) -> i32;
 }

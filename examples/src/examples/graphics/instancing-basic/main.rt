@@ -1,0 +1,29 @@
+// graphics/instancing-basic thin port. Original: playcanvas/engine
+// examples/src/examples/graphics/instancing-basic/example.mjs
+use pc;
+pub static CAMERA: Mutex<i32> = Mutex::new(0);
+pub static ANGLE: Mutex<f64> = Mutex::new(0.0);
+pub fn init() -> i32 {
+    let root: i32 = unsafe { pc_root() };
+    unsafe { pc_set_env(9, 1.0); }
+    unsafe { pc_set(root, 43, 0.3); }
+    unsafe { pc_set3(root, 42, 0.1, 0.1, 0.1); }
+    *CAMERA.lock().unwrap() = unsafe { pc_entity() };
+    unsafe { pc_add_camera(*CAMERA.lock().unwrap()); }
+    unsafe { pc_set_position(*CAMERA.lock().unwrap(), 0.0, 0.0, 10.0); }
+    unsafe { pc_add_child(root, *CAMERA.lock().unwrap()); }
+    let cyl: i32 = unsafe { pc_entity() };
+    unsafe { pc_add_render(cyl, 4); }
+    unsafe { pc_set(cyl, 6, 0.6); }
+    unsafe { pc_set(cyl, 5, 0.7); }
+    unsafe { pc_set(cyl, 8, 1.0); }
+    unsafe { pc_add_child(root, cyl); }
+    unsafe { pc_instancing(cyl, 1000, 5.0); }
+    return 0;
+}
+pub fn tick(dt_micros: i32) -> i32 {
+    *ANGLE.lock().unwrap() = *ANGLE.lock().unwrap() + dt_micros as f64 * 0.000001 * 0.2;
+    unsafe { pc_orbit(*CAMERA.lock().unwrap(), *ANGLE.lock().unwrap(), 8.0); }
+    return 1;
+}
+pub fn main() -> i32 { return 0; }

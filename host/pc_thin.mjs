@@ -32,6 +32,9 @@ export const ASSET = [
   'assets/models/bitmoji.glb', // 21
   'assets/animations/bitmoji/idle.glb', // 22
   'assets/animations/bitmoji/win-dance.glb', // 23
+  'assets/models/car-concept.glb', // 24
+  'assets/models/car-showroom.glb', // 25
+  'assets/cubemaps/car-showroom-env-atlas.png', // 26
 ];
 // prop ids for pc_set / pc_set3 (component property, f64 / vec3)
 export const PROP = {
@@ -224,6 +227,36 @@ export function createThinHost(pc, app) {
     pc_anim_blend: ([h, v]) => {
       const e = get(h).animEntity;
       if (e && e.anim) e.anim.setFloat('blend', f64(v));
+      return 0n;
+    },
+    pc_instancing: ([h, count, radius]) => {
+      const e = get(h).e, n = i32(count), r = f64(radius);
+      const matrices = new Float32Array(n * 16);
+      const pos = new pc.Vec3(), rot = new pc.Quat(), scl = new pc.Vec3(), m = new pc.Mat4();
+      for (let i = 0; i < n; i++) {
+        pos.set(Math.random() * r - r / 2, Math.random() * r - r / 2, Math.random() * r - r / 2);
+        scl.set(0.1 + Math.random() * 0.1, 0.1 + Math.random() * 0.3, 0.1 + Math.random() * 0.1);
+        rot.setFromEulerAngles(i * 30, i * 50, i * 70);
+        m.setTRS(pos, rot, scl);
+        matrices.set(m.data, i * 16);
+      }
+      const vb = new pc.VertexBuffer(app.graphicsDevice,
+        pc.VertexFormat.getDefaultInstancingFormat(app.graphicsDevice), n, { data: matrices });
+      e.render.meshInstances[0].setInstancing(vb);
+      return 0n;
+    },
+    // bind mesh asset to entity (auto-create render), then material
+    pc_bind_mesh_asset: ([h, id]) => {
+      const url = ASSET[i32(id)]; if (!url) return -3n;
+      const o = get(h); if (!o || !o.e) return -5n;
+      const asset = new pc.Asset(url, 'container', { url: '/' + url });
+      app.assets.add(asset);
+      asset.ready(a => {
+        const e = a.resource.instantiateRenderEntity();
+        o.e.addChild(e);
+        if (o.mat) for (const mi of e.findComponents('render').flatMap(r => r.meshInstances)) mi.material = o.mat;
+      });
+      app.assets.load(asset);
       return 0n;
     },
     pc_log: ([v]) => { console.log('[rt]', i32(v)); return 0n; },
