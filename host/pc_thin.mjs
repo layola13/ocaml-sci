@@ -35,6 +35,7 @@ export const ASSET = [
   'assets/models/car-concept.glb', // 24
   'assets/models/car-showroom.glb', // 25
   'assets/cubemaps/car-showroom-env-atlas.png', // 26
+  'assets/textures/spark.png', // 27
 ];
 // prop ids for pc_set / pc_set3 (component property, f64 / vec3)
 export const PROP = {
@@ -60,7 +61,13 @@ const f64 = bits => { const b = new ArrayBuffer(8); new DataView(b).setBigUint64
 const i32 = v => Number(BigInt.asIntN(32, v));
 
 export function createThinHost(pc, app) {
-  const objs = [null]; // handle -> {e, mat}
+  const objs = [null];
+  const input = { dx: 0, dy: 0, wheel: 0 };
+  let drag = null;
+  addEventListener('mousedown', e => drag = [e.clientX, e.clientY]);
+  addEventListener('mouseup', () => drag = null);
+  addEventListener('mousemove', e => { if (drag) { input.dx += e.clientX - drag[0]; input.dy += e.clientY - drag[1]; drag = [e.clientX, e.clientY]; } });
+  addEventListener('wheel', e => input.wheel += Math.sign(e.deltaY)); // handle -> {e, mat}
   const put = o => { objs.push(o); return BigInt(objs.length - 1); };
   const get = h => objs[i32(h)];
   const tracked = [];
@@ -82,7 +89,6 @@ export function createThinHost(pc, app) {
     pc_add_camera: ([h]) => { get(h).e.addComponent('camera'); return 0n; },
     pc_set: ([h, prop, v]) => { setProp(pc, app, get(h), i32(prop), f64(v)); return 0n; },
     pc_set3: ([h, prop, x, y, z]) => { setProp3(pc, app, get(h), i32(prop), f64(x), f64(y), f64(z)); return 0n; },
-    pc_orbit: ([h, angle, r]) => { const a = f64(angle), rr = f64(r); get(h).e.setLocalPosition(rr * Math.sin(a), 0, rr * Math.cos(a)); return 0n; },
     pc_set_env: ([id, intensity]) => {
       const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
       const asset = new pc.Asset(url, 'texture', { url: '/' + url });
@@ -92,10 +98,6 @@ export function createThinHost(pc, app) {
       return 0n;
     },
     pc_look_at: ([h, x, y, z]) => { get(h).e.lookAt(f64(x), f64(y), f64(z)); return 0n; },
-    pc_track: ([h]) => { tracked.push(get(h)); return 0n; },
-    pc_set_euler_all: ([x, y, z]) => { for (const o of tracked) o.e.setLocalEulerAngles(f64(x), f64(y), f64(z)); return 0n; },
-    pc_random_color: ([h]) => { const o = get(h); o.mat.diffuse.set(Math.random(), Math.random(), Math.random()); o.mat.update(); return 0n; },
-    pc_rand_kind: () => BigInt(Math.random() < 0.5 ? 0 : 1),
     // load glb scene, enable its lights, cycle its cameras from rt tick
     pc_load_scene: ([h, id]) => {
       const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
@@ -118,7 +120,7 @@ export function createThinHost(pc, app) {
       return BigInt(cams.length);
     },
     pc_camera_count: ([h]) => BigInt((get(h).cameras || []).length),
-    pc_load_obj: ([h, id]) => {
+    pc_load_obj: ([h, id, r, g, b]) => {
       const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
       if (pc.ObjModelParser) app.loader.getHandler('model').addParser(new pc.ObjModelParser(app.graphicsDevice));
       app.assets.loadFromUrl('/' + url, 'model', (err, asset) => {
@@ -127,37 +129,10 @@ export function createThinHost(pc, app) {
         e.addComponent('model'); e.model.model = asset.resource;
         for (const mi of e.model.meshInstances) {
           const m = new pc.StandardMaterial();
-          m.diffuse.set(Math.random(), Math.random(), Math.random()); m.update();
+          m.diffuse.set(f64(r), f64(g), f64(b)); m.update();
           mi.material = m;
         }
       });
-      return 0n;
-    },
-    // drag orbit + wheel zoom around focus point (CameraControls thin form)
-    pc_enable_orbit: ([h, fx, fy, fz]) => {
-      const e = get(h).e, focus = new pc.Vec3(f64(fx), f64(fy), f64(fz));
-      let yaw = 0, pitch = 0, dist = e.getPosition().distance(focus);
-      const apply = () => {
-        const y = yaw * Math.PI / 180, p = pitch * Math.PI / 180;
-        e.setPosition(focus.x + dist * Math.sin(y) * Math.cos(p),
-                      focus.y + dist * Math.sin(p),
-                      focus.z + dist * Math.cos(y) * Math.cos(p));
-        e.lookAt(focus);
-      };
-      const pos = e.getPosition().clone().sub(focus);
-      yaw = Math.atan2(pos.x, pos.z) * 180 / Math.PI;
-      pitch = Math.asin(pos.y / dist) * 180 / Math.PI;
-      let drag = null;
-      addEventListener('mousedown', ev => drag = [ev.clientX, ev.clientY]);
-      addEventListener('mouseup', () => drag = null);
-      addEventListener('mousemove', ev => {
-        if (!drag) return;
-        yaw -= (ev.clientX - drag[0]) * 0.3;
-        pitch = Math.max(-89, Math.min(89, pitch + (ev.clientY - drag[1]) * 0.3));
-        drag = [ev.clientX, ev.clientY]; apply();
-      });
-      addEventListener('wheel', ev => { dist = Math.max(0.1, dist * (1 + Math.sign(ev.deltaY) * 0.1)); apply(); });
-      apply();
       return 0n;
     },
     // CameraFrame post chain: path-id table, rt drives numbers
@@ -202,15 +177,13 @@ export function createThinHost(pc, app) {
       e._frame.update();
       return 0n;
     },
-    // 1D blend tree: model + two anim clips, rt drives blend 0..1
-    pc_load_blend_anim: ([h, model, a, b]) => {
-      const load = id => new Promise(res => {
-        const url = ASSET[i32(id)];
-        const asset = new pc.Asset(url, 'container', { url: '/' + url });
-        app.assets.add(asset); asset.ready(x => res(x)); app.assets.load(asset);
-      });
-      Promise.all([load(model), load(a), load(b)]).then(([m, ia, ib]) => {
-        const e = m.resource.instantiateRenderEntity();
+    // anim component link: rt supplies model + clip assets + blend
+    pc_anim_model: ([h, id]) => {
+      const url = ASSET[i32(id)]; if (!url) return -3n;
+      const asset = new pc.Asset(url, 'container', { url: '/' + url });
+      app.assets.add(asset);
+      asset.ready(a => {
+        const e = a.resource.instantiateRenderEntity();
         get(h).e.addChild(e); get(h).animEntity = e;
         e.addComponent('anim', { activate: true });
         e.anim.loadStateGraph({ layers: [{ name: 'L', states: [
@@ -219,30 +192,28 @@ export function createThinHost(pc, app) {
             children: [{ name: 'A', point: 0 }, { name: 'B', point: 1, speed: 0.85 }] } }],
           transitions: [{ from: 'START', to: 'Movement' }] }],
           parameters: { blend: { name: 'blend', type: 'FLOAT', value: 0 } } });
-        e.anim.baseLayer.assignAnimation('Movement.A', ia.resource.animations[0].resource);
-        e.anim.baseLayer.assignAnimation('Movement.B', ib.resource.animations[0].resource);
+        for (const [slot, clip] of Object.entries(get(h).clips || {}))
+          e.anim.baseLayer.assignAnimation('Movement.' + slot, clip);
       });
+      app.assets.load(asset);
+      return 0n;
+    },
+    pc_anim_clip: ([h, slot, id]) => {
+      const url = ASSET[i32(id)]; if (!url) return -3n;
+      const asset = new pc.Asset(url, 'container', { url: '/' + url });
+      app.assets.add(asset);
+      asset.ready(a => {
+        const o = get(h); o.clips = o.clips || {};
+        o.clips[['A','B'][i32(slot)]] = a.resource.animations[0].resource;
+        if (o.animEntity) o.animEntity.anim.baseLayer.assignAnimation(
+          'Movement.' + ['A','B'][i32(slot)], o.clips[['A','B'][i32(slot)]]);
+      });
+      app.assets.load(asset);
       return 0n;
     },
     pc_anim_blend: ([h, v]) => {
       const e = get(h).animEntity;
       if (e && e.anim) e.anim.setFloat('blend', f64(v));
-      return 0n;
-    },
-    pc_instancing: ([h, count, radius]) => {
-      const e = get(h).e, n = i32(count), r = f64(radius);
-      const matrices = new Float32Array(n * 16);
-      const pos = new pc.Vec3(), rot = new pc.Quat(), scl = new pc.Vec3(), m = new pc.Mat4();
-      for (let i = 0; i < n; i++) {
-        pos.set(Math.random() * r - r / 2, Math.random() * r - r / 2, Math.random() * r - r / 2);
-        scl.set(0.1 + Math.random() * 0.1, 0.1 + Math.random() * 0.3, 0.1 + Math.random() * 0.1);
-        rot.setFromEulerAngles(i * 30, i * 50, i * 70);
-        m.setTRS(pos, rot, scl);
-        matrices.set(m.data, i * 16);
-      }
-      const vb = new pc.VertexBuffer(app.graphicsDevice,
-        pc.VertexFormat.getDefaultInstancingFormat(app.graphicsDevice), n, { data: matrices });
-      e.render.meshInstances[0].setInstancing(vb);
       return 0n;
     },
     // bind mesh asset to entity (auto-create render), then material
@@ -257,6 +228,54 @@ export function createThinHost(pc, app) {
         if (o.mat) for (const mi of e.findComponents('render').flatMap(r => r.meshInstances)) mi.material = o.mat;
       });
       app.assets.load(asset);
+      return 0n;
+    },
+    // input link only: accumulated mouse drag / wheel, consumed by rt
+    pc_mouse_dx: () => { const v = input.dx; input.dx = 0; return BigInt(v); },
+    pc_mouse_dy: () => { const v = input.dy; input.dy = 0; return BigInt(v); },
+    pc_wheel: () => { const v = input.wheel; input.wheel = 0; return BigInt(v); },
+    // particlesystem component link: rt supplies every curve point
+    pc_add_particles: ([h, id]) => {
+      const url = ASSET[i32(id)]; if (!url) return -3n;
+      const asset = new pc.Asset(url, 'texture', { url: '/' + url });
+      app.assets.add(asset);
+      asset.ready(a => { get(h).particleTex = a.resource; });
+      app.assets.load(asset);
+      get(h).curves = {};
+      return 0n;
+    },
+    pc_particle_curve: ([h, graph, channel, t, v]) => {
+      const o = get(h);
+      o.curves[graph] = o.curves[graph] || {};
+      o.curves[graph][channel] = o.curves[graph][channel] || [];
+      o.curves[graph][channel].push(f64(t), f64(v));
+      return 0n;
+    },
+    pc_particle_start: ([h, num, lifetime, rate]) => {
+      const o = get(h), G = ['scaleGraph','rotationSpeedGraph','colorGraph','velocityGraph','localVelocityGraph','localVelocityGraph2'];
+      const opts = { numParticles: i32(num), lifetime: f64(lifetime), rate: f64(rate), colorMap: o.particleTex };
+      for (const [gi, chans] of Object.entries(o.curves)) {
+        const rows = Object.keys(chans).sort().map(c => chans[c]);
+        opts[G[gi]] = rows.length === 1 ? new pc.Curve(rows[0]) : new pc.CurveSet(rows);
+      }
+      o.e.addComponent('particlesystem', opts);
+      return 0n;
+    },
+    // instancing link: rt supplies every instance TRS
+    pc_instance_begin: ([h, count]) => { get(h).inst = new Float32Array(i32(count) * 16); return 0n; },
+    pc_instance_set: ([h, i, x, y, z, ex, ey, ez, sx, sy, sz]) => {
+      const m = new pc.Mat4();
+      m.setTRS(new pc.Vec3(f64(x), f64(y), f64(z)),
+               new pc.Quat().setFromEulerAngles(f64(ex), f64(ey), f64(ez)),
+               new pc.Vec3(f64(sx), f64(sy), f64(sz)));
+      get(h).inst.set(m.data, i32(i) * 16);
+      return 0n;
+    },
+    pc_instance_end: ([h]) => {
+      const o = get(h), n = o.inst.length / 16;
+      const vb = new pc.VertexBuffer(app.graphicsDevice,
+        pc.VertexFormat.getDefaultInstancingFormat(app.graphicsDevice), n, { data: o.inst });
+      o.e.render.meshInstances[0].setInstancing(vb);
       return 0n;
     },
     pc_log: ([v]) => { console.log('[rt]', i32(v)); return 0n; },

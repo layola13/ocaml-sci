@@ -8,7 +8,9 @@ pub fn init() -> i32 {
     let root: i32 = unsafe { pc_root() };
     unsafe { pc_set_env(9, 1.0); }
     *MODEL.lock().unwrap() = unsafe { pc_entity() };
-    unsafe { pc_load_blend_anim(*MODEL.lock().unwrap(), 21, 22, 23); }
+    unsafe { pc_anim_clip(*MODEL.lock().unwrap(), 0, 22); }
+    unsafe { pc_anim_clip(*MODEL.lock().unwrap(), 1, 23); }
+    unsafe { pc_anim_model(*MODEL.lock().unwrap(), 21); }
     unsafe { pc_add_child(root, *MODEL.lock().unwrap()); }
     let camera: i32 = unsafe { pc_entity() };
     unsafe { pc_add_camera(camera); }

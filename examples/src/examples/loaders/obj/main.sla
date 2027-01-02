@@ -7,7 +7,7 @@ fn init() -> i32 {
     let root: i32 = pc_root();
     pc_set3(root, 42, 0.2, 0.2, 0.2);
     MONKEY = pc_entity();
-    pc_load_obj(MONKEY, 16);
+    pc_load_obj(MONKEY, 16, 0.8, 0.4, 0.2);
     pc_add_child(root, MONKEY);
     let camera: i32 = pc_entity();
     pc_add_camera(camera);

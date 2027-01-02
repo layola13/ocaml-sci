@@ -1,0 +1,56 @@
+// particles/spark thin port. Original: playcanvas/engine
+// examples/src/examples/particles/spark/example.mjs
+use pc;
+pub fn init() -> i32 {
+    let root: i32 = unsafe { pc_root() };
+    let camera: i32 = unsafe { pc_entity() };
+    unsafe { pc_add_camera(camera); }
+    unsafe { pc_set3(camera, 33, 0.0, 0.0, 0.05); }
+    unsafe { pc_set_position(camera, 0.0, 0.0, 10.0); }
+    unsafe { pc_add_child(root, camera); }
+    let light: i32 = unsafe { pc_entity() };
+    unsafe { pc_add_light(light, 0); }
+    unsafe { pc_set_euler(light, 45.0, 0.0, 0.0); }
+    unsafe { pc_add_child(root, light); }
+    let sparks: i32 = unsafe { pc_entity() };
+    unsafe { pc_add_child(root, sparks); }
+    unsafe { pc_add_particles(sparks, 27); }
+    unsafe { pc_particle_curve(sparks, 0, 0, 0.0, 0.0); }
+    unsafe { pc_particle_curve(sparks, 0, 0, 0.5, 0.3); }
+    unsafe { pc_particle_curve(sparks, 0, 0, 0.8, 0.2); }
+    unsafe { pc_particle_curve(sparks, 0, 0, 1.0, 0.1); }
+    unsafe { pc_particle_curve(sparks, 1, 0, 0.0, 0.0); }
+    unsafe { pc_particle_curve(sparks, 1, 0, 1.0, 360.0); }
+    unsafe { pc_particle_curve(sparks, 2, 0, 0.0, 1.0); }
+    unsafe { pc_particle_curve(sparks, 2, 0, 0.25, 1.0); }
+    unsafe { pc_particle_curve(sparks, 2, 0, 0.375, 0.5); }
+    unsafe { pc_particle_curve(sparks, 2, 0, 0.5, 0.0); }
+    unsafe { pc_particle_curve(sparks, 2, 1, 0.0, 0.0); }
+    unsafe { pc_particle_curve(sparks, 2, 1, 0.125, 0.25); }
+    unsafe { pc_particle_curve(sparks, 2, 1, 0.25, 0.5); }
+    unsafe { pc_particle_curve(sparks, 2, 1, 0.375, 0.75); }
+    unsafe { pc_particle_curve(sparks, 2, 1, 0.5, 1.0); }
+    unsafe { pc_particle_curve(sparks, 2, 2, 0.0, 0.0); }
+    unsafe { pc_particle_curve(sparks, 2, 2, 1.0, 0.0); }
+    unsafe { pc_particle_curve(sparks, 3, 0, 0.0, 0.0); }
+    unsafe { pc_particle_curve(sparks, 3, 1, 0.0, 0.0); }
+    unsafe { pc_particle_curve(sparks, 3, 1, 0.2, 6.0); }
+    unsafe { pc_particle_curve(sparks, 3, 1, 1.0, -48.0); }
+    unsafe { pc_particle_curve(sparks, 3, 2, 0.0, 0.0); }
+    unsafe { pc_particle_curve(sparks, 4, 0, 0.0, 0.0); }
+    unsafe { pc_particle_curve(sparks, 4, 0, 1.0, 8.0); }
+    unsafe { pc_particle_curve(sparks, 4, 1, 0.0, 0.0); }
+    unsafe { pc_particle_curve(sparks, 4, 1, 1.0, 6.0); }
+    unsafe { pc_particle_curve(sparks, 4, 2, 0.0, 0.0); }
+    unsafe { pc_particle_curve(sparks, 4, 2, 1.0, 0.0); }
+    unsafe { pc_particle_curve(sparks, 5, 0, 0.0, 0.0); }
+    unsafe { pc_particle_curve(sparks, 5, 0, 1.0, -8.0); }
+    unsafe { pc_particle_curve(sparks, 5, 1, 0.0, 0.0); }
+    unsafe { pc_particle_curve(sparks, 5, 1, 1.0, -6.0); }
+    unsafe { pc_particle_curve(sparks, 5, 2, 0.0, 0.0); }
+    unsafe { pc_particle_curve(sparks, 5, 2, 1.0, 0.0); }
+    unsafe { pc_particle_start(sparks, 200, 2.0, 0.01); }
+    return 0;
+}
+pub fn tick(dt_micros: i32) -> i32 { return 1; }
+pub fn main() -> i32 { return 0; }

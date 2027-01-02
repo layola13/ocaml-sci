@@ -6,7 +6,7 @@ pub fn init() -> i32 {
     let root: i32 = unsafe { pc_root() };
     unsafe { pc_set3(root, 42, 0.2, 0.2, 0.2); }
     *MONKEY.lock().unwrap() = unsafe { pc_entity() };
-    unsafe { pc_load_obj(*MONKEY.lock().unwrap(), 16); }
+    unsafe { pc_load_obj(*MONKEY.lock().unwrap(), 16, 0.8, 0.4, 0.2); }
     unsafe { pc_add_child(root, *MONKEY.lock().unwrap()); }
     let camera: i32 = unsafe { pc_entity() };
     unsafe { pc_add_camera(camera); }

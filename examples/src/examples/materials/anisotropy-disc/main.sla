@@ -2,6 +2,71 @@
 // materials/anisotropy-disc thin port (glb + envAtlas template; drag orbit). Original: playcanvas/engine
 // examples/src/examples/materials/anisotropy-disc/example.mjs
 @import "../../../../../host/pc.sai";
+// orbit camera logic in rt (CameraControls thin form).
+// JS side only links mouse/wheel input + Math sin/cos.
+static mut ORBIT_CAM: i32 = 0;
+static mut ORBIT_FX: f64 = 0.0;
+static mut ORBIT_FY: f64 = 0.0;
+static mut ORBIT_FZ: f64 = 0.0;
+static mut ORBIT_YAW: f64 = 0.0;
+static mut ORBIT_PITCH: f64 = 20.0;
+static mut ORBIT_DIST: f64 = 10.0;
+fn orbit_init(cam: i32, fx: f64, fy: f64, fz: f64, dist: f64) -> i32 {
+    ORBIT_CAM = cam;
+    ORBIT_FX = fx;
+    ORBIT_FY = fy;
+    ORBIT_FZ = fz;
+    ORBIT_DIST = dist;
+    return orbit_apply();
+}
+fn orbit_apply() -> i32 {
+    let y: f64 = ORBIT_YAW * 0.017453292519943295;
+    let p: f64 = ORBIT_PITCH * 0.017453292519943295;
+    let d: f64 = ORBIT_DIST;
+    let x: f64 = ORBIT_FX + d * rt_sin(y) * rt_cos(p);
+    let yy: f64 = ORBIT_FY + d * rt_sin(p);
+    let z: f64 = ORBIT_FZ + d * rt_cos(y) * rt_cos(p);
+    pc_set_position(ORBIT_CAM, x, yy, z);
+    pc_look_at(ORBIT_CAM, ORBIT_FX, ORBIT_FY, ORBIT_FZ);
+    return 0;
+}
+fn orbit_tick() -> i32 {
+    let dx: i32 = pc_mouse_dx();
+    let dy: i32 = pc_mouse_dy();
+    let wheel: i32 = pc_wheel();
+    if dx != 0 {
+        ORBIT_YAW = ORBIT_YAW - dx as f64 * 0.3;
+    }
+    if dy != 0 {
+        ORBIT_PITCH = ORBIT_PITCH + dy as f64 * 0.3;
+        if ORBIT_PITCH > 89.0 { ORBIT_PITCH = 89.0; }
+        if ORBIT_PITCH < 0.0 - 89.0 { ORBIT_PITCH = 0.0 - 89.0; }
+    }
+    if wheel != 0 {
+        if wheel > 0 {
+            ORBIT_DIST = ORBIT_DIST * 1.1;
+        } else {
+            ORBIT_DIST = ORBIT_DIST * 0.9;
+        }
+        if ORBIT_DIST < 0.1 { ORBIT_DIST = 0.1; }
+    }
+    if dx != 0 { return orbit_apply(); }
+    if dy != 0 { return orbit_apply(); }
+    if wheel != 0 { return orbit_apply(); }
+    return 0;
+}
+
+fn rt_sin(x: f64) -> f64 {
+    let v: f64 = x;
+    while v > 3.141592653589793 { v = v - 6.283185307179586; }
+    while v < 0.0 - 3.141592653589793 { v = v + 6.283185307179586; }
+    let x2: f64 = v * v;
+    return v * (1.0 - x2 / 6.0 + x2 * x2 / 120.0 - x2 * x2 * x2 / 5040.0 + x2 * x2 * x2 * x2 / 362880.0);
+}
+fn rt_cos(x: f64) -> f64 {
+    return rt_sin(x + 1.5707963267948966);
+}
+
 fn init() -> i32 {
     let root: i32 = pc_root();
     pc_set_env(3, 1.5);
@@ -15,12 +80,14 @@ fn init() -> i32 {
     pc_add_camera(camera);
     pc_set_position(camera, 5.637, 0.0 - 2.23, 1.424);
     pc_add_child(root, camera);
-    pc_enable_orbit(camera, 0.553, 0.958, 1.424);
+    ORBIT_YAW = 90.00;
+    ORBIT_PITCH = -32.09;
+    orbit_init(camera, 0.553, 0.958, 1.424, 6.00);
     let light: i32 = pc_entity();
     pc_add_light(light, 0);
     pc_set_euler(light, 45.0, 180.0, 0.0);
     pc_add_child(root, light);
     return 0;
 }
-fn tick(dt_micros: i32) -> i32 { return 1; }
+fn tick(dt_micros: i32) -> i32 { orbit_tick(); return 1; }
 fn main() -> i32 { return 0; }

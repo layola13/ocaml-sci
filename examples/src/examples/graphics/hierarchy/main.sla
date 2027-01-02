@@ -3,6 +3,14 @@
 // examples/src/examples/graphics/hierarchy/example.mjs
 @import "../../../../../host/pc.sai";
 static mut TIME: f64 = 0.0;
+static mut SEED: i64 = 123456789;
+static mut DUMMY: i32 = 0;
+fn rand01() -> f64 {
+    SEED = (SEED * 6364136223846793005 + 1442695040888963407) % 1000000007;
+    let v: i64 = SEED;
+    if v < 0 { return (0 - v) as f64 / 1000000007.0; }
+    return v as f64 / 1000000007.0;
+}
 fn create_children(parent: i32, scale: f64, spacing: f64, levels: i32) -> i32 {
     if levels < 0 { return 0; }
     let offset: f64 = spacing * 0.5;
@@ -11,12 +19,12 @@ fn create_children(parent: i32, scale: f64, spacing: f64, levels: i32) -> i32 {
         let y: i32 = 0;
         while y < 2 {
             let e: i32 = pc_entity();
-            pc_add_render(e, pc_rand_kind());
-            pc_random_color(e);
+            let kind: i32 = if rand01() < 0.5 { 0 } else { 1 };
+            pc_add_render(e, kind);
+            pc_set3(e, 1, rand01(), rand01(), rand01());
             pc_set_position(e, x as f64 * spacing - offset, spacing, y as f64 * spacing - offset);
             pc_set_scale(e, scale, scale, scale);
             pc_add_child(parent, e);
-            pc_track(e);
             create_children(e, scale - 0.25, spacing * 0.7, levels - 1);
             y = y + 1;
         }
@@ -26,7 +34,8 @@ fn create_children(parent: i32, scale: f64, spacing: f64, levels: i32) -> i32 {
 }
 fn init() -> i32 {
     let root: i32 = pc_root();
-    let dummy: i32 = pc_entity();
+    DUMMY = pc_entity();
+    let dummy: i32 = DUMMY;
     pc_add_child(root, dummy);
     create_children(dummy, 1.7, 7.0, 5);
     let camera: i32 = pc_entity();
@@ -46,7 +55,7 @@ fn init() -> i32 {
 fn tick(dt_micros: i32) -> i32 {
     TIME = TIME + dt_micros as f64 * 0.000001;
     let t: f64 = TIME;
-    pc_set_euler_all(t * 5.0, t * 13.0, t * 6.0);
+    pc_set_euler(DUMMY, t * 5.0, t * 13.0, t * 6.0);
     return 1;
 }
 fn main() -> i32 { return 0; }

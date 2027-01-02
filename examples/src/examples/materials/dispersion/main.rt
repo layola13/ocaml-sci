@@ -1,6 +1,7 @@
 // materials/dispersion thin port (glb + envAtlas template; drag orbit). Original: playcanvas/engine
 // examples/src/examples/materials/dispersion/example.mjs
 use pc;
+use orbit;
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_root() };
     unsafe { pc_set_env(9, 1.0); }
@@ -14,12 +15,14 @@ pub fn init() -> i32 {
     unsafe { pc_add_camera(camera); }
     unsafe { pc_set_position(camera, 0.0, 0.0, 5.0); }
     unsafe { pc_add_child(root, camera); }
-    unsafe { pc_enable_orbit(camera, 0.0 - 0.0146, 0.0087, 0.0435); }
+    *ORBIT_YAW.lock().unwrap() = 0.17;
+    *ORBIT_PITCH.lock().unwrap() = -0.10;
+    orbit_init(camera, 0.0 - 0.0146, 0.0087, 0.0435, 4.96);
     let light: i32 = unsafe { pc_entity() };
     unsafe { pc_add_light(light, 0); }
     unsafe { pc_set_euler(light, 45.0, 180.0, 0.0); }
     unsafe { pc_add_child(root, light); }
     return 0;
 }
-pub fn tick(dt_micros: i32) -> i32 { return 1; }
+pub fn tick(dt_micros: i32) -> i32 { orbit_tick(); return 1; }
 pub fn main() -> i32 { return 0; }

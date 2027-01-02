@@ -1,6 +1,7 @@
 // graphics/model-textured-box thin port. Original: playcanvas/engine
 // examples/src/examples/graphics/model-textured-box/example.mjs
 use pc;
+use orbit;
 pub static BOX: Mutex<i32> = Mutex::new(0);
 pub static LIGHT: Mutex<i32> = Mutex::new(0);
 pub static ANGLE: Mutex<f64> = Mutex::new(0.0);
@@ -31,7 +32,8 @@ pub fn tick(dt_micros: i32) -> i32 {
     if *ANGLE.lock().unwrap() > 360.0 {
         *ANGLE.lock().unwrap() = 0.0;
     }
-    unsafe { pc_orbit(*LIGHT.lock().unwrap(), *ANGLE.lock().unwrap(), 3.0); }
+    let a: f64 = *ANGLE.lock().unwrap();
+    unsafe { pc_set_position(*LIGHT.lock().unwrap(), 3.0 * rt_sin(a), 0.0, 3.0 * rt_cos(a)); }
     unsafe { pc_set_euler(*BOX.lock().unwrap(), *ANGLE.lock().unwrap() * 2.0, *ANGLE.lock().unwrap() * 4.0, *ANGLE.lock().unwrap() * 8.0); }
     return 1;
 }

@@ -2,6 +2,7 @@
 // volumetric fog; clouds/trees detail pending). Original:
 // playcanvas/engine examples/src/examples/camera-frame/volumetric-fog
 use pc;
+use orbit;
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_root() };
     unsafe { pc_set_env(9, 1.0); }
@@ -27,7 +28,9 @@ pub fn init() -> i32 {
     unsafe { pc_add_camera(camera); }
     unsafe { pc_set_position(camera, 0.0 - 351.34, 73.76, 261.6); }
     unsafe { pc_add_child(root, camera); }
-    unsafe { pc_enable_orbit(camera, 0.0 - 4.47, 37.15, 27.63); }
+    *ORBIT_YAW.lock().unwrap() = -56.00;
+    *ORBIT_PITCH.lock().unwrap() = 5.00;
+    orbit_init(camera, 0.0 - 4.47, 37.15, 27.63, 420.00);
     unsafe { pc_frame_light(camera, light); }
     unsafe { pc_frame_set(camera, 18, 1.0); }
     unsafe { pc_frame_tint(camera, 0.96, 0.66, 0.18); }
@@ -42,5 +45,5 @@ pub fn init() -> i32 {
     unsafe { pc_frame_set(camera, 27, 0.5); }
     return 0;
 }
-pub fn tick(dt_micros: i32) -> i32 { return 1; }
+pub fn tick(dt_micros: i32) -> i32 { orbit_tick(); return 1; }
 pub fn main() -> i32 { return 0; }
