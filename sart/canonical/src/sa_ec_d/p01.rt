@@ -68,6 +68,120 @@ pub fn ec_body_ab(name: &str, n: usize) -> Option<String> {
     Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
 }
 
+// ruili-sart net1: tcp opt set/get arms + helpers, ported
+// verbatim from OCaml emit_c generated C (head b0c908d);
+// only sa_cx_fs_i63 -> sa_cx_i63 (sart name for same helper).
+pub fn ec_helpers_ad() -> String {
+    String::from(r#"typedef struct sa_cx_net_opt_ent {
+  uint64_t h;
+  char key[48];
+  int64_t v;
+} sa_cx_net_opt_ent;
+static sa_cx_net_opt_ent *sa_cx_net_opts SA_UNUSED;
+static uint64_t sa_cx_net_opts_n SA_UNUSED;
+static SA_UNUSED void sa_cx_net_opt_set(int64_t h, const char *key,
+                                        int64_t v) {
+  uint64_t i;
+  uint64_t hi = (uint64_t)sa_cx_i63(h);
+  for (i = 0; i < sa_cx_net_opts_n; i++) {
+    if (sa_cx_net_opts[i].h == hi
+        && strcmp(sa_cx_net_opts[i].key, key) == 0) {
+      sa_cx_net_opts[i].v = v;
+      return;
+    }
+  }
+  sa_cx_net_opts = realloc(sa_cx_net_opts,
+                           (sa_cx_net_opts_n + 1)
+                             * sizeof(sa_cx_net_opt_ent));
+  sa_cx_net_opts[sa_cx_net_opts_n].h = hi;
+  snprintf(sa_cx_net_opts[sa_cx_net_opts_n].key, 48, "%s", key);
+  sa_cx_net_opts[sa_cx_net_opts_n].v = v;
+  sa_cx_net_opts_n++;
+}
+static SA_UNUSED int64_t sa_cx_net_opt_get(int64_t h,
+                                           const char *key) {
+  uint64_t i;
+  uint64_t hi = (uint64_t)sa_cx_i63(h);
+  for (i = 0; i < sa_cx_net_opts_n; i++)
+    if (sa_cx_net_opts[i].h == hi
+        && strcmp(sa_cx_net_opts[i].key, key) == 0)
+      return sa_cx_net_opts[i].v;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_net_opt_set_arm(int64_t h,
+                                               const char *key,
+                                               int64_t v,
+                                               int check_kind) {
+  if (check_kind != 0 && !sa_cx_net_fd_find(h, check_kind))
+    return 2;
+  sa_cx_net_opt_set(h, key, v);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_net_opt_get_arm(int64_t h,
+                                               const char *key,
+                                               void *out) {
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, (uint64_t)sa_cx_net_opt_get(h, key));
+  return 0;
+}
+"#)
+}
+
+pub fn ec_body_ac(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        "sa_std_net_tcp_listener_set_only_v6" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"onlyv6\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_tcp_listener_set_reuseaddr" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"reuseaddr\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_tcp_listener_set_reuseport" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"reuseport\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_tcp_listener_set_ttl" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"ttl\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_tcp_stream_set_deferaccept" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"deferaccept\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_tcp_stream_set_keepalive" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"keepalive\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_tcp_stream_set_nodelay" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"nodelay\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_tcp_stream_set_quickack" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"quickack\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_tcp_stream_set_read_timeout" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"rtime\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_tcp_stream_set_recv_buffer_size" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"rcvbuf\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_tcp_stream_set_send_buffer_size" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"sndbuf\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_tcp_stream_set_ttl" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"ttl\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_tcp_stream_set_write_timeout" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_set_arm((int64_t)(uintptr_t)sa_p0, \"wtime\", (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_std_net_tcp_listener_only_v6" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"onlyv6\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_tcp_listener_ttl" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"ttl\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_tcp_stream_deferaccept" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"deferaccept\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_tcp_stream_keepalive" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"keepalive\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_tcp_stream_nodelay" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"nodelay\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_tcp_stream_quickack" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"quickack\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_tcp_stream_read_timeout" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"rtime\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_tcp_stream_recv_buffer_size" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"rcvbuf\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_tcp_stream_send_buffer_size" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"sndbuf\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_tcp_stream_ttl" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"ttl\", (void *)(uintptr_t)sa_p1));",
+        "sa_std_net_tcp_stream_write_timeout" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_opt_get_arm((int64_t)(uintptr_t)sa_p0, \"wtime\", (void *)(uintptr_t)sa_p1));",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}
+
 pub fn ec_reg(r: &str) -> String {
     // C keywords get a trailing underscore (oracle reg_name shape).
     let kw = ["auto", "break", "case", "char", sa_base::__INTERN_2280, sa_base::__INTERN_2370,
@@ -520,6 +634,8 @@ pub fn ec_extern_body(name: &str, n: usize) -> Option<String> {
     if rz.is_some() { return rz; }
     let raa = ec_body_aa(name, n);
     if raa.is_some() { return raa; }
+    let rac = ec_body_ac(name, n);
+    if rac.is_some() { return rac; }
     ec_body_ab(name, n)
 }
 

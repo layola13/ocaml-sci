@@ -531,10 +531,17 @@ fn ec_clean(text: &str) -> String {
 }
 
 fn ec_last_sa_token(text: &str) -> String {
+    // Skip SA_UNUSED: globals end `*name SA_UNUSED;`, so the
+    // attribute macro is not the defined name (net1 fix;
+    // latent for existing fd-table globals too).
     let mut toks: Vec<String> = Vec::new();
     ec_tokens(text, &mut toks);
-    if toks.is_empty() { String::new() }
-    else { toks[toks.len() - 1].clone() }
+    let mut i = toks.len();
+    while i > 0 {
+        i -= 1;
+        if toks[i] != "SA_UNUSED" { return toks[i].clone(); }
+    }
+    String::new()
 }
 
 fn ec_find_byte(b: &[u8], want: u8) -> i64 {
@@ -664,6 +671,7 @@ pub fn ec_emit_module(m: &syntax::Module, shrink: bool)
         ec_helpers_aa(),
         ec_helpers_ab(),
         ec_helpers_ac(),
+        ec_helpers_ad(),
     ];
     let mut rest = String::new();
     // Extern declarations / builtin defs / extern shard /
