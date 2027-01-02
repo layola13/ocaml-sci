@@ -680,6 +680,64 @@ b9bc-get-mut 为 run；全 probe 1304/1304 真 SA check/run
 hidden_files/perf-bench-20270102/oc_main.exe（本地 OCaml
 sa，非 BEAR sart，全链等价未宣称）。
 
+批12 fam-vecarray（2027-01-03，demo15）：`Vec<[scalar; n]>`
+扁平定长，外 cap8 × 数组长 1..=8（槽 1+8n，最大 65；
+同 vecvec 73 槽的刻意小 cap 口径，超 cap push 改动前除零
+陷阱，绝不静默丢）。吃：标注（含 std::vec:: 路径、const
+长度）、Vec::new/with_capacity（超 cap 陷阱）、turbofish
+`Vec::<[scalar; n]>::new/with_capacity`、`vec![[..], ..]`/
+`vec![[..]; k]`/`vec![arr, ..]` 推断、let/拷贝/赋值/clone、
+按值参数、plain free fn 返回（fam-ret ABI）、push 数组
+字面量/[v; n] 重复/数组变量/v[i] 快照/数组返回调用、
+pop/clear 语句丢弃、len/is_empty/capacity/contains(&[..])、
+v[i] 数组快照拷贝、v[i][j] 读、v[i]=[..] 与 v[i][j]
+写/复合写回写、for a in v/&v/v.iter()/v.into_iter()/
+vec![[..]]/调用（整容器快照、每轮数组拷贝，体内改源不
+影响迭代、源仍可用，同既有 for 快照口径）。元素只收
+标量/enum（一 i64 字擦除，同 Vec<scalar> 口径，无显式
+as 外宽度截断）；浮点/String/嵌套数组元素、n∉1..=8、
+元素长度不符、get/first/last/get_mut 的 Option<&[..; n]>、
+pop 值 Option<[..; n]>、&Vec<[..]> 借用、struct 字段、
+Option/Vec 再嵌套、match、闭包捕获/参数、trait 签名、
+impl/generic/main 返回、迭代器链/chunks/enumerate、
+sort/insert/remove/swap/extend 等响亮命名拒（REJECTS.md
+批12）。顺带修既有 bug：nested_stmt 不再把语句/尾位
+v[i][j] 读形误 claim 为写形（vecvec 同病）。demo
+15_vec_fixed_array 剥 `@rattle_compat;` 整文件真 SA
+check 0、run 42（310 指令）。探针 b12a-* 54 例
+（31 run 含 4 陷阱 exit228 + 23 拒绝），翻转旧
+b5-vec-elem-type 拒绝为 run；全 probe 1480/1480 真 SA
+check/run（基批11 1426）。SA_BIN=~/workspace/goals/goal/
+hidden_files/perf-bench-20270102/oc_main.exe（本地 OCaml
+sa，非 BEAR sart，全链等价未宣称）。
+批12 fam-mod（2027-01-03，demos 21_mod_inline 墙）：
+inline `mod inner { pub fn v() -> i32 { 42 } }` +
+`crate::inner::v()` 整文件真 SA check 0、run 42。吃：
+mod 内 fn/struct/enum/const（含 const fn/const 数组）/
+impl/trait/type/union/ghost、嵌套 mod、裸同模块名、
+相对 `sub::item`、`crate::`/`self::`/`super::` 路径
+（表达式/类型/模式/impl·trait 头/const/泛型实参位全
+改写）、`Enum::Variant`/`Type::assoc` 后缀、turbofish
+头；`use` 已知 mod 的 item/variant/module（单/分组/
+嵌套组/as 改名/self 叶/已知 mod·enum 的 glob/re-export
+链，含 pub use 与外部 std 名 re-export），外部
+`use std::...` 叶重发为简单 use 交既有 parser。
+lowering 是宏展开后的 token 级 flatten：mod item 与
+enum variant 长度前缀改名防撞（前缀选到与所有源标识符
+不撞，两 mod 可同名 fn/struct/variant），引用按声明
+模块上下文改写，use 别名成记录不发 token。可见性真
+执法：private 只在模块子树、pub/pub(crate) 全域、
+pub(super)/pub(in path) 祖先子树，违例
+ModPrivateUnsupported（含 private mod/use/字段构造）；
+mod 内裸用根 item 名 ModUnqualifiedUnsupported；
+let/param 遮蔽作用域跟踪（`let v=1; v` 不误改），
+for/match/closure/if-let 绑定遮蔽改写名
+ModShadowUnsupported 响亮拒；文件 mod
+ModFileUnsupported，fn 体内嵌套 mod 仍 ModUnsupported。
+mod 内 item 形状走既有 item 面：根上拒的形状（unit
+struct/where/static/async 等）mod 内同名拒。探针
+b12d-* 59 例（40 run + 19 拒绝）。
+
 ## 响亮拒绝
 
 其余一切响亮命名拒绝（带行号，exit 2），不静默丢弃/近似。
@@ -840,3 +898,75 @@ sa，非 BEAR sart，全链等价未宣称，bob/sq 未跑）。RattleDemos
 整文件 OK 56->62/101，62 件全 check 0 / run 42（新增
 47/81/102/64/50/103）。下一墙 Fs/Path 各 3（fs 无真 IO 诚实
 不吃）。
+批12 fam-vecarray 探针 1480/1480（真 SA check/run，含批1–11
+回归 1426；新增 b12a-* 54，翻转 b5-vec-elem-type 为 run）。
+demo15 整文件 check 0 run 42。SA_BIN=~/workspace/goals/goal/
+hidden_files/perf-bench-20270102/oc_main.exe（本地 OCaml
+sa，非 BEAR sart，全链等价未宣称）。
+
+批12 fam-span（2027-01-03，trait 泛型切片返回，demos
+70_span_atmut_iter/76_render_span_mut_writeback）：
+`impl<T> Span<T> for Vec<T>`（及具体形 impl Span<i64> for
+Vec<i64>）的 span/span_mut 经 get/get_mut 范围体 token 级
+校验、调用点内联。let s=v.span(lo,hi) 快照切片绑定（下标/
+len/contains/get/iter/enumerate/for、&[i64] 实参、表达式位
+物化）；let g=v.span_mut(lo,hi) 真 &mut 别名绑定（下标读写/
+复合写直达源槽，借用至末次使用，源直访/二次 span_mut/push
+BorrowAliasUnsupported）；&mut [i64] 参数 ptr buffer+槽
+locals+store-through 写回，实参四形（span_mut 调用/绑定、
+&mut v[lo..hi]、get_mut 范围绑定、转发参数），同调用重叠
+&mut 借用拒、异 Vec 双 span_mut 可。坏范围 trap（None 臂
+panic 语义，空范围合法）。Vec builtin at/at_mut 读写子集
+（demo70 未声明 trait 的 *v.at_mut(i)=e）。demos 70/76 整
+文件（剥 @rattle_compat;）真 SA check 0、run 42。探针
+b12s-* 63 例；翻转旧拒绝 3 例（b6-mut-slice-param、
+b9tg-span-slice、b9tg-spanmut-slice）为 run。残余响亮拒
+见 REJECTS 批12 段（参数位 &[T]、default 体、非 Vec impl、
+dyn/bound span、span_mut 值逃逸等）。
+批12 fam-span 探针 1489/1489 真 SA check/run（基批11 合并
+1426；新增 b12s-* 63，翻转旧拒绝 3 例为 run）。RattleDemos
+整文件 OK 62->64/101（新增 70/76），64 件全 check 0 /
+run 42。下一墙 Fs/Path 各 3。SA_BIN=~/workspace/goals/
+goal/hidden_files/perf-bench-20270102/oc_main.exe（本地
+OCaml sa，非 BEAR sart，全链等价未宣称，bob/sq 未跑）。
+批12 fam-mod 探针 1485/1485 真 SA check/run（含批1–11
+回归 1426；新增 b12d-* 59 例：40 run + 19 拒绝）。
+demo21_mod_inline 本体形整文件 check 0、run 42（12 指令）。
+SA_BIN=~/workspace/goals/goal/hidden_files/
+perf-bench-20270102/oc_main.exe（本地 OCaml sa，非 BEAR
+sart，全链等价未宣称）。sa3 probe 同跑全过（展开器未改）。
+
+批12 fam-matchrange（2027-01-03，demos 86_or_range_pattern /
+87_struct_ref_pattern / 19_match_patterns 本体）：match 范围
+模式 `4..=6`/`7..9`/`..=b`/`..b`/`a..`（端点 int/char/const/
+enum 变体，空范围 MatchRangeEmptyUnsupported、全 `..` 响亮拒）、
+范围 or 模式、match guard（绑定在作用域内、guard 假落下一臂、
+guard 臂不算 catch-all/覆盖）、@ 绑定（`v@1..=100`/`v@42`/
+`v@(1|2)`/`v@Some(x)`）、payload 子模式（`Some(42)`/
+`Some(ref v)`/`Some(ref mut v)` 对 payload 变量 scrutinee
+写回）、定长数组/tuple 解构模式（`[x,..,y]`，rest 绑定
+MatchSliceRestUnsupported 响亮拒）、struct/tuple-struct 模式、
+ref/ref mut 绑定（match 内与 let 解构 `let P{x:ref a,..}=p;*a`、
+`let [ref mut x,..]=a`、`let Jn(ref a,b)=j`，别名字段/元素
+place，批6 词法借用规则，ref mut+另一字段 ref 仍整 root
+冲突响亮拒）。复杂臂整 match 降 done-flag if 链（源序、
+首中胜、scrutinee 求值一次、guard 前置语句仅模式中时跑）；
+纯臂保持 sa3 switch 降级。探针新增 b12r-* 60 例（44 run +
+16 拒绝），翻转旧拒绝 3 例为 run（match-guard/
+b10t-tuple-match-pat/b10t-ts-match-pat）；全 probe 1486/1486
+真 SA check/run（含批1–11 回归 1426）。demos 整文件 OK
+62→65/101，65 件全 check 0 / run 42（新增 19/86/87）。
+SA_BIN=~/workspace/goals/goal/hidden_files/
+perf-bench-20270102/oc_main.exe（本地 OCaml sa，非 BEAR
+sart，全链等价未宣称）。
+
+批12 合并（2027-01-03）：四族串行合入（vecarray→span→mod→
+matchrange，三方合并解尾部/文档冲突）+ b12m-* 跨族 5 例
+（mod×Vec<[..]>×范围模式、span_mut×guard、mod×&mut [i64]
+参数、Vec<[..]> for×数组解构、at_mut×Vec<[..]>），合并
+探针 1667/1667 真 SA check/run（基批11 1426 + b12a 54 +
+b12s 63 + b12d 59 + b12r 60 + b12m 5；本地 OCaml sa，非
+BEAR sart，全链等价未宣称，bob/sq 未跑）。RattleDemos
+整文件 OK 62->69/101，69 件全 check 0 / run 42（新增
+15/70/76/21/86/87/19）。下一墙 Fs/Path 各 3（fs 无真 IO
+诚实不吃）、SliceElemType 2（&[u8]/&mut [u8]）。

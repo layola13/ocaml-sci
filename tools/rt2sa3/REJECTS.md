@@ -387,7 +387,7 @@ b8fs-* 49 例。
 ## 残余拒绝面
 
 unsafe 残余形（块/fn 批9 已吃；impl/trait/extern 与裸指针
-解引用仍拒，批9 节）、mod（#[macro_use] 仅宏定义 mod 批7 解包除外）、async、dyn 残余形（批8 节）、static、
+解引用仍拒，批9 节）、mod 残余形（inline mod 批12 已吃，见批12 节；文件 mod/fn 内嵌套 mod 仍拒）、async、dyn 残余形（批8 节）、static、
 未知宏 MacroUnsupported（format! 等；macro_rules/assert/panic/
 matches 批7 已吃）、
 路径 PathUnsupported（enum 限定变体除外）、方法调用、
@@ -402,9 +402,10 @@ enum 残余：payload
 槽非标量 EnumPayloadTypeUnsupported、判别式非整数字面量/
 payload 判别式、跨 enum 同名变体、嵌套 enum。（payload
 构造/参数/match 绑定批4 已吃。）
-match 残余：guard MatchGuardUnsupported、范围模式、payload
-字面量/嵌套模式、or 模式 payload 绑定、struct scrutinee、
-非穷尽 MatchNonExhaustiveUnsupported。
+match 残余：guard/范围/@/数组·tuple·struct 解构/ref 绑定
+批12 已吃（见批12 节）；payload 嵌套模式、or 模式绑定、
+整聚合绑定、& 模式、Vec/slice scrutinee 模式、非穷尽
+MatchNonExhaustiveUnsupported 仍响亮拒。
 闭包残余：返回 ClosureReturnUnsupported、捕获赋值
 ClosureCaptureMutateUnsupported、闭包参数的闭包/
 泛型/trait 方法。作值拷贝/多闭包参数/Vec·slice 聚合捕获
@@ -905,3 +906,216 @@ windows_for / 64_vec_box_dyn_fn 剥 `@rattle_compat;`
   重置，先 `let y=*x` 拷贝）；zip range 操作数缺界
   ForRangeMissingBoundUnsupported；循环变量出作用域
   ForVarOutOfScope。
+## 批12 fam-vecarray 已吃与残余（2027-01-03）
+
+已吃（探针 b12a-* 54 例：31 run 含 4 陷阱 exit228 +
+23 拒绝，翻转 b5-vec-elem-type；demo15 整文件真 SA
+check 0 run 42）：`Vec<[scalar; n]>` 外 cap8 × n 1..=8
+扁平 1+8n 槽。标注/std::vec:: 路径/const 长度、
+Vec::new/with_capacity、turbofish
+`Vec::<[scalar; n]>::new/with_capacity`、
+vec![[..], ..]/vec![[..]; k]/vec![arr, ..] 推断、
+let/拷贝/赋值/clone、按值参数、plain free fn 返回、
+push 数组字面量/[v; n]/数组变量/v[i] 快照/数组返回
+调用、pop/clear 语句、len/is_empty/capacity/
+contains(&[..])、v[i] 快照拷贝、v[i][j] 读、v[i]=[..]、
+v[i][j] 写/复合写、for a in v/&v/iter/into_iter/
+vec![[..]]/调用。语义口径如实登记：元素标量一 i64 字
+擦除（同 Vec<scalar>，无显式 as 外不截断）；v[i] 与
+for 绑定是快照拷贝（改拷贝不回写，语句形 v[i]=../
+v[i][j] op= 才回写）；for 整容器快照、into_iter 不消费
+源；第 9 个 push、with_capacity>8、下标越界改动前除零
+陷阱 exit228，宏超 cap 编译期 VecArrayCapExceeded。
+
+残余响亮拒绝（命名+行号）：
+- n=0 或 n>8：VecArrayLenUnsupported；浮点/String/
+  嵌套数组元素 ArrayElemTypeUnsupported；元素长度不符/
+  push 标量 VecArrayElemMismatch；宏元素长不可推断
+  VecArrayValueUnsupported；类型不符 VecArrayTypeMismatch。
+- get/first/last/get_mut（Option<&[scalar; n]>）
+  VecArrayMethodUnsupported / GetMutReceiverUnsupported；
+  pop 值（Option<[scalar; n]>）VecArrayPopUnsupported
+  （语句 pop 丢弃可）；push/clear 值位
+  VecArrayMethodUnsupported；sort/insert/remove/swap/
+  truncate/extend/as_slice 等 MethodUnsupported；
+  iter 链 IteratorUnsupported、chunks ChunkSource-
+  Unsupported、enumerate/zip/rev ForIteratorUnsupported。
+- &Vec<[..]>/&mut Vec<[..]> 参数与 let r=&v
+  BorrowContainerUnsupported/BorrowPlaceUnsupported；
+  struct 字段 VecFieldUnsupported；Option<Vec<[..]>>
+  EnumPayloadTypeUnsupported；Vec<Vec<[..]>>
+  VecElemTypeUnsupported；match NestedMatchUnsupported；
+  等值比较 NestedValueUnsupported；const
+  NestedConstUnsupported；闭包捕获 ClosureCapture-
+  Unsupported、闭包参数 NestedParamUnsupported；
+  trait 签名 NestedTraitUnsupported；impl/main 返回
+  NestedReturnUnsupported（plain free fn 返回已吃）；
+  type 别名 TypeAliasUnsupported；Vec::from/default
+  VecMethodUnsupported/NestedValueUnsupported。
+- 不可变绑定 push/下标写 ImmutableAssign；常量下标
+  ≥cap VecArrayIndexOutOfBounds（变量下标越界陷阱）。
+
+## 批12 fam-span 已吃与残余（2027-01-03）
+
+已吃（探针 b12s-* 63 例，demos 70/76 整文件真 SA run 42）：
+trait 返回位 `&[T]`/`&mut [T]`（&self/&mut self + 两标量
+lo/hi 参数窄形）；`impl<T> Span<T> for Vec<T>` 与具体形
+`impl Span<i64> for Vec<i64>`，体限 match/if-let
+self.get(lo..hi)/get_mut + None 臂 panic!/->! 调用，或
+.unwrap()/.expect(..)，token 校验永不发射、调用内联。
+let s=v.span(..) 快照切片；let g=v.span_mut(..) 真别名
+写回（借用至末次使用，NLL 式 token 界）；&mut [i64] 参数
+写回（实参 span_mut 调用/绑定、&mut v[lo..hi]、get_mut
+范围绑定、转发）；at/at_mut 读写子集。批9 段「切片形
+TraitGenericSliceUnsupported」自本批起仅参数位成立。
+
+口径与偏差（如实登记）：
+- 共享 span 是 17 槽**快照**（同 &[i64]）：源后续改动
+  不见；span_mut 是真别名。元素槽 i64 类、cap16 固定。
+- span_mut 借用词法+末次使用界：同名内层 shadow 会过延
+  借用（响亮误拒方向）；坏范围 trap div-by-zero（None 臂
+  panic 语义），与 panic! 的 exit 口径同为 trap。
+- impl 体不执行：体形外任何写法响亮拒，不做语义求值。
+
+残余拒绝（响亮，探针 b12s-* 覆盖）：
+- 参数位 `&[T]`/`&mut [T]` TraitGenericSliceUnsupported；
+  span default 体 SpanDefaultUnsupported；形状不符
+  SpanShapeUnsupported；非 Vec 目标/非 get 体/含非切片
+  方法/超 trait SpanImplUnsupported。
+- dyn/bound/impl Span 参数 DynArgUnsupported（调用位）；
+  &[i64]/&mut [i64] 返回 SliceReturnUnsupported；字段
+  BorrowFieldUnsupported；span_mut 表达式逃逸/let 移动
+  SpanEscapeUnsupported；slice/chunk/getmut 接收者 span
+  SpanReceiverUnsupported；同调用重叠 &mut 实参
+  BorrowAliasUnsupported；共享 span 喂 &mut [i64]
+  BorrowTypeMismatch。
+- &mut [i64] 参数 push/pop/clear SliceMutateUnsupported、
+  capacity/as_slice SliceMethodUnsupported、get_mut
+  SliceGetMutUnsupported；*v.at(i)= 写
+  BorrowMutateUnsupported；闭包捕获 span_mut 绑定
+  ClosureCaptureUnsupported；无 impl 的 span 调用
+  MethodUnsupported。
+
+## 批12 fam-mod 已吃与残余（2027-01-03）
+
+已吃（探针 b12d-* 59 例：40 run + 19 拒绝；demo
+21_mod_inline 本体形 `mod inner{pub fn v()->i32{42}}`
++ `crate::inner::v()` 整文件真 SA check 0 run 42）：
+- inline mod（嵌套）内 fn/struct/enum/const/const fn/
+  const 数组/impl（inherent/trait，含 super:: 目标）/
+  trait（含默认体/超 trait/dyn/bound 路径）/type/union/
+  ghost；裸同模块名、相对 sub::item、crate::/self::/
+  super::（含多级）路径在表达式/类型/模式/impl·trait
+  头/const/泛型实参位改写；Enum::Variant/Type::assoc
+  后缀与 turbofish 头。
+- use 已知 mod 的 item/variant/module：单/分组/嵌套组/
+  as 改名/self 叶/已知 mod·enum glob（显式定义与显式
+  use 优先于 glob，两 glob 同名 ModUseGlobAmbiguous）/
+  re-export 链与 pub use glob/外部 std 名 re-export；
+  外部 use std::... 叶重发简单 use 交既有 parser，
+  mod 内 use std 形同吃。
+- 名字改写防撞：mod item 与 enum variant 长度前缀
+  mangling（前缀与所有源标识符不撞），两 mod 同名
+  fn/struct/variant 互不干扰；bare variant 只认声明
+  模块或显式 use，同模块两 enum 同 variant 裸用
+  ModVariantAmbiguous（限定形照吃）。
+- 可见性执法：private=模块子树、pub/pub(crate)=全域、
+  pub(super)/pub(in 祖先路径)=祖先子树；cfg 在 mod 内/
+  对 mod 照常剥/留，#[allow] mod 与 #![allow] 内属性
+  吃，macro_rules 在 mod 内与宏生成 mod 吃（宏作用域
+  仍是批7 调用点偏差：mod 内宏定义全局收集，宏体自由
+  名按调用点模块解析，如实登记）。
+
+残余响亮拒绝（命名+行号）：
+- 文件 mod `mod foo;`/`#[path] mod`：ModFileUnsupported
+  （只吃 inline mod { ... }，不读文件系统）。
+- private item/mod/use 别名/struct 字段构造（含 tuple
+  字段）越界访问：ModPrivateUnsupported；字段读
+  p.x 接收者类型在 token 层未知，不执法（如实登记，
+  构造位执法）。
+- 未知路径段/super 越根：ModPathUnknown；mod 作值/
+  类型、路径过深：ModPathUnsupported；mod 内裸用根
+  item/variant 名：ModUnqualifiedUnsupported（写
+  crate::名或 use）；未知 use（mod 内）：
+  ModUseUnsupported，use 环 ModUseCycle。
+- 同模块重名定义/variant 撞 item/use 别名撞定义：
+  ModDuplicateItem（根上 mod 与 fn/const 同名不同
+  命名空间照吃，mod 与 type 同名拒）。
+- for/match 臂/closure/if-let/while-let 绑定与嵌套
+  item 名遮蔽改写名：ModShadowUnsupported（let/param
+  遮蔽作用域跟踪照吃，不拒）。
+- #[derive] 等非 allow 属性上 mod：ModAttrUnsupported；
+  #![非 allow] 内属性：ModInnerAttrUnsupported；
+  #[macro_use] mod 含非宏 item 仍 MacroUseModUnsupported
+  （批7）；fn 体内嵌套 mod 仍 ModUnsupported，fn 体内
+  use 仍 UseUnsupported。
+- mod 内 item 形状走既有 item 面，根上拒的形状同名拒：
+  unit struct StructUnitUnsupported、where 子句
+  WhereUnsupported、static StaticUnsupported、async
+  AsyncUnsupported、泛型 struct StructGenericUnsupported、
+  enum payload 为 enum 类型 EnumPayloadTypeUnsupported、
+  type 别名限定 variant 路径 EnumUnknown 等，未因 mod
+  放宽。
+
+## 批12 fam-matchrange 已吃与残余（2027-01-03）
+
+已吃（探针 b12r-* 60 例：44 run + 16 拒绝；demos
+86_or_range_pattern / 87_struct_ref_pattern /
+19_match_patterns 整文件真 SA check 0 run 42）：
+- match 范围模式 `a..=b`/`a..b`/`..=b`/`..b`/`a..`，端点
+  int/char/const/enum 变体；范围与字面量 or 模式、重叠
+  范围/字面量按源序首中胜（重复字面量 case 仍
+  MatchDuplicateCase 响亮拒，同旧口径）。
+- match guard：绑定在作用域内，guard 假落下一臂，guard
+  前置语句（调用/短路）仅模式中时执行；guard 臂不算
+  catch-all/bool/enum/payload 覆盖（非穷尽仍
+  MatchNonExhaustiveUnsupported）。
+- @ 绑定 `v@范围/字面量/(or)/Some(x)`；payload 子模式
+  `Some(42)`/`Some(v@1..=100)`/`Some(ref v)`/
+  `Some(ref mut v)`（payload 变量 scrutinee 写回源槽，
+  ctor/call scrutinee 写临时槽，同 Rust 临时量语义）。
+- 定长数组/tuple 解构模式 `[x,..,y]`/`(x,y)`、struct/
+  tuple-struct 模式 `P{x:ref a,y}`/`Jn(a,b)`，scrutinee
+  变量/字面量/聚合返回调用；irrefutable 解构臂后 `_` 臂
+  （if-let 脱糖形）可达性按 done 链源序，真不可达不跑
+  （旧 switch 降级下 catch-all 后臂仍
+  MatchUnreachableArmUnsupported）。
+- ref/ref mut 绑定：match 内（标量 `ref r`、payload/数组/
+  struct 子模式）与 let 解构（`let P{x:ref a,..}=p;*a`、
+  `let [ref mut x,..]=a`、`let Jn(ref a,b)=j`、shorthand
+  `P{ref x}`），别名字段/元素 place，批6 词法借用规则
+  （整 root 粒度：ref mut 与另一字段 ref/直读源仍
+  BorrowAliasUnsupported，不假装 disjoint 字段借用）。
+- 复杂臂整 match 降 done-flag if 链：源序首中胜、
+  scrutinee 求值一次、模式条件纯槽比较、break/continue/
+  return/聚合结果同旧语义；纯臂保持 sa3 switch。
+
+残余响亮拒绝（命名+行号）：
+- 空/反转范围 MatchRangeEmptyUnsupported、全 `..` 与
+  bool 范围 MatchRangeUnsupported、binding 作范围端点
+  MatchRangeUnsupported。
+- or 模式内绑定（payload/@/ref/解构）
+  MatchOrBindingUnsupported；rest 绑定 `rest@..`
+  MatchSliceRestUnsupported（裸 `..` 丢弃可）。
+- 整聚合绑定 MatchAggBindingUnsupported、整聚合/payload
+  ref 绑定 MatchRefPatternUnsupported、`&` 模式（match
+  ergonomics）MatchRefPatternUnsupported、标量 place 上
+  嵌套解构 MatchDestructureUnsupported/
+  MatchPayloadNestedUnsupported、Vec/slice scrutinee 模式
+  VecValueUnsupported/SliceValueUnsupported。
+- get_mut scrutinee guard/范围/@/ref 子模式
+  GetMutPatternUnsupported（绑 Some(x) 后测 *x）。
+- let 解构 refutable 子模式（字面量/范围/@）
+  DestructureUnsupported（用 match/let-else）；struct
+  解构缺字段无 `..` StructMissingField；同模式重复绑定
+  MatchDuplicateBindingUnsupported；plain `let ref r = e`
+  仍 RefUnsupported（ref 只在解构/match 子模式内吃）。
+
+## 批12 合并（2027-01-03）
+
+四族（vecarray/span/mod/matchrange）串行合入，残余拒绝面
+以上四节为准，合并未新增放宽：跨族组合（b12m-* 5 例）
+只走各族已吃面。demos 整文件 OK 62->69/101；下一墙
+Fs/Path 各 3（fs 无真 IO，不伪造）、SliceElemType 2
+（&[u8]/&mut [u8] 仍只 &[i64]/&mut [i64]）。Drop/cap/
+defcache 仍未建模；SA 未动。
