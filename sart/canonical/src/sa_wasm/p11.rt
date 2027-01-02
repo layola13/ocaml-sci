@@ -167,7 +167,8 @@ pub const GLUE_SYS: &str = r#"  // round15 line5: sys runtime defaults (host ove
   }
   let osMod = null;
   const needOs = externImports.some((e) =>
-    (e.name === "npm_totalmem" || e.name === "npm_parallelism")
+    (e.name === "npm_totalmem" || e.name === "npm_parallelism"
+     || e.name === "os_user_info")
     && typeof host[e.name] !== "function");
   if (needOs) {
     try { osMod = await import("node:os"); } catch (e) { osMod = null; }
