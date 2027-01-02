@@ -101,11 +101,19 @@ use std::collections::HashMap;
     }
 
     pub fn sig_types(s: &FuncSig) -> (Vec<u8>, Vec<u8>) {
+        // family-kit-pc: pc_* extern f64 params cross the
+        // wasm import boundary as i64 bits (Kit pc_thin
+        // shape); glue reinterprets internally, the import
+        // is never direct f64. Defined pc_* fns unchanged.
+        let pc_bits = s.fkind == FuncKind::External
+            && s.fname.starts_with("pc_");
         let mut params: Vec<u8> = Vec::new();
         let mut i: usize = 0;
         while i < s.params.len() {
             let t = wty(s.params[i].pty);
-            params.push(if t == 0 { TY_I64 } else { t });
+            params.push(if t == 0 { TY_I64 }
+                        else if pc_bits && t == TY_F64 { TY_I64 }
+                        else { t });
             i += 1;
         }
         let mut results: Vec<u8> = Vec::new();
