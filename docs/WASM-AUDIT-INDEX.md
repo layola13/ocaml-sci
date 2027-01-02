@@ -52,7 +52,8 @@ verification / audit merge pending.
 38. `0a4807c` docs wasm audit index refresh (this page, muse DM114424)
 39. `2e8a9d3` docs wasm real-LLM prep checklist + mock-to-real switch probe 16/16 (muse 114451, no key no real run)
 40. `2e6dcfa` tools wasm mock-switch rerunnable gate (tools/wasm-mock-switch-gate, 20/20 built-in + komodo adapter body, failure loud trace)
-41. hash-sha1 cut (this commit): hash_new sha1 pure-JS digest (p17 saSha1, p12 dispatch), audit index mock-gate entry (muse 114564)
+41. hash-sha1 cut: hash_new sha1 pure-JS digest (p17 saSha1, p12 dispatch), audit index mock-gate entry (muse 114564)
+42. hash-md5 cut (this commit): hash_new md5 pure-JS digest (p17 saMd5 RFC1321, p12 dispatch), probe 10/10 vs node:crypto
 
 ## Exact-1924 evidence (fullstack-package2, 2027-01-02)
 - Cold build 17/17, 5.762s, bin 11274592B, sha256 a4732d45fb037f226795a2e2baee6bdaf46a40960f290833745adc2f3abf0925, --version rc0

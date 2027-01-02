@@ -580,14 +580,15 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
       memView().set(bytes, bp);
       return 0;
     },
-    // node:crypto createHash shape, sha256 + sha1,
+    // node:crypto createHash shape, sha256+sha1+md5,
     // pure JS digest (no node:crypto, browser-safe;
     // saSha1 in p17, p12 full). Other algorithms
     // throw loudly. update returns a fresh handle
     // over copied chunks (OCaml glue shape).
     hash_new: (algPtr, algLen) => {
       const alg = jsReadStr(algPtr, algLen, "hash_new alg");
-      if (alg !== "sha256" && alg !== "sha1")
+      if (alg !== "sha256" && alg !== "sha1"
+          && alg !== "md5")
         throw new Error("sa-wasm: hash_new unsupported"
           + " alg: " + alg);
       return jsNewHandle({ kind: "hash", alg,
@@ -611,7 +612,8 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
         all.set(c, off); off += c.length;
       }
       return jsNewHandle({ kind: "buffer",
-        bytes: h.alg === "sha1" ? saSha1(all)
+        bytes: h.alg === "md5" ? saMd5(all)
+          : h.alg === "sha1" ? saSha1(all)
           : saSha256(all) });
     },
     buf_length: (self) => {
