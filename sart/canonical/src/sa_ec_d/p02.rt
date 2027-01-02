@@ -2264,6 +2264,96 @@ static SA_UNUSED int32_t sa_cx_prov_set_nonblocking(uint64_t h,
   fl = enabled ? fl | 04000 : fl & ~04000;
   return fcntl(fd, 4, (long)fl) == 0 ? 0 : sa_cx_prov_fail();
 }
+/* seg40: fd-out box contract. Komodo runtime u_*
+   wrappers deref *out as pointer to box {fd},
+   fd raw (Unix file_descr; wrappers add 1000000
+   only when calling bear-handle externs, cf
+   u_nonblock/u_shutdown/u_dup). Native helpers write
+   mirror handle integer into the slot; wrappers
+   below run native helper on a temp slot and box
+   the raw fd. Mirror ents stay registered (handle
+   monotonic, never reused); bear-handle close
+   closes raw fd, stale ent inert. */
+static SA_UNUSED int32_t sa_cx_prov_fd_box(void *out,
+    uint64_t mh) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find((int64_t)mh, 0);
+  uint64_t *box;
+  if (!out) { errno = 22; return sa_cx_prov_fail(); }
+  if (!e) { errno = 9; return sa_cx_prov_fail(); }
+  box = (uint64_t *)malloc(8);
+  if (!box) { errno = 12; return sa_cx_prov_fail(); }
+  *box = (uint64_t)e->fd;
+  *(uint64_t *)out = (uint64_t)(uintptr_t)box;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_prov_unix_pair(void *o1,
+    void *o2, int dgram) {
+  uint64_t t1 = 0, t2 = 0; int32_t rc;
+  if (o1) *(uint64_t *)o1 = 0;
+  if (o2) *(uint64_t *)o2 = 0;
+  rc = sa_cx_net_unix_pair(&t1, &t2, dgram);
+  if (rc != 0) return rc;
+  rc = sa_cx_prov_fd_box(o1, t1);
+  if (rc != 0) return rc;
+  return sa_cx_prov_fd_box(o2, t2);
+}
+static SA_UNUSED int32_t sa_cx_prov_tcp_listen(void *hp,
+    uint64_t hlen, uint64_t port, void *out, void *outp) {
+  uint64_t t = 0; int32_t rc;
+  if (out) *(uint64_t *)out = 0;
+  rc = sa_cx_net_listen(hp, (int64_t)hlen, (int64_t)port,
+                        &t, outp);
+  if (rc != 0) return rc;
+  return sa_cx_prov_fd_box(out, t);
+}
+static SA_UNUSED int32_t sa_cx_prov_tcp_connect(void *hp,
+    uint64_t hlen, uint64_t port, void *out) {
+  uint64_t t = 0; int32_t rc;
+  if (out) *(uint64_t *)out = 0;
+  rc = sa_cx_net_connect(hp, (int64_t)hlen, (int64_t)port, &t);
+  if (rc != 0) return rc;
+  return sa_cx_prov_fd_box(out, t);
+}
+static SA_UNUSED int32_t sa_cx_prov_unix_listen(void *p,
+    uint64_t plen, void *out) {
+  uint64_t t = 0; int32_t rc;
+  if (out) *(uint64_t *)out = 0;
+  rc = sa_cx_net_unix_listen_path(p, (int64_t)plen, &t);
+  if (rc != 0) return rc;
+  return sa_cx_prov_fd_box(out, t);
+}
+static SA_UNUSED int32_t sa_cx_prov_unix_connect(void *p,
+    uint64_t plen, void *out) {
+  uint64_t t = 0; int32_t rc;
+  if (out) *(uint64_t *)out = 0;
+  rc = sa_cx_net_unix_connect_path(p, (int64_t)plen, &t);
+  if (rc != 0) return rc;
+  return sa_cx_prov_fd_box(out, t);
+}
+static SA_UNUSED int32_t sa_cx_prov_tcp_accept(uint64_t lh,
+    void *out, void *outa) {
+  uint64_t t = 0; int32_t rc;
+  int fd = (int)((int64_t)lh - 1000000);
+  uint64_t mh;
+  if (out) *(uint64_t *)out = 0;
+  if (fd < 0) { errno = 9; return sa_cx_prov_fail(); }
+  mh = sa_cx_net_fd_add(fd, 1);
+  rc = sa_cx_net_accept_addr4((int64_t)mh, &t, outa, 1);
+  if (rc != 0) return rc;
+  return sa_cx_prov_fd_box(out, t);
+}
+static SA_UNUSED int32_t sa_cx_prov_unix_accept(uint64_t lh,
+    void *out) {
+  uint64_t t = 0; int32_t rc;
+  int fd = (int)((int64_t)lh - 1000000);
+  uint64_t mh;
+  if (out) *(uint64_t *)out = 0;
+  if (fd < 0) { errno = 9; return sa_cx_prov_fail(); }
+  mh = sa_cx_net_fd_add(fd, 1);
+  rc = sa_cx_net_unix_accept((int64_t)mh, &t, 0, 0);
+  if (rc != 0) return rc;
+  return sa_cx_prov_fd_box(out, t);
+}
 
 #endif
 "#)

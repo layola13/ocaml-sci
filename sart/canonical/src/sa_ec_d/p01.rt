@@ -3318,6 +3318,22 @@ pub fn ec_body_af(name: &str, n: usize) -> Option<String> {
             "  return (uint64_t)sa_cx_prov_shutdown(sa_p0, sa_p1);",
         "sa_std_net_tcp_stream_set_nonblocking" if n >= 2 =>
             "  return (uint64_t)sa_cx_prov_set_nonblocking(sa_p0, sa_p1);",
+        "sa_std_net_unix_pair" if n >= 2 =>
+            "  return (uint64_t)sa_cx_prov_unix_pair((void *)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, 0);",
+        "sa_std_net_unix_datagram_pair" if n >= 2 =>
+            "  return (uint64_t)sa_cx_prov_unix_pair((void *)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, 1);",
+        "sa_std_net_tcp_listen" if n >= 5 =>
+            "  return (uint64_t)sa_cx_prov_tcp_listen((void *)(uintptr_t)sa_p0, sa_p1, sa_p2, (void *)(uintptr_t)sa_p3, (void *)(uintptr_t)sa_p4);",
+        "sa_std_net_tcp_connect" if n >= 4 =>
+            "  return (uint64_t)sa_cx_prov_tcp_connect((void *)(uintptr_t)sa_p0, sa_p1, sa_p2, (void *)(uintptr_t)sa_p3);",
+        "sa_std_net_unix_listen" if n >= 3 =>
+            "  return (uint64_t)sa_cx_prov_unix_listen((void *)(uintptr_t)sa_p0, sa_p1, (void *)(uintptr_t)sa_p2);",
+        "sa_std_net_unix_connect" if n >= 3 =>
+            "  return (uint64_t)sa_cx_prov_unix_connect((void *)(uintptr_t)sa_p0, sa_p1, (void *)(uintptr_t)sa_p2);",
+        "sa_std_net_tcp_accept_addr" if n >= 3 =>
+            "  return (uint64_t)sa_cx_prov_tcp_accept(sa_p0, (void *)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2);",
+        "sa_std_net_unix_accept" if n >= 2 =>
+            "  return (uint64_t)sa_cx_prov_unix_accept(sa_p0, (void *)(uintptr_t)sa_p1);",
         _ => return None,
     };
     Some(format!("  int n_ = {}; (void)n_;\n#if defined(_WIN32)\n  return (uint64_t)(int64_t)-38;\n#else\n{}\n#endif", n, s))
