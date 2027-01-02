@@ -681,6 +681,7 @@ pub fn ec_emit_module(m: &syntax::Module, shrink: bool)
         ec_helpers_ak(),
         ec_helpers_al(),
         ec_helpers_am(),
+        ec_helpers_an(),
     ];
     let mut rest = String::new();
     // Extern declarations / builtin defs / extern shard /
