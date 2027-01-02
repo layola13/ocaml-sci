@@ -74,4 +74,48 @@ pub const GLUE_FDWRITE: &str = r#"  // family-fdwrite: see p17 header. State is
       saLastErrno = 9; return -1;
     },
     });
+  // Pure-JS SHA-1 (FIPS 180-4), browser-safe; used
+  // by hash_digest (p12) so no node:crypto is
+  // needed. Lives here because p12 is full; the
+  // declaration hoists within the glue closure
+  // (single + threaded whole-body splice).
+  function saSha1(bytes) {
+    let h = [0x67452301, 0xefcdab89, 0x98badcfe,
+      0x10325476, 0xc3d2e1f0];
+    const bitLen = bytes.length * 8;
+    const total = (((bytes.length + 9 + 63) >> 6) << 6);
+    const msg = new Uint8Array(total);
+    msg.set(bytes); msg[bytes.length] = 0x80;
+    const dv = new DataView(msg.buffer);
+    dv.setUint32(total - 4, bitLen >>> 0);
+    dv.setUint32(total - 8,
+      Math.floor(bitLen / 4294967296));
+    const rl = (x, n) => (x << n) | (x >>> (32 - n));
+    const w = new Uint32Array(80);
+    for (let off = 0; off < total; off += 64) {
+      for (let i = 0; i < 16; i++)
+        w[i] = dv.getUint32(off + 4 * i);
+      for (let i = 16; i < 80; i++)
+        w[i] = rl(w[i-3] ^ w[i-8] ^ w[i-14] ^ w[i-16], 1);
+      let [a, b, c, d, e] = h;
+      for (let i = 0; i < 80; i++) {
+        let f, k;
+        if (i < 20) { f = (b & c) | (~b & d);
+          k = 0x5a827999; }
+        else if (i < 40) { f = b ^ c ^ d;
+          k = 0x6ed9eba1; }
+        else if (i < 60) { f = (b & c) | (b & d) | (c & d);
+          k = 0x8f1bbcdc; }
+        else { f = b ^ c ^ d; k = 0xca62c1d6; }
+        const t = (rl(a, 5) + f + e + k + w[i]) | 0;
+        e = d; d = c; c = rl(b, 30); b = a; a = t;
+      }
+      h = [(h[0]+a)|0, (h[1]+b)|0, (h[2]+c)|0,
+           (h[3]+d)|0, (h[4]+e)|0];
+    }
+    const out = new Uint8Array(20);
+    const odv = new DataView(out.buffer);
+    h.forEach((v, i) => odv.setUint32(4 * i, v >>> 0));
+    return out;
+  }
 "#;

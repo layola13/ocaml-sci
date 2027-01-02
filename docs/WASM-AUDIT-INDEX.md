@@ -1,15 +1,17 @@
-# Sart WASM full-stack audit index (muse DM114424, 2027-01-02)
+# Sart WASM full-stack audit index (muse DM114424 + 114564, 2027-01-02)
 
-One page: 36 cuts + residual + exact-1924 evidence. Audit material only,
-not a merge claim; BEAR personal verification / audit merge pending.
+One page: 41 cuts + residual + exact-1924 evidence + mock gate.
+Audit material only, not a merge claim; BEAR personal
+verification / audit merge pending.
 
 ## Heads
 - Base sart mainline: 41d64187205ebcc911dc87ff3259615f2ab198f5 (next14)
 - Full-stack remote: xiaohuoche-sart-wasm-fullstack-latest2 = 582a135b6a44d28539b90b37a683f69fa85e99be (read-back, tree 5d9522f17bb37518b3359b156dbc9bf4e9aece4f = local 4600692 tree)
 - Frozen batch untouched: xiaohuoche-sart-wasm-replay-latest = 60db9bc49aa28e35cdc18cd96fbb0a07cf7b2292 (exact 1921)
 - Residual doc commit on top of 4600692: 3873ea5 (docs/WASM-DIFFERENTIAL-RESIDUAL.md)
+- Mock-switch gate remote: xiaohuoche-sart-wasm-mock-switch-gate = 5dcb3594b41d72c18e050a906f4f3ba0168eb620 (local 2e6dcfa, tree 2bb7382)
 
-## 36 cuts (local sha, in replay order; remote mapping in evidence push.log)
+## 41 cuts (local sha, in replay order; remote mapping in evidence push.log)
 1. `4748eb2` sart wasm family-libc: libc memory/string default host
 2. `e7832fc` sart wasm glue split: p03 1045->783 lines, glue head/sysDefaults p11 + libc/tail p12
 3. `3c7014e` sart wasm emit-width: source-width zext/sext, target-typed bitcast
@@ -46,6 +48,11 @@ not a merge claim; BEAR personal verification / audit merge pending.
 34. `20e32c6` sart wasm threaded JSPI/fetch main-thread face
 35. `41bf752` sart wasm threaded sqlite OPFS multi-instance
 36. `4600692` sart wasm komodo adapter whole-chain
+37. `3873ea5` docs wasm differential residual list (DIFF3/trap1/build6/timeout2 named, zero unexplained)
+38. `0a4807c` docs wasm audit index refresh (this page, muse DM114424)
+39. `2e8a9d3` docs wasm real-LLM prep checklist + mock-to-real switch probe 16/16 (muse 114451, no key no real run)
+40. `2e6dcfa` tools wasm mock-switch rerunnable gate (tools/wasm-mock-switch-gate, 20/20 built-in + komodo adapter body, failure loud trace)
+41. hash-sha1 cut (this commit): hash_new sha1 pure-JS digest (p17 saSha1, p12 dispatch), audit index mock-gate entry (muse 114564)
 
 ## Exact-1924 evidence (fullstack-package2, 2027-01-02)
 - Cold build 17/17, 5.762s, bin 11274592B, sha256 a4732d45fb037f226795a2e2baee6bdaf46a40960f290833745adc2f3abf0925, --version rc0
@@ -59,6 +66,17 @@ not a merge claim; BEAR personal verification / audit merge pending.
 - build-fail 6: rosetta 205/207/226/227/243/502 expected-reject accounting, not wasm defects
 - interp-timeout 2: minim_task107 + minim_task107_no_double_free, wasm rc0, oracle timeout
 - Zero unexplained wasm defects; link-fail 0
+
+## Mock gate (cut 40, rerunnable)
+- `tools/wasm-mock-switch-gate/run.sh` (SA_BIN/SA_PATH external,
+  missing loud rc2; GATE_LOG trace kept, failure nonzero + tail)
+- Gate 20/20: mock full chain byte-exact, key never in guest
+  memory, no-key SA_LLM_NO_KEY zero calls, bad config
+  SA_LLM_BAD_CONFIG, real(proxy simulated endpoint) origin
+  switch + Authorization stripped, simulated 401/500 guest rc
+  nonzero; same gate 20/20 with komodo adapter body via
+  ADAPTER_MJS, guest wasm sha256 37fe60f3 unchanged
+- Evidence: ~/workspace/rattle-evidence/mock-switch-gate/REPORT.md
 
 ## Disclosures
 - Real LLM turn not run, mock only; child-thread fetch/sqlite loud disclosed
