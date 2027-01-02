@@ -523,8 +523,25 @@ pub fn ej_chunk_meta(chunk: &mut EjChunk) {
 // (template interpolation could hide a reg reference) or a
 // v_* sits in object-key/label position; .v_* property
 // accesses are left alone.
+//
+// port9 d-rename: sa_d* dual helpers (connect: 192k
+// occurrences, 71 names, 1.50MB of name bytes) join the
+// same frequency pool, so sa_dst64/sa_dld64 outrank every
+// reg. SA_JS_D_RENAME=0 restores sa_d* verbatim (the
+// port8 output byte-for-byte). A sa_d* in property, key,
+// label or export position aborts the whole pass: unlike
+// regs, helpers could be reached through such a position,
+// and string-keyed dispatch tables keep the extern name
+// as a string, never as an identifier.
 pub fn ej_reg_rename() -> bool {
     match std::env::var("SA_JS_REG_RENAME") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
+pub fn ej_d_rename() -> bool {
+    match std::env::var("SA_JS_D_RENAME") {
         Ok(v) => v != "0",
         Err(_) => true,
     }
@@ -549,7 +566,7 @@ pub fn ej_reg_short_name(rank: i64) -> String {
     out
 }
 
-pub fn ej_rename_regs(text: &str) -> String {
+pub fn ej_rename_regs(text: &str, reg: bool, d: bool) -> String {
     let b = text.as_bytes();
     let n = b.len();
     let mut i: usize = 0;
@@ -606,9 +623,19 @@ pub fn ej_rename_regs(text: &str) -> String {
                 i += 1;
             }
             let word = &text[s0..i];
-            if word.len() > 2 && word.starts_with("v_") {
+            let is_reg = reg && word.len() > 2
+                && word.starts_with("v_");
+            let is_d = d && word.len() > 4
+                && word.starts_with("sa_d");
+            if is_reg || is_d {
                 if prev_sig == 46 && prev_sig2 != 46 {
+                    if is_d {
+                        // .sa_d* could reach the definition
+                        return text.to_string();
+                    }
                     // property access: not a reg reference
+                } else if is_d && prev_word == "export" {
+                    return text.to_string();
                 } else {
                     let mut k = i;
                     while k < n && (b[k] == 32 || b[k] == 9) {
