@@ -1177,6 +1177,34 @@ pub fn ec_body_ac(name: &str, n: usize) -> Option<String> {
             "  return (uint64_t)(sa_cx_js_test_debug((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2));",
         "sa_test_fallible_i32_value" if n >= 1 =>
             "  return (uint64_t)(sa_p0);",
+        "sa_string_index_stat" if n >= 0 =>
+            "  return (uint64_t)(0);",
+        "sa_string_last_byte" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_st_last_byte((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (uint64_t)(uintptr_t)sa_p3));",
+        "sa_string_last_index_of" if n >= 5 =>
+            "  return (uint64_t)(sa_cx_st_last_index_of((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3, (int64_t)(uintptr_t)sa_p4));",
+        "sa_string_pad_end" if n >= 5 =>
+            "  return (uint64_t)(sa_cx_st_pad((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3, (int64_t)(uintptr_t)sa_p4, 0));",
+        "sa_string_pad_start" if n >= 5 =>
+            "  return (uint64_t)(sa_cx_st_pad((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3, (int64_t)(uintptr_t)sa_p4, 1));",
+        "sa_string_repeat" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_st_repeat((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2));",
+        "sa_string_replace" if n >= 7 =>
+            "  return (uint64_t)(sa_cx_st_replace((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3, (void *)(uintptr_t)sa_p4, (int64_t)(uintptr_t)sa_p5, (uint64_t)(uintptr_t)sa_p6));",
+        "sa_string_to_lower_ascii" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_st_case((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 0));",
+        "sa_string_to_upper_ascii" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_st_case((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 1));",
+        "sa_sync_mutex_lock" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_tk_mutex_lock((int64_t)(uintptr_t)sa_p0, 1));",
+        "sa_sync_waitgroup_add" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_tk_wg_add((int64_t)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1));",
+        "sa_sync_waitgroup_done" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_tk_wg_done((int64_t)(uintptr_t)sa_p0));",
+        "sa_sync_waitgroup_new" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_tk_sync_new(&sa_cx_tk_waitgroups, (void *)(uintptr_t)sa_p0));",
+        "sa_sync_waitgroup_wait" if n >= 1 =>
+            "  return (uint64_t)(0);",
         _ => return None,
     };
     Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
@@ -12532,5 +12560,244 @@ static SA_UNUSED int32_t sa_cx_tm_winsize(uint64_t h, void *out) {
   *(uint16_t *)((unsigned char *)out + 2) = (uint16_t)cols;
   return 0;
 }
+"#)
+}
+
+// ruili-sart gap19: residual 14-name helpers shard,
+// ported verbatim from OCaml emit_c generated C
+// (head b0c908d); adaptations: tk glock wrappers
+// call impl directly (sart no glock, as prior
+// segments), tk_tl/thread-local block not ported.
+pub fn ec_helpers_as() -> String {
+    String::from(r#"static SA_UNUSED uint64_t sa_cx_st_case(void *p, int64_t len, int upper) {
+  sa_cx_st_slice s = sa_cx_st_in(p, len);
+  char *buf;
+  int64_t i;
+  uint64_t h;
+  if (s.bad) return 0;
+  buf = (char *)malloc((size_t)(s.n > 0 ? s.n : 1));
+  for (i = 0; i < s.n; i++) {
+    unsigned char c = s.p[i];
+    if (upper) {
+      if (c >= 97 && c <= 122) c = (unsigned char)(c - 32);
+    } else {
+      if (c >= 65 && c <= 90) c = (unsigned char)(c + 32);
+    }
+    buf[i] = (char)c;
+  }
+  h = sa_fmt_new(buf, (uint64_t)s.n);
+  free(buf);
+  return h;
+}
+static SA_UNUSED int64_t sa_cx_st_last_byte(void *h, int64_t hlen,
+                                            int64_t from, uint64_t byte) {
+  sa_cx_st_slice hay = sa_cx_st_in(h, hlen);
+  int64_t endpos, i;
+  if (hay.bad) return -1;
+  from = sa_cx_st_i63(from);
+  endpos = from < hay.n ? from : hay.n;
+  for (i = endpos - 1; i >= 0; i--)
+    if (hay.p[i] == (unsigned char)(byte & 0xFF)) return i;
+  return -1;
+}
+static SA_UNUSED int64_t sa_cx_st_last_index_of(void *h, int64_t hlen,
+                                                void *n, int64_t nlen,
+                                                int64_t from) {
+  sa_cx_st_slice hay = sa_cx_st_in(h, hlen);
+  sa_cx_st_slice ndl;
+  int64_t start, max_i, i;
+  if (hay.bad) return -1;
+  ndl = sa_cx_st_in(n, nlen);
+  if (ndl.bad) return -1;
+  from = sa_cx_st_i63(from);
+  start = from < hay.n ? from : hay.n;
+  if (ndl.n == 0) return start;
+  if (ndl.n > hay.n) return -1;
+  max_i = start < hay.n - ndl.n ? start : hay.n - ndl.n;
+  for (i = max_i; i >= 0; i--)
+    if (memcmp(hay.p + i, ndl.p, (size_t)ndl.n) == 0) return i;
+  return -1;
+}
+static SA_UNUSED uint64_t sa_cx_st_pad(void *p, int64_t len, int64_t target,
+                                       void *pad, int64_t plen, int start) {
+  sa_cx_st_slice s = sa_cx_st_in(p, len);
+  sa_cx_st_slice pd;
+  char *buf;
+  int64_t fill, i;
+  uint64_t h;
+  if (s.bad) return 0;
+  pd = sa_cx_st_in(pad, plen);
+  if (pd.bad) return 0;
+  target = sa_cx_st_i63(target);
+  if (target <= s.n || sa_cx_st_i63(plen) == 0)
+    return sa_cx_st_fmt_of(s.p, s.n);
+  if (pd.n == 0) {
+    /* tile of an empty pad is empty: result is s alone */
+    return sa_cx_st_fmt_of(s.p, s.n);
+  }
+  fill = target - s.n;
+  buf = (char *)malloc((size_t)target);
+  for (i = 0; i < fill; i++)
+    buf[start ? i : s.n + i] = (char)pd.p[i % pd.n];
+  memcpy(buf + (start ? fill : 0), s.p, (size_t)s.n);
+  h = sa_fmt_new(buf, (uint64_t)target);
+  free(buf);
+  return h;
+}
+static SA_UNUSED uint64_t sa_cx_st_repeat(void *p, int64_t len,
+                                          int64_t count) {
+  sa_cx_st_slice s = sa_cx_st_in(p, len);
+  char *buf;
+  int64_t i, total;
+  uint64_t h;
+  if (s.bad) return 0;
+  count = sa_cx_st_i63(count);
+  if (count <= 0 || sa_cx_st_i63(len) == 0 || s.n == 0)
+    return sa_fmt_new("", 0);
+  if (count > INT64_MAX / s.n) return 0;
+  total = count * s.n;
+  buf = (char *)malloc((size_t)total);
+  for (i = 0; i < count; i++) memcpy(buf + i * s.n, s.p, (size_t)s.n);
+  h = sa_fmt_new(buf, (uint64_t)total);
+  free(buf);
+  return h;
+}
+static SA_UNUSED uint64_t sa_cx_st_replace(void *h, int64_t hlen, void *n,
+                                           int64_t nlen, void *r,
+                                           int64_t rlen, uint64_t all) {
+  sa_cx_st_slice hay = sa_cx_st_in(h, hlen);
+  sa_cx_st_slice ndl, rep;
+  char *buf;
+  int64_t cap, out = 0, i;
+  uint64_t fh;
+  int replaced = 0;
+  if (hay.bad) return 0;
+  ndl = sa_cx_st_in(n, nlen);
+  if (ndl.bad) return 0;
+  rep = sa_cx_st_in(r, rlen);
+  if (rep.bad) return 0;
+  if (ndl.n == 0) {
+    if (!all) {
+      buf = (char *)malloc((size_t)(rep.n + hay.n > 0 ? rep.n + hay.n : 1));
+      if (rep.n) memcpy(buf, rep.p, (size_t)rep.n);
+      if (hay.n) memcpy(buf + rep.n, hay.p, (size_t)hay.n);
+      fh = sa_fmt_new(buf, (uint64_t)(rep.n + hay.n));
+      free(buf);
+      return fh;
+    }
+    cap = hay.n + (hay.n + 1) * rep.n;
+    buf = (char *)malloc((size_t)(cap > 0 ? cap : 1));
+    for (i = 0; i < hay.n; i++) {
+      if (rep.n) memcpy(buf + out, rep.p, (size_t)rep.n);
+      out += rep.n;
+      buf[out++] = (char)hay.p[i];
+    }
+    if (rep.n) memcpy(buf + out, rep.p, (size_t)rep.n);
+    out += rep.n;
+    fh = sa_fmt_new(buf, (uint64_t)out);
+    free(buf);
+    return fh;
+  }
+  if (ndl.n > hay.n) return sa_cx_st_fmt_of(hay.p, hay.n);
+  cap = hay.n + (hay.n / ndl.n + 1) * rep.n;
+  buf = (char *)malloc((size_t)(cap > 0 ? cap : 1));
+  i = 0;
+  while (i + ndl.n <= hay.n) {
+    if (memcmp(hay.p + i, ndl.p, (size_t)ndl.n) == 0 &&
+        (all || !replaced)) {
+      if (rep.n) memcpy(buf + out, rep.p, (size_t)rep.n);
+      out += rep.n;
+      i += ndl.n;
+      replaced = 1;
+    } else {
+      buf[out++] = (char)hay.p[i++];
+    }
+  }
+  while (i < hay.n) buf[out++] = (char)hay.p[i++];
+  fh = sa_fmt_new(buf, (uint64_t)out);
+  free(buf);
+  return fh;
+}
+typedef struct sa_cx_tk_sync {
+  int64_t h;
+  int64_t state;
+  struct sa_cx_tk_sync *next;
+} sa_cx_tk_sync;
+static sa_cx_tk_sync *sa_cx_tk_mutexes SA_UNUSED;
+static sa_cx_tk_sync *sa_cx_tk_waitgroups SA_UNUSED;
+static SA_UNUSED sa_cx_tk_sync *sa_cx_tk_sync_find_impl(sa_cx_tk_sync **tab,
+                                                   int64_t h,
+                                                   int create) {
+  sa_cx_tk_sync *s;
+  for (s = *tab; s; s = s->next) if (s->h == h) return s;
+  if (!create) return 0;
+  s = calloc(1, sizeof *s);
+  if (!s) return 0;
+  s->h = h;
+  s->next = *tab;
+  *tab = s;
+  return s;
+}
+static SA_UNUSED sa_cx_tk_sync *sa_cx_tk_sync_find(
+    sa_cx_tk_sync **tab, int64_t h, int create);
+static SA_UNUSED int32_t sa_cx_tk_sync_new(sa_cx_tk_sync **tab,
+                                           void *out);
+static SA_UNUSED int32_t sa_cx_tk_mutex_lock(int64_t h,
+                                             int locked);
+static SA_UNUSED int32_t sa_cx_tk_wg_add(int64_t h,
+                                         int64_t delta);
+static SA_UNUSED int32_t sa_cx_tk_wg_done(int64_t h);
+static SA_UNUSED int32_t sa_cx_tk_sync_new_impl(sa_cx_tk_sync **tab,
+                                           void *out) {
+  uint64_t h = sa_nh_alloc();
+  sa_cx_tk_sync *s = sa_cx_tk_sync_find(tab, (int64_t)h, 1);
+  /* sy1 (89311): new replaces any same-kind state an
+     unknown lock/add auto-created under the fresh
+     handle, and null out is the interpreter
+     store-to-non-pointer Runtime text; was state
+     kept and null silently skipped. */
+  if (s) s->state = 0;
+  if (!out) sa_cx_guard_loud("store to non-pointer");
+  sa_cx_slot64(out, h);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_mutex_lock_impl(int64_t h, int locked) {
+  sa_cx_tk_sync *s =
+      sa_cx_tk_sync_find(&sa_cx_tk_mutexes, sa_cx_tk_i63(h), 1);
+  if (s) s->state = locked;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_wg_add_impl(int64_t h, int64_t delta) {
+  int64_t d = sa_cx_tk_i63(delta);
+  sa_cx_tk_sync *s =
+      sa_cx_tk_sync_find(&sa_cx_tk_waitgroups, sa_cx_tk_i63(h), 0);
+  if (s) {
+    s->state += d;
+    if (s->state < 0) s->state = 0;
+  } else {
+    s = sa_cx_tk_sync_find(&sa_cx_tk_waitgroups, sa_cx_tk_i63(h), 1);
+    if (s) s->state = d > 0 ? d : 0;
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_wg_done_impl(int64_t h) {
+  sa_cx_tk_sync *s =
+      sa_cx_tk_sync_find(&sa_cx_tk_waitgroups, sa_cx_tk_i63(h), 0);
+  if (s && s->state > 0) s->state--;
+  return 0;
+}
+/* residual17 glock wrappers for the tk table helpers:
+   expanded plain (macro paste names invisible to
+   definition-level shrink, gap19) */
+static SA_UNUSED sa_cx_tk_sync *sa_cx_tk_sync_find(sa_cx_tk_sync **tab, int64_t h, int create) {
+  return sa_cx_tk_sync_find_impl(tab, h, create); }
+static SA_UNUSED int32_t sa_cx_tk_sync_new(sa_cx_tk_sync **tab, void *out) {
+  return sa_cx_tk_sync_new_impl(tab, out); }
+static SA_UNUSED int32_t sa_cx_tk_mutex_lock(int64_t h, int locked) {
+  return sa_cx_tk_mutex_lock_impl(h, locked); }
+static SA_UNUSED int32_t sa_cx_tk_wg_add(int64_t h, int64_t delta) {
+  return sa_cx_tk_wg_add_impl(h, delta); }
+static SA_UNUSED int32_t sa_cx_tk_wg_done(int64_t h) {
+  return sa_cx_tk_wg_done_impl(h); }
 "#)
 }
