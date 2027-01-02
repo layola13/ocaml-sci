@@ -265,7 +265,195 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
       fdTable.delete(Number(fd));
       return 0;
     },
+    // family-sync: chan select over guest chan
+    // descriptors (kind1, +16 cap +24 len +32 head
+    // +40 closed +48 buf +56 bufcap, 16B slots), scan
+    // order recv/send; out_closed=0 (interp). No ready:
+    // default -> idx -1, timeout 0 -> idx -2, timeout>0
+    // busy-poll to deadline (50ms busy cap, loud over),
+    // timeout<0 -> 1ms then BLOCKED 1073741824
+    // (interp/ASM). Bad handle/bounds throw loudly;
+    // interp auto-create leniency is not copied.
+    sa_chan_select: (cases, ops, slots, count,
+        hasDefault, timeoutNs, outIndex, outClosed) => {
+      const n = Number(count);
+      if (!Number.isInteger(n) || n < 0 || n > 4096)
+        throw new Error("sa-wasm: sa_chan_select bad count: "
+          + count);
+      const [cp] = range(cases, n * 8, "sa_chan_select cases");
+      const [op] = range(ops, n * 4, "sa_chan_select ops");
+      const [sp] = range(slots, n * 16, "sa_chan_select slots");
+      const [ip] = range(outIndex, 8, "sa_chan_select index");
+      const [clp] = range(outClosed, 8, "sa_chan_select closed");
+      const dv = () => new DataView(
+        instanceRef.exports.memory.buffer);
+      dv().setBigInt64(clp, 0n, true);
+      const chanOf = (h) => {
+        const [hp] = range(h, 64, "sa_chan_select chan");
+        const d = dv();
+        const tag = d.getBigInt64(hp, true);
+        if ((tag & ~255n) !== 6491657387877859328n
+            || (tag & 255n) !== 1n
+            || d.getBigInt64(hp + 8, true) === 0n)
+          throw new Error("sa-wasm: sa_chan_select bad chan: "
+            + h);
+        const len = Number(d.getBigInt64(hp + 24, true));
+        const head = Number(d.getBigInt64(hp + 32, true));
+        const buf = Number(d.getBigInt64(hp + 48, true));
+        const bufcap = Number(d.getBigInt64(hp + 56, true));
+        if (!Number.isInteger(len) || !Number.isInteger(head)
+            || !Number.isInteger(bufcap) || bufcap <= 0
+            || len < 0 || len > bufcap
+            || head < 0 || head >= bufcap)
+          throw new Error("sa-wasm: sa_chan_select bad chan"
+            + " state: " + h);
+        range(buf, bufcap * 16, "sa_chan_select chan buf");
+        return { hp, len, head, buf, bufcap };
+      };
+      const tryOnce = () => {
+        for (let i = 0; i < n; i++) {
+          const d = dv();
+          const h = d.getBigInt64(cp + i * 8, true);
+          const oper = d.getUint32(op + i * 4, true);
+          const c = chanOf(h);
+          if (oper === 0) {
+            if (c.len === 0) continue;
+            const src = c.buf + c.head * 16;
+            const m = memView();
+            const slot = m.slice(src, src + 16);
+            m.set(slot, sp + i * 16);
+            const d2 = dv();
+            d2.setBigInt64(c.hp + 32,
+              BigInt((c.head + 1) % c.bufcap), true);
+            d2.setBigInt64(c.hp + 24, BigInt(c.len - 1), true);
+            return i;
+          }
+          let { buf, bufcap, head } = c;
+          if (c.len === bufcap) {
+            const ncap = bufcap * 2;
+            const nbuf = Number(instanceRef.exports
+              .sa_wasm_mem_alloc(BigInt(ncap * 16), 0n));
+            const m = memView();
+            for (let k = 0; k < c.len; k++) {
+              const src = buf + ((head + k) % bufcap) * 16;
+              m.set(m.slice(src, src + 16), nbuf + k * 16);
+            }
+            buf = nbuf; bufcap = ncap; head = 0;
+            const d2 = dv();
+            d2.setBigInt64(c.hp + 48, BigInt(buf), true);
+            d2.setBigInt64(c.hp + 56, BigInt(bufcap), true);
+            d2.setBigInt64(c.hp + 32, 0n, true);
+          }
+          const dst = buf + ((head + c.len) % bufcap) * 16;
+          const m = memView();
+          m.set(m.slice(sp + i * 16, sp + i * 16 + 16), dst);
+          dv().setBigInt64(c.hp + 24, BigInt(c.len + 1), true);
+          return i;
+        }
+        return -1;
+      };
+      let chosen = tryOnce();
+      if (chosen < 0 && !hasDefault) {
+        const t = BigInt(timeoutNs);
+        if (t === 0n) chosen = -2;
+        else if (t < 0n) {
+          syncDelayMs(1);
+          return 1073741824;
+        } else {
+          if (t > 50000000n)
+            throw new Error("sa-wasm: SA_SYNC_DELAY_CAP"
+              + " sa_chan_select timeout over 50ms: " + t);
+          const deadline = performance.now() + Number(t) / 1e6;
+          while (chosen < 0 && performance.now() < deadline)
+            chosen = tryOnce();
+          if (chosen < 0) chosen = -2;
+        }
+      }
+      dv().setBigInt64(ip, BigInt(chosen), true);
+      return 0;
+    },
+    // family-sync: waitgroup per-instance table. add
+    // clamps count >= 0, done clamps at 0 (interp);
+    // unknown handle throws loudly (interp auto-create
+    // / no-op leniency not copied). wait returns 0
+    // without blocking: single-form spawn runs workers
+    // synchronously inline and interp/ASM wait is rc0;
+    // disclosed not enforced (count>0 wait still rc0).
+    sa_sync_waitgroup_new: (out) => {
+      const [p] = range(out, 8, "sa_sync_waitgroup_new out");
+      const h = wgNext++;
+      wgTable.set(h, 0);
+      new DataView(instanceRef.exports.memory.buffer)
+        .setBigUint64(p, BigInt(h), true);
+      return 0;
+    },
+    sa_sync_waitgroup_add: (h, delta) => {
+      const cur = wgOf(h, "sa_sync_waitgroup_add");
+      const d = Number(delta);
+      if (!Number.isInteger(d))
+        throw new Error("sa-wasm: sa_sync_waitgroup_add"
+          + " bad delta: " + delta);
+      wgTable.set(Number(h), Math.max(0, cur + d));
+      return 0;
+    },
+    sa_sync_waitgroup_done: (h) => {
+      const cur = wgOf(h, "sa_sync_waitgroup_done");
+      wgTable.set(Number(h), Math.max(0, cur - 1));
+      return 0;
+    },
+    sa_sync_waitgroup_wait: (h) => {
+      wgOf(h, "sa_sync_waitgroup_wait");
+      return 0;
+    },
+    // family-time: instant is unix ns (interp), not
+    // monotonic-clock; disclosed. Wall base anchored
+    // per instance, sub-ms from performance.now().
+    sa_time_instant_ns: () => timeNowNs(),
+    sa_time_unix_ns: () => timeNowNs(),
+    sa_time_unix_ms: () => timeNowNs() / 1000000n,
+    sa_time_unix_s: () => timeNowNs() / 1000000000n,
+    // Synchronous busy-wait, single-call cap 50ms;
+    // over cap (incl. absurd ms) throws loudly, never
+    // freezes the host thread (Cluster117 shape).
+    sa_time_sleep_ns: (ns) => {
+      const v = BigInt(ns);
+      if (v <= 0n) return 0;
+      if (v > 50000000n)
+        throw new Error("sa-wasm: SA_SYNC_DELAY_CAP"
+          + " sa_time_sleep_ns over 50ms: " + v);
+      syncDelayMs(Number(v) / 1e6);
+      return 0;
+    },
+    sa_time_sleep_ms: (ms) => {
+      const v = BigInt(ms);
+      if (v <= 0n) return 0;
+      if (v > 50n)
+        throw new Error("sa-wasm: SA_SYNC_DELAY_CAP"
+          + " sa_time_sleep_ms over 50ms: " + v);
+      syncDelayMs(Number(v));
+      return 0;
+    },
   };
+  const wgTable = new Map();
+  let wgNext = 1;
+  function wgOf(h, what) {
+    const cur = wgTable.get(Number(h));
+    if (cur === undefined)
+      throw new Error("sa-wasm: " + what
+        + " bad waitgroup: " + h);
+    return cur;
+  }
+  const timeWall0 = Date.now();
+  const timePerf0 = performance.now();
+  function timeNowNs() {
+    return BigInt(timeWall0) * 1000000n
+      + BigInt(Math.floor(
+          (performance.now() - timePerf0) * 1e6));
+  }
+  function syncDelayMs(ms) {
+    const end = performance.now() + ms;
+    while (performance.now() < end) { /* busy-wait */ }
+  }
   function checkFree(ptr, what) {
     const p = Number(ptr);
     const size = instanceRef.exports.memory.buffer.byteLength;

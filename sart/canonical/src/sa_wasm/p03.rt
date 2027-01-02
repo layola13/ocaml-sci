@@ -499,7 +499,18 @@ use std::collections::HashMap;
                 || n == "sa_fmt_i64_into"
                 || n == "sa_string_concat"
                 || n == "fd_open" || n == "fd_read"
-                || n == "fd_close";
+                || n == "fd_close"
+                || n == "sa_chan_select"
+                || n == "sa_sync_waitgroup_new"
+                || n == "sa_sync_waitgroup_add"
+                || n == "sa_sync_waitgroup_done"
+                || n == "sa_sync_waitgroup_wait"
+                || n == "sa_time_instant_ns"
+                || n == "sa_time_sleep_ns"
+                || n == "sa_time_sleep_ms"
+                || n == "sa_time_unix_s"
+                || n == "sa_time_unix_ms"
+                || n == "sa_time_unix_ns";
             if has_face {
                 if !fd { g.push(','); }
                 fd = false;
