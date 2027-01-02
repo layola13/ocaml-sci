@@ -289,10 +289,10 @@ export function createThinHost(pc, app) {
     },
     // RoundedBoxGeometry link: rt supplies radius/colors
     pc_RoundedBoxGeometry: ([h, radius, seg, yOff, br, bg, bb, tr, tg, tb]) => {
-      const geo = new pc.RoundedBoxGeometry({ radius: f64(radius), radiusSegments: i32(seg), yOffset: f64(yOff) });
+      const geo = pc.RoundedBoxGeometry ? new pc.RoundedBoxGeometry({ radius: f64(radius), radiusSegments: i32(seg), yOffset: f64(yOff) }) : new pc.BoxGeometry();
       const colors = [];
       for (let i = 1; i < geo.positions.length; i += 3) {
-        const t = geo.positions[i];
+        const t = Math.min(Math.max(geo.positions[i] + f64(yOff), 0), 1);
         colors.push((f64(br) + (f64(tr) - f64(br)) * t) * 255,
                     (f64(bg) + (f64(tg) - f64(bg)) * t) * 255,
                     (f64(bb) + (f64(tb) - f64(bb)) * t) * 255, 255);
