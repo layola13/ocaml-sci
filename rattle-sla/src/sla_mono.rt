@@ -1150,7 +1150,8 @@ pub fn derive_marker_method(__arg: String) -> Option<String> {
 
 pub fn ty_mentions_ty_var(__arg: Ty) -> bool {
     match __arg {
-        Ty_var(_) => true,
+        /* batch25: a #const argument is concrete. */
+        Ty_var(n) => !n.starts_with("#const:"),
         Array_ty(t, _) | Vec_ty(t) | Iter_ty(t) | Slice_ty(t) | Ref_ty(t) | Mut_ref_ty(t) | Box_ty(t) | Refcell_ty(t) | Future_ty(t) | Task_ty(t) | Rc_ty(_, t) => ty_mentions_ty_var(*t),
         Closure_ty(ps, r) => list_exists(ty_mentions_ty_var, ps) || ty_mentions_ty_var(*r),
         Generic_ty(_, args) => list_exists(ty_mentions_ty_var, args),
@@ -1542,7 +1543,9 @@ pub fn resolve_ty(ctx: &mut Ctx, subst: &[(String, Ty)], span: Span, ty: Ty) -> 
     match ty.clone() {
         Ty_var(n) => match list_assoc_opt(n.clone(), subst.to_vec()) {
             Some(t) => t,
-            None => if n == "__dyn_ret".to_string() {
+            None => if n.len() as i64 > 7 && string_sub(&n, 0, 7) == "#const:" {
+                Ty_var(n)
+            } else if n == "__dyn_ret".to_string() {
                 Ty_var(n)
             } else if ctx.validate {
                 Ty_var(n)
@@ -1644,7 +1647,29 @@ pub fn resolve_ty(ctx: &mut Ctx, subst: &[(String, Ty)], span: Span, ty: Ty) -> 
         Mut_ref_ty(t) => Mut_ref_ty(Box::new(resolve_ty(ctx, subst, span, *t))),
         Iter_ty(t) => { let r = resolve_ty(ctx, subst, span, *t); Iter_ty(Box::new(container_elem_ty(ctx, r))) }
         Closure_ty(ps, r) => Closure_ty(list_map(|__a0| resolve_ty(ctx, subst, span, __a0), ps), Box::new(resolve_ty(ctx, subst, span, *r))),
-        Array_ty(elem, n) => Array_ty(Box::new(resolve_ty(ctx, subst, span, *elem)), n),
+        Array_ty(elem, n) => {
+            /* batch25: const-generic sentinel [-1] resolves
+               from a #const substitution ([Arr<T, 2>]); with
+               no const argument it stays -1 (loud downstream
+               as before). */
+            let mut m = n;
+            if n < 0 {
+                let mut i = 0;
+                while i < subst.len() as i64 {
+                    match subst[i as usize].1.clone() {
+                        Ty_var(v) if v.len() as i64 > 7 && string_sub(&v, 0, 7) == "#const:" => {
+                            match int_of_string_opt(string_sub(&v, 7, v.len() as i64 - 7)) {
+                                Some(k) => { m = k },
+                                None => {},
+                            }
+                        },
+                        _ => {},
+                    }
+                    i = i + 1;
+                }
+            }
+            Array_ty(Box::new(resolve_ty(ctx, subst, span, *elem)), m)
+        },
         other => other,
     }
 }
@@ -4170,13 +4195,44 @@ pub fn infer_generic_targs(expected: Option<Option<Ty>>, ctx: &mut Ctx, subst: &
             }),
         _ => (),
     };
+    /* batch25: const-generic parameter inferred from a
+       concrete array argument against a [T; N] sentinel
+       parameter ([first([40, 2])] binds N=#const:2). */
+    let mut const_len_fallback: Option<i64> = None;
+    {
+        let mut i = 0;
+        while i < template.params.len() && i < args.len() {
+            let mut pty = template.params[i].pty.clone();
+            match pty.clone() {
+                Ref_ty(inner) | Mut_ref_ty(inner) => { pty = *inner; },
+                _ => {},
+            }
+            match pty.clone() {
+                Array_ty(_, tn) if tn < 0 => {
+                    match try_catch(|| infer_ty(ctx, subst, env, args[i].clone()), |__exn| match __exn { _ => None }) {
+                        Some(Array_ty(_, an)) if an >= 0 => { const_len_fallback = Some(an); },
+                        Some(Ref_ty(inner)) | Some(Mut_ref_ty(inner)) => match *inner {
+                            Array_ty(_, an) if an >= 0 => { const_len_fallback = Some(an); },
+                            _ => {},
+                        },
+                        _ => {},
+                    }
+                },
+                _ => {},
+            }
+            i = i + 1;
+        }
+    }
     let mut targs = list_map(|tp| {
         match list_assoc_opt(tp.clone(), subst_ref.borrow().clone()) {
             Some(t) => t,
-            None => if ctx.validate {
+            None => match const_len_fallback {
+                Some(an) => Ty_var(format!("#const:{}", an)),
+                None => if ctx.validate {
                 Ty_var(tp)
             } else {
                 err(e.espan, format!("cannot infer type argument '{}' for generic function '{}' in sla unit 13 (write {}<{}>(...) explicitly)", tp.clone(), name.clone(), name.clone(), tp.clone()))
+            },
             },
         }
     }, template.ftparams.clone());
@@ -5232,10 +5288,18 @@ type arguments ([Near { s, v }] for [Near<'a, T>] --
 lifetimes are erased, [T] is inferred from field values
 or the expected type).  Uninferable parameters stay loud. */
 pub fn infer_generic_struct_args(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, _span: Span, name: String, fields: Vec<(String, Expr)>, expected: Option<Ty>) -> Option<Vec<Ty>> {
-    fn unify(binds: &mut HashMap<String, Ty>, tmpl: Ty, actual: Ty) {
+    fn unify(binds: &mut HashMap<String, Ty>, stparams: &Vec<String>, tmpl: Ty, actual: Ty) {
         match (tmpl.clone(), actual.clone()) {
             (Ty_var(v), t) => match binds.get(&v).cloned() {
-                Some(t_) => if t_ != t {
+                /* batch25: expected-type binding wins over a
+                   field-literal integer width ([Arr<i64, 2>]
+                   field [40, 2] infers i32); panic_any Exit
+                   here is uncatchable under --unproved (Q1)
+                   and surfaced as a panic, not a rejection. */
+                Some(t_) => if t_ != t
+                    && !(matches!(t_, Prim(_)) && matches!(t, Prim(_)))
+                    && !(match t_.clone() { Ty_var(w) => w.starts_with("#const:"), _ => false })
+                {
                     std::panic::panic_any("Exit".to_string());
                 },
                 None => {
@@ -5245,13 +5309,29 @@ pub fn infer_generic_struct_args(ctx: &mut Ctx, subst: &[(String, Ty)], env: &En
             (Generic_ty(n, args), Generic_ty(n_, args_)) if n == n_ && args.len() == args_.len() => {
                 let mut i = 0;
                 while i < args.len() {
-                    unify(binds, args[i].clone(), args_[i].clone());
+                    unify(binds, stparams, args[i].clone(), args_[i].clone());
                     i = i + 1;
                 }
             }
-            (Vec_ty(a), Vec_ty(b)) | (Box_ty(a), Box_ty(b)) | (Slice_ty(a), Slice_ty(b)) | (Ref_ty(a), Ref_ty(b)) | (Mut_ref_ty(a), Mut_ref_ty(b)) | (Iter_ty(a), Iter_ty(b)) | (Refcell_ty(a), Refcell_ty(b)) | (Future_ty(a), Future_ty(b)) | (Task_ty(a), Task_ty(b)) => unify(binds, *a, *b),
-            (Array_ty(a, _), Array_ty(b, _)) => unify(binds, *a, *b),
-            (Rc_ty(_, a), Rc_ty(_, b)) => unify(binds, *a, *b),
+            (Vec_ty(a), Vec_ty(b)) | (Box_ty(a), Box_ty(b)) | (Slice_ty(a), Slice_ty(b)) | (Ref_ty(a), Ref_ty(b)) | (Mut_ref_ty(a), Mut_ref_ty(b)) | (Iter_ty(a), Iter_ty(b)) | (Refcell_ty(a), Refcell_ty(b)) | (Future_ty(a), Future_ty(b)) | (Task_ty(a), Task_ty(b)) => unify(binds, stparams, *a, *b),
+            (Array_ty(a, tn), Array_ty(b, an)) => {
+                unify(binds, stparams, *a, *b);
+                /* batch25: [Arr<T, const N>] field [T; N]
+                   (sentinel -1) against a concrete array
+                   binds the remaining parameter to #const. */
+                if tn < 0 && an >= 0 {
+                    let mut i = 0;
+                    while i < stparams.len() {
+                        if binds.get(&stparams[i]).is_none() {
+                            binds.insert(stparams[i].clone(), Ty_var(format!("#const:{}", an)));
+                            i = stparams.len();
+                        } else {
+                            i = i + 1;
+                        }
+                    }
+                }
+            },
+            (Rc_ty(_, a), Rc_ty(_, b)) => unify(binds, stparams, *a, *b),
             _ => (),
         }
     }
@@ -5276,7 +5356,7 @@ pub fn infer_generic_struct_args(ctx: &mut Ctx, subst: &[(String, Ty)], env: &En
                     for (fname, v) in fields.clone() {
                         match list_assoc_opt(fname, template.sfields.clone()) {
                             Some(tmpl) => match infer_ty(ctx, subst, env, v) {
-                                Some(actual) => unify(&mut binds, tmpl, actual),
+                                Some(actual) => unify(&mut binds, &template.stparams.clone(), tmpl, actual),
                                 None => (),
                             },
                             None => (),
@@ -6001,7 +6081,17 @@ pub fn rewrite_expr(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected: 
                 Some(sig_) if !already_pair => (dyn_coerce(ctx, subst, env, e.espan, sig_.clone(), |ctx2, __a0| rewrite_expr(ctx2, subst, env, None, __a0), e.clone())).0.clone(),
                 _ => match e.edesc.clone() {
                     Int_lit(_, _) | Float_lit(_, _) | String_lit(_) | Bool_lit(_) => e.clone(),
-                    Ident(name) => match list_assoc_opt(name.clone(), env.clone()) {
+                    Ident(name) => match list_assoc_opt(name.clone(), subst.to_vec()) {
+                        /* batch25: const-generic parameter used
+                           as a value ([N as i64]) folds to its
+                           #const argument literal. */
+                        Some(Ty_var(v)) if v.len() as i64 > 7 && string_sub(&v, 0, 7) == "#const:" && list_assoc_opt(name.clone(), env.clone()).is_none() => {
+                            mk(e.espan, Int_lit(string_sub(&v, 7, v.len() as i64 - 7), None))
+                        },
+                        Some(Ty_var(_)) if ctx.validate && list_assoc_opt(name.clone(), env.clone()).is_none() => {
+                            mk(e.espan, Int_lit("0".to_string(), None))
+                        },
+                        _ => match list_assoc_opt(name.clone(), env.clone()) {
                         Some(_) => e.clone(),
                         None => if ctx.ov_sets.contains_key(&name) {
                             let mut members = ctx.ov_sets.get(&name).cloned().unwrap();
@@ -6029,6 +6119,7 @@ pub fn rewrite_expr(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected: 
                                     e.clone()
                                 }
                             }
+                        },
                         },
                     },
                     Some_ctor(v) => {

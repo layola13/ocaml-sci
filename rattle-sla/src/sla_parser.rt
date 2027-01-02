@@ -1687,7 +1687,25 @@ _ => { false },
       advance( st); advance( st);
       Some( (parse_ty( sugar_ok , st)))
     }
-    } else { Some( (parse_ty( sugar_ok , st))) } } }
+    } else { match kind( st) {
+      /* batch25: const-generic argument ([Arr<T, 2>],
+         [f::<i64, 3>]): recorded as a #const Ty_var so mono
+         resolves the [-1] array-length sentinel; a braced
+         const expression ([Arr<T, {2}>]) reads the same. */
+      sla_lexer::Kind::Int_lit(lexeme) => {
+        advance( st);
+        Some(Ty_var(format!("#const:{}", lexeme))) },
+      Symbol (L_brace) => {
+        advance( st);
+        let v = match kind( st) {
+          sla_lexer::Kind::Int_lit(lexeme) => { advance( st); lexeme },
+          sla_lexer::Kind::Ident(n) => { advance( st); n },
+          _ => { err( st , "expected a const generic argument") },
+        };
+        expect_sym( st , R_brace , "'}' after const generic argument");
+        Some(Ty_var(format!("#const:{}", v))) },
+      _ => { Some( (parse_ty( sugar_ok , st))) },
+    } } } }
   
   fn rest(st: &mut State, sugar_ok: bool, acc: Vec<Ty>) -> Vec<Ty> {    
     if accept_sym( st , Comma) {
@@ -7308,6 +7326,39 @@ pub fn parse_params(st: &mut State) -> (Vec<Param>, Option<Option<String>>, Vec<
 
 /* Generic type parameter list [<T: Drop, U: Drop>] after a declaration
    name (unit 13); empty when no [<] follows. */
+
+/* batch25: [where T: Bound, ...] after a struct/enum
+   header; bounds dropped like tparam bounds (fn/method
+   where clauses already skip inline).  Stops at the
+   body [{] or a unit [;] at angle/paren depth zero. */
+pub fn skip_where_clause(st: &mut State) {
+  match kind( st) {
+    sla_lexer::Kind::Ident(__s) if (__s == "where") && (st.rattle_compat) => {
+       advance( st);
+       let angle = std::cell::RefCell::new( 0) ;
+       let paren = std::cell::RefCell::new( 0) ;
+       fn skip(angle: &RefCell<i64>, paren: &RefCell<i64>, st: &mut State) {
+         match kind( st) {
+          Eof => { err( st , "unterminated where clause") },
+          Symbol (L_brace | Semicolon | L_paren)
+           if angle.borrow().clone() == 0 && paren.borrow().clone() == 0 => { () },
+          Symbol (Less_than) => {
+             *angle.borrow_mut() += 1; advance( st); skip(angle, paren, st) },
+          Symbol (Greater_than) => {
+             if angle.borrow().clone() > 0 { *angle.borrow_mut() -= 1 }; advance( st); skip(angle, paren, st) },
+          Symbol (Greater_greater) => {
+             { let __rs_v = max( 0 , (angle.borrow().clone() - 2)); *angle.borrow_mut() = __rs_v; }; advance( st); skip(angle, paren, st) },
+          Symbol (L_paren) => {
+             *paren.borrow_mut() += 1; advance( st); skip(angle, paren, st) },
+          Symbol (R_paren) => {
+             if paren.borrow().clone() > 0 { *paren.borrow_mut() -= 1 }; advance( st); skip(angle, paren, st) },
+          _ => { advance( st); skip(angle, paren, st) },
+} }
+       skip(&angle, &paren, st) },
+    _ => { () },
+  }
+}
+
 pub fn parse_tparams(st: &mut State) -> Vec<String> {   
   st.last_const_tparams = Vec::new();
   match kind( st) {
@@ -7354,6 +7405,15 @@ pub fn parse_tparams(st: &mut State) -> Vec<String> {
           
           bound(st,  ())
         } };
+        /* batch25: default ([T = i64], [const N: usize = 4])
+           accepted and dropped like bounds; instantiation
+           still requires the argument (loud downstream). */
+        if accept_sym( st , Equal) {
+          match kind( st) {
+            sla_lexer::Kind::Int_lit(_) => { advance( st) },
+            _ => { ignore( (parse_ty(false, st))) },
+          }
+        };
         let acc = cons(name , acc) ;
         if accept_sym( st , Comma) { go(st,  acc) } else { ocaml_list::rev( acc) } } }
       
@@ -7533,6 +7593,7 @@ pub fn parse_aggregate_decl(st: &mut State, is_union: bool) -> Decl {
       , (if is_union { "a union name" } else { "a struct name" }))
   ;
   let stparams = parse_tparams( st) ;
+  skip_where_clause( st);
   match kind( st) {
    Symbol (Semicolon) => {
       /* face8 opaque struct ([struct S;] / [struct S<T>;],
@@ -7705,9 +7766,12 @@ pub fn parse_enum_decl(st: &mut State) -> Decl {
   expect_kw( st , "enum");
   let ename = expect_ident( st , "an enum name") ;
   let etparams = parse_tparams( st) ;
+  skip_where_clause( st);
   expect_sym( st , L_brace , "'{' after enum name");
   let saved_tparams = st.tparams.clone() ;
   st.tparams = etparams.clone();
+  let saved_const_tparams_e = st.const_tparams.clone() ;
+  st.const_tparams = append_list(st.last_const_tparams.clone(), saved_const_tparams_e.clone());
   let variants = std::cell::RefCell::new( Vec::new()) ;
   fn loop_(st: &mut State, variants: &RefCell<Vec<EnumVariant>>) {    
     match kind( st) {
@@ -7765,6 +7829,7 @@ pub fn parse_enum_decl(st: &mut State) -> Decl {
   
   loop_(st, &variants);
   st.tparams = saved_tparams;
+  st.const_tparams = saved_const_tparams_e;
   ignore( (accept_sym( st , Semicolon)));
   Enum( sla_ast::EnumDecl { ename, etparams, evariants : ocaml_list::rev( variants.borrow().clone()), espan : sp })
 }
@@ -7882,6 +7947,8 @@ pub fn accept_hint_attrs(st: &mut State) {
   let method_tparams = parse_tparams( st) ;
   let saved_tparams = st.tparams.clone() ;
   st.tparams = append_list(method_tparams.clone(), saved_tparams.clone());
+  let saved_const_tparams_m = st.const_tparams.clone() ;
+  st.const_tparams = append_list(st.last_const_tparams.clone(), saved_const_tparams_m.clone());
   expect_sym( st , L_paren , "'('");
   /* slabob P0-C: [&self] / [&mut self] receivers borrow the
      receiver home (Self_ref / Self_mut, like a [pref]
@@ -7993,6 +8060,7 @@ pub fn accept_hint_attrs(st: &mut State) {
   let body = sla_ast::Block {   stmts : append_list(prologue.clone(), body.stmts.clone()) , ..body.clone()} ;
   st.in_async = saved_async;
   st.tparams = saved_tparams.clone();
+  st.const_tparams = saved_const_tparams_m;
   (sla_ast::FuncDecl { fname: fname.clone(), ftparams: append_list(method_tparams.clone(), saved_tparams.clone()), params: params.clone(), ret_ty: ret_ty.clone(),
      ret_borrow_origin: ret_borrow_origin.clone(), body: body.clone(), fpub,
      is_extern : false, is_proto : false, fno_mangle : false, is_variadic : false,
@@ -8200,6 +8268,8 @@ pub fn parse_impl_decl(st: &mut State) -> Vec<Decl> {
   let impl_tparams = parse_tparams( st) ;
   let saved_tparams = st.tparams.clone() ;
   st.tparams = append_list(impl_tparams.clone(), saved_tparams.clone());
+  let saved_const_tparams_i = st.const_tparams.clone() ;
+  st.const_tparams = append_list(st.last_const_tparams.clone(), saved_const_tparams_i.clone());
   fn parse_target(st: &mut State) -> (String, Vec<Ty>) {         
     match kind( st) {
      Symbol (Ampersand) => {
@@ -8417,6 +8487,7 @@ pub fn parse_impl_decl(st: &mut State) -> Vec<Decl> {
   
   loop_(generic_trait_impl, &impl_tparams, &methods, st, &trait_name);
   st.tparams = saved_tparams.clone();
+  st.const_tparams = saved_const_tparams_i;
   ignore(accept_sym(st, Semicolon));
   let methods =
     match trait_name.clone() {
@@ -8499,6 +8570,8 @@ pub fn parse_trait_decl(st: &mut State) -> Vec<Decl> {
   let tparams = parse_tparams( st) ;
   let saved_tparams0 = st.tparams.clone() ;
   st.tparams = append_list(tparams.clone(), saved_tparams0.clone());
+  let saved_const_tparams_t = st.const_tparams.clone() ;
+  st.const_tparams = append_list(st.last_const_tparams.clone(), saved_const_tparams_t.clone());
   let supers = std::cell::RefCell::new( Vec::new()) ;
   if accept_sym( st , Colon) { {
     /* supertrait bound(s): [trait B: A + C<T> + 'a] (Z1:
@@ -8578,6 +8651,7 @@ pub fn parse_trait_decl(st: &mut State) -> Vec<Decl> {
   
   loop_(&methods, st, &tparams);
   st.tparams = saved_tparams;
+  st.const_tparams = saved_const_tparams_t;
   ignore( (accept_sym( st , Semicolon)));
   let super_markers =
     /* work-a 60/66: a generic trait records its parameter
@@ -9250,13 +9324,17 @@ pub fn parse_type_alias_decl(st: &mut State) -> Decl {
   expect_sym( st , Equal , "'=' in a type alias");
   let saved = st.tparams.clone() ;
   st.tparams = append_list(atparams.clone(), saved.clone());
+  let saved_const_tparams_a = st.const_tparams.clone() ;
+  st.const_tparams = append_list(st.last_const_tparams.clone(), saved_const_tparams_a.clone());
   let arhs =
     /* NOTE-RS: try/with -> catch_unwind, handler payload downcast shape verified in batch2 bodies pass; exception channel semantics still BEAR Q1 (catch_unwind cannot catch panic_any under --unproved) (OCaml line 8795) */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { parse_ty(false, st)
     })) { Ok(__v) => __v, Err(__e) => {
       st.tparams = saved.clone();
+  st.const_tparams = saved_const_tparams_a;
       std::panic::resume_unwind(__e) } }
   ;
   st.tparams = saved.clone();
+  st.const_tparams = saved_const_tparams_a;
   expect_sym(st, Semicolon, "';' after a type alias");
   Type_alias( sla_ast::AliasDecl { aname, atparams, arhs, aspan })
 }
@@ -12050,8 +12128,17 @@ pub fn extract_const_items(toks: Vec<sla_lexer::Token>) -> Vec<Vec<sla_lexer::To
   let i = std::cell::RefCell::new( 0) ;
   let depth = std::cell::RefCell::new( 0) ;
   while i.borrow().clone() < n {
+    /* batch25: a [const] inside generic parameters
+       ([struct Arr<T, const N: usize>], bob.sla:565 /
+       sq:1351) is not a const declaration; only a const at
+       declaration-start position (previous token start / ;
+       / } / ] for attributes) starts a const item. */
+    let at_decl_start =
+      i.borrow().clone() == 0
+      || matches!(kind_at(&arr, n, i.borrow().clone() - 1),
+           Symbol(Semicolon | R_brace | R_bracket));
     let start =
-      if depth.borrow().clone() == 0 {
+      if depth.borrow().clone() == 0 && at_decl_start {
         match (kind_at(&arr, n, i.borrow().clone()), kind_at(&arr, n, i.borrow().clone() + 1), kind_at(&arr, n, i.borrow().clone() + 2)) {
          (Keyword(__a), Keyword(__b), _) if __a == "pub" && __b == "const" => {
             Some( i.borrow().clone()) },
@@ -12351,7 +12438,11 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
       let i = std::cell::RefCell::new(0);
       while i.borrow().clone() < n {
         { let __rs_scr = (kind_at(toks, n, i.borrow().clone()), kind_at(toks, n, i.borrow().clone() + 1)) ; match __rs_scr {
-          (Keyword(__kw), sla_lexer::Kind::Ident(name)) if __kw == "const" && !st.const_lens.contains_key(&name) => {
+          (Keyword(__kw), sla_lexer::Kind::Ident(name)) if __kw == "const" && !st.const_lens.contains_key(&name)
+            && (i.borrow().clone() == 0
+                || matches!(kind_at(toks, n, i.borrow().clone() - 1),
+                     Symbol(Semicolon | R_brace | R_bracket))
+                || kind_at(toks, n, i.borrow().clone() - 1) == Keyword("pub".to_string())) => {
              crate::sla_error::set_span_pos(toks[i.borrow().clone() as usize].span);
              let j = std::cell::RefCell::new(i.borrow().clone() + 2);
              while j.borrow().clone() < n

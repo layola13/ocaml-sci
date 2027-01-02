@@ -1367,7 +1367,7 @@ pub fn ty_mangle(ty: &Ty) -> String {
             }
         ),
         Ty::Closure_ty(_, _) => "closure".to_string(),
-        Ty::Ty_var(name) => name.clone(),
+        Ty::Ty_var(name) => if name.starts_with("#const:") { format!("const{}", &name[7..]) } else { name.clone() },
         Ty::Future_ty(elem) => format!("future_{}", ty_mangle(elem)),
         Ty::Task_ty(elem) => format!("task_{}", ty_mangle(elem)),
         Ty::Generic_ty(name, args) => format!(
