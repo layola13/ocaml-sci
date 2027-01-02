@@ -455,10 +455,10 @@ pub fn wasm_thread_spawn_sig(m: &mut syntax::Module) {
 // .sla through the spliced SLA frontend in memory
 // (sla_expand -> sla_front::compile -> SA text ->
 // parse_string -> verify, same as do_build_sla_one),
-// no temp .sa file. build/build-js .sla routing is a
-// later cut; those stay loud unspliced.
-pub fn load_sla_wasm_module(path: &str)
-    -> Result<(syntax::Module, i64), i64> {
+// no temp .sa file. Shared by build-wasm (cut3),
+// build-js and single-file build (this cut).
+pub fn load_sla_module(path: &str)
+    -> Result<(syntax::Module, i64, String), i64> {
     let src = match std::fs::read_to_string(path) {
         Ok(s) => s,
         Err(_) => {
@@ -483,15 +483,15 @@ pub fn load_sla_wasm_module(path: &str)
         &replace_sla_ext(path, sa_base::__INTERN_1626),
         &extra, &sa);
     let gas = referee::verify(&m);
-    Ok((m, gas))
+    Ok((m, gas, sa))
 }
 
 pub fn do_build_wasm_cmd(opts: &Vec<String>, pos: &Vec<String>) -> i64 {
     let path = file_arg(pos, sa_base::__INTERN_1211);
     let (mut m, _gas) =
         if path.ends_with(sa_base::__INTERN_1584) {
-            match load_sla_wasm_module(&path) {
-                Ok(v) => v,
+            match load_sla_module(&path) {
+                Ok((m, g, _sa)) => (m, g),
                 Err(c) => return c,
             }
         } else {
@@ -662,7 +662,8 @@ pub fn sla_build_target(cmd: &str, args: &Vec<String>) -> i64 {
         }
     };
     if (path.ends_with(sa_base::__INTERN_1626)
-        || cmd == sa_base::__INTERN_1211
+        || (cmd == sa_base::__INTERN_1211
+            || cmd == sa_base::__INTERN_1455)
             && path.ends_with(sa_base::__INTERN_1584))
         && cmd != sa_base::__INTERN_2078 {
         let pos = vec![path];
@@ -739,7 +740,14 @@ pub fn do_build_js_cmd(opts: &Vec<String>, pos: &Vec<String>) -> i64 {
     // Oracle order (main.ml do_build_js): verify first, then
     // --format validation (rc2), then emission (Emit_error rc1).
     let path = file_arg(pos, sa_base::__INTERN_1455);
-    let (m, _gas) = load_and_verify(&path);
+    let (m, _gas) = if path.ends_with(sa_base::__INTERN_1584) {
+        match load_sla_module(&path) {
+            Ok((m, g, _sa)) => (m, g),
+            Err(c) => return c,
+        }
+    } else {
+        load_and_verify(&path)
+    };
     let cjs = match opt_value(opts, sa_base::__INTERN_2205) {
         None => false,
         Some(v) if v == "esm" => false,
@@ -751,8 +759,13 @@ pub fn do_build_js_cmd(opts: &Vec<String>, pos: &Vec<String>) -> i64 {
     };
     let out = match opt_value(opts, "o") {
         Some(o) => o,
-        None => replace_extension(&path,
-            if cjs { ".cjs" } else { ".mjs" }),
+        None => if path.ends_with(sa_base::__INTERN_1584) {
+            replace_sla_ext(&path,
+                if cjs { ".cjs" } else { ".mjs" })
+        } else {
+            replace_extension(&path,
+                if cjs { ".cjs" } else { ".mjs" })
+        },
     };
     match ej_emit_module(&m, cjs) {
         Ok(text) => write_out(&out, &text),
@@ -761,4 +774,92 @@ pub fn do_build_js_cmd(opts: &Vec<String>, pos: &Vec<String>) -> i64 {
             1
         }
     }
+}
+
+// Single-file .sla build (BEAR ruling 2027-01-02):
+// in-memory frontend -> whole asm -> emit-obj core
+// (as fallback) -> ld. Project/multi-unit stay loud
+// unspliced in do_build_cmd; --emit/--debug/--strip
+// loud-refused here, not silently ignored.
+pub fn do_build_single_sla(opts: &Vec<String>,
+        flags: &Vec<String>, path: &str) -> i64 {
+    if opt_value(opts, "emit").is_some() {
+        eprintln!("error: build --emit is deferred for single-file .sla in sart yet (default exe only)");
+        return 2;
+    }
+    if str_contains(flags, "debug") {
+        eprintln!("error: build --debug is deferred for single-file .sla in sart yet");
+        return 2;
+    }
+    match std::env::var("SA_STRIP_DENSITY") {
+        Ok(v) if v == "1" => {
+            eprintln!("error: build --strip is deferred for single-file .sla in sart yet");
+            return 2;
+        }
+        _ => {}
+    }
+    let (m, _gas, sa) = match load_sla_module(path) {
+        Ok(v) => v,
+        Err(c) => return c,
+    };
+    if str_contains(flags, "dump-sa")
+        || str_contains(flags, "keep-sa") {
+        let _ = write_out(
+            &replace_sla_ext(path, sa_base::__INTERN_1626), &sa);
+    }
+    let out = match (opt_value(opts, "o"),
+                     opt_value(opts, sa_base::__INTERN_1368)) {
+        (Some(o), _) => o,
+        (None, Some(dir)) => format!("{}/{}", dir,
+            basename(&replace_sla_ext(path, ""))),
+        (None, None) => replace_sla_ext(path, ""),
+    };
+    if out == path {
+        eprintln!("error: build: output would overwrite input {}", path);
+        return 2;
+    }
+    let (asm, _sink_err, _asm_len) =
+        emit_asm_mode(&m, false, 0, &None, None, None);
+    match emit_function::take_emit_error() {
+        Some(msg) => {
+            eprintln!("error: build {}: {}", path, msg);
+            return 1;
+        }
+        None => {}
+    }
+    if str_contains(flags, "keep-asm") {
+        let _ = write_out(
+            &replace_sla_ext(path, sa_base::__INTERN_2111), &asm);
+    }
+    let tmp_obj = format!("{}/sa_build_{}.o",
+        match std::env::var(sa_base::__INTERN_1936) {
+            Ok(v) => v,
+            Err(_) => String::from(sa_base::__INTERN_2354) },
+        std::process::id());
+    let code = match obj_encode::encode_feed_chunk(&asm) {
+        Ok((bytes, _stats)) => match std::fs::write(&tmp_obj, &bytes) {
+            Ok(_) => 0,
+            Err(e) => {
+                eprintln!("error: write {}: {}", tmp_obj, e);
+                1
+            }
+        },
+        Err(rj) => assemble_fallback(&asm, &tmp_obj, &rj.rj_why),
+    };
+    if code != 0 {
+        let _ = std::fs::remove_file(&tmp_obj);
+        return code;
+    }
+    let argv = vec![String::from("ld"),
+        String::from(sa_base::__INTERN_1654),
+        out.clone(), tmp_obj.clone()];
+    let rc = run_tool(&argv);
+    let _ = std::fs::remove_file(&tmp_obj);
+    if rc != 0 {
+        eprintln!("error: build: {}", tool_error(&argv, rc));
+        return if rc < 0 { 1 } else { rc };
+    }
+    { let out_c = cstr(&out);
+      unsafe { chmod(out_c.as_ptr(), 0o755); } }
+    0
 }
