@@ -711,6 +711,56 @@ pub fn ec_body_ac(name: &str, n: usize) -> Option<String> {
             "  return (uint64_t)(sa_cx_net_unix_peer_addr((int64_t)(uintptr_t)sa_p0, 2, (void *)(uintptr_t)sa_p1));",
         "sa_std_net_unix_stream_peer_cred" if n >= 4 =>
             "  return (uint64_t)(sa_cx_net_unix_peer_cred((void *)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3));",
+        "sa_std_net_poll_wait" if n >= 6 =>
+            "  return (uint64_t)(sa_cx_net_poll_wait((void *)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3, (void *)(uintptr_t)sa_p4, (void *)(uintptr_t)sa_p5));",
+        "sa_std_net_raw_socket" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_net_raw_socket((int64_t)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3));",
+        "sa_std_net_tcp_accept_addr" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_net_accept_addr4((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, 1));",
+        "sa_std_net_tcp_connect_timeout_addr" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_net_connect_timeout_addr_arm((int64_t)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2));",
+        "sa_std_net_tcp_connect_timeout_all" if n >= 5 =>
+            "  return (uint64_t)(sa_cx_net_connect_timeout_arm((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3, (void *)(uintptr_t)sa_p4));",
+        "sa_std_net_tcp_stream_peek" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_net_stream_peek_std((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3));",
+        "sa_std_net_tcp_stream_read" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_net_stream_read((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3));",
+        "sa_std_net_tcp_stream_read_vectored" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_net_vectored((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3, 1));",
+        "sa_std_net_tcp_stream_send_file" if n >= 6 =>
+            "  return (uint64_t)(sa_cx_net_send_file((int64_t)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3, (void *)(uintptr_t)sa_p4, (void *)(uintptr_t)sa_p5));",
+        "sa_std_net_tcp_stream_write" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_net_stream_write_std((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3));",
+        "sa_std_net_tcp_stream_write_vectored" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_net_vectored((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3, 0));",
+        "sa_std_net_udp_connect" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_net_udp_connect((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3));",
+        "sa_std_net_udp_connect_addr" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_net_udp_connect_addr((int64_t)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1));",
+        "sa_std_net_udp_peek" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_net_udp_recv((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3, 1, 1));",
+        "sa_std_net_udp_peek_from" if n >= 5 =>
+            "  return (uint64_t)(sa_cx_net_udp_recv_from((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3, (void *)(uintptr_t)sa_p4, 1, 1));",
+        "sa_std_net_udp_recv" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_net_udp_recv((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3, 0, 1));",
+        "sa_std_net_udp_recv_from" if n >= 5 =>
+            "  return (uint64_t)(sa_cx_net_udp_recv_from((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3, (void *)(uintptr_t)sa_p4, 0, 1));",
+        "sa_std_net_udp_recv_from_vectored" if n >= 5 =>
+            "  return (uint64_t)(sa_cx_net_udp_vectored((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, 0, 0, 0, (void *)(uintptr_t)sa_p3, (void *)(uintptr_t)sa_p4, 2));",
+        "sa_std_net_udp_recv_msg" if n >= 9 =>
+            "  return (uint64_t)(sa_cx_net_udp_recv_msg((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3, (void *)(uintptr_t)sa_p4, (void *)(uintptr_t)sa_p5, (void *)(uintptr_t)sa_p6, (void *)(uintptr_t)sa_p7, (void *)(uintptr_t)sa_p8));",
+        "sa_std_net_udp_recv_multi" if n >= 8 =>
+            "  return (uint64_t)(sa_cx_net_udp_recv_multi((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3, (int64_t)(uintptr_t)sa_p4, (void *)(uintptr_t)sa_p5, (void *)(uintptr_t)sa_p6, (void *)(uintptr_t)sa_p7));",
+        "sa_std_net_udp_send" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_net_udp_send((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3, 1));",
+        "sa_std_net_udp_send_to" if n >= 7 =>
+            "  return (uint64_t)(sa_cx_net_udp_send_to((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3, (int64_t)(uintptr_t)sa_p4, (int64_t)(uintptr_t)sa_p5, (void *)(uintptr_t)sa_p6, 1));",
+        "sa_std_net_udp_send_to_addr" if n >= 5 =>
+            "  return (uint64_t)(sa_cx_net_udp_send_to_addr((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3, (void *)(uintptr_t)sa_p4, 1));",
+        "sa_std_net_udp_send_to_vectored" if n >= 7 =>
+            "  return (uint64_t)(sa_cx_net_udp_vectored((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3, (int64_t)(uintptr_t)sa_p4, (int64_t)(uintptr_t)sa_p5, (void *)(uintptr_t)sa_p6, 0, 1));",
+        "sa_std_net_udp_send_vectored" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_net_udp_vectored((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, 0, 0, 0, (void *)(uintptr_t)sa_p3, 0, 0));",
         _ => return None,
     };
     Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
@@ -4915,6 +4965,885 @@ static SA_UNUSED int32_t sa_cx_net_unix_peer_cred(void *op,
   if (ou) sa_cx_slot64(ou, (uint64_t)getuid());
   if (og) sa_cx_slot64(og, (uint64_t)getgid());
 #endif
+  return 0;
+}
+"#)
+}
+
+// ruili-sart net6: net dataplane 25 arms +
+// helpers_al shard, ported verbatim from OCaml
+// emit_c generated C (head b0c908d); adaptations:
+// sa_cx_fs_i63 -> sa_cx_i63, SA_CX_DATA_MAX ->
+// 1073741824LL, sa_cx_stage removed (identity),
+// sa_cx_out_ok checks removed (sart no reg table),
+// sa_cx_net_accept 4-arg renamed accept_addr4
+// (sart 2-arg accept exists), addr_ent nested a,
+// SA_CX_FS_WRITE/LSEEK -> write/lseek; registered.
+pub fn ec_helpers_al() -> String {
+    String::from(r#"static SA_UNUSED char *sa_cx_net_host(void *p, int64_t hlen,
+                                      int32_t *err) {
+  return sa_cx_fs_path(p, hlen, err);
+}
+static SA_UNUSED int sa_cx_net_poll_fd(int64_t h) {
+  /* interpreter net_fd_of_handle: fs file, stream,
+     listener, udp */
+  sa_cx_fs_ent *fe = sa_cx_fs_find(h);
+  sa_cx_net_fd_ent *ne;
+  if (fe) return fe->fd;
+  ne = sa_cx_net_fd_find(h, 2);
+  if (!ne) ne = sa_cx_net_fd_find(h, 1);
+  if (!ne) ne = sa_cx_net_fd_find(h, 3);
+  return ne ? ne->fd : -1;
+}
+static SA_UNUSED int sa_cx_net_connect_timeout(
+    const sa_cx_net_addr *na, int64_t timeout_ns, uint64_t *out_h) {
+#if defined(_WIN32)
+  (void)na; (void)timeout_ns; (void)out_h;
+  return 0;
+#else
+  struct sockaddr_storage ss;
+  socklen_t slen;
+  int fd;
+  int flags;
+  int ok = 0;
+  /* nc1 (93578): interp Unix.select raises EINVAL at
+     timeout_s >= 2^31, arm maps to 3 even when live */
+  if (timeout_ns >= 2147483648000000000LL) return 0;
+  fd = socket(na->v6 ? AF_INET6 : AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) return 0;
+  flags = fcntl(fd, F_GETFL, 0);
+  fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+  sa_cx_net_sockaddr(na, &ss, &slen);
+  if (connect(fd, (struct sockaddr *)&ss, slen) == 0) {
+    ok = 1;
+  } else if (errno == EINPROGRESS) {
+    double timeout_s = timeout_ns <= 0
+                           ? 0.0
+                           : (double)timeout_ns / 1000000000.0;
+    struct timeval tv;
+    fd_set wf;
+    int sel;
+    tv.tv_sec = (long)timeout_s;
+    tv.tv_usec = (long)((timeout_s - (double)tv.tv_sec) * 1000000.0);
+    FD_ZERO(&wf);
+    FD_SET(fd, &wf);
+    sel = select(fd + 1, 0, &wf, 0, &tv);
+    if (sel > 0) {
+      int so_err = 0;
+      socklen_t elen = sizeof so_err;
+      if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &elen) == 0
+          && so_err == 0)
+        ok = 1;
+    }
+  }
+  if (!ok) {
+    close(fd);
+    return 0;
+  }
+  fcntl(fd, F_SETFL, flags);
+  *out_h = sa_cx_net_fd_add(fd, 2);
+  return 1;
+#endif
+}
+static SA_UNUSED int64_t sa_cx_net_stream_peek(int64_t h, void *buf,
+                                               int64_t cap,
+                                               void *out) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 2);
+  int64_t c = sa_cx_i63(cap);
+  long n;
+  if (!e) return out ? 2 : -2;
+#if defined(_WIN32)
+  return out ? 6 : -6;
+#else
+  if (c < 0 || c > 1073741824LL || 0)
+    return out ? 6 : -6;
+  /* nt1 (93437): null buf peeks into a temp (interp
+     mem_copy_in on null is a no-op, n still returned) */
+  if (c > 0 && !buf) {
+    char *tmp = malloc((size_t)c);
+    if (!tmp) return out ? 6 : -6;
+    n = (long)recv(e->fd, tmp, (size_t)c, MSG_PEEK);
+    free(tmp);
+  } else {
+    n = (long)recv(e->fd, buf, (size_t)c, MSG_PEEK);
+  }
+  if (n < 0) return out ? 6 : -6;
+  if (out) {
+    sa_cx_slot64(out, (uint64_t)n);
+    return 0;
+  }
+  return n;
+#endif
+}
+static SA_UNUSED int64_t sa_cx_net_stream_write(int64_t h, void *buf,
+                                                int64_t len,
+                                                void *out) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 2);
+  int64_t l = sa_cx_i63(len);
+  long n;
+  if (!e) return out ? 2 : -2;
+  if (l < 0 || l > 1073741824LL || (l > 0 && !buf))
+    return out ? 6 : -6;
+  /* sart: no sa_cx_stage staging (registered) */
+  n = l == 0 ? 0
+             : (long)write(
+                   e->fd, buf, l > 1073741824LL ? 1073741824LL : l);
+  if (n < 0) return out ? 6 : -6;
+  if (out) {
+    sa_cx_slot64(out, (uint64_t)n);
+    return 0;
+  }
+  return n;
+}
+static SA_UNUSED int32_t sa_cx_net_udp_connect_na(
+    sa_cx_net_fd_ent *e, const sa_cx_net_addr *na) {
+#if defined(_WIN32)
+  (void)e; (void)na;
+  return 6;
+#else
+  struct sockaddr_storage ss;
+  socklen_t slen;
+  sa_cx_net_sockaddr(na, &ss, &slen);
+  return connect(e->fd, (struct sockaddr *)&ss, slen) == 0 ? 0 : 6;
+#endif
+}
+static SA_UNUSED int64_t sa_cx_net_udp_send_to_na(
+    sa_cx_net_fd_ent *e, void *buf, int64_t len,
+    const sa_cx_net_addr *na, void *out, int std_) {
+  int64_t l = sa_cx_i63(len);
+  long n;
+  if (l < 0 || l > 1073741824LL || (l > 0 && !buf))
+    return std_ ? 6 : -6;
+  /* sart: no sa_cx_stage staging (registered) */
+#if defined(_WIN32)
+  (void)e; (void)na;
+  return std_ ? 6 : -6;
+#else
+  {
+    struct sockaddr_storage ss;
+    socklen_t slen;
+    sa_cx_net_sockaddr(na, &ss, &slen);
+    n = (long)sendto(e->fd, buf ? buf : (void *)"", (size_t)l, 0,
+                     (struct sockaddr *)&ss, slen);
+  }
+  if (n < 0) return std_ ? 6 : -6;
+  if (std_) {
+    if (!out) return 6;
+    sa_cx_slot64(out, (uint64_t)n);
+    return 0;
+  }
+  return n;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_net_accept_addr4(int64_t lh, void *out,
+                                          void *outa, int has_outa) {
+  sa_cx_net_fd_ent *e;
+  sa_cx_guard_store_out(out);
+  if (has_outa) sa_cx_guard_store_out(outa);
+  sa_cx_slot64(out, 0);
+  if (outa) sa_cx_slot64(outa, 0);
+  e = sa_cx_net_fd_find(lh, 1);
+  if (!e) return 2;
+#if defined(_WIN32)
+  return 6;
+#else
+  {
+    struct sockaddr_storage ss;
+    socklen_t slen = sizeof ss;
+    int fd = accept(e->fd, (struct sockaddr *)&ss, &slen);
+    uint64_t h;
+    if (fd < 0) return sa_cx_fs_err();
+    h = sa_cx_net_fd_add(fd, 2);
+    sa_cx_slot64(out, h);
+    if (outa) sa_cx_slot64(outa, sa_cx_net_addr_of_sockaddr(&ss));
+    return 0;
+  }
+#endif
+}
+static SA_UNUSED int32_t sa_cx_net_connect_timeout_addr_arm(
+    int64_t ah, int64_t timeout_ns, void *out) {
+  sa_cx_net_addr_ent *e;
+  sa_cx_net_addr na;
+  uint64_t h;
+  /* nc1 (93578): null out loud store first */
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
+  if (timeout_ns == 0) return 1;
+  e = sa_cx_net_addr_find(ah);
+  if (!e) return 2;
+  memset(&na, 0, sizeof na);
+  memcpy(na.ip, e->a.ip, 16);
+  na.port = e->a.port;
+  na.v6 = e->a.v6;
+  na.scope = e->a.scope;
+  if (!sa_cx_net_connect_timeout(&na, timeout_ns, &h)) return 3;
+  sa_cx_slot64(out, h);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_net_connect_timeout_arm(
+    void *hp, int64_t hlen, int64_t port, int64_t timeout_ns,
+    void *out) {
+  int32_t err;
+  char *host;
+  sa_cx_net_addr na;
+  uint64_t h;
+  /* nc1 (93578): null out loud, empty host ::1 */
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
+  if (sa_cx_i63(port) > 65535) return 1;
+  if (timeout_ns == 0) return 1;
+  host = sa_cx_net_host(hp, hlen, &err);
+  if (!host) return 6;
+  if (host[0] == 0) {
+    memset(&na, 0, sizeof na);
+    na.ip[15] = 1;
+    na.port = sa_cx_i63(port);
+    na.v6 = 1;
+  } else if (!sa_cx_net_resolve(host, sa_cx_i63(port), &na)) {
+    free(host);
+    return 6;
+  }
+  free(host);
+  if (!sa_cx_net_connect_timeout(&na, timeout_ns, &h)) return 3;
+  sa_cx_slot64(out, h);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_net_poll_wait(
+    void *handles, void *interests, int64_t count,
+    int64_t timeout_ms, void *out_masks, void *out_ready) {
+  int64_t n = sa_cx_i63(count);
+  int64_t tms = sa_cx_i63(timeout_ms);
+  if (!out_ready) return 1;
+  sa_cx_slot64(out_ready, 0);
+  if (n < 0 || n > 4096) return 1;
+#if defined(_WIN32)
+  (void)handles; (void)interests; (void)tms; (void)out_masks;
+  return n == 0 ? 0 : 6;
+#else
+  {
+    int fds[4096];
+    uint32_t ivs[4096];
+    int64_t i;
+    uint64_t ready = 0;
+    if (n > 0 && (!handles || !interests || !out_masks))
+      return 1;
+    for (i = 0; i < n; i++) {
+      uint64_t hv;
+      memcpy(&hv, (const unsigned char *)handles
+                      + 8 * (uint64_t)i, 8);
+      memcpy(&ivs[i], (const unsigned char *)interests
+                          + 4 * (uint64_t)i, 4);
+      fds[i] = sa_cx_net_poll_fd((int64_t)hv);
+      if (fds[i] < 0) return 2;
+      if (fds[i] >= FD_SETSIZE) return 6;
+    }
+    for (;;) {
+      fd_set rf, wf;
+      struct timeval tv;
+      struct timeval *tvp = 0;
+      int sel;
+      FD_ZERO(&rf);
+      FD_ZERO(&wf);
+      for (i = 0; i < n; i++) {
+        if (ivs[i] & 1) FD_SET(fds[i], &rf);
+        if (ivs[i] & 2) FD_SET(fds[i], &wf);
+      }
+      if (tms >= 0) {
+        tv.tv_sec = (long)(tms / 1000);
+        tv.tv_usec = (long)((tms % 1000) * 1000);
+        tvp = &tv;
+      }
+      sel = select(FD_SETSIZE, &rf, &wf, 0, tvp);
+      if (sel < 0 && errno == EINTR) continue;
+      if (sel < 0) return 6;
+      for (i = 0; i < n; i++) {
+        uint32_t mask = 0;
+        if ((ivs[i] & 1) && FD_ISSET(fds[i], &rf)) mask |= 1;
+        if ((ivs[i] & 2) && FD_ISSET(fds[i], &wf)) mask |= 2;
+        /* interpreter masks test fd membership in the ready
+           lists, not the interest bits; a fd registered for
+           both directions under two entries reports both */
+        if (!(ivs[i] & 1) && FD_ISSET(fds[i], &rf)) mask |= 1;
+        if (!(ivs[i] & 2) && FD_ISSET(fds[i], &wf)) mask |= 2;
+        if (mask) ready++;
+        memcpy((unsigned char *)out_masks + 4 * (uint64_t)i,
+               &mask, 4);
+      }
+      break;
+    }
+    sa_cx_slot64(out_ready, ready);
+    return 0;
+  }
+#endif
+}
+static SA_UNUSED int32_t sa_cx_net_raw_socket(
+    int64_t dom, int64_t typ, int64_t proto, void *out) {
+  int64_t d = sa_cx_i63(dom);
+  int64_t t = sa_cx_i63(typ);
+  int64_t pr = sa_cx_i63(proto);
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
+  if (!(d == 2 || d == 10)) return 1;
+  if (!(t == 3 || t == 2)) return 1;
+  if (pr < 0 || pr > 255) return 1;
+#if defined(_WIN32)
+  return 6;
+#else
+  {
+    int ty = t == 3 ? SOCK_RAW : SOCK_DGRAM;
+    int fd;
+#ifdef SOCK_CLOEXEC
+    ty |= SOCK_CLOEXEC;
+#endif
+    fd = socket(d == 2 ? AF_INET : AF_INET6, ty, (int)pr);
+    if (fd < 0) return sa_cx_fs_err();
+    sa_cx_slot64(out, sa_cx_net_fd_add(fd, 3));
+    return 0;
+  }
+#endif
+}
+static SA_UNUSED int32_t sa_cx_net_send_file(int64_t sh, int64_t fh,
+                                             int64_t offset,
+                                             int64_t count,
+                                             void *out,
+                                             void *outo) {
+  sa_cx_net_fd_ent *e;
+  sa_cx_fs_ent *fe;
+  int64_t sent = 0;
+  int64_t orig;
+  int32_t rc = 0;
+  if (!out) return 1;
+  sa_cx_slot64(out, 0);
+  if (outo) sa_cx_slot64(outo, (uint64_t)offset);
+  e = sa_cx_net_fd_find(sh, 2);
+  fe = sa_cx_fs_find(fh);
+  if (!e || !fe) return 2;
+  /* nt1 (93437): negative offset is EINVAL 1 (interp
+     lseek raise), sent 0 / outo offset already stored */
+  if (offset < 0) return 1;
+  orig = lseek(fe->fd, 0, SEEK_CUR);
+  if (orig < 0) {
+    rc = 6;
+  } else {
+    lseek(fe->fd, offset, SEEK_SET);
+    while (sent < count) {
+      char buf[8192];
+      int64_t want = count - sent;
+      long n;
+      int64_t wpos = 0;
+      if (want > 8192) want = 8192;
+      n = (long)SA_CX_FS_READ(fe->fd, buf, want);
+      if (n < 0) { rc = sa_cx_fs_err(); break; }
+      if (n == 0) break;
+      while (wpos < n) {
+        long w = (long)write(e->fd, buf + wpos, n - wpos);
+        if (w < 0) { rc = sa_cx_fs_err(); break; }
+        wpos += w;
+      }
+      if (rc != 0) break;
+      sent += n;
+    }
+    lseek(fe->fd, orig, SEEK_SET);
+  }
+  sa_cx_slot64(out, (uint64_t)sent);
+  if (outo) sa_cx_slot64(outo, (uint64_t)(offset + sent));
+  return rc;
+}
+static SA_UNUSED int32_t sa_cx_net_stream_peek_std(int64_t h,
+                                                   void *buf,
+                                                   int64_t cap,
+                                                   void *out) {
+  uint64_t n = 0;
+  int64_t rc = sa_cx_net_stream_peek(h, buf, cap, &n);
+  if (rc != 0) return (int32_t)rc;
+  if (!out) return 6;
+  sa_cx_slot64(out, n);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_net_stream_read(int64_t h, void *buf,
+                                               int64_t cap,
+                                               void *out) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 2);
+  int64_t n;
+  int32_t rc;
+  if (!e) return 2;
+  rc = sa_cx_fs_read_into(e->fd, buf, cap, &n);
+  if (rc != 0) return 6;
+  /* nt1 (93437): null out on success is 6 (interp
+     mem_store raise caught by the arm) */
+  if (!out) return 6;
+  sa_cx_slot64(out, (uint64_t)n);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_net_stream_write_std(int64_t h,
+                                                    void *buf,
+                                                    int64_t len,
+                                                    void *out) {
+  uint64_t n = 0;
+  int64_t rc = sa_cx_net_stream_write(h, buf, len, &n);
+  if (rc != 0) return (int32_t)rc;
+  if (!out) return 6;
+  sa_cx_slot64(out, n);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_net_udp_connect(int64_t h, void *hp,
+                                               int64_t hlen,
+                                               int64_t port) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  int32_t err;
+  char *host;
+  sa_cx_net_addr na;
+  if (!e) return 2;
+  host = sa_cx_net_host(hp, hlen, &err);
+  if (!host) return 6;
+  if (!sa_cx_net_resolve(host, sa_cx_i63(port), &na)) {
+    free(host);
+    return 6;
+  }
+  free(host);
+  return sa_cx_net_udp_connect_na(e, &na);
+}
+static SA_UNUSED int32_t sa_cx_net_udp_connect_addr(int64_t h,
+                                                    int64_t ah) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  sa_cx_net_addr_ent *ae = sa_cx_net_addr_find(ah);
+  sa_cx_net_addr na;
+  if (!e || !ae) return 2;
+  memset(&na, 0, sizeof na);
+  memcpy(na.ip, ae->a.ip, 16);
+  na.port = ae->a.port;
+  na.v6 = ae->a.v6;
+  na.scope = ae->a.scope;
+  return sa_cx_net_udp_connect_na(e, &na);
+}
+static SA_UNUSED int64_t sa_cx_net_udp_recv(int64_t h, void *buf,
+                                            int64_t cap, void *out,
+                                            int peek, int std_) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  int64_t c = sa_cx_i63(cap);
+  long n;
+  char *stage;
+  if (!e) return std_ ? 2 : -2;
+  if (std_ && !peek && c <= 0) {
+    if (!out) return 6;
+    sa_cx_slot64(out, 0);
+    return 0;
+  }
+  if (c < 0 || c > 1073741824LL
+      || 0)
+    return std_ ? 6 : -6;
+#if defined(_WIN32)
+  return std_ ? 6 : -6;
+#else
+  stage = buf ? (char *)buf : (char *)malloc(65536);
+  if (!stage) return std_ ? 6 : -6;
+  n = (long)recv(e->fd, stage,
+                 (size_t)(!buf && c > 65536 ? 65536 : c),
+                 peek ? MSG_PEEK : 0);
+  if (!buf) free(stage);
+  if (n < 0) return std_ ? 6 : -6;
+  if (std_) {
+    if (!out) return 6;
+    sa_cx_slot64(out, (uint64_t)n);
+    return 0;
+  }
+  return n;
+#endif
+}
+static SA_UNUSED int64_t sa_cx_net_udp_recv_from(int64_t h, void *buf,
+                                                 int64_t cap,
+                                                 void *out,
+                                                 void *outa,
+                                                 int peek,
+                                                 int std_) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  int64_t c = sa_cx_i63(cap);
+  long n;
+  char *stage;
+  if (!e) return std_ ? 2 : -2;
+  if (c < 0 || c > 1073741824LL
+      || 0)
+    return std_ ? 6 : -6;
+#if defined(_WIN32)
+  return std_ ? 6 : -6;
+#else
+  {
+    struct sockaddr_storage ss;
+    socklen_t slen = sizeof ss;
+    stage = buf ? (char *)buf : (char *)malloc(65536);
+    if (!stage) return std_ ? 6 : -6;
+    n = (long)recvfrom(e->fd, stage,
+                       (size_t)(!buf && c > 65536 ? 65536 : c),
+                       peek ? MSG_PEEK : 0,
+                       (struct sockaddr *)&ss, &slen);
+    if (!buf) free(stage);
+    if (n < 0) return std_ ? 6 : -6;
+    if (std_) {
+      if (!out) return 6;
+      sa_cx_slot64(out, (uint64_t)n);
+      if (!outa) return 6;
+      sa_cx_slot64(outa, sa_cx_net_addr_of_sockaddr(&ss));
+      return 0;
+    }
+    if (outa) sa_cx_slot64(outa, sa_cx_net_addr_of_sockaddr(&ss));
+  }
+  return n;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_net_udp_recv_msg(
+    int64_t h, void *buf, int64_t cap, void *out, void *outa,
+    void *outl, void *o6, void *o7, void *o8) {
+  sa_cx_net_fd_ent *e;
+  int64_t c = sa_cx_i63(cap);
+  if (!out) return 1;
+  sa_cx_slot64(out, 0);
+  if (o6) sa_cx_slot32(o6, 0);
+  if (o7) sa_cx_slot64(o7, 0);
+  if (o8) sa_cx_slot32(o8, 0);
+  e = sa_cx_net_fd_find(h, 3);
+  if (!e) return 2;
+#if defined(_WIN32)
+  return 6;
+#else
+  {
+    char *big = malloc(70000);
+    struct sockaddr_storage ss;
+    socklen_t slen = sizeof ss;
+    long pn;
+    long n = 0;
+    uint32_t flags;
+    if (!big) return 6;
+    pn = (long)recvfrom(e->fd, big, 70000, MSG_PEEK,
+                        (struct sockaddr *)&ss, &slen);
+    free(big);
+    if (pn < 0) return 6;
+    flags = pn > c ? 8 : 0;
+    if (c < 0 || c > 1073741824LL
+        || 0) return 6;
+    if (c > 0) {
+      struct sockaddr_storage ss2;
+      socklen_t slen2 = sizeof ss2;
+      /* nu3: null buf discard rc0 (interp
+         mem_copy_in null no-op) */
+      char *stage = buf ? (char *)buf : (char *)malloc(65536);
+      if (!stage) return 6;
+      n = (long)recvfrom(e->fd, stage,
+                         (size_t)(!buf && c > 65536 ? 65536
+                                  : c > 1073741824LL ? 1073741824LL : c),
+                         0, (struct sockaddr *)&ss2, &slen2);
+      if (!buf) free(stage);
+      if (n < 0) return 6;
+    }
+    sa_cx_slot64(out, (uint64_t)n);
+    if (outa) sa_cx_slot64(outa, sa_cx_net_addr_of_sockaddr(&ss));
+    if (outl) {
+      struct sockaddr_storage ss3;
+      socklen_t slen3 = sizeof ss3;
+      if (getsockname(e->fd, (struct sockaddr *)&ss3, &slen3) != 0)
+        return 6;
+      sa_cx_slot64(outl, sa_cx_net_addr_of_sockaddr(&ss3));
+    }
+    if (o8) sa_cx_slot32(o8, flags);
+    return 0;
+  }
+#endif
+}
+static SA_UNUSED int32_t sa_cx_net_udp_recv_multi(
+    int64_t h, void *buf, int64_t buf_cap, int64_t slot,
+    int64_t max_msgs, void *out, void *lens, void *addrs) {
+  sa_cx_net_fd_ent *e;
+  int64_t bc = sa_cx_i63(buf_cap);
+  int64_t sl = sa_cx_i63(slot);
+  int64_t mm = sa_cx_i63(max_msgs);
+  int64_t count = 0;
+  if (!out) return 1;
+  sa_cx_slot64(out, 0);
+  if (!lens) return 1;
+  if (mm <= 0 || mm > 64) return 1;
+  if (sl <= 0) return 1;
+  if (bc < 0 || sl > bc / mm) return 1;
+  e = sa_cx_net_fd_find(h, 3);
+  if (!e) return 2;
+  if (sl > 1073741824LL || 0
+      || 0
+      || 0) return 6;
+#if defined(_WIN32)
+  return 6;
+#else
+  while (count < mm) {
+    struct sockaddr_storage ss;
+    socklen_t slen = sizeof ss;
+    long n;
+    if (count > 0) {
+      fd_set rf;
+      struct timeval tv;
+      FD_ZERO(&rf);
+      FD_SET(e->fd, &rf);
+      tv.tv_sec = 0;
+      tv.tv_usec = 0;
+      if (select(e->fd + 1, &rf, 0, 0, &tv) <= 0) break;
+    }
+    {
+      char *tmp = malloc((size_t)sl);
+      if (!tmp) return 6;
+      n = (long)recvfrom(e->fd, tmp, (size_t)sl, 0,
+                         (struct sockaddr *)&ss, &slen);
+      if (n < 0) {
+        free(tmp);
+        return 6;
+      }
+      if (n > 0) {
+        if (!buf) {
+          free(tmp);
+          return 6;
+        }
+        memcpy((unsigned char *)buf + count * sl, tmp, (size_t)n);
+      }
+      free(tmp);
+    }
+    *(uint64_t *)((unsigned char *)lens + count * 8) =
+        (uint64_t)n;
+    if (addrs)
+      *(uint64_t *)((unsigned char *)addrs + count * 8) =
+          sa_cx_net_addr_of_sockaddr(&ss);
+    count++;
+  }
+  sa_cx_slot64(out, (uint64_t)count);
+  return 0;
+#endif
+}
+static SA_UNUSED int64_t sa_cx_net_udp_send(int64_t h, void *buf,
+                                            int64_t len, void *out,
+                                            int std_) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  int64_t l = sa_cx_i63(len);
+  long n;
+  if (!e) return std_ ? 2 : -2;
+  if (l < 0 || l > 1073741824LL || (l > 0 && !buf))
+    return std_ ? 6 : -6;
+  /* sart: no sa_cx_stage staging (registered) */
+#if defined(_WIN32)
+  return std_ ? 6 : -6;
+#else
+  n = (long)send(e->fd, buf ? buf : (void *)"", (size_t)l, 0);
+  if (n < 0) return std_ ? 6 : -6;
+  if (std_) {
+    if (!out) return 6;
+    sa_cx_slot64(out, (uint64_t)n);
+    return 0;
+  }
+  return n;
+#endif
+}
+static SA_UNUSED int64_t sa_cx_net_udp_send_to(int64_t h, void *buf,
+                                               int64_t len, void *hp,
+                                               int64_t hlen,
+                                               int64_t port,
+                                               void *out, int std_) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  int32_t err;
+  char *host;
+  sa_cx_net_addr na;
+  if (!e) return std_ ? 2 : -2;
+  host = sa_cx_net_host(hp, hlen, &err);
+  if (!host) return std_ ? 6 : -6;
+  if (!sa_cx_net_resolve(host, sa_cx_i63(port), &na)) {
+    free(host);
+    return std_ ? 6 : -6;
+  }
+  free(host);
+  return sa_cx_net_udp_send_to_na(e, buf, len, &na, out, std_);
+}
+static SA_UNUSED int64_t sa_cx_net_udp_send_to_addr(int64_t h,
+                                                    void *buf,
+                                                    int64_t len,
+                                                    int64_t ah,
+                                                    void *out,
+                                                    int std_) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  sa_cx_net_addr_ent *ae = sa_cx_net_addr_find(ah);
+  sa_cx_net_addr na;
+  if (!e || !ae) return std_ ? 2 : -2;
+  memset(&na, 0, sizeof na);
+  memcpy(na.ip, ae->a.ip, 16);
+  na.port = ae->a.port;
+  na.v6 = ae->a.v6;
+  na.scope = ae->a.scope;
+  return sa_cx_net_udp_send_to_na(e, buf, len, &na, out, std_);
+}
+static SA_UNUSED int32_t sa_cx_net_udp_vectored(
+    int64_t h, void *iovs, int64_t count, void *hp, int64_t hlen,
+    int64_t port, void *out, void *outa, int mode) {
+  sa_cx_net_fd_ent *e;
+  int64_t cnt = sa_cx_i63(count);
+  int64_t total = 0;
+  int64_t i;
+  sa_cx_net_addr na;
+#if !defined(_WIN32)
+  struct sockaddr_storage last_ss;
+  int have_peer = 0;
+#endif
+  if (cnt == 0) {
+    /* nu3 (94474): count0 null out loud (interp
+       mem_store outside the try) */
+    sa_cx_guard_store_out(out);
+    sa_cx_slot64(out, 0);
+    return 1;
+  }
+  e = sa_cx_net_fd_find(h, 3);
+  if (!e) return 2;
+  if (mode == 1) {
+    int32_t err;
+    char *host = sa_cx_net_host(hp, hlen, &err);
+    if (!host) return 6;
+    if (!sa_cx_net_resolve(host, sa_cx_i63(port), &na)) {
+      free(host);
+      return 6;
+    }
+    free(host);
+  }
+  if (cnt < 0) {
+    /* nu3: negcount loop-none total0, null out 6,
+       outa untouched; send_to resolves first */
+    if (!out) return 6;
+    sa_cx_slot64(out, 0);
+    return 0;
+  }
+  if (!iovs) return 6;
+  if (cnt > 1073741824LL / 16) return 6;
+  /* sart: no sa_cx_stage staging (registered) */
+  for (i = 0; i < cnt; i++) {
+    const unsigned char *base =
+        (const unsigned char *)iovs + i * 16;
+    void *buf;
+    uint64_t blen64;
+    int64_t blen;
+    memcpy(&buf, base, sizeof buf);
+    memcpy(&blen64, base + 8, sizeof blen64);
+    blen = sa_cx_i63((int64_t)blen64);
+    if (mode == 2) {
+      int64_t n;
+      if (blen < 0 || blen > 1073741824LL
+          || 0) return 6;
+      if (blen > 0 && !buf) {
+        /* nu3: null buf consumes then 6 (interp
+           mem_copy_in raise after recvfrom) */
+#if defined(_WIN32)
+        return 6;
+#else
+        {
+          char tmp[65536];
+          struct sockaddr_storage ss;
+          socklen_t slen = sizeof ss;
+          (void)recvfrom(e->fd, tmp,
+                         (size_t)(blen > 65536 ? 65536 : blen),
+                         0, (struct sockaddr *)&ss, &slen);
+        }
+        return 6;
+#endif
+      }
+#if defined(_WIN32)
+      return 6;
+#else
+      {
+        struct sockaddr_storage ss;
+        socklen_t slen = sizeof ss;
+        long rn = (long)recvfrom(
+            e->fd, buf ? buf : (void *)"",
+            (size_t)(blen > 1073741824LL ? 1073741824LL : blen), 0,
+            (struct sockaddr *)&ss, &slen);
+        if (rn < 0) return 6;
+        n = rn;
+        last_ss = ss;
+        have_peer = 1;
+      }
+#endif
+      total += n;
+      if (n < blen) break;
+    } else if (mode == 1) {
+      int64_t n;
+      uint64_t sent = 0;
+      int64_t rc = sa_cx_net_udp_send_to_na(e, buf, blen, &na,
+                                            &sent, 1);
+      if (rc != 0) return 6;
+      n = (int64_t)sent;
+      total += n;
+    } else {
+      if (!sa_cx_fs_write_all(e->fd, buf, blen)) return 6;
+      total += blen > 0 ? blen : 0;
+    }
+  }
+  /* nu3: null out success 6 (outa unstored), null
+     outa with peer 6 after out stored */
+  if (!out) return 6;
+  sa_cx_slot64(out, (uint64_t)total);
+#if !defined(_WIN32)
+  if (mode == 2 && have_peer) {
+    if (!outa) return 6;
+    sa_cx_slot64(outa, sa_cx_net_addr_of_sockaddr(&last_ss));
+  }
+#endif
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_net_vectored(int64_t h, void *iovs,
+                                            int64_t count,
+                                            void *out, int is_read) {
+  sa_cx_net_fd_ent *e;
+  int64_t cnt = sa_cx_i63(count);
+  int64_t total = 0;
+  int64_t i;
+  if (cnt == 0) {
+    /* nt1 (93437): count0 pre-store is loud on null out
+       (interp mem_store outside the try) */
+    sa_cx_guard_store_out(out);
+    sa_cx_slot64(out, 0);
+    return 1;
+  }
+  e = sa_cx_net_fd_find(h, 2);
+  if (!e) return 2;
+  if (cnt < 0) {
+    if (!out) return 6;
+    sa_cx_slot64(out, 0);
+    return 0;
+  }
+  if (cnt < 0) {
+    /* nu3: negcount loop-none total0, null out 6
+       (interp mem_store inside the try), outa
+       untouched; send_to resolves first above */
+    if (!out) return 6;
+    sa_cx_slot64(out, 0);
+    return 0;
+  }
+  if (!iovs) return 6;
+  if (cnt > 1073741824LL / 16) return 6;
+  /* sart: no sa_cx_stage staging (registered) */
+  for (i = 0; i < cnt; i++) {
+    const unsigned char *base =
+        (const unsigned char *)iovs + i * 16;
+    void *buf;
+    uint64_t blen;
+    memcpy(&buf, base, sizeof buf);
+    memcpy(&blen, base + 8, sizeof blen);
+    if (is_read) {
+      int64_t n;
+      int32_t rc;
+      if (sa_cx_i63((int64_t)blen) > 1073741824LL) return 6;
+      rc = sa_cx_fs_read_into(e->fd, buf, (int64_t)blen, &n);
+      if (rc != 0) return 6;
+      /* nt1 (93437): iov null buf with blen > 0 is 6
+         after consuming (interp mem_copy_in raise) */
+      if (!buf && sa_cx_i63((int64_t)blen) > 0) return 6;
+      total += n;
+      if (n < sa_cx_i63((int64_t)blen)) break;
+    } else {
+      if (!sa_cx_fs_write_all(e->fd, buf, (int64_t)blen))
+        return 6;
+      total += sa_cx_i63((int64_t)blen) > 0
+                   ? sa_cx_i63((int64_t)blen) : 0;
+    }
+  }
+  if (!out) return 6;
+  sa_cx_slot64(out, (uint64_t)total);
   return 0;
 }
 "#)
