@@ -92,7 +92,13 @@ drag.onmousedown = e => {
   const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
   addEventListener('mousemove', move); addEventListener('mouseup', up);
 };
-const start = location.hash.replace('#/','');
-const startEl = document.querySelector('.item[data-path="' + (done.has(start) ? start : cur) + '"]');
-if (startEl) select(startEl.dataset.path, startEl);
+function fromHash(){
+  const start = decodeURIComponent(location.hash.replace(/^#\/?/,''));
+  const el = document.querySelector('.item[data-path="' + (done.has(start) ? start : cur) + '"]');
+  if (el && el.dataset.path !== cur) select(el.dataset.path, el);
+  else if (el && !frame.src) select(el.dataset.path, el);
+}
+addEventListener('hashchange', fromHash);
+fromHash();
+if (!frame.src) { const el = document.querySelector('.item[data-path="' + cur + '"]'); if (el) select(cur, el); }
 </script>
