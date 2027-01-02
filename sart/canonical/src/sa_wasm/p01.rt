@@ -689,10 +689,7 @@ use std::collections::HashMap;
         let want = if is_float { TY_F64 } else { TY_I64 };
         match op {
             OpKind::Op_neg | OpKind::Op_not => {
-                // width-mask (354 residual, BEAR approved):
-                // interp trunc / ASM trunc_op mask the
-                // result to target_ty width (`neg y as u8`
-                // -> 251); no target keeps 64-bit (354).
+                // width-mask (354): mask neg/not to target width.
                 if op == OpKind::Op_neg {
                     out.push(0x42); sleb(out, 0);
                     emit_value(ctx, f, out, a, TY_I64);
@@ -702,19 +699,12 @@ use std::collections::HashMap;
                     out.push(0x42); sleb(out, -1);
                     out.push(0x85);
                 }
-                let bits = match target_ty {
-                    Some(t) => prim_type_bits(t), None => 64 };
-                if bits > 0 && bits < 64 {
-                    out.push(0x42);
-                    sleb(out, (1i64 << bits) - 1);
-                    out.push(0x83); // i64.and mask
-                }
+                let bits = match target_ty { Some(t) => prim_type_bits(t), None => 64 };
+                if bits > 0 && bits < 64 { out.push(0x42);
+                    sleb(out, (1i64 << bits) - 1); out.push(0x83); }
                 f.reg_bits.insert(String::from(dst), bits);
-                f.reg_unsigned.insert(String::from(dst),
-                    match target_ty {
-                        Some(t) => prim_unsigned(t),
-                        None => src_unsigned(f, a),
-                    });
+                f.reg_unsigned.insert(String::from(dst), match target_ty {
+                    Some(t) => prim_unsigned(t), None => src_unsigned(f, a) });
                 set_dst(f, out, dst, TY_I64);
             }
             OpKind::Op_fneg => {
@@ -723,18 +713,12 @@ use std::collections::HashMap;
             }
             OpKind::Op_trunc | OpKind::Op_zext | OpKind::Op_sext => {
                 emit_value(ctx, f, out, a, TY_I64);
-                let bits = match target_ty {
-                    Some(t) => prim_type_bits(t), None => 64 };
+                let bits = match target_ty { Some(t) => prim_type_bits(t), None => 64 };
                 let sbits = src_bits(f, a);
-                let signed = match target_ty {
-                    Some(PrimType::I8) | Some(PrimType::I16)
-                    | Some(PrimType::I32) => true,
-                    _ => false,
-                };
+                let signed = match target_ty { Some(PrimType::I8)
+                    | Some(PrimType::I16) | Some(PrimType::I32) => true, _ => false };
                 if op == OpKind::Op_zext {
-                    // emit-width: zero-extend from SOURCE width
-                    // (338 i32, 383 i8 load, 384 i16 load); unknown
-                    // source keeps target-mask behaviour.
+                    // emit-width: zext from SOURCE width (338/383/384).
                     let mb = if sbits > 0 && sbits < 64 { sbits }
                         else if bits > 0 && bits < 64 { bits } else { 0 };
                     if mb > 0 {
@@ -790,8 +774,14 @@ use std::collections::HashMap;
                 set_dst(f, out, dst, TY_F64);
             }
             OpKind::Op_fptosi => {
+                // binary-width-mask: fptosi trunc (BEAR).
                 emit_value(ctx, f, out, a, TY_F64);
                 out.push(0xfc); uleb(out, 6);
+                let tb = match target_ty { Some(t) => prim_type_bits(t), None => 64 };
+                if tb > 0 && tb < 64 { out.push(0x42); sleb(out, (1i64 << tb) - 1); out.push(0x83); }
+                f.reg_bits.insert(String::from(dst), tb);
+                f.reg_unsigned.insert(String::from(dst), match target_ty {
+                    Some(t) => prim_unsigned(t), None => false });
                 set_dst(f, out, dst, TY_I64);
             }
             OpKind::Op_fptrunc => {
@@ -939,11 +929,17 @@ use std::collections::HashMap;
                 };
                 if opcode != 0 {
                     out.push(opcode);
-                    f.reg_unsigned.insert(String::from(dst),
-                        if is_float { false }
-                        else { lhs_unsigned });
-                    f.reg_bits.insert(String::from(dst),
-                        if is_float { 64 } else { 64 });
+                    // binary-width-mask: interp trunc masks arith/bit/shl/
+                    // ashr/signed-shr to target; lshr/unsigned-shr no trunc.
+                    let tb = match target_ty { Some(t) => prim_type_bits(t), None => 64 };
+                    let trunc_op = !is_float && match op { OpKind::Op_lshr => false,
+                        OpKind::Op_shr => !lhs_unsigned, _ => true };
+                    if trunc_op && tb > 0 && tb < 64 { out.push(0x42);
+                        sleb(out, (1i64 << tb) - 1); out.push(0x83); }
+                    f.reg_unsigned.insert(String::from(dst), if is_float { false }
+                        else { match target_ty { Some(t) => prim_unsigned(t),
+                            None => lhs_unsigned } });
+                    f.reg_bits.insert(String::from(dst), if trunc_op { tb } else { 64 });
                     set_dst(f, out, dst, want);
                 } else {
                     // comparisons: i64/f64 cmp -> i32 -> i64
