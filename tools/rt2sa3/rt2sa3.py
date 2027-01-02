@@ -283,6 +283,34 @@ and chains on ranges/strings/temporaries: loud
 IteratorUnsupported. Nested containers (Vec<Vec<i64>>,
 Vec<struct>, Option<Vec<i64>>, Vec<Option<i64>>) are NOT
 eaten this batch: loud rejects, registered in REJECTS.md.
+batch11 fam-foriter (2027-01-03, demos 47/81): for-header
+iterator adaptors enumerate / zip / rev over a sequence
+.iter()/.into_iter() (array literal/var/const, Vec var/
+vec![..]/Vec ctor/Vec-or-array-return call, slice var/
+&seq/&[..]/&v[lo..hi]/v.as_slice(), &Vec param) or a
+range: `for (i, x) in [10,20].iter().enumerate()`,
+`for (p, o) in rest.iter().zip(now.iter())`,
+`for k in (0..3).rev()`, plus rev().enumerate(),
+rev-operand zip, range/bare-seq zip operands (into_iter
+values), into_iter enumerate/zip/rev values, empty and
+unequal-length zip (truncates to the shorter side, Rust
+semantics), break/continue (increment first). SNAPSHOT
+semantics as above: the sequence is copied once before
+the loop, body mutation of the source is not seen, the
+source stays usable (into_iter does not consume it here);
+range bounds bind once and rev/inclusive use a done flag
+(no overflow past MAX/MIN). An .iter() element is a
+shared reference to the per-iteration snapshot copy: *x
+reads it (let y = *x, f(x) borrow forwarding work), bare
+x escape, *x writes and rebinding a mut element ref are
+loud (BorrowEscapeUnsupported / BorrowMutateUnsupported /
+ForRefRebindUnsupported). Residual loud: map/filter/
+cloned/copied/skip/take/iter_mut/sum/... in a for chain,
+rev after enumerate/zip, adaptors on HashMap/HashSet/
+VecDeque/Vec<String>/nested/String/bytes/env::args/
+chunks_exact_mut-style sources, nested tuple yields into
+a 2-pattern, wrong pattern arity (ForIteratorUnsupported /
+ForPatternUnsupported).
 
 batch7 fam-demos (2027-01-03, RattleDemos first walls after
 batch6: demos OK 11, Dyn 7 / Method 6 / EnumUnknown(std::) 6 /
@@ -388,7 +416,7 @@ call site rejects DynVecPushAfterCallUnsupported (the
 dispatch table is fixed at parse time). Bare dyn, dyn +
 bound, dyn/impl/Box return escape (demos 62/101), trait
 method dyn params, generic dyn params and Vec<dyn Fn>
-param/return/copy/iteration (demo 64 for-iter) stay loud;
+param/return/copy stay loud (for-iteration eaten batch11);
 see REJECTS.md batch8 section.
 batch8 fam-std (2027-01-03): demos std pure-compute surface.
 std::mem::replace/swap/take on a scalar &mut place (var / struct
@@ -513,6 +541,61 @@ drop() and drop order are NOT modelled (impl Drop is
 TraitUnknown, derive(Drop) on fn/enum/field is
 AttributeUnsupported, other derive traits stay loud).
 cfg_attr stays AttributeUnsupported.
+
+batch11 fam-chunks (2027-01-03): chunk/window + dynvec for.
+for c in v.chunks(n) / chunks_exact / rchunks /
+rchunks_exact / windows(n) over a Vec<scalar> / &[i64] slice /
+array var (incl. a nested chunk binding): source snapshot at
+the head (body mutation of the source is not seen and the
+source stays usable, same stated snapshot caliber as for x in
+v), n evaluated once, n <= 0 traps div-by-zero before the loop
+(Rust panics on 0; negative is not a usize). Exact Rust order:
+chunks tail partial kept, chunks_exact remainder dropped,
+rchunks yields from the end with the partial chunk last,
+rchunks_exact drops the head remainder, windows(n) is empty
+when n > len. The binding is a read-only slice shape: c[i]
+(OOB traps), c.len()/is_empty()/contains/get/first/last,
+c.iter() chains and nested for; whole-value escape (let/assign/
+arg/return/clone/as_slice) is ChunkEscapeUnsupported,
+chunks_mut family ChunkMutUnsupported (no write-back faked),
+expression-position iterator ChunkIteratorUnsupported, chain
+after the head ForIteratorUnsupported, non-slice source
+ChunkSourceUnsupported, for mut c ChunkForMutUnsupported,
+index write/push/pop SliceMutateUnsupported. for f in v.iter() / v.into_iter() / &v / v over
+Vec<Box<dyn Fn(..) -> scalar>> / Vec<dyn Fn(..)>: snapshot of
+tag+capture slots, per-iteration binding callable only as
+f(args) through the same tag dispatch as v[i](args) (push of a
+new closure after an f call site stays DynVecPushAfterCall-
+Unsupported); any other use of f (copy/assign/arg/push/return/
+method) is DynVecForValueUnsupported, for mut f is
+DynVecForMutUnsupported. Empty source runs zero iterations in
+both forms; break/continue advance correctly.
+
+batch11 fam-getmut (2027-01-03): Vec::get_mut write-back
+(demos 50/103). `if let Some(x) = v.get_mut(i) { *x = .. }`
+and `if let Some(s) = v.get_mut(lo..hi) { s[j] = .. }`
+(match / while-let scrutinee forms share the path; ranges
+lo..hi / lo..=hi / lo.. / ..hi / .. all eat, bounds once).
+The binding is a true &mut alias into the flat Vec slots:
+*x / s[j] reads, writes and compound writes select/store
+the source slot directly, s.len()/is_empty() read hi-lo.
+Out-of-bounds index and bad range (negative, lo > hi,
+hi > len) are None, never a trap; an empty range at
+lo == hi <= len is Some(empty) and s[0] on it traps like
+any OOB slice index. The binding registers as a live &mut
+borrow of the arm scope: direct source read/write/push,
+re-borrow and a second get_mut inside the arm are
+BorrowAliasUnsupported, a pre-existing live borrow blocks
+the get_mut itself, and the borrow ends at the arm (the
+None / else path and code after the if-let use the source
+freely). Receiver may be a let mut Vec, a &mut Vec param
+(store-through slots) or a let r = &mut v binding. The
+Option<&mut ..> value never escapes: let o = v.get_mut(..),
+let-else binding, return/arg/method chain, &mut *x
+reborrow, binding rebind, slice get_mut (s.get_mut(..) /
+&[i64].get_mut(..)), Vec<String>/array/HashMap/nested
+receivers and s.sort()/contains()/iter() are loud named
+rejects (REJECTS.md batch11).
 
 Everything else is a LOUD named reject (Rt2Sa3Error, with line),
 never silently dropped or approximated. See REJECTS.md registry:
@@ -2931,6 +3014,12 @@ class Parser:
         self.spec_done = {}    # spec key -> (mangled, [extra])
         self.dynvecs = {}      # base -> dict(arity, ret,
                                # closures, mut, called)
+        # batch11 fam-chunks: chunk/window for bindings are
+        # slice bases marked here (whole-value escape loud);
+        # dyn_for bind base -> source dynvec base, callable
+        # only as f(args) through tag dispatch.
+        self.chunk_bases = set()
+        self.dyn_for = {}
         self.dyn_dummy = {}    # trait -> dummy struct name
         self.match_scrut = None  # (kind, enum, base) while parsing arms
         self.struct_bases = {}  # emitted struct base -> struct name
@@ -3015,6 +3104,12 @@ class Parser:
         self.env_used = False  # std::env::args -> sys_argc/argv
         self.deref_copies = set()  # emitted names: *x copy
         self.option_ref_bases = set()  # Option<&elem> bases
+        # batch11 fam-getmut: marker -> get_mut binding info
+        # {kind elem|range, base, idx|lo/hi temps, root, name};
+        # the binding is a true &mut alias into the Vec slots,
+        # registered as a live &mut borrow of the arm scope
+        self.getmut = {}
+        self.getmut_count = 0
         self.float_texts = {}  # emitted name -> f64|f32|flex
         self.float_lits = {}   # literal temp -> numeric text
         self.fn_float_ret = {}  # free fn name -> width
@@ -6716,9 +6811,9 @@ class Parser:
             if dv["called"]:
                 raise Rt2Sa3Error(
                     "DynVecPushAfterCallUnsupported", line,
-                    "pushing a new closure after a v[i](..) "
-                    "call site: dispatch table is fixed at "
-                    "the call site in this prototype")
+                    "pushing a new closure after a v[i](..) / "
+                    "for f call site: dispatch table is fixed "
+                    "at the call site in this prototype")
             dv["closures"].append(info)
         return self.hoist_args(pre, caps)
 
@@ -6786,6 +6881,14 @@ class Parser:
                     f"{self._dynvec_slot(base, i, j + 1)}"
                     " + 0")
             pre.append("}")
+        return self.dyn_dispatch(pre, base, tag, capt, line)
+
+    def dyn_dispatch(self, pre, base, tag, capt, line):
+        """(args) + tag dispatch over base's pushed closures;
+        tag/capt are slot texts already bound (v[i] select or
+        batch11 for-binding). Cursor at '('."""
+        dv = self.dynvecs[base]
+        dv["called"] = True
         self.expect("(")
         args = []
         if self.peek()[0] != ")":
@@ -10626,6 +10729,13 @@ class Parser:
                 return self.vec_macro_slots(pre, line)
             if u[0] == "ID" and \
                     self._slice_src(u[1]) is not None:
+                if what != "for" and \
+                        self.lookup_local(u[1]) in self.chunk_bases:
+                    raise Rt2Sa3Error(
+                        "ChunkEscapeUnsupported", u[2],
+                        f"&{u[1]}: chunk/window binding does "
+                        "not escape as a slice value; use "
+                        "index/len/is_empty/iter in the body")
                 self.next()
                 if self.peek()[0] == "[":
                     return self._subslice_slots(pre, u, line)
@@ -10636,6 +10746,13 @@ class Parser:
                 "slice var, &[..] or &vec![..]")
         if t[0] == "ID":
             if self.lookup_slice_var(t[1]) is not None:
+                if what != "for" and \
+                        self.lookup_local(t[1]) in self.chunk_bases:
+                    raise Rt2Sa3Error(
+                        "ChunkEscapeUnsupported", t[2],
+                        f"{t[1]}: chunk/window binding does "
+                        "not escape as a slice value; use "
+                        "index/len/is_empty/iter in the body")
                 self.next()
                 return self._slice_whole_slots(t[1], t[2])
             src = self._slice_src(t[1])
@@ -11399,6 +11516,12 @@ class Parser:
                 io_error_param=io_error_param)
         t = self.peek()
         if t[0] == "ID":
+            if self.lookup_local(t[1]) in self.dyn_for:
+                raise Rt2Sa3Error(
+                    "DynVecForValueUnsupported", t[2],
+                    f"{t[1]}: Vec<dyn Fn> for-binding is "
+                    "callable only as f(args); it does not "
+                    "escape as a closure value")
             info = self.resolve_closure(t[1])
             if info is not None:
                 self.next()
@@ -12571,6 +12694,21 @@ class Parser:
         is BorrowAliasUnsupported (access through the borrow
         binding itself is the allowed path)."""
         if self.lookup_vec_ref(name) is not None:
+            # access through a &Vec/&mut Vec binding is the
+            # allowed path, except under a live get_mut
+            # borrow of the same slots (batch11: r.push(..)
+            # inside `if let Some(x) = r.get_mut(..)`)
+            _base = self.lookup_vec_var(name)
+            for entry in self.live_borrows:
+                if self._borrow_live(entry) and \
+                        entry["marker"] in self.getmut and \
+                        self.getmut[entry["marker"]]["base"] \
+                        == _base:
+                    raise Rt2Sa3Error(
+                        "BorrowAliasUnsupported", line,
+                        f"{name}: Vec has a live get_mut "
+                        "&mut borrow in this scope; write "
+                        "through it or end its arm first")
             return
         root = self.root_of(name)
         for entry in self.live_borrows:
@@ -12581,6 +12719,307 @@ class Parser:
                     "BorrowAliasUnsupported", line,
                     f"{name}: Vec is borrowed in this scope; "
                     "use the reference or end its block first")
+
+    # ---------- batch11 fam-getmut: Vec::get_mut write-back
+    # `if let Some(x) = v.get_mut(i) { *x = .. }` and
+    # `if let Some(s) = v.get_mut(lo..hi) { s[j] = .. }`
+    # (demos 50/103; match / while-let scrutinee forms share
+    # the path). The binding is a true &mut alias into the
+    # flat Vec slots: *x / s[j] reads and writes select/store
+    # the source slot directly, so write-back really lands.
+    # Out-of-bounds index / bad range (negative, lo > hi,
+    # hi > len) is None, never a trap; an empty range at
+    # lo == hi <= len is Some(empty). The binding registers
+    # as a live &mut borrow of the arm scope, so direct
+    # source access / re-borrow / second get_mut inside the
+    # arm is BorrowAliasUnsupported, and the borrow ends at
+    # the arm (source usable after the if-let). The
+    # Option<&mut ..> value itself never escapes: let o =
+    # v.get_mut(..), return / arg / .is_some() / unwrap and
+    # let-else binding are GetMutValueUnsupported /
+    # GetMutEscapeUnsupported loud (registered REJECTS.md).
+    def lookup_getmut(self, name):
+        marker = self.lookup_local(name)
+        if marker is not None and marker in self.getmut:
+            return marker, self.getmut[marker]
+        return None, None
+
+    def _getmut_capture_check(self, name, line):
+        if self.closure_stack and \
+                self.scope_index(name) < \
+                self.closure_stack[-1]["scope_depth"]:
+            raise Rt2Sa3Error(
+                "ClosureCaptureUnsupported", line,
+                f"{name}: get_mut reference capture not "
+                "modelled")
+
+    def _getmut_info_capture_check(self, info, line):
+        if not self.closure_stack:
+            return
+        scope = info.get("scope")
+        idx = next((i for i, sc in enumerate(self.scopes)
+                    if sc is scope), -1)
+        if idx < self.closure_stack[-1]["scope_depth"]:
+            raise Rt2Sa3Error(
+                "ClosureCaptureUnsupported", line,
+                "get_mut reference capture not modelled")
+
+    def _getmut_scrutinee_ahead(self):
+        t = self.peek()
+        if t[0] != "ID" or self.peek(1)[0] != "." or \
+                self.peek(2)[0] != "ID" or \
+                self.peek(2)[1] != "get_mut" or \
+                self.peek(3)[0] != "(":
+            return False
+        name = t[1]
+        if self.lookup_getmut(name)[0] is not None:
+            return True
+        if self.lookup_vec_var(name) and \
+                not self.lookup_cont_var(name)[0]:
+            return True
+        if self.lookup_vecstr_var(name) or \
+                self.lookup_nested_var(name)[0] or \
+                self.lookup_cont_var(name)[0] or \
+                self.lookup_agg(name)[1] == "array":
+            return True
+        return False
+
+    def _parse_getmut_scrutinee(self, pre, line):
+        """Cursor at NAME.get_mut(args) { arms }: parse the
+        scrutinee, append bounds/tag lines to pre, return
+        (info, scrut_base). Caller (parse_match) owns arms."""
+        name_tok = self.next()
+        name = name_tok[1]
+        _gm, gm_info = self.lookup_getmut(name)
+        if gm_info is not None:
+            raise Rt2Sa3Error(
+                "SliceGetMutUnsupported"
+                if gm_info["kind"] == "range"
+                else "GetMutMethodUnsupported", name_tok[2],
+                f"{name}.get_mut(..) on a get_mut "
+                f"{'&mut [elem] slice' if gm_info['kind'] == 'range' else '&mut elem'} "
+                "binding not modelled")
+        if self.lookup_vecstr_var(name):
+            raise Rt2Sa3Error(
+                "GetMutReceiverUnsupported", name_tok[2],
+                "Vec<String>.get_mut: Option<&mut String> "
+                "not modelled")
+        if self.lookup_nested_var(name)[0]:
+            raise Rt2Sa3Error(
+                "GetMutReceiverUnsupported", name_tok[2],
+                "nested container get_mut not modelled")
+        _cb, _ck = self.lookup_cont_var(name)
+        if _cb is not None:
+            raise Rt2Sa3Error(
+                "GetMutReceiverUnsupported", name_tok[2],
+                f"{CONT_PREFIX[_ck]}.get_mut not modelled")
+        if self.lookup_agg(name)[1] == "array":
+            raise Rt2Sa3Error(
+                "GetMutReceiverUnsupported", name_tok[2],
+                "array get_mut not modelled (Vec only)")
+        base = self.lookup_vec_var(name)
+        if base in self.slices:
+            raise Rt2Sa3Error(
+                "SliceGetMutUnsupported", name_tok[2],
+                f"{name}.get_mut(..) on a &[i64] slice "
+                "(read-only snapshot); get_mut needs the "
+                "owning let mut Vec")
+        if base in self.nested_snap:
+            raise Rt2Sa3Error(
+                "NestedSnapshotMutateUnsupported",
+                name_tok[2],
+                "get_mut on a v[i] snapshot copy would not "
+                "write back")
+        if "Option" not in self.builtins:
+            raise Rt2Sa3Error(
+                "VecMethodUnsupported", name_tok[2],
+                "get_mut: Option builtin shadowed")
+        if self.closure_stack and \
+                self.scope_index(name) < \
+                self.closure_stack[-1]["scope_depth"]:
+            raise Rt2Sa3Error(
+                "ClosureCaptureUnsupported", name_tok[2],
+                f"{name}: Vec capture not modelled for "
+                "get_mut write-back")
+        self.next(); self.next()  # . get_mut
+        self.expect("(")
+        # argument first (two-phase: it may read the receiver,
+        # e.g. v.get_mut(v.len() - 1)); the &mut borrow itself
+        # is conflict-checked after, before the arm registers
+        if self.peek()[0] in ("..", "..="):
+            lo_e, lo_pre = "0", []
+        elif self.peek()[0] == ")":
+            raise Rt2Sa3Error(
+                "GetMutArgUnsupported", name_tok[2],
+                "get_mut needs an index or a range")
+        else:
+            lo_pre = []
+            lo_e = self.expr(lo_pre, stop_range=True)
+            self.check_scalar_text(lo_e, name_tok[2])
+        kind, inclusive, hi_e, hi_pre = "elem", False, None, []
+        if self.peek()[0] in ("..", "..="):
+            kind = "range"
+            inclusive = self.next()[0] == "..="
+            if self.peek()[0] == ")":
+                if inclusive:
+                    raise Rt2Sa3Error(
+                        "GetMutArgUnsupported", name_tok[2],
+                        "get_mut(lo..=) needs an inclusive "
+                        "end")
+            else:
+                hi_pre = []
+                hi_e = self.expr(hi_pre)
+                self.check_scalar_text(hi_e, name_tok[2])
+        if self.peek()[0] != ")":
+            raise Rt2Sa3Error(
+                "GetMutArgUnsupported", self.peek()[2],
+                "get_mut takes one index or one range "
+                "(a range variable is not modelled)")
+        self.expect(")")
+        if self.peek()[0] != "{":
+            raise Rt2Sa3Error(
+                "GetMutValueUnsupported", name_tok[2],
+                "Option<&mut ..> only as a match / if-let / "
+                "while-let scrutinee with a Some(..) binding; "
+                "the value does not escape (no let / return "
+                "/ arg / method chain)")
+        self.check_vec_mut(base, name_tok[2], "get_mut")
+        root = self.root_of(name)
+        for entry in self.live_borrows:
+            if self._borrow_live(entry) and \
+                    entry["marker"] in self.getmut and \
+                    self.getmut[entry["marker"]]["base"] == base:
+                raise Rt2Sa3Error(
+                    "BorrowAliasUnsupported", name_tok[2],
+                    f"get_mut: {name} already has a live "
+                    "get_mut &mut borrow in this scope; end "
+                    "that arm/block first")
+        self.borrow_conflict(root, True, name_tok[2],
+                             what="get_mut")
+        some_tag = self.variant_info("Option", "Some")[0]
+        pre += lo_pre
+        lov = self.fresh()
+        pre.append(f"let {lov} = ({lo_e}) + 0")
+        tag = self.fresh()
+        pre.append(f"let mut {tag} = 0")
+        if kind == "elem":
+            pre.append(f"if ({lov} >= 0) & "
+                       f"({lov} < {base}_0) {{")
+            pre.append(f" {tag} = {some_tag}")
+            pre.append("}")
+            info = {"kind": "elem", "base": base, "idx": lov,
+                    "root": root, "name": name}
+        else:
+            pre += hi_pre
+            hiv = self.fresh()
+            if hi_e is None:
+                pre.append(f"let {hiv} = {base}_0 + 0")
+                cond = f"({lov} >= 0) & ({lov} <= {hiv})"
+            elif inclusive:
+                raw = self.fresh()
+                pre.append(f"let {raw} = ({hi_e}) + 0")
+                pre.append(f"let {hiv} = {raw} + 1")
+                cond = (f"({lov} >= 0) & ({raw} >= 0) & "
+                        f"({lov} <= {hiv}) & "
+                        f"({hiv} <= {base}_0)")
+            else:
+                pre.append(f"let {hiv} = ({hi_e}) + 0")
+                cond = (f"({lov} >= 0) & ({lov} <= {hiv}) & "
+                        f"({hiv} <= {base}_0)")
+            pre.append(f"if {cond} {{")
+            pre.append(f" {tag} = {some_tag}")
+            pre.append("}")
+            info = {"kind": "range", "base": base, "lo": lov,
+                    "hi": hiv, "root": root, "name": name}
+        scrut_base = self.fresh().replace("__rt_t", "__rt_u")
+        self.payloads[scrut_base] = ("Option", 2)
+        self.agg_mut[scrut_base] = True
+        pre.append(f"let mut {scrut_base}_0 = {tag} + 0")
+        pre.append(f"let mut {scrut_base}_1 = 0")
+        return info, scrut_base
+
+    def _getmut_elem_read(self, pre, info):
+        """*x: select the source slot (idx was bounds-checked
+        at the scrutinee and the source cannot move under
+        the live &mut borrow, so the select always hits)."""
+        base, idx = info["base"], info["idx"]
+        res = self.fresh()
+        pre.append(f"let mut {res} = 0")
+        for i in range(VEC_CAP):
+            pre.append(f"if {idx} == {i} {{")
+            pre.append(f" {res} = {base}_{i + 1} + 0")
+            pre.append("}")
+        return f"({res} + 0)"
+
+    def _getmut_elem_write(self, pre, info, e, op):
+        """*x op= e lines (pre already holds RHS evaluation;
+        compound reads the current slot after the RHS, like
+        the Vec index-write lowering)."""
+        base, idx = info["base"], info["idx"]
+        val = e
+        if op != "=":
+            cur = self._getmut_elem_read(pre, info)
+            val = f"({cur}) {COMPOUND_EXPAND.get(op, op[:-1])} ({e})"
+        valv = self.fresh()
+        pre.append(f"let {valv} = {val}")
+        for i in range(VEC_CAP):
+            pre.append(f"if {idx} == {i} {{")
+            pre.append(f" {base}_{i + 1} = {valv} + 0")
+            pre.append("}")
+        return pre
+
+    def _getmut_range_read(self, pre, info, idx_text, line):
+        """s[j]: bounds are the slice length (hi - lo);
+        OOB traps div-by-zero before any value, like Vec
+        index read. Absolute slot is lo + j."""
+        base, lo, hi = info["base"], info["lo"], info["hi"]
+        idx = idx_text
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|\d+", idx):
+            idx = self.fresh()
+            pre.append(f"let {idx} = {idx_text}")
+        res, ok = self.fresh(), self.fresh_flag()
+        pre.append(f"let mut {res} = 0")
+        pre.append(f"let mut {ok} = 0")
+        for i in range(VEC_CAP):
+            pre.append(f"if {lo} + {idx} == {i} {{")
+            pre.append(f" if ({idx} >= 0) & "
+                       f"({lo} + {idx} < {hi}) {{")
+            pre.append(f"  {res} = {base}_{i + 1} + 0")
+            pre.append(f"  {ok} = 1")
+            pre.append(" }")
+            pre.append("}")
+        self.trap_if(pre, f"{ok} == 0")
+        return f"({res} + 0)"
+
+    def _getmut_range_write(self, pre, info, idx_text, e, op,
+                            line):
+        """s[j] op= e: store the source slot lo + j; OOB
+        traps before mutating (ok flag, like Vec index
+        write). pre holds idx/RHS evaluation lines."""
+        base, lo, hi = info["base"], info["lo"], info["hi"]
+        idx = idx_text
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", idx):
+            nv = self.fresh()
+            pre.append(f"let {nv} = {idx}")
+            idx = nv
+        val = e
+        if op != "=":
+            cur = self._getmut_range_read(pre, info, idx, line)
+            val = f"({cur}) {COMPOUND_EXPAND.get(op, op[:-1])} ({e})"
+        valv = self.fresh()
+        pre.append(f"let {valv} = {val}")
+        ok = self.fresh_flag()
+        pre.append(f"let mut {ok} = 0")
+        for i in range(VEC_CAP):
+            pre.append(f"if {lo} + {idx} == {i} {{")
+            pre.append(f" if ({idx} >= 0) & "
+                       f"({lo} + {idx} < {hi}) {{")
+            pre.append(f"  {base}_{i + 1} = {valv} + 0")
+            pre.append(f"  {ok} = 1")
+            pre.append(" }")
+            pre.append("}")
+        self.trap_if(pre, f"{ok} == 0")
+        return pre
 
     def _place_from_info(self, marker, info, syntax_mut):
         form = "struct" if info["kind"] in (
@@ -12660,6 +13099,12 @@ class Parser:
             if star is not None and self.peek()[0] == ")" and \
                     nt[0] == "(":
                 self.next()
+            if self.lookup_getmut(name_tok[1])[1] is not None:
+                raise Rt2Sa3Error(
+                    "GetMutEscapeUnsupported", name_tok[2],
+                    f"&mut *{name_tok[1]} reborrow of a "
+                    "get_mut reference not modelled; write "
+                    "through it directly")
             vinfo = self.lookup_vec_ref(name_tok[1])
             if vinfo is not None:
                 if mut and not vinfo["mut_borrow"]:
@@ -12808,6 +13253,11 @@ class Parser:
                     "through": "__rt_self_borrow",
                     "syntax_mut": mut, "forward": False,
                     "temp": False}
+        if self.lookup_getmut(name)[1] is not None:
+            raise Rt2Sa3Error(
+                "GetMutEscapeUnsupported", name_tok[2],
+                f"&{name}: borrow of a get_mut &mut binding "
+                "not modelled; write through it directly")
         marker, info = self.lookup_ref(name)
         if marker is not None and self.peek()[0] == ".":
             self.ref_usable(name, marker, info, name_tok[2])
@@ -13532,6 +13982,13 @@ class Parser:
     def borrow_assign_lines(self, pad, name, line, marker,
                             info):
         """r = &place / s; retarget a mut reference binding."""
+        if info.get("for_iter"):
+            raise Rt2Sa3Error(
+                "ForRefRebindUnsupported", line,
+                f"{name}: rebinding a for-iterator element "
+                "reference not modelled (it must reset to "
+                "the next element each iteration); copy "
+                f"*{name} into a let binding first")
         if not info["bind_mut"]:
             raise Rt2Sa3Error(
                 "ImmutableAssign", line,
@@ -14336,6 +14793,16 @@ class Parser:
                     "DerefUnsupported", t[2],
                     "deref only of a reference binding")
             _em = self.lookup_local(nt[1])
+            if _em is not None and _em in self.getmut:
+                _info = self.getmut[_em]
+                if _info["kind"] != "elem":
+                    raise Rt2Sa3Error(
+                        "GetMutValueUnsupported", t[2],
+                        f"*{nt[1]}: &mut [elem] slice value "
+                        "does not escape; use "
+                        f"{nt[1]}[i] / {nt[1]}.len()")
+                self._getmut_capture_check(nt[1], nt[2])
+                return self._getmut_elem_read(pre, _info)
             if _em is not None and _em in self.deref_copies:
                 return f"({_em} + 0)"
             marker, info = self.lookup_ref(nt[1])
@@ -14437,6 +14904,21 @@ class Parser:
                     "returning Option/Result")
             if self.peek()[0] == "[":
                 core0 = text.strip().strip("()")
+                if core0 in self.getmut:
+                    _info = self.getmut[core0]
+                    br = self.next()
+                    idx_pre = []
+                    idx = self.expr(idx_pre)
+                    self.reject_agg_scalar(idx, br[2], "index")
+                    self.check_scalar_text(idx, br[2])
+                    self.expect("]")
+                    pre += idx_pre
+                    self._getmut_info_capture_check(
+                        _info, br[2])
+                    text = self._getmut_range_read(
+                        pre, _info, idx, br[2])
+                    seen_field = True
+                    continue
                 if core0 in self.dynvecs:
                     text = self.dynvec_call(
                         pre, core0, self.peek()[2])
@@ -14841,6 +15323,25 @@ class Parser:
         tag methods. &mut self receiver travels as a ptr with
         writeback after the call (see receiver_borrow_slots);
         &self / value self receivers copy field slots."""
+        if recv_core in self.getmut:
+            _info = self.getmut[recv_core]
+            if _info["kind"] == "range" and \
+                    f[1] in ("len", "is_empty"):
+                self._getmut_info_capture_check(_info, f[2])
+                self.expect("("); self.expect(")")
+                _n = f"({_info['hi']} - {_info['lo']})"
+                return f"({_n} + 0)" if f[1] == "len" \
+                    else f"({_n} == 0)"
+            if f[1] == "get_mut":
+                raise Rt2Sa3Error(
+                    "SliceGetMutUnsupported", f[2],
+                    "get_mut on a get_mut &mut [elem] slice "
+                    "not modelled")
+            raise Rt2Sa3Error(
+                "GetMutMethodUnsupported", f[2],
+                f"get_mut &mut "
+                f"{'[elem] slice' if _info['kind'] == 'range' else 'elem'}"
+                f".{f[1]} not modelled")
         if recv_core in self.simds or \
                 recv_core in self.simd_masks:
             return self._simd_method(pre, recv_core, f)
@@ -14866,8 +15367,8 @@ class Parser:
             raise Rt2Sa3Error(
                 "DynVecMethodUnsupported", f[2],
                 f"Vec<dyn Fn>.{f[1]} (push/clear/pop "
-                "statement, v[i](args), len/is_empty/"
-                "capacity only)")
+                "statement, v[i](args), for f in v.iter(), "
+                "len/is_empty/capacity only)")
         if recv_core in self.vecstrs:
             return self.vecstr_method(pre, recv_core, f)
         if recv_core in self.conts:
@@ -14876,6 +15377,17 @@ class Parser:
         if recv_core in self.vecs:
             return self.vec_method(pre, recv_core, f)
         if recv_core in self.arrays:
+            if f[1] in ("chunks", "chunks_exact", "rchunks",
+                        "rchunks_exact", "windows"):
+                raise Rt2Sa3Error(
+                    "ChunkIteratorUnsupported", f[2],
+                    f".{f[1]}(n) only as a for iterable")
+            if f[1] in ("chunks_mut", "chunks_exact_mut",
+                        "rchunks_mut", "rchunks_exact_mut"):
+                raise Rt2Sa3Error(
+                    "ChunkMutUnsupported", f[2],
+                    f".{f[1]}(n): mutable chunk write-back "
+                    "not modelled")
             if f[1] == "as_slice":
                 self.expect("("); self.expect(")")
                 n = self.arrays[recv_core]
@@ -15212,6 +15724,24 @@ class Parser:
             wb + arg_wb, float_width=info.get("float_ret"))
 
     def vec_method(self, pre, base, f):
+        if f[1] in ("chunks", "chunks_exact", "rchunks",
+                    "rchunks_exact", "windows"):
+            raise Rt2Sa3Error(
+                "ChunkIteratorUnsupported", f[2],
+                f".{f[1]}(n) only as a for iterable "
+                "(for c in v." + f[1] + "(n) { .. })")
+        if f[1] in ("chunks_mut", "chunks_exact_mut",
+                    "rchunks_mut", "rchunks_exact_mut"):
+            raise Rt2Sa3Error(
+                "ChunkMutUnsupported", f[2],
+                f".{f[1]}(n): mutable chunk write-back "
+                "not modelled")
+        if base in self.chunk_bases and f[1] in (
+                "clone", "to_vec", "as_slice"):
+            raise Rt2Sa3Error(
+                "ChunkEscapeUnsupported", f[2],
+                f".{f[1]}() on a chunk/window binding: "
+                "whole-value escape not modelled")
         """Scalar-valued Vec methods in expression position.
         push/clear are unit: statement position only (stmt
         intercepts), here they reject loudly instead of faking a
@@ -15375,6 +15905,18 @@ class Parser:
         if meth in ("push", "clear"):
             raise Rt2Sa3Error("VecMethodUnsupported", f[2],
                               f"{meth} is a statement, not a value")
+        if meth == "get_mut":
+            if base in self.slices:
+                raise Rt2Sa3Error(
+                    "SliceGetMutUnsupported", f[2],
+                    "get_mut on a &[i64] slice (read-only "
+                    "snapshot)")
+            raise Rt2Sa3Error(
+                "GetMutValueUnsupported", f[2],
+                "Option<&mut ..> only as a match / if-let / "
+                "while-let scrutinee with a Some(..) binding; "
+                "the value does not escape (no let / return "
+                "/ arg / method chain)")
         if base in self.slices:
             raise Rt2Sa3Error("SliceMethodUnsupported", f[2],
                               f"&[i64].{meth}")
@@ -15418,6 +15960,11 @@ class Parser:
                 pre.append(" }")
                 pre.append("}")
             return f"({res} + 0)"
+        if meth == "get_mut":
+            raise Rt2Sa3Error(
+                "GetMutReceiverUnsupported", f[2],
+                "Vec<String>.get_mut: Option<&mut String> "
+                "not modelled")
         if meth in ("get", "first", "last", "pop"):
             raise Rt2Sa3Error(
                 "VecMethodUnsupported", f[2],
@@ -16503,6 +17050,21 @@ class Parser:
                 self.i -= 1
                 return self._mem_call(pre)
             if self.peek()[0] == "(":
+                if self.lookup_local(name) is None:
+                    self.check_for_scope(name, t[2])
+                _df = self.lookup_local(name)
+                if _df is not None and _df in self.dyn_for:
+                    if self.closure_stack and \
+                            self.scope_index(name) < \
+                            self.closure_stack[-1]["scope_depth"]:
+                        raise Rt2Sa3Error(
+                            "ClosureCaptureUnsupported", t[2],
+                            f"{name}: Vec<dyn Fn> for-binding "
+                            "capture not modelled")
+                    return self.dyn_dispatch(
+                        pre, self.dyn_for[_df], f"{_df}_0",
+                        [f"{_df}_{j + 1}"
+                         for j in range(DYNVEC_CAPCAP)], t[2])
                 cinfo = self.resolve_closure(name)
                 if cinfo is not None:
                     hoisted, closures, wb = self.call_args(
@@ -16542,6 +17104,18 @@ class Parser:
             self.check_for_scope(name, t[2])
             local = self.lookup_local(name)
             if local is not None:
+                if local in self.getmut:
+                    _info = self.getmut[local]
+                    if _info["kind"] == "range" and \
+                            self.peek()[0] in ("[", "."):
+                        return local  # s[i] / s.len() in atom
+                    raise Rt2Sa3Error(
+                        "GetMutEscapeUnsupported", t[2],
+                        f"{name}: get_mut &mut reference does "
+                        "not escape; use "
+                        + (f"*{name} read/write"
+                           if _info["kind"] == "elem"
+                           else f"{name}[i] / {name}.len()"))
                 if local in self.refs:
                     info = self.refs[local]
                     self.ref_usable(name, local, info, t[2])
@@ -16643,6 +17217,12 @@ class Parser:
                             "capture not modelled")
                     return local  # marker; atom/expr/cond/arg
                     # checks name scalar misuse by kind
+                if local in self.dyn_for:
+                    raise Rt2Sa3Error(
+                        "DynVecForValueUnsupported", t[2],
+                        f"{name}: Vec<dyn Fn> for-binding is "
+                        "callable only as f(args); no copy/"
+                        "assign/arg/return/method escape")
                 if local in self.dynvecs:
                     if self.closure_stack and \
                             self.scope_index(name) < \
@@ -16656,7 +17236,8 @@ class Parser:
                     raise Rt2Sa3Error(
                         "DynVecValueUnsupported", t[2],
                         f"{name}: Vec<dyn Fn> only as "
-                        "v[i](args) / v.len() / push / clear "
+                        "v[i](args) / for f in v.iter() / "
+                        "v.len() / push / clear "
                         "(no copy/param/return escape)")
                 if local in self.vecstrs:
                     if self.closure_stack and \
@@ -18304,6 +18885,36 @@ class Parser:
             pre.append(f" {base}_0 = {base}_0 - 1")
             pre.append("}")
             return [pad + l for l in pre]
+        # batch11: get_mut range index write s[idx] op= e
+        if t[0] == "ID" and self.peek(1)[0] == "[" and \
+                self.lookup_getmut(t[1])[1] is not None and \
+                self.lookup_getmut(t[1])[1]["kind"] == "range":
+            depth, j = 0, self.i + 1
+            while j < len(self.toks):
+                if self.toks[j][0] == "[":
+                    depth += 1
+                elif self.toks[j][0] == "]":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            if self.toks[j + 1][0] in ("=",) + COMPOUND_ALL:
+                _marker, _info = self.lookup_getmut(t[1])
+                self._getmut_capture_check(t[1], t[2])
+                self.next(); self.next()  # name [
+                idx_pre = []
+                idx = self.expr(idx_pre)
+                self.check_scalar_text(idx, t[2])
+                self.expect("]")
+                op = self.next()[0]
+                pre = []
+                e = self.expr(pre)
+                self.check_scalar_text(e, t[2])
+                self.expect(";")
+                lines = [pad + l for l in idx_pre]
+                body = self._getmut_range_write(
+                    pre, _info, idx, e, op, t[2])
+                return lines + [pad + l for l in body]
         # batch5: Vec index write v[idx] op= e (bounded by len)
         if t[0] == "ID" and self.peek(1)[0] == "[" and \
                 self.lookup_vec_var(t[1]):
@@ -18588,6 +19199,23 @@ class Parser:
             if paren:
                 self.expect(")")
             op = self.next()[0]
+            _gm_marker, _gm_info = \
+                self.lookup_getmut(name_tok[1])
+            if _gm_info is not None:
+                if _gm_info["kind"] != "elem":
+                    raise Rt2Sa3Error(
+                        "GetMutValueUnsupported", t[2],
+                        f"*{name_tok[1]}: &mut [elem] slice "
+                        "value does not escape; write "
+                        f"{name_tok[1]}[i]")
+                self._getmut_capture_check(name_tok[1], t[2])
+                pre = []
+                e = self.expr(pre)
+                self.check_scalar(e, t[2], "deref assign")
+                self.expect(";")
+                body = self._getmut_elem_write(
+                    pre, _gm_info, e, op)
+                return [pad + l for l in body]
             marker, info = self.lookup_ref(name_tok[1])
             if info is None:
                 _cb, _ck = self.lookup_cont_var(name_tok[1])
@@ -18990,6 +19618,12 @@ class Parser:
                 raise Rt2Sa3Error("ImmutableAssign", t[2],
                                   f"{name} is const")
             found, vty = self.lookup_var(name)
+            if local is not None and local in self.getmut:
+                raise Rt2Sa3Error(
+                    "GetMutAssignUnsupported", t[2],
+                    f"{name} {op}: get_mut &mut binding "
+                    "rebind/compound not modelled; write "
+                    "through it (*x / s[i])")
             if local is not None and local in self.refs:
                 if op != "=":
                     raise Rt2Sa3Error(
@@ -19598,6 +20232,731 @@ class Parser:
         lines.append(f"{pad}}}")
         return lines
 
+    # ---------- batch11 fam-foriter: for-header iterator
+    # adaptors enumerate / zip / rev (demos 47/81). SNAPSHOT
+    # semantics, stated plainly (same caliber as for x in v /
+    # v.iter()): a sequence source (array literal/var/const,
+    # Vec var/vec![..]/Vec ctor/Vec-or-array-return call,
+    # slice var/&seq/&[..]/&v[lo..hi]/v.as_slice()) is copied
+    # into fresh slots once, in source order, before the loop;
+    # body mutation of the source cannot change the iteration
+    # and the source stays usable afterwards (into_iter does
+    # not consume it here). Range bounds bind once. zip stops
+    # at the shorter side (Rust truncation). enumerate index
+    # is the 0-based position in the (possibly reversed)
+    # iteration order. An .iter() element binding is a shared
+    # reference to the per-iteration snapshot copy: *x reads
+    # it, bare x escape and *x writes are loud, rebinding a
+    # mut element reference is loud (ForRefRebindUnsupported;
+    # the parse-time retarget model cannot reset it per
+    # iteration). into_iter / bare zip-operand elements are
+    # by-value copies. rev() only directly on a seq
+    # .iter()/.into_iter() or a range (rev().rev() toggles
+    # back); rev after enumerate/zip, map/filter/cloned/
+    # copied/skip/take/... chains, adaptors on HashMap/
+    # HashSet/VecDeque/Vec<String>/nested/String/bytes/
+    # env::args/chunks_exact_mut-style sources, and nested
+    # tuple yields (zip().enumerate() into a 2-pattern) are
+    # loud ForIteratorUnsupported / ForPatternUnsupported.
+    def _iter_trigger(self):
+        """Header (up to the body brace) contains a top-level
+        .enumerate( / .zip( / .rev( adaptor?"""
+        depth, j = 0, self.i
+        while j < len(self.toks):
+            tok = self.toks[j]
+            if depth == 0 and tok[0] in ("{", ";", "EOF"):
+                return False
+            if tok[0] == "." and j + 2 < len(self.toks) and \
+                    self.toks[j + 1][0] == "ID" and \
+                    self.toks[j + 1][1] in ("enumerate", "zip",
+                                            "rev") and \
+                    self.toks[j + 2][0] == "(":
+                return True
+            if tok[0] in ("(", "[", "{"):
+                depth += 1
+            elif tok[0] in (")", "]", "}"):
+                depth -= 1
+                if depth < 0:
+                    return False
+            j += 1
+        return False
+
+    def _range_ahead(self, end_kinds):
+        """Top-level .. / ..= before an end token (zip operand
+        or parenthesised range)? Bracketed ranges (subslice,
+        call argument) do not count."""
+        depth, j = 0, self.i
+        while j < len(self.toks):
+            tok = self.toks[j]
+            if depth == 0 and tok[0] in ("..", "..="):
+                return True
+            if depth == 0 and (tok[0] in end_kinds or
+                               tok[0] in (";", "EOF")):
+                return False
+            if tok[0] in ("(", "[", "{"):
+                depth += 1
+            elif tok[0] in (")", "]", "}"):
+                depth -= 1
+                if depth < 0:
+                    return False
+            j += 1
+        return False
+
+    def _seq_iter_spec(self, pre, layout, slots, bare_kind,
+                       line, pos):
+        snap = self.fresh().replace("__rt_t", "__rt_u")
+        if layout == "vec":
+            self.vecs[snap] = VEC_CAP
+            len_text = f"{snap}_0"
+            n = VEC_CAP
+        else:
+            self.arrays[snap] = len(slots)
+            len_text = str(len(slots))
+            n = len(slots)
+        self.agg_mut[snap] = False
+        spec = {"head": list(pre) +
+                [f"let {snap}_{i} = ({v}) + 0"
+                 for i, v in enumerate(slots)],
+                "cond": f"{pos} < {len_text}", "inc": [],
+                "cols": [], "is_iter": False, "rev_ok": True,
+                "seq": True, "bare_kind": bare_kind,
+                "reversed": False, "range": None}
+
+        def col_fn(sel_pre, spec=spec, snap=snap, layout=layout,
+                   n=n, len_text=len_text, pos=pos, line=line):
+            idx = f"({len_text} - 1 - {pos})" \
+                if spec["reversed"] else pos
+            if layout == "vec":
+                return self.vec_select(sel_pre, snap, idx, line)
+            return self.array_select(sel_pre, snap, n, idx, line)
+
+        spec["cols"] = [(bare_kind, col_fn)]
+        return spec
+
+    def _range_iter_spec(self, line, pos):
+        if self.peek()[0] in ("..", "..="):
+            raise Rt2Sa3Error("ForRangeMissingBoundUnsupported",
+                              self.peek()[2],
+                              "range needs a start bound")
+        pre_s = []
+        start_e = self.expr(pre_s, stop_range=True)
+        self.reject_agg_scalar(start_e, line, "for")
+        self.check_scalar_text(start_e, line)
+        if self.peek()[0] not in ("..", "..="):
+            raise Rt2Sa3Error("ForIteratorUnsupported",
+                              self.peek()[2],
+                              "expected .. / ..= in range "
+                              "iterator")
+        inclusive = self.next()[0] == "..="
+        if self.peek()[0] in ("{", ")", ",", ";"):
+            raise Rt2Sa3Error("ForRangeMissingBoundUnsupported",
+                              self.peek()[2],
+                              "range needs an end bound")
+        pre_e = []
+        end_e = self.expr(pre_e)
+        self.reject_agg_scalar(end_e, line, "for")
+        self.check_scalar_text(end_e, line)
+        startv, endv = self.fresh(), self.fresh()
+        k, done = self.fresh(), self.fresh()
+        head = self.bind_lines("", "let", startv, pre_s, start_e)
+        head += self.bind_lines("", "let", endv, pre_e, end_e)
+        head.append(f"let mut {k} = {startv} + 0")
+        head.append(f"let mut {done} = 0")
+        rng = {"startv": startv, "endv": endv, "k": k,
+               "done": done, "inclusive": inclusive,
+               "reversed": False}
+        spec = {"head": head, "cond": "", "inc": [],
+                "cols": [("value",
+                          lambda sel_pre, k=k: f"({k} + 0)")],
+                "is_iter": True, "rev_ok": True, "seq": False,
+                "bare_kind": "value", "reversed": False,
+                "range": rng}
+        self._range_iter_state(spec)
+        return spec
+
+    def _range_iter_state(self, spec):
+        """(Re)derive cond/inc for a range spec from its
+        direction; rev toggles append reset lines to head.
+        A done flag (not counter past the end) keeps
+        a..=MAX and MIN..b rev from overflowing."""
+        rng = spec["range"]
+        k, done = rng["k"], rng["done"]
+        startv, endv = rng["startv"], rng["endv"]
+        if not rng["reversed"]:
+            if rng["inclusive"]:
+                spec["cond"] = \
+                    f"({done} == 0) & ({k} <= {endv})"
+                spec["inc"] = [
+                    f"if {k} == {endv} {{", f" {done} = 1",
+                    "} else {", f" {k} += 1", "}"]
+            else:
+                spec["cond"] = f"{k} < {endv}"
+                spec["inc"] = [f"{k} += 1"]
+        else:
+            spec["cond"] = f"({done} == 0) & ({k} >= {startv})"
+            spec["inc"] = [
+                f"if {k} == {startv} {{", f" {done} = 1",
+                "} else {", f" {k} -= 1", "}"]
+
+    def _iter_base(self, line, pos):
+        t = self.peek()
+        if t[0] == "(":
+            self.next()
+            if self._range_ahead({")"}):
+                spec = self._range_iter_spec(line, pos)
+            else:
+                spec = self._iter_chain(line, pos)
+            self.expect(")")
+            return spec
+        if t[0] == "&":
+            if self.slice_value_ahead():
+                pre = []
+                slots = self.slice_value_slots(
+                    pre, line, "for iterator")
+                return self._seq_iter_spec(
+                    pre, "vec", slots, "ref", line, pos)
+            raise Rt2Sa3Error(
+                "ForIteratorUnsupported", t[2],
+                "& source in for iterator chain; only &Vec / "
+                "&array / &slice / &[..] / &v[lo..hi]")
+        if t[0] == "[":
+            if self.peek(1)[0] == "]":
+                self.next(); self.next()
+                return self._seq_iter_spec(
+                    [], "array", [], "value", line, pos)
+            pre = []
+            elems = self.agg_elems(pre, "array", line)
+            return self._seq_iter_spec(
+                pre, "array", elems, "value", line, pos)
+        if t[0] in ("STR", "BSTR"):
+            raise Rt2Sa3Error(
+                "ForIteratorUnsupported", t[2],
+                "string/bytes iterator adaptors not modelled")
+        if t[0] == "ID":
+            name = t[1]
+            _cb, _ck = self.lookup_cont_var(name)
+            if _cb is not None:
+                raise Rt2Sa3Error(
+                    "ForIteratorUnsupported", t[2],
+                    f"{CONT_PREFIX[_ck]} iterator adaptors "
+                    "(enumerate/zip/rev) not modelled")
+            if self.lookup_vecstr_var(name):
+                raise Rt2Sa3Error(
+                    "ForIteratorUnsupported", t[2],
+                    "Vec<String> iterator adaptors "
+                    "(enumerate/zip/rev) not modelled")
+            if self.lookup_nested_var(name)[0] is not None:
+                raise Rt2Sa3Error(
+                    "ForIteratorUnsupported", t[2],
+                    "nested container iterator adaptors "
+                    "(enumerate/zip/rev) not modelled")
+            if self.lookup_dynvec(name) is not None:
+                raise Rt2Sa3Error(
+                    "ForIteratorUnsupported", t[2],
+                    "Vec<dyn Fn> iterator adaptors "
+                    "(enumerate/zip/rev) not modelled")
+            if self.lookup_string(name)[0] is not None:
+                raise Rt2Sa3Error(
+                    "ForIteratorUnsupported", t[2],
+                    "String/bytes iterator adaptors "
+                    "(enumerate/zip/rev) not modelled")
+            if self._env_args_ahead():
+                raise Rt2Sa3Error(
+                    "ForIteratorUnsupported", t[2],
+                    "env::args() iterator adaptors "
+                    "(enumerate/zip/rev) not modelled")
+            if self._slice_src(name) is not None and \
+                    self.peek(1)[0] == "." and \
+                    self.peek(2)[0] == "ID" and \
+                    self.peek(2)[1] == "as_slice" and \
+                    self.peek(3)[0] == "(":
+                pre = []
+                slots = self.slice_value_slots(
+                    pre, line, "for iterator")
+                return self._seq_iter_spec(
+                    pre, "vec", slots, "ref", line, pos)
+            if self.lookup_slice_var(name) is not None:
+                self.next()
+                slots = self._slice_whole_slots(name, t[2])
+                return self._seq_iter_spec(
+                    [], "vec", slots, "ref", line, pos)
+            ahead = self.agg_call_ahead()
+            if ahead is not None and \
+                    ahead[0][0] in ("vec", "array"):
+                pre = []
+                _kind, slots = self.agg_value_elems(
+                    pre, ahead[0], line, "for iterator")
+                return self._seq_iter_spec(
+                    pre, ahead[0][0], slots, "value", line, pos)
+            if self.vec_value_ahead():
+                pre = []
+                slots = self.vec_value_slots(
+                    pre, line, "for iterator")
+                return self._seq_iter_spec(
+                    pre, "vec", slots, "value", line, pos)
+            base = self.lookup_vec_var(name)
+            if base is not None:
+                self._check_agg_capture(
+                    name, t[2], "for iterator source")
+                self.next()
+                slots = [f"{base}_{i}"
+                         for i in range(VEC_SLOTS)]
+                return self._seq_iter_spec(
+                    [], "vec", slots, "value", line, pos)
+            abase, akind, n = self.lookup_agg(name)
+            if akind == "array":
+                if self.lookup_local(name) is not None:
+                    self._check_agg_capture(
+                        name, t[2], "for iterator source")
+                self.next()
+                slots = [f"{abase}_{i}" for i in range(n)]
+                return self._seq_iter_spec(
+                    [], "array", slots, "value", line, pos)
+        raise Rt2Sa3Error(
+            "ForIteratorUnsupported", t[2],
+            f"iterator source {t[1]!r}; only a sequence "
+            ".iter()/.into_iter(), a range, or an "
+            "enumerate/zip/rev chain over those")
+
+    def _iter_chain(self, line, pos, zip_arg=False):
+        if zip_arg and self._range_ahead({",", ")"}):
+            spec = self._range_iter_spec(line, pos)
+        else:
+            spec = self._iter_base(line, pos)
+        while self.peek()[0] == "." and \
+                self.peek(1)[0] == "ID":
+            dot = self.next()
+            meth = self.next()
+            if meth[1] in ("iter", "into_iter"):
+                if not spec["seq"] or spec["is_iter"]:
+                    raise Rt2Sa3Error(
+                        "ForIteratorUnsupported", meth[2],
+                        f".{meth[1]}() only directly on a "
+                        "sequence source")
+                self.expect("("); self.expect(")")
+                kind = "ref" if meth[1] == "iter" \
+                    else spec["bare_kind"]
+                spec["cols"] = [(kind, spec["cols"][0][1])]
+                spec["is_iter"] = True
+                continue
+            if meth[1] not in ("enumerate", "zip", "rev"):
+                raise Rt2Sa3Error(
+                    "ForIteratorUnsupported", meth[2],
+                    f".{meth[1]}() in a for iterator chain; "
+                    "only enumerate/zip/rev adaptors over "
+                    ".iter()/.into_iter()/range (map/filter/"
+                    "cloned/copied/skip/take/... stay loud)")
+            if not spec["is_iter"]:
+                raise Rt2Sa3Error(
+                    "ForIteratorUnsupported", meth[2],
+                    f".{meth[1]}() needs .iter()/.into_iter() "
+                    "or a range first")
+            if meth[1] == "enumerate":
+                self.expect("(")
+                if self.peek()[0] != ")":
+                    raise Rt2Sa3Error(
+                        "ForIteratorUnsupported", meth[2],
+                        "enumerate() takes no argument")
+                self.expect(")")
+                spec["cols"] = [("value",
+                                 lambda sel_pre, pos=pos: pos)] + \
+                    spec["cols"]
+                spec["rev_ok"] = False
+            elif meth[1] == "rev":
+                self.expect("(")
+                if self.peek()[0] != ")":
+                    raise Rt2Sa3Error(
+                        "ForIteratorUnsupported", meth[2],
+                        "rev() takes no argument")
+                self.expect(")")
+                if not spec["rev_ok"]:
+                    raise Rt2Sa3Error(
+                        "ForIteratorUnsupported", meth[2],
+                        "rev() only directly on a sequence "
+                        ".iter()/.into_iter() or a range; rev "
+                        "after enumerate/zip not modelled")
+                if spec["range"] is not None:
+                    rng = spec["range"]
+                    rng["reversed"] = not rng["reversed"]
+                    if rng["reversed"]:
+                        if rng["inclusive"]:
+                            spec["head"].append(
+                                f"{rng['done']} = "
+                                f"({rng['startv']} > "
+                                f"{rng['endv']})")
+                            spec["head"].append(
+                                f"{rng['k']} = {rng['endv']} + 0")
+                        else:
+                            spec["head"].append(
+                                f"{rng['done']} = "
+                                f"({rng['endv']} <= "
+                                f"{rng['startv']})")
+                            spec["head"].append(
+                                f"{rng['k']} = {rng['endv']} - 1")
+                    else:
+                        spec["head"].append(
+                            f"{rng['done']} = 0")
+                        spec["head"].append(
+                            f"{rng['k']} = {rng['startv']} + 0")
+                    self._range_iter_state(spec)
+                else:
+                    spec["reversed"] = not spec["reversed"]
+            else:  # zip
+                self.expect("(")
+                if self.peek()[0] == ")":
+                    raise Rt2Sa3Error(
+                        "ForIteratorUnsupported", meth[2],
+                        "zip() needs one iterator argument")
+                other = self._iter_chain(line, pos,
+                                         zip_arg=True)
+                if self.peek()[0] == ",":
+                    raise Rt2Sa3Error(
+                        "ForIteratorUnsupported", meth[2],
+                        "zip() takes exactly one argument")
+                self.expect(")")
+                spec = {
+                    "head": spec["head"] + other["head"],
+                    "cond": f"({spec['cond']}) & "
+                            f"({other['cond']})",
+                    "inc": spec["inc"] + other["inc"],
+                    "cols": spec["cols"] + other["cols"],
+                    "is_iter": True, "rev_ok": False,
+                    "seq": False, "bare_kind": "value",
+                    "reversed": False, "range": None}
+        return spec
+
+    def for_iter_adaptors(self, indent, pad, t, name, mut, pat):
+        """for (i, x) in seq.iter().enumerate() /
+        for (p, o) in a.iter().zip(b.iter()) /
+        for k in (a..b).rev() and the documented chain
+        combinations; None when the header has no adaptor."""
+        if not self._iter_trigger():
+            return None
+        pos = self.fresh()
+        spec = self._iter_chain(t[2], pos)
+        if self.peek()[0] != "{":
+            raise Rt2Sa3Error(
+                "ForIteratorUnsupported", self.peek()[2],
+                "trailing tokens after for iterator chain")
+        cols = spec["cols"]
+        if pat is not None:
+            if len(cols) != 2:
+                raise Rt2Sa3Error(
+                    "ForPatternUnsupported", t[2],
+                    f"iterator yields {len(cols)} value(s); "
+                    "a (k, v) pattern needs exactly 2 "
+                    "(nested tuple yields not modelled)")
+            binds_pat = pat
+        elif name == "_":
+            binds_pat = [("_", False)] * len(cols)
+        else:
+            if len(cols) != 1:
+                raise Rt2Sa3Error(
+                    "ForPatternUnsupported", t[2],
+                    f"iterator yields a {len(cols)}-tuple; "
+                    "use a (k, v) pattern or _")
+            binds_pat = [(name, mut)]
+        head = [pad + l for l in spec["head"]]
+        head.append(f"{pad}let mut {pos} = 0")
+        binds = []
+        seed = {}
+        for (bname, bmut), (kind, col_fn) in zip(binds_pat,
+                                                 cols):
+            if bname == "_":
+                continue
+            val = self.fresh()
+            binds.append((bname, bmut, kind, val, col_fn))
+            if kind == "ref":
+                marker = self.new_ref_marker()
+                self.refs[marker] = {
+                    "kind": "ref", "sname": None,
+                    "mut_borrow": False, "bind_mut": bmut,
+                    "root": None, "target": ("value", val),
+                    "moved": False, "name": bname,
+                    "for_iter": True}
+                seed[bname] = (marker, "for_mut" if bmut
+                               else "for_immut")
+            else:
+                seed[bname] = (val, "for_mut" if bmut
+                               else "for_immut")
+        inc_lines = spec["inc"] + [f"{pos} += 1"]
+
+        def inc(ind, inc_lines=inc_lines):
+            return [" " * ind + l for l in inc_lines]
+
+        self.ctx.append({"kind": "for", "inc": inc})
+        body = self.block(indent + 1, seed=seed)
+        self.ctx.pop()
+        for bname, _bm, _k, _v, _f in binds:
+            self.expired_for.add(bname)
+        lines = head + [f"{pad}while {spec['cond']} {{"]
+        for bname, bmut, kind, val, col_fn in binds:
+            sel_pre = []
+            text = col_fn(sel_pre)
+            lines += [pad + " " + l for l in sel_pre]
+            kw = "let mut" if kind == "ref" or bmut else "let"
+            lines.append(f"{pad} {kw} {val} = ({text}) + 0")
+        lines += body
+        last = body[-1] if body else ""
+        if not (last.startswith(" " * (indent + 1)) and
+                not last[indent + 1:indent + 2].isspace() and
+                last.strip().split(" ")[0] in
+                ("break", "continue", "return")):
+            lines += inc(indent + 1)
+        lines.append(f"{pad}}}")
+        return lines
+
+    CHUNK_METHODS = ("chunks", "chunks_exact", "rchunks",
+                     "rchunks_exact", "windows")
+    CHUNK_MUT_METHODS = ("chunks_mut", "chunks_exact_mut",
+                         "rchunks_mut", "rchunks_exact_mut")
+
+    def chunk_dyn_for(self, indent, pad, t, name, mut, pat):
+        """batch11 fam-chunks for-heads, else None:
+        for c in v.chunks(n)/chunks_exact/rchunks/
+        rchunks_exact/windows(n) (Vec/slice/array var, source
+        snapshot, n once, n<=0 traps, read-only slice binding)
+        and for f in v.iter()/into_iter()/&v/v over a
+        Vec<Box<dyn Fn>> (snapshot tag+capture slots, f
+        callable only)."""
+        # ---- Vec<dyn Fn> iteration
+        dyn_src = None
+        dyn_form = None
+        if self.peek()[0] == "&" and self.peek(1)[0] == "ID" and \
+                self.lookup_dynvec(self.peek(1)[1]) and \
+                self.peek(2)[0] == "{":
+            dyn_src, dyn_form = self.peek(1), "amp"
+        elif self.peek()[0] == "ID" and \
+                self.lookup_dynvec(self.peek()[1]):
+            if self.peek(1)[0] == "{":
+                dyn_src, dyn_form = self.peek(), "bare"
+            elif self.peek(1)[0] == "." and \
+                    self.peek(2)[0] == "ID" and \
+                    self.peek(2)[1] in ("iter", "into_iter") and \
+                    self.peek(3)[0] == "(" and \
+                    self.peek(4)[0] == ")" and \
+                    self.peek(5)[0] == "{":
+                dyn_src, dyn_form = self.peek(), "iter"
+        if dyn_src is not None:
+            if pat is not None:
+                raise Rt2Sa3Error(
+                    "ForPatternUnsupported", t[2],
+                    "(k, v) pattern only over a HashMap")
+            if mut:
+                raise Rt2Sa3Error(
+                    "DynVecForMutUnsupported", t[2],
+                    "for mut f over Vec<dyn Fn>: reassigning "
+                    "the Box<dyn Fn> binding not modelled; "
+                    "use for f")
+            if self.closure_stack and \
+                    self.scope_index(dyn_src[1]) < \
+                    self.closure_stack[-1]["scope_depth"]:
+                raise Rt2Sa3Error(
+                    "ClosureCaptureUnsupported", dyn_src[2],
+                    f"{dyn_src[1]}: Vec<dyn Fn> capture "
+                    "not modelled")
+            base = self.lookup_dynvec(dyn_src[1])
+            if dyn_form == "amp":
+                self.next(); self.next()
+            elif dyn_form == "bare":
+                self.next()
+            else:
+                self.next(); self.next(); self.next()
+                self.expect("("); self.expect(")")
+            snap = self.fresh().replace("__rt_t", "__rt_u")
+            head = [f"{pad}let {snap}_{i} = {base}_{i} + 0"
+                    for i in range(DYNVEC_SLOTS)]
+            counter = self.fresh()
+            head.append(f"{pad}let mut {counter} = 0")
+
+            def inc_dyn(ind, counter=counter):
+                return [" " * ind + f"{counter} += 1"]
+
+            bind = None
+            seed = {}
+            if name != "_":
+                bind = self.fresh().replace("__rt_t", "__rt_u")
+                self.dyn_for[bind] = base
+                seed[name] = (bind, "for_immut")
+            self.ctx.append({"kind": "for", "inc": inc_dyn})
+            body = self.block(indent + 1, seed=seed)
+            self.ctx.pop()
+            if name != "_":
+                self.expired_for.add(name)
+            lines = head + \
+                [f"{pad}while {counter} < {snap}_0 {{"]
+            if bind is not None:
+                for j in range(DYNVEC_ELEM_SLOTS):
+                    lines.append(f"{pad} let mut {bind}_{j} = 0")
+                for i in range(DYNVEC_CAP):
+                    lines.append(
+                        f"{pad} if {counter} == {i} {{")
+                    for j in range(DYNVEC_ELEM_SLOTS):
+                        lines.append(
+                            f"{pad}  {bind}_{j} = "
+                            f"{snap}_{1 + i * DYNVEC_ELEM_SLOTS + j}"
+                            " + 0")
+                    lines.append(f"{pad} }}")
+            lines += body
+            last = body[-1] if body else ""
+            if not (last.startswith(" " * (indent + 1)) and
+                    not last[indent + 1:indent + 2].isspace() and
+                    last.strip().split(" ")[0] in
+                    ("break", "continue", "return")):
+                lines += inc_dyn(indent + 1)
+            lines.append(f"{pad}}}")
+            return lines
+        # ---- chunks / windows
+        if not (self.peek()[0] == "ID" and
+                self.peek(1)[0] == "." and
+                self.peek(2)[0] == "ID" and
+                self.peek(2)[1] in self.CHUNK_METHODS +
+                self.CHUNK_MUT_METHODS and
+                self.peek(3)[0] == "("):
+            return None
+        src_tok, meth_tok = self.peek(), self.peek(2)
+        meth = meth_tok[1]
+        if meth in self.CHUNK_MUT_METHODS:
+            raise Rt2Sa3Error(
+                "ChunkMutUnsupported", meth_tok[2],
+                f".{meth}(n): mutable chunk write-back "
+                f"not modelled; use .{meth[:-4]}(n) read-only")
+        if pat is not None:
+            raise Rt2Sa3Error(
+                "ForPatternUnsupported", t[2],
+                "(k, v) pattern only over a HashMap")
+        if mut:
+            raise Rt2Sa3Error(
+                "ChunkForMutUnsupported", t[2],
+                f"for mut {name} over .{meth}(n): "
+                "reassigning the slice binding not "
+                f"modelled; use for {name}")
+        if self._slice_src(src_tok[1]) is None:
+            raise Rt2Sa3Error(
+                "ChunkSourceUnsupported", src_tok[2],
+                f"{src_tok[1]}.{meth}(n): source must be a "
+                "Vec<scalar> / &[i64] slice / array variable")
+        self._check_agg_capture(src_tok[1], src_tok[2],
+                                "chunk source")
+        slots = self._slice_whole_slots(src_tok[1], src_tok[2])
+        self.next(); self.next(); self.next()
+        self.expect("(")
+        pre_n = []
+        n_e = self.expr(pre_n)
+        self.check_scalar(n_e, meth_tok[2], meth + " size")
+        self.reject_agg_scalar(n_e, meth_tok[2], meth + " size")
+        if self.float_of(n_e) is not None:
+            raise Rt2Sa3Error(
+                "FloatValueUnsupported", meth_tok[2],
+                meth + " size must be an integer")
+        self.expect(")")
+        if self.peek()[0] == ".":
+            raise Rt2Sa3Error(
+                "ForIteratorUnsupported", self.peek()[2],
+                f"method chain on .{meth}(n) in a for head")
+        nv = self.fresh()
+        head_pre = list(pre_n)
+        head_pre.append(f"let {nv} = ({n_e}) + 0")
+        # Rust panics on chunk/window size 0 (even empty);
+        # negative is not a usize in this scalar model.
+        self.trap_if(head_pre, f"{nv} <= 0")
+        snap = self.fresh().replace("__rt_t", "__rt_u")
+        head = [pad + l for l in head_pre] + \
+            [f"{pad}let {snap}_{i} = ({v}) + 0"
+             for i, v in enumerate(slots)]
+        counter, count = self.fresh(), self.fresh()
+        head.append(f"{pad}let mut {counter} = 0")
+        head.append(f"{pad}let mut {count} = 0")
+        if meth == "windows":
+            head.append(f"{pad}if {snap}_0 >= {nv} {{")
+            head.append(
+                f"{pad} {count} = {snap}_0 - {nv} + 1")
+            head.append(f"{pad}}}")
+        elif meth in ("chunks_exact", "rchunks_exact"):
+            head.append(f"{pad}{count} = {snap}_0 / {nv}")
+        else:
+            head.append(
+                f"{pad}{count} = ({snap}_0 + {nv} - 1) / {nv}")
+
+        def inc_chunk(ind, counter=counter):
+            return [" " * ind + f"{counter} += 1"]
+
+        bind = None
+        seed = {}
+        if name != "_":
+            bind = self.fresh().replace("__rt_t", "__rt_u")
+            self.vecs[bind] = VEC_CAP
+            self.slices.add(bind)
+            self.chunk_bases.add(bind)
+            self.agg_mut[bind] = False
+            seed[name] = (bind, "for_immut")
+        self.ctx.append({"kind": "for", "inc": inc_chunk})
+        body = self.block(indent + 1, seed=seed)
+        self.ctx.pop()
+        if name != "_":
+            self.expired_for.add(name)
+        lines = head + [f"{pad}while {counter} < {count} {{"]
+        if bind is not None:
+            start, clen = self.fresh(), self.fresh()
+            lines.append(f"{pad} let mut {start} = 0")
+            lines.append(f"{pad} let mut {clen} = {nv} + 0")
+            if meth == "chunks":
+                lines.append(
+                    f"{pad} {start} = {counter} * {nv}")
+                lines.append(
+                    f"{pad} if {snap}_0 - {start} < {nv} {{")
+                lines.append(
+                    f"{pad}  {clen} = {snap}_0 - {start}")
+                lines.append(f"{pad} }}")
+            elif meth == "chunks_exact":
+                lines.append(
+                    f"{pad} {start} = {counter} * {nv}")
+            elif meth == "rchunks":
+                endv = self.fresh()
+                lines.append(
+                    f"{pad} let mut {endv} = "
+                    f"{snap}_0 - {counter} * {nv}")
+                lines.append(f"{pad} {start} = {endv} - {nv}")
+                lines.append(f"{pad} if {start} < 0 {{")
+                lines.append(f"{pad}  {start} = 0")
+                lines.append(f"{pad} }}")
+                lines.append(f"{pad} {clen} = {endv} - {start}")
+            elif meth == "rchunks_exact":
+                lines.append(
+                    f"{pad} {start} = {snap}_0 - "
+                    f"({counter} + 1) * {nv}")
+            else:  # windows
+                lines.append(f"{pad} {start} = {counter} + 0")
+            lines.append(f"{pad} let mut {bind}_0 = {clen} + 0")
+            for i in range(1, VEC_SLOTS):
+                lines.append(f"{pad} let mut {bind}_{i} = 0")
+            idx, cur = self.fresh(), self.fresh()
+            lines.append(f"{pad} let mut {idx} = 0")
+            lines.append(f"{pad} while {idx} < {clen} {{")
+            lines.append(f"{pad}  let mut {cur} = 0")
+            for j in range(VEC_CAP):
+                lines.append(
+                    f"{pad}  if {start} + {idx} == {j} {{")
+                lines.append(
+                    f"{pad}   {cur} = {snap}_{j + 1} + 0")
+                lines.append(f"{pad}  }}")
+            for i in range(VEC_CAP):
+                lines.append(f"{pad}  if {idx} == {i} {{")
+                lines.append(
+                    f"{pad}   {bind}_{i + 1} = {cur} + 0")
+                lines.append(f"{pad}  }}")
+            lines.append(f"{pad}  {idx} = {idx} + 1")
+            lines.append(f"{pad} }}")
+        lines += body
+        last = body[-1] if body else ""
+        if not (last.startswith(" " * (indent + 1)) and
+                not last[indent + 1:indent + 2].isspace() and
+                last.strip().split(" ")[0] in
+                ("break", "continue", "return")):
+            lines += inc_chunk(indent + 1)
+        lines.append(f"{pad}}}")
+        return lines
+
     def for_stmt(self, indent):
         """for [mut] i in a..b / a..=b { body } lowered to a while over
         a fresh counter: bounds bind once before the loop, the user
@@ -19668,6 +21027,15 @@ class Parser:
         if not self.accept("ID", "in"):
             raise Rt2Sa3Error("ForHeaderUnsupported", self.peek()[2],
                               "expected `in`")
+        _cd = self.chunk_dyn_for(indent, pad, t, name, mut, pat)
+        if _cd is not None:
+            return _cd
+        # batch11 fam-foriter: enumerate/zip/rev adaptor
+        # chains (snapshot semantics, see for_iter_adaptors)
+        _ad = self.for_iter_adaptors(indent, pad, t, name, mut,
+                                     pat)
+        if _ad is not None:
+            return _ad
         # batch5: for b in s.bytes() / "lit".bytes(), and
         # for x in v / vec![..] / Vec::new() / make() (snapshot
         # copy, so body mutation of the source Vec cannot change
@@ -20802,7 +22170,48 @@ class Parser:
     def _arm_body_inner(self, indent, result, bind, scrut, pad,
                         lines, agg_kind=None):
         for entry in (bind or []):
-            if entry[0] == "__payload_copy":
+            if entry[0] == "__getmut":
+                # batch11: Some(x) on a get_mut scrutinee binds
+                # a true &mut alias into the Vec slots; no
+                # emitted let (reads/writes select/store the
+                # source slot), borrow lives for this arm scope
+                _k, bname, bmut, info = entry
+                if bname in KEYWORDS:
+                    raise Rt2Sa3Error("BindingNameReserved", 0,
+                                      bname)
+                while True:
+                    self.getmut_count += 1
+                    marker = f"__rt_gm{self.getmut_count}"
+                    if marker not in self.all_ids:
+                        break
+                if self.scopes:
+                    self.scopes[-1][bname] = marker
+                if self.binding_kinds:
+                    self.binding_kinds[-1][bname] = "plain"
+                self.env_stack[-1][bname] = None
+                info = dict(info)
+                info["scope"] = self.scopes[-1] \
+                    if self.scopes else None
+                self.getmut[marker] = info
+                self._record_mut(bname, bmut)
+                self.register_borrow(info["root"], True, marker)
+            elif entry[0] == "__getmut_nobind":
+                # Some(_) / _ arm: the &mut temporary exists
+                # for the arm even unbound, so direct source
+                # access inside still conflicts; a None-only
+                # arm gets no entry (no reference exists)
+                info = entry[1]
+                while True:
+                    self.getmut_count += 1
+                    marker = f"__rt_gm{self.getmut_count}"
+                    if marker not in self.all_ids:
+                        break
+                info = dict(info)
+                info["scope"] = self.scopes[-1] \
+                    if self.scopes else None
+                self.getmut[marker] = info
+                self.register_borrow(info["root"], True, marker)
+            elif entry[0] == "__payload_copy":
                 _k, bname, bmut, ename, sbase = entry
                 kw = "let mut" if bmut else "let"
                 base = self.declare_payload(bname, 0, ename, bmut)
@@ -20943,6 +22352,11 @@ class Parser:
             name = name_tok[1]
             op = self.next()[0]
             local = self.lookup_local(name)
+            if local is not None and local in self.getmut:
+                raise Rt2Sa3Error(
+                    "GetMutAssignUnsupported", name_tok[2],
+                    f"{name} {op}: get_mut &mut binding "
+                    "rebind/compound not modelled")
             if local is None and name in self.variant_of:
                 raise Rt2Sa3Error("EnumVariantAssign", self.peek()[2], name)
             sbase, skind = self.lookup_string(name)
@@ -21190,7 +22604,16 @@ class Parser:
                 "is_some/unwrap/index reads")
         ahead = self.agg_call_ahead()
         scrut_option_ref = self._option_ref_ahead()
-        if self.ctor_ahead() is not None or \
+        scrut_getmut = None
+        if self._getmut_scrutinee_ahead():
+            scrut_getmut, scrut_base = \
+                self._parse_getmut_scrutinee(pre, kw[2])
+            scrut_ename = "Option"
+            scrut_lines = pre
+            scrut = f"{scrut_base}_0"
+            self.match_scrut = ("payload", scrut_ename,
+                                scrut_base)
+        elif self.ctor_ahead() is not None or \
                 (ahead is not None and ahead[0][0] == "payload" and
                  self.toks[ahead[1]][0] == "{") or \
                 (self.nested_elem_terminator() == "{" and
@@ -21242,6 +22665,7 @@ class Parser:
                    for c in self.ctx) else None
         self.ctx.append({"kind": "match", "flag": flag})
         arms = []
+        gm_some_covered = False
         try:
             while self.peek()[0] != "}":
                 if self.peek()[0] == "EOF":
@@ -21253,7 +22677,41 @@ class Parser:
                                       self.peek()[2], "match guard")
                 self.expect("=>")
                 bind = []
-                if len(pats) == 1 and pats[0][6]:
+                if scrut_getmut is not None:
+                    if len(pats) == 1 and \
+                            pats[0][0] == "binding":
+                        raise Rt2Sa3Error(
+                            "GetMutEscapeUnsupported", arm_line,
+                            "whole Option<&mut ..> bound as a "
+                            "value; bind Some(x) instead")
+                    if len(pats) == 1 and pats[0][6]:
+                        if pats[0][7] != "Some" or \
+                                len(pats[0][6]) != 1:
+                            raise Rt2Sa3Error(
+                                "GetMutPatternUnsupported",
+                                arm_line,
+                                "get_mut scrutinee binds one "
+                                "Some(x) name")
+                        bn, bm, _slot = pats[0][6][0]
+                        bind = [("__getmut", bn, bm,
+                                 scrut_getmut)]
+                    elif not gm_some_covered and any(
+                            p[0] in ("default", "binding")
+                            or p[2] == ("int", self
+                                        .variant_info(
+                                            "Option",
+                                            "Some")[0])
+                            for p in pats):
+                        bind = [("__getmut_nobind",
+                                 scrut_getmut)]
+                    if any(p[0] in ("default", "binding")
+                           or p[2] == ("int", self
+                                       .variant_info(
+                                           "Option",
+                                           "Some")[0])
+                           for p in pats):
+                        gm_some_covered = True
+                elif len(pats) == 1 and pats[0][6]:
                     # batch8 fam-fs: Err(e) on an io::Result
                     # binds a tracked io::Error (e.kind() legal)
                     _io = scrut_ename == "IoResult" and \

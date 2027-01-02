@@ -589,6 +589,97 @@ iter/slice 快照/数组返回。i64 wrap + bool 单独跟踪、
 demo 22_const_eval 剥 `@rattle_compat;` 整文件真 SA
 check 0、run 42。探针 b10c-* 90 例。
 
+批11 fam-foriter（2027-01-03，demos 47/81 本体）：
+for 头迭代器适配器 enumerate / zip / rev。吃：
+`for (i,x) in [10,20].iter().enumerate(){s+=i as i32+*x}`、
+`for k in (0..3).rev()`、
+`for (p,o) in rest.iter().zip(now.iter()){s+=*p+*o}`，
+及同形组合：序列源（数组字面量/变量/const 数组、Vec
+变量/vec![..]/Vec 构造/Vec·数组返回调用、slice 变量/
+&seq/&[..]/&v[lo..hi]/v.as_slice()、&Vec 参数）
+`.iter()`/`.into_iter()` 后 enumerate/zip/rev，range
+enumerate/rev、range 与裸序列作 zip 操作数（into_iter
+值）、rev().enumerate()、rev 操作数 zip、空序列/空
+range、不等长 zip 截短（短边停，Rust 语义）、
+break/continue（先自增）、`_`/`(_,x)` 丢弃、嵌套。
+语义快照（同 for x in v 口径，如实声明）：序列源在
+循环前整份拷贝，体内改源不影响迭代，源事后仍可用
+（into_iter 在此不消费源）；range 界只求值一次，
+rev/inclusive 用 done 标志防 MAX/MIN 溢出；enumerate
+下标为当前迭代序 0 起位置。`.iter()` 元素是每轮快照
+拷贝的共享引用：`*x` 读、`let y=*x`、传 `f(x)` 借用
+转发可；裸 x 逃逸、`*x` 写、mut 元素引用重绑响亮拒
+（BorrowEscapeUnsupported/BorrowMutateUnsupported/
+ForRefRebindUnsupported）。into_iter/裸 zip 操作数元素
+为值拷贝，mut 绑定改的是拷贝。残余响亮拒：for 链中
+map/filter/cloned/copied/skip/take/iter_mut/sum 等、
+enumerate/zip 后 rev、HashMap/HashSet/VecDeque/
+Vec<String>/嵌套/String/bytes/env::args/
+chunks_exact_mut 类源的适配器、嵌套元组产出进二元
+模式、模式元数不符（ForIteratorUnsupported/
+ForPatternUnsupported，登记 REJECTS.md 批11）。
+demos 47_zip_enumerate_rev / 81_for_tuple_deref 剥
+`@rattle_compat;` 整文件转写+expand+真 SA check 0、
+run 42。探针 b11i-* 60 例（34 run + 26 拒绝）。
+
+批11 fam-chunks（2027-01-03，demos 102/64 墙）：
+`for c in v.chunks(n)/chunks_exact(n)/rchunks(n)/
+rchunks_exact(n)/windows(n)`（源 Vec<标量>/&[i64] 切片/
+数组变量，含嵌套 chunk 绑定与 &Vec/切片参数源）：源在
+for 头快照（体内改源不影响迭代、源仍可用，同 `for x in v`
+既有快照口径登记），n 只求值一次，`n<=0` 进循环前除零
+陷阱（Rust n=0 panic，空源亦陷阱；负数非 usize 同陷阱）。
+顺序严格 Rust：chunks 尾 partial 保留、chunks_exact 余数
+丢弃、rchunks 自尾向头且 partial 最后、rchunks_exact 头
+余数丢弃、windows(n) 在 n>len 时为空、空源零轮。绑定是
+只读切片形：`c[i]`（越界陷阱）/len/is_empty/contains/
+get/first/last/`c.iter()` 链/嵌套 `for x in c`/嵌套
+`c.chunks(..)` 均吃；break/continue 正确推进。
+`for f in v.iter()/v.into_iter()/&v/v`（Vec<Box<dyn
+Fn(..)->标量>> / Vec<dyn Fn(..)>）：tag+捕获槽快照，
+每轮绑定只准 `f(args)`，走与 `v[i](args)` 同一 tag
+分发（捕获值随轮切换）；空源零轮、break/continue 同吃。
+残余响亮拒：chunks_mut 族 ChunkMutUnsupported（写回不
+假装）、chunk 整值逃逸（let/assign/实参/clone/to_vec/
+as_slice）ChunkEscapeUnsupported、表达式位迭代器
+ChunkIteratorUnsupported、for 头后链 ForIterator-
+Unsupported、非切片源 ChunkSourceUnsupported、`for mut
+c` ChunkForMutUnsupported、下标写 SliceMutateUnsupported；
+f 的拷贝/赋值/实参/push/return/方法 DynVecForValue-
+Unsupported、`for mut f` DynVecForMutUnsupported、f 调用
+点后 push 新闭包 DynVecPushAfterCallUnsupported（分发表
+解析期固定，同 v[i] 口径）。demos 102_rchunks_windows_
+for / 64_vec_box_dyn_fn 剥 `@rattle_compat;` 整文件真 SA
+check 0、run 42。探针 b11c-* 59 例（32 run 含 4 陷阱
+exit 228 + 27 拒绝）。
+
+批11 fam-getmut（2027-01-03，Vec::get_mut 写回，demos
+50/103 本体）：`if let Some(x)=v.get_mut(i){*x=2}` 与
+`if let Some(s)=row.get_mut(0..2){s[1]=2}`（match /
+while-let scrutinee 同路；范围 lo..hi/lo..=hi/lo../..hi/..
+全吃，边界只求值一次）。绑定是真 &mut 别名直达 Vec 扁平
+槽：*x/s[j] 读、写、复合写（*x+=/s[j]+=）select/store 源
+槽，写回真落源；s.len()/is_empty() 读 hi-lo。OOB 索引与
+坏范围（负数/lo>hi/hi>len）是 None 不陷阱；空范围
+lo==hi<=len 是 Some(empty)，其上 s[0] 读写除零陷阱同
+切片 OOB。绑定登记为臂作用域活 &mut 借用：臂内直读/直写/
+push 源 Vec、再借、二次 get_mut 一律
+BorrowAliasUnsupported，既有活借用挡 get_mut 本身；借用
+止于臂尾，None/else 路径与 if-let 后源 Vec 自由可用。
+接收者可 let mut Vec、&mut Vec 参数（槽 store-through
+写回调用方）、let r=&mut v 绑定。Option<&mut ..> 值不
+逃逸：let o=v.get_mut(..)/let-else 绑定/return/实参/方法
+链/&mut *x 重借/绑定重赋/slice get_mut/Vec<String>·
+array·HashMap·嵌套接收者/s.sort()·contains()·iter()
+响亮命名拒（REJECTS.md 批11）。demos 50_get_mut_span_mut /
+103_get_mut_range_packed 剥 `@rattle_compat;` 整文件真 SA
+check 0、run 42。探针 b11g-* 60 例（32 run 含 OOB/空范围/
+陷阱 exit228 + 28 拒绝），翻转 b7d-get-mut-still-loud /
+b9bc-get-mut 为 run；全 probe 1304/1304 真 SA check/run
+（基批10 1244）。SA_BIN=~/workspace/goals/goal/
+hidden_files/perf-bench-20270102/oc_main.exe（本地 OCaml
+sa，非 BEAR sart，全链等价未宣称）。
+
 ## 响亮拒绝
 
 其余一切响亮命名拒绝（带行号，exit 2），不静默丢弃/近似。
@@ -723,3 +814,29 @@ demos 93_attrs_cfg / 55_derive_drop_unconfined 整文件真 SA
 check 0 run 42。SA_BIN=~/workspace/goals/goal/hidden_files/
 perf-bench-20270102/oc_main.exe（本地 OCaml sa，非 BEAR
 sart，全链等价未宣称）。
+
+批11 fam-foriter 探针 1304/1304（真 SA check/run，含批1–10
+回归 1244；新增 b11i-* 60 例：34 run + 26 拒绝）。demos
+47_zip_enumerate_rev / 81_for_tuple_deref 剥
+`@rattle_compat;` 整文件转写+expand+真 SA check 0、run 42。
+SA_BIN=~/workspace/goals/goal/hidden_files/
+perf-bench-20270102/oc_main.exe（本地 OCaml sa，非 BEAR
+sart，全链等价未宣称）。
+批11 fam-chunks 探针 1303/1303（真 SA check/run，含批1–10
+回归 1244；新增 b11c-* 59 例）。demos 102/64 整文件
+（剥 @rattle_compat;）真 SA check 0、run 全 42。
+SA_BIN=~/workspace/goals/goal/hidden_files/
+perf-bench-20270102/oc_main.exe（本地 OCaml sa，非 BEAR
+sart，全链等价未宣称）。
+批11 fam-getmut 探针 1304/1304（真 SA check/run，含批1–10
+回归 1244；新增 b11g-* 60，翻转旧 get_mut 拒绝 2 例为
+run）。demos 50/103 整文件 check 0 run 42。SA_BIN=~/workspace/
+goals/goal/hidden_files/perf-bench-20270102/oc_main.exe
+（本地 OCaml sa，非 BEAR sart，全链等价未宣称）。
+
+批11 合并（2027-01-03）：三族串行合入 + b11m-* 跨族 3 例，
+合并探针 1426/1426 真 SA check/run（基批10 1244；本地 OCaml
+sa，非 BEAR sart，全链等价未宣称，bob/sq 未跑）。RattleDemos
+整文件 OK 56->62/101，62 件全 check 0 / run 42（新增
+47/81/102/64/50/103）。下一墙 Fs/Path 各 3（fs 无真 IO 诚实
+不吃）。

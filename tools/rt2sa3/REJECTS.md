@@ -766,3 +766,142 @@ demos 93_attrs_cfg / 55_derive_drop_unconfined 剥
 - cfg item 范围识别限已知 item 形（见 rt2sa3.py 批10 节
   头注释）；签名内 const 泛型 `{..}` 等罕见形可能误判
   item 尾界，后续解析响亮报错不静默错译（登记）。
+
+## 批11 fam-getmut 已吃与残余（2027-01-03）
+
+划掉批7 残余 Method 墙 `Vec.get_mut`（50 元素/103 范围
+切片写回）：已吃，探针 b11g-* 60 例 + 翻转
+b7d-get-mut-still-loud/b9bc-get-mut 为 run，全量
+1304/1304 真 SA check/run；demos 50/103 剥
+`@rattle_compat;` 整文件 check 0 run 42。
+
+已吃面与口径：
+- scrutinee 形 `match/if let/while let Some(x)=v.get_mut(i)`
+  与 `Some(s)=v.get_mut(lo..hi)`（范围 lo..hi/lo..=hi/
+  lo../..hi/..，边界求值一次，参数可读接收者如
+  v.get_mut(v.len()-1) 两阶段形）。绑定真 &mut 别名直达
+  Vec 槽：*x/s[j] 读/写/复合写、s.len()/is_empty()。
+- OOB/负索引、坏范围（负/lo>hi/hi>len，含 ..= 越界）=
+  None 不陷阱；空范围 lo==hi<=len = Some(empty)，
+  s[0] 读写陷阱 exit228（改动前）。写回真落源槽，
+  &mut Vec 参数经槽 store-through 落调用方。
+- 借用冲突响亮拒：绑定为臂作用域活 &mut 借用，臂内直
+  读/直写/push 源、再借、二次 get_mut、Some(_) 臂内用源
+  均 BorrowAliasUnsupported；既有 &/&mut 活借用挡
+  get_mut 本身；&Vec 参数/共享接收 BorrowMutateUnsupported、
+  不可变 Vec ImmutableAssign。借用止于臂尾：None/else
+  路径（_ 臂在 Some 臂后即 None 路径）与 if-let 后源
+  自由可用——真 match 中 _ 臂用源 Rust 本拒（scrutinee
+  临时量活满 match），此处无引用到达该臂、语义无别名，
+  宽松偏差明说。词法限制同批6：臂内 shadow 绑定后仍
+  挡源访问至臂尾（非 NLL），响亮拒不静默。
+
+残余响亮拒绝（命名+行号）：
+- GetMutValueUnsupported：Option<&mut ..> 值逃逸——
+  let o=v.get_mut(..)、return/实参/条件位、.is_some()/
+  .unwrap() 链、临时量接收 vec![..].get_mut(..)、*s 切片
+  值。let-else `let Some(x)=v.get_mut(..) else{..}` 绑定
+  逃逸 GetMutEscapeUnsupported（desugar 后 x 裸用即此拒；
+  绑定须活过 match 臂、子集不建模，明说不可行而非近似）。
+- GetMutEscapeUnsupported：裸 x/s 作值、let y=x、&x/&s、
+  &mut *x 重借、g(x) 传 &mut 参数位（裸形）、match 全绑
+  o=>。GetMutAssignUnsupported：x=/x+=/s= 绑定重赋。
+- SliceGetMutUnsupported：&[i64] 切片接收、get_mut 范围
+  绑定 s.get_mut(..) 嵌套。GetMutReceiverUnsupported：
+  Vec<String>/array/HashMap 等容器/嵌套容器接收
+  （HashMap 值位 m.get_mut(&k) 仍旧 MethodUnsupported）。
+  GetMutArgUnsupported：无参/多参/lo..= 缺端（范围变量
+  本身 RangeUnsupported，既有）。GetMutMethodUnsupported：
+  s.sort()/contains()/iter() 等未列切片方法、x.method
+  自解引用方法。ClosureCaptureUnsupported：闭包捕获
+  x/s。struct 自有 get_mut 方法不抢（inherent 方法照常）。
+
+## 批11 fam-chunks 已吃与残余（2027-01-03）
+
+已吃（探针 b11c-* 59 例：32 run 含 4 陷阱 + 27 拒绝，
+全量 1303/1303 真 SA check/run；demos 102_rchunks_
+windows_for / 64_vec_box_dyn_fn 剥 `@rattle_compat;`
+整文件 check 0 run 42）：
+- `for c in v.chunks(n)/chunks_exact(n)/rchunks(n)/
+  rchunks_exact(n)/windows(n)`：源限 Vec<标量>/&[i64]
+  切片/数组变量（&Vec、切片参数、嵌套 chunk 绑定同吃），
+  头部快照（体内改源不影响迭代、源仍可用——同既有
+  `for x in v` 快照残余口径，Rust 借用检查本会拒体内
+  改源，此处不假装借用检查）。n 求值一次；`n<=0` 除零
+  陷阱 exit 228（n=0 是 Rust panic，空源亦陷阱；负数
+  非 usize）。chunks 尾 partial 保留、chunks_exact 余数
+  丢、rchunks 自尾向头 partial 最后、rchunks_exact 头
+  余数丢、windows n>len 为空、空源零轮。绑定只读切片
+  形：下标（越界陷阱）/len/is_empty/contains/get/first/
+  last/iter 链/嵌套 for/嵌套 chunks；break/continue 推进。
+- `for f in v.iter()/into_iter()/&v/v` over Vec<Box<dyn
+  Fn(..)->标量>>/Vec<dyn Fn(..)>：tag+捕获槽快照，
+  `f(args)` 同 v[i](args) tag 分发；空源零轮、
+  break/continue、arity 0/2、vec![闭包] 初始化同吃。
+
+残余响亮拒绝（命名+行号）：
+- chunks_mut/chunks_exact_mut/rchunks_mut/
+  rchunks_exact_mut：ChunkMutUnsupported（可变 chunk
+  写回未建模，不静默当只读跑）。
+- chunk 整值逃逸 let/assign/&c/实参/return/clone/
+  to_vec/as_slice：ChunkEscapeUnsupported（体内下标/
+  len/is_empty/iter/嵌套 for 不是逃逸，照吃；闭包捕获
+  chunk 走既有切片快照捕获）。
+- 表达式位 `.chunks(n)` 等（let it=..、.count() 链）：
+  ChunkIteratorUnsupported；for 头后 `.rev()` 等链：
+  ForIteratorUnsupported；VecDeque/String/Vec<dyn Fn>
+  等非切片源：ChunkSourceUnsupported；`for mut c`：
+  ChunkForMutUnsupported；chunk 下标写/push/pop：
+  SliceMutateUnsupported；浮点 n：FloatValueUnsupported。
+- f 非调用使用（let g=f、push(f)、实参、return、
+  f.clone()）：DynVecForValueUnsupported；`for mut f`：
+  DynVecForMutUnsupported；f 调用点后 push 新闭包：
+  DynVecPushAfterCallUnsupported；表达式位 v.iter()
+  链：DynVecMethodUnsupported；闭包内 chunk/dynvec 源
+  捕获：ClosureCaptureUnsupported；循环后用 c/f：
+  ForVarOutOfScope。Vec<dyn Fn> 参数/返回/拷贝仍批8
+  残余（DynVecCopyUnsupported 等），未动。
+## 批11 fam-foriter 已吃与残余（2027-01-03）
+
+已吃（探针 b11i-* 60 例：34 run + 26 拒绝；demos
+47_zip_enumerate_rev / 81_for_tuple_deref 剥
+`@rattle_compat;` 整文件转写+expand+真 SA check 0 run 42）：
+- for 头 enumerate/zip/rev 适配器：序列源（数组字面量/
+  变量/const 数组、Vec 变量/vec![..]/Vec 构造/Vec·数组
+  返回调用、slice 变量/&seq/&[..]/&v[lo..hi]/
+  v.as_slice()、&Vec 参数）`.iter()`/`.into_iter()` 后
+  enumerate/zip/rev；range enumerate/rev；range 与裸序列
+  作 zip 操作数；rev().enumerate()、rev 操作数 zip、
+  rev().rev()；空序列/空 range；不等长 zip 截短到短边；
+  break/continue；`_`/`(_,x)` 丢弃；嵌套。
+- 语义口径如实登记：序列源循环前整份快照拷贝，体内改源
+  不可见、源事后仍可用（into_iter 不消费源，同既有
+  for x in v 口径）；range 界只求值一次，rev/inclusive
+  done 标志防溢出；enumerate 下标为当前迭代序 0 起。
+  `.iter()` 元素为每轮快照拷贝的共享引用（`*x` 读、
+  `let y=*x`、借用转发可）；into_iter/裸 zip 操作数元素
+  为值拷贝。
+
+残余响亮拒绝（命名+行号）：
+- for 链中 map/filter/cloned/copied/skip/take/chain/
+  iter_mut/sum/count/collect 等非 enumerate/zip/rev 方法
+  ForIteratorUnsupported（表达式位 iter 链 map/filter+
+  sum/count 批6 已吃，不受影响；enumerate/zip/rev 作
+  表达式终端仍 IteratorUnsupported）。
+- enumerate/zip 后 rev、裸序列直接 enumerate/zip/rev
+  （缺 .iter()/.into_iter()）、zip 元数不为 1、
+  enumerate/rev 带参、链后尾随 token
+  ForIteratorUnsupported。
+- HashMap/HashSet/VecDeque/Vec<String>/嵌套容器/String/
+  bytes/env::args/chunks_exact_mut 类源的适配器
+  ForIteratorUnsupported（demo77 chunks_exact_mut 本体
+  仍此拒，不静默）。
+- 模式元数不符/嵌套元组产出进二元模式
+  ForPatternUnsupported；元素引用裸逃逸
+  BorrowEscapeUnsupported、`*x` 写
+  BorrowMutateUnsupported、不可变元素绑定赋值
+  ForVarImmutableAssign、mut 元素引用重绑
+  ForRefRebindUnsupported（解析期 retarget 模型无法每轮
+  重置，先 `let y=*x` 拷贝）；zip range 操作数缺界
+  ForRangeMissingBoundUnsupported；循环变量出作用域
+  ForVarOutOfScope。
