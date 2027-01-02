@@ -450,6 +450,21 @@ use std::collections::HashMap;
         else if from == TY_I64 && to == TY_I32 { out.push(0xa7); }
     }
 
+    // Register value widening: signed i32 regs sign-extend
+    // (match-guard classify(-3) slt), unsigned zero-extend.
+    // Address paths keep plain convert (zero-extend).
+    pub fn convert_reg(f: &Fctx, out: &mut Vec<u8>,
+                       name: &str, to: u8) {
+        if reg_type(f, name) == TY_I32 && to == TY_I64 {
+            let uns = match f.reg_unsigned.get(name) {
+                Some(&u) => u, None => false,
+            };
+            out.push(if uns { 0xad } else { 0xac });
+        } else {
+            convert(out, reg_type(f, name), to);
+        }
+    }
+
     pub fn emit_value(ctx: &Ctx, f: &mut Fctx, out: &mut Vec<u8>,
                       v: &Value, want: u8) {
         match v {
@@ -503,7 +518,7 @@ use std::collections::HashMap;
                         name);
                 }
                 out.push(0x20); uleb(out, idx as u64);
-                convert(out, reg_type(f, name), want);
+                convert_reg(f, out, name, want);
             }
             Value::Const_ref(name__id) => { let name = sa_base::syntax::name_str(*name__id); 
                 if want == TY_V128 {
