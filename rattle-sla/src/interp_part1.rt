@@ -818,6 +818,57 @@ pub fn bytes_blit_string(src: &String, src_off: i64, dst: &BytesT, dst_off: i64,
     let mut out = dst.borrow_mut();
     out[dst_off as usize..(dst_off + len) as usize].copy_from_slice(&part);
 }
+// Batch 9c missing-name family (interp_exec call sites): Int64
+// compare/equal, Bytes.fill/sub, String.trim/index/of_float,
+// Unix.gettimeofday, Option.map -- same shapes as the sibling
+// module preludes (sla_def_cache/duck_db_part1).
+pub fn int64_compare(a: i64, b: i64) -> i64 {
+    if a < b { -1 } else if a > b { 1 } else { 0 }
+}
+pub fn int64_unsigned_compare(a: i64, b: i64) -> i64 {
+    let (a, b) = (a as u64, b as u64);
+    if a < b { -1 } else if a > b { 1 } else { 0 }
+}
+pub fn int64_equal(a: i64, b: i64) -> bool { a == b }
+pub fn bytes_fill(b: &BytesT, start: i64, len: i64, c: char) {
+    let mut out = b.borrow_mut();
+    if start < 0 || len < 0 || (start + len) as usize > out.len() {
+        panic!("Invalid_argument: Bytes.fill");
+    }
+    for i in start as usize..(start + len) as usize {
+        out[i] = c as u8;
+    }
+}
+pub fn bytes_sub(b: &BytesT, start: i64, len: i64) -> BytesT {
+    let bytes = b.borrow();
+    if start < 0 || len < 0 || (start + len) as usize > bytes.len() {
+        panic!("Invalid_argument: Bytes.sub");
+    }
+    Rc::new(RefCell::new(bytes[start as usize..(start + len) as usize].to_vec()))
+}
+pub fn string_trim(s: &String) -> String {
+    s.trim().to_string()
+}
+pub fn string_index(s: &String, c: char) -> i64 {
+    string_index_from(s, 0, c)
+}
+// TODO-RS: OCaml string_of_float spelling ("1." / "1e+20") vs
+// Rattle {} -- same open shim decision as syntax.rt value_text.
+pub fn string_of_float(f: f64) -> String {
+    format!("{}", f)
+}
+pub fn unix_gettimeofday() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+pub fn option_map<T: Drop, U: Drop, F: FnMut(T) -> U + Drop>(mut f: F, o: Option<T>) -> Option<U> {
+    match o {
+        Some(x) => Some(f(x)),
+        None => None,
+    }
+}
 pub fn queue_create<T: Drop>() -> QueueT<T> {
     Rc::new(RefCell::new(VecDeque::new()))
 }
