@@ -1,9 +1,9 @@
 <!doctype html><meta charset="utf-8"><title>volumetric-fog</title>
 <style>body{margin:0;background:#111}canvas{display:block;width:58%!important;height:100vh!important}</style>
-<script src="../../../../../vendor/playcanvas-stable.min.js"></script>
 <script type="module">
-import * as logic from './logic.mjs?v=20270102aw';
-import { runThin } from '../../../../../host/pc_thin.mjs?v=20270102aw';
+import * as pc from '../../../../../vendor/playcanvas.mjs';
+import * as logic from './logic.mjs?v=20270102ax';
+import { runThin } from '../../../../../host/pc_thin.mjs?v=20270102ax';
 import { showSources } from '../../../../../host/demo_page.mjs';
 runThin(pc, logic);
 showSources();

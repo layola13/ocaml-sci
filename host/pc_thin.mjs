@@ -132,7 +132,7 @@ export function createThinHost(pc, app) {
         'taa.enabled','ssao.enabled','ssao.intensity','dof.enabled','dof.focusDistance','dof.focusRange',
         'volumetricFog.enabled','volumetricFog.density','volumetricFog.heightBase','volumetricFog.heightFalloff',
         'volumetricFog.anisotropy','volumetricFog.intensity','volumetricFog.ambientIntensity',
-        'volumetricFog.maxDistance','volumetricFog.steps','volumetricFog.scale'];
+        'volumetricFog.maxDistance','volumetricFog.steps','volumetricFog.scale','volumetricFog.localSpotLights','volumetricFog.localSteps','volumetricFog.localIntensity'];
       const key = P[i32(path)]; if (!key) throw new Error('pc-thin: bad frame path ' + path);
       const parts = key.split('.'); let o = e._frame;
       for (let i = 0; i < parts.length - 1; i++) o = o[parts[i]];
