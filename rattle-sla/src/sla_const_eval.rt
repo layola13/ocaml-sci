@@ -53,12 +53,21 @@ pub enum Value {
     VU128(i64, i64),
     VFloat(f64),
     VBool(bool),
-    VStr(String),
-    VArr(Vec<Value>),
+    // Batch28: Rc-shared so cloning a const value (every
+    // Ident/Index/len evaluation in a scan loop over a large
+    // POOL) is O(1), not O(POOL) per iteration -- the bob
+    // place/POOL quadratic wall (60k pool: 1k 0.15s, 5k 2.3s,
+    // 20k 24s, 40k timeout).  Writes copy-on-write at the
+    // assign_place site, preserving copy semantics.
+    VStr(Rc<String>),
+    VArr(Rc<Vec<Value>>),
     VTuple(Vec<Value>),
     VStruct(String, Vec<(String, Value)>),
     VUnit,
 }
+
+pub fn vstr(s: String) -> Value { Value::VStr(Rc::new(s)) }
+pub fn varr(a: Vec<Value>) -> Value { Value::VArr(Rc::new(a)) }
 
 // TODO-RS Q1: exception -> panic/Result choice (sla_const_eval.ml:42-43, both payload structs); panic_any, catch side pending BEAR Q1
 #[derive(Clone, Drop, Debug)]
@@ -73,8 +82,35 @@ pub struct Const_error(pub crate::sla_error::Span, pub String);
 // reports the assert site (panic hook position) -- bob's wall
 // was at the const declaration call site (bob.sla:36938), so
 // the chain of call sites is appended to the message.
-static CONST_CALL_STACK: std::sync::Mutex<Vec<(String, i64, i64)>> =
+static CONST_CALL_STACK: std::sync::Mutex<Vec<(String, String, i64, i64)>> =
     std::sync::Mutex::new(Vec::new());
+
+// Batch28 (bob.sla:36938 place/POOL): render const-fn actual
+// arguments in the call-site chain so a failing assert can be
+// located by its i/k/len values, not just the call position.
+// Scalars verbatim; strings/arrays by length (a POOL argument
+// must not dump kilobytes into the diagnostic).
+pub fn const_arg_note(params: &Vec<crate::sla_ast::Param>, argv: &Vec<Value>) -> String {
+    let parts: Vec<String> = params
+        .iter()
+        .zip(argv.iter())
+        .map(|(p, v)| {
+            let vs = match v {
+                Value::VInt(n) => format!("{}", n),
+                Value::VU128(lo, hi) => format!("u128(lo={}, hi={})", lo, hi),
+                Value::VFloat(x) => format!("{}", x),
+                Value::VBool(b) => format!("{}", b),
+                Value::VStr(s) => format!("str(len={})", s.len()),
+                Value::VArr(a) => format!("arr(len={})", a.len()),
+                Value::VTuple(a) => format!("tuple(len={})", a.len()),
+                Value::VStruct(n, _) => format!("struct {}", n),
+                Value::VUnit => "()".to_string(),
+            };
+            format!("{}={}", p.pname, vs)
+        })
+        .collect();
+    parts.join(", ")
+}
 
 pub fn const_call_site_note() -> String {
     let stack = CONST_CALL_STACK.lock();
@@ -84,7 +120,13 @@ pub fn const_call_site_note() -> String {
         let parts: Vec<String> = stack
             .iter()
             .rev()
-            .map(|(name, line, col)| format!("{} at {}:{}", name, line, col))
+            .map(|(name, args, line, col)| {
+                if args.is_empty() {
+                    format!("{} at {}:{}", name, line, col)
+                } else {
+                    format!("{}({}) at {}:{}", name, args, line, col)
+                }
+            })
             .collect();
         format!(" (const call site: {})", parts.join(" <- "))
     }
@@ -542,7 +584,7 @@ step(env, e.espan);
   }
   ExprDesc::Float_lit(f,_) => {Value::VFloat(f)
   }
-  ExprDesc::String_lit(s) => {Value::VStr(s)
+  ExprDesc::String_lit(s) => {vstr(s)
   }
   ExprDesc::Bool_lit(b) => {Value::VBool(b)
   }
@@ -555,7 +597,7 @@ step(env, e.espan);
 
   }
   ExprDesc::Array_lit(elems) => {
-      Value::VArr(elems.into_iter().map(|__x| eval_expr(env, home.clone(), locals.clone(), __x)).collect::<Vec<_>>())
+      varr(elems.into_iter().map(|__x| eval_expr(env, home.clone(), locals.clone(), __x)).collect::<Vec<_>>())
   }
   ExprDesc::Array_repeat(v,n) => {
       let n =
@@ -581,7 +623,7 @@ step(env, e.espan);
         hard(e.espan, format!("const array repeat of {} elements is too large", n));
       }
       let v =eval_expr(env, home.clone(), locals.clone(), *v);
-      Value::VArr((0..n).map(|_| v.clone()).collect::<Vec<_>>())
+      varr((0..n).map(|_| v.clone()).collect::<Vec<_>>())
   }
   ExprDesc::Index(target,idx) => {{ let t =eval_expr(env, home.clone(), locals.clone(), *target);
       let i =((as_int(idx.espan, (eval_expr(env, home.clone(), locals.clone(), *idx)))) as i64);
@@ -794,9 +836,9 @@ step(env, e.espan);
                   if !s.is_char_boundary(lo as usize) || !s.is_char_boundary(hi as usize) {
                       hard(e.espan, format!("const slice {}..{} is not on a char boundary", lo, hi));
                   }
-                  Value::VStr(s[lo as usize..hi as usize].to_string())
+                  vstr(s[lo as usize..hi as usize].to_string())
               }
-              Value::VArr(a) => Value::VArr(a[lo as usize..hi as usize].to_vec()),
+              Value::VArr(a) => varr(a[lo as usize..hi as usize].to_vec()),
               Value::VTuple(vs) => Value::VTuple(vs[lo as usize..hi as usize].to_vec()),
               _ => unreachable!(),
           }
@@ -805,7 +847,7 @@ step(env, e.espan);
           let msg =
             match args.as_slice() {
             [a] => {(match eval_expr(env, home.clone(), locals.clone(), a.clone()) {
-                Value::VStr(s) => {s
+                Value::VStr(s) => {(*s).clone()
                 }
                 _ => {"panic in const evaluation".to_string()
                 }
@@ -915,7 +957,7 @@ let a_span = a.espan;
 
   }
   (Value::VStr(x), Value::VStr(y)) => {(match op {
-      Binop::Add => {Value::VStr(x + &y)
+      Binop::Add => {vstr((*x).clone() + &y)
       }
       Binop::Eq => {Value::VBool((x==y))
       }
@@ -980,6 +1022,27 @@ let a_span = a.espan;
       }}
 
   }
+  // Batch28: slice/array/tuple equality in const evaluation
+  // ([&POOL.as_bytes()[i..i+s.len()] == s.as_bytes()], the
+  // place-scan shape); previously fell into as_int and died
+  // "expected an integer value".
+  (Value::VArr(x), Value::VArr(y)) => {(match op {
+      Binop::Eq => {Value::VBool((*x)==(*y))}
+      Binop::Ne => {Value::VBool((*x)!=(*y))}
+      _ => {not_const("array operator in const evaluation".to_string())}
+      })}
+  (Value::VTuple(x), Value::VTuple(y)) => {(match op {
+      Binop::Eq => {Value::VBool(x==y)}
+      Binop::Ne => {Value::VBool(x!=y)}
+      _ => {not_const("tuple operator in const evaluation".to_string())}
+      })}
+  (Value::VBool(x), Value::VBool(y)) => {(match op {
+      Binop::Eq => {Value::VBool(x==y)}
+      Binop::Ne => {Value::VBool(x!=y)}
+      Binop::And => {Value::VBool(x&&y)}
+      Binop::Or => {Value::VBool(x||y)}
+      _ => {not_const("bool operator in const evaluation".to_string())}
+      })}
   (va, vb) => {
       let x =as_int(a_span, va);let y =as_int(b_span, vb);
       (match op {
@@ -1108,7 +1171,7 @@ let rv =eval_expr(env, home.clone(), locals.clone(), recv);
   let mut argv = || args.clone().into_iter().map(|__x| eval_expr(env, home.clone(), locals.clone(), __x)).collect::<Vec<_>>();
   match (mname.as_str(), &rv) {
   ("as_bytes",Value::VStr(s)) => {
-      Value::VArr(((0..((s.len() as i64))).map(|i| Value::VInt(s.as_bytes()[i as usize] as i64)).collect::<Vec<_>>()))
+      varr(((0..((s.len() as i64))).map(|i| Value::VInt(s.as_bytes()[i as usize] as i64)).collect::<Vec<_>>()))
 
   }
   ("as_bytes",Value::VArr(_)) => {rv.clone()
@@ -1119,7 +1182,7 @@ let rv =eval_expr(env, home.clone(), locals.clone(), recv);
   }
   ("len",Value::VArr(a)) => {Value::VInt(((((a.len() as i64)) as i64)))
   }
-  ("is_empty",Value::VStr(s)) => {Value::VBool((s==""))
+  ("is_empty",Value::VStr(s)) => {Value::VBool(s.is_empty())
   }
   ("is_empty",Value::VArr(a)) => {Value::VBool(((a.len() as i64)==0))
   }
@@ -1127,6 +1190,31 @@ let rv =eval_expr(env, home.clone(), locals.clone(), recv);
   }
   ("is_empty",Value::VTuple(vs)) => {Value::VBool(vs.is_empty())
   }
+  // Batch28: [POOL[i..].starts_with(s)] place-scan shape.
+  ("starts_with" | "ends_with", _) => {(match argv().as_slice() {
+      [arg] => {
+          let (hay, needle): (Vec<i64>, Vec<i64>) = match (&rv, arg) {
+              (Value::VStr(h), Value::VStr(n)) => {
+                  (h.as_bytes().iter().map(|b| *b as i64).collect(),
+                   n.as_bytes().iter().map(|b| *b as i64).collect()) }
+              (Value::VArr(h), Value::VArr(n)) => {
+                  (h.iter().map(|v| as_int(span, v.clone())).collect(),
+                   n.iter().map(|v| as_int(span, v.clone())).collect()) }
+              (Value::VArr(h), Value::VStr(n)) => {
+                  (h.iter().map(|v| as_int(span, v.clone())).collect(),
+                   n.as_bytes().iter().map(|b| *b as i64).collect()) }
+              (Value::VStr(h), Value::VArr(n)) => {
+                  (h.as_bytes().iter().map(|b| *b as i64).collect(),
+                   n.iter().map(|v| as_int(span, v.clone())).collect()) }
+              _ => { not_const(format!("const {} on a {} value", mname, value_shape(&rv))) }
+          };
+          let ok = if needle.len() > hay.len() { false }
+              else if mname == "starts_with" { hay[..needle.len()] == needle[..] }
+              else { hay[hay.len()-needle.len()..] == needle[..] };
+          Value::VBool(ok)
+      }
+      _ => {not_const(format!("const {} arity", mname))}
+      })}
   ("clone", _) | ("copy", _) => {rv.clone()
   }
   ("wrapping_add" | "wrapping_sub" | "wrapping_mul" | "wrapping_div" | "wrapping_rem", _) => {
@@ -1263,12 +1351,12 @@ let rv =eval_expr(env, home.clone(), locals.clone(), recv);
       Value::VInt((((count_ones64((as_int(span, rv.clone())))) as i64)))
   }
   ("to_le_bytes",Value::VU128(lo,hi)) => {
-      Value::VArr(((0..16).map(|i| { let w = if i < 8 { *lo } else { *hi }; Value::VInt((w >> ((i & 7) * 8)) & 0xffi64) }).collect::<Vec<_>>()))
+      varr(((0..16).map(|i| { let w = if i < 8 { *lo } else { *hi }; Value::VInt((w >> ((i & 7) * 8)) & 0xffi64) }).collect::<Vec<_>>()))
 
   }
   ("to_le_bytes",_) => {
       let x =as_int(span, rv.clone());
-      Value::VArr(((0..8).map(|i| Value::VInt((x >> (i * 8)) & 0xffi64)).collect::<Vec<_>>()))
+      varr(((0..8).map(|i| Value::VInt((x >> (i * 8)) & 0xffi64)).collect::<Vec<_>>()))
 
   }
   _ => {not_const(format!("method '{}' is not modelled in const evaluation", mname))
@@ -1339,6 +1427,7 @@ pub fn call_const_fn(env: &mut Env, span: crate::sla_error::Span, f: FuncDecl, f
         not_const(format!("const fn '{}' called with {} argument(s), takes {}", f.fname, argv.len(), f.params.len()));
     }
     let call_name = f.fname.clone();
+    let call_args = const_arg_note(&f.params, &argv);
     let call_span = span;
     let FuncDecl { params, ftparams, body, .. } = f;
     let mut locals: Locals = params.into_iter().zip(argv).map(|(p, v)| (p.pname, Rc::new(RefCell::new(v)))).collect();
@@ -1357,7 +1446,7 @@ pub fn call_const_fn(env: &mut Env, span: crate::sla_error::Span, f: FuncDecl, f
     // are a hard Const_error (loud, same failure class).
     CONST_CALL_STACK
         .lock()
-        .push((call_name, call_span.line, call_span.col));
+        .push((call_name, call_args, call_span.line, call_span.col));
     let v = eval_block(env, fhome, locals, body);
     CONST_CALL_STACK.lock().pop();
     match env.flow.take() {
@@ -1628,20 +1717,32 @@ match place.edesc {
       })
 
   }
-  ExprDesc::Index(target,idx) => {{ let t =eval_expr(env, home.clone(), locals.clone(), *target);
+  ExprDesc::Index(target,idx) => {{
+      // Batch28: element write must propagate to the local
+      // (squeeze's [a[n] = b[n]]); the old form wrote into a
+      // cloned Vec and dropped it, silently losing the write.
+      // Ident target: copy-on-write the Rc array and store
+      // back.  Non-Ident target has no place to store into:
+      // loud, never a silent lost write.
       let i =((as_int(idx.espan, (eval_expr(env, home.clone(), locals.clone(), *idx)))) as i64);
-      match t {
-      Value::VArr(mut a) => {
-          if i<0||i>=(a.len() as i64) {
-            hard(span, format!("const index {} out of bounds (length {})", i, ((a.len() as i64))));
+      match target.edesc {
+      ExprDesc::Ident(name) => {(match lookup_local(&locals, &name) {
+          Some(r) => {({ let __rs_scr = r.borrow().clone() ; match __rs_scr {
+              Value::VArr(a) => {
+                  if i<0||i>=(a.len() as i64) {
+                    hard(span, format!("const index {} out of bounds (length {})", i, ((a.len() as i64))));
+                  }
+                  let mut a = (*a).clone();
+                  a[i as usize]=v;
+                  *r.borrow_mut() = varr(a);
+              }
+              _ => {not_const("const index assignment to a non-array value".to_string())
+              }
+              } }) }
+          None => {not_const(format!("const assignment to unknown local '{}'", name))
           }
-          a[i as usize]=v;
-          // NOTE: VArr(Vec) clone semantics: element write does not
-          // propagate to the shared array (OCaml array aliasing);
-          // Rc<RefCell<Vec<Value>>> shape is a BEAR/AST-owner call.
-          drop(a);
-      }
-      _ => {not_const("const index assignment to a non-array value".to_string())
+          }) }
+      _ => {not_const("const index assignment target is not modelled".to_string())
       }
       }}
 
@@ -1653,12 +1754,13 @@ match place.edesc {
       match (base.edesc,fname.parse::<i64>().ok()) {
       (ExprDesc::Ident(name), Some(i)) => {(match lookup_local(&locals, &name) {
           Some(r) => {({ let __rs_scr = r.borrow().clone() ; match __rs_scr {
-              Value::VArr(mut a) => {
+              Value::VArr(a) => {
                   if i<0||i>=(a.len() as i64) {
                     hard(span, format!("const tuple field {} out of bounds", i));
                   }
+                  let mut a = (*a).clone();
                   a[i as usize]=v.clone();
-                  *r.borrow_mut() = Value::VArr(a);
+                  *r.borrow_mut() = varr(a);
               }
               Value::VTuple(vs) => {
                   *r.borrow_mut() =
@@ -1773,7 +1875,7 @@ let mk = |edesc: ExprDesc| Expr { edesc, espan: span };
   }
   Value::VBool(b) => {mk(ExprDesc::Bool_lit(b))
   }
-  Value::VStr(s) => {mk(ExprDesc::String_lit(s))
+  Value::VStr(s) => {mk(ExprDesc::String_lit((*s).clone()))
   }
   Value::VArr(a) => {
       let elem_ty =
@@ -1786,7 +1888,7 @@ let mk = |edesc: ExprDesc| Expr { edesc, espan: span };
         }
         }
       ;
-      mk(ExprDesc::Array_lit(a.into_iter().map(|ev| expr_of_value(elem_ty.clone(), span, ev)).collect::<Vec<_>>()))
+      mk(ExprDesc::Array_lit(a.iter().cloned().collect::<Vec<_>>().into_iter().map(|ev| expr_of_value(elem_ty.clone(), span, ev)).collect::<Vec<_>>()))
 
   }
   Value::VTuple(vs) => {

@@ -6546,6 +6546,32 @@ pub fn match_tail_borrow_ty(ctx: &mut Ctx, env: Vec<(String, (String, Ty, bool))
 }
 
 // OCaml line 4861
+// Batch28: string-like operand for ==/!= content comparison:
+// a Ptr / Ref(Ptr) string, or a __str_slice view ([&POOL[i..j]]
+// == s, the place-scan shape; static_ty of the slice is
+// Slice_ty(U8), which the old both-Ptr guard rejected as
+// "cannot compare a string with a non-string operand").
+// string_operand already lowers both forms to (ptr, len).
+pub fn str_like_operand(ctx: &mut Ctx, env: Vec<(String, (String, Ty, bool))>, e: &Expr) -> bool {
+    fn is_slice_call(e: &Expr) -> bool {
+        match &e.edesc {
+            Call(name, _) => name.as_str() == "__str_slice",
+            Ref(inner) | Ref_mut(inner) | Borrow(inner) => is_slice_call(inner),
+            _ => false,
+        }
+    }
+    if is_slice_call(e) {
+        return true;
+    }
+    match static_ty(ctx, env, e) {
+        Some(Prim(PrimType::Ptr)) => true,
+        Some(Ref_ty(inner)) | Some(Mut_ref_ty(inner)) => {
+            matches!(*inner, Prim(PrimType::Ptr))
+        }
+        _ => false,
+    }
+}
+
 pub fn static_ty(ctx: &mut Ctx, env: Vec<(String, (String, Ty, bool))>, e: &Expr) -> Option<Ty> {
     match e.edesc.clone() {
         Int_lit(lexeme, suf) => {

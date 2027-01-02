@@ -641,7 +641,7 @@ pub fn parse_array_len(st: &mut State) -> i64 {
               let field =
                 match (v, idx) {
                  (VArr (a), Some (i))
-                  if i >= 0 && i < ocaml_array::length(&a) => {
+                  if i >= 0 && i < a.len() as i64 => {
                     Some( a[i as usize].clone()) },
                  (VTuple (vs), Some (i)) => {
                     ocaml_list::nth_opt( vs , i) },
@@ -2922,7 +2922,17 @@ _ => {
            after [?] cannot start a ternary then-branch (a
            terminator), skip speculation: it is the try operator. */
         let next_kind = st.toks[std::cmp::min(st.pos + 1, ocaml_array::length(&st.toks) - 1) as usize].kind.clone();
-        let ternary_possible = !matches!(next_kind, sla_lexer::Kind::Eof | sla_lexer::Kind::Symbol(Semicolon | Comma | R_paren | R_brace | R_bracket | Colon));
+        /* batch28 (sq.sla:6684): [e? as T] and [e? <binop> ..]
+           are try-then-cast/operate, not ternary: a keyword
+           [as]/[else] or a binary/assignment/postfix-only
+           symbol after [?] cannot start a then-branch, and
+           speculating into it dies uncatchably (Q1) with
+           "expected an expression, found 'as'".  Unary-capable
+           symbols (-, *, &, !, |closure|) stay speculative. */
+        let next_is_cast_kw = match next_kind.clone() {
+          sla_lexer::Kind::Keyword(__k) => { __k == "as" || __k == "else" },
+          _ => { false } };
+        let ternary_possible = !next_is_cast_kw && !matches!(next_kind, sla_lexer::Kind::Eof | sla_lexer::Kind::Symbol(Semicolon | Comma | R_paren | R_brace | R_bracket | Colon | Plus | Slash | Percent | Equal | Equal_equal | Bang_equal | Less_equal | Greater_equal | Amp_amp | Caret | Pipe_pipe | Less_less | Greater_greater | Spaceship | Plus_equal | Minus_equal | Asterisk_equal | Slash_equal | Percent_equal | Pipe_equal | Ampersand_equal | Caret_equal | Less_less_equal | Greater_greater_equal | Dot | Ellipsis | Double_colon | Less_than | Greater_than | Arrow | Fat_arrow | Range | Question_question | Question_question_equal | At));
         let ternary_ok = ternary_possible &&
           /* NOTE-RS: try/with -> catch_unwind, handler payload downcast shape verified in batch2 bodies pass; exception channel semantics still BEAR Q1 (catch_unwind cannot catch panic_any under --unproved) (OCaml line 2493) */ match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             advance( st);

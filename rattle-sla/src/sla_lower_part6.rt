@@ -7605,14 +7605,7 @@ pub fn lower_binary_rest(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Exp
                             })), format!("{}{}", " ".to_string(), format!("{}{}", (c), ", 0".to_string())))))));
                             (Reg(r), Prim(PrimType::I1))
                         }
-                        Eq | Ne if (match (static_ty(ctx, env.clone(), a), static_ty(ctx, env.clone(), b)) {
-                            (Some((Prim(PrimType::Ptr))), Some((Prim(PrimType::Ptr)))) => {
-                                true
-                            }
-                            _ => {
-                                false
-                            }
-                        }) => {
+                        Eq | Ne if (str_like_operand(ctx, env.clone(), a) && str_like_operand(ctx, env.clone(), b)) => {
                             if sla_error::is_rattle_compat() {
                                 {
                                     ctx.need_str_cmp_helper = true;
