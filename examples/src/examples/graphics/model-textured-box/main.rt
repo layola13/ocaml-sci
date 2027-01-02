@@ -6,24 +6,24 @@ pub static BOX: Mutex<i32> = Mutex::new(0);
 pub static LIGHT: Mutex<i32> = Mutex::new(0);
 pub static ANGLE: Mutex<f64> = Mutex::new(0.0);
 pub fn init() -> i32 {
-    let root: i32 = unsafe { pc_root() };
+    let root: i32 = unsafe { pc_app_root() };
     unsafe { pc_set3(root, 42, 0.2, 0.2, 0.2); }
-    *BOX.lock().unwrap() = unsafe { pc_entity() };
-    unsafe { pc_add_render(*BOX.lock().unwrap(), 0); }
-    unsafe { pc_set_diffuse_map(*BOX.lock().unwrap(), 1); }
-    unsafe { pc_add_child(root, *BOX.lock().unwrap()); }
-    *LIGHT.lock().unwrap() = unsafe { pc_entity() };
-    unsafe { pc_add_light(*LIGHT.lock().unwrap(), 1); }
+    *BOX.lock().unwrap() = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_render(*BOX.lock().unwrap(), 0); }
+    unsafe { pc_material_diffuseMap(*BOX.lock().unwrap(), 1); }
+    unsafe { pc_addChild(root, *BOX.lock().unwrap()); }
+    *LIGHT.lock().unwrap() = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_light(*LIGHT.lock().unwrap(), 1); }
     unsafe { pc_set3(*LIGHT.lock().unwrap(), 20, 1.0, 0.0, 0.0); }
     unsafe { pc_set(*LIGHT.lock().unwrap(), 22, 10.0); }
-    unsafe { pc_add_render(*LIGHT.lock().unwrap(), 1); }
-    unsafe { pc_set_scale(*LIGHT.lock().unwrap(), 0.1, 0.1, 0.1); }
-    unsafe { pc_add_child(root, *LIGHT.lock().unwrap()); }
-    let camera: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_camera(camera); }
+    unsafe { pc_addComponent_render(*LIGHT.lock().unwrap(), 1); }
+    unsafe { pc_setLocalScale(*LIGHT.lock().unwrap(), 0.1, 0.1, 0.1); }
+    unsafe { pc_addChild(root, *LIGHT.lock().unwrap()); }
+    let camera: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_camera(camera); }
     unsafe { pc_set3(camera, 33, 0.4, 0.45, 0.5); }
-    unsafe { pc_add_child(root, camera); }
-    unsafe { pc_set_position(camera, 0.0, 0.0, 10.0); }
+    unsafe { pc_addChild(root, camera); }
+    unsafe { pc_setLocalPosition(camera, 0.0, 0.0, 10.0); }
     return 0;
 }
 pub fn tick(dt_micros: i32) -> i32 {
@@ -33,8 +33,8 @@ pub fn tick(dt_micros: i32) -> i32 {
         *ANGLE.lock().unwrap() = 0.0;
     }
     let a: f64 = *ANGLE.lock().unwrap();
-    unsafe { pc_set_position(*LIGHT.lock().unwrap(), 3.0 * rt_sin(a), 0.0, 3.0 * rt_cos(a)); }
-    unsafe { pc_set_euler(*BOX.lock().unwrap(), *ANGLE.lock().unwrap() * 2.0, *ANGLE.lock().unwrap() * 4.0, *ANGLE.lock().unwrap() * 8.0); }
+    unsafe { pc_setLocalPosition(*LIGHT.lock().unwrap(), 3.0 * rt_sin(a), 0.0, 3.0 * rt_cos(a)); }
+    unsafe { pc_setLocalEulerAngles(*BOX.lock().unwrap(), *ANGLE.lock().unwrap() * 2.0, *ANGLE.lock().unwrap() * 4.0, *ANGLE.lock().unwrap() * 8.0); }
     return 1;
 }
 pub fn main() -> i32 { return 0; }

@@ -5,20 +5,20 @@ use orbit;
 pub static CAMERA: Mutex<i32> = Mutex::new(0);
 pub static ANGLE: Mutex<f64> = Mutex::new(0.0);
 pub fn init() -> i32 {
-    let root: i32 = unsafe { pc_root() };
-    unsafe { pc_set_env(9, 1.0); }
+    let root: i32 = unsafe { pc_app_root() };
+    unsafe { pc_scene_envAtlas(9, 1.0); }
     unsafe { pc_set(root, 43, 0.3); }
     unsafe { pc_set3(root, 42, 0.1, 0.1, 0.1); }
-    *CAMERA.lock().unwrap() = unsafe { pc_entity() };
-    unsafe { pc_add_camera(*CAMERA.lock().unwrap()); }
-    unsafe { pc_set_position(*CAMERA.lock().unwrap(), 0.0, 0.0, 10.0); }
-    unsafe { pc_add_child(root, *CAMERA.lock().unwrap()); }
-    let cyl: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_render(cyl, 4); }
+    *CAMERA.lock().unwrap() = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_camera(*CAMERA.lock().unwrap()); }
+    unsafe { pc_setLocalPosition(*CAMERA.lock().unwrap(), 0.0, 0.0, 10.0); }
+    unsafe { pc_addChild(root, *CAMERA.lock().unwrap()); }
+    let cyl: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_render(cyl, 4); }
     unsafe { pc_set(cyl, 6, 0.6); }
     unsafe { pc_set(cyl, 5, 0.7); }
     unsafe { pc_set(cyl, 8, 1.0); }
-    unsafe { pc_add_child(root, cyl); }
+    unsafe { pc_addChild(root, cyl); }
     unsafe { pc_instance_begin(cyl, 1000); }
     let mut i: i32 = 0;
     let mut seed: i64 = 987654321;
@@ -40,7 +40,7 @@ pub fn init() -> i32 {
 pub fn tick(dt_micros: i32) -> i32 {
     *ANGLE.lock().unwrap() = *ANGLE.lock().unwrap() + dt_micros as f64 * 0.000001 * 0.2;
     let a: f64 = *ANGLE.lock().unwrap();
-    unsafe { pc_set_position(*CAMERA.lock().unwrap(), 8.0 * rt_sin(a), 0.0, 8.0 * rt_cos(a)); }
+    unsafe { pc_setLocalPosition(*CAMERA.lock().unwrap(), 8.0 * rt_sin(a), 0.0, 8.0 * rt_cos(a)); }
     return 1;
 }
 pub fn main() -> i32 { return 0; }

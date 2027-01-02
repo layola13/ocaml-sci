@@ -72,24 +72,24 @@ export function createThinHost(pc, app) {
   const get = h => objs[i32(h)];
   const tracked = [];
   const host = {
-    pc_entity: () => put({ e: new pc.Entity() }),
-    pc_root: () => put({ e: app.root }),
-    pc_add_child: ([p, c]) => { get(p).e.addChild(get(c).e); return 0n; },
+    pc_new_Entity: () => put({ e: new pc.Entity() }),
+    pc_app_root: () => put({ e: app.root }),
+    pc_addChild: ([p, c]) => { get(p).e.addChild(get(c).e); return 0n; },
     pc_destroy: ([h]) => { get(h).e.destroy(); objs[i32(h)] = null; return 0n; },
-    pc_set_position: ([h, x, y, z]) => { get(h).e.setPosition(f64(x), f64(y), f64(z)); return 0n; },
-    pc_set_euler: ([h, x, y, z]) => { get(h).e.setEulerAngles(f64(x), f64(y), f64(z)); return 0n; },
-    pc_set_scale: ([h, x, y, z]) => { get(h).e.setLocalScale(f64(x), f64(y), f64(z)); return 0n; },
+    pc_setLocalPosition: ([h, x, y, z]) => { get(h).e.setPosition(f64(x), f64(y), f64(z)); return 0n; },
+    pc_setLocalEulerAngles: ([h, x, y, z]) => { get(h).e.setEulerAngles(f64(x), f64(y), f64(z)); return 0n; },
+    pc_setLocalScale: ([h, x, y, z]) => { get(h).e.setLocalScale(f64(x), f64(y), f64(z)); return 0n; },
     pc_rotate: ([h, x, y, z]) => { get(h).e.rotate(f64(x), f64(y), f64(z)); return 0n; },
-    pc_add_render: ([h, kind]) => {
+    pc_addComponent_render: ([h, kind]) => {
       const o = get(h); o.mat = new pc.StandardMaterial();
       o.e.addComponent('render', { type: MESH[i32(kind)], material: o.mat });
       return 0n;
     },
-    pc_add_light: ([h, kind]) => { get(h).e.addComponent('light', { type: LIGHT[i32(kind)] }); return 0n; },
-    pc_add_camera: ([h]) => { get(h).e.addComponent('camera'); return 0n; },
+    pc_addComponent_light: ([h, kind]) => { get(h).e.addComponent('light', { type: LIGHT[i32(kind)] }); return 0n; },
+    pc_addComponent_camera: ([h]) => { get(h).e.addComponent('camera'); return 0n; },
     pc_set: ([h, prop, v]) => { setProp(pc, app, get(h), i32(prop), f64(v)); return 0n; },
     pc_set3: ([h, prop, x, y, z]) => { setProp3(pc, app, get(h), i32(prop), f64(x), f64(y), f64(z)); return 0n; },
-    pc_set_env: ([id, intensity]) => {
+    pc_scene_envAtlas: ([id, intensity]) => {
       const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
       const asset = new pc.Asset(url, 'texture', { url: '/' + url });
       app.assets.add(asset);
@@ -97,7 +97,7 @@ export function createThinHost(pc, app) {
       app.assets.load(asset);
       return 0n;
     },
-    pc_look_at: ([h, x, y, z]) => { get(h).e.lookAt(f64(x), f64(y), f64(z)); return 0n; },
+    pc_lookAt: ([h, x, y, z]) => { get(h).e.lookAt(f64(x), f64(y), f64(z)); return 0n; },
     // load glb scene, enable its lights, cycle its cameras from rt tick
     pc_load_scene: ([h, id]) => {
       const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
@@ -153,7 +153,7 @@ export function createThinHost(pc, app) {
       e._frame.update();
       return 0n;
     },
-    pc_frame_lut: ([h, id]) => {
+    pc_colorLUT_texture: ([h, id]) => {
       const e = get(h).e;
       if (!e._frame) e._frame = new pc.CameraFrame(app, e.camera);
       const url = ASSET[i32(id)];
@@ -163,14 +163,14 @@ export function createThinHost(pc, app) {
       app.assets.load(asset);
       return 0n;
     },
-    pc_frame_light: ([h, lh]) => {
+    pc_volumetricFog_light: ([h, lh]) => {
       const e = get(h).e;
       if (!e._frame) e._frame = new pc.CameraFrame(app, e.camera);
       e._frame.volumetricFog.light = get(lh).e.light;
       e._frame.update();
       return 0n;
     },
-    pc_frame_tint: ([h, r, g, b]) => {
+    pc_volumetricFog_tint: ([h, r, g, b]) => {
       const e = get(h).e;
       if (!e._frame) e._frame = new pc.CameraFrame(app, e.camera);
       e._frame.volumetricFog.tint.set(f64(r), f64(g), f64(b));
@@ -211,7 +211,7 @@ export function createThinHost(pc, app) {
       app.assets.load(asset);
       return 0n;
     },
-    pc_anim_blend: ([h, v]) => {
+    pc_anim_setFloat: ([h, v]) => {
       const e = get(h).animEntity;
       if (e && e.anim) e.anim.setFloat('blend', f64(v));
       return 0n;
@@ -289,7 +289,7 @@ export function createThinHost(pc, app) {
       return 0n;
     },
     // load texture asset, set as material diffuseMap
-    pc_set_diffuse_map: ([h, id]) => {
+    pc_material_diffuseMap: ([h, id]) => {
       const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
       const asset = new pc.Asset(url, 'texture', { url: '/' + url });
       app.assets.add(asset);
@@ -297,7 +297,7 @@ export function createThinHost(pc, app) {
       app.assets.load(asset);
       return 0n;
     },
-    pc_material: () => { const m = new pc.StandardMaterial(); objs.push({ mat: m }); return BigInt(objs.length - 1); },
+    pc_new_StandardMaterial: () => { const m = new pc.StandardMaterial(); objs.push({ mat: m }); return BigInt(objs.length - 1); },
     pc_bind_material: ([h, mh]) => {
       const o = get(h), m = get(mh).mat; o.mat = m;
       if (o.e.render) for (const mi of o.e.render.meshInstances) mi.material = m;
@@ -314,7 +314,7 @@ export function createThinHost(pc, app) {
       app.assets.load(asset);
       return 0n;
     },
-    pc_set_skybox: ([id]) => {
+    pc_scene_skybox: ([id]) => {
       const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
       const asset = new pc.Asset(url, 'cubemap', { url: '/' + url });
       app.assets.add(asset);

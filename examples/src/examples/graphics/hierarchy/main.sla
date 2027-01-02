@@ -18,13 +18,13 @@ fn create_children(parent: i32, scale: f64, spacing: f64, levels: i32) -> i32 {
     while x < 2 {
         let y: i32 = 0;
         while y < 2 {
-            let e: i32 = pc_entity();
+            let e: i32 = pc_new_Entity();
             let kind: i32 = if rand01() < 0.5 { 0 } else { 1 };
-            pc_add_render(e, kind);
+            pc_addComponent_render(e, kind);
             pc_set3(e, 1, rand01(), rand01(), rand01());
-            pc_set_position(e, x as f64 * spacing - offset, spacing, y as f64 * spacing - offset);
-            pc_set_scale(e, scale, scale, scale);
-            pc_add_child(parent, e);
+            pc_setLocalPosition(e, x as f64 * spacing - offset, spacing, y as f64 * spacing - offset);
+            pc_setLocalScale(e, scale, scale, scale);
+            pc_addChild(parent, e);
             create_children(e, scale - 0.25, spacing * 0.7, levels - 1);
             y = y + 1;
         }
@@ -33,29 +33,29 @@ fn create_children(parent: i32, scale: f64, spacing: f64, levels: i32) -> i32 {
     return 0;
 }
 fn init() -> i32 {
-    let root: i32 = pc_root();
-    DUMMY = pc_entity();
+    let root: i32 = pc_app_root();
+    DUMMY = pc_new_Entity();
     let dummy: i32 = DUMMY;
-    pc_add_child(root, dummy);
+    pc_addChild(root, dummy);
     create_children(dummy, 1.7, 7.0, 5);
-    let camera: i32 = pc_entity();
-    pc_add_camera(camera);
+    let camera: i32 = pc_new_Entity();
+    pc_addComponent_camera(camera);
     pc_set3(camera, 33, 0.1, 0.1, 0.1);
-    pc_set_position(camera, 0.0, 40.0, 90.0);
-    pc_add_child(root, camera);
-    pc_look_at(camera, 0.0, 5.0, 0.0);
-    let light: i32 = pc_entity();
-    pc_add_light(light, 1);
+    pc_setLocalPosition(camera, 0.0, 40.0, 90.0);
+    pc_addChild(root, camera);
+    pc_lookAt(camera, 0.0, 5.0, 0.0);
+    let light: i32 = pc_new_Entity();
+    pc_addComponent_light(light, 1);
     pc_set3(light, 20, 1.0, 1.0, 1.0);
     pc_set(light, 22, 150.0);
-    pc_set_position(light, 40.0, 60.0, 50.0);
-    pc_add_child(root, light);
+    pc_setLocalPosition(light, 40.0, 60.0, 50.0);
+    pc_addChild(root, light);
     return 0;
 }
 fn tick(dt_micros: i32) -> i32 {
     TIME = TIME + dt_micros as f64 * 0.000001;
     let t: f64 = TIME;
-    pc_set_euler(DUMMY, t * 5.0, t * 13.0, t * 6.0);
+    pc_setLocalEulerAngles(DUMMY, t * 5.0, t * 13.0, t * 6.0);
     return 1;
 }
 fn main() -> i32 { return 0; }

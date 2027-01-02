@@ -27,8 +27,8 @@ fn orbit_apply() -> i32 {
     let x: f64 = ORBIT_FX + d * rt_sin(y) * rt_cos(p);
     let yy: f64 = ORBIT_FY + d * rt_sin(p);
     let z: f64 = ORBIT_FZ + d * rt_cos(y) * rt_cos(p);
-    pc_set_position(ORBIT_CAM, x, yy, z);
-    pc_look_at(ORBIT_CAM, ORBIT_FX, ORBIT_FY, ORBIT_FZ);
+    pc_setLocalPosition(ORBIT_CAM, x, yy, z);
+    pc_lookAt(ORBIT_CAM, ORBIT_FX, ORBIT_FY, ORBIT_FZ);
     return 0;
 }
 fn orbit_tick() -> i32 {
@@ -69,19 +69,19 @@ fn rt_cos(x: f64) -> f64 {
 }
 
 fn init() -> i32 {
-    let root: i32 = pc_root();
+    let root: i32 = pc_app_root();
     pc_set3(root, 42, 0.4, 0.4, 0.4);
-    pc_set_env(9, 1.0);
-    let statue: i32 = pc_entity();
+    pc_scene_envAtlas(9, 1.0);
+    let statue: i32 = pc_new_Entity();
     pc_load_model(statue, 0);
-    pc_add_child(root, statue);
-    let light: i32 = pc_entity();
-    pc_add_light(light, 0);
-    pc_add_child(root, light);
-    let camera: i32 = pc_entity();
-    pc_add_camera(camera);
-    pc_set_position(camera, 0.0, 20.0, 30.0);
-    pc_add_child(root, camera);
+    pc_addChild(root, statue);
+    let light: i32 = pc_new_Entity();
+    pc_addComponent_light(light, 0);
+    pc_addChild(root, light);
+    let camera: i32 = pc_new_Entity();
+    pc_addComponent_camera(camera);
+    pc_setLocalPosition(camera, 0.0, 20.0, 30.0);
+    pc_addChild(root, camera);
     ORBIT_YAW = 0.00;
     ORBIT_PITCH = 23.43;
     orbit_init(camera, 0.0, 7.0, 0.0, 32.70);

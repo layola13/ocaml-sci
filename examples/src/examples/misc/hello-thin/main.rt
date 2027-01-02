@@ -1,19 +1,19 @@
 use pc;
 pub static CUBE: Mutex<i32> = Mutex::new(0);
 pub fn init() -> i32 {
-    let root: i32 = unsafe { pc_root() };
-    let cam: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_camera(cam); }
-    unsafe { pc_set_position(cam, 0.0, 0.0, 5.0); }
-    unsafe { pc_add_child(root, cam); }
-    let light: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_light(light, 0); }
-    unsafe { pc_set_euler(light, 45.0, 45.0, 0.0); }
-    unsafe { pc_add_child(root, light); }
-    *CUBE.lock().unwrap() = unsafe { pc_entity() };
-    unsafe { pc_add_render(*CUBE.lock().unwrap(), 0); }
+    let root: i32 = unsafe { pc_app_root() };
+    let cam: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_camera(cam); }
+    unsafe { pc_setLocalPosition(cam, 0.0, 0.0, 5.0); }
+    unsafe { pc_addChild(root, cam); }
+    let light: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_light(light, 0); }
+    unsafe { pc_setLocalEulerAngles(light, 45.0, 45.0, 0.0); }
+    unsafe { pc_addChild(root, light); }
+    *CUBE.lock().unwrap() = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_render(*CUBE.lock().unwrap(), 0); }
     unsafe { pc_set3(*CUBE.lock().unwrap(), 1, 0.9, 0.35, 0.15); }
-    unsafe { pc_add_child(root, *CUBE.lock().unwrap()); }
+    unsafe { pc_addChild(root, *CUBE.lock().unwrap()); }
     return 0;
 }
 pub fn tick(dt_micros: i32) -> i32 {

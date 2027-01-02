@@ -5,10 +5,10 @@ pub static SCENE: Mutex<i32> = Mutex::new(0);
 pub static TIME: Mutex<f64> = Mutex::new(0.0);
 pub static ACTIVE: Mutex<i32> = Mutex::new(0);
 pub fn init() -> i32 {
-    let root: i32 = unsafe { pc_root() };
-    *SCENE.lock().unwrap() = unsafe { pc_entity() };
+    let root: i32 = unsafe { pc_app_root() };
+    *SCENE.lock().unwrap() = unsafe { pc_new_Entity() };
     unsafe { pc_load_scene(*SCENE.lock().unwrap(), 15); }
-    unsafe { pc_add_child(root, *SCENE.lock().unwrap()); }
+    unsafe { pc_addChild(root, *SCENE.lock().unwrap()); }
     return 0;
 }
 pub fn tick(dt_micros: i32) -> i32 {

@@ -2,18 +2,18 @@
 // examples/src/examples/particles/spark/example.mjs
 use pc;
 pub fn init() -> i32 {
-    let root: i32 = unsafe { pc_root() };
-    let camera: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_camera(camera); }
+    let root: i32 = unsafe { pc_app_root() };
+    let camera: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_camera(camera); }
     unsafe { pc_set3(camera, 33, 0.0, 0.0, 0.05); }
-    unsafe { pc_set_position(camera, 0.0, 0.0, 10.0); }
-    unsafe { pc_add_child(root, camera); }
-    let light: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_light(light, 0); }
-    unsafe { pc_set_euler(light, 45.0, 0.0, 0.0); }
-    unsafe { pc_add_child(root, light); }
-    let sparks: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_child(root, sparks); }
+    unsafe { pc_setLocalPosition(camera, 0.0, 0.0, 10.0); }
+    unsafe { pc_addChild(root, camera); }
+    let light: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_light(light, 0); }
+    unsafe { pc_setLocalEulerAngles(light, 45.0, 0.0, 0.0); }
+    unsafe { pc_addChild(root, light); }
+    let sparks: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addChild(root, sparks); }
     unsafe { pc_add_particles(sparks, 27); }
     unsafe { pc_particle_curve(sparks, 0, 0, 0.0, 0.0); }
     unsafe { pc_particle_curve(sparks, 0, 0, 0.5, 0.3); }

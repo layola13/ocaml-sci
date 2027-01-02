@@ -3,25 +3,25 @@
 use pc;
 use orbit;
 pub fn init() -> i32 {
-    let root: i32 = unsafe { pc_root() };
-    unsafe { pc_set_env(3, 0.5); }
-    let model: i32 = unsafe { pc_entity() };
+    let root: i32 = unsafe { pc_app_root() };
+    unsafe { pc_scene_envAtlas(3, 0.5); }
+    let model: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_load_model(model, 4); }
-    unsafe { pc_set_euler(model, 0.0, 0.0, 0.0); }
-    unsafe { pc_set_position(model, 0.0, 0.0, 1.0); }
-    unsafe { pc_set_scale(model, 0.8, 0.8, 0.8); }
-    unsafe { pc_add_child(root, model); }
-    let camera: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_camera(camera); }
-    unsafe { pc_set_position(camera, 0.2922, 0.0 - 0.041, 1.0906); }
-    unsafe { pc_add_child(root, camera); }
+    unsafe { pc_setLocalEulerAngles(model, 0.0, 0.0, 0.0); }
+    unsafe { pc_setLocalPosition(model, 0.0, 0.0, 1.0); }
+    unsafe { pc_setLocalScale(model, 0.8, 0.8, 0.8); }
+    unsafe { pc_addChild(root, model); }
+    let camera: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_camera(camera); }
+    unsafe { pc_setLocalPosition(camera, 0.2922, 0.0 - 0.041, 1.0906); }
+    unsafe { pc_addChild(root, camera); }
     *ORBIT_YAW.lock().unwrap() = 90.00;
     *ORBIT_PITCH.lock().unwrap() = 2.96;
     orbit_init(camera, 0.0 - 0.0074, 0.0 - 0.0565, 1.0906, 0.30);
-    let light: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_light(light, 0); }
-    unsafe { pc_set_euler(light, 45.0, 180.0, 0.0); }
-    unsafe { pc_add_child(root, light); }
+    let light: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_light(light, 0); }
+    unsafe { pc_setLocalEulerAngles(light, 45.0, 180.0, 0.0); }
+    unsafe { pc_addChild(root, light); }
     return 0;
 }
 pub fn tick(dt_micros: i32) -> i32 { orbit_tick(); return 1; }

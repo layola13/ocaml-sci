@@ -22,8 +22,8 @@ pub fn orbit_apply() -> i32 {
     let x: f64 = *ORBIT_FX.lock().unwrap() + d * rt_sin(y) * rt_cos(p);
     let yy: f64 = *ORBIT_FY.lock().unwrap() + d * rt_sin(p);
     let z: f64 = *ORBIT_FZ.lock().unwrap() + d * rt_cos(y) * rt_cos(p);
-    unsafe { pc_set_position(*ORBIT_CAM.lock().unwrap(), x, yy, z); }
-    unsafe { pc_look_at(*ORBIT_CAM.lock().unwrap(), *ORBIT_FX.lock().unwrap(), *ORBIT_FY.lock().unwrap(), *ORBIT_FZ.lock().unwrap()); }
+    unsafe { pc_setLocalPosition(*ORBIT_CAM.lock().unwrap(), x, yy, z); }
+    unsafe { pc_lookAt(*ORBIT_CAM.lock().unwrap(), *ORBIT_FX.lock().unwrap(), *ORBIT_FY.lock().unwrap(), *ORBIT_FZ.lock().unwrap()); }
     return 0;
 }
 pub fn orbit_tick() -> i32 {

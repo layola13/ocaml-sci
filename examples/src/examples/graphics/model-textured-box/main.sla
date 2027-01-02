@@ -26,8 +26,8 @@ fn orbit_apply() -> i32 {
     let x: f64 = ORBIT_FX + d * rt_sin(y) * rt_cos(p);
     let yy: f64 = ORBIT_FY + d * rt_sin(p);
     let z: f64 = ORBIT_FZ + d * rt_cos(y) * rt_cos(p);
-    pc_set_position(ORBIT_CAM, x, yy, z);
-    pc_look_at(ORBIT_CAM, ORBIT_FX, ORBIT_FY, ORBIT_FZ);
+    pc_setLocalPosition(ORBIT_CAM, x, yy, z);
+    pc_lookAt(ORBIT_CAM, ORBIT_FX, ORBIT_FY, ORBIT_FZ);
     return 0;
 }
 fn orbit_tick() -> i32 {
@@ -71,24 +71,24 @@ static mut BOX: i32 = 0;
 static mut LIGHT: i32 = 0;
 static mut ANGLE: f64 = 0.0;
 fn init() -> i32 {
-    let root: i32 = pc_root();
+    let root: i32 = pc_app_root();
     pc_set3(root, 42, 0.2, 0.2, 0.2);
-    BOX = pc_entity();
-    pc_add_render(BOX, 0);
-    pc_set_diffuse_map(BOX, 1);
-    pc_add_child(root, BOX);
-    LIGHT = pc_entity();
-    pc_add_light(LIGHT, 1);
+    BOX = pc_new_Entity();
+    pc_addComponent_render(BOX, 0);
+    pc_material_diffuseMap(BOX, 1);
+    pc_addChild(root, BOX);
+    LIGHT = pc_new_Entity();
+    pc_addComponent_light(LIGHT, 1);
     pc_set3(LIGHT, 20, 1.0, 0.0, 0.0);
     pc_set(LIGHT, 22, 10.0);
-    pc_add_render(LIGHT, 1);
-    pc_set_scale(LIGHT, 0.1, 0.1, 0.1);
-    pc_add_child(root, LIGHT);
-    let camera: i32 = pc_entity();
-    pc_add_camera(camera);
+    pc_addComponent_render(LIGHT, 1);
+    pc_setLocalScale(LIGHT, 0.1, 0.1, 0.1);
+    pc_addChild(root, LIGHT);
+    let camera: i32 = pc_new_Entity();
+    pc_addComponent_camera(camera);
     pc_set3(camera, 33, 0.4, 0.45, 0.5);
-    pc_add_child(root, camera);
-    pc_set_position(camera, 0.0, 0.0, 10.0);
+    pc_addChild(root, camera);
+    pc_setLocalPosition(camera, 0.0, 0.0, 10.0);
     return 0;
 }
 fn tick(dt_micros: i32) -> i32 {
@@ -98,8 +98,8 @@ fn tick(dt_micros: i32) -> i32 {
         ANGLE = 0.0;
     }
     let a: f64 = ANGLE;
-    pc_set_position(LIGHT, 3.0 * rt_sin(a), 0.0, 3.0 * rt_cos(a));
-    pc_set_euler(BOX, ANGLE * 2.0, ANGLE * 4.0, ANGLE * 8.0);
+    pc_setLocalPosition(LIGHT, 3.0 * rt_sin(a), 0.0, 3.0 * rt_cos(a));
+    pc_setLocalEulerAngles(BOX, ANGLE * 2.0, ANGLE * 4.0, ANGLE * 8.0);
     return 1;
 }
 fn main() -> i32 { return 0; }

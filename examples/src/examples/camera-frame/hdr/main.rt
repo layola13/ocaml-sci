@@ -4,21 +4,21 @@
 use pc;
 use orbit;
 pub fn init() -> i32 {
-    let root: i32 = unsafe { pc_root() };
-    unsafe { pc_set_env(9, 1.0); }
-    let platform: i32 = unsafe { pc_entity() };
+    let root: i32 = unsafe { pc_app_root() };
+    unsafe { pc_scene_envAtlas(9, 1.0); }
+    let platform: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_load_model(platform, 17); }
-    unsafe { pc_set_scale(platform, 30.0, 30.0, 30.0); }
-    unsafe { pc_add_child(root, platform); }
-    let love: i32 = unsafe { pc_entity() };
+    unsafe { pc_setLocalScale(platform, 30.0, 30.0, 30.0); }
+    unsafe { pc_addChild(root, platform); }
+    let love: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_load_model(love, 18); }
-    unsafe { pc_set_position(love, 0.0 - 80.0, 30.0, 0.0 - 20.0); }
-    unsafe { pc_set_scale(love, 130.0, 130.0, 130.0); }
-    unsafe { pc_add_child(root, love); }
-    let camera: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_camera(camera); }
-    unsafe { pc_set_position(camera, 0.0 - 50.0, 100.0, 220.0); }
-    unsafe { pc_add_child(root, camera); }
+    unsafe { pc_setLocalPosition(love, 0.0 - 80.0, 30.0, 0.0 - 20.0); }
+    unsafe { pc_setLocalScale(love, 130.0, 130.0, 130.0); }
+    unsafe { pc_addChild(root, love); }
+    let camera: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_camera(camera); }
+    unsafe { pc_setLocalPosition(camera, 0.0 - 50.0, 100.0, 220.0); }
+    unsafe { pc_addChild(root, camera); }
     *ORBIT_YAW.lock().unwrap() = 7.13;
     *ORBIT_PITCH.lock().unwrap() = 4.73;
     orbit_init(camera, 0.0 - 80.0, 80.0, 0.0 - 20.0, 242.69);
@@ -29,7 +29,7 @@ pub fn init() -> i32 {
     unsafe { pc_frame_set(camera, 5, 1.0); }
     unsafe { pc_frame_set(camera, 6, 0.5); }
     unsafe { pc_frame_set(camera, 7, 0.5); }
-    unsafe { pc_frame_lut(camera, 19); }
+    unsafe { pc_colorLUT_texture(camera, 19); }
     unsafe { pc_frame_set(camera, 8, 1.0); }
     return 0;
 }

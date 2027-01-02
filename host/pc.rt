@@ -1,34 +1,45 @@
-// pc thin host interface, linked into every demo
+// pc externs: DIRECT PlayCanvas API passthrough only.
+// pc_new_Entity=new pc.Entity, pc_app_root=app.root,
+// pc_addChild=e.addChild, pc_addComponent_*=e.addComponent,
+// pc_setLocal*=e.setLocal*, pc_rotate=e.rotate, pc_lookAt=e.lookAt,
+// pc_new_StandardMaterial=new pc.StandardMaterial,
+// pc_scene_envAtlas/skybox=app.scene.*, pc_anim_setFloat=e.anim.setFloat,
+// pc_volumetricFog_*=cameraFrame.volumetricFog.*,
+// pc_colorLUT_texture=cameraFrame.colorLUT.texture.
+// Field-id tables (pc_set/pc_set3/pc_frame_set) exist only because
+// strings cannot cross the extern boundary; each id is one pc field.
+// Asset externs = pc.Asset + app.assets.load + instantiateRenderEntity.
+// Mouse/wheel = DOM input link (pc.Mouse equivalent), consumed by rt.
 unsafe extern "C" {
-    fn pc_add_camera(h: i32) -> i32;
-    fn pc_add_child(p: i32, c: i32) -> i32;
-    fn pc_add_light(h: i32, kind: i32) -> i32;
-    fn pc_add_render(h: i32, kind: i32) -> i32;
-    fn pc_anim_blend(h: i32, v: f64) -> i32;
+    fn pc_addComponent_camera(h: i32) -> i32;
+    fn pc_addChild(p: i32, c: i32) -> i32;
+    fn pc_addComponent_light(h: i32, kind: i32) -> i32;
+    fn pc_addComponent_render(h: i32, kind: i32) -> i32;
+    fn pc_anim_setFloat(h: i32, v: f64) -> i32;
     fn pc_camera_count(h: i32) -> i32;
     fn pc_cycle_camera(h: i32, idx: i32) -> i32;
-    fn pc_entity() -> i32;
-    fn pc_frame_light(h: i32, lh: i32) -> i32;
-    fn pc_frame_lut(h: i32, asset: i32) -> i32;
+    fn pc_new_Entity() -> i32;
+    fn pc_volumetricFog_light(h: i32, lh: i32) -> i32;
+    fn pc_colorLUT_texture(h: i32, asset: i32) -> i32;
     fn pc_frame_set(h: i32, path: i32, v: f64) -> i32;
-    fn pc_frame_tint(h: i32, r: f64, g: f64, b: f64) -> i32;
+    fn pc_volumetricFog_tint(h: i32, r: f64, g: f64, b: f64) -> i32;
     fn pc_load_model(h: i32, asset: i32) -> i32;
     fn pc_load_obj(h: i32, asset: i32, r: f64, g: f64, b: f64) -> i32;
     fn pc_load_scene(h: i32, asset: i32) -> i32;
-    fn pc_look_at(h: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_root() -> i32;
+    fn pc_lookAt(h: i32, x: f64, y: f64, z: f64) -> i32;
+    fn pc_app_root() -> i32;
     fn pc_rotate(h: i32, x: f64, y: f64, z: f64) -> i32;
     fn pc_set(h: i32, prop: i32, v: f64) -> i32;
-    fn pc_set_diffuse_map(h: i32, asset: i32) -> i32;
-    fn pc_set_env(asset: i32, intensity: f64) -> i32;
-    fn pc_set_euler(h: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_set_position(h: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_set_scale(h: i32, x: f64, y: f64, z: f64) -> i32;
+    fn pc_material_diffuseMap(h: i32, asset: i32) -> i32;
+    fn pc_scene_envAtlas(asset: i32, intensity: f64) -> i32;
+    fn pc_setLocalEulerAngles(h: i32, x: f64, y: f64, z: f64) -> i32;
+    fn pc_setLocalPosition(h: i32, x: f64, y: f64, z: f64) -> i32;
+    fn pc_setLocalScale(h: i32, x: f64, y: f64, z: f64) -> i32;
     fn pc_set3(h: i32, prop: i32, x: f64, y: f64, z: f64) -> i32;
-    fn pc_material() -> i32;
+    fn pc_new_StandardMaterial() -> i32;
     fn pc_bind_material(h: i32, mat: i32) -> i32;
     fn pc_set_map(h: i32, slot: i32, asset: i32) -> i32;
-    fn pc_set_skybox(asset: i32) -> i32;
+    fn pc_scene_skybox(asset: i32) -> i32;
     fn pc_destroy(h: i32) -> i32;
     fn pc_log(v: i32) -> i32;
     fn pc_bind_mesh_asset(h: i32, asset: i32) -> i32;

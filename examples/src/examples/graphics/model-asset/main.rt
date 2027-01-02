@@ -3,28 +3,28 @@
 use pc;
 pub static STATUE: Mutex<i32> = Mutex::new(0);
 pub fn init() -> i32 {
-    let root: i32 = unsafe { pc_root() };
+    let root: i32 = unsafe { pc_app_root() };
     unsafe { pc_set3(root, 42, 0.2, 0.2, 0.2); }
-    *STATUE.lock().unwrap() = unsafe { pc_entity() };
+    *STATUE.lock().unwrap() = unsafe { pc_new_Entity() };
     unsafe { pc_load_model(*STATUE.lock().unwrap(), 0); }
-    unsafe { pc_add_child(root, *STATUE.lock().unwrap()); }
-    let clone: i32 = unsafe { pc_entity() };
+    unsafe { pc_addChild(root, *STATUE.lock().unwrap()); }
+    let clone: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_load_model(clone, 0); }
-    unsafe { pc_set_scale(clone, 0.2, 0.2, 0.2); }
-    unsafe { pc_set_position(clone, 0.0 - 4.0, 12.0, 0.0); }
-    unsafe { pc_add_child(root, clone); }
-    let camera: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_camera(camera); }
+    unsafe { pc_setLocalScale(clone, 0.2, 0.2, 0.2); }
+    unsafe { pc_setLocalPosition(clone, 0.0 - 4.0, 12.0, 0.0); }
+    unsafe { pc_addChild(root, clone); }
+    let camera: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_camera(camera); }
     unsafe { pc_set3(camera, 33, 0.4, 0.45, 0.5); }
-    unsafe { pc_set_position(camera, 0.0, 7.0, 24.0); }
-    unsafe { pc_add_child(root, camera); }
-    let light: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_light(light, 1); }
+    unsafe { pc_setLocalPosition(camera, 0.0, 7.0, 24.0); }
+    unsafe { pc_addChild(root, camera); }
+    let light: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_light(light, 1); }
     unsafe { pc_set3(light, 20, 1.0, 1.0, 1.0); }
     unsafe { pc_set(light, 22, 100.0); }
     unsafe { pc_set(light, 25, 1.0); }
-    unsafe { pc_set_position(light, 5.0, 0.0, 15.0); }
-    unsafe { pc_add_child(root, light); }
+    unsafe { pc_setLocalPosition(light, 5.0, 0.0, 15.0); }
+    unsafe { pc_addChild(root, light); }
     return 0;
 }
 pub fn tick(dt_micros: i32) -> i32 {

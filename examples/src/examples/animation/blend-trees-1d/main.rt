@@ -5,21 +5,21 @@ use pc;
 pub static MODEL: Mutex<i32> = Mutex::new(0);
 pub static TIME: Mutex<f64> = Mutex::new(0.0);
 pub fn init() -> i32 {
-    let root: i32 = unsafe { pc_root() };
-    unsafe { pc_set_env(9, 1.0); }
-    *MODEL.lock().unwrap() = unsafe { pc_entity() };
+    let root: i32 = unsafe { pc_app_root() };
+    unsafe { pc_scene_envAtlas(9, 1.0); }
+    *MODEL.lock().unwrap() = unsafe { pc_new_Entity() };
     unsafe { pc_anim_clip(*MODEL.lock().unwrap(), 0, 22); }
     unsafe { pc_anim_clip(*MODEL.lock().unwrap(), 1, 23); }
     unsafe { pc_anim_model(*MODEL.lock().unwrap(), 21); }
-    unsafe { pc_add_child(root, *MODEL.lock().unwrap()); }
-    let camera: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_camera(camera); }
-    unsafe { pc_set_position(camera, 0.0, 0.75, 3.0); }
-    unsafe { pc_add_child(root, camera); }
-    let light: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_light(light, 0); }
-    unsafe { pc_set_euler(light, 45.0, 30.0, 0.0); }
-    unsafe { pc_add_child(root, light); }
+    unsafe { pc_addChild(root, *MODEL.lock().unwrap()); }
+    let camera: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_camera(camera); }
+    unsafe { pc_setLocalPosition(camera, 0.0, 0.75, 3.0); }
+    unsafe { pc_addChild(root, camera); }
+    let light: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_light(light, 0); }
+    unsafe { pc_setLocalEulerAngles(light, 45.0, 30.0, 0.0); }
+    unsafe { pc_addChild(root, light); }
     return 0;
 }
 pub fn tick(dt_micros: i32) -> i32 {
@@ -27,7 +27,7 @@ pub fn tick(dt_micros: i32) -> i32 {
     let t: f64 = *TIME.lock().unwrap() * 0.25;
     let frac: f64 = t - t as i64 as f64;
     let blend: f64 = if frac < 0.5 { frac * 2.0 } else { 2.0 - frac * 2.0 };
-    unsafe { pc_anim_blend(*MODEL.lock().unwrap(), blend); }
+    unsafe { pc_anim_setFloat(*MODEL.lock().unwrap(), blend); }
     return 1;
 }
 pub fn main() -> i32 { return 0; }

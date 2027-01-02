@@ -26,8 +26,8 @@ fn orbit_apply() -> i32 {
     let x: f64 = ORBIT_FX + d * rt_sin(y) * rt_cos(p);
     let yy: f64 = ORBIT_FY + d * rt_sin(p);
     let z: f64 = ORBIT_FZ + d * rt_cos(y) * rt_cos(p);
-    pc_set_position(ORBIT_CAM, x, yy, z);
-    pc_look_at(ORBIT_CAM, ORBIT_FX, ORBIT_FY, ORBIT_FZ);
+    pc_setLocalPosition(ORBIT_CAM, x, yy, z);
+    pc_lookAt(ORBIT_CAM, ORBIT_FX, ORBIT_FY, ORBIT_FZ);
     return 0;
 }
 fn orbit_tick() -> i32 {
@@ -70,20 +70,20 @@ fn rt_cos(x: f64) -> f64 {
 static mut CAMERA: i32 = 0;
 static mut ANGLE: f64 = 0.0;
 fn init() -> i32 {
-    let root: i32 = pc_root();
-    pc_set_env(9, 1.0);
+    let root: i32 = pc_app_root();
+    pc_scene_envAtlas(9, 1.0);
     pc_set(root, 43, 0.3);
     pc_set3(root, 42, 0.1, 0.1, 0.1);
-    CAMERA = pc_entity();
-    pc_add_camera(CAMERA);
-    pc_set_position(CAMERA, 0.0, 0.0, 10.0);
-    pc_add_child(root, CAMERA);
-    let cyl: i32 = pc_entity();
-    pc_add_render(cyl, 4);
+    CAMERA = pc_new_Entity();
+    pc_addComponent_camera(CAMERA);
+    pc_setLocalPosition(CAMERA, 0.0, 0.0, 10.0);
+    pc_addChild(root, CAMERA);
+    let cyl: i32 = pc_new_Entity();
+    pc_addComponent_render(cyl, 4);
     pc_set(cyl, 6, 0.6);
     pc_set(cyl, 5, 0.7);
     pc_set(cyl, 8, 1.0);
-    pc_add_child(root, cyl);
+    pc_addChild(root, cyl);
     pc_instance_begin(cyl, 1000);
     let i: i32 = 0;
     let seed: i64 = 987654321;
@@ -105,7 +105,7 @@ fn init() -> i32 {
 fn tick(dt_micros: i32) -> i32 {
     ANGLE = ANGLE + dt_micros as f64 * 0.000001 * 0.2;
     let a: f64 = ANGLE;
-    pc_set_position(CAMERA, 8.0 * rt_sin(a), 0.0, 8.0 * rt_cos(a));
+    pc_setLocalPosition(CAMERA, 8.0 * rt_sin(a), 0.0, 8.0 * rt_cos(a));
     return 1;
 }
 fn main() -> i32 { return 0; }

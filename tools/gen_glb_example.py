@@ -50,25 +50,25 @@ rt = f'''// {path} thin port (glb + envAtlas template; drag orbit). Original: pl
 // examples/src/examples/{path}/example.mjs
 use pc;
 pub fn init() -> i32 {{
-    let root: i32 = unsafe {{ pc_root() }};
+    let root: i32 = unsafe {{ pc_app_root() }};
 '''
 if eid is not None:
-    rt += f'    unsafe {{ pc_set_env({eid}, {inten if "." in inten else inten + ".0"}); }}\n'
-rt += f'''    let model: i32 = unsafe {{ pc_entity() }};
+    rt += f'    unsafe {{ pc_scene_envAtlas({eid}, {inten if "." in inten else inten + ".0"}); }}\n'
+rt += f'''    let model: i32 = unsafe {{ pc_new_Entity() }};
     unsafe {{ pc_load_model(model, {mid}); }}
-    unsafe {{ pc_set_euler(model, {fnum(euler)}); }}
-    unsafe {{ pc_set_position(model, {fnum(pos)}); }}
-    unsafe {{ pc_set_scale(model, {fnum(scale)}); }}
-    unsafe {{ pc_add_child(root, model); }}
-    let camera: i32 = unsafe {{ pc_entity() }};
-    unsafe {{ pc_add_camera(camera); }}
-    unsafe {{ pc_set_position(camera, {fnum(cam)}); }}
-    unsafe {{ pc_add_child(root, camera); }}
+    unsafe {{ pc_setLocalEulerAngles(model, {fnum(euler)}); }}
+    unsafe {{ pc_setLocalPosition(model, {fnum(pos)}); }}
+    unsafe {{ pc_setLocalScale(model, {fnum(scale)}); }}
+    unsafe {{ pc_addChild(root, model); }}
+    let camera: i32 = unsafe {{ pc_new_Entity() }};
+    unsafe {{ pc_addComponent_camera(camera); }}
+    unsafe {{ pc_setLocalPosition(camera, {fnum(cam)}); }}
+    unsafe {{ pc_addChild(root, camera); }}
     unsafe {{ pc_enable_orbit(camera, {fnum(focus)}); }}
-    let light: i32 = unsafe {{ pc_entity() }};
-    unsafe {{ pc_add_light(light, 0); }}
-    unsafe {{ pc_set_euler(light, 45.0, 180.0, 0.0); }}
-    unsafe {{ pc_add_child(root, light); }}
+    let light: i32 = unsafe {{ pc_new_Entity() }};
+    unsafe {{ pc_addComponent_light(light, 0); }}
+    unsafe {{ pc_setLocalEulerAngles(light, 45.0, 180.0, 0.0); }}
+    unsafe {{ pc_addChild(root, light); }}
     return 0;
 }}
 pub fn tick(dt_micros: i32) -> i32 {{ return 1; }}

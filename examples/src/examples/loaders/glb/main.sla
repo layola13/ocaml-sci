@@ -6,10 +6,10 @@ static mut SCENE: i32 = 0;
 static mut TIME: f64 = 0.0;
 static mut ACTIVE: i32 = 0;
 fn init() -> i32 {
-    let root: i32 = pc_root();
-    SCENE = pc_entity();
+    let root: i32 = pc_app_root();
+    SCENE = pc_new_Entity();
     pc_load_scene(SCENE, 15);
-    pc_add_child(root, SCENE);
+    pc_addChild(root, SCENE);
     return 0;
 }
 fn tick(dt_micros: i32) -> i32 {

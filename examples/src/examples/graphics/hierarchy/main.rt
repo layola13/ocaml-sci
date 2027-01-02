@@ -17,13 +17,13 @@ pub fn create_children(parent: i32, scale: f64, spacing: f64, levels: i32) -> i3
     while x < 2 {
         let y: i32 = 0;
         while y < 2 {
-            let e: i32 = unsafe { pc_entity() };
+            let e: i32 = unsafe { pc_new_Entity() };
             let kind: i32 = if rand01() < 0.5 { 0 } else { 1 };
-            unsafe { pc_add_render(e, kind); }
+            unsafe { pc_addComponent_render(e, kind); }
             unsafe { pc_set3(e, 1, rand01(), rand01(), rand01()); }
-            unsafe { pc_set_position(e, x as f64 * spacing - offset, spacing, y as f64 * spacing - offset); }
-            unsafe { pc_set_scale(e, scale, scale, scale); }
-            unsafe { pc_add_child(parent, e); }
+            unsafe { pc_setLocalPosition(e, x as f64 * spacing - offset, spacing, y as f64 * spacing - offset); }
+            unsafe { pc_setLocalScale(e, scale, scale, scale); }
+            unsafe { pc_addChild(parent, e); }
             create_children(e, scale - 0.25, spacing * 0.7, levels - 1);
             y = y + 1;
         }
@@ -32,29 +32,29 @@ pub fn create_children(parent: i32, scale: f64, spacing: f64, levels: i32) -> i3
     return 0;
 }
 pub fn init() -> i32 {
-    let root: i32 = unsafe { pc_root() };
-    *DUMMY.lock().unwrap() = unsafe { pc_entity() };
+    let root: i32 = unsafe { pc_app_root() };
+    *DUMMY.lock().unwrap() = unsafe { pc_new_Entity() };
     let dummy: i32 = *DUMMY.lock().unwrap();
-    unsafe { pc_add_child(root, dummy); }
+    unsafe { pc_addChild(root, dummy); }
     create_children(dummy, 1.7, 7.0, 5);
-    let camera: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_camera(camera); }
+    let camera: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_camera(camera); }
     unsafe { pc_set3(camera, 33, 0.1, 0.1, 0.1); }
-    unsafe { pc_set_position(camera, 0.0, 40.0, 90.0); }
-    unsafe { pc_add_child(root, camera); }
-    unsafe { pc_look_at(camera, 0.0, 5.0, 0.0); }
-    let light: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_light(light, 1); }
+    unsafe { pc_setLocalPosition(camera, 0.0, 40.0, 90.0); }
+    unsafe { pc_addChild(root, camera); }
+    unsafe { pc_lookAt(camera, 0.0, 5.0, 0.0); }
+    let light: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_light(light, 1); }
     unsafe { pc_set3(light, 20, 1.0, 1.0, 1.0); }
     unsafe { pc_set(light, 22, 150.0); }
-    unsafe { pc_set_position(light, 40.0, 60.0, 50.0); }
-    unsafe { pc_add_child(root, light); }
+    unsafe { pc_setLocalPosition(light, 40.0, 60.0, 50.0); }
+    unsafe { pc_addChild(root, light); }
     return 0;
 }
 pub fn tick(dt_micros: i32) -> i32 {
     *TIME.lock().unwrap() = *TIME.lock().unwrap() + dt_micros as f64 * 0.000001;
     let t: f64 = *TIME.lock().unwrap();
-    unsafe { pc_set_euler(*DUMMY.lock().unwrap(), t * 5.0, t * 13.0, t * 6.0); }
+    unsafe { pc_setLocalEulerAngles(*DUMMY.lock().unwrap(), t * 5.0, t * 13.0, t * 6.0); }
     return 1;
 }
 pub fn main() -> i32 { return 0; }

@@ -5,19 +5,19 @@
 @import "../../../../../host/pc.sai";
 static mut BOX: i32 = 0;
 fn init() -> i32 {
-    let root: i32 = pc_root();
-    BOX = pc_entity();
-    pc_add_render(BOX, 0);
-    pc_add_child(root, BOX);
-    let camera: i32 = pc_entity();
-    pc_add_camera(camera);
+    let root: i32 = pc_app_root();
+    BOX = pc_new_Entity();
+    pc_addComponent_render(BOX, 0);
+    pc_addChild(root, BOX);
+    let camera: i32 = pc_new_Entity();
+    pc_addComponent_camera(camera);
     pc_set3(camera, 33, 0.5, 0.6, 0.9);
-    pc_add_child(root, camera);
-    pc_set_position(camera, 0.0, 0.0, 3.0);
-    let light: i32 = pc_entity();
-    pc_add_light(light, 0);
-    pc_add_child(root, light);
-    pc_set_euler(light, 45.0, 0.0, 0.0);
+    pc_addChild(root, camera);
+    pc_setLocalPosition(camera, 0.0, 0.0, 3.0);
+    let light: i32 = pc_new_Entity();
+    pc_addComponent_light(light, 0);
+    pc_addChild(root, light);
+    pc_setLocalEulerAngles(light, 45.0, 0.0, 0.0);
     return 0;
 }
 fn tick(dt_micros: i32) -> i32 {

@@ -4,36 +4,36 @@
 use pc;
 use orbit;
 pub fn init() -> i32 {
-    let root: i32 = unsafe { pc_root() };
-    unsafe { pc_set_env(9, 1.0); }
-    let terrain: i32 = unsafe { pc_entity() };
+    let root: i32 = unsafe { pc_app_root() };
+    unsafe { pc_scene_envAtlas(9, 1.0); }
+    let terrain: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_load_model(terrain, 20); }
-    unsafe { pc_set_scale(terrain, 30.0, 30.0, 30.0); }
-    unsafe { pc_add_child(root, terrain); }
-    let pillar: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_render(pillar, 0); }
+    unsafe { pc_setLocalScale(terrain, 30.0, 30.0, 30.0); }
+    unsafe { pc_addChild(root, terrain); }
+    let pillar: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_render(pillar, 0); }
     unsafe { pc_set3(pillar, 1, 1.0, 0.5, 0.1); }
-    unsafe { pc_set_scale(pillar, 10.0, 130.0, 10.0); }
-    unsafe { pc_set_position(pillar, 180.0, 50.0, 110.0); }
-    unsafe { pc_add_child(root, pillar); }
-    let light: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_light(light, 0); }
+    unsafe { pc_setLocalScale(pillar, 10.0, 130.0, 10.0); }
+    unsafe { pc_setLocalPosition(pillar, 180.0, 50.0, 110.0); }
+    unsafe { pc_addChild(root, pillar); }
+    let light: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_light(light, 0); }
     unsafe { pc_set3(light, 20, 1.0, 0.95, 0.85); }
     unsafe { pc_set(light, 21, 1.5); }
     unsafe { pc_set(light, 25, 1.0); }
     unsafe { pc_set(light, 26, 1000.0); }
-    unsafe { pc_set_position(light, 0.0 - 200.0, 80.0, 0.0); }
-    unsafe { pc_add_child(root, light); }
-    let camera: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_camera(camera); }
-    unsafe { pc_set_position(camera, 0.0 - 351.34, 73.76, 261.6); }
-    unsafe { pc_add_child(root, camera); }
+    unsafe { pc_setLocalPosition(light, 0.0 - 200.0, 80.0, 0.0); }
+    unsafe { pc_addChild(root, light); }
+    let camera: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_camera(camera); }
+    unsafe { pc_setLocalPosition(camera, 0.0 - 351.34, 73.76, 261.6); }
+    unsafe { pc_addChild(root, camera); }
     *ORBIT_YAW.lock().unwrap() = -56.00;
     *ORBIT_PITCH.lock().unwrap() = 5.00;
     orbit_init(camera, 0.0 - 4.47, 37.15, 27.63, 420.00);
-    unsafe { pc_frame_light(camera, light); }
+    unsafe { pc_volumetricFog_light(camera, light); }
     unsafe { pc_frame_set(camera, 18, 1.0); }
-    unsafe { pc_frame_tint(camera, 0.96, 0.66, 0.18); }
+    unsafe { pc_volumetricFog_tint(camera, 0.96, 0.66, 0.18); }
     unsafe { pc_frame_set(camera, 19, 0.01); }
     unsafe { pc_frame_set(camera, 20, 0.0 - 74.0); }
     unsafe { pc_frame_set(camera, 21, 0.01); }

@@ -27,8 +27,8 @@ fn orbit_apply() -> i32 {
     let x: f64 = ORBIT_FX + d * rt_sin(y) * rt_cos(p);
     let yy: f64 = ORBIT_FY + d * rt_sin(p);
     let z: f64 = ORBIT_FZ + d * rt_cos(y) * rt_cos(p);
-    pc_set_position(ORBIT_CAM, x, yy, z);
-    pc_look_at(ORBIT_CAM, ORBIT_FX, ORBIT_FY, ORBIT_FZ);
+    pc_setLocalPosition(ORBIT_CAM, x, yy, z);
+    pc_lookAt(ORBIT_CAM, ORBIT_FX, ORBIT_FY, ORBIT_FZ);
     return 0;
 }
 fn orbit_tick() -> i32 {
@@ -69,36 +69,36 @@ fn rt_cos(x: f64) -> f64 {
 }
 
 fn init() -> i32 {
-    let root: i32 = pc_root();
-    pc_set_env(9, 1.0);
-    let terrain: i32 = pc_entity();
+    let root: i32 = pc_app_root();
+    pc_scene_envAtlas(9, 1.0);
+    let terrain: i32 = pc_new_Entity();
     pc_load_model(terrain, 20);
-    pc_set_scale(terrain, 30.0, 30.0, 30.0);
-    pc_add_child(root, terrain);
-    let pillar: i32 = pc_entity();
-    pc_add_render(pillar, 0);
+    pc_setLocalScale(terrain, 30.0, 30.0, 30.0);
+    pc_addChild(root, terrain);
+    let pillar: i32 = pc_new_Entity();
+    pc_addComponent_render(pillar, 0);
     pc_set3(pillar, 1, 1.0, 0.5, 0.1);
-    pc_set_scale(pillar, 10.0, 130.0, 10.0);
-    pc_set_position(pillar, 180.0, 50.0, 110.0);
-    pc_add_child(root, pillar);
-    let light: i32 = pc_entity();
-    pc_add_light(light, 0);
+    pc_setLocalScale(pillar, 10.0, 130.0, 10.0);
+    pc_setLocalPosition(pillar, 180.0, 50.0, 110.0);
+    pc_addChild(root, pillar);
+    let light: i32 = pc_new_Entity();
+    pc_addComponent_light(light, 0);
     pc_set3(light, 20, 1.0, 0.95, 0.85);
     pc_set(light, 21, 1.5);
     pc_set(light, 25, 1.0);
     pc_set(light, 26, 1000.0);
-    pc_set_position(light, 0.0 - 200.0, 80.0, 0.0);
-    pc_add_child(root, light);
-    let camera: i32 = pc_entity();
-    pc_add_camera(camera);
-    pc_set_position(camera, 0.0 - 351.34, 73.76, 261.6);
-    pc_add_child(root, camera);
+    pc_setLocalPosition(light, 0.0 - 200.0, 80.0, 0.0);
+    pc_addChild(root, light);
+    let camera: i32 = pc_new_Entity();
+    pc_addComponent_camera(camera);
+    pc_setLocalPosition(camera, 0.0 - 351.34, 73.76, 261.6);
+    pc_addChild(root, camera);
     ORBIT_YAW = -56.00;
     ORBIT_PITCH = 5.00;
     orbit_init(camera, 0.0 - 4.47, 37.15, 27.63, 420.00);
-    pc_frame_light(camera, light);
+    pc_volumetricFog_light(camera, light);
     pc_frame_set(camera, 18, 1.0);
-    pc_frame_tint(camera, 0.96, 0.66, 0.18);
+    pc_volumetricFog_tint(camera, 0.96, 0.66, 0.18);
     pc_frame_set(camera, 19, 0.01);
     pc_frame_set(camera, 20, 0.0 - 74.0);
     pc_frame_set(camera, 21, 0.01);

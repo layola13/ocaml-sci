@@ -5,28 +5,28 @@ pub static CUBE0: Mutex<i32> = Mutex::new(0);
 pub static CUBE1: Mutex<i32> = Mutex::new(0);
 pub static STATUE: Mutex<i32> = Mutex::new(0);
 pub fn init() -> i32 {
-    let root: i32 = unsafe { pc_root() };
-    unsafe { pc_set_env(9, 1.0); }
-    *CUBE0.lock().unwrap() = unsafe { pc_entity() };
+    let root: i32 = unsafe { pc_app_root() };
+    unsafe { pc_scene_envAtlas(9, 1.0); }
+    *CUBE0.lock().unwrap() = unsafe { pc_new_Entity() };
     unsafe { pc_load_model(*CUBE0.lock().unwrap(), 13); }
-    unsafe { pc_set_position(*CUBE0.lock().unwrap(), 7.0, 12.0, 0.0); }
-    unsafe { pc_set_scale(*CUBE0.lock().unwrap(), 3.0, 3.0, 3.0); }
-    unsafe { pc_add_child(root, *CUBE0.lock().unwrap()); }
-    *CUBE1.lock().unwrap() = unsafe { pc_entity() };
+    unsafe { pc_setLocalPosition(*CUBE0.lock().unwrap(), 7.0, 12.0, 0.0); }
+    unsafe { pc_setLocalScale(*CUBE0.lock().unwrap(), 3.0, 3.0, 3.0); }
+    unsafe { pc_addChild(root, *CUBE0.lock().unwrap()); }
+    *CUBE1.lock().unwrap() = unsafe { pc_new_Entity() };
     unsafe { pc_load_model(*CUBE1.lock().unwrap(), 13); }
-    unsafe { pc_set_position(*CUBE1.lock().unwrap(), 0.0 - 7.0, 12.0, 0.0); }
-    unsafe { pc_set_scale(*CUBE1.lock().unwrap(), 3.0, 3.0, 3.0); }
-    unsafe { pc_add_child(root, *CUBE1.lock().unwrap()); }
-    *STATUE.lock().unwrap() = unsafe { pc_entity() };
+    unsafe { pc_setLocalPosition(*CUBE1.lock().unwrap(), 0.0 - 7.0, 12.0, 0.0); }
+    unsafe { pc_setLocalScale(*CUBE1.lock().unwrap(), 3.0, 3.0, 3.0); }
+    unsafe { pc_addChild(root, *CUBE1.lock().unwrap()); }
+    *STATUE.lock().unwrap() = unsafe { pc_new_Entity() };
     unsafe { pc_load_model(*STATUE.lock().unwrap(), 0); }
-    unsafe { pc_add_child(root, *STATUE.lock().unwrap()); }
-    let camera: i32 = unsafe { pc_entity() };
-    unsafe { pc_add_camera(camera); }
+    unsafe { pc_addChild(root, *STATUE.lock().unwrap()); }
+    let camera: i32 = unsafe { pc_new_Entity() };
+    unsafe { pc_addComponent_camera(camera); }
     unsafe { pc_set3(camera, 33, 0.2, 0.1, 0.1); }
     unsafe { pc_set(camera, 32, 100.0); }
-    unsafe { pc_set_position(camera, 0.0 - 20.0, 15.0, 20.0); }
-    unsafe { pc_add_child(root, camera); }
-    unsafe { pc_look_at(camera, 0.0, 7.0, 0.0); }
+    unsafe { pc_setLocalPosition(camera, 0.0 - 20.0, 15.0, 20.0); }
+    unsafe { pc_addChild(root, camera); }
+    unsafe { pc_lookAt(camera, 0.0, 7.0, 0.0); }
     return 0;
 }
 pub fn tick(dt_micros: i32) -> i32 {
