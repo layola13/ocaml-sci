@@ -393,6 +393,7 @@ function setProp3(pc, app, o, prop, x, y, z) {
 export function runThin(pc, logic, opts = {}) {
   const canvas = opts.canvas || document.createElement('canvas');
   if (!opts.canvas) document.body.append(canvas);
+  pc.WasmModule.setConfig('DracoDecoderModule', { glueUrl: '/assets/wasm/draco/draco.wasm.js', wasmUrl: '/assets/wasm/draco/draco.wasm.wasm', fallbackUrl: '/assets/wasm/draco/draco.js' });
   const app = new pc.Application(canvas, opts.appOptions || {});
   app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW);
   app.setCanvasResolution(pc.RESOLUTION_AUTO);
