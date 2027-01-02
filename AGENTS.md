@@ -12,8 +12,8 @@
    import 的版本后缀，并靠 serve.py no-store，否则浏览器跑旧代码，
    extern 未实现、init 抛错、画布黑/冻结。
 4. extern 完整性要机器核查。区间替换曾误删 pc_logo_point/mesh/place 三个
-   host 函数。改 host 后逐个核对 host/pc.rt 全部 extern 在 pc_thin.mjs
-   中都有定义，grep 循环通过才算完。
+   host 函数。改生成器后逐个核对 host/pc.rt 全部 extern 在
+   tools/gen_host_js.rt 模板表都有定义，grep 循环通过才算完。
 5. 自己截图对比原版再汇报，不让用户当测试员。修复后自己打开公网页面、
    截图、与原版对照、再修复，循环到对齐才汇报。
 6. rt 目前只是 sla 装饰层：lowering 是剥离 pub/mut/unsafe/Mutex，
@@ -28,13 +28,13 @@
   main.sla 顶部 AUTO-GENERATED 标记，不手改。
 - extern 链接导入：demo main.rt 只 `use pc;`，extern 声明只剩 host 一份。
 - JS 仅允许链接 PlayCanvas 底层引擎，其他不能写壳；逻辑在 rt 里；
-  extern 仅直通 PlayCanvas 接口；thin_js 仅最底层引擎代码；
-  所有 demo 共享一份 host/pc_thin.mjs；pc_thin 简练、不写死形状、不带镜头逻辑。
+  extern 仅直通 PlayCanvas 接口；每例 host.mjs 由 RT 生成器
+  tools/gen_host_js.rt 按 main.rt 用到的 extern 生成，无共享 thin host。
 - 按官网原组织方式 examples/src/examples/<类>/<例>/，支持所有 demos，先完成底层薄映射。
 
-## thin 去除令（2027-01-02 17:32 用户令）
-- 去掉 rt 薄包装口径，全部用 RT 写，去掉 pc_thin。内核不许藏 JS：
-  thin 439 行藏了资产表/prop表/frame路径表/area light/planar反射等逻辑，
+## thin 去除令（2027-01-02 17:32 用户令，19:00 全部去掉）
+- 去掉 rt 薄包装口径，全部用 RT 写，去掉共享 thin host。内核不许藏 JS：
+  thin 439 行曾藏资产表/prop表/frame路径表/area light/planar反射等逻辑，
   rt 只剩少量代码。改：JS 只留 import 转发（import playcanvas + 注册 extern），
   逻辑全进 rt；extern 一一对应 PlayCanvas 原 API，参数在 rt 里逐项写。
 

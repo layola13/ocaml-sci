@@ -10,7 +10,7 @@ Supported subset (loud reject outside it):
 - `unsafe { expr }` / `unsafe { stmts }` unwrapped
 - let / let mut, if/else, return, arithmetic, calls, `as` casts
 f64 extern params: SLA extern takes f64; sart js emit passes bits,
-host registers name and name__rt2sa_bits (pc_thin.mjs).
+generated host.mjs registers name and name__rt2sa_bits.
 """
 import re, sys
 

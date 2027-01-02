@@ -31,17 +31,16 @@ def fnum(s):
         out.append(f'0.0 - {abs(v)}' if v < 0 else (x if '.' in x else x + '.0'))
     return ', '.join(out)
 
-host = ROOT / 'host/pc_thin.mjs'
-h = host.read_text()
+# ASSET id table lives in the RT host generator helper (tools/gen_host_js.rt);
+# there is no shared thin host. New assets must be added there first.
+h = (ROOT / 'tools/gen_host_js.rt').read_text()
+_assets = re.search(r"const ASSET = \[(.*?)\];", h).group(1)
+ASSETS = [x.strip().strip("'") if x.strip() != 'null' else None
+          for x in _assets.split(',')]
 def asset_id(url):
-    global h
-    if f"'{url}'" in h:
-        return h[:h.index(f"'{url}'")].count("'assets/") - 0
-    # append before closing ]; of ASSET
-    ids = re.findall(r"'assets/[^']+', // (\d+)", h)
-    nid = max(map(int, ids)) + 1
-    h = h.replace("\n];", f"\n  '{url}', // {nid}\n];", 1)
-    return nid
+    if url in ASSETS:
+        return ASSETS.index(url)
+    raise SystemExit(f'gen_glb_example: asset not in gen_host_js.rt ASSET table: {url}')
 mid = asset_id(model[0])
 eid = asset_id(env[0]) if env else None
 host.write_text(h)
