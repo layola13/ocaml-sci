@@ -321,9 +321,16 @@ export function createThinHost(pc, app) {
       const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
       const asset = new pc.Asset(url, 'container', { url: '/' + url });
       app.assets.add(asset);
-      asset.on('error', e => console.error('pc-thin asset error', url, e)); asset.ready(a => get(h).e.addChild(a.resource.instantiateRenderEntity()));
+      asset.on('error', e => console.error('pc-thin asset error', url, e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); });
       app.assets.load(asset);
       return 0n;
+    },
+    pc_model_material: ([h, nameId]) => {
+      const names = ['Glass'];
+      const a = get(h).asset; if (!a) return -3n;
+      const m = a.resource.materials.find(x => x.name === names[i32(nameId)]);
+      if (!m) return -3n;
+      return put({ mat: m });
     },
     pc_material_diffuseMap: ([h, id]) => {
       const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);

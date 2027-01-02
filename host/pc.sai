@@ -30,6 +30,7 @@ extern fn pc_scene_skybox(asset: i32) -> i32;
 extern fn pc_destroy(h: i32) -> i32;
 extern fn pc_log(v: i32) -> i32;
 extern fn pc_bind_mesh_asset(h: i32, asset: i32) -> i32;
+extern fn pc_model_material(h: i32, name_id: i32) -> i32;
 extern fn pc_mouse_dx() -> i32;
 extern fn pc_aspect_milli() -> i32;
 extern fn pc_mouse_dy() -> i32;

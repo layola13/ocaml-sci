@@ -85,6 +85,7 @@ fn init() -> i32 {
     pc_addChild(root, room);
     let car: i32 = pc_new_Entity();
     pc_load_model(car, 24);
+    CAR = car;
     pc_setLocalPosition(car, 0.0, 0.12, 0.0);
     pc_addChild(root, car);
     strip(root, 0.0 - 5.6); strip(root, 0.0 - 1.7); strip(root, 1.7); strip(root, 5.6);
@@ -97,5 +98,21 @@ fn init() -> i32 {
     orbit_init(camera, 0.0, 0.6, 0.15, 7.55);
     return 0;
 }
-fn tick(dt_micros: i32) -> i32 { orbit_tick(); return 1; }
+static mut CAR: i32 = 0;
+static mut GLASS_DONE: i32 = 0;
+fn tick(dt_micros: i32) -> i32 {
+    orbit_tick();
+    if GLASS_DONE == 0 {
+        let g: i32 = pc_model_material(CAR, 0);
+        if g > 0 {
+            pc_set(g, 18, 0.0);
+            pc_set(g, 9, 2.0);
+            pc_set3(g, 1, 0.02, 0.02, 0.025);
+            pc_set(g, 4, 0.35);
+            pc_set(g, 11, 0.0);
+            GLASS_DONE = 1;
+        }
+    }
+    return 1;
+}
 fn main() -> i32 { return 0; }
