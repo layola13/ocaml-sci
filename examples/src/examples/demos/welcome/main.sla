@@ -73,11 +73,11 @@ static mut BODY: i32 = 0;
 static mut EYE_L: i32 = 0;
 static mut EYE_R: i32 = 0;
 static mut REFL: i32 = 0;
-static mut SQUASH: f64 = 1.0;
+static mut SQUASH: f64 = 0.15;
 static mut SQUASH_V: f64 = 0.0;
 static mut HOP_T: f64 = 0.0;
 static mut REST_T: f64 = 0.0;
-static mut REST_D: f64 = 1.0;
+static mut REST_D: f64 = 0.15;
 static mut HOPS: i32 = 0;
 static mut AIR: i32 = 0;
 static mut YAW: f64 = 0.0;
@@ -214,7 +214,7 @@ fn tick(dt_micros: i32) -> i32 {
         if t >= 1.0 {
             AIR = 0;
             REST_T = 0.0;
-            REST_D = 0.6 + rand01() * 1.2;
+            REST_D = 0.15;
             YAW = TARGET_YAW;
             SQUASH_V = SQUASH_V - 5.0;
         }
